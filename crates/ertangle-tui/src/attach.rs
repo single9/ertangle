@@ -317,14 +317,35 @@ fn token_len(s: &str) -> (String, usize) {
     (s[..end].to_string(), end)
 }
 
-/// prompt 的第一個 token 是不是 `@存在的檔案` (用來和 `@peer` 訊息區分)。
+/// Returns `true` if `token` (after trimming trailing punctuation) resolves to an existing
+/// directory either directly (absolute / `~`) or relative to `root`.
+fn existing_dir(token: &str, root: &Path) -> bool {
+    let mut t = token;
+    loop {
+        if !t.is_empty() {
+            let p = resolve(t);
+            if p.is_dir() {
+                return true;
+            }
+            if !t.starts_with('/') && !t.starts_with('~') && root.join(t).is_dir() {
+                return true;
+            }
+        }
+        match t.chars().last() {
+            Some(c) if ",.;:)]}!?\"'".contains(c) => t = &t[..t.len() - c.len_utf8()],
+            _ => return false,
+        }
+    }
+}
+
+/// prompt 的第一個 token 是不是 `@存在的檔案或資料夾` (用來和 `@peer` 訊息區分)。
 pub(crate) fn leads_with_file(text: &str, root: &Path) -> bool {
     let t = text.trim_start();
     let Some(rest) = t.strip_prefix('@') else {
         return false;
     };
     let (tok, _) = token_len(rest);
-    existing_file(&tok, root).is_some()
+    existing_file(&tok, root).is_some() || existing_dir(&tok, root)
 }
 
 /// 把文字中的 `@檔案` 取出成附件，並把 token 換成檔名。不存在的 `@xxx` 原樣保留。

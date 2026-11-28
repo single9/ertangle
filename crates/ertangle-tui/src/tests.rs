@@ -1218,8 +1218,15 @@ fn at_tokens_become_attachments_and_unknown_stay() {
 #[test]
 fn leading_at_file_is_not_a_peer_message() {
     let d = temp_dir_with(&[("a.txt", b"x")]);
+    std::fs::create_dir_all(d.join("sub")).unwrap();
     assert!(crate::attach::leads_with_file(
         &format!("@{}/a.txt 看一下", d.display()),
+        &d
+    ));
+    assert!(crate::attach::leads_with_file("@sub/ 看一下", &d));
+    assert!(crate::attach::leads_with_file("@sub 看一下", &d));
+    assert!(crate::attach::leads_with_file(
+        &format!("@{}/sub 看一下", d.display()),
         &d
     ));
     assert!(!crate::attach::leads_with_file("@worker/a 嗨", &d));
