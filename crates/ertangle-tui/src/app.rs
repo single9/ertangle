@@ -325,6 +325,8 @@ pub(crate) struct App {
     pub(crate) projects_area: Rect,
     /// Projects 清單目前捲動的起始索引 (滑鼠點選需加此偏移)。
     pub(crate) projects_offset: usize,
+    /// 最近開啟過的專案根目錄清單 (由新到舊，供 `Projects` 面板排序)。
+    pub(crate) recent_projects: Vec<String>,
     /// 最近一次繪製時 Sessions 清單的區域 (供滑鼠點選)。
     pub(crate) sessions_area: Rect,
     /// Sessions 清單目前捲動的起始索引 (滑鼠點選需加此偏移)。
@@ -476,7 +478,7 @@ impl App {
             disconnected: false,
             daemon_epoch: None,
             active_project,
-            home_project: home_proj,
+            home_project: home_proj.clone(),
             scope_here: true,
             show_ended: false,
             input_inner_w: 80,
@@ -490,6 +492,11 @@ impl App {
             input_nudge: None,
             projects_area: Rect::default(),
             projects_offset: 0,
+            recent_projects: if home_proj.is_empty() {
+                Vec::new()
+            } else {
+                vec![home_proj.clone()]
+            },
             sessions_area: Rect::default(),
             sessions_offset: 0,
             transcript_area: Rect::default(),
@@ -659,11 +666,12 @@ impl App {
             .collect()
     }
 
-    /// Summary of all projects on the active host in stable alphabetical order:
+    /// Summary of all projects on the active host ordered by most recently opened
+    /// (falling back to latest session creation time, then project name):
     /// `(project_root, project_name, live_count, total_count)`.
     /// Always includes `home_project` (when non-empty) so the active project stays visible in place.
     pub(crate) fn all_project_roots(&self) -> Vec<(String, String, usize, usize)> {
-        let mut map: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+        let mut map: BTreeMap<&str, (usize, usize, u64)> = BTreeMap::new();
         if !self.home_project.is_empty() {
             map.entry(self.home_project.as_str()).or_default();
         }
@@ -673,13 +681,37 @@ impl App {
                 entry.0 += 1;
             }
             entry.1 += 1;
+            entry.2 = entry.2.max(s.created_ms);
         }
-        let mut out: Vec<(String, String, usize, usize)> = map
+        let mut out: Vec<(String, String, usize, usize, u64)> = map
             .into_iter()
-            .map(|(root, (live, total))| (root.to_string(), project_name(root, &[]), live, total))
+            .map(|(root, (live, total, latest_ms))| {
+                (
+                    root.to_string(),
+                    project_name(root, &[]),
+                    live,
+                    total,
+                    latest_ms,
+                )
+            })
             .collect();
-        out.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-        out
+        out.sort_by(|a, b| {
+            let rank_a = self.recent_projects.iter().position(|r| r == &a.0);
+            let rank_b = self.recent_projects.iter().position(|r| r == &b.0);
+            match (rank_a, rank_b) {
+                (Some(ia), Some(ib)) => ia.cmp(&ib),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => {
+                    b.4.cmp(&a.4)
+                        .then_with(|| a.1.cmp(&b.1))
+                        .then_with(|| a.0.cmp(&b.0))
+                }
+            }
+        });
+        out.into_iter()
+            .map(|(root, name, live, total, _)| (root, name, live, total))
+            .collect()
     }
 
     /// Summary of other projects on the active host: `(project_name, live_count, total_count)`.
@@ -1435,10 +1467,20 @@ impl App {
         }
     }
 
+    /// Record `root` as the most recently opened project.
+    pub(crate) fn record_recent_project(&mut self, root: &str) {
+        if root.is_empty() {
+            return;
+        }
+        self.recent_projects.retain(|r| r != root);
+        self.recent_projects.insert(0, root.to_string());
+    }
+
     /// Switch `home_project` / `active_project` to `root` and scope the view to it.
     pub(crate) fn switch_to_project_root(&mut self, root: &str, name: &str) {
         self.active_project = std::path::PathBuf::from(root);
         self.home_project = root.to_string();
+        self.record_recent_project(root);
         self.scope_here = true;
         self.sidebar_focus = None;
         self.selected = 0;
@@ -1542,6 +1584,7 @@ impl App {
 
         self.active_project = root_path;
         self.home_project = root_str.clone();
+        self.record_recent_project(&root_str);
         self.scope_here = true;
         self.selection = None;
         self.selected = 0;

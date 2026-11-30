@@ -7887,3 +7887,78 @@ fn question_picker_long_question_stays_readable_and_scrolls() {
     let (_, text) = render_size(&mut app, 100, 50);
     assert!(text.contains("HEADERX"), "{text}");
 }
+
+#[test]
+fn t111_projects_panel_scrolls_to_keep_active_project_visible() {
+    let mut app = sample_app(&["echo 1"]);
+    let template = app.state.sessions.get("ses_test").unwrap().clone();
+    app.state.sessions.clear();
+    for i in 1..=8 {
+        let mut s = template.clone();
+        s.id = format!("ses_p{i:02}");
+        s.cwd = format!("/work/p{i:02}");
+        s.label = format!("worker-{i:02}");
+        s.status = SessionStatus::Busy;
+        app.state.sessions.insert(s.id.clone(), s);
+    }
+
+    // Active project at the bottom (row 8) exceeds the 5-row Projects viewport.
+    app.scope_here = true;
+    app.home_project = "/work/p08".into();
+    app.sidebar_focus = None;
+    let (_, text) = render_size(&mut app, 120, 40);
+    assert!(
+        text.contains("● p08 (1 live / 1) ✓"),
+        "active out-of-range project should be scrolled into view: {text}"
+    );
+    assert!(app.projects_offset > 0);
+
+    // Switching to All Projects (row 0) scrolls back up to show row 0.
+    app.scope_here = false;
+    let (_, text) = render_size(&mut app, 120, 40);
+    assert_eq!(app.projects_offset, 0);
+    assert!(
+        text.contains("✓"),
+        "All Projects checkmark should be visible: {text}"
+    );
+}
+
+#[test]
+fn t112_projects_sorted_by_most_recently_opened() {
+    let mut app = sample_app(&["echo 1"]);
+    let template = app.state.sessions.get("ses_test").unwrap().clone();
+    app.state.sessions.clear();
+    app.home_project.clear();
+    app.recent_projects.clear();
+
+    for (id, cwd, created_ms) in [
+        ("ses_a", "/work/alpha", 100),
+        ("ses_b", "/work/beta", 300),
+        ("ses_c", "/work/gamma", 200),
+    ] {
+        let mut s = template.clone();
+        s.id = id.into();
+        s.cwd = cwd.into();
+        s.created_ms = created_ms;
+        s.status = SessionStatus::Busy;
+        app.state.sessions.insert(s.id.clone(), s);
+    }
+
+    // Before explicit switches, ordered by latest session created_ms descending.
+    let names: Vec<String> = app
+        .all_project_roots()
+        .into_iter()
+        .map(|(_, n, _, _)| n)
+        .collect();
+    assert_eq!(names, vec!["beta", "gamma", "alpha"]);
+
+    // Switching projects places the most recently opened project first.
+    app.switch_to_project_root("/work/alpha", "alpha");
+    app.switch_to_project_root("/work/gamma", "gamma");
+    let names: Vec<String> = app
+        .all_project_roots()
+        .into_iter()
+        .map(|(_, n, _, _)| n)
+        .collect();
+    assert_eq!(names, vec!["gamma", "alpha", "beta"]);
+}

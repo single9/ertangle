@@ -1677,6 +1677,15 @@ fn draw_projects(f: &mut TuiFrame, area: Rect, app: &mut App) {
     }
     items.push(ListItem::new(Line::from(all_spans)));
 
+    let active_idx = if !app.scope_here {
+        Some(0)
+    } else {
+        projects
+            .iter()
+            .position(|(root, _, _, _)| root == &app.home_project)
+            .map(|i| i + 1)
+    };
+
     // Rows 1..=N: projects in fixed alphabetical order; active one is marked in place.
     for (root, name, live, total) in projects {
         let is_active = app.scope_here && root == app.home_project;
@@ -1711,7 +1720,20 @@ fn draw_projects(f: &mut TuiFrame, area: Rect, app: &mut App) {
 
     let mut list_state = ListState::default();
     if let Some(SidebarFocus::OtherProject(idx)) = app.sidebar_focus {
+        *list_state.offset_mut() = app.projects_offset;
         list_state.select(Some(idx));
+    } else {
+        let inner_h = area.height.saturating_sub(2) as usize;
+        let max_offset = items.len().saturating_sub(inner_h);
+        let mut offset = app.projects_offset.min(max_offset);
+        if let Some(idx) = active_idx.filter(|_| inner_h > 0) {
+            if idx < offset {
+                offset = idx;
+            } else if idx >= offset + inner_h {
+                offset = idx.saturating_add(1).saturating_sub(inner_h);
+            }
+        }
+        *list_state.offset_mut() = offset;
     }
 
     let block = Block::default()
