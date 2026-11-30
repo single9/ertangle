@@ -339,7 +339,7 @@ Every structured agent session is automatically injected with a stdio MCP server
 
 ### 1. Layouts and Views
 
-- **Layout Modes**: On wide terminals (`>= 130` cols), automatically expands to a "Three-pane" layout (`Projects` & `Sessions` on the left + Center + right split with `Flow` graph on top and `Bus / Tasks` below). Press `L` to pin and cycle through "Two-pane", "Tabs" (Top Session Tabs + Center), and "Three-pane"; run `:layout auto` to restore adaptive sizing, and press `b` to toggle the right pane between `Flow + Bus` and `Project`.
+- **Layout Modes**: On wide terminals (`>= 130` cols), automatically expands to a "Three-pane" layout (compact `Project (N)` switcher + `Sessions` on the left + Center + right split with `Flow` graph on top and `Bus / Tasks` below). Press `L` to pin and cycle through "Two-pane", "Tabs" (Top Session Tabs + Center), and "Three-pane"; run `:layout auto` to restore adaptive sizing, and press `b` to toggle the right pane between `Flow + Bus` and `Project`.
 - **Center Views**: Press `Tab` (or `F` for Flow) to cycle across the main views:
   1. **Overview**: Real-time streaming transcript with Markdown rendering (headers, lists, tables, code blocks).
   2. **Diff**: Real-time colored Git Diff view with inline review support.
@@ -359,9 +359,9 @@ Every structured agent session is automatically injected with a stdio MCP server
 | `!` | Enter **Shell Command mode** (run shell commands directly in the selected session's workspace `!<cmd>`) |
 | `n` | Create new session (select Agent, Model, input Prompt; supports `Ctrl-R` for Role, `Ctrl-T` for Worktree, `Ctrl-F` for Effort) |
 | `i` / `Enter` | Focus input box to send prompt (supports `@peer` and `#channel` routing) |
-| `j` / `k` or `↑` / `↓` | Select projects (`Projects`), sessions (`Sessions`), and ended fold (`Ended`) in the left sidebar; move line cursor in Diff; select task in Tasks view |
-| `p` | Toggle keyboard focus between `Projects` and `Sessions` in the left sidebar (opens project picker if no other projects exist) |
-| `l` / `→` / `h` / `←` / `Space` | Expand (`l` / `→`) or collapse (`h` / `←`) ended (`▸ Ended (N)`) and other-project rows in the sidebar (`Space` toggles) |
+| `j` / `k` or `↑` / `↓` | Select the project switcher (`Project`), sessions (`Sessions`), and ended fold (`Ended`) in the left sidebar; move line cursor in Diff; select task in Tasks view |
+| `p` (or click `Project (N)`) | Open the mouse-enabled **Project Picker** overlay (All Projects + recency-sorted projects with live/total counts, search filter, scrollbar, click to switch, wheel to scroll, click outside to close) |
+| `l` / `→` / `h` / `←` / `Space` | Expand (`l` / `→`) or collapse (`h` / `←`) the ended fold (`▸ Ended (N)`) in the sidebar (`Space` toggles) |
 | `[` / `]` | Jump to previous / next session |
 | `Ctrl-K` | **Jump-Anywhere**: Fuzzy search and jump to any session |
 | `Space ,` (or `:settings`) | Open **Settings panel** (toggle default Agent, Model, Effort, Worktree, Web version support, etc.) |
@@ -377,6 +377,7 @@ Every structured agent session is automatically injected with a stdio MCP server
 | `O` (or `:tools`) | Fold / unfold tool calls (consecutive successful calls are folded by default) |
 | `f` (or `:find <text>`) | **Incremental search** in transcript or diff (`Enter`/`↓` next, `↑` previous, `Esc` exit) |
 | Mouse Drag | Select text in center pane; release to copy via **OSC 52** |
+| Mouse Wheel | Scroll `Sessions` when over the left sidebar, scroll picker lists when a picker overlay is open, or scroll the center pane |
 | `Y` (or `/copy`) | Copy current center pane content (excluding borders and sidebars) |
 | `F2` | Toggle mouse capture mode (disable to use native terminal selection, or use `Shift`+Drag) |
 | `PgUp` / `PgDn` | Scroll transcript up / down (pauses auto-scroll) |
