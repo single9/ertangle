@@ -6199,24 +6199,61 @@ fn other_project_summary_rows_in_sidebar() {
     let summaries = app.other_project_summaries();
     assert_eq!(summaries, vec![("beta".to_string(), 1, 1)]);
 
-    let (_, text) = render_size(&mut app, 120, 40);
-    assert!(text.contains("Projects"), "projects panel title: {text}");
+    let (_, text) = render_size(&mut app, 160, 40);
+    assert!(text.contains("Project (2)"), "switcher title: {text}");
+    assert!(text.contains("p · [▾]"), "switcher affordance: {text}");
     assert!(text.contains("Sessions"), "sessions panel title: {text}");
     assert!(
-        text.contains("● alpha (1 live / 1) ✓"),
-        "active project row: {text}"
+        squash(&text).contains(&squash("● alpha (1 live / 1) · 他案 1 live")),
+        "active project + other-project badge: {text}"
     );
-    assert!(text.contains("○ beta (1 live / 1)"), "summary row: {text}");
-    assert!(
-        squash(&text).contains(&squash("p 聚焦 · P 全部 · Space P")),
-        "hint row: {text}"
-    );
+    // The compact switcher no longer lists other projects as rows.
+    assert!(!text.contains("○ beta"), "no per-project rows: {text}");
+    assert_eq!(app.projects_area.height, 3, "switcher is 3 rows tall");
     // Selection stays on the first session in the current project.
     assert_eq!(app.selected, 0);
 
     // When scope_here is false, other_project_summaries is empty.
     app.scope_here = false;
     assert!(app.other_project_summaries().is_empty());
+}
+
+fn click_at(column: u16, row: u16) -> MouseEvent {
+    MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    }
+}
+
+fn wheel_at(up: bool, column: u16, row: u16) -> MouseEvent {
+    MouseEvent {
+        kind: if up {
+            MouseEventKind::ScrollUp
+        } else {
+            MouseEventKind::ScrollDown
+        },
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    }
+}
+
+/// Row index of the picker item whose value is `value`.
+fn picker_index(app: &App, value: &str) -> usize {
+    app.picker
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .position(|(_, v)| v == value)
+        .unwrap()
+}
+
+/// Screen row of picker item `idx` (requires a render after opening the picker).
+fn picker_row(app: &App, idx: usize) -> u16 {
+    app.picker_list_y + (idx - app.picker_list_start) as u16
 }
 
 #[test]
@@ -6238,26 +6275,45 @@ fn t110_clicking_projects_panel_switches_project_and_toggles_scope() {
     let _ = render_size(&mut app, 120, 40);
     let (mut w, _peer) = pair_writer();
 
-    // Row 0 is "All Projects", row 1 is alpha, row 2 is beta.
-    // Click row 2 in Projects (beta) -> switches home_project to /work/beta.
-    let click_beta = MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: app.projects_area.x + 2,
-        row: app.projects_area.y + 3,
-        modifiers: KeyModifiers::NONE,
-    };
-    handle_mouse(&mut app, &mut w, click_beta).unwrap();
+    // Clicking anywhere on the compact switcher opens the project picker.
+    let (px, py) = (app.projects_area.x + 2, app.projects_area.y + 1);
+    handle_mouse(&mut app, &mut w, click_at(px, py)).unwrap();
+    assert_eq!(app.mode, Mode::Pick);
+    assert!(matches!(
+        app.picker.as_ref().map(|p| &p.stage),
+        Some(crate::menu::PickStage::Project)
+    ));
+
+    // Clicking the beta row in the picker confirms it (root missing locally -> listed fallback).
+    let _ = render_size(&mut app, 120, 40);
+    let beta = picker_index(&app, "/work/beta");
+    let row = picker_row(&app, beta);
+    let ev = click_at(app.picker_area.x + 4, row);
+    handle_mouse(&mut app, &mut w, ev).unwrap();
+    assert_eq!(app.mode, Mode::Normal);
+    assert!(app.picker.is_none());
     assert_eq!(app.home_project, "/work/beta");
     assert!(app.scope_here);
 
-    // Click row 0 in Projects (All Projects) -> toggles to All Projects mode.
-    let click_top = MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: app.projects_area.x + 2,
-        row: app.projects_area.y + 1,
-        modifiers: KeyModifiers::NONE,
-    };
-    handle_mouse(&mut app, &mut w, click_top).unwrap();
+    // Reopen and click "All Projects" (row 0) -> switches to All Projects mode.
+    let _ = render_size(&mut app, 120, 40);
+    handle_mouse(&mut app, &mut w, click_at(px, py)).unwrap();
+    let _ = render_size(&mut app, 120, 40);
+    let all = picker_index(&app, crate::menu::ALL_PROJECTS_VALUE);
+    assert_eq!(all, 0);
+    let row = picker_row(&app, all);
+    let ev = click_at(app.picker_area.x + 4, row);
+    handle_mouse(&mut app, &mut w, ev).unwrap();
+    assert!(!app.scope_here);
+    assert_eq!(app.mode, Mode::Normal);
+
+    // Picking "All Projects" again keeps All Projects (no toggling back).
+    handle_mouse(&mut app, &mut w, click_at(px, py)).unwrap();
+    let _ = render_size(&mut app, 120, 40);
+    assert_eq!(app.picker.as_ref().unwrap().cursor, 0);
+    let row = picker_row(&app, 0);
+    let ev = click_at(app.picker_area.x + 4, row);
+    handle_mouse(&mut app, &mut w, ev).unwrap();
     assert!(!app.scope_here);
 }
 
@@ -6612,23 +6668,13 @@ fn t87_sidebar_keyboard_navigation_and_focus() {
     assert_eq!(app.selected, 0);
     assert_eq!(app.sidebar_focus, None);
 
-    // Moving up at session 0 enters Projects at the bottom row (beta = index 2).
+    // Moving up at session 0 focuses the compact project switcher; further up stays there.
     handle_key(&mut app, &mut w, kev(KeyCode::Char('k'))).unwrap();
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::OtherProject(2)));
+    assert_eq!(app.sidebar_focus, Some(SidebarFocus::ProjectSwitcher));
+    handle_key(&mut app, &mut w, kev(KeyCode::Char('k'))).unwrap();
+    assert_eq!(app.sidebar_focus, Some(SidebarFocus::ProjectSwitcher));
 
-    // Moving up reaches alpha (1) then All Projects (0), and stops at 0.
-    handle_key(&mut app, &mut w, kev(KeyCode::Char('k'))).unwrap();
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::OtherProject(1)));
-    handle_key(&mut app, &mut w, kev(KeyCode::Char('k'))).unwrap();
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::OtherProject(0)));
-    handle_key(&mut app, &mut w, kev(KeyCode::Char('k'))).unwrap();
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::OtherProject(0)));
-
-    // Moving down through Projects returns to session 0.
-    handle_key(&mut app, &mut w, kev(KeyCode::Char('j'))).unwrap();
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::OtherProject(1)));
-    handle_key(&mut app, &mut w, kev(KeyCode::Char('j'))).unwrap();
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::OtherProject(2)));
+    // Moving down from the switcher returns to session 0.
     handle_key(&mut app, &mut w, kev(KeyCode::Char('j'))).unwrap();
     assert_eq!(app.sidebar_focus, None);
     assert_eq!(app.selected, 0);
@@ -6646,10 +6692,15 @@ fn t87_sidebar_keyboard_navigation_and_focus() {
     assert_eq!(app.sidebar_focus, None);
     assert_eq!(app.selected, 0);
 
-    // 'p' toggles focus between Sessions and Projects (focusing active project row 1).
+    // 'p' opens the project picker directly; Esc closes it.
     handle_key(&mut app, &mut w, kev(KeyCode::Char('p'))).unwrap();
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::OtherProject(1)));
-    handle_key(&mut app, &mut w, kev(KeyCode::Char('p'))).unwrap();
+    assert_eq!(app.mode, Mode::Pick);
+    assert!(matches!(
+        app.picker.as_ref().map(|p| &p.stage),
+        Some(crate::menu::PickStage::Project)
+    ));
+    handle_key(&mut app, &mut w, kev(KeyCode::Esc)).unwrap();
+    assert_eq!(app.mode, Mode::Normal);
     assert_eq!(app.sidebar_focus, None);
 
     // Esc clears sidebar_focus if active.
@@ -6708,11 +6759,18 @@ fn t87_sidebar_activation_and_project_switch() {
     handle_key(&mut app, &mut w, kev(KeyCode::Char('h'))).unwrap();
     assert!(!app.show_ended);
 
-    // Navigate up from EndedFold -> session 0 -> OtherProject(2) (beta) and activate with Enter.
+    // Navigate up from EndedFold -> session 0 -> ProjectSwitcher and open the picker with Enter.
     handle_key(&mut app, &mut w, kev(KeyCode::Char('k'))).unwrap();
     assert_eq!(app.sidebar_focus, None);
     handle_key(&mut app, &mut w, kev(KeyCode::Char('k'))).unwrap();
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::OtherProject(2)));
+    assert_eq!(app.sidebar_focus, Some(SidebarFocus::ProjectSwitcher));
+    handle_key(&mut app, &mut w, kev(KeyCode::Enter)).unwrap();
+    assert_eq!(app.mode, Mode::Pick);
+    assert_eq!(app.sidebar_focus, None);
+
+    // Choose beta in the picker with the keyboard.
+    let beta = picker_index(&app, "/work/beta");
+    app.picker.as_mut().unwrap().cursor = beta;
     handle_key(&mut app, &mut w, kev(KeyCode::Enter)).unwrap();
     assert_eq!(app.home_project, "/work/beta");
     assert_eq!(app.sidebar_focus, None);
@@ -6746,11 +6804,15 @@ fn t87_sidebar_zero_live_sessions_navigation() {
     handle_key(&mut app, &mut w, kev(KeyCode::Down)).unwrap();
     assert_eq!(app.sidebar_focus, Some(SidebarFocus::EndedFold));
 
-    // Up from EndedFold when live sessions is 0 navigates into OtherProject(2) (beta).
+    // Up from EndedFold when live sessions is 0 focuses the project switcher.
     handle_key(&mut app, &mut w, kev(KeyCode::Up)).unwrap();
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::OtherProject(2)));
+    assert_eq!(app.sidebar_focus, Some(SidebarFocus::ProjectSwitcher));
 
-    // Activating switches project to /work/beta.
+    // Activating opens the project picker; choosing beta switches project.
+    handle_key(&mut app, &mut w, kev(KeyCode::Enter)).unwrap();
+    assert_eq!(app.mode, Mode::Pick);
+    let beta = picker_index(&app, "/work/beta");
+    app.picker.as_mut().unwrap().cursor = beta;
     handle_key(&mut app, &mut w, kev(KeyCode::Enter)).unwrap();
     assert_eq!(app.home_project, "/work/beta");
     assert_eq!(app.sidebar_focus, None);
@@ -7888,39 +7950,193 @@ fn question_picker_long_question_stays_readable_and_scrolls() {
     assert!(text.contains("HEADERX"), "{text}");
 }
 
-#[test]
-fn t111_projects_panel_scrolls_to_keep_active_project_visible() {
+/// App with `n` busy sessions, each in its own project `/work/pNN`.
+fn many_projects_app(n: usize) -> App {
     let mut app = sample_app(&["echo 1"]);
     let template = app.state.sessions.get("ses_test").unwrap().clone();
     app.state.sessions.clear();
-    for i in 1..=8 {
+    app.recent_projects.clear();
+    for i in 1..=n {
         let mut s = template.clone();
         s.id = format!("ses_p{i:02}");
         s.cwd = format!("/work/p{i:02}");
         s.label = format!("worker-{i:02}");
+        s.created_ms = i as u64;
         s.status = SessionStatus::Busy;
         app.state.sessions.insert(s.id.clone(), s);
     }
+    app
+}
 
-    // Active project at the bottom (row 8) exceeds the 5-row Projects viewport.
+#[test]
+fn t111_projects_panel_scrolls_to_keep_active_project_visible() {
+    let mut app = many_projects_app(8);
+    // The compact switcher always shows the active project, however many projects exist.
     app.scope_here = true;
     app.home_project = "/work/p08".into();
     app.sidebar_focus = None;
-    let (_, text) = render_size(&mut app, 120, 40);
+    let (_, text) = render_size(&mut app, 160, 40);
+    assert!(text.contains("Project (8)"), "total count: {text}");
     assert!(
-        text.contains("● p08 (1 live / 1) ✓"),
-        "active out-of-range project should be scrolled into view: {text}"
+        squash(&text).contains(&squash("● p08 (1 live / 1) · 他案 7 live")),
+        "active project with other-live badge: {text}"
     );
-    assert!(app.projects_offset > 0);
 
-    // Switching to All Projects (row 0) scrolls back up to show row 0.
+    // All Projects mode shows the aggregate counts.
     app.scope_here = false;
-    let (_, text) = render_size(&mut app, 120, 40);
-    assert_eq!(app.projects_offset, 0);
+    let (_, text) = render_size(&mut app, 160, 40);
     assert!(
-        text.contains("✓"),
-        "All Projects checkmark should be visible: {text}"
+        squash(&text).contains(&squash("● 全部專案 (8 live / 8)")),
+        "All Projects row: {text}"
     );
+}
+
+#[test]
+fn t112_switcher_focus_highlights_row_and_badge_truncates() {
+    let mut app = many_projects_app(3);
+    app.scope_here = true;
+    app.home_project = "/work/p01".into();
+    app.sidebar_focus = Some(SidebarFocus::ProjectSwitcher);
+    let (term, _) = render_size(&mut app, 160, 40);
+    let area = app.projects_area;
+    let buf = term.backend().buffer();
+    assert!(buf[(area.x + 2, area.y + 1)]
+        .modifier
+        .contains(Modifier::REVERSED));
+
+    // A very narrow switcher drops the badge instead of overflowing the border.
+    let mut term = Terminal::new(TestBackend::new(16, 3)).unwrap();
+    term.draw(|f| {
+        crate::draw::draw_sessions(f, Rect::new(0, 0, 16, 8), &mut app);
+    })
+    .unwrap();
+    let row = row_text(&term, 1);
+    assert!(!row.contains("他案"), "badge dropped when narrow: {row}");
+}
+
+#[test]
+fn t112_project_picker_lists_all_projects_recency_and_counts() {
+    let mut app = many_projects_app(3);
+    app.switch_to_project_root("/work/p01", "p01");
+    app.switch_to_project_root("/work/p03", "p03");
+    crate::menu::start_project_picker(&mut app);
+    let p = app.picker.as_ref().unwrap();
+    let (label0, value0) = &p.items[0];
+    assert_eq!(value0, crate::menu::ALL_PROJECTS_VALUE);
+    assert!(label0.contains("全部專案") && label0.contains("(3 live / 3)"));
+    assert!(
+        !label0.contains('✓'),
+        "All Projects is not active: {label0}"
+    );
+    let pos = |v: &str| p.items.iter().position(|(_, x)| x == v).unwrap();
+    assert!(pos("/work/p03") < pos("/work/p01"));
+    assert!(pos("/work/p01") < pos("/work/p02"));
+    let active = &p.items[pos("/work/p03")].0;
+    assert!(active.contains('✓') && active.contains("(1 live / 1)"));
+    assert_eq!(
+        p.cursor,
+        pos("/work/p03"),
+        "cursor starts on the active project"
+    );
+
+    // In All Projects mode the cursor starts on row 0, which carries the check mark.
+    app.picker = None;
+    app.scope_here = false;
+    crate::menu::start_project_picker(&mut app);
+    let p = app.picker.as_ref().unwrap();
+    assert_eq!(p.cursor, 0);
+    assert!(p.items[0].0.contains('✓'));
+}
+
+#[test]
+fn t112_project_picker_shows_range_and_scrollbar_when_overflowing() {
+    let mut app = many_projects_app(30);
+    app.scope_here = false;
+    crate::menu::start_project_picker(&mut app);
+    let total = app.picker.as_ref().unwrap().visible().len();
+    let (term, text) = render_size(&mut app, 120, 40);
+    assert!(app.picker_list_rows > 0 && app.picker_list_rows < total);
+    assert!(
+        text.contains(&format!("1–{}/{total}", app.picker_list_rows)),
+        "visible range in title: {text}"
+    );
+    let area = app.picker_area;
+    let sb_x = area.x + area.width - 1;
+    let buf = term.backend().buffer();
+    let thumb = (app.picker_list_y..app.picker_list_y + app.picker_list_rows as u16)
+        .any(|y| buf[(sb_x, y)].symbol() == "█");
+    assert!(thumb, "scrollbar thumb on the right border");
+
+    // A short list shows the total count without a range.
+    let mut small = many_projects_app(2);
+    small.scope_here = false;
+    crate::menu::start_project_picker(&mut small);
+    let n = small.picker.as_ref().unwrap().visible().len();
+    let (_, text) = render_size(&mut small, 120, 40);
+    assert!(
+        text.contains(&format!("({n})")),
+        "total count in title: {text}"
+    );
+}
+
+#[test]
+fn t112_picker_mouse_wheel_scrolls_cursor_and_outside_click_dismisses() {
+    let mut app = many_projects_app(3);
+    app.scope_here = false;
+    let (mut w, _peer) = pair_writer();
+    let _ = render_size(&mut app, 120, 40);
+    let sessions = app.sessions_area;
+    let transcript_before = app.transcript_offset;
+    crate::menu::start_project_picker(&mut app);
+    let _ = render_size(&mut app, 120, 40);
+    let (cx, cy) = (app.picker_area.x + 2, app.picker_area.y + 2);
+
+    // Wheel moves the picker cursor, clamped at both ends; nothing else scrolls.
+    handle_mouse(&mut app, &mut w, wheel_at(false, cx, cy)).unwrap();
+    assert_eq!(app.picker.as_ref().unwrap().cursor, 1);
+    for _ in 0..10 {
+        handle_mouse(&mut app, &mut w, wheel_at(false, cx, cy)).unwrap();
+    }
+    let last = app.picker.as_ref().unwrap().visible().len() - 1;
+    assert_eq!(app.picker.as_ref().unwrap().cursor, last);
+    handle_mouse(&mut app, &mut w, wheel_at(true, cx, cy)).unwrap();
+    assert_eq!(app.picker.as_ref().unwrap().cursor, last - 1);
+    assert_eq!(app.transcript_offset, transcript_before);
+    assert_eq!(app.selected, 0);
+
+    // Clicking the picker border (inside, but not on a row) keeps it open.
+    let ev = click_at(cx, app.picker_area.y);
+    handle_mouse(&mut app, &mut w, ev).unwrap();
+    assert_eq!(app.mode, Mode::Pick);
+
+    // Clicking a session row outside the overlay only dismisses the picker.
+    let selected_before = app.selected;
+    let row = sessions.y + 2;
+    handle_mouse(&mut app, &mut w, click_at(sessions.x + 2, row)).unwrap();
+    assert!(app.picker.is_none());
+    assert_eq!(app.mode, Mode::Normal);
+    assert_eq!(app.selected, selected_before, "no click bleed-through");
+    assert!(!app.scope_here, "scope unchanged");
+}
+
+#[test]
+fn t112_mouse_wheel_over_sessions_moves_selection() {
+    let mut app = sample_app(&["echo 1"]);
+    add_session(&mut app, "ses_b", "second", 2);
+    add_session(&mut app, "ses_c", "third", 3);
+    let (mut w, _peer) = pair_writer();
+    let _ = render_size(&mut app, 120, 40);
+    let area = app.sessions_area;
+    assert!(area.width > 0);
+    let (x, y) = (area.x + 2, area.y + 2);
+    let before = app.transcript_offset;
+    handle_mouse(&mut app, &mut w, wheel_at(false, x, y)).unwrap();
+    assert_eq!(app.selected, 1);
+    handle_mouse(&mut app, &mut w, wheel_at(false, x, y)).unwrap();
+    assert_eq!(app.selected, 2);
+    handle_mouse(&mut app, &mut w, wheel_at(true, x, y)).unwrap();
+    assert_eq!(app.selected, 1);
+    assert_eq!(app.transcript_offset, before, "center view does not scroll");
 }
 
 #[test]

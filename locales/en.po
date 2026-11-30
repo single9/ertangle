@@ -2378,20 +2378,12 @@ msgid "版面：自動"
 msgstr "Layout: auto"
 
 #: crates/ertangle-tui/src/app.rs
-msgid "已聚焦 Projects：j/k 選擇 · Enter 切換 · p 返回"
-msgstr "Projects focused: j/k select · Enter switch · p back"
-
-#: crates/ertangle-tui/src/app.rs
 msgid "已展開已結束的 session，E 摺疊"
 msgstr "Ended sessions expanded, E to collapse"
 
 #: crates/ertangle-tui/src/app.rs
 msgid "已摺疊已結束的 session ({n})，E 展開"
 msgstr "Ended sessions collapsed ({n}), E to expand"
-
-#: crates/ertangle-tui/src/app.rs
-msgid "已切換至全部專案"
-msgstr "Switched to all projects"
 
 #: crates/ertangle-tui/src/app.rs
 msgid "已切換專案：{project}"
@@ -3374,7 +3366,7 @@ msgstr "Press Esc, Enter, Space or q to close"
 msgid "本專案"
 msgstr "This project"
 
-#: crates/ertangle-tui/src/draw.rs
+#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/menu.rs
 msgid "全部專案"
 msgstr "All projects"
 
@@ -3483,12 +3475,16 @@ msgid "⏸暫停跟隨"
 msgstr "⏸not following"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " Projects "
-msgstr " Projects "
+msgid " · 他案 {n} live"
+msgstr " · +{n} live elsewhere"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " p 聚焦 · P 全部 · Space P "
-msgstr " p focus · P all · Space P "
+msgid " Project "
+msgstr " Project "
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " Project ({n}) "
+msgstr " Project ({n}) "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "已結束 ({n})"
@@ -4436,12 +4432,12 @@ msgid "目前沒有作用中的 session，要如何處理這則 prompt？"
 msgstr "No active session selected. How should this prompt be handled?"
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "沒有可用的專案清單"
-msgstr "No projects available"
-
-#: crates/ertangle-tui/src/menu.rs
 msgid "選擇專案 (Enter 確認 · Esc 取消)"
 msgstr "Select project (Enter confirms · Esc cancels)"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "已切換至全部專案"
+msgstr "Switched to all projects"
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "已要求交接給 {target} (舊 session 會停止，新 agent 沿用同一個工作目錄)"
@@ -5167,6 +5163,18 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "已聚焦 Projects：j/k 選擇 · Enter 切換 · p 返回"
+#~ msgstr "Projects focused: j/k select · Enter switch · p back"
+
+#~ msgid " Projects "
+#~ msgstr " Projects "
+
+#~ msgid " p 聚焦 · P 全部 · Space P "
+#~ msgstr " p focus · P all · Space P "
+
+#~ msgid "沒有可用的專案清單"
+#~ msgstr "No projects available"
 
 #~ msgid "{agent} 的預設 model (清單載入中…)"
 #~ msgstr "{agent} model (loading…)"

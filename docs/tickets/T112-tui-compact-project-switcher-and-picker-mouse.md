@@ -1,6 +1,6 @@
 # T112: TUI compact project switcher and mouse-enabled project picker
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 | Scope: `crates/ertangle-tui` | Depends on: T110
 

@@ -2361,20 +2361,12 @@ msgstr ""
 msgid "版面：自動"
 msgstr ""
 
-#: crates/ertangle-tui/src/app.rs
-msgid "已聚焦 Projects：j/k 選擇 · Enter 切換 · p 返回"
-msgstr ""
-
 #: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/app.rs
 msgid "已展開已結束的 session，E 摺疊"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/app.rs
 msgid "已摺疊已結束的 session ({n})，E 展開"
-msgstr ""
-
-#: crates/ertangle-tui/src/app.rs
-msgid "已切換至全部專案"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/app.rs
@@ -3357,7 +3349,7 @@ msgstr ""
 msgid "本專案"
 msgstr ""
 
-#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs
+#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/menu.rs
 msgid "全部專案"
 msgstr ""
 
@@ -3466,11 +3458,15 @@ msgid "⏸暫停跟隨"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " Projects "
+msgid " · 他案 {n} live"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " p 聚焦 · P 全部 · Space P "
+msgid " Project "
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " Project ({n}) "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -4419,11 +4415,11 @@ msgid "目前沒有作用中的 session，要如何處理這則 prompt？"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "沒有可用的專案清單"
+msgid "選擇專案 (Enter 確認 · Esc 取消)"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "選擇專案 (Enter 確認 · Esc 取消)"
+msgid "已切換至全部專案"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs

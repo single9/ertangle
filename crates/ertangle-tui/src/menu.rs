@@ -1758,58 +1758,82 @@ pub(crate) fn start_no_session_prompt(app: &mut App, text: String, attachments: 
     app.mode = Mode::Pick;
 }
 
-/// `:project` / `:project open`: list configured and observed project roots, then switch to the chosen one.
+/// Sentinel picker value for the "All Projects" row of `PickStage::Project`.
+pub(crate) const ALL_PROJECTS_VALUE: &str = "__all_projects__";
+
+/// `:project` / `:project open` / `p`: list "All Projects" plus every known project root
+/// (recency-first, with live/total counts), then switch to the chosen one.
 pub(crate) fn start_project_picker(app: &mut App) {
     let global_dir = ertangle_daemon::config_dir();
     let cfg = ertangle_daemon::config::Config::load(&global_dir, &app.active_project);
 
-    let mut roots: Vec<String> = Vec::new();
-    let mut add_root = |r: &str| {
+    // `all_project_roots()` is already ordered by recency and carries counts.
+    let mut rows: Vec<(String, usize, usize)> = app
+        .all_project_roots()
+        .into_iter()
+        .map(|(root, _, live, total)| (root, live, total))
+        .filter(|(root, _, _)| !root.trim().is_empty())
+        .collect();
+    let mut extra: Vec<&str> = cfg.tui.projects.iter().map(String::as_str).collect();
+    extra.extend(
+        app.state
+            .archived_sessions
+            .values()
+            .map(|s| s.project_root()),
+    );
+    for h in app.hosts.values() {
+        extra.extend(h.state.sessions.values().map(|s| s.project_root()));
+        extra.extend(h.state.archived_sessions.values().map(|s| s.project_root()));
+    }
+    for r in extra {
         let trimmed = r.trim();
-        if !trimmed.is_empty() && !roots.iter().any(|existing| existing == trimmed) {
-            roots.push(trimmed.to_string());
+        if !trimmed.is_empty() && !rows.iter().any(|(existing, _, _)| existing == trimmed) {
+            rows.push((trimmed.to_string(), 0, 0));
+        }
+    }
+
+    let (all_live, all_total) = rows
+        .iter()
+        .fold((0, 0), |(l, t), &(_, live, total)| (l + live, t + total));
+    let counts = |live: usize, total: usize| {
+        if live > 0 {
+            format!("({live} live / {total})")
+        } else {
+            format!("({total})")
         }
     };
+    let mark = |active: bool| if active { "✓" } else { " " };
 
-    add_root(&app.home_project);
-    for r in &cfg.tui.projects {
-        add_root(r);
+    let all_roots_refs: Vec<&str> = rows.iter().map(|(r, _, _)| r.as_str()).collect();
+    let mut items: Vec<(String, String)> = Vec::with_capacity(rows.len() + 1);
+    items.push((
+        format!(
+            "{} {:<16} {}",
+            mark(!app.scope_here),
+            tr!("全部專案"),
+            counts(all_live, all_total)
+        ),
+        ALL_PROJECTS_VALUE.to_string(),
+    ));
+    for (r, live, total) in &rows {
+        let pname = crate::app::project_name(r, &all_roots_refs);
+        let active = app.scope_here && r == &app.home_project;
+        let label = format!(
+            "{} {:<16} {:<14} {r}",
+            mark(active),
+            pname,
+            counts(*live, *total)
+        );
+        items.push((label, r.clone()));
     }
-    for s in app.state.sessions.values() {
-        add_root(s.project_root());
-    }
-    for s in app.state.archived_sessions.values() {
-        add_root(s.project_root());
-    }
-    for h in app.hosts.values() {
-        for s in h.state.sessions.values() {
-            add_root(s.project_root());
-        }
-        for s in h.state.archived_sessions.values() {
-            add_root(s.project_root());
-        }
-    }
-
-    if roots.is_empty() {
-        app.status = tr!("沒有可用的專案清單");
-        return;
-    }
-
-    let all_roots_refs: Vec<&str> = roots.iter().map(|s| s.as_str()).collect();
-    let items: Vec<(String, String)> = roots
-        .iter()
-        .map(|r| {
-            let pname = crate::app::project_name(r, &all_roots_refs);
-            let is_curr = r == &app.home_project;
-            let mark = if is_curr { "* " } else { "  " };
-            let label = format!("{mark}{:<16} {r}", pname);
-            (label, r.clone())
-        })
-        .collect();
-    let cursor = items
-        .iter()
-        .position(|(_, path)| path == &app.home_project)
-        .unwrap_or(0);
+    let cursor = if app.scope_here {
+        items
+            .iter()
+            .position(|(_, path)| path == &app.home_project)
+            .unwrap_or(0)
+    } else {
+        0
+    };
 
     app.picker = Some(Picker {
         stage: PickStage::Project,
@@ -1826,6 +1850,36 @@ pub(crate) fn start_project_picker(app: &mut App) {
         load_error: None,
     });
     app.mode = Mode::Pick;
+}
+
+/// Switch the view to "All Projects" scope and reset per-project view state.
+fn switch_to_all_projects(app: &mut App) {
+    app.scope_here = false;
+    app.sidebar_focus = None;
+    app.selected = 0;
+    app.selection = None;
+    app.md_cache = None;
+    app.rebuild_pending = true;
+    app.clamp_selection();
+    app.status = tr!("已切換至全部專案");
+}
+
+/// Confirm the picker row under `picker.cursor` exactly like the keyboard would
+/// (used by mouse clicks): multi-select questions toggle the row, everything else confirms.
+pub(crate) fn confirm_picker_selection(app: &mut App, writer: &mut HostRouter) -> Result<()> {
+    let multi = matches!(
+        app.picker.as_ref().map(|p| &p.stage),
+        Some(PickStage::Question {
+            multi_select: true,
+            ..
+        })
+    );
+    let code = if multi {
+        KeyCode::Char(' ')
+    } else {
+        KeyCode::Enter
+    };
+    handle_pick_key(app, writer, KeyEvent::new(code, KeyModifiers::NONE))
 }
 
 pub(crate) fn finish_picker(
@@ -2300,6 +2354,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                     }
                 }
                 PickStage::Project => {
+                    let from_list = chosen.is_some();
                     let chosen_path = if chosen.is_some() {
                         chosen
                     } else if !custom.is_empty() {
@@ -2309,10 +2364,21 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                     };
                     app.picker = None;
                     app.mode = Mode::Normal;
-                    if let Some(target) = chosen_path {
-                        if let Err(err) = app.set_active_project(std::path::Path::new(&target)) {
-                            app.status = err;
-                        }
+                    match chosen_path {
+                        Some(target) if target == ALL_PROJECTS_VALUE => switch_to_all_projects(app),
+                        Some(target) => match app.set_active_project(Path::new(&target)) {
+                            Ok(()) => {
+                                app.sidebar_focus = None;
+                                app.clamp_selection();
+                            }
+                            // Listed roots may live on another host and not exist locally.
+                            Err(_) if from_list => {
+                                let name = crate::app::project_name(&target, &[]);
+                                app.switch_to_project_root(&target, &name);
+                            }
+                            Err(err) => app.status = err,
+                        },
+                        None => {}
                     }
                 }
                 PickStage::Directory { current } => {

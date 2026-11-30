@@ -43,6 +43,10 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     // 隱藏的欄位要清掉區域，避免滑鼠命中上一次的位置。
     app.projects_area = Rect::default();
     app.sessions_area = Rect::default();
+    app.picker_area = Rect::default();
+    app.picker_list_y = 0;
+    app.picker_list_start = 0;
+    app.picker_list_rows = 0;
     app.tab_areas.clear();
     app.grid_areas.clear();
     app.tasks_area = Rect::default();
@@ -831,16 +835,48 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
         )));
     }
     f.render_widget(ratatui::widgets::Clear, area);
+    let total = vis.len();
+    let overflow = total > room;
+    let shown = total.saturating_sub(start).min(room);
+    let title = if overflow {
+        format!(" {} {}–{}/{total} ", p.title, start + 1, start + shown)
+    } else if total > 0 {
+        format!(" {} ({total}) ", p.title)
+    } else {
+        format!(" {} ", p.title)
+    };
     let mut block = Block::default()
         .borders(Borders::ALL)
         .border_style(Style::default().fg(Color::Cyan))
-        .title(format!(" {} ", p.title));
+        .title(title);
     if let Some(hint) = p.hint() {
         block = block.title_bottom(
             Line::styled(format!(" {hint} "), Style::default().fg(Color::DarkGray)).right_aligned(),
         );
     }
     f.render_widget(Paragraph::new(lines).block(block), area);
+    if overflow {
+        let list_y = area.y + 1 + header_lines;
+        let mut sb_state = ScrollbarState::new(total.saturating_sub(room)).position(start);
+        let sb_area = Rect {
+            x: area.x + area.width.saturating_sub(1),
+            y: list_y,
+            width: 1,
+            height: (room as u16).min(area.height.saturating_sub(1 + header_lines + 1)),
+        };
+        f.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .begin_symbol(None)
+                .end_symbol(None),
+            sb_area,
+            &mut sb_state,
+        );
+    }
+    // Record the overlay geometry so mouse clicks can hit-test picker rows.
+    app.picker_area = area;
+    app.picker_list_y = area.y + 1 + header_lines;
+    app.picker_list_start = start;
+    app.picker_list_rows = shown;
 }
 
 /// 依顯示寬度折行 (CJK 佔兩欄)；保留原有換行。
@@ -1637,129 +1673,84 @@ fn draw_projects(f: &mut TuiFrame, area: Rect, app: &mut App) {
         all_total += total;
     }
 
-    let mut items: Vec<ListItem> = Vec::with_capacity(1 + projects.len());
-
-    // Row 0: All Projects (active when `!app.scope_here`).
-    let all_active = !app.scope_here;
-    let all_counts = format_project_counts(all_live, all_total);
-    let all_label = tr!("全部專案");
-    let all_suffix_w = if all_active { 2 } else { 0 };
-    let max_all = inner_w
-        .saturating_sub(all_counts.len() + 3 + all_suffix_w)
-        .max(1);
-    let mut all_spans = vec![
-        Span::styled(
-            if all_active { "● " } else { "○ " },
-            Style::default().fg(Color::Cyan),
-        ),
-        Span::styled(
-            truncate_width(&all_label, max_all),
-            if all_active {
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(Color::Gray)
-            },
-        ),
-        Span::styled(
-            format!(" {all_counts}"),
-            Style::default().fg(Color::DarkGray),
-        ),
-    ];
-    if all_active {
-        all_spans.push(Span::styled(
-            " ✓",
-            Style::default()
-                .fg(Color::Green)
-                .add_modifier(Modifier::BOLD),
-        ));
-    }
-    items.push(ListItem::new(Line::from(all_spans)));
-
-    let active_idx = if !app.scope_here {
-        Some(0)
-    } else {
-        projects
+    let spans = if app.scope_here {
+        let (live, total) = projects
             .iter()
-            .position(|(root, _, _, _)| root == &app.home_project)
-            .map(|i| i + 1)
-    };
-
-    // Rows 1..=N: projects in fixed alphabetical order; active one is marked in place.
-    for (root, name, live, total) in projects {
-        let is_active = app.scope_here && root == app.home_project;
-        let counts = format_project_counts(live, total);
-        let suffix_w = if is_active { 2 } else { 0 };
-        let max_name = inner_w.saturating_sub(counts.len() + 3 + suffix_w).max(1);
-        let name_style = if is_active {
-            Style::default().add_modifier(Modifier::BOLD)
-        } else if live > 0 {
-            Style::default().fg(Color::Gray)
-        } else {
-            Style::default().fg(Color::DarkGray)
-        };
-        let mut spans = vec![
-            Span::styled(
-                if is_active { "● " } else { "○ " },
-                Style::default().fg(project_color(&root)),
-            ),
-            Span::styled(truncate_width(&name, max_name), name_style),
-            Span::styled(format!(" {counts}"), Style::default().fg(Color::DarkGray)),
-        ];
-        if is_active {
-            spans.push(Span::styled(
-                " ✓",
-                Style::default()
-                    .fg(Color::Green)
-                    .add_modifier(Modifier::BOLD),
-            ));
-        }
-        items.push(ListItem::new(Line::from(spans)));
-    }
-
-    let mut list_state = ListState::default();
-    if let Some(SidebarFocus::OtherProject(idx)) = app.sidebar_focus {
-        *list_state.offset_mut() = app.projects_offset;
-        list_state.select(Some(idx));
+            .find(|(root, _, _, _)| root == &app.home_project)
+            .map_or((0, 0), |&(_, _, live, total)| (live, total));
+        let other_live: usize = projects
+            .iter()
+            .filter(|(root, _, _, _)| root != &app.home_project)
+            .map(|&(_, _, live, _)| live)
+            .sum();
+        let name = crate::app::project_name(&app.home_project, &[]);
+        switcher_spans(
+            Span::styled("● ", Style::default().fg(project_color(&app.home_project))),
+            &name,
+            &format_project_counts(live, total),
+            (other_live > 0).then(|| tr!(" · 他案 {n} live", n = other_live)),
+            inner_w,
+        )
     } else {
-        let inner_h = area.height.saturating_sub(2) as usize;
-        let max_offset = items.len().saturating_sub(inner_h);
-        let mut offset = app.projects_offset.min(max_offset);
-        if let Some(idx) = active_idx.filter(|_| inner_h > 0) {
-            if idx < offset {
-                offset = idx;
-            } else if idx >= offset + inner_h {
-                offset = idx.saturating_add(1).saturating_sub(inner_h);
-            }
-        }
-        *list_state.offset_mut() = offset;
+        switcher_spans(
+            Span::styled("● ", Style::default().fg(Color::Cyan)),
+            &tr!("全部專案"),
+            &format_project_counts(all_live, all_total),
+            None,
+            inner_w,
+        )
+    };
+    let mut row = Line::from(spans);
+    if app.sidebar_focus == Some(SidebarFocus::ProjectSwitcher) {
+        row = row.patch_style(Style::default().add_modifier(Modifier::REVERSED));
     }
 
+    let title = if projects.is_empty() {
+        tr!(" Project ")
+    } else {
+        tr!(" Project ({n}) ", n = projects.len())
+    };
     let block = Block::default()
         .borders(Borders::ALL)
-        .title(tr!(" Projects "))
-        .title_bottom(
-            Line::styled(
-                tr!(" p 聚焦 · P 全部 · Space P "),
-                Style::default().fg(Color::DarkGray),
-            )
-            .right_aligned(),
-        );
-    let list = List::new(items)
-        .block(block)
-        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
-    f.render_stateful_widget(list, area, &mut list_state);
-    app.projects_offset = list_state.offset();
+        .title(title)
+        .title(Line::styled(" p · [▾] ", Style::default().fg(Color::DarkGray)).right_aligned());
+    f.render_widget(Paragraph::new(row).block(block), area);
+}
+
+/// Build the single switcher row: dot, bold name, counts, and an optional badge,
+/// truncating the name first and dropping the badge when the row is too narrow.
+fn switcher_spans(
+    dot: Span<'static>,
+    name: &str,
+    counts: &str,
+    badge: Option<String>,
+    inner_w: usize,
+) -> Vec<Span<'static>> {
+    use unicode_width::UnicodeWidthStr;
+    let counts = format!(" {counts}");
+    let fixed = 2 + counts.width();
+    let badge = badge.filter(|b| fixed + b.width() + 4 <= inner_w);
+    let badge_w = badge.as_deref().map_or(0, UnicodeWidthStr::width);
+    let max_name = inner_w.saturating_sub(fixed + badge_w).max(1);
+    let mut spans = vec![
+        dot,
+        Span::styled(
+            truncate_width(name, max_name),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(counts, Style::default().fg(Color::DarkGray)),
+    ];
+    if let Some(b) = badge {
+        spans.push(Span::styled(b, Style::default().fg(Color::Yellow)));
+    }
+    spans
 }
 
 pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
-    let area = if area.height >= 9 {
-        let proj_rows = 1 + app.all_project_roots().len();
-        let proj_h = (proj_rows as u16 + 2).clamp(3, 7).min(area.height / 2);
+    let area = if area.height >= 7 {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
-            .constraints([Constraint::Length(proj_h), Constraint::Min(4)])
+            .constraints([Constraint::Length(3), Constraint::Min(4)])
             .split(area);
         if let Some(&p_area) = chunks.first() {
             draw_projects(f, p_area, app);
@@ -1934,7 +1925,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                     list_state.select(Some(fold_row));
                 }
             }
-            SidebarFocus::OtherProject(_) => {}
+            SidebarFocus::ProjectSwitcher => {}
         }
     } else if !sessions.is_empty() {
         let selected = app.selected.min(sessions.len() - 1);

@@ -77,8 +77,8 @@ pub(crate) enum CenterView {
 pub(crate) enum SidebarFocus {
     /// 「▸ 已結束 (N)」折疊列。
     EndedFold,
-    /// 「▸ <project> (...)」其他專案折疊列，數值為清單索引。
-    OtherProject(usize),
+    /// 側欄頂端的精簡專案切換器 (Enter 開啟專案選擇器)。
+    ProjectSwitcher,
 }
 
 /// 主區版面模式。
@@ -323,8 +323,14 @@ pub(crate) struct App {
     pub(crate) input_nudge: Option<std::time::Instant>,
     /// 最近一次繪製時 Projects 清單的區域 (供滑鼠點選)。
     pub(crate) projects_area: Rect,
-    /// Projects 清單目前捲動的起始索引 (滑鼠點選需加此偏移)。
-    pub(crate) projects_offset: usize,
+    /// 最近一次繪製時選擇器 (`Mode::Pick`) 浮動視窗的區域 (供滑鼠點選判斷)。
+    pub(crate) picker_area: Rect,
+    /// 選擇器清單第一個可見列的螢幕 y 座標。
+    pub(crate) picker_list_y: u16,
+    /// 選擇器清單第一個可見列對應的 `visible_items` 索引。
+    pub(crate) picker_list_start: usize,
+    /// 選擇器清單目前可見的列數。
+    pub(crate) picker_list_rows: usize,
     /// 最近開啟過的專案根目錄清單 (由新到舊，供 `Projects` 面板排序)。
     pub(crate) recent_projects: Vec<String>,
     /// 最近一次繪製時 Sessions 清單的區域 (供滑鼠點選)。
@@ -491,7 +497,10 @@ impl App {
             input_sel: None,
             input_nudge: None,
             projects_area: Rect::default(),
-            projects_offset: 0,
+            picker_area: Rect::default(),
+            picker_list_y: 0,
+            picker_list_start: 0,
+            picker_list_rows: 0,
             recent_projects: if home_proj.is_empty() {
                 Vec::new()
             } else {
@@ -1305,21 +1314,13 @@ impl App {
                         self.sidebar_focus = None;
                     }
                 }
-                SidebarFocus::OtherProject(idx) => {
-                    // Row 0 is "All Projects", rows 1..=N are `all_project_roots()`.
-                    let max_idx = self.all_project_roots().len();
-                    if max_idx == 0 {
-                        self.sidebar_focus = None;
-                    } else if idx > max_idx {
-                        self.sidebar_focus = Some(SidebarFocus::OtherProject(max_idx));
-                    }
-                }
+                SidebarFocus::ProjectSwitcher => {}
             }
         }
         self.sync_active_host_from_selection();
     }
 
-    /// 移動側欄選取：由上而下依序為 `Projects` (`OtherProject`)、`Sessions` 清單、與已結束折疊列 (`EndedFold`)。
+    /// 移動側欄選取：由上而下依序為專案切換器 (`ProjectSwitcher`)、`Sessions` 清單、與已結束折疊列 (`EndedFold`)。
     pub(crate) fn move_selection(&mut self, delta: isize) {
         if delta == 0 {
             return;
@@ -1328,16 +1329,11 @@ impl App {
         for _ in 0..steps {
             let n = self.visible_sessions().len();
             let ended = self.ended_count();
-            // Projects panel has row 0 ("All Projects") + `all_project_roots()` rows.
-            let proj_count = self.all_project_roots().len();
-            let max_proj_idx = proj_count;
 
             if delta > 0 {
                 match self.sidebar_focus {
-                    Some(SidebarFocus::OtherProject(idx)) => {
-                        if idx < max_proj_idx {
-                            self.sidebar_focus = Some(SidebarFocus::OtherProject(idx + 1));
-                        } else if n > 0 {
+                    Some(SidebarFocus::ProjectSwitcher) => {
+                        if n > 0 {
                             self.sidebar_focus = None;
                             self.selected = 0;
                         } else if ended > 0 {
@@ -1366,19 +1362,15 @@ impl App {
                 }
             } else {
                 match self.sidebar_focus {
-                    Some(SidebarFocus::OtherProject(idx)) => {
-                        if idx > 0 {
-                            self.sidebar_focus = Some(SidebarFocus::OtherProject(idx - 1));
-                        }
-                    }
+                    Some(SidebarFocus::ProjectSwitcher) => {}
                     None => {
                         let live = self.live_visible_count();
                         if self.show_ended && ended > 0 && self.selected == live && live > 0 {
                             self.sidebar_focus = Some(SidebarFocus::EndedFold);
                         } else if self.selected > 0 {
                             self.selected = self.selected.saturating_sub(1);
-                        } else if proj_count > 0 {
-                            self.sidebar_focus = Some(SidebarFocus::OtherProject(max_proj_idx));
+                        } else {
+                            self.sidebar_focus = Some(SidebarFocus::ProjectSwitcher);
                         }
                     }
                     Some(SidebarFocus::EndedFold) => {
@@ -1387,8 +1379,8 @@ impl App {
                         if last > 0 {
                             self.sidebar_focus = None;
                             self.selected = last - 1;
-                        } else if proj_count > 0 {
-                            self.sidebar_focus = Some(SidebarFocus::OtherProject(max_proj_idx));
+                        } else {
+                            self.sidebar_focus = Some(SidebarFocus::ProjectSwitcher);
                         }
                     }
                 }
@@ -1396,32 +1388,15 @@ impl App {
         }
     }
 
-    /// Toggle keyboard focus between `Projects` and `Sessions` in the left sidebar.
+    /// Open the project picker overlay (`p`); the compact switcher has no list to focus.
     pub(crate) fn toggle_projects_focus(&mut self) {
-        if matches!(self.sidebar_focus, Some(SidebarFocus::OtherProject(_))) {
-            self.sidebar_focus = None;
-            return;
-        }
-        let projects = self.all_project_roots();
-        if projects.len() > 1 {
-            let focus_idx = if !self.scope_here {
-                0
-            } else {
-                projects
-                    .iter()
-                    .position(|(root, _, _, _)| root == &self.home_project)
-                    .map_or(1, |i| i + 1)
-            };
-            self.sidebar_focus = Some(SidebarFocus::OtherProject(focus_idx));
-            self.status = tr!("已聚焦 Projects：j/k 選擇 · Enter 切換 · p 返回");
-        } else {
-            crate::menu::start_project_picker(self);
-        }
+        self.sidebar_focus = None;
+        crate::menu::start_project_picker(self);
     }
 
     /// 啟用目前側欄焦點項目：
     /// - `EndedFold`: 切換 `show_ended`；若展開則將焦點移至第一筆已結束的 session。
-    /// - `OtherProject(idx)`: 切換至該專案為 `home_project`。
+    /// - `ProjectSwitcher`: 開啟專案選擇器。
     pub(crate) fn activate_sidebar_focus(&mut self) {
         let Some(focus) = self.sidebar_focus else {
             return;
@@ -1447,22 +1422,9 @@ impl App {
                     );
                 }
             }
-            SidebarFocus::OtherProject(idx) => {
-                if idx == 0 {
-                    self.scope_here = false;
-                    self.sidebar_focus = None;
-                    self.selected = 0;
-                    self.selection = None;
-                    self.md_cache = None;
-                    self.rebuild_pending = true;
-                    self.clamp_selection();
-                    self.status = tr!("已切換至全部專案");
-                } else {
-                    let projects = self.all_project_roots();
-                    if let Some((root, name, _, _)) = projects.get(idx - 1).cloned() {
-                        self.switch_to_project_root(&root, &name);
-                    }
-                }
+            SidebarFocus::ProjectSwitcher => {
+                self.sidebar_focus = None;
+                crate::menu::start_project_picker(self);
             }
         }
     }

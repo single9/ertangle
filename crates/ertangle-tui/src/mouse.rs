@@ -12,12 +12,72 @@ use crate::clipboard::write_clipboard;
 use crate::hosts::HostRouter;
 use crate::request_selected_diff;
 
+/// Mouse handling while a `Mode::Pick` overlay is open: events never reach the widgets below.
+/// Wheel moves the picker cursor, clicking a row confirms it, clicking outside dismisses.
+fn handle_picker_mouse(app: &mut App, writer: &mut HostRouter, mouse: MouseEvent) -> Result<()> {
+    match mouse.kind {
+        MouseEventKind::ScrollUp => {
+            if let Some(p) = app.picker.as_mut() {
+                p.cursor = p.cursor.saturating_sub(1);
+            }
+        }
+        MouseEventKind::ScrollDown => {
+            if let Some(p) = app.picker.as_mut() {
+                let max = p.visible().len().saturating_sub(1);
+                p.cursor = (p.cursor + 1).min(max);
+            }
+        }
+        MouseEventKind::Down(MouseButton::Left) => {
+            let pos = ratatui::layout::Position::new(mouse.column, mouse.row);
+            if !app.picker_area.contains(pos) {
+                app.picker = None;
+                app.mode = Mode::Normal;
+                return Ok(());
+            }
+            let rel = mouse.row.checked_sub(app.picker_list_y).map(usize::from);
+            let Some(rel) = rel.filter(|&r| r < app.picker_list_rows) else {
+                return Ok(());
+            };
+            let idx = app.picker_list_start.saturating_add(rel);
+            let Some(p) = app.picker.as_mut() else {
+                return Ok(());
+            };
+            if idx >= p.visible().len() {
+                return Ok(());
+            }
+            p.cursor = idx;
+            crate::menu::confirm_picker_selection(app, writer)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 pub(crate) fn handle_mouse(
     app: &mut App,
     writer: &mut HostRouter,
     mouse: MouseEvent,
 ) -> Result<()> {
+    if app.mode == Mode::Pick {
+        return handle_picker_mouse(app, writer, mouse);
+    }
+    let pos = ratatui::layout::Position::new(mouse.column, mouse.row);
+    let over_sessions = app.sessions_area.width > 0 && app.sessions_area.contains(pos);
     match mouse.kind {
+        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if over_sessions => {
+            let delta = if mouse.kind == MouseEventKind::ScrollUp {
+                -1
+            } else {
+                1
+            };
+            app.move_selection(delta);
+            app.sync_active_host_from_selection();
+            writer.set_active(&app.active_host);
+            app.selection = None;
+            if app.view == CenterView::Diff && app.sidebar_focus.is_none() {
+                request_selected_diff(app, writer)?;
+            }
+        }
         MouseEventKind::ScrollUp => {
             if app.view == CenterView::Diff {
                 app.diff_cursor = app.diff_cursor.saturating_sub(3);
@@ -39,7 +99,6 @@ pub(crate) fn handle_mouse(
         }
         MouseEventKind::Down(MouseButton::Left) => {
             let area = app.sessions_area;
-            let pos = ratatui::layout::Position::new(mouse.column, mouse.row);
             if app.quota_area.contains(pos) {
                 crate::quota::open(app);
                 return Ok(());
@@ -86,21 +145,8 @@ pub(crate) fn handle_mouse(
                 return Ok(());
             }
             let p_area = app.projects_area;
-            if p_area.width > 0
-                && p_area.height > 2
-                && mouse.row > p_area.y
-                && mouse.row < p_area.y + p_area.height - 1
-                && p_area.contains(pos)
-            {
-                let rel_row = mouse.row.saturating_sub(p_area.y + 1);
-                let idx = app.projects_offset + rel_row as usize;
-                if idx == 0 {
-                    crate::app::toggle_scope(app, None);
-                } else if let Some((root, name, _, _)) =
-                    app.all_project_roots().get(idx - 1).cloned()
-                {
-                    app.switch_to_project_root(&root, &name);
-                }
+            if p_area.width > 0 && p_area.height > 0 && p_area.contains(pos) {
+                crate::menu::start_project_picker(app);
                 return Ok(());
             }
             if area.width > 0
