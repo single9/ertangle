@@ -1,5 +1,7 @@
 # CLI, MCP Tools & Supported Agents Reference
 
+[English](CLI.md) | [繁體中文](CLI.zh-TW.md)
+
 Complete command-line interface, injected MCP collaboration tools, polyglot agent efficiency tools, and native agent protocol details for `ertangle`.
 
 ---

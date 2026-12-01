@@ -107,6 +107,7 @@ ertangle   # 或短別名：ert
 | **Claude Code** | `stream-json` | 逐字串流、工具呼叫、成本與 5h/7d 額度追蹤、MCP 注入、逐項權限核准轉發 |
 | **Antigravity** | `acp` | 完整雙向 ACP、MCP 注入、多模型池額度追蹤 |
 | **OpenCode** | `acp` | 完整雙向 ACP、工具呼叫、權限轉發、MCP 注入 |
+| **GitHub Copilot** | `acp` | 完整雙向 ACP、提問表單、對話接續、MCP 注入 (需先執行 `copilot login`) |
 | **Codex** | `app-server` | 結構化協定與對話接續 (需先執行 `codex login`) |
 | **任意 CLI Agent** | `pty` | 自動退回 PTY 直通後備模式 |
 

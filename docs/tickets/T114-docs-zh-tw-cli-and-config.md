@@ -1,6 +1,6 @@
 # T114: Add Traditional Chinese translations for `docs/CLI.md` and `docs/CONFIG.md`
 
-Status: ready-for-agent
+Status: done
 
 Priority: P3 | Scope: `docs/`, `README.zh-TW.md` | Depends on: none
 

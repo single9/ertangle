@@ -1,6 +1,6 @@
 # T113: Native GitHub Copilot CLI support via ACP
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 | Scope: `crates/ertangle-core`, `crates/ertangle-adapter`, `crates/ertangle-daemon`, `crates/ertangle-tui`, `src/`, `locales/`, `docs/` | Depends on: T11, T14, T26, T109
 

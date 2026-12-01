@@ -14,6 +14,7 @@
 | --- | --- | --- | --- | --- |
 | **OpenCode** | ACP | `opencode acp` | `acp` | ✅ 完整雙向結構化模式 (串流輸出、工具呼叫、權限轉發、MCP 注入) |
 | **Antigravity** | ACP | `agy acp` | `acp` | ✅ 完整雙向結構化模式 (相容 ACP 方言、MCP 注入、額度追蹤) |
+| **GitHub Copilot** | ACP | `copilot --acp` | `acp` | ✅ 完整雙向結構化模式 (串流輸出、提問表單、`session/load` 對話接續、MCP 注入；需先執行 `copilot login`) |
 | **Claude Code** | stream-json | `claude -p --input-format stream-json --output-format stream-json --verbose` | `stream-json` | ✅ Token 串流、工具呼叫、成本統計、5h/7d 額度追蹤、MCP 注入、細粒度權限轉發 |
 | **Codex** | app-server | `codex app-server` | `app-server` | ⚠️ 已驗證交握與執行緒建立；發送對話回合需先在本機執行 `codex login` |
 | **通用後備模式** | PTY | 互動式 Agent CLI | `pty` | ✅ 當原生協定缺失或未安裝時，自動退回 PTY 直通模式 |
