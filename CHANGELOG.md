@@ -1,6 +1,44 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [1.7.0] - 2026-12-01
+
+### 🚀 Features
+
+- *(daemon,tui)* Keep coordinators in sidebar, show resume summaries, add session rename (T108)
+- *(settings)* Expose keep-awake toggle in TUI settings
+- *(tui)* Split Projects & Sessions sidebar and polish navigation (T110)
+- *(tui)* Keep stable order and active check in Projects panel
+- *(tui,daemon)* Add [collab] delegation policy and tabbed settings panel (T111)
+- *(tui)* Compact project switcher and mouse-enabled project picker (T112)
+- *(tui)* Add fuzzy model switcher picker for Space s m and :model
+
+### 🐛 Bug Fixes
+
+- *(adapter)* Wait for all elicitation answers and parse items oneOf options
+- *(web,core)* Fix web session spawn, allow empty initial prompt, add role selector and enum aliases (T109)
+- *(web,core)* Normalize open_code alias in web UI and AgentKind parse
+- *(tui)* Treat leading @directory paths as prompts, not bus messages
+- *(tui)* Keep active project visible and sort Projects by recently opened
+- *(tui)* Group Antigravity effort variants in SwitchModel picker
+
+### 📚 Documentation
+
+- *(tickets)* Add T108 for coordinator retention, resume summary, and session rename
+- *(tickets)* Mark T108 as completed
+- *(tickets)* Add T112 compact project switcher and mouse-enabled picker
+- *(readme)* Document T112 compact project switcher and picker mouse support
+
+### 🧪 Testing
+
+- *(daemon)* Cover keep-awake request dispatch
+
+### ⚙️ Miscellaneous Tasks
+
+- *(worktree)* Squash merge ertangle/ses_ce64008c1eff
+- *(worktree)* Squash merge ertangle/ses_75ddb97b9fb3
+- *(tui)* Simplify model picker placeholder and command hint copy
+
 ## [1.6.0] - 2026-11-27
 
 ### 🚀 Features
