@@ -1,5 +1,7 @@
 # TUI User Guide & Walkthrough
 
+[English](TUI-GUIDE.md) | [繁體中文](TUI-GUIDE.zh-TW.md)
+
 Complete keyboard, mouse, command-line, and multi-agent workflow guide for the `ertangle` TUI.
 
 ---

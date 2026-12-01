@@ -134,7 +134,7 @@ ertangle   # 或短別名：ert
 
 ## 完整文件
 
-- [**TUI 使用手冊與協作實戰**](docs/TUI-GUIDE.md) — 版面模式、Coordinator + Worker 實戰教學、完整快速鍵一覽與 `:command` 清單。
+- [**TUI 使用手冊與協作實戰**](docs/TUI-GUIDE.zh-TW.md) — 版面模式、Coordinator + Worker 實戰教學、完整快速鍵一覽與 `:command` 清單。
 - [**CLI、MCP 工具與多語言省 Token 工具**](docs/CLI.zh-TW.md) — 完整 CLI 指令、16 個 MCP 協作工具、`ertangle check` / `outline` / `dev` 與支援協定細節。
 - [**設定檔、安全政策、遠端多主機與 Web PWA**](docs/CONFIG.zh-TW.md) — `config.toml`、`policy.toml`、環境變數、Tailscale 多主機聚合與手機 Web PWA。
 - [**架構設計**](docs/DESIGN.md) · [**驗證紀錄**](docs/VERIFICATION.md) · [**維護清單**](docs/MAINTAINING.md)
