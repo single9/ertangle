@@ -1,4 +1,4 @@
-//! 剪貼簿支援：原生工具鏈 (wl-copy / xclip / xsel)與 OSC 52 (支援 tmux passthrough)。
+//! Clipboard support: native CLI tools (wl-copy / xclip / xsel) and OSC 52 (with tmux passthrough).
 
 use std::io::{self, Write};
 use tr::tr;
@@ -57,8 +57,8 @@ pub(crate) fn osc52_sequence(text: &str, in_tmux: bool) -> Vec<u8> {
     }
 }
 
-/// 只有 SSH 才算「遠端」。本機 tmux 仍可走原生工具 (X11/Wayland 剪貼簿與 tmux 無關)，
-/// 工具不可用時才回退到 tmux passthrough 的 OSC 52。
+/// Only SSH counts as "remote". Local tmux can still use native tools (X11/Wayland clipboard is independent of tmux),
+/// falling back to OSC 52 with tmux passthrough only when native tools are unavailable.
 fn is_remote() -> bool {
     std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some()
 }
@@ -86,7 +86,7 @@ fn try_command(program: &str, args: &[&str], text: &str) -> bool {
 
     if let Some(mut stdin) = child.stdin.take() {
         if stdin.write_all(text.as_bytes()).is_err() {
-            // 寫入失敗強制終止剪貼簿輔助處理程序並回收
+            // Force-kill and reap the clipboard helper process on write failure.
             let _ = child.kill();
             let _ = child.wait();
             return false;
@@ -99,10 +99,10 @@ fn try_command(program: &str, args: &[&str], text: &str) -> bool {
     }
 }
 
-/// 將文字寫入系統剪貼簿。
+/// Write text to the system clipboard.
 ///
-/// 優先偵測環境：若為遠端 (SSH / tmux)則優先使用 OSC 52；否則優先嘗試本機工具 (wl-copy / xclip / xsel)，
-/// 失敗或不可用時回退至 OSC 52。
+/// Detects environment first: if remote (SSH / tmux), prefer OSC 52; otherwise try native tools (wl-copy / xclip / xsel),
+/// falling back to OSC 52 if unavailable or failing.
 pub(crate) fn write_clipboard(text: &str) -> io::Result<ClipBackend> {
     let remote = is_remote();
     let tmux = is_tmux();
@@ -127,7 +127,7 @@ pub(crate) fn write_clipboard(text: &str) -> io::Result<ClipBackend> {
     Ok(ClipBackend::Osc52)
 }
 
-/// 最小 base64 編碼器 (OSC 52 需要；避免多拉一個相依性)。
+/// Minimal base64 encoder (needed for OSC 52; avoids pulling in an extra dependency).
 pub(crate) fn base64_encode(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
@@ -158,7 +158,7 @@ pub(crate) fn base64_encode(data: &[u8]) -> String {
     out
 }
 
-/// 最小 base64 解碼器 (測試與驗證用)。
+/// Minimal base64 decoder (for tests and verification).
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "供單元測試與剪貼簿驗證使用之解碼函式")
@@ -190,8 +190,8 @@ pub(crate) fn base64_decode(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// 把 transcript 的可見行切成訊息區塊：每個 prompt (使用者的 `❯ ` 或其他來源的 `» [來源] `)開啟新區塊，
-/// 其後續行 (直到下一個 prompt)視為同一則訊息內容；最前面若有非 prompt 行則自成第一則。
+/// Split visible transcript lines into message blocks: each prompt (user `❯ ` or other source `» [source] `) starts a new block,
+/// and subsequent lines (until the next prompt) belong to that message; any leading non-prompt lines form the first block.
 fn transcript_messages(lines: &[String]) -> Vec<Vec<String>> {
     let mut msgs: Vec<Vec<String>> = Vec::new();
     for line in lines {
@@ -223,8 +223,8 @@ fn transcript_lines(app: &App) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// 複製內容：Transcript 視圖可指定第幾則訊息 (1-based)，未指定則複製最新一則；
-/// 其他視圖複製整個主要區塊。
+/// Copy content: in Transcript view, an optional 1-based message index copies that message (defaulting to the latest);
+/// other views copy the entire main pane.
 pub(crate) fn copy_main_pane(app: &mut App, message: Option<usize>) {
     let is_transcript = app.view == CenterView::Transcript;
     let (text, label) = if is_transcript {

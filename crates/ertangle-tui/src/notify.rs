@@ -1,7 +1,7 @@
-//! 通知：回合結束、等待核准、失敗、額度用完時提醒不在畫面前的使用者。
+//! Notifications: alert away-from-screen users on turn completion, pending approval, failure, or quota exhaustion.
 //!
-//! 偵測 ([`notices_for`])是純函式；送出方式有終端機 bell、OSC 9 與使用者自訂命令。
-//! 通知由 TUI 發出 (daemon 可能在遠端或沒有桌面環境)，TUI 沒開就沒有通知。
+//! Detection ([`notices_for`]) is pure; delivery supports terminal bell, OSC 9, and user custom commands.
+//! Notifications are emitted by the TUI (the daemon may be remote or headless), so no TUI means no notifications.
 
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -12,28 +12,28 @@ use tr::tr;
 use ertangle_core::{Event, Record, SessionId, SessionStatus, State};
 use ertangle_daemon::config::TuiCfg;
 
-/// `ts` 比現在早超過這麼久的事件視為歷史 (重連補送)，不通知。
+/// Events with `ts` older than this threshold are treated as history (reconnect replay) and not notified.
 pub(crate) const STALE_MS: u64 = 5_000;
-/// 同一個 session 同一類通知在這段時間內只發一次。
+/// Cooldown window within which the same (session, kind) only notifies once.
 pub(crate) const DEBOUNCE: Duration = Duration::from_secs(3);
-/// 「做完了」的回合長度門檻預設值 (秒)。
+/// Default minimum turn duration (seconds) to trigger a "finished" notification.
 pub(crate) const DEFAULT_MIN_TURN_SECS: u64 = 10;
-/// 通知文字上限 (字元)，避免工具名或標籤過長。
+/// Maximum notification text length (chars) to avoid overly long tool names or labels.
 const TEXT_CAP: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum NoticeKind {
-    /// 回合結束 (忙碌 → 閒置)。
+    /// Turn finished (Busy -> Idle).
     Done,
     Failed,
-    /// 等待核准。
+    /// Waiting for approval.
     Approval,
-    /// 額度用完。
+    /// Quota exhausted.
     Limited,
 }
 
 impl NoticeKind {
-    /// `ERTANGLE_NOTIFY_KIND` 的值。
+    /// Value for `ERTANGLE_NOTIFY_KIND`.
     pub(crate) fn id(self) -> &'static str {
         match self {
             NoticeKind::Done => "done",
@@ -78,31 +78,31 @@ impl Method {
     }
 }
 
-/// [`notices_for`] 的過濾條件；全部由呼叫端填入，測試可以直接構造。
+/// Filter context for [`notices_for`]; filled by the caller and directly constructible in tests.
 pub(crate) struct NotifyCtx<'a> {
-    /// 現在的時間 (毫秒，與 `Record::ts` 同一個基準)。
+    /// Current time (ms, same epoch as `Record::ts`).
     pub(crate) now_ms: u64,
     pub(crate) now: Instant,
     pub(crate) min_turn: Duration,
-    /// 各 session 目前這個回合的開始時間；沒有紀錄的視為夠長。
+    /// Start time of the current turn per session; sessions without a record are treated as long enough.
     pub(crate) turn_started: &'a HashMap<SessionId, Instant>,
-    /// 終端機是否有焦點 (終端機不回報時為 `false`)。
+    /// Whether the terminal has focus (`false` if terminal doesn't report).
     pub(crate) focused: bool,
-    /// 目前選取的 session。
+    /// Currently selected session.
     pub(crate) selected: Option<&'a str>,
     pub(crate) scope_here: bool,
     pub(crate) home_project: &'a str,
-    /// 各 (session, 類別) 上次通知的時間。
+    /// Last notification timestamp per `(session, kind)`.
     pub(crate) last_sent: &'a HashMap<(SessionId, NoticeKind), Instant>,
 }
 
-/// 「忙碌」：回合進行中。休眠、啟動中都不算，所以喚醒 (`Sleeping` → `Idle`)
-/// 與啟動完成 (`Starting` → `Idle`)不會被當成回合結束。
+/// "Busy": a turn is in progress. Sleeping/Starting do not count, so waking (`Sleeping` -> `Idle`)
+/// and startup completion (`Starting` -> `Idle`) are not treated as turn completion.
 pub(crate) fn is_busy(status: SessionStatus) -> bool {
     matches!(status, SessionStatus::Busy | SessionStatus::WaitingApproval)
 }
 
-/// 這個事件 (套用到 `before` 之前)該產生哪些通知。
+/// Notices that should be emitted for this event (before applying it to `before`).
 pub(crate) fn notices_for(before: &State, record: &Record, ctx: &NotifyCtx) -> Vec<Notice> {
     if record.ts.saturating_add(STALE_MS) < ctx.now_ms {
         return Vec::new();
@@ -114,7 +114,7 @@ pub(crate) fn notices_for(before: &State, record: &Record, ctx: &NotifyCtx) -> V
             };
             match status {
                 SessionStatus::Idle if is_busy(prev) => (session, NoticeKind::Done, None),
-                // `SessionLimited` 已把狀態設成 Failed，緊接著的 Failed 不再重複通知。
+                // `SessionLimited` already set status to Failed; don't double-notify on the immediately following Failed.
                 SessionStatus::Failed if prev != SessionStatus::Failed => {
                     (session, NoticeKind::Failed, None)
                 }
@@ -172,7 +172,7 @@ pub(crate) fn notices_for(before: &State, record: &Record, ctx: &NotifyCtx) -> V
     }]
 }
 
-/// 去掉控制字元 (含 ESC、BEL 與 C1)，並限制長度；寫進 OSC 序列前必須經過這裡。
+/// Strip control characters (including ESC, BEL, and C1) and cap length; required before writing into OSC sequences.
 pub(crate) fn sanitize(s: &str) -> String {
     s.chars()
         .filter(|c| !c.is_control())
@@ -180,7 +180,7 @@ pub(crate) fn sanitize(s: &str) -> String {
         .collect()
 }
 
-/// 把 bell／OSC 9 寫到終端機。`text` 會再清一次控制字元。
+/// Write bell / OSC 9 to the terminal. `text` is sanitized again.
 pub(crate) fn write_escape(out: &mut impl Write, method: Method, text: &str) -> io::Result<()> {
     match method {
         Method::Bell => out.write_all(b"\x07"),
@@ -189,7 +189,7 @@ pub(crate) fn write_escape(out: &mut impl Write, method: Method, text: &str) -> 
     }
 }
 
-/// 以 `sh -c` 執行使用者的通知命令；內容只經環境變數傳入，不拼進命令字串。
+/// Run the user's notification command via `sh -c`; content is passed only via env vars, never interpolated into the command string.
 pub(crate) fn notify_command(command: &str, notice: &Notice) -> Command {
     let mut cmd = Command::new("sh");
     cmd.arg("-c")
@@ -198,27 +198,27 @@ pub(crate) fn notify_command(command: &str, notice: &Notice) -> Command {
         .env("ERTANGLE_NOTIFY_SESSION", &notice.session)
         .env("ERTANGLE_NOTIFY_LABEL", &notice.label)
         .env("ERTANGLE_NOTIFY_TEXT", &notice.text)
-        // 子處理程序不能碰 TUI 佔用的終端機。
+        // Child process must not touch the terminal owned by the TUI.
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     cmd
 }
 
-/// 通知的設定與執行期狀態 (`App` 持有一份)。
+/// Notification config and runtime state (one instance held by `App`).
 pub(crate) struct Notifier {
-    /// `:notify on|off` 的執行期開關。
+    /// Runtime toggle for `:notify on|off`.
     pub(crate) enabled: bool,
     pub(crate) methods: Vec<Method>,
-    /// 設定裡無法辨識的方式名稱 (`:notify` 會列出)。
+    /// Unrecognized method names in config (listed by `:notify`).
     pub(crate) unknown: Vec<String>,
     pub(crate) command: Option<String>,
     pub(crate) min_turn: Duration,
-    /// 終端機是否有焦點；收到第一個 focus 事件前當作沒有。
+    /// Whether the terminal has focus; assumed false until the first focus event arrives.
     pub(crate) focused: bool,
     pub(crate) turn_started: HashMap<SessionId, Instant>,
     pub(crate) last_sent: HashMap<(SessionId, NoticeKind), Instant>,
-    /// 已偵測、等事件迴圈送出的通知。
+    /// Detected notices waiting to be delivered by the event loop.
     pub(crate) pending: Vec<Notice>,
 }
 
@@ -253,7 +253,7 @@ impl Notifier {
         }
     }
 
-    /// 目前狀態的一行說明 (`:notify` 與切換後顯示在狀態列)。
+    /// One-line summary of current status (shown by `:notify` and in status bar after toggling).
     pub(crate) fn describe(&self) -> String {
         let mut out = if self.methods.is_empty() {
             tr!("通知：關閉 (config.toml 的 [tui] notify 是空的)")
@@ -278,7 +278,7 @@ impl Notifier {
         out
     }
 
-    /// 在事件套用到 `before` **之前**呼叫：偵測通知並維護回合開始時間。
+    /// Call **before** applying the event to `before`: detects notices and maintains turn start times.
     pub(crate) fn observe(
         &mut self,
         before: &State,
@@ -311,7 +311,7 @@ impl Notifier {
             Event::SessionStatus { session, status } => {
                 let prev = before.sessions.get(session).map(|s| s.status);
                 if *status == SessionStatus::Busy {
-                    // 核准後回到 Busy 仍是同一個回合，不重設起點。
+                    // Returning to Busy after approval is still the same turn; do not reset start time.
                     if !prev.is_some_and(is_busy) {
                         self.turn_started.insert(session.clone(), now);
                     }
@@ -327,7 +327,7 @@ impl Notifier {
         }
     }
 
-    /// 收到完整快照：正在忙的 session 從現在起算回合時間。
+    /// On full snapshot: start turn timing from now for currently busy sessions.
     pub(crate) fn observe_snapshot(&mut self, state: &State) {
         let now = Instant::now();
         self.turn_started
@@ -337,7 +337,7 @@ impl Notifier {
         }
     }
 
-    /// 送出累積的通知。回傳值是要顯示在狀態列的錯誤 (沒有就是 `None`)。
+    /// Deliver queued notices. Returns an error string for the status bar (`None` if ok).
     pub(crate) fn flush(&mut self, out: &mut impl Write) -> Option<String> {
         let mut error = None;
         for notice in std::mem::take(&mut self.pending) {
@@ -362,10 +362,10 @@ impl Notifier {
                 Method::Command => match &self.command {
                     None => result = Err(tr!("通知：notify_command 未設定")),
                     Some(command) => match notify_command(command, notice).spawn() {
-                        // 不等待結果；另開執行緒回收子處理程序，避免留下殭屍。
+                        // Don't wait for exit; reap child on a separate thread to avoid zombies.
                         Ok(mut child) => {
                             std::thread::spawn(move || {
-                                // 回收子處理程序，忽略回收結果
+                                // Reap child process, ignoring result.
                                 let _ = child.wait();
                             });
                         }
@@ -452,7 +452,7 @@ mod tests {
         })
     }
 
-    /// 可變的測試情境；`ctx()` 借出 [`NotifyCtx`]。
+    /// Mutable test scenario; `ctx()` borrows [`NotifyCtx`].
     struct Env {
         now: Instant,
         turn_started: HashMap<SessionId, Instant>,
@@ -465,7 +465,7 @@ mod tests {
     impl Env {
         fn new() -> Self {
             Env {
-                // 往後推一小時，才能安全地減出「過去」的時間點。
+                // Shift forward by 1 hour so subtracting "past" timestamps stays safe.
                 now: Instant::now() + Duration::from_secs(3600),
                 turn_started: HashMap::new(),
                 last_sent: HashMap::new(),
@@ -507,7 +507,7 @@ mod tests {
 
         for prev in [
             SessionStatus::Idle,
-            // 喚醒與啟動完成不是回合結束。
+            // Wake and startup completion are not turn completion.
             SessionStatus::Sleeping,
             SessionStatus::Starting,
         ] {
@@ -518,7 +518,7 @@ mod tests {
             );
             assert!(got.is_empty(), "{prev:?} → Idle 不該通知");
         }
-        // 核准完直接結束也算回合結束。
+        // Finishing right after approval also counts as turn completion.
         let got = notices_for(
             &state_with(SessionStatus::WaitingApproval),
             &status("s1", SessionStatus::Idle),
@@ -546,7 +546,7 @@ mod tests {
         let got = notices_for(&busy, &limited, &env.ctx());
         assert_eq!(got[0].text, "worker/a：額度用完");
 
-        // Claude 在 Limited 之後還會送 Failed：套用 Limited 後狀態已是 Failed，不重複。
+        // Claude also emits Failed after Limited: status is already Failed after Limited, so don't duplicate.
         let mut after = busy.clone();
         after.apply(&limited);
         let got = notices_for(&after, &status("s1", SessionStatus::Failed), &env.ctx());
@@ -563,7 +563,7 @@ mod tests {
         let mut old = approval("s1", "Bash");
         old.ts = NOW_MS - 60_000;
         assert!(notices_for(&busy, &old, &env.ctx()).is_empty());
-        // 剛好在界線內仍通知。
+        // Exactly at the threshold still notifies.
         let mut edge = status("s1", SessionStatus::Idle);
         edge.ts = NOW_MS - STALE_MS;
         assert_eq!(notices_for(&busy, &edge, &env.ctx()).len(), 1);
@@ -584,7 +584,7 @@ mod tests {
             notices_for(&busy, &status("s1", SessionStatus::Failed), &env.ctx()).len(),
             1
         );
-        // 夠長的回合會通知。
+        // Long enough turn notifies.
         env.turn_started.insert("s1".into(), env.ago(30));
         assert_eq!(notices_for(&busy, &idle, &env.ctx()).len(), 1);
     }
@@ -598,7 +598,7 @@ mod tests {
         env.selected = Some("s1");
         assert!(notices_for(&busy, &idle, &env.ctx()).is_empty());
         assert!(notices_for(&busy, &approval("s1", "Bash"), &env.ctx()).is_empty());
-        // 有焦點但選的是別的 session：仍通知。
+        // Focused, but a different session is selected: still notifies.
         assert_eq!(
             notices_for(&busy, &status("s2", SessionStatus::Idle), &env.ctx()).len(),
             1
@@ -630,7 +630,7 @@ mod tests {
         env.last_sent
             .insert(("s1".into(), NoticeKind::Done), env.ago(1));
         assert!(notices_for(&busy, &idle, &env.ctx()).is_empty());
-        // 不同類別、不同 session 不受影響。
+        // Different kind or different session is unaffected.
         assert_eq!(
             notices_for(&busy, &approval("s1", "Bash"), &env.ctx()).len(),
             1
@@ -662,7 +662,7 @@ mod tests {
         assert!(n.turn_started.contains_key("s1"));
         feed(&mut n, &mut st, status("s1", SessionStatus::Idle));
         assert!(!n.turn_started.contains_key("s1"));
-        // 3 秒內又忙完一次：只有一則。
+        // Finished again within 3s: only one notice.
         feed(&mut n, &mut st, status("s1", SessionStatus::Busy));
         feed(&mut n, &mut st, status("s1", SessionStatus::Idle));
         assert_eq!(n.pending.len(), 1);
@@ -709,7 +709,7 @@ mod tests {
         assert_eq!(n.unknown, vec!["toast".to_string()]);
         assert_eq!(n.min_turn, Duration::from_secs(2));
         assert!(n.describe().contains("toast"));
-        // 空陣列 = 關閉。
+        // Empty array = disabled.
         let off = Notifier::from_cfg(&TuiCfg {
             notify: Some(vec![]),
             ..Default::default()
@@ -737,7 +737,7 @@ mod tests {
         assert!(!body.chars().any(char::is_control), "{body:?}");
         assert_eq!(body, "wor]52;c;AAAAker：等待核准 Bash[31m");
 
-        // 直接給未清理的文字也一樣。
+        // Same when given unsanitized text directly.
         let mut out = Vec::new();
         write_escape(&mut out, Method::Osc9, "a\x07b\x1bc").unwrap();
         assert_eq!(out, b"\x1b]9;abc\x07");
@@ -754,7 +754,7 @@ mod tests {
         let cmd = notify_command("notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\"", &notice);
         let args: Vec<_> = cmd.get_args().map(|a| a.to_owned()).collect();
         assert_eq!(args[0], "-c");
-        // 命令字串原封不動，通知內容沒有被拼進去。
+        // Command string is untouched; notice content is not interpolated into it.
         assert_eq!(args[1], "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\"");
         let env: HashMap<_, _> = cmd
             .get_envs()

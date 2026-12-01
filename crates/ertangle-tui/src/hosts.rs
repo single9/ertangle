@@ -1,4 +1,4 @@
-//! 多主機連線管理與請求路由。
+//! Multi-host connection management and request routing.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -14,7 +14,7 @@ use tr::tr;
 
 use crate::app::App;
 
-/// 主機連線狀態。
+/// Host connection state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HostStatus {
     Connected,
@@ -22,7 +22,7 @@ pub(crate) enum HostStatus {
     Disconnected,
 }
 
-/// 來自各主機的非同步事件。
+/// Asynchronous events from each host.
 pub(crate) enum HostEvent {
     Frame { host: String, frame: Frame },
     Disconnected { host: String },
@@ -49,7 +49,7 @@ impl std::fmt::Debug for HostEvent {
     }
 }
 
-/// 主機連線規格。
+/// Host connection specification.
 #[derive(Clone)]
 pub(crate) enum HostConnectSpec {
     Local,
@@ -65,7 +65,7 @@ impl HostConnectSpec {
     }
 }
 
-/// 多主機請求路由器 (取代原先單一的 writer: ConnStream)。
+/// Multi-host request router (replaces the previous single `writer: ConnStream`).
 pub(crate) struct HostRouter {
     writers: BTreeMap<String, ConnStream>,
     pub(crate) active_host: String,
@@ -162,7 +162,7 @@ impl HostRouter {
     }
 }
 
-/// 啟動單一主機的非同步連線／讀取／重連執行緒。
+/// Spawn the async connect / read / reconnect thread for a single host.
 pub(crate) fn spawn_host_thread(
     host_name: String,
     initial_client: Option<Client>,
@@ -213,7 +213,7 @@ pub(crate) fn spawn_host_thread(
                             };
                             if new_client.send(&hello).is_ok() {
                                 if let Ok(new_writer) = new_client.try_clone_stream() {
-                                    // 接收端若已關閉則忽略
+                                    // Ignore if the receiver is already closed.
                                     let _ = tx.send(HostEvent::Reconnected {
                                         host: host_name.clone(),
                                         writer: new_writer,
@@ -256,7 +256,7 @@ pub(crate) fn spawn_host_thread(
                         }
                     }
                     Err(_) => {
-                        // 接收端若已關閉則忽略
+                        // Ignore if the receiver is already closed.
                         let _ = tx.send(HostEvent::Disconnected {
                             host: host_name.clone(),
                         });

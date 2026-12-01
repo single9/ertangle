@@ -1,14 +1,15 @@
-//! 極簡 Markdown 渲染器 (零外部相依性)。
+//! Minimal Markdown renderer (zero external dependencies).
 //!
-//! 把 agent 的逐字稿純文字轉成 Ratatui 的 [`Line`] / [`Span`]，支援：
-//! 標題、粗體／斜體／刪除線、行內程式碼、連結、無序／有序／工作清單、
-//! 引言、分隔線、圍籬程式碼區塊 (含語言標籤與底色)、GFM 表格。
+//! Converts plain agent transcript text into Ratatui [`Line`] / [`Span`] values, supporting:
+//! headings, bold/italic/strikethrough, inline code, links, unordered/ordered/task lists,
+//! blockquotes, horizontal rules, fenced code blocks (with language tag and background), and GFM tables.
 //!
-//! 也認得 ertangle 自己在逐字稿裡加的語意前綴：`❯ ` (使用者 prompt)、
-//! `⋯ ` (思考，亦相容舊 `💭 `)、`▸ ` (工具呼叫)、`💬 ` (審查註解)，各自用不同顏色呈現。
+//! Also recognizes semantic prefixes added by ertangle in transcripts: `❯ ` (user prompt),
+//! `⋯ ` (thought, also compatible with legacy `💭 `), `▸ ` (tool call), and `💬 ` (review comment),
+//! each rendered in a distinct color.
 //!
-//! 設計上刻意保持「行導向」：一次 `render` 會把整段來源重新渲染，
-//! 因此圍籬／表格狀態不需要跨次呼叫儲存。
+//! Intentionally line-oriented: a single `render` re-renders the entire source,
+//! so fence/table state does not need to be stored across calls.
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -21,7 +22,7 @@ pub const THOUGHT: Color = Color::Rgb(128, 132, 152);
 pub const TOOL: Color = Color::Rgb(224, 184, 96);
 pub const REVIEW: Color = Color::Rgb(198, 122, 206);
 pub const PROMPT: Color = Color::Rgb(126, 222, 160);
-/// 其他 agent 或 ertangle 送來的 prompt (不是使用者自己送的)。
+/// Prompt sent by another agent or ertangle (not by the user directly).
 pub const PEER_PROMPT: Color = Color::Rgb(222, 184, 110);
 pub const LINK: Color = Color::Rgb(112, 172, 255);
 pub const HEADING: Color = Color::Rgb(122, 202, 255);
@@ -29,7 +30,7 @@ pub const BULLET: Color = Color::Rgb(122, 202, 255);
 pub const QUOTE: Color = Color::Rgb(122, 182, 122);
 pub const RULE: Color = Color::Rgb(80, 84, 100);
 
-/// 逐字稿中的可點擊連結 (包含行索引、顯示欄位範圍與目標 URL)。
+/// Clickable link in transcript (line index, display-column range, and target URL).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkTarget {
     pub line: usize,
@@ -41,7 +42,7 @@ pub struct LinkTarget {
 pub type RawLink = (usize, usize, String);
 pub type LineWithLinks = (Line<'static>, Vec<RawLink>);
 
-/// 逐行 Markdown 渲染器。
+/// Line-by-line Markdown renderer.
 #[derive(Default)]
 pub struct Renderer {
     in_fence: bool,
@@ -52,7 +53,7 @@ impl Renderer {
         Self { in_fence: false }
     }
 
-    /// 渲染並切換換行，同時回傳所有精準欄位對齊的連結目標。
+    /// Render and wrap lines, returning all column-aligned link targets.
     pub fn render_and_wrap<S: AsRef<str>>(
         &mut self,
         src: &[S],
@@ -63,7 +64,7 @@ impl Renderer {
         wrap_lines_and_collect_links(lines_with_links, width, base_line_idx)
     }
 
-    /// 渲染並包含每行內部的連結欄位區間。
+    /// Render including per-line internal link column spans.
     pub fn render_with_links<S: AsRef<str>>(
         &mut self,
         src: &[S],
@@ -162,7 +163,7 @@ impl Renderer {
         out
     }
 
-    /// 把來源行渲染成樣式化行。`width` 是可用顯示寬度 (不含邊框)。
+    /// Render source lines into styled lines. `width` is the available display width (excluding borders).
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "供外部模組或測試呼叫之樣式行渲染介面")
@@ -176,7 +177,7 @@ impl Renderer {
 }
 
 // ---------------------------------------------------------------------------
-// 行渲染
+// Line rendering
 // ---------------------------------------------------------------------------
 
 fn render_line_with_links(
@@ -395,10 +396,10 @@ fn task_marker(rest: &str) -> (&'static str, &str) {
 }
 
 // ---------------------------------------------------------------------------
-// 圍籬程式碼
+// Fenced code blocks
 // ---------------------------------------------------------------------------
 
-/// 若此行是圍籬 (``` 或 ~~~)則回傳語言標籤 (可為空)。
+/// Return the language tag (possibly empty) if this line is a fence (``` or ~~~).
 pub(crate) fn fence(line: &str) -> Option<String> {
     let t = line.trim_start();
     let rest = t.strip_prefix("```").or_else(|| t.strip_prefix("~~~"))?;
@@ -423,7 +424,7 @@ fn code_line(line: &str, width: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
-/// 依顯示寬度把字串切成多段 (用於程式碼區塊)。
+/// Split a string into chunks by display width (for code blocks).
 fn split_display_width(s: &str, budget: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -444,7 +445,7 @@ fn split_display_width(s: &str, budget: usize) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------
-// 表格
+// Tables
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq)]
@@ -535,7 +536,7 @@ fn spans_width(spans: &[Span<'_>]) -> usize {
         .sum()
 }
 
-/// 依顯示寬度裁切 spans (保留樣式)，超出時以 `…` 收尾。
+/// Truncate spans by display width (preserving styles), appending `…` on overflow.
 fn truncate_spans(spans: Vec<Span<'static>>, max: usize) -> Vec<Span<'static>> {
     if spans_width(&spans) <= max {
         return spans;
@@ -597,7 +598,7 @@ fn render_table<S: AsRef<str>>(rows: &[S], sep: &str, width: usize) -> Vec<Line<
         }
     }
 
-    // 收斂到可用寬度：每欄至少 1，超出的從最寬的欄扣。
+    // Converge to available width: each column is at least 1, subtracting excess from the widest column.
     let overhead = 3 * n + 1;
     let avail = width.saturating_sub(overhead).max(n);
     let mut total: usize = widths.iter().sum();
@@ -624,7 +625,7 @@ fn render_table<S: AsRef<str>>(rows: &[S], sep: &str, width: usize) -> Vec<Line<
         }
     }
 
-    // 儲存格放不下時在欄內換行 (不截斷)；任一列換成多行時，資料列之間加分隔線方便分辨。
+    // Wrap inside cells when content overflows (no truncation); add a separator between data rows when any row wraps.
     let head_lines = table_row(&header, &widths, &aligns, true);
     let body_lines: Vec<Vec<Line<'static>>> = body
         .iter()
@@ -642,8 +643,8 @@ fn render_table<S: AsRef<str>>(rows: &[S], sep: &str, width: usize) -> Vec<Line<
     out
 }
 
-/// 硬裁切一行到 `width` 個顯示欄位 (超出時以 `…` 收尾)，保留各 span 樣式。
-/// 表格只在可用寬度連框線都放不下時才會用到。
+/// Hard-truncate a line to `width` display columns (ending with `…` on overflow), preserving span styles.
+/// Only used for tables when even the borders do not fit in the available width.
 fn clip(line: Line<'static>, width: usize) -> Line<'static> {
     if spans_width(&line.spans) <= width {
         line
@@ -652,7 +653,7 @@ fn clip(line: Line<'static>, width: usize) -> Line<'static> {
     }
 }
 
-/// 一列表格：每個儲存格依欄寬換行，回傳的行數等於最高的儲存格。
+/// One table row: wrap each cell to column width; returns as many lines as the tallest cell.
 fn table_row(
     cells: &[String],
     widths: &[usize],
@@ -716,10 +717,10 @@ fn table_sep(widths: &[usize]) -> Line<'static> {
 }
 
 // ---------------------------------------------------------------------------
-// 行內樣式
+// Inline styles
 // ---------------------------------------------------------------------------
 
-/// 解析行內 Markdown (粗體、斜體、刪除線、程式碼、連結)，並回傳 (樣式化 Spans, 連結欄位區間)。
+/// Parse inline Markdown (bold, italic, strikethrough, code, links), returning `(styled_spans, link_column_spans)`.
 pub fn inline_with_links(
     text: &str,
     base: Style,
@@ -847,16 +848,16 @@ pub fn inline_with_links(
     (spans, links)
 }
 
-/// 解析行內 Markdown (粗體、斜體、刪除線、程式碼、連結)。
+/// Parse inline Markdown (bold, italic, strikethrough, code, links).
 pub fn inline(text: &str, base: Style) -> Vec<Span<'static>> {
     inline_with_links(text, base).0
 }
 
 // ---------------------------------------------------------------------------
-// 換行 (把已渲染的行依顯示寬度硬切)
+// Line wrapping (hard-wrap rendered lines by display width)
 // ---------------------------------------------------------------------------
 
-/// 把單一樣式化行依顯示寬度切成多行，保留樣式，並映射連結欄位位置。
+/// Wrap a single styled line by display width, preserving styles and mapping link column positions.
 pub fn wrap_line_with_links(
     line: Line<'static>,
     line_links: &[(usize, usize, String)],
@@ -948,12 +949,12 @@ pub fn wrap_line_with_links(
     (out, targets)
 }
 
-/// 把單一樣式化行依顯示寬度切成多行，保留樣式。
+/// Wrap a single styled line by display width, preserving styles.
 pub fn wrap_line(line: Line<'static>, width: usize) -> Vec<Line<'static>> {
     wrap_line_with_links(line, &[], 0, width).0
 }
 
-/// 對整段已渲染行做換行並收集連結。
+/// Wrap all rendered lines and collect links.
 pub fn wrap_lines_and_collect_links(
     lines_with_links: Vec<LineWithLinks>,
     width: usize,
@@ -969,7 +970,7 @@ pub fn wrap_lines_and_collect_links(
     (out_lines, out_targets)
 }
 
-/// 對整段已渲染行做換行。
+/// Wrap all rendered lines.
 pub fn wrap_lines(lines: Vec<Line<'static>>, width: usize) -> Vec<Line<'static>> {
     let mut out = Vec::with_capacity(lines.len());
     for l in lines {
@@ -1086,9 +1087,9 @@ mod tests {
         let out = r.render(&src, 80);
         assert_eq!(out.len(), 3);
 
-        // 欄寬由最寬的儲存格決定：left=4, mid=3, right=5。
+        // Column widths are determined by the widest cell: left=4, mid=3, right=5.
         assert_eq!(contents(&out[1]).join(""), "├──────┼─────┼───────┤");
-        // 左靠、置中、右靠的補白各不相同。
+        // Padding differs for left, center, and right alignment.
         assert_eq!(contents(&out[2]).join(""), "│ x    │  y  │     z │");
     }
 
@@ -1115,7 +1116,7 @@ mod tests {
     fn table_shrinks_to_width() {
         let mut r = Renderer::new();
         let src = plain("| aaaaaaaaaa | bbbbbbbbbb |\n|---|---|\n| 1 | 2 |");
-        // 極窄寬度時仍應每行都不超過可用寬度。
+        // Even at very narrow widths, every line must stay within the available width.
         let out = r.render(&src, 12);
         for line in &out {
             let w = UnicodeWidthStr::width(contents(line).join("").as_str());
@@ -1174,13 +1175,13 @@ mod tests {
         let out = r.render(&src, 30);
         let all: String = out.iter().map(|l| contents(l).join("")).collect();
         assert!(!all.contains('…'), "content truncated: {all}");
-        // 拿掉框線與空白後，長內容的每個字都還在。
+        // After stripping borders and spaces, every character of the long content is preserved.
         let body: String = all.chars().filter(|c| !"│├┼┤─ ".contains(*c)).collect();
         assert!(body.contains(long), "content lost: {body}");
         for line in &out {
             assert!(line_width(line) <= 30, "{:?}", contents(line).join(""));
         }
-        // 多行列之間有分隔線：表頭、表頭分隔、T1 多行、分隔、T2。
+        // Separator between wrapped rows: header, header sep, T1 wrapped, sep, T2.
         let seps = out
             .iter()
             .filter(|l| contents(l).join("").starts_with('├'))

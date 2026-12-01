@@ -1,4 +1,4 @@
-//! TUI 狀態模型、版面模式與畫面快取。
+//! TUI state model, layout modes, and screen cache.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,27 +28,27 @@ pub(crate) enum Mode {
     Prompt,
     Spawn,
     Message,
-    /// M3：對選取的 diff 行下審查註解並送回該 agent。
+    /// M3: leave a review comment on the selected diff line and send it back to the agent.
     Review,
-    /// M4：命令面板 (`/` 或 `Ctrl-P`)。
+    /// M4: command palette (`/` or `Ctrl-P`).
     Command,
-    /// M4：快速跳轉任何 session (`Ctrl-K`)。
+    /// M4: quick-jump to any session (`Ctrl-K`).
     Jump,
-    /// Space 選單 (which-key)。
+    /// Space menu (which-key).
     Menu,
-    /// 說明面板。
+    /// Help panel.
     Help,
-    /// 清單選擇器 (spawn 的 agent／model)。
+    /// List picker (agent / model for spawn).
     Pick,
-    /// 在逐字稿或 diff 裡搜尋 (`f` 或 `:find`)。
+    /// Search in transcript or diff (`f` or `:find`).
     Search,
-    /// 設定面板 (`:settings`)。
+    /// Settings panel (`:settings`).
     Settings,
-    /// Web 版 QR Code 彈窗。
+    /// Web UI QR Code popup.
     Qr,
-    /// `:quota` 額度浮層。
+    /// `:quota` overlay.
     Quota,
-    /// 背景處理程序與 Subagent 監控浮層 (`:ps` 或 `Space s p`)。
+    /// Background processes and subagent monitor overlay (`:ps` or `Space s p`).
     Ps,
 }
 
@@ -64,31 +64,31 @@ pub(crate) enum CenterView {
     Transcript,
     Diff,
     Worktrees,
-    /// T18：依狀態分組的任務清單。
+    /// T18: status-grouped task list.
     Tasks,
-    /// 一次顯示最多 4 個 session 的迷你逐字稿。
+    /// Show mini transcripts for up to 4 sessions at once.
     Grid,
-    /// T76：session 流程儀表板 (節點板與訊息邊)。
+    /// T76: session flow dashboard (node board and message edges).
     Flow,
 }
 
-/// 側欄折疊列的鍵盤焦點目標。
+/// Keyboard focus target for sidebar collapsible rows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SidebarFocus {
-    /// 「▸ 已結束 (N)」折疊列。
+    /// "▸ Ended (N)" fold row.
     EndedFold,
-    /// 側欄頂端的精簡專案切換器 (Enter 開啟專案選擇器)。
+    /// Compact project switcher at the top of the sidebar (Enter opens project picker).
     ProjectSwitcher,
 }
 
-/// 主區版面模式。
+/// Main area layout mode.
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub(crate) enum LayoutMode {
-    /// Sessions／中央／Project 三欄 (Bus 可用 `:bus` 暫時換進右欄)。
+    /// Three columns: Sessions / Center / Project (Bus can temporarily swap into the right column via `:bus`).
     Three,
-    /// Sessions／中央兩欄，隱藏 Bus。
+    /// Two columns: Sessions / Center (Bus hidden).
     Two,
-    /// 上方 session 分頁列，中央佔滿整個寬度。
+    /// Top session tab bar; center occupies the full width.
     Tabs,
 }
 
@@ -119,8 +119,8 @@ impl LayoutMode {
     }
 }
 
-/// 窄終端機自動降級：寬度不足以容納所選版面時改用較省空間的版面。
-/// `Tabs` 是使用者的明確選擇，不會被改動。
+/// Auto-downgrade for narrow terminals: switch to a more compact layout when width cannot fit the chosen one.
+/// `Tabs` is an explicit user choice and is never altered.
 pub(crate) fn effective_layout(mode: LayoutMode, width: u16) -> LayoutMode {
     match mode {
         LayoutMode::Three if width >= 84 => LayoutMode::Three,
@@ -130,13 +130,13 @@ pub(crate) fn effective_layout(mode: LayoutMode, width: u16) -> LayoutMode {
     }
 }
 
-/// 串流期間逐字稿最短重算間隔；其餘變動 (換 session／寬度／模式)立即重算。
+/// Minimum transcript rebuild interval during streaming; other changes (session/width/mode) rebuild immediately.
 pub(crate) const MD_REBUILD_INTERVAL: Duration = Duration::from_millis(120);
 
-/// 「請先按 i 或 Enter」提示的顯示時間。
+/// Display duration for the "Press i or Enter first" hint.
 pub(crate) const INPUT_NUDGE_DURATION: Duration = Duration::from_millis(1800);
 
-/// 逐字稿指紋：串流增量會改變末行或行數，滿額截斷會改變首行。
+/// Transcript fingerprint: streaming appends change the last line or line count; cap truncation changes the first line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) struct TranscriptStamp {
     pub(crate) len: usize,
@@ -146,7 +146,7 @@ pub(crate) struct TranscriptStamp {
     pub(crate) back_hash: u64,
 }
 
-/// 逐字稿渲染快取：包含已渲染之穩定前綴與可動態重算之尾端。
+/// Transcript render cache: holds a rendered stable prefix and a dynamically recomputed tail.
 pub(crate) struct MdCache {
     pub(crate) session: SessionId,
     pub(crate) stamp: TranscriptStamp,
@@ -156,20 +156,20 @@ pub(crate) struct MdCache {
     pub(crate) show_thoughts: bool,
     pub(crate) lines: Vec<Line<'static>>,
     pub(crate) links: Vec<crate::markdown::LinkTarget>,
-    /// 穩定前綴所涵蓋的原始逐字稿行數。
+    /// Number of raw transcript lines covered by the stable prefix.
     pub(crate) prefix_raw_len: usize,
-    /// 穩定前綴產生的渲染行數。
+    /// Number of rendered lines produced by the stable prefix.
     pub(crate) prefix_lines_count: usize,
-    /// 穩定前綴產生的連結數。
+    /// Number of links produced by the stable prefix.
     pub(crate) prefix_links_count: usize,
-    /// 穩定前綴首行與末行的長度與 hash (用以偵測滿額截斷或中間修改)。
+    /// Length and hash of the first and last lines of the stable prefix (to detect cap truncation or mid-buffer edits).
     pub(crate) prefix_front_hash: u64,
     pub(crate) prefix_front_len: usize,
     pub(crate) prefix_last_hash: u64,
     pub(crate) prefix_last_len: usize,
 }
 
-/// 單一主機的狀態與資料快照。
+/// State and data snapshot for a single host.
 #[derive(Debug, Clone)]
 pub(crate) struct HostData {
     #[expect(dead_code, reason = "保留供偵錯與未來主機狀態顯示使用之欄位")]
@@ -228,26 +228,26 @@ pub(crate) const QUESTION_ARM_DELAY: std::time::Duration = std::time::Duration::
 
 pub(crate) struct App {
     pub(crate) state: State,
-    /// 多主機狀態快照清單 (以 host name 為鍵)。
+    /// Multi-host state snapshots (keyed by host name).
     pub(crate) hosts: BTreeMap<String, HostData>,
-    /// 目前活躍／聚焦的主機名稱 (預設 "local")。
+    /// Currently active/focused host name (default "local").
     pub(crate) active_host: String,
-    /// 主機篩選器：`None` 代表顯示全部主機，`Some(h)` 代表僅顯示該主機。
+    /// Host filter: `None` shows all hosts, `Some(h)` shows only that host.
     pub(crate) host_filter: Option<String>,
     pub(crate) selected: usize,
     pub(crate) view: CenterView,
     pub(crate) mode: Mode,
     pub(crate) input: String,
-    /// 輸入游標位置 (以 Unicode 字元計，0 = 最前面)。
+    /// Input cursor position (in Unicode chars, 0 = start).
     pub(crate) input_cursor: usize,
     pub(crate) status: String,
     pub(crate) spawn_worktree: bool,
-    /// 建立 session 的角色 (worker / coordinator / reviewer)；預設為 worker。
+    /// Role for spawned session (worker / coordinator / reviewer); defaults to worker.
     pub(crate) spawn_role: Role,
-    /// 建立 session 的權限；`None` 依 config.toml。
+    /// Permission policy for spawned session; `None` falls back to config.toml.
     pub(crate) spawn_permission: Option<PermissionPolicy>,
     pub(crate) spawn_bypass_armed: bool,
-    /// 選擇器選好的 (agent, model)；Spawn 模式的輸入就只是 prompt。
+    /// `(agent, model)` chosen from picker; input in Spawn mode is just the prompt.
     pub(crate) spawn_target: Option<(AgentKind, Option<String>)>,
     pub(crate) spawn_effort: Option<String>,
     /// Prompt draft preserved while picking create-new or resume from `NoSessionPrompt` (T96).
@@ -256,20 +256,20 @@ pub(crate) struct App {
     pub(crate) pending_spawn_attachments: Vec<ertangle_core::Attachment>,
     pub(crate) help_scroll: usize,
     pub(crate) settings: Option<crate::settings::Settings>,
-    /// 選擇器用於交接時，來源 session。
+    /// Source session when picker is used for handoff.
     pub(crate) handoff_from: Option<SessionId>,
-    /// `@` 檔案建議：上次的查詢與選取索引。
+    /// `@` file suggestions: previous query and selected index.
     pub(crate) at_sel: (String, usize),
-    /// 選到的 model 有哪些 effort 變體 (Antigravity：effort 是 model id 的尾巴)。
+    /// Effort variants for the chosen model (Antigravity: effort is a model id suffix).
     pub(crate) spawn_variants: Vec<String>,
-    /// Space 選單目前走到的路徑。
+    /// Current path in the Space menu.
     pub(crate) menu_path: Vec<char>,
     pub(crate) picker: Option<crate::menu::Picker>,
-    /// 使用者已略過 (Esc) 或已送出答案的問題 id；不會再自動開啟選擇器。
+    /// Question ids dismissed (Esc) or answered by the user; will not auto-reopen picker.
     pub(crate) dismissed_questions: std::collections::HashSet<String>,
     /// Delay after a question picker shows a question before answer keys are accepted.
     pub(crate) question_arm_delay: std::time::Duration,
-    /// M3：目前顯示的 worktree diff 內容與游標行。
+    /// M3: currently displayed worktree diff content and cursor line.
     pub(crate) diff_session: Option<SessionId>,
     pub(crate) diff_raw_lines: Vec<String>,
     pub(crate) diff_files: Vec<DiffFile>,
@@ -277,93 +277,93 @@ pub(crate) struct App {
     pub(crate) diff_discard_armed: Option<(SessionId, String, Option<String>)>,
     pub(crate) diff_lines: Vec<String>,
     pub(crate) diff_cursor: usize,
-    /// 每行對應的 (舊檔行號, 新檔行號)邊欄。
+    /// `(old_line, new_line)` gutter for each diff line.
     pub(crate) diff_gutter: Vec<(Option<u64>, Option<u64>)>,
     pub(crate) diff_added: usize,
     pub(crate) diff_removed: usize,
-    /// M3：受管 worktrees 快照。
+    /// M3: snapshot of managed worktrees.
     pub(crate) worktrees: Vec<WorktreeInfo>,
-    /// 逐字稿捲動位置 (渲染後行索引)；`None` = 跟隨最新輸出。
+    /// Transcript scroll position (rendered line index); `None` = follow latest output.
     pub(crate) transcript_scroll: Option<usize>,
-    /// 最近一次繪製時可見的行數與總行數 (供翻頁與捲軸使用)。
+    /// Visible lines and total lines from the last draw (for paging and scrollbar).
     pub(crate) transcript_viewport: usize,
     pub(crate) transcript_total: usize,
-    /// 逐字稿是否以原始文字 (不做 Markdown 渲染)顯示。
+    /// Whether to show transcript as raw text (without Markdown rendering).
     pub(crate) raw_md: bool,
-    /// 是否顯示 agent 的思考行 (`💭`)。預設隱藏，避免長篇思考拖慢渲染。
+    /// Whether to show agent thought lines (`💭`). Hidden by default to avoid long thoughts slowing rendering.
     pub(crate) show_thoughts: bool,
-    /// 展開每一筆工具呼叫；預設把連續的工具行摺成一行。
+    /// Expand every tool call; by default consecutive tool lines are collapsed into one.
     pub(crate) show_tools: bool,
-    /// 與 daemon 的連線已中斷 (例如別的 TUI 下了 shutdown)。
+    /// Connection to daemon was lost (e.g. another TUI ran shutdown).
     pub(crate) disconnected: bool,
-    /// daemon 啟動世代 id (epoch)，斷線重連時比對用。
+    /// Daemon startup generation id (epoch), checked on reconnect.
     pub(crate) daemon_epoch: Option<String>,
     /// Active project directory; single source for home_project, scope_here, and new session cwd.
     pub(crate) active_project: std::path::PathBuf,
     /// Project root of the active project (git toplevel, otherwise cwd).
     pub(crate) home_project: String,
-    /// 只列出屬於 `home_project` 的 session。
+    /// List only sessions belonging to `home_project`.
     pub(crate) scope_here: bool,
     /// Whether the bottom "ended" group of the session sidebar is expanded (collapsed by default).
     pub(crate) show_ended: bool,
-    /// 輸入框內寬 (由繪製更新)，供上下移動游標換算顯示列。
+    /// Inner width of the input box (updated by draw), used for vertical cursor row calculation.
     pub(crate) input_inner_w: usize,
     pub(crate) prompt_history: crate::history::History,
     pub(crate) command_history: crate::history::History,
     pub(crate) md_cache: Option<MdCache>,
-    /// 上次重算逐字稿的時間；串流期間用來節流 (見 `MD_REBUILD_INTERVAL`)。
+    /// Last transcript rebuild timestamp; used for throttling during streaming (see `MD_REBUILD_INTERVAL`).
     pub(crate) last_rebuild: std::time::Instant,
-    /// 因節流而延後的重算，下一輪迴圈需補畫。
+    /// Rebuild deferred due to throttling; needs redraw on the next loop iteration.
     pub(crate) rebuild_pending: bool,
-    /// 最近一次繪製時輸入框的區域 (供滑鼠點選與選取複製)。
+    /// Input box rect from the last draw (for mouse clicks and drag selection/copy).
     pub(crate) input_area: Rect,
-    /// 輸入框內的滑鼠選取範圍 (以字元索引計的 `(錨點, 目前位置)`，含頭尾之間的字元)。
+    /// Mouse selection range in the input box (`(anchor, current)` in char indices, inclusive-exclusive).
     pub(crate) input_sel: Option<(usize, usize)>,
-    /// `Normal` 模式誤打字時記下的時間；用來提示要先進輸入模式。
+    /// Timestamp recorded when typing in `Normal` mode; used to hint entering input mode.
     pub(crate) input_nudge: Option<std::time::Instant>,
-    /// 最近一次繪製時 Projects 清單的區域 (供滑鼠點選)。
+    /// Projects list rect from the last draw (for mouse clicks).
     pub(crate) projects_area: Rect,
-    /// 最近一次繪製時選擇器 (`Mode::Pick`) 浮動視窗的區域 (供滑鼠點選判斷)。
+    /// Picker (`Mode::Pick`) popup rect from the last draw (for mouse hit testing).
     pub(crate) picker_area: Rect,
-    /// 選擇器清單第一個可見列的螢幕 y 座標。
+    /// Screen y-coordinate of the first visible row in the picker list.
     pub(crate) picker_list_y: u16,
-    /// 選擇器清單第一個可見列對應的 `visible_items` 索引。
+    /// Index in `visible_items` corresponding to the first visible row in the picker list.
     pub(crate) picker_list_start: usize,
-    /// 選擇器清單目前可見的列數。
+    /// Number of currently visible rows in the picker list.
     pub(crate) picker_list_rows: usize,
-    /// 最近開啟過的專案根目錄清單 (由新到舊，供 `Projects` 面板排序)。
+    /// Recently opened project root directories (newest first, for sorting the `Projects` panel).
     pub(crate) recent_projects: Vec<String>,
-    /// 最近一次繪製時 Sessions 清單的區域 (供滑鼠點選)。
+    /// Sessions list rect from the last draw (for mouse clicks).
     pub(crate) sessions_area: Rect,
-    /// Sessions 清單目前捲動的起始索引 (滑鼠點選需加此偏移)。
+    /// Current scroll start index of the Sessions list (added to mouse click offset).
     pub(crate) sessions_offset: usize,
-    /// 最近一次繪製時逐字稿的區域、捲動偏移與可用寬度 (供滑鼠選取)。
+    /// Transcript rect, scroll offset, and inner width from the last draw (for mouse selection).
     pub(crate) transcript_area: Rect,
     pub(crate) transcript_offset: usize,
     pub(crate) transcript_inner_w: usize,
-    /// 滑鼠拖曳選取範圍：((起始行, 起始欄), (目前行, 目前欄))，
-    /// 行是渲染後的絕對行索引，欄是顯示欄位。
+    /// Mouse drag selection range: `((start_row, start_col), (cur_row, cur_col))`,
+    /// where row is the rendered absolute line index and col is the display column.
     pub(crate) selection: Option<((usize, usize), (usize, usize))>,
-    /// 是否擷取滑鼠 (預設開啟，支援應用內拖曳選取；`F2` 關閉以使用終端機原生選取)。
+    /// Whether mouse capture is enabled (on by default for in-app drag selection; `F2` disables for native terminal selection).
     pub(crate) mouse_capture: bool,
-    /// 使用者選擇的版面模式 (僅執行期；T11 的 config.toml 完成後再持久化)。
+    /// User-selected layout mode (runtime only; persisted once T11 config.toml is done).
     pub(crate) layout: LayoutMode,
-    /// 最近一次繪製時實際套用的版面 (可能因自適應或終端機寬度而不同於 `layout`)。
+    /// Layout actually applied on the last draw (may differ from `layout` due to adaptive narrowing).
     pub(crate) rendered_layout: LayoutMode,
-    /// 版面是否被明確固定 (配置或使用者切換，T85)。
+    /// Whether layout is explicitly pinned (via config or user toggle, T85).
     pub(crate) layout_pinned: bool,
-    /// 側欄折疊列的鍵盤焦點 (`None` 表示一般 session 選取)。
+    /// Keyboard focus for sidebar collapsible rows (`None` means normal session selection).
     pub(crate) sidebar_focus: Option<SidebarFocus>,
-    /// Bus 欄被隱藏時，是否以浮層暫時顯示。
+    /// Whether to temporarily show Bus as an overlay when the Bus column is hidden.
     pub(crate) bus_overlay: bool,
-    /// 三欄版面的右欄顯示 Bus (否則顯示 Project)。
+    /// Show Bus in the right column of the 3-column layout (otherwise show Project).
     pub(crate) right_bus: bool,
-    /// 最近一次繪製時 Bus 是否可見，以及當時已看過的訊息數 (供未讀計數)。
+    /// Whether Bus was visible on the last draw, and how many messages were seen (for unread count).
     pub(crate) bus_visible: bool,
     pub(crate) bus_seen: usize,
-    /// 首次收到快照時把既有歷史視為已讀，避免啟動就顯示大量未讀。
+    /// Mark existing history as read on initial snapshot to avoid showing many unreads on startup.
     pub(crate) bus_baselined: bool,
-    /// 分頁模式下每個分頁的區域與對應 session 索引 (供滑鼠點選)。
+    /// Rect and session index for each tab in Tabs mode (for mouse clicks).
     pub(crate) tab_areas: Vec<(Rect, usize)>,
     /// Grid view cell rectangles and corresponding session IDs for mouse selection.
     pub(crate) grid_areas: Vec<(Rect, SessionId)>,
@@ -371,32 +371,32 @@ pub(crate) struct App {
     pub(crate) grid_cache: std::collections::HashMap<SessionId, GridCellCache>,
     /// Pending external editor launch from Diff view: `(file_path, optional_line)` (T106).
     pub(crate) pending_editor: Option<(std::path::PathBuf, Option<usize>)>,
-    /// 通知設定與狀態 (T15)。
+    /// Notification config and state (T15).
     pub(crate) notify: crate::notify::Notifier,
-    /// 任務視圖：游標 (`tasks::visible_task_ids` 的索引)與清單捲動起點。
+    /// Tasks view: cursor (index in `tasks::visible_task_ids`) and list scroll offset.
     pub(crate) task_cursor: usize,
-    /// T76 Flow 視圖：節點板游標 (`FlowModel::nodes` 的索引)。
+    /// T76 Flow view: node board cursor (index in `FlowModel::nodes`).
     pub(crate) flow_cursor: usize,
-    /// T76：離開 Flow 時要回到的視圖。
+    /// T76: view to return to when leaving Flow.
     pub(crate) flow_return: CenterView,
     /// T77: force the T76 text list instead of the animated graph.
     pub(crate) flow_list: bool,
     pub(crate) task_offset: usize,
-    /// 最近一次繪製時任務清單的區域，以及每個可見列對應的任務索引 (供滑鼠)。
+    /// Task list rect from the last draw, and task index per visible row (for mouse clicks).
     pub(crate) tasks_area: Rect,
     pub(crate) task_rows: Vec<Option<usize>>,
-    /// 進行中的搜尋 (只在 `Mode::Search` 期間存在)與上一次的查詢 (供預填)。
+    /// Active search (present only during `Mode::Search`) and previous query (for pre-fill).
     pub(crate) search: Option<crate::search::Search>,
     pub(crate) last_search: String,
     pub(crate) qr_modal: Option<QrModal>,
     pub(crate) ps_modal: Option<crate::ps::PsModal>,
-    /// `:quota` 浮層要列出的 agent (開啟時偵測)。
+    /// Agents to list in the `:quota` overlay (detected on open).
     pub(crate) quota_agents: Vec<String>,
-    /// `:quota` 浮層目前的頁籤索引 (`0` = 全部，`1..` = 個別 agent)。
+    /// Current tab index in `:quota` overlay (`0` = all, `1..` = individual agent).
     pub(crate) quota_tab: usize,
-    /// 標題列額度摘要的位置 (點擊開啟 `:quota`)。
+    /// Rect of the title bar quota summary (click to open `:quota`).
     pub(crate) quota_area: Rect,
-    /// 等待接續還原後自動聚焦的 session id。
+    /// Session id to auto-focus once resume completes.
     pub(crate) pending_select: Option<SessionId>,
     pub(crate) should_quit: bool,
 }
@@ -546,7 +546,7 @@ impl App {
         }
     }
 
-    /// 若 `session` 目前在可見清單中則立即選取；否則記在 `pending_select`，待 `SessionStarted` 事件送達時自動聚焦。
+    /// Select `session` immediately if in the visible list; otherwise record in `pending_select` to auto-focus when `SessionStarted` arrives.
     pub(crate) fn select_or_pend(&mut self, session: &str) {
         let vis = self.visible_sessions();
         if let Some(idx) = vis.iter().position(|(_, id)| id == session) {
@@ -733,7 +733,7 @@ impl App {
             .collect()
     }
 
-    /// 依專案/建立順序做樹狀排序：子 session 緊跟在父 session 後，方便顯示階層。
+    /// Tree-sort by project/creation order: child sessions follow their parent directly to display hierarchy.
     /// Ended sessions form a separate tree at the bottom, and are left out unless `show_ended`.
     fn tree_order_sessions(
         state: &State,
@@ -796,7 +796,7 @@ impl App {
         out
     }
 
-    /// 取得 session 在可見樹中的深度 (以同 state 內可見的父鏈計算)。
+    /// Get a session's depth in the visible tree (computed from visible parent chain in the same state).
     pub(crate) fn session_tree_depth(&self, host: &str, id: &str) -> usize {
         let state = self
             .hosts
@@ -871,8 +871,8 @@ impl App {
             self.worktrees = entry.worktrees.clone();
             self.transcript_scroll = None;
             self.rebuild_pending = true;
-            // 切換主機等於換了一份 bus 歷史；把該主機目前的訊息視為已讀，
-            // 之後新進的才算未讀 (不論 Bus 欄當下是否可見)。
+            // Switching hosts swaps to a different bus history; mark that host's current messages as read
+            // so only newly arriving messages count as unread (regardless of whether the Bus column is visible).
             self.bus_seen = self.state.messages.len();
             crate::search::refresh(self);
         }
@@ -941,7 +941,7 @@ impl App {
                     if self.bus_baselined {
                         self.bus_seen = self.bus_seen.min(self.state.messages.len());
                     } else {
-                        // TUI 剛啟動：快照裡的歷史訊息不算未讀。
+                        // TUI just started: historical messages in the snapshot do not count as unread.
                         self.bus_seen = self.state.messages.len();
                         self.bus_baselined = true;
                     }
@@ -970,8 +970,8 @@ impl App {
                     };
                     let before = self.state.messages.len();
                     self.state.apply(&record);
-                    // bus 訊息滿額時會從前端丟棄；已看過的索引要跟著前移，
-                    // 否則未讀數會少算 (甚至變成 0)。
+                    // When bus messages hit the cap, older entries are dropped from the front; shift `bus_seen` forward
+                    // so unread counts don't undercount (or drop to 0).
                     if matches!(record.event, ertangle_core::Event::BusMessage { .. }) {
                         let dropped = (before + 1).saturating_sub(self.state.messages.len());
                         self.bus_seen = self.bus_seen.saturating_sub(dropped);
@@ -1081,7 +1081,7 @@ impl App {
         }
     }
 
-    /// 目前有幾個不同的專案 (含已結束的 session)。
+    /// Number of distinct projects (including ended sessions).
     pub(crate) fn project_count(&self) -> usize {
         let mut roots: Vec<&str> = self
             .state
@@ -1094,7 +1094,7 @@ impl App {
         roots.len()
     }
 
-    /// 選取中 session 的工作目錄 (檔案搜尋與 `@` 自動完成的根)。
+    /// Working directory of the selected session (root for file search and `@` completion).
     pub(crate) fn selected_cwd(&self) -> Option<String> {
         let id = self.selected_id()?;
         self.state.sessions.get(&id).map(|s| s.cwd.clone())
@@ -1104,7 +1104,7 @@ impl App {
         crate::attach::search_root(self.selected_cwd().as_deref())
     }
 
-    /// 選取 session 的 agent 種類 id (設定檔 `[agents.<id>]` 的鍵)。
+    /// Agent kind id of the selected session (key under `[agents.<id>]` in config).
     pub(crate) fn selected_kind_id(&self) -> Option<String> {
         let id = self.selected_id()?;
         self.state
@@ -1117,8 +1117,8 @@ impl App {
         self.session_ids().get(self.selected).cloned()
     }
 
-    /// 下一個有待處理提問或核准的 session (依分頁順序，從目前選取處往後循環；
-    /// 只有目前這個 session 有待處理時回傳它自己，都沒有則 `None`)。
+    /// Next session with a pending question or approval (in tab order, wrapping after the currently selected one;
+    /// returns itself if only the current session has pending items, or `None` if none).
     pub(crate) fn next_pending_session(&self) -> Option<SessionId> {
         let waiting: std::collections::HashSet<&SessionId> = self
             .state
@@ -1138,7 +1138,7 @@ impl App {
             .cloned()
     }
 
-    /// 跳到下一個有待處理提問或核准的 session；提問會直接開啟選擇器。回傳是否有跳轉。
+    /// Jump to the next session with a pending question or approval; questions open the picker directly. Returns whether a jump occurred.
     pub(crate) fn jump_to_pending(&mut self) -> bool {
         let Some(target) = self.next_pending_session() else {
             self.status = tr!("目前沒有待處理的提問或核准");
@@ -1152,7 +1152,7 @@ impl App {
         self.selection = None;
         self.md_cache = None;
         self.transcript_scroll = None;
-        // 使用者主動跳過來，之前按 Esc 略過的問題要重新出現。
+        // User explicitly jumped here; questions previously dismissed with Esc should reappear.
         self.dismissed_questions.clear();
         let label = self
             .state
@@ -1164,7 +1164,7 @@ impl App {
         true
     }
 
-    /// 回傳目前選取 session 尚未回覆的核准請求 id。
+    /// Return the unanswered approval request id for the currently selected session.
     pub(crate) fn selected_permission(&self) -> Option<String> {
         let id = self.selected_id()?;
         self.state
@@ -1185,7 +1185,7 @@ impl App {
             .cloned()
     }
 
-    /// 一般模式下，選取的 session 有尚未略過的問題就自動開啟選擇器。
+    /// In Normal mode, auto-open the picker if the selected session has a non-dismissed question.
     pub(crate) fn auto_open_question(&mut self) {
         let pending = &self.state.pending_questions;
         self.dismissed_questions
@@ -1211,7 +1211,7 @@ impl App {
         if !self.scope_here {
             return self.state.messages.len().saturating_sub(self.bus_seen);
         }
-        // `bus_seen` 是未過濾清單的長度；只看本專案時，後面的訊息仍要再過濾一次。
+        // `bus_seen` is the length of the unfiltered list; when scoped to this project, trailing messages must still be filtered.
         self.state
             .messages
             .iter()
@@ -1220,12 +1220,12 @@ impl App {
             .count()
     }
 
-    /// Bus 訊息是否屬於目前檢視的專案。`scope_here` 關閉時全部顯示。
+    /// Whether a bus message belongs to the currently viewed project. Shows all when `scope_here` is off.
     ///
-    /// 判斷順序：
-    /// * 發送者屬於本專案 → 顯示。
-    /// * 直接訊息：收件者屬於本專案 → 顯示；對不到 session (已移除)時無法判斷，保留。
-    /// * 廣播／頻道沒有收件者清單，只能看發送者；發送者已不在清單時保留。
+    /// Rules:
+    /// * Sender belongs to this project -> show.
+    /// * Direct message: recipient belongs to this project -> show; keep if session cannot be resolved (removed).
+    /// * Broadcast/channel has no recipient list, only sender; keep if sender is no longer in the list.
     fn message_in_scope(&self, m: &BusMessage) -> bool {
         if !self.scope_here {
             return true;
@@ -1247,7 +1247,7 @@ impl App {
                     .unwrap_or_else(|| t.clone());
                 match self.state.sessions.get(&sid) {
                     Some(s) => s.project_root() == self.home_project,
-                    // 對不到 session (已移除)：無法判斷，保留。
+                    // Session not found (removed): cannot determine, keep it.
                     None => true,
                 }
             }
@@ -1255,7 +1255,7 @@ impl App {
         }
     }
 
-    /// Bus 面板要顯示的訊息 (依 `scope_here` 過濾)。
+    /// Messages to display in the Bus panel (filtered by `scope_here`).
     pub(crate) fn visible_messages(&self) -> Vec<&BusMessage> {
         self.state
             .messages
@@ -1264,7 +1264,7 @@ impl App {
             .collect()
     }
 
-    /// 切換 Bus 顯示：三欄版面把右欄在 Project／Bus 間切換，其他版面切換浮層。
+    /// Toggle Bus display: swaps the right column between Project and Bus in 3-column layout; toggles overlay in other layouts.
     pub(crate) fn toggle_bus(&mut self) {
         let on = if self.rendered_layout == LayoutMode::Three {
             self.right_bus = !self.right_bus;
@@ -1320,7 +1320,7 @@ impl App {
         self.sync_active_host_from_selection();
     }
 
-    /// 移動側欄選取：由上而下依序為專案切換器 (`ProjectSwitcher`)、`Sessions` 清單、與已結束折疊列 (`EndedFold`)。
+    /// Move sidebar selection from top to bottom: `ProjectSwitcher`, `Sessions` list, and `EndedFold`.
     pub(crate) fn move_selection(&mut self, delta: isize) {
         if delta == 0 {
             return;
@@ -1394,9 +1394,9 @@ impl App {
         crate::menu::start_project_picker(self);
     }
 
-    /// 啟用目前側欄焦點項目：
-    /// - `EndedFold`: 切換 `show_ended`；若展開則將焦點移至第一筆已結束的 session。
-    /// - `ProjectSwitcher`: 開啟專案選擇器。
+    /// Activate the currently focused sidebar item:
+    /// - `EndedFold`: toggle `show_ended`; if expanded, move focus to the first ended session.
+    /// - `ProjectSwitcher`: open the project picker.
     pub(crate) fn activate_sidebar_focus(&mut self) {
         let Some(focus) = self.sidebar_focus else {
             return;
@@ -1453,7 +1453,7 @@ impl App {
         self.status = tr!("已切換專案：{project}", project = name);
     }
 
-    /// 摺疊側欄目前焦點項目：若在 `EndedFold` 且目前展開，則摺疊之。
+    /// Collapse the currently focused sidebar item: if on `EndedFold` and expanded, collapse it.
     pub(crate) fn collapse_sidebar_focus(&mut self) {
         if self.sidebar_focus == Some(SidebarFocus::EndedFold) && self.show_ended {
             self.show_ended = false;
@@ -1465,8 +1465,8 @@ impl App {
         }
     }
 
-    /// `Normal` 模式收到可列印字元：不打字，但明確提示要先切進輸入模式。
-    /// 使用者常忘了要先按 `i` 或 Enter，看到畫面沒反應會以為程式卡住。
+    /// Printable char received in `Normal` mode: don't type it, but clearly hint to enter input mode first.
+    /// Users often forget to press `i` or Enter and think the app is frozen when nothing happens.
     pub(crate) fn nudge_input(&mut self) {
         self.input_nudge = Some(std::time::Instant::now());
         self.status = tr!(
@@ -1475,13 +1475,13 @@ impl App {
         );
     }
 
-    /// 是否正在顯示「請先按 i 或 Enter」的提示 (按下未綁定的字元後短暫出現)。
+    /// Whether the "Press i or Enter first" hint is currently shown (appears briefly after pressing an unbound char).
     pub(crate) fn input_nudging(&self) -> bool {
         self.input_nudge
             .is_some_and(|t| t.elapsed() < INPUT_NUDGE_DURATION)
     }
 
-    /// 這個視圖按 Enter 是否會進入輸入模式 (`Diff`／`Tasks`／`Grid` 的 Enter 另有用途)。
+    /// Whether pressing Enter in this view enters input mode (`Diff` / `Tasks` / `Grid` use Enter for other actions).
     pub(crate) fn enter_opens_input(&self) -> bool {
         !matches!(
             self.view,
@@ -1489,7 +1489,7 @@ impl App {
         )
     }
 
-    /// 提示文字裡的按鍵說明：Enter 不能進輸入模式的視圖只寫 `i`。
+    /// Key hint in the nudge text: views where Enter doesn't enter input mode only mention `i`.
     pub(crate) fn input_key_hint(&self) -> String {
         if self.enter_opens_input() {
             tr!("i 或 Enter")
@@ -1498,7 +1498,7 @@ impl App {
         }
     }
 
-    /// 進入 `Prompt` 輸入模式 (清空輸入框並把游標放到開頭)。
+    /// Enter `Prompt` input mode (clears input box and puts cursor at start).
     pub(crate) fn start_prompt(&mut self) {
         self.mode = Mode::Prompt;
         self.input.clear();
@@ -1506,7 +1506,7 @@ impl App {
         self.input_sel = None;
     }
 
-    /// 取得目前 diff 游標所在行的位置描述 (`檔案 :: 行內容`)。
+    /// Get a location description for the current diff cursor line (`file :: line_content`).
     pub(crate) fn current_diff_location(&self) -> String {
         if self.diff_lines.is_empty() {
             return "diff".into();
@@ -1749,7 +1749,7 @@ pub(crate) fn visible_transcript<'a>(
     out
 }
 
-/// 切換是否展開每一筆工具呼叫。
+/// Toggle whether to expand every tool call.
 pub(crate) fn toggle_tools(app: &mut App) {
     app.show_tools = !app.show_tools;
     app.md_cache = None;
@@ -1773,7 +1773,7 @@ pub(crate) fn toggle_thoughts(app: &mut App) {
     };
 }
 
-/// 逐字稿翻頁捲動：`dir < 0` 往上、`dir > 0` 往下；到底時恢復跟隨最新。
+/// Page-scroll the transcript: `dir < 0` up, `dir > 0` down; resumes follow-latest at the bottom.
 pub(crate) fn scroll_transcript(app: &mut App, dir: i32) {
     let page = app.transcript_viewport.max(1);
     let max_off = app.transcript_total.saturating_sub(app.transcript_viewport);
@@ -1795,7 +1795,7 @@ pub(crate) fn scroll_transcript(app: &mut App, dir: i32) {
     }
 }
 
-/// 以「行」為單位捲動 (滑鼠滾輪用)，到底時恢復跟隨最新。
+/// Scroll by lines (used by mouse wheel); resumes follow-latest at the bottom.
 pub(crate) fn scroll_transcript_lines(app: &mut App, delta: i32) {
     let max_off = app.transcript_total.saturating_sub(app.transcript_viewport);
     let cur = app.transcript_scroll.unwrap_or(max_off).min(max_off);
@@ -1822,7 +1822,7 @@ pub(crate) fn truncate(s: &str, max: usize) -> String {
     }
 }
 
-/// 依顯示寬度截斷 (中文等寬字元佔 2 欄)，超出時以 `…` 結尾。
+/// Truncate by display width (wide CJK chars count as 2 columns), ending with `…` on overflow.
 pub(crate) fn truncate_width(s: &str, max: usize) -> String {
     let s = s.replace('\n', " ");
     if UnicodeWidthStr::width(s.as_str()) <= max {
@@ -1851,7 +1851,7 @@ pub(crate) fn short(id: &str) -> String {
         .collect()
 }
 
-/// 專案根目錄：cwd 所在 git repo 的頂層，不在 repo 內就用 cwd 本身。
+/// Project root: top-level of the git repo containing cwd, or cwd itself if not in a repo.
 pub(crate) fn home_project(cwd: &std::path::Path) -> String {
     let top = std::process::Command::new("git")
         .arg("-C")
@@ -1865,7 +1865,7 @@ pub(crate) fn home_project(cwd: &std::path::Path) -> String {
     top.unwrap_or_else(|| cwd.to_string_lossy().to_string())
 }
 
-/// 專案顯示名稱：路徑最後一段；兩個專案同名時帶上上一層以區分。
+/// Project display name: last path segment; include parent segment to disambiguate when two projects share a name.
 pub(crate) fn project_name(root: &str, all_roots: &[&str]) -> String {
     let base = |p: &str| {
         std::path::Path::new(p)
@@ -1885,7 +1885,7 @@ pub(crate) fn project_name(root: &str, all_roots: &[&str]) -> String {
     }
 }
 
-/// 專案標籤顏色：同一專案永遠同色。
+/// Project badge color: deterministic per project.
 pub(crate) fn project_color(root: &str) -> ratatui::style::Color {
     use ratatui::style::Color;
     const PALETTE: [Color; 6] = [

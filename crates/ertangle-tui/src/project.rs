@@ -1,14 +1,14 @@
-//! 右欄「Project」面板與中央「Grid」多 session 檢視。
+//! Right-column "Project" panel and center "Grid" multi-session view.
 
 use super::*;
 use ertangle_core::{Role, SessionStatus, TaskStatus};
 use std::collections::{HashMap, HashSet};
 use tr::tr;
 
-/// Grid 一頁最多顯示的 session 數。
+/// Maximum number of sessions shown per Grid page.
 pub(crate) const GRID_PAGE: usize = 4;
 
-/// 目前專案範圍內 (依 `scope_here`) 的 session id，順序同左側清單。
+/// Session ids within the current project scope (per `scope_here`), in the same order as the left list.
 fn scoped_ids(app: &App) -> Vec<SessionId> {
     app.visible_sessions()
         .into_iter()
@@ -50,13 +50,13 @@ fn status_color(s: SessionStatus) -> Color {
     }
 }
 
-/// 組出 Project 面板內容。`now_ms` 由呼叫端傳入，方便測試。
+/// Build Project panel content. `now_ms` is passed in by the caller for testability.
 pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> {
     let ids = scoped_ids(app);
     let in_scope: HashSet<&str> = ids.iter().map(|s| s.as_str()).collect();
     let mut lines: Vec<Line<'static>> = Vec::new();
 
-    // 每個 session 持有的進行中任務 (doing／blocked／review)。
+    // Active tasks (doing / blocked / review) held by each session.
     let mut held: HashMap<&str, Vec<&ertangle_core::Task>> = HashMap::new();
     for t in app.state.tasks.values() {
         if !matches!(
@@ -73,7 +73,7 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
         v.sort_by_key(|t| std::cmp::Reverse(t.updated_ms));
     }
 
-    // Collaboration：有親子關係或持有任務的 session，依 parent 排成樹。
+    // Collaboration: sessions with parent/child relationships or active tasks, arranged as a tree by parent.
     let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut has_parent: HashSet<&str> = HashSet::new();
     for id in &ids {
@@ -144,7 +144,7 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
         lines.extend(collab);
     }
 
-    // Running：進行中的工具／Subagent 與背景處理程序。
+    // Running: active tools / subagents and background child processes.
     let mut running: Vec<Line<'static>> = Vec::new();
     for id in &ids {
         let Some(s) = app.state.sessions.get(id) else {
@@ -193,7 +193,7 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
         lines.extend(running);
     }
 
-    // 最新的一兩則 Bus 訊息。
+    // Latest one or two Bus messages.
     let msgs = app.visible_messages();
     if !msgs.is_empty() {
         if !lines.is_empty() {
@@ -244,7 +244,7 @@ pub(crate) fn draw_project(f: &mut TuiFrame, area: Rect, app: &App) {
     f.render_widget(para, area);
 }
 
-/// 包含選取項目的那一頁：回傳 (起始索引, 該頁筆數, 總頁數)。
+/// Page containing the selected item: returns `(start_index, page_count, total_pages)`.
 pub(crate) fn grid_page(selected: usize, total: usize) -> (usize, usize, usize) {
     if total == 0 {
         return (0, 0, 1);
@@ -258,7 +258,7 @@ pub(crate) fn grid_page(selected: usize, total: usize) -> (usize, usize, usize) 
     )
 }
 
-/// 依窗格數與寬度切出格子：1 → 全版；2 → 寬時左右、窄時上下；3 → 上兩下一；4 → 2x2。
+/// Split area into grid cells by pane count and width: 1 -> full; 2 -> side-by-side if wide, stacked if narrow; 3 -> 2 top + 1 bottom; 4 -> 2x2.
 pub(crate) fn grid_rects(area: Rect, n: usize) -> Vec<Rect> {
     let split = |a: Rect, dir: Direction, k: u32| -> Vec<Rect> {
         Layout::default()
@@ -467,7 +467,7 @@ pub(crate) fn draw_grid(f: &mut TuiFrame, area: Rect, app: &mut App) {
     }
 }
 
-/// Grid／單一逐字稿互相切換。
+/// Toggle between Grid and single-session transcript view.
 pub(crate) fn toggle_grid(app: &mut App) {
     app.selection = None;
     app.view = if app.view == CenterView::Grid {

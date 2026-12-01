@@ -1,4 +1,4 @@
-//! 鍵盤輸入、命令列編輯與剪貼簿貼上。
+//! Keyboard input, command-line editing, and clipboard paste.
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -449,7 +449,7 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
         KeyCode::Char('}') => jump_hunk(app, true),
         KeyCode::Char('(') | KeyCode::Char('<') => jump_file(app, false),
         KeyCode::Char(')') | KeyCode::Char('>') => jump_file(app, true),
-        // `Normal` 模式誤打字：直接提示要先進輸入模式，而不是靜靜地沒有反應。
+        // Accidental typing in `Normal` mode: prompt to enter input mode instead of silently ignoring.
         KeyCode::Char(c)
             if !key
                 .modifiers
@@ -468,9 +468,9 @@ pub(crate) fn handle_input_mode(
     writer: &mut HostRouter,
     key: KeyEvent,
 ) -> Result<()> {
-    // 任何按鍵都會讓滑鼠選取失效 (字元索引已經改變)。
+    // Any keystroke invalidates mouse selection (char indices have changed).
     app.input_sel = None;
-    // `@` 檔案建議：查詢改變就把選取索引歸零；上下鍵／Ctrl-N／Ctrl-P 在建議間移動，Tab 採用。
+    // `@` file suggestions: reset selection index on query change; Up/Down/Ctrl-N/Ctrl-P move, Tab accepts.
     if let Some((start, cands)) = at_candidates(app) {
         let tok = at_token_text(app);
         if app.at_sel.0 != tok {
@@ -517,7 +517,7 @@ pub(crate) fn handle_input_mode(
             app.pending_prompt_draft = None;
             app.pending_spawn_attachments.clear();
         }
-        // Ctrl-W 已讓給「刪除前一個字」(readline)，worktree 切換改用 Ctrl-T。
+        // Ctrl-W is bound to "delete previous word" (readline); worktree toggle uses Ctrl-T.
         KeyCode::Char('t')
             if key.modifiers.contains(KeyModifiers::CONTROL) && app.mode == Mode::Spawn =>
         {
@@ -547,7 +547,7 @@ pub(crate) fn handle_input_mode(
         KeyCode::Char('f')
             if key.modifiers.contains(KeyModifiers::CONTROL) && app.mode == Mode::Spawn =>
         {
-            // 預設不指定 effort；Ctrl-F 依序切換 預設 → 各等級 → 預設。
+            // Effort is unspecified by default; Ctrl-F cycles default -> levels -> default.
             let levels: Vec<String> = if app.spawn_variants.is_empty() {
                 ertangle_adapter::EFFORT_LEVELS
                     .iter()
@@ -583,7 +583,7 @@ pub(crate) fn handle_input_mode(
             app.status = tr!("角色 = {role}", role = app.spawn_role.id());
         }
         KeyCode::Tab if app.mode == Mode::Command => complete_command(app),
-        // 輸入框以 `/` 開頭時送出會當成命令 (`submit_prompt_or_route`)，Tab 也照命令自動完成。
+        // When input starts with `/`, submitting treats it as a command (`submit_prompt_or_route`), so Tab also completes commands.
         KeyCode::Tab if app.mode == Mode::Prompt && app.input.trim_start().starts_with('/') => {
             complete_command(app)
         }
@@ -768,14 +768,14 @@ pub(crate) fn handle_input_mode(
     Ok(())
 }
 
-/// 目前 `@token` 的內容 (不含 `@`)。
+/// Content of the current `@token` (without `@`).
 fn at_token_text(app: &App) -> String {
     crate::attach::current_at_token(&app.input, app.input_cursor)
         .map(|(_, t)| t)
         .unwrap_or_default()
 }
 
-/// 在 Prompt／Spawn／Message 輸入 `@` 或 `@xxx` 時的檔案瀏覽與模糊搜尋建議。
+/// File browsing and fuzzy search suggestions when typing `@` or `@xxx` in Prompt / Spawn / Message.
 pub(crate) fn at_candidates(app: &App) -> Option<(usize, Vec<String>)> {
     if !matches!(app.mode, Mode::Prompt | Mode::Spawn | Mode::Message) {
         return None;
@@ -785,7 +785,7 @@ pub(crate) fn at_candidates(app: &App) -> Option<(usize, Vec<String>)> {
     (!c.is_empty()).then_some((start, c))
 }
 
-/// 用選取的建議取代游標前的 `@token`：資料夾僅補上 `/` 以繼續瀏覽，檔案則補空白結束選取。
+/// Replace `@token` before the cursor with the selected suggestion: directories append `/` to continue browsing, files append a space to finish.
 fn accept_at_candidate(app: &mut App, start: usize, path: &str) {
     let is_dir = path.ends_with('/');
     let rep = if is_dir {
@@ -811,7 +811,7 @@ fn accept_at_candidate(app: &mut App, start: usize, path: &str) {
     }
 }
 
-/// 游標前的 `@路徑` 做 Tab 自動完成：唯一符合就補完，多個則補到共同前綴並列出候選。
+/// Tab-complete `@path` before the cursor: completes uniquely if one match, or to the common prefix while listing candidates.
 fn complete_attachment_path(app: &mut App) {
     let chars: Vec<char> = app.input.chars().collect();
     let cur = app.input_cursor.min(chars.len());
@@ -854,15 +854,15 @@ fn complete_attachment_path(app: &mut App) {
     }
 }
 
-/// `:` 命令列的 Tab 自動完成：輸入的第一個字若只符合一個命令就補完；多個則補到共同前綴並列出候選。
+/// Tab-complete `:` command line: completes if the first word matches a single command; otherwise completes to the common prefix and lists candidates.
 #[cfg(test)]
 pub(crate) fn complete_command_for_test(app: &mut App) {
     complete_command(app)
 }
 
 fn complete_command(app: &mut App) {
-    // 和提示浮層 (`hints_with_native`)一致：忽略前導空白與 `/`、`:` 前綴，
-    // 候選也包含選取 session 的 agent 原生指令。前綴原樣保留。
+    // Matches the hint overlay (`hints_with_native`): ignore leading whitespace and `/` or `:` prefixes,
+    // and include the selected session's native agent commands. Keep the original prefix intact.
     let body = app.input.trim_start().trim_start_matches(['/', ':']);
     if body.contains(char::is_whitespace) {
         complete_arg(app);
@@ -889,7 +889,7 @@ fn complete_command(app: &mut App) {
     }
 }
 
-/// 命令參數的 Tab 自動完成：唯一候選就補完 (後面補空白，若還有下一個參數可接著打)，多個補到共同前綴並列出。
+/// Tab-complete command arguments: completes uniquely (with a trailing space if more args can follow), or completes to common prefix and lists candidates.
 fn complete_arg(app: &mut App) {
     let Some((cur, cands)) = crate::commands::arg_candidates(app, &app.input) else {
         return;
@@ -898,7 +898,7 @@ fn complete_arg(app: &mut App) {
     let Some(first) = names.first().copied() else {
         return;
     };
-    // 用會檢查字元邊界的 common_prefix，避免中文路徑被從 UTF-8 位元組中間截斷。
+    // Use char-boundary-aware common_prefix to avoid splitting CJK paths mid-UTF-8 sequence.
     let owned: Vec<String> = names.iter().map(|v| (*v).to_string()).collect();
     let common = crate::attach::common_prefix(&owned);
     let head_len = app.input.len().saturating_sub(cur.len());
@@ -907,7 +907,7 @@ fn complete_arg(app: &mut App) {
         next.push_str(first);
         next.push(' ');
     } else {
-        // 模糊比對的候選不一定以 `cur` 開頭，此時保留使用者輸入，不要用共同前綴蓋掉。
+        // Fuzzy-matched candidates may not start with `cur`; preserve user input instead of overwriting with a common prefix.
         if !common.is_empty() && names.iter().all(|n| n.starts_with(cur.as_str())) {
             next.push_str(&common);
         } else {
@@ -919,7 +919,7 @@ fn complete_arg(app: &mut App) {
     app.input_cursor = app.input.chars().count();
 }
 
-/// 以 Unicode 字元索引取得對應的 byte offset (超出長度時回傳字串長度)。
+/// Get the byte offset for a Unicode char index (returns string length if out of bounds).
 pub(crate) fn byte_index(s: &str, char_idx: usize) -> usize {
     s.char_indices()
         .nth(char_idx)
@@ -1039,18 +1039,18 @@ pub(crate) fn delete_to_line_end(app: &mut App) {
     }
 }
 
-/// 貼上 (bracketed paste)：只插入目前輸入框；換行轉成空白以維持單行輸入。
+/// Paste (bracketed paste): inserts only into the active input box; converts newlines to spaces for single-line inputs.
 pub(crate) fn handle_paste(app: &mut App, text: &str) {
     if app.mode == Mode::Pick && crate::menu::paste_custom(app, text) {
         return;
     }
-    // `Normal` 模式貼上文字時直接切進輸入模式，否則內容會插進看不見的輸入框，
-    // 使用者會以為貼上沒反應 (而且下次按 i 會清空)。
+    // Switch directly into input mode when pasting in `Normal` mode; otherwise text would go into the hidden
+    // input box and look unresponsive (and pressing `i` next would clear it).
     if app.mode == Mode::Normal && !text.trim().is_empty() {
         app.start_prompt();
         app.status = tr!("已切換到輸入模式 (Enter 送出 · Esc 取消)");
     }
-    // 拖曳檔案進終端機會貼上它的路徑：轉成 `@path` 附件引用。
+    // Dropping a file into the terminal pastes its path: convert to an `@path` attachment reference.
     if matches!(app.mode, Mode::Prompt | Mode::Spawn | Mode::Message) {
         if let Some(r) = crate::attach::pasted_file_ref(text) {
             insert_str_input(app, &r);
@@ -1070,7 +1070,7 @@ pub(crate) fn handle_paste(app: &mut App, text: &str) {
     }
 }
 
-/// ↑／↓ 回顧輸入歷史 (Prompt 與 Command 各有自己的一份)。
+/// Up/Down input history recall (Prompt and Command each keep their own history).
 pub(crate) fn recall_history(app: &mut App, older: bool) {
     let cur = app.input.clone();
     let hist = if app.mode == Mode::Command {
@@ -1085,7 +1085,7 @@ pub(crate) fn recall_history(app: &mut App, older: bool) {
     }
 }
 
-/// 這些模式的輸入框允許多行 (Ctrl-J／Shift-Enter 換行、貼上保留換行)。
+/// Modes whose input box supports multiline text (Ctrl-J / Shift-Enter inserts newline; paste preserves newlines).
 pub(crate) fn is_multiline(mode: Mode) -> bool {
     matches!(
         mode,
@@ -1093,7 +1093,7 @@ pub(crate) fn is_multiline(mode: Mode) -> bool {
     )
 }
 
-/// 在多行內容裡上下移動游標；已在最上／最下一列 (或只有一列)回傳 `false`，交給歷史處理。
+/// Move cursor vertically within multiline content; returns `false` at the top/bottom row (or single row) to delegate to history.
 pub(crate) fn move_cursor_row(app: &mut App, up: bool) -> bool {
     if !is_multiline(app.mode) {
         return false;

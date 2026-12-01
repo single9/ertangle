@@ -1,4 +1,4 @@
-//! `:quota` 額度浮層：列出本機可用的 agent 與各額度視窗的用量 progress bar。
+//! `:quota` overlay: lists locally available agents and usage progress bars for each quota window.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ertangle_core::{format_remaining, AgentKind, Quota};
@@ -11,23 +11,23 @@ use tr::tr;
 use crate::app::{App, Mode};
 use crate::TuiFrame;
 
-/// progress bar 的格數。
+/// Number of cells in the progress bar.
 const BAR_CELLS: usize = 20;
 
-/// 開啟浮層時偵測到的 agent (偵測要查 PATH，只在開啟時做一次)。
+/// Agents detected when opening the overlay (detection checks PATH, done once on open).
 pub(crate) fn open(app: &mut App) {
     let mut agents: Vec<String> = AgentKind::builtins()
         .iter()
         .filter(|k| ertangle_adapter::is_installed(k))
         .map(|k| k.id().to_string())
         .collect();
-    // 有回報過額度但不在本機 (例如遠端 daemon) 的 agent 也列出來。
+    // Also include agents that reported quota even if not local (e.g. remote daemon).
     for id in app.state.quotas.keys() {
         if !agents.contains(id) {
             agents.push(id.clone());
         }
     }
-    // 已回報額度的 agent 排在前面，尚未回報資料者 (如 opencode) 往後排。
+    // Agents with reported quota come first; those without data (e.g. opencode) come after.
     agents.sort_by_key(|id| !app.state.quotas.contains_key(id));
     app.quota_agents = agents;
     app.quota_tab = 0;
@@ -50,7 +50,7 @@ pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
     }
 }
 
-/// 剩餘量對應的顏色：≤10% 紅、≤30% 黃、其餘綠。
+/// Color for remaining quota: <=10% red, <=30% yellow, otherwise green.
 fn level_color_remaining(rem: f32) -> Color {
     if rem <= 10.0 {
         Color::Red
@@ -61,13 +61,13 @@ fn level_color_remaining(rem: f32) -> Color {
     }
 }
 
-/// `██████░░░░` 形式的 progress bar (四捨五入到格，超出範圍會夾住)。
+/// Progress bar in `██████░░░░` format (rounded to nearest cell, clamped to bounds).
 pub(crate) fn bar(pct: f32, cells: usize) -> (String, String) {
     let filled = ((pct.clamp(0.0, 100.0) / 100.0) * cells as f32).round() as usize;
     ("█".repeat(filled), "░".repeat(cells - filled))
 }
 
-/// 將內部視窗代號轉成易讀的顯示名稱 (例如 Antigravity 的 `3p-*` 標示為 `Claude / GPT`)。
+/// Map internal window ids to human-readable display names (e.g. Antigravity's `3p-*` as `Claude / GPT`).
 fn window_label(agent: &str, name: &str) -> String {
     if agent == "antigravity" {
         return match name {
@@ -83,7 +83,7 @@ fn window_label(agent: &str, name: &str) -> String {
     name.into()
 }
 
-/// 一個 agent 的區塊 (標題列 + 每個視窗一列)。
+/// Section for one agent (header line + one line per window).
 pub(crate) fn agent_lines(agent: &str, quota: Option<&Quota>, now_ms: u64) -> Vec<Line<'static>> {
     let mut out = Vec::new();
     let Some(q) = quota else {
@@ -151,7 +151,7 @@ pub(crate) fn agent_lines(agent: &str, quota: Option<&Quota>, now_ms: u64) -> Ve
             )),
             None => None,
         };
-        // 已過重置時間的視窗視為已恢復 100% 剩餘額度。
+        // Windows past their reset time are treated as 100% remaining.
         let rem = match w.resets_at_ms {
             Some(r) if r <= now_ms => 100.0,
             _ => (100.0 - w.used_percent).clamp(0.0, 100.0),

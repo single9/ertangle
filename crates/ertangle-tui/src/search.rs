@@ -1,9 +1,9 @@
-//! 在逐字稿與 diff 裡搜尋 (`f` 或 `:find <文字>`)。
+//! Search in transcript and diff (`f` or `:find <text>`).
 //!
-//! 搜尋的對象是畫面上實際顯示的行：逐字稿是 `App.md_cache` 裡渲染、換行後的行，
-//! diff 是 `App.diff_lines`。符合項的索引可以直接當捲動位置或游標行用。
-//! 被摺疊的工具呼叫、隱藏的思考行、已被捨棄的舊內容都不在範圍內；
-//! 跨越自動換行處的字串也找不到。
+//! Searches the lines actually displayed on screen: rendered/wrapped lines in `App.md_cache`
+//! for transcripts, and `App.diff_lines` for diffs. Match indices can be used directly as scroll positions or cursor lines.
+//! Collapsed tool calls, hidden thought lines, and evicted old content are out of scope;
+//! strings split across soft-wrap boundaries are not matched.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Color, Style};
@@ -15,11 +15,11 @@ use crate::input::{backspace_input, byte_index, delete_input, insert_input};
 
 pub(crate) struct Search {
     pub(crate) query: String,
-    /// 符合的顯示行索引 (遞增)。
+    /// Matching display line indices (ascending).
     pub(crate) matches: Vec<usize>,
-    /// `matches` 裡目前所在的那一個。
+    /// Current position within `matches`.
     pub(crate) current: usize,
-    /// 開始搜尋時的位置；邊打邊找時每次都從這裡往後找。
+    /// Position when search started; incremental search always searches forward from here.
     anchor: usize,
 }
 
@@ -29,7 +29,7 @@ impl Search {
     }
 }
 
-/// smartcase 子字串比對：查詢全小寫時不分大小寫，含大寫時區分。
+/// Smartcase substring match: case-insensitive when query is all lowercase, case-sensitive if it contains uppercase.
 pub(crate) fn find_matches<'a>(lines: impl Iterator<Item = &'a str>, query: &str) -> Vec<usize> {
     if query.is_empty() {
         return Vec::new();
@@ -52,7 +52,7 @@ fn line_text(line: &Line) -> String {
     line.spans.iter().map(|s| s.content.as_ref()).collect()
 }
 
-/// 目前視圖裡符合 `query` 的顯示行。
+/// Display lines in the current view matching `query`.
 fn compute(app: &App, query: &str) -> Vec<usize> {
     match app.view {
         CenterView::Transcript => {
@@ -70,7 +70,7 @@ fn compute(app: &App, query: &str) -> Vec<usize> {
     }
 }
 
-/// 進入搜尋模式。`prefill` 為 `None` 時預填上一次的查詢。
+/// Enter search mode. Pre-fills the previous query when `prefill` is `None`.
 pub(crate) fn open(app: &mut App, prefill: Option<&str>) {
     let anchor = match app.view {
         CenterView::Transcript => app.transcript_offset,
@@ -92,8 +92,8 @@ pub(crate) fn open(app: &mut App, prefill: Option<&str>) {
     query_changed(app);
 }
 
-/// 查詢文字變了：重算符合項，跳到開始位置之後的第一個 (沒有就繞回第一個)。
-/// 沒有符合項時不動捲動位置。
+/// Query text changed: recompute matches and jump to the first match at/after start (wrapping to the first if none).
+/// Leaves scroll position unchanged if there are no matches.
 pub(crate) fn query_changed(app: &mut App) {
     let query = app.input.clone();
     let matches = compute(app, &query);
@@ -104,8 +104,8 @@ pub(crate) fn query_changed(app: &mut App) {
     jump(app);
 }
 
-/// 顯示內容變了 (新輸出、寬度改變、換 session、diff 重新載入)：重算符合項，
-/// 停在原本那一行或它之後最近的一個，不捲動畫面。
+/// Displayed content changed (new output, width change, session switch, diff reload): recompute matches,
+/// staying on the original line or the nearest one after it without scrolling.
 pub(crate) fn refresh(app: &mut App) {
     let Some(query) = app.search.as_ref().map(|s| s.query.clone()) else {
         return;
@@ -120,7 +120,7 @@ pub(crate) fn refresh(app: &mut App) {
     s.matches = matches;
 }
 
-/// 跳到下一個／上一個符合項，到頭後繞回另一端。
+/// Jump to next/previous match, wrapping around at either end.
 pub(crate) fn step(app: &mut App, forward: bool) {
     let Some(s) = app.search.as_mut() else { return };
     let n = s.matches.len();
@@ -140,14 +140,14 @@ fn jump(app: &mut App) {
         return;
     };
     match app.view {
-        // 等同手動捲動，會暫停跟隨最新。
+        // Same as manual scrolling: pauses auto-follow.
         CenterView::Transcript => app.transcript_scroll = Some(line),
         CenterView::Diff => app.diff_cursor = line,
         CenterView::Worktrees | CenterView::Tasks | CenterView::Grid | CenterView::Flow => {}
     }
 }
 
-/// 離開搜尋：停在目前位置，記住查詢供下次預填。
+/// Exit search: stay at current position and remember query for next pre-fill.
 pub(crate) fn close(app: &mut App) {
     if let Some(s) = app.search.take() {
         app.status = if s.query.is_empty() {
@@ -200,7 +200,7 @@ pub(crate) fn handle_search_key(app: &mut App, key: KeyEvent) {
     }
 }
 
-/// 搜尋模式下狀態列要顯示的文字 (`3/17`、「找不到」)。
+/// Status bar text in search mode (e.g. `3/17` or not-found indicator).
 pub(crate) fn status_text(app: &App) -> Option<String> {
     let s = app.search.as_ref()?;
     Some(if s.query.is_empty() {
@@ -216,14 +216,14 @@ pub(crate) fn status_text(app: &App) -> Option<String> {
     })
 }
 
-/// 第 `idx` 行是否為符合項：`Some(true)` 是目前這一個，`Some(false)` 是其他符合項。
+/// Whether line `idx` is a match: `Some(true)` for the current match, `Some(false)` for other matches.
 pub(crate) fn mark(app: &App, idx: usize) -> Option<bool> {
     let s = app.search.as_ref()?;
     let pos = s.matches.binary_search(&idx).ok()?;
     Some(pos == s.current)
 }
 
-/// 符合行的底色；目前這一個用更醒目的顏色。
+/// Background color for matching lines; the current match uses a brighter highlight.
 pub(crate) fn mark_style(current: bool) -> Style {
     if current {
         Style::default().fg(Color::Black).bg(Color::Yellow)
@@ -232,7 +232,7 @@ pub(crate) fn mark_style(current: bool) -> Style {
     }
 }
 
-/// 整行套上符合項的底色。
+/// Apply match background highlight to the entire line.
 pub(crate) fn highlight(line: &Line<'static>, current: bool) -> Line<'static> {
     let style = mark_style(current);
     let mut out = line.clone();

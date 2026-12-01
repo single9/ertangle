@@ -1,4 +1,4 @@
-//! 所有繪製函式 (版面、標題、sessions、transcript、diff、bus、輸入框)。
+//! All rendering functions (layout, header, sessions, transcript, diff, bus, input box).
 
 use super::*;
 use tr::tr;
@@ -19,14 +19,14 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(2),       // 標題、頁籤與成本
-            Constraint::Min(6),          // 主區
-            Constraint::Length(input_h), // 輸入
-            Constraint::Length(1),       // 狀態
+            Constraint::Length(2),       // title, tabs, and cost
+            Constraint::Min(6),          // main area
+            Constraint::Length(input_h), // input
+            Constraint::Length(1),       // status
         ])
         .split(f.area());
 
-    // 依終端機寬度調整三欄比例：寬螢幕給側欄多一點，窄螢幕留給中央。
+    // Adjust three-column ratios by terminal width: wider sidebars on wide screens, more space for center on narrow screens.
     let w = f.area().width;
     let desired_layout = if !app.layout_pinned && app.layout == LayoutMode::Two && w >= 130 {
         LayoutMode::Three
@@ -40,7 +40,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     if app.bus_visible {
         app.bus_seen = app.state.messages.len();
     }
-    // 隱藏的欄位要清掉區域，避免滑鼠命中上一次的位置。
+    // Clear rects for hidden columns so mouse hits don't match stale positions.
     app.projects_area = Rect::default();
     app.sessions_area = Rect::default();
     app.picker_area = Rect::default();
@@ -174,7 +174,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     }
 }
 
-/// Helix 風格 which-key 浮層：貼在輸入框上方右側，列出下一個可按的鍵。
+/// Helix-style which-key overlay: anchored above-right of the input box, listing next available keys.
 pub(crate) fn draw_menu(f: &mut TuiFrame, input_area: Rect, app: &App) {
     let Some((title, items)) = crate::menu::menu_items(&app.menu_path) else {
         return;
@@ -221,7 +221,7 @@ pub(crate) fn draw_menu(f: &mut TuiFrame, input_area: Rect, app: &App) {
     );
 }
 
-/// `:` 命令列的提示浮層：貼在輸入框上方左側，列出符合的命令與用法。
+/// `:` command-line hint overlay: anchored above-left of the input box, listing matching commands and usage.
 pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) {
     let hints = crate::commands::hints_with_native(app);
     if hints.is_empty() {
@@ -267,7 +267,7 @@ pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) 
     );
 }
 
-/// 計算 `@` 檔案建議浮層的可見視窗範圍 `(sel, offset, shown)`。
+/// Compute the visible window `(sel, offset, shown)` for the `@` file-suggestion overlay.
 fn suggestion_window(app: &App, total: usize, max_rows: usize) -> (usize, usize, usize) {
     let current_tok = crate::attach::current_at_token(&app.input, app.input_cursor)
         .map(|(_, t)| t)
@@ -284,7 +284,7 @@ fn suggestion_window(app: &App, total: usize, max_rows: usize) -> (usize, usize,
     (sel, offset, shown)
 }
 
-/// `@` 檔案建議浮層：貼在輸入框上方左側，支援目錄瀏覽與模糊搜尋捲動列表。
+/// `@` file-suggestion overlay: anchored above-left of the input box, supporting directory browsing and fuzzy search scrolling.
 pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &App) {
     let Some((_, cands)) = crate::input::at_candidates(app) else {
         return;
@@ -343,7 +343,7 @@ pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &Ap
     );
 }
 
-/// 說明面板：置中的大浮層，可捲動。
+/// Help panel: large centered scrollable overlay.
 pub(crate) fn draw_help(f: &mut TuiFrame, app: &App) {
     let full = f.area();
     let w = full.width.saturating_sub(6).clamp(40, 110);
@@ -398,7 +398,7 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &App) {
     );
 }
 
-/// 設定面板：依分頁顯示設定項目，支援 Tab / 1-4 切換分頁、↑↓ 選取、←→／Enter 調整。
+/// Settings panel: displays settings by tab, supporting Tab / 1-4 to switch tabs, Up/Down to select, Left/Right/Enter to adjust.
 pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
     let Some(s) = app.settings.as_ref() else {
         return;
@@ -569,7 +569,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
     }
 }
 
-/// 設定值的選擇清單：疊在設定面板上，第一列是過濾輸入。
+/// Settings value-picker list: overlaid on the settings panel with a filter input on the first row.
 fn draw_settings_sub(
     f: &mut TuiFrame,
     s: &crate::settings::Settings,
@@ -635,7 +635,7 @@ fn draw_settings_sub(
     );
 }
 
-/// 繪製 Web 版 QR Code 彈窗。
+/// Render the Web UI QR Code popup.
 pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
     let Some(modal) = app.qr_modal.as_ref() else {
         return;
@@ -699,7 +699,7 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
     f.render_widget(para, inner);
 }
 
-/// 置中的清單選擇器 (agent／model)，第一列是過濾輸入。
+/// Centered list picker (agent / model), with a filter input on the first row.
 pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
     let Some(p) = app.picker.as_mut() else { return };
     p.poll_pending();
@@ -716,7 +716,7 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
     let max_w = if is_wide { 96 } else { 72 };
     let w = max_w.min(f.area().width.saturating_sub(2));
     let extra_h: u16 = if is_resume { 5 } else { 4 };
-    // model 查詢的問題 (例如 agy 尚未登入) 放在輸入框下方並折行，清單再長也看得到。
+    // Place model query issues (e.g. agy not logged in) below the input box and wrap them so they stay visible regardless of list length.
     let warn_lines: Vec<String> = p
         .load_error
         .as_deref()
@@ -879,7 +879,7 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
     app.picker_list_rows = shown;
 }
 
-/// 依顯示寬度折行 (CJK 佔兩欄)；保留原有換行。
+/// Wrap text by display width (CJK counts as 2 columns); preserves existing newlines.
 fn wrap_display(text: &str, width: usize) -> Vec<String> {
     use unicode_width::UnicodeWidthChar;
     let width = width.max(2);
@@ -904,7 +904,7 @@ fn wrap_display(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-/// 問題選擇器：多行標題 (header + 完整問題 + 提示)、選項下方灰字說明、自訂答案列。
+/// Question picker: multiline header (header + full question + hint), dim option descriptions below, and custom answer row.
 fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
     use crate::menu::PickStage;
     let Some(p) = app.picker.as_ref() else { return };
@@ -1036,7 +1036,7 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
         .into_iter()
         .map(|l| Line::from(Span::styled(l, dim)))
         .collect();
-    // 貼在輸入框正上方，往上長高，但不超過畫面一半，避免蓋住整個對話紀錄。
+    // Anchored directly above the input box, growing upward up to half the screen height so it never covers the whole transcript.
     let avail = input_area.y.saturating_sub(f.area().y);
     let layout = question_layout(
         f.area().height,
@@ -1192,7 +1192,7 @@ pub(crate) fn question_layout(
 }
 
 /// One-line approval or question banner (used when the bus is hidden): prefer the selected session.
-/// 頂端橫幅要顯示的問題：選取 session 的問題在選擇器開啟時由選擇器本身呈現，不重複顯示。
+/// Question shown in the top banner: the selected session's question is shown by the picker itself when open, so avoid duplicating it.
 fn banner_questions(app: &App) -> Vec<&ertangle_core::UserQuestion> {
     let open_for = match app.picker.as_ref().map(|p| &p.stage) {
         Some(crate::menu::PickStage::Question { session, .. }) => Some(session),
@@ -1213,7 +1213,7 @@ pub(crate) fn draw_pending_banner(f: &mut TuiFrame, area: Rect, app: &App) {
         .values()
         .find(|p| Some(&p.session) == selected.as_ref());
     let questions = banner_questions(app);
-    // 沒有選取的 session 在等時，橫幅顯示 w 會跳到的那一個，標題與按鍵才一致。
+    // When no selected session is waiting, show the one `w` will jump to so the title and keybinding match.
     let target = app.next_pending_session();
     let qst_mine = questions
         .iter()
@@ -1323,7 +1323,7 @@ pub(crate) fn draw_pending_banner(f: &mut TuiFrame, area: Rect, app: &App) {
     );
 }
 
-/// 上方 session 分頁列：寬度不夠時以選取項為中心水平捲動，兩端顯示 `‹` `›`。
+/// Top session tab bar: scrolls horizontally centered on the selected item when narrow, with `‹` `›` indicators at the ends.
 pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let ids = app.session_ids();
     if ids.is_empty() || area.width == 0 {
@@ -1346,7 +1346,7 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
     waiting.extend(app.state.pending_questions.values().map(|q| &q.session));
     let vis = app.visible_sessions();
     let multi_host = app.has_multiple_hosts();
-    // (文字, 樣式)
+    // (text, style)
     let mut items: Vec<(String, Style)> = Vec::new();
     for (i, id) in ids.iter().enumerate() {
         let s_opt = vis
@@ -1454,12 +1454,12 @@ pub(crate) fn tab(label: &str, active: bool) -> Span<'static> {
     }
 }
 
-/// 標題列的額度摘要：每個 agent 各自依剩餘額度上色，剩餘 ≤30% 變黃、≤10% 或已滿變紅。
+/// Quota summary in the title bar: color each agent by remaining quota (<=30% yellow, <=10% or reached red).
 pub(crate) fn quota_spans(app: &App) -> Vec<Span<'static>> {
     let now = ertangle_core::now_millis();
     let mut spans = Vec::new();
     for q in app.state.quotas.values() {
-        // 已過重置時間的視窗不再算數。Antigravity 的 3p-* 視窗不計入。
+        // Windows past their reset time are ignored. Antigravity's 3p-* windows are excluded.
         let live: Vec<_> = q
             .windows
             .iter()
@@ -1585,7 +1585,7 @@ pub(crate) fn draw_header(f: &mut TuiFrame, area: Rect, app: &mut App) {
             },
             Style::default().fg(Color::Magenta),
         ),
-        // 只顯示偏離預設的狀態，預設值不佔版面。
+        // Only show non-default states; default values take no space.
         Span::styled(
             [
                 app.raw_md.then(|| "raw".to_string()),
@@ -1608,7 +1608,7 @@ pub(crate) fn draw_header(f: &mut TuiFrame, area: Rect, app: &mut App) {
     ]);
     let stats = Line::from(stat_spans);
 
-    // 額度摘要的位置，給滑鼠點擊開啟 `:quota` 浮層。
+    // Position of quota summary, for mouse clicks to open the `:quota` overlay.
     let before: usize = stats
         .spans
         .get(..q_start)
@@ -1636,11 +1636,11 @@ pub(crate) fn draw_header(f: &mut TuiFrame, area: Rect, app: &mut App) {
     f.render_widget(Paragraph::new(vec![tabs, stats]), area);
 }
 
-/// Sessions 清單每一筆固定佔用的列數 (單行：狀態 + 標籤)。
-/// 滑鼠點擊換算索引時必須用這個值，否則會把列算成下一筆。
+/// Fixed number of rows per item in the Sessions list (single row: status + label).
+/// Mouse click index calculation must use this value, otherwise rows map to the next item.
 pub(crate) const SESSION_ITEM_ROWS: u16 = 1;
 
-/// 把一段文字推入 spans 並累計顯示寬度。
+/// Push a piece of text into spans and accumulate display width.
 fn push_span(
     spans: &mut Vec<Span<'static>>,
     used: &mut usize,
@@ -1783,11 +1783,11 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
     };
     let multi_project = roots.len() > 1;
     let show_project = multi_project || !app.scope_here;
-    // 邊框佔 2 欄。
+    // Borders take 2 columns.
     let inner_w = area.width.saturating_sub(2) as usize;
 
-    // 每筆 session 只用一行：狀態 + 標籤 + 少數警示標記。
-    // 模型、branch、context、成本等細節都在逐字稿下方 (footer) 顯示，側欄不再重複。
+    // Single row per session: status + label + a few alert markers.
+    // Model, branch, context, cost, etc. are shown in the transcript footer below, not repeated in the sidebar.
     let mut items: Vec<ListItem> = sessions
         .iter()
         .map(|(host_name, s)| {
@@ -1840,7 +1840,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
             };
             push_span(&mut spans, &mut used, glyph, Style::default().fg(color));
 
-            // 右側只留真正需要注意的短標記：context 快滿、有背景處理程序。
+            // Keep only short markers that truly need attention on the right: context nearly full, background processes.
             let mut right: Vec<(String, Color)> = Vec::new();
             if let Some(p) = s.context.and_then(|c| c.percent()).filter(|p| *p >= 80.0) {
                 right.push((
@@ -1863,8 +1863,8 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 .map(|(t, _)| UnicodeWidthStr::width(t.as_str()) + 1)
                 .sum();
 
-            // 標籤吃掉剩下的寬度 (至少留 1 欄，太窄時用 `…`)。
-            // 角色、模型、branch、context、成本等細節都在逐字稿 footer 顯示。
+            // Label consumes the remaining width (at least 1 column, using `…` when too narrow).
+            // Role, model, branch, context, cost, etc. are shown in the transcript footer.
             let budget = inner_w.saturating_sub(used + 1 + right_w).max(1);
             let label_style = if is_ended {
                 dim
@@ -1961,7 +1961,7 @@ pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     h
 }
 
-/// 逐字稿指紋：串流增量會改變末行或行數，滿額截斷會改變首行。
+/// Transcript fingerprint: streaming appends change the last line or line count; cap truncation changes the first line.
 pub(crate) fn transcript_stamp(app: &App, id: &SessionId) -> TranscriptStamp {
     app.state
         .transcripts
@@ -1975,8 +1975,8 @@ pub(crate) fn transcript_stamp(app: &App, id: &SessionId) -> TranscriptStamp {
         })
 }
 
-/// 尋找原始逐字稿的安全前綴分界點 (0..S 為安全前綴，S..len 為尾端)。
-/// 保守選擇分界點：不可在未閉合的 Markdown 圍籬、表格、或進行中的工具呼叫中。
+/// Find a safe prefix split point in the raw transcript (0..S is the safe prefix, S..len is the tail).
+/// Choose conservatively: never split inside an unclosed Markdown fence, table, or active tool call.
 pub(crate) fn find_safe_boundary(buf: &std::collections::VecDeque<String>) -> usize {
     let len = buf.len();
     if len <= 2 {
@@ -2007,7 +2007,7 @@ pub(crate) fn find_safe_boundary(buf: &std::collections::VecDeque<String>) -> us
 
     let search_end = len.saturating_sub(2);
 
-    // 優先找 code fence 與多行 prompt 之外的空白行：空白行必非工具行、非表格、非段落中斷，且會 flush 工具摺疊
+    // Prefer blank lines outside code fences and multiline prompts: a blank line is never a tool/table/paragraph-break line and flushes tool folding.
     for i in (1..=search_end).rev() {
         let in_f = fence_after.get(i - 1).copied().unwrap_or(false);
         let in_p = prompt_after.get(i - 1).copied().unwrap_or(false)
@@ -2021,7 +2021,7 @@ pub(crate) fn find_safe_boundary(buf: &std::collections::VecDeque<String>) -> us
         }
     }
 
-    // 若無空白行，找 code fence 與多行 prompt 之外的獨立普通行
+    // If no blank line, find a standalone normal line outside code fences and multiline prompts.
     for i in (1..=search_end).rev() {
         let in_f = fence_after.get(i - 1).copied().unwrap_or(false);
         let in_p = prompt_after.get(i - 1).copied().unwrap_or(false)
@@ -2057,8 +2057,8 @@ pub(crate) fn find_safe_boundary(buf: &std::collections::VecDeque<String>) -> us
     0
 }
 
-/// 依目前模式 (Markdown / 原始)與寬度，把逐字稿建成樣式化且已換行的行。
-/// 工具呼叫 (`▸ …`)與結果 (`  ✓ …`／`  ✗ …`)行：原樣顯示並上色。
+/// Build styled, wrapped lines from the transcript according to current mode (Markdown / raw) and width.
+/// Tool calls (`▸ ...`) and results (`  ✓ ...` / `  ✗ ...`) are shown verbatim and colored.
 fn tool_line(l: &str) -> Option<Line<'static>> {
     let style = if l.starts_with("▸ [subagent]") {
         Style::default().fg(Color::Magenta)
@@ -2211,7 +2211,7 @@ pub(crate) fn update_transcript_cache(
             c.links.extend(tail_links);
             c.stamp = curr_stamp;
 
-            // 若 tail 累積超過 32 行，嘗試將新的安全邊界納入前綴
+            // If tail exceeds 32 lines, try folding the new safe boundary into the prefix.
             if buf.len() > c.prefix_raw_len + 32 {
                 let new_safe = find_safe_boundary(buf);
                 if new_safe > c.prefix_raw_len {
@@ -2330,7 +2330,7 @@ pub(crate) fn update_transcript_cache(
 
 pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let selected = app.selected_id();
-    // 保留右側一行給捲軸。
+    // Reserve one column on the right for the scrollbar.
     let inner_w = area.width.saturating_sub(3).max(8) as usize;
 
     let mut need_rebuild = match (&app.md_cache, &selected) {
@@ -2341,7 +2341,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 || c.show_tools != app.show_tools
                 || c.show_thoughts != app.show_thoughts
                 || (c.stamp != transcript_stamp(app, id) && {
-                    // 只有內容增量：節流，避免串流時每個 delta 都重算整份。
+                    // Append-only update: throttle to avoid recomputing the entire cache on every streaming delta.
                     let due = app.last_rebuild.elapsed() >= MD_REBUILD_INTERVAL;
                     app.rebuild_pending = !due;
                     due
@@ -2356,14 +2356,14 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
         match &selected {
             Some(id) => {
                 if app.md_cache.as_ref().map(|c| &c.session) != Some(id) {
-                    app.transcript_scroll = None; // 換 session 時回到跟隨
+                    app.transcript_scroll = None; // Return to follow mode when switching sessions
                     app.selection = None;
                 }
                 update_transcript_cache(app, id, inner_w, area.width);
             }
             None => app.md_cache = None,
         }
-        // 顯示行變了，搜尋的符合項要跟著重算。
+        // Displayed lines changed, so recompute search matches.
         crate::search::refresh(app);
     }
 
@@ -2412,7 +2412,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let off = match app.transcript_scroll {
         Some(o) => {
             let o = o.min(max_off);
-            // 搜尋中不恢復跟隨，新輸出才不會把目前的符合項捲走。
+            // Do not resume auto-follow while searching so new output doesn't scroll the current match away.
             if o >= max_off && app.search.is_none() {
                 app.transcript_scroll = None;
             }
@@ -2445,8 +2445,8 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
         None => tr!(" (尚無 session：按 n 建立，或直接輸入 prompt) "),
     };
 
-    // 畫面下方顯示這個 session 的執行參數 (模型、effort、權限、context、成本)，
-    // 左側清單只留辨識用的資訊，避免過擠。
+    // Show this session's runtime parameters (model, effort, permission, context, cost) in the footer below,
+    // keeping only identifying info in the left sidebar to avoid crowding.
     let footer = match selected.as_ref().and_then(|id| app.state.sessions.get(id)) {
         Some(s) => {
             let mut parts: Vec<String> = Vec::new();
@@ -2928,7 +2928,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         Style::default().fg(Color::Cyan)
     };
 
-    // 軟換行排版；超過 MAX_ROWS 時只顯示游標附近的視窗。
+    // Soft-wrap layout; when exceeding MAX_ROWS, show only the window around the cursor.
     let inner_w = area.width.saturating_sub(2) as usize;
     let rows = crate::inputbox::rows(&app.input, inner_w);
     let (cur_row, cursor_col) = crate::inputbox::cursor_pos(&app.input, &rows, app.input_cursor);
@@ -2944,7 +2944,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         .map(|r| crate::inputbox::row_line(&app.input, *r, sel))
         .collect();
 
-    // `Normal` 模式沒有游標可打字時，留一行提示，避免使用者以為程式沒反應。
+    // In `Normal` mode when there is no typing cursor, show a one-line hint so the user doesn't think the app is unresponsive.
     if app.input.is_empty() && app.mode == Mode::Normal {
         let (hint, color) = if nudging {
             (
@@ -2973,8 +2973,8 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     );
     f.render_widget(para, area);
 
-    // 把終端機游標放到輸入框內，IME 的 preedit 就會錨定在這裡。
-    // `Normal` 模式沒有游標，配合提示文字讓使用者知道要先按 i 或 Enter。
+    // Place the terminal cursor inside the input box so IME preedit anchors here.
+    // `Normal` mode has no cursor; pair with hint text so the user knows to press i or Enter first.
     if app.mode != Mode::Normal && area.width > 2 && area.height > 2 {
         let x = area
             .x

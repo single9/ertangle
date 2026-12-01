@@ -1,13 +1,13 @@
 #![expect(unused_imports, reason = "內部模組共用之跨模組 re-export 項目")]
-//! `ertangle-tui` — 全終端機非同步多 agent 儀表板。
+//! `ertangle-tui` — terminal-native async multi-agent dashboard.
 //!
-//! 提供三欄式 (或依視窗寬度降級為雙欄／分頁)互動介面：
-//! * 左側：所有 session 的清單、狀態符號與未讀標示；
-//! * 中央：逐字稿 (支援 Markdown 渲染)、worktree diff、worktrees 清單或任務視圖；
-//! * 右側：匯流排訊息、任務看板與待核准清單。
+//! Provides a three-column (or adaptive two-column / tabbed) interactive UI:
+//! * Left: session list, status symbols, and unread indicators;
+//! * Center: transcript (with Markdown rendering), worktree diff, worktrees list, or tasks view;
+//! * Right: bus messages, task board, and pending approvals.
 //!
-//! 逐字稿區支援 Markdown 渲染 (見 [`markdown`])、翻頁捲動與「跟隨最新」，
-//! 並可用 `t` 在渲染後與原始文字之間切換。
+//! The transcript area supports Markdown rendering (see [`markdown`]), page scrolling, and "follow latest",
+//! and can toggle between rendered and raw text with `t`.
 
 mod app;
 mod attach;
@@ -81,7 +81,7 @@ use tr::tr;
 pub(crate) mod hosts;
 pub(crate) use hosts::*;
 
-/// 啟動 TUI (會先確保 daemon 在跑)。
+/// Launch the TUI (ensures the daemon is running first).
 pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {
     if let Some(ref p) = initial_project {
         if !p.exists() || !p.is_dir() {
@@ -104,7 +104,7 @@ pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {
     let (tx, rx) = mpsc::channel::<HostEvent>();
     let running = Arc::new(AtomicBool::new(true));
 
-    // 啟動本機連線執行緒
+    // Start local connection thread.
     let local_seq = Arc::new(AtomicU64::new(0));
     let local_epoch = Arc::new(Mutex::new(None));
     let mut host_sync = HashMap::new();
@@ -123,7 +123,7 @@ pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {
         running.clone(),
     );
 
-    // 讀取設定檔並為每個啟用的遠端主機啟動獨立連線執行緒
+    // Load config and start a dedicated connection thread for each enabled remote host.
     let global_dir = ertangle_daemon::config_dir();
     let cwd = std::env::current_dir().unwrap_or_default();
     let cfg = ertangle_daemon::config::Config::load(&global_dir, &cwd);
@@ -157,7 +157,7 @@ pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {
     result
 }
 
-/// `ertangle - <專案根目錄名稱>`；取不到名稱時只用 `ertangle`。
+/// `ertangle - <project_root_name>`; falls back to `ertangle` if unavailable.
 fn window_title(app: &App) -> String {
     let name = std::path::Path::new(&app.home_project)
         .file_name()
@@ -170,7 +170,7 @@ fn window_title(app: &App) -> String {
     }
 }
 
-/// 標題前綴：本專案有待核准顯示 `⏸ `，否則有執行中顯示 `● `，全閒置則為空。
+/// Title prefix: `⏸ ` if this project has pending approvals, `● ` if any session is running, or empty when all idle.
 fn status_prefix(app: &App) -> &'static str {
     use ertangle_core::SessionStatus as S;
     let mut busy = false;
@@ -194,29 +194,29 @@ fn status_prefix(app: &App) -> &'static str {
 fn setup_terminal() -> Result<Terminal<CrosstermBackend<io::Stdout>>> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    // 預設擷取滑鼠：應用內可拖曳選取中央區塊並用 OSC 52 複製，滾輪也能捲動。
-    // 需要終端機原生選取時按 `F2` 關閉擷取 (Shift+拖曳在多數終端機也可直接繞過)。
-    // 另外保留 DECSET 1007：關閉擷取後滾輪仍會變成 Up/Down 來捲動逐字稿。
-    // 直接送出 Kitty keyboard enhancement (`\x1b[>1u`) 而不先查詢 `supports_keyboard_enhancement()`：
-    // 不支援的終端機會靜默忽略該 CSI 序列；查詢反而會在 SSH / tmux 等環境因延遲回傳
-    // Device Attributes (`\x1b[>64;...c`) 並漏進輸入框。
+    // Capture mouse by default: allows drag-selecting the center pane with OSC 52 copy and wheel scrolling.
+    // Press `F2` to disable capture for native terminal selection (Shift+drag also bypasses in most terminals).
+    // Also keep DECSET 1007 so mouse wheel still maps to Up/Down to scroll the transcript when capture is off.
+    // Emit Kitty keyboard enhancement (`\x1b[>1u`) directly without querying `supports_keyboard_enhancement()`:
+    // unsupported terminals silently ignore the CSI sequence, whereas querying can return Device Attributes
+    // (`\x1b[>64;...c`) late over SSH/tmux and leak into the input box.
     execute!(
         stdout,
         EnterAlternateScreen,
         EnableBracketedPaste,
         PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES),
         EnableMouseCapture,
-        // 焦點回報：有焦點且正在看的 session 不必通知。
+        // Focus reporting: skip notifications for the focused, currently viewed session.
         EnableFocusChange
     )?;
     write!(stdout, "\x1b[?1007h")?;
-    // tmux (3.2–3.4) 在 `extended-keys on` 模式下不認得 Kitty `\x1b[>1u`，
-    // 需要 xterm modifyOtherKeys (`\x1b[>4;2m`) 才會為該 pane 啟用 extended-keys。
+    // tmux (3.2-3.4) with `extended-keys on` does not recognize Kitty `\x1b[>1u`,
+    // and needs xterm modifyOtherKeys (`\x1b[>4;2m`) to enable extended-keys for that pane.
     if std::env::var_os("TMUX").is_some() {
         write!(stdout, "\x1b[>4;2m")?;
     }
-    // 視窗標題帶上專案名，在有 window manager 的環境可辨識是哪個專案。
-    // 先 push (XTWINOPS 22) 原標題，離開時 pop 還原。
+    // Include project name in window title to identify the project in window managers.
+    // Push (XTWINOPS 22) original title first, and pop on exit to restore.
     write!(stdout, "\x1b[22;0t\x1b]0;ertangle\x07")?;
     stdout.flush()?;
     let backend = CrosstermBackend::new(stdout);
@@ -242,7 +242,7 @@ fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> Re
     Ok(())
 }
 
-/// 切換完整滑鼠擷取 (滾輪事件與點選 session)；關閉時回到原生選取。
+/// Toggle full mouse capture (wheel events and clicking sessions); disabling restores native selection.
 pub(crate) fn set_mouse_capture(on: bool) -> Result<()> {
     let mut out = io::stdout();
     if on {
@@ -323,7 +323,7 @@ fn event_loop(
             }
         }
 
-        // 通知在兩次繪製之間直接寫 stdout (與 OSC 52 複製相同的做法)。
+        // Write notifications directly to stdout between draws (same approach as OSC 52 copy).
         if !app.notify.pending.is_empty() {
             if let Some(err) = app.notify.flush(&mut io::stdout().lock()) {
                 app.status = err;
@@ -332,7 +332,7 @@ fn event_loop(
 
         let title = format!("{}{}", status_prefix(&app), window_title(&app));
         if title != last_title {
-            // 更新終端機標題，終端機若不支援或輸出關閉則忽略
+            // Update terminal title; ignore if unsupported or stdout is closed.
             let _ = write!(io::stdout(), "\x1b]0;{title}\x07");
             let _ = io::stdout().flush();
             last_title = title;
@@ -371,7 +371,7 @@ fn event_loop(
 
         if event::poll(Duration::from_millis(60))? {
             dirty = true;
-            // 把同一次讀取已到的事件一起拿出來，才能辨識並丟掉漏進來的終端機回應。
+            // Drain all events from the same read together to detect and drop leaked terminal responses.
             let mut batch = vec![event::read()?];
             while batch.len() < 256 && event::poll(Duration::ZERO)? {
                 batch.push(event::read()?);
@@ -450,12 +450,12 @@ fn launch_external_editor(
     Ok(())
 }
 
-/// 處理一個 crossterm 事件。
+/// Handle a single crossterm event.
 fn handle_event(app: &mut App, writer: &mut HostRouter, ev: CtEvent) -> Result<()> {
     match ev {
         CtEvent::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
             if let Err(e) = handle_key(app, writer, key) {
-                // 連線已斷時，送出請求失敗不該讓整個 TUI 崩掉。
+                // Request send failure when disconnected should not crash the entire TUI.
                 if app.disconnected {
                     app.status = tr!("連線中斷中，正在重連；請稍候");
                 } else {

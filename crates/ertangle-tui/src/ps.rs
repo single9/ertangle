@@ -1,4 +1,4 @@
-//! 互動式處理程序檢視浮層 (`:ps` / `Space s p`)。
+//! Interactive process inspector overlay (`:ps` / `Space s p`).
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent};
@@ -23,7 +23,7 @@ pub(crate) struct PsModal {
     pub(crate) killed_pids: HashSet<u32>,
 }
 
-/// 開啟 `:ps` 互動處理程序浮層。
+/// Open the `:ps` interactive process overlay.
 pub(crate) fn open(app: &mut App) {
     let Some(sid) = app.selected_id() else {
         app.status = tr!("沒有選取的 session");
@@ -37,7 +37,7 @@ pub(crate) fn open(app: &mut App) {
     });
 }
 
-/// 處理 `:ps` 浮層的鍵盤操作。
+/// Handle keyboard input for the `:ps` overlay.
 pub(crate) fn handle_key(
     app: &mut App,
     writer: Option<&mut HostRouter>,
@@ -123,7 +123,7 @@ pub(crate) fn handle_key(
     Ok(())
 }
 
-/// 繪製置中的處理程序檢視浮層。
+/// Render the centered process inspector overlay.
 pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
     let Some(modal) = &app.ps_modal else {
         return;
@@ -156,7 +156,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
     let mut lines: Vec<Line> = Vec::new();
     let now = ertangle_core::now_millis();
 
-    // [執行中工具 / Subagent] 區塊 (有工具時才顯示)
+    // [Running Tools / Subagents] section (shown only when tools are active)
     if !s.active_tools.is_empty() {
         lines.push(Line::from(vec![Span::styled(
             tr!(" ─── 執行中工具／Subagent ───"),
@@ -192,7 +192,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
         lines.push(Line::raw(""));
     }
 
-    // [背景子處理程序] 區塊
+    // [Background Child Processes] section
     lines.push(Line::from(vec![Span::styled(
         tr!(" ─── 背景子處理程序 (PID / 執行時間 / 命令列) ───"),
         Style::default()

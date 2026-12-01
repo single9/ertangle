@@ -1,12 +1,12 @@
-//! 輸入框的多行排版：軟換行、游標位置與上下移動。
+//! Multiline layout for the input box: soft wrapping, cursor position, and vertical navigation.
 
 use unicode_width::UnicodeWidthChar;
 
-/// 輸入框最多顯示幾行內容 (超過就捲動)。
+/// Maximum number of content lines shown in the input box (scrolls beyond this).
 pub(crate) const MAX_ROWS: usize = 8;
 
-/// 一個顯示列：`[start, end)` 是字元索引範圍；`hard` 表示這列結尾是真正的換行字元
-/// (換行字元本身在索引 `end`，不屬於任何列的內容)。
+/// A single display row: `[start, end)` is the char index range; `hard` indicates the row ends with an actual newline
+/// (the newline char itself is at index `end` and belongs to no row's content).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Row {
     pub(crate) start: usize,
@@ -18,7 +18,7 @@ fn char_width(c: char) -> usize {
     c.width().unwrap_or(0).max(1)
 }
 
-/// 把輸入依寬度排成顯示列。永遠至少有一列。
+/// Lay out input into display rows for the given width. Always returns at least one row.
 pub(crate) fn rows(text: &str, width: usize) -> Vec<Row> {
     let width = width.max(2);
     let chars: Vec<char> = text.chars().collect();
@@ -56,7 +56,7 @@ pub(crate) fn rows(text: &str, width: usize) -> Vec<Row> {
     out
 }
 
-/// 游標所在的 (列索引, 欄位寬度)。
+/// Cursor position as `(row_index, column_width)`.
 pub(crate) fn cursor_pos(text: &str, rows: &[Row], cursor: usize) -> (usize, usize) {
     let chars: Vec<char> = text.chars().collect();
     let cursor = cursor.min(chars.len());
@@ -80,7 +80,7 @@ pub(crate) fn cursor_pos(text: &str, rows: &[Row], cursor: usize) -> (usize, usi
     (r, col)
 }
 
-/// 在第 `r` 列找最接近且不超過 `col` 欄的字元索引。
+/// Find the char index on row `r` closest to but not exceeding `col` display columns.
 pub(crate) fn index_at(text: &str, rows: &[Row], r: usize, col: usize) -> usize {
     let chars: Vec<char> = text.chars().collect();
     let row = rows
@@ -104,7 +104,7 @@ pub(crate) fn index_at(text: &str, rows: &[Row], r: usize, col: usize) -> usize 
     idx
 }
 
-/// 目前所在邏輯行 (以換行字元分隔)的起點與終點字元索引。
+/// Start and end char indices of the current logical line (delimited by newline chars).
 pub(crate) fn line_bounds(text: &str, cursor: usize) -> (usize, usize) {
     let chars: Vec<char> = text.chars().collect();
     let cursor = cursor.min(chars.len());
@@ -123,7 +123,7 @@ pub(crate) fn line_bounds(text: &str, cursor: usize) -> (usize, usize) {
     (start, end)
 }
 
-/// 取出第 `r` 列的文字。
+/// Extract the text of row `r`.
 pub(crate) fn row_text(text: &str, row: Row) -> String {
     text.chars()
         .skip(row.start)
@@ -131,7 +131,7 @@ pub(crate) fn row_text(text: &str, row: Row) -> String {
         .collect()
 }
 
-/// 把一列畫成 `Line`；`sel` 是選取的字元索引範圍 `[lo, hi)`，範圍內以反白標示。
+/// Render one row into a `Line`; `sel` is the selected char index range `[lo, hi)`, highlighted with reverse video.
 pub(crate) fn row_line(
     text: &str,
     row: Row,
@@ -160,7 +160,7 @@ pub(crate) fn row_line(
     ])
 }
 
-/// 選取範圍換成不含頭的字元索引 `[lo, hi)`；錨點與目前位置相同代表沒有選取。
+/// Convert selection range into half-open char indices `[lo, hi)`; anchor == cursor means no selection.
 pub(crate) fn selection_range(sel: Option<(usize, usize)>) -> Option<(usize, usize)> {
     let (a, h) = sel?;
     if a == h {
@@ -172,7 +172,7 @@ pub(crate) fn selection_range(sel: Option<(usize, usize)>) -> Option<(usize, usi
     }
 }
 
-/// 選取範圍內的純文字。
+/// Plain text within the selection range.
 pub(crate) fn selected_text(text: &str, sel: Option<(usize, usize)>) -> String {
     let Some((lo, hi)) = selection_range(sel) else {
         return String::new();
@@ -180,7 +180,7 @@ pub(crate) fn selected_text(text: &str, sel: Option<(usize, usize)>) -> String {
     text.chars().skip(lo).take(hi.saturating_sub(lo)).collect()
 }
 
-/// 輸入框需要的高度 (含邊框)。
+/// Required height of the input box (including borders).
 pub(crate) fn height_for(text: &str, outer_width: u16) -> u16 {
     let inner = (outer_width as usize).saturating_sub(2);
     let n = rows(text, inner).len().clamp(1, MAX_ROWS);

@@ -1,4 +1,4 @@
-//! 檔案／圖片引用：`@path` 語法、路徑自動完成、貼上檔案路徑、剪貼簿圖片。
+//! File/image references: `@path` syntax, path autocompletion, pasted file paths, clipboard images.
 
 use ertangle_core::Attachment;
 use std::collections::HashMap;
@@ -12,8 +12,8 @@ static FILE_CACHE: std::sync::OnceLock<FileCache> = std::sync::OnceLock::new();
 const FILE_CACHE_TTL: Duration = Duration::from_secs(5);
 const MAX_FILES: usize = 20_000;
 
-/// 專案內的檔案清單 (相對 `root` 的路徑)：優先用 `git ls-files` (含未追蹤、排除 .gitignore)，
-/// 不是 git repo 時退回走訪目錄 (略過隱藏目錄、target、node_modules)。結果快取 5 秒。
+/// File list inside the project (paths relative to `root`): prefers `git ls-files` (including untracked, excluding .gitignore);
+/// falls back to directory walk when not a git repo (skipping hidden dirs, target, node_modules). Cached for 5 seconds.
 pub(crate) fn project_files(root: &Path) -> Vec<String> {
     let cache = FILE_CACHE.get_or_init(Default::default);
     if let Some((t, v)) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(root) {
@@ -68,8 +68,8 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
     }
 }
 
-/// 模糊比對分數：`query` 的字元要依序出現在 `path` 中；檔名命中、連續命中、字首命中加分，路徑越短越好。
-/// 不符合回傳 `None`。
+/// Fuzzy match score: characters of `query` must appear in `path` in order; bonuses for filename, consecutive, and word-start hits, preferring shorter paths.
+/// Returns `None` if no match.
 pub(crate) fn fuzzy_score(query: &str, path: &str) -> Option<i64> {
     let q: Vec<char> = query.to_lowercase().chars().collect();
     let trimmed = path.trim_end_matches('/');
@@ -85,14 +85,14 @@ pub(crate) fn fuzzy_score(query: &str, path: &str) -> Option<i64> {
         if qi < q.len() && q.get(qi).is_some_and(|qc| c == qc) {
             score += 10;
             if last == Some(i.wrapping_sub(1)) {
-                score += 15; // 連續
+                score += 15; // consecutive
             }
             if i == base_start || (i > 0 && p.get(i - 1).is_some_and(|&prev| "/_-.".contains(prev)))
             {
-                score += 20; // 詞首
+                score += 20; // word start
             }
             if i >= base_start {
-                score += 5; // 落在檔名
+                score += 5; // in filename
             }
             last = Some(i);
             qi += 1;
@@ -101,7 +101,7 @@ pub(crate) fn fuzzy_score(query: &str, path: &str) -> Option<i64> {
     if qi < q.len() {
         return None;
     }
-    // 完整檔名／字首命中給大加分
+    // Large bonus for exact filename / prefix match.
     let base: String = p.get(base_start..base_end).unwrap_or(&[]).iter().collect();
     let ql: String = q.iter().collect();
     if base == ql {
@@ -114,7 +114,7 @@ pub(crate) fn fuzzy_score(query: &str, path: &str) -> Option<i64> {
     Some(score - p.len() as i64 / 4)
 }
 
-/// 列出目錄下的直接子項目 (資料夾在前、結尾加 `/`；檔案在後，依名稱排序)。
+/// List direct children under a directory (directories first with trailing `/`, then files, sorted by name).
 fn list_dir_entries(dir: &Path, prefix: &str, show_hidden: bool) -> Vec<String> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -136,7 +136,7 @@ fn list_dir_entries(dir: &Path, prefix: &str, show_hidden: bool) -> Vec<String> 
     entries.into_iter().map(|(_, _, d)| d).collect()
 }
 
-/// 從專案檔案清單萃取出所有不重複的目錄前綴 (結尾含 `/`)。
+/// Extract all unique directory prefixes (with trailing `/`) from the project file list.
 fn project_dirs(files: &[String]) -> Vec<String> {
     let mut dirs = std::collections::BTreeSet::new();
     for f in files {
@@ -150,7 +150,7 @@ fn project_dirs(files: &[String]) -> Vec<String> {
     dirs.into_iter().collect()
 }
 
-/// 依分數降冪、路徑長度升冪、字典序排序並取前 `limit` 筆。
+/// Sort by descending score, ascending path length, then lexicographically, and take the top `limit`.
 fn sort_and_take(mut scored: Vec<(i64, String)>, limit: usize) -> Vec<String> {
     scored.sort_by(|a, b| {
         b.0.cmp(&a.0)
@@ -160,7 +160,7 @@ fn sort_and_take(mut scored: Vec<(i64, String)>, limit: usize) -> Vec<String> {
     scored.into_iter().take(limit).map(|(_, f)| f).collect()
 }
 
-/// 瀏覽本機絕對路徑 (`/`) 或家目錄路徑 (`~` / `~/`)，並依尾端名稱模糊過濾。
+/// Browse local absolute paths (`/`) or home paths (`~` / `~/`), fuzzy-filtering by the trailing name.
 fn local_path_suggestions(query: &str, limit: usize) -> Vec<String> {
     if query == "~" {
         return list_dir_entries(&resolve("~/"), "~/", false)
@@ -186,10 +186,10 @@ fn local_path_suggestions(query: &str, limit: usize) -> Vec<String> {
     sort_and_take(scored, limit)
 }
 
-/// 專案檔案瀏覽與模糊搜尋：
-/// * `query` 為空或以 `/` 結尾時，列出該目錄下的資料夾與檔案 (資料夾優先)。
-/// * `query` 為 `/` 或 `~` 開頭時，瀏覽本機路徑並依尾端名稱模糊過濾。
-/// * 其餘情況對專案內所有目錄與檔案做模糊比對，依分數排序回傳前 `limit` 筆。
+/// Project file browsing and fuzzy search:
+/// * When `query` is empty or ends with `/`, list directories and files under that directory (directories first).
+/// * When `query` starts with `/` or `~`, browse local paths and fuzzy-filter by trailing name.
+/// * Otherwise, fuzzy-match across all project directories and files, returning the top `limit` by score.
 pub(crate) fn suggestions(root: &Path, query: &str, limit: usize) -> Vec<String> {
     if query.is_empty() {
         return list_dir_entries(root, "", false)
@@ -219,12 +219,12 @@ pub(crate) fn suggestions(root: &Path, query: &str, limit: usize) -> Vec<String>
     sort_and_take(scored, limit)
 }
 
-/// 游標前正在輸入的 `@token`：回傳 (`@` 的字元索引, 不含 `@` 的內容)。
-/// 支援未閉合的引號路徑 `@"dir with spaces/...`；已閉合的引號 token 回傳 `None`。
+/// `@token` currently being typed before the cursor: returns `(char_index_of_at, content_without_at)`.
+/// Supports unclosed quoted paths `@"dir with spaces/...`; returns `None` for already-closed quoted tokens.
 pub(crate) fn current_at_token(input: &str, cursor: usize) -> Option<(usize, String)> {
     let chars: Vec<char> = input.chars().collect();
     let cur = cursor.min(chars.len());
-    // 先檢查游標前是否處於未閉合的 `@"..."` 路徑中。
+    // First check whether the cursor is inside an unclosed `@"..."` path.
     let before = chars.get(..cur).unwrap_or(&[]);
     if let Some(q_idx) = before.iter().rposition(|&c| c == '"') {
         if q_idx >= 1
@@ -234,7 +234,7 @@ pub(crate) fn current_at_token(input: &str, cursor: usize) -> Option<(usize, Str
             let tok: String = before.get(q_idx + 1..).unwrap_or(&[]).iter().collect();
             return Some((q_idx - 1, tok));
         }
-        // 若在 `@"` 之後已有另一個 `"` 閉合，表示這個引號路徑已完成，不應觸發未閉合搜尋。
+        // If another `"` closes after `@"`, the quoted path is complete and should not trigger unclosed search.
     }
     let mut i = cur;
     while i > 0 && chars.get(i - 1).is_some_and(|c| !c.is_whitespace()) {
@@ -247,7 +247,7 @@ pub(crate) fn current_at_token(input: &str, cursor: usize) -> Option<(usize, Str
     None
 }
 
-/// 搜尋根目錄：目前選取 session 的工作目錄，否則 TUI 的目前目錄。
+/// Search root: working directory of the currently selected session, otherwise TUI's current directory.
 pub(crate) fn search_root(session_cwd: Option<&str>) -> PathBuf {
     session_cwd
         .map(PathBuf::from)
@@ -256,7 +256,7 @@ pub(crate) fn search_root(session_cwd: Option<&str>) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// 在專案內找 `@name` 對應的檔案：路徑直接存在，或唯一一個以 `/name` 結尾的檔案。
+/// Find the file matching `@name` in the project: direct path exists, or unique file ending with `/name`.
 pub(crate) fn find_in_project(root: &Path, token: &str) -> Option<PathBuf> {
     let direct = root.join(token);
     if direct.is_file() {
@@ -270,7 +270,7 @@ pub(crate) fn find_in_project(root: &Path, token: &str) -> Option<PathBuf> {
     (hits.len() == 1).then(|| root.join(hits.first().map_or("", |s| s.as_str())))
 }
 
-/// 展開 `~` 並以目前目錄為基準。
+/// Expand `~` and resolve relative to current directory.
 fn resolve(token: &str) -> PathBuf {
     if let Some(rest) = token.strip_prefix("~/") {
         if let Some(home) = std::env::var_os("HOME") {
@@ -280,7 +280,7 @@ fn resolve(token: &str) -> PathBuf {
     PathBuf::from(token)
 }
 
-/// 從一個 `@` token (不含 `@`)找出實際存在的檔案；會嘗試去掉結尾的標點。
+/// Resolve an `@` token (without `@`) to an existing file; tries stripping trailing punctuation.
 fn existing_file(token: &str, root: &Path) -> Option<(PathBuf, usize)> {
     let mut t = token;
     loop {
@@ -289,7 +289,7 @@ fn existing_file(token: &str, root: &Path) -> Option<(PathBuf, usize)> {
             if p.is_file() {
                 return Some((p, t.len()));
             }
-            // 專案內搜尋：相對 session 工作目錄，或唯一以此結尾的檔案。
+            // Search in project: relative to session cwd, or a unique file ending with this name.
             if !t.starts_with('/') && !t.starts_with('~') {
                 if let Some(found) = find_in_project(root, t) {
                     return Some((found, t.len()));
@@ -303,14 +303,14 @@ fn existing_file(token: &str, root: &Path) -> Option<(PathBuf, usize)> {
     }
 }
 
-/// 切出游標之前以空白分隔的最後一個 token 的起點 (支援 `@"含 空白 的路徑"`)。
+/// Find the start of the last whitespace-delimited token before the cursor (supports `@"path with spaces"`).
 fn token_len(s: &str) -> (String, usize) {
     if let Some(rest) = s.strip_prefix('"') {
         if let Some(end) = rest.find('"') {
             return (rest[..end].to_string(), end + 2);
         }
     }
-    // 空白與全形標點都結束 token (中文句子裡 `@a.png，然後…` 很常見)。
+    // Both whitespace and full-width punctuation terminate a token (common in CJK sentences after `@a.png`).
     let end = s
         .find(|c: char| c.is_whitespace() || "，。、；：！？()「」『』【】《》".contains(c))
         .unwrap_or(s.len());
@@ -338,7 +338,7 @@ fn existing_dir(token: &str, root: &Path) -> bool {
     }
 }
 
-/// prompt 的第一個 token 是不是 `@存在的檔案或資料夾` (用來和 `@peer` 訊息區分)。
+/// Whether the prompt's first token is `@existing_file_or_dir` (to distinguish from `@peer` messages).
 pub(crate) fn leads_with_file(text: &str, root: &Path) -> bool {
     let t = text.trim_start();
     let Some(rest) = t.strip_prefix('@') else {
@@ -348,8 +348,8 @@ pub(crate) fn leads_with_file(text: &str, root: &Path) -> bool {
     existing_file(&tok, root).is_some() || existing_dir(&tok, root)
 }
 
-/// 把文字中的 `@檔案` 取出成附件，並把 token 換成檔名。不存在的 `@xxx` 原樣保留。
-/// 附件讀取失敗 (例如圖片太大)時回傳錯誤訊息。
+/// Extract `@file` references in text into attachments, replacing the token with the filename. Non-existent `@xxx` is kept as-is.
+/// Returns an error message if reading an attachment fails (e.g. image too large).
 pub(crate) fn extract_attachments(
     text: &str,
     root: &Path,
@@ -394,7 +394,7 @@ pub(crate) fn extract_attachments(
     Ok((out, atts))
 }
 
-/// 路徑自動完成：回傳符合的完整路徑字串 (目錄結尾加 `/`)。
+/// Path autocompletion: returns matching full path strings (directories have trailing `/`).
 pub(crate) fn complete_path(prefix: &str) -> Vec<String> {
     let (dir_part, name_part) = match prefix.rfind('/') {
         Some(i) => (&prefix[..=i], &prefix[i + 1..]),
@@ -425,7 +425,7 @@ pub(crate) fn complete_path(prefix: &str) -> Vec<String> {
     out
 }
 
-/// 所有候選的最長共同前綴。
+/// Longest common prefix of all candidates.
 pub(crate) fn common_prefix(items: &[String]) -> String {
     let Some(first) = items.first() else {
         return String::new();
@@ -446,8 +446,8 @@ pub(crate) fn common_prefix(items: &[String]) -> String {
     first[..len].to_string()
 }
 
-/// 貼上的文字若就是一個存在的檔案路徑 (拖曳檔案進終端機常見：可能帶引號或 `file://`)，
-/// 回傳對應的 `@path` 寫法。
+/// If pasted text is an existing file path (common when dragging files into terminal: may be quoted or `file://`),
+/// return the corresponding `@path` form.
 pub(crate) fn pasted_file_ref(pasted: &str) -> Option<String> {
     let mut t = pasted.trim().trim_matches(['\'', '"']).to_string();
     if let Some(p) = t.strip_prefix("file://") {
@@ -486,7 +486,7 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
-/// 從系統剪貼簿取圖片 (Linux：wl-paste 或 xclip)，存成暫存 PNG 並回傳路徑。
+/// Grab an image from the system clipboard (Linux: wl-paste or xclip), save as a temp PNG, and return its path.
 pub(crate) fn clipboard_image() -> Result<PathBuf, String> {
     let attempts: [(&str, &[&str]); 2] = [
         ("wl-paste", &["--type", "image/png"]),

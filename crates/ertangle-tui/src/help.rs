@@ -1,10 +1,10 @@
-//! 說明面板：`?`、`:help` 或 `Space ?` 開啟，列出所有按鍵與命令。
+//! Help panel: opened with `?`, `:help`, or `Space ?`; lists all keybindings and commands.
 
 use crate::app::{App, Mode};
 use crossterm::event::{KeyCode, KeyEvent};
 use ertangle_core::{tr_dyn, tr_noop};
 
-/// 說明內容：(章節標題, [(按鍵, 說明)])。中文以 `tr_noop!` 標記，`help_lines` 顯示時翻譯。
+/// Help content: `(section_title, [(key, description)])`. Chinese text is marked with `tr_noop!` and translated in `help_lines`.
 pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
     (
         tr_noop!("常用"),
@@ -196,7 +196,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
     ),
 ];
 
-/// 說明內容攤平成顯示行。
+/// Flatten help content into display lines.
 pub(crate) fn help_lines() -> Vec<(bool, String, String)> {
     let mut out = Vec::new();
     for (title, rows) in HELP {

@@ -1,4 +1,4 @@
-//! TUI 命令面板、跳轉、啟動與核准回覆。
+//! TUI command palette, navigation, spawning, and approval replies.
 
 use anyhow::{bail, Result};
 use ertangle_core::{AgentKind, Decision, MsgKind, PermissionPolicy, Role, Target};
@@ -12,7 +12,7 @@ use crate::clipboard::copy_main_pane;
 use crate::hosts::HostRouter;
 use crate::{request_selected_diff, send};
 
-/// 在輸入框支援 `@session 訊息`、`#channel 訊息`、`/command` 或直接送 prompt 給當前 session。
+/// In the input box, support `@session msg`, `#channel msg`, `/command`, or sending a prompt directly to the current session.
 pub(crate) fn submit_prompt_or_route(
     app: &mut App,
     writer: &mut HostRouter,
@@ -25,11 +25,11 @@ pub(crate) fn submit_prompt_or_route(
     if let Some(cmd) = trimmed.strip_prefix('/') {
         return execute_command(app, writer, cmd);
     }
-    // `!<cmd>` 在選取 session 的工作目錄執行 shell 命令，不送給 agent。
+    // `!<cmd>` executes a shell command in the selected session's working directory without sending to the agent.
     if let Some(cmd) = trimmed.strip_prefix('!') {
         return exec_shell_command(app, writer, cmd);
     }
-    // `@存在的檔案` 是附件，不是 `@peer` 訊息；僅有 `@` 或 `#` 而無對象名稱時視為一般 prompt。
+    // `@existing_file` is an attachment, not an `@peer` message; bare `@` or `#` without a target name is treated as a normal prompt.
     if is_routed_bus_message(trimmed, &app.search_root()) {
         let mut parts = trimmed.splitn(2, char::is_whitespace);
         let target_str = parts.next().unwrap_or("");
@@ -113,7 +113,7 @@ pub(crate) fn submit_prompt_or_route(
     Ok(())
 }
 
-/// 在選取 session 的工作目錄執行 shell 命令 (T74)。
+/// Execute a shell command in the selected session's working directory (T74).
 pub(crate) fn exec_shell_command(
     app: &mut App,
     writer: &mut HostRouter,
@@ -139,7 +139,7 @@ pub(crate) fn exec_shell_command(
     Ok(())
 }
 
-/// 判斷是否為 `@peer ...` 或 `#channel ...` 匯流排訊息 (須有非空的對象名稱，且開頭不是 `@存在的檔案`)。
+/// Determine whether input is an `@peer ...` or `#channel ...` bus message (requires a non-empty target name and not starting with `@existing_file`).
 fn is_routed_bus_message(trimmed: &str, root: &std::path::Path) -> bool {
     let Some(first) = trimmed.split_whitespace().next() else {
         return false;
@@ -153,8 +153,8 @@ fn is_routed_bus_message(trimmed: &str, root: &std::path::Path) -> bool {
     }
 }
 
-/// 把一則 prompt 排進選取 session 的佇列 (交由 daemon 管理)；session 已閒置就直接送。
-/// 只處理一般 prompt (含 `@檔案` 附件)；`/命令`、`@peer`、`#channel` 不排隊。
+/// Enqueue a prompt to the selected session (managed by daemon); sends immediately if already idle.
+/// Handles only regular prompts (with `@file` attachments); `/command`, `@peer`, and `#channel` are not queued.
 pub(crate) fn queue_prompt(app: &mut App, writer: &mut HostRouter, text: &str) -> Result<()> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -212,7 +212,7 @@ pub(crate) fn queue_prompt(app: &mut App, writer: &mut HostRouter, text: &str) -
     Ok(())
 }
 
-/// `:queue [文字|clear]`、`:unqueue`。
+/// `:queue [text|clear]`, `:unqueue`.
 fn queue_command(app: &mut App, writer: &mut HostRouter, rest: &str) -> Result<()> {
     let Some(id) = app.selected_id() else {
         app.status = tr!("沒有選取的 session");
@@ -247,7 +247,7 @@ fn queue_command(app: &mut App, writer: &mut HostRouter, rest: &str) -> Result<(
     }
 }
 
-/// `:command` 命令：`:unqueue`。
+/// `:command` command: `:unqueue`.
 fn unqueue(app: &mut App, writer: &mut HostRouter) -> Result<()> {
     let Some(id) = app.selected_id() else {
         return Ok(());
@@ -262,7 +262,7 @@ fn unqueue(app: &mut App, writer: &mut HostRouter) -> Result<()> {
     match popped {
         Some(text) => {
             send(writer, &Request::QueuePop { session: id })?;
-            // 取回輸入框方便修改後重新排入。
+            // Restore to input box for easy editing and re-queuing.
             app.input_cursor = text.chars().count();
             app.input = text;
             app.mode = Mode::Prompt;
@@ -275,7 +275,7 @@ fn unqueue(app: &mut App, writer: &mut HostRouter) -> Result<()> {
     Ok(())
 }
 
-/// `:` 命令列可用的命令：(名稱, 用法與說明)，供提示與 Tab 自動完成。
+/// Commands available in the `:` command line: `(name, usage_and_description)` for hints and Tab completion.
 pub(crate) const COMMANDS: &[(&str, &str)] = &[
     (
         "spawn",
@@ -407,7 +407,7 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
     ),
 ];
 
-/// 依目前輸入給出提示：還在打命令名稱時列出符合的命令；已打完命令名稱則顯示該命令的用法。
+/// Give hints based on current input: list matching commands while typing command name; show usage once command name is complete.
 pub(crate) fn command_hints(input: &str) -> Vec<(&'static str, &'static str)> {
     let input = input.trim_start().trim_start_matches(['/', ':']);
     let verb = input.split_whitespace().next().unwrap_or("");
@@ -425,7 +425,7 @@ pub(crate) fn command_hints(input: &str) -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
-/// `:clean` 的候選 session：目前檢視範圍 (專案與主機篩選) 內所有已結束的 session。
+/// Candidates for `:clean`: all ended sessions within the current view scope (project and host filters).
 pub(crate) fn clean_candidates(app: &App) -> Vec<String> {
     // Ended sessions count even while the sidebar group is collapsed.
     app.visible_sessions_with(true)
@@ -442,7 +442,7 @@ pub(crate) fn clean_candidates(app: &App) -> Vec<String> {
 }
 
 pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str) -> Result<()> {
-    // `//名稱 …`：強制轉發給 agent (即使跟 TUI 命令同名)。
+    // `//name ...`: force-forward to the agent (even if it shares a name with a TUI command).
     if let Some(native) = raw.trim().strip_prefix('/').filter(|r| r.starts_with('/')) {
         let native = native.trim_start_matches('/');
         let mut p = native.splitn(2, char::is_whitespace);
@@ -451,7 +451,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
         return forward_native(app, writer, &verb, &rest);
     }
     let raw = raw.trim().trim_start_matches('/');
-    // `:!<cmd>` 是 shell 命令的簡寫 (大小寫必須保留，所以在轉小寫前處理)。
+    // `:!<cmd>` is shorthand for shell execution (case must be preserved, so handle before lowercasing).
     if let Some(cmd) = raw.strip_prefix('!') {
         return exec_shell_command(app, writer, cmd.trim());
     }
@@ -645,8 +645,8 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
             }
         }
         "clean" => {
-            // 清除目前檢視範圍內所有已結束的 session (含 worktree)；預設安全模式，
-            // 未合併或還有未 commit 變更的 worktree 由 daemon 保留，--force 才會強制刪除。
+            // Clean up all ended sessions (including worktrees) in the current view scope; safe mode by default:
+            // unmerged or uncommitted worktrees are kept by the daemon unless `--force` is passed.
             let force = rest.split_whitespace().any(|w| w == "--force" || w == "-f");
             let ids = clean_candidates(app);
             if ids.is_empty() {
@@ -753,14 +753,14 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                         addr: None,
                     },
                 )?;
-                // 更新設定檔，若失敗則維持目前狀態
+                // Update config file; keep current state on failure.
                 let _ = ertangle_daemon::config::Config::set_toml(
                     &config_p,
                     &["web"],
                     "enabled",
                     Some(ertangle_daemon::config::TomlValue::Boolean(false)),
                 );
-                // 重設 addr 設定值
+                // Reset addr setting.
                 let _ =
                     ertangle_daemon::config::Config::set_toml(&config_p, &["web"], "addr", None);
                 app.status = tr!("已關閉 Web 版並儲存至設定檔");
@@ -791,7 +791,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                         addr: Some(addr.clone()),
                     },
                 )?;
-                // 更新設定檔，若失敗則維持目前狀態
+                // Update config file; keep current state on failure.
                 let _ = ertangle_daemon::config::Config::set_toml(
                     &config_p,
                     &["web"],
@@ -799,7 +799,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                     Some(ertangle_daemon::config::TomlValue::Boolean(true)),
                 );
                 if let Ok(port) = addr.parse::<u16>() {
-                    // 更新連接埠設定值
+                    // Update port setting.
                     let _ = ertangle_daemon::config::Config::set_toml(
                         &config_p,
                         &["web"],
@@ -807,7 +807,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                         Some(ertangle_daemon::config::TomlValue::Integer(port as i64)),
                     );
                 } else {
-                    // 更新位址設定值
+                    // Update addr setting.
                     let _ = ertangle_daemon::config::Config::set_toml(
                         &config_p,
                         &["web"],
@@ -837,7 +837,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                 url.push_str(&percent_encode(&app.home_project));
             }
 
-            // 狀態 / QR 一律以彈出視窗顯示網址與 QR Code。
+            // Status / QR always opens a popup displaying the URL and QR Code.
             if let Some(qr) = ertangle_daemon::web::qr::QrCode::encode(&url) {
                 app.qr_modal = Some(crate::app::QrModal {
                     title: tr!("Web 版 QR Code"),
@@ -959,7 +959,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
             copy_main_pane(app, msg);
         }
         "shutdown" | "shutdown!" => {
-            // daemon 是所有專案共用的：關掉它會結束每個專案的 agent。有人在跑就先確認。
+            // The daemon is shared across all projects: shutting it down kills agents in every project. Confirm if any are running.
             let live: Vec<&ertangle_core::Session> = app.state.live_sessions().collect();
             let others = live
                 .iter()
@@ -977,7 +977,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
             }
         }
         "restart" | "restart!" => {
-            // 重啟會中斷每個專案正在跑的回合 (新 daemon 再自動接續)，有人在跑就先確認。
+            // Restarting interrupts running turns across all projects (new daemon auto-resumes). Confirm if any are running.
             let live = app.state.live_sessions().count();
             if verb == "restart" && live > 0 {
                 app.status = tr!(
@@ -990,7 +990,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
             }
         }
         "stop" => {
-            // 只結束本專案執行中的 session，不動 daemon 與其他專案。
+            // Kill only running sessions in this project; leave the daemon and other projects untouched.
             let ids: Vec<String> = app
                 .state
                 .live_sessions()
@@ -1043,8 +1043,8 @@ fn project_command(app: &mut App, rest: &str) -> Result<()> {
     Ok(())
 }
 
-/// 處理 `:resume`：不帶參數 (或 `--list`) 時開啟接續選擇器；
-/// 帶參數時若首個詞對應已結束或已封存的 session id／label／native_id，則以該 session 為目標，其餘作為 prompt。
+/// Handle `:resume`: with no args (or `--list`), open the resume picker;
+/// with args, if the first word matches an ended or archived session id/label/native_id, target that session and send the rest as prompt.
 fn resume_command(app: &mut App, writer: &mut HostRouter, rest: &str) -> Result<()> {
     let rest = rest.trim();
     if rest.is_empty() || rest == "--list" || rest == "-l" || rest == "--pick" {
@@ -1090,8 +1090,8 @@ fn resume_command(app: &mut App, writer: &mut HostRouter, rest: &str) -> Result<
     Ok(())
 }
 
-/// TUI 不認得的 `/指令` 是 agent 的原生斜線指令：原樣轉發給選取的 session。
-/// `/` 開頭的名稱若跟 TUI 命令同名 (如 `/model`)，TUI 的優先；要送給 agent 就打 `//名稱`。
+/// `/command` unrecognized by the TUI is an agent-native slash command: forward verbatim to the selected session.
+/// If a `/name` matches a TUI command (e.g. `/model`), the TUI command wins; use `//name` to send to the agent.
 fn forward_native(app: &mut App, writer: &mut HostRouter, verb: &str, rest: &str) -> Result<()> {
     let Some(id) = app.selected_id() else {
         app.status = tr!(
@@ -1129,13 +1129,13 @@ fn forward_native(app: &mut App, writer: &mut HostRouter, verb: &str, rest: &str
     Ok(())
 }
 
-/// 輸入框提示：TUI 命令加上選取 session 的原生斜線指令。
+/// Input box hints: TUI commands plus the selected session's native slash commands.
 pub(crate) fn hints_with_native(app: &App) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = command_hints(&app.input)
         .into_iter()
         .map(|(n, d)| (n.to_string(), ertangle_core::tr_dyn!(d)))
         .collect();
-    // 已打完命令名稱：用參數候選取代用法行 (用法留在 `:help`)。
+    // Command name complete: replace usage line with argument candidates (usage remains in `:help`).
     if let Some((_, cands)) = arg_candidates(app, &app.input) {
         if !cands.is_empty() {
             return cands;
@@ -1158,7 +1158,7 @@ pub(crate) fn hints_with_native(app: &App) -> Vec<(String, String)> {
     out
 }
 
-/// agent 的可執行檔是否存在於 PATH (啟動前的檢查，避免留下建立到一半的團隊)。
+/// Check whether the agent executable exists in PATH (pre-spawn check to avoid leaving a half-created team).
 fn agent_available(kind: &AgentKind) -> bool {
     let (bin, _) = kind.pty_command();
     if bin.contains('/') {
@@ -1168,8 +1168,8 @@ fn agent_available(kind: &AgentKind) -> bool {
         .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(bin).is_file()))
 }
 
-/// 展開並啟動一個多 Agent 團隊。主 session 先建立，其餘成員用主 session 的標籤當 `parent`
-/// (daemon 會按請求順序處理，因此標籤在子 session 建立前已可解析)。
+/// Expand and spawn a multi-agent team. The lead session is spawned first, and other members use the lead's label as `parent`
+/// (the daemon processes requests in order, so the label is resolvable before child sessions are spawned).
 pub(crate) fn launch_playbook(
     app: &mut App,
     writer: &mut HostRouter,
@@ -1215,7 +1215,7 @@ pub(crate) fn launch_playbook(
     Ok(())
 }
 
-/// `:export [path]`：把目前選取的 session 樹匯出成 Markdown，寫檔並透過 OSC 52 複製到剪貼簿。
+/// `:export [path]`: export the currently selected session tree to Markdown, write to file, and copy to clipboard via OSC 52.
 pub(crate) fn export_session(app: &mut App, path: Option<&str>) {
     let Some(id) = app.selected_id() else {
         app.status = tr!("沒有選取的 session");
@@ -1337,7 +1337,7 @@ fn extract_named_flag(text: &str, flag: &str) -> (Option<String>, String) {
 }
 
 pub(crate) fn submit_spawn(app: &mut App, writer: &mut HostRouter, text: &str) -> Result<()> {
-    // 支援指定主機：--host <名稱>
+    // Support specifying host: --host <name>
     let (target_host, clean_text) = if let Some(idx) = text.find("--host") {
         let after = &text[idx + "--host".len()..];
         let mut parts = after.split_whitespace();
@@ -1357,7 +1357,7 @@ pub(crate) fn submit_spawn(app: &mut App, writer: &mut HostRouter, text: &str) -
     if let Some(h) = &target_host {
         writer.set_active(h);
     }
-    // 支援指定角色：--role <角色> 或 -r <角色>
+    // Support specifying role: --role <role> or -r <role>
     let (target_role, clean_text) = {
         let (r, t) = extract_named_flag(&clean_text, "--role");
         if r.is_some() {
@@ -1371,8 +1371,8 @@ pub(crate) fn submit_spawn(app: &mut App, writer: &mut HostRouter, text: &str) -
         None => app.spawn_role.clone(),
     };
     let text = clean_text.as_str();
-    // 由選擇器選好 agent／model 時，輸入框的內容就是 prompt；
-    // 否則維持舊格式 `<agent[:model]> <prompt>`(`:spawn claude:opus …`)。
+    // When agent/model was chosen via picker, the input box content is the prompt itself;
+    // otherwise keep legacy `<agent[:model]> <prompt>` format (`:spawn claude:opus ...`).
     let (kind, model, prompt) = if let Some((kind, model)) = app.spawn_target.clone() {
         (kind, model, Some(text.trim().to_string()))
     } else {
@@ -1409,7 +1409,7 @@ pub(crate) fn submit_spawn(app: &mut App, writer: &mut HostRouter, text: &str) -
         None => (None, Vec::new()),
     };
     attachments.extend(std::mem::take(&mut app.pending_spawn_attachments));
-    // bypass 需要再按一次 Enter 確認。
+    // `bypass` requires pressing Enter again to confirm.
     if app.spawn_permission == Some(PermissionPolicy::Bypass) && !app.spawn_bypass_armed {
         app.spawn_bypass_armed = true;
         app.mode = Mode::Spawn;
@@ -1445,7 +1445,7 @@ pub(crate) fn submit_spawn(app: &mut App, writer: &mut HostRouter, text: &str) -
     Ok(())
 }
 
-/// 在 Diff 視圖退回目前游標所在的 Hunk 或整個檔案 (`force = false` 時需二次確認)。
+/// In Diff view, discard the hunk or whole file at the current cursor (`force = false` requires a second confirmation).
 pub(crate) fn discard_diff(app: &mut App, writer: &mut HostRouter, force: bool) -> Result<()> {
     if app.view != CenterView::Diff {
         app.status = tr!("請先切換到 Diff 視圖再執行退回");
@@ -1515,7 +1515,7 @@ pub(crate) fn respond_permission(
     Ok(())
 }
 
-/// `:model [名稱]`、`:effort [等級]`：對選取的 session 執行期切換；不帶參數只顯示。
+/// `:model [name]`, `:effort [level]`: switch at runtime for the selected session; displays current value if no args.
 fn session_config_command(
     app: &mut App,
     writer: &mut HostRouter,
@@ -1533,7 +1533,7 @@ fn session_config_command(
     let Some(sess) = app.state.sessions.get(&id).cloned() else {
         return Ok(());
     };
-    // `:model` 不帶參數已在上面改開選擇器，這裡只剩 `:effort`。
+    // `:model` with no args already opened the picker above; only `:effort` reaches here.
     if rest.is_empty() {
         app.status = tr!(
             "effort：{current}　可選：{choices}",
@@ -1564,8 +1564,8 @@ fn session_config_command(
     Ok(())
 }
 
-/// `:set [--repo] <key> <值>`：把預設值寫進 config.toml。只影響之後新建立的 session，
-/// 不動已在跑的；要改執行中的 session 用 `:model`／`:effort`。
+/// `:set [--repo] <key> <value>`: write defaults into config.toml. Affects only newly spawned sessions,
+/// not running ones; use `:model` / `:effort` to change a running session.
 fn set_default_command(app: &mut App, rest: &str) {
     let mut words: Vec<&str> = rest.split_whitespace().collect();
     let repo = if let Some(i) = words.iter().position(|w| *w == "--repo") {
@@ -1627,7 +1627,7 @@ fn set_default_command(app: &mut App, rest: &str) {
         }
         "web" => {
             if value.is_empty() || value == "off" {
-                // 停用 Web 設定，前置設定失敗則直接覆寫 addr
+                // Disable Web config; overwrite addr directly if setting enabled fails.
                 let _ = ertangle_daemon::config::Config::set_toml(
                     &path,
                     &["web"],
@@ -1636,7 +1636,7 @@ fn set_default_command(app: &mut App, rest: &str) {
                 );
                 ertangle_daemon::config::Config::set_toml(&path, &["web"], "addr", None)
             } else if let Ok(port) = value.parse::<u16>() {
-                // 啟用 Web 設定，設定失敗則繼續設定連接埠
+                // Enable Web config; continue setting port even if setting enabled fails.
                 let _ = ertangle_daemon::config::Config::set_toml(
                     &path,
                     &["web"],
@@ -1650,7 +1650,7 @@ fn set_default_command(app: &mut App, rest: &str) {
                     Some(ertangle_daemon::config::TomlValue::Integer(port as i64)),
                 )
             } else {
-                // 啟用 Web 設定，設定失敗則繼續設定位址
+                // Enable Web config; continue setting address on success.
                 let _ = ertangle_daemon::config::Config::set_toml(
                     &path,
                     &["web"],
@@ -1701,8 +1701,8 @@ fn set_default_command(app: &mut App, rest: &str) {
     };
 }
 
-/// 命令的子命令／旗標候選。提示浮層與 Tab 自動完成共用同一份資料，
-/// 說明用 `tr_noop!` 標記，讓 `make i18n-extract` 能收集到翻譯。
+/// Subcommand / flag candidates for commands. Hint overlay and Tab completion share this data;
+/// descriptions are marked with `tr_noop!` so `make i18n-extract` can collect them.
 const SUBCOMMANDS: &[(&str, &[(&str, &str)])] = &[
     (
         "project",
@@ -1844,7 +1844,7 @@ fn subcommand_candidates(verb: &str) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-/// 路徑參數的候選 (例如 `:project open <路徑>`)：沿用 `@` 附件完成所用的檔案系統讀取。
+/// Path argument candidates (e.g. `:project open <path>`): reuses filesystem reading from `@` attachment completion.
 fn path_candidates(prefix: &str) -> Vec<(String, String)> {
     crate::attach::complete_path(prefix)
         .into_iter()
@@ -1853,8 +1853,8 @@ fn path_candidates(prefix: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// 命令第二個字以後的候選：` (目前正在打的字, [(值, 說明)])`。只列出以該字開頭的。
-/// 支援 `:set`(key 與各 key 的值)、`:model`、`:effort`，以及各命令的子命令／旗標與路徑。
+/// Candidates for the 2nd+ word of a command: `(currently_typed_word, [(value, description)])`. Lists only those starting with the typed word.
+/// Supports `:set` (keys and per-key values), `:model`, `:effort`, and command subcommands/flags/paths.
 pub(crate) fn arg_candidates(app: &App, input: &str) -> Option<(String, Vec<(String, String)>)> {
     let input = input.trim_start().trim_start_matches(['/', ':']);
     if !input.contains(char::is_whitespace) {
@@ -1887,7 +1887,7 @@ pub(crate) fn arg_candidates(app: &App, input: &str) -> Option<(String, Vec<(Str
             .map(|l| (l.to_string(), tr!("推理強度")))
             .collect()
     };
-    // model 名稱很長，改用模糊比對 (例如 `son4` 找到 `claude-sonnet-4-5`)。
+    // Model names are long; use fuzzy matching (e.g. `son4` finds `claude-sonnet-4-5`).
     let fuzzy = match verb {
         "model" => words.is_empty(),
         "set" => words
@@ -1992,7 +1992,7 @@ pub(crate) fn arg_candidates(app: &App, input: &str) -> Option<(String, Vec<(Str
     Some((cur.to_string(), out))
 }
 
-/// URL query 值的百分比編碼 (只保留 unreserved 字元)。
+/// Percent-encode URL query values (keeps only unreserved characters).
 fn percent_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);
     for b in s.bytes() {
@@ -2005,7 +2005,7 @@ fn percent_encode(s: &str) -> String {
     out
 }
 
-/// `:skill [install|uninstall|show] [claude|agents|codex] [global]`：安裝內嵌的 ertangle-ade skill。
+/// `:skill [install|uninstall|show] [claude|agents|codex] [global]`: manage the embedded ertangle-ade skill.
 fn skill_command(app: &mut App, rest: &str) -> Result<()> {
     let mut words = rest.split_whitespace();
     let action = words.next().unwrap_or("show");
@@ -2076,7 +2076,7 @@ pub(crate) fn parse_merge_args(rest: &str) -> MergeArgs {
     }
 }
 
-/// 實際的安裝／移除／查詢，回傳狀態列文字 (拆出來方便測試)。
+/// Actual install / uninstall / show logic returning status bar text (extracted for testability).
 pub(crate) fn skill_action(base: &std::path::Path, action: &str, target: &str) -> Result<String> {
     use ertangle_daemon::skill;
     Ok(match action {

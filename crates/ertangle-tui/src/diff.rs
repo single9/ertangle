@@ -1,23 +1,23 @@
-//! Diff 視圖輔助：檔案與 hunk 解析、單檔摺疊、行號邊欄、統計、導覽與局部退回。
+//! Diff view helpers: file and hunk parsing, per-file folding, line-number gutter, stats, navigation, and partial discard.
 
 use crate::app::{App, CenterView};
 use tr::tr;
 
-/// 單一檔案在原始 unified diff 中的範圍與統計。
+/// Range and statistics for a single file in the raw unified diff.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DiffFile {
     pub(crate) path: String,
-    /// 在 `diff_raw_lines` 中的起始行索引 (含，`diff --git` 行)。
+    /// Start line index in `diff_raw_lines` (inclusive, the `diff --git` line).
     pub(crate) start_line: usize,
-    /// 在 `diff_raw_lines` 中的結束行索引 (不含)。
+    /// End line index in `diff_raw_lines` (exclusive).
     pub(crate) end_line: usize,
     pub(crate) added: usize,
     pub(crate) removed: usize,
-    /// 是否為未追蹤的新檔案 (`new file mode` + `--- /dev/null`)。
+    /// Whether this is an untracked new file (`new file mode` + `--- /dev/null`).
     pub(crate) is_untracked: bool,
 }
 
-/// 掃描原始 diff 行，解析各檔案邊界與統計資訊。
+/// Scan raw diff lines to parse file boundaries and statistics.
 pub(crate) fn parse_files(raw_lines: &[String]) -> Vec<DiffFile> {
     let mut files: Vec<DiffFile> = Vec::new();
     let mut current_start: Option<(usize, String)> = None;
@@ -112,7 +112,7 @@ fn ensure_diff_parsed(app: &mut App) {
     }
 }
 
-/// 計算每個 `DiffFile` 在目前可見 `diff_lines` 中的 `(vis_start, vis_end)` 範圍 (不含 `vis_end`)。
+/// Compute `(vis_start, vis_end)` (exclusive `vis_end`) in currently visible `diff_lines` for each `DiffFile`.
 pub(crate) fn visible_file_ranges(
     files: &[DiffFile],
     collapsed: &std::collections::BTreeSet<String>,
@@ -131,7 +131,7 @@ pub(crate) fn visible_file_ranges(
     ranges
 }
 
-/// 依 `diff_raw_lines`、`diff_files` 與 `diff_collapsed` 重建可見的 `diff_lines` 與 `diff_gutter`。
+/// Rebuild visible `diff_lines` and `diff_gutter` from `diff_raw_lines`, `diff_files`, and `diff_collapsed`.
 pub(crate) fn rebuild_visible_diff(app: &mut App) {
     ensure_diff_parsed(app);
     let visible = if app.diff_files.is_empty() {
@@ -187,7 +187,7 @@ pub(crate) fn rebuild_visible_diff(app: &mut App) {
     }
 }
 
-/// 回傳目前游標所在的檔案進度 `(1-based 檔案序號, 總檔案數, 檔案路徑)`。
+/// Return current file progress at cursor: `(1-based file index, total files, file path)`.
 pub(crate) fn current_file_progress(app: &App) -> Option<(usize, usize, String)> {
     if app.diff_lines.is_empty() {
         return None;
@@ -267,7 +267,7 @@ pub(crate) fn current_file_and_line(app: &App) -> Option<(String, Option<usize>)
     Some((path, line_num))
 }
 
-/// 在 Diff 視圖跳到上一個／下一個檔案 (`diff --git` 或已摺疊摘要行)。
+/// Jump to previous/next file in Diff view (`diff --git` or collapsed summary line).
 pub(crate) fn jump_file(app: &mut App, forward: bool) {
     if app.view != CenterView::Diff || app.diff_lines.is_empty() {
         return;
@@ -307,7 +307,7 @@ pub(crate) fn jump_file(app: &mut App, forward: bool) {
     }
 }
 
-/// 摺疊或展開目前游標所在的檔案。
+/// Collapse or expand the file at the current cursor.
 pub(crate) fn toggle_collapse_current_file(app: &mut App) {
     if app.view != CenterView::Diff || app.diff_lines.is_empty() {
         return;
@@ -349,9 +349,9 @@ pub(crate) fn toggle_collapse_current_file(app: &mut App) {
     };
 }
 
-/// 擷取目前游標所在檔案或 Hunk 的退回資訊：`Some((file_path, optional_hunk_patch))`。
-/// - 若游標位於檔案標頭行 (`diff --git`、`---`、`+++`)、已摺疊摘要行，或該檔案為未追蹤新檔，回傳 `(path, None)` 代表整檔退回。
-/// - 若游標位於已追蹤檔案的某個 Hunk (`@@ ... @@`) 內，回傳 `(path, Some(patch))` 代表局部 Hunk 退回。
+/// Extract discard info for the file or hunk at cursor: `Some((file_path, optional_hunk_patch))`.
+/// - If cursor is on a file header (`diff --git`, `---`, `+++`), collapsed summary, or untracked new file, returns `(path, None)` for whole-file discard.
+/// - If cursor is inside a hunk (`@@ ... @@`) of a tracked file, returns `(path, Some(patch))` for partial hunk discard.
 pub(crate) fn extract_current_hunk_patch(app: &App) -> Option<(String, Option<String>)> {
     if app.diff_lines.is_empty() {
         return None;
@@ -389,7 +389,7 @@ pub(crate) fn extract_current_hunk_patch(app: &App) -> Option<(String, Option<St
     let Some(first_hunk) = file_lines.iter().position(|l| l.starts_with("@@")) else {
         return Some((file.path.clone(), None));
     };
-    // 游標在 `diff --git` / `index` / `---` / `+++` 等檔案標頭行時，對整個檔案退回。
+    // Discard the entire file when cursor is on file header lines (`diff --git` / `index` / `---` / `+++`).
     if rel_cur < first_hunk {
         return Some((file.path.clone(), None));
     }
@@ -419,7 +419,7 @@ pub(crate) fn extract_current_hunk_patch(app: &App) -> Option<(String, Option<St
     Some((file.path.clone(), Some(patch)))
 }
 
-/// 在 Diff 視圖跳到上一個／下一個 hunk (`@@` 行)。
+/// Jump to previous/next hunk (`@@` line) in Diff view.
 pub(crate) fn jump_hunk(app: &mut App, forward: bool) {
     if app.view != CenterView::Diff || app.diff_lines.is_empty() {
         return;
@@ -440,7 +440,7 @@ pub(crate) fn jump_hunk(app: &mut App, forward: bool) {
     app.status = tr!("沒有更多 hunk");
 }
 
-/// 從 `@@ -a,b +c,d @@` 解析新舊檔起始行號。
+/// Parse old and new starting line numbers from `@@ -a,b +c,d @@`.
 pub(crate) fn parse_hunk(line: &str) -> Option<(u64, u64)> {
     let rest = line.strip_prefix("@@")?;
     let mut old = None;
@@ -458,7 +458,7 @@ pub(crate) fn parse_hunk(line: &str) -> Option<(u64, u64)> {
     Some((old?, new?))
 }
 
-/// 為每行 diff 標上 (舊檔行號, 新檔行號)；非內容行則為 `None`。
+/// Annotate each diff line with `(old_line, new_line)`; `None` for non-content lines.
 pub(crate) fn build_gutter(lines: &[String]) -> Vec<(Option<u64>, Option<u64>)> {
     let mut out = Vec::with_capacity(lines.len());
     let (mut old, mut new) = (0u64, 0u64);
@@ -500,7 +500,7 @@ pub(crate) fn build_gutter(lines: &[String]) -> Vec<(Option<u64>, Option<u64>)> 
     out
 }
 
-/// 統計 diff 的新增／刪除行數。
+/// Count added/removed lines in a diff.
 pub(crate) fn diff_stat(lines: &[String]) -> (usize, usize) {
     let mut added = 0;
     let mut removed = 0;

@@ -1,4 +1,4 @@
-//! 滑鼠事件處理與逐字稿區塊選取。
+//! Mouse event handling and transcript block selection.
 
 use anyhow::Result;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
@@ -103,7 +103,7 @@ pub(crate) fn handle_mouse(
                 crate::quota::open(app);
                 return Ok(());
             }
-            // 輸入框：`Normal` 模式點一下即進入輸入模式；其他輸入模式可拖曳選取複製。
+            // Input box: clicking in `Normal` mode enters input mode; other input modes allow drag-to-select/copy.
             if app.input_area.contains(pos) {
                 if app.mode == Mode::Normal {
                     app.start_prompt();
@@ -154,7 +154,7 @@ pub(crate) fn handle_mouse(
                 && mouse.row < area.y + area.height - 1
                 && area.contains(pos)
             {
-                // 每一筆 session 佔一行；`ListState.offset` 是筆數 (此處等於列數)。
+                // One session per row; `ListState.offset` is an item count (equal to row count here).
                 let rel_row = mouse.row.saturating_sub(area.y + 1);
                 let idx = app.sessions_offset + (rel_row / crate::SESSION_ITEM_ROWS) as usize;
                 let visible = app.session_ids().len();
@@ -199,7 +199,7 @@ pub(crate) fn handle_mouse(
                     return Ok(());
                 }
             }
-            // 逐字稿拖曳選取：只涵蓋中央區塊，不會選到左右側欄。
+            // Transcript drag selection: covers only the center pane, never the left/right sidebars.
             if app.view == CenterView::Transcript {
                 if let Some(p) = transcript_pos(app, mouse.column, mouse.row, false) {
                     app.selection = Some((p, p));
@@ -281,7 +281,7 @@ pub(crate) fn handle_mouse(
     Ok(())
 }
 
-/// 這些模式會在輸入框裡編輯文字 (點擊可移動游標、拖曳可選取複製)。
+/// Modes that edit text in the input box (clicking moves the cursor, dragging selects for copy).
 pub(crate) fn is_input_mode(mode: Mode) -> bool {
     matches!(
         mode,
@@ -295,7 +295,7 @@ pub(crate) fn is_input_mode(mode: Mode) -> bool {
     )
 }
 
-/// 把輸入框上的滑鼠座標映射成字元索引；`clamp` 時允許拖到區域外。
+/// Map mouse coordinates in the input box to a char index; `clamp` allows dragging outside the area.
 pub(crate) fn input_char_index(app: &App, column: u16, row: u16, clamp: bool) -> Option<usize> {
     let area = app.input_area;
     if area.width < 3 || area.height < 3 {
@@ -313,7 +313,7 @@ pub(crate) fn input_char_index(app: &App, column: u16, row: u16, clamp: bool) ->
     let rel = row.saturating_sub(y0).min(h - 1) as usize;
     let rows = crate::inputbox::rows(&app.input, w as usize);
     let (cur_row, _) = crate::inputbox::cursor_pos(&app.input, &rows, app.input_cursor);
-    // 與 `draw_input` 相同的可見視窗起點。
+    // Same visible viewport start as `draw_input`.
     let first = (cur_row + 1)
         .saturating_sub(h as usize)
         .min(rows.len().saturating_sub(h as usize));
@@ -321,7 +321,7 @@ pub(crate) fn input_char_index(app: &App, column: u16, row: u16, clamp: bool) ->
     Some(crate::inputbox::index_at(&app.input, &rows, target, col))
 }
 
-/// 把滑鼠座標映射成逐字稿的 (絕對渲染行, 顯示欄)；`clamp` 時允許拖到區域外。
+/// Map mouse coordinates in the transcript to `(abs_rendered_row, display_col)`; `clamp` allows dragging outside the area.
 pub(crate) fn transcript_pos(
     app: &App,
     column: u16,
@@ -348,7 +348,7 @@ pub(crate) fn transcript_pos(
     Some((line.min(app.transcript_total - 1), col))
 }
 
-/// 讓選取範圍的起點在終點之前 (行優先)。
+/// Normalize selection so start precedes end (row-major).
 pub(crate) fn normalize_selection(
     sel: ((usize, usize), (usize, usize)),
 ) -> ((usize, usize), (usize, usize)) {
@@ -360,7 +360,7 @@ pub(crate) fn normalize_selection(
     }
 }
 
-/// 指定行在選取範圍內要標亮的顯示欄區間 `[from, to)`。
+/// Highlight display-column range `[from, to)` within the selection on a given row.
 pub(crate) fn selection_columns(
     sel: ((usize, usize), (usize, usize)),
     line: usize,
@@ -379,7 +379,7 @@ pub(crate) fn selection_columns(
     (to > from).then_some((from, to))
 }
 
-/// 依顯示欄位標亮一行中的選取區間 (保留原本樣式)。
+/// Highlight the selected range on a line by display columns (preserving original styles).
 pub(crate) fn highlight_columns(line: &Line<'static>, from: usize, to: usize) -> Line<'static> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut col = 0usize;
@@ -420,7 +420,7 @@ fn select_style(base: Style, selected: bool) -> Style {
     }
 }
 
-/// 依顯示欄位切出字串片段 (中文等寬字元以 2 欄計)。
+/// Slice a string by display columns (wide CJK chars count as 2 columns).
 pub(crate) fn slice_display(s: &str, from: usize, to: usize) -> String {
     let mut out = String::new();
     let mut col = 0usize;
@@ -437,7 +437,7 @@ pub(crate) fn slice_display(s: &str, from: usize, to: usize) -> String {
     out
 }
 
-/// 目前滑鼠選取範圍的純文字 (只含中央逐字稿，不含側欄與邊框)。
+/// Plain text of the current mouse selection (center transcript only, excluding sidebars and borders).
 pub(crate) fn selection_text(app: &App) -> String {
     let Some(sel) = app.selection else {
         return String::new();
@@ -467,7 +467,7 @@ fn open_url_at(app: &mut App, line: usize, col: usize) -> bool {
     let Some(cache) = &app.md_cache else {
         return false;
     };
-    // 1. 優先精準比對 Markdown 連結 (標籤文字覆蓋範圍直接可點)
+    // 1. Prefer exact match against Markdown links (the label text span is directly clickable).
     if let Some(target) = cache
         .links
         .iter()
@@ -485,7 +485,7 @@ fn open_url_at(app: &mut App, line: usize, col: usize) -> bool {
         };
     }
 
-    // 2. 備用語法掃描純文字中的網址
+    // 2. Fallback: scan plain text for URLs.
     let Some(rendered) = cache.lines.get(line) else {
         return false;
     };
@@ -505,7 +505,7 @@ fn open_url_at(app: &mut App, line: usize, col: usize) -> bool {
     }
 }
 
-/// 找出覆蓋 `col` (顯示欄位)的 http(s) 或 file URL。
+/// Find an http(s) or file URL covering `col` (display column).
 fn url_at_display_col(text: &str, col: usize) -> Option<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut starts = Vec::new();
@@ -532,7 +532,7 @@ fn url_at_display_col(text: &str, col: usize) -> Option<String> {
                 ch,
                 '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '\'' | '"'
             ) {
-                // 括號成對時保留右括號 (常見於 Wikipedia 連結)。
+                // Keep closing parenthesis when parentheses are balanced (common in Wikipedia links).
                 if matches!(ch, ')' | ']' | '}') {
                     let open = match ch {
                         ')' => '(',
@@ -578,7 +578,7 @@ fn url_at_display_col(text: &str, col: usize) -> Option<String> {
             }
         }
         if to == 0 {
-            // URL 到行尾
+            // URL extends to end of line
             let mut dc = 0usize;
             for (idx, &ch) in chars.iter().enumerate() {
                 if idx == start {

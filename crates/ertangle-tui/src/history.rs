@@ -1,24 +1,24 @@
-//! 輸入歷史 (↑↓ 回顧、跨重開儲存)。
+//! Input history (Up/Down recall, persisted across restarts).
 
 use std::io::Write;
 use std::path::PathBuf;
 
-/// 每種歷史最多保留幾筆。
+/// Maximum number of entries retained per history kind.
 const MAX_ENTRIES: usize = 500;
 
-/// 一種輸入的歷史 (prompt 或命令)。
+/// History for one input kind (prompt or command).
 #[derive(Default)]
 pub(crate) struct History {
     entries: Vec<String>,
-    /// 目前回顧到哪一筆；`None` = 在草稿上。
+    /// Currently recalled index; `None` = editing draft.
     pos: Option<usize>,
-    /// 開始回顧前正在輸入的內容。
+    /// Content being typed before starting recall.
     draft: String,
     path: Option<PathBuf>,
 }
 
 impl History {
-    /// 從檔案載入 (每行一個 JSON 字串)；`path` 為 `None` 時只存在記憶體 (測試用)。
+    /// Load from file (one JSON string per line); when `path` is `None`, kept in memory only (for tests).
     pub(crate) fn load(path: Option<PathBuf>) -> Self {
         let mut entries: Vec<String> = path
             .as_ref()
@@ -40,7 +40,7 @@ impl History {
         }
     }
 
-    /// 記一筆已送出的輸入。空白與和上一筆相同的不記。
+    /// Record a submitted entry. Blank entries and consecutive duplicates are skipped.
     pub(crate) fn push(&mut self, text: &str) {
         self.pos = None;
         let t = text.trim();
@@ -53,7 +53,7 @@ impl History {
         }
         if let Some(p) = &self.path {
             if let Some(dir) = p.parent() {
-                // 目錄建立失敗後續開啟檔案會處理
+                // Directory creation failure will be handled when opening the file below.
                 let _ = std::fs::create_dir_all(dir);
             }
             if let Ok(mut f) = std::fs::OpenOptions::new()
@@ -61,13 +61,13 @@ impl History {
                 .append(true)
                 .open(p)
             {
-                // 歷史記錄寫入失敗不影響主流程
+                // History write failure does not affect the main flow.
                 let _ = writeln!(f, "{}", serde_json::Value::String(t.to_string()));
             }
         }
     }
 
-    /// 往前一筆 (較舊)。`current` 是輸入框目前的內容，第一次回顧時當草稿存起來。
+    /// Move backward (older). `current` is the current input box text, saved as draft on first recall.
     pub(crate) fn prev(&mut self, current: &str) -> Option<String> {
         if self.entries.is_empty() {
             return None;
@@ -84,7 +84,7 @@ impl History {
         self.entries.get(next).cloned()
     }
 
-    /// 往後一筆 (較新)；越過最新一筆就回到草稿。
+    /// Move forward (newer); moving past the newest entry returns to the draft.
     pub(crate) fn next(&mut self) -> Option<String> {
         let i = self.pos?;
         if i + 1 < self.entries.len() {
@@ -101,7 +101,7 @@ impl History {
     }
 }
 
-/// 歷史檔位置。
+/// History file path.
 pub(crate) fn history_path(kind: &str) -> PathBuf {
     ertangle_daemon::state_dir().join(format!("history-{kind}.jsonl"))
 }

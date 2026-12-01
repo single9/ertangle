@@ -125,7 +125,7 @@ fn diff_view_shows_gutter_and_stats() {
 fn scroll_transcript_pages_and_resumes_follow() {
     let mut app = sample_app(&[]);
     app.transcript_total = 100;
-    app.transcript_viewport = 10; // 跟隨時 offset = 90
+    app.transcript_viewport = 10; // When following, offset = 90
 
     scroll_transcript(&mut app, -1);
     assert_eq!(app.transcript_scroll, Some(80));
@@ -165,7 +165,7 @@ fn user_prompt_is_echoed_in_transcript() {
         },
     });
 
-    // CJK 是雙寬字元，TestBackend 會在中間留下空白格，因此用 ASCII 檢查版面。
+    // CJK chars are double-width and TestBackend leaves padding spaces, so check layout using ASCII.
     let text = render(&mut app);
     assert!(text.contains("❯ fix the tests"), "prompt marker missing");
     assert!(text.contains("second line"), "continuation line missing");
@@ -209,33 +209,33 @@ fn base64_utf8_roundtrip() {
 fn choose_native_clipboard_backend() {
     use crate::clipboard::{choose_native, ClipBackend};
 
-    // 1. 遠端 SSH 環境：一律為 None，偏好使用 OSC 52
+    // 1. Remote SSH environment: always None, preferring OSC 52.
     assert_eq!(choose_native(true, true, |_| true), None);
     assert_eq!(choose_native(true, false, |_| true), None);
 
-    // 2. 本機 Wayland 環境：優先選擇 wl-copy
+    // 2. Local Wayland environment: prefer wl-copy.
     let have_all = |_bin: &str| true;
     assert_eq!(
         choose_native(false, true, have_all),
         Some(ClipBackend::WlCopy)
     );
 
-    // 本機 Wayland 但無 wl-copy：回退至 xclip
+    // Local Wayland without wl-copy: fall back to xclip.
     let no_wl = |bin: &str| bin != "wl-copy";
     assert_eq!(choose_native(false, true, no_wl), Some(ClipBackend::Xclip));
 
-    // 本機 Wayland 無 wl-copy 且無 xclip：回退至 xsel
+    // Local Wayland without wl-copy or xclip: fall back to xsel.
     let xsel_only = |bin: &str| bin == "xsel";
     assert_eq!(
         choose_native(false, true, xsel_only),
         Some(ClipBackend::Xsel)
     );
 
-    // 本機 Wayland 但無任何工具：None
+    // Local Wayland with no tools available: None.
     let have_none = |_bin: &str| false;
     assert_eq!(choose_native(false, true, have_none), None);
 
-    // 3. 本機 X11 環境 (wayland = false)：忽略 wl-copy，優先選擇 xclip
+    // 3. Local X11 environment (wayland = false): ignore wl-copy and prefer xclip.
     assert_eq!(
         choose_native(false, false, have_all),
         Some(ClipBackend::Xclip)
@@ -305,7 +305,7 @@ fn input_cursor_is_placed_inside_the_box() {
     let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
     term.draw(|f| draw(f, &mut app)).unwrap();
     let pos = term.get_cursor_position().unwrap();
-    // 輸入框在倒數第二列；內框起點為 (1, 37)，游標應落在「你好」之後。
+    // Input box is on the second-to-last row; inner origin is (1, 37), and cursor should land after the 2 CJK chars.
     assert_eq!((pos.x, pos.y), (5, 37));
 }
 
@@ -499,15 +499,15 @@ fn selection_text_uses_display_columns() {
         Line::raw("second"),
     ]));
 
-    // 「你好」從顯示欄 6 開始，各佔 2 欄。
+    // The two CJK chars start at display column 6, each taking 2 columns.
     app.selection = Some(((0, 6), (0, 9)));
     assert_eq!(selection_text(&app), "你好");
 
-    // 跨行：第一行尾端到第二行開頭。
+    // Cross-line: from end of first line to start of second line.
     app.selection = Some(((0, 11), (1, 1)));
     assert_eq!(selection_text(&app), "world\nse");
 
-    // 反向拖曳 (由下往上)也要正常。
+    // Reverse drag (bottom to top) must also work.
     app.selection = Some(((1, 1), (0, 11)));
     assert_eq!(selection_text(&app), "world\nse");
 }
@@ -548,7 +548,7 @@ fn selection_columns_cover_full_middle_lines() {
 #[test]
 fn mouse_selection_copies_only_middle_pane() {
     let mut app = sample_app(&["alpha", "beta", "gamma"]);
-    let _ = render(&mut app); // 先畫一次，建立 md_cache 與 transcript_area
+    let _ = render(&mut app); // Draw once first to initialize md_cache and transcript_area
     app.selection = Some(((1, 0), (1, 3)));
     let text = selection_text(&app);
     assert_eq!(text, "beta");
@@ -561,7 +561,7 @@ fn mouse_selection_copies_only_middle_pane() {
 #[test]
 fn clean_candidates_include_ended_sessions_with_worktrees() {
     let mut app = sample_app(&[]);
-    // 測試只看 app.state，不連任何遠端主機。
+    // Tests only inspect app.state and do not connect to any remote host.
     app.hosts.clear();
     app.state.sessions.get_mut("ses_test").unwrap().status = SessionStatus::Exited;
 
@@ -597,16 +597,16 @@ fn transcript_pos_maps_rows_and_columns() {
     app.transcript_total = 100;
     app.transcript_offset = 5;
 
-    // 內框起點是 (1, 1)，所以 (3, 2) → 行 6、欄 2。
+    // Inner origin is (1, 1), so (3, 2) -> row 6, col 2.
     assert_eq!(transcript_pos(&app, 3, 2, false), Some((6, 2)));
-    // 區域外不啟動選取。
+    // Do not start selection outside the area.
     assert_eq!(transcript_pos(&app, 39, 2, false), None);
-    // 拖曳出界時夾在可見範圍。
+    // Clamp to visible bounds when dragging out of area.
     assert_eq!(transcript_pos(&app, 3, 99, true), Some((12, 2)));
     assert_eq!(transcript_pos(&app, 0, 2, true), Some((6, 0)));
 }
 
-// ---- T13：版面模式 ----
+// ---- T13: Layout modes ----
 
 fn add_session(app: &mut App, id: &str, label: &str, created: u64) {
     let mut s = app.state.sessions["ses_test"].clone();
@@ -630,7 +630,7 @@ fn row_text(term: &Terminal<TestBackend>, y: u16) -> String {
         .collect()
 }
 
-/// 寬字元後面會跟一個空白填充格，比對時先去掉全部空白。
+/// Wide chars are followed by a padding space; strip all spaces before comparing.
 fn squash(s: &str) -> String {
     s.chars().filter(|c| !c.is_whitespace()).collect()
 }
@@ -674,7 +674,7 @@ fn layout_modes_render_expected_panes() {
     let (term, tabs) = render_size(&mut app, 120, 40);
     assert!(!tabs.contains("Sessions") && !tabs.contains("Project ·"));
     assert!(row_text(&term, 2).contains("worker"));
-    // 中央區塊佔滿整個寬度。
+    // Center pane occupies the full width.
     assert_eq!(app.transcript_area.width, 120);
     assert_eq!(app.sessions_area, Rect::default());
 }
@@ -745,7 +745,7 @@ fn switching_layout_clears_stale_click_areas() {
     handle_mouse(&mut app, &mut w, ev).unwrap();
     assert_eq!(app.selected, 0);
 
-    // 點分頁可切換 session。
+    // Clicking a tab switches sessions.
     let (rect, idx) = *app.tab_areas.iter().find(|(_, i)| *i == 1).unwrap();
     let ev = MouseEvent {
         column: rect.x,
@@ -766,7 +766,7 @@ fn clicking_each_session_row_selects_that_session() {
     let first_row = app.sessions_area.y + 1;
     let (mut w, _peer) = pair_writer();
 
-    // 每一筆只佔一行：第一列選第一個 session、第二列選第二個。
+    // One row per item: first row selects first session, second row selects second session.
     for (row, want) in [(first_row, 0usize), (first_row + 1, 1usize)] {
         app.selected = 1;
         let ev = MouseEvent {
@@ -802,7 +802,7 @@ fn layout_key_command_and_unread_counter() {
         KeyEvent::new(KeyCode::Char('L'), KeyModifiers::NONE),
     )
     .unwrap();
-    // 預設兩欄，L 依序切到分頁。
+    // Defaults to two columns; pressing L cycles to tabs.
     assert_eq!(app.layout, LayoutMode::Tabs);
     execute_command(&mut app, &mut w, "/layout tabs").unwrap();
     assert_eq!(app.layout, LayoutMode::Tabs);
@@ -872,7 +872,7 @@ fn bus_messages_follow_project_scope() {
         "本專案發送、寄給本專案、或無法判斷的訊息才顯示"
     );
 
-    // 未讀只算畫面上看得到的訊息；前 3 則已看過。
+    // Unread only counts messages visible on screen; the first 3 were already seen.
     app.bus_visible = false;
     app.bus_seen = 3;
     assert_eq!(app.unread_bus(), 2, "m4 與 m6 尚未看過");
@@ -945,7 +945,7 @@ fn bus_unread_accounts_for_message_cap_trimming() {
     );
     assert_eq!(app.unread_bus(), 0);
 
-    // 滿額後新增一則會從前端丟棄一則；已看過的索引要跟著前移。
+    // Adding a message at capacity drops one from the front; seen index must shift forward accordingly.
     app.apply_host_frame(
         "local",
         ertangle_protocol::Frame::Record {
@@ -1005,7 +1005,7 @@ fn picker_filters_and_offers_default_model() {
     let choices = crate::menu::model_choices(&AgentKind::ClaudeCode);
     assert_eq!(choices[0].1, "");
     assert!(choices.iter().any(|(_, v)| v == "opus"));
-    // 別名與固定版本都要能選。
+    // Both aliases and pinned versions must be selectable.
     assert!(choices.iter().any(|(_, v)| v == "fable"));
     assert!(choices.iter().any(|(_, v)| v == "claude-opus-5-5"));
     assert!(choices.iter().any(|(_, v)| v == "claude-sonnet-4-6"));
@@ -1185,7 +1185,7 @@ fn model_query_problem_is_shown_in_picker() {
     assert!(screen.contains("agy models"), "畫面沒有顯示查詢問題");
 }
 
-// ---- 附件 (@檔案／圖片)----
+// ---- Attachments (@file / image) ----
 
 fn temp_dir_with(files: &[(&str, &[u8])]) -> std::path::PathBuf {
     let d = ertangle_test_support::temp_dir("ertangle-att");
@@ -1287,7 +1287,7 @@ fn fuzzy_search_ranks_basename_hits_first() {
     let worse = fuzzy_score("main", "docs/maintenance/index.md").unwrap();
     assert!(best > worse);
     assert!(fuzzy_score("zzz", "src/main.rs").is_none());
-    // 子序列比對：mrs 命中 main.rs
+    // Subsequence match: mrs matches main.rs
     assert!(fuzzy_score("mrs", "src/main.rs").is_some());
 }
 
@@ -1299,11 +1299,11 @@ fn project_search_finds_files_and_resolves_bare_names() {
     std::fs::write(d.join("src/other.rs"), "").unwrap();
     let hits = crate::attach::suggestions(&d, "needle", 5);
     assert_eq!(hits.first().map(String::as_str), Some("src/deep/needle.rs"));
-    // 只打檔名也能附上 (唯一符合)
+    // Typing just the filename also attaches (unique match).
     let (body, atts) = crate::attach::extract_attachments("看 @needle.rs 吧", &d).unwrap();
     assert_eq!(atts.len(), 1);
     assert_eq!(body, "看 needle.rs 吧");
-    // 沒有檔案時不亂猜
+    // Do not guess when no file exists.
     let (_, none) = crate::attach::extract_attachments("@nothing.rs", &d).unwrap();
     assert!(none.is_empty());
 }
@@ -1413,14 +1413,14 @@ fn tui_queue_and_unqueue_preserve_original_input_with_at_filename() {
     app.state.sessions.get_mut("ses_test").unwrap().cwd = d.to_string_lossy().to_string();
     let (mut w, peer) = pair_writer();
 
-    // 排入含 `@foo.rs` 的原始文字
+    // Enqueue raw text containing `@foo.rs`.
     crate::commands::execute_command(&mut app, &mut w, "queue 請檢查 @foo.rs 的實作").unwrap();
     assert_eq!(
         app.state.queues.get("ses_test").map(Vec::as_slice),
         Some(&["請檢查 @foo.rs 的實作".to_string()][..])
     );
 
-    // 模擬 daemon 廣播 QueueChanged，確認 State.queues 儲存原始輸入文字
+    // Simulate daemon broadcasting QueueChanged; verify State.queues stores raw input text.
     app.state.apply(&ertangle_core::Record {
         seq: 10,
         ts: 10,
@@ -1432,7 +1432,7 @@ fn tui_queue_and_unqueue_preserve_original_input_with_at_filename() {
     crate::commands::execute_command(&mut app, &mut w, "queue").unwrap();
     assert!(app.status.contains("排隊 2 則"), "{}", app.status);
 
-    // `:unqueue` 取回最後一則，app.input 應為含 `@foo.rs` 的原始輸入文字並進入 Mode::Prompt
+    // `:unqueue` pops the last entry; app.input should have the raw input text with `@foo.rs` and enter Mode::Prompt.
     crate::commands::execute_command(&mut app, &mut w, "unqueue").unwrap();
     assert_eq!(app.mode, Mode::Prompt);
     assert_eq!(app.input, "請檢查 @foo.rs 的實作");
@@ -1442,7 +1442,7 @@ fn tui_queue_and_unqueue_preserve_original_input_with_at_filename() {
         Some(&["第一則".to_string()][..])
     );
 
-    // `:queue clear` 清空佇列並送出 QueueClear
+    // `:queue clear` clears the queue and sends QueueClear.
     crate::commands::execute_command(&mut app, &mut w, "queue clear").unwrap();
     assert!(!app.state.queues.contains_key("ses_test"));
 
@@ -1481,7 +1481,7 @@ fn tui_queue_and_unqueue_preserve_original_input_with_at_filename() {
 #[test]
 fn inputbox_wraps_and_tracks_cursor() {
     use crate::inputbox::{cursor_pos, index_at, line_bounds, rows};
-    // 寬 4：中文字佔 2 欄，每列 2 字
+    // Width 4: CJK chars take 2 columns, so 2 chars per row.
     let t = "一二三四五";
     let r = rows(t, 4);
     assert_eq!(r.len(), 3);
@@ -1496,7 +1496,7 @@ fn inputbox_wraps_and_tracks_cursor() {
         (2, 2),
         "end of input stays on the last row"
     );
-    // 明確換行
+    // Explicit newline
     let t = "ab\ncd\n";
     let r = rows(t, 10);
     assert_eq!(r.len(), 3);
@@ -1520,7 +1520,7 @@ fn multiline_input_keys_and_paste() {
     app.input_inner_w = 20;
     handle_paste(&mut app, "line1\r\nline2\nline3");
     assert_eq!(app.input, "line1\nline2\nline3");
-    // ↑ 在多行內先移動游標，而不是回顧歷史
+    // Up moves the cursor within multiline text first rather than recalling history.
     app.prompt_history.push("old");
     assert!(crate::input::move_cursor_row(&mut app, true));
     assert!(crate::input::move_cursor_row(&mut app, true));
@@ -1529,7 +1529,7 @@ fn multiline_input_keys_and_paste() {
         "top row falls through to history"
     );
     assert!(crate::input::move_cursor_row(&mut app, false));
-    // 命令列維持單行：換行轉成空白
+    // Command line stays single-line: newlines become spaces.
     app.mode = Mode::Command;
     app.input.clear();
     app.input_cursor = 0;
@@ -1587,7 +1587,7 @@ fn scope_filters_sessions_by_project_and_names_disambiguate() {
     assert_eq!(crate::app::project_name("/c/x", &roots), "x");
 }
 
-/// 測試用 App：session 的 cwd 是任意值，所以預設不套用「只看本專案」。
+/// Test App: session cwds are arbitrary, so disable "this project only" by default.
 fn test_app() -> App {
     let mut app = App::new();
     app.scope_here = false;
@@ -1619,7 +1619,7 @@ fn normal_mode_typing_nudges_instead_of_silently_ignoring() {
     assert!(app.input_nudging(), "應顯示「先按 i 或 Enter」提示");
     assert!(app.status.contains("i") && app.status.contains("Enter"));
 
-    // 按下 i 之後才真的能打字。
+    // Typing only works after pressing `i`.
     handle_key(
         &mut app,
         &mut w,
@@ -1654,7 +1654,7 @@ fn click_and_drag_in_input_box_selects_text() {
     let area = app.input_area;
     let (mut w, _peer) = pair_writer();
 
-    // 點在輸入框最前面：游標移過去並開始選取。
+    // Click at the start of the input box: move cursor there and start selection.
     let down = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: area.x + 1,
@@ -1665,7 +1665,7 @@ fn click_and_drag_in_input_box_selects_text() {
     assert_eq!(app.input_cursor, 0);
     assert_eq!(app.input_sel, Some((0, 0)));
 
-    // 往右拖到第 5 欄 → 選到 "hello"。
+    // Drag right to column 5 -> selects "hello".
     let drag = MouseEvent {
         kind: MouseEventKind::Drag(MouseButton::Left),
         ..down
@@ -1746,7 +1746,7 @@ fn stop_only_kills_this_projects_sessions() {
     );
 }
 
-// ---- T18：任務視圖 ----
+// ---- T18: Tasks view ----
 
 fn add_task(
     app: &mut App,
@@ -1833,7 +1833,7 @@ fn tasks_view_groups_by_status_in_every_layout() {
             "{layout:?}: 缺選取任務的說明"
         );
     }
-    // 標題列只算未完成的任務。
+    // Title bar counts only unfinished tasks.
     let (_, text) = render_size(&mut app, 120, 40);
     assert!(text.contains("4 tasks"), "{text}");
 }
@@ -1886,7 +1886,7 @@ fn task_cursor_moves_and_enter_jumps_to_assignee() {
     key(&mut app, &mut w, KeyCode::Char('k'));
     assert_eq!(app.task_cursor, 0);
 
-    // 滑鼠滾輪也移動任務游標。
+    // Mouse wheel also moves the task cursor.
     let _ = render_size(&mut app, 120, 40);
     let wheel = MouseEvent {
         kind: MouseEventKind::ScrollDown,
@@ -1950,11 +1950,11 @@ fn scope_here_hides_tasks_of_other_projects() {
         &[],
     );
     add_task(&mut app, "tsk_c", "orphan-task", Todo, None, &[]);
-    // 建立者在別的專案、還沒指派：也算別的專案。
+    // Creator is in another project and unassigned: also counts as another project.
     add_task(&mut app, "tsk_d", "theirs-created", Todo, None, &[]);
     app.state.tasks.get_mut("tsk_d").unwrap().created_by = Some("ses_beta".into());
     app.view = CenterView::Tasks;
-    // Bus 欄的精簡清單不分專案，用兩欄版面只看任務視圖。
+    // Compact list in Bus column ignores project scope; use two-column layout to test Tasks view alone.
     app.layout = LayoutMode::Two;
 
     app.scope_here = true;
@@ -1973,7 +1973,7 @@ fn scope_here_hides_tasks_of_other_projects() {
     assert!(text.contains("theirs-task") && text.contains("theirs-created"));
 }
 
-// ---- T16：在逐字稿與 diff 裡搜尋 ----
+// ---- T16: Search in transcript and diff ----
 
 fn kev(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
@@ -1985,7 +1985,7 @@ fn type_keys(app: &mut App, w: &mut HostRouter, text: &str) {
     }
 }
 
-/// 60 行逐字稿 (畫面一次放不下)，第 5、20、41 行含 `needle`，第 30 行含 `Needle`。
+/// 60-line transcript (exceeds viewport); lines 5, 20, 41 contain `needle`, line 30 contains `Needle`.
 fn search_app() -> App {
     let lines: Vec<String> = (0..60)
         .map(|i| match i {
@@ -1996,8 +1996,8 @@ fn search_app() -> App {
         .collect();
     let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
     let mut app = sample_app(&refs);
-    app.raw_md = true; // 一行來源對一行顯示，行號好對
-    render_size(&mut app, 120, 30); // 先建立 md_cache，後續設定 transcript_scroll 才不會被首繪重置
+    app.raw_md = true; // 1:1 source-to-display line mapping for easy line-number checks
+    render_size(&mut app, 120, 30); // Build md_cache first so setting transcript_scroll isn't reset by initial draw
     app
 }
 
@@ -2025,7 +2025,7 @@ fn search_jumps_to_first_match_and_shows_count() {
     assert!(status_row(&mut app).contains("1/4"));
     assert_eq!(app.transcript_offset, 5, "畫面第一行就是符合項");
 
-    // 目前這一個與其他符合項用不同底色，沒符合的行不加底色。
+    // Current match and other matches use distinct background colors; non-matching lines have no background.
     let (term, _) = render_size(&mut app, 120, 30);
     let buf = term.backend().buffer();
     let x = app.transcript_area.x + 1;
@@ -2124,7 +2124,7 @@ fn search_without_match_keeps_scroll_position() {
     assert!(status_row(&mut app).contains("找不到"));
     assert_eq!(app.transcript_offset, 12);
 
-    // 跟隨最新時找不到，也不會變成暫停跟隨。
+    // Missing match while following latest does not pause auto-follow.
     handle_key(&mut app, &mut w, kev(KeyCode::Esc)).unwrap();
     app.transcript_scroll = None;
     render_size(&mut app, 120, 30);
@@ -2155,7 +2155,7 @@ fn search_updates_matches_on_new_output_without_moving() {
             format!("row {i} filler")
         });
     }
-    // 跳過串流節流，讓這次繪製就重算。
+    // Bypass streaming throttle so this draw recomputes immediately.
     app.last_rebuild = std::time::Instant::now() - MD_REBUILD_INTERVAL * 2;
     assert!(
         status_row(&mut app).contains("4/5"),
@@ -2178,7 +2178,7 @@ fn search_near_bottom_is_not_scrolled_away_by_new_output() {
     handle_key(&mut app, &mut w, kev(KeyCode::Char('f'))).unwrap();
     type_keys(&mut app, &mut w, "needle");
     handle_key(&mut app, &mut w, kev(KeyCode::Enter)).unwrap();
-    // 第 41 行在最後一頁裡：畫面停在最底，但不恢復跟隨。
+    // Line 41 is on the last page: stays at the bottom without resuming auto-follow.
     render_size(&mut app, 120, 30);
     assert_eq!(app.transcript_scroll, Some(41));
 
@@ -2218,7 +2218,7 @@ fn search_in_diff_view_moves_cursor() {
     assert_eq!(app.diff_cursor, 3, "繞回第一個");
     assert_eq!(app.transcript_scroll, None, "不該動到逐字稿的捲動");
 
-    // diff 重新載入：符合項跟著重算。
+    // Diff reloaded: recompute matches.
     app.apply_host_frame(
         "local",
         ertangle_protocol::Frame::Diff {
@@ -2241,7 +2241,7 @@ fn search_escape_restores_normal_keys_and_remembers_query() {
     assert_eq!(app.selected, 0);
 
     handle_key(&mut app, &mut w, kev(KeyCode::Char('f'))).unwrap();
-    // 搜尋中 j／k／n／q 是查詢文字，不是 Normal 按鍵。
+    // During search, j/k/n/q are query characters, not Normal-mode keybindings.
     type_keys(&mut app, &mut w, "jknq");
     assert_eq!(app.input, "jknq");
     assert_eq!((app.selected, app.mode), (0, Mode::Search));
@@ -2269,7 +2269,7 @@ fn search_escape_restores_normal_keys_and_remembers_query() {
     handle_key(&mut app, &mut w, kev(KeyCode::Esc)).unwrap();
     assert_eq!(app.mode, Mode::Normal);
 
-    // 再按 f 預填上一次的查詢。
+    // Pressing f again pre-fills the previous query.
     render_size(&mut app, 120, 30);
     handle_key(&mut app, &mut w, kev(KeyCode::Char('f'))).unwrap();
     assert_eq!(app.input, "needle");
@@ -2299,7 +2299,7 @@ fn search_skips_hidden_lines_and_is_documented() {
     assert_eq!(app.search.as_ref().unwrap().matches.len(), 1);
     handle_key(&mut app, &mut w, kev(KeyCode::Esc)).unwrap();
 
-    // Worktrees 視圖不支援搜尋。
+    // Worktrees view does not support search.
     app.view = CenterView::Worktrees;
     handle_key(&mut app, &mut w, kev(KeyCode::Char('f'))).unwrap();
     assert_eq!(app.mode, Mode::Normal);
@@ -2328,18 +2328,18 @@ fn resume_command_sends_request_and_is_discoverable() {
         other => panic!("應送出 Resume，得到 {other:?}"),
     }
 
-    // 不帶參數且無 ended session 時不開選擇器並設定狀態提示。
+    // Without args and with no ended sessions, do not open picker and set status hint.
     crate::commands::execute_command(&mut app, &mut w, "resume").unwrap();
     assert_eq!(app.mode, Mode::Normal);
     assert!(app.status.contains("沒有可接續的 session"));
 
-    // 有 ended session 時，不帶參數開啟選擇器。
+    // With ended sessions, no args opens the picker.
     app.state.sessions.get_mut("ses_test").unwrap().status = SessionStatus::Exited;
     crate::commands::execute_command(&mut app, &mut w, "resume").unwrap();
     assert_eq!(app.mode, Mode::Pick);
     assert!(app.picker.is_some());
 
-    // Tab 自動完成表與 Space 選單都找得到，且 session 層的快捷鍵不重複。
+    // Present in both Tab completion table and Space menu, with no duplicate session-layer shortcuts.
     assert!(crate::commands::COMMANDS
         .iter()
         .any(|(n, _)| *n == "resume"));
@@ -2370,7 +2370,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
 
     let now = ertangle_core::now_millis();
 
-    // 1. 執行中的 session (live)：不應出現在清單中
+    // 1. Live session: should not appear in the list.
     let s_live = Session {
         id: "ses_live".into(),
         kind: AgentKind::OpenCode,
@@ -2400,7 +2400,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         ended_ms: None,
     };
 
-    // 2. 舊的已結束 session，具備 native_id (可接續)
+    // 2. Older ended session with native_id (resumable).
     let s_old = Session {
         id: "ses_old".into(),
         kind: AgentKind::ClaudeCode,
@@ -2430,7 +2430,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         ended_ms: None,
     };
 
-    // 3. 新的失敗 session，沒有 native_id (不可接續)
+    // 3. Newer failed session without native_id (not resumable).
     let s_new = Session {
         id: "ses_new".into(),
         kind: AgentKind::Antigravity,
@@ -2469,25 +2469,25 @@ fn resume_picker_lists_ended_filters_and_resumes() {
     crate::menu::start_resume_picker(&mut app);
     assert_eq!(app.mode, Mode::Pick);
     let picker = app.picker.as_ref().unwrap();
-    // 只列出已結束 (Exited 或 Failed) 的 session，共 2 個。
+    // Lists only ended (Exited or Failed) sessions, 2 total.
     assert_eq!(picker.items.len(), 2);
-    // 最新的排在前面 (ses_new 在前，ses_old 在後)。
+    // Most recent first (ses_new before ses_old).
     assert_eq!(picker.items[0].1, "ses_new");
     assert_eq!(picker.items[1].1, "ses_old");
 
-    // 檢查標籤格式：
-    // ses_new: Failed 顯示 ✗，無 model 則只顯示 kind，無 native_id 結尾為 –
+    // Check label formatting:
+    // ses_new: Failed shows ✗, no model shows only kind, no native_id ends with –
     assert!(picker.items[0]
         .0
         .starts_with("✗ worker/beta  antigravity  "));
     assert!(picker.items[0].0.ends_with("  –"));
 
-    // ses_old: Exited 顯示 ✓，model 為 sonnet，有 native_id 結尾為 ↻
+    // ses_old: Exited shows ✓, model is sonnet, has native_id ends with ↻
     assert!(picker.items[1]
         .0
         .starts_with("✓ worker/alpha  claude:sonnet  "));
 
-    // 若左側已選中某個可接續的 session，開啟 popup 時游標應預設停在該項。
+    // If a resumable session is already selected on the left, the popup cursor should default to it.
     app.show_ended = true;
     let old_idx = app
         .session_ids()
@@ -2501,7 +2501,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
     assert_eq!(picker.items[picker.cursor].1, "ses_old");
     assert!(picker.items[1].0.ends_with("  ↻"));
 
-    // 測試輸入過濾 (typing filter)
+    // Test typing filter.
     handle_key(&mut app, &mut w, kev(KeyCode::Char('a'))).unwrap();
     handle_key(&mut app, &mut w, kev(KeyCode::Char('l'))).unwrap();
     handle_key(&mut app, &mut w, kev(KeyCode::Char('p'))).unwrap();
@@ -2511,21 +2511,21 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         assert_eq!(p.visible()[0].1, "ses_old");
     }
 
-    // 按 Backspace 清空過濾
+    // Press Backspace to clear filter.
     handle_key(&mut app, &mut w, kev(KeyCode::Backspace)).unwrap();
     handle_key(&mut app, &mut w, kev(KeyCode::Backspace)).unwrap();
     handle_key(&mut app, &mut w, kev(KeyCode::Backspace)).unwrap();
     assert_eq!(app.picker.as_ref().unwrap().visible().len(), 2);
 
-    // 游標目前在 index 0 (ses_new，不可接續)。按 Enter：
-    // 不會送出 Resume，選擇器保持開啟，狀態顯示不可接續提示。
+    // Cursor is at index 0 (ses_new, not resumable). Pressing Enter:
+    // does not send Resume, keeps picker open, and shows non-resumable status hint.
     handle_key(&mut app, &mut w, kev(KeyCode::Enter)).unwrap();
     assert_eq!(app.mode, Mode::Pick);
     assert!(app.picker.is_some());
     assert!(app.status.contains("沒有可接續的對話 id"));
 
-    // 移動游標到 index 1 (ses_old，可接續)。按 Enter：
-    // 送出 Request::Resume，選擇器關閉，狀態提示已要求接續。
+    // Move cursor to index 1 (ses_old, resumable). Pressing Enter:
+    // sends Request::Resume, closes picker, and shows resume requested status.
     handle_key(&mut app, &mut w, kev(KeyCode::Down)).unwrap();
     handle_key(&mut app, &mut w, kev(KeyCode::Enter)).unwrap();
     assert_eq!(app.mode, Mode::Normal);
@@ -2543,7 +2543,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         other => panic!("應送出 Resume，得到 {other:?}"),
     }
 
-    // 4. 將 ses_old 移除 (`SessionRemoved`) 後，應進入 archived_sessions，且仍可在選擇器與 `:resume` 找到並接續
+    // 4. After removing ses_old (`SessionRemoved`), it enters archived_sessions and remains resumable in picker and `:resume`.
     app.state.apply(&ertangle_core::Record {
         seq: 10,
         ts: now,
@@ -2567,7 +2567,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
     app.picker = None;
     app.mode = Mode::Normal;
 
-    // 支援直接 `:resume worker/alpha 繼續修 bug`
+    // Supports direct `:resume worker/alpha <prompt>`.
     execute_command(&mut app, &mut w, "resume worker/alpha 繼續修 bug").unwrap();
     assert_eq!(app.pending_select.as_deref(), Some("ses_old"));
     let mut line2 = String::new();
@@ -2635,23 +2635,23 @@ fn hints_include_selected_sessions_native_commands() {
         names.contains(&"compact") && names.contains(&"context"),
         "{names:?}"
     );
-    // 與 TUI 命令同名的不重複列出
+    // Do not duplicate entries with the same name as TUI commands.
     app.input = "mod".into();
     let h = crate::commands::hints_with_native(&app);
     assert_eq!(h.iter().filter(|(n, _)| n == "model").count(), 1);
 
-    // Tab 自動完成和提示浮層用同一份候選：agent 原生指令也能補完
+    // Tab completion and hint overlay share the same candidates: agent-native commands also complete.
     app.input = "compa".into();
     crate::input::complete_command_for_test(&mut app);
     assert_eq!(app.input, "compact ");
-    // `/`、`:` 前綴與前導空白保留，照樣補完
+    // `/` / `:` prefixes and leading whitespace are preserved during completion.
     app.input = "/compa".into();
     crate::input::complete_command_for_test(&mut app);
     assert_eq!(app.input, "/compact ");
     app.input = " :conte".into();
     crate::input::complete_command_for_test(&mut app);
     assert_eq!(app.input, " :context ");
-    // 多個候選：補到共同前綴
+    // Multiple candidates: complete to common prefix.
     app.input = "/co".into();
     crate::input::complete_command_for_test(&mut app);
     assert!(app.input.starts_with("/co"), "{}", app.input);
@@ -2678,7 +2678,7 @@ fn set_command_offers_argument_candidates() {
     assert_eq!(cands(&app, "effort zz"), Vec::<String>::new());
     assert!(cands(&app, "set agent c").contains(&"claude".to_string()));
 
-    // Tab 自動完成：唯一候選補完並加空白
+    // Tab completion: single candidate completes with trailing space.
     app.input = "set perm".into();
     crate::input::complete_command_for_test(&mut app);
     assert_eq!(app.input, "set permission ");
@@ -2694,22 +2694,22 @@ fn settings_panel_cycles_values_and_writes_config() {
     std::env::set_var("XDG_CONFIG_HOME", &dir);
     let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
 
-    // 不要用 sample_app：它選取 opencode，會觸發背景 CLI 查詢並在外面的設定目錄寫入。
+    // Do not use sample_app: it selects opencode, which triggers background CLI queries and writes to the external config dir.
     let mut app = test_app();
     app.selected = 0;
     crate::settings::open(&mut app);
     assert_eq!(app.mode, Mode::Settings);
-    // 寬字元在 buffer 中夾著空白格，比對前去掉空白。
+    // Wide chars have padding spaces in the buffer; strip spaces before comparing.
     let text: String = render(&mut app).split_whitespace().collect();
     assert!(text.contains("預設權限") && text.contains("1:Agent"));
 
-    // Tab 切到第 2 分頁 (Spawn & Git)。
+    // Tab switches to page 2 (Spawn & Git).
     crate::settings::handle_key(&mut app, None, key(KeyCode::Tab));
     let tab2: String = render(&mut app).split_whitespace().collect();
     assert!(tab2.contains("獨立worktree"), "{tab2}");
     crate::settings::handle_key(&mut app, None, key(KeyCode::Char('1')));
 
-    // 第 2 列「預設角色」：未設定 → worker
+    // Row 2 "Default role": unset -> worker.
     let role_idx = crate::settings::ITEMS
         .iter()
         .position(|i| *i == crate::settings::Item::DefaultRole)
@@ -2724,13 +2724,13 @@ fn settings_panel_cycles_values_and_writes_config() {
     let cfg = ertangle_daemon::config::Config::load_file(&dir.join("ertangle").join("config.toml"));
     assert_eq!(cfg.defaults.role.as_deref(), Some("worker"));
 
-    // 「預設權限」：未設定 → ask
+    // "Default permission": unset -> ask.
     let perm_idx = crate::settings::ITEMS
         .iter()
         .position(|i| *i == crate::settings::Item::DefaultPermission)
         .unwrap();
     app.settings.as_mut().unwrap().cursor = perm_idx;
-    // Enter 開清單，打字過濾後 Enter 選定
+    // Enter opens list, type to filter, Enter selects.
     crate::settings::handle_key(&mut app, None, key(KeyCode::Enter));
     assert!(app.settings.as_ref().unwrap().sub.is_some());
     let t: String = render(&mut app).split_whitespace().collect();
@@ -2740,7 +2740,7 @@ fn settings_panel_cycles_values_and_writes_config() {
     }
     crate::settings::handle_key(&mut app, None, key(KeyCode::Enter));
     assert!(app.settings.as_ref().unwrap().sub.is_none());
-    // 「worktree」：預設 on → off (寫成布林)
+    // "worktree": default on -> off (written as boolean).
     let wt_idx = crate::settings::ITEMS
         .iter()
         .position(|i| *i == crate::settings::Item::SpawnWorktree)
@@ -2752,11 +2752,11 @@ fn settings_panel_cycles_values_and_writes_config() {
     assert_eq!(cfg.defaults.permission.as_deref(), Some("ask"));
     assert!(!cfg.agent_spawn.worktree());
 
-    // 再切一次回 on；Esc 關閉
+    // Toggle back to on; Esc closes.
     crate::settings::handle_key(&mut app, None, key(KeyCode::Left));
     let cfg = ertangle_daemon::config::Config::load_file(&dir.join("ertangle").join("config.toml"));
     assert!(cfg.agent_spawn.worktree());
-    // 測試 WebCompanion 項目：改為 127.0.0.1:7421
+    // Test WebCompanion item: change to 127.0.0.1:7421.
     let web_idx = crate::settings::ITEMS
         .iter()
         .position(|i| *i == crate::settings::Item::WebCompanion)
@@ -2773,7 +2773,7 @@ fn settings_panel_cycles_values_and_writes_config() {
     assert_eq!(cfg.web.enabled, Some(true));
     assert_eq!(cfg.web.addr.as_deref(), Some("127.0.0.1:7421"));
 
-    // 測試 WebPort 項目：改為 8080
+    // Test WebPort item: change to 8080.
     let port_idx = crate::settings::ITEMS
         .iter()
         .position(|i| *i == crate::settings::Item::WebPort)
@@ -2791,7 +2791,7 @@ fn settings_panel_cycles_values_and_writes_config() {
     assert_eq!(cfg.web.resolved_port(), 8080);
     assert_eq!(cfg.web.resolved_addr(), "127.0.0.1:8080");
 
-    // 自動 compact：開關預設 on → off；門檻預設 80 → 右鍵切到 90
+    // Auto-compact: toggle default on -> off; threshold default 80 -> Right cycles to 90.
     let cfg_path = dir.join("ertangle").join("config.toml");
     let idx = |item| {
         crate::settings::ITEMS
@@ -2845,7 +2845,7 @@ fn multi_host_single_mode_has_no_prefixes_and_no_host_dots() {
     let mut app = sample_app(&["ses_1"]);
     assert!(!app.has_multiple_hosts());
     let buf = render(&mut app);
-    // 單機模式下不得出現 [local] 前綴或主機燈號
+    // Single-host mode must not show `[local]` prefix or host indicator.
     assert!(!buf.contains("[local]"), "單機模式不應顯示 [local]");
     assert!(!buf.contains("● local"), "單機模式標題列不應顯示主機指示燈");
 }
@@ -2854,7 +2854,7 @@ fn multi_host_single_mode_has_no_prefixes_and_no_host_dots() {
 fn multi_host_aggregated_sessions_and_filter_cycling() {
     let mut app = App::new();
 
-    // 建立 local 與 remote_box 兩台主機資料
+    // Set up data for two hosts: local and remote_box.
     let mut local_data = crate::app::HostData::new("local");
     local_data.status = crate::hosts::HostStatus::Connected;
     let mut s1 = sample_app(&[]).state.sessions["ses_test"].clone();
@@ -2879,13 +2879,13 @@ fn multi_host_aggregated_sessions_and_filter_cycling() {
 
     assert!(app.has_multiple_hosts());
 
-    // 1. 全部主機檢視：應包含兩台機器的 session
+    // 1. All-hosts view: should include sessions from both machines.
     let vis = app.visible_sessions();
     assert_eq!(vis.len(), 2);
     assert_eq!(vis[0], ("local".to_string(), "ses_local_1".into()));
     assert_eq!(vis[1], ("remote_box".to_string(), "ses_remote_1".into()));
 
-    // 2. 循環篩選主機：全部 -> local -> remote_box -> 全部
+    // 2. Cycle host filter: all -> local -> remote_box -> all.
     app.cycle_host_filter();
     assert_eq!(app.host_filter, Some("local".to_string()));
     let vis_local = app.visible_sessions();
@@ -2902,7 +2902,7 @@ fn multi_host_aggregated_sessions_and_filter_cycling() {
     assert_eq!(app.host_filter, None);
     assert_eq!(app.visible_sessions().len(), 2);
 
-    // 3. 畫面繪製：應帶有主機前綴與標題列指示燈
+    // 3. Rendering: should include host prefix and title-bar indicator.
     let buf = render(&mut app);
     assert!(buf.contains("[local]"), "多主機畫面應有 [local] 前綴");
     assert!(
@@ -2944,7 +2944,7 @@ fn multi_host_router_routes_session_requests_to_owning_host() {
 
     router.update_from_app(&app);
 
-    // 1. 送給遠端 session 的 Prompt 應路由至 remote_box
+    // 1. Prompt sent to remote session should route to remote_box.
     let prompt_req = ertangle_protocol::Request::Prompt {
         session: "ses_rem".into(),
         text: "hello remote".into(),
@@ -2969,7 +2969,7 @@ fn multi_host_router_routes_session_requests_to_owning_host() {
         "遠端主機應收到 text: {remote_msg}"
     );
 
-    // 2. 送給本機 session 的 Kill 應路由至 local
+    // 2. Kill sent to local session should route to local.
     let kill_req = ertangle_protocol::Request::Kill {
         session: "ses_loc".into(),
     };
@@ -3053,18 +3053,18 @@ fn spawn_mode_ctrl_r_cycles_role() {
     app.mode = Mode::Spawn;
     app.spawn_role = Role::Worker;
 
-    // 按 Ctrl-R: Worker -> Coordinator
+    // Press Ctrl-R: Worker -> Coordinator
     let ctrl_r = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
     crate::input::handle_key(&mut app, &mut w, ctrl_r).unwrap();
     assert_eq!(app.spawn_role, Role::Coordinator);
     assert!(app.status.contains("coordinator"));
 
-    // 按 Ctrl-R: Coordinator -> Reviewer
+    // Press Ctrl-R: Coordinator -> Reviewer
     crate::input::handle_key(&mut app, &mut w, ctrl_r).unwrap();
     assert_eq!(app.spawn_role, Role::Reviewer);
     assert!(app.status.contains("reviewer"));
 
-    // 按 Ctrl-R: Reviewer -> Worker
+    // Press Ctrl-R: Reviewer -> Worker
     crate::input::handle_key(&mut app, &mut w, ctrl_r).unwrap();
     assert_eq!(app.spawn_role, Role::Worker);
     assert!(app.status.contains("worker"));
@@ -3114,7 +3114,7 @@ fn visible_transcript_with_active_tool_and_subagent() {
         is_subagent: false,
     }];
 
-    // 摺疊模式下：前兩次成功的呼叫摺為一行，進行中的 sleep 60 獨立顯示在最下方
+    // In collapsed mode: first two succeeded calls collapse into one line, active `sleep 60` shows standalone at the bottom.
     let folded = crate::app::visible_transcript(src.iter(), false, false, &active);
     assert_eq!(folded.len(), 3, "{folded:?}");
     assert_eq!(folded[0], "start");
@@ -3124,7 +3124,7 @@ fn visible_transcript_with_active_tool_and_subagent() {
         "{folded:?}"
     );
 
-    // 原生 Subagent 測試
+    // Native subagent test.
     let sub_active = vec![ActiveTool {
         name: "Task".into(),
         summary: "audit codebase".into(),
@@ -3151,7 +3151,7 @@ fn ps_modal_navigation_and_kill() {
     let (mut w, peer) = pair_writer();
     let mut reader = std::io::BufReader::new(peer);
 
-    // 為 ses_test 設定背景處理程序
+    // Set background processes for ses_test.
     if let Some(s) = app.state.sessions.get_mut("ses_test") {
         s.bg_procs = vec![
             BgProc {
@@ -3169,7 +3169,7 @@ fn ps_modal_navigation_and_kill() {
         ];
     }
 
-    // 透過 :ps 開啟浮層
+    // Open overlay via :ps.
     crate::commands::execute_command(&mut app, &mut w, "ps").unwrap();
     assert_eq!(app.mode, Mode::Ps);
     assert!(app.ps_modal.is_some());
@@ -3177,11 +3177,11 @@ fn ps_modal_navigation_and_kill() {
 
     let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
 
-    // 下移游標選取第 2 筆 (PID 1002)
+    // Move cursor down to select the 2nd item (PID 1002).
     crate::input::handle_key(&mut app, &mut w, key(KeyCode::Char('j'))).unwrap();
     assert_eq!(app.ps_modal.as_ref().unwrap().cursor, 1);
 
-    // 按 x 單獨終止 PID 1002 (第 1 次：SIGTERM，force = false)
+    // Press x to kill PID 1002 alone (1st time: SIGTERM, force = false).
     crate::input::handle_key(&mut app, &mut w, key(KeyCode::Char('x'))).unwrap();
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
@@ -3196,7 +3196,7 @@ fn ps_modal_navigation_and_kill() {
     ));
     assert!(app.status.contains("SIGTERM"));
 
-    // 對同一個仍在跑的 PID 再按一次 x (第 2 次：SIGKILL，force = true)
+    // Press x again on the same still-running PID (2nd time: SIGKILL, force = true).
     crate::input::handle_key(&mut app, &mut w, key(KeyCode::Char('x'))).unwrap();
     line.clear();
     reader.read_line(&mut line).unwrap();
@@ -3211,7 +3211,7 @@ fn ps_modal_navigation_and_kill() {
     ));
     assert!(app.status.contains("SIGKILL"));
 
-    // 按 X 清理全部背景處理程序
+    // Press X to clean up all background processes.
     let shift_x = KeyEvent::new(KeyCode::Char('X'), KeyModifiers::SHIFT);
     crate::input::handle_key(&mut app, &mut w, shift_x).unwrap();
     line.clear();
@@ -3226,7 +3226,7 @@ fn ps_modal_navigation_and_kill() {
         } if session == "ses_test"
     ));
 
-    // 按 Esc 關閉浮層回到 Normal
+    // Press Esc to close overlay and return to Normal.
     crate::input::handle_key(&mut app, &mut w, key(KeyCode::Esc)).unwrap();
     assert_eq!(app.mode, Mode::Normal);
     assert!(app.ps_modal.is_none());
@@ -3241,11 +3241,11 @@ fn bg_kill_command_syntax() {
     let (mut w, peer) = pair_writer();
     let mut reader = std::io::BufReader::new(peer);
 
-    // 未帶參數應提示用法
+    // No args should show usage hint.
     crate::commands::execute_command(&mut app, &mut w, "bg-kill").unwrap();
     assert!(app.status.contains("用法"));
 
-    // 指定 PID
+    // Specify PID.
     crate::commands::execute_command(&mut app, &mut w, "bg-kill 48291").unwrap();
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
@@ -3259,7 +3259,7 @@ fn bg_kill_command_syntax() {
         } if session == "ses_test"
     ));
 
-    // 指定 --all
+    // Specify --all.
     crate::commands::execute_command(&mut app, &mut w, "bg-kill --all").unwrap();
     line.clear();
     reader.read_line(&mut line).unwrap();
@@ -3293,13 +3293,13 @@ fn session_list_and_footer_active_and_bg_indicators() {
         }];
     }
     let text = render(&mut app);
-    // 側欄只留短標記 (bg1)，完整內容在 footer 與逐字稿裡；工具呼叫也只出現在逐字稿。
+    // Sidebar keeps only a short marker (bg1); full details are in the footer and transcript; tool calls appear only in the transcript.
     assert!(text.contains("bg1"), "{text}");
     assert!(text.contains("bg:1 (node)"), "{text}");
     assert!(text.contains("Bash: sleep 60"), "{text}");
     assert!(!text.contains("run:Bash"), "側欄不該再塞工具名稱：{text}");
 
-    // 回到 Idle，bg 標記仍保留 (黃色提醒) 且 footer 仍有完整名稱。
+    // Back to Idle: bg marker remains (yellow alert) and footer still shows the full name.
     if let Some(s) = app.state.sessions.get_mut("ses_test") {
         s.status = SessionStatus::Idle;
         s.active_tools.clear();
@@ -3325,7 +3325,7 @@ fn mouse_click_on_footer_opens_ps_modal() {
     render_size(&mut app, 120, 40);
     assert_eq!(app.mode, Mode::Normal);
 
-    // 點擊逐字稿底部邊框 (Footer)
+    // Click the bottom border of the transcript (Footer).
     let footer_row = app.transcript_area.bottom().saturating_sub(1);
     let footer_col = app.transcript_area.x + 5;
     let ev = MouseEvent {
@@ -3388,28 +3388,28 @@ index 5555555..6666666 100644
     assert_eq!(app.diff_files[1].removed, 1);
     assert_eq!(app.diff_files[2].path, "src/c.rs");
 
-    // 初始在檔案 1 的標頭 (行 0)
+    // Initially on file 1 header (line 0).
     assert_eq!(app.diff_cursor, 0);
     let rendered = render(&mut app);
     assert!(rendered.contains("[1/3] src/a.rs"), "{rendered}");
 
-    // 按 `)` 跳至第 2 個檔案標頭
+    // Press `)` to jump to file 2 header.
     handle_key(&mut app, &mut w, kev(KeyCode::Char(')'))).unwrap();
     assert_eq!(app.diff_cursor, app.diff_files[1].start_line);
     assert!(app.diff_lines[app.diff_cursor].starts_with("diff --git a/src/b.rs"));
     let rendered = render(&mut app);
     assert!(rendered.contains("[2/3] src/b.rs"), "{rendered}");
 
-    // 再按 `)` 跳至第 3 個檔案標頭
+    // Press `)` again to jump to file 3 header.
     handle_key(&mut app, &mut w, kev(KeyCode::Char(')'))).unwrap();
     assert_eq!(app.diff_cursor, app.diff_files[2].start_line);
     assert!(app.diff_lines[app.diff_cursor].starts_with("diff --git a/src/c.rs"));
 
-    // 按 `(` 跳回第 2 個檔案標頭
+    // Press `(` to jump back to file 2 header.
     handle_key(&mut app, &mut w, kev(KeyCode::Char('('))).unwrap();
     assert_eq!(app.diff_cursor, app.diff_files[1].start_line);
 
-    // 按 Enter 摺疊第 2 個檔案
+    // Press Enter to collapse file 2.
     handle_key(&mut app, &mut w, kev(KeyCode::Enter)).unwrap();
     assert!(app.diff_collapsed.contains("src/b.rs"));
     let b_line_idx = app.diff_cursor;
@@ -3420,16 +3420,16 @@ index 5555555..6666666 100644
     );
     assert_eq!(app.diff_gutter[b_line_idx], (None, None));
 
-    // 第 3 個檔案緊接在摺疊行之後，且行號邊欄 (20, 21, 22) 依然正確
+    // File 3 immediately follows the collapsed line, and the line-number gutter (20, 21, 22) remains accurate.
     let c_start = b_line_idx + 1;
     assert_eq!(app.diff_lines[c_start], "diff --git a/src/c.rs b/src/c.rs");
-    // c_start + 4 是 `@@ -20,2 +20,3 @@`
+    // c_start + 4 is `@@ -20,2 +20,3 @@`
     assert_eq!(app.diff_gutter[c_start + 4], (None, None));
-    // c_start + 5 是 ` fn c() {` -> (Some(20), Some(20))
+    // c_start + 5 is ` fn c() {` -> (Some(20), Some(20))
     assert_eq!(app.diff_gutter[c_start + 5], (Some(20), Some(20)));
-    // c_start + 6 是 `+    c_added();` -> (None, Some(21))
+    // c_start + 6 is `+    c_added();` -> (None, Some(21))
     assert_eq!(app.diff_gutter[c_start + 6], (None, Some(21)));
-    // c_start + 7 是 ` }` -> (Some(21), Some(22))
+    // c_start + 7 is ` }` -> (Some(21), Some(22))
     assert_eq!(app.diff_gutter[c_start + 7], (Some(21), Some(22)));
 }
 
@@ -3470,13 +3470,13 @@ new file mode 100644
         },
     );
 
-    // 游標在檔案標頭行 (行 0) -> 整檔退回 (patch 為 None)
+    // Cursor on file header (line 0) -> discard whole file (patch is None).
     app.diff_cursor = 0;
     let (file, patch) = crate::diff::extract_current_hunk_patch(&app).unwrap();
     assert_eq!(file, "src/lib.rs");
     assert!(patch.is_none());
 
-    // 游標在第 1 個 hunk 內 (行 6: `-line2`) -> 單一 hunk 退回
+    // Cursor inside hunk 1 (line 6: `-line2`) -> discard single hunk.
     app.diff_cursor = 6;
     let (file, patch) = crate::diff::extract_current_hunk_patch(&app).unwrap();
     assert_eq!(file, "src/lib.rs");
@@ -3485,13 +3485,13 @@ new file mode 100644
     assert!(patch_str.contains("-line2\n+line2_mod"));
     assert!(!patch_str.contains("@@ -10,3 +10,3 @@"));
 
-    // 未追蹤新檔 -> 強制整檔退回 (patch 為 None)
+    // Untracked new file -> force whole-file discard (patch is None).
     app.diff_cursor = app.diff_lines.len() - 1;
     let (file_untracked, patch_untracked) = crate::diff::extract_current_hunk_patch(&app).unwrap();
     assert_eq!(file_untracked, "src/new.rs");
     assert!(patch_untracked.is_none());
 
-    // 移回第 1 個 hunk 按 X：第一次僅提示確認，第二次才送出 Request::WorktreeDiscard
+    // Move back to hunk 1 and press X: first press only prompts confirmation, second press sends Request::WorktreeDiscard.
     app.diff_cursor = 6;
     handle_key(&mut app, &mut w, kev(KeyCode::Char('X'))).unwrap();
     assert!(app.diff_discard_armed.is_some());
@@ -3555,7 +3555,7 @@ fn project_panel_shows_collaboration_running_and_hides_empty() {
     app.scope_here = true;
     app.state.sessions.get_mut("ses_test").unwrap().cwd = "/work/alpha".into();
     app.state.sessions.get_mut("ses_test").unwrap().status = SessionStatus::Idle;
-    // 空狀態：只有提示，沒有任何區段標題。
+    // Empty state: only hint, no section headers.
     let txt = lines_text(&crate::project::project_panel_lines(&app, 100_000));
     assert_eq!(txt.lines().count(), 1, "{txt}");
 
@@ -3609,7 +3609,7 @@ fn project_panel_shows_collaboration_running_and_hides_empty() {
     assert!(txt.contains("編輯中") && txt.contains("doing: Fix web scope"));
     assert!(!txt.contains("Done thing"));
     assert!(txt.contains("run:Bash") && txt.contains("12s") && txt.contains("sub:Task"));
-    // 其他專案的 bg 處理程序不在範圍內。
+    // bg processes from other projects are out of scope.
     assert!(!txt.contains("leak"));
     app.scope_here = false;
     let txt = lines_text(&crate::project::project_panel_lines(&app, 100_000));
@@ -3649,7 +3649,7 @@ fn grid_view_renders_page_with_selected_and_toggles() {
     execute_command(&mut app, &mut w, "grid").unwrap();
     assert_eq!(app.view, CenterView::Grid);
     let text = render(&mut app);
-    // 6 個 session：第一頁 4 個 (含 sample 與 grid0..2)，第二頁不顯示。
+    // 6 sessions: page 1 shows 4 (including sample and grid0..2), page 2 is not shown.
     assert!(
         text.contains("body-g0") && !text.contains("body-g4"),
         "{text}"
@@ -3752,7 +3752,7 @@ fn quota_popup_lines_show_bars_resets_and_missing_data() {
         l[1].contains("5h") && l[1].contains("█") && l[1].contains("44%"),
         "{l:?}"
     );
-    // 已過重置時間的視窗恢復為 100% 剩餘額度。
+    // Windows past reset time recover to 100% remaining quota.
     assert!(l[2].contains("7d") && l[2].contains("100%"), "{l:?}");
     let mut w = q.clone();
     w.warning = true;
@@ -3790,13 +3790,13 @@ fn quota_popup_renders_and_header_click_area_is_set() {
     );
     assert!(app.quota_area.width > 0, "標題列額度摘要應可點擊");
 
-    // 切換到第 1 個 agent 頁籤 (claude)，只顯示 claude。
+    // Switch to agent tab 1 (claude): shows only claude.
     crate::quota::handle_key(&mut app, KeyEvent::from(KeyCode::Tab));
     assert_eq!(app.quota_tab, 1);
     let out_tab1 = render(&mut app);
     assert!(out_tab1.contains("58%"), "{out_tab1}");
 
-    // 驗證 antigravity 視窗名稱轉為易讀標籤。
+    // Verify antigravity window names are mapped to readable labels.
     let agy_q = Quota {
         agent: "antigravity".into(),
         windows: vec![QuotaWindow {
@@ -3815,7 +3815,7 @@ fn quota_popup_renders_and_header_click_area_is_set() {
         .collect();
     assert!(agy_text.contains("Claude / GPT (5h)"), "{agy_text}");
 
-    // `quota::open` 應將有回報額度的 agent 排在前面，沒有資料的 (如 opencode) 排在後面。
+    // `quota::open` should sort agents with reported quota first, and those without data (e.g. opencode) after.
     crate::quota::open(&mut app);
     if let (Some(cl_pos), Some(oc_pos)) = (
         app.quota_agents.iter().position(|a| a == "claude"),
@@ -3860,11 +3860,11 @@ fn quota_ui_clears_exhausted_after_window_resets() {
             .collect::<Vec<_>>()
     };
 
-    // When 5h reset and 7d at 51%, agent_lines does not show "✗ 額度已滿"
+    // When 5h reset and 7d at 51%, agent_lines does not show the quota-reached marker.
     let l = text(crate::quota::agent_lines("claude", Some(&q), now));
     assert!(!l[0].contains("✗ 額度已滿"), "{:?}", l[0]);
 
-    // When 7d is 100%, agent_lines shows "✗ 額度已滿"
+    // When 7d is 100%, agent_lines shows the quota-reached marker.
     q.windows[1].used_percent = 100.0;
     let l_full = text(crate::quota::agent_lines("claude", Some(&q), now));
     assert!(l_full[0].contains("✗ 額度已滿"), "{:?}", l_full[0]);
@@ -4203,18 +4203,18 @@ fn test_resolve_active_project_precedence() {
     let canon_flag = dir_flag.canonicalize().unwrap();
     let canon_cwd = dir_cwd.canonicalize().unwrap();
 
-    // 1. 旗標優先於啟動目錄
+    // 1. Flag takes precedence over startup directory.
     assert_eq!(
         crate::app::resolve_active_project(Some(&dir_flag), &dir_cwd),
         canon_flag
     );
-    // 2. 旗標無效就用啟動目錄
+    // 2. Invalid flag falls back to startup directory.
     let bad_flag = tmp.join("nonexistent_flag_dir");
     assert_eq!(
         crate::app::resolve_active_project(Some(&bad_flag), &dir_cwd),
         canon_cwd
     );
-    // 3. 沒有旗標：用啟動目錄 (不會被先前切換過的專案蓋掉)
+    // 3. No flag: use startup directory (not overwritten by previously switched projects).
     assert_eq!(
         crate::app::resolve_active_project(None, &dir_cwd),
         canon_cwd
@@ -5571,7 +5571,7 @@ fn w_jumps_to_next_pending_session_and_cycles() {
             detail: "x".into(),
         },
     );
-    app.mode = Mode::Command; // 避免自動開啟選擇器干擾順序判斷
+    app.mode = Mode::Command; // Prevent auto-opening picker from affecting order checks.
     assert!(app.jump_to_pending());
     let first = app.selected_id().unwrap();
     assert!(app.jump_to_pending());
@@ -5683,7 +5683,7 @@ fn project_folder_browser_is_separate_from_project_list() {
     std::fs::create_dir_all(&child).unwrap();
     app.active_project = tmp.clone();
 
-    // 專案清單不再夾帶「瀏覽資料夾」列。
+    // Project list no longer includes a "Browse folder" row.
     crate::commands::execute_command(&mut app, &mut w, "project open").unwrap();
     assert!(matches!(
         app.picker.as_ref().map(|p| &p.stage),
@@ -5698,7 +5698,7 @@ fn project_folder_browser_is_separate_from_project_list() {
         .all(|(l, _)| !l.contains("瀏覽資料夾")));
     key(&mut app, &mut w, KeyCode::Esc);
 
-    // Space p 直接開資料夾瀏覽器。
+    // Space p directly opens the folder browser.
     key(&mut app, &mut w, KeyCode::Char(' '));
     key(&mut app, &mut w, KeyCode::Char('p'));
     assert!(matches!(
@@ -5721,7 +5721,7 @@ fn project_folder_browser_is_separate_from_project_list() {
         _other => panic!("expected directory stage"),
     }
 
-    // Backspace 回上層；Esc 直接關閉選擇器。
+    // Backspace goes to parent; Esc closes the picker directly.
     key(&mut app, &mut w, KeyCode::Backspace);
     match &app.picker.as_ref().unwrap().stage {
         crate::menu::PickStage::Directory { current } => assert_eq!(current, &tmp),
@@ -5731,7 +5731,7 @@ fn project_folder_browser_is_separate_from_project_list() {
     assert!(app.picker.is_none());
     assert_eq!(app.mode, Mode::Normal);
 
-    // `:project browse` 同樣直接開瀏覽器，並可選取目前資料夾。
+    // `:project browse` also opens the browser directly and allows selecting the current folder.
     crate::commands::execute_command(&mut app, &mut w, "project browse").unwrap();
     let select = app
         .picker
@@ -5799,7 +5799,7 @@ fn folder_browser_filters_subfolders_and_backspace_edits_filter() {
         "只比對資料夾名稱，捷徑列隱藏"
     );
 
-    // Backspace 刪過濾字，不是回上層。
+    // Backspace deletes filter text instead of going to parent.
     key(&mut app, &mut w, KeyCode::Backspace);
     match &app.picker.as_ref().unwrap().stage {
         crate::menu::PickStage::Directory { current } => assert_eq!(current, &tmp),
@@ -5807,7 +5807,7 @@ fn folder_browser_filters_subfolders_and_backspace_edits_filter() {
     }
     assert_eq!(app.picker.as_ref().unwrap().filter, "alp");
 
-    // Esc 先清過濾；過濾已空時 Esc 才關閉。
+    // Esc clears filter first; when filter is already empty, Esc closes.
     key(&mut app, &mut w, KeyCode::Esc);
     assert!(app.picker.as_ref().unwrap().filter.is_empty());
     assert!(
@@ -5817,7 +5817,7 @@ fn folder_browser_filters_subfolders_and_backspace_edits_filter() {
     key(&mut app, &mut w, KeyCode::Esc);
     assert!(app.picker.is_none());
 
-    // Enter 進入過濾後的第一個資料夾。
+    // Enter navigates into the first filtered folder.
     open_browser_at(&mut app, &mut w, &tmp);
     for c in "beta".chars() {
         key(&mut app, &mut w, KeyCode::Char(c));
@@ -5841,7 +5841,7 @@ fn folder_browser_tilde_shortcut_jumps_to_home() {
     let (mut w, _rx) = pair_writer();
     let tmp = ertangle_test_support::temp_dir("dir_home");
 
-    // 捷徑列。
+    // Shortcut row.
     open_browser_at(&mut app, &mut w, &tmp);
     let row = app
         .picker
@@ -5858,7 +5858,7 @@ fn folder_browser_tilde_shortcut_jumps_to_home() {
         _ => panic!("expected directory stage"),
     }
 
-    // 輸入 ~ 後 Enter。
+    // Type ~ then Enter.
     open_browser_at(&mut app, &mut w, &tmp);
     key(&mut app, &mut w, KeyCode::Char('~'));
     key(&mut app, &mut w, KeyCode::Enter);
@@ -5880,7 +5880,7 @@ fn directory_items_share_a_two_column_gutter() {
             Some(' '),
             "第二欄必須是空白，名稱才對齊：{label:?}"
         );
-        // 用 ASCII 圖示，避免東亞寬度模糊字元在 CJK 終端機佔兩格而錯位。
+        // Use ASCII icons so East Asian Ambiguous-width chars don't take 2 cells and misalign in CJK terminals.
         assert!(
             label.chars().next().is_some_and(|c| c.is_ascii()),
             "{label:?}"
@@ -5895,7 +5895,7 @@ fn picker_filter_is_a_text_input_with_cursor_and_placeholder() {
     let tmp = ertangle_test_support::temp_dir("pick_input");
     open_browser_at(&mut app, &mut w, &tmp);
 
-    // 空輸入框顯示提示，標題不再夾帶「輸入過濾」。
+    // Empty input shows hint; title no longer embeds "type to filter".
     let (_, text) = render_size(&mut app, 100, 30);
     assert!(
         squash(&text).contains(&squash("輸入過濾資料夾")),
@@ -5912,11 +5912,11 @@ fn picker_filter_is_a_text_input_with_cursor_and_placeholder() {
         "打字後提示要消失"
     );
 
-    // 游標左移後在中間插入。
+    // Move cursor left and insert in the middle.
     key(&mut app, &mut w, KeyCode::Left);
     key(&mut app, &mut w, KeyCode::Char('b'));
     assert_eq!(app.picker.as_ref().unwrap().filter, "abc");
-    // Home / Delete 刪第一個字；Backspace 在行首不會誤回上層。
+    // Home / Delete removes the first char; Backspace at start of line does not go to parent.
     key(&mut app, &mut w, KeyCode::Home);
     key(&mut app, &mut w, KeyCode::Delete);
     assert_eq!(app.picker.as_ref().unwrap().filter, "bc");
@@ -5926,7 +5926,7 @@ fn picker_filter_is_a_text_input_with_cursor_and_placeholder() {
         crate::menu::PickStage::Directory { current } => assert_eq!(current, &tmp),
         _ => panic!("expected directory stage"),
     }
-    // Ctrl-U 清到行首；貼上插進輸入框。
+    // Ctrl-U clears to start of line; paste inserts into input box.
     key(&mut app, &mut w, KeyCode::End);
     handle_key(
         &mut app,
@@ -5945,7 +5945,7 @@ fn folder_browser_hides_home_row_in_home_and_shows_hint_bottom_right() {
     let (mut w, _rx) = pair_writer();
     let tmp = ertangle_test_support::temp_dir("dir_hint");
 
-    // 右下角的 Enter 提示：在邊框最後一列，靠右。
+    // Bottom-right Enter hint: on the last border row, right-aligned.
     open_browser_at(&mut app, &mut w, &tmp);
     let (term, text) = render_size(&mut app, 100, 30);
     let hint = squash("Enter 進入／選取 · Esc 取消");
@@ -5964,7 +5964,7 @@ fn folder_browser_hides_home_row_in_home_and_shows_hint_bottom_right() {
     assert!(!app.picker.as_ref().unwrap().title.contains("Enter"));
     key(&mut app, &mut w, KeyCode::Esc);
 
-    // 家目錄裡不再列 `~/`。
+    // Omit `~/` when already in the home directory.
     let Some(home) = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
         .filter(|h| h.is_dir())
@@ -7446,22 +7446,22 @@ fn at_suggestions_browse_directories_and_fuzzy_filter() {
     std::fs::write(d.join("src/deep/needle.rs"), "fn x(){}").unwrap();
     std::fs::write(d.join("src/other.rs"), "").unwrap();
 
-    // 空查詢列出根目錄：資料夾在前、檔案在後
+    // Empty query lists root: directories first, files after.
     let root_entries = crate::attach::suggestions(&d, "", 50);
     assert_eq!(root_entries, vec!["src/", "top.txt"]);
 
-    // 資料夾結尾 `/` 列出該層子項目
+    // Trailing `/` on a folder lists children at that level.
     let src_entries = crate::attach::suggestions(&d, "src/", 50);
     assert_eq!(src_entries, vec!["src/deep/", "src/other.rs"]);
 
-    // 模糊搜尋同時包含目錄與檔案
+    // Fuzzy search includes both directories and files.
     let deep_hits = crate::attach::suggestions(&d, "deep", 50);
     assert!(
         deep_hits.contains(&"src/deep/".to_string()),
         "{deep_hits:?}"
     );
 
-    // Tab 採用資料夾時不補空白以利繼續瀏覽，採用檔案時補空白
+    // Tab accepts a folder without trailing space to continue browsing; accepts a file with trailing space.
     let mut app = sample_app(&[]);
     if let Some(s) = app.state.sessions.get_mut("ses_test") {
         s.cwd = d.to_string_lossy().to_string();
@@ -7478,7 +7478,7 @@ fn at_suggestions_browse_directories_and_fuzzy_filter() {
     .unwrap();
     assert_eq!(app.input, "@src/");
 
-    // 再按一次 Tab 進入 `src/deep/`
+    // Press Tab again to enter `src/deep/`.
     handle_key(
         &mut app,
         &mut w,
@@ -7487,7 +7487,7 @@ fn at_suggestions_browse_directories_and_fuzzy_filter() {
     .unwrap();
     assert_eq!(app.input, "@src/deep/");
 
-    // 再按一次 Tab 選取 `src/deep/needle.rs` 並補空白
+    // Press Tab again to select `src/deep/needle.rs` with trailing space.
     handle_key(
         &mut app,
         &mut w,
@@ -7496,7 +7496,7 @@ fn at_suggestions_browse_directories_and_fuzzy_filter() {
     .unwrap();
     assert_eq!(app.input, "@src/deep/needle.rs ");
 
-    // Enter 在建議浮層開啟時也應進入資料夾／選取檔案，而非直接送出 `@`
+    // Pressing Enter while the suggestion overlay is open should also enter folder / select file instead of sending `@`.
     app.input = "@".into();
     app.input_cursor = 1;
     handle_key(
@@ -7508,7 +7508,7 @@ fn at_suggestions_browse_directories_and_fuzzy_filter() {
     assert_eq!(app.mode, Mode::Prompt);
     assert_eq!(app.input, "@src/");
 
-    // 本機絕對路徑 `/` 瀏覽與模糊過濾，以及含空白資料夾路徑瀏覽 (使用新目錄避免命中 5 秒 FILE_CACHE)
+    // Local absolute path `/` browsing and fuzzy filtering, plus folder paths with spaces (use a new dir to avoid 5s FILE_CACHE).
     let d2 = temp_dir_with(&[("top.txt", b"t")]);
     std::fs::create_dir_all(d2.join("my dir")).unwrap();
     std::fs::write(d2.join("my dir/hello world.txt"), "hi").unwrap();
@@ -7645,7 +7645,7 @@ fn resume_picker_sorts_by_ended_time_and_shows_summary() {
     let mut app = test_app();
     let (mut w, _peer) = pair_writer();
     let now = ertangle_core::now_millis();
-    // 較早建立但最近才結束的 session 應排在前面
+    // Session created earlier but ended more recently should sort first.
     let mut early = ended_session(
         "ses_early",
         "worker/early",
@@ -7654,7 +7654,7 @@ fn resume_picker_sorts_by_ended_time_and_shows_summary() {
     );
     early.status_note = Some("  整理   README\n文件  ".into());
     let mut late = ended_session("ses_late", "worker/late", now - 100_000, Some(now - 90_000));
-    // 通用的 :resume 重啟提示應被忽略，改用 transcript 中最後一則 prompt
+    // Generic :resume restart prompt should be ignored in favor of the last prompt in the transcript.
     late.status_note = Some("daemon 重啟中斷，可用 :resume 接續".into());
     let plain = ended_session(
         "ses_plain",
@@ -7697,12 +7697,12 @@ fn resume_picker_sorts_by_ended_time_and_shows_summary() {
     );
     assert!(items[2].0.ends_with("  ↻"), "{}", items[2].0);
 
-    // 選擇器可用摘要文字過濾
+    // Picker can filter by summary text.
     crate::menu::start_resume_picker(&mut app);
     for c in "readme".chars() {
         handle_key(&mut app, &mut w, kev(KeyCode::Char(c))).unwrap();
     }
-    // 模糊比對可能也散落命中其他摘要，但連續命中的排在最前面。
+    // Fuzzy matching may also match scattered characters in other summaries, but consecutive matches rank first.
     let p = app.picker.as_ref().unwrap();
     assert!(!p.visible().is_empty());
     assert_eq!(p.visible()[0].1, "ses_early");
@@ -8225,7 +8225,7 @@ fn fuzzy_score_matches_subsequences_case_insensitively() {
     assert!(fuzzy_score("son4", "claude-sonnet-4-5").is_some());
     assert!(fuzzy_score("OPUS", "claude-opus-5-5").is_some());
     assert_eq!(fuzzy_score("xyz", "claude-opus-5-5"), None);
-    // 順序不對就不算符合。
+    // Out-of-order characters do not match.
     assert_eq!(fuzzy_score("po", "op"), None);
 }
 
@@ -8239,7 +8239,7 @@ fn fuzzy_score_ranks_tighter_matches_higher() {
     assert!(exact > prefix, "{exact} > {prefix}");
     assert!(prefix > substring, "{prefix} > {substring}");
     assert!(substring > scattered, "{substring} > {scattered}");
-    // 字詞開頭的命中優先於散落在字中間的命中。
+    // Word-start matches rank ahead of mid-word scattered matches.
     let boundary = fuzzy_score("cs", "claude-sonnet").unwrap();
     let inner = fuzzy_score("cs", "xcxxsx").unwrap();
     assert!(boundary > inner, "{boundary} > {inner}");
@@ -8255,7 +8255,7 @@ fn picker_visible_fuzzy_filters_and_sorts_by_score() {
     let vis: Vec<&str> = p.visible().iter().map(|(_, v)| v.as_str()).collect();
     assert_eq!(vis, ["gemini-2.5-pro"]);
 
-    // 空白過濾字維持原順序。
+    // Blank filter keeps original order.
     let p = model_picker(&["b", "a", "c"], "  ");
     let vis: Vec<&str> = p.visible().iter().map(|(_, v)| v.as_str()).collect();
     assert_eq!(vis, ["b", "a", "c"]);
@@ -8275,7 +8275,7 @@ fn space_s_m_opens_model_switcher_and_enter_sends_session_config() {
         crate::menu::PickStage::SwitchModel { .. }
     ));
     assert!(p.items.iter().all(|(_, v)| !v.is_empty()));
-    // 游標預先停在目前的 model 上。
+    // Cursor pre-positions on the current model.
     assert_eq!(p.items[p.cursor].1, "opus");
 
     for c in "son46".chars() {
@@ -8335,7 +8335,7 @@ fn model_arg_candidates_use_fuzzy_matching() {
         cands.first().map(|(v, _)| v.as_str()),
         Some("claude-sonnet-4-6")
     );
-    // 其他命令維持前綴比對。
+    // Other commands keep prefix matching.
     let (_, cands) = crate::commands::arg_candidates(&app, ":effort ih").unwrap();
     assert!(cands.is_empty());
 }
@@ -8355,7 +8355,7 @@ fn model_tab_completion_keeps_query_on_fuzzy_multi_match() {
         assert!(app.status.contains("claude-sonnet-4-6"));
     }
 
-    // 多個模糊候選時不能把輸入清掉。
+    // Do not clear input when multiple fuzzy candidates match.
     app.input = "model son".into();
     app.input_cursor = app.input.chars().count();
     crate::input::complete_command_for_test(&mut app);

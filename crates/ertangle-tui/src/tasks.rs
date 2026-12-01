@@ -1,4 +1,4 @@
-//! 任務視圖 (T18)：依狀態分組的任務清單、選取任務的說明，以及游標／跳轉／改狀態。
+//! Tasks view (T18): status-grouped task list, selected task details, and cursor/jump/status update.
 
 use crate::hosts::HostRouter;
 use anyhow::Result;
@@ -14,7 +14,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{short, App, CenterView};
 
-/// 分組的顯示順序：正在進行的排最前，完成的排最後。
+/// Display order of groups: in-progress first, completed last.
 const GROUPS: [TaskStatus; 5] = [
     TaskStatus::Doing,
     TaskStatus::Review,
@@ -32,8 +32,8 @@ pub(crate) fn status_color(s: TaskStatus) -> Color {
     }
 }
 
-/// 任務是否屬於目前的專案範圍。`Task` 沒有專案欄位，用負責人或建立者的 session 判斷；
-/// 兩者都對不到 session (人建立、還沒指派，或 session 已移除)的任務一律顯示。
+/// Whether a task belongs to the current project scope. `Task` has no project field, so infer from assignee or creator session;
+/// tasks where neither matches a session (human-created, unassigned, or session removed) are always shown.
 fn in_scope(app: &App, t: &Task) -> bool {
     if !app.scope_here {
         return true;
@@ -47,7 +47,7 @@ fn in_scope(app: &App, t: &Task) -> bool {
     roots.peek().is_none() || roots.any(|r| r == app.home_project)
 }
 
-/// 任務視圖裡的任務 id，順序與畫面一致：依狀態分組，組內最近更新的在前。
+/// Task ids in the Tasks view in screen order: grouped by status, most recently updated first within each group.
 pub(crate) fn visible_task_ids(app: &App) -> Vec<TaskId> {
     let mut v: Vec<&Task> = app
         .state
@@ -62,7 +62,7 @@ pub(crate) fn visible_task_ids(app: &App) -> Vec<TaskId> {
     v.into_iter().map(|t| t.id.clone()).collect()
 }
 
-/// 標題列的任務數：只算還沒完成的。
+/// Task count in the title bar: only counts unfinished tasks.
 pub(crate) fn open_task_count(app: &App) -> usize {
     app.state
         .tasks
@@ -77,7 +77,7 @@ pub(crate) fn selected_task(app: &App) -> Option<TaskId> {
         .cloned()
 }
 
-/// 移動任務游標 (鍵盤與滑鼠滾輪共用)。
+/// Move task cursor (shared by keyboard and mouse wheel).
 pub(crate) fn move_task_cursor(app: &mut App, delta: i32) {
     let n = visible_task_ids(app).len();
     if n == 0 {
@@ -92,7 +92,7 @@ pub(crate) fn move_task_cursor(app: &mut App, delta: i32) {
     };
 }
 
-/// `Enter`：選取任務負責人的 session 並切回逐字稿。
+/// `Enter`: select the task assignee's session and switch back to transcript.
 pub(crate) fn jump_to_assignee(app: &mut App) {
     let Some(task) = selected_task(app).and_then(|id| app.state.tasks.get(&id)) else {
         app.status = tr!("沒有選取的任務");
@@ -106,7 +106,7 @@ pub(crate) fn jump_to_assignee(app: &mut App) {
         app.status = tr!("負責人的 session ({id})已不存在", id = short(&assignee));
         return;
     }
-    // 負責人在別的專案時，先改成顯示全部專案才選得到。
+    // If the assignee is in another project, switch to showing all projects first so it can be selected.
     if !app.session_ids().contains(&assignee) {
         app.scope_here = false;
     }
@@ -123,7 +123,7 @@ pub(crate) fn jump_to_assignee(app: &mut App) {
     }
 }
 
-/// `:task-status <狀態>`：更新任務視圖裡選取的任務。
+/// `:task-status <status>`: update the selected task in the Tasks view.
 pub(crate) fn set_selected_status(app: &mut App, writer: &mut HostRouter, arg: &str) -> Result<()> {
     if app.view != CenterView::Tasks {
         app.status = tr!("task-status 作用在任務視圖選取的任務：先用 :tasks 或 Tab 切過去");
@@ -161,7 +161,7 @@ fn session_label(app: &App, id: &str) -> String {
         .map_or_else(|| short(id), |s| s.label.clone())
 }
 
-/// 「多久前」的精簡寫法。
+/// Compact relative-time formatting.
 pub(crate) fn fmt_age(now_ms: u64, then_ms: u64) -> String {
     let secs = now_ms.saturating_sub(then_ms) / 1000;
     match secs {
@@ -172,7 +172,7 @@ pub(crate) fn fmt_age(now_ms: u64, then_ms: u64) -> String {
     }
 }
 
-/// 依顯示寬度截斷並補空白到剛好 `w` 欄 (中文等寬字元算 2 欄)。
+/// Truncate by display width and pad with spaces to exactly `w` columns (wide CJK chars count as 2 columns).
 fn fit(s: &str, w: usize) -> String {
     let s = s.replace('\n', " ");
     let mut out = String::new();
@@ -196,7 +196,7 @@ fn fit(s: &str, w: usize) -> String {
     out
 }
 
-/// 相依性清單：未完成的用醒目顏色，已完成的淡化。
+/// Dependency list: unfinished dependencies are highlighted, finished ones dimmed.
 fn dep_spans(app: &App, t: &Task) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     for (i, id) in t.depends_on.iter().enumerate() {
@@ -246,7 +246,7 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
         return;
     }
 
-    // 下方留給選取任務的完整說明；太矮時整塊都給清單。
+    // Reserve bottom area for full details of the selected task; give the whole area to the list when too short.
     let detail_h = if area.height >= 16 {
         (area.height / 3).clamp(6, 12)
     } else {
@@ -261,7 +261,7 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let inner_w = list_area.width.saturating_sub(2) as usize;
     let title_w = inner_w.saturating_sub(46).clamp(12, 60);
     let now = ertangle_core::now_millis();
-    // 每一列對應的任務索引 (分組標題是 None)，供捲動與滑鼠點選。
+    // Task index corresponding to each row (None for group headers), used for scrolling and mouse clicks.
     let mut rows: Vec<Option<usize>> = Vec::new();
     let mut lines: Vec<Line> = Vec::new();
     let mut last_group = None;
@@ -319,7 +319,7 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
         rows.push(Some(i));
     }
 
-    // 捲動到游標可見；游標在組內第一列時連同分組標題一起顯示。
+    // Scroll so the cursor is visible; when on the first row of a group, also keep the group header visible.
     let viewport = list_area.height.saturating_sub(2) as usize;
     let cursor_row = rows
         .iter()
@@ -416,7 +416,7 @@ fn draw_task_detail(f: &mut TuiFrame, area: Rect, app: &App, id: &str) {
     f.render_widget(para, area);
 }
 
-/// 滑鼠點在任務清單上時選取該列的任務；回傳是否命中清單區域。
+/// Select the task when clicking on the task list; returns whether the list area was hit.
 pub(crate) fn click_task(app: &mut App, column: u16, row: u16) -> bool {
     let area = app.tasks_area;
     if area.width == 0 || !area.contains(ratatui::layout::Position::new(column, row)) {
@@ -431,7 +431,7 @@ pub(crate) fn click_task(app: &mut App, column: u16, row: u16) -> bool {
     true
 }
 
-/// 給 `Y`／`:copy` 用的純文字。
+/// Plain text for `Y` / `:copy`.
 pub(crate) fn tasks_text(app: &App) -> String {
     visible_task_ids(app)
         .iter()

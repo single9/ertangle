@@ -1,13 +1,13 @@
-//! 過濾漏進輸入的終端機回應序列。
+//! Filter terminal response sequences that leak into input.
 //!
-//! 有時終端機會回傳 Device Attributes 之類的回應 (例如 Secondary DA `ESC [ > 64;2500;0 c`)，
-//! 查詢可能來自其他程式或 SSH 延遲。crossterm 0.29 不認得 `ESC [ >` 開頭的 CSI，
-//! 解析失敗後剩下的位元組會變成一串字元按鍵，直接打進過濾框或輸入框。
-//! 這些回應會在同一次讀取中一起抵達，所以把「同一批立即可讀的事件」中長得像回應的連續字元丟掉。
+//! Terminals occasionally send responses such as Device Attributes (e.g. Secondary DA `ESC [ > 64;2500;0 c`),
+//! triggered by queries from other programs or SSH latency. crossterm 0.29 does not recognize CSI starting with `ESC [ >`,
+//! so the leftover bytes turn into character key events typed into the filter or input box.
+//! Because these responses arrive in a single read, we drop contiguous character runs within the same ready batch that look like responses.
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-/// 字元按鍵 (只允許 Shift)；其他按鍵回 `None`。
+/// Character key (only Shift allowed); returns `None` for other keys.
 fn plain_char(ev: &Event) -> Option<char> {
     match ev {
         Event::Key(KeyEvent {
@@ -32,8 +32,8 @@ fn is_plain_esc(ev: &Event) -> bool {
     )
 }
 
-/// 是否為 Device Attributes 回應的殘骸：`[>64;2500;0c`、`>1;10;0c`、`64;2500;0c`、`[?62;22c`…
-/// 至少要有兩個以 `;` 分隔的數字欄位，避免誤吞一般輸入。
+/// Whether the string is a leftover Device Attributes response: `[>64;2500;0c`, `>1;10;0c`, `64;2500;0c`, `[?62;22c`, etc.
+/// Requires at least two `;`-separated numeric fields to avoid swallowing normal input.
 pub(crate) fn is_device_attributes_reply(s: &str) -> bool {
     let s = s.strip_prefix('[').unwrap_or(s);
     let s = s
@@ -49,8 +49,8 @@ pub(crate) fn is_device_attributes_reply(s: &str) -> bool {
             .all(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// 從同一批事件中移除終端機回應：連續的字元按鍵若整段符合回應格式就丟掉，
-/// 緊接在前面的單獨 `Esc` (回應的 ESC 與其餘位元組分開抵達時產生) 也一起丟掉。
+/// Strip terminal responses from a single event batch: drop contiguous character keys matching the response format,
+/// along with an immediately preceding standalone `Esc` (produced when the response ESC arrives separately from the rest).
 pub(crate) fn strip_terminal_replies(events: Vec<Event>) -> Vec<Event> {
     let mut out: Vec<Event> = Vec::with_capacity(events.len());
     let mut i = 0;

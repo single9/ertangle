@@ -1,4 +1,4 @@
-//! Helix 風格的 Space 選單 (which-key)與 spawn 選擇器 (agent → model → prompt)。
+//! Helix-style Space menu (which-key) and spawn picker (agent -> model -> prompt).
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -10,18 +10,18 @@ use crate::app::{App, Mode};
 use crate::commands::execute_command;
 use crate::hosts::HostRouter;
 
-/// 選單項目的動作。
+/// Action of a menu item.
 #[derive(Clone, Copy)]
 pub(crate) enum Act {
-    /// 進入子選單。
+    /// Enter a submenu.
     Menu,
-    /// 執行命令 (等同在 `:` 輸入)。
+    /// Execute a command (equivalent to typing in `:`).
     Cmd(&'static str),
-    /// 開啟 spawn 選擇器。
+    /// Open the spawn picker.
     Spawn,
-    /// 開啟交接選擇器 (選接手的 agent 與 model)。
+    /// Open the handoff picker (choose incoming agent and model).
     Handoff,
-    /// 切到輸入模式並預填文字。
+    /// Switch to input mode with pre-filled text.
     Prefill(Mode, &'static str),
 }
 
@@ -36,7 +36,7 @@ const fn it(key: char, label: &'static str, act: Act) -> Item {
     Item { key, label, act }
 }
 
-/// 依目前路徑回傳選單標題與項目；路徑不存在回傳 `None`。
+/// Return the menu title and items for the current path; returns `None` if the path does not exist.
 pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
     Some(match path {
         [] => (
@@ -324,7 +324,7 @@ pub(crate) fn handle_menu_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
 }
 
 // ---------------------------------------------------------------------------
-// spawn 選擇器
+// spawn picker
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -353,13 +353,13 @@ pub(crate) enum PickStage {
         session: ertangle_core::SessionId,
         multi_select: bool,
         selected: std::collections::HashSet<String>,
-        /// 同一組 (group) 必須一起回答的所有問題，依 id 排序。
+        /// All questions in the same group that must be answered together, sorted by id.
         questions: Vec<ertangle_core::UserQuestion>,
-        /// 目前顯示的問題在 `questions` 的位置。
+        /// Index of the currently displayed question in `questions`.
         index: usize,
-        /// 已回答問題的 (session, id, answers)；最後一題答完才一起送出。
+        /// Answered questions `(session, id, answers)`; sent together once the last question is answered.
         collected: Vec<(ertangle_core::SessionId, String, Vec<String>)>,
-        /// 是否正在輸入自訂答案 (文字不會過濾選項)。
+        /// Whether typing a custom answer (text does not filter options).
         custom_mode: bool,
         custom_text: String,
         /// Cursor inside `custom_text`, as a char index.
@@ -374,9 +374,9 @@ pub(crate) enum PickStage {
         /// Largest useful `scroll`, written by the renderer so key handling can clamp it.
         scroll_max: std::cell::Cell<u16>,
     },
-    /// 選擇多 Agent 團隊範本。
+    /// Choose a multi-agent team playbook.
     Playbook,
-    /// 選擇要接續的已結束 session。
+    /// Choose an ended session to resume.
     Resume,
     /// Pick the project to switch to.
     Project,
@@ -406,19 +406,19 @@ pub(crate) enum PickStage {
     },
 }
 
-/// 專案選擇器裡「瀏覽本機資料夾」項目的值。用控制字元避免與真實路徑撞名。
-/// 資料夾選擇器裡「使用目前資料夾」項目的值。
+/// Sentinel value for the "Browse local folder..." item in the project picker. Uses a control char to avoid colliding with real paths.
+/// Sentinel value for the "Use current folder" item in the folder picker.
 pub(crate) const SELECT_VALUE: &str = "\u{0}select";
-/// 資料夾選擇器裡「上層資料夾」項目的值。
+/// Sentinel value for the "Parent folder" item in the folder picker.
 pub(crate) const PARENT_VALUE: &str = "..";
-/// 資料夾瀏覽器的「家目錄」捷徑列。
+/// Sentinel value for the "Home folder" shortcut in the folder browser.
 pub(crate) const HOME_VALUE: &str = "\u{0}home";
 
-/// 列出 `current` 底下的資料夾，加上上層與「使用目前資料夾」兩列。
+/// List subdirectories under `current`, plus parent and "Use current folder" rows.
 pub(crate) fn directory_items(current: &Path) -> Vec<(String, String)> {
     // 「使用此資料夾」放最上面，進到想要的資料夾後不用捲到底；其後依序是家目錄、上層。
     let mut items = vec![(tr!("* 使用此資料夾"), SELECT_VALUE.to_string())];
-    // 已經在家目錄時不用再列 `~/`。
+    // Omit `~/` when already in the home directory.
     if home_dir().is_some_and(|home| !same_dir(&home, current)) {
         items.push((tr!("  ~/"), HOME_VALUE.to_string()));
     }
@@ -437,7 +437,7 @@ pub(crate) fn directory_items(current: &Path) -> Vec<(String, String)> {
     items
 }
 
-/// 兩個路徑是否指向同一個資料夾 (連結與 `..` 先正規化)。
+/// Whether two paths refer to the same directory (symlinks and `..` normalized first).
 fn same_dir(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
@@ -451,7 +451,7 @@ fn home_dir() -> Option<PathBuf> {
         .filter(|h| h.is_dir())
 }
 
-/// `:project browse` / `Space p`：從目前專案所在位置瀏覽本機資料夾，選一個開成新專案。
+/// `:project browse` / `Space p`: browse local folders starting from the current project and open one as a new project.
 pub(crate) fn start_folder_browser(app: &mut App) {
     start_directory_picker(app, PathBuf::from(&app.active_project));
 }
@@ -460,7 +460,7 @@ fn is_directory_shortcut(value: &str) -> bool {
     matches!(value, SELECT_VALUE | PARENT_VALUE | HOME_VALUE)
 }
 
-/// 進入 (或重新整理) 資料夾選擇器。
+/// Enter (or refresh) the folder picker.
 fn start_directory_picker(app: &mut App, current: PathBuf) {
     let items = directory_items(&current);
     let title = tr!("資料夾 {path}", path = current.display());
@@ -485,24 +485,24 @@ pub(crate) struct Picker {
     pub stage: PickStage,
     pub resume_scope: ResumeScope,
     pub title: String,
-    /// (顯示文字, 值)；值為空字串代表「預設」。
+    /// `(display_label, value)`; empty string value means "default".
     pub items: Vec<(String, String)>,
     pub filter: String,
-    /// 過濾輸入框的游標位置 (字元索引)。
+    /// Cursor position in the filter input (char index).
     pub filter_cursor: usize,
     pub cursor: usize,
-    /// 背景查詢 agent 可用 model 的結果 (查到後併入 `items`)。
+    /// Results of background query for available agent models (merged into `items` once received).
     pub pending: Option<std::sync::mpsc::Receiver<ertangle_adapter::models::ModelQuery>>,
     pub loading: bool,
-    /// 背景查詢 model 時遇到的問題 (例如 agy 尚未登入)，顯示在清單下方。
+    /// Problem encountered while querying models in the background (e.g. agy not logged in), shown below the list.
     pub load_error: Option<String>,
-    /// Antigravity 的 model id 把 effort 寫在尾巴 (`-low`／`-medium`…)：清單只列基底名稱，
-    /// 這裡記錄每個基底有哪些 effort 變體。
+    /// Antigravity model ids encode effort at the end (`-low`, `-medium`, ...): the list shows only base names,
+    /// and this maps each base to its available effort variants.
     pub group_effort: bool,
     pub variants: std::collections::HashMap<String, Vec<String>>,
 }
 
-/// 把 `base-medium` 這類 id 拆成 (base, effort)；沒有 effort 尾巴就回 `None`。
+/// Split ids like `base-medium` into `(base, effort)`; returns `None` if there is no effort suffix.
 pub(crate) fn split_effort_suffix(id: &str) -> Option<(&str, &str)> {
     let (base, suffix) = id.rsplit_once('-')?;
     ertangle_adapter::EFFORT_LEVELS
@@ -511,7 +511,7 @@ pub(crate) fn split_effort_suffix(id: &str) -> Option<(&str, &str)> {
 }
 
 impl Picker {
-    /// 輸入框為空時顯示的提示。
+    /// Hint shown when the input box is empty.
     pub(crate) fn placeholder(&self) -> String {
         match self.stage {
             PickStage::Directory { .. } => tr!("輸入過濾資料夾，~ 回家目錄"),
@@ -524,7 +524,7 @@ impl Picker {
         }
     }
 
-    /// 顯示在選擇器右下角的按鍵提示 (目前只有資料夾瀏覽器用)。
+    /// Keybinding hint shown at the bottom-right of the picker (currently used only by the folder browser).
     pub(crate) fn hint(&self) -> Option<String> {
         match &self.stage {
             PickStage::Directory { .. } => Some(tr!("Enter 進入／選取 · Esc 取消")),
@@ -536,15 +536,15 @@ impl Picker {
         }
     }
 
-    /// 把背景查詢的結果併進清單 (每次繪製前呼叫)。
+    /// Merge background query results into the list (called before each draw).
     pub(crate) fn poll_pending(&mut self) {
         let Some(rx) = &self.pending else { return };
         match rx.try_recv() {
             Ok(query) => {
                 self.load_error = query.problem;
                 let found = query.models;
-                // 先依基底名稱分組，再決定要不要合併：只有出現兩個以上 effort 變體才視為
-                // 「同一個 model 的不同 effort」(ACP 的 model 選項不含 effort 尾巴)。
+                // Group by base name first before deciding whether to merge: only two or more effort variants
+                // count as "different efforts of the same model" (ACP model options omit effort suffixes).
                 let mut groups: Vec<(String, Vec<(String, String)>)> = Vec::new();
                 for (label, value) in found {
                     let key = match split_effort_suffix(&value) {
@@ -571,7 +571,7 @@ impl Picker {
                                     .push(eff.to_string());
                             }
                         }
-                        // 顯示名稱去掉尾端的 `(Medium)` 這類 effort 標記。
+                        // Strip trailing effort tag such as `(Medium)` from the display name.
                         let name = members
                             .first()
                             .and_then(|(s, _)| s.split_once("  ("))
@@ -629,8 +629,8 @@ impl Picker {
         if f.is_empty() {
             return self.items.iter().collect();
         }
-        // 資料夾瀏覽器：過濾只比對子資料夾名稱 (捷徑列的說明文字含路徑，會誤中)，
-        // 有過濾字時捷徑列先隱藏。
+        // Folder browser: filter only against subdirectory names (shortcut descriptions include paths and would false-match);
+        // hide shortcut rows while a filter query is active.
         let directory = matches!(self.stage, PickStage::Directory { .. });
         let mut scored: Vec<(i32, &(String, String))> = self
             .items
@@ -731,7 +731,7 @@ pub(crate) fn update_live_models_cache(kind: AgentKind, models: Vec<(String, Str
     }
 }
 
-/// 某個 agent 可選的 model：預設 + 內建清單 + 快取清單 + config.toml 的 `models`／`model`。
+/// Available models for an agent: default + built-in list + cached list + `models` / `model` from config.toml.
 pub(crate) fn model_choices(kind: &AgentKind) -> Vec<(String, String)> {
     let mut out = vec![(tr!("預設 (依 config.toml)"), String::new())];
     match kind {
@@ -806,7 +806,7 @@ pub(crate) fn model_choices(kind: &AgentKind) -> Vec<(String, String)> {
 
 pub(crate) use ertangle_adapter::models::query_models;
 
-/// 交接：選接手的 agent 與 model，選完直接送出 (簡報由 daemon 產生)。
+/// Handoff: pick incoming agent and model, then send immediately (brief is generated by daemon).
 pub(crate) fn start_handoff_picker(app: &mut App) {
     let Some(src) = app.selected_id() else {
         app.status = tr!("沒有選取的 session");
@@ -819,7 +819,7 @@ pub(crate) fn start_handoff_picker(app: &mut App) {
     }
 }
 
-/// `Space s m`／`:model`：以可模糊搜尋的清單切換選取 session 的 model。
+/// `Space s m` / `:model`: switch the selected session's model via a fuzzy-searchable list.
 pub(crate) fn start_model_picker(app: &mut App) {
     let Some((session, sess)) = app
         .selected_id()
@@ -866,7 +866,7 @@ pub(crate) fn start_model_picker(app: &mut App) {
     ) {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            // 選擇器已關閉時接收端不存在，送不出去就忽略。
+            // Receiver is gone if the picker was closed; ignore send failure.
             let _ = tx.send(ertangle_adapter::models::query_raw_models_detailed(&kind));
         });
         picker.pending = Some(rx);
@@ -876,8 +876,8 @@ pub(crate) fn start_model_picker(app: &mut App) {
     app.mode = Mode::Pick;
 }
 
-/// 開啟問題選擇器；若問題屬於某個 group，會一併帶入同 session 同 group 的其他問題，
-/// 依 id 排序後逐題回答。
+/// Open the question picker; if the question belongs to a group, also include other questions from the same session and group,
+/// sorted by id and answered one by one.
 pub(crate) fn start_question_picker(app: &mut App, q: &ertangle_core::UserQuestion) {
     let mut questions: Vec<ertangle_core::UserQuestion> = match &q.group {
         Some(g) => app
@@ -928,7 +928,7 @@ pub(crate) fn start_question_picker(app: &mut App, q: &ertangle_core::UserQuesti
     app.picker = Some(picker);
 }
 
-/// 把目前選擇器內的所有問題標為「已略過」，避免自動重新開啟 (手動 Enter 仍可開)。
+/// Mark all questions in the current picker as dismissed so it won't auto-reopen (manual Enter still opens it).
 fn dismiss_open_questions(app: &mut App) {
     if let Some(Picker {
         stage: PickStage::Question { questions, .. },
@@ -940,7 +940,7 @@ fn dismiss_open_questions(app: &mut App) {
     }
 }
 
-/// 把 `questions[index]` 載入選擇器 (重設游標、勾選與自訂輸入)。
+/// Load `questions[index]` into the picker (resets cursor, checks, and custom input).
 fn load_question(p: &mut Picker, index: usize) {
     let PickStage::Question {
         id,
@@ -990,7 +990,7 @@ fn load_question(p: &mut Picker, index: usize) {
     p.cursor = 0;
 }
 
-/// 目前問題的游標列數 (選項 + 「自訂答案」列)。
+/// Number of cursor rows for the current question (options + "Custom answer" row).
 fn question_rows(p: &Picker) -> usize {
     let PickStage::Question {
         questions, index, ..
@@ -1002,7 +1002,7 @@ fn question_rows(p: &Picker) -> usize {
     p.items.len() + usize::from(custom)
 }
 
-/// 記下目前問題的答案；還有下一題就前進，否則把整組答案送出。
+/// Record the answer for the current question; advance if more remain, otherwise submit the whole group.
 fn finish_question(app: &mut App, writer: &mut HostRouter, answers: Vec<String>) -> Result<()> {
     let Some(p) = app.picker.as_mut() else {
         return Ok(());
@@ -1030,7 +1030,7 @@ fn finish_question(app: &mut App, writer: &mut HostRouter, answers: Vec<String>)
         PickStage::Question { collected, .. } => collected,
         _ => Vec::new(),
     };
-    // daemon 清掉問題前不要再自動開啟。
+    // Do not auto-reopen before the daemon clears the question.
     app.dismissed_questions
         .extend(collected.iter().map(|(_, id, _)| id.clone()));
     app.picker = None;
@@ -1049,7 +1049,7 @@ fn finish_question(app: &mut App, writer: &mut HostRouter, answers: Vec<String>)
     Ok(())
 }
 
-/// 問題選擇器的按鍵處理：不做 type-to-filter，自訂答案走獨立的輸入模式。
+/// Key handling for the question picker: no type-to-filter; custom answer uses a separate input mode.
 fn handle_question_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> Result<()> {
     let Some(p) = app.picker.as_mut() else {
         return Ok(());
@@ -1117,7 +1117,7 @@ fn handle_question_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) ->
     };
     match key.code {
         KeyCode::Esc => {
-            // 不回答：問題仍留在 pending。
+            // Do not answer: question stays pending.
             dismiss_open_questions(app);
             app.picker = None;
             app.mode = Mode::Normal;
@@ -1204,7 +1204,7 @@ fn is_question_answer_key(key: &KeyEvent, multi: bool, custom_mode: bool) -> boo
     }
 }
 
-/// 跳過群組中的目前問題 (送出空答案)；群組至少要有一題有答案，所以不能全部跳過。
+/// Skip the current question in a group (submits empty answers); at least one question in the group must be answered, so cannot skip all.
 fn skip_question(app: &mut App, writer: &mut HostRouter) -> Result<()> {
     let Some(p) = app.picker.as_ref() else {
         return Ok(());
@@ -1229,7 +1229,7 @@ fn skip_question(app: &mut App, writer: &mut HostRouter) -> Result<()> {
     finish_question(app, writer, Vec::new())
 }
 
-/// 已勾選的選項，依問題給定的選項順序排列。
+/// Checked options in the order given by the question.
 fn ordered_selection(p: &Picker) -> Vec<String> {
     let PickStage::Question { selected, .. } = &p.stage else {
         return Vec::new();
@@ -1331,7 +1331,7 @@ pub(crate) fn edit_line(text: &mut String, cur: &mut usize, key: &KeyEvent) -> b
     true
 }
 
-/// 過濾輸入框的編輯；文字有變動時游標列回到第一項。回傳是否吃掉這個按鍵。
+/// Filter input box editing; resets cursor to the first item when text changes. Returns whether the key was consumed.
 fn edit_line_filter(p: &mut Picker, key: &KeyEvent) -> bool {
     let before = p.filter.clone();
     if !edit_line(&mut p.filter, &mut p.filter_cursor, key) {
@@ -1356,7 +1356,7 @@ pub(crate) fn paste_custom(app: &mut App, text: &str) -> bool {
         ..
     }) = app.picker.as_mut()
     else {
-        // 一般選擇器：貼進過濾輸入框 (問題選擇器的選項模式不接受貼上)。
+        // General picker: paste into filter input (option mode of question picker does not accept paste).
         let Some(p) = app.picker.as_mut() else {
             return false;
         };
@@ -1429,7 +1429,7 @@ pub(crate) fn reconcile_question_picker(app: &mut App) -> bool {
     true
 }
 
-/// 自訂答案輸入模式：所有字元 (含空白) 都是答案的一部分。
+/// Custom answer input mode: all characters (including spaces) are part of the answer.
 fn handle_custom_input(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> Result<()> {
     let Some(p) = app.picker.as_mut() else {
         return Ok(());
@@ -1462,7 +1462,7 @@ fn handle_custom_input(app: &mut App, writer: &mut HostRouter, key: KeyEvent) ->
                 custom_text.clear();
                 *custom_cursor = 0;
             } else {
-                // 沒有選項可退回：直接離開，問題仍 pending。
+                // No options to return to: exit directly, leaving the question pending.
                 dismiss_open_questions(app);
                 app.picker = None;
                 app.mode = Mode::Normal;
@@ -1475,7 +1475,7 @@ fn handle_custom_input(app: &mut App, writer: &mut HostRouter, key: KeyEvent) ->
                     *custom_mode = false;
                     return Ok(());
                 }
-                // 只有自由輸入的選填欄位：群組內留空 Enter 即跳過。
+                // Optional free-text-only field: pressing Enter on empty skips it in a group.
                 if in_group {
                     return skip_question(app, writer);
                 }
@@ -1496,7 +1496,7 @@ fn handle_custom_input(app: &mut App, writer: &mut HostRouter, key: KeyEvent) ->
 
 pub(crate) fn start_spawn_picker(app: &mut App) {
     app.handoff_from = None;
-    // 使用者設定的 worker 順序排前面，其餘維持內建順序。
+    // User-configured worker order comes first; remaining keep built-in order.
     let order = ertangle_daemon::config::Config::load_file(&crate::settings::config_path())
         .defaults
         .worker_order;
@@ -1524,7 +1524,7 @@ pub(crate) fn start_spawn_picker(app: &mut App) {
     app.mode = Mode::Pick;
 }
 
-/// `Space s b`／`:playbook`：列出內建與自訂團隊範本，選中後再輸入目標需求。
+/// `Space s b` / `:playbook`: list built-in and custom team playbooks; after selecting, prompt for goal.
 pub(crate) fn start_playbook_picker(app: &mut App) {
     let cwd = std::env::current_dir().unwrap_or_default();
     let cfg = ertangle_daemon::config::Config::load(&ertangle_daemon::config_dir(), &cwd);
@@ -1602,7 +1602,7 @@ pub(crate) fn resume_summary(app: &App, s: &ertangle_core::Session) -> Option<St
 /// Rebuild resume picker items: filter by scope, add parent annotation and project prefix.
 pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String, String)> {
     let mut ended: Vec<(&ertangle_core::Session, bool)> = Vec::new();
-    // 收集本機與多主機的已結束及封存歷史 session
+    // Collect ended and archived historical sessions across local and multi-host.
     for (host_name, h) in &app.hosts {
         if app.host_filter.as_ref().is_some_and(|f| f != host_name) {
             continue;
@@ -1764,7 +1764,7 @@ pub(crate) fn start_resume_picker(app: &mut App) {
     app.mode = Mode::Pick;
 }
 
-/// 開啟接續已停止／休眠 session 並送出 prompt 的確認選擇器 (T88)。
+/// Open confirmation picker to resume a stopped/sleeping session and send a prompt (T88).
 pub(crate) fn start_confirm_resume_prompt(
     app: &mut App,
     session: SessionId,
@@ -2127,7 +2127,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
     if matches!(p.stage, PickStage::Question { .. }) {
         return handle_question_key(app, writer, key);
     }
-    // 資料夾選擇器：有過濾字時 Esc 先清掉過濾；過濾清空後 Esc 關閉、Backspace 往上層。
+    // Folder picker: Esc clears filter first if non-empty; once empty, Esc closes and Backspace goes to parent.
     if matches!(p.stage, PickStage::Directory { .. })
         && !p.filter.is_empty()
         && key.code == KeyCode::Esc
@@ -2230,14 +2230,14 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                 p.cursor = (p.cursor + n - 1) % n;
             }
         }
-        // 過濾輸入框是一般文字輸入框：游標移動、刪字、Ctrl-A/E/U/W/K 都可用。
+        // Filter input is a normal text input: cursor movement, deletion, and Ctrl-A/E/U/W/K all work.
         _ if edit_line_filter(p, &key) => {}
         KeyCode::Enter => {
             let chosen = p.visible().get(p.cursor).map(|(_, v)| v.clone());
             let custom = p.filter.trim().to_string();
             match p.stage.clone() {
                 PickStage::Agent => {
-                    // 沒有符合的項目時，也接受別名 (例如 agy、oc)。
+                    // Also accept aliases when no item matches (e.g. agy, oc).
                     let chosen =
                         chosen.or_else(|| AgentKind::parse(&custom).map(|k| k.id().to_string()));
                     let Some(kind) = chosen.and_then(|v| AgentKind::parse(&v)) else {
@@ -2253,7 +2253,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                     p.filter_cursor = 0;
                     p.cursor = 0;
                     p.load_error = None;
-                    // 向 CLI 查詢可用 model (不阻塞介面)。
+                    // Query available models from CLI (non-blocking).
                     let (tx, rx) = std::sync::mpsc::channel();
                     let k = kind.clone();
                     if matches!(
@@ -2261,7 +2261,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                         AgentKind::OpenCode | AgentKind::Antigravity | AgentKind::Codex
                     ) {
                         std::thread::spawn(move || {
-                            // 主介面若已關閉或放棄選單則忽略
+                            // Ignore if the main UI closed or dismissed the menu.
                             let _ =
                                 tx.send(ertangle_adapter::models::query_raw_models_detailed(&k));
                         });
@@ -2272,7 +2272,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                     p.stage = PickStage::Model(kind);
                 }
                 PickStage::Model(kind) => {
-                    // 有符合的項目就用它；清單是空的但有輸入，就當成自訂 model。
+                    // Use matched item if any; if list is empty but input is non-empty, treat it as a custom model.
                     let model = match chosen {
                         Some(v) if !v.is_empty() => Some(v),
                         Some(_) => None,
@@ -2461,7 +2461,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                         }
                     }
                 }
-                // 問題選擇器由 `handle_question_key` 處理。
+                // Question picker is handled by `handle_question_key`.
                 PickStage::Question { .. } => {}
                 PickStage::ConfirmResumePrompt {
                     session,
@@ -2551,7 +2551,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                 }
                 PickStage::Directory { current } => {
                     let value = chosen.unwrap_or_default();
-                    // 直接輸入絕對路徑時優先採用輸入值，避免與「使用目前資料夾」的說明文字意外相符。
+                    // Prefer a directly typed absolute path over accidentally matching the "Use current folder" description.
                     let typed = if custom == "~" {
                         home_dir().unwrap_or_else(|| PathBuf::from(&custom))
                     } else if let Some(rest) = custom.strip_prefix("~/") {

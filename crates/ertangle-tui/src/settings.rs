@@ -1,7 +1,7 @@
-//! 設定面板：用清單切換 config.toml 的預設值，不必記 `:set` 的語法。
+//! Settings panel: switch `config.toml` defaults via a list without memorizing `:set` syntax.
 //!
-//! `:settings`、`:set` (不帶參數)或 `Space ,` 開啟。↑↓ 選項目，←→／Space／Enter 切換值，
-//! 每次切換立即寫進全域 `config.toml` (只對之後新建立的 session 生效)。
+//! Opened with `:settings`, `:set` (with no args), or `Space ,`. Up/Down selects an item; Left/Right/Space/Enter cycles values.
+//! Each change is written immediately to global `config.toml` (applies only to newly spawned sessions).
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ertangle_core::AgentKind;
@@ -72,7 +72,7 @@ pub(crate) const ITEMS: [Item; 26] = [
 
 const AGENTS: [&str; 5] = ["opencode", "claude", "codex", "antigravity", "copilot"];
 
-/// 已安裝的內建 agent (設定面板只列這些)。
+/// Installed built-in agents (the settings panel lists only these).
 fn installed_agents() -> Vec<&'static str> {
     AGENTS
         .iter()
@@ -84,7 +84,7 @@ fn installed_agents() -> Vec<&'static str> {
 type LiveModels =
     std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<(String, String)>>>>;
 
-/// 開著的值選擇清單：打字過濾、↑↓ 選、Enter 套用。
+/// Open value-picker list: type to filter, Up/Down to select, Enter to apply.
 #[derive(Default)]
 pub(crate) struct Sub {
     pub filter: String,
@@ -93,11 +93,11 @@ pub(crate) struct Sub {
 
 pub(crate) struct Settings {
     pub sub: Option<Sub>,
-    /// 向 agent CLI 查到的 model 清單 (背景執行緒填入，`opencode models` 等最多要等幾秒)。
+    /// Model list queried from the agent CLI (populated by a background thread; `opencode models` etc. may take a few seconds).
     live: LiveModels,
     requested: std::collections::HashSet<String>,
     pub cursor: usize,
-    /// 「預設 model／effort」這兩列套用的 agent。
+    /// Agent to which the "default model / effort" rows apply.
     pub agent: String,
     pub cfg: Config,
 }
@@ -126,7 +126,7 @@ pub(crate) fn open(app: &mut App) {
 }
 
 impl Settings {
-    /// 對目前的 agent 在背景查 model 清單 (每個 agent 只查一次)。
+    /// Query the model list for the current agent in the background (queried at most once per agent).
     fn fetch_models(&mut self) {
         let Some(kind) = AgentKind::parse(&self.agent) else {
             return;
@@ -154,7 +154,7 @@ impl Settings {
     }
 }
 
-/// 要向 CLI 查 model 清單的 agent。
+/// Agent whose model list is queried from its CLI.
 const LIVE_KINDS: [&str; 3] = ["opencode", "antigravity", "codex"];
 
 pub(crate) const TAB_COUNT: usize = 4;
@@ -198,7 +198,7 @@ impl Item {
         }
     }
 
-    /// 這個項目是分區的第一列時，回傳分區標題 (設定面板在它上方畫標題列)。
+    /// Return the section title if this item is the first row of a section (settings panel draws a header above it).
     pub(crate) fn section(self) -> Option<String> {
         Some(match self {
             Item::DefaultAgent => tr!("新 session 預設值"),
@@ -217,7 +217,7 @@ impl Item {
         })
     }
 
-    /// Worker 順位欄位的索引 (0 起算)。
+    /// 0-based index of the worker priority slot.
     fn worker_slot(self) -> Option<usize> {
         match self {
             Item::WorkerOrder1 => Some(0),
@@ -259,7 +259,7 @@ impl Item {
         }
     }
 
-    /// 目前儲存的值 (空字串＝未設定)。
+    /// Currently stored value (empty string = unset).
     fn current(self, s: &Settings) -> String {
         let c = &s.cfg;
         let agent = c.agents.get(&s.agent);
@@ -313,12 +313,12 @@ impl Item {
         }
     }
 
-    /// 可選的值：` (儲存值, 顯示文字)`。
+    /// Available choices: `(stored_value, display_label)`.
     fn choices(self, s: &Settings) -> Vec<(String, String)> {
         let pair = |v: &str, l: &str| (v.to_string(), l.to_string());
         let mut out = match self {
             Item::WorkerOrder1 | Item::WorkerOrder2 | Item::WorkerOrder3 | Item::WorkerOrder4 => {
-                // 只列已安裝的；已存的值就算沒裝，下方的「清單外的值」邏輯仍會補上。
+                // List only installed agents; any stored uninstalled value is still preserved by the out-of-list logic below.
                 let mut v = vec![pair("", &tr!("未設定"))];
                 v.extend(installed_agents().into_iter().map(|a| pair(a, a)));
                 v
@@ -438,7 +438,7 @@ impl Item {
                 v
             }
         };
-        // 設定檔裡手寫了清單以外的值時也要列出來，才不會一切換就把它蓋掉而回不去。
+        // Include values hand-written in config.toml that are not in the list so switching doesn't overwrite them irreversibly.
         let cur = self.current(s);
         if !out.iter().any(|(v, _)| *v == cur) {
             out.push((cur.clone(), cur));
@@ -446,7 +446,7 @@ impl Item {
         out
     }
 
-    /// 目前值的顯示文字。
+    /// Display text for the current value.
     pub(crate) fn display(self, s: &Settings) -> String {
         let cur = self.current(s);
         let val = self
@@ -462,7 +462,7 @@ impl Item {
         }
     }
 
-    /// 顯示在設定面板下方說明區的簡短解釋。
+    /// Short explanation shown in the description area below the settings panel.
     pub(crate) fn description(self) -> String {
         match self {
             Item::DefaultAgent => tr!("新建立 session 時預設使用的 agent CLI (未設定時依環境偵測)。"),
@@ -514,7 +514,7 @@ fn on_off(b: bool) -> String {
     if b { "on" } else { "off" }.to_string()
 }
 
-/// 把目前列切到下一個 (`dir = 1`)或上一個 (`-1`)值並寫入設定檔。
+/// Cycle the current row to the next (`dir = 1`) or previous (`-1`) value and write to config.
 fn cycle(app: &mut App, writer: Option<&mut HostRouter>, dir: isize) {
     let Some(s) = app.settings.as_mut() else {
         return;
@@ -532,7 +532,7 @@ fn cycle(app: &mut App, writer: Option<&mut HostRouter>, dir: isize) {
     apply_value(app, writer, value);
 }
 
-/// 把目前選取的項目設成 `value` 並寫入設定檔。
+/// Set the currently selected item to `value` and write to config.
 fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
     let Some(s) = app.settings.as_mut() else {
         return;
@@ -552,7 +552,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         if let Some(elem) = order.get_mut(slot) {
             *elem = value;
         }
-        // 空位與重複的 agent 去掉，保留相對順序。
+        // Remove empty slots and duplicate agents while preserving relative order.
         let mut seen = std::collections::HashSet::new();
         order.retain(|a| !a.is_empty() && seen.insert(a.clone()));
         let toml_value = (!order.is_empty()).then(|| {
@@ -587,13 +587,13 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
                 Some(ertangle_daemon::config::TomlValue::String(value.clone())),
             )
         };
-        // 寫入設定檔與通知 daemon，若失敗則保留目前狀態
+        // Write config file and notify daemon; keep current state on failure.
         let _ = Config::set_toml(&path, &["web"], "enabled", enabled_val);
         let _ = Config::set_toml(&path, &["web"], "addr", addr_val);
         s.cfg = Config::load_file(&path);
         if let Some(w) = writer {
             if value.is_empty() {
-                // 傳送控制請求至 daemon，連線中斷時忽略
+                // Send control request to daemon; ignore if disconnected.
                 let _ = crate::send(
                     w,
                     &ertangle_protocol::Request::WebControl {
@@ -603,7 +603,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
                 );
                 app.status = tr!("已關閉 Web 版並儲存至 {path}", path = path.display());
             } else {
-                // 傳送控制請求至 daemon，連線中斷時忽略
+                // Send control request to daemon; ignore if disconnected.
                 let _ = crate::send(
                     w,
                     &ertangle_protocol::Request::WebControl {
@@ -641,13 +641,13 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
                 .ok()
                 .map(ertangle_daemon::config::TomlValue::Integer)
         };
-        // 寫入設定檔，失敗時保留現狀
+        // Write config file; keep current state on failure.
         let _ = Config::set_toml(&path, &["web"], "port", port_val);
         s.cfg = Config::load_file(&path);
         if s.cfg.web.is_enabled() {
             if let Some(w) = writer {
                 let addr = s.cfg.web.resolved_addr();
-                // 傳送控制請求至 daemon，連線中斷時忽略
+                // Send control request to daemon; ignore if disconnected.
                 let _ = crate::send(
                     w,
                     &ertangle_protocol::Request::WebControl {
@@ -661,7 +661,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         return;
     }
     if item == Item::KeepAwake {
-        // 電源設定只寫全域檔，並立即通知 daemon 取得或釋放 inhibitor。
+        // Power settings are written only to the global config and immediately notify the daemon to acquire/release the inhibitor.
         let enabled = value == "on";
         let toml_value = Some(ertangle_daemon::config::TomlValue::Boolean(enabled));
         match Config::set_toml(&path, &["power"], "keep_awake", toml_value) {
@@ -720,7 +720,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
                 return;
             }
             if item == Item::Language {
-                // 立即生效：之後畫的每個字串都走新語言。
+                // Takes effect immediately: all subsequent rendered strings use the new language.
                 let lang = ertangle_core::i18n::resolve(Some(&value));
                 app.status = match ertangle_core::i18n::set_language(lang) {
                     Ok(()) => tr!("已儲存到 {path}", path = path.display()),
@@ -738,7 +738,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
 }
 
 impl Settings {
-    /// 值選擇清單目前顯示的項目 (依過濾字)。
+    /// Items currently shown in the value-picker list (according to filter text).
     pub(crate) fn sub_visible(&self) -> Vec<(String, String)> {
         let f = self.sub.as_ref().map(|s| s.filter.to_lowercase());
         let choices = ITEMS
@@ -787,7 +787,7 @@ fn handle_sub_key(app: &mut App, writer: Option<&mut HostRouter>, key: KeyEvent)
     }
 }
 
-/// 開啟值選擇清單，游標停在目前的值上。
+/// Open the value-picker list with the cursor on the current value.
 fn open_sub(app: &mut App) {
     let Some(s) = app.settings.as_mut() else {
         return;
@@ -862,7 +862,7 @@ pub(crate) fn handle_key(app: &mut App, writer: Option<&mut HostRouter>, key: Ke
                 move_in_tab(&mut s.cursor, -1);
             }
         }
-        // 開關直接切換；其他項目開清單選 (清單長，不適合左右輪替)。
+        // Toggle switches directly; open a picker list for other items (lists are too long for Left/Right cycling).
         KeyCode::Char(' ') | KeyCode::Enter => {
             let toggle = app
                 .settings
