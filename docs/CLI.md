@@ -1,0 +1,118 @@
+# CLI, MCP Tools & Supported Agents Reference
+
+Complete command-line interface, injected MCP collaboration tools, polyglot agent efficiency tools, and native agent protocol details for `ertangle`.
+
+---
+
+## Supported Agents & Native Protocols
+
+Each agent communicates via its official, native structured interface without external wrappers:
+
+| Agent | Native Protocol | Default Launch Command | Transport | Status & Capabilities |
+| --- | --- | --- | --- | --- |
+| **OpenCode** | ACP | `opencode acp` | `acp` | ✅ Full bidirectional structured mode (streaming, tool calls, permission forwarding, MCP injection) |
+| **Antigravity** | ACP | `agy acp` | `acp` | ✅ Full bidirectional structured mode (ACP dialect compatible, MCP injection, quota tracking) |
+| **Claude Code** | stream-json | `claude -p --input-format stream-json --output-format stream-json --verbose` | `stream-json` | ✅ Token streaming, tool calls, cost statistics, 5h/7d quota tracking, MCP injection, granular permission forwarding |
+| **Codex** | app-server | `codex app-server` | `app-server` | ⚠️ Handshake & thread verified; sending turns requires `codex login` on the local machine |
+| **Universal Fallback** | PTY | Interactive agent CLI | `pty` | ✅ Automatically falls back to PTY pass-through when native protocols are missing or uninstalled |
+
+> [!NOTE]
+> - **Codex Authorization**: `codex app-server` protocol is fully implemented, but running turns requires a valid OpenAI login (`codex login`).
+> - **PTY Limitation**: In PTY mode, full-screen TUI outputs are stripped of ANSI escape sequences on a best-effort basis. Native structured protocols are strongly recommended.
+> - Detailed verification logs and tested agent versions are available in [`VERIFICATION.md`](VERIFICATION.md).
+
+---
+
+## MCP Collaboration Tools (16 Tools)
+
+Every structured agent session is automatically injected with a stdio MCP server exposing **16 collaboration tools**:
+
+| Category | Tool Name | Description |
+| --- | --- | --- |
+| **Self & Peers** | `ertangle_whoami`, `ertangle_peers` | Inspect own session ID, branch, worktree path, quotas, and peer agent details |
+| **Messaging** | `ertangle_send`, `ertangle_inbox`, `ertangle_wait`, `ertangle_ask` | Send direct/broadcast messages, non-blocking inbox reads, blocking wait, synchronous Q&A |
+| **Task Board** | `ertangle_task_list`, `ertangle_task_create`, `ertangle_task_update` | Create tasks, assign owners, specify `depends_on` prerequisites; pass `report` to `ertangle_task_update` (`done`/`blocked`) to atomically send `TASK_DONE` / `TASK_BLOCKED` to the parent session |
+| **Spawning & Output** | `ertangle_spawn`, `ertangle_artifact_share`, `ertangle_status` | Spawn sub-agents (supports `task_title` / `task_id` to atomically create or bind a board task), share artifacts (files, branches, diffs), broadcast status summaries |
+| **Interaction & Approval** | `ertangle_question`, `ertangle_approve` | Ask interactive single/multi-select questions, forward tool permission approvals |
+| **Git Operations** | `ertangle_diff`, `ertangle_merge` | Query branch diff vs. main (supports `stat_only`, `paths`, `max_lines`, and auto-folds giant lock/generated files), request worktree merge |
+
+- **Unread Nudge on Idle**: Messages sent to busy agents are buffered without interrupting active turns; once idle, unread messages are consolidated into a single reminder.
+- **Task Dependencies**: Tasks created with `depends_on` stay `blocked` until all prerequisites are `done`, then automatically transition to `todo` and wake their assignee.
+- **Mailbox Fallback**: All messages are mirrored to `<repo>/.ertangle/mailbox/<session>.jsonl`.
+
+---
+
+## CLI Reference
+
+`ertangle` (short alias: `ert`) provides a comprehensive CLI mirroring TUI capabilities:
+
+```bash
+# Session Management
+ertangle sessions [--json]                         # List all sessions (alias: ertangle peers)
+ertangle whoami [--session <id>] [--json]          # Show current session metadata
+ertangle spawn --kind <agent> [--label <label>] [--worktree] [--prompt <prompt>]
+ertangle resume <session-or-label> ["prompt"]      # Resume an exited session
+ertangle restart                                   # Restart daemon and auto-resume in-flight sessions
+ertangle exec <session> <command...>               # Run shell command in session workspace (alias: ertangle sh)
+ertangle handoff <session-or-label> --to <agent> [--note "Handoff notes"]
+ertangle sleep <session> ; ertangle wake <session>  # Suspend / wake agent processes
+ertangle cancel <session> ; ertangle kill <session> # Interrupt turn / kill process
+ertangle rm <session> [--force]                    # Remove exited session record
+ertangle prune [--project <path>]                  # Archive merged & ended workers and clean worktrees
+
+# Multi-Agent Playbooks & Collaboration Reports
+ertangle playbook <name> "<goal>"                  # Launch a whole team from a built-in or custom playbook
+ertangle export <session> [--tree] [--diff] [-o <path>] # Export a Markdown report (-o omitted prints to stdout)
+
+# Prompts & Queue
+ertangle prompt [--queue] <session-or-label> "prompt text"
+ertangle queue <session-or-label> [--clear]        # View or clear prompt queue
+
+# Worktree & Code Review
+ertangle worktrees                                 # List all managed git worktrees
+ertangle diff <session-or-label> [--stat] [--max-lines <n>] [paths...] # View git diff for a session
+ertangle review <session-or-label> --location <file>:<line> "Review comment"
+ertangle merge <session-or-label> [--dry-run] [--resolve] # Merge session branch back to main
+ertangle pr <session-or-label> --title "PR title"  # Create GitHub Pull Request via gh
+ertangle gc [--session <id>]                       # Clean up merged worktrees safely
+
+# Polyglot Agent Efficiency Tools (Rust / Node / Vite / .NET Core / Python / Godot)
+ertangle check [--cwd <dir>] [--stack <auto|rust|node|dotnet|python|godot>] [--quick] [--max-lines <n>] [--json]
+ertangle outline [paths...] [--max-depth <n>] [--json]
+ertangle dev start [--cwd <dir>] [--port <port>] [--timeout-secs <n>] [--json] [-- <cmd...>]
+ertangle dev status [--cwd <dir>] [--json]
+ertangle dev stop [--cwd <dir>] [--json]
+
+# Cross-Agent Messaging & Tasks
+ertangle send <session-or-label> "message content" # Send message to target agent
+ertangle inbox [--session <id>]                    # Read session inbox
+ertangle tasks                                     # List tasks and dependency states
+ertangle task "Task title" [--assignee <label>] [--depends-on <id>]
+ertangle task-update <id> --status <status>        # Update task status (todo/doing/blocked/review/done)
+
+# Cost, Quota & Event Replay
+ertangle quota [--json]                            # Query account quotas and reset times
+ertangle cost [--json]                             # Breakdown token and USD spend
+ertangle budget <session-or-label> <amount>        # Set or raise budget cap
+ertangle replay [--since <seq>] [--json]           # Audit and replay events.jsonl
+
+# Remote Daemon, Multi-Host & Web Version Support
+ertangle daemon --listen tailscale                 # Start daemon bound to Tailscale WireGuard IP
+ertangle daemon --listen 127.0.0.1:7420            # Start daemon listening on TCP (auto-generates token)
+ertangle daemon --web tailscale                    # Start Web version and print terminal QR code (default port 7421)
+ertangle daemon --web tailscale --web-port 8080    # Start Web version with custom port (8080)
+ertangle daemon info                               # Print current Tailscale IP, token, and connection examples
+ertangle --remote tailscale                        # Connect to local Tailscale daemon
+ertangle --remote workstation:7420 --remote gpu:7420 # Aggregate multiple remote hosts into a single TUI
+ertangle completions <bash|zsh|fish>               # Generate shell completion script
+```
+
+---
+
+## Token Economy & Polyglot Agent Efficiency
+
+- **Low-Token Verifier (`ertangle check`)**: Auto-detects Rust, Node/Vite, .NET Core, Python, and Godot (`project.godot`), strips ANSI codes, collapses stack noise, deduplicates diagnostics, and caps output lines (`--quick`, `--max-lines`, `--json`).
+- **Code Skeleton Extraction (`ertangle outline`)**: Extracts symbol outlines with exact `L<start>-L<end>` ranges for `.rs`, `.ts`/`.tsx`/`.js`/`.jsx`/`.vue`, `.cs`, `.py`, `.gd`, `.tscn`, and `.gdshader` files without dumping whole files.
+- **Non-Blocking Dev Server (`ertangle dev`)**: Picks a free local port, runs the dev server in its own process group with log capture (`.ertangle/dev-<port>.log`), and returns the URL/PID immediately once ready.
+- **Scoped Diff & Generated File Folding**: Automatically folds giant lock/generated files (`Cargo.lock`, `package-lock.json`, `*.Designer.cs`, `*ModelSnapshot.cs`, Godot `*.import`/`*.uid`, and long `Packed*Array(...)` lines) unless explicitly listed in `paths`.
+- **Shared Worktree Dependencies**: Shares `<repo>/.ertangle/target` (`CARGO_TARGET_DIR`) and symlinks untracked `node_modules`, `.venv`, `.env*`, and Godot `.godot/imported` into worktrees without polluting `git status`.

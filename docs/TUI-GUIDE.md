@@ -1,0 +1,195 @@
+# TUI User Guide & Walkthrough
+
+Complete keyboard, mouse, command-line, and multi-agent workflow guide for the `ertangle` TUI.
+
+---
+
+## Layouts and Views
+
+- **Layout Modes**: On wide terminals (`>= 130` cols), `ertangle` automatically expands to a **Three-pane** layout (compact `Project (N)` switcher + `Sessions` on the left, main view in the center, and right split with `Flow` graph on top and `Bus / Tasks` below). Press `L` to pin and cycle through **Two-pane**, **Tabs** (top session tabs + center), and **Three-pane**; run `:layout auto` to restore adaptive sizing, and press `b` to toggle the right pane between `Flow + Bus` and `Project`.
+- **Center Views**: Press `Tab` (or `F` for Flow) to cycle across the main views:
+  1. **Overview**: Real-time streaming transcript with Markdown rendering (headers, lists, tables, code blocks).
+  2. **Diff**: Real-time colored Git Diff view with inline review comments and hunk discard.
+  3. **Worktrees**: List of all managed Git Worktree paths and disk states.
+  4. **Tasks**: Collaborative task board grouped by status (`doing`, `review`, `todo`, `blocked`, `done`) with dependency markers (`⧗`). Press `Enter` to jump to the assignee's session.
+  5. **Flow**: Orthogonal 90-degree node graph with packet animation showing real-time Coordinator/Worker topology and message flow.
+- **Version Identification**: Both `ert --version` and the TUI status bar display `v<semver>+<short_hash>` for easy build identification.
+
+---
+
+## Walkthrough: Coordinator + Worker Multi-Agent Collaboration
+
+For medium-to-large features spanning multiple modules, you can spawn a **Coordinator** session that decomposes requirements, schedules tasks with dependencies on the shared board, and spawns multiple isolated **Worker** sessions in dedicated Git Worktrees—while you review and merge everything from a single TUI.
+
+### Step 1: Launch the Coordinator (Choose Any Method)
+
+**Method A: Interactive TUI Spawn (Recommended)**
+1. Press **`n`** in the TUI and select an agent (e.g., `claude` or `opencode`).
+2. In the prompt input step, press **`Ctrl-R`** to switch the role to **`coordinator`** (leave Worktree off via `Ctrl-T` so the coordinator stays on the main checkout).
+3. Enter the goal prompt:
+   ```text
+   Act as Coordinator to deliver the "JWT Login Authentication" feature:
+   1. Use ertangle_task_create to create three tasks:
+      - T1: Implement /api/login endpoint and JWT middleware in backend
+      - T2: Build login form and error handling in frontend
+      - T3: Write end-to-end integration tests (set depends_on to wait for T1 and T2)
+   2. Use ertangle_spawn to launch two worktree-isolated workers (worker-backend and worker-frontend) in parallel for T1 and T2.
+   3. Call ertangle_wait to await their TASK_DONE reports, then assign or wake a worker to complete T3.
+   ```
+
+**Method B: One-Line TUI Command**
+```text
+:spawn --role coordinator claude:sonnet "Decompose the JWT login feature, create tasks on the board, and spawn two worktree workers for backend and frontend in parallel."
+```
+
+**Method C: Launch a Built-in Playbook**
+```text
+:playbook coord-review Implement JWT login authentication across backend and frontend
+```
+(Or press `Space s b` to pick from `coord-review`, `tdd-pair`, `dual-review`, or your custom playbooks.)
+
+### Step 2: Watch Autonomous Multi-Agent Execution
+
+Once submitted, the agents coordinate over the MCP bus automatically:
+
+```text
+[Coordinator: coord] (main checkout, planning & orchestration)
+   ├── 1. Calls ertangle_task_create (T1, T2 = todo; T3 = blocked via depends_on)
+   ├── 2. Calls ertangle_spawn to launch isolated workers
+   │
+   ├─► ↳ [worker-backend]  (branch @ertangle/ses_a1 · .ertangle/wt/ses_a1)
+   │      ├── Calls ertangle_task_update(T1, status="doing")
+   │      ├── Edits src/auth.rs and runs unit tests
+   │      └── Calls ertangle_task_update(T1, status="done", report="Implemented /api/login")
+   │
+   └─► ↳ [worker-frontend] (branch @ertangle/ses_b2 · .ertangle/wt/ses_b2)
+          ├── Calls ertangle_ask(peer="worker-backend", "QUERY: Exact JSON schema for 401?")
+          ├── Edits web/login.ts and form validation
+          └── Calls ertangle_task_update(T2, status="done", report="Added login form")
+```
+
+- **Left Sessions Pane**: Displays parent-child hierarchy (`↳ worker-backend [worker]`), worktree branch names, and active tool indicators.
+- **Center Tasks View (`Tab`)**: Shows T1 and T2 in `doing`. As soon as both T1 and T2 reach `done`, the daemon automatically unlocks T3 from `blocked` (`⧗`) to `todo` and wakes its assignee.
+- **Token-Efficient Protocol**: Inter-agent messages follow a strict English protocol (`TASK_DONE`, `TASK_BLOCKED`, `QUERY:`, `ANSWER:`) with zero pleasantries—once a worker sends `TASK_DONE`, it terminates its turn immediately.
+
+### Step 3: Review Diffs, Resolve Conflicts & Merge Safely
+
+1. **Inspect & Comment on Diffs**: Select `worker-backend` with `j` / `k` and press **`Tab`** to open the **Diff View**.
+   - Jump between files with `(` / `)` and fold reviewed files with `Enter`.
+   - Press **`c`** on any line to leave an inline review comment—routed back to the worker to fix.
+   - Press **`X`** (`:discard`) on any unwanted debug hunk to revert it directly without spending another agent turn.
+2. **Merge & Delegate Conflicts**:
+   - Press **`M`** (`:merge`) on `worker-backend` to auto-commit and merge into `main`.
+   - On conflict, run **`:merge --resolve`** (or press `Space g r`): `main` stays clean while conflict markers are placed inside the worker's isolated worktree, prompting the worker to resolve and re-verify tests.
+3. **Clean Up & Export Report**:
+   - Press **`G`** (`:gc`) to clean up completed and merged worktrees.
+   - Run **`:export`** on the coordinator session to export a full Markdown report to `.ertangle/exports/` and copy it to your clipboard via OSC 52.
+
+---
+
+## Keybindings Cheat Sheet
+
+### Navigation, Menu & Core Actions
+
+| Key | Action |
+| --- | --- |
+| `Space` | Open **Which-key menu** (`s` session, `g` git, `v` view, `m` message, `?` help) |
+| `:` or `/` | Open **Command-line** (supports `Tab` completion) |
+| `!` | Enter **Shell Command mode** (run shell commands directly in the selected session's workspace `!<cmd>`) |
+| `n` | Create new session (select Agent, Model, input Prompt; supports `Ctrl-R` for Role, `Ctrl-T` for Worktree, `Ctrl-F` for Effort) |
+| `i` / `Enter` | Focus input box to send prompt (supports `@peer` and `#channel` routing) |
+| `j` / `k` or `↑` / `↓` | Select the project switcher (`Project`), sessions (`Sessions`), and ended fold (`Ended`) in the left sidebar; move line cursor in Diff; select task in Tasks view |
+| `p` (or click `Project (N)`) | Open the mouse-enabled **Project Picker** overlay (All Projects + recency-sorted projects with live/total counts, search filter, scrollbar, click to switch, wheel to scroll, click outside to close) |
+| `l` / `→` / `h` / `←` / `Space` | Expand (`l` / `→`) or collapse (`h` / `←`) the ended fold (`▸ Ended (N)`) in the sidebar (`Space` toggles) |
+| `[` / `]` | Jump to previous / next session |
+| `Ctrl-K` | **Jump-Anywhere**: Fuzzy search and jump to any session |
+| `Space s m` (or `:model`) | Open the **Model Picker** for the selected session (type any substring/subsequence to filter, `Enter` to switch) |
+| `Space ,` (or `:settings`) | Open **Settings panel** (toggle default Agent, Model, Effort, Worktree, Delegation, Keep-Awake, Web version support, etc.) |
+| `Space w` (or `:web qr`) | Display **Web version URL & QR Code** popup (scan and connect instantly) |
+| `q` / `Q` | `q` exit TUI (daemon and agents keep running); `Q` stop daemon (same as `:shutdown`) |
+
+### Transcript, Search & Clipboard
+
+| Key | Action |
+| --- | --- |
+| `t` | Toggle transcript mode: Markdown rendering ↔ Raw text |
+| `T` (or `:thoughts`) | Toggle agent thought lines (`⋯`, folded by default with animated live spinner) |
+| `O` (or `:tools`) | Fold / unfold tool calls (consecutive successful calls are folded by default) |
+| `f` (or `:find <text>`) | **Incremental search** in transcript or diff (`Enter`/`↓` next, `↑` previous, `Esc` exit) |
+| Mouse Drag | Select text in center pane; release to copy via **OSC 52** |
+| Mouse Wheel | Scroll `Sessions` when over the left sidebar, scroll picker lists when a picker overlay is open, or scroll the center pane |
+| `Y` (or `/copy`) | Copy current center pane content (excluding borders and sidebars) |
+| `F2` | Toggle mouse capture mode (disable to use native terminal selection, or use `Shift`+Drag) |
+| `PgUp` / `PgDn` | Scroll transcript up / down (pauses auto-scroll) |
+| `Home` / `End` | Jump to top / jump to bottom and resume auto-following (`▼ follow`) |
+| `P` | Toggle project scope: Current project only (`here`) ↔ All projects (`all`) |
+
+### Prompt Input & Queuing
+
+| Key / Syntax | Description |
+| --- | --- |
+| `!<cmd>` | **Execute Shell Command in Session Workspace** (runs directly without agent intervention, e.g. `!cargo test`; or press `!` in Normal mode) |
+| `@filename` | **Fuzzy file attachment**: Type `@` to fuzzy search repo files; auto-attaches text (up to 256 KB) or images (up to 5 MB) |
+| `Ctrl-V` | Paste image from system clipboard (requires `wl-paste` or `xclip` on Linux) |
+| Drag & Drop | Drag files from file manager into terminal to auto-insert `@path` |
+| `Shift-Enter` / `Ctrl-Enter` / `Ctrl-J` | Native newline in prompt input (via Kitty keyboard enhancement with `Ctrl-J` fallback; expands up to 8 lines) |
+| `Option` / `Cmd` editing shortcuts | Supports macOS / readline cursor & delete shortcuts (`Option+Left/Right`, `Option+Backspace` / `Ctrl-W`, `Option+Delete`, `Cmd+Left/Right/Backspace`, `Ctrl-K`) |
+| Stopped-session send prompt | Confirms before sending a prompt to an exited, failed, or sleeping session, automatically resuming/waking it (preserving draft on cancel) |
+| `Alt-Enter` | **Queue prompt**: If session is busy, queues in daemon to send automatically when idle |
+| `↑` / `↓` | Cycle command and prompt input history (persisted across restarts) |
+
+### Spawn Mode Shortcuts (Creating Sessions)
+
+| Key | Description |
+| --- | --- |
+| `Ctrl-R` | Cycle role: `worker` ↔ `coordinator` ↔ `reviewer` (customizes injected prompt per role) |
+| `Ctrl-T` | Toggle dedicated Git Worktree branch |
+| `Ctrl-E` | Cycle permission policy: default (config) ↔ `ask` ↔ `auto` ↔ `bypass` |
+| `Ctrl-F` | Cycle reasoning effort: default ↔ `low` ↔ `medium` ↔ `high` ↔ `max` |
+
+### Review, Git & Session Lifecycle
+
+| Key | Action |
+| --- | --- |
+| `{` / `}` | (Diff view) Jump to previous / next hunk (`@@`) |
+| `(` / `)` (or `<` / `>`) | (Diff view) Jump to previous / next file (`diff --git`) |
+| `Enter` / `v` | (Diff view) Fold / unfold the file at cursor |
+| `e` | (Diff view) Open file at cursor line in `$EDITOR` |
+| `X` (or `:discard`) | (Diff view) Revert the hunk or entire file at cursor (press `X` again or `:discard!` to confirm) |
+| `c` | (Diff view) Leave review comment on cursor line and route back to agent |
+| `M` | Safely merge selected session's worktree branch into main (`:merge --dry-run` to preview, `:merge --resolve` to delegate conflicts) |
+| `G` | Clean up (GC) completed and merged worktrees |
+| `z` | Toggle session pause (`SIGSTOP`) and wake (`SIGCONT`) |
+| `x` | Interrupt current agent turn (Cancel) |
+| `K` | Force kill selected agent child process (Kill) |
+| `a` / `A` / `d` | Permission request: Allow once / Always allow for this turn / Deny |
+
+---
+
+## TUI Command-Line (`:command`)
+
+Press `:` to open the command line with `Tab` completion:
+
+- `:spawn [--role <role>] <agent>[:model] <prompt>` — Spawn a new agent session (e.g., `:spawn --role coordinator claude:opus "plan architecture"`)
+- `:model [name]` — Switch the selected session's model from the next turn (no args opens the picker; also `Space s m`)
+- `:effort [low|medium|high|xhigh|max]` — Switch or inspect reasoning effort
+- `:rename <label>` — Rename the selected session
+- `:playbook [<name> <goal>]` — Launch a multi-agent team playbook; no args opens the picker (also `Space s b`)
+- `:export [path]` — Export the selected session (and its sub-session tree) as Markdown to `.ertangle/exports/<label>-<timestamp>.md` and copy it via OSC 52
+- `:exec <cmd>` (or `:sh`) — Execute a shell command in the session workspace directly (bypass agent; or type `!<cmd>`)
+- `:handoff <agent> [note]` — Hand over current session to another agent
+- `:resume [prompt]` — Reconnect to an exited session and continue dialogue
+- `:restart` — Re-execute daemon and automatically resume in-flight sessions
+- `:merge [--dry-run] [--resolve] [--strategy merge|squash|rebase]` — Merge session branch back to main
+- `:discard` / `:discard!` — (Diff view) Revert the hunk or entire file at cursor
+- `:queue` / `:unqueue` / `:queue clear` — View, pop, or clear prompt queue
+- `:rm` / `:clean` — Remove an exited session / purge all finished sessions
+- `:prune` — Archive merged and ended worker sessions and remove their worktrees
+- `:budget <amount>` — View or increase session USD budget cap
+- `:quota` — Display rate limit windows and reset countdowns for all agent accounts
+- `:task <title>` / `:tasks` — Create task / switch to Tasks board view
+- `:task-status <todo|doing|blocked|review|done>` — Update status of selected task
+- `:host <target|all>` — Filter sessions by host in multi-host mode
+- `:remote` — Display remote connection details, Tailscale IP, and Web version URL
+- `:notify on|off|test` — Toggle desktop notifications or send a test alert
+- `:shutdown` — Shut down daemon and all running agents (requires `:shutdown!` to confirm)

@@ -1,0 +1,127 @@
+# Configuration, Security, Remote & Web Guide
+
+Configuration reference for `config.toml`, `policy.toml`, environment variables, remote/Tailscale multi-host setups, and the mobile Web PWA.
+
+---
+
+## Configuration File (`config.toml`)
+
+`ertangle` merges global settings (`~/.config/ertangle/config.toml`) with project-level overrides (`<repo>/.ertangle/config.toml`):
+
+```toml
+[tui]
+layout = "two"                    # Default layout: "two" | "three" | "tabs" | "auto"
+notify = ["bell", "command"]      # Notification methods: "bell" | "osc9" | "command"
+notify_command = "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\""
+notify_min_turn_secs = 10         # Turns shorter than this threshold do not notify
+
+[power]
+# Global only (repo-local config cannot enable it); can also be toggled in TUI :settings
+keep_awake = false                # Holds caffeinate (macOS) or systemd-inhibit (Linux) while daemon runs
+
+[web]
+# Web version settings (global only; can also be toggled in TUI :settings)
+enabled = true                    # Enable Web version
+port = 7421                       # Custom port: default 7421 (or include in addr, e.g. "127.0.0.1:8080")
+addr = "tailscale"                # Listen address: "tailscale" (auto-detect IP) | "127.0.0.1" | "0.0.0.0"
+
+[remotes]
+# Multi-host aggregation
+workstation = { addr = "100.64.0.5:7420", token_file = "~/.config/ertangle/workstation.token" }
+gpu-box = { addr = "100.64.0.8:7420" }
+
+[limits]
+session_usd = 5.0                 # Max USD budget per session
+tree_usd = 15.0                   # Max USD budget for parent-child tree
+warn_percent = 80                 # Warning threshold percentage
+max_children = 5                  # Max concurrent child sessions per parent
+max_depth = 3                     # Max sub-agent spawn hierarchy depth
+
+[handoff]
+warn_percent = 90                 # Warn with :handoff suggestion at 90% quota
+auto = false                      # Automatically hand off on quota exhaustion (default false)
+fallback = ["codex", "claude:sonnet"]
+
+[collab]
+instructions = true               # Inject ertangle collaboration rules into agent system prompt
+delegation = "balanced"           # Coordinator delegation policy: "conservative" | "balanced" | "proactive"
+token_hints = false               # Inject concise tool-batching & output-limiting hints
+extra = "Follow guidelines in CONTRIBUTING.md closely"
+
+[playbooks.tdd]
+# Built-in playbooks: coord-review, tdd-pair, dual-review. Same-name settings override built-ins,
+# and enabled = false hides a built-in playbook.
+description = "TDD team (Coordinator + Test Worker + Impl Worker)"
+enabled = true
+[[playbooks.tdd.sessions]]
+label = "coord"
+kind = "claude"
+role = "coordinator"
+prompt = "Coordinate the team to achieve: {{goal}}"
+[[playbooks.tdd.sessions]]
+label = "reviewer"
+kind = "opencode"
+role = "reviewer"
+worktree = true
+
+[git]
+# Git & worktree settings (read only from global config for security)
+pre_merge_command = "cargo test"  # Pre-merge validation command; non-zero exits abort merge
+```
+
+> [!TIP]
+> If `<repo>/.ertangle/instructions.md` exists (up to 8 KB), its content is appended to the agent's system prompt during initialization.
+
+---
+
+## Environment Variables
+
+| Variable | Default Value | Description |
+| --- | --- | --- |
+| `XDG_RUNTIME_DIR` | `/tmp/ertangle-$USER/` | Directory storing daemon Unix domain socket |
+| `XDG_STATE_HOME` | `~/.local/state/` | Path for persistent events log (`$XDG_STATE_HOME/ertangle/events.jsonl`) |
+| `ERTANGLE_LOG` | `warn` | Tracing filter level (e.g., `ERTANGLE_LOG=debug`) |
+| `ERTANGLE_TOKEN` | — | Authentication token for remote daemon connections |
+| `ERTANGLE_REMOTE` | — | Default remote daemon address (equivalent to `--remote`) |
+
+---
+
+## Permission Policy & Security
+
+- Cross-agent unified flag `--permission <ask|auto|bypass>`:
+  - `ask`: Tool calls require manual approval in the TUI (`a` allow once / `A` always allow / `d` deny).
+  - `auto` (default): Safe operations are approved automatically.
+  - `bypass`: Skips permission confirmation.
+- **Policy Engine**: Configured via `~/.config/ertangle/policy.toml` and `.ertangle/policy.toml` using `deny` (blacklist) → `allow` (whitelist) → session policy order.
+- **Claude Granular Approval Forwarding**: Mounts `--permission-prompt-tool mcp__ertangle__ertangle_approve --permission-prompts host` in non-`bypass` mode so Claude's tool calls flow through `policy.toml` and TUI `ask` prompts.
+- **Comprehensive Secret Redaction**: All MCP tool outputs (`ertangle_inbox`, `ertangle_wait`, `ertangle_ask`, `ertangle_diff`, etc.) and event logs sanitize sensitive credentials (`sk-...`, `ghp_...`, `AKIA...`, etc.) into `<REDACTED>`.
+
+---
+
+## Remote Connections, Multi-Host & Web PWA
+
+### Tailscale & Auto-Reconnect
+
+- Start with `ertangle daemon --listen tailscale` to auto-bind your Tailscale IPv4 address (`tailscale ip -4`) and generate an auth token at `~/.local/state/ertangle/remote.token` (`0600`).
+- Run `ertangle daemon info` to print local/Tailscale addresses, token path, and copy-paste connection commands.
+- The TUI automatically reconnects with exponential backoff after laptop sleep or network switches, backfilling missed events seamlessly.
+
+### Multi-Host Aggregation
+
+- Configure `[remotes]` in `config.toml` or launch `ertangle --remote workstation:7420 --remote gpu-box:7420`.
+- Sessions are tagged with host badges (`[workstation]`, `[gpu-box]`); prompts, diffs, and approvals route transparently to the owning host. Filter anytime with `:host <target|all>`.
+
+### Mobile Companion Web PWA
+
+- Enable in TUI via `:settings` (`Space ,`), `:web on [addr]`, or CLI `ertangle daemon --web tailscale`.
+- Display a scannable terminal **Unicode QR Code** with `Space w` or `:web qr`.
+- Pure Rust zero-dependency HTTP/WebSocket server embedded in the single binary—supports approval banners, interactive questions, slash command palette, `!` shell commands, Markdown + inline image/file previews, and one-tap Diff review & merge.
+
+---
+
+## Development & Pre-commit Verification
+
+```bash
+make setup-hooks   # Installs .git/hooks/pre-commit
+make pre-commit    # Runs cargo fmt, cargo clippy --all-targets -- -D warnings, and i18n-check
+```
