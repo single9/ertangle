@@ -1,5 +1,7 @@
 # Configuration, Security, Remote & Web Guide
 
+[English](CONFIG.md) | [繁體中文](CONFIG.zh-TW.md)
+
 Configuration reference for `config.toml`, `policy.toml`, environment variables, remote/Tailscale multi-host setups, and the mobile Web PWA.
 
 ---
