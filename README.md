@@ -79,7 +79,16 @@ Each agent communicates via its **official, native structured interface without 
 
 ### 1. Installation
 
-**Option 1: Install from [crates.io](https://crates.io/crates/ertangle)** (requires a Rust toolchain, or use [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall) to fetch a prebuilt binary)
+**Option 1: Quick install script** (Linux x86_64 / arm64 and macOS arm64 / x86_64; verifies SHA-256 and installs `ertangle` + `ert` alias to `~/.local/bin`)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/single9/ertangle/main/install.sh | sh
+
+# Pin a specific version or custom directory
+VERSION=v1.7.0 BINDIR=~/.local/bin sh -c "$(curl -fsSL https://raw.githubusercontent.com/single9/ertangle/main/install.sh)"
+```
+
+**Option 2: Install from [crates.io](https://crates.io/crates/ertangle)** (requires a Rust toolchain, or use [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall) to fetch a prebuilt binary)
 
 ```bash
 cargo install ertangle
@@ -88,7 +97,7 @@ cargo install ertangle
 cargo binstall ertangle
 ```
 
-**Option 2: Download a prebuilt binary** (from [Releases](https://github.com/single9/ertangle/releases/latest); Linux x86_64 / arm64 and macOS arm64 / x86_64 / universal)
+**Option 3: Download a prebuilt binary manually** (from [Releases](https://github.com/single9/ertangle/releases/latest); Linux x86_64 / arm64 and macOS arm64 / x86_64 / universal)
 
 ```bash
 # Linux x86_64 shown; swap the asset name for other platforms (ertangle-linux-arm64, ertangle-macos-arm64, ...)
@@ -96,7 +105,7 @@ curl -fsSL https://github.com/single9/ertangle/releases/latest/download/ertangle
 install -m 755 ertangle-linux-x86_64 ~/.local/bin/ertangle
 ```
 
-**Option 3: Install directly from git** (latest `main`, requires a Rust toolchain)
+**Option 4: Install directly from git** (latest `main`, requires a Rust toolchain)
 
 ```bash
 cargo install --git https://github.com/single9/ertangle
@@ -105,7 +114,7 @@ cargo install --git https://github.com/single9/ertangle
 cargo install --git https://github.com/single9/ertangle --tag v1.7.0
 ```
 
-**Option 4: Build from source**
+**Option 5: Build from source**
 
 ```bash
 git clone https://github.com/single9/ertangle && cd ertangle
