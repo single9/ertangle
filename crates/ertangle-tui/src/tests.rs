@@ -8366,3 +8366,39 @@ fn model_tab_completion_keeps_query_on_fuzzy_multi_match() {
         app.input
     );
 }
+
+#[test]
+fn antigravity_model_switcher_groups_effort_variants() {
+    let mut app = sample_app(&["hi"]);
+    if let Some(s) = app.state.sessions.get_mut("ses_test") {
+        s.kind = AgentKind::Antigravity;
+        s.model = Some("gemini-4-neon".into());
+    }
+    crate::menu::start_model_picker(&mut app);
+    let p = app.picker.as_mut().unwrap();
+    assert!(p.group_effort);
+    let (tx, rx) = std::sync::mpsc::channel();
+    p.pending = Some(rx);
+    p.items.clear();
+    tx.send(ertangle_adapter::models::ModelQuery {
+        models: vec![
+            (
+                "gemini-4-hydrogen-low  (Gemini 4 Hydrogen (Low))".into(),
+                "gemini-4-hydrogen-low".into(),
+            ),
+            (
+                "gemini-4-hydrogen-medium  (Gemini 4 Hydrogen (Medium))".into(),
+                "gemini-4-hydrogen-medium".into(),
+            ),
+            (
+                "gemini-4-hydrogen-high  (Gemini 4 Hydrogen (High))".into(),
+                "gemini-4-hydrogen-high".into(),
+            ),
+        ],
+        problem: None,
+    })
+    .unwrap();
+    p.poll_pending();
+    let values: Vec<&str> = p.items.iter().map(|(_, v)| v.as_str()).collect();
+    assert_eq!(values, vec!["gemini-4-hydrogen"]);
+}

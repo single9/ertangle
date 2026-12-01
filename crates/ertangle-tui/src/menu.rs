@@ -853,7 +853,7 @@ pub(crate) fn start_model_picker(app: &mut App) {
         cursor,
         pending: None,
         loading: false,
-        group_effort: false,
+        group_effort: matches!(kind, AgentKind::Antigravity),
         variants: Default::default(),
         load_error: None,
     };
