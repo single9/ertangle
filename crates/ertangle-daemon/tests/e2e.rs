@@ -1,5 +1,5 @@
-//! daemon 端到端：啟動 daemon → spawn (假 claude)→ prompt → 收到輸出 → shutdown。
-//! 不需要真實 agent 或網路。環境變數是行程全域的，所以整個流程放在單一測試裡。
+//! Daemon end-to-end test: start daemon -> spawn (fake claude) -> prompt -> receive output -> shutdown.
+//! Requires no real agent or network. Env vars are process-global, so the whole flow runs in a single test.
 
 #![expect(
     clippy::unwrap_used,
@@ -75,7 +75,7 @@ fn spawn_prompt_output_shutdown() {
     }
     assert!(got_output, "應收到假 agent 的輸出");
 
-    // T12：父 session 為 ask，帶 parent 的 bypass 請求會被調降；無 parent 的 bypass 則照給。
+    // T12: parent session is `ask`; bypass request with parent is downgraded, while bypass without parent is granted.
     let spawn_with = |parent: Option<String>, perm| {
         let mut cl = Client::connect().unwrap();
         cl.send(&Request::Spawn(SpawnRequest {
@@ -127,7 +127,7 @@ fn spawn_prompt_output_shutdown() {
 
     resume_keeps_session_transcript_branch_and_cost(&root);
 
-    // 交接：舊 session 停止，新 session 沿用同一個工作目錄，簡報含原始任務。
+    // Handoff: old session stops, new session reuses the same working directory, briefing includes the original task.
     let mut h = Client::connect().unwrap();
     let old_id = {
         let mut snap = Client::connect().unwrap();
@@ -183,7 +183,7 @@ fn spawn_prompt_output_shutdown() {
         .any(|l| l.contains("接手"));
     assert!(echoed, "新 session 的第一個 prompt 應是交接簡報");
 
-    // T33：MCP 秘密遮罩：透過 ertangle_send 送出含金鑰的訊息，經 ertangle_inbox / ertangle_wait 讀回時已被遮罩為 <REDACTED>。
+    // T33: MCP secret masking: a message containing an API key sent via `ertangle_send` is masked to `<REDACTED>` when read back via `ertangle_inbox` / `ertangle_wait`.
     let rpc_send = ertangle_daemon::mcp::handle_rpc(
         &old_id,
         &serde_json::json!({
@@ -227,7 +227,7 @@ fn spawn_prompt_output_shutdown() {
         "明文金鑰不應洩漏：{inbox_text}"
     );
 
-    // ertangle_wait 阻塞等待新訊息也確認會遮罩金鑰
+    // `ertangle_wait` blocking for a new message also masks secrets
     let new_id_clone = new.id.clone();
     let old_id_clone = old_id.clone();
     let wait_handle = std::thread::spawn(move || {
@@ -279,7 +279,7 @@ fn spawn_prompt_output_shutdown() {
 
     let mut s = Client::connect().unwrap();
     s.send(&Request::Shutdown).unwrap();
-    // log 已落地且 seq 連續。
+    // Log is persisted on disk and seq is contiguous.
     let (_, recs) = replay_log(&ertangle_daemon::log_path()).unwrap();
     assert!(!recs.is_empty());
     assert!(recs.windows(2).all(|w| w[1].seq == w[0].seq + 1));
@@ -295,7 +295,7 @@ fn snapshot() -> ertangle_core::State {
     }
 }
 
-/// 送一個請求並等到 `Ok`；`Error` 直接失敗。
+/// Sends a request and waits for `Ok`; fails immediately on `Error`.
 fn request_ok(req: &Request) -> String {
     let mut c = Client::connect().unwrap();
     c.send(req).unwrap();
@@ -319,8 +319,8 @@ fn git(dir: &std::path::Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-/// T14：spawn → kill → resume 後，session id 不變、回到 Idle、原本的逐字稿還在、
-/// worktree 分支沒被動到，成本是舊值加新值。
+/// T14: after spawn -> kill -> resume, session id is unchanged, returns to Idle, original transcript is preserved,
+/// worktree branch is untouched, and cost is old + new.
 fn resume_keeps_session_transcript_branch_and_cost(root: &std::path::Path) {
     let repo = root.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -375,7 +375,7 @@ fn resume_keeps_session_transcript_branch_and_cost(root: &std::path::Path) {
     let branch = before.branch.clone().expect("應有 worktree 分支");
     let head = git(&repo, &["rev-parse", &branch]);
 
-    // 沒結束的 session 不能接續。
+    // A session that has not exited cannot be resumed.
     let mut c = Client::connect().unwrap();
     c.send(&Request::Resume {
         session: "res".into(),
@@ -388,7 +388,7 @@ fn resume_keeps_session_transcript_branch_and_cost(root: &std::path::Path) {
         session: before.id.clone(),
     });
     assert!(!find().unwrap().0.status.is_live());
-    // 緊接著接續：舊處理程序的 Exited 這時多半還沒到，不能把接回來的 session 又標成結束。
+    // Resume immediately: the old process's `Exited` usually has not arrived yet, and must not mark the resumed session as exited again.
     let note = request_ok(&Request::Resume {
         session: "res".into(),
         prompt: Some("second-prompt".into()),
@@ -419,7 +419,7 @@ fn resume_keeps_session_transcript_branch_and_cost(root: &std::path::Path) {
         1,
         "接續不會多出一個 session"
     );
-    // 等舊處理程序的結束事件確定到過之後，接回來的 session 仍然活著、仍可送 prompt。
+    // After the old process's exit event has definitely been processed, the resumed session is still alive and accepts prompts.
     std::thread::sleep(Duration::from_millis(400));
     assert!(find().unwrap().0.status.is_live());
     request_ok(&Request::Prompt {

@@ -1,14 +1,14 @@
-//! Git／worktree 輔助函式：建立、狀態、diff、auto-commit、merge、PR、gc。
+//! Git/worktree helpers: creation, status, diff, auto-commit, merge, PR, and gc.
 
 use super::*;
 use ertangle_protocol::MergeStrategy;
 use tr::tr;
 
-/// 記錄自動掛載進 worktree 的 symlink 相對路徑清單 (存放於 `<wt_dir>/.ertangle/provisioned_links`)，
-/// 讓 `git status`、`compute_worktree_diff`、`auto_commit_worktree` 與 `remove_worktree` 能忽略並安全清理它們。
+/// Records relative paths of symlinks auto-mounted into the worktree (stored in `<wt_dir>/.ertangle/provisioned_links`)
+/// so `git status`, `compute_worktree_diff`, `auto_commit_worktree`, and `remove_worktree` can ignore and safely clean them up.
 const PROVISIONED_LINKS_FILE: &str = ".ertangle/provisioned_links";
 
-/// 在 `repo` 建立一個 worktree，回傳 (路徑, 分支)。
+/// Creates a worktree in `repo`, returning `(path, branch)`.
 pub(crate) fn make_worktree(repo: &Path, id: &str) -> Result<(PathBuf, String)> {
     let branch = format!("ertangle/{id}");
     let dir = repo.join(".ertangle").join("wt").join(id);
@@ -201,7 +201,7 @@ pub(crate) fn provision_worktree_deps_with_paths(
         let imported_src = godot_src.join("imported");
         let imported_dst = godot_dst.join("imported");
         if imported_src.is_dir() && fs::symlink_metadata(&imported_dst).is_err() {
-            // 建立符號連結失敗則忽略，不阻礙 worktree 建立
+            // Ignore symlink creation failure so worktree creation is not blocked
             let _ = std::os::unix::fs::symlink(&imported_src, &imported_dst);
         }
         for cache_file in [
@@ -212,7 +212,7 @@ pub(crate) fn provision_worktree_deps_with_paths(
             let f_src = godot_src.join(cache_file);
             let f_dst = godot_dst.join(cache_file);
             if f_src.is_file() {
-                // 複製快取設定檔失敗則忽略
+                // Ignore failure when copying cached config file
                 let _ = fs::copy(&f_src, &f_dst);
             }
         }
@@ -230,10 +230,10 @@ pub(crate) fn provision_worktree_deps_with_paths(
     if !provisioned.is_empty() {
         let meta_path = wt_dir.join(PROVISIONED_LINKS_FILE);
         if let Some(parent) = meta_path.parent() {
-            // 建立父目錄失敗由後續寫入處理
+            // Parent directory creation failure is handled by the subsequent write
             let _ = fs::create_dir_all(parent);
         }
-        // 寫入配置清單失敗不影響 worktree 使用
+        // Writing the manifest does not affect worktree usability if it fails
         let _ = fs::write(meta_path, provisioned.join("\n"));
     }
 }
@@ -260,7 +260,7 @@ pub(crate) fn cleanup_provisioned_links(wt_dir: &Path) {
             continue;
         };
         if meta.file_type().is_symlink() {
-            // 移除符號連結失敗則忽略
+            // Ignore symlink removal failure
             let _ = fs::remove_file(&p);
         } else if rel == ".godot" && meta.is_dir() {
             // Unlink any symlinks inside `.godot` (such as `.godot/imported`) before removing `.godot`.
@@ -271,16 +271,16 @@ pub(crate) fn cleanup_provisioned_links(wt_dir: &Path) {
                         .map(|m| m.file_type().is_symlink())
                         .unwrap_or(false)
                     {
-                        // 移除巢狀符號連結失敗則忽略
+                        // Ignore nested symlink removal failure
                         let _ = fs::remove_file(&child);
                     }
                 }
             }
-            // 移除目錄失敗則忽略
+            // Ignore directory removal failure
             let _ = fs::remove_dir_all(&p);
         }
     }
-    // 移除配置清單記錄檔失敗則忽略
+    // Ignore manifest file removal failure
     let _ = fs::remove_file(wt_dir.join(PROVISIONED_LINKS_FILE));
 }
 
@@ -291,7 +291,7 @@ fn is_provisioned_path(wt_dir: &Path, rel_path: &str) -> bool {
         .any(|p| p == trimmed || trimmed.starts_with(&format!("{p}/")))
 }
 
-/// 查詢某個工作目錄的變更檔案數與簡短摘要 (沿用 `pending_uncommitted_paths` 過濾規則)。
+/// Queries the changed file count and short summary for a working directory (reuses `pending_uncommitted_paths` filtering).
 pub(crate) fn git_status_summary(cwd: &Path) -> (usize, String) {
     let Ok(paths) = pending_uncommitted_paths(cwd) else {
         return (0, String::new());
@@ -425,12 +425,12 @@ fn split_diff_blocks(raw: &str) -> Vec<(String, String, usize, usize)> {
     blocks
 }
 
-/// 取得工作目錄的統一格式 diff (含已追蹤變更與新增未追蹤檔案的內容預覽)。
+/// Returns unified diff for a working directory (includes tracked changes and previews of new untracked files).
 pub fn compute_worktree_diff(cwd: &Path) -> Result<String> {
     compute_worktree_diff_with_options(cwd, &DiffOptions::default())
 }
 
-/// 當工作目錄沒有未提交變更時，嘗試解析出分支相對於 main 或 master 的 merge-base。
+/// When the working directory has no uncommitted changes, resolves the merge-base against `main` or `master`.
 fn resolve_diff_base(cwd: &Path) -> Option<String> {
     let base_branch = if branch_exists(cwd, "main") {
         "main"
@@ -478,7 +478,7 @@ pub fn compute_worktree_diff_with_options(cwd: &Path, opts: &DiffOptions) -> Res
     }
     let mut raw = String::new();
 
-    // 1) 已追蹤檔案相對於 HEAD 的 diff。
+    // 1) Diff of tracked files against HEAD.
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(cwd).args(["diff", "HEAD"]);
     let clean_paths: Vec<&str> = opts
@@ -502,7 +502,7 @@ pub fn compute_worktree_diff_with_options(cwd: &Path, opts: &DiffOptions) -> Res
         }
     }
 
-    // 2) 未追蹤的新檔案 (排除 `.ertangle/` 與 provisioned links)：也產生 unified diff 樣式。
+    // 2) New untracked files (excluding `.ertangle/` and provisioned links): also generate unified-diff style output.
     let untracked = Command::new("git")
         .arg("-C")
         .arg(cwd)
@@ -542,8 +542,8 @@ pub fn compute_worktree_diff_with_options(cwd: &Path, opts: &DiffOptions) -> Res
         }
     }
 
-    // 3) 當工作目錄相對於 HEAD 沒有未提交變更且沒有未追蹤檔案時，
-    // 若當前分支有相較於 base branch (main/master) 已提交的變更，則取得 committed branch diff。
+    // 3) When the working directory has no uncommitted changes vs HEAD and no untracked files,
+    // fetch the committed branch diff if the current branch has commits ahead of the base branch (main/master).
     if raw.trim().is_empty() {
         if let Some(mb) = resolve_diff_base(cwd) {
             let mut cmd = Command::new("git");
@@ -624,7 +624,7 @@ pub fn compute_worktree_diff_with_options(cwd: &Path, opts: &DiffOptions) -> Res
     Ok(out)
 }
 
-/// `git status --porcelain` 的一行是否屬於 `.ertangle/` 目錄下的路徑。
+/// Whether a `git status --porcelain` line refers to a path under `.ertangle/`.
 #[cfg(test)]
 pub(crate) fn is_ertangle_status_line(line: &str) -> bool {
     let path = line.get(3..).unwrap_or("").trim();
@@ -640,7 +640,7 @@ pub(crate) fn git_output(dir: &Path, args: &[&str]) -> Result<std::process::Outp
         .with_context(|| tr!("執行 git {args} 失敗", args = args.join(" ")))
 }
 
-/// 取得 `dir` 所在 repo 的根目錄。
+/// Returns the root directory of the git repo containing `dir`.
 pub(crate) fn git_toplevel(dir: &Path) -> Option<PathBuf> {
     let out = git_output(dir, &["rev-parse", "--show-toplevel"]).ok()?;
     if !out.status.success() {
@@ -650,7 +650,7 @@ pub(crate) fn git_toplevel(dir: &Path) -> Option<PathBuf> {
     (!s.is_empty()).then(|| PathBuf::from(s))
 }
 
-/// session 所屬的主 repo；舊事件沒有記錄時退回預設目錄。
+/// Main repo for a session; falls back to `default_cwd` for legacy events that did not record it.
 pub(crate) fn session_repo(default_cwd: &Path, s: &Session) -> PathBuf {
     s.repo_root
         .as_ref()
@@ -658,11 +658,11 @@ pub(crate) fn session_repo(default_cwd: &Path, s: &Session) -> PathBuf {
         .unwrap_or_else(|| default_cwd.to_path_buf())
 }
 
-/// 移除單行中的 `uid="..."` 與 `unique_id=...` 屬性，供比對是否僅有 Godot UID 變動。
+/// Strips `uid="..."` and `unique_id=...` attributes from a line to check whether only Godot UIDs changed.
 fn strip_godot_uid_tokens(line: &str) -> String {
     let mut out = Vec::new();
     for tok in line.split_whitespace() {
-        // 先處理結尾緊接 `]` 的情況，例如 `uid="uid://xyz"]` 或 `unique_id=123]`
+        // Handle trailing `]` first, e.g. `uid="uid://xyz"]` or `unique_id=123]`
         if let Some(prefix) = tok.strip_suffix(']') {
             if prefix.starts_with("uid=") || prefix.starts_with("unique_id=") {
                 if let Some(last) = out.last_mut() {
@@ -679,8 +679,8 @@ fn strip_godot_uid_tokens(line: &str) -> String {
     out.join(" ")
 }
 
-/// Godot 專案自動匯入產生的雜訊變更 (僅限已追蹤且被修改的 `*.import`、`*.uid`，或僅改動 `uid=` / `unique_id=` 的 `.tscn`/`.tres`)。
-/// 未追蹤 (`??`) 或新增 (`A`) 的 `*.import` / `*.uid` 必須保留，避免遺漏新檔。
+/// Godot auto-import noise changes (only tracked and modified `*.import`/`*.uid`, or `.tscn`/`.tres` with only `uid=`/`unique_id=` changes).
+/// Untracked (`??`) or added (`A`) `*.import`/`*.uid` files must be kept so new files are not missed.
 fn is_godot_import_noise(dir: &Path, status: &str, path: &str) -> bool {
     if !dir.join("project.godot").is_file() {
         return false;
@@ -712,7 +712,7 @@ fn is_godot_import_noise(dir: &Path, status: &str, path: &str) -> bool {
     false
 }
 
-/// 列出工作區中真正待提交的檔案路徑 (使用 `-z` 並關閉 `core.quotePath`，忽略 `.ertangle/`、provisioned 連結與 Godot import/UID 雜訊)。
+/// Lists genuinely uncommitted file paths in the workspace (uses `-z` with `core.quotePath=false`, ignoring `.ertangle/`, provisioned links, and Godot import/UID noise).
 fn pending_uncommitted_paths(dir: &Path) -> Result<Vec<String>> {
     let out = git_output(
         dir,
@@ -736,7 +736,7 @@ fn pending_uncommitted_paths(dir: &Path) -> Result<Vec<String>> {
         let entry = String::from_utf8_lossy(raw);
         let status = entry.get(..2).unwrap_or("");
         let path = entry.get(3..).unwrap_or(&entry);
-        // `-z` 模式下，重新命名或複製 (R/C) 會在下一筆附帶原路徑，需消耗掉。
+        // In `-z` mode, rename/copy (R/C) appends the original path as the next NUL-delimited entry; consume it.
         if status.contains('R') || status.contains('C') {
             let _ = entries.next();
         }
@@ -752,12 +752,12 @@ fn pending_uncommitted_paths(dir: &Path) -> Result<Vec<String>> {
     Ok(paths)
 }
 
-/// 目錄內是否有未 commit 的變更 (忽略 `.ertangle/`、provisioned 連結與 Godot import 雜訊)。
+/// Whether the directory has uncommitted changes (ignoring `.ertangle/`, provisioned links, and Godot import noise).
 pub(crate) fn has_uncommitted(dir: &Path) -> Result<bool> {
     Ok(!pending_uncommitted_paths(dir)?.is_empty())
 }
 
-/// 合併衝突資訊。
+/// Merge conflict information.
 #[derive(Debug, Clone)]
 pub(crate) struct MergeConflict {
     pub branch: String,
@@ -782,7 +782,7 @@ impl std::fmt::Display for MergeConflict {
 
 impl std::error::Error for MergeConflict {}
 
-/// 從指定工作目錄收集衝突檔案清單。
+/// Collects conflicted file paths from the given working directory.
 fn collect_conflicts(dir: &Path) -> Vec<String> {
     let mut files = Vec::new();
     if let Ok(out) = git_output(dir, &["diff", "--name-only", "--diff-filter=U"]) {
@@ -819,12 +819,12 @@ fn collect_conflicts(dir: &Path) -> Vec<String> {
     files
 }
 
-/// 在 session 的 worktree 執行 `git merge <target_branch> --no-commit` 產生衝突標記，並回傳衝突檔案清單。
+/// Runs `git merge <target_branch> --no-commit` in the session's worktree to produce conflict markers and returns the conflicted file list.
 pub(crate) fn prepare_conflict_in_worktree(
     wt_dir: &Path,
     target_branch: &str,
 ) -> Result<Vec<String>> {
-    // 產生衝突標記，命令回傳非 0 狀態屬預期行為，忽略輸出結果
+    // Generating conflict markers is expected to exit non-zero; ignore output status
     let _ = git_output(wt_dir, &["merge", "--no-commit", target_branch])?;
     Ok(collect_conflicts(wt_dir))
 }
@@ -843,7 +843,7 @@ fn run_pre_merge_command(wt_dir: &Path, cmd: &str) -> Result<()> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let out = child.wait_with_output();
-        // 逾時處理可能已放棄接收，忽略傳送結果
+        // Timeout handler may have already dropped receiver; ignore send result
         let _ = tx.send(out);
     });
 
@@ -871,7 +871,7 @@ fn run_pre_merge_command(wt_dir: &Path, cmd: &str) -> Result<()> {
         }
         Ok(Err(e)) => bail!("{}", tr!("執行合併前驗證指令失敗：{e}", e = e)),
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-            // 強制終止逾時命令處理程序，忽略命令執行結果
+            // Force-kill timed-out command process; ignore kill result
             let _ = std::process::Command::new("kill")
                 .args(["-9", &child_id.to_string()])
                 .output();
@@ -883,7 +883,7 @@ fn run_pre_merge_command(wt_dir: &Path, cmd: &str) -> Result<()> {
     }
 }
 
-/// 若 worktree 內有尚未 commit 的變更，先自動 commit 到該 worktree 分支上。
+/// If the worktree has uncommitted changes, auto-commits them onto the worktree branch first.
 pub(crate) fn auto_commit_worktree(wt_dir: &Path, label: &str) -> Result<()> {
     let unmerged_out = git_output(wt_dir, &["diff", "--name-only", "--diff-filter=U"])?;
     let has_unmerged_diff = String::from_utf8_lossy(&unmerged_out.stdout)
@@ -944,7 +944,7 @@ pub(crate) fn auto_commit_worktree(wt_dir: &Path, label: &str) -> Result<()> {
     Ok(())
 }
 
-/// 把 session 的 worktree 分支合併回主工作區 (預設一般合併)。
+/// Merges the session's worktree branch back into the main workspace (defaults to regular merge).
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "供未來或外部模組呼叫之預設工作區合併介面")
@@ -953,7 +953,7 @@ pub(crate) fn merge_worktree(main_repo: &Path, session: &Session, dry_run: bool)
     merge_worktree_with(main_repo, session, dry_run, None)
 }
 
-/// 帶自訂前置驗證指令 (如測試時覆寫，避免多執行緒共用設定檔競爭) 的合併實作 (預設一般合併)。
+/// Merge implementation with a custom pre-check command (e.g. overridden in tests to avoid shared config races) (defaults to regular merge).
 pub(crate) fn merge_worktree_with(
     main_repo: &Path,
     session: &Session,
@@ -969,7 +969,7 @@ pub(crate) fn merge_worktree_with(
     )
 }
 
-/// 帶指定合併策略的 entry point。
+/// Entry point with an explicit merge strategy.
 pub(crate) fn merge_worktree_strategy(
     main_repo: &Path,
     session: &Session,
@@ -979,7 +979,7 @@ pub(crate) fn merge_worktree_strategy(
     merge_worktree_strategy_with(main_repo, session, strategy, dry_run, None)
 }
 
-/// 帶自訂前置驗證指令與指定合併策略的合併實作。
+/// Merge implementation with a custom pre-check command and an explicit merge strategy.
 pub(crate) fn merge_worktree_strategy_with(
     main_repo: &Path,
     session: &Session,
@@ -991,7 +991,7 @@ pub(crate) fn merge_worktree_strategy_with(
         .branch
         .as_deref()
         .with_context(|| tr!("此 session 沒有獨立的 worktree 分支"))?;
-    // 前置檢查：任一不成立就不動 repo。
+    // Precondition checks: do not touch the repo if any check fails.
     let git_dir_out = git_output(main_repo, &["rev-parse", "--git-dir"])?;
     if !git_dir_out.status.success() {
         bail!(
@@ -1032,7 +1032,7 @@ pub(crate) fn merge_worktree_strategy_with(
 
     let wt_dir = Path::new(&session.cwd);
     if dry_run {
-        // 乾跑：不改動 repo，回報會 commit 的檔案與是否可快轉。
+        // Dry run: do not modify repo; report files that would be committed and fast-forwardability.
         let pending_files = if wt_dir.is_dir() {
             pending_uncommitted_paths(wt_dir).unwrap_or_default()
         } else {
@@ -1087,7 +1087,7 @@ pub(crate) fn merge_worktree_strategy_with(
             let out = git_output(main_repo, &["merge", "--no-edit", branch])?;
             if !out.status.success() {
                 let conflicts = collect_conflicts(main_repo);
-                // 合併失敗時嘗試中止合併還原狀態，忽略 abort 命令結果
+                // Attempt to abort failed merge to restore state; ignore abort result
                 let _ = git_output(main_repo, &["merge", "--abort"]);
                 let detail = String::from_utf8_lossy(&out.stderr).trim().to_string();
                 if conflicts.is_empty() {
@@ -1118,7 +1118,7 @@ pub(crate) fn merge_worktree_strategy_with(
             let out = git_output(main_repo, &["merge", "--squash", "--no-edit", branch])?;
             if !out.status.success() {
                 let conflicts = collect_conflicts(main_repo);
-                // squash 合併失敗時還原工作目錄，忽略 reset 命令結果
+                // Restore working tree on failed squash merge; ignore reset result
                 let _ = git_output(main_repo, &["reset", "--hard", "HEAD"]);
                 let detail = String::from_utf8_lossy(&out.stderr).trim().to_string();
                 if conflicts.is_empty() {
@@ -1168,7 +1168,7 @@ pub(crate) fn merge_worktree_strategy_with(
             let rebase_out = git_output(wt_dir, &["rebase", &target])?;
             if !rebase_out.status.success() {
                 let conflicts = collect_conflicts(wt_dir);
-                // rebase 失敗時嘗試中止 rebase 還原狀態，忽略 abort 命令結果
+                // Attempt to abort failed rebase to restore state; ignore abort result
                 let _ = git_output(wt_dir, &["rebase", "--abort"]);
                 let detail = String::from_utf8_lossy(&rebase_out.stderr)
                     .trim()
@@ -1213,7 +1213,7 @@ pub(crate) fn merge_worktree_strategy_with(
     }
 }
 
-/// 透過 `gh pr create` 建立 Pull Request。
+/// Creates a Pull Request via `gh pr create`.
 pub(crate) fn create_worktree_pr(session: &Session, title: &str, body: &str) -> Result<String> {
     let branch = session
         .branch
@@ -1236,7 +1236,7 @@ pub(crate) fn create_worktree_pr(session: &Session, title: &str, body: &str) -> 
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// 本地分支 `branch` 是否存在。
+/// Whether local branch `branch` exists.
 pub(crate) fn branch_exists(main_repo: &Path, branch: &str) -> bool {
     git_output(
         main_repo,
@@ -1250,7 +1250,7 @@ pub(crate) fn branch_exists(main_repo: &Path, branch: &str) -> bool {
     .is_ok_and(|o| o.status.success())
 }
 
-/// session 的 worktree 目錄與分支都已不存在 (沒有東西可清)。
+/// Both the session's worktree directory and branch are gone (nothing to clean up).
 pub(crate) fn worktree_gone(main_repo: &Path, session: &Session) -> bool {
     !Path::new(&session.cwd).exists()
         && session
@@ -1259,7 +1259,7 @@ pub(crate) fn worktree_gone(main_repo: &Path, session: &Session) -> bool {
             .is_none_or(|b| !branch_exists(main_repo, b))
 }
 
-/// gc 預設保護：未合併或有未 commit 變更時回傳原因。
+/// Default gc protection: returns a reason if unmerged or uncommitted changes exist.
 pub(crate) fn gc_block_reason(main_repo: &Path, session: &Session) -> Option<String> {
     let wt_dir = Path::new(&session.cwd);
     if wt_dir.is_dir() {
@@ -1270,8 +1270,8 @@ pub(crate) fn gc_block_reason(main_repo: &Path, session: &Session) -> Option<Str
         }
     }
     if let Some(branch) = &session.branch {
-        // 分支已不存在 (例如共用 worktree 的另一個 session 已把它刪掉)：
-        // 目錄也不在就沒有東西要保護；目錄還在則保守地擋下。
+        // Branch no longer exists (e.g. another session sharing the worktree already deleted it):
+        // if directory is also gone, nothing to protect; if directory remains, block conservatively.
         if !branch_exists(main_repo, branch) {
             return wt_dir.exists().then(|| tr!("分支不存在，worktree 仍在"));
         }
@@ -1284,7 +1284,7 @@ pub(crate) fn gc_block_reason(main_repo: &Path, session: &Session) -> Option<Str
     None
 }
 
-/// 移除某個 session 的 worktree 與對應分支；`force` 時連未合併／未 commit 的內容一併丟棄。
+/// Removes a session's worktree and corresponding branch; with `force`, discards unmerged/uncommitted changes as well.
 pub(crate) fn remove_worktree(main_repo: &Path, session: &Session, force: bool) -> Result<()> {
     let wt_dir = Path::new(&session.cwd);
     if wt_dir.exists() {
@@ -1316,7 +1316,7 @@ pub(crate) fn remove_worktree(main_repo: &Path, session: &Session, force: bool) 
     Ok(())
 }
 
-/// 退回 (捨棄) `wt_dir` 中某個檔案的單一 Hunk (`patch` 為 `Some`) 或整個檔案變更 (`patch` 為 `None`)。
+/// Discards a single hunk (`patch` is `Some`) or the entire file's changes (`patch` is `None`) for a file in `wt_dir`.
 pub(crate) fn discard_worktree_change(
     wt_dir: &Path,
     file: &str,

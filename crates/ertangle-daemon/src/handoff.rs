@@ -1,14 +1,14 @@
-//! 交接：把一個 session 的工作 (通常是額度用完)交給另一個 agent。
+//! Handoff: transfers a session's work (typically on quota exhaustion) to another agent.
 //!
-//! 做法參考 Orca 的「full handoff」：新 agent 以簡報當初始 prompt 啟動，舊的停止，不等結果。
-//! 差別是額度用完時舊 agent 已無法自己寫簡報，所以由 daemon 從事件狀態與 git 組出簡報。
+//! Inspired by Orca's "full handoff": the new agent starts with a briefing as its initial prompt, and the old one stops without waiting for results.
+//! The difference is that when quota is exhausted, the old agent can no longer write its own briefing, so the daemon assembles it from event state and git.
 
 use ertangle_core::{BusMessage, Role, Session, State, Target, Task};
 
-/// 簡報裡最多帶幾行最近的 transcript。
+/// Maximum number of recent transcript lines included in the briefing.
 const TAIL_LINES: usize = 40;
 
-/// 組出交接簡報。`git_summary` 是工作目錄的 status／diff stat／最近 commit。
+/// Builds a handoff briefing. `git_summary` contains the working directory's status / diff stat / recent commits.
 #[expect(
     clippy::too_many_arguments,
     reason = "交接簡報組裝函式需要多個來源狀態參數"
@@ -29,13 +29,13 @@ pub(crate) fn build_handoff_brief(
         .map(|t| t.iter().collect())
         .unwrap_or_default();
 
-    // prompt 在 transcript 裡以 `❯ ` (使用者) 或 `» [來源] ` (其他 agent／ertangle) 開頭，
-    // 多行的後續行縮排兩格。agent 建立的 session 原始任務來自父 session，也要算進來。
+    // Prompts in the transcript start with `❯ ` (user) or `» [source] ` (other agent / ertangle),
+    // with continuation lines indented by two spaces. Agent-spawned sessions have their original task from the parent session, which also counts.
     let mut prompts: Vec<String> = Vec::new();
     let mut skipping = false;
     for l in &lines {
         if let Some((from, first)) = ertangle_core::parse_prompt_line(l) {
-            // ertangle 自己的提醒／通知不是任務，略過 (後續行也一併略過)。
+            // ertangle's own reminders/notifications are not tasks; skip them (along with their continuation lines).
             if from == Some(ertangle_core::PROMPT_FROM_ERTANGLE) {
                 skipping = true;
                 continue;

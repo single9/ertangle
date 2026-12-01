@@ -1,10 +1,10 @@
-//! 連線傳輸 (Unix socket／TCP)與 client 端。
+//! Connection transport (Unix socket / TCP) and client side.
 
 use super::*;
 use tr::tr;
 
 // ---------------------------------------------------------------------------
-// 雙模連線傳輸 (Unix Socket + M5 TCP Remote)
+// Dual-mode connection transport (Unix Socket + M5 TCP Remote)
 // ---------------------------------------------------------------------------
 
 pub enum ConnStream {
@@ -47,7 +47,7 @@ impl Write for ConnStream {
 }
 
 // ---------------------------------------------------------------------------
-// Client (給 TUI / CLI / MCP 用)
+// Client (for TUI / CLI / MCP)
 // ---------------------------------------------------------------------------
 
 pub struct Client {
@@ -56,7 +56,7 @@ pub struct Client {
 }
 
 impl Client {
-    /// 連線至 daemon：若設定了 `ERTANGLE_REMOTE=<host:port>` 則走 TCP，否則走本地 Unix socket。
+    /// Connects to the daemon: uses TCP if `ERTANGLE_REMOTE=<host:port>` is set, otherwise uses the local Unix socket.
     pub fn connect() -> Result<Client> {
         let stream = if let Some(remote) = ertangle_core::env_var("ERTANGLE_REMOTE") {
             let tcp = TcpStream::connect(remote.trim())
@@ -73,7 +73,7 @@ impl Client {
         };
         let reader = BufReader::new(stream.try_clone()?);
         let mut client = Client { stream, reader };
-        // 若可取得遠端 token，在第一個請求前自動送出帶 token 的 Hello 驗證。
+        // If a remote token is available, automatically send Hello authentication before the first request.
         if let Some(token) = get_client_token() {
             client.send(&Request::Hello {
                 epoch: None,
@@ -85,7 +85,7 @@ impl Client {
         Ok(client)
     }
 
-    /// 連線至指定 TCP 位址的遠端 daemon。
+    /// Connects to a remote daemon at the specified TCP address.
     pub fn connect_tcp(addr: &str, token: Option<String>) -> Result<Client> {
         let tcp = TcpStream::connect(addr.trim())
             .with_context(|| tr!("無法連線遠端 daemon ({addr})", addr = addr))?;
@@ -110,7 +110,7 @@ impl Client {
         Ok(())
     }
 
-    /// 取得一個可獨立寫入的 stream (給需要「同時讀與寫」的 client，例如 TUI)。
+    /// Obtains an independently writable stream (for clients that need concurrent read and write, e.g. TUI).
     pub fn try_clone_stream(&self) -> Result<ConnStream> {
         Ok(self.stream.try_clone()?)
     }
@@ -124,12 +124,12 @@ impl Client {
     }
 }
 
-/// daemon 是否在跑。
+/// Whether the daemon is running.
 pub fn is_running() -> bool {
     Client::connect().is_ok()
 }
 
-/// 送一個請求到一個 stream (給持有寫入端的 client 用)。
+/// Sends a request to a stream (for clients holding the write half).
 pub fn send_request(stream: &mut ConnStream, req: &Request) -> Result<()> {
     let line = encode_line(req)?;
     stream.write_all(line.as_bytes())?;
@@ -137,7 +137,7 @@ pub fn send_request(stream: &mut ConnStream, req: &Request) -> Result<()> {
     Ok(())
 }
 
-/// 確保 daemon 在跑；不在就背景啟動它並等待 socket 就緒。
+/// Ensures the daemon is running; if not, starts it in the background and waits for the socket to be ready.
 pub fn ensure_daemon() -> Result<()> {
     if is_running() {
         return Ok(());
@@ -153,7 +153,7 @@ pub fn ensure_daemon() -> Result<()> {
     }
     let exe = crate::current_exe_path().with_context(|| tr!("取得自身執行檔路徑失敗"))?;
     let log_dir = state_dir();
-    // 建立日誌目錄，若已存在或建立失敗在開啟日誌檔時會一併處理
+    // Create the log directory; if it already exists or creation fails, it will be handled when opening the log file
     let _ = fs::create_dir_all(&log_dir);
     let log_path = log_dir.join("daemon.log");
     let err_file = OpenOptions::new()

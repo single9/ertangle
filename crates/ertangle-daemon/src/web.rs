@@ -1,5 +1,5 @@
-//! 同步 HTTP 與 RFC 6455 WebSocket 端點 (Web 版支援 / Web Companion)。
-//! 零外部 async/HTTP 框架相依性，直接以 `std::net::TcpListener` 與純 Rust 實作。
+//! Synchronous HTTP and RFC 6455 WebSocket endpoints (Web Companion).
+//! Zero external async/HTTP framework dependencies; implemented directly with `std::net::TcpListener` and pure Rust.
 
 pub mod qr;
 
@@ -22,8 +22,11 @@ use crate::Shared;
 const INDEX_HTML: &str = include_str!("web/index.html");
 const MANIFEST_JSON: &str = include_str!("web/manifest.json");
 
-/// 計算 SHA-1 雜湊值 (RFC 3174)。
-#[expect(clippy::chunks_exact_to_as_chunks, reason = "SHA-1 演算法標準實作")]
+/// Computes SHA-1 hash (RFC 3174).
+#[expect(
+    clippy::chunks_exact_to_as_chunks,
+    reason = "SHA-1 standard algorithm implementation"
+)]
 pub fn sha1(data: &[u8]) -> [u8; 20] {
     let mut h0: u32 = 0x67452301;
     let mut h1: u32 = 0xEFCDAB89;
@@ -100,14 +103,14 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
     out
 }
 
-/// 計算 WebSocket Accept 金鑰。
+/// Computes the WebSocket Accept key.
 pub fn compute_ws_accept(key: &str) -> String {
     let concat = format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
     let hash = sha1(concat.as_bytes());
     base64_encode(&hash)
 }
 
-/// 啟動 Web 版 HTTP/WebSocket 服務。
+/// Starts the Web HTTP/WebSocket server.
 pub(crate) fn start_web_server(
     shared: Arc<Shared>,
     addr: &str,
@@ -140,7 +143,7 @@ pub(crate) fn start_web_server(
 }
 
 fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
-    // macOS (BSD) 上 accept() 會繼承 listener 的 non-blocking 屬性，需明確設回阻塞模式。
+    // On macOS (BSD), accept() inherits the listener's non-blocking attribute; explicitly reset to blocking mode.
     stream.set_nonblocking(false)?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut first_line = String::new();
@@ -185,7 +188,7 @@ fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
         headers.push(line);
     }
 
-    // 1. CORS 預檢請求
+    // 1. CORS preflight request
     if method == "OPTIONS" {
         let resp = "HTTP/1.1 204 No Content\r\n\
                     Access-Control-Allow-Methods: GET, OPTIONS\r\n\
@@ -201,7 +204,7 @@ fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
         None => (path, None),
     };
 
-    // 2. WebSocket 升級請求
+    // 2. WebSocket upgrade request
     if method == "GET" && req_path == "/ws" && is_upgrade {
         if !is_allowed_ws_origin(origin.as_deref(), host.as_deref()) {
             let body = "Cross-origin WebSocket upgrade rejected";
@@ -235,12 +238,12 @@ fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
         return handle_ws_session(shared, stream, reader);
     }
 
-    // 3. 檔案內容檢視端點 (文字與圖片等)
+    // 3. File content viewer endpoint (text, images, etc.)
     if method == "GET" && (req_path == "/file" || req_path == "/api/file") {
         return serve_file(&shared, &mut stream, query_str, &headers);
     }
 
-    // 4. 靜態資源處理
+    // 4. Static asset handling
     match (method, req_path) {
         ("GET", "/") | ("GET", "/index.html") => {
             let resp = format!(
@@ -307,7 +310,7 @@ fn mime_type_for_path(path: &Path) -> &'static str {
         .unwrap_or_default();
 
     match ext.as_str() {
-        // 圖片
+        // Images
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
@@ -317,7 +320,7 @@ fn mime_type_for_path(path: &Path) -> &'static str {
         "bmp" => "image/bmp",
         "avif" => "image/avif",
 
-        // 程式碼與純文字
+        // Code and plain text
         "txt" | "log" => "text/plain; charset=utf-8",
         "md" | "markdown" => "text/markdown; charset=utf-8",
         "rs" => "text/plain; charset=utf-8",
@@ -334,13 +337,13 @@ fn mime_type_for_path(path: &Path) -> &'static str {
         "sql" => "text/plain; charset=utf-8",
         "diff" | "patch" => "text/plain; charset=utf-8",
 
-        // 文件
+        // Documents
         "pdf" => "application/pdf",
         _ => "application/octet-stream",
     }
 }
 
-/// 檢查 canonical 目標路徑是否位於任一被允許的根目錄下。
+/// Checks whether the canonical target path is under any allowed root directory.
 pub(crate) fn is_path_allowed(canonical_target: &Path, allowed_roots: &[PathBuf]) -> bool {
     allowed_roots
         .iter()
@@ -376,12 +379,12 @@ fn authority_port(auth: &str) -> Option<&str> {
     }
 }
 
-/// 驗證 WebSocket 升級請求的 `Origin` 標頭是否合法。
+/// Validates the `Origin` header of a WebSocket upgrade request.
 ///
-/// - 若 `Origin` 為 `None` 或空字串，視為非瀏覽器原生用戶端 (CLI / SDK)，允許連線。
-/// - 若 `Origin` 存在，擷取其 scheme 後的主機與埠號 (authority) 並與 `Host` 比較 (不分大小寫)。
-/// - 若 `Host` 為 `None`，僅允許 loopback authority (`localhost`, `127.0.0.1`, `[::1]`)。
-/// - 若兩者皆為 loopback，則允許匹配 (埠號一致或未指定)。
+/// - If `Origin` is `None` or empty, treat as a non-browser native client (CLI / SDK) and allow.
+/// - If `Origin` is present, extract its authority (host and port after scheme) and compare with `Host` (case-insensitive).
+/// - If `Host` is `None`, only allow loopback authorities (`localhost`, `127.0.0.1`, `[::1]`).
+/// - If both are loopback, allow if ports match or are unspecified.
 pub(crate) fn is_allowed_ws_origin(origin: Option<&str>, host: Option<&str>) -> bool {
     let Some(orig) = origin else {
         return true;
@@ -423,12 +426,12 @@ pub(crate) fn is_allowed_ws_origin(origin: Option<&str>, host: Option<&str>) -> 
     }
 }
 
-/// 允許讀取的圖片副檔名清單 (供 agent 目錄過濾使用)。
+/// Allowed image file extensions (used for filtering agent directories).
 pub(crate) const ALLOWED_IMAGE_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp", "avif",
 ];
 
-/// 檢查路徑是否具備允許的圖片副檔名。
+/// Checks whether the path has an allowed image extension.
 pub(crate) fn has_allowed_image_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
@@ -440,10 +443,10 @@ pub(crate) fn has_allowed_image_extension(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// 檢查目標檔案是否位於允許的目錄下。
+/// Checks whether the target file is under an allowed directory.
 ///
-/// - `allowed_roots`: 允許存取任何副檔名的根目錄 (工作區與 Antigravity brain)。
-/// - `image_only_roots`: 僅允許存取圖片副檔名 (`png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`, `ico`, `bmp`, `avif`) 的目錄。
+/// - `allowed_roots`: roots allowing any file extension (workspaces and Antigravity brain).
+/// - `image_only_roots`: roots allowing only image extensions (`png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`, `ico`, `bmp`, `avif`).
 pub(crate) fn is_file_access_allowed(
     canonical_target: &Path,
     allowed_roots: &[PathBuf],
@@ -738,7 +741,7 @@ fn handle_ws_session(
 ) -> Result<()> {
     let (tx, rx) = client_channel(write_stream.try_clone().ok().map(crate::ConnStream::Tcp));
 
-    // 發送通道 (Server -> WebSocket Client: 封裝為 Text Frame)
+    // Send channel (Server -> WebSocket Client: wrapped as Text Frame)
     let mut ws_writer = write_stream.try_clone()?;
     std::thread::spawn(move || {
         for frame in rx {
@@ -753,8 +756,8 @@ fn handle_ws_session(
         }
     });
 
-    // 接收迴圈 (WebSocket Client -> Server)
-    // 遠端連線必須經過 Token 認證
+    // Receive loop (WebSocket Client -> Server)
+    // Remote connections require token authentication
     let require_auth = shared.auth_token().is_some();
     let mut authenticated = !require_auth;
 
@@ -783,7 +786,7 @@ fn handle_ws_session(
                                     authenticated = true;
                                 } else {
                                     std::thread::sleep(AUTH_FAIL_DELAY);
-                                    // 認證失敗通知 client；若 WebSocket 已斷開則忽略
+                                    // Notify client of auth failure; ignore if WebSocket disconnected
                                     let _ = tx.send(Frame::error(tr!(
                                         "遠端認證失敗：請提供正確的 Token"
                                     )));
@@ -791,7 +794,7 @@ fn handle_ws_session(
                                 }
                             } else {
                                 std::thread::sleep(AUTH_FAIL_DELAY);
-                                // 認證失敗通知 client；若 WebSocket 已斷開則忽略
+                                // Notify client of auth failure; ignore if WebSocket disconnected
                                 let _ = tx.send(Frame::error(tr!(
                                     "未認證的連線：請先發送 Hello 帶 token"
                                 )));
@@ -801,19 +804,19 @@ fn handle_ws_session(
                         shared.handle(&tx, req);
                     }
                     Err(e) => {
-                        // JSON 解析錯誤通知 client；若 WebSocket 已斷開則忽略
+                        // Notify client of JSON parse error; ignore if WebSocket disconnected
                         let _ = tx.send(Frame::error(tr!("無法解析 JSON：{e}", e = e)));
                     }
                 }
             }
-            // Ping -> 回應 Pong
+            // Ping -> reply with Pong
             9 => {
-                // 回應 Pong 訊框；若 WebSocket 已斷開則忽略
+                // Send Pong frame; ignore if WebSocket disconnected
                 let _ = send_ws_frame(&mut write_stream, 10, &payload);
             }
             // Close frame
             8 => {
-                // 回應 Close 訊框；若 WebSocket 已斷開則忽略
+                // Send Close frame; ignore if WebSocket disconnected
                 let _ = send_ws_frame(&mut write_stream, 8, &[]);
                 break;
             }
@@ -826,7 +829,7 @@ fn handle_ws_session(
 
 pub(crate) const MAX_WS_PAYLOAD_LEN: usize = 30 * 1024 * 1024;
 
-/// 讀取單一 RFC 6455 WebSocket Frame。
+/// Reads a single RFC 6455 WebSocket frame.
 fn read_ws_frame<R: Read>(reader: &mut R) -> Result<(u8, Vec<u8>)> {
     let mut header = [0u8; 2];
     reader.read_exact(&mut header)?;
@@ -873,12 +876,12 @@ fn read_ws_frame<R: Read>(reader: &mut R) -> Result<(u8, Vec<u8>)> {
     Ok((opcode, payload))
 }
 
-/// 發送 RFC 6455 WebSocket Text Frame (未遮罩，符合伺服器端規範)。
+/// Sends an RFC 6455 WebSocket Text Frame (unmasked, per server specification).
 fn send_ws_text_frame<W: Write>(writer: &mut W, text: &str) -> Result<()> {
     send_ws_frame(writer, 1, text.as_bytes())
 }
 
-/// 發送 RFC 6455 Frame。
+/// Sends an RFC 6455 frame.
 fn send_ws_frame<W: Write>(writer: &mut W, opcode: u8, data: &[u8]) -> Result<()> {
     let mut header = Vec::with_capacity(10);
     // FIN (0x80) | Opcode
@@ -919,7 +922,7 @@ mod tests {
 
     #[test]
     fn test_ws_accept_known_key() {
-        // RFC 6455 範例金鑰
+        // RFC 6455 sample key
         let key = "dGhlIHNhbXBsZSBub25jZQ==";
         let accept = compute_ws_accept(key);
         assert_eq!(accept, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");

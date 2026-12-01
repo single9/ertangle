@@ -1,5 +1,5 @@
-//! 額度提醒與自動交接：額度快滿時在 session 上留下交接建議；額度用完且設定了
-//! `[handoff] auto = true` 時，自動交接給 `fallback` 裡第一個可用的 agent。
+//! Quota warnings and auto-handoff: leaves a handoff suggestion on sessions nearing quota;
+//! when quota is exhausted and `[handoff] auto = true`, automatically hands off to the first available agent in `fallback`.
 
 use std::sync::Arc;
 use tr::tr;
@@ -10,12 +10,12 @@ use crate::config::Config;
 use crate::paths::config_dir;
 use crate::{client_channel, lock, Shared};
 
-/// 預設的提醒門檻 (百分比)。
+/// Default warning threshold (percentage).
 pub(crate) const DEFAULT_WARN_PERCENT: f32 = 90.0;
-/// 自動交接最多串接幾次 (避免 A→B→A 無限循環)。
+/// Maximum chain depth for auto-handoff (prevents A -> B -> A infinite loops).
 const MAX_HANDOFF_DEPTH: usize = 3;
 
-/// 最吃緊的「尚未重置」視窗用量；全都已重置回傳 0。
+/// Highest usage among "not yet reset" windows; returns 0 if all windows have reset.
 pub(crate) fn live_pressure(q: &Quota, now_ms: u64) -> f32 {
     q.max_used_live(now_ms)
 }
@@ -24,8 +24,8 @@ fn is_inactive_window(q: &Quota, name: &str) -> bool {
     q.agent == "antigravity" && name.starts_with("3p-")
 }
 
-/// 送給 agent 的額度警告 (固定英文協定格式)。
-/// agent 自己回報「接近上限」(Claude `allowed_warning`) 時的提早提醒：比 `QUOTA_WARN` 溫和。
+/// Quota warning sent to agents (fixed English protocol format).
+/// Early notice when the agent itself reports "approaching limit" (Claude `allowed_warning`): milder than `QUOTA_WARN`.
 pub(crate) fn quota_notice_body(agent: &str, used: f32) -> String {
     format!(
         "QUOTA_NOTICE {agent} {used:.0}% (provider warning): avoid spawning new {agent} workers unless necessary (prefer other agents with available quota); finish current {agent} tasks and commit progress."
@@ -38,10 +38,10 @@ pub(crate) fn quota_warn_body(agent: &str, used: f32) -> String {
     )
 }
 
-/// 判斷某個 session 是否需要收到 `agent` 的額度警告 / 提醒：
-/// - 必須是 live 狀態。
-/// - `only_coordinators = true` (用於 `QUOTA_NOTICE`) 時，僅通知角色為 Coordinator 且 (自身是該 `agent`，或子樹內有 live 的該 `agent` session)。
-/// - `only_coordinators = false` (用於 `QUOTA_WARN`) 時，通知所有自身為該 `agent` 的 live session，以及子樹內有 live 的該 `agent` session 的 Coordinator。
+/// Determines whether a session should receive a quota warning/notice for `agent`:
+/// - Must be in a live state.
+/// - When `only_coordinators = true` (for `QUOTA_NOTICE`), notify only Coordinators that either are `agent` themselves or have a live `agent` session in their subtree.
+/// - When `only_coordinators = false` (for `QUOTA_WARN`), notify all live `agent` sessions and any Coordinator with a live `agent` session in its subtree.
 pub(crate) fn should_notify_quota(
     s: &ertangle_core::Session,
     all_sessions: &std::collections::BTreeMap<SessionId, ertangle_core::Session>,
@@ -62,7 +62,7 @@ pub(crate) fn should_notify_quota(
             if !other.status.is_live() || other.kind.id() != agent {
                 return false;
             }
-            // 沿著 parent 往上找是否屬於此 coordinator 的子樹
+            // Walk up `parent` to check if this belongs to the coordinator's subtree
             let mut cur = other.parent.as_deref();
             let mut depth = 0;
             while let Some(pid) = cur {
@@ -81,18 +81,18 @@ pub(crate) fn should_notify_quota(
     false
 }
 
-/// 子 agent spawn 前的額度檢查結果。
+/// Quota check result before spawning a child agent.
 #[derive(Debug, PartialEq)]
 pub(crate) enum SpawnQuota {
-    /// 沒問題；附簡短摘要 (查不到額度時為 `None`)。
+    /// Allowed; includes a short summary (`None` when quota info is unavailable).
     Ok(Option<String>),
-    /// 改用其他 agent。
+    /// Switch to another agent.
     Fallback(AgentKind, Option<String>, String),
-    /// 拒絕，附英文原因。
+    /// Rejected, with an English reason.
     Reject(String),
 }
 
-/// 決定 agent 自己 spawn 時該用哪個 agent：額度吃緊就換 `fallback`，沒得換就拒絕。
+/// Decides which agent to use when an agent spawns a child: switches to `fallback` if quota is tight, or rejects if none available.
 pub(crate) fn check_spawn_quota(
     kind: &AgentKind,
     quotas: &std::collections::BTreeMap<String, Quota>,
@@ -140,7 +140,7 @@ pub(crate) fn check_spawn_quota(
     ))
 }
 
-/// 從 `fallback`(`kind[:model]`)挑第一個可接手的：agent 不同於來源，且它的額度沒滿。
+/// Picks the first available handoff target from `fallback` (`kind[:model]`): must be a different agent from source and not at full quota.
 pub(crate) fn pick_fallback(
     fallback: &[String],
     source: &AgentKind,
@@ -153,7 +153,7 @@ pub(crate) fn pick_fallback(
             _ => (entry.as_str(), None),
         };
         let kind = AgentKind::parse(k)?;
-        // 同一個 agent 換 model 通常共用同一個帳號額度，沒有幫助。
+        // Switching models on the same agent usually shares the same account quota and does not help.
         if kind.id() == source.id() {
             return None;
         }
@@ -181,7 +181,7 @@ impl Shared {
         Config::load(&config_dir(), dir)
     }
 
-    /// `ingest` 在送出 `Event::Cost` 之後呼叫：檢查單一 session 與整棵樹的成本上限。
+    /// Called by `ingest` after emitting `Event::Cost`: checks per-session and tree-wide budget limits.
     pub(crate) fn check_budget(self: &Arc<Self>, sid: &SessionId) {
         let Some(s) = lock(&self.inner).state.sessions.get(sid).cloned() else {
             return;
@@ -192,7 +192,7 @@ impl Shared {
             .warn_percent
             .unwrap_or(crate::config::DEFAULT_BUDGET_WARN_PERCENT);
 
-        // 1) 單一 session 上限：沒有美金數字 (usd == 0 且有 token)時改看 session_tokens，否則看 USD。
+        // 1) Per-session limit: if no USD figure (usd == 0 with tokens present), check `session_tokens`; otherwise check USD.
         let total_tokens = s.cost.input_tokens.saturating_add(s.cost.output_tokens);
         let usd_limit = s
             .budget_usd
@@ -215,7 +215,7 @@ impl Shared {
                 }
                 if total_tokens >= tok_limit {
                     if let Some((_, ctl)) = self.control(sid) {
-                        // 取消已超額 session；若處理程序已結束則忽略
+                        // Cancel over-budget session; ignore if process has already exited
                         let _ = ctl.cancel();
                     }
                     self.emit(Event::SessionOverBudget {
@@ -243,7 +243,7 @@ impl Shared {
             }
             if spent >= limit {
                 if let Some((_, ctl)) = self.control(sid) {
-                    // 取消已超額 session；若處理程序已結束則忽略
+                    // Cancel over-budget session; ignore if process has already exited
                     let _ = ctl.cancel();
                 }
                 self.emit(Event::SessionOverBudget {
@@ -254,7 +254,7 @@ impl Shared {
             }
         }
 
-        // 2) 整棵樹的上限 (tree_usd)：從這個 session 往上找到根，加總整棵樹，超過時中斷樹裡所有 live 的 session。
+        // 2) Tree-wide limit (`tree_usd`): walk up from this session to the root, sum the entire tree, and cancel all live sessions in the tree if exceeded.
         if let Some(tree_limit) = cfg.limits.tree_usd.filter(|&l| l > 0.0) {
             let (tree_spent, to_stop) = {
                 let inner = lock(&self.inner);
@@ -274,7 +274,7 @@ impl Shared {
             };
             for (tid, already_over, ctl) in to_stop {
                 if let Some(ctl) = ctl {
-                    // 取消已超額 session；若處理程序已結束則忽略
+                    // Cancel over-budget session; ignore if process has already exited
                     let _ = ctl.cancel();
                 }
                 if !already_over {
@@ -288,7 +288,7 @@ impl Shared {
         }
     }
 
-    /// `ingest` 在額度事件之後呼叫。
+    /// Called by `ingest` after a quota event.
     pub(crate) fn react_to_quota(self: &Arc<Self>, event: &Event) {
         match event {
             Event::QuotaUpdated { quota } => self.warn_if_quota_high(quota),
@@ -301,7 +301,7 @@ impl Shared {
         Config::load(&config_dir(), cwd).handoff
     }
 
-    /// 用量越過門檻時，對該 agent 還在跑的 session 留下交接建議 (每次越線只提醒一次)。
+    /// Leaves a handoff suggestion on running sessions of `quota.agent` when usage crosses the threshold (notifies once per crossing).
     fn warn_if_quota_high(self: &Arc<Self>, quota: &Quota) {
         let now = now_millis();
         let cwd = self.default_cwd();
@@ -317,7 +317,7 @@ impl Shared {
                 lock_set(&self.quota_warned).remove(&notice_key);
                 return;
             }
-            // 還沒到門檻，但 agent 自己說快到上限了：只提醒 coordinator 一次，不動其他 session。
+            // Below threshold, but agent reports approaching limit: notify coordinator once, leave other sessions alone.
             if !lock_set(&self.quota_warned).insert(notice_key) {
                 return;
             }
@@ -333,7 +333,7 @@ impl Shared {
             };
             let body = quota_notice_body(&quota.agent, used);
             for rid in coordinators {
-                // 額度通知訊息派送失敗（如目標已不存在）則忽略
+                // Ignore quota notice delivery failure (e.g. target no longer exists)
                 let _ = self.deliver_message(
                     Some("ertangle".into()),
                     ertangle_core::Target::Direct(rid),
@@ -354,7 +354,7 @@ impl Shared {
             .filter(|s| s.kind.id() == quota.agent && s.status.is_live())
             .map(|s| s.id.clone())
             .collect();
-        // 即時通知：該 agent 的 session 與相關 coordinator (透過匯流排，能喚醒 ertangle_wait)。
+        // Immediate notification: sessions of this agent and related coordinators (via bus, capable of waking `ertangle_wait`).
         let recipients: Vec<SessionId> = {
             let inner = lock(&self.inner);
             inner
@@ -367,7 +367,7 @@ impl Shared {
         };
         let body = quota_warn_body(&quota.agent, used);
         for rid in recipients {
-            // 額度通知訊息派送失敗（如目標已不存在）則忽略
+            // Ignore quota notice delivery failure (e.g. target no longer exists)
             let _ = self.deliver_message(
                 Some("ertangle".into()),
                 ertangle_core::Target::Direct(rid),
@@ -388,7 +388,7 @@ impl Shared {
         }
     }
 
-    /// 額度用完時，若設定 `[handoff] auto = true` 就自動交接。
+    /// Automatically hands off when quota is exhausted and `[handoff] auto = true`.
     fn maybe_auto_handoff(self: &Arc<Self>, sid: &SessionId) {
         let Some(src) = lock(&self.inner).state.sessions.get(sid).cloned() else {
             return;
@@ -415,7 +415,7 @@ impl Shared {
         };
         let shared = self.clone();
         let sid = sid.clone();
-        // 交接會啟動新處理程序，不要卡住 ingest 執行緒。
+        // Handoff spawns a new process; do not block the ingest thread.
         std::thread::spawn(move || {
             let (tx, _rx) = client_channel(None);
             crate::handlers::session::handle_handoff(
@@ -557,7 +557,7 @@ mod tests {
     fn spawn_quota_ok_fallback_reject() {
         let claude = AgentKind::ClaudeCode;
         let mut quotas = BTreeMap::new();
-        // 沒有額度資料：放行、無摘要。
+        // No quota data: allow with no summary.
         assert_eq!(
             check_spawn_quota(&claude, &quotas, &[], 90.0, 0),
             SpawnQuota::Ok(None)
@@ -567,7 +567,7 @@ mod tests {
             SpawnQuota::Ok(Some(n)) => assert_eq!(n, "quota claude 72% (5h window)"),
             o => panic!("{o:?}"),
         }
-        // 吃緊且有 fallback：換 agent。
+        // Tight quota with fallback available: switch agent.
         quotas.insert("claude".into(), q("claude", 95.0, false, None));
         let fb = vec!["codex".to_string()];
         match check_spawn_quota(&claude, &quotas, &fb, 90.0, 0) {
@@ -577,7 +577,7 @@ mod tests {
             }
             o => panic!("{o:?}"),
         }
-        // 沒有 fallback：拒絕並附重置時間。
+        // No fallback: reject with reset time.
         quotas.insert("claude".into(), q("claude", 100.0, true, Some(3_600_000)));
         match check_spawn_quota(&claude, &quotas, &[], 90.0, 0) {
             SpawnQuota::Reject(e) => {

@@ -1,4 +1,4 @@
-//! 訊息匯流排：防呆斷路器、waiter、訊息投遞與 mailbox 後備。
+//! Message bus: circuit breaker, waiters, message delivery, and mailbox fallback.
 
 use super::*;
 use tr::tr;
@@ -13,7 +13,7 @@ fn quota_exhausted(state: &ertangle_core::State, sid: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// 防呆：速率限制與迴圈偵測
+// Safeguards: rate limiting and loop detection
 // ---------------------------------------------------------------------------
 
 #[derive(Default)]
@@ -23,7 +23,7 @@ pub(crate) struct PairStats {
     timestamps_ms: VecDeque<u64>,
 }
 
-/// 針對每對 `(from, to)` 檢查是否發生無限迴圈或訊息風暴。
+/// Tracks each `(from, to)` pair for infinite loops or message storms.
 #[derive(Default)]
 pub struct BusGuard {
     pairs: HashMap<(String, String), PairStats>,
@@ -41,7 +41,7 @@ impl BusGuard {
             .entry((from.to_string(), to_key.clone()))
             .or_default();
 
-        // 1) 速率限制：滑動 60 秒視窗。
+        // 1) Rate limiting: sliding 60-second window.
         while let Some(&front) = entry.timestamps_ms.front() {
             if now_ms.saturating_sub(front) > 60_000 {
                 entry.timestamps_ms.pop_front();
@@ -61,7 +61,7 @@ impl BusGuard {
             );
         }
 
-        // 2) 迴圈偵測：連續相同內容達 LOOP_REPEAT_CAP 次即斷路。
+        // 2) Loop detection: trip circuit breaker after LOOP_REPEAT_CAP consecutive identical bodies.
         if !body.is_empty() && entry.last_body == body {
             if entry.repeat_count >= LOOP_REPEAT_CAP {
                 bail!(
@@ -85,15 +85,15 @@ impl BusGuard {
     }
 }
 
-/// 哪些訊息種類值得主動叫醒閒置的收件者。
+/// Which message kinds should actively wake an idle recipient.
 ///
-/// `Status` 與 `Artifact` 屬於被動資訊 (更新狀態、分享產出)，留在收件匣即可；
-/// 其餘 (chat / handoff / question / answer)都代表對方可能需要動作。
+/// `Status` and `Artifact` are passive info (status updates, artifact sharing) that can stay in the inbox;
+/// all others (`chat` / `handoff` / `question` / `answer`) indicate the recipient may need to act.
 pub(crate) fn kind_wakes_recipient(kind: MsgKind) -> bool {
     !matches!(kind, MsgKind::Status | MsgKind::Artifact)
 }
 
-/// 阻塞等待訊息的註冊項 (`BusWait` / `ertangle_wait` / `ertangle_ask`)。
+/// Registration entry for blocking message waits (`BusWait` / `ertangle_wait` / `ertangle_ask`).
 pub(crate) struct Waiter {
     pub(crate) session: SessionId,
     pub(crate) from: Option<SessionId>,
@@ -141,7 +141,7 @@ impl Shared {
         body: String,
         reply_to: Option<MsgId>,
     ) {
-        // 已交接的收件者會改投給接手者 (T24)，超限判斷要看實際收件者 (T25)。
+        // Handed-off recipients are rerouted to their successor (T24); budget checks apply to the actual recipient (T25).
         let (over_budget_target, quota_blocked_target) = match &to {
             Target::Direct(t) => {
                 let inner = lock(&self.inner);
@@ -202,18 +202,18 @@ impl Shared {
         }
     }
 
-    /// 把訊息送進匯流排：防呆檢查、喚醒阻塞中的 waiter、寫入各 session 的
-    /// mailbox，並主動叫醒閒置 (`Idle`)或休眠 (`Sleeping`)的收件者。
+    /// Delivers a message onto the bus: runs safeguards, wakes blocking waiters, appends to each session's
+    /// mailbox, and actively wakes `Idle` or `Sleeping` recipients.
     ///
-    /// 喚醒規則：
-    /// * 直接訊息 (`Direct`)與廣播／頻道 (`Broadcast` / `Channel`)都會喚醒收件者。
-    /// * 只喚醒狀態為 `Idle` / `Sleeping` 的 session；`Busy` 代表正在工作，
-    ///   訊息留在收件匣，並記入 `pending_nudge`：該 session 回到 `Idle`、
-    ///   且排隊的 prompt (T19)送完後，由 [`Self::nudge_unread_if_idle`] 把
-    ///   仍未讀的訊息合併成一則提醒 (每則訊息只提醒一次；已被 waiter 取走或
-    ///   `ertangle_inbox` 讀過的、`over_budget` 的 session 不提醒)。
-    /// * 已經透過 `ertangle_wait` / `ertangle_ask` 取得訊息的 session 不重複打擾。
-    /// * `Status` / `Artifact` 屬於被動資訊，不主動喚醒任何人。
+    /// Wake rules:
+    /// * Direct messages (`Direct`) and broadcast/channel messages (`Broadcast` / `Channel`) wake recipients.
+    /// * Only `Idle` / `Sleeping` sessions are woken; `Busy` means currently working, so the message stays in
+    ///   the inbox and is recorded in `pending_nudge`: once the session returns to `Idle` and queued prompts
+    ///   (T19) have drained, [`Self::nudge_unread_if_idle`] merges any still-unread messages into a single nudge
+    ///   (each message is nudged at most once; messages already consumed by a waiter or `ertangle_inbox`, or
+    ///   sessions that are `over_budget`, are skipped).
+    /// * Sessions already receiving the message via `ertangle_wait` / `ertangle_ask` are not nudged again.
+    /// * `Status` / `Artifact` are passive info and never actively wake anyone.
     pub(crate) fn deliver_message(
         self: &Arc<Self>,
         from: Option<SessionId>,
@@ -226,10 +226,11 @@ impl Shared {
             .map(|(id, _)| id)
     }
 
-    /// 同 [`Self::deliver_message`]，另回傳投遞路徑的說明 (改投給接手者、收件者已結束等)。
+    /// Like [`Self::deliver_message`], but also returns a delivery note (rerouted to successor, recipient ended, etc.).
     ///
-    /// 直接訊息的收件者若已結束且已被交接，改投給 [`State::successor_of`] 的結果，
-    /// body 開頭註明原收件者；已結束又沒有接手者時仍照常投遞 (留作紀錄)，但說明不會被讀取。
+    /// If a direct message's recipient has ended and been handed off, it is rerouted to [`State::successor_of`]
+    /// with the original recipient noted at the start of the body; if ended with no successor, it is still delivered
+    /// (for the record) with a note that it will not be read.
     pub(crate) fn deliver_message_noted(
         self: &Arc<Self>,
         from: Option<SessionId>,
@@ -380,7 +381,7 @@ impl Shared {
         }
 
         for (cwd, sid) in mailbox_dirs {
-            // 信箱追加失敗不中斷訊息傳遞
+            // Do not interrupt message delivery if appending to the mailbox fails
             let _ = append_mailbox(&cwd, &sid, &message);
         }
 
@@ -401,17 +402,17 @@ impl Shared {
                 message.kind.id(),
                 message.body,
             );
-            // 喚醒提示送出失敗（如處理程序已結束）則忽略
+            // Ignore nudge send failure (e.g. process has already exited)
             let _ = ctl.send_input(&nudge);
         }
 
         Ok((msg_id, route_notes))
     }
 
-    /// 回到 `Idle` 時，把忙碌期間收到、至今仍未讀的訊息合併成一則提醒 prompt (T25)。
+    /// On returning to `Idle`, merges messages received while busy that are still unread into a single nudge prompt (T25).
     ///
-    /// 已被 `inbox_cursors` 涵蓋 (waiter 取走或 `ertangle_inbox` 讀過)的不提醒；
-    /// `over_budget` 的 session 保留記錄不送，調高上限後下一次回到 `Idle` 再補。
+    /// Messages already covered by `inbox_cursors` (consumed by a waiter or read via `ertangle_inbox`) are skipped;
+    /// `over_budget` sessions keep their pending record without sending, and will be nudged on the next `Idle` after raising the limit.
     pub(crate) fn nudge_unread_if_idle(self: &Arc<Self>, sid: &SessionId) {
         let (ids, text) = {
             let mut inner = lock(&self.inner);
@@ -543,7 +544,7 @@ impl Shared {
     }
 }
 
-/// 機制 C 後備：把收到的訊息附加到 `<cwd>/.ertangle/mailbox/<session>.jsonl`。
+/// Mechanism C fallback: appends received messages to `<cwd>/.ertangle/mailbox/<session>.jsonl`.
 pub(crate) fn append_mailbox(cwd: &Path, session: &str, msg: &BusMessage) -> Result<()> {
     let dir = cwd.join(".ertangle").join("mailbox");
     fs::create_dir_all(&dir)?;

@@ -1,4 +1,4 @@
-//! Session 生命週期與控制請求處理 (Spawn、Prompt、Kill、Sleep、Wake、Permission 等)。
+//! Session lifecycle and control request handlers (Spawn, Prompt, Kill, Sleep, Wake, Permission, etc.).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -28,7 +28,7 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
         .cwd
         .as_ref()
         .map(PathBuf::from)
-        // 沒指定就沿用父 session 所在的專案，最後才是 daemon 啟動的目錄。
+        // If unspecified, inherit the parent session's project; finally fall back to the daemon's startup directory.
         .or_else(|| {
             let pid = shared.resolve_session(spawn.parent.as_ref()?);
             lock(&shared.inner)
@@ -40,7 +40,7 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
         .unwrap_or_else(|| shared.default_cwd());
     let mut branch = None;
     let mut repo_root = None;
-    // 交接：沿用來源 session 的工作目錄、分支與 repo (不建立新 worktree)。
+    // Handoff: reuse the source session's working directory, branch, and repo (do not create a new worktree).
     if let Some(src) = &spawn.inherit_from {
         let sid = shared.resolve_session(src);
         if let Some(s) = lock(&shared.inner).state.sessions.get(&sid) {
@@ -71,7 +71,7 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
         .label
         .clone()
         .unwrap_or_else(|| format!("{}/{}", role.id(), id.get(4..8).unwrap_or(&id)));
-    // worker_order 依額度略過已達上限或警告中的 agent，再回退到既有解析順序。
+    // `worker_order` skips agents that are over or near quota, then falls back to the existing resolution order.
     let parent_kind = parent.as_ref().and_then(|pid| {
         lock(&shared.inner)
             .state
@@ -110,11 +110,11 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
         spawn.permission,
     );
 
-    // agent 自己建立 session：先檢查 model／effort 是否超出免確認範圍 (避免自動開出高消耗的 session)。
+    // Agent-spawned session: check if model/effort exceeds the no-confirm allowlist (avoid auto-spawning high-cost sessions).
     let mut spawn_note: Option<String> = None;
     let mut spawn = spawn;
     if parent.is_some() && spawn.inherit_from.is_none() {
-        // 額度吃緊：換 fallback agent 或直接拒絕，避免工作做到一半被額度打斷。
+        // Tight quota: switch to a fallback agent or reject directly to avoid mid-task quota interruption.
         let quotas = spawn_quotas.unwrap_or_default();
         match crate::quota_watch::check_spawn_quota(
             &kind,
@@ -184,7 +184,7 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
                 reasons,
             } = check
             {
-                // confirm = never：effort 調降，model 直接拒絕。
+                // confirm = never: downgrade effort, reject model directly.
                 if model_not_allowed {
                     let _ = reply.send(Frame::error(tr!(
                         "{reasons} (agent_spawn.confirm = never)",
@@ -205,7 +205,7 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
         }
     }
 
-    // 有 parent 時檢查子 agent 層數、同時執行數與整棵樹成本上限。
+    // When `parent` is set, check child agent depth, concurrency, and tree-wide budget limits.
     let mut parent_remaining_usd: Option<f64> = None;
     if let Some(pid) = &parent {
         let inner = lock(&shared.inner);
@@ -276,7 +276,7 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
         }
     }
 
-    // agent 自己建立的 session 預設用 worktree (`[agent_spawn] worktree`)；不在 git repo 內就略過。
+    // Agent-spawned sessions use a worktree by default (`[agent_spawn] worktree`); skip if not inside a git repo.
     let forced_worktree = parent.is_some()
         && spawn.inherit_from.is_none()
         && cfg.agent_spawn.worktree()
@@ -296,7 +296,7 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
         }
     }
 
-    // 子 agent 的權限不得高於父 session 與設定的上限 (防呆，不是安全邊界)。
+    // Child agent permission cannot exceed parent session or configured cap (safeguard, not a security boundary).
     let mut permission = resolved.permission;
     let mut downgraded = None;
     if let Some(pid) = &parent {
@@ -318,7 +318,7 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
         }
     }
 
-    // 解析此 session 的實際成本上限；子 agent 的上限不得高於設定與父 session 剩餘額度。
+    // Resolve effective budget limit for this session; child limit cannot exceed config or parent's remaining budget.
     let mut budget_usd = cfg.resolve_budget_usd(&role, spawn.budget_usd);
     if parent.is_some() {
         if let Some(cfg_cap) = resolved.session_usd {
@@ -368,7 +368,7 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
         resolved,
         permission,
         prompt: spawn.prompt.clone(),
-        // 交接簡報是 ertangle 組的；agent 建立的 session 初始 prompt 來自父 session；其餘是使用者。
+        // Handoff briefings are built by ertangle; agent-spawned sessions get their initial prompt from parent; otherwise from user.
         prompt_from: if spawn.inherit_from.is_some() {
             Some(ertangle_core::PROMPT_FROM_ERTANGLE.to_string())
         } else {
@@ -380,14 +380,14 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
     };
     match launch_session(shared, launch) {
         Ok(()) => {
-            // 交接：把舊 session 的匯流排身分移交給新 session (之後送給舊 session 的訊息改投這裡)。
+            // Handoff: transfer the old session's bus identity to the new session (future messages to the old session reroute here).
             if let Some(src) = &spawn.inherit_from {
                 let from = shared.resolve_session(src);
                 shared.emit(Event::SessionHandedOff {
                     from: from.clone(),
                     to: id.clone(),
                 });
-                // 舊 session 還沒提醒的未讀訊息已列在交接簡報裡，不再另外提醒接手者 (T25)。
+                // Unread messages from the old session are already included in the handoff briefing; do not nudge the successor again (T25).
                 lock(&shared.inner).pending_nudge.remove(&from);
             }
             let mut note = tr!("已建立 session {id}", id = id);
@@ -410,15 +410,15 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
             let _ = reply.send(Frame::ok_note(note));
         }
         Err(e) => {
-            // 啟動失敗：不留殘影。剛建立的 worktree 與分支一併清掉，session 直接移除。
-            // 交接時 worktree 屬於來源 session，不能因為新 agent 啟動失敗就刪掉。
+            // Launch failed: leave no trace. Clean up the newly created worktree and branch, and remove the session.
+            // During handoff, the worktree belongs to the source session and must not be deleted just because the new agent failed to start.
             if session.branch.is_some() && spawn.inherit_from.is_none() {
                 let repo = session
                     .repo_root
                     .as_deref()
                     .map(PathBuf::from)
                     .unwrap_or_else(|| shared.default_cwd());
-                // 清理建立失敗的 worktree，若目錄不存在則忽略
+                // Clean up failed worktree; ignore if directory does not exist
                 let _ = crate::git::remove_worktree(&repo, &session, true);
             }
             shared.emit(Event::SessionRemoved {
@@ -429,7 +429,7 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
     }
 }
 
-/// 啟動 (或接續)一個 agent 處理程序所需的資訊；`Session` 本身必須已經在 state 裡。
+/// Information needed to launch (or resume) an agent process; `Session` itself must already exist in state.
 struct Launch {
     id: String,
     kind: ertangle_core::AgentKind,
@@ -438,17 +438,17 @@ struct Launch {
     resolved: config::Resolved,
     permission: ertangle_core::PermissionPolicy,
     prompt: Option<String>,
-    /// 初始 prompt 的來源 (`UserPrompt.from`)：`None` = 使用者。
+    /// Source of initial prompt (`UserPrompt.from`): `None` = user.
     prompt_from: Option<String>,
     attachments: Vec<ertangle_core::Attachment>,
-    /// 接續用的 agent 原生對話 id；`None` 表示開新對話。
+    /// Native agent conversation ID for resuming; `None` starts a fresh conversation.
     resume: Option<String>,
-    /// 接續前已累計的成本：agent 的成本是處理程序內累計時，新處理程序回報的數字要加上這個基底。
+    /// Cost accumulated before resume: when an agent's cost is per-process cumulative, the new process adds this base.
     cost_base: Cost,
 }
 
-/// spawn 與 resume 共用：組 `SessionSpec` → 啟動 adapter → 登記 `SessionEntry` → 起 ingest 執行緒。
-/// 成功時送出 `Idle` (以及初始 prompt 的回顯)；失敗時不動 state，由呼叫端決定怎麼收尾。
+/// Shared by spawn and resume: builds `SessionSpec` -> starts adapter -> registers `SessionEntry` -> spawns ingest thread.
+/// Emits `Idle` (and initial prompt echo) on success; leaves state untouched on failure so the caller decides how to clean up.
 fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
     let Launch {
         id,
@@ -463,12 +463,12 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
         resume,
         cost_base,
     } = launch;
-    // 協作說明 (T20)：spawn 與 resume 都重新組，接續時 agent 的系統提示不會保留上一次的。
+    // Collaboration instructions (T20): rebuilt on both spawn and resume, since resumed agents do not retain the previous system prompt.
     let system_append = {
         let inner = lock(&shared.inner);
         crate::collab::for_session(&inner.state, &id, &config_dir(), &cwd)
     };
-    // 升級後舊 daemon 的 `current_exe()` 帶 ` (deleted)`，agent 的 MCP server 會因此啟動失敗。
+    // After an upgrade, the old daemon's `current_exe()` has ` (deleted)`, which causes the agent's MCP server to fail to start.
     let mcp_exe = crate::current_exe_path().ok();
     let mut env = vec![
         ("ERTANGLE_SESSION".to_string(), id.clone()),
@@ -519,8 +519,8 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
         }
     }
 
-    // worktree 裡的 agent 共用一個 cargo target：不必各編一份，cargo 的目錄鎖也讓多個 worker 的
-    // 編譯／測試自動排隊，不會同時吃滿 CPU。放在 resolved.env 之前，設定檔可以覆寫。
+    // Agents in worktrees share a single cargo target: avoids redundant builds, and cargo's directory lock
+    // serializes builds/tests across workers without saturating CPU. Placed before `resolved.env` so config can override it.
     if config::Config::load(&config_dir(), &cwd)
         .agent_spawn
         .shared_cargo_target()
@@ -565,7 +565,7 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
     let transport = ctl.transport().to_string();
     let run = new_id("run");
     {
-        // 先登記再送 Idle：舊處理程序遲到的事件從這一刻起就會被擋掉 (見下方的 ingest 執行緒)。
+        // Register before emitting Idle: late events from an old process are blocked from this moment on (see ingest thread below).
         let mut inner = lock(&shared.inner);
         if let Some(s) = inner.state.sessions.get_mut(&id) {
             s.transport = transport.clone();
@@ -600,8 +600,8 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
     let shared_worker = shared.clone();
     std::thread::spawn(move || {
         for mut ev in rx {
-            // 這個 session 已被接續成另一個處理程序：舊處理程序遲到的事件 (尤其是 Exited)不能再套用，
-            // 否則會把剛接回來的 session 標成結束並拿掉新的控制把手。
+            // This session was resumed into a new process: late events (especially `Exited`) from the old process must not be applied,
+            // otherwise the newly resumed session would be marked exited and lose its new control handle.
             let superseded = lock(&shared_worker.inner)
                 .sessions
                 .get(&id)
@@ -620,7 +620,7 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 接續：讓已結束或已封存的 session 用 agent 原生的對話 id 接回原對話，沿用同一個 ertangle session id。
+/// Resume: reconnects an exited or archived session to its original native agent conversation under the same ertangle session id.
 pub(crate) fn resume_session(
     shared: &Arc<Shared>,
     sid_or_label: &str,
@@ -671,7 +671,7 @@ pub(crate) fn resume_session(
             );
         }
     }
-    // 交接後新舊 session 共用同一個 worktree；不要讓兩個 agent 同時改同一個目錄。
+    // After handoff, old and new sessions share a worktree; prevent two agents from editing the same directory concurrently.
     if let Some(user) = s
         .branch
         .as_ref()
@@ -686,7 +686,7 @@ pub(crate) fn resume_session(
             )
         );
     }
-    // bin、args、env、工具限制重新讀設定；model 與權限以這個 session 原本的為準。
+    // Reload bin, args, env, and tool limits from config; keep the session's original model and permission.
     let mut resolved = config::Config::load(&config_dir(), &cwd).resolve(
         &s.kind,
         &s.role,
@@ -696,7 +696,7 @@ pub(crate) fn resume_session(
         Some(s.permission),
     );
     resolved.permission = s.permission;
-    // 只有 Claude 的成本是處理程序內累計 (新處理程序從 0 算)；Codex 回報的是 thread 累計的 token。
+    // Only Claude reports cost per-process cumulatively (new process starts at 0); Codex reports thread-cumulative tokens.
     let cost_base = if matches!(s.kind, ertangle_core::AgentKind::ClaudeCode) {
         s.cost
     } else {
@@ -725,7 +725,7 @@ pub(crate) fn resume_session(
         }
         return Err(e);
     }
-    // 清掉「可用 :resume 接續」之類的舊說明。
+    // Clear stale notes such as "resumable via :resume".
     if s.status_note.is_some() {
         shared.emit(Event::SessionNote {
             session: sid,
@@ -755,8 +755,8 @@ pub(crate) fn handle_resume(
     }
 }
 
-/// 重設上下文：殺掉 agent 處理程序，以全新原生對話 (不帶 resume) 在同一個 ertangle session id 下重啟。
-/// 忙碌或等待核准時除非 `force` 否則拒絕；成功回傳 label。
+/// Reset context: kills the agent process and restarts with a fresh native conversation (without resume) under the same ertangle session id.
+/// Rejected while busy or awaiting approval unless `force` is set; returns the label on success.
 pub(crate) fn clear_session(
     shared: &Arc<Shared>,
     session: &str,
@@ -796,9 +796,9 @@ pub(crate) fn clear_session(
         );
     }
     shared.wake_if_sleeping(&sid, &ctl);
-    // 清除 session 時終止舊處理程序，忽略終止錯誤
+    // Kill old process on session clear; ignore kill error
     let _ = ctl.kill();
-    // 先拿掉控制把手：舊處理程序遲到的事件 (含 Exited)會被 launch_session 的 run 世代檢查擋掉。
+    // Remove control handle first: late events (including `Exited`) from the old process will be blocked by `launch_session`'s run generation check.
     lock(&shared.inner).sessions.remove(&sid);
     shared.emit(Event::SessionCleared {
         session: sid.clone(),
@@ -830,7 +830,7 @@ pub(crate) fn clear_session(
         cost_base: Default::default(),
     };
     if let Err(e) = launch_session(shared, launch) {
-        // 舊處理程序已死、新的起不來：標成結束，避免留下假的 live session。
+        // Old process is dead and new one failed to start: mark as exited to avoid leaving a phantom live session.
         shared.emit(Event::SessionExited {
             session: sid,
             code: None,
@@ -862,7 +862,7 @@ pub(crate) fn handle_clear(shared: &Arc<Shared>, reply: &ClientTx, session: Stri
     }
 }
 
-/// 實際送出一則 prompt 給目標 session (由 `handle_prompt` 與佇列自動送出共用)。
+/// Actually sends a prompt to the target session (shared by `handle_prompt` and queue auto-dispatch).
 pub(crate) fn send_prompt(
     shared: &Arc<Shared>,
     sid: &str,
@@ -935,7 +935,7 @@ pub(crate) fn handle_prompt(
         let _ = reply.send(Frame::error(msg));
         return;
     };
-    // 超過成本上限 (T17)：立即送出與排隊都拒絕，已在佇列裡的保留到調高上限。
+    // Over budget (T17): reject both immediate sends and queuing; already-queued items stay until the limit is raised.
     if let Some(s) = lock(&shared.inner)
         .state
         .sessions
@@ -1101,7 +1101,7 @@ pub(crate) fn run_shell_in_timeout(
     let out_reader = std::thread::spawn(move || {
         let mut bytes = Vec::new();
         if let Some(mut pipe) = stdout {
-            // 讀取管線剩餘資料至 EOF，若管線已關閉或中斷則忽略
+            // Drain remaining pipe data to EOF; ignore if pipe closed or broken
             let _ = pipe.read_to_end(&mut bytes);
         }
         bytes
@@ -1109,7 +1109,7 @@ pub(crate) fn run_shell_in_timeout(
     let err_reader = std::thread::spawn(move || {
         let mut bytes = Vec::new();
         if let Some(mut pipe) = stderr {
-            // 讀取管線剩餘資料至 EOF，若管線已關閉或中斷則忽略
+            // Drain remaining pipe data to EOF; ignore if pipe closed or broken
             let _ = pipe.read_to_end(&mut bytes);
         }
         bytes
@@ -1124,13 +1124,13 @@ pub(crate) fn run_shell_in_timeout(
                 #[cfg(unix)]
                 {
                     if ertangle_adapter::signal_pgid(child.id(), "-KILL").is_err() {
-                        // 指令逾時強制終止子處理程序，忽略終止結果
+                        // Force-kill child process on command timeout; ignore kill result
                         let _ = child.kill();
                     }
                 }
                 #[cfg(not(unix))]
                 {
-                    // 指令逾時強制終止子處理程序，忽略終止結果
+                    // Force-kill child process on command timeout; ignore kill result
                     let _ = child.kill();
                 }
                 break child.wait().ok();
@@ -1316,7 +1316,7 @@ pub(crate) fn handle_queue_pop(shared: &Arc<Shared>, reply: &ClientTx, session: 
     }
 }
 
-/// transcript 的 prompt 回顯：原文後面接上每個附件的一行摘要。
+/// Prompt echo for the transcript: original text followed by a one-line summary for each attachment.
 fn with_attachment_summary(text: &str, atts: &[ertangle_core::Attachment]) -> String {
     let mut out = text.to_string();
     for a in atts {
@@ -1326,7 +1326,7 @@ fn with_attachment_summary(text: &str, atts: &[ertangle_core::Attachment]) -> St
     out
 }
 
-/// 交接：停掉舊 session、組簡報、讓新 agent 沿用同一個工作目錄接手。
+/// Handoff: stops the old session, builds a briefing, and hands off to a new agent reusing the same working directory.
 #[expect(
     clippy::too_many_arguments,
     reason = "處理交接處理程序需要多項設定與狀態參數"
@@ -1369,7 +1369,7 @@ pub(crate) fn handle_handoff(
     };
     let role_changed = new_role != old_role;
 
-    // 檢查降級防護 (Decision 6)：coordinator 降級且仍有執行中子 session 時，未給 force 則拒絕
+    // Check demotion guard (Decision 6): reject demoting a coordinator with live child sessions unless `force` is set
     let live_children: Vec<Session> = {
         let inner = lock(&shared.inner);
         inner
@@ -1391,8 +1391,8 @@ pub(crate) fn handle_handoff(
         return;
     }
 
-    // 晉升 worker 為 coordinator (Decision 5)：
-    // 指派給舊 session 的未完成任務退回 todo (無負責人)，並送 TASK_BLOCKED 給舊 parent
+    // Promote worker to coordinator (Decision 5):
+    // unfinished tasks assigned to the old session return to `todo` (unassigned), and send `TASK_BLOCKED` to the old parent
     if role_changed && new_role == Role::Coordinator {
         if let Some(parent_id) = &old_parent {
             let open_tasks: Vec<Task> = {
@@ -1411,7 +1411,7 @@ pub(crate) fn handle_handoff(
                 task.updated_ms = now_millis();
                 shared.emit(Event::TaskChanged { task: task.clone() });
                 let body = format!("TASK_BLOCKED {} promoted to coordinator by user", task.id);
-                // 提拔 session 為 coordinator 時通知父層，若父層已不存在則忽略
+                // Notify parent when promoting session to coordinator; ignore if parent no longer exists
                 let _ = shared.deliver_message(
                     Some(sid.clone()),
                     Target::Direct(parent_id.clone()),
@@ -1423,9 +1423,9 @@ pub(crate) fn handle_handoff(
         }
     }
 
-    // 舊 agent 還在跑就先停掉，避免兩個 agent 同時改同一個目錄。
+    // Stop the old agent if still running so two agents do not edit the same directory concurrently.
     if let Some((_, ctl)) = shared.control(&sid) {
-        // 提拔前終止舊 agent 處理程序，忽略終止錯誤
+        // Kill old agent process before promotion; ignore kill error
         let _ = ctl.kill();
         shared.emit(Event::SessionExited {
             session: sid.clone(),
@@ -1499,8 +1499,8 @@ pub(crate) fn handle_handoff(
         });
     }
 
-    // 權限繼承 (Decision 4)：角色變更時不繼承 (包含手動 bypass)，交由 handle_spawn 依新角色重新解析；
-    // 角色不變的交接 (含額度自動交接) 維持原本的權限。
+    // Permission inheritance (Decision 4): do not inherit on role change (including manual bypass); let `handle_spawn` re-resolve for the new role;
+    // handoffs without role change (including auto quota handoff) preserve the existing permission.
     let permission = if role_changed {
         None
     } else {
@@ -1564,8 +1564,8 @@ pub(crate) fn handle_budget(
         session: sid.clone(),
         budget_usd: Some(budget_usd),
     });
-    // 超限期間保留的排隊 prompt (T19)在這裡恢復送出。
-    // 佇列沒有送出東西時，補提醒超限期間累積的未讀訊息 (T25)。
+    // Resume sending queued prompts held while over budget (T19).
+    // If the queue sent nothing, nudge unread messages accumulated while over budget (T25).
     if !shared.flush_queue_if_idle(&sid) {
         shared.nudge_unread_if_idle(&sid);
     }
@@ -1579,7 +1579,7 @@ pub(crate) fn handle_budget(
 pub(crate) fn handle_cancel(shared: &Arc<Shared>, reply: &ClientTx, session: String) {
     match shared.control(&session) {
         Some((_, ctl)) => {
-            // 取消 session 執行；若處理程序已結束則忽略
+            // Cancel session execution; ignore if process has already exited
             let _ = ctl.cancel();
             let _ = reply.send(Frame::ok());
         }
@@ -1606,8 +1606,8 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
         let _ = reply.send(Frame::error(tr!("session 仍在執行，請先結束 (kill)")));
         return;
     }
-    // 共用 worktree 檢查只對有 branch 的 session 有意義：一般 session 共用主 repo 的
-    // cwd 是正常情況，移除紀錄不會動到任何檔案，不該因此被另一個執行中的 session 擋下。
+    // Shared worktree check only applies to sessions with a branch: regular sessions sharing the main repo's
+    // cwd is normal, and removing a record touches no files so it should not be blocked by another running session.
     if s.branch.is_some() {
         if let Some(user) = shared.cwd_in_use_by_other(&s) {
             let _ = reply.send(Frame::error(tr!(
@@ -1617,7 +1617,7 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
             return;
         }
     }
-    // 共用 worktree (handoff)：還有其他 session 參照時只移除紀錄，worktree 與分支留給最後一個。
+    // Shared worktree (handoff): only remove the record while other sessions still reference it; leave worktree and branch for the last one.
     let sharers = if s.branch.is_some() {
         shared.cwd_shared_with(&s)
     } else {
@@ -1667,10 +1667,10 @@ pub(crate) fn stop_session(
     session: &str,
 ) -> Option<ertangle_core::SessionId> {
     let (sid, ctl) = shared.control(session)?;
-    // 終止 session 處理程序；若處理程序已結束則忽略
+    // Kill session process; ignore if process has already exited
     let _ = ctl.kill();
-    // 立刻拿掉控制把手：處理程序的結束事件要過一會才到，這段期間送來的 prompt
-    // 不該再寫進已經被殺掉的處理程序 (會把剛標成結束的 session 又變回 busy，擋住接續)。
+    // Remove control handle immediately: the process exit event takes a moment to arrive, and prompts arriving
+    // in the meantime must not be written into an already-killed process (which would flip the exited session back to busy and block resume).
     lock(&shared.inner).sessions.remove(&sid);
     shared.emit(Event::SessionExited {
         session: sid.clone(),
@@ -1717,7 +1717,7 @@ pub(crate) fn handle_kill_bg_proc(
     let sig = if force { "-KILL" } else { "-TERM" };
 
     if let Some(target_pid) = pid {
-        // 只允許終止該 session 工具指令啟動的處理程序；MCP 伺服器等基礎設施不在此列。
+        // Only allow killing processes launched by this session's tool commands; infrastructure like MCP servers is excluded.
         if !crate::procs::is_killable(root_pid, target_pid) {
             let _ = reply.send(Frame::error(tr!(
                 "PID {pid} 不屬於 session {sid} 的後代處理程序",
@@ -1736,14 +1736,14 @@ pub(crate) fn handle_kill_bg_proc(
             return;
         }
     } else {
-        // pid: None 代表清理該 Session 工具指令啟動的所有處理程序 (不含 MCP 伺服器等基礎設施)
+        // `pid: None` cleans up all processes launched by this session's tool commands (excluding infrastructure like MCP servers)
         for dpid in crate::procs::killable_pids(root_pid) {
-            // 清理背景處理程序，忽略終止訊號發送錯誤
+            // Clean up background process; ignore signal send error
             let _ = ertangle_adapter::signal_pid(dpid, sig);
         }
     }
 
-    // 重新探測並更新事件
+    // Re-probe and update events
     shared.scan_bg_procs_for_session(&sid);
     let _ = reply.send(Frame::ok());
 }
@@ -1855,10 +1855,10 @@ pub(crate) fn handle_permission(
     req: String,
     decision: Decision,
 ) {
-    // MCP 核准請求：把決定交給等待中的 `handle_approval_ask`。
+    // MCP approval request: forward the decision to the waiting `handle_approval_ask`.
     let waiter = lock(&shared.inner).approval_waiters.remove(&req);
     if let Some(tx) = waiter {
-        // 交付核准決定給等待者，若等待者已逾時退出則忽略
+        // Deliver approval decision to waiter; ignore if waiter timed out and exited
         let _ = tx.send(decision);
         shared.emit(Event::PermissionResolved {
             session: shared.resolve_session(&session),
@@ -1891,7 +1891,7 @@ pub(crate) fn handle_permission(
     }
 }
 
-/// MCP `ertangle_approve`：先套用規則與政策，沒有結論就發核准請求並等人回覆 (逾時視為拒絕)。
+/// MCP `ertangle_approve`: applies rules and policy first; if inconclusive, sends an approval request and waits for reply (timeout denies).
 pub(crate) fn handle_mcp_permission(
     shared: &Arc<Shared>,
     reply: &ClientTx,
@@ -1904,7 +1904,7 @@ pub(crate) fn handle_mcp_permission(
     let _ = reply.send(Frame::PermissionDecision { decision });
 }
 
-/// 相容舊版 MCP 核准呼叫 (回覆 Ok 帶字串)。
+/// Legacy MCP approval call compatibility (replies `Ok` with string).
 pub(crate) fn handle_approval_ask(
     shared: &Arc<Shared>,
     reply: &ClientTx,
@@ -1921,9 +1921,9 @@ pub(crate) fn handle_approval_ask(
     let _ = reply.send(Frame::ok_note(word));
 }
 
-/// 向使用者請求核准並阻塞等待 (最多 5 分鐘，逾時視為拒絕)。
-/// `use_policy` 為真時先讓政策引擎自動決定 (agent 的工具核准用)；
-/// 對 spawn 這類「一定要問人」的確認傳 `false`。
+/// Requests approval from the user and blocks until answered (up to 5 minutes; timeout denies).
+/// When `use_policy` is true, lets the policy engine auto-decide first (used for agent tool approvals);
+/// pass `false` for confirmations that must always ask a human (e.g. spawn).
 pub(crate) fn ask_user(
     shared: &Arc<Shared>,
     sid: &str,
@@ -2040,7 +2040,7 @@ pub(crate) fn handle_answer_question(
     let sid = shared.resolve_session(&session);
     let waiter = lock(&shared.inner).question_waiters.remove(&id);
     if let Some(tx) = waiter {
-        // 交付問題回答給等待者，若等待者已逾時退出則忽略
+        // Deliver answers to waiter; ignore if waiter timed out and exited
         let _ = tx.send(answers.clone());
         shared.emit(Event::QuestionResolved {
             session: sid,
@@ -2154,7 +2154,7 @@ pub(crate) fn handle_artifact(
     let _ = reply.send(Frame::ok_note(tr!("已分享產出 {id}", id = id)));
 }
 
-/// worktree session 共用的 cargo target 目錄 (`<repo>/.ertangle/target`)；不在 worktree 或不是 Cargo 專案時為 `None`。
+/// Shared cargo target directory for worktree sessions (`<repo>/.ertangle/target`); `None` if not in a worktree or not a Cargo project.
 pub(crate) fn shared_cargo_target_dir(s: &ertangle_core::Session) -> Option<String> {
     s.branch.as_ref()?;
     let root = std::path::Path::new(s.repo_root.as_deref()?);

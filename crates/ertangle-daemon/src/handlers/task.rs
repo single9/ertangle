@@ -1,4 +1,4 @@
-//! 任務管理請求處理。
+//! Task management request handlers.
 
 use std::sync::{Arc, Mutex};
 
@@ -8,11 +8,11 @@ use tr::tr;
 
 use crate::{lock, new_id, ClientTx, Shared};
 
-/// 任務請求一次只處理一個：「檢查相依性 → 寫入狀態 → 解鎖後續任務」之間
-/// 不能插進另一個任務更新，否則會漏掉解鎖或重複通知。
+/// Process one task request at a time: another task update must not interleave between
+/// "check dependencies -> write state -> unblock downstream tasks", otherwise unblocking may be missed or notifications duplicated.
 static TASK_OPS: Mutex<()> = Mutex::new(());
 
-/// 指派訊息的內容。有前置任務時附上它們的標題與負責人，方便後手去問。
+/// Body of an assignment message. Includes prerequisite titles and assignees when present so the assignee knows whom to ask.
 fn assignment_body(state: &State, task: &Task) -> String {
     let mut body = format!(
         "[ertangle 任務指派 id={}]\n標題：{}\n狀態：{}\n指派者：{}\n說明：{}\n",
@@ -98,7 +98,7 @@ fn notify_assignee(shared: &Arc<Shared>, task: &Task) -> Option<String> {
             Err(e) => Some(dead_assignee_warning(shared, &target, &e.to_string())),
         };
     }
-    // 派送交接訊息失敗（如目標 session 已不存在）則忽略
+    // Ignore handoff message delivery failure (e.g. target session no longer exists)
     let _ = shared.deliver_message(
         task.created_by.clone(),
         Target::Direct(target),
@@ -109,7 +109,7 @@ fn notify_assignee(shared: &Arc<Shared>, task: &Task) -> Option<String> {
     None
 }
 
-/// 當任務狀態變為 Review 時，通知同專案的 Reviewer 進行審查。
+/// Notifies the project's Reviewer when a task transitions to `Review`.
 fn notify_reviewer_on_review(shared: &Arc<Shared>, task: &Task) {
     let (reviewer, worker_label, worker_branch) = {
         let inner = lock(&shared.inner);
@@ -152,7 +152,7 @@ fn notify_reviewer_on_review(shared: &Arc<Shared>, task: &Task) {
             worker_label = worker_label,
             worker_branch = worker_branch,
         );
-        // 派送審查訊息失敗（如 reviewer 已結束）則忽略
+        // Ignore review message delivery failure (e.g. reviewer has exited)
         let _ = shared.deliver_message(
             task.assignee.clone(),
             Target::Direct(target),
@@ -163,7 +163,7 @@ fn notify_reviewer_on_review(shared: &Arc<Shared>, task: &Task) {
     }
 }
 
-/// 任務是否還在等前置任務 (`blocked` 且有相依性沒完成)。
+/// Whether a task is still waiting on prerequisites (`blocked` with unfinished dependencies).
 fn waiting_on_deps(state: &State, task: &Task) -> bool {
     task.status == TaskStatus::Blocked && !state.unfinished_deps(task).is_empty()
 }
@@ -237,14 +237,14 @@ pub(crate) fn handle_create(
     shared.emit(ertangle_core::Event::TaskChanged { task: task.clone() });
 
     if waiting.is_empty() {
-        // 指派任務時直接投遞一則 handoff 訊息，讓閒置中的負責人被喚醒。
+        // Deliver a handoff message on assignment so an idle assignee is woken up.
         let warning = notify_assignee(shared, &task);
         let _ = reply.send(Frame::ok_note(with_warning(
             tr!("已建立任務 {id}", id = id),
             warning,
         )));
     } else {
-        // 還在等前置任務：先不通知負責人，等相依性完成再由 `unblock_dependents` 送。
+        // Still waiting on prerequisites: skip notifying assignee now; `unblock_dependents` will notify once dependencies finish.
         let _ = reply.send(Frame::ok_note(tr!(
             "已建立任務 {id} (blocked：等待 {waiting} 完成後自動解鎖並通知負責人)",
             id = id,
@@ -280,7 +280,7 @@ pub(crate) fn handle_update(
             }
             task.updated_ms = now_millis();
 
-            // 只有「換人做」時才發通知，避免每次狀態更新都吵醒負責人。
+            // Notify only on reassignment to avoid waking the assignee on every status update.
             let newly_assigned = task.assignee.is_some() && task.assignee != previous_assignee;
             let task_id = task.id.clone();
             let now_done = task.status == TaskStatus::Done;
@@ -288,7 +288,7 @@ pub(crate) fn handle_update(
 
             shared.emit(ertangle_core::Event::TaskChanged { task: task.clone() });
 
-            // 還在等前置任務的不通知：解鎖時會送給當時的負責人。
+            // Do not notify while still waiting on prerequisites: `unblock_dependents` will notify the assignee on unblock.
             let mut warning = None;
             if newly_assigned && !waiting_on_deps(&lock(&shared.inner).state, &task) {
                 warning = notify_assignee(shared, &task);
@@ -314,11 +314,11 @@ pub(crate) fn handle_update(
     }
 }
 
-/// `done_id` 完成後，把相依於它、狀態是 `blocked`、且所有相依性都已完成的任務
-/// 改回 `todo` 並通知負責人。
+/// After `done_id` completes, transitions any `blocked` task that depends on it and has all
+/// prerequisites done back to `todo` and notifies its assignee.
 ///
-/// 分不出「在等相依性」和「被人手動標成 blocked」：有相依性的任務只要是 `blocked`，
-/// 相依性全部完成時就會被解開。
+/// Cannot distinguish "waiting on dependencies" from "manually marked blocked": any `blocked` task
+/// with dependencies is unblocked once all its dependencies are done.
 fn unblock_dependents(shared: &Arc<Shared>, done_id: &str) {
     let ready: Vec<Task> = {
         let inner = lock(&shared.inner);

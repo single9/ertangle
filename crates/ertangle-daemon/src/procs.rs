@@ -1,4 +1,4 @@
-//! 後代處理程序探測與過濾 (Linux / macOS)。
+//! Descendant process probing and filtering (Linux / macOS).
 
 use ertangle_protocol::BgProc;
 use std::collections::HashSet;
@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
 
-/// 一個處理程序在後代樹中的節點：PID、父 PID、名稱 (comm) 與命令列。
+/// A node in the descendant process tree: PID, parent PID, name (comm), and command line.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProcNode {
     pub pid: u32,
@@ -15,8 +15,8 @@ pub struct ProcNode {
     pub cmdline: String,
 }
 
-/// 是否為「shell 執行一段指令」的 wrapper (`sh -c …`、`/usr/bin/zsh -c …`、`bash -lc …`)。
-/// agent 的工具 (Claude 的 Bash、Codex 的 exec…) 都透過這種 wrapper 執行指令。
+/// Whether this is a "shell runs a command" wrapper (`sh -c ...`, `/usr/bin/zsh -c ...`, `bash -lc ...`).
+/// Agent tools (Claude's Bash, Codex's exec...) all run commands through such wrappers.
 pub fn is_shell_wrapper(name: &str, cmdline: &str) -> bool {
     let mut argv = cmdline.split_whitespace();
     let exe = argv.next().unwrap_or("");
@@ -32,16 +32,16 @@ pub fn is_shell_wrapper(name: &str, cmdline: &str) -> bool {
         .any(|a| !a.starts_with("--") && a.contains('c'))
 }
 
-/// agent 工具指令的子樹：agent 主處理程序的直接子處理程序中，屬於 shell wrapper 的那些及其所有後代。
-/// MCP 伺服器、LSP 等 agent 自己帶起來的基礎設施 (非 shell 的直接子處理程序) 整棵排除，
-/// 避免把使用者設定的其他程式列成背景處理程序，甚至被誤殺。
+/// Subtree of agent tool commands: direct children of the agent main process that are shell wrappers, plus all their descendants.
+/// Infrastructure spawned by the agent itself (non-shell direct children such as MCP servers or LSPs) is excluded as a whole
+/// so user-configured tools are not listed as background processes or accidentally killed.
 pub fn tool_subtree(root_pid: u32, nodes: &[ProcNode]) -> Vec<&ProcNode> {
     let mut keep: HashSet<u32> = nodes
         .iter()
         .filter(|n| n.ppid == root_pid && is_shell_wrapper(&n.name, &n.cmdline))
         .map(|n| n.pid)
         .collect();
-    // nodes 依走訪順序排列 (父節點必在子節點之前)，一次掃描即可擴展整棵子樹。
+    // `nodes` are ordered in traversal order (parent always precedes child), so a single pass expands the entire subtree.
     let mut out = Vec::new();
     for n in nodes {
         if keep.contains(&n.pid) || keep.contains(&n.ppid) {
@@ -52,9 +52,9 @@ pub fn tool_subtree(root_pid: u32, nodes: &[ProcNode]) -> Vec<&ProcNode> {
     out
 }
 
-/// 要列給使用者看的處理程序：在工具子樹中穿過 shell wrapper，每條分支只取第一個「實際指令」，
-/// 不再列出它底下的 helper (例如瀏覽器的眾多子處理程序)。沒有子處理程序的 wrapper 在 session
-/// 閒置時仍列出 (可能是常駐的 shell 迴圈)；忙碌時則視為前景工具呼叫而略過。
+/// Processes to display to the user: traverses past shell wrappers in the tool subtree and takes only the first "actual command" per branch,
+/// omitting its child helpers (e.g. browser subprocesses). A wrapper with no children is still listed when the session
+/// is idle (likely a persistent shell loop), and skipped as a foreground tool call when busy.
 pub fn visible_tool_procs(root_pid: u32, nodes: &[ProcNode], is_busy: bool) -> Vec<u32> {
     let subtree = tool_subtree(root_pid, nodes);
     let pids: HashSet<u32> = subtree.iter().map(|n| n.pid).collect();
@@ -67,7 +67,7 @@ pub fn visible_tool_procs(root_pid: u32, nodes: &[ProcNode], is_busy: bool) -> V
     subtree
         .iter()
         .filter(|n| {
-            // 父節點必須是 root 或 wrapper：已列出的實際指令，其子孫不再重複列出。
+            // Parent must be root or a wrapper: descendants of an already-listed actual command are not listed again.
             let parent_ok =
                 n.ppid == root_pid || (pids.contains(&n.ppid) && is_wrapper.contains(&n.ppid));
             if !parent_ok {
@@ -82,7 +82,7 @@ pub fn visible_tool_procs(root_pid: u32, nodes: &[ProcNode], is_busy: bool) -> V
         .collect()
 }
 
-/// 取得指定 root PID 的背景處理程序清單 (只含 agent 工具指令啟動的處理程序)。
+/// Returns the background process list for the given root PID (only processes launched by agent tool commands).
 pub fn scan_session_procs(root_pid: u32, is_busy: bool) -> Vec<BgProc> {
     let nodes = collect_tree(root_pid);
     let mut procs: Vec<BgProc> = visible_tool_procs(root_pid, &nodes, is_busy)
@@ -93,7 +93,7 @@ pub fn scan_session_procs(root_pid: u32, is_busy: bool) -> Vec<BgProc> {
     procs
 }
 
-/// 可以由使用者終止的 PID：只限 agent 工具指令的子樹，不含 MCP 伺服器等基礎設施。
+/// PIDs that may be killed by the user: restricted to the agent tool command subtree, excluding infrastructure such as MCP servers.
 pub fn killable_pids(root_pid: u32) -> Vec<u32> {
     let nodes = collect_tree(root_pid);
     tool_subtree(root_pid, &nodes)
@@ -102,12 +102,12 @@ pub fn killable_pids(root_pid: u32) -> Vec<u32> {
         .collect()
 }
 
-/// 檢查 target_pid 是否為 root_pid 工具指令子樹中的處理程序 (可安全終止)。
+/// Checks whether `target_pid` belongs to the tool command subtree of `root_pid` (safe to kill).
 pub fn is_killable(root_pid: u32, target_pid: u32) -> bool {
     target_pid != root_pid && killable_pids(root_pid).contains(&target_pid)
 }
 
-/// 走訪 root_pid 的後代樹，回傳每個節點 (父節點一定排在子節點之前)。
+/// Traverses the descendant tree of `root_pid` and returns every node (parent always precedes child).
 pub fn collect_tree(root_pid: u32) -> Vec<ProcNode> {
     let mut queue = std::collections::VecDeque::from([root_pid]);
     let mut nodes = Vec::new();
@@ -132,7 +132,7 @@ pub fn collect_tree(root_pid: u32) -> Vec<ProcNode> {
     nodes
 }
 
-/// 讀取處理程序名稱與命令列 (Linux 讀 /proc，其他平台呼叫 ps)。
+/// Reads process name and command line (reads `/proc` on Linux, invokes `ps` on other platforms).
 fn proc_name_and_cmdline(pid: u32) -> (String, String) {
     match inspect_proc(pid) {
         Some(p) => (p.name, p.cmdline),
@@ -140,9 +140,9 @@ fn proc_name_and_cmdline(pid: u32) -> (String, String) {
     }
 }
 
-/// 取得單一處理程序的直接子處理程序清單。
+/// Returns the direct child PIDs of a single process.
 fn get_children_pids(pid: u32) -> Vec<u32> {
-    // 優先在 Linux 讀取 /proc/<pid>/task/<tid>/children
+    // Prefer reading `/proc/<pid>/task/<tid>/children` on Linux
     let task_dir = format!("/proc/{pid}/task");
     if Path::new(&task_dir).is_dir() {
         let mut children = Vec::new();
@@ -163,7 +163,7 @@ fn get_children_pids(pid: u32) -> Vec<u32> {
         }
     }
 
-    // 後備支援 (macOS 或未掛載 procfs 的環境)：呼叫 pgrep -P
+    // Fallback (macOS or environments without procfs): invoke `pgrep -P`
     if let Ok(output) = std::process::Command::new("pgrep")
         .args(["-P", &pid.to_string()])
         .output()
@@ -180,7 +180,7 @@ fn get_children_pids(pid: u32) -> Vec<u32> {
     Vec::new()
 }
 
-/// 讀取單一處理程序的名稱、命令列與執行時間。
+/// Reads the name, command line, and elapsed time of a single process.
 fn inspect_proc(pid: u32) -> Option<BgProc> {
     let proc_path = format!("/proc/{pid}");
     if Path::new(&proc_path).is_dir() {
@@ -237,7 +237,7 @@ fn inspect_proc(pid: u32) -> Option<BgProc> {
         }
     }
 
-    // 後備支援 (macOS)：呼叫 ps -o pid=,etime=,comm=,args= -p <pid>
+    // Fallback (macOS): invoke `ps -o pid=,etime=,comm=,args= -p <pid>`
     if let Ok(output) = std::process::Command::new("ps")
         .args(["-o", "pid=,etime=,comm=,args=", "-p", &pid.to_string()])
         .output()
@@ -281,7 +281,7 @@ fn name_clone(s: &str) -> String {
     s.to_string()
 }
 
-/// 解析 ps 的 etime 格式：`[[dd-]hh:]mm:ss`
+/// Parses `ps` etime format: `[[dd-]hh:]mm:ss`
 pub fn parse_etime(s: &str) -> u64 {
     let s = s.trim();
     if s.is_empty() {
@@ -342,7 +342,7 @@ mod tests {
     fn visible_procs_skip_mcp_servers_wrappers_and_helpers() {
         let root = 100;
         let nodes = vec![
-            // agent 帶起的 MCP 伺服器與它的子處理程序：整棵排除
+            // MCP server spawned by agent and its children: excluded as a whole
             node(101, root, "siacheh", "/opt/siacheh mcp --project x"),
             node(
                 102,
@@ -351,7 +351,7 @@ mod tests {
                 "/home/u/.local/bin/ertangle mcp --session s",
             ),
             node(110, 101, "sh", "sh -c helper"),
-            // 工具指令：wrapper → node → 瀏覽器 helper
+            // Tool command: wrapper -> node -> browser helper
             node(
                 103,
                 root,
@@ -361,15 +361,15 @@ mod tests {
             node(104, 103, "node", "node probe.js"),
             node(105, 104, "chrome", "chrome --headless"),
             node(106, 105, "chrome", "chrome --type=renderer"),
-            // 背景工作：巢狀 wrapper 後才是實際指令
+            // Background job: actual command after nested wrapper
             node(107, root, "bash", "bash -c (npm run dev &)"),
             node(108, 107, "sh", "sh -c vite"),
             node(109, 108, "vite", "node vite"),
-            // 沒有子處理程序的 wrapper (常駐 shell 迴圈)
+            // Wrapper with no children (persistent shell loop)
             node(111, root, "sh", "sh -c while true; do :; done"),
         ];
         assert_eq!(visible_tool_procs(root, &nodes, false), vec![104, 109, 111]);
-        // 忙碌時無子處理程序的 wrapper 視為前景工具呼叫
+        // When busy, a wrapper with no children is treated as a foreground tool call
         assert_eq!(visible_tool_procs(root, &nodes, true), vec![104, 109]);
 
         let killable: Vec<u32> = tool_subtree(root, &nodes).iter().map(|n| n.pid).collect();

@@ -1,10 +1,10 @@
-//! `ertangle mcp` — 內建的 MCP (Model Context Protocol)stdio server。
+//! `ertangle mcp` — built-in MCP (Model Context Protocol) stdio server.
 //!
-//! 每個由 daemon 啟動的 agent 都會自動注入這個 MCP server (`ertangle mcp --session <id>`)，
-//! 讓 agent 直接用原生工具呼叫與其他 agent 溝通、查任務看板、回報狀態，甚至自行
-//! `ertangle_spawn` 出子 agent。
+//! Every agent spawned by the daemon is automatically injected with this MCP server (`ertangle mcp --session <id>`),
+//! allowing agents to use native tool calls to communicate with other agents, inspect the task board, report status,
+//! and even spawn child agents via `ertangle_spawn`.
 //!
-//! 協定：JSON-RPC 2.0 over stdio (newline-delimited JSON)。
+//! Protocol: JSON-RPC 2.0 over stdio (newline-delimited JSON).
 
 use crate::Client;
 use anyhow::{bail, Context, Result};
@@ -19,12 +19,12 @@ use std::io::{BufRead, Write};
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// 啟動 stdio MCP server。
+/// Starts the stdio MCP server.
 pub fn run(session_override: Option<String>) -> Result<()> {
     run_with_socket(session_override, None)
 }
 
-/// 啟動 stdio MCP server (可指定 socket 路徑)。
+/// Starts the stdio MCP server (with a custom socket path).
 pub fn run_with_socket(
     session_override: Option<String>,
     socket_override: Option<std::path::PathBuf>,
@@ -61,13 +61,13 @@ pub fn run_with_socket(
     Ok(())
 }
 
-/// 處理單一 JSON-RPC 訊息；若是 notification (無 `id`)則回傳 `None`。
+/// Handles a single JSON-RPC message; returns `None` for notifications (no `id`).
 pub fn handle_rpc(session: &str, msg: &Value) -> Option<Value> {
     let id = msg.get("id").cloned();
     let method = msg["method"].as_str().unwrap_or("");
     let params = &msg["params"];
 
-    // Notification (例如 `notifications/initialized`)不需回覆。
+    // Notifications (e.g. `notifications/initialized`) require no response.
     let id = id?;
 
     let result = match method {
@@ -123,7 +123,7 @@ pub fn handle_rpc(session: &str, msg: &Value) -> Option<Value> {
     })
 }
 
-/// `initialize` 的回應；`instructions` 是給模型看的協作說明 (MCP 規格的選用欄位)。
+/// Response for `initialize`; `instructions` provides collaboration guidelines to the model (optional field in the MCP spec).
 fn initialize_result(client_ver: &str, instructions: Option<String>) -> Value {
     let mut res = json!({
         "protocolVersion": client_ver,
@@ -143,7 +143,7 @@ fn initialize_result(client_ver: &str, instructions: Option<String>) -> Value {
     res
 }
 
-/// 向 daemon 查自己的 session 後組出協作說明；連不上 daemon 或查不到就只有通則。
+/// Queries the daemon for this session and builds collaboration instructions; falls back to general guidelines if unreachable or not found.
 fn session_instructions(session: &str) -> Option<String> {
     let state = match roundtrip(&Request::Snapshot) {
         Ok(Frame::Snapshot { state }) => state,
@@ -167,7 +167,7 @@ fn initialize_for_state(
     )
 }
 
-/// 曝露給 agent 的協作工具清單。
+/// Collaboration tool definitions exposed to agents.
 pub fn tool_definitions() -> Vec<Value> {
     vec![
         json!({
@@ -590,7 +590,7 @@ fn roundtrip(req: &Request) -> Result<Frame> {
     }
 }
 
-/// Claude `--permission-prompt-tool` 要求的回應格式 (以 JSON 字串回傳)。
+/// Response format required by Claude `--permission-prompt-tool` (returned as a JSON string).
 fn approval_response(allowed: bool, input: &Value) -> Value {
     let v = if allowed {
         json!({ "behavior": "allow", "updatedInput": input })
@@ -646,7 +646,7 @@ fn apply_question_answers(input: &Value, answers: serde_json::Map<String, Value>
     updated
 }
 
-/// 執行單一 MCP 工具呼叫。
+/// Executes a single MCP tool call.
 pub fn call_tool(session: &str, name: &str, args: &Value) -> Result<Value> {
     match name {
         "ertangle_whoami" => {
@@ -1204,7 +1204,7 @@ mod tests {
         .unwrap();
         assert_eq!(init["result"]["serverInfo"]["name"], "ertangle");
 
-        // Notification 不該產生回應。
+        // Notifications must not produce a response.
         let notif = handle_rpc(
             "ses_1",
             &json!({
@@ -1244,7 +1244,7 @@ mod tests {
             assert!(names.contains(&expected), "missing tool {expected}");
         }
 
-        // 驗證唯讀工具具備 readOnlyHint 註釋
+        // Verify read-only tools have the readOnlyHint annotation
         for ro_tool in [
             "ertangle_whoami",
             "ertangle_peers",
@@ -1309,7 +1309,7 @@ mod tests {
             "{inst}"
         );
 
-        // [collab] instructions = false 時，MCP initialize 無 instructions，Claude 參數也無 --append-system-prompt。
+        // When [collab] instructions = false, MCP initialize has no instructions and Claude args have no --append-system-prompt.
         std::fs::write(
             repo.join(".ertangle/config.toml"),
             "[collab]\ninstructions = false\n",
@@ -1351,8 +1351,8 @@ mod tests {
     }
 }
 
-/// `ertangle_task_list` 的回傳：每個任務加上 `waiting_on` (還沒完成的前置任務)，
-/// 讓 agent 看得出任務為什麼被擋住、該去問誰。
+/// Return payload for `ertangle_task_list`: enriches each task with `waiting_on` (unfinished prerequisites)
+/// so agents can see why a task is blocked and whom to ask.
 fn task_list_json(state: &ertangle_core::State) -> Value {
     let tasks: Vec<Value> = state
         .tasks

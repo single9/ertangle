@@ -1,7 +1,7 @@
-//! T29 多主機 TUI 與跨機 Session 操控整合測試：
-//! 1. 啟動兩個獨立的 daemon：一個本機 Unix socket、一個 TCP loopback 模擬遠端主機。
-//! 2. 驗證 client 能透過 connect_tcp 連線並彙整 Session 清單。
-//! 3. 驗證針對遠端 Session 發出的操作正確送達遠端 daemon。
+//! T29 multi-host TUI and cross-host session control integration test:
+//! 1. Start two independent daemons: one local Unix socket, one TCP loopback simulating a remote host.
+//! 2. Verify the client can connect via `connect_tcp` and aggregate the session list.
+//! 3. Verify operations targeting a remote session are routed to the remote daemon.
 
 use std::time::{Duration, Instant};
 
@@ -27,13 +27,13 @@ fn test_multi_host_aggregation_and_routing() {
     std::env::remove_var("ERTANGLE_TOKEN");
     std::env::remove_var("ERTANGLE_REMOTE");
 
-    // 尋找可用 TCP port
+    // Find an available TCP port
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     drop(listener);
     let listen_addr = format!("127.0.0.1:{port}");
 
-    // 1. 啟動遠端 daemon (TCP loopback)
+    // 1. Start remote daemon (TCP loopback)
     let addr_clone = listen_addr.clone();
     std::thread::spawn(move || {
         let _ = ertangle_daemon::run_remote(RemoteOptions {
@@ -51,7 +51,7 @@ fn test_multi_host_aggregation_and_routing() {
     let token_file = default_token_path();
     let token = read_token_file(&token_file).unwrap();
 
-    // 2. 連線至遠端 daemon 並驗證交握
+    // 2. Connect to remote daemon and verify handshake
     let mut remote_client = Client::connect_tcp(&listen_addr, Some(token.clone())).unwrap();
     remote_client
         .send(&Request::Hello {
@@ -67,7 +67,7 @@ fn test_multi_host_aggregation_and_routing() {
     let remote_snap = remote_client.recv().unwrap();
     assert!(matches!(remote_snap, Frame::Snapshot { .. }));
 
-    // 3. 在遠端建立 Session
+    // 3. Spawn a session on the remote daemon
     remote_client
         .send(&Request::Spawn(SpawnRequest {
             kind: Some(AgentKind::ClaudeCode),
@@ -88,7 +88,7 @@ fn test_multi_host_aggregation_and_routing() {
         }))
         .unwrap();
 
-    // 接收 record 取得 session id
+    // Receive record to get session id
     let mut remote_session_id = None;
     for _ in 0..5 {
         match remote_client.recv().unwrap() {
@@ -106,7 +106,7 @@ fn test_multi_host_aggregation_and_routing() {
     }
     let remote_session_id = remote_session_id.expect("應收到 SessionStarted");
 
-    // 4. 驗證透過 TCP 路由送出的 Prompt 請求能成功傳抵遠端 daemon
+    // 4. Verify a Prompt request routed over TCP reaches the remote daemon
     remote_client
         .send(&Request::Prompt {
             session: remote_session_id.clone(),

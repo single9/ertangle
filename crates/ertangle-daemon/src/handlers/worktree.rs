@@ -1,4 +1,4 @@
-//! Worktree 與程式碼審查請求處理。
+//! Worktree and code review request handlers.
 
 use std::path::Path;
 use std::process::Command;
@@ -222,7 +222,7 @@ pub(crate) fn handle_merge(
                         if resolve {
                             let wt_dir = Path::new(&s.cwd);
                             let prep_res = if strategy == MergeStrategy::Rebase {
-                                // 在 worktree 中觸發 rebase 衝突，忽略非零結束碼
+                                // Trigger rebase conflict in worktree; ignore non-zero exit code
                                 let _ = git_output(wt_dir, &["rebase", &conflict.target]);
                                 let conflicts = if !conflict.files.is_empty() {
                                     conflict.files.clone()
@@ -306,7 +306,7 @@ pub(crate) fn handle_merge(
                                             } else {
                                                 "merge"
                                             };
-                                            // 還原失敗的中斷指令，忽略可能的錯誤
+                                            // Abort the failed command; ignore any error
                                             let _ = Command::new("git")
                                                 .arg("-C")
                                                 .arg(wt_dir)
@@ -325,7 +325,7 @@ pub(crate) fn handle_merge(
                                     } else {
                                         "merge"
                                     };
-                                    // 還原失敗的中斷指令，忽略可能的錯誤
+                                    // Abort the failed command; ignore any error
                                     let _ = Command::new("git")
                                         .arg("-C")
                                         .arg(wt_dir)
@@ -412,7 +412,7 @@ pub(crate) fn handle_gc(
     };
     let mut removed = 0usize;
     let mut skipped: Vec<String> = Vec::new();
-    // 共用 worktree (handoff)的多個 session 只清一次。
+    // Multiple sessions sharing a worktree (handoff) are only cleaned once.
     let mut seen_cwd = std::collections::HashSet::new();
     for s in candidates {
         let repo = session_repo(&default_cwd, &s);
@@ -481,7 +481,7 @@ pub(crate) fn handle_comment(
         let prompt = format!(
             "[ertangle 程式碼審查註解]\n位置：{location}\n意見：{comment}\n請針對上述位置與審查意見修正程式碼。"
         );
-        // 若目標 session 已結束或無法接收輸入則忽略
+        // Ignore if target session has exited or cannot receive input
         let _ = ctl.send_input(&prompt);
     }
     let _ = reply.send(Frame::ok_note(tr!("已送出審查註解")));

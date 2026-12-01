@@ -1,11 +1,11 @@
-//! 伺服器：連線處理、遠端模式驗證與 daemon 主迴圈。
+//! Server: connection handling, remote mode authentication, and daemon main loop.
 
 use super::*;
 use crate::config::Config;
 use tr::tr;
 
 // ---------------------------------------------------------------------------
-// 伺服器
+// Server
 // ---------------------------------------------------------------------------
 
 pub(crate) fn handle_conn(
@@ -25,7 +25,7 @@ pub(crate) fn handle_conn(
                     if writer.write_all(line.as_bytes()).is_err() {
                         break;
                     }
-                    // 每次寫入 frame 後刷新緩衝區，若連線已斷開由外層迴圈偵測
+                    // Flush buffer after each frame write; outer loop detects disconnection
                     let _ = writer.flush();
                 }
                 Err(_) => break,
@@ -33,7 +33,7 @@ pub(crate) fn handle_conn(
         }
     });
 
-    // 遠端連線一律需要認證；沒有設定 token 時 fail closed (不再靜默放行)。
+    // Remote connections always require authentication; fail closed when no token is configured (never allow silently).
     let mut authenticated = !require_auth;
 
     for line in reader.lines() {
@@ -51,9 +51,9 @@ pub(crate) fn handle_conn(
                         if ok {
                             authenticated = true;
                         } else {
-                            // 失敗後延遲回覆再關閉連線，拖慢暴力嘗試。
+                            // Delay response before closing after auth failure to slow down brute-force attempts.
                             std::thread::sleep(AUTH_FAIL_DELAY);
-                            // 認證失敗通知 client；若連線已關閉則忽略
+                            // Notify client of auth failure; ignore if connection closed
                             let _ = tx.send(Frame::error(tr!(
                                 "遠端認證失敗：請設定正確的 ERTANGLE_TOKEN"
                             )));
@@ -61,25 +61,25 @@ pub(crate) fn handle_conn(
                         }
                     } else {
                         std::thread::sleep(AUTH_FAIL_DELAY);
-                        // 認證失敗通知 client；若連線已關閉則忽略
+                        // Notify client of auth failure; ignore if connection closed
                         let _ =
                             tx.send(Frame::error(tr!("未認證的遠端連線：請先送 Hello 帶 token")));
                         break;
                     }
                 }
-                // 單一請求 panic 只斷這條連線，不影響 daemon 與其他 session。
+                // A panic in a single request only drops this connection without affecting the daemon or other sessions.
                 let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     shared.handle(&tx, req)
                 }));
                 if handled.is_err() {
                     tracing::error!("處理請求時 panic，中斷此連線");
-                    // 伺服器內部錯誤通知 client；若連線已關閉則忽略
+                    // Notify client of internal server error; ignore if connection closed
                     let _ = tx.send(Frame::error(tr!("daemon 處理請求時發生內部錯誤")));
                     break;
                 }
             }
             Err(e) => {
-                // 請求解析失敗通知 client；若連線已關閉則忽略
+                // Notify client of request parse failure; ignore if connection closed
                 let _ = tx.send(Frame::error(tr!("無法解析請求：{e}", e = e)));
             }
         }
@@ -87,10 +87,10 @@ pub(crate) fn handle_conn(
     Ok(())
 }
 
-/// 認證失敗後、回覆並關閉連線前的延遲。
+/// Delay before replying and closing the connection after an authentication failure.
 pub(crate) const AUTH_FAIL_DELAY: Duration = Duration::from_millis(500);
 
-/// 常數時間比對 token (逐位元組 XOR 累加；長度不同仍走完整比較再判定)。
+/// Constant-time token comparison (byte-by-byte XOR accumulation; still scans full length on length mismatch).
 pub(crate) fn token_matches(given: Option<&str>, expected: &str) -> bool {
     let Some(given) = given else { return false };
     let (a, b) = (given.as_bytes(), expected.as_bytes());
@@ -101,26 +101,26 @@ pub(crate) fn token_matches(given: Option<&str>, expected: &str) -> bool {
     diff == 0
 }
 
-/// 遠端監聽的安全選項。
+/// Security options for remote listening.
 #[derive(Debug, Default, Clone)]
 pub struct RemoteOptions {
     /// `--listen host:port`
     pub listen: Option<String>,
-    /// `--web host:port` (Web 版支援 HTTP/WebSocket)
+    /// `--web host:port` (Web companion HTTP/WebSocket)
     pub web: Option<String>,
-    /// `--web-port <port>` (Web 版自訂連接埠)
+    /// `--web-port <port>` (custom port for Web companion)
     pub web_port: Option<u16>,
-    /// 已棄用的 `--token`
+    /// Deprecated `--token`
     pub token: Option<String>,
-    /// `--token-file <path>` (權限須為 0600)
+    /// `--token-file <path>` (permissions must be 0600)
     pub token_file: Option<PathBuf>,
-    /// 允許綁定非 loopback 位址
+    /// Allow binding to non-loopback addresses
     pub insecure_listen_public: bool,
-    /// `--keep-awake` / `--no-keep-awake`；`None` 時依全域設定 `[power] keep_awake`。
+    /// `--keep-awake` / `--no-keep-awake`; when `None`, uses global config `[power] keep_awake`.
     pub keep_awake: Option<bool>,
 }
 
-/// 判斷指定 IP 是否屬於 Tailscale 專用網段 (IPv4 100.64.0.0/10 或 IPv6 fd7a:115c:a1e0::/48)。
+/// Returns whether the given IP belongs to the Tailscale CGNAT/ULA range (IPv4 100.64.0.0/10 or IPv6 fd7a:115c:a1e0::/48).
 pub fn is_tailscale_ip(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(v4) => {
@@ -134,7 +134,7 @@ pub fn is_tailscale_ip(ip: std::net::IpAddr) -> bool {
     }
 }
 
-/// 偵測本機 Tailscale IPv4 位址 (呼叫 `tailscale ip -4` 或讀取環境變數 `ERTANGLE_TEST_TAILSCALE_IP`)。
+/// Detects the local Tailscale IPv4 address (runs `tailscale ip -4` or reads `ERTANGLE_TEST_TAILSCALE_IP`).
 pub fn detect_tailscale_ip() -> Result<std::net::Ipv4Addr> {
     if let Some(ip_env) = ertangle_core::env_var("ERTANGLE_TEST_TAILSCALE_IP") {
         let trimmed = ip_env.trim();
@@ -167,9 +167,9 @@ pub fn detect_tailscale_ip() -> Result<std::net::Ipv4Addr> {
     Ok(ip)
 }
 
-/// 解析 `--listen` 規格：
-/// 支援 `tailscale` (預設 port 7420)、`tailscale:<port>` 與一般 `host:port`。
-/// 回傳 `(解析後的 host:port, 是否屬於 Tailscale 網段)`。
+/// Parses the `--listen` spec:
+/// supports `tailscale` (default port 7420), `tailscale:<port>`, and standard `host:port`.
+/// Returns `(resolved host:port, whether it is in the Tailscale range)`.
 pub fn resolve_listen_addr(spec: &str) -> Result<(String, bool)> {
     if spec == "tailscale" || spec.starts_with("tailscale:") {
         let port: u16 = if spec == "tailscale" {
@@ -196,7 +196,7 @@ pub fn resolve_listen_addr(spec: &str) -> Result<(String, bool)> {
     Ok((spec.to_string(), all_tailscale))
 }
 
-/// 將自訂 port 套用到位址規格。
+/// Applies a custom port to an address spec.
 pub fn apply_port_to_spec(spec: &str, port: u16) -> String {
     let s = spec.trim();
     if s == "tailscale"
@@ -212,8 +212,8 @@ pub fn apply_port_to_spec(spec: &str, port: u16) -> String {
     }
 }
 
-/// 解析 `--web` 規格：
-/// 支援 `tailscale` (預設 port 7421)、`tailscale:<port>`、純 port (如 `8080` 或 `:8080`) 與一般 `host:port`。
+/// Parses the `--web` spec:
+/// supports `tailscale` (default port 7421), `tailscale:<port>`, bare ports (e.g. `8080` or `:8080`), and standard `host:port`.
 pub fn resolve_web_addr(spec: &str) -> Result<(String, bool)> {
     let trimmed = spec.trim();
     if trimmed == "tailscale" || trimmed.starts_with("tailscale:") {
@@ -229,7 +229,7 @@ pub fn resolve_web_addr(spec: &str) -> Result<(String, bool)> {
         return Ok((format!("{ip}:{port}"), true));
     }
 
-    // 若規格是純數字 (如 "8080") 或以 ":" 開頭 (如 ":8080")
+    // If the spec is a bare number (e.g. "8080") or starts with ":" (e.g. ":8080")
     let port_candidate = if let Some(stripped) = trimmed.strip_prefix(':') {
         stripped.parse::<u16>().ok()
     } else {
@@ -259,7 +259,7 @@ pub fn resolve_web_addr(spec: &str) -> Result<(String, bool)> {
     Ok((socket_spec, all_tailscale))
 }
 
-/// 讀取 token 檔；要求不對 group/other 開放權限。
+/// Reads a token file; requires no group/other permissions.
 pub fn read_token_file(path: &Path) -> Result<String> {
     use std::os::unix::fs::PermissionsExt;
     let meta = fs::metadata(path)
@@ -297,7 +297,7 @@ fn generate_secure_token() -> String {
     )
 }
 
-/// 取得或自動建立預設遠端 Token 檔 (`~/.local/state/ertangle/remote.token`，權限為 0600)。
+/// Gets or auto-creates the default remote token file (`~/.local/state/ertangle/remote.token`, mode 0600).
 pub fn get_or_create_default_token() -> Result<String> {
     let path = default_token_path();
     if path.exists() {
@@ -305,7 +305,7 @@ pub fn get_or_create_default_token() -> Result<String> {
     }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
-        // 確保父目錄權限為私有，若非 unix 環境或失敗則忽略
+        // Ensure parent directory is private; ignore on non-Unix or failure
         let _ = ensure_private_dir(parent);
     }
     let token = generate_secure_token();
@@ -336,7 +336,7 @@ pub fn get_or_create_default_token() -> Result<String> {
     }
 }
 
-/// 取得 client 認證用 token：優先讀取環境變數 `ERTANGLE_TOKEN`，若無則讀取預設 `remote.token`。
+/// Gets the client auth token: prefers `ERTANGLE_TOKEN` env var, falling back to default `remote.token`.
 pub fn get_client_token() -> Option<String> {
     if let Some(token) = ertangle_core::env_var("ERTANGLE_TOKEN") {
         let t = token.trim().to_string();
@@ -353,8 +353,8 @@ pub fn get_client_token() -> Option<String> {
     None
 }
 
-/// 決定 token 來源：`--token-file` > `--token` (棄用)> `ERTANGLE_TOKEN`。
-/// 若開啟遠端監聽 (`opts.listen.is_some()`) 或 Web 伴侶，且以上皆無，自動從 `remote.token` 讀取或建立。
+/// Resolves token source: `--token-file` > `--token` (deprecated) > `ERTANGLE_TOKEN`.
+/// If remote listening (`opts.listen.is_some()`) or Web companion is enabled and none of the above is set, reads or creates `remote.token`.
 pub(crate) fn resolve_token(opts: &RemoteOptions, cfg: &Config) -> Result<Option<String>> {
     if let Some(p) = &opts.token_file {
         return read_token_file(p).map(Some);
@@ -379,7 +379,7 @@ pub(crate) fn resolve_token(opts: &RemoteOptions, cfg: &Config) -> Result<Option
     Ok(None)
 }
 
-/// 檢查 `--listen` 設定：必須有 token；非 loopback 且非 Tailscale 需 `insecure_listen_public`。
+/// Validates `--listen` config: requires a token; non-loopback and non-Tailscale addresses require `insecure_listen_public`.
 pub(crate) fn validate_listen(addr: &str, has_token: bool, insecure_public: bool) -> Result<()> {
     use std::net::ToSocketAddrs;
     if !has_token {
@@ -419,7 +419,7 @@ pub(crate) fn validate_listen(addr: &str, has_token: bool, insecure_public: bool
     Ok(())
 }
 
-/// 確保 socket 目錄存在、為自己所有且不對其他人開放 (新建為 0700)。
+/// Ensures the socket directory exists, is owned by the current user, and is not accessible to others (created with 0700).
 pub(crate) fn ensure_private_dir(dir: &Path) -> Result<()> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     match fs::symlink_metadata(dir) {
@@ -439,7 +439,7 @@ pub(crate) fn ensure_private_dir(dir: &Path) -> Result<()> {
                 );
             }
             if meta.permissions().mode() & 0o077 != 0 {
-                // 目錄是自己的 (例如舊版以 755 建立)：直接收緊，不要求使用者手動處理。
+                // Owned by us (e.g. created with 755 by an older version): tighten directly instead of requiring manual user action.
                 tracing::warn!("{dir:?} 權限過寬，已改為 0700");
                 fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).with_context(|| {
                     tr!(
@@ -463,12 +463,12 @@ pub(crate) fn ensure_private_dir(dir: &Path) -> Result<()> {
     }
 }
 
-/// 以前景方式跑 daemon (預設只綁本地 Unix socket)。
+/// Runs the daemon in the foreground (binds only the local Unix socket by default).
 pub fn run() -> Result<()> {
     run_with_options(None, None)
 }
 
-/// 相容入口：等同 [`run_remote`]，不允許公開監聽。
+/// Compatibility entry point: equivalent to [`run_remote`] without public listening.
 pub fn run_with_options(listen_tcp: Option<String>, token: Option<String>) -> Result<()> {
     run_remote(RemoteOptions {
         listen: listen_tcp,
@@ -477,7 +477,7 @@ pub fn run_with_options(listen_tcp: Option<String>, token: Option<String>) -> Re
     })
 }
 
-/// 以前景方式跑 daemon，可選同時開放 TCP 遠端監聽 (M5，含安全檢查)。
+/// Runs the daemon in the foreground, optionally opening a TCP remote listener (M5, with security checks).
 pub fn run_remote(opts: RemoteOptions) -> Result<()> {
     let default_cwd = std::env::current_dir()?;
     let policy = load_policy(&default_cwd);
@@ -543,7 +543,7 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
                 )
             );
         }
-        // 移除舊的孤兒 socket 檔；若檔案不存在則忽略
+        // Remove stale orphan socket file; ignore if it does not exist
         let _ = fs::remove_file(&sock);
     }
     let listener = UnixListener::bind(&sock)
@@ -555,7 +555,7 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
     let keep_awake = opts.keep_awake.unwrap_or_else(|| cfg.power.keep_awake());
     *lock(&shared.wake_lock) = crate::power::WakeLock::acquire(keep_awake);
 
-    // 若指定了 `--listen <host:port>`，在背景執行緒啟動 TCP 監聽 (M5 遠端模式)。
+    // If `--listen <host:port>` is specified, start TCP listener in a background thread (M5 remote mode).
     if let Some(addr) = listen_tcp {
         let tcp_listener =
             TcpListener::bind(&addr).with_context(|| tr!("綁定 TCP {addr} 失敗", addr = addr))?;
@@ -581,7 +581,7 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
                     Ok(s) => {
                         let shared = shared_tcp.clone();
                         std::thread::spawn(move || {
-                            // 處理連線結束或錯誤已於 handle_conn 內部處理或記錄
+                            // Connection closure or errors are handled and logged inside `handle_conn`
                             let _ = handle_conn(shared, ConnStream::Tcp(s), true);
                         });
                     }
@@ -591,7 +591,7 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
         });
     }
 
-    // 若指定了 `--web <host:port>` 或設定檔啟用了 [web]，啟動 Web 版 HTTP/WebSocket。
+    // If `--web <host:port>` is specified or `[web]` is enabled in config, start Web HTTP/WebSocket server.
     if let Some(web_addr) = resolved_web {
         let url = shared.start_web(&web_addr, opts.insecure_listen_public)?;
         tracing::info!("ertangle Web 版已啟動：{url}");
@@ -616,7 +616,7 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
             Err(e) => tracing::warn!("accept 失敗：{e}"),
         }
     }
-    // daemon 結束時清理 socket 檔；若檔案已被移除則忽略
+    // Clean up socket file on daemon exit; ignore if already removed
     let _ = fs::remove_file(&sock);
     Ok(())
 }

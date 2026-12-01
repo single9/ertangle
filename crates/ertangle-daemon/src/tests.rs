@@ -3,7 +3,7 @@ use crate::git::*;
 use ertangle_core::{AgentKind, Cost, Decision, Quota, QuotaWindow, Role, TaskStatus};
 
 // -----------------------------------------------------------------------
-// T05：遠端與 socket 安全
+// T05: Remote and socket security
 // -----------------------------------------------------------------------
 
 #[test]
@@ -25,18 +25,18 @@ fn token_compare_diff_256_length() {
 
 #[test]
 fn listen_requires_token_and_loopback_or_tailscale() {
-    // 必須有 token
+    // Must have a token
     assert!(validate_listen("127.0.0.1:0", false, false).is_err());
     assert!(validate_listen("127.0.0.1:0", true, false).is_ok());
 
-    // Tailscale IPv4 CGNAT (100.64.0.0/10) 不需 --insecure-listen-public
+    // Tailscale IPv4 CGNAT (100.64.0.0/10) does not require --insecure-listen-public
     assert!(validate_listen("100.64.0.1:7420", true, false).is_ok());
     assert!(validate_listen("100.127.255.255:7420", true, false).is_ok());
 
-    // Tailscale IPv6 ULA (fd7a:115c:a1e0::/48) 不需 --insecure-listen-public
+    // Tailscale IPv6 ULA (fd7a:115c:a1e0::/48) does not require --insecure-listen-public
     assert!(validate_listen("[fd7a:115c:a1e0::1]:7420", true, false).is_ok());
 
-    // 一般非 loopback / 非 Tailscale 位址需要 --insecure-listen-public
+    // General non-loopback / non-Tailscale addresses require --insecure-listen-public
     assert!(validate_listen("0.0.0.0:7420", true, false).is_err());
     assert!(validate_listen("0.0.0.0:7420", true, true).is_ok());
     assert!(validate_listen("192.168.1.10:7420", true, false).is_err());
@@ -107,7 +107,7 @@ fn socket_dir_is_0700_and_loose_own_dir_is_tightened() {
         fs::metadata(&d).unwrap().permissions().mode() & 0o777,
         0o700
     );
-    // 已存在且 0700：通過
+    // Already exists with mode 0700: passes
     ensure_private_dir(&d).unwrap();
     let loose = base.join("loose");
     fs::create_dir(&loose).unwrap();
@@ -148,7 +148,7 @@ fn wrong_token_tcp_connection_is_closed() {
     let mut line = String::new();
     r.read_line(&mut line).unwrap();
     assert!(line.contains("認證失敗"));
-    // 之後的請求不被處理：連線已關閉，讀到 EOF
+    // Subsequent requests are not processed: connection is closed, reading EOF
     let _ = c.write_all(encode_line(&Request::Snapshot).unwrap().as_bytes());
     line.clear();
     assert_eq!(r.read_line(&mut line).unwrap_or(0), 0);
@@ -161,7 +161,7 @@ fn paths_are_under_expected_dirs() {
 }
 
 // -----------------------------------------------------------------------
-// 喚醒行為測試 (廣播 / 直接訊息 / 任務指派)
+// Wake behavior tests (broadcast / direct message / task assignment)
 // -----------------------------------------------------------------------
 
 #[derive(Clone, Default)]
@@ -213,7 +213,7 @@ impl AgentControl for MockCtl {
     }
 }
 
-/// 測試不能讀到使用者真實的 `~/.config/ertangle/config.toml`：把設定目錄指到空的暫存目錄。
+/// Tests must not read the user's real `~/.config/ertangle/config.toml`: point config dir to an empty temp directory.
 fn isolate_global_config() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
@@ -771,9 +771,9 @@ fn task_assignment_wakes_idle_assignee() {
     assert_eq!(inbox[0].kind, MsgKind::Handoff);
 }
 
-// ---- T18：任務相依性解鎖 ----
+// ---- T18: Task dependency unblocking ----
 
-/// 建立任務並回傳 (回覆 frame, 任務 id)。任務 id 取狀態裡最新建立的那個。
+/// Creates a task and returns `(reply_frame, task_id)`. The task id is the most recently created one in state.
 fn create_task(
     shared: &Arc<Shared>,
     title: &str,
@@ -900,7 +900,7 @@ fn finishing_dependency_unblocks_and_wakes_assignee() {
     assert_eq!(inputs.len(), 1, "閒置中的負責人應被喚醒一次");
     assert!(inputs[0].contains("任務指派"));
 
-    // 前置任務重複標 done 不會再通知一次。
+    // Marking a prerequisite done again does not notify a second time.
     set_task_status(&shared, &first, TaskStatus::Done);
     assert_eq!(worker.inputs().len(), 1);
 }
@@ -1030,7 +1030,7 @@ fn bus_guard_detects_loop_and_rate_limit() {
     assert!(err2.contains("速率限制"));
 }
 
-// ---- git 輔助函式 (T02／T03)----
+// ---- git helpers (T02/T03) ----
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let o = Command::new("git")
@@ -1128,9 +1128,9 @@ fn merge_dry_run_reports_files_and_preserves_workspace() {
     assert!(res.contains("[dry-run]"), "{res}");
     assert!(res.contains("dry_file.txt"), "{res}");
     assert!(res.contains("可快轉"), "{res}");
-    // 主工作區不應有變更
+    // Main workspace should have no changes
     assert!(!repo.join("dry_file.txt").exists());
-    // worktree 內檔案尚未被 commit
+    // File in worktree is not yet committed
     assert!(has_uncommitted(wt).unwrap());
 }
 
@@ -1179,7 +1179,7 @@ fn auto_commit_worktree_rejects_unresolved_conflict() {
     let repo = temp_repo("uu1");
     let s = wt_session(&repo, "s_uu");
     let wt = Path::new(&s.cwd);
-    // 製造衝突 (兩分支修改同一檔案同一行)
+    // Create a conflict (both branches modify the same line of the same file)
     fs::write(repo.join("file.txt"), "base\n").unwrap();
     git(&repo, &["add", "file.txt"]);
     git(&repo, &["commit", "-m", "base"]);
@@ -1191,16 +1191,16 @@ fn auto_commit_worktree_rejects_unresolved_conflict() {
     fs::write(wt.join("file.txt"), "from worktree\n").unwrap();
     git(wt, &["add", "file.txt"]);
     git(wt, &["commit", "-m", "worktree change"]);
-    // 在 worktree 嘗試 merge feature_uu 產生衝突標記
+    // Attempt merge of feature_uu in worktree to produce conflict markers
     let _ = Command::new("git")
         .current_dir(wt)
         .args(["merge", "--no-commit", "feature_uu"])
         .output();
-    // 驗證工作區具有 UU 狀態
+    // Verify working tree has UU status
     let st = git_output(wt, &["status", "--porcelain"]).unwrap();
     let st_str = String::from_utf8_lossy(&st.stdout);
     assert!(st_str.contains("file.txt"));
-    // auto_commit_worktree 應拒絕 commit
+    // `auto_commit_worktree` should refuse to commit
     let res = auto_commit_worktree(wt, "test_worker");
     assert!(res.is_err());
     let err = res.unwrap_err().to_string();
@@ -1218,7 +1218,7 @@ fn merge_resolve_loop_delegates_to_session() {
     fs::write(wta.join("conflict.txt"), "branch A change\n").unwrap();
     fs::write(wtb.join("conflict.txt"), "branch B change\n").unwrap();
 
-    // 先合進 A
+    // Merge A first
     merge_worktree(&repo, &sa, false).unwrap();
     assert!(repo.join("conflict.txt").exists());
     assert_eq!(
@@ -1259,18 +1259,18 @@ fn merge_resolve_loop_delegates_to_session() {
         other => panic!("預期 Frame::Ok(note)，得到 {other:?}"),
     }
 
-    // 驗證主工作區 (main) 保持乾淨無 MERGE_HEAD
+    // Verify main workspace (main) remains clean with no MERGE_HEAD
     assert!(!repo.join(".git/MERGE_HEAD").exists());
     assert!(!has_uncommitted(&repo).unwrap());
 
-    // 驗證 B 的 Worktree 內含有衝突檔案 (具有衝突標記)
+    // Verify B's worktree contains the conflicted file (with conflict markers)
     let content_b = fs::read_to_string(wtb.join("conflict.txt")).unwrap();
     assert!(
         content_b.contains("<<<<<<<"),
         "B 工作區應含衝突標記：{content_b}"
     );
 
-    // 驗證 B Session 收到包含衝突檔案清單的解衝突 Prompt
+    // Verify session B received the conflict-resolution prompt containing the conflicted file list
     let inputs = b_ctl.inputs();
     assert!(!inputs.is_empty(), "B session 應收到 prompt");
     assert!(
@@ -1287,7 +1287,7 @@ fn pre_merge_command_blocks_and_allows_merge() {
     let wt = Path::new(&s.cwd);
     fs::write(wt.join("hello.txt"), "world\n").unwrap();
 
-    // 1. 設定 pre_merge_command = "false"
+    // 1. Set pre_merge_command = "false"
     let err = merge_worktree_with(&repo, &s, false, Some("false"))
         .unwrap_err()
         .to_string();
@@ -1300,7 +1300,7 @@ fn pre_merge_command_blocks_and_allows_merge() {
         "驗證失敗時主工作區不應被修改"
     );
 
-    // 2. 設定 pre_merge_command = "true"
+    // 2. Set pre_merge_command = "true"
     let res = merge_worktree_with(&repo, &s, false, Some("true")).unwrap();
     assert!(repo.join("hello.txt").exists(), "驗證成功時應正常合併");
     assert!(res.contains("已將"), "{res}");
@@ -1325,7 +1325,7 @@ fn merge_squash_happy_path() {
     assert!(repo.join("sq1.txt").exists());
     assert!(repo.join("sq2.txt").exists());
 
-    // 驗證只有單一 squash commit 被建立，且為 conventional commit 格式
+    // Verify only a single squash commit was created, in conventional commit format
     let log = git(&repo, &["log", "-n", "1", "--format=%s"]);
     assert_eq!(
         log,
@@ -1339,7 +1339,7 @@ fn merge_squash_happy_path() {
     assert_eq!(parents.len(), 2);
     assert_eq!(parents[1], head_before);
 
-    // 驗證第二次 squash 呼叫回傳已是最新狀態，不報錯
+    // Verify second squash call reports already up-to-date without error
     let res2 = merge_worktree_strategy(&repo, &s, ertangle_protocol::MergeStrategy::Squash, false)
         .unwrap();
     assert!(res2.contains("已是最新狀態"), "{res2}");
@@ -1351,13 +1351,13 @@ fn merge_rebase_happy_path() {
     let s = wt_session(&repo, "s_rb");
     let wt = Path::new(&s.cwd);
 
-    // 主分支推進一個 commit
+    // Advance main branch by one commit
     fs::write(repo.join("main_adv.txt"), "main branch advancement\n").unwrap();
     git(&repo, &["add", "main_adv.txt"]);
     git(&repo, &["commit", "-m", "advance main"]);
     let main_head = git(&repo, &["rev-parse", "HEAD"]);
 
-    // worktree 分支新增檔案
+    // Add a new file on the worktree branch
     fs::write(wt.join("rb_feat.txt"), "rebased feature\n").unwrap();
     git(wt, &["add", "rb_feat.txt"]);
     git(wt, &["commit", "-m", "feature commit"]);
@@ -1368,7 +1368,7 @@ fn merge_rebase_happy_path() {
     assert!(repo.join("main_adv.txt").exists());
     assert!(repo.join("rb_feat.txt").exists());
 
-    // 驗證主分支透過 fast-forward 併入，形成線性歷史 (最新提交的 parent 就是 main_head)
+    // Verify main branch fast-forwarded into a linear history (latest commit's parent is main_head)
     let parent = git(&repo, &["rev-parse", "HEAD~1"]);
     assert_eq!(parent, main_head);
     assert!(!has_uncommitted(&repo).unwrap());
@@ -1392,7 +1392,7 @@ fn rebase_conflict_is_aborted() {
     assert!(err_str.contains("a.txt"), "{err_str}");
     assert!(err.downcast_ref::<MergeConflict>().is_some());
 
-    // 驗證主分支與 worktree 均已乾淨還原，未殘留 rebase 狀態
+    // Verify both main branch and worktree are cleanly restored with no leftover rebase state
     assert_eq!(git(&repo, &["rev-parse", "HEAD"]), head_before);
     assert!(!repo.join(".git/rebase-merge").exists());
     assert!(!wt.join(".git/rebase-merge").exists());
@@ -1410,7 +1410,7 @@ fn merge_rebase_resolve_loop_delegates_to_session() {
     fs::write(wta.join("conflict.txt"), "branch A change\n").unwrap();
     fs::write(wtb.join("conflict.txt"), "branch B change\n").unwrap();
 
-    // 先合進 A
+    // Merge A first
     merge_worktree(&repo, &sa, false).unwrap();
 
     let shared = test_shared();
@@ -1446,14 +1446,14 @@ fn merge_rebase_resolve_loop_delegates_to_session() {
         other => panic!("預期 Frame::Ok(note)，得到 {other:?}"),
     }
 
-    // 驗證 B 工作區包含衝突標記
+    // Verify B's worktree contains conflict markers
     let content_b = fs::read_to_string(wtb.join("conflict.txt")).unwrap();
     assert!(
         content_b.contains("<<<<<<<"),
         "B 工作區應含衝突標記：{content_b}"
     );
 
-    // 驗證 B Session 收到 strategy-aware 的 prompt，包含 rebase --continue
+    // Verify session B received a strategy-aware prompt including `rebase --continue`
     let inputs = b_ctl.inputs();
     assert!(!inputs.is_empty(), "B session 應收到 prompt");
     assert!(
@@ -1478,13 +1478,13 @@ fn worktree_merge_respects_project_config_rebase_strategy() {
     let s = wt_session(&repo, "s_proj_rb");
     let wt = Path::new(&s.cwd);
 
-    // 主分支推進一個 commit，使預設 merge 策略會產生 merge commit
+    // Advance main branch by one commit so default merge strategy would create a merge commit
     fs::write(repo.join("main_adv.txt"), "main branch advancement\n").unwrap();
     git(&repo, &["add", "main_adv.txt"]);
     git(&repo, &["commit", "-m", "advance main"]);
     let main_head = git(&repo, &["rev-parse", "HEAD"]);
 
-    // worktree 分支新增檔案
+    // Add a new file on the worktree branch
     fs::write(wt.join("proj_rb.txt"), "project rebase feature\n").unwrap();
     git(wt, &["add", "proj_rb.txt"]);
     git(wt, &["commit", "-m", "feature commit"]);
@@ -1519,7 +1519,7 @@ fn worktree_merge_respects_project_config_rebase_strategy() {
         other => panic!("預期 Frame::Ok，得到 {other:?}"),
     }
 
-    // 驗證套用了專案設定的 rebase 策略：線性歷史、無 merge commit
+    // Verify project-configured rebase strategy applied: linear history, no merge commit
     let parents_line = git(&repo, &["rev-list", "--parents", "-n", "1", "HEAD"]);
     let parts: Vec<&str> = parents_line.split_whitespace().collect();
     assert_eq!(parts.len(), 2, "不應產生 merge commit：{parents_line}");
@@ -1551,7 +1551,7 @@ fn task_review_status_notifies_and_wakes_reviewer() {
         &dir,
     );
 
-    // 設定角色與分支
+    // Configure role and branch
     {
         let mut inner = shared.inner.lock().unwrap();
         if let Some(w) = inner.state.sessions.get_mut("worker_ses") {
@@ -1581,7 +1581,7 @@ fn task_review_status_notifies_and_wakes_reviewer() {
         inner.state.tasks.values().next().unwrap().id.clone()
     };
 
-    // 更新任務狀態為 Review
+    // Update task status to Review
     shared.handle(
         &tx,
         Request::TaskUpdate {
@@ -1593,7 +1593,7 @@ fn task_review_status_notifies_and_wakes_reviewer() {
     );
     let _ = rx.rx.recv().unwrap();
 
-    // 驗證 Reviewer 被喚醒或收到訊息
+    // Verify Reviewer is woken or receives a message
     let msgs = {
         let inner = shared.inner.lock().unwrap();
         inner.state.inbox_for("reviewer_ses", None)
@@ -1628,12 +1628,12 @@ fn task_review_status_notifies_and_wakes_reviewer() {
 #[test]
 fn gc_protects_unmerged_and_dirty() {
     let repo = temp_repo("g1");
-    // 已合併且乾淨
+    // Already merged and clean
     let merged = wt_session(&repo, "gm");
     assert!(gc_block_reason(&repo, &merged).is_none());
     remove_worktree(&repo, &merged, false).unwrap();
     assert!(!Path::new(&merged.cwd).exists());
-    // 未合併 commit
+    // Unmerged commits
     let unmerged = wt_session(&repo, "gu");
     let wt = Path::new(&unmerged.cwd);
     fs::write(wt.join("u.txt"), "u").unwrap();
@@ -1643,13 +1643,13 @@ fn gc_protects_unmerged_and_dirty() {
         .unwrap()
         .contains("未合併"));
     assert!(remove_worktree(&repo, &unmerged, false).is_err());
-    // 未 commit
+    // Uncommitted changes
     let dirty = wt_session(&repo, "gd");
     fs::write(Path::new(&dirty.cwd).join("d.txt"), "d").unwrap();
     assert!(gc_block_reason(&repo, &dirty)
         .unwrap()
         .contains("未 commit"));
-    // force 全部移除
+    // `force` removes everything
     remove_worktree(&repo, &unmerged, true).unwrap();
     remove_worktree(&repo, &dirty, true).unwrap();
     assert!(!Path::new(&unmerged.cwd).exists() && !Path::new(&dirty.cwd).exists());
@@ -1662,7 +1662,7 @@ fn ertangle_status_line_matches_only_ertangle_dir() {
     assert!(!is_ertangle_status_line(" M src/.ertangle/f"));
 }
 
-// ---- 重啟還原 (T01)----
+// ---- Restart restore (T01) ----
 
 pub(crate) fn restart_session(id: &str, status: SessionStatus) -> Session {
     Session {
@@ -1714,7 +1714,7 @@ fn restart_restores_state_and_continues_seq() {
     let inner = second.inner.lock().unwrap();
     assert!(inner.state.sessions.contains_key("ses-live"));
     assert!(inner.state.sessions.contains_key("ses-done"));
-    // 原本 live 的 session 被收斂為已結束 (多一筆事件)。
+    // Previously live session was converged to exited (one extra event).
     assert!(!inner.state.sessions["ses-live"].status.is_live());
     assert_eq!(inner.seq, n + 1);
     drop(inner);
@@ -1730,7 +1730,7 @@ fn restart_restores_state_and_continues_seq() {
     assert_eq!(recs.len() as u64, n + 2);
 }
 
-// ---- 接續 (T14)----
+// ---- Resume (T14) ----
 
 #[test]
 fn native_id_survives_flush_and_replay_and_restart_leaves_resume_hint() {
@@ -1741,7 +1741,7 @@ fn native_id_survives_flush_and_replay_and_restart_leaves_resume_hint() {
             session: restart_session(id, SessionStatus::Idle),
         });
     }
-    // 走 adapter 事件的路徑，確認 ingest 有對應。
+    // Go through the adapter event path to verify ingest handles it.
     first.ingest(
         &"ses-with-id".to_string(),
         AgentEvent::NativeId("nat-1".into()),
@@ -1761,7 +1761,7 @@ fn native_id_survives_flush_and_replay_and_restart_leaves_resume_hint() {
         Some("nat-1")
     );
 
-    // daemon 重啟：孤兒標成 Failed；有原生 id 的留下接續提示，不會自動接續。
+    // Daemon restart: orphan marked Failed; one with native id gets resume hint, not auto-resumed.
     let second =
         Shared::restore(&log, PolicyEngine::default(), std::env::temp_dir(), None).unwrap();
     let inner = lock(&second.inner);
@@ -1885,23 +1885,23 @@ fn hello_with_wrong_epoch_gets_snapshot() {
     assert!(!rx2.try_iter().any(|f| matches!(f, Frame::Snapshot { .. })));
 }
 
-// ---- 核准決策 (T04)----
+// ---- Approval decisions (T04) ----
 
 #[test]
 fn permission_decision_order() {
     let p = PolicyEngine::default();
     let deny = r#"{"command":"git push --force origin x"}"#;
-    // auto 也要被 deny 擋下
+    // `auto` is still blocked by `deny`
     assert_eq!(
         decide_permission(&p, PermissionPolicy::Auto, "bash", deny),
         Some(Decision::Deny)
     );
-    // auto 未命中任何規則 → 自動允許
+    // `auto` matching no rules -> auto-allow
     assert_eq!(
         decide_permission(&p, PermissionPolicy::Auto, "bash", r#"{"command":"make"}"#),
         Some(Decision::Allow)
     );
-    // ask 且 `cat README.md` 不會被 `Read` 放行 → 交給人
+    // `ask` and `cat README.md` is not allowed by `Read` -> ask human
     assert_eq!(
         decide_permission(
             &p,
@@ -1927,7 +1927,7 @@ fn repo_policy_adds_deny_but_cannot_remove() {
     assert!(merged.deny.iter().any(|d| d == "git push --force"));
 }
 
-// ---- 併發與 log 輪替 (T07 / T08)----
+// ---- Concurrency and log rotation (T07 / T08) ----
 
 fn out_event(i: usize) -> Event {
     Event::Output {
@@ -2016,7 +2016,7 @@ fn log_rotates_with_snapshot_and_continuous_seq() {
     let first: Record = serde_json::from_str(&first_line).unwrap();
     assert!(matches!(first.event, Event::Snapshot { .. }));
 
-    // 只用目前這份重播，狀態與記憶體中的一致。
+    // Replay only the current file; state matches in-memory state.
     let (state, _) = replay_log(&log).unwrap();
     let live = shared.snapshot();
     assert_eq!(
@@ -2024,7 +2024,7 @@ fn log_rotates_with_snapshot_and_continuous_seq() {
         serde_json::to_value(&live).unwrap()
     );
 
-    // seq 跨檔案連續 (排除 snapshot 紀錄本身，它沿用前一筆的 seq)。
+    // `seq` is contiguous across files (excluding the snapshot record itself, which reuses the previous seq).
     let (_, recs) = replay_log_all(&log).unwrap();
     let real: Vec<u64> = recs
         .iter()
@@ -2049,7 +2049,7 @@ fn unwritable_log_does_not_stop_daemon() {
     assert_eq!(shared.snapshot().seq, 2);
 }
 
-// ---- MCP 核准轉發 (Claude --permission-prompt-tool)----
+// ---- MCP approval forwarding (Claude --permission-prompt-tool) ----
 
 fn ask_sess(id: &str, perm: PermissionPolicy) -> Session {
     let mut s = restart_session(id, SessionStatus::Idle);
@@ -2104,7 +2104,7 @@ fn approval_ask_waits_for_human_decision() {
         let r = rx.try_iter().next();
         r
     });
-    // 等核准請求出現在狀態裡，再由「人」回覆
+    // Wait for approval request to appear in state, then reply as "human"
     let req = loop {
         if let Some(r) = lock(&shared.inner).state.pending_permissions.keys().next() {
             break r.clone();
@@ -2334,7 +2334,7 @@ fn mcp_permission_ask_waits_for_human_decision_allow_and_deny() {
         let r = rx.try_iter().next();
         r
     });
-    // 等核准請求出現在狀態裡，且確認有 PermissionRequested 事件
+    // Wait for approval request to appear in state and verify `PermissionRequested` event
     let req = loop {
         if let Some(r) = lock(&shared.inner).state.pending_permissions.keys().next() {
             break r.clone();
@@ -2414,12 +2414,12 @@ fn restore_prunes_old_ended_sessions_but_keeps_branches_and_recent() {
     assert!(inner.state.sessions.contains_key("ses-recent"));
 }
 
-// ---- session 移除與啟動失敗清理 ----
+// ---- Session removal and launch failure cleanup ----
 
 #[test]
 fn failed_spawn_leaves_no_session() {
     let shared = test_shared();
-    // 指向不存在的執行檔，讓啟動必定失敗 (與本機是否安裝 agent 無關)。
+    // Point to a non-existent binary so launch is guaranteed to fail (independent of whether agent is installed locally).
     std::env::set_var("ERTANGLE_CLAUDE_BIN", "/nonexistent/claude-for-test");
     let (tx, rx) = client_channel(None);
     shared.handle(
@@ -2482,8 +2482,8 @@ fn session_remove_only_ended() {
 #[test]
 fn session_remove_branchless_allows_other_live_session_in_same_cwd() {
     let shared = test_shared();
-    // 兩個一般 session 共用同一個 cwd (主 repo) 是常態：另一個還在執行時，
-    // 仍然可以移除已結束的那一個 (不會刪到任何檔案)。
+    // Two regular sessions sharing the same cwd (main repo) is normal: while one is still running,
+    // the exited one can still be removed (no files are deleted).
     shared.emit(Event::SessionStarted {
         session: restart_session("ses-live", SessionStatus::Idle),
     });
@@ -2522,7 +2522,7 @@ fn high_quota_leaves_a_handoff_hint_once_per_crossing() {
         warning: false,
         updated_ms: 0,
     };
-    // restart_session 的 kind 是 ClaudeCode；agent id 要和 kind.id() 一致。
+    // `restart_session`'s kind is ClaudeCode; agent id must match `kind.id()`.
     let id = AgentKind::ClaudeCode.id().to_string();
     let mut high = mk(95.0);
     high.agent = id.clone();
@@ -2534,7 +2534,7 @@ fn high_quota_leaves_a_handoff_hint_once_per_crossing() {
         .clone()
         .unwrap();
     assert!(note.contains("handoff") && note.contains("95"), "{note}");
-    // 再來一次不重複提醒 (先清掉備註確認)
+    // A second crossing does not warn again (clear note first to verify)
     shared.emit(Event::SessionNote {
         session: "ses-c".into(),
         note: String::new(),
@@ -2543,7 +2543,7 @@ fn high_quota_leaves_a_handoff_hint_once_per_crossing() {
     assert!(lock(&shared.inner).state.sessions["ses-c"]
         .status_note
         .is_none());
-    // 降回門檻以下後，下次越線會再提醒
+    // After dropping below threshold, the next crossing warns again
     let mut low = mk(10.0);
     low.agent = id.clone();
     shared.react_to_quota(&Event::QuotaUpdated { quota: low });
@@ -2555,7 +2555,7 @@ fn high_quota_leaves_a_handoff_hint_once_per_crossing() {
         .is_some());
 }
 
-// ---- T17：成本與子 agent 數量上限 ----
+// ---- T17: Cost and child-agent count limits ----
 
 #[test]
 fn spawn_enforces_max_depth_and_max_children_only_for_child_sessions() {
@@ -2607,7 +2607,7 @@ fn spawn_enforces_max_depth_and_max_children_only_for_child_sessions() {
         })
     };
 
-    // g1 的深度已是 2 (root=0 -> c1=1 -> g1=2)，再往下一層深度為 3 > max_depth(2)
+    // g1 is already at depth 2 (root=0 -> c1=1 -> g1=2); one level deeper is depth 3 > max_depth(2)
     let (tx, rx) = client_channel(None);
     shared.handle(&tx, spawn_req(Some("g1")));
     let frames: Vec<Frame> = rx.try_iter().collect();
@@ -2621,7 +2621,7 @@ fn spawn_enforces_max_depth_and_max_children_only_for_child_sessions() {
         other => panic!("預期錯誤，得到 {other:?}"),
     }
 
-    // root 已有 2 個進行中的子 session (c1, c2)，再衍生第 3 個應被 max_children(2) 拒絕
+    // root already has 2 running child sessions (c1, c2); spawning a 3rd should be rejected by max_children(2)
     let (tx, rx) = client_channel(None);
     shared.handle(&tx, spawn_req(Some("root")));
     let frames: Vec<Frame> = rx.try_iter().collect();
@@ -2635,7 +2635,7 @@ fn spawn_enforces_max_depth_and_max_children_only_for_child_sessions() {
         other => panic!("預期錯誤，得到 {other:?}"),
     }
 
-    // 若 c2 已結束 (Exited)，進行中的子 session 只剩 1 個，不再被 max_children 擋下
+    // Once c2 exits (Exited), only 1 running child session remains, so max_children no longer blocks
     shared.emit(Event::SessionStatus {
         session: "c2".into(),
         status: SessionStatus::Exited,
@@ -2666,7 +2666,7 @@ fn budget_warn_once_and_exceed_cancels_blocks_prompt_and_raises() {
     };
     shared.emit(Event::SessionStarted { session: s1 });
 
-    // 82% ($4.10 / $5)：跨越 warn_percent (80%)，留一筆 SessionNote
+    // 82% ($4.10 / $5): crosses warn_percent (80%), leaves one SessionNote
     Shared::ingest(
         &shared,
         &"s1".into(),
@@ -2684,7 +2684,7 @@ fn budget_warn_once_and_exceed_cancels_blocks_prompt_and_raises() {
     assert_eq!(ctl.cancel_count(), 0);
     assert!(!lock(&shared.inner).state.sessions["s1"].over_budget);
 
-    // 85% ($4.25 / $5)：同一次跨越不重複留 SessionNote
+    // 85% ($4.25 / $5): same crossing does not leave a duplicate SessionNote
     shared.emit(Event::SessionNote {
         session: "s1".into(),
         note: String::new(),
@@ -2702,7 +2702,7 @@ fn budget_warn_once_and_exceed_cancels_blocks_prompt_and_raises() {
         .status_note
         .is_none());
 
-    // 100% ($5.05 / $5)：超過上限，呼叫 ctl.cancel() 並標記 over_budget
+    // 100% ($5.05 / $5): exceeds limit, calls ctl.cancel() and sets over_budget
     Shared::ingest(
         &shared,
         &"s1".into(),
@@ -2715,13 +2715,13 @@ fn budget_warn_once_and_exceed_cancels_blocks_prompt_and_raises() {
     assert_eq!(ctl.cancel_count(), 1);
     assert!(lock(&shared.inner).state.sessions["s1"].over_budget);
 
-    // 模擬回合被中斷後回到 Idle
+    // Simulate turn returning to Idle after interruption
     shared.emit(Event::SessionStatus {
         session: "s1".into(),
         status: SessionStatus::Idle,
     });
 
-    // over_budget 時送 Request::Prompt 會被拒絕並回傳錯誤
+    // Sending Request::Prompt while over_budget is rejected with an error
     let (tx, rx) = client_channel(None);
     shared.handle(
         &tx,
@@ -2739,7 +2739,7 @@ fn budget_warn_once_and_exceed_cancels_blocks_prompt_and_raises() {
     }
     assert!(ctl.inputs().is_empty());
 
-    // over_budget 時收到直接訊息也不會自動喚醒
+    // Receiving a direct message while over_budget does not auto-wake
     shared.handle(
         &tx,
         Request::BusSend {
@@ -2752,12 +2752,12 @@ fn budget_warn_once_and_exceed_cancels_blocks_prompt_and_raises() {
     );
     assert!(ctl.inputs().is_empty());
 
-    // 重播事件日誌後 over_budget 仍保留
+    // `over_budget` is preserved after replaying the event log
     shared.flush_log();
     let (replayed, _) = replay_log(&log).unwrap();
     assert!(replayed.sessions["s1"].over_budget);
 
-    // 調高上限至 $10：解除 over_budget，之後可繼續送 prompt
+    // Raise limit to $10: clears over_budget and allows sending prompts again
     let (tx, rx) = client_channel(None);
     shared.handle(
         &tx,
@@ -2820,7 +2820,7 @@ fn child_cost_counts_toward_parent_tree_usd_and_stops_tree() {
         inner.state.sessions.get_mut("child").unwrap().parent = Some("parent".into());
     }
 
-    // 父 session 已花 $6，子 session 再花 $4.5 → 整棵樹 $10.50 >= tree_usd ($10)
+    // Parent spent $6, child spent $4.5 -> entire tree is $10.50 >= tree_usd ($10)
     Shared::ingest(
         &shared,
         &"parent".into(),
@@ -2913,7 +2913,7 @@ done
         }),
     );
 
-    // 等待 fake_acp.sh 收到第一則 session/prompt。
+    // Wait for fake_acp.sh to receive the first session/prompt.
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while std::time::Instant::now() < deadline {
         if inbox_file.is_file()
@@ -2928,7 +2928,7 @@ done
         std::thread::sleep(Duration::from_millis(20));
     }
 
-    // 再送第二則 prompt，確認前置說明不會重複附上。
+    // Send a second prompt and verify the preamble is not attached again.
     shared.handle(
         &tx,
         Request::Prompt {
@@ -2967,7 +2967,7 @@ done
     let second_text = second["params"]["prompt"][0]["text"].as_str().unwrap();
     assert_eq!(second_text, "只做第二件事");
 
-    // 檢查 UserPrompt 事件與 transcript：只含使用者原本的文字，不含協作說明。
+    // Check UserPrompt event and transcript: only contains the user's original text, not collaboration instructions.
     drop(rx);
     let inner = lock(&shared.inner);
     let sid = inner.state.resolve_session_id("worker/acp-t20").unwrap();
@@ -3052,12 +3052,12 @@ fn auto_compact_sends_once_when_idle_over_threshold_then_skips_its_own_turn() {
 
     assert!(shared.auto_compact_if_needed(&"ses_ac".to_string()));
     assert_eq!(ctl.inputs(), vec!["/compact".to_string()]);
-    // compact 回合結束 (再次 Idle)：只清旗標，不再重送。
+    // Compact turn ends (Idle again): only clears the flag, does not re-send.
     assert!(!shared.auto_compact_if_needed(&"ses_ac".to_string()));
     assert_eq!(ctl.inputs().len(), 1);
 }
 
-// ---- T19：Prompt 排隊移至 daemon ----
+// ---- T19: Prompt queuing moved to daemon ----
 
 #[test]
 fn queue_flushes_one_at_a_time_when_idle_even_without_clients() {
@@ -3087,7 +3087,7 @@ fn queue_flushes_one_at_a_time_when_idle_even_without_clients() {
     }
     drop(tx);
     drop(rx);
-    // 確認沒有任何 client 連線
+    // Confirm no clients are connected
     assert!(lock(&shared.inner).clients.is_empty());
     assert!(ctl.inputs().is_empty(), "Busy 時不應立刻送出");
     assert_eq!(
@@ -3098,7 +3098,7 @@ fn queue_flushes_one_at_a_time_when_idle_even_without_clients() {
         ])
     );
 
-    // 第一次回到 Idle：只送出第一則，狀態轉為 Busy，佇列剩第二則
+    // First return to Idle: sends only the first item, status becomes Busy, second item remains in queue
     shared.ingest(
         &"ses_q".to_string(),
         AgentEvent::Status(SessionStatus::Idle),
@@ -3113,7 +3113,7 @@ fn queue_flushes_one_at_a_time_when_idle_even_without_clients() {
         SessionStatus::Busy
     );
 
-    // 第二次回到 Idle：送出第二則，佇列清空並從 State.queues 移除 key
+    // Second return to Idle: sends the second item, queue empties and key is removed from `State.queues`
     shared.ingest(
         &"ses_q".to_string(),
         AgentEvent::Status(SessionStatus::Idle),
@@ -3183,7 +3183,7 @@ fn queue_clears_when_session_fails_or_exits() {
     }
     assert_eq!(lock(&shared.inner).state.queues["ses_fail"].len(), 2);
 
-    // session 失敗結束：佇列清空、State.queues 移除該 key，並留下 SessionNote
+    // Session exits with failure: queue is cleared, key removed from `State.queues`, and a SessionNote is left
     shared.ingest(
         &"ses_fail".to_string(),
         AgentEvent::Status(SessionStatus::Failed),
@@ -3225,7 +3225,7 @@ fn queue_pop_clear_and_cap_20() {
         );
         assert!(matches!(rx.try_iter().next(), Some(Frame::Ok { .. })));
     }
-    // 第 21 則應回傳錯誤
+    // The 21st item should return an error
     shared.handle(
         &tx,
         Request::Prompt {
@@ -3241,7 +3241,7 @@ fn queue_pop_clear_and_cap_20() {
     }
     assert_eq!(lock(&shared.inner).state.queues["ses_cap"].len(), 20);
 
-    // QueuePop 取回最後一則 (item-20)
+    // QueuePop retrieves the last item (item-20)
     shared.handle(
         &tx,
         Request::QueuePop {
@@ -3251,7 +3251,7 @@ fn queue_pop_clear_and_cap_20() {
     assert!(matches!(rx.try_iter().next(), Some(Frame::Ok { note: Some(n) }) if n == "item-20"));
     assert_eq!(lock(&shared.inner).state.queues["ses_cap"].len(), 19);
 
-    // QueueClear 清空全部
+    // QueueClear empties everything
     shared.handle(
         &tx,
         Request::QueueClear {
@@ -3264,7 +3264,7 @@ fn queue_pop_clear_and_cap_20() {
     }
     assert!(!lock(&shared.inner).state.queues.contains_key("ses_cap"));
 
-    // 佇列空時 QueuePop 回傳 note: None
+    // QueuePop on empty queue returns `note: None`
     shared.handle(
         &tx,
         Request::QueuePop {
@@ -3316,13 +3316,13 @@ fn queue_changed_updates_state_and_old_snapshot_parses_and_hides_attachment_data
     );
     shared.flush_log();
 
-    // State.queues 儲存的是原始輸入文字 (含 @foo.rs)
+    // `State.queues` stores the raw input text (including `@foo.rs`)
     assert_eq!(
         shared.snapshot().queues.get("ses_att"),
         Some(&vec!["請看 @foo.rs".to_string()])
     );
 
-    // event log 不得包含附件的 text 或 data 內容
+    // Event log must not contain attachment `text` or `data` contents
     let raw_log = fs::read_to_string(&log).unwrap();
     assert!(
         !raw_log.contains(secret_text),
@@ -3334,7 +3334,7 @@ fn queue_changed_updates_state_and_old_snapshot_parses_and_hides_attachment_data
     );
     assert!(raw_log.contains("請看 @foo.rs"));
 
-    // 舊格式快照 (不含 queues 欄位)仍可正常反序列化
+    // Legacy snapshot format (without `queues` field) still deserializes cleanly
     let old_state_json = r#"{
         "seq": 5,
         "sessions": {},
@@ -3348,7 +3348,7 @@ fn queue_changed_updates_state_and_old_snapshot_parses_and_hides_attachment_data
     assert!(parsed.queues.is_empty());
 }
 
-// ---- T17 × T19：超過成本上限時的排隊 ----
+// ---- T17 x T19: Queuing when over budget ----
 
 #[test]
 fn over_budget_holds_queue_rejects_new_prompts_and_resumes_after_raise() {
@@ -3375,7 +3375,7 @@ fn over_budget_holds_queue_rejects_new_prompts_and_resumes_after_raise() {
     );
     while rx.rx.try_recv().is_ok() {}
 
-    // 超過上限：回到 Idle 也不送出排隊的 prompt。
+    // Over limit: returning to Idle does not send queued prompts.
     shared.emit(Event::SessionOverBudget {
         session: "ses_ob".into(),
         spent: 1.0,
@@ -3388,7 +3388,7 @@ fn over_budget_holds_queue_rejects_new_prompts_and_resumes_after_raise() {
     assert!(ctl.inputs().is_empty(), "超限時不應送出排隊的 prompt");
     assert!(lock(&shared.inner).state.queues.contains_key("ses_ob"));
 
-    // 超限期間新的 prompt (立即或排隊)都被拒絕，佇列不變。
+    // While over limit, new prompts (immediate or queued) are rejected and the queue is unchanged.
     for queue in [false, true] {
         shared.handle(
             &tx,
@@ -3412,7 +3412,7 @@ fn over_budget_holds_queue_rejects_new_prompts_and_resumes_after_raise() {
         Some(1)
     );
 
-    // 調高上限：保留的 prompt 恢復送出。
+    // Raise limit: held prompts resume sending.
     shared.handle(
         &tx,
         Request::SessionBudget {
@@ -3424,7 +3424,7 @@ fn over_budget_holds_queue_rejects_new_prompts_and_resumes_after_raise() {
     assert!(!lock(&shared.inner).state.queues.contains_key("ses_ob"));
 }
 
-// ---- T22：共用 worktree 的移除 ----
+// ---- T22: Shared worktree removal ----
 
 fn rm(shared: &Arc<Shared>, id: &str, force: bool) -> Frame {
     let (tx, rx) = client_channel(None);
@@ -3438,7 +3438,7 @@ fn rm(shared: &Arc<Shared>, id: &str, force: bool) -> Frame {
     rx.rx.try_recv().expect("rm 應有回覆")
 }
 
-/// A 與交接後的 B 共用 A 的 worktree 與分支，兩者都已結束、分支已合併。
+/// A and handed-off B share A's worktree and branch; both have exited and the branch is merged.
 fn shared_pair(tag: &str) -> (Arc<Shared>, PathBuf, Session) {
     let repo = temp_repo(tag);
     let shared = Shared::restore(
@@ -3480,10 +3480,10 @@ fn removing_shared_worktree_keeps_it_until_last_session() {
 #[test]
 fn removing_session_whose_branch_and_worktree_are_gone_succeeds() {
     let (shared, repo, a) = shared_pair("t22b");
-    // 舊版行為留下的狀態：worktree 與分支已被刪掉，session 紀錄還在。
+    // State left by legacy behavior: worktree and branch are already deleted, session record remains.
     remove_worktree(&repo, &a, false).unwrap();
     assert!(gc_block_reason(&repo, &a).is_none());
-    // 再刪一次也不算錯 (分支不存在時跳過)。
+    // Deleting again is not an error (skips when branch does not exist).
     remove_worktree(&repo, &a, false).unwrap();
     for id in ["ses_a", "ses_b"] {
         let f = rm(&shared, id, false);
@@ -3496,7 +3496,7 @@ fn removing_session_whose_branch_and_worktree_are_gone_succeeds() {
 fn missing_branch_with_worktree_dir_still_blocks_without_force() {
     let repo = temp_repo("t22c");
     let s = wt_session(&repo, "ses_c");
-    // 只拿掉分支，目錄還在。
+    // Remove only the branch; directory remains.
     git(&repo, &["worktree", "remove", &s.cwd]);
     fs::create_dir_all(&s.cwd).unwrap();
     git(&repo, &["branch", "-D", s.branch.as_deref().unwrap()]);
@@ -3524,7 +3524,7 @@ fn gc_cleans_shared_worktree_once() {
         a.branch.as_deref().unwrap()
     ));
 
-    // 再跑一次：沒有東西可清，也不報錯。
+    // Run again: nothing left to clean, no error.
     shared.handle(
         &tx,
         Request::WorktreeGc {
@@ -3537,14 +3537,14 @@ fn gc_cleans_shared_worktree_once() {
         note.contains("已清理 0 個") && !note.contains("略過"),
         "{note}"
     );
-    // gc 之後兩個 session 都能一般 rm。
+    // After gc, both sessions can be removed normally via rm.
     for id in ["ses_a", "ses_b"] {
         assert!(matches!(rm(&shared, id, false), Frame::Ok { .. }));
     }
 }
 
 // -----------------------------------------------------------------------
-// T25：忙完後提醒未讀訊息；超限判斷看實際收件者
+// T25: Nudge unread messages after finishing work; budget check applies to actual recipient
 // -----------------------------------------------------------------------
 
 fn nudge_setup(status: SessionStatus) -> (Arc<Shared>, MockCtl) {
@@ -3583,7 +3583,7 @@ fn busy_recipient_gets_one_nudge_after_returning_to_idle() {
     let inputs = ctl.inputs();
     assert_eq!(inputs.len(), 1);
     assert!(inputs[0].contains(&id), "{}", inputs[0]);
-    // 一則訊息只提醒一次
+    // Each message is nudged only once
     go_idle(&shared);
     assert_eq!(ctl.inputs().len(), 1);
 }
@@ -3623,7 +3623,7 @@ fn queued_prompt_goes_before_unread_nudge() {
 
 #[test]
 fn read_messages_are_not_nudged() {
-    // ertangle_wait 取走：以 inbox 已讀 (cursor 前進)模擬同一個判斷
+    // Consumed by `ertangle_wait`: simulate the same check via inbox read (cursor advance)
     let (shared, ctl) = nudge_setup(SessionStatus::Busy);
     send_to_n(&shared, MsgKind::Chat, "one");
     let (tx, rx) = client_channel(None);
@@ -3638,7 +3638,7 @@ fn read_messages_are_not_nudged() {
     go_idle(&shared);
     assert!(ctl.inputs().is_empty(), "inbox 已讀不應提醒");
 
-    // 讀過之後又來一則新的：只提醒新的
+    // A new message arrives after reading: only nudge the new one
     let (shared, ctl) = nudge_setup(SessionStatus::Busy);
     let old = send_to_n(&shared, MsgKind::Chat, "old");
     shared.handle(
@@ -3718,7 +3718,7 @@ fn wait_from(shared: &Arc<Shared>, from: &str) -> ClientRx {
 
 #[test]
 fn filtered_wait_does_not_mark_earlier_other_sender_messages_read() {
-    // 快速路徑：訊息已在 inbox，from 過濾只取走較新的那則
+    // Fast path: message already in inbox, `from` filter only consumes the newer one
     let (shared, _ctl) = nudge_setup(SessionStatus::Busy);
     deliver_from(&shared, "other", "from-other");
     deliver_from(&shared, "human", "from-human");
@@ -3730,7 +3730,7 @@ fn filtered_wait_does_not_mark_earlier_other_sender_messages_read() {
         "other 的訊息不應被吞掉"
     );
 
-    // 慢速路徑：waiter 先掛著，較舊的 other 訊息仍須保持未讀
+    // Slow path: waiter parked first; older `other` message must remain unread
     let (shared, _ctl) = nudge_setup(SessionStatus::Busy);
     deliver_from(&shared, "other", "from-other");
     let rx = wait_from(&shared, "human");
@@ -3847,7 +3847,7 @@ fn raising_budget_sends_nudge_held_while_over_budget() {
     assert!(inputs[0].contains(&id), "{}", inputs[0]);
 }
 
-/// 記錄 `set_config` 呼叫的控制把手。
+/// Control handle that records `set_config` calls.
 type ConfigCall = (Option<String>, Option<String>);
 
 #[derive(Clone, Default)]
@@ -3917,7 +3917,7 @@ fn session_config_switches_model_and_effort_and_records_them() {
         (Some("opus".into()), Some("high".into()))
     );
 
-    // 兩個都沒給 → 錯誤，不呼叫 adapter
+    // Neither given -> error, adapter not called
     shared.handle(
         &tx,
         Request::SessionConfig {
@@ -3972,14 +3972,14 @@ fn kill_bg_proc_refuses_non_descendant_and_terminates_real_child() {
     };
     add_session(&shared, "s1", "w1", SessionStatus::Idle, ctl.as_ctl(), &cwd);
 
-    // 模擬 MCP 伺服器：agent 直接帶起、非 shell 的子處理程序，不應被列出或終止。
+    // Simulate MCP server: non-shell child process spawned directly by agent; must not be listed or killed.
     let mut mcp = Command::new("sleep")
         .arg("31")
         .spawn()
         .expect("spawn mcp stand-in failed");
     let mcp_pid = mcp.id();
 
-    // 模擬工具指令：shell wrapper 底下的真實背景處理程序 (`; :` 避免 shell 直接 exec)。
+    // Simulate tool command: real background process under shell wrapper (`; :` prevents direct shell exec).
     let mut wrapper = Command::new("sh")
         .args(["-c", "sleep 30; :"])
         .spawn()
@@ -4001,7 +4001,7 @@ fn kill_bg_proc_refuses_non_descendant_and_terminates_real_child() {
 
     let (tx, rx) = client_channel(None);
 
-    // 1. 嘗試終止一個不屬於該 session 後代的隨機 PID，應被拒絕
+    // 1. Attempting to kill a random PID not in the session's descendants should be rejected
     shared.handle(
         &tx,
         Request::KillBgProc {
@@ -4016,7 +4016,7 @@ fn kill_bg_proc_refuses_non_descendant_and_terminates_real_child() {
         "應拒絕殺死非後代處理程序：{frames:?}"
     );
 
-    // 2. 探測後代處理程序，應該能檢測到真實的 child_pid
+    // 2. Probing descendant processes should detect the real `child_pid`
     shared.scan_bg_procs_for_session(&"s1".into());
     let procs = lock(&shared.inner).state.sessions["s1"].bg_procs.clone();
     assert!(
@@ -4030,7 +4030,7 @@ fn kill_bg_proc_refuses_non_descendant_and_terminates_real_child() {
         "MCP 伺服器與 shell wrapper 不應列為背景處理程序：{procs:?}"
     );
 
-    // 2b. 終止 MCP 伺服器應被拒絕
+    // 2b. Killing the MCP server should be rejected
     shared.handle(
         &tx,
         Request::KillBgProc {
@@ -4045,7 +4045,7 @@ fn kill_bg_proc_refuses_non_descendant_and_terminates_real_child() {
         "應拒絕終止 MCP 伺服器：{frames:?}"
     );
 
-    // 3. 呼叫 KillBgProc 終止該真實子處理程序
+    // 3. Call KillBgProc to terminate the real child process
     shared.handle(
         &tx,
         Request::KillBgProc {
@@ -4057,7 +4057,7 @@ fn kill_bg_proc_refuses_non_descendant_and_terminates_real_child() {
     let frames: Vec<Frame> = rx.try_iter().collect();
     assert!(matches!(&frames[0], Frame::Ok { .. }));
 
-    // sleep 被終止後 wrapper 會接著結束；MCP 替身必須仍在執行。
+    // After `sleep` is killed, the wrapper exits; the MCP stand-in must still be running.
     let status = wrapper.wait().expect("wait wrapper failed");
     assert!(status.success() || status.code().is_some());
     assert!(mcp.try_wait().unwrap().is_none(), "MCP 替身不應被終止");
@@ -4076,7 +4076,7 @@ fn discard_worktree_change_reverts_single_hunk_and_whole_file() {
     let s = wt_session(&repo, "s_t35");
     let wt = Path::new(&s.cwd);
 
-    // 修改第 2 行與第 19 行，產生兩個獨立的 Hunk
+    // Modify lines 2 and 19 to produce two independent hunks
     let modified: String = (1..=20)
         .map(|i| {
             if i == 2 {
@@ -4099,7 +4099,7 @@ fn discard_worktree_change_reverts_single_hunk_and_whole_file() {
         .collect();
     assert_eq!(hunk_indices.len(), 2, "應產生 2 個 hunk：\n{diff}");
 
-    // 組合第 1 個 Hunk 的 patch 並呼叫 discard_worktree_change
+    // Build patch for hunk 1 and call `discard_worktree_change`
     let mut patch_lines: Vec<&str> = Vec::new();
     for l in &lines[..hunk_indices[0]] {
         if l.starts_with("diff --git ") || l.starts_with("--- ") || l.starts_with("+++ ") {
@@ -4121,12 +4121,12 @@ fn discard_worktree_change_reverts_single_hunk_and_whole_file() {
         "第 2 個 hunk 應完整保留：\n{after_hunk1}"
     );
 
-    // 測試整檔還原 (已追蹤檔案)
+    // Test whole-file revert (tracked file)
     crate::git::discard_worktree_change(wt, "multi.txt", None).unwrap();
     let after_whole = fs::read_to_string(wt.join("multi.txt")).unwrap();
     assert_eq!(after_whole, initial);
 
-    // 測試未追蹤新檔整檔退回與不安全路徑攔截
+    // Test whole-file revert for untracked new file and unsafe path rejection
     fs::write(wt.join("untracked.txt"), "new content\n").unwrap();
     assert!(wt.join("untracked.txt").exists());
     crate::git::discard_worktree_change(wt, "untracked.txt", None).unwrap();
@@ -4193,12 +4193,12 @@ fn auto_resume_only_for_busy_resumable_sessions_with_quota_and_progress() {
     );
     s.status = SessionStatus::WaitingApproval;
     assert!(crate::auto_resume_eligible(&s, &none, 0));
-    // 上次自動接續後沒有任何進展 (說明沒被覆寫) → 不再接續，避免崩潰迴圈。
+    // No progress since last auto-resume (note not overwritten) -> do not resume again to avoid crash loop.
     s.status_note = Some(crate::auto_resumed_note());
     assert!(!crate::auto_resume_eligible(&s, &none, 0));
     s.status_note = Some("running tests".into());
     assert!(crate::auto_resume_eligible(&s, &none, 0));
-    // 額度已滿不接續。
+    // Do not resume when quota is exhausted.
     let mut quotas = BTreeMap::new();
     quotas.insert(
         "claude".to_string(),
@@ -4212,7 +4212,7 @@ fn auto_resume_only_for_busy_resumable_sessions_with_quota_and_progress() {
     );
     assert!(!crate::auto_resume_eligible(&s, &quotas, 0));
 
-    // 額度視窗重置後可接續。
+    // Can resume after quota window resets.
     let mut reset_quotas = BTreeMap::new();
     reset_quotas.insert(
         "claude".to_string(),
@@ -4269,13 +4269,13 @@ fn restart_preserves_old_live_orphans_and_archives_stale_ended_sessions() {
     let first = Shared::restore(&log, PolicyEngine::default(), std::env::temp_dir(), None).unwrap();
     let old_ts = now_millis().saturating_sub(7200 * 1000);
 
-    // 1. 雖然建立超過 2 小時，但重啟當下仍在執行中的 session (不應被 prune 刪掉)
+    // 1. Created over 2 hours ago, but still running at restart (must not be deleted by prune)
     let mut live_old = restart_session("ses-live-old", SessionStatus::Idle);
     live_old.created_ms = old_ts;
     live_old.native_id = Some("nat-live-old".into());
     first.emit(Event::SessionStarted { session: live_old });
 
-    // 2. 早已結束且超過 2 小時的 session (重啟後應移至 archived_sessions，仍可被查詢接續)
+    // 2. Exited long ago and over 2 hours old (should move to `archived_sessions` on restart, still queryable/resumable)
     let mut ended_old = restart_session("ses-ended-old", SessionStatus::Exited);
     ended_old.created_ms = old_ts;
     ended_old.native_id = Some("nat-ended-old".into());
@@ -4328,7 +4328,7 @@ fn t50_default_role_with_and_without_parent() {
     let shared = test_shared();
     let cwd = temp_cwd();
 
-    // 1. 無 parent 且未指定 role: 預設為 Coordinator
+    // 1. No parent and no role specified: defaults to Coordinator
     let (tx1, rx1) = client_channel(None);
     shared.handle(
         &tx1,
@@ -4365,7 +4365,7 @@ fn t50_default_role_with_and_without_parent() {
     assert_eq!(coord_ses.role, Role::Coordinator);
     assert!(coord_ses.parent.is_none());
 
-    // 2. 有 parent 且未指定 role: 預設為 Worker
+    // 2. Has parent and no role specified: defaults to Worker
     let (tx2, rx2) = client_channel(None);
     shared.handle(
         &tx2,
@@ -4411,7 +4411,7 @@ fn t50_handoff_to_coordinator_clears_parent() {
     let cwd = temp_cwd();
     let ctl: Arc<dyn AgentControl> = Arc::new(MockCtl::default());
 
-    // 建立 worker session，其 parent 為 "p1"
+    // Create worker session with parent "p1"
     add_session(
         &shared,
         "w1",
@@ -4427,7 +4427,7 @@ fn t50_handoff_to_coordinator_clears_parent() {
         s.parent = Some("p1".into());
     }
 
-    // 交接給 coordinator (未指定 --parent)
+    // Hand off to coordinator (without specifying --parent)
     let (tx, rx) = client_channel(None);
     shared.handle(
         &tx,
@@ -4448,7 +4448,7 @@ fn t50_handoff_to_coordinator_clears_parent() {
         "{frames:?}"
     );
 
-    // 接手的 session: parent 應被清除 (None)，角色為 Coordinator
+    // Successor session: parent should be cleared (None), role is Coordinator
     let handed_to = lock(&shared.inner).state.sessions["w1"]
         .handed_off_to
         .clone()
@@ -4481,7 +4481,7 @@ fn t50_handoff_keeps_parent_for_other_roles() {
         s.parent = Some("p1".into());
     }
 
-    // 交接給 reviewer (未指定 --parent)
+    // Hand off to reviewer (without specifying --parent)
     let (tx, rx) = client_channel(None);
     shared.handle(
         &tx,
@@ -4519,7 +4519,7 @@ fn t50_demotion_with_running_children_refused_without_force() {
     let cwd = temp_cwd();
     let ctl: Arc<dyn AgentControl> = Arc::new(MockCtl::default());
 
-    // 建立 coordinator 與正在執行的子 session
+    // Create coordinator and a running child session
     add_session(
         &shared,
         "c1",
@@ -4547,7 +4547,7 @@ fn t50_demotion_with_running_children_refused_without_force() {
         sub.parent = Some("c1".into());
     }
 
-    // 1. force = false: 拒絕降級
+    // 1. force = false: reject demotion
     let (tx1, rx1) = client_channel(None);
     shared.handle(
         &tx1,
@@ -4569,12 +4569,12 @@ fn t50_demotion_with_running_children_refused_without_force() {
         }
         other => panic!("預期錯誤，得到 {other:?}"),
     }
-    // 原 coordinator 應依然存在且未交接
+    // Original coordinator should still exist and not be handed off
     assert!(lock(&shared.inner).state.sessions["c1"]
         .handed_off_to
         .is_none());
 
-    // 2. force = true: 允許降級
+    // 2. force = true: allow demotion
     let (tx2, rx2) = client_channel(None);
     shared.handle(
         &tx2,
@@ -4633,7 +4633,7 @@ fn t50_promotion_returns_tasks_to_todo_and_notifies_parent() {
         w.role = Role::Worker;
         w.parent = Some("p1".into());
 
-        // 加入一個指派給 w1 且狀態為 Doing 的任務
+        // Add a task assigned to w1 with status Doing
         let task = ertangle_core::Task {
             id: "tsk_1".into(),
             title: "實作認證模組".into(),
@@ -4647,7 +4647,7 @@ fn t50_promotion_returns_tasks_to_todo_and_notifies_parent() {
         inner.state.tasks.insert(task.id.clone(), task);
     }
 
-    // 晉升 w1 為 Coordinator
+    // Promote w1 to Coordinator
     let (tx, rx) = client_channel(None);
     shared.handle(
         &tx,
@@ -4668,12 +4668,12 @@ fn t50_promotion_returns_tasks_to_todo_and_notifies_parent() {
         "{frames:?}"
     );
 
-    // 檢查任務退回 todo 且無負責人
+    // Check task reverted to todo and unassigned
     let t = lock(&shared.inner).state.tasks["tsk_1"].clone();
     assert_eq!(t.status, TaskStatus::Todo);
     assert!(t.assignee.is_none());
 
-    // 檢查 p1 的收件匣收到 TASK_BLOCKED 通知
+    // Check p1's inbox received TASK_BLOCKED notification
     let inbox = lock(&shared.inner).state.inbox_for("p1", None);
     let blocked_msg = inbox.iter().find(|m| {
         m.body
@@ -4714,7 +4714,7 @@ fn t50_handoff_without_role_change_keeps_tasks_and_permission() {
         p.role = Role::Coordinator;
         p.permission = ertangle_core::PermissionPolicy::Bypass;
         let c = inner.state.sessions.get_mut("c2").unwrap();
-        // 已經是 coordinator、有 parent、手動 bypass：一般交接不算晉升，也不改權限。
+        // Already coordinator, has parent, manual bypass: normal handoff is not a promotion and does not change permission.
         c.role = Role::Coordinator;
         c.parent = Some("p1".into());
         c.permission = ertangle_core::PermissionPolicy::Bypass;
@@ -4769,7 +4769,7 @@ fn t50_permission_re_resolved_when_role_changes() {
     let cwd = temp_cwd();
     let ctl: Arc<dyn AgentControl> = Arc::new(MockCtl::default());
 
-    // 設定 roles.reviewer 的 permission 為 ask
+    // Set roles.reviewer permission to ask
     fs::create_dir_all(cwd.join(".ertangle")).unwrap();
     fs::write(
         cwd.join(".ertangle/config.toml"),
@@ -4777,7 +4777,7 @@ fn t50_permission_re_resolved_when_role_changes() {
     )
     .unwrap();
 
-    // 1. 角色變更時重新解析權限 (不繼承舊 session 的 auto)
+    // 1. Re-resolve permission on role change (do not inherit old session's auto)
     add_session(
         &shared,
         "w1",
@@ -4818,7 +4818,7 @@ fn t50_permission_re_resolved_when_role_changes() {
     let successor1 = lock(&shared.inner).state.sessions[&successor1_id].clone();
     assert_eq!(successor1.permission, PermissionPolicy::Ask);
 
-    // 2. 原 session 有手動 bypass 且角色變更時，不繼承 bypass (角色不變的情況見 t50_handoff_without_role_change_keeps_tasks_and_permission)
+    // 2. When old session has manual bypass and role changes, do not inherit bypass (unchanged role is tested in t50_handoff_without_role_change_keeps_tasks_and_permission)
     add_session(
         &shared,
         "w2",
@@ -4857,7 +4857,7 @@ fn t50_permission_re_resolved_when_role_changes() {
         .clone()
         .unwrap();
     let successor2 = lock(&shared.inner).state.sessions[&successor2_id].clone();
-    // 應依 reviewer 設定重新解析，而非繼承 bypass
+    // Should re-resolve per reviewer config instead of inheriting bypass
     assert_eq!(successor2.permission, PermissionPolicy::Ask);
     kill_all_sessions(&shared);
 }
@@ -4869,7 +4869,7 @@ fn t50_auto_handoff_keeps_identity() {
     let cwd = temp_cwd();
     let ctl: Arc<dyn AgentControl> = Arc::new(MockCtl::default());
 
-    // 建立一個 Reviewer 且 parent 為 "p1" 的 session
+    // Create a Reviewer session with parent "p1"
     add_session(
         &shared,
         "r1",
@@ -4885,7 +4885,7 @@ fn t50_auto_handoff_keeps_identity() {
         s.parent = Some("p1".into());
     }
 
-    // 模擬自動交接 (role: None, parent: None, force: false)
+    // Simulate auto-handoff (role: None, parent: None, force: false)
     let (tx, rx) = client_channel(None);
     shared.handle(
         &tx,
@@ -5992,7 +5992,7 @@ fn prune_keeps_ended_coordinators_and_parents_of_remaining_children() {
     ] {
         shared.emit(Event::SessionStarted { session: s });
     }
-    // 子 session 本身已結束且過期，但父 session 仍因被引用而保留
+    // Child session itself has exited and expired, but parent session is still kept because it is referenced
     shared.prune_ended_sessions(now, &HashSet::new());
     let inner = lock(&shared.inner);
     assert!(inner.state.sessions.contains_key("ses-coord"));

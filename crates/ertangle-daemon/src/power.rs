@@ -1,16 +1,16 @@
-//! OS 層級的防休眠 (keep-awake)：daemon 執行期間阻止系統閒置休眠。
+//! OS-level keep-awake: prevents the system from sleeping while the daemon is running.
 //!
-//! 預設關閉，需在全域設定 `[power] keep_awake = true` 或以 `ertangle daemon --keep-awake` 啟用。
-//! 實作上不呼叫任何 FFI，而是啟動平台內建的 inhibitor 子處理程序並持有到 [`WakeLock`] 被釋放：
+//! Disabled by default; enable via global config `[power] keep_awake = true` or `ertangle daemon --keep-awake`.
+//! Uses no FFI; instead spawns a platform-native inhibitor subprocess and holds it until [`WakeLock`] is dropped:
 //!
-//! - macOS：`caffeinate -d -i -m -s -w <pid>` (daemon 意外結束時 caffeinate 也會自行退出)。
-//! - Linux：`systemd-inhibit ... tail --pid=<pid> -f /dev/null`；用 `tail --pid` 而非
-//!   `sleep infinity`，daemon 被 SIGKILL 時被抑制的命令也會跟著結束，不會留下孤兒。
-//! - 其他平台：不支援，記一筆警告後以未鎖定狀態繼續。
+//! - macOS: `caffeinate -d -i -m -s -w <pid>` (exits automatically if the daemon exits unexpectedly).
+//! - Linux: `systemd-inhibit ... tail --pid=<pid> -f /dev/null`; using `tail --pid` rather than
+//!   `sleep infinity` ensures the inhibited command exits if the daemon receives SIGKILL, leaving no orphans.
+//! - Other platforms: unsupported; logs a warning and continues unlocked.
 
 use std::process::{Child, Command, Stdio};
 
-/// 目前執行的作業系統類型 (可注入，方便測試各平台分支)。
+/// Current OS type (injectable for testing platform branches).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
     MacOs,
@@ -19,7 +19,7 @@ pub enum Platform {
 }
 
 impl Platform {
-    /// 編譯目標的平台。
+    /// Compile-target platform.
     pub fn current() -> Self {
         if cfg!(target_os = "macos") {
             Platform::MacOs
@@ -31,14 +31,14 @@ impl Platform {
     }
 }
 
-/// 要啟動的 inhibitor 命令 (程式名稱與參數)。
+/// Inhibitor command to spawn (program name and arguments).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InhibitCommand {
     pub program: &'static str,
     pub args: Vec<String>,
 }
 
-/// 依平台決定 inhibitor 命令；不支援的平台回 `None`。
+/// Selects the inhibitor command for the platform; returns `None` on unsupported platforms.
 pub fn inhibit_command(platform: Platform, pid: u32) -> Option<InhibitCommand> {
     match platform {
         Platform::MacOs => Some(InhibitCommand {
@@ -66,18 +66,18 @@ pub fn inhibit_command(platform: Platform, pid: u32) -> Option<InhibitCommand> {
     }
 }
 
-/// 一個已啟動、需在釋放時收掉的 inhibitor。
+/// An active inhibitor that must be torn down on release.
 pub trait Inhibitor: Send {
-    /// 釋放 inhibitor；必須可重複呼叫且絕不 panic。
+    /// Releases the inhibitor; must be idempotent and never panic.
     fn release(&mut self);
 }
 
-/// 啟動 inhibitor 的抽象 (正式環境用 [`SystemLauncher`]，測試可注入假的)。
+/// Abstraction for spawning an inhibitor (production uses [`SystemLauncher`]; tests can inject a mock).
 pub trait Launcher {
     fn launch(&self, cmd: &InhibitCommand) -> std::io::Result<Box<dyn Inhibitor>>;
 }
 
-/// 以子處理程序實作的 inhibitor。
+/// Inhibitor backed by a child process.
 struct ChildInhibitor(Option<Child>);
 
 impl Inhibitor for ChildInhibitor {
@@ -85,7 +85,7 @@ impl Inhibitor for ChildInhibitor {
         let Some(mut child) = self.0.take() else {
             return;
         };
-        // 子處理程序可能已自行結束；kill 失敗不影響後續，wait 只為回收避免殭屍。
+        // Child process may have already exited; kill failure is harmless, and wait reaps it to avoid zombies.
         if let Err(e) = child.kill() {
             tracing::debug!("結束 keep-awake 子處理程序失敗：{e}");
         }
@@ -95,7 +95,7 @@ impl Inhibitor for ChildInhibitor {
     }
 }
 
-/// 真正啟動系統命令的 launcher。
+/// Launcher that actually spawns system commands.
 pub struct SystemLauncher;
 
 impl Launcher for SystemLauncher {
@@ -110,7 +110,7 @@ impl Launcher for SystemLauncher {
     }
 }
 
-/// RAII 防休眠鎖：持有期間阻止系統閒置休眠，drop (或 [`WakeLock::release`]) 時解除。
+/// RAII keep-awake lock: prevents system idle sleep while held; releases on drop (or [`WakeLock::release`]).
 pub struct WakeLock {
     inner: Option<Box<dyn Inhibitor>>,
 }
@@ -124,12 +124,12 @@ impl std::fmt::Debug for WakeLock {
 }
 
 impl WakeLock {
-    /// 未鎖定的 no-op 鎖。
+    /// Unlocked no-op lock.
     pub fn disabled() -> Self {
         WakeLock { inner: None }
     }
 
-    /// 以目前平台與 daemon 自身 PID 取得鎖；失敗只記警告，回傳未鎖定的鎖。
+    /// Acquires the lock for the current platform and daemon PID; logs a warning and returns an unlocked lock on failure.
     pub fn acquire(enabled: bool) -> Self {
         Self::acquire_with(
             enabled,
@@ -139,7 +139,7 @@ impl WakeLock {
         )
     }
 
-    /// 可注入平台與 launcher 的版本 (供測試)。
+    /// Variant with injectable platform and launcher (for testing).
     pub fn acquire_with(
         enabled: bool,
         platform: Platform,
@@ -170,12 +170,12 @@ impl WakeLock {
         }
     }
 
-    /// 是否真的持有 inhibitor。
+    /// Whether an inhibitor is actually held.
     pub fn is_active(&self) -> bool {
         self.inner.is_some()
     }
 
-    /// 提前解除鎖 (例如 `process::exit` 前，Drop 不會被執行)。可重複呼叫。
+    /// Releases the lock early (e.g. before `process::exit`, where `Drop` does not run). Idempotent.
     pub fn release(&mut self) {
         if let Some(mut inhibitor) = self.inner.take() {
             inhibitor.release();
@@ -308,7 +308,7 @@ mod tests {
     #[test]
     fn child_inhibitor_kills_real_process() {
         let Ok(child) = Command::new("sleep").arg("30").spawn() else {
-            return; // 沒有 sleep 的環境略過
+            return; // Skip in environments without `sleep`
         };
         let mut inh = ChildInhibitor(Some(child));
         inh.release();

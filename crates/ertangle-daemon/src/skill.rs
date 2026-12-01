@@ -1,12 +1,12 @@
-//! `ertangle-ade` skill：內嵌 SKILL.md，供 `ertangle skill install|uninstall|show` 與 `[collab] inject_skill` 使用。
+//! `ertangle-ade` skill: embedded `SKILL.md` for `ertangle skill install|uninstall|show` and `[collab] inject_skill`.
 
 use std::path::{Path, PathBuf};
 
-/// 內嵌的 SKILL.md 全文。
+/// Full embedded `SKILL.md` content.
 pub const SKILL_MD: &str = include_str!("skills/ertangle-ade/SKILL.md");
 pub const SKILL_NAME: &str = "ertangle-ade";
 
-/// 去掉 frontmatter 後的內文 (給 `inject_skill` 用)。
+/// Body after stripping frontmatter (used by `inject_skill`).
 pub fn skill_body() -> &'static str {
     let rest = SKILL_MD.strip_prefix("---\n").unwrap_or(SKILL_MD);
     match rest.split_once("\n---\n") {
@@ -15,7 +15,7 @@ pub fn skill_body() -> &'static str {
     }
 }
 
-/// 安裝目標：`claude` → `.claude/skills`、`agents` → `.agents/skills`、`codex` → `.codex/skills`。
+/// Install target: `claude` -> `.claude/skills`, `agents` -> `.agents/skills`, `codex` -> `.codex/skills`.
 pub fn target_dir(target: &str) -> Option<&'static str> {
     match target {
         "claude" => Some(".claude/skills"),
@@ -25,7 +25,7 @@ pub fn target_dir(target: &str) -> Option<&'static str> {
     }
 }
 
-/// SKILL.md 的完整路徑；`base` 為家目錄 (global) 或專案根目錄 (project)。
+/// Full path to `SKILL.md`; `base` is the home directory (global) or project root (project).
 pub fn skill_path(base: &Path, target: &str) -> Option<PathBuf> {
     Some(
         base.join(target_dir(target)?)
@@ -45,10 +45,10 @@ pub fn install(base: &Path, target: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// 舊名稱 (termade-ade) 的 skill 目錄名；相容層保留至 v1.0。
+/// Legacy skill directory name (`termade-ade`); compatibility layer retained until v1.0.
 const LEGACY_SKILL_NAME: &str = "termade-ade";
 
-/// 移除已安裝的 skill 目錄 (含舊名稱 `termade-ade`)；原本都不存在回 `Ok(None)`。
+/// Removes installed skill directory (including legacy `termade-ade`); returns `Ok(None)` if neither existed.
 pub fn uninstall(base: &Path, target: &str) -> std::io::Result<Option<PathBuf>> {
     let root = base.join(target_dir(target).ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "unknown skill target")

@@ -1,16 +1,16 @@
-//! daemon 使用的目錄與檔案路徑。
+//! Directory and file paths used by the daemon.
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// 路徑
+// Paths
 // ---------------------------------------------------------------------------
 
 pub(crate) fn user_tag() -> String {
     std::env::var("USER").unwrap_or_else(|_| "user".into())
 }
 
-/// 執行期目錄 (放 socket)。
+/// Runtime directory (for sockets).
 pub fn runtime_dir() -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(d) => PathBuf::from(d).join("ertangle"),
@@ -18,11 +18,11 @@ pub fn runtime_dir() -> PathBuf {
     }
 }
 
-/// 舊名稱 (termade) 的目錄名；相容層保留至 v1.0。
+/// Legacy directory name (`termade`); compatibility layer retained until v1.0.
 const LEGACY_DIR_NAME: &str = "termade";
 
-/// 新目錄不存在而舊目錄存在時，把舊目錄搬到新位置 (記錄一行 log)；
-/// 搬移失敗則退回舊路徑，讓既有資料仍可讀取。
+/// Migrates the legacy directory to the new path if the new one does not exist and the legacy one does (logs one line);
+/// falls back to the legacy path if the move fails so existing data remains readable.
 fn migrate_legacy_dir(new: PathBuf, legacy: PathBuf) -> PathBuf {
     if new.exists() || !legacy.is_dir() {
         return new;
@@ -39,7 +39,7 @@ fn migrate_legacy_dir(new: PathBuf, legacy: PathBuf) -> PathBuf {
     }
 }
 
-/// 狀態目錄路徑 (純計算，不碰檔案系統)：回傳 (新目錄, 舊目錄)。
+/// Pure computation of state directory paths (no filesystem access): returns `(new_dir, legacy_dir)`.
 fn state_dirs(xdg: Option<PathBuf>, home: Option<PathBuf>) -> (PathBuf, PathBuf) {
     let base = match (xdg, home) {
         (Some(d), _) => d,
@@ -52,7 +52,7 @@ fn state_dirs(xdg: Option<PathBuf>, home: Option<PathBuf>) -> (PathBuf, PathBuf)
     (base.join("ertangle"), base.join(LEGACY_DIR_NAME))
 }
 
-/// 設定目錄路徑 (純計算)：回傳 (新目錄, 舊目錄)。
+/// Pure computation of config directory paths: returns `(new_dir, legacy_dir)`.
 fn config_dirs(xdg: Option<PathBuf>, home: Option<PathBuf>) -> (PathBuf, PathBuf) {
     let base = match (xdg, home) {
         (Some(d), _) => d,
@@ -69,13 +69,13 @@ fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).map(PathBuf::from)
 }
 
-/// 狀態目錄 (放 event log)；必要時自動搬移舊的 termade 目錄。
+/// State directory (for event logs); automatically migrates the legacy `termade` directory if needed.
 pub fn state_dir() -> PathBuf {
     let (new, legacy) = state_dirs(env_path("XDG_STATE_HOME"), env_path("HOME"));
     migrate_legacy_dir(new, legacy)
 }
 
-/// 設定目錄 (放 `policy.toml`)；必要時自動搬移舊的 termade 目錄。
+/// Config directory (for `policy.toml`); automatically migrates the legacy `termade` directory if needed.
 pub fn config_dir() -> PathBuf {
     let (new, legacy) = config_dirs(env_path("XDG_CONFIG_HOME"), env_path("HOME"));
     migrate_legacy_dir(new, legacy)
@@ -92,7 +92,7 @@ pub fn log_path() -> PathBuf {
     state_dir().join("events.jsonl")
 }
 
-/// 預設遠端 Token 路徑 (~/.local/state/ertangle/remote.token)。
+/// Default remote token path (`~/.local/state/ertangle/remote.token`).
 pub fn default_token_path() -> PathBuf {
     state_dir().join("remote.token")
 }
@@ -125,7 +125,7 @@ mod tests {
         assert_eq!(migrate_legacy_dir(new.clone(), legacy.clone()), new);
         assert!(new.join("events.jsonl").is_file());
         assert!(!legacy.exists());
-        // 第二次不再動作。
+        // Second call is a no-op.
         assert_eq!(migrate_legacy_dir(new.clone(), legacy), new);
     }
 
@@ -144,7 +144,7 @@ mod tests {
         let base = tmp("fail");
         let legacy = base.join("termade");
         std::fs::create_dir_all(&legacy).unwrap();
-        // 新路徑的父目錄不存在，rename 必然失敗。
+        // Parent directory of the new path does not exist, so rename is guaranteed to fail.
         let new = base.join("missing-parent").join("ertangle");
         assert_eq!(migrate_legacy_dir(new, legacy.clone()), legacy);
     }

@@ -1,4 +1,4 @@
-//! 請求分派模組。
+//! Request dispatch module.
 
 pub(crate) mod session;
 pub(crate) mod task;
@@ -35,10 +35,10 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
                 version: VERSION.to_string(),
                 epoch: shared.epoch.clone(),
             });
-            // epoch 不符 (或未帶)表示 client 的 seq 屬於別的 log，不能增量。
+            // Mismatched (or missing) epoch means the client's seq belongs to a different log, so incremental sync is disallowed.
             let since = since.filter(|_| epoch.as_deref() == Some(shared.epoch.as_str()));
 
-            // M4 增量事件同步：若 `since` 在 backlog 範圍內，只補齊差異事件。
+            // M4 incremental event sync: if `since` is within the backlog range, only replay delta events.
             let mut inner = lock(&shared.inner);
             let can_incremental = since.is_some_and(|s| {
                 inner
@@ -308,8 +308,8 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
     }
 }
 
-/// `ListModels`：內建／CLI 查到的清單 + config.toml 的 `model`／`models`。
-/// 查 CLI 最多要幾秒，放到背景執行緒以免卡住這條連線。
+/// `ListModels`: built-in/CLI-discovered list + `model`/`models` from `config.toml`.
+/// Querying the CLI can take several seconds, so run it on a background thread to avoid blocking this connection.
 fn list_models(shared: &Arc<Shared>, reply: &ClientTx, kind: String) {
     let Some(agent) = ertangle_core::AgentKind::parse(&kind) else {
         let _ = reply.send(Frame::error(tr!("未知的 agent：{kind}", kind = kind)));

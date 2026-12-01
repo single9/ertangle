@@ -1,13 +1,13 @@
-//! `ertangle-daemon` — 常駐的狀態中心。
+//! `ertangle-daemon` — resident state hub.
 //!
-//! 負責：
-//! * 持有 agent 子處理程序 (透過 adapter)與其控制把手；
-//! * 把 adapter 事件正規化後寫入 append-only event log (含秘密遮罩)並廣播給所有 client；
-//! * 提供 Unix socket 與選配 TCP (M5 遠端)控制介面 ([`ertangle_protocol`])；
-//! * 提供 agent 之間的訊息匯流排、收件匣/阻塞等待、防呆斷路器與任務看板；
-//! * 提供 git worktree 管理、diff、行內審查註解 (review 迴圈)、merge 與 PR (M3)；
-//! * 提供權限規則引擎 (`policy.toml`)與閒置休眠/喚醒 (M4)；
-//! * 提供內建的 stdio MCP server ([`mcp`])。
+//! Responsibilities:
+//! * Holds agent child processes (via adapters) and their control handles;
+//! * Normalizes adapter events, writes them to the append-only event log (with secret masking), and broadcasts to all clients;
+//! * Exposes Unix socket and optional TCP (M5 remote) control interfaces ([`ertangle_protocol`]);
+//! * Provides the inter-agent message bus, inbox / blocking wait, circuit breakers, and task board;
+//! * Provides git worktree management, diff, inline review comments (review loop), merge, and PRs (M3);
+//! * Provides the permission rule engine (`policy.toml`) and idle sleep/wake (M4);
+//! * Provides the built-in stdio MCP server ([`mcp`]).
 
 mod bus;
 mod compact;
@@ -67,18 +67,18 @@ use std::time::Duration;
 use tr::tr;
 
 pub(crate) const VERSION: &str = ertangle_core::VERSION_WITH_HASH;
-/// 記憶體內保留的事件上限 (供新 client 補齊；超過則靠快照)。
+/// Maximum in-memory events retained (for client catch-up; beyond this, clients use snapshots).
 const BACKLOG_CAP: usize = 20_000;
-/// `BusWait` 最長等待上限 (5 分鐘，避免永久阻塞)。
+/// Maximum wait duration for `BusWait` (5 minutes, to prevent permanent blocking).
 const MAX_WAIT_MS: u64 = 300_000;
-/// 同一對 session 連續傳送完全相同內容的上限 (超過即觸發迴圈斷路)。
+/// Maximum consecutive identical messages between a session pair (exceeding trips loop circuit breaker).
 const LOOP_REPEAT_CAP: usize = 3;
-/// 同一對 session 每分鐘最多可傳送的訊息數。
+/// Maximum messages per minute between a session pair.
 const PAIR_RATE_CAP_PER_MIN: usize = 30;
 
-/// 每個 client 佇列中可累積的未送出 frame 上限；超過即視為卡住並斷線。
+/// Maximum queued unsent frames per client; exceeding marks the client as stuck and disconnects it.
 const CLIENT_QUEUE_CAP: usize = 4096;
-/// 單一 session 的待送 prompt 佇列上限。
+/// Maximum pending prompts queued per session.
 pub(crate) const MAX_QUEUE_LEN: usize = 20;
 
 pub(crate) struct QueuedPrompt {
@@ -87,7 +87,7 @@ pub(crate) struct QueuedPrompt {
     pub(crate) raw_text: String,
 }
 
-/// 取鎖；鎖中毒時取回內部資料繼續，避免一個 panic 拖垮整個 daemon。
+/// Acquires the mutex; recovers inner data on poison so one panic does not bring down the entire daemon.
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock()
         .unwrap_or_else(|e: PoisonError<MutexGuard<'_, T>>| {
@@ -96,7 +96,7 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
         })
 }
 
-/// 載入權限規則引擎：優先讀工作目錄 `.ertangle/policy.toml`，其次 `~/.config/ertangle/policy.toml`。
+/// Loads the permission rule engine: prefers workspace `.ertangle/policy.toml`, then `~/.config/ertangle/policy.toml`.
 pub fn load_policy(cwd: &Path) -> PolicyEngine {
     let local = config::repo_local_file(cwd, "policy.toml");
     if let Ok(src) = fs::read_to_string(&local) {
@@ -109,7 +109,7 @@ pub fn load_policy(cwd: &Path) -> PolicyEngine {
     PolicyEngine::default()
 }
 
-/// repo 層級的 `.ertangle/policy.toml`；不存在回傳空規則。
+/// Repo-level `.ertangle/policy.toml`; returns empty rules if absent.
 fn load_local_policy(dir: &Path) -> PolicyEngine {
     match fs::read_to_string(config::repo_local_file(dir, "policy.toml")) {
         Ok(src) => PolicyEngine::parse_toml(&src),
@@ -120,7 +120,7 @@ fn load_local_policy(dir: &Path) -> PolicyEngine {
     }
 }
 
-/// 核准決策順序：deny → allow → session 政策 (auto／bypass 自動允許)→ 交給人 (`None`)。
+/// Approval decision order: deny -> allow -> session policy (`auto`/`bypass` auto-allows) -> ask human (`None`).
 fn decide_permission(
     policy: &PolicyEngine,
     session_policy: PermissionPolicy,
@@ -137,13 +137,13 @@ fn decide_permission(
     }
 }
 
-/// 從 `events.jsonl` 重播歷史事件，回傳重建後的 `(State, Vec<Record>)`。
-/// 只讀這一份檔；輪替後的檔案第一行是 snapshot，狀態以它為起點。
+/// Replays historical events from `events.jsonl` and returns the reconstructed `(State, Vec<Record>)`.
+/// Reads only this file; rotated files start with a snapshot on line 1 as the initial state.
 pub fn replay_log(path: &Path) -> Result<(State, Vec<Record>)> {
     replay_files(&[path.to_path_buf()])
 }
 
-/// 輪替過的舊檔 (由舊到新)，不含目前這一份。
+/// Rotated log files (oldest to newest), excluding the current active file.
 pub fn rotated_logs(path: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = (1..)
         .map(|n| rotated_log_path(path, n))
@@ -153,7 +153,7 @@ pub fn rotated_logs(path: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// 依序重播所有輪替檔與目前這一份 (`ertangle replay --all`)。
+/// Replays all rotated log files and the current file in order (`ertangle replay --all`).
 pub fn replay_log_all(path: &Path) -> Result<(State, Vec<Record>)> {
     let mut files = rotated_logs(path);
     files.push(path.to_path_buf());
@@ -194,19 +194,19 @@ fn replay_files(paths: &[PathBuf]) -> Result<(State, Vec<Record>)> {
 }
 
 // ---------------------------------------------------------------------------
-// Daemon 內部狀態
+// Daemon internal state
 // ---------------------------------------------------------------------------
 
 pub(crate) struct SessionEntry {
     pub(crate) ctl: Arc<dyn AgentControl>,
-    /// 這次處理程序執行的 id：接續會換新，用來擋掉舊處理程序遲到的事件。
+    /// ID of this process run: replaced on resume, used to ignore late events from the old process.
     pub(crate) run: String,
 }
 
 impl ConnStream {
-    /// 關閉連線兩個方向 (用於踢掉卡住的 client)。
+    /// Shuts down both directions of the connection (used to kick stuck clients).
     pub(crate) fn shutdown(&self) {
-        // 若連線已關閉或中斷則忽略錯誤
+        // Ignore error if connection is already closed or broken
         let _ = match self {
             ConnStream::Unix(u) => u.shutdown(std::net::Shutdown::Both),
             ConnStream::Tcp(t) => t.shutdown(std::net::Shutdown::Both),
@@ -214,12 +214,12 @@ impl ConnStream {
     }
 }
 
-/// 送往單一連線的有界佇列發送端：回覆照常送入，廣播則受 `CLIENT_QUEUE_CAP` 限制。
+/// Bounded queue sender to a single connection: replies are always sent, while broadcasts are capped at `CLIENT_QUEUE_CAP`.
 #[derive(Clone)]
 struct ClientTx {
     tx: Sender<Frame>,
     pending: Arc<AtomicUsize>,
-    /// 佇列滿時用來關閉底層連線。
+    /// Used to close the underlying connection when the queue is full.
     closer: Option<Arc<ConnStream>>,
 }
 
@@ -242,11 +242,11 @@ pub(crate) fn client_channel(closer: Option<ConnStream>) -> (ClientTx, ClientRx)
 }
 
 impl ClientTx {
-    /// 傳送 frame 至 client；若接收端已中斷則回傳 false。
+    /// Sends a frame to the client; returns `false` if the receiver has disconnected.
     fn send(&self, frame: Frame) -> bool {
         self.pending.fetch_add(1, Ordering::SeqCst);
         if self.tx.send(frame).is_err() {
-            // 寫入失敗代表 client 通道已關閉，扣回計數即可，無需處理
+            // Write failure means the client channel is closed; just decrement the counter
             self.pending.fetch_sub(1, Ordering::SeqCst);
             false
         } else {
@@ -254,7 +254,7 @@ impl ClientTx {
         }
     }
 
-    /// 廣播用：佇列已滿則回傳 false，並關閉連線讓 client 重連補齊。
+    /// For broadcasts: returns `false` if the queue is full and closes the connection so the client reconnects and catches up.
     fn send_bounded(&self, frame: Frame) -> bool {
         if self.pending.load(Ordering::SeqCst) >= CLIENT_QUEUE_CAP {
             tracing::warn!("client 佇列已滿 ({CLIENT_QUEUE_CAP})，中斷連線");
@@ -292,12 +292,12 @@ pub(crate) struct Inner {
     pub(crate) seq: Seq,
     pub(crate) backlog: VecDeque<Record>,
     pub(crate) sessions: HashMap<SessionId, SessionEntry>,
-    /// 送達時收件者正忙、因此沒有喚醒的訊息 (T25)；回到 `Idle` 時合併提醒一次。
+    /// Messages delivered while recipient was busy and thus not nudged (T25); merged into one reminder on `Idle`.
     pub(crate) pending_nudge: HashMap<SessionId, Vec<MsgId>>,
-    /// 已由 daemon 送出自動 `/compact`、尚未跑完的 session；該回合結束時移除，避免重複觸發。
+    /// Sessions where daemon sent auto `/compact` and the turn has not finished yet; removed on turn end to avoid retriggering.
     pub(crate) auto_compacting: HashSet<SessionId>,
     pub(crate) waiters: Vec<Waiter>,
-    /// 等待人類回覆的 MCP 核准請求：req id → 決定通道。
+    /// MCP approval requests waiting for human reply: req id -> decision channel.
     pub(crate) approval_waiters: HashMap<String, Sender<Decision>>,
     /// Pending interactive questions awaiting human answers: question id -> answer channel.
     pub(crate) question_waiters: HashMap<String, Sender<Vec<String>>>,
@@ -307,7 +307,7 @@ pub(crate) struct Inner {
     pub(crate) policy: PolicyEngine,
     pub(crate) default_cwd: PathBuf,
     pub(crate) clients: Vec<ClientTx>,
-    /// 各 session 的待送 prompt 佇列 (含附件內容，只留記憶體)。
+    /// Per-session pending prompt queue (including attachment payloads; kept in memory only).
     pub(crate) queues: HashMap<SessionId, VecDeque<QueuedPrompt>>,
 }
 
@@ -319,22 +319,22 @@ pub(crate) struct WebServerState {
 pub(crate) struct Shared {
     pub(crate) inner: Mutex<Inner>,
     pub(crate) log_tx: Mutex<Sender<LogMsg>>,
-    /// log 目前是否能正常寫入 (false 表示寫入失敗中)。
+    /// Whether the log is currently writable (`false` indicates write failure).
     pub(crate) log_ok: Arc<AtomicBool>,
     pub(crate) auth_token: Mutex<Option<String>>,
-    /// 本次 daemon 啟動的世代 id。
+    /// Generation ID for this daemon startup.
     pub(crate) epoch: String,
-    /// 已經提醒過額度快滿的 agent (用量降回門檻以下才會重新提醒)。
+    /// Agents already warned about approaching quota (re-warned only after dropping below threshold).
     pub(crate) quota_warned: Mutex<std::collections::HashSet<String>>,
-    /// 已經提醒過成本接近上限的 session (降回門檻以下或調高上限後才會重新提醒)。
+    /// Sessions already warned about approaching budget (re-warned only after dropping below threshold or raising limit).
     pub(crate) budget_warned: Mutex<std::collections::HashSet<SessionId>>,
     pub(crate) web_server: Mutex<Option<WebServerState>>,
-    /// OS 防休眠鎖；daemon 存活期間持有，teardown 時釋放 (`process::exit` 不會跑 Drop)。
+    /// OS keep-awake lock; held for daemon lifetime and released on teardown (`process::exit` skips `Drop`).
     pub(crate) wake_lock: Mutex<power::WakeLock>,
 }
 
 impl Shared {
-    /// 從既有 log 重播還原狀態，建立 `Shared`；log 內仍 live 的 session 視為遺失。
+    /// Restores state by replaying existing log and constructs `Shared`; sessions still live in the log are marked lost.
     fn restore(
         log_file: &Path,
         policy: PolicyEngine,
@@ -419,10 +419,10 @@ impl Shared {
             }
         });
 
-        // 重啟後子處理程序已不受管：把仍 live 的 session 收斂成 Failed，狀態與 log 才一致。
-        // 重啟當下正在跑回合的 session 會自動接續 (`[agent_spawn] auto_resume`)，其餘只留說明。
+        // Child processes are no longer managed after restart: converge still-live sessions to `Failed` so state matches the log.
+        // Sessions actively running a turn at restart are auto-resumed (`[agent_spawn] auto_resume`); others only get a note.
         let orphans: Vec<(SessionId, bool, bool)> = {
-            // 先讀設定再上鎖：default_cwd() 本身也會鎖 inner。
+            // Load config before locking: `default_cwd()` also locks `inner`.
             let cfg = config::Config::load(&config_dir(), &shared.default_cwd());
             let restarted = std::env::var_os(RESTARTED_ENV).is_some();
             let now = ertangle_core::now_millis();
@@ -459,7 +459,7 @@ impl Shared {
         if !to_resume.is_empty() {
             let sh = shared.clone();
             std::thread::spawn(move || {
-                // 等 socket 開始 listen，agent 的 MCP 子處理程序才連得上。
+                // Wait for the socket to start listening so the agent's MCP subprocess can connect.
                 std::thread::sleep(Duration::from_secs(1));
                 for sid in to_resume {
                     let prompt = Some(AUTO_RESUME_PROMPT.to_string());
@@ -476,7 +476,7 @@ impl Shared {
                 }
             });
         }
-        // daemon 重啟時記憶體內的 QueuedPrompt 已不在，清掉舊 log 殘留的排隊狀態。
+        // In-memory `QueuedPrompt`s are gone on daemon restart; clear stale queue state left in the old log.
         let stale_queues: Vec<SessionId> = {
             let inner = lock(&shared.inner);
             inner.state.queues.keys().cloned().collect()
@@ -492,8 +492,8 @@ impl Shared {
         Ok(shared)
     }
 
-    /// 另一個仍在執行的 session 是否正在使用這個工作目錄 (交接後新舊 session 共用同一個 worktree)。
-    /// 其他尚未移除、與 `s` 共用同一個 worktree 的 session (不論狀態)的 label。
+    /// Whether another still-running session is using this working directory (e.g. old and new sessions sharing a worktree after handoff).
+    /// Labels of other unremoved sessions (regardless of status) sharing the same worktree as `s`.
     pub(crate) fn cwd_shared_with(&self, s: &Session) -> Vec<String> {
         lock(&self.inner)
             .state
@@ -526,7 +526,7 @@ impl Shared {
         inner.clients.retain(|c| c.send_bounded(frame.clone()));
     }
 
-    /// 廣播一個事件：更新狀態、寫 log (先遮罩憑證)、推給所有 client。
+    /// Broadcasts an event: updates state, writes log (masking secrets first), and pushes to all clients.
     pub(crate) fn emit(&self, event: Event) {
         let mut inner = lock(&self.inner);
         self.emit_locked(&mut inner, event);
@@ -593,7 +593,7 @@ impl Shared {
             _ => {}
         }
 
-        // 序列化、遮罩與寫檔都在 log 寫入執行緒；這裡持鎖送出，順序與 seq 一致。
+        // Serialization, masking, and file writes all happen in the log writer thread; send under lock so order matches `seq`.
         let _ = lock(&self.log_tx).send(LogMsg::Rec(Box::new(rec.clone())));
 
         inner.backlog.push_back(rec.clone());
@@ -618,8 +618,8 @@ impl Shared {
         }
     }
 
-    /// 把 adapter 事件翻譯成核心事件 (並在核准事件時先經過 PolicyEngine 規則過濾)。
-    /// 依規則引擎與 session 政策自動決定核准；`None` 表示要問人。
+    /// Translates adapter events into core events (and filters approval events through `PolicyEngine`).
+    /// Auto-decides approval based on the rule engine and session policy; `None` means ask human.
     pub(crate) fn auto_decision(
         &self,
         sid: &SessionId,
@@ -810,19 +810,19 @@ impl Shared {
             self.clear_queue_for_ended(sid, false);
         } else if became_idle {
             self.scan_bg_procs_for_session(sid);
-            // 上下文快滿時先 compact (排隊的 prompt 留到 compact 結束後再送)。
+            // Compact first when context is nearly full (queued prompts wait until compact finishes).
             if self.auto_compact_if_needed(sid) {
                 return;
             }
-            // 使用者排的 prompt 是明確指示，先送；佇列沒送出東西才補未讀訊息提醒 (T25)。
+            // User-queued prompts are explicit instructions; send first. Only nudge unread messages if queue sent nothing (T25).
             if !self.flush_queue_if_idle(sid) {
                 self.nudge_unread_if_idle(sid);
             }
         }
     }
 
-    /// 當 session 回到 `Idle` 時，若佇列有待送 prompt，取第一則送出 (一次一則)。
-    /// 回傳是否真的送出了 prompt。
+    /// When a session returns to `Idle` and has queued prompts, pops and sends the first one (one at a time).
+    /// Returns whether a prompt was actually sent.
     pub(crate) fn flush_queue_if_idle(self: &Arc<Self>, sid: &SessionId) -> bool {
         let popped = {
             let mut inner = lock(&self.inner);
@@ -831,7 +831,7 @@ impl Shared {
                 .sessions
                 .get(sid)
                 .is_some_and(|s| s.status == SessionStatus::Idle && !s.over_budget);
-            // 超過成本上限 (T17)時佇列保留不送；調高上限後由 handle_budget 再觸發。
+            // When over budget (T17), keep queue without sending; re-triggered by `handle_budget` after raising the limit.
             if !is_idle {
                 return false;
             }
@@ -878,7 +878,7 @@ impl Shared {
         }
     }
 
-    /// session 結束或移除時清空待送佇列，並廣播 `QueueChanged` (與結束提示)。
+    /// Clears the pending queue when a session ends or is removed, and broadcasts `QueueChanged` (with exit note).
     pub(crate) fn clear_queue_for_ended(&self, sid: &SessionId, is_removed: bool) {
         let (dropped, had_state) = {
             let mut inner = lock(&self.inner);
@@ -909,7 +909,7 @@ impl Shared {
         self.log_ok.load(Ordering::SeqCst)
     }
 
-    /// 等 log 寫入執行緒把目前佇列中的事件全部寫完。
+    /// Waits for the log writer thread to flush all currently queued events.
     fn flush_log(&self) {
         let (tx, rx) = mpsc::channel();
         if lock(&self.log_tx).send(LogMsg::Flush(tx)).is_ok() {
@@ -992,14 +992,14 @@ impl Shared {
         Ok(format!("http://{resolved}/?token={token_hint}"))
     }
 
-    /// 關閉：先結束所有 agent 子處理程序，再移除 socket，最後離開。
+    /// Shuts down: terminates all agent child processes, removes the socket, and exits.
     pub(crate) fn shutdown(self: &Arc<Self>) {
         self.teardown();
         std::process::exit(0);
     }
 
-    /// 重啟：同 `shutdown` 的收尾，但改用 exec 換成新的 daemon 映像 (保留 PID)。
-    /// 新 daemon 帶 `ERTANGLE_RESTARTED=1`，啟動時會自動接續執行中的 session。
+    /// Restarts: same teardown as `shutdown`, then `exec`s into the new daemon binary (preserving PID).
+    /// The new daemon receives `ERTANGLE_RESTARTED=1` and automatically resumes running sessions on startup.
     pub(crate) fn restart(self: &Arc<Self>) {
         self.teardown();
         let exe = match current_exe_path() {
@@ -1017,7 +1017,7 @@ impl Shared {
         std::process::exit(1);
     }
 
-    /// 結束所有 agent 子處理程序、刷出 log、移除 socket。
+    /// Terminates all agent child processes, flushes logs, and removes the socket.
     fn teardown(self: &Arc<Self>) {
         self.stop_web();
         lock(&self.wake_lock).release();
@@ -1048,7 +1048,7 @@ impl Shared {
         inner.sessions.get(&sid).map(|e| (sid, e.ctl.clone()))
     }
 
-    /// 若該 session 處於 `Sleeping`，先自動喚醒再送輸入。
+    /// If the session is `Sleeping`, wakes it automatically before sending input.
     pub(crate) fn wake_if_sleeping(&self, sid: &SessionId, ctl: &Arc<dyn AgentControl>) {
         let is_sleeping = lock(&self.inner)
             .state
@@ -1063,7 +1063,7 @@ impl Shared {
         }
     }
 
-    /// 探測單一 session 的後代背景處理程序，清單有變更時發出 Event::SessionBgProcs。
+    /// Probes descendant background processes for a single session and emits `Event::SessionBgProcs` on change.
     pub(crate) fn scan_bg_procs_for_session(&self, sid: &SessionId) {
         let (root_pid, is_busy, old_procs) = {
             let inner = lock(&self.inner);
@@ -1092,7 +1092,7 @@ impl Shared {
         }
     }
 
-    /// 探測所有活躍 session 的後代背景處理程序。
+    /// Probes descendant background processes for all active sessions.
     pub(crate) fn scan_all_bg_procs(&self) {
         let live_sids: Vec<SessionId> = {
             let inner = lock(&self.inner);
@@ -1110,7 +1110,7 @@ impl Shared {
     }
 
     // -----------------------------------------------------------------------
-    // 請求處理
+    // Request handling
     // -----------------------------------------------------------------------
 
     fn handle(self: &Arc<Self>, reply: &ClientTx, req: Request) {
@@ -1121,10 +1121,10 @@ impl Shared {
 #[cfg(test)]
 mod tests;
 
-/// daemon 重啟後自動接續時送給 agent 的提示 (英文，省 token)。
+/// Prompt sent to agents when auto-resumed after a daemon restart (in English to save tokens).
 pub(crate) const AUTO_RESUME_PROMPT: &str = "The ertangle daemon restarted and interrupted your turn. Your work so far is intact in your working directory. Recover context with `git status` / `git diff` instead of re-exploring the repository, then continue the task you were working on and report as instructed.";
 
-/// 自動接續後留在 session 上的說明；下次重啟時看到它代表上次接續後沒有任何進展。
+/// Note left on a session after auto-resume; seeing it on the next restart means no progress was made since the last resume.
 pub(crate) fn auto_resumed_note() -> String {
     tr!("daemon 重啟，已自動接續")
 }
@@ -1152,18 +1152,18 @@ fn clear_auto_resumed_note(shared: &Shared, inner: &mut Inner, session: SessionI
     }
 }
 
-/// 重啟當下這個 session 是否該自動接續：正在跑回合、有原生對話 id、該 agent 額度沒滿，
-/// 且上次自動接續後有過進展 (避免 daemon 一再崩潰時無限接續)。
-/// 重啟時由舊 daemon 設給新 daemon 的環境變數。
+/// Whether this session should auto-resume on restart: running a turn, has a native conversation ID, agent quota is not full,
+/// and made progress since the last auto-resume (prevents infinite resume loops on repeated daemon crashes).
+/// Env var set by the old daemon for the new daemon on restart.
 const RESTARTED_ENV: &str = "ERTANGLE_RESTARTED";
 
-/// 自己的執行檔路徑；執行檔被換掉 (升級) 後去掉 ` (deleted)` 後綴，讓子處理程序
-/// (agent 的 MCP server、背景 daemon) 仍找得到新檔。
+/// Path to our own executable; strips the ` (deleted)` suffix after binary replacement (upgrade) so child processes
+/// (agent MCP servers, background daemon) can still locate the new binary.
 pub(crate) fn current_exe_path() -> std::io::Result<std::path::PathBuf> {
     std::env::current_exe().map(|p| strip_deleted_suffix(&p))
 }
 
-/// Linux 上執行檔被換掉後，`current_exe()` 會帶 ` (deleted)` 後綴；去掉才找得到新檔。
+/// On Linux, `current_exe()` carries a ` (deleted)` suffix after binary replacement; strip it to locate the new binary.
 fn strip_deleted_suffix(p: &std::path::Path) -> std::path::PathBuf {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     const SUFFIX: &[u8] = b" (deleted)";

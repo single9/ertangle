@@ -1,7 +1,7 @@
-//! 零外部相依的輕量 QR Code 產生器與終端機 Unicode 半格渲染器。
-//! 支援 Version 1 到 9，Byte 模式，Low 容錯率 (ECC L)。
+//! Zero-dependency lightweight QR Code generator and terminal Unicode half-block renderer.
+//! Supports Versions 1 to 9, Byte mode, Low error correction (ECC L).
 
-/// GF(256) 常數與對數表 (多項式 0x11D)。
+/// GF(256) constants and log/antilog tables (polynomial 0x11D).
 #[expect(
     clippy::indexing_slicing,
     reason = "compile-time constant table initialization with bounded loops"
@@ -46,9 +46,9 @@ fn gf_mul(x: u8, y: u8) -> u8 {
     }
 }
 
-/// 計算 Reed-Solomon 糾錯碼 (ECC L)。
+/// Computes Reed-Solomon error correction codewords (ECC L).
 fn reed_solomon_compute(data: &[u8], ec_count: usize) -> Vec<u8> {
-    // 建立產生多項式 generator polynomial
+    // Build generator polynomial
     let mut gen = vec![1u8];
     for &factor in GF_EXP.iter().take(ec_count) {
         let mut next = vec![0u8; gen.len() + 1];
@@ -62,7 +62,7 @@ fn reed_solomon_compute(data: &[u8], ec_count: usize) -> Vec<u8> {
         }
         gen = next;
     }
-    // 轉為由最高次項開始排列 (首項恆為 1，略過)
+    // Reverse to highest-degree-first order (leading term is always 1, omitted)
     gen.reverse();
 
     let mut rem = vec![0u8; ec_count];
@@ -83,7 +83,7 @@ fn reed_solomon_compute(data: &[u8], ec_count: usize) -> Vec<u8> {
     rem
 }
 
-/// QR Code 規格資料 (Version 1 到 6，ECC L)。
+/// QR Code version specification (Versions 1 to 6, ECC L).
 struct QrVersion {
     version: usize,
     size: usize,
@@ -195,40 +195,40 @@ impl QrCode {
         }
     }
 
-    /// 將文字編碼為 QR Code 模組矩陣。
+    /// Encodes text into a QR Code module matrix.
     pub fn encode(text: &str) -> Option<Self> {
         let bytes = text.as_bytes();
         let ver = VERSIONS
             .iter()
             .find(|v| bytes.len() + 3 <= v.data_codewords)?;
 
-        // 1. 資料位元流 (Byte 模式：0100 + 長度 8 bits + 資料 + 終止碼 0000 + 填補)
+        // 1. Data bitstream (Byte mode: 0100 + 8-bit length + data + 0000 terminator + padding)
         let mut bits = Vec::with_capacity(ver.data_codewords * 8);
-        // Byte 模式指示碼 0100
+        // Byte mode indicator 0100
         bits.extend_from_slice(&[false, true, false, false]);
-        // 長度 8 bits
+        // 8-bit length
         let len = bytes.len() as u8;
         for i in (0..8).rev() {
             bits.push((len >> i) & 1 == 1);
         }
-        // 資料位元組
+        // Data bytes
         for &b in bytes {
             for i in (0..8).rev() {
                 bits.push((b >> i) & 1 == 1);
             }
         }
-        // 終止碼 (最多 4 個 0)
+        // Terminator (up to 4 zero bits)
         let max_bits = ver.data_codewords * 8;
         for _ in 0..4 {
             if bits.len() < max_bits {
                 bits.push(false);
             }
         }
-        // 補齊到 8 的倍數
+        // Pad to a multiple of 8
         while bits.len() % 8 != 0 && bits.len() < max_bits {
             bits.push(false);
         }
-        // 轉為位元組
+        // Convert to bytes
         let mut data_bytes = Vec::with_capacity(ver.data_codewords);
         for chunk in bits.chunks(8) {
             let mut val = 0u8;
@@ -237,14 +237,14 @@ impl QrCode {
             }
             data_bytes.push(val);
         }
-        // 交替填補碼 0xEC 與 0x11
+        // Alternating pad bytes 0xEC and 0x11
         let mut pad_idx = 0;
         while data_bytes.len() < ver.data_codewords {
             data_bytes.push(if pad_idx % 2 == 0 { 0xEC } else { 0x11 });
             pad_idx += 1;
         }
 
-        // 2. 計算糾錯碼與多區塊交錯 (Interleaving)
+        // 2. Compute error correction codewords and multi-block interleaving
         let mut all_bytes = Vec::with_capacity(ver.total_codewords);
         if ver.blocks <= 1 {
             let ec_bytes = reed_solomon_compute(&data_bytes, ver.ec_codewords);
@@ -266,7 +266,7 @@ impl QrCode {
                 block_ec.push(ec);
             }
 
-            // 交錯排列資料位元組
+            // Interleave data codewords
             for i in 0..data_per_block {
                 for b in 0..num_blocks {
                     let val = block_data
@@ -277,7 +277,7 @@ impl QrCode {
                     all_bytes.push(val);
                 }
             }
-            // 交錯排列糾錯位元組
+            // Interleave error correction codewords
             for i in 0..ec_per_block {
                 for b in 0..num_blocks {
                     let val = block_ec
@@ -297,12 +297,12 @@ impl QrCode {
             }
         }
 
-        // 4. 建立矩陣與遮罩
+        // 4. Build matrix and mask
         let size = ver.size;
         let mut matrix = vec![None; size * size];
         let mut function = vec![false; size * size];
 
-        // 尋找圖案 (Finder Patterns: 3 個角落的 7x7)
+        // Finder patterns (7x7 at 3 corners)
         let set_finder =
             |m: &mut [Option<bool>], f: &mut [bool], top: usize, left: usize, sz: usize| {
                 for r in 0..7 {
@@ -321,7 +321,7 @@ impl QrCode {
                         }
                     }
                 }
-                // 分隔區 (Separator)
+                // Separator
                 for r in 0..8 {
                     for c in 0..8 {
                         let rr = top as isize + r as isize - (if top > 0 { 1 } else { 0 });
@@ -345,12 +345,12 @@ impl QrCode {
         set_finder(&mut matrix, &mut function, 0, size - 7, size);
         set_finder(&mut matrix, &mut function, size - 7, 0, size);
 
-        // 對齊圖案 (Alignment Patterns for v2+)
+        // Alignment patterns (for v2+)
         if ver.version >= 2 && ver.alignment_pos.len() >= 2 {
             let pos = ver.alignment_pos;
             for &r in pos {
                 for &c in pos {
-                    // 若與尋找圖案重疊則略過
+                    // Skip if overlapping with finder patterns
                     if (r < 9 && c < 9) || (r < 9 && c >= size - 9) || (r >= size - 9 && c < 9) {
                         continue;
                     }
@@ -371,7 +371,7 @@ impl QrCode {
             }
         }
 
-        // 定時圖案 (Timing Patterns: row 6 與 col 6)
+        // Timing patterns (row 6 and col 6)
         for i in 8..(size - 8) {
             let row_idx = 6 * size + i;
             if !function.get(row_idx).copied().unwrap_or(true) {
@@ -393,7 +393,7 @@ impl QrCode {
             }
         }
 
-        // 暗模組 (Dark module)
+        // Dark module
         let dark_idx = (4 * ver.version + 9) * size + 8;
         if let Some(slot) = matrix.get_mut(dark_idx) {
             *slot = Some(true);
@@ -402,7 +402,7 @@ impl QrCode {
             *slot = true;
         }
 
-        // 保留格式資訊區 (Format information area)
+        // Reserve format information area
         for i in 0..9 {
             if i != 6 {
                 if let Some(slot) = function.get_mut(8 * size + i) {
@@ -422,7 +422,7 @@ impl QrCode {
             }
         }
 
-        // Version 7+ 需要版本資訊區 (右上角 3x6 與左下角 6x3)，先保留避免資料寫入。
+        // Version 7+ requires version information areas (3x6 top-right and 6x3 bottom-left); reserve them before placing data.
         if ver.version >= 7 {
             for i in 0..18 {
                 let a = size - 11 + i % 3;
@@ -436,7 +436,7 @@ impl QrCode {
             }
         }
 
-        // 5. 填入資料位元 (交錯直行向上向下填入，並套用遮罩 Pattern 0: (row + col) % 2 == 0)
+        // 5. Place data bits (zigzag columns up/down, applying mask pattern 0: (row + col) % 2 == 0)
         let mut bit_idx = 0;
         let mut col = size as isize - 1;
         let mut upward = true;
@@ -469,12 +469,12 @@ impl QrCode {
             col -= 2;
         }
 
-        // 6. 填入格式資訊 (ECC L = 01, Mask 0 = 000 -> 01000 + BCH -> 0b010001111010110 ^ 0x5412 = 0b111011111000100)
-        // 預先計算好的 ECC L, Mask 0 遮罩後格式字元 15 bits：
+        // 6. Place format information (ECC L = 01, Mask 0 = 000 -> 01000 + BCH -> 0b010001111010110 ^ 0x5412 = 0b111011111000100)
+        // Precomputed 15-bit masked format word for ECC L, Mask 0:
         let format_bits: u16 = 0b111011111000100;
         for i in 0..15 {
             let b = (format_bits >> i) & 1 == 1;
-            // 左上部分 (row, col)
+            // Top-left part (row, col)
             let (r, c) = if i < 6 {
                 (i, 8)
             } else if i < 8 {
@@ -488,7 +488,7 @@ impl QrCode {
                 *slot = Some(b);
             }
 
-            // 右上與左下部分
+            // Top-right and bottom-left parts
             let (r2, c2) = if i < 8 {
                 (8, size - 1 - i)
             } else {
@@ -499,7 +499,7 @@ impl QrCode {
             }
         }
 
-        // 7. 版本資訊 (Version 7+)：6 bits 版本號 + 12 bits BCH (產生多項式 0x1F25)。
+        // 7. Version information (Version 7+): 6-bit version + 12-bit BCH (generator polynomial 0x1F25).
         if ver.version >= 7 {
             let mut rem = ver.version;
             for _ in 0..12 {
@@ -523,13 +523,13 @@ impl QrCode {
         Some(QrCode { size, modules })
     }
 
-    /// 渲染為終端機字串 (利用 Unicode 半格字元 `▀`、`▄`、`█` 縮小行數，以 ANSI 白底黑字輸出標準正向 QR Code)。
+    /// Renders as a terminal string (uses Unicode half-block characters `▀`, `▄`, `█` to halve line count, with ANSI black-on-white for standard QR Code polarity).
     pub fn render_terminal(&self) -> String {
         let border = 2;
         let full_size = self.size + border * 2;
         let mut out = String::new();
 
-        // 每次處理兩列 (上、下)
+        // Process two rows at a time (top, bottom)
         for y in (0..full_size).step_by(2) {
             out.push_str("\x1b[47;30m");
             for x in 0..full_size {
@@ -554,11 +554,11 @@ impl QrCode {
                     self.is_dark(bot_y - border, x - border)
                 };
 
-                // 在白底黑字下：
-                // top_dark (黑) + bot_dark (黑) => █ (全黑前景)
-                // top_dark (黑) + bot_dark (白) => ▀ (上半黑前景，下半白背景)
-                // top_dark (白) + bot_dark (黑) => ▄ (上半白背景，下半黑前景)
-                // top_dark (白) + bot_dark (白) => ' ' (全白背景，包含靜區)
+                // Under black-on-white:
+                // top_dark (black) + bot_dark (black) => █ (full black foreground)
+                // top_dark (black) + bot_dark (white) => ▀ (top black foreground, bottom white background)
+                // top_dark (white) + bot_dark (black) => ▄ (top white background, bottom black foreground)
+                // top_dark (white) + bot_dark (white) => ' ' (full white background, including quiet zone)
                 match (top_dark, bot_dark) {
                     (true, true) => out.push('█'),
                     (true, false) => out.push('▀'),
@@ -571,7 +571,7 @@ impl QrCode {
         out
     }
 
-    /// 渲染為純字元二維陣列 (供 TUI 等自訂前景與背景色之渲染引擎使用)。
+    /// Renders as a 2D character grid (for rendering engines such as TUI that customize foreground/background colors).
     pub fn render_lines(&self) -> Vec<String> {
         let border = 2;
         let full_size = self.size + border * 2;
@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn test_project_scoped_web_url_fits_qr() {
-        // 含完整專案路徑的 :web qr 網址必須仍能編碼 (T40 曾讓網址超過 v6 容量)。
+        // `:web qr` URLs containing full project paths must still encode (T40 previously exceeded v6 capacity).
         let token = "696f5524c18f1c5108d815accb60db754fae5f1ec6d43639584f5b4dea9e255e";
         let url = format!(
             "http://100.64.100.100:7421/?token={token}&project=%2Fworkspace%2Fprojects%2Fexample-organization%2Frepo"
@@ -642,7 +642,7 @@ mod tests {
 
     #[test]
     fn test_version_info_bits() {
-        // QR 規格附錄：version 7 與 8 的 18-bit 版本資訊 (BCH 0x1F25)。
+        // QR spec appendix: 18-bit version information for versions 7 and 8 (BCH 0x1F25).
         for (version, expected) in [(7usize, 0b000111110010010100u32), (8, 0b001000010110111100)] {
             let mut rem = version;
             for _ in 0..12 {

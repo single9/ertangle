@@ -1,17 +1,17 @@
-//! event log 寫入執行緒、輪替與重試。
+//! Event log writer thread, rotation, and retry.
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// event log 寫入執行緒 (T07 / T08)
+// Event log writer thread (T07 / T08)
 // ---------------------------------------------------------------------------
 
 pub(crate) const DEFAULT_LOG_MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) const DEFAULT_LOG_KEEP: usize = 3;
-/// log 開檔失敗後，重試開檔的最短間隔。
+/// Minimum interval before retrying to open the log file after an open failure.
 pub(crate) const LOG_RETRY_INTERVAL: Duration = Duration::from_secs(5);
 
-/// log 輪替設定。
+/// Log rotation configuration.
 #[derive(Debug, Clone, Copy)]
 pub struct LogConfig {
     pub max_bytes: u64,
@@ -19,7 +19,7 @@ pub struct LogConfig {
 }
 
 impl LogConfig {
-    /// 讀取 `ERTANGLE_LOG_MAX_BYTES` (預設 64 MB)與 `ERTANGLE_LOG_KEEP` (預設 3 份)。
+    /// Reads `ERTANGLE_LOG_MAX_BYTES` (default 64 MB) and `ERTANGLE_LOG_KEEP` (default 3 files).
     pub fn from_env() -> Self {
         let get = |k: &str| ertangle_core::env_var(k).and_then(|v| v.trim().parse::<u64>().ok());
         LogConfig {
@@ -36,7 +36,7 @@ pub(crate) enum LogMsg {
     Flush(Sender<()>),
 }
 
-/// 第 `n` 份舊檔路徑：`events.jsonl.<n>`。
+/// Path of the `n`-th rotated log file: `events.jsonl.<n>`.
 pub fn rotated_log_path(path: &Path, n: usize) -> PathBuf {
     let mut s = path.as_os_str().to_owned();
     s.push(format!(".{n}"));
@@ -87,7 +87,7 @@ impl LogWriter {
         if self.ok.swap(false, Ordering::SeqCst) {
             tracing::error!("event log 寫入失敗 ({:?})：{e}；之後定期重試", self.path);
             if let Some(tx) = &self.health_tx {
-                // 若接收端已關閉則忽略
+                // Ignore if receiver is closed
                 let _ = tx.send(false);
             }
         }
@@ -107,7 +107,7 @@ impl LogWriter {
                 if !self.ok.swap(true, Ordering::SeqCst) {
                     tracing::info!("event log 已恢復寫入");
                     if let Some(tx) = &self.health_tx {
-                        // 若接收端已關閉則忽略
+                        // Ignore if receiver is closed
                         let _ = tx.send(true);
                     }
                 }
@@ -119,7 +119,7 @@ impl LogWriter {
         }
     }
 
-    /// 超過門檻就輪替：舊檔後移、開新檔，新檔第一行寫入目前狀態的 snapshot。
+    /// Rotates when exceeding threshold: shifts old files, opens new file, and writes current state snapshot on the first line.
     pub(crate) fn maybe_rotate(&mut self) {
         if self.file.is_none() || self.size < self.cfg.max_bytes {
             return;
@@ -129,10 +129,10 @@ impl LogWriter {
         }
         let keep = self.cfg.keep.max(1);
         self.file = None;
-        // 舊檔若不存在則忽略刪除錯誤
+        // Ignore deletion error if old file does not exist
         let _ = fs::remove_file(rotated_log_path(&self.path, keep));
         for n in (1..keep).rev() {
-            // 輪替前序日誌檔，檔案不存在時忽略錯誤
+            // Rotate preceding log files; ignore errors if file does not exist
             let _ = fs::rename(
                 rotated_log_path(&self.path, n),
                 rotated_log_path(&self.path, n + 1),
@@ -168,7 +168,7 @@ impl LogWriter {
     }
 }
 
-/// 啟動 log 寫入執行緒。`state` 是目前已重播的狀態 (供輪替時寫 snapshot)。
+/// Spawns the log writer thread. `state` is the currently replayed state (used to write a snapshot on rotation).
 pub(crate) fn spawn_log_writer(
     path: PathBuf,
     state: State,
@@ -193,7 +193,7 @@ pub(crate) fn spawn_log_writer(
             match msg {
                 LogMsg::Rec(rec) => w.handle(&rec),
                 LogMsg::Flush(done) => {
-                    // 若請求端已超時或放棄等待則忽略
+                    // Ignore if requester timed out or gave up waiting
                     let _ = done.send(());
                 }
             }

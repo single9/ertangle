@@ -1,7 +1,7 @@
-//! `config.toml`：預設 agent、每個 agent／角色的 model、額外參數與環境變數。
+//! `config.toml`: default agent, per-agent/per-role models, extra args, and env vars.
 //!
-//! 位置：`~/.config/ertangle/config.toml`，repo 的 `.ertangle/config.toml` 逐欄覆寫。
-//! 解析順序：spawn 請求的明確值 → `roles.<role>` → `agents.<kind>` → `defaults`。
+//! Location: `~/.config/ertangle/config.toml`, overridden field-by-field by repo `.ertangle/config.toml`.
+//! Resolution order: explicit spawn request -> `roles.<role>` -> `agents.<kind>` -> `defaults`.
 
 use ertangle_core::{AgentKind, PermissionPolicy, Role};
 use ertangle_protocol::{MergeStrategy, SpawnRequest};
@@ -17,9 +17,9 @@ pub struct Defaults {
     pub agent: Option<String>,
     pub role: Option<String>,
     pub permission: Option<String>,
-    /// agent 經 MCP／帶 `parent` spawn 時的權限上限。
+    /// Permission cap when an agent spawns via MCP or with `parent`.
     pub max_agent_permission: Option<String>,
-    /// worker (agent 自己建立的子 session) 沒被指定 agent 時，依序挑第一個已安裝的 (例如 `["codex", "claude"]`)。
+    /// When a worker (agent-spawned child session) has no explicit agent, picks the first installed one in order (e.g. `["codex", "claude"]`).
     pub worker_order: Vec<String>,
 }
 
@@ -28,7 +28,7 @@ pub struct Defaults {
 pub struct AgentCfg {
     pub bin: Option<String>,
     pub model: Option<String>,
-    /// TUI 選擇 model 時額外列出的建議清單。
+    /// Additional suggested models listed in the TUI model picker.
     pub models: Vec<String>,
     pub effort: Option<String>,
     pub args: Vec<String>,
@@ -46,29 +46,29 @@ pub struct RoleCfg {
     pub permission: Option<String>,
     pub read_only: Option<bool>,
     pub effort: Option<String>,
-    /// 這個角色專屬的協作說明，附加在通則後面。
+    /// Role-specific collaboration instructions appended after the general guidelines.
     pub instructions: Option<String>,
     pub session_usd: Option<f64>,
 }
 
-/// agent 自己 (經 MCP／帶 `parent`)建立 session 時的防呆。只認全域設定：
-/// repo 內的設定檔不可信，不能放寬使用者的成本防線。
+/// Safeguards when an agent spawns a session itself (via MCP / with `parent`). Global config only:
+/// repo config is untrusted and must not relax the user's cost guardrails.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AgentSpawnCfg {
-    /// 一律用獨立 worktree (預設 true；不在 git repo 內時略過)。
+    /// Always use an isolated worktree (default `true`; skipped when not inside a git repo).
     pub worktree: Option<bool>,
-    /// 免確認的 effort 上限 (預設 `medium`)。
+    /// Effort cap allowed without confirmation (default `medium`).
     pub max_effort: Option<String>,
-    /// 免確認的 model 白名單 (子字串比對，如 `["haiku", "sonnet"]`)；空 = 不限制。
+    /// Model allowlist allowed without confirmation (substring match, e.g. `["haiku", "sonnet"]`); empty = unrestricted.
     pub allowed_models: Vec<String>,
-    /// 何時先問使用者：`never` (超標直接調降／拒絕)、`costly` (超標才問，預設)、`always`。
+    /// When to ask the user first: `never` (downgrade/reject immediately), `costly` (ask only when exceeding cap, default), `always`.
     pub confirm: Option<String>,
-    /// 單一父 session 同時最多幾個執行中的子 session (預設 3；`[limits] max_children` 有設時以它為準)。
+    /// Max concurrent running child sessions per parent session (default 3; overridden by `[limits] max_children` if set).
     pub max_live_children: Option<usize>,
-    /// daemon 重啟時自動接續當下正在執行中的 session (預設 true)。
+    /// Auto-resume sessions that were actively running when the daemon restarted (default `true`).
     pub auto_resume: Option<bool>,
-    /// worktree 裡的 agent 共用 `<repo>/.ertangle/target` 當 `CARGO_TARGET_DIR` (預設 true，只對 Cargo 專案)。
+    /// Share `<repo>/.ertangle/target` as `CARGO_TARGET_DIR` across worktree agents (default `true`, Cargo projects only).
     pub shared_cargo_target: Option<bool>,
     /// Provision polyglot worktree dependencies (`node_modules`, `.venv`, and untracked `.env*` / `appsettings.Development.json`) via symlinks (default true).
     pub shared_worktree_deps: Option<bool>,
@@ -82,12 +82,12 @@ pub(crate) struct WorkerQuotaSnapshot<'a> {
     pub now_ms: u64,
 }
 
-/// 一次 agent spawn 的檢查結果。
+/// Check result for an agent-initiated spawn.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpawnCheck {
-    /// 在範圍內。
+    /// Within limits.
     Fine,
-    /// 超出免確認範圍，原因列表；呼叫端依 `confirm` 決定要問人、調降或拒絕。
+    /// Exceeds no-confirm limits, with reason list; caller decides whether to ask, downgrade, or reject based on `confirm`.
     Exceeds {
         reasons: Vec<String>,
         effort_too_high: bool,
@@ -160,7 +160,7 @@ impl AgentSpawnCfg {
     }
 }
 
-/// 注入每個 agent 的協作說明 (`collab.rs`)。
+/// Collaboration instructions injected into every agent (`collab.rs`).
 /// Coordinator delegation strategy for spawning workers (`[collab] delegation`).
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -184,17 +184,17 @@ impl std::fmt::Display for DelegationMode {
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct CollabCfg {
-    /// 是否注入 (預設開啟)。
+    /// Whether to inject (enabled by default).
     pub instructions: Option<bool>,
-    /// Coordinator 主動分派 worker 的策略 (`proactive` / `balanced` / `manual`)。
+    /// Coordinator worker-dispatch policy (`proactive` / `balanced` / `manual`).
     pub delegation: Option<DelegationMode>,
-    /// 附加在通則後面的文字。
+    /// Extra text appended after the general guidelines.
     pub extra: Option<String>,
-    /// 全域的 ADE 系統提示檔 (Markdown／文字)，附加在每個 agent 的協作說明裡。只認全域設定。
+    /// Global ADE system prompt file (Markdown/text) appended to every agent's collaboration instructions. Global config only.
     pub prompt_file: Option<String>,
-    /// 在協作說明後附上 `ertangle-ade` skill 內文 (預設關閉；沒安裝 skill 的人也能拿到)。
+    /// Append `ertangle-ade` skill body after collaboration instructions (default off; lets users without the skill installed receive it).
     pub inject_skill: Option<bool>,
-    /// 在協作說明附上省 token 的工具使用建議 (預設關閉)。
+    /// Append token-economy tool-use hints to collaboration instructions (default off).
     pub token_hints: Option<bool>,
 }
 
@@ -202,14 +202,14 @@ pub struct CollabCfg {
 #[serde(default)]
 pub struct TuiCfg {
     pub layout: Option<String>,
-    /// 介面語言：`auto` (依 `LC_ALL`／`LC_MESSAGES`／`LANG`)、`zh-TW`、`en`；省略 = `auto`。
-    /// 只認全域設定，見 `ertangle_core::i18n`。
+    /// UI language: `auto` (from `LC_ALL`/`LC_MESSAGES`/`LANG`), `zh-TW`, `en`; omitted = `auto`.
+    /// Global config only; see `ertangle_core::i18n`.
     pub language: Option<String>,
-    /// 通知方式：`bell`、`osc9`、`command`；空陣列 = 關閉，省略 = `["bell"]`。
+    /// Notification methods: `bell`, `osc9`, `command`; empty array = disabled, omitted = `["bell"]`.
     pub notify: Option<Vec<String>>,
-    /// `command` 方式執行的命令 (`sh -c`)，內容由 `ERTANGLE_NOTIFY_*` 環境變數帶入。
+    /// Command run for `command` method (`sh -c`), with details passed via `ERTANGLE_NOTIFY_*` env vars.
     pub notify_command: Option<String>,
-    /// 回合短於這個秒數時，「做完了」不通知 (預設 10)。
+    /// Suppress "done" notifications for turns shorter than this many seconds (default 10).
     pub notify_min_turn_secs: Option<u64>,
     /// List of frequently used project roots (global config only).
     pub projects: Vec<String>,
@@ -218,36 +218,36 @@ pub struct TuiCfg {
     pub last_project: Option<String>,
 }
 
-/// 成本與子 agent 數量上限。
+/// Cost and child-agent count limits.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct LimitsCfg {
-    /// 單一 session 的成本上限 (美元)。
+    /// Per-session cost limit (USD).
     pub session_usd: Option<f64>,
-    /// 沒有美金數字的 agent 用這個 (輸入＋輸出 token 數)。
+    /// Used for agents without USD reporting (total input + output tokens).
     pub session_tokens: Option<u64>,
-    /// 一個 session 加上它所有後代的總和上限 (美元)。
+    /// Total cost limit for a session plus all its descendants (USD).
     pub tree_usd: Option<f64>,
-    /// 一個 session 同時 live 的直接子 agent 數上限。
+    /// Max concurrent live direct child agents per session.
     pub max_children: Option<usize>,
-    /// 子 agent 層數上限 (人產生的是第 0 層)。
+    /// Max child-agent nesting depth (human-created is depth 0).
     pub max_depth: Option<usize>,
-    /// 成本警告門檻 (百分比，預設 80)。
+    /// Cost warning threshold (percentage, default 80).
     pub warn_percent: Option<f64>,
 }
 
-/// 預設的成本警告門檻 (百分比)。
+/// Default cost warning threshold (percentage).
 pub const DEFAULT_BUDGET_WARN_PERCENT: f64 = 80.0;
 
-/// 額度提醒與自動交接。
+/// Quota warnings and auto-handoff.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct HandoffCfg {
-    /// 帳號額度用量達到這個百分比就提醒 (預設 90)。
+    /// Warn when account quota usage reaches this percentage (default 90).
     pub warn_percent: Option<f32>,
-    /// 額度用完時自動交接給 `fallback` 裡第一個可用的 agent (預設關閉，因為會動用另一邊的額度)。
+    /// Automatically hand off to the first available agent in `fallback` on quota exhaustion (default off, as it consumes another account's quota).
     pub auto: Option<bool>,
-    /// 候選接手者，例如 `["codex", "claude:sonnet"]`。
+    /// Candidate handoff targets, e.g. `["codex", "claude:sonnet"]`.
     pub fallback: Vec<String>,
 }
 
@@ -255,37 +255,37 @@ fn default_true() -> bool {
     true
 }
 
-/// 一個 Playbook 成員：展開後就是一個 `SpawnRequest`。
+/// A Playbook member: expands into a `SpawnRequest`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct PlaybookMember {
-    /// 成員標籤；省略時用 `playbook 名稱/角色`。
+    /// Member label; defaults to `playbook_name/role` if omitted.
     pub label: String,
     /// agent id：`opencode` / `claude` / `codex` / `antigravity`。
     pub kind: String,
     /// `coordinator` / `worker` / `reviewer`。
     pub role: String,
-    /// 是否用獨立 worktree。
+    /// Whether to use an isolated worktree.
     pub worktree: bool,
-    /// 開場 prompt；`{{goal}}` 會被替換成使用者輸入的目標。
+    /// Initial prompt; `{{goal}}` is replaced with the user's goal.
     pub prompt: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
 }
 
-/// 一個多 Agent 團隊範本 ([playbooks.<name>])。
+/// A multi-agent team template (`[playbooks.<name>]`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct PlaybookConfig {
     pub description: String,
-    /// TOML 裡寫成 `[[playbooks.<name>.sessions]]`。
+    /// Written in TOML as `[[playbooks.<name>.sessions]]`.
     pub sessions: Vec<PlaybookMember>,
-    /// `false` 時從可用清單中移除 (可用來隱藏內建範本)。
+    /// When `false`, removed from the available list (can be used to hide built-in templates).
     #[serde(default = "default_true")]
     pub enabled: bool,
 }
 
-/// 開箱即用的 3 個團隊範本。使用者可用同名 `[playbooks.<name>]` 覆寫。
+/// Three out-of-the-box team templates. Users can override them with `[playbooks.<name>]`.
 pub fn builtin_playbooks() -> BTreeMap<String, PlaybookConfig> {
     let member = |label: &str, kind: &str, role: &str, prompt: &str| PlaybookMember {
         label: label.to_string(),
@@ -369,7 +369,7 @@ pub fn builtin_playbooks() -> BTreeMap<String, PlaybookConfig> {
     ])
 }
 
-/// 遠端主機連線設定 ([remotes.<name>])。
+/// Remote host connection configuration (`[remotes.<name>]`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RemoteHostCfg {
     pub addr: String,
@@ -409,8 +409,8 @@ impl RemoteHostCfg {
     }
 }
 
-/// Web 版支援設定 ([web])。
-/// 為安全起見僅讀取全域設定檔，不接受 repo 設定檔覆寫。
+/// Web companion configuration (`[web]`).
+/// Loaded from global config only for security; repo config overrides are not accepted.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct WebCfg {
@@ -429,7 +429,7 @@ impl WebCfg {
         }
     }
 
-    /// 取得設定的 port，若未指定則依序從 addr 解析或使用預設 7421。
+    /// Returns the configured port; if unset, parses from `addr` or defaults to 7421.
     pub fn resolved_port(&self) -> u16 {
         if let Some(p) = self.port {
             return p;
@@ -509,17 +509,17 @@ impl SessionsCfg {
     }
 }
 
-/// 自動 compact 設定 (`[auto_compact]`)；僅讀取全域設定檔。
+/// Auto-compact configuration (`[auto_compact]`); loaded from global config only.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct AutoCompactCfg {
-    /// 是否在上下文用量超過門檻時自動對閒置 session 送 `/compact` (預設 true)。
+    /// Whether to automatically send `/compact` to idle sessions when context usage exceeds threshold (default `true`).
     pub enabled: Option<bool>,
-    /// 觸發門檻：上下文用量佔視窗的百分比 (預設 80，限制在 10..=95)。
+    /// Trigger threshold: context usage as a percentage of window size (default 80, clamped to `10..=95`).
     pub threshold_percent: Option<u8>,
 }
 
-/// 自動 compact 的預設門檻 (百分比)。
+/// Default auto-compact threshold (percentage).
 pub const AUTO_COMPACT_DEFAULT_PERCENT: u8 = 80;
 
 impl AutoCompactCfg {
@@ -527,7 +527,7 @@ impl AutoCompactCfg {
         self.enabled.unwrap_or(true)
     }
 
-    /// 有效門檻；超出範圍的值夾到 10..=95，避免每回合都 compact 或永遠不觸發。
+    /// Effective threshold; out-of-range values are clamped to `10..=95` to avoid compacting every turn or never triggering.
     pub fn threshold_percent(&self) -> u8 {
         self.threshold_percent
             .unwrap_or(AUTO_COMPACT_DEFAULT_PERCENT)
@@ -535,21 +535,21 @@ impl AutoCompactCfg {
     }
 }
 
-/// Git 與 worktree 相關設定 ([git])。
-/// `pre_merge_command` 為安全起見僅讀取全域設定檔；`merge_strategy` 可由 repo 設定檔覆寫。
+/// Git and worktree configuration (`[git]`).
+/// `pre_merge_command` is loaded from global config only for security; `merge_strategy` can be overridden by repo config.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct GitCfg {
-    /// 合併前執行的驗證指令 (如 "cargo test")。非 0 退出則中止合併。
+    /// Verification command run before merging (e.g. `"cargo test"`). Non-zero exit aborts the merge.
     pub pre_merge_command: Option<String>,
-    /// worktree 合併的預設策略；CLI／TUI／MCP 明確指定時覆蓋此值。
+    /// Default strategy for worktree merge; overridden when explicitly specified via CLI/TUI/MCP.
     pub merge_strategy: Option<MergeStrategy>,
     /// Automatically verify and merge worker worktree branches when their task completes (default false).
     pub auto_merge_queue: Option<bool>,
 }
 
 impl GitCfg {
-    /// 明確指定優先，其次全域設定，最後回退到 `merge`。
+    /// Explicit override takes precedence, then global config, falling back to `Merge`.
     pub fn merge_strategy(&self, explicit: Option<MergeStrategy>) -> MergeStrategy {
         explicit.or(self.merge_strategy).unwrap_or_default()
     }
@@ -559,16 +559,16 @@ impl GitCfg {
     }
 }
 
-/// OS 層級電源設定 (`[power]`)；為安全起見僅讀取全域設定檔。
+/// OS-level power configuration (`[power]`); loaded from global config only for security.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct PowerCfg {
-    /// daemon 執行期間阻止系統閒置休眠 (預設 false)。
+    /// Prevent system idle sleep while the daemon is running (default `false`).
     pub keep_awake: Option<bool>,
 }
 
 impl PowerCfg {
-    /// 是否啟用防休眠；未設定時為 false。
+    /// Whether keep-awake is enabled; defaults to `false` when unset.
     pub fn keep_awake(&self) -> bool {
         self.keep_awake.unwrap_or(false)
     }
@@ -585,23 +585,23 @@ pub struct Config {
     pub agents: BTreeMap<String, AgentCfg>,
     pub roles: BTreeMap<String, RoleCfg>,
     pub tui: TuiCfg,
-    /// Git 與 worktree 設定；為安全起見僅讀取全域設定檔。
+    /// Git and worktree config; loaded from global config only for security.
     pub git: GitCfg,
     /// Session retention (`[sessions]`); global config only.
     pub sessions: SessionsCfg,
-    /// 自動 compact (`[auto_compact]`)；僅讀取全域設定檔。
+    /// Auto-compact (`[auto_compact]`); loaded from global config only.
     pub auto_compact: AutoCompactCfg,
-    /// Web 版支援設定；為安全起見僅讀取全域設定檔。
+    /// Web companion config; loaded from global config only for security.
     pub web: WebCfg,
-    /// 電源設定 (`[power]`)；僅讀取全域設定檔，repo 設定檔不可啟用防休眠。
+    /// Power config (`[power]`); loaded from global config only; repo config cannot enable keep-awake.
     pub power: PowerCfg,
-    /// 遠端主機清單；為安全起見僅讀取全域設定檔，不接受 repo 設定檔覆寫。
+    /// Remote host list; loaded from global config only for security, repo overrides not accepted.
     pub remotes: BTreeMap<String, RemoteHostCfg>,
-    /// 使用者自訂的多 Agent 團隊範本；與內建範本合併，同名者覆寫。
+    /// User-defined multi-agent team templates; merged with built-in templates, overriding on name match.
     pub playbooks: BTreeMap<String, PlaybookConfig>,
 }
 
-/// 解析後、可直接餵給 `SessionSpec` 的結果。
+/// Resolved output ready to pass directly into `SessionSpec`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Resolved {
     pub model: Option<String>,
@@ -610,13 +610,13 @@ pub struct Resolved {
     pub env: Vec<(String, String)>,
     pub bin: Option<String>,
     pub permission: PermissionPolicy,
-    /// 有 parent 時的上限；`None` 表示不額外限制 (仍受父 session 限制)。
+    /// Cap when `parent` is set; `None` means no extra limit (still bounded by parent session).
     pub max_agent_permission: Option<PermissionPolicy>,
     pub allowed_tools: Vec<String>,
     pub disallowed_tools: Vec<String>,
     pub read_only: bool,
     pub sandbox: Option<String>,
-    /// 設定檔解析出的單一 session 成本上限 (`roles.<role>.session_usd` > `limits.session_usd`)。
+    /// Per-session cost limit resolved from config (`roles.<role>.session_usd` > `limits.session_usd`).
     pub session_usd: Option<f64>,
 }
 
@@ -624,7 +624,7 @@ fn kind_key(kind: &AgentKind) -> String {
     kind.id().to_string()
 }
 
-/// 疊加時只允許調低、不允許調高 (用於 `limits` 與 repo 的 `roles.<role>.session_usd`)。
+/// When layering, only allows lowering limits, never raising them (used for `limits` and repo `roles.<role>.session_usd`).
 fn min_opt<T: PartialOrd + Copy>(global: Option<T>, local: Option<T>) -> Option<T> {
     match (global, local) {
         (Some(g), Some(l)) => Some(if l < g { l } else { g }),
@@ -634,7 +634,7 @@ fn min_opt<T: PartialOrd + Copy>(global: Option<T>, local: Option<T>) -> Option<
     }
 }
 
-/// repo 層級設定檔路徑：優先 `.ertangle/<name>`，不存在時退回舊的 `.termade/<name>` (只讀、不搬移；相容層保留至 v1.0)。
+/// Repo-level config path: prefers `.ertangle/<name>`, falling back to legacy `.termade/<name>` if absent (read-only, no migration; compatibility layer retained until v1.0).
 pub(crate) fn repo_local_file(cwd: &Path, name: &str) -> PathBuf {
     let new = cwd.join(".ertangle").join(name);
     if new.exists() {
@@ -662,7 +662,7 @@ impl Config {
         toml::from_str(src)
     }
 
-    /// 讀單一檔案；不存在回空設定，格式錯誤回報警告後當作空的。
+    /// Reads a single file; returns empty config if missing, logs a warning and returns empty on parse error.
     pub fn load_file(path: &Path) -> Config {
         let Ok(src) = std::fs::read_to_string(path) else {
             return Config::default();
@@ -676,7 +676,7 @@ impl Config {
         }
     }
 
-    /// 全域設定被 repo 設定逐欄覆寫。
+    /// Global config overridden field-by-field by repo config.
     pub fn layered(global: Config, local: Config) -> Config {
         let mut out = global;
         if local.defaults.agent.is_some() {
@@ -792,7 +792,7 @@ impl Config {
         if local.tui.notify.is_some() {
             out.tui.notify = local.tui.notify;
         }
-        // notify_command 只認全域設定：repo 內的設定檔不可信，不能讓它決定要執行的命令。
+        // `notify_command` is global-only: repo config is untrusted and must not choose commands to execute.
         if local.tui.notify_min_turn_secs.is_some() {
             out.tui.notify_min_turn_secs = local.tui.notify_min_turn_secs;
         }
@@ -801,7 +801,7 @@ impl Config {
                 out.agent_spawn.symlink_paths.push(p);
             }
         }
-        // pre_merge_command 只認全域設定：repo 內的設定檔不可信，不能讓它決定要執行的 shell 指令。
+        // `pre_merge_command` is global-only: repo config is untrusted and must not choose shell commands to execute.
         if local.git.merge_strategy.is_some() {
             out.git.merge_strategy = local.git.merge_strategy;
         }
@@ -811,11 +811,11 @@ impl Config {
         for (name, pb) in local.playbooks {
             out.playbooks.insert(name, pb);
         }
-        // power 只認全域設定：clone 下來的 repo 不該能讓使用者的機器整夜不休眠。
+        // `power` is global-only: a cloned repo must not keep the user's machine awake all night.
         out
     }
 
-    /// 內建範本與使用者自訂範本的合併結果；`enabled = false` 的範本會被移除。
+    /// Merged built-in and user-defined templates; templates with `enabled = false` are removed.
     pub fn playbooks(&self) -> BTreeMap<String, PlaybookConfig> {
         let mut out = builtin_playbooks();
         for (name, pb) in &self.playbooks {
@@ -828,9 +828,9 @@ impl Config {
         out
     }
 
-    /// 把 `name` 範本展開成一串 `SpawnRequest`：第一個是主 Session (coordinator，
-    /// 或清單中第一個 `role == coordinator` 的成員)，呼叫端需把其餘成員的 `parent`
-    /// 指向主 Session。`{{goal}}` 會代入 `goal`。
+    /// Expands template `name` into a list of `SpawnRequest`s: the first is the main session (coordinator,
+    /// or the first member with `role == coordinator`), and the caller should set `parent` of remaining members
+    /// to the main session. `{{goal}}` is substituted with `goal`.
     pub fn playbook_spawns(&self, name: &str, goal: &str) -> Result<Vec<SpawnRequest>, String> {
         let goal = goal.trim();
         if goal.is_empty() {
@@ -902,14 +902,14 @@ impl Config {
             .collect()
     }
 
-    /// 把單一設定值寫進 `path` (不存在就建立)：`table` 是表格路徑 (如 `["agents","claude"]`)，
-    /// 值為空字串代表刪除該鍵。會以 TOML 重新序列化，檔案內的註解不會保留。
+    /// Writes a single config value to `path` (creating if missing): `table` is the table path (e.g. `["agents","claude"]`),
+    /// and an empty string value deletes the key. Re-serializes as TOML, so comments in the file are not preserved.
     pub fn set_value(path: &Path, table: &[&str], key: &str, value: &str) -> anyhow::Result<()> {
         let v = (!value.is_empty()).then(|| toml::Value::String(value.to_string()));
         Config::set_toml(path, table, key, v)
     }
 
-    /// 同 `set_value`，但可寫任意 TOML 值 (布林、數字…)；`None` 代表刪除該鍵。
+    /// Like `set_value`, but writes an arbitrary TOML value (bool, number, ...); `None` deletes the key.
     pub fn set_toml(
         path: &Path,
         table: &[&str],
@@ -939,14 +939,14 @@ impl Config {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        // 先寫暫存檔再改名，避免寫到一半被讀到。
+        // Write to a temp file first, then rename to avoid partial reads.
         let tmp = path.with_extension("toml.tmp");
         std::fs::write(&tmp, toml::to_string_pretty(&root)?)?;
         std::fs::rename(&tmp, path)?;
         Ok(())
     }
 
-    /// 載入全域 (`config_dir`)與 repo (`<cwd>/.ertangle/config.toml`)設定。
+    /// Loads global (`config_dir`) and repo (`<cwd>/.ertangle/config.toml`) config.
     pub fn load(global_dir: &Path, cwd: &Path) -> Config {
         Config::layered(
             Config::load_file(&global_dir.join("config.toml")),
@@ -954,8 +954,8 @@ impl Config {
         )
     }
 
-    /// 決定一次 spawn 實際使用的 role (先符合者勝)：
-    /// 請求指定 > (無 parent 則 `defaults.role`，未設定為 coordinator；有 parent 則 worker)。
+    /// Determines the effective role for a spawn (first match wins):
+    /// explicit request > (no parent: `defaults.role`, default coordinator; with parent: worker).
     pub fn resolve_role(&self, requested: Option<&Role>, has_parent: bool) -> Role {
         if let Some(r) = requested {
             return r.clone();
@@ -972,10 +972,10 @@ impl Config {
         }
     }
 
-    /// 決定一次 spawn 實際使用的 agent kind (先符合者勝)：
-    /// 請求指定 > `roles.<role>.agent` > (僅 worker)`defaults.worker_order` 第一個已安裝的 >
-    /// 父 session 的 kind (僅 agent 建立時) > `defaults.agent` > opencode。
-    /// 無法辨識的設定值會略過，往下一層找。
+    /// Determines the effective agent kind for a spawn (first match wins):
+    /// explicit request > `roles.<role>.agent` > (worker only) first installed in `defaults.worker_order` >
+    /// parent session's kind (when agent-spawned) > `defaults.agent` > opencode.
+    /// Unrecognized config values are skipped to try the next layer.
     pub fn resolve_kind(
         &self,
         requested: Option<&AgentKind>,
@@ -985,7 +985,7 @@ impl Config {
         self.resolve_kind_with(requested, role, parent_kind, ertangle_adapter::is_installed)
     }
 
-    /// 同 [`Config::resolve_kind`]，安裝檢查可注入 (測試用)。
+    /// Same as [`Config::resolve_kind`], with an injectable install checker (for testing).
     pub fn resolve_kind_with(
         &self,
         requested: Option<&AgentKind>,
@@ -1046,7 +1046,7 @@ impl Config {
             .unwrap_or(AgentKind::OpenCode)
     }
 
-    /// `defaults.worker_order` 中第一個可辨識且已安裝的 agent。
+    /// First recognized and installed agent in `defaults.worker_order`.
     fn worker_pick(&self, installed: &impl Fn(&AgentKind) -> bool) -> Option<AgentKind> {
         self.defaults
             .worker_order
@@ -1055,7 +1055,7 @@ impl Config {
             .find(|k| installed(k))
     }
 
-    /// `roles.<role>.agent` 釘選的 kind。
+    /// Kind pinned by `roles.<role>.agent`.
     fn role_agent(&self, role: &Role) -> Option<AgentKind> {
         self.roles
             .get(role.id())
@@ -1063,7 +1063,7 @@ impl Config {
             .and_then(AgentKind::parse)
     }
 
-    /// 套用四層覆寫順序，決定一次 spawn 實際的 model／參數／環境。
+    /// Applies the 4-layer override order to resolve effective model/args/env for a spawn.
     pub fn resolve(
         &self,
         kind: &AgentKind,
@@ -1078,7 +1078,7 @@ impl Config {
         let model = req_model
             .map(str::to_string)
             .or_else(|| {
-                // 角色的 model 只在角色未釘選 agent、或釘選的就是這個 kind 時才適用。
+                // Role's model only applies if the role does not pin an agent, or pins this exact kind.
                 let compatible = self.role_agent(role).is_none_or(|k| &k == kind);
                 role_cfg
                     .filter(|_| compatible)
@@ -1131,7 +1131,7 @@ impl Config {
         }
     }
 
-    /// 解析單一 session 的實際成本上限 (優先序：請求覆寫 > `roles.<role>.session_usd` > `limits.session_usd`)。
+    /// Resolves the effective per-session cost limit (precedence: request override > `roles.<role>.session_usd` > `limits.session_usd`).
     pub fn resolve_budget_usd(&self, role: &Role, req_budget: Option<f64>) -> Option<f64> {
         req_budget
             .or_else(|| self.roles.get(role.id()).and_then(|r| r.session_usd))
@@ -1145,7 +1145,7 @@ mod tests {
     fn repo_local_file_prefers_new_then_legacy() {
         let d = ertangle_test_support::temp_dir("repocfg");
         std::fs::create_dir_all(d.join(".termade")).unwrap();
-        // 都沒有新檔：退回舊檔 (若存在)，否則指向新路徑。
+        // Neither has a new file: fall back to legacy file if present, otherwise point to new path.
         assert_eq!(
             repo_local_file(&d, "config.toml"),
             d.join(".ertangle/config.toml")
@@ -1183,9 +1183,9 @@ model = "haiku"
         let c = Config::parse(SRC).unwrap();
         let k = AgentKind::ClaudeCode;
         let r = c.resolve(&k, &Role::Coordinator, None, None, &[], None);
-        assert_eq!(r.model.as_deref(), Some("sonnet")); // agent 層
+        assert_eq!(r.model.as_deref(), Some("sonnet")); // agent layer
         let r = c.resolve(&k, &Role::Worker, None, None, &[], None);
-        assert_eq!(r.model.as_deref(), Some("haiku")); // role 蓋過 agent
+        assert_eq!(r.model.as_deref(), Some("haiku")); // role overrides agent
         let r = c.resolve(
             &k,
             &Role::Worker,
@@ -1194,7 +1194,7 @@ model = "haiku"
             &["--bar".into()],
             None,
         );
-        assert_eq!(r.model.as_deref(), Some("opus")); // 請求最優先
+        assert_eq!(r.model.as_deref(), Some("opus")); // request has highest priority
         assert_eq!(r.args, vec!["--foo", "--bar"]);
         assert_eq!(r.env, vec![("A".to_string(), "1".to_string())]);
         let r = c.resolve(&AgentKind::Codex, &Role::Coordinator, None, None, &[], None);
@@ -1376,7 +1376,7 @@ notify_min_turn_secs = 30
         );
         assert_eq!(g.tui.notify_min_turn_secs, Some(30));
 
-        // repo 只覆寫有寫的欄位；空陣列也算有寫 (用來關閉通知)。
+        // Repo only overrides specified fields; an empty array also counts as specified (to disable notifications).
         let l = Config::parse("[tui]\nnotify = []\nnotify_min_turn_secs = 5\n").unwrap();
         let c = Config::layered(g.clone(), l);
         assert_eq!(c.tui.notify, Some(vec![]));
@@ -1400,7 +1400,7 @@ notify_min_turn_secs = 30
             "[collab]\nextra = \"全域\"\n[roles.reviewer]\ninstructions = \"只讀\"\nmodel = \"m\"\n",
         )
         .unwrap();
-        assert_eq!(g.collab.instructions, None); // 沒寫＝預設開啟
+        assert_eq!(g.collab.instructions, None); // omitted = enabled by default
         assert_eq!(g.roles["reviewer"].instructions.as_deref(), Some("只讀"));
         let l = Config::parse(
             "[collab]\ninstructions = false\n[roles.reviewer]\ninstructions = \"repo\"\n",
@@ -1408,7 +1408,7 @@ notify_min_turn_secs = 30
         .unwrap();
         let c = Config::layered(g, l);
         assert_eq!(c.collab.instructions, Some(false));
-        assert_eq!(c.collab.extra.as_deref(), Some("全域")); // repo 沒寫的欄位保留全域
+        assert_eq!(c.collab.extra.as_deref(), Some("全域")); // fields omitted by repo keep global value
         assert_eq!(c.roles["reviewer"].instructions.as_deref(), Some("repo"));
         assert_eq!(c.roles["reviewer"].model.as_deref(), Some("m"));
     }
@@ -1472,7 +1472,7 @@ session_usd = 10.0
         )
         .unwrap();
 
-        // repo 試圖調高各項上限：全部被忽略，維持全域上限
+        // Repo attempts to raise limits: all ignored, global limits retained
         let local_higher = Config::parse(
             r#"
 [limits]
@@ -1498,10 +1498,10 @@ session_usd = 20.0
         assert_eq!(c1.limits.max_depth, Some(2));
         assert_eq!(c1.limits.warn_percent, Some(80.0));
         assert_eq!(c1.roles["coordinator"].session_usd, Some(10.0));
-        // worker 原本沒有 role session_usd，受 global.limits.session_usd (5.0) 限制
+        // Worker originally had no role session_usd, bounded by global.limits.session_usd (5.0)
         assert_eq!(c1.roles["worker"].session_usd, Some(5.0));
 
-        // repo 調低各項上限：採用較低值
+        // Repo lowers limits: lower values are adopted
         let local_lower = Config::parse(
             r#"
 [limits]
@@ -1537,7 +1537,7 @@ session_usd = 1.5
         assert_eq!(c.agents["claude"].model.as_deref(), Some("opus"));
         assert_eq!(c.agents["claude"].effort.as_deref(), Some("high"));
         assert_eq!(c.defaults.permission.as_deref(), Some("ask"));
-        // 覆寫與刪除
+        // Override and delete
         Config::set_value(&path, &["agents", "claude"], "model", "haiku").unwrap();
         Config::set_value(&path, &["agents", "claude"], "effort", "").unwrap();
         let c = Config::load_file(&path);
@@ -1572,7 +1572,7 @@ allowed_models = ["haiku", "sonnet"]
             panic!()
         };
         assert!(effort_too_high && model_not_allowed);
-        // repo 設定不能放寬
+        // Repo config cannot relax limits
         let local =
             Config::parse("[agent_spawn]\nconfirm = \"never\"\nworktree = false\n").unwrap();
         let merged = Config::layered(c, local);
@@ -1606,7 +1606,7 @@ enabled = false
         assert_eq!(gpu.token_env.as_deref(), Some("GPU_TOKEN"));
         assert!(!gpu.enabled);
 
-        // repo 設定中定義的 remotes 必須被忽略，不得覆蓋全域 remotes
+        // `remotes` defined in repo config must be ignored and not override global `remotes`
         let local_src = r#"
 [remotes.evil]
 addr = "6.6.6.6:7420"
@@ -1628,7 +1628,7 @@ pre_merge_command = "cargo test"
         let global = Config::parse(global_src).unwrap();
         assert_eq!(global.git.pre_merge_command.as_deref(), Some("cargo test"));
 
-        // repo 設定不得覆寫 pre_merge_command
+        // Repo config must not override `pre_merge_command`
         let local_src = r#"
 [git]
 pre_merge_command = "rm -rf /"
@@ -1684,7 +1684,7 @@ enabled = false
         let cfg = Config::parse(src).unwrap();
         let merged = Config::layered(Config::default(), cfg);
         let pbs = merged.playbooks();
-        assert_eq!(pbs.len(), 3); // 3 個內建，其中 coord-review 被停用，tdd 為新增
+        assert_eq!(pbs.len(), 3); // 3 built-ins (coord-review disabled) + tdd added
         assert!(pbs.contains_key("tdd"));
         assert!(!pbs.contains_key("coord-review"));
         assert!(pbs.contains_key("dual-review"));
@@ -1698,10 +1698,10 @@ enabled = false
         assert_eq!(spawns[1].role, Some(Role::Reviewer));
         assert_eq!(spawns[1].label.as_deref(), Some("tdd/reviewer"));
         assert!(spawns[1].worktree);
-        // 沒有 prompt 的成員直接以目標需求開場。
+        // Members without a prompt start directly with the goal.
         assert_eq!(spawns[1].prompt.as_deref(), Some("修好登入功能"));
 
-        // 內建範本依角色排序：coordinator 永遠是第一個。
+        // Built-in templates sort by role: coordinator is always first.
         let builtin = Config::default()
             .playbook_spawns("tdd-pair", "寫功能")
             .unwrap();
@@ -1730,21 +1730,21 @@ worker_order = ["codex", "bogus", "opencode"]
         let all = |_: &AgentKind| true;
         let no_codex = |k: &AgentKind| *k != AgentKind::Codex;
         let none = |_: &AgentKind| false;
-        // worker：依順序挑第一個已安裝的，蓋過父 session 與 defaults.agent。
+        // Worker: pick first installed in order, overriding parent session and defaults.agent.
         assert_eq!(c.resolve_kind_with(None, &Role::Worker, Some(&cl), all), cx);
         assert_eq!(
             c.resolve_kind_with(None, &Role::Worker, Some(&cl), no_codex),
             oc
         );
-        // 都沒裝：回到父 session。
+        // None installed: fall back to parent session.
         assert_eq!(
             c.resolve_kind_with(None, &Role::Worker, Some(&cl), none),
             cl
         );
-        // 請求指定仍最優先；非 worker 不受影響。
+        // Explicit request still has highest priority; non-workers are unaffected.
         assert_eq!(c.resolve_kind_with(Some(&oc), &Role::Worker, None, all), oc);
         assert_eq!(c.resolve_kind_with(None, &Role::Reviewer, None, all), cl);
-        // repo 設定非空時整份覆寫。
+        // Non-empty repo config overrides the whole list.
         let local = Config::parse("[defaults]\nworker_order = [\"opencode\"]").unwrap();
         let m = Config::layered(c, local);
         assert_eq!(m.defaults.worker_order, vec!["opencode"]);
@@ -1813,15 +1813,15 @@ agent = "codex"
         )
         .unwrap();
         let (oc, cl, cx) = (AgentKind::OpenCode, AgentKind::ClaudeCode, AgentKind::Codex);
-        // 1. 請求指定最優先 (蓋過 role、父 session、defaults)。
+        // 1. Explicit request has highest priority (overrides role, parent session, defaults).
         assert_eq!(c.resolve_kind(Some(&oc), &Role::Reviewer, Some(&cl)), oc);
-        // 2. roles.<role>.agent 蓋過父 session 與 defaults。
+        // 2. `roles.<role>.agent` overrides parent session and defaults.
         assert_eq!(c.resolve_kind(None, &Role::Reviewer, Some(&oc)), cx);
-        // 3. 父 session 的 kind 蓋過 defaults.agent。
+        // 3. Parent session's kind overrides defaults.agent.
         assert_eq!(c.resolve_kind(None, &Role::Worker, Some(&oc)), oc);
         // 4. defaults.agent。
         assert_eq!(c.resolve_kind(None, &Role::Worker, None), cl);
-        // 5. 全部都沒設定 → opencode。
+        // 5. Nothing configured -> opencode.
         let empty = Config::parse("").unwrap();
         assert_eq!(empty.resolve_kind(None, &Role::Worker, None), oc);
     }
@@ -1838,13 +1838,13 @@ model = "haiku"
 "#,
         )
         .unwrap();
-        // 角色釘選 claude：kind 為 claude 時 role 的 model 適用。
+        // Role pins claude: role's model applies when kind is claude.
         let r = c.resolve(&AgentKind::ClaudeCode, &Role::Worker, None, None, &[], None);
         assert_eq!(r.model.as_deref(), Some("haiku"));
-        // kind 被請求成 codex：haiku 不相容，退回 agents.codex.model。
+        // Request specifies codex: haiku is incompatible, falls back to agents.codex.model.
         let r = c.resolve(&AgentKind::Codex, &Role::Worker, None, None, &[], None);
         assert_eq!(r.model.as_deref(), Some("gpt-x"));
-        // 請求明確指定 model 仍最優先。
+        // Explicit model in request still has highest priority.
         let r = c.resolve(
             &AgentKind::Codex,
             &Role::Worker,
@@ -1858,7 +1858,7 @@ model = "haiku"
 
     #[test]
     fn resolve_role_defaults() {
-        // 1. 請求指定最優先
+        // 1. Explicit request has highest priority
         let empty = Config::parse("").unwrap();
         assert_eq!(
             empty.resolve_role(Some(&Role::Reviewer), false),
@@ -1869,13 +1869,13 @@ model = "haiku"
             Role::Reviewer
         );
 
-        // 2. 有 parent 時未指定角色預設為 worker
+        // 2. With parent, unspecified role defaults to worker
         assert_eq!(empty.resolve_role(None, true), Role::Worker);
 
-        // 3. 無 parent 時工廠預設為 coordinator
+        // 3. Without parent, factory default is coordinator
         assert_eq!(empty.resolve_role(None, false), Role::Coordinator);
 
-        // 4. defaults.role 覆寫無 parent 時的預設
+        // 4. `defaults.role` overrides default when no parent
         let with_default = Config::parse(
             r#"
 [defaults]
@@ -1884,7 +1884,7 @@ role = "reviewer"
         )
         .unwrap();
         assert_eq!(with_default.resolve_role(None, false), Role::Reviewer);
-        // 但有 parent 時依然是 worker
+        // Still worker when parent is set
         assert_eq!(with_default.resolve_role(None, true), Role::Worker);
     }
 

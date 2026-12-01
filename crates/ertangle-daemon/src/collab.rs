@@ -1,11 +1,11 @@
-//! 協作說明：告訴每個 agent 它是誰、向誰回報、怎麼使用 `ertangle_*` 工具。
+//! Collaboration instructions: tells each agent who it is, whom to report to, and how to use `ertangle_*` tools.
 //!
-//! 注入管道有兩層 (見 `docs/DESIGN.md` 的「協作說明」)：
-//! 1. `ertangle mcp` 在 MCP `initialize` 回應的 `instructions` 帶出 (`mcp.rs`)。
-//! 2. 啟動 agent 時經 `SessionSpec::system_append` 交給 adapter (`handlers/session.rs`)。
+//! Two injection channels (see "Collaboration Instructions" in `docs/DESIGN.md`):
+//! 1. `ertangle mcp` returns them in `instructions` of the MCP `initialize` response (`mcp.rs`).
+//! 2. Passed to the adapter via `SessionSpec::system_append` when spawning the agent (`handlers/session.rs`).
 //!
-//! 不寫成 worktree 裡的 `AGENTS.md`：合併前的自動 commit 會把它提交進使用者的分支，
-//! 也會干擾 repo 自己的 `AGENTS.md`。
+//! Not written as `AGENTS.md` in the worktree: pre-merge auto-commit would commit it onto the user's branch
+//! and interfere with the repo's own `AGENTS.md`.
 
 use std::path::Path;
 
@@ -13,12 +13,12 @@ use ertangle_core::{Role, Session, State};
 
 use crate::config::{Config, DelegationMode};
 
-/// `.ertangle/instructions.md` 最多取用的位元組數，避免把整份文件塞進每個 agent 的 context。
+/// Max bytes read from `.ertangle/instructions.md` to avoid stuffing the entire doc into every agent's context.
 const MAX_REPO_INSTRUCTIONS: usize = 8 * 1024;
 
 const HEADER: &str = "[ertangle collaboration instructions]";
 
-/// 對所有 session 都一樣的通則 (查不到 session 時只給這一段)。
+/// General guidelines shared by all sessions (returned alone when the session is not found).
 fn general_rules(out: &mut String) {
     out.push_str(
         "- Progress: While working, keep a one-line progress update via ertangle_status.\n\
@@ -29,8 +29,8 @@ fn general_rules(out: &mut String) {
     );
 }
 
-/// `[collab] token_hints = true` 時附加的工具使用建議：每多一個回合都要重讀整段上下文，
-/// 所以重點是減少回合數與輸出量 (見 `docs/tickets/T47-agent-token-savings.md`)。
+/// Tool-use hints appended when `[collab] token_hints = true`: every extra turn re-reads the whole context,
+/// so the key is fewer turns and smaller outputs (see `docs/tickets/T47-agent-token-savings.md`).
 const TOKEN_HINTS: &str = "Token economy (tool use): every extra turn re-reads the whole context, so fewer turns and smaller outputs save the most.\n\
 - Issue independent tool calls together in one turn instead of one per turn.\n\
 - Combine read-only probes (git status, git log, ls, head) into a single shell command.\n\
@@ -47,8 +47,8 @@ fn push_extra(out: &mut String, extra: &str) {
     }
 }
 
-/// 組出某個 session 的協作說明。`parent` 是產生它的 session (人產生的為 `None`)；
-/// `extra` 原樣附加在最後。
+/// Builds collaboration instructions for a session. `parent` is the spawning session (`None` if human-created);
+/// `extra` is appended verbatim at the end.
 pub fn collab_instructions(me: &Session, parent: Option<&Session>, extra: &str) -> String {
     collab_instructions_with(me, parent, extra, DelegationMode::Balanced)
 }
@@ -118,7 +118,7 @@ pub fn collab_instructions_with(
     out
 }
 
-/// 查不到 session (例如使用者手動執行 `ertangle mcp`)時的通則。
+/// General guidelines when no session is found (e.g. user manually running `ertangle mcp`).
 pub fn general_instructions(extra: &str) -> String {
     let mut out = format!("{HEADER}\n");
     general_rules(&mut out);
@@ -138,11 +138,11 @@ fn truncate_text(mut t: String, name: &str) -> String {
     t.trim().to_string()
 }
 
-/// 設定與 repo 提供的附加文字：`[collab] extra`、`[roles.<role>] instructions`，
-/// 最後是 `<project>/.ertangle/instructions.md`。
+/// Extra text provided by config and repo: `[collab] extra`, `[roles.<role>] instructions`,
+/// followed by `<project>/.ertangle/instructions.md`.
 fn extra_text(cfg: &Config, role: Option<&Role>, project: &Path, global_dir: &Path) -> String {
     let mut parts: Vec<String> = Vec::new();
-    // ADE 整體系統提示：全域設定檔指定的檔案 (只認全域，repo 內的設定不能指向任意檔案)。
+    // Global ADE system prompt: file specified by global config (only trusted from global config; repo config cannot point to arbitrary files).
     if let Some(f) = cfg.collab.prompt_file.as_deref() {
         let path = std::path::PathBuf::from(f);
         let path = if path.is_absolute() {
@@ -171,11 +171,11 @@ fn extra_text(cfg: &Config, role: Option<&Role>, project: &Path, global_dir: &Pa
     parts.join("\n\n")
 }
 
-/// 依設定組出 `session`(id 或 label)的協作說明；`[collab] instructions = false` 時回 `None`。
+/// Builds collaboration instructions for `session` (id or label) per config; returns `None` when `[collab] instructions = false`.
 ///
-/// 設定與 `.ertangle/instructions.md` 取自 session 所屬的專案 (worktree 看主 repo，
-/// 因為 `.ertangle/` 不進版控，worktree 裡不會有)。查不到 session 時以 `fallback_cwd` 為專案，
-/// 只給通則。
+/// Config and `.ertangle/instructions.md` are loaded from the session's project (main repo for worktrees,
+/// since `.ertangle/` is untracked and absent in worktrees). If the session is not found, `fallback_cwd` is used as the project
+/// and only general guidelines are returned.
 pub fn for_session(
     state: &State,
     session: &str,
@@ -268,7 +268,7 @@ mod tests {
             t.contains("Zero Pleasantries Policy") && t.contains("terminate your turn immediately")
         );
         assert!(t.contains("Do not call ertangle_spawn"));
-        // 不相關的段落不出現。
+        // Unrelated sections are omitted.
         assert!(!t.contains("ertangle_send"), "{t}");
         assert!(!t.contains("Worktree"), "{t}");
         assert!(
@@ -313,7 +313,7 @@ mod tests {
         assert!(t.contains("ertangle_spawn"));
         assert!(!t.contains("Do not call ertangle_spawn"), "{t}");
         assert!(!t.contains("Worktree"), "{t}");
-        // 協調者自己也在 worktree 且由 agent 產生：所有段落都在，仍在 30 行內。
+        // Coordinator also in a worktree and spawned by an agent: all sections present, still under 30 lines.
         let top = sess("ses_top", "top", Role::Coordinator);
         let mut sub = sess("ses_c", "coord", Role::Coordinator);
         sub.parent = Some("ses_top".into());
@@ -346,7 +346,7 @@ mod tests {
         .unwrap();
         std::fs::write(repo.join(".ertangle/instructions.md"), "REPO-FILE 最後\n").unwrap();
         let mut st = State::new();
-        // worktree session：cwd 在 worktree，設定與 instructions.md 取自主 repo。
+        // Worktree session: cwd is in worktree, config and instructions.md come from main repo.
         let mut rv = sess("ses_r", "reviewer/x", Role::Reviewer);
         rv.cwd = repo
             .join(".ertangle/wt/ses_r")
@@ -367,7 +367,7 @@ mod tests {
         assert!(t.find("ertangle_status").unwrap() < a && a < b && b < c);
         assert!(t.trim_end().ends_with("REPO-FILE 最後"), "{t}");
 
-        // 其他角色拿不到 reviewer 的說明。
+        // Other roles do not receive reviewer instructions.
         let t = for_session(&st, "ses_w", &global, &global).unwrap();
         assert!(!t.contains("ROLE-REVIEWER") && t.contains("EXTRA-CFG"));
         assert!(t.trim_end().ends_with("REPO-FILE 最後"));
@@ -398,7 +398,7 @@ mod tests {
         st.sessions.insert(me.id.clone(), me);
         assert_eq!(for_session(&st, "ses_w", &global, &cwd), None);
         assert_eq!(for_session(&st, "nobody", &global, &cwd), None);
-        // repo 設定可以再打開。
+        // Repo config can re-enable it.
         std::fs::write(
             cwd.join(".ertangle/config.toml"),
             "[collab]\ninstructions = true\n",
@@ -454,7 +454,7 @@ mod tests {
         std::fs::write(global.join("config.toml"), "[collab]\ntoken_hints = true\n").unwrap();
         let on = for_session(&st, "nobody", &global, &repo).unwrap();
         assert!(on.contains("Token economy (tool use)"), "{on}");
-        // 專案設定可以覆寫全域設定。
+        // Project config can override global config.
         std::fs::write(
             repo.join(".ertangle").join("config.toml"),
             "[collab]\ntoken_hints = false\n",

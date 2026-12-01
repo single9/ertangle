@@ -1,9 +1,9 @@
-//! T30 Web 版支援 (`--web` 零相依 HTTP/WebSocket) 整合測試：
-//! 1. 驗證 HTTP GET `/` 回傳 200 OK 與 Mobile Companion HTML。
-//! 2. 驗證 HTTP GET `/manifest.json` 回傳 200 OK 與 PWA manifest。
-//! 3. 驗證 WebSocket `/ws` 握手、Token 認證閘門 (錯誤 token 被斷線、正確 token 完成 Hello 交握)。
-//! 4. 驗證透過 WebSocket 接收 Ready、Snapshot，以及送出 Prompt 與 Permission 操作。
-//! 5. 驗證 WebSocket 斷線後以 since 與 epoch 增量重連。
+//! T30 Web support (`--web` zero-dependency HTTP/WebSocket) integration test:
+//! 1. Verify HTTP GET `/` returns 200 OK and Mobile Companion HTML.
+//! 2. Verify HTTP GET `/manifest.json` returns 200 OK and PWA manifest.
+//! 3. Verify WebSocket `/ws` handshake and token auth gate (bad token disconnected, valid token completes Hello).
+//! 4. Verify receiving Ready and Snapshot over WebSocket, and sending Prompt and Permission operations.
+//! 5. Verify WebSocket incremental reconnect using `since` and `epoch` after disconnect.
 
 #![expect(
     clippy::unwrap_used,
@@ -20,7 +20,7 @@ use ertangle_core::AgentKind;
 use ertangle_daemon::{default_token_path, is_running, read_token_file, Client, RemoteOptions};
 use ertangle_protocol::{decode_line, encode_line, Frame, Request, SpawnRequest, Transport};
 
-/// 輔助函式：發送客戶端 WebSocket 遮罩 Frame。
+/// Helper: sends a masked client WebSocket frame.
 fn write_ws_client_text_frame(stream: &mut TcpStream, text: &str) {
     let payload = text.as_bytes();
     let mut header = Vec::new();
@@ -49,7 +49,7 @@ fn write_ws_client_text_frame(stream: &mut TcpStream, text: &str) {
     stream.flush().unwrap();
 }
 
-/// 輔助函式：讀取伺服器端 WebSocket 未遮罩 Frame。
+/// Helper: reads an unmasked server WebSocket frame.
 fn read_ws_server_text_frame<R: Read>(reader: &mut R) -> std::io::Result<String> {
     let mut header = [0u8; 2];
     reader.read_exact(&mut header)?;
@@ -89,13 +89,13 @@ fn test_web_companion_http_and_websocket() {
     std::env::remove_var("ERTANGLE_TOKEN");
     std::env::remove_var("ERTANGLE_REMOTE");
 
-    // 尋找可用 TCP port
+    // Find an available TCP port
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let web_port = listener.local_addr().unwrap().port();
     drop(listener);
     let web_addr = format!("127.0.0.1:{web_port}");
 
-    // 1. 啟動 daemon 附帶 --web 監聽
+    // 1. Start daemon with `--web` listener
     let web_clone = web_addr.clone();
     std::thread::spawn(move || {
         let _ = ertangle_daemon::run_remote(RemoteOptions {
@@ -112,7 +112,7 @@ fn test_web_companion_http_and_websocket() {
 
     let token = read_token_file(&default_token_path()).expect("Token 應自動建立");
 
-    // 2. 測試 HTTP GET / 回傳 200 OK 與 Mobile Companion HTML
+    // 2. Test HTTP GET `/` returns 200 OK and Mobile Companion HTML
     {
         let mut http_stream = TcpStream::connect(&web_addr).unwrap();
         http_stream
@@ -126,7 +126,7 @@ fn test_web_companion_http_and_websocket() {
         assert!(resp.contains("approval-banner"));
     }
 
-    // 3. 測試 HTTP GET /manifest.json 回傳 PWA manifest
+    // 3. Test HTTP GET `/manifest.json` returns PWA manifest
     {
         let mut http_stream = TcpStream::connect(&web_addr).unwrap();
         http_stream
@@ -141,7 +141,7 @@ fn test_web_companion_http_and_websocket() {
         assert!(resp.contains("ertangle Mobile Companion"));
     }
 
-    // 4. 測試 WebSocket 認證閘門：未帶正確 token 時被斷線
+    // 4. Test WebSocket auth gate: disconnected when valid token is missing
     {
         let mut ws_stream = TcpStream::connect(&web_addr).unwrap();
         let req = "GET /ws HTTP/1.1\r\n\
@@ -157,7 +157,7 @@ fn test_web_companion_http_and_websocket() {
         reader.read_line(&mut status).unwrap();
         assert!(status.contains("101 Switching Protocols"));
 
-        // 讀完握手標頭
+        // Drain handshake headers
         loop {
             let mut line = String::new();
             if reader.read_line(&mut line).unwrap() == 0 || line.trim().is_empty() {
@@ -165,7 +165,7 @@ fn test_web_companion_http_and_websocket() {
             }
         }
 
-        // 發送錯誤 Token
+        // Send wrong token
         let bad_hello = encode_line(&Request::Hello {
             client: "web".into(),
             since: None,
@@ -178,13 +178,13 @@ fn test_web_companion_http_and_websocket() {
         ws_stream
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
-        // 應收到 Error frame
+        // Should receive an Error frame
         let err_json = read_ws_server_text_frame(&mut reader).unwrap();
         let frame: Frame = decode_line(&err_json).unwrap();
         assert!(matches!(frame, Frame::Error { .. }));
     }
 
-    // 5. 測試 WebSocket 正確 Token 連線、接收 Ready、Snapshot 與雙向操控
+    // 5. Test WebSocket connection with valid token, receiving Ready, Snapshot, and bidirectional control
     {
         let mut ws_stream = TcpStream::connect(&web_addr).unwrap();
         let req = "GET /ws HTTP/1.1\r\n\
@@ -207,7 +207,7 @@ fn test_web_companion_http_and_websocket() {
             }
         }
 
-        // 發送正確 Token 的 Hello
+        // Send Hello with valid token
         let hello = encode_line(&Request::Hello {
             client: "web".into(),
             since: None,
@@ -228,7 +228,7 @@ fn test_web_companion_http_and_websocket() {
         let snap_frame: Frame = decode_line(&snap_raw).unwrap();
         assert!(matches!(snap_frame, Frame::Snapshot { .. }));
 
-        // 透過本機 daemon 建立一個 session
+        // Spawn a session via local daemon
         let mut admin = Client::connect().unwrap();
         admin
             .send(&Request::Spawn(SpawnRequest {
@@ -250,7 +250,7 @@ fn test_web_companion_http_and_websocket() {
             }))
             .unwrap();
 
-        // WebSocket 端應收到 SessionStarted 廣播 Record
+        // WebSocket side should receive SessionStarted broadcast Record
         let mut session_id = None;
         for _ in 0..5 {
             if let Ok(rec_raw) = read_ws_server_text_frame(&mut reader) {
@@ -264,7 +264,7 @@ fn test_web_companion_http_and_websocket() {
         }
         let _sid = session_id.expect("WebSocket 應收到 SessionStarted Record");
 
-        // 6. 透過 WebSocket 送出 Snapshot 請求並驗證即時回覆
+        // 6. Send Snapshot request over WebSocket and verify immediate response
         let snap_req = encode_line(&Request::Snapshot).unwrap();
         write_ws_client_text_frame(&mut ws_stream, &snap_req);
 
@@ -281,7 +281,7 @@ fn test_web_companion_http_and_websocket() {
         }
         assert!(got_snap, "WebSocket 應收到 Snapshot 回應");
 
-        // 7. 網頁版以 list_models 取得與 TUI 同源的 model 清單 (原始 JSON 與前端送出的格式相同)
+        // 7. Web client fetches the same model list as TUI via `list_models` (raw JSON matching frontend format)
         write_ws_client_text_frame(&mut ws_stream, r#"{"op":"list_models","kind":"claude"}"#);
         let mut models = None;
         for _ in 0..10 {
@@ -301,12 +301,12 @@ fn test_web_companion_http_and_websocket() {
         assert!(models.iter().any(|m| m.id == "opus"));
     }
 
-    // 8. 測試 HTTP GET /file 檔案內容檢視端點 (文字檔、圖片、目錄白名單隔離)
+    // 8. Test HTTP GET `/file` file content viewer endpoint (text, image, directory allowlist isolation)
     {
         let test_txt = root.join("hello.rs");
         fs::write(&test_txt, "fn main() { println!(\"Hello\"); }\n").unwrap();
 
-        // 8.1 正確 Token 讀取文字檔
+        // 8.1 Read text file with valid token
         let mut http_stream = TcpStream::connect(&web_addr).unwrap();
         let req = format!(
             "GET /file?path={}&token={} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
@@ -320,7 +320,7 @@ fn test_web_companion_http_and_websocket() {
         assert!(resp.contains("Content-Type: text/plain"));
         assert!(resp.contains("println!(\"Hello\")"));
 
-        // 8.2 錯誤 Token 應拒絕 (401)
+        // 8.2 Invalid token should be rejected (401)
         let mut http_stream = TcpStream::connect(&web_addr).unwrap();
         let req = format!(
             "GET /file?path={}&token=wrong_token HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
@@ -331,7 +331,7 @@ fn test_web_companion_http_and_websocket() {
         http_stream.read_to_string(&mut resp).unwrap();
         assert!(resp.starts_with("HTTP/1.1 401 Unauthorized"), "{resp}");
 
-        // 8.3 讀取圖片檔 (Content-Type 應為 image/png)
+        // 8.3 Read image file (Content-Type should be `image/png`)
         let test_png = root.join("icon.png");
         fs::write(&test_png, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).unwrap();
         let mut http_stream = TcpStream::connect(&web_addr).unwrap();
@@ -347,7 +347,7 @@ fn test_web_companion_http_and_websocket() {
         assert!(header_str.starts_with("HTTP/1.1 200 OK"));
         assert!(header_str.contains("Content-Type: image/png"));
 
-        // 8.4 檔案不存在應回傳 404
+        // 8.4 Missing file should return 404
         let mut http_stream = TcpStream::connect(&web_addr).unwrap();
         let req = format!(
             "GET /file?path={}&token={} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
@@ -359,7 +359,7 @@ fn test_web_companion_http_and_websocket() {
         http_stream.read_to_string(&mut resp).unwrap();
         assert!(resp.starts_with("HTTP/1.1 404 Not Found"), "{resp}");
 
-        // 8.5 目錄白名單隔離：工作區外的檔案應回傳 403 Forbidden
+        // 8.5 Directory allowlist isolation: files outside workspace should return 403 Forbidden
         let mut http_stream = TcpStream::connect(&web_addr).unwrap();
         let req = format!(
             "GET /file?path=/etc/passwd&token={} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
@@ -396,7 +396,7 @@ fn test_web_companion_dynamic_control_and_config() {
     let web_port = listener.local_addr().unwrap().port();
     drop(listener);
 
-    // 啟動 daemon (未傳入 --web)
+    // Start daemon (without `--web`)
     let d_sock = sock.clone();
     let _daemon_handle = std::thread::spawn(move || {
         let _ = ertangle_daemon::run_remote(RemoteOptions {
@@ -432,7 +432,7 @@ fn test_web_companion_dynamic_control_and_config() {
         let snap = client.recv().unwrap();
         assert!(matches!(snap, Frame::Snapshot { .. }));
 
-        // 1. 查詢 Web 狀態，目前應為 off
+        // 1. Query web status; should currently be off
         client
             .send(&Request::WebControl {
                 enabled: None,
@@ -446,7 +446,7 @@ fn test_web_companion_dynamic_control_and_config() {
             panic!("預期 Frame::Ok，實際為 {:?}", frame);
         }
 
-        // 2. 動態啟動 Web 版
+        // 2. Dynamically start web server
         let addr = format!("127.0.0.1:{web_port}");
         client
             .send(&Request::WebControl {
@@ -466,7 +466,7 @@ fn test_web_companion_dynamic_control_and_config() {
             panic!("預期 Frame::Ok，實際為 {:?}", frame);
         }
 
-        // 3. 測試 HTTP GET 是否可正常取得首頁
+        // 3. Test HTTP GET can fetch the index page
         std::thread::sleep(Duration::from_millis(50));
         let mut http_stream = TcpStream::connect(&addr).unwrap();
         http_stream
@@ -478,7 +478,7 @@ fn test_web_companion_dynamic_control_and_config() {
         reader.read_line(&mut status_line).unwrap();
         assert!(status_line.contains("200 OK"));
 
-        // 4. 動態停止 Web 版
+        // 4. Dynamically stop web server
         client
             .send(&Request::WebControl {
                 enabled: Some(false),
@@ -513,7 +513,7 @@ fn test_web_companion_custom_port() {
     let web_port = listener.local_addr().unwrap().port();
     drop(listener);
 
-    // 啟動 daemon 並指定 --web 127.0.0.1 與 --web-port
+    // Start daemon with `--web 127.0.0.1` and `--web-port`
     let d_sock = sock.clone();
     std::thread::spawn(move || {
         let _ = ertangle_daemon::run_remote(RemoteOptions {
@@ -543,8 +543,8 @@ fn test_web_companion_custom_port() {
     assert!(status_line.contains("200 OK"));
 }
 
-/// 網頁版只把 core/TUI 的 `❯ ` 當成使用者 prompt；`» [來源] ` 是其他 agent 或 ertangle 送的，
-/// `> ` 是 agent 回覆裡的 Markdown 引言。使用者氣泡顯示「你」標籤，其他來源另用標籤。
+/// The web UI treats only `❯ ` from core/TUI as a user prompt; `» [source] ` is from another agent or ertangle,
+/// and `> ` is a Markdown blockquote in an agent reply. User bubbles show the "You" label; other sources use separate labels.
 #[test]
 fn test_web_transcript_marks_user_prompts() {
     const HTML: &str = include_str!("../src/web/index.html");

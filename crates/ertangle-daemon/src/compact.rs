@@ -1,11 +1,11 @@
-//! 自動 compact：session 回到閒置、上下文用量超過門檻時，由 daemon 代送 `/compact`。
+//! Auto-compact: when a session returns to idle and context usage exceeds the threshold, the daemon sends `/compact` on its behalf.
 //!
-//! 只對 agent 自己宣告支援 `compact` 斜線指令的 session 生效 (Claude stream-json 已實測可用)；
-//! 其他 agent 不動作，不會把 `/compact` 當成一般文字送進對話。
+//! Only applies to sessions whose agent declares support for the `compact` slash command (verified with Claude stream-json);
+//! other agents are unaffected so `/compact` is not sent as plain text into the conversation.
 
 use super::*;
 
-/// 判斷這個 session 此刻是否該自動 compact (純函式，方便測試)。
+/// Determines whether this session should auto-compact right now (pure function for easy testing).
 pub(crate) fn should_compact(
     s: &ertangle_core::Session,
     cfg: &config::AutoCompactCfg,
@@ -30,8 +30,8 @@ pub(crate) fn should_compact(
 }
 
 impl Shared {
-    /// 回到 `Idle` 時呼叫：剛跑完的是自動 compact 回合就只清旗標；否則用量超標就送 `/compact`。
-    /// 回傳是否送出了 `/compact` (呼叫端據此略過佇列與未讀提醒)。
+    /// Called on returning to `Idle`: if the just-finished turn was an auto-compact turn, just clear the flag; otherwise send `/compact` if usage exceeds threshold.
+    /// Returns whether `/compact` was sent (callers skip queue draining and unread reminders accordingly).
     pub(crate) fn auto_compact_if_needed(self: &Arc<Self>, sid: &SessionId) -> bool {
         if lock(&self.inner).auto_compacting.remove(sid) {
             return false;

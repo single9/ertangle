@@ -1,7 +1,7 @@
-//! T28 遠端斷線重連與增量補齊整合測試：
-//! 1. 驗證 --listen 在未指定 token 時自動產生 0600 的 remote.token 並啟動。
-//! 2. 模擬 client 連線後收到事件、強制斷線、daemon 產生新事件後，以 Hello { since, epoch } 重連。
-//! 3. 驗證只收到增量 Record (無 Snapshot) 且本地 State 完整銜接。
+//! T28 remote disconnect/reconnect and incremental catch-up integration test:
+//! 1. Verify `--listen` without a token auto-generates a 0600 `remote.token` and starts.
+//! 2. Simulate a client connecting, receiving events, force-disconnecting, daemon producing new events, and reconnecting with `Hello { since, epoch }`.
+//! 3. Verify only delta `Record`s are received (no `Snapshot`) and local `State` catches up seamlessly.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -29,7 +29,7 @@ fn test_remote_auto_token_and_incremental_reconnect() {
     std::env::remove_var("ERTANGLE_TOKEN");
     std::env::remove_var("ERTANGLE_REMOTE");
 
-    // 1. 啟動 daemon --listen 127.0.0.1:0 (未指定 token)
+    // 1. Start daemon with `--listen 127.0.0.1:0` (no token specified)
     std::thread::spawn(|| {
         let _ = ertangle_daemon::run_remote(RemoteOptions {
             listen: Some("127.0.0.1:0".into()),
@@ -43,7 +43,7 @@ fn test_remote_auto_token_and_incremental_reconnect() {
         std::thread::sleep(Duration::from_millis(50));
     }
 
-    // 驗收條件 1：驗證 remote.token 已自動建立且權限為 0600
+    // Acceptance criterion 1: verify `remote.token` was auto-created with mode 0600
     let token_file = default_token_path();
     assert!(token_file.exists(), "remote.token 應自動建立");
     let meta = fs::metadata(&token_file).unwrap();
@@ -55,7 +55,7 @@ fn test_remote_auto_token_and_incremental_reconnect() {
     let auto_token = read_token_file(&token_file).unwrap();
     assert!(!auto_token.is_empty(), "Token 不得為空");
 
-    // 2. Client 1 初次連線 (模擬 TUI 啟動)
+    // 2. Client 1 initial connection (simulating TUI startup)
     let mut c1 = Client::connect().unwrap();
     c1.send(&Request::Hello {
         client: "tui".into(),
@@ -85,7 +85,7 @@ fn test_remote_auto_token_and_incremental_reconnect() {
         }
     };
 
-    // 3. 在 daemon 端產生第一批事件 (例如 Spawn 假 session)
+    // 3. Produce the first batch of events on the daemon (e.g. spawn a fake session)
     let mut admin = Client::connect().unwrap();
     admin
         .send(&Request::Spawn(SpawnRequest {
@@ -107,7 +107,7 @@ fn test_remote_auto_token_and_incremental_reconnect() {
         }))
         .unwrap();
 
-    // Client 1 收到 Spawn 相關的 Record
+    // Client 1 receives Spawn-related records
     let deadline = Instant::now() + Duration::from_secs(5);
     while client_state.sessions.is_empty() {
         assert!(Instant::now() < deadline, "Client 1 未收到 Spawn 事件");
@@ -115,7 +115,7 @@ fn test_remote_auto_token_and_incremental_reconnect() {
             client_state.apply(&record);
         }
     }
-    // 等待 s1 狀態事件到達，讓 Client 1 消化完畢
+    // Wait for s1 status events to arrive so Client 1 finishes draining
     std::thread::sleep(Duration::from_millis(50));
     while let Ok(frame) = c1.recv() {
         if let Frame::Record { record } = frame {
@@ -129,10 +129,10 @@ fn test_remote_auto_token_and_incremental_reconnect() {
         "應該已經消化完成 s1 的啟動與狀態事件"
     );
 
-    // 4. 強制中斷 Client 1 連線
+    // 4. Force-disconnect Client 1
     drop(c1);
 
-    // 5. 斷線期間，daemon 產生第二批事件 (Spawn 第二個 session)
+    // 5. While disconnected, daemon produces a second batch of events (spawn a second session)
     admin
         .send(&Request::Spawn(SpawnRequest {
             kind: Some(AgentKind::ClaudeCode),
@@ -153,10 +153,10 @@ fn test_remote_auto_token_and_incremental_reconnect() {
         }))
         .unwrap();
 
-    // 等待 daemon 處理完成第二個 session
+    // Wait for daemon to finish handling the second session
     std::thread::sleep(Duration::from_millis(150));
 
-    // 取得目前 daemon 最新 seq
+    // Fetch current latest seq from daemon
     let mut snap_c = Client::connect().unwrap();
     snap_c.send(&Request::Snapshot).unwrap();
     let daemon_state = loop {
@@ -167,7 +167,7 @@ fn test_remote_auto_token_and_incremental_reconnect() {
     let target_seq = daemon_state.seq;
     assert!(target_seq > seq_at_disconnect, "daemon seq 應已推進");
 
-    // 6. Client 2 模擬重連：帶 since = seq_at_disconnect 與相同的 epoch
+    // 6. Client 2 simulates reconnect: pass `since = seq_at_disconnect` and the same `epoch`
     let mut c2 = Client::connect().unwrap();
     c2.send(&Request::Hello {
         client: "tui".into(),
@@ -177,7 +177,7 @@ fn test_remote_auto_token_and_incremental_reconnect() {
     })
     .unwrap();
 
-    // 第一個 frame 必須是 Ready (相同 epoch)
+    // First frame must be Ready (same epoch)
     let reconnected_epoch = loop {
         if let Frame::Ready { epoch: ep, .. } = c2.recv().unwrap() {
             break ep;
@@ -185,7 +185,7 @@ fn test_remote_auto_token_and_incremental_reconnect() {
     };
     assert_eq!(reconnected_epoch, epoch, "重連後 epoch 應一致");
 
-    // 7. 驗收條件 3：後續收到的 frame 必須只有增量 Record，絕對不可收到完整 Snapshot！
+    // 7. Acceptance criterion 3: subsequent frames must only be delta Records, never a full Snapshot!
     let mut got_diff_records = false;
     let deadline = Instant::now() + Duration::from_secs(5);
     while client_state.seq < target_seq {
@@ -212,7 +212,7 @@ fn test_remote_auto_token_and_incremental_reconnect() {
     }
     assert!(got_diff_records, "應成功收到增量 Record");
 
-    // 8. 與 daemon 最新快照比對，確認 State 完全一致且銜接無誤
+    // 8. Compare against the daemon's latest snapshot to verify State matches seamlessly
     assert_eq!(
         client_state.seq, daemon_state.seq,
         "客戶端與 daemon 的 seq 必須一致"
@@ -223,6 +223,6 @@ fn test_remote_auto_token_and_incremental_reconnect() {
         "客戶端與 daemon 的 session 數量必須一致"
     );
 
-    // 9. 清理關閉 daemon
+    // 9. Clean up and shut down daemon
     snap_c.send(&Request::Shutdown).unwrap();
 }
