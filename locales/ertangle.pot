@@ -2578,7 +2578,7 @@ msgid "[force]  重設選取 session 的上下文 (同一個 id、worktree 與�
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "[名稱]  切換選取 session 的 model (下一回合起生效)；不帶參數開啟可模糊搜尋的選擇器"
+msgid "[名稱]  切換選取 session 的 model (下一回合起生效)；不帶參數開選擇器"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -4291,7 +4291,7 @@ msgid "輸入過濾專案，或直接輸入路徑"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "模糊搜尋 model，或直接輸入名稱"
+msgid "輸入過濾 model，或直接輸入名稱"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs

@@ -516,7 +516,7 @@ impl Picker {
         match self.stage {
             PickStage::Directory { .. } => tr!("輸入過濾資料夾，~ 回家目錄"),
             PickStage::Project => tr!("輸入過濾專案，或直接輸入路徑"),
-            PickStage::SwitchModel { .. } => tr!("模糊搜尋 model，或直接輸入名稱"),
+            PickStage::SwitchModel { .. } => tr!("輸入過濾 model，或直接輸入名稱"),
             PickStage::ConfirmResumePrompt { .. } | PickStage::NoSessionPrompt { .. } => {
                 tr!("選擇以確認或取消")
             }

@@ -315,7 +315,7 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "model",
-        ertangle_core::tr_noop!("[名稱]  切換選取 session 的 model (下一回合起生效)；不帶參數開啟可模糊搜尋的選擇器"),
+        ertangle_core::tr_noop!("[名稱]  切換選取 session 的 model (下一回合起生效)；不帶參數開選擇器"),
     ),
     (
         "effort",
