@@ -253,14 +253,15 @@ mod signal_tests {
     }
 }
 
-/// SSH 相關的環境變數；agy 看到任一個就判定為 SSH session。
+/// SSH-related environment variables; agy treats any of them as an SSH session.
 const SSH_ENV_VARS: &[&str] = &["SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY"];
 
-/// 啟動該 agent 前應從環境移除的變數。
+/// Environment variables to remove before launching the agent.
 ///
-/// agy 偵測到 SSH session 時會改用檔案儲存 token，讀不到桌面 keyring 裡的登入，於是一直回報
-/// 「未登入」。daemon 從 SSH 終端機啟動時會繼承這些變數，所以在 keyring 可用 (有 D-Bus session)
-/// 時移除它們，讓 agy 照常讀 keyring。
+/// When agy detects an SSH session, it falls back to file-based token storage and cannot read
+/// desktop keyring credentials, repeatedly reporting "not logged in". A daemon started from an SSH
+/// terminal inherits these variables, so remove them when a keyring is available (D-Bus session present)
+/// so agy can read the keyring normally.
 pub fn env_removals(kind: &AgentKind) -> &'static [&'static str] {
     let has_dbus = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some_and(|v| !v.is_empty());
     env_removals_for(kind, has_dbus)

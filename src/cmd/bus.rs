@@ -1,4 +1,4 @@
-//! 匯流排訊息子命令 (send、inbox、wait、ask、artifact)。
+//! Bus messaging subcommands (send, inbox, wait, ask, artifact).
 
 use anyhow::{bail, Context, Result};
 use ertangle_core::{ArtifactKind, MsgKind, Target};
@@ -190,8 +190,8 @@ pub(crate) fn cmd_artifact(
     Ok(())
 }
 
-/// 從 daemon 的回覆附註裡找出訊息 id (`msg_…`)。附註是翻譯過的句子，
-/// id 的位置跟語言與路由附註有關，所以不能靠「最後一個字」取得。
+/// Extract the message id (`msg_...`) from the daemon's reply note. The note is a translated sentence,
+/// and the id's position depends on language and routing notes, so we cannot just take the "last word".
 fn msg_id_in(note: &str) -> Option<String> {
     let start = note.find("msg_")?;
     let id: String = note[start..]

@@ -1,4 +1,4 @@
-//! Worktree 與程式碼審查子命令 (worktrees、diff、review、merge、pr、gc)。
+//! Worktree and code review subcommands (worktrees, diff, review, merge, pr, gc).
 
 use anyhow::{bail, Result};
 use ertangle_protocol::{Frame, MergeStrategy, Request};

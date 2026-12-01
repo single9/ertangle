@@ -1,19 +1,19 @@
-//! 介面語言：以 gettext `.po` 翻譯使用者看得到的字串。
+//! UI language: translate user-facing strings via gettext `.po` catalogs.
 //!
-//! 原始碼裡的繁體中文就是 `msgid`，各語言的翻譯放在 repo 根目錄的 `locales/<語言>.po`，
-//! 以 `include_str!` 內嵌進執行檔。字串用 [`tr::tr!`] 包起來；沒有翻譯 (或 `msgstr` 為空)
-//! 時一律退回原文。
+//! Traditional Chinese in source code is the `msgid`; translations for each language live in
+//! `locales/<lang>.po` at the repo root and are embedded via `include_str!`. Strings are wrapped
+//! with [`tr::tr!`]; missing translations (or empty `msgstr`) fall back to the original string.
 //!
-//! `tr` 依 crate 分開登記翻譯器 (以 `module_path!()` 的第一段當 domain)，所以切換語言時
-//! 要對每個會呼叫 `tr!` 的 crate 都登記一次，見 [`DOMAINS`]。
+//! `tr` registers translators per crate (using the first segment of `module_path!()` as domain),
+//! so switching languages requires registering all crates that call `tr!`; see [`DOMAINS`].
 
 use std::borrow::Cow;
 
 #[doc(hidden)]
 pub use tr as __tr;
 
-/// 標記要翻譯但先不翻的字串字面值 (gettext 的 `N_`)：給 `&'static str` 表格用，
-/// 讓 `xtr -k tr_noop` 抽得到；顯示時再用 [`tr_dyn!`] 翻譯。
+/// Mark a string literal for translation without translating it immediately (gettext `N_`):
+/// for `&'static str` tables so `xtr -k tr_noop` can extract it; translate at display time with [`tr_dyn!`].
 #[macro_export]
 macro_rules! tr_noop {
     ($s:literal) => {
@@ -21,8 +21,8 @@ macro_rules! tr_noop {
     };
 }
 
-/// 翻譯執行時期才知道的字串 (通常來自 [`tr_noop!`] 標記的表格)，回傳 `String`。
-/// 不是字面值，xtr 抽不到，所以原文一定要在別處用 `tr_noop!` 或 `tr!` 標記過。
+/// Translate a string known only at runtime (usually from a [`tr_noop!`]-marked table), returning `String`.
+/// Because it is not a literal, `xtr` cannot extract it, so the original text must be marked elsewhere with `tr_noop!` or `tr!`.
 #[macro_export]
 macro_rules! tr_dyn {
     ($s:expr) => {
@@ -35,21 +35,21 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
 
-/// 介面語言。
+/// UI language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
-    /// 繁體中文 (原文，不需要翻譯檔)。
+    /// Traditional Chinese (original text, no translation file needed).
     ZhTw,
     En,
 }
 
-/// 可選的語言：` (設定值, 顯示名稱)`。顯示名稱用該語言自己的寫法，不翻譯。
+/// Available languages: `(config_value, display_name)`. Display names use each language's own script and are not translated.
 pub const LANGUAGES: [(Language, &str, &str); 2] = [
     (Language::ZhTw, "zh-TW", "繁體中文"),
     (Language::En, "en", "English"),
 ];
 
-/// 會呼叫 `tr!` 的 crate (底線形式的 crate 名稱)。新增 crate 時要加進來。
+/// Crates that call `tr!` (crate names in snake_case). Add new crates here when needed.
 const DOMAINS: [&str; 5] = [
     "ertangle",
     "ertangle_core",
@@ -63,7 +63,7 @@ const EN_PO: &str = include_str!("../locales/en.po");
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
 impl Language {
-    /// 設定檔或環境變數的值 → 語言。`zh`、`zh_TW.UTF-8`、`en_US` 這類寫法都認得。
+    /// Parse config or env var value into a language. Recognizes forms like `zh`, `zh_TW.UTF-8`, `en_US`.
     pub fn parse(s: &str) -> Option<Language> {
         let s = s.trim().to_ascii_lowercase().replace('_', "-");
         let base = s.split(['.', '@']).next().unwrap_or("");
@@ -76,7 +76,7 @@ impl Language {
         }
     }
 
-    /// 寫進設定檔的值。
+    /// Value written to the config file.
     pub fn code(self) -> &'static str {
         match self {
             Language::ZhTw => "zh-TW",
@@ -92,7 +92,7 @@ impl Language {
     }
 }
 
-/// 決定語言：設定值 (`auto` 或空白視同未設定) → `LC_ALL`／`LC_MESSAGES`／`LANG` → 繁體中文。
+/// Resolve language: config value (`auto` or blank treated as unset) -> `LC_ALL`/`LC_MESSAGES`/`LANG` -> Traditional Chinese.
 pub fn resolve(setting: Option<&str>) -> Language {
     resolve_with(setting, |k| std::env::var(k).ok())
 }
@@ -104,7 +104,7 @@ fn resolve_with(setting: Option<&str>, env: impl Fn(&str) -> Option<String>) -> 
     {
         return l;
     }
-    // 依 POSIX 優先序取第一個有值的變數；`C`／`POSIX` 之類認不得的值就用預設。
+    // Pick the first non-empty variable in POSIX priority order; unrecognized values like `C`/`POSIX` fall back to default.
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .find_map(|k| env(k).filter(|v| !v.is_empty()))
@@ -112,7 +112,7 @@ fn resolve_with(setting: Option<&str>, env: impl Fn(&str) -> Option<String>) -> 
         .unwrap_or(Language::ZhTw)
 }
 
-/// 目前的介面語言。
+/// Current UI language.
 pub fn current() -> Language {
     match CURRENT.load(Ordering::Relaxed) {
         1 => Language::En,
@@ -120,7 +120,7 @@ pub fn current() -> Language {
     }
 }
 
-/// 切換介面語言，之後所有 `tr!` 立即生效。翻譯檔解析失敗時維持原文並回傳錯誤。
+/// Switch UI language; takes effect immediately for all subsequent `tr!` calls. Keeps original text and returns an error if parsing fails.
 pub fn set_language(lang: Language) -> Result<(), String> {
     let Some(src) = lang.po() else {
         for d in DOMAINS {
@@ -137,7 +137,7 @@ pub fn set_language(lang: Language) -> Result<(), String> {
     Ok(())
 }
 
-/// 解析過的翻譯檔只做一次。
+/// Parse each translation catalog only once.
 fn catalog(lang: Language, src: &'static str) -> Result<Arc<Catalog>, String> {
     static EN: OnceLock<Result<Arc<Catalog>, String>> = OnceLock::new();
     let cell = match lang {
@@ -148,11 +148,11 @@ fn catalog(lang: Language, src: &'static str) -> Result<Arc<Catalog>, String> {
         .clone()
 }
 
-/// 一份語言的翻譯：`(msgctxt, msgid)` → 單數或各複數形。
+/// Translations for one language: `(msgctxt, msgid)` -> singular or plural forms.
 ///
-/// 不用 `tr::PoTranslator`：它的 `from_vec_u8` 把內容交給 rspolib 的 `byte_content`，
-/// 但 rspolib 讀 `.po` 時不看這個欄位，結果永遠是空的翻譯表 (tr 0.1.11／rspolib 0.1.2)。
-/// 自己建表也順便略過 fuzzy、過時 (`#~`) 與空白的 `msgstr`，這些一律退回原文。
+/// Avoids `tr::PoTranslator`: its `from_vec_u8` passes content to rspolib's `byte_content`,
+/// which rspolib ignores when reading `.po` files, yielding an empty table (tr 0.1.11 / rspolib 0.1.2).
+/// Building the map directly also skips fuzzy, obsolete (`#~`), and empty `msgstr` entries so they fall back to original text.
 struct Catalog {
     map: HashMap<(Option<String>, String), Vec<String>>,
 }
@@ -184,7 +184,7 @@ impl Catalog {
     }
 }
 
-/// 多個 domain 共用同一份翻譯。
+/// Multiple domains share the same translation catalog.
 struct Shared(Arc<Catalog>);
 
 impl tr::Translator for Shared {
@@ -195,7 +195,7 @@ impl tr::Translator for Shared {
         }
     }
 
-    /// 複數形只支援 `nplurals=2; plural=(n != 1)` (英文)；之後加入其他規則的語言時要擴充。
+    /// Plural forms only support `nplurals=2; plural=(n != 1)` (English); extend when adding languages with other rules.
     fn ntranslate<'a>(
         &'a self,
         n: u64,
@@ -241,10 +241,10 @@ mod tests {
         let en = env(&[("LANG", "en_US.UTF-8")]);
         assert_eq!(resolve_with(Some("auto"), en), Language::En);
         assert_eq!(resolve_with(Some("zh-TW"), en), Language::ZhTw);
-        // LC_ALL 優先於 LANG。
+        // LC_ALL takes precedence over LANG.
         let mixed = env(&[("LC_ALL", "zh_TW.UTF-8"), ("LANG", "en_US.UTF-8")]);
         assert_eq!(resolve_with(None, mixed), Language::ZhTw);
-        // 認不得的值 (C) 用預設，不往下找。
+        // Unrecognized value (C) uses default without falling through.
         let c = env(&[("LC_ALL", "C"), ("LANG", "en_US.UTF-8")]);
         assert_eq!(resolve_with(None, c), Language::ZhTw);
     }
@@ -264,7 +264,7 @@ mod tests {
         assert_eq!(t.translate("甲", None), "甲");
         assert_eq!(t.translate("乙 {n}", None), "B {n}");
         assert_eq!(t.translate("沒有這條", None), "沒有這條");
-        // fuzzy 項目不採用。
+        // Fuzzy entries are ignored.
         assert_eq!(t.translate("丙", None), "丙");
     }
 }

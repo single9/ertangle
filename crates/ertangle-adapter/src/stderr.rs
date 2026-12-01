@@ -1,7 +1,7 @@
-//! 子處理程序 stderr 的收集：固定大小的環狀緩衝，只留最後幾行。
+//! Child process stderr collection: a fixed-size ring buffer keeping only the last few lines.
 //!
-//! stderr 必須持續讀取，否則 agent 大量輸出時 pipe 塞滿會把 agent 卡死。
-//! 處理程序以非 0 結束時，把這幾行當成 `Output` 送出，讓使用者看得到原因。
+//! stderr must be drained continuously, otherwise heavy agent output fills the pipe and blocks the agent.
+//! On non-zero exit, these trailing lines are emitted as `Output` so the user can see the cause.
 
 use crate::ansi::AnsiStripper;
 use crate::AgentEvent;
@@ -13,9 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tr::tr;
 
-/// 最多保留的行數。
+/// Maximum number of lines retained.
 const MAX_LINES: usize = 20;
-/// 單行最多保留的位元組數 (超過的部分丟掉)。
+/// Maximum bytes retained per line (excess is discarded).
 const MAX_LINE_BYTES: usize = 500;
 
 #[derive(Default)]
@@ -50,14 +50,14 @@ impl Inner {
     }
 }
 
-/// stderr 的尾巴。
+/// Trailing lines of stderr.
 pub struct StderrTail {
     inner: Arc<Mutex<Inner>>,
     done: Mutex<Receiver<()>>,
 }
 
 impl StderrTail {
-    /// 啟動讀取執行緒，持續把 stderr 排乾。
+    /// Spawn a reader thread to continuously drain stderr.
     pub fn spawn(mut stderr: ChildStderr) -> Arc<StderrTail> {
         let inner = Arc::new(Mutex::new(Inner::default()));
         let (done_tx, done_rx) = mpsc::channel();
@@ -65,7 +65,7 @@ impl StderrTail {
         std::thread::spawn(move || {
             let mut strip = AnsiStripper::new();
             let mut buf = [0u8; 8192];
-            // 非 UTF-8 邊界被切開的位元組交給 lossy 處理即可；這裡只求不卡 pipe。
+            // Split non-UTF-8 boundaries are handled by lossy decoding; the priority is not blocking the pipe.
             while let Ok(n) = stderr.read(&mut buf) {
                 if n == 0 {
                     break;
@@ -77,7 +77,7 @@ impl StderrTail {
                     .push_text(&text);
             }
             shared.lock().unwrap_or_else(|e| e.into_inner()).end_line();
-            // 讀取執行緒結束通知，接收端逾時放棄時忽略
+            // Reader thread completion notice; ignore if the receiver timed out and dropped.
             let _ = done_tx.send(());
         });
         Arc::new(StderrTail {
@@ -86,7 +86,7 @@ impl StderrTail {
         })
     }
 
-    /// 目前保留的行 (最舊在前)。
+    /// Currently retained lines (oldest first).
     pub fn lines(&self) -> Vec<String> {
         self.inner
             .lock()
@@ -97,9 +97,9 @@ impl StderrTail {
             .collect()
     }
 
-    /// 處理程序結束後呼叫：短暫等讀取執行緒收尾；非 0 結束且有內容時送出 `Output`。
+    /// Call after process exit: briefly wait for the reader thread to finish; emit `Output` on non-zero exit if non-empty.
     pub fn report_exit(&self, code: Option<i32>, tx: &Sender<AgentEvent>) {
-        // 等待背景 stderr 讀取結束，逾時或無訊息皆繼續回報
+        // Wait for background stderr reader to finish; proceed even on timeout or channel error.
         let _ = self
             .done
             .lock()

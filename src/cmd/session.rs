@@ -1,4 +1,4 @@
-//! Session 相關子命令 (whoami、sessions、spawn、prompt、cancel、kill、sleep、wake、status)。
+//! Session subcommands (whoami, sessions, spawn, prompt, cancel, kill, sleep, wake, status).
 
 use anyhow::{bail, Context, Result};
 use ertangle_core::{AgentKind, PermissionPolicy, Role};
@@ -106,7 +106,7 @@ pub(crate) fn cmd_spawn(
     attach: Vec<String>,
     extra: Vec<String>,
 ) -> Result<()> {
-    // `claude:opus` 形式同時指定 model；`--model` 優先。
+    // `claude:opus` syntax specifies model inline; `--model` takes precedence.
     let (kind_str, kind_model) = match kind.as_deref() {
         None => (None, None),
         Some(k) => match k.split_once(':') {
@@ -144,7 +144,7 @@ pub(crate) fn cmd_spawn(
         None => None,
     };
     let parent = parent.or_else(|| ertangle_core::env_var("ERTANGLE_SESSION"));
-    // 沒指定 --cwd 時用呼叫者所在的目錄 (daemon 是共用的，它的 cwd 不一定是這個專案)。
+    // Default to caller's cwd when --cwd is omitted (daemon is shared, so its cwd may differ from this project).
     let cwd = cwd.or_else(|| {
         std::env::current_dir()
             .ok()
@@ -203,7 +203,7 @@ pub(crate) fn cmd_prompt(
     Ok(())
 }
 
-/// 在 session 的工作目錄執行 shell 命令，並印出 daemon 回傳的輸出與結束代碼。
+/// Execute a shell command in the session's working directory and print the output and exit code returned by the daemon.
 pub(crate) fn cmd_exec(session: String, command: Vec<String>) -> Result<()> {
     let frame = roundtrip(&Request::Exec {
         session,

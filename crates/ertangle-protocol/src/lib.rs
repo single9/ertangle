@@ -1,9 +1,9 @@
-//! `ertangle-protocol` — daemon ↔ client 的控制介面。
+//! `ertangle-protocol` — daemon <-> client control interface.
 //!
-//! 傳輸：Unix domain socket，**newline-delimited JSON** (一行一個訊息)。
-//! 語意：client 送出 [`Request`]，daemon 回覆 [`Frame`] (含事件串流與快照)。
+//! Transport: Unix domain socket, **newline-delimited JSON** (one message per line).
+//! Semantics: client sends [`Request`], daemon replies with [`Frame`] (including event streams and snapshots).
 //!
-//! 這個 crate 只有 wire 型別與編解碼，不含任何 IO，方便日後換成 TCP / JSON-RPC。
+//! This crate contains only wire types and codecs, with no I/O, making it easy to swap in TCP / JSON-RPC later.
 
 pub use ertangle_core::{ActiveTool, BgProc};
 use ertangle_core::{
@@ -20,21 +20,21 @@ fn default_wait_timeout() -> u64 {
     30_000
 }
 
-/// 一個 session 要用哪種傳輸方式跑。
+/// Transport mode used by a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Transport {
-    /// 有原生結構化協定就用 (ACP / stream-json / app-server)，否則退回 PTY。
+    /// Use native structured protocol if available (ACP / stream-json / app-server), otherwise fall back to PTY.
     #[default]
     Auto,
-    /// 強制原生結構化協定。
+    /// Force native structured protocol.
     #[serde(alias = "acp")]
     Structured,
-    /// 強制 PTY 直通 (對任何 CLI agent 都有效)。
+    /// Force PTY passthrough (works for any CLI agent).
     Pty,
 }
 
-/// 交接時對父 session 的變更。
+/// Parent session change during handoff.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ParentChange {
@@ -43,63 +43,63 @@ pub enum ParentChange {
     Session(SessionId),
 }
 
-/// 建立 session 的請求。
+/// Request to spawn a session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpawnRequest {
-    /// `None` = 由 daemon 依 role／父 session／預設設定決定 (見 `Config::resolve_kind`)。
+    /// `None` = decided by daemon from role / parent session / defaults (see `Config::resolve_kind`).
     #[serde(default)]
     pub kind: Option<AgentKind>,
-    /// 工作目錄；`None` = daemon 的預設 (通常是 daemon 的 cwd)。
+    /// Working directory; `None` = daemon default (usually the daemon's cwd).
     #[serde(default)]
     pub cwd: Option<String>,
     #[serde(default)]
     pub label: Option<String>,
     #[serde(default)]
     pub role: Option<Role>,
-    /// 啟動後立刻送出的第一個 prompt。
+    /// Initial prompt sent immediately after startup.
     #[serde(default)]
     pub prompt: Option<String>,
-    /// 是否建立 git worktree 並在其中工作。
+    /// Whether to create and work inside a git worktree.
     #[serde(default)]
     pub worktree: bool,
     #[serde(default)]
     pub transport: Transport,
-    /// 統一權限政策。
+    /// Unified permission policy.
     #[serde(default)]
     pub permission: Option<PermissionPolicy>,
-    /// 由哪個 session 產生 (人類產生則為 `None`)。
+    /// Spawning parent session (`None` if spawned by a human).
     #[serde(default)]
     pub parent: Option<SessionId>,
-    /// 指定 model；省略時依 `config.toml` 決定。
+    /// Explicit model; falls back to `config.toml` if omitted.
     #[serde(default)]
     pub model: Option<String>,
-    /// 推理強度 (low／medium／high／xhigh／max)；省略時依 config.toml。
+    /// Reasoning effort (low / medium / high / xhigh / max); falls back to `config.toml` if omitted.
     #[serde(default)]
     pub effort: Option<String>,
-    /// 初始 prompt 的附件。
+    /// Attachments for the initial prompt.
     #[serde(default)]
     pub attachments: Vec<Attachment>,
-    /// 沿用該 session 的工作目錄、分支與 repo (交接用，不建立新 worktree)。
+    /// Reuse that session's working directory, branch, and repo (for handoff, without creating a new worktree).
     #[serde(default)]
     pub inherit_from: Option<SessionId>,
-    /// 一次性額外命令列參數 (附加在設定檔的 args 之後)。
+    /// One-off extra CLI arguments (appended after configured args).
     #[serde(default)]
     pub args: Vec<String>,
-    /// 單一 session 的成本上限 (美元)；省略時依 `config.toml` 決定。
+    /// Per-session cost limit in USD; falls back to `config.toml` if omitted.
     #[serde(default)]
     pub budget_usd: Option<f64>,
 }
 
-/// 將 worktree 分支併回主分支時使用的策略。
+/// Strategy used when merging a worktree branch back into the main branch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum MergeStrategy {
-    /// 保留分支提交 record 的一般合併 (預設)。
+    /// Standard merge preserving branch commit history (default).
     #[default]
     Merge,
-    /// 把所有變更壓成主分支上的單一提交。
+    /// Squash all changes into a single commit on the main branch.
     Squash,
-    /// 先把分支 rebase 到主分支，再快轉主分支。
+    /// Rebase the branch onto the main branch, then fast-forward main.
     Rebase,
 }
 
@@ -127,59 +127,59 @@ impl std::str::FromStr for MergeStrategy {
     }
 }
 
-/// client → daemon。
+/// client -> daemon.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
-    /// 打招呼並 (可選)要求補齊 `since` 之後的事件；遠端連線可帶 `token`。
+    /// Greet and (optionally) replay events after `since`; remote connections may include `token`.
     Hello {
         client: String,
         #[serde(default)]
         since: Option<Seq>,
         #[serde(default)]
         token: Option<String>,
-        /// client 上次連線時 daemon 回報的 epoch；不符時 daemon 忽略 `since`、改送完整快照。
+        /// Daemon epoch reported on the client's previous connection; if mismatched, daemon ignores `since` and sends a full snapshot.
         #[serde(default)]
         epoch: Option<String>,
     },
-    /// 要一份完整狀態快照。
+    /// Request a full state snapshot.
     Snapshot,
     Spawn(SpawnRequest),
-    /// 送 prompt / 使用者輸入給某個 session。
+    /// Send a prompt / user input to a session.
     Prompt {
         session: SessionId,
         text: String,
-        /// 附件 (檔案、圖片)。
+        /// Attachments (files, images).
         #[serde(default)]
         attachments: Vec<Attachment>,
-        /// 若為 `true`：session 忙或佇列非空時改進待送佇列，閒下來再依序送出。
+        /// If `true`: enqueue when the session is busy or the queue is non-empty, and send sequentially when idle.
         #[serde(default)]
         queue: bool,
     },
-    /// 在 session 的工作目錄執行 shell 命令 (不經過 agent)，輸出寫入逐字稿。
+    /// Execute a shell command in the session's working directory (bypassing the agent), writing output to the transcript.
     Exec {
         session: SessionId,
         command: String,
     },
-    /// 清空某個 session 的待送 prompt 佇列。
+    /// Clear a session's pending prompt queue.
     QueueClear {
         session: SessionId,
     },
-    /// 取出 (移除)某個 session 待送佇列的最後一則，透過 `Frame::Ok { note }` 回傳原始文字。
+    /// Pop (remove) the last entry from a session's pending prompt queue, returning its raw text via `Frame::Ok { note }`.
     QueuePop {
         session: SessionId,
     },
-    /// 中斷當前回合 (不殺處理程序)。
+    /// Interrupt the current turn (without killing the process).
     Cancel {
         session: SessionId,
     },
-    /// 從清單移除已結束的 session；有 worktree 分支時比照 gc (未合併或有未 commit 變更需 `force`)。
+    /// Remove an ended session from the list; for worktree branches behaves like gc (unmerged or uncommitted changes require `force`).
     SessionRemove {
         session: SessionId,
         #[serde(default)]
         force: bool,
     },
-    /// 把 session 的工作交接給另一個 agent：產生交接簡報，新 agent 沿用同一個工作目錄。
+    /// Hand off a session's work to another agent: generates a handoff brief and reuses the same working directory.
     Handoff {
         session: SessionId,
         kind: AgentKind,
@@ -187,7 +187,7 @@ pub enum Request {
         model: Option<String>,
         #[serde(default)]
         effort: Option<String>,
-        /// 額外補充給接手者的說明。
+        /// Extra instructions for the incoming agent.
         #[serde(default)]
         note: Option<String>,
         #[serde(default)]
@@ -197,11 +197,11 @@ pub enum Request {
         #[serde(default)]
         force: bool,
     },
-    /// 結束 session 並殺掉處理程序。
+    /// End the session and kill its process.
     Kill {
         session: SessionId,
     },
-    /// 終止某個 session 的背景子處理程序 (`pid: None` 代表清理全部)。
+    /// Terminate background child processes of a session (`pid: None` cleans up all).
     KillBgProc {
         session: SessionId,
         #[serde(default)]
@@ -209,29 +209,29 @@ pub enum Request {
         #[serde(default)]
         force: bool,
     },
-    /// 接續已結束的 session：用 agent 原生的對話 id 接回原對話 (session id 不變)。
+    /// Resume an ended session: reconnect to the original conversation using the agent's native conversation id (keeping the ertangle session id).
     Resume {
         session: SessionId,
-        /// 接續成功後立刻送出的 prompt。
+        /// Prompt sent immediately after resuming succeeds.
         #[serde(default)]
         prompt: Option<String>,
     },
-    /// 重設上下文但不換身分：殺掉 agent 處理程序後以全新對話重啟 (ertangle session id、
-    /// label、父子關係、worktree、inbox 與任務都保留)。忙碌中預設拒絕，`force` 會先中斷。
+    /// Reset context while keeping identity: kill the agent process and restart with a fresh conversation
+    /// (preserving ertangle session id, label, parent/child links, worktree, inbox, and tasks). Rejected while busy unless `force` interrupts first.
     Clear {
         session: SessionId,
         #[serde(default)]
         force: bool,
     },
-    /// 暫停閒置 session 子處理程序 (SIGSTOP)。
+    /// Pause an idle session's child process (SIGSTOP).
     Sleep {
         session: SessionId,
     },
-    /// 唤醒休眠中的 session 子處理程序 (SIGCONT)。
+    /// Wake a sleeping session's child process (SIGCONT).
     Wake {
         session: SessionId,
     },
-    /// 執行期切換指定 session 的 model 與／或 effort (下一個回合起生效)。
+    /// Switch a session's model and/or effort at runtime (takes effect on the next turn).
     SessionConfig {
         session: SessionId,
         #[serde(default)]
@@ -239,12 +239,12 @@ pub enum Request {
         #[serde(default)]
         effort: Option<String>,
     },
-    /// 設定或調高指定 session 的成本上限 (美元)，並解除 `over_budget`。
+    /// Set or raise a session's cost limit (USD) and clear `over_budget`.
     SessionBudget {
         session: SessionId,
         budget_usd: f64,
     },
-    /// agent (經 MCP `ertangle_approve`)請求核准並等待結果。
+    /// Agent (via MCP `ertangle_approve`) requests approval and waits for the decision.
     McpPermission {
         session: SessionId,
         #[serde(alias = "tool")]
@@ -252,14 +252,14 @@ pub enum Request {
         #[serde(alias = "input")]
         detail: String,
     },
-    /// agent (經 MCP `ertangle_approve`)請求核准並等待結果；回覆 `Ok` 的 note 為 `allow` 或 `deny`。
+    /// Agent (via MCP `ertangle_approve`) requests approval and waits for the decision; `Ok` note is `allow` or `deny`.
     ApprovalAsk {
         session: SessionId,
         tool: String,
-        /// 工具輸入 (JSON 字串)。
+        /// Tool input (JSON string).
         input: String,
     },
-    /// 回覆核准請求。
+    /// Reply to an approval request.
     Permission {
         session: SessionId,
         req: String,
@@ -283,7 +283,7 @@ pub enum Request {
         #[serde(default)]
         answers: Vec<String>,
     },
-    /// 送訊息到匯流排 (agent 之間溝通)。
+    /// Send a message onto the bus (inter-agent communication).
     BusSend {
         #[serde(default)]
         from: Option<SessionId>,
@@ -294,13 +294,13 @@ pub enum Request {
         #[serde(default)]
         reply_to: Option<MsgId>,
     },
-    /// 讀取某個 session 的收件匣 (預設只讀未讀並推進游標)。
+    /// Read a session's inbox (by default unread only, advancing the cursor).
     BusInbox {
         session: SessionId,
         #[serde(default = "default_true")]
         unread_only: bool,
     },
-    /// 阻塞等待下一則進收件匣的訊息 (可選篩選發送者或 `reply_to`)。
+    /// Block waiting for the next message in the inbox (optionally filtered by sender or `reply_to`).
     BusWait {
         session: SessionId,
         #[serde(default)]
@@ -330,17 +330,17 @@ pub enum Request {
         #[serde(default)]
         detail: Option<String>,
     },
-    /// 重新命名指定 session 的顯示標籤 (`label`)。
+    /// Rename a session's display `label`.
     SessionLabel {
         session: SessionId,
         label: String,
     },
-    /// 更新某個 session 的簡短狀態字串 (對應 `ertangle_status`)。
+    /// Update a session's short status string (corresponds to `ertangle_status`).
     SessionNote {
         session: SessionId,
         note: String,
     },
-    /// 分享產出 (檔案、分支或 diff)。
+    /// Share an artifact (file, branch, or diff).
     ArtifactShare {
         session: SessionId,
         #[serde(default)]
@@ -349,54 +349,54 @@ pub enum Request {
         #[serde(default)]
         note: String,
     },
-    /// 列出所有受管 worktree。
+    /// List all managed worktrees.
     WorktreeList,
-    /// 取得某個 session 工作區的 `git diff` (含未追蹤檔案摘要)。
+    /// Get `git diff` of a session's workspace (including untracked file summary).
     WorktreeDiff {
         session: SessionId,
-        /// 只回傳變更檔案與行數統計 (`+N -M`)，不含 unified diff 內容。
+        /// Return only changed file paths and line counts (`+N -M`), without unified diff hunks.
         #[serde(default)]
         stat_only: bool,
-        /// 只檢視符合指定相對路徑或前綴的檔案。
+        /// Inspect only files matching the specified relative paths or prefixes.
         #[serde(default)]
         paths: Vec<String>,
-        /// 最多回傳幾行 diff (超過時截斷並附上省略提示)。
+        /// Maximum number of diff lines to return (truncates with an omission notice if exceeded).
         #[serde(default)]
         max_lines: Option<usize>,
-        /// 自動將大型 lockfile / 自動產生檔 (`package-lock.json`、`*.Designer.cs` 等) 摺疊為單行摘要。
+        /// Automatically fold large lockfiles / generated files (`package-lock.json`, `*.Designer.cs`, etc.) into a single-line summary.
         #[serde(default)]
         fold_generated: bool,
     },
-    /// 退回 (捨棄) 某個 session 工作區的單一 Hunk 或整個檔案變更。
+    /// Revert (discard) a single hunk or entire file change in a session's workspace.
     WorktreeDiscard {
         session: SessionId,
         file: String,
         #[serde(default)]
         patch: Option<String>,
     },
-    /// 將某個 session 的 worktree 分支合併回主工作區。
+    /// Merge a session's worktree branch back into the main workspace.
     WorktreeMerge {
         session: SessionId,
         #[serde(default)]
         dry_run: bool,
         #[serde(default)]
         resolve: bool,
-        /// 合併策略；省略時由 daemon 的全域 `[git] merge_strategy` 決定，預設 `merge`。
+        /// Merge strategy; falls back to daemon's global `[git] merge_strategy` (default `merge`) if omitted.
         #[serde(default)]
         strategy: Option<MergeStrategy>,
     },
-    /// 為某個 session 的分支建立 Pull Request (透過 `gh`)。
+    /// Create a Pull Request for a session's branch (via `gh`).
     WorktreePr {
         session: SessionId,
         title: String,
         #[serde(default)]
         body: String,
     },
-    /// 清除已結束 session 的 worktree (若指定 `session` 則清除該筆)。
+    /// Clean up worktrees of ended sessions (or the specified `session` if given).
     WorktreeGc {
         #[serde(default)]
         session: Option<SessionId>,
-        /// 連未合併或有未 commit 變更的也一併移除。
+        /// Also remove worktrees with unmerged or uncommitted changes.
         #[serde(default)]
         force: bool,
     },
@@ -407,61 +407,61 @@ pub enum Request {
         #[serde(default)]
         project: Option<String>,
     },
-    /// 對某個 session 的 diff 行留下審查註解並送回該 agent 修正。
+    /// Leave a review comment on a session's diff line and send it back to the agent to fix.
     ReviewComment {
         session: SessionId,
         location: String,
         comment: String,
     },
-    /// 控制或查詢 Web 版支援。
+    /// Control or query Web UI support.
     WebControl {
         #[serde(default)]
         enabled: Option<bool>,
         #[serde(default)]
         addr: Option<String>,
     },
-    /// 執行期切換 OS 層級防休眠 (TUI settings 立即套用)。
+    /// Toggle OS-level keep-awake at runtime (applied immediately by TUI settings).
     KeepAwake {
         enabled: bool,
     },
-    /// 列出某個 agent 可選的 model (Claude 內建清單；其他 agent 向 CLI 查詢，最多數秒)。
+    /// List available models for an agent (built-in for Claude; queried from CLI for others, up to a few seconds).
     ListModels {
-        /// agent 種類 (`claude`、`codex`、`opencode`、`antigravity`)。
+        /// Agent kind (`claude`, `codex`, `opencode`, `antigravity`).
         kind: String,
     },
-    /// 要 daemon 關閉。
+    /// Request the daemon to shut down.
     Shutdown,
-    /// 要 daemon 以同一個執行檔重新啟動 (re-exec)；執行中的 session 會自動接續。
+    /// Request the daemon to restart with the same binary (re-exec); running sessions resume automatically.
     Restart,
 }
 
-/// daemon → client。
+/// daemon -> client.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "ev", rename_all = "snake_case")]
 pub enum Frame {
-    /// 連線建立。
+    /// Connection established.
     Ready {
         pid: u32,
         version: String,
-        /// daemon 啟動世代 id；log 被換掉或刪除時 client 可據此丟棄本地狀態。
+        /// Daemon startup generation id; clients discard local state if the log was replaced or deleted.
         #[serde(default)]
         epoch: String,
     },
-    /// 完整狀態 (初次連線或要求 Snapshot 時)。
+    /// Full state (on initial connection or when Snapshot is requested).
     Snapshot {
         state: Box<State>,
     },
-    /// 單一事件。
+    /// Single event.
     Record {
         record: Box<Record>,
     },
-    /// 收件匣或等待結果。
+    /// Inbox or wait result.
     Messages {
         messages: Vec<BusMessage>,
         #[serde(default)]
         timed_out: bool,
     },
-    /// 某個 session 工作區的 git diff。
+    /// `git diff` of a session's workspace.
     Diff {
         session: SessionId,
         #[serde(default)]
@@ -469,11 +469,11 @@ pub enum Frame {
         cwd: String,
         diff: String,
     },
-    /// 所有受管 worktree 清單。
+    /// List of all managed worktrees.
     Worktrees {
         worktrees: Vec<WorktreeInfo>,
     },
-    /// 核准決策回覆 (給 MCP `ertangle_approve` 或 client)。
+    /// Approval decision reply (for MCP `ertangle_approve` or client).
     PermissionDecision {
         decision: Decision,
     },
@@ -481,7 +481,7 @@ pub enum Frame {
     QuestionAnswer {
         answers: Vec<String>,
     },
-    /// 操作成功 (可帶說明)。
+    /// Operation succeeded (with optional note).
     Ok {
         #[serde(default)]
         note: Option<String>,
@@ -489,17 +489,17 @@ pub enum Frame {
     Error {
         message: String,
     },
-    /// `ListModels` 的回覆：`id` 為空字串代表「依設定檔預設」。
+    /// Reply to `ListModels`: empty `id` means "use config default".
     Models {
         kind: String,
         models: Vec<ModelInfo>,
-        /// 查詢 CLI 時遇到的問題 (例如尚未登入)；有值時清單可能不完整。
+        /// Problem encountered while querying CLI (e.g., not logged in); list may be incomplete when set.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<String>,
     },
 }
 
-/// 一個可選的 model。
+/// An available model option.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelInfo {
     pub id: String,
@@ -522,14 +522,14 @@ impl Frame {
     }
 }
 
-/// 把訊息編成一行 JSON (含結尾 `\n`)。
+/// Encode a message as a single JSON line (with trailing `\n`).
 pub fn encode_line<T: Serialize>(value: &T) -> std::io::Result<String> {
     let mut s = serde_json::to_string(value)?;
     s.push('\n');
     Ok(s)
 }
 
-/// 解析一行 JSON。
+/// Decode a single JSON line.
 pub fn decode_line<T: for<'de> Deserialize<'de>>(line: &str) -> serde_json::Result<T> {
     serde_json::from_str(line)
 }

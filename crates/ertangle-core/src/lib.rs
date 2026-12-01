@@ -2795,7 +2795,7 @@ pub(crate) mod tests {
         assert_eq!(s.tool_calls, 0);
         assert_eq!(s.label, label, "label 應保留");
         assert!(!st.transcripts.contains_key("s1"));
-        // 清除後 agent 回報的新 native id 會被套用。
+        // After clearing, a new native id reported by the agent will be applied.
         st.apply(&rec(
             3,
             Event::SessionNativeId {
@@ -3463,12 +3463,12 @@ mod attachment_tests {
             updated_ms: 0,
         };
 
-        // Before 5h reset: still reached, summary contains ✗額度已滿.
+        // Before 5h reset: still reached, summary contains the quota-reached marker.
         assert!(q.is_reached(50));
         let sum_before = q.summary(50);
         assert!(sum_before.contains("✗額度已滿"), "{sum_before}");
 
-        // After 5h reset: is_reached is false, summary no longer contains ✗額度已滿.
+        // After 5h reset: is_reached is false, summary no longer contains the quota-reached marker.
         assert!(!q.is_reached(150));
         let sum_after = q.summary(150);
         assert!(!sum_after.contains("✗額度已滿"), "{sum_after}");

@@ -1,4 +1,4 @@
-//! 子命令實作 (CLI 定義留在 main.rs)。
+//! Subcommand implementations (CLI definitions remain in main.rs).
 
 pub(crate) mod bus;
 pub(crate) mod check;
@@ -34,7 +34,7 @@ pub(crate) fn connect() -> Result<Client> {
         .with_context(|| tr!("無法連線 daemon (先執行 `ertangle daemon` 或用 `ertangle` 啟動)"))
 }
 
-/// 送一個請求並等待第一個非 Ready 的回覆。
+/// Send a request and wait for the first non-Ready reply.
 pub(crate) fn roundtrip(req: &Request) -> Result<Frame> {
     let mut c = connect()?;
     c.send(req)?;

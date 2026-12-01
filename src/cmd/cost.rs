@@ -1,4 +1,4 @@
-//! 成本統計與事件重播子命令 (cost、replay)。
+//! Cost statistics and event replay subcommands (cost, replay).
 
 use std::path::PathBuf;
 

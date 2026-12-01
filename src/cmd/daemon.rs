@@ -1,4 +1,4 @@
-//! Daemon 管理子命令 (daemon、shutdown)。
+//! Daemon management subcommands (daemon, shutdown).
 
 use std::path::PathBuf;
 
@@ -35,11 +35,11 @@ pub(crate) fn cmd_shutdown() -> Result<()> {
     Ok(())
 }
 
-/// 要求 daemon 重啟，並等待新 daemon 就緒 (最多約 15 秒)。
+/// Request the daemon to restart and wait for the new daemon to become ready (up to ~15 seconds).
 pub(crate) fn cmd_restart() -> Result<()> {
     use std::time::{Duration, Instant};
     roundtrip(&Request::Restart)?;
-    // 先等舊 daemon 讓出 socket，再等新 daemon 起來；避免誤把舊 daemon 當成新的。
+    // Wait for the old daemon to release the socket before waiting for the new one, so we don't mistake the old daemon for the new one.
     let down_deadline = Instant::now() + Duration::from_secs(5);
     while ertangle_daemon::is_running() && Instant::now() < down_deadline {
         std::thread::sleep(Duration::from_millis(100));

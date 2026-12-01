@@ -1,4 +1,4 @@
-//! 多 Agent 團隊範本與協作報告匯出子命令 (playbook、export)。
+//! Multi-agent team playbook and collaboration report export subcommands (playbook, export).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use tr::tr;
 
 use super::{join, roundtrip};
 
-/// 檢查 agent 的可執行檔是否存在於 PATH (或為可直接執行的絕對路徑)。
+/// Check whether the agent executable exists in PATH (or as a directly executable absolute path).
 fn agent_available(kind: &AgentKind) -> bool {
     let (bin, _) = kind.pty_command();
     if bin.contains('/') {
@@ -21,7 +21,7 @@ fn agent_available(kind: &AgentKind) -> bool {
         .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(bin).is_file()))
 }
 
-/// `ertangle playbook <name> "<goal>"`：展開範本並一次啟動整個團隊。
+/// `ertangle playbook <name> "<goal>"`: expand template and spawn the entire team at once.
 pub(crate) fn cmd_playbook(name: String, goal: Vec<String>) -> Result<()> {
     let goal = join(goal);
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -31,7 +31,7 @@ pub(crate) fn cmd_playbook(name: String, goal: Vec<String>) -> Result<()> {
         bail!("{}", tr!("playbook {name} 沒有成員", name = name));
     }
 
-    // 啟動前先檢查所有成員，避免留下建立到一半的團隊。
+    // Check all members before spawning to avoid leaving a half-created team.
     for kind in spawns.iter().filter_map(|req| req.kind.as_ref()) {
         if !agent_available(kind) {
             bail!(

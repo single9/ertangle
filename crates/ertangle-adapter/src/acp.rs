@@ -186,7 +186,7 @@ struct Conn {
 
 impl Conn {
     fn emit(&self, ev: AgentEvent) {
-        // 寫入失敗代表接收端通道已關閉，無需處理
+        // Write failure means the receiver channel is closed; nothing to do.
         let _ = self.tx.send(ev);
     }
 
@@ -200,12 +200,12 @@ impl Conn {
     }
 
     fn respond(&self, id: &Value, result: Value) {
-        // 若 agent stdin 已關閉則忽略回應寫入錯誤
+        // Ignore response write errors if agent stdin is already closed.
         let _ = self.write(&json!({"jsonrpc":"2.0","id":id,"result":result}));
     }
 
     fn respond_error(&self, id: &Value, code: i64, message: &str) {
-        // 若 agent stdin 已關閉則忽略回應寫入錯誤
+        // Ignore response write errors if agent stdin is already closed.
         let _ = self.write(&json!({
             "jsonrpc":"2.0","id":id,
             "error":{"code":code,"message":message}
@@ -328,7 +328,7 @@ impl Conn {
         let conn = self.clone();
         std::thread::spawn(move || {
             struct Guard<'a>(&'a std::sync::atomic::AtomicBool);
-            // Safe Rust: 原子操作 store 保證不失敗，確保 Drop 不會 panic。
+            // Safe Rust: atomic store is infallible, ensuring Drop cannot panic.
             impl Drop for Guard<'_> {
                 fn drop(&mut self) {
                     self.0.store(false, Ordering::SeqCst);
@@ -385,7 +385,7 @@ impl Conn {
                         .unwrap_or_else(|e| e.into_inner())
                         .push_chunk("msg", t);
                     self.send_chunk(chunk);
-                    // 串流提示喚醒失敗則忽略
+                    // Ignore stream poke wakeup failure.
                     let _ = self.stream_poke.send(());
                 }
             }
@@ -401,7 +401,7 @@ impl Conn {
                         .unwrap_or_else(|e| e.into_inner())
                         .push_chunk("think", t);
                     self.send_chunk(chunk);
-                    // 串流提示喚醒失敗則忽略
+                    // Ignore stream poke wakeup failure.
                     let _ = self.stream_poke.send(());
                 }
             }
@@ -807,7 +807,7 @@ fn reader_loop(conn: Arc<Conn>, stdout: impl BufRead) {
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&id)
             {
-                // 等待回應者若已逾時放棄則忽略傳送結果
+                // Ignore send result if the waiter already timed out and dropped.
                 let _ = s.send(msg);
             }
         }
@@ -909,7 +909,7 @@ impl AgentControl for AcpControl {
 
     fn kill(&self) -> Result<()> {
         let pid = self.child.lock().unwrap_or_else(|e| e.into_inner()).id();
-        // 終止處理程序群組或處理程序，忽略訊號發送錯誤
+        // Terminate the process group or process, ignoring signal send errors.
         let _ = crate::signal_pgid(pid, "-KILL").or_else(|_| crate::signal_pid(pid, "-KILL"));
         self.child
             .lock()
@@ -1205,7 +1205,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
             if let Some(t) = &stderr_tail {
                 t.report_exit(code, &tx);
             }
-            // 接收端若已關閉則忽略退出事件
+            // Ignore exit event if the receiver is already closed.
             let _ = tx.send(AgentEvent::Exited(code));
         });
     }
@@ -1285,7 +1285,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
                 REPLAY_MAX_WAIT,
             );
             conn.loading.store(false, Ordering::SeqCst);
-            // 等待重播結束後刷新緩衝區，若無資料則忽略
+            // Flush buffer after replay ends; ignore if empty.
             let _ = conn
                 .stream
                 .lock()
@@ -1309,7 +1309,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
     };
     *conn.acp_session.lock().unwrap_or_else(|e| e.into_inner()) = sid.clone();
     if can_load {
-        // 接收端若已關閉則忽略事件傳送
+        // Ignore event send if the receiver is already closed.
         let _ = tx.send(AgentEvent::NativeId(sid.clone()));
     }
     // When resuming, model/effort already exist in agent conversation; do not reset if response lacks configOptions.
@@ -1325,7 +1325,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
                 CALL_TIMEOUT,
             )
             .with_context(|| tr!("設定 model `{value}` 失敗", value = value))?;
-            // 接收端若已關閉則忽略事件傳送
+            // Ignore event send if the receiver is already closed.
             let _ = tx.send(AgentEvent::Model(value));
         } else if spec.resume.is_none() {
             // Copilot received `--model` on the CLI when configOptions omitted `model`.
@@ -1347,7 +1347,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         .initial_prompt
         .as_deref()
         .is_some_and(|p| !p.trim().is_empty());
-    // 接收端若已關閉則忽略事件傳送
+    // Ignore event send if the receiver is already closed.
     let _ = tx.send(AgentEvent::Status(if has_initial_prompt {
         SessionStatus::Busy
     } else {
@@ -1640,7 +1640,7 @@ fn query_agy_quota(prog: &std::path::Path, env: &[(String, String)]) -> Option<S
                 std::thread::sleep(Duration::from_millis(50));
             }
             _ => {
-                // 查詢額度逾時強制終止子處理程序並回收，忽略錯誤
+                // Force-kill and reap the child process on quota query timeout, ignoring errors.
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;

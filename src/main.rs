@@ -1,12 +1,12 @@
-//! `ertangle` — 單一執行檔，多種模式。
+//! `ertangle` — single binary, multiple modes.
 //!
-//! * `ertangle` / `ertangle tui`：確保 daemon 在跑，然後 attach TUI。
-//! * `ertangle daemon [--listen host:port] [--token secret]`：前景執行 daemon (支援 M5 遠端連線)。
-//! * `ertangle mcp`：stdio MCP server (供 agent 子處理程序呼叫協作原語)。
-//! * M2 協作：`whoami`、`peers`/`sessions`、`spawn`、`prompt`、`send`、`inbox`、`wait`、`ask`、`tasks`、`task`、`task-update`、`status`、`artifact`
-//! * M3 工作區與審查：`worktrees`、`diff`、`review`、`merge`、`pr`、`gc`
-//! * M4 打磨：`sleep`、`wake`、`cost`、`replay`、`export`、`playbook`
-//! * Shell 自動完成：`completions <bash|zsh|fish>` (隱藏的 `__complete sessions` 供自動完成腳本查 session)
+//! * `ertangle` / `ertangle tui`: ensure the daemon is running, then attach the TUI.
+//! * `ertangle daemon [--listen host:port] [--token secret]`: run the daemon in the foreground (supports M5 remote connections).
+//! * `ertangle mcp`: stdio MCP server (for agent child processes to call collaboration primitives).
+//! * M2 collaboration: `whoami`, `peers`/`sessions`, `spawn`, `prompt`, `send`, `inbox`, `wait`, `ask`, `tasks`, `task`, `task-update`, `status`, `artifact`
+//! * M3 workspace & review: `worktrees`, `diff`, `review`, `merge`, `pr`, `gc`
+//! * M4 polish: `sleep`, `wake`, `cost`, `replay`, `export`, `playbook`
+//! * Shell completions: `completions <bash|zsh|fish>` (hidden `__complete sessions` for completion scripts to query sessions)
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -549,8 +549,8 @@ pub(crate) enum SkillCmd {
     Show,
 }
 
-/// 依全域設定的 `[tui] language` 與環境變數決定介面語言。daemon 也走這裡，
-/// 所以 daemon 回給使用者的訊息跟 daemon 啟動時的語言一致。
+/// Determine UI language from global `[tui] language` config and environment variables.
+/// The daemon also uses this, so messages sent back to users match the daemon's startup language.
 fn init_language() {
     let path = ertangle_daemon::config_dir().join("config.toml");
     let cfg = ertangle_daemon::config::Config::load_file(&path);
@@ -560,7 +560,7 @@ fn init_language() {
     }
 }
 
-/// `--keep-awake` / `--no-keep-awake` 轉成覆寫值；都沒給時交由設定檔決定。
+/// Convert `--keep-awake` / `--no-keep-awake` into an override; leaves to config file when neither is given.
 fn keep_awake_flag(on: bool, off: bool) -> Option<bool> {
     match (on, off) {
         (true, _) => Some(true),
@@ -584,7 +584,7 @@ fn main() -> Result<()> {
     if let Some(r) = &cli.remote {
         std::env::set_var("ERTANGLE_REMOTE", r);
     }
-    // daemon 子命令自己處理 --token (含棄用警告)，避免與全域 --token 混淆。
+    // daemon subcommand handles --token itself (including deprecation warning) to avoid confusion with global --token.
     if let Some(t) = &cli.token {
         if !matches!(cli.cmd, Some(Cmd::Daemon { .. })) {
             std::env::set_var("ERTANGLE_TOKEN", t);
@@ -793,7 +793,7 @@ fn main() -> Result<()> {
 fn init_tracing() {
     use tracing_subscriber::EnvFilter;
     let filter = EnvFilter::try_from_env("ERTANGLE_LOG").unwrap_or_else(|_| EnvFilter::new("warn"));
-    // 初始化全域 tracing 記錄器，若已被其他模組初始化則忽略
+    // Initialize global tracing subscriber; ignore if already initialized by another module.
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)

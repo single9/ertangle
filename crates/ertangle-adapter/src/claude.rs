@@ -40,7 +40,7 @@ struct Conn {
 
 impl Conn {
     fn emit(&self, ev: AgentEvent) {
-        // 寫入失敗代表接收端通道已關閉，無需處理
+        // Write failure means the receiver channel is closed; nothing to do.
         let _ = self.tx.send(ev);
     }
 
@@ -409,7 +409,7 @@ impl AgentControl for ClaudeControl {
 
     fn kill(&self) -> Result<()> {
         let pid = self.child.lock().unwrap_or_else(|e| e.into_inner()).id();
-        // 終止處理程序群組或處理程序，忽略訊號發送錯誤
+        // Terminate the process group or process, ignoring signal send errors.
         let _ = crate::signal_pgid(pid, "-KILL").or_else(|_| crate::signal_pid(pid, "-KILL"));
         self.child
             .lock()
@@ -633,7 +633,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
             if let Some(t) = &stderr_tail {
                 t.report_exit(code, &tx);
             }
-            // 接收端若已關閉則忽略退出事件
+            // Ignore exit event if the receiver is already closed.
             let _ = tx.send(AgentEvent::Exited(code));
         });
     }

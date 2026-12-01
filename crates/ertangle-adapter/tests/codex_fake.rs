@@ -1,4 +1,4 @@
-//! 用假的 codex app-server 驗證錯誤會被送到逐字稿與 status note (T23)。
+//! Verify with a fake codex app-server that errors are forwarded to transcript and status note (T23).
 
 use ertangle_adapter::{spawn, AgentEvent, SessionSpec};
 use ertangle_core::{AgentKind, PermissionPolicy, SessionStatus};
@@ -43,7 +43,7 @@ struct Seen {
     exited: Option<Option<i32>>,
 }
 
-/// 收事件直到 `Exited` 或逾時。
+/// Collect events until `Exited` or timeout.
 fn collect(rx: &Receiver<AgentEvent>, until_exit: bool) -> Seen {
     let mut s = Seen::default();
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -72,7 +72,7 @@ fn auth_error_is_reported_once_with_login_hint() {
     let (tx, rx) = mpsc::channel();
     let _ctl = spawn(spec("auth"), tx).expect("啟動假 codex");
     let s = collect(&rx, false);
-    // Failed 之後若還有重複的錯誤事件，會在這段時間內到達。
+    // Any duplicate error events after Failed would arrive within this window.
     std::thread::sleep(Duration::from_millis(500));
     let mut tail = Seen::default();
     for ev in rx.try_iter() {
@@ -102,7 +102,7 @@ fn plain_error_has_no_login_hint() {
 #[test]
 fn stderr_tail_shown_on_nonzero_exit() {
     let (tx, rx) = mpsc::channel();
-    // 握手前就掛掉：spawn 回 Err，但事件仍會送出。
+    // Crashed before handshake: spawn returns Err, but events are still emitted.
     assert!(spawn(spec("die"), tx).is_err());
     let s = collect(&rx, true);
     assert_eq!(s.exited, Some(Some(3)));

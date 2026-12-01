@@ -1,4 +1,4 @@
-//! 任務看板子命令 (tasks、task、task-update)。
+//! Task board subcommands (tasks, task, task-update).
 
 use anyhow::{bail, Context, Result};
 use ertangle_core::TaskStatus;

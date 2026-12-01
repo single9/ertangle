@@ -1,4 +1,4 @@
-//! 用假的 claude 執行檔驗證 stream-json adapter 的 prompt 往返與結束事件。
+//! Verify stream-json adapter prompt roundtrip and exit events using a fake claude binary.
 
 use ertangle_adapter::{spawn, AgentEvent, SessionSpec};
 use ertangle_core::{AgentKind, PermissionPolicy};
@@ -65,7 +65,7 @@ fn claude_roundtrip_output_cost_and_exit() {
         "init 的 session_id 應往上送"
     );
 
-    // kill 後必須收到 Exited。
+    // Exited must be received after kill.
     ctl.kill().unwrap();
     let mut exited = false;
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -76,7 +76,7 @@ fn claude_roundtrip_output_cost_and_exit() {
     }
     assert!(exited, "子處理程序結束時應發出 Exited");
 
-    // 接續：`--resume <id>` 會傳給 agent，`init` 回報同一個 id。
+    // Resume: `--resume <id>` is passed to the agent, and `init` reports the same id.
     let (tx, rx) = mpsc::channel();
     let ctl = spawn(resume_spec, tx).expect("接續假 claude");
     let deadline = Instant::now() + Duration::from_secs(10);

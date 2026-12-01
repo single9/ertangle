@@ -289,7 +289,7 @@ pub(crate) fn stop_dev(dir: &Path) -> Result<bool> {
             wait_dead(st.pid, Duration::from_secs(2));
         }
     }
-    // 移除狀態檔，若不存在則忽略
+    // Remove state file; ignore if missing.
     let _ = fs::remove_file(state_path(dir));
     Ok(alive)
 }
@@ -354,7 +354,7 @@ pub(crate) fn start_dev(
         }
         if Instant::now() >= deadline {
             signal_group(pid, "-KILL");
-            // 等待逾時被強制終止的子處理程序結束
+            // Wait for the child process force-killed on timeout to exit.
             let _ = child.wait();
             bail!(
                 "dev server not ready after {}s:\n{}",
@@ -378,7 +378,7 @@ pub(crate) fn start_dev(
         serde_json::to_string_pretty(&st.to_json())?,
     )
     .context("write dev-server.json")?;
-    // 在背景執行緒回收子處理程序結束狀態，避免產生殭屍行程
+    // Reap child exit status on a background thread to avoid zombie processes.
     std::thread::spawn(move || {
         let _ = child.wait();
     });
@@ -470,7 +470,7 @@ mod tests {
 
     #[test]
     fn free_port_is_usable() {
-        // allocate_free_port() 釋放後才由呼叫端重新 bind，平行測試時可能有極短暫 TOCTOU 競態，重試幾次。
+        // allocate_free_port() releases the port before the caller re-binds; retry a few times for brief TOCTOU races in parallel tests.
         let mut bound = false;
         for _ in 0..5 {
             let p = allocate_free_port().unwrap();

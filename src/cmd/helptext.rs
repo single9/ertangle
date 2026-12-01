@@ -1,15 +1,15 @@
-//! `--help` 的翻譯。clap 的說明文字來自 doc comment，`xtr` 抽不到，所以分兩步：
+//! `--help` translation. clap help text comes from doc comments, which `xtr` cannot extract, so this works in two steps:
 //!
-//! 1. `ertangle __help-strings` 走一遍命令樹，把所有說明文字印成 `help_strings.rs`
-//!    (每條包成 `tr_noop!`，xtr 才抽得到)；`scripts/i18n-extract.sh` 會重新產生它。
-//! 2. 執行時期用 [`localize`] 把命令樹裡的說明文字逐條換成翻譯 (沒有翻譯就保持原文)。
+//! 1. `ertangle __help-strings` walks the command tree and prints all help strings into `help_strings.rs`
+//!    (each wrapped in `tr_noop!` so `xtr` can extract it); `scripts/i18n-extract.sh` regenerates it.
+//! 2. At runtime, [`localize`] replaces each help string in the command tree with its translation (keeping original if missing).
 
 use clap::Command;
 use std::collections::BTreeSet;
 
 mod help_strings;
 
-/// 把整棵命令樹的說明文字換成目前語言的翻譯。
+/// Replace help strings across the entire command tree with translations for the current language.
 pub(crate) fn localize(cmd: Command) -> Command {
     let tr = |s: String| ertangle_core::tr_dyn!(s.as_str());
     let mut cmd = cmd;
@@ -58,7 +58,7 @@ fn collect(cmd: &Command, out: &mut BTreeSet<String>) {
     }
 }
 
-/// 印出 `help_strings.rs` 的內容 (`ertangle __help-strings > src/cmd/helptext/help_strings.rs`)。
+/// Print the contents of `help_strings.rs` (`ertangle __help-strings > src/cmd/helptext/help_strings.rs`).
 pub(crate) fn dump(cmd: &Command) {
     let mut set = BTreeSet::new();
     collect(cmd, &mut set);
@@ -109,7 +109,7 @@ mod tests {
             help(s, "a").as_deref(),
             Some("Attach files or images (repeatable)")
         );
-        // 沒有翻譯的退回原文
+        // Missing translation falls back to original text.
         assert_eq!(help(s, "b").as_deref(), Some("沒有翻譯的說明"));
     }
 }

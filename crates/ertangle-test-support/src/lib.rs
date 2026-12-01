@@ -23,8 +23,8 @@ pub fn temp_dir(tag: &str) -> PathBuf {
         .prefix(&format!("{tag}_"))
         .tempdir()
         .expect("create test temp dir");
-    // macOS 的 /var 是 /private/var 的符號連結；回傳正規化路徑，避免與
-    // 產品程式 canonicalize 後的路徑不一致 (例如 check 的輸出化簡)。
+    // macOS /var is a symlink to /private/var; return the canonicalized path to match
+    // paths canonicalized by production code (e.g., check output simplification).
     let path = dir
         .path()
         .canonicalize()

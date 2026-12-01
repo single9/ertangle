@@ -1,4 +1,4 @@
-//! `ertangle skill install|uninstall|show`：安裝內嵌的 `ertangle-ade` skill。
+//! `ertangle skill install|uninstall|show`: manage the embedded `ertangle-ade` skill.
 
 use std::path::{Path, PathBuf};
 
@@ -7,7 +7,7 @@ use tr::tr;
 
 use crate::SkillCmd;
 
-/// 解析安裝根目錄：`--global` 用家目錄，否則用目前專案 (git 根目錄，沒有就是目前目錄)。
+/// Resolve install root: `--global` uses home directory; otherwise current project (git root, or cwd if not in a repo).
 fn base_dir(global: bool) -> Result<PathBuf> {
     if global {
         let home = std::env::var_os("HOME")

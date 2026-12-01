@@ -117,7 +117,7 @@ struct Conn {
 
 impl Conn {
     fn emit(&self, ev: AgentEvent) {
-        // 寫入失敗代表接收端通道已關閉，無需處理
+        // Write failure means the receiver channel is closed; nothing to do.
         let _ = self.tx.send(ev);
     }
 
@@ -177,7 +177,7 @@ impl Conn {
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&id)
                 {
-                    // 等待回應者若已逾時放棄則忽略傳送結果
+                    // Ignore send result if the waiter already timed out and dropped.
                     let _ = s.send(msg);
                 }
                 return;
@@ -289,7 +289,7 @@ impl Conn {
             other => {
                 // Always return an error for unrecognized requests to prevent Codex from hanging.
                 let id = msg.get("id").cloned().unwrap_or(Value::Null);
-                // 若 agent stdin 已關閉則忽略回應寫入錯誤
+                // Ignore response write errors if agent stdin is already closed.
                 let _ = self.write(&json!({
                     "jsonrpc":"2.0","id":id,
                     "error":{"code":-32601,"message":format!("ertangle 不支援 {other}")}
@@ -637,7 +637,7 @@ impl AgentControl for CodexControl {
 
     fn kill(&self) -> Result<()> {
         let pid = self.child.lock().unwrap_or_else(|e| e.into_inner()).id();
-        // 終止處理程序群組或處理程序，忽略訊號發送錯誤
+        // Terminate the process group or process, ignoring signal send errors.
         let _ = crate::signal_pgid(pid, "-KILL").or_else(|_| crate::signal_pid(pid, "-KILL"));
         self.child
             .lock()
@@ -948,7 +948,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
             if let Some(t) = &stderr_tail {
                 t.report_exit(code, &tx);
             }
-            // 接收端若已關閉則忽略退出事件
+            // Ignore exit event if the receiver is already closed.
             let _ = tx.send(AgentEvent::Exited(code));
         });
     }
@@ -977,20 +977,20 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         .with_context(|| tr!("`{method}` 未回傳 thread id", method = method))?
         .to_string();
     *conn.thread.lock().unwrap_or_else(|e| e.into_inner()) = tid.clone();
-    // 接收端若已關閉則忽略事件傳送
+    // Ignore event send if the receiver is already closed.
     let _ = tx.send(AgentEvent::NativeId(tid));
     if let Some(model) = started.get("model").and_then(|m| m.as_str()) {
-        // 接收端若已關閉則忽略
+        // Ignore if the receiver is already closed.
         let _ = tx.send(AgentEvent::Model(model.to_string()));
     }
     // Query account quota once on startup (skipped if not logged in or unsupported by older codex versions).
     if let Ok(r) = conn.call("account/rateLimits/read", json!({}), CALL_TIMEOUT) {
         if let Some(q) = r.get("rateLimits").and_then(parse_rate_limits) {
-            // 接收端若已關閉則忽略
+            // Ignore if the receiver is already closed.
             let _ = tx.send(AgentEvent::Quota(q));
         }
     }
-    // 接收端若已關閉則忽略
+    // Ignore if the receiver is already closed.
     let _ = tx.send(AgentEvent::Status(SessionStatus::Idle));
 
     let control = CodexControl {

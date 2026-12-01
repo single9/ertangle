@@ -1,9 +1,9 @@
-//! 極簡 ANSI/escape 序列過濾器。
+//! Minimal ANSI/escape sequence stripper.
 //!
-//! PTY 直通會拿到 agent TUI 的原始終端機輸出 (CSI/OSC 控制碼、游標移動、顏色…)。
-//! 為了讓 transcript 可讀，我們在 adapter 這層把它們剝掉。
+//! PTY passthrough receives raw terminal output from agent TUIs (CSI/OSC control codes, cursor movement, colors, etc.).
+//! To keep transcripts readable, we strip them at the adapter layer.
 //!
-//! 這是**跨 chunk 有狀態**的：escape 序列可能被切在兩次 read 之間。
+//! This is **stateful across chunks**: an escape sequence may be split across two reads.
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -31,7 +31,7 @@ impl AnsiStripper {
         }
     }
 
-    /// 餵入一段原始位元組，回傳可讀文字 (已濾除控制碼)。
+    /// Feed a slice of raw bytes and return readable text (with control codes stripped).
     pub fn feed(&mut self, input: &[u8]) -> String {
         let mut out: Vec<u8> = Vec::with_capacity(input.len());
         for &b in input {
@@ -39,7 +39,7 @@ impl AnsiStripper {
                 State::Ground => match b {
                     0x1b => self.state = State::Esc,
                     b'\n' | b'\t' => out.push(b),
-                    0x0d => {} // 丟掉 CR
+                    0x0d => {} // drop CR
                     0x00..=0x08 | 0x0b | 0x0c | 0x0e..=0x1f | 0x7f => {}
                     _ => out.push(b),
                 },

@@ -1,27 +1,27 @@
-//! 串流文字的行緩衝。
+//! Line buffering for streaming text.
 //!
-//! 結構化協定 (ACP、Claude stream-json、Codex app-server)都是**一小段一小段**吐字的。
-//! 若每個 chunk 都當成一則輸出，transcript 就會變成「一行一字」。
-//! [`StreamBuf`] 把 chunk 併回完整行再送出，並在換種類或回合結束時收尾。
+//! Structured protocols (ACP, Claude stream-json, Codex app-server) emit text **in small chunks**.
+//! Treating every chunk as a separate output would turn transcripts into one character per line.
+//! [`StreamBuf`] reassembles chunks into complete lines and flushes on kind switches or turn end.
 
 const EARLY_FLUSH_CHARS: usize = 120;
 
-/// 一次可送出的文字。`append` 為 true 時，`text` 的第一段要接在上一次
-/// 送出、尚未換行的那一行後面 (見 [`StreamBuf::idle_flush_chunk`])。
+/// Text ready to emit. When `append` is true, the first segment of `text`
+/// continues the previously emitted line that had no trailing newline (see [`StreamBuf::idle_flush_chunk`]).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Chunk {
     pub text: String,
     pub append: bool,
 }
 
-/// 把 token 級 chunk 併成完整行的緩衝。
+/// Buffer that coalesces token-level chunks into complete lines.
 #[derive(Default)]
 pub struct StreamBuf {
-    /// 目前累積的種類 (例如 `"msg"` / `"think"`)；換種類時會先收尾。
+    /// Current accumulated kind (e.g., `"msg"` / `"think"`); flushed before switching kind.
     kind: &'static str,
     text: String,
-    /// 已經以「未換行」的形式送出過半行 (見 [`Self::idle_flush_chunk`])，
-    /// 下一次送出的第一段必須接在那一行後面，且不能再加思考前綴。
+    /// A partial line without a trailing newline has already been emitted (see [`Self::idle_flush_chunk`]);
+    /// the next emitted segment must append to that line without repeating the thought prefix.
     open: bool,
 }
 
@@ -53,12 +53,12 @@ impl StreamBuf {
             .unwrap_or(cut)
     }
 
-    /// 併入一段 chunk，回傳可送出的完整行 (可能多行、含換行)。
+    /// Append a chunk and return complete lines ready to emit (may span multiple lines, with newlines).
     pub fn push(&mut self, kind: &'static str, text: &str) -> String {
         self.push_chunk(kind, text).text
     }
 
-    /// 同 [`Self::push`]，但保留「接在上一行後面」的資訊。
+    /// Same as [`Self::push`], but preserves whether it appends to the previous line.
     pub fn push_chunk(&mut self, kind: &'static str, text: &str) -> Chunk {
         let append = self.open;
         let mut out = String::new();
@@ -91,18 +91,18 @@ impl StreamBuf {
         }
     }
 
-    /// 收尾：把尚未遇到換行的殘留當成一行送出。
+    /// Finalize: flush any remaining text without a trailing newline as a line.
     pub fn flush(&mut self) -> String {
         self.take().text
     }
 
-    /// 同 [`Self::flush`]，但保留「接在上一行後面」的資訊。
+    /// Same as [`Self::flush`], but preserves whether it appends to the previous line.
     pub fn flush_chunk(&mut self) -> Chunk {
         self.take()
     }
 
-    /// 串流停頓時把殘留文字**不加換行**送出，避免把一行 (或一個 Markdown
-    /// 表格列 / 行內程式碼) 從中間切斷；後續片段會以 `append` 接回同一行。
+    /// On stream idle, flush remaining text **without a newline** so a line (or a Markdown
+    /// table row / inline code span) is not split in the middle; subsequent chunks append to the same line.
     pub fn idle_flush_chunk(&mut self) -> Chunk {
         if self.text.is_empty() {
             return Chunk::default();
