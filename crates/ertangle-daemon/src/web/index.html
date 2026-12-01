@@ -1913,6 +1913,7 @@
             <button class="seg-btn" onclick="setNewKind('claude', this)">claude</button>
             <button class="seg-btn" onclick="setNewKind('antigravity', this)">antigravity</button>
             <button class="seg-btn" onclick="setNewKind('codex', this)">codex</button>
+            <button class="seg-btn" onclick="setNewKind('copilot', this)">copilot</button>
           </div>
         </div>
 
@@ -2042,6 +2043,7 @@
             <button class="seg-btn" onclick="setHandoffKind('antigravity', this)">antigravity</button>
             <button class="seg-btn" onclick="setHandoffKind('codex', this)">codex</button>
             <button class="seg-btn" onclick="setHandoffKind('opencode', this)">opencode</button>
+            <button class="seg-btn" onclick="setHandoffKind('copilot', this)">copilot</button>
           </div>
           <div style="display:flex; gap:8px;">
             <input id="handoff-note" class="sheet-input" placeholder="交接補充說明 (選填)">
@@ -2409,7 +2411,11 @@
         { id: "gpt-oss-120b-medium", label: "GPT-OSS 120B (Medium)", desc: "開源 120B 模型" }
       ],
       codex: [OTHER_MODEL_HINT],
-      opencode: [OTHER_MODEL_HINT]
+      opencode: [OTHER_MODEL_HINT],
+      copilot: [
+        { id: "auto", label: "auto (Copilot 自動選取)", desc: "讓 Copilot 自動選擇模型" },
+        OTHER_MODEL_HINT
+      ]
     };
 
     function showToast(msg, isError = false) {

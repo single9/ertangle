@@ -396,7 +396,9 @@ pub fn spawn(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
 /// Whether this agent has a native structured protocol available.
 pub fn supports_structured(kind: &AgentKind) -> bool {
     match kind {
-        AgentKind::OpenCode | AgentKind::Antigravity => kind.acp_command().is_some(),
+        AgentKind::OpenCode | AgentKind::Antigravity | AgentKind::Copilot => {
+            kind.acp_command().is_some()
+        }
         AgentKind::ClaudeCode => agent_bin("claude", "ERTANGLE_CLAUDE_BIN").is_some(),
         AgentKind::Codex => which("codex").is_some(),
         AgentKind::Custom(_) => false,
@@ -413,7 +415,7 @@ pub fn is_installed(kind: &AgentKind) -> bool {
 
 fn is_installed_with<F: Fn(&str) -> bool>(kind: &AgentKind, has_bin: F) -> bool {
     match kind {
-        AgentKind::OpenCode | AgentKind::Antigravity => {
+        AgentKind::OpenCode | AgentKind::Antigravity | AgentKind::Copilot => {
             kind.acp_command().is_some_and(|(prog, _)| has_bin(prog))
         }
         AgentKind::ClaudeCode => has_bin("claude"),
@@ -425,7 +427,7 @@ fn is_installed_with<F: Fn(&str) -> bool>(kind: &AgentKind, has_bin: F) -> bool 
 /// Starts the corresponding native structured adapter based on agent kind.
 fn structured_start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentControl>> {
     match spec.kind {
-        AgentKind::OpenCode | AgentKind::Antigravity => {
+        AgentKind::OpenCode | AgentKind::Antigravity | AgentKind::Copilot => {
             let (prog, _) = spec
                 .kind
                 .acp_command()
@@ -503,6 +505,8 @@ mod tests {
             only_agy_and_claude
         ));
         assert!(!is_installed_with(&AgentKind::Codex, only_agy_and_claude));
+        assert!(!is_installed_with(&AgentKind::Copilot, only_agy_and_claude));
+        assert!(is_installed_with(&AgentKind::Copilot, |bin| bin == "copilot"));
         assert!(!is_installed_with(&AgentKind::Custom("foo".into()), |_| {
             true
         }));

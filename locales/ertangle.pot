@@ -57,7 +57,7 @@ msgid "未知的產出種類：{kind} (code/pr/doc/test/run)"
 msgstr ""
 
 #: src/cmd/completions.rs
-msgid "未知的 agent：{kind} (opencode/claude/codex/antigravity，可加 `:model`)\n"
+msgid "未知的 agent：{kind} (opencode/claude/codex/antigravity/copilot，可加 `:model`)\n"
 ""
 msgstr ""
 
@@ -174,7 +174,7 @@ msgid "已匯出至 {path}"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
-msgid "Agent 種類：opencode / claude / codex / antigravity；可加 `:model` (例如 claude:opus)"
+msgid "Agent 種類：opencode / claude / codex / antigravity / copilot；可加 `:model` (例如 claude:opus)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -802,7 +802,7 @@ msgid "(沒有 session)"
 msgstr ""
 
 #: src/cmd/session.rs src/cmd/session.rs crates/ertangle-tui/src/commands.rs
-msgid "未知的 agent：{kind_str} (opencode/claude/codex/antigravity)"
+msgid "未知的 agent：{kind_str} (opencode/claude/codex/antigravity/copilot)"
 msgstr ""
 
 #: src/cmd/session.rs
@@ -3145,6 +3145,10 @@ msgstr ""
 msgid "Antigravity agent"
 msgstr ""
 
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs
+msgid "GitHub Copilot CLI agent"
+msgstr ""
+
 #: crates/ertangle-tui/src/commands.rs
 msgid "強制移除，不檢查 worktree"
 msgstr ""
@@ -4312,6 +4316,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "Enter 選擇 · Esc 取消"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "auto  (Copilot 自動選取)"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs

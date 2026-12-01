@@ -70,7 +70,7 @@ pub(crate) const ITEMS: [Item; 26] = [
     Item::Language,
 ];
 
-const AGENTS: [&str; 4] = ["opencode", "claude", "codex", "antigravity"];
+const AGENTS: [&str; 5] = ["opencode", "claude", "codex", "antigravity", "copilot"];
 
 /// 已安裝的內建 agent (設定面板只列這些)。
 fn installed_agents() -> Vec<&'static str> {

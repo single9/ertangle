@@ -502,4 +502,11 @@ mod tests {
             .iter()
             .any(|(id, _)| *id == "gemini-3.8-flash"));
     }
+
+    #[test]
+    fn copilot_model_query_returns_empty_without_error() {
+        let q = query_raw_models_detailed(&AgentKind::Copilot);
+        assert!(q.models.is_empty());
+        assert!(q.problem.is_none());
+    }
 }

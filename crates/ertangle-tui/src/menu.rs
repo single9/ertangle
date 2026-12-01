@@ -755,10 +755,13 @@ pub(crate) fn model_choices(kind: &AgentKind) -> Vec<(String, String)> {
                     }),
             );
         }
+        AgentKind::Copilot => {
+            out.push((tr!("auto  (Copilot 自動選取)"), "auto".to_string()));
+        }
         _ => {}
     }
     let key = kind.id().to_string();
-    let need_fetch = if matches!(kind, AgentKind::ClaudeCode) {
+    let need_fetch = if matches!(kind, AgentKind::ClaudeCode | AgentKind::Copilot) {
         false
     } else {
         LIVE_CACHE

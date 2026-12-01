@@ -12,6 +12,7 @@ Each agent communicates via its official, native structured interface without ex
 | --- | --- | --- | --- | --- |
 | **OpenCode** | ACP | `opencode acp` | `acp` | ✅ Full bidirectional structured mode (streaming, tool calls, permission forwarding, MCP injection) |
 | **Antigravity** | ACP | `agy acp` | `acp` | ✅ Full bidirectional structured mode (ACP dialect compatible, MCP injection, quota tracking) |
+| **GitHub Copilot** | ACP | `copilot --acp` | `acp` | ✅ Full bidirectional structured mode (streaming, elicitation forms, `session/load` resume, MCP injection; requires `copilot login`) |
 | **Claude Code** | stream-json | `claude -p --input-format stream-json --output-format stream-json --verbose` | `stream-json` | ✅ Token streaming, tool calls, cost statistics, 5h/7d quota tracking, MCP injection, granular permission forwarding |
 | **Codex** | app-server | `codex app-server` | `app-server` | ⚠️ Handshake & thread verified; sending turns requires `codex login` on the local machine |
 | **Universal Fallback** | PTY | Interactive agent CLI | `pty` | ✅ Automatically falls back to PTY pass-through when native protocols are missing or uninstalled |

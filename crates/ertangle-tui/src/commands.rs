@@ -1385,7 +1385,7 @@ pub(crate) fn submit_spawn(app: &mut App, writer: &mut HostRouter, text: &str) -
         let prompt = parts.next().map(|s| s.trim().to_string());
         let Some(kind) = AgentKind::parse(kind_str) else {
             app.status = tr!(
-                "未知的 agent：{kind_str} (opencode/claude/codex/antigravity)",
+                "未知的 agent：{kind_str} (opencode/claude/codex/antigravity/copilot)",
                 kind_str = kind_str
             );
             return Ok(());
@@ -1782,6 +1782,10 @@ const SUBCOMMANDS: &[(&str, &[(&str, &str)])] = &[
             ("claude", ertangle_core::tr_noop!("Claude Code agent")),
             ("codex", ertangle_core::tr_noop!("Codex agent")),
             ("antigravity", ertangle_core::tr_noop!("Antigravity agent")),
+            (
+                "copilot",
+                ertangle_core::tr_noop!("GitHub Copilot CLI agent"),
+            ),
         ],
     ),
     (
@@ -1791,6 +1795,10 @@ const SUBCOMMANDS: &[(&str, &[(&str, &str)])] = &[
             ("claude", ertangle_core::tr_noop!("Claude Code agent")),
             ("codex", ertangle_core::tr_noop!("Codex agent")),
             ("antigravity", ertangle_core::tr_noop!("Antigravity agent")),
+            (
+                "copilot",
+                ertangle_core::tr_noop!("GitHub Copilot CLI agent"),
+            ),
         ],
     ),
     (
@@ -1923,10 +1931,12 @@ pub(crate) fn arg_candidates(app: &App, input: &str) -> Option<(String, Vec<(Str
                     }
                     v
                 }
-                Some("agent") if words.len() == 1 => ["opencode", "claude", "codex", "antigravity"]
-                    .iter()
-                    .map(|a| (a.to_string(), "agent".to_string()))
-                    .collect(),
+                Some("agent") if words.len() == 1 => {
+                    ["opencode", "claude", "codex", "antigravity", "copilot"]
+                        .iter()
+                        .map(|a| (a.to_string(), "agent".to_string()))
+                        .collect()
+                }
                 Some("permission") if words.len() == 1 => [
                     ("ask", tr!("每個動作都要人同意")),
                     ("auto", tr!("自動核准一般動作")),

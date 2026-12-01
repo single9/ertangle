@@ -51,8 +51,8 @@ msgid "未知的產出種類：{kind} (code/pr/doc/test/run)"
 msgstr "Unknown artifact kind: {kind} (code/pr/doc/test/run)"
 
 #: src/cmd/completions.rs
-msgid "未知的 agent：{kind} (opencode/claude/codex/antigravity，可加 `:model`)\n"
-msgstr "Unknown agent: {kind} (opencode/claude/codex/antigravity, optionally with `:model`)\n"
+msgid "未知的 agent：{kind} (opencode/claude/codex/antigravity/copilot，可加 `:model`)\n"
+msgstr "Unknown agent: {kind} (opencode/claude/codex/antigravity/copilot, optional `:model`)\n"
 
 #: src/cmd/cost.rs src/cmd/export.rs src/cmd/session.rs src/cmd/task.rs
 msgid "未取得快照"
@@ -168,8 +168,8 @@ msgid "已匯出至 {path}"
 msgstr "Exported to {path}"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "Agent 種類：opencode / claude / codex / antigravity；可加 `:model` (例如 claude:opus)"
-msgstr "Agent kind: opencode / claude / codex / antigravity; may include `:model` (e.g. claude:opus)"
+msgid "Agent 種類：opencode / claude / codex / antigravity / copilot；可加 `:model` (例如 claude:opus)"
+msgstr "Agent kind: opencode / claude / codex / antigravity / copilot; optional `:model` (e.g. claude:opus)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "Archive ended sessions that are merged or have no worktree"
@@ -796,8 +796,8 @@ msgid "(沒有 session)"
 msgstr "(no sessions)"
 
 #: src/cmd/session.rs crates/ertangle-tui/src/commands.rs
-msgid "未知的 agent：{kind_str} (opencode/claude/codex/antigravity)"
-msgstr "Unknown agent: {kind_str} (opencode/claude/codex/antigravity)"
+msgid "未知的 agent：{kind_str} (opencode/claude/codex/antigravity/copilot)"
+msgstr "Unknown agent: {kind_str} (opencode/claude/codex/antigravity/copilot)"
 
 #: src/cmd/session.rs
 msgid "未知的 transport：{other} (auto/structured/acp/pty)"
@@ -3163,6 +3163,10 @@ msgid "Antigravity agent"
 msgstr "Antigravity agent"
 
 #: crates/ertangle-tui/src/commands.rs
+msgid "GitHub Copilot CLI agent"
+msgstr "GitHub Copilot CLI agent"
+
+#: crates/ertangle-tui/src/commands.rs
 msgid "強制移除，不檢查 worktree"
 msgstr "Force removal without checking the worktree"
 
@@ -4332,6 +4336,10 @@ msgid "Enter 選擇 · Esc 取消"
 msgstr "Enter select · Esc cancel"
 
 #: crates/ertangle-tui/src/menu.rs
+msgid "auto  (Copilot 自動選取)"
+msgstr "auto  (Copilot automatic)"
+
+#: crates/ertangle-tui/src/menu.rs
 msgid "交接給哪個 agent"
 msgstr "Hand off to which agent"
 
@@ -5171,6 +5179,15 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "未知的 agent：{kind} (opencode/claude/codex/antigravity，可加 `:model`)\n"
+#~ msgstr "Unknown agent: {kind} (opencode/claude/codex/antigravity, optionally with `:model`)\n"
+
+#~ msgid "Agent 種類：opencode / claude / codex / antigravity；可加 `:model` (例如 claude:opus)"
+#~ msgstr "Agent kind: opencode / claude / codex / antigravity; may include `:model` (e.g. claude:opus)"
+
+#~ msgid "未知的 agent：{kind_str} (opencode/claude/codex/antigravity)"
+#~ msgstr "Unknown agent: {kind_str} (opencode/claude/codex/antigravity)"
 
 #~ msgid "[名稱]  切換選取 session 的 model (下一回合起生效)；不帶參數開啟可模糊搜尋的選擇器"
 #~ msgstr "[name]  Switch the selected session's model (from the next turn); without arguments opens a fuzzy-searchable picker"

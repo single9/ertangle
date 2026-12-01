@@ -114,6 +114,23 @@
 - `willRetry: true` 的 `error` 通知目前直接略過 (不顯示)，沒有真實樣本。
 - Claude `is_error` 與 ACP 的錯誤只改了程式，沒有專屬測試；stderr 收集對它們共用同一個實作 (只有 codex 有端到端測試)。
 
+## GitHub Copilot CLI ACP 實機驗證 (T113)
+
+版本：`GitHub Copilot CLI 1.0.118` (`copilot --acp`)。
+
+| 項目 | 實測方式 | 觀察結果 |
+| --- | --- | --- |
+| `initialize` 握手 | 送入 `protocolVersion: 1`、`clientInfo: { name: "ertangle", version }`、`clientCapabilities.elicitation.form: {}` | 成功回傳 `protocolVersion: 1`、`loadSession: true`、`promptCapabilities.image: true`、`mcpCapabilities: { http: true, sse: true }`、`sessionCapabilities: { close: {}, list: {} }` 與 `authMethods` (`copilot login`) |
+| `session/new` 與 `mcpServers` | `session/new` 帶入 `cwd` 與 `mcpServers` 陣列 | 成功建立 `sessionId`；未因 stdio `mcpServers` 報錯 |
+| `configOptions` 與 model / effort | `session/new` 回傳 `configOptions`；另有 `--model` / `--reasoning-effort` CLI 旗標 | 實測環境僅回傳 `mode` (`Agent` / `Plan` / `Autopilot`) 與 `allow_all` (`off` / `auto` / `on`)，未含 `model` 或 `effort`；因此在 `acp.rs` 於新建 session 時將 `--model` / `--reasoning-effort` 傳給 `copilot --acp`，並在 `configOptions` 缺省 `model` / `effort` 時略過 `session/set_config_option` |
+| `session/prompt` 與事件 | 送出 `session/prompt` | 收到 `available_commands_update`、`session_info_update`、`agent_message_chunk`，最後收到 `{"result": {"stopReason": "end_turn"}}`；若訂閱 `github.com/copilot/sessionEvent`，會另外送出 `assistant.idle` 與 `session.idle` (本機測試帳號無 `claude-sonnet-4.6` 額度，實際回覆模型錯誤訊息後正常結束回合) |
+| `session/load` 接續 | 以先前的 `sessionId` 呼叫 `session/load` | 成功重播 `config_option_update` 與 `agent_message_chunk` 並回傳 `configOptions` / `modes` |
+
+未驗證 (受限於本機測試帳號模型權限)：
+
+- 實際工具呼叫與 `session/request_permission`、`elicitation/create` (`ask_user`) 在完整模型執行下的互動流程。
+- 具備完整模型權限帳號下 `configOptions` 是否會動態包含 `model` / `effort` / `contextTier` (若包含，`acp.rs` 已支援透過 `session/set_config_option` 切換)。
+
 ## T22、T23 實機 (2026-11-13)
 
 | 驗證項 | 做法 | 結果 |

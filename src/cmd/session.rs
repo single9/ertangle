@@ -119,7 +119,7 @@ pub(crate) fn cmd_spawn(
         None => None,
         Some(kind_str) => Some(AgentKind::parse(&kind_str).with_context(|| {
             tr!(
-                "未知的 agent：{kind_str} (opencode/claude/codex/antigravity)",
+                "未知的 agent：{kind_str} (opencode/claude/codex/antigravity/copilot)",
                 kind_str = kind_str
             )
         })?),
@@ -394,7 +394,7 @@ pub(crate) fn cmd_handoff(
     };
     let kind = AgentKind::parse(&kind_str).with_context(|| {
         tr!(
-            "未知的 agent：{kind_str} (opencode/claude/codex/antigravity)",
+            "未知的 agent：{kind_str} (opencode/claude/codex/antigravity/copilot)",
             kind_str = kind_str
         )
     })?;

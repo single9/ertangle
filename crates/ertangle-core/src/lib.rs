@@ -109,6 +109,13 @@ pub enum AgentKind {
     Codex,
     #[serde(alias = "agy", alias = "gemini", alias = "Antigravity")]
     Antigravity,
+    #[serde(
+        alias = "copilot",
+        alias = "gh-copilot",
+        alias = "github-copilot",
+        alias = "Copilot"
+    )]
+    Copilot,
     /// Custom user agent: specifies executable directly.
     Custom(String),
 }
@@ -121,6 +128,7 @@ impl AgentKind {
             AgentKind::ClaudeCode => "claude",
             AgentKind::Codex => "codex",
             AgentKind::Antigravity => "antigravity",
+            AgentKind::Copilot => "copilot",
             AgentKind::Custom(name) => name,
         }
     }
@@ -131,17 +139,19 @@ impl AgentKind {
             "claude" | "claude-code" | "claudecode" => AgentKind::ClaudeCode,
             "codex" => AgentKind::Codex,
             "antigravity" | "agy" | "gemini" => AgentKind::Antigravity,
+            "copilot" | "gh-copilot" | "github-copilot" => AgentKind::Copilot,
             _ => return None,
         })
     }
 
-    /// Four built-in selectable agents (excluding Custom).
-    pub fn builtins() -> [AgentKind; 4] {
+    /// Five built-in selectable agents (excluding Custom).
+    pub fn builtins() -> [AgentKind; 5] {
         [
             AgentKind::OpenCode,
             AgentKind::ClaudeCode,
             AgentKind::Codex,
             AgentKind::Antigravity,
+            AgentKind::Copilot,
         ]
     }
 
@@ -152,18 +162,20 @@ impl AgentKind {
             AgentKind::ClaudeCode => ("claude", vec![]),
             AgentKind::Codex => ("codex", vec![]),
             AgentKind::Antigravity => ("agy", vec![]),
+            AgentKind::Copilot => ("copilot", vec![]),
             AgentKind::Custom(cmd) => (cmd.as_str(), vec![]),
         }
     }
 
     /// Launch command for native structured protocol (if supported).
     ///
-    /// OpenCode and Antigravity provide native ACP directly (`opencode acp` / `agy acp`),
+    /// OpenCode, Antigravity, and Copilot provide native ACP directly (`opencode acp` / `agy acp` / `copilot --acp`),
     /// without extra npm packages; Claude and Codex use their respective structured interfaces (see adapter crate).
     pub fn acp_command(&self) -> Option<(&str, Vec<&'static str>)> {
         match self {
             AgentKind::OpenCode => Some(("opencode", vec!["acp"])),
             AgentKind::Antigravity => Some(("agy", vec!["acp"])),
+            AgentKind::Copilot => Some(("copilot", vec!["--acp"])),
             _ => None,
         }
     }
@@ -2803,8 +2815,35 @@ pub(crate) mod tests {
             AgentKind::parse("open_code").as_ref(),
             Some(&AgentKind::OpenCode)
         );
+        assert_eq!(
+            AgentKind::parse("gh-copilot").as_ref(),
+            Some(&AgentKind::Copilot)
+        );
+        assert_eq!(
+            AgentKind::parse("github-copilot").as_ref(),
+            Some(&AgentKind::Copilot)
+        );
         assert_eq!(AgentKind::OpenCode.acp_command().unwrap().0, "opencode");
+        assert_eq!(
+            AgentKind::Copilot.acp_command(),
+            Some(("copilot", vec!["--acp"]))
+        );
+        assert_eq!(AgentKind::Copilot.pty_command(), ("copilot", vec![]));
         assert!(AgentKind::Codex.acp_command().is_none());
+
+        for alias in [
+            "\"copilot\"",
+            "\"gh-copilot\"",
+            "\"github-copilot\"",
+            "\"Copilot\"",
+        ] {
+            let parsed: AgentKind = serde_json::from_str(alias).expect("copilot alias serde");
+            assert_eq!(parsed, AgentKind::Copilot);
+        }
+        assert_eq!(
+            serde_json::to_string(&AgentKind::Copilot).expect("serialize copilot"),
+            "\"copilot\""
+        );
     }
 
     #[test]

@@ -47,7 +47,7 @@ fn cli_completions_and_complete_sessions_e2e() {
         assert!(!stdout.trim().is_empty(), "{shell} 輸出不應為空");
         assert!(stdout.contains("spawn") && stdout.contains("merge"));
         if shell == "zsh" {
-            assert!(stdout.contains("(opencode claude codex antigravity)"));
+            assert!(stdout.contains("(opencode claude codex antigravity copilot)"));
         }
     }
 

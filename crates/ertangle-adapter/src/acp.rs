@@ -970,6 +970,28 @@ fn prompt_blocks(text: &str, atts: &[ertangle_core::Attachment], image_ok: bool)
     Value::Array(blocks)
 }
 
+/// Returns true when `session/new` / `session/load` `configOptions` includes a model selector.
+fn has_model_option(new: &Value) -> bool {
+    new["configOptions"].as_array().is_some_and(|opts| {
+        opts.iter()
+            .any(|o| o["category"] == "model" || o["id"] == "model")
+    })
+}
+
+/// Returns true when `session/new` / `session/load` `configOptions` includes an effort selector.
+fn has_effort_option(new: &Value) -> bool {
+    let is_effort = |s: &str| {
+        let s = s.to_ascii_lowercase();
+        s.contains("effort") || s.contains("reasoning") || s.contains("thought")
+    };
+    new["configOptions"].as_array().is_some_and(|opts| {
+        opts.iter().any(|o| {
+            is_effort(o["id"].as_str().unwrap_or(""))
+                || is_effort(o["category"].as_str().unwrap_or(""))
+        })
+    })
+}
+
 /// Finds model option from `session/new` response `configOptions` and validates `wanted`.
 /// Returns `(configId, value)`; returns a clear error if the agent reported no model options or the value is not in the list.
 fn pick_model_option(new: &Value, wanted: &str) -> Result<(String, String)> {
@@ -1058,8 +1080,17 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
     };
 
     let mut cmd = Command::new(&prog);
-    cmd.args(args)
-        .args(&spec.args)
+    cmd.args(args);
+    if spec.kind == ertangle_core::AgentKind::Copilot && spec.resume.is_none() {
+        // Copilot CLI accepts --model / --reasoning-effort on startup even when configOptions omits them.
+        if let Some(m) = &spec.model {
+            cmd.arg("--model").arg(m);
+        }
+        if let Some(e) = &spec.effort {
+            cmd.arg("--reasoning-effort").arg(e);
+        }
+    }
+    cmd.args(&spec.args)
         .current_dir(&spec.cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1184,6 +1215,10 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         "initialize",
         json!({
             "protocolVersion": 1,
+            "clientInfo": {
+                "name": "ertangle",
+                "version": env!("CARGO_PKG_VERSION")
+            },
             "clientCapabilities": {
                 "fs": { "readTextFile": false, "writeTextFile": false },
                 "elicitation": { "form": {} }
@@ -1280,25 +1315,33 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
     // When resuming, model/effort already exist in agent conversation; do not reset if response lacks configOptions.
     let has_options =
         spec.resume.is_none() || new.get("configOptions").is_some_and(|co| co.is_array());
+    let is_copilot = spec.kind == ertangle_core::AgentKind::Copilot;
     if let Some(wanted) = spec.model.as_ref().filter(|_| has_options) {
-        let (config_id, value) = pick_model_option(&new, wanted)?;
-        conn.call(
-            "session/set_config_option",
-            json!({ "sessionId": sid, "configId": config_id, "value": value }),
-            CALL_TIMEOUT,
-        )
-        .with_context(|| tr!("設定 model `{value}` 失敗", value = value))?;
-        // 接收端若已關閉則忽略事件傳送
-        let _ = tx.send(AgentEvent::Model(value));
+        if !is_copilot || has_model_option(&new) {
+            let (config_id, value) = pick_model_option(&new, wanted)?;
+            conn.call(
+                "session/set_config_option",
+                json!({ "sessionId": sid, "configId": config_id, "value": value }),
+                CALL_TIMEOUT,
+            )
+            .with_context(|| tr!("設定 model `{value}` 失敗", value = value))?;
+            // 接收端若已關閉則忽略事件傳送
+            let _ = tx.send(AgentEvent::Model(value));
+        } else if spec.resume.is_none() {
+            // Copilot received `--model` on the CLI when configOptions omitted `model`.
+            let _ = tx.send(AgentEvent::Model(wanted.clone()));
+        }
     }
     if let Some(e) = spec.effort.as_ref().filter(|_| has_options) {
-        let (config_id, value) = pick_effort_option(&new, e)?;
-        conn.call(
-            "session/set_config_option",
-            json!({ "sessionId": sid, "configId": config_id, "value": value }),
-            CALL_TIMEOUT,
-        )
-        .with_context(|| tr!("設定 effort `{value}` 失敗", value = value))?;
+        if !is_copilot || has_effort_option(&new) {
+            let (config_id, value) = pick_effort_option(&new, e)?;
+            conn.call(
+                "session/set_config_option",
+                json!({ "sessionId": sid, "configId": config_id, "value": value }),
+                CALL_TIMEOUT,
+            )
+            .with_context(|| tr!("設定 effort `{value}` 失敗", value = value))?;
+        }
     }
     let has_initial_prompt = spec
         .initial_prompt
@@ -1514,6 +1557,14 @@ mod model_tests {
         let e = pick_model_option(&new, "zzz").unwrap_err().to_string();
         assert!(e.contains("p/m1") && e.contains("zzz"));
         assert!(pick_model_option(&json!({"sessionId":"x"}), "a").is_err());
+
+        let copilot_new = json!({"sessionId":"x","configOptions":[
+            {"id":"mode","category":"mode"},
+            {"id":"allow_all","category":"permissions"}
+        ]});
+        assert!(!has_model_option(&copilot_new));
+        assert!(!has_effort_option(&copilot_new));
+        assert!(has_model_option(&new));
     }
 
     #[test]

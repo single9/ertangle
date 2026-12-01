@@ -37,7 +37,7 @@ impl TypedValueParser for KindParser {
             return Err(clap::Error::raw(
                 clap::error::ErrorKind::InvalidValue,
                 tr!(
-                    "未知的 agent：{kind} (opencode/claude/codex/antigravity，可加 `:model`)\n",
+                    "未知的 agent：{kind} (opencode/claude/codex/antigravity/copilot，可加 `:model`)\n",
                     kind = kind
                 ),
             )
@@ -53,6 +53,7 @@ impl TypedValueParser for KindParser {
                 PossibleValue::new("claude").aliases(["claude-code", "claudecode"]),
                 PossibleValue::new("codex"),
                 PossibleValue::new("antigravity").aliases(["agy", "gemini"]),
+                PossibleValue::new("copilot").aliases(["gh-copilot", "github-copilot"]),
             ]
             .into_iter(),
         ))
@@ -319,7 +320,7 @@ mod tests {
     fn zsh_script_lists_flag_values() {
         let script = completion_script(Shell::Zsh);
         for values in [
-            "(opencode claude codex antigravity)",
+            "(opencode claude codex antigravity copilot)",
             "(auto structured pty)",
             "(ask auto bypass)",
             "(low medium high xhigh max)",
@@ -337,6 +338,10 @@ mod tests {
             "claude-code",
             "Claude",
             "claude:opus",
+            "copilot",
+            "gh-copilot",
+            "github-copilot",
+            "copilot:auto",
         ] {
             assert_eq!(spawn_args(&["--kind", kind]).0.as_deref(), Some(kind));
         }
@@ -408,7 +413,7 @@ mod tests {
             .lines()
             .any(|l| l.contains(":peer -- ") && l.contains(":_ertangle_sessions")));
         assert!(script.contains(":TO:_ertangle_sessions'"));
-        assert!(script.contains(":TO:(opencode claude codex antigravity)'"));
+        assert!(script.contains(":TO:(opencode claude codex antigravity copilot)'"));
         assert!(!script.contains(":REPLY_TO:_ertangle_sessions"));
     }
 

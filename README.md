@@ -107,6 +107,7 @@ The resident daemon starts automatically in the background. Inside the TUI:
 | **Claude Code** | `stream-json` | Streaming, tool calls, cost & 5h/7d quota tracking, MCP injection, granular approval forwarding |
 | **Antigravity** | `acp` | Full bidirectional ACP, MCP injection, multi-model pool quota tracking |
 | **OpenCode** | `acp` | Full bidirectional ACP, tool calls, permission forwarding, MCP injection |
+| **GitHub Copilot** | `acp` | Full bidirectional ACP (`copilot --acp`), MCP injection, elicitation forms, session resume |
 | **Codex** | `app-server` | Structured protocol & thread resume (requires `codex login`) |
 | **Any CLI Agent** | `pty` | Automatic PTY pass-through fallback |
 
