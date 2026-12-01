@@ -416,7 +416,7 @@ pub(crate) const HOME_VALUE: &str = "\u{0}home";
 
 /// List subdirectories under `current`, plus parent and "Use current folder" rows.
 pub(crate) fn directory_items(current: &Path) -> Vec<(String, String)> {
-    // 「使用此資料夾」放最上面，進到想要的資料夾後不用捲到底；其後依序是家目錄、上層。
+    // Place "Use this folder" at the top so users don't have to scroll to the bottom; follow with home and parent dirs.
     let mut items = vec![(tr!("* 使用此資料夾"), SELECT_VALUE.to_string())];
     // Omit `~/` when already in the home directory.
     if home_dir().is_some_and(|home| !same_dir(&home, current)) {

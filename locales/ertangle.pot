@@ -1178,7 +1178,7 @@ msgstr ""
 msgid "take writer 失敗"
 msgstr ""
 
-#. 接收端若已關閉則忽略輸出事件
+#. Ignore output event if the receiver is already closed.
 #: crates/ertangle-adapter/src/stderr.rs
 msgid "⚠ 處理程序以結束碼 {code} 結束，stderr 最後 {count} 行：\n"
 "{lines}\n"
@@ -1982,7 +1982,7 @@ msgstr ""
 msgid "已建立任務 {id}"
 msgstr ""
 
-#. 還在等前置任務：先不通知負責人，等相依性完成再由 `unblock_dependents` 送。
+#. Still waiting on prerequisites: skip notifying assignee now; `unblock_dependents` will notify once dependencies finish.
 #: crates/ertangle-daemon/src/handlers/task.rs
 msgid "已建立任務 {id} (blocked：等待 {waiting} 完成後自動解鎖並通知負責人)"
 msgstr ""
@@ -2123,7 +2123,7 @@ msgstr ""
 msgid "額度用完，但 [handoff] fallback 沒有可用的 agent；請手動 :handoff"
 msgstr ""
 
-#. 認證失敗通知 client；若連線已關閉則忽略
+#. Notify client of auth failure; ignore if connection closed
 #: crates/ertangle-daemon/src/server.rs
 msgid "遠端認證失敗：請設定正確的 ERTANGLE_TOKEN"
 msgstr ""
@@ -2132,12 +2132,12 @@ msgstr ""
 msgid "未認證的遠端連線：請先送 Hello 帶 token"
 msgstr ""
 
-#. 伺服器內部錯誤通知 client；若連線已關閉則忽略
+#. Notify client of internal server error; ignore if connection closed
 #: crates/ertangle-daemon/src/server.rs
 msgid "daemon 處理請求時發生內部錯誤"
 msgstr ""
 
-#. 請求解析失敗通知 client；若連線已關閉則忽略
+#. Notify client of request parse failure; ignore if connection closed
 #: crates/ertangle-daemon/src/server.rs
 msgid "無法解析請求：{e}"
 msgstr ""
@@ -2278,17 +2278,17 @@ msgstr ""
 msgid "綁定 Web 伴侶服務位址 {addr} 失敗"
 msgstr ""
 
-#. 認證失敗通知 client；若 WebSocket 已斷開則忽略
+#. Notify client of auth failure; ignore if WebSocket disconnected
 #: crates/ertangle-daemon/src/web.rs
 msgid "遠端認證失敗：請提供正確的 Token"
 msgstr ""
 
-#. 認證失敗通知 client；若 WebSocket 已斷開則忽略
+#. Notify client of auth failure; ignore if WebSocket disconnected
 #: crates/ertangle-daemon/src/web.rs
 msgid "未認證的連線：請先發送 Hello 帶 token"
 msgstr ""
 
-#. JSON 解析錯誤通知 client；若 WebSocket 已斷開則忽略
+#. Notify client of JSON parse error; ignore if WebSocket disconnected
 #: crates/ertangle-daemon/src/web.rs
 msgid "無法解析 JSON：{e}"
 msgstr ""
@@ -4269,7 +4269,7 @@ msgstr ""
 msgid "選單沒有 `{c}`(Backspace 返回、Esc 關閉)"
 msgstr ""
 
-#. 「使用此資料夾」放最上面，進到想要的資料夾後不用捲到底；其後依序是家目錄、上層。
+#. Place "Use this folder" at the top so users don't have to scroll to the bottom; follow with home and parent dirs.
 #: crates/ertangle-tui/src/menu.rs
 msgid "* 使用此資料夾"
 msgstr ""

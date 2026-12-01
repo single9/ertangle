@@ -112,7 +112,7 @@ impl StderrTail {
         if lines.is_empty() {
             return;
         }
-        // 接收端若已關閉則忽略輸出事件
+        // Ignore output event if the receiver is already closed.
         let _ = tx.send(AgentEvent::Output(tr!(
             "⚠ 處理程序以結束碼 {code} 結束，stderr 最後 {count} 行：\n{lines}\n",
             code = code.unwrap_or(-1),
