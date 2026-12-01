@@ -38,7 +38,7 @@ https://github.com/user-attachments/assets/4e86a5cd-e9fb-48d6-a9c8-f78826417eab
 ### 1. 安裝
 
 ```bash
-# 一行安裝腳本 (支援 Linux x86_64/arm64、macOS arm64/x86_64；含 SHA-256 校驗，會建立 ertangle 與 ert 別名)
+# 一行安裝腳本 (支援 Linux x86_64/arm64、macOS arm64/x86_64；含 SHA-256 驗證，會建立 ertangle 與 ert 別名)
 curl -fsSL https://raw.githubusercontent.com/single9/ertangle/main/install.sh | sh
 
 # 或透過 crates.io 安裝

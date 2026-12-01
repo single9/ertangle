@@ -123,6 +123,43 @@ description: >-
 | **資訊** | 信息 (指 information 時) | Information |
 | **連結** | 連接 (指 URL/Link 時) | Link |
 | **列 / 行** | 行 / 列 (直為行、橫為列，或程式碼行) | Row / Line / Column |
+| **互動** | 交互 | Interaction |
+| **選單** | 菜單 | Menu |
+| **使用者 / 帳號** | 用戶 / 賬號 | User / Account |
+
+### 2.5 常見易誤用的工程與產品用語
+
+下列詞彙在簡體技術文章極常見，但在台灣軟體工程與產品文件中應改用更道地的台灣慣用語：
+
+| 台灣標準用語 (zh-TW) | 避免用語 (非台灣用語) | 英文對應 (EN) |
+| --- | --- | --- |
+| **精細 / 細緻 / 逐項** | 細粒度 | Fine-grained (e.g. 逐項權限核准、精細權限控制) |
+| **即時搜尋 / 漸進式搜尋** | 增量搜尋 | Incremental search |
+| **驗證 / 檢查** | 校驗 | Verification / Validation / Checksum verify |
+| **逾時** | 超時 | Timeout |
+| **溢位** | 溢出 | Overflow (e.g. 緩衝區溢位、整數溢位) |
+| **執行個體** | 實例 | Instance |
+| **情境** | 場景 | Scenario / Context |
+| **強韌 / 穩健** | 魯棒 | Robust |
+| **備援 / 後備 / 容錯** | 兜底 | Fallback / Backup / Safety net |
+| **直通 / 透明傳輸** | 透傳 | Pass-through / Transparent transmission |
+| **叫出 / 啟動 / 觸發** | 喚起 | Invoke / Trigger / Wake up |
+| **對應 / 一致** | 對齊 (指功能或規格一致時) | Align / Match parity |
+| **身分驗證 / 授權** | 鑑權 / 鑒權 | Authentication / Authorization |
+| **回報錯誤 / 發生錯誤** | 報錯 | Report error / Error out |
+| **預設** | 缺省 | Default |
+| **重現** | 復現 / 複現 | Reproduce |
+| **還原 / 回復** | 回滾 | Rollback |
+| **相容 / 相容性** | 兼容 / 兼容性 | Compatible / Compatibility |
+| **轉接器 / 配接器** | 適配器 | Adapter |
+| **元件** | 組件 | Component |
+| **位元組** | 字節 | Byte |
+| **指標** | 指針 | Pointer |
+| **列舉** | 枚舉 | Enum |
+| **走訪 / 逐一處理** | 遍歷 | Traverse / Iterate |
+| **分散式** | 分布式 | Distributed |
+| **中介軟體** | 中間件 | Middleware |
+| **映像檔** | 鏡像 | Image (Container / Disk) |
 
 ---
 

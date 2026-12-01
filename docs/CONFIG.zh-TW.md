@@ -95,7 +95,7 @@ pre_merge_command = "cargo test"  # 合併前驗證指令；非零結束碼會�
   - `auto` (預設)：安全的操作會自動核准。
   - `bypass`：跳過權限確認。
 - **政策引擎**：透過 `~/.config/ertangle/policy.toml` 與 `.ertangle/policy.toml` 設定，依序套用 `deny` (黑名單) → `allow` (白名單) → Session 政策。
-- **Claude 細粒度核准轉發**：在非 `bypass` 模式下掛載 `--permission-prompt-tool mcp__ertangle__ertangle_approve --permission-prompts host`，讓 Claude 的工具呼叫經由 `policy.toml` 與 TUI `ask` 提示進行審核。
+- **Claude 逐項權限核准轉發**：在非 `bypass` 模式下掛載 `--permission-prompt-tool mcp__ertangle__ertangle_approve --permission-prompts host`，讓 Claude 的工具呼叫經由 `policy.toml` 與 TUI `ask` 提示進行審核。
 - **全面機密遮罩**：所有 MCP 工具輸出 (`ertangle_inbox`、`ertangle_wait`、`ertangle_ask`、`ertangle_diff` 等) 與事件日誌皆會將敏感憑證 (`sk-...`、`ghp_...`、`AKIA...` 等) 遮罩為 `<REDACTED>`。
 
 ---
