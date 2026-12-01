@@ -41,7 +41,7 @@
 
 - **閒置時合併提醒 (Unread Nudge on Idle)**：傳送給忙碌中 Agent 的訊息會先暫存緩衝，不會中斷進行中的回合；待其閒置時，未讀訊息會整併為單一提醒。
 - **任務相依性**：帶有 `depends_on` 建立的任務會維持 `blocked` 狀態，直到所有前置任務皆為 `done`，隨後自動轉為 `todo` 並喚醒受指派者。
-- **信箱後備機制**：所有訊息皆會同步鏡像儲存至 `<repo>/.ertangle/mailbox/<session>.jsonl`。
+- **信箱後備機制**：所有訊息皆會同步複寫儲存至 `<repo>/.ertangle/mailbox/<session>.jsonl`。
 
 ---
 

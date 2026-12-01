@@ -46,7 +46,7 @@ cargo install ertangle
 ```
 
 <details>
-<summary>其他安裝方式 (cargo-binstall、手動下載、從 git、原始碼建置、Shell 自動補齊)</summary>
+<summary>其他安裝方式 (cargo-binstall、手動下載、從 git、原始碼建置、Shell 自動完成)</summary>
 
 **透過 `cargo-binstall` 下載預編譯執行檔**
 ```bash
@@ -70,7 +70,7 @@ cargo install --git https://github.com/single9/ertangle --tag v1.7.0
 ```bash
 git clone https://github.com/single9/ertangle && cd ertangle
 make install                  # 安裝至 ~/.local/bin/ertangle 並建立 ert 符號連結
-make install-completions      # 安裝 bash / zsh / fish 自動補齊腳本
+make install-completions      # 安裝 bash / zsh / fish 自動完成腳本
 ```
 
 </details>
@@ -84,7 +84,7 @@ ertangle   # 或短別名：ert
 常駐 Daemon 會自動在背景啟動。進入 TUI 後：
 - 按 **`n`** 建立新 Agent (或執行 **`:playbook coord-review <目標>`** 直接啟動多 Agent 團隊)。
 - 按 **`Tab`** 切換 **Overview**、**Diff**、**Worktrees**、**Tasks** 與 **Flow** (`F`) 視圖。
-- 按 **`Space`** 開啟 Helix 風格快捷選單，或按 **`:`** 開啟命令列 (支援 `Tab` 自動補齊)。
+- 按 **`Space`** 開啟 Helix 風格快捷選單，或按 **`:`** 開啟命令列 (支援 `Tab` 自動完成)。
 
 | 快速鍵 | 功能 |
 | --- | --- |

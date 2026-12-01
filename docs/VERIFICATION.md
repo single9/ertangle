@@ -11,7 +11,7 @@
 | PTY 萬用後備 | `ertangle spawn --kind opencode --transport pty` | 逐段剝除 ANSI 後可讀 |
 | 訊息匯流排 | `ertangle send --to <id>` / `--channel review` | 訊息進 `State.messages` |
 | 任務板 | `ertangle task "..."` / `ertangle tasks` | 任務進 `State.tasks` |
-| TUI attach | `ertangle` | 三欄 (Sessions / Transcript / Bus)即時更新、`q` 離線不影響 agent |
+| TUI attach | `ertangle` | 三欄 (Sessions / Transcript / Bus) 即時更新、`q` 離線不影響 agent |
 | 中斷 / 結束 | `ertangle cancel <id>` / `ertangle kill <id>` | ACP `session/cancel`、處理程序 kill；狀態轉 `exited` |
 | 關閉 | `ertangle shutdown` | 先結束所有 agent 子處理程序、移除 socket 再離開 |
 
@@ -36,7 +36,7 @@
 | 自動注入 MCP | `ertangle spawn --kind claude/opencode/agy` | ACP 透過 `session/new.mcpServers`、Claude 透過 `--mcp-config`、Codex 透過 `-c mcp_servers.ertangle.*` 自動掛載 |
 | 收件匣與等待 | `ertangle inbox` / `ertangle wait` / `ertangle ask` | 以 label 或 session id 定址、游標去重、阻塞等待與 request/response 交握正常 |
 | 閒置喚醒 | 對 `Idle` session 送 `Question` / `Handoff` | daemon 自動將匯流排訊息轉成 prompt 喚醒對方處理 |
-| 防呆斷路 | `BusGuard` | 連續重複訊息達上限 (3 次)觸發迴圈斷路；每分鐘超過 30 則觸發速率限制 |
+| 防呆斷路 | `BusGuard` | 連續重複訊息達上限 (3 次) 觸發迴圈斷路；每分鐘超過 30 則觸發速率限制 |
 | 端到端多 Agent 協作 | `coord` 呼叫 `ertangle_task_create` + 2×`ertangle_spawn(worktree=true)` + 2×`ertangle_wait` | `worker/a` 與 `worker/b` 各自於獨立 worktree 寫檔並 `ertangle_send(kind=handoff)` 回報，`coord` 收齊後將兩任務標為 `done` 並更新 `status_note` |
 
 ## M3–M5 已驗證 (實機)
@@ -51,7 +51,7 @@
 | 成本統計 | `ertangle cost` | 逐 session 與總計顯示 USD 與 input/output tokens |
 | 事件重播與秘密遮罩 | `ertangle replay` | 完整重播 `events.jsonl`；`sk-...` / `ghp_...` 自動遮罩為 `<REDACTED>` |
 | 遠端 TCP + Token 連線 | `ertangle daemon --listen 127.0.0.1:17429 --token ...` | 透過 `--remote` + `--token` 建立任務與查詢狀態成功 |
-| TUI Markdown 渲染與捲動 | `cargo test -p ertangle-tui`(TestBackend 全畫面渲染) | 標題／粗體／程式碼／表格正確渲染、`t` 切換原始文字、Diff 邊欄與 `+N -M` 統計、翻頁後恢復跟隨 |
+| TUI Markdown 渲染與捲動 | `cargo test -p ertangle-tui` (TestBackend 全畫面渲染) | 標題／粗體／程式碼／表格正確渲染、`t` 切換原始文字、Diff 邊欄與 `+N -M` 統計、翻頁後恢復跟隨 |
 
 ## T15 通知 (實機，部分)
 
@@ -63,7 +63,7 @@
 | tmux 內 `notify_command` | 命令把 `ERTANGLE_NOTIFY_KIND`／`LABEL`／`TEXT` 寫進檔案 | 檔案內容 `done\|ertangle\|ertangle：測試通知` |
 | `:notify off`／`:notify` | 在 TUI 輸入 | 狀態列顯示 `通知：關 (bell、osc9、command)` |
 
-沒有驗證：直接在終端機模擬器 (不經 tmux)的 bell 與 `notify_command`；各終端機對 OSC 9 的實際顯示；tmux 是否把 OSC 9 轉給外層終端機；焦點事件在實機終端機的回報；由真實 agent 的回合結束／核准觸發 (這些路徑只有單元測試)。
+沒有驗證：直接在終端機模擬器 (不經 tmux) 的 bell 與 `notify_command`；各終端機對 OSC 9 的實際顯示；tmux 是否把 OSC 9 轉給外層終端機；焦點事件在實機終端機的回報；由真實 agent 的回合結束／核准觸發 (這些路徑只有單元測試)。
 
 ## T14 Session 接續 (實機，2026-11-13)
 
@@ -74,7 +74,7 @@
 | --- | --- | --- |
 | Claude `--resume` 搭配 stream-json | `ertangle kill` → `ertangle resume cl`，再送 prompt | 答出原本的字；`init` 的 `session_id` 接續前後相同；agent 不重播歷史；成本由 $0.0083 變 $0.0088 (舊值加新值) |
 | Antigravity ACP `session/load` | `ertangle kill` → `ertangle resume ag "<問題>"` | 答出原本的字；`initialize` 宣告 `loadSession: true`；載入時重播的 user／agent 訊息沒有進逐字稿 |
-| OpenCode ACP `session/load`(daemon 重啟) | `ertangle shutdown` → 重新啟動 daemon → `ertangle resume oc "<問題>"` | 重啟後三個 session 都是 failed 且備註「daemon 重啟，可用 :resume 接續」，沒有自動接續；接續後答出原本的字，備註清除 |
+| OpenCode ACP `session/load` (daemon 重啟) | `ertangle shutdown` → 重新啟動 daemon → `ertangle resume oc "<問題>"` | 重啟後三個 session 都是 failed 且備註「daemon 重啟，可用 :resume 接續」，沒有自動接續；接續後答出原本的字，備註清除 |
 | 對已結束的 session 送 prompt | `ertangle prompt oc hi` | 回「已結束；可用 :resume…接續原對話」 |
 | 對執行中的 session 接續 | `ertangle resume cl` (狀態 busy) | 回「仍在執行，不需要接續」 |
 | Codex `thread/resume` (只到協定層) | 直接對 `codex app-server` 送 `thread/start` → 另一個處理程序 `thread/resume` | 回傳同一個 thread id，且帶回先前的 1 個回合；本機 codex 的登入已失效 (回合回 `unauthorized`)，所以**沒有驗證**模型接續後的回答 |
@@ -86,22 +86,22 @@
 - TUI 的 `:resume` 與 `Space s r` 只跑了自動測試，沒有在終端機裡手動操作。
 - 對話很長時 ACP `session/load` 的耗時 (逾時設為 180 秒；實測只用了一個回合的短對話)。
 
-## 協作說明注入 (T20)實機驗證
+## 協作說明注入 (T20) 實機驗證
 
-以只回傳 `initialize.instructions` 的探測 MCP server 單獨測試第一層是否進入模型 context，並以隔離 daemon 啟動子 session (`--parent coord`、prompt 不含 `ertangle_send` 提示)驗證主動回報：
+以只回傳 `initialize.instructions` 的探測 MCP server 單獨測試第一層是否進入模型 context，並以隔離 daemon 啟動子 session (`--parent coord`、prompt 不含 `ertangle_send` 提示) 驗證主動回報：
 
 | Agent | 第一層 (MCP `initialize.instructions`) | 第二層 (adapter 補強) | 子 agent 主動回報實測 |
 | --- | --- | --- | --- |
 | **Claude Code** | ✅ 有效 (模型可直接讀到 `initialize.instructions`) | `--append-system-prompt` | ✅ 完成 `17+25=42` 後主動呼叫 `ertangle_send(to="coord")` 回報 |
 | **OpenCode** | ✅ 有效 (`opencode acp` 會將 `initialize.instructions` 放進 context) | ACP 首則 prompt 前置 (`UserPrompt` 事件不含) | ✅ 主動呼叫 `ertangle_status` 與 `ertangle_send(to="coord")` 回報 |
 | **Antigravity** | ❌ 無效 (`agy acp` 忽略 `initialize.instructions`) | ✅ ACP 首則 prompt 前置生效 (`UserPrompt` 事件不含) | ✅ 靠第二層前置說明主動呼叫 `ertangle_status` 與 `ertangle_send(to="coord")` 回報 |
-| **Codex** | 未單獨實測 (受限於回合授權) | `thread/start` 的 `developerInstructions`(schema 查證支援，握手成功) | ⚠️ `initialize` + `thread/start` (含 `developerInstructions`)成功；`turn/start` 因本機無有效授權停止 |
+| **Codex** | 未單獨實測 (受限於回合授權) | `thread/start` 的 `developerInstructions` (schema 查證支援，握手成功) | ⚠️ `initialize` + `thread/start` (含 `developerInstructions`) 成功；`turn/start` 因本機無有效授權停止 |
 
 ## Agent 錯誤顯示 (T23)
 
 2026-11-13，codex-cli 0.167.2，登入已失效 (refresh token 被撤銷)。直接對 `codex app-server` 送 `initialize` → `thread/start` → `turn/start`，握手都成功，`turn/start` 的回應也是成功 (`turn.error: null`、`status: inProgress`)。錯誤在回合開始後約 0.7 秒才出現，**兩條路徑都會來，內容相同**，順序為：
 
-1. `thread/status/changed`(`status.type = "systemError"`)
+1. `thread/status/changed` (`status.type = "systemError"`)
 2. `error` 通知：`params.error = {"message": "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.", "codexErrorInfo": "unauthorized", "additionalDetails": null, "misalignment": null}`，另有 `willRetry: false`、`threadId`、`turnId`
 3. `turn/completed`：`turn.status = "failed"`，`turn.error` 與上面的 `params.error` 同形同內容
 
@@ -121,8 +121,8 @@
 | 項目 | 實測方式 | 觀察結果 |
 | --- | --- | --- |
 | `initialize` 握手 | 送入 `protocolVersion: 1`、`clientInfo: { name: "ertangle", version }`、`clientCapabilities.elicitation.form: {}` | 成功回傳 `protocolVersion: 1`、`loadSession: true`、`promptCapabilities.image: true`、`mcpCapabilities: { http: true, sse: true }`、`sessionCapabilities: { close: {}, list: {} }` 與 `authMethods` (`copilot login`) |
-| `session/new` 與 `mcpServers` | `session/new` 帶入 `cwd` 與 `mcpServers` 陣列 | 成功建立 `sessionId`；未因 stdio `mcpServers` 報錯 |
-| `configOptions` 與 model / effort | `session/new` 回傳 `configOptions`；另有 `--model` / `--reasoning-effort` CLI 旗標 | 實測環境僅回傳 `mode` (`Agent` / `Plan` / `Autopilot`) 與 `allow_all` (`off` / `auto` / `on`)，未含 `model` 或 `effort`；因此在 `acp.rs` 於新建 session 時將 `--model` / `--reasoning-effort` 傳給 `copilot --acp`，並在 `configOptions` 缺省 `model` / `effort` 時略過 `session/set_config_option` |
+| `session/new` 與 `mcpServers` | `session/new` 帶入 `cwd` 與 `mcpServers` 陣列 | 成功建立 `sessionId`；未因 stdio `mcpServers` 發生錯誤 |
+| `configOptions` 與 model / effort | `session/new` 回傳 `configOptions`；另有 `--model` / `--reasoning-effort` CLI 旗標 | 實測環境僅回傳 `mode` (`Agent` / `Plan` / `Autopilot`) 與 `allow_all` (`off` / `auto` / `on`)，未含 `model` 或 `effort`；因此在 `acp.rs` 於新建 session 時將 `--model` / `--reasoning-effort` 傳給 `copilot --acp`，並在 `configOptions` 缺少 `model` / `effort` 時略過 `session/set_config_option` |
 | `session/prompt` 與事件 | 送出 `session/prompt` | 收到 `available_commands_update`、`session_info_update`、`agent_message_chunk`，最後收到 `{"result": {"stopReason": "end_turn"}}`；若訂閱 `github.com/copilot/sessionEvent`，會另外送出 `assistant.idle` 與 `session.idle` (本機測試帳號無 `claude-sonnet-4.6` 額度，實際回覆模型錯誤訊息後正常結束回合) |
 | `session/load` 接續 | 以先前的 `sessionId` 呼叫 `session/load` | 成功重播 `config_option_update` 與 `agent_message_chunk` 並回傳 `configOptions` / `modes` |
 
@@ -142,7 +142,7 @@
 
 ## T24 交接後訊息轉送 (實機，2026-11-13)
 
-opencode (本機 gemma4)在暫存 git repo：`spawn hx-a` → `handoff hx-a --to opencode` → `ertangle send --to hx-a "ping-t24…"`。
+opencode (本機 gemma4) 在暫存 git repo：`spawn hx-a` → `handoff hx-a --to opencode` → `ertangle send --to hx-a "ping-t24…"`。
 
 | 驗證項 | 結果 |
 | --- | --- |
@@ -173,10 +173,10 @@ opencode (本機 gemma4)：`spawn nx --prompt "用 shell 執行 sleep 25…"`，
 | 開啟 Flow | 一般模式按 `F` | 中央窗格標題 `Flow`，摘要列、節點板、邊列表三區都有內容 |
 | 節點板 | 目視 | 依父子關係縮排；`coord` 收到訊息後顯示 `✉2`；`worker/a`、`worker/b` 顯示 `T:1`；已結束 session 折疊成 `… 1 ended (E to show)` |
 | `E` 顯示已結束 | 按 `E` | `worker/old` 以 `✓` 出現在節點板，再按一次折疊回去 |
-| 依賴邊 | 目視 | `worker/b ┄┄blocked by┄┄▶ worker/a`，附任務 id |
+| 相依邊 | 目視 | `worker/b ┄┄blocked by┄┄▶ worker/a`，附任務 id |
 | 訊息邊 | 目視 | `*` (broadcast)、`#review` (頻道)、`status×2` 合併計數、預覽與相對時間正確 |
 | 閃爍標記 | 新送一則 question 後 0.4 秒與 3 秒各擷取一次 | 0.4 秒時有 `⚡`，3 秒後消失 |
-| 游標與 `Enter` | `j` 後 `Enter` | 反白移到 `worker/a`；切回 Transcript 並選取 `worker/a` |
+| 游標與 `Enter` | `j` 後 `Enter` | 選取焦點移到 `worker/a`；切回 Transcript 並選取 `worker/a` |
 | `Esc` | Flow 中按 `Esc` | 回到開啟前的視圖 |
 | 80×24 | `tmux resize-window -x 80 -y 24` | 窄版版面：隱藏多數標記與預覽，不會 panic |
 
@@ -193,7 +193,7 @@ opencode (本機 gemma4)：`spawn nx --prompt "用 shell 執行 sleep 25…"`，
 | 驗證項 | 做法 | 結果 |
 | --- | --- | --- |
 | 樹狀版面 | 120×40 按 `F` | 三層方框，父節點置中於子節點上方，層與層之間以 Braille 線相連；游標節點為雙線框 |
-| 依賴邊 | 目視 | `worker/b` 與 `worker/a` 之間是紅色虛線 |
+| 相依邊 | 目視 | `worker/b` 與 `worker/a` 之間是紅色虛線 |
 | 訊息封包 | `send --from coord --to worker/c` 後 0.6 秒擷取 | `◆` 帶殘影在 `coord` 往 `worker/c` 的連線上 |
 | broadcast | `send --from coord --broadcast` 後 0.5 秒擷取 | 畫面上同時有 5 個 `◆`，對應其他 5 個節點 |
 | 呼吸效果 | 每 0.3 秒擷取忙碌節點的框線顏色 | 256 色索引依序變化 22 → 34 → 40 → 28 |

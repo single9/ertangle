@@ -27,7 +27,7 @@
 - daemon 負責「跑 agent、管 worktree、轉譯各家 agent 協定、當訊息交換中心」。
 - TUI 只負責「顯示狀態、收鍵盤輸入、把指令送回 daemon」，因此啟動快、記憶體小、可隨時關掉重開。
 
-它同時對**人** (TUI)與**agent** (MCP / CLI / socket)開介面，所以 agent 可以自己建立 worker、互相傳訊息、回報任務狀態。
+它同時對**人** (TUI) 與 **agent** (MCP / CLI / socket) 開介面，所以 agent 可以自己建立 worker、互相傳訊息、回報任務狀態。
 
 ---
 
@@ -53,29 +53,29 @@
 GUI ADE 常見問題是「關掉視窗 = 殺掉 agent」。我們把狀態放在 daemon：
 
 - agent 處理程序的生命週期與 TUI 解耦 → 可以關 TUI、之後再 attach。
-- 多個 client (TUI、`ertangle` CLI、未來的 web)可同時看同一份狀態。
+- 多個 client (TUI、`ertangle` CLI、未來的 web) 可同時看同一份狀態。
 - 事件流是 append-only log → 天然可重播、可審計、可 diff。
 
 ### 2.2 為什麼選 ACP 當主要整合面
-[Agent Client Protocol](https://agentclientprotocol.com) (Zed 發起，JetBrains 共同推動)正好就是「**編輯器/客戶端 ↔ coding agent**」的標準，用 JSON-RPC over stdio，具備我們要的一切：
+[Agent Client Protocol](https://agentclientprotocol.com) (Zed 發起，JetBrains 共同推動) 正好就是「**編輯器/客戶端 ↔ coding agent**」的標準，用 JSON-RPC over stdio，具備我們要的一切：
 
 - `initialize` / `session/new` / `session/prompt` / `session/cancel`
 - 串流事件 (assistant 訊息、tool call 開始/結束)
 - **server→client 的 permission request** (核准)
-- 可傳入 **MCP servers** (`session/new` 時帶入)→ 我們能把 message bus 注入 agent
-- 官方 **Rust crates**：`agent-client-protocol`(runtime)與 `agent-client-protocol-schema` (型別)
+- 可傳入 **MCP servers** (`session/new` 時帶入) → 我們能把 message bus 注入 agent
+- 官方 **Rust crates**：`agent-client-protocol` (runtime) 與 `agent-client-protocol-schema` (型別)
 
 各家現況：
 
 | Agent | ACP 途徑 | 原生程式化途徑 (fallback) |
 | --- | --- | --- |
-| **OpenCode** | 原生 `opencode acp` | `opencode serve`(HTTP + SSE + OpenAPI)、`opencode run --format json` |
+| **OpenCode** | 原生 `opencode acp` | `opencode serve` (HTTP + SSE + OpenAPI)、`opencode run --format json` |
 | **Claude Code** | 官方 adapter `claude-agent-acp` (包 Claude Agent SDK) | `claude -p --input-format stream-json --output-format stream-json --verbose` (雙向持久 session) |
-| **Codex** | 社群 ACP adapter | `codex app-server`(JSON-RPC，thread/turn/item、approval、auth)、`codex exec --json` |
-| **Antigravity** | 原生 `agy acp` (已實測，與 OpenCode 同方言) | `agy -p "prompt"`(headless print)、`--mode`、可管線化 JSON metadata、Antigravity SDK |
+| **Codex** | 社群 ACP adapter | `codex app-server` (JSON-RPC，thread/turn/item、approval、auth)、`codex exec --json` |
+| **Antigravity** | 原生 `agy acp` (已實測，與 OpenCode 同方言) | `agy -p "prompt"` (headless print)、`--mode`、可管線化 JSON metadata、Antigravity SDK |
 
 > 策略 (零 Node 版)：**原生協定優先**，ACP 為選配。
-> OpenCode 與 Antigravity 的原生 ACP (`opencode acp` / `agy acp`)不需額外 npm 套件，且是最結構化的兩條，
+> OpenCode 與 Antigravity 的原生 ACP (`opencode acp` / `agy acp`) 不需額外 npm 套件，且是最結構化的兩條，
 > 因此走 ACP；Claude 走原生 stream-json，Codex 走 `codex app-server`。
 > 若連原生協定都沒有，最後手段是 PTY 直通 (raw terminal passthrough)——這條路對「任何」CLI agent 都有效。
 
@@ -144,7 +144,7 @@ enum AgentKind { OpenCode, ClaudeCode, Codex, Antigravity, Custom(String) }
 ```
 
 ### 4.2 `Session`
-一個 agent 的執行實例。
+一個 agent 的執行個體。
 ```rust
 struct Session {
     id: SessionId,            // "ses_..."
@@ -160,7 +160,7 @@ struct Session {
 }
 ```
 
-### 4.3 `Event`(append-only log 的元素)
+### 4.3 `Event` (append-only log 的元素)
 定義於 `crates/ertangle-core/src/lib.rs`，序列化為 `{"kind": "snake_case", ...}`，外層 `Record { seq, ts, event }`：
 ```rust
 enum Event {
@@ -181,7 +181,7 @@ enum Event {
     Cost { session, cost },
 }
 ```
-所有狀態都是 fold(Event) 的結果 (`State`)→ TUI 重連時能重建畫面。
+所有狀態都是 fold(Event) 的結果 (`State`) → TUI 重連時能重建畫面。
 
 ### 4.4 Adapter 與 `AgentControl` (現況：同步、std thread)
 `crates/ertangle-adapter/src/lib.rs` 以**同步 trait** 實作，沒有 async runtime：
@@ -197,8 +197,8 @@ trait AgentControl: Send + Sync {
     fn transport(&self) -> &'static str;
 }
 ```
-啟動時由 adapter 以 `SessionSpec`(kind、cwd、權限政策、`mcp_exe`、初始 prompt…)建立子處理程序與讀取執行緒，
-把各家協定 (ACP、stream-json、app-server、PTY)**正規化成同一組 `AgentEvent`**，經 channel 送給 daemon。
+啟動時由 adapter 以 `SessionSpec` (kind、cwd、權限政策、`mcp_exe`、初始 prompt…) 建立子處理程序與讀取執行緒，
+把各家協定 (ACP、stream-json、app-server、PTY) **正規化成同一組 `AgentEvent`**，經 channel 送給 daemon。
 daemon 之上完全不需要知道底下是哪一家。實作位於 `acp.rs`、`claude.rs`、`codex.rs`、`pty.rs`。
 
 ### 4.5 訊息與任務
@@ -250,7 +250,7 @@ daemon 開一個 MCP server (`ertangle mcp`)。spawn agent 時，透過該 agent
 | `ertangle_ask(peer, question, timeout_ms)` | 送出問題並等回覆 (request/response) |
 | `ertangle_task_list()` / `ertangle_task_create()` / `ertangle_task_update()` | 共用任務看板。`depends_on` 未完成的任務建立為 `blocked` 且不通知負責人，前置任務全部 `done` 後由 daemon 改回 `todo` 並送指派訊息；`task_list` 的 `waiting_on` 列出還沒完成的前置任務；`task_update` 支援 `report` 參數於 `done`/`blocked` 時一鍵向父 session 發送 `TASK_DONE` / `TASK_BLOCKED` |
 | `ertangle_spawn(kind?, prompt, worktree?, role?, task_id?, task_title?)` | **agent 產生子 agent** (協調者 → 工作者)，並可同步建立或綁定看板任務 |
-| `ertangle_artifact_share(path\|branch\|diff)` | 分享產出 (檔案、分支、diff)給他人或看板 |
+| `ertangle_artifact_share(path\|branch\|diff)` | 分享產出 (檔案、分支、diff) 給他人或看板 |
 | `ertangle_status(text)` | 更新自己在 TUI 上的狀態字串 (輕量進度回報) |
 | `ertangle_diff(session?, stat_only?, paths?, max_lines?)` / `ertangle_merge(...)` | 查詢工作區 diff (支援統計模式、路徑過濾、大型 lockfile / `.Designer.cs` / `*ModelSnapshot.cs` / Godot `*.import` / `*.uid` / `*.translation` 與 `.tscn` / `.tres` 龐大 `Packed*Array(...)` 自動摺疊) 與合併分支 |
 
@@ -280,11 +280,11 @@ CLI 內部直接打 daemon 的 control socket，零額外成本。
 <cwd>/.ertangle/mailbox/<session>.jsonl   # 收到的訊息 (daemon 單向寫入，append_mailbox)
 ```
 
-**未實作**：原設計的 `outbox/<session>.jsonl`(agent 寫入、daemon 以 `notify` 監看後轉發到 bus)、
+**未實作**：原設計的 `outbox/<session>.jsonl` (agent 寫入、daemon 以 `notify` 監看後轉發到 bus)、
 `tasks.json` 快照與 `AGENTS.md` 片段注入。目前 agent 若要回覆，仍須透過 MCP 或 `ertangle` CLI。
 
 ### 協作模式 (由 config 定義 role)
-- **Hub-and-spoke**：Coordinator 收需求 → 拆任務 → `ertangle_spawn` 多個 worker (各自 worktree)→ worker 回報 → Coordinator 整合。
+- **Hub-and-spoke**：Coordinator 收需求 → 拆任務 → `ertangle_spawn` 多個 worker (各自 worktree) → worker 回報 → Coordinator 整合。
 - **Peer-to-peer**：實作者 ↔ 審查者直接對話 (`ertangle_ask` / `ertangle_send`)，人類只旁觀。
 - **Channels**：`#build`、`#review`、`#alerts` 廣播。
 - **Handoff** (僅有 `kind=handoff` 訊息類型，會喚醒對方；**未實作**連同 worktree 轉交 session)：一個 agent 把 session 連同 worktree 交給另一個 (換模型/換工具續做)。
@@ -349,7 +349,7 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 - **中**：選定 session 的對話/工具呼叫/diff (結構化渲染；無法結構化時 fallback 成 PTY 原始輸出)。
   - 逐字稿會即時渲染 **Markdown**：標題、粗體／斜體／刪除線、行內程式碼、連結、無序／有序／工作清單、引言、分隔線、圍籬程式碼區塊 (含語言標籤與底色)、GFM 表格 (含對齊)。
   - ertangle 的語意前綴分色：`❯` (使用者 prompt，綠色)、`💭` (思考，暗色斜體)、`▸` (工具呼叫，琥珀色)、`💬` (審查註解，洋紅)。
-  - 支援翻頁捲動與「跟隨最新」(follow-tail)，右側顯示捲軸；滾輪可捲動，滑鼠拖曳可直接選取逐字稿 (只含中央區塊)並以 OSC 52 複製；`F2` 可關閉滑鼠擷取改用終端機原生選取；`t` 可在渲染後與原始文字間切換。
+  - 支援翻頁捲動與「跟隨最新」(follow-tail)，右側顯示捲軸；滾輪可捲動，滑鼠拖曳可直接選取逐字稿 (只含中央區塊) 並以 OSC 52 複製；`F2` 可關閉滑鼠擷取改用終端機原生選取；`t` 可在渲染後與原始文字間切換。
   - `💭` 思考行預設隱藏 (`T` 或 `/thoughts` 切換)，避免長篇思考拖慢渲染。
   - `Y` 或 `/copy` 以 OSC 52 複製中央主要區塊 (不含側欄與邊框)，在 SSH / tmux 下也不需終端機原生選取。
   - Diff 視圖每行附舊／新檔行號邊欄，標題顯示 `+N -M` 統計，`{` / `}` 可跳 hunk。
@@ -375,24 +375,24 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 | `Y` 或 `/copy` | 用 OSC 52 複製中央主要區塊 (逐字稿 / diff / worktrees)，不含側欄與邊框 |
 | `PgUp` / `PgDn` (或 `Ctrl-U` / `Ctrl-D`) | 逐字稿 / diff 翻頁捲動 (捲動後暫停跟隨，狀態列會顯示 `⏸ paused`) |
 | `Home` / `End` | 跳到最前 / 回到跟隨最新輸出 (`▼ follow`) |
-| `{` / `}` | (Diff 視圖)跳到上一個 / 下一個 hunk (`@@`) |
+| `{` / `}` | (Diff 視圖) 跳到上一個 / 下一個 hunk (`@@`) |
 | `i` / `Enter` | 對選取 session 送 prompt (支援 `@peer 訊息`、`#channel 訊息`、`/命令`) |
 | `←` / `→`、`Home` / `End`、`Delete` | 在輸入框移動游標 / 跳到頭尾 / 刪除字元 (支援中文等寬字元與 bracketed paste) |
-| `n` | 建立 session：`<agent> <prompt>`(`Ctrl-T` 切換是否開 worktree) |
+| `n` | 建立 session：`<agent> <prompt>` (`Ctrl-T` 切換是否開 worktree) |
 | `m` | 送訊息到匯流排 (agent 之間溝通) |
-| `c` | (Diff 視圖)對目前選取的 diff 行下審查註解並送回 agent 修改 |
+| `c` | (Diff 視圖) 對目前選取的 diff 行下審查註解並送回 agent 修改 |
 | `M` / `G` | 合併選取 session 的 worktree 分支回主工作區 / 清理已結束 worktree |
-| `z` | 切換選取 session 的休眠 (`SIGSTOP`)/ 喚醒 (`SIGCONT`) |
+| `z` | 切換選取 session 的休眠 (`SIGSTOP`) / 喚醒 (`SIGCONT`) |
 | `/` 或 `Ctrl-P` | 開啟命令面板 (`spawn` / `merge` / `diff` / `gc` / `sleep` / `wake` / `task` / `copy` / `shutdown`) |
 | `Ctrl-K` | Jump-Anywhere：關鍵字快速跳轉至任何 session |
 | `a` / `A` / `d` | 允許 / 一律允許 / 拒絕待核准請求 |
 | `x` / `K` | 中斷當前回合 / 結束 session |
-| `r` | 向 daemon 重新要快照与重整當前視圖 |
+| `r` | 向 daemon 重新要求快照與重整目前視圖 |
 | `q` | 離開 TUI (daemon 與 agent 續跑) |
 | `Q` | 關閉 daemon：結束所有 agent、移除 socket (等同 `/shutdown`) |
 
 ### 7.3 效能策略
-- TUI 只持有「渲染所需」的鏡像狀態；逐字稿以 ring buffer (`TRANSCRIPT_CAP`)上限，避免長對話吃記憶體。
+- TUI 只持有「渲染所需」的鏡像狀態；逐字稿以 ring buffer (`TRANSCRIPT_CAP`) 上限，避免長對話吃記憶體。
 - 事件批次渲染 (~30–60fps 上限)，串流 delta 合併後再重繪。
 - 逐字稿 Markdown 渲染結果以 `(session, seq, 寬度, 模式)` 為鍵快取，只有來源或寬度變動時才重算；大量輸出時只取可見視窗。
 
@@ -402,7 +402,7 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 
 - 每個「要寫檔的」session 預設配一個 worktree：`git worktree add .ertangle/wt/<session> -b ertangle/<label>`。
 - 跨語言相依性與未追蹤設定檔自動掛載 (`[agent_spawn] shared_worktree_deps = true`，預設開啟)：建立 worktree 時自動為主工作區未進版控的 `node_modules`、`.venv`、`.env*` (排除 `.example`/`.sample`/`.template`) 與 `appsettings.Development.json` 建立符號連結 (記錄於 `.ertangle/provisioned_links`)，針對 Godot 專案建立獨立 `.godot/` 目錄並以符號連結共用 `.godot/imported` 資產快取，同步複製 `global_script_class_cache.cfg`、`uid_cache.bin` 與 `extension_list.cfg`；自動將 `node_modules/.bin` 與 `.venv/bin` 加入 `PATH`、注入 `DOTNET_NOLOGO=1` 與 `DOTNET_CLI_TELEMETRY_OPTOUT=1`；移除 worktree 時自動安全清理連結，不影響主工作區。
-- 唯讀 session (reviewer)可共用主 checkout (唯讀)。
+- 唯讀 session (reviewer) 可共用主 checkout (唯讀)。
 - daemon 提供：列出 worktree、取 diff、合併回主分支、開 PR (呼叫 `gh` 或 `git`)。
 - 衝突處理：以「一個 worktree 一個 branch」為原則，避免同時改同一檔；需要整合時由 coordinator/人類決定。
 - 清理：session 結束後 worktree 預設保留 (供檢視)，可 `/gc` 清除。
@@ -413,7 +413,7 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 
 - **統一核准通道**：ACP 的 permission request、Codex 的 approval、Antigravity 的 confirm
   全部轉成 `PermissionRequested` 事件 → TUI 跳出 `[a]llow / [d]eny / [A]lways` 提示。
-- **統一權限政策 (M1 已實作)**：`PermissionPolicy`(`Ask` / `Auto` / `Bypass`)由 client 指定，
+- **統一權限政策 (M1 已實作)**：`PermissionPolicy` (`Ask` / `Auto` / `Bypass`) 由 client 指定，
   adapter 翻譯成各家原生機制：
 
   | 政策 | ACP (OpenCode / Antigravity) | Claude Code | Codex |
@@ -461,8 +461,8 @@ daemon 可選擇性讓閒置 session 進入休眠 (保留狀態、暫停子處�
 | 序列化 | `serde` / `serde_json` | |
 | 本地 socket | `std::os::unix::net::UnixListener` | 遠端為 `std::net::TcpListener` + token |
 | PTY fallback | `portable-pty` | |
-| git | 以子處理程序呼叫 `git`(worktree 用 CLI 較穩) | 不用 `git2` |
-| CLI | `clap`(derive) | |
+| git | 以子處理程序呼叫 `git` (worktree 用 CLI 較穩) | 不用 `git2` |
+| CLI | `clap` (derive) | |
 | 日誌 | `tracing` + `tracing-subscriber` | |
 | id | `uuid` | 時間戳直接用 `SystemTime`，不用 `jiff`／`chrono` |
 | 路徑 | 自行解析 `XDG_*` 環境變數 | 不用 `etcetera`／`directories` |
@@ -507,8 +507,8 @@ ertangle/
 
 **M0 — 骨架可跑 (已完成，見 `crates/`)**
 Cargo workspace + `ertangle-core` 型別 + `ertangle-protocol` 控制 API + daemon (Unix socket、event log、訊息匯流排)
-+ `ertangle-tui`(attach、即時事件、輸入)+ `ertangle` CLI；
-adapter 實作 **PTY 直通** (對任何 agent 都有效)與 **OpenCode ACP** (原生結構化)。
++ `ertangle-tui` (attach、即時事件、輸入) + `ertangle` CLI；
+adapter 實作 **PTY 直通** (對任何 agent 都有效) 與 **OpenCode ACP** (原生結構化)。
 
 M0 已驗證：見 [`VERIFICATION.md`](VERIFICATION.md)。
 
@@ -521,7 +521,7 @@ M1 已驗證：見 [`VERIFICATION.md`](VERIFICATION.md)。
 M1 未完成項 (受環境限制，程式路徑已就緒)：
 - **Codex 回合**：本機無 OpenAI 授權，`turn/start` 回 401；授權後應可直接運作。
 - **ACP 逐項核准實測**：受測的 OpenCode / Antigravity 在預設設定下會自行核准工具，未發出
-  `session/request_permission`；轉發程式路徑已完成但少有机会實測。
+  `session/request_permission`；轉發程式路徑已完成但少有機會實測。
 - **Claude 逐項核准**：`-p` 模式不會穩定發出可轉發的核准請求，留待 M2 以 MCP 權限工具處理。
 
 **M2 — 協作核心 (已完成，見 `crates/ertangle-daemon/src/mcp.rs`)**
@@ -531,10 +531,10 @@ Message bus + task board + **`ertangle mcp` server** + `ertangle` CLI；agent �
 M2 已驗證：見 [`VERIFICATION.md`](VERIFICATION.md)。
 
 **M3 — 工作區與 review (已完成，見 `crates/ertangle-daemon` 與 `crates/ertangle-tui`)**
-worktree 管理 (`ertangle worktrees` / `ertangle gc`)、彩色 diff 視圖 (含未追蹤新檔預覽，`ertangle diff` / TUI `g` 鍵)、行內註解送回 agent (`ertangle review` / TUI `c` 鍵)、自動 commit 並 merge 回主工作區 (`ertangle merge` / TUI `M` 鍵)/ 開 PR (`ertangle pr`)。
+worktree 管理 (`ertangle worktrees` / `ertangle gc`)、彩色 diff 視圖 (含未追蹤新檔預覽，`ertangle diff` / TUI `g` 鍵)、行內註解送回 agent (`ertangle review` / TUI `c` 鍵)、自動 commit 並 merge 回主工作區 (`ertangle merge` / TUI `M` 鍵) / 開 PR (`ertangle pr`)。
 
 **M4 — 打磨 (已完成，見 `crates/ertangle-core`、`crates/ertangle-daemon`、`crates/ertangle-tui`)**
-命令面板 (`/` 或 `Ctrl-P`)、Jump-Anywhere (`Ctrl-K`)、成本/用量追蹤 (`ertangle cost` 與 TUI 標題列)、閒置休眠與自動喚醒 (`SIGSTOP`/`SIGCONT`，`ertangle sleep`/`ertangle wake`/TUI `z` 鍵)、事件重播与增量同步 (`ertangle replay`、`Hello.since`)、Policy 規則引擎 (`policy.toml`)與秘密自動遮罩 (`redact_secrets`)。
+命令面板 (`/` 或 `Ctrl-P`)、Jump-Anywhere (`Ctrl-K`)、成本/用量追蹤 (`ertangle cost` 與 TUI 標題列)、閒置休眠與自動喚醒 (`SIGSTOP`/`SIGCONT`，`ertangle sleep`/`ertangle wake`/TUI `z` 鍵)、事件重播與遞增同步 (`ertangle replay`、`Hello.since`)、Policy 規則引擎 (`policy.toml`) 與秘密自動遮罩 (`redact_secrets`)。
 
 **TUI 檢視區與 Markdown 渲染 (已完成，見 `crates/ertangle-tui/src/markdown.rs`)**
 零相依性 Markdown 渲染器 (標題／粗體／斜體／刪除線／行內程式碼／連結／清單／引言／分隔線／圍籬程式碼／GFM 表格)、
@@ -542,7 +542,7 @@ worktree 管理 (`ertangle worktrees` / `ertangle gc`)、彩色 diff 視圖 (含
 Diff 視圖舊新行號邊欄與 `+N -M` 統計與 `{`/`}` hunk 跳轉、響應式三欄寬度與兩行標題列。
 
 **M5 — 遠端 (已完成，見 `crates/ertangle-daemon` 與 `src/main.rs`)**
-daemon 支援 `--listen <host:port> --token <secret>`(TCP + token 驗證)，client 支援 `--remote <host:port> --token <secret>` (或 `ERTANGLE_REMOTE` / `ERTANGLE_TOKEN` 環境變數)與 SSH attach，讓遠端機器上的 agent 也能被本地 TUI 或 CLI 管理。
+daemon 支援 `--listen <host:port> --token <secret>` (TCP + token 驗證)，client 支援 `--remote <host:port> --token <secret>` (或 `ERTANGLE_REMOTE` / `ERTANGLE_TOKEN` 環境變數) 與 SSH attach，讓遠端機器上的 agent 也能被本地 TUI 或 CLI 管理。
 
 M3–M5 已驗證：見 [`VERIFICATION.md`](VERIFICATION.md)。
 
