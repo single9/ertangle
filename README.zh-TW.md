@@ -1,5 +1,10 @@
 # ertangle — 終端機原生的多 Agent 開發協作環境
 
+[![Crates.io](https://img.shields.io/crates/v/ertangle.svg)](https://crates.io/crates/ertangle)
+[![Crates.io Downloads](https://img.shields.io/crates/d/ertangle.svg)](https://crates.io/crates/ertangle)
+[![GitHub Release](https://img.shields.io/github/v/release/single9/ertangle.svg)](https://github.com/single9/ertangle/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 [English](README.md) | [繁體中文](README.zh-TW.md)
 
 > **讓多個 Coding Agent 在同一個 Repo 內平行工作、自主溝通、互相協同開發的終端機環境**。
@@ -74,7 +79,16 @@ https://github.com/user-attachments/assets/4e86a5cd-e9fb-48d6-a9c8-f78826417eab
 
 ### 1. 安裝
 
-**方式一：下載預編譯執行檔** (從 [Releases](https://github.com/single9/ertangle/releases/latest) 取得，支援 Linux x86_64 / arm64 與 macOS arm64 / x86_64 / universal)
+**方式一：從 [crates.io](https://crates.io/crates/ertangle) 安裝** (需要 Rust 工具鏈，或透過 [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall) 直接取得預編譯執行檔)
+
+```bash
+cargo install ertangle
+
+# 或使用 cargo-binstall 直接安裝預編譯執行檔
+cargo binstall ertangle
+```
+
+**方式二：下載預編譯執行檔** (從 [Releases](https://github.com/single9/ertangle/releases/latest) 取得，支援 Linux x86_64 / arm64 與 macOS arm64 / x86_64 / universal)
 
 ```bash
 # 以 Linux x86_64 為例，其他平台請替換檔名 (ertangle-linux-arm64、ertangle-macos-arm64 等)
@@ -82,16 +96,16 @@ curl -fsSL https://github.com/single9/ertangle/releases/latest/download/ertangle
 install -m 755 ertangle-linux-x86_64 ~/.local/bin/ertangle
 ```
 
-**方式二：直接從 git 安裝** (需要 Rust 工具鏈)
+**方式三：直接從 git 安裝** (最新 `main`，需要 Rust 工具鏈)
 
 ```bash
 cargo install --git https://github.com/single9/ertangle
 
 # 指定版本
-cargo install --git https://github.com/single9/ertangle --tag v1.0.0
+cargo install --git https://github.com/single9/ertangle --tag v1.7.0
 ```
 
-**方式三：從原始碼建置**
+**方式四：從原始碼建置**
 
 ```bash
 git clone https://github.com/single9/ertangle && cd ertangle
