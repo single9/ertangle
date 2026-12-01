@@ -901,13 +901,18 @@ fn complete_arg(app: &mut App) {
     // 用會檢查字元邊界的 common_prefix，避免中文路徑被從 UTF-8 位元組中間截斷。
     let owned: Vec<String> = names.iter().map(|v| (*v).to_string()).collect();
     let common = crate::attach::common_prefix(&owned);
-    let head_len = app.input.len() - cur.len();
-    let mut next = app.input[..head_len].to_string();
+    let head_len = app.input.len().saturating_sub(cur.len());
+    let mut next = app.input.get(..head_len).unwrap_or_default().to_string();
     if names.len() == 1 {
         next.push_str(first);
         next.push(' ');
     } else {
-        next.push_str(&common);
+        // 模糊比對的候選不一定以 `cur` 開頭，此時保留使用者輸入，不要用共同前綴蓋掉。
+        if !common.is_empty() && names.iter().all(|n| n.starts_with(cur.as_str())) {
+            next.push_str(&common);
+        } else {
+            next.push_str(&cur);
+        }
         app.status = format!("候選：{}", names.join(" "));
     }
     app.input = next;

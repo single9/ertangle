@@ -7702,8 +7702,9 @@ fn resume_picker_sorts_by_ended_time_and_shows_summary() {
     for c in "readme".chars() {
         handle_key(&mut app, &mut w, kev(KeyCode::Char(c))).unwrap();
     }
+    // 模糊比對可能也散落命中其他摘要，但連續命中的排在最前面。
     let p = app.picker.as_ref().unwrap();
-    assert_eq!(p.visible().len(), 1);
+    assert!(!p.visible().is_empty());
     assert_eq!(p.visible()[0].1, "ses_early");
 }
 
@@ -8177,4 +8178,191 @@ fn t112_projects_sorted_by_most_recently_opened() {
         .map(|(_, n, _, _)| n)
         .collect();
     assert_eq!(names, vec!["gamma", "alpha", "beta"]);
+}
+
+fn model_test_app() -> App {
+    let mut app = sample_app(&[]);
+    if let Some(s) = app.state.sessions.get_mut("ses_test") {
+        s.kind = AgentKind::ClaudeCode;
+        s.model = Some("opus".into());
+    }
+    app.selected = 0;
+    app
+}
+
+fn model_picker(items: &[&str], filter: &str) -> crate::menu::Picker {
+    crate::menu::Picker {
+        stage: crate::menu::PickStage::Agent,
+        resume_scope: Default::default(),
+        title: "t".into(),
+        items: items
+            .iter()
+            .map(|v| (v.to_string(), v.to_string()))
+            .collect(),
+        filter: filter.into(),
+        filter_cursor: filter.chars().count(),
+        cursor: 0,
+        pending: None,
+        loading: false,
+        group_effort: false,
+        variants: Default::default(),
+        load_error: None,
+    }
+}
+
+fn read_peer(peer: &mut std::os::unix::net::UnixStream) -> String {
+    use std::io::Read;
+    let mut bytes = [0u8; 4096];
+    let n = peer.read(&mut bytes).unwrap_or(0);
+    String::from_utf8_lossy(&bytes[..n]).to_string()
+}
+
+#[test]
+fn fuzzy_score_matches_subsequences_case_insensitively() {
+    use crate::menu::fuzzy_score;
+    assert_eq!(fuzzy_score("", "anything"), Some(0));
+    assert!(fuzzy_score("g25p", "gemini-2.5-pro").is_some());
+    assert!(fuzzy_score("son4", "claude-sonnet-4-5").is_some());
+    assert!(fuzzy_score("OPUS", "claude-opus-5-5").is_some());
+    assert_eq!(fuzzy_score("xyz", "claude-opus-5-5"), None);
+    // 順序不對就不算符合。
+    assert_eq!(fuzzy_score("po", "op"), None);
+}
+
+#[test]
+fn fuzzy_score_ranks_tighter_matches_higher() {
+    use crate::menu::fuzzy_score;
+    let exact = fuzzy_score("opus", "opus").unwrap();
+    let prefix = fuzzy_score("opus", "opus-plan").unwrap();
+    let substring = fuzzy_score("opus", "claude-opus-5-5").unwrap();
+    let scattered = fuzzy_score("opus", "o-p-u-s").unwrap();
+    assert!(exact > prefix, "{exact} > {prefix}");
+    assert!(prefix > substring, "{prefix} > {substring}");
+    assert!(substring > scattered, "{substring} > {scattered}");
+    // 字詞開頭的命中優先於散落在字中間的命中。
+    let boundary = fuzzy_score("cs", "claude-sonnet").unwrap();
+    let inner = fuzzy_score("cs", "xcxxsx").unwrap();
+    assert!(boundary > inner, "{boundary} > {inner}");
+}
+
+#[test]
+fn picker_visible_fuzzy_filters_and_sorts_by_score() {
+    let p = model_picker(&["o-p-u-s", "claude-opus-5-5", "gpt-5", "opus"], "opus");
+    let vis: Vec<&str> = p.visible().iter().map(|(_, v)| v.as_str()).collect();
+    assert_eq!(vis, ["opus", "claude-opus-5-5", "o-p-u-s"]);
+
+    let p = model_picker(&["gpt-5", "gemini-2.5-pro", "gemini-2.5-flash"], "g25p");
+    let vis: Vec<&str> = p.visible().iter().map(|(_, v)| v.as_str()).collect();
+    assert_eq!(vis, ["gemini-2.5-pro"]);
+
+    // 空白過濾字維持原順序。
+    let p = model_picker(&["b", "a", "c"], "  ");
+    let vis: Vec<&str> = p.visible().iter().map(|(_, v)| v.as_str()).collect();
+    assert_eq!(vis, ["b", "a", "c"]);
+}
+
+#[test]
+fn space_s_m_opens_model_switcher_and_enter_sends_session_config() {
+    let mut app = model_test_app();
+    let (mut w, mut peer) = pair_writer();
+    for c in [' ', 's', 'm'] {
+        handle_key(&mut app, &mut w, kev(KeyCode::Char(c))).unwrap();
+    }
+    assert_eq!(app.mode, Mode::Pick);
+    let p = app.picker.as_ref().unwrap();
+    assert!(matches!(
+        p.stage,
+        crate::menu::PickStage::SwitchModel { .. }
+    ));
+    assert!(p.items.iter().all(|(_, v)| !v.is_empty()));
+    // 游標預先停在目前的 model 上。
+    assert_eq!(p.items[p.cursor].1, "opus");
+
+    for c in "son46".chars() {
+        handle_key(&mut app, &mut w, kev(KeyCode::Char(c))).unwrap();
+    }
+    let first = app.picker.as_ref().unwrap().visible()[0].1.clone();
+    assert_eq!(first, "claude-sonnet-4-6");
+    handle_key(&mut app, &mut w, kev(KeyCode::Enter)).unwrap();
+    assert_eq!(app.mode, Mode::Normal);
+    assert!(app.picker.is_none());
+    let sent = read_peer(&mut peer);
+    assert!(
+        sent.contains("session_config") && sent.contains("claude-sonnet-4-6"),
+        "got {sent}"
+    );
+}
+
+#[test]
+fn model_command_without_args_opens_picker_and_accepts_custom_name() {
+    let mut app = model_test_app();
+    let (mut w, mut peer) = pair_writer();
+    execute_command(&mut app, &mut w, "model").unwrap();
+    assert_eq!(app.mode, Mode::Pick);
+    assert!(matches!(
+        app.picker.as_ref().unwrap().stage,
+        crate::menu::PickStage::SwitchModel { .. }
+    ));
+    for c in "zzq-custom".chars() {
+        handle_key(&mut app, &mut w, kev(KeyCode::Char(c))).unwrap();
+    }
+    assert!(app.picker.as_ref().unwrap().visible().is_empty());
+    handle_key(&mut app, &mut w, kev(KeyCode::Enter)).unwrap();
+    assert!(app.picker.is_none());
+    let sent = read_peer(&mut peer);
+    assert!(sent.contains("zzq-custom"), "got {sent}");
+}
+
+#[test]
+fn model_switcher_requires_selected_session() {
+    let mut app = test_app();
+    crate::menu::start_model_picker(&mut app);
+    assert!(app.picker.is_none());
+    assert!(!app.status.is_empty());
+}
+
+#[test]
+fn model_arg_candidates_use_fuzzy_matching() {
+    let app = model_test_app();
+    let (cur, cands) = crate::commands::arg_candidates(&app, ":model son46").unwrap();
+    assert_eq!(cur, "son46");
+    assert_eq!(
+        cands.first().map(|(v, _)| v.as_str()),
+        Some("claude-sonnet-4-6")
+    );
+    let (_, cands) = crate::commands::arg_candidates(&app, ":set model son46").unwrap();
+    assert_eq!(
+        cands.first().map(|(v, _)| v.as_str()),
+        Some("claude-sonnet-4-6")
+    );
+    // 其他命令維持前綴比對。
+    let (_, cands) = crate::commands::arg_candidates(&app, ":effort ih").unwrap();
+    assert!(cands.is_empty());
+}
+
+#[test]
+fn model_tab_completion_keeps_query_on_fuzzy_multi_match() {
+    let mut app = model_test_app();
+    app.mode = Mode::Command;
+    app.input = "model son46".into();
+    app.input_cursor = app.input.chars().count();
+    crate::input::complete_command_for_test(&mut app);
+    let (_, cands) = crate::commands::arg_candidates(&app, "model son46").unwrap();
+    if cands.len() == 1 {
+        assert_eq!(app.input, "model claude-sonnet-4-6 ");
+    } else {
+        assert_eq!(app.input, "model son46");
+        assert!(app.status.contains("claude-sonnet-4-6"));
+    }
+
+    // 多個模糊候選時不能把輸入清掉。
+    app.input = "model son".into();
+    app.input_cursor = app.input.chars().count();
+    crate::input::complete_command_for_test(&mut app);
+    assert!(app.input.starts_with("model "), "got {}", app.input);
+    assert!(
+        app.input.len() > "model ".len(),
+        "query was wiped: {}",
+        app.input
+    );
 }

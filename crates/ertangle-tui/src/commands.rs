@@ -315,7 +315,7 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "model",
-        ertangle_core::tr_noop!("[名稱]  切換選取 session 的 model (下一回合起生效)；不帶參數列出目前與可選項"),
+        ertangle_core::tr_noop!("[名稱]  切換選取 session 的 model (下一回合起生效)；不帶參數開啟可模糊搜尋的選擇器"),
     ),
     (
         "effort",
@@ -1522,6 +1522,10 @@ fn session_config_command(
     verb: &str,
     rest: &str,
 ) -> Result<()> {
+    if verb == "model" && rest.is_empty() {
+        crate::menu::start_model_picker(app);
+        return Ok(());
+    }
     let Some(id) = app.selected_id() else {
         app.status = tr!("沒有選取的 session");
         return Ok(());
@@ -1529,29 +1533,13 @@ fn session_config_command(
     let Some(sess) = app.state.sessions.get(&id).cloned() else {
         return Ok(());
     };
+    // `:model` 不帶參數已在上面改開選擇器，這裡只剩 `:effort`。
     if rest.is_empty() {
-        app.status = if verb == "model" {
-            let choices: Vec<String> = crate::menu::model_choices(&sess.kind)
-                .into_iter()
-                .filter(|(_, v)| !v.is_empty())
-                .map(|(_, v)| v)
-                .collect();
-            tr!(
-                "model：{current}　可選：{choices}",
-                current = sess.model.clone().unwrap_or_else(|| tr!("(未回報)")),
-                choices = if choices.is_empty() {
-                    tr!("(用 :model <名稱> 直接指定)")
-                } else {
-                    choices.join(", ")
-                }
-            )
-        } else {
-            tr!(
-                "effort：{current}　可選：{choices}",
-                current = sess.effort.clone().unwrap_or_else(|| tr!("(預設)")),
-                choices = ertangle_adapter::EFFORT_LEVELS.join(", ")
-            )
-        };
+        app.status = tr!(
+            "effort：{current}　可選：{choices}",
+            current = sess.effort.clone().unwrap_or_else(|| tr!("(預設)")),
+            choices = ertangle_adapter::EFFORT_LEVELS.join(", ")
+        );
         return Ok(());
     }
     let value = rest.to_string();
@@ -1891,6 +1879,15 @@ pub(crate) fn arg_candidates(app: &App, input: &str) -> Option<(String, Vec<(Str
             .map(|l| (l.to_string(), tr!("推理強度")))
             .collect()
     };
+    // model 名稱很長，改用模糊比對 (例如 `son4` 找到 `claude-sonnet-4-5`)。
+    let fuzzy = match verb {
+        "model" => words.is_empty(),
+        "set" => words
+            .iter()
+            .filter(|w| **w != "--repo")
+            .eq(["model"].iter()),
+        _ => false,
+    };
     let list: Vec<(String, String)> = match verb {
         "model" if words.is_empty() => models(&kind),
         "skill" if words.is_empty() => vec![
@@ -1966,10 +1963,22 @@ pub(crate) fn arg_candidates(app: &App, input: &str) -> Option<(String, Vec<(Str
         _ if words.is_empty() => subcommand_candidates(verb),
         _ => Vec::new(),
     };
-    let out: Vec<(String, String)> = list
-        .into_iter()
-        .filter(|(v, _)| v.starts_with(cur))
-        .collect();
+    let out: Vec<(String, String)> = if fuzzy && !cur.is_empty() {
+        let mut scored: Vec<(i32, (String, String))> = list
+            .into_iter()
+            .filter_map(|(v, desc)| {
+                let score =
+                    crate::menu::fuzzy_score(cur, &v).max(crate::menu::fuzzy_score(cur, &desc))?;
+                Some((score, (v, desc)))
+            })
+            .collect();
+        scored.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
+        scored.into_iter().map(|(_, item)| item).collect()
+    } else {
+        list.into_iter()
+            .filter(|(v, _)| v.starts_with(cur))
+            .collect()
+    };
     Some((cur.to_string(), out))
 }
 

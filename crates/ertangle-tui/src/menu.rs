@@ -124,7 +124,7 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
                 it(
                     'm',
                     ertangle_core::tr_noop!("切換 model (執行中)"),
-                    Act::Prefill(Mode::Command, "model "),
+                    Act::Cmd("model"),
                 ),
                 it(
                     'e',
@@ -338,6 +338,11 @@ pub(crate) enum ResumeScope {
 pub(crate) enum PickStage {
     Agent,
     Model(AgentKind),
+    /// Switch the model of a running session (`Space s m` / `:model`).
+    SwitchModel {
+        session: SessionId,
+        kind: AgentKind,
+    },
     HandoffRole {
         kind: AgentKind,
         model: Option<String>,
@@ -511,6 +516,7 @@ impl Picker {
         match self.stage {
             PickStage::Directory { .. } => tr!("輸入過濾資料夾，~ 回家目錄"),
             PickStage::Project => tr!("輸入過濾專案，或直接輸入路徑"),
+            PickStage::SwitchModel { .. } => tr!("模糊搜尋 model，或直接輸入名稱"),
             PickStage::ConfirmResumePrompt { .. } | PickStage::NoSessionPrompt { .. } => {
                 tr!("選擇以確認或取消")
             }
@@ -522,6 +528,7 @@ impl Picker {
     pub(crate) fn hint(&self) -> Option<String> {
         match &self.stage {
             PickStage::Directory { .. } => Some(tr!("Enter 進入／選取 · Esc 取消")),
+            PickStage::SwitchModel { .. } => Some(tr!("Enter 切換 · Esc 取消")),
             PickStage::ConfirmResumePrompt { .. } | PickStage::NoSessionPrompt { .. } => {
                 Some(tr!("Enter 選擇 · Esc 取消"))
             }
@@ -595,7 +602,7 @@ impl Picker {
                         }
                     }
                 }
-                if let PickStage::Model(k) = &self.stage {
+                if let PickStage::Model(k) | PickStage::SwitchModel { kind: k, .. } = &self.stage {
                     let cached: Vec<(String, String)> = self
                         .items
                         .iter()
@@ -615,26 +622,102 @@ impl Picker {
         }
     }
 
+    /// Items matching the filter. An empty filter keeps the original order; otherwise items
+    /// are fuzzy-matched (see [`fuzzy_score`]) and sorted stably by descending score.
     pub(crate) fn visible(&self) -> Vec<&(String, String)> {
-        let f = self.filter.to_ascii_lowercase();
+        let f = self.filter.trim();
+        if f.is_empty() {
+            return self.items.iter().collect();
+        }
         // 資料夾瀏覽器：過濾只比對子資料夾名稱 (捷徑列的說明文字含路徑，會誤中)，
         // 有過濾字時捷徑列先隱藏。
-        if matches!(self.stage, PickStage::Directory { .. }) && !f.is_empty() {
-            return self
-                .items
-                .iter()
-                .filter(|(_, v)| !is_directory_shortcut(v) && v.to_ascii_lowercase().contains(&f))
-                .collect();
-        }
-        self.items
+        let directory = matches!(self.stage, PickStage::Directory { .. });
+        let mut scored: Vec<(i32, &(String, String))> = self
+            .items
             .iter()
-            .filter(|(label, value)| {
-                f.is_empty()
-                    || label.to_ascii_lowercase().contains(&f)
-                    || value.to_ascii_lowercase().contains(&f)
+            .filter_map(|item| {
+                let (label, value) = item;
+                let score = if directory {
+                    if is_directory_shortcut(value) {
+                        return None;
+                    }
+                    fuzzy_score(f, value)
+                } else {
+                    fuzzy_score(f, label).max(fuzzy_score(f, value))
+                };
+                score.map(|s| (s, item))
             })
-            .collect()
+            .collect();
+        scored.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
+        scored.into_iter().map(|(_, item)| item).collect()
     }
+}
+
+/// Score tiers keep exact > prefix > substring > scattered subsequence matches.
+const SCORE_EXACT: i32 = 1_000_000;
+const SCORE_PREFIX: i32 = 800_000;
+const SCORE_SUBSTRING: i32 = 600_000;
+const SCORE_SUBSEQUENCE_MAX: i32 = 500_000;
+
+fn is_word_boundary(c: char) -> bool {
+    matches!(c, '-' | '_' | '/' | '.' | ':' | ' ' | '(')
+}
+
+fn small_i32(n: usize) -> i32 {
+    i32::try_from(n).unwrap_or(i32::MAX).min(10_000)
+}
+
+/// Case-insensitive fuzzy match of `query` against `text`.
+///
+/// Returns `None` unless every char of `query` appears in `text` in order. Higher scores mean
+/// tighter matches: exact > prefix > contiguous substring > subsequence, where subsequence
+/// matches earn bonuses for word-boundary and consecutive hits and lose points for gaps and
+/// text length. An empty query matches everything with `Some(0)`.
+pub(crate) fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
+    let q = query.to_lowercase();
+    if q.is_empty() {
+        return Some(0);
+    }
+    let t = text.to_lowercase();
+    let len_penalty = small_i32(t.chars().count());
+    if t == q {
+        return Some(SCORE_EXACT);
+    }
+    if t.starts_with(&q) {
+        return Some(SCORE_PREFIX - len_penalty);
+    }
+    if let Some(pos) = t.find(&q) {
+        let before = t.get(..pos).unwrap_or_default();
+        let boundary = before.chars().last().is_none_or(is_word_boundary);
+        let bonus = if boundary { 1_000 } else { 0 };
+        let pos_penalty = small_i32(before.chars().count()).saturating_mul(10);
+        return Some(SCORE_SUBSTRING + bonus - pos_penalty - len_penalty);
+    }
+    let mut wanted = q.chars().peekable();
+    let mut score: i32 = 0;
+    let mut prev: Option<char> = None;
+    let mut last_match: Option<usize> = None;
+    for (i, c) in t.chars().enumerate() {
+        let Some(&want) = wanted.peek() else { break };
+        if c == want {
+            score = score.saturating_add(10);
+            if prev.is_none_or(is_word_boundary) {
+                score = score.saturating_add(30);
+            }
+            match last_match {
+                Some(l) if l.saturating_add(1) == i => score = score.saturating_add(20),
+                Some(l) => score = score.saturating_sub(small_i32(i.saturating_sub(l))),
+                None => score = score.saturating_sub(small_i32(i)),
+            }
+            last_match = Some(i);
+            wanted.next();
+        }
+        prev = Some(c);
+    }
+    if wanted.peek().is_some() {
+        return None;
+    }
+    Some(score.min(SCORE_SUBSEQUENCE_MAX).saturating_sub(len_penalty))
 }
 
 type LiveModelsCache = std::sync::RwLock<std::collections::HashMap<String, Vec<(String, String)>>>;
@@ -731,6 +814,63 @@ pub(crate) fn start_handoff_picker(app: &mut App) {
     if let Some(p) = app.picker.as_mut() {
         p.title = tr!("交接給哪個 agent");
     }
+}
+
+/// `Space s m`／`:model`：以可模糊搜尋的清單切換選取 session 的 model。
+pub(crate) fn start_model_picker(app: &mut App) {
+    let Some((session, sess)) = app
+        .selected_id()
+        .and_then(|id| app.state.sessions.get(&id).map(|s| (id, s)))
+    else {
+        app.status = tr!("沒有選取的 session");
+        return;
+    };
+    let kind = sess.kind.clone();
+    let current = sess.model.clone();
+    let items: Vec<(String, String)> = model_choices(&kind)
+        .into_iter()
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+    let cursor = current
+        .as_deref()
+        .and_then(|m| items.iter().position(|(_, v)| v == m))
+        .unwrap_or(0);
+    let title = tr!(
+        "{agent} 切換 model (目前：{current})",
+        agent = kind.id(),
+        current = current.unwrap_or_else(|| tr!("(未回報)"))
+    );
+    let mut picker = Picker {
+        stage: PickStage::SwitchModel {
+            session,
+            kind: kind.clone(),
+        },
+        resume_scope: ResumeScope::default(),
+        title,
+        items,
+        filter: String::new(),
+        filter_cursor: 0,
+        cursor,
+        pending: None,
+        loading: false,
+        group_effort: false,
+        variants: Default::default(),
+        load_error: None,
+    };
+    if matches!(
+        kind,
+        AgentKind::OpenCode | AgentKind::Antigravity | AgentKind::Codex
+    ) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // 選擇器已關閉時接收端不存在，送不出去就忽略。
+            let _ = tx.send(ertangle_adapter::models::query_raw_models_detailed(&kind));
+        });
+        picker.pending = Some(rx);
+        picker.loading = true;
+    }
+    app.picker = Some(picker);
+    app.mode = Mode::Pick;
 }
 
 /// 開啟問題選擇器；若問題屬於某個 group，會一併帶入同 session 同 group 的其他問題，
@@ -2237,6 +2377,31 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                         );
                         app.spawn_variants.clear();
                     }
+                }
+                PickStage::SwitchModel { session, .. } => {
+                    let value = match chosen.filter(|v| !v.is_empty()) {
+                        Some(v) => v,
+                        None if !custom.is_empty() => custom,
+                        None => {
+                            app.status = tr!("沒有符合的 model");
+                            return Ok(());
+                        }
+                    };
+                    app.picker = None;
+                    app.mode = Mode::Normal;
+                    crate::send(
+                        writer,
+                        &ertangle_protocol::Request::SessionConfig {
+                            session,
+                            model: Some(value.clone()),
+                            effort: None,
+                        },
+                    )?;
+                    app.status = tr!(
+                        "切換 {verb} → {value} (下一回合起生效)",
+                        verb = "model",
+                        value = value
+                    );
                 }
                 PickStage::Playbook => {
                     let Some(name) = chosen.filter(|n| !n.is_empty()) else {

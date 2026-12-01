@@ -2493,7 +2493,7 @@ msgstr ""
 msgid "已送出 prompt"
 msgstr ""
 
-#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/ps.rs
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/ps.rs
 msgid "沒有選取的 session"
 msgstr ""
 
@@ -2578,7 +2578,7 @@ msgid "[force]  重設選取 session 的上下文 (同一個 id、worktree 與�
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "[名稱]  切換選取 session 的 model (下一回合起生效)；不帶參數列出目前與可選項"
+msgid "[名稱]  切換選取 session 的 model (下一回合起生效)；不帶參數開啟可模糊搜尋的選擇器"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -2982,18 +2982,6 @@ msgid "已拒絕"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "model：{current}　可選：{choices}"
-msgstr ""
-
-#: crates/ertangle-tui/src/commands.rs
-msgid "(未回報)"
-msgstr ""
-
-#: crates/ertangle-tui/src/commands.rs
-msgid "(用 :model <名稱> 直接指定)"
-msgstr ""
-
-#: crates/ertangle-tui/src/commands.rs
 msgid "effort：{current}　可選：{choices}"
 msgstr ""
 
@@ -3001,7 +2989,7 @@ msgstr ""
 msgid "(預設)"
 msgstr ""
 
-#: crates/ertangle-tui/src/commands.rs
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs
 msgid "切換 {verb} → {value} (下一回合起生效)"
 msgstr ""
 
@@ -4303,6 +4291,10 @@ msgid "輸入過濾專案，或直接輸入路徑"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
+msgid "模糊搜尋 model，或直接輸入名稱"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
 msgid "選擇以確認或取消"
 msgstr ""
 
@@ -4315,11 +4307,23 @@ msgid "Enter 進入／選取 · Esc 取消"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
+msgid "Enter 切換 · Esc 取消"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
 msgid "Enter 選擇 · Esc 取消"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "交接給哪個 agent"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "{agent} 切換 model (目前：{current})"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "(未回報)"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/tests.rs crates/ertangle-tui/src/tests.rs crates/ertangle-tui/src/tests.rs crates/ertangle-tui/src/tests.rs
@@ -4448,6 +4452,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "已要求交接給 {target} (角色：{role})"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "沒有符合的 model"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
