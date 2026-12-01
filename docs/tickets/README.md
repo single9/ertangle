@@ -117,6 +117,8 @@
 | [T110](T110-tui-sidebar-projects-sessions-redesign.md) | TUI: split left sidebar into `Projects` and `Sessions` panels and polish row density (已完成) | P2 | T85, T87 |
 | [T111](T111-collab-delegation-setting-and-settings-scroll.md) | Configurable coordinator delegation (`[collab] delegation`) and tabbed Settings panel (已完成) | P2 | T11, T47 |
 | [T112](T112-tui-compact-project-switcher-and-picker-mouse.md) | TUI compact project switcher and mouse-enabled project picker (已完成) | P2 | T110 |
+| [T113](T113-copilot-cli-support.md) | Native GitHub Copilot CLI support via ACP | P2 | T11, T14, T26, T109 |
+| [T114](T114-docs-zh-tw-cli-and-config.md) | Add Traditional Chinese translations for `docs/CLI.md` and `docs/CONFIG.md` | P3 | — |
 
 ## Language convention
 
