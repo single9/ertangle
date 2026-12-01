@@ -28,6 +28,8 @@ footer = """
 trim = true
 postprocessors = [
     { pattern = '<REPO>', replace = "https://github.com/single9/ertangle" },
+    # Wrap bare @mentions in backticks so GitHub does not treat tokens like `@directory` as user mentions/contributors.
+    { pattern = '(^|\s)(@[A-Za-z0-9_-]+)', replace = "${1}`${2}`" },
 ]
 
 [git]

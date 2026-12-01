@@ -18,7 +18,7 @@ All notable changes to this project will be documented in this file.
 - *(adapter)* Wait for all elicitation answers and parse items oneOf options
 - *(web,core)* Fix web session spawn, allow empty initial prompt, add role selector and enum aliases (T109)
 - *(web,core)* Normalize open_code alias in web UI and AgentKind parse
-- *(tui)* Treat leading @directory paths as prompts, not bus messages
+- *(tui)* Treat leading `@directory` paths as prompts, not bus messages
 - *(tui)* Keep active project visible and sort Projects by recently opened
 - *(tui)* Group Antigravity effort variants in SwitchModel picker
 
