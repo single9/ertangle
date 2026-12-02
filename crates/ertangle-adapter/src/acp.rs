@@ -1068,6 +1068,29 @@ fn pick_effort_option(new: &Value, wanted: &str) -> Result<(String, String)> {
     Ok((id, wanted.to_string()))
 }
 
+/// Extra CLI flags passed to `copilot --acp` on fresh session startup.
+///
+/// Copilot CLI rejects `--model auto` unless `--reasoning-effort none` is also set
+/// (it otherwise applies a default reasoning effort and fails `session/new`).
+fn copilot_cli_args(spec: &SessionSpec) -> Vec<String> {
+    if spec.kind != ertangle_core::AgentKind::Copilot || spec.resume.is_some() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    if let Some(m) = &spec.model {
+        out.push("--model".to_string());
+        out.push(m.clone());
+    }
+    if spec.model.as_deref() == Some("auto") {
+        out.push("--reasoning-effort".to_string());
+        out.push("none".to_string());
+    } else if let Some(e) = &spec.effort {
+        out.push("--reasoning-effort".to_string());
+        out.push(e.clone());
+    }
+    out
+}
+
 pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentControl>> {
     let (default_prog, args) = spec
         .kind
@@ -1081,15 +1104,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
 
     let mut cmd = Command::new(&prog);
     cmd.args(args);
-    if spec.kind == ertangle_core::AgentKind::Copilot && spec.resume.is_none() {
-        // Copilot CLI accepts --model / --reasoning-effort on startup even when configOptions omits them.
-        if let Some(m) = &spec.model {
-            cmd.arg("--model").arg(m);
-        }
-        if let Some(e) = &spec.effort {
-            cmd.arg("--reasoning-effort").arg(e);
-        }
-    }
+    cmd.args(copilot_cli_args(&spec));
     cmd.args(&spec.args)
         .current_dir(&spec.cwd)
         .stdin(Stdio::piped())
@@ -1565,6 +1580,71 @@ mod model_tests {
         assert!(!has_model_option(&copilot_new));
         assert!(!has_effort_option(&copilot_new));
         assert!(has_model_option(&new));
+    }
+
+    #[test]
+    fn copilot_cli_args_forces_reasoning_effort_none_for_auto_model() {
+        let base = SessionSpec {
+            id: "s".into(),
+            kind: ertangle_core::AgentKind::Copilot,
+            cwd: std::env::temp_dir(),
+            transport: ertangle_protocol::Transport::Structured,
+            bin: None,
+            args: vec![],
+            model: None,
+            effort: None,
+            allowed_tools: vec![],
+            disallowed_tools: vec![],
+            read_only: false,
+            sandbox: None,
+            env: vec![],
+            permission: ertangle_core::PermissionPolicy::Auto,
+            mcp_exe: None,
+            system_append: None,
+            initial_prompt: None,
+            initial_attachments: vec![],
+            resume: None,
+            cols: 80,
+            rows: 24,
+        };
+
+        assert!(copilot_cli_args(&base).is_empty());
+
+        let auto_no_effort = SessionSpec {
+            model: Some("auto".into()),
+            ..base.clone()
+        };
+        assert_eq!(
+            copilot_cli_args(&auto_no_effort),
+            vec!["--model", "auto", "--reasoning-effort", "none"]
+        );
+
+        let auto_with_effort = SessionSpec {
+            model: Some("auto".into()),
+            effort: Some("medium".into()),
+            ..base.clone()
+        };
+        assert_eq!(
+            copilot_cli_args(&auto_with_effort),
+            vec!["--model", "auto", "--reasoning-effort", "none"]
+        );
+
+        let explicit_model = SessionSpec {
+            model: Some("claude-sonnet-4.5".into()),
+            effort: Some("high".into()),
+            ..base.clone()
+        };
+        assert_eq!(
+            copilot_cli_args(&explicit_model),
+            vec!["--model", "claude-sonnet-4.5", "--reasoning-effort", "high"]
+        );
+
+        let resumed = SessionSpec {
+            model: Some("auto".into()),
+            resume: Some("prev".into()),
+            ..base
+        };
+        assert!(copilot_cli_args(&resumed).is_empty());
     }
 
     #[test]
