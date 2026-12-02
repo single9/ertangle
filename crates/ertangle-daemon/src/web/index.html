@@ -1564,9 +1564,9 @@
     }
     .segmented-grid::-webkit-scrollbar { display: none; }
     .seg-btn {
-      flex: 1;
+      flex: 1 0 auto;
       min-width: 60px;
-      padding: 6px 10px;
+      padding: 6px 12px;
       border: none;
       background: transparent;
       color: var(--text-dim);
@@ -1602,6 +1602,8 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 10px;
+      min-width: 0;
       cursor: pointer;
       transition: border-color 0.15s, background 0.15s;
     }
@@ -1614,14 +1616,21 @@
       font-weight: 600;
       font-family: var(--font-mono);
       color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .model-desc-text {
       font-size: 11px;
       color: var(--text-dim);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .model-check {
       color: var(--cyan);
       font-size: 14px;
+      flex-shrink: 0;
       display: none;
     }
     .model-card.active .model-check { display: block; }
@@ -2009,8 +2018,11 @@
 
         <!-- 專案工作區選擇 -->
         <div class="form-group">
-          <label class="form-label">所屬專案 (工作目錄)</label>
-          <div class="segmented-grid" id="new-project-segments"></div>
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <label class="form-label">所屬專案 (工作目錄)</label>
+            <span style="font-size:11px; color:var(--cyan); cursor:pointer;" onclick="toggleCustomProjectInput()">自訂路徑…</span>
+          </div>
+          <div class="model-card-list" id="new-project-list"></div>
           <input id="new-cwd-custom" class="sheet-input" style="display:none; margin-top:4px;" placeholder="手動輸入工作目錄路徑">
         </div>
 
@@ -5247,12 +5259,31 @@
       }
     }
 
+    function toggleCustomProjectInput() {
+      const input = document.getElementById("new-cwd-custom");
+      const isShown = input.style.display === "block";
+      input.style.display = isShown ? "none" : "block";
+      if (!isShown) {
+        input.focus();
+        input.oninput = () => {
+          const val = input.value.trim();
+          newSessionState.cwd = val;
+          if (val) {
+            document.querySelectorAll("#new-project-list .model-card").forEach(b => b.classList.remove("active"));
+          }
+        };
+      }
+    }
+
     function openNewSessionSheet() {
       document.getElementById("new-label").value = "";
       document.getElementById("new-budget").value = "";
       document.getElementById("new-prompt").value = "";
       document.getElementById("new-worktree").checked = false;
       document.getElementById("new-model-custom").style.display = "none";
+      const cwdCustom = document.getElementById("new-cwd-custom");
+      cwdCustom.style.display = "none";
+      cwdCustom.value = "";
       newSessionState.kind = "opencode";
       newSessionState.role = "";
       newSessionState.model = "";
@@ -5264,19 +5295,28 @@
       roleSegs.forEach(b => b.classList.remove("active"));
       if (roleSegs[0]) roleSegs[0].classList.add("active");
 
-      // 渲染專案選擇分段按鈕
-      const projectSegs = document.getElementById("new-project-segments");
+      // 渲染專案選擇清單卡片 (避免橫向分段按鈕文字重疊或截斷)
+      const projectList = document.getElementById("new-project-list");
       const projects = getAllProjects();
-      projectSegs.innerHTML = `<button class="seg-btn active" data-root="">預設目錄</button>` +
-        projects.map(p => `<button class="seg-btn" data-root="${escapeHtml(p.root)}">${escapeHtml(p.name)}</button>`).join("");
-      projectSegs.onclick = ev => {
-        const b = ev.target.closest("[data-root]");
-        if (b) setNewProject(b.dataset.root, b);
+      const renderProjCard = (root, title, desc, active) => `
+        <div class="model-card ${active ? "active" : ""}" data-root="${escapeHtml(root)}" title="${escapeHtml(desc)}">
+          <div style="min-width:0; flex:1;">
+            <div class="model-id-text">${escapeHtml(title)}</div>
+            <div class="model-desc-text">${escapeHtml(desc)}</div>
+          </div>
+          <span class="model-check">✓</span>
+        </div>
+      `;
+      projectList.innerHTML = renderProjCard("", "預設目錄", "使用 daemon 預設工作目錄", true) +
+        projects.map(p => renderProjCard(p.root, p.name, p.root, false)).join("");
+      projectList.onclick = ev => {
+        const card = ev.target.closest("[data-root]");
+        if (card) setNewProject(card.dataset.root, card);
       };
       const sc = curScope();
       if (sc !== "all") {
-        const b = Array.from(projectSegs.children).find(x => x.dataset.root === sc);
-        if (b) setNewProject(sc, b);
+        const card = Array.from(projectList.children).find(x => x.dataset.root === sc);
+        if (card) setNewProject(sc, card);
       }
 
       const segs = document.querySelectorAll("#new-kind-segments .seg-btn");
@@ -5287,10 +5327,15 @@
       openSheet("sheet-new-session");
     }
 
-    function setNewProject(root, btnEl) {
-      document.querySelectorAll("#new-project-segments .seg-btn").forEach(b => b.classList.remove("active"));
-      btnEl.classList.add("active");
+    function setNewProject(root, cardEl) {
+      document.querySelectorAll("#new-project-list .model-card").forEach(b => b.classList.remove("active"));
+      cardEl.classList.add("active");
       newSessionState.cwd = root || "";
+      const cwdCustom = document.getElementById("new-cwd-custom");
+      if (cwdCustom) {
+        cwdCustom.style.display = "none";
+        cwdCustom.value = "";
+      }
     }
 
     function submitDetailedSession() {

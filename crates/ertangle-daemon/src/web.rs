@@ -1567,6 +1567,15 @@ mod tests {
         assert!(INDEX_HTML.contains("class=\"quota-bar-track\""));
     }
 
+    /// Web UI new-session project selector uses scrollable card list and non-shrinking segmented buttons.
+    #[test]
+    fn web_new_session_project_card_list_and_non_shrinking_segments() {
+        assert!(INDEX_HTML.contains("id=\"new-project-list\""));
+        assert!(INDEX_HTML.contains("function toggleCustomProjectInput()"));
+        assert!(INDEX_HTML.contains("flex: 1 0 auto;"));
+        assert!(!INDEX_HTML.contains("id=\"new-project-segments\""));
+    }
+
     mod hex {
         pub fn encode(bytes: [u8; 20]) -> String {
             bytes.iter().map(|b| format!("{b:02x}")).collect()
