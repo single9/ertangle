@@ -618,6 +618,9 @@ pub(crate) fn serve_file_with_home<W: Write>(
             }
         }
     }
+    if let Ok(c) = std::env::temp_dir().canonicalize() {
+        image_only_roots.push(c);
+    }
 
     let resolved_path = match resolved_path.canonicalize() {
         Ok(c) => c,
@@ -1574,6 +1577,51 @@ mod tests {
         assert!(INDEX_HTML.contains("function toggleCustomProjectInput()"));
         assert!(INDEX_HTML.contains("flex: 1 0 auto;"));
         assert!(!INDEX_HTML.contains("id=\"new-project-segments\""));
+    }
+
+    /// serve_file_with_home allows image files under system temp_dir (e.g. Playwright screenshots in /tmp)
+    /// while still blocking non-image files under temp_dir.
+    #[test]
+    fn test_serve_file_allows_temp_dir_images_only() {
+        let test_base = ertangle_test_support::temp_dir("ertangle_test_tmp_img");
+        let fake_home = test_base.join("home");
+        std::fs::create_dir_all(&fake_home).unwrap();
+        let shot = test_base.join("shot.png");
+        let note = test_base.join("note.txt");
+        std::fs::write(&shot, b"\x89PNG\r\n\x1a\n").unwrap();
+        std::fs::write(&note, b"secret").unwrap();
+
+        let fake_ws = test_base.join("ws");
+        std::fs::create_dir_all(&fake_ws).unwrap();
+        let log_file = test_base.join("events.log");
+        let shared =
+            crate::Shared::restore(&log_file, crate::PolicyEngine::default(), fake_ws, None)
+                .unwrap();
+        let mut buf = Vec::new();
+
+        serve_file_with_home(
+            &shared,
+            &mut buf,
+            Some(&format!("path={}", shot.display())),
+            &[],
+            Some(&fake_home),
+        )
+        .unwrap();
+        let resp = String::from_utf8_lossy(&buf);
+        assert!(resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(resp.contains("Content-Type: image/png"));
+
+        buf.clear();
+        serve_file_with_home(
+            &shared,
+            &mut buf,
+            Some(&format!("path={}", note.display())),
+            &[],
+            Some(&fake_home),
+        )
+        .unwrap();
+        let resp = String::from_utf8_lossy(&buf);
+        assert!(resp.starts_with("HTTP/1.1 403 Forbidden"));
     }
 
     mod hex {

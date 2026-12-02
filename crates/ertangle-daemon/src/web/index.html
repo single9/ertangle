@@ -3437,15 +3437,13 @@
         const trimmedUrl = url.trim();
         if (trimmedUrl.startsWith("http://") || trimmedUrl.startsWith("https://")) {
           return pushMedia(`<a href="${trimmedUrl}" target="_blank" rel="noopener" class="chat-web-link">${label} ↗</a>`);
-        } else if (trimmedUrl.startsWith("file://")) {
-          const rawPath = trimmedUrl.replace(/^file:\/\//, "");
+        } else if (trimmedUrl.startsWith("file://") || !/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(trimmedUrl)) {
+          const rawPath = trimmedUrl.replace(/^file:\/\//, "").split("#")[0];
           return pushMedia(
             `<span class="chat-file-pill" data-raw-path="${escapeHtml(rawPath)}" data-label="${escapeHtml(label)}" onclick="openFileActionSheet(this.dataset.rawPath, this.dataset.label)"><svg class="file-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg><span>${label}</span></span>`
           );
-        } else if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(trimmedUrl)) {
-          return label;
         } else {
-          return pushMedia(`<a href="${trimmedUrl}" class="chat-web-link">${label}</a>`);
+          return label;
         }
       });
 
