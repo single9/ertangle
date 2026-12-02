@@ -3675,7 +3675,7 @@ msgid "  1-4/點擊 選格 (每頁 4 個)  Enter/V 回單一逐字稿  ? 說明"
 msgstr "  1-4/click pane (4/page)  Enter/V transcript  ? help"
 
 #: crates/ertangle-tui/src/flow/draw.rs
-msgid "{n} 存活"
+msgid "{n} 運作中"
 msgstr "{n} live"
 
 #: crates/ertangle-tui/src/flow/draw.rs
@@ -5211,6 +5211,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "{n} 存活"
+#~ msgstr "{n} live"
 
 #~ msgid " 設定 (寫入全域 config.toml) "
 #~ msgstr " Settings (config.toml) "

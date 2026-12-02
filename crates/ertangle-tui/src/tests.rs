@@ -5382,7 +5382,7 @@ fn flow_renders_sections() {
     let text = render_flow(&flow_model(), 100, 24).replace(' ', "");
     for want in [
         "Flow",
-        "2存活",
+        "2運作中",
         "root-agent",
         "✉2",
         "⧗1",

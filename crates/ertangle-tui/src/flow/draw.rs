@@ -80,7 +80,7 @@ pub(crate) fn draw_flow_titled(
 /// One-line summary; zero counts are omitted so the line fits narrow panes.
 pub(super) fn summary_text(model: &FlowModel) -> String {
     let s = &model.summary;
-    let mut sessions = vec![tr!("{n} 存活", n = s.live)];
+    let mut sessions = vec![tr!("{n} 運作中", n = s.live)];
     if s.busy > 0 {
         sessions.push(tr!("{n} 忙碌", n = s.busy));
     }
@@ -393,12 +393,12 @@ mod tests {
             tasks_blocked: 1,
             ..FlowSummary::default()
         }));
-        assert_eq!(text, "3 存活 · 1 已結束 │ 任務 1 doing · 1 blocked");
+        assert_eq!(text, "3 運作中 · 1 已結束 │ 任務 1 doing · 1 blocked");
     }
 
     #[test]
     fn summary_empty_state_shows_only_live_count() {
-        assert_eq!(summary_text(&model(FlowSummary::default())), "0 存活");
+        assert_eq!(summary_text(&model(FlowSummary::default())), "0 運作中");
     }
 
     #[test]
@@ -411,6 +411,6 @@ mod tests {
             host: Some("remote".into()),
             ..FlowSummary::default()
         }));
-        assert_eq!(text, "1 存活 · 1 忙碌 · 1 等待 │ 8 則訊息/10 分 │ remote");
+        assert_eq!(text, "1 運作中 · 1 忙碌 · 1 等待 │ 8 則訊息/10 分 │ remote");
     }
 }

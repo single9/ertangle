@@ -2702,7 +2702,7 @@
     function inScope(s) { const c = curScope(); return !!s && (c === "all" || projectRoot(s) === c); }
     function scopedIds() { return Object.keys(state.sessions).filter(id => inScope(state.sessions[id])); }
 
-    // 選出專案內第一個存活 session (優先 coordinator)
+    // 選出專案內第一個運作中 session (優先 coordinator)
     function pickSession(scopeRoot) {
       const ids = Object.keys(state.sessions).filter(id => scopeRoot === "all" || projectRoot(state.sessions[id]) === scopeRoot);
       const live = ids.filter(id => isLive(state.sessions[id]));
@@ -2728,7 +2728,7 @@
       getAllProjects().forEach(e => {
         html += `<div class="session-card ${cur === e.root ? "active" : ""}" data-root="${escapeHtml(e.root)}">
           <div class="session-card-body"><span class="session-card-title">${escapeHtml(e.name)} (${e.count})</span></div>
-          <div class="ov-dim" style="font-size:11px;">${escapeHtml(e.root)} • 存活 ${e.live}</div></div>`;
+          <div class="ov-dim" style="font-size:11px;">${escapeHtml(e.root)} • 運作中 ${e.live}</div></div>`;
       });
       box.innerHTML = html;
       box.onclick = ev => {
@@ -4509,7 +4509,7 @@
       if (ids.length === 0) {
         tree.innerHTML = `<div style="text-align:center; color:var(--text-dim); padding:24px;">此專案目前沒有 Session</div>`;
       } else {
-        tree.innerHTML = (liveHtml || (endedIds.length === 0 ? `<div style="text-align:center; color:var(--text-dim); padding:24px;">此專案目前沒有存活的 Session</div>` : "")) + endedGroupHtml;
+        tree.innerHTML = (liveHtml || (endedIds.length === 0 ? `<div style="text-align:center; color:var(--text-dim); padding:24px;">此專案目前沒有運作中的 Session</div>` : "")) + endedGroupHtml;
       }
       tree.onclick = ev => { const el = ev.target.closest("[data-sid]"); if (el) selectSession(el.dataset.sid); };
 
@@ -4520,7 +4520,7 @@
         + Object.values(state.pending_questions || {}).filter(q => inScope(state.sessions[q.session])).length;
       document.getElementById("ov-summary").innerHTML =
         `<b>${escapeHtml(sc === "all" ? "全部專案" : (pe ? pe.name : "專案"))}</b>` +
-        `<span>${ids.length} 個 Session</span><span>存活 ${ids.filter(i => isLive(state.sessions[i])).length}</span>` +
+        `<span>${ids.length} 個 Session</span><span>運作中 ${ids.filter(i => isLive(state.sessions[i])).length}</span>` +
         `<span>進行中任務 ${tasks.filter(t => t.status === "doing").length}</span>` +
         (pend ? `<span style="color:var(--yellow);">待核准 ${pend}</span>` : "");
 

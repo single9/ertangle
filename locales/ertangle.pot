@@ -3658,7 +3658,7 @@ msgid "  1-4/點擊 選格 (每頁 4 個)  Enter/V 回單一逐字稿  ? 說明"
 msgstr ""
 
 #: crates/ertangle-tui/src/flow/draw.rs
-msgid "{n} 存活"
+msgid "{n} 運作中"
 msgstr ""
 
 #: crates/ertangle-tui/src/flow/draw.rs
