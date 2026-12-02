@@ -2454,6 +2454,14 @@ fn session_remove_only_ended() {
     shared.emit(Event::SessionStarted {
         session: restart_session("ses-live", SessionStatus::Idle),
     });
+    // A genuinely running session still has a control handle; only then is removal refused.
+    lock(&shared.inner).sessions.insert(
+        "ses-live".into(),
+        SessionEntry {
+            ctl: MockCtl::default().as_ctl(),
+            run: new_id("run"),
+        },
+    );
     shared.emit(Event::SessionStarted {
         session: {
             let mut d = restart_session("ses-dead", SessionStatus::Failed);
@@ -3490,6 +3498,68 @@ fn removing_session_whose_branch_and_worktree_are_gone_succeeds() {
         assert!(matches!(f, Frame::Ok { .. }), "{id}: {f:?}");
     }
     assert!(lock(&shared.inner).state.sessions.is_empty());
+}
+
+/// Adds a session whose state says `status` but which has no control handle, simulating an agent
+/// process that vanished without an exit event (e.g. an ACP prompt timeout).
+fn add_orphan_session(shared: &Arc<Shared>, id: &str, status: SessionStatus) {
+    let dir = temp_cwd();
+    add_session(
+        shared,
+        id,
+        "coordinator/orphan",
+        status,
+        MockCtl::default().as_ctl(),
+        &dir,
+    );
+    lock(&shared.inner).sessions.remove(id);
+}
+
+#[test]
+fn removing_stale_live_session_without_control_is_allowed() {
+    let shared = test_shared();
+    add_orphan_session(&shared, "ses_orphan", SessionStatus::Idle);
+    let f = rm(&shared, "ses_orphan", false);
+    assert!(matches!(f, Frame::Ok { .. }), "{f:?}");
+    assert!(!lock(&shared.inner)
+        .state
+        .sessions
+        .contains_key("ses_orphan"));
+}
+
+#[test]
+fn kill_marks_stale_live_session_exited_and_then_removable() {
+    let shared = test_shared();
+    add_orphan_session(&shared, "ses_orphan", SessionStatus::Idle);
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::Kill {
+            session: "ses_orphan".into(),
+        },
+    );
+    assert!(matches!(
+        rx.rx.try_recv().expect("kill reply"),
+        Frame::Ok { .. }
+    ));
+    assert_eq!(
+        lock(&shared.inner)
+            .state
+            .sessions
+            .get("ses_orphan")
+            .map(|s| s.status),
+        Some(SessionStatus::Exited)
+    );
+    assert!(matches!(rm(&shared, "ses_orphan", false), Frame::Ok { .. }));
+}
+
+#[test]
+fn removing_starting_session_without_control_is_still_blocked() {
+    let shared = test_shared();
+    add_orphan_session(&shared, "ses_start", SessionStatus::Starting);
+    let f = rm(&shared, "ses_start", false);
+    assert!(matches!(f, Frame::Error { .. }), "{f:?}");
+    assert!(lock(&shared.inner).state.sessions.contains_key("ses_start"));
 }
 
 #[test]

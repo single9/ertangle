@@ -1602,7 +1602,12 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
         )));
         return;
     };
-    if s.status.is_live() {
+    // A live status without a control handle is stale (the agent process is gone but no exit
+    // event arrived, e.g. after an ACP prompt timeout); it must not block removal. `Starting` is
+    // excluded because the handle is registered slightly after the session record appears.
+    let stale =
+        s.status.is_live() && s.status != SessionStatus::Starting && shared.control(&sid).is_none();
+    if s.status.is_live() && !stale {
         let _ = reply.send(Frame::error(tr!("session 仍在執行，請先結束 (kill)")));
         return;
     }
@@ -1661,17 +1666,36 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
 }
 
 /// Kills a live session's agent process and marks it exited. Returns the resolved id, or
-/// `None` when no live control handle exists for `session`.
+/// `None` when the session does not exist or is still starting up.
 pub(crate) fn stop_session(
     shared: &Arc<Shared>,
     session: &str,
 ) -> Option<ertangle_core::SessionId> {
-    let (sid, ctl) = shared.control(session)?;
-    // Kill session process; ignore if process has already exited
-    let _ = ctl.kill();
-    // Remove control handle immediately: the process exit event takes a moment to arrive, and prompts arriving
-    // in the meantime must not be written into an already-killed process (which would flip the exited session back to busy and block resume).
-    lock(&shared.inner).sessions.remove(&sid);
+    if let Some((sid, ctl)) = shared.control(session) {
+        // Kill session process; ignore if process has already exited
+        let _ = ctl.kill();
+        // Remove control handle immediately: the process exit event takes a moment to arrive, and prompts arriving
+        // in the meantime must not be written into an already-killed process (which would flip the exited session back to busy and block resume).
+        lock(&shared.inner).sessions.remove(&sid);
+        shared.emit(Event::SessionExited {
+            session: sid.clone(),
+            code: None,
+        });
+        shared.clear_queue_for_ended(&sid, false);
+        return Some(sid);
+    }
+    // The not-yet-registered window while spawning is `Starting`; any other live status without a
+    // control handle is stale (e.g. an ACP prompt timeout can lose the process without an exit
+    // event). Mark it exited so `kill` succeeds and `rm` can drop the record.
+    let sid = shared.resolve_session(session);
+    let stale = lock(&shared.inner)
+        .state
+        .sessions
+        .get(&sid)
+        .is_some_and(|s| s.status.is_live() && s.status != SessionStatus::Starting);
+    if !stale {
+        return None;
+    }
     shared.emit(Event::SessionExited {
         session: sid.clone(),
         code: None,
