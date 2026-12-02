@@ -106,7 +106,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `[` / `]` | Jump to previous / next session |
 | `Ctrl-K` | **Jump-Anywhere**: Fuzzy search and jump to any session |
 | `Space s m` (or `:model`) | Open the **Model Picker** for the selected session (type any substring/subsequence to filter, `Enter` to switch) |
-| `Space ,` (or `:settings`) | Open **Settings panel** (toggle default Agent, Model, Effort, Worktree, Delegation, Keep-Awake, Web version support, etc.) |
+| `Space ,` (or `:settings`) | Open **Settings panel** (press `s` to toggle Global / Project `.ertangle/config.toml` scope, `Del` to clear project override; configure default Agent, Worker order, Model, Effort, Auto-compact, Delegation, Keep-Awake, Web support, etc.) |
 | `Space w` (or `:web qr`) | Display **Web version URL & QR Code** popup (scan and connect instantly) |
 | `q` / `Q` | `q` exit TUI (daemon and agents keep running); `Q` stop daemon (same as `:shutdown`) |
 
@@ -114,7 +114,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 
 | Key | Action |
 | --- | --- |
-| `t` | Toggle transcript mode: Markdown rendering ↔ Raw text |
+| `t` | Toggle transcript mode: Markdown rendering ↔ Raw text (the Transcript title bar also displays the session's current `@branch` when in a git repo) |
 | `T` (or `:thoughts`) | Toggle agent thought lines (`⋯`, folded by default with animated live spinner) |
 | `O` (or `:tools`) | Fold / unfold tool calls (consecutive successful calls are folded by default) |
 | `f` (or `:find <text>`) | **Incremental search** in transcript or diff (`Enter`/`↓` next, `↑` previous, `Esc` exit) |

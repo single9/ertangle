@@ -106,7 +106,7 @@
 | `[` / `]` | 跳至上一個 / 下一個 Session |
 | `Ctrl-K` | **任意跳轉 (Jump-Anywhere)**：模糊搜尋並跳至任意 Session |
 | `Space s m` (或 `:model`) | 開啟所選 Session 的**模型選擇器** (輸入任意子字串/子序列過濾，`Enter` 切換) |
-| `Space ,` (或 `:settings`) | 開啟**設定面板** (調整預設 Agent、模型、推理深度、Worktree、委派模式、防休眠、Web 版支援等) |
+| `Space ,` (或 `:settings`) | 開啟**設定面板** (按 `s` 切換全域 / 專案 `.ertangle/config.toml`、按 `Del` 清除專案覆寫；調整預設 Agent、Worker 順序、模型、推理深度、自動壓縮、委派模式、防休眠、Web 版支援等) |
 | `Space w` (或 `:web qr`) | 顯示 **Web 版網址與 QR Code** 彈出視窗 (手機掃碼即可連線) |
 | `q` / `Q` | `q` 離開 TUI (Daemon 與 Agent 會在背景持續執行)；`Q` 停止 Daemon (等同 `:shutdown`) |
 
@@ -114,7 +114,7 @@
 
 | 快速鍵 | 功能說明 |
 | --- | --- |
-| `t` | 切換對話顯示模式：Markdown 渲染 ↔ 純文字 |
+| `t` | 切換對話顯示模式：Markdown 渲染 ↔ 純文字 (若處於 git 儲存庫，Transcript 標題列也會顯示目前的 `@branch`) |
 | `T` (或 `:thoughts`) | 展開 / 收合 Agent 思考過程 (`⋯`，預設收合並附動態進度動畫) |
 | `O` (或 `:tools`) | 摺疊 / 展開工具呼叫 (連續成功的工具呼叫預設摺疊) |
 | `f` (或 `:find <text>`) | 在對話紀錄或 Diff 中**即時搜尋** (`Enter`/`↓` 下一筆、`↑` 上一筆、`Esc` 離開) |
