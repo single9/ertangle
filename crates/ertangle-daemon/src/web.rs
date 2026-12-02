@@ -1556,6 +1556,17 @@ mod tests {
         assert!(!table_css.contains("overflow-wrap: anywhere;"));
     }
 
+    /// Web UI quota cards use grid spacing and dedicated row/bar classes for readability.
+    #[test]
+    fn web_quota_cards_use_spaced_grid_layout() {
+        assert!(INDEX_HTML.contains("#quota-container {"));
+        assert!(INDEX_HTML.contains("gap: 12px;"));
+        assert!(INDEX_HTML.contains("qc.style.display = \"grid\";"));
+        assert!(INDEX_HTML.contains("class=\"quota-row\""));
+        assert!(INDEX_HTML.contains("class=\"quota-row-head\""));
+        assert!(INDEX_HTML.contains("class=\"quota-bar-track\""));
+    }
+
     mod hex {
         pub fn encode(bytes: [u8; 20]) -> String {
             bytes.iter().map(|b| format!("{b:02x}")).collect()
