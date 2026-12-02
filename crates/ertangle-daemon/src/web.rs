@@ -1541,6 +1541,21 @@ mod tests {
         assert!(INDEX_HTML.contains("if (kind === \"open_code\") return \"opencode\";"));
     }
 
+    /// Web UI markdown tables use `width: max-content` with horizontal scroll and avoid `overflow-wrap: anywhere` squishing.
+    #[test]
+    fn web_markdown_table_prevents_column_squishing() {
+        let table_css_start = INDEX_HTML.find(".chat-table-wrap {").unwrap();
+        let table_css_end =
+            INDEX_HTML[table_css_start..].find(".chat-h1").unwrap() + table_css_start;
+        let table_css = &INDEX_HTML[table_css_start..table_css_end];
+        assert!(table_css.contains("overflow-x: auto;"));
+        assert!(table_css.contains("width: max-content;"));
+        assert!(table_css.contains("min-width: 100%;"));
+        assert!(table_css.contains("word-break: normal;"));
+        assert!(table_css.contains("overflow-wrap: break-word;"));
+        assert!(!table_css.contains("overflow-wrap: anywhere;"));
+    }
+
     mod hex {
         pub fn encode(bytes: [u8; 20]) -> String {
             bytes.iter().map(|b| format!("{b:02x}")).collect()
