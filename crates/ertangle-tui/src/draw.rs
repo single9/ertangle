@@ -485,37 +485,67 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
             };
         }
         lines.push({
+            let is_project = matches!(s.scope, crate::settings::Scope::Project(_));
+            let overridable = item.is_project_overridable();
+            let overridden = is_project && overridable && item.is_project_overridden(s);
             let label = truncate_width(&item.label(s), label_w);
             let pad = label_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
             let raw_val = item.display(s);
-            let value = if item.is_toggle() {
+            let value = if is_project && !overridable {
+                tr!("{val} (全域限定)", val = raw_val)
+            } else if item.is_toggle() {
                 format!("[{raw_val}]")
             } else {
                 format!("{raw_val} ▾")
             };
-            let value = truncate_width(&value, val_budget);
+            let badge = if overridden { " [專案]" } else { "" };
+            let value = truncate_width(
+                &value,
+                val_budget.saturating_sub(UnicodeWidthStr::width(badge)),
+            );
             let base = if sel {
                 Style::default().add_modifier(Modifier::REVERSED)
             } else {
                 Style::default()
             };
-            Line::from(vec![
+            let val_style = if is_project && !overridable {
+                base.fg(Color::DarkGray)
+            } else {
+                base.fg(Color::Yellow)
+            };
+            let mut spans = vec![
                 Span::styled(format!(" {label}{}  ", " ".repeat(pad)), base),
-                Span::styled(value, base.fg(Color::Yellow)),
-            ])
+                Span::styled(value, val_style),
+            ];
+            if overridden {
+                spans.push(Span::styled(badge, base.fg(Color::Cyan)));
+            }
+            Line::from(spans)
         });
     }
+    let title = match &s.scope {
+        crate::settings::Scope::Global => tr!(" 設定 [全域 config.toml] "),
+        crate::settings::Scope::Project(root) => {
+            let name = root
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("project");
+            tr!(" 設定 [專案: {name}/.ertangle/config.toml] ", name = name)
+        }
+    };
+    let hint = match s.scope {
+        crate::settings::Scope::Global => {
+            tr!(" ↑↓ 選 · Tab/1-4 切頁 · s 切專案設定 · Enter 開清單/切換 · ←→ 輪替 · Esc 關 ")
+        }
+        crate::settings::Scope::Project(_) => {
+            tr!(" ↑↓ 選 · Tab/1-4 切頁 · s 切全域 · Del 清除覆寫 · Enter/←→ 修改 · Esc 關 ")
+        }
+    };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(Style::default().fg(Color::Cyan))
-        .title(tr!(" 設定 (寫入全域 config.toml) "))
-        .title_bottom(
-            Line::styled(
-                tr!(" ↑↓ 選 · Tab/1-4 切頁 · Enter 開清單/切換 · ←→ 輪替 · Esc 關 "),
-                Style::default().fg(Color::Gray),
-            )
-            .centered(),
-        );
+        .title(title)
+        .title_bottom(Line::styled(hint, Style::default().fg(Color::Gray)).centered());
     let inner = block.inner(area);
     f.render_widget(ratatui::widgets::Clear, area);
     f.render_widget(block, area);
@@ -2425,29 +2455,43 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
         .checked_div(max_off)
         .map(|p| p.min(100))
         .unwrap_or(100);
-    let title = match selected.as_ref().and_then(|id| app.state.sessions.get(id)) {
-        Some(s) => format!(
-            " Transcript: {}{} · {} · {}% · {} ",
-            if multi_project_state(app) || !app.scope_here {
-                format!("[{}] ", project_name(s.project_root(), &all_roots(app)))
-            } else {
-                String::new()
-            },
-            s.label,
-            if s.transport.is_empty() {
-                "-"
-            } else {
-                &s.transport
-            },
-            pct,
-            if app.raw_md { "raw" } else { "md" },
-        ),
+    let selected_session = selected
+        .as_ref()
+        .and_then(|id| app.state.sessions.get(id))
+        .cloned();
+    let current_branch = selected_session
+        .as_ref()
+        .and_then(|s| app.session_branch(s));
+    let title = match selected_session.as_ref() {
+        Some(s) => {
+            let branch_part = current_branch
+                .as_deref()
+                .map(|b| format!(" @{b}"))
+                .unwrap_or_default();
+            format!(
+                " Transcript: {}{}{} · {} · {}% · {} ",
+                if multi_project_state(app) || !app.scope_here {
+                    format!("[{}] ", project_name(s.project_root(), &all_roots(app)))
+                } else {
+                    String::new()
+                },
+                s.label,
+                branch_part,
+                if s.transport.is_empty() {
+                    "-"
+                } else {
+                    &s.transport
+                },
+                pct,
+                if app.raw_md { "raw" } else { "md" },
+            )
+        }
         None => tr!(" (尚無 session：按 n 建立，或直接輸入 prompt) "),
     };
 
     // Show this session's runtime parameters (model, effort, permission, context, cost) in the footer below,
     // keeping only identifying info in the left sidebar to avoid crowding.
-    let footer = match selected.as_ref().and_then(|id| app.state.sessions.get(id)) {
+    let footer = match selected_session.as_ref() {
         Some(s) => {
             let mut parts: Vec<String> = Vec::new();
             let mut model = s.kind.id().to_string();
@@ -2472,7 +2516,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 s.format_budget()
                     .unwrap_or_else(|| format!("${:.4}", s.cost.usd)),
             );
-            if let Some(branch) = s.branch.as_deref() {
+            if let Some(branch) = current_branch.as_deref() {
                 parts.push(format!("@{branch}"));
             }
             let text = format!(" {} ", parts.join(" · "));

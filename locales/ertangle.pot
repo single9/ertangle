@@ -3310,11 +3310,23 @@ msgid " 說明 (Esc 關閉) "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " 設定 (寫入全域 config.toml) "
+msgid "{val} (全域限定)"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " ↑↓ 選 · Tab/1-4 切頁 · Enter 開清單/切換 · ←→ 輪替 · Esc 關 "
+msgid " 設定 [全域 config.toml] "
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " 設定 [專案: {name}/.ertangle/config.toml] "
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " ↑↓ 選 · Tab/1-4 切頁 · s 切專案設定 · Enter 開清單/切換 · ←→ 輪替 · Esc 關 "
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " ↑↓ 選 · Tab/1-4 切頁 · s 切全域 · Del 清除覆寫 · Enter/←→ 修改 · Esc 關 "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5040,6 +5052,10 @@ msgid "切換 TUI 顯示語言 (繁體中文 / English / 自動偵測)，變更�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+msgid "此設定僅限全域 config.toml (請按 s 切換回全域)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "已儲存到 {path} (新建立的 session 起生效)"
 msgstr ""
 
@@ -5069,6 +5085,22 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "載入翻譯失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已切換至全域設定 (config.toml)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已切換至專案設定 (.ertangle/config.toml)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已清除專案覆寫，改為繼承全域設定"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "清除專案覆寫失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-tui/src/tasks.rs crates/ertangle-tui/src/tasks.rs

@@ -398,6 +398,9 @@ pub(crate) struct App {
     pub(crate) quota_area: Rect,
     /// Session id to auto-focus once resume completes.
     pub(crate) pending_select: Option<SessionId>,
+    /// Cached `cwd -> (fetched_at, git_branch)` for non-worktree sessions.
+    pub(crate) branch_cache:
+        std::collections::HashMap<String, (std::time::Instant, Option<String>)>,
     pub(crate) should_quit: bool,
 }
 
@@ -542,8 +545,29 @@ impl App {
             quota_tab: 0,
             quota_area: Rect::default(),
             pending_select: None,
+            branch_cache: std::collections::HashMap::new(),
             should_quit: false,
         }
+    }
+
+    /// Resolve the current git branch for a session (worktree branch or cached `git rev-parse`).
+    pub(crate) fn session_branch(&mut self, s: &ertangle_core::Session) -> Option<String> {
+        if let Some(b) = s.branch.as_deref().filter(|b| !b.is_empty()) {
+            return Some(b.to_string());
+        }
+        if self.active_host != "local" || s.cwd.is_empty() {
+            return None;
+        }
+        const TTL: std::time::Duration = std::time::Duration::from_secs(3);
+        if let Some((at, cached)) = self.branch_cache.get(&s.cwd) {
+            if at.elapsed() < TTL {
+                return cached.clone();
+            }
+        }
+        let branch = read_git_branch(std::path::Path::new(&s.cwd));
+        self.branch_cache
+            .insert(s.cwd.clone(), (std::time::Instant::now(), branch.clone()));
+        branch
     }
 
     /// Select `session` immediately if in the visible list; otherwise record in `pending_select` to auto-focus when `SessionStarted` arrives.
@@ -1974,4 +1998,29 @@ pub(crate) fn resolve_active_project(
         return std::path::PathBuf::from(home_project(&canon));
     }
     std::path::PathBuf::from(home_project(cwd))
+}
+
+fn read_git_branch(cwd: &std::path::Path) -> Option<String> {
+    if !cwd.exists() {
+        return None;
+    }
+    let out = std::process::Command::new("git")
+        .args([
+            "-C",
+            &cwd.to_string_lossy(),
+            "rev-parse",
+            "--abbrev-ref",
+            "HEAD",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
+    }
 }

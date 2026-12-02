@@ -91,6 +91,12 @@ pub(crate) struct Sub {
     pub cursor: usize,
 }
 
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Scope {
+    Global,
+    Project(std::path::PathBuf),
+}
+
 pub(crate) struct Settings {
     pub sub: Option<Sub>,
     /// Model list queried from the agent CLI (populated by a background thread; `opencode models` etc. may take a few seconds).
@@ -99,6 +105,9 @@ pub(crate) struct Settings {
     pub cursor: usize,
     /// Agent to which the "default model / effort" rows apply.
     pub agent: String,
+    pub scope: Scope,
+    pub project_root: std::path::PathBuf,
+    pub local_cfg: Config,
     pub cfg: Config,
 }
 
@@ -106,8 +115,15 @@ pub(crate) fn config_path() -> std::path::PathBuf {
     ertangle_daemon::config_dir().join("config.toml")
 }
 
+pub(crate) fn project_config_path(project_root: &std::path::Path) -> std::path::PathBuf {
+    ertangle_daemon::config::repo_config_path(project_root)
+}
+
 pub(crate) fn open(app: &mut App) {
-    let cfg = Config::load_file(&config_path());
+    let project_root = app.active_project.clone();
+    let global_dir = ertangle_daemon::config_dir();
+    let local_cfg = Config::load_file(&project_config_path(&project_root));
+    let cfg = Config::load(&global_dir, &project_root);
     let agent = app
         .selected_kind_id()
         .or_else(|| cfg.defaults.agent.clone())
@@ -118,7 +134,10 @@ pub(crate) fn open(app: &mut App) {
         requested: Default::default(),
         cursor: 0,
         agent,
-        cfg,
+        scope: Scope::Global,
+        project_root,
+        local_cfg,
+        cfg: Config::load_file(&config_path()),
     };
     s.fetch_models();
     app.settings = Some(s);
@@ -508,6 +527,82 @@ impl Item {
                 | Item::KeepAwake
         )
     }
+
+    pub(crate) fn is_project_overridable(self) -> bool {
+        !matches!(
+            self,
+            Item::SpawnWorktree
+                | Item::SpawnConfirm
+                | Item::SpawnMaxEffort
+                | Item::AutoResume
+                | Item::WebCompanion
+                | Item::WebPort
+                | Item::KeepAwake
+                | Item::Language
+        )
+    }
+
+    pub(crate) fn is_project_overridden(self, s: &Settings) -> bool {
+        let l = &s.local_cfg;
+        let agent = l.agents.get(&s.agent);
+        match self {
+            Item::DefaultAgent => l.defaults.agent.is_some(),
+            Item::DefaultRole => l.defaults.role.is_some(),
+            Item::DefaultPermission => l.defaults.permission.is_some(),
+            Item::WorkerOrder1 | Item::WorkerOrder2 | Item::WorkerOrder3 | Item::WorkerOrder4 => {
+                !l.defaults.worker_order.is_empty()
+            }
+            Item::TargetAgent => false,
+            Item::Model => agent.and_then(|a| a.model.as_ref()).is_some(),
+            Item::Effort => agent.and_then(|a| a.effort.as_ref()).is_some(),
+            Item::SharedCargoTarget => l.agent_spawn.shared_cargo_target.is_some(),
+            Item::MergeStrategy => l.git.merge_strategy.is_some(),
+            Item::CollabInstructions => l.collab.instructions.is_some(),
+            Item::CollabDelegation => l.collab.delegation.is_some(),
+            Item::InjectSkill => l.collab.inject_skill.is_some(),
+            Item::TokenHints => l.collab.token_hints.is_some(),
+            Item::AutoCompact => l.auto_compact.enabled.is_some(),
+            Item::AutoCompactThreshold => l.auto_compact.threshold_percent.is_some(),
+            Item::SpawnWorktree
+            | Item::SpawnConfirm
+            | Item::SpawnMaxEffort
+            | Item::AutoResume
+            | Item::WebCompanion
+            | Item::WebPort
+            | Item::KeepAwake
+            | Item::Language => false,
+        }
+    }
+
+    fn table_and_key(self, agent: &str) -> Option<(Vec<String>, &'static str)> {
+        let (tbl, key): (&[&str], &str) = match self {
+            Item::DefaultAgent => (&["defaults"], "agent"),
+            Item::DefaultRole => (&["defaults"], "role"),
+            Item::DefaultPermission => (&["defaults"], "permission"),
+            Item::WorkerOrder1 | Item::WorkerOrder2 | Item::WorkerOrder3 | Item::WorkerOrder4 => {
+                (&["defaults"], "worker_order")
+            }
+            Item::Model => (&["agents", agent], "model"),
+            Item::Effort => (&["agents", agent], "effort"),
+            Item::SpawnWorktree => (&["agent_spawn"], "worktree"),
+            Item::SpawnConfirm => (&["agent_spawn"], "confirm"),
+            Item::SpawnMaxEffort => (&["agent_spawn"], "max_effort"),
+            Item::AutoResume => (&["agent_spawn"], "auto_resume"),
+            Item::SharedCargoTarget => (&["agent_spawn"], "shared_cargo_target"),
+            Item::MergeStrategy => (&["git"], "merge_strategy"),
+            Item::CollabInstructions => (&["collab"], "instructions"),
+            Item::CollabDelegation => (&["collab"], "delegation"),
+            Item::InjectSkill => (&["collab"], "inject_skill"),
+            Item::TokenHints => (&["collab"], "token_hints"),
+            Item::AutoCompact => (&["auto_compact"], "enabled"),
+            Item::AutoCompactThreshold => (&["auto_compact"], "threshold_percent"),
+            Item::Language => (&["tui"], "language"),
+            Item::TargetAgent | Item::WebCompanion | Item::WebPort | Item::KeepAwake => {
+                return None;
+            }
+        };
+        Some((tbl.iter().map(|s| (*s).to_string()).collect(), key))
+    }
 }
 
 fn on_off(b: bool) -> String {
@@ -545,7 +640,11 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         s.fetch_models();
         return;
     }
-    let path = config_path();
+    if matches!(s.scope, Scope::Project(_)) && !item.is_project_overridable() {
+        app.status = tr!("此設定僅限全域 config.toml (請按 s 切換回全域)");
+        return;
+    }
+    let path = s.target_path();
     if let Some(slot) = item.worker_slot() {
         let mut order = s.cfg.defaults.worker_order.clone();
         order.resize(order.len().max(slot + 1), String::new());
@@ -565,7 +664,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         });
         app.status = match Config::set_toml(&path, &["defaults"], "worker_order", toml_value) {
             Ok(()) => {
-                s.cfg = Config::load_file(&path);
+                s.reload_configs();
                 tr!(
                     "已儲存到 {path} (新建立的 session 起生效)",
                     path = path.display()
@@ -625,7 +724,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
             .map(ertangle_daemon::config::TomlValue::Integer);
         app.status = match Config::set_toml(&path, &["auto_compact"], "threshold_percent", val) {
             Ok(()) => {
-                s.cfg = Config::load_file(&path);
+                s.reload_configs();
                 tr!("已儲存到 {path}", path = path.display())
             }
             Err(e) => tr!("寫入設定失敗：{e}", e = e),
@@ -714,7 +813,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
     };
     match Config::set_toml(&path, &tbl, key, toml_value) {
         Ok(()) => {
-            s.cfg = Config::load_file(&path);
+            s.reload_configs();
             if item == Item::MergeStrategy {
                 app.status = tr!("已更新合併策略並儲存至 {path}", path = path.display());
                 return;
@@ -738,6 +837,29 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
 }
 
 impl Settings {
+    pub(crate) fn target_path(&self) -> std::path::PathBuf {
+        match &self.scope {
+            Scope::Global => config_path(),
+            Scope::Project(root) => project_config_path(root),
+        }
+    }
+
+    pub(crate) fn reload_configs(&mut self) {
+        self.local_cfg = Config::load_file(&project_config_path(&self.project_root));
+        self.cfg = match &self.scope {
+            Scope::Global => Config::load_file(&config_path()),
+            Scope::Project(root) => Config::load(&ertangle_daemon::config_dir(), root),
+        };
+    }
+
+    pub(crate) fn toggle_scope(&mut self) {
+        self.scope = match self.scope {
+            Scope::Global => Scope::Project(self.project_root.clone()),
+            Scope::Project(_) => Scope::Global,
+        };
+        self.reload_configs();
+    }
+
     /// Items currently shown in the value-picker list (according to filter text).
     pub(crate) fn sub_visible(&self) -> Vec<(String, String)> {
         let f = self.sub.as_ref().map(|s| s.filter.to_lowercase());
@@ -895,8 +1017,46 @@ pub(crate) fn handle_key(app: &mut App, writer: Option<&mut HostRouter>, key: Ke
         }
         KeyCode::Right | KeyCode::Char('l') => cycle(app, writer, 1),
         KeyCode::Left | KeyCode::Char('h') => cycle(app, writer, -1),
+        KeyCode::Char('s') | KeyCode::Char('S') => {
+            if let Some(s) = app.settings.as_mut() {
+                s.toggle_scope();
+                app.status = match &s.scope {
+                    Scope::Global => tr!("已切換至全域設定 (config.toml)"),
+                    Scope::Project(_) => tr!("已切換至專案設定 (.ertangle/config.toml)"),
+                };
+            }
+        }
+        KeyCode::Backspace | KeyCode::Delete => clear_project_override(app),
         _ => {}
     }
+}
+
+fn clear_project_override(app: &mut App) {
+    let Some(s) = app.settings.as_mut() else {
+        return;
+    };
+    if !matches!(s.scope, Scope::Project(_)) {
+        return;
+    }
+    let Some(&item) = ITEMS.get(s.cursor) else {
+        return;
+    };
+    if !item.is_project_overridable() {
+        app.status = tr!("此設定僅限全域 config.toml (請按 s 切換回全域)");
+        return;
+    }
+    let Some((tbl, key)) = item.table_and_key(&s.agent) else {
+        return;
+    };
+    let tbl_refs: Vec<&str> = tbl.iter().map(String::as_str).collect();
+    let path = s.target_path();
+    app.status = match Config::set_toml(&path, &tbl_refs, key, None) {
+        Ok(()) => {
+            s.reload_configs();
+            tr!("已清除專案覆寫，改為繼承全域設定")
+        }
+        Err(e) => tr!("清除專案覆寫失敗：{e}", e = e),
+    };
 }
 
 #[cfg(test)]
@@ -913,6 +1073,9 @@ mod tests {
             requested: Default::default(),
             cursor: 0,
             agent: "claude".into(),
+            scope: Scope::Global,
+            project_root: std::path::PathBuf::from("/tmp"),
+            local_cfg: Config::default(),
             cfg,
         }
     }
@@ -955,5 +1118,21 @@ mod tests {
 
         s.cfg = Config::parse("[power]\nkeep_awake = true\n").unwrap_or_default();
         assert_eq!(Item::KeepAwake.current(&s), "on");
+    }
+
+    #[test]
+    fn project_scope_tracks_overridable_and_overridden_items() {
+        let mut s = settings_with(None);
+        assert!(Item::WorkerOrder1.is_project_overridable());
+        assert!(Item::SharedCargoTarget.is_project_overridable());
+        assert!(Item::AutoCompact.is_project_overridable());
+        assert!(!Item::SpawnWorktree.is_project_overridable());
+        assert!(!Item::KeepAwake.is_project_overridable());
+        assert!(!Item::WebCompanion.is_project_overridable());
+        assert!(!Item::SpawnConfirm.is_project_overridable());
+
+        assert!(!Item::WorkerOrder1.is_project_overridden(&s));
+        s.local_cfg = Config::parse("[defaults]\nworker_order = [\"codex\"]\n").unwrap_or_default();
+        assert!(Item::WorkerOrder1.is_project_overridden(&s));
     }
 }

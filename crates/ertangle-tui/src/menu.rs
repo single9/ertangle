@@ -1504,9 +1504,10 @@ fn handle_custom_input(app: &mut App, writer: &mut HostRouter, key: KeyEvent) ->
 pub(crate) fn start_spawn_picker(app: &mut App) {
     app.handoff_from = None;
     // User-configured worker order comes first; remaining keep built-in order.
-    let order = ertangle_daemon::config::Config::load_file(&crate::settings::config_path())
-        .defaults
-        .worker_order;
+    let order =
+        ertangle_daemon::config::Config::load(&ertangle_daemon::config_dir(), &app.active_project)
+            .defaults
+            .worker_order;
     let rank = |id: &str| order.iter().position(|o| o == id).unwrap_or(usize::MAX);
     let mut kinds = AgentKind::builtins().to_vec();
     kinds.sort_by_key(|k| rank(k.id()));

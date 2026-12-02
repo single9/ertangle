@@ -648,7 +648,7 @@ pub(crate) fn repo_local_file(cwd: &Path, name: &str) -> PathBuf {
     }
 }
 
-fn repo_config_path(cwd: &Path) -> PathBuf {
+pub fn repo_config_path(cwd: &Path) -> PathBuf {
     repo_local_file(cwd, "config.toml")
 }
 
@@ -796,10 +796,22 @@ impl Config {
         if local.tui.notify_min_turn_secs.is_some() {
             out.tui.notify_min_turn_secs = local.tui.notify_min_turn_secs;
         }
+        if local.agent_spawn.shared_cargo_target.is_some() {
+            out.agent_spawn.shared_cargo_target = local.agent_spawn.shared_cargo_target;
+        }
+        if local.agent_spawn.shared_worktree_deps.is_some() {
+            out.agent_spawn.shared_worktree_deps = local.agent_spawn.shared_worktree_deps;
+        }
         for p in local.agent_spawn.symlink_paths {
             if !out.agent_spawn.symlink_paths.contains(&p) {
                 out.agent_spawn.symlink_paths.push(p);
             }
+        }
+        if local.auto_compact.enabled.is_some() {
+            out.auto_compact.enabled = local.auto_compact.enabled;
+        }
+        if local.auto_compact.threshold_percent.is_some() {
+            out.auto_compact.threshold_percent = local.auto_compact.threshold_percent;
         }
         // `pre_merge_command` is global-only: repo config is untrusted and must not choose shell commands to execute.
         if local.git.merge_strategy.is_some() {
@@ -1909,5 +1921,48 @@ last_project = "/local/malicious"
         let layered = Config::layered(c, local);
         assert_eq!(layered.tui.projects, vec!["/repo/a", "/repo/b"]);
         assert_eq!(layered.tui.last_project.as_deref(), Some("/repo/a"));
+    }
+
+    #[test]
+    fn project_overrides_agent_spawn_and_auto_compact() {
+        let global = Config::parse(
+            r#"
+[agent_spawn]
+worktree = true
+shared_cargo_target = true
+shared_worktree_deps = true
+max_effort = "medium"
+confirm = "costly"
+
+[auto_compact]
+enabled = false
+threshold_percent = 85
+"#,
+        )
+        .unwrap();
+        let local = Config::parse(
+            r#"
+[agent_spawn]
+worktree = false
+shared_cargo_target = false
+shared_worktree_deps = false
+max_effort = "max"
+confirm = "never"
+
+[auto_compact]
+enabled = true
+threshold_percent = 70
+"#,
+        )
+        .unwrap();
+        let layered = Config::layered(global, local);
+        assert_eq!(layered.agent_spawn.worktree, Some(true));
+        assert_eq!(layered.agent_spawn.shared_cargo_target, Some(false));
+        assert_eq!(layered.agent_spawn.shared_worktree_deps, Some(false));
+        // Cost/effort guardrails remain global-only
+        assert_eq!(layered.agent_spawn.max_effort.as_deref(), Some("medium"));
+        assert_eq!(layered.agent_spawn.confirm.as_deref(), Some("costly"));
+        assert_eq!(layered.auto_compact.enabled, Some(true));
+        assert_eq!(layered.auto_compact.threshold_percent, Some(70));
     }
 }
