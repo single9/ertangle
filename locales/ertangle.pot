@@ -1127,6 +1127,10 @@ msgid "最新 Haiku"
 msgstr ""
 
 #: crates/ertangle-adapter/src/models.rs
+msgid "Copilot 自動選取"
+msgstr ""
+
+#: crates/ertangle-adapter/src/models.rs
 msgid "若尚未登入或登入已過期，請先在終端機執行 `{bin}` 重新登入"
 msgstr ""
 
@@ -4316,10 +4320,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "Enter 選擇 · Esc 取消"
-msgstr ""
-
-#: crates/ertangle-tui/src/menu.rs
-msgid "auto  (Copilot 自動選取)"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs

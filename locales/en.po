@@ -1125,6 +1125,10 @@ msgid "最新 Haiku"
 msgstr "latest Haiku"
 
 #: crates/ertangle-adapter/src/models.rs
+msgid "Copilot 自動選取"
+msgstr "Copilot automatic"
+
+#: crates/ertangle-adapter/src/models.rs
 msgid "若尚未登入或登入已過期，請先在終端機執行 `{bin}` 重新登入"
 msgstr "if you are not logged in or your login has expired, run `{bin}` in a terminal to log in again"
 
@@ -4336,10 +4340,6 @@ msgid "Enter 選擇 · Esc 取消"
 msgstr "Enter select · Esc cancel"
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "auto  (Copilot 自動選取)"
-msgstr "auto  (Copilot automatic)"
-
-#: crates/ertangle-tui/src/menu.rs
 msgid "交接給哪個 agent"
 msgstr "Hand off to which agent"
 
@@ -5179,6 +5179,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "auto  (Copilot 自動選取)"
+#~ msgstr "auto  (Copilot automatic)"
 
 #~ msgid "未知的 agent：{kind} (opencode/claude/codex/antigravity，可加 `:model`)\n"
 #~ msgstr "Unknown agent: {kind} (opencode/claude/codex/antigravity, optionally with `:model`)\n"

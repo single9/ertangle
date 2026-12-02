@@ -756,7 +756,14 @@ pub(crate) fn model_choices(kind: &AgentKind) -> Vec<(String, String)> {
             );
         }
         AgentKind::Copilot => {
-            out.push((tr!("auto  (Copilot 自動選取)"), "auto".to_string()));
+            out.extend(
+                ertangle_adapter::models::COPILOT_MODELS
+                    .iter()
+                    .map(|(id, name)| {
+                        let name = ertangle_core::tr_dyn!(name);
+                        (format!("{id}  ({name})"), id.to_string())
+                    }),
+            );
         }
         _ => {}
     }

@@ -41,6 +41,32 @@ pub const ANTIGRAVITY_MODELS: &[(&str, &str)] = &[
     ("gpt-oss-120b-medium", "GPT-OSS 120B (Medium)"),
 ];
 
+/// Default available models for GitHub Copilot CLI (`copilot` has no `models` subcommand).
+/// Keep in sync with `MODEL_CATALOG.copilot` in `crates/ertangle-daemon/src/web/index.html`.
+pub const COPILOT_MODELS: &[(&str, &str)] = &[
+    ("auto", ertangle_core::tr_noop!("Copilot 自動選取")),
+    ("claude-sonnet-5.5", "Claude Sonnet 5.5"),
+    ("claude-opus-5.5", "Claude Opus 5.5"),
+    ("claude-haiku-5.5", "Claude Haiku 5.5"),
+    ("claude-fable-5.2", "Claude Fable 5.2"),
+    ("claude-sonnet-4.6", "Claude Sonnet 4.6"),
+    ("claude-haiku-4.5", "Claude Haiku 4.5"),
+    ("gpt-6.2-sol", "GPT-6.2 Sol"),
+    ("gpt-6.2-astra", "GPT-6.2 Astra"),
+    ("gpt-6.1-sol", "GPT-6.1 Sol"),
+    ("gpt-6.1-terra", "GPT-6.1 Terra"),
+    ("gpt-6-sol", "GPT-6 Sol"),
+    ("gpt-5.6-sol", "GPT-5.6 Sol"),
+    ("gpt-5.6-luna", "GPT-5.6 Luna"),
+    ("gpt-5.4", "GPT-5.4"),
+    ("gpt-5.4-nano", "GPT-5.4 nano"),
+    ("gemini-4-neon", "Gemini 4 Neon"),
+    ("gemini-4-carbon", "Gemini 4 Carbon"),
+    ("gemini-4-argon", "Gemini 4 Argon"),
+    ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+    ("gemini-3.8-flash", "Gemini 3.8 Flash"),
+];
+
 /// Timeout for querying the model list.
 const QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
