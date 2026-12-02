@@ -1304,23 +1304,45 @@
     }
 
     /* 總覽 (Overview) */
-    .ov-wrap { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
-    .ov-sum { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--text-dim); align-items: center; }
-    .ov-sum b { color: var(--text); font-size: 15px; }
-    .ov-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; cursor: pointer; font-size: 12px; }
+    .ov-wrap { padding: 16px; display: flex; flex-direction: column; gap: 16px; flex: 1; min-height: 0; overflow-y: auto; }
+    .ov-sum {
+      display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; flex-shrink: 0;
+      background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 16px; font-size: 13px; line-height: 1.5; color: var(--text-dim);
+    }
+    .ov-sum b { color: var(--text); font-size: 15px; margin-right: 4px; }
+    .ov-sum span {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 10px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border-subtle);
+    }
+    .ov-tree { display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; min-width: 0; }
+    .ov-card {
+      background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px;
+      padding: 14px 16px; display: flex; flex-direction: column; gap: 8px;
+      cursor: pointer; font-size: 13px; line-height: 1.45; min-width: 0;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .ov-card:hover { background: var(--card-hover); }
     .ov-card.active { border-color: var(--cyan); }
-    .ov-child { margin-left: 14px; border-left: 2px solid var(--border); padding-left: 8px; }
-    .ov-head { display: flex; align-items: center; gap: 6px; }
-    .ov-title { font-weight: 600; font-size: 13px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .ov-role { font-size: 10px; padding: 1px 6px; border-radius: 8px; background: #182333; color: var(--cyan); }
-    .ov-dim { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; }
-    .ov-tool { color: var(--yellow); font-family: var(--font-mono); }
-    .ov-minis { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; }
-    .ov-mini { flex: 0 0 86%; scroll-snap-align: start; background: #000; border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; min-width: 0; }
-    .ov-mini-h { padding: 5px 10px; font-size: 11px; color: var(--cyan); border-bottom: 1px solid var(--border); cursor: pointer; }
-    .ov-mini pre { margin: 0; padding: 6px 10px; height: 180px; overflow: auto; font-family: var(--font-mono); font-size: 10.5px; white-space: pre-wrap; word-break: break-all; color: var(--text-dim); }
+    .ov-child {
+      margin-left: 12px; border-left: 2px solid var(--border); padding-left: 12px;
+      display: flex; flex-direction: column; gap: 10px; min-width: 0;
+    }
+    .ov-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+    .ov-title { font-weight: 600; font-size: 14px; line-height: 1.35; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ov-role { font-size: 11px; padding: 2px 8px; border-radius: 8px; background: #182333; color: var(--cyan); flex-shrink: 0; white-space: nowrap; }
+    .ov-dim { color: var(--text-dim); overflow-wrap: anywhere; line-height: 1.45; }
+    .ov-tool { color: var(--yellow); font-family: var(--font-mono); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+    .ov-task { font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+    .ov-ended-list { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; opacity: 0.85; min-width: 0; }
+    .ov-minis { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; flex-shrink: 0; padding-bottom: 4px; }
+    .ov-mini { flex: 0 0 86%; scroll-snap-align: start; background: #000; border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+    .ov-mini-h { padding: 8px 12px; font-size: 12px; font-weight: 600; color: var(--cyan); border-bottom: 1px solid var(--border); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ov-mini pre { margin: 0; padding: 10px 12px; height: 190px; overflow: auto; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; color: var(--text-dim); }
     @media (min-width: 900px) {
-      .ov-minis { display: grid; grid-template-columns: 1fr 1fr; overflow: visible; }
+      .ov-wrap { padding: 20px 24px; gap: 20px; }
+      .ov-minis { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; overflow: visible; padding-bottom: 0; }
       .ov-mini { flex: none; }
       .ov-mini pre { height: 240px; }
     }
@@ -1642,6 +1664,11 @@
         width: 100%;
         flex: none;
       }
+      .ov-wrap { padding: 12px; gap: 12px; }
+      .ov-sum { padding: 10px 12px; gap: 6px 8px; }
+      .ov-sum b { width: 100%; margin-right: 0; margin-bottom: 2px; }
+      .ov-card { padding: 12px 14px; }
+      .ov-child { margin-left: 8px; padding-left: 10px; }
     }
 
     /* 浮層 Toast */
@@ -1731,7 +1758,7 @@
       <div id="view-overview" class="tab-view active">
         <div class="ov-wrap">
           <div id="ov-summary" class="ov-sum"></div>
-          <div id="ov-tree" style="display:flex; flex-direction:column; gap:8px;"></div>
+          <div id="ov-tree" class="ov-tree"></div>
           <div id="ov-minis" class="ov-minis"></div>
         </div>
       </div>
@@ -4367,7 +4394,7 @@
       const bg = s.bg_procs || [];
       if (bg.length) h += `<div class="ov-dim">背景處理程序 ${bg.length}：${escapeHtml(bg.slice(0, 3).map(b => b.name).join("、"))}</div>`;
       Object.values(state.tasks || {}).filter(t => t.assignee === id && (t.status === "doing" || t.status === "blocked")).forEach(t => {
-        h += `<div>${t.status === "blocked" ? "⛔" : "▶"} ${escapeHtml(t.title)}</div>`;
+        h += `<div class="ov-task">${t.status === "blocked" ? "⛔" : "▶"} ${escapeHtml(t.title)}</div>`;
       });
       const m = lastMessageFor(id);
       if (m) h += `<div class="ov-dim">✉ ${escapeHtml((state.sessions[m.from] || {}).label || m.from)} → ${escapeHtml(targetText(m.to))}：${escapeHtml(String(m.body).slice(0, 80))}</div>`;
@@ -4407,9 +4434,9 @@
         const endedHtml = endedRoots.map(r => endedBuild(r, 0, endedSeen)).join("");
         const ovEndedOpen = localStorage.getItem("ertangle_ov_ended_open") === "1";
         endedGroupHtml = `
-          <details class="ended-sessions-details" style="margin-top:14px; border-top:1px solid var(--border); padding-top:10px;" ${ovEndedOpen ? "open" : ""} ontoggle="try { localStorage.setItem('ertangle_ov_ended_open', this.open ? '1' : '0'); } catch(_){}">
-            <summary style="cursor:pointer; font-size:12px; color:var(--text-dim); padding:4px 2px; user-select:none; font-weight:500;">已結束 (${endedIds.length})</summary>
-            <div style="margin-top:8px; opacity:0.85;">${endedHtml}</div>
+          <details class="ended-sessions-details" style="margin-top:8px; border-top:1px solid var(--border); padding-top:12px;" ${ovEndedOpen ? "open" : ""} ontoggle="try { localStorage.setItem('ertangle_ov_ended_open', this.open ? '1' : '0'); } catch(_){}">
+            <summary style="cursor:pointer; font-size:13px; color:var(--text-dim); padding:6px 4px; user-select:none; font-weight:500;">已結束 (${endedIds.length})</summary>
+            <div class="ov-ended-list">${endedHtml}</div>
           </details>
         `;
       }
