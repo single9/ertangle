@@ -118,6 +118,7 @@
 | [T111](T111-collab-delegation-setting-and-settings-scroll.md) | Configurable coordinator delegation (`[collab] delegation`) and tabbed Settings panel (已完成) | P2 | T11, T47 |
 | [T112](T112-tui-compact-project-switcher-and-picker-mouse.md) | TUI compact project switcher and mouse-enabled project picker (已完成) | P2 | T110 |
 | [T113](T113-copilot-cli-support.md) | Native GitHub Copilot CLI support via ACP (已完成) | P2 | T11, T14, T26, T109 |
+| [T114](T114-copilot-quota-integration.md) | GitHub Copilot CLI quota integration via headless JSON-RPC (`account.getQuota`) (已完成) | P2 | T113 |
 | [T114](T114-docs-zh-tw-cli-and-config.md) | Add Traditional Chinese translations for `docs/CLI.md`, `docs/CONFIG.md`, and `docs/TUI-GUIDE.md` (已完成) | P3 | — |
 
 ## Language convention
