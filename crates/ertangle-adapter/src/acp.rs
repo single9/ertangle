@@ -149,8 +149,8 @@ struct Conn {
     agent: String,
     /// Quota marked as rate limited with `reached=true`, not yet cleared by a successful turn.
     limited: std::sync::atomic::AtomicBool,
-    /// Antigravity-specific: executable and environment variables for `agy --output-format json -p /quota`.
-    quota_prog: Option<(std::path::PathBuf, Vec<(String, String)>)>,
+    /// Quota query support (Antigravity `agy -p /quota`, Copilot `account.getQuota`): agent kind, executable and environment variables.
+    quota_prog: Option<QuotaProg>,
     /// Prevents running multiple quota query background processes concurrently.
     quota_refreshing: std::sync::atomic::AtomicBool,
     /// Our own session ID (for event correlation).
@@ -315,7 +315,7 @@ impl Conn {
 
     /// Asynchronously queries Antigravity quota (non-blocking), running at most one query at a time.
     fn refresh_quota_async(self: &Arc<Self>) {
-        let Some((prog, env)) = self.quota_prog.clone() else {
+        let Some((kind, prog, env)) = self.quota_prog.clone() else {
             return;
         };
         if self
@@ -335,11 +335,20 @@ impl Conn {
                 }
             }
             let _guard = Guard(&conn.quota_refreshing);
-            if let Some(raw) = query_agy_quota(&prog, &env) {
-                let reached = conn.limited.load(Ordering::SeqCst);
-                if let Some(q) = parse_agy_quota_json(&raw, reached) {
-                    conn.emit(AgentEvent::Quota(q));
+            let quota = match kind {
+                ertangle_core::AgentKind::Copilot => {
+                    query_copilot_quota(&prog, &env).and_then(|raw| {
+                        let reached = conn.limited.load(Ordering::SeqCst);
+                        parse_copilot_quota_json(&raw, reached, ertangle_core::now_millis())
+                    })
                 }
+                _ => query_agy_quota(&prog, &env).and_then(|raw| {
+                    let reached = conn.limited.load(Ordering::SeqCst);
+                    parse_agy_quota_json(&raw, reached)
+                }),
+            };
+            if let Some(q) = quota {
+                conn.emit(AgentEvent::Quota(q));
             }
         });
     }
@@ -1132,8 +1141,11 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         .take()
         .with_context(|| tr!("取得 stdout 失敗"))?;
 
-    let quota_prog = if spec.kind == ertangle_core::AgentKind::Antigravity {
-        Some((prog.clone(), spec.env.clone()))
+    let quota_prog = if matches!(
+        spec.kind,
+        ertangle_core::AgentKind::Antigravity | ertangle_core::AgentKind::Copilot
+    ) {
+        Some((spec.kind.clone(), prog.clone(), spec.env.clone()))
     } else {
         None
     };
@@ -1696,6 +1708,13 @@ mod model_tests {
     }
 }
 
+/// Agent kind, executable and environment used for quota queries.
+type QuotaProg = (
+    ertangle_core::AgentKind,
+    std::path::PathBuf,
+    Vec<(String, String)>,
+);
+
 const QUOTA_QUERY_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Executes `agy --output-format json -p /quota` to obtain raw JSON; returns `None` on failure or timeout.
@@ -1736,6 +1755,136 @@ fn query_agy_quota(prog: &std::path::Path, env: &[(String, String)]) -> Option<S
         so.read_to_string(&mut out).ok()?;
     }
     Some(out)
+}
+
+/// Reads one `Content-Length` framed message body from `r`.
+fn read_lsp_frame<R: std::io::BufRead>(r: &mut R) -> Option<String> {
+    let mut len: Option<usize> = None;
+    loop {
+        let mut line = String::new();
+        if r.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let line = line.trim();
+        if line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                len = v.trim().parse().ok();
+            }
+        }
+    }
+    let mut buf = vec![0u8; len?];
+    r.read_exact(&mut buf).ok()?;
+    String::from_utf8(buf).ok()
+}
+
+/// Queries Copilot `account.getQuota` over `copilot --headless --no-auto-update --stdio`; returns the raw JSON-RPC response.
+fn query_copilot_quota(prog: &std::path::Path, env: &[(String, String)]) -> Option<String> {
+    use std::io::Write;
+    let mut cmd = Command::new(prog);
+    cmd.args(["--headless", "--no-auto-update", "--stdio"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    for k in crate::env_removals(&ertangle_core::AgentKind::Copilot) {
+        cmd.env_remove(k);
+    }
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().ok()?;
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"account.getQuota","params":{}}"#;
+    let mut stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    let sent = stdin.as_mut().is_some_and(|si| {
+        write!(si, "Content-Length: {}\r\n\r\n{body}", body.len())
+            .and_then(|()| si.flush())
+            .is_ok()
+    });
+    let result = match (sent, stdout) {
+        (true, Some(so)) => {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let mut r = std::io::BufReader::new(so);
+                // Receiver may have timed out and gone away; nothing to do then.
+                let _ = tx.send(read_lsp_frame(&mut r));
+            });
+            rx.recv_timeout(QUOTA_QUERY_TIMEOUT).ok().flatten()
+        }
+        _ => None,
+    };
+    // Force-kill and reap so the process never lingers, ignoring errors.
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+    result
+}
+
+/// Parses a Copilot `account.getQuota` response into `Quota`.
+pub(crate) fn parse_copilot_quota_json(
+    raw: &str,
+    reached: bool,
+    now_ms: u64,
+) -> Option<ertangle_core::Quota> {
+    let v: Value = serde_json::from_str(raw.trim()).ok()?;
+    let snaps = v
+        .get("result")
+        .and_then(|r| r.get("quotaSnapshots"))
+        .or_else(|| v.get("quotaSnapshots"))
+        .and_then(|s| s.as_object())?;
+    let mut windows = Vec::new();
+    let mut exhausted = false;
+    for (name, b) in snaps {
+        let unlimited = b["isUnlimitedEntitlement"].as_bool() == Some(true);
+        if b["hasQuota"].as_bool() == Some(false)
+            || (!unlimited && b["entitlementRequests"].as_f64().unwrap_or(0.0) <= 0.0)
+        {
+            continue;
+        }
+        let used_percent = if unlimited {
+            0.0
+        } else {
+            let remaining = b["remainingPercentage"].as_f64().unwrap_or(100.0);
+            (100.0 - remaining).clamp(0.0, 100.0) as f32
+        };
+        if !unlimited
+            && used_percent >= 100.0
+            && b["usageAllowedWithExhaustedQuota"].as_bool() != Some(true)
+        {
+            exhausted = true;
+        }
+        // `account.getQuota` may return the snapshot time itself, so only keep future resets.
+        let resets_at_ms = b["resetDate"]
+            .as_str()
+            .and_then(parse_rfc3339_utc_ms)
+            .filter(|&ms| ms > now_ms);
+        windows.push(ertangle_core::QuotaWindow {
+            name: name.clone(),
+            used_percent,
+            resets_at_ms,
+        });
+    }
+    if windows.is_empty() {
+        return None;
+    }
+    windows.sort_by_key(|w| {
+        let rank = match w.name.as_str() {
+            "premium_interactions" => 0,
+            "chat" => 1,
+            "completions" => 2,
+            _ => 3,
+        };
+        (rank, w.name.clone())
+    });
+    Some(ertangle_core::Quota {
+        agent: "copilot".into(),
+        windows,
+        reached: reached || exhausted,
+        warning: false,
+        updated_ms: now_ms,
+    })
 }
 
 /// Parses output of `agy --output-format json -p /quota` into `Quota`.
@@ -1974,5 +2123,46 @@ mod rate_limit_tests {
         assert!(q.reached);
         assert!((q.windows[0].used_percent - 100.0).abs() < 0.01);
         assert!(parse_agy_quota_json("not json", false).is_none());
+    }
+
+    #[test]
+    fn copilot_quota_skips_inactive_and_not_reached() {
+        let sample = r#"{"result":{"quotaSnapshots":{
+            "chat":{"hasQuota":true,"entitlementRequests":100,"remainingPercentage":99.8,"resetDate":"2026-11-19T15:43:56Z"},
+            "completions":{"hasQuota":true,"entitlementRequests":100,"remainingPercentage":100},
+            "premium_interactions":{"hasQuota":false,"entitlementRequests":0,"remainingPercentage":0}}}}"#;
+        let q = parse_copilot_quota_json(sample, false, 0).expect("valid");
+        assert_eq!(q.agent, "copilot");
+        assert!(!q.reached);
+        let names: Vec<_> = q.windows.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, ["chat", "completions"]);
+        assert!((q.windows[0].used_percent - 0.2).abs() < 0.01);
+    }
+
+    #[test]
+    fn copilot_quota_exhausted_sets_reached() {
+        let sample = r#"{"quotaSnapshots":{"premium_interactions":{"hasQuota":true,"entitlementRequests":100,"remainingPercentage":0,"usageAllowedWithExhaustedQuota":false}}}"#;
+        let q = parse_copilot_quota_json(sample, false, 0).expect("exhausted");
+        assert!(q.reached);
+        let ok = r#"{"quotaSnapshots":{"premium_interactions":{"hasQuota":true,"entitlementRequests":100,"remainingPercentage":0,"usageAllowedWithExhaustedQuota":true}}}"#;
+        assert!(!parse_copilot_quota_json(ok, false, 0).expect("ok").reached);
+    }
+
+    #[test]
+    fn copilot_quota_unlimited_and_reset_filtering() {
+        let sample = r#"{"result":{"quotaSnapshots":{
+            "chat":{"isUnlimitedEntitlement":true,"remainingPercentage":0,"resetDate":"2026-11-19T15:43:56Z"},
+            "completions":{"entitlementRequests":10,"remainingPercentage":50,"resetDate":"2026-11-19T15:43:56Z"}}}}"#;
+        let past = parse_copilot_quota_json(sample, false, 1_795_103_036_000).expect("past");
+        assert_eq!(past.windows[0].used_percent, 0.0);
+        assert!(!past.reached);
+        assert!(past.windows.iter().all(|w| w.resets_at_ms.is_none()));
+        let future = parse_copilot_quota_json(sample, false, 1_795_103_035_999).expect("future");
+        assert_eq!(future.windows[1].resets_at_ms, Some(1_795_103_036_000));
+    }
+
+    #[test]
+    fn copilot_quota_invalid_json_is_none() {
+        assert!(parse_copilot_quota_json("not json", false, 0).is_none());
     }
 }

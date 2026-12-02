@@ -8402,3 +8402,29 @@ fn antigravity_model_switcher_groups_effort_variants() {
     let values: Vec<&str> = p.items.iter().map(|(_, v)| v.as_str()).collect();
     assert_eq!(values, vec!["gemini-4-hydrogen"]);
 }
+
+#[test]
+fn quota_ui_copilot_window_labels() {
+    use ertangle_core::{Quota, QuotaWindow};
+    let now = 1_000_000;
+    let w = |name: &str| QuotaWindow {
+        name: name.into(),
+        used_percent: 10.0,
+        resets_at_ms: None,
+    };
+    let q = Quota {
+        agent: "copilot".into(),
+        windows: vec![w("premium_interactions"), w("chat"), w("completions")],
+        reached: false,
+        warning: false,
+        updated_ms: now,
+    };
+    let s: String = crate::quota::agent_lines("copilot", Some(&q), now)
+        .iter()
+        .flat_map(|l| l.spans.iter().map(|s| s.content.as_ref()))
+        .collect();
+    for label in ["Premium", "Chat", "Completions"] {
+        assert!(s.contains(label), "{s}");
+    }
+    assert!(!s.contains("premium_interactions"), "{s}");
+}

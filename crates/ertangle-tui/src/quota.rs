@@ -80,6 +80,14 @@ fn window_label(agent: &str, name: &str) -> String {
             other => other.into(),
         };
     }
+    if agent == "copilot" {
+        return match name {
+            "premium_interactions" => "Premium".into(),
+            "chat" => "Chat".into(),
+            "completions" => "Completions".into(),
+            other => other.into(),
+        };
+    }
     name.into()
 }
 
