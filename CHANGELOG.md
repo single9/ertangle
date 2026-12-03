@@ -1,6 +1,64 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [1.8.0] - 2026-12-03
+
+### 🚀 Features
+
+- *(install)* Add one-line install.sh script and document it in README
+- *(adapter)* Add native GitHub Copilot CLI support via ACP (T113)
+- *(models)* Add built-in Copilot model catalog for TUI and Web UI
+- *(adapter,tui)* Integrate copilot account.getQuota
+- *(tui,daemon)* Add project config scope in settings and display session git branch
+- *(task)* Scope tasks to project_root, add TaskDelete, and roll back failed ertangle_spawn
+- *(tui)* Scope tasks by project, focus Bus/Tasks panel, and add task-delete
+- *(daemon)* Handle task lifecycle on session end/handoff and cherry-pick GC (T117)
+
+### 🐛 Bug Fixes
+
+- *(adapter)* Pass --reasoning-effort none for copilot auto model
+- *(web)* Prevent markdown table column squishing on narrow screens
+- *(web)* Improve spacing and grid layout of quota cards
+- *(web)* Improve spacing and responsive layout in overview view
+- *(web)* Improve spacing and responsive layout in review, tasks, and sessions views
+- *(web)* Redesign new-session project selector as card list and prevent segment overlap
+- *(web)* Allow serving temp_dir images and local markdown file links
+- *(session)* Allow killing and removing stale live sessions without a control handle
+- *(tui)* Restart local daemon when reconnect keeps failing
+- *(tui)* Auto-copy Web UI URL on :web and support c/y copy in QR modal
+- *(core)* Restore session status from WaitingApproval when prompts resolve
+- *(daemon)* Cover remaining session end/handoff failure paths for T117
+- *(daemon)* Handle cross-role handoff task blocking, guard leaks, and add tests
+
+### 🚜 Refactor
+
+- *(ui)* Rename live-session label from 存活 to 運作中
+
+### 📚 Documentation
+
+- *(readme)* Add crates.io badges and cargo install instructions
+- *(readme)* Streamline landing READMEs and split detailed guides into docs/
+- *(tickets)* Add T113 (Copilot CLI support) and T114 (zh-TW CLI/CONFIG docs)
+- *(i18n)* Add Traditional Chinese translations for CLI and CONFIG docs
+- *(i18n)* Add Traditional Chinese translation for TUI-GUIDE
+- Sync Copilot CLI entry in zh-TW docs and mark T113/T114 done
+- *(i18n)* Refine Taiwanese wording in TUI-GUIDE.zh-TW.md
+- *(i18n)* Expand Taiwanese tech writing skill and refine zh-TW docs
+- *(i18n)* Audit and polish Taiwanese Traditional Chinese terminology across docs
+- *(comments)* Translate remaining Chinese comments in ertangle-daemon to English
+- *(comments)* Translate remaining Chinese comments in core/protocol/adapter/cli to English
+- *(comments)* Translate remaining Chinese comments in ertangle-tui to English
+- *(tickets)* Record T114 copilot quota integration
+- *(config,tui)* Document project config scope and transcript git branch display
+- *(tickets)* Add T115 and T116 for task scoping, spawn rollback, and focused bus panel
+- *(tickets)* Mark T115 and T116 as completed
+- *(tickets)* Add T117 for task lifecycle on session end/handoff and cherry-pick GC
+- *(tickets)* Mark T117 as completed
+
+### ⚙️ Miscellaneous Tasks
+
+- *(i18n)* Sync extracted translator comments after English comment pass
+
 ## [1.7.0] - 2026-12-01
 
 ### 🚀 Features
