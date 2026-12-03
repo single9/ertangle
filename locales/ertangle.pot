@@ -2405,6 +2405,14 @@ msgstr ""
 msgid "無法解析路徑"
 msgstr ""
 
+#: crates/ertangle-tui/src/app.rs
+msgid "⋯ 長訊息 ({n} 行 · 按 U 展開) · {preview}"
+msgstr ""
+
+#: crates/ertangle-tui/src/app.rs
+msgid "⋯ Shell 輸出 ({n} 行 · 按 U 展開) · {preview}"
+msgstr ""
+
 #: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/app.rs
 msgid "▸ 工具 ×{calls} (✓{ok})· 最後：{last}"
 msgstr ""
@@ -2431,6 +2439,14 @@ msgstr ""
 
 #: crates/ertangle-tui/src/app.rs
 msgid "思考顯示：關 (摺疊為單行摘要，按 T 展開)"
+msgstr ""
+
+#: crates/ertangle-tui/src/app.rs
+msgid "長訊息：展開 (按 U 摺疊)"
+msgstr ""
+
+#: crates/ertangle-tui/src/app.rs
+msgid "長訊息：摺疊 (按 U 展開)"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/input.rs
@@ -2683,6 +2699,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs
 msgid "展開／摺疊工具呼叫"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "展開／摺疊長訊息與 shell 輸出"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -3486,6 +3506,10 @@ msgid "工具展開"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
+msgid "長訊息展開"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
 msgid "滑鼠關"
 msgstr ""
 
@@ -3899,6 +3923,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
 msgid "展開／摺疊工具呼叫 (預設摺疊)"
+msgstr ""
+
+#: crates/ertangle-tui/src/help.rs
+msgid "展開／摺疊長訊息與 shell 輸出 (預設摺疊)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs

@@ -479,6 +479,7 @@ fn cache_lines(lines: Vec<Line<'static>>) -> MdCache {
         width: 80,
         show_tools: false,
         show_thoughts: false,
+        show_long: false,
         lines,
         links: Vec::new(),
         prefix_raw_len: 0,
@@ -1366,11 +1367,11 @@ fn tool_runs_fold_into_one_line_but_keep_failures() {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let folded = crate::app::visible_transcript(src.iter(), false, false, &[]);
+    let folded = crate::app::visible_transcript(src.iter(), false, false, false, &[]);
     assert_eq!(folded.len(), 5, "{folded:?}");
     assert!(folded[1].contains("工具 ×2"), "{folded:?}");
     assert!(folded.iter().any(|l| l.contains("✗ exit 1")));
-    let full = crate::app::visible_transcript(src.iter(), false, true, &[]);
+    let full = crate::app::visible_transcript(src.iter(), false, true, false, &[]);
     assert_eq!(full.len(), src.len());
 }
 
@@ -3117,7 +3118,7 @@ fn visible_transcript_with_active_tool_and_subagent() {
     }];
 
     // In collapsed mode: first two succeeded calls collapse into one line, active `sleep 60` shows standalone at the bottom.
-    let folded = crate::app::visible_transcript(src.iter(), false, false, &active);
+    let folded = crate::app::visible_transcript(src.iter(), false, false, false, &active);
     assert_eq!(folded.len(), 3, "{folded:?}");
     assert_eq!(folded[0], "start");
     assert!(folded[1].contains("工具 ×2 (✓2)"), "{folded:?}");
@@ -3134,7 +3135,8 @@ fn visible_transcript_with_active_tool_and_subagent() {
         is_subagent: true,
     }];
     let sub_src: Vec<String> = vec!["start".into(), "▸ Task audit codebase".into()];
-    let sub_folded = crate::app::visible_transcript(sub_src.iter(), false, false, &sub_active);
+    let sub_folded =
+        crate::app::visible_transcript(sub_src.iter(), false, false, false, &sub_active);
     assert_eq!(sub_folded.len(), 2, "{sub_folded:?}");
     assert!(
         sub_folded[1].contains("▸ [subagent] Task: audit codebase (5s)"),
@@ -3932,7 +3934,13 @@ fn transcript_perf_report() {
     let width = 100;
 
     // Warm up
-    let _ = crate::app::visible_transcript(lines.iter(), app.show_thoughts, app.show_tools, &[]);
+    let _ = crate::app::visible_transcript(
+        lines.iter(),
+        app.show_thoughts,
+        app.show_tools,
+        app.show_long,
+        &[],
+    );
     let _ = crate::draw::build_transcript_lines(&app, &id, width);
 
     let runs = 11;
@@ -3942,8 +3950,13 @@ fn transcript_perf_report() {
 
     for _ in 0..runs {
         let t0 = std::time::Instant::now();
-        let vis =
-            crate::app::visible_transcript(lines.iter(), app.show_thoughts, app.show_tools, &[]);
+        let vis = crate::app::visible_transcript(
+            lines.iter(),
+            app.show_thoughts,
+            app.show_tools,
+            app.show_long,
+            &[],
+        );
         let elapsed_vis = t0.elapsed();
         vis_durations.push(elapsed_vis);
         std::hint::black_box(&vis);
@@ -8736,4 +8749,55 @@ fn qr_modal_renders_copy_hints_and_web_copy_does_not_open_modal() {
     key(&mut app, &mut w, KeyCode::Esc);
     assert_eq!(app.mode, Mode::Normal);
     assert!(app.qr_modal.is_none());
+}
+
+#[test]
+fn visible_transcript_folds_long_prompts_and_shell_output() {
+    let mut src: Vec<String> = vec!["» [coord] [Attached shell output]".into()];
+    src.extend((0..20).map(|i| format!("  row {i}")));
+    src.push("answer".into());
+    src.push("❯ ! seq 20".into());
+    src.push("```text".into());
+    src.extend((1..=20).map(|i| i.to_string()));
+    src.push("```".into());
+    src.push("[exit 0]".into());
+
+    let folded = crate::app::visible_transcript(src.iter(), false, false, false, &[]);
+    assert_eq!(folded.len(), 5, "{folded:?}");
+    assert!(folded[0].starts_with("» [coord] ⋯ "), "{folded:?}");
+    assert!(folded[0].contains("21"), "{folded:?}");
+    assert!(folded[0].contains("[Attached shell output]"), "{folded:?}");
+    assert_eq!(folded[1], "answer");
+    assert_eq!(folded[2], "❯ ! seq 20");
+    assert!(folded[3].contains("23"), "{folded:?}");
+    assert_eq!(folded[4], "[exit 0]");
+
+    let full = crate::app::visible_transcript(src.iter(), false, false, true, &[]);
+    assert_eq!(full, src);
+}
+
+#[test]
+fn visible_transcript_keeps_short_and_unterminated_blocks() {
+    let mut src: Vec<String> = vec!["❯ short".into()];
+    src.extend((1..crate::app::LONG_BLOCK_LINES).map(|i| format!("  {i}")));
+    src.push("```text".into());
+    src.extend((0..20).map(|i| i.to_string()));
+    src.push("```".into());
+    src.push("not an exit line".into());
+    let out = crate::app::visible_transcript(src.iter(), false, false, false, &[]);
+    assert_eq!(out, src);
+}
+
+#[test]
+fn shift_u_toggles_long_messages() {
+    let mut app = test_app();
+    let (mut w, _peer) = pair_writer();
+    let key = crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Char('U'),
+        crossterm::event::KeyModifiers::SHIFT,
+    );
+    handle_key(&mut app, &mut w, key).unwrap();
+    assert!(app.show_long);
+    handle_key(&mut app, &mut w, key).unwrap();
+    assert!(!app.show_long);
 }

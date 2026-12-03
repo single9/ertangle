@@ -309,6 +309,7 @@ fn grid_cell_lines(app: &mut App, id: &SessionId, inner_w: usize) -> Vec<Line<'s
             && c.raw == app.raw_md
             && c.show_tools == app.show_tools
             && c.show_thoughts == app.show_thoughts
+            && c.show_long == app.show_long
             && c.active_tools_len == active_tools_len
         {
             return c.lines.clone();
@@ -323,6 +324,7 @@ fn grid_cell_lines(app: &mut App, id: &SessionId, inner_w: usize) -> Vec<Line<'s
             raw: app.raw_md,
             show_tools: app.show_tools,
             show_thoughts: app.show_thoughts,
+            show_long: app.show_long,
             active_tools_len,
             lines: lines.clone(),
         },

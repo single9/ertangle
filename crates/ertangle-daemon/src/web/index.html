@@ -688,6 +688,9 @@
     }
     .turn-collapse summary:hover { color: var(--text); }
     /* T75: animated, emoji-free thinking indicator and latest-thought preview. */
+    /* T119: folded long messages keep their full text readable. */
+    .long-collapse { max-width: 100%; }
+    .long-collapse > .bubble-content { padding: 8px 10px; border-top: 1px solid var(--border-subtle); font-size: 13px; }
     .think-ind { color: var(--text-dim); font-weight: 600; flex-shrink: 0; }
     .think-ind.active { color: var(--cyan); animation: think-pulse 1.2s ease-in-out infinite; }
     .think-preview { color: var(--text-dim); font-weight: 400; opacity: 0.9; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3198,6 +3201,43 @@
       };
     }
 
+    // T119: thresholds above which a message or shell output is folded into <details>.
+    const LONG_MSG_LINES = 12;
+    const LONG_MSG_CHARS = 800;
+
+    function isLongMessage(text) {
+      return text.length > LONG_MSG_CHARS || text.split("\n").length > LONG_MSG_LINES;
+    }
+
+    function foldLongHtml(label, text, bodyHtml) {
+      const lineList = text.split("\n");
+      const preview = (lineList.find(l => l.trim() && !l.startsWith("```")) || "").trim().slice(0, 70);
+      return `<details class="turn-collapse long-collapse"><summary><span class="tool-sum-label">${label} (${lineList.length} 行)</span>` +
+        ` <span class="think-preview">· ${escapeHtml(preview)}</span> <span class="tool-sum-arrow">▾</span></summary>` +
+        `<div class="bubble-content">${bodyHtml}</div></details>`;
+    }
+
+    function renderUserContent(text) {
+      const body = renderSimpleMarkdown(text);
+      return isLongMessage(text) ? foldLongHtml("長訊息", text, body) : `<div class="bubble-content">${body}</div>`;
+    }
+
+    // Splits agent text around `!` / `!!` shell output (a text fence followed by `[exit N]`)
+    // so that only over-long shell blocks are folded.
+    function renderAgentContent(text) {
+      const shell = /^```text\n(?:(?!```text$)[^\n]*\n)*?```\n\[exit [^\]\n]*\]$/gm;
+      const bubble = html => `<div class="turn-bubble bubble-agent">${html}</div>`;
+      const plain = part => part.trim() ? bubble(`<div class="bubble-content">${renderSimpleMarkdown(part.trim())}</div>`) : "";
+      let html = "";
+      let done = 0;
+      for (const m of text.matchAll(shell)) {
+        if (!isLongMessage(m[0])) continue;
+        html += plain(text.slice(done, m.index)) + bubble(foldLongHtml("Shell 輸出", m[0], renderSimpleMarkdown(m[0])));
+        done = m.index + m[0].length;
+      }
+      return html + plain(text.slice(done));
+    }
+
     function renderChatTranscriptNow() {
       const box = document.getElementById("chat-transcript");
       const prevScrollTop = box.scrollTop;
@@ -3232,7 +3272,7 @@
               <span class="user-tag">你</span>
             </div>
             <div class="turn-bubble bubble-user">
-              <div class="bubble-content">${renderSimpleMarkdown(turn.text)}</div>
+              ${renderUserContent(turn.text)}
             </div>
           `;
           rows.push(row);
@@ -3244,7 +3284,7 @@
               <span class="peer-tag">${escapeHtml(who)}</span>
             </div>
             <div class="turn-bubble bubble-agent bubble-peer">
-              <div class="bubble-content">${renderSimpleMarkdown(turn.text)}</div>
+              ${renderUserContent(turn.text)}
             </div>
           `;
           rows.push(row);
@@ -3279,11 +3319,7 @@
           if (turn.textParts && turn.textParts.length > 0) {
             const joinedText = turn.textParts.join("\n").trim();
             if (joinedText.length > 0) {
-              html += `
-                <div class="turn-bubble bubble-agent">
-                  <div class="bubble-content">${renderSimpleMarkdown(joinedText)}</div>
-                </div>
-              `;
+              html += renderAgentContent(joinedText);
             }
           }
 

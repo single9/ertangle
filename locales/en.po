@@ -2422,6 +2422,14 @@ msgid "無法解析路徑"
 msgstr "Cannot resolve path"
 
 #: crates/ertangle-tui/src/app.rs
+msgid "⋯ 長訊息 ({n} 行 · 按 U 展開) · {preview}"
+msgstr "⋯ Long message ({n} lines · press U to expand) · {preview}"
+
+#: crates/ertangle-tui/src/app.rs
+msgid "⋯ Shell 輸出 ({n} 行 · 按 U 展開) · {preview}"
+msgstr "⋯ Shell output ({n} lines · press U to expand) · {preview}"
+
+#: crates/ertangle-tui/src/app.rs
 msgid "▸ 工具 ×{calls} (✓{ok})· 最後：{last}"
 msgstr "▸ Tools ×{calls} (✓{ok}) · last: {last}"
 
@@ -2448,6 +2456,14 @@ msgstr "Thinking: expanded (full thought content shown)"
 #: crates/ertangle-tui/src/app.rs
 msgid "思考顯示：關 (摺疊為單行摘要，按 T 展開)"
 msgstr "Thinking: folded (single-line summary, press T to expand)"
+
+#: crates/ertangle-tui/src/app.rs
+msgid "長訊息：展開 (按 U 摺疊)"
+msgstr "Long messages: expanded (press U to fold)"
+
+#: crates/ertangle-tui/src/app.rs
+msgid "長訊息：摺疊 (按 U 展開)"
+msgstr "Long messages: folded (press U to expand)"
 
 #: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/input.rs
 msgid "逐字稿：跟隨最新"
@@ -2701,6 +2717,10 @@ msgstr "Show / hide thinking"
 #: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs
 msgid "展開／摺疊工具呼叫"
 msgstr "Expand / collapse tool calls"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "展開／摺疊長訊息與 shell 輸出"
+msgstr "Expand / collapse long messages and shell output"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "[here|all]  只看本專案／顯示全部專案 (session、Bus、任務)"
@@ -3503,6 +3523,10 @@ msgid "工具展開"
 msgstr "tools expanded"
 
 #: crates/ertangle-tui/src/draw.rs
+msgid "長訊息展開"
+msgstr "long messages expanded"
+
+#: crates/ertangle-tui/src/draw.rs
 msgid "滑鼠關"
 msgstr "mouse off"
 
@@ -3917,6 +3941,10 @@ msgstr "Raw text / Markdown; show / hide thinking"
 #: crates/ertangle-tui/src/help.rs
 msgid "展開／摺疊工具呼叫 (預設摺疊)"
 msgstr "Expand / collapse tool calls (collapsed by default)"
+
+#: crates/ertangle-tui/src/help.rs
+msgid "展開／摺疊長訊息與 shell 輸出 (預設摺疊)"
+msgstr "Expand / collapse long messages and shell output (collapsed by default)"
 
 #: crates/ertangle-tui/src/help.rs
 msgid "(輸入 prompt 或命令時)回顧歷史輸入"

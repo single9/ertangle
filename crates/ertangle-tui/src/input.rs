@@ -7,8 +7,8 @@ use ertangle_protocol::Request;
 use tr::tr;
 
 use crate::app::{
-    scroll_transcript, scroll_transcript_lines, toggle_thoughts, toggle_tools, App, CenterView,
-    Mode,
+    scroll_transcript, scroll_transcript_lines, toggle_long, toggle_thoughts, toggle_tools, App,
+    CenterView, Mode,
 };
 use crate::clipboard::copy_main_pane;
 use crate::commands::{
@@ -426,6 +426,7 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
         KeyCode::Char('P') => crate::app::toggle_scope(app, None),
         KeyCode::Char('E') => crate::app::toggle_ended(app, None),
         KeyCode::Char('O') => toggle_tools(app),
+        KeyCode::Char('U') => toggle_long(app),
         KeyCode::Char('L') => app.cycle_layout(),
         KeyCode::Char('b') => app.toggle_bus(),
         KeyCode::Char('F') => crate::app::toggle_flow(app),

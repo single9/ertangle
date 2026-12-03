@@ -1201,6 +1201,21 @@ mod tests {
         assert!(INDEX_HTML.contains("webCommandByVerb(verb)"));
     }
 
+    /// T119: long user/peer messages and shell output fold into a per-message `<details>`.
+    #[test]
+    fn long_messages_are_folded() {
+        assert!(INDEX_HTML.contains("const LONG_MSG_LINES = 12;"));
+        assert!(INDEX_HTML.contains("const LONG_MSG_CHARS = 800;"));
+        assert!(INDEX_HTML.contains("<details class=\"turn-collapse long-collapse\">"));
+        assert_eq!(
+            INDEX_HTML
+                .matches("${renderUserContent(turn.text)}")
+                .count(),
+            2
+        );
+        assert!(INDEX_HTML.contains("html += renderAgentContent(joinedText);"));
+    }
+
     /// T75: thought lines are emoji-free, animated, and show a live busy indicator.
     #[test]
     fn thinking_display_is_animated_and_emoji_free() {

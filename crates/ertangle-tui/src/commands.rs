@@ -6,7 +6,8 @@ use ertangle_protocol::{MergeStrategy, Request, SpawnRequest, Transport};
 use tr::tr;
 
 use crate::app::{
-    toggle_ended, toggle_scope, toggle_thoughts, toggle_tools, App, CenterView, LayoutMode, Mode,
+    toggle_ended, toggle_long, toggle_scope, toggle_thoughts, toggle_tools, App, CenterView,
+    LayoutMode, Mode,
 };
 use crate::clipboard::copy_main_pane;
 use crate::hosts::HostRouter;
@@ -382,6 +383,7 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
     ("raw", ertangle_core::tr_noop!("原始文字／Markdown 切換")),
     ("thoughts", ertangle_core::tr_noop!("顯示／隱藏思考")),
     ("tools", ertangle_core::tr_noop!("展開／摺疊工具呼叫")),
+    ("long", ertangle_core::tr_noop!("展開／摺疊長訊息與 shell 輸出")),
     ("scope", ertangle_core::tr_noop!("[here|all]  只看本專案／顯示全部專案 (session、Bus、任務)")),
     (
         "project",
@@ -743,6 +745,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
         "task-delete" => crate::tasks::delete_selected_task(app, writer)?,
         "thoughts" | "think" => toggle_thoughts(app),
         "tools" => toggle_tools(app),
+        "long" | "expand" => toggle_long(app),
         "skill" => skill_command(app, rest)?,
         "scope" => match rest {
             "here" | "this" => toggle_scope(app, Some(true)),

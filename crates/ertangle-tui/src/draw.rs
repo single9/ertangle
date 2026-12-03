@@ -1636,6 +1636,7 @@ pub(crate) fn draw_header(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 app.raw_md.then(|| "raw".to_string()),
                 app.show_thoughts.then(|| tr!("思考")),
                 app.show_tools.then(|| tr!("工具展開")),
+                app.show_long.then(|| tr!("長訊息展開")),
                 (!app.mouse_capture).then(|| tr!("滑鼠關")),
                 (app.view == CenterView::Transcript && app.transcript_scroll.is_some())
                     .then(|| tr!("⏸暫停跟隨")),
@@ -2119,16 +2120,27 @@ fn tool_line(l: &str) -> Option<Line<'static>> {
     Some(Line::from(Span::styled(l.to_string(), style)))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors the independent display toggles held on App"
+)]
 pub(crate) fn render_transcript_slice<'a>(
     lines_iter: impl Iterator<Item = &'a String>,
     raw_md: bool,
     show_thoughts: bool,
     show_tools: bool,
+    show_long: bool,
     active_tools: &[ertangle_core::ActiveTool],
     width: usize,
     base_line_idx: usize,
 ) -> (Vec<Line<'static>>, Vec<markdown::LinkTarget>) {
-    let src = crate::app::visible_transcript(lines_iter, show_thoughts, show_tools, active_tools);
+    let src = crate::app::visible_transcript(
+        lines_iter,
+        show_thoughts,
+        show_tools,
+        show_long,
+        active_tools,
+    );
     if raw_md {
         let lines: Vec<Line<'static>> = src
             .iter()
@@ -2187,6 +2199,7 @@ pub(crate) fn build_transcript_lines(
         app.raw_md,
         app.show_thoughts,
         app.show_tools,
+        app.show_long,
         active,
         width,
         0,
@@ -2220,6 +2233,7 @@ pub(crate) fn update_transcript_cache(
             && c.width == area_width
             && c.show_tools == app.show_tools
             && c.show_thoughts == app.show_thoughts
+            && c.show_long == app.show_long
             && buf.len() >= c.prefix_raw_len
             && (c.prefix_raw_len == 0 || {
                 let front_ok = buf.front().map_or(0, String::len) == c.prefix_front_len
@@ -2247,6 +2261,7 @@ pub(crate) fn update_transcript_cache(
                 app.raw_md,
                 app.show_thoughts,
                 app.show_tools,
+                app.show_long,
                 active,
                 width,
                 c.prefix_lines_count,
@@ -2265,6 +2280,7 @@ pub(crate) fn update_transcript_cache(
                         app.raw_md,
                         app.show_thoughts,
                         app.show_tools,
+                        app.show_long,
                         &[],
                         width,
                         c.prefix_lines_count,
@@ -2285,6 +2301,7 @@ pub(crate) fn update_transcript_cache(
                         app.raw_md,
                         app.show_thoughts,
                         app.show_tools,
+                        app.show_long,
                         active,
                         width,
                         c.prefix_lines_count,
@@ -2304,6 +2321,7 @@ pub(crate) fn update_transcript_cache(
                 app.raw_md,
                 app.show_thoughts,
                 app.show_tools,
+                app.show_long,
                 &[],
                 width,
                 0,
@@ -2316,6 +2334,7 @@ pub(crate) fn update_transcript_cache(
                 app.raw_md,
                 app.show_thoughts,
                 app.show_tools,
+                app.show_long,
                 active,
                 width,
                 p_len,
@@ -2330,6 +2349,7 @@ pub(crate) fn update_transcript_cache(
                 app.raw_md,
                 app.show_thoughts,
                 app.show_tools,
+                app.show_long,
                 active,
                 width,
                 0,
@@ -2357,6 +2377,7 @@ pub(crate) fn update_transcript_cache(
             width: area_width,
             show_tools: app.show_tools,
             show_thoughts: app.show_thoughts,
+            show_long: app.show_long,
             lines,
             links,
             prefix_raw_len: safe_boundary,
@@ -2385,6 +2406,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 || c.width != area.width
                 || c.show_tools != app.show_tools
                 || c.show_thoughts != app.show_thoughts
+                || c.show_long != app.show_long
                 || (c.stamp != transcript_stamp(app, id) && {
                     // Append-only update: throttle to avoid recomputing the entire cache on every streaming delta.
                     let due = app.last_rebuild.elapsed() >= MD_REBUILD_INTERVAL;

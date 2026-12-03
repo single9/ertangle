@@ -155,6 +155,7 @@ pub(crate) struct MdCache {
     pub(crate) width: u16,
     pub(crate) show_tools: bool,
     pub(crate) show_thoughts: bool,
+    pub(crate) show_long: bool,
     pub(crate) lines: Vec<Line<'static>>,
     pub(crate) links: Vec<crate::markdown::LinkTarget>,
     /// Number of raw transcript lines covered by the stable prefix.
@@ -219,6 +220,7 @@ pub(crate) struct GridCellCache {
     pub(crate) raw: bool,
     pub(crate) show_tools: bool,
     pub(crate) show_thoughts: bool,
+    pub(crate) show_long: bool,
     pub(crate) active_tools_len: usize,
     pub(crate) lines: Vec<ratatui::text::Line<'static>>,
 }
@@ -295,6 +297,8 @@ pub(crate) struct App {
     pub(crate) show_thoughts: bool,
     /// Expand every tool call; by default consecutive tool lines are collapsed into one.
     pub(crate) show_tools: bool,
+    /// Expand long prompts and shell output; by default they fold into a one-line summary.
+    pub(crate) show_long: bool,
     /// Connection to daemon was lost (e.g. another TUI ran shutdown).
     pub(crate) disconnected: bool,
     /// Daemon startup generation id (epoch), checked on reconnect.
@@ -485,6 +489,7 @@ impl App {
             raw_md: false,
             show_thoughts: false,
             show_tools: false,
+            show_long: false,
             disconnected: false,
             daemon_epoch: None,
             active_project,
@@ -1598,8 +1603,14 @@ pub(crate) fn main_pane_text(app: &App) -> String {
             app.selected_id()
                 .and_then(|id| app.state.transcripts.get(&id))
                 .map(|buf| {
-                    visible_transcript(buf.iter(), app.show_thoughts, app.show_tools, active)
-                        .join("\n")
+                    visible_transcript(
+                        buf.iter(),
+                        app.show_thoughts,
+                        app.show_tools,
+                        app.show_long,
+                        active,
+                    )
+                    .join("\n")
                 })
                 .unwrap_or_default()
         }
@@ -1631,14 +1642,103 @@ struct ToolRun<'a> {
     prev_completed: Option<Cow<'a, str>>,
 }
 
+/// Prompt and shell output blocks longer than this many lines are folded.
+pub(crate) const LONG_BLOCK_LINES: usize = 12;
+
+/// First 60 characters of `text`, with an ellipsis when truncated.
+fn fold_preview(text: &str) -> String {
+    let mut chars = text.trim().chars();
+    let preview: String = chars.by_ref().take(60).collect();
+    if chars.next().is_some() {
+        format!("{preview}…")
+    } else {
+        preview
+    }
+}
+
+enum Block<'a> {
+    Line(&'a String),
+    Folded(String),
+}
+
+/// Number of lines in the prompt starting at `lines[0]` (0 if it is not a prompt line).
+fn prompt_block_len(lines: &[&String]) -> usize {
+    match lines.split_first() {
+        Some((first, rest)) if ertangle_core::parse_prompt_line(first).is_some() => {
+            1 + rest.iter().take_while(|l| l.starts_with("  ")).count()
+        }
+        _ => 0,
+    }
+}
+
+/// Number of lines in the shell output (fenced text followed by `[exit N]`) starting at
+/// `lines[0]`, or 0. Scanning stops at the next prompt so unrelated fences are not joined.
+fn shell_block_len(lines: &[&String]) -> usize {
+    if lines.first().map(|l| l.as_str()) != Some("```text") {
+        return 0;
+    }
+    for (i, pair) in lines.windows(2).enumerate().skip(1) {
+        let [close, next] = pair else { break };
+        if ertangle_core::parse_prompt_line(close).is_some() {
+            break;
+        }
+        if close.as_str() == "```" {
+            return if next.starts_with("[exit ") { i + 2 } else { 0 };
+        }
+    }
+    0
+}
+
+/// Replace over-long prompt and shell output blocks with summary lines.
+fn fold_long_blocks<'a>(lines: &[&'a String]) -> Vec<Block<'a>> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut rest = lines;
+    while let Some((&first, tail)) = rest.split_first() {
+        let prompt = prompt_block_len(rest);
+        let shell = shell_block_len(rest);
+        let len = prompt.max(shell);
+        if len <= LONG_BLOCK_LINES {
+            out.push(Block::Line(first));
+            rest = tail;
+            continue;
+        }
+        let (block, after) = rest.split_at(len.min(rest.len()));
+        if prompt > 0 {
+            // Keep the speaker mark so the summary is still styled and parsed as a prompt.
+            let text = ertangle_core::parse_prompt_line(first).map_or("", |(_, t)| t);
+            let mark = first.strip_suffix(text).unwrap_or("");
+            let summary = tr!(
+                "⋯ 長訊息 ({n} 行 · 按 U 展開) · {preview}",
+                n = len,
+                preview = fold_preview(text)
+            );
+            out.push(Block::Folded(format!("{mark}{summary}")));
+        } else {
+            let preview = block.get(1).map_or("", |l| l.as_str());
+            out.push(Block::Folded(tr!(
+                "⋯ Shell 輸出 ({n} 行 · 按 U 展開) · {preview}",
+                n = len,
+                preview = fold_preview(preview)
+            )));
+            if let Some(&exit) = block.last() {
+                out.push(Block::Line(exit));
+            }
+        }
+        rest = after;
+    }
+    out
+}
+
 /// Filter the transcript by display settings. Consecutive thought lines fold into a single
 /// summary when hidden; consecutive tool calls/results fold when tools are collapsed
-/// (failed `✗` lines stay visible). An unfinished tool call is always shown on its own at
+/// (failed `✗` lines stay visible). Long prompts and shell output fold into a summary unless
+/// `show_long` is set. An unfinished tool call is always shown on its own at
 /// the bottom instead of being folded into the summary.
 pub(crate) fn visible_transcript<'a>(
     lines: impl Iterator<Item = &'a String>,
     show_thoughts: bool,
     show_tools: bool,
+    show_long: bool,
     active_tools: &[ertangle_core::ActiveTool],
 ) -> Vec<Cow<'a, str>> {
     let mut out: Vec<Cow<'a, str>> = Vec::with_capacity(lines.size_hint().0);
@@ -1661,14 +1761,7 @@ pub(crate) fn visible_transcript<'a>(
     }
     fn flush_thoughts<'a>(out: &mut Vec<Cow<'a, str>>, run: &mut Option<(usize, &'a str)>) {
         if let Some((count, last)) = run.take() {
-            let trimmed = last.trim();
-            let mut chars = trimmed.chars();
-            let preview: String = chars.by_ref().take(60).collect();
-            let preview = if chars.next().is_some() {
-                format!("{preview}…")
-            } else {
-                preview
-            };
+            let preview = fold_preview(last);
             if preview.is_empty() {
                 out.push(Cow::Owned(tr!("⋯ 思考 ({n} 行)", n = count)));
             } else {
@@ -1680,7 +1773,21 @@ pub(crate) fn visible_transcript<'a>(
             }
         }
     }
-    for l in lines {
+    let blocks = if show_long {
+        lines.map(Block::Line).collect()
+    } else {
+        fold_long_blocks(&lines.collect::<Vec<_>>())
+    };
+    for block in blocks {
+        let l = match block {
+            Block::Line(l) => l,
+            Block::Folded(summary) => {
+                flush_thoughts(&mut out, &mut thought_run);
+                flush(&mut out, &mut run);
+                out.push(Cow::Owned(summary));
+                continue;
+            }
+        };
         if let Some(rest) = strip_thought_prefix(l) {
             if show_thoughts {
                 flush_thoughts(&mut out, &mut thought_run);
@@ -1796,6 +1903,18 @@ pub(crate) fn toggle_thoughts(app: &mut App) {
         tr!("思考顯示：開 (展開完整思考內容)")
     } else {
         tr!("思考顯示：關 (摺疊為單行摘要，按 T 展開)")
+    };
+}
+
+/// Toggle whether long prompts and shell output are expanded.
+pub(crate) fn toggle_long(app: &mut App) {
+    app.show_long = !app.show_long;
+    app.md_cache = None;
+    app.selection = None;
+    app.status = if app.show_long {
+        tr!("長訊息：展開 (按 U 摺疊)")
+    } else {
+        tr!("長訊息：摺疊 (按 U 展開)")
     };
 }
 
