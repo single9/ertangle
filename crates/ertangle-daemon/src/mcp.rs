@@ -1477,8 +1477,15 @@ fn task_list_json(
                     })
                 })
                 .collect();
+            let is_dead = |sid: Option<&str>| -> bool {
+                sid.is_some_and(|id| state.sessions.get(id).is_none_or(|s| !s.status.is_live()))
+            };
+            let assignee_dead = is_dead(t.assignee.as_deref());
+            let creator_dead = is_dead(t.created_by.as_deref());
             if let Some(obj) = v.as_object_mut() {
                 obj.insert("waiting_on".to_string(), Value::Array(waiting));
+                obj.insert("assignee_dead".to_string(), Value::Bool(assignee_dead));
+                obj.insert("creator_dead".to_string(), Value::Bool(creator_dead));
             }
             v
         })
@@ -1534,6 +1541,72 @@ mod task_list_tests {
             .find(|t| t["id"] == "task_a")
             .unwrap();
         assert_eq!(a["waiting_on"], json!([]));
+    }
+
+    #[test]
+    fn task_list_flags_dead_assignee_and_creator() {
+        use ertangle_core::SessionStatus;
+        let mut state = State::default();
+        let make_sess = |id: &str, status: SessionStatus| ertangle_core::Session {
+            id: id.into(),
+            label: id.into(),
+            kind: ertangle_core::AgentKind::ClaudeCode,
+            role: ertangle_core::Role::Worker,
+            cwd: "/tmp".into(),
+            branch: None,
+            repo_root: None,
+            parent: None,
+            model: None,
+            effort: None,
+            permission: Default::default(),
+            budget_usd: None,
+            status,
+            created_ms: 0,
+            ended_ms: None,
+            handed_off_to: None,
+            transport: String::new(),
+            native_id: None,
+            status_note: None,
+            cost: Default::default(),
+            context: None,
+            over_budget: false,
+            slash_commands: Vec::new(),
+            active_tools: Vec::new(),
+            bg_procs: Vec::new(),
+            tool_calls: 0,
+        };
+        state.sessions.insert(
+            "ses_live".into(),
+            make_sess("ses_live", SessionStatus::Idle),
+        );
+        state.sessions.insert(
+            "ses_dead".into(),
+            make_sess("ses_dead", SessionStatus::Exited),
+        );
+
+        let mut t_live = task("t_live", TaskStatus::Doing, &[]);
+        t_live.assignee = Some("ses_live".into());
+        t_live.created_by = Some("ses_live".into());
+        state.tasks.insert(t_live.id.clone(), t_live);
+
+        let mut t_dead = task("t_dead", TaskStatus::Todo, &[]);
+        t_dead.assignee = Some("ses_dead".into());
+        t_dead.created_by = Some("ses_missing".into());
+        state.tasks.insert(t_dead.id.clone(), t_dead);
+
+        let t_none = task("t_none", TaskStatus::Todo, &[]);
+        state.tasks.insert(t_none.id.clone(), t_none);
+
+        let out = task_list_json(&state, None, true, true);
+        let arr = out["tasks"].as_array().unwrap();
+        let find = |id: &str| arr.iter().find(|t| t["id"] == id).unwrap();
+
+        assert_eq!(find("t_live")["assignee_dead"], json!(false));
+        assert_eq!(find("t_live")["creator_dead"], json!(false));
+        assert_eq!(find("t_dead")["assignee_dead"], json!(true));
+        assert_eq!(find("t_dead")["creator_dead"], json!(true));
+        assert_eq!(find("t_none")["assignee_dead"], json!(false));
+        assert_eq!(find("t_none")["creator_dead"], json!(false));
     }
 }
 

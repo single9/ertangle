@@ -68,6 +68,15 @@ pub(crate) fn build_handoff_brief(
         .values()
         .filter(|t| t.assignee.as_deref() == Some(s.id.as_str()))
         .collect();
+    let created_open_tasks: Vec<&Task> = state
+        .tasks
+        .values()
+        .filter(|t| {
+            t.status != ertangle_core::TaskStatus::Done
+                && t.created_by.as_deref() == Some(s.id.as_str())
+                && t.assignee.as_deref() != Some(s.id.as_str())
+        })
+        .collect();
 
     let role_changed = &s.role != new_role;
     let mut b = String::new();
@@ -130,6 +139,29 @@ pub(crate) fn build_handoff_brief(
                 "- [{:?}] {}{}\n",
                 t.status,
                 t.title,
+                if t.detail.is_empty() {
+                    String::new()
+                } else {
+                    format!("：{}", t.detail)
+                }
+            ));
+        }
+        b.push('\n');
+    }
+    if !created_open_tasks.is_empty() {
+        b.push_str(&format!("## {bg_prefix}它建立的未完成任務{bg_suffix}\n"));
+        for t in created_open_tasks {
+            let assignee_note = t
+                .assignee
+                .as_deref()
+                .map(|a| format!(" (指派給 {a})"))
+                .unwrap_or_default();
+            b.push_str(&format!(
+                "- [{:?}] {} ({}){}{}\n",
+                t.status,
+                t.title,
+                t.id,
+                assignee_note,
                 if t.detail.is_empty() {
                     String::new()
                 } else {
@@ -321,5 +353,67 @@ mod tests {
         assert!(b.contains("你的角色已由 worker 變更為 coordinator；你現在向使用者回報"));
         assert!(b.contains("## 背景資訊：原始任務 (Background)"));
         assert!(b.contains("## 背景資訊：工作目錄現況 (Background)"));
+    }
+
+    #[test]
+    fn brief_includes_created_open_tasks_and_deduplicates_assigned() {
+        use ertangle_core::{Task, TaskStatus};
+        let mut st = State::new();
+        st.tasks.insert(
+            "t1".into(),
+            Task {
+                id: "t1".into(),
+                title: "Assigned and created".into(),
+                detail: String::new(),
+                status: TaskStatus::Doing,
+                assignee: Some("s1".into()),
+                created_by: Some("s1".into()),
+                depends_on: vec![],
+                project_root: None,
+                updated_ms: 0,
+            },
+        );
+        st.tasks.insert(
+            "t2".into(),
+            Task {
+                id: "t2".into(),
+                title: "Delegated open task".into(),
+                detail: "check logs".into(),
+                status: TaskStatus::Doing,
+                assignee: Some("w1".into()),
+                created_by: Some("s1".into()),
+                depends_on: vec![],
+                project_root: None,
+                updated_ms: 0,
+            },
+        );
+        st.tasks.insert(
+            "t3".into(),
+            Task {
+                id: "t3".into(),
+                title: "Finished delegated task".into(),
+                detail: String::new(),
+                status: TaskStatus::Done,
+                assignee: Some("w1".into()),
+                created_by: Some("s1".into()),
+                depends_on: vec![],
+                project_root: None,
+                updated_ms: 0,
+            },
+        );
+        let s = sess();
+        let b = build_handoff_brief(&st, &s, "", None, &[], &s.role, s.parent.as_deref(), &[]);
+        assert!(
+            b.contains("## 指派給它的任務\n- [Doing] Assigned and created"),
+            "{b}"
+        );
+        assert!(
+            b.contains(
+                "## 它建立的未完成任務\n- [Doing] Delegated open task (t2) (指派給 w1)：check logs"
+            ),
+            "{b}"
+        );
+        assert!(!b.contains("Finished delegated task"), "{b}");
+        assert_eq!(b.matches("Assigned and created").count(), 1, "{b}");
     }
 }

@@ -1259,6 +1259,20 @@ pub(crate) fn worktree_gone(main_repo: &Path, session: &Session) -> bool {
             .is_none_or(|b| !branch_exists(main_repo, b))
 }
 
+/// Returns `true` if `branch` is an ancestor of `HEAD` or all its commits have equivalent patches in `HEAD`.
+fn is_branch_merged(main_repo: &Path, branch: &str) -> Result<bool> {
+    let ancestor = git_output(main_repo, &["merge-base", "--is-ancestor", branch, "HEAD"])?;
+    if ancestor.status.success() {
+        return Ok(true);
+    }
+    let cherry = git_output(main_repo, &["cherry", "HEAD", branch])?;
+    if cherry.status.success() {
+        let stdout = String::from_utf8_lossy(&cherry.stdout);
+        return Ok(!stdout.lines().any(|l| l.starts_with('+')));
+    }
+    Ok(false)
+}
+
 /// Default gc protection: returns a reason if unmerged or uncommitted changes exist.
 pub(crate) fn gc_block_reason(main_repo: &Path, session: &Session) -> Option<String> {
     let wt_dir = Path::new(&session.cwd);
@@ -1275,9 +1289,9 @@ pub(crate) fn gc_block_reason(main_repo: &Path, session: &Session) -> Option<Str
         if !branch_exists(main_repo, branch) {
             return wt_dir.exists().then(|| tr!("分支不存在，worktree 仍在"));
         }
-        match git_output(main_repo, &["merge-base", "--is-ancestor", branch, "HEAD"]) {
-            Ok(o) if o.status.success() => {}
-            Ok(_) => return Some(tr!("尚未合併")),
+        match is_branch_merged(main_repo, branch) {
+            Ok(true) => {}
+            Ok(false) => return Some(tr!("尚未合併")),
             Err(e) => return Some(tr!("無法檢查合併狀態：{e}", e = e)),
         }
     }
@@ -1305,9 +1319,11 @@ pub(crate) fn remove_worktree(main_repo: &Path, session: &Session, force: bool) 
         .as_ref()
         .filter(|b| branch_exists(main_repo, b))
     {
+        // `git branch -d` rejects cherry-picked branches; use `-D` when patch-equivalence confirms it is merged.
+        let force_delete = force || is_branch_merged(main_repo, branch).unwrap_or(false);
         let out = git_output(
             main_repo,
-            &["branch", if force { "-D" } else { "-d" }, branch],
+            &["branch", if force_delete { "-D" } else { "-d" }, branch],
         )?;
         if !out.status.success() {
             bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
@@ -1532,5 +1548,92 @@ mod tests {
         assert!(report.contains("new.gd.uid"), "report={report}");
         assert!(!report.contains("icon.png.import"), "report={report}");
         assert!(!report.contains("地圖.tscn"), "report={report}");
+    }
+
+    #[test]
+    fn gc_and_remove_worktree_accept_cherry_picked_branch_and_block_unmerged() {
+        let main_repo = ertangle_test_support::temp_dir("cherry_gc_main");
+        fs::write(main_repo.join("README.md"), "init\n").expect("write readme");
+        git(&main_repo, &["init"]);
+        git(&main_repo, &["add", "."]);
+        git(&main_repo, &["commit", "-m", "init"]);
+
+        let make_session = |id: &str, wt: &Path, branch: &str| Session {
+            id: id.into(),
+            label: format!("worker/{id}"),
+            kind: ertangle_core::AgentKind::OpenCode,
+            role: ertangle_core::Role::Worker,
+            cwd: wt.to_string_lossy().into_owned(),
+            branch: Some(branch.into()),
+            repo_root: None,
+            parent: None,
+            model: None,
+            effort: None,
+            permission: Default::default(),
+            budget_usd: None,
+            status: ertangle_core::SessionStatus::Exited,
+            created_ms: 0,
+            ended_ms: None,
+            handed_off_to: None,
+            transport: "mock".to_string(),
+            native_id: None,
+            status_note: None,
+            cost: Default::default(),
+            context: None,
+            over_budget: false,
+            slash_commands: Vec::new(),
+            active_tools: Vec::new(),
+            bg_procs: Vec::new(),
+            tool_calls: 0,
+        };
+
+        // 1. Cherry-picked branch: gc_block_reason is None and remove_worktree(..., false) succeeds.
+        let wt_cherry = ertangle_test_support::temp_dir("cherry_gc_wt1");
+        let wt_cherry_str = wt_cherry.to_string_lossy().into_owned();
+        git(
+            &main_repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "ertangle/ses_cherry",
+                &wt_cherry_str,
+            ],
+        );
+        fs::write(wt_cherry.join("cherry.txt"), "cherry work\n").expect("write cherry");
+        git(&wt_cherry, &["add", "."]);
+        git(&wt_cherry, &["commit", "-m", "cherry work"]);
+        let sha_out = git_output(&wt_cherry, &["rev-parse", "HEAD"]).expect("rev-parse");
+        let sha = String::from_utf8_lossy(&sha_out.stdout).trim().to_string();
+        git(&main_repo, &["cherry-pick", &sha]);
+
+        let s_cherry = make_session("ses_cherry", &wt_cherry, "ertangle/ses_cherry");
+        assert_eq!(gc_block_reason(&main_repo, &s_cherry), None);
+        remove_worktree(&main_repo, &s_cherry, false).expect("remove cherry-picked worktree");
+        assert!(!wt_cherry.exists());
+        assert!(!branch_exists(&main_repo, "ertangle/ses_cherry"));
+
+        // 2. Truly unmerged branch: gc_block_reason still blocks.
+        let wt_unmerged = ertangle_test_support::temp_dir("cherry_gc_wt2");
+        let wt_unmerged_str = wt_unmerged.to_string_lossy().into_owned();
+        git(
+            &main_repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "ertangle/ses_unmerged",
+                &wt_unmerged_str,
+            ],
+        );
+        fs::write(wt_unmerged.join("unmerged.txt"), "unmerged\n").expect("write unmerged");
+        git(&wt_unmerged, &["add", "."]);
+        git(&wt_unmerged, &["commit", "-m", "unmerged work"]);
+
+        let s_unmerged = make_session("ses_unmerged", &wt_unmerged, "ertangle/ses_unmerged");
+        assert!(
+            gc_block_reason(&main_repo, &s_unmerged).is_some(),
+            "unmerged branch must still be blocked"
+        );
     }
 }

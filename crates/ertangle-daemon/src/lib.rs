@@ -296,6 +296,8 @@ pub(crate) struct Inner {
     pub(crate) pending_nudge: HashMap<SessionId, Vec<MsgId>>,
     /// Sessions where daemon sent auto `/compact` and the turn has not finished yet; removed on turn end to avoid retriggering.
     pub(crate) auto_compacting: HashSet<SessionId>,
+    /// Sessions currently in the middle of a handoff; suppresses task-blocking on old session exit until transfer completes.
+    pub(crate) handing_off: HashSet<SessionId>,
     pub(crate) waiters: Vec<Waiter>,
     /// MCP approval requests waiting for human reply: req id -> decision channel.
     pub(crate) approval_waiters: HashMap<String, Sender<Decision>>,
@@ -380,6 +382,7 @@ impl Shared {
                 sessions: HashMap::new(),
                 pending_nudge: HashMap::new(),
                 auto_compacting: HashSet::new(),
+                handing_off: HashSet::new(),
                 waiters: Vec::new(),
                 approval_waiters: HashMap::new(),
                 question_waiters: HashMap::new(),
@@ -449,11 +452,14 @@ impl Shared {
             });
             if auto {
                 to_resume.push(sid);
-            } else if resumable {
-                shared.emit(Event::SessionNote {
-                    session: sid,
-                    note: tr!("daemon 重啟，可用 :resume 接續"),
-                });
+            } else {
+                shared.block_tasks_for_ended_session(&sid, "failed");
+                if resumable {
+                    shared.emit(Event::SessionNote {
+                        session: sid,
+                        note: tr!("daemon 重啟，可用 :resume 接續"),
+                    });
+                }
             }
         }
         if !to_resume.is_empty() {
@@ -777,15 +783,19 @@ impl Shared {
                 ..
             }
         );
-        let ended = matches!(
-            event,
-            Event::SessionExited { .. }
-                | Event::SessionLimited { .. }
-                | Event::SessionStatus {
-                    status: SessionStatus::Exited | SessionStatus::Failed,
-                    ..
-                }
-        );
+        let end_reason = match &event {
+            Event::SessionExited { .. } => Some("exited"),
+            Event::SessionLimited { .. } => Some("limited"),
+            Event::SessionStatus {
+                status: SessionStatus::Exited,
+                ..
+            } => Some("exited"),
+            Event::SessionStatus {
+                status: SessionStatus::Failed,
+                ..
+            } => Some("failed"),
+            _ => None,
+        };
         let watch = matches!(
             event,
             Event::QuotaUpdated { .. } | Event::SessionLimited { .. }
@@ -801,13 +811,14 @@ impl Shared {
         if exited {
             lock(&self.inner).sessions.remove(sid);
         }
-        if ended {
+        if let Some(reason) = end_reason {
             {
                 let mut inner = lock(&self.inner);
                 inner.pending_nudge.remove(sid);
                 inner.auto_compacting.remove(sid);
             }
             self.clear_queue_for_ended(sid, false);
+            self.block_tasks_for_ended_session(sid, reason);
         } else if became_idle {
             self.scan_bg_procs_for_session(sid);
             // Compact first when context is nearly full (queued prompts wait until compact finishes).
@@ -875,6 +886,64 @@ impl Shared {
                 });
                 false
             }
+        }
+    }
+
+    /// Flips open `Doing` tasks assigned to an ended session to `Blocked` and notifies each task's creator (or its handoff successor).
+    pub(crate) fn block_tasks_for_ended_session(self: &Arc<Self>, sid: &str, reason: &str) {
+        let (label, notifications) = {
+            let mut inner = lock(&self.inner);
+            if inner.handing_off.contains(sid)
+                || inner
+                    .state
+                    .sessions
+                    .get(sid)
+                    .is_some_and(|s| s.handed_off_to.is_some())
+            {
+                return;
+            }
+            let label = inner
+                .state
+                .sessions
+                .get(sid)
+                .map_or_else(|| sid.to_string(), |s| s.label.clone());
+            let doing_tasks: Vec<ertangle_core::Task> = inner
+                .state
+                .tasks
+                .values()
+                .filter(|t| {
+                    t.assignee.as_deref() == Some(sid)
+                        && t.status == ertangle_core::TaskStatus::Doing
+                })
+                .cloned()
+                .collect();
+            if doing_tasks.is_empty() {
+                return;
+            }
+            let now = now_millis();
+            let mut notifications = Vec::new();
+            for mut task in doing_tasks {
+                task.status = ertangle_core::TaskStatus::Blocked;
+                task.updated_ms = now;
+                if let Some(creator) = task.created_by.clone() {
+                    if creator != sid {
+                        notifications.push((task.id.clone(), creator));
+                    }
+                }
+                self.emit_locked(&mut inner, Event::TaskChanged { task });
+            }
+            (label, notifications)
+        };
+        for (task_id, creator) in notifications {
+            let body = format!("TASK_BLOCKED {task_id} assignee {label} ended ({reason})");
+            // Notify task creator (deliver_message follows handed_off_to chains); ignore delivery errors.
+            let _ = self.deliver_message(
+                Some(sid.to_string()),
+                Target::Direct(creator),
+                MsgKind::Chat,
+                body,
+                None,
+            );
         }
     }
 

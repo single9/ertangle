@@ -4824,11 +4824,12 @@ fn t50_handoff_without_role_change_keeps_tasks_and_permission() {
         matches!(frames.first(), Some(Frame::Ok { .. })),
         "{frames:?}"
     );
-    let t = lock(&shared.inner).state.tasks["tsk_2"].clone();
-    assert_eq!(t.status, TaskStatus::Doing);
-    assert_eq!(t.assignee.as_deref(), Some("c2"));
     let inner = lock(&shared.inner);
     let succ = inner.state.sessions["c2"].handed_off_to.clone().unwrap();
+    let t = inner.state.tasks["tsk_2"].clone();
+    assert_eq!(t.status, TaskStatus::Doing);
+    assert_eq!(t.assignee.as_deref(), Some(succ.as_str()));
+    assert_eq!(t.created_by.as_deref(), Some("p1"));
     assert_eq!(
         inner.state.sessions[&succ].permission,
         ertangle_core::PermissionPolicy::Bypass
@@ -6251,4 +6252,179 @@ fn t115_task_create_infers_project_root_and_delete_removes_task() {
         },
     );
     assert!(matches!(rx.rx.recv().unwrap(), Frame::Error { .. }));
+}
+
+#[test]
+fn t117_session_end_blocks_doing_tasks_and_notifies_creator_or_successor() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    let old_coord_ctl = MockCtl::default();
+    let new_coord_ctl = MockCtl::default();
+    let worker_ctl = MockCtl::default();
+    add_session(
+        &shared,
+        "coord_old",
+        "coord/old",
+        SessionStatus::Idle,
+        old_coord_ctl.as_ctl(),
+        &dir,
+    );
+    add_session(
+        &shared,
+        "coord_new",
+        "coord/new",
+        SessionStatus::Idle,
+        new_coord_ctl.as_ctl(),
+        &dir,
+    );
+    mark_handed_off(&shared, "coord_old", "coord_new");
+    add_session(
+        &shared,
+        "w1",
+        "worker/w1",
+        SessionStatus::Busy,
+        worker_ctl.as_ctl(),
+        &dir,
+    );
+    {
+        let mut inner = lock(&shared.inner);
+        for (id, status) in [
+            ("t_doing", TaskStatus::Doing),
+            ("t_todo", TaskStatus::Todo),
+            ("t_done", TaskStatus::Done),
+        ] {
+            inner.state.tasks.insert(
+                id.into(),
+                ertangle_core::Task {
+                    id: id.into(),
+                    title: id.into(),
+                    detail: String::new(),
+                    status,
+                    assignee: Some("w1".into()),
+                    created_by: Some("coord_old".into()),
+                    updated_ms: 100,
+                    depends_on: vec![],
+                    project_root: None,
+                },
+            );
+        }
+    }
+
+    shared.ingest(&"w1".into(), AgentEvent::Status(SessionStatus::Failed));
+
+    let inner = lock(&shared.inner);
+    assert_eq!(inner.state.tasks["t_doing"].status, TaskStatus::Blocked);
+    assert_eq!(inner.state.tasks["t_todo"].status, TaskStatus::Todo);
+    assert_eq!(inner.state.tasks["t_done"].status, TaskStatus::Done);
+    let inbox = inner.state.inbox_for("coord_new", None);
+    assert!(
+        inbox.iter().any(|m| m
+            .body
+            .contains("TASK_BLOCKED t_doing assignee worker/w1 ended (failed)")),
+        "{inbox:?}"
+    );
+}
+
+#[test]
+fn t117_same_role_handoff_transfers_open_assigned_and_created_tasks() {
+    setup_fake_claude();
+    let shared = test_shared();
+    let cwd = temp_cwd();
+    let coord_ctl = MockCtl::default();
+    let worker_ctl = MockCtl::default();
+    add_session(
+        &shared,
+        "c_old",
+        "coord/old",
+        SessionStatus::Idle,
+        coord_ctl.as_ctl(),
+        &cwd,
+    );
+    add_session(
+        &shared,
+        "w1",
+        "worker/w1",
+        SessionStatus::Idle,
+        worker_ctl.as_ctl(),
+        &cwd,
+    );
+    {
+        let mut inner = lock(&shared.inner);
+        inner.state.sessions.get_mut("c_old").unwrap().role = Role::Coordinator;
+        inner.state.tasks.insert(
+            "t_assigned".into(),
+            ertangle_core::Task {
+                id: "t_assigned".into(),
+                title: "assigned".into(),
+                detail: String::new(),
+                status: TaskStatus::Doing,
+                assignee: Some("c_old".into()),
+                created_by: Some("human".into()),
+                updated_ms: 100,
+                depends_on: vec![],
+                project_root: None,
+            },
+        );
+        inner.state.tasks.insert(
+            "t_created".into(),
+            ertangle_core::Task {
+                id: "t_created".into(),
+                title: "created".into(),
+                detail: String::new(),
+                status: TaskStatus::Todo,
+                assignee: Some("w1".into()),
+                created_by: Some("c_old".into()),
+                updated_ms: 100,
+                depends_on: vec![],
+                project_root: None,
+            },
+        );
+        inner.state.tasks.insert(
+            "t_done".into(),
+            ertangle_core::Task {
+                id: "t_done".into(),
+                title: "done".into(),
+                detail: String::new(),
+                status: TaskStatus::Done,
+                assignee: Some("w1".into()),
+                created_by: Some("c_old".into()),
+                updated_ms: 100,
+                depends_on: vec![],
+                project_root: None,
+            },
+        );
+    }
+
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::Handoff {
+            session: "c_old".into(),
+            kind: AgentKind::ClaudeCode,
+            model: None,
+            effort: None,
+            note: None,
+            role: None,
+            parent: None,
+            force: false,
+        },
+    );
+    let frames: Vec<Frame> = rx.try_iter().collect();
+    assert!(
+        matches!(frames.first(), Some(Frame::Ok { .. })),
+        "{frames:?}"
+    );
+
+    let inner = lock(&shared.inner);
+    let succ = inner.state.sessions["c_old"].handed_off_to.clone().unwrap();
+    let t_assigned = &inner.state.tasks["t_assigned"];
+    assert_eq!(t_assigned.status, TaskStatus::Doing);
+    assert_eq!(t_assigned.assignee.as_deref(), Some(succ.as_str()));
+    let t_created = &inner.state.tasks["t_created"];
+    assert_eq!(t_created.created_by.as_deref(), Some(succ.as_str()));
+    assert_eq!(t_created.assignee.as_deref(), Some("w1"));
+    let t_done = &inner.state.tasks["t_done"];
+    assert_eq!(t_done.created_by.as_deref(), Some("c_old"));
+    drop(inner);
+    kill_all_sessions(&shared);
 }

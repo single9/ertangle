@@ -415,6 +415,8 @@ impl Shared {
         };
         let shared = self.clone();
         let sid = sid.clone();
+        // Suppress task-blocking on the old session's exit until auto-handoff transfers tasks.
+        lock(&self.inner).handing_off.insert(sid.clone());
         // Handoff spawns a new process; do not block the ingest thread.
         std::thread::spawn(move || {
             let (tx, _rx) = client_channel(None);
