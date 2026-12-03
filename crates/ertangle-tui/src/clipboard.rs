@@ -1,4 +1,4 @@
-//! Clipboard support: native CLI tools (wl-copy / xclip / xsel) and OSC 52 (with tmux passthrough).
+//! Clipboard support: native CLI tools (pbcopy / wl-copy / xclip / xsel) and OSC 52 (with tmux passthrough).
 
 use std::io::{self, Write};
 use tr::tr;
@@ -10,6 +10,7 @@ pub(crate) enum ClipBackend {
     WlCopy,
     Xclip,
     Xsel,
+    Pbcopy,
     Osc52,
 }
 
@@ -19,6 +20,7 @@ impl std::fmt::Display for ClipBackend {
             Self::WlCopy => write!(f, "wl-copy"),
             Self::Xclip => write!(f, "xclip"),
             Self::Xsel => write!(f, "xsel"),
+            Self::Pbcopy => write!(f, "pbcopy"),
             Self::Osc52 => write!(f, "OSC 52"),
         }
     }
@@ -30,11 +32,15 @@ impl std::fmt::Display for ClipBackend {
 )]
 pub(crate) fn choose_native(
     remote: bool,
+    macos: bool,
     wayland: bool,
     have: impl Fn(&str) -> bool,
 ) -> Option<ClipBackend> {
     if remote {
         return None;
+    }
+    if macos && have("pbcopy") {
+        return Some(ClipBackend::Pbcopy);
     }
     if wayland && have("wl-copy") {
         return Some(ClipBackend::WlCopy);
@@ -101,7 +107,7 @@ fn try_command(program: &str, args: &[&str], text: &str) -> bool {
 
 /// Write text to the system clipboard.
 ///
-/// Detects environment first: if remote (SSH / tmux), prefer OSC 52; otherwise try native tools (wl-copy / xclip / xsel),
+/// Detects environment first: if remote (SSH / tmux), prefer OSC 52; otherwise try native tools (pbcopy on macOS, wl-copy / xclip / xsel),
 /// falling back to OSC 52 if unavailable or failing.
 pub(crate) fn write_clipboard(text: &str) -> io::Result<ClipBackend> {
     let remote = is_remote();
@@ -109,6 +115,9 @@ pub(crate) fn write_clipboard(text: &str) -> io::Result<ClipBackend> {
     let wayland = is_wayland();
 
     if !remote {
+        if cfg!(target_os = "macos") && try_command("pbcopy", &[], text) {
+            return Ok(ClipBackend::Pbcopy);
+        }
         if wayland && try_command("wl-copy", &[], text) {
             return Ok(ClipBackend::WlCopy);
         }

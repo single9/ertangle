@@ -104,7 +104,29 @@ fn handle_ctrl_key(app: &mut App, key: KeyEvent) -> Result<bool> {
             scroll_transcript(app, -1);
             Ok(true)
         }
+        KeyCode::Char('v') => {
+            paste_clipboard_image(app, crate::attach::clipboard_image);
+            Ok(true)
+        }
         _ => Ok(false),
+    }
+}
+
+/// Insert the clipboard image as an `@path` reference. From `Normal` mode this opens the prompt
+/// input, but only when an image was actually obtained; failures just report in the status line.
+pub(crate) fn paste_clipboard_image(
+    app: &mut App,
+    source: impl FnOnce() -> Result<std::path::PathBuf, String>,
+) {
+    match source() {
+        Ok(path) => {
+            if app.mode == Mode::Normal {
+                app.start_prompt();
+            }
+            insert_str_input(app, &crate::attach::file_ref(&path.to_string_lossy()));
+            app.status = tr!("已貼上剪貼簿圖片");
+        }
+        Err(e) => app.status = e,
     }
 }
 
@@ -612,13 +634,7 @@ pub(crate) fn handle_input_mode(
             if key.modifiers.contains(KeyModifiers::CONTROL)
                 && matches!(app.mode, Mode::Prompt | Mode::Spawn | Mode::Message) =>
         {
-            match crate::attach::clipboard_image() {
-                Ok(path) => {
-                    insert_str_input(app, &format!("@{} ", path.display()));
-                    app.status = tr!("已貼上剪貼簿圖片");
-                }
-                Err(e) => app.status = e,
-            }
+            paste_clipboard_image(app, crate::attach::clipboard_image);
         }
         KeyCode::Up | KeyCode::Down if is_multiline(app.mode) || app.mode == Mode::Command => {
             let up = key.code == KeyCode::Up;
@@ -1059,6 +1075,20 @@ pub(crate) fn delete_to_line_end(app: &mut App) {
 
 /// Paste (bracketed paste): inserts only into the active input box; converts newlines to spaces for single-line inputs.
 pub(crate) fn handle_paste(app: &mut App, text: &str) {
+    handle_paste_with(app, text, crate::attach::clipboard_image);
+}
+
+/// [`handle_paste`] with an injectable clipboard image source.
+pub(crate) fn handle_paste_with(
+    app: &mut App,
+    text: &str,
+    image: impl FnOnce() -> Result<std::path::PathBuf, String>,
+) {
+    // Some terminals send an empty bracketed paste (Ctrl+Shift+V / Cmd+V) when the clipboard holds an image.
+    if text.is_empty() && matches!(app.mode, Mode::Prompt | Mode::Spawn | Mode::Message) {
+        paste_clipboard_image(app, image);
+        return;
+    }
     if app.mode == Mode::Pick && crate::menu::paste_custom(app, text) {
         return;
     }

@@ -2470,6 +2470,10 @@ msgid "寫入暫存圖片失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-tui/src/attach.rs
+msgid "剪貼簿裡沒有圖片 (支援 PNG 與 JPEG)"
+msgstr ""
+
+#: crates/ertangle-tui/src/attach.rs
 msgid "剪貼簿裡沒有圖片 (需要 wl-paste 或 xclip)"
 msgstr ""
 
@@ -3818,7 +3822,7 @@ msgid "附加檔案或圖片；會在專案內模糊搜尋，↑↓ 選、Tab �
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "貼上剪貼簿圖片 (需 wl-paste 或 xclip)"
+msgid "貼上剪貼簿圖片"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -4126,6 +4130,10 @@ msgid "輸入關鍵字跳轉至匹配的 session (label / id / branch)"
 msgstr ""
 
 #: crates/ertangle-tui/src/input.rs
+msgid "已貼上剪貼簿圖片"
+msgstr ""
+
+#: crates/ertangle-tui/src/input.rs
 msgid "對 `{loc}` 留下審查註解 (Enter 送回 agent)"
 msgstr ""
 
@@ -4183,10 +4191,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/input.rs
 msgid "角色 = {role}"
-msgstr ""
-
-#: crates/ertangle-tui/src/input.rs
-msgid "已貼上剪貼簿圖片"
 msgstr ""
 
 #: crates/ertangle-tui/src/input.rs

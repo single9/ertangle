@@ -132,7 +132,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | --- | --- |
 | `!<cmd>` | **Execute Shell Command in Session Workspace** (runs directly without agent intervention, e.g. `!cargo test`; or press `!` in Normal mode) |
 | `@filename` | **Fuzzy file attachment**: Type `@` to fuzzy search repo files; auto-attaches text (up to 256 KB) or images (up to 5 MB) |
-| `Ctrl-V` | Paste image from system clipboard (requires `wl-paste` or `xclip` on Linux) |
+| `Ctrl-V` | Paste image from system clipboard, also in Normal mode (Linux: `wl-paste` or `xclip`; macOS: `pngpaste` or built-in `osascript`) |
 | Drag & Drop | Drag files from file manager into terminal to auto-insert `@path` |
 | `Shift-Enter` / `Ctrl-Enter` / `Ctrl-J` | Native newline in prompt input (via Kitty keyboard enhancement with `Ctrl-J` fallback; expands up to 8 lines) |
 | `Option` / `Cmd` editing shortcuts | Supports macOS / readline cursor & delete shortcuts (`Option+Left/Right`, `Option+Backspace` / `Ctrl-W`, `Option+Delete`, `Cmd+Left/Right/Backspace`, `Ctrl-K`) |

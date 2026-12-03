@@ -210,41 +210,160 @@ fn choose_native_clipboard_backend() {
     use crate::clipboard::{choose_native, ClipBackend};
 
     // 1. Remote SSH environment: always None, preferring OSC 52.
-    assert_eq!(choose_native(true, true, |_| true), None);
-    assert_eq!(choose_native(true, false, |_| true), None);
+    assert_eq!(choose_native(true, false, true, |_| true), None);
+    assert_eq!(choose_native(true, false, false, |_| true), None);
 
     // 2. Local Wayland environment: prefer wl-copy.
     let have_all = |_bin: &str| true;
     assert_eq!(
-        choose_native(false, true, have_all),
+        choose_native(false, false, true, have_all),
         Some(ClipBackend::WlCopy)
     );
 
     // Local Wayland without wl-copy: fall back to xclip.
     let no_wl = |bin: &str| bin != "wl-copy";
-    assert_eq!(choose_native(false, true, no_wl), Some(ClipBackend::Xclip));
+    assert_eq!(
+        choose_native(false, false, true, no_wl),
+        Some(ClipBackend::Xclip)
+    );
 
     // Local Wayland without wl-copy or xclip: fall back to xsel.
     let xsel_only = |bin: &str| bin == "xsel";
     assert_eq!(
-        choose_native(false, true, xsel_only),
+        choose_native(false, false, true, xsel_only),
         Some(ClipBackend::Xsel)
     );
 
     // Local Wayland with no tools available: None.
     let have_none = |_bin: &str| false;
-    assert_eq!(choose_native(false, true, have_none), None);
+    assert_eq!(choose_native(false, false, true, have_none), None);
 
     // 3. Local X11 environment (wayland = false): ignore wl-copy and prefer xclip.
     assert_eq!(
-        choose_native(false, false, have_all),
+        choose_native(false, false, false, have_all),
         Some(ClipBackend::Xclip)
     );
     assert_eq!(
-        choose_native(false, false, xsel_only),
+        choose_native(false, false, false, xsel_only),
         Some(ClipBackend::Xsel)
     );
-    assert_eq!(choose_native(false, false, have_none), None);
+    assert_eq!(choose_native(false, false, false, have_none), None);
+}
+
+#[test]
+fn choose_native_prefers_pbcopy_on_macos() {
+    use crate::clipboard::{choose_native, ClipBackend};
+    assert_eq!(
+        choose_native(false, true, false, |_| true),
+        Some(ClipBackend::Pbcopy)
+    );
+    assert_eq!(choose_native(true, true, false, |_| true), None);
+    assert_eq!(choose_native(false, true, false, |_| false), None);
+    assert_eq!(ClipBackend::Pbcopy.to_string(), "pbcopy");
+}
+
+const PNG_HEAD: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+
+#[test]
+fn clipboard_image_ext_detects_magic_bytes() {
+    use crate::attach::image_ext;
+    assert_eq!(image_ext(PNG_HEAD), Some("png"));
+    assert_eq!(image_ext(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
+    assert_eq!(image_ext(b"RIFF\0\0\0\0WEBPVP8 "), Some("webp"));
+    assert_eq!(image_ext(b"RIFF\0\0\0\0WAVE"), None);
+    assert_eq!(image_ext(b"RIFF"), None);
+    assert_eq!(image_ext(b"hello"), None);
+    assert_eq!(image_ext(b""), None);
+}
+
+#[test]
+fn clipboard_uri_list_picks_existing_local_image() {
+    use crate::attach::uri_list_image;
+    let dir = std::env::temp_dir().join(ertangle_core::new_id("t120uri"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let img = dir.join("my shot.png");
+    std::fs::write(&img, PNG_HEAD).unwrap();
+    let txt = dir.join("note.png");
+    std::fs::write(&txt, "not an image").unwrap();
+    let uri = |p: &std::path::Path| format!("file://{}", p.display()).replace(' ', "%20");
+
+    let list = format!("# comment\r\n{}\r\n{}\r\n", uri(&txt), uri(&img));
+    assert_eq!(uri_list_image(&list), Some(img.clone()));
+    let local = uri(&img).replace("file://", "file://localhost");
+    assert_eq!(uri_list_image(&local), Some(img.clone()));
+    let remote = uri(&img).replace("file://", "file://otherhost");
+    assert_eq!(uri_list_image(&remote), None);
+    assert_eq!(uri_list_image(&uri(&dir.join("missing.png"))), None);
+    assert_eq!(uri_list_image("https://example.com/a.png"), None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn clipboard_linux_lookup_saves_private_file_or_uses_uri() {
+    use crate::attach::linux_clipboard_image;
+    let dir = std::env::temp_dir().join(ertangle_core::new_id("t120clip"));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // JPEG offered only by xclip: saved with the matching extension and private mode.
+    let saved = linux_clipboard_image(&dir, |bin, args| {
+        (bin == "xclip" && args.contains(&"image/jpeg")).then(|| vec![0xFF, 0xD8, 0xFF, 0])
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(saved.extension().unwrap(), "jpg");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&saved).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    let list = format!("file://{}\n", saved.display());
+    let from_uri = linux_clipboard_image(&dir, |_, args| {
+        args.contains(&"text/uri-list")
+            .then(|| list.clone().into_bytes())
+    });
+    assert_eq!(from_uri, Ok(Some(saved)));
+
+    // Output that is not an image, and a write failure.
+    assert_eq!(
+        linux_clipboard_image(&dir, |_, _| Some(b"text".to_vec())),
+        Ok(None)
+    );
+    assert!(linux_clipboard_image(&dir.join("absent"), |_, _| Some(PNG_HEAD.to_vec())).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn ctrl_v_image_paste_in_normal_mode() {
+    use crate::input::paste_clipboard_image;
+    let mut app = sample_app(&["hi"]);
+    paste_clipboard_image(&mut app, || Err("no image".into()));
+    assert_eq!(app.mode, Mode::Normal);
+    assert_eq!(app.status, "no image");
+    assert!(app.input.is_empty());
+
+    paste_clipboard_image(&mut app, || Ok("/tmp/a b.png".into()));
+    assert_eq!(app.mode, Mode::Prompt);
+    assert_eq!(app.input, "@\"/tmp/a b.png\" ");
+}
+
+#[test]
+fn empty_paste_falls_back_to_clipboard_image() {
+    use crate::input::handle_paste_with;
+    let mut app = sample_app(&["hi"]);
+    handle_paste_with(&mut app, "", || panic!("Normal mode must not probe"));
+    assert_eq!(app.mode, Mode::Normal);
+
+    for mode in [Mode::Prompt, Mode::Spawn, Mode::Message] {
+        app.mode = mode;
+        app.input.clear();
+        app.input_cursor = 0;
+        handle_paste_with(&mut app, "", || Ok("/tmp/a.png".into()));
+        assert_eq!(app.input, "@/tmp/a.png ");
+    }
+    handle_paste_with(&mut app, "x", || panic!("text paste must not probe"));
+    assert_eq!(app.input, "@/tmp/a.png x");
 }
 
 #[test]

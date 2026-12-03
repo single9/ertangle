@@ -125,6 +125,7 @@
 | [T117](T117-task-lifecycle-on-session-end-handoff-and-cherry-gc.md) | Task lifecycle on session end/handoff, dead-session flags in `task_list`, and `git cherry` worktree GC (已完成) | P2 | T115 |
 | [T118](T118-shell-exec-agent-visibility.md) | Shell exec agent visibility: bounded history ring buffer + MCP `ertangle_shell_history` and `!! <cmd>` prompt attachment (已完成) | P2 | T74, T91 |
 | [T119](T119-auto-fold-long-messages.md) | 自動摺疊過長的訊息與 shell 輸出 (TUI 與 Web UI) (已完成) | P2 | T118 |
+| [T120](T120-clipboard-image-cross-platform.md) | 跨平台 TUI 剪貼簿圖片貼上與 macOS `pbcopy` 支援 (已完成) | P2 | T52 |
 
 ## Language convention
 

@@ -132,7 +132,7 @@
 | --- | --- |
 | `!<cmd>` | **在 Session 工作區直接執行 Shell 指令** (不經過 Agent，例如 `!cargo test`；或在 Normal 模式按 `!`) |
 | `@filename` | **模糊檔案附加**：輸入 `@` 模糊搜尋專案檔案；自動附加純文字檔 (上限 256 KB) 或圖片 (上限 5 MB) |
-| `Ctrl-V` | 從系統剪貼簿貼上圖片 (Linux 需安裝 `wl-paste` 或 `xclip`) |
+| `Ctrl-V` | 從系統剪貼簿貼上圖片，Normal 模式亦可使用 (Linux 需安裝 `wl-paste` 或 `xclip`；macOS 使用 `pngpaste` 或內建的 `osascript`) |
 | 拖曳檔案 (Drag & Drop) | 從檔案管理員拖曳檔案至終端機即可自動插入 `@path` |
 | `Shift-Enter` / `Ctrl-Enter` / `Ctrl-J` | 在輸入框內原生換行 (透過 Kitty 鍵盤增強協定，附 `Ctrl-J` 後備；最高展開至 8 列) |
 | `Option` / `Cmd` 編輯快速鍵 | 支援 macOS / readline 游標移動與刪除快速鍵 (`Option+Left/Right`、`Option+Backspace` / `Ctrl-W`、`Option+Delete`、`Cmd+Left/Right/Backspace`、`Ctrl-K`) |

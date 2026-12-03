@@ -40,7 +40,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
                 tr_noop!("@檔名"),
                 tr_noop!("附加檔案或圖片；會在專案內模糊搜尋，↑↓ 選、Tab 採用"),
             ),
-            ("Ctrl-V", tr_noop!("貼上剪貼簿圖片 (需 wl-paste 或 xclip)")),
+            ("Ctrl-V", tr_noop!("貼上剪貼簿圖片")),
             (
                 tr_noop!("滑鼠拖曳"),
                 tr_noop!("(輸入框內)選取文字，放開即複製到剪貼簿 (OSC 52)"),
