@@ -3616,14 +3616,49 @@
 
     const renderSimpleMarkdown = renderMarkdown;
 
+    function copyViaTextarea(text) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        ta.style.top = "0";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, text.length);
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        return ok;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function copyToClipboard(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        return navigator.clipboard.writeText(text).catch(() => {
+          if (copyViaTextarea(text)) return;
+          throw new Error("clipboard copy failed");
+        });
+      }
+      return copyViaTextarea(text)
+        ? Promise.resolve()
+        : Promise.reject(new Error("clipboard copy failed"));
+    }
+
     function copyCode(btn) {
       const wrap = btn.closest(".code-block-wrap");
       const codeEl = wrap ? wrap.querySelector("pre code") : null;
       if (codeEl) {
-        navigator.clipboard.writeText(codeEl.innerText).then(() => {
+        copyToClipboard(codeEl.innerText).then(() => {
           showToast("已複製程式碼至剪貼簿");
           btn.innerText = "已複製！";
           setTimeout(() => { btn.innerText = "複製"; }, 2000);
+        }, () => {
+          showToast("複製失敗，請手動選取複製");
         });
       }
     }
@@ -3759,8 +3794,10 @@
 
     function copyFileContent() {
       if (currentLoadedFileText) {
-        navigator.clipboard.writeText(currentLoadedFileText).then(() => {
+        copyToClipboard(currentLoadedFileText).then(() => {
           showToast("已複製檔案內容至剪貼簿");
+        }, () => {
+          showToast("複製失敗，請手動選取複製");
         });
       }
     }
@@ -3775,8 +3812,10 @@
 
     function copyFileActionPath() {
       if (currentFileActionPath) {
-        navigator.clipboard.writeText(currentFileActionPath).then(() => {
+        copyToClipboard(currentFileActionPath).then(() => {
           showToast("已複製路徑至剪貼簿");
+        }, () => {
+          showToast("複製失敗，請手動選取複製");
         });
       }
     }

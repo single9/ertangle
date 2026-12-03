@@ -1642,6 +1642,15 @@ mod tests {
         assert!(resp.starts_with("HTTP/1.1 403 Forbidden"));
     }
 
+    #[test]
+    fn web_clipboard_copy_has_insecure_context_fallback() {
+        assert!(INDEX_HTML.contains("function copyToClipboard(text)"));
+        assert!(INDEX_HTML.contains("document.execCommand(\"copy\")"));
+        assert!(!INDEX_HTML.contains("navigator.clipboard.writeText(codeEl"));
+        assert!(!INDEX_HTML.contains("navigator.clipboard.writeText(currentLoadedFileText"));
+        assert!(!INDEX_HTML.contains("navigator.clipboard.writeText(currentFileActionPath"));
+    }
+
     mod hex {
         pub fn encode(bytes: [u8; 20]) -> String {
             bytes.iter().map(|b| format!("{b:02x}")).collect()
