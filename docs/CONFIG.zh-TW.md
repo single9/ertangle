@@ -106,6 +106,23 @@ pre_merge_command = "cargo test"  # 合併前驗證指令；非零結束碼會�
 - **Claude 逐項權限核准轉發**：在非 `bypass` 模式下掛載 `--permission-prompt-tool mcp__ertangle__ertangle_approve --permission-prompts host`，讓 Claude 的工具呼叫經由 `policy.toml` 與 TUI `ask` 提示進行審核。
 - **全面機密遮罩**：所有 MCP 工具輸出 (`ertangle_inbox`、`ertangle_wait`、`ertangle_ask`、`ertangle_diff` 等) 與事件日誌皆會將敏感憑證 (`sk-...`、`ghp_...`、`AKIA...` 等) 遮罩為 `<REDACTED>`。
 
+### 外層 OS 沙箱 (`[sandbox]`)
+
+`ertangle` 支援透過作業系統層級的沙箱 (Linux `bwrap` / macOS `sandbox-exec`) 統一包裝所有啟動的 Agent 處理程序 (`claude`、`codex`、`antigravity`、`copilot`、`opencode` 等)，不依賴各 Agent 自身是否實作沙箱。可在 `~/.config/ertangle/config.toml` 或 TUI `:settings` (`Space ,`) 切換，**專案層級的 `.ertangle/config.toml` 無法覆寫或弱化此設定**：
+
+- **三種模式 (`mode`)**：
+  - `off` (預設)：不套用外層 OS 沙箱。
+  - `workspace_write` (日常開發推薦)：整個檔案系統 `/` 以唯讀掛載，僅允許寫入該 Session 所屬的 **Git worktree**、Agent 自身的狀態目錄 (如 `~/.claude`、`~/.codex`、`~/.gemini` 等)、`CARGO_TARGET_DIR`、`ertangle` 的 `runtime_dir` (Daemon Socket)、`tmpfs` `/tmp`，以及 `extra_rw_paths` 指定的路徑。
+  - `read_only`：連 worktree 也設為唯讀，僅允許寫入 Agent 狀態目錄與 `/tmp`，適合純程式碼審查、安全稽核或唯讀研究任務。
+- **敏感目錄遮蔽與網路控制**：
+  - 啟用 `workspace_write` 或 `read_only` 時，系統會預設將 `$HOME` 下的 `.ssh`、`.aws`、`.gnupg`、`.kube` 以空的 `tmpfs` (Linux) 或 `deny file-read*` (macOS) 遮蔽，避免誤讀私鑰或雲端憑證；若確實需要存取 (例如在沙箱內以 SSH 推送程式碼)，可將該路徑加入 `extra_rw_paths`。
+  - 設定 `allow_network = false` 可切斷沙箱內的網路存取 (Linux 使用 `bwrap --unshare-net`)。
+- **跨專案協作與多 Agent 運作**：
+  - 因為 Daemon 的 `runtime_dir` Socket 在白名單內，沙箱內的 Agent 仍可透過 `ertangle_send`、`ertangle_ask`、`ertangle_peers` 與其他專案的 Coordinator / Worker 正常溝通。
+  - 每個專案的 Session 只對自己所屬的 `worktree` 有寫入權限，因此 A 專案的 Agent 無法直接改寫 B 專案的檔案，跨專案修改應透過 B 專案自己的 Coordinator / Worker 協調執行。
+- **Linux 巢狀沙箱注意事項**：
+  - 在外層 `bwrap` 沙箱內無法再建立巢狀 user namespace。`codex` adapter 會在偵測到外層沙箱啟用時自動將內部設為 `danger-full-access` 以避免雙重 `bwrap` 衝突；使用 `antigravity` (`agy`) 時，其內建終端機沙箱無法在 `bwrap` 內巢狀啟動，需以不套用內層沙箱的方式執行指令 (仍受外層 `ertangle` 沙箱保護)。
+
 ---
 
 ## 遠端連線、多主機聚合與 Web PWA

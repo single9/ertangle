@@ -106,6 +106,23 @@ pre_merge_command = "cargo test"  # Pre-merge validation command; non-zero exits
 - **Claude Granular Approval Forwarding**: Mounts `--permission-prompt-tool mcp__ertangle__ertangle_approve --permission-prompts host` in non-`bypass` mode so Claude's tool calls flow through `policy.toml` and TUI `ask` prompts.
 - **Comprehensive Secret Redaction**: All MCP tool outputs (`ertangle_inbox`, `ertangle_wait`, `ertangle_ask`, `ertangle_diff`, etc.) and event logs sanitize sensitive credentials (`sk-...`, `ghp_...`, `AKIA...`, etc.) into `<REDACTED>`.
 
+### Outer OS Sandbox (`[sandbox]`)
+
+`ertangle` can wrap all spawned agent processes (`claude`, `codex`, `antigravity`, `copilot`, `opencode`, etc.) inside a unified OS-level sandbox (Linux `bwrap` / macOS `sandbox-exec`), independent of each agent CLI's built-in sandbox support. Configure it in `~/.config/ertangle/config.toml` or TUI `:settings` (`Space ,`); **project-level `.ertangle/config.toml` cannot override or weaken this setting**:
+
+- **Modes (`mode`)**:
+  - `off` (default): No outer OS sandbox is applied.
+  - `workspace_write` (recommended for daily development): Mounts `/` read-only and grants write access only to the session's **Git worktree**, the agent's own state/config directories (e.g., `~/.claude`, `~/.codex`, `~/.gemini`), `CARGO_TARGET_DIR`, `ertangle`'s `runtime_dir` (daemon socket), `tmpfs` `/tmp`, and any `extra_rw_paths`.
+  - `read_only`: Keeps the worktree read-only as well, allowing writes only to agent state dirs and `/tmp`. Ideal for code review, security audits, or read-only research.
+- **Sensitive Directory Masking & Network Control**:
+  - When `workspace_write` or `read_only` is active, `~/.ssh`, `~/.aws`, `~/.gnupg`, and `~/.kube` are masked by default (empty `tmpfs` on Linux, `deny file-read*` on macOS) unless explicitly listed in `extra_rw_paths`.
+  - Set `allow_network = false` to disable network access inside the sandbox (`bwrap --unshare-net` on Linux).
+- **Cross-Project Collaboration**:
+  - Because the daemon's `runtime_dir` socket is writable inside the sandbox, agents can still use `ertangle_send`, `ertangle_ask`, and `ertangle_peers` to collaborate with coordinators and workers in other projects as usual.
+  - Each session only has write access to its own `worktree`, preventing an agent in Project A from directly modifying files in Project B; cross-project changes are coordinated through Project B's own coordinator/workers.
+- **Nested Sandbox Notes on Linux**:
+  - Linux does not allow nested user namespaces inside an outer `bwrap` sandbox. The `codex` adapter automatically sets Codex's inner sandbox to `danger-full-access` when the outer sandbox is active to avoid double-`bwrap` failures. For `antigravity` (`agy`), its built-in terminal sandbox cannot nest inside `bwrap`, so shell commands must bypass the inner sandbox (while remaining constrained by `ertangle`'s outer `bwrap` sandbox).
+
 ---
 
 ## Remote Connections, Multi-Host & Web PWA
