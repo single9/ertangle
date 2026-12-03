@@ -27,6 +27,8 @@ fn spawn_prompt_output_shutdown() {
         ),
     );
     std::env::remove_var("ERTANGLE_TOKEN");
+    // Ensure auth probe marks Claude as Ready in CI environments without ~/.claude credentials.
+    std::env::set_var("ANTHROPIC_API_KEY", "test-e2e-dummy-key");
 
     std::thread::spawn(|| {
         let _ = ertangle_daemon::run();
