@@ -2702,7 +2702,7 @@ msgid "取消最後一則排隊並放回輸入框"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "[on|off|status|qr|<addr>]  設定與啟動 Web 版"
+msgid "[on|off|status|qr|copy|<addr>]  設定與啟動 Web 版"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -2854,11 +2854,15 @@ msgid "正在啟動 Web 版…"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "Web 版 QR Code"
+msgid "已複製 Web 版網址 ({backend})：{url}"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "Web 版網址：{url} (輸入 :web qr 開啟 QR Code，或 :web on|off 控制)"
+msgid "Web 版網址：{url} (剪貼簿失敗：{e})"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "Web 版 QR Code"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -3110,6 +3114,10 @@ msgid "顯示網址與 QR Code"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
+msgid "複製網址到剪貼簿"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
 msgid "展開已結束的 session 群組"
 msgstr ""
 
@@ -3358,7 +3366,11 @@ msgid "連線網址："
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "按 Esc、Enter、Space 或 q 關閉"
+msgid "已複製網址到剪貼簿 · 按 c 再次複製 · Esc / Enter / q 關閉"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "按 c 複製網址 · Esc / Enter / Space / q 關閉"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -4059,6 +4071,14 @@ msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
 msgid "(Tasks 視圖)任務的前置任務；黃色是還沒完成的"
+msgstr ""
+
+#: crates/ertangle-tui/src/input.rs
+msgid "已複製 Web 版網址 ({backend})"
+msgstr ""
+
+#: crates/ertangle-tui/src/input.rs
+msgid "複製網址失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-tui/src/input.rs

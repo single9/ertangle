@@ -57,6 +57,7 @@ pub(crate) struct QrModal {
     pub(crate) title: String,
     pub(crate) url: String,
     pub(crate) qr_lines: Vec<String>,
+    pub(crate) copied: bool,
 }
 
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]

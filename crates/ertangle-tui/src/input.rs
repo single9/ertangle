@@ -38,6 +38,20 @@ pub(crate) fn handle_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) 
         }
         Mode::Qr => {
             match key.code {
+                KeyCode::Char('c') | KeyCode::Char('y') => {
+                    if let Some(modal) = app.qr_modal.as_mut() {
+                        match crate::clipboard::write_clipboard(&modal.url) {
+                            Ok(backend) => {
+                                modal.copied = true;
+                                app.status =
+                                    tr!("已複製 Web 版網址 ({backend})", backend = backend);
+                            }
+                            Err(e) => {
+                                app.status = tr!("複製網址失敗：{e}", e = e);
+                            }
+                        }
+                    }
+                }
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char(' ') => {
                     app.mode = Mode::Normal;
                     app.qr_modal = None;

@@ -377,7 +377,7 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
         ertangle_core::tr_noop!("[文字|clear]  排隊 prompt，session 閒下來自動送；不帶參數列出"),
     ),
     ("unqueue", ertangle_core::tr_noop!("取消最後一則排隊並放回輸入框")),
-    ("web", ertangle_core::tr_noop!("[on|off|status|qr|<addr>]  設定與啟動 Web 版")),
+    ("web", ertangle_core::tr_noop!("[on|off|status|qr|copy|<addr>]  設定與啟動 Web 版")),
     ("remote", ertangle_core::tr_noop!("顯示 Web 版網址與連線資訊")),
     ("bus", ertangle_core::tr_noop!("顯示／隱藏 Bus 浮層")),
     ("task", ertangle_core::tr_noop!("<標題>  新增任務")),
@@ -771,7 +771,8 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
 
             let is_start = cmd_arg == "on"
                 || cmd_arg.starts_with("on ")
-                || (!cmd_arg.is_empty() && !matches!(cmd_arg, "qr" | "show" | "status"));
+                || (!cmd_arg.is_empty()
+                    && !matches!(cmd_arg, "qr" | "show" | "status" | "copy" | "url"));
 
             if is_start {
                 let spec = if cmd_arg == "on" {
@@ -839,21 +840,35 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                 url.push_str(&percent_encode(&app.home_project));
             }
 
+            let copied = match crate::clipboard::write_clipboard(&url) {
+                Ok(backend) => {
+                    app.status = tr!(
+                        "已複製 Web 版網址 ({backend})：{url}",
+                        backend = backend,
+                        url = url
+                    );
+                    true
+                }
+                Err(e) => {
+                    app.status = tr!("Web 版網址：{url} (剪貼簿失敗：{e})", url = url, e = e);
+                    false
+                }
+            };
+            if matches!(cmd_arg, "copy" | "url") {
+                return Ok(());
+            }
+
             // Status / QR always opens a popup displaying the URL and QR Code.
             if let Some(qr) = ertangle_daemon::web::qr::QrCode::encode(&url) {
                 app.qr_modal = Some(crate::app::QrModal {
                     title: tr!("Web 版 QR Code"),
-                    url: url.clone(),
+                    url,
                     qr_lines: qr.render_lines(),
+                    copied,
                 });
                 app.mode = crate::app::Mode::Qr;
                 return Ok(());
             }
-
-            app.status = tr!(
-                "Web 版網址：{url} (輸入 :web qr 開啟 QR Code，或 :web on|off 控制)",
-                url = url
-            );
         }
         "host" => {
             let target = rest.trim();
@@ -1759,6 +1774,7 @@ const SUBCOMMANDS: &[(&str, &[(&str, &str)])] = &[
             ("off", ertangle_core::tr_noop!("關閉 Web 版")),
             ("status", ertangle_core::tr_noop!("顯示 Web 版狀態")),
             ("qr", ertangle_core::tr_noop!("顯示網址與 QR Code")),
+            ("copy", ertangle_core::tr_noop!("複製網址到剪貼簿")),
         ],
     ),
     (

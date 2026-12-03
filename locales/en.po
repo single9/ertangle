@@ -2719,8 +2719,8 @@ msgid "取消最後一則排隊並放回輸入框"
 msgstr "Remove the last queued prompt and put it back in the input box"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "[on|off|status|qr|<addr>]  設定與啟動 Web 版"
-msgstr "[on|off|status|qr|<addr>]  Configure and start the Web version"
+msgid "[on|off|status|qr|copy|<addr>]  設定與啟動 Web 版"
+msgstr "[on|off|status|qr|copy|<addr>]  Configure and start the Web version"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "顯示 Web 版網址與連線資訊"
@@ -2871,12 +2871,16 @@ msgid "正在啟動 Web 版…"
 msgstr "Starting Web version…"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "Web 版 QR Code"
-msgstr "Web Version QR Code"
+msgid "已複製 Web 版網址 ({backend})：{url}"
+msgstr "Copied Web UI URL ({backend}): {url}"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "Web 版網址：{url} (輸入 :web qr 開啟 QR Code，或 :web on|off 控制)"
-msgstr "Web version URL: {url} (type :web qr to open QR Code, or :web on|off to control)"
+msgid "Web 版網址：{url} (剪貼簿失敗：{e})"
+msgstr "Web UI URL: {url} (clipboard failed: {e})"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "Web 版 QR Code"
+msgstr "Web Version QR Code"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "主機篩選：{target}"
@@ -3127,6 +3131,10 @@ msgid "顯示網址與 QR Code"
 msgstr "Show the URL and QR code"
 
 #: crates/ertangle-tui/src/commands.rs
+msgid "複製網址到剪貼簿"
+msgstr "Copy URL to clipboard"
+
+#: crates/ertangle-tui/src/commands.rs
 msgid "展開已結束的 session 群組"
 msgstr "Expand the ended sessions group"
 
@@ -3375,8 +3383,12 @@ msgid "連線網址："
 msgstr "URL: "
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "按 Esc、Enter、Space 或 q 關閉"
-msgstr "Press Esc, Enter, Space or q to close"
+msgid "已複製網址到剪貼簿 · 按 c 再次複製 · Esc / Enter / q 關閉"
+msgstr "URL copied to clipboard · Press c to copy again · Esc / Enter / q to close"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "按 c 複製網址 · Esc / Enter / Space / q 關閉"
+msgstr "Press c to copy URL · Esc / Enter / Space / q to close"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "本專案"
@@ -4077,6 +4089,14 @@ msgstr "busy / idle / failed / ended"
 #: crates/ertangle-tui/src/help.rs
 msgid "(Tasks 視圖)任務的前置任務；黃色是還沒完成的"
 msgstr "(Tasks view) prerequisite tasks; yellow ones are not done yet"
+
+#: crates/ertangle-tui/src/input.rs
+msgid "已複製 Web 版網址 ({backend})"
+msgstr "Copied Web UI URL ({backend})"
+
+#: crates/ertangle-tui/src/input.rs
+msgid "複製網址失敗：{e}"
+msgstr "Failed to copy URL: {e}"
 
 #: crates/ertangle-tui/src/input.rs
 msgid "命令：spawn / merge / diff / gc / sleep / wake / task / broadcast / copy / shutdown"
@@ -5223,6 +5243,15 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "[on|off|status|qr|<addr>]  設定與啟動 Web 版"
+#~ msgstr "[on|off|status|qr|<addr>]  Configure and start the Web version"
+
+#~ msgid "Web 版網址：{url} (輸入 :web qr 開啟 QR Code，或 :web on|off 控制)"
+#~ msgstr "Web version URL: {url} (type :web qr to open QR Code, or :web on|off to control)"
+
+#~ msgid "按 Esc、Enter、Space 或 q 關閉"
+#~ msgstr "Press Esc, Enter, Space or q to close"
 
 #~ msgid "  j/k 選任務  Enter 跳到負責人  :task-status <狀態>  ? 說明"
 #~ msgstr "  j/k select task  Enter go to assignee  :task-status <status>  ? help"

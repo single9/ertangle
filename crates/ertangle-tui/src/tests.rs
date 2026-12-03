@@ -8607,3 +8607,49 @@ fn t116_delete_selected_task_via_command_and_x_key() {
     );
     assert!(COMMANDS.iter().any(|(n, _)| *n == "task-delete"));
 }
+
+#[test]
+fn qr_modal_renders_copy_hints_and_web_copy_does_not_open_modal() {
+    use std::io::Read;
+    let mut app = sample_app(&["hi"]);
+    let (mut w, mut peer) = pair_writer();
+    let mut buf = [0u8; 256];
+
+    // `:web copy` copies the URL without opening the QR modal or sending WebControl.
+    execute_command(&mut app, &mut w, "web copy").unwrap();
+    assert_eq!(app.mode, Mode::Normal);
+    assert!(app.qr_modal.is_none());
+    assert!(peer.read(&mut buf).is_err());
+    assert!(app.status.contains("http://"), "status: {}", app.status);
+
+    // QR modal shows distinct copy hints before and after copy.
+    app.qr_modal = Some(crate::app::QrModal {
+        title: "Web 版 QR Code".into(),
+        url: "http://127.0.0.1:8787/?token=abc".into(),
+        qr_lines: vec!["██".into()],
+        copied: false,
+    });
+    app.mode = Mode::Qr;
+    let (_, uncopied) = render_size(&mut app, 100, 30);
+    let uncopied_compact: String = uncopied.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(
+        uncopied_compact.contains("按c複製網址")
+            && uncopied_compact.contains("http://127.0.0.1:8787/?token=abc"),
+        "expected uncopied hint and full URL: {uncopied}"
+    );
+
+    if let Some(m) = app.qr_modal.as_mut() {
+        m.copied = true;
+    }
+    let (_, copied) = render_size(&mut app, 100, 30);
+    let copied_compact: String = copied.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(
+        copied_compact.contains("已複製網址到剪貼簿"),
+        "expected copied hint: {copied}"
+    );
+
+    // Pressing Esc closes the QR modal cleanly.
+    key(&mut app, &mut w, KeyCode::Esc);
+    assert_eq!(app.mode, Mode::Normal);
+    assert!(app.qr_modal.is_none());
+}

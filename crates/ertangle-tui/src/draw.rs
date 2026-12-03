@@ -671,13 +671,28 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
         return;
     };
     let full = f.area();
+    let url_label = tr!("連線網址：");
+    let (hint_text, hint_color) = if modal.copied {
+        (
+            tr!("已複製網址到剪貼簿 · 按 c 再次複製 · Esc / Enter / q 關閉"),
+            Color::Green,
+        )
+    } else {
+        (
+            tr!("按 c 複製網址 · Esc / Enter / Space / q 關閉"),
+            Color::DarkGray,
+        )
+    };
     let qr_w = modal
         .qr_lines
         .first()
         .map_or(30, |l| UnicodeWidthStr::width(l.as_str())) as u16;
-    let url_w = UnicodeWidthStr::width(modal.url.as_str()) as u16;
+    let url_w = (UnicodeWidthStr::width(url_label.as_str())
+        + UnicodeWidthStr::width(modal.url.as_str())) as u16;
+    let hint_w = UnicodeWidthStr::width(hint_text.as_str()) as u16;
     let w = qr_w
         .max(url_w)
+        .max(hint_w)
         .saturating_add(6)
         .clamp(36, 90)
         .min(full.width);
@@ -704,7 +719,7 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
 
     let mut lines = Vec::new();
     lines.push(Line::from(vec![
-        Span::styled(tr!("連線網址："), Style::default().fg(Color::Gray)),
+        Span::styled(url_label, Style::default().fg(Color::Gray)),
         Span::styled(
             modal.url.clone(),
             Style::default()
@@ -721,8 +736,8 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        tr!("按 Esc、Enter、Space 或 q 關閉"),
-        Style::default().fg(Color::DarkGray),
+        hint_text,
+        Style::default().fg(hint_color),
     )));
 
     let para = Paragraph::new(lines).alignment(ratatui::layout::Alignment::Center);
