@@ -1136,6 +1136,27 @@ impl State {
         }
     }
 
+    /// Restores a session from `WaitingApproval` back to `Busy` once it has no
+    /// remaining pending permission requests or interactive questions.
+    fn resume_if_no_pending_prompts(&mut self, session: &str) {
+        let has_pending = self
+            .pending_permissions
+            .values()
+            .any(|p| p.session == session)
+            || self
+                .pending_questions
+                .values()
+                .any(|q| q.session == session);
+        if has_pending {
+            return;
+        }
+        if let Some(s) = self.sessions.get_mut(session) {
+            if s.status == SessionStatus::WaitingApproval {
+                s.status = SessionStatus::Busy;
+            }
+        }
+    }
+
     fn push_transcript_line(&mut self, session: &str, line: String) {
         let buf = self.transcripts.entry(session.to_string()).or_default();
         buf.push_back(line);
@@ -1479,8 +1500,9 @@ impl State {
                     s.status = SessionStatus::WaitingApproval;
                 }
             }
-            Event::PermissionResolved { req, .. } => {
+            Event::PermissionResolved { session, req, .. } => {
                 self.pending_permissions.remove(req);
+                self.resume_if_no_pending_prompts(session);
             }
             Event::QuestionRequested { question } => {
                 self.pending_questions
@@ -1489,8 +1511,9 @@ impl State {
                     s.status = SessionStatus::WaitingApproval;
                 }
             }
-            Event::QuestionResolved { id, .. } => {
+            Event::QuestionResolved { session, id, .. } => {
                 self.pending_questions.remove(id);
+                self.resume_if_no_pending_prompts(session);
             }
             Event::BusMessage { message } => {
                 self.messages.push(message.clone());
@@ -2687,6 +2710,7 @@ pub(crate) mod tests {
             },
         ));
         assert!(st.pending_permissions.is_empty());
+        assert_eq!(st.sessions["s1"].status, SessionStatus::Busy);
     }
 
     #[test]
@@ -2729,6 +2753,69 @@ pub(crate) mod tests {
             },
         ));
         assert!(st.pending_questions.is_empty());
+        assert_eq!(st.sessions["s1"].status, SessionStatus::Busy);
+    }
+
+    #[test]
+    fn waiting_approval_persists_until_all_session_prompts_resolve() {
+        let mut st = State::new();
+        st.apply(&rec(
+            1,
+            Event::SessionStarted {
+                session: crate::tests::sample_session("s1"),
+            },
+        ));
+        st.apply(&rec(
+            2,
+            Event::QuestionRequested {
+                question: UserQuestion {
+                    id: "q1".into(),
+                    session: "s1".into(),
+                    header: None,
+                    question: "Q1?".into(),
+                    options: vec![],
+                    multi_select: false,
+                    custom: true,
+                    group: Some("g1".into()),
+                },
+            },
+        ));
+        st.apply(&rec(
+            3,
+            Event::QuestionRequested {
+                question: UserQuestion {
+                    id: "q2".into(),
+                    session: "s1".into(),
+                    header: None,
+                    question: "Q2?".into(),
+                    options: vec![],
+                    multi_select: false,
+                    custom: true,
+                    group: Some("g1".into()),
+                },
+            },
+        ));
+        assert_eq!(st.sessions["s1"].status, SessionStatus::WaitingApproval);
+
+        st.apply(&rec(
+            4,
+            Event::QuestionResolved {
+                session: "s1".into(),
+                id: "q1".into(),
+                answers: vec!["A1".into()],
+            },
+        ));
+        assert_eq!(st.sessions["s1"].status, SessionStatus::WaitingApproval);
+
+        st.apply(&rec(
+            5,
+            Event::QuestionResolved {
+                session: "s1".into(),
+                id: "q2".into(),
+                answers: vec!["A2".into()],
+            },
+        ));
+        assert_eq!(st.sessions["s1"].status, SessionStatus::Busy);
     }
 
     #[test]
