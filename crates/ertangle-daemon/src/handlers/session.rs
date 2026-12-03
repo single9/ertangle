@@ -27,7 +27,7 @@ use crate::{lock, new_id, ClientTx, QueuedPrompt, SessionEntry, Shared, MAX_QUEU
 struct HandoffGuard {
     shared: Arc<Shared>,
     from: String,
-    completed: bool,
+    is_completed: bool,
 }
 
 impl HandoffGuard {
@@ -35,18 +35,18 @@ impl HandoffGuard {
         Self {
             shared: Arc::clone(shared),
             from,
-            completed: false,
+            is_completed: false,
         }
     }
 
     fn complete(mut self) {
-        self.completed = true;
+        self.is_completed = true;
     }
 }
 
 impl Drop for HandoffGuard {
     fn drop(&mut self) {
-        if self.completed {
+        if self.is_completed {
             return;
         }
         if lock(&self.shared.inner).handing_off.remove(&self.from) {
@@ -57,36 +57,43 @@ impl Drop for HandoffGuard {
 }
 
 /// Transfers open (`!Done`) tasks from `from` to `to` on same-role handoff and clears `handing_off`.
+/// On cross-role handoff, any remaining `Doing` tasks on `from` are flipped to `Blocked`.
 fn transfer_open_tasks_on_handoff(shared: &Arc<Shared>, from: &str, to: &str) {
-    let mut inner = lock(&shared.inner);
-    let new_role = inner.state.sessions.get(to).map(|s| &s.role);
-    let old_role = inner.state.sessions.get(from).map(|s| &s.role);
-    let is_same_role = old_role.is_some() && old_role == new_role;
-    if is_same_role {
-        let open_tasks: Vec<Task> = inner
-            .state
-            .tasks
-            .values()
-            .filter(|t| {
-                t.status != TaskStatus::Done
-                    && (t.assignee.as_deref() == Some(from)
-                        || t.created_by.as_deref() == Some(from))
-            })
-            .cloned()
-            .collect();
-        let now = now_millis();
-        for mut task in open_tasks {
-            if task.assignee.as_deref() == Some(from) {
-                task.assignee = Some(to.to_string());
+    let is_same_role = {
+        let mut inner = lock(&shared.inner);
+        let new_role = inner.state.sessions.get(to).map(|s| &s.role);
+        let old_role = inner.state.sessions.get(from).map(|s| &s.role);
+        let is_same_role = old_role.is_some() && old_role == new_role;
+        if is_same_role {
+            let open_tasks: Vec<Task> = inner
+                .state
+                .tasks
+                .values()
+                .filter(|t| {
+                    t.status != TaskStatus::Done
+                        && (t.assignee.as_deref() == Some(from)
+                            || t.created_by.as_deref() == Some(from))
+                })
+                .cloned()
+                .collect();
+            let now = now_millis();
+            for mut task in open_tasks {
+                if task.assignee.as_deref() == Some(from) {
+                    task.assignee = Some(to.to_string());
+                }
+                if task.created_by.as_deref() == Some(from) {
+                    task.created_by = Some(to.to_string());
+                }
+                task.updated_ms = now;
+                shared.emit_locked(&mut inner, Event::TaskChanged { task });
             }
-            if task.created_by.as_deref() == Some(from) {
-                task.created_by = Some(to.to_string());
-            }
-            task.updated_ms = now;
-            shared.emit_locked(&mut inner, Event::TaskChanged { task });
         }
+        inner.handing_off.remove(from);
+        is_same_role
+    };
+    if !is_same_role {
+        shared.block_tasks_for_ended_session(from, "exited");
     }
-    inner.handing_off.remove(from);
 }
 
 pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnRequest) {
@@ -451,14 +458,15 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
     };
     match launch_session(shared, launch) {
         Ok(()) => {
-            // Handoff: transfer the old session's bus identity to the new session (future messages to the old session reroute here).
+            // Handoff: transfer open tasks (or block untransferred Doing tasks on cross-role handoff)
+            // before emitting SessionHandedOff so `block_tasks_for_ended_session` isn't skipped by `handed_off_to`.
             if let Some(guard) = handoff_guard {
                 let from = guard.from.clone();
+                transfer_open_tasks_on_handoff(shared, &from, &id);
                 shared.emit(Event::SessionHandedOff {
                     from: from.clone(),
                     to: id.clone(),
                 });
-                transfer_open_tasks_on_handoff(shared, &from, &id);
                 guard.complete();
                 // Unread messages from the old session are already included in the handoff briefing; do not nudge the successor again (T25).
                 lock(&shared.inner).pending_nudge.remove(&from);
@@ -1420,6 +1428,8 @@ pub(crate) fn handle_handoff(
 ) {
     let sid = shared.resolve_session(&session);
     let Some(src) = lock(&shared.inner).state.sessions.get(&sid).cloned() else {
+        // Clear any pre-inserted guard (e.g. from `quota_watch`) so it never leaks.
+        lock(&shared.inner).handing_off.remove(&sid);
         let _ = reply.send(Frame::error(tr!(
             "找不到 session {session}",
             session = session
@@ -1460,6 +1470,7 @@ pub(crate) fn handle_handoff(
         && !live_children.is_empty()
         && !force
     {
+        lock(&shared.inner).handing_off.remove(&sid);
         let _ = reply.send(Frame::error(tr!(
             "無法將仍有執行中子 session 的 coordinator 降級；請先結束子 session 或加上 --force"
         )));

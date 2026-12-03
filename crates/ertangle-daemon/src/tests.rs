@@ -6521,3 +6521,268 @@ fn t117_handoff_early_reject_clears_guard_and_blocks_doing_tasks() {
         "creator must be notified with TASK_BLOCKED"
     );
 }
+
+#[test]
+fn t117_cross_role_handoff_blocks_untransferred_doing_tasks() {
+    setup_fake_claude();
+    let shared = test_shared();
+    let cwd = temp_cwd();
+    let ctl: Arc<dyn AgentControl> = Arc::new(MockCtl::default());
+    add_session(
+        &shared,
+        "p1",
+        "coord/p1",
+        SessionStatus::Idle,
+        ctl.clone(),
+        &cwd,
+    );
+    add_session(
+        &shared,
+        "w1",
+        "worker/w1",
+        SessionStatus::Idle,
+        ctl.clone(),
+        &cwd,
+    );
+    {
+        let mut inner = lock(&shared.inner);
+        inner
+            .state
+            .sessions
+            .get_mut("p1")
+            .expect("parent session must exist")
+            .role = Role::Coordinator;
+        let w = inner
+            .state
+            .sessions
+            .get_mut("w1")
+            .expect("worker session must exist");
+        w.role = Role::Worker;
+        w.parent = Some("p1".into());
+        inner.state.tasks.insert(
+            "t_cross".into(),
+            ertangle_core::Task {
+                id: "t_cross".into(),
+                title: "worker task".into(),
+                detail: String::new(),
+                status: TaskStatus::Doing,
+                assignee: Some("w1".into()),
+                created_by: Some("p1".into()),
+                updated_ms: 100,
+                depends_on: vec![],
+                project_root: None,
+            },
+        );
+    }
+
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::Handoff {
+            session: "w1".into(),
+            kind: AgentKind::ClaudeCode,
+            model: None,
+            effort: None,
+            note: None,
+            role: Some(Role::Reviewer),
+            parent: Some(ertangle_protocol::ParentChange::Keep),
+            force: false,
+        },
+    );
+    let frames: Vec<Frame> = rx.try_iter().collect();
+    assert!(
+        matches!(frames.first(), Some(Frame::Ok { .. })),
+        "expected cross-role handoff to succeed, got {frames:?}"
+    );
+
+    let inner = lock(&shared.inner);
+    assert!(
+        !inner.handing_off.contains("w1"),
+        "handing_off guard must be cleared after cross-role handoff"
+    );
+    assert_eq!(
+        inner.state.tasks["t_cross"].status,
+        TaskStatus::Blocked,
+        "untransferred Doing task on cross-role handoff must flip to Blocked"
+    );
+    assert!(
+        inner
+            .state
+            .messages
+            .iter()
+            .any(|m| m.body.contains("TASK_BLOCKED t_cross")),
+        "creator must be notified with TASK_BLOCKED"
+    );
+    drop(inner);
+    kill_all_sessions(&shared);
+}
+
+#[test]
+fn t117_handoff_missing_session_clears_preinserted_guard() {
+    let shared = test_shared();
+    lock(&shared.inner)
+        .handing_off
+        .insert("ses_gone".to_string());
+
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::Handoff {
+            session: "ses_gone".into(),
+            kind: AgentKind::ClaudeCode,
+            model: None,
+            effort: None,
+            note: None,
+            role: None,
+            parent: None,
+            force: false,
+        },
+    );
+    let frames: Vec<Frame> = rx.try_iter().collect();
+    assert!(
+        matches!(frames.first(), Some(Frame::Error { .. })),
+        "expected error for missing session, got {frames:?}"
+    );
+    assert!(
+        !lock(&shared.inner).handing_off.contains("ses_gone"),
+        "pre-inserted handing_off entry must be removed on early return"
+    );
+}
+
+#[test]
+fn t117_clear_session_launch_failure_blocks_doing_tasks() {
+    let shared = test_shared();
+    let cwd = temp_cwd();
+    let ctl: Arc<dyn AgentControl> = Arc::new(MockCtl::default());
+    add_session(
+        &shared,
+        "p1",
+        "coord/p1",
+        SessionStatus::Idle,
+        ctl.clone(),
+        &cwd,
+    );
+    add_session(
+        &shared,
+        "w1",
+        "worker/w1",
+        SessionStatus::Idle,
+        ctl.clone(),
+        &cwd,
+    );
+    fs::create_dir_all(cwd.join(".ertangle")).expect("create .ertangle dir");
+    fs::write(
+        cwd.join(".ertangle/config.toml"),
+        "[agents.claude]\nbin = \"/nonexistent/ertangle-t117-clear-bin\"\n",
+    )
+    .expect("write config.toml");
+    {
+        let mut inner = lock(&shared.inner);
+        let w = inner
+            .state
+            .sessions
+            .get_mut("w1")
+            .expect("worker session must exist");
+        w.kind = AgentKind::ClaudeCode;
+        inner.state.tasks.insert(
+            "t_clear".into(),
+            ertangle_core::Task {
+                id: "t_clear".into(),
+                title: "active task".into(),
+                detail: String::new(),
+                status: TaskStatus::Doing,
+                assignee: Some("w1".into()),
+                created_by: Some("p1".into()),
+                updated_ms: 100,
+                depends_on: vec![],
+                project_root: None,
+            },
+        );
+    }
+
+    let res = handlers::session::clear_session(&shared, "w1", true);
+    assert!(
+        res.is_err(),
+        "clear_session should fail when relaunch binary is missing"
+    );
+
+    let inner = lock(&shared.inner);
+    assert_eq!(inner.state.sessions["w1"].status, SessionStatus::Exited);
+    assert_eq!(
+        inner.state.tasks["t_clear"].status,
+        TaskStatus::Blocked,
+        "Doing task must flip to Blocked when clear_session relaunch fails"
+    );
+    assert!(
+        inner
+            .state
+            .messages
+            .iter()
+            .any(|m| m.body.contains("TASK_BLOCKED t_clear")),
+        "creator must be notified with TASK_BLOCKED"
+    );
+}
+
+#[test]
+fn t117_auto_resume_orphan_failure_blocks_doing_tasks() {
+    let shared = test_shared();
+    let cwd = temp_cwd();
+    let ctl: Arc<dyn AgentControl> = Arc::new(MockCtl::default());
+    add_session(
+        &shared,
+        "p1",
+        "coord/p1",
+        SessionStatus::Idle,
+        ctl.clone(),
+        &cwd,
+    );
+    add_session(
+        &shared,
+        "orphan1",
+        "worker/orphan1",
+        SessionStatus::Failed,
+        ctl.clone(),
+        &cwd,
+    );
+    {
+        let mut inner = lock(&shared.inner);
+        // No `native_id` causes `resume_session` to fail immediately.
+        inner
+            .state
+            .sessions
+            .get_mut("orphan1")
+            .expect("orphan session must exist")
+            .native_id = None;
+        inner.state.tasks.insert(
+            "t_orphan".into(),
+            ertangle_core::Task {
+                id: "t_orphan".into(),
+                title: "orphan task".into(),
+                detail: String::new(),
+                status: TaskStatus::Doing,
+                assignee: Some("orphan1".into()),
+                created_by: Some("p1".into()),
+                updated_ms: 100,
+                depends_on: vec![],
+                project_root: None,
+            },
+        );
+    }
+
+    crate::auto_resume_orphan(&shared, "orphan1");
+
+    let inner = lock(&shared.inner);
+    assert_eq!(
+        inner.state.tasks["t_orphan"].status,
+        TaskStatus::Blocked,
+        "Doing task must flip to Blocked when auto_resume_orphan fails"
+    );
+    assert!(
+        inner
+            .state
+            .messages
+            .iter()
+            .any(|m| m.body.contains("TASK_BLOCKED t_orphan")),
+        "creator must be notified with TASK_BLOCKED"
+    );
+}

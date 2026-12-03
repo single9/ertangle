@@ -2883,6 +2883,15 @@
       }
     }
 
+    function resumeIfNoPendingPrompts(sessionId) {
+      const hasPending =
+        Object.values(state.pending_permissions || {}).some((p) => p.session === sessionId) ||
+        Object.values(state.pending_questions || {}).some((q) => q.session === sessionId);
+      if (!hasPending && state.sessions[sessionId]?.status === "waiting_approval") {
+        state.sessions[sessionId].status = "busy";
+      }
+    }
+
     function applyRecord(record) {
       state.seq = record.seq;
       // daemon 的 Record 以 `#[serde(flatten)]` 序列化：事件欄位 (kind、session…) 直接在頂層，沒有 `event` 包裝。
@@ -2996,12 +3005,7 @@
         if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
       } else if (kind === "permission_resolved") {
         delete state.pending_permissions[event.req];
-        const hasPending =
-          Object.values(state.pending_permissions || {}).some((p) => p.session === event.session) ||
-          Object.values(state.pending_questions || {}).some((q) => q.session === event.session);
-        if (!hasPending && state.sessions[event.session]?.status === "waiting_approval") {
-          state.sessions[event.session].status = "busy";
-        }
+        resumeIfNoPendingPrompts(event.session);
       } else if (kind === "question_requested") {
         if (!state.pending_questions) state.pending_questions = {};
         state.pending_questions[event.question.id] = event.question;
@@ -3011,12 +3015,7 @@
         if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
       } else if (kind === "question_resolved") {
         if (state.pending_questions) delete state.pending_questions[event.id];
-        const hasPending =
-          Object.values(state.pending_permissions || {}).some((p) => p.session === event.session) ||
-          Object.values(state.pending_questions || {}).some((q) => q.session === event.session);
-        if (!hasPending && state.sessions[event.session]?.status === "waiting_approval") {
-          state.sessions[event.session].status = "busy";
-        }
+        resumeIfNoPendingPrompts(event.session);
       } else if (kind === "task_changed") {
         state.tasks[event.task.id] = event.task;
       } else if (kind === "quota_updated") {

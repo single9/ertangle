@@ -2326,16 +2326,16 @@ msgid "daemon 重啟，可用 :resume 接續"
 msgstr "daemon restarted; use :resume to continue"
 
 #: crates/ertangle-daemon/src/lib.rs
-msgid "daemon 重啟後自動接續失敗：{e}"
-msgstr "Auto-resume after daemon restart failed: {e}"
-
-#: crates/ertangle-daemon/src/lib.rs
 msgid "排隊 prompt 送出失敗：{e}"
 msgstr "Failed to send queued prompt: {e}"
 
 #: crates/ertangle-daemon/src/lib.rs
 msgid "session 已結束，丟棄 {dropped} 則排隊 prompt"
 msgstr "session ended; dropped {dropped} queued prompt(s)"
+
+#: crates/ertangle-daemon/src/lib.rs
+msgid "daemon 重啟後自動接續失敗：{e}"
+msgstr "Auto-resume after daemon restart failed: {e}"
 
 #: crates/ertangle-daemon/src/lib.rs
 msgid "daemon 重啟，已自動接續"

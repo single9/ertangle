@@ -468,20 +468,7 @@ impl Shared {
                 // Wait for the socket to start listening so the agent's MCP subprocess can connect.
                 std::thread::sleep(Duration::from_secs(1));
                 for sid in to_resume {
-                    let prompt = Some(AUTO_RESUME_PROMPT.to_string());
-                    let note = match handlers::session::resume_session(
-                        &sh,
-                        &sid,
-                        prompt,
-                        Some(ertangle_core::PROMPT_FROM_ERTANGLE.to_string()),
-                    ) {
-                        Ok(_) => auto_resumed_note(),
-                        Err(e) => {
-                            sh.block_tasks_for_ended_session(&sid, "failed");
-                            tr!("daemon 重啟後自動接續失敗：{e}", e = e)
-                        }
-                    };
-                    sh.emit(Event::SessionNote { session: sid, note });
+                    auto_resume_orphan(&sh, &sid);
                 }
             });
         }
@@ -1195,6 +1182,27 @@ mod tests;
 
 /// Prompt sent to agents when auto-resumed after a daemon restart (in English to save tokens).
 pub(crate) const AUTO_RESUME_PROMPT: &str = "The ertangle daemon restarted and interrupted your turn. Your work so far is intact in your working directory. Recover context with `git status` / `git diff` instead of re-exploring the repository, then continue the task you were working on and report as instructed.";
+
+/// Attempts to auto-resume an orphaned session after daemon restart; on failure, blocks its `Doing` tasks.
+pub(crate) fn auto_resume_orphan(shared: &Arc<Shared>, sid: &str) {
+    let prompt = Some(AUTO_RESUME_PROMPT.to_string());
+    let note = match handlers::session::resume_session(
+        shared,
+        sid,
+        prompt,
+        Some(ertangle_core::PROMPT_FROM_ERTANGLE.to_string()),
+    ) {
+        Ok(_) => auto_resumed_note(),
+        Err(e) => {
+            shared.block_tasks_for_ended_session(sid, "failed");
+            tr!("daemon 重啟後自動接續失敗：{e}", e = e)
+        }
+    };
+    shared.emit(Event::SessionNote {
+        session: sid.to_string(),
+        note,
+    });
+}
 
 /// Note left on a session after auto-resume; seeing it on the next restart means no progress was made since the last resume.
 pub(crate) fn auto_resumed_note() -> String {

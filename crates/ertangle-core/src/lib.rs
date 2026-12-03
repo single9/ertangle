@@ -2816,6 +2816,24 @@ pub(crate) mod tests {
             },
         ));
         assert_eq!(st.sessions["s1"].status, SessionStatus::Busy);
+
+        // Resolving a late prompt when the session is already Idle/Exited must not clobber status.
+        st.apply(&rec(
+            6,
+            Event::SessionStatus {
+                session: "s1".into(),
+                status: SessionStatus::Idle,
+            },
+        ));
+        st.apply(&rec(
+            7,
+            Event::QuestionResolved {
+                session: "s1".into(),
+                id: "q_late".into(),
+                answers: vec![],
+            },
+        ));
+        assert_eq!(st.sessions["s1"].status, SessionStatus::Idle);
     }
 
     #[test]
