@@ -1,7 +1,5 @@
 # T115: Task `project_root` Scoping, `ertangle_spawn` Rollback, and `TaskDelete`
 
-Status: ready-for-agent
-
 Priority: P2 / Scope: `ertangle-core`, `ertangle-protocol`, `ertangle-daemon` (incl. MCP) / Depends on: T99
 
 ## Problem

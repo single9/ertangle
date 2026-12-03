@@ -1,7 +1,5 @@
 # T116: TUI Task Project Scoping, Focused `Bus / Tasks` Panel, and `:task` Command Guard
 
-Status: ready-for-agent
-
 Priority: P2 / Scope: `ertangle-tui`, `locales/` / Depends on: T115
 
 ## Problem
