@@ -1766,6 +1766,7 @@ fn add_task(
             assignee: assignee.map(String::from),
             created_by: None,
             depends_on: deps.iter().map(|d| d.to_string()).collect(),
+            project_root: None,
             updated_ms: 1,
         },
     );
@@ -3531,6 +3532,7 @@ fn task(
         assignee: Some(who.into()),
         created_by: None,
         depends_on: Vec::new(),
+        project_root: None,
         updated_ms: 1,
     }
 }

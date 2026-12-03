@@ -929,6 +929,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                     assignee: None,
                     created_by: None,
                     depends_on: Vec::new(),
+                    project_root: None,
                 },
             )?;
         }

@@ -320,6 +320,8 @@ pub enum Request {
         created_by: Option<SessionId>,
         #[serde(default)]
         depends_on: Vec<TaskId>,
+        #[serde(default)]
+        project_root: Option<String>,
     },
     TaskUpdate {
         id: TaskId,
@@ -329,6 +331,9 @@ pub enum Request {
         assignee: Option<SessionId>,
         #[serde(default)]
         detail: Option<String>,
+    },
+    TaskDelete {
+        id: TaskId,
     },
     /// Rename a session's display `label`.
     SessionLabel {

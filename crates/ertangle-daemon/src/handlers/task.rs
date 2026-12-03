@@ -176,15 +176,24 @@ fn with_warning(note: String, warning: Option<String>) -> String {
     }
 }
 
-pub(crate) fn handle_create(
-    shared: &Arc<Shared>,
-    reply: &ClientTx,
-    title: String,
-    detail: String,
-    assignee: Option<String>,
-    created_by: Option<String>,
-    depends_on: Vec<String>,
-) {
+pub(crate) struct CreateTaskArgs {
+    pub(crate) title: String,
+    pub(crate) detail: String,
+    pub(crate) assignee: Option<String>,
+    pub(crate) created_by: Option<String>,
+    pub(crate) depends_on: Vec<String>,
+    pub(crate) project_root: Option<String>,
+}
+
+pub(crate) fn handle_create(shared: &Arc<Shared>, reply: &ClientTx, args: CreateTaskArgs) {
+    let CreateTaskArgs {
+        title,
+        detail,
+        assignee,
+        created_by,
+        depends_on,
+        project_root,
+    } = args;
     let _serial = lock(&TASK_OPS);
     let assignee = assignee
         .map(|a| shared.resolve_session(&a))
@@ -207,10 +216,23 @@ pub(crate) fn handle_create(
         assignee,
         created_by,
         depends_on: deps,
+        project_root: project_root.filter(|p| !p.trim().is_empty()),
         updated_ms: now_millis(),
     };
     let waiting: Vec<String> = {
         let inner = lock(&shared.inner);
+        if task.project_root.is_none() {
+            task.project_root = task
+                .assignee
+                .as_deref()
+                .and_then(|a| inner.state.sessions.get(a))
+                .or_else(|| {
+                    task.created_by
+                        .as_deref()
+                        .and_then(|c| inner.state.sessions.get(c))
+                })
+                .map(|s| s.project_root().to_string());
+        }
         let missing: Vec<&str> = task
             .depends_on
             .iter()
@@ -312,6 +334,17 @@ pub(crate) fn handle_update(
             let _ = reply.send(Frame::error(tr!("找不到任務 {id}", id = id)));
         }
     }
+}
+
+pub(crate) fn handle_delete(shared: &Arc<Shared>, reply: &ClientTx, id: String) {
+    let _serial = lock(&TASK_OPS);
+    let exists = lock(&shared.inner).state.tasks.contains_key(&id);
+    if !exists {
+        let _ = reply.send(Frame::error(tr!("找不到任務 {id}", id = id)));
+        return;
+    }
+    shared.emit(ertangle_core::Event::TaskDeleted { id: id.clone() });
+    let _ = reply.send(Frame::ok_note(tr!("已刪除任務 {id}", id = id)));
 }
 
 /// After `done_id` completes, transitions any `blocked` task that depends on it and has all

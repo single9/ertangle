@@ -571,6 +571,8 @@ pub struct Task {
     pub created_by: Option<SessionId>,
     #[serde(default)]
     pub depends_on: Vec<TaskId>,
+    #[serde(default)]
+    pub project_root: Option<String>,
     pub updated_ms: u64,
 }
 
@@ -975,6 +977,9 @@ pub enum Event {
     },
     TaskChanged {
         task: Task,
+    },
+    TaskDeleted {
+        id: TaskId,
     },
     ArtifactShared {
         artifact: Artifact,
@@ -1495,6 +1500,9 @@ impl State {
             }
             Event::TaskChanged { task } => {
                 self.tasks.insert(task.id.clone(), task.clone());
+            }
+            Event::TaskDeleted { id } => {
+                self.tasks.remove(id);
             }
             Event::ArtifactShared { artifact } => {
                 self.artifacts.push(artifact.clone());
@@ -3319,6 +3327,7 @@ pub(crate) mod tests {
                     assignee: Some("c1".into()),
                     created_by: Some("root".into()),
                     depends_on: vec![],
+                    project_root: None,
                     updated_ms: 0,
                 },
             },
@@ -3888,5 +3897,32 @@ mod archive_retention_tests {
     #[test]
     fn version_with_hash_starts_with_pkg_version() {
         assert!(VERSION_WITH_HASH.starts_with(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn task_deserializes_legacy_without_project_root_and_task_deleted_removes_it() {
+        let legacy_json = r#"{
+            "id": "task_legacy",
+            "title": "legacy task",
+            "status": "todo",
+            "assignee": null,
+            "updated_ms": 42
+        }"#;
+        let task: Task = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(task.id, "task_legacy");
+        assert_eq!(task.project_root, None);
+
+        let mut st = State::new();
+        st.apply(&rec(1, 10, Event::TaskChanged { task }));
+        assert!(st.tasks.contains_key("task_legacy"));
+
+        st.apply(&rec(
+            2,
+            20,
+            Event::TaskDeleted {
+                id: "task_legacy".into(),
+            },
+        ));
+        assert!(!st.tasks.contains_key("task_legacy"));
     }
 }

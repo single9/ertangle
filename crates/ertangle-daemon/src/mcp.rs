@@ -270,11 +270,20 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "ertangle_task_list",
-            "description": "List every task on the shared task board. Each task carries `depends_on` (prerequisite task ids) and `waiting_on` (the prerequisites that are not done yet, with title, status and assignee); a `blocked` task with a non-empty `waiting_on` is unblocked automatically when they finish.",
+            "description": "List tasks on the shared task board. Defaults to non-done tasks in the current project. Each task carries `depends_on` (prerequisite task ids) and `waiting_on` (the prerequisites that are not done yet, with title, status and assignee); a `blocked` task with a non-empty `waiting_on` is unblocked automatically when they finish.",
             "annotations": { "readOnlyHint": true },
             "inputSchema": {
                 "type": "object",
-                "properties": {}
+                "properties": {
+                    "include_done": {
+                        "type": "boolean",
+                        "description": "Include completed (`done`) tasks (default false)"
+                    },
+                    "all_projects": {
+                        "type": "boolean",
+                        "description": "Include tasks from all projects instead of only the current project (default false)"
+                    }
+                }
             }
         }),
         json!({
@@ -330,6 +339,20 @@ pub fn tool_definitions() -> Vec<Value> {
                     "report": {
                         "type": "string",
                         "description": "Optional concise summary: when status is `done` or `blocked`, automatically sends `TASK_DONE <id> <report>` or `TASK_BLOCKED <id> <report>` to your parent session"
+                    }
+                },
+                "required": ["id"]
+            }
+        }),
+        json!({
+            "name": "ertangle_task_delete",
+            "description": "Delete a task from the shared task board.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "description": "Task id (task_...)"
                     }
                 },
                 "required": ["id"]
@@ -648,6 +671,13 @@ fn apply_question_answers(input: &Value, answers: serde_json::Map<String, Value>
 
 /// Executes a single MCP tool call.
 pub fn call_tool(session: &str, name: &str, args: &Value) -> Result<Value> {
+    call_tool_with(session, name, args, roundtrip)
+}
+
+fn call_tool_with<F>(session: &str, name: &str, args: &Value, mut roundtrip: F) -> Result<Value>
+where
+    F: FnMut(&Request) -> Result<Frame>,
+{
     match name {
         "ertangle_whoami" => {
             let Frame::Snapshot { state } = roundtrip(&Request::Snapshot)? else {
@@ -831,10 +861,21 @@ pub fn call_tool(session: &str, name: &str, args: &Value) -> Result<Value> {
         }
 
         "ertangle_task_list" => {
+            let include_done = args["include_done"].as_bool().unwrap_or(false);
+            let all_projects = args["all_projects"].as_bool().unwrap_or(false);
             let Frame::Snapshot { state } = roundtrip(&Request::Snapshot)? else {
                 bail!("failed to fetch state snapshot");
             };
-            Ok(task_list_json(&state))
+            let caller_project = state
+                .resolve_session_id(session)
+                .and_then(|sid| state.sessions.get(&sid))
+                .map(|s| s.project_root().to_string());
+            Ok(task_list_json(
+                &state,
+                caller_project.as_deref(),
+                include_done,
+                all_projects,
+            ))
         }
 
         "ertangle_task_create" => {
@@ -859,6 +900,7 @@ pub fn call_tool(session: &str, name: &str, args: &Value) -> Result<Value> {
                 assignee,
                 created_by: Some(session.to_string()),
                 depends_on,
+                project_root: None,
             })?;
             let note = match frame {
                 Frame::Ok { note } => note.unwrap_or_default(),
@@ -931,6 +973,19 @@ pub fn call_tool(session: &str, name: &str, args: &Value) -> Result<Value> {
             Ok(out)
         }
 
+        "ertangle_task_delete" => {
+            let id = args["id"]
+                .as_str()
+                .context("missing required parameter `id`")?
+                .to_string();
+            let frame = roundtrip(&Request::TaskDelete { id: id.clone() })?;
+            let note = match frame {
+                Frame::Ok { note } => note.unwrap_or_default(),
+                _ => String::new(),
+            };
+            Ok(json!({ "ok": true, "id": id, "note": note }))
+        }
+
         "ertangle_spawn" => {
             let kind = match args["kind"].as_str() {
                 None => None,
@@ -967,6 +1022,7 @@ pub fn call_tool(session: &str, name: &str, args: &Value) -> Result<Value> {
                 .unwrap_or_default();
 
             let mut bound_task_id = None;
+            let mut created_new_task = false;
             if let Some(tid) = task_id_arg {
                 bound_task_id = Some(tid.to_string());
             } else if let Some(title) = task_title_arg {
@@ -978,17 +1034,19 @@ pub fn call_tool(session: &str, name: &str, args: &Value) -> Result<Value> {
                     assignee: None,
                     created_by: Some(session.to_string()),
                     depends_on: depends_on.clone(),
+                    project_root: None,
                 }) {
                     let tid = extract_prefixed_id(&task_note, "task_")
                         .unwrap_or(&task_note)
                         .to_string();
                     bound_task_id = Some(tid);
+                    created_new_task = true;
                 }
             }
 
             let spawn_prompt = prepend_assigned_task_id(&prompt, bound_task_id.as_deref());
 
-            let frame = roundtrip(&Request::Spawn(SpawnRequest {
+            let spawn_result = roundtrip(&Request::Spawn(SpawnRequest {
                 kind,
                 cwd: None,
                 label,
@@ -1004,7 +1062,30 @@ pub fn call_tool(session: &str, name: &str, args: &Value) -> Result<Value> {
                 inherit_from: None,
                 args: vec![],
                 budget_usd: args["budget_usd"].as_f64(),
-            }))?;
+            }));
+            let frame = match spawn_result {
+                Ok(frame @ Frame::Ok { .. }) => frame,
+                Ok(other) => {
+                    if created_new_task {
+                        if let Some(tid) = bound_task_id.as_deref() {
+                            let _ = roundtrip(&Request::TaskDelete {
+                                id: tid.to_string(),
+                            });
+                        }
+                    }
+                    bail!("unexpected response from spawn: {other:?}");
+                }
+                Err(err) => {
+                    if created_new_task {
+                        if let Some(tid) = bound_task_id.as_deref() {
+                            let _ = roundtrip(&Request::TaskDelete {
+                                id: tid.to_string(),
+                            });
+                        }
+                    }
+                    return Err(err);
+                }
+            };
             let note = match frame {
                 Frame::Ok { note } => note.unwrap_or_default(),
                 _ => String::new(),
@@ -1353,10 +1434,35 @@ mod tests {
 
 /// Return payload for `ertangle_task_list`: enriches each task with `waiting_on` (unfinished prerequisites)
 /// so agents can see why a task is blocked and whom to ask.
-fn task_list_json(state: &ertangle_core::State) -> Value {
+fn task_list_json(
+    state: &ertangle_core::State,
+    caller_project: Option<&str>,
+    include_done: bool,
+    all_projects: bool,
+) -> Value {
     let tasks: Vec<Value> = state
         .tasks
         .values()
+        .filter(|t| {
+            if !include_done && t.status == TaskStatus::Done {
+                return false;
+            }
+            if !all_projects {
+                if let Some(proj) = caller_project {
+                    let task_project = t.project_root.as_deref().or_else(|| {
+                        t.assignee
+                            .as_deref()
+                            .and_then(|a| state.sessions.get(a))
+                            .or_else(|| t.created_by.as_deref().and_then(|c| state.sessions.get(c)))
+                            .map(|s| s.project_root())
+                    });
+                    if task_project != Some(proj) {
+                        return false;
+                    }
+                }
+            }
+            true
+        })
         .map(|t| {
             let mut v = serde_json::to_value(t).unwrap_or_else(|_| json!({}));
             let waiting: Vec<Value> = state
@@ -1394,6 +1500,7 @@ mod task_list_tests {
             assignee: None,
             created_by: None,
             depends_on: deps.iter().map(|d| d.to_string()).collect(),
+            project_root: None,
             updated_ms: 0,
         }
     }
@@ -1408,7 +1515,7 @@ mod task_list_tests {
         ] {
             state.tasks.insert(t.id.clone(), t);
         }
-        let out = task_list_json(&state);
+        let out = task_list_json(&state, None, true, true);
         let c = out["tasks"]
             .as_array()
             .unwrap()
@@ -1588,5 +1695,273 @@ mod merge_strategy_tests {
             prepend_assigned_task_id("fix the bug", Some("   ")),
             "fix the bug"
         );
+    }
+
+    #[test]
+    fn mcp_tools_list_includes_t115_schemas() {
+        let tools = tool_definitions();
+        let list_tool = tools
+            .iter()
+            .find(|t| t["name"] == "ertangle_task_list")
+            .expect("ertangle_task_list must exist");
+        let list_props = &list_tool["inputSchema"]["properties"];
+        assert_eq!(list_props["include_done"]["type"], "boolean");
+        assert_eq!(list_props["all_projects"]["type"], "boolean");
+
+        let delete_tool = tools
+            .iter()
+            .find(|t| t["name"] == "ertangle_task_delete")
+            .expect("ertangle_task_delete must exist");
+        assert_eq!(
+            delete_tool["inputSchema"]["properties"]["id"]["type"],
+            "string"
+        );
+        assert_eq!(delete_tool["inputSchema"]["required"], json!(["id"]));
+    }
+
+    #[test]
+    fn ertangle_task_list_filters_by_project_and_done_status() {
+        use ertangle_core::{AgentKind, PermissionPolicy, Role, Session, SessionStatus, State};
+
+        let mut state = State::default();
+        let make_session = |id: &str, cwd: &str| Session {
+            id: id.into(),
+            label: id.into(),
+            kind: AgentKind::ClaudeCode,
+            role: Role::Coordinator,
+            status: SessionStatus::Idle,
+            status_note: None,
+            cwd: cwd.into(),
+            branch: None,
+            repo_root: Some(cwd.into()),
+            parent: None,
+            model: None,
+            effort: None,
+            permission: PermissionPolicy::Auto,
+            cost: Default::default(),
+            over_budget: false,
+            budget_usd: None,
+            created_ms: 0,
+            ended_ms: None,
+            transport: "acp".into(),
+            context: None,
+            native_id: None,
+            handed_off_to: None,
+            slash_commands: Vec::new(),
+            active_tools: Vec::new(),
+            bg_procs: Vec::new(),
+            tool_calls: 0,
+        };
+        state
+            .sessions
+            .insert("ses_a".into(), make_session("ses_a", "/repo/a"));
+        state
+            .sessions
+            .insert("ses_b".into(), make_session("ses_b", "/repo/b"));
+
+        let mk_task = |id: &str,
+                       status: TaskStatus,
+                       project_root: Option<&str>,
+                       assignee: Option<&str>,
+                       created_by: Option<&str>| ertangle_core::Task {
+            id: id.into(),
+            title: id.into(),
+            detail: String::new(),
+            status,
+            assignee: assignee.map(String::from),
+            created_by: created_by.map(String::from),
+            depends_on: Vec::new(),
+            project_root: project_root.map(String::from),
+            updated_ms: 0,
+        };
+
+        for t in [
+            mk_task("t_a_todo", TaskStatus::Todo, Some("/repo/a"), None, None),
+            mk_task("t_a_done", TaskStatus::Done, Some("/repo/a"), None, None),
+            mk_task("t_b_todo", TaskStatus::Todo, Some("/repo/b"), None, None),
+            mk_task("t_legacy_a", TaskStatus::Doing, None, Some("ses_a"), None),
+            mk_task(
+                "t_legacy_orphan",
+                TaskStatus::Todo,
+                None,
+                Some("ses_deleted"),
+                None,
+            ),
+        ] {
+            state.tasks.insert(t.id.clone(), t);
+        }
+
+        let ids = |v: Value| -> Vec<String> {
+            v["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+
+        // Default: current project (/repo/a), non-done only, excludes orphan legacy tasks
+        let default_res = call_tool_with("ses_a", "ertangle_task_list", &json!({}), |_| {
+            Ok(Frame::Snapshot {
+                state: Box::new(state.clone()),
+            })
+        })
+        .unwrap();
+        assert_eq!(ids(default_res), vec!["t_a_todo", "t_legacy_a"]);
+
+        // include_done: true
+        let with_done = call_tool_with(
+            "ses_a",
+            "ertangle_task_list",
+            &json!({ "include_done": true }),
+            |_| {
+                Ok(Frame::Snapshot {
+                    state: Box::new(state.clone()),
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(ids(with_done), vec!["t_a_done", "t_a_todo", "t_legacy_a"]);
+
+        // all_projects: true, include_done: true
+        let all_res = call_tool_with(
+            "ses_a",
+            "ertangle_task_list",
+            &json!({ "include_done": true, "all_projects": true }),
+            |_| {
+                Ok(Frame::Snapshot {
+                    state: Box::new(state.clone()),
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            ids(all_res),
+            vec![
+                "t_a_done",
+                "t_a_todo",
+                "t_b_todo",
+                "t_legacy_a",
+                "t_legacy_orphan"
+            ]
+        );
+    }
+
+    #[test]
+    fn ertangle_spawn_rolls_back_created_task_on_failure_but_keeps_existing_task_id() {
+        // 1. Spawn fails with Err -> newly created task via task_title is deleted
+        let mut recorded_err: Vec<String> = Vec::new();
+        let err = call_tool_with(
+            "ses_coord",
+            "ertangle_spawn",
+            &json!({ "prompt": "do work", "task_title": "new task" }),
+            |req| match req {
+                Request::TaskCreate { .. } => {
+                    recorded_err.push("TaskCreate".into());
+                    Ok(Frame::Ok {
+                        note: Some("已建立任務 task_created_1".into()),
+                    })
+                }
+                Request::Spawn(_) => {
+                    recorded_err.push("Spawn".into());
+                    anyhow::bail!("quota exhausted");
+                }
+                Request::TaskDelete { id } => {
+                    recorded_err.push(format!("TaskDelete:{id}"));
+                    Ok(Frame::Ok {
+                        note: Some(format!("已刪除任務 {id}")),
+                    })
+                }
+                other => anyhow::bail!("unexpected request: {other:?}"),
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("quota exhausted"));
+        assert_eq!(
+            recorded_err,
+            vec!["TaskCreate", "Spawn", "TaskDelete:task_created_1"]
+        );
+
+        // 2. Spawn returns non-Ok Frame -> newly created task via task_title is deleted
+        let mut recorded_non_ok: Vec<String> = Vec::new();
+        let err2 = call_tool_with(
+            "ses_coord",
+            "ertangle_spawn",
+            &json!({ "prompt": "do work", "task_title": "new task" }),
+            |req| match req {
+                Request::TaskCreate { .. } => {
+                    recorded_non_ok.push("TaskCreate".into());
+                    Ok(Frame::Ok {
+                        note: Some("已建立任務 task_created_2".into()),
+                    })
+                }
+                Request::Spawn(_) => {
+                    recorded_non_ok.push("Spawn".into());
+                    Ok(Frame::Ready {
+                        pid: 1,
+                        version: "1".into(),
+                        epoch: String::new(),
+                    })
+                }
+                Request::TaskDelete { id } => {
+                    recorded_non_ok.push(format!("TaskDelete:{id}"));
+                    Ok(Frame::Ok {
+                        note: Some(format!("已刪除任務 {id}")),
+                    })
+                }
+                other => anyhow::bail!("unexpected request: {other:?}"),
+            },
+        )
+        .unwrap_err();
+        assert!(err2.to_string().contains("unexpected response from spawn"));
+        assert_eq!(
+            recorded_non_ok,
+            vec!["TaskCreate", "Spawn", "TaskDelete:task_created_2"]
+        );
+
+        // 3. Spawn fails when existing task_id was passed -> TaskDelete is NOT called
+        let mut recorded_existing: Vec<String> = Vec::new();
+        let err3 = call_tool_with(
+            "ses_coord",
+            "ertangle_spawn",
+            &json!({ "prompt": "do work", "task_id": "task_existing_99" }),
+            |req| match req {
+                Request::Spawn(_) => {
+                    recorded_existing.push("Spawn".into());
+                    anyhow::bail!("worktree error");
+                }
+                Request::TaskDelete { id } => {
+                    recorded_existing.push(format!("TaskDelete:{id}"));
+                    Ok(Frame::Ok { note: None })
+                }
+                other => anyhow::bail!("unexpected request: {other:?}"),
+            },
+        )
+        .unwrap_err();
+        assert!(err3.to_string().contains("worktree error"));
+        assert_eq!(recorded_existing, vec!["Spawn"]);
+    }
+
+    #[test]
+    fn ertangle_task_delete_tool_sends_task_delete_request() {
+        let mut deleted_id = None;
+        let res = call_tool_with(
+            "ses_coord",
+            "ertangle_task_delete",
+            &json!({ "id": "task_abc" }),
+            |req| match req {
+                Request::TaskDelete { id } => {
+                    deleted_id = Some(id.clone());
+                    Ok(Frame::Ok {
+                        note: Some(format!("已刪除任務 {id}")),
+                    })
+                }
+                other => anyhow::bail!("unexpected request: {other:?}"),
+            },
+        )
+        .unwrap();
+        assert_eq!(deleted_id.as_deref(), Some("task_abc"));
+        assert_eq!(res["ok"], json!(true));
+        assert_eq!(res["id"], json!("task_abc"));
     }
 }

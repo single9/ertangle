@@ -1995,8 +1995,12 @@ msgstr ""
 msgid "已更新任務 {task_id}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/handlers/task.rs
+#: crates/ertangle-daemon/src/handlers/task.rs crates/ertangle-daemon/src/handlers/task.rs
 msgid "找不到任務 {id}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/task.rs
+msgid "已刪除任務 {id}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs

@@ -753,6 +753,7 @@ fn task_assignment_wakes_idle_assignee() {
             assignee: Some("worker/assignee".into()),
             created_by: Some("human".into()),
             depends_on: vec![],
+            project_root: None,
         },
     );
 
@@ -790,6 +791,7 @@ fn create_task(
             assignee: assignee.map(|a| a.to_string()),
             created_by: Some("human".into()),
             depends_on: depends_on.iter().map(|d| d.to_string()).collect(),
+            project_root: None,
         },
     );
     let frame = rx.rx.try_recv().expect("建立任務應有回覆");
@@ -1572,6 +1574,7 @@ fn task_review_status_notifies_and_wakes_reviewer() {
             assignee: Some("worker_ses".to_string()),
             created_by: None,
             depends_on: Vec::new(),
+            project_root: None,
         },
     );
     let _ = rx.rx.recv().unwrap();
@@ -4713,6 +4716,7 @@ fn t50_promotion_returns_tasks_to_todo_and_notifies_parent() {
             created_by: Some("p1".into()),
             updated_ms: 1000,
             depends_on: vec![],
+            project_root: None,
         };
         inner.state.tasks.insert(task.id.clone(), task);
     }
@@ -4797,6 +4801,7 @@ fn t50_handoff_without_role_change_keeps_tasks_and_permission() {
             created_by: Some("p1".into()),
             updated_ms: 1000,
             depends_on: vec![],
+            project_root: None,
         };
         inner.state.tasks.insert(task.id.clone(), task);
     }
@@ -5147,6 +5152,7 @@ fn add_task(shared: &Arc<Shared>, id: &str, assignee: &str, status: TaskStatus) 
             assignee: Some(assignee.into()),
             created_by: None,
             depends_on: vec![],
+            project_root: None,
             updated_ms: 0,
         },
     );
@@ -6134,4 +6140,115 @@ fn keep_awake_request_dispatches_and_releases_lock() {
     let reply = rx.try_iter().next().unwrap();
     assert!(matches!(reply, Frame::Ok { note: Some(n) } if n.contains("已停用")));
     assert!(!lock(&shared.wake_lock).is_active());
+}
+
+#[test]
+fn t115_task_create_infers_project_root_and_delete_removes_task() {
+    let shared = test_shared();
+    let ctl: Arc<dyn AgentControl> = Arc::new(MockCtl::default());
+    let proj_a = PathBuf::from("/tmp/ertangle-proj-a");
+    let proj_b = PathBuf::from("/tmp/ertangle-proj-b");
+    add_session(
+        &shared,
+        "ses_coord",
+        "coord/main",
+        SessionStatus::Idle,
+        ctl.clone(),
+        &proj_a,
+    );
+    add_session(
+        &shared,
+        "ses_worker",
+        "worker/impl",
+        SessionStatus::Idle,
+        ctl,
+        &proj_b,
+    );
+
+    let (tx, rx) = client_channel(None);
+    // 1. Inferred from assignee when project_root is None
+    shared.handle(
+        &tx,
+        Request::TaskCreate {
+            title: "t-assignee".into(),
+            detail: String::new(),
+            assignee: Some("ses_worker".into()),
+            created_by: Some("ses_coord".into()),
+            depends_on: vec![],
+            project_root: None,
+        },
+    );
+    let _ = rx.rx.recv().unwrap();
+
+    // 2. Inferred from created_by when assignee is None
+    shared.handle(
+        &tx,
+        Request::TaskCreate {
+            title: "t-creator".into(),
+            detail: String::new(),
+            assignee: None,
+            created_by: Some("ses_coord".into()),
+            depends_on: vec![],
+            project_root: None,
+        },
+    );
+    let _ = rx.rx.recv().unwrap();
+
+    // 3. Explicit project_root overrides session inference
+    shared.handle(
+        &tx,
+        Request::TaskCreate {
+            title: "t-explicit".into(),
+            detail: String::new(),
+            assignee: None,
+            created_by: Some("ses_coord".into()),
+            depends_on: vec![],
+            project_root: Some("/tmp/ertangle-explicit".into()),
+        },
+    );
+    let _ = rx.rx.recv().unwrap();
+
+    let (id_assignee, id_creator, id_explicit) = {
+        let inner = lock(&shared.inner);
+        let find = |title: &str| {
+            inner
+                .state
+                .tasks
+                .values()
+                .find(|t| t.title == title)
+                .unwrap()
+                .clone()
+        };
+        let t1 = find("t-assignee");
+        assert_eq!(t1.project_root.as_deref(), Some("/tmp/ertangle-proj-b"));
+        let t2 = find("t-creator");
+        assert_eq!(t2.project_root.as_deref(), Some("/tmp/ertangle-proj-a"));
+        let t3 = find("t-explicit");
+        assert_eq!(t3.project_root.as_deref(), Some("/tmp/ertangle-explicit"));
+        (t1.id, t2.id, t3.id)
+    };
+
+    // Delete existing task succeeds
+    shared.handle(
+        &tx,
+        Request::TaskDelete {
+            id: id_assignee.clone(),
+        },
+    );
+    assert!(matches!(rx.rx.recv().unwrap(), Frame::Ok { .. }));
+    {
+        let inner = lock(&shared.inner);
+        assert!(!inner.state.tasks.contains_key(&id_assignee));
+        assert!(inner.state.tasks.contains_key(&id_creator));
+        assert!(inner.state.tasks.contains_key(&id_explicit));
+    }
+
+    // Deleting missing task returns Error
+    shared.handle(
+        &tx,
+        Request::TaskDelete {
+            id: "task_nonexistent".into(),
+        },
+    );
+    assert!(matches!(rx.rx.recv().unwrap(), Frame::Error { .. }));
 }

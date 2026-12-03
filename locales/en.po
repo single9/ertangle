@@ -2015,6 +2015,10 @@ msgstr "Updated task {task_id}"
 msgid "找不到任務 {id}"
 msgstr "Task {id} not found"
 
+#: crates/ertangle-daemon/src/handlers/task.rs
+msgid "已刪除任務 {id}"
+msgstr "Deleted task {id}"
+
 #: crates/ertangle-daemon/src/handlers/worktree.rs
 msgid "(已移除)"
 msgstr "(removed)"

@@ -209,8 +209,18 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             assignee,
             created_by,
             depends_on,
+            project_root,
         } => task::handle_create(
-            shared, reply, title, detail, assignee, created_by, depends_on,
+            shared,
+            reply,
+            task::CreateTaskArgs {
+                title,
+                detail,
+                assignee,
+                created_by,
+                depends_on,
+                project_root,
+            },
         ),
         Request::TaskUpdate {
             id,
@@ -218,6 +228,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             assignee,
             detail,
         } => task::handle_update(shared, reply, id, status, assignee, detail),
+        Request::TaskDelete { id } => task::handle_delete(shared, reply, id),
 
         // Worktree & Review
         Request::WorktreeList => worktree::handle_list(shared, reply),

@@ -289,6 +289,7 @@ mod tests {
             assignee: assignee.map(String::from),
             created_by: None,
             depends_on: deps.iter().map(|d| d.to_string()).collect(),
+            project_root: None,
             updated_ms: 0,
         }
     }
