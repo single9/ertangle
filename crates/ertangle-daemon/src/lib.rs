@@ -476,7 +476,10 @@ impl Shared {
                         Some(ertangle_core::PROMPT_FROM_ERTANGLE.to_string()),
                     ) {
                         Ok(_) => auto_resumed_note(),
-                        Err(e) => tr!("daemon 重啟後自動接續失敗：{e}", e = e),
+                        Err(e) => {
+                            sh.block_tasks_for_ended_session(&sid, "failed");
+                            tr!("daemon 重啟後自動接續失敗：{e}", e = e)
+                        }
                     };
                     sh.emit(Event::SessionNote { session: sid, note });
                 }

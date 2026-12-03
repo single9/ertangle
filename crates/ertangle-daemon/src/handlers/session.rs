@@ -22,7 +22,78 @@ use crate::git::{git_toplevel, make_worktree};
 use crate::paths::{config_dir, socket_path};
 use crate::{lock, new_id, ClientTx, QueuedPrompt, SessionEntry, Shared, MAX_QUEUE_LEN};
 
+/// RAII guard that rolls back `handing_off` and blocks the source session's `Doing`
+/// tasks if `handle_spawn` exits early or fails to launch the handoff successor.
+struct HandoffGuard {
+    shared: Arc<Shared>,
+    from: String,
+    completed: bool,
+}
+
+impl HandoffGuard {
+    fn new(shared: &Arc<Shared>, from: String) -> Self {
+        Self {
+            shared: Arc::clone(shared),
+            from,
+            completed: false,
+        }
+    }
+
+    fn complete(mut self) {
+        self.completed = true;
+    }
+}
+
+impl Drop for HandoffGuard {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        if lock(&self.shared.inner).handing_off.remove(&self.from) {
+            self.shared
+                .block_tasks_for_ended_session(&self.from, "handoff_failed");
+        }
+    }
+}
+
+/// Transfers open (`!Done`) tasks from `from` to `to` on same-role handoff and clears `handing_off`.
+fn transfer_open_tasks_on_handoff(shared: &Arc<Shared>, from: &str, to: &str) {
+    let mut inner = lock(&shared.inner);
+    let new_role = inner.state.sessions.get(to).map(|s| &s.role);
+    let old_role = inner.state.sessions.get(from).map(|s| &s.role);
+    let is_same_role = old_role.is_some() && old_role == new_role;
+    if is_same_role {
+        let open_tasks: Vec<Task> = inner
+            .state
+            .tasks
+            .values()
+            .filter(|t| {
+                t.status != TaskStatus::Done
+                    && (t.assignee.as_deref() == Some(from)
+                        || t.created_by.as_deref() == Some(from))
+            })
+            .cloned()
+            .collect();
+        let now = now_millis();
+        for mut task in open_tasks {
+            if task.assignee.as_deref() == Some(from) {
+                task.assignee = Some(to.to_string());
+            }
+            if task.created_by.as_deref() == Some(from) {
+                task.created_by = Some(to.to_string());
+            }
+            task.updated_ms = now;
+            shared.emit_locked(&mut inner, Event::TaskChanged { task });
+        }
+    }
+    inner.handing_off.remove(from);
+}
+
 pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnRequest) {
+    let handoff_guard = spawn
+        .inherit_from
+        .as_deref()
+        .map(|src| HandoffGuard::new(shared, shared.resolve_session(src)));
     let id = new_id("ses");
     let mut cwd = spawn
         .cwd
@@ -381,44 +452,14 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
     match launch_session(shared, launch) {
         Ok(()) => {
             // Handoff: transfer the old session's bus identity to the new session (future messages to the old session reroute here).
-            if let Some(src) = &spawn.inherit_from {
-                let from = shared.resolve_session(src);
+            if let Some(guard) = handoff_guard {
+                let from = guard.from.clone();
                 shared.emit(Event::SessionHandedOff {
                     from: from.clone(),
                     to: id.clone(),
                 });
-                // Transfer open tasks on same-role handoff and clear the handoff guard.
-                {
-                    let mut inner = lock(&shared.inner);
-                    let new_role = inner.state.sessions.get(&id).map(|s| &s.role);
-                    let old_role = inner.state.sessions.get(&from).map(|s| &s.role);
-                    let same_role = old_role.is_some() && old_role == new_role;
-                    if same_role {
-                        let open_tasks: Vec<Task> = inner
-                            .state
-                            .tasks
-                            .values()
-                            .filter(|t| {
-                                t.status != TaskStatus::Done
-                                    && (t.assignee.as_deref() == Some(&from)
-                                        || t.created_by.as_deref() == Some(&from))
-                            })
-                            .cloned()
-                            .collect();
-                        let now = now_millis();
-                        for mut task in open_tasks {
-                            if task.assignee.as_deref() == Some(&from) {
-                                task.assignee = Some(id.clone());
-                            }
-                            if task.created_by.as_deref() == Some(&from) {
-                                task.created_by = Some(id.clone());
-                            }
-                            task.updated_ms = now;
-                            shared.emit_locked(&mut inner, Event::TaskChanged { task });
-                        }
-                    }
-                    inner.handing_off.remove(&from);
-                }
+                transfer_open_tasks_on_handoff(shared, &from, &id);
+                guard.complete();
                 // Unread messages from the old session are already included in the handoff briefing; do not nudge the successor again (T25).
                 lock(&shared.inner).pending_nudge.remove(&from);
             }
@@ -442,11 +483,7 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
             let _ = reply.send(Frame::ok_note(note));
         }
         Err(e) => {
-            if let Some(src) = &spawn.inherit_from {
-                let from = shared.resolve_session(src);
-                lock(&shared.inner).handing_off.remove(&from);
-                shared.block_tasks_for_ended_session(&from, "handoff_failed");
-            }
+            drop(handoff_guard);
             // Launch failed: leave no trace. Clean up the newly created worktree and branch, and remove the session.
             // During handoff, the worktree belongs to the source session and must not be deleted just because the new agent failed to start.
             if session.branch.is_some() && spawn.inherit_from.is_none() {
@@ -869,9 +906,10 @@ pub(crate) fn clear_session(
     if let Err(e) = launch_session(shared, launch) {
         // Old process is dead and new one failed to start: mark as exited to avoid leaving a phantom live session.
         shared.emit(Event::SessionExited {
-            session: sid,
+            session: sid.clone(),
             code: None,
         });
+        shared.block_tasks_for_ended_session(&sid, "exited");
         return Err(e);
     }
     shared.emit(Event::SessionNote {

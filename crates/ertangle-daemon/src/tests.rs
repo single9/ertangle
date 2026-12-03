@@ -6428,3 +6428,96 @@ fn t117_same_role_handoff_transfers_open_assigned_and_created_tasks() {
     drop(inner);
     kill_all_sessions(&shared);
 }
+
+#[test]
+fn t117_handoff_early_reject_clears_guard_and_blocks_doing_tasks() {
+    let shared = test_shared();
+    let cwd = temp_cwd();
+    let ctl: Arc<dyn AgentControl> = Arc::new(MockCtl::default());
+    add_session(
+        &shared,
+        "p1",
+        "coord/p1",
+        SessionStatus::Idle,
+        ctl.clone(),
+        &cwd,
+    );
+    add_session(
+        &shared,
+        "w1",
+        "worker/w1",
+        SessionStatus::Idle,
+        ctl.clone(),
+        &cwd,
+    );
+    {
+        let mut inner = lock(&shared.inner);
+        let p = inner
+            .state
+            .sessions
+            .get_mut("p1")
+            .expect("parent session must exist");
+        p.role = Role::Coordinator;
+        p.over_budget = true;
+        let w = inner
+            .state
+            .sessions
+            .get_mut("w1")
+            .expect("worker session must exist");
+        w.role = Role::Worker;
+        w.parent = Some("p1".into());
+        inner.state.tasks.insert(
+            "t_doing".into(),
+            ertangle_core::Task {
+                id: "t_doing".into(),
+                title: "work in progress".into(),
+                detail: String::new(),
+                status: TaskStatus::Doing,
+                assignee: Some("w1".into()),
+                created_by: Some("p1".into()),
+                updated_ms: 100,
+                depends_on: vec![],
+                project_root: None,
+            },
+        );
+    }
+
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::Handoff {
+            session: "w1".into(),
+            kind: AgentKind::ClaudeCode,
+            model: None,
+            effort: None,
+            note: None,
+            role: None,
+            parent: Some(ertangle_protocol::ParentChange::Keep),
+            force: false,
+        },
+    );
+    let frames: Vec<Frame> = rx.try_iter().collect();
+    assert!(
+        matches!(frames.first(), Some(Frame::Error { .. })),
+        "expected handoff rejection due to parent over_budget, got {frames:?}"
+    );
+
+    let inner = lock(&shared.inner);
+    assert!(
+        !inner.handing_off.contains("w1"),
+        "handing_off guard must be cleared on early return"
+    );
+    assert_eq!(
+        inner.state.tasks["t_doing"].status,
+        TaskStatus::Blocked,
+        "killed session's Doing task must flip to Blocked when handoff fails"
+    );
+    assert!(
+        inner
+            .state
+            .messages
+            .iter()
+            .any(|m| m.body.contains("TASK_BLOCKED t_doing")),
+        "creator must be notified with TASK_BLOCKED"
+    );
+}
