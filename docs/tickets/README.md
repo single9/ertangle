@@ -120,6 +120,8 @@
 | [T113](T113-copilot-cli-support.md) | Native GitHub Copilot CLI support via ACP (已完成) | P2 | T11, T14, T26, T109 |
 | [T114](T114-copilot-quota-integration.md) | GitHub Copilot CLI quota integration via headless JSON-RPC (`account.getQuota`) (已完成) | P2 | T113 |
 | [T114](T114-docs-zh-tw-cli-and-config.md) | Add Traditional Chinese translations for `docs/CLI.md`, `docs/CONFIG.md`, and `docs/TUI-GUIDE.md` (已完成) | P3 | — |
+| [T115](T115-task-project-scope-spawn-rollback-and-delete.md) | Task `project_root` scoping, `ertangle_spawn` rollback, and `TaskDelete` | P2 | T99 |
+| [T116](T116-tui-task-scope-focused-bus-panel-and-task-cmd.md) | TUI task project scoping, focused `Bus / Tasks` panel, and `:task` command guard | P2 | T115 |
 
 ## Language convention
 
