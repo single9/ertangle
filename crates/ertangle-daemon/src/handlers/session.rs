@@ -463,6 +463,20 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
             if let Some(guard) = handoff_guard {
                 let from = guard.from.clone();
                 transfer_open_tasks_on_handoff(shared, &from, &id);
+                let inherited_cp = {
+                    lock(&shared.inner)
+                        .state
+                        .checkpoints
+                        .get(&from)
+                        .filter(|c| !c.is_empty())
+                        .cloned()
+                };
+                if let Some(cp) = inherited_cp {
+                    shared.emit(Event::CheckpointUpdated {
+                        session: id.clone(),
+                        checkpoint: cp,
+                    });
+                }
                 shared.emit(Event::SessionHandedOff {
                     from: from.clone(),
                     to: id.clone(),

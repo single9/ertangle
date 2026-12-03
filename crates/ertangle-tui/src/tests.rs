@@ -1767,6 +1767,7 @@ fn add_task(
             created_by: None,
             depends_on: deps.iter().map(|d| d.to_string()).collect(),
             project_root: None,
+            contract: None,
             updated_ms: 1,
         },
     );
@@ -3533,6 +3534,7 @@ fn task(
         created_by: None,
         depends_on: Vec::new(),
         project_root: None,
+        contract: None,
         updated_ms: 1,
     }
 }

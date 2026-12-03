@@ -176,6 +176,34 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
         Request::SessionNote { session, note } => {
             session::handle_note(shared, reply, session, note)
         }
+        Request::CheckpointUpdate {
+            session,
+            verified_facts,
+            ruled_out,
+            next_step,
+            replace,
+        } => {
+            let sid = shared.resolve_session(&session);
+            let mut cp = lock(&shared.inner)
+                .state
+                .checkpoints
+                .get(&sid)
+                .cloned()
+                .unwrap_or_default();
+            cp.merge_update(
+                verified_facts,
+                ruled_out,
+                next_step,
+                None,
+                replace,
+                ertangle_core::now_millis(),
+            );
+            shared.emit(ertangle_core::Event::CheckpointUpdated {
+                session: sid,
+                checkpoint: cp,
+            });
+            let _ = reply.send(Frame::ok());
+        }
         Request::ArtifactShare {
             session,
             kind,
@@ -210,6 +238,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             created_by,
             depends_on,
             project_root,
+            contract,
         } => task::handle_create(
             shared,
             reply,
@@ -220,6 +249,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
                 created_by,
                 depends_on,
                 project_root,
+                contract,
             },
         ),
         Request::TaskUpdate {

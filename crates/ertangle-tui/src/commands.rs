@@ -951,6 +951,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                     created_by: None,
                     depends_on: Vec::new(),
                     project_root: Some(app.home_project.clone()),
+                    contract: None,
                 },
             )?;
         }

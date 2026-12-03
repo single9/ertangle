@@ -1,8 +1,11 @@
 //! Task management request handlers.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use ertangle_core::{now_millis, MsgKind, Role, State, Target, Task, TaskStatus};
+use ertangle_core::{
+    now_millis, Event, MsgKind, Role, State, Target, Task, TaskContract, TaskStatus,
+};
 use ertangle_protocol::Frame;
 use tr::tr;
 
@@ -48,6 +51,31 @@ fn assignment_body(state: &State, task: &Task) -> String {
                 d.title,
                 d.status.id()
             ));
+        }
+        body.push('\n');
+    }
+    if let Some(c) = task.contract.as_ref().filter(|c| !c.is_empty()) {
+        body.push_str("完成契約 (Task Contract)：\n");
+        if !c.allowed_paths.is_empty() {
+            body.push_str(&format!(
+                "- allowed_paths: {}\n",
+                c.allowed_paths.join(", ")
+            ));
+        }
+        if !c.forbidden_paths.is_empty() {
+            body.push_str(&format!(
+                "- forbidden_paths: {}\n",
+                c.forbidden_paths.join(", ")
+            ));
+        }
+        if let Some(cmd) = c.verify_cmd.as_deref().filter(|s| !s.trim().is_empty()) {
+            body.push_str(&format!("- verify_cmd: {cmd}\n"));
+        }
+        if let Some(max) = c.max_diff_lines {
+            body.push_str(&format!("- max_diff_lines: {max}\n"));
+        }
+        if c.require_clean_tree {
+            body.push_str("- require_clean_tree: true\n");
         }
     }
     body.trim_end().to_string()
@@ -183,6 +211,7 @@ pub(crate) struct CreateTaskArgs {
     pub(crate) created_by: Option<String>,
     pub(crate) depends_on: Vec<String>,
     pub(crate) project_root: Option<String>,
+    pub(crate) contract: Option<TaskContract>,
 }
 
 pub(crate) fn handle_create(shared: &Arc<Shared>, reply: &ClientTx, args: CreateTaskArgs) {
@@ -193,6 +222,7 @@ pub(crate) fn handle_create(shared: &Arc<Shared>, reply: &ClientTx, args: Create
         created_by,
         depends_on,
         project_root,
+        contract,
     } = args;
     let _serial = lock(&TASK_OPS);
     let assignee = assignee
@@ -217,6 +247,7 @@ pub(crate) fn handle_create(shared: &Arc<Shared>, reply: &ClientTx, args: Create
         created_by,
         depends_on: deps,
         project_root: project_root.filter(|p| !p.trim().is_empty()),
+        contract: contract.filter(|c| !c.is_empty()),
         updated_ms: now_millis(),
     };
     let waiting: Vec<String> = {
@@ -307,6 +338,46 @@ pub(crate) fn handle_update(
             let task_id = task.id.clone();
             let now_done = task.status == TaskStatus::Done;
             let now_review = task.status == TaskStatus::Review;
+
+            if (now_done && !was_done) || (now_review && !was_review) {
+                if let (Some(contract), Some(assignee_id)) = (
+                    task.contract.as_ref().filter(|c| !c.is_empty()),
+                    task.assignee.clone(),
+                ) {
+                    let wt_cwd = lock(&shared.inner)
+                        .state
+                        .sessions
+                        .get(&assignee_id)
+                        .map(|s| s.cwd.clone());
+                    if let Some(cwd) = wt_cwd.filter(|c| Path::new(c).is_dir()) {
+                        let eval = crate::contract::evaluate_task_contract(
+                            Path::new(&cwd),
+                            contract,
+                            task.created_by.is_none(),
+                        );
+                        if let Some(snap) = eval.check {
+                            let mut cp = lock(&shared.inner)
+                                .state
+                                .checkpoints
+                                .get(&assignee_id)
+                                .cloned()
+                                .unwrap_or_default();
+                            cp.merge_update(None, None, None, Some(snap), false, now_millis());
+                            shared.emit(Event::CheckpointUpdated {
+                                session: assignee_id,
+                                checkpoint: cp,
+                            });
+                        }
+                        if !eval.violations.is_empty() {
+                            let _ = reply.send(Frame::error(format!(
+                                "task contract violation(s) for {task_id}:\n- {}",
+                                eval.violations.join("\n- ")
+                            )));
+                            return;
+                        }
+                    }
+                }
+            }
 
             shared.emit(ertangle_core::Event::TaskChanged { task: task.clone() });
 

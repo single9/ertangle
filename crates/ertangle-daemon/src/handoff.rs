@@ -204,6 +204,32 @@ pub(crate) fn build_handoff_brief(
         s.cwd,
         s.branch.as_deref().map(|b| format!("(分支 {b})")).unwrap_or_default()
     ));
+    if let Some(cp) = state.checkpoints.get(&s.id).filter(|c| !c.is_empty()) {
+        b.push_str(&format!("## {bg_prefix}Structured Checkpoint{bg_suffix}\n"));
+        if !cp.verified_facts.is_empty() {
+            b.push_str("Verified facts:\n");
+            for f in &cp.verified_facts {
+                b.push_str(&format!("- {f}\n"));
+            }
+        }
+        if !cp.ruled_out.is_empty() {
+            b.push_str("Ruled out:\n");
+            for r in &cp.ruled_out {
+                b.push_str(&format!("- {r}\n"));
+            }
+        }
+        if let Some(next) = cp.next_step.as_deref().filter(|n| !n.trim().is_empty()) {
+            b.push_str(&format!("Next step: {next}\n"));
+        }
+        if let Some(chk) = &cp.last_check {
+            let status_str = if chk.passed { "PASSED" } else { "FAILED" };
+            b.push_str(&format!(
+                "Last verification check: `{}` -> {status_str} ({})\n",
+                chk.cmd, chk.summary
+            ));
+        }
+        b.push('\n');
+    }
     if !tail.is_empty() {
         b.push_str(&format!(
             "## {bg_prefix}它最後的輸出 (最近幾十行){bg_suffix}\n```\n"
@@ -370,6 +396,7 @@ mod tests {
                 created_by: Some("s1".into()),
                 depends_on: vec![],
                 project_root: None,
+                contract: None,
                 updated_ms: 0,
             },
         );
@@ -384,6 +411,7 @@ mod tests {
                 created_by: Some("s1".into()),
                 depends_on: vec![],
                 project_root: None,
+                contract: None,
                 updated_ms: 0,
             },
         );
@@ -398,6 +426,7 @@ mod tests {
                 created_by: Some("s1".into()),
                 depends_on: vec![],
                 project_root: None,
+                contract: None,
                 updated_ms: 0,
             },
         );
@@ -415,5 +444,44 @@ mod tests {
         );
         assert!(!b.contains("Finished delegated task"), "{b}");
         assert_eq!(b.matches("Assigned and created").count(), 1, "{b}");
+    }
+
+    #[test]
+    fn brief_renders_structured_checkpoint_before_transcript_tail() {
+        use ertangle_core::{CheckSnapshot, SessionCheckpoint};
+        let mut st = State::new();
+        st.transcripts.insert(
+            "s1".into(),
+            std::collections::VecDeque::from(vec!["tail-line-1".to_string()]),
+        );
+        st.checkpoints.insert(
+            "s1".into(),
+            SessionCheckpoint {
+                verified_facts: vec!["unit tests pass".into()],
+                ruled_out: vec!["not a race condition".into()],
+                next_step: Some("wire MCP handler".into()),
+                last_check: Some(CheckSnapshot {
+                    cmd: "check".into(),
+                    passed: true,
+                    summary: "all ok".into(),
+                    ts: 123,
+                }),
+                updated_ms: 123,
+            },
+        );
+        let s = sess();
+        let b = build_handoff_brief(&st, &s, "", None, &[], &s.role, s.parent.as_deref(), &[]);
+        let cp_pos = b
+            .find("## Structured Checkpoint")
+            .expect("checkpoint section");
+        let tail_pos = b.find("tail-line-1").expect("transcript tail");
+        assert!(
+            cp_pos < tail_pos,
+            "checkpoint must appear before transcript tail:\n{b}"
+        );
+        assert!(b.contains("unit tests pass"), "{b}");
+        assert!(b.contains("not a race condition"), "{b}");
+        assert!(b.contains("wire MCP handler"), "{b}");
+        assert!(b.contains("`check` -> PASSED (all ok)"), "{b}");
     }
 }

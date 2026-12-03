@@ -159,6 +159,42 @@ pub(crate) fn run_auto_merge(
     if s.branch.is_none() {
         return Err("session has no dedicated worktree branch".to_string());
     }
+    let contract_tasks: Vec<(String, ertangle_core::TaskContract, bool)> = {
+        let inner = lock(&shared.inner);
+        inner
+            .state
+            .tasks
+            .values()
+            .filter(|t| t.assignee.as_deref() == Some(sid))
+            .filter_map(|t| {
+                t.contract
+                    .as_ref()
+                    .filter(|c| !c.is_empty())
+                    .map(|c| (t.id.clone(), c.clone(), t.created_by.is_none()))
+            })
+            .collect()
+    };
+    let wt_dir = Path::new(&s.cwd);
+    if wt_dir.is_dir() {
+        for (task_id, contract, allow_custom) in contract_tasks {
+            let eval = crate::contract::evaluate_task_contract(wt_dir, &contract, allow_custom);
+            if !eval.violations.is_empty() {
+                let reason = format!(
+                    "contract violation(s) on task {task_id}: {}",
+                    eval.violations.join("; ")
+                );
+                let target = s.parent.clone().unwrap_or_else(|| s.id.clone());
+                let _ = shared.deliver_message(
+                    Some(s.id.clone()),
+                    Target::Direct(target),
+                    ertangle_core::MsgKind::Chat,
+                    format!("MERGE_FAILED {} {reason}", s.label),
+                    None,
+                );
+                return Err(reason);
+            }
+        }
+    }
     let repo = session_repo(&shared.default_cwd(), &s);
     match merge_worktree_strategy(&repo, &s, strategy, false) {
         Ok(msg) => {

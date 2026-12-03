@@ -754,6 +754,7 @@ fn task_assignment_wakes_idle_assignee() {
             created_by: Some("human".into()),
             depends_on: vec![],
             project_root: None,
+            contract: None,
         },
     );
 
@@ -792,6 +793,7 @@ fn create_task(
             created_by: Some("human".into()),
             depends_on: depends_on.iter().map(|d| d.to_string()).collect(),
             project_root: None,
+            contract: None,
         },
     );
     let frame = rx.rx.try_recv().expect("建立任務應有回覆");
@@ -1575,6 +1577,7 @@ fn task_review_status_notifies_and_wakes_reviewer() {
             created_by: None,
             depends_on: Vec::new(),
             project_root: None,
+            contract: None,
         },
     );
     let _ = rx.rx.recv().unwrap();
@@ -4717,6 +4720,7 @@ fn t50_promotion_returns_tasks_to_todo_and_notifies_parent() {
             updated_ms: 1000,
             depends_on: vec![],
             project_root: None,
+            contract: None,
         };
         inner.state.tasks.insert(task.id.clone(), task);
     }
@@ -4802,6 +4806,7 @@ fn t50_handoff_without_role_change_keeps_tasks_and_permission() {
             updated_ms: 1000,
             depends_on: vec![],
             project_root: None,
+            contract: None,
         };
         inner.state.tasks.insert(task.id.clone(), task);
     }
@@ -5154,6 +5159,7 @@ fn add_task(shared: &Arc<Shared>, id: &str, assignee: &str, status: TaskStatus) 
             created_by: None,
             depends_on: vec![],
             project_root: None,
+            contract: None,
             updated_ms: 0,
         },
     );
@@ -6177,6 +6183,7 @@ fn t115_task_create_infers_project_root_and_delete_removes_task() {
             created_by: Some("ses_coord".into()),
             depends_on: vec![],
             project_root: None,
+            contract: None,
         },
     );
     let _ = rx.rx.recv().unwrap();
@@ -6191,6 +6198,7 @@ fn t115_task_create_infers_project_root_and_delete_removes_task() {
             created_by: Some("ses_coord".into()),
             depends_on: vec![],
             project_root: None,
+            contract: None,
         },
     );
     let _ = rx.rx.recv().unwrap();
@@ -6205,6 +6213,7 @@ fn t115_task_create_infers_project_root_and_delete_removes_task() {
             created_by: Some("ses_coord".into()),
             depends_on: vec![],
             project_root: Some("/tmp/ertangle-explicit".into()),
+            contract: None,
         },
     );
     let _ = rx.rx.recv().unwrap();
@@ -6305,6 +6314,7 @@ fn t117_session_end_blocks_doing_tasks_and_notifies_creator_or_successor() {
                     updated_ms: 100,
                     depends_on: vec![],
                     project_root: None,
+                    contract: None,
                 },
             );
         }
@@ -6363,6 +6373,7 @@ fn t117_same_role_handoff_transfers_open_assigned_and_created_tasks() {
                 updated_ms: 100,
                 depends_on: vec![],
                 project_root: None,
+                contract: None,
             },
         );
         inner.state.tasks.insert(
@@ -6377,6 +6388,7 @@ fn t117_same_role_handoff_transfers_open_assigned_and_created_tasks() {
                 updated_ms: 100,
                 depends_on: vec![],
                 project_root: None,
+                contract: None,
             },
         );
         inner.state.tasks.insert(
@@ -6391,6 +6403,7 @@ fn t117_same_role_handoff_transfers_open_assigned_and_created_tasks() {
                 updated_ms: 100,
                 depends_on: vec![],
                 project_root: None,
+                contract: None,
             },
         );
     }
@@ -6478,6 +6491,7 @@ fn t117_handoff_early_reject_clears_guard_and_blocks_doing_tasks() {
                 updated_ms: 100,
                 depends_on: vec![],
                 project_root: None,
+                contract: None,
             },
         );
     }
@@ -6571,6 +6585,7 @@ fn t117_cross_role_handoff_blocks_untransferred_doing_tasks() {
                 updated_ms: 100,
                 depends_on: vec![],
                 project_root: None,
+                contract: None,
             },
         );
     }
@@ -6696,6 +6711,7 @@ fn t117_clear_session_launch_failure_blocks_doing_tasks() {
                 updated_ms: 100,
                 depends_on: vec![],
                 project_root: None,
+                contract: None,
             },
         );
     }
@@ -6765,6 +6781,7 @@ fn t117_auto_resume_orphan_failure_blocks_doing_tasks() {
                 updated_ms: 100,
                 depends_on: vec![],
                 project_root: None,
+                contract: None,
             },
         );
     }
@@ -6785,4 +6802,200 @@ fn t117_auto_resume_orphan_failure_blocks_doing_tasks() {
             .any(|m| m.body.contains("TASK_BLOCKED t_orphan")),
         "creator must be notified with TASK_BLOCKED"
     );
+}
+
+#[test]
+fn contract_enforces_done_transition_and_updates_last_check() {
+    let shared = test_shared();
+    let repo = ertangle_test_support::temp_dir("ertangle-task-contract");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(out.status.success(), "git {args:?} failed");
+    };
+    git(&["init", "-b", "main"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "user.name", "Test"]);
+    std::fs::create_dir_all(repo.join("src")).expect("mkdir");
+    std::fs::write(repo.join("src/lib.rs"), "pub fn x() {}\n").expect("write");
+    git(&["add", "."]);
+    git(&["commit", "-m", "init"]);
+    git(&["checkout", "-b", "worker/c"]);
+
+    let ctl = MockCtl::default();
+    add_session(
+        &shared,
+        "w_contract",
+        "worker/c",
+        SessionStatus::Idle,
+        ctl.as_ctl(),
+        &repo,
+    );
+
+    // Create a human-owned task (created_by = None) with a failing verify_cmd and clean_tree requirement.
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::TaskCreate {
+            title: "verify contract".into(),
+            detail: String::new(),
+            assignee: Some("w_contract".into()),
+            created_by: None,
+            depends_on: vec![],
+            project_root: None,
+            contract: Some(ertangle_core::TaskContract {
+                allowed_paths: vec!["src/**".into()],
+                forbidden_paths: vec![],
+                verify_cmd: Some("echo check-fail && exit 1".into()),
+                max_diff_lines: Some(50),
+                require_clean_tree: true,
+            }),
+        },
+    );
+    let create_frame = rx.rx.recv().unwrap();
+    let Frame::Ok { note: Some(note) } = create_frame else {
+        panic!("expected Ok frame, got {create_frame:?}");
+    };
+    let task_id = note
+        .split_whitespace()
+        .find(|w| w.starts_with("task_"))
+        .expect("task id in note")
+        .to_string();
+
+    // Dirty tree + failing verify_cmd -> TaskUpdate to Done must be rejected, and last_check updated.
+    std::fs::write(repo.join("untracked.txt"), "dirty\n").expect("dirty file");
+    shared.handle(
+        &tx,
+        Request::TaskUpdate {
+            id: task_id.clone(),
+            status: Some(TaskStatus::Done),
+            assignee: None,
+            detail: None,
+        },
+    );
+    let err_frame = rx.rx.recv().unwrap();
+    assert!(
+        matches!(err_frame, Frame::Error { .. }),
+        "expected Frame::Error on contract violation, got {err_frame:?}"
+    );
+    {
+        let inner = lock(&shared.inner);
+        assert_eq!(inner.state.tasks[&task_id].status, TaskStatus::Todo);
+        let cp = inner
+            .state
+            .checkpoints
+            .get("w_contract")
+            .expect("checkpoint should record last_check");
+        assert!(cp.last_check.as_ref().is_some_and(|c| !c.passed));
+    }
+
+    // Fix working tree and update contract to passing verify_cmd -> TaskUpdate to Done succeeds.
+    std::fs::remove_file(repo.join("untracked.txt")).expect("remove dirty");
+    {
+        let mut inner = lock(&shared.inner);
+        inner
+            .state
+            .tasks
+            .get_mut(&task_id)
+            .unwrap()
+            .contract
+            .as_mut()
+            .unwrap()
+            .verify_cmd = Some("echo check-pass".into());
+    }
+    shared.handle(
+        &tx,
+        Request::TaskUpdate {
+            id: task_id.clone(),
+            status: Some(TaskStatus::Done),
+            assignee: None,
+            detail: None,
+        },
+    );
+    let ok_frame = rx.rx.recv().unwrap();
+    assert!(
+        matches!(ok_frame, Frame::Ok { .. }),
+        "expected Frame::Ok when contract passes, got {ok_frame:?}"
+    );
+    let inner = lock(&shared.inner);
+    assert_eq!(inner.state.tasks[&task_id].status, TaskStatus::Done);
+    let cp = inner
+        .state
+        .checkpoints
+        .get("w_contract")
+        .expect("checkpoint");
+    assert!(cp.last_check.as_ref().is_some_and(|c| c.passed));
+}
+
+#[test]
+fn handoff_preserves_checkpoint_across_sessions() {
+    setup_fake_claude();
+    let shared = test_shared();
+    let cwd = temp_cwd();
+    let ctl = MockCtl::default();
+    add_session(
+        &shared,
+        "w_old",
+        "worker/old",
+        SessionStatus::Idle,
+        ctl.as_ctl(),
+        &cwd,
+    );
+
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::CheckpointUpdate {
+            session: "w_old".into(),
+            verified_facts: Some(vec!["schema migrated".into()]),
+            ruled_out: Some(vec!["not a lock issue".into()]),
+            next_step: Some("run integration suite".into()),
+            replace: false,
+        },
+    );
+    let cp_frames: Vec<Frame> = rx.try_iter().collect();
+    assert!(
+        matches!(cp_frames.first(), Some(Frame::Ok { .. })),
+        "{cp_frames:?}"
+    );
+
+    shared.handle(
+        &tx,
+        Request::Handoff {
+            session: "w_old".into(),
+            kind: AgentKind::ClaudeCode,
+            model: None,
+            effort: None,
+            note: None,
+            role: None,
+            parent: None,
+            force: false,
+        },
+    );
+    let frames: Vec<Frame> = rx.try_iter().collect();
+    assert!(
+        matches!(frames.first(), Some(Frame::Ok { .. })),
+        "{frames:?}"
+    );
+
+    {
+        let inner = lock(&shared.inner);
+        let succ = inner.state.sessions["w_old"]
+            .handed_off_to
+            .clone()
+            .expect("successor session id");
+        let succ_cp = inner
+            .state
+            .checkpoints
+            .get(&succ)
+            .expect("successor must inherit checkpoint");
+        assert_eq!(succ_cp.verified_facts, vec!["schema migrated"]);
+        assert_eq!(succ_cp.ruled_out, vec!["not a lock issue"]);
+        assert_eq!(succ_cp.next_step.as_deref(), Some("run integration suite"));
+    }
+    kill_all_sessions(&shared);
 }

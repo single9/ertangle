@@ -284,7 +284,7 @@ pub(crate) fn cleanup_provisioned_links(wt_dir: &Path) {
     let _ = fs::remove_file(wt_dir.join(PROVISIONED_LINKS_FILE));
 }
 
-fn is_provisioned_path(wt_dir: &Path, rel_path: &str) -> bool {
+pub(crate) fn is_provisioned_path(wt_dir: &Path, rel_path: &str) -> bool {
     let trimmed = rel_path.trim().trim_end_matches('/');
     read_provisioned_links(wt_dir)
         .iter()
@@ -431,7 +431,7 @@ pub fn compute_worktree_diff(cwd: &Path) -> Result<String> {
 }
 
 /// When the working directory has no uncommitted changes, resolves the merge-base against `main` or `master`.
-fn resolve_diff_base(cwd: &Path) -> Option<String> {
+pub(crate) fn resolve_diff_base(cwd: &Path) -> Option<String> {
     let base_branch = if branch_exists(cwd, "main") {
         "main"
     } else if branch_exists(cwd, "master") {
@@ -625,7 +625,6 @@ pub fn compute_worktree_diff_with_options(cwd: &Path, opts: &DiffOptions) -> Res
 }
 
 /// Whether a `git status --porcelain` line refers to a path under `.ertangle/`.
-#[cfg(test)]
 pub(crate) fn is_ertangle_status_line(line: &str) -> bool {
     let path = line.get(3..).unwrap_or("").trim();
     path == ".ertangle" || path.starts_with(".ertangle/")
