@@ -38,10 +38,12 @@ pub(crate) enum Item {
     WebCompanion,
     WebPort,
     KeepAwake,
+    SandboxMode,
+    SandboxNetwork,
     Language,
 }
 
-pub(crate) const ITEMS: [Item; 26] = [
+pub(crate) const ITEMS: [Item; 28] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -67,6 +69,8 @@ pub(crate) const ITEMS: [Item; 26] = [
     Item::WebCompanion,
     Item::WebPort,
     Item::KeepAwake,
+    Item::SandboxMode,
+    Item::SandboxNetwork,
     Item::Language,
 ];
 
@@ -213,7 +217,12 @@ impl Item {
             | Item::TokenHints
             | Item::AutoCompact
             | Item::AutoCompactThreshold => 2,
-            Item::WebCompanion | Item::WebPort | Item::KeepAwake | Item::Language => 3,
+            Item::WebCompanion
+            | Item::WebPort
+            | Item::KeepAwake
+            | Item::SandboxMode
+            | Item::SandboxNetwork
+            | Item::Language => 3,
         }
     }
 
@@ -231,6 +240,7 @@ impl Item {
             Item::AutoCompact => tr!("上下文"),
             Item::WebCompanion => tr!("Web 版"),
             Item::KeepAwake => tr!("電源"),
+            Item::SandboxMode => tr!("外層沙箱 (OS Sandbox)"),
             Item::Language => tr!("介面"),
             _ => return None,
         })
@@ -274,6 +284,8 @@ impl Item {
             Item::WebCompanion => tr!("Web 版支援 (Web UI)"),
             Item::WebPort => tr!("Web 版連接埠 (Web Port)"),
             Item::KeepAwake => tr!("daemon 執行期間防止系統休眠"),
+            Item::SandboxMode => tr!("外層沙箱模式 (OS Sandbox)"),
+            Item::SandboxNetwork => tr!("沙箱內允許網路存取"),
             Item::Language => tr!("介面語言"),
         }
     }
@@ -328,6 +340,8 @@ impl Item {
             }
             Item::WebPort => c.web.port.map(|p| p.to_string()).unwrap_or_default(),
             Item::KeepAwake => on_off(c.power.keep_awake()),
+            Item::SandboxMode => c.sandbox.mode().id().to_string(),
+            Item::SandboxNetwork => on_off(c.sandbox.allow_network()),
             Item::Language => c.tui.language.clone().unwrap_or_default(),
         }
     }
@@ -402,9 +416,18 @@ impl Item {
             | Item::AutoResume
             | Item::AutoCompact
             | Item::SharedCargoTarget
-            | Item::KeepAwake => {
+            | Item::KeepAwake
+            | Item::SandboxNetwork => {
                 vec![pair("on", &tr!("開")), pair("off", &tr!("關"))]
             }
+            Item::SandboxMode => vec![
+                pair("off", &tr!("關閉 (off)")),
+                pair(
+                    "workspace_write",
+                    &tr!("僅允許寫入 worktree (workspace_write)"),
+                ),
+                pair("read_only", &tr!("唯讀 (read_only)")),
+            ],
             Item::AutoCompactThreshold => ["50", "60", "70", "80", "90"]
                 .iter()
                 .map(|p| pair(p, &format!("{p}%")))
@@ -510,6 +533,11 @@ impl Item {
             Item::WebCompanion => tr!("啟用或切換 Web UI 監聽位址 (localhost / tailscale / 0.0.0.0)，可立即套用。"),
             Item::WebPort => tr!("Web UI HTTP/WebSocket 服務監聽的連接埠 (預設 7421)。"),
             Item::KeepAwake => tr!("有執行中 session 時防止系統進入休眠，確保長任務不中斷。"),
+            Item::SandboxMode => tr!(
+                "統一以 OS 沙箱 (Linux bwrap / macOS sandbox-exec) 包裝所有 agent，遮蔽 ~/.ssh 等敏感目錄；僅限全域設定，本機狀態：{status}。",
+                status = sandbox_host_status()
+            ),
+            Item::SandboxNetwork => tr!("控制外層沙箱內是否允許連網 (預設開啟，雲端模型 API 需要網路；關閉會停用網路存取)。"),
             Item::Language => tr!("切換 TUI 顯示語言 (繁體中文 / English / 自動偵測)，變更立即生效。"),
         }
     }
@@ -525,6 +553,7 @@ impl Item {
                 | Item::AutoCompact
                 | Item::SharedCargoTarget
                 | Item::KeepAwake
+                | Item::SandboxNetwork
         )
     }
 
@@ -538,6 +567,8 @@ impl Item {
                 | Item::WebCompanion
                 | Item::WebPort
                 | Item::KeepAwake
+                | Item::SandboxMode
+                | Item::SandboxNetwork
                 | Item::Language
         )
     }
@@ -570,6 +601,8 @@ impl Item {
             | Item::WebCompanion
             | Item::WebPort
             | Item::KeepAwake
+            | Item::SandboxMode
+            | Item::SandboxNetwork
             | Item::Language => false,
         }
     }
@@ -596,6 +629,8 @@ impl Item {
             Item::TokenHints => (&["collab"], "token_hints"),
             Item::AutoCompact => (&["auto_compact"], "enabled"),
             Item::AutoCompactThreshold => (&["auto_compact"], "threshold_percent"),
+            Item::SandboxMode => (&["sandbox"], "mode"),
+            Item::SandboxNetwork => (&["sandbox"], "allow_network"),
             Item::Language => (&["tui"], "language"),
             Item::TargetAgent | Item::WebCompanion | Item::WebPort | Item::KeepAwake => {
                 return None;
@@ -607,6 +642,26 @@ impl Item {
 
 fn on_off(b: bool) -> String {
     if b { "on" } else { "off" }.to_string()
+}
+
+/// Short host availability status for the outer OS sandbox shown in the settings description.
+fn sandbox_host_status() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        if ertangle_adapter::sandbox::is_bwrap_usable() {
+            tr!("bwrap 可用")
+        } else {
+            tr!("bwrap 不可用 (啟用時將拒絕啟動)")
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        tr!("sandbox-exec 可用")
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        tr!("此作業系統不支援")
+    }
 }
 
 /// Cycle the current row to the next (`dir = 1`) or previous (`-1`) value and write to config.
@@ -792,6 +847,8 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::SharedCargoTarget => (&["agent_spawn"], "shared_cargo_target"),
         Item::MergeStrategy => (&["git"], "merge_strategy"),
         Item::WebCompanion | Item::WebPort | Item::KeepAwake => return,
+        Item::SandboxMode => (&["sandbox"], "mode"),
+        Item::SandboxNetwork => (&["sandbox"], "allow_network"),
         Item::Language => (&["tui"], "language"),
         Item::Model => (&["agents", ""], "model"),
         Item::Effort => (&["agents", ""], "effort"),
@@ -1128,11 +1185,35 @@ mod tests {
         assert!(Item::AutoCompact.is_project_overridable());
         assert!(!Item::SpawnWorktree.is_project_overridable());
         assert!(!Item::KeepAwake.is_project_overridable());
+        assert!(!Item::SandboxMode.is_project_overridable());
+        assert!(!Item::SandboxNetwork.is_project_overridable());
         assert!(!Item::WebCompanion.is_project_overridable());
         assert!(!Item::SpawnConfirm.is_project_overridable());
 
         assert!(!Item::WorkerOrder1.is_project_overridden(&s));
         s.local_cfg = Config::parse("[defaults]\nworker_order = [\"codex\"]\n").unwrap_or_default();
         assert!(Item::WorkerOrder1.is_project_overridden(&s));
+    }
+
+    #[test]
+    fn sandbox_settings_are_global_only_and_reflect_sandbox_config() {
+        let mut s = settings_with(None);
+        assert!(ITEMS.contains(&Item::SandboxMode));
+        assert!(ITEMS.contains(&Item::SandboxNetwork));
+        assert!(!Item::SandboxMode.is_toggle());
+        assert!(Item::SandboxNetwork.is_toggle());
+        assert_eq!(Item::SandboxMode.current(&s), "off");
+        assert_eq!(Item::SandboxNetwork.current(&s), "on");
+        let mode_values: Vec<_> = Item::SandboxMode
+            .choices(&s)
+            .into_iter()
+            .map(|(v, _)| v)
+            .collect();
+        assert_eq!(mode_values, ["off", "workspace_write", "read_only"]);
+
+        s.cfg = Config::parse("[sandbox]\nmode = \"read_only\"\nallow_network = false\n")
+            .unwrap_or_default();
+        assert_eq!(Item::SandboxMode.current(&s), "read_only");
+        assert_eq!(Item::SandboxNetwork.current(&s), "off");
     }
 }

@@ -21,6 +21,12 @@ notify_min_turn_secs = 10         # Turns shorter than this threshold do not not
 # Global only (repo-local config cannot enable it); can also be toggled in TUI :settings
 keep_awake = false                # Holds caffeinate (macOS) or systemd-inhibit (Linux) while daemon runs
 
+[sandbox]
+# Global only (repo-local config cannot weaken or override it); can also be toggled in TUI :settings
+mode = "off"                      # Outer OS sandbox: "off" | "workspace_write" | "read_only" (Linux bwrap / macOS sandbox-exec)
+allow_network = true              # Allow network access inside the sandbox (default true)
+extra_rw_paths = []               # Additional host paths mounted read-write inside the sandbox
+
 [web]
 # Web version settings (global only; can also be toggled in TUI :settings)
 enabled = true                    # Enable Web version
@@ -74,7 +80,7 @@ pre_merge_command = "cargo test"  # Pre-merge validation command; non-zero exits
 > [!TIP]
 > If `<repo>/.ertangle/instructions.md` exists (up to 8 KB), its content is appended to the agent's system prompt during initialization.
 >
-> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]`, `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`), and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `confirm`, `notify_command`, `pre_merge_command`, `[web]`, `[power]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
+> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]`, `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`), and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `confirm`, `notify_command`, `pre_merge_command`, `[web]`, `[power]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
 
 ---
 

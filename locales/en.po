@@ -4821,6 +4821,10 @@ msgid "電源"
 msgstr "Power"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "外層沙箱 (OS Sandbox)"
+msgstr "Outer OS Sandbox"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "介面"
 msgstr "Interface"
 
@@ -4925,6 +4929,14 @@ msgid "daemon 執行期間防止系統休眠"
 msgstr "Keep awake while daemon runs"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "外層沙箱模式 (OS Sandbox)"
+msgstr "Outer OS sandbox mode"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "沙箱內允許網路存取"
+msgstr "Allow network inside sandbox"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "介面語言"
 msgstr "Language"
 
@@ -4967,6 +4979,18 @@ msgstr "On"
 #: crates/ertangle-tui/src/settings.rs
 msgid "關"
 msgstr "Off"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "關閉 (off)"
+msgstr "Off (off)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "僅允許寫入 worktree (workspace_write)"
+msgstr "Workspace write only (workspace_write)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "唯讀 (read_only)"
+msgstr "Read only (read_only)"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "超出範圍才問使用者"
@@ -5093,8 +5117,32 @@ msgid "有執行中 session 時防止系統進入休眠，確保長任務不中�
 msgstr "Prevent system sleep while sessions are active."
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "統一以 OS 沙箱 (Linux bwrap / macOS sandbox-exec) 包裝所有 agent，遮蔽 ~/.ssh 等敏感目錄；僅限全域設定，本機狀態：{status}。"
+msgstr "Wrap all agents in an OS sandbox (Linux bwrap / macOS sandbox-exec), masking sensitive dirs like ~/.ssh. Global config only. Host status: {status}."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "控制外層沙箱內是否允許連網 (預設開啟，雲端模型 API 需要網路；關閉會停用網路存取)。"
+msgstr "Control network access inside the outer sandbox (on by default for cloud model APIs; off disables network access)."
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "切換 TUI 顯示語言 (繁體中文 / English / 自動偵測)，變更立即生效。"
 msgstr "Switch TUI display language (Traditional Chinese / English / Auto); applies immediately."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "bwrap 可用"
+msgstr "bwrap available"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "bwrap 不可用 (啟用時將拒絕啟動)"
+msgstr "bwrap unavailable (spawn will fail closed when enabled)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "sandbox-exec 可用"
+msgstr "sandbox-exec available"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "此作業系統不支援"
+msgstr "unsupported on this OS"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "此設定僅限全域 config.toml (請按 s 切換回全域)"
