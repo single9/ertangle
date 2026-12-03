@@ -32,28 +32,38 @@ pub(crate) fn status_color(s: TaskStatus) -> Color {
     }
 }
 
-/// Whether a task belongs to the current project scope. `Task` has no project field, so infer from assignee or creator session;
-/// tasks where neither matches a session (human-created, unassigned, or session removed) are always shown.
+/// Whether a task belongs to the current project scope.
+/// Prefers explicit `project_root`; for legacy tasks without `project_root`,
+/// infers from live `assignee` / `created_by` sessions and only falls back to
+/// visible when both are `None` (so tasks from archived sessions of other projects do not leak).
 fn in_scope(app: &App, t: &Task) -> bool {
     if !app.scope_here {
         return true;
     }
-    let mut roots = [&t.assignee, &t.created_by]
-        .into_iter()
-        .flatten()
-        .filter_map(|id| app.state.sessions.get(id))
-        .map(|s| s.project_root())
-        .peekable();
-    roots.peek().is_none() || roots.any(|r| r == app.home_project)
+    if let Some(pr) = t.project_root.as_deref() {
+        return pr == app.home_project;
+    }
+    let mut found_session = false;
+    for id in [&t.assignee, &t.created_by].into_iter().flatten() {
+        if let Some(s) = app.state.sessions.get(id) {
+            found_session = true;
+            if s.project_root() == app.home_project {
+                return true;
+            }
+        }
+    }
+    if found_session {
+        return false;
+    }
+    t.assignee.is_none() && t.created_by.is_none()
 }
 
-/// Task ids in the Tasks view in screen order: grouped by status, most recently updated first within each group.
-pub(crate) fn visible_task_ids(app: &App) -> Vec<TaskId> {
+fn sorted_task_ids(app: &App, mut pred: impl FnMut(&Task) -> bool) -> Vec<TaskId> {
     let mut v: Vec<&Task> = app
         .state
         .tasks
         .values()
-        .filter(|t| in_scope(app, t))
+        .filter(|t| in_scope(app, t) && pred(t))
         .collect();
     v.sort_by_key(|t| {
         let group = GROUPS.iter().position(|g| *g == t.status).unwrap_or(0);
@@ -62,12 +72,27 @@ pub(crate) fn visible_task_ids(app: &App) -> Vec<TaskId> {
     v.into_iter().map(|t| t.id.clone()).collect()
 }
 
-/// Task count in the title bar: only counts unfinished tasks.
+/// Task ids in the Tasks view in screen order: grouped by status, most recently updated first within each group.
+pub(crate) fn visible_task_ids(app: &App) -> Vec<TaskId> {
+    sorted_task_ids(app, |_| true)
+}
+
+/// Task ids for the compact `Bus / Tasks` pane: only active or attention-needed tasks.
+pub(crate) fn active_bus_task_ids(app: &App) -> Vec<TaskId> {
+    sorted_task_ids(app, |t| {
+        matches!(
+            t.status,
+            TaskStatus::Doing | TaskStatus::Review | TaskStatus::Blocked
+        )
+    })
+}
+
+/// Task count in the title bar: only counts unfinished in-scope tasks.
 pub(crate) fn open_task_count(app: &App) -> usize {
     app.state
         .tasks
         .values()
-        .filter(|t| t.status != TaskStatus::Done)
+        .filter(|t| in_scope(app, t) && t.status != TaskStatus::Done)
         .count()
 }
 
@@ -151,6 +176,21 @@ pub(crate) fn set_selected_status(app: &mut App, writer: &mut HostRouter, arg: &
         id = short(&id),
         status = status.id()
     );
+    Ok(())
+}
+
+/// `x` / `:task-delete`: delete the selected task in the Tasks view.
+pub(crate) fn delete_selected_task(app: &mut App, writer: &mut HostRouter) -> Result<()> {
+    if app.view != CenterView::Tasks {
+        app.status = tr!("task-delete 作用在任務視圖選取的任務：先用 :tasks 或 Tab 切過去");
+        return Ok(());
+    }
+    let Some(id) = selected_task(app) else {
+        app.status = tr!("沒有選取的任務");
+        return Ok(());
+    };
+    crate::send(writer, &Request::TaskDelete { id: id.clone() })?;
+    app.status = tr!("已刪除任務 {id}", id = short(&id));
     Ok(())
 }
 

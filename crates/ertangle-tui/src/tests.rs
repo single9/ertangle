@@ -8430,3 +8430,180 @@ fn quota_ui_copilot_window_labels() {
     }
     assert!(!s.contains("premium_interactions"), "{s}");
 }
+
+#[test]
+fn t116_in_scope_and_open_task_count() {
+    use ertangle_core::TaskStatus::{Doing, Done, Todo};
+    let mut app = sample_app(&["hi"]);
+    app.home_project = "/work/alpha".into();
+    app.state.sessions.get_mut("ses_test").unwrap().cwd = "/work/alpha".into();
+
+    // 1. Explicit project_root matching home_project
+    add_task(&mut app, "tsk_pr_ok", "explicit-ok", Todo, None, &[]);
+    app.state.tasks.get_mut("tsk_pr_ok").unwrap().project_root = Some("/work/alpha".into());
+
+    // 2. Explicit project_root from another project (wins even if assignee is local)
+    add_task(
+        &mut app,
+        "tsk_pr_other",
+        "explicit-other",
+        Doing,
+        Some("ses_test"),
+        &[],
+    );
+    app.state
+        .tasks
+        .get_mut("tsk_pr_other")
+        .unwrap()
+        .project_root = Some("/work/beta".into());
+
+    // 3. Legacy task with live session in home_project
+    add_task(
+        &mut app,
+        "tsk_leg_live",
+        "legacy-live",
+        Todo,
+        Some("ses_test"),
+        &[],
+    );
+
+    // 4. Legacy task with archived session from another project (not in sessions) -> excluded
+    add_task(
+        &mut app,
+        "tsk_leg_arch",
+        "legacy-archived",
+        Doing,
+        Some("ses_gone"),
+        &[],
+    );
+
+    // 5. Human-created unscoped task (no project_root, no assignee, no created_by) -> kept
+    add_task(&mut app, "tsk_human", "human-unscoped", Todo, None, &[]);
+
+    // 6. Done task in home_project -> in scope, but not counted by open_task_count
+    add_task(&mut app, "tsk_done", "done-local", Done, None, &[]);
+    app.state.tasks.get_mut("tsk_done").unwrap().project_root = Some("/work/alpha".into());
+
+    app.scope_here = true;
+    let visible = crate::tasks::visible_task_ids(&app);
+    assert!(visible.contains(&"tsk_pr_ok".to_string()));
+    assert!(visible.contains(&"tsk_leg_live".to_string()));
+    assert!(visible.contains(&"tsk_human".to_string()));
+    assert!(visible.contains(&"tsk_done".to_string()));
+    assert!(!visible.contains(&"tsk_pr_other".to_string()));
+    assert!(!visible.contains(&"tsk_leg_arch".to_string()));
+    assert_eq!(crate::tasks::open_task_count(&app), 3);
+
+    app.scope_here = false;
+    assert_eq!(crate::tasks::open_task_count(&app), 5);
+}
+
+#[test]
+fn t116_active_bus_task_ids_and_draw_bus_only_shows_active() {
+    use ertangle_core::TaskStatus::{Blocked, Doing, Done, Review, Todo};
+    let mut app = sample_app(&["hi"]);
+    app.layout = LayoutMode::Three;
+    app.right_bus = true;
+    app.scope_here = false;
+
+    add_task(&mut app, "tsk_doing", "bus-doing", Doing, None, &[]);
+    add_task(&mut app, "tsk_review", "bus-review", Review, None, &[]);
+    add_task(&mut app, "tsk_blocked", "bus-blocked", Blocked, None, &[]);
+    add_task(&mut app, "tsk_todo", "bus-todo", Todo, None, &[]);
+    add_task(&mut app, "tsk_done", "bus-done", Done, None, &[]);
+
+    let active = crate::tasks::active_bus_task_ids(&app);
+    assert_eq!(active, vec!["tsk_doing", "tsk_review", "tsk_blocked"]);
+
+    let (_, text) = render_size(&mut app, 140, 40);
+    assert!(text.contains("bus-doing"), "{text}");
+    assert!(text.contains("bus-review"), "{text}");
+    assert!(text.contains("bus-blocked"), "{text}");
+    assert!(!text.contains("bus-todo"), "{text}");
+    assert!(!text.contains("bus-done"), "{text}");
+
+    // When only Todo and Done remain, the tasks section & divider are omitted from Bus / Tasks.
+    app.state.tasks.remove("tsk_doing");
+    app.state.tasks.remove("tsk_review");
+    app.state.tasks.remove("tsk_blocked");
+    assert!(crate::tasks::active_bus_task_ids(&app).is_empty());
+
+    let (_, text_no_active) = render_size(&mut app, 140, 40);
+    assert!(!text_no_active.contains("bus-todo"), "{text_no_active}");
+    assert!(!text_no_active.contains("bus-done"), "{text_no_active}");
+    assert!(!text_no_active.contains("[todo]"), "{text_no_active}");
+    assert!(!text_no_active.contains("[done]"), "{text_no_active}");
+}
+
+#[test]
+fn t116_task_command_list_and_create_with_project_root() {
+    use std::io::Read;
+    let mut app = sample_app(&["hi"]);
+    app.home_project = "/work/alpha".into();
+    let (mut w, mut peer) = pair_writer();
+    let mut buf = [0u8; 1024];
+
+    execute_command(&mut app, &mut w, "task list").unwrap();
+    assert_eq!(app.view, CenterView::Tasks);
+    assert!(
+        peer.read(&mut buf).is_err(),
+        ":task list must not create a task"
+    );
+
+    app.view = CenterView::Transcript;
+    execute_command(&mut app, &mut w, "task").unwrap();
+    assert_eq!(app.view, CenterView::Tasks);
+    assert!(peer.read(&mut buf).is_err(), ":task must not create a task");
+
+    execute_command(&mut app, &mut w, "task build feature").unwrap();
+    let n = peer.read(&mut buf).unwrap();
+    let sent = String::from_utf8_lossy(&buf[..n]).to_string();
+    assert!(
+        sent.contains("build feature") && sent.contains("/work/alpha"),
+        "{sent}"
+    );
+}
+
+#[test]
+fn t116_delete_selected_task_via_command_and_x_key() {
+    use std::io::Read;
+    let mut app = sample_app(&["hi"]);
+    add_task(
+        &mut app,
+        "tsk_del",
+        "obsolete",
+        ertangle_core::TaskStatus::Todo,
+        None,
+        &[],
+    );
+    let (mut w, mut peer) = pair_writer();
+    let mut buf = [0u8; 512];
+
+    // Outside Tasks view: :task-delete does nothing, and 'x' still cancels the session.
+    execute_command(&mut app, &mut w, "task-delete").unwrap();
+    assert!(peer.read(&mut buf).is_err());
+
+    key(&mut app, &mut w, KeyCode::Char('x'));
+    let n = peer.read(&mut buf).unwrap();
+    let sent = String::from_utf8_lossy(&buf[..n]).to_string();
+    assert!(sent.contains("\"op\":\"cancel\""), "{sent}");
+
+    // Inside Tasks view: :task-delete and 'x' both send TaskDelete for the selected task.
+    app.view = CenterView::Tasks;
+    execute_command(&mut app, &mut w, "task-delete").unwrap();
+    let n = peer.read(&mut buf).unwrap();
+    let sent = String::from_utf8_lossy(&buf[..n]).to_string();
+    assert!(
+        sent.contains("\"op\":\"task_delete\"") && sent.contains("tsk_del"),
+        "{sent}"
+    );
+
+    key(&mut app, &mut w, KeyCode::Char('x'));
+    let n = peer.read(&mut buf).unwrap();
+    let sent = String::from_utf8_lossy(&buf[..n]).to_string();
+    assert!(
+        sent.contains("\"op\":\"task_delete\"") && sent.contains("tsk_del"),
+        "{sent}"
+    );
+    assert!(COMMANDS.iter().any(|(n, _)| *n == "task-delete"));
+}

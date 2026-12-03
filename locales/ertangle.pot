@@ -1999,7 +1999,7 @@ msgstr ""
 msgid "找不到任務 {id}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/handlers/task.rs
+#: crates/ertangle-daemon/src/handlers/task.rs crates/ertangle-tui/src/tasks.rs
 msgid "已刪除任務 {id}"
 msgstr ""
 
@@ -2727,6 +2727,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "<todo|doing|blocked|review|done>  改任務視圖選取任務的狀態"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "刪除任務視圖選取的任務"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -3650,7 +3654,7 @@ msgid "  ? 說明  M 合併  G 清理  q 離開"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "  j/k 選任務  Enter 跳到負責人  :task-status <狀態>  ? 說明"
+msgid "  j/k 選任務  Enter 跳到負責人  x 刪除  :task-status <狀態>  ? 說明"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5107,7 +5111,7 @@ msgstr ""
 msgid "清除專案覆寫失敗：{e}"
 msgstr ""
 
-#: crates/ertangle-tui/src/tasks.rs crates/ertangle-tui/src/tasks.rs
+#: crates/ertangle-tui/src/tasks.rs crates/ertangle-tui/src/tasks.rs crates/ertangle-tui/src/tasks.rs
 msgid "沒有選取的任務"
 msgstr ""
 
@@ -5133,6 +5137,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/tasks.rs
 msgid "任務 {id} → {status}"
+msgstr ""
+
+#: crates/ertangle-tui/src/tasks.rs
+msgid "task-delete 作用在任務視圖選取的任務：先用 :tasks 或 Tab 切過去"
 msgstr ""
 
 #: crates/ertangle-tui/src/tasks.rs

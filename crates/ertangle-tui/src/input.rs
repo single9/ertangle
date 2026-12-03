@@ -326,6 +326,9 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
             }
         }
         KeyCode::Enter if app.view == CenterView::Tasks => crate::tasks::jump_to_assignee(app),
+        KeyCode::Char('x') if app.view == CenterView::Tasks => {
+            crate::tasks::delete_selected_task(app, writer)?;
+        }
         KeyCode::Enter | KeyCode::Char('v') if app.view == CenterView::Diff => {
             toggle_collapse_current_file(app)
         }

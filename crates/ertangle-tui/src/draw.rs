@@ -2809,7 +2809,7 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
         ));
     }
 
-    let task_ids = crate::tasks::visible_task_ids(app);
+    let task_ids = crate::tasks::active_bus_task_ids(app);
     if !task_ids.is_empty() && inner_h > lines.len() + 1 {
         let max_tasks = (inner_h / 2).max(2);
         let mut shown = 0usize;
@@ -3035,7 +3035,9 @@ pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
         CenterView::Transcript => tr!("  i 輸入  ? 說明  Space 選單  : 命令  q 離開"),
         CenterView::Diff => tr!("  ? 說明  e 編輯  c 註解  M 合併  q 離開"),
         CenterView::Worktrees => tr!("  ? 說明  M 合併  G 清理  q 離開"),
-        CenterView::Tasks => tr!("  j/k 選任務  Enter 跳到負責人  :task-status <狀態>  ? 說明"),
+        CenterView::Tasks => {
+            tr!("  j/k 選任務  Enter 跳到負責人  x 刪除  :task-status <狀態>  ? 說明")
+        }
         CenterView::Flow => {
             tr!("  j/k 選 session  Enter 開逐字稿  l 圖／清單  Esc/F 返回  E 顯示已結束")
         }

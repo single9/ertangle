@@ -387,6 +387,7 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
         "task-status",
         ertangle_core::tr_noop!("<todo|doing|blocked|review|done>  改任務視圖選取任務的狀態"),
     ),
+    ("task-delete", ertangle_core::tr_noop!("刪除任務視圖選取的任務")),
     ("broadcast", ertangle_core::tr_noop!("<訊息>  廣播給所有 session")),
     (
         "copy",
@@ -712,6 +713,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
         }
         "flow" => crate::app::toggle_flow(app),
         "task-status" => crate::tasks::set_selected_status(app, writer, rest)?,
+        "task-delete" => crate::tasks::delete_selected_task(app, writer)?,
         "thoughts" | "think" => toggle_thoughts(app),
         "tools" => toggle_tools(app),
         "skill" => skill_command(app, rest)?,
@@ -920,7 +922,11 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                 send(writer, &Request::Wake { session: id })?;
             }
         }
-        "task" if !rest.is_empty() => {
+        "task" if rest.is_empty() || rest.eq_ignore_ascii_case("list") => {
+            app.view = CenterView::Tasks;
+            app.selection = None;
+        }
+        "task" => {
             send(
                 writer,
                 &Request::TaskCreate {
@@ -929,7 +935,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                     assignee: None,
                     created_by: None,
                     depends_on: Vec::new(),
-                    project_root: None,
+                    project_root: Some(app.home_project.clone()),
                 },
             )?;
         }
