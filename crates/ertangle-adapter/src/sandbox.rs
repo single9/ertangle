@@ -159,7 +159,9 @@ pub fn build_bwrap_args_with(
         "/proc".to_string(),
         "--tmpfs".to_string(),
         "/tmp".to_string(),
-        "--die-with-parent".to_string(),
+        // Do NOT pass `--die-with-parent`: on Linux `PR_SET_PDEATHSIG` tracks the spawning
+        // thread rather than the process, so short-lived RPC threads (e.g. `ertangle_spawn`)
+        // would SIGKILL `bwrap` as soon as the request thread exits. Daemon teardown kills sessions.
     ];
 
     let explicit_rw: BTreeSet<&Path> = spec.extra_rw_paths.iter().map(PathBuf::as_path).collect();
@@ -393,7 +395,7 @@ mod tests {
             build_bwrap_args_with("claude", &["--print".into()], &spec, Some(&home), &|_| true);
 
         assert!(args.windows(2).any(|w| w == ["--ro-bind", "/"]));
-        assert!(args.contains(&"--die-with-parent".to_string()));
+        assert!(!args.contains(&"--die-with-parent".to_string()));
         assert!(args.contains(&"--unshare-net".to_string()));
         assert!(args
             .windows(2)
