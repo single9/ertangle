@@ -1,7 +1,5 @@
 # T117: Task Lifecycle on Session End/Handoff, Stale Flags in `task_list`, and Patch-Equivalent Worktree GC
 
-Status: ready-for-agent
-
 Priority: P2 / Scope: `ertangle-daemon` (`lib.rs`, `handoff.rs`, `handlers/session.rs`, `mcp.rs`, `git.rs`) / Depends on: T115
 
 ## Problem

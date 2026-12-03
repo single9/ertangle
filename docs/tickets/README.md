@@ -122,7 +122,7 @@
 | [T114](T114-docs-zh-tw-cli-and-config.md) | Add Traditional Chinese translations for `docs/CLI.md`, `docs/CONFIG.md`, and `docs/TUI-GUIDE.md` (已完成) | P3 | — |
 | [T115](T115-task-project-scope-spawn-rollback-and-delete.md) | Task `project_root` scoping, `ertangle_spawn` rollback, and `TaskDelete` (已完成) | P2 | T99 |
 | [T116](T116-tui-task-scope-focused-bus-panel-and-task-cmd.md) | TUI task project scoping, focused `Bus / Tasks` panel, and `:task` command guard (已完成) | P2 | T115 |
-| [T117](T117-task-lifecycle-on-session-end-handoff-and-cherry-gc.md) | Task lifecycle on session end/handoff, dead-session flags in `task_list`, and `git cherry` worktree GC | P2 | T115 |
+| [T117](T117-task-lifecycle-on-session-end-handoff-and-cherry-gc.md) | Task lifecycle on session end/handoff, dead-session flags in `task_list`, and `git cherry` worktree GC (已完成) | P2 | T115 |
 
 ## Language convention
 
