@@ -570,6 +570,32 @@ pub fn tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "ertangle_shell_history",
+            "description": "Query recent user-invoked `!` / `!!` shell executions (newest first) with running/exited status, exit code, and secret-redacted tail output on demand.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "session": {
+                        "type": "string",
+                        "description": "Target session id or label (defaults to yourself; pass \"*\" for all sessions)"
+                    },
+                    "id": {
+                        "type": "string",
+                        "description": "Optional shell execution id (e.g. sh_...) to inspect a single command"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of recent entries to return (default 10, max 50)"
+                    },
+                    "tail_lines": {
+                        "type": "integer",
+                        "description": "Maximum tail lines of output per entry (default 40, max 200; 0 omits output)"
+                    }
+                }
+            }
+        }),
+        json!({
             "name": "ertangle_merge",
             "description": "Merge a worker session's worktree branch back into the main workspace.",
             "inputSchema": {
@@ -1360,6 +1386,29 @@ where
             }
         }
 
+        "ertangle_shell_history" => {
+            let target_session = match args["session"].as_str() {
+                Some("*") => None,
+                Some(s) if !s.is_empty() => Some(s.to_string()),
+                _ => Some(session.to_string()),
+            };
+            let id = args["id"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let limit = args["limit"].as_u64().map(|n| n as usize);
+            let tail_lines = args["tail_lines"].as_u64().map(|n| n as usize);
+            match roundtrip(&Request::ShellHistory {
+                session: target_session,
+                id,
+                limit,
+                tail_lines,
+            })? {
+                Frame::ShellHistory { entries } => Ok(json!({ "entries": entries })),
+                other => bail!("unexpected response: {other:?}"),
+            }
+        }
+
         "ertangle_merge" => {
             let target = args["session"]
                 .as_str()
@@ -1437,6 +1486,7 @@ mod tests {
             "ertangle_status",
             "ertangle_question",
             "ertangle_approve",
+            "ertangle_shell_history",
         ] {
             assert!(names.contains(&expected), "missing tool {expected}");
         }
@@ -1448,6 +1498,7 @@ mod tests {
             "ertangle_inbox",
             "ertangle_task_list",
             "ertangle_diff",
+            "ertangle_shell_history",
         ] {
             let t = tools.iter().find(|t| t["name"] == ro_tool).unwrap();
             assert_eq!(

@@ -14,12 +14,13 @@ use ertangle_core::{
     now_millis, Artifact, BusMessage, Cost, Decision, Event, MsgKind, Role, Session, SessionStatus,
     Target, Task, TaskStatus,
 };
-use ertangle_protocol::{Frame, ParentChange, SpawnRequest};
+use ertangle_protocol::{Frame, ParentChange, ShellExecStatus, SpawnRequest};
 use tr::tr;
 
 use crate::config;
 use crate::git::{git_toplevel, make_worktree};
 use crate::paths::{config_dir, socket_path};
+use crate::shell_history::LiveOutputBuffer;
 use crate::{lock, new_id, ClientTx, QueuedPrompt, SessionEntry, Shared, MAX_QUEUE_LEN};
 
 /// RAII guard that rolls back `handing_off` and blocks the source session's `Doing`
@@ -1092,6 +1093,11 @@ pub(crate) fn handle_prompt(
     for a in &mut clean_attachments {
         a.raw_prompt = None;
     }
+    let text = match lock(&shared.shell_history).take_pending_prompt_prefix(&sid) {
+        Some(prefix) if text.trim().is_empty() => prefix,
+        Some(prefix) => format!("{prefix}\n\n{text}"),
+        None => text,
+    };
 
     if queue {
         let (send_now, enqueue_res) = {
@@ -1164,6 +1170,8 @@ pub(crate) struct ShellOutcome {
     pub(crate) output: String,
     /// Exit code as text, or `timeout` / `?` when unavailable.
     pub(crate) code: String,
+    /// Numeric exit code when the process exited normally.
+    pub(crate) exit_code: Option<i32>,
     pub(crate) timed_out: bool,
     pub(crate) spawn_error: Option<String>,
 }
@@ -1195,16 +1203,46 @@ fn truncate_shell_output(mut text: String) -> String {
     text
 }
 
-/// Run `sh -c <command>` in `cwd`; readers drain both pipes so a chatty command cannot deadlock.
-pub(crate) fn run_shell_in(cwd: &str, session: &str, command: &str) -> ShellOutcome {
-    run_shell_in_timeout(cwd, session, command, EXEC_TIMEOUT)
+/// Drain a child pipe into a byte vector while optionally mirroring chunks into `live_buf`.
+fn drain_pipe(pipe: Option<impl Read>, live_buf: Option<LiveOutputBuffer>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let Some(mut pipe) = pipe else {
+        return bytes;
+    };
+    let mut chunk = [0u8; 4096];
+    loop {
+        match pipe.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if let Some(slice) = chunk.get(..n) {
+                    bytes.extend_from_slice(slice);
+                    if let Some(ref live) = live_buf {
+                        live.append(slice);
+                    }
+                }
+            }
+        }
+    }
+    bytes
 }
 
+/// Run `sh -c <command>` in `cwd` with a custom timeout (used in tests).
+#[cfg(test)]
 pub(crate) fn run_shell_in_timeout(
     cwd: &str,
     session: &str,
     command: &str,
     timeout: Duration,
+) -> ShellOutcome {
+    run_shell_in_timeout_with_live(cwd, session, command, timeout, None)
+}
+
+pub(crate) fn run_shell_in_timeout_with_live(
+    cwd: &str,
+    session: &str,
+    command: &str,
+    timeout: Duration,
+    live_buf: Option<LiveOutputBuffer>,
 ) -> ShellOutcome {
     let mut cmd = Command::new("sh");
     cmd.arg("-c")
@@ -1227,6 +1265,7 @@ pub(crate) fn run_shell_in_timeout(
             return ShellOutcome {
                 output: String::new(),
                 code: "?".into(),
+                exit_code: None,
                 timed_out: false,
                 spawn_error: Some(e.to_string()),
             };
@@ -1234,22 +1273,9 @@ pub(crate) fn run_shell_in_timeout(
     };
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let out_reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(mut pipe) = stdout {
-            // Drain remaining pipe data to EOF; ignore if pipe closed or broken
-            let _ = pipe.read_to_end(&mut bytes);
-        }
-        bytes
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(mut pipe) = stderr {
-            // Drain remaining pipe data to EOF; ignore if pipe closed or broken
-            let _ = pipe.read_to_end(&mut bytes);
-        }
-        bytes
-    });
+    let out_live = live_buf.clone();
+    let out_reader = std::thread::spawn(move || drain_pipe(stdout, out_live));
+    let err_reader = std::thread::spawn(move || drain_pipe(stderr, live_buf));
     let deadline = Instant::now() + timeout;
     let mut timed_out = false;
     let status = loop {
@@ -1285,17 +1311,22 @@ pub(crate) fn run_shell_in_timeout(
         combined.extend_from_slice(&err_bytes);
     }
     let output = truncate_shell_output(String::from_utf8_lossy(&combined).into_owned());
+    let exit_code = if timed_out {
+        None
+    } else {
+        status.and_then(|s| s.code())
+    };
     let code = if timed_out {
         "timeout".to_string()
     } else {
-        status
-            .and_then(|s| s.code())
+        exit_code
             .map(|c| c.to_string())
             .unwrap_or_else(|| "?".to_string())
     };
     ShellOutcome {
         output,
         code,
+        exit_code,
         timed_out,
         spawn_error: None,
     }
@@ -1310,13 +1341,15 @@ fn format_shell_transcript(output: &str, code: &str) -> String {
     }
 }
 
-/// Execute a shell command in a session's cwd (T74). Runs on a background thread so a slow
-/// command never blocks other daemon requests; output goes to the transcript and the reply note.
+/// Execute a shell command in a session's cwd (T74, T118). Runs on a background thread so a slow
+/// command never blocks other daemon requests; records bounded redacted history for MCP queries
+/// and optionally queues a redacted summary for the session's next prompt (`!! <cmd>`).
 pub(crate) fn handle_exec(
     shared: &Arc<Shared>,
     reply: &ClientTx,
     session: String,
     command: String,
+    attach_to_prompt: bool,
 ) {
     let command = command.trim();
     if command.is_empty() {
@@ -1345,19 +1378,30 @@ pub(crate) fn handle_exec(
         return;
     }
 
+    let prefix = if attach_to_prompt { "!!" } else { "!" };
     shared.emit(Event::UserPrompt {
         session: sid.clone(),
-        text: format!("! {command}"),
+        text: format!("{prefix} {command}"),
         from: None,
     });
+
+    let (exec_id, live_buf) =
+        lock(&shared.shell_history).start(sid.clone(), command, attach_to_prompt);
 
     let shared = shared.clone();
     let reply = reply.clone();
     let exec_sid = sid.clone();
     let exec_command = command.to_string();
     std::thread::spawn(move || {
-        let outcome = run_shell_in(&cwd, &exec_sid, &exec_command);
+        let outcome = run_shell_in_timeout_with_live(
+            &cwd,
+            &exec_sid,
+            &exec_command,
+            EXEC_TIMEOUT,
+            Some(live_buf),
+        );
         if let Some(e) = outcome.spawn_error {
+            lock(&shared.shell_history).finish(&exec_id, ShellExecStatus::Failed, None, "?", &e);
             shared.emit(Event::Output {
                 session: exec_sid,
                 text: format!("⚠ {e}\n[exit ?]"),
@@ -1365,6 +1409,18 @@ pub(crate) fn handle_exec(
             let _ = reply.send(Frame::error(tr!("執行命令失敗：{e}", e = e)));
             return;
         }
+        let status = if outcome.timed_out {
+            ShellExecStatus::TimedOut
+        } else {
+            ShellExecStatus::Exited
+        };
+        lock(&shared.shell_history).finish(
+            &exec_id,
+            status,
+            outcome.exit_code,
+            &outcome.code,
+            &outcome.output,
+        );
         shared.emit(Event::Output {
             session: exec_sid,
             text: format_shell_transcript(&outcome.output, &outcome.code),
@@ -1380,8 +1436,34 @@ pub(crate) fn handle_exec(
         } else {
             note
         };
+        let note = if attach_to_prompt {
+            format!("{note} ({})", tr!("將附加至下一個 prompt"))
+        } else {
+            note
+        };
         let _ = reply.send(Frame::ok_note(note));
     });
+}
+
+/// Query bounded in-memory history of user `!` / `!!` shell executions (T118).
+pub(crate) fn handle_shell_history(
+    shared: &Arc<Shared>,
+    reply: &ClientTx,
+    session: Option<String>,
+    id: Option<String>,
+    limit: Option<usize>,
+    tail_lines: Option<usize>,
+) {
+    let resolved_session = session
+        .filter(|s| !s.is_empty() && s != "*")
+        .map(|s| shared.resolve_session(&s));
+    let entries = lock(&shared.shell_history).query(
+        resolved_session.as_deref(),
+        id.as_deref(),
+        limit,
+        tail_lines,
+    );
+    let _ = reply.send(Frame::ShellHistory { entries });
 }
 
 pub(crate) fn handle_queue_clear(shared: &Arc<Shared>, reply: &ClientTx, session: String) {

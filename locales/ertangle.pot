@@ -1867,6 +1867,10 @@ msgid "超過 60 秒，已終止"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
+msgid "將附加至下一個 prompt"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/session.rs
 msgid "已清空 {count} 則排隊 prompt"
 msgstr ""
 
@@ -2503,6 +2507,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/ps.rs
 msgid "沒有選取的 session"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "已送出 Shell 命令 (結果將附加至下一個 prompt)：!! {command}"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs

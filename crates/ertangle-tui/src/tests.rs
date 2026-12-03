@@ -5253,13 +5253,90 @@ fn tui_bang_prompt_sends_exec_request() {
     let mut line = String::new();
     BufReader::new(peer).read_line(&mut line).unwrap();
     match ertangle_protocol::decode_line(&line).unwrap() {
-        Request::Exec { session, command } => {
+        Request::Exec {
+            session,
+            command,
+            attach_to_prompt,
+        } => {
             assert_eq!(session, "ses_test");
             assert_eq!(command, "echo hello");
+            assert!(!attach_to_prompt);
         }
         other => panic!("expected Exec request, got {other:?}"),
     }
     assert!(app.status.contains("echo hello"), "{}", app.status);
+}
+
+#[test]
+fn tui_double_bang_prompt_and_command_set_attach_to_prompt() {
+    use std::io::{BufRead, BufReader};
+    let mut app = sample_app(&[]);
+    let (mut w, peer) = pair_writer();
+    crate::commands::submit_prompt_or_route(&mut app, &mut w, "!!  cargo test ").unwrap();
+    let mut line = String::new();
+    BufReader::new(peer).read_line(&mut line).unwrap();
+    match ertangle_protocol::decode_line(&line).unwrap() {
+        Request::Exec {
+            session,
+            command,
+            attach_to_prompt,
+        } => {
+            assert_eq!(session, "ses_test");
+            assert_eq!(command, "cargo test");
+            assert!(attach_to_prompt);
+        }
+        other => panic!("expected Exec request with attach_to_prompt, got {other:?}"),
+    }
+    assert!(app.status.contains("!! cargo test"), "{}", app.status);
+
+    for input in ["!!echo hi", "!! echo hi"] {
+        let mut app = sample_app(&[]);
+        let (mut w, peer) = pair_writer();
+        crate::commands::execute_command(&mut app, &mut w, input).unwrap();
+        let mut line = String::new();
+        BufReader::new(peer).read_line(&mut line).unwrap();
+        match ertangle_protocol::decode_line(&line).unwrap() {
+            Request::Exec {
+                session,
+                command,
+                attach_to_prompt,
+            } => {
+                assert_eq!(session, "ses_test", "input: {input}");
+                assert_eq!(command, "echo hi", "input: {input}");
+                assert!(attach_to_prompt, "input: {input}");
+            }
+            other => panic!("expected Exec request for {input}, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn tui_double_bang_empty_or_no_session_is_rejected() {
+    use std::io::Read;
+    let mut app = sample_app(&[]);
+    let (mut w, mut peer) = pair_writer();
+    crate::commands::submit_prompt_or_route(&mut app, &mut w, "!!   ").unwrap();
+    let mut byte = [0u8; 1];
+    assert!(matches!(
+        peer.read(&mut byte),
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock
+    ));
+    assert!(app.status.contains("命令不可為空"), "{}", app.status);
+
+    let mut no_ses_app = sample_app(&[]);
+    no_ses_app.state.sessions.clear();
+    no_ses_app.selected = 0;
+    let (mut w2, mut peer2) = pair_writer();
+    crate::commands::submit_prompt_or_route(&mut no_ses_app, &mut w2, "!! echo hi").unwrap();
+    assert!(matches!(
+        peer2.read(&mut byte),
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock
+    ));
+    assert!(
+        no_ses_app.status.contains("沒有選取的 session"),
+        "{}",
+        no_ses_app.status
+    );
 }
 
 #[test]
@@ -5272,9 +5349,14 @@ fn tui_exec_and_bang_command_aliases_send_exec_request() {
         let mut line = String::new();
         BufReader::new(peer).read_line(&mut line).unwrap();
         match ertangle_protocol::decode_line(&line).unwrap() {
-            Request::Exec { session, command } => {
+            Request::Exec {
+                session,
+                command,
+                attach_to_prompt,
+            } => {
                 assert_eq!(session, "ses_test", "input: {input}");
                 assert_eq!(command, "echo hi", "input: {input}");
+                assert!(!attach_to_prompt, "input: {input}");
             }
             other => panic!("expected Exec request for {input}, got {other:?}"),
         }

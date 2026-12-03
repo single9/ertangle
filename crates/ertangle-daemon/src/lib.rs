@@ -23,6 +23,7 @@ mod handoff;
 mod logwriter;
 mod quota_watch;
 mod server;
+pub(crate) mod shell_history;
 pub mod skill;
 mod sweep;
 use logwriter::*;
@@ -334,6 +335,8 @@ pub(crate) struct Shared {
     pub(crate) web_server: Mutex<Option<WebServerState>>,
     /// OS keep-awake lock; held for daemon lifetime and released on teardown (`process::exit` skips `Drop`).
     pub(crate) wake_lock: Mutex<power::WakeLock>,
+    /// Bounded in-memory history of user `!` / `!!` shell executions and pending `!!` prompt attachments.
+    pub(crate) shell_history: Mutex<shell_history::ShellHistory>,
 }
 
 impl Shared {
@@ -402,6 +405,7 @@ impl Shared {
             budget_warned: Default::default(),
             web_server: Mutex::new(None),
             wake_lock: Mutex::new(power::WakeLock::disabled()),
+            shell_history: Mutex::new(shell_history::ShellHistory::default()),
         });
 
         let weak_shared = Arc::downgrade(&shared);

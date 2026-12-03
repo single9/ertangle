@@ -1882,6 +1882,10 @@ msgid "超過 60 秒，已終止"
 msgstr "Timed out after 60s and was terminated"
 
 #: crates/ertangle-daemon/src/handlers/session.rs
+msgid "將附加至下一個 prompt"
+msgstr "will attach to next prompt"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
 msgid "已清空 {count} 則排隊 prompt"
 msgstr "Cleared {count} queued prompt(s)"
 
@@ -2521,6 +2525,10 @@ msgstr "Prompt sent"
 #: crates/ertangle-tui/src/ps.rs
 msgid "沒有選取的 session"
 msgstr "No session selected"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "已送出 Shell 命令 (結果將附加至下一個 prompt)：!! {command}"
+msgstr "Shell command sent (output will attach to next prompt): !! {command}"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "已送出 Shell 命令：! {command}"

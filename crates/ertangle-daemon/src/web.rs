@@ -1190,6 +1190,9 @@ mod tests {
         assert!(INDEX_HTML.contains("kind === \"session_commands\""));
         assert!(INDEX_HTML.contains("slash_commands = event.commands || []"));
         assert!(INDEX_HTML.contains("placeholder=\"輸入 Prompt、/命令 或 !Shell 指令…\""));
+        assert!(INDEX_HTML.contains("text.startsWith(\"!!\")"));
+        assert!(INDEX_HTML.contains("const command = text.slice(2).trim()"));
+        assert!(INDEX_HTML.contains("attach_to_prompt: true"));
         assert!(INDEX_HTML.contains("const command = text.slice(1).trim()"));
         assert!(INDEX_HTML.contains("op: \"exec\", session: activeSession, command"));
         assert!(INDEX_HTML.contains("verb === \"exec\" || verb === \"sh\""));

@@ -4841,6 +4841,15 @@
       const text = textarea.value.trim();
       if ((!text && !pendingImages.length) || !activeSession || !ws) return;
 
+      if (text.startsWith("!!")) {
+        const command = text.slice(2).trim();
+        if (!command) { showToast("命令不可為空", true); return; }
+        ws.send(JSON.stringify({ op: "exec", session: activeSession, command, attach_to_prompt: true }));
+        clearPromptComposer();
+        showToast("已送出 Shell 命令 (結果將附加至下一個 prompt)");
+        return;
+      }
+
       if (text.startsWith("!")) {
         const command = text.slice(1).trim();
         if (!command) { showToast("命令不可為空", true); return; }

@@ -25,6 +25,10 @@ pub(crate) fn submit_prompt_or_route(
     if let Some(cmd) = trimmed.strip_prefix('/') {
         return execute_command(app, writer, cmd);
     }
+    // `!!<cmd>` executes a shell command and attaches its redacted output summary to the next prompt.
+    if let Some(cmd) = trimmed.strip_prefix("!!") {
+        return exec_shell_command_with_attach(app, writer, cmd, true);
+    }
     // `!<cmd>` executes a shell command in the selected session's working directory without sending to the agent.
     if let Some(cmd) = trimmed.strip_prefix('!') {
         return exec_shell_command(app, writer, cmd);
@@ -119,6 +123,17 @@ pub(crate) fn exec_shell_command(
     writer: &mut HostRouter,
     command: &str,
 ) -> Result<()> {
+    exec_shell_command_with_attach(app, writer, command, false)
+}
+
+/// Execute a shell command in the selected session's working directory, optionally attaching its
+/// redacted output summary to the next user prompt (`!! <cmd>`, T118).
+pub(crate) fn exec_shell_command_with_attach(
+    app: &mut App,
+    writer: &mut HostRouter,
+    command: &str,
+    attach_to_prompt: bool,
+) -> Result<()> {
     let command = command.trim();
     if command.is_empty() {
         app.status = tr!("命令不可為空");
@@ -133,9 +148,17 @@ pub(crate) fn exec_shell_command(
         &Request::Exec {
             session,
             command: command.to_string(),
+            attach_to_prompt,
         },
     )?;
-    app.status = tr!("已送出 Shell 命令：! {command}", command = command);
+    app.status = if attach_to_prompt {
+        tr!(
+            "已送出 Shell 命令 (結果將附加至下一個 prompt)：!! {command}",
+            command = command
+        )
+    } else {
+        tr!("已送出 Shell 命令：! {command}", command = command)
+    };
     Ok(())
 }
 
@@ -452,6 +475,10 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
         return forward_native(app, writer, &verb, &rest);
     }
     let raw = raw.trim().trim_start_matches('/');
+    // `:!!<cmd>` executes a shell command and attaches its redacted output summary to the next prompt.
+    if let Some(cmd) = raw.strip_prefix("!!") {
+        return exec_shell_command_with_attach(app, writer, cmd.trim(), true);
+    }
     // `:!<cmd>` is shorthand for shell execution (case must be preserved, so handle before lowercasing).
     if let Some(cmd) = raw.strip_prefix('!') {
         return exec_shell_command(app, writer, cmd.trim());

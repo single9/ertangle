@@ -208,6 +208,7 @@ pub(crate) fn cmd_exec(session: String, command: Vec<String>) -> Result<()> {
     let frame = roundtrip(&Request::Exec {
         session,
         command: join(command),
+        attach_to_prompt: false,
     })?;
     if let Frame::Ok { note } = frame {
         println!("{}", note.unwrap_or_else(|| tr!("命令執行完成")));

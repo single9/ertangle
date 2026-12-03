@@ -123,6 +123,7 @@
 | [T115](T115-task-project-scope-spawn-rollback-and-delete.md) | Task `project_root` scoping, `ertangle_spawn` rollback, and `TaskDelete` (已完成) | P2 | T99 |
 | [T116](T116-tui-task-scope-focused-bus-panel-and-task-cmd.md) | TUI task project scoping, focused `Bus / Tasks` panel, and `:task` command guard (已完成) | P2 | T115 |
 | [T117](T117-task-lifecycle-on-session-end-handoff-and-cherry-gc.md) | Task lifecycle on session end/handoff, dead-session flags in `task_list`, and `git cherry` worktree GC (已完成) | P2 | T115 |
+| [T118](T118-shell-exec-agent-visibility.md) | Shell exec agent visibility: bounded history ring buffer + MCP `ertangle_shell_history` and `!! <cmd>` prompt attachment (已完成) | P2 | T74, T91 |
 
 ## Language convention
 

@@ -1103,6 +1103,7 @@ impl App {
                     tr!("錯誤：{message}", message = message)
                 };
             }
+            Frame::ShellHistory { .. } => {}
         }
     }
 

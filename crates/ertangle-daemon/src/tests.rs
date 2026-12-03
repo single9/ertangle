@@ -5341,6 +5341,7 @@ fn exec_empty_command_replies_error() {
         Request::Exec {
             session: "ses_x".into(),
             command: "   ".into(),
+            attach_to_prompt: false,
         },
     );
     match rx.rx.recv_timeout(Duration::from_secs(2)).unwrap() {
@@ -5358,6 +5359,7 @@ fn exec_unknown_session_replies_error() {
         Request::Exec {
             session: "ses_missing".into(),
             command: "echo hi".into(),
+            attach_to_prompt: false,
         },
     );
     match rx.rx.recv_timeout(Duration::from_secs(2)).unwrap() {
@@ -5385,6 +5387,7 @@ fn exec_runs_in_session_cwd_and_records_transcript() {
         Request::Exec {
             session: "w/exec".into(),
             command: "pwd; cat marker.txt".into(),
+            attach_to_prompt: false,
         },
     );
     let note = match rx.rx.recv_timeout(Duration::from_secs(10)).unwrap() {
@@ -5429,6 +5432,7 @@ fn exec_captures_stderr_exit_code_and_session_env() {
         Request::Exec {
             session: "ses_env".into(),
             command: "echo \"$ERTANGLE_SESSION\" >&2; exit 7".into(),
+            attach_to_prompt: false,
         },
     );
     let note = match rx.rx.recv_timeout(Duration::from_secs(10)).unwrap() {
@@ -5457,6 +5461,7 @@ fn exec_truncates_long_output() {
         Request::Exec {
             session: "ses_long".into(),
             command: "seq 1 250".into(),
+            attach_to_prompt: false,
         },
     );
     let note = match rx.rx.recv_timeout(Duration::from_secs(10)).unwrap() {
@@ -5466,6 +5471,212 @@ fn exec_truncates_long_output() {
     assert!(note.contains("...(truncated)"), "{note}");
     assert!(note.contains("\n200\n"), "{note}");
     assert!(!note.contains("\n250\n"), "{note}");
+}
+
+// ---- T118: Shell exec agent visibility (Option A ring buffer + Option B !! attach) ----
+
+#[test]
+fn shell_history_records_running_and_finished_commands_with_redaction() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    add_session(
+        &shared,
+        "ses_sh",
+        "w/sh",
+        SessionStatus::Idle,
+        MockCtl::default().as_ctl(),
+        &dir,
+    );
+
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::Exec {
+            session: "w/sh".into(),
+            command: "echo line1; echo ghp_1234567890abcdefghij; echo line3".into(),
+            attach_to_prompt: false,
+        },
+    );
+    match rx.rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+        Frame::Ok { note: Some(_) } => {}
+        other => panic!("expected ok note, got {other:?}"),
+    }
+
+    let (qtx, qrx) = client_channel(None);
+    shared.handle(
+        &qtx,
+        Request::ShellHistory {
+            session: Some("w/sh".into()),
+            id: None,
+            limit: Some(5),
+            tail_lines: Some(2),
+        },
+    );
+    let entries = match qrx.rx.recv_timeout(Duration::from_secs(2)).unwrap() {
+        Frame::ShellHistory { entries } => entries,
+        other => panic!("expected ShellHistory frame, got {other:?}"),
+    };
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].session, "ses_sh");
+    assert_eq!(
+        entries[0].status,
+        ertangle_protocol::ShellExecStatus::Exited
+    );
+    assert_eq!(entries[0].exit_code, Some(0));
+    assert!(!entries[0].attach_to_prompt);
+    assert!(
+        entries[0].command.contains("ghp_<REDACTED>"),
+        "{}",
+        entries[0].command
+    );
+    assert!(
+        entries[0].output.contains("ghp_<REDACTED>"),
+        "{}",
+        entries[0].output
+    );
+    assert!(!entries[0].output.contains("1234567890abcdefghij"));
+    assert!(entries[0].output.contains("line3"));
+    assert!(entries[0].output.contains("earlier lines omitted"));
+}
+
+#[test]
+fn shell_history_exposes_in_flight_running_command() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    add_session(
+        &shared,
+        "ses_run",
+        "w/run",
+        SessionStatus::Idle,
+        MockCtl::default().as_ctl(),
+        &dir,
+    );
+
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::Exec {
+            session: "ses_run".into(),
+            command: "echo started; sleep 0.4; echo done".into(),
+            attach_to_prompt: false,
+        },
+    );
+    // Query immediately while the command is still running.
+    let (qtx, qrx) = client_channel(None);
+    shared.handle(
+        &qtx,
+        Request::ShellHistory {
+            session: Some("ses_run".into()),
+            id: None,
+            limit: Some(5),
+            tail_lines: Some(10),
+        },
+    );
+    let entries = match qrx.rx.recv_timeout(Duration::from_secs(2)).unwrap() {
+        Frame::ShellHistory { entries } => entries,
+        other => panic!("expected ShellHistory frame, got {other:?}"),
+    };
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries[0].status,
+        ertangle_protocol::ShellExecStatus::Running
+    );
+    assert!(entries[0].exit_code.is_none());
+
+    // Wait for completion and verify transition to Exited.
+    let _ = rx.rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let (qtx2, qrx2) = client_channel(None);
+    shared.handle(
+        &qtx2,
+        Request::ShellHistory {
+            session: Some("ses_run".into()),
+            id: Some(entries[0].id.clone()),
+            limit: Some(5),
+            tail_lines: Some(10),
+        },
+    );
+    let finished = match qrx2.rx.recv_timeout(Duration::from_secs(2)).unwrap() {
+        Frame::ShellHistory { entries } => entries,
+        other => panic!("expected ShellHistory frame, got {other:?}"),
+    };
+    assert_eq!(finished.len(), 1);
+    assert_eq!(
+        finished[0].status,
+        ertangle_protocol::ShellExecStatus::Exited
+    );
+    assert_eq!(finished[0].exit_code, Some(0));
+    assert!(finished[0].output.contains("done"));
+}
+
+#[test]
+fn double_bang_exec_attaches_redacted_output_to_next_prompt_once() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    let ctl = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_att",
+        "w/att",
+        SessionStatus::Idle,
+        ctl.as_ctl(),
+        &dir,
+    );
+
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::Exec {
+            session: "ses_att".into(),
+            command: "echo ok-body; echo sk-1234567890abcdefghij".into(),
+            attach_to_prompt: true,
+        },
+    );
+    let note = match rx.rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+        Frame::Ok { note: Some(n) } => n,
+        other => panic!("expected ok note, got {other:?}"),
+    };
+    assert!(note.contains("將附加至下一個 prompt"), "{note}");
+
+    // First user prompt receives the redacted attached shell output.
+    let (ptx, prx) = client_channel(None);
+    shared.handle(
+        &ptx,
+        Request::Prompt {
+            session: "ses_att".into(),
+            text: "please fix this".into(),
+            attachments: Vec::new(),
+            queue: false,
+        },
+    );
+    assert!(matches!(
+        prx.rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        Frame::Ok { .. }
+    ));
+
+    // Second user prompt must NOT re-attach the drained shell output.
+    let (ptx2, prx2) = client_channel(None);
+    shared.handle(
+        &ptx2,
+        Request::Prompt {
+            session: "ses_att".into(),
+            text: "follow up".into(),
+            attachments: Vec::new(),
+            queue: false,
+        },
+    );
+    assert!(matches!(
+        prx2.rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        Frame::Ok { .. }
+    ));
+
+    let sent = ctl.inputs.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[0].contains("[Attached shell output]"), "{}", sent[0]);
+    assert!(sent[0].contains("ok-body"), "{}", sent[0]);
+    assert!(sent[0].contains("sk-<REDACTED>"), "{}", sent[0]);
+    assert!(!sent[0].contains("1234567890abcdefghij"), "{}", sent[0]);
+    assert!(sent[0].ends_with("please fix this"), "{}", sent[0]);
+    assert_eq!(sent[1], "follow up");
 }
 
 #[test]

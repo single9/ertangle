@@ -160,6 +160,24 @@ pub enum Request {
     Exec {
         session: SessionId,
         command: String,
+        /// When `true` (`!! <cmd>`), attach a redacted output summary to the session's next user prompt.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        attach_to_prompt: bool,
+    },
+    /// Query bounded in-memory history of user `!` / `!!` shell executions (with redacted tail output).
+    ShellHistory {
+        /// Target session id or label; `None` queries all sessions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionId>,
+        /// Optional specific shell execution id (e.g. `sh_...`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        /// Maximum number of recent entries to return.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+        /// Maximum number of tail lines of output per entry (`Some(0)` omits output).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tail_lines: Option<usize>,
     },
     /// Clear a session's pending prompt queue.
     QueueClear {
@@ -516,6 +534,38 @@ pub enum Frame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<String>,
     },
+    /// Reply to `ShellHistory`: recent user `!` / `!!` shell executions (newest first).
+    ShellHistory {
+        entries: Vec<ShellExecEntry>,
+    },
+}
+
+/// Lifecycle status of a user-invoked `!` / `!!` shell execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShellExecStatus {
+    Running,
+    Exited,
+    TimedOut,
+    Failed,
+}
+
+/// A bounded, secret-redacted record of a user-invoked `!` / `!!` shell execution.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellExecEntry {
+    pub id: String,
+    pub session: SessionId,
+    pub command: String,
+    pub status: ShellExecStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    pub started_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<u64>,
+    #[serde(default)]
+    pub output: String,
+    #[serde(default)]
+    pub attach_to_prompt: bool,
 }
 
 /// An available model option.
@@ -581,6 +631,7 @@ mod tests {
         let line = encode_line(&Request::Exec {
             session: "ses_1".into(),
             command: "echo \"hello world\"".into(),
+            attach_to_prompt: false,
         })
         .unwrap();
         assert_eq!(
@@ -588,11 +639,75 @@ mod tests {
             r#"{"op":"exec","session":"ses_1","command":"echo \"hello world\""}"#
         );
         let back: Request = decode_line(line.trim()).unwrap();
-        let Request::Exec { session, command } = back else {
+        let Request::Exec {
+            session,
+            command,
+            attach_to_prompt,
+        } = back
+        else {
             panic!("expected Exec")
         };
         assert_eq!(session, "ses_1");
         assert_eq!(command, "echo \"hello world\"");
+        assert!(!attach_to_prompt);
+
+        let attached_line = encode_line(&Request::Exec {
+            session: "ses_1".into(),
+            command: "cargo test".into(),
+            attach_to_prompt: true,
+        })
+        .unwrap();
+        let back_attached: Request = decode_line(attached_line.trim()).unwrap();
+        assert!(matches!(
+            back_attached,
+            Request::Exec {
+                ref session,
+                ref command,
+                attach_to_prompt: true
+            } if session == "ses_1" && command == "cargo test"
+        ));
+    }
+
+    #[test]
+    fn shell_history_request_and_frame_serde_roundtrip() {
+        let req = Request::ShellHistory {
+            session: Some("ses_1".into()),
+            id: Some("sh_abc".into()),
+            limit: Some(5),
+            tail_lines: Some(20),
+        };
+        let line = encode_line(&req).unwrap();
+        let back: Request = decode_line(line.trim()).unwrap();
+        assert!(matches!(
+            back,
+            Request::ShellHistory {
+                session: Some(ref s),
+                id: Some(ref id),
+                limit: Some(5),
+                tail_lines: Some(20),
+            } if s == "ses_1" && id == "sh_abc"
+        ));
+
+        let entry = ShellExecEntry {
+            id: "sh_abc".into(),
+            session: "ses_1".into(),
+            command: "echo hi".into(),
+            status: ShellExecStatus::Exited,
+            exit_code: Some(0),
+            started_at: 1000,
+            finished_at: Some(1200),
+            output: "hi".into(),
+            attach_to_prompt: true,
+        };
+        let frame_line = encode_line(&Frame::ShellHistory {
+            entries: vec![entry.clone()],
+        })
+        .unwrap();
+        let back_frame: Frame = decode_line(frame_line.trim()).unwrap();
+        match back_frame {
+            Frame::ShellHistory { entries } => assert_eq!(entries, vec![entry]),
+            other => panic!("expected ShellHistory frame, got {other:?}"),
+        }
     }
 
     #[test]
