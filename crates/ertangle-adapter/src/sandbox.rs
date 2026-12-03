@@ -71,21 +71,28 @@ impl Default for OuterSandboxSpec {
 
 /// Checks whether `bwrap` can create user namespaces and sandboxes normally on Linux.
 ///
-/// On environments like Ubuntu 24.04+ with `kernel.apparmor_restrict_unprivileged_userns = 1`,
-/// `bwrap` without an AppArmor profile authorization fails when creating uid maps (`Permission denied`).
+/// Always probes `bwrap` directly rather than short-circuiting on
+/// `kernel.apparmor_restrict_unprivileged_userns = 1`, because Ubuntu 24.04+ ships
+/// an AppArmor profile that explicitly authorizes `/usr/bin/bwrap` even when
+/// unprivileged userns is restricted globally.
 #[cfg(target_os = "linux")]
 pub fn is_bwrap_usable() -> bool {
     static CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *CACHE.get_or_init(|| {
-        if let Ok(val) =
-            std::fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
-        {
-            if val.trim() == "1" {
-                return false;
-            }
-        }
         std::process::Command::new("bwrap")
-            .args(["--ro-bind", "/", "/", "--", "true"])
+            .args([
+                "--ro-bind",
+                "/",
+                "/",
+                "--dev",
+                "/dev",
+                "--proc",
+                "/proc",
+                "--tmpfs",
+                "/tmp",
+                "--",
+                "true",
+            ])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())

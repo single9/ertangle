@@ -241,6 +241,20 @@ fn probe_copilot(
         );
     }
 
+    if home.join(".config").join("gh").join("hosts.yml").is_file() {
+        return (
+            AuthState::Ready,
+            Some("gh CLI hosts.yml present".to_string()),
+        );
+    }
+
+    if home.join(".copilot").is_dir() {
+        return (
+            AuthState::Unknown,
+            Some("copilot CLI config present (keyring-managed auth)".to_string()),
+        );
+    }
+
     missing_or_macos_unknown(is_macos, "Copilot")
 }
 
@@ -430,6 +444,21 @@ mod tests {
         assert_eq!(
             probe_auth_in(&AgentKind::Copilot, &home, &empty_env, now, false).state,
             AuthState::Missing
+        );
+        std::fs::create_dir_all(home.join(".copilot")).unwrap();
+        assert_eq!(
+            probe_auth_in(&AgentKind::Copilot, &home, &empty_env, now, false).state,
+            AuthState::Unknown
+        );
+        std::fs::create_dir_all(home.join(".config").join("gh")).unwrap();
+        std::fs::write(
+            home.join(".config").join("gh").join("hosts.yml"),
+            "github.com:\n",
+        )
+        .unwrap();
+        assert_eq!(
+            probe_auth_in(&AgentKind::Copilot, &home, &empty_env, now, false).state,
+            AuthState::Ready
         );
         let gh_env = mk_env(&[("GH_TOKEN", "ghp_xxx")]);
         assert_eq!(
