@@ -20,6 +20,7 @@ fn fake_spec(resume: Option<&str>, prompt: Option<&str>, no_load: bool) -> Sessi
         disallowed_tools: vec![],
         read_only: false,
         sandbox: None,
+        outer_sandbox: None,
         env: if no_load {
             vec![("FAKE_ACP_NO_LOAD".into(), "1".into())]
         } else {

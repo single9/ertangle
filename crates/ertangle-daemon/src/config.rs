@@ -78,6 +78,7 @@ pub struct AgentSpawnCfg {
 
 pub(crate) struct WorkerQuotaSnapshot<'a> {
     pub quotas: &'a BTreeMap<String, ertangle_core::Quota>,
+    pub auth_statuses: &'a BTreeMap<String, ertangle_core::AuthStatus>,
     pub warn_percent: f32,
     pub now_ms: u64,
 }
@@ -485,6 +486,33 @@ impl WebCfg {
     }
 }
 
+/// Outer OS sandbox settings (`[sandbox]`); loaded from global config only for security.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct SandboxCfg {
+    /// Outer OS sandbox mode: `"off"` (default), `"workspace_write"`, or `"read_only"`.
+    pub mode: Option<String>,
+    /// Whether network access is permitted inside the sandbox (default `true`).
+    pub allow_network: Option<bool>,
+    /// Additional host paths to mount read-write inside the sandbox.
+    pub extra_rw_paths: Vec<String>,
+}
+
+impl SandboxCfg {
+    /// Effective outer sandbox mode (defaults to `Off`).
+    pub fn mode(&self) -> ertangle_adapter::sandbox::OuterSandboxMode {
+        self.mode
+            .as_deref()
+            .and_then(ertangle_adapter::sandbox::OuterSandboxMode::parse)
+            .unwrap_or_default()
+    }
+
+    /// Whether network access is permitted inside the sandbox (defaults to `true`).
+    pub fn allow_network(&self) -> bool {
+        self.allow_network.unwrap_or(true)
+    }
+}
+
 /// Session retention settings (`[sessions]`).
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -599,6 +627,8 @@ pub struct Config {
     pub remotes: BTreeMap<String, RemoteHostCfg>,
     /// User-defined multi-agent team templates; merged with built-in templates, overriding on name match.
     pub playbooks: BTreeMap<String, PlaybookConfig>,
+    /// Outer OS sandbox settings (`[sandbox]`); loaded from global config only for security.
+    pub sandbox: SandboxCfg,
 }
 
 /// Resolved output ready to pass directly into `SessionSpec`.
@@ -824,6 +854,7 @@ impl Config {
             out.playbooks.insert(name, pb);
         }
         // `power` is global-only: a cloned repo must not keep the user's machine awake all night.
+        // `sandbox` is global-only: repo config is untrusted and must not weaken or override OS sandboxing.
         out
     }
 
@@ -1036,6 +1067,12 @@ impl Config {
             .iter()
             .filter_map(|s| AgentKind::parse(s))
             .filter(|kind| installed(kind))
+            .filter(|kind| {
+                quota
+                    .auth_statuses
+                    .get(kind.id())
+                    .is_none_or(|a| a.state.is_schedulable())
+            })
             .filter(|kind| {
                 !quota
                     .quotas
@@ -1780,6 +1817,7 @@ worker_order = ["codex", "bogus", "opencode"]
         let mut quotas = BTreeMap::new();
         quotas.insert("claude".into(), quota("claude", true, false, 100.0));
         quotas.insert("codex".into(), quota("codex", false, true, 95.0));
+        let empty_auth = BTreeMap::new();
         let all = |_: &AgentKind| true;
         assert_eq!(
             c.resolve_worker_kind_with_quotas(
@@ -1789,6 +1827,7 @@ worker_order = ["codex", "bogus", "opencode"]
                 all,
                 WorkerQuotaSnapshot {
                     quotas: &quotas,
+                    auth_statuses: &empty_auth,
                     warn_percent: 90.0,
                     now_ms: 0
                 }
@@ -1805,6 +1844,44 @@ worker_order = ["codex", "bogus", "opencode"]
                 all,
                 WorkerQuotaSnapshot {
                     quotas: &quotas,
+                    auth_statuses: &empty_auth,
+                    warn_percent: 90.0,
+                    now_ms: 0
+                }
+            ),
+            AgentKind::Codex
+        );
+
+        // Expired/missing auth skips claude and opencode and picks codex even when quotas are empty.
+        let mut auth = BTreeMap::new();
+        auth.insert(
+            "claude".into(),
+            ertangle_core::AuthStatus {
+                agent: "claude".into(),
+                state: ertangle_core::AuthState::Missing,
+                detail: None,
+                checked_ms: 0,
+            },
+        );
+        auth.insert(
+            "opencode".into(),
+            ertangle_core::AuthStatus {
+                agent: "opencode".into(),
+                state: ertangle_core::AuthState::Expired,
+                detail: None,
+                checked_ms: 0,
+            },
+        );
+        let empty_quotas = BTreeMap::new();
+        assert_eq!(
+            c.resolve_worker_kind_with_quotas(
+                None,
+                &Role::Worker,
+                None,
+                all,
+                WorkerQuotaSnapshot {
+                    quotas: &empty_quotas,
+                    auth_statuses: &auth,
                     warn_percent: 90.0,
                     now_ms: 0
                 }
@@ -1964,5 +2041,37 @@ threshold_percent = 70
         assert_eq!(layered.agent_spawn.confirm.as_deref(), Some("costly"));
         assert_eq!(layered.auto_compact.enabled, Some(true));
         assert_eq!(layered.auto_compact.threshold_percent, Some(70));
+    }
+
+    #[test]
+    fn sandbox_config_parses_and_cannot_be_weakened_by_local_config() {
+        use ertangle_adapter::sandbox::OuterSandboxMode;
+
+        let global = Config::parse(
+            r#"
+[sandbox]
+mode = "read_only"
+allow_network = false
+extra_rw_paths = ["/opt/shared-cache"]
+"#,
+        )
+        .unwrap();
+        assert_eq!(global.sandbox.mode(), OuterSandboxMode::ReadOnly);
+        assert!(!global.sandbox.allow_network());
+        assert_eq!(global.sandbox.extra_rw_paths, vec!["/opt/shared-cache"]);
+
+        let local = Config::parse(
+            r#"
+[sandbox]
+mode = "off"
+allow_network = true
+extra_rw_paths = ["/home/alice/.ssh"]
+"#,
+        )
+        .unwrap();
+        let layered = Config::layered(global, local);
+        assert_eq!(layered.sandbox.mode(), OuterSandboxMode::ReadOnly);
+        assert!(!layered.sandbox.allow_network());
+        assert_eq!(layered.sandbox.extra_rw_paths, vec!["/opt/shared-cache"]);
     }
 }

@@ -102,11 +102,15 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         None => crate::which(default_prog)
             .with_context(|| tr!("找不到 `{prog}`", prog = default_prog))?,
     };
-    let mut cmd = CommandBuilder::new(prog);
-    for a in base {
-        cmd.arg(a);
-    }
-    for a in &spec.args {
+    let mut raw_args: Vec<String> = base.into_iter().map(str::to_string).collect();
+    raw_args.extend(spec.args.iter().cloned());
+    let (wrapped_prog, wrapped_args) = crate::sandbox::maybe_wrap_command(
+        &prog.to_string_lossy(),
+        raw_args,
+        spec.outer_sandbox.as_ref(),
+    )?;
+    let mut cmd = CommandBuilder::new(&wrapped_prog);
+    for a in &wrapped_args {
         cmd.arg(a);
     }
     cmd.cwd(&spec.cwd);

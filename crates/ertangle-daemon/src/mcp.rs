@@ -669,6 +669,43 @@ fn apply_question_answers(input: &Value, answers: serde_json::Map<String, Value>
     updated
 }
 
+fn whoami_payload(
+    s: &ertangle_core::Session,
+    state: &ertangle_core::State,
+    now: u64,
+) -> Result<Value> {
+    let mut v = serde_json::to_value(s)?;
+    let quotas: Vec<Value> = state
+        .quotas
+        .values()
+        .map(|q| {
+            json!({
+                "agent": q.agent,
+                "used_percent": q.max_used_live(now),
+                "reached": q.is_reached(now),
+                "summary": q.summary(now),
+            })
+        })
+        .collect();
+    let auth: Vec<Value> = state
+        .auth_statuses
+        .values()
+        .map(|a| {
+            json!({
+                "agent": a.agent,
+                "state": a.state,
+                "detail": a.detail,
+                "checked_ms": a.checked_ms,
+            })
+        })
+        .collect();
+    if let Some(o) = v.as_object_mut() {
+        o.insert("quotas".into(), Value::Array(quotas));
+        o.insert("auth".into(), Value::Array(auth));
+    }
+    Ok(v)
+}
+
 /// Executes a single MCP tool call.
 pub fn call_tool(session: &str, name: &str, args: &Value) -> Result<Value> {
     call_tool_with(session, name, args, roundtrip)
@@ -687,24 +724,7 @@ where
                 .resolve_session_id(session)
                 .unwrap_or_else(|| session.to_string());
             if let Some(s) = state.sessions.get(&resolved) {
-                let mut v = serde_json::to_value(s)?;
-                let now = ertangle_core::now_millis();
-                let quotas: Vec<Value> = state
-                    .quotas
-                    .values()
-                    .map(|q| {
-                        json!({
-                            "agent": q.agent,
-                            "used_percent": q.max_used_live(now),
-                            "reached": q.is_reached(now),
-                            "summary": q.summary(now),
-                        })
-                    })
-                    .collect();
-                if let Some(o) = v.as_object_mut() {
-                    o.insert("quotas".into(), Value::Array(quotas));
-                }
-                Ok(v)
+                Ok(whoami_payload(s, &state, ertangle_core::now_millis())?)
             } else {
                 Ok(json!({ "id": session, "role": "human" }))
             }
@@ -722,13 +742,21 @@ where
                     let quota = state.quotas.get(s.kind.id());
                     let quota_reached =
                         quota.is_some_and(|q| q.is_reached(now) || q.max_used_live(now) >= 100.0);
-                    let unavailable_reason = if quota_reached {
-                        Some("quota exhausted")
-                    } else if !s.status.is_live() {
-                        Some("session ended")
-                    } else {
-                        None
-                    };
+                    let auth = state.auth_statuses.get(s.kind.id());
+                    let unavailable_reason =
+                        if let Some(a) = auth.filter(|a| !a.state.is_schedulable()) {
+                            Some(match a.state {
+                                ertangle_core::AuthState::Expired => "auth expired",
+                                ertangle_core::AuthState::Missing => "auth missing",
+                                _ => "auth unavailable",
+                            })
+                        } else if quota_reached {
+                            Some("quota exhausted")
+                        } else if !s.status.is_live() {
+                            Some("session ended")
+                        } else {
+                            None
+                        };
                     json!({
                         "id": s.id,
                         "label": s.label,
@@ -741,6 +769,7 @@ where
                         "parent": s.parent,
                         "quota_reached": quota_reached,
                         "quota_used_percent": quota.map_or(0.0, |q| q.max_used_live(now)),
+                        "auth_state": auth.map(|a| a.state.id()),
                         "unavailable_reason": unavailable_reason,
                     })
                 })
@@ -1414,6 +1443,7 @@ mod tests {
             disallowed_tools: vec![],
             read_only: false,
             sandbox: None,
+            outer_sandbox: None,
             env: vec![],
             permission: Default::default(),
             mcp_exe: None,
@@ -2036,5 +2066,72 @@ mod merge_strategy_tests {
         assert_eq!(deleted_id.as_deref(), Some("task_abc"));
         assert_eq!(res["ok"], json!(true));
         assert_eq!(res["id"], json!("task_abc"));
+    }
+
+    #[test]
+    fn ertangle_whoami_includes_auth_array_and_peers_surface_auth_state() {
+        let mut st = ertangle_core::State::new();
+        st.sessions.insert(
+            "ses_1".into(),
+            ertangle_core::Session {
+                id: "ses_1".into(),
+                label: "coord".into(),
+                kind: AgentKind::ClaudeCode,
+                role: ertangle_core::Role::Coordinator,
+                transport: "structured".into(),
+                cwd: "/tmp".into(),
+                repo_root: None,
+                branch: None,
+                parent: None,
+                status: ertangle_core::SessionStatus::Idle,
+                status_note: None,
+                native_id: None,
+                cost: Default::default(),
+                context: None,
+                model: None,
+                effort: None,
+                slash_commands: vec![],
+                active_tools: vec![],
+                tool_calls: 0,
+                bg_procs: vec![],
+                permission: Default::default(),
+                budget_usd: None,
+                over_budget: false,
+                handed_off_to: None,
+                created_ms: 0,
+                ended_ms: None,
+            },
+        );
+        st.auth_statuses.insert(
+            "claude".into(),
+            ertangle_core::AuthStatus {
+                agent: "claude".into(),
+                state: ertangle_core::AuthState::Expired,
+                detail: Some("token expired".into()),
+                checked_ms: 42,
+            },
+        );
+
+        let whoami = call_tool_with("ses_1", "ertangle_whoami", &json!({}), |_| {
+            Ok(Frame::Snapshot {
+                state: Box::new(st.clone()),
+            })
+        })
+        .unwrap();
+        let auth_arr = whoami["auth"].as_array().expect("auth array present");
+        assert_eq!(auth_arr.len(), 1);
+        assert_eq!(auth_arr[0]["agent"], "claude");
+        assert_eq!(auth_arr[0]["state"], "expired");
+        assert_eq!(auth_arr[0]["detail"], "token expired");
+        assert_eq!(auth_arr[0]["checked_ms"], 42);
+
+        let peers = call_tool_with("ses_1", "ertangle_peers", &json!({}), |_| {
+            Ok(Frame::Snapshot {
+                state: Box::new(st.clone()),
+            })
+        })
+        .unwrap();
+        assert_eq!(peers["peers"][0]["auth_state"], "expired");
+        assert_eq!(peers["peers"][0]["unavailable_reason"], "auth expired");
     }
 }

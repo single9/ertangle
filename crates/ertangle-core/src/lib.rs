@@ -7,7 +7,10 @@
 //! * **Event is the single source of truth**: all state is the result of folding events into [`State`].
 //! * Events are serializable, persistable, and replayable, enabling TUIs to rebuild views seamlessly after disconnects.
 
+pub mod auth;
 pub mod i18n;
+
+pub use auth::{AuthState, AuthStatus};
 
 /// Package version with short git commit hash when available.
 pub const VERSION_WITH_HASH: &str = env!("ERTANGLE_VERSION_WITH_HASH");
@@ -863,6 +866,10 @@ pub enum Event {
     QuotaUpdated {
         quota: Quota,
     },
+    /// Agent local authentication status updated.
+    AuthUpdated {
+        auth: AuthStatus,
+    },
     /// Agent reports quota exhausted / rate limited (can hand off to other agents).
     SessionLimited {
         session: SessionId,
@@ -1089,6 +1096,9 @@ pub struct State {
     /// Latest quota reported by each agent (agent ID -> quota).
     #[serde(default)]
     pub quotas: BTreeMap<String, Quota>,
+    /// Latest local authentication status probed per agent (agent ID -> status).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub auth_statuses: BTreeMap<String, AuthStatus>,
     /// Queued raw prompt text list per session (session ID -> items).
     #[serde(default)]
     pub queues: BTreeMap<SessionId, Vec<String>>,
@@ -1112,6 +1122,7 @@ impl Default for State {
             transcripts: HashMap::new(),
             log_ok: true,
             quotas: BTreeMap::new(),
+            auth_statuses: BTreeMap::new(),
             queues: BTreeMap::new(),
             inbox_cursors: BTreeMap::new(),
         }
@@ -1286,6 +1297,9 @@ impl State {
             }
             Event::QuotaUpdated { quota } => {
                 self.quotas.insert(quota.agent.clone(), quota.clone());
+            }
+            Event::AuthUpdated { auth } => {
+                self.auth_statuses.insert(auth.agent.clone(), auth.clone());
             }
             Event::SessionLimited { session, detail } => {
                 if let Some(s) = self.sessions.get_mut(session) {
@@ -4029,5 +4043,25 @@ mod archive_retention_tests {
             },
         ));
         assert!(!st.tasks.contains_key("task_legacy"));
+    }
+
+    #[test]
+    fn state_deserializes_without_auth_statuses_and_applies_auth_updated() {
+        let mut legacy_state = State::new();
+        legacy_state.seq = 5;
+        let mut val = serde_json::to_value(&legacy_state).unwrap();
+        val.as_object_mut().unwrap().remove("auth_statuses");
+        let mut st: State = serde_json::from_value(val).unwrap();
+        assert!(st.auth_statuses.is_empty());
+
+        let auth = AuthStatus {
+            agent: "codex".into(),
+            state: AuthState::Expired,
+            detail: Some("token expired".into()),
+            checked_ms: 12345,
+        };
+        st.apply(&rec(6, 12345, Event::AuthUpdated { auth: auth.clone() }));
+        assert_eq!(st.seq, 6);
+        assert_eq!(st.auth_statuses.get("codex"), Some(&auth));
     }
 }

@@ -24,6 +24,7 @@ fn fake_spec(resume: Option<&str>) -> SessionSpec {
         disallowed_tools: vec![],
         read_only: false,
         sandbox: None,
+        outer_sandbox: None,
         env: vec![],
         permission: PermissionPolicy::default(),
         mcp_exe: None,

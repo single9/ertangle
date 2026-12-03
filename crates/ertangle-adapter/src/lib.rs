@@ -13,11 +13,13 @@
 
 pub mod acp;
 pub mod ansi;
+pub mod auth;
 pub mod claude;
 pub mod codex;
 pub mod models;
 pub mod pty;
 pub mod question;
+pub mod sandbox;
 pub mod stderr;
 pub mod stream;
 
@@ -91,6 +93,8 @@ pub struct SessionSpec {
     pub read_only: bool,
     /// Codex-specific sandbox mode.
     pub sandbox: Option<String>,
+    /// Unified outer OS sandbox wrapper (`bwrap` on Linux, `sandbox-exec` on macOS).
+    pub outer_sandbox: Option<sandbox::OuterSandboxSpec>,
     /// Extra environment variables.
     pub env: Vec<(String, String)>,
     /// Unified permission policy.

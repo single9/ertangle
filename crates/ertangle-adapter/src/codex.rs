@@ -828,16 +828,22 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         Some(b) => crate::which(b).with_context(|| tr!("找不到指定的執行檔 `{b}`", b = b))?,
         None => crate::which("codex").with_context(|| tr!("找不到 `{prog}`", prog = "codex"))?,
     };
-    let mut cmd = Command::new(prog);
-    cmd.arg("app-server");
-    cmd.args(spec.permission.codex_flags());
+    let mut raw_args = vec!["app-server".to_string()];
+    raw_args.extend(
+        spec.permission
+            .codex_flags()
+            .iter()
+            .map(|s| (*s).to_string()),
+    );
     let sandbox = resolve_codex_sandbox(&spec, is_bwrap_usable());
     if sandbox == "danger-full-access" {
-        cmd.args(["-c", "sandbox_mode=\"danger-full-access\""]);
+        raw_args.push("-c".to_string());
+        raw_args.push("sandbox_mode=\"danger-full-access\"".to_string());
     } else {
         // Give workspace-write sandbox network access by default to avoid Linux bwrap --unshare-net triggering
         // `loopback: Failed RTM_NEWADDR: Operation not permitted`
-        cmd.args(["-c", "sandbox_workspace_write.network_access=true"]);
+        raw_args.push("-c".to_string());
+        raw_args.push("sandbox_workspace_write.network_access=true".to_string());
     }
     if let Some(exe) = &spec.mcp_exe {
         let sock_opt = spec
@@ -854,23 +860,36 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
             mcp_args.push(format!("\"--socket\",{:?}", sock));
         }
 
-        cmd.args([
-            "-c",
-            &format!("mcp_servers.ertangle.command={:?}", exe.to_string_lossy()),
-            "-c",
-            &format!("mcp_servers.ertangle.args=[{}]", mcp_args.join(",")),
-        ]);
+        raw_args.push("-c".to_string());
+        raw_args.push(format!(
+            "mcp_servers.ertangle.command={:?}",
+            exe.to_string_lossy()
+        ));
+        raw_args.push("-c".to_string());
+        raw_args.push(format!(
+            "mcp_servers.ertangle.args=[{}]",
+            mcp_args.join(",")
+        ));
         if let Some(sock) = sock_opt {
-            cmd.args([
-                "-c",
-                &format!("mcp_servers.ertangle.env.ERTANGLE_SOCKET={:?}", sock),
-            ]);
+            raw_args.push("-c".to_string());
+            raw_args.push(format!(
+                "mcp_servers.ertangle.env.ERTANGLE_SOCKET={:?}",
+                sock
+            ));
         }
         if spec.permission.auto_approves() {
-            cmd.args(["-c", AUTO_APPROVE_ERTANGLE_MCP]);
+            raw_args.push("-c".to_string());
+            raw_args.push(AUTO_APPROVE_ERTANGLE_MCP.to_string());
         }
     }
-    cmd.args(&spec.args);
+    raw_args.extend(spec.args.iter().cloned());
+    let (wrapped_prog, wrapped_args) = crate::sandbox::maybe_wrap_command(
+        &prog.to_string_lossy(),
+        raw_args,
+        spec.outer_sandbox.as_ref(),
+    )?;
+    let mut cmd = Command::new(&wrapped_prog);
+    cmd.args(&wrapped_args);
     cmd.current_dir(&spec.cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1062,44 +1081,23 @@ fn thread_open_params(spec: &SessionSpec) -> Value {
     p
 }
 
-/// Checks whether bwrap can create user namespaces and sandboxes normally on Linux.
-///
-/// On environments like Ubuntu 24.04+ with `kernel.apparmor_restrict_unprivileged_userns = 1`,
-/// bwrap without an AppArmor profile authorization fails when creating uid maps (`Permission denied`).
-/// In this case, fall back to `danger-full-access` to prevent Codex from aborting on command execution.
-#[cfg(target_os = "linux")]
-pub fn is_bwrap_usable() -> bool {
-    static CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *CACHE.get_or_init(|| {
-        if let Ok(val) =
-            std::fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
-        {
-            if val.trim() == "1" {
-                return false;
-            }
-        }
-        std::process::Command::new("bwrap")
-            .args(["--ro-bind", "/", "/", "--", "true"])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    })
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn is_bwrap_usable() -> bool {
-    true
-}
+pub use crate::sandbox::is_bwrap_usable;
 
 /// Resolves the sandbox mode used by Codex.
 ///
-/// Respects `spec.sandbox` if explicitly specified; if `None`, falls back to `"danger-full-access"`
+/// When an outer OS sandbox is active (`mode != Off`), returns `"danger-full-access"` so Codex does not
+/// attempt nested `bwrap` inside our outer `bwrap` (nested user namespaces fail on Linux).
+/// Otherwise, respects `spec.sandbox` if explicitly specified; if `None`, falls back to `"danger-full-access"`
 /// when `bwrap` cannot run normally or `permission` is `Bypass`, otherwise selects `"read-only"`
 /// or `"workspace-write"` based on `read_only`.
 pub fn resolve_codex_sandbox(spec: &SessionSpec, bwrap_ok: bool) -> String {
+    if spec
+        .outer_sandbox
+        .as_ref()
+        .is_some_and(|s| s.mode != crate::sandbox::OuterSandboxMode::Off)
+    {
+        return "danger-full-access".to_string();
+    }
     if let Some(s) = &spec.sandbox {
         return s.clone();
     }
@@ -1275,6 +1273,7 @@ mod tests {
             disallowed_tools: vec![],
             read_only: false,
             sandbox: Some("workspace-write".into()),
+            outer_sandbox: None,
             env: vec![],
             permission: ertangle_core::PermissionPolicy::Auto,
             mcp_exe: None,
@@ -1335,6 +1334,7 @@ mod tests {
             disallowed_tools: vec![],
             read_only: false,
             sandbox: None,
+            outer_sandbox: None,
             env: vec![],
             permission: ertangle_core::PermissionPolicy::Auto,
             mcp_exe: None,
@@ -1358,6 +1358,16 @@ mod tests {
         // bwrap_ok = false: falls back to danger-full-access under AppArmor / userns restrictions
         assert_eq!(resolve_codex_sandbox(&spec, false), "danger-full-access");
         assert_eq!(resolve_codex_sandbox(&ro, false), "danger-full-access");
+
+        // outer_sandbox active: disables inner bwrap via danger-full-access
+        let mut outer = spec.clone();
+        outer.outer_sandbox = Some(crate::sandbox::OuterSandboxSpec {
+            mode: crate::sandbox::OuterSandboxMode::WorkspaceWrite,
+            worktree: "/tmp".into(),
+            extra_rw_paths: vec![],
+            allow_network: true,
+        });
+        assert_eq!(resolve_codex_sandbox(&outer, true), "danger-full-access");
         assert_eq!(resolve_codex_sandbox(&bypass, false), "danger-full-access");
 
         // Always respect explicit spec.sandbox setting

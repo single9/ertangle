@@ -488,6 +488,23 @@ impl Shared {
         Ok(shared)
     }
 
+    /// Probes local authentication status for all installed agents and emits [`Event::AuthUpdated`]
+    /// only when state or detail changed.
+    pub(crate) fn refresh_auth_statuses(&self) {
+        let probed = ertangle_adapter::auth::probe_all_installed();
+        let mut inner = lock(&self.inner);
+        for auth in probed {
+            let changed = inner
+                .state
+                .auth_statuses
+                .get(&auth.agent)
+                .is_none_or(|prev| prev.state != auth.state || prev.detail != auth.detail);
+            if changed {
+                self.emit_locked(&mut inner, Event::AuthUpdated { auth });
+            }
+        }
+    }
+
     /// Whether another still-running session is using this working directory (e.g. old and new sessions sharing a worktree after handoff).
     /// Labels of other unremoved sessions (regardless of status) sharing the same worktree as `s`.
     pub(crate) fn cwd_shared_with(&self, s: &Session) -> Vec<String> {

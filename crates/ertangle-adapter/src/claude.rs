@@ -547,9 +547,8 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         None => crate::agent_bin("claude", "ERTANGLE_CLAUDE_BIN")
             .with_context(|| tr!("找不到 `{prog}`", prog = "claude"))?,
     };
-    let mut cmd = Command::new(prog);
-    cmd.args(base_args(&spec));
-    cmd.args(permission_args(&spec));
+    let mut raw_args = base_args(&spec);
+    raw_args.extend(permission_args(&spec));
     if let Some(exe) = &spec.mcp_exe {
         let mut args = vec!["mcp".to_string(), "--session".to_string(), spec.id.clone()];
         if let Some((_, sock)) = spec.env.iter().find(|(k, _)| k == "ERTANGLE_SOCKET") {
@@ -564,9 +563,16 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
                 }
             }
         });
-        cmd.arg(format!("--mcp-config={mcp_cfg}"));
+        raw_args.push(format!("--mcp-config={mcp_cfg}"));
     }
-    cmd.args(&spec.args);
+    raw_args.extend(spec.args.iter().cloned());
+    let (wrapped_prog, wrapped_args) = crate::sandbox::maybe_wrap_command(
+        &prog.to_string_lossy(),
+        raw_args,
+        spec.outer_sandbox.as_ref(),
+    )?;
+    let mut cmd = Command::new(&wrapped_prog);
+    cmd.args(&wrapped_args);
     cmd.current_dir(&spec.cwd)
         .env_remove("CLAUDECODE")
         .stdin(Stdio::piped())
@@ -687,6 +693,7 @@ mod tests {
             disallowed_tools: vec!["Bash".into()],
             read_only: false,
             sandbox: None,
+            outer_sandbox: None,
             env: vec![],
             permission: ertangle_core::PermissionPolicy::Auto,
             mcp_exe: Some("/bin/ertangle".into()),

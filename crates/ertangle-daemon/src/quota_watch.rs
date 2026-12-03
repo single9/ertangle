@@ -92,14 +92,34 @@ pub(crate) enum SpawnQuota {
     Reject(String),
 }
 
-/// Decides which agent to use when an agent spawns a child: switches to `fallback` if quota is tight, or rejects if none available.
+/// Decides which agent to use when an agent spawns a child: checks auth and quota, switching to `fallback` if needed or rejecting if none available.
 pub(crate) fn check_spawn_quota(
     kind: &AgentKind,
     quotas: &std::collections::BTreeMap<String, Quota>,
+    auth_statuses: &std::collections::BTreeMap<String, ertangle_core::AuthStatus>,
     fallback: &[String],
     warn_percent: f32,
     now_ms: u64,
 ) -> SpawnQuota {
+    if let Some(auth) = auth_statuses
+        .get(kind.id())
+        .filter(|a| !a.state.is_schedulable())
+    {
+        if let Some((k, m)) = pick_fallback(fallback, kind, quotas, auth_statuses, now_ms) {
+            let note = format!(
+                "auth for {} is {}; switched to {}",
+                kind.id(),
+                auth.state.id(),
+                k.id()
+            );
+            return SpawnQuota::Fallback(k, m, note);
+        }
+        return SpawnQuota::Reject(format!(
+            "auth for {} is {}; re-authenticate or switch agent",
+            kind.id(),
+            auth.state.id()
+        ));
+    }
     let Some(q) = quotas.get(kind.id()) else {
         return SpawnQuota::Ok(None);
     };
@@ -118,7 +138,7 @@ pub(crate) fn check_spawn_quota(
     if !q.is_reached(now_ms) && used < warn_percent {
         return SpawnQuota::Ok(Some(summary));
     }
-    if let Some((k, m)) = pick_fallback(fallback, kind, quotas, now_ms) {
+    if let Some((k, m)) = pick_fallback(fallback, kind, quotas, auth_statuses, now_ms) {
         let note = format!("{summary}; switched to {}", k.id());
         return SpawnQuota::Fallback(k, m, note);
     }
@@ -140,11 +160,12 @@ pub(crate) fn check_spawn_quota(
     ))
 }
 
-/// Picks the first available handoff target from `fallback` (`kind[:model]`): must be a different agent from source and not at full quota.
+/// Picks the first available handoff target from `fallback` (`kind[:model]`): must be a different agent from source, schedulable auth, and not at full quota.
 pub(crate) fn pick_fallback(
     fallback: &[String],
     source: &AgentKind,
     quotas: &std::collections::BTreeMap<String, Quota>,
+    auth_statuses: &std::collections::BTreeMap<String, ertangle_core::AuthStatus>,
     now_ms: u64,
 ) -> Option<(AgentKind, Option<String>)> {
     fallback.iter().find_map(|entry| {
@@ -157,10 +178,13 @@ pub(crate) fn pick_fallback(
         if kind.id() == source.id() {
             return None;
         }
-        let blocked = quotas
+        let auth_blocked = auth_statuses
+            .get(kind.id())
+            .is_some_and(|a| !a.state.is_schedulable());
+        let quota_blocked = quotas
             .get(kind.id())
             .is_some_and(|q| q.is_reached(now_ms) || live_pressure(q, now_ms) >= 100.0);
-        (!blocked).then_some((kind, m))
+        (!auth_blocked && !quota_blocked).then_some((kind, m))
     })
 }
 
@@ -404,9 +428,17 @@ impl Shared {
             );
             return;
         }
-        let quotas = lock(&self.inner).state.quotas.clone();
-        let Some((kind, model)) = pick_fallback(&cfg.fallback, &src.kind, &quotas, now_millis())
-        else {
+        let (quotas, auth_statuses) = {
+            let g = lock(&self.inner);
+            (g.state.quotas.clone(), g.state.auth_statuses.clone())
+        };
+        let Some((kind, model)) = pick_fallback(
+            &cfg.fallback,
+            &src.kind,
+            &quotas,
+            &auth_statuses,
+            now_millis(),
+        ) else {
             self.emit(Event::SessionNote {
                 session: sid.clone(),
                 note: tr!("額度用完，但 [handoff] fallback 沒有可用的 agent；請手動 :handoff"),
@@ -478,8 +510,9 @@ mod tests {
         });
         let quotas = BTreeMap::from([("antigravity".into(), quota)]);
 
+        let empty_auth = BTreeMap::new();
         assert_eq!(
-            check_spawn_quota(&AgentKind::Antigravity, &quotas, &[], 90.0, 0),
+            check_spawn_quota(&AgentKind::Antigravity, &quotas, &empty_auth, &[], 90.0, 0),
             SpawnQuota::Ok(Some("quota antigravity 61% (5h window)".into()))
         );
     }
@@ -492,24 +525,32 @@ mod tests {
             "opencode".to_string(),
         ];
         let mut quotas = BTreeMap::new();
+        let empty_auth = BTreeMap::new();
         let src = AgentKind::ClaudeCode;
         assert_eq!(
-            pick_fallback(&fb, &src, &quotas, 0).unwrap().0.id(),
+            pick_fallback(&fb, &src, &quotas, &empty_auth, 0)
+                .unwrap()
+                .0
+                .id(),
             "codex"
         );
         quotas.insert("codex".into(), q("codex", 100.0, true, None));
         assert_eq!(
-            pick_fallback(&fb, &src, &quotas, 0).unwrap().0.id(),
+            pick_fallback(&fb, &src, &quotas, &empty_auth, 0)
+                .unwrap()
+                .0
+                .id(),
             "opencode"
         );
-        assert!(pick_fallback(&["claude".to_string()], &src, &quotas, 0).is_none());
-        assert!(pick_fallback(&["bogus".to_string()], &src, &quotas, 0).is_none());
+        assert!(pick_fallback(&["claude".to_string()], &src, &quotas, &empty_auth, 0).is_none());
+        assert!(pick_fallback(&["bogus".to_string()], &src, &quotas, &empty_auth, 0).is_none());
     }
 
     #[test]
     fn spawn_and_fallback_allow_agent_after_exhausted_window_resets() {
         let claude = AgentKind::ClaudeCode;
         let mut quotas = BTreeMap::new();
+        let empty_auth = BTreeMap::new();
         let quota = Quota {
             agent: "claude".into(),
             windows: vec![
@@ -532,47 +573,69 @@ mod tests {
 
         // At now_ms = 50: 5h not reset -> rejected or fallback triggered.
         assert!(matches!(
-            check_spawn_quota(&claude, &quotas, &[], 90.0, 50),
+            check_spawn_quota(&claude, &quotas, &empty_auth, &[], 90.0, 50),
             SpawnQuota::Reject(_)
         ));
-        assert!(pick_fallback(&["claude".to_string()], &AgentKind::Codex, &quotas, 50).is_none());
+        assert!(pick_fallback(
+            &["claude".to_string()],
+            &AgentKind::Codex,
+            &quotas,
+            &empty_auth,
+            50
+        )
+        .is_none());
 
         // At now_ms = 150: 5h has reset, 7d is 51% < 90% -> allowed.
         assert!(matches!(
-            check_spawn_quota(&claude, &quotas, &[], 90.0, 150),
+            check_spawn_quota(&claude, &quotas, &empty_auth, &[], 90.0, 150),
             SpawnQuota::Ok(_)
         ));
-        assert!(pick_fallback(&["claude".to_string()], &AgentKind::Codex, &quotas, 150).is_some());
+        assert!(pick_fallback(
+            &["claude".to_string()],
+            &AgentKind::Codex,
+            &quotas,
+            &empty_auth,
+            150
+        )
+        .is_some());
 
         // If 7d is 100%: still blocked even after 5h reset.
         let mut quota_full = quota;
         quota_full.windows[1].used_percent = 100.0;
         quotas.insert("claude".into(), quota_full);
         assert!(matches!(
-            check_spawn_quota(&claude, &quotas, &[], 90.0, 150),
+            check_spawn_quota(&claude, &quotas, &empty_auth, &[], 90.0, 150),
             SpawnQuota::Reject(_)
         ));
-        assert!(pick_fallback(&["claude".to_string()], &AgentKind::Codex, &quotas, 150).is_none());
+        assert!(pick_fallback(
+            &["claude".to_string()],
+            &AgentKind::Codex,
+            &quotas,
+            &empty_auth,
+            150
+        )
+        .is_none());
     }
 
     #[test]
     fn spawn_quota_ok_fallback_reject() {
         let claude = AgentKind::ClaudeCode;
         let mut quotas = BTreeMap::new();
+        let empty_auth = BTreeMap::new();
         // No quota data: allow with no summary.
         assert_eq!(
-            check_spawn_quota(&claude, &quotas, &[], 90.0, 0),
+            check_spawn_quota(&claude, &quotas, &empty_auth, &[], 90.0, 0),
             SpawnQuota::Ok(None)
         );
         quotas.insert("claude".into(), q("claude", 72.0, false, None));
-        match check_spawn_quota(&claude, &quotas, &[], 90.0, 0) {
+        match check_spawn_quota(&claude, &quotas, &empty_auth, &[], 90.0, 0) {
             SpawnQuota::Ok(Some(n)) => assert_eq!(n, "quota claude 72% (5h window)"),
             o => panic!("{o:?}"),
         }
         // Tight quota with fallback available: switch agent.
         quotas.insert("claude".into(), q("claude", 95.0, false, None));
         let fb = vec!["codex".to_string()];
-        match check_spawn_quota(&claude, &quotas, &fb, 90.0, 0) {
+        match check_spawn_quota(&claude, &quotas, &empty_auth, &fb, 90.0, 0) {
             SpawnQuota::Fallback(k, _, n) => {
                 assert_eq!(k.id(), "codex");
                 assert!(n.contains("switched to codex"), "{n}");
@@ -581,9 +644,50 @@ mod tests {
         }
         // No fallback: reject with reset time.
         quotas.insert("claude".into(), q("claude", 100.0, true, Some(3_600_000)));
-        match check_spawn_quota(&claude, &quotas, &[], 90.0, 0) {
+        match check_spawn_quota(&claude, &quotas, &empty_auth, &[], 90.0, 0) {
             SpawnQuota::Reject(e) => {
                 assert!(e.contains("inline") && e.contains("Resets in 1h00m"), "{e}")
+            }
+            o => panic!("{o:?}"),
+        }
+    }
+
+    #[test]
+    fn spawn_quota_skips_expired_and_missing_auth() {
+        let claude = AgentKind::ClaudeCode;
+        let quotas = BTreeMap::new();
+        let mut auth = BTreeMap::new();
+        auth.insert(
+            "claude".into(),
+            ertangle_core::AuthStatus {
+                agent: "claude".into(),
+                state: ertangle_core::AuthState::Expired,
+                detail: None,
+                checked_ms: 0,
+            },
+        );
+        auth.insert(
+            "codex".into(),
+            ertangle_core::AuthStatus {
+                agent: "codex".into(),
+                state: ertangle_core::AuthState::Missing,
+                detail: None,
+                checked_ms: 0,
+            },
+        );
+        let fb = vec!["codex".to_string(), "opencode".to_string()];
+        // codex has Missing auth, so fallback skips codex and picks opencode
+        match check_spawn_quota(&claude, &quotas, &auth, &fb, 90.0, 0) {
+            SpawnQuota::Fallback(k, _, note) => {
+                assert_eq!(k.id(), "opencode");
+                assert!(note.contains("auth for claude is expired"));
+            }
+            o => panic!("{o:?}"),
+        }
+        // No schedulable fallback -> Reject with actionable English error
+        match check_spawn_quota(&claude, &quotas, &auth, &["codex".into()], 90.0, 0) {
+            SpawnQuota::Reject(e) => {
+                assert!(e.contains("auth for claude is expired"), "{e}");
             }
             o => panic!("{o:?}"),
         }

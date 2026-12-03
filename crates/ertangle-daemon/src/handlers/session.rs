@@ -157,9 +157,15 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
             .get(pid)
             .map(|s| s.kind.clone())
     });
-    let spawn_quotas = parent
-        .as_ref()
-        .map(|_| lock(&shared.inner).state.quotas.clone());
+    let (spawn_quotas, spawn_auth) = if parent.is_some() {
+        let inner = lock(&shared.inner);
+        (
+            Some(inner.state.quotas.clone()),
+            inner.state.auth_statuses.clone(),
+        )
+    } else {
+        (None, std::collections::BTreeMap::new())
+    };
     let warn = cfg
         .handoff
         .warn_percent
@@ -172,6 +178,7 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
             ertangle_adapter::is_installed,
             config::WorkerQuotaSnapshot {
                 quotas,
+                auth_statuses: &spawn_auth,
                 warn_percent: warn,
                 now_ms: now_millis(),
             },
@@ -192,11 +199,12 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
     let mut spawn_note: Option<String> = None;
     let mut spawn = spawn;
     if parent.is_some() && spawn.inherit_from.is_none() {
-        // Tight quota: switch to a fallback agent or reject directly to avoid mid-task quota interruption.
+        // Tight quota or unavailable auth: switch to a fallback agent or reject directly.
         let quotas = spawn_quotas.unwrap_or_default();
         match crate::quota_watch::check_spawn_quota(
             &kind,
             &quotas,
+            &spawn_auth,
             &cfg.handoff.fallback,
             warn,
             now_millis(),
@@ -603,9 +611,8 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
 
     // Agents in worktrees share a single cargo target: avoids redundant builds, and cargo's directory lock
     // serializes builds/tests across workers without saturating CPU. Placed before `resolved.env` so config can override it.
-    if config::Config::load(&config_dir(), &cwd)
-        .agent_spawn
-        .shared_cargo_target()
+    let loaded_cfg = config::Config::load(&config_dir(), &cwd);
+    if loaded_cfg.agent_spawn.shared_cargo_target()
         && std::env::var_os("CARGO_TARGET_DIR").is_none()
     {
         let target = lock(&shared.inner)
@@ -618,6 +625,37 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
         }
     }
     env.extend(resolved.env.iter().cloned());
+    let outer_sandbox = {
+        let mode = loaded_cfg.sandbox.mode();
+        if mode == ertangle_adapter::sandbox::OuterSandboxMode::Off {
+            None
+        } else {
+            let home = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            let runtime_dir = crate::paths::runtime_dir();
+            let mut extra_rw_paths =
+                ertangle_adapter::sandbox::default_agent_rw_paths(&kind, &home, Some(&runtime_dir));
+            if let Some(cargo_target) = env
+                .iter()
+                .find(|(k, _)| k == "CARGO_TARGET_DIR")
+                .map(|(_, v)| PathBuf::from(v))
+            {
+                extra_rw_paths.push(cargo_target);
+            }
+            for p in &loaded_cfg.sandbox.extra_rw_paths {
+                if !p.trim().is_empty() {
+                    extra_rw_paths.push(PathBuf::from(p));
+                }
+            }
+            Some(ertangle_adapter::sandbox::OuterSandboxSpec {
+                mode,
+                worktree: cwd.clone(),
+                extra_rw_paths,
+                allow_network: loaded_cfg.sandbox.allow_network(),
+            })
+        }
+    };
     let (tx, rx) = mpsc::channel();
     let spec = SessionSpec {
         effort: resolved.effort.clone(),
@@ -634,6 +672,7 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
         disallowed_tools: resolved.disallowed_tools.clone(),
         read_only: resolved.read_only,
         sandbox: resolved.sandbox.clone(),
+        outer_sandbox,
         mcp_exe,
         system_append,
         initial_prompt: prompt.clone(),

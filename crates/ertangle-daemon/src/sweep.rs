@@ -198,12 +198,13 @@ impl Shared {
         }
     }
 
-    /// One full cleanup pass: workers, ended sessions, archive retention.
+    /// One full cleanup pass: workers, ended sessions, archive retention, and auth probe refresh.
     pub(crate) fn run_sweep(self: &Arc<Self>) {
         self.sweep_workers();
         let now = now_millis();
         self.prune_ended_sessions(now, &HashSet::new());
         self.prune_archive(now);
+        self.refresh_auth_statuses();
     }
 
     /// Starts the background sweep thread (first pass shortly after startup).

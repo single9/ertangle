@@ -23,6 +23,7 @@ fn spec(mode: &str) -> SessionSpec {
         disallowed_tools: vec![],
         read_only: false,
         sandbox: None,
+        outer_sandbox: None,
         env: vec![("FAKE_MODE".into(), mode.into())],
         permission: PermissionPolicy::default(),
         mcp_exe: None,
