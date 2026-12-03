@@ -26,10 +26,8 @@ impl std::fmt::Display for ClipBackend {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "供測試或非同步環境選擇原生剪貼簿後端之函式")
-)]
+/// Pick the first native backend accepted by `have`, in platform preference order.
+/// Returns `None` for remote sessions, which must use OSC 52.
 pub(crate) fn choose_native(
     remote: bool,
     macos: bool,
@@ -114,19 +112,17 @@ pub(crate) fn write_clipboard(text: &str) -> io::Result<ClipBackend> {
     let tmux = is_tmux();
     let wayland = is_wayland();
 
-    if !remote {
-        if cfg!(target_os = "macos") && try_command("pbcopy", &[], text) {
-            return Ok(ClipBackend::Pbcopy);
-        }
-        if wayland && try_command("wl-copy", &[], text) {
-            return Ok(ClipBackend::WlCopy);
-        }
-        if try_command("xclip", &["-selection", "clipboard"], text) {
-            return Ok(ClipBackend::Xclip);
-        }
-        if try_command("xsel", &["--clipboard", "--input"], text) {
-            return Ok(ClipBackend::Xsel);
-        }
+    // "Having" a backend means it accepted the text, so a failing tool falls through to the next.
+    let copy = |program: &str| {
+        let args: &[&str] = match program {
+            "xclip" => &["-selection", "clipboard"],
+            "xsel" => &["--clipboard", "--input"],
+            _ => &[],
+        };
+        try_command(program, args, text)
+    };
+    if let Some(backend) = choose_native(remote, cfg!(target_os = "macos"), wayland, copy) {
+        return Ok(backend);
     }
 
     let seq = osc52_sequence(text, tmux);

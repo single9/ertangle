@@ -2465,18 +2465,6 @@ msgstr ""
 msgid "顯示全部專案的 session、Bus 訊息與任務，P 只看本專案"
 msgstr ""
 
-#: crates/ertangle-tui/src/attach.rs crates/ertangle-tui/src/attach.rs
-msgid "寫入暫存圖片失敗：{e}"
-msgstr ""
-
-#: crates/ertangle-tui/src/attach.rs
-msgid "剪貼簿裡沒有圖片 (支援 PNG 與 JPEG)"
-msgstr ""
-
-#: crates/ertangle-tui/src/attach.rs
-msgid "剪貼簿裡沒有圖片 (需要 wl-paste 或 xclip)"
-msgstr ""
-
 #: crates/ertangle-tui/src/clipboard.rs crates/ertangle-tui/src/clipboard.rs
 msgid "沒有可複製的內容"
 msgstr ""
@@ -2507,6 +2495,18 @@ msgstr ""
 
 #: crates/ertangle-tui/src/clipboard.rs crates/ertangle-tui/src/mouse.rs crates/ertangle-tui/src/mouse.rs
 msgid "複製失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-tui/src/clipboard_image.rs crates/ertangle-tui/src/clipboard_image.rs
+msgid "寫入暫存圖片失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-tui/src/clipboard_image.rs
+msgid "剪貼簿裡沒有圖片 (支援 PNG 與 JPEG)"
+msgstr ""
+
+#: crates/ertangle-tui/src/clipboard_image.rs
+msgid "剪貼簿裡沒有圖片 (需要 wl-paste 或 xclip)"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs

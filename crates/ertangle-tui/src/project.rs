@@ -307,9 +307,7 @@ fn grid_cell_lines(app: &mut App, id: &SessionId, inner_w: usize) -> Vec<Line<'s
         if c.stamp == stamp
             && c.width == inner_w
             && c.raw == app.raw_md
-            && c.show_tools == app.show_tools
-            && c.show_thoughts == app.show_thoughts
-            && c.show_long == app.show_long
+            && c.filter == app.transcript_filter()
             && c.active_tools_len == active_tools_len
         {
             return c.lines.clone();
@@ -322,9 +320,7 @@ fn grid_cell_lines(app: &mut App, id: &SessionId, inner_w: usize) -> Vec<Line<'s
             stamp,
             width: inner_w,
             raw: app.raw_md,
-            show_tools: app.show_tools,
-            show_thoughts: app.show_thoughts,
-            show_long: app.show_long,
+            filter: app.transcript_filter(),
             active_tools_len,
             lines: lines.clone(),
         },

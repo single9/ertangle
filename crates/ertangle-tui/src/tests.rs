@@ -266,7 +266,7 @@ const PNG_HEAD: &[u8] = b"\x89PNG\r\n\x1a\nrest";
 
 #[test]
 fn clipboard_image_ext_detects_magic_bytes() {
-    use crate::attach::image_ext;
+    use crate::clipboard_image::image_ext;
     assert_eq!(image_ext(PNG_HEAD), Some("png"));
     assert_eq!(image_ext(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
     assert_eq!(image_ext(b"RIFF\0\0\0\0WEBPVP8 "), Some("webp"));
@@ -278,7 +278,7 @@ fn clipboard_image_ext_detects_magic_bytes() {
 
 #[test]
 fn clipboard_uri_list_picks_existing_local_image() {
-    use crate::attach::uri_list_image;
+    use crate::clipboard_image::uri_list_image;
     let dir = std::env::temp_dir().join(ertangle_core::new_id("t120uri"));
     std::fs::create_dir_all(&dir).unwrap();
     let img = dir.join("my shot.png");
@@ -300,7 +300,7 @@ fn clipboard_uri_list_picks_existing_local_image() {
 
 #[test]
 fn clipboard_linux_lookup_saves_private_file_or_uses_uri() {
-    use crate::attach::linux_clipboard_image;
+    use crate::clipboard_image::linux_clipboard_image;
     let dir = std::env::temp_dir().join(ertangle_core::new_id("t120clip"));
     std::fs::create_dir_all(&dir).unwrap();
 
@@ -596,9 +596,7 @@ fn cache_lines(lines: Vec<Line<'static>>) -> MdCache {
         stamp: TranscriptStamp::default(),
         raw: false,
         width: 80,
-        show_tools: false,
-        show_thoughts: false,
-        show_long: false,
+        filter: Default::default(),
         lines,
         links: Vec::new(),
         prefix_raw_len: 0,
@@ -1486,11 +1484,11 @@ fn tool_runs_fold_into_one_line_but_keep_failures() {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let folded = crate::app::visible_transcript(src.iter(), false, false, false, &[]);
+    let folded = crate::app::visible_transcript(src.iter(), &filter(false, false, false), &[]);
     assert_eq!(folded.len(), 5, "{folded:?}");
     assert!(folded[1].contains("工具 ×2"), "{folded:?}");
     assert!(folded.iter().any(|l| l.contains("✗ exit 1")));
-    let full = crate::app::visible_transcript(src.iter(), false, true, false, &[]);
+    let full = crate::app::visible_transcript(src.iter(), &filter(false, true, false), &[]);
     assert_eq!(full.len(), src.len());
 }
 
@@ -3237,7 +3235,7 @@ fn visible_transcript_with_active_tool_and_subagent() {
     }];
 
     // In collapsed mode: first two succeeded calls collapse into one line, active `sleep 60` shows standalone at the bottom.
-    let folded = crate::app::visible_transcript(src.iter(), false, false, false, &active);
+    let folded = crate::app::visible_transcript(src.iter(), &filter(false, false, false), &active);
     assert_eq!(folded.len(), 3, "{folded:?}");
     assert_eq!(folded[0], "start");
     assert!(folded[1].contains("工具 ×2 (✓2)"), "{folded:?}");
@@ -3255,7 +3253,7 @@ fn visible_transcript_with_active_tool_and_subagent() {
     }];
     let sub_src: Vec<String> = vec!["start".into(), "▸ Task audit codebase".into()];
     let sub_folded =
-        crate::app::visible_transcript(sub_src.iter(), false, false, false, &sub_active);
+        crate::app::visible_transcript(sub_src.iter(), &filter(false, false, false), &sub_active);
     assert_eq!(sub_folded.len(), 2, "{sub_folded:?}");
     assert!(
         sub_folded[1].contains("▸ [subagent] Task: audit codebase (5s)"),
@@ -4053,13 +4051,7 @@ fn transcript_perf_report() {
     let width = 100;
 
     // Warm up
-    let _ = crate::app::visible_transcript(
-        lines.iter(),
-        app.show_thoughts,
-        app.show_tools,
-        app.show_long,
-        &[],
-    );
+    let _ = crate::app::visible_transcript(lines.iter(), &app.transcript_filter(), &[]);
     let _ = crate::draw::build_transcript_lines(&app, &id, width);
 
     let runs = 11;
@@ -4069,13 +4061,7 @@ fn transcript_perf_report() {
 
     for _ in 0..runs {
         let t0 = std::time::Instant::now();
-        let vis = crate::app::visible_transcript(
-            lines.iter(),
-            app.show_thoughts,
-            app.show_tools,
-            app.show_long,
-            &[],
-        );
+        let vis = crate::app::visible_transcript(lines.iter(), &app.transcript_filter(), &[]);
         let elapsed_vis = t0.elapsed();
         vis_durations.push(elapsed_vis);
         std::hint::black_box(&vis);
@@ -8881,7 +8867,7 @@ fn visible_transcript_folds_long_prompts_and_shell_output() {
     src.push("```".into());
     src.push("[exit 0]".into());
 
-    let folded = crate::app::visible_transcript(src.iter(), false, false, false, &[]);
+    let folded = crate::app::visible_transcript(src.iter(), &filter(false, false, false), &[]);
     assert_eq!(folded.len(), 5, "{folded:?}");
     assert!(folded[0].starts_with("» [coord] ⋯ "), "{folded:?}");
     assert!(folded[0].contains("21"), "{folded:?}");
@@ -8891,7 +8877,7 @@ fn visible_transcript_folds_long_prompts_and_shell_output() {
     assert!(folded[3].contains("23"), "{folded:?}");
     assert_eq!(folded[4], "[exit 0]");
 
-    let full = crate::app::visible_transcript(src.iter(), false, false, true, &[]);
+    let full = crate::app::visible_transcript(src.iter(), &filter(false, false, true), &[]);
     assert_eq!(full, src);
 }
 
@@ -8903,7 +8889,7 @@ fn visible_transcript_keeps_short_and_unterminated_blocks() {
     src.extend((0..20).map(|i| i.to_string()));
     src.push("```".into());
     src.push("not an exit line".into());
-    let out = crate::app::visible_transcript(src.iter(), false, false, false, &[]);
+    let out = crate::app::visible_transcript(src.iter(), &filter(false, false, false), &[]);
     assert_eq!(out, src);
 }
 
@@ -8919,4 +8905,75 @@ fn shift_u_toggles_long_messages() {
     assert!(app.show_long);
     handle_key(&mut app, &mut w, key).unwrap();
     assert!(!app.show_long);
+}
+
+fn filter(show_thoughts: bool, show_tools: bool, show_long: bool) -> crate::app::TranscriptFilter {
+    crate::app::TranscriptFilter {
+        show_thoughts,
+        show_tools,
+        show_long,
+    }
+}
+
+fn shell_transcript(output: &[&str]) -> Vec<String> {
+    let mut src: Vec<String> = vec!["❯ ! cat README.md".into(), "```text".into()];
+    src.extend(output.iter().map(|l| l.to_string()));
+    src.extend((0..20).map(|i| format!("row {i}")));
+    src.push("```".into());
+    src.push("[exit 0]".into());
+    src
+}
+
+#[test]
+fn visible_transcript_folds_shell_output_containing_fences() {
+    for inner in [
+        &["```", "code", "```"][..],
+        &["```bash", "ls", "```"],
+        &["```text", "x", "```"],
+        &["```"],
+    ] {
+        let src = shell_transcript(inner);
+        let out = crate::app::visible_transcript(src.iter(), &filter(false, false, false), &[]);
+        assert_eq!(out.len(), 3, "{inner:?}: {out:?}");
+        assert_eq!(out[2], "[exit 0]");
+    }
+}
+
+#[test]
+fn shell_block_len_stops_at_next_prompt() {
+    let src: Vec<String> = ["```text", "a", "```", "❯ next", "```", "[exit 0]"]
+        .map(String::from)
+        .into();
+    assert_eq!(crate::app::shell_block_len(src.iter()), 0);
+    assert_eq!(crate::app::shell_block_len(src[..0].iter()), 0);
+}
+
+#[test]
+fn safe_boundary_does_not_split_shell_output_containing_fences() {
+    let src = shell_transcript(&["```bash", "ls", "", "```", ""]);
+    let end = src.len();
+    let mut buf: std::collections::VecDeque<String> = src.into();
+    buf.extend(["after".to_string(), "tail".to_string()]);
+    let boundary = crate::draw::find_safe_boundary(&buf);
+    assert!(boundary <= 1 || boundary >= end, "boundary {boundary}");
+}
+
+#[test]
+fn clipboard_furl_output_accepts_only_local_images() {
+    use crate::clipboard_image::furl_image;
+    let dir = std::env::temp_dir().join(ertangle_core::new_id("t123furl"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let img = dir.join("my shot.png");
+    std::fs::write(&img, PNG_HEAD).unwrap();
+    let txt = dir.join("note.png");
+    std::fs::write(&txt, "not an image").unwrap();
+    let line = |p: &std::path::Path| format!("{}\n", p.display()).into_bytes();
+
+    assert_eq!(furl_image(&line(&img)), Some(img.clone()));
+    assert_eq!(furl_image(&line(&txt)), None);
+    assert_eq!(furl_image(&line(&dir.join("missing.png"))), None);
+    assert_eq!(furl_image(b"relative.png\n"), None);
+    assert_eq!(furl_image(b""), None);
+    assert_eq!(furl_image(&[0xFF, 0xFE]), None);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -3223,9 +3223,10 @@
     }
 
     // Splits agent text around `!` / `!!` shell output (a text fence followed by `[exit N]`)
-    // so that only over-long shell blocks are folded.
+    // so that only over-long shell blocks are folded. The output may contain fences of its own,
+    // so only a bare fence directly before `[exit ` closes the block.
     function renderAgentContent(text) {
-      const shell = /^```text\n(?:(?!```text$)[^\n]*\n)*?```\n\[exit [^\]\n]*\]$/gm;
+      const shell = /^```text\n(?:[^\n]*\n)*?```\n\[exit [^\]\n]*\]$/gm;
       const bubble = html => `<div class="turn-bubble bubble-agent">${html}</div>`;
       const plain = part => part.trim() ? bubble(`<div class="bubble-content">${renderSimpleMarkdown(part.trim())}</div>`) : "";
       let html = "";
