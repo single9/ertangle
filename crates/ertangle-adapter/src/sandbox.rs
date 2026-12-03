@@ -1,6 +1,6 @@
 //! Unified outer OS sandbox wrapper (`bwrap` on Linux, `sandbox-exec` on macOS).
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use ertangle_core::AgentKind;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -294,7 +294,7 @@ pub fn wrap_command(
     #[cfg(target_os = "linux")]
     {
         if !is_bwrap_usable() {
-            bail!(
+            anyhow::bail!(
                 "outer sandbox ({}) requested, but bwrap is unavailable or blocked by userns restrictions",
                 spec.mode.id()
             );
@@ -321,7 +321,7 @@ pub fn wrap_command(
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = (prog, args);
-        bail!(
+        anyhow::bail!(
             "outer sandbox ({}) is not supported on this OS",
             spec.mode.id()
         )

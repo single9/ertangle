@@ -552,6 +552,10 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
     fs::create_dir_all(state_dir())?;
 
     let shared = Shared::restore(&log_path(), policy, default_cwd, auth_token)?;
+    {
+        let sh = shared.clone();
+        std::thread::spawn(move || sh.refresh_auth_statuses());
+    }
     let keep_awake = opts.keep_awake.unwrap_or_else(|| cfg.power.keep_awake());
     *lock(&shared.wake_lock) = crate::power::WakeLock::acquire(keep_awake);
 
