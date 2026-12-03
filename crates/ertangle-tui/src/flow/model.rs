@@ -290,6 +290,7 @@ mod tests {
             created_by: None,
             depends_on: deps.iter().map(|d| d.to_string()).collect(),
             project_root: None,
+            contract: None,
             updated_ms: 0,
         }
     }

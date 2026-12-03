@@ -11,6 +11,7 @@
 
 mod bus;
 mod compact;
+pub(crate) mod contract;
 pub use bus::BusGuard;
 use bus::*;
 mod client;

@@ -308,6 +308,34 @@ pub fn tool_definitions() -> Vec<Value> {
                         "type": "array",
                         "items": { "type": "string" },
                         "description": "Ids of prerequisite tasks (must exist). The task stays blocked until all of them are done."
+                    },
+                    "contract": {
+                        "type": "object",
+                        "description": "Optional deterministic completion contract enforced when transitioning to `review` or `done`.",
+                        "properties": {
+                            "allowed_paths": {
+                                "type": "array",
+                                "items": { "type": "string" },
+                                "description": "Repo-relative glob patterns of allowed modified files (empty = unrestricted)"
+                            },
+                            "forbidden_paths": {
+                                "type": "array",
+                                "items": { "type": "string" },
+                                "description": "Repo-relative glob patterns of forbidden modified files"
+                            },
+                            "verify_cmd": {
+                                "type": "string",
+                                "description": "Verification command (\"check\" / \"ertangle check\" for agents; custom shell commands restricted to human-created tasks)"
+                            },
+                            "max_diff_lines": {
+                                "type": "integer",
+                                "description": "Maximum allowed total changed lines (added + removed)"
+                            },
+                            "require_clean_tree": {
+                                "type": "boolean",
+                                "description": "Require clean git working tree (excluding .ertangle/)"
+                            }
+                        }
                     }
                 },
                 "required": ["title"]
@@ -457,13 +485,31 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "ertangle_status",
-            "description": "Update your short progress status shown in the TUI.",
+            "description": "Update your short progress status shown in the TUI, and optionally record structured handoff checkpoint fields.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "text": {
                         "type": "string",
                         "description": "Short progress text, e.g. \"running unit tests\""
+                    },
+                    "verified_facts": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Verified facts to record in the session checkpoint"
+                    },
+                    "ruled_out": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Ruled-out hypotheses or dead ends to record in the session checkpoint"
+                    },
+                    "next_step": {
+                        "type": "string",
+                        "description": "Immediate next step for handoff continuity"
+                    },
+                    "replace_checkpoint": {
+                        "type": "boolean",
+                        "description": "If true, replace verified_facts/ruled_out lists instead of appending"
                     }
                 },
                 "required": ["text"]
@@ -922,6 +968,12 @@ where
                         .collect()
                 })
                 .unwrap_or_default();
+            let contract: Option<ertangle_core::TaskContract> = match args.get("contract") {
+                Some(v) if !v.is_null() => Some(
+                    serde_json::from_value(v.clone()).context("invalid `contract` parameter")?,
+                ),
+                _ => None,
+            };
 
             let frame = roundtrip(&Request::TaskCreate {
                 title,
@@ -930,6 +982,7 @@ where
                 created_by: Some(session.to_string()),
                 depends_on,
                 project_root: None,
+                contract,
             })?;
             let note = match frame {
                 Frame::Ok { note } => note.unwrap_or_default(),
@@ -1064,6 +1117,7 @@ where
                     created_by: Some(session.to_string()),
                     depends_on: depends_on.clone(),
                     project_root: None,
+                    contract: None,
                 }) {
                     let tid = extract_prefixed_id(&task_note, "task_")
                         .unwrap_or(&task_note)
@@ -1201,6 +1255,39 @@ where
                 session: session.to_string(),
                 note: text,
             })?;
+
+            let verified_facts: Option<Vec<String>> = args
+                .get("verified_facts")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|item| item.as_str().map(ToString::to_string))
+                        .collect()
+                });
+            let ruled_out: Option<Vec<String>> =
+                args.get("ruled_out").and_then(|v| v.as_array()).map(|arr| {
+                    arr.iter()
+                        .filter_map(|item| item.as_str().map(ToString::to_string))
+                        .collect()
+                });
+            let next_step: Option<String> = args
+                .get("next_step")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string);
+            let replace = args
+                .get("replace_checkpoint")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+
+            if verified_facts.is_some() || ruled_out.is_some() || next_step.is_some() || replace {
+                roundtrip(&Request::CheckpointUpdate {
+                    session: session.to_string(),
+                    verified_facts,
+                    ruled_out,
+                    next_step,
+                    replace,
+                })?;
+            }
             Ok(json!({ "ok": true }))
         }
 
@@ -1538,6 +1625,7 @@ mod task_list_tests {
             created_by: None,
             depends_on: deps.iter().map(|d| d.to_string()).collect(),
             project_root: None,
+            contract: None,
             updated_ms: 0,
         }
     }
@@ -1875,6 +1963,7 @@ mod merge_strategy_tests {
             created_by: created_by.map(String::from),
             depends_on: Vec::new(),
             project_root: project_root.map(String::from),
+            contract: None,
             updated_ms: 0,
         };
 
@@ -2133,5 +2222,117 @@ mod merge_strategy_tests {
         .unwrap();
         assert_eq!(peers["peers"][0]["auth_state"], "expired");
         assert_eq!(peers["peers"][0]["unavailable_reason"], "auth expired");
+    }
+
+    #[test]
+    fn ertangle_task_create_and_status_checkpoint_roundtrip_and_schema() {
+        let tools = tool_definitions();
+        let create_schema = tools
+            .iter()
+            .find(|t| t["name"] == "ertangle_task_create")
+            .expect("ertangle_task_create schema");
+        assert!(
+            create_schema["inputSchema"]["properties"]
+                .get("contract")
+                .is_some(),
+            "ertangle_task_create schema must expose contract"
+        );
+        let status_schema = tools
+            .iter()
+            .find(|t| t["name"] == "ertangle_status")
+            .expect("ertangle_status schema");
+        for field in [
+            "verified_facts",
+            "ruled_out",
+            "next_step",
+            "replace_checkpoint",
+        ] {
+            assert!(
+                status_schema["inputSchema"]["properties"]
+                    .get(field)
+                    .is_some(),
+                "ertangle_status schema must expose {field}"
+            );
+        }
+
+        let mut captured_contract = None;
+        let create_res = call_tool_with(
+            "ses_coord",
+            "ertangle_task_create",
+            &json!({
+                "title": "Contracted task",
+                "contract": {
+                    "allowed_paths": ["crates/ertangle-core/**"],
+                    "forbidden_paths": ["**/secret*"],
+                    "verify_cmd": "check",
+                    "max_diff_lines": 120,
+                    "require_clean_tree": true
+                }
+            }),
+            |req| match req {
+                Request::TaskCreate { contract, .. } => {
+                    captured_contract = contract.clone();
+                    Ok(Frame::Ok {
+                        note: Some("已建立任務 task_c1".into()),
+                    })
+                }
+                other => anyhow::bail!("unexpected request: {other:?}"),
+            },
+        )
+        .unwrap();
+        assert_eq!(create_res["id"], json!("task_c1"));
+        let c = captured_contract.expect("contract forwarded");
+        assert_eq!(c.allowed_paths, vec!["crates/ertangle-core/**"]);
+        assert_eq!(c.verify_cmd.as_deref(), Some("check"));
+        assert_eq!(c.max_diff_lines, Some(120));
+        assert!(c.require_clean_tree);
+
+        let mut sent_note = None;
+        let mut sent_checkpoint = None;
+        let status_res = call_tool_with(
+            "ses_worker",
+            "ertangle_status",
+            &json!({
+                "text": "running tests",
+                "verified_facts": ["core compiles"],
+                "ruled_out": ["not a serde issue"],
+                "next_step": "finish daemon tests",
+                "replace_checkpoint": true
+            }),
+            |req| match req {
+                Request::SessionNote { note, .. } => {
+                    sent_note = Some(note.clone());
+                    Ok(Frame::Ok { note: None })
+                }
+                Request::CheckpointUpdate {
+                    verified_facts,
+                    ruled_out,
+                    next_step,
+                    replace,
+                    ..
+                } => {
+                    sent_checkpoint = Some((
+                        verified_facts.clone(),
+                        ruled_out.clone(),
+                        next_step.clone(),
+                        *replace,
+                    ));
+                    Ok(Frame::Ok { note: None })
+                }
+                other => anyhow::bail!("unexpected request: {other:?}"),
+            },
+        )
+        .unwrap();
+        assert_eq!(status_res["ok"], json!(true));
+        assert_eq!(sent_note.as_deref(), Some("running tests"));
+        assert_eq!(
+            sent_checkpoint,
+            Some((
+                Some(vec!["core compiles".into()]),
+                Some(vec!["not a serde issue".into()]),
+                Some("finish daemon tests".into()),
+                true,
+            ))
+        );
     }
 }

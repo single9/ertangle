@@ -58,6 +58,7 @@ pub(crate) fn cmd_task_create(
         created_by,
         depends_on,
         project_root: None,
+        contract: None,
     })?;
     if let Frame::Ok { note: Some(n) } = frame {
         println!("{n}");

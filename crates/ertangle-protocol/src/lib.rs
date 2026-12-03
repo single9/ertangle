@@ -322,6 +322,8 @@ pub enum Request {
         depends_on: Vec<TaskId>,
         #[serde(default)]
         project_root: Option<String>,
+        #[serde(default)]
+        contract: Option<ertangle_core::TaskContract>,
     },
     TaskUpdate {
         id: TaskId,
@@ -344,6 +346,18 @@ pub enum Request {
     SessionNote {
         session: SessionId,
         note: String,
+    },
+    /// Update a session's structured handoff checkpoint.
+    CheckpointUpdate {
+        session: SessionId,
+        #[serde(default)]
+        verified_facts: Option<Vec<String>>,
+        #[serde(default)]
+        ruled_out: Option<Vec<String>>,
+        #[serde(default)]
+        next_step: Option<String>,
+        #[serde(default)]
+        replace: bool,
     },
     /// Share an artifact (file, branch, or diff).
     ArtifactShare {

@@ -8,9 +8,11 @@
 //! * Events are serializable, persistable, and replayable, enabling TUIs to rebuild views seamlessly after disconnects.
 
 pub mod auth;
+pub mod contract;
 pub mod i18n;
 
 pub use auth::{AuthState, AuthStatus};
+pub use contract::{CheckSnapshot, SessionCheckpoint, TaskContract};
 
 /// Package version with short git commit hash when available.
 pub const VERSION_WITH_HASH: &str = env!("ERTANGLE_VERSION_WITH_HASH");
@@ -576,6 +578,8 @@ pub struct Task {
     pub depends_on: Vec<TaskId>,
     #[serde(default)]
     pub project_root: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract: Option<TaskContract>,
     pub updated_ms: u64,
 }
 
@@ -1022,6 +1026,11 @@ pub enum Event {
         session: SessionId,
         items: Vec<String>,
     },
+    /// Session structured checkpoint updated.
+    CheckpointUpdated {
+        session: SessionId,
+        checkpoint: SessionCheckpoint,
+    },
 }
 
 /// Event + sequence number + timestamp; unit of external communication (socket / log).
@@ -1105,6 +1114,9 @@ pub struct State {
     /// Last bus message id already delivered to each session (session ID -> message ID).
     #[serde(default)]
     pub inbox_cursors: BTreeMap<SessionId, String>,
+    /// Structured handoff checkpoints per session.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub checkpoints: BTreeMap<SessionId, SessionCheckpoint>,
 }
 
 impl Default for State {
@@ -1125,6 +1137,7 @@ impl Default for State {
             auth_statuses: BTreeMap::new(),
             queues: BTreeMap::new(),
             inbox_cursors: BTreeMap::new(),
+            checkpoints: BTreeMap::new(),
         }
     }
 }
@@ -1591,6 +1604,16 @@ impl State {
                     self.queues.remove(session);
                 } else {
                     self.queues.insert(session.clone(), items.clone());
+                }
+            }
+            Event::CheckpointUpdated {
+                session,
+                checkpoint,
+            } => {
+                if checkpoint.is_empty() {
+                    self.checkpoints.remove(session);
+                } else {
+                    self.checkpoints.insert(session.clone(), checkpoint.clone());
                 }
             }
         }
@@ -3447,6 +3470,7 @@ pub(crate) mod tests {
                     created_by: Some("root".into()),
                     depends_on: vec![],
                     project_root: None,
+                    contract: None,
                     updated_ms: 0,
                 },
             },
@@ -4030,6 +4054,7 @@ mod archive_retention_tests {
         let task: Task = serde_json::from_str(legacy_json).unwrap();
         assert_eq!(task.id, "task_legacy");
         assert_eq!(task.project_root, None);
+        assert_eq!(task.contract, None);
 
         let mut st = State::new();
         st.apply(&rec(1, 10, Event::TaskChanged { task }));
@@ -4063,5 +4088,45 @@ mod archive_retention_tests {
         st.apply(&rec(6, 12345, Event::AuthUpdated { auth: auth.clone() }));
         assert_eq!(st.seq, 6);
         assert_eq!(st.auth_statuses.get("codex"), Some(&auth));
+    }
+
+    #[test]
+    fn state_deserializes_legacy_without_checkpoints_and_replays_checkpoint_updated() {
+        let mut legacy_val = serde_json::to_value(State::new()).unwrap();
+        legacy_val.as_object_mut().unwrap().remove("checkpoints");
+        let mut st: State = serde_json::from_value(legacy_val).unwrap();
+        assert!(st.checkpoints.is_empty());
+
+        let cp = SessionCheckpoint {
+            verified_facts: vec!["cargo test passes".into()],
+            ruled_out: vec!["not a network issue".into()],
+            next_step: Some("implement handler".into()),
+            last_check: Some(CheckSnapshot {
+                cmd: "check".into(),
+                passed: true,
+                summary: "ok".into(),
+                ts: 100,
+            }),
+            updated_ms: 100,
+        };
+        st.apply(&rec(
+            1,
+            100,
+            Event::CheckpointUpdated {
+                session: "s1".into(),
+                checkpoint: cp.clone(),
+            },
+        ));
+        assert_eq!(st.checkpoints.get("s1"), Some(&cp));
+
+        st.apply(&rec(
+            2,
+            200,
+            Event::CheckpointUpdated {
+                session: "s1".into(),
+                checkpoint: SessionCheckpoint::default(),
+            },
+        ));
+        assert!(!st.checkpoints.contains_key("s1"));
     }
 }
