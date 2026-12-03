@@ -211,6 +211,9 @@ impl Shared {
     pub(crate) fn spawn_sweeper(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
         std::thread::spawn(move || {
+            if let Some(sh) = weak.upgrade() {
+                sh.refresh_auth_statuses();
+            }
             std::thread::sleep(FIRST_SWEEP_DELAY);
             while let Some(sh) = weak.upgrade() {
                 sh.run_sweep();
