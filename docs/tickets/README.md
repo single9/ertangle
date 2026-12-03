@@ -127,7 +127,7 @@
 | [T119](T119-auto-fold-long-messages.md) | 自動摺疊過長的訊息與 shell 輸出 (TUI 與 Web UI) (已完成) | P2 | T118 |
 | [T120](T120-clipboard-image-cross-platform.md) | 跨平台 TUI 剪貼簿圖片貼上與 macOS `pbcopy` 支援 (已完成) | P2 | T52 |
 | [T121](T121-native-subagent-visibility.md) | 在 `Space s p` 顯示 agent 原生 subagent (名稱正規化與非同步啟動狀態) | P2 | — |
-| [T122](T122-shell-history-review-fixes.md) | T118 審查修正：`!!` 附件遺失、淘汰執行中紀錄、先 redact 再截斷 | P1 | T118 |
+| [T122](T122-shell-history-review-fixes.md) | T118 審查修正：`!!` 附件遺失、淘汰執行中紀錄、先 redact 再截斷 (已完成) | P1 | T118 |
 | [T123](T123-fold-clipboard-review-fixes.md) | T119 / T120 審查修正：摺疊判斷、macOS 剪貼簿、TUI 重構 | P2 | T119, T120 |
 
 ## Language convention

@@ -127,6 +127,23 @@ impl std::str::FromStr for MergeStrategy {
     }
 }
 
+/// Filters and bounds for [`Request::ShellHistory`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellHistoryQuery {
+    /// Target session id or label; `None` queries all sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
+    /// Optional specific shell execution id (e.g. `sh_...`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Maximum number of recent entries to return.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+    /// Maximum number of tail lines of output per entry (`Some(0)` omits output).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail_lines: Option<usize>,
+}
+
 /// client -> daemon.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -165,20 +182,7 @@ pub enum Request {
         attach_to_prompt: bool,
     },
     /// Query bounded in-memory history of user `!` / `!!` shell executions (with redacted tail output).
-    ShellHistory {
-        /// Target session id or label; `None` queries all sessions.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        session: Option<SessionId>,
-        /// Optional specific shell execution id (e.g. `sh_...`).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        /// Maximum number of recent entries to return.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        limit: Option<usize>,
-        /// Maximum number of tail lines of output per entry (`Some(0)` omits output).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tail_lines: Option<usize>,
-    },
+    ShellHistory(ShellHistoryQuery),
     /// Clear a session's pending prompt queue.
     QueueClear {
         session: SessionId,
@@ -670,23 +674,32 @@ mod tests {
 
     #[test]
     fn shell_history_request_and_frame_serde_roundtrip() {
-        let req = Request::ShellHistory {
+        let query = ShellHistoryQuery {
             session: Some("ses_1".into()),
             id: Some("sh_abc".into()),
             limit: Some(5),
             tail_lines: Some(20),
         };
-        let line = encode_line(&req).unwrap();
-        let back: Request = decode_line(line.trim()).unwrap();
-        assert!(matches!(
-            back,
-            Request::ShellHistory {
-                session: Some(ref s),
-                id: Some(ref id),
-                limit: Some(5),
-                tail_lines: Some(20),
-            } if s == "ses_1" && id == "sh_abc"
-        ));
+        let line = encode_line(&Request::ShellHistory(query.clone())).unwrap();
+        // The wire format must stay flat so older clients and daemons interoperate.
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(line.trim()).unwrap(),
+            serde_json::json!({
+                "op": "shell_history",
+                "session": "ses_1",
+                "id": "sh_abc",
+                "limit": 5,
+                "tail_lines": 20,
+            })
+        );
+        match decode_line::<Request>(line.trim()).unwrap() {
+            Request::ShellHistory(back) => assert_eq!(back, query),
+            other => panic!("expected ShellHistory request, got {other:?}"),
+        }
+        match decode_line::<Request>(r#"{"op":"shell_history"}"#).unwrap() {
+            Request::ShellHistory(back) => assert_eq!(back, ShellHistoryQuery::default()),
+            other => panic!("expected ShellHistory request, got {other:?}"),
+        }
 
         let entry = ShellExecEntry {
             id: "sh_abc".into(),

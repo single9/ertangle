@@ -11,10 +11,10 @@ use anyhow::bail;
 
 use ertangle_adapter::{spawn as spawn_adapter, AgentEvent, SessionSpec};
 use ertangle_core::{
-    now_millis, Artifact, BusMessage, Cost, Decision, Event, MsgKind, Role, Session, SessionStatus,
-    Target, Task, TaskStatus,
+    now_millis, redact_secrets, Artifact, BusMessage, Cost, Decision, Event, MsgKind, Role,
+    Session, SessionStatus, Target, Task, TaskStatus,
 };
-use ertangle_protocol::{Frame, ParentChange, ShellExecStatus, SpawnRequest};
+use ertangle_protocol::{Frame, ParentChange, ShellExecStatus, ShellHistoryQuery, SpawnRequest};
 use tr::tr;
 
 use crate::config;
@@ -1093,10 +1093,17 @@ pub(crate) fn handle_prompt(
     for a in &mut clean_attachments {
         a.raw_prompt = None;
     }
-    let text = match lock(&shared.shell_history).take_pending_prompt_prefix(&sid) {
+    // Taken up front so concurrent prompts cannot both attach it; restored if this one is rejected.
+    let pending = lock(&shared.shell_history).take_pending_prompt(&sid);
+    let text = match pending.as_ref().map(|p| p.prefix()) {
         Some(prefix) if text.trim().is_empty() => prefix,
         Some(prefix) => format!("{prefix}\n\n{text}"),
         None => text,
+    };
+    let restore_pending = || {
+        if let Some(pending) = pending {
+            lock(&shared.shell_history).restore_pending_prompt(pending);
+        }
     };
 
     if queue {
@@ -1142,6 +1149,7 @@ pub(crate) fn handle_prompt(
                     )));
                 }
                 Err(msg) => {
+                    restore_pending();
                     let _ = reply.send(Frame::error(msg));
                 }
             }
@@ -1154,6 +1162,7 @@ pub(crate) fn handle_prompt(
             let _ = reply.send(Frame::ok());
         }
         Err(e) => {
+            restore_pending();
             let _ = reply.send(Frame::error(tr!("送 prompt 失敗：{e}", e = e)));
         }
     }
@@ -1168,6 +1177,8 @@ const EXEC_MAX_LINES: usize = 200;
 /// Result of a shell command run in a session's working directory.
 pub(crate) struct ShellOutcome {
     pub(crate) output: String,
+    /// `output` redacted before truncation, for history and prompt attachments.
+    pub(crate) redacted_output: String,
     /// Exit code as text, or `timeout` / `?` when unavailable.
     pub(crate) code: String,
     /// Numeric exit code when the process exited normally.
@@ -1204,7 +1215,7 @@ fn truncate_shell_output(mut text: String) -> String {
 }
 
 /// Drain a child pipe into a byte vector while optionally mirroring chunks into `live_buf`.
-fn drain_pipe(pipe: Option<impl Read>, live_buf: Option<LiveOutputBuffer>) -> Vec<u8> {
+pub(crate) fn drain_pipe(pipe: Option<impl Read>, live_buf: Option<LiveOutputBuffer>) -> Vec<u8> {
     let mut bytes = Vec::new();
     let Some(mut pipe) = pipe else {
         return bytes;
@@ -1264,6 +1275,7 @@ pub(crate) fn run_shell_in_timeout_with_live(
         Err(e) => {
             return ShellOutcome {
                 output: String::new(),
+                redacted_output: String::new(),
                 code: "?".into(),
                 exit_code: None,
                 timed_out: false,
@@ -1310,7 +1322,10 @@ pub(crate) fn run_shell_in_timeout_with_live(
         }
         combined.extend_from_slice(&err_bytes);
     }
-    let output = truncate_shell_output(String::from_utf8_lossy(&combined).into_owned());
+    let combined = String::from_utf8_lossy(&combined).into_owned();
+    // Redact first: a secret split by truncation would no longer match.
+    let redacted_output = truncate_shell_output(redact_secrets(&combined));
+    let output = truncate_shell_output(combined);
     let exit_code = if timed_out {
         None
     } else {
@@ -1325,6 +1340,7 @@ pub(crate) fn run_shell_in_timeout_with_live(
     };
     ShellOutcome {
         output,
+        redacted_output,
         code,
         exit_code,
         timed_out,
@@ -1419,7 +1435,7 @@ pub(crate) fn handle_exec(
             status,
             outcome.exit_code,
             &outcome.code,
-            &outcome.output,
+            &outcome.redacted_output,
         );
         shared.emit(Event::Output {
             session: exec_sid,
@@ -1449,20 +1465,14 @@ pub(crate) fn handle_exec(
 pub(crate) fn handle_shell_history(
     shared: &Arc<Shared>,
     reply: &ClientTx,
-    session: Option<String>,
-    id: Option<String>,
-    limit: Option<usize>,
-    tail_lines: Option<usize>,
+    mut query: ShellHistoryQuery,
 ) {
-    let resolved_session = session
+    query.session = query
+        .session
         .filter(|s| !s.is_empty() && s != "*")
         .map(|s| shared.resolve_session(&s));
-    let entries = lock(&shared.shell_history).query(
-        resolved_session.as_deref(),
-        id.as_deref(),
-        limit,
-        tail_lines,
-    );
+    let entries = lock(&shared.shell_history).query(&query);
+    // A send error only means the querying client disconnected; nobody is left to tell.
     let _ = reply.send(Frame::ShellHistory { entries });
 }
 

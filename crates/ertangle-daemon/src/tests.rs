@@ -169,6 +169,7 @@ struct MockCtl {
     inputs: Arc<Mutex<Vec<String>>>,
     wakes: Arc<Mutex<usize>>,
     cancels: Arc<Mutex<usize>>,
+    fail_send: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl MockCtl {
@@ -188,6 +189,9 @@ impl MockCtl {
 
 impl AgentControl for MockCtl {
     fn send_input(&self, text: &str) -> Result<()> {
+        if self.fail_send.load(std::sync::atomic::Ordering::SeqCst) {
+            anyhow::bail!("mock send failure");
+        }
         self.inputs.lock().unwrap().push(text.to_string());
         Ok(())
     }
@@ -4045,6 +4049,7 @@ fn kill_bg_proc_refuses_non_descendant_and_terminates_real_child() {
         inputs: Arc::new(Mutex::new(Vec::new())),
         wakes: Arc::new(Mutex::new(0)),
         cancels: Arc::new(Mutex::new(0)),
+        fail_send: Default::default(),
     };
     add_session(&shared, "s1", "w1", SessionStatus::Idle, ctl.as_ctl(), &cwd);
 
@@ -5505,12 +5510,12 @@ fn shell_history_records_running_and_finished_commands_with_redaction() {
     let (qtx, qrx) = client_channel(None);
     shared.handle(
         &qtx,
-        Request::ShellHistory {
+        Request::ShellHistory(ertangle_protocol::ShellHistoryQuery {
             session: Some("w/sh".into()),
             id: None,
             limit: Some(5),
             tail_lines: Some(2),
-        },
+        }),
     );
     let entries = match qrx.rx.recv_timeout(Duration::from_secs(2)).unwrap() {
         Frame::ShellHistory { entries } => entries,
@@ -5565,12 +5570,12 @@ fn shell_history_exposes_in_flight_running_command() {
     let (qtx, qrx) = client_channel(None);
     shared.handle(
         &qtx,
-        Request::ShellHistory {
+        Request::ShellHistory(ertangle_protocol::ShellHistoryQuery {
             session: Some("ses_run".into()),
             id: None,
             limit: Some(5),
             tail_lines: Some(10),
-        },
+        }),
     );
     let entries = match qrx.rx.recv_timeout(Duration::from_secs(2)).unwrap() {
         Frame::ShellHistory { entries } => entries,
@@ -5588,12 +5593,12 @@ fn shell_history_exposes_in_flight_running_command() {
     let (qtx2, qrx2) = client_channel(None);
     shared.handle(
         &qtx2,
-        Request::ShellHistory {
+        Request::ShellHistory(ertangle_protocol::ShellHistoryQuery {
             session: Some("ses_run".into()),
             id: Some(entries[0].id.clone()),
             limit: Some(5),
             tail_lines: Some(10),
-        },
+        }),
     );
     let finished = match qrx2.rx.recv_timeout(Duration::from_secs(2)).unwrap() {
         Frame::ShellHistory { entries } => entries,
@@ -5677,6 +5682,166 @@ fn double_bang_exec_attaches_redacted_output_to_next_prompt_once() {
     assert!(!sent[0].contains("1234567890abcdefghij"), "{}", sent[0]);
     assert!(sent[0].ends_with("please fix this"), "{}", sent[0]);
     assert_eq!(sent[1], "follow up");
+}
+
+/// Run `!! echo kept-output` in `session` and wait for it to finish.
+fn exec_double_bang(shared: &Arc<Shared>, session: &str) {
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::Exec {
+            session: session.into(),
+            command: "echo kept-output".into(),
+            attach_to_prompt: true,
+        },
+    );
+    assert!(matches!(
+        rx.rx.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Frame::Ok { .. }
+    ));
+}
+
+fn prompt_reply(shared: &Arc<Shared>, session: &str, queue: bool) -> Frame {
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::Prompt {
+            session: session.into(),
+            text: "next".into(),
+            attachments: Vec::new(),
+            queue,
+        },
+    );
+    rx.rx.recv_timeout(Duration::from_secs(2)).unwrap()
+}
+
+#[test]
+fn double_bang_attachment_survives_send_failure() {
+    let shared = test_shared();
+    let ctl = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_fail",
+        "w/fail",
+        SessionStatus::Idle,
+        ctl.as_ctl(),
+        &temp_cwd(),
+    );
+    exec_double_bang(&shared, "ses_fail");
+
+    ctl.fail_send
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(matches!(
+        prompt_reply(&shared, "ses_fail", false),
+        Frame::Error { .. }
+    ));
+
+    ctl.fail_send
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(matches!(
+        prompt_reply(&shared, "ses_fail", false),
+        Frame::Ok { .. }
+    ));
+    let sent = ctl.inputs();
+    assert!(sent.last().unwrap().contains("kept-output"), "{sent:?}");
+}
+
+#[test]
+fn double_bang_attachment_survives_full_queue() {
+    let shared = test_shared();
+    add_session(
+        &shared,
+        "ses_full",
+        "w/full",
+        SessionStatus::Busy,
+        MockCtl::default().as_ctl(),
+        &temp_cwd(),
+    );
+    for _ in 0..crate::MAX_QUEUE_LEN {
+        assert!(matches!(
+            prompt_reply(&shared, "ses_full", true),
+            Frame::Ok { .. }
+        ));
+    }
+    exec_double_bang(&shared, "ses_full");
+    assert!(matches!(
+        prompt_reply(&shared, "ses_full", true),
+        Frame::Error { .. }
+    ));
+    let pending = lock(&shared.shell_history)
+        .take_pending_prompt("ses_full")
+        .expect("attachment must remain pending");
+    assert!(pending.prefix().contains("kept-output"));
+}
+
+#[test]
+fn exec_spawn_failure_is_reported_and_recorded() {
+    let shared = test_shared();
+    add_session(
+        &shared,
+        "ses_nul",
+        "w/nul",
+        SessionStatus::Idle,
+        MockCtl::default().as_ctl(),
+        &temp_cwd(),
+    );
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::Exec {
+            session: "ses_nul".into(),
+            // An interior NUL byte makes process spawning fail.
+            command: "echo \0".into(),
+            attach_to_prompt: false,
+        },
+    );
+    assert!(matches!(
+        rx.rx.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Frame::Error { .. }
+    ));
+    let entries = lock(&shared.shell_history).query(&Default::default());
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries[0].status,
+        ertangle_protocol::ShellExecStatus::Failed
+    );
+    assert!(!entries[0].output.is_empty());
+}
+
+#[test]
+fn drain_pipe_keeps_bytes_read_before_error() {
+    struct FailAfterFirst(bool);
+    impl std::io::Read for FailAfterFirst {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if std::mem::replace(&mut self.0, true) {
+                return Err(std::io::Error::other("broken pipe"));
+            }
+            std::io::Read::read(&mut &b"partial"[..], buf)
+        }
+    }
+    let live = crate::shell_history::LiveOutputBuffer::new();
+    let bytes =
+        crate::handlers::session::drain_pipe(Some(FailAfterFirst(false)), Some(live.clone()));
+    assert_eq!(bytes, b"partial");
+    assert_eq!(live.snapshot_redacted_tail(1), "partial");
+}
+
+#[test]
+#[cfg(unix)]
+fn exec_redacts_secret_straddling_output_cap() {
+    // The 64 KB cap falls inside the token, leaving too few characters to match after a cut.
+    let outcome = crate::handlers::session::run_shell_in_timeout(
+        &temp_cwd().to_string_lossy(),
+        "ses_cut",
+        concat!(
+            "head -c 65525 /dev/zero | tr '\\0' ' '; echo gh",
+            "p_",
+            "QQQQQQQQQQQQQQQQQQ"
+        ),
+        Duration::from_secs(10),
+    );
+    assert!(outcome.redacted_output.contains("...(truncated)"));
+    assert!(!outcome.redacted_output.contains("QQQ"));
 }
 
 #[test]

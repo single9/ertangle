@@ -12,7 +12,9 @@ use ertangle_core::{
     AgentKind, ArtifactKind, Decision, MsgKind, PermissionPolicy, Role, SessionId, Target,
     TaskStatus,
 };
-use ertangle_protocol::{Frame, MergeStrategy, Request, SpawnRequest, Transport};
+use ertangle_protocol::{
+    Frame, MergeStrategy, Request, ShellHistoryQuery, SpawnRequest, Transport,
+};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 
@@ -1387,23 +1389,9 @@ where
         }
 
         "ertangle_shell_history" => {
-            let target_session = match args["session"].as_str() {
-                Some("*") => None,
-                Some(s) if !s.is_empty() => Some(s.to_string()),
-                _ => Some(session.to_string()),
-            };
-            let id = args["id"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
-            let limit = args["limit"].as_u64().map(|n| n as usize);
-            let tail_lines = args["tail_lines"].as_u64().map(|n| n as usize);
-            match roundtrip(&Request::ShellHistory {
-                session: target_session,
-                id,
-                limit,
-                tail_lines,
-            })? {
+            match roundtrip(&Request::ShellHistory(parse_shell_history_query(
+                args, session,
+            )))? {
                 Frame::ShellHistory { entries } => Ok(json!({ "entries": entries })),
                 other => bail!("unexpected response: {other:?}"),
             }
@@ -1432,9 +1420,56 @@ where
     }
 }
 
+/// Build the `ertangle_shell_history` query: `session` defaults to the caller, `"*"` means all.
+fn parse_shell_history_query(args: &Value, own_session: &str) -> ShellHistoryQuery {
+    let session = match args["session"].as_str() {
+        Some("*") => None,
+        Some(s) if !s.is_empty() => Some(s.to_string()),
+        _ => Some(own_session.to_string()),
+    };
+    let id = args["id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    // Oversized values saturate; the daemon clamps both to its own maximums.
+    let count = |key: &str| {
+        args[key]
+            .as_u64()
+            .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
+    };
+    ShellHistoryQuery {
+        session,
+        id,
+        limit: count("limit"),
+        tail_lines: count("tail_lines"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_history_query_parses_session_scope_and_counts() {
+        let own = parse_shell_history_query(&json!({}), "ses_me");
+        assert_eq!(own.session.as_deref(), Some("ses_me"));
+        assert_eq!((own.id, own.limit, own.tail_lines), (None, None, None));
+
+        let empty = parse_shell_history_query(&json!({"session": "", "id": ""}), "ses_me");
+        assert_eq!(empty.session.as_deref(), Some("ses_me"));
+        assert_eq!(empty.id, None);
+
+        let all = parse_shell_history_query(
+            &json!({"session": "*", "id": "sh_1", "limit": 3, "tail_lines": 0}),
+            "ses_me",
+        );
+        assert_eq!(all.session, None);
+        assert_eq!(all.id.as_deref(), Some("sh_1"));
+        assert_eq!((all.limit, all.tail_lines), (Some(3), Some(0)));
+
+        let bad = parse_shell_history_query(&json!({"limit": -1, "tail_lines": "5"}), "ses_me");
+        assert_eq!((bad.limit, bad.tail_lines), (None, None));
+    }
 
     #[test]
     fn mcp_initialize_and_tools_list() {

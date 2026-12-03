@@ -9,7 +9,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use ertangle_core::{new_id, now_millis, redact_secrets, SessionId};
-use ertangle_protocol::{ShellExecEntry, ShellExecStatus};
+use ertangle_protocol::{ShellExecEntry, ShellExecStatus, ShellHistoryQuery};
 
 /// Maximum number of shell execution records retained in memory across all sessions.
 pub(crate) const SHELL_HISTORY_CAP: usize = 64;
@@ -30,7 +30,14 @@ const ATTACH_MAX_BYTES: usize = 4 * 1024;
 /// Shared bounded byte buffer updated incrementally while a shell command is running.
 #[derive(Clone, Default)]
 pub(crate) struct LiveOutputBuffer {
-    bytes: Arc<Mutex<Vec<u8>>>,
+    state: Arc<Mutex<LiveBytes>>,
+}
+
+#[derive(Default)]
+struct LiveBytes {
+    bytes: Vec<u8>,
+    /// Set once leading bytes have been discarded, so the buffer may start inside a secret.
+    head_cut: bool,
 }
 
 impl LiveOutputBuffer {
@@ -43,22 +50,24 @@ impl LiveOutputBuffer {
         if chunk.is_empty() {
             return;
         }
-        let mut buf = self.bytes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if chunk.len() >= LIVE_CAPTURE_MAX_BYTES {
-            buf.clear();
             let start = chunk.len().saturating_sub(LIVE_CAPTURE_MAX_BYTES);
+            state.head_cut |= start > 0 || !state.bytes.is_empty();
+            state.bytes.clear();
             if let Some(tail) = chunk.get(start..) {
-                buf.extend_from_slice(tail);
+                state.bytes.extend_from_slice(tail);
             }
             return;
         }
-        let total = buf.len().saturating_add(chunk.len());
+        let total = state.bytes.len().saturating_add(chunk.len());
         if total > LIVE_CAPTURE_MAX_BYTES {
             let drop_n = total.saturating_sub(LIVE_CAPTURE_MAX_BYTES);
-            let drain_end = drop_n.min(buf.len());
-            buf.drain(..drain_end);
+            let drain_end = drop_n.min(state.bytes.len());
+            state.bytes.drain(..drain_end);
+            state.head_cut = true;
         }
-        buf.extend_from_slice(chunk);
+        state.bytes.extend_from_slice(chunk);
     }
 
     /// Return the redacted tail (up to `tail_lines`) of the currently buffered output.
@@ -66,12 +75,21 @@ impl LiveOutputBuffer {
         if tail_lines == 0 {
             return String::new();
         }
-        let raw = {
-            let buf = self.bytes.lock().unwrap_or_else(|e| e.into_inner());
-            String::from_utf8_lossy(&buf).into_owned()
+        let (raw, head_cut) = {
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                String::from_utf8_lossy(&state.bytes).into_owned(),
+                state.head_cut,
+            )
         };
-        let redacted = redact_secrets(&raw);
-        tail_lines_str(&redacted, tail_lines)
+        // A secret split by the byte cap loses its prefix and would escape redaction,
+        // so drop the partial token at the head.
+        let whole = if head_cut {
+            raw.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        } else {
+            raw.as_str()
+        };
+        tail_lines_str(&redact_secrets(whole), tail_lines)
     }
 }
 
@@ -101,6 +119,39 @@ struct PendingShellAttachment {
 pub(crate) struct ShellHistory {
     entries: VecDeque<ShellExecRecord>,
     pending_attachments: HashMap<SessionId, VecDeque<PendingShellAttachment>>,
+    /// `!!` commands whose `Running` record was evicted, keyed by execution id, so that
+    /// [`ShellHistory::finish`] can still attach their output.
+    evicted_attach: HashMap<String, (SessionId, String)>,
+}
+
+/// Pending `!!` summaries taken for one prompt; hand back via
+/// [`ShellHistory::restore_pending_prompt`] if the prompt is not accepted.
+pub(crate) struct PendingPrompt {
+    session: SessionId,
+    items: VecDeque<PendingShellAttachment>,
+}
+
+impl PendingPrompt {
+    /// Format the summaries as a prompt prefix.
+    pub(crate) fn prefix(&self) -> String {
+        let mut out = String::from("[Attached shell output]");
+        for item in &self.items {
+            out.push_str("\n$ ");
+            out.push_str(&item.command);
+            out.push_str(" [exit ");
+            out.push_str(&item.code);
+            out.push(']');
+            if !item.output.trim().is_empty() {
+                out.push_str("\n```text\n");
+                out.push_str(&item.output);
+                if !item.output.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str("```");
+            }
+        }
+        out
+    }
 }
 
 impl ShellHistory {
@@ -112,16 +163,7 @@ impl ShellHistory {
         attach_to_prompt: bool,
     ) -> (String, LiveOutputBuffer) {
         if self.entries.len() >= SHELL_HISTORY_CAP {
-            // Prefer evicting the oldest finished record so active running commands stay visible.
-            if let Some(pos) = self
-                .entries
-                .iter()
-                .position(|r| r.status != ShellExecStatus::Running)
-            {
-                let _ = self.entries.remove(pos);
-            } else {
-                let _ = self.entries.pop_front();
-            }
+            self.evict_one();
         }
         let id = new_id("sh");
         let live_buf = LiveOutputBuffer::new();
@@ -140,6 +182,22 @@ impl ShellHistory {
         (id, live_buf)
     }
 
+    /// Drop the oldest finished record, or the oldest running one when none has finished.
+    fn evict_one(&mut self) {
+        let pos = self
+            .entries
+            .iter()
+            .position(|r| r.status != ShellExecStatus::Running)
+            .unwrap_or(0);
+        let Some(rec) = self.entries.remove(pos) else {
+            return;
+        };
+        if rec.status == ShellExecStatus::Running && rec.attach_to_prompt {
+            self.evicted_attach
+                .insert(rec.id, (rec.session, rec.command));
+        }
+    }
+
     /// Mark an execution finished with its redacted output; if `attach_to_prompt` was requested,
     /// queue a bounded redacted summary for the session's next user prompt.
     pub(crate) fn finish(
@@ -151,7 +209,7 @@ impl ShellHistory {
         raw_output: &str,
     ) {
         let redacted_output = redact_secrets(raw_output);
-        let mut attach_info: Option<(SessionId, String)> = None;
+        let mut attach_info = self.evicted_attach.remove(id);
         if let Some(rec) = self.entries.iter_mut().find(|r| r.id == id) {
             rec.status = status;
             rec.exit_code = exit_code;
@@ -165,29 +223,27 @@ impl ShellHistory {
         if let Some((session, command)) = attach_info {
             let summary_output = clamp_tail_for_prompt(&redacted_output);
             let queue = self.pending_attachments.entry(session).or_default();
-            if queue.len() >= MAX_PENDING_ATTACHMENTS {
-                let _ = queue.pop_front();
-            }
             queue.push_back(PendingShellAttachment {
                 command,
                 code: code_label.to_string(),
                 output: summary_output,
             });
+            trim_pending(queue);
         }
     }
 
     /// Query recent shell executions (newest first), optionally filtered by `session` and/or `id`.
-    pub(crate) fn query(
-        &self,
-        session: Option<&str>,
-        id: Option<&str>,
-        limit: Option<usize>,
-        tail_lines: Option<usize>,
-    ) -> Vec<ShellExecEntry> {
-        let limit = limit
+    pub(crate) fn query(&self, query: &ShellHistoryQuery) -> Vec<ShellExecEntry> {
+        let limit = query
+            .limit
             .unwrap_or(DEFAULT_HISTORY_LIMIT)
             .clamp(1, MAX_HISTORY_LIMIT);
-        let tail = tail_lines.unwrap_or(DEFAULT_TAIL_LINES).min(MAX_TAIL_LINES);
+        let tail = query
+            .tail_lines
+            .unwrap_or(DEFAULT_TAIL_LINES)
+            .min(MAX_TAIL_LINES);
+        let session = query.session.as_deref();
+        let id = query.id.as_deref();
         self.entries
             .iter()
             .rev()
@@ -220,30 +276,26 @@ impl ShellHistory {
             .collect()
     }
 
-    /// Drain pending `!!` shell summaries for `session` and format them as a prompt prefix.
-    pub(crate) fn take_pending_prompt_prefix(&mut self, session: &str) -> Option<String> {
-        let items = self.pending_attachments.remove(session)?;
-        if items.is_empty() {
-            return None;
-        }
-        let mut out = String::from("[Attached shell output]");
-        for item in items {
-            out.push_str("\n$ ");
-            out.push_str(&item.command);
-            out.push_str(" [exit ");
-            out.push_str(&item.code);
-            out.push(']');
-            if !item.output.trim().is_empty() {
-                out.push_str("\n```text\n");
-                out.push_str(&item.output);
-                if !item.output.ends_with('\n') {
-                    out.push('\n');
-                }
-                out.push_str("```");
-            }
-        }
-        Some(out)
+    /// Take the pending `!!` shell summaries for `session`, to attach to a prompt.
+    pub(crate) fn take_pending_prompt(&mut self, session: &str) -> Option<PendingPrompt> {
+        let (session, items) = self.pending_attachments.remove_entry(session)?;
+        (!items.is_empty()).then_some(PendingPrompt { session, items })
     }
+
+    /// Put summaries of a rejected prompt back, ahead of any queued since they were taken.
+    pub(crate) fn restore_pending_prompt(&mut self, pending: PendingPrompt) {
+        let queue = self.pending_attachments.entry(pending.session).or_default();
+        for item in pending.items.into_iter().rev() {
+            queue.push_front(item);
+        }
+        trim_pending(queue);
+    }
+}
+
+/// Discard the oldest attachments beyond [`MAX_PENDING_ATTACHMENTS`].
+fn trim_pending(queue: &mut VecDeque<PendingShellAttachment>) {
+    let excess = queue.len().saturating_sub(MAX_PENDING_ATTACHMENTS);
+    queue.drain(..excess);
 }
 
 /// Return at most the last `max_lines` lines of `text`, prepending a truncation notice when lines are omitted.
@@ -278,6 +330,75 @@ fn clamp_tail_for_prompt(redacted: &str) -> String {
 mod tests {
     use super::*;
 
+    fn q(id: Option<&str>, limit: usize, tail_lines: usize) -> ShellHistoryQuery {
+        ShellHistoryQuery {
+            session: Some("ses_1".into()),
+            id: id.map(str::to_string),
+            limit: Some(limit),
+            tail_lines: Some(tail_lines),
+        }
+    }
+
+    fn finish_ok(hist: &mut ShellHistory, id: &str, output: &str) {
+        hist.finish(id, ShellExecStatus::Exited, Some(0), "0", output);
+    }
+
+    #[test]
+    fn evicted_running_double_bang_still_attaches_on_finish() {
+        let mut hist = ShellHistory::default();
+        let (first, _) = hist.start("ses_1".into(), "slow", true);
+        for i in 0..SHELL_HISTORY_CAP {
+            hist.start("ses_1".into(), &format!("busy {i}"), false);
+        }
+        assert!(hist.query(&q(Some(&first), 1, 1)).is_empty());
+        finish_ok(&mut hist, &first, "late-output");
+        let prefix = hist
+            .take_pending_prompt("ses_1")
+            .expect("evicted !! command must still attach")
+            .prefix();
+        assert!(prefix.contains("$ slow"), "{prefix}");
+        assert!(prefix.contains("late-output"), "{prefix}");
+        assert!(hist.evicted_attach.is_empty());
+    }
+
+    #[test]
+    fn restored_attachments_keep_order_and_cap() {
+        let mut hist = ShellHistory::default();
+        let (old, _) = hist.start("ses_1".into(), "old", true);
+        finish_ok(&mut hist, &old, "");
+        let taken = hist.take_pending_prompt("ses_1").expect("pending");
+        let (new, _) = hist.start("ses_1".into(), "new", true);
+        finish_ok(&mut hist, &new, "");
+        hist.restore_pending_prompt(taken);
+        let prefix = hist.take_pending_prompt("ses_1").expect("pending").prefix();
+        assert!(prefix.find("$ old") < prefix.find("$ new"), "{prefix}");
+
+        for i in 0..MAX_PENDING_ATTACHMENTS {
+            let (id, _) = hist.start("ses_1".into(), &format!("a{i}"), true);
+            finish_ok(&mut hist, &id, "");
+        }
+        let taken = hist.take_pending_prompt("ses_1").expect("pending");
+        let (id, _) = hist.start("ses_1".into(), "latest", true);
+        finish_ok(&mut hist, &id, "");
+        hist.restore_pending_prompt(taken);
+        let prefix = hist.take_pending_prompt("ses_1").expect("pending").prefix();
+        assert!(!prefix.contains("$ a0 "), "{prefix}");
+        assert!(prefix.contains("$ latest"), "{prefix}");
+    }
+
+    #[test]
+    fn live_buffer_drops_secret_split_by_byte_cap() {
+        let buf = LiveOutputBuffer::new();
+        let line = concat!("gh", "p_", "QQQQQQQQQQQQQQQQQQ", "\n");
+        buf.append(line.as_bytes());
+        // Overflow by 6 bytes so the cut falls inside the token, past its prefix.
+        let filler = LIVE_CAPTURE_MAX_BYTES - line.len() + 6;
+        buf.append(&vec![b'.'; filler]);
+        let tail = buf.snapshot_redacted_tail(MAX_TAIL_LINES);
+        assert!(!tail.contains("QQQ"), "secret fragment leaked");
+        assert!(tail.contains("..."));
+    }
+
     #[test]
     fn ring_buffer_evicts_oldest_finished_before_running() {
         let mut hist = ShellHistory::default();
@@ -286,9 +407,9 @@ mod tests {
             let (id, _) = hist.start("ses_1".into(), &format!("echo {i}"), false);
             hist.finish(&id, ShellExecStatus::Exited, Some(0), "0", &format!("{i}"));
         }
-        let all = hist.query(Some("ses_1"), None, Some(MAX_HISTORY_LIMIT), Some(10));
+        let all = hist.query(&q(None, MAX_HISTORY_LIMIT, 10));
         assert_eq!(all.len(), MAX_HISTORY_LIMIT);
-        let running = hist.query(Some("ses_1"), Some(&running_id), Some(10), Some(10));
+        let running = hist.query(&q(Some(&running_id), 10, 10));
         assert_eq!(running.len(), 1);
         assert_eq!(running[0].status, ShellExecStatus::Running);
     }
@@ -298,7 +419,7 @@ mod tests {
         let mut hist = ShellHistory::default();
         let (id, buf) = hist.start("ses_1".into(), "curl -H sk-1234567890abcdefghij", false);
         buf.append(b"line1\nsecret ghp_1234567890abcdefghij\nline3\n");
-        let entries = hist.query(Some("ses_1"), Some(&id), Some(10), Some(2));
+        let entries = hist.query(&q(Some(&id), 10, 2));
         assert_eq!(entries.len(), 1);
         assert!(entries[0].command.contains("sk-<REDACTED>"));
         assert!(!entries[0].command.contains("1234567890abcdefghij"));
@@ -313,7 +434,7 @@ mod tests {
         let mut hist = ShellHistory::default();
         let (id, _) = hist.start("ses_1".into(), "echo hi", false);
         hist.finish(&id, ShellExecStatus::Exited, Some(0), "0", "hi\n");
-        let entries = hist.query(Some("ses_1"), Some(&id), Some(10), Some(0));
+        let entries = hist.query(&q(Some(&id), 10, 0));
         assert_eq!(entries.len(), 1);
         assert!(entries[0].output.is_empty());
     }
@@ -332,8 +453,9 @@ mod tests {
             );
         }
         let prefix = hist
-            .take_pending_prompt_prefix("ses_1")
-            .expect("should have pending attachment");
+            .take_pending_prompt("ses_1")
+            .expect("should have pending attachment")
+            .prefix();
         assert!(prefix.contains("[Attached shell output]"));
         assert!(!prefix.contains("cmd_0"), "oldest item should be evicted");
         assert!(prefix.contains("cmd_1"));
@@ -341,7 +463,7 @@ mod tests {
         assert!(prefix.contains("AIza<REDACTED>"));
         assert!(!prefix.contains("AIza123456789012345"));
         assert!(
-            hist.take_pending_prompt_prefix("ses_1").is_none(),
+            hist.take_pending_prompt("ses_1").is_none(),
             "drain must clear pending attachments"
         );
     }

@@ -100,12 +100,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             command,
             attach_to_prompt,
         } => session::handle_exec(shared, reply, session, command, attach_to_prompt),
-        Request::ShellHistory {
-            session,
-            id,
-            limit,
-            tail_lines,
-        } => session::handle_shell_history(shared, reply, session, id, limit, tail_lines),
+        Request::ShellHistory(query) => session::handle_shell_history(shared, reply, query),
         Request::QueueClear { session } => session::handle_queue_clear(shared, reply, session),
         Request::QueuePop { session } => session::handle_queue_pop(shared, reply, session),
         Request::Cancel { session } => session::handle_cancel(shared, reply, session),
