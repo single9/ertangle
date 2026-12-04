@@ -2,7 +2,7 @@
 
 Priority: P2　Scope: `ertangle-core`, `ertangle-protocol`, `ertangle-daemon`, `ertangle-tui`, `docs`　Depends on: T34, T107
 
-Status: needs-triage
+Status: done
 
 ## Problem
 
