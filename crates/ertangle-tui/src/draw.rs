@@ -951,6 +951,7 @@ fn wrap_display(text: &str, width: usize) -> Vec<String> {
 
 /// Question picker: multiline header (header + full question + hint), dim option descriptions below, and custom answer row.
 fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
+    use crate::app::TranscriptFilter;
     use crate::menu::PickStage;
     let Some(p) = app.picker.as_ref() else { return };
     let PickStage::Question {
@@ -2033,7 +2034,20 @@ pub(crate) fn find_safe_boundary(buf: &std::collections::VecDeque<String>) -> us
     let mut in_prompt = false;
     let mut fence_after = Vec::with_capacity(len);
     let mut prompt_after = Vec::with_capacity(len);
-    for l in buf.iter() {
+    // Fences inside shell output do not pair up, so a whole shell block counts as one fence.
+    let mut shell_left = 0usize;
+    for (i, l) in buf.iter().enumerate() {
+        if shell_left == 0 && !in_fence && l == "```text" {
+            shell_left = crate::app::shell_block_len(buf.range(i..));
+        }
+        if shell_left > 0 {
+            shell_left -= 1;
+            // The block ends at its `[exit N]` line.
+            in_prompt = false;
+            fence_after.push(shell_left > 1);
+            prompt_after.push(false);
+            continue;
+        }
         if in_prompt {
             if l.starts_with("  ") {
                 fence_after.push(in_fence);
@@ -2120,27 +2134,15 @@ fn tool_line(l: &str) -> Option<Line<'static>> {
     Some(Line::from(Span::styled(l.to_string(), style)))
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "mirrors the independent display toggles held on App"
-)]
 pub(crate) fn render_transcript_slice<'a>(
     lines_iter: impl Iterator<Item = &'a String>,
     raw_md: bool,
-    show_thoughts: bool,
-    show_tools: bool,
-    show_long: bool,
+    filter: &TranscriptFilter,
     active_tools: &[ertangle_core::ActiveTool],
     width: usize,
     base_line_idx: usize,
 ) -> (Vec<Line<'static>>, Vec<markdown::LinkTarget>) {
-    let src = crate::app::visible_transcript(
-        lines_iter,
-        show_thoughts,
-        show_tools,
-        show_long,
-        active_tools,
-    );
+    let src = crate::app::visible_transcript(lines_iter, filter, active_tools);
     if raw_md {
         let lines: Vec<Line<'static>> = src
             .iter()
@@ -2197,9 +2199,7 @@ pub(crate) fn build_transcript_lines(
     render_transcript_slice(
         buf.iter(),
         app.raw_md,
-        app.show_thoughts,
-        app.show_tools,
-        app.show_long,
+        &app.transcript_filter(),
         active,
         width,
         0,
@@ -2226,14 +2226,13 @@ pub(crate) fn update_transcript_cache(
         .map(|s| s.active_tools.as_slice())
         .unwrap_or(&[]);
     let curr_stamp = transcript_stamp(app, id);
+    let filter = app.transcript_filter();
 
     let can_incremental = if let Some(c) = &app.md_cache {
         c.session == *id
             && c.raw == app.raw_md
             && c.width == area_width
-            && c.show_tools == app.show_tools
-            && c.show_thoughts == app.show_thoughts
-            && c.show_long == app.show_long
+            && c.filter == filter
             && buf.len() >= c.prefix_raw_len
             && (c.prefix_raw_len == 0 || {
                 let front_ok = buf.front().map_or(0, String::len) == c.prefix_front_len
@@ -2259,9 +2258,7 @@ pub(crate) fn update_transcript_cache(
             let (tail_lines, tail_links) = render_transcript_slice(
                 buf.range(tail_start..tail_end),
                 app.raw_md,
-                app.show_thoughts,
-                app.show_tools,
-                app.show_long,
+                &filter,
                 active,
                 width,
                 c.prefix_lines_count,
@@ -2278,9 +2275,7 @@ pub(crate) fn update_transcript_cache(
                     let (mid_lines, mid_links) = render_transcript_slice(
                         buf.range(c.prefix_raw_len..new_safe),
                         app.raw_md,
-                        app.show_thoughts,
-                        app.show_tools,
-                        app.show_long,
+                        &filter,
                         &[],
                         width,
                         c.prefix_lines_count,
@@ -2299,9 +2294,7 @@ pub(crate) fn update_transcript_cache(
                     let (new_tail_lines, new_tail_links) = render_transcript_slice(
                         buf.range(new_safe..buf.len()),
                         app.raw_md,
-                        app.show_thoughts,
-                        app.show_tools,
-                        app.show_long,
+                        &filter,
                         active,
                         width,
                         c.prefix_lines_count,
@@ -2319,9 +2312,7 @@ pub(crate) fn update_transcript_cache(
             let (mut p_lines, mut p_links) = render_transcript_slice(
                 buf.range(0..safe_boundary),
                 app.raw_md,
-                app.show_thoughts,
-                app.show_tools,
-                app.show_long,
+                &filter,
                 &[],
                 width,
                 0,
@@ -2332,9 +2323,7 @@ pub(crate) fn update_transcript_cache(
             let (t_lines, t_links) = render_transcript_slice(
                 buf.range(safe_boundary..buf.len()),
                 app.raw_md,
-                app.show_thoughts,
-                app.show_tools,
-                app.show_long,
+                &filter,
                 active,
                 width,
                 p_len,
@@ -2344,16 +2333,8 @@ pub(crate) fn update_transcript_cache(
             p_links.extend(t_links);
             (p_lines, p_links, p_len, p_links_len)
         } else {
-            let (all_lines, all_links) = render_transcript_slice(
-                buf.iter(),
-                app.raw_md,
-                app.show_thoughts,
-                app.show_tools,
-                app.show_long,
-                active,
-                width,
-                0,
-            );
+            let (all_lines, all_links) =
+                render_transcript_slice(buf.iter(), app.raw_md, &filter, active, width, 0);
             (all_lines, all_links, 0, 0)
         };
 
@@ -2375,9 +2356,7 @@ pub(crate) fn update_transcript_cache(
             stamp: curr_stamp,
             raw: app.raw_md,
             width: area_width,
-            show_tools: app.show_tools,
-            show_thoughts: app.show_thoughts,
-            show_long: app.show_long,
+            filter,
             lines,
             links,
             prefix_raw_len: safe_boundary,
@@ -2404,9 +2383,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
             c.session != *id
                 || c.raw != app.raw_md
                 || c.width != area.width
-                || c.show_tools != app.show_tools
-                || c.show_thoughts != app.show_thoughts
-                || c.show_long != app.show_long
+                || c.filter != app.transcript_filter()
                 || (c.stamp != transcript_stamp(app, id) && {
                     // Append-only update: throttle to avoid recomputing the entire cache on every streaming delta.
                     let due = app.last_rebuild.elapsed() >= MD_REBUILD_INTERVAL;

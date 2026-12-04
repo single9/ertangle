@@ -26,13 +26,8 @@ pub(crate) fn submit_prompt_or_route(
     if let Some(cmd) = trimmed.strip_prefix('/') {
         return execute_command(app, writer, cmd);
     }
-    // `!!<cmd>` executes a shell command and attaches its redacted output summary to the next prompt.
-    if let Some(cmd) = trimmed.strip_prefix("!!") {
-        return exec_shell_command_with_attach(app, writer, cmd, true);
-    }
-    // `!<cmd>` executes a shell command in the selected session's working directory without sending to the agent.
-    if let Some(cmd) = trimmed.strip_prefix('!') {
-        return exec_shell_command(app, writer, cmd);
+    if let Some(result) = route_shell(app, writer, trimmed) {
+        return result;
     }
     // `@existing_file` is an attachment, not an `@peer` message; bare `@` or `#` without a target name is treated as a normal prompt.
     if is_routed_bus_message(trimmed, &app.search_root()) {
@@ -116,6 +111,18 @@ pub(crate) fn submit_prompt_or_route(
         crate::menu::start_no_session_prompt(app, body, attachments);
     }
     Ok(())
+}
+
+/// Route shell input: `!<cmd>` runs in the selected session's working directory without
+/// involving the agent; `!!<cmd>` also attaches the redacted output summary to the next prompt.
+/// Returns `None` when `input` is not a shell command.
+fn route_shell(app: &mut App, writer: &mut HostRouter, input: &str) -> Option<Result<()>> {
+    let rest = input.strip_prefix('!')?;
+    let (command, attach) = match rest.strip_prefix('!') {
+        Some(command) => (command, true),
+        None => (rest, false),
+    };
+    Some(exec_shell_command_with_attach(app, writer, command, attach))
 }
 
 /// Execute a shell command in the selected session's working directory (T74).
@@ -477,13 +484,9 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
         return forward_native(app, writer, &verb, &rest);
     }
     let raw = raw.trim().trim_start_matches('/');
-    // `:!!<cmd>` executes a shell command and attaches its redacted output summary to the next prompt.
-    if let Some(cmd) = raw.strip_prefix("!!") {
-        return exec_shell_command_with_attach(app, writer, cmd.trim(), true);
-    }
-    // `:!<cmd>` is shorthand for shell execution (case must be preserved, so handle before lowercasing).
-    if let Some(cmd) = raw.strip_prefix('!') {
-        return exec_shell_command(app, writer, cmd.trim());
+    // `:!<cmd>` / `:!!<cmd>` (case must be preserved, so handle before lowercasing).
+    if let Some(result) = route_shell(app, writer, raw) {
+        return result;
     }
     let mut parts = raw.splitn(2, char::is_whitespace);
     let verb = parts.next().unwrap_or("").to_ascii_lowercase();

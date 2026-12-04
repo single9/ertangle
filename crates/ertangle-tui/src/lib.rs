@@ -12,6 +12,7 @@
 mod app;
 mod attach;
 mod clipboard;
+mod clipboard_image;
 mod commands;
 mod diff;
 mod draw;

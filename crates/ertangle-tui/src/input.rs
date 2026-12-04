@@ -105,7 +105,7 @@ fn handle_ctrl_key(app: &mut App, key: KeyEvent) -> Result<bool> {
             Ok(true)
         }
         KeyCode::Char('v') => {
-            paste_clipboard_image(app, crate::attach::clipboard_image);
+            paste_clipboard_image(app, crate::clipboard_image::clipboard_image);
             Ok(true)
         }
         _ => Ok(false),
@@ -634,7 +634,7 @@ pub(crate) fn handle_input_mode(
             if key.modifiers.contains(KeyModifiers::CONTROL)
                 && matches!(app.mode, Mode::Prompt | Mode::Spawn | Mode::Message) =>
         {
-            paste_clipboard_image(app, crate::attach::clipboard_image);
+            paste_clipboard_image(app, crate::clipboard_image::clipboard_image);
         }
         KeyCode::Up | KeyCode::Down if is_multiline(app.mode) || app.mode == Mode::Command => {
             let up = key.code == KeyCode::Up;
@@ -1075,7 +1075,7 @@ pub(crate) fn delete_to_line_end(app: &mut App) {
 
 /// Paste (bracketed paste): inserts only into the active input box; converts newlines to spaces for single-line inputs.
 pub(crate) fn handle_paste(app: &mut App, text: &str) {
-    handle_paste_with(app, text, crate::attach::clipboard_image);
+    handle_paste_with(app, text, crate::clipboard_image::clipboard_image);
 }
 
 /// [`handle_paste`] with an injectable clipboard image source.
