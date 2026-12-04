@@ -264,6 +264,10 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             detail,
         } => task::handle_update(shared, reply, id, status, assignee, detail),
         Request::TaskDelete { id } => task::handle_delete(shared, reply, id),
+        // Placeholder until the T124 daemon handler lands.
+        Request::ReviewSubmit { .. } => {
+            let _ = reply.send(Frame::error("not_implemented: review submit not yet wired"));
+        }
 
         // Worktree & Review
         Request::WorktreeList => worktree::handle_list(shared, reply),

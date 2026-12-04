@@ -600,6 +600,36 @@ impl TaskStatus {
     }
 }
 
+/// Structured outcome of a code review submitted for a task or session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewVerdict {
+    Approve,
+    RequestChanges,
+    Comment,
+}
+
+impl ReviewVerdict {
+    /// Stable wire identifier, matching the serde representation.
+    pub fn id(&self) -> &'static str {
+        match self {
+            ReviewVerdict::Approve => "approve",
+            ReviewVerdict::RequestChanges => "request_changes",
+            ReviewVerdict::Comment => "comment",
+        }
+    }
+
+    /// Parses a wire identifier; returns `None` for unknown values.
+    pub fn parse(s: &str) -> Option<ReviewVerdict> {
+        Some(match s {
+            "approve" => ReviewVerdict::Approve,
+            "request_changes" => ReviewVerdict::RequestChanges,
+            "comment" => ReviewVerdict::Comment,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
     pub id: TaskId,
@@ -616,6 +646,14 @@ pub struct Task {
     pub project_root: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contract: Option<TaskContract>,
+    /// Number of `RequestChanges` rework cycles so far.
+    #[serde(default)]
+    pub review_round: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_verdict: Option<ReviewVerdict>,
+    /// Set when a `done` transition was intercepted and awaits approval.
+    #[serde(default)]
+    pub pending_done_after_review: bool,
     pub updated_ms: u64,
 }
 
@@ -2642,6 +2680,38 @@ pub fn redact_secrets(input: &str) -> String {
 pub(crate) mod tests {
     use super::*;
 
+    #[test]
+    fn review_verdict_serde_and_parse_agree() {
+        for verdict in [
+            ReviewVerdict::Approve,
+            ReviewVerdict::RequestChanges,
+            ReviewVerdict::Comment,
+        ] {
+            let json = serde_json::to_string(&verdict).unwrap();
+            assert_eq!(json, format!("\"{}\"", verdict.id()));
+            assert_eq!(
+                serde_json::from_str::<ReviewVerdict>(&json).unwrap(),
+                verdict
+            );
+            assert_eq!(ReviewVerdict::parse(verdict.id()), Some(verdict));
+        }
+        assert_eq!(ReviewVerdict::parse("reject"), None);
+        assert!(serde_json::from_str::<ReviewVerdict>("\"reject\"").is_err());
+    }
+
+    #[test]
+    fn task_without_review_fields_deserializes_with_defaults() {
+        let task: Task = serde_json::from_str(
+            r#"{"id":"task_1","title":"t","status":"todo","assignee":null,"updated_ms":1}"#,
+        )
+        .unwrap();
+        assert_eq!(task.review_round, 0);
+        assert_eq!(task.review_verdict, None);
+        assert!(!task.pending_done_after_review);
+        let json = serde_json::to_string(&task).unwrap();
+        assert!(!json.contains("review_verdict"));
+    }
+
     fn rec(seq: u64, event: Event) -> Record {
         Record { seq, ts: 0, event }
     }
@@ -3612,6 +3682,9 @@ pub(crate) mod tests {
                     depends_on: vec![],
                     project_root: None,
                     contract: None,
+                    review_round: 0,
+                    review_verdict: None,
+                    pending_done_after_review: false,
                     updated_ms: 0,
                 },
             },

@@ -1886,6 +1886,9 @@ fn add_task(
             depends_on: deps.iter().map(|d| d.to_string()).collect(),
             project_root: None,
             contract: None,
+            review_round: 0,
+            review_verdict: None,
+            pending_done_after_review: false,
             updated_ms: 1,
         },
     );
@@ -3681,6 +3684,9 @@ fn task(
         depends_on: Vec::new(),
         project_root: None,
         contract: None,
+        review_round: 0,
+        review_verdict: None,
+        pending_done_after_review: false,
         updated_ms: 1,
     }
 }

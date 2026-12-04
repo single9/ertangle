@@ -248,6 +248,9 @@ pub(crate) fn handle_create(shared: &Arc<Shared>, reply: &ClientTx, args: Create
         depends_on: deps,
         project_root: project_root.filter(|p| !p.trim().is_empty()),
         contract: contract.filter(|c| !c.is_empty()),
+        review_round: 0,
+        review_verdict: None,
+        pending_done_after_review: false,
         updated_ms: now_millis(),
     };
     let waiting: Vec<String> = {

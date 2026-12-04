@@ -359,6 +359,16 @@ pub enum Request {
     TaskDelete {
         id: TaskId,
     },
+    /// Submit a structured code review verdict for a task or session
+    /// (corresponds to `ertangle_review_submit`).
+    ReviewSubmit {
+        #[serde(default)]
+        task_id: Option<String>,
+        #[serde(default)]
+        session: Option<String>,
+        verdict: ertangle_core::ReviewVerdict,
+        summary: String,
+    },
     /// Rename a session's display `label`.
     SessionLabel {
         session: SessionId,
@@ -610,6 +620,40 @@ pub fn decode_line<T: for<'de> Deserialize<'de>>(line: &str) -> serde_json::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_submit_request_serde_roundtrip() {
+        let json = serde_json::to_string(&Request::ReviewSubmit {
+            task_id: Some("task_1".into()),
+            session: None,
+            verdict: ertangle_core::ReviewVerdict::RequestChanges,
+            summary: "fix tests".into(),
+        })
+        .unwrap();
+        let Request::ReviewSubmit {
+            task_id,
+            session,
+            verdict,
+            summary,
+        } = serde_json::from_str(&json).unwrap()
+        else {
+            panic!("expected ReviewSubmit")
+        };
+        assert_eq!(task_id.as_deref(), Some("task_1"));
+        assert_eq!(session, None);
+        assert_eq!(verdict, ertangle_core::ReviewVerdict::RequestChanges);
+        assert_eq!(summary, "fix tests");
+
+        let minimal = r#"{"op":"review_submit","verdict":"approve","summary":"ok"}"#;
+        assert!(matches!(
+            serde_json::from_str::<Request>(minimal).unwrap(),
+            Request::ReviewSubmit {
+                task_id: None,
+                session: None,
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn restart_request_serde_roundtrip() {

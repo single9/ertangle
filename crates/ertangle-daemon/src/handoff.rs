@@ -397,6 +397,9 @@ mod tests {
                 depends_on: vec![],
                 project_root: None,
                 contract: None,
+                review_round: 0,
+                review_verdict: None,
+                pending_done_after_review: false,
                 updated_ms: 0,
             },
         );
@@ -412,6 +415,9 @@ mod tests {
                 depends_on: vec![],
                 project_root: None,
                 contract: None,
+                review_round: 0,
+                review_verdict: None,
+                pending_done_after_review: false,
                 updated_ms: 0,
             },
         );
@@ -427,6 +433,9 @@ mod tests {
                 depends_on: vec![],
                 project_root: None,
                 contract: None,
+                review_round: 0,
+                review_verdict: None,
+                pending_done_after_review: false,
                 updated_ms: 0,
             },
         );
