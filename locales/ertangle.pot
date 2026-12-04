@@ -1515,6 +1515,10 @@ msgstr ""
 msgid "`{t}` 不是表格"
 msgstr ""
 
+#: crates/ertangle-daemon/src/config.rs
+msgid "無效的設定值：{key} = {value}"
+msgstr ""
+
 #: crates/ertangle-daemon/src/git.rs
 msgid "執行 git worktree 失敗"
 msgstr ""
@@ -1702,6 +1706,18 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/git.rs
 msgid "已還原檔案 {file}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/review.rs crates/ertangle-daemon/src/handlers/task.rs crates/ertangle-daemon/src/handlers/task.rs
+msgid "找不到任務 {id}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/review.rs
+msgid "審查結果需要有效的任務或 session"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/review.rs
+msgid "已提交審查結果 {key}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
@@ -1999,8 +2015,8 @@ msgstr ""
 msgid "已更新任務 {task_id}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/handlers/task.rs crates/ertangle-daemon/src/handlers/task.rs
-msgid "找不到任務 {id}"
+#: crates/ertangle-daemon/src/handlers/task.rs
+msgid " (等待程式碼審查，核准後才會標記為 done)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/task.rs crates/ertangle-tui/src/tasks.rs

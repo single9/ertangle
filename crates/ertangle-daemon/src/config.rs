@@ -587,6 +587,113 @@ impl GitCfg {
     }
 }
 
+/// When automatic code review is triggered (`[review] mode`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewMode {
+    /// No automatic review; a manual `review` status only notifies a live Reviewer.
+    #[default]
+    Off,
+    /// Review when a task transitions to `review`.
+    OnReview,
+    /// Intercept `done` transitions of tasks with a non-empty diff until approved.
+    OnTaskDone,
+    /// Advisory review whenever a turn ends with new git changes.
+    OnTurnWithDiff,
+}
+
+impl ReviewMode {
+    /// Config string of this mode.
+    pub fn id(self) -> &'static str {
+        match self {
+            ReviewMode::Off => "off",
+            ReviewMode::OnReview => "on_review",
+            ReviewMode::OnTaskDone => "on_task_done",
+            ReviewMode::OnTurnWithDiff => "on_turn_with_diff",
+        }
+    }
+
+    /// Parses a config string; `None` for unknown values.
+    pub fn parse(s: &str) -> Option<ReviewMode> {
+        Some(match s.trim() {
+            "off" => ReviewMode::Off,
+            "on_review" => ReviewMode::OnReview,
+            "on_task_done" => ReviewMode::OnTaskDone,
+            "on_turn_with_diff" => ReviewMode::OnTurnWithDiff,
+            _ => return None,
+        })
+    }
+}
+
+/// Default cap of `request_changes` rework cycles.
+pub const REVIEW_DEFAULT_MAX_ROUNDS: u32 = 2;
+
+/// Automatic code review (`[review]`).
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ReviewCfg {
+    pub mode: Option<ReviewMode>,
+    /// Spawn an ephemeral Reviewer when none is live in the project (default `true`).
+    pub spawn_if_missing: Option<bool>,
+    /// Archive daemon-spawned Reviewers after their verdict (default `true`).
+    pub auto_archive_ephemeral: Option<bool>,
+    /// Run auto-spawned Reviewers in a read-only OS sandbox (default `true`; repo config cannot weaken it).
+    pub read_only_sandbox: Option<bool>,
+    /// Require approval before the auto-merge queue merges (default `true`).
+    pub gate_merge: Option<bool>,
+    /// Max `request_changes` rework cycles (default 2, clamped to `1..=5`).
+    pub max_rounds: Option<u32>,
+    /// Review focus hints passed to the Reviewer.
+    pub focus: Option<Vec<String>>,
+}
+
+impl ReviewCfg {
+    pub fn mode(&self) -> ReviewMode {
+        self.mode.unwrap_or_default()
+    }
+
+    pub fn spawn_if_missing(&self) -> bool {
+        self.spawn_if_missing.unwrap_or(true)
+    }
+
+    pub fn auto_archive_ephemeral(&self) -> bool {
+        self.auto_archive_ephemeral.unwrap_or(true)
+    }
+
+    pub fn read_only_sandbox(&self) -> bool {
+        self.read_only_sandbox.unwrap_or(true)
+    }
+
+    pub fn gate_merge(&self) -> bool {
+        self.gate_merge.unwrap_or(true)
+    }
+
+    pub fn max_rounds(&self) -> u32 {
+        self.max_rounds
+            .unwrap_or(REVIEW_DEFAULT_MAX_ROUNDS)
+            .clamp(1, 5)
+    }
+
+    pub fn focus(&self) -> &[String] {
+        self.focus.as_deref().unwrap_or_default()
+    }
+
+    /// Overrides fields set by repo config. `read_only_sandbox` can only be tightened.
+    fn merge_local(&mut self, local: ReviewCfg) {
+        self.mode = local.mode.or(self.mode);
+        self.spawn_if_missing = local.spawn_if_missing.or(self.spawn_if_missing);
+        self.auto_archive_ephemeral = local.auto_archive_ephemeral.or(self.auto_archive_ephemeral);
+        if local.read_only_sandbox == Some(true) {
+            self.read_only_sandbox = Some(true);
+        }
+        self.gate_merge = local.gate_merge.or(self.gate_merge);
+        self.max_rounds = local.max_rounds.or(self.max_rounds);
+        if local.focus.is_some() {
+            self.focus = local.focus;
+        }
+    }
+}
+
 /// OS-level power configuration (`[power]`); loaded from global config only for security.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -629,6 +736,9 @@ pub struct Config {
     pub playbooks: BTreeMap<String, PlaybookConfig>,
     /// Outer OS sandbox settings (`[sandbox]`); loaded from global config only for security.
     pub sandbox: SandboxCfg,
+    /// Automatic code review (`[review]`).
+    #[serde(default)]
+    pub review: ReviewCfg,
 }
 
 /// Resolved output ready to pass directly into `SessionSpec`.
@@ -850,6 +960,7 @@ impl Config {
         if local.git.auto_merge_queue.is_some() {
             out.git.auto_merge_queue = local.git.auto_merge_queue;
         }
+        out.review.merge_local(local.review);
         for (name, pb) in local.playbooks {
             out.playbooks.insert(name, pb);
         }
@@ -989,6 +1100,52 @@ impl Config {
         Ok(())
     }
 
+    /// Validates and writes a `review.*` key (an empty value deletes it).
+    pub fn config_set(path: &Path, dotted_key: &str, value: &str) -> anyhow::Result<()> {
+        let invalid = || {
+            anyhow::anyhow!(tr!(
+                "無效的設定值：{key} = {value}",
+                key = dotted_key,
+                value = value
+            ))
+        };
+        let key = dotted_key.strip_prefix("review.").ok_or_else(invalid)?;
+        let value = value.trim();
+        let parsed = if value.is_empty() {
+            None
+        } else {
+            Some(match key {
+                "mode" => toml::Value::String(
+                    ReviewMode::parse(value)
+                        .ok_or_else(invalid)?
+                        .id()
+                        .to_string(),
+                ),
+                "spawn_if_missing"
+                | "auto_archive_ephemeral"
+                | "read_only_sandbox"
+                | "gate_merge" => toml::Value::Boolean(value.parse().map_err(|_| invalid())?),
+                "max_rounds" => {
+                    let n: u32 = value.parse().map_err(|_| invalid())?;
+                    toml::Value::Integer(i64::from(n.clamp(1, 5)))
+                }
+                _ => return Err(invalid()),
+            })
+        };
+        if !matches!(
+            key,
+            "mode"
+                | "spawn_if_missing"
+                | "auto_archive_ephemeral"
+                | "read_only_sandbox"
+                | "gate_merge"
+                | "max_rounds"
+        ) {
+            return Err(invalid());
+        }
+        Config::set_toml(path, &["review"], key, parsed)
+    }
+
     /// Loads global (`config_dir`) and repo (`<cwd>/.ertangle/config.toml`) config.
     pub fn load(global_dir: &Path, cwd: &Path) -> Config {
         Config::layered(
@@ -1061,6 +1218,32 @@ impl Config {
         if role != &Role::Worker || requested.is_some() || self.role_agent(role).is_some() {
             return self.resolve_kind_with(requested, role, parent_kind, installed);
         }
+        self.quota_pick(&installed, &quota)
+            .or_else(|| self.worker_pick(&installed))
+            .or_else(|| parent_kind.cloned())
+            .or_else(|| self.defaults.agent.as_deref().and_then(AgentKind::parse))
+            .unwrap_or(AgentKind::OpenCode)
+    }
+
+    /// Agent for an auto-spawned Reviewer taken from `defaults.worker_order`;
+    /// `None` when `[roles.reviewer] agent` pins one or no candidate qualifies.
+    pub(crate) fn reviewer_fallback_kind(
+        &self,
+        installed: impl Fn(&AgentKind) -> bool,
+        quota: WorkerQuotaSnapshot<'_>,
+    ) -> Option<AgentKind> {
+        if self.role_agent(&Role::Reviewer).is_some() {
+            return None;
+        }
+        self.quota_pick(&installed, &quota)
+    }
+
+    /// First installed agent in `defaults.worker_order` with usable auth and quota, preferring ones below the warn threshold.
+    fn quota_pick(
+        &self,
+        installed: &impl Fn(&AgentKind) -> bool,
+        quota: &WorkerQuotaSnapshot<'_>,
+    ) -> Option<AgentKind> {
         let candidates: Vec<_> = self
             .defaults
             .worker_order
@@ -1086,13 +1269,7 @@ impl Config {
                     && crate::quota_watch::live_pressure(q, quota.now_ms) < quota.warn_percent
             })
         });
-        preferred
-            .or_else(|| candidates.first())
-            .cloned()
-            .or_else(|| self.worker_pick(&installed))
-            .or_else(|| parent_kind.cloned())
-            .or_else(|| self.defaults.agent.as_deref().and_then(AgentKind::parse))
-            .unwrap_or(AgentKind::OpenCode)
+        preferred.or_else(|| candidates.first()).cloned()
     }
 
     /// First recognized and installed agent in `defaults.worker_order`.

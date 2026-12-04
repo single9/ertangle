@@ -1,5 +1,6 @@
 //! Request dispatch module.
 
+pub(crate) mod review;
 pub(crate) mod session;
 pub(crate) mod task;
 pub(crate) mod worktree;
@@ -264,10 +265,12 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             detail,
         } => task::handle_update(shared, reply, id, status, assignee, detail),
         Request::TaskDelete { id } => task::handle_delete(shared, reply, id),
-        // Placeholder until the T124 daemon handler lands.
-        Request::ReviewSubmit { .. } => {
-            let _ = reply.send(Frame::error("not_implemented: review submit not yet wired"));
-        }
+        Request::ReviewSubmit {
+            task_id,
+            session,
+            verdict,
+            summary,
+        } => review::handle_review_submit(shared, reply, task_id, session, verdict, summary),
 
         // Worktree & Review
         Request::WorktreeList => worktree::handle_list(shared, reply),

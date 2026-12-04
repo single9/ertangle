@@ -98,6 +98,24 @@ fn transfer_open_tasks_on_handoff(shared: &Arc<Shared>, from: &str, to: &str) {
 }
 
 pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnRequest) {
+    handle_spawn_with(shared, reply, spawn, SpawnOverrides::default());
+}
+
+/// Daemon-internal spawn constraints that clients cannot request over the protocol.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct SpawnOverrides {
+    /// Skip the `[agent_spawn] worktree` default.
+    pub(crate) no_worktree: bool,
+    /// Force the read-only outer OS sandbox.
+    pub(crate) read_only_sandbox: bool,
+}
+
+pub(crate) fn handle_spawn_with(
+    shared: &Arc<Shared>,
+    reply: &ClientTx,
+    spawn: SpawnRequest,
+    overrides: SpawnOverrides,
+) {
     let handoff_guard = spawn
         .inherit_from
         .as_deref()
@@ -364,7 +382,8 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
     }
 
     // Agent-spawned sessions use a worktree by default (`[agent_spawn] worktree`); skip if not inside a git repo.
-    let forced_worktree = parent.is_some()
+    let forced_worktree = !overrides.no_worktree
+        && parent.is_some()
         && spawn.inherit_from.is_none()
         && cfg.agent_spawn.worktree()
         && git_toplevel(&cwd).is_some();
@@ -465,6 +484,10 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
         resume: None,
         cost_base: Default::default(),
     };
+    if overrides.read_only_sandbox {
+        // Recorded before launch (and consulted again on resume).
+        lock(&shared.inner).review.sandboxed.insert(id.clone());
+    }
     match launch_session(shared, launch) {
         Ok(()) => {
             // Handoff: transfer open tasks (or block untransferred Doing tasks on cross-role handoff)
@@ -641,7 +664,11 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
     }
     env.extend(resolved.env.iter().cloned());
     let outer_sandbox = {
-        let mode = loaded_cfg.sandbox.mode();
+        let mode = if lock(&shared.inner).review.sandboxed.contains(&id) {
+            ertangle_adapter::sandbox::OuterSandboxMode::ReadOnly
+        } else {
+            loaded_cfg.sandbox.mode()
+        };
         if mode == ertangle_adapter::sandbox::OuterSandboxMode::Off {
             None
         } else {

@@ -1520,6 +1520,10 @@ msgstr "Unknown agent: {k}"
 msgid "`{t}` 不是表格"
 msgstr "`{t}` is not a table"
 
+#: crates/ertangle-daemon/src/config.rs
+msgid "無效的設定值：{key} = {value}"
+msgstr "Invalid config value: {key} = {value}"
+
 #: crates/ertangle-daemon/src/git.rs
 msgid "執行 git worktree 失敗"
 msgstr "Failed to run git worktree"
@@ -1711,6 +1715,19 @@ msgstr "Failed to restore file: {detail}"
 #: crates/ertangle-daemon/src/git.rs
 msgid "已還原檔案 {file}"
 msgstr "Restored file {file}"
+
+#: crates/ertangle-daemon/src/handlers/review.rs
+#: crates/ertangle-daemon/src/handlers/task.rs
+msgid "找不到任務 {id}"
+msgstr "Task {id} not found"
+
+#: crates/ertangle-daemon/src/handlers/review.rs
+msgid "審查結果需要有效的任務或 session"
+msgstr "A review verdict needs a valid task or session"
+
+#: crates/ertangle-daemon/src/handlers/review.rs
+msgid "已提交審查結果 {key}"
+msgstr "Submitted review verdict for {key}"
 
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid "設定要求每次都先確認"
@@ -2016,8 +2033,8 @@ msgid "已更新任務 {task_id}"
 msgstr "Updated task {task_id}"
 
 #: crates/ertangle-daemon/src/handlers/task.rs
-msgid "找不到任務 {id}"
-msgstr "Task {id} not found"
+msgid " (等待程式碼審查，核准後才會標記為 done)"
+msgstr " (awaiting code review; marked done after approval)"
 
 #: crates/ertangle-daemon/src/handlers/task.rs crates/ertangle-tui/src/tasks.rs
 msgid "已刪除任務 {id}"

@@ -300,6 +300,8 @@ pub(crate) struct Inner {
     pub(crate) auto_compacting: HashSet<SessionId>,
     /// Sessions currently in the middle of a handoff; suppresses task-blocking on old session exit until transfer completes.
     pub(crate) handing_off: HashSet<SessionId>,
+    /// Runtime state of automatic code review (T124).
+    pub(crate) review: handlers::review::ReviewState,
     pub(crate) waiters: Vec<Waiter>,
     /// MCP approval requests waiting for human reply: req id -> decision channel.
     pub(crate) approval_waiters: HashMap<String, Sender<Decision>>,
@@ -387,6 +389,7 @@ impl Shared {
                 pending_nudge: HashMap::new(),
                 auto_compacting: HashSet::new(),
                 handing_off: HashSet::new(),
+                review: Default::default(),
                 waiters: Vec::new(),
                 approval_waiters: HashMap::new(),
                 question_waiters: HashMap::new(),
@@ -838,7 +841,10 @@ impl Shared {
                 return;
             }
             // User-queued prompts are explicit instructions; send first. Only nudge unread messages if queue sent nothing (T25).
-            if !self.flush_queue_if_idle(sid) {
+            if !self.flush_queue_if_idle(sid)
+                && !handlers::review::maybe_archive_ephemeral_reviewer(self, sid)
+            {
+                handlers::review::on_turn_with_diff(self, sid);
                 self.nudge_unread_if_idle(sid);
             }
         }

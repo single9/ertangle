@@ -18,6 +18,9 @@ const MAX_REPO_INSTRUCTIONS: usize = 8 * 1024;
 
 const HEADER: &str = "[ertangle collaboration instructions]";
 
+/// Verdict protocol for Reviewer sessions.
+const REVIEWER_RULES: &str = "- Review: Call ertangle_diff(session=..., stat_only=true) first, then inspect only relevant `paths`. Conclude each review with exactly one ertangle_review_submit(verdict=approve|request_changes|comment, summary=..., task_id or session as given in the request), then end your turn immediately.\n";
+
 /// General guidelines shared by all sessions (returned alone when the session is not found).
 fn general_rules(out: &mut String) {
     out.push_str(
@@ -113,6 +116,9 @@ pub fn collab_instructions_with(
         out.push_str(&format!(
             "- Scope: Focus strictly on your assigned task. Do not call ertangle_spawn to create new sessions unless explicitly instructed by the user or coordinator. If blocked or if a task requires decomposition, report back {report_target}.\n"
         ));
+    }
+    if me.role == Role::Reviewer {
+        out.push_str(REVIEWER_RULES);
     }
     push_extra(&mut out, extra);
     out
@@ -323,6 +329,14 @@ mod tests {
             t.contains("do not merge") && t.contains("ertangle_send") && t.contains("do not poll")
         );
         assert!(t.lines().count() <= 30);
+    }
+
+    #[test]
+    fn reviewer_gets_verdict_instructions() {
+        let r = collab_instructions(&sess("ses_r", "r", Role::Reviewer), None, "");
+        assert!(r.contains("ertangle_review_submit"), "{r}");
+        let w = collab_instructions(&sess("ses_w", "w", Role::Worker), None, "");
+        assert!(!w.contains("ertangle_review_submit"), "{w}");
     }
 
     #[test]

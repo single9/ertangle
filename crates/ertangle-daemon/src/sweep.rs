@@ -88,7 +88,7 @@ impl Shared {
 
     /// Stops the agent if alive, removes a merged worktree (when no other session shares
     /// it) and drops the session from the list (archiving it when resumable).
-    fn retire_session(self: &Arc<Self>, s: &Session) -> Result<(), String> {
+    pub(crate) fn retire_session(self: &Arc<Self>, s: &Session) -> Result<(), String> {
         if s.branch.is_some() {
             if let Some(user) = self.cwd_in_use_by_other(s) {
                 return Err(tr!("worktree 仍被 {user} 使用", user = user));

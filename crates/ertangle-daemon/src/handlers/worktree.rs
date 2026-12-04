@@ -196,6 +196,18 @@ pub(crate) fn run_auto_merge(
         }
     }
     let repo = session_repo(&shared.default_cwd(), &s);
+    if let Some(reason) = super::review::merge_gate(shared, &repo, &s) {
+        let target = s.parent.clone().unwrap_or_else(|| s.id.clone());
+        // Passive notice; the verdict handler retries the merge on approval.
+        let _ = shared.deliver_message(
+            Some(s.id.clone()),
+            Target::Direct(target),
+            ertangle_core::MsgKind::Status,
+            reason.clone(),
+            None,
+        );
+        return Err(reason);
+    }
     match merge_worktree_strategy(&repo, &s, strategy, false) {
         Ok(msg) => {
             shared.sweep_workers();

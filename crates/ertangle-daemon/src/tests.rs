@@ -7408,3 +7408,502 @@ fn handoff_preserves_checkpoint_across_sessions() {
     }
     kill_all_sessions(&shared);
 }
+
+// ---- T124: automatic code review ----
+
+mod auto_review {
+    use super::*;
+    use crate::config::{Config, ReviewMode};
+    use crate::handlers::review::{self, ReviewState};
+    use crate::handlers::session::SpawnOverrides;
+    use ertangle_core::ReviewVerdict;
+    use ertangle_protocol::SpawnRequest;
+
+    struct Fixture {
+        shared: Arc<Shared>,
+        repo: PathBuf,
+        worker: MockCtl,
+    }
+
+    /// A git repo with `[review]` config, a coordinator, and its idle worker.
+    fn fixture(review_toml: &str) -> Fixture {
+        let shared = test_shared();
+        let repo = temp_repo("review");
+        fs::create_dir_all(repo.join(".ertangle")).unwrap();
+        fs::write(
+            repo.join(".ertangle/config.toml"),
+            format!("[review]\n{review_toml}\n"),
+        )
+        .unwrap();
+        let (worker, coord) = (MockCtl::default(), MockCtl::default());
+        add_session(
+            &shared,
+            "ses_c",
+            "coord",
+            SessionStatus::Busy,
+            coord.as_ctl(),
+            &repo,
+        );
+        add_session(
+            &shared,
+            "ses_w",
+            "worker",
+            SessionStatus::Idle,
+            worker.as_ctl(),
+            &repo,
+        );
+        {
+            let mut inner = lock(&shared.inner);
+            inner.state.sessions.get_mut("ses_c").unwrap().role = Role::Coordinator;
+            inner.state.sessions.get_mut("ses_w").unwrap().parent = Some("ses_c".into());
+        }
+        Fixture {
+            shared,
+            repo,
+            worker,
+        }
+    }
+
+    fn dirty(repo: &Path, text: &str) {
+        fs::write(repo.join("a.txt"), text).unwrap();
+    }
+
+    fn fake_spawner(
+        shared: &Arc<Shared>,
+        req: &SpawnRequest,
+        overrides: SpawnOverrides,
+    ) -> Result<String, String> {
+        assert_eq!(req.role, Some(Role::Reviewer));
+        assert!(!req.worktree && overrides.no_worktree && overrides.read_only_sandbox);
+        assert!(req
+            .prompt
+            .as_deref()
+            .unwrap()
+            .contains("ertangle_review_submit"));
+        let id = new_id("ses");
+        add_session(
+            shared,
+            &id,
+            "ephemeral",
+            SessionStatus::Idle,
+            MockCtl::default().as_ctl(),
+            Path::new(req.cwd.as_deref().unwrap()),
+        );
+        lock(&shared.inner)
+            .state
+            .sessions
+            .get_mut(&id)
+            .unwrap()
+            .role = Role::Reviewer;
+        Ok(id)
+    }
+
+    fn use_fake_spawner(shared: &Shared) {
+        lock(&shared.inner).review = ReviewState {
+            test_spawner: Some(fake_spawner),
+            ..Default::default()
+        };
+    }
+
+    fn wait_until(what: &str, cond: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if cond() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("timeout: {what}");
+    }
+
+    fn ephemerals(shared: &Shared) -> Vec<String> {
+        lock(&shared.inner)
+            .review
+            .ephemeral_reviewers
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    fn task(shared: &Shared, id: &str) -> ertangle_core::Task {
+        lock(&shared.inner).state.tasks[id].clone()
+    }
+
+    fn new_task(shared: &Arc<Shared>) -> String {
+        let (tx, _rx) = client_channel(None);
+        shared.handle(
+            &tx,
+            Request::TaskCreate {
+                title: "t".into(),
+                detail: String::new(),
+                assignee: Some("ses_w".into()),
+                created_by: Some("ses_c".into()),
+                depends_on: Vec::new(),
+                project_root: None,
+                contract: None,
+            },
+        );
+        let id = lock(&shared.inner)
+            .state
+            .tasks
+            .keys()
+            .next()
+            .unwrap()
+            .clone();
+        set_task_status(shared, &id, TaskStatus::Doing);
+        id
+    }
+
+    fn submit(shared: &Arc<Shared>, id: &str, verdict: ReviewVerdict) -> Frame {
+        let (tx, rx) = client_channel(None);
+        shared.handle(
+            &tx,
+            Request::ReviewSubmit {
+                task_id: Some(id.into()),
+                session: None,
+                verdict,
+                summary: "sum".into(),
+            },
+        );
+        rx.rx.try_recv().unwrap()
+    }
+
+    fn inbox(shared: &Shared, sid: &str) -> Vec<String> {
+        lock(&shared.inner)
+            .state
+            .inbox_for(sid, None)
+            .into_iter()
+            .map(|m| m.body)
+            .collect()
+    }
+
+    fn has(shared: &Shared, sid: &str, prefix: &str) -> bool {
+        inbox(shared, sid).iter().any(|b| b.starts_with(prefix))
+    }
+
+    #[test]
+    fn config_defaults_clamp_and_sandbox_floor() {
+        let def = Config::default().review;
+        assert_eq!(def.mode(), ReviewMode::Off);
+        assert!(def.spawn_if_missing() && def.auto_archive_ephemeral());
+        assert!(def.read_only_sandbox() && def.gate_merge());
+        assert_eq!(def.max_rounds(), 2);
+        assert!(def.focus().is_empty());
+
+        let global = Config::parse("[review]\nmax_rounds = 99\n").unwrap();
+        assert_eq!(global.review.max_rounds(), 5);
+        let local = Config::parse(
+            "[review]\nmode = \"on_task_done\"\nread_only_sandbox = false\nmax_rounds = 0\nfocus = [\"security\"]\n",
+        )
+        .unwrap();
+        let merged = Config::layered(global, local).review;
+        assert_eq!(merged.mode(), ReviewMode::OnTaskDone);
+        assert!(merged.read_only_sandbox());
+        assert_eq!(merged.max_rounds(), 1);
+        assert_eq!(merged.focus(), ["security"]);
+        // A global opt-out stands, and repo config may tighten it.
+        let off = Config::parse("[review]\nread_only_sandbox = false\n").unwrap();
+        assert!(!Config::layered(off.clone(), Config::default())
+            .review
+            .read_only_sandbox());
+        let on = Config::parse("[review]\nread_only_sandbox = true\n").unwrap();
+        assert!(Config::layered(off, on).review.read_only_sandbox());
+        for mode in ["off", "on_review", "on_task_done", "on_turn_with_diff"] {
+            assert_eq!(ReviewMode::parse(mode).unwrap().id(), mode);
+        }
+        assert!(Config::parse("[review]\nmode = \"bogus\"\n").is_err());
+    }
+
+    #[test]
+    fn config_set_validates_review_keys() {
+        let path = temp_cwd().join("config.toml");
+        Config::config_set(&path, "review.mode", "on_review").unwrap();
+        Config::config_set(&path, "review.gate_merge", "false").unwrap();
+        Config::config_set(&path, "review.max_rounds", "9").unwrap();
+        let cfg = Config::load_file(&path).review;
+        assert_eq!(cfg.mode(), ReviewMode::OnReview);
+        assert!(!cfg.gate_merge());
+        assert_eq!(cfg.max_rounds, Some(5));
+        Config::config_set(&path, "review.mode", "").unwrap();
+        assert_eq!(Config::load_file(&path).review.mode, None);
+        for (k, v) in [
+            ("review.mode", "x"),
+            ("review.gate_merge", "yes"),
+            ("review.nope", ""),
+            ("git.mode", "off"),
+        ] {
+            assert!(Config::config_set(&path, k, v).is_err(), "{k}={v}");
+        }
+    }
+
+    #[test]
+    fn on_review_spawns_once_then_reuses_live_reviewer() {
+        let f = fixture("mode = \"on_review\"");
+        use_fake_spawner(&f.shared);
+        let id = new_task(&f.shared);
+        set_task_status(&f.shared, &id, TaskStatus::Review);
+        wait_until("spawn", || ephemerals(&f.shared).len() == 1);
+        // Same diff while in flight: no second reviewer or message.
+        set_task_status(&f.shared, &id, TaskStatus::Doing);
+        set_task_status(&f.shared, &id, TaskStatus::Review);
+        let reviewer = ephemerals(&f.shared).remove(0);
+        assert!(inbox(&f.shared, &reviewer).is_empty());
+        // Not archived before the verdict.
+        assert!(!review::maybe_archive_ephemeral_reviewer(
+            &f.shared, &reviewer
+        ));
+
+        assert!(matches!(
+            submit(&f.shared, &id, ReviewVerdict::Comment),
+            Frame::Ok { .. }
+        ));
+        assert_eq!(task_status(&f.shared, &id), TaskStatus::Review);
+        // Live reviewer is reused.
+        set_task_status(&f.shared, &id, TaskStatus::Doing);
+        set_task_status(&f.shared, &id, TaskStatus::Review);
+        assert!(has(&f.shared, &reviewer, "[ertangle 審查請求"));
+        assert_eq!(ephemerals(&f.shared).len(), 1);
+        submit(&f.shared, &id, ReviewVerdict::Approve);
+        assert!(review::maybe_archive_ephemeral_reviewer(
+            &f.shared, &reviewer
+        ));
+        assert!(!lock(&f.shared.inner).state.sessions.contains_key(&reviewer));
+    }
+
+    #[test]
+    fn on_task_done_holds_diff_until_approved_then_merges() {
+        let f = fixture("mode = \"on_task_done\"\n[git]\nauto_merge_queue = true");
+        use_fake_spawner(&f.shared);
+        // Real worktree with a committed change.
+        let wt = wt_session(&f.repo, "ses_w");
+        let dir = PathBuf::from(&wt.cwd);
+        fs::write(dir.join("new.txt"), "x\n").unwrap();
+        git(&dir, &["add", "new.txt"]);
+        git(&dir, &["commit", "-qm", "work"]);
+        {
+            let mut inner = lock(&f.shared.inner);
+            let s = inner.state.sessions.get_mut("ses_w").unwrap();
+            (s.cwd, s.branch, s.repo_root) = (wt.cwd, wt.branch, wt.repo_root);
+        }
+        let id = new_task(&f.shared);
+        set_task_status(&f.shared, &id, TaskStatus::Done);
+        let held = task(&f.shared, &id);
+        assert_eq!(held.status, TaskStatus::Review);
+        assert!(held.pending_done_after_review);
+        wait_until("spawn", || ephemerals(&f.shared).len() == 1);
+        // Repeating `done` does not bypass the review.
+        set_task_status(&f.shared, &id, TaskStatus::Done);
+        assert_eq!(task_status(&f.shared, &id), TaskStatus::Review);
+        assert!(!f.repo.join("new.txt").exists());
+
+        submit(&f.shared, &id, ReviewVerdict::Approve);
+        let done = task(&f.shared, &id);
+        assert_eq!(done.status, TaskStatus::Done);
+        assert!(!done.pending_done_after_review);
+        assert!(has(&f.shared, "ses_c", "REVIEW_APPROVED"));
+        wait_until("merge", || f.repo.join("new.txt").exists());
+    }
+
+    #[test]
+    fn on_task_done_without_diff_goes_straight_to_done() {
+        let f = fixture("mode = \"on_task_done\"");
+        let id = new_task(&f.shared);
+        set_task_status(&f.shared, &id, TaskStatus::Done);
+        assert_eq!(task_status(&f.shared, &id), TaskStatus::Done);
+    }
+
+    #[test]
+    fn request_changes_loops_until_max_rounds() {
+        let f = fixture("max_rounds = 1");
+        let id = new_task(&f.shared);
+        set_task_status(&f.shared, &id, TaskStatus::Review);
+        submit(&f.shared, &id, ReviewVerdict::RequestChanges);
+        let t = task(&f.shared, &id);
+        assert_eq!((t.status, t.review_round), (TaskStatus::Doing, 1));
+        assert!(has(
+            &f.shared,
+            "ses_w",
+            &format!("REVIEW_CHANGES {id} (round 1/1)")
+        ));
+        assert!(!f.worker.inputs().is_empty());
+
+        set_task_status(&f.shared, &id, TaskStatus::Review);
+        submit(&f.shared, &id, ReviewVerdict::RequestChanges);
+        assert_eq!(task_status(&f.shared, &id), TaskStatus::Blocked);
+        assert!(has(&f.shared, "ses_c", "REVIEW_ESCALATED"));
+    }
+
+    #[test]
+    fn request_changes_for_unresumable_worker_escalates() {
+        let f = fixture("");
+        let id = new_task(&f.shared);
+        set_task_status(&f.shared, &id, TaskStatus::Review);
+        lock(&f.shared.inner)
+            .state
+            .sessions
+            .get_mut("ses_w")
+            .unwrap()
+            .status = SessionStatus::Exited;
+        submit(&f.shared, &id, ReviewVerdict::RequestChanges);
+        assert_eq!(task_status(&f.shared, &id), TaskStatus::Blocked);
+        assert!(has(&f.shared, "ses_c", "REVIEW_ESCALATED"));
+    }
+
+    #[test]
+    fn submit_rejects_unknown_or_missing_target() {
+        let f = fixture("");
+        assert!(matches!(
+            submit(&f.shared, "task_nope", ReviewVerdict::Approve),
+            Frame::Error { .. }
+        ));
+        let (tx, rx) = client_channel(None);
+        f.shared.handle(
+            &tx,
+            Request::ReviewSubmit {
+                task_id: None,
+                session: None,
+                verdict: ReviewVerdict::Comment,
+                summary: String::new(),
+            },
+        );
+        assert!(matches!(rx.rx.try_recv().unwrap(), Frame::Error { .. }));
+    }
+
+    #[test]
+    fn on_turn_with_diff_debounces_and_ignores_reviewers() {
+        let f = fixture("mode = \"on_turn_with_diff\"");
+        use_fake_spawner(&f.shared);
+        let sid = "ses_w".to_string();
+        review::on_turn_with_diff(&f.shared, &sid);
+        assert!(
+            lock(&f.shared.inner).review.in_flight.is_empty(),
+            "clean tree"
+        );
+
+        dirty(&f.repo, "one\n");
+        lock(&f.shared.inner)
+            .state
+            .sessions
+            .get_mut("ses_w")
+            .unwrap()
+            .role = Role::Reviewer;
+        review::on_turn_with_diff(&f.shared, &sid);
+        assert!(
+            lock(&f.shared.inner).review.in_flight.is_empty(),
+            "reviewer"
+        );
+        lock(&f.shared.inner)
+            .state
+            .sessions
+            .get_mut("ses_w")
+            .unwrap()
+            .role = Role::Worker;
+
+        review::on_turn_with_diff(&f.shared, &sid);
+        wait_until("spawn", || ephemerals(&f.shared).len() == 1);
+        let reviewer = ephemerals(&f.shared).remove(0);
+        review::on_turn_with_diff(&f.shared, &sid);
+        assert!(inbox(&f.shared, &reviewer).is_empty(), "same diff");
+
+        dirty(&f.repo, "two\n");
+        review::on_turn_with_diff(&f.shared, &sid);
+        assert_eq!(inbox(&f.shared, &reviewer).len(), 1);
+
+        let (tx, _rx) = client_channel(None);
+        f.shared.handle(
+            &tx,
+            Request::ReviewSubmit {
+                task_id: None,
+                session: Some(sid.clone()),
+                verdict: ReviewVerdict::Comment,
+                summary: "advice".into(),
+            },
+        );
+        assert!(has(&f.shared, "ses_w", "REVIEW_COMMENT ses_w advice"));
+        assert!(
+            f.worker.inputs().is_empty(),
+            "advisory must not wake the author"
+        );
+        assert!(lock(&f.shared.inner).review.in_flight.is_empty());
+    }
+
+    #[test]
+    fn non_git_directory_has_no_diff_hash() {
+        let shared = test_shared();
+        let dir = temp_cwd();
+        add_session(
+            &shared,
+            "s",
+            "s",
+            SessionStatus::Idle,
+            MockCtl::default().as_ctl(),
+            &dir,
+        );
+        let s = lock(&shared.inner).state.sessions["s"].clone();
+        assert_eq!(review::diff_hash(&dir, &s), None);
+    }
+
+    #[test]
+    fn merge_gate_defers_unapproved_branch() {
+        let f = fixture("mode = \"on_review\"\nspawn_if_missing = false");
+        let mut s = wt_session(&f.repo, "ses_g");
+        s.parent = Some("ses_c".into());
+        let dir = PathBuf::from(&s.cwd);
+        fs::write(dir.join("g.txt"), "x\n").unwrap();
+        lock(&f.shared.inner).state.sessions.insert(s.id.clone(), s);
+        let id = new_task(&f.shared);
+        {
+            let (tx, _rx) = client_channel(None);
+            f.shared.handle(
+                &tx,
+                Request::TaskUpdate {
+                    id: id.clone(),
+                    status: None,
+                    assignee: Some("ses_g".into()),
+                    detail: None,
+                },
+            );
+        }
+        let run = || {
+            crate::handlers::worktree::run_auto_merge(
+                &f.shared,
+                "ses_g",
+                ertangle_protocol::MergeStrategy::Merge,
+            )
+        };
+        assert!(run().unwrap_err().starts_with("MERGE_DEFERRED w/ses_g"));
+        assert!(has(&f.shared, "ses_c", "MERGE_DEFERRED"));
+        submit(&f.shared, &id, ReviewVerdict::Approve);
+        run().unwrap();
+        assert!(f.repo.join("g.txt").exists());
+    }
+
+    #[test]
+    fn blocked_spawn_reports_review_skipped() {
+        for (toml, expect) in [
+            (
+                "mode = \"on_review\"\nspawn_if_missing = false",
+                "spawn_if_missing",
+            ),
+            (
+                "mode = \"on_review\"\n[limits]\nmax_children = 0",
+                "max_children",
+            ),
+            ("mode = \"on_review\"\n[limits]\ntree_usd = 0.0", "tree_usd"),
+            (
+                "mode = \"on_review\"\n[roles.reviewer]\nagent = \"opencode\"",
+                "quota",
+            ),
+        ] {
+            let f = fixture(toml);
+            if expect == "quota" {
+                exhaust_session_quota(&f.shared, "opencode");
+            }
+            let id = new_task(&f.shared);
+            set_task_status(&f.shared, &id, TaskStatus::Review);
+            wait_until(expect, || has(&f.shared, "ses_c", "REVIEW_SKIPPED"));
+            let body = inbox(&f.shared, "ses_c").join("\n");
+            assert!(body.contains(expect), "{expect}: {body}");
+            assert!(lock(&f.shared.inner).review.in_flight.is_empty());
+        }
+    }
+}

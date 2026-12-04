@@ -389,6 +389,26 @@ pub fn tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "ertangle_review_submit",
+            "description": "Submit a code review verdict for a task or session (Reviewer sessions). `approve` releases a held task and the merge gate; `request_changes` sends it back to the worker; `comment` is advisory only. Pass task_id or session.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "verdict": {
+                        "type": "string",
+                        "enum": ["approve", "request_changes", "comment"]
+                    },
+                    "summary": {
+                        "type": "string",
+                        "description": "Concise findings or reason"
+                    },
+                    "task_id": { "type": "string", "description": "Reviewed task id (task_...)" },
+                    "session": { "type": "string", "description": "Reviewed session id or label" }
+                },
+                "required": ["verdict", "summary"]
+            }
+        }),
+        json!({
             "name": "ertangle_spawn",
             "description": "Spawn a new child agent session (e.g. a coordinator spawning a worker into its own git worktree to implement in parallel). Costs tokens and quota: spawn only when parallelism is worth it, give a self-contained prompt, and check quota via ertangle_whoami first. Pass `task_id` or `task_title` to bind or create a board task in the same call.",
             "inputSchema": {
@@ -1094,6 +1114,52 @@ where
                 _ => String::new(),
             };
             Ok(json!({ "ok": true, "id": id, "note": note }))
+        }
+
+        "ertangle_review_submit" => {
+            let verdict = args["verdict"]
+                .as_str()
+                .and_then(ertangle_core::ReviewVerdict::parse)
+                .context("`verdict` must be approve | request_changes | comment")?;
+            let summary = args["summary"]
+                .as_str()
+                .context("missing required parameter `summary`")?
+                .to_string();
+            let text = |key: &str| {
+                args[key]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+            };
+            let (task_id, target) = (text("task_id"), text("session"));
+            if task_id.is_none() && target.is_none() {
+                bail!("pass `task_id` or `session`");
+            }
+            if verdict == ertangle_core::ReviewVerdict::Approve {
+                let Frame::Snapshot { state } = roundtrip(&Request::Snapshot)? else {
+                    bail!("failed to fetch state snapshot");
+                };
+                let resolve =
+                    |s: &str| state.resolve_session_id(s).unwrap_or_else(|| s.to_string());
+                let me = resolve(session);
+                let own_task = task_id
+                    .as_ref()
+                    .and_then(|t| state.tasks.get(t))
+                    .and_then(|t| t.assignee.as_deref())
+                    .is_some_and(|a| resolve(a) == me);
+                if own_task || target.as_deref().is_some_and(|t| resolve(t) == me) {
+                    bail!("cannot approve your own work");
+                }
+            }
+            match roundtrip(&Request::ReviewSubmit {
+                task_id,
+                session: target,
+                verdict,
+                summary,
+            })? {
+                Frame::Ok { note } => Ok(json!({ "ok": true, "note": note })),
+                other => bail!("unexpected response: {other:?}"),
+            }
         }
 
         "ertangle_spawn" => {
@@ -2224,6 +2290,28 @@ mod merge_strategy_tests {
         .unwrap_err();
         assert!(err3.to_string().contains("worktree error"));
         assert_eq!(recorded_existing, vec!["Spawn"]);
+    }
+
+    #[test]
+    fn ertangle_review_submit_validates_and_blocks_self_approval() {
+        let call = |args: Value| {
+            call_tool_with("ses_me", "ertangle_review_submit", &args, |req| match req {
+                Request::Snapshot => Ok(Frame::Snapshot {
+                    state: Default::default(),
+                }),
+                Request::ReviewSubmit { .. } => Ok(Frame::Ok { note: None }),
+                other => anyhow::bail!("unexpected request: {other:?}"),
+            })
+        };
+        assert!(call(json!({ "verdict": "approve", "summary": "s" })).is_err());
+        assert!(call(json!({ "verdict": "x", "summary": "s", "task_id": "task_a" })).is_err());
+        assert!(
+            call(json!({ "verdict": "approve", "summary": "s", "session": "ses_me" })).is_err()
+        );
+        assert!(call(json!({ "verdict": "approve", "summary": "s", "session": "ses_o" })).is_ok());
+        assert!(tool_definitions()
+            .iter()
+            .any(|t| t["name"] == "ertangle_review_submit"));
     }
 
     #[test]

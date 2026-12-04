@@ -3,9 +3,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use ertangle_core::{
-    now_millis, Event, MsgKind, Role, State, Target, Task, TaskContract, TaskStatus,
-};
+use ertangle_core::{now_millis, Event, MsgKind, State, Target, Task, TaskContract, TaskStatus};
 use ertangle_protocol::Frame;
 use tr::tr;
 
@@ -13,7 +11,7 @@ use crate::{lock, new_id, ClientTx, Shared};
 
 /// Process one task request at a time: another task update must not interleave between
 /// "check dependencies -> write state -> unblock downstream tasks", otherwise unblocking may be missed or notifications duplicated.
-static TASK_OPS: Mutex<()> = Mutex::new(());
+pub(super) static TASK_OPS: Mutex<()> = Mutex::new(());
 
 /// Body of an assignment message. Includes prerequisite titles and assignees when present so the assignee knows whom to ask.
 fn assignment_body(state: &State, task: &Task) -> String {
@@ -135,60 +133,6 @@ fn notify_assignee(shared: &Arc<Shared>, task: &Task) -> Option<String> {
         None,
     );
     None
-}
-
-/// Notifies the project's Reviewer when a task transitions to `Review`.
-fn notify_reviewer_on_review(shared: &Arc<Shared>, task: &Task) {
-    let (reviewer, worker_label, worker_branch) = {
-        let inner = lock(&shared.inner);
-        let worker_sess = task
-            .assignee
-            .as_ref()
-            .and_then(|a| inner.state.sessions.get(a));
-        let worker_label = worker_sess
-            .map(|s| s.label.clone())
-            .unwrap_or_else(|| task.assignee.clone().unwrap_or_else(|| "未知".into()));
-        let worker_branch = worker_sess
-            .and_then(|s| s.branch.clone())
-            .unwrap_or_else(|| "未知".into());
-        let proj_root = worker_sess
-            .map(|s| s.project_root().to_string())
-            .or_else(|| {
-                task.created_by
-                    .as_ref()
-                    .and_then(|c| inner.state.sessions.get(c))
-                    .map(|s| s.project_root().to_string())
-            });
-        let reviewer = inner
-            .state
-            .sessions
-            .values()
-            .find(|s| {
-                s.role == Role::Reviewer
-                    && s.status.is_live()
-                    && proj_root.as_deref().is_none_or(|pr| s.project_root() == pr)
-            })
-            .map(|s| s.id.clone());
-        (reviewer, worker_label, worker_branch)
-    };
-
-    if let Some(target) = reviewer {
-        let body = format!(
-            "[ertangle 審查請求 id={task_id}]\n任務：{title}\n負責 Worker：{worker_label}\n分支：{worker_branch}\n狀態：review\n\n請透過 ertangle_diff 檢視變更並進行程式碼審查。",
-            task_id = task.id,
-            title = task.title,
-            worker_label = worker_label,
-            worker_branch = worker_branch,
-        );
-        // Ignore review message delivery failure (e.g. reviewer has exited)
-        let _ = shared.deliver_message(
-            task.assignee.clone(),
-            Target::Direct(target),
-            MsgKind::Handoff,
-            body,
-            None,
-        );
-    }
 }
 
 /// Whether a task is still waiting on prerequisites (`blocked` with unfinished dependencies).
@@ -326,6 +270,7 @@ pub(crate) fn handle_update(
             let was_done = task.status == TaskStatus::Done;
             let was_review = task.status == TaskStatus::Review;
             if let Some(st) = status {
+                super::review::reset_on_status_change(&mut task, st);
                 task.status = st;
             }
             if let Some(a) = resolved_assignee {
@@ -382,6 +327,16 @@ pub(crate) fn handle_update(
                 }
             }
 
+            // `on_task_done`: hold unreviewed work in `review` until approved.
+            let intercepted =
+                now_done && !was_done && super::review::needs_review_before_done(shared, &task);
+            if intercepted {
+                task.status = TaskStatus::Review;
+                task.pending_done_after_review = true;
+            }
+            let now_done = now_done && !intercepted;
+            let now_review = now_review || intercepted;
+
             shared.emit(ertangle_core::Event::TaskChanged { task: task.clone() });
 
             // Do not notify while still waiting on prerequisites: `unblock_dependents` will notify the assignee on unblock.
@@ -395,14 +350,15 @@ pub(crate) fn handle_update(
                     super::worktree::spawn_auto_merge_if_enabled(shared, assignee);
                 }
             }
-            if now_review && !was_review {
-                notify_reviewer_on_review(shared, &task);
+            if now_review && (!was_review || intercepted) {
+                super::review::on_task_review(shared, &task);
             }
 
-            let _ = reply.send(Frame::ok_note(with_warning(
-                tr!("已更新任務 {task_id}", task_id = task_id),
-                warning,
-            )));
+            let mut note = tr!("已更新任務 {task_id}", task_id = task_id);
+            if intercepted {
+                note.push_str(&tr!(" (等待程式碼審查，核准後才會標記為 done)"));
+            }
+            let _ = reply.send(Frame::ok_note(with_warning(note, warning)));
         }
         None => {
             let _ = reply.send(Frame::error(tr!("找不到任務 {id}", id = id)));
@@ -426,7 +382,7 @@ pub(crate) fn handle_delete(shared: &Arc<Shared>, reply: &ClientTx, id: String) 
 ///
 /// Cannot distinguish "waiting on dependencies" from "manually marked blocked": any `blocked` task
 /// with dependencies is unblocked once all its dependencies are done.
-fn unblock_dependents(shared: &Arc<Shared>, done_id: &str) {
+pub(super) fn unblock_dependents(shared: &Arc<Shared>, done_id: &str) {
     let ready: Vec<Task> = {
         let inner = lock(&shared.inner);
         inner
