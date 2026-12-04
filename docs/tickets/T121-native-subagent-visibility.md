@@ -32,3 +32,13 @@ When an agent launches its own native subagent (Antigravity `invoke_subagent`, C
 - After launch + `ok: true`, the subagent row is still shown in `:ps` and the TUI status line with a launched marker; it disappears when the turn ends.
 - Web overview uses the same rule (`index.html` `is_subagent` regex and removal).
 - Unit tests in `ertangle-core` cover the lifecycle, including the failure (`ok: false`) path, which removes the row.
+
+## Evaluation of C
+
+Findings from local transcripts under `~/.gemini/antigravity-cli/brain/` (inspected 2026-12-04, not implemented):
+
+- The parent `transcript.jsonl` records the `invoke_subagent` call, then a `GENERIC` step whose `content` is free text containing `Created the following subagent:` with `conversationId` and `logAbsoluteUri`.
+- Each subagent has its own `brain/<conversationId>/.system_generated/logs/transcript.jsonl`.
+- Completion shows up in the parent as a `SYSTEM_MESSAGE` step with `sender=<conversationId>` embedded in the text. The last line of a finished child transcript was a `DONE` `PLANNER_RESPONSE` without `tool_calls`, which is only a heuristic (an idle subagent waiting for a message may look the same).
+- Cost: file watching or polling, plus parsing prose inside a private, unversioned layout that can change with any `agy` release. The parent directory can be located: for the one session checked, the `session_native_id` in `events.jsonl` equals the `brain/<id>` name.
+- Recommendation: do not implement now. Revisit if ACP exposes subagent lifecycle updates, or if turn-scoped "launched" rows prove insufficient (subagents that outlive the turn are not shown).

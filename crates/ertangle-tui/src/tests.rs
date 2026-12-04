@@ -3234,6 +3234,7 @@ fn visible_transcript_with_active_tool_and_subagent() {
         summary: "sleep 60".into(),
         started_ms: now.saturating_sub(12_000),
         is_subagent: false,
+        launched: false,
     }];
 
     // In collapsed mode: first two succeeded calls collapse into one line, active `sleep 60` shows standalone at the bottom.
@@ -3252,6 +3253,7 @@ fn visible_transcript_with_active_tool_and_subagent() {
         summary: "audit codebase".into(),
         started_ms: now.saturating_sub(5_000),
         is_subagent: true,
+        launched: false,
     }];
     let sub_src: Vec<String> = vec!["start".into(), "▸ Task audit codebase".into()];
     let sub_folded =
@@ -3261,6 +3263,27 @@ fn visible_transcript_with_active_tool_and_subagent() {
         sub_folded[1].contains("▸ [subagent] Task: audit codebase (5s)"),
         "{sub_folded:?}"
     );
+
+    // A launched subagent keeps the completed calls and appends its own line.
+    let launched = vec![ActiveTool {
+        launched: true,
+        ..sub_active[0].clone()
+    }];
+    let done_src: Vec<String> = vec!["▸ Task audit codebase".into(), "  ✓ ok".into()];
+    for show_tools in [false, true] {
+        let shown =
+            crate::app::visible_transcript(done_src.iter(), false, show_tools, false, &launched);
+        assert_eq!(
+            shown.first().map(|l| l.as_ref()),
+            Some("▸ Task audit codebase")
+        );
+        assert!(
+            shown
+                .last()
+                .is_some_and(|l| l.starts_with("▸ [subagent·launched] Task")),
+            "{shown:?}"
+        );
+    }
 }
 
 #[test]
@@ -3407,6 +3430,7 @@ fn session_list_and_footer_active_and_bg_indicators() {
             summary: "sleep 60".into(),
             started_ms: ertangle_core::now_millis(),
             is_subagent: false,
+            launched: false,
         }];
         s.bg_procs = vec![ertangle_core::BgProc {
             pid: 1234,
@@ -3696,12 +3720,14 @@ fn project_panel_shows_collaboration_running_and_hides_empty() {
             summary: "cargo test".into(),
             started_ms: 88_000,
             is_subagent: false,
+            launched: false,
         });
         w.active_tools.push(ertangle_core::ActiveTool {
             name: "Task".into(),
             summary: String::new(),
             started_ms: 90_000,
             is_subagent: true,
+            launched: false,
         });
         let o = app.state.sessions.get_mut("ses_other").unwrap();
         o.cwd = "/work/beta".into();

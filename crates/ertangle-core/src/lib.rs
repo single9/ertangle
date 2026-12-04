@@ -409,7 +409,14 @@ pub struct ActiveTool {
     pub summary: String,
     pub started_ms: u64,
     pub is_subagent: bool,
+    /// An asynchronous subagent whose launch call returned successfully. It stays listed
+    /// until the turn ends because its completion is never reported to ertangle.
+    #[serde(default)]
+    pub launched: bool,
 }
+
+/// Title verbs some ACP agents prepend to the tool name (e.g. `Run invoke_subagent`).
+const TOOL_TITLE_VERBS: [&str; 5] = ["run ", "running ", "call ", "calling ", "execute "];
 
 /// Remaining background child process.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -423,11 +430,40 @@ pub struct BgProc {
 
 /// Checks if a tool name represents a native subagent tool.
 pub fn is_subagent_tool(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
+    let lower = name.trim().to_ascii_lowercase();
+    let bare = TOOL_TITLE_VERBS
+        .iter()
+        .find_map(|verb| lower.strip_prefix(verb))
+        .map_or(lower.as_str(), str::trim_start);
     matches!(
-        lower.as_str(),
+        bare,
         "task" | "agent" | "dispatch_agent" | "invoke_subagent" | "spawn_agent" | "subagent"
     )
+}
+
+/// Applies a tool result to the running list. Results are matched by name, preferring
+/// calls still in flight so that an ordinary result never removes a launched subagent row.
+/// A successful subagent call is marked launched instead of being removed.
+fn finish_active_tool(tools: &mut Vec<ActiveTool>, name: &str, ok: bool) {
+    let named = |t: &ActiveTool| !name.is_empty() && t.name == name;
+    let pos = match tools.iter().position(|t| !t.launched && named(t)) {
+        Some(pos) => Some(pos),
+        None => match tools.iter().position(named) {
+            // A repeated success for an already launched subagent changes nothing.
+            Some(_) if ok => None,
+            Some(pos) => Some(pos),
+            None => tools.iter().position(|t| !t.launched),
+        },
+    };
+    let Some(pos) = pos else {
+        return;
+    };
+    match tools.get_mut(pos) {
+        Some(tool) if ok && tool.is_subagent => tool.launched = true,
+        _ => {
+            tools.remove(pos);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1317,6 +1353,7 @@ impl State {
             Event::SessionLimited { session, detail } => {
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.status = SessionStatus::Failed;
+                    s.active_tools.clear();
                     s.ended_ms = s.ended_ms.or(Some(rec.ts));
                     let d: String = detail.chars().take(80).collect();
                     s.status_note = Some(tr!("額度用完：{d} (可用 handoff 交接)", d = d));
@@ -1394,6 +1431,9 @@ impl State {
                 text,
                 from,
             } => {
+                if let Some(s) = self.sessions.get_mut(session) {
+                    s.active_tools.retain(|t| !t.launched);
+                }
                 // Prefix first line: `❯ ` for user, `» [source] ` for other sources (agent shown by label);
                 // indent subsequent lines of multi-line prompts.
                 let head = match from {
@@ -1475,17 +1515,10 @@ impl State {
                             summary: sum,
                             started_ms: now_millis(),
                             is_subagent: is_sub,
+                            launched: false,
                         });
-                    } else if ok.is_some() {
-                        if !name.is_empty() {
-                            if let Some(pos) = s.active_tools.iter().position(|t| t.name == *name) {
-                                s.active_tools.remove(pos);
-                            } else if !s.active_tools.is_empty() {
-                                s.active_tools.remove(0);
-                            }
-                        } else if !s.active_tools.is_empty() {
-                            s.active_tools.remove(0);
-                        }
+                    } else if let Some(ok) = ok {
+                        finish_active_tool(&mut s.active_tools, name, *ok);
                     }
                 }
                 if ok.is_none() && !name.is_empty() {
@@ -3338,6 +3371,114 @@ pub(crate) mod tests {
         // Start events without a name do not count.
         st.apply(&rec(5, call(None, "")));
         assert_eq!(st.sessions["s1"].tool_calls, 2);
+    }
+
+    #[test]
+    fn subagent_tool_names_accept_title_verbs() {
+        assert!(is_subagent_tool("Run invoke_subagent"));
+        assert!(is_subagent_tool("  RUN Task "));
+        assert!(is_subagent_tool("Calling spawn_agent"));
+        assert!(!is_subagent_tool("Run read_file"));
+        assert!(!is_subagent_tool("Run "));
+        assert!(!is_subagent_tool("Run invoke_subagent now"));
+    }
+
+    fn tool_call(seq: u64, name: &str, ok: Option<bool>) -> Record {
+        rec(
+            seq,
+            Event::ToolCall {
+                session: "s1".into(),
+                name: name.into(),
+                input: String::new(),
+                ok,
+                output: None,
+            },
+        )
+    }
+
+    fn launched_subagent_state() -> State {
+        let mut st = State::new();
+        st.apply(&rec(
+            1,
+            Event::SessionStarted {
+                session: sample_session("s1"),
+            },
+        ));
+        st.apply(&tool_call(2, "Run invoke_subagent", None));
+        st.apply(&tool_call(3, "Run invoke_subagent", Some(true)));
+        st
+    }
+
+    fn running(st: &State) -> Vec<(&str, bool)> {
+        st.sessions["s1"]
+            .active_tools
+            .iter()
+            .map(|t| (t.name.as_str(), t.launched))
+            .collect()
+    }
+
+    #[test]
+    fn launched_subagent_survives_later_tool_results() {
+        let mut st = launched_subagent_state();
+        assert_eq!(running(&st), [("Run invoke_subagent", true)]);
+        st.apply(&tool_call(4, "Run invoke_subagent", Some(true)));
+        st.apply(&tool_call(5, "Bash", None));
+        st.apply(&tool_call(6, "renamed result", Some(true)));
+        st.apply(&tool_call(7, "", Some(false)));
+        assert_eq!(running(&st), [("Run invoke_subagent", true)]);
+    }
+
+    #[test]
+    fn second_launch_result_marks_the_pending_call() {
+        let mut st = launched_subagent_state();
+        st.apply(&tool_call(4, "Run invoke_subagent", None));
+        st.apply(&tool_call(5, "Run invoke_subagent", Some(true)));
+        assert_eq!(
+            running(&st),
+            [("Run invoke_subagent", true), ("Run invoke_subagent", true)]
+        );
+    }
+
+    #[test]
+    fn failed_subagent_call_removes_row() {
+        let mut st = launched_subagent_state();
+        st.apply(&tool_call(4, "Task", None));
+        st.apply(&tool_call(5, "Task", Some(false)));
+        assert_eq!(running(&st), [("Run invoke_subagent", true)]);
+        st.apply(&tool_call(6, "Run invoke_subagent", Some(false)));
+        assert!(running(&st).is_empty());
+    }
+
+    #[test]
+    fn launched_subagent_cleared_on_turn_end_and_new_prompt() {
+        for event in [
+            Event::SessionStatus {
+                session: "s1".into(),
+                status: SessionStatus::Idle,
+            },
+            Event::SessionLimited {
+                session: "s1".into(),
+                detail: "quota".into(),
+            },
+            Event::UserPrompt {
+                session: "s1".into(),
+                text: "next".into(),
+                from: None,
+            },
+        ] {
+            let mut st = launched_subagent_state();
+            st.apply(&rec(4, event));
+            assert!(running(&st).is_empty());
+        }
+    }
+
+    #[test]
+    fn active_tool_without_launched_field_deserializes() {
+        let tool: ActiveTool = serde_json::from_str(
+            r#"{"name":"Task","summary":"","started_ms":1,"is_subagent":true}"#,
+        )
+        .expect("舊格式應可讀取");
+        assert!(!tool.launched);
     }
 
     #[test]

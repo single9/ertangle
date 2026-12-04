@@ -1829,9 +1829,17 @@ pub(crate) fn visible_transcript<'a>(
 
     flush_thoughts(&mut out, &mut thought_run);
 
-    if let Some(tool) = active_tools.last() {
+    // Calls still in flight take the status line; launched subagents only fill it when idle.
+    let in_flight = active_tools.iter().rev().find(|t| !t.launched);
+    if let Some(tool) = in_flight.or_else(|| active_tools.last()) {
+        // A launched call already has its result line, so the run must not drop it.
+        if tool.launched {
+            flush(&mut out, &mut run);
+        }
         let elapsed_secs = (ertangle_core::now_millis().saturating_sub(tool.started_ms)) / 1000;
-        let tag = if tool.is_subagent {
+        let tag = if tool.launched {
+            "subagent·launched"
+        } else if tool.is_subagent {
             "subagent"
         } else {
             &tr!("執行中")
@@ -1843,7 +1851,9 @@ pub(crate) fn visible_transcript<'a>(
         };
         let active_line = format!("▸ [{tag}] {}{sum_part} ({elapsed_secs}s)", tool.name);
 
-        if show_tools {
+        if tool.launched {
+            out.push(Cow::Owned(active_line));
+        } else if show_tools {
             if let Some(last) = out.last_mut() {
                 if last.starts_with("▸ ") {
                     *last = Cow::Owned(active_line);

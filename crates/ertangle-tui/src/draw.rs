@@ -2450,7 +2450,9 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
             app.state
                 .sessions
                 .get(id)
-                .filter(|s| s.status == SessionStatus::Busy && s.active_tools.is_empty())
+                .filter(|s| {
+                    s.status == SessionStatus::Busy && s.active_tools.iter().all(|t| t.launched)
+                })
                 .map(|_| id)
         })
         .filter(|_| app.transcript_scroll.is_none())

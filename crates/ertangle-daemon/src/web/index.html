@@ -2895,6 +2895,20 @@
       }
     }
 
+    // 與 core 的 finish_active_tool 一致：依名稱比對時優先處理尚未完成的呼叫；成功的子代理標記為已啟動。
+    function finishActiveTool(tools, name, ok) {
+      const named = t => !!name && t.name === name;
+      let i = tools.findIndex(t => !t.launched && named(t));
+      if (i < 0) {
+        const j = tools.findIndex(named);
+        if (j >= 0 && ok) return;
+        i = j >= 0 ? j : tools.findIndex(t => !t.launched);
+      }
+      if (i < 0) return;
+      if (ok && tools[i].is_subagent) tools[i].launched = true;
+      else tools.splice(i, 1);
+    }
+
     function applyRecord(record) {
       state.seq = record.seq;
       // daemon 的 Record 以 `#[serde(flatten)]` 序列化：事件欄位 (kind、session…) 直接在頂層，沒有 `event` 包裝。
@@ -2933,6 +2947,7 @@
         const x = state.sessions[event.session];
         if (x) {
           x.status = "failed";
+          x.active_tools = [];
           x.status_note = `額度用完：${(event.detail || "").slice(0, 80)} (可用 handoff 交接)`;
           x.ended_ms = x.ended_ms || record.ts || Date.now();
         }
@@ -3029,6 +3044,8 @@
           state.sessions[event.session].cost = event.cost;
         }
       } else if (kind === "user_prompt") {
+        const target = state.sessions[event.session];
+        if (target) target.active_tools = (target.active_tools || []).filter(t => !t.launched);
         if (!state.transcripts[event.session]) state.transcripts[event.session] = [];
         // 與 core/TUI 一致：第一行 `❯ `，後續行兩個空格縮排，讓分組邏輯可正確辨識多行 prompt。
         const parts = String(event.text).split("\n");
@@ -3053,10 +3070,9 @@
         if (x) {
           if (!x.active_tools) x.active_tools = [];
           if (event.ok == null && event.name) {
-            x.active_tools.push({ name: event.name, summary: String(event.input || "").slice(0, 80), started_ms: Date.now(), is_subagent: /^(task|agent|dispatch_agent|invoke_subagent|spawn_agent|subagent)$/i.test(event.name) });
+            x.active_tools.push({ name: event.name, summary: String(event.input || "").slice(0, 80), started_ms: Date.now(), is_subagent: /^\s*(?:(?:run|running|call|calling|execute) \s*)?(task|agent|dispatch_agent|invoke_subagent|spawn_agent|subagent)\s*$/i.test(event.name), launched: false });
           } else if (event.ok != null) {
-            const i = event.name ? x.active_tools.findIndex(t => t.name === event.name) : -1;
-            if (i >= 0) x.active_tools.splice(i, 1); else if (x.active_tools.length) x.active_tools.shift();
+            finishActiveTool(x.active_tools, event.name, event.ok);
           }
         }
         const icon = event.ok === true ? "✓" : (event.ok === false ? "✗" : "…");
@@ -3250,7 +3266,7 @@
       }
       const current = state.sessions[activeSession] || {};
       const isSessionBusy = current.status === "busy";
-      const noActiveTool = !(current.active_tools && current.active_tools.length);
+      const noActiveTool = (current.active_tools || []).every(t => t.launched);
       const showThinkingLive = isSessionBusy && noActiveTool;
       const lines = state.transcripts[activeSession] || [];
       if (lines.length === 0) {
@@ -4545,7 +4561,7 @@
         <div class="ov-head"><span class="ov-title">${escapeHtml(s.label || id)}</span><span class="ov-role">${escapeHtml(role)}</span><span class="header-status-tag${stCls}">${escapeHtml(formatStatus(st))}</span></div>`;
       if (s.status_note) h += `<div class="ov-dim">${escapeHtml(s.status_note)}</div>`;
       (s.active_tools || []).forEach(t => {
-        h += `<div class="ov-tool">${t.is_subagent ? "🤖 子代理" : "⚙"} ${escapeHtml(t.name)} • ${fmtElapsed(t.started_ms)}${t.summary ? ` <span class="ov-dim">${escapeHtml(t.summary)}</span>` : ""}</div>`;
+        h += `<div class="ov-tool">${t.is_subagent ? (t.launched ? "🤖 子代理 (已啟動)" : "🤖 子代理") : "⚙"} ${escapeHtml(t.name)} • ${fmtElapsed(t.started_ms)}${t.summary ? ` <span class="ov-dim">${escapeHtml(t.summary)}</span>` : ""}</div>`;
       });
       const bg = s.bg_procs || [];
       if (bg.length) h += `<div class="ov-dim">背景處理程序 ${bg.length}：${escapeHtml(bg.slice(0, 3).map(b => b.name).join("、"))}</div>`;

@@ -166,7 +166,11 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
         )]));
         for t in &s.active_tools {
             let elapsed_secs = (now.saturating_sub(t.started_ms)) / 1000;
-            let tag = if t.is_subagent { "[subagent]" } else { "[run]" };
+            let tag = match (t.is_subagent, t.launched) {
+                (true, true) => "[subagent·launched]",
+                (true, false) => "[subagent]",
+                _ => "[run]",
+            };
             let tag_color = if t.is_subagent {
                 Color::Magenta
             } else {
