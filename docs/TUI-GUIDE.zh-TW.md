@@ -106,9 +106,18 @@
 | `[` / `]` | 跳至上一個 / 下一個 Session |
 | `Ctrl-K` | **任意跳轉 (Jump-Anywhere)**：模糊搜尋並跳至任意 Session |
 | `Space s m` (或 `:model`) | 開啟所選 Session 的**模型選擇器** (輸入任意子字串/子序列過濾，`Enter` 切換) |
-| `Space ,` (或 `:settings`) | 開啟**設定面板** (按 `s` 切換全域 / 專案 `.ertangle/config.toml`、按 `Del` 清除專案覆寫；調整預設 Agent、Worker 順序、模型、推理深度、自動壓縮、委派模式、防休眠、Web 版支援等) |
+| `Space ,` (或 `:settings`) | 開啟**設定面板** (按 `s` 切換全域 / 專案 `.ertangle/config.toml`、按 `Del` 清除專案覆寫；調整預設 Agent、Worker 順序、模型、推理深度、自動壓縮、委派模式、防休眠、Web 版支援、`[review]` 自動程式碼審查等) |
 | `Space w` (或 `:web qr`) | 顯示 **Web 版網址與 QR Code** 彈出視窗 (手機掃碼即可連線) |
 | `q` / `Q` | `q` 離開 TUI (Daemon 與 Agent 會在背景持續執行)；`Q` 停止 Daemon (等同 `:shutdown`) |
+
+**自動程式碼審查設定** (`:settings` 的 `2: Spawn & Git` 分頁；詳見 [`[review]`](CONFIG.zh-TW.md#自動程式碼審查-review))：
+
+| 項目 | 設定鍵 | 可選值 |
+| --- | --- | --- |
+| 自動審查觸發時機 | `review.mode` | `off` → `on_review` → `on_task_done` → `on_turn_with_diff` |
+| 沒有 Reviewer 時自動建立 | `review.spawn_if_missing` | `on` / `off` |
+| 自動合併前須通過審查 | `review.gate_merge` | `on` / `off` |
+| 退回修改的輪數上限 | `review.max_rounds` | `1`–`5` |
 
 ### 對話紀錄、搜尋與剪貼簿
 

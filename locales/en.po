@@ -4862,6 +4862,10 @@ msgid "Git 與 worktree"
 msgstr "Git and worktree"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "自動程式碼審查"
+msgstr "Automatic code review"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "協作說明"
 msgstr "Collaboration instructions"
 
@@ -4948,6 +4952,22 @@ msgstr "Shared cargo target"
 #: crates/ertangle-tui/src/settings.rs
 msgid "worktree 合併策略"
 msgstr "Worktree merge strategy"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "自動審查觸發時機"
+msgstr "Auto-review trigger"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "沒有 Reviewer 時自動建立"
+msgstr "Spawn a Reviewer if none is live"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "自動合併前須通過審查"
+msgstr "Require approval before auto-merge"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "退回修改的輪數上限"
+msgstr "Max rework rounds"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "把協作說明注入每個 agent"
@@ -5136,6 +5156,22 @@ msgstr "Share CARGO_TARGET_DIR across worktrees to save disk and rebuild time."
 #: crates/ertangle-tui/src/settings.rs
 msgid "Coordinator 執行 ertangle_merge 時預設使用的 git 合併策略 (merge / squash / rebase)。"
 msgstr "Default git merge strategy used by ertangle_merge (merge / squash / rebase)."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "off：僅手動；on_review：任務轉為 review 時審查；on_task_done：有 diff 的任務須審查通過才算 done；on_turn_with_diff：回合結束且有新變更時給建議。"
+msgstr "off: manual only; on_review: review when a task enters review; on_task_done: tasks with a diff need approval before done; on_turn_with_diff: advisory review after turns with new changes."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "專案中沒有執行中的 Reviewer 時，自動建立臨時的 Reviewer session。"
+msgstr "Spawn an ephemeral Reviewer session when no Reviewer is live in the project."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "啟用自動審查時，自動合併佇列只合併已核准的 worker 分支。"
+msgstr "With auto review enabled, the auto-merge queue only merges approved worker branches."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "審查要求修改的最多輪數 (1–5)，超過後任務標為 blocked 並往上回報。"
+msgstr "Max request-changes rounds (1–5); beyond that the task is marked blocked and escalated."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "啟動或連線時自動注入 [ertangle collaboration instructions] 協作規範。"

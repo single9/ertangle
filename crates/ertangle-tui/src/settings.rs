@@ -5,7 +5,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ertangle_core::AgentKind;
-use ertangle_daemon::config::Config;
+use ertangle_daemon::config::{Config, ReviewMode};
 use tr::tr;
 
 use crate::app::{App, Mode};
@@ -29,6 +29,10 @@ pub(crate) enum Item {
     AutoResume,
     SharedCargoTarget,
     MergeStrategy,
+    ReviewMode,
+    ReviewSpawnIfMissing,
+    ReviewGateMerge,
+    ReviewMaxRounds,
     CollabInstructions,
     CollabDelegation,
     InjectSkill,
@@ -43,7 +47,7 @@ pub(crate) enum Item {
     Language,
 }
 
-pub(crate) const ITEMS: [Item; 28] = [
+pub(crate) const ITEMS: [Item; 32] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -60,6 +64,10 @@ pub(crate) const ITEMS: [Item; 28] = [
     Item::AutoResume,
     Item::SharedCargoTarget,
     Item::MergeStrategy,
+    Item::ReviewMode,
+    Item::ReviewSpawnIfMissing,
+    Item::ReviewGateMerge,
+    Item::ReviewMaxRounds,
     Item::CollabInstructions,
     Item::CollabDelegation,
     Item::InjectSkill,
@@ -210,7 +218,11 @@ impl Item {
             | Item::SpawnMaxEffort
             | Item::AutoResume
             | Item::SharedCargoTarget
-            | Item::MergeStrategy => 1,
+            | Item::MergeStrategy
+            | Item::ReviewMode
+            | Item::ReviewSpawnIfMissing
+            | Item::ReviewGateMerge
+            | Item::ReviewMaxRounds => 1,
             Item::CollabInstructions
             | Item::CollabDelegation
             | Item::InjectSkill
@@ -236,6 +248,7 @@ impl Item {
             Item::TargetAgent => tr!("各 agent 的預設值"),
             Item::SpawnWorktree => tr!("agent 自行建立 session 的防呆"),
             Item::MergeStrategy => tr!("Git 與 worktree"),
+            Item::ReviewMode => tr!("自動程式碼審查"),
             Item::CollabInstructions => tr!("協作說明"),
             Item::AutoCompact => tr!("上下文"),
             Item::WebCompanion => tr!("Web 版"),
@@ -275,6 +288,10 @@ impl Item {
             Item::AutoResume => tr!("daemon 重啟時自動接續執行中的 session"),
             Item::SharedCargoTarget => tr!("worktree 共用 cargo target (編譯排隊、不重複)"),
             Item::MergeStrategy => tr!("worktree 合併策略"),
+            Item::ReviewMode => tr!("自動審查觸發時機"),
+            Item::ReviewSpawnIfMissing => tr!("沒有 Reviewer 時自動建立"),
+            Item::ReviewGateMerge => tr!("自動合併前須通過審查"),
+            Item::ReviewMaxRounds => tr!("退回修改的輪數上限"),
             Item::CollabInstructions => tr!("把協作說明注入每個 agent"),
             Item::CollabDelegation => tr!("Coordinator 主動分派 worker 策略"),
             Item::InjectSkill => tr!("把 ertangle-ade skill 注入協作說明"),
@@ -317,6 +334,10 @@ impl Item {
                 .merge_strategy
                 .map(|s| s.to_string())
                 .unwrap_or_default(),
+            Item::ReviewMode => c.review.mode().id().to_string(),
+            Item::ReviewSpawnIfMissing => on_off(c.review.spawn_if_missing()),
+            Item::ReviewGateMerge => on_off(c.review.gate_merge()),
+            Item::ReviewMaxRounds => c.review.max_rounds().to_string(),
             Item::CollabInstructions => on_off(c.collab.instructions != Some(false)),
             Item::CollabDelegation => c
                 .collab
@@ -410,6 +431,8 @@ impl Item {
                 v
             }
             Item::SpawnWorktree
+            | Item::ReviewSpawnIfMissing
+            | Item::ReviewGateMerge
             | Item::CollabInstructions
             | Item::InjectSkill
             | Item::TokenHints
@@ -447,6 +470,19 @@ impl Item {
                 pair("squash", "squash"),
                 pair("rebase", "rebase"),
             ],
+            Item::ReviewMode => [
+                ReviewMode::Off,
+                ReviewMode::OnReview,
+                ReviewMode::OnTaskDone,
+                ReviewMode::OnTurnWithDiff,
+            ]
+            .iter()
+            .map(|m| pair(m.id(), m.id()))
+            .collect(),
+            Item::ReviewMaxRounds => ["1", "2", "3", "4", "5"]
+                .iter()
+                .map(|n| pair(n, n))
+                .collect(),
             Item::WebCompanion => {
                 let port = s.cfg.web.resolved_port();
                 vec![
@@ -522,6 +558,12 @@ impl Item {
             Item::AutoResume => tr!("daemon 重啟或斷線重連後，自動接續先前執行中的 session。"),
             Item::SharedCargoTarget => tr!("多個 worktree 共用同一個 CARGO_TARGET_DIR，省空間並避免重複編譯。"),
             Item::MergeStrategy => tr!("Coordinator 執行 ertangle_merge 時預設使用的 git 合併策略 (merge / squash / rebase)。"),
+            Item::ReviewMode => tr!(
+                "off：僅手動；on_review：任務轉為 review 時審查；on_task_done：有 diff 的任務須審查通過才算 done；on_turn_with_diff：回合結束且有新變更時給建議。"
+            ),
+            Item::ReviewSpawnIfMissing => tr!("專案中沒有執行中的 Reviewer 時，自動建立臨時的 Reviewer session。"),
+            Item::ReviewGateMerge => tr!("啟用自動審查時，自動合併佇列只合併已核准的 worker 分支。"),
+            Item::ReviewMaxRounds => tr!("審查要求修改的最多輪數 (1–5)，超過後任務標為 blocked 並往上回報。"),
             Item::CollabInstructions => tr!("啟動或連線時自動注入 [ertangle collaboration instructions] 協作規範。"),
             Item::CollabDelegation => tr!(
                 "proactive：實作優先派給 worker；balanced：小改 inline、多檔或測試迴圈派給 worker；manual：除非明確要求否則不主動派工。"
@@ -546,6 +588,8 @@ impl Item {
         matches!(
             self,
             Item::SpawnWorktree
+                | Item::ReviewSpawnIfMissing
+                | Item::ReviewGateMerge
                 | Item::CollabInstructions
                 | Item::InjectSkill
                 | Item::TokenHints
@@ -588,6 +632,10 @@ impl Item {
             Item::Effort => agent.and_then(|a| a.effort.as_ref()).is_some(),
             Item::SharedCargoTarget => l.agent_spawn.shared_cargo_target.is_some(),
             Item::MergeStrategy => l.git.merge_strategy.is_some(),
+            Item::ReviewMode => l.review.mode.is_some(),
+            Item::ReviewSpawnIfMissing => l.review.spawn_if_missing.is_some(),
+            Item::ReviewGateMerge => l.review.gate_merge.is_some(),
+            Item::ReviewMaxRounds => l.review.max_rounds.is_some(),
             Item::CollabInstructions => l.collab.instructions.is_some(),
             Item::CollabDelegation => l.collab.delegation.is_some(),
             Item::InjectSkill => l.collab.inject_skill.is_some(),
@@ -623,6 +671,10 @@ impl Item {
             Item::AutoResume => (&["agent_spawn"], "auto_resume"),
             Item::SharedCargoTarget => (&["agent_spawn"], "shared_cargo_target"),
             Item::MergeStrategy => (&["git"], "merge_strategy"),
+            Item::ReviewMode => (&["review"], "mode"),
+            Item::ReviewSpawnIfMissing => (&["review"], "spawn_if_missing"),
+            Item::ReviewGateMerge => (&["review"], "gate_merge"),
+            Item::ReviewMaxRounds => (&["review"], "max_rounds"),
             Item::CollabInstructions => (&["collab"], "instructions"),
             Item::CollabDelegation => (&["collab"], "delegation"),
             Item::InjectSkill => (&["collab"], "inject_skill"),
@@ -837,6 +889,10 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::SpawnWorktree => (&["agent_spawn"], "worktree"),
         Item::SpawnConfirm => (&["agent_spawn"], "confirm"),
         Item::SpawnMaxEffort => (&["agent_spawn"], "max_effort"),
+        Item::ReviewMode => (&["review"], "mode"),
+        Item::ReviewSpawnIfMissing => (&["review"], "spawn_if_missing"),
+        Item::ReviewGateMerge => (&["review"], "gate_merge"),
+        Item::ReviewMaxRounds => (&["review"], "max_rounds"),
         Item::CollabInstructions => (&["collab"], "instructions"),
         Item::CollabDelegation => (&["collab"], "delegation"),
         Item::InjectSkill => (&["collab"], "inject_skill"),
@@ -865,6 +921,11 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Some(ertangle_daemon::config::TomlValue::Boolean(value == "on"))
     } else if value.is_empty() {
         None
+    } else if item == Item::ReviewMaxRounds {
+        value
+            .parse::<i64>()
+            .ok()
+            .map(ertangle_daemon::config::TomlValue::Integer)
     } else {
         Some(ertangle_daemon::config::TomlValue::String(value.clone()))
     };
@@ -1175,6 +1236,49 @@ mod tests {
 
         s.cfg = Config::parse("[power]\nkeep_awake = true\n").unwrap_or_default();
         assert_eq!(Item::KeepAwake.current(&s), "on");
+    }
+
+    #[test]
+    fn review_settings_show_defaults_and_offer_choices() {
+        let s = settings_with(None);
+        let values =
+            |item: Item| -> Vec<String> { item.choices(&s).into_iter().map(|(v, _)| v).collect() };
+        assert_eq!(Item::ReviewMode.current(&s), "off");
+        assert_eq!(
+            values(Item::ReviewMode),
+            ["off", "on_review", "on_task_done", "on_turn_with_diff"]
+        );
+        assert_eq!(Item::ReviewMaxRounds.current(&s), "2");
+        assert_eq!(values(Item::ReviewMaxRounds), ["1", "2", "3", "4", "5"]);
+        for item in [Item::ReviewSpawnIfMissing, Item::ReviewGateMerge] {
+            assert!(item.is_toggle());
+            assert_eq!(item.current(&s), "on");
+        }
+    }
+
+    #[test]
+    fn review_settings_reflect_config_and_project_overrides() {
+        let mut s = settings_with(None);
+        let toml = "[review]\nmode = \"on_task_done\"\nspawn_if_missing = false\ngate_merge = false\nmax_rounds = 9\n";
+        s.cfg = Config::parse(toml).unwrap_or_default();
+        assert_eq!(Item::ReviewMode.current(&s), "on_task_done");
+        assert_eq!(Item::ReviewSpawnIfMissing.current(&s), "off");
+        assert_eq!(Item::ReviewGateMerge.current(&s), "off");
+        assert_eq!(Item::ReviewMaxRounds.current(&s), "5");
+        for item in [
+            Item::ReviewMode,
+            Item::ReviewSpawnIfMissing,
+            Item::ReviewGateMerge,
+            Item::ReviewMaxRounds,
+        ] {
+            assert!(ITEMS.contains(&item));
+            assert_eq!(item.tab(), 1);
+            assert!(item.is_project_overridable());
+            assert!(!item.is_project_overridden(&s));
+        }
+        s.local_cfg = Config::parse(toml).unwrap_or_default();
+        assert!(Item::ReviewMaxRounds.is_project_overridden(&s));
+        assert!(Item::ReviewMode.is_project_overridden(&s));
     }
 
     #[test]

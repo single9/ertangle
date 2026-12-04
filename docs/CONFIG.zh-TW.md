@@ -72,6 +72,15 @@ kind = "opencode"
 role = "reviewer"
 worktree = true
 
+[review]
+mode = "off"                      # "off" | "on_review" | "on_task_done" | "on_turn_with_diff"
+spawn_if_missing = true           # 專案中沒有執行中的 Reviewer 時，自動建立臨時的 Reviewer
+auto_archive_ephemeral = true     # Daemon 建立的 Reviewer 在提交審查結果後自動封存
+read_only_sandbox = true          # 自動建立的 Reviewer 在唯讀 OS 沙箱中執行 (專案設定無法弱化)
+gate_merge = true                 # auto_merge_queue 合併 worker 分支前須取得 approve 結果
+max_rounds = 2                    # request_changes 退回修改的輪數上限 (限制在 1..=5)
+focus = []                        # 審查重點提示，例如 ["correctness", "security"]
+
 [git]
 # Git 與 Worktree 設定 (基於安全性僅讀取全域設定檔)
 pre_merge_command = "cargo test"  # 合併前驗證指令；非零結束碼會中止合併
@@ -80,7 +89,22 @@ pre_merge_command = "cargo test"  # 合併前驗證指令；非零結束碼會�
 > [!TIP]
 > 若 `<repo>/.ertangle/instructions.md` 存在 (上限 8 KB)，其內容會在初始化時附加至 Agent 的系統提示詞中。
 >
-> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]`、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`) 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`confirm`、`notify_command`、`pre_merge_command`、`[web]`、`[power]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
+> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]`、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`confirm`、`notify_command`、`pre_merge_command`、`[web]`、`[power]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
+
+### 自動程式碼審查 (`[review]`)
+
+預設停用，未啟用時不會額外消耗 token。
+
+| `mode` | 行為 |
+| --- | --- |
+| `off` | 任務轉為 `review` 時，只通知已在執行中的 Reviewer。 |
+| `on_review` | 任務進入 `review` 時交給執行中的 Reviewer；若沒有且啟用 `spawn_if_missing`，則建立臨時的 Reviewer。 |
+| `on_task_done` | 任務標為 `done` 且 worker 有非空的 diff 時，會停在 `review` 直到核准。 |
+| `on_turn_with_diff` | 非 Reviewer 的 session 閒置且有新的 git 變更時，請求建議性質的審查。 |
+
+Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合併關卡)；`request_changes` 將任務退回給 worker，超過 `max_rounds` 後任務標為 `blocked` 並往上回報；`comment` 僅供參考。自動建立的 Reviewer 沿用 `[roles.reviewer]` 設定，並受一般的 `[limits]` 與額度檢查限制；若受阻會回報 `REVIEW_SKIPPED`。
+
+**設定分層**：`<repo>/.ertangle/config.toml` 可覆寫所有 `[review]` 項目，但 `read_only_sandbox` 只能收緊 (專案設定無法將全域的 `true` 改回 `false`)。`mode`、`spawn_if_missing`、`gate_merge` 與 `max_rounds` 也可在 TUI 的 `:settings` 中修改。
 
 ---
 

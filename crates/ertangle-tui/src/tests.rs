@@ -2931,6 +2931,21 @@ fn settings_panel_cycles_values_and_writes_config() {
     let cfg = ertangle_daemon::config::Config::load_file(&cfg_path);
     assert_eq!(cfg.auto_compact.threshold_percent(), 90);
 
+    // Review: mode cycles off -> on_review; toggle and rounds are written with native TOML types.
+    app.settings.as_mut().unwrap().cursor = idx(crate::settings::Item::ReviewMode);
+    crate::settings::handle_key(&mut app, None, key(KeyCode::Right));
+    app.settings.as_mut().unwrap().cursor = idx(crate::settings::Item::ReviewSpawnIfMissing);
+    crate::settings::handle_key(&mut app, None, key(KeyCode::Char(' ')));
+    app.settings.as_mut().unwrap().cursor = idx(crate::settings::Item::ReviewGateMerge);
+    crate::settings::handle_key(&mut app, None, key(KeyCode::Char(' ')));
+    app.settings.as_mut().unwrap().cursor = idx(crate::settings::Item::ReviewMaxRounds);
+    crate::settings::handle_key(&mut app, None, key(KeyCode::Right));
+    let cfg = ertangle_daemon::config::Config::load_file(&cfg_path);
+    assert_eq!(cfg.review.mode().id(), "on_review");
+    assert_eq!(cfg.review.spawn_if_missing, Some(false));
+    assert_eq!(cfg.review.gate_merge, Some(false));
+    assert_eq!(cfg.review.max_rounds, Some(3));
+
     crate::settings::handle_key(&mut app, None, key(KeyCode::Esc));
     assert_eq!(app.mode, Mode::Normal);
 }

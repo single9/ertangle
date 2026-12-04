@@ -72,6 +72,15 @@ kind = "opencode"
 role = "reviewer"
 worktree = true
 
+[review]
+mode = "off"                      # "off" | "on_review" | "on_task_done" | "on_turn_with_diff"
+spawn_if_missing = true           # Spawn an ephemeral Reviewer when none is live in the project
+auto_archive_ephemeral = true     # Archive daemon-spawned Reviewers after their verdict
+read_only_sandbox = true          # Run auto-spawned Reviewers in a read-only OS sandbox (repo config cannot weaken)
+gate_merge = true                 # Require an approve verdict before auto_merge_queue merges a worker branch
+max_rounds = 2                    # Max request_changes rework cycles (clamped to 1..=5)
+focus = []                        # Review focus hints, e.g. ["correctness", "security"]
+
 [git]
 # Git & worktree settings (read only from global config for security)
 pre_merge_command = "cargo test"  # Pre-merge validation command; non-zero exits abort merge
@@ -80,7 +89,22 @@ pre_merge_command = "cargo test"  # Pre-merge validation command; non-zero exits
 > [!TIP]
 > If `<repo>/.ertangle/instructions.md` exists (up to 8 KB), its content is appended to the agent's system prompt during initialization.
 >
-> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]`, `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`), and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `confirm`, `notify_command`, `pre_merge_command`, `[web]`, `[power]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
+> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]`, `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `confirm`, `notify_command`, `pre_merge_command`, `[web]`, `[power]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
+
+### Automatic Code Review (`[review]`)
+
+Disabled by default, so no extra tokens are spent unless you opt in.
+
+| `mode` | Behavior |
+| --- | --- |
+| `off` | Moving a task to `review` only notifies an already-live Reviewer. |
+| `on_review` | A task entering `review` is sent to a live Reviewer, or to a new ephemeral one if `spawn_if_missing`. |
+| `on_task_done` | A task marked `done` whose worker has a non-empty diff is held in `review` until approved. |
+| `on_turn_with_diff` | When a non-Reviewer session goes idle with new git changes, an advisory review is requested. |
+
+Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and the merge gate), `request_changes` sends it back to the worker until `max_rounds` is exceeded (then the task becomes `blocked` and is escalated), and `comment` is advisory only. Auto-spawned Reviewers follow `[roles.reviewer]` and the usual `[limits]` and quota checks; if blocked, `REVIEW_SKIPPED` is reported.
+
+**Layering**: `<repo>/.ertangle/config.toml` can override every `[review]` key, except that `read_only_sandbox` can only be tightened (a project cannot set a global `true` back to `false`). `mode`, `spawn_if_missing`, `gate_merge`, and `max_rounds` are also editable in TUI `:settings`.
 
 ---
 
