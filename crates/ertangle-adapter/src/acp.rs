@@ -12,7 +12,7 @@ use crate::{AgentControl, AgentEvent, SessionSpec};
 use anyhow::{anyhow, bail, Context, Result};
 use ertangle_core::{new_id, Decision, PermissionRequest, SessionStatus};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -91,20 +91,19 @@ impl TurnTracker {
 /// Collected answers for a multi-field elicitation: field key -> (multi-select, answers).
 type ElicitationAnswers = Arc<Mutex<HashMap<String, (bool, Vec<String>)>>>;
 
-/// Pending question state for ACP elicitation or tool-call fallback.
+/// Pending question state for ACP elicitation requests.
 enum PendingAcpQuestion {
     Elicitation {
         rpc_id: Value,
         key: String,
+        companion_key: Option<String>,
         multi_select: bool,
         total: usize,
         answers: ElicitationAnswers,
+        /// Valid option labels for this field (used to distinguish predefined choices from custom input).
+        option_labels: HashSet<String>,
         /// Maps a displayed option label back to the value required by the agent schema.
         option_values: HashMap<String, String>,
-    },
-    ToolCall {
-        total: usize,
-        answers: Arc<Mutex<Vec<String>>>,
     },
 }
 
@@ -417,31 +416,9 @@ impl Conn {
             "tool_call" => {
                 self.flush_stream();
                 let name = tool_name(update);
-                let raw_input = &update["rawInput"];
-                let input = raw_input.to_string();
-                // ACP emits an empty rawInput placeholder before the real elicitation request.
-                // Creating a question here would show "{}" instead of the actual prompt.
-                let empty_placeholder = raw_input.as_object().is_some_and(|obj| obj.is_empty())
-                    || raw_input.as_str().is_some_and(str::is_empty);
-                if !empty_placeholder && crate::question::is_question_tool(&name) {
-                    let questions =
-                        crate::question::parse_tool_call_questions(&self.session_id, &name, &input);
-                    if !questions.is_empty() {
-                        let total = questions.len();
-                        let shared_answers = Arc::new(Mutex::new(Vec::new()));
-                        let mut q_map = self.questions.lock().unwrap_or_else(|e| e.into_inner());
-                        for q in questions {
-                            q_map.insert(
-                                q.id.clone(),
-                                PendingAcpQuestion::ToolCall {
-                                    total,
-                                    answers: Arc::clone(&shared_answers),
-                                },
-                            );
-                            self.emit(AgentEvent::Question(q));
-                        }
-                    }
-                }
+                let input = update["rawInput"].to_string();
+                // Native ACP questions arrive via `elicitation/create` and MCP `ertangle_question`
+                // emits its own `QuestionPending`; emitting here would duplicate the question.
                 self.emit(AgentEvent::ToolCall {
                     name,
                     input,
@@ -547,7 +524,8 @@ impl Conn {
     fn on_elicitation(&self, msg: &Value) {
         let jid = extract_request_id(msg);
         let params = &msg["params"];
-        let list = crate::question::parse_acp_elicitations(&self.session_id, params);
+        let list =
+            crate::question::parse_acp_elicitations_with_companions(&self.session_id, params);
         if list.is_empty() {
             self.respond_error(&jid, -32602, "invalid elicitation params");
             return;
@@ -555,24 +533,33 @@ impl Conn {
         let total = list.len();
         let shared_answers = Arc::new(Mutex::new(HashMap::new()));
         let mut q_map = self.questions.lock().unwrap_or_else(|e| e.into_inner());
-        for (q, key) in list {
-            let option_values = q
+        for field in list {
+            let option_labels = field
+                .question
+                .options
+                .iter()
+                .map(|opt| opt.label.clone())
+                .collect();
+            let option_values = field
+                .question
                 .options
                 .iter()
                 .filter_map(|opt| opt.value.clone().map(|value| (opt.label.clone(), value)))
                 .collect();
             q_map.insert(
-                q.id.clone(),
+                field.question.id.clone(),
                 PendingAcpQuestion::Elicitation {
                     rpc_id: jid.clone(),
-                    key,
-                    multi_select: q.multi_select,
+                    key: field.key,
+                    companion_key: field.companion_key,
+                    multi_select: field.question.multi_select,
                     total,
                     answers: Arc::clone(&shared_answers),
+                    option_labels,
                     option_values,
                 },
             );
-            self.emit(AgentEvent::Question(q));
+            self.emit(AgentEvent::Question(field.question));
         }
     }
 
@@ -589,25 +576,38 @@ impl Conn {
             PendingAcpQuestion::Elicitation {
                 rpc_id,
                 key,
+                companion_key,
                 multi_select,
                 total,
                 answers: shared_answers,
+                option_labels,
                 option_values,
             } => {
                 // An empty answer means the human skipped this field, which is normal for
                 // companion fields such as "Other". Keep it as an omitted field instead of
                 // declining the whole form; a real selection in another field still wins.
-                let submitted: Vec<String> = answers
-                    .iter()
-                    .map(|answer| {
-                        option_values
-                            .get(answer)
-                            .cloned()
-                            .unwrap_or_else(|| answer.clone())
-                    })
-                    .collect();
+                let is_custom_companion = companion_key.is_some()
+                    && !answers.is_empty()
+                    && answers
+                        .iter()
+                        .all(|a| !option_labels.contains(a) && !option_values.contains_key(a));
+                let (target_key, target_multi, submitted): (String, bool, Vec<String>) =
+                    if let (true, Some(other_key)) = (is_custom_companion, companion_key) {
+                        (other_key, false, answers.to_vec())
+                    } else {
+                        let mapped = answers
+                            .iter()
+                            .map(|answer| {
+                                option_values
+                                    .get(answer)
+                                    .cloned()
+                                    .unwrap_or_else(|| answer.clone())
+                            })
+                            .collect();
+                        (key, multi_select, mapped)
+                    };
                 let mut map = shared_answers.lock().unwrap_or_else(|e| e.into_inner());
-                map.insert(key, (multi_select, submitted));
+                map.insert(target_key, (target_multi, submitted));
                 if map.len() < total {
                     return Ok(());
                 }
@@ -620,27 +620,10 @@ impl Conn {
                 let mut q_map = self.questions.lock().unwrap_or_else(|e| e.into_inner());
                 q_map.retain(|_, v| match v {
                     PendingAcpQuestion::Elicitation { rpc_id: r, .. } => r != &rpc_id,
-                    _ => true,
                 });
                 drop(q_map);
 
                 self.respond(&rpc_id, elicitation_response(&entries));
-            }
-            PendingAcpQuestion::ToolCall {
-                total,
-                answers: shared_answers,
-            } => {
-                let mut list = shared_answers.lock().unwrap_or_else(|e| e.into_inner());
-                if answers.is_empty() {
-                    // Preserve one slot per skipped question so a grouped request still completes.
-                    list.push(String::new());
-                } else {
-                    list.extend(answers.iter().cloned());
-                }
-                if list.len() >= total {
-                    let ans_str = list.join("\n");
-                    self.emit(AgentEvent::Output(format!("↳ {ans_str}\n")));
-                }
             }
         }
         Ok(())
@@ -1564,6 +1547,126 @@ mod model_tests {
         assert_eq!(
             elicitation_response(&[("A2".to_string(), false, Vec::new())]),
             json!({ "action": "decline" })
+        );
+    }
+
+    fn test_conn() -> (Conn, mpsc::Receiver<AgentEvent>, Child) {
+        let mut child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn cat");
+        let child_stdin = child.stdin.take().expect("child stdin");
+        let (tx, rx) = mpsc::channel();
+        let (poke_tx, _) = mpsc::channel();
+        let conn = Conn {
+            agent: "antigravity".into(),
+            limited: std::sync::atomic::AtomicBool::new(false),
+            quota_prog: None,
+            quota_refreshing: std::sync::atomic::AtomicBool::new(false),
+            session_id: "ses_test".into(),
+            acp_session: Mutex::new("acp_1".into()),
+            stdin: Mutex::new(child_stdin),
+            next_id: AtomicI64::new(1),
+            pending: Mutex::new(HashMap::new()),
+            perms: Mutex::new(HashMap::new()),
+            questions: Mutex::new(HashMap::new()),
+            stream: Mutex::new(StreamBuf::default()),
+            stream_poke: poke_tx,
+            prepend_once: Mutex::new(None),
+            image_ok: std::sync::atomic::AtomicBool::new(false),
+            loading: std::sync::atomic::AtomicBool::new(false),
+            last_update: Mutex::new(Instant::now()),
+            turns: Mutex::new(TurnTracker::default()),
+            tx,
+        };
+        (conn, rx, child)
+    }
+
+    #[test]
+    fn tool_call_ask_question_does_not_emit_duplicate_question_event() {
+        let (conn, rx, mut child) = test_conn();
+
+        conn.on_update(&json!({
+            "params": {
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "title": "ask_question",
+                    "rawInput": {
+                        "question": "Which DB?",
+                        "options": [{"label": "Postgres"}, {"label": "Redis"}]
+                    }
+                }
+            }
+        }));
+
+        let events: Vec<_> = rx.try_iter().collect();
+        assert!(
+            !events.iter().any(|e| matches!(e, AgentEvent::Question(_))),
+            "tool_call must not emit AgentEvent::Question in ACP"
+        );
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, AgentEvent::ToolCall { name, .. } if name == "ask_question")));
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn elicitation_routes_custom_answer_to_companion_other_field() {
+        let (conn, rx, mut child) = test_conn();
+
+        conn.on_elicitation(&json!({
+            "id": 7,
+            "params": {
+                "mode": "form",
+                "message": "Pick a database",
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                        "A1": {
+                            "type": "string",
+                            "title": "Database",
+                            "oneOf": [
+                                {"const": "1", "title": "Postgres"},
+                                {"const": "2", "title": "Redis"}
+                            ]
+                        },
+                        "A2": {
+                            "type": "string",
+                            "title": "Other (please specify)"
+                        }
+                    }
+                }
+            }
+        }));
+
+        let emitted: Vec<_> = rx
+            .try_iter()
+            .filter_map(|e| match e {
+                AgentEvent::Question(q) => Some(q),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(emitted.len(), 1, "companion Other field must be folded");
+        let qid = emitted.first().map(|q| q.id.clone()).unwrap_or_default();
+        assert!(conn.resolve_question(&qid, &["SQLite".to_string()]).is_ok());
+        assert!(conn
+            .questions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty());
+        drop(conn);
+        let mut out = String::new();
+        if let Some(mut stdout) = child.stdout.take() {
+            let _ = std::io::Read::read_to_string(&mut stdout, &mut out);
+        }
+        let _ = child.wait();
+        let line: Value = serde_json::from_str(out.trim()).expect("valid json-rpc response");
+        assert_eq!(line["id"], 7);
+        assert_eq!(
+            line["result"],
+            json!({ "action": "accept", "content": { "A2": "SQLite" } })
         );
     }
 

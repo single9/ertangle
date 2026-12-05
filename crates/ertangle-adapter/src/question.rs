@@ -188,6 +188,102 @@ pub fn parse_tool_call_question(
         .next()
 }
 
+/// Parsed ACP `elicitation/create` field paired with its schema key and optional
+/// companion free-form "Other" field key.
+#[derive(Debug, Clone)]
+pub struct ElicitationField {
+    pub question: UserQuestion,
+    pub key: String,
+    pub companion_key: Option<String>,
+}
+
+/// Parses an ACP `elicitation/create` request into [`ElicitationField`]s, folding
+/// optional companion free-form "Other" / duplicate fields into the preceding option question.
+pub fn parse_acp_elicitations_with_companions(
+    session: &str,
+    params: &Value,
+) -> Vec<ElicitationField> {
+    let raw = parse_acp_elicitations(session, params);
+    let schema = params.get("requestedSchema").unwrap_or(params);
+    let required: std::collections::HashSet<&str> = schema
+        .get("required")
+        .and_then(|r| r.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .collect();
+    let message = params
+        .get("message")
+        .or_else(|| params.get("title"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    let mut fields: Vec<ElicitationField> = Vec::with_capacity(raw.len());
+    for (q, key) in raw {
+        let is_optional = !required.contains(key.as_str());
+        if q.options.is_empty() && !q.multi_select && is_optional {
+            if let Some(prev) = fields
+                .iter_mut()
+                .rev()
+                .find(|f| !f.question.options.is_empty() && f.companion_key.is_none())
+            {
+                if is_companion_freeform_field(&prev.question, &q, &key, message) {
+                    prev.companion_key = Some(key);
+                    continue;
+                }
+            }
+        }
+        fields.push(ElicitationField {
+            question: q,
+            key,
+            companion_key: None,
+        });
+    }
+
+    if fields.len() == 1 {
+        if let Some(only) = fields.first_mut() {
+            only.question.group = None;
+        }
+    }
+    fields
+}
+
+/// Returns `true` when `cand` is an optional free-form companion field (e.g. "Other" or a
+/// repeated prompt for custom text) belonging to the option-based question `prev`.
+fn is_companion_freeform_field(
+    prev: &UserQuestion,
+    cand: &UserQuestion,
+    cand_key: &str,
+    form_message: &str,
+) -> bool {
+    let is_other_hint = |s: &str| {
+        let lower = s.to_ascii_lowercase();
+        lower == "other"
+            || lower.ends_with("_other")
+            || lower.ends_with("-other")
+            || lower == "custom"
+            || lower.ends_with("_custom")
+            || lower.contains("other (")
+            || lower.contains("other:")
+            || lower.contains("please specify")
+            || s.contains("其他")
+            || s.contains("自訂")
+            || s.contains("自行輸入")
+    };
+
+    if is_other_hint(cand_key)
+        || cand.header.as_deref().is_some_and(is_other_hint)
+        || is_other_hint(&cand.question)
+    {
+        return true;
+    }
+
+    let same_question = !cand.question.is_empty() && cand.question == prev.question;
+    let same_header = cand.header.is_some() && cand.header == prev.header;
+    let fell_back_to_message = !form_message.is_empty() && cand.question == form_message;
+    same_question || same_header || fell_back_to_message
+}
+
 /// Parses an ACP `elicitation/create` request into multiple [`UserQuestion`]s with property keys.
 pub fn parse_acp_elicitations(session: &str, params: &Value) -> Vec<(UserQuestion, String)> {
     let message = params
@@ -743,5 +839,65 @@ mod tests {
         assert_eq!(q.question, "not a valid json { broken");
         assert!(q.options.is_empty());
         assert!(q.custom);
+    }
+
+    #[test]
+    fn folds_companion_other_field_into_option_question() {
+        let params = serde_json::json!({
+            "mode": "form",
+            "message": "Choose a database",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "A1": {
+                        "type": "string",
+                        "title": "Which database?",
+                        "oneOf": [
+                            {"const": "1", "title": "Postgres"},
+                            {"const": "2", "title": "Redis"}
+                        ]
+                    },
+                    "A2": {
+                        "type": "string",
+                        "title": "Other (please specify)"
+                    }
+                }
+            }
+        });
+        let fields = parse_acp_elicitations_with_companions("ses_1", &params);
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].key, "A1");
+        assert_eq!(fields[0].companion_key.as_deref(), Some("A2"));
+        assert!(fields[0].question.group.is_none());
+        assert_eq!(fields[0].question.options.len(), 2);
+    }
+
+    #[test]
+    fn preserves_distinct_freeform_question_alongside_options() {
+        let params = serde_json::json!({
+            "mode": "form",
+            "message": "Project setup",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "lang": {
+                        "type": "string",
+                        "title": "Language",
+                        "enum": ["Rust", "TypeScript"]
+                    },
+                    "name": {
+                        "type": "string",
+                        "title": "Project Name",
+                        "description": "Enter the package name"
+                    }
+                }
+            }
+        });
+        let fields = parse_acp_elicitations_with_companions("ses_1", &params);
+        assert_eq!(fields.len(), 2);
+        assert_eq!(fields[0].key, "lang");
+        assert!(fields[0].companion_key.is_none());
+        assert_eq!(fields[1].key, "name");
+        assert!(fields[1].companion_key.is_none());
     }
 }
