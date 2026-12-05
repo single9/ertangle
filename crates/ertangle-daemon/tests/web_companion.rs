@@ -20,6 +20,20 @@ use ertangle_core::AgentKind;
 use ertangle_daemon::{default_token_path, is_running, read_token_file, Client, RemoteOptions};
 use ertangle_protocol::{decode_line, encode_line, Frame, Request, SpawnRequest, Transport};
 
+/// Helper: connects to `addr`, retrying briefly on `ConnectionRefused` while the web listener binds.
+fn connect_with_retry(addr: &str, timeout: Duration) -> TcpStream {
+    let start = Instant::now();
+    loop {
+        match TcpStream::connect(addr) {
+            Ok(stream) => return stream,
+            Err(_) if start.elapsed() < timeout => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(_) => return TcpStream::connect(addr).unwrap(),
+        }
+    }
+}
+
 /// Helper: sends a masked client WebSocket frame.
 fn write_ws_client_text_frame(stream: &mut TcpStream, text: &str) {
     let payload = text.as_bytes();
@@ -467,8 +481,7 @@ fn test_web_companion_dynamic_control_and_config() {
         }
 
         // 3. Test HTTP GET can fetch the index page
-        std::thread::sleep(Duration::from_millis(50));
-        let mut http_stream = TcpStream::connect(&addr).unwrap();
+        let mut http_stream = connect_with_retry(&addr, Duration::from_secs(3));
         http_stream
             .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
             .unwrap();
@@ -532,7 +545,7 @@ fn test_web_companion_custom_port() {
     }
 
     let addr = format!("127.0.0.1:{web_port}");
-    let mut http_stream = TcpStream::connect(&addr).unwrap();
+    let mut http_stream = connect_with_retry(&addr, Duration::from_secs(3));
     http_stream
         .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
         .unwrap();
