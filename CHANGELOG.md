@@ -1,6 +1,49 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [1.9.0] - 2026-12-06
+
+### 🚀 Features
+
+- *(auth,sandbox)* Add local auth probing, auth-aware scheduling, and outer OS sandbox wrapper
+- *(core,daemon,protocol)* Add task deterministic contracts and structured checkpoint handoff
+- *(tui,docs)* Add outer OS sandbox settings to TUI :settings panel
+- *(daemon,tui,web)* Add shell exec history MCP tool and !! prompt attachment (T118)
+- *(tui,web)* Auto-fold long messages and shell output (T119)
+- *(tui)* Cross-platform clipboard image paste and macOS pbcopy (T120)
+- *(core,tui,web)* Show launched native subagents in :ps (T121)
+- *(core,protocol)* Add ReviewVerdict, Task review fields, and Request::ReviewSubmit
+- *(daemon)* Implement T124 configurable auto code review and verdict loop
+- *(tui,docs)* Add T124 review settings, docs, and i18n
+
+### 🐛 Bug Fixes
+
+- *(adapter)* Probe bwrap directly on AppArmor hosts and detect Copilot gh/cli auth
+- *(daemon)* Probe auth statuses immediately on sweeper startup
+- *(daemon,adapter)* Fix macOS unused import and move startup auth probe to server
+- *(sandbox)* Drop bwrap --die-with-parent to prevent thread-exit kills
+- *(web,daemon)* Add clipboard copy fallback for HTTP/Tailscale and fix e2e auth env
+- *(daemon,protocol)* Keep !! attachments and redact before truncating (T122)
+- *(tui,web)* Fold shell output containing fences, paste Finder images (T123)
+- *(adapter)* Avoid duplicate ACP questions from tool_call and companion fields
+- *(daemon,docs)* Exempt non-worktree tasks from review gate and cap contract pipe reads
+
+### 📚 Documentation
+
+- *(config)* Document outer OS sandbox modes and cross-project behavior
+- *(tickets)* Add T121-T123 for subagent visibility and review fixes
+- *(tickets)* Add T124 auto code review spec and future roadmap
+- *(tickets)* Mark T124 as done
+
+### 🧪 Testing
+
+- *(daemon)* Set dummy ANTHROPIC_API_KEY in e2e test for auth probe
+- *(daemon)* Retry TcpStream::connect in web_companion test on startup
+
+### Merge
+
+- *(contract-handoff)* Integrate task contracts and structured checkpoint handoff
+
 ## [1.8.0] - 2026-12-03
 
 ### 🚀 Features
