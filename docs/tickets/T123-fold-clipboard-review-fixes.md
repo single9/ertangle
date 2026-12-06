@@ -1,7 +1,7 @@
 # T123: T119 / T120 review fixes (fold detection, clipboard, TUI cleanup)
 
 Priority: P2 / Scope: `ertangle-tui`, `ertangle-daemon` (Web) / Depends on: T119, T120
-Status: ready-for-agent
+Status: done
 
 ## Problem
 

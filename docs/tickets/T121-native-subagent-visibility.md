@@ -1,7 +1,7 @@
 # T121: Show agent-native subagents in `Space s p` / `:ps`
 
 Priority: P2 / Scope: `ertangle-core`, `ertangle-tui`, `ertangle-daemon` (Web) / Depends on: none
-Status: ready-for-agent
+Status: done
 
 ## Problem
 

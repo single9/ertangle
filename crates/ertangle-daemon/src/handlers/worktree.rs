@@ -184,6 +184,7 @@ pub(crate) fn run_auto_merge(
                     eval.violations.join("; ")
                 );
                 let target = s.parent.clone().unwrap_or_else(|| s.id.clone());
+                // Best-effort notification; the merge error is still returned below.
                 let _ = shared.deliver_message(
                     Some(s.id.clone()),
                     Target::Direct(target),

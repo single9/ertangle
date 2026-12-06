@@ -7712,6 +7712,15 @@ mod auto_review {
     }
 
     #[test]
+    fn on_task_done_non_worktree_with_dirty_repo_goes_straight_to_done() {
+        let f = fixture("mode = \"on_task_done\"");
+        fs::write(f.repo.join("dirty.txt"), "dirty\n").unwrap();
+        let id = new_task(&f.shared);
+        set_task_status(&f.shared, &id, TaskStatus::Done);
+        assert_eq!(task_status(&f.shared, &id), TaskStatus::Done);
+    }
+
+    #[test]
     fn request_changes_loops_until_max_rounds() {
         let f = fixture("max_rounds = 1");
         let id = new_task(&f.shared);

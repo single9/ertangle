@@ -172,6 +172,7 @@ pub(super) fn needs_review_before_done(shared: &Shared, task: &Task) -> bool {
         return false;
     };
     worker.role != Role::Reviewer
+        && worker.branch.is_some()
         && config_for(shared, Some(&worker)).review.mode() == ReviewMode::OnTaskDone
         && session_diff_hash(shared, &worker).is_some()
 }

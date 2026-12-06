@@ -1,7 +1,7 @@
 # T122: T118 review fixes (shell history attachments, eviction, redaction)
 
 Priority: P1 / Scope: `ertangle-daemon`, `ertangle-protocol` / Depends on: T118
-Status: ready-for-agent
+Status: done
 
 ## Problem
 

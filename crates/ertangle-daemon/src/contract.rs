@@ -198,6 +198,7 @@ fn run_verify_cmd(wt_dir: &Path, cmd: &str, is_builtin: bool) -> CheckSnapshot {
             Ok(None) => {
                 if start.elapsed() >= VERIFY_TIMEOUT {
                     timed_out = true;
+                    // Best-effort cleanup after timeout; exit status is irrelevant.
                     let _ = child.kill();
                     let _ = child.wait();
                     break None;
@@ -225,12 +226,33 @@ fn run_verify_cmd(wt_dir: &Path, cmd: &str, is_builtin: bool) -> CheckSnapshot {
     }
 }
 
+/// Hard cap on captured bytes per stdout/stderr pipe to prevent OOM from noisy verify commands.
+const VERIFY_OUTPUT_MAX_BYTES: usize = 256 * 1024;
+
 fn read_pipe(pipe: Option<impl Read>) -> String {
     let Some(mut p) = pipe else {
         return String::new();
     };
     let mut buf = Vec::new();
-    let _ = p.read_to_end(&mut buf);
+    let mut chunk = [0u8; 8192];
+    loop {
+        match p.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let Some(slice) = chunk.get(..n) else {
+                    break;
+                };
+                if buf.len() < VERIFY_OUTPUT_MAX_BYTES {
+                    let remain = VERIFY_OUTPUT_MAX_BYTES.saturating_sub(buf.len());
+                    let take = remain.min(slice.len());
+                    if let Some(part) = slice.get(..take) {
+                        buf.extend_from_slice(part);
+                    }
+                }
+                // Continue draining until EOF so the child process never blocks on a full pipe.
+            }
+        }
+    }
     String::from_utf8_lossy(&buf).into_owned()
 }
 
@@ -353,5 +375,18 @@ mod tests {
         let ok_snap = ok_eval.check.expect("check snapshot");
         assert!(ok_snap.passed);
         assert!(ok_snap.summary.contains("all-good"));
+    }
+
+    #[test]
+    fn read_pipe_caps_output_and_drains_reader() {
+        let oversized = vec![b'a'; VERIFY_OUTPUT_MAX_BYTES + 16_384];
+        let mut cursor = std::io::Cursor::new(oversized);
+        let out = read_pipe(Some(&mut cursor));
+        assert_eq!(out.len(), VERIFY_OUTPUT_MAX_BYTES);
+        assert_eq!(
+            cursor.position() as usize,
+            VERIFY_OUTPUT_MAX_BYTES + 16_384,
+            "reader must be drained to EOF"
+        );
     }
 }

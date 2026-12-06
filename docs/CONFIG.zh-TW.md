@@ -132,7 +132,7 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 
 ### 外層 OS 沙箱 (`[sandbox]`)
 
-`ertangle` 支援透過作業系統層級的沙箱 (Linux `bwrap` / macOS `sandbox-exec`) 統一包裝所有啟動的 Agent 處理程序 (`claude`、`codex`、`antigravity`、`copilot`、`opencode` 等)，不依賴各 Agent 自身是否實作沙箱。可在 `~/.config/ertangle/config.toml` 或 TUI `:settings` (`Space ,`) 切換，**專案層級的 `.ertangle/config.toml` 無法覆寫或弱化此設定**：
+`ertangle` 支援透過作業系統層級的沙箱 (Linux `bwrap` / macOS `sandbox-exec`) 統一包裝所有啟動的 Agent 處理程序 (`claude`、`codex`、`antigravity`、`copilot`、`opencode` 等)，不仰賴各 Agent 自身是否實作沙箱。可在 `~/.config/ertangle/config.toml` 或 TUI `:settings` (`Space ,`) 切換，**專案層級的 `.ertangle/config.toml` 無法覆寫或弱化此設定**：
 
 - **三種模式 (`mode`)**：
   - `off` (預設)：不套用外層 OS 沙箱。
