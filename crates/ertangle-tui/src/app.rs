@@ -1302,6 +1302,21 @@ impl App {
             .collect()
     }
 
+    /// Return `[<project_name>] ` badge when `m.project_root` differs from the active session's project or for broadcast/channel messages.
+    pub(crate) fn bus_project_badge(&self, m: &BusMessage) -> Option<String> {
+        let pr = m.project_root.as_deref()?;
+        let active_proj = self
+            .selected_id()
+            .and_then(|id| self.state.sessions.get(&id))
+            .map(|s| s.project_root())
+            .unwrap_or(self.home_project.as_str());
+        if pr != active_proj || matches!(m.to, Target::Broadcast | Target::Channel(_)) {
+            Some(format!("[{}] ", State::project_name_of(pr)))
+        } else {
+            None
+        }
+    }
+
     /// Toggle Bus display: swaps the right column between Project and Bus in 3-column layout; toggles overlay in other layouts.
     pub(crate) fn toggle_bus(&mut self) {
         let on = if self.rendered_layout == LayoutMode::Three {

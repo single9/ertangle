@@ -16,12 +16,12 @@ pub(crate) fn cmd_send(
     reply_to: Option<String>,
     body: Vec<String>,
 ) -> Result<()> {
-    let target = if broadcast {
-        Target::Broadcast
+    let (project, target) = if broadcast {
+        (None, Target::Broadcast)
     } else if let Some(c) = channel {
-        Target::Channel(c)
+        (None, Target::Channel(c))
     } else if let Some(t) = to {
-        Target::parse(&t)
+        Target::parse_scoped(&t)
     } else {
         bail!("{}", tr!("請指定 --to、--channel 或 --broadcast"));
     };
@@ -38,7 +38,7 @@ pub(crate) fn cmd_send(
         kind,
         body: join(body),
         reply_to,
-        project: None,
+        project,
     })? {
         Frame::Ok { note: Some(n) } => println!("{n}"),
         _ => println!("{}", tr!("已送出訊息")),
@@ -46,12 +46,17 @@ pub(crate) fn cmd_send(
     Ok(())
 }
 
-pub(crate) fn cmd_inbox(session: Option<String>, unread_only: bool, json: bool) -> Result<()> {
+pub(crate) fn cmd_inbox(
+    session: Option<String>,
+    unread_only: bool,
+    channel: Option<String>,
+    json: bool,
+) -> Result<()> {
     let session = resolve_self_session(session)?;
     let Frame::Messages { messages, .. } = roundtrip(&Request::BusInbox {
         session,
         unread_only,
-        channel: None,
+        channel,
     })?
     else {
         bail!("{}", tr!("未取得訊息清單"));
@@ -80,6 +85,7 @@ pub(crate) fn cmd_inbox(session: Option<String>, unread_only: bool, json: bool) 
 pub(crate) fn cmd_wait(
     session: Option<String>,
     from: Option<String>,
+    channel: Option<String>,
     timeout_ms: u64,
     json: bool,
 ) -> Result<()> {
@@ -92,7 +98,7 @@ pub(crate) fn cmd_wait(
         from,
         reply_to: None,
         timeout_ms,
-        channel: None,
+        channel,
     })?
     else {
         bail!("{}", tr!("等待訊息失敗"));
@@ -190,6 +196,22 @@ pub(crate) fn cmd_artifact(
         note: note.unwrap_or_default(),
     })?;
     if let Frame::Ok { note: Some(n) } = frame {
+        println!("{n}");
+    }
+    Ok(())
+}
+
+pub(crate) fn cmd_subscribe(
+    session: Option<String>,
+    add: Vec<String>,
+    remove: Vec<String>,
+) -> Result<()> {
+    let session = resolve_self_session(session)?;
+    if let Frame::Ok { note: Some(n) } = roundtrip(&Request::BusSubscribe {
+        session,
+        add,
+        remove,
+    })? {
         println!("{n}");
     }
     Ok(())

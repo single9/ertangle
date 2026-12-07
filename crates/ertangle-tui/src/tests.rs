@@ -9069,3 +9069,81 @@ fn clipboard_furl_output_accepts_only_local_images() {
     assert_eq!(furl_image(&[0xFF, 0xFE]), None);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn t128_send_command_parses_project_scoped_targets() {
+    use std::io::Read;
+    let mut app = sample_app(&["hi"]);
+    let (mut w, mut peer) = pair_writer();
+    let mut buf = [0u8; 1024];
+
+    execute_command(&mut app, &mut w, "send ertangle:#api hello").unwrap();
+    let n = peer.read(&mut buf).unwrap();
+    let line = String::from_utf8_lossy(&buf[..n]);
+    let req: ertangle_protocol::Request = serde_json::from_str(line.trim()).unwrap();
+    match req {
+        ertangle_protocol::Request::BusSend {
+            to, body, project, ..
+        } => {
+            assert_eq!(project.as_deref(), Some("ertangle"));
+            assert_eq!(to, Target::Channel("api".into()));
+            assert_eq!(body, "hello");
+        }
+        other => panic!("expected BusSend, got {other:?}"),
+    }
+
+    execute_command(&mut app, &mut w, "send ertangle:coordinator hi").unwrap();
+    let n = peer.read(&mut buf).unwrap();
+    let line = String::from_utf8_lossy(&buf[..n]);
+    let req: ertangle_protocol::Request = serde_json::from_str(line.trim()).unwrap();
+    match req {
+        ertangle_protocol::Request::BusSend {
+            to, body, project, ..
+        } => {
+            assert_eq!(project.as_deref(), Some("ertangle"));
+            assert_eq!(to, Target::Direct("coordinator".into()));
+            assert_eq!(body, "hi");
+        }
+        other => panic!("expected BusSend, got {other:?}"),
+    }
+}
+
+#[test]
+fn t128_bus_project_badge_renders_for_cross_project_and_broadcast() {
+    let mut app = sample_app(&["hi"]);
+    app.home_project = "/work/alpha".into();
+    app.scope_here = false;
+    if let Some(s) = app.state.sessions.values_mut().next() {
+        s.cwd = "/work/alpha".into();
+    }
+
+    let mk = |id: &str, to: Target, project_root: Option<&str>| ertangle_core::BusMessage {
+        id: id.into(),
+        ts: 1,
+        from: "ses_other".into(),
+        to,
+        kind: ertangle_core::MsgKind::Chat,
+        body: "ping".into(),
+        reply_to: None,
+        project_root: project_root.map(str::to_string),
+    };
+
+    let cross_direct = mk("m1", Target::Direct("ses_a".into()), Some("/work/beta"));
+    let same_direct = mk("m2", Target::Direct("ses_a".into()), Some("/work/alpha"));
+    let same_chan = mk("m3", Target::Channel("api".into()), Some("/work/alpha"));
+
+    assert_eq!(
+        app.bus_project_badge(&cross_direct).as_deref(),
+        Some("[beta] ")
+    );
+    assert_eq!(app.bus_project_badge(&same_direct), None);
+    assert_eq!(
+        app.bus_project_badge(&same_chan).as_deref(),
+        Some("[alpha] ")
+    );
+
+    app.state.messages.push(cross_direct);
+    app.bus_overlay = true;
+    let (_, rendered) = render_size(&mut app, 120, 30);
+    assert!(rendered.contains("[beta]"), "rendered:\n{rendered}");
+}

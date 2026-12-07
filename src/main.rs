@@ -134,6 +134,9 @@ enum Cmd {
         /// 此 session 的成本上限 (美元，例如 2.50)
         #[arg(long)]
         budget: Option<f64>,
+        /// 訂閱的匯流排頻道 (可重複)
+        #[arg(long = "channel")]
+        channels: Vec<String>,
         /// 附加檔案或圖片到初始 prompt (可重複)
         #[arg(short = 'a', long = "attach")]
         attach: Vec<String>,
@@ -276,6 +279,9 @@ enum Cmd {
         /// 包含已讀訊息 (預設只顯示新進未讀)
         #[arg(long)]
         all: bool,
+        /// 只顯示特定頻道的訊息
+        #[arg(long)]
+        channel: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -286,11 +292,28 @@ enum Cmd {
         /// 只等待來自特定寄件者的訊息
         #[arg(long)]
         from: Option<String>,
+        /// 只等待特定頻道的訊息
+        #[arg(long)]
+        channel: Option<String>,
         /// 逾時毫秒數 (預設 60000 = 60 秒)
         #[arg(long, default_value = "60000")]
         timeout_ms: u64,
         #[arg(long)]
         json: bool,
+    },
+    /// 訂閱匯流排頻道
+    Subscribe {
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(required = true)]
+        channels: Vec<String>,
+    },
+    /// 取消訂閱匯流排頻道
+    Unsubscribe {
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(required = true)]
+        channels: Vec<String>,
     },
     /// 同步問答：送出 question 訊息並阻塞等待對方回覆 answer
     Ask {
@@ -628,11 +651,12 @@ fn main() -> Result<()> {
             model,
             effort,
             budget,
+            channels,
             attach,
             extra,
         } => cmd_spawn(
             kind, prompt, cwd, label, role, worktree, transport, permission, parent, model, effort,
-            budget, attach, extra,
+            budget, channels, attach, extra,
         ),
         Cmd::Prompt {
             session,
@@ -683,13 +707,21 @@ fn main() -> Result<()> {
             reply_to,
             body,
         } => cmd_send(to, channel, broadcast, from, kind, reply_to, body),
-        Cmd::Inbox { session, all, json } => cmd_inbox(session, !all, json),
+        Cmd::Inbox {
+            session,
+            all,
+            channel,
+            json,
+        } => cmd_inbox(session, !all, channel, json),
         Cmd::Wait {
             session,
             from,
+            channel,
             timeout_ms,
             json,
-        } => cmd_wait(session, from, timeout_ms, json),
+        } => cmd_wait(session, from, channel, timeout_ms, json),
+        Cmd::Subscribe { session, channels } => cmd_subscribe(session, channels, Vec::new()),
+        Cmd::Unsubscribe { session, channels } => cmd_subscribe(session, Vec::new(), channels),
         Cmd::Ask {
             peer,
             session,
