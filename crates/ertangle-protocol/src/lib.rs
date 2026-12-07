@@ -161,6 +161,8 @@ pub enum Request {
     },
     /// Request a full state snapshot.
     Snapshot,
+    /// Request a state snapshot without session transcripts (lightweight summary for MCP/CLI).
+    StateSummary,
     Spawn(SpawnRequest),
     /// Send a prompt / user input to a session.
     Prompt {
@@ -620,6 +622,16 @@ pub fn decode_line<T: for<'de> Deserialize<'de>>(line: &str) -> serde_json::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn state_summary_request_serde_roundtrip() {
+        let json = serde_json::to_string(&Request::StateSummary).unwrap();
+        assert_eq!(json, r#"{"op":"state_summary"}"#);
+        assert!(matches!(
+            serde_json::from_str::<Request>(&json).unwrap(),
+            Request::StateSummary
+        ));
+    }
 
     #[test]
     fn review_submit_request_serde_roundtrip() {

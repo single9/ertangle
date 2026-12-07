@@ -34,6 +34,11 @@ impl LogConfig {
 pub(crate) enum LogMsg {
     Rec(Box<Record>),
     Flush(Sender<()>),
+    /// Rotate the log (if still over threshold) and write `state` as the new file's first line.
+    ///
+    /// Sent by `Shared` while holding the `inner` lock, so every queued `Rec` with
+    /// `seq <= state.seq` precedes it and every later `Rec` follows it.
+    Rotate(Box<State>),
 }
 
 /// Path of the `n`-th rotated log file: `events.jsonl.<n>`.
@@ -48,8 +53,9 @@ pub(crate) struct LogWriter {
     cfg: LogConfig,
     file: Option<File>,
     size: u64,
-    state: State,
     ok: Arc<AtomicBool>,
+    /// Set once the file reaches `max_bytes`; `Shared` answers with `LogMsg::Rotate`.
+    rotation_due: Arc<AtomicBool>,
     health_tx: Option<Sender<bool>>,
     last_try: Option<std::time::Instant>,
 }
@@ -103,7 +109,10 @@ impl LogWriter {
             .and_then(|_| f.write_all(b"\n"));
         match res {
             Ok(()) => {
-                self.size += line.len() as u64 + 1;
+                self.size = self.size.saturating_add(line.len() as u64 + 1);
+                if self.size >= self.cfg.max_bytes {
+                    self.rotation_due.store(true, Ordering::Release);
+                }
                 if !self.ok.swap(true, Ordering::SeqCst) {
                     tracing::info!("event log 已恢復寫入");
                     if let Some(tx) = &self.health_tx {
@@ -119,8 +128,10 @@ impl LogWriter {
         }
     }
 
-    /// Rotates when exceeding threshold: shifts old files, opens new file, and writes current state snapshot on the first line.
-    pub(crate) fn maybe_rotate(&mut self) {
+    /// Rotates when exceeding threshold: shifts old files, opens new file, and writes `state` as a snapshot on the first line.
+    ///
+    /// Spurious requests (file already rotated or below threshold) are ignored.
+    pub(crate) fn rotate(&mut self, state: State) {
         if self.file.is_none() || self.size < self.cfg.max_bytes {
             return;
         }
@@ -148,10 +159,10 @@ impl LogWriter {
             return;
         }
         let snap = Record {
-            seq: self.state.seq,
+            seq: state.seq,
             ts: now_millis(),
             event: Event::Snapshot {
-                state: Box::new(self.state.clone()),
+                state: Box::new(state),
             },
         };
         if let Ok(line) = serde_json::to_string(&snap) {
@@ -160,38 +171,44 @@ impl LogWriter {
     }
 
     pub(crate) fn handle(&mut self, rec: &Record) {
-        self.maybe_rotate();
         if let Ok(line) = serde_json::to_string(rec) {
             self.write_line(&redact_secrets(&line));
         }
-        self.state.apply(rec);
     }
 }
 
-/// Spawns the log writer thread. `state` is the currently replayed state (used to write a snapshot on rotation).
+/// Spawns the log writer thread.
+///
+/// Returns the message sender, the write-health flag, and the rotation-due flag
+/// (set by the writer when the file exceeds `cfg.max_bytes`; the owner of the live
+/// `State` must then send `LogMsg::Rotate`).
 pub(crate) fn spawn_log_writer(
     path: PathBuf,
-    state: State,
     cfg: LogConfig,
     health_tx: Option<Sender<bool>>,
-) -> (Sender<LogMsg>, Arc<AtomicBool>) {
+) -> (Sender<LogMsg>, Arc<AtomicBool>, Arc<AtomicBool>) {
     let (tx, rx) = mpsc::channel::<LogMsg>();
     let ok = Arc::new(AtomicBool::new(true));
+    let rotation_due = Arc::new(AtomicBool::new(false));
     let mut w = LogWriter {
         path,
         cfg,
         file: None,
         size: 0,
-        state,
         ok: ok.clone(),
+        rotation_due: rotation_due.clone(),
         health_tx,
         last_try: None,
     };
-    w.open();
+    if w.open() && w.size >= w.cfg.max_bytes {
+        // Existing file is already over threshold: rotate on the first emit.
+        rotation_due.store(true, Ordering::Release);
+    }
     std::thread::spawn(move || {
         for msg in rx {
             match msg {
                 LogMsg::Rec(rec) => w.handle(&rec),
+                LogMsg::Rotate(state) => w.rotate(*state),
                 LogMsg::Flush(done) => {
                     // Ignore if requester timed out or gave up waiting
                     let _ = done.send(());
@@ -199,5 +216,5 @@ pub(crate) fn spawn_log_writer(
             }
         }
     });
-    (tx, ok)
+    (tx, ok, rotation_due)
 }

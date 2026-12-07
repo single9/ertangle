@@ -147,7 +147,7 @@ fn initialize_result(client_ver: &str, instructions: Option<String>) -> Value {
 
 /// Queries the daemon for this session and builds collaboration instructions; falls back to general guidelines if unreachable or not found.
 fn session_instructions(session: &str) -> Option<String> {
-    let state = match roundtrip(&Request::Snapshot) {
+    let state = match roundtrip(&Request::StateSummary) {
         Ok(Frame::Snapshot { state }) => state,
         _ => Box::default(),
     };
@@ -811,7 +811,7 @@ where
 {
     match name {
         "ertangle_whoami" => {
-            let Frame::Snapshot { state } = roundtrip(&Request::Snapshot)? else {
+            let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
                 bail!("failed to fetch state snapshot");
             };
             let resolved: SessionId = state
@@ -825,7 +825,7 @@ where
         }
 
         "ertangle_peers" => {
-            let Frame::Snapshot { state } = roundtrip(&Request::Snapshot)? else {
+            let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
                 bail!("failed to fetch state snapshot");
             };
             let now = ertangle_core::now_millis();
@@ -986,7 +986,7 @@ where
         "ertangle_task_list" => {
             let include_done = args["include_done"].as_bool().unwrap_or(false);
             let all_projects = args["all_projects"].as_bool().unwrap_or(false);
-            let Frame::Snapshot { state } = roundtrip(&Request::Snapshot)? else {
+            let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
                 bail!("failed to fetch state snapshot");
             };
             let caller_project = state
@@ -1073,7 +1073,7 @@ where
                 }
             }
             if let Some(report_body) = format_task_parent_report(&id, status, report) {
-                if let Ok(Frame::Snapshot { state }) = roundtrip(&Request::Snapshot) {
+                if let Ok(Frame::Snapshot { state }) = roundtrip(&Request::StateSummary) {
                     let parent_id = state
                         .resolve_session_id(session)
                         .and_then(|sid| state.sessions.get(&sid))
@@ -1136,7 +1136,7 @@ where
                 bail!("pass `task_id` or `session`");
             }
             if verdict == ertangle_core::ReviewVerdict::Approve {
-                let Frame::Snapshot { state } = roundtrip(&Request::Snapshot)? else {
+                let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
                     bail!("failed to fetch state snapshot");
                 };
                 let resolve =
@@ -2296,7 +2296,7 @@ mod merge_strategy_tests {
     fn ertangle_review_submit_validates_and_blocks_self_approval() {
         let call = |args: Value| {
             call_tool_with("ses_me", "ertangle_review_submit", &args, |req| match req {
-                Request::Snapshot => Ok(Frame::Snapshot {
+                Request::StateSummary => Ok(Frame::Snapshot {
                     state: Default::default(),
                 }),
                 Request::ReviewSubmit { .. } => Ok(Frame::Ok { note: None }),

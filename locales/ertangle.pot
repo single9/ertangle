@@ -2325,7 +2325,7 @@ msgstr ""
 msgid "無法解析 JSON：{e}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/lib.rs
+#: crates/ertangle-daemon/src/lib.rs crates/ertangle-daemon/src/lib.rs
 msgid "開啟 {path} 失敗"
 msgstr ""
 

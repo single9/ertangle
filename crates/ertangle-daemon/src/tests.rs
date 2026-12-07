@@ -2045,6 +2045,245 @@ fn log_rotates_with_snapshot_and_continuous_seq() {
     assert_eq!(*real.last().unwrap(), live.seq);
 }
 
+// ---- T126: memory footprint (state summary, bounded replay, push-on-rotation) ----
+
+#[test]
+fn state_summary_request_omits_transcripts_and_reports_log_ok() {
+    let shared = test_shared();
+    shared.emit(Event::SessionStarted {
+        session: restart_session("ses-a", SessionStatus::Idle),
+    });
+    shared.emit(out_event(1));
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::TaskCreate {
+            title: "t126".into(),
+            detail: String::new(),
+            assignee: None,
+            created_by: Some("human".into()),
+            depends_on: vec![],
+            project_root: None,
+            contract: None,
+        },
+    );
+    shared.handle(
+        &tx,
+        Request::BusSend {
+            from: None,
+            to: Target::Direct("ses-a".into()),
+            kind: MsgKind::Chat,
+            body: "ping".into(),
+            reply_to: None,
+        },
+    );
+    // Drain queued writes first: a successful write would flip `log_ok` back to true.
+    shared.flush_log();
+    shared.log_ok.store(false, Ordering::SeqCst);
+    let _ = rx.try_iter().count();
+
+    shared.handle(&tx, Request::StateSummary);
+    let summary = rx
+        .try_iter()
+        .find_map(|f| match f {
+            Frame::Snapshot { state } => Some(state),
+            _ => None,
+        })
+        .expect("StateSummary must reply with a Snapshot frame");
+
+    let full = shared.snapshot();
+    assert!(!full.transcripts.is_empty());
+    assert!(summary.transcripts.is_empty());
+    assert!(!summary.log_ok);
+    assert!(summary.sessions.contains_key("ses-a"));
+    assert_eq!(summary.tasks.len(), 1);
+    assert!(!summary.messages.is_empty());
+    assert_eq!(summary.seq, full.seq);
+    let mut expected = full;
+    expected.transcripts.clear();
+    assert_eq!(
+        serde_json::to_value(&*summary).unwrap(),
+        serde_json::to_value(&expected).unwrap()
+    );
+}
+
+fn write_records(path: &Path, lines: &[String]) {
+    fs::write(path, lines.join("\n") + "\n").unwrap();
+}
+
+fn rec_line(seq: u64, event: Event) -> String {
+    serde_json::to_string(&Record { seq, ts: 0, event }).unwrap()
+}
+
+#[test]
+fn replay_log_bounded_missing_file_is_empty() {
+    let log = temp_cwd().join("missing.jsonl");
+    let (state, backlog, seq) = replay_log_bounded(&log, BACKLOG_CAP).unwrap();
+    assert_eq!(state.seq, 0);
+    assert!(backlog.is_empty());
+    assert_eq!(seq, 0);
+}
+
+#[test]
+fn replay_log_bounded_snapshot_only_restores_seq() {
+    let log = temp_cwd().join("events.jsonl");
+    let mut snap = State::new();
+    snap.seq = 7;
+    snap.sessions.insert(
+        "ses-a".into(),
+        restart_session("ses-a", SessionStatus::Idle),
+    );
+    write_records(
+        &log,
+        &[rec_line(
+            7,
+            Event::Snapshot {
+                state: Box::new(snap),
+            },
+        )],
+    );
+    let (state, backlog, seq) = replay_log_bounded(&log, BACKLOG_CAP).unwrap();
+    assert_eq!(seq, 7);
+    assert!(backlog.is_empty());
+    assert!(state.sessions.contains_key("ses-a"));
+}
+
+#[test]
+fn replay_log_bounded_caps_backlog_skips_corrupt_and_matches_full_replay() {
+    let log = temp_cwd().join("events.jsonl");
+    let mut snap = State::new();
+    snap.seq = 1;
+    let mut lines = vec![
+        rec_line(
+            1,
+            Event::SessionStarted {
+                session: restart_session("ses-a", SessionStatus::Idle),
+            },
+        ),
+        "{not json".to_string(),
+    ];
+    for i in 2..=10u64 {
+        lines.push(rec_line(i, out_event(i as usize)));
+    }
+    lines.push(String::new());
+    lines.push("garbage".to_string());
+    write_records(&log, &lines);
+
+    let (state, backlog, seq) = replay_log_bounded(&log, 3).unwrap();
+    assert_eq!(seq, 10);
+    let seqs: Vec<u64> = backlog.iter().map(|r| r.seq).collect();
+    assert_eq!(seqs, vec![8, 9, 10]);
+    let (full, _) = replay_log(&log).unwrap();
+    assert_eq!(
+        serde_json::to_value(&state).unwrap(),
+        serde_json::to_value(&full).unwrap()
+    );
+
+    let (_, none, _) = replay_log_bounded(&log, 0).unwrap();
+    assert!(none.is_empty());
+}
+
+#[test]
+fn replay_log_bounded_excludes_snapshot_from_backlog() {
+    let log = temp_cwd().join("events.jsonl");
+    let mut snap = State::new();
+    snap.seq = 3;
+    let lines = vec![
+        rec_line(
+            3,
+            Event::Snapshot {
+                state: Box::new(snap),
+            },
+        ),
+        rec_line(4, out_event(4)),
+        rec_line(5, out_event(5)),
+    ];
+    write_records(&log, &lines);
+    let (state, backlog, seq) = replay_log_bounded(&log, 10).unwrap();
+    assert_eq!(seq, 5);
+    assert_eq!(state.seq, 5);
+    assert!(backlog
+        .iter()
+        .all(|r| !matches!(r.event, Event::Snapshot { .. })));
+    assert_eq!(backlog.len(), 2);
+}
+
+#[test]
+fn log_rotation_under_concurrent_emit_writes_exact_seq_snapshots() {
+    let dir = temp_cwd();
+    let log = dir.join("events.jsonl");
+    let cfg = LogConfig {
+        max_bytes: 8_000,
+        keep: 1_000,
+    };
+    let shared = Shared::restore_with(
+        &log,
+        PolicyEngine::default(),
+        std::env::temp_dir(),
+        None,
+        cfg,
+    )
+    .unwrap();
+    shared.emit(Event::SessionStarted {
+        session: restart_session("ses-a", SessionStatus::Idle),
+    });
+    let handles: Vec<_> = (0..4)
+        .map(|t| {
+            let s = shared.clone();
+            std::thread::spawn(move || {
+                for i in 0..75 {
+                    s.emit(out_event(t * 1000 + i));
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+    shared.flush_log();
+    assert!(rotated_log_path(&log, 1).is_file());
+
+    // Every rotated-in file starts with a snapshot whose seq equals the previous file's last record.
+    let mut files = rotated_logs(&log);
+    files.push(log.clone());
+    let mut prev_last: Option<u64> = None;
+    for f in &files {
+        let recs: Vec<Record> = fs::read_to_string(f)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let first = recs.first().unwrap();
+        if let Some(prev) = prev_last {
+            let Event::Snapshot { state } = &first.event else {
+                panic!("rotated-in file must start with a snapshot")
+            };
+            assert_eq!(
+                first.seq, prev,
+                "snapshot seq must match last record before it"
+            );
+            assert_eq!(state.seq, prev);
+        }
+        prev_last = Some(recs.last().unwrap().seq);
+    }
+
+    let (state, _) = replay_log(&log).unwrap();
+    let live = shared.snapshot();
+    assert_eq!(
+        serde_json::to_value(&state).unwrap(),
+        serde_json::to_value(&live).unwrap()
+    );
+    let (_, recs) = replay_log_all(&log).unwrap();
+    let real: Vec<u64> = recs
+        .iter()
+        .filter(|r| !matches!(r.event, Event::Snapshot { .. }))
+        .map(|r| r.seq)
+        .collect();
+    assert_eq!(real.first(), Some(&1));
+    assert!(real.windows(2).all(|w| w[1] == w[0] + 1));
+    assert_eq!(*real.last().unwrap(), live.seq);
+}
+
 #[test]
 fn unwritable_log_does_not_stop_daemon() {
     let log = std::env::temp_dir()

@@ -72,6 +72,12 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             });
         }
 
+        Request::StateSummary => {
+            let _ = reply.send(Frame::Snapshot {
+                state: Box::new(shared.state_summary()),
+            });
+        }
+
         Request::Shutdown => {
             let _ = reply.send(Frame::ok_note(tr!("daemon 關閉中")));
             let shared = shared.clone();

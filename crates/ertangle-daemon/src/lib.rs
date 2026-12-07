@@ -70,7 +70,7 @@ use tr::tr;
 
 pub(crate) const VERSION: &str = ertangle_core::VERSION_WITH_HASH;
 /// Maximum in-memory events retained (for client catch-up; beyond this, clients use snapshots).
-const BACKLOG_CAP: usize = 20_000;
+const BACKLOG_CAP: usize = 4_000;
 /// Maximum wait duration for `BusWait` (5 minutes, to prevent permanent blocking).
 const MAX_WAIT_MS: u64 = 300_000;
 /// Maximum consecutive identical messages between a session pair (exceeding trips loop circuit breaker).
@@ -160,6 +160,50 @@ pub fn replay_log_all(path: &Path) -> Result<(State, Vec<Record>)> {
     let mut files = rotated_logs(path);
     files.push(path.to_path_buf());
     replay_files(&files)
+}
+
+/// Streams `path` into a `State`, keeping only the last `backlog_cap` non-snapshot records.
+///
+/// Returns `(state, backlog, last_seq)`. Unlike [`replay_log`], never materializes the
+/// full history in memory (used at daemon startup).
+pub(crate) fn replay_log_bounded(
+    path: &Path,
+    backlog_cap: usize,
+) -> Result<(State, VecDeque<Record>, u64)> {
+    let mut state = State::new();
+    let mut backlog = VecDeque::new();
+    let mut last_seq = 0;
+    if !path.is_file() {
+        return Ok((state, backlog, last_seq));
+    }
+    let file =
+        File::open(path).with_context(|| tr!("開啟 {path} 失敗", path = format!("{path:?}")))?;
+    let mut bad = 0usize;
+    for line in BufReader::new(file).lines() {
+        let Ok(line) = line else {
+            bad += 1;
+            continue;
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(rec) = serde_json::from_str::<Record>(line.trim()) else {
+            bad += 1;
+            continue;
+        };
+        state.apply(&rec);
+        last_seq = last_seq.max(rec.seq);
+        if backlog_cap > 0 && !matches!(rec.event, Event::Snapshot { .. }) {
+            backlog.push_back(rec);
+            if backlog.len() > backlog_cap {
+                backlog.pop_front();
+            }
+        }
+    }
+    if bad > 0 {
+        tracing::warn!("replay_log：略過 {bad} 行無法解析的紀錄 ({path:?})");
+    }
+    Ok((state, backlog, last_seq))
 }
 
 fn replay_files(paths: &[PathBuf]) -> Result<(State, Vec<Record>)> {
@@ -332,6 +376,8 @@ pub(crate) struct Shared {
     pub(crate) log_tx: Mutex<Sender<LogMsg>>,
     /// Whether the log is currently writable (`false` indicates write failure).
     pub(crate) log_ok: Arc<AtomicBool>,
+    /// Set by the log writer when the event log exceeds its rotation threshold.
+    pub(crate) log_rotation_due: Arc<AtomicBool>,
     pub(crate) auth_token: Mutex<Option<String>>,
     /// Generation ID for this daemon startup.
     pub(crate) epoch: String,
@@ -370,21 +416,10 @@ impl Shared {
         auth_token: Option<String>,
         log_cfg: LogConfig,
     ) -> Result<Arc<Shared>> {
-        let (state, records) = replay_log(log_file)?;
+        let (state, backlog, seq) = replay_log_bounded(log_file, BACKLOG_CAP)?;
         let (health_tx, health_rx) = mpsc::channel();
-        let (log_tx, log_ok) = spawn_log_writer(
-            log_file.to_path_buf(),
-            state.clone(),
-            log_cfg,
-            Some(health_tx),
-        );
-        let seq = records.last().map_or(0, |r| r.seq);
-        let backlog_all: Vec<Record> = records
-            .into_iter()
-            .filter(|r| !matches!(r.event, Event::Snapshot { .. }))
-            .collect();
-        let skip = backlog_all.len().saturating_sub(BACKLOG_CAP);
-        let backlog: VecDeque<Record> = backlog_all.into_iter().skip(skip).collect();
+        let (log_tx, log_ok, log_rotation_due) =
+            spawn_log_writer(log_file.to_path_buf(), log_cfg, Some(health_tx));
         let shared = Arc::new(Shared {
             inner: Mutex::new(Inner {
                 state,
@@ -407,6 +442,7 @@ impl Shared {
             }),
             log_tx: Mutex::new(log_tx),
             log_ok,
+            log_rotation_due,
             auth_token: Mutex::new(auth_token),
             epoch: new_id("ep"),
             quota_warned: Default::default(),
@@ -621,6 +657,11 @@ impl Shared {
 
         // Serialization, masking, and file writes all happen in the log writer thread; send under lock so order matches `seq`.
         let _ = lock(&self.log_tx).send(LogMsg::Rec(Box::new(rec.clone())));
+        if self.log_rotation_due.swap(false, Ordering::AcqRel) {
+            // Still under `inner`: the snapshot's seq equals the last queued record's seq.
+            // Ignore send failure: writer thread is gone (shutdown), nothing to rotate.
+            let _ = lock(&self.log_tx).send(LogMsg::Rotate(Box::new(inner.state.clone())));
+        }
 
         inner.backlog.push_back(rec.clone());
         while inner.backlog.len() > BACKLOG_CAP {
@@ -1002,15 +1043,40 @@ impl Shared {
     }
 
     /// Waits for the log writer thread to flush all currently queued events.
+    ///
+    /// If the flushed writes crossed the rotation threshold, also rotates (with an
+    /// exact-`seq` snapshot) and flushes again, so bursts rotate deterministically.
     fn flush_log(&self) {
-        let (tx, rx) = mpsc::channel();
-        if lock(&self.log_tx).send(LogMsg::Flush(tx)).is_ok() {
-            let _ = rx.recv_timeout(Duration::from_secs(5));
+        if !self.flush_log_once() || !self.log_rotation_due.swap(false, Ordering::AcqRel) {
+            return;
         }
+        {
+            let inner = lock(&self.inner);
+            // Send under `inner` so no `Rec` can be queued between the snapshot and the rotation.
+            // Ignore send failure: writer thread is gone (shutdown), nothing to rotate.
+            let _ = lock(&self.log_tx).send(LogMsg::Rotate(Box::new(inner.state.clone())));
+        }
+        self.flush_log_once();
+    }
+
+    /// Sends one `Flush` and waits (bounded) for the writer to acknowledge it.
+    fn flush_log_once(&self) -> bool {
+        let (tx, rx) = mpsc::channel();
+        if lock(&self.log_tx).send(LogMsg::Flush(tx)).is_err() {
+            return false;
+        }
+        rx.recv_timeout(Duration::from_secs(5)).is_ok()
     }
 
     pub(crate) fn snapshot(&self) -> State {
         let mut st = lock(&self.inner).state.clone();
+        st.log_ok = self.log_ok.load(Ordering::SeqCst);
+        st
+    }
+
+    /// Like [`Shared::snapshot`] but without session transcripts (for `Request::StateSummary`).
+    pub(crate) fn state_summary(&self) -> State {
+        let mut st = lock(&self.inner).state.clone_without_transcripts();
         st.log_ok = self.log_ok.load(Ordering::SeqCst);
         st
     }

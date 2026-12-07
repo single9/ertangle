@@ -1221,6 +1221,50 @@ impl State {
         Self::default()
     }
 
+    /// Clones every field except `transcripts`, which is left empty.
+    ///
+    /// Used for lightweight summaries (e.g. MCP bridges) that never read transcripts.
+    /// Exhaustive destructuring makes adding a new `State` field a compile error here,
+    /// so the summary can never silently drop data.
+    pub fn clone_without_transcripts(&self) -> State {
+        let State {
+            seq,
+            sessions,
+            archived_sessions,
+            tasks,
+            messages,
+            artifacts,
+            reviews,
+            pending_permissions,
+            pending_questions,
+            transcripts: _,
+            log_ok,
+            quotas,
+            auth_statuses,
+            queues,
+            inbox_cursors,
+            checkpoints,
+        } = self;
+        State {
+            seq: *seq,
+            sessions: sessions.clone(),
+            archived_sessions: archived_sessions.clone(),
+            tasks: tasks.clone(),
+            messages: messages.clone(),
+            artifacts: artifacts.clone(),
+            reviews: reviews.clone(),
+            pending_permissions: pending_permissions.clone(),
+            pending_questions: pending_questions.clone(),
+            transcripts: HashMap::new(),
+            log_ok: *log_ok,
+            quotas: quotas.clone(),
+            auth_statuses: auth_statuses.clone(),
+            queues: queues.clone(),
+            inbox_cursors: inbox_cursors.clone(),
+            checkpoints: checkpoints.clone(),
+        }
+    }
+
     /// Drops pending questions owned by a session that exited or was removed.
     fn remove_session_questions(&mut self, session: &str) {
         let ids: Vec<String> = self
@@ -2746,6 +2790,40 @@ pub(crate) mod tests {
             tool_calls: 0,
             ended_ms: None,
         }
+    }
+
+    #[test]
+    fn clone_without_transcripts_keeps_everything_but_transcripts() {
+        let mut st = State::new();
+        st.seq = 42;
+        st.log_ok = false;
+        st.sessions.insert("s1".into(), sample_session("s1"));
+        st.archived_sessions
+            .insert("s0".into(), sample_session("s0"));
+        let task: Task = serde_json::from_str(
+            r#"{"id":"task_1","title":"t","status":"todo","assignee":null,"updated_ms":1}"#,
+        )
+        .unwrap();
+        st.tasks.insert("task_1".into(), task);
+        st.queues.insert("s1".into(), vec!["queued".into()]);
+        st.inbox_cursors.insert("s1".into(), "msg_1".into());
+        st.transcripts.insert(
+            "s1".into(),
+            VecDeque::from(vec!["line 1".to_string(), "line 2".to_string()]),
+        );
+
+        let summary = st.clone_without_transcripts();
+        assert!(summary.transcripts.is_empty());
+        assert_eq!(st.transcripts.len(), 1, "source must be untouched");
+
+        let mut expected = st.clone();
+        expected.transcripts.clear();
+        assert_eq!(
+            serde_json::to_value(&summary).unwrap(),
+            serde_json::to_value(&expected).unwrap()
+        );
+        assert_eq!(summary.seq, 42);
+        assert!(!summary.log_ok);
     }
 
     #[test]

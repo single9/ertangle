@@ -1,7 +1,7 @@
 # T126: Reduce `ertangle daemon` and `ertangle mcp` memory footprint (streaming replay, transcript-free MCP snapshots, on-demand log rotation state)
 
 Priority: P2 / Scope: `ertangle-core`, `ertangle-protocol`, `ertangle-daemon` / Depends on: none
-Status: ready-for-agent
+Status: done
 
 ## Problem
 
