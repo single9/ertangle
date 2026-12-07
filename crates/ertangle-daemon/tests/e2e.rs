@@ -63,6 +63,7 @@ fn spawn_prompt_output_shutdown() {
         inherit_from: None,
         args: vec![],
         budget_usd: None,
+        channels: vec![],
     }))
     .unwrap();
 
@@ -96,6 +97,7 @@ fn spawn_prompt_output_shutdown() {
             inherit_from: None,
             args: vec![],
             budget_usd: None,
+            channels: vec![],
         }))
         .unwrap();
         loop {
@@ -347,6 +349,7 @@ fn resume_keeps_session_transcript_branch_and_cost(root: &std::path::Path) {
         inherit_from: None,
         args: vec![],
         budget_usd: None,
+        channels: vec![],
     }));
     let find = || {
         let st = snapshot();

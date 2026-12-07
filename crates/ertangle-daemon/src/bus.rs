@@ -317,6 +317,7 @@ impl Shared {
             body: body.clone(),
             reply_to,
             ts: now,
+            project_root: None,
         };
         self.emit(Event::BusMessage {
             message: message.clone(),

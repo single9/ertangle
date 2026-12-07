@@ -18,7 +18,7 @@ pub use contract::{CheckSnapshot, SessionCheckpoint, TaskContract};
 pub const VERSION_WITH_HASH: &str = env!("ERTANGLE_VERSION_WITH_HASH");
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tr::tr;
 
@@ -382,6 +382,9 @@ pub struct Session {
     /// clocks for ended sessions and archived entries; absent in older logs.
     #[serde(default)]
     pub ended_ms: Option<u64>,
+    /// Subscribed bus channels (normalized names without `#`); empty by default.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub channels: BTreeSet<String>,
 }
 
 impl Session {
@@ -479,6 +482,17 @@ pub enum Target {
     Broadcast,
 }
 
+/// Normalizes a bus channel name by trimming whitespace and stripping leading `#`.
+/// Returns `None` if the resulting name is empty.
+pub fn normalize_channel(raw: &str) -> Option<String> {
+    let stripped = raw.trim().trim_start_matches('#').trim();
+    if stripped.is_empty() {
+        None
+    } else {
+        Some(stripped.to_string())
+    }
+}
+
 impl Target {
     /// Parses recipient target from string:
     /// * `*` or `broadcast` -> [`Target::Broadcast`]
@@ -495,6 +509,29 @@ impl Target {
         } else {
             Target::Direct(s.to_string())
         }
+    }
+
+    /// Parses an optionally project-scoped target string (`project:target`, `*:*`, or unscoped).
+    pub fn parse_scoped(raw: &str) -> (Option<String>, Target) {
+        let raw = raw.trim();
+        if raw == "*:*" {
+            return (Some("*".to_string()), Target::Broadcast);
+        }
+        if raw.starts_with("channel:") {
+            return (None, Target::parse(raw));
+        }
+        if let Some((proj, rest)) = raw.split_once(':') {
+            let proj = proj.trim();
+            let rest = rest.trim();
+            if !proj.is_empty()
+                && !proj.starts_with('#')
+                && !proj.starts_with('@')
+                && !rest.is_empty()
+            {
+                return (Some(proj.to_string()), Target::parse(rest));
+            }
+        }
+        (None, Target::parse(raw))
     }
 }
 
@@ -547,6 +584,9 @@ pub struct BusMessage {
     pub body: String,
     pub reply_to: Option<MsgId>,
     pub ts: u64,
+    /// Canonical target project root for bus routing and isolation (absent in older logs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_root: Option<String>,
 }
 
 impl BusMessage {
@@ -994,6 +1034,11 @@ pub enum Event {
     SessionNote {
         session: SessionId,
         note: String,
+    },
+    /// Subscribed bus channels updated for a session.
+    SessionChannels {
+        session: SessionId,
+        channels: BTreeSet<String>,
     },
     /// Handoff complete: `to` takes over work from `from` (bus messages are routed to successor).
     SessionHandedOff {
@@ -1525,6 +1570,11 @@ impl State {
                     };
                 }
             }
+            Event::SessionChannels { session, channels } => {
+                if let Some(s) = self.sessions.get_mut(session) {
+                    s.channels = channels.clone();
+                }
+            }
             Event::SessionHandedOff { from, to } => {
                 if let Some(s) = self.sessions.get_mut(from) {
                     s.handed_off_to = Some(to.clone());
@@ -1950,12 +2000,170 @@ impl State {
         cur
     }
 
+    /// Returns the basename (final path segment) of a project root path.
+    pub fn project_name_of(root: &str) -> &str {
+        let trimmed = root.trim_end_matches('/');
+        if trimmed.is_empty() {
+            return root;
+        }
+        trimmed.rsplit('/').next().unwrap_or(trimmed)
+    }
+
+    /// Resolves a project query (exact path, unique basename, or unique trailing path suffix)
+    /// against known project roots from live, ended, and archived sessions.
+    pub fn resolve_project_root(&self, query: &str) -> Result<String, String> {
+        let q = query.trim().trim_end_matches('/');
+        if q.is_empty() {
+            return Err("Project query cannot be empty".to_string());
+        }
+        let roots: BTreeSet<String> = self
+            .sessions
+            .values()
+            .chain(self.archived_sessions.values())
+            .map(|s| s.project_root().to_string())
+            .collect();
+
+        if let Some(exact) = roots.iter().find(|r| r.trim_end_matches('/') == q) {
+            return Ok(exact.clone());
+        }
+
+        let suffix = format!("/{q}");
+        let matches: Vec<String> = roots
+            .into_iter()
+            .filter(|r| {
+                let trimmed = r.trim_end_matches('/');
+                Self::project_name_of(trimmed) == q || trimmed.ends_with(&suffix)
+            })
+            .collect();
+
+        match matches.as_slice() {
+            [only] => Ok(only.clone()),
+            [] => Err(format!("Project not found: '{q}'")),
+            many => Err(format!(
+                "Ambiguous project '{q}': matches {}",
+                many.join(", ")
+            )),
+        }
+    }
+
+    /// Resolves a session within a target project by exact ID (global), same-project label,
+    /// or unique live role shorthand (`coordinator` / `reviewer`).
+    pub fn resolve_session_in_project(
+        &self,
+        project_root: &str,
+        needle: &str,
+    ) -> Result<SessionId, String> {
+        let needle = needle.trim().trim_start_matches('@');
+        if needle.is_empty() {
+            return Err("Session target cannot be empty".to_string());
+        }
+        if self.sessions.contains_key(needle) {
+            return Ok(needle.to_string());
+        }
+
+        if let Some(s) = self
+            .sessions
+            .values()
+            .filter(|s| s.project_root() == project_root && s.label == needle && s.status.is_live())
+            .max_by_key(|s| s.created_ms)
+            .or_else(|| {
+                self.sessions
+                    .values()
+                    .filter(|s| s.project_root() == project_root && s.label == needle)
+                    .max_by_key(|s| s.created_ms)
+            })
+        {
+            return Ok(s.id.clone());
+        }
+
+        let role = if needle.eq_ignore_ascii_case("coordinator") {
+            Some(Role::Coordinator)
+        } else if needle.eq_ignore_ascii_case("reviewer") {
+            Some(Role::Reviewer)
+        } else {
+            None
+        };
+
+        if let Some(role) = role {
+            let role_matches: Vec<&Session> = self
+                .sessions
+                .values()
+                .filter(|s| {
+                    s.project_root() == project_root && s.status.is_live() && s.role == role
+                })
+                .collect();
+            match role_matches.as_slice() {
+                [only] => return Ok(only.id.clone()),
+                [] => {}
+                many => {
+                    let list = many
+                        .iter()
+                        .map(|s| format!("{} ({})", s.label, s.id))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Err(format!(
+                        "Ambiguous role '{needle}' in project '{project_root}': {list}"
+                    ));
+                }
+            }
+        }
+
+        Err(format!(
+            "Session '{needle}' not found in project '{project_root}'"
+        ))
+    }
+
+    /// Infers the project root of a message sender from live or archived sessions.
+    pub fn infer_sender_project(&self, from: &str) -> Option<&str> {
+        self.sessions
+            .get(from)
+            .or_else(|| self.archived_sessions.get(from))
+            .map(Session::project_root)
+    }
+
+    /// Hardware-style acceptance filter determining whether `msg` should be delivered to `session`.
+    pub fn message_matches_session(&self, msg: &BusMessage, session: &Session) -> bool {
+        let msg_proj = msg
+            .project_root
+            .as_deref()
+            .or_else(|| self.infer_sender_project(&msg.from));
+        match &msg.to {
+            Target::Direct(target) => {
+                target == &session.id
+                    || (!target.starts_with("ses_")
+                        && session.label == *target
+                        && msg_proj.is_none_or(|p| p == session.project_root()))
+            }
+            Target::Broadcast => {
+                msg.from != session.id
+                    && (msg_proj == Some(session.project_root())
+                        || (msg.project_root.is_none() && msg.from == "human"))
+            }
+            Target::Channel(topic) => {
+                msg.from != session.id
+                    && msg_proj == Some(session.project_root())
+                    && session.channels.contains(topic)
+            }
+        }
+    }
+
     /// Retrieves messages received by a session after `after_msg_id`.
     pub fn inbox_for(&self, session_id: &str, after_msg_id: Option<&str>) -> Vec<BusMessage> {
+        self.inbox_for_filtered(session_id, after_msg_id, None)
+    }
+
+    /// Retrieves messages received by a session after `after_msg_id`, optionally filtered by channel.
+    pub fn inbox_for_filtered(
+        &self,
+        session_id: &str,
+        after_msg_id: Option<&str>,
+        channel: Option<&str>,
+    ) -> Vec<BusMessage> {
         let resolved = self
             .resolve_session_id(session_id)
             .unwrap_or_else(|| session_id.to_string());
-        let label = self.sessions.get(&resolved).map(|s| s.label.as_str());
+        let session = self.sessions.get(&resolved);
+        let normalized_channel = channel.and_then(normalize_channel);
         let start = after_msg_id
             .and_then(|id| self.messages.iter().position(|m| m.id == id))
             .map(|idx| idx + 1)
@@ -1964,7 +2172,19 @@ impl State {
             .get(start..)
             .unwrap_or(&[])
             .iter()
-            .filter(|m| m.matches_recipient(&resolved, label))
+            .filter(|m| {
+                let matches = match session {
+                    Some(sess) => self.message_matches_session(m, sess),
+                    None => m.matches_recipient(&resolved, None),
+                };
+                if !matches {
+                    return false;
+                }
+                match &normalized_channel {
+                    Some(ch) => matches!(&m.to, Target::Channel(c) if c == ch),
+                    None => true,
+                }
+            })
             .cloned()
             .collect()
     }
@@ -2811,6 +3031,7 @@ pub(crate) mod tests {
             bg_procs: Vec::new(),
             tool_calls: 0,
             ended_ms: None,
+            channels: BTreeSet::new(),
         }
     }
 
@@ -3230,6 +3451,7 @@ pub(crate) mod tests {
                     body: "API shape?".into(),
                     reply_to: None,
                     ts: 10,
+                    project_root: None,
                 },
             },
         ));
@@ -3244,6 +3466,7 @@ pub(crate) mod tests {
                     body: "ready".into(),
                     reply_to: None,
                     ts: 11,
+                    project_root: None,
                 },
             },
         ));
@@ -4521,5 +4744,424 @@ mod archive_retention_tests {
             st.transcripts.get("s_live").map(|b| b.len()),
             Some(ARCHIVED_TRANSCRIPT_CAP + 50)
         );
+    }
+}
+
+#[cfg(test)]
+mod scoped_bus_tests {
+    use super::*;
+
+    fn mk_sess(
+        id: &str,
+        label: &str,
+        role: Role,
+        proj: &str,
+        status: SessionStatus,
+        created_ms: u64,
+    ) -> Session {
+        let mut s = crate::tests::sample_session(id);
+        s.label = label.to_string();
+        s.role = role;
+        s.cwd = proj.to_string();
+        s.repo_root = Some(proj.to_string());
+        s.status = status;
+        s.created_ms = created_ms;
+        s
+    }
+
+    fn mk_msg(id: &str, from: &str, to: Target, project_root: Option<&str>) -> BusMessage {
+        BusMessage {
+            id: id.to_string(),
+            from: from.to_string(),
+            to,
+            kind: MsgKind::Chat,
+            body: "hello".to_string(),
+            reply_to: None,
+            ts: 1,
+            project_root: project_root.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn normalize_channel_trims_and_strips_hash() {
+        assert_eq!(normalize_channel("build"), Some("build".into()));
+        assert_eq!(normalize_channel(" #build "), Some("build".into()));
+        assert_eq!(normalize_channel("##ops "), Some("ops".into()));
+        assert_eq!(normalize_channel("   "), None);
+        assert_eq!(normalize_channel(" # "), None);
+    }
+
+    #[test]
+    fn target_parse_scoped_handles_all_forms() {
+        assert_eq!(
+            Target::parse_scoped("*:*"),
+            (Some("*".into()), Target::Broadcast)
+        );
+        assert_eq!(
+            Target::parse_scoped("channel:build"),
+            (None, Target::Channel("build".into()))
+        );
+        assert_eq!(
+            Target::parse_scoped("proj-a:*"),
+            (Some("proj-a".into()), Target::Broadcast)
+        );
+        assert_eq!(
+            Target::parse_scoped("proj-a:#ci"),
+            (Some("proj-a".into()), Target::Channel("ci".into()))
+        );
+        assert_eq!(
+            Target::parse_scoped("proj-a:coordinator"),
+            (Some("proj-a".into()), Target::Direct("coordinator".into()))
+        );
+        assert_eq!(
+            Target::parse_scoped("proj-a:@worker/impl"),
+            (Some("proj-a".into()), Target::Direct("worker/impl".into()))
+        );
+        assert_eq!(Target::parse_scoped("*"), (None, Target::Broadcast));
+        assert_eq!(
+            Target::parse_scoped("#ci"),
+            (None, Target::Channel("ci".into()))
+        );
+        assert_eq!(
+            Target::parse_scoped("@worker/impl"),
+            (None, Target::Direct("worker/impl".into()))
+        );
+        assert_eq!(
+            Target::parse_scoped("ses_123"),
+            (None, Target::Direct("ses_123".into()))
+        );
+        // Empty project or empty target falls back to unscoped Target::parse.
+        assert_eq!(
+            Target::parse_scoped(":foo"),
+            (None, Target::Direct(":foo".into()))
+        );
+        assert_eq!(
+            Target::parse_scoped("proj:"),
+            (None, Target::Direct("proj:".into()))
+        );
+    }
+
+    #[test]
+    fn project_name_of_extracts_basename() {
+        assert_eq!(
+            State::project_name_of("/home/user/dev/ertangle"),
+            "ertangle"
+        );
+        assert_eq!(
+            State::project_name_of("/home/user/dev/ertangle/"),
+            "ertangle"
+        );
+        assert_eq!(State::project_name_of("ertangle"), "ertangle");
+        assert_eq!(State::project_name_of("/"), "/");
+    }
+
+    #[test]
+    fn resolve_project_root_exact_suffix_ambiguous_and_missing() {
+        let mut st = State::new();
+        st.sessions.insert(
+            "s1".into(),
+            mk_sess(
+                "s1",
+                "c1",
+                Role::Coordinator,
+                "/work/alpha/api",
+                SessionStatus::Idle,
+                1,
+            ),
+        );
+        st.sessions.insert(
+            "s2".into(),
+            mk_sess(
+                "s2",
+                "c2",
+                Role::Coordinator,
+                "/work/beta/api",
+                SessionStatus::Idle,
+                2,
+            ),
+        );
+        st.archived_sessions.insert(
+            "s3".into(),
+            mk_sess(
+                "s3",
+                "c3",
+                Role::Coordinator,
+                "/work/gamma/web",
+                SessionStatus::Exited,
+                3,
+            ),
+        );
+
+        assert_eq!(
+            st.resolve_project_root("/work/alpha/api"),
+            Ok("/work/alpha/api".into())
+        );
+        assert_eq!(st.resolve_project_root("web"), Ok("/work/gamma/web".into()));
+        assert_eq!(
+            st.resolve_project_root("alpha/api"),
+            Ok("/work/alpha/api".into())
+        );
+        let amb = st.resolve_project_root("api").unwrap_err();
+        assert!(
+            amb.contains("/work/alpha/api") && amb.contains("/work/beta/api"),
+            "{amb}"
+        );
+
+        let miss = st.resolve_project_root("nonexistent").unwrap_err();
+        assert!(miss.contains("nonexistent"), "{miss}");
+    }
+
+    #[test]
+    fn resolve_session_in_project_id_label_and_role_shorthand() {
+        let mut st = State::new();
+        st.sessions.insert(
+            "ses_a_coord".into(),
+            mk_sess(
+                "ses_a_coord",
+                "coord/a",
+                Role::Coordinator,
+                "/proj/a",
+                SessionStatus::Idle,
+                10,
+            ),
+        );
+        st.sessions.insert(
+            "ses_a_w_old".into(),
+            mk_sess(
+                "ses_a_w_old",
+                "worker/impl",
+                Role::Worker,
+                "/proj/a",
+                SessionStatus::Exited,
+                5,
+            ),
+        );
+        st.sessions.insert(
+            "ses_a_w_live".into(),
+            mk_sess(
+                "ses_a_w_live",
+                "worker/impl",
+                Role::Worker,
+                "/proj/a",
+                SessionStatus::Idle,
+                20,
+            ),
+        );
+        st.sessions.insert(
+            "ses_b_w".into(),
+            mk_sess(
+                "ses_b_w",
+                "worker/impl",
+                Role::Worker,
+                "/proj/b",
+                SessionStatus::Idle,
+                99,
+            ),
+        );
+        st.sessions.insert(
+            "ses_b_c1".into(),
+            mk_sess(
+                "ses_b_c1",
+                "coord/b1",
+                Role::Coordinator,
+                "/proj/b",
+                SessionStatus::Idle,
+                10,
+            ),
+        );
+        st.sessions.insert(
+            "ses_b_c2".into(),
+            mk_sess(
+                "ses_b_c2",
+                "coord/b2",
+                Role::Coordinator,
+                "/proj/b",
+                SessionStatus::Busy,
+                11,
+            ),
+        );
+
+        // Exact ID works globally across projects.
+        assert_eq!(
+            st.resolve_session_in_project("/proj/a", "ses_b_w"),
+            Ok("ses_b_w".into())
+        );
+        // Same-project label wins over newer session in another project.
+        assert_eq!(
+            st.resolve_session_in_project("/proj/a", "@worker/impl"),
+            Ok("ses_a_w_live".into())
+        );
+        // Role shorthand unique in /proj/a.
+        assert_eq!(
+            st.resolve_session_in_project("/proj/a", "coordinator"),
+            Ok("ses_a_coord".into())
+        );
+        // Role shorthand ambiguous in /proj/b.
+        let amb = st
+            .resolve_session_in_project("/proj/b", "coordinator")
+            .unwrap_err();
+        assert!(
+            amb.contains("ses_b_c1") && amb.contains("ses_b_c2"),
+            "{amb}"
+        );
+        // Missing in /proj/a.
+        assert!(st
+            .resolve_session_in_project("/proj/a", "reviewer")
+            .is_err());
+    }
+
+    #[test]
+    fn message_matches_session_enforces_project_isolation_and_channels() {
+        let mut st = State::new();
+        let mut a1 = mk_sess(
+            "ses_a1",
+            "worker/impl",
+            Role::Worker,
+            "/proj/a",
+            SessionStatus::Idle,
+            1,
+        );
+        a1.channels.insert("ci".into());
+        let a2 = mk_sess(
+            "ses_a2",
+            "coord",
+            Role::Coordinator,
+            "/proj/a",
+            SessionStatus::Idle,
+            2,
+        );
+        let mut b1 = mk_sess(
+            "ses_b1",
+            "worker/impl",
+            Role::Worker,
+            "/proj/b",
+            SessionStatus::Idle,
+            3,
+        );
+        b1.channels.insert("ci".into());
+
+        st.sessions.insert(a1.id.clone(), a1.clone());
+        st.sessions.insert(a2.id.clone(), a2.clone());
+        st.sessions.insert(b1.id.clone(), b1.clone());
+
+        // Broadcast in /proj/a reaches a2, not a1 (sender) and not b1 (other project).
+        let bcast = mk_msg("m1", "ses_a1", Target::Broadcast, Some("/proj/a"));
+        assert!(!st.message_matches_session(&bcast, &a1));
+        assert!(st.message_matches_session(&bcast, &a2));
+        assert!(!st.message_matches_session(&bcast, &b1));
+
+        // Legacy broadcast without project_root infers from sender ses_a1.
+        let legacy_bcast = mk_msg("m2", "ses_a1", Target::Broadcast, None);
+        assert!(st.message_matches_session(&legacy_bcast, &a2));
+        assert!(!st.message_matches_session(&legacy_bcast, &b1));
+
+        // Human global broadcast (project_root: None, from: "human") reaches all projects.
+        let human_global = mk_msg("m3", "human", Target::Broadcast, None);
+        assert!(st.message_matches_session(&human_global, &a1));
+        assert!(st.message_matches_session(&human_global, &b1));
+
+        // Channel #ci from ses_a2 reaches subscribed a1, not unsubscribed a2, not b1 (other project).
+        let chan_msg = mk_msg(
+            "m4",
+            "ses_a2",
+            Target::Channel("ci".into()),
+            Some("/proj/a"),
+        );
+        assert!(st.message_matches_session(&chan_msg, &a1));
+        assert!(!st.message_matches_session(&chan_msg, &a2));
+        assert!(!st.message_matches_session(&chan_msg, &b1));
+
+        // Direct by label only matches same project.
+        let direct_lbl = mk_msg(
+            "m5",
+            "ses_a2",
+            Target::Direct("worker/impl".into()),
+            Some("/proj/a"),
+        );
+        assert!(st.message_matches_session(&direct_lbl, &a1));
+        assert!(!st.message_matches_session(&direct_lbl, &b1));
+
+        // Direct by exact session ID works across projects.
+        let direct_id = mk_msg(
+            "m6",
+            "ses_a2",
+            Target::Direct("ses_b1".into()),
+            Some("/proj/b"),
+        );
+        assert!(st.message_matches_session(&direct_id, &b1));
+        assert!(!st.message_matches_session(&direct_id, &a1));
+    }
+
+    #[test]
+    fn session_channels_event_and_inbox_for_filtered() {
+        let mut st = State::new();
+        let a1 = mk_sess(
+            "ses_a1",
+            "w1",
+            Role::Worker,
+            "/proj/a",
+            SessionStatus::Idle,
+            1,
+        );
+        let a2 = mk_sess(
+            "ses_a2",
+            "w2",
+            Role::Worker,
+            "/proj/a",
+            SessionStatus::Idle,
+            2,
+        );
+        st.sessions.insert(a1.id.clone(), a1);
+        st.sessions.insert(a2.id.clone(), a2);
+
+        let chans: BTreeSet<String> = ["ci".to_string(), "alerts".to_string()]
+            .into_iter()
+            .collect();
+        st.apply(&Record {
+            seq: 1,
+            ts: 10,
+            event: Event::SessionChannels {
+                session: "ses_a1".into(),
+                channels: chans.clone(),
+            },
+        });
+        assert_eq!(st.sessions.get("ses_a1").map(|s| &s.channels), Some(&chans));
+
+        st.apply(&Record {
+            seq: 2,
+            ts: 11,
+            event: Event::BusMessage {
+                message: mk_msg(
+                    "m1",
+                    "ses_a2",
+                    Target::Channel("ci".into()),
+                    Some("/proj/a"),
+                ),
+            },
+        });
+        st.apply(&Record {
+            seq: 3,
+            ts: 12,
+            event: Event::BusMessage {
+                message: mk_msg(
+                    "m2",
+                    "ses_a2",
+                    Target::Channel("alerts".into()),
+                    Some("/proj/a"),
+                ),
+            },
+        });
+        st.apply(&Record {
+            seq: 4,
+            ts: 13,
+            event: Event::BusMessage {
+                message: mk_msg("m3", "ses_a2", Target::Broadcast, Some("/proj/a")),
+            },
+        });
+
+        assert_eq!(st.inbox_for("ses_a1", None).len(), 3);
+        let ci_only = st.inbox_for_filtered("ses_a1", None, Some("#ci"));
+        assert_eq!(ci_only.len(), 1);
+        assert_eq!(ci_only.first().map(|m| m.id.as_str()), Some("m1"));
     }
 }

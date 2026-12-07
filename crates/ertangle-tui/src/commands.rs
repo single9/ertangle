@@ -43,6 +43,7 @@ pub(crate) fn submit_prompt_or_route(
                     kind: MsgKind::Chat,
                     body: body.to_string(),
                     reply_to: None,
+                    project: None,
                 },
             )?;
             app.status = tr!("已傳送訊息至 {target_str}", target_str = target_str);
@@ -997,6 +998,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                     kind: MsgKind::Chat,
                     body: rest.to_string(),
                     reply_to: None,
+                    project: None,
                 },
             )?;
         }
@@ -1495,6 +1497,7 @@ pub(crate) fn submit_spawn(app: &mut App, writer: &mut HostRouter, text: &str) -
             inherit_from: None,
             args: vec![],
             budget_usd: None,
+            channels: vec![],
         }),
     )?;
     app.status = tr!("已要求啟動 {kind}", kind = kind);

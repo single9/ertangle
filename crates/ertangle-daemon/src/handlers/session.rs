@@ -462,6 +462,7 @@ pub(crate) fn handle_spawn_with(
         bg_procs: Vec::new(),
         tool_calls: 0,
         ended_ms: None,
+        channels: Default::default(),
     };
     shared.emit(Event::SessionStarted {
         session: session.clone(),
@@ -1787,6 +1788,7 @@ pub(crate) fn handle_handoff(
             inherit_from: Some(sid),
             args: vec![],
             budget_usd: None,
+            channels: Vec::new(),
         },
     );
 }
@@ -2436,6 +2438,7 @@ pub(crate) fn handle_artifact(
         body: summary,
         reply_to: None,
         ts,
+        project_root: None,
     };
     shared.emit(Event::BusMessage { message });
     let _ = reply.send(Frame::ok_note(tr!("已分享產出 {id}", id = id)));

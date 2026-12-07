@@ -1540,6 +1540,7 @@ mod tests {
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
+            channels: Default::default(),
         };
 
         let report = merge_worktree_strategy(&main_repo, &session, MergeStrategy::Merge, true)
@@ -1584,6 +1585,7 @@ mod tests {
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
+            channels: Default::default(),
         };
 
         // 1. Cherry-picked branch: gc_block_reason is None and remove_worktree(..., false) succeeds.

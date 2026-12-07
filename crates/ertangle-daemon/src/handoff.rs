@@ -273,6 +273,7 @@ mod tests {
             bg_procs: Vec::new(),
             tool_calls: 0,
             ended_ms: None,
+            channels: Default::default(),
         }
     }
 
@@ -344,6 +345,7 @@ mod tests {
             body: "超限時佇列怎麼處理？\n請回覆".into(),
             reply_to: None,
             ts: 0,
+            project_root: None,
         };
         let st = State::new();
         let s = sess();

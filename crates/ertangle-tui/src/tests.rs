@@ -32,6 +32,7 @@ fn sample_app(lines: &[&str]) -> App {
         bg_procs: Vec::new(),
         tool_calls: 0,
         ended_ms: None,
+        channels: Default::default(),
     };
     app.state.sessions.insert(s.id.clone(), s);
     let deque: VecDeque<String> = lines.iter().map(|l| l.to_string()).collect();
@@ -937,6 +938,7 @@ fn layout_key_command_and_unread_counter() {
         body: "yo".into(),
         reply_to: None,
         ts: 1,
+        project_root: None,
     });
     let (_, text) = render_size(&mut app, 120, 40);
     assert!(squash(&text).contains("1未讀"));
@@ -965,6 +967,7 @@ fn bus_messages_follow_project_scope() {
         body: id.into(),
         reply_to: None,
         ts: 1,
+        project_root: None,
     };
     let direct = |t: &str| Target::Direct(t.into());
     for m in [
@@ -1012,6 +1015,7 @@ fn initial_snapshot_does_not_count_bus_history_as_unread() {
         body: "x".into(),
         reply_to: None,
         ts: id,
+        project_root: None,
     };
     let mut state = State::new();
     for i in 0..3 {
@@ -1050,6 +1054,7 @@ fn bus_unread_accounts_for_message_cap_trimming() {
         body: "x".into(),
         reply_to: None,
         ts: id,
+        project_root: None,
     };
     let mut state = State::new();
     for i in 0..ertangle_core::MESSAGE_CAP {
@@ -1714,6 +1719,7 @@ fn scope_filters_sessions_by_project_and_names_disambiguate() {
         bg_procs: Vec::new(),
         tool_calls: 0,
         ended_ms: None,
+        channels: Default::default(),
     };
     for s in [
         mk("a", "/work/alpha", None),
@@ -2549,6 +2555,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         bg_procs: Vec::new(),
         tool_calls: 0,
         ended_ms: None,
+        channels: Default::default(),
     };
 
     // 2. Older ended session with native_id (resumable).
@@ -2579,6 +2586,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         bg_procs: Vec::new(),
         tool_calls: 0,
         ended_ms: None,
+        channels: Default::default(),
     };
 
     // 3. Newer failed session without native_id (not resumable).
@@ -2609,6 +2617,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         bg_procs: Vec::new(),
         tool_calls: 0,
         ended_ms: None,
+        channels: Default::default(),
     };
 
     app.state.sessions.insert("ses_live".into(), s_live);
@@ -4489,6 +4498,7 @@ fn test_resume_picker_scope_filtering_and_parent_resolution() {
         bg_procs: Vec::new(),
         tool_calls: 0,
         ended_ms: None,
+        channels: Default::default(),
     };
     app.state
         .sessions
@@ -4610,6 +4620,7 @@ fn test_resume_picker_tab_toggle_and_project_command() {
         bg_procs: Vec::new(),
         tool_calls: 0,
         ended_ms: None,
+        channels: Default::default(),
     };
     app.state.sessions.insert("ses_ended".into(), s_ended);
 
@@ -4705,6 +4716,7 @@ fn test_question_picker_single_and_multi_select() {
         bg_procs: Vec::new(),
         tool_calls: 0,
         ended_ms: None,
+        channels: Default::default(),
     };
     app.state.sessions.insert("ses_q".into(), s);
     app.selected = 0;
@@ -4895,6 +4907,7 @@ fn make_test_session(id: &str) -> Session {
         bg_procs: Vec::new(),
         tool_calls: 0,
         ended_ms: None,
+        channels: Default::default(),
     }
 }
 
@@ -7133,6 +7146,7 @@ fn resuming_ended_session_keeps_selection_and_shows_user_prompt() {
         tool_calls: 0,
         created_ms: 1,
         ended_ms: Some(2),
+        channels: Default::default(),
     };
     let mut s2 = s1.clone();
     s2.id = "ses_end_2".into();

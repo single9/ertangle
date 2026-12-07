@@ -407,6 +407,7 @@ fn spawn_reviewer(shared: &Arc<Shared>, job: &Job) -> Result<SessionId, String> 
         inherit_from: None,
         args: Vec::new(),
         budget_usd: None,
+        channels: Vec::new(),
     };
     let overrides = SpawnOverrides {
         no_worktree: true,

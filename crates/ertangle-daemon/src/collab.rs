@@ -251,6 +251,7 @@ mod tests {
             bg_procs: Vec::new(),
             tool_calls: 0,
             ended_ms: None,
+            channels: Default::default(),
         }
     }
 

@@ -1051,6 +1051,7 @@ impl Config {
                     inherit_from: None,
                     args: Vec::new(),
                     budget_usd: None,
+                    channels: Vec::new(),
                 })
             })
             .collect()

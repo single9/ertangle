@@ -261,6 +261,7 @@ fn test_web_companion_http_and_websocket() {
                 inherit_from: None,
                 args: vec![],
                 budget_usd: None,
+                channels: vec![],
             }))
             .unwrap();
 

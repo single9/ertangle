@@ -522,6 +522,7 @@ pub(crate) fn handle_comment(
         body: format!("[review @ {location}] {comment}"),
         reply_to: None,
         ts: now_millis(),
+        project_root: None,
     };
     shared.emit(Event::BusMessage { message });
 

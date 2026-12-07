@@ -88,6 +88,9 @@ pub struct SpawnRequest {
     /// Per-session cost limit in USD; falls back to `config.toml` if omitted.
     #[serde(default)]
     pub budget_usd: Option<f64>,
+    /// Bus channels to subscribe on startup (normalized names).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<String>,
 }
 
 /// Strategy used when merging a worktree branch back into the main branch.
@@ -317,12 +320,16 @@ pub enum Request {
         body: String,
         #[serde(default)]
         reply_to: Option<MsgId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
     },
     /// Read a session's inbox (by default unread only, advancing the cursor).
     BusInbox {
         session: SessionId,
         #[serde(default = "default_true")]
         unread_only: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        channel: Option<String>,
     },
     /// Block waiting for the next message in the inbox (optionally filtered by sender or `reply_to`).
     BusWait {
@@ -333,6 +340,16 @@ pub enum Request {
         reply_to: Option<MsgId>,
         #[serde(default = "default_wait_timeout")]
         timeout_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        channel: Option<String>,
+    },
+    /// Update a session's subscribed bus channels.
+    BusSubscribe {
+        session: SessionId,
+        #[serde(default)]
+        add: Vec<String>,
+        #[serde(default)]
+        remove: Vec<String>,
     },
     TaskCreate {
         title: String,
@@ -847,6 +864,7 @@ mod tests {
             inherit_from: None,
             args: vec![],
             budget_usd: None,
+            channels: vec![],
         });
         let line = encode_line(&req).unwrap();
         assert!(line.ends_with('\n'));
@@ -1057,6 +1075,78 @@ mod tests {
                 panic!("expected TaskUpdate")
             };
             assert_eq!(status, Some(expected));
+        }
+    }
+
+    #[test]
+    fn scoped_bus_and_subscribe_protocol_roundtrip() {
+        let send = Request::BusSend {
+            from: Some("ses_1".into()),
+            to: Target::Channel("ci".into()),
+            kind: MsgKind::Chat,
+            body: "build green".into(),
+            reply_to: None,
+            project: Some("proj-b".into()),
+        };
+        let line = encode_line(&send).unwrap();
+        let back: Request = decode_line(line.trim()).unwrap();
+        match back {
+            Request::BusSend { project, to, .. } => {
+                assert_eq!(project.as_deref(), Some("proj-b"));
+                assert_eq!(to, Target::Channel("ci".into()));
+            }
+            other => panic!("expected BusSend, got {other:?}"),
+        }
+
+        let inbox = Request::BusInbox {
+            session: "ses_1".into(),
+            unread_only: true,
+            channel: Some("ci".into()),
+        };
+        let back: Request = decode_line(encode_line(&inbox).unwrap().trim()).unwrap();
+        match back {
+            Request::BusInbox { channel, .. } => assert_eq!(channel.as_deref(), Some("ci")),
+            other => panic!("expected BusInbox, got {other:?}"),
+        }
+
+        let wait = Request::BusWait {
+            session: "ses_1".into(),
+            from: None,
+            reply_to: None,
+            timeout_ms: 5000,
+            channel: Some("alerts".into()),
+        };
+        let back: Request = decode_line(encode_line(&wait).unwrap().trim()).unwrap();
+        match back {
+            Request::BusWait { channel, .. } => assert_eq!(channel.as_deref(), Some("alerts")),
+            other => panic!("expected BusWait, got {other:?}"),
+        }
+
+        let sub = Request::BusSubscribe {
+            session: "ses_1".into(),
+            add: vec!["ci".into()],
+            remove: vec!["old".into()],
+        };
+        let back: Request = decode_line(encode_line(&sub).unwrap().trim()).unwrap();
+        match back {
+            Request::BusSubscribe {
+                session,
+                add,
+                remove,
+            } => {
+                assert_eq!(session, "ses_1");
+                assert_eq!(add, vec!["ci".to_string()]);
+                assert_eq!(remove, vec!["old".to_string()]);
+            }
+            other => panic!("expected BusSubscribe, got {other:?}"),
+        }
+
+        // Legacy BusInbox without `channel` still deserializes.
+        let legacy: Request =
+            decode_line(r#"{"op":"bus_inbox","session":"ses_1","unread_only":false}"#).unwrap();
+        match legacy {
+            Request::BusInbox { channel, .. } => assert_eq!(channel, None),
+            other => panic!("expected BusInbox, got {other:?}"),
         }
     }
 }

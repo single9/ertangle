@@ -890,6 +890,7 @@ where
                 kind,
                 body,
                 reply_to,
+                project: None,
             })?;
             let note = match frame {
                 Frame::Ok { note } => note.unwrap_or_default(),
@@ -913,6 +914,7 @@ where
             match roundtrip(&Request::BusInbox {
                 session: session.to_string(),
                 unread_only,
+                channel: None,
             })? {
                 Frame::Messages { messages, .. } => Ok(json!({ "messages": messages })),
                 other => bail!("unexpected response: {other:?}"),
@@ -927,6 +929,7 @@ where
                 from,
                 reply_to: None,
                 timeout_ms,
+                channel: None,
             })? {
                 Frame::Messages {
                     messages,
@@ -952,6 +955,7 @@ where
                 kind: MsgKind::Question,
                 body: question,
                 reply_to: None,
+                project: None,
             })?;
             let qid = match send_frame {
                 Frame::Ok { note: Some(n) } => n
@@ -970,6 +974,7 @@ where
                     Some(qid.clone())
                 },
                 timeout_ms,
+                channel: None,
             })? {
                 Frame::Messages {
                     mut messages,
@@ -1085,6 +1090,7 @@ where
                             kind: MsgKind::Chat,
                             body: report_body,
                             reply_to: None,
+                            project: None,
                         }) {
                             if let Some(obj) = out.as_object_mut() {
                                 obj.insert("reported_to".to_string(), json!(pid));
@@ -1239,6 +1245,7 @@ where
                 inherit_from: None,
                 args: vec![],
                 budget_usd: args["budget_usd"].as_f64(),
+                channels: vec![],
             }));
             let frame = match spawn_result {
                 Ok(frame @ Frame::Ok { .. }) => frame,
@@ -1648,6 +1655,7 @@ mod tests {
                 bg_procs: Vec::new(),
                 tool_calls: 0,
                 ended_ms: None,
+                channels: Default::default(),
             },
         );
 
@@ -1847,6 +1855,7 @@ mod task_list_tests {
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
+            channels: Default::default(),
         };
         state.sessions.insert(
             "ses_live".into(),
@@ -2097,6 +2106,7 @@ mod merge_strategy_tests {
             active_tools: Vec::new(),
             bg_procs: Vec::new(),
             tool_calls: 0,
+            channels: Default::default(),
         };
         state
             .sessions
@@ -2369,6 +2379,7 @@ mod merge_strategy_tests {
                 handed_off_to: None,
                 created_ms: 0,
                 ended_ms: None,
+                channels: Default::default(),
             },
         );
         st.auth_statuses.insert(

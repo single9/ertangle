@@ -166,6 +166,7 @@ pub(crate) fn cmd_spawn(
         inherit_from: None,
         args: extra,
         budget_usd: budget,
+        channels: vec![],
     });
     match roundtrip(&req)? {
         Frame::Ok { note } => {
@@ -644,6 +645,7 @@ mod tests {
             bg_procs: Vec::new(),
             tool_calls: 0,
             ended_ms: None,
+            channels: Default::default(),
         }
     }
 

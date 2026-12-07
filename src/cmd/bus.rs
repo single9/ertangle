@@ -38,6 +38,7 @@ pub(crate) fn cmd_send(
         kind,
         body: join(body),
         reply_to,
+        project: None,
     })? {
         Frame::Ok { note: Some(n) } => println!("{n}"),
         _ => println!("{}", tr!("已送出訊息")),
@@ -50,6 +51,7 @@ pub(crate) fn cmd_inbox(session: Option<String>, unread_only: bool, json: bool) 
     let Frame::Messages { messages, .. } = roundtrip(&Request::BusInbox {
         session,
         unread_only,
+        channel: None,
     })?
     else {
         bail!("{}", tr!("未取得訊息清單"));
@@ -90,6 +92,7 @@ pub(crate) fn cmd_wait(
         from,
         reply_to: None,
         timeout_ms,
+        channel: None,
     })?
     else {
         bail!("{}", tr!("等待訊息失敗"));
@@ -129,6 +132,7 @@ pub(crate) fn cmd_ask(
         kind: MsgKind::Question,
         body: question_str,
         reply_to: None,
+        project: None,
     })?;
     let qid = match send_frame {
         Frame::Ok { note: Some(n) } => msg_id_in(&n).unwrap_or(n),
@@ -146,6 +150,7 @@ pub(crate) fn cmd_ask(
             Some(qid.clone())
         },
         timeout_ms,
+        channel: None,
     })?
     else {
         bail!("{}", tr!("等待回覆失敗"));

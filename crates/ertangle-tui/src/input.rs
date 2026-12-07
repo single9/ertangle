@@ -767,6 +767,7 @@ pub(crate) fn handle_input_mode(
                                 kind: MsgKind::Chat,
                                 body: text,
                                 reply_to: None,
+                                project: None,
                             },
                         )?;
                         app.status = tr!("已送出訊息");

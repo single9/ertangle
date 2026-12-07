@@ -279,6 +279,7 @@ fn add_session(
             bg_procs: Vec::new(),
             tool_calls: 0,
             ended_ms: None,
+            channels: Default::default(),
         },
     );
     inner.sessions.insert(
@@ -1106,6 +1107,7 @@ fn wt_session(repo: &Path, id: &str) -> Session {
         bg_procs: Vec::new(),
         tool_calls: 0,
         ended_ms: None,
+        channels: Default::default(),
     }
 }
 
@@ -1702,6 +1704,7 @@ pub(crate) fn restart_session(id: &str, status: SessionStatus) -> Session {
         bg_procs: Vec::new(),
         tool_calls: 0,
         ended_ms: None,
+        channels: Default::default(),
     }
 }
 
@@ -2075,6 +2078,7 @@ fn state_summary_request_omits_transcripts_and_reports_log_ok() {
             kind: MsgKind::Chat,
             body: "ping".into(),
             reply_to: None,
+            project: None,
         },
     );
     // Drain queued writes first: a successful write would flip `log_ok` back to true.
@@ -2689,6 +2693,7 @@ fn failed_spawn_leaves_no_session() {
             inherit_from: None,
             args: vec![],
             budget_usd: None,
+            channels: Default::default(),
         }),
     );
     let frames: Vec<Frame> = rx.try_iter().collect();
@@ -2861,6 +2866,7 @@ fn spawn_enforces_max_depth_and_max_children_only_for_child_sessions() {
             inherit_from: None,
             args: vec![],
             budget_usd: None,
+            channels: Default::default(),
         })
     };
 
@@ -3005,6 +3011,7 @@ fn budget_warn_once_and_exceed_cancels_blocks_prompt_and_raises() {
             kind: MsgKind::Chat,
             body: "ping".into(),
             reply_to: None,
+            project: None,
         },
     );
     assert!(ctl.inputs().is_empty());
@@ -3167,6 +3174,7 @@ done
             inherit_from: None,
             args: vec![],
             budget_usd: None,
+            channels: Default::default(),
         }),
     );
 
@@ -3951,6 +3959,7 @@ fn read_messages_are_not_nudged() {
         Request::BusInbox {
             session: "ses_n".into(),
             unread_only: true,
+            channel: None,
         },
     );
     assert!(format!("{:?}", rx.try_iter().collect::<Vec<_>>()).contains("one"));
@@ -3965,6 +3974,7 @@ fn read_messages_are_not_nudged() {
         Request::BusInbox {
             session: "ses_n".into(),
             unread_only: true,
+            channel: None,
         },
     );
     let new = send_to_n(&shared, MsgKind::Chat, "new");
@@ -3985,6 +3995,7 @@ fn message_taken_by_waiter_is_not_nudged() {
             from: None,
             reply_to: None,
             timeout_ms: 5_000,
+            channel: None,
         },
     );
     send_to_n(&shared, MsgKind::Chat, "answer");
@@ -4016,6 +4027,7 @@ fn unread_bodies(shared: &Arc<Shared>) -> String {
         Request::BusInbox {
             session: "ses_n".into(),
             unread_only: true,
+            channel: None,
         },
     );
     format!("{:?}", rx.try_iter().collect::<Vec<_>>())
@@ -4030,6 +4042,7 @@ fn wait_from(shared: &Arc<Shared>, from: &str) -> ClientRx {
             from: Some(from.into()),
             reply_to: None,
             timeout_ms: 5_000,
+            channel: None,
         },
     );
     rx
@@ -4134,6 +4147,7 @@ fn over_budget_note_uses_successor_of_handed_off_session() {
             kind: MsgKind::Chat,
             body: "ping".into(),
             reply_to: None,
+            project: None,
         },
     );
     let frames = format!("{:?}", rx.try_iter().collect::<Vec<_>>());
@@ -4668,6 +4682,7 @@ fn t50_default_role_with_and_without_parent() {
             inherit_from: None,
             args: vec![],
             budget_usd: None,
+            channels: Default::default(),
         }),
     );
     let frames1: Vec<Frame> = rx1.try_iter().collect();
@@ -4705,6 +4720,7 @@ fn t50_default_role_with_and_without_parent() {
             inherit_from: None,
             args: vec![],
             budget_usd: None,
+            channels: Default::default(),
         }),
     );
     let frames2: Vec<Frame> = rx2.try_iter().collect();
@@ -5288,6 +5304,7 @@ fn inbox_cursor_survives_daemon_restart() {
         Request::BusInbox {
             session: "ses_n".into(),
             unread_only: true,
+            channel: None,
         },
     );
     assert!(format!("{:?}", rx.rx.try_recv().unwrap()).contains("hello"));
@@ -5306,6 +5323,7 @@ fn inbox_cursor_survives_daemon_restart() {
         Request::BusInbox {
             session: "ses_n".into(),
             unread_only: true,
+            channel: None,
         },
     );
     let frame = format!("{:?}", rx.rx.try_recv().unwrap());
@@ -6662,6 +6680,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
             bg_procs: Vec::new(),
             tool_calls: 0,
             ended_ms: None,
+            channels: Default::default(),
         },
     });
 
@@ -6696,6 +6715,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
             bg_procs: Vec::new(),
             tool_calls: 0,
             ended_ms: None,
+            channels: Default::default(),
         },
     });
 
