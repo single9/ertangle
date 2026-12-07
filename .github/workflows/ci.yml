@@ -45,6 +45,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo publish --workspace --dry-run
 
+  # Block known RustSec vulnerabilities, yanked crates, and untrusted sources.
+  security:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories sources
+
   i18n:
     timeout-minutes: 10
     runs-on: ubuntu-latest

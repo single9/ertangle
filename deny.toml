@@ -1,0 +1,23 @@
+# cargo-deny configuration: block known RustSec vulnerabilities, yanked crates,
+# and untrusted registries/git sources.
+# Run locally: `cargo deny check advisories sources`
+
+[graph]
+all-features = false
+no-default-features = false
+
+[advisories]
+version = 2
+db-path = "~/.cargo/advisory-db"
+db-urls = ["https://github.com/rustsec/advisory-db"]
+# Hard-fail on any known vulnerability (default) and any yanked crate in Cargo.lock.
+yanked = "deny"
+# Only flag unmaintained direct workspace dependencies; transitive unmaintained crates do not break CI.
+unmaintained = "workspace"
+ignore = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
