@@ -103,6 +103,7 @@ pub(crate) fn cmd_spawn(
     model: Option<String>,
     effort: Option<String>,
     budget: Option<f64>,
+    channels: Vec<String>,
     attach: Vec<String>,
     extra: Vec<String>,
 ) -> Result<()> {
@@ -166,7 +167,7 @@ pub(crate) fn cmd_spawn(
         inherit_from: None,
         args: extra,
         budget_usd: budget,
-        channels: vec![],
+        channels,
     });
     match roundtrip(&req)? {
         Frame::Ok { note } => {

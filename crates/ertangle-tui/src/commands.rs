@@ -31,22 +31,8 @@ pub(crate) fn submit_prompt_or_route(
     }
     // `@existing_file` is an attachment, not an `@peer` message; bare `@` or `#` without a target name is treated as a normal prompt.
     if is_routed_bus_message(trimmed, &app.search_root()) {
-        let mut parts = trimmed.splitn(2, char::is_whitespace);
-        let target_str = parts.next().unwrap_or("");
-        let body = parts.next().unwrap_or("").trim();
-        if !body.is_empty() {
-            send(
-                writer,
-                &Request::BusSend {
-                    from: None,
-                    to: Target::parse(target_str),
-                    kind: MsgKind::Chat,
-                    body: body.to_string(),
-                    reply_to: None,
-                    project: None,
-                },
-            )?;
-            app.status = tr!("已傳送訊息至 {target_str}", target_str = target_str);
+        if let Some((target_str, body)) = split_bus_send_args(trimmed) {
+            send_bus_message(app, writer, target_str, body)?;
             return Ok(());
         }
     }
@@ -168,6 +154,40 @@ pub(crate) fn exec_shell_command_with_attach(
     } else {
         tr!("已送出 Shell 命令：! {command}", command = command)
     };
+    Ok(())
+}
+
+/// Split `<target> <body>` for routed bus messages and `:send`.
+fn split_bus_send_args(input: &str) -> Option<(&str, &str)> {
+    let mut parts = input.splitn(2, char::is_whitespace);
+    let target = parts.next()?.trim();
+    let body = parts.next()?.trim();
+    if target.is_empty() || body.is_empty() {
+        return None;
+    }
+    Some((target, body))
+}
+
+/// Send a bus chat message using `Target::parse_scoped` so `<project>:<target>` works uniformly.
+fn send_bus_message(
+    app: &mut App,
+    writer: &mut HostRouter,
+    target_str: &str,
+    body: &str,
+) -> Result<()> {
+    let (project, to) = Target::parse_scoped(target_str);
+    send(
+        writer,
+        &Request::BusSend {
+            from: None,
+            to,
+            kind: MsgKind::Chat,
+            body: body.to_string(),
+            reply_to: None,
+            project,
+        },
+    )?;
+    app.status = tr!("已傳送訊息至 {target_str}", target_str = target_str);
     Ok(())
 }
 
@@ -988,6 +1008,11 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                     contract: None,
                 },
             )?;
+        }
+        "send" if !rest.is_empty() => {
+            if let Some((target_str, body)) = split_bus_send_args(rest) {
+                send_bus_message(app, writer, target_str, body)?;
+            }
         }
         "broadcast" if !rest.is_empty() => {
             send(

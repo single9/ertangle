@@ -213,13 +213,16 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
                 Target::Channel(c) => format!("#{c}"),
                 Target::Broadcast => "*".into(),
             };
-            lines.push(Line::from(vec![
-                Span::styled(
-                    format!("{}→{} ", name(&m.from), to),
-                    Style::default().fg(Color::Magenta),
-                ),
-                Span::raw(truncate(&m.body, 40)),
-            ]));
+            let mut spans = Vec::with_capacity(3);
+            if let Some(badge) = app.bus_project_badge(m) {
+                spans.push(Span::styled(badge, Style::default().fg(Color::Cyan)));
+            }
+            spans.push(Span::styled(
+                format!("{}→{} ", name(&m.from), to),
+                Style::default().fg(Color::Magenta),
+            ));
+            spans.push(Span::raw(truncate(&m.body, 40)));
+            lines.push(Line::from(spans));
         }
     }
     if lines.is_empty() {

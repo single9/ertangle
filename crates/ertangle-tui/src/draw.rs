@@ -2910,14 +2910,23 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
             Target::Channel(c) => format!("#{c}"),
             Target::Broadcast => "*".into(),
         };
+        let badge = app.bus_project_badge(m).unwrap_or_default();
         let prefix = format!("{from}→{to} ");
         let body_w = inner_w
-            .saturating_sub(UnicodeWidthStr::width(prefix.as_str()))
+            .saturating_sub(
+                UnicodeWidthStr::width(badge.as_str()) + UnicodeWidthStr::width(prefix.as_str()),
+            )
             .max(8);
-        lines.push(Line::from(vec![
-            Span::styled(prefix, Style::default().fg(Color::Magenta)),
-            Span::raw(truncate_width(m.body.lines().next().unwrap_or(""), body_w)),
-        ]));
+        let mut spans = Vec::with_capacity(3);
+        if !badge.is_empty() {
+            spans.push(Span::styled(badge, Style::default().fg(Color::Cyan)));
+        }
+        spans.push(Span::styled(prefix, Style::default().fg(Color::Magenta)));
+        spans.push(Span::raw(truncate_width(
+            m.body.lines().next().unwrap_or(""),
+            body_w,
+        )));
+        lines.push(Line::from(spans));
     }
     if lines.is_empty() {
         lines.push(Line::styled(
