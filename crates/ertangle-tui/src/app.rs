@@ -254,6 +254,7 @@ pub(crate) struct App {
     /// Pre-extracted attachments carried into `Mode::Spawn` from `NoSessionPrompt` (T96).
     pub(crate) pending_spawn_attachments: Vec<ertangle_core::Attachment>,
     pub(crate) help_scroll: usize,
+    pub(crate) file_preview: Option<crate::preview::FilePreview>,
     pub(crate) settings: Option<crate::settings::Settings>,
     /// Source session when picker is used for handoff.
     pub(crate) handoff_from: Option<SessionId>,
@@ -460,6 +461,7 @@ impl App {
             pending_prompt_draft: None,
             pending_spawn_attachments: Vec::new(),
             help_scroll: 0,
+            file_preview: None,
             settings: None,
             handoff_from: None,
             at_sel: (String::new(), 0),

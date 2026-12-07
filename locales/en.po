@@ -4641,6 +4641,10 @@ msgid "已複製選取 {n} 行 ({backend})"
 msgstr "Copied {n} selected lines ({backend})"
 
 #: crates/ertangle-tui/src/mouse.rs
+msgid "已開啟檔案預覽 (Esc/q 關閉)"
+msgstr "Opened file preview (Esc/q to close)"
+
+#: crates/ertangle-tui/src/mouse.rs
 msgid "SSH/無桌面環境無法直接開啟，已複製連結 ({backend})：{url}"
 msgstr "Cannot open directly over SSH/headless; copied link ({backend}): {url}"
 
@@ -4708,6 +4712,62 @@ msgstr "Notifications: notify_command is not set"
 #: crates/ertangle-tui/src/notify.rs
 msgid "通知命令執行失敗：{e}"
 msgstr "Notification command failed: {e}"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "無效的檔案連結：{url}"
+msgstr "Invalid file link: {url}"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "無法讀取檔案 {path}：{err}"
+msgstr "Cannot read file {path}: {err}"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "無法預覽目錄：{path}"
+msgstr "Cannot preview directory: {path}"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "無法開啟檔案 {path}：{err}"
+msgstr "Cannot open file {path}: {err}"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "讀取檔案失敗 {path}：{err}"
+msgstr "Failed to read file {path}: {err}"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid " [已截斷]"
+msgstr " [truncated]"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "二進位檔案無法預覽"
+msgstr "Binary file cannot be previewed"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "路徑："
+msgstr "Path:"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "大小："
+msgstr "Size:"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "按 y 複製路徑，或按 o 嘗試以外部程式開啟"
+msgstr "Press y to copy path, or o to open externally"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "(空白檔案)"
+msgstr "(empty file)"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "j/k 捲動 · PgUp/PgDn 翻頁 · g/G 頂/底 · y 複製路徑 · o 外部開啟 · Esc/q 關閉"
+msgstr "j/k scroll · PgUp/PgDn page · g/G top/bottom · y copy path · o open externally · Esc/q close"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "已複製檔案路徑 ({backend})：{path}"
+msgstr "Copied file path ({backend}): {path}"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "複製檔案路徑失敗：{e}"
+msgstr "Failed to copy file path: {e}"
 
 #: crates/ertangle-tui/src/project.rs
 msgid "協作"

@@ -25,6 +25,7 @@ mod markdown;
 mod menu;
 mod mouse;
 mod notify;
+mod preview;
 mod project;
 mod ps;
 mod quota;

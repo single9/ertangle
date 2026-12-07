@@ -1,7 +1,7 @@
 # T125: TUI modal file preview overlay for clicked `file://` links
 
 Priority: P2 / Scope: `ertangle-tui`, `docs` / Depends on: none
-Status: ready-for-agent
+Status: done
 
 ## Problem
 

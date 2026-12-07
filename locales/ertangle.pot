@@ -4623,6 +4623,10 @@ msgid "已複製選取 {n} 行 ({backend})"
 msgstr ""
 
 #: crates/ertangle-tui/src/mouse.rs
+msgid "已開啟檔案預覽 (Esc/q 關閉)"
+msgstr ""
+
+#: crates/ertangle-tui/src/mouse.rs
 msgid "SSH/無桌面環境無法直接開啟，已複製連結 ({backend})：{url}"
 msgstr ""
 
@@ -4689,6 +4693,62 @@ msgstr ""
 
 #: crates/ertangle-tui/src/notify.rs
 msgid "通知命令執行失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "無效的檔案連結：{url}"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "無法讀取檔案 {path}：{err}"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "無法預覽目錄：{path}"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "無法開啟檔案 {path}：{err}"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "讀取檔案失敗 {path}：{err}"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid " [已截斷]"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "二進位檔案無法預覽"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "路徑："
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "大小："
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "按 y 複製路徑，或按 o 嘗試以外部程式開啟"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "(空白檔案)"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "j/k 捲動 · PgUp/PgDn 翻頁 · g/G 頂/底 · y 複製路徑 · o 外部開啟 · Esc/q 關閉"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "已複製檔案路徑 ({backend})：{path}"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "複製檔案路徑失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-tui/src/project.rs

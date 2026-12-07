@@ -20,6 +20,10 @@ use crate::hosts::HostRouter;
 use crate::{request_selected_diff, send, set_mouse_capture};
 
 pub(crate) fn handle_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> Result<()> {
+    if app.file_preview.is_some() {
+        crate::preview::handle_preview_key(app, key);
+        return Ok(());
+    }
     match app.mode {
         Mode::Normal => {}
         Mode::Menu => return crate::menu::handle_menu_key(app, writer, key),

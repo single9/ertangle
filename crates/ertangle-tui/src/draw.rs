@@ -172,6 +172,9 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         Mode::Ps => crate::ps::draw(f, app),
         _ => {}
     }
+    if app.file_preview.is_some() {
+        crate::preview::draw_preview(f, app);
+    }
 }
 
 /// Helix-style which-key overlay: anchored above-right of the input box, listing next available keys.

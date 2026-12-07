@@ -58,6 +58,9 @@ pub(crate) fn handle_mouse(
     writer: &mut HostRouter,
     mouse: MouseEvent,
 ) -> Result<()> {
+    if app.file_preview.is_some() && crate::preview::handle_preview_mouse(app, mouse) {
+        return Ok(());
+    }
     if app.mode == Mode::Pick {
         return handle_picker_mouse(app, writer, mouse);
     }
@@ -507,6 +510,28 @@ fn has_gui_display() -> bool {
 }
 
 fn activate_link(app: &mut App, url: &str) -> bool {
+    if url.starts_with("file://") {
+        let base_cwd = app
+            .selected_id()
+            .and_then(|id| app.state.sessions.get(&id))
+            .filter(|s| !s.cwd.is_empty())
+            .map(|s| std::path::PathBuf::from(&s.cwd))
+            .unwrap_or_else(|| app.active_project.clone());
+        match crate::preview::FilePreview::open(url, Some(base_cwd.as_path())) {
+            Ok(preview) => {
+                app.file_preview = Some(preview);
+                app.status = tr!("已開啟檔案預覽 (Esc/q 關閉)");
+            }
+            Err(e) => {
+                app.status = e;
+            }
+        }
+        return true;
+    }
+    open_link_or_copy(app, url)
+}
+
+pub(crate) fn open_link_or_copy(app: &mut App, url: &str) -> bool {
     if should_copy_instead_of_open(crate::clipboard::is_remote(), has_gui_display()) {
         match write_clipboard(url) {
             Ok(backend) => {
