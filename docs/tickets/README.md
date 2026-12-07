@@ -135,6 +135,7 @@
 | [T127](T127-daemon-allocator-and-transcript-trimming.md) | Daemon memory optimization (Linux glibc malloc arena tuning, stale ended transcript trimming, `StateSummary` CLI) (已完成) | P2 | T126 |
 | [T128](T128-project-scoped-bus-and-topic-filter.md) | Hardware-bus-style project isolation, topic subscription filter, and cross-project addressing (已完成) | P1 | T126 |
 | [T129](T129-coordinator-wait-loop-and-cache-ttl-guard.md) | Prevent coordinator `ertangle_wait` timeout loops from expiring 5-minute prompt cache (已完成) | P1 | — |
+| [T130](T130-skill-install-agent-detection.md) | skill 安裝自動偵測 agent 並支援選擇目標 (進行中) | P2 | — |
 
 ## Language convention
 
