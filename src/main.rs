@@ -32,7 +32,7 @@ struct Cli {
     #[arg(long, global = true)]
     token: Option<String>,
     /// Project directory (TUI default and session spawn cwd)
-    #[arg(long, global = true)]
+    #[arg(long)]
     project: Option<std::path::PathBuf>,
     #[command(subcommand)]
     cmd: Option<Cmd>,
@@ -41,7 +41,11 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// 啟動 TUI (預設行為)
-    Tui,
+    Tui {
+        /// Project directory (TUI default and session spawn cwd)
+        #[arg(long)]
+        project: Option<std::path::PathBuf>,
+    },
     /// 以前景方式執行 daemon
     Daemon {
         /// 同時綁定 TCP 位址供遠端連線 (例如 127.0.0.1:7420，建議搭配 SSH 轉發；需 token)
@@ -614,8 +618,8 @@ fn main() -> Result<()> {
         }
     }
 
-    match cli.cmd.unwrap_or(Cmd::Tui) {
-        Cmd::Tui => ertangle_tui::run(cli.project),
+    match cli.cmd.unwrap_or(Cmd::Tui { project: None }) {
+        Cmd::Tui { project } => ertangle_tui::run(project.or(cli.project)),
         Cmd::Daemon {
             listen,
             web,
@@ -860,5 +864,50 @@ mod keep_awake_cli_tests {
             parse(&["ertangle", "daemon", "--no-keep-awake", "--keep-awake"]),
             Some(true)
         );
+    }
+
+    #[test]
+    fn cli_project_flags_do_not_collide_across_subcommands() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+
+        // Top-level and `tui` accept `--project <DIR>`.
+        let top = Cli::try_parse_from(["ertangle", "--project", "/tmp/a"]).unwrap();
+        assert_eq!(top.project, Some(PathBuf::from("/tmp/a")));
+        let tui = Cli::try_parse_from(["ertangle", "tui", "--project", "/tmp/b"]).unwrap();
+        assert!(matches!(
+            tui.cmd,
+            Some(Cmd::Tui { project: Some(ref p) }) if p == std::path::Path::new("/tmp/b")
+        ));
+
+        // Subcommands with their own `--project` (bool or String) must not panic in clap.
+        let install = Cli::try_parse_from(["ertangle", "skill", "install"]).unwrap();
+        assert!(matches!(
+            install.cmd,
+            Some(Cmd::Skill {
+                cmd: SkillCmd::Install { project: false, .. }
+            })
+        ));
+        let install_proj =
+            Cli::try_parse_from(["ertangle", "skill", "install", "--project"]).unwrap();
+        assert!(matches!(
+            install_proj.cmd,
+            Some(Cmd::Skill {
+                cmd: SkillCmd::Install { project: true, .. }
+            })
+        ));
+        let uninstall =
+            Cli::try_parse_from(["ertangle", "skill", "uninstall", "--project"]).unwrap();
+        assert!(matches!(
+            uninstall.cmd,
+            Some(Cmd::Skill {
+                cmd: SkillCmd::Uninstall { project: true, .. }
+            })
+        ));
+        let prune = Cli::try_parse_from(["ertangle", "prune", "--project", "/tmp/c"]).unwrap();
+        assert!(matches!(
+            prune.cmd,
+            Some(Cmd::Prune { project: Some(ref p) }) if p == "/tmp/c"
+        ));
     }
 }
