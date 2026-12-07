@@ -326,12 +326,14 @@ fn quota_exhausted_idle_peer_is_queued_without_wakeup_and_warns() {
 
     shared.handle_bus_send(
         &tx,
-        Some("human".into()),
-        Target::Direct("quota-peer".into()),
-        MsgKind::Chat,
-        "queued".into(),
-        None,
-        None,
+        crate::bus::BusSendParams {
+            from: Some("human".into()),
+            to: Target::Direct("quota-peer".into()),
+            kind: MsgKind::Chat,
+            body: "queued".into(),
+            reply_to: None,
+            project: None,
+        },
     );
 
     let Frame::Ok { note: Some(note) } = rx.next().expect("send response") else {
@@ -8591,6 +8593,209 @@ mod t128_project_bus_tests {
         assert!(
             amb_err.contains("Ambiguous"),
             "expected Ambiguous error, got {amb_err}"
+        );
+    }
+
+    #[test]
+    fn bus_inbox_channel_filter_does_not_skip_earlier_unread_direct() {
+        let dir = temp_cwd();
+        let shared = test_shared();
+        let ctl_a = MockCtl::default();
+        let ctl_b = MockCtl::default();
+        add_session(
+            &shared,
+            "ses_a",
+            "worker/a",
+            SessionStatus::Idle,
+            ctl_a.as_ctl(),
+            &dir,
+        );
+        add_session(
+            &shared,
+            "ses_b",
+            "worker/b",
+            SessionStatus::Idle,
+            ctl_b.as_ctl(),
+            &dir,
+        );
+        // Subscribe ses_b to #ci
+        let (sub_tx, mut sub_rx) = client_channel(None);
+        shared.handle_bus_subscribe(&sub_tx, "ses_b".into(), vec!["ci".into()], vec![]);
+        let _ = sub_rx.next();
+
+        // Send a Direct message first, then a #ci channel message
+        shared
+            .deliver_message(
+                Some("ses_a".into()),
+                Target::Direct("ses_b".into()),
+                MsgKind::Chat,
+                "direct-1".into(),
+                None,
+            )
+            .unwrap();
+        shared
+            .deliver_message(
+                Some("ses_a".into()),
+                Target::Channel("ci".into()),
+                MsgKind::Chat,
+                "ci-1".into(),
+                None,
+            )
+            .unwrap();
+
+        // Reading unread #ci messages must return ci-1 without marking direct-1 as read
+        let (tx, mut rx) = client_channel(None);
+        shared.handle_bus_inbox(&tx, "ses_b".into(), true, Some("ci".into()));
+        let Frame::Messages { messages, .. } = rx.next().expect("inbox ci") else {
+            panic!("expected Messages");
+        };
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].body, "ci-1");
+
+        // Unfiltered unread inbox must still contain direct-1 (and ci-1 since cursor stayed before direct-1)
+        let (tx2, mut rx2) = client_channel(None);
+        shared.handle_bus_inbox(&tx2, "ses_b".into(), true, None);
+        let Frame::Messages { messages: all, .. } = rx2.next().expect("inbox all") else {
+            panic!("expected Messages");
+        };
+        assert!(
+            all.iter().any(|m| m.body == "direct-1"),
+            "direct-1 must remain unread after channel-filtered inbox read: {all:?}"
+        );
+    }
+
+    #[test]
+    fn human_unscoped_broadcast_and_channel_when_default_cwd_has_no_session() {
+        isolate_global_config();
+        let dir = temp_cwd();
+        let default_proj = dir.join("default-proj");
+        let other_proj = dir.join("other-proj");
+        std::fs::create_dir_all(&default_proj).unwrap();
+        std::fs::create_dir_all(&other_proj).unwrap();
+
+        let shared = Shared::restore(
+            Path::new("/dev/null"),
+            PolicyEngine::default(),
+            default_proj.clone(),
+            None,
+        )
+        .unwrap();
+        let ctl_other = MockCtl::default();
+        add_project_session(
+            &shared,
+            "ses_other",
+            "worker/other",
+            Role::Worker,
+            SessionStatus::Idle,
+            ctl_other.as_ctl(),
+            &other_proj,
+        );
+        let (sub_tx, mut sub_rx) = client_channel(None);
+        shared.handle_bus_subscribe(&sub_tx, "ses_other".into(), vec!["ci".into()], vec![]);
+        let _ = sub_rx.next();
+
+        // Unscoped human broadcast must be stamped with default_cwd, NOT None (global)
+        let (msg_id, _) = shared
+            .deliver_message_noted(
+                None,
+                Target::Broadcast,
+                MsgKind::Chat,
+                "local-only".into(),
+                None,
+                None,
+            )
+            .unwrap();
+        {
+            let inner = lock(&shared.inner);
+            let msg = inner
+                .state
+                .messages
+                .iter()
+                .find(|m| m.id == msg_id)
+                .unwrap();
+            assert_eq!(
+                msg.project_root.as_deref(),
+                Some(default_proj.to_string_lossy().as_ref()),
+                "human unscoped broadcast must stay scoped to default_cwd"
+            );
+        }
+        assert!(
+            ctl_other.inputs().is_empty(),
+            "other project must not receive unscoped human broadcast"
+        );
+
+        // Unscoped human #ci must emit zero-subscriber warning even if other_proj subscribes to #ci
+        let (_, notes) = shared
+            .deliver_message_noted(
+                None,
+                Target::Channel("ci".into()),
+                MsgKind::Chat,
+                "ci-ping".into(),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(
+            notes.iter().any(|n| n.contains("#ci")),
+            "expected zero-subscriber note for #ci, got {notes:?}"
+        );
+        assert!(ctl_other.inputs().is_empty());
+    }
+
+    #[test]
+    fn nudge_unread_if_idle_includes_cross_project_badge() {
+        let dir = temp_cwd();
+        let proj_a = dir.join("proj-a");
+        let proj_b = dir.join("proj-b");
+        std::fs::create_dir_all(&proj_a).unwrap();
+        std::fs::create_dir_all(&proj_b).unwrap();
+
+        let shared = test_shared();
+        let ctl_a = MockCtl::default();
+        let ctl_b = MockCtl::default();
+        add_project_session(
+            &shared,
+            "ses_a",
+            "worker/a",
+            Role::Worker,
+            SessionStatus::Idle,
+            ctl_a.as_ctl(),
+            &proj_a,
+        );
+        add_project_session(
+            &shared,
+            "ses_b",
+            "worker/b",
+            Role::Worker,
+            SessionStatus::Busy,
+            ctl_b.as_ctl(),
+            &proj_b,
+        );
+
+        // Send cross-project message while ses_b is Busy -> queued in pending_nudge
+        shared
+            .deliver_message_noted(
+                Some("ses_a".into()),
+                Target::Direct("ses_b".into()),
+                MsgKind::Chat,
+                "cross-proj-busy".into(),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(ctl_b.inputs().is_empty());
+
+        // Transition ses_b to Idle and trigger nudge_unread_if_idle
+        shared.emit(Event::SessionStatus {
+            session: "ses_b".into(),
+            status: SessionStatus::Idle,
+        });
+        shared.nudge_unread_if_idle(&"ses_b".into());
+        assert_eq!(ctl_b.inputs().len(), 1);
+        assert!(
+            ctl_b.inputs()[0].contains("[proj-a]"),
+            "expected [proj-a] badge in deferred nudge: {}",
+            ctl_b.inputs()[0]
         );
     }
 }

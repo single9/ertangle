@@ -140,18 +140,26 @@ impl Waiter {
     }
 }
 
+/// Parameters for [`Shared::handle_bus_send`].
+pub(crate) struct BusSendParams {
+    pub(crate) from: Option<SessionId>,
+    pub(crate) to: Target,
+    pub(crate) kind: MsgKind,
+    pub(crate) body: String,
+    pub(crate) reply_to: Option<MsgId>,
+    pub(crate) project: Option<String>,
+}
+
 impl Shared {
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn handle_bus_send(
-        self: &Arc<Self>,
-        reply: &ClientTx,
-        from: Option<SessionId>,
-        to: Target,
-        kind: MsgKind,
-        body: String,
-        reply_to: Option<MsgId>,
-        project: Option<String>,
-    ) {
+    pub(crate) fn handle_bus_send(self: &Arc<Self>, reply: &ClientTx, params: BusSendParams) {
+        let BusSendParams {
+            from,
+            to,
+            kind,
+            body,
+            reply_to,
+            project,
+        } = params;
         // Handed-off recipients are rerouted to their successor (T24); budget checks apply to the actual recipient (T25).
         let (over_budget_target, quota_blocked_target) = match &to {
             Target::Direct(t) => {
@@ -219,9 +227,11 @@ impl Shared {
                         tr!("{prefix}target quota is exhausted; message queued but the peer will not be woken", prefix = crate::handlers::task::WARNING_PREFIX)
                     ));
                 }
+                // Client may have disconnected before reading the reply.
                 let _ = reply.send(Frame::ok_note(note));
             }
             Err(e) => {
+                // Client may have disconnected before reading the reply.
                 let _ = reply.send(Frame::error(e));
             }
         }
@@ -302,12 +312,8 @@ impl Shared {
                             .map(|s| s.project_root().to_string())
                     }
                     Target::Broadcast | Target::Channel(_) => {
-                        if inner.state.sessions.is_empty() {
-                            None
-                        } else {
-                            let def = inner.default_cwd.to_string_lossy().to_string();
-                            inner.state.resolve_project_root(&def).ok()
-                        }
+                        let def = inner.default_cwd.to_string_lossy().to_string();
+                        Some(inner.state.resolve_project_root(&def).unwrap_or(def))
                     }
                 }
             };
@@ -381,7 +387,7 @@ impl Shared {
                         s.id != from_sid
                             && s.status.is_live()
                             && s.channels.contains(&normalized)
-                            && target_proj.as_deref().is_none_or(|p| s.project_root() == p)
+                            && target_proj.as_deref() == Some(s.project_root())
                     });
                     if !has_live_subscriber {
                         let proj_label = target_proj
@@ -558,9 +564,29 @@ impl Shared {
             if unread.is_empty() {
                 return;
             }
+            let recipient_proj = inner
+                .state
+                .sessions
+                .get(sid)
+                .map(|s| s.project_root().to_string());
             let list: Vec<String> = unread
                 .iter()
-                .map(|m| format!("id={} 來自 {} ({})", m.id, m.from, m.kind.id()))
+                .map(|m| {
+                    let badge = if m.from == "human" {
+                        String::new()
+                    } else {
+                        match (
+                            inner.state.infer_sender_project(&m.from),
+                            recipient_proj.as_deref(),
+                        ) {
+                            (Some(sp), Some(rp)) if sp != rp => {
+                                format!("[{}] ", ertangle_core::State::project_name_of(sp))
+                            }
+                            _ => String::new(),
+                        }
+                    };
+                    format!("{badge}id={} 來自 {} ({})", m.id, m.from, m.kind.id())
+                })
                 .collect();
             let text = format!(
                 "[ertangle 未讀訊息提醒] 你忙碌時收到 {} 則訊息：{}。\n請呼叫 ertangle_inbox 查看 (僅在需要時以 ertangle_send 回覆；收到 ACK / ANSWER / TASK_DONE 不需回覆，亦不需向使用者重複說明規則)。",
@@ -614,6 +640,7 @@ impl Shared {
             );
             if let Some(found) = unread.into_iter().find(|m| waiter.matches(&inner.state, m)) {
                 self.advance_inbox_cursor_if_oldest(&mut inner, &sid, &found.id);
+                // Client may have disconnected before reading the reply.
                 let _ = reply.send(Frame::Messages {
                     messages: vec![found],
                     timed_out: false,
@@ -628,12 +655,14 @@ impl Shared {
         std::thread::spawn(
             move || match rx.recv_timeout(Duration::from_millis(clamped_ms)) {
                 Ok(msg) => {
+                    // Client may have disconnected before reading the reply.
                     let _ = reply.send(Frame::Messages {
                         messages: vec![msg],
                         timed_out: false,
                     });
                 }
                 Err(_) => {
+                    // Client may have disconnected before reading the reply.
                     let _ = reply.send(Frame::Messages {
                         messages: vec![],
                         timed_out: true,
@@ -651,21 +680,32 @@ impl Shared {
         channel: Option<String>,
     ) {
         let sid = self.resolve_session(&session);
+        let normalized_channel = channel
+            .as_deref()
+            .and_then(ertangle_core::normalize_channel);
         let mut inner = lock(&self.inner);
         let after = if unread_only {
             inner.state.inbox_cursors.get(&sid).cloned()
         } else {
             None
         };
-        let messages = inner
-            .state
-            .inbox_for_filtered(&sid, after.as_deref(), channel.as_deref());
+        let messages =
+            inner
+                .state
+                .inbox_for_filtered(&sid, after.as_deref(), normalized_channel.as_deref());
         if unread_only {
-            if let Some(last) = messages.last() {
-                let last_id = last.id.clone();
-                self.advance_inbox_cursor(&mut inner, &sid, &last_id);
+            if normalized_channel.is_none() {
+                if let Some(last) = messages.last() {
+                    let last_id = last.id.clone();
+                    self.advance_inbox_cursor(&mut inner, &sid, &last_id);
+                }
+            } else {
+                for m in &messages {
+                    self.advance_inbox_cursor_if_oldest(&mut inner, &sid, &m.id);
+                }
             }
         }
+        // Client may have disconnected before reading the reply.
         let _ = reply.send(Frame::Messages {
             messages,
             timed_out: false,
@@ -683,7 +723,9 @@ impl Shared {
         let channels = {
             let inner = lock(&self.inner);
             let Some(sess) = inner.state.sessions.get(&sid) else {
-                let _ = reply.send(Frame::error(tr!("找不到 session {sid}", sid = sid)));
+                let err_frame = Frame::error(tr!("找不到 session {sid}", sid = sid));
+                // Client may have disconnected before reading the reply.
+                let _ = reply.send(err_frame);
                 return;
             };
             let mut channels = sess.channels.clone();
@@ -712,10 +754,9 @@ impl Shared {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let _ = reply.send(Frame::ok_note(tr!(
-            "目前訂閱頻道：{channels}",
-            channels = list
-        )));
+        let ok_frame = Frame::ok_note(tr!("目前訂閱頻道：{channels}", channels = list));
+        // Client may have disconnected before reading the reply.
+        let _ = reply.send(ok_frame);
     }
 }
 

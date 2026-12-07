@@ -1061,36 +1061,22 @@ where
             }
         }
 
-        "ertangle_subscribe" => {
+        "ertangle_subscribe" | "ertangle_unsubscribe" => {
             let channels: Vec<String> = args["channels"]
                 .as_array()
                 .context("missing required parameter `channels`")?
                 .iter()
                 .filter_map(|v| v.as_str().map(str::to_string))
                 .collect();
-            let frame = roundtrip(&Request::BusSubscribe {
-                session: session.to_string(),
-                add: channels,
-                remove: vec![],
-            })?;
-            let note = match frame {
-                Frame::Ok { note } => note.unwrap_or_default(),
-                _ => String::new(),
+            let (add, remove) = if name == "ertangle_subscribe" {
+                (channels, vec![])
+            } else {
+                (vec![], channels)
             };
-            Ok(json!({ "ok": true, "note": note }))
-        }
-
-        "ertangle_unsubscribe" => {
-            let channels: Vec<String> = args["channels"]
-                .as_array()
-                .context("missing required parameter `channels`")?
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect();
             let frame = roundtrip(&Request::BusSubscribe {
                 session: session.to_string(),
-                add: vec![],
-                remove: channels,
+                add,
+                remove,
             })?;
             let note = match frame {
                 Frame::Ok { note } => note.unwrap_or_default(),

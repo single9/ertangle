@@ -73,6 +73,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
         }
 
         Request::StateSummary => {
+            // Client may have disconnected before reading the reply.
             let _ = reply.send(Frame::Snapshot {
                 state: Box::new(shared.state_summary()),
             });
@@ -233,7 +234,17 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             body,
             reply_to,
             project,
-        } => shared.handle_bus_send(reply, from, to, kind, body, reply_to, project),
+        } => shared.handle_bus_send(
+            reply,
+            crate::bus::BusSendParams {
+                from,
+                to,
+                kind,
+                body,
+                reply_to,
+                project,
+            },
+        ),
         Request::BusInbox {
             session,
             unread_only,
