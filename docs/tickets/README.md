@@ -134,6 +134,7 @@
 | [T126](T126-daemon-mcp-memory-optimization.md) | Reduce `ertangle daemon` and `ertangle mcp` memory footprint (streaming replay, transcript-free MCP snapshots, on-demand log rotation state) (已完成) | P2 | — |
 | [T127](T127-daemon-allocator-and-transcript-trimming.md) | Daemon memory optimization (Linux glibc malloc arena tuning, stale ended transcript trimming, `StateSummary` CLI) (已完成) | P2 | T126 |
 | [T128](T128-project-scoped-bus-and-topic-filter.md) | Hardware-bus-style project isolation, topic subscription filter, and cross-project addressing (已完成) | P1 | T126 |
+| [T129](T129-coordinator-wait-loop-and-cache-ttl-guard.md) | Prevent coordinator `ertangle_wait` timeout loops from expiring 5-minute prompt cache | P1 | — |
 
 ## Language convention
 
