@@ -2820,6 +2820,7 @@
       ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
 
       ws.onopen = () => {
+        resyncInFlight = false;
         if (dot) dot.className = "status-dot connected";
         // 斷線前送出但沒收到回覆的 list_models 要能重送。
         for (const k in modelRequested) delete modelRequested[k];
@@ -2842,6 +2843,7 @@
       };
 
       ws.onclose = () => {
+        resyncInFlight = false;
         if (dot) dot.className = "status-dot disconnected";
         if (statusBadge) {
           statusBadge.innerText = "已斷線";
@@ -2858,6 +2860,7 @@
       if (op === "ready") {
         daemonEpoch = frame.epoch;
       } else if (op === "snapshot") {
+        resyncInFlight = false;
         state = frame.state;
         if (!state.archived_sessions) state.archived_sessions = {};
         if (!state.transcripts) state.transcripts = {};
@@ -2909,8 +2912,35 @@
       else tools.splice(i, 1);
     }
 
+    let resyncInFlight = false;
+
+    function requestResync() {
+      if (resyncInFlight || !ws || ws.readyState !== WebSocket.OPEN) return;
+      resyncInFlight = true;
+      ws.send(JSON.stringify({
+        op: "hello",
+        client: "web",
+        since: state.seq > 0 ? state.seq : null,
+        token: token || null,
+        epoch: daemonEpoch
+      }));
+    }
+
     function applyRecord(record) {
-      state.seq = record.seq;
+      const incomingSeq = typeof record.seq === "number" ? record.seq : 0;
+      if (incomingSeq > 0) {
+        if (state.seq > 0 && incomingSeq <= state.seq) {
+          // Ignore duplicate events already applied (e.g. overlap across reconnect/resync).
+          return;
+        }
+        if (state.seq > 0 && incomingSeq > state.seq + 1) {
+          // Sequence gap detected: request catch-up from daemon instead of silently dropping events.
+          requestResync();
+          return;
+        }
+        state.seq = incomingSeq;
+        resyncInFlight = false;
+      }
       // daemon 的 Record 以 `#[serde(flatten)]` 序列化：事件欄位 (kind、session…) 直接在頂層，沒有 `event` 包裝。
       const event = record.event || record;
       if (!event.kind) return;
@@ -2955,6 +2985,7 @@
         const x = state.sessions[event.session];
         if (x) {
           if (isLive(x)) x.status = "exited";
+          x.active_tools = [];
           x.ended_ms = x.ended_ms || record.ts || Date.now();
         }
       } else if (kind === "session_over_budget") {
@@ -3065,6 +3096,23 @@
         parts.forEach(l => state.transcripts[event.session].push(l));
         if (state.transcripts[event.session].length > 2000) state.transcripts[event.session].splice(0, state.transcripts[event.session].length - 2000);
         if (event.session === activeSession) renderCurrentChatTranscript();
+        return;
+      } else if (kind === "output_append") {
+        // 與 ertangle-core Event::OutputAppend 一致：接續最後一行再依換行切分後續行。
+        if (!state.transcripts[event.session]) state.transcripts[event.session] = [];
+        const buf = state.transcripts[event.session];
+        const parts = String(event.text).split("\n");
+        if (parts.length > 0) {
+          const first = parts[0];
+          if (buf.length > 0) buf[buf.length - 1] += first;
+          else buf.push(first);
+          const rest = parts.slice(1);
+          if (rest.length > 0 && rest[rest.length - 1] === "") rest.pop();
+          for (const line of rest) buf.push(line);
+        }
+        if (buf.length > 2000) buf.splice(0, buf.length - 2000);
+        if (event.session === activeSession) renderCurrentChatTranscript();
+        return;
       } else if (kind === "tool_call") {
         const x = state.sessions[event.session];
         if (x) {
@@ -3187,16 +3235,17 @@
 
     // 以 HTML 字串比對每一則，只替換內容有變的節點：未變動的對話框不重建，
     // 已展開的 <details> (思考過程、工具呼叫) 在替換時保留展開狀態。
+    // 使用純 JS 屬性 `_htmlKey` 取代 DOM `dataset.html`，避免把整段 HTML 複製進 DOM attribute tree。
     function reconcileChatRows(box, rows) {
-      if (box.children.length && box.children[0].dataset.html === undefined) box.innerHTML = "";
+      if (box.children.length && box.children[0]._htmlKey === undefined) box.innerHTML = "";
       rows.forEach((r, i) => {
         const key = r.className + "\u0000" + r.html;
         const old = box.children[i];
-        if (old && old.dataset.html === key) return;
+        if (old && old._htmlKey === key) return;
         const row = document.createElement("div");
         row.className = r.className;
         row.innerHTML = r.html;
-        row.dataset.html = key;
+        row._htmlKey = key;
         if (old) {
           row.classList.add("turn-updated");
           const openFlags = Array.from(old.querySelectorAll("details")).map(d => d.open);
@@ -3408,88 +3457,88 @@
 
     // Parse balanced `[label](url)` or `![alt](url)` on raw text so URLs with `(` / `)` or `&` work without double-escaping.
     function replaceRawMdMedia(src, pushMedia) {
-      let out = "";
+      if (!src.includes("](")) return src;
+      const chunks = [];
+      let segStart = 0;
       let i = 0;
       while (i < src.length) {
-        const isImg = src[i] === "!" && src[i + 1] === "[";
-        const isLink = !isImg && src[i] === "[";
-        if (isImg || isLink) {
-          const start = isImg ? i + 2 : i + 1;
-          let j = start;
-          let closeBracket = -1;
-          while (j < src.length) {
-            if (src[j] === "\\" && j + 1 < src.length) { j += 2; continue; }
-            if (src[j] === "\n") break;
-            if (src[j] === "]" && src[j + 1] === "(") { closeBracket = j; break; }
-            if (src[j] === "]") break;
-            j++;
-          }
-          if (closeBracket !== -1) {
-            const labelRaw = src.slice(start, closeBracket);
-            let k = closeBracket + 2;
-            let depth = 0;
-            let closeParen = -1;
-            while (k < src.length) {
-              if (src[k] === "\\" && k + 1 < src.length) { k += 2; continue; }
-              if (src[k] === "\n") break;
-              if (src[k] === "(") depth++;
-              else if (src[k] === ")") {
-                if (depth === 0) { closeParen = k; break; }
-                depth--;
-              }
-              k++;
+        const nextBracket = src.indexOf("[", i);
+        if (nextBracket === -1) break;
+        const isImg = nextBracket > 0 && src[nextBracket - 1] === "!";
+        const tokenStart = isImg ? nextBracket - 1 : nextBracket;
+        const start = nextBracket + 1;
+        let j = start;
+        let closeBracket = -1;
+        while (j < src.length) {
+          if (src[j] === "\\" && j + 1 < src.length) { j += 2; continue; }
+          if (src[j] === "\n") break;
+          if (src[j] === "]" && src[j + 1] === "(") { closeBracket = j; break; }
+          if (src[j] === "]") break;
+          j++;
+        }
+        if (closeBracket !== -1) {
+          const labelRaw = src.slice(start, closeBracket);
+          let k = closeBracket + 2;
+          let depth = 0;
+          let closeParen = -1;
+          while (k < src.length) {
+            if (src[k] === "\\" && k + 1 < src.length) { k += 2; continue; }
+            if (src[k] === "\n") break;
+            if (src[k] === "(") depth++;
+            else if (src[k] === ")") {
+              if (depth === 0) { closeParen = k; break; }
+              depth--;
             }
-            if (closeParen !== -1 && (isImg || labelRaw.length > 0)) {
-              const rawUrl = src.slice(closeBracket + 2, closeParen).trim();
-              if (rawUrl.length > 0) {
-                const isHttp = rawUrl.startsWith("http://") || rawUrl.startsWith("https://");
-                const isLocal = rawUrl.startsWith("file://") || !/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(rawUrl);
-                if (isImg) {
-                  if (isHttp) {
-                    const safeUrl = escapeHtml(rawUrl);
-                    out += pushMedia(
-                      `<img src="${safeUrl}" alt="${escapeHtml(labelRaw)}" style="max-width:100%; max-height:240px; object-fit:contain; border-radius:6px; cursor:pointer; display:block; margin:6px 0;" data-ext-url="${safeUrl}" onclick="window.open(this.dataset.extUrl, '_blank', 'noopener')">`
-                    );
-                    i = closeParen + 1;
-                    continue;
-                  } else if (isLocal) {
-                    const rawPath = rawUrl.replace(/^file:\/\//, "").split("#")[0];
-                    const fileUrl = `/file?path=${encodeURIComponent(rawPath)}${activeSession ? "&session=" + encodeURIComponent(activeSession) : ""}${typeof token === "string" && token ? "&token=" + encodeURIComponent(token) : ""}`;
-                    out += pushMedia(
-                      `<img src="${escapeHtml(fileUrl)}" alt="${escapeHtml(labelRaw)}" data-raw-path="${escapeHtml(rawPath)}" data-alt="${escapeHtml(labelRaw || rawPath)}" style="max-width:100%; max-height:240px; object-fit:contain; border-radius:6px; cursor:pointer; display:block; margin:6px 0;" onclick="openFileActionSheet(this.dataset.rawPath, this.dataset.alt)" onerror="handleMdImgError(this)">`
-                    );
-                    i = closeParen + 1;
-                    continue;
-                  }
-                } else {
-                  const renderedLabel = formatMdEmphasis(escapeHtml(labelRaw));
-                  if (isHttp) {
-                    out += pushMedia(
-                      `<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener" class="chat-web-link">${renderedLabel} ↗</a>`
-                    );
-                    i = closeParen + 1;
-                    continue;
-                  } else if (isLocal) {
-                    const rawPath = rawUrl.replace(/^file:\/\//, "").split("#")[0];
-                    out += pushMedia(
-                      `<span class="chat-file-pill" data-raw-path="${escapeHtml(rawPath)}" data-label="${escapeHtml(labelRaw)}" onclick="openFileActionSheet(this.dataset.rawPath, this.dataset.label)"><svg class="file-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg><span>${renderedLabel}</span></span>`
-                    );
-                    i = closeParen + 1;
-                    continue;
-                  } else {
-                    out += pushMedia(renderedLabel);
-                    i = closeParen + 1;
-                    continue;
-                  }
+            k++;
+          }
+          if (closeParen !== -1 && (isImg || labelRaw.length > 0)) {
+            const rawUrl = src.slice(closeBracket + 2, closeParen).trim();
+            if (rawUrl.length > 0) {
+              const isHttp = rawUrl.startsWith("http://") || rawUrl.startsWith("https://");
+              const isLocal = rawUrl.startsWith("file://") || !/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(rawUrl);
+              let replacement = null;
+              if (isImg) {
+                if (isHttp) {
+                  const safeUrl = escapeHtml(rawUrl);
+                  replacement = pushMedia(
+                    `<img src="${safeUrl}" alt="${escapeHtml(labelRaw)}" style="max-width:100%; max-height:240px; object-fit:contain; border-radius:6px; cursor:pointer; display:block; margin:6px 0;" data-ext-url="${safeUrl}" onclick="window.open(this.dataset.extUrl, '_blank', 'noopener')">`
+                  );
+                } else if (isLocal) {
+                  const rawPath = rawUrl.replace(/^file:\/\//, "").split("#")[0];
+                  const fileUrl = `/file?path=${encodeURIComponent(rawPath)}${activeSession ? "&session=" + encodeURIComponent(activeSession) : ""}${typeof token === "string" && token ? "&token=" + encodeURIComponent(token) : ""}`;
+                  replacement = pushMedia(
+                    `<img src="${escapeHtml(fileUrl)}" alt="${escapeHtml(labelRaw)}" data-raw-path="${escapeHtml(rawPath)}" data-alt="${escapeHtml(labelRaw || rawPath)}" style="max-width:100%; max-height:240px; object-fit:contain; border-radius:6px; cursor:pointer; display:block; margin:6px 0;" onclick="openFileActionSheet(this.dataset.rawPath, this.dataset.alt)" onerror="handleMdImgError(this)">`
+                  );
                 }
+              } else {
+                const renderedLabel = formatMdEmphasis(escapeHtml(labelRaw));
+                if (isHttp) {
+                  replacement = pushMedia(
+                    `<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener" class="chat-web-link">${renderedLabel} ↗</a>`
+                  );
+                } else if (isLocal) {
+                  const rawPath = rawUrl.replace(/^file:\/\//, "").split("#")[0];
+                  replacement = pushMedia(
+                    `<span class="chat-file-pill" data-raw-path="${escapeHtml(rawPath)}" data-label="${escapeHtml(labelRaw)}" onclick="openFileActionSheet(this.dataset.rawPath, this.dataset.label)"><svg class="file-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg><span>${renderedLabel}</span></span>`
+                  );
+                } else {
+                  replacement = pushMedia(renderedLabel);
+                }
+              }
+              if (replacement !== null) {
+                chunks.push(src.slice(segStart, tokenStart), replacement);
+                i = closeParen + 1;
+                segStart = i;
+                continue;
               }
             }
           }
         }
-        out += src[i];
-        i++;
+        i = nextBracket + 1;
       }
-      return out;
+      if (segStart === 0) return src;
+      chunks.push(src.slice(segStart));
+      return chunks.join("");
     }
 
     function formatMdEmphasis(safe) {
@@ -3502,45 +3551,45 @@
     }
 
     function extractInlineCode(src, inlineCodes, P) {
-      let out = "";
+      if (!src.includes("`")) return src;
+      const chunks = [];
+      let segStart = 0;
       let i = 0;
       while (i < src.length) {
-        if (src[i] === "`") {
-          let ticks = 0;
-          while (src[i + ticks] === "`") ticks++;
-          const delim = "`".repeat(ticks);
-          let j = i + ticks;
-          let found = -1;
-          while (j < src.length) {
-            if (src[j] === "\n") break;
-            if (src[j] === "`") {
-              let endTicks = 0;
-              while (src[j + endTicks] === "`") endTicks++;
-              if (endTicks === ticks) { found = j; break; }
-              j += endTicks;
-            } else {
-              j++;
-            }
+        const pos = src.indexOf("`", i);
+        if (pos === -1) break;
+        let ticks = 0;
+        while (src[pos + ticks] === "`") ticks++;
+        let j = pos + ticks;
+        let found = -1;
+        while (j < src.length) {
+          if (src[j] === "\n") break;
+          if (src[j] === "`") {
+            let endTicks = 0;
+            while (src[j + endTicks] === "`") endTicks++;
+            if (endTicks === ticks) { found = j; break; }
+            j += endTicks;
+          } else {
+            j++;
           }
-          if (found !== -1) {
-            let code = src.slice(i + ticks, found);
-            if (code.length >= 2 && code.startsWith(" ") && code.endsWith(" ") && /\S/.test(code)) {
-              code = code.slice(1, -1);
-            }
-            const idx = inlineCodes.length;
-            inlineCodes.push(code);
-            out += `${P}INLINE_CODE_${idx}\u0000`;
-            i = found + ticks;
-            continue;
+        }
+        if (found !== -1) {
+          let code = src.slice(pos + ticks, found);
+          if (code.length >= 2 && code.startsWith(" ") && code.endsWith(" ") && /\S/.test(code)) {
+            code = code.slice(1, -1);
           }
-          out += delim;
-          i += ticks;
+          const idx = inlineCodes.length;
+          inlineCodes.push(code);
+          chunks.push(src.slice(segStart, pos), `${P}INLINE_CODE_${idx}\u0000`);
+          i = found + ticks;
+          segStart = i;
           continue;
         }
-        out += src[i];
-        i++;
+        i = pos + ticks;
       }
-      return out;
+      if (segStart === 0) return src;
+      chunks.push(src.slice(segStart));
+      return chunks.join("");
     }
 
     function extractFencedCodeBlocks(src, codeBlocks, P) {

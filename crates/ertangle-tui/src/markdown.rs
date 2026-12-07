@@ -943,6 +943,15 @@ pub fn inline_with_links(
     let mut buf = String::new();
     let len = text.len();
     let mut i = 0usize;
+    // Once a delimiter fails to find a closer anywhere in the remainder of `text`,
+    // avoid O(N^2) rescans on lines with hundreds of unclosed delimiters.
+    let mut no_bold_star = false;
+    let mut no_bold_under = false;
+    let mut no_strike = false;
+    let mut no_italic_star = false;
+    let mut no_italic_under = false;
+    let mut no_link = !text.contains("](");
+    let mut no_single_tick = false;
 
     macro_rules! flush_buf {
         () => {
@@ -985,18 +994,22 @@ pub fn inline_with_links(
             }
         }
 
-        if let Some(after) = rest.strip_prefix("**") {
-            if let Some(end) = find_closing_delim(after, "**", false) {
-                if let Some(inner) = after.get(..end) {
-                    flush_buf!();
-                    push_nested!(inner, Modifier::BOLD);
-                    i = i.saturating_add(4).saturating_add(end);
-                    continue;
+        if !no_bold_star {
+            if let Some(after) = rest.strip_prefix("**") {
+                if let Some(end) = find_closing_delim(after, "**", false) {
+                    if let Some(inner) = after.get(..end) {
+                        flush_buf!();
+                        push_nested!(inner, Modifier::BOLD);
+                        i = i.saturating_add(4).saturating_add(end);
+                        continue;
+                    }
+                } else {
+                    no_bold_star = true;
                 }
             }
         }
 
-        if !prev_is_word {
+        if !no_bold_under && !prev_is_word {
             if let Some(after) = rest.strip_prefix("__") {
                 if let Some(end) = find_closing_delim(after, "__", true) {
                     if let Some(inner) = after.get(..end) {
@@ -1005,85 +1018,109 @@ pub fn inline_with_links(
                         i = i.saturating_add(4).saturating_add(end);
                         continue;
                     }
+                } else {
+                    no_bold_under = true;
                 }
             }
         }
 
-        if let Some(after) = rest.strip_prefix("~~") {
-            if let Some(end) = find_closing_delim(after, "~~", false) {
-                if let Some(inner) = after.get(..end) {
-                    flush_buf!();
-                    push_nested!(inner, Modifier::CROSSED_OUT);
-                    i = i.saturating_add(4).saturating_add(end);
-                    continue;
+        if !no_strike {
+            if let Some(after) = rest.strip_prefix("~~") {
+                if let Some(end) = find_closing_delim(after, "~~", false) {
+                    if let Some(inner) = after.get(..end) {
+                        flush_buf!();
+                        push_nested!(inner, Modifier::CROSSED_OUT);
+                        i = i.saturating_add(4).saturating_add(end);
+                        continue;
+                    }
+                } else {
+                    no_strike = true;
                 }
             }
         }
 
         if rest.starts_with('`') {
             let ticks = rest.bytes().take_while(|&b| b == b'`').count();
-            if let Some(after) = rest.get(ticks..) {
-                if let Some(end) = find_closing_backticks(after, ticks) {
-                    if let Some(raw_content) = after.get(..end) {
-                        flush_buf!();
-                        // Per CommonMark, strip a single leading and trailing space if both exist and content isn't all spaces.
-                        let content = if raw_content.len() >= 2
-                            && raw_content.starts_with(' ')
-                            && raw_content.ends_with(' ')
-                            && raw_content.bytes().any(|b| b != b' ')
-                        {
-                            raw_content
-                                .get(1..raw_content.len().saturating_sub(1))
-                                .unwrap_or(raw_content)
-                        } else {
-                            raw_content
-                        };
-                        cur_col = cur_col.saturating_add(content.width());
-                        spans.push(Span::styled(
-                            content.to_string(),
-                            Style::default().fg(CODE_FG).bg(CODE_BG),
-                        ));
-                        i = i
-                            .saturating_add(ticks)
-                            .saturating_add(end)
-                            .saturating_add(ticks);
-                        continue;
+            if !(ticks == 1 && no_single_tick) {
+                if let Some(after) = rest.get(ticks..) {
+                    if let Some(end) = find_closing_backticks(after, ticks) {
+                        if let Some(raw_content) = after.get(..end) {
+                            flush_buf!();
+                            // Per CommonMark, strip a single leading and trailing space if both exist and content isn't all spaces.
+                            let content = if raw_content.len() >= 2
+                                && raw_content.starts_with(' ')
+                                && raw_content.ends_with(' ')
+                                && raw_content.bytes().any(|b| b != b' ')
+                            {
+                                raw_content
+                                    .get(1..raw_content.len().saturating_sub(1))
+                                    .unwrap_or(raw_content)
+                            } else {
+                                raw_content
+                            };
+                            cur_col = cur_col.saturating_add(content.width());
+                            spans.push(Span::styled(
+                                content.to_string(),
+                                Style::default().fg(CODE_FG).bg(CODE_BG),
+                            ));
+                            i = i
+                                .saturating_add(ticks)
+                                .saturating_add(end)
+                                .saturating_add(ticks);
+                            continue;
+                        }
+                    } else if ticks == 1 {
+                        no_single_tick = true;
                     }
                 }
             }
-        }
-
-        if let Some((label, url, consumed)) = parse_inline_link(rest) {
-            flush_buf!();
-            let link_style = base.fg(LINK).add_modifier(Modifier::UNDERLINED);
-            let col_start = cur_col;
-            if label.is_empty() {
-                let w = url.width();
-                cur_col = cur_col.saturating_add(w);
-                spans.push(Span::styled(url.to_string(), link_style));
-            } else {
-                let inner = inline(label, link_style);
-                let w = spans_width(&inner);
-                cur_col = cur_col.saturating_add(w);
-                spans.extend(inner);
+            // Emit the entire unclosed backtick run at once instead of retrying every sub-run.
+            if let Some(run) = rest.get(..ticks) {
+                buf.push_str(run);
+                i = i.saturating_add(ticks);
+                continue;
             }
-            links.push((col_start, cur_col, url.to_string()));
-            i = i.saturating_add(consumed);
-            continue;
         }
 
-        if let Some(after) = rest.strip_prefix('*') {
-            if let Some(end) = find_closing_delim(after, "*", false) {
-                if let Some(inner) = after.get(..end) {
-                    flush_buf!();
-                    push_nested!(inner, Modifier::ITALIC);
-                    i = i.saturating_add(2).saturating_add(end);
-                    continue;
+        if !no_link && rest.starts_with('[') {
+            if let Some((label, url, consumed)) = parse_inline_link(rest) {
+                flush_buf!();
+                let link_style = base.fg(LINK).add_modifier(Modifier::UNDERLINED);
+                let col_start = cur_col;
+                if label.is_empty() {
+                    let w = url.width();
+                    cur_col = cur_col.saturating_add(w);
+                    spans.push(Span::styled(url.to_string(), link_style));
+                } else {
+                    let inner = inline(label, link_style);
+                    let w = spans_width(&inner);
+                    cur_col = cur_col.saturating_add(w);
+                    spans.extend(inner);
+                }
+                links.push((col_start, cur_col, url.to_string()));
+                i = i.saturating_add(consumed);
+                continue;
+            } else if !rest.contains("](") {
+                no_link = true;
+            }
+        }
+
+        if !no_italic_star {
+            if let Some(after) = rest.strip_prefix('*') {
+                if let Some(end) = find_closing_delim(after, "*", false) {
+                    if let Some(inner) = after.get(..end) {
+                        flush_buf!();
+                        push_nested!(inner, Modifier::ITALIC);
+                        i = i.saturating_add(2).saturating_add(end);
+                        continue;
+                    }
+                } else {
+                    no_italic_star = true;
                 }
             }
         }
 
-        if !prev_is_word {
+        if !no_italic_under && !prev_is_word {
             if let Some(after) = rest.strip_prefix('_') {
                 if let Some(end) = find_closing_delim(after, "_", true) {
                     if let Some(inner) = after.get(..end) {
@@ -1092,6 +1129,8 @@ pub fn inline_with_links(
                         i = i.saturating_add(2).saturating_add(end);
                         continue;
                     }
+                } else {
+                    no_italic_under = true;
                 }
             }
         }

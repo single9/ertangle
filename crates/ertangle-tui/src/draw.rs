@@ -2025,20 +2025,28 @@ pub(crate) fn transcript_stamp(app: &App, id: &SessionId) -> TranscriptStamp {
 /// Find a safe prefix split point in the raw transcript (0..S is the safe prefix, S..len is the tail).
 /// Choose conservatively: never split inside an unclosed Markdown fence, table, or active tool call.
 pub(crate) fn find_safe_boundary(buf: &std::collections::VecDeque<String>) -> usize {
+    find_safe_boundary_from(buf, 0)
+}
+
+/// Incremental variant: assumes `start` is already outside any open fence, multiline prompt, or shell block,
+/// scanning only `start..buf.len()` (O(tail) instead of O(N)).
+fn find_safe_boundary_from(buf: &std::collections::VecDeque<String>, start: usize) -> usize {
     let len = buf.len();
-    if len <= 2 {
-        return 0;
+    if len <= start.saturating_add(2) {
+        return start;
     }
 
+    let span = len.saturating_sub(start);
     let mut fence: Option<crate::markdown::FenceOpen> = None;
     let mut in_prompt = false;
-    let mut fence_after = Vec::with_capacity(len);
-    let mut prompt_after = Vec::with_capacity(len);
+    let mut fence_after = Vec::with_capacity(span);
+    let mut prompt_after = Vec::with_capacity(span);
     // Fences inside shell output do not pair up, so a whole shell block counts as one fence.
     let mut shell_left = 0usize;
-    for (i, l) in buf.iter().enumerate() {
+    for (rel, l) in buf.range(start..len).enumerate() {
+        let abs = start.saturating_add(rel);
         if shell_left == 0 && fence.is_none() && l == "```text" {
-            shell_left = crate::app::shell_block_len(buf.range(i..));
+            shell_left = crate::app::shell_block_len(buf.range(abs..));
         }
         if shell_left > 0 {
             shell_left -= 1;
@@ -2069,32 +2077,34 @@ pub(crate) fn find_safe_boundary(buf: &std::collections::VecDeque<String>) -> us
         prompt_after.push(in_prompt);
     }
 
-    let search_end = len.saturating_sub(2);
+    let search_end = span.saturating_sub(2);
 
     // Prefer blank lines outside code fences and multiline prompts: a blank line is never a tool/table/paragraph-break line and flushes tool folding.
-    for i in (1..=search_end).rev() {
-        let in_f = fence_after.get(i - 1).copied().unwrap_or(false);
-        let in_p = prompt_after.get(i - 1).copied().unwrap_or(false)
-            && buf.get(i).is_some_and(|l| l.starts_with("  "));
+    for rel in (1..=search_end).rev() {
+        let abs = start.saturating_add(rel);
+        let in_f = fence_after.get(rel - 1).copied().unwrap_or(false);
+        let in_p = prompt_after.get(rel - 1).copied().unwrap_or(false)
+            && buf.get(abs).is_some_and(|l| l.starts_with("  "));
         if !in_f
             && !in_p
-            && buf.get(i - 1).is_some_and(|l| l.trim().is_empty())
-            && !buf.get(i).is_some_and(|l| l.starts_with("  ✓"))
+            && buf.get(abs - 1).is_some_and(|l| l.trim().is_empty())
+            && !buf.get(abs).is_some_and(|l| l.starts_with("  ✓"))
         {
-            return i;
+            return abs;
         }
     }
 
     // If no blank line, find a standalone normal line outside code fences and multiline prompts.
-    for i in (1..=search_end).rev() {
-        let in_f = fence_after.get(i - 1).copied().unwrap_or(false);
-        let in_p = prompt_after.get(i - 1).copied().unwrap_or(false)
-            && buf.get(i).is_some_and(|l| l.starts_with("  "));
+    for rel in (1..=search_end).rev() {
+        let abs = start.saturating_add(rel);
+        let in_f = fence_after.get(rel - 1).copied().unwrap_or(false);
+        let in_p = prompt_after.get(rel - 1).copied().unwrap_or(false)
+            && buf.get(abs).is_some_and(|l| l.starts_with("  "));
         if in_f || in_p {
             continue;
         }
-        let prev = buf.get(i - 1).map_or("", |s| s.as_str());
-        let next = buf.get(i).map_or("", |s| s.as_str());
+        let prev = buf.get(abs - 1).map_or("", |s| s.as_str());
+        let next = buf.get(abs).map_or("", |s| s.as_str());
 
         if prev.starts_with("▸ ") || prev.starts_with("  ✓") || prev.starts_with("  ✗") {
             continue;
@@ -2115,10 +2125,10 @@ pub(crate) fn find_safe_boundary(buf: &std::collections::VecDeque<String>) -> us
             continue;
         }
 
-        return i;
+        return abs;
     }
 
-    0
+    start
 }
 
 /// Build styled, wrapped lines from the transcript according to current mode (Markdown / raw) and width.
@@ -2267,25 +2277,9 @@ pub(crate) fn update_transcript_cache(
             c.lines.truncate(c.prefix_lines_count);
             c.links.truncate(c.prefix_links_count);
 
-            let tail_start = c.prefix_raw_len;
-            let tail_end = buf.len();
-
-            let (tail_lines, tail_links) = render_transcript_slice(
-                buf.range(tail_start..tail_end),
-                app.raw_md,
-                &filter,
-                active,
-                width,
-                c.prefix_lines_count,
-            );
-
-            c.lines.extend(tail_lines);
-            c.links.extend(tail_links);
-            c.stamp = curr_stamp;
-
-            // If tail exceeds 32 lines, try folding the new safe boundary into the prefix.
-            if buf.len() > c.prefix_raw_len + 32 {
-                let new_safe = find_safe_boundary(buf);
+            // Fold any newly safe prefix lines BEFORE rendering the tail so we never render the tail twice.
+            if buf.len() > c.prefix_raw_len.saturating_add(32) {
+                let new_safe = find_safe_boundary_from(buf, c.prefix_raw_len);
                 if new_safe > c.prefix_raw_len {
                     let (mid_lines, mid_links) = render_transcript_slice(
                         buf.range(c.prefix_raw_len..new_safe),
@@ -2295,29 +2289,34 @@ pub(crate) fn update_transcript_cache(
                         width,
                         c.prefix_lines_count,
                     );
-                    c.lines.truncate(c.prefix_lines_count);
-                    c.links.truncate(c.prefix_links_count);
                     c.prefix_lines_count += mid_lines.len();
                     c.prefix_links_count += mid_links.len();
                     c.lines.extend(mid_lines);
                     c.links.extend(mid_links);
 
                     c.prefix_raw_len = new_safe;
-                    c.prefix_last_len = buf[new_safe - 1].len();
-                    c.prefix_last_hash = fnv1a(buf[new_safe - 1].as_bytes());
-
-                    let (new_tail_lines, new_tail_links) = render_transcript_slice(
-                        buf.range(new_safe..buf.len()),
-                        app.raw_md,
-                        &filter,
-                        active,
-                        width,
-                        c.prefix_lines_count,
-                    );
-                    c.lines.extend(new_tail_lines);
-                    c.links.extend(new_tail_links);
+                    if let Some(last_line) = buf.get(new_safe.saturating_sub(1)) {
+                        c.prefix_last_len = last_line.len();
+                        c.prefix_last_hash = fnv1a(last_line.as_bytes());
+                    }
+                    if let Some(front_line) = buf.front() {
+                        c.prefix_front_len = front_line.len();
+                        c.prefix_front_hash = fnv1a(front_line.as_bytes());
+                    }
                 }
             }
+
+            let (tail_lines, tail_links) = render_transcript_slice(
+                buf.range(c.prefix_raw_len..buf.len()),
+                app.raw_md,
+                &filter,
+                active,
+                width,
+                c.prefix_lines_count,
+            );
+            c.lines.extend(tail_lines);
+            c.links.extend(tail_links);
+            c.stamp = curr_stamp;
             incremental_done = true;
         }
     }

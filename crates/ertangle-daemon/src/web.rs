@@ -1280,6 +1280,10 @@ mod tests {
         assert!(INDEX_HTML
             .contains("safe.replace(new RegExp(`(<br>)?${escapedMarker}(<br>)?`), () => html)"));
         assert!(INDEX_HTML.contains("safe.replace(`${P}MD_MEDIA_${i}\\u0000`, () => html)"));
+        // Streaming reliability & DOM perf checks:
+        assert!(INDEX_HTML.contains(r#"kind === "output_append""#));
+        assert!(INDEX_HTML.contains("requestResync()"));
+        assert!(INDEX_HTML.contains("row._htmlKey = key;"));
     }
 
     /// T90: Test WebSocket Origin validation.
