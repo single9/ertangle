@@ -223,10 +223,13 @@ impl Conn {
     fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (s, r) = mpsc::channel();
-        self.pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, s);
+        {
+            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            if self.closed.load(Ordering::SeqCst) {
+                bail!("{}", tr!("`{method}` 連線已中斷", method = method));
+            }
+            pending.insert(id, s);
+        }
         if let Err(e) =
             self.write(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
         {

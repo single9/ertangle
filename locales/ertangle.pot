@@ -965,7 +965,7 @@ msgstr ""
 msgid "無法連線 daemon (先執行 `ertangle daemon` 或用 `ertangle` 啟動)"
 msgstr ""
 
-#: crates/ertangle-adapter/src/acp.rs
+#: crates/ertangle-adapter/src/acp.rs crates/ertangle-adapter/src/acp.rs
 msgid "`{method}` 連線已中斷"
 msgstr ""
 

@@ -2882,6 +2882,7 @@
       } else if (op === "ok") {
         if (frame.note) showToast(frame.note);
       } else if (op === "error") {
+        resyncInFlight = false;
         showToast(frame.message, true);
         if (frame.message.includes("Token") || frame.message.includes("token") || frame.message.includes("認證")) {
           openTokenAuthSheet();
@@ -2917,6 +2918,7 @@
     function requestResync() {
       if (resyncInFlight || !ws || ws.readyState !== WebSocket.OPEN) return;
       resyncInFlight = true;
+      setTimeout(() => { resyncInFlight = false; }, 5000);
       ws.send(JSON.stringify({
         op: "hello",
         client: "web",
@@ -3456,8 +3458,17 @@
     }
 
     // Parse balanced `[label](url)` or `![alt](url)` on raw text so URLs with `(` / `)` or `&` work without double-escaping.
-    function replaceRawMdMedia(src, pushMedia) {
+    // Inline code placeholders inside HTML attributes (`alt`, `data-label`) are expanded to raw text so step 11 only
+    // replaces the visible HTML body occurrence with `<code class="inline-code">...</code>`.
+    function replaceRawMdMedia(src, pushMedia, inlineCodes, P) {
       if (!src.includes("](")) return src;
+      const expandAttrCode = (s) => {
+        if (!P || !s.includes(P)) return s;
+        return s.replace(new RegExp(`${P.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}INLINE_CODE_(\\d+)\u0000`, "g"), (_, idx) => {
+          const code = inlineCodes[Number(idx)];
+          return code !== undefined ? code : "";
+        });
+      };
       const chunks = [];
       let segStart = 0;
       let i = 0;
@@ -3498,19 +3509,21 @@
               const isLocal = rawUrl.startsWith("file://") || !/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(rawUrl);
               let replacement = null;
               if (isImg) {
+                const plainAlt = expandAttrCode(labelRaw);
                 if (isHttp) {
                   const safeUrl = escapeHtml(rawUrl);
                   replacement = pushMedia(
-                    `<img src="${safeUrl}" alt="${escapeHtml(labelRaw)}" style="max-width:100%; max-height:240px; object-fit:contain; border-radius:6px; cursor:pointer; display:block; margin:6px 0;" data-ext-url="${safeUrl}" onclick="window.open(this.dataset.extUrl, '_blank', 'noopener')">`
+                    `<img src="${safeUrl}" alt="${escapeHtml(plainAlt)}" style="max-width:100%; max-height:240px; object-fit:contain; border-radius:6px; cursor:pointer; display:block; margin:6px 0;" data-ext-url="${safeUrl}" onclick="window.open(this.dataset.extUrl, '_blank', 'noopener')">`
                   );
                 } else if (isLocal) {
                   const rawPath = rawUrl.replace(/^file:\/\//, "").split("#")[0];
                   const fileUrl = `/file?path=${encodeURIComponent(rawPath)}${activeSession ? "&session=" + encodeURIComponent(activeSession) : ""}${typeof token === "string" && token ? "&token=" + encodeURIComponent(token) : ""}`;
                   replacement = pushMedia(
-                    `<img src="${escapeHtml(fileUrl)}" alt="${escapeHtml(labelRaw)}" data-raw-path="${escapeHtml(rawPath)}" data-alt="${escapeHtml(labelRaw || rawPath)}" style="max-width:100%; max-height:240px; object-fit:contain; border-radius:6px; cursor:pointer; display:block; margin:6px 0;" onclick="openFileActionSheet(this.dataset.rawPath, this.dataset.alt)" onerror="handleMdImgError(this)">`
+                    `<img src="${escapeHtml(fileUrl)}" alt="${escapeHtml(plainAlt)}" data-raw-path="${escapeHtml(rawPath)}" data-alt="${escapeHtml(plainAlt || rawPath)}" style="max-width:100%; max-height:240px; object-fit:contain; border-radius:6px; cursor:pointer; display:block; margin:6px 0;" onclick="openFileActionSheet(this.dataset.rawPath, this.dataset.alt)" onerror="handleMdImgError(this)">`
                   );
                 }
               } else {
+                const plainLabel = expandAttrCode(labelRaw);
                 const renderedLabel = formatMdEmphasis(escapeHtml(labelRaw));
                 if (isHttp) {
                   replacement = pushMedia(
@@ -3519,7 +3532,7 @@
                 } else if (isLocal) {
                   const rawPath = rawUrl.replace(/^file:\/\//, "").split("#")[0];
                   replacement = pushMedia(
-                    `<span class="chat-file-pill" data-raw-path="${escapeHtml(rawPath)}" data-label="${escapeHtml(labelRaw)}" onclick="openFileActionSheet(this.dataset.rawPath, this.dataset.label)"><svg class="file-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg><span>${renderedLabel}</span></span>`
+                    `<span class="chat-file-pill" data-raw-path="${escapeHtml(rawPath)}" data-label="${escapeHtml(plainLabel)}" onclick="openFileActionSheet(this.dataset.rawPath, this.dataset.label)"><svg class="file-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg><span>${renderedLabel}</span></span>`
                   );
                 } else {
                   replacement = pushMedia(renderedLabel);
@@ -3648,7 +3661,7 @@
         return `${P}MD_MEDIA_${idx}\u0000`;
       };
       src = extractInlineCode(src, inlineCodes, P);
-      src = replaceRawMdMedia(src, pushMedia);
+      src = replaceRawMdMedia(src, pushMedia, inlineCodes, P);
       let safe = escapeHtml(src);
       safe = safe.replace(/(^|[^"=])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener" class="chat-web-link">$2 ↗</a>');
       safe = formatMdEmphasis(safe);
@@ -3732,7 +3745,7 @@
         mediaPlaceholders.push(html);
         return `${P}MD_MEDIA_${idx}\u0000`;
       };
-      src = replaceRawMdMedia(src, pushMedia);
+      src = replaceRawMdMedia(src, pushMedia, inlineCodes, P);
 
       // 4. HTML 特殊符號轉義
       let safe = escapeHtml(src);

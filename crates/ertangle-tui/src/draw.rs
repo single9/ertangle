@@ -2168,8 +2168,16 @@ pub(crate) fn render_transcript_slice<'a>(
         let mut links: Vec<markdown::LinkTarget> = Vec::new();
         let mut batch: Vec<&str> = Vec::new();
         let mut fence: Option<markdown::FenceOpen> = None;
+        let mut in_prompt = false;
         for l in &src {
             let s: &str = l.as_ref();
+            if in_prompt {
+                if s.starts_with("  ") {
+                    batch.push(s);
+                    continue;
+                }
+                in_prompt = false;
+            }
             if let Some(open) = fence {
                 if markdown::is_closing_fence(s, open) {
                     fence = None;
@@ -2177,7 +2185,10 @@ pub(crate) fn render_transcript_slice<'a>(
                 batch.push(s);
                 continue;
             }
-            if let Some(line) = tool_line(s) {
+            if ertangle_core::parse_prompt_line(s).is_some() {
+                in_prompt = true;
+                batch.push(s);
+            } else if let Some(line) = tool_line(s) {
                 if !batch.is_empty() {
                     let (b_lines, b_links) = markdown::Renderer::new().render_and_wrap(
                         &batch,

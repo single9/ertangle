@@ -64,9 +64,9 @@ pub(crate) fn osc52_sequence(text: &str, in_tmux: bool) -> Vec<u8> {
 /// Only SSH counts as "remote". Local tmux can still use native tools (X11/Wayland clipboard is independent of tmux),
 /// falling back to OSC 52 with tmux passthrough only when native tools are unavailable.
 pub(crate) fn is_remote() -> bool {
-    std::env::var_os("SSH_CONNECTION").is_some()
-        || std::env::var_os("SSH_TTY").is_some()
-        || std::env::var_os("SSH_CLIENT").is_some()
+    std::env::var_os("SSH_CONNECTION").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("SSH_TTY").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("SSH_CLIENT").is_some_and(|v| !v.is_empty())
 }
 
 fn is_tmux() -> bool {

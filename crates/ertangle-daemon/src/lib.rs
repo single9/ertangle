@@ -244,6 +244,11 @@ pub(crate) fn client_channel(closer: Option<ConnStream>) -> (ClientTx, ClientRx)
 }
 
 impl ClientTx {
+    /// Returns true when both handles point to the same underlying client connection channel.
+    pub(crate) fn same_channel(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.pending, &other.pending)
+    }
+
     /// Sends a frame to the client; returns `false` if the receiver has disconnected.
     fn send(&self, frame: Frame) -> bool {
         self.pending.fetch_add(1, Ordering::SeqCst);

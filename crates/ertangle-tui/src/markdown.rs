@@ -688,7 +688,7 @@ fn clip_with_links((line, links): LineWithLinks, width: usize) -> LineWithLinks 
         return (line, links);
     }
     let clipped = Line::from(truncate_spans(line.spans, width));
-    let max_col = width.saturating_sub(1);
+    let max_col = spans_width(&clipped.spans).saturating_sub(1);
     let kept = links
         .into_iter()
         .filter_map(|(s, e, u)| {

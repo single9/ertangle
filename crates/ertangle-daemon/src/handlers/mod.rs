@@ -60,7 +60,9 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
                     state: Box::new(snap),
                 });
             }
-            inner.clients.push(reply.clone());
+            if !inner.clients.iter().any(|c| c.same_channel(reply)) {
+                inner.clients.push(reply.clone());
+            }
         }
 
         Request::Snapshot => {
