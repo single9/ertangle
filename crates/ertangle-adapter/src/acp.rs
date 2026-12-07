@@ -69,6 +69,12 @@ impl TurnTracker {
         Some(self.warned_at.take().is_some())
     }
 
+    fn clear(&mut self) {
+        self.inflight = 0;
+        self.started = None;
+        self.warned_at = None;
+    }
+
     /// Returns how long the agent has been silent if a turn is running, has been quiet for at
     /// least `threshold`, and no warning was issued yet for this quiet period.
     fn stalled(
@@ -179,6 +185,8 @@ struct Conn {
     last_update: Mutex<std::time::Instant>,
     /// In-flight prompt turns (see [`TurnTracker`]).
     turns: Mutex<TurnTracker>,
+    /// Set once stdout reaches EOF so in-flight callers unblock and the stall watchdog stops.
+    closed: std::sync::atomic::AtomicBool,
     /// Permission policy: directly auto-approved by adapter when `Auto` / `Bypass`.
     tx: Sender<AgentEvent>,
 }
@@ -219,10 +227,21 @@ impl Conn {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(id, s);
-        self.write(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))?;
-        let msg = r
-            .recv_timeout(timeout)
-            .map_err(|_| anyhow!(tr!("`{method}` 逾時", method = method)))?;
+        if let Err(e) =
+            self.write(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
+        {
+            self.pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&id);
+            return Err(e);
+        }
+        let msg = r.recv_timeout(timeout).map_err(|err| match err {
+            mpsc::RecvTimeoutError::Disconnected => {
+                anyhow!(tr!("`{method}` 連線已中斷", method = method))
+            }
+            mpsc::RecvTimeoutError::Timeout => anyhow!(tr!("`{method}` 逾時", method = method)),
+        })?;
         if let Some(err) = msg.get("error") {
             bail!(
                 "{}",
@@ -257,12 +276,14 @@ impl Conn {
             PROMPT_TIMEOUT,
         );
         let ended = self.turns.lock().unwrap_or_else(|e| e.into_inner()).end();
-        if let Some(warned) = ended {
-            self.flush_stream();
-            if warned {
-                self.emit(AgentEvent::Note(String::new()));
+        if !self.closed.load(Ordering::SeqCst) {
+            if let Some(warned) = ended {
+                self.flush_stream();
+                if warned {
+                    self.emit(AgentEvent::Note(String::new()));
+                }
+                self.emit(AgentEvent::Status(SessionStatus::Idle));
             }
-            self.emit(AgentEvent::Status(SessionStatus::Idle));
         }
         if res.is_ok() {
             if let Some(q) = recovered_quota(&self.agent, &self.limited) {
@@ -275,6 +296,9 @@ impl Conn {
     /// Warns (once per quiet period) when a running turn has produced no `session/update` for
     /// [`STALL_AFTER`]. Skipped while waiting on the user for a permission or question.
     fn check_stall(&self, now: Instant) {
+        if self.closed.load(Ordering::SeqCst) {
+            return;
+        }
         let waiting_on_user = !self
             .perms
             .lock()
@@ -804,7 +828,15 @@ fn reader_loop(conn: Arc<Conn>, stdout: impl BufRead) {
             }
         }
     }
-    conn.emit(AgentEvent::Exited(None));
+    // Mark connection closed before draining pending callers so waiting `prompt()` threads
+    // unblock immediately instead of hanging until PROMPT_TIMEOUT and firing stale stall warnings.
+    conn.closed.store(true, Ordering::SeqCst);
+    conn.flush_stream();
+    conn.turns.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    conn.pending
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
 }
 
 struct AcpControl {
@@ -825,6 +857,10 @@ impl AgentControl for AcpControl {
         let atts = atts.to_vec();
         std::thread::spawn(move || {
             if let Err(e) = conn.prompt(&text, &atts) {
+                if conn.closed.load(Ordering::SeqCst) {
+                    tracing::debug!("ACP prompt 中斷 (處理程序已結束)：{e}");
+                    return;
+                }
                 tracing::warn!("ACP prompt 失敗：{e}");
                 if ertangle_core::looks_like_limit(&e.to_string()) {
                     conn.emit(AgentEvent::Limited(e.to_string()));
@@ -1159,6 +1195,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         loading: std::sync::atomic::AtomicBool::new(false),
         last_update: Mutex::new(std::time::Instant::now()),
         turns: Mutex::new(TurnTracker::default()),
+        closed: std::sync::atomic::AtomicBool::new(false),
         tx: tx.clone(),
     });
 
@@ -1578,9 +1615,37 @@ mod model_tests {
             loading: std::sync::atomic::AtomicBool::new(false),
             last_update: Mutex::new(Instant::now()),
             turns: Mutex::new(TurnTracker::default()),
+            closed: std::sync::atomic::AtomicBool::new(false),
             tx,
         };
         (conn, rx, child)
+    }
+
+    #[test]
+    fn reader_loop_eof_unblocks_pending_calls_and_disables_stall_watchdog() {
+        let (conn, rx, mut child) = test_conn();
+        let conn = Arc::new(conn);
+        let now = Instant::now();
+        conn.turns.lock().unwrap().begin(now);
+        let (pend_tx, pend_rx) = mpsc::channel();
+        conn.pending.lock().unwrap().insert(42, pend_tx);
+
+        // Empty reader triggers immediate EOF in reader_loop.
+        reader_loop(conn.clone(), std::io::Cursor::new(Vec::<u8>::new()));
+
+        assert!(conn.closed.load(Ordering::SeqCst));
+        assert!(
+            matches!(pend_rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)),
+            "pending RPC waiter must unblock immediately on EOF"
+        );
+        // Stall check long after STALL_AFTER must not emit any warning on a closed connection.
+        conn.check_stall(now + STALL_AFTER + Duration::from_secs(60));
+        assert!(
+            rx.try_recv().is_err(),
+            "closed connection must not emit stall warning or duplicate Exited(None)"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]

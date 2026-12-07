@@ -1645,6 +1645,7 @@ impl State {
                     if s.status.is_live() {
                         s.status = SessionStatus::Exited;
                     }
+                    s.active_tools.clear();
                     s.ended_ms = s.ended_ms.or(Some(rec.ts));
                 }
             }
@@ -3619,6 +3620,28 @@ pub(crate) mod tests {
             },
         ));
         assert!(st.sessions["s1"].active_tools.is_empty());
+
+        // SessionExited while a tool is still running must also clear active_tools.
+        st.apply(&rec(
+            10,
+            Event::ToolCall {
+                session: "s1".into(),
+                name: "deploy.sh".into(),
+                input: String::new(),
+                ok: None,
+                output: None,
+            },
+        ));
+        assert_eq!(st.sessions["s1"].active_tools.len(), 1);
+        st.apply(&rec(
+            11,
+            Event::SessionExited {
+                session: "s1".into(),
+                code: Some(2),
+            },
+        ));
+        assert!(st.sessions["s1"].active_tools.is_empty());
+        assert_eq!(st.sessions["s1"].status, SessionStatus::Exited);
 
         // Background process event updates
         st.apply(&rec(
