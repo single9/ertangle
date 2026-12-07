@@ -131,6 +131,7 @@
 | [T123](T123-fold-clipboard-review-fixes.md) | T119 / T120 審查修正：摺疊判斷、macOS 剪貼簿、TUI 重構 (已完成) | P2 | T119, T120 |
 | [T124](T124-auto-code-review.md) | Configurable automatic code review & verdict loop (已完成) | P2 | T34, T107 |
 | [T125](T125-tui-file-preview-overlay.md) | TUI modal file preview overlay for clicked `file://` links (已完成) | P2 | — |
+| [T126](T126-daemon-mcp-memory-optimization.md) | Reduce `ertangle daemon` and `ertangle mcp` memory footprint (streaming replay, transcript-free MCP snapshots, on-demand log rotation state) | P2 | — |
 
 ## Language convention
 
