@@ -2,7 +2,7 @@
 
 優先度：P2　範圍：`ertangle-daemon`、`cli`、`ertangle-tui`　相依：—
 
-Status: ready-for-agent
+Status: done
 
 ## 問題
 

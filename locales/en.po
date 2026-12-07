@@ -375,11 +375,16 @@ msgstr "Switch a session's model and/or effort at runtime (takes effect from the
 msgid "執行跨語言低雜訊建置、型別與測試檢查 (Rust / Node / Vite / .NET Core / Python / Godot)"
 msgstr "Run low-noise polyglot build, type, and test verification (Rust / Node / Vite / .NET Core / Python / Godot)"
 
-#: src/cmd/helptext/help_strings.rs crates/ertangle-tui/src/commands.rs
+#: src/cmd/helptext/help_strings.rs src/main.rs
+#: crates/ertangle-tui/src/commands.rs
 msgid "安裝到家目錄 (所有專案共用)"
 msgstr "Install into the home directory (shared by all projects)"
 
-#: src/cmd/helptext/help_strings.rs
+#: src/cmd/helptext/help_strings.rs src/main.rs
+msgid "安裝到所有偵測到的目標 (若未偵測到則安裝到全部)"
+msgstr "Install to all detected targets (or all targets if none detected)"
+
+#: src/cmd/helptext/help_strings.rs src/main.rs
 msgid "安裝到目前專案 (預設)"
 msgstr "Install into the current project (default)"
 
@@ -443,9 +448,13 @@ msgstr "Force kill (SIGKILL)"
 msgid "強制結束 agent 子處理程序"
 msgstr "Forcibly end the agent child process"
 
-#: src/cmd/helptext/help_strings.rs
+#: src/cmd/helptext/help_strings.rs src/main.rs
 msgid "從家目錄移除"
 msgstr "Remove from the home directory"
+
+#: src/cmd/helptext/help_strings.rs src/main.rs
+msgid "從所有偵測到的目標移除 (若未偵測到則從全部移除)"
+msgstr "Remove from all detected targets (or all targets if none detected)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "從檔案讀取 token (權限需為 0600 或 0400；避免 token 出現在 process list)"
@@ -455,7 +464,7 @@ msgstr "Read the token from a file (permissions must be 0600 or 0400; keeps the 
 msgid "從清單移除已結束的 session (有 worktree 分支時需已合併，或加 --force)"
 msgstr "Remove a finished session from the list (a worktree branch must be merged first, or add --force)"
 
-#: src/cmd/helptext/help_strings.rs
+#: src/cmd/helptext/help_strings.rs src/main.rs
 msgid "從目前專案移除 (預設)"
 msgstr "Remove from the current project (default)"
 
@@ -603,13 +612,9 @@ msgstr "Parent session id or label (inherits ERTANGLE_SESSION automatically if n
 msgid "產生 shell 自動完成腳本並印到 stdout (bash / zsh / fish)"
 msgstr "Generate a shell completion script and print it to stdout (bash / zsh / fish)"
 
-#: src/cmd/helptext/help_strings.rs
-msgid "目標 agent：claude (.claude/skills)、agents (.agents/skills)、codex (.codex/skills)"
-msgstr "Target agent: claude (.claude/skills), agents (.agents/skills), codex (.codex/skills)"
-
-#: src/cmd/helptext/help_strings.rs
-msgid "目標 agent：claude、agents、codex"
-msgstr "Target agent: claude, agents, codex"
+#: src/cmd/helptext/help_strings.rs src/main.rs
+msgid "目標 agent (可重複或逗號分隔)：claude、agents、codex、opencode，或 all"
+msgstr "Target agent (repeatable or comma-separated): claude, agents, codex, opencode, or all"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "目標 session id 或標籤"
@@ -929,17 +934,41 @@ msgstr "Cleaned up all background processes for {session}"
 msgid "找不到家目錄 (HOME)"
 msgstr "Home directory (HOME) not found"
 
-#: src/cmd/skill.rs crates/ertangle-tui/src/commands.rs
-msgid "已安裝 skill：{p}"
-msgstr "Installed skill: {p}"
+#: src/cmd/skill.rs
+msgid "未知的目標「{target}」"
+msgstr "Unknown target \"{target}\""
 
-#: src/cmd/skill.rs crates/ertangle-tui/src/commands.rs
-msgid "已移除 skill：{p}"
-msgstr "Removed skill: {p}"
+#: src/cmd/skill.rs
+msgid "沒有這個編號：{number} (可用編號 1-{max})"
+msgstr "No such option: {number} (available 1-{max})"
 
-#: src/cmd/skill.rs crates/ertangle-tui/src/commands.rs
-msgid "沒有安裝 skill (target {t})"
-msgstr "Skill not installed (target {t})"
+#: src/cmd/skill.rs
+msgid "請至少選擇一個目標"
+msgstr "Select at least one target"
+
+#: src/cmd/skill.rs
+msgid "請選擇目標 agent (可輸入編號或名稱，逗號分隔多個)："
+msgstr "Select target agents (enter numbers or names, comma-separated): "
+
+#: src/cmd/skill.rs
+msgid "> "
+msgstr "> "
+
+#: src/cmd/skill.rs
+msgid "沒有讀到選擇，請用 --target 或 --all 指定目標"
+msgstr "No selection received; specify targets with --target or --all"
+
+#: src/cmd/skill.rs
+msgid "已安裝 skill (target {target})：{path}"
+msgstr "Installed skill (target {target}): {path}"
+
+#: src/cmd/skill.rs
+msgid "已移除 skill (target {target})：{path}"
+msgstr "Removed skill (target {target}): {path}"
+
+#: src/cmd/skill.rs
+msgid "沒有安裝 skill (target {target})"
+msgstr "No skill installed (target {target})"
 
 #: src/cmd/task.rs
 msgid "(沒有任務)"
@@ -3300,6 +3329,18 @@ msgid "使用 squash 策略"
 msgstr "Use the squash strategy"
 
 #: crates/ertangle-tui/src/commands.rs
+msgid "已偵測到"
+msgstr "Detected"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "所有目標"
+msgstr "All targets"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "安裝到目前專案"
+msgstr "Install to current project"
+
+#: crates/ertangle-tui/src/commands.rs
 msgid "推理強度"
 msgstr "Reasoning effort"
 
@@ -3380,12 +3421,24 @@ msgid "常用連接埠"
 msgstr "Common port"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "用法：:skill [install|uninstall|show] [claude|agents|codex] [global]"
-msgstr "Usage: :skill [install|uninstall|show] [claude|agents|codex] [global]"
+msgid "用法：:skill [install|uninstall|show] [claude|agents|codex|opencode|all]... [global|project]"
+msgstr "Usage: :skill [install|uninstall|show] [claude|agents|codex|opencode|all]... [global|project]"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "skill {state}：{p} (注入協作說明可在 :settings 開關)"
-msgstr "skill {state}: {p} (toggle injection into collaboration instructions in :settings)"
+msgid "已安裝 skill (target {t})：{p}"
+msgstr "Installed skill (target {t}): {p}"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "已移除 skill (target {t})：{p}"
+msgstr "Removed skill (target {t}): {p}"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "沒有安裝 skill (target {t})"
+msgstr "Skill not installed (target {t})"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "skill {state} (target {t})：{p} (注入協作說明可在 :settings 開關)"
+msgstr "skill {state} (target {t}): {p} (injection into collaboration instructions can be toggled in :settings)"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "已安裝"
@@ -4477,6 +4530,10 @@ msgid "Enter 切換 · Esc 取消"
 msgstr "Enter switch · Esc cancel"
 
 #: crates/ertangle-tui/src/menu.rs
+msgid "Enter {action} · Esc 取消"
+msgstr "Enter {action} · Esc to cancel"
+
+#: crates/ertangle-tui/src/menu.rs
 msgid "Enter 選擇 · Esc 取消"
 msgstr "Enter select · Esc cancel"
 
@@ -4523,6 +4580,10 @@ msgstr "No playbooks available"
 #: crates/ertangle-tui/src/menu.rs
 msgid "選擇團隊範本 (選完輸入目標需求)"
 msgstr "Choose a team playbook (then enter the goal)"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "選擇 skill 目標"
+msgstr "Select skill target"
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "封存"
@@ -4635,6 +4696,10 @@ msgstr "Resume requested for {label}"
 #: crates/ertangle-tui/src/menu.rs
 msgid "{label} 沒有可接續的對話 id (PTY、舊版 log，或 agent 沒回報就結束)"
 msgstr "{label} has no resumable conversation id (PTY, older log, or agent exited without reporting)"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "skill {action} 失敗：{err}"
+msgstr "skill {action} failed: {err}"
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "已喚醒並送出 prompt (含 {n} 個附件)"
@@ -5496,6 +5561,24 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "目標 agent：claude (.claude/skills)、agents (.agents/skills)、codex (.codex/skills)"
+#~ msgstr "Target agent: claude (.claude/skills), agents (.agents/skills), codex (.codex/skills)"
+
+#~ msgid "目標 agent：claude、agents、codex"
+#~ msgstr "Target agent: claude, agents, codex"
+
+#~ msgid "已安裝 skill：{p}"
+#~ msgstr "Installed skill: {p}"
+
+#~ msgid "已移除 skill：{p}"
+#~ msgstr "Removed skill: {p}"
+
+#~ msgid "用法：:skill [install|uninstall|show] [claude|agents|codex] [global]"
+#~ msgstr "Usage: :skill [install|uninstall|show] [claude|agents|codex] [global]"
+
+#~ msgid "skill {state}：{p} (注入協作說明可在 :settings 開關)"
+#~ msgstr "skill {state}: {p} (toggle injection into collaboration instructions in :settings)"
 
 #~ msgid "[on|off|status|qr|<addr>]  設定與啟動 Web 版"
 #~ msgstr "[on|off|status|qr|<addr>]  Configure and start the Web version"
