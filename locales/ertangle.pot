@@ -294,6 +294,10 @@ msgid "印出所有說明文字 (供翻譯抽取用，不會啟動 daemon)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "取消訂閱匯流排頻道"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "只檢視指定的檔案或目錄路徑"
 msgstr ""
 
@@ -306,7 +310,15 @@ msgid "只等待來自特定寄件者的訊息"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "只等待特定頻道的訊息"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "只重播序號大於此值的事件"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "只顯示特定頻道的訊息"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -687,6 +699,14 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "角色：coordinator / worker / reviewer / tester (省略時無 parent 依 [defaults] role，有 parent 則 worker)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "訂閱匯流排頻道"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "訂閱的匯流排頻道 (可重複)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -2545,10 +2565,6 @@ msgstr ""
 msgid "剪貼簿裡沒有圖片 (需要 wl-paste 或 xclip)"
 msgstr ""
 
-#: crates/ertangle-tui/src/commands.rs
-msgid "已傳送訊息至 {target_str}"
-msgstr ""
-
 #: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs
 msgid "附件錯誤：{e}"
 msgstr ""
@@ -2571,6 +2587,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "已送出 Shell 命令：! {command}"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "已傳送訊息至 {target_str}"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs

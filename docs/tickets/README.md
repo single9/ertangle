@@ -133,7 +133,7 @@
 | [T125](T125-tui-file-preview-overlay.md) | TUI modal file preview overlay for clicked `file://` links (已完成) | P2 | — |
 | [T126](T126-daemon-mcp-memory-optimization.md) | Reduce `ertangle daemon` and `ertangle mcp` memory footprint (streaming replay, transcript-free MCP snapshots, on-demand log rotation state) (已完成) | P2 | — |
 | [T127](T127-daemon-allocator-and-transcript-trimming.md) | Daemon memory optimization (Linux glibc malloc arena tuning, stale ended transcript trimming, `StateSummary` CLI) (已完成) | P2 | T126 |
-| [T128](T128-project-scoped-bus-and-topic-filter.md) | Hardware-bus-style project isolation, topic subscription filter, and cross-project addressing | P1 | T126 |
+| [T128](T128-project-scoped-bus-and-topic-filter.md) | Hardware-bus-style project isolation, topic subscription filter, and cross-project addressing (已完成) | P1 | T126 |
 
 ## Language convention
 

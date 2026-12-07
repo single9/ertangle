@@ -1,7 +1,7 @@
 # T128: Hardware-bus-style project isolation, topic subscription filter, and cross-project addressing
 
 Priority: P1 / Scope: `ertangle-core`, `ertangle-protocol`, `ertangle-daemon`, `ertangle-tui`, `ertangle` / Depends on: T126
-Status: ready-for-agent
+Status: done
 
 ## Problem
 
