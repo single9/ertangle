@@ -8,7 +8,7 @@ use tr::tr;
 use super::roundtrip;
 
 pub(crate) fn cmd_tasks(json: bool) -> Result<()> {
-    let frame = roundtrip(&Request::Snapshot)?;
+    let frame = roundtrip(&Request::StateSummary)?;
     let Frame::Snapshot { state } = frame else {
         bail!("{}", tr!("未取得快照"));
     };

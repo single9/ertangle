@@ -1335,6 +1335,7 @@ impl State {
                     while buf.len() > ARCHIVED_TRANSCRIPT_CAP {
                         buf.pop_front();
                     }
+                    buf.shrink_to_fit();
                 }
                 self.archived_sessions.insert(session.to_string(), s);
             } else {
@@ -1346,6 +1347,27 @@ impl State {
         self.queues.remove(session);
         self.pending_permissions.retain(|_, p| p.session != session);
         self.pending_questions.retain(|_, q| q.session != session);
+    }
+
+    /// Trims transcripts of ended sessions older than `ttl_ms` down to
+    /// `ARCHIVED_TRANSCRIPT_CAP` and shrinks their buffers. Returns the number
+    /// of sessions trimmed.
+    pub fn trim_stale_ended_transcripts(&mut self, now_ms: u64, ttl_ms: u64) -> usize {
+        let mut trimmed = 0;
+        for s in self.sessions.values() {
+            if !s.status.is_live() && now_ms.saturating_sub(s.ended_or_created_ms()) >= ttl_ms {
+                if let Some(buf) = self.transcripts.get_mut(&s.id) {
+                    if buf.len() > ARCHIVED_TRANSCRIPT_CAP {
+                        while buf.len() > ARCHIVED_TRANSCRIPT_CAP {
+                            buf.pop_front();
+                        }
+                        buf.shrink_to_fit();
+                        trimmed += 1;
+                    }
+                }
+            }
+        }
+        trimmed
     }
 
     /// Archived session ids that exceed the retention limits: older than `max_days`
@@ -4443,5 +4465,61 @@ mod archive_retention_tests {
             },
         ));
         assert!(!st.checkpoints.contains_key("s1"));
+    }
+
+    #[test]
+    fn trim_stale_ended_transcripts_trims_only_stale_ended_sessions() {
+        let mut st = State::new();
+        let now = 100_000_000u64;
+        let ttl = 86_400_000u64;
+
+        let mut stale_ended = crate::tests::sample_session("s_stale");
+        stale_ended.role = Role::Coordinator;
+        stale_ended.status = SessionStatus::Exited;
+        stale_ended.created_ms = now - ttl - 1_000;
+        stale_ended.ended_ms = Some(now - ttl);
+        st.sessions.insert("s_stale".into(), stale_ended);
+
+        let mut recent_ended = crate::tests::sample_session("s_recent");
+        recent_ended.role = Role::Coordinator;
+        recent_ended.status = SessionStatus::Exited;
+        recent_ended.created_ms = now - 10_000;
+        recent_ended.ended_ms = Some(now - 5_000);
+        st.sessions.insert("s_recent".into(), recent_ended);
+
+        let mut live = crate::tests::sample_session("s_live");
+        live.role = Role::Coordinator;
+        live.status = SessionStatus::Idle;
+        live.created_ms = now - ttl - 10_000;
+        st.sessions.insert("s_live".into(), live);
+
+        let lines: VecDeque<String> = (0..(ARCHIVED_TRANSCRIPT_CAP + 50))
+            .map(|i| format!("line-{i}"))
+            .collect();
+        st.transcripts.insert("s_stale".into(), lines.clone());
+        st.transcripts.insert("s_recent".into(), lines.clone());
+        st.transcripts.insert("s_live".into(), lines);
+
+        let trimmed = st.trim_stale_ended_transcripts(now, ttl);
+        assert_eq!(trimmed, 1);
+        assert_eq!(
+            st.transcripts.get("s_stale").map(|b| b.len()),
+            Some(ARCHIVED_TRANSCRIPT_CAP)
+        );
+        assert_eq!(
+            st.transcripts
+                .get("s_stale")
+                .and_then(|b| b.front())
+                .map(String::as_str),
+            Some("line-50")
+        );
+        assert_eq!(
+            st.transcripts.get("s_recent").map(|b| b.len()),
+            Some(ARCHIVED_TRANSCRIPT_CAP + 50)
+        );
+        assert_eq!(
+            st.transcripts.get("s_live").map(|b| b.len()),
+            Some(ARCHIVED_TRANSCRIPT_CAP + 50)
+        );
     }
 }

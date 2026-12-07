@@ -45,7 +45,7 @@ pub(crate) fn cmd_playbook(name: String, goal: Vec<String>) -> Result<()> {
         }
     }
 
-    let Frame::Snapshot { state } = roundtrip(&Request::Snapshot)? else {
+    let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
         bail!("{}", tr!("未取得快照"));
     };
     let mut known: BTreeSet<String> = state.sessions.keys().cloned().collect();
@@ -57,7 +57,7 @@ pub(crate) fn cmd_playbook(name: String, goal: Vec<String>) -> Result<()> {
             req.parent = main_id.clone();
         }
         roundtrip(&Request::Spawn(req))?;
-        let Frame::Snapshot { state } = roundtrip(&Request::Snapshot)? else {
+        let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
             bail!("{}", tr!("未取得快照"));
         };
         let fresh = state

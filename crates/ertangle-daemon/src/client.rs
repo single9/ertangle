@@ -163,6 +163,7 @@ pub fn ensure_daemon() -> Result<()> {
         .open(&log_path);
     let mut cmd = Command::new(exe);
     cmd.arg("daemon").stdin(Stdio::null()).stdout(Stdio::null());
+    crate::apply_daemon_malloc_env(&mut cmd);
     if let Ok(f) = err_file {
         cmd.stderr(f);
     } else {

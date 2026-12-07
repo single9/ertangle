@@ -235,7 +235,7 @@ fn fetch_session_names() -> Option<Vec<String>> {
     }
     // Connect directly without going through `ensure_daemon`.
     let mut client = ertangle_daemon::Client::connect().ok()?;
-    client.send(&Request::Snapshot).ok()?;
+    client.send(&Request::StateSummary).ok()?;
     let state = loop {
         match client.recv().ok()? {
             Frame::Snapshot { state } => break state,

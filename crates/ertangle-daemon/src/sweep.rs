@@ -18,6 +18,8 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(600);
 const FIRST_SWEEP_DELAY: Duration = Duration::from_secs(5);
 /// Ended sessions without a worktree stay in the list this long (counted from when they ended).
 const KEEP_ENDED_MS: u64 = 3600 * 1000;
+/// Ended sessions kept in `state.sessions` (e.g. coordinators) have their transcripts trimmed after 24h.
+const STALE_TRANSCRIPT_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// Whether an agent-spawned worker may be auto-archived right now.
 #[derive(Debug, PartialEq, Eq)]
@@ -182,6 +184,9 @@ impl Shared {
         for session in stale {
             self.emit_locked(&mut inner, Event::SessionRemoved { session });
         }
+        inner
+            .state
+            .trim_stale_ended_transcripts(now_ms, STALE_TRANSCRIPT_TTL_MS);
     }
 
     /// Drops archived sessions beyond the configured count or age limits.

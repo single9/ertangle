@@ -132,6 +132,7 @@
 | [T124](T124-auto-code-review.md) | Configurable automatic code review & verdict loop (已完成) | P2 | T34, T107 |
 | [T125](T125-tui-file-preview-overlay.md) | TUI modal file preview overlay for clicked `file://` links (已完成) | P2 | — |
 | [T126](T126-daemon-mcp-memory-optimization.md) | Reduce `ertangle daemon` and `ertangle mcp` memory footprint (streaming replay, transcript-free MCP snapshots, on-demand log rotation state) (已完成) | P2 | — |
+| [T127](T127-daemon-allocator-and-transcript-trimming.md) | Daemon memory optimization (Linux glibc malloc arena tuning, stale ended transcript trimming, `StateSummary` CLI) (已完成) | P2 | T126 |
 
 ## Language convention
 

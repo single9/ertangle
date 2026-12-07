@@ -11,7 +11,7 @@ pub(crate) fn cmd_whoami(session: Option<String>, json: bool) -> Result<()> {
     let sid = session
         .or_else(|| ertangle_core::env_var("ERTANGLE_SESSION"))
         .unwrap_or_else(|| "human".into());
-    let Frame::Snapshot { state } = roundtrip(&Request::Snapshot)? else {
+    let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
         bail!("{}", tr!("未取得快照"));
     };
     let resolved = state
@@ -41,7 +41,7 @@ pub(crate) fn cmd_whoami(session: Option<String>, json: bool) -> Result<()> {
 }
 
 pub(crate) fn cmd_sessions(json: bool) -> Result<()> {
-    let frame = roundtrip(&Request::Snapshot)?;
+    let frame = roundtrip(&Request::StateSummary)?;
     let Frame::Snapshot { state } = frame else {
         bail!("{}", tr!("未取得快照"));
     };
@@ -223,7 +223,7 @@ pub(crate) fn cmd_queue(session: String, clear: bool) -> Result<()> {
         }
         return Ok(());
     }
-    let Frame::Snapshot { state } = roundtrip(&Request::Snapshot)? else {
+    let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
         bail!("{}", tr!("未取得快照"));
     };
     let sid = state
@@ -337,7 +337,7 @@ pub(crate) fn cmd_resume(
     text: Vec<String>,
 ) -> Result<()> {
     if list || session.is_none() {
-        let Frame::Snapshot { state } = roundtrip(&Request::Snapshot)? else {
+        let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
             bail!("{}", tr!("未取得快照"));
         };
         let mut parent_map = std::collections::HashMap::new();
@@ -485,7 +485,7 @@ pub(crate) fn cmd_budget(session: String, budget_usd: f64) -> Result<()> {
 }
 
 pub(crate) fn cmd_ps(session: Option<String>, json: bool) -> Result<()> {
-    let frame = roundtrip(&Request::Snapshot)?;
+    let frame = roundtrip(&Request::StateSummary)?;
     let Frame::Snapshot { state } = frame else {
         bail!("{}", tr!("未取得快照"));
     };

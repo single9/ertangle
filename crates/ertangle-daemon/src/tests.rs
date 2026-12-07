@@ -5561,6 +5561,42 @@ fn ended_session_retention_counts_from_end_time_not_creation() {
 }
 
 #[test]
+fn prune_ended_sessions_trims_stale_coordinator_transcripts() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    add_session(
+        &shared,
+        "ses_coord",
+        "coord/main",
+        SessionStatus::Exited,
+        MockCtl::default().as_ctl(),
+        &dir,
+    );
+    let now = now_millis();
+    {
+        let mut inner = lock(&shared.inner);
+        let s = inner.state.sessions.get_mut("ses_coord").unwrap();
+        s.role = Role::Coordinator;
+        s.created_ms = now - 25 * 3_600_000;
+        s.ended_ms = Some(now - 24 * 3_600_000);
+        let lines: VecDeque<String> = (0..(ertangle_core::ARCHIVED_TRANSCRIPT_CAP + 100))
+            .map(|i| format!("line-{i}"))
+            .collect();
+        inner.state.transcripts.insert("ses_coord".into(), lines);
+    }
+    shared.prune_ended_sessions(now, &HashSet::new());
+    let inner = lock(&shared.inner);
+    assert!(
+        inner.state.sessions.contains_key("ses_coord"),
+        "ended coordinator must remain in state.sessions"
+    );
+    assert_eq!(
+        inner.state.transcripts.get("ses_coord").map(|b| b.len()),
+        Some(ertangle_core::ARCHIVED_TRANSCRIPT_CAP)
+    );
+}
+
+#[test]
 fn prune_archive_drops_entries_past_default_age() {
     let shared = test_shared();
     let dir = temp_cwd();

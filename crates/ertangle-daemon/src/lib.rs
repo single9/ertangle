@@ -89,6 +89,28 @@ pub(crate) struct QueuedPrompt {
     pub(crate) raw_text: String,
 }
 
+/// Applies Linux glibc malloc tuning to a daemon `Command` (when not already overridden
+/// by the caller's environment) to prevent multi-arena heap hoarding across short-lived
+/// client connection threads and return large JSON/snapshot buffers immediately via `munmap`.
+pub(crate) fn apply_daemon_malloc_env(cmd: &mut Command) {
+    #[cfg(all(target_os = "linux", not(target_env = "musl")))]
+    {
+        for (k, v) in [
+            ("MALLOC_ARENA_MAX", "2"),
+            ("MALLOC_MMAP_THRESHOLD_", "131072"),
+            ("MALLOC_TRIM_THRESHOLD_", "131072"),
+        ] {
+            if std::env::var_os(k).is_none() {
+                cmd.env(k, v);
+            }
+        }
+    }
+    #[cfg(not(all(target_os = "linux", not(target_env = "musl"))))]
+    {
+        let _ = cmd;
+    }
+}
+
 /// Acquires the mutex; recovers inner data on poison so one panic does not bring down the entire daemon.
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock()
@@ -1167,10 +1189,11 @@ impl Shared {
                 std::process::exit(1);
             }
         };
-        let err = std::process::Command::new(&exe)
-            .args(std::env::args_os().skip(1))
-            .env(RESTARTED_ENV, "1")
-            .exec();
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.args(std::env::args_os().skip(1))
+            .env(RESTARTED_ENV, "1");
+        apply_daemon_malloc_env(&mut cmd);
+        let err = cmd.exec();
         tracing::error!("重啟失敗：exec {} 錯誤 ({err})", exe.display());
         std::process::exit(1);
     }

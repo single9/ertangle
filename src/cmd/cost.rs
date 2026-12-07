@@ -9,7 +9,7 @@ use tr::tr;
 use super::roundtrip;
 
 pub(crate) fn cmd_quota(json: bool) -> Result<()> {
-    let Frame::Snapshot { state } = roundtrip(&Request::Snapshot)? else {
+    let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
         bail!("{}", tr!("未取得快照"));
     };
     if json {
@@ -35,7 +35,7 @@ pub(crate) fn cmd_quota(json: bool) -> Result<()> {
 }
 
 pub(crate) fn cmd_cost(json: bool) -> Result<()> {
-    let Frame::Snapshot { state } = roundtrip(&Request::Snapshot)? else {
+    let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
         bail!("{}", tr!("未取得快照"));
     };
     let total = state.total_cost();
