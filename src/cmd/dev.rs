@@ -455,6 +455,11 @@ pub(crate) fn cmd_dev(cmd: DevCmd) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// Serialize tests that allocate/bind ephemeral TCP ports to avoid macOS TOCTOU collisions
+    /// where a sibling test grabs a freshly-released port while `start_dev` polls `port_open`.
+    static PORT_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn tmp(tag: &str) -> PathBuf {
         ertangle_test_support::temp_dir(&format!("ertangle-dev-{tag}"))
@@ -470,6 +475,7 @@ mod tests {
 
     #[test]
     fn free_port_is_usable() {
+        let _guard = PORT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // allocate_free_port() releases the port before the caller re-binds; retry a few times for brief TOCTOU races in parallel tests.
         let mut bound = false;
         for _ in 0..5 {
@@ -549,6 +555,7 @@ mod tests {
 
     #[test]
     fn lifecycle_start_status_stop() {
+        let _guard = PORT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if !have_python() {
             return;
         }
@@ -576,6 +583,7 @@ mod tests {
 
     #[test]
     fn early_exit_reports_log_tail() {
+        let _guard = PORT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let d = tmp("early");
         let cmd = strs(&["sh", "-c", "echo boom-output; exit 3"]);
         let err = start_dev(&d, None, Duration::from_secs(10), cmd)
@@ -589,6 +597,7 @@ mod tests {
 
     #[test]
     fn timeout_kills_unready_server() {
+        let _guard = PORT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let d = tmp("timeout");
         let cmd = strs(&["sleep", "30"]);
         let err = start_dev(&d, None, Duration::from_millis(400), cmd)
