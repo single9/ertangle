@@ -104,7 +104,7 @@ pub fn collab_instructions_with(
             }
         };
         out.push_str(&format!(
-            "- Coordination: Spawn workers using ertangle_spawn and schedule dependencies with ertangle_task_create (via depends_on); use ertangle_wait to await replies, do not poll.\n\
+            "- Coordination: Spawn workers using ertangle_spawn and schedule dependencies with ertangle_task_create (via depends_on). After spawning workers, end your turn (Idle) so ertangle daemon automatically wakes you when they report TASK_DONE / TASK_BLOCKED / QUERY (0 token cost while waiting); reserve ertangle_wait / ertangle_ask strictly for brief synchronous handshakes (< 2 min) and never loop on ertangle_wait.\n\
              - Budget & Models: Sessions spawned via ertangle_spawn get independent workspaces by default. Do not self-select expensive models or effort; use defaults unless needed. Ask the user before using high-tier models. If usage exceeds configured limits, the system will prompt for confirmation.\n\
              {delegation_line} Give self-contained prompts with exact files/line ranges so workers do not re-explore. Prefer cheaper default models for mechanical work. Check quota via ertangle_whoami before spawning; when `QUOTA_WARN <agent>` arrives, stop spawning `<agent>` workers (other agents with available quota can still be used) and have active `<agent>` sessions commit and report. Reuse an idle worker via ertangle_task_create instead of spawning a new one.\n",
         ));
@@ -317,7 +317,12 @@ mod tests {
         let me = sess("ses_c", "coord", Role::Coordinator);
         let t = collab_instructions(&me, None, "");
         assert!(t.contains("ertangle_task_create") && t.contains("depends_on"));
-        assert!(t.contains("ertangle_wait") && t.contains("do not poll"));
+        assert!(
+            t.contains("ertangle daemon")
+                && t.contains("Idle")
+                && t.contains("0 token cost")
+                && t.contains("never loop on ertangle_wait")
+        );
         assert!(t.contains("ertangle_spawn"));
         assert!(!t.contains("Do not call ertangle_spawn"), "{t}");
         assert!(!t.contains("Worktree"), "{t}");
@@ -328,7 +333,9 @@ mod tests {
         sub.branch = Some("ertangle/ses_c".into());
         let t = collab_instructions(&sub, Some(&top), "");
         assert!(
-            t.contains("do not merge") && t.contains("ertangle_send") && t.contains("do not poll")
+            t.contains("do not merge")
+                && t.contains("ertangle_send")
+                && t.contains("never loop on ertangle_wait")
         );
         assert!(t.lines().count() <= 30);
     }

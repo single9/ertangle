@@ -1477,6 +1477,10 @@ msgid "目前專案 {proj} 無任何活躍 session 訂閱 #{channel}，不會喚
 msgstr "No active session in project {proj} subscribes to #{channel}; no recipients will be woken"
 
 #: crates/ertangle-daemon/src/bus.rs
+msgid "連續多次等待逾時且無新訊息；請結束回合進入 Idle，待對方送出訊息時 daemon 會自動喚醒 (0 token 成本)"
+msgstr "Multiple consecutive wait timeouts with no new messages; end your turn (Idle) so the daemon wakes you automatically when a peer sends a message (0 token cost)"
+
+#: crates/ertangle-daemon/src/bus.rs
 msgid "找不到 session {sid}"
 msgstr "Session {sid} not found"
 

@@ -28,13 +28,13 @@ After sending `TASK_DONE`, stop your turn immediately.
 4. Check quota with `ertangle_whoami` before spawning. Spawn can be rejected or switched to a fallback agent when quota is high.
 5. On `QUOTA_WARN <agent>`: stop spawning `<agent>` workers (switch to another agent with available quota if needed) and have active `<agent>` workers commit and report.
 6. Reuse an idle worker with `ertangle_task_create` instead of spawning a new session.
-7. Wait with `ertangle_wait`; never poll.
+7. After spawning workers, end your turn (`Idle`) so `ertangle daemon` wakes you automatically at 0 token cost; reserve `ertangle_wait` / `ertangle_ask` for brief handshakes (< 2 min) and never loop on `ertangle_wait`.
 
 ## Coordinator workflow
 
 1. Break the goal into tasks; `ertangle_task_create` with `depends_on` for ordering (or pass `task_title` / `task_id` directly to `ertangle_spawn`).
 2. `ertangle_spawn` workers (each gets its own git worktree/branch) with self-contained prompts.
-3. `ertangle_wait` for `TASK_DONE` / `TASK_BLOCKED`; answer `QUERY` with `ANSWER`.
+3. End your turn (`Idle`) to receive `TASK_DONE` / `TASK_BLOCKED` via daemon auto-wakeup (0 token cost); answer `QUERY` with `ANSWER`.
 4. Review with `ertangle_diff` (`stat_only: true` or `paths: [...]` to save tokens; lock/designer files are folded by default), then `ertangle_merge` each worker branch.
 5. Update the task board (`ertangle_task_update`) and report to your own parent or the user.
 

@@ -8798,4 +8798,84 @@ mod t128_project_bus_tests {
             ctl_b.inputs()[0]
         );
     }
+
+    #[test]
+    fn t129_max_wait_below_cache_ttl_and_consecutive_timeout_guard() {
+        assert_eq!(MAX_WAIT_MS, 240_000);
+        const { assert!(MAX_WAIT_MS < 300_000) };
+
+        let dir = temp_cwd();
+        let shared = test_shared();
+        let ctl_a = MockCtl::default();
+        let ctl_b = MockCtl::default();
+        add_session(
+            &shared,
+            "ses_a",
+            "coord",
+            SessionStatus::Idle,
+            ctl_a.as_ctl(),
+            &dir,
+        );
+        add_session(
+            &shared,
+            "ses_b",
+            "worker/b",
+            SessionStatus::Idle,
+            ctl_b.as_ctl(),
+            &dir,
+        );
+
+        // 3 consecutive short timeouts increment the counter to MAX_CONSECUTIVE_WAIT_TIMEOUTS (3).
+        for expected_count in 1..=MAX_CONSECUTIVE_WAIT_TIMEOUTS {
+            let (tx, mut rx) = client_channel(None);
+            shared.handle_bus_wait(&tx, "ses_a".into(), None, None, 10, None);
+            let Frame::Messages {
+                messages,
+                timed_out,
+            } = rx.next().expect("wait timeout frame")
+            else {
+                panic!("expected Messages");
+            };
+            assert!(timed_out && messages.is_empty());
+            assert_eq!(
+                lock(&shared.inner)
+                    .consecutive_wait_timeouts
+                    .get("ses_a")
+                    .copied(),
+                Some(expected_count)
+            );
+        }
+
+        // 4th consecutive wait is rejected immediately with an actionable Idle-wakeup error.
+        let (tx_blocked, mut rx_blocked) = client_channel(None);
+        shared.handle_bus_wait(&tx_blocked, "ses_a".into(), None, None, 10, None);
+        let Frame::Error { message } = rx_blocked.next().expect("blocked wait frame") else {
+            panic!("expected Error after consecutive timeouts");
+        };
+        assert!(message.contains("Idle"), "unexpected error: {message}");
+
+        // Sending a real message allows handle_bus_wait to return it and reset the counter.
+        shared
+            .deliver_message(
+                Some("ses_b".into()),
+                Target::Direct("ses_a".into()),
+                MsgKind::Chat,
+                "ping".into(),
+                None,
+            )
+            .unwrap();
+        let (tx_ok, mut rx_ok) = client_channel(None);
+        shared.handle_bus_wait(&tx_ok, "ses_a".into(), None, None, 10, None);
+        let Frame::Messages {
+            messages,
+            timed_out,
+        } = rx_ok.next().expect("wait ok frame")
+        else {
+            panic!("expected Messages");
+        };
+        assert!(!timed_out && messages.len() == 1);
+        assert!(!lock(&shared.inner)
+            .consecutive_wait_timeouts
+            .contains_key("ses_a"));
+    }
 }

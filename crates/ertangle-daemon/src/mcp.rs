@@ -260,7 +260,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 "properties": {
                     "timeout_ms": {
                         "type": "integer",
-                        "description": "Timeout in milliseconds (default 30000, max 300000)"
+                        "description": "Timeout in milliseconds (default 30000, max 240000)"
                     },
                     "from": {
                         "type": "string",
@@ -1056,7 +1056,17 @@ where
                 Frame::Messages {
                     messages,
                     timed_out,
-                } => Ok(json!({ "messages": messages, "timed_out": timed_out })),
+                } => {
+                    if timed_out {
+                        Ok(json!({
+                            "messages": messages,
+                            "timed_out": true,
+                            "hint": "No message arrived. If waiting on a worker, end your turn (Idle) so ertangle daemon wakes you automatically at 0 token cost instead of looping on ertangle_wait."
+                        }))
+                    } else {
+                        Ok(json!({ "messages": messages, "timed_out": false }))
+                    }
+                }
                 other => bail!("unexpected response: {other:?}"),
             }
         }
@@ -2812,7 +2822,7 @@ mod merge_strategy_tests {
         ));
 
         let mut captured_wait = None;
-        call_tool_with(
+        let wait_res = call_tool_with(
             "ses_a",
             "ertangle_wait",
             &json!({ "channel": "alerts", "timeout_ms": 500 }),
@@ -2825,6 +2835,13 @@ mod merge_strategy_tests {
             },
         )
         .unwrap();
+        assert_eq!(wait_res["timed_out"], true);
+        assert!(
+            wait_res["hint"]
+                .as_str()
+                .is_some_and(|h| h.contains("Idle") && h.contains("0 token cost")),
+            "expected idle-wait hint on timeout: {wait_res}"
+        );
         assert!(matches!(
             captured_wait,
             Some(Request::BusWait {

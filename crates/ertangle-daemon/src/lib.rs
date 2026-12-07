@@ -71,8 +71,10 @@ use tr::tr;
 pub(crate) const VERSION: &str = ertangle_core::VERSION_WITH_HASH;
 /// Maximum in-memory events retained (for client catch-up; beyond this, clients use snapshots).
 const BACKLOG_CAP: usize = 4_000;
-/// Maximum wait duration for `BusWait` (5 minutes, to prevent permanent blocking).
-const MAX_WAIT_MS: u64 = 300_000;
+/// Maximum wait duration for `BusWait` (4 minutes, strictly below Anthropic's 5-minute prompt cache TTL).
+const MAX_WAIT_MS: u64 = 240_000;
+/// Maximum consecutive `BusWait` timeouts before rejecting further blocking waits until a message or prompt arrives.
+pub(crate) const MAX_CONSECUTIVE_WAIT_TIMEOUTS: u32 = 3;
 /// Maximum consecutive identical messages between a session pair (exceeding trips loop circuit breaker).
 const LOOP_REPEAT_CAP: usize = 3;
 /// Maximum messages per minute between a session pair.
@@ -374,6 +376,8 @@ pub(crate) struct Inner {
     /// Runtime state of automatic code review (T124).
     pub(crate) review: handlers::review::ReviewState,
     pub(crate) waiters: Vec<Waiter>,
+    /// Consecutive `BusWait` timeout count per session (reset on message receipt, user prompt, or exit).
+    pub(crate) consecutive_wait_timeouts: HashMap<SessionId, u32>,
     /// MCP approval requests waiting for human reply: req id -> decision channel.
     pub(crate) approval_waiters: HashMap<String, Sender<Decision>>,
     /// Pending interactive questions awaiting human answers: question id -> answer channel.
@@ -453,6 +457,7 @@ impl Shared {
                 handing_off: HashSet::new(),
                 review: Default::default(),
                 waiters: Vec::new(),
+                consecutive_wait_timeouts: HashMap::new(),
                 approval_waiters: HashMap::new(),
                 question_waiters: HashMap::new(),
                 question_timers: HashMap::new(),
@@ -663,6 +668,7 @@ impl Shared {
                 inner.question_timers.remove(id);
             }
             Event::SessionExited { session, .. } | Event::SessionRemoved { session } => {
+                inner.consecutive_wait_timeouts.remove(session);
                 let q_ids: Vec<String> = inner
                     .state
                     .pending_questions

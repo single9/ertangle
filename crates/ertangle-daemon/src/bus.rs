@@ -639,6 +639,7 @@ impl Shared {
                 normalized_channel.as_deref(),
             );
             if let Some(found) = unread.into_iter().find(|m| waiter.matches(&inner.state, m)) {
+                inner.consecutive_wait_timeouts.remove(&sid);
                 self.advance_inbox_cursor_if_oldest(&mut inner, &sid, &found.id);
                 // Client may have disconnected before reading the reply.
                 let _ = reply.send(Frame::Messages {
@@ -647,14 +648,35 @@ impl Shared {
                 });
                 return;
             }
+            if inner
+                .consecutive_wait_timeouts
+                .get(&sid)
+                .copied()
+                .unwrap_or(0)
+                >= MAX_CONSECUTIVE_WAIT_TIMEOUTS
+            {
+                let err_frame = Frame::error(tr!(
+                    "連續多次等待逾時且無新訊息；請結束回合進入 Idle，待對方送出訊息時 daemon 會自動喚醒 (0 token 成本)"
+                ));
+                // Client may have disconnected before reading the reply.
+                let _ = reply.send(err_frame);
+                return;
+            }
             inner.waiters.push(waiter);
         }
 
         let reply = reply.clone();
         let clamped_ms = timeout_ms.clamp(1, MAX_WAIT_MS);
+        let shared_weak = Arc::downgrade(self);
+        let sid_for_wait = sid;
         std::thread::spawn(
             move || match rx.recv_timeout(Duration::from_millis(clamped_ms)) {
                 Ok(msg) => {
+                    if let Some(shared) = shared_weak.upgrade() {
+                        lock(&shared.inner)
+                            .consecutive_wait_timeouts
+                            .remove(&sid_for_wait);
+                    }
                     // Client may have disconnected before reading the reply.
                     let _ = reply.send(Frame::Messages {
                         messages: vec![msg],
@@ -662,6 +684,14 @@ impl Shared {
                     });
                 }
                 Err(_) => {
+                    if let Some(shared) = shared_weak.upgrade() {
+                        let mut inner = lock(&shared.inner);
+                        let count = inner
+                            .consecutive_wait_timeouts
+                            .entry(sid_for_wait)
+                            .or_insert(0);
+                        *count = count.saturating_add(1);
+                    }
                     // Client may have disconnected before reading the reply.
                     let _ = reply.send(Frame::Messages {
                         messages: vec![],

@@ -1118,6 +1118,7 @@ pub(crate) fn handle_prompt(
         return;
     }
     let mut clean_attachments = attachments;
+    lock(&shared.inner).consecutive_wait_timeouts.remove(&sid);
     let raw_text = clean_attachments
         .iter()
         .find_map(|a| a.raw_prompt.clone())

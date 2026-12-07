@@ -1,7 +1,7 @@
 # T129: Prevent coordinator `ertangle_wait` timeout loops from expiring 5-minute prompt cache
 
 Priority: P1 / Scope: `ertangle-daemon` (`collab.rs`, `skill.rs`, `bus.rs`, `mcp.rs`, `lib.rs`) / Depends on: none
-Status: ready-for-agent
+Status: done
 
 ## Problem
 
