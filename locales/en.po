@@ -1425,6 +1425,10 @@ msgid "{prefix}target quota is exhausted; message queued but the peer will not b
 msgstr "{prefix}target quota is exhausted; message queued but the peer will not be woken"
 
 #: crates/ertangle-daemon/src/bus.rs
+msgid "全域廣播 *:* 僅限人類使用；跨專案廣播請使用 <project>:*"
+msgstr "Global broadcast *:* is human-only; use <project>:* for cross-project broadcast"
+
+#: crates/ertangle-daemon/src/bus.rs
 msgid "收件者不可為空"
 msgstr "Recipient cannot be empty"
 
@@ -1447,6 +1451,18 @@ msgstr "Recipient {sid} not found; the message will not be read"
 #: crates/ertangle-daemon/src/bus.rs
 msgid "頻道名稱不可為空"
 msgstr "Channel name cannot be empty"
+
+#: crates/ertangle-daemon/src/bus.rs
+msgid "目前專案 {proj} 無任何活躍 session 訂閱 #{channel}，不會喚醒收件者"
+msgstr "No active session in project {proj} subscribes to #{channel}; no recipients will be woken"
+
+#: crates/ertangle-daemon/src/bus.rs
+msgid "找不到 session {sid}"
+msgstr "Session {sid} not found"
+
+#: crates/ertangle-daemon/src/bus.rs
+msgid "目前訂閱頻道：{channels}"
+msgstr "Subscribed channels: {channels}"
 
 #: crates/ertangle-daemon/src/client.rs
 msgid "無法連線遠端 daemon ({remote})"

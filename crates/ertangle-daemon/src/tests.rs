@@ -331,6 +331,7 @@ fn quota_exhausted_idle_peer_is_queued_without_wakeup_and_warns() {
         MsgKind::Chat,
         "queued".into(),
         None,
+        None,
     );
 
     let Frame::Ok { note: Some(note) } = rx.next().expect("send response") else {
@@ -445,6 +446,7 @@ fn quota_exhausted_direct_target_routes_to_usable_successor() {
             Target::Direct("quota-origin".into()),
             MsgKind::Chat,
             "route".into(),
+            None,
             None,
         )
         .expect("delivery");
@@ -613,6 +615,7 @@ fn direct_message_to_handed_off_session_goes_to_successor() {
             MsgKind::Chat,
             "提案".into(),
             None,
+            None,
         )
         .unwrap();
     assert!(notes.iter().any(|n| n.contains("改投")), "{notes:?}");
@@ -700,6 +703,7 @@ fn handoff_cycle_does_not_loop_and_warns_unreadable() {
             MsgKind::Chat,
             "hi".into(),
             None,
+            None,
         )
         .unwrap();
     assert!(notes.iter().any(|n| n.contains("不會被讀取")), "{notes:?}");
@@ -727,6 +731,7 @@ fn message_to_ended_session_without_successor_is_logged_with_warning() {
             Target::Direct("a".into()),
             MsgKind::Chat,
             "hi".into(),
+            None,
             None,
         )
         .unwrap();
@@ -6533,7 +6538,8 @@ fn deliver_message_rejects_empty_target_and_notes_missing_peer() {
         Target::Direct("   ".into()),
         Target::Channel(String::new()),
     ] {
-        let res = shared.deliver_message_noted(None, target, MsgKind::Chat, "hi".into(), None);
+        let res =
+            shared.deliver_message_noted(None, target, MsgKind::Chat, "hi".into(), None, None);
         assert!(res.is_err(), "empty target should be rejected");
     }
     let (_, notes) = shared
@@ -6542,6 +6548,7 @@ fn deliver_message_rejects_empty_target_and_notes_missing_peer() {
             Target::Direct("missing_peer".into()),
             MsgKind::Chat,
             "hi".into(),
+            None,
             None,
         )
         .unwrap();
@@ -8209,5 +8216,381 @@ mod auto_review {
             assert!(body.contains(expect), "{expect}: {body}");
             assert!(lock(&f.shared.inner).review.in_flight.is_empty());
         }
+    }
+}
+
+mod t128_project_bus_tests {
+    use super::*;
+
+    fn add_project_session(
+        shared: &Arc<Shared>,
+        id: &str,
+        label: &str,
+        role: Role,
+        status: SessionStatus,
+        ctl: Arc<dyn AgentControl>,
+        project_dir: &Path,
+    ) {
+        let s = Session {
+            id: id.into(),
+            kind: AgentKind::ClaudeCode,
+            label: label.into(),
+            cwd: project_dir.to_string_lossy().to_string(),
+            branch: None,
+            role,
+            status,
+            model: None,
+            cost: Default::default(),
+            parent: None,
+            created_ms: now_millis(),
+            transport: "test".into(),
+            status_note: None,
+            repo_root: Some(project_dir.to_string_lossy().to_string()),
+            context: None,
+            native_id: None,
+            permission: PermissionPolicy::Auto,
+            budget_usd: None,
+            over_budget: false,
+            handed_off_to: None,
+            effort: None,
+            slash_commands: Vec::new(),
+            active_tools: Vec::new(),
+            bg_procs: Vec::new(),
+            tool_calls: 0,
+            ended_ms: None,
+            channels: Default::default(),
+        };
+        shared.emit(Event::SessionStarted { session: s });
+        shared.emit(Event::SessionStatus {
+            session: id.into(),
+            status,
+        });
+        let mut inner = lock(&shared.inner);
+        inner.sessions.insert(
+            id.into(),
+            SessionEntry {
+                ctl,
+                run: new_id("run"),
+            },
+        );
+    }
+
+    #[test]
+    fn project_isolation_blocks_cross_project_broadcast_channel_and_artifact() {
+        let shared = test_shared();
+        let proj_a = temp_cwd().join("proj-a");
+        let proj_b = temp_cwd().join("proj-b");
+        std::fs::create_dir_all(&proj_a).unwrap();
+        std::fs::create_dir_all(&proj_b).unwrap();
+
+        let ctl_a1 = MockCtl::default();
+        let ctl_a2 = MockCtl::default();
+        let ctl_b1 = MockCtl::default();
+        add_project_session(
+            &shared,
+            "ses_a1",
+            "coord-a",
+            Role::Coordinator,
+            SessionStatus::Idle,
+            ctl_a1.as_ctl(),
+            &proj_a,
+        );
+        add_project_session(
+            &shared,
+            "ses_a2",
+            "worker-a",
+            Role::Worker,
+            SessionStatus::Idle,
+            ctl_a2.as_ctl(),
+            &proj_a,
+        );
+        add_project_session(
+            &shared,
+            "ses_b1",
+            "coord-b",
+            Role::Coordinator,
+            SessionStatus::Idle,
+            ctl_b1.as_ctl(),
+            &proj_b,
+        );
+
+        // Register a waiter on ses_b1 to verify it is NOT woken by proj-a broadcast.
+        let (wait_tx, wait_rx) = mpsc::channel();
+        {
+            let mut inner = lock(&shared.inner);
+            inner.waiters.push(bus::Waiter {
+                session: "ses_b1".into(),
+                from: None,
+                reply_to: None,
+                channel: None,
+                tx: wait_tx,
+            });
+        }
+
+        // 1. Broadcast in proj-a
+        shared
+            .deliver_message_noted(
+                Some("ses_a1".into()),
+                Target::Broadcast,
+                MsgKind::Chat,
+                "hello proj-a".into(),
+                None,
+                None,
+            )
+            .unwrap();
+
+        assert_eq!(
+            ctl_a2.inputs().len(),
+            1,
+            "same-project peer should be nudged"
+        );
+        assert!(
+            ctl_b1.inputs().is_empty(),
+            "other project should not be nudged"
+        );
+        assert!(
+            wait_rx.try_recv().is_err(),
+            "other project waiter should not be woken"
+        );
+        {
+            let inner = lock(&shared.inner);
+            assert_eq!(inner.state.inbox_for("ses_a2", None).len(), 1);
+            assert!(inner.state.inbox_for("ses_b1", None).is_empty());
+        }
+
+        // 2. ArtifactShare in proj-a should also stay isolated
+        let (tx, _rx) = client_channel(None);
+        handlers::session::handle_artifact(
+            &shared,
+            &tx,
+            "ses_a1".into(),
+            ertangle_core::ArtifactKind::File,
+            "foo.rs".into(),
+            "note".into(),
+        );
+        {
+            let inner = lock(&shared.inner);
+            assert_eq!(inner.state.inbox_for("ses_a2", None).len(), 2);
+            assert!(inner.state.inbox_for("ses_b1", None).is_empty());
+        }
+    }
+
+    #[test]
+    fn channel_subscription_and_unsubscription_via_bus_subscribe() {
+        let shared = test_shared();
+        let proj_a = temp_cwd().join("proj-a");
+        std::fs::create_dir_all(&proj_a).unwrap();
+
+        let ctl_a1 = MockCtl::default();
+        let ctl_a2 = MockCtl::default();
+        add_project_session(
+            &shared,
+            "ses_a1",
+            "coord-a",
+            Role::Coordinator,
+            SessionStatus::Idle,
+            ctl_a1.as_ctl(),
+            &proj_a,
+        );
+        add_project_session(
+            &shared,
+            "ses_a2",
+            "worker-a",
+            Role::Worker,
+            SessionStatus::Idle,
+            ctl_a2.as_ctl(),
+            &proj_a,
+        );
+
+        // Sending to #alerts with 0 subscribers warns and does not deliver to ses_a2.
+        let (_, notes) = shared
+            .deliver_message_noted(
+                Some("ses_a1".into()),
+                Target::Channel("alerts".into()),
+                MsgKind::Chat,
+                "first alert".into(),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(
+            notes.iter().any(|n| n.contains("#alerts")),
+            "expected 0-subscriber warning, got {notes:?}"
+        );
+        assert!(ctl_a2.inputs().is_empty());
+        assert!(lock(&shared.inner)
+            .state
+            .inbox_for("ses_a2", None)
+            .is_empty());
+
+        // Subscribe ses_a2 to #alerts
+        let (tx, rx) = client_channel(None);
+        shared.handle_bus_subscribe(&tx, "ses_a2".into(), vec!["#alerts".into()], vec![]);
+        let frame = rx.rx.try_recv().unwrap();
+        assert!(matches!(frame, Frame::Ok { .. }));
+
+        let (_, notes2) = shared
+            .deliver_message_noted(
+                Some("ses_a1".into()),
+                Target::Channel("#alerts".into()),
+                MsgKind::Chat,
+                "second alert".into(),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(notes2.is_empty(), "expected no warning, got {notes2:?}");
+        assert_eq!(ctl_a2.inputs().len(), 1);
+        {
+            let inner = lock(&shared.inner);
+            let msgs = inner
+                .state
+                .inbox_for_filtered("ses_a2", None, Some("alerts"));
+            assert!(msgs.iter().any(|m| m.body == "second alert"));
+        }
+
+        // Unsubscribe ses_a2 from alerts
+        shared.handle_bus_subscribe(&tx, "ses_a2".into(), vec![], vec!["alerts".into()]);
+        let _ = rx.rx.try_recv().unwrap();
+        let (_, notes3) = shared
+            .deliver_message_noted(
+                Some("ses_a1".into()),
+                Target::Channel("alerts".into()),
+                MsgKind::Chat,
+                "third alert".into(),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(notes3.iter().any(|n| n.contains("#alerts")));
+        assert_eq!(ctl_a2.inputs().len(), 1);
+    }
+
+    #[test]
+    fn cross_project_addressing_and_human_only_global_broadcast() {
+        let shared = test_shared();
+        let proj_a = temp_cwd().join("proj-a");
+        let proj_b = temp_cwd().join("proj-b");
+        std::fs::create_dir_all(&proj_a).unwrap();
+        std::fs::create_dir_all(&proj_b).unwrap();
+
+        let ctl_a1 = MockCtl::default();
+        let ctl_b1 = MockCtl::default();
+        add_project_session(
+            &shared,
+            "ses_a1",
+            "coord-a",
+            Role::Coordinator,
+            SessionStatus::Idle,
+            ctl_a1.as_ctl(),
+            &proj_a,
+        );
+        add_project_session(
+            &shared,
+            "ses_b1",
+            "coord-b",
+            Role::Coordinator,
+            SessionStatus::Idle,
+            ctl_b1.as_ctl(),
+            &proj_b,
+        );
+
+        // Agent cannot send *:* global broadcast
+        let err = shared
+            .deliver_message_noted(
+                Some("ses_a1".into()),
+                Target::Broadcast,
+                MsgKind::Chat,
+                "global".into(),
+                None,
+                Some("*".into()),
+            )
+            .unwrap_err();
+        assert!(err.contains("*:*"), "unexpected error: {err}");
+
+        // Human CAN send *:* global broadcast
+        shared
+            .deliver_message_noted(
+                None,
+                Target::Broadcast,
+                MsgKind::Chat,
+                "human global".into(),
+                None,
+                Some("*".into()),
+            )
+            .unwrap();
+        assert_eq!(ctl_a1.inputs().len(), 1);
+        assert_eq!(ctl_b1.inputs().len(), 1);
+
+        // Cross-project proj-b:* from ses_a1 annotates [proj-a]
+        shared
+            .deliver_message_noted(
+                Some("ses_a1".into()),
+                Target::Broadcast,
+                MsgKind::Chat,
+                "cross broadcast".into(),
+                None,
+                Some("proj-b".into()),
+            )
+            .unwrap();
+        assert_eq!(ctl_a1.inputs().len(), 1);
+        assert_eq!(ctl_b1.inputs().len(), 2);
+        assert!(
+            ctl_b1.inputs()[1].contains("[proj-a]"),
+            "expected [proj-a] badge in nudge: {}",
+            ctl_b1.inputs()[1]
+        );
+
+        // Cross-project role shorthand proj-b:coordinator (unique)
+        shared
+            .deliver_message_noted(
+                Some("ses_a1".into()),
+                Target::Direct("coordinator".into()),
+                MsgKind::Chat,
+                "to coord-b".into(),
+                None,
+                Some("proj-b".into()),
+            )
+            .unwrap();
+        assert_eq!(ctl_b1.inputs().len(), 3);
+
+        // Exact session ID cross-project direct without explicit project
+        shared
+            .deliver_message_noted(
+                Some("ses_a1".into()),
+                Target::Direct("ses_b1".into()),
+                MsgKind::Chat,
+                "by exact id".into(),
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(ctl_b1.inputs().len(), 4);
+
+        // Ambiguous role shorthand when >1 live coordinators in proj-b
+        let ctl_b2 = MockCtl::default();
+        add_project_session(
+            &shared,
+            "ses_b2",
+            "coord-b2",
+            Role::Coordinator,
+            SessionStatus::Idle,
+            ctl_b2.as_ctl(),
+            &proj_b,
+        );
+        let amb_err = shared
+            .deliver_message_noted(
+                Some("ses_a1".into()),
+                Target::Direct("coordinator".into()),
+                MsgKind::Chat,
+                "ambiguous".into(),
+                None,
+                Some("proj-b".into()),
+            )
+            .unwrap_err();
+        assert!(
+            amb_err.contains("Ambiguous"),
+            "expected Ambiguous error, got {amb_err}"
+        );
     }
 }

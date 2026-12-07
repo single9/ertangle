@@ -183,22 +183,39 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "ertangle_peers",
-            "description": "List all agent sessions in the environment (id, label, role, status, cwd, branch, status_note).",
+            "description": "List agent sessions (defaults to live sessions in your current project) plus an `active_projects` summary.",
             "annotations": { "readOnlyHint": true },
             "inputSchema": {
                 "type": "object",
-                "properties": {}
+                "properties": {
+                    "project": {
+                        "type": "string",
+                        "description": "Optional: filter peers to a specific project (name, path, or suffix)"
+                    },
+                    "all_projects": {
+                        "type": "boolean",
+                        "description": "Include sessions from all projects (default: false)"
+                    },
+                    "include_ended": {
+                        "type": "boolean",
+                        "description": "Include ended sessions (default: false)"
+                    }
+                }
             }
         }),
         json!({
             "name": "ertangle_send",
-            "description": "Send a message to another session (by id or label), a channel (#channel), or broadcast to everyone (*). Idle or sleeping recipients are woken automatically; status and artifact messages only land in the inbox without waking them. If the recipient has ended and was handed off, the message is rerouted to its successor; if it ended with no successor the reply says the message will not be read.",
+            "description": "Send a message to another session (by id or label), a channel (#topic), or broadcast (*). By default, *, #topic, and labels are scoped to your current project; use `project:target` (e.g. `ertangle:*`, `ertangle:#topic`, `ertangle:coordinator`, `ertangle:worker/impl`) or `project` for cross-project delivery. Idle or sleeping recipients are woken automatically; status and artifact messages only land in the inbox without waking them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "to": {
                         "type": "string",
-                        "description": "Recipient: session id (e.g. ses_...), label (e.g. worker/impl), #channel, or *"
+                        "description": "Recipient: session id (ses_...), label (worker/impl), #topic, *, or cross-project project:target (e.g. ertangle:*, ertangle:#topic, ertangle:coordinator)"
+                    },
+                    "project": {
+                        "type": "string",
+                        "description": "Optional: target project name or path (overrides prefix in `to` if both are provided)"
                     },
                     "body": {
                         "type": "string",
@@ -227,6 +244,10 @@ pub fn tool_definitions() -> Vec<Value> {
                     "unread_only": {
                         "type": "boolean",
                         "description": "Only fetch unread messages (default: true)"
+                    },
+                    "channel": {
+                        "type": "string",
+                        "description": "Optional: only fetch messages sent to this #topic channel"
                     }
                 }
             }
@@ -244,8 +265,42 @@ pub fn tool_definitions() -> Vec<Value> {
                     "from": {
                         "type": "string",
                         "description": "Optional: only wait for messages from this peer (id or label)"
+                    },
+                    "channel": {
+                        "type": "string",
+                        "description": "Optional: only wait for messages on this #topic channel"
                     }
                 }
+            }
+        }),
+        json!({
+            "name": "ertangle_subscribe",
+            "description": "Subscribe your session to one or more #topic channels to receive channel messages.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channels": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Channel names to subscribe to (with or without leading #)"
+                    }
+                },
+                "required": ["channels"]
+            }
+        }),
+        json!({
+            "name": "ertangle_unsubscribe",
+            "description": "Unsubscribe your session from one or more #topic channels.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channels": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Channel names to unsubscribe from (with or without leading #)"
+                    }
+                },
+                "required": ["channels"]
             }
         }),
         json!({
@@ -464,6 +519,11 @@ pub fn tool_definitions() -> Vec<Value> {
                         "type": "array",
                         "items": { "type": "string" },
                         "description": "Optional prerequisite task ids when creating a task via `task_title`"
+                    },
+                    "channels": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional #topic channels to subscribe the spawned session to on startup"
                     }
                 },
                 "required": ["prompt"]
@@ -828,10 +888,54 @@ where
             let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
                 bail!("failed to fetch state snapshot");
             };
+            let project_arg = args["project"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let all_projects = args["all_projects"].as_bool().unwrap_or(false);
+            let include_ended = args["include_ended"].as_bool().unwrap_or(false);
+
+            let mut project_counts: std::collections::BTreeMap<String, usize> =
+                std::collections::BTreeMap::new();
+            for s in state.sessions.values() {
+                if s.status.is_live() {
+                    *project_counts
+                        .entry(s.project_root().to_string())
+                        .or_insert(0) += 1;
+                }
+            }
+            let active_projects: Vec<Value> = project_counts
+                .into_iter()
+                .map(|(root, live_count)| {
+                    json!({
+                        "project": ertangle_core::State::project_name_of(&root),
+                        "project_root": root,
+                        "live_count": live_count,
+                    })
+                })
+                .collect();
+
+            let filter_proj: Option<String> = if let Some(p) = project_arg {
+                Some(
+                    state
+                        .resolve_project_root(p)
+                        .map_err(|e| anyhow::anyhow!(e))?,
+                )
+            } else if !all_projects {
+                state
+                    .sessions
+                    .get(session)
+                    .map(|s| s.project_root().to_string())
+            } else {
+                None
+            };
+
             let now = ertangle_core::now_millis();
             let peers: Vec<Value> = state
                 .sessions_sorted()
                 .into_iter()
+                .filter(|s| include_ended || s.status.is_live())
+                .filter(|s| filter_proj.as_deref().is_none_or(|p| s.project_root() == p))
                 .map(|s| {
                     let quota = state.quotas.get(s.kind.id());
                     let quota_reached =
@@ -861,6 +965,7 @@ where
                         "cwd": s.cwd,
                         "branch": s.branch,
                         "parent": s.parent,
+                        "channels": s.channels,
                         "quota_reached": quota_reached,
                         "quota_used_percent": quota.map_or(0.0, |q| q.max_used_live(now)),
                         "auth_state": auth.map(|a| a.state.id()),
@@ -868,7 +973,7 @@ where
                     })
                 })
                 .collect();
-            Ok(json!({ "self": session, "peers": peers }))
+            Ok(json!({ "self": session, "peers": peers, "active_projects": active_projects }))
         }
 
         "ertangle_send" => {
@@ -884,13 +989,20 @@ where
                 .and_then(MsgKind::parse)
                 .unwrap_or(MsgKind::Chat);
             let reply_to = args["reply_to"].as_str().map(|s| s.to_string());
+            let (parsed_project, target) = Target::parse_scoped(to_str);
+            let project = args["project"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or(parsed_project);
             let frame = roundtrip(&Request::BusSend {
                 from: Some(session.to_string()),
-                to: Target::parse(to_str),
+                to: target,
                 kind,
                 body,
                 reply_to,
-                project: None,
+                project,
             })?;
             let note = match frame {
                 Frame::Ok { note } => note.unwrap_or_default(),
@@ -911,10 +1023,15 @@ where
 
         "ertangle_inbox" => {
             let unread_only = args["unread_only"].as_bool().unwrap_or(true);
+            let channel = args["channel"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
             match roundtrip(&Request::BusInbox {
                 session: session.to_string(),
                 unread_only,
-                channel: None,
+                channel,
             })? {
                 Frame::Messages { messages, .. } => Ok(json!({ "messages": messages })),
                 other => bail!("unexpected response: {other:?}"),
@@ -924,12 +1041,17 @@ where
         "ertangle_wait" => {
             let timeout_ms = args["timeout_ms"].as_u64().unwrap_or(30_000);
             let from = args["from"].as_str().map(|s| s.to_string());
+            let channel = args["channel"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
             match roundtrip(&Request::BusWait {
                 session: session.to_string(),
                 from,
                 reply_to: None,
                 timeout_ms,
-                channel: None,
+                channel,
             })? {
                 Frame::Messages {
                     messages,
@@ -937,6 +1059,44 @@ where
                 } => Ok(json!({ "messages": messages, "timed_out": timed_out })),
                 other => bail!("unexpected response: {other:?}"),
             }
+        }
+
+        "ertangle_subscribe" => {
+            let channels: Vec<String> = args["channels"]
+                .as_array()
+                .context("missing required parameter `channels`")?
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
+            let frame = roundtrip(&Request::BusSubscribe {
+                session: session.to_string(),
+                add: channels,
+                remove: vec![],
+            })?;
+            let note = match frame {
+                Frame::Ok { note } => note.unwrap_or_default(),
+                _ => String::new(),
+            };
+            Ok(json!({ "ok": true, "note": note }))
+        }
+
+        "ertangle_unsubscribe" => {
+            let channels: Vec<String> = args["channels"]
+                .as_array()
+                .context("missing required parameter `channels`")?
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
+            let frame = roundtrip(&Request::BusSubscribe {
+                session: session.to_string(),
+                add: vec![],
+                remove: channels,
+            })?;
+            let note = match frame {
+                Frame::Ok { note } => note.unwrap_or_default(),
+                _ => String::new(),
+            };
+            Ok(json!({ "ok": true, "note": note }))
         }
 
         "ertangle_ask" => {
@@ -1245,7 +1405,14 @@ where
                 inherit_from: None,
                 args: vec![],
                 budget_usd: args["budget_usd"].as_f64(),
-                channels: vec![],
+                channels: args["channels"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             }));
             let frame = match spawn_result {
                 Ok(frame @ Frame::Ok { .. }) => frame,
@@ -2525,5 +2692,269 @@ mod merge_strategy_tests {
                 true,
             ))
         );
+    }
+
+    #[test]
+    fn ertangle_subscribe_unsubscribe_and_scoped_send_inbox_wait() {
+        let tools = tool_definitions();
+        let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+        assert!(names.contains(&"ertangle_subscribe"));
+        assert!(names.contains(&"ertangle_unsubscribe"));
+
+        let send_schema = tools.iter().find(|t| t["name"] == "ertangle_send").unwrap();
+        assert!(send_schema["inputSchema"]["properties"]
+            .get("project")
+            .is_some());
+        let spawn_schema = tools
+            .iter()
+            .find(|t| t["name"] == "ertangle_spawn")
+            .unwrap();
+        assert!(spawn_schema["inputSchema"]["properties"]
+            .get("channels")
+            .is_some());
+
+        // Scoped send: proj-b:coordinator
+        let mut captured_send = None;
+        call_tool_with(
+            "ses_a",
+            "ertangle_send",
+            &json!({ "to": "proj-b:coordinator", "body": "hi" }),
+            |req| {
+                captured_send = Some(req.clone());
+                Ok(Frame::Ok {
+                    note: Some("已送出訊息 msg_1".into()),
+                })
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            captured_send,
+            Some(Request::BusSend {
+                to: Target::Direct(ref t),
+                project: Some(ref p),
+                ..
+            }) if t == "coordinator" && p == "proj-b"
+        ));
+
+        // Scoped send: *:*
+        call_tool_with(
+            "ses_a",
+            "ertangle_send",
+            &json!({ "to": "*:*", "body": "global" }),
+            |req| {
+                captured_send = Some(req.clone());
+                Ok(Frame::Ok {
+                    note: Some("已送出訊息 msg_2".into()),
+                })
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            captured_send,
+            Some(Request::BusSend {
+                to: Target::Broadcast,
+                project: Some(ref p),
+                ..
+            }) if p == "*"
+        ));
+
+        // Subscribe & unsubscribe
+        let mut captured_sub = None;
+        call_tool_with(
+            "ses_a",
+            "ertangle_subscribe",
+            &json!({ "channels": ["#build", "alerts"] }),
+            |req| {
+                captured_sub = Some(req.clone());
+                Ok(Frame::Ok {
+                    note: Some("ok".into()),
+                })
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            captured_sub,
+            Some(Request::BusSubscribe {
+                ref add,
+                ref remove,
+                ..
+            }) if add == &vec!["#build".to_string(), "alerts".to_string()] && remove.is_empty()
+        ));
+
+        call_tool_with(
+            "ses_a",
+            "ertangle_unsubscribe",
+            &json!({ "channels": ["alerts"] }),
+            |req| {
+                captured_sub = Some(req.clone());
+                Ok(Frame::Ok {
+                    note: Some("ok".into()),
+                })
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            captured_sub,
+            Some(Request::BusSubscribe {
+                ref add,
+                ref remove,
+                ..
+            }) if add.is_empty() && remove == &vec!["alerts".to_string()]
+        ));
+
+        // Inbox & wait with channel filter
+        let mut captured_inbox = None;
+        call_tool_with(
+            "ses_a",
+            "ertangle_inbox",
+            &json!({ "channel": "build" }),
+            |req| {
+                captured_inbox = Some(req.clone());
+                Ok(Frame::Messages {
+                    messages: vec![],
+                    timed_out: false,
+                })
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            captured_inbox,
+            Some(Request::BusInbox {
+                channel: Some(ref ch),
+                ..
+            }) if ch == "build"
+        ));
+
+        let mut captured_wait = None;
+        call_tool_with(
+            "ses_a",
+            "ertangle_wait",
+            &json!({ "channel": "alerts", "timeout_ms": 500 }),
+            |req| {
+                captured_wait = Some(req.clone());
+                Ok(Frame::Messages {
+                    messages: vec![],
+                    timed_out: true,
+                })
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            captured_wait,
+            Some(Request::BusWait {
+                channel: Some(ref ch),
+                ..
+            }) if ch == "alerts"
+        ));
+    }
+
+    #[test]
+    fn ertangle_peers_defaults_to_same_project_live_and_reports_active_projects() {
+        let mut st = ertangle_core::State::new();
+        let mk = |id: &str, label: &str, root: &str, status: ertangle_core::SessionStatus| {
+            ertangle_core::Session {
+                id: id.into(),
+                label: label.into(),
+                kind: AgentKind::ClaudeCode,
+                role: ertangle_core::Role::Worker,
+                transport: "structured".into(),
+                cwd: root.into(),
+                repo_root: Some(root.into()),
+                branch: None,
+                parent: None,
+                status,
+                model: None,
+                cost: Default::default(),
+                created_ms: 0,
+                status_note: None,
+                context: None,
+                native_id: None,
+                permission: ertangle_core::PermissionPolicy::Auto,
+                budget_usd: None,
+                over_budget: false,
+                handed_off_to: None,
+                effort: None,
+                slash_commands: Vec::new(),
+                active_tools: Vec::new(),
+                bg_procs: Vec::new(),
+                tool_calls: 0,
+                ended_ms: None,
+                channels: Default::default(),
+            }
+        };
+        st.sessions.insert(
+            "ses_a1".into(),
+            mk(
+                "ses_a1",
+                "a1",
+                "/tmp/proj-a",
+                ertangle_core::SessionStatus::Idle,
+            ),
+        );
+        st.sessions.insert(
+            "ses_a2".into(),
+            mk(
+                "ses_a2",
+                "a2",
+                "/tmp/proj-a",
+                ertangle_core::SessionStatus::Exited,
+            ),
+        );
+        st.sessions.insert(
+            "ses_b1".into(),
+            mk(
+                "ses_b1",
+                "b1",
+                "/tmp/proj-b",
+                ertangle_core::SessionStatus::Idle,
+            ),
+        );
+
+        let default_res = call_tool_with("ses_a1", "ertangle_peers", &json!({}), |_| {
+            Ok(Frame::Snapshot {
+                state: Box::new(st.clone()),
+            })
+        })
+        .unwrap();
+        let peer_ids: Vec<&str> = default_res["peers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p["id"].as_str())
+            .collect();
+        assert_eq!(peer_ids, vec!["ses_a1"]);
+        assert_eq!(default_res["active_projects"].as_array().unwrap().len(), 2);
+
+        let proj_b_res = call_tool_with(
+            "ses_a1",
+            "ertangle_peers",
+            &json!({ "project": "proj-b" }),
+            |_| {
+                Ok(Frame::Snapshot {
+                    state: Box::new(st.clone()),
+                })
+            },
+        )
+        .unwrap();
+        let proj_b_ids: Vec<&str> = proj_b_res["peers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p["id"].as_str())
+            .collect();
+        assert_eq!(proj_b_ids, vec!["ses_b1"]);
+
+        let all_res = call_tool_with(
+            "ses_a1",
+            "ertangle_peers",
+            &json!({ "all_projects": true, "include_ended": true }),
+            |_| {
+                Ok(Frame::Snapshot {
+                    state: Box::new(st.clone()),
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(all_res["peers"].as_array().unwrap().len(), 3);
     }
 }

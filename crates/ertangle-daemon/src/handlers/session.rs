@@ -462,7 +462,11 @@ pub(crate) fn handle_spawn_with(
         bg_procs: Vec::new(),
         tool_calls: 0,
         ended_ms: None,
-        channels: Default::default(),
+        channels: spawn
+            .channels
+            .iter()
+            .filter_map(|c| ertangle_core::normalize_channel(c))
+            .collect(),
     };
     shared.emit(Event::SessionStarted {
         session: session.clone(),
@@ -2430,6 +2434,11 @@ pub(crate) fn handle_artifact(
     } else {
         format!("[{}] {} — {}", kind.id(), path, note)
     };
+    let project_root = lock(&shared.inner)
+        .state
+        .sessions
+        .get(&sid)
+        .map(|s| s.project_root().to_string());
     let message = BusMessage {
         id: new_id("msg"),
         from: sid,
@@ -2438,7 +2447,7 @@ pub(crate) fn handle_artifact(
         body: summary,
         reply_to: None,
         ts,
-        project_root: None,
+        project_root,
     };
     shared.emit(Event::BusMessage { message });
     let _ = reply.send(Frame::ok_note(tr!("已分享產出 {id}", id = id)));

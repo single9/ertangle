@@ -98,14 +98,23 @@ pub(crate) struct Waiter {
     pub(crate) session: SessionId,
     pub(crate) from: Option<SessionId>,
     pub(crate) reply_to: Option<MsgId>,
+    pub(crate) channel: Option<String>,
     pub(crate) tx: Sender<BusMessage>,
 }
 
 impl Waiter {
     pub(crate) fn matches(&self, state: &State, msg: &BusMessage) -> bool {
-        let label = state.sessions.get(&self.session).map(|s| s.label.as_str());
-        if !msg.matches_recipient(&self.session, label) {
+        let matched = match state.sessions.get(&self.session) {
+            Some(sess) => state.message_matches_session(msg, sess),
+            None => msg.matches_recipient(&self.session, None),
+        };
+        if !matched {
             return false;
+        }
+        if let Some(expected_ch) = &self.channel {
+            if !matches!(&msg.to, Target::Channel(c) if c == expected_ch) {
+                return false;
+            }
         }
         if let Some(expected_from) = &self.from {
             let resolved_expected = state
@@ -132,6 +141,7 @@ impl Waiter {
 }
 
 impl Shared {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn handle_bus_send(
         self: &Arc<Self>,
         reply: &ClientTx,
@@ -140,15 +150,30 @@ impl Shared {
         kind: MsgKind,
         body: String,
         reply_to: Option<MsgId>,
+        project: Option<String>,
     ) {
         // Handed-off recipients are rerouted to their successor (T24); budget checks apply to the actual recipient (T25).
         let (over_budget_target, quota_blocked_target) = match &to {
             Target::Direct(t) => {
                 let inner = lock(&self.inner);
-                let sid = inner
-                    .state
-                    .resolve_session_id(t)
-                    .unwrap_or_else(|| t.clone());
+                let target_proj = if let Some(p) = project.as_deref().filter(|p| *p != "*") {
+                    inner.state.resolve_project_root(p).ok()
+                } else {
+                    from.as_deref()
+                        .and_then(|f| inner.state.resolve_session_id(f))
+                        .and_then(|fid| inner.state.sessions.get(&fid))
+                        .map(|s| s.project_root().to_string())
+                };
+                let sid = match target_proj.as_deref() {
+                    Some(proj) => inner
+                        .state
+                        .resolve_session_in_project(proj, t)
+                        .unwrap_or_else(|_| t.clone()),
+                    None => inner
+                        .state
+                        .resolve_session_id(t)
+                        .unwrap_or_else(|| t.clone()),
+                };
                 let usable =
                     |id: &str| {
                         inner.state.sessions.get(id).is_some_and(|s| {
@@ -175,7 +200,7 @@ impl Shared {
             }
             _ => (false, false),
         };
-        match self.deliver_message_noted(from, to, kind, body, reply_to) {
+        match self.deliver_message_noted(from, to, kind, body, reply_to, project) {
             Ok((msg_id, route_notes)) => {
                 let mut note = if over_budget_target && kind_wakes_recipient(kind) {
                     tr!(
@@ -222,7 +247,7 @@ impl Shared {
         body: String,
         reply_to: Option<MsgId>,
     ) -> std::result::Result<MsgId, String> {
-        self.deliver_message_noted(from, to, kind, body, reply_to)
+        self.deliver_message_noted(from, to, kind, body, reply_to, None)
             .map(|(id, _)| id)
     }
 
@@ -238,23 +263,72 @@ impl Shared {
         kind: MsgKind,
         mut body: String,
         reply_to: Option<MsgId>,
+        project: Option<String>,
     ) -> std::result::Result<(MsgId, Vec<String>), String> {
         let now = now_millis();
         let mut route_notes: Vec<String> = Vec::new();
-        let (from_sid, resolved_to) = {
+        let (from_sid, resolved_to, stamped_project_root) = {
             let mut inner = lock(&self.inner);
             let from_sid = from
                 .map(|f| inner.state.resolve_session_id(&f).unwrap_or(f))
                 .unwrap_or_else(|| "human".into());
-            let resolved_to = match to {
+
+            let target_proj: Option<String> = if project.as_deref() == Some("*") {
+                if from_sid != "human" {
+                    return Err(tr!(
+                        "全域廣播 *:* 僅限人類使用；跨專案廣播請使用 <project>:*"
+                    ));
+                }
+                None
+            } else if let Some(p) = project.as_deref() {
+                Some(inner.state.resolve_project_root(p)?)
+            } else if from_sid != "human" {
+                inner
+                    .state
+                    .sessions
+                    .get(&from_sid)
+                    .map(|s| s.project_root().to_string())
+            } else {
+                match &to {
+                    Target::Direct(t) => {
+                        let sid = inner
+                            .state
+                            .resolve_session_id(t)
+                            .unwrap_or_else(|| t.clone());
+                        inner
+                            .state
+                            .sessions
+                            .get(&sid)
+                            .map(|s| s.project_root().to_string())
+                    }
+                    Target::Broadcast | Target::Channel(_) => {
+                        if inner.state.sessions.is_empty() {
+                            None
+                        } else {
+                            let def = inner.default_cwd.to_string_lossy().to_string();
+                            inner.state.resolve_project_root(&def).ok()
+                        }
+                    }
+                }
+            };
+
+            let (resolved_to, stamped_project_root) = match to {
                 Target::Direct(t) => {
                     if t.trim().is_empty() {
                         return Err(tr!("收件者不可為空"));
                     }
-                    let mut sid = inner
-                        .state
-                        .resolve_session_id(&t)
-                        .unwrap_or_else(|| t.clone());
+                    let mut sid = if let Some(proj) = target_proj.as_deref() {
+                        match inner.state.resolve_session_in_project(proj, &t) {
+                            Ok(id) => id,
+                            Err(err) if err.starts_with("Ambiguous ") => return Err(err),
+                            Err(_) => t.clone(),
+                        }
+                    } else {
+                        inner
+                            .state
+                            .resolve_session_id(&t)
+                            .unwrap_or_else(|| t.clone())
+                    };
                     let unusable = |st: &ertangle_core::State, id: &str| {
                         st.sessions.get(id).is_some_and(|s| !s.status.is_live())
                             || quota_exhausted(st, id)
@@ -291,21 +365,44 @@ impl Shared {
                     } else if !inner.state.sessions.contains_key(&sid) {
                         route_notes.push(tr!("找不到收件者 {sid}，訊息不會被讀取", sid = sid));
                     }
-                    Target::Direct(sid)
+                    let recipient_proj = inner
+                        .state
+                        .sessions
+                        .get(&sid)
+                        .map(|s| s.project_root().to_string())
+                        .or(target_proj);
+                    (Target::Direct(sid), recipient_proj)
                 }
                 Target::Channel(ch) => {
-                    if ch.trim().is_empty() {
+                    let Some(normalized) = ertangle_core::normalize_channel(&ch) else {
                         return Err(tr!("頻道名稱不可為空"));
+                    };
+                    let has_live_subscriber = inner.state.sessions.values().any(|s| {
+                        s.id != from_sid
+                            && s.status.is_live()
+                            && s.channels.contains(&normalized)
+                            && target_proj.as_deref().is_none_or(|p| s.project_root() == p)
+                    });
+                    if !has_live_subscriber {
+                        let proj_label = target_proj
+                            .as_deref()
+                            .map(ertangle_core::State::project_name_of)
+                            .unwrap_or("*");
+                        route_notes.push(tr!(
+                            "目前專案 {proj} 無任何活躍 session 訂閱 #{channel}，不會喚醒收件者",
+                            proj = proj_label,
+                            channel = normalized
+                        ));
                     }
-                    Target::Channel(ch)
+                    (Target::Channel(normalized), target_proj)
                 }
-                other => other,
+                Target::Broadcast => (Target::Broadcast, target_proj),
             };
             inner
                 .bus_guard
                 .check(&from_sid, &resolved_to, &body, now)
                 .map_err(|e| e.to_string())?;
-            (from_sid, resolved_to)
+            (from_sid, resolved_to, stamped_project_root)
         };
 
         let msg_id = new_id("msg");
@@ -317,67 +414,82 @@ impl Shared {
             body: body.clone(),
             reply_to,
             ts: now,
-            project_root: None,
+            project_root: stamped_project_root,
         };
         self.emit(Event::BusMessage {
             message: message.clone(),
         });
 
         let mut woken_by_waiter: HashSet<SessionId> = HashSet::new();
-        let mut idle_targets: Vec<(SessionId, Arc<dyn AgentControl>)> = Vec::new();
+        let mut idle_targets: Vec<(SessionId, Arc<dyn AgentControl>, Option<String>)> = Vec::new();
         let mut mailbox_dirs: Vec<(PathBuf, String)> = Vec::new();
         {
             let mut inner = lock(&self.inner);
-            let state_clone = inner.state.clone();
             let waiters = std::mem::take(&mut inner.waiters);
             let mut remaining = Vec::with_capacity(waiters.len());
             for w in waiters {
-                if w.matches(&state_clone, &message) && w.tx.send(message.clone()).is_ok() {
-                    self.advance_inbox_cursor_if_oldest(&mut inner, &w.session, &message.id);
+                if w.matches(&inner.state, &message) && w.tx.send(message.clone()).is_ok() {
                     woken_by_waiter.insert(w.session.clone());
                 } else {
                     remaining.push(w);
                 }
             }
             inner.waiters = remaining;
-
-            for s in state_clone.sessions.values() {
-                if message.matches_recipient(&s.id, Some(&s.label)) {
-                    mailbox_dirs.push((PathBuf::from(&s.cwd), s.id.clone()));
-                }
+            for sid in &woken_by_waiter {
+                self.advance_inbox_cursor_if_oldest(&mut inner, sid, &message.id);
             }
 
-            if kind_wakes_recipient(kind) {
-                for s in state_clone.sessions.values() {
-                    if quota_exhausted(&state_clone, &s.id) {
-                        continue;
-                    }
-                    if s.status == SessionStatus::Busy
-                        && s.id != from_sid
-                        && !s.over_budget
-                        && !woken_by_waiter.contains(&s.id)
-                        && message.matches_recipient(&s.id, Some(&s.label))
-                    {
-                        inner
-                            .pending_nudge
-                            .entry(s.id.clone())
-                            .or_default()
-                            .push(message.id.clone());
-                        continue;
-                    }
-                    if s.id == from_sid
-                        || s.over_budget
-                        || woken_by_waiter.contains(&s.id)
-                        || !matches!(s.status, SessionStatus::Idle | SessionStatus::Sleeping)
-                        || inner.queues.get(&s.id).is_some_and(|q| !q.is_empty())
-                        || !message.matches_recipient(&s.id, Some(&s.label))
-                    {
-                        continue;
-                    }
-                    if let Some(entry) = inner.sessions.get(&s.id) {
-                        idle_targets.push((s.id.clone(), entry.ctl.clone()));
-                    }
+            let sender_proj = if from_sid == "human" {
+                None
+            } else {
+                inner
+                    .state
+                    .infer_sender_project(&from_sid)
+                    .map(str::to_string)
+            };
+
+            let mut busy_nudge_sids: Vec<SessionId> = Vec::new();
+            for s in inner.state.sessions.values() {
+                if !inner.state.message_matches_session(&message, s) {
+                    continue;
                 }
+                mailbox_dirs.push((PathBuf::from(&s.cwd), s.id.clone()));
+
+                if !kind_wakes_recipient(kind) || quota_exhausted(&inner.state, &s.id) {
+                    continue;
+                }
+                if s.status == SessionStatus::Busy
+                    && s.id != from_sid
+                    && !s.over_budget
+                    && !woken_by_waiter.contains(&s.id)
+                {
+                    busy_nudge_sids.push(s.id.clone());
+                    continue;
+                }
+                if s.id == from_sid
+                    || s.over_budget
+                    || woken_by_waiter.contains(&s.id)
+                    || !matches!(s.status, SessionStatus::Idle | SessionStatus::Sleeping)
+                    || inner.queues.get(&s.id).is_some_and(|q| !q.is_empty())
+                {
+                    continue;
+                }
+                if let Some(entry) = inner.sessions.get(&s.id) {
+                    let cross_proj_badge = match (&sender_proj, s.project_root()) {
+                        (Some(sp), rp) if sp != rp => {
+                            Some(ertangle_core::State::project_name_of(sp).to_string())
+                        }
+                        _ => None,
+                    };
+                    idle_targets.push((s.id.clone(), entry.ctl.clone(), cross_proj_badge));
+                }
+            }
+            for sid in busy_nudge_sids {
+                inner
+                    .pending_nudge
+                    .entry(sid)
+                    .or_default()
+                    .push(message.id.clone());
             }
         }
 
@@ -386,7 +498,7 @@ impl Shared {
             let _ = append_mailbox(&cwd, &sid, &message);
         }
 
-        for (target_sid, ctl) in idle_targets {
+        for (target_sid, ctl, cross_proj_badge) in idle_targets {
             self.wake_if_sleeping(&target_sid, &ctl);
             let reply_hint = match &message.to {
                 Target::Direct(_) => format!(
@@ -396,8 +508,12 @@ impl Shared {
                 _ => "請處理；可先呼叫 ertangle_inbox 查看完整收件匣，再用 ertangle_send 回覆。"
                     .to_string(),
             };
+            let proj_tag = cross_proj_badge
+                .as_deref()
+                .map(|p| format!("[{p}] "))
+                .unwrap_or_default();
             let nudge = format!(
-                "[ertangle 匯流排訊息 id={} 來自 {} ({})]: {}\n{reply_hint}",
+                "[ertangle 匯流排訊息 {proj_tag}id={} 來自 {} ({})]: {}\n{reply_hint}",
                 message.id,
                 message.from,
                 message.kind.id(),
@@ -473,20 +589,29 @@ impl Shared {
         from: Option<SessionId>,
         reply_to: Option<MsgId>,
         timeout_ms: u64,
+        channel: Option<String>,
     ) {
         let sid = self.resolve_session(&session);
+        let normalized_channel = channel
+            .as_deref()
+            .and_then(ertangle_core::normalize_channel);
         let (tx, rx) = mpsc::channel();
         let waiter = Waiter {
             session: sid.clone(),
             from,
             reply_to,
+            channel: normalized_channel.clone(),
             tx,
         };
 
         {
             let mut inner = lock(&self.inner);
             let after = inner.state.inbox_cursors.get(&sid).cloned();
-            let unread = inner.state.inbox_for(&sid, after.as_deref());
+            let unread = inner.state.inbox_for_filtered(
+                &sid,
+                after.as_deref(),
+                normalized_channel.as_deref(),
+            );
             if let Some(found) = unread.into_iter().find(|m| waiter.matches(&inner.state, m)) {
                 self.advance_inbox_cursor_if_oldest(&mut inner, &sid, &found.id);
                 let _ = reply.send(Frame::Messages {
@@ -523,6 +648,7 @@ impl Shared {
         reply: &ClientTx,
         session: String,
         unread_only: bool,
+        channel: Option<String>,
     ) {
         let sid = self.resolve_session(&session);
         let mut inner = lock(&self.inner);
@@ -531,7 +657,9 @@ impl Shared {
         } else {
             None
         };
-        let messages = inner.state.inbox_for(&sid, after.as_deref());
+        let messages = inner
+            .state
+            .inbox_for_filtered(&sid, after.as_deref(), channel.as_deref());
         if unread_only {
             if let Some(last) = messages.last() {
                 let last_id = last.id.clone();
@@ -542,6 +670,52 @@ impl Shared {
             messages,
             timed_out: false,
         });
+    }
+
+    pub(crate) fn handle_bus_subscribe(
+        self: &Arc<Self>,
+        reply: &ClientTx,
+        session: SessionId,
+        add: Vec<String>,
+        remove: Vec<String>,
+    ) {
+        let sid = self.resolve_session(&session);
+        let channels = {
+            let inner = lock(&self.inner);
+            let Some(sess) = inner.state.sessions.get(&sid) else {
+                let _ = reply.send(Frame::error(tr!("找不到 session {sid}", sid = sid)));
+                return;
+            };
+            let mut channels = sess.channels.clone();
+            for ch in add {
+                if let Some(norm) = ertangle_core::normalize_channel(&ch) {
+                    channels.insert(norm);
+                }
+            }
+            for ch in remove {
+                if let Some(norm) = ertangle_core::normalize_channel(&ch) {
+                    channels.remove(&norm);
+                }
+            }
+            channels
+        };
+        self.emit(Event::SessionChannels {
+            session: sid,
+            channels: channels.clone(),
+        });
+        let list = if channels.is_empty() {
+            "(none)".to_string()
+        } else {
+            channels
+                .iter()
+                .map(|c| format!("#{c}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let _ = reply.send(Frame::ok_note(tr!(
+            "目前訂閱頻道：{channels}",
+            channels = list
+        )));
     }
 }
 

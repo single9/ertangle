@@ -232,23 +232,25 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             kind,
             body,
             reply_to,
-            project: _,
-        } => shared.handle_bus_send(reply, from, to, kind, body, reply_to),
+            project,
+        } => shared.handle_bus_send(reply, from, to, kind, body, reply_to, project),
         Request::BusInbox {
             session,
             unread_only,
-            channel: _,
-        } => shared.handle_bus_inbox(reply, session, unread_only),
+            channel,
+        } => shared.handle_bus_inbox(reply, session, unread_only, channel),
         Request::BusWait {
             session,
             from,
             reply_to,
             timeout_ms,
-            channel: _,
-        } => shared.handle_bus_wait(reply, session, from, reply_to, timeout_ms),
-        Request::BusSubscribe { .. } => {
-            let _ = reply.send(Frame::ok());
-        }
+            channel,
+        } => shared.handle_bus_wait(reply, session, from, reply_to, timeout_ms, channel),
+        Request::BusSubscribe {
+            session,
+            add,
+            remove,
+        } => shared.handle_bus_subscribe(reply, session, add, remove),
 
         // Task
         Request::TaskCreate {
