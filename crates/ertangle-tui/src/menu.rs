@@ -380,6 +380,12 @@ pub(crate) enum PickStage {
     Resume,
     /// Pick the project to switch to.
     Project,
+    /// Pick the target(s) for `:skill install|uninstall` when none was given.
+    SkillTarget {
+        base: PathBuf,
+        global: bool,
+        action: String,
+    },
     /// Browse the local filesystem to pick a project folder.
     Directory {
         current: PathBuf,
@@ -529,6 +535,9 @@ impl Picker {
         match &self.stage {
             PickStage::Directory { .. } => Some(tr!("Enter 進入／選取 · Esc 取消")),
             PickStage::SwitchModel { .. } => Some(tr!("Enter 切換 · Esc 取消")),
+            PickStage::SkillTarget { action, .. } => {
+                Some(tr!("Enter {action} · Esc 取消", action = action))
+            }
             PickStage::ConfirmResumePrompt { .. } | PickStage::NoSessionPrompt { .. } => {
                 Some(tr!("Enter 選擇 · Esc 取消"))
             }
@@ -1562,6 +1571,35 @@ pub(crate) fn start_playbook_picker(app: &mut App) {
     app.mode = Mode::Pick;
 }
 
+/// `:skill install|uninstall` with no target: pick from detected targets plus `all`.
+pub(crate) fn start_skill_target_picker(
+    app: &mut App,
+    base: PathBuf,
+    global: bool,
+    action: String,
+) {
+    let items = crate::commands::skill_picker_items(&base, global);
+    app.picker = Some(Picker {
+        stage: PickStage::SkillTarget {
+            base,
+            global,
+            action,
+        },
+        resume_scope: ResumeScope::default(),
+        title: tr!("選擇 skill 目標"),
+        items,
+        filter: String::new(),
+        filter_cursor: 0,
+        cursor: 0,
+        pending: None,
+        loading: false,
+        group_effort: false,
+        variants: Default::default(),
+        load_error: None,
+    });
+    app.mode = Mode::Pick;
+}
+
 pub(crate) fn format_compact_age(now_ms: u64, created_ms: u64) -> String {
     let secs = now_ms.saturating_sub(created_ms) / 1000;
     if secs >= 86_400 {
@@ -2471,6 +2509,35 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                 }
                 // Question picker is handled by `handle_question_key`.
                 PickStage::Question { .. } => {}
+                PickStage::SkillTarget {
+                    base,
+                    global,
+                    action,
+                } => {
+                    let target = chosen.or_else(|| {
+                        if custom.is_empty() {
+                            None
+                        } else {
+                            Some(custom.clone())
+                        }
+                    });
+                    app.picker = None;
+                    app.mode = Mode::Normal;
+                    if let Some(target) = target {
+                        let targets = if target == "all" {
+                            crate::commands::resolve_skill_targets(&base, global, &[target])
+                        } else {
+                            vec![target]
+                        };
+                        match crate::commands::skill_actions(&base, &action, &targets, global) {
+                            Ok(status) => app.status = status,
+                            Err(err) => {
+                                app.status =
+                                    tr!("skill {action} 失敗：{err}", action = action, err = err)
+                            }
+                        }
+                    }
+                }
                 PickStage::ConfirmResumePrompt {
                     session,
                     status,

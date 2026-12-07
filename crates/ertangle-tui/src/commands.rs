@@ -1938,6 +1938,48 @@ fn path_candidates(prefix: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Skill command candidates: detected targets first, then every supported target, `all`, and scope flags.
+fn skill_arg_candidates(app: &App, words: &[&str]) -> Vec<(String, String)> {
+    let Some(action) = words.first().copied() else {
+        return Vec::new();
+    };
+    if !matches!(action, "install" | "uninstall" | "show") {
+        return Vec::new();
+    }
+    let global = words
+        .iter()
+        .rev()
+        .find(|word| matches!(**word, "global" | "--global" | "project" | "--project"))
+        .is_some_and(|word| matches!(*word, "global" | "--global"));
+    let base =
+        skill_base(app, global).unwrap_or_else(|_| std::path::PathBuf::from(&app.home_project));
+    let mut out: Vec<(String, String)> = ertangle_daemon::skill::detect_targets(&base, global)
+        .into_iter()
+        .map(|target| (target.to_string(), tr!("已偵測到")))
+        .collect();
+    for target in ertangle_daemon::skill::SKILL_TARGETS {
+        if out.iter().any(|(value, _)| value == target) {
+            continue;
+        }
+        let description = ertangle_daemon::skill::skill_path_in(&base, target, global)
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        out.push((target.to_string(), description));
+    }
+    out.push(("all".into(), tr!("所有目標")));
+    for flag in ["global", "--global", "project", "--project"] {
+        if !words.contains(&flag) {
+            let description = if matches!(flag, "global" | "--global") {
+                tr!("安裝到家目錄 (所有專案共用)")
+            } else {
+                tr!("安裝到目前專案")
+            };
+            out.push((flag.to_string(), description));
+        }
+    }
+    out
+}
+
 /// Candidates for the 2nd+ word of a command: `(currently_typed_word, [(value, description)])`. Lists only those starting with the typed word.
 /// Supports `:set` (keys and per-key values), `:model`, `:effort`, and command subcommands/flags/paths.
 pub(crate) fn arg_candidates(app: &App, input: &str) -> Option<(String, Vec<(String, String)>)> {
@@ -1991,13 +2033,7 @@ pub(crate) fn arg_candidates(app: &App, input: &str) -> Option<(String, Vec<(Str
             ("uninstall".into(), tr!("移除已安裝的 skill")),
             ("show".into(), tr!("顯示 skill 安裝位置與注入設定")),
         ],
-        "skill" if words.len() == 1 => vec![
-            ("claude".into(), ".claude/skills".into()),
-            ("agents".into(), ".agents/skills".into()),
-            ("codex".into(), ".codex/skills".into()),
-            ("global".into(), tr!("安裝到家目錄 (所有專案共用)")),
-        ],
-        "skill" if words.len() == 2 => vec![("global".into(), tr!("安裝到家目錄 (所有專案共用)"))],
+        "skill" => skill_arg_candidates(app, &words),
         "effort" if words.is_empty() => efforts(),
         "set" => {
             words.retain(|w| *w != "--repo");
@@ -2090,31 +2126,131 @@ fn percent_encode(s: &str) -> String {
     out
 }
 
-/// `:skill [install|uninstall|show] [claude|agents|codex] [global]`: manage the embedded ertangle-ade skill.
-fn skill_command(app: &mut App, rest: &str) -> Result<()> {
+/// Parsed `:skill` arguments shared by the command and tests.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct SkillArgs {
+    pub action: String,
+    /// Explicit targets, or `all` when the user asked for every detected target.
+    pub targets: Vec<String>,
+    pub global: bool,
+    /// Whether the command needs the target picker because no target was given.
+    pub needs_picker: bool,
+}
+
+fn skill_usage() -> String {
+    tr!("用法：:skill [install|uninstall|show] [claude|agents|codex|opencode|all]... [global|project]")
+}
+
+/// Parse `:skill` arguments; targets may repeat, be comma-delimited, or be `all`.
+pub(crate) fn parse_skill_args(rest: &str) -> Result<SkillArgs> {
     let mut words = rest.split_whitespace();
-    let action = words.next().unwrap_or("show");
-    let mut target = "claude";
+    let action = words.next().unwrap_or("show").to_string();
+    if !matches!(action.as_str(), "install" | "uninstall" | "show") {
+        bail!("{}", skill_usage());
+    }
+    let mut targets: Vec<String> = Vec::new();
     let mut global = false;
-    for w in words {
-        match w {
+    for word in words {
+        match word {
             "global" | "--global" => global = true,
             "project" | "--project" => global = false,
-            t if ertangle_daemon::skill::target_dir(t).is_some() => target = t,
-            _ => bail!(
-                "{}",
-                tr!("用法：:skill [install|uninstall|show] [claude|agents|codex] [global]")
-            ),
+            _ => {
+                for token in word.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+                    if token == "all" && action == "show" {
+                        bail!("{}", skill_usage());
+                    }
+                    if token == "all" || ertangle_daemon::skill::SKILL_TARGETS.contains(&token) {
+                        if !targets.iter().any(|target| target == token) {
+                            targets.push(token.to_string());
+                        }
+                    } else {
+                        bail!("{}", skill_usage());
+                    }
+                }
+            }
         }
     }
-    let base = if global {
+    let needs_picker = action != "show" && targets.is_empty();
+    Ok(SkillArgs {
+        action,
+        targets,
+        global,
+        needs_picker,
+    })
+}
+
+/// Base directory for a scoped skill operation: home for global, the active project otherwise.
+fn skill_base(app: &App, global: bool) -> Result<std::path::PathBuf> {
+    if global {
         std::env::var_os("HOME")
             .map(std::path::PathBuf::from)
-            .ok_or_else(|| anyhow::anyhow!("{}", tr!("找不到家目錄 (HOME)")))?
+            .ok_or_else(|| anyhow::anyhow!("{}", tr!("找不到家目錄 (HOME)")))
     } else {
-        std::path::PathBuf::from(&app.home_project)
+        Ok(std::path::PathBuf::from(&app.home_project))
+    }
+}
+
+/// Expand `all` into the detected targets (or every supported target when none is detected).
+pub(crate) fn resolve_skill_targets(
+    base: &std::path::Path,
+    global: bool,
+    requested: &[String],
+) -> Vec<String> {
+    let detected = ertangle_daemon::skill::detect_targets(base, global);
+    let all_targets: Vec<&str> = if detected.is_empty() {
+        ertangle_daemon::skill::SKILL_TARGETS.to_vec()
+    } else {
+        detected
     };
-    app.status = skill_action(&base, action, target)?;
+    let mut out: Vec<String> = Vec::new();
+    for target in requested {
+        if target == "all" {
+            for name in &all_targets {
+                if !out.iter().any(|existing| existing == name) {
+                    out.push((*name).to_string());
+                }
+            }
+        } else if ertangle_daemon::skill::SKILL_TARGETS.contains(&target.as_str())
+            && !out.iter().any(|existing| existing == target)
+        {
+            out.push(target.clone());
+        }
+    }
+    out
+}
+
+/// Rows for the skill target picker: detected targets first, followed by `all`.
+pub(crate) fn skill_picker_items(base: &std::path::Path, global: bool) -> Vec<(String, String)> {
+    let mut items: Vec<(String, String)> = ertangle_daemon::skill::detect_targets(base, global)
+        .into_iter()
+        .map(|target| {
+            let path = ertangle_daemon::skill::skill_path_in(base, target, global)
+                .map(|path| path.display().to_string())
+                .unwrap_or_default();
+            (format!("{target}  {path}"), target.to_string())
+        })
+        .collect();
+    items.push((tr!("所有目標"), "all".to_string()));
+    items
+}
+
+/// `:skill [install|uninstall|show] [targets...] [global|project]`: manage the embedded ertangle-ade skill.
+fn skill_command(app: &mut App, rest: &str) -> Result<()> {
+    let args = parse_skill_args(rest)?;
+    let base = skill_base(app, args.global)?;
+    if args.needs_picker {
+        crate::menu::start_skill_target_picker(app, base, args.global, args.action);
+        return Ok(());
+    }
+    let targets = if args.action == "show" {
+        args.targets
+            .first()
+            .map(|target| vec![target.clone()])
+            .unwrap_or_else(|| vec!["claude".to_string()])
+    } else {
+        resolve_skill_targets(&base, args.global, &args.targets)
+    };
+    app.status = skill_actions(&base, &args.action, &targets, args.global)?;
     Ok(())
 }
 
@@ -2161,36 +2297,66 @@ pub(crate) fn parse_merge_args(rest: &str) -> MergeArgs {
     }
 }
 
-/// Actual install / uninstall / show logic returning status bar text (extracted for testability).
-pub(crate) fn skill_action(base: &std::path::Path, action: &str, target: &str) -> Result<String> {
+/// Actual install / uninstall / show logic for one or more targets, returning status bar text.
+pub(crate) fn skill_actions(
+    base: &std::path::Path,
+    action: &str,
+    targets: &[String],
+    global: bool,
+) -> Result<String> {
     use ertangle_daemon::skill;
-    Ok(match action {
-        "install" => {
-            let p = skill::install(base, target)?;
-            tr!("已安裝 skill：{p}", p = p.display())
-        }
-        "uninstall" => match skill::uninstall(base, target)? {
-            Some(d) => tr!("已移除 skill：{p}", p = d.display()),
-            None => tr!("沒有安裝 skill (target {t})", t = target),
-        },
-        "show" => {
-            let path = skill::skill_path(base, target).unwrap_or_default();
-            let installed = path.is_file();
-            tr!(
-                "skill {state}：{p} (注入協作說明可在 :settings 開關)",
-                state = if installed {
-                    tr!("已安裝")
-                } else {
-                    tr!("未安裝")
-                },
-                p = path.display()
-            )
-        }
-        _ => bail!(
-            "{}",
-            tr!("用法：:skill [install|uninstall|show] [claude|agents|codex] [global]")
-        ),
-    })
+    let mut lines = Vec::with_capacity(targets.len());
+    for target in targets {
+        let line = match action {
+            "install" => {
+                let p = skill::install_scoped(base, target, global)?;
+                tr!(
+                    "已安裝 skill (target {t})：{p}",
+                    t = target,
+                    p = p.display()
+                )
+            }
+            "uninstall" => match skill::uninstall_scoped(base, target, global)? {
+                Some(d) => {
+                    tr!(
+                        "已移除 skill (target {t})：{p}",
+                        t = target,
+                        p = d.display()
+                    )
+                }
+                None => tr!("沒有安裝 skill (target {t})", t = target),
+            },
+            "show" => {
+                let path = skill::skill_path_in(base, target, global).unwrap_or_default();
+                let installed = path.is_file();
+                tr!(
+                    "skill {state} (target {t})：{p} (注入協作說明可在 :settings 開關)",
+                    state = if installed {
+                        tr!("已安裝")
+                    } else {
+                        tr!("未安裝")
+                    },
+                    t = target,
+                    p = path.display()
+                )
+            }
+            _ => bail!("{}", skill_usage()),
+        };
+        lines.push(line);
+    }
+    Ok(lines.join("  |  "))
+}
+
+/// Single-target, project-scoped wrapper kept for existing callers and tests.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "single-target compatibility wrapper used by tests"
+    )
+)]
+pub(crate) fn skill_action(base: &std::path::Path, action: &str, target: &str) -> Result<String> {
+    skill_actions(base, action, &[target.to_string()], false)
 }
 
 #[cfg(test)]
