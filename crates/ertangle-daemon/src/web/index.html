@@ -3400,9 +3400,221 @@
     const mdRenderCache = new Map();
     const MD_RENDER_CACHE_MAX = 400;
 
+    function makeMdPlaceholder(seed) {
+      let tok = "\u0000MD";
+      while (seed.includes(tok)) tok += "_";
+      return tok + "_";
+    }
+
+    // Parse balanced `[label](url)` or `![alt](url)` on raw text so URLs with `(` / `)` or `&` work without double-escaping.
+    function replaceRawMdMedia(src, pushMedia) {
+      let out = "";
+      let i = 0;
+      while (i < src.length) {
+        const isImg = src[i] === "!" && src[i + 1] === "[";
+        const isLink = !isImg && src[i] === "[";
+        if (isImg || isLink) {
+          const start = isImg ? i + 2 : i + 1;
+          let j = start;
+          let closeBracket = -1;
+          while (j < src.length) {
+            if (src[j] === "\\" && j + 1 < src.length) { j += 2; continue; }
+            if (src[j] === "\n") break;
+            if (src[j] === "]" && src[j + 1] === "(") { closeBracket = j; break; }
+            if (src[j] === "]") break;
+            j++;
+          }
+          if (closeBracket !== -1) {
+            const labelRaw = src.slice(start, closeBracket);
+            let k = closeBracket + 2;
+            let depth = 0;
+            let closeParen = -1;
+            while (k < src.length) {
+              if (src[k] === "\\" && k + 1 < src.length) { k += 2; continue; }
+              if (src[k] === "\n") break;
+              if (src[k] === "(") depth++;
+              else if (src[k] === ")") {
+                if (depth === 0) { closeParen = k; break; }
+                depth--;
+              }
+              k++;
+            }
+            if (closeParen !== -1 && (isImg || labelRaw.length > 0)) {
+              const rawUrl = src.slice(closeBracket + 2, closeParen).trim();
+              if (rawUrl.length > 0) {
+                const isHttp = rawUrl.startsWith("http://") || rawUrl.startsWith("https://");
+                const isLocal = rawUrl.startsWith("file://") || !/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(rawUrl);
+                if (isImg) {
+                  if (isHttp) {
+                    const safeUrl = escapeHtml(rawUrl);
+                    out += pushMedia(
+                      `<img src="${safeUrl}" alt="${escapeHtml(labelRaw)}" style="max-width:100%; max-height:240px; object-fit:contain; border-radius:6px; cursor:pointer; display:block; margin:6px 0;" data-ext-url="${safeUrl}" onclick="window.open(this.dataset.extUrl, '_blank', 'noopener')">`
+                    );
+                    i = closeParen + 1;
+                    continue;
+                  } else if (isLocal) {
+                    const rawPath = rawUrl.replace(/^file:\/\//, "").split("#")[0];
+                    const fileUrl = `/file?path=${encodeURIComponent(rawPath)}${activeSession ? "&session=" + encodeURIComponent(activeSession) : ""}${typeof token === "string" && token ? "&token=" + encodeURIComponent(token) : ""}`;
+                    out += pushMedia(
+                      `<img src="${escapeHtml(fileUrl)}" alt="${escapeHtml(labelRaw)}" data-raw-path="${escapeHtml(rawPath)}" data-alt="${escapeHtml(labelRaw || rawPath)}" style="max-width:100%; max-height:240px; object-fit:contain; border-radius:6px; cursor:pointer; display:block; margin:6px 0;" onclick="openFileActionSheet(this.dataset.rawPath, this.dataset.alt)" onerror="handleMdImgError(this)">`
+                    );
+                    i = closeParen + 1;
+                    continue;
+                  }
+                } else {
+                  const renderedLabel = formatMdEmphasis(escapeHtml(labelRaw));
+                  if (isHttp) {
+                    out += pushMedia(
+                      `<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener" class="chat-web-link">${renderedLabel} ↗</a>`
+                    );
+                    i = closeParen + 1;
+                    continue;
+                  } else if (isLocal) {
+                    const rawPath = rawUrl.replace(/^file:\/\//, "").split("#")[0];
+                    out += pushMedia(
+                      `<span class="chat-file-pill" data-raw-path="${escapeHtml(rawPath)}" data-label="${escapeHtml(labelRaw)}" onclick="openFileActionSheet(this.dataset.rawPath, this.dataset.label)"><svg class="file-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg><span>${renderedLabel}</span></span>`
+                    );
+                    i = closeParen + 1;
+                    continue;
+                  } else {
+                    out += pushMedia(renderedLabel);
+                    i = closeParen + 1;
+                    continue;
+                  }
+                }
+              }
+            }
+          }
+        }
+        out += src[i];
+        i++;
+      }
+      return out;
+    }
+
+    function formatMdEmphasis(safe) {
+      safe = safe.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+      safe = safe.replace(/(^|[^a-zA-Z0-9_])__([^_\n]+)__(?![a-zA-Z0-9_])/g, "$1<strong>$2</strong>");
+      safe = safe.replace(/\*([^\s*\n](?:[^*\n]*[^\s*\n])?)\*/g, "<em>$1</em>");
+      safe = safe.replace(/(^|[^a-zA-Z0-9_])_([^\s_\n](?:[^_\n]*[^\s_\n])?)_(?![a-zA-Z0-9_])/g, "$1<em>$2</em>");
+      safe = safe.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+      return safe;
+    }
+
+    function extractInlineCode(src, inlineCodes, P) {
+      let out = "";
+      let i = 0;
+      while (i < src.length) {
+        if (src[i] === "`") {
+          let ticks = 0;
+          while (src[i + ticks] === "`") ticks++;
+          const delim = "`".repeat(ticks);
+          let j = i + ticks;
+          let found = -1;
+          while (j < src.length) {
+            if (src[j] === "\n") break;
+            if (src[j] === "`") {
+              let endTicks = 0;
+              while (src[j + endTicks] === "`") endTicks++;
+              if (endTicks === ticks) { found = j; break; }
+              j += endTicks;
+            } else {
+              j++;
+            }
+          }
+          if (found !== -1) {
+            let code = src.slice(i + ticks, found);
+            if (code.length >= 2 && code.startsWith(" ") && code.endsWith(" ") && /\S/.test(code)) {
+              code = code.slice(1, -1);
+            }
+            const idx = inlineCodes.length;
+            inlineCodes.push(code);
+            out += `${P}INLINE_CODE_${idx}\u0000`;
+            i = found + ticks;
+            continue;
+          }
+          out += delim;
+          i += ticks;
+          continue;
+        }
+        out += src[i];
+        i++;
+      }
+      return out;
+    }
+
+    function extractFencedCodeBlocks(src, codeBlocks, P) {
+      const lines = src.split("\n");
+      const out = [];
+      let openCh = "";
+      let openCount = 0;
+      let lang = "";
+      let buf = [];
+      for (const line of lines) {
+        if (!openCh) {
+          const m = line.match(/^[ \t]*(`{3,}|~{3,})(.*)$/);
+          if (m && !(m[1][0] === "`" && m[2].includes("`"))) {
+            openCh = m[1][0];
+            openCount = m[1].length;
+            lang = m[2].trim() || "text";
+            buf = [];
+            continue;
+          }
+          out.push(line);
+        } else {
+          const trimmed = line.trimStart();
+          let count = 0;
+          while (trimmed[count] === openCh) count++;
+          if (count >= openCount && trimmed.slice(count).trim() === "") {
+            const idx = codeBlocks.length;
+            codeBlocks.push({ lang, code: buf.join("\n") });
+            out.push(`${P}CODE_BLOCK_${idx}\u0000`);
+            openCh = "";
+            openCount = 0;
+            lang = "";
+            buf = [];
+          } else {
+            buf.push(line);
+          }
+        }
+      }
+      if (openCh) {
+        const idx = codeBlocks.length;
+        codeBlocks.push({ lang, code: buf.join("\n") });
+        out.push(`${P}CODE_BLOCK_${idx}\u0000`);
+      }
+      return out.join("\n");
+    }
+
+    // 表格儲存格等純行內渲染：不執行區塊語法 (標題/清單/引言)，也不佔用 mdRenderCache。
+    function renderMarkdownInline(text) {
+      if (!text) return "";
+      let src = String(text).replace(/\r\n?/g, "\n").replace(/\\\|/g, "|");
+      const P = makeMdPlaceholder(src);
+      const inlineCodes = [];
+      const mediaPlaceholders = [];
+      const pushMedia = (html) => {
+        const idx = mediaPlaceholders.length;
+        mediaPlaceholders.push(html);
+        return `${P}MD_MEDIA_${idx}\u0000`;
+      };
+      src = extractInlineCode(src, inlineCodes, P);
+      src = replaceRawMdMedia(src, pushMedia);
+      let safe = escapeHtml(src);
+      safe = safe.replace(/(^|[^"=])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener" class="chat-web-link">$2 ↗</a>');
+      safe = formatMdEmphasis(safe);
+      mediaPlaceholders.forEach((html, i) => {
+        safe = safe.replace(`${P}MD_MEDIA_${i}\u0000`, () => html);
+      });
+      inlineCodes.forEach((code, i) => {
+        safe = safe.replace(`${P}INLINE_CODE_${i}\u0000`, () => `<code class="inline-code">${escapeHtml(code)}</code>`);
+      });
+      return safe;
+    }
+
     function renderMarkdown(text) {
       if (!text) return "";
-      const rawText = String(text);
+      const rawText = String(text).replace(/\r\n?/g, "\n");
       const cacheKey = `${activeSession}\0${rawText}`;
       const cached = mdRenderCache.get(cacheKey);
       if (cached !== undefined) {
@@ -3411,17 +3623,14 @@
         return cached;
       }
 
+      const P = makeMdPlaceholder(rawText);
       let src = rawText;
 
       const codeBlocks = [];
       const inlineCodes = [];
 
-      // 1. 抽離圍籬程式碼區塊
-      src = src.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (match, lang, code) => {
-        const idx = codeBlocks.length;
-        codeBlocks.push({ lang: lang || "text", code: code.replace(/\n$/, "") });
-        return `%%%CODE_BLOCK_${idx}%%%`;
-      });
+      // 1. 抽離圍籬程式碼區塊 (支援 ``` / ~~~、多反引號、CRLF 與各種語言標籤)
+      src = extractFencedCodeBlocks(src, codeBlocks, P);
 
       // 1b. 抽離表格 (GFM：表頭列 + 分隔列 + 資料列)；儲存格內容各自以行內 Markdown 渲染。
       const tables = [];
@@ -3453,7 +3662,7 @@
               html += "</tr>";
             });
             html += `</tbody></table></div>`;
-            outLines.push(`%%%TABLE_${tables.length}%%%`);
+            outLines.push(`${P}TABLE_${tables.length}\u0000`);
             tables.push(html);
             i = j;
           } else {
@@ -3464,58 +3673,20 @@
         src = outLines.join("\n");
       }
 
-      // 2. 抽離行內程式碼
-      src = src.replace(/`([^`\n]+)`/g, (match, code) => {
-        const idx = inlineCodes.length;
-        inlineCodes.push(code);
-        return `%%%INLINE_CODE_${idx}%%%`;
-      });
+      // 2. 抽離行內程式碼 (支援單/多反引號)
+      src = extractInlineCode(src, inlineCodes, P);
 
-      // 3. HTML 特殊符號轉義
-      let safe = escapeHtml(src);
-
-      // 4. 解析 Markdown 圖片 ![alt](url) 與 連結 [label](url)，先抽離成佔位符避免步驟 5 誤改屬性內的網址
+      // 3. 在原始字串上解析 Markdown 圖片與連結 (避免雙重跳脫與 `&` 路徑損壞)
       const mediaPlaceholders = [];
       const pushMedia = (html) => {
         const idx = mediaPlaceholders.length;
         mediaPlaceholders.push(html);
-        return `%%%MD_MEDIA_${idx}%%%`;
+        return `${P}MD_MEDIA_${idx}\u0000`;
       };
+      src = replaceRawMdMedia(src, pushMedia);
 
-      safe = safe.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (match, alt, url) => {
-        const trimmedUrl = url.trim();
-        if (trimmedUrl.startsWith("http://") || trimmedUrl.startsWith("https://")) {
-          return pushMedia(
-            `<img src="${trimmedUrl}" alt="${escapeHtml(alt)}" style="max-width:100%; max-height:240px; object-fit:contain; border-radius:6px; cursor:pointer; display:block; margin:6px 0;" data-ext-url="${trimmedUrl}" onclick="window.open(this.dataset.extUrl, '_blank', 'noopener')">`
-          );
-        } else if (trimmedUrl.startsWith("file://") || !/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(trimmedUrl)) {
-          let cleanUrl = trimmedUrl;
-          if (cleanUrl.startsWith("file://")) {
-            cleanUrl = cleanUrl.replace(/^file:\/\//, "");
-          }
-          const rawPath = cleanUrl.split("#")[0];
-          const fileUrl = `/file?path=${encodeURIComponent(rawPath)}${activeSession ? "&session=" + encodeURIComponent(activeSession) : ""}${typeof token === "string" && token ? "&token=" + encodeURIComponent(token) : ""}`;
-          return pushMedia(
-            `<img src="${fileUrl}" alt="${escapeHtml(alt)}" data-raw-path="${escapeHtml(rawPath)}" data-alt="${escapeHtml(alt || rawPath)}" style="max-width:100%; max-height:240px; object-fit:contain; border-radius:6px; cursor:pointer; display:block; margin:6px 0;" onclick="openFileActionSheet(this.dataset.rawPath, this.dataset.alt)" onerror="handleMdImgError(this)">`
-          );
-        } else {
-          return match;
-        }
-      });
-
-      safe = safe.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, label, url) => {
-        const trimmedUrl = url.trim();
-        if (trimmedUrl.startsWith("http://") || trimmedUrl.startsWith("https://")) {
-          return pushMedia(`<a href="${trimmedUrl}" target="_blank" rel="noopener" class="chat-web-link">${label} ↗</a>`);
-        } else if (trimmedUrl.startsWith("file://") || !/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(trimmedUrl)) {
-          const rawPath = trimmedUrl.replace(/^file:\/\//, "").split("#")[0];
-          return pushMedia(
-            `<span class="chat-file-pill" data-raw-path="${escapeHtml(rawPath)}" data-label="${escapeHtml(label)}" onclick="openFileActionSheet(this.dataset.rawPath, this.dataset.label)"><svg class="file-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg><span>${label}</span></span>`
-          );
-        } else {
-          return label;
-        }
-      });
+      // 4. HTML 特殊符號轉義
+      let safe = escapeHtml(src);
 
       // 5. 自動識別獨立網址
       safe = safe.replace(/(^|[^"=])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener" class="chat-web-link">$2 ↗</a>');
@@ -3525,17 +3696,12 @@
         const level = hashes.length;
         return `<h${level} class="chat-h${Math.min(level, 4)}">${title}</h${level}>`;
       });
-      safe = safe.replace(/^---+$/gm, '<hr class="chat-hr">');
+      safe = safe.replace(/^[ \t]*(?:-[ \t]*){3,}$|^[ \t]*(?:\*[ \t]*){3,}$|^[ \t]*(?:_[ \t]*){3,}$/gm, '<hr class="chat-hr">');
 
-      // 7. 引言
-      safe = safe.replace(/^> (.*)$/gm, '<blockquote class="chat-quote">$1</blockquote>');
+      // 7. 引言 (`>` 已在步驟 4 轉義為 `&gt;`)
+      safe = safe.replace(/^&gt;(?: (.*))?$/gm, (_, body) => `<blockquote class="chat-quote">${body || ""}</blockquote>`);
 
-      // 8. 粗體、斜體、刪除線
-      safe = safe.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-      safe = safe.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-      safe = safe.replace(/~~([^~]+)~~/g, '<del>$1</del>');
-
-      // 9. 清單 (支援縮排子項目與保留原始編號)
+      // 8. 清單 (先於斜體處理，避免 `* item` 被斜體語法吃掉)
       safe = safe.replace(/^\s*[\*\-]\s+(.*)$/gm, '<li class="chat-li-bullet">$1</li>');
       safe = safe.replace(/(<li class="chat-li-bullet">[\s\S]*?<\/li>)/g, '<ul>$1</ul>');
       safe = safe.replace(/<\/ul>\s*<ul>/g, '');
@@ -3544,18 +3710,21 @@
       safe = safe.replace(/(<li class="chat-li-num"[^>]*>[\s\S]*?<\/li>)/g, '<ol>$1</ol>');
       safe = safe.replace(/<\/ol>\s*<ol>/g, '');
 
+      // 9. 粗體、斜體、刪除線 (單行且底線受字詞邊界保護)
+      safe = formatMdEmphasis(safe);
+
       // 10. 段落與換行
       safe = safe.replace(/\n\n+/g, '</p><p>');
       safe = safe.replace(/\n/g, '<br>');
 
       // 10b. 先還原圖片與連結：連結標籤內可能含行內程式碼佔位符，需由下一步一併還原
       mediaPlaceholders.forEach((html, i) => {
-        safe = safe.replace(`%%%MD_MEDIA_${i}%%%`, () => html);
+        safe = safe.replace(`${P}MD_MEDIA_${i}\u0000`, () => html);
       });
 
       // 11. 還原行內程式碼
       inlineCodes.forEach((code, i) => {
-        safe = safe.replace(`%%%INLINE_CODE_${i}%%%`, () => `<code class="inline-code">${escapeHtml(code)}</code>`);
+        safe = safe.replace(`${P}INLINE_CODE_${i}\u0000`, () => `<code class="inline-code">${escapeHtml(code)}</code>`);
       });
 
       // 12. 還原圍籬程式碼區塊
@@ -3569,12 +3738,14 @@
             <pre><code>${escapeHtml(b.code)}</code></pre>
           </div>
         `;
-        safe = safe.replace(`%%%CODE_BLOCK_${i}%%%`, () => blockHtml);
+        safe = safe.replace(`${P}CODE_BLOCK_${i}\u0000`, () => blockHtml);
       });
 
       // 13. 還原表格 (連同前後的換行一起替換，避免多出空白行)
       tables.forEach((html, i) => {
-        safe = safe.replace(new RegExp(`(<br>)?%%%TABLE_${i}%%%(<br>)?`), () => html);
+        const marker = `${P}TABLE_${i}\u0000`;
+        const escapedMarker = marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        safe = safe.replace(new RegExp(`(<br>)?${escapedMarker}(<br>)?`), () => html);
       });
 
       const result = `<p>${safe}</p>`;
@@ -3595,12 +3766,6 @@
       pill.onclick = () => openFileActionSheet(rawPath, alt);
       pill.innerHTML = `<svg class="file-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg><span>${escapeHtml(alt)} (圖片載入失敗)</span>`;
       img.replaceWith(pill);
-    }
-
-    // 表格儲存格：只處理行內語法 (程式碼、連結、粗斜體、刪除線)。
-    function renderMarkdownInline(text) {
-      const html = renderMarkdown(String(text).replace(/\\\|/g, "|"));
-      return html.replace(/^<p>/, "").replace(/<\/p>$/, "");
     }
 
     function isMdTableRow(line) {

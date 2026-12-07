@@ -2030,14 +2030,14 @@ pub(crate) fn find_safe_boundary(buf: &std::collections::VecDeque<String>) -> us
         return 0;
     }
 
-    let mut in_fence = false;
+    let mut fence: Option<crate::markdown::FenceOpen> = None;
     let mut in_prompt = false;
     let mut fence_after = Vec::with_capacity(len);
     let mut prompt_after = Vec::with_capacity(len);
     // Fences inside shell output do not pair up, so a whole shell block counts as one fence.
     let mut shell_left = 0usize;
     for (i, l) in buf.iter().enumerate() {
-        if shell_left == 0 && !in_fence && l == "```text" {
+        if shell_left == 0 && fence.is_none() && l == "```text" {
             shell_left = crate::app::shell_block_len(buf.range(i..));
         }
         if shell_left > 0 {
@@ -2050,18 +2050,22 @@ pub(crate) fn find_safe_boundary(buf: &std::collections::VecDeque<String>) -> us
         }
         if in_prompt {
             if l.starts_with("  ") {
-                fence_after.push(in_fence);
+                fence_after.push(fence.is_some());
                 prompt_after.push(true);
                 continue;
             }
             in_prompt = false;
         }
-        if !in_fence && ertangle_core::parse_prompt_line(l).is_some() {
+        if fence.is_none() && ertangle_core::parse_prompt_line(l).is_some() {
             in_prompt = true;
-        } else if crate::markdown::fence(l).is_some() {
-            in_fence = !in_fence;
+        } else if let Some(open) = fence {
+            if crate::markdown::is_closing_fence(l, open) {
+                fence = None;
+            }
+        } else if let Some((open, _)) = crate::markdown::open_fence(l) {
+            fence = Some(open);
         }
-        fence_after.push(in_fence);
+        fence_after.push(fence.is_some());
         prompt_after.push(in_prompt);
     }
 
@@ -2153,8 +2157,16 @@ pub(crate) fn render_transcript_slice<'a>(
         let mut out: Vec<Line<'static>> = Vec::with_capacity(src.len());
         let mut links: Vec<markdown::LinkTarget> = Vec::new();
         let mut batch: Vec<&str> = Vec::new();
+        let mut fence: Option<markdown::FenceOpen> = None;
         for l in &src {
             let s: &str = l.as_ref();
+            if let Some(open) = fence {
+                if markdown::is_closing_fence(s, open) {
+                    fence = None;
+                }
+                batch.push(s);
+                continue;
+            }
             if let Some(line) = tool_line(s) {
                 if !batch.is_empty() {
                     let (b_lines, b_links) = markdown::Renderer::new().render_and_wrap(
@@ -2166,8 +2178,11 @@ pub(crate) fn render_transcript_slice<'a>(
                     links.extend(b_links);
                     batch.clear();
                 }
-                out.push(line);
+                out.extend(markdown::wrap_line(line, width));
             } else {
+                if let Some((open, _)) = markdown::open_fence(s) {
+                    fence = Some(open);
+                }
                 batch.push(s);
             }
         }

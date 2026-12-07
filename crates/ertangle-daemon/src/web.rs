@@ -1244,12 +1244,15 @@ mod tests {
     /// T83: Web UI Markdown image preview syntax and allowed roots for agent artifact dirs.
     #[test]
     fn web_markdown_image_syntax_and_artifact_preview() {
-        assert!(INDEX_HTML.contains("/!\\[([^\\]]*)\\]\\(([^)]+)\\)/g"));
+        assert!(INDEX_HTML.contains("function replaceRawMdMedia("));
         assert!(INDEX_HTML.contains("openFileActionSheet"));
         assert!(INDEX_HTML.contains("chat-file-pill"));
         assert!(INDEX_HTML.contains("圖片載入失敗"));
         assert!(INDEX_HTML.contains("#{1,6}"));
         assert!(INDEX_HTML.contains(r#"value="$1""#));
+        // Blockquotes match HTML-escaped `&gt;` and list bullets run before emphasis.
+        assert!(INDEX_HTML.contains("/^&gt;(?: (.*))?$/gm"));
+        assert!(INDEX_HTML.contains("function extractFencedCodeBlocks("));
 
         // Verify path validation for artifact dirs
         let tmp = ertangle_test_support::temp_dir("ertangle_test_brain")
@@ -1273,10 +1276,10 @@ mod tests {
     fn web_markdown_cache_and_safe_replacers() {
         assert!(INDEX_HTML.contains("const mdRenderCache = new Map();"));
         assert!(INDEX_HTML.contains("const MD_RENDER_CACHE_MAX = 400;"));
-        assert!(INDEX_HTML.contains("safe.replace(`%%%CODE_BLOCK_${i}%%%`, () => blockHtml)"));
+        assert!(INDEX_HTML.contains("safe.replace(`${P}CODE_BLOCK_${i}\\u0000`, () => blockHtml)"));
         assert!(INDEX_HTML
-            .contains("safe.replace(new RegExp(`(<br>)?%%%TABLE_${i}%%%(<br>)?`), () => html)"));
-        assert!(INDEX_HTML.contains("safe.replace(`%%%MD_MEDIA_${i}%%%`, () => html)"));
+            .contains("safe.replace(new RegExp(`(<br>)?${escapedMarker}(<br>)?`), () => html)"));
+        assert!(INDEX_HTML.contains("safe.replace(`${P}MD_MEDIA_${i}\\u0000`, () => html)"));
     }
 
     /// T90: Test WebSocket Origin validation.

@@ -42,15 +42,22 @@ pub struct LinkTarget {
 pub type RawLink = (usize, usize, String);
 pub type LineWithLinks = (Line<'static>, Vec<RawLink>);
 
+/// Opening fence metadata used to match a CommonMark closing fence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FenceOpen {
+    pub ch: char,
+    pub count: usize,
+}
+
 /// Line-by-line Markdown renderer.
 #[derive(Default)]
 pub struct Renderer {
-    in_fence: bool,
+    fence: Option<FenceOpen>,
 }
 
 impl Renderer {
     pub fn new() -> Self {
-        Self { in_fence: false }
+        Self { fence: None }
     }
 
     /// Render and wrap lines, returning all column-aligned link targets.
@@ -70,7 +77,7 @@ impl Renderer {
         src: &[S],
         width: usize,
     ) -> Vec<LineWithLinks> {
-        self.in_fence = false;
+        self.fence = None;
         let mut prompt_color: Option<Color> = None;
         let mut out = Vec::with_capacity(src.len());
         let mut i = 0usize;
@@ -92,7 +99,7 @@ impl Renderer {
                 prompt_color = None;
             }
 
-            if !self.in_fence {
+            if self.fence.is_none() {
                 if let Some((from, _)) = ertangle_core::parse_prompt_line(line) {
                     prompt_color = Some(if from.is_none() { PROMPT } else { PEER_PROMPT });
                     out.push(render_line_with_links(line, width));
@@ -101,9 +108,9 @@ impl Renderer {
                 }
             }
 
-            if self.in_fence {
-                if fence(line).is_some() {
-                    self.in_fence = false;
+            if let Some(open) = self.fence {
+                if is_closing_fence(line, open) {
+                    self.fence = None;
                     out.push((
                         Line::styled("  ▌ ```", Style::default().fg(CODE_BAR)),
                         Vec::new(),
@@ -117,8 +124,8 @@ impl Renderer {
                 continue;
             }
 
-            if let Some(lang) = fence(line) {
-                self.in_fence = true;
+            if let Some((open, lang)) = open_fence(line) {
+                self.fence = Some(open);
                 let label = if lang.is_empty() {
                     "code"
                 } else {
@@ -151,7 +158,7 @@ impl Renderer {
                     j += 1;
                 }
                 for tl in render_table(&block, sep_line, width) {
-                    out.push((tl, Vec::new()));
+                    out.push(tl);
                 }
                 i = j;
                 continue;
@@ -320,21 +327,22 @@ fn heading_line_with_links(
 
 fn is_hr(line: &str) -> bool {
     let t = line.trim();
-    if t.len() < 3 {
-        return false;
-    }
     let mut ch: Option<char> = None;
+    let mut count = 0usize;
     for c in t.chars() {
         if c == ' ' {
             continue;
         }
         match ch {
-            None if c == '-' || c == '*' || c == '_' => ch = Some(c),
-            Some(x) if x == c => {}
+            None if c == '-' || c == '*' || c == '_' => {
+                ch = Some(c);
+                count = 1;
+            }
+            Some(x) if x == c => count = count.saturating_add(1),
             _ => return false,
         }
     }
-    ch.is_some()
+    count >= 3
 }
 
 fn list_line_with_links(line: &str) -> Option<LineWithLinks> {
@@ -399,11 +407,30 @@ fn task_marker(rest: &str) -> (&'static str, &str) {
 // Fenced code blocks
 // ---------------------------------------------------------------------------
 
-/// Return the language tag (possibly empty) if this line is a fence (``` or ~~~).
-pub(crate) fn fence(line: &str) -> Option<String> {
+/// Parse an opening fence (3+ `` ` `` or `~`) and its optional info string.
+/// Backtick fences reject info strings containing `` ` `` (per CommonMark, those are inline code).
+pub(crate) fn open_fence(line: &str) -> Option<(FenceOpen, String)> {
     let t = line.trim_start();
-    let rest = t.strip_prefix("```").or_else(|| t.strip_prefix("~~~"))?;
-    Some(rest.trim().to_string())
+    let first = t.chars().next()?;
+    if first != '`' && first != '~' {
+        return None;
+    }
+    let count = t.chars().take_while(|&c| c == first).count();
+    if count < 3 {
+        return None;
+    }
+    let rest = t.get(count..).unwrap_or("");
+    if first == '`' && rest.contains('`') {
+        return None;
+    }
+    Some((FenceOpen { ch: first, count }, rest.trim().to_string()))
+}
+
+/// Whether `line` closes `open`: same fence character, at least as many repetitions, and no info string.
+pub(crate) fn is_closing_fence(line: &str, open: FenceOpen) -> bool {
+    let t = line.trim_start();
+    let count = t.chars().take_while(|&c| c == open.ch).count();
+    count >= open.count && t.get(count..).is_some_and(|rest| rest.trim().is_empty())
 }
 
 fn code_line(line: &str, width: usize) -> Vec<Line<'static>> {
@@ -570,7 +597,7 @@ fn truncate_spans(spans: Vec<Span<'static>>, max: usize) -> Vec<Span<'static>> {
     out
 }
 
-fn render_table<S: AsRef<str>>(rows: &[S], sep: &str, width: usize) -> Vec<Line<'static>> {
+fn render_table<S: AsRef<str>>(rows: &[S], sep: &str, width: usize) -> Vec<LineWithLinks> {
     let header = rows
         .first()
         .map_or_else(Vec::new, |r| split_row(r.as_ref()));
@@ -627,18 +654,21 @@ fn render_table<S: AsRef<str>>(rows: &[S], sep: &str, width: usize) -> Vec<Line<
 
     // Wrap inside cells when content overflows (no truncation); add a separator between data rows when any row wraps.
     let head_lines = table_row(&header, &widths, &aligns, true);
-    let body_lines: Vec<Vec<Line<'static>>> = body
+    let body_lines: Vec<Vec<LineWithLinks>> = body
         .iter()
         .map(|row| table_row(row, &widths, &aligns, false))
         .collect();
     let multiline = body_lines.iter().any(|r| r.len() > 1);
-    let mut out: Vec<Line<'static>> = head_lines.into_iter().map(|l| clip(l, width)).collect();
-    out.push(clip(table_sep(&widths), width));
+    let mut out: Vec<LineWithLinks> = head_lines
+        .into_iter()
+        .map(|l| clip_with_links(l, width))
+        .collect();
+    out.push((clip(table_sep(&widths), width), Vec::new()));
     for (i, row) in body_lines.into_iter().enumerate() {
         if multiline && i > 0 {
-            out.push(clip(table_sep(&widths), width));
+            out.push((clip(table_sep(&widths), width), Vec::new()));
         }
-        out.extend(row.into_iter().map(|l| clip(l, width)));
+        out.extend(row.into_iter().map(|l| clip_with_links(l, width)));
     }
     out
 }
@@ -653,35 +683,62 @@ fn clip(line: Line<'static>, width: usize) -> Line<'static> {
     }
 }
 
+fn clip_with_links((line, links): LineWithLinks, width: usize) -> LineWithLinks {
+    if spans_width(&line.spans) <= width {
+        return (line, links);
+    }
+    let clipped = Line::from(truncate_spans(line.spans, width));
+    let max_col = width.saturating_sub(1);
+    let kept = links
+        .into_iter()
+        .filter_map(|(s, e, u)| {
+            if s >= max_col {
+                None
+            } else {
+                Some((s, e.min(max_col), u))
+            }
+        })
+        .collect();
+    (clipped, kept)
+}
+
 /// One table row: wrap each cell to column width; returns as many lines as the tallest cell.
 fn table_row(
     cells: &[String],
     widths: &[usize],
     aligns: &[Align],
     header: bool,
-) -> Vec<Line<'static>> {
+) -> Vec<LineWithLinks> {
     let style = if header {
         Style::default().fg(HEADING).add_modifier(Modifier::BOLD)
     } else {
         Style::default()
     };
     let rule = Style::default().fg(RULE);
-    let wrapped: Vec<Vec<Line<'static>>> = widths
+    let wrapped: Vec<(Vec<Line<'static>>, Vec<LinkTarget>)> = widths
         .iter()
         .enumerate()
         .map(|(c, w)| {
             let cell = cells.get(c).map(String::as_str).unwrap_or("");
-            wrap_line(Line::from(inline(cell, style)), *w)
+            let (cell_spans, cell_links) = inline_with_links(cell, style);
+            wrap_line_with_links(Line::from(cell_spans), &cell_links, 0, *w)
         })
         .collect();
-    let height = wrapped.iter().map(Vec::len).max().unwrap_or(1).max(1);
+    let height = wrapped
+        .iter()
+        .map(|(wl, _)| wl.len())
+        .max()
+        .unwrap_or(1)
+        .max(1);
     (0..height)
         .map(|r| {
             let mut spans = Vec::new();
+            let mut row_links: Vec<RawLink> = Vec::new();
+            let mut col_x = 0usize;
             for (c, w) in widths.iter().enumerate() {
                 let cell_spans = wrapped
                     .get(c)
-                    .and_then(|wc| wc.get(r))
+                    .and_then(|(wc, _)| wc.get(r))
                     .map(|l| l.spans.clone())
                     .unwrap_or_default();
                 let cw = spans_width(&cell_spans);
@@ -692,17 +749,33 @@ fn table_row(
                     Align::Center => (pad / 2, pad - pad / 2),
                 };
                 spans.push(Span::styled("│ ", rule));
+                col_x = col_x.saturating_add(2);
                 if left > 0 {
                     spans.push(Span::raw(" ".repeat(left)));
+                    col_x = col_x.saturating_add(left);
+                }
+                if let Some((_, cell_targets)) = wrapped.get(c) {
+                    for t in cell_targets {
+                        if t.line == r {
+                            row_links.push((
+                                col_x.saturating_add(t.col_start),
+                                col_x.saturating_add(t.col_end),
+                                t.url.clone(),
+                            ));
+                        }
+                    }
                 }
                 spans.extend(cell_spans);
+                col_x = col_x.saturating_add(cw);
                 if right > 0 {
                     spans.push(Span::raw(" ".repeat(right)));
+                    col_x = col_x.saturating_add(right);
                 }
                 spans.push(Span::styled(" ", rule));
+                col_x = col_x.saturating_add(1);
             }
             spans.push(Span::styled("│", rule));
-            Line::from(spans)
+            (Line::from(spans), row_links)
         })
         .collect()
 }
@@ -719,6 +792,145 @@ fn table_sep(widths: &[usize]) -> Line<'static> {
 // ---------------------------------------------------------------------------
 // Inline styles
 // ---------------------------------------------------------------------------
+
+/// Find the matching closing run of `tick_count` backticks in `after`, returning its byte offset.
+fn find_closing_backticks(after: &str, tick_count: usize) -> Option<usize> {
+    let bytes = after.as_bytes();
+    let mut j = 0usize;
+    while j < bytes.len() {
+        if bytes.get(j) == Some(&b'`') {
+            let start = j;
+            while bytes.get(j) == Some(&b'`') {
+                j = j.saturating_add(1);
+            }
+            if j.saturating_sub(start) == tick_count {
+                return Some(start);
+            }
+        } else {
+            j = j.saturating_add(1);
+        }
+    }
+    None
+}
+
+/// Find a closing inline delimiter (e.g. `**`, `__`, `~~`, `*`, `_`) while skipping
+/// backslash escapes and inline code spans. When `word_boundary` is true (for `_`/`__`),
+/// the closing delimiter must not be immediately followed by an alphanumeric character.
+fn find_closing_delim(after: &str, delim: &str, word_boundary: bool) -> Option<usize> {
+    let mut j = 0usize;
+    while j < after.len() {
+        let Some(slice) = after.get(j..) else {
+            break;
+        };
+        if slice.starts_with('\\') && slice.len() > 1 {
+            if let Some(ch) = slice.get(1..).and_then(|s| s.chars().next()) {
+                j = j.saturating_add(1).saturating_add(ch.len_utf8());
+                continue;
+            }
+        }
+        if slice.starts_with('`') {
+            let ticks = slice.bytes().take_while(|&b| b == b'`').count();
+            if let Some(after_ticks) = slice.get(ticks..) {
+                if let Some(end) = find_closing_backticks(after_ticks, ticks) {
+                    j = j
+                        .saturating_add(ticks)
+                        .saturating_add(end)
+                        .saturating_add(ticks);
+                    continue;
+                }
+            }
+        }
+        if slice.starts_with(delim) && j > 0 {
+            let next_ok = if word_boundary {
+                slice
+                    .get(delim.len()..)
+                    .and_then(|s| s.chars().next())
+                    .is_none_or(|c| !c.is_alphanumeric() && c != '_')
+            } else {
+                true
+            };
+            if next_ok {
+                return Some(j);
+            }
+        }
+        let Some(ch) = slice.chars().next() else {
+            break;
+        };
+        j = j.saturating_add(ch.len_utf8());
+    }
+    None
+}
+
+/// Parse `[label](url)` at the start of `rest`, respecting backticks/escapes in `label`
+/// and balanced parentheses in `url`. Returns `(label, url, total_consumed_bytes)`.
+fn parse_inline_link(rest: &str) -> Option<(&str, &str, usize)> {
+    let after_open = rest.strip_prefix('[')?;
+    let mut j = 0usize;
+    let mut close_bracket = None;
+    while j < after_open.len() {
+        let slice = after_open.get(j..)?;
+        if slice.starts_with('\\') && slice.len() > 1 {
+            if let Some(ch) = slice.get(1..).and_then(|s| s.chars().next()) {
+                j = j.saturating_add(1).saturating_add(ch.len_utf8());
+                continue;
+            }
+        }
+        if slice.starts_with('`') {
+            let ticks = slice.bytes().take_while(|&b| b == b'`').count();
+            if let Some(after_ticks) = slice.get(ticks..) {
+                if let Some(end) = find_closing_backticks(after_ticks, ticks) {
+                    j = j
+                        .saturating_add(ticks)
+                        .saturating_add(end)
+                        .saturating_add(ticks);
+                    continue;
+                }
+            }
+        }
+        if slice.starts_with("](") {
+            close_bracket = Some(j);
+            break;
+        }
+        if slice.starts_with(']') {
+            return None;
+        }
+        let ch = slice.chars().next()?;
+        j = j.saturating_add(ch.len_utf8());
+    }
+    let close = close_bracket?;
+    let label = after_open.get(..close)?;
+    let url_start = after_open.get(close.saturating_add(2)..)?;
+    let mut depth = 0usize;
+    let mut k = 0usize;
+    let mut close_paren = None;
+    while k < url_start.len() {
+        let slice = url_start.get(k..)?;
+        if slice.starts_with('\\') && slice.len() > 1 {
+            if let Some(ch) = slice.get(1..).and_then(|s| s.chars().next()) {
+                k = k.saturating_add(1).saturating_add(ch.len_utf8());
+                continue;
+            }
+        }
+        let ch = slice.chars().next()?;
+        match ch {
+            '(' => depth = depth.saturating_add(1),
+            ')' => {
+                if depth == 0 {
+                    close_paren = Some(k);
+                    break;
+                }
+                depth = depth.saturating_sub(1);
+            }
+            _ => {}
+        }
+        k = k.saturating_add(ch.len_utf8());
+    }
+    let paren = close_paren?;
+    let url = url_start.get(..paren)?;
+    // Total bytes: '[' (1) + label (close) + "](" (2) + url (paren) + ')' (1)
+    let consumed = close.saturating_add(paren).saturating_add(4);
+    Some((label, url, consumed))
+}
 
 /// Parse inline Markdown (bold, italic, strikethrough, code, links), returning `(styled_spans, link_column_spans)`.
 pub fn inline_with_links(
@@ -757,77 +969,129 @@ pub fn inline_with_links(
     }
 
     while i < len {
-        let rest = &text[i..];
+        let Some(rest) = text.get(i..) else {
+            break;
+        };
+        let prev_is_word = text
+            .get(..i)
+            .and_then(|s| s.chars().next_back())
+            .is_some_and(|c| c.is_alphanumeric() || c == '_');
 
         if rest.starts_with('\\') && rest.len() > 1 {
-            if let Some(ch) = rest[1..].chars().next() {
+            if let Some(ch) = rest.get(1..).and_then(|s| s.chars().next()) {
                 buf.push(ch);
-                i += 1 + ch.len_utf8();
+                i = i.saturating_add(1).saturating_add(ch.len_utf8());
                 continue;
             }
         }
 
-        if rest.starts_with("**") || rest.starts_with("__") {
-            let m = &rest[..2];
-            if let Some(end) = rest[2..].find(m) {
-                flush_buf!();
-                push_nested!(&rest[2..2 + end], Modifier::BOLD);
-                i += 2 + end + 2;
-                continue;
-            }
-        }
-
-        if let Some(after) = rest.strip_prefix("~~") {
-            if let Some(end) = after.find("~~") {
-                flush_buf!();
-                push_nested!(&after[..end], Modifier::CROSSED_OUT);
-                i += 2 + end + 2;
-                continue;
-            }
-        }
-
-        if let Some(after) = rest.strip_prefix('`') {
-            if let Some(end) = after.find('`') {
-                flush_buf!();
-                let content = &after[..end];
-                cur_col += content.width();
-                spans.push(Span::styled(
-                    content.to_string(),
-                    Style::default().fg(CODE_FG).bg(CODE_BG),
-                ));
-                i += 1 + end + 1;
-                continue;
-            }
-        }
-
-        if rest.starts_with('[') {
-            if let Some(close) = rest.find("](") {
-                if let Some(paren) = rest[close + 2..].find(')') {
+        if let Some(after) = rest.strip_prefix("**") {
+            if let Some(end) = find_closing_delim(after, "**", false) {
+                if let Some(inner) = after.get(..end) {
                     flush_buf!();
-                    let label = &rest[1..close];
-                    let url = &rest[close + 2..close + 2 + paren];
-                    let link_style = base.fg(LINK).add_modifier(Modifier::UNDERLINED);
-                    let display_text = if label.is_empty() { url } else { label };
-                    let w = display_text.width();
-                    let col_start = cur_col;
-                    let col_end = cur_col + w;
-                    cur_col += w;
-                    spans.push(Span::styled(display_text.to_string(), link_style));
-                    links.push((col_start, col_end, url.to_string()));
-                    i += close + 2 + paren + 1;
+                    push_nested!(inner, Modifier::BOLD);
+                    i = i.saturating_add(4).saturating_add(end);
                     continue;
                 }
             }
         }
 
-        if rest.starts_with('*') || rest.starts_with('_') {
-            let m = &rest[..1];
-            if let Some(end) = rest[1..].find(m) {
-                if end > 0 {
+        if !prev_is_word {
+            if let Some(after) = rest.strip_prefix("__") {
+                if let Some(end) = find_closing_delim(after, "__", true) {
+                    if let Some(inner) = after.get(..end) {
+                        flush_buf!();
+                        push_nested!(inner, Modifier::BOLD);
+                        i = i.saturating_add(4).saturating_add(end);
+                        continue;
+                    }
+                }
+            }
+        }
+
+        if let Some(after) = rest.strip_prefix("~~") {
+            if let Some(end) = find_closing_delim(after, "~~", false) {
+                if let Some(inner) = after.get(..end) {
                     flush_buf!();
-                    push_nested!(&rest[1..1 + end], Modifier::ITALIC);
-                    i += 1 + end + 1;
+                    push_nested!(inner, Modifier::CROSSED_OUT);
+                    i = i.saturating_add(4).saturating_add(end);
                     continue;
+                }
+            }
+        }
+
+        if rest.starts_with('`') {
+            let ticks = rest.bytes().take_while(|&b| b == b'`').count();
+            if let Some(after) = rest.get(ticks..) {
+                if let Some(end) = find_closing_backticks(after, ticks) {
+                    if let Some(raw_content) = after.get(..end) {
+                        flush_buf!();
+                        // Per CommonMark, strip a single leading and trailing space if both exist and content isn't all spaces.
+                        let content = if raw_content.len() >= 2
+                            && raw_content.starts_with(' ')
+                            && raw_content.ends_with(' ')
+                            && raw_content.bytes().any(|b| b != b' ')
+                        {
+                            raw_content
+                                .get(1..raw_content.len().saturating_sub(1))
+                                .unwrap_or(raw_content)
+                        } else {
+                            raw_content
+                        };
+                        cur_col = cur_col.saturating_add(content.width());
+                        spans.push(Span::styled(
+                            content.to_string(),
+                            Style::default().fg(CODE_FG).bg(CODE_BG),
+                        ));
+                        i = i
+                            .saturating_add(ticks)
+                            .saturating_add(end)
+                            .saturating_add(ticks);
+                        continue;
+                    }
+                }
+            }
+        }
+
+        if let Some((label, url, consumed)) = parse_inline_link(rest) {
+            flush_buf!();
+            let link_style = base.fg(LINK).add_modifier(Modifier::UNDERLINED);
+            let col_start = cur_col;
+            if label.is_empty() {
+                let w = url.width();
+                cur_col = cur_col.saturating_add(w);
+                spans.push(Span::styled(url.to_string(), link_style));
+            } else {
+                let inner = inline(label, link_style);
+                let w = spans_width(&inner);
+                cur_col = cur_col.saturating_add(w);
+                spans.extend(inner);
+            }
+            links.push((col_start, cur_col, url.to_string()));
+            i = i.saturating_add(consumed);
+            continue;
+        }
+
+        if let Some(after) = rest.strip_prefix('*') {
+            if let Some(end) = find_closing_delim(after, "*", false) {
+                if let Some(inner) = after.get(..end) {
+                    flush_buf!();
+                    push_nested!(inner, Modifier::ITALIC);
+                    i = i.saturating_add(2).saturating_add(end);
+                    continue;
+                }
+            }
+        }
+
+        if !prev_is_word {
+            if let Some(after) = rest.strip_prefix('_') {
+                if let Some(end) = find_closing_delim(after, "_", true) {
+                    if let Some(inner) = after.get(..end) {
+                        flush_buf!();
+                        push_nested!(inner, Modifier::ITALIC);
+                        i = i.saturating_add(2).saturating_add(end);
+                        continue;
+                    }
                 }
             }
         }
@@ -836,7 +1100,7 @@ pub fn inline_with_links(
             break;
         };
         buf.push(ch);
-        i += ch.len_utf8();
+        i = i.saturating_add(ch.len_utf8());
     }
 
     if !buf.is_empty() {
@@ -895,8 +1159,22 @@ pub fn wrap_line_with_links(
                 .position(|(s, e, _)| orig_col >= *s && orig_col < *e);
 
             if let Some(l_idx) = matching_link_idx {
-                if active_link.is_none() {
-                    active_link = Some((l_idx, cur_w));
+                match active_link {
+                    Some((prev_idx, w_start)) if prev_idx != l_idx => {
+                        targets.push(LinkTarget {
+                            line: start_line_idx + out.len(),
+                            col_start: w_start,
+                            col_end: cur_w,
+                            url: line_links
+                                .get(prev_idx)
+                                .map_or_else(String::new, |l| l.2.clone()),
+                        });
+                        active_link = Some((l_idx, cur_w));
+                    }
+                    None => {
+                        active_link = Some((l_idx, cur_w));
+                    }
+                    Some(_) => {}
                 }
             } else if let Some((l_idx, w_start)) = active_link.take() {
                 targets.push(LinkTarget {
@@ -1160,7 +1438,7 @@ mod tests {
         assert_eq!(fg(&out[1], "# not heading"), Some(PROMPT));
         assert_eq!(fg(&out[2], "- not bullet"), Some(PROMPT));
         assert_eq!(fg(&out[3], "  "), Some(PROMPT));
-        assert!(!r.in_fence);
+        assert!(r.fence.is_none());
         assert_eq!(fg(&out[5], "after blank"), Some(PROMPT));
         assert_eq!(fg(&out[6], "assistant reply"), None);
     }
@@ -1300,5 +1578,81 @@ mod tests {
         assert_eq!(contents(&out[0]).join(""), "abcd");
         assert_eq!(contents(&out[1]).join(""), "ef");
         assert_eq!(out[1].spans[0].style.fg, Some(LINK));
+    }
+
+    #[test]
+    fn snake_case_identifiers_are_not_mangled_by_underscores() {
+        let spans = inline(
+            "call foo_bar_baz and mcp__ertangle__send plus _italic_ and __bold__",
+            Style::default(),
+        );
+        let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(
+            text,
+            "call foo_bar_baz and mcp__ertangle__send plus italic and bold"
+        );
+        assert!(spans
+            .iter()
+            .any(|s| s.content == "italic" && s.style.add_modifier.contains(Modifier::ITALIC)));
+        assert!(spans
+            .iter()
+            .any(|s| s.content == "bold" && s.style.add_modifier.contains(Modifier::BOLD)));
+    }
+
+    #[test]
+    fn nested_and_mismatched_fences_close_properly() {
+        let mut r = Renderer::new();
+        let src = plain("````markdown\n```rust\nlet x = 1;\n```\n~~~\n````\nafter");
+        let out = r.render(&src, 80);
+        // open(````) + 4 code lines + close(````) + after = 7 lines
+        assert_eq!(out.len(), 7, "lines: {out:?}");
+        assert_eq!(out[1].spans.last().unwrap().style.bg, Some(CODE_BG));
+        assert_eq!(out[4].spans.last().unwrap().style.bg, Some(CODE_BG));
+        assert_eq!(contents(&out[6]).join(""), "after");
+    }
+
+    #[test]
+    fn inline_multi_backticks_bold_with_code_and_balanced_link_urls() {
+        let (spans, links) = inline_with_links(
+            "`` `x` `` **a `**` b** [**bold**](https://en.wikipedia.org/wiki/Rust_(lang))",
+            Style::default(),
+        );
+        let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text, "`x` a ** b bold");
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].2, "https://en.wikipedia.org/wiki/Rust_(lang)");
+        assert!(spans.iter().any(|s| s.content == "bold"
+            && s.style
+                .add_modifier
+                .contains(Modifier::BOLD | Modifier::UNDERLINED)));
+    }
+
+    #[test]
+    fn adjacent_links_preserve_distinct_urls() {
+        let mut r = Renderer::new();
+        let src = plain("[a](https://one)[b](https://two)");
+        let (_, links) = r.render_and_wrap(&src, 80, 0);
+        assert_eq!(links.len(), 2);
+        assert_eq!(links[0].url, "https://one");
+        assert_eq!(links[1].url, "https://two");
+        assert_eq!((links[0].col_start, links[0].col_end), (0, 1));
+        assert_eq!((links[1].col_start, links[1].col_end), (1, 2));
+    }
+
+    #[test]
+    fn hr_requires_at_least_three_markers() {
+        assert!(!is_hr("- -"));
+        assert!(is_hr("- - -"));
+        assert!(is_hr("---"));
+    }
+
+    #[test]
+    fn table_cells_preserve_clickable_links() {
+        let mut r = Renderer::new();
+        let src = plain("| col |\n|-----|\n| [doc](https://example.com) |");
+        let (_, links) = r.render_and_wrap(&src, 80, 0);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].line, 2);
+        assert_eq!(links[0].url, "https://example.com");
     }
 }

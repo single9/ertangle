@@ -1106,6 +1106,34 @@ fn tool_lines_are_not_mangled_by_markdown() {
 }
 
 #[test]
+fn tool_like_lines_inside_code_fence_do_not_break_fence_state() {
+    let lines = [
+        "```text".to_string(),
+        "▸ fake tool inside code".to_string(),
+        "  ✓ fake ok inside code".to_string(),
+        "```".to_string(),
+        "**bold after**".to_string(),
+    ];
+    let (rendered, _) = crate::draw::render_transcript_slice(
+        lines.iter(),
+        false,
+        &crate::app::TranscriptFilter::default(),
+        &[],
+        80,
+        0,
+    );
+    let plain: Vec<String> = rendered
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    // After closing fence, **bold after** must be rendered as Markdown bold (stripped of **), not trapped in a new fence.
+    assert!(
+        plain.last().is_some_and(|l| l == "bold after"),
+        "expected bold after fence, got: {plain:?}"
+    );
+}
+
+#[test]
 fn space_menu_tree_has_session_and_git_groups() {
     let (_, root) = crate::menu::menu_items(&[]).unwrap();
     assert!(root.iter().any(|i| i.key == 's') && root.iter().any(|i| i.key == 'g'));
