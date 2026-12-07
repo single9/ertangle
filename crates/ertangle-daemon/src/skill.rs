@@ -15,7 +15,12 @@ pub fn skill_body() -> &'static str {
     }
 }
 
+/// All supported install targets, in deterministic display order.
+pub const SKILL_TARGETS: [&str; 4] = ["claude", "agents", "codex", "opencode"];
+
 /// Install target: `claude` -> `.claude/skills`, `agents` -> `.agents/skills`, `codex` -> `.codex/skills`.
+///
+/// `opencode` is scope-dependent and therefore only handled by [`skill_path_in`].
 pub fn target_dir(target: &str) -> Option<&'static str> {
     match target {
         "claude" => Some(".claude/skills"),
@@ -25,17 +30,55 @@ pub fn target_dir(target: &str) -> Option<&'static str> {
     }
 }
 
+/// Skills directory for `target`; `global` selects the home-relative layout (`opencode` only differs).
+fn target_skills_dir(target: &str, global: bool) -> Option<&'static str> {
+    match target {
+        "opencode" if global => Some(".config/opencode/skills"),
+        "opencode" => Some(".opencode/skills"),
+        other => target_dir(other),
+    }
+}
+
+/// Directory whose existence marks `target` as installed under `base`.
+fn target_presence_dir(target: &str, global: bool) -> Option<&'static str> {
+    match target {
+        "claude" => Some(".claude"),
+        "agents" => Some(".agents"),
+        "codex" => Some(".codex"),
+        "opencode" if global => Some(".config/opencode"),
+        "opencode" => Some(".opencode"),
+        _ => None,
+    }
+}
+
+/// Targets whose presence directory exists under `base`, in [`SKILL_TARGETS`] order.
+pub fn detect_targets(base: &Path, global: bool) -> Vec<&'static str> {
+    SKILL_TARGETS
+        .iter()
+        .copied()
+        .filter(|target| {
+            target_presence_dir(target, global).is_some_and(|dir| base.join(dir).exists())
+        })
+        .collect()
+}
+
 /// Full path to `SKILL.md`; `base` is the home directory (global) or project root (project).
-pub fn skill_path(base: &Path, target: &str) -> Option<PathBuf> {
+pub fn skill_path_in(base: &Path, target: &str, global: bool) -> Option<PathBuf> {
     Some(
-        base.join(target_dir(target)?)
+        base.join(target_skills_dir(target, global)?)
             .join(SKILL_NAME)
             .join("SKILL.md"),
     )
 }
 
-pub fn install(base: &Path, target: &str) -> std::io::Result<PathBuf> {
-    let path = skill_path(base, target).ok_or_else(|| {
+/// Project-scoped [`skill_path_in`] wrapper (kept for compatibility).
+pub fn skill_path(base: &Path, target: &str) -> Option<PathBuf> {
+    skill_path_in(base, target, false)
+}
+
+/// Install the skill for `target`; `global` selects the home-relative layout.
+pub fn install_scoped(base: &Path, target: &str, global: bool) -> std::io::Result<PathBuf> {
+    let path = skill_path_in(base, target, global).ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "unknown skill target")
     })?;
     if let Some(dir) = path.parent() {
@@ -45,12 +88,18 @@ pub fn install(base: &Path, target: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// Legacy skill directory name (`termade-ade`); compatibility layer retained until v1.0.
-const LEGACY_SKILL_NAME: &str = "termade-ade";
+/// Project-scoped [`install_scoped`] wrapper (kept for compatibility).
+pub fn install(base: &Path, target: &str) -> std::io::Result<PathBuf> {
+    install_scoped(base, target, false)
+}
 
-/// Removes installed skill directory (including legacy `termade-ade`); returns `Ok(None)` if neither existed.
-pub fn uninstall(base: &Path, target: &str) -> std::io::Result<Option<PathBuf>> {
-    let root = base.join(target_dir(target).ok_or_else(|| {
+/// Remove the skill for `target`; `global` selects the home-relative layout.
+pub fn uninstall_scoped(
+    base: &Path,
+    target: &str,
+    global: bool,
+) -> std::io::Result<Option<PathBuf>> {
+    let root = base.join(target_skills_dir(target, global).ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "unknown skill target")
     })?);
     let mut removed = None;
@@ -62,6 +111,14 @@ pub fn uninstall(base: &Path, target: &str) -> std::io::Result<Option<PathBuf>> 
         }
     }
     Ok(removed)
+}
+
+/// Legacy skill directory name (`termade-ade`); compatibility layer retained until v1.0.
+const LEGACY_SKILL_NAME: &str = "termade-ade";
+
+/// Project-scoped [`uninstall_scoped`] wrapper (kept for compatibility).
+pub fn uninstall(base: &Path, target: &str) -> std::io::Result<Option<PathBuf>> {
+    uninstall_scoped(base, target, false)
 }
 
 #[cfg(test)]
@@ -82,6 +139,7 @@ mod tests {
             ("claude", ".claude/skills/ertangle-ade/SKILL.md"),
             ("agents", ".agents/skills/ertangle-ade/SKILL.md"),
             ("codex", ".codex/skills/ertangle-ade/SKILL.md"),
+            ("opencode", ".opencode/skills/ertangle-ade/SKILL.md"),
         ] {
             let p = install(&t, target).unwrap();
             assert_eq!(p, t.join(rel));
@@ -109,9 +167,101 @@ mod tests {
             skill_path(base, "codex"),
             Some(base.join(".codex/skills/ertangle-ade/SKILL.md"))
         );
+        assert_eq!(
+            skill_path(base, "opencode"),
+            Some(base.join(".opencode/skills/ertangle-ade/SKILL.md"))
+        );
         assert_eq!(skill_path(base, "unknown"), None);
         assert_eq!(skill_path(base, ""), None);
         assert!(uninstall(base, "unknown").is_err());
+    }
+
+    #[test]
+    fn scoped_paths_use_opencode_global_layout() {
+        let base = Path::new("/tmp/test_dir");
+        assert_eq!(
+            skill_path_in(base, "opencode", true),
+            Some(base.join(".config/opencode/skills/ertangle-ade/SKILL.md"))
+        );
+        assert_eq!(
+            skill_path_in(base, "claude", true),
+            Some(base.join(".claude/skills/ertangle-ade/SKILL.md"))
+        );
+        assert_eq!(
+            skill_path_in(base, "agents", true),
+            Some(base.join(".agents/skills/ertangle-ade/SKILL.md"))
+        );
+        assert_eq!(
+            skill_path_in(base, "codex", true),
+            Some(base.join(".codex/skills/ertangle-ade/SKILL.md"))
+        );
+        assert_eq!(skill_path_in(base, "unknown", true), None);
+        assert_eq!(
+            skill_path_in(base, "opencode", false),
+            Some(base.join(".opencode/skills/ertangle-ade/SKILL.md"))
+        );
+    }
+
+    #[test]
+    fn detect_targets_uses_presence_dirs_in_order() {
+        let base = ertangle_test_support::temp_dir("skill-detect");
+        assert!(detect_targets(&base, false).is_empty());
+        assert!(detect_targets(&base, true).is_empty());
+
+        std::fs::create_dir_all(base.join(".codex")).unwrap();
+        std::fs::create_dir_all(base.join(".agents")).unwrap();
+        std::fs::create_dir_all(base.join(".opencode")).unwrap();
+        assert_eq!(
+            detect_targets(&base, false),
+            vec!["agents", "codex", "opencode"]
+        );
+        // Global uses `.config/opencode`, so the project `.opencode` is ignored.
+        assert_eq!(detect_targets(&base, true), vec!["agents", "codex"]);
+
+        std::fs::create_dir_all(base.join(".config/opencode")).unwrap();
+        std::fs::create_dir_all(base.join(".claude")).unwrap();
+        assert_eq!(
+            detect_targets(&base, true),
+            vec!["claude", "agents", "codex", "opencode"]
+        );
+    }
+
+    #[test]
+    fn scoped_install_and_uninstall() {
+        let base = ertangle_test_support::temp_dir("skill-scoped");
+        let path = install_scoped(&base, "opencode", true).unwrap();
+        assert_eq!(
+            path,
+            base.join(".config/opencode/skills/ertangle-ade/SKILL.md")
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SKILL_MD);
+        assert_eq!(
+            uninstall_scoped(&base, "opencode", true).unwrap(),
+            Some(base.join(".config/opencode/skills/ertangle-ade"))
+        );
+        assert_eq!(uninstall_scoped(&base, "opencode", true).unwrap(), None);
+
+        let project_path = install_scoped(&base, "opencode", false).unwrap();
+        assert_eq!(
+            project_path,
+            base.join(".opencode/skills/ertangle-ade/SKILL.md")
+        );
+        assert!(uninstall_scoped(&base, "opencode", false)
+            .unwrap()
+            .is_some());
+    }
+
+    #[test]
+    fn scoped_unknown_target_errors() {
+        let base = ertangle_test_support::temp_dir("skill-unknown");
+        assert_eq!(
+            install_scoped(&base, "bogus", false).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            uninstall_scoped(&base, "bogus", true).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
     }
 
     #[test]

@@ -550,26 +550,62 @@ enum Cmd {
 pub(crate) enum SkillCmd {
     /// 把 ertangle-ade skill 安裝到 agent 的 skills 目錄
     Install {
-        /// 目標 agent：claude (.claude/skills)、agents (.agents/skills)、codex (.codex/skills)
-        #[arg(long, default_value = "claude", value_parser = ["claude", "agents", "codex"])]
-        target: String,
+        /// 目標 agent (可重複或逗號分隔)：claude、agents、codex、opencode，或 all
+        #[arg(
+            long = "target",
+            visible_alias = "targets",
+            short = 't',
+            value_delimiter = ',',
+            value_parser = ["claude", "agents", "codex", "opencode", "all"],
+            help = ertangle_core::tr_noop!("目標 agent (可重複或逗號分隔)：claude、agents、codex、opencode，或 all")
+        )]
+        targets: Vec<String>,
+        /// 安裝到所有偵測到的目標 (若未偵測到則安裝到全部)
+        #[arg(
+            long,
+            conflicts_with = "targets",
+            help = ertangle_core::tr_noop!("安裝到所有偵測到的目標 (若未偵測到則安裝到全部)")
+        )]
+        all: bool,
         /// 安裝到家目錄 (所有專案共用)
-        #[arg(long, conflicts_with = "project")]
+        #[arg(
+            long,
+            conflicts_with = "project",
+            help = ertangle_core::tr_noop!("安裝到家目錄 (所有專案共用)")
+        )]
         global: bool,
         /// 安裝到目前專案 (預設)
-        #[arg(long)]
+        #[arg(long, help = ertangle_core::tr_noop!("安裝到目前專案 (預設)"))]
         project: bool,
     },
     /// 移除已安裝的 ertangle-ade skill
     Uninstall {
-        /// 目標 agent：claude、agents、codex
-        #[arg(long, default_value = "claude", value_parser = ["claude", "agents", "codex"])]
-        target: String,
+        /// 目標 agent (可重複或逗號分隔)：claude、agents、codex、opencode，或 all
+        #[arg(
+            long = "target",
+            visible_alias = "targets",
+            short = 't',
+            value_delimiter = ',',
+            value_parser = ["claude", "agents", "codex", "opencode", "all"],
+            help = ertangle_core::tr_noop!("目標 agent (可重複或逗號分隔)：claude、agents、codex、opencode，或 all")
+        )]
+        targets: Vec<String>,
+        /// 從所有偵測到的目標移除 (若未偵測到則從全部移除)
+        #[arg(
+            long,
+            conflicts_with = "targets",
+            help = ertangle_core::tr_noop!("從所有偵測到的目標移除 (若未偵測到則從全部移除)")
+        )]
+        all: bool,
         /// 從家目錄移除
-        #[arg(long, conflicts_with = "project")]
+        #[arg(
+            long,
+            conflicts_with = "project",
+            help = ertangle_core::tr_noop!("從家目錄移除")
+        )]
         global: bool,
         /// 從目前專案移除 (預設)
-        #[arg(long)]
+        #[arg(long, help = ertangle_core::tr_noop!("從目前專案移除 (預設)"))]
         project: bool,
     },
     /// 印出內嵌的 SKILL.md
@@ -909,5 +945,64 @@ mod keep_awake_cli_tests {
             prune.cmd,
             Some(Cmd::Prune { project: Some(ref p) }) if p == "/tmp/c"
         ));
+    }
+
+    #[test]
+    fn skill_targets_accept_repeat_comma_and_all() {
+        let multi = Cli::try_parse_from([
+            "ertangle",
+            "skill",
+            "install",
+            "-t",
+            "claude,codex",
+            "--target",
+            "agents",
+        ])
+        .unwrap();
+        assert!(matches!(
+            multi.cmd,
+            Some(Cmd::Skill {
+                cmd: SkillCmd::Install { ref targets, all: false, .. }
+            }) if targets == &["claude", "codex", "agents"]
+        ));
+
+        let aliased =
+            Cli::try_parse_from(["ertangle", "skill", "uninstall", "--targets", "opencode"])
+                .unwrap();
+        assert!(matches!(
+            aliased.cmd,
+            Some(Cmd::Skill {
+                cmd: SkillCmd::Uninstall { ref targets, .. }
+            }) if targets == &["opencode"]
+        ));
+
+        let all = Cli::try_parse_from(["ertangle", "skill", "install", "--all"]).unwrap();
+        assert!(matches!(
+            all.cmd,
+            Some(Cmd::Skill {
+                cmd: SkillCmd::Install {
+                    all: true,
+                    ref targets,
+                    ..
+                }
+            }) if targets.is_empty()
+        ));
+
+        let default = Cli::try_parse_from(["ertangle", "skill", "install"]).unwrap();
+        assert!(matches!(
+            default.cmd,
+            Some(Cmd::Skill {
+                cmd: SkillCmd::Install {
+                    all: false,
+                    ref targets,
+                    ..
+                }
+            }) if targets.is_empty()
+        ));
+
+        assert!(
+            Cli::try_parse_from(["ertangle", "skill", "install", "--all", "-t", "claude"]).is_err()
+        );
+        assert!(Cli::try_parse_from(["ertangle", "skill", "install", "-t", "bogus"]).is_err());
     }
 }
