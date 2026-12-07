@@ -31,4 +31,4 @@ Status: done
 - `ertangle skill install --global --target claude,opencode` 只安裝到指定目標。
 - 互動終端機直接執行 `ertangle skill install` 會列出偵測到的 agent 並可選「全部」。
 - TUI `:skill install` 未提供目標時顯示 picker，選取後安裝並顯示結果。
-- 新增路径、偵測、選擇邏輯的單元測試；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`make pre-commit` 通過。
+- 新增路徑、偵測、選擇邏輯的單元測試；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`make pre-commit` 通過。

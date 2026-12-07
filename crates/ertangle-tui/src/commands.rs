@@ -2126,10 +2126,42 @@ fn percent_encode(s: &str) -> String {
     out
 }
 
+/// Supported `:skill` subcommands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SkillAction {
+    Install,
+    Uninstall,
+    Show,
+}
+
+impl std::str::FromStr for SkillAction {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "install" => Ok(Self::Install),
+            "uninstall" => Ok(Self::Uninstall),
+            "show" => Ok(Self::Show),
+            _ => bail!("{}", skill_usage()),
+        }
+    }
+}
+
+impl std::fmt::Display for SkillAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = match self {
+            Self::Install => "install",
+            Self::Uninstall => "uninstall",
+            Self::Show => "show",
+        };
+        f.write_str(s)
+    }
+}
+
 /// Parsed `:skill` arguments shared by the command and tests.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct SkillArgs {
-    pub action: String,
+    pub action: SkillAction,
     /// Explicit targets, or `all` when the user asked for every detected target.
     pub targets: Vec<String>,
     pub global: bool,
@@ -2141,36 +2173,44 @@ fn skill_usage() -> String {
     tr!("用法：:skill [install|uninstall|show] [claude|agents|codex|opencode|all]... [global|project]")
 }
 
+fn parse_skill_target_word(
+    word: &str,
+    action: SkillAction,
+    targets: &mut Vec<String>,
+) -> Result<()> {
+    for token in word.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+        let is_all = token == "all";
+        if is_all && action == SkillAction::Show {
+            bail!("{}", skill_usage());
+        }
+        if !is_all && !ertangle_daemon::skill::SKILL_TARGETS.contains(&token) {
+            bail!("{}", skill_usage());
+        }
+        if !targets.iter().any(|target| target == token) {
+            targets.push(token.to_string());
+        }
+    }
+    Ok(())
+}
+
 /// Parse `:skill` arguments; targets may repeat, be comma-delimited, or be `all`.
 pub(crate) fn parse_skill_args(rest: &str) -> Result<SkillArgs> {
     let mut words = rest.split_whitespace();
-    let action = words.next().unwrap_or("show").to_string();
-    if !matches!(action.as_str(), "install" | "uninstall" | "show") {
-        bail!("{}", skill_usage());
-    }
+    let action = words
+        .next()
+        .map(str::parse::<SkillAction>)
+        .transpose()?
+        .unwrap_or(SkillAction::Show);
     let mut targets: Vec<String> = Vec::new();
     let mut global = false;
     for word in words {
         match word {
             "global" | "--global" => global = true,
             "project" | "--project" => global = false,
-            _ => {
-                for token in word.split(',').map(str::trim).filter(|t| !t.is_empty()) {
-                    if token == "all" && action == "show" {
-                        bail!("{}", skill_usage());
-                    }
-                    if token == "all" || ertangle_daemon::skill::SKILL_TARGETS.contains(&token) {
-                        if !targets.iter().any(|target| target == token) {
-                            targets.push(token.to_string());
-                        }
-                    } else {
-                        bail!("{}", skill_usage());
-                    }
-                }
-            }
+            _ => parse_skill_target_word(word, action, &mut targets)?,
         }
     }
-    let needs_picker = action != "show" && targets.is_empty();
+    let needs_picker = action != SkillAction::Show && targets.is_empty();
     Ok(SkillArgs {
         action,
         targets,
@@ -2188,35 +2228,6 @@ fn skill_base(app: &App, global: bool) -> Result<std::path::PathBuf> {
     } else {
         Ok(std::path::PathBuf::from(&app.home_project))
     }
-}
-
-/// Expand `all` into the detected targets (or every supported target when none is detected).
-pub(crate) fn resolve_skill_targets(
-    base: &std::path::Path,
-    global: bool,
-    requested: &[String],
-) -> Vec<String> {
-    let detected = ertangle_daemon::skill::detect_targets(base, global);
-    let all_targets: Vec<&str> = if detected.is_empty() {
-        ertangle_daemon::skill::SKILL_TARGETS.to_vec()
-    } else {
-        detected
-    };
-    let mut out: Vec<String> = Vec::new();
-    for target in requested {
-        if target == "all" {
-            for name in &all_targets {
-                if !out.iter().any(|existing| existing == name) {
-                    out.push((*name).to_string());
-                }
-            }
-        } else if ertangle_daemon::skill::SKILL_TARGETS.contains(&target.as_str())
-            && !out.iter().any(|existing| existing == target)
-        {
-            out.push(target.clone());
-        }
-    }
-    out
 }
 
 /// Rows for the skill target picker: detected targets first, followed by `all`.
@@ -2242,15 +2253,16 @@ fn skill_command(app: &mut App, rest: &str) -> Result<()> {
         crate::menu::start_skill_target_picker(app, base, args.global, args.action);
         return Ok(());
     }
-    let targets = if args.action == "show" {
+    let targets = if args.action == SkillAction::Show {
         args.targets
             .first()
             .map(|target| vec![target.clone()])
             .unwrap_or_else(|| vec!["claude".to_string()])
     } else {
-        resolve_skill_targets(&base, args.global, &args.targets)
+        let detected = ertangle_daemon::skill::detect_targets(&base, args.global);
+        ertangle_daemon::skill::expand_targets(&args.targets, false, &detected)?
     };
-    app.status = skill_actions(&base, &args.action, &targets, args.global)?;
+    app.status = skill_actions(&base, args.action, &targets, args.global)?;
     Ok(())
 }
 
@@ -2300,7 +2312,7 @@ pub(crate) fn parse_merge_args(rest: &str) -> MergeArgs {
 /// Actual install / uninstall / show logic for one or more targets, returning status bar text.
 pub(crate) fn skill_actions(
     base: &std::path::Path,
-    action: &str,
+    action: SkillAction,
     targets: &[String],
     global: bool,
 ) -> Result<String> {
@@ -2308,7 +2320,7 @@ pub(crate) fn skill_actions(
     let mut lines = Vec::with_capacity(targets.len());
     for target in targets {
         let line = match action {
-            "install" => {
+            SkillAction::Install => {
                 let p = skill::install_scoped(base, target, global)?;
                 tr!(
                     "已安裝 skill (target {t})：{p}",
@@ -2316,7 +2328,7 @@ pub(crate) fn skill_actions(
                     p = p.display()
                 )
             }
-            "uninstall" => match skill::uninstall_scoped(base, target, global)? {
+            SkillAction::Uninstall => match skill::uninstall_scoped(base, target, global)? {
                 Some(d) => {
                     tr!(
                         "已移除 skill (target {t})：{p}",
@@ -2326,7 +2338,7 @@ pub(crate) fn skill_actions(
                 }
                 None => tr!("沒有安裝 skill (target {t})", t = target),
             },
-            "show" => {
+            SkillAction::Show => {
                 let path = skill::skill_path_in(base, target, global).unwrap_or_default();
                 let installed = path.is_file();
                 tr!(
@@ -2340,7 +2352,6 @@ pub(crate) fn skill_actions(
                     p = path.display()
                 )
             }
-            _ => bail!("{}", skill_usage()),
         };
         lines.push(line);
     }
@@ -2355,7 +2366,11 @@ pub(crate) fn skill_actions(
         reason = "single-target compatibility wrapper used by tests"
     )
 )]
-pub(crate) fn skill_action(base: &std::path::Path, action: &str, target: &str) -> Result<String> {
+pub(crate) fn skill_action(
+    base: &std::path::Path,
+    action: SkillAction,
+    target: &str,
+) -> Result<String> {
     skill_actions(base, action, &[target.to_string()], false)
 }
 

@@ -26,41 +26,14 @@ fn base_dir(global: bool) -> Result<PathBuf> {
         .to_path_buf())
 }
 
-/// Targets covered by `all`: the detected ones, or every target when none is detected.
-fn all_targets(detected: &[&'static str]) -> Vec<&'static str> {
-    if detected.is_empty() {
-        SKILL_TARGETS.to_vec()
-    } else {
-        detected.to_vec()
-    }
-}
-
-/// Expand user choices (names, `all`) into concrete targets in [`SKILL_TARGETS`] order.
+/// Expand requested targets via [`skill::expand_targets`] with localized unknown-target error.
 fn expand_targets(
     selected: &[String],
     all: bool,
     detected: &[&'static str],
 ) -> Result<Vec<String>> {
-    let mut wanted: Vec<&'static str> = Vec::new();
-    if all {
-        wanted.extend(all_targets(detected));
-    }
-    for token in selected {
-        if token == "all" {
-            wanted.extend(all_targets(detected));
-        } else if let Some(&known) = SKILL_TARGETS.iter().find(|name| **name == token.as_str()) {
-            if !wanted.contains(&known) {
-                wanted.push(known);
-            }
-        } else {
-            bail!(tr!("未知的目標「{target}」", target = token));
-        }
-    }
-    Ok(SKILL_TARGETS
-        .iter()
-        .filter(|name| wanted.contains(name))
-        .map(|name| (*name).to_string())
-        .collect())
+    skill::expand_targets(selected, all, detected)
+        .map_err(|err| anyhow::anyhow!(tr!("未知的目標「{target}」", target = err.0)))
 }
 
 /// Parse a comma-separated selection of option numbers and/or target names.

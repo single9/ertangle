@@ -18,37 +18,130 @@ pub fn skill_body() -> &'static str {
 /// All supported install targets, in deterministic display order.
 pub const SKILL_TARGETS: [&str; 4] = ["claude", "agents", "codex", "opencode"];
 
+struct TargetDescriptor {
+    name: &'static str,
+    project_skills_dir: &'static str,
+    global_skills_dir: &'static str,
+    project_presence_dir: &'static str,
+    global_presence_dir: &'static str,
+}
+
+impl TargetDescriptor {
+    const fn skills_dir(&self, global: bool) -> &'static str {
+        if global {
+            self.global_skills_dir
+        } else {
+            self.project_skills_dir
+        }
+    }
+
+    const fn presence_dir(&self, global: bool) -> &'static str {
+        if global {
+            self.global_presence_dir
+        } else {
+            self.project_presence_dir
+        }
+    }
+}
+
+const TARGET_DESCRIPTORS: [TargetDescriptor; 4] = [
+    TargetDescriptor {
+        name: "claude",
+        project_skills_dir: ".claude/skills",
+        global_skills_dir: ".claude/skills",
+        project_presence_dir: ".claude",
+        global_presence_dir: ".claude",
+    },
+    TargetDescriptor {
+        name: "agents",
+        project_skills_dir: ".agents/skills",
+        global_skills_dir: ".agents/skills",
+        project_presence_dir: ".agents",
+        global_presence_dir: ".agents",
+    },
+    TargetDescriptor {
+        name: "codex",
+        project_skills_dir: ".codex/skills",
+        global_skills_dir: ".codex/skills",
+        project_presence_dir: ".codex",
+        global_presence_dir: ".codex",
+    },
+    TargetDescriptor {
+        name: "opencode",
+        project_skills_dir: ".opencode/skills",
+        global_skills_dir: ".config/opencode/skills",
+        project_presence_dir: ".opencode",
+        global_presence_dir: ".config/opencode",
+    },
+];
+
+fn find_target(target: &str) -> Option<&'static TargetDescriptor> {
+    TARGET_DESCRIPTORS.iter().find(|desc| desc.name == target)
+}
+
 /// Install target: `claude` -> `.claude/skills`, `agents` -> `.agents/skills`, `codex` -> `.codex/skills`.
 ///
 /// `opencode` is scope-dependent and therefore only handled by [`skill_path_in`].
 pub fn target_dir(target: &str) -> Option<&'static str> {
-    match target {
-        "claude" => Some(".claude/skills"),
-        "agents" => Some(".agents/skills"),
-        "codex" => Some(".codex/skills"),
-        _ => None,
+    if target == "opencode" {
+        return None;
     }
+    find_target(target).map(|desc| desc.project_skills_dir)
 }
 
 /// Skills directory for `target`; `global` selects the home-relative layout (`opencode` only differs).
 fn target_skills_dir(target: &str, global: bool) -> Option<&'static str> {
-    match target {
-        "opencode" if global => Some(".config/opencode/skills"),
-        "opencode" => Some(".opencode/skills"),
-        other => target_dir(other),
-    }
+    find_target(target).map(|desc| desc.skills_dir(global))
 }
 
 /// Directory whose existence marks `target` as installed under `base`.
 fn target_presence_dir(target: &str, global: bool) -> Option<&'static str> {
-    match target {
-        "claude" => Some(".claude"),
-        "agents" => Some(".agents"),
-        "codex" => Some(".codex"),
-        "opencode" if global => Some(".config/opencode"),
-        "opencode" => Some(".opencode"),
-        _ => None,
+    find_target(target).map(|desc| desc.presence_dir(global))
+}
+
+/// Error returned by [`expand_targets`] when a requested target name is not recognized.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownTarget(pub String);
+
+impl std::fmt::Display for UnknownTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unknown skill target: {}", self.0)
     }
+}
+
+impl std::error::Error for UnknownTarget {}
+
+/// Expand requested target names (including `"all"` or `include_all`) into concrete targets in [`SKILL_TARGETS`] order.
+pub fn expand_targets(
+    requested: &[String],
+    include_all: bool,
+    detected: &[&'static str],
+) -> Result<Vec<String>, UnknownTarget> {
+    let all_targets = if detected.is_empty() {
+        SKILL_TARGETS.as_slice()
+    } else {
+        detected
+    };
+    let mut wanted: Vec<&'static str> = Vec::new();
+    if include_all {
+        wanted.extend_from_slice(all_targets);
+    }
+    for token in requested {
+        if token == "all" {
+            wanted.extend_from_slice(all_targets);
+        } else if let Some(desc) = find_target(token) {
+            if !wanted.contains(&desc.name) {
+                wanted.push(desc.name);
+            }
+        } else {
+            return Err(UnknownTarget(token.clone()));
+        }
+    }
+    Ok(SKILL_TARGETS
+        .iter()
+        .filter(|name| wanted.contains(name))
+        .map(|name| (*name).to_string())
+        .collect())
 }
 
 /// Targets whose presence directory exists under `base`, in [`SKILL_TARGETS`] order.
@@ -274,5 +367,31 @@ mod tests {
         assert_eq!(removed, Some(legacy.clone()));
         assert!(!legacy.exists());
         assert_eq!(uninstall(&base, "claude").unwrap(), None);
+    }
+
+    #[test]
+    fn expand_targets_resolves_all_dedups_and_orders() {
+        assert_eq!(
+            expand_targets(&[], true, &["opencode", "agents"]).unwrap(),
+            vec!["agents", "opencode"]
+        );
+        assert_eq!(
+            expand_targets(&["all".to_string()], false, &[]).unwrap(),
+            SKILL_TARGETS.to_vec()
+        );
+        assert_eq!(
+            expand_targets(
+                &[
+                    "opencode".to_string(),
+                    "claude".to_string(),
+                    "opencode".to_string(),
+                ],
+                false,
+                &[],
+            )
+            .unwrap(),
+            vec!["claude", "opencode"]
+        );
+        assert!(expand_targets(&["bogus".to_string()], false, &[]).is_err());
     }
 }

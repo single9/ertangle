@@ -384,7 +384,7 @@ pub(crate) enum PickStage {
     SkillTarget {
         base: PathBuf,
         global: bool,
-        action: String,
+        action: crate::commands::SkillAction,
     },
     /// Browse the local filesystem to pick a project folder.
     Directory {
@@ -1576,7 +1576,7 @@ pub(crate) fn start_skill_target_picker(
     app: &mut App,
     base: PathBuf,
     global: bool,
-    action: String,
+    action: crate::commands::SkillAction,
 ) {
     let items = crate::commands::skill_picker_items(&base, global);
     app.picker = Some(Picker {
@@ -2524,12 +2524,14 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                     app.picker = None;
                     app.mode = Mode::Normal;
                     if let Some(target) = target {
-                        let targets = if target == "all" {
-                            crate::commands::resolve_skill_targets(&base, global, &[target])
-                        } else {
-                            vec![target]
-                        };
-                        match crate::commands::skill_actions(&base, &action, &targets, global) {
+                        let detected = ertangle_daemon::skill::detect_targets(&base, global);
+                        let result =
+                            ertangle_daemon::skill::expand_targets(&[target], false, &detected)
+                                .map_err(anyhow::Error::from)
+                                .and_then(|targets| {
+                                    crate::commands::skill_actions(&base, action, &targets, global)
+                                });
+                        match result {
                             Ok(status) => app.status = status,
                             Err(err) => {
                                 app.status =

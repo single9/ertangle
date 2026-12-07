@@ -3886,32 +3886,35 @@ fn grid_view_renders_page_with_selected_and_toggles() {
 
 #[test]
 fn skill_command_installs_shows_and_uninstalls_in_project() {
+    use crate::commands::SkillAction;
+
     let t = ertangle_test_support::temp_dir("tuiskill");
-    let show = crate::commands::skill_action(&t, "show", "claude").unwrap();
+    let show = crate::commands::skill_action(&t, SkillAction::Show, "claude").unwrap();
     assert!(
         show.contains("未安裝") || show.contains("not installed"),
         "{show}"
     );
-    crate::commands::skill_action(&t, "install", "claude").unwrap();
+    crate::commands::skill_action(&t, SkillAction::Install, "claude").unwrap();
     assert!(t.join(".claude/skills/ertangle-ade/SKILL.md").is_file());
-    crate::commands::skill_action(&t, "install", "agents").unwrap();
+    crate::commands::skill_action(&t, SkillAction::Install, "agents").unwrap();
     assert!(t.join(".agents/skills/ertangle-ade/SKILL.md").is_file());
-    crate::commands::skill_action(&t, "uninstall", "claude").unwrap();
+    crate::commands::skill_action(&t, SkillAction::Uninstall, "claude").unwrap();
     assert!(!t.join(".claude/skills/ertangle-ade").exists());
-    assert!(crate::commands::skill_action(&t, "bogus", "claude").is_err());
+    assert!("bogus".parse::<SkillAction>().is_err());
 }
 
 #[test]
 fn parse_skill_args_accepts_targets_scope_and_all() {
-    use crate::commands::parse_skill_args;
+    use crate::commands::{parse_skill_args, SkillAction};
 
     let parsed = parse_skill_args("install claude,agents codex --global").unwrap();
-    assert_eq!(parsed.action, "install");
+    assert_eq!(parsed.action, SkillAction::Install);
     assert_eq!(parsed.targets, vec!["claude", "agents", "codex"]);
     assert!(parsed.global);
     assert!(!parsed.needs_picker);
 
     let parsed = parse_skill_args("uninstall all project").unwrap();
+    assert_eq!(parsed.action, SkillAction::Uninstall);
     assert_eq!(parsed.targets, vec!["all"]);
     assert!(!parsed.global);
     assert!(!parsed.needs_picker);
@@ -3925,6 +3928,7 @@ fn parse_skill_args_accepts_targets_scope_and_all() {
     assert!(parsed.needs_picker);
 
     let parsed = parse_skill_args("show").unwrap();
+    assert_eq!(parsed.action, SkillAction::Show);
     assert!(parsed.targets.is_empty());
     assert!(!parsed.needs_picker);
 
@@ -3935,17 +3939,19 @@ fn parse_skill_args_accepts_targets_scope_and_all() {
 
 #[test]
 fn resolve_skill_targets_expands_all_in_detected_order() {
-    use crate::commands::resolve_skill_targets;
+    use ertangle_daemon::skill::{detect_targets, expand_targets, SKILL_TARGETS};
 
     let t = ertangle_test_support::temp_dir("tuiskillall");
     std::fs::create_dir_all(t.join(".agents")).unwrap();
     std::fs::create_dir_all(t.join(".claude")).unwrap();
-    let resolved = resolve_skill_targets(&t, false, &["all".to_string()]);
+    let detected = detect_targets(&t, false);
+    let resolved = expand_targets(&["all".to_string()], false, &detected).unwrap();
     assert_eq!(resolved, vec!["claude", "agents"]);
 
     let empty = ertangle_test_support::temp_dir("tuiskillnone");
-    let resolved = resolve_skill_targets(&empty, false, &["all".to_string()]);
-    let expected: Vec<String> = ertangle_daemon::skill::SKILL_TARGETS
+    let detected_empty = detect_targets(&empty, false);
+    let resolved = expand_targets(&["all".to_string()], false, &detected_empty).unwrap();
+    let expected: Vec<String> = SKILL_TARGETS
         .iter()
         .map(|target| (*target).to_string())
         .collect();
@@ -3973,12 +3979,12 @@ fn skill_picker_items_lists_detected_targets_then_all() {
 
 #[test]
 fn skill_actions_install_multiple_and_global_targets() {
-    use crate::commands::skill_actions;
+    use crate::commands::{skill_actions, SkillAction};
 
     let t = ertangle_test_support::temp_dir("tuiskillmulti");
     let status = skill_actions(
         &t,
-        "install",
+        SkillAction::Install,
         &["claude".to_string(), "opencode".to_string()],
         false,
     )
@@ -3988,11 +3994,17 @@ fn skill_actions_install_multiple_and_global_targets() {
     assert_eq!(status.split("  |  ").count(), 2);
 
     let home = ertangle_test_support::temp_dir("tuiskillglobal");
-    skill_actions(&home, "install", &["opencode".to_string()], true).unwrap();
+    skill_actions(&home, SkillAction::Install, &["opencode".to_string()], true).unwrap();
     assert!(home
         .join(".config/opencode/skills/ertangle-ade/SKILL.md")
         .is_file());
-    skill_actions(&home, "uninstall", &["opencode".to_string()], true).unwrap();
+    skill_actions(
+        &home,
+        SkillAction::Uninstall,
+        &["opencode".to_string()],
+        true,
+    )
+    .unwrap();
     assert!(!home.join(".config/opencode/skills/ertangle-ade").exists());
 }
 
