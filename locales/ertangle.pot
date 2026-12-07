@@ -4622,12 +4622,20 @@ msgstr ""
 msgid "已複製選取 {n} 行 ({backend})"
 msgstr ""
 
-#: crates/ertangle-tui/src/mouse.rs crates/ertangle-tui/src/mouse.rs
-msgid "已開啟連結：{url}"
+#: crates/ertangle-tui/src/mouse.rs
+msgid "SSH/無桌面環境無法直接開啟，已複製連結 ({backend})：{url}"
 msgstr ""
 
 #: crates/ertangle-tui/src/mouse.rs crates/ertangle-tui/src/mouse.rs
 msgid "無法開啟連結：{e}"
+msgstr ""
+
+#: crates/ertangle-tui/src/mouse.rs
+msgid "已開啟連結：{url}"
+msgstr ""
+
+#: crates/ertangle-tui/src/mouse.rs
+msgid "無法直接開啟連結 ({e})，已複製 ({backend})：{url}"
 msgstr ""
 
 #: crates/ertangle-tui/src/notify.rs

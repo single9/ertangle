@@ -468,21 +468,13 @@ fn open_url_at(app: &mut App, line: usize, col: usize) -> bool {
         return false;
     };
     // 1. Prefer exact match against Markdown links (the label text span is directly clickable).
-    if let Some(target) = cache
+    if let Some(url) = cache
         .links
         .iter()
         .find(|l| l.line == line && col >= l.col_start && col < l.col_end)
+        .map(|l| l.url.clone())
     {
-        return match open_external(&target.url) {
-            Ok(()) => {
-                app.status = tr!("已開啟連結：{url}", url = target.url);
-                true
-            }
-            Err(e) => {
-                app.status = tr!("無法開啟連結：{e}", e = e);
-                true
-            }
-        };
+        return activate_link(app, &url);
     }
 
     // 2. Fallback: scan plain text for URLs.
@@ -493,13 +485,59 @@ fn open_url_at(app: &mut App, line: usize, col: usize) -> bool {
     let Some(url) = url_at_display_col(&text, col) else {
         return false;
     };
-    match open_external(&url) {
+    activate_link(app, &url)
+}
+
+/// True when launching a local GUI browser (`xdg-open` / `open`) cannot reach the user's screen
+/// (SSH session, or Linux without X11/Wayland display).
+fn should_copy_instead_of_open(remote: bool, has_gui_display: bool) -> bool {
+    remote || !has_gui_display
+}
+
+fn has_gui_display() -> bool {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        true
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some()
+    }
+}
+
+fn activate_link(app: &mut App, url: &str) -> bool {
+    if should_copy_instead_of_open(crate::clipboard::is_remote(), has_gui_display()) {
+        match write_clipboard(url) {
+            Ok(backend) => {
+                app.status = tr!(
+                    "SSH/無桌面環境無法直接開啟，已複製連結 ({backend})：{url}",
+                    backend = backend,
+                    url = url
+                );
+            }
+            Err(e) => {
+                app.status = tr!("無法開啟連結：{e}", e = e);
+            }
+        }
+        return true;
+    }
+
+    match open_external(url) {
         Ok(()) => {
             app.status = tr!("已開啟連結：{url}", url = url);
             true
         }
         Err(e) => {
-            app.status = tr!("無法開啟連結：{e}", e = e);
+            if let Ok(backend) = write_clipboard(url) {
+                app.status = tr!(
+                    "無法直接開啟連結 ({e})，已複製 ({backend})：{url}",
+                    e = e,
+                    backend = backend,
+                    url = url
+                );
+            } else {
+                app.status = tr!("無法開啟連結：{e}", e = e);
+            }
             true
         }
     }
@@ -619,4 +657,17 @@ fn open_external(url: &str) -> std::io::Result<()> {
     cmd.stdout(std::process::Stdio::null());
     cmd.stderr(std::process::Stdio::null());
     cmd.spawn().map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ssh_or_headless_prefers_clipboard_copy_over_gui_open() {
+        assert!(should_copy_instead_of_open(true, true));
+        assert!(should_copy_instead_of_open(true, false));
+        assert!(should_copy_instead_of_open(false, false));
+        assert!(!should_copy_instead_of_open(false, true));
+    }
 }
