@@ -52,6 +52,7 @@ pub fn inhibit_command(platform: Platform, pid: u32) -> Option<InhibitCommand> {
         Platform::Linux => Some(InhibitCommand {
             program: "systemd-inhibit",
             args: vec![
+                "--no-ask-password".to_string(),
                 "--what=idle:sleep".to_string(),
                 "--who=ertangle".to_string(),
                 "--why=ertangle daemon active".to_string(),
@@ -252,6 +253,7 @@ mod tests {
         let cmd = inhibit_command(Platform::Linux, 7);
         assert_eq!(cmd.as_ref().map(|c| c.program), Some("systemd-inhibit"));
         let args = cmd.map(|c| c.args).unwrap_or_default();
+        assert!(args.contains(&"--no-ask-password".to_string()));
         assert!(args.contains(&"--what=idle:sleep".to_string()));
         assert!(args.contains(&"--mode=block".to_string()));
         assert!(args.contains(&"--pid=7".to_string()));
