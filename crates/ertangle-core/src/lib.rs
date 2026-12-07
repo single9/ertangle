@@ -1261,6 +1261,31 @@ impl Default for State {
     }
 }
 
+/// Error returned by [`State::resolve_session_in_project`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolveSessionError {
+    /// The target query was empty after trimming.
+    Empty,
+    /// No session matched the query in the target project.
+    NotFound(String),
+    /// Multiple live sessions matched a role shorthand in the target project.
+    Ambiguous { query: String, matches: Vec<String> },
+}
+
+impl std::fmt::Display for ResolveSessionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty => write!(f, "Session target cannot be empty"),
+            Self::NotFound(query) => write!(f, "Session '{query}' not found"),
+            Self::Ambiguous { query, matches } => {
+                write!(f, "Ambiguous role '{query}': {}", matches.join(", "))
+            }
+        }
+    }
+}
+
+impl std::error::Error for ResolveSessionError {}
+
 impl State {
     pub fn new() -> Self {
         Self::default()
@@ -2052,65 +2077,66 @@ impl State {
         &self,
         project_root: &str,
         needle: &str,
-    ) -> Result<SessionId, String> {
+    ) -> Result<SessionId, ResolveSessionError> {
         let needle = needle.trim().trim_start_matches('@');
         if needle.is_empty() {
-            return Err("Session target cannot be empty".to_string());
+            return Err(ResolveSessionError::Empty);
         }
         if self.sessions.contains_key(needle) {
             return Ok(needle.to_string());
         }
+        if let Some(id) = self.resolve_label_in_project(project_root, needle) {
+            return Ok(id);
+        }
+        if let Some(id) = self.resolve_role_in_project(project_root, needle)? {
+            return Ok(id);
+        }
+        Err(ResolveSessionError::NotFound(needle.to_string()))
+    }
 
-        if let Some(s) = self
-            .sessions
+    fn resolve_label_in_project(&self, project_root: &str, label: &str) -> Option<SessionId> {
+        let same_project = |s: &&Session| s.project_root() == project_root && s.label == label;
+        self.sessions
             .values()
-            .filter(|s| s.project_root() == project_root && s.label == needle && s.status.is_live())
+            .filter(|s| same_project(s) && s.status.is_live())
             .max_by_key(|s| s.created_ms)
             .or_else(|| {
                 self.sessions
                     .values()
-                    .filter(|s| s.project_root() == project_root && s.label == needle)
+                    .filter(same_project)
                     .max_by_key(|s| s.created_ms)
             })
-        {
-            return Ok(s.id.clone());
-        }
+            .map(|s| s.id.clone())
+    }
 
+    fn resolve_role_in_project(
+        &self,
+        project_root: &str,
+        needle: &str,
+    ) -> Result<Option<SessionId>, ResolveSessionError> {
         let role = if needle.eq_ignore_ascii_case("coordinator") {
-            Some(Role::Coordinator)
+            Role::Coordinator
         } else if needle.eq_ignore_ascii_case("reviewer") {
-            Some(Role::Reviewer)
+            Role::Reviewer
         } else {
-            None
+            return Ok(None);
         };
-
-        if let Some(role) = role {
-            let role_matches: Vec<&Session> = self
-                .sessions
-                .values()
-                .filter(|s| {
-                    s.project_root() == project_root && s.status.is_live() && s.role == role
-                })
-                .collect();
-            match role_matches.as_slice() {
-                [only] => return Ok(only.id.clone()),
-                [] => {}
-                many => {
-                    let list = many
-                        .iter()
-                        .map(|s| format!("{} ({})", s.label, s.id))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    return Err(format!(
-                        "Ambiguous role '{needle}' in project '{project_root}': {list}"
-                    ));
-                }
-            }
+        let role_matches: Vec<&Session> = self
+            .sessions
+            .values()
+            .filter(|s| s.project_root() == project_root && s.status.is_live() && s.role == role)
+            .collect();
+        match role_matches.as_slice() {
+            [] => Ok(None),
+            [only] => Ok(Some(only.id.clone())),
+            many => Err(ResolveSessionError::Ambiguous {
+                query: needle.to_string(),
+                matches: many
+                    .iter()
+                    .map(|s| format!("{} ({})", s.label, s.id))
+                    .collect(),
+            }),
         }
-
-        Err(format!(
-            "Session '{needle}' not found in project '{project_root}'"
-        ))
     }
 
     /// Infers the project root of a message sender from live or archived sessions.
@@ -5001,13 +5027,32 @@ mod scoped_bus_tests {
             .resolve_session_in_project("/proj/b", "coordinator")
             .unwrap_err();
         assert!(
-            amb.contains("ses_b_c1") && amb.contains("ses_b_c2"),
+            matches!(
+                amb,
+                ResolveSessionError::Ambiguous {
+                    ref query,
+                    ref matches,
+                } if query == "coordinator"
+                    && matches.iter().any(|m| m.contains("ses_b_c1"))
+                    && matches.iter().any(|m| m.contains("ses_b_c2"))
+            ),
             "{amb}"
         );
+        let amb_msg = amb.to_string();
+        assert!(
+            amb_msg.contains("ses_b_c1") && amb_msg.contains("ses_b_c2"),
+            "{amb_msg}"
+        );
         // Missing in /proj/a.
-        assert!(st
-            .resolve_session_in_project("/proj/a", "reviewer")
-            .is_err());
+        assert_eq!(
+            st.resolve_session_in_project("/proj/a", "reviewer"),
+            Err(ResolveSessionError::NotFound("reviewer".into()))
+        );
+        // Empty after trimming/@ stripping.
+        assert_eq!(
+            st.resolve_session_in_project("/proj/a", "  @ "),
+            Err(ResolveSessionError::Empty)
+        );
     }
 
     #[test]

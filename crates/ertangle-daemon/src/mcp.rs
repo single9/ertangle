@@ -860,6 +860,100 @@ fn whoami_payload(
     Ok(v)
 }
 
+fn handle_ertangle_peers<F>(session: &str, args: &Value, mut roundtrip: F) -> Result<Value>
+where
+    F: FnMut(&Request) -> Result<Frame>,
+{
+    let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
+        bail!("failed to fetch state snapshot");
+    };
+    let project_arg = args["project"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let all_projects = args["all_projects"].as_bool().unwrap_or(false);
+    let include_ended = args["include_ended"].as_bool().unwrap_or(false);
+
+    let mut project_counts: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    for s in state.sessions.values() {
+        if s.status.is_live() {
+            *project_counts
+                .entry(s.project_root().to_string())
+                .or_insert(0) += 1;
+        }
+    }
+    let active_projects: Vec<Value> = project_counts
+        .into_iter()
+        .map(|(root, live_count)| {
+            json!({
+                "project": ertangle_core::State::project_name_of(&root),
+                "project_root": root,
+                "live_count": live_count,
+            })
+        })
+        .collect();
+
+    let filter_proj: Option<String> = if let Some(p) = project_arg {
+        Some(
+            state
+                .resolve_project_root(p)
+                .map_err(|e| anyhow::anyhow!(e))?,
+        )
+    } else if !all_projects {
+        state
+            .sessions
+            .get(session)
+            .map(|s| s.project_root().to_string())
+    } else {
+        None
+    };
+
+    let now = ertangle_core::now_millis();
+    let peers: Vec<Value> = state
+        .sessions_sorted()
+        .into_iter()
+        .filter(|s| include_ended || s.status.is_live())
+        .filter(|s| filter_proj.as_deref().is_none_or(|p| s.project_root() == p))
+        .map(|s| {
+            let quota = state.quotas.get(s.kind.id());
+            let quota_reached =
+                quota.is_some_and(|q| q.is_reached(now) || q.max_used_live(now) >= 100.0);
+            let auth = state.auth_statuses.get(s.kind.id());
+            let unavailable_reason = if let Some(a) = auth.filter(|a| !a.state.is_schedulable()) {
+                Some(match a.state {
+                    ertangle_core::AuthState::Expired => "auth expired",
+                    ertangle_core::AuthState::Missing => "auth missing",
+                    _ => "auth unavailable",
+                })
+            } else if quota_reached {
+                Some("quota exhausted")
+            } else if !s.status.is_live() {
+                Some("session ended")
+            } else {
+                None
+            };
+            json!({
+                "id": s.id,
+                "label": s.label,
+                "kind": s.kind.id(),
+                "role": s.role.id(),
+                "status": s.status,
+                "status_note": s.status_note,
+                "cwd": s.cwd,
+                "branch": s.branch,
+                "parent": s.parent,
+                "channels": s.channels,
+                "quota_reached": quota_reached,
+                "quota_used_percent": quota.map_or(0.0, |q| q.max_used_live(now)),
+                "auth_state": auth.map(|a| a.state.id()),
+                "unavailable_reason": unavailable_reason,
+            })
+        })
+        .collect();
+    Ok(json!({ "self": session, "peers": peers, "active_projects": active_projects }))
+}
+
 /// Executes a single MCP tool call.
 pub fn call_tool(session: &str, name: &str, args: &Value) -> Result<Value> {
     call_tool_with(session, name, args, roundtrip)
@@ -884,97 +978,7 @@ where
             }
         }
 
-        "ertangle_peers" => {
-            let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
-                bail!("failed to fetch state snapshot");
-            };
-            let project_arg = args["project"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let all_projects = args["all_projects"].as_bool().unwrap_or(false);
-            let include_ended = args["include_ended"].as_bool().unwrap_or(false);
-
-            let mut project_counts: std::collections::BTreeMap<String, usize> =
-                std::collections::BTreeMap::new();
-            for s in state.sessions.values() {
-                if s.status.is_live() {
-                    *project_counts
-                        .entry(s.project_root().to_string())
-                        .or_insert(0) += 1;
-                }
-            }
-            let active_projects: Vec<Value> = project_counts
-                .into_iter()
-                .map(|(root, live_count)| {
-                    json!({
-                        "project": ertangle_core::State::project_name_of(&root),
-                        "project_root": root,
-                        "live_count": live_count,
-                    })
-                })
-                .collect();
-
-            let filter_proj: Option<String> = if let Some(p) = project_arg {
-                Some(
-                    state
-                        .resolve_project_root(p)
-                        .map_err(|e| anyhow::anyhow!(e))?,
-                )
-            } else if !all_projects {
-                state
-                    .sessions
-                    .get(session)
-                    .map(|s| s.project_root().to_string())
-            } else {
-                None
-            };
-
-            let now = ertangle_core::now_millis();
-            let peers: Vec<Value> = state
-                .sessions_sorted()
-                .into_iter()
-                .filter(|s| include_ended || s.status.is_live())
-                .filter(|s| filter_proj.as_deref().is_none_or(|p| s.project_root() == p))
-                .map(|s| {
-                    let quota = state.quotas.get(s.kind.id());
-                    let quota_reached =
-                        quota.is_some_and(|q| q.is_reached(now) || q.max_used_live(now) >= 100.0);
-                    let auth = state.auth_statuses.get(s.kind.id());
-                    let unavailable_reason =
-                        if let Some(a) = auth.filter(|a| !a.state.is_schedulable()) {
-                            Some(match a.state {
-                                ertangle_core::AuthState::Expired => "auth expired",
-                                ertangle_core::AuthState::Missing => "auth missing",
-                                _ => "auth unavailable",
-                            })
-                        } else if quota_reached {
-                            Some("quota exhausted")
-                        } else if !s.status.is_live() {
-                            Some("session ended")
-                        } else {
-                            None
-                        };
-                    json!({
-                        "id": s.id,
-                        "label": s.label,
-                        "kind": s.kind.id(),
-                        "role": s.role.id(),
-                        "status": s.status,
-                        "status_note": s.status_note,
-                        "cwd": s.cwd,
-                        "branch": s.branch,
-                        "parent": s.parent,
-                        "channels": s.channels,
-                        "quota_reached": quota_reached,
-                        "quota_used_percent": quota.map_or(0.0, |q| q.max_used_live(now)),
-                        "auth_state": auth.map(|a| a.state.id()),
-                        "unavailable_reason": unavailable_reason,
-                    })
-                })
-                .collect();
-            Ok(json!({ "self": session, "peers": peers, "active_projects": active_projects }))
-        }
+        "ertangle_peers" => handle_ertangle_peers(session, args, &mut roundtrip),
 
         "ertangle_send" => {
             let to_str = args["to"]
