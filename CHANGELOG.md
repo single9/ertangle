@@ -1,6 +1,29 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [1.10.0] - 2026-12-07
+
+### 🚀 Features
+
+- *(tui)* Add modal file preview overlay for file:// links (T125)
+
+### 🐛 Bug Fixes
+
+- *(tui,web)* Harden markdown renderers for fences, underscores, links, and blockquotes
+- *(adapter,core)* Unblock ACP waiters on EOF and clear active_tools on exit
+- *(web,tui)* Handle output_append with seq resync and optimize render paths
+- *(tui)* Copy clicked links via OSC 52 over SSH or headless sessions
+- *(daemon,adapter,tui,web)* Address post-v1.9.0 code review findings
+- *(daemon)* Pass --no-ask-password to systemd-inhibit to avoid pkttyagent prompts
+
+### 📚 Documentation
+
+- *(tickets)* Add T125 TUI modal file preview overlay spec
+
+### 🧪 Testing
+
+- *(dev)* Serialize ephemeral port tests to avoid macOS TOCTOU race
+
 ## [1.9.0] - 2026-12-06
 
 ### 🚀 Features
