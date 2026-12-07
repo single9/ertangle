@@ -130,6 +130,7 @@
 | [T122](T122-shell-history-review-fixes.md) | T118 審查修正：`!!` 附件遺失、淘汰執行中紀錄、先 redact 再截斷 (已完成) | P1 | T118 |
 | [T123](T123-fold-clipboard-review-fixes.md) | T119 / T120 審查修正：摺疊判斷、macOS 剪貼簿、TUI 重構 (已完成) | P2 | T119, T120 |
 | [T124](T124-auto-code-review.md) | Configurable automatic code review & verdict loop (已完成) | P2 | T34, T107 |
+| [T125](T125-tui-file-preview-overlay.md) | TUI modal file preview overlay for clicked `file://` links | P2 | — |
 
 ## Language convention
 
