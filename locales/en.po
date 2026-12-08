@@ -5147,6 +5147,18 @@ msgid "退回修改的輪數上限"
 msgstr "Max rework rounds"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer agent"
+msgstr "Reviewer agent"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer model ({agent})"
+msgstr "Reviewer model ({agent})"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer model"
+msgstr "Reviewer model"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "把協作說明注入每個 agent"
 msgstr "Inject collab instructions"
 
@@ -5223,8 +5235,12 @@ msgid "未設定 (balanced)"
 msgstr "Unset (balanced)"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "未設定 (agent 自己的預設)"
-msgstr "Not set (agent default)"
+msgid "未設定 (沿用 worker 設定)"
+msgstr "Unset (follow worker config)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "沿用 worker 設定 (請先指定 Reviewer agent)"
+msgstr "Follow worker config (set Reviewer agent first)"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "開"
@@ -5351,6 +5367,14 @@ msgid "審查要求修改的最多輪數 (1–5)，超過後任務標為 blocked
 msgstr "Max request-changes rounds (1–5); beyond that the task is marked blocked and escalated."
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "指定自動審查與 Reviewer 使用的 agent；未設定或額度已滿時沿用 worker 設定。"
+msgstr "Preferred agent for auto review and Reviewer sessions; falls back to worker settings when unset or quota is full."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "指定 Reviewer 使用的 model (須先指定 Reviewer agent)；未設定時沿用該 agent 的預設 model。"
+msgstr "Preferred model for Reviewer sessions (requires Reviewer agent to be set); falls back to that agent's default model when unset."
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "啟動或連線時自動注入 [ertangle collaboration instructions] 協作規範。"
 msgstr "Inject [ertangle collaboration instructions] on startup and MCP connect."
 
@@ -5399,6 +5423,10 @@ msgid "切換 TUI 顯示語言 (繁體中文 / English / 自動偵測)，變更�
 msgstr "Switch TUI display language (Traditional Chinese / English / Auto); applies immediately."
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "未設定 (agent 自己的預設)"
+msgstr "Not set (agent default)"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "bwrap 可用"
 msgstr "bwrap available"
 
@@ -5417,6 +5445,10 @@ msgstr "unsupported on this OS"
 #: crates/ertangle-tui/src/settings.rs
 msgid "此設定僅限全域 config.toml (請按 s 切換回全域)"
 msgstr "Global config.toml only (press s to switch to global)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "請先設定 Reviewer agent，再指定 Reviewer model"
+msgstr "Set Reviewer agent before choosing Reviewer model"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已儲存到 {path} (新建立的 session 起生效)"

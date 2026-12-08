@@ -5128,6 +5128,18 @@ msgid "退回修改的輪數上限"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer agent"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer model ({agent})"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer model"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "把協作說明注入每個 agent"
 msgstr ""
 
@@ -5204,7 +5216,11 @@ msgid "未設定 (balanced)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "未設定 (agent 自己的預設)"
+msgid "未設定 (沿用 worker 設定)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "沿用 worker 設定 (請先指定 Reviewer agent)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -5332,6 +5348,14 @@ msgid "審查要求修改的最多輪數 (1–5)，超過後任務標為 blocked
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "指定自動審查與 Reviewer 使用的 agent；未設定或額度已滿時沿用 worker 設定。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "指定 Reviewer 使用的 model (須先指定 Reviewer agent)；未設定時沿用該 agent 的預設 model。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "啟動或連線時自動注入 [ertangle collaboration instructions] 協作規範。"
 msgstr ""
 
@@ -5380,6 +5404,10 @@ msgid "切換 TUI 顯示語言 (繁體中文 / English / 自動偵測)，變更�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "未設定 (agent 自己的預設)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "bwrap 可用"
 msgstr ""
 
@@ -5399,7 +5427,11 @@ msgstr ""
 msgid "此設定僅限全域 config.toml (請按 s 切換回全域)"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs
+msgid "請先設定 Reviewer agent，再指定 Reviewer model"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "已儲存到 {path} (新建立的 session 起生效)"
 msgstr ""
 
