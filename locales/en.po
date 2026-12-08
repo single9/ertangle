@@ -4871,6 +4871,10 @@ msgid "(空白檔案)"
 msgstr "(empty file)"
 
 #: crates/ertangle-tui/src/preview.rs
+msgid "j/k 捲動 · PgUp/PgDn 翻頁 · g/G 頂/底 · r 切換渲染/原始 · y 複製路徑 · o 外部開啟 · Esc/q 關閉"
+msgstr "j/k scroll · PgUp/PgDn page · g/G top/bottom · r toggle rendered/raw · y copy path · o open externally · Esc/q close"
+
+#: crates/ertangle-tui/src/preview.rs
 msgid "j/k 捲動 · PgUp/PgDn 翻頁 · g/G 頂/底 · y 複製路徑 · o 外部開啟 · Esc/q 關閉"
 msgstr "j/k scroll · PgUp/PgDn page · g/G top/bottom · y copy path · o open externally · Esc/q close"
 

@@ -171,10 +171,6 @@ impl Renderer {
     }
 
     /// Render source lines into styled lines. `width` is the available display width (excluding borders).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "供外部模組或測試呼叫之樣式行渲染介面")
-    )]
     pub fn render<S: AsRef<str>>(&mut self, src: &[S], width: usize) -> Vec<Line<'static>> {
         self.render_with_links(src, width)
             .into_iter()

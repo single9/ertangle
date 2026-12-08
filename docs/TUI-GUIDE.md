@@ -128,7 +128,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `O` (or `:tools`) | Fold / unfold tool calls (consecutive successful calls are folded by default) |
 | `f` (or `:find <text>`) | **Incremental search** in transcript or diff (`Enter`/`↓` next, `↑` previous, `Esc` exit) |
 | Mouse Drag | Select text in center pane; release to copy via **OSC 52** |
-| Click `file://` Link | Open the centered **File Preview** overlay (jumps to `#L<start>-L<end>` with line highlighting; `j`/`k`/`Ctrl+d`/`Ctrl+u`/`PgUp`/`PgDn`/`g`/`G` scroll, `y` copy path, `o` open externally, `Esc`/`q` or click outside to close) |
+| Click File Link / Path | Open the centered **File Preview** overlay for `file://` links, schemeless Markdown links, and plain/backticked paths (supports `#L<start>-L<end>` and `:line` suffixes; Markdown files default to Rendered view and toggle Rendered/Raw with `r`/`m`; `j`/`k`/`Ctrl+d`/`Ctrl+u`/`PgUp`/`PgDn`/`g`/`G` scroll, `y` copy path, `o` open externally, `Esc`/`q` or click outside to close) |
 | Mouse Wheel | Scroll `Sessions` when over the left sidebar, scroll picker lists when a picker overlay is open, or scroll the center pane |
 | `Y` (or `/copy`) | Copy current center pane content (excluding borders and sidebars) |
 | `F2` | Toggle mouse capture mode (disable to use native terminal selection, or use `Shift`+Drag) |

@@ -41,6 +41,18 @@ pub(crate) struct FilePreview {
     pub(crate) raw_url: String,
     /// Last rendered body viewport height (used for page/bottom scroll).
     pub(crate) viewport_height: usize,
+    /// True when the previewed file is a Markdown document (`.md`, `.markdown`, `.mdx`).
+    pub(crate) is_markdown: bool,
+    /// True when rendering Markdown instead of raw line-numbered text.
+    pub(crate) render_markdown: bool,
+    /// Cached rendered Markdown lines keyed by body inner width.
+    rendered_cache: Option<(u16, Vec<Line<'static>>)>,
+}
+
+fn is_markdown_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdx"))
 }
 
 impl FilePreview {
@@ -94,6 +106,9 @@ impl FilePreview {
                 area: Rect::default(),
                 raw_url,
                 viewport_height: 20,
+                is_markdown: false,
+                render_markdown: false,
+                rendered_cache: None,
             });
         }
 
@@ -123,9 +138,17 @@ impl FilePreview {
             }
         });
 
-        let scroll = match highlight_range {
-            Some((start, _)) => start.saturating_sub(4).min(lines.len().saturating_sub(1)),
-            None => 0,
+        let is_markdown = is_markdown_path(&path);
+        // Default Markdown files to rendered view unless a specific line range was requested.
+        let render_markdown = is_markdown && highlight_range.is_none();
+
+        let scroll = if render_markdown {
+            0
+        } else {
+            match highlight_range {
+                Some((start, _)) => start.saturating_sub(4).min(lines.len().saturating_sub(1)),
+                None => 0,
+            }
         };
 
         Ok(Self {
@@ -140,7 +163,55 @@ impl FilePreview {
             area: Rect::default(),
             raw_url,
             viewport_height: 20,
+            is_markdown,
+            render_markdown,
+            rendered_cache: None,
         })
+    }
+
+    /// Total scrollable line count in the active view mode (rendered Markdown vs raw).
+    fn total_display_lines(&self) -> usize {
+        if self.render_markdown {
+            self.rendered_cache
+                .as_ref()
+                .map_or(self.lines.len(), |(_, v)| v.len())
+        } else {
+            self.lines.len()
+        }
+    }
+
+    /// Ensure rendered Markdown lines are cached for `width`.
+    fn ensure_rendered(&mut self, width: u16) -> &[Line<'static>] {
+        let needs_rebuild = self
+            .rendered_cache
+            .as_ref()
+            .is_none_or(|(cached_w, _)| *cached_w != width);
+        if needs_rebuild {
+            let wrap_w = usize::from(width.max(10));
+            let rendered = crate::markdown::Renderer::new().render(&self.lines, wrap_w);
+            self.rendered_cache = Some((width, rendered));
+        }
+        self.rendered_cache
+            .as_ref()
+            .map_or(&[], |(_, lines)| lines.as_slice())
+    }
+
+    /// Toggle between Rendered and Raw view for Markdown files.
+    pub(crate) fn toggle_markdown_mode(&mut self) {
+        if !self.is_markdown || self.is_binary {
+            return;
+        }
+        self.render_markdown = !self.render_markdown;
+        self.scroll = if self.render_markdown {
+            0
+        } else {
+            match self.highlight_range {
+                Some((start, _)) => start
+                    .saturating_sub(4)
+                    .min(self.lines.len().saturating_sub(1)),
+                None => 0,
+            }
+        };
     }
 
     /// Format the path for clipboard copy (`y`), preserving `#L...` when present.
@@ -393,6 +464,15 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
         Some((s, e)) => format!(" #L{s}-L{e}"),
         None => String::new(),
     };
+    let mode_badge = if preview.is_markdown && !preview.is_binary {
+        if preview.render_markdown {
+            " [Rendered]"
+        } else {
+            " [Raw]"
+        }
+    } else {
+        ""
+    };
     let trunc_badge = if preview.truncated {
         tr!(" [已截斷]")
     } else {
@@ -403,8 +483,8 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
         .borders(Borders::ALL)
         .border_style(Style::default().fg(Color::Cyan))
         .title(format!(
-            " {}{}{} ",
-            preview.display_title, range_badge, trunc_badge
+            " {}{}{}{} ",
+            preview.display_title, range_badge, mode_badge, trunc_badge
         ));
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -427,17 +507,19 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
     let footer_area = chunks.get(2).copied().unwrap_or(inner);
 
     preview.viewport_height = usize::from(body_area.height).max(1);
-    let max_scroll = preview.lines.len().saturating_sub(1);
+    if preview.render_markdown && !preview.is_binary && !preview.lines.is_empty() {
+        // Reserve 3 columns for left padding and scrollbar.
+        let md_width = body_area.width.saturating_sub(3).max(10);
+        let _ = preview.ensure_rendered(md_width);
+    }
+    let total_lines = preview.total_display_lines();
+    let max_scroll = total_lines.saturating_sub(1);
     preview.scroll = preview.scroll.min(max_scroll);
 
-    let pct = if preview.is_binary || preview.lines.len() <= preview.viewport_height {
+    let pct = if preview.is_binary || total_lines <= preview.viewport_height {
         100usize
     } else {
-        let denom = preview
-            .lines
-            .len()
-            .saturating_sub(preview.viewport_height)
-            .max(1);
+        let denom = total_lines.saturating_sub(preview.viewport_height).max(1);
         (preview.scroll * 100 / denom).min(100)
     };
 
@@ -484,6 +566,33 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
             )),
             body_area,
         );
+    } else if preview.render_markdown {
+        let visible_h = usize::from(body_area.height);
+        let md_width = body_area.width.saturating_sub(3).max(10);
+        let scroll = preview.scroll;
+        let rendered: Vec<Line<'static>> = preview
+            .ensure_rendered(md_width)
+            .iter()
+            .skip(scroll)
+            .take(visible_h)
+            .map(|line| {
+                let mut spans = Vec::with_capacity(line.spans.len() + 1);
+                spans.push(Span::raw(" "));
+                spans.extend(line.spans.iter().cloned());
+                Line::from(spans)
+            })
+            .collect();
+        f.render_widget(Paragraph::new(rendered), body_area);
+
+        if total_lines > visible_h {
+            let mut sb =
+                ScrollbarState::new(total_lines.saturating_sub(visible_h)).position(preview.scroll);
+            f.render_stateful_widget(
+                Scrollbar::new(ScrollbarOrientation::VerticalRight),
+                body_area,
+                &mut sb,
+            );
+        }
     } else {
         let gutter_w = preview.lines.len().to_string().len().max(3);
         let visible_h = usize::from(body_area.height);
@@ -532,11 +641,13 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
         }
     }
 
+    let footer_text = if preview.is_markdown && !preview.is_binary {
+        tr!("j/k 捲動 · PgUp/PgDn 翻頁 · g/G 頂/底 · r 切換渲染/原始 · y 複製路徑 · o 外部開啟 · Esc/q 關閉")
+    } else {
+        tr!("j/k 捲動 · PgUp/PgDn 翻頁 · g/G 頂/底 · y 複製路徑 · o 外部開啟 · Esc/q 關閉")
+    };
     let footer = Line::from(Span::styled(
-        format!(
-            " {} ",
-            tr!("j/k 捲動 · PgUp/PgDn 翻頁 · g/G 頂/底 · y 複製路徑 · o 外部開啟 · Esc/q 關閉")
-        ),
+        format!(" {footer_text} "),
         Style::default().fg(Color::DarkGray),
     ));
     f.render_widget(Paragraph::new(footer), footer_area);
@@ -549,11 +660,15 @@ pub(crate) fn handle_preview_key(app: &mut App, key: KeyEvent) {
     };
     let page = preview.viewport_height.max(1);
     let half_page = (page / 2).max(1);
-    let max_scroll = preview.lines.len().saturating_sub(1);
+    let total_lines = preview.total_display_lines();
+    let max_scroll = total_lines.saturating_sub(1);
 
     match key.code {
         KeyCode::Esc | KeyCode::Char('q') => {
             app.file_preview = None;
+        }
+        KeyCode::Char('r') | KeyCode::Char('m') if preview.is_markdown && !preview.is_binary => {
+            preview.toggle_markdown_mode();
         }
         KeyCode::Char('j') | KeyCode::Down => {
             preview.scroll = (preview.scroll + 1).min(max_scroll);
@@ -577,7 +692,7 @@ pub(crate) fn handle_preview_key(app: &mut App, key: KeyEvent) {
             preview.scroll = 0;
         }
         KeyCode::Char('G') | KeyCode::End => {
-            preview.scroll = preview.lines.len().saturating_sub(page);
+            preview.scroll = total_lines.saturating_sub(page);
         }
         KeyCode::Char('y') => {
             let target = preview.copy_target();
@@ -616,7 +731,7 @@ pub(crate) fn handle_preview_mouse(app: &mut App, me: MouseEvent) -> bool {
             true
         }
         MouseEventKind::ScrollDown if preview.area.contains(pos) => {
-            let max = preview.lines.len().saturating_sub(1);
+            let max = preview.total_display_lines().saturating_sub(1);
             preview.scroll = (preview.scroll + 3).min(max);
             true
         }
@@ -853,5 +968,30 @@ mod tests {
 
         let p_abs = FilePreview::open(&format!("{}#L2-L4", file.display()), None).unwrap();
         assert_eq!(p_abs.highlight_range, Some((2, 4)));
+        assert!(p_abs.is_markdown);
+        assert!(!p_abs.render_markdown); // line range opens in Raw mode so line numbers align
+
+        // Markdown without line range defaults to Rendered, and `r`/`m` toggles Raw/Rendered.
+        let mut p_md = FilePreview::open("docs/note.md", Some(dir.as_path())).unwrap();
+        assert!(p_md.is_markdown);
+        assert!(p_md.render_markdown);
+        assert!(!p_md.ensure_rendered(60).is_empty());
+
+        let mut app = App::new();
+        app.file_preview = Some(p_md);
+        handle_preview_key(&mut app, key(KeyCode::Char('r')));
+        assert!(!app.file_preview.as_ref().unwrap().render_markdown);
+        handle_preview_key(&mut app, key(KeyCode::Char('m')));
+        assert!(app.file_preview.as_ref().unwrap().render_markdown);
+
+        // Non-Markdown file stays in Raw mode even when `r` is pressed.
+        let rs_file = dir.join("lib.rs");
+        std::fs::write(&rs_file, "fn main() {}\n").unwrap();
+        let p_rs = FilePreview::open("lib.rs", Some(dir.as_path())).unwrap();
+        assert!(!p_rs.is_markdown);
+        assert!(!p_rs.render_markdown);
+        app.file_preview = Some(p_rs);
+        handle_preview_key(&mut app, key(KeyCode::Char('r')));
+        assert!(!app.file_preview.as_ref().unwrap().render_markdown);
     }
 }
