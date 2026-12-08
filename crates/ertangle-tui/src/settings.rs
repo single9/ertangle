@@ -490,7 +490,7 @@ impl Item {
                 .map(|p| pair(p, &format!("{p}%")))
                 .collect(),
             Item::AutoCompactMaxTokens => vec![
-                pair("", &tr!("預設 (150,000 tokens)")),
+                pair("", &tr!("預設 (0，僅依百分比)")),
                 pair("100000", "100,000"),
                 pair("120000", "120,000"),
                 pair("150000", "150,000"),
@@ -624,7 +624,7 @@ impl Item {
             Item::AutoCompact => tr!("當對話上下文用量達到門檻且 session 閒置時，自動觸發 compact。"),
             Item::AutoCompactThreshold => tr!("觸發自動 compact 的上下文使用率百分比 (預設 85%)。"),
             Item::AutoCompactMaxTokens => tr!(
-                "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 150000，設為 0 停用)。"
+                "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比)。"
             ),
             Item::WebCompanion => tr!("啟用或切換 Web UI 監聽位址 (localhost / tailscale / 0.0.0.0)，可立即套用。"),
             Item::WebPort => tr!("Web UI HTTP/WebSocket 服務監聽的連接埠 (預設 7421)。"),

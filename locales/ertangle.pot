@@ -5260,7 +5260,7 @@ msgid "唯讀 (read_only)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "預設 (150,000 tokens)"
+msgid "預設 (0，僅依百分比)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -5408,7 +5408,7 @@ msgid "觸發自動 compact 的上下文使用率百分比 (預設 85%)。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 150000，設為 0 停用)。"
+msgid "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比)。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

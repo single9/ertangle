@@ -92,10 +92,7 @@ mod tests {
         let cfg = config::AutoCompactCfg::default();
         assert!(cfg.enabled());
         assert_eq!(cfg.threshold_percent(), 80);
-        assert_eq!(
-            cfg.max_tokens(),
-            Some(config::AUTO_COMPACT_DEFAULT_MAX_TOKENS)
-        );
+        assert_eq!(cfg.max_tokens(), None);
         let lo = config::AutoCompactCfg {
             threshold_percent: Some(0),
             max_tokens: Some(1_000),
@@ -170,56 +167,79 @@ mod tests {
     }
 
     #[test]
-    fn max_tokens_cap_triggers_on_large_window_and_can_be_disabled() {
+    fn max_tokens_cap_triggers_on_large_window_and_defaults_to_disabled() {
         let idle = SessionStatus::Idle;
-        let cfg = config::AutoCompactCfg {
+        // Default (`max_tokens = None`) disables the absolute cap and uses percentage only.
+        let default_cfg = config::AutoCompactCfg {
             threshold_percent: Some(60),
             ..Default::default()
         };
-        // 1M-context model: 60% would be 629,145, but default 150,000 cap triggers first.
+        assert_eq!(default_cfg.max_tokens(), None);
+        assert!(!should_compact(
+            &session(150_000, Some(1_048_576), &["compact"], idle),
+            &default_cfg,
+            false
+        ));
+        assert!(!should_compact(
+            &session(150_000, None, &["compact"], idle),
+            &default_cfg,
+            false
+        ));
+        assert!(should_compact(
+            &session(629_146, Some(1_048_576), &["compact"], idle),
+            &default_cfg,
+            false
+        ));
+
+        // Explicit `max_tokens = 150_000`: triggers at 150k even on 1M window (60% = 629,145).
+        let capped = config::AutoCompactCfg {
+            threshold_percent: Some(60),
+            max_tokens: Some(150_000),
+            ..Default::default()
+        };
         assert!(!should_compact(
             &session(149_999, Some(1_048_576), &["compact"], idle),
-            &cfg,
+            &capped,
             false
         ));
         assert!(should_compact(
             &session(150_000, Some(1_048_576), &["compact"], idle),
-            &cfg,
+            &capped,
             false
         ));
         // 200k model: 60% (120,000) is lower than 150,000 cap, so percentage still triggers.
         assert!(should_compact(
             &session(120_000, Some(200_000), &["compact"], idle),
-            &cfg,
+            &capped,
             false
         ));
         // Unknown window (`None`) still triggers when `max_tokens` cap is reached.
         assert!(should_compact(
             &session(150_000, None, &["compact"], idle),
-            &cfg,
+            &capped,
             false
         ));
-        // `max_tokens = 0` disables the absolute cap and restores percentage-only behavior.
+        // Explicit `max_tokens = 0` also disables the absolute cap.
         let no_cap = config::AutoCompactCfg {
             threshold_percent: Some(60),
             max_tokens: Some(0),
             ..Default::default()
         };
+        assert_eq!(no_cap.max_tokens(), None);
         assert!(!should_compact(
             &session(150_000, Some(1_048_576), &["compact"], idle),
             &no_cap,
             false
         ));
-        assert!(!should_compact(
-            &session(150_000, None, &["compact"], idle),
-            &no_cap,
-            false
-        ));
-        assert!(should_compact(
-            &session(629_146, Some(1_048_576), &["compact"], idle),
-            &no_cap,
-            false
-        ));
+        // Small `max_tokens` is clamped to `AUTO_COMPACT_MIN_MAX_TOKENS`.
+        let small = config::AutoCompactCfg {
+            max_tokens: Some(5_000),
+            ..Default::default()
+        };
+        assert_eq!(
+            small.max_tokens(),
+            Some(config::AUTO_COMPACT_MIN_MAX_TOKENS)
+        );
     }
 
     #[test]

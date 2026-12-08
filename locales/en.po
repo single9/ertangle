@@ -5279,8 +5279,8 @@ msgid "唯讀 (read_only)"
 msgstr "Read only (read_only)"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "預設 (150,000 tokens)"
-msgstr "Default (150,000 tokens)"
+msgid "預設 (0，僅依百分比)"
+msgstr "Default (0, percentage only)"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "停用 (0，僅依百分比)"
@@ -5427,8 +5427,8 @@ msgid "觸發自動 compact 的上下文使用率百分比 (預設 85%)。"
 msgstr "Context usage percentage threshold that triggers auto-compact (default 85%)."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 150000，設為 0 停用)。"
-msgstr "Trigger auto-compact once context reaches this token count, avoiding late compaction on 1M-window models (default 150000, set 0 to disable)."
+msgid "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比)。"
+msgstr "Trigger auto-compact once context reaches this token count, avoiding late compaction on 1M-window models (default 0, percentage only)."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "啟用或切換 Web UI 監聽位址 (localhost / tailscale / 0.0.0.0)，可立即套用。"
@@ -5629,6 +5629,12 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "預設 (150,000 tokens)"
+#~ msgstr "Default (150,000 tokens)"
+
+#~ msgid "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 150000，設為 0 停用)。"
+#~ msgstr "Trigger auto-compact once context reaches this token count, avoiding late compaction on 1M-window models (default 150000, set 0 to disable)."
 
 #~ msgid "目標 agent：claude (.claude/skills)、agents (.agents/skills)、codex (.codex/skills)"
 #~ msgstr "Target agent: claude (.claude/skills), agents (.agents/skills), codex (.codex/skills)"

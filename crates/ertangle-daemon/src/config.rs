@@ -546,14 +546,14 @@ pub struct AutoCompactCfg {
     /// Trigger threshold: context usage as a percentage of window size (default 80, clamped to `10..=95`).
     pub threshold_percent: Option<u8>,
     /// Absolute token cap: triggers auto-compact when context usage reaches this count even on large-window models
-    /// (default `150_000`, clamped to `>= 20_000`; `0` disables the absolute cap).
+    /// (default `0` = disabled, percentage-only; non-zero values are clamped to `>= 20_000`).
     pub max_tokens: Option<u64>,
 }
 
 /// Default auto-compact threshold (percentage).
 pub const AUTO_COMPACT_DEFAULT_PERCENT: u8 = 80;
-/// Default auto-compact absolute token cap.
-pub const AUTO_COMPACT_DEFAULT_MAX_TOKENS: u64 = 150_000;
+/// Default auto-compact absolute token cap (`0` disables the cap, using percentage only).
+pub const AUTO_COMPACT_DEFAULT_MAX_TOKENS: u64 = 0;
 /// Minimum auto-compact absolute token cap (prevents compacting every turn).
 pub const AUTO_COMPACT_MIN_MAX_TOKENS: u64 = 20_000;
 
@@ -569,12 +569,11 @@ impl AutoCompactCfg {
             .clamp(10, 95)
     }
 
-    /// Effective absolute token cap; `Some(0)` disables the cap (`None`), otherwise defaults to `150_000` and clamps to `>= 20_000`.
+    /// Effective absolute token cap; `None` or `Some(0)` disables the cap (`None`), otherwise clamps to `>= 20_000`.
     pub fn max_tokens(&self) -> Option<u64> {
-        match self.max_tokens {
-            Some(0) => None,
-            Some(n) => Some(n.max(AUTO_COMPACT_MIN_MAX_TOKENS)),
-            None => Some(AUTO_COMPACT_DEFAULT_MAX_TOKENS),
+        match self.max_tokens.unwrap_or(AUTO_COMPACT_DEFAULT_MAX_TOKENS) {
+            0 => None,
+            n => Some(n.max(AUTO_COMPACT_MIN_MAX_TOKENS)),
         }
     }
 }

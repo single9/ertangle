@@ -2968,7 +2968,7 @@ fn settings_panel_cycles_values_and_writes_config() {
     let cfg = ertangle_daemon::config::Config::load_file(&cfg_path);
     assert_eq!(cfg.auto_compact.threshold_percent(), 90);
 
-    // Auto-compact max_tokens: default unset (150k) -> Right sets 100,000 -> Left clears -> Left sets 0 (disabled).
+    // Auto-compact max_tokens: default unset (0 / percentage-only) -> Right sets 100,000 -> Left clears -> Left sets 0 (disabled).
     app.settings.as_mut().unwrap().cursor = idx(crate::settings::Item::AutoCompactMaxTokens);
     crate::settings::handle_key(&mut app, None, key(KeyCode::Right));
     let cfg = ertangle_daemon::config::Config::load_file(&cfg_path);
@@ -2977,10 +2977,7 @@ fn settings_panel_cycles_values_and_writes_config() {
     crate::settings::handle_key(&mut app, None, key(KeyCode::Left));
     let cfg = ertangle_daemon::config::Config::load_file(&cfg_path);
     assert_eq!(cfg.auto_compact.max_tokens, None);
-    assert_eq!(
-        cfg.auto_compact.max_tokens(),
-        Some(ertangle_daemon::config::AUTO_COMPACT_DEFAULT_MAX_TOKENS)
-    );
+    assert_eq!(cfg.auto_compact.max_tokens(), None);
     crate::settings::handle_key(&mut app, None, key(KeyCode::Left));
     let cfg = ertangle_daemon::config::Config::load_file(&cfg_path);
     assert_eq!(cfg.auto_compact.max_tokens, Some(0));
