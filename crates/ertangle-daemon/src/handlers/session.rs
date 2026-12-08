@@ -1746,12 +1746,13 @@ pub(crate) fn handle_handoff(
     };
     let mut attachments = Vec::new();
     if wt.is_dir() {
-        if let Ok(diff) = crate::git::compute_worktree_diff(wt) {
-            let mut text = diff;
-            if text.len() > 200 * 1024 {
-                text.truncate(200 * 1024);
-                text.push_str("\n…(diff 過長已截斷)\n");
-            }
+        let diff_opts = crate::git::DiffOptions {
+            max_lines: Some(200),
+            fold_generated: true,
+            ..Default::default()
+        };
+        if let Ok(diff) = crate::git::compute_worktree_diff_with_options(wt, &diff_opts) {
+            let text = crate::handoff::cap_handoff_diff(diff);
             attachments.push(ertangle_core::Attachment {
                 name: "handoff.diff".into(),
                 mime: "text/plain".into(),

@@ -7713,6 +7713,63 @@ fn handoff_preserves_checkpoint_across_sessions() {
     kill_all_sessions(&shared);
 }
 
+#[test]
+fn t132_handoff_diff_attachment_is_folded_and_bounded() {
+    let repo = temp_cwd();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(args)
+            .output()
+            .expect("git command");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "user.name", "Test"]);
+
+    std::fs::write(repo.join("src.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(repo.join("Cargo.lock"), "# lock\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "init"]);
+
+    // Modify Cargo.lock (should be folded) and write a > 200-line / > 12 KB multi-byte diff in src.rs.
+    let lock_body: String = (0..100).map(|i| format!("pkg-{i} = \"1.0.0\"\n")).collect();
+    std::fs::write(repo.join("Cargo.lock"), lock_body).unwrap();
+    let big_src: String = (0..350)
+        .map(|i| format!("// 第 {i} 行：{}\n", "長內容測試".repeat(12)))
+        .collect();
+    std::fs::write(repo.join("src.rs"), big_src).unwrap();
+
+    let raw_diff = crate::git::compute_worktree_diff_with_options(
+        &repo,
+        &crate::git::DiffOptions {
+            max_lines: Some(200),
+            fold_generated: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        raw_diff.contains("Cargo.lock") && raw_diff.contains("generated/lock file folded"),
+        "{raw_diff}"
+    );
+    let capped = crate::handoff::cap_handoff_diff(raw_diff);
+    assert!(
+        capped.len() <= crate::handoff::MAX_HANDOFF_DIFF_BYTES,
+        "handoff.diff len {} exceeded {}",
+        capped.len(),
+        crate::handoff::MAX_HANDOFF_DIFF_BYTES
+    );
+    assert!(capped.contains("git diff --stat"), "{capped}");
+}
+
 // ---- T124: automatic code review ----
 
 mod auto_review {

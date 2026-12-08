@@ -7,6 +7,60 @@ use ertangle_core::{BusMessage, Role, Session, State, Target, Task};
 
 /// Maximum number of recent transcript lines included in the briefing.
 const TAIL_LINES: usize = 40;
+/// Maximum bytes per individual tail line.
+const MAX_TAIL_LINE_BYTES: usize = 300;
+/// Maximum total bytes across all tail lines.
+const MAX_TAIL_TOTAL_BYTES: usize = 6 * 1024;
+/// Maximum bytes for the initial task prompt.
+const MAX_PROMPT_BYTES: usize = 2 * 1024;
+/// Maximum bytes for each follow-up prompt.
+const MAX_FOLLOWUP_BYTES: usize = 300;
+/// Maximum bytes for an assigned task's detail.
+const MAX_TASK_DETAIL_BYTES: usize = 200;
+/// Maximum bytes for a delegated (created open) task's detail.
+const MAX_CREATED_TASK_DETAIL_BYTES: usize = 120;
+/// Maximum total bytes across unread bus messages.
+const MAX_UNREAD_TOTAL_BYTES: usize = 4 * 1024;
+/// Hard byte cap for the entire assembled handoff briefing.
+pub(crate) const MAX_BRIEF_BYTES: usize = 16 * 1024;
+/// Maximum byte size for the attached `handoff.diff`.
+pub(crate) const MAX_HANDOFF_DIFF_BYTES: usize = 12 * 1024;
+
+/// Truncates `s` to at most `max_bytes` on a UTF-8 char boundary, appending `…` when truncated.
+pub(crate) fn truncate_utf8(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    const ELLIPSIS: &str = "…";
+    if max_bytes <= ELLIPSIS.len() {
+        let mut end = max_bytes;
+        while end > 0 && !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        return s.get(..end).unwrap_or("").to_string();
+    }
+    let mut end = max_bytes - ELLIPSIS.len();
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut out = String::with_capacity(end + ELLIPSIS.len());
+    out.push_str(s.get(..end).unwrap_or(""));
+    out.push_str(ELLIPSIS);
+    out
+}
+
+/// Caps `handoff.diff` at [`MAX_HANDOFF_DIFF_BYTES`] on a UTF-8 char boundary with a hint when truncated.
+pub(crate) fn cap_handoff_diff(diff: String) -> String {
+    if diff.len() <= MAX_HANDOFF_DIFF_BYTES {
+        return diff;
+    }
+    const HINT: &str =
+        "\n…(diff 過長已截斷；請執行 `git diff --stat` 或 `git diff <path>` 查看完整變更)\n";
+    let budget = MAX_HANDOFF_DIFF_BYTES.saturating_sub(HINT.len());
+    let mut truncated = truncate_utf8(&diff, budget);
+    truncated.push_str(HINT);
+    truncated
+}
 
 /// Builds a handoff briefing. `git_summary` contains the working directory's status / diff stat / recent commits.
 #[expect(
@@ -56,13 +110,20 @@ pub(crate) fn build_handoff_brief(
             }
         }
     }
-    let tail: Vec<&str> = lines
-        .iter()
-        .rev()
-        .take(TAIL_LINES)
-        .rev()
-        .map(|l| l.as_str())
-        .collect();
+    let mut tail_rev: Vec<String> = Vec::new();
+    let mut tail_bytes: usize = 0;
+    let mut tail_dropped = false;
+    for l in lines.iter().rev().take(TAIL_LINES) {
+        let capped = truncate_utf8(l, MAX_TAIL_LINE_BYTES);
+        let line_cost = capped.len().saturating_add(1);
+        if tail_bytes.saturating_add(line_cost) > MAX_TAIL_TOTAL_BYTES && !tail_rev.is_empty() {
+            tail_dropped = true;
+            break;
+        }
+        tail_bytes = tail_bytes.saturating_add(line_cost);
+        tail_rev.push(capped);
+    }
+    tail_rev.reverse();
     let tasks: Vec<&Task> = state
         .tasks
         .values()
@@ -123,28 +184,27 @@ pub(crate) fn build_handoff_brief(
     let bg_suffix = if role_changed { " (Background)" } else { "" };
 
     if let Some(first) = prompts.first() {
-        b.push_str(&format!("## {bg_prefix}原始任務{bg_suffix}\n{first}\n\n"));
+        let capped = truncate_utf8(first, MAX_PROMPT_BYTES);
+        b.push_str(&format!("## {bg_prefix}原始任務{bg_suffix}\n{capped}\n\n"));
     }
     if prompts.len() > 1 {
         b.push_str(&format!("## {bg_prefix}之後的追加指示{bg_suffix}\n"));
         for p in prompts.iter().skip(1).rev().take(5).rev() {
-            b.push_str(&format!("- {}\n", p.replace('\n', " ")));
+            let collapsed = p.replace('\n', " ");
+            let capped = truncate_utf8(&collapsed, MAX_FOLLOWUP_BYTES);
+            b.push_str(&format!("- {capped}\n"));
         }
         b.push('\n');
     }
     if !tasks.is_empty() {
         b.push_str(&format!("## {bg_prefix}指派給它的任務{bg_suffix}\n"));
         for t in tasks {
-            b.push_str(&format!(
-                "- [{:?}] {}{}\n",
-                t.status,
-                t.title,
-                if t.detail.is_empty() {
-                    String::new()
-                } else {
-                    format!("：{}", t.detail)
-                }
-            ));
+            let detail = if t.detail.is_empty() {
+                String::new()
+            } else {
+                format!("：{}", truncate_utf8(&t.detail, MAX_TASK_DETAIL_BYTES))
+            };
+            b.push_str(&format!("- [{:?}] {}{}\n", t.status, t.title, detail));
         }
         b.push('\n');
     }
@@ -156,17 +216,17 @@ pub(crate) fn build_handoff_brief(
                 .as_deref()
                 .map(|a| format!(" (指派給 {a})"))
                 .unwrap_or_default();
+            let detail = if t.detail.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "：{}",
+                    truncate_utf8(&t.detail, MAX_CREATED_TASK_DETAIL_BYTES)
+                )
+            };
             b.push_str(&format!(
                 "- [{:?}] {} ({}){}{}\n",
-                t.status,
-                t.title,
-                t.id,
-                assignee_note,
-                if t.detail.is_empty() {
-                    String::new()
-                } else {
-                    format!("：{}", t.detail)
-                }
+                t.status, t.title, t.id, assignee_note, detail
             ));
         }
         b.push('\n');
@@ -180,18 +240,36 @@ pub(crate) fn build_handoff_brief(
         b.push_str(&format!(
             "## {bg_prefix}它收件匣裡尚未讀取的訊息{bg_suffix}\n"
         ));
-        for m in unread {
+        let mut unread_bytes: usize = 0;
+        let mut truncated_unread: usize = 0;
+        for (idx, m) in unread.iter().enumerate() {
             let to = match &m.to {
                 Target::Direct(_) => "直接",
                 Target::Broadcast => "廣播",
                 Target::Channel(_) => "頻道",
             };
-            b.push_str(&format!(
+            let entry = format!(
                 "- 來自 {} ({}，{})：{}\n",
                 m.from,
                 to,
                 m.kind.id(),
                 m.body.replace('\n', "\n  ")
+            );
+            if unread_bytes.saturating_add(entry.len()) > MAX_UNREAD_TOTAL_BYTES {
+                let remaining_budget = MAX_UNREAD_TOTAL_BYTES.saturating_sub(unread_bytes);
+                if unread_bytes == 0 && remaining_budget > 0 {
+                    b.push_str(&truncate_utf8(&entry, remaining_budget));
+                    b.push('\n');
+                }
+                truncated_unread = unread.len().saturating_sub(idx);
+                break;
+            }
+            unread_bytes = unread_bytes.saturating_add(entry.len());
+            b.push_str(&entry);
+        }
+        if truncated_unread > 0 {
+            b.push_str(&format!(
+                "… (尚有 {truncated_unread} 則或部分未讀訊息已截斷，請用 ertangle_inbox 查看)\n"
             ));
         }
         b.push_str("需要回覆時用 ertangle_send；之後送給舊 session 的訊息會自動轉給你。\n\n");
@@ -230,12 +308,22 @@ pub(crate) fn build_handoff_brief(
         }
         b.push('\n');
     }
-    if !tail.is_empty() {
+    if !tail_rev.is_empty() {
         b.push_str(&format!(
             "## {bg_prefix}它最後的輸出 (最近幾十行){bg_suffix}\n```\n"
         ));
-        b.push_str(&tail.join("\n"));
+        if tail_dropped {
+            b.push_str("… (truncated)\n");
+        }
+        b.push_str(&tail_rev.join("\n"));
         b.push_str("\n```\n");
+    }
+    if b.len() > MAX_BRIEF_BYTES {
+        const NOTICE: &str = "\n… (briefing truncated to 16 KB)\n";
+        let body_budget = MAX_BRIEF_BYTES.saturating_sub(NOTICE.len());
+        let mut truncated = truncate_utf8(&b, body_budget);
+        truncated.push_str(NOTICE);
+        return truncated;
     }
     b
 }
@@ -494,5 +582,144 @@ mod tests {
         assert!(b.contains("not a race condition"), "{b}");
         assert!(b.contains("wire MCP handler"), "{b}");
         assert!(b.contains("`check` -> PASSED (all ok)"), "{b}");
+    }
+
+    #[test]
+    fn truncate_utf8_respects_multibyte_boundaries_and_max_bytes() {
+        assert_eq!(truncate_utf8("hello", 10), "hello");
+        assert_eq!(truncate_utf8("hello world", 8), "hello…");
+
+        let zh = "你好世界台灣";
+        for max in 0..=zh.len() + 2 {
+            let out = truncate_utf8(zh, max);
+            assert!(
+                out.len() <= max,
+                "max={max}, out={out:?}, len={}",
+                out.len()
+            );
+        }
+        assert_eq!(truncate_utf8(zh, 0), "");
+        assert_eq!(truncate_utf8(zh, 2), "");
+        assert_eq!(truncate_utf8(zh, 6), "你…");
+    }
+
+    #[test]
+    fn brief_caps_huge_tail_lines_and_keeps_newest() {
+        let mut st = State::new();
+        let t = st.transcripts.entry("s1".into()).or_default();
+        for i in 0..40 {
+            let payload = "字".repeat(150); // 450 bytes per line
+            t.push_back(format!("old-{i:02} {payload}"));
+        }
+        let newest_huge = format!("newest-line {}", "測".repeat(70_000)); // > 200 KB single line
+        t.push_back(newest_huge);
+
+        let s = sess();
+        let b = build_handoff_brief(&st, &s, "", None, &[], &s.role, s.parent.as_deref(), &[]);
+        assert!(
+            b.len() <= MAX_BRIEF_BYTES,
+            "brief len {} exceeded {}",
+            b.len(),
+            MAX_BRIEF_BYTES
+        );
+        assert!(b.contains("… (truncated)"), "{b}");
+        assert!(b.contains("newest-line"), "{b}");
+        assert!(!b.contains("old-00"), "oldest line should be dropped");
+    }
+
+    #[test]
+    fn brief_caps_huge_prompts_tasks_unread_and_overall_size() {
+        use ertangle_core::{MsgKind, Target, Task, TaskStatus};
+
+        let mut st = State::new();
+        let t = st.transcripts.entry("s1".into()).or_default();
+        t.push_back(format!("❯ {}", "任".repeat(2000))); // 6 KB prompt
+        t.push_back(format!("❯ {}", "追".repeat(500))); // 1.5 KB followup
+
+        st.tasks.insert(
+            "t_assigned".into(),
+            Task {
+                id: "t_assigned".into(),
+                title: "Assigned".into(),
+                detail: "詳".repeat(1000),
+                status: TaskStatus::Doing,
+                assignee: Some("s1".into()),
+                created_by: None,
+                depends_on: vec![],
+                project_root: None,
+                contract: None,
+                review_round: 0,
+                review_verdict: None,
+                pending_done_after_review: false,
+                updated_ms: 0,
+            },
+        );
+        st.tasks.insert(
+            "t_created".into(),
+            Task {
+                id: "t_created".into(),
+                title: "Delegated".into(),
+                detail: "細".repeat(1000),
+                status: TaskStatus::Todo,
+                assignee: Some("w2".into()),
+                created_by: Some("s1".into()),
+                depends_on: vec![],
+                project_root: None,
+                contract: None,
+                review_round: 0,
+                review_verdict: None,
+                pending_done_after_review: false,
+                updated_ms: 0,
+            },
+        );
+
+        let unread: Vec<BusMessage> = (0..5)
+            .map(|i| BusMessage {
+                id: format!("m{i}"),
+                from: "ses_peer".into(),
+                to: Target::Direct("worker/a".into()),
+                kind: MsgKind::Chat,
+                body: format!("msg-{i} {}", "訊".repeat(1000)),
+                reply_to: None,
+                ts: i as u64,
+                project_root: None,
+            })
+            .collect();
+
+        let huge_git = "G".repeat(20 * 1024);
+        let s = sess();
+        let b = build_handoff_brief(
+            &st,
+            &s,
+            &huge_git,
+            None,
+            &unread,
+            &s.role,
+            s.parent.as_deref(),
+            &[],
+        );
+        assert!(
+            b.len() <= MAX_BRIEF_BYTES,
+            "brief len {} exceeded {}",
+            b.len(),
+            MAX_BRIEF_BYTES
+        );
+        assert!(b.contains("briefing truncated to 16 KB"), "{b}");
+    }
+
+    #[test]
+    fn cap_handoff_diff_bounds_multibyte_diff_and_appends_hint() {
+        let short = "diff --git a/a.rs b/a.rs\n+fn f() {}\n".to_string();
+        assert_eq!(cap_handoff_diff(short.clone()), short);
+
+        let huge = "中文變更內容\n".repeat(2000); // > 38 KB multi-byte UTF-8
+        let capped = cap_handoff_diff(huge);
+        assert!(
+            capped.len() <= MAX_HANDOFF_DIFF_BYTES,
+            "capped len {} exceeded {}",
+            capped.len(),
+            MAX_HANDOFF_DIFF_BYTES
+        );
+        assert!(capped.contains("git diff --stat"), "{capped}");
     }
 }
