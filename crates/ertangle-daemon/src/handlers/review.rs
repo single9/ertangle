@@ -40,6 +40,8 @@ pub(crate) struct ReviewState {
     pub(crate) last_reviewed_diff_hash: HashMap<SessionId, String>,
     #[cfg(test)]
     pub(crate) test_spawner: Option<TestSpawner>,
+    #[cfg(test)]
+    pub(crate) test_installed: Option<fn(&ertangle_core::AgentKind) -> bool>,
 }
 
 /// One review to dispatch.
@@ -370,11 +372,15 @@ fn spawn_reviewer(shared: &Arc<Shared>, job: &Job) -> Result<SessionId, String> 
         .clone()
         .filter(|o| session(shared, o).is_some_and(|s| s.status.is_live()))
         .or_else(|| subject.map(|s| s.id.clone()));
-    let (quotas, auth_statuses) = {
+    let (quotas, auth_statuses, parent_kind) = {
         let inner = lock(&shared.inner);
+        let parent_kind = parent
+            .as_deref()
+            .and_then(|pid| inner.state.sessions.get(pid).map(|s| s.kind.clone()));
         (
             inner.state.quotas.clone(),
             inner.state.auth_statuses.clone(),
+            parent_kind,
         )
     };
     let warn_percent = job
@@ -382,8 +388,18 @@ fn spawn_reviewer(shared: &Arc<Shared>, job: &Job) -> Result<SessionId, String> 
         .handoff
         .warn_percent
         .unwrap_or(crate::quota_watch::DEFAULT_WARN_PERCENT);
-    let kind = job.cfg.reviewer_fallback_kind(
-        ertangle_adapter::is_installed,
+    #[cfg(test)]
+    let installed_fn = lock(&shared.inner)
+        .review
+        .test_installed
+        .unwrap_or(ertangle_adapter::is_installed);
+    #[cfg(not(test))]
+    let installed_fn = ertangle_adapter::is_installed;
+    let (kind, fallback_note) = job.cfg.resolve_kind_with_quotas(
+        None,
+        &Role::Reviewer,
+        parent_kind.as_ref(),
+        installed_fn,
         crate::config::WorkerQuotaSnapshot {
             quotas: &quotas,
             auth_statuses: &auth_statuses,
@@ -391,8 +407,11 @@ fn spawn_reviewer(shared: &Arc<Shared>, job: &Job) -> Result<SessionId, String> 
             now_ms: now_millis(),
         },
     );
+    if let Some(note) = &fallback_note {
+        tracing::info!("{note}");
+    }
     let request = SpawnRequest {
-        kind,
+        kind: Some(kind),
         cwd: subject.map(|s| s.project_root().to_string()),
         label: Some(format!("reviewer/{}", job.key)),
         role: Some(Role::Reviewer),

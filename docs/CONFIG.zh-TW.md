@@ -102,7 +102,7 @@ pre_merge_command = "cargo test"  # 合併前驗證指令；非零結束碼會�
 | `on_task_done` | 任務標為 `done` 且 worker 有非空的 diff 時，會停在 `review` 直到核准。 |
 | `on_turn_with_diff` | 非 Reviewer 的 session 閒置且有新的 git 變更時，請求建議性質的審查。 |
 
-Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合併關卡)；`request_changes` 將任務退回給 worker，超過 `max_rounds` 後任務標為 `blocked` 並往上回報；`comment` 僅供參考。自動建立的 Reviewer 沿用 `[roles.reviewer]` 設定，並受一般的 `[limits]` 與額度檢查限制；若受阻會回報 `REVIEW_SKIPPED`。
+Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合併關卡)；`request_changes` 將任務退回給 worker，超過 `max_rounds` 後任務標為 `blocked` 並往上回報；`comment` 僅供參考。`[roles.reviewer]` 的 `agent` 與 `model` 用來指定偏好的 Reviewer Agent 與模型；若未設定，或指定的 Agent 無法使用 (未安裝、驗證狀態無法排程，或額度已達或超過警告門檻)，會自動回退至 worker 設定 (`[defaults].worker_order` 與該 Agent 的 `[agents.<name>].model`)。自動建立的 Reviewer 亦受一般的 `[limits]` 與額度檢查限制；若受阻會回報 `REVIEW_SKIPPED`。
 
 **設定分層**：`<repo>/.ertangle/config.toml` 可覆寫所有 `[review]` 項目，但 `read_only_sandbox` 只能收緊 (專案設定無法將全域的 `true` 改回 `false`)。`mode`、`spawn_if_missing`、`gate_merge` 與 `max_rounds` 也可在 TUI 的 `:settings` 中修改。
 

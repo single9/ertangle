@@ -102,7 +102,7 @@ Disabled by default, so no extra tokens are spent unless you opt in.
 | `on_task_done` | A task marked `done` whose worker has a non-empty diff is held in `review` until approved. |
 | `on_turn_with_diff` | When a non-Reviewer session goes idle with new git changes, an advisory review is requested. |
 
-Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and the merge gate), `request_changes` sends it back to the worker until `max_rounds` is exceeded (then the task becomes `blocked` and is escalated), and `comment` is advisory only. Auto-spawned Reviewers follow `[roles.reviewer]` and the usual `[limits]` and quota checks; if blocked, `REVIEW_SKIPPED` is reported.
+Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and the merge gate), `request_changes` sends it back to the worker until `max_rounds` is exceeded (then the task becomes `blocked` and is escalated), and `comment` is advisory only. `[roles.reviewer]` `agent` and `model` configure the preferred Reviewer agent and model; when unset, or when the configured agent is unavailable (not installed, unschedulable auth, or at or above the quota warning threshold), Reviewer selection falls back to the worker configuration (`[defaults].worker_order` and that agent's `[agents.<name>].model`). Auto-spawned Reviewers also follow the usual `[limits]` and quota checks; if blocked, `REVIEW_SKIPPED` is reported.
 
 **Layering**: `<repo>/.ertangle/config.toml` can override every `[review]` key, except that `read_only_sandbox` can only be tightened (a project cannot set a global `true` back to `false`). `mode`, `spawn_if_missing`, `gate_merge`, and `max_rounds` are also editable in TUI `:settings`.
 

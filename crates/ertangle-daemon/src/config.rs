@@ -1101,7 +1101,7 @@ impl Config {
         Ok(())
     }
 
-    /// Validates and writes a `review.*` key (an empty value deletes it).
+    /// Validates and writes a `review.*` or `roles.reviewer.{agent,model}` key (an empty value deletes it).
     pub fn config_set(path: &Path, dotted_key: &str, value: &str) -> anyhow::Result<()> {
         let invalid = || {
             anyhow::anyhow!(tr!(
@@ -1110,8 +1110,28 @@ impl Config {
                 value = value
             ))
         };
-        let key = dotted_key.strip_prefix("review.").ok_or_else(invalid)?;
         let value = value.trim();
+        if let Some(key) = dotted_key.strip_prefix("roles.reviewer.") {
+            let parsed = if value.is_empty() {
+                None
+            } else {
+                Some(match key {
+                    "agent" => toml::Value::String(
+                        AgentKind::parse(value)
+                            .ok_or_else(invalid)?
+                            .id()
+                            .to_string(),
+                    ),
+                    "model" => toml::Value::String(value.to_string()),
+                    _ => return Err(invalid()),
+                })
+            };
+            if !matches!(key, "agent" | "model") {
+                return Err(invalid());
+            }
+            return Config::set_toml(path, &["roles", "reviewer"], key, parsed);
+        }
+        let key = dotted_key.strip_prefix("review.").ok_or_else(invalid)?;
         let parsed = if value.is_empty() {
             None
         } else {
@@ -1208,6 +1228,7 @@ impl Config {
     }
 
     /// Resolve a worker kind while preferring installed agents with available quota.
+    #[cfg(test)]
     pub(crate) fn resolve_worker_kind_with_quotas(
         &self,
         requested: Option<&AgentKind>,
@@ -1216,27 +1237,108 @@ impl Config {
         installed: impl Fn(&AgentKind) -> bool,
         quota: WorkerQuotaSnapshot<'_>,
     ) -> AgentKind {
-        if role != &Role::Worker || requested.is_some() || self.role_agent(role).is_some() {
-            return self.resolve_kind_with(requested, role, parent_kind, installed);
+        self.resolve_kind_with_quotas(requested, role, parent_kind, installed, quota)
+            .0
+    }
+
+    /// Resolve an agent kind with quota awareness for `Worker` and `Reviewer` roles,
+    /// returning `(kind, optional_fallback_note)`.
+    pub(crate) fn resolve_kind_with_quotas(
+        &self,
+        requested: Option<&AgentKind>,
+        role: &Role,
+        parent_kind: Option<&AgentKind>,
+        installed: impl Fn(&AgentKind) -> bool,
+        quota: WorkerQuotaSnapshot<'_>,
+    ) -> (AgentKind, Option<String>) {
+        if let Some(req) = requested {
+            return (req.clone(), None);
         }
-        self.quota_pick(&installed, &quota)
-            .or_else(|| self.worker_pick(&installed))
+        match role {
+            Role::Reviewer => {
+                if let Some(pinned) = self.role_agent(role) {
+                    if let Some(reason) = self.reviewer_unusable_reason(&pinned, &installed, &quota)
+                    {
+                        let fallback = self.worker_fallback_kind(parent_kind, &installed, &quota);
+                        let note = (fallback != pinned).then(|| {
+                            format!(
+                                "reviewer agent {} unavailable ({reason}); fell back to {}",
+                                pinned.id(),
+                                fallback.id()
+                            )
+                        });
+                        (fallback, note)
+                    } else {
+                        (pinned, None)
+                    }
+                } else {
+                    (
+                        self.worker_fallback_kind(parent_kind, &installed, &quota),
+                        None,
+                    )
+                }
+            }
+            Role::Worker => {
+                if let Some(pinned) = self.role_agent(role) {
+                    (pinned, None)
+                } else {
+                    (
+                        self.worker_fallback_kind(parent_kind, &installed, &quota),
+                        None,
+                    )
+                }
+            }
+            _ => (
+                self.resolve_kind_with(None, role, parent_kind, installed),
+                None,
+            ),
+        }
+    }
+
+    /// Returns a concise reason if a pinned Reviewer agent cannot be used right now.
+    fn reviewer_unusable_reason(
+        &self,
+        pinned: &AgentKind,
+        installed: &impl Fn(&AgentKind) -> bool,
+        quota: &WorkerQuotaSnapshot<'_>,
+    ) -> Option<String> {
+        if !installed(pinned) {
+            return Some("not installed".to_string());
+        }
+        if let Some(auth) = quota
+            .auth_statuses
+            .get(pinned.id())
+            .filter(|a| !a.state.is_schedulable())
+        {
+            return Some(format!("auth {}", auth.state.id()));
+        }
+        if let Some(q) = quota.quotas.get(pinned.id()) {
+            if q.is_reached(quota.now_ms) {
+                return Some("quota reached".to_string());
+            }
+            let pressure = crate::quota_watch::live_pressure(q, quota.now_ms);
+            if pressure >= quota.warn_percent {
+                return Some(format!(
+                    "quota {pressure:.0}% >= {:.0}%",
+                    quota.warn_percent
+                ));
+            }
+        }
+        None
+    }
+
+    /// Worker selection chain: `quota_pick` -> `worker_pick` -> `parent_kind` -> `defaults.agent` -> `OpenCode`.
+    fn worker_fallback_kind(
+        &self,
+        parent_kind: Option<&AgentKind>,
+        installed: &impl Fn(&AgentKind) -> bool,
+        quota: &WorkerQuotaSnapshot<'_>,
+    ) -> AgentKind {
+        self.quota_pick(installed, quota)
+            .or_else(|| self.worker_pick(installed))
             .or_else(|| parent_kind.cloned())
             .or_else(|| self.defaults.agent.as_deref().and_then(AgentKind::parse))
             .unwrap_or(AgentKind::OpenCode)
-    }
-
-    /// Agent for an auto-spawned Reviewer taken from `defaults.worker_order`;
-    /// `None` when `[roles.reviewer] agent` pins one or no candidate qualifies.
-    pub(crate) fn reviewer_fallback_kind(
-        &self,
-        installed: impl Fn(&AgentKind) -> bool,
-        quota: WorkerQuotaSnapshot<'_>,
-    ) -> Option<AgentKind> {
-        if self.role_agent(&Role::Reviewer).is_some() {
-            return None;
-        }
-        self.quota_pick(&installed, &quota)
     }
 
     /// First installed agent in `defaults.worker_order` with usable auth and quota, preferring ones below the warn threshold.
@@ -2251,5 +2353,198 @@ extra_rw_paths = ["/home/alice/.ssh"]
         assert_eq!(layered.sandbox.mode(), OuterSandboxMode::ReadOnly);
         assert!(!layered.sandbox.allow_network());
         assert_eq!(layered.sandbox.extra_rw_paths, vec!["/opt/shared-cache"]);
+    }
+
+    #[test]
+    fn resolve_reviewer_kind_with_quotas_and_model_fallback() {
+        let c = Config::parse(
+            r#"
+[defaults]
+worker_order = ["codex", "claude"]
+
+[roles.reviewer]
+agent = "claude"
+model = "claude-sonnet"
+
+[agents.codex]
+model = "gpt-5-codex"
+"#,
+        )
+        .unwrap();
+
+        let mk_quota = |agent: &str, reached: bool, used_percent: f32| ertangle_core::Quota {
+            agent: agent.into(),
+            windows: vec![ertangle_core::QuotaWindow {
+                name: "5h".into(),
+                used_percent,
+                resets_at_ms: None,
+            }],
+            reached,
+            warning: false,
+            updated_ms: 0,
+        };
+        let all_installed = |_: &AgentKind| true;
+        let empty_auth = BTreeMap::new();
+        let empty_quotas = BTreeMap::new();
+
+        // 1. Pinned reviewer agent healthy -> uses pinned agent + roles.reviewer.model, no note.
+        let (kind, note) = c.resolve_kind_with_quotas(
+            None,
+            &Role::Reviewer,
+            None,
+            all_installed,
+            WorkerQuotaSnapshot {
+                quotas: &empty_quotas,
+                auth_statuses: &empty_auth,
+                warn_percent: 90.0,
+                now_ms: 0,
+            },
+        );
+        assert_eq!(kind, AgentKind::ClaudeCode);
+        assert_eq!(note, None);
+        let resolved = c.resolve(&kind, &Role::Reviewer, None, None, &[], None);
+        assert_eq!(resolved.model.as_deref(), Some("claude-sonnet"));
+
+        // 2. Pinned reviewer agent quota reached -> falls back to worker_order (codex), uses codex model, emits note.
+        let mut quotas = BTreeMap::new();
+        quotas.insert("claude".into(), mk_quota("claude", true, 100.0));
+        let (kind, note) = c.resolve_kind_with_quotas(
+            None,
+            &Role::Reviewer,
+            None,
+            all_installed,
+            WorkerQuotaSnapshot {
+                quotas: &quotas,
+                auth_statuses: &empty_auth,
+                warn_percent: 90.0,
+                now_ms: 0,
+            },
+        );
+        assert_eq!(kind, AgentKind::Codex);
+        assert!(note
+            .as_deref()
+            .is_some_and(|n| n.contains("claude") && n.contains("codex")));
+        let resolved = c.resolve(&kind, &Role::Reviewer, None, None, &[], None);
+        assert_eq!(resolved.model.as_deref(), Some("gpt-5-codex"));
+
+        // 3. Pinned reviewer agent >= warn_percent -> falls back to worker_order.
+        let mut quotas = BTreeMap::new();
+        quotas.insert("claude".into(), mk_quota("claude", false, 90.0));
+        let (kind, note) = c.resolve_kind_with_quotas(
+            None,
+            &Role::Reviewer,
+            None,
+            all_installed,
+            WorkerQuotaSnapshot {
+                quotas: &quotas,
+                auth_statuses: &empty_auth,
+                warn_percent: 90.0,
+                now_ms: 0,
+            },
+        );
+        assert_eq!(kind, AgentKind::Codex);
+        assert!(note.is_some());
+
+        // 4. Pinned reviewer agent auth expired -> falls back to worker_order.
+        let mut auth = BTreeMap::new();
+        auth.insert(
+            "claude".into(),
+            ertangle_core::AuthStatus {
+                agent: "claude".into(),
+                state: ertangle_core::AuthState::Expired,
+                detail: None,
+                checked_ms: 0,
+            },
+        );
+        let (kind, note) = c.resolve_kind_with_quotas(
+            None,
+            &Role::Reviewer,
+            None,
+            all_installed,
+            WorkerQuotaSnapshot {
+                quotas: &empty_quotas,
+                auth_statuses: &auth,
+                warn_percent: 90.0,
+                now_ms: 0,
+            },
+        );
+        assert_eq!(kind, AgentKind::Codex);
+        assert!(note.is_some());
+
+        // 5. Pinned reviewer agent not installed -> falls back to worker_order.
+        let (kind, note) = c.resolve_kind_with_quotas(
+            None,
+            &Role::Reviewer,
+            None,
+            |k| k != &AgentKind::ClaudeCode,
+            WorkerQuotaSnapshot {
+                quotas: &empty_quotas,
+                auth_statuses: &empty_auth,
+                warn_percent: 90.0,
+                now_ms: 0,
+            },
+        );
+        assert_eq!(kind, AgentKind::Codex);
+        assert!(note.is_some());
+
+        // 6. Reviewer agent unset -> uses worker_order quota-aware selection with no fallback note.
+        let unset = Config::parse(
+            r#"
+[defaults]
+worker_order = ["codex", "claude"]
+"#,
+        )
+        .unwrap();
+        let mut quotas = BTreeMap::new();
+        quotas.insert("codex".into(), mk_quota("codex", true, 100.0));
+        let (kind, note) = unset.resolve_kind_with_quotas(
+            None,
+            &Role::Reviewer,
+            None,
+            all_installed,
+            WorkerQuotaSnapshot {
+                quotas: &quotas,
+                auth_statuses: &empty_auth,
+                warn_percent: 90.0,
+                now_ms: 0,
+            },
+        );
+        assert_eq!(kind, AgentKind::ClaudeCode);
+        assert_eq!(note, None);
+    }
+
+    #[test]
+    fn config_set_validates_roles_reviewer_keys() {
+        let dir = std::env::temp_dir().join(format!(
+            "ertangle-cfg-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+
+        Config::config_set(&path, "roles.reviewer.agent", "claude").unwrap();
+        Config::config_set(&path, "roles.reviewer.model", "  claude-sonnet  ").unwrap();
+        let cfg = Config::load_file(&path);
+        let rev = cfg.roles.get("reviewer").unwrap();
+        assert_eq!(rev.agent.as_deref(), Some("claude"));
+        assert_eq!(rev.model.as_deref(), Some("claude-sonnet"));
+
+        // Empty string deletes the key.
+        Config::config_set(&path, "roles.reviewer.agent", "").unwrap();
+        Config::config_set(&path, "roles.reviewer.model", "   ").unwrap();
+        let cfg = Config::load_file(&path);
+        let rev = cfg.roles.get("reviewer").unwrap();
+        assert_eq!(rev.agent, None);
+        assert_eq!(rev.model, None);
+
+        // Invalid agent or unknown key is rejected.
+        assert!(Config::config_set(&path, "roles.reviewer.agent", "bogus").is_err());
+        assert!(Config::config_set(&path, "roles.reviewer.nope", "").is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

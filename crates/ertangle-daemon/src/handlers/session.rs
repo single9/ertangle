@@ -189,8 +189,8 @@ pub(crate) fn handle_spawn_with(
         .handoff
         .warn_percent
         .unwrap_or(crate::quota_watch::DEFAULT_WARN_PERCENT);
-    let mut kind = if let Some(quotas) = &spawn_quotas {
-        cfg.resolve_worker_kind_with_quotas(
+    let (mut kind, mut spawn_note) = if let Some(quotas) = &spawn_quotas {
+        cfg.resolve_kind_with_quotas(
             spawn.kind.as_ref(),
             &role,
             parent_kind.as_ref(),
@@ -203,7 +203,10 @@ pub(crate) fn handle_spawn_with(
             },
         )
     } else {
-        cfg.resolve_kind(spawn.kind.as_ref(), &role, parent_kind.as_ref())
+        (
+            cfg.resolve_kind(spawn.kind.as_ref(), &role, parent_kind.as_ref()),
+            None,
+        )
     };
     let mut resolved = cfg.resolve(
         &kind,
@@ -215,7 +218,6 @@ pub(crate) fn handle_spawn_with(
     );
 
     // Agent-spawned session: check if model/effort exceeds the no-confirm allowlist (avoid auto-spawning high-cost sessions).
-    let mut spawn_note: Option<String> = None;
     let mut spawn = spawn;
     if parent.is_some() && spawn.inherit_from.is_none() {
         // Tight quota or unavailable auth: switch to a fallback agent or reject directly.
@@ -228,13 +230,23 @@ pub(crate) fn handle_spawn_with(
             warn,
             now_millis(),
         ) {
-            crate::quota_watch::SpawnQuota::Ok(n) => spawn_note = n,
+            crate::quota_watch::SpawnQuota::Ok(n) => {
+                if let Some(n) = n {
+                    spawn_note = Some(match spawn_note.take() {
+                        Some(prev) => format!("{prev}; {n}"),
+                        None => n,
+                    });
+                }
+            }
             crate::quota_watch::SpawnQuota::Fallback(k, m, n) => {
                 kind = k;
                 if m.is_some() {
                     spawn.model = m;
                 }
-                spawn_note = Some(n);
+                spawn_note = Some(match spawn_note.take() {
+                    Some(prev) => format!("{prev}; {n}"),
+                    None => n,
+                });
                 resolved = cfg.resolve(
                     &kind,
                     &role,

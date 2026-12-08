@@ -7793,12 +7793,12 @@ mod auto_review {
             MockCtl::default().as_ctl(),
             Path::new(req.cwd.as_deref().unwrap()),
         );
-        lock(&shared.inner)
-            .state
-            .sessions
-            .get_mut(&id)
-            .unwrap()
-            .role = Role::Reviewer;
+        let mut inner = lock(&shared.inner);
+        let s = inner.state.sessions.get_mut(&id).unwrap();
+        s.role = Role::Reviewer;
+        if let Some(kind) = &req.kind {
+            s.kind = kind.clone();
+        }
         Ok(id)
     }
 
@@ -8218,6 +8218,28 @@ mod auto_review {
             assert!(body.contains(expect), "{expect}: {body}");
             assert!(lock(&f.shared.inner).review.in_flight.is_empty());
         }
+    }
+
+    #[test]
+    fn exhausted_reviewer_agent_falls_back_to_healthy_worker_order() {
+        let f = fixture(
+            "mode = \"on_review\"\n[defaults]\nworker_order = [\"codex\", \"claude\"]\n[roles.reviewer]\nagent = \"opencode\"",
+        );
+        use_fake_spawner(&f.shared);
+        lock(&f.shared.inner).review.test_installed = Some(|_| true);
+        exhaust_session_quota(&f.shared, "opencode");
+
+        let id = new_task(&f.shared);
+        set_task_status(&f.shared, &id, TaskStatus::Review);
+        wait_until("spawn fallback reviewer", || {
+            ephemerals(&f.shared).len() == 1
+        });
+        assert!(!has(&f.shared, "ses_c", "REVIEW_SKIPPED"));
+        let reviewer_id = ephemerals(&f.shared).remove(0);
+        let reviewer_kind = lock(&f.shared.inner).state.sessions[&reviewer_id]
+            .kind
+            .clone();
+        assert_eq!(reviewer_kind, AgentKind::Codex);
     }
 }
 
