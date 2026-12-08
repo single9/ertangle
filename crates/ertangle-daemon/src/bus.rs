@@ -741,37 +741,52 @@ impl Shared {
         let clamped_ms = timeout_ms.clamp(1, MAX_WAIT_MS);
         let shared_weak = Arc::downgrade(self);
         let sid_for_wait = sid;
-        std::thread::spawn(
-            move || match rx.recv_timeout(Duration::from_millis(clamped_ms)) {
+        std::thread::spawn(move || {
+            let received = match rx.recv_timeout(Duration::from_millis(clamped_ms)) {
                 Ok(msg) => {
                     if let Some(shared) = shared_weak.upgrade() {
                         lock(&shared.inner)
                             .consecutive_wait_timeouts
                             .remove(&sid_for_wait);
                     }
-                    // Client may have disconnected before reading the reply.
-                    let _ = reply.send(Frame::Messages {
-                        messages: vec![msg],
-                        timed_out: false,
-                    });
+                    Some(msg)
                 }
                 Err(_) => {
                     if let Some(shared) = shared_weak.upgrade() {
                         let mut inner = lock(&shared.inner);
-                        let count = inner
-                            .consecutive_wait_timeouts
-                            .entry(sid_for_wait)
-                            .or_insert(0);
-                        *count = count.saturating_add(1);
+                        // Check if deliver_message sent a message between timeout and lock acquisition.
+                        if let Ok(msg) = rx.try_recv() {
+                            inner.consecutive_wait_timeouts.remove(&sid_for_wait);
+                            Some(msg)
+                        } else {
+                            // Drop receiver while holding the lock so no subsequent deliver_message
+                            // can send into this timed-out waiter and swallow a message.
+                            drop(rx);
+                            let count = inner
+                                .consecutive_wait_timeouts
+                                .entry(sid_for_wait)
+                                .or_insert(0);
+                            *count = count.saturating_add(1);
+                            None
+                        }
+                    } else {
+                        None
                     }
-                    // Client may have disconnected before reading the reply.
-                    let _ = reply.send(Frame::Messages {
-                        messages: vec![],
-                        timed_out: true,
-                    });
                 }
-            },
-        );
+            };
+            let frame = match received {
+                Some(msg) => Frame::Messages {
+                    messages: vec![msg],
+                    timed_out: false,
+                },
+                None => Frame::Messages {
+                    messages: vec![],
+                    timed_out: true,
+                },
+            };
+            // Client may have disconnected before reading the reply.
+            let _ = reply.send(frame);
+        });
     }
 
     pub(crate) fn handle_bus_inbox(
