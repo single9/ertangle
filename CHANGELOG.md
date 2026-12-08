@@ -1,6 +1,55 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [1.11.0] - 2026-12-08
+
+### 🚀 Features
+
+- *(core,protocol)* Add project-scoped bus headers, topic filter, and protocol extensions (T128)
+- *(daemon,mcp)* Enforce project-scoped bus routing, topic subscriptions, and scoped peers (T128)
+- *(cli,tui)* Support project-scoped bus addressing and channel subscriptions (T128)
+- *(daemon)* Guard coordinator ertangle_wait timeout loops and cache TTL (T129)
+- *(skill)* Detect agents and support multi-target install
+- *(tui)* Support multi-target skill install and picker
+- *(tui)* Add reviewer agent and model controls to settings panel
+- *(daemon)* Add quota-aware reviewer agent fallback to worker settings
+- *(review)* Add prefer_different_agent option for cross-agent auto-review
+
+### 🐛 Bug Fixes
+
+- *(daemon)* Address T128 review findings (inbox cursor, human scope, nudge badge, BusSendParams)
+- *(cli)* Remove global --project collision with skill and prune subcommands
+- *(daemon)* Detect denied keep-awake inhibitor and fall back to idle lock on Linux
+- *(review)* Wake coordinator on approval, defer held TASK_DONE, and clean up ended reviewers
+
+### 🚜 Refactor
+
+- *(skill,tui)* Deduplicate target expansion, type SkillAction, and fix T130 typo
+- *(core,daemon)* Address bus, mcp, and session resolution review findings
+
+### 📚 Documentation
+
+- *(tickets)* Add T126 daemon and mcp memory optimization spec
+- *(tickets)* Refine T126 log rotation and state summary spec
+- *(tickets)* Add T128 project-scoped bus and topic filter spec
+- *(tickets)* Add T129 coordinator wait-loop and cache TTL guard spec
+- *(tickets)* Add T130 skill agent detection spec
+
+### ⚡ Performance
+
+- *(core,protocol,daemon)* Reduce daemon and mcp memory footprint (T126)
+- *(daemon,core,cli)* Tune Linux glibc malloc arenas, trim stale transcripts, and use state_summary in cli (T127)
+
+### ⚙️ Miscellaneous Tasks
+
+- *(security)* Add cargo-deny advisories/yanked gate and CodeQL JS SAST
+- *(i18n,tickets)* Sync T128 CLI translations and mark T128 done
+- *(i18n,docs)* Sync reviewer settings translations and config docs
+
+### I18n,tickets
+
+- Sync T130 catalogs and mark ticket done
+
 ## [1.10.0] - 2026-12-07
 
 ### 🚀 Features
