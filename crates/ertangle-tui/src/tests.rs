@@ -9538,3 +9538,28 @@ fn render_snapshot_detects_view_and_overlay_switches() {
     app.selected = app.selected.saturating_add(1);
     assert_eq!(s3, app.render_snapshot((120, 40)));
 }
+
+fn slow_branch_lookup(_: &std::path::Path) -> Option<String> {
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    Some("feat".to_string())
+}
+
+#[test]
+fn branch_cache_lookup_does_not_block_caller() {
+    let mut cache = crate::app::BranchCache::default();
+    let started = std::time::Instant::now();
+    assert_eq!(cache.get("/repo", slow_branch_lookup), None);
+    // A second call while the lookup is in flight must not spawn or wait either.
+    assert_eq!(cache.get("/repo", slow_branch_lookup), None);
+    assert!(started.elapsed() < std::time::Duration::from_millis(200));
+
+    let mut got = None;
+    for _ in 0..100 {
+        got = cache.get("/repo", slow_branch_lookup);
+        if got.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(got.as_deref(), Some("feat"));
+}

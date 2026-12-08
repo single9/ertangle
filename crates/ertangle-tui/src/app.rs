@@ -400,9 +400,8 @@ pub(crate) struct App {
     pub(crate) quota_area: Rect,
     /// Session id to auto-focus once resume completes.
     pub(crate) pending_select: Option<SessionId>,
-    /// Cached `cwd -> (fetched_at, git_branch)` for non-worktree sessions.
-    pub(crate) branch_cache:
-        std::collections::HashMap<String, (std::time::Instant, Option<String>)>,
+    /// Cached git branches for non-worktree sessions, refreshed off the UI thread.
+    pub(crate) branch_cache: BranchCache,
     pub(crate) should_quit: bool,
 }
 
@@ -549,7 +548,7 @@ impl App {
             quota_tab: 0,
             quota_area: Rect::default(),
             pending_select: None,
-            branch_cache: std::collections::HashMap::new(),
+            branch_cache: BranchCache::default(),
             should_quit: false,
         }
     }
@@ -562,16 +561,7 @@ impl App {
         if self.active_host != "local" || s.cwd.is_empty() {
             return None;
         }
-        const TTL: std::time::Duration = std::time::Duration::from_secs(3);
-        if let Some((at, cached)) = self.branch_cache.get(&s.cwd) {
-            if at.elapsed() < TTL {
-                return cached.clone();
-            }
-        }
-        let branch = read_git_branch(std::path::Path::new(&s.cwd));
-        self.branch_cache
-            .insert(s.cwd.clone(), (std::time::Instant::now(), branch.clone()));
-        branch
+        self.branch_cache.get(&s.cwd, read_git_branch)
     }
 
     /// Select `session` immediately if in the visible list; otherwise record in `pending_select` to auto-focus when `SessionStarted` arrives.
@@ -2161,6 +2151,62 @@ pub(crate) fn resolve_active_project(
         return std::path::PathBuf::from(home_project(&canon));
     }
     std::path::PathBuf::from(home_project(cwd))
+}
+
+/// How long a looked-up branch is shown before it is refreshed.
+const BRANCH_TTL: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// `cwd -> git branch` cache whose lookups run on background threads.
+///
+/// `git rev-parse` was previously run synchronously from `draw`. On slow filesystems (e.g. NTFS
+/// through FUSE under heavy build IO) it can stall for seconds, freezing input and redraws. Lookups
+/// now run in the background; until the first result arrives the branch is shown as unknown, and
+/// afterwards the stale value is kept while a refresh is in flight.
+pub(crate) struct BranchCache {
+    entries: std::collections::HashMap<String, (std::time::Instant, Option<String>)>,
+    inflight: std::collections::HashSet<String>,
+    tx: std::sync::mpsc::Sender<(String, Option<String>)>,
+    rx: std::sync::mpsc::Receiver<(String, Option<String>)>,
+}
+
+impl Default for BranchCache {
+    fn default() -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        Self {
+            entries: std::collections::HashMap::new(),
+            inflight: std::collections::HashSet::new(),
+            tx,
+            rx,
+        }
+    }
+}
+
+impl BranchCache {
+    /// Returns the cached branch for `cwd` without blocking, starting a background `lookup` when
+    /// the entry is missing or older than [`BRANCH_TTL`].
+    pub(crate) fn get(
+        &mut self,
+        cwd: &str,
+        lookup: fn(&std::path::Path) -> Option<String>,
+    ) -> Option<String> {
+        while let Ok((dir, branch)) = self.rx.try_recv() {
+            self.inflight.remove(&dir);
+            self.entries
+                .insert(dir, (std::time::Instant::now(), branch));
+        }
+        let cached = self.entries.get(cwd);
+        let fresh = cached.is_some_and(|(at, _)| at.elapsed() < BRANCH_TTL);
+        if !fresh && self.inflight.insert(cwd.to_string()) {
+            let tx = self.tx.clone();
+            let dir = cwd.to_string();
+            std::thread::spawn(move || {
+                let branch = lookup(std::path::Path::new(&dir));
+                // The receiver lives as long as the App; a send error only means the TUI is exiting.
+                let _ = tx.send((dir, branch));
+            });
+        }
+        cached.and_then(|(_, b)| b.clone())
+    }
 }
 
 fn read_git_branch(cwd: &std::path::Path) -> Option<String> {
