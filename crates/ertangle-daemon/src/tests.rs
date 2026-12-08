@@ -3383,6 +3383,106 @@ fn auto_compact_sends_once_when_idle_over_threshold_then_skips_its_own_turn() {
     assert_eq!(ctl.inputs().len(), 1);
 }
 
+fn checkpoint_session(shared: &Arc<Shared>, ctl: &MockCtl, dir: &std::path::Path, cmds: &[&str]) {
+    add_session(
+        shared,
+        "ses_cp",
+        "worker/cp",
+        SessionStatus::Busy,
+        ctl.as_ctl(),
+        dir,
+    );
+    shared.emit(Event::SessionCommands {
+        session: "ses_cp".into(),
+        commands: cmds.iter().map(|c| c.to_string()).collect(),
+    });
+}
+
+fn ingest_context(shared: &Arc<Shared>, used: u64) {
+    shared.ingest(
+        &"ses_cp".to_string(),
+        AgentEvent::Context {
+            used,
+            window: Some(100_000),
+        },
+    );
+}
+
+#[test]
+fn mid_turn_checkpoint_nudges_once_then_compacts_and_resumes() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    let ctl = MockCtl::default();
+    checkpoint_session(&shared, &ctl, &dir, &["compact"]);
+    let sid = "ses_cp".to_string();
+
+    // Under threshold: nothing.
+    ingest_context(&shared, 50_000);
+    assert!(ctl.inputs().is_empty());
+
+    // Over threshold while busy: exactly one steering prompt, even on repeated context events.
+    ingest_context(&shared, 85_000);
+    ingest_context(&shared, 90_000);
+    let inputs = ctl.inputs();
+    assert_eq!(inputs.len(), 1, "{inputs:?}");
+    assert_eq!(inputs[0], crate::compact::checkpoint_prompt(85_000));
+    assert!(lock(&shared.inner).resume_after_compact.contains(&sid));
+
+    // Turn ends: context still over threshold, so `/compact` is sent.
+    shared.ingest(&sid, AgentEvent::Status(SessionStatus::Idle));
+    assert_eq!(ctl.inputs().get(1).map(String::as_str), Some("/compact"));
+    assert!(!lock(&shared.inner).checkpoint_nudged.contains(&sid));
+
+    // Context events during the compact turn do not nudge again.
+    ingest_context(&shared, 92_000);
+    assert_eq!(ctl.inputs().len(), 2);
+
+    // Compact turn ends: resume prompt sent once, flags cleared.
+    shared.emit(Event::SessionContext {
+        session: sid.clone(),
+        used: 20_000,
+        window: Some(100_000),
+    });
+    shared.ingest(&sid, AgentEvent::Status(SessionStatus::Idle));
+    assert_eq!(
+        ctl.inputs().get(2).map(String::as_str),
+        Some(crate::compact::RESUME_PROMPT)
+    );
+    assert!(!lock(&shared.inner).resume_after_compact.contains(&sid));
+
+    // Resume turn ends under threshold: nothing more is sent.
+    shared.ingest(&sid, AgentEvent::Status(SessionStatus::Idle));
+    assert_eq!(ctl.inputs().len(), 3);
+}
+
+#[test]
+fn mid_turn_checkpoint_skips_agents_without_compact_command() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    let ctl = MockCtl::default();
+    checkpoint_session(&shared, &ctl, &dir, &["model"]);
+    ingest_context(&shared, 95_000);
+    assert!(ctl.inputs().is_empty());
+    assert!(lock(&shared.inner).checkpoint_nudged.is_empty());
+}
+
+#[test]
+fn mid_turn_checkpoint_flags_cleared_when_session_ends() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    let ctl = MockCtl::default();
+    checkpoint_session(&shared, &ctl, &dir, &["compact"]);
+    ingest_context(&shared, 90_000);
+    assert_eq!(ctl.inputs().len(), 1);
+    shared.ingest(
+        &"ses_cp".to_string(),
+        AgentEvent::Status(SessionStatus::Failed),
+    );
+    let inner = lock(&shared.inner);
+    assert!(inner.checkpoint_nudged.is_empty());
+    assert!(inner.resume_after_compact.is_empty());
+}
+
 // ---- T19: Prompt queuing moved to daemon ----
 
 #[test]

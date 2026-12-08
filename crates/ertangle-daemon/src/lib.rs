@@ -371,6 +371,10 @@ pub(crate) struct Inner {
     pub(crate) pending_nudge: HashMap<SessionId, Vec<MsgId>>,
     /// Sessions where daemon sent auto `/compact` and the turn has not finished yet; removed on turn end to avoid retriggering.
     pub(crate) auto_compacting: HashSet<SessionId>,
+    /// Sessions that already received the mid-turn checkpoint prompt this turn; cleared on `Idle`.
+    pub(crate) checkpoint_nudged: HashSet<SessionId>,
+    /// Sessions checkpointed mid-turn that should get a resume prompt once auto-compact finishes.
+    pub(crate) resume_after_compact: HashSet<SessionId>,
     /// Sessions currently in the middle of a handoff; suppresses task-blocking on old session exit until transfer completes.
     pub(crate) handing_off: HashSet<SessionId>,
     /// Runtime state of automatic code review (T124).
@@ -454,6 +458,8 @@ impl Shared {
                 sessions: HashMap::new(),
                 pending_nudge: HashMap::new(),
                 auto_compacting: HashSet::new(),
+                checkpoint_nudged: HashSet::new(),
+                resume_after_compact: HashSet::new(),
                 handing_off: HashSet::new(),
                 review: Default::default(),
                 waiters: Vec::new(),
@@ -865,6 +871,7 @@ impl Shared {
         };
         let exited = matches!(event, Event::SessionExited { .. });
         let is_cost = matches!(event, Event::Cost { .. });
+        let is_context = matches!(event, Event::SessionContext { .. });
         let became_idle = matches!(
             event,
             Event::SessionStatus {
@@ -894,6 +901,9 @@ impl Shared {
         if is_cost {
             self.check_budget(sid);
         }
+        if is_context {
+            self.checkpoint_if_needed(sid);
+        }
         if let Some(ev) = watch {
             self.react_to_quota(&ev);
         }
@@ -905,12 +915,16 @@ impl Shared {
                 let mut inner = lock(&self.inner);
                 inner.pending_nudge.remove(sid);
                 inner.auto_compacting.remove(sid);
+                inner.checkpoint_nudged.remove(sid);
+                inner.resume_after_compact.remove(sid);
             }
             self.clear_queue_for_ended(sid, false);
             self.block_tasks_for_ended_session(sid, reason);
             handlers::review::on_reviewer_ended(self, sid, reason);
         } else if became_idle {
             self.scan_bg_procs_for_session(sid);
+            // A new turn may be checkpointed again; the nudge's own turn ends here and compact runs below.
+            lock(&self.inner).checkpoint_nudged.remove(sid);
             // Compact first when context is nearly full (queued prompts wait until compact finishes).
             if self.auto_compact_if_needed(sid) {
                 return;

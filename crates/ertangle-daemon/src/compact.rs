@@ -5,6 +5,33 @@
 
 use super::*;
 
+/// Steering prompt sent mid-turn when context crosses the threshold (agent-facing protocol, kept in English).
+pub(crate) fn checkpoint_prompt(used: u64) -> String {
+    format!(
+        "[ertangle] Context is at {used} tokens. Finish the current step, commit WIP, record progress with ertangle_status, then end your turn. ertangle will compact the context and resume you automatically."
+    )
+}
+
+/// Prompt sent after the auto-compact turn finishes for a session that was checkpointed mid-turn.
+pub(crate) const RESUME_PROMPT: &str =
+    "[ertangle] Context compacted. Resume the task where you left off.";
+
+/// Whether context usage is over the auto-compact threshold (percentage of window or absolute cap).
+pub(crate) fn context_over_threshold(
+    ctx: &ertangle_core::ContextUsage,
+    cfg: &config::AutoCompactCfg,
+) -> bool {
+    let pct_due = ctx.window.filter(|w| *w > 0).is_some_and(|window| {
+        ctx.used.saturating_mul(100) >= window.saturating_mul(u64::from(cfg.threshold_percent()))
+    });
+    let cap_due = cfg.max_tokens().is_some_and(|cap| ctx.used >= cap);
+    pct_due || cap_due
+}
+
+fn supports_compact(s: &ertangle_core::Session) -> bool {
+    s.slash_commands.iter().any(|c| c == "compact")
+}
+
 /// Determines whether this session should auto-compact right now (pure function for easy testing).
 pub(crate) fn should_compact(
     s: &ertangle_core::Session,
@@ -14,38 +41,42 @@ pub(crate) fn should_compact(
     if !cfg.enabled() || already_compacting {
         return false;
     }
-    if s.status != SessionStatus::Idle || s.over_budget {
+    if s.status != SessionStatus::Idle || s.over_budget || !supports_compact(s) {
         return false;
     }
-    if !s.slash_commands.iter().any(|c| c == "compact") {
+    s.context
+        .is_some_and(|ctx| context_over_threshold(&ctx, cfg))
+}
+
+/// Determines whether a busy session should receive the mid-turn checkpoint prompt (pure function).
+/// `already_handled` is true when the session is already compacting or was nudged this turn.
+pub(crate) fn should_checkpoint(
+    s: &ertangle_core::Session,
+    cfg: &config::AutoCompactCfg,
+    already_handled: bool,
+) -> bool {
+    if !cfg.enabled() || !cfg.mid_turn() || already_handled {
         return false;
     }
-    let Some(ctx) = s.context else {
+    if s.status != SessionStatus::Busy || s.over_budget || !supports_compact(s) {
         return false;
-    };
-    let pct_due = ctx.window.filter(|w| *w > 0).is_some_and(|window| {
-        ctx.used.saturating_mul(100) >= window.saturating_mul(u64::from(cfg.threshold_percent()))
-    });
-    let cap_due = cfg.max_tokens().is_some_and(|cap| ctx.used >= cap);
-    pct_due || cap_due
+    }
+    s.context
+        .is_some_and(|ctx| context_over_threshold(&ctx, cfg))
 }
 
 impl Shared {
     /// Called on returning to `Idle`: if the just-finished turn was an auto-compact turn, just clear the flag; otherwise send `/compact` if usage exceeds threshold.
     /// Returns whether `/compact` was sent (callers skip queue draining and unread reminders accordingly).
+    ///
+    /// When the finished compact turn belongs to a mid-turn checkpoint, sends the resume prompt and returns `true`.
     pub(crate) fn auto_compact_if_needed(self: &Arc<Self>, sid: &SessionId) -> bool {
         if lock(&self.inner).auto_compacting.remove(sid) {
-            return false;
+            return self.resume_if_checkpointed(sid);
         }
-        let Some(cwd) = lock(&self.inner)
-            .state
-            .sessions
-            .get(sid)
-            .map(|s| PathBuf::from(&s.cwd))
-        else {
+        let Some(cfg) = self.auto_compact_cfg(sid) else {
             return false;
         };
-        let cfg = config::Config::load(&config_dir(), &cwd).auto_compact;
         {
             let mut inner = lock(&self.inner);
             let due = inner
@@ -54,7 +85,9 @@ impl Shared {
                 .get(sid)
                 .is_some_and(|s| should_compact(s, &cfg, false));
             if !due {
-                return false;
+                drop(inner);
+                // The agent ended its turn expecting a resume, but compact is no longer due: resume anyway.
+                return self.resume_if_checkpointed(sid);
             }
             inner.auto_compacting.insert(sid.clone());
         }
@@ -72,6 +105,75 @@ impl Shared {
                 false
             }
         }
+    }
+
+    /// Called after each `SessionContext` event: while a session is busy and its context crosses the threshold,
+    /// sends one steering prompt asking the agent to checkpoint and end its turn so compact can run at idle.
+    /// Returns whether the prompt was sent.
+    pub(crate) fn checkpoint_if_needed(self: &Arc<Self>, sid: &SessionId) -> bool {
+        let Some(cfg) = self.auto_compact_cfg(sid) else {
+            return false;
+        };
+        let used = {
+            let mut inner = lock(&self.inner);
+            let handled =
+                inner.auto_compacting.contains(sid) || inner.checkpoint_nudged.contains(sid);
+            let Some(s) = inner.state.sessions.get(sid) else {
+                return false;
+            };
+            if !should_checkpoint(s, &cfg, handled) {
+                return false;
+            }
+            let used = s.context.map(|c| c.used).unwrap_or_default();
+            inner.checkpoint_nudged.insert(sid.clone());
+            inner.resume_after_compact.insert(sid.clone());
+            used
+        };
+        match handlers::session::send_prompt(
+            self,
+            sid,
+            &checkpoint_prompt(used),
+            &[],
+            Some(ertangle_core::PROMPT_FROM_ERTANGLE),
+        ) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!("送出 checkpoint 提示給 {sid} 失敗：{e}");
+                // Keep `checkpoint_nudged` so a failing session is not retried on every context event this turn.
+                lock(&self.inner).resume_after_compact.remove(sid);
+                false
+            }
+        }
+    }
+
+    /// If `sid` was checkpointed mid-turn, clears the flag and sends the resume prompt. Returns whether it was sent.
+    fn resume_if_checkpointed(self: &Arc<Self>, sid: &SessionId) -> bool {
+        if !lock(&self.inner).resume_after_compact.remove(sid) {
+            return false;
+        }
+        match handlers::session::send_prompt(
+            self,
+            sid,
+            RESUME_PROMPT,
+            &[],
+            Some(ertangle_core::PROMPT_FROM_ERTANGLE),
+        ) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!("送出 compact 後接續提示給 {sid} 失敗：{e}");
+                false
+            }
+        }
+    }
+
+    /// Loads the effective `[auto_compact]` config for the session's cwd; `None` when the session is unknown.
+    fn auto_compact_cfg(&self, sid: &SessionId) -> Option<config::AutoCompactCfg> {
+        let cwd = lock(&self.inner)
+            .state
+            .sessions
+            .get(sid)
+            .map(|s| PathBuf::from(&s.cwd))?;
+        Some(config::Config::load(&config_dir(), &cwd).auto_compact)
     }
 }
 
@@ -148,6 +250,72 @@ mod tests {
             &cfg,
             true
         ));
+    }
+
+    #[test]
+    fn checkpoints_only_when_busy_over_threshold_supported_and_enabled() {
+        let cfg = config::AutoCompactCfg::default();
+        assert!(cfg.mid_turn());
+        let busy = SessionStatus::Busy;
+        assert!(should_checkpoint(
+            &session(80, Some(100), &["compact"], busy),
+            &cfg,
+            false
+        ));
+        // Under threshold, idle, unsupported agent, already handled.
+        assert!(!should_checkpoint(
+            &session(79, Some(100), &["compact"], busy),
+            &cfg,
+            false
+        ));
+        assert!(!should_checkpoint(
+            &session(90, Some(100), &["compact"], SessionStatus::Idle),
+            &cfg,
+            false
+        ));
+        assert!(!should_checkpoint(
+            &session(90, Some(100), &["model"], busy),
+            &cfg,
+            false
+        ));
+        assert!(!should_checkpoint(
+            &session(90, Some(100), &["compact"], busy),
+            &cfg,
+            true
+        ));
+        let mut over = session(90, Some(100), &["compact"], busy);
+        over.over_budget = true;
+        assert!(!should_checkpoint(&over, &cfg, false));
+        // Disabled globally or mid-turn only.
+        let s = session(90, Some(100), &["compact"], busy);
+        let off = config::AutoCompactCfg {
+            enabled: Some(false),
+            ..Default::default()
+        };
+        assert!(!should_checkpoint(&s, &off, false));
+        let no_mid = config::AutoCompactCfg {
+            mid_turn: Some(false),
+            ..Default::default()
+        };
+        assert!(!no_mid.mid_turn());
+        assert!(!should_checkpoint(&s, &no_mid, false));
+        // Absolute cap applies mid-turn too.
+        let capped = config::AutoCompactCfg {
+            max_tokens: Some(150_000),
+            ..Default::default()
+        };
+        assert!(should_checkpoint(
+            &session(150_000, Some(1_048_576), &["compact"], busy),
+            &capped,
+            false
+        ));
+    }
+
+    #[test]
+    fn checkpoint_prompt_mentions_usage() {
+        let text = checkpoint_prompt(218_000);
+        assert!(text.starts_with("[ertangle] Context is at 218000 tokens."));
+        assert!(text.contains("ertangle_status"));
     }
 
     #[test]
@@ -245,11 +413,12 @@ mod tests {
     #[test]
     fn config_parses_auto_compact_section() {
         let c = config::Config::parse(
-            "[auto_compact]\nenabled = false\nthreshold_percent = 65\nmax_tokens = 120000\n",
+            "[auto_compact]\nenabled = false\nthreshold_percent = 65\nmax_tokens = 120000\nmid_turn = false\n",
         )
         .unwrap();
         assert!(!c.auto_compact.enabled());
         assert_eq!(c.auto_compact.threshold_percent(), 65);
         assert_eq!(c.auto_compact.max_tokens(), Some(120_000));
+        assert!(!c.auto_compact.mid_turn());
     }
 }

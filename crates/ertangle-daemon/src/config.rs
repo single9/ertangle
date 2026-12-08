@@ -558,6 +558,9 @@ pub struct AutoCompactCfg {
     /// Absolute token cap: triggers auto-compact when context usage reaches this count even on large-window models
     /// (default `0` = disabled, percentage-only; non-zero values are clamped to `>= 20_000`).
     pub max_tokens: Option<u64>,
+    /// Whether to also act mid-turn (default `true`): when a busy session crosses the threshold, ertangle asks the agent
+    /// to checkpoint and end its turn, then compacts at idle and resumes it automatically.
+    pub mid_turn: Option<bool>,
 }
 
 /// Default auto-compact threshold (percentage).
@@ -585,6 +588,11 @@ impl AutoCompactCfg {
             0 => None,
             n => Some(n.max(AUTO_COMPACT_MIN_MAX_TOKENS)),
         }
+    }
+
+    /// Whether the mid-turn checkpoint → compact → resume flow is enabled (default `true`).
+    pub fn mid_turn(&self) -> bool {
+        self.mid_turn.unwrap_or(true)
     }
 }
 
@@ -1030,6 +1038,9 @@ impl Config {
         }
         if local.auto_compact.max_tokens.is_some() {
             out.auto_compact.max_tokens = local.auto_compact.max_tokens;
+        }
+        if local.auto_compact.mid_turn.is_some() {
+            out.auto_compact.mid_turn = local.auto_compact.mid_turn;
         }
         // `pre_merge_command` is global-only: repo config is untrusted and must not choose shell commands to execute.
         if local.git.merge_strategy.is_some() {

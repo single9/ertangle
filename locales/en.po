@@ -5195,6 +5195,10 @@ msgid "上下文快滿時自動 compact"
 msgstr "Auto-compact near full"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "長回合中途 checkpoint 後 compact"
+msgstr "Mid-turn checkpoint then compact"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "自動 compact 的觸發門檻 (上下文用量 %)"
 msgstr "Auto-compact threshold (%)"
 
@@ -5425,6 +5429,10 @@ msgstr "Append token-saving guidelines for fewer turns and smaller tool outputs.
 #: crates/ertangle-tui/src/settings.rs
 msgid "當對話上下文用量達到門檻且 session 閒置時，自動觸發 compact。"
 msgstr "Automatically compact idle sessions when context usage reaches the threshold."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "單一回合中上下文就超過門檻時，請 agent 先 commit 並結束回合，閒置後自動 compact 再接續任務。"
+msgstr "When context crosses the threshold within a single turn, ask the agent to commit and end its turn, then auto-compact at idle and resume the task."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "觸發自動 compact 的上下文使用率百分比 (預設 85%)。"

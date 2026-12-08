@@ -5176,6 +5176,10 @@ msgid "上下文快滿時自動 compact"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "長回合中途 checkpoint 後 compact"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "自動 compact 的觸發門檻 (上下文用量 %)"
 msgstr ""
 
@@ -5405,6 +5409,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "當對話上下文用量達到門檻且 session 閒置時，自動觸發 compact。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "單一回合中上下文就超過門檻時，請 agent 先 commit 並結束回合，閒置後自動 compact 再接續任務。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

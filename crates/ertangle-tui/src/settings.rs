@@ -41,6 +41,7 @@ pub(crate) enum Item {
     InjectSkill,
     TokenHints,
     AutoCompact,
+    AutoCompactMidTurn,
     AutoCompactThreshold,
     AutoCompactMaxTokens,
     WebCompanion,
@@ -51,7 +52,7 @@ pub(crate) enum Item {
     Language,
 }
 
-pub(crate) const ITEMS: [Item; 36] = [
+pub(crate) const ITEMS: [Item; 37] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -80,6 +81,7 @@ pub(crate) const ITEMS: [Item; 36] = [
     Item::InjectSkill,
     Item::TokenHints,
     Item::AutoCompact,
+    Item::AutoCompactMidTurn,
     Item::AutoCompactThreshold,
     Item::AutoCompactMaxTokens,
     Item::WebCompanion,
@@ -251,6 +253,7 @@ impl Item {
             | Item::InjectSkill
             | Item::TokenHints
             | Item::AutoCompact
+            | Item::AutoCompactMidTurn
             | Item::AutoCompactThreshold
             | Item::AutoCompactMaxTokens => 2,
             Item::WebCompanion
@@ -327,6 +330,7 @@ impl Item {
             Item::InjectSkill => tr!("把 ertangle-ade skill 注入協作說明"),
             Item::TokenHints => tr!("把省 token 提示注入協作說明"),
             Item::AutoCompact => tr!("上下文快滿時自動 compact"),
+            Item::AutoCompactMidTurn => tr!("長回合中途 checkpoint 後 compact"),
             Item::AutoCompactThreshold => tr!("自動 compact 的觸發門檻 (上下文用量 %)"),
             Item::AutoCompactMaxTokens => tr!("自動 compact 的絕對 token 上限"),
             Item::WebCompanion => tr!("Web 版支援 (Web UI)"),
@@ -358,6 +362,7 @@ impl Item {
             Item::SpawnMaxEffort => c.agent_spawn.max_effort().to_string(),
             Item::AutoResume => on_off(c.agent_spawn.auto_resume()),
             Item::AutoCompact => on_off(c.auto_compact.enabled()),
+            Item::AutoCompactMidTurn => on_off(c.auto_compact.mid_turn()),
             Item::AutoCompactThreshold => c.auto_compact.threshold_percent().to_string(),
             Item::AutoCompactMaxTokens => c
                 .auto_compact
@@ -472,6 +477,7 @@ impl Item {
             | Item::TokenHints
             | Item::AutoResume
             | Item::AutoCompact
+            | Item::AutoCompactMidTurn
             | Item::SharedCargoTarget
             | Item::KeepAwake
             | Item::SandboxNetwork => {
@@ -624,6 +630,9 @@ impl Item {
             Item::InjectSkill => tr!("將內嵌的 ertangle-ade 協作技能全文直接附在協作說明後方。"),
             Item::TokenHints => tr!("在協作說明附上減少回合數與輸出長度的省 token 守則。"),
             Item::AutoCompact => tr!("當對話上下文用量達到門檻且 session 閒置時，自動觸發 compact。"),
+            Item::AutoCompactMidTurn => tr!(
+                "單一回合中上下文就超過門檻時，請 agent 先 commit 並結束回合，閒置後自動 compact 再接續任務。"
+            ),
             Item::AutoCompactThreshold => tr!("觸發自動 compact 的上下文使用率百分比 (預設 85%)。"),
             Item::AutoCompactMaxTokens => tr!(
                 "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比；開啟選單可直接輸入數字)。"
@@ -652,6 +661,7 @@ impl Item {
                 | Item::TokenHints
                 | Item::AutoResume
                 | Item::AutoCompact
+                | Item::AutoCompactMidTurn
                 | Item::SharedCargoTarget
                 | Item::KeepAwake
                 | Item::SandboxNetwork
@@ -709,6 +719,7 @@ impl Item {
             Item::InjectSkill => l.collab.inject_skill.is_some(),
             Item::TokenHints => l.collab.token_hints.is_some(),
             Item::AutoCompact => l.auto_compact.enabled.is_some(),
+            Item::AutoCompactMidTurn => l.auto_compact.mid_turn.is_some(),
             Item::AutoCompactThreshold => l.auto_compact.threshold_percent.is_some(),
             Item::AutoCompactMaxTokens => l.auto_compact.max_tokens.is_some(),
             Item::SpawnWorktree
@@ -752,6 +763,7 @@ impl Item {
             Item::InjectSkill => (&["collab"], "inject_skill"),
             Item::TokenHints => (&["collab"], "token_hints"),
             Item::AutoCompact => (&["auto_compact"], "enabled"),
+            Item::AutoCompactMidTurn => (&["auto_compact"], "mid_turn"),
             Item::AutoCompactThreshold => (&["auto_compact"], "threshold_percent"),
             Item::AutoCompactMaxTokens => (&["auto_compact"], "max_tokens"),
             Item::SandboxMode => (&["sandbox"], "mode"),
@@ -1019,6 +1031,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::TokenHints => (&["collab"], "token_hints"),
         Item::AutoResume => (&["agent_spawn"], "auto_resume"),
         Item::AutoCompact => (&["auto_compact"], "enabled"),
+        Item::AutoCompactMidTurn => (&["auto_compact"], "mid_turn"),
         Item::AutoCompactThreshold | Item::AutoCompactMaxTokens => return,
         Item::SharedCargoTarget => (&["agent_spawn"], "shared_cargo_target"),
         Item::MergeStrategy => (&["git"], "merge_strategy"),
