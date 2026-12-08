@@ -80,7 +80,7 @@ pub fn handle_rpc(session: &str, msg: &Value) -> Option<Value> {
             Ok(initialize_result(client_ver, session_instructions(session)))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tool_definitions() })),
+        "tools/list" => Ok(json!({ "tools": session_tool_definitions(session) })),
         "resources/list" => Ok(json!({ "resources": [] })),
         "prompts/list" => Ok(json!({ "prompts": [] })),
         "tools/call" => {
@@ -169,6 +169,71 @@ fn initialize_for_state(
     )
 }
 
+/// Collaboration tool definitions exposed to agents, filtered by session role and agent kind.
+///
+/// Falls back to the full list when `role` or `kind` is `None` (unresolved session or human).
+pub fn tool_definitions_for(role: Option<Role>, kind: Option<AgentKind>) -> Vec<Value> {
+    const WORKER_EXCLUDED: &[&str] = &[
+        "ertangle_spawn",
+        "ertangle_merge",
+        "ertangle_diff",
+        "ertangle_task_delete",
+        "ertangle_review_submit",
+    ];
+    const REVIEWER_ALLOWED: &[&str] = &[
+        "ertangle_whoami",
+        "ertangle_peers",
+        "ertangle_diff",
+        "ertangle_review_submit",
+        "ertangle_task_list",
+        "ertangle_inbox",
+        "ertangle_send",
+        "ertangle_status",
+        "ertangle_shell_history",
+        "ertangle_approve",
+    ];
+
+    tool_definitions()
+        .into_iter()
+        .filter(|tool| {
+            let Some(name) = tool["name"].as_str() else {
+                return false;
+            };
+            if name == "ertangle_approve"
+                && kind.as_ref().is_some_and(|k| *k != AgentKind::ClaudeCode)
+            {
+                return false;
+            }
+            if name == "ertangle_review_submit"
+                && role.as_ref().is_some_and(|r| *r != Role::Reviewer)
+            {
+                return false;
+            }
+            match role.as_ref() {
+                Some(Role::Worker) => !WORKER_EXCLUDED.contains(&name),
+                Some(Role::Reviewer) => REVIEWER_ALLOWED.contains(&name),
+                _ => true,
+            }
+        })
+        .collect()
+}
+
+fn session_tool_definitions(session: &str) -> Vec<Value> {
+    if session == "human" {
+        return tool_definitions();
+    }
+    let Ok(Frame::Snapshot { state }) = roundtrip(&Request::StateSummary) else {
+        return tool_definitions();
+    };
+    let found = state
+        .resolve_session_id(session)
+        .and_then(|sid| state.sessions.get(&sid));
+    match found {
+        Some(s) => tool_definitions_for(Some(s.role.clone()), Some(s.kind.clone())),
+        None => tool_definitions(),
+    }
+}
+
 /// Collaboration tool definitions exposed to agents.
 pub fn tool_definitions() -> Vec<Value> {
     vec![
@@ -199,6 +264,10 @@ pub fn tool_definitions() -> Vec<Value> {
                     "include_ended": {
                         "type": "boolean",
                         "description": "Include ended sessions (default: false)"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of peers to return (defaults to 20 when include_ended is true; unlimited for live-only)"
                     }
                 }
             }
@@ -339,6 +408,10 @@ pub fn tool_definitions() -> Vec<Value> {
                     "all_projects": {
                         "type": "boolean",
                         "description": "Include tasks from all projects instead of only the current project (default false)"
+                    },
+                    "include_detail": {
+                        "type": "boolean",
+                        "description": "Include full task `detail` text (default: false; when false, returns single-line `detail_preview` <= 120 bytes)"
                     }
                 }
             }
@@ -841,7 +914,6 @@ fn whoami_payload(
     state: &ertangle_core::State,
     now: u64,
 ) -> Result<Value> {
-    let mut v = serde_json::to_value(s)?;
     let quotas: Vec<Value> = state
         .quotas
         .values()
@@ -858,19 +930,38 @@ fn whoami_payload(
         .auth_statuses
         .values()
         .map(|a| {
-            json!({
-                "agent": a.agent,
-                "state": a.state,
-                "detail": a.detail,
-                "checked_ms": a.checked_ms,
-            })
+            let mut obj = serde_json::Map::new();
+            obj.insert("agent".into(), json!(a.agent));
+            obj.insert("state".into(), json!(a.state));
+            if a.state != ertangle_core::AuthState::Ready {
+                if let Some(detail) = &a.detail {
+                    obj.insert("detail".into(), json!(detail));
+                }
+                obj.insert("checked_ms".into(), json!(a.checked_ms));
+            }
+            Value::Object(obj)
         })
         .collect();
-    if let Some(o) = v.as_object_mut() {
-        o.insert("quotas".into(), Value::Array(quotas));
-        o.insert("auth".into(), Value::Array(auth));
-    }
-    Ok(v)
+    Ok(json!({
+        "id": s.id,
+        "label": s.label,
+        "kind": s.kind,
+        "role": s.role,
+        "model": s.model,
+        "effort": s.effort,
+        "cwd": s.cwd,
+        "branch": s.branch,
+        "parent": s.parent,
+        "status": s.status,
+        "status_note": s.status_note,
+        "context": s.context,
+        "cost": s.cost,
+        "budget_usd": s.budget_usd,
+        "over_budget": s.over_budget,
+        "channels": s.channels,
+        "quotas": quotas,
+        "auth": auth,
+    }))
 }
 
 fn handle_ertangle_peers<F>(session: &str, args: &Value, mut roundtrip: F) -> Result<Value>
@@ -886,6 +977,10 @@ where
         .filter(|s| !s.is_empty());
     let all_projects = args["all_projects"].as_bool().unwrap_or(false);
     let include_ended = args["include_ended"].as_bool().unwrap_or(false);
+    let limit = args["limit"]
+        .as_u64()
+        .map(|n| n as usize)
+        .or(if include_ended { Some(20) } else { None });
 
     let mut project_counts: std::collections::BTreeMap<String, usize> =
         std::collections::BTreeMap::new();
@@ -923,11 +1018,35 @@ where
     };
 
     let now = ertangle_core::now_millis();
-    let peers: Vec<Value> = state
+    let mut matching: Vec<&ertangle_core::Session> = state
         .sessions_sorted()
         .into_iter()
         .filter(|s| include_ended || s.status.is_live())
         .filter(|s| filter_proj.as_deref().is_none_or(|p| s.project_root() == p))
+        .collect();
+    if include_ended {
+        // Keep live sessions first, then sort ended sessions newest-first.
+        matching.sort_by(|a, b| {
+            let a_live = a.status.is_live();
+            let b_live = b.status.is_live();
+            b_live.cmp(&a_live).then_with(|| {
+                if !a_live && !b_live {
+                    let a_ts = a.ended_ms.unwrap_or(a.created_ms);
+                    let b_ts = b.ended_ms.unwrap_or(b.created_ms);
+                    b_ts.cmp(&a_ts).then_with(|| a.id.cmp(&b.id))
+                } else {
+                    a.id.cmp(&b.id)
+                }
+            })
+        });
+    }
+    let truncated = limit.is_some_and(|max| matching.len() > max);
+    if let Some(max) = limit {
+        matching.truncate(max);
+    }
+
+    let peers: Vec<Value> = matching
+        .into_iter()
         .map(|s| {
             let quota = state.quotas.get(s.kind.id());
             let quota_reached =
@@ -946,25 +1065,46 @@ where
             } else {
                 None
             };
-            json!({
-                "id": s.id,
-                "label": s.label,
-                "kind": s.kind.id(),
-                "role": s.role.id(),
-                "status": s.status,
-                "status_note": s.status_note,
-                "cwd": s.cwd,
-                "branch": s.branch,
-                "parent": s.parent,
-                "channels": s.channels,
-                "quota_reached": quota_reached,
-                "quota_used_percent": quota.map_or(0.0, |q| q.max_used_live(now)),
-                "auth_state": auth.map(|a| a.state.id()),
-                "unavailable_reason": unavailable_reason,
-            })
+            let mut obj = serde_json::Map::new();
+            obj.insert("id".into(), json!(s.id));
+            obj.insert("label".into(), json!(s.label));
+            obj.insert("kind".into(), json!(s.kind.id()));
+            obj.insert("role".into(), json!(s.role.id()));
+            obj.insert("status".into(), json!(s.status));
+            if let Some(note) = &s.status_note {
+                obj.insert("status_note".into(), json!(note));
+            }
+            obj.insert("cwd".into(), json!(s.cwd));
+            if let Some(branch) = &s.branch {
+                obj.insert("branch".into(), json!(branch));
+            }
+            if let Some(parent) = &s.parent {
+                obj.insert("parent".into(), json!(parent));
+            }
+            if !s.channels.is_empty() {
+                obj.insert("channels".into(), json!(s.channels));
+            }
+            obj.insert("quota_reached".into(), json!(quota_reached));
+            obj.insert(
+                "quota_used_percent".into(),
+                json!(quota.map_or(0.0, |q| q.max_used_live(now))),
+            );
+            if let Some(a) = auth {
+                obj.insert("auth_state".into(), json!(a.state.id()));
+            }
+            if let Some(reason) = unavailable_reason {
+                obj.insert("unavailable_reason".into(), json!(reason));
+            }
+            Value::Object(obj)
         })
         .collect();
-    Ok(json!({ "self": session, "peers": peers, "active_projects": active_projects }))
+    let mut res = json!({ "self": session, "peers": peers, "active_projects": active_projects });
+    if truncated {
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("truncated".into(), json!(true));
+        }
+    }
+    Ok(res)
 }
 
 /// Executes a single MCP tool call.
@@ -1164,6 +1304,7 @@ where
         "ertangle_task_list" => {
             let include_done = args["include_done"].as_bool().unwrap_or(false);
             let all_projects = args["all_projects"].as_bool().unwrap_or(false);
+            let include_detail = args["include_detail"].as_bool().unwrap_or(false);
             let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
                 bail!("failed to fetch state snapshot");
             };
@@ -1176,6 +1317,7 @@ where
                 caller_project.as_deref(),
                 include_done,
                 all_projects,
+                include_detail,
             ))
         }
 
@@ -1895,6 +2037,22 @@ mod tests {
     }
 }
 
+/// Collapses whitespace into a single line and truncates to at most `max_bytes` UTF-8 bytes.
+fn detail_preview(detail: &str, max_bytes: usize) -> String {
+    let single_line = detail.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single_line.len() <= max_bytes {
+        return single_line;
+    }
+    let ellipsis = '…';
+    let mut cut = max_bytes.saturating_sub(ellipsis.len_utf8());
+    while !single_line.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let mut out = single_line[..cut].to_string();
+    out.push(ellipsis);
+    out
+}
+
 /// Return payload for `ertangle_task_list`: enriches each task with `waiting_on` (unfinished prerequisites)
 /// so agents can see why a task is blocked and whom to ask.
 fn task_list_json(
@@ -1902,6 +2060,7 @@ fn task_list_json(
     caller_project: Option<&str>,
     include_done: bool,
     all_projects: bool,
+    include_detail: bool,
 ) -> Value {
     let tasks: Vec<Value> = state
         .tasks
@@ -1946,6 +2105,18 @@ fn task_list_json(
             let assignee_dead = is_dead(t.assignee.as_deref());
             let creator_dead = is_dead(t.created_by.as_deref());
             if let Some(obj) = v.as_object_mut() {
+                if !include_detail {
+                    obj.remove("detail");
+                    if !t.detail.is_empty() {
+                        obj.insert(
+                            "detail_preview".to_string(),
+                            Value::String(detail_preview(&t.detail, 120)),
+                        );
+                    }
+                }
+                if t.depends_on.is_empty() {
+                    obj.remove("depends_on");
+                }
                 obj.insert("waiting_on".to_string(), Value::Array(waiting));
                 obj.insert("assignee_dead".to_string(), Value::Bool(assignee_dead));
                 obj.insert("creator_dead".to_string(), Value::Bool(creator_dead));
@@ -1989,7 +2160,7 @@ mod task_list_tests {
         ] {
             state.tasks.insert(t.id.clone(), t);
         }
-        let out = task_list_json(&state, None, true, true);
+        let out = task_list_json(&state, None, true, true, false);
         let c = out["tasks"]
             .as_array()
             .unwrap()
@@ -2065,7 +2236,7 @@ mod task_list_tests {
         let t_none = task("t_none", TaskStatus::Todo, &[]);
         state.tasks.insert(t_none.id.clone(), t_none);
 
-        let out = task_list_json(&state, None, true, true);
+        let out = task_list_json(&state, None, true, true, false);
         let arr = out["tasks"].as_array().unwrap();
         let find = |id: &str| arr.iter().find(|t| t["id"] == id).unwrap();
 
@@ -3040,5 +3211,280 @@ mod merge_strategy_tests {
         )
         .unwrap();
         assert_eq!(all_res["peers"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn tool_definitions_for_filters_by_role_and_kind() {
+        let names = |role: Option<Role>, kind: Option<AgentKind>| -> Vec<String> {
+            tool_definitions_for(role, kind)
+                .into_iter()
+                .filter_map(|t| t["name"].as_str().map(String::from))
+                .collect()
+        };
+
+        let full = names(None, None);
+        assert_eq!(full.len(), tool_definitions().len());
+
+        let coord_claude = names(Some(Role::Coordinator), Some(AgentKind::ClaudeCode));
+        assert!(coord_claude.iter().any(|n| n == "ertangle_spawn"));
+        assert!(coord_claude.iter().any(|n| n == "ertangle_approve"));
+        assert!(!coord_claude.iter().any(|n| n == "ertangle_review_submit"));
+
+        let coord_agy = names(Some(Role::Coordinator), Some(AgentKind::Antigravity));
+        assert!(coord_agy.iter().any(|n| n == "ertangle_spawn"));
+        assert!(!coord_agy.iter().any(|n| n == "ertangle_approve"));
+        assert!(!coord_agy.iter().any(|n| n == "ertangle_review_submit"));
+
+        let worker_oc = names(Some(Role::Worker), Some(AgentKind::OpenCode));
+        for forbidden in [
+            "ertangle_spawn",
+            "ertangle_merge",
+            "ertangle_diff",
+            "ertangle_task_delete",
+            "ertangle_review_submit",
+            "ertangle_approve",
+        ] {
+            assert!(
+                !worker_oc.iter().any(|n| n == forbidden),
+                "worker should not see {forbidden}"
+            );
+        }
+        assert!(worker_oc.iter().any(|n| n == "ertangle_task_update"));
+        assert!(worker_oc.iter().any(|n| n == "ertangle_send"));
+
+        let rev_codex = names(Some(Role::Reviewer), Some(AgentKind::Codex));
+        assert_eq!(rev_codex.len(), 9);
+        assert!(rev_codex.iter().any(|n| n == "ertangle_review_submit"));
+        assert!(rev_codex.iter().any(|n| n == "ertangle_diff"));
+        assert!(!rev_codex.iter().any(|n| n == "ertangle_approve"));
+        assert!(!rev_codex.iter().any(|n| n == "ertangle_spawn"));
+
+        let rev_claude = names(Some(Role::Reviewer), Some(AgentKind::ClaudeCode));
+        assert_eq!(rev_claude.len(), 10);
+        assert!(rev_claude.iter().any(|n| n == "ertangle_approve"));
+    }
+
+    #[test]
+    fn whoami_payload_is_compact_and_omits_bloated_fields() {
+        let mut st = ertangle_core::State::new();
+        let mut s = ertangle_core::Session {
+            id: "ses_1".into(),
+            label: "coord".into(),
+            kind: AgentKind::ClaudeCode,
+            role: Role::Coordinator,
+            transport: "structured".into(),
+            cwd: "/tmp/proj".into(),
+            repo_root: Some("/tmp/proj".into()),
+            branch: Some("main".into()),
+            parent: None,
+            status: ertangle_core::SessionStatus::Idle,
+            status_note: None,
+            native_id: Some("native-123".into()),
+            cost: Default::default(),
+            context: None,
+            model: Some("sonnet".into()),
+            effort: None,
+            slash_commands: (0..60).map(|i| format!("/cmd_{i}")).collect(),
+            active_tools: vec![],
+            tool_calls: 42,
+            bg_procs: vec![],
+            permission: Default::default(),
+            budget_usd: Some(5.0),
+            over_budget: false,
+            handed_off_to: Some("ses_2".into()),
+            created_ms: 100,
+            ended_ms: None,
+            channels: Default::default(),
+        };
+        s.slash_commands.push("/extra".into());
+        st.sessions.insert("ses_1".into(), s);
+        st.auth_statuses.insert(
+            "claude".into(),
+            ertangle_core::AuthStatus {
+                agent: "claude".into(),
+                state: ertangle_core::AuthState::Ready,
+                detail: Some("authenticated".into()),
+                checked_ms: 999,
+            },
+        );
+
+        let whoami = call_tool_with("ses_1", "ertangle_whoami", &json!({}), |_| {
+            Ok(Frame::Snapshot {
+                state: Box::new(st.clone()),
+            })
+        })
+        .unwrap();
+        for dropped in [
+            "slash_commands",
+            "active_tools",
+            "bg_procs",
+            "native_id",
+            "transport",
+            "created_ms",
+            "ended_ms",
+            "tool_calls",
+            "repo_root",
+            "handed_off_to",
+        ] {
+            assert!(whoami.get(dropped).is_none(), "should omit {dropped}");
+        }
+        assert_eq!(whoami["id"], "ses_1");
+        assert_eq!(whoami["auth"][0]["state"], "ready");
+        assert!(whoami["auth"][0].get("detail").is_none());
+        assert!(whoami["auth"][0].get("checked_ms").is_none());
+        let bytes = serde_json::to_string(&whoami).unwrap().len();
+        assert!(bytes < 1024, "whoami payload too large: {bytes} bytes");
+    }
+
+    #[test]
+    fn ertangle_task_list_defaults_to_detail_preview_and_respects_include_detail() {
+        let mut st = ertangle_core::State::default();
+        let long_detail = format!("Line 1\nLine 2 {}", "中文測試".repeat(30));
+        st.tasks.insert(
+            "t_long".into(),
+            ertangle_core::Task {
+                id: "t_long".into(),
+                title: "Long detail task".into(),
+                detail: long_detail.clone(),
+                status: TaskStatus::Todo,
+                assignee: None,
+                created_by: None,
+                depends_on: Vec::new(),
+                project_root: None,
+                contract: None,
+                review_round: 0,
+                review_verdict: None,
+                pending_done_after_review: false,
+                updated_ms: 0,
+            },
+        );
+
+        let compact = call_tool_with("human", "ertangle_task_list", &json!({}), |_| {
+            Ok(Frame::Snapshot {
+                state: Box::new(st.clone()),
+            })
+        })
+        .unwrap();
+        let t0 = &compact["tasks"][0];
+        assert!(t0.get("detail").is_none(), "detail should be omitted");
+        assert!(
+            t0.get("depends_on").is_none(),
+            "empty depends_on should be omitted"
+        );
+        let preview = t0["detail_preview"].as_str().expect("detail_preview");
+        assert!(!preview.contains('\n'), "preview must be single line");
+        assert!(
+            preview.len() <= 120,
+            "preview must be <= 120 bytes, got {}",
+            preview.len()
+        );
+        assert!(preview.ends_with('…'));
+
+        let full = call_tool_with(
+            "human",
+            "ertangle_task_list",
+            &json!({ "include_detail": true }),
+            |_| {
+                Ok(Frame::Snapshot {
+                    state: Box::new(st.clone()),
+                })
+            },
+        )
+        .unwrap();
+        let tf = &full["tasks"][0];
+        assert_eq!(tf["detail"], long_detail);
+        assert!(tf.get("detail_preview").is_none());
+    }
+
+    #[test]
+    fn ertangle_peers_caps_ended_sessions_and_omits_empty_fields() {
+        let mut st = ertangle_core::State::new();
+        let mk = |id: &str, status: ertangle_core::SessionStatus, ended_ms: Option<u64>| {
+            ertangle_core::Session {
+                id: id.into(),
+                label: id.into(),
+                kind: AgentKind::ClaudeCode,
+                role: Role::Worker,
+                transport: "structured".into(),
+                cwd: "/tmp/proj".into(),
+                repo_root: Some("/tmp/proj".into()),
+                branch: None,
+                parent: None,
+                status,
+                model: None,
+                cost: Default::default(),
+                created_ms: ended_ms.unwrap_or(0),
+                status_note: None,
+                context: None,
+                native_id: None,
+                permission: ertangle_core::PermissionPolicy::Auto,
+                budget_usd: None,
+                over_budget: false,
+                handed_off_to: None,
+                effort: None,
+                slash_commands: Vec::new(),
+                active_tools: Vec::new(),
+                bg_procs: Vec::new(),
+                tool_calls: 0,
+                ended_ms,
+                channels: Default::default(),
+            }
+        };
+        st.sessions.insert(
+            "ses_live1".into(),
+            mk("ses_live1", ertangle_core::SessionStatus::Idle, None),
+        );
+        for i in 1..=25u64 {
+            let id = format!("ses_end_{i:02}");
+            st.sessions.insert(
+                id.clone(),
+                mk(
+                    &id,
+                    ertangle_core::SessionStatus::Exited,
+                    Some(1000 + i * 10),
+                ),
+            );
+        }
+
+        let res = call_tool_with(
+            "ses_live1",
+            "ertangle_peers",
+            &json!({ "include_ended": true }),
+            |_| {
+                Ok(Frame::Snapshot {
+                    state: Box::new(st.clone()),
+                })
+            },
+        )
+        .unwrap();
+        let peers = res["peers"].as_array().unwrap();
+        assert_eq!(peers.len(), 20);
+        assert_eq!(res["truncated"], true);
+        assert_eq!(peers[0]["id"], "ses_live1");
+        assert_eq!(peers[1]["id"], "ses_end_25");
+        assert_eq!(peers[19]["id"], "ses_end_07");
+        for omitted in [
+            "branch",
+            "parent",
+            "status_note",
+            "channels",
+            "unavailable_reason",
+        ] {
+            assert!(peers[0].get(omitted).is_none(), "should omit {omitted}");
+        }
+
+        let custom = call_tool_with(
+            "ses_live1",
+            "ertangle_peers",
+            &json!({ "include_ended": true, "limit": 3 }),
+            |_| {
+                Ok(Frame::Snapshot {
+                    state: Box::new(st.clone()),
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(custom["peers"].as_array().unwrap().len(), 3);
+        assert_eq!(custom["truncated"], true);
     }
 }

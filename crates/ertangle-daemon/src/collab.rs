@@ -21,14 +21,18 @@ const HEADER: &str = "[ertangle collaboration instructions]";
 /// Verdict protocol for Reviewer sessions.
 const REVIEWER_RULES: &str = "- Review: Call ertangle_diff(session=..., stat_only=true) first, then inspect only relevant `paths`. Conclude each review with exactly one ertangle_review_submit(verdict=approve|request_changes|comment, summary=..., task_id or session as given in the request), then end your turn immediately.\n";
 
+const BUS_SCOPE_RULE: &str = "- Bus Scope & Channels: `*`, `#topic`, and labels are scoped to your current project; `#topic` delivers only to sessions that opted in via `channels` on spawn or `ertangle_subscribe`. For cross-project messages, use `project:target` (e.g. `project:coordinator`, `project:#topic`, `project:*`).\n";
+
 /// General guidelines shared by all sessions (returned alone when the session is not found).
 fn general_rules(out: &mut String) {
     out.push_str(
         "- Progress: While working, keep a one-line progress update via ertangle_status.\n\
          - Tasks: When assigned a task, change its status to doing via ertangle_task_update, and to done upon completion.\n\
-         - Questions: Use ertangle_ask when blocked waiting for peer answers; use ertangle_peers to query active sessions (scoped to your project by default).\n\
-         - Bus Scope & Channels: `*`, `#topic`, and labels are scoped to your current project; `#topic` delivers only to sessions that opted in via `channels` on spawn or `ertangle_subscribe`. For cross-project messages, use `project:target` (e.g. `project:coordinator`, `project:#topic`, `project:*`).\n\
-         - Communication Protocol: All inter-agent messages MUST use concise English format (`TASK_DONE <id> <summary>`, `TASK_BLOCKED <id> <reason>`, `QUERY: <question>`, `ANSWER: <reply>`, `ACK`) to minimize token usage.\n\
+         - Questions: Use ertangle_ask when blocked waiting for peer answers; use ertangle_peers to query active sessions (scoped to your project by default).\n",
+    );
+    out.push_str(BUS_SCOPE_RULE);
+    out.push_str(
+        "- Communication Protocol: All inter-agent messages MUST use concise English format (`TASK_DONE <id> <summary>`, `TASK_BLOCKED <id> <reason>`, `QUERY: <question>`, `ANSWER: <reply>`, `ACK`) to minimize token usage.\n\
          - Zero Pleasantries Policy: Strictly forbid pleasantries, courtesy ping-pong, and polite sign-offs (e.g. \"Thank you\", \"Goodbye\", \"辛苦了\", \"合作愉快\"). Once `TASK_DONE` is sent, terminate your turn immediately without further replies. When reading `ACK`/`ANSWER`/`TASK_DONE`, do not reply and do not repeat this policy to the user—only summarize what was read.\n",
     );
 }
@@ -64,6 +68,16 @@ pub fn collab_instructions_with(
     extra: &str,
     delegation: DelegationMode,
 ) -> String {
+    collab_instructions_inner(me, parent, extra, delegation, false)
+}
+
+fn collab_instructions_inner(
+    me: &Session,
+    parent: Option<&Session>,
+    extra: &str,
+    delegation: DelegationMode,
+    compact: bool,
+) -> String {
     let mut out = format!("{HEADER}\n");
     let spawned_by = match (parent, me.parent.as_deref()) {
         (Some(p), _) => format!("session \"{}\" ({})", p.label, p.id),
@@ -84,7 +98,11 @@ pub fn collab_instructions_with(
             "- Reporting: You were directly spawned by the user; answer directly in your response.\n",
         ),
     }
-    general_rules(&mut out);
+    if compact {
+        out.push_str(BUS_SCOPE_RULE);
+    } else {
+        general_rules(&mut out);
+    }
     if let Some(branch) = &me.branch {
         out.push_str(&format!(
             "- Worktree: You are working in an isolated git worktree (branch {branch}). Keep your commits on this branch; do not merge into the main branch unless explicitly requested. Never use `git stash`: the stash stack is shared with every other worktree, so a pop can apply another session's changes; set work aside with a WIP commit instead.\n"
@@ -103,11 +121,16 @@ pub fn collab_instructions_with(
                 "- Delegation (manual): Spawn the fewest workers; do small tasks inline unless the user explicitly asks to delegate or parallelism is clearly needed."
             }
         };
-        out.push_str(&format!(
-            "- Coordination: Spawn workers using ertangle_spawn and schedule dependencies with ertangle_task_create (via depends_on). After spawning workers, end your turn (Idle) so ertangle daemon automatically wakes you when they report TASK_DONE / TASK_BLOCKED / QUERY (0 token cost while waiting); reserve ertangle_wait / ertangle_ask strictly for brief synchronous handshakes (< 2 min) and never loop on ertangle_wait.\n\
-             - Budget & Models: Sessions spawned via ertangle_spawn get independent workspaces by default. Do not self-select expensive models or effort; use defaults unless needed. Ask the user before using high-tier models. If usage exceeds configured limits, the system will prompt for confirmation.\n\
-             {delegation_line} Give self-contained prompts with exact files/line ranges so workers do not re-explore. Prefer cheaper default models for mechanical work. Check quota via ertangle_whoami before spawning; when `QUOTA_WARN <agent>` arrives, stop spawning `<agent>` workers (other agents with available quota can still be used) and have active `<agent>` sessions commit and report. Reuse an idle worker via ertangle_task_create instead of spawning a new one.\n",
-        ));
+        if compact {
+            out.push_str(delegation_line);
+            out.push('\n');
+        } else {
+            out.push_str(&format!(
+                "- Coordination: Spawn workers using ertangle_spawn and schedule dependencies with ertangle_task_create (via depends_on). After spawning workers, end your turn (Idle) so ertangle daemon automatically wakes you when they report TASK_DONE / TASK_BLOCKED / QUERY (0 token cost while waiting); reserve ertangle_wait / ertangle_ask strictly for brief synchronous handshakes (< 2 min) and never loop on ertangle_wait.\n\
+                 - Budget & Models: Sessions spawned via ertangle_spawn get independent workspaces by default. Do not self-select expensive models or effort; use defaults unless needed. Ask the user before using high-tier models. If usage exceeds configured limits, the system will prompt for confirmation.\n\
+                 {delegation_line} Give self-contained prompts with exact files/line ranges so workers do not re-explore. Prefer cheaper default models for mechanical work. Check quota via ertangle_whoami before spawning; when `QUOTA_WARN <agent>` arrives, stop spawning `<agent>` workers (other agents with available quota can still be used) and have active `<agent>` sessions commit and report. Reuse an idle worker via ertangle_task_create instead of spawning a new one.\n",
+            ));
+        }
     } else {
         let report_target = if has_parent {
             "via ertangle_send"
@@ -127,8 +150,16 @@ pub fn collab_instructions_with(
 
 /// General guidelines when no session is found (e.g. user manually running `ertangle mcp`).
 pub fn general_instructions(extra: &str) -> String {
+    general_instructions_inner(extra, false)
+}
+
+fn general_instructions_inner(extra: &str, compact: bool) -> String {
     let mut out = format!("{HEADER}\n");
-    general_rules(&mut out);
+    if compact {
+        out.push_str(BUS_SCOPE_RULE);
+    } else {
+        general_rules(&mut out);
+    }
     push_extra(&mut out, extra);
     out
 }
@@ -204,7 +235,8 @@ pub fn for_session(
         }
         extra.push_str(TOKEN_HINTS);
     }
-    if cfg.collab.inject_skill == Some(true) {
+    let inject_skill = cfg.collab.inject_skill == Some(true);
+    if inject_skill {
         if !extra.is_empty() {
             extra.push_str("\n\n");
         }
@@ -213,9 +245,9 @@ pub fn for_session(
     Some(match me {
         Some(s) => {
             let parent = s.parent.as_ref().and_then(|p| state.sessions.get(p));
-            collab_instructions_with(s, parent, &extra, cfg.delegation_mode())
+            collab_instructions_inner(s, parent, &extra, cfg.delegation_mode(), inject_skill)
         }
-        None => general_instructions(&extra),
+        None => general_instructions_inner(&extra, inject_skill),
     })
 }
 
@@ -534,5 +566,41 @@ mod tests {
         .unwrap();
         let man = for_session(&st, "ses_c", &global, &repo).unwrap();
         assert!(man.contains("Delegation (manual):"), "{man}");
+    }
+
+    #[test]
+    fn inject_skill_deduplicates_verbose_sections_and_shrinks_prompt() {
+        let global = temp_dir("collab-dedup-g");
+        let repo = temp_dir("collab-dedup-r");
+        let mut st = State::new();
+        let mut c = sess("ses_c", "coord", Role::Coordinator);
+        c.cwd = repo.to_string_lossy().into();
+        c.branch = Some("ertangle/ses_c".into());
+        st.sessions.insert("ses_c".into(), c);
+
+        let without_skill = for_session(&st, "ses_c", &global, &repo).unwrap();
+        assert!(without_skill.contains("Zero Pleasantries Policy:"));
+        assert!(without_skill.contains("- Coordination:"));
+
+        std::fs::write(
+            global.join("config.toml"),
+            "[collab]\ninject_skill = true\n",
+        )
+        .unwrap();
+        let with_skill = for_session(&st, "ses_c", &global, &repo).unwrap();
+        assert!(with_skill.contains("coord") && with_skill.contains("ses_c"));
+        assert!(with_skill.contains("branch ertangle/ses_c"));
+        assert!(with_skill.contains("Bus Scope & Channels:"));
+        assert!(with_skill.contains("Delegation (balanced):"));
+        assert!(with_skill.contains("# ertangle ADE collaboration"));
+        assert!(!with_skill.contains("Zero Pleasantries Policy:"));
+        assert!(!with_skill.contains("- Coordination:"));
+        assert!(!with_skill.contains("- Budget & Models:"));
+        assert!(
+            with_skill.len() < without_skill.len() + crate::skill::skill_body().len() - 500,
+            "expected deduped prompt to save >500 bytes (got {} vs {})",
+            with_skill.len(),
+            without_skill.len() + crate::skill::skill_body().len()
+        );
     }
 }
