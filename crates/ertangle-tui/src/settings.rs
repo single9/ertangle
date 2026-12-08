@@ -35,6 +35,7 @@ pub(crate) enum Item {
     ReviewMaxRounds,
     ReviewerAgent,
     ReviewerModel,
+    ReviewPreferDifferentAgent,
     CollabInstructions,
     CollabDelegation,
     InjectSkill,
@@ -49,7 +50,7 @@ pub(crate) enum Item {
     Language,
 }
 
-pub(crate) const ITEMS: [Item; 34] = [
+pub(crate) const ITEMS: [Item; 35] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -72,6 +73,7 @@ pub(crate) const ITEMS: [Item; 34] = [
     Item::ReviewMaxRounds,
     Item::ReviewerAgent,
     Item::ReviewerModel,
+    Item::ReviewPreferDifferentAgent,
     Item::CollabInstructions,
     Item::CollabDelegation,
     Item::InjectSkill,
@@ -240,7 +242,8 @@ impl Item {
             | Item::ReviewGateMerge
             | Item::ReviewMaxRounds
             | Item::ReviewerAgent
-            | Item::ReviewerModel => 1,
+            | Item::ReviewerModel
+            | Item::ReviewPreferDifferentAgent => 1,
             Item::CollabInstructions
             | Item::CollabDelegation
             | Item::InjectSkill
@@ -315,6 +318,7 @@ impl Item {
                 Some(a) => tr!("Reviewer model ({agent})", agent = a),
                 None => tr!("Reviewer model"),
             },
+            Item::ReviewPreferDifferentAgent => tr!("優先避開與 worker 相同的 agent"),
             Item::CollabInstructions => tr!("把協作說明注入每個 agent"),
             Item::CollabDelegation => tr!("Coordinator 主動分派 worker 策略"),
             Item::InjectSkill => tr!("把 ertangle-ade skill 注入協作說明"),
@@ -371,6 +375,7 @@ impl Item {
                 .get("reviewer")
                 .and_then(|r| r.model.clone())
                 .unwrap_or_default(),
+            Item::ReviewPreferDifferentAgent => on_off(c.review.prefer_different_agent()),
             Item::CollabInstructions => on_off(c.collab.instructions != Some(false)),
             Item::CollabDelegation => c
                 .collab
@@ -452,6 +457,7 @@ impl Item {
             Item::SpawnWorktree
             | Item::ReviewSpawnIfMissing
             | Item::ReviewGateMerge
+            | Item::ReviewPreferDifferentAgent
             | Item::CollabInstructions
             | Item::InjectSkill
             | Item::TokenHints
@@ -590,6 +596,7 @@ impl Item {
             Item::ReviewMaxRounds => tr!("審查要求修改的最多輪數 (1–5)，超過後任務標為 blocked 並往上回報。"),
             Item::ReviewerAgent => tr!("指定自動審查與 Reviewer 使用的 agent；未設定或額度已滿時沿用 worker 設定。"),
             Item::ReviewerModel => tr!("指定 Reviewer 使用的 model (須先指定 Reviewer agent)；未設定時沿用該 agent 的預設 model。"),
+            Item::ReviewPreferDifferentAgent => tr!("自動審查時優先挑選與寫碼 worker 不同的 agent 進行異質審查；無其他可用 agent 時才退回同家。"),
             Item::CollabInstructions => tr!("啟動或連線時自動注入 [ertangle collaboration instructions] 協作規範。"),
             Item::CollabDelegation => tr!(
                 "proactive：實作優先派給 worker；balanced：小改 inline、多檔或測試迴圈派給 worker；manual：除非明確要求否則不主動派工。"
@@ -616,6 +623,7 @@ impl Item {
             Item::SpawnWorktree
                 | Item::ReviewSpawnIfMissing
                 | Item::ReviewGateMerge
+                | Item::ReviewPreferDifferentAgent
                 | Item::CollabInstructions
                 | Item::InjectSkill
                 | Item::TokenHints
@@ -672,6 +680,7 @@ impl Item {
                 .get("reviewer")
                 .and_then(|r| r.model.as_ref())
                 .is_some(),
+            Item::ReviewPreferDifferentAgent => l.review.prefer_different_agent.is_some(),
             Item::CollabInstructions => l.collab.instructions.is_some(),
             Item::CollabDelegation => l.collab.delegation.is_some(),
             Item::InjectSkill => l.collab.inject_skill.is_some(),
@@ -713,6 +722,7 @@ impl Item {
             Item::ReviewMaxRounds => (&["review"], "max_rounds"),
             Item::ReviewerAgent => (&["roles", "reviewer"], "agent"),
             Item::ReviewerModel => (&["roles", "reviewer"], "model"),
+            Item::ReviewPreferDifferentAgent => (&["review"], "prefer_different_agent"),
             Item::CollabInstructions => (&["collab"], "instructions"),
             Item::CollabDelegation => (&["collab"], "delegation"),
             Item::InjectSkill => (&["collab"], "inject_skill"),
@@ -962,6 +972,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::ReviewMaxRounds => (&["review"], "max_rounds"),
         Item::ReviewerAgent => (&["roles", "reviewer"], "agent"),
         Item::ReviewerModel => (&["roles", "reviewer"], "model"),
+        Item::ReviewPreferDifferentAgent => (&["review"], "prefer_different_agent"),
         Item::CollabInstructions => (&["collab"], "instructions"),
         Item::CollabDelegation => (&["collab"], "delegation"),
         Item::InjectSkill => (&["collab"], "inject_skill"),
@@ -1560,6 +1571,42 @@ mod tests {
         match prev_xdg {
             Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
             None => std::env::remove_var("XDG_CONFIG_HOME"),
+        }
+    }
+
+    #[test]
+    fn review_prefer_different_agent_toggle_and_override() {
+        let mut s = settings_with(None);
+        let model_idx = ITEMS.iter().position(|i| *i == Item::ReviewerModel);
+        let pref_idx = ITEMS
+            .iter()
+            .position(|i| *i == Item::ReviewPreferDifferentAgent);
+        assert_eq!(pref_idx, model_idx.map(|i| i + 1));
+
+        assert_eq!(Item::ReviewPreferDifferentAgent.tab(), 1);
+        assert!(Item::ReviewPreferDifferentAgent.is_toggle());
+        assert!(Item::ReviewPreferDifferentAgent.is_project_overridable());
+        assert!(!Item::ReviewPreferDifferentAgent.is_project_overridden(&s));
+        assert_eq!(Item::ReviewPreferDifferentAgent.current(&s), "on");
+
+        let dir = ertangle_test_support::temp_dir("ertangle-prefer-diff-settings");
+        let mut app = App::new();
+        s.scope = Scope::Project(dir.clone());
+        s.project_root = dir.clone();
+        s.cursor = pref_idx.unwrap_or(0);
+        app.settings = Some(s);
+
+        apply_value(&mut app, None, "off".into());
+        let proj_path = project_config_path(&dir);
+        let loaded = Config::load_file(&proj_path);
+        assert!(!loaded.review.prefer_different_agent());
+        assert_eq!(loaded.review.prefer_different_agent, Some(false));
+
+        if let Some(s) = app.settings.as_mut() {
+            s.local_cfg = loaded.clone();
+            s.cfg = loaded;
+            assert!(Item::ReviewPreferDifferentAgent.is_project_overridden(s));
+            assert_eq!(Item::ReviewPreferDifferentAgent.current(s), "off");
         }
     }
 }

@@ -79,6 +79,7 @@ auto_archive_ephemeral = true     # Daemon 建立的 Reviewer 在提交審查結
 read_only_sandbox = true          # 自動建立的 Reviewer 在唯讀 OS 沙箱中執行 (專案設定無法弱化)
 gate_merge = true                 # auto_merge_queue 合併 worker 分支前須取得 approve 結果
 max_rounds = 2                    # request_changes 退回修改的輪數上限 (限制在 1..=5)
+prefer_different_agent = true     # 自動審查時優先選擇與寫碼 worker 不同的 Agent 進行異質審查
 focus = []                        # 審查重點提示，例如 ["correctness", "security"]
 
 [git]
@@ -102,9 +103,9 @@ pre_merge_command = "cargo test"  # 合併前驗證指令；非零結束碼會�
 | `on_task_done` | 任務標為 `done` 且 worker 有非空的 diff 時，會停在 `review` 直到核准。 |
 | `on_turn_with_diff` | 非 Reviewer 的 session 閒置且有新的 git 變更時，請求建議性質的審查。 |
 
-Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合併關卡)；`request_changes` 將任務退回給 worker，超過 `max_rounds` 後任務標為 `blocked` 並往上回報；`comment` 僅供參考。`[roles.reviewer]` 的 `agent` 與 `model` 用來指定偏好的 Reviewer Agent 與模型；若未設定，或指定的 Agent 無法使用 (未安裝、驗證狀態無法排程，或額度已達或超過警告門檻)，會自動回退至 worker 設定 (`[defaults].worker_order` 與該 Agent 的 `[agents.<name>].model`)。自動建立的 Reviewer 亦受一般的 `[limits]` 與額度檢查限制；若受阻會回報 `REVIEW_SKIPPED`。
+Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合併關卡)；`request_changes` 將任務退回給 worker，超過 `max_rounds` 後任務標為 `blocked` 並往上回報；`comment` 僅供參考。`[roles.reviewer]` 的 `agent` 與 `model` 用來指定偏好的 Reviewer Agent 與模型；若未設定，或指定的 Agent 無法使用 (未安裝、驗證狀態無法排程，或額度已達或超過警告門檻)，會自動回退至 worker 設定 (`[defaults].worker_order` 與該 Agent 的 `[agents.<name>].model`)。啟用 `prefer_different_agent = true` (預設值) 時，自動審查會優先挑選或沿用與產出 diff 的 worker 不同的 Agent 進行異質審查，僅在已設定的候選池中沒有其他可用 Agent 時才退回同家 Agent。自動建立的 Reviewer 亦受一般的 `[limits]` 與額度檢查限制；若受阻會回報 `REVIEW_SKIPPED`。
 
-**設定分層**：`<repo>/.ertangle/config.toml` 可覆寫所有 `[review]` 項目，但 `read_only_sandbox` 只能收緊 (專案設定無法將全域的 `true` 改回 `false`)。`mode`、`spawn_if_missing`、`gate_merge`、`max_rounds` 與 `[roles.reviewer]` 的 `agent` / `model` 也可在 TUI 的 `:settings` 中修改。
+**設定分層**：`<repo>/.ertangle/config.toml` 可覆寫所有 `[review]` 項目，但 `read_only_sandbox` 只能收緊 (專案設定無法將全域的 `true` 改回 `false`)。`mode`、`spawn_if_missing`、`gate_merge`、`max_rounds`、`prefer_different_agent` 與 `[roles.reviewer]` 的 `agent` / `model` 也可在 TUI 的 `:settings` 中修改 (並支援專案層級覆寫)。
 
 ---
 

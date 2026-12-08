@@ -5159,6 +5159,10 @@ msgid "Reviewer model"
 msgstr "Reviewer model"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "優先避開與 worker 相同的 agent"
+msgstr "Prefer different agent from worker"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "把協作說明注入每個 agent"
 msgstr "Inject collab instructions"
 
@@ -5373,6 +5377,10 @@ msgstr "Preferred agent for auto review and Reviewer sessions; falls back to wor
 #: crates/ertangle-tui/src/settings.rs
 msgid "指定 Reviewer 使用的 model (須先指定 Reviewer agent)；未設定時沿用該 agent 的預設 model。"
 msgstr "Preferred model for Reviewer sessions (requires Reviewer agent to be set); falls back to that agent's default model when unset."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "自動審查時優先挑選與寫碼 worker 不同的 agent 進行異質審查；無其他可用 agent 時才退回同家。"
+msgstr "Prefer a different agent from the coding worker for cross-agent auto-review; falls back to the same agent only when no other agent is available."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "啟動或連線時自動注入 [ertangle collaboration instructions] 協作規範。"

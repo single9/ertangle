@@ -79,6 +79,7 @@ auto_archive_ephemeral = true     # Archive daemon-spawned Reviewers after their
 read_only_sandbox = true          # Run auto-spawned Reviewers in a read-only OS sandbox (repo config cannot weaken)
 gate_merge = true                 # Require an approve verdict before auto_merge_queue merges a worker branch
 max_rounds = 2                    # Max request_changes rework cycles (clamped to 1..=5)
+prefer_different_agent = true     # Prefer a different AgentKind than the diff author for cross-agent review
 focus = []                        # Review focus hints, e.g. ["correctness", "security"]
 
 [git]
@@ -102,9 +103,9 @@ Disabled by default, so no extra tokens are spent unless you opt in.
 | `on_task_done` | A task marked `done` whose worker has a non-empty diff is held in `review` until approved. |
 | `on_turn_with_diff` | When a non-Reviewer session goes idle with new git changes, an advisory review is requested. |
 
-Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and the merge gate), `request_changes` sends it back to the worker until `max_rounds` is exceeded (then the task becomes `blocked` and is escalated), and `comment` is advisory only. `[roles.reviewer]` `agent` and `model` configure the preferred Reviewer agent and model; when unset, or when the configured agent is unavailable (not installed, unschedulable auth, or at or above the quota warning threshold), Reviewer selection falls back to the worker configuration (`[defaults].worker_order` and that agent's `[agents.<name>].model`). Auto-spawned Reviewers also follow the usual `[limits]` and quota checks; if blocked, `REVIEW_SKIPPED` is reported.
+Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and the merge gate), `request_changes` sends it back to the worker until `max_rounds` is exceeded (then the task becomes `blocked` and is escalated), and `comment` is advisory only. `[roles.reviewer]` `agent` and `model` configure the preferred Reviewer agent and model; when unset, or when the configured agent is unavailable (not installed, unschedulable auth, or at or above the quota warning threshold), Reviewer selection falls back to the worker configuration (`[defaults].worker_order` and that agent's `[agents.<name>].model`). With `prefer_different_agent = true` (default), auto-review prioritizes selecting or reusing a Reviewer with a different `AgentKind` than the diff author, falling back to the author's agent only when no other healthy agent is available in the configured pool. Auto-spawned Reviewers also follow the usual `[limits]` and quota checks; if blocked, `REVIEW_SKIPPED` is reported.
 
-**Layering**: `<repo>/.ertangle/config.toml` can override every `[review]` key, except that `read_only_sandbox` can only be tightened (a project cannot set a global `true` back to `false`). `mode`, `spawn_if_missing`, `gate_merge`, `max_rounds`, and `[roles.reviewer]` `agent` / `model` are also editable in TUI `:settings`.
+**Layering**: `<repo>/.ertangle/config.toml` can override every `[review]` key, except that `read_only_sandbox` can only be tightened (a project cannot set a global `true` back to `false`). `mode`, `spawn_if_missing`, `gate_merge`, `max_rounds`, `prefer_different_agent`, and `[roles.reviewer]` `agent` / `model` are also editable in TUI `:settings` (and project-overridable).
 
 ---
 

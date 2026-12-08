@@ -8241,6 +8241,89 @@ mod auto_review {
             .clone();
         assert_eq!(reviewer_kind, AgentKind::Codex);
     }
+
+    #[test]
+    fn find_reviewer_prefers_different_agent_and_reuses_same_kind_when_only_option() {
+        let f = fixture("mode = \"on_review\"");
+        {
+            let mut inner = lock(&f.shared.inner);
+            inner.state.sessions.get_mut("ses_w").unwrap().kind = AgentKind::ClaudeCode;
+        }
+        // Live same-kind reviewer (older) and different-kind reviewer (newer).
+        add_session(
+            &f.shared,
+            "ses_rev_same",
+            "rev-same",
+            SessionStatus::Idle,
+            MockCtl::default().as_ctl(),
+            &f.repo,
+        );
+        add_session(
+            &f.shared,
+            "ses_rev_diff",
+            "rev-diff",
+            SessionStatus::Idle,
+            MockCtl::default().as_ctl(),
+            &f.repo,
+        );
+        {
+            let mut inner = lock(&f.shared.inner);
+            let same = inner.state.sessions.get_mut("ses_rev_same").unwrap();
+            same.role = Role::Reviewer;
+            same.kind = AgentKind::ClaudeCode;
+            same.created_ms = 1;
+            let diff = inner.state.sessions.get_mut("ses_rev_diff").unwrap();
+            diff.role = Role::Reviewer;
+            diff.kind = AgentKind::Codex;
+            diff.created_ms = 2;
+        }
+
+        let id = new_task(&f.shared);
+        set_task_status(&f.shared, &id, TaskStatus::Review);
+        assert!(inbox(&f.shared, "ses_rev_diff")
+            .iter()
+            .any(|b| b.contains(&id)));
+        assert!(!inbox(&f.shared, "ses_rev_same")
+            .iter()
+            .any(|b| b.contains(&id)));
+
+        // When only a same-kind live reviewer exists, it is still reused (no duplicate spawn).
+        {
+            let mut inner = lock(&f.shared.inner);
+            inner.state.sessions.remove("ses_rev_diff");
+        }
+        set_task_status(&f.shared, &id, TaskStatus::Doing);
+        dirty(&f.repo, "second change");
+        set_task_status(&f.shared, &id, TaskStatus::Review);
+        assert!(inbox(&f.shared, "ses_rev_same")
+            .iter()
+            .any(|b| b.contains(&id)));
+        assert!(ephemerals(&f.shared).is_empty());
+    }
+
+    #[test]
+    fn auto_spawned_reviewer_avoids_worker_agent_even_when_pinned() {
+        let f = fixture(
+            "mode = \"on_review\"\n[defaults]\nworker_order = [\"claude\", \"codex\"]\n[roles.reviewer]\nagent = \"claude\"",
+        );
+        {
+            let mut inner = lock(&f.shared.inner);
+            inner.state.sessions.get_mut("ses_w").unwrap().kind = AgentKind::ClaudeCode;
+        }
+        use_fake_spawner(&f.shared);
+        lock(&f.shared.inner).review.test_installed = Some(|_| true);
+
+        let id = new_task(&f.shared);
+        set_task_status(&f.shared, &id, TaskStatus::Review);
+        wait_until("spawn cross-agent reviewer", || {
+            ephemerals(&f.shared).len() == 1
+        });
+        let reviewer_id = ephemerals(&f.shared).remove(0);
+        let reviewer_kind = lock(&f.shared.inner).state.sessions[&reviewer_id]
+            .kind
+            .clone();
+        assert_eq!(reviewer_kind, AgentKind::Codex);
+    }
 }
 
 mod t128_project_bus_tests {

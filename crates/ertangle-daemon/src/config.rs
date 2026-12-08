@@ -643,6 +643,8 @@ pub struct ReviewCfg {
     pub gate_merge: Option<bool>,
     /// Max `request_changes` rework cycles (default 2, clamped to `1..=5`).
     pub max_rounds: Option<u32>,
+    /// Prefer a different `AgentKind` than the diff author for auto-review (default `true`).
+    pub prefer_different_agent: Option<bool>,
     /// Review focus hints passed to the Reviewer.
     pub focus: Option<Vec<String>>,
 }
@@ -674,6 +676,10 @@ impl ReviewCfg {
             .clamp(1, 5)
     }
 
+    pub fn prefer_different_agent(&self) -> bool {
+        self.prefer_different_agent.unwrap_or(true)
+    }
+
     pub fn focus(&self) -> &[String] {
         self.focus.as_deref().unwrap_or_default()
     }
@@ -688,6 +694,7 @@ impl ReviewCfg {
         }
         self.gate_merge = local.gate_merge.or(self.gate_merge);
         self.max_rounds = local.max_rounds.or(self.max_rounds);
+        self.prefer_different_agent = local.prefer_different_agent.or(self.prefer_different_agent);
         if local.focus.is_some() {
             self.focus = local.focus;
         }
@@ -1145,7 +1152,10 @@ impl Config {
                 "spawn_if_missing"
                 | "auto_archive_ephemeral"
                 | "read_only_sandbox"
-                | "gate_merge" => toml::Value::Boolean(value.parse().map_err(|_| invalid())?),
+                | "gate_merge"
+                | "prefer_different_agent" => {
+                    toml::Value::Boolean(value.parse().map_err(|_| invalid())?)
+                }
                 "max_rounds" => {
                     let n: u32 = value.parse().map_err(|_| invalid())?;
                     toml::Value::Integer(i64::from(n.clamp(1, 5)))
@@ -1160,6 +1170,7 @@ impl Config {
                 | "auto_archive_ephemeral"
                 | "read_only_sandbox"
                 | "gate_merge"
+                | "prefer_different_agent"
                 | "max_rounds"
         ) {
             return Err(invalid());
@@ -1295,6 +1306,87 @@ impl Config {
         }
     }
 
+    /// Resolve a Reviewer agent kind with quota awareness and optional author-agent exclusion,
+    /// returning `(kind, optional_note)`.
+    pub(crate) fn resolve_reviewer_kind_with_quotas(
+        &self,
+        parent_kind: Option<&AgentKind>,
+        exclude_kind: Option<&AgentKind>,
+        installed: impl Fn(&AgentKind) -> bool,
+        quota: WorkerQuotaSnapshot<'_>,
+    ) -> (AgentKind, Option<String>) {
+        let Some(author) = exclude_kind else {
+            return self.resolve_kind_with_quotas(
+                None,
+                &Role::Reviewer,
+                parent_kind,
+                installed,
+                quota,
+            );
+        };
+
+        let pinned = self.role_agent(&Role::Reviewer);
+        let pinned_unusable = pinned
+            .as_ref()
+            .and_then(|p| self.reviewer_unusable_reason(p, &installed, &quota));
+
+        if let Some(ref p) = pinned {
+            if p != author && pinned_unusable.is_none() {
+                return (p.clone(), None);
+            }
+        }
+
+        let is_healthy_other = |kind: &AgentKind| {
+            kind != author
+                && self
+                    .reviewer_unusable_reason(kind, &installed, &quota)
+                    .is_none()
+        };
+
+        let candidate = self
+            .quota_pick_excluding(Some(author), &installed, &quota)
+            .or_else(|| parent_kind.filter(|pk| is_healthy_other(pk)).cloned())
+            .or_else(|| {
+                self.defaults
+                    .agent
+                    .as_deref()
+                    .and_then(AgentKind::parse)
+                    .filter(is_healthy_other)
+            });
+
+        if let Some(picked) = candidate {
+            let note = match (pinned.as_ref(), pinned_unusable.as_deref()) {
+                (Some(p), _) if p == author => Some(format!(
+                    "reviewer agent {} matches author; switched to {}",
+                    p.id(),
+                    picked.id()
+                )),
+                (Some(p), Some(reason)) if p != &picked => Some(format!(
+                    "reviewer agent {} unavailable ({reason}); fell back to {}",
+                    p.id(),
+                    picked.id()
+                )),
+                _ => None,
+            };
+            return (picked, note);
+        }
+
+        let (fallback, base_note) =
+            self.resolve_kind_with_quotas(None, &Role::Reviewer, parent_kind, installed, quota);
+        if &fallback == author {
+            let degrade_note = format!(
+                "no alternative agent available for cross-agent review; using author agent {}",
+                author.id()
+            );
+            let note = match base_note {
+                Some(base) => Some(format!("{base}; {degrade_note}")),
+                None => Some(degrade_note),
+            };
+            return (fallback, note);
+        }
+        (fallback, base_note)
+    }
+
     /// Returns a concise reason if a pinned Reviewer agent cannot be used right now.
     fn reviewer_unusable_reason(
         &self,
@@ -1347,11 +1439,22 @@ impl Config {
         installed: &impl Fn(&AgentKind) -> bool,
         quota: &WorkerQuotaSnapshot<'_>,
     ) -> Option<AgentKind> {
+        self.quota_pick_excluding(None, installed, quota)
+    }
+
+    /// Like `quota_pick`, optionally excluding `exclude` (e.g., the diff author's `AgentKind`).
+    fn quota_pick_excluding(
+        &self,
+        exclude: Option<&AgentKind>,
+        installed: &impl Fn(&AgentKind) -> bool,
+        quota: &WorkerQuotaSnapshot<'_>,
+    ) -> Option<AgentKind> {
         let candidates: Vec<_> = self
             .defaults
             .worker_order
             .iter()
             .filter_map(|s| AgentKind::parse(s))
+            .filter(|kind| exclude.is_none_or(|ex| kind != ex))
             .filter(|kind| installed(kind))
             .filter(|kind| {
                 quota
@@ -2546,5 +2649,120 @@ worker_order = ["codex", "claude"]
         assert!(Config::config_set(&path, "roles.reviewer.nope", "").is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prefer_different_agent_default_merge_and_config_set() {
+        let mut base = Config::default();
+        assert!(base.review.prefer_different_agent());
+
+        let local = Config::parse("[review]\nprefer_different_agent = false\n").unwrap();
+        base.review.merge_local(local.review);
+        assert!(!base.review.prefer_different_agent());
+
+        let dir = std::env::temp_dir().join(format!(
+            "ertangle-prefer-diff-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+
+        Config::config_set(&path, "review.prefer_different_agent", "false").unwrap();
+        assert!(!Config::load_file(&path).review.prefer_different_agent());
+        Config::config_set(&path, "review.prefer_different_agent", "true").unwrap();
+        assert!(Config::load_file(&path).review.prefer_different_agent());
+        Config::config_set(&path, "review.prefer_different_agent", "").unwrap();
+        assert!(Config::load_file(&path).review.prefer_different_agent());
+        assert!(Config::config_set(&path, "review.prefer_different_agent", "bogus").is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_reviewer_kind_with_quotas_avoids_author_when_possible() {
+        let all_installed = |_: &AgentKind| true;
+        let empty_auth = BTreeMap::new();
+        let empty_quotas = BTreeMap::new();
+        let snap = || WorkerQuotaSnapshot {
+            quotas: &empty_quotas,
+            auth_statuses: &empty_auth,
+            warn_percent: 90.0,
+            now_ms: 0,
+        };
+
+        // 1. Pinned reviewer matches author -> switches to healthy alternative in worker_order,
+        // emits note, and Config::resolve uses the picked agent's model (not roles.reviewer.model).
+        let pinned_cfg = Config::parse(
+            r#"
+[defaults]
+worker_order = ["claude", "codex"]
+
+[roles.reviewer]
+agent = "claude"
+model = "claude-sonnet"
+
+[agents.codex]
+model = "gpt-5-codex"
+"#,
+        )
+        .unwrap();
+        let (kind, note) = pinned_cfg.resolve_reviewer_kind_with_quotas(
+            None,
+            Some(&AgentKind::ClaudeCode),
+            all_installed,
+            snap(),
+        );
+        assert_eq!(kind, AgentKind::Codex);
+        assert!(note
+            .as_deref()
+            .is_some_and(|n| n.contains("claude") && n.contains("codex")));
+        let resolved = pinned_cfg.resolve(&kind, &Role::Reviewer, None, None, &[], None);
+        assert_eq!(resolved.model.as_deref(), Some("gpt-5-codex"));
+
+        // 2. Unset reviewer with worker_order = [A, B] and author = A -> picks B.
+        let unset_cfg = Config::parse(
+            r#"
+[defaults]
+worker_order = ["claude", "codex"]
+"#,
+        )
+        .unwrap();
+        let (kind, note) = unset_cfg.resolve_reviewer_kind_with_quotas(
+            None,
+            Some(&AgentKind::ClaudeCode),
+            all_installed,
+            snap(),
+        );
+        assert_eq!(kind, AgentKind::Codex);
+        assert_eq!(note, None);
+
+        // 3. Only author A available in configured pool -> degrades to A with note (never scans unconfigured agents).
+        let single_cfg = Config::parse(
+            r#"
+[defaults]
+worker_order = ["claude"]
+"#,
+        )
+        .unwrap();
+        let (kind, note) = single_cfg.resolve_reviewer_kind_with_quotas(
+            None,
+            Some(&AgentKind::ClaudeCode),
+            all_installed,
+            snap(),
+        );
+        assert_eq!(kind, AgentKind::ClaudeCode);
+        assert!(note
+            .as_deref()
+            .is_some_and(|n| n.contains("no alternative agent") && n.contains("claude")));
+
+        // 4. exclude_kind = None (prefer_different_agent = false) -> allows A to review A.
+        let (kind, note) =
+            pinned_cfg.resolve_reviewer_kind_with_quotas(None, None, all_installed, snap());
+        assert_eq!(kind, AgentKind::ClaudeCode);
+        assert_eq!(note, None);
     }
 }

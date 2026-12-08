@@ -5140,6 +5140,10 @@ msgid "Reviewer model"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "優先避開與 worker 相同的 agent"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "把協作說明注入每個 agent"
 msgstr ""
 
@@ -5353,6 +5357,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "指定 Reviewer 使用的 model (須先指定 Reviewer agent)；未設定時沿用該 agent 的預設 model。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "自動審查時優先挑選與寫碼 worker 不同的 agent 進行異質審查；無其他可用 agent 時才退回同家。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

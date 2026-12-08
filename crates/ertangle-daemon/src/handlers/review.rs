@@ -236,9 +236,12 @@ pub(super) fn on_task_review(shared: &Arc<Shared>, task: &Task) {
     );
     if mode == ReviewMode::Off {
         let project = worker.as_ref().or(creator.as_ref());
-        if let Some(reviewer) =
-            find_reviewer(shared, project.map(Session::project_root), worker.as_ref())
-        {
+        if let Some(reviewer) = find_reviewer(
+            shared,
+            project.map(Session::project_root),
+            worker.as_ref(),
+            cfg.review.prefer_different_agent(),
+        ) {
             send(
                 shared,
                 task.assignee.clone(),
@@ -266,11 +269,13 @@ pub(super) fn on_task_review(shared: &Arc<Shared>, task: &Task) {
     );
 }
 
-/// A live Reviewer in `project`, preferring one that is not busy.
+/// A live Reviewer in `project`, preferring a different `AgentKind` than `subject` (when
+/// `prefer_different_agent` is `true`) and one that is not busy.
 fn find_reviewer(
     shared: &Shared,
     project: Option<&str>,
     subject: Option<&Session>,
+    prefer_different_agent: bool,
 ) -> Option<SessionId> {
     lock(&shared.inner)
         .state
@@ -283,7 +288,15 @@ fn find_reviewer(
                 && subject.is_none_or(|w| w.id != s.id)
                 && project.is_none_or(|p| s.project_root() == p)
         })
-        .min_by_key(|s| (s.status == SessionStatus::Busy, s.created_ms, s.id.clone()))
+        .min_by_key(|s| {
+            let same_kind = prefer_different_agent && subject.is_some_and(|w| s.kind == w.kind);
+            (
+                same_kind,
+                s.status == SessionStatus::Busy,
+                s.created_ms,
+                s.id.clone(),
+            )
+        })
         .map(|s| s.id.clone())
 }
 
@@ -311,7 +324,12 @@ fn dispatch(shared: &Arc<Shared>, job: Job) {
         return;
     }
     let project = job.subject.as_ref().map(|s| s.project_root().to_string());
-    if let Some(reviewer) = find_reviewer(shared, project.as_deref(), job.subject.as_ref()) {
+    if let Some(reviewer) = find_reviewer(
+        shared,
+        project.as_deref(),
+        job.subject.as_ref(),
+        job.cfg.review.prefer_different_agent(),
+    ) {
         lock(&shared.inner)
             .review
             .in_flight
@@ -395,10 +413,15 @@ fn spawn_reviewer(shared: &Arc<Shared>, job: &Job) -> Result<SessionId, String> 
         .unwrap_or(ertangle_adapter::is_installed);
     #[cfg(not(test))]
     let installed_fn = ertangle_adapter::is_installed;
-    let (kind, fallback_note) = job.cfg.resolve_kind_with_quotas(
-        None,
-        &Role::Reviewer,
+    let exclude_kind = job
+        .cfg
+        .review
+        .prefer_different_agent()
+        .then(|| subject.map(|s| &s.kind))
+        .flatten();
+    let (kind, fallback_note) = job.cfg.resolve_reviewer_kind_with_quotas(
         parent_kind.as_ref(),
+        exclude_kind,
         installed_fn,
         crate::config::WorkerQuotaSnapshot {
             quotas: &quotas,
