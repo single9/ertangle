@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -187,6 +187,12 @@ struct Conn {
     turns: Mutex<TurnTracker>,
     /// Set once stdout reaches EOF so in-flight callers unblock and the stall watchdog stops.
     closed: std::sync::atomic::AtomicBool,
+    /// Cumulative token/USD cost for this adapter instance.
+    cost: Mutex<ertangle_core::Cost>,
+    /// Last observed `used` context tokens from `usage_update` (deduplicates consecutive identical updates).
+    last_ctx_used: Mutex<Option<u64>>,
+    /// Whether explicit usage was already recorded in the current `session/prompt` turn.
+    explicit_usage_seen: AtomicBool,
     /// Permission policy: directly auto-approved by adapter when `Auto` / `Bypass`.
     tx: Sender<AgentEvent>,
 }
@@ -272,6 +278,7 @@ impl Conn {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .begin(Instant::now());
+        self.explicit_usage_seen.store(false, Ordering::SeqCst);
         self.emit(AgentEvent::Status(SessionStatus::Busy));
         let res = self.call(
             "session/prompt",
@@ -288,7 +295,8 @@ impl Conn {
                 self.emit(AgentEvent::Status(SessionStatus::Idle));
             }
         }
-        if res.is_ok() {
+        if let Ok(ref val) = res {
+            self.record_prompt_usage(val);
             if let Some(q) = recovered_quota(&self.agent, &self.limited) {
                 self.emit(AgentEvent::Quota(q));
             }
@@ -379,6 +387,31 @@ impl Conn {
         });
     }
 
+    fn add_cost(&self, input_tokens: u64, output_tokens: u64, usd: f64) {
+        if input_tokens == 0 && output_tokens == 0 && usd == 0.0 {
+            return;
+        }
+        let updated = {
+            let mut cost = self.cost.lock().unwrap_or_else(|e| e.into_inner());
+            cost.input_tokens = cost.input_tokens.saturating_add(input_tokens);
+            cost.output_tokens = cost.output_tokens.saturating_add(output_tokens);
+            if usd.is_finite() && usd > 0.0 {
+                cost.usd += usd;
+            }
+            *cost
+        };
+        self.emit(AgentEvent::Cost(updated));
+    }
+
+    fn record_prompt_usage(&self, val: &Value) {
+        if !self.explicit_usage_seen.load(Ordering::SeqCst) {
+            if let Some((in_tok, out_tok, usd)) = extract_acp_usage(val) {
+                self.explicit_usage_seen.store(true, Ordering::SeqCst);
+                self.add_cost(in_tok, out_tok, usd);
+            }
+        }
+    }
+
     fn on_update(&self, msg: &Value) {
         let update = msg
             .get("params")
@@ -398,11 +431,33 @@ impl Conn {
             }
             "usage_update" => {
                 // ACP: `used` (current context tokens) and `size` (window size).
-                if let Some(used) = update["used"].as_u64() {
+                let used = update["used"].as_u64();
+                if let Some(u) = used {
                     self.emit(AgentEvent::Context {
-                        used,
+                        used: u,
                         window: update["size"].as_u64(),
                     });
+                }
+                if !self.loading.load(Ordering::SeqCst) {
+                    if let Some((in_tok, out_tok, usd)) = extract_acp_usage(update) {
+                        self.explicit_usage_seen.store(true, Ordering::SeqCst);
+                        self.add_cost(in_tok, out_tok, usd);
+                    } else if let Some(u) = used.filter(|&u| u > 0) {
+                        let should_add = {
+                            let mut last =
+                                self.last_ctx_used.lock().unwrap_or_else(|e| e.into_inner());
+                            if *last != Some(u) {
+                                *last = Some(u);
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if should_add {
+                            // Accumulate context step as input tokens while keeping usd = 0.0 when unreported.
+                            self.add_cost(u, 0, 0.0);
+                        }
+                    }
                 }
             }
             "error" => {
@@ -987,6 +1042,52 @@ fn take_effective_prompt(prepend_once: &Mutex<Option<String>>, text: &str) -> St
     }
 }
 
+/// Extracts explicit `(input_tokens, output_tokens, usd)` from an ACP `usage_update` or
+/// `session/prompt` result object, if any usage or cost fields are present.
+fn extract_acp_usage(val: &Value) -> Option<(u64, u64, f64)> {
+    let usage = val.get("usage").unwrap_or(val);
+    let input = usage
+        .get("inputTokens")
+        .or_else(|| usage.get("input_tokens"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let cached = usage
+        .get("cachedReadTokens")
+        .or_else(|| usage.get("cached_read_tokens"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let output = usage
+        .get("outputTokens")
+        .or_else(|| usage.get("output_tokens"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+
+    let cost_obj = val.get("cost");
+    let usd = cost_obj
+        .and_then(|c| c.get("amount").or_else(|| c.get("usd")))
+        .and_then(|v| v.as_f64())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(0.0);
+
+    let has_usage = val.get("usage").is_some()
+        || usage.get("inputTokens").is_some()
+        || usage.get("input_tokens").is_some()
+        || usage.get("outputTokens").is_some()
+        || usage.get("output_tokens").is_some()
+        || usage.get("cachedReadTokens").is_some()
+        || usage.get("cached_read_tokens").is_some();
+    let has_cost = cost_obj.is_some();
+
+    if !has_usage && !has_cost {
+        return None;
+    }
+    let total_input = input.saturating_add(cached);
+    if total_input == 0 && output == 0 && usd == 0.0 {
+        return None;
+    }
+    Some((total_input, output, usd))
+}
+
 /// ACP prompt blocks: text (including inlined text files); adds image blocks if agent supports images, otherwise describes images as a text line.
 fn prompt_blocks(text: &str, atts: &[ertangle_core::Attachment], image_ok: bool) -> Value {
     let mut blocks =
@@ -1199,6 +1300,9 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         last_update: Mutex::new(std::time::Instant::now()),
         turns: Mutex::new(TurnTracker::default()),
         closed: std::sync::atomic::AtomicBool::new(false),
+        cost: Mutex::new(ertangle_core::Cost::default()),
+        last_ctx_used: Mutex::new(None),
+        explicit_usage_seen: AtomicBool::new(false),
         tx: tx.clone(),
     });
 
@@ -1590,7 +1694,7 @@ mod model_tests {
         );
     }
 
-    fn test_conn() -> (Conn, mpsc::Receiver<AgentEvent>, Child) {
+    pub(super) fn test_conn() -> (Conn, mpsc::Receiver<AgentEvent>, Child) {
         let mut child = Command::new("cat")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1619,6 +1723,9 @@ mod model_tests {
             last_update: Mutex::new(Instant::now()),
             turns: Mutex::new(TurnTracker::default()),
             closed: std::sync::atomic::AtomicBool::new(false),
+            cost: Mutex::new(ertangle_core::Cost::default()),
+            last_ctx_used: Mutex::new(None),
+            explicit_usage_seen: AtomicBool::new(false),
             tx,
         };
         (conn, rx, child)
@@ -1626,7 +1733,7 @@ mod model_tests {
 
     #[test]
     fn reader_loop_eof_unblocks_pending_calls_and_disables_stall_watchdog() {
-        let (conn, rx, mut child) = test_conn();
+        let (conn, rx, mut child) = super::model_tests::test_conn();
         let conn = Arc::new(conn);
         let now = Instant::now();
         conn.turns.lock().unwrap().begin(now);
@@ -1653,7 +1760,7 @@ mod model_tests {
 
     #[test]
     fn tool_call_ask_question_does_not_emit_duplicate_question_event() {
-        let (conn, rx, mut child) = test_conn();
+        let (conn, rx, mut child) = super::model_tests::test_conn();
 
         conn.on_update(&json!({
             "params": {
@@ -1682,7 +1789,7 @@ mod model_tests {
 
     #[test]
     fn elicitation_routes_custom_answer_to_companion_other_field() {
-        let (conn, rx, mut child) = test_conn();
+        let (conn, rx, mut child) = super::model_tests::test_conn();
 
         conn.on_elicitation(&json!({
             "id": 7,
@@ -2342,5 +2449,102 @@ mod rate_limit_tests {
     #[test]
     fn copilot_quota_invalid_json_is_none() {
         assert!(parse_copilot_quota_json("not json", false, 0).is_none());
+    }
+
+    #[test]
+    fn extract_acp_usage_parses_camel_and_snake_case_and_cost() {
+        let camel = json!({
+            "usage": {
+                "inputTokens": 1200,
+                "cachedReadTokens": 800,
+                "outputTokens": 350
+            },
+            "cost": { "amount": 0.0125 }
+        });
+        assert_eq!(extract_acp_usage(&camel), Some((2000, 350, 0.0125)));
+
+        let snake = json!({
+            "usage": {
+                "input_tokens": 500,
+                "output_tokens": 100
+            },
+            "cost": { "usd": 0.005 }
+        });
+        assert_eq!(extract_acp_usage(&snake), Some((500, 100, 0.005)));
+
+        let context_only = json!({
+            "sessionUpdate": "usage_update",
+            "used": 180000,
+            "size": 1048576
+        });
+        assert_eq!(extract_acp_usage(&context_only), None);
+    }
+
+    #[test]
+    fn usage_update_accumulates_steps_dedups_identical_used_and_keeps_usd_zero() {
+        let (conn, rx, mut child) = super::model_tests::test_conn();
+
+        // First usage_update with used=10000 -> emits Context + Cost(input=10000, usd=0.0)
+        conn.on_update(&json!({
+            "params": { "update": { "sessionUpdate": "usage_update", "used": 10000, "size": 1048576 } }
+        }));
+        // Identical consecutive used=10000 -> emits Context only, does NOT double-count Cost
+        conn.on_update(&json!({
+            "params": { "update": { "sessionUpdate": "usage_update", "used": 10000, "size": 1048576 } }
+        }));
+        // Next step with used=25000 -> accumulates 10000 + 25000 = 35000
+        conn.on_update(&json!({
+            "params": { "update": { "sessionUpdate": "usage_update", "used": 25000, "size": 1048576 } }
+        }));
+
+        let _ = child.kill();
+        let _ = child.wait();
+        let costs: Vec<_> = rx
+            .try_iter()
+            .filter_map(|ev| match ev {
+                AgentEvent::Cost(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(costs.len(), 2);
+        assert_eq!(costs[0].input_tokens, 10000);
+        assert_eq!(costs[0].output_tokens, 0);
+        assert_eq!(costs[0].usd, 0.0);
+        assert_eq!(costs[1].input_tokens, 35000);
+        assert_eq!(costs[1].output_tokens, 0);
+        assert_eq!(costs[1].usd, 0.0);
+    }
+
+    #[test]
+    fn record_prompt_usage_avoids_double_counting_when_explicit_usage_seen() {
+        let (conn, rx, mut child) = super::model_tests::test_conn();
+
+        conn.on_update(&json!({
+            "params": {
+                "update": {
+                    "sessionUpdate": "usage_update",
+                    "used": 5000,
+                    "usage": { "inputTokens": 4000, "outputTokens": 200 }
+                }
+            }
+        }));
+        // Same turn's session/prompt result also carries usage -> should not double-count
+        conn.record_prompt_usage(&json!({
+            "usage": { "inputTokens": 4000, "outputTokens": 200 }
+        }));
+
+        let _ = child.kill();
+        let _ = child.wait();
+        let costs: Vec<_> = rx
+            .try_iter()
+            .filter_map(|ev| match ev {
+                AgentEvent::Cost(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(costs.len(), 1);
+        assert_eq!(costs[0].input_tokens, 4000);
+        assert_eq!(costs[0].output_tokens, 200);
+        assert_eq!(costs[0].usd, 0.0);
     }
 }

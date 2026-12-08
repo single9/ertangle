@@ -17,6 +17,7 @@ pub(super) const HELP_STRINGS: &[&str] = &[
     ertangle_core::tr_noop!("不阻止系統休眠 (覆寫設定檔 [power] keep_awake)"),
     ertangle_core::tr_noop!("中斷正在執行的 turn"),
     ertangle_core::tr_noop!("以前景方式執行 daemon"),
+    ertangle_core::tr_noop!("依專案分組顯示成本統計"),
     ertangle_core::tr_noop!("依照內建或自訂的團隊範本一次啟動多 Agent 協作團隊"),
     ertangle_core::tr_noop!("停止目前工作區受管的開發伺服器"),
     ertangle_core::tr_noop!("傳輸通道：auto (預設)/ structured / pty"),

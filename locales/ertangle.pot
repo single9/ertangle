@@ -74,6 +74,10 @@ msgid "{summary}   ({age} 前更新)"
 msgstr ""
 
 #: src/cmd/cost.rs
+msgid "{n} 個 session"
+msgstr ""
+
+#: src/cmd/cost.rs
 msgid "[超過上限]"
 msgstr ""
 
@@ -227,6 +231,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "以前景方式執行 daemon"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "依專案分組顯示成本統計"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs

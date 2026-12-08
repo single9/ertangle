@@ -67,6 +67,10 @@ msgid "{summary}   ({age} 前更新)"
 msgstr "{summary}   (updated {age} ago)"
 
 #: src/cmd/cost.rs
+msgid "{n} 個 session"
+msgstr "{n} session(s)"
+
+#: src/cmd/cost.rs
 msgid "[超過上限]"
 msgstr "[over limit]"
 
@@ -222,6 +226,10 @@ msgstr "Interrupt the turn that is running"
 #: src/cmd/helptext/help_strings.rs
 msgid "以前景方式執行 daemon"
 msgstr "Run the daemon in the foreground"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "依專案分組顯示成本統計"
+msgstr "Group cost statistics by project"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "依照內建或自訂的團隊範本一次啟動多 Agent 協作團隊"

@@ -450,6 +450,9 @@ enum Cmd {
     Cost {
         #[arg(long)]
         json: bool,
+        /// 依專案分組顯示成本統計
+        #[arg(long)]
+        by_project: bool,
     },
     /// 設定或調高指定 session 的成本上限 (美元)
     Budget {
@@ -820,7 +823,7 @@ fn main() -> Result<()> {
         } => cmd_pr(session, title, body),
         Cmd::Gc { session, force } => cmd_gc(session, force),
         Cmd::Prune { project } => cmd_prune(project),
-        Cmd::Cost { json } => cmd_cost(json),
+        Cmd::Cost { json, by_project } => cmd_cost(json, by_project),
         Cmd::Budget { session, amount } => cmd_budget(session, amount),
         Cmd::Quota { json } => cmd_quota(json),
         Cmd::Replay {

@@ -1,5 +1,6 @@
 //! Cost statistics and event replay subcommands (cost, replay).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{bail, Result};
@@ -34,11 +35,133 @@ pub(crate) fn cmd_quota(json: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn cmd_cost(json: bool) -> Result<()> {
+#[derive(Debug, Clone, PartialEq)]
+struct ProjectCost {
+    project: String,
+    sessions: usize,
+    usd: f64,
+    input_tokens: u64,
+    output_tokens: u64,
+    max_context_used: u64,
+    agents: BTreeMap<String, usize>,
+}
+
+impl ProjectCost {
+    fn total_tokens(&self) -> u64 {
+        self.input_tokens.saturating_add(self.output_tokens)
+    }
+
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "project": self.project,
+            "sessions": self.sessions,
+            "usd": self.usd,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "max_context_used": self.max_context_used,
+            "agents": self.agents,
+        })
+    }
+}
+
+fn aggregate_by_project<'a, I>(sessions: I) -> Vec<ProjectCost>
+where
+    I: IntoIterator<Item = &'a ertangle_core::Session>,
+{
+    let mut map: BTreeMap<String, ProjectCost> = BTreeMap::new();
+    for s in sessions {
+        let project = s.project_root().to_string();
+        let entry = map.entry(project.clone()).or_insert_with(|| ProjectCost {
+            project,
+            sessions: 0,
+            usd: 0.0,
+            input_tokens: 0,
+            output_tokens: 0,
+            max_context_used: 0,
+            agents: BTreeMap::new(),
+        });
+        entry.sessions += 1;
+        entry.usd += s.cost.usd;
+        entry.input_tokens = entry.input_tokens.saturating_add(s.cost.input_tokens);
+        entry.output_tokens = entry.output_tokens.saturating_add(s.cost.output_tokens);
+        if let Some(ctx) = s.context {
+            entry.max_context_used = entry.max_context_used.max(ctx.used);
+        }
+        *entry.agents.entry(s.kind.id().to_string()).or_insert(0) += 1;
+    }
+    let mut list: Vec<ProjectCost> = map.into_values().collect();
+    list.sort_by(|a, b| {
+        b.total_tokens()
+            .cmp(&a.total_tokens())
+            .then_with(|| b.usd.total_cmp(&a.usd))
+            .then_with(|| a.project.cmp(&b.project))
+    });
+    list
+}
+
+fn format_context_col(ctx: Option<ertangle_core::ContextUsage>) -> String {
+    let Some(c) = ctx.filter(|c| c.used > 0) else {
+        return String::new();
+    };
+    let label = match c.window {
+        Some(w) if w > 0 => format!(
+            "ctx {}/{}",
+            ertangle_core::human_tokens(c.used),
+            ertangle_core::human_tokens(w)
+        ),
+        _ => format!("ctx {}", ertangle_core::human_tokens(c.used)),
+    };
+    if c.used >= 200_000 {
+        format!("  \x1b[31m{label}\x1b[0m")
+    } else if c.used >= 150_000 {
+        format!("  \x1b[33m{label}\x1b[0m")
+    } else {
+        format!("  {label}")
+    }
+}
+
+pub(crate) fn cmd_cost(json: bool, by_project: bool) -> Result<()> {
     let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
         bail!("{}", tr!("未取得快照"));
     };
     let total = state.total_cost();
+    if by_project {
+        let projects = aggregate_by_project(state.sessions.values());
+        if json {
+            let projects_json: Vec<_> = projects.iter().map(ProjectCost::to_json).collect();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "total": total,
+                    "projects": projects_json,
+                }))?
+            );
+            return Ok(());
+        }
+        for p in &projects {
+            let max_ctx = if p.max_context_used > 0 {
+                ertangle_core::human_tokens(p.max_context_used)
+            } else {
+                "-".to_string()
+            };
+            let agents: Vec<String> = p.agents.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+            println!(
+                "{}  {}  ${:.4}  ({} in / {} out)  ctx_max={}  [{}]",
+                p.project,
+                tr!("{n} 個 session", n = p.sessions),
+                p.usd,
+                ertangle_core::human_tokens(p.input_tokens),
+                ertangle_core::human_tokens(p.output_tokens),
+                max_ctx,
+                agents.join(", "),
+            );
+        }
+        println!(
+            "total: ${:.4}  ({} input tokens / {} output tokens)",
+            total.usd, total.input_tokens, total.output_tokens
+        );
+        return Ok(());
+    }
     if json {
         let per_session: Vec<_> = state
             .sessions_sorted()
@@ -48,11 +171,14 @@ pub(crate) fn cmd_cost(json: bool) -> Result<()> {
                     "id": s.id,
                     "label": s.label,
                     "kind": s.kind.id(),
+                    "project": s.project_root(),
                     "usd": s.cost.usd,
                     "budget_usd": s.budget_usd,
                     "over_budget": s.over_budget,
                     "input_tokens": s.cost.input_tokens,
                     "output_tokens": s.cost.output_tokens,
+                    "context_used": s.context.map(|c| c.used),
+                    "context_window": s.context.and_then(|c| c.window),
                 })
             })
             .collect();
@@ -78,14 +204,16 @@ pub(crate) fn cmd_cost(json: bool) -> Result<()> {
             }
             _ => format!("${:.4}", s.cost.usd),
         };
+        let ctx_col = format_context_col(s.context);
         println!(
-            "{}  {:<20} {:<10} {}  ({} in / {} out)",
+            "{}  {:<20} {:<10} {}  ({} in / {} out){}",
             s.id,
             s.label,
             s.kind.id(),
             cost_col,
             s.cost.input_tokens,
-            s.cost.output_tokens
+            s.cost.output_tokens,
+            ctx_col,
         );
     }
     println!(
@@ -144,4 +272,140 @@ pub(crate) fn cmd_replay(since: u64, file: Option<PathBuf>, all: bool, json: boo
         println!("#{:>5}  ts={}  {:?}", r.seq, r.ts, r.event);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ertangle_core::{AgentKind, ContextUsage, Cost, Role, Session, SessionStatus};
+
+    fn make_session(
+        id: &str,
+        kind: AgentKind,
+        cwd: &str,
+        repo_root: Option<&str>,
+        cost: Cost,
+        context: Option<ContextUsage>,
+    ) -> Session {
+        Session {
+            id: id.into(),
+            kind,
+            label: id.into(),
+            cwd: cwd.into(),
+            branch: None,
+            role: Role::Worker,
+            status: SessionStatus::Idle,
+            model: None,
+            cost,
+            parent: None,
+            created_ms: 1000,
+            transport: "acp".into(),
+            status_note: None,
+            repo_root: repo_root.map(String::from),
+            context,
+            native_id: None,
+            permission: Default::default(),
+            budget_usd: None,
+            over_budget: false,
+            handed_off_to: None,
+            effort: None,
+            slash_commands: Vec::new(),
+            active_tools: Vec::new(),
+            bg_procs: Vec::new(),
+            tool_calls: 0,
+            ended_ms: None,
+            channels: Default::default(),
+        }
+    }
+
+    #[test]
+    fn aggregate_by_project_groups_worktrees_and_sorts_descending() {
+        let s1 = make_session(
+            "s1",
+            AgentKind::Antigravity,
+            "/repo/.ertangle/wt/s1",
+            Some("/repo"),
+            Cost {
+                usd: 0.0,
+                input_tokens: 500_000,
+                output_tokens: 10_000,
+            },
+            Some(ContextUsage {
+                used: 180_000,
+                window: Some(1_048_576),
+            }),
+        );
+        let s2 = make_session(
+            "s2",
+            AgentKind::ClaudeCode,
+            "/repo",
+            Some("/repo"),
+            Cost {
+                usd: 1.5,
+                input_tokens: 200_000,
+                output_tokens: 5_000,
+            },
+            Some(ContextUsage {
+                used: 90_000,
+                window: Some(200_000),
+            }),
+        );
+        let s3 = make_session(
+            "s3",
+            AgentKind::Codex,
+            "/other",
+            None,
+            Cost {
+                usd: 2.0,
+                input_tokens: 100_000,
+                output_tokens: 2_000,
+            },
+            None,
+        );
+
+        let grouped = aggregate_by_project([&s1, &s2, &s3]);
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped[0].project, "/repo");
+        assert_eq!(grouped[0].sessions, 2);
+        assert_eq!(grouped[0].input_tokens, 700_000);
+        assert_eq!(grouped[0].output_tokens, 15_000);
+        assert!((grouped[0].usd - 1.5).abs() < 1e-9);
+        assert_eq!(grouped[0].max_context_used, 180_000);
+        assert_eq!(grouped[0].agents.get("antigravity"), Some(&1));
+        assert_eq!(grouped[0].agents.get("claude"), Some(&1));
+
+        assert_eq!(grouped[1].project, "/other");
+        assert_eq!(grouped[1].sessions, 1);
+        assert_eq!(grouped[1].max_context_used, 0);
+    }
+
+    #[test]
+    fn format_context_col_highlights_thresholds() {
+        assert_eq!(format_context_col(None), "");
+        assert_eq!(
+            format_context_col(Some(ContextUsage {
+                used: 0,
+                window: Some(1_000_000)
+            })),
+            ""
+        );
+        let normal = format_context_col(Some(ContextUsage {
+            used: 50_000,
+            window: Some(1_000_000),
+        }));
+        assert!(normal.contains("ctx 50k/1M"));
+        assert!(!normal.contains("\x1b["));
+
+        let warn = format_context_col(Some(ContextUsage {
+            used: 160_000,
+            window: Some(1_000_000),
+        }));
+        assert!(warn.contains("\x1b[33m"));
+
+        let crit = format_context_col(Some(ContextUsage {
+            used: 220_000,
+            window: Some(1_000_000),
+        }));
+        assert!(crit.contains("\x1b[31m"));
+    }
 }
