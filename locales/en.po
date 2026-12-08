@@ -5427,8 +5427,8 @@ msgid "觸發自動 compact 的上下文使用率百分比 (預設 85%)。"
 msgstr "Context usage percentage threshold that triggers auto-compact (default 85%)."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比)。"
-msgstr "Trigger auto-compact once context reaches this token count, avoiding late compaction on 1M-window models (default 0, percentage only)."
+msgid "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比；開啟選單可直接輸入數字)。"
+msgstr "Trigger auto-compact once context reaches this token count, avoiding late compaction on 1M-window models (default 0, percentage only; type any number in the picker)."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "啟用或切換 Web UI 監聽位址 (localhost / tailscale / 0.0.0.0)，可立即套用。"
@@ -5517,6 +5517,10 @@ msgstr "Merge strategy updated and saved to {path}"
 #: crates/ertangle-tui/src/settings.rs
 msgid "載入翻譯失敗：{e}"
 msgstr "Failed to load translation: {e}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "自訂：{value}"
+msgstr "Custom: {value}"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已切換至全域設定 (config.toml)"
@@ -5629,6 +5633,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比)。"
+#~ msgstr "Trigger auto-compact once context reaches this token count, avoiding late compaction on 1M-window models (default 0, percentage only)."
 
 #~ msgid "預設 (150,000 tokens)"
 #~ msgstr "Default (150,000 tokens)"

@@ -5408,7 +5408,7 @@ msgid "觸發自動 compact 的上下文使用率百分比 (預設 85%)。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比)。"
+msgid "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比；開啟選單可直接輸入數字)。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -5479,7 +5479,7 @@ msgstr ""
 msgid "已儲存到 {path}"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "無效的數字：{value}"
 msgstr ""
 
@@ -5497,6 +5497,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "載入翻譯失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "自訂：{value}"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

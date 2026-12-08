@@ -496,6 +496,8 @@ impl Item {
                 pair("150000", "150,000"),
                 pair("200000", "200,000"),
                 pair("300000", "300,000"),
+                pair("400000", "400,000"),
+                pair("500000", "500,000"),
                 pair("0", &tr!("停用 (0，僅依百分比)")),
             ],
             Item::SpawnConfirm => vec![
@@ -624,7 +626,7 @@ impl Item {
             Item::AutoCompact => tr!("當對話上下文用量達到門檻且 session 閒置時，自動觸發 compact。"),
             Item::AutoCompactThreshold => tr!("觸發自動 compact 的上下文使用率百分比 (預設 85%)。"),
             Item::AutoCompactMaxTokens => tr!(
-                "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比)。"
+                "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比；開啟選單可直接輸入數字)。"
             ),
             Item::WebCompanion => tr!("啟用或切換 Web UI 監聽位址 (localhost / tailscale / 0.0.0.0)，可立即套用。"),
             Item::WebPort => tr!("Web UI HTTP/WebSocket 服務監聽的連接埠 (預設 7421)。"),
@@ -930,13 +932,18 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         } else {
             "max_tokens"
         };
-        let val = if value.is_empty() {
+        let cleaned = value.trim().replace([',', '_'], "");
+        let val = if cleaned.is_empty() {
             None
         } else {
-            let Some(n) = value.parse::<i64>().ok() else {
+            let Ok(n) = cleaned.parse::<i64>() else {
                 app.status = tr!("無效的數字：{value}", value = value);
                 return;
             };
+            if n < 0 {
+                app.status = tr!("無效的數字：{value}", value = value);
+                return;
+            }
             Some(ertangle_daemon::config::TomlValue::Integer(n))
         };
         app.status = match Config::set_toml(&path, &["auto_compact"], key, val) {
@@ -1112,18 +1119,27 @@ impl Settings {
 
     /// Items currently shown in the value-picker list (according to filter text).
     pub(crate) fn sub_visible(&self) -> Vec<(String, String)> {
-        let f = self.sub.as_ref().map(|s| s.filter.to_lowercase());
-        let choices = ITEMS
-            .get(self.cursor)
-            .map_or_else(Vec::new, |item| item.choices(self));
-        choices
+        let raw_filter = self.sub.as_ref().map(|s| s.filter.as_str()).unwrap_or("");
+        let f = raw_filter.to_lowercase();
+        let item = ITEMS.get(self.cursor).copied();
+        let choices = item.map_or_else(Vec::new, |i| i.choices(self));
+        let mut visible: Vec<(String, String)> = choices
             .into_iter()
             .filter(|(v, l)| {
-                f.as_deref().is_none_or(|f| {
-                    f.is_empty() || v.to_lowercase().contains(f) || l.to_lowercase().contains(f)
-                })
+                f.is_empty() || v.to_lowercase().contains(&f) || l.to_lowercase().contains(&f)
             })
-            .collect()
+            .collect();
+        if item == Some(Item::AutoCompactMaxTokens) {
+            let digits = raw_filter.trim().replace([',', '_'], "");
+            if !digits.is_empty()
+                && digits.parse::<u64>().is_ok()
+                && !visible.iter().any(|(v, _)| v == &digits)
+            {
+                let label = tr!("自訂：{value}", value = digits);
+                visible.push((digits, label));
+            }
+        }
+        visible
     }
 }
 
@@ -1641,5 +1657,57 @@ mod tests {
             assert!(Item::ReviewPreferDifferentAgent.is_project_overridden(s));
             assert_eq!(Item::ReviewPreferDifferentAgent.current(s), "off");
         }
+    }
+
+    #[test]
+    fn auto_compact_max_tokens_supports_higher_presets_and_custom_numeric_input() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let dir = ertangle_test_support::temp_dir("ertangle-max-tokens-custom");
+        let mut s = settings_with(None);
+        s.scope = Scope::Project(dir.clone());
+        s.project_root = dir.clone();
+        s.cursor = ITEMS
+            .iter()
+            .position(|i| *i == Item::AutoCompactMaxTokens)
+            .unwrap_or(0);
+
+        let choices = Item::AutoCompactMaxTokens.choices(&s);
+        assert!(choices.iter().any(|(v, _)| v == "400000"));
+        assert!(choices.iter().any(|(v, _)| v == "500000"));
+
+        let mut app = App::new();
+        app.settings = Some(s);
+
+        // Open picker and type a custom number ("250,000") + Enter.
+        open_sub(&mut app);
+        for ch in "250,000".chars() {
+            handle_sub_key(
+                &mut app,
+                None,
+                KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            );
+        }
+        let visible = app
+            .settings
+            .as_ref()
+            .map(Settings::sub_visible)
+            .unwrap_or_default();
+        assert_eq!(visible.first().map(|(v, _)| v.as_str()), Some("250000"));
+
+        handle_sub_key(
+            &mut app,
+            None,
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        );
+        let proj_path = project_config_path(&dir);
+        let loaded = Config::load_file(&proj_path);
+        assert_eq!(loaded.auto_compact.max_tokens, Some(250_000));
+        assert_eq!(loaded.auto_compact.max_tokens(), Some(250_000));
+
+        // Negative values are rejected without overwriting config.
+        apply_value(&mut app, None, "-100".into());
+        let loaded_after = Config::load_file(&proj_path);
+        assert_eq!(loaded_after.auto_compact.max_tokens, Some(250_000));
     }
 }
