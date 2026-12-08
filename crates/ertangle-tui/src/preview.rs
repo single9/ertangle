@@ -634,7 +634,7 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
             };
             rendered.push(Line::from(vec![
                 Span::styled(format!(" {line_no:>gutter_w$} │ "), gutter_style),
-                Span::styled(text.as_str(), content_style),
+                Span::styled(crate::sanitize_display_text(text.as_str()), content_style),
             ]));
         }
         f.render_widget(Paragraph::new(rendered), body_area);

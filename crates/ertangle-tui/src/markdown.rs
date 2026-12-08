@@ -79,10 +79,14 @@ impl Renderer {
     ) -> Vec<LineWithLinks> {
         self.fence = None;
         let mut prompt_color: Option<Color> = None;
-        let mut out = Vec::with_capacity(src.len());
+        let sanitized: Vec<std::borrow::Cow<'_, str>> = src
+            .iter()
+            .map(|s| crate::sanitize_display_text(s.as_ref()))
+            .collect();
+        let mut out = Vec::with_capacity(sanitized.len());
         let mut i = 0usize;
-        while i < src.len() {
-            let Some(line) = src.get(i).map(|s| s.as_ref()) else {
+        while i < sanitized.len() {
+            let Some(line) = sanitized.get(i).map(|s| s.as_ref()) else {
                 break;
             };
 
@@ -145,12 +149,12 @@ impl Renderer {
                 continue;
             }
 
-            let next_line = src.get(i + 1).map(|s| s.as_ref());
+            let next_line = sanitized.get(i + 1).map(|s| s.as_ref());
             if is_table_row(line) && next_line.is_some_and(is_table_sep) {
                 let Some(sep_line) = next_line else { break };
                 let mut block = vec![line];
                 let mut j = i + 2;
-                while let Some(row_str) = src.get(j).map(|s| s.as_ref()) {
+                while let Some(row_str) = sanitized.get(j).map(|s| s.as_ref()) {
                     if !is_table_row(row_str) {
                         break;
                     }

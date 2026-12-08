@@ -259,6 +259,73 @@ pub(crate) fn send(writer: &mut HostRouter, req: &Request) -> Result<()> {
     writer.send(req)
 }
 
+/// Skip an ANSI/VT escape sequence after consuming `\x1b`.
+fn skip_escape_sequence(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    match chars.peek().copied() {
+        // CSI sequence: ESC [ ... <0x40..=0x7E>
+        Some('[') => {
+            chars.next();
+            for nc in chars.by_ref() {
+                if ('@'..='~').contains(&nc) {
+                    break;
+                }
+            }
+        }
+        // String-terminated sequences: OSC (]), DCS (P), SOS (X), PM (^), APC (_).
+        Some(']' | 'P' | 'X' | '^' | '_') => {
+            let allow_bel = chars.peek() == Some(&']');
+            chars.next();
+            while let Some(nc) = chars.next() {
+                if (allow_bel && nc == '\x07') || nc == '\u{009c}' {
+                    break;
+                }
+                if nc == '\x1b' && chars.peek() == Some(&'\\') {
+                    chars.next();
+                    break;
+                }
+            }
+        }
+        // nF / 2-byte ESC sequence: optional intermediate bytes 0x20..=0x2F, then final 0x30..=0x7E.
+        Some(_) => {
+            while let Some(&nc) = chars.peek() {
+                chars.next();
+                if ('0'..='~').contains(&nc) {
+                    break;
+                }
+            }
+        }
+        None => {}
+    }
+}
+
+/// Strip ANSI escape sequences and C0/C1 control characters, and expand tabs to 4-column stops,
+/// so rendered cells never desynchronize Ratatui's buffer from the terminal cursor/SGR state.
+pub(crate) fn sanitize_display_text(s: &str) -> std::borrow::Cow<'_, str> {
+    // `0xc2` is the UTF-8 lead byte for C1 controls (`U+0080..=U+009F`), so normal ASCII + CJK take the fast path.
+    if !s.bytes().any(|b| b < 0x20 || b == 0x7f || b == 0xc2) {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut col = 0usize;
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            skip_escape_sequence(&mut chars);
+        } else if c == '\t' {
+            let spaces = 4 - (col % 4);
+            for _ in 0..spaces {
+                out.push(' ');
+            }
+            col = col.saturating_add(spaces);
+        } else if !c.is_control() {
+            out.push(c);
+            let w = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+            col = col.saturating_add(w);
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 type HostSyncMap = HashMap<String, (Arc<AtomicU64>, Arc<Mutex<Option<String>>>)>;
 
 fn event_loop(
@@ -274,6 +341,7 @@ fn event_loop(
     let mut dirty = true;
     let mut last_draw = std::time::Instant::now();
     let mut last_title = String::new();
+    let mut prev_snapshot: Option<crate::app::RenderSnapshot> = None;
 
     loop {
         loop {
@@ -367,7 +435,33 @@ fn event_loop(
         };
         if dirty || last_draw.elapsed() >= redraw_interval {
             last_draw = std::time::Instant::now();
-            terminal.draw(|f| draw(f, &mut app))?;
+            let size = terminal.size()?;
+            let term_size = (size.width, size.height);
+            let snap = app.render_snapshot(term_size);
+            let needs_clear = prev_snapshot.as_ref() != Some(&snap);
+            // DEC 2026 synchronized update is optional; ignore write errors on unsupported/closing terminals.
+            let _ = execute!(
+                terminal.backend_mut(),
+                crossterm::terminal::BeginSynchronizedUpdate
+            );
+            let clear_res = if needs_clear {
+                terminal.clear()
+            } else {
+                Ok(())
+            };
+            let draw_err = match clear_res {
+                Ok(()) => terminal.draw(|f| draw(f, &mut app)).err(),
+                Err(e) => Some(e),
+            };
+            // Always close synchronized update even if clear/draw failed so the terminal isn't left buffered.
+            let _ = execute!(
+                terminal.backend_mut(),
+                crossterm::terminal::EndSynchronizedUpdate
+            );
+            if let Some(e) = draw_err {
+                return Err(e.into());
+            }
+            prev_snapshot = Some(app.render_snapshot(term_size));
             dirty = false;
         }
 

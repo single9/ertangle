@@ -1242,7 +1242,7 @@ pub(crate) fn question_layout(
 
 /// One-line approval or question banner (used when the bus is hidden): prefer the selected session.
 /// Question shown in the top banner: the selected session's question is shown by the picker itself when open, so avoid duplicating it.
-fn banner_questions(app: &App) -> Vec<&ertangle_core::UserQuestion> {
+pub(crate) fn banner_questions(app: &App) -> Vec<&ertangle_core::UserQuestion> {
     let open_for = match app.picker.as_ref().map(|p| &p.stage) {
         Some(crate::menu::PickStage::Question { session, .. }) => Some(session),
         _ => None,
@@ -2163,7 +2163,7 @@ pub(crate) fn render_transcript_slice<'a>(
     if raw_md {
         let lines: Vec<Line<'static>> = src
             .iter()
-            .map(|l| Line::raw(l.as_ref().to_string()))
+            .map(|l| Line::raw(crate::sanitize_display_text(l.as_ref()).into_owned()))
             .collect();
         (markdown::wrap_lines(lines, width), Vec::new())
     } else {
@@ -2191,7 +2191,7 @@ pub(crate) fn render_transcript_slice<'a>(
             if ertangle_core::parse_prompt_line(s).is_some() {
                 in_prompt = true;
                 batch.push(s);
-            } else if let Some(line) = tool_line(s) {
+            } else if let Some(line) = tool_line(crate::sanitize_display_text(s).as_ref()) {
                 if !batch.is_empty() {
                     let (b_lines, b_links) = markdown::Renderer::new().render_and_wrap(
                         &batch,
@@ -2723,7 +2723,7 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
                     ),
                     Span::styled("│ ", Style::default().fg(Color::DarkGray)),
                     Span::styled(
-                        l.clone(),
+                        crate::sanitize_display_text(l).into_owned(),
                         match crate::search::mark(app, i) {
                             Some(current) => {
                                 diff_line_style(l).patch(crate::search::mark_style(current))

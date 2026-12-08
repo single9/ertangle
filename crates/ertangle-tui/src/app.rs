@@ -2187,3 +2187,50 @@ fn read_git_branch(cwd: &std::path::Path) -> Option<String> {
         Some(name)
     }
 }
+
+/// Snapshot of view/layout/overlay state used to detect TUI switches that warrant a full screen clear.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RenderSnapshot {
+    view: CenterView,
+    layout: LayoutMode,
+    rendered_layout: LayoutMode,
+    is_layout_pinned: bool,
+    term_size: (u16, u16),
+    mode: Mode,
+    selected: Option<String>,
+    home_project: String,
+    active_host: String,
+    preview_path: Option<std::path::PathBuf>,
+    has_bus_overlay: bool,
+    has_right_bus: bool,
+    is_flow_list: bool,
+    host_filter: Option<String>,
+    is_scope_here: bool,
+    show_ended: bool,
+    has_pending_banner: bool,
+}
+
+impl App {
+    pub(crate) fn render_snapshot(&self, term_size: (u16, u16)) -> RenderSnapshot {
+        RenderSnapshot {
+            view: self.view,
+            layout: self.layout,
+            rendered_layout: self.rendered_layout,
+            is_layout_pinned: self.layout_pinned,
+            term_size,
+            mode: self.mode,
+            selected: self.selected_id(),
+            home_project: self.home_project.clone(),
+            active_host: self.active_host.clone(),
+            preview_path: self.file_preview.as_ref().map(|p| p.path.clone()),
+            has_bus_overlay: self.bus_overlay,
+            has_right_bus: self.right_bus,
+            is_flow_list: self.flow_list,
+            host_filter: self.host_filter.clone(),
+            is_scope_here: self.scope_here,
+            show_ended: self.show_ended,
+            has_pending_banner: !self.state.pending_permissions.is_empty()
+                || !crate::draw::banner_questions(self).is_empty(),
+        }
+    }
+}

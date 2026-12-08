@@ -9491,3 +9491,46 @@ fn t128_bus_project_badge_renders_for_cross_project_and_broadcast() {
     let (_, rendered) = render_size(&mut app, 120, 30);
     assert!(rendered.contains("[beta]"), "rendered:\n{rendered}");
 }
+
+#[test]
+fn sanitize_display_text_strips_ansi_control_and_expands_tabs() {
+    use std::borrow::Cow;
+
+    assert!(matches!(
+        crate::sanitize_display_text("hello 世界"),
+        Cow::Borrowed("hello 世界")
+    ));
+    assert_eq!(crate::sanitize_display_text("\x1b[41;37merr\x1b[0m"), "err");
+    assert_eq!(
+        crate::sanitize_display_text("\x1b]0;title\x07ok\x1b]9;hi\x1b\\!"),
+        "ok!"
+    );
+    assert_eq!(
+        crate::sanitize_display_text("\x1bPq#0;2;0;0;0\x1b\\\x1b(Bplain\u{009b}"),
+        "plain"
+    );
+    assert_eq!(crate::sanitize_display_text("a\tb"), "a   b");
+    assert_eq!(crate::sanitize_display_text("\t\tx"), "        x");
+    assert_eq!(crate::sanitize_display_text("line\r\x00end"), "lineend");
+}
+
+#[test]
+fn render_snapshot_detects_view_and_overlay_switches() {
+    let mut app = App::new();
+    let s0 = app.render_snapshot((120, 40));
+    assert_eq!(s0, app.render_snapshot((120, 40)));
+
+    app.view = CenterView::Diff;
+    let s1 = app.render_snapshot((120, 40));
+    assert_ne!(s0, s1);
+
+    app.bus_overlay = true;
+    let s2 = app.render_snapshot((120, 40));
+    assert_ne!(s1, s2);
+
+    app.right_bus = !app.right_bus;
+    let s3 = app.render_snapshot((120, 40));
+    assert_ne!(s2, s3);
+
+    assert_ne!(s3, app.render_snapshot((140, 40)));
+}
