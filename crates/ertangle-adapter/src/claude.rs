@@ -21,7 +21,7 @@ use ertangle_core::{Cost, Decision, SessionStatus};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -35,6 +35,10 @@ struct Conn {
     saw_delta: AtomicBool,
     /// Set by `cancel()`: the next `error_during_execution` result is the user's interrupt, not a failure.
     interrupted: AtomicBool,
+    /// Input tokens (including cache reads and writes) summed over every `result` of this process.
+    input_total: AtomicU64,
+    /// Output tokens summed over every `result` of this process.
+    output_total: AtomicU64,
     tx: Sender<AgentEvent>,
 }
 
@@ -267,7 +271,14 @@ impl Conn {
                 window: Some(window),
             });
         }
-        if let Some(cost) = result_cost(msg) {
+        let prev = (
+            self.input_total.load(Ordering::SeqCst),
+            self.output_total.load(Ordering::SeqCst),
+        );
+        if let Some(cost) = result_cost(msg, prev) {
+            self.input_total.store(cost.input_tokens, Ordering::SeqCst);
+            self.output_total
+                .store(cost.output_tokens, Ordering::SeqCst);
             self.emit(AgentEvent::Cost(cost));
         }
         let was_interrupted = self.interrupted.swap(false, Ordering::SeqCst);
@@ -338,17 +349,22 @@ pub(crate) fn parse_rate_limit_event(msg: &Value) -> Option<ertangle_core::Quota
     })
 }
 
-/// Estimates cost from Anthropic's usage block (Claude only provides totals in `result`).
-fn result_cost(msg: &Value) -> Option<Cost> {
+/// Builds the cumulative cost of this process from a `result` message.
+///
+/// `total_cost_usd` is already cumulative for the process, but `usage` only covers the turn that
+/// just ended, so its tokens are added to `prev` (the `(input, output)` totals so far). Input
+/// tokens count uncached input, cache reads and cache writes, since all of them are billed input.
+fn result_cost(msg: &Value, prev: (u64, u64)) -> Option<Cost> {
     let usd = msg["total_cost_usd"].as_f64()?;
     let usage = &msg["usage"];
+    let field = |k: &str| usage[k].as_u64().unwrap_or(0);
+    let turn_input = field("input_tokens")
+        .saturating_add(field("cache_read_input_tokens"))
+        .saturating_add(field("cache_creation_input_tokens"));
     Some(Cost {
         usd,
-        input_tokens: usage["input_tokens"]
-            .as_u64()
-            .unwrap_or(0)
-            .saturating_add(usage["cache_read_input_tokens"].as_u64().unwrap_or(0)),
-        output_tokens: usage["output_tokens"].as_u64().unwrap_or(0),
+        input_tokens: prev.0.saturating_add(turn_input),
+        output_tokens: prev.1.saturating_add(field("output_tokens")),
     })
 }
 
@@ -602,6 +618,8 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         stdin: Mutex::new(stdin),
         stream: Mutex::new(StreamBuf::default()),
         interrupted: AtomicBool::new(false),
+        input_total: AtomicU64::new(0),
+        output_total: AtomicU64::new(0),
         saw_delta: AtomicBool::new(false),
         tx: tx.clone(),
     });
@@ -662,10 +680,25 @@ mod tests {
             "total_cost_usd":0.5,
             "usage":{"input_tokens":10,"cache_read_input_tokens":5,"output_tokens":20}
         });
-        let c = result_cost(&msg).unwrap();
+        let c = result_cost(&msg, (0, 0)).unwrap();
         assert_eq!(c.input_tokens, 15);
         assert_eq!(c.output_tokens, 20);
         assert!((c.usd - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn result_cost_accumulates_turns_and_counts_cache_writes() {
+        let msg = json!({
+            "type":"result","subtype":"success","is_error":false,
+            "total_cost_usd":1.25,
+            "usage":{"input_tokens":3,"cache_read_input_tokens":100,
+                     "cache_creation_input_tokens":40,"output_tokens":7}
+        });
+        let c = result_cost(&msg, (1000, 50)).unwrap();
+        assert_eq!(c.input_tokens, 1143);
+        assert_eq!(c.output_tokens, 57);
+        assert!((c.usd - 1.25).abs() < 1e-9);
+        assert!(result_cost(&json!({"type":"result"}), (1, 1)).is_none());
     }
 
     #[test]
