@@ -40,6 +40,7 @@ gpu-box = { addr = "100.64.0.8:7420" }
 
 [limits]
 session_usd = 5.0                 # Max USD budget per session
+session_tokens = 12000000         # Token cap (input + output) for agents without USD reporting; 0 disables
 tree_usd = 15.0                   # Max USD budget for parent-child tree
 warn_percent = 80                 # Warning threshold percentage
 max_children = 5                  # Max concurrent child sessions per parent
@@ -94,6 +95,8 @@ pre_merge_command = "cargo test"  # Pre-merge validation command; non-zero exits
 
 > [!TIP]
 > If `<repo>/.ertangle/instructions.md` exists (up to 8 KB), its content is appended to the agent's system prompt during initialization.
+>
+> **Session token cap**: agents that report no USD cost (e.g. antigravity) are capped per session by token usage (input + output), with precedence `[roles.<role>] session_tokens` > `[limits] session_tokens` > built-in default. Workers default to 12,000,000 tokens (a note at `warn_percent`, cancelled once exceeded); other roles are unlimited by default. `0` disables the cap. Project config can only lower it, never raise or disable it.
 >
 > **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]`, `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `confirm`, `notify_command`, `pre_merge_command`, `[web]`, `[power]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
 

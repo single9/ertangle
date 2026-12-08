@@ -216,38 +216,40 @@ impl Shared {
             .warn_percent
             .unwrap_or(crate::config::DEFAULT_BUDGET_WARN_PERCENT);
 
-        // 1) Per-session limit: if no USD figure (usd == 0 with tokens present), check `session_tokens`; otherwise check USD.
+        // 1) Per-session limit: if no USD figure (usd == 0 with tokens present), check the role's
+        //    token limit (built-in default for workers); otherwise check USD.
         let total_tokens = s.cost.input_tokens.saturating_add(s.cost.output_tokens);
         let usd_limit = s
             .budget_usd
             .or_else(|| cfg.resolve_budget_usd(&s.role, None));
-        if s.cost.usd == 0.0 && total_tokens > 0 && cfg.limits.session_tokens.is_some() {
-            if let Some(tok_limit) = cfg.limits.session_tokens.filter(|&l| l > 0) {
-                let pct = total_tokens as f64 * 100.0 / tok_limit as f64;
-                if pct < warn_pct {
-                    lock_set(&self.budget_warned).remove(sid);
-                } else if lock_set(&self.budget_warned).insert(sid.clone()) {
-                    self.emit(Event::SessionNote {
-                        session: sid.clone(),
-                        note: tr!(
-                            "token 用量已達 {used}/{limit} ({pct}%)，接近上限",
-                            used = ertangle_core::human_tokens(total_tokens),
-                            limit = ertangle_core::human_tokens(tok_limit),
-                            pct = format!("{pct:.0}")
-                        ),
-                    });
+        let tok_limit = cfg
+            .resolve_session_tokens(&s.role)
+            .filter(|_| s.cost.usd == 0.0 && total_tokens > 0);
+        if let Some(tok_limit) = tok_limit {
+            let pct = total_tokens as f64 * 100.0 / tok_limit as f64;
+            if pct < warn_pct {
+                lock_set(&self.budget_warned).remove(sid);
+            } else if lock_set(&self.budget_warned).insert(sid.clone()) {
+                self.emit(Event::SessionNote {
+                    session: sid.clone(),
+                    note: tr!(
+                        "token 用量已達 {used}/{limit} ({pct}%)，接近上限",
+                        used = ertangle_core::human_tokens(total_tokens),
+                        limit = ertangle_core::human_tokens(tok_limit),
+                        pct = format!("{pct:.0}")
+                    ),
+                });
+            }
+            if total_tokens >= tok_limit {
+                if let Some((_, ctl)) = self.control(sid) {
+                    // Cancel over-budget session; ignore if process has already exited
+                    let _ = ctl.cancel();
                 }
-                if total_tokens >= tok_limit {
-                    if let Some((_, ctl)) = self.control(sid) {
-                        // Cancel over-budget session; ignore if process has already exited
-                        let _ = ctl.cancel();
-                    }
-                    self.emit(Event::SessionOverBudget {
-                        session: sid.clone(),
-                        spent: total_tokens as f64,
-                        limit: tok_limit as f64,
-                    });
-                }
+                self.emit(Event::SessionOverBudget {
+                    session: sid.clone(),
+                    spent: total_tokens as f64,
+                    limit: tok_limit as f64,
+                });
             }
         } else if let Some(limit) = usd_limit.filter(|&l| l > 0.0) {
             let spent = s.cost.usd;

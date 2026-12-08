@@ -2913,6 +2913,60 @@ fn spawn_enforces_max_depth_and_max_children_only_for_child_sessions() {
     assert_eq!(lock(&shared.inner).state.live_children_count("root"), 1);
 }
 
+/// Adds a session with the given role and feeds it one `Cost` event; returns its MockCtl.
+fn ingest_cost_for_role(role: Role, usd: f64, input_tokens: u64) -> (Arc<Shared>, MockCtl) {
+    let shared = test_shared();
+    let cwd = temp_cwd();
+    let ctl = MockCtl::default();
+    add_session(&shared, "s1", "s1", SessionStatus::Busy, ctl.as_ctl(), &cwd);
+    let s1 = {
+        let mut inner = lock(&shared.inner);
+        let s = inner.state.sessions.get_mut("s1").unwrap();
+        s.role = role;
+        s.clone()
+    };
+    shared.emit(Event::SessionStarted { session: s1 });
+    Shared::ingest(
+        &shared,
+        &"s1".into(),
+        ertangle_adapter::AgentEvent::Cost(Cost {
+            usd,
+            input_tokens,
+            output_tokens: 1000,
+        }),
+    );
+    (shared, ctl)
+}
+
+#[test]
+fn worker_without_usd_is_capped_by_default_session_tokens() {
+    let over = crate::config::DEFAULT_WORKER_SESSION_TOKENS;
+    let (shared, ctl) = ingest_cost_for_role(Role::Worker, 0.0, over);
+    assert_eq!(ctl.cancel_count(), 1);
+    assert!(lock(&shared.inner).state.sessions["s1"].over_budget);
+
+    // Coordinators have no built-in token limit.
+    let (shared, ctl) = ingest_cost_for_role(Role::Coordinator, 0.0, over);
+    assert_eq!(ctl.cancel_count(), 0);
+    assert!(!lock(&shared.inner).state.sessions["s1"].over_budget);
+
+    // USD-reporting sessions ignore the token default.
+    let (shared, ctl) = ingest_cost_for_role(Role::Worker, 0.01, over);
+    assert_eq!(ctl.cancel_count(), 0);
+    assert!(!lock(&shared.inner).state.sessions["s1"].over_budget);
+}
+
+#[test]
+fn worker_without_usd_warns_near_default_session_tokens() {
+    // 10M / 12M ≈ 83%: past warn_percent (80%), below the limit.
+    let (shared, ctl) = ingest_cost_for_role(Role::Worker, 0.0, 10_000_000);
+    assert_eq!(ctl.cancel_count(), 0);
+    let inner = lock(&shared.inner);
+    let s = &inner.state.sessions["s1"];
+    assert!(!s.over_budget);
+    assert!(s.status_note.as_deref().is_some_and(|n| n.contains("83%")));
+}
+
 #[test]
 fn budget_warn_once_and_exceed_cancels_blocks_prompt_and_raises() {
     let log = ertangle_test_support::temp_dir("ertangle-budget-log").join("events.jsonl");

@@ -40,6 +40,7 @@ gpu-box = { addr = "100.64.0.8:7420" }
 
 [limits]
 session_usd = 5.0                 # 單一 Session 的最大 USD 預算
+session_tokens = 12000000         # 不回報 USD 的 Agent 的 token 上限 (輸入 + 輸出)；0 表示停用
 tree_usd = 15.0                   # 父子 Session 樹狀結構的最大 USD 預算
 warn_percent = 80                 # 警告門檻百分比
 max_children = 5                  # 每個父 Session 的最大並行子 Session 數量
@@ -94,6 +95,8 @@ pre_merge_command = "cargo test"  # 合併前驗證指令；非零結束碼會�
 
 > [!TIP]
 > 若 `<repo>/.ertangle/instructions.md` 存在 (上限 8 KB)，其內容會在初始化時附加至 Agent 的系統提示詞中。
+>
+> **Session token 上限**：回報不出 USD 成本的 Agent (例如 antigravity) 改以 token 用量 (輸入 + 輸出) 計算單一 Session 上限，優先順序為 `[roles.<role>] session_tokens` > `[limits] session_tokens` > 內建預設值。Worker 的內建預設值為 12,000,000 tokens (達 `warn_percent` 時先提示，超過即中止)，其他角色預設不限制；設為 `0` 表示停用。專案設定只能調低此上限，不能調高或停用。
 >
 > **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]`、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`confirm`、`notify_command`、`pre_merge_command`、`[web]`、`[power]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
 

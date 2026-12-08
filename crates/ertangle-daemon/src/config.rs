@@ -49,6 +49,8 @@ pub struct RoleCfg {
     /// Role-specific collaboration instructions appended after the general guidelines.
     pub instructions: Option<String>,
     pub session_usd: Option<f64>,
+    /// Per-session token limit (input + output) for agents without USD reporting; `0` disables it.
+    pub session_tokens: Option<u64>,
 }
 
 /// Safeguards when an agent spawns a session itself (via MCP / with `parent`). Global config only:
@@ -239,6 +241,14 @@ pub struct LimitsCfg {
 
 /// Default cost warning threshold (percentage).
 pub const DEFAULT_BUDGET_WARN_PERCENT: f64 = 80.0;
+
+/// Built-in per-session token limit for workers whose agent reports no USD cost.
+pub const DEFAULT_WORKER_SESSION_TOKENS: u64 = 12_000_000;
+
+/// Built-in per-session token limit for a role id (only workers have one).
+fn default_session_tokens(role_id: &str) -> Option<u64> {
+    (role_id == Role::Worker.id()).then_some(DEFAULT_WORKER_SESSION_TOKENS)
+}
 
 /// Quota warnings and auto-handoff.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -796,6 +806,41 @@ fn min_opt<T: PartialOrd + Copy>(global: Option<T>, local: Option<T>) -> Option<
     }
 }
 
+/// Lowers a token limit when layering repo config; `0` (disabled) counts as unlimited, so a repo
+/// cannot use `0` to lift a limit, but may set any positive value under an unlimited one.
+fn lower_tokens(global: Option<u64>, local: Option<u64>) -> Option<u64> {
+    match (global, local) {
+        (g, None | Some(0)) => g,
+        (Some(g), Some(l)) if g > 0 => Some(g.min(l)),
+        (_, Some(l)) => Some(l),
+    }
+}
+
+/// Effective per-role token limits after layering `local` over `global` (repo may only lower).
+fn layered_session_tokens(
+    global: &Config,
+    local_roles: &BTreeMap<String, RoleCfg>,
+    local_limit: Option<u64>,
+) -> Vec<(String, Option<u64>)> {
+    let mut ids: std::collections::BTreeSet<&str> = global
+        .roles
+        .keys()
+        .chain(local_roles.keys())
+        .map(String::as_str)
+        .collect();
+    ids.insert(Role::Worker.id());
+    ids.into_iter()
+        .map(|id| {
+            let local_role = local_roles.get(id).and_then(|r| r.session_tokens);
+            let eff = lower_tokens(
+                lower_tokens(global.configured_session_tokens(id), local_role),
+                local_limit,
+            );
+            (id.to_string(), eff)
+        })
+        .collect()
+}
+
 /// Repo-level config path: prefers `.ertangle/<name>`, falling back to legacy `.termade/<name>` if absent (read-only, no migration; compatibility layer retained until v1.0).
 pub(crate) fn repo_local_file(cwd: &Path, name: &str) -> PathBuf {
     let new = cwd.join(".ertangle").join(name);
@@ -885,8 +930,11 @@ impl Config {
             }
         }
         let global_session_usd = out.limits.session_usd;
+        let role_session_tokens =
+            layered_session_tokens(&out, &local.roles, local.limits.session_tokens);
         out.limits.session_usd = min_opt(out.limits.session_usd, local.limits.session_usd);
-        out.limits.session_tokens = min_opt(out.limits.session_tokens, local.limits.session_tokens);
+        out.limits.session_tokens =
+            lower_tokens(out.limits.session_tokens, local.limits.session_tokens);
         out.limits.tree_usd = min_opt(out.limits.tree_usd, local.limits.tree_usd);
         out.limits.max_children = min_opt(out.limits.max_children, local.limits.max_children);
         out.limits.max_depth = min_opt(out.limits.max_depth, local.limits.max_depth);
@@ -922,6 +970,11 @@ impl Config {
                 if r.session_usd.is_some() {
                     r.session_usd = min_opt(r.session_usd, local.limits.session_usd);
                 }
+            }
+        }
+        for (id, eff) in role_session_tokens {
+            if out.configured_session_tokens(&id) != eff {
+                out.roles.entry(id).or_default().session_tokens = eff;
             }
         }
         if local.collab.instructions.is_some() {
@@ -1587,6 +1640,22 @@ impl Config {
             .or_else(|| self.roles.get(role.id()).and_then(|r| r.session_usd))
             .or(self.limits.session_usd)
     }
+
+    /// Resolves the per-session token limit used for agents without USD reporting
+    /// (precedence: `roles.<role>.session_tokens` > `limits.session_tokens` > built-in default,
+    /// which is [`DEFAULT_WORKER_SESSION_TOKENS`] for workers and none otherwise). `0` disables it.
+    pub fn resolve_session_tokens(&self, role: &Role) -> Option<u64> {
+        self.configured_session_tokens(role.id()).filter(|&v| v > 0)
+    }
+
+    /// Raw configured token limit for a role id (`Some(0)` = explicitly disabled).
+    fn configured_session_tokens(&self, role_id: &str) -> Option<u64> {
+        self.roles
+            .get(role_id)
+            .and_then(|r| r.session_tokens)
+            .or(self.limits.session_tokens)
+            .or_else(|| default_session_tokens(role_id))
+    }
 }
 
 #[cfg(test)]
@@ -1974,6 +2043,114 @@ session_usd = 1.5
         assert_eq!(c2.resolve_budget_usd(&Role::Worker, None), Some(2.0));
         assert_eq!(c2.resolve_budget_usd(&Role::Coordinator, None), Some(1.5));
         assert_eq!(c2.resolve_budget_usd(&Role::Worker, Some(0.5)), Some(0.5));
+    }
+
+    #[test]
+    fn resolve_session_tokens_precedence_and_defaults() {
+        let empty = Config::default();
+        assert_eq!(
+            empty.resolve_session_tokens(&Role::Worker),
+            Some(DEFAULT_WORKER_SESSION_TOKENS)
+        );
+        assert_eq!(empty.resolve_session_tokens(&Role::Coordinator), None);
+
+        let limits = Config::parse("[limits]\nsession_tokens = 3000000\n").unwrap();
+        assert_eq!(
+            limits.resolve_session_tokens(&Role::Worker),
+            Some(3_000_000)
+        );
+        assert_eq!(
+            limits.resolve_session_tokens(&Role::Coordinator),
+            Some(3_000_000)
+        );
+
+        let role = Config::parse(
+            "[limits]\nsession_tokens = 3000000\n[roles.worker]\nsession_tokens = 1000000\n",
+        )
+        .unwrap();
+        assert_eq!(role.resolve_session_tokens(&Role::Worker), Some(1_000_000));
+        assert_eq!(
+            role.resolve_session_tokens(&Role::Coordinator),
+            Some(3_000_000)
+        );
+
+        let role_off = Config::parse("[roles.worker]\nsession_tokens = 0\n").unwrap();
+        assert_eq!(role_off.resolve_session_tokens(&Role::Worker), None);
+        let limits_off = Config::parse("[limits]\nsession_tokens = 0\n").unwrap();
+        assert_eq!(limits_off.resolve_session_tokens(&Role::Worker), None);
+    }
+
+    #[test]
+    fn session_tokens_layered_only_lowers_never_raises() {
+        // No global setting: repo cannot raise or disable the worker default.
+        let raised = Config::layered(
+            Config::default(),
+            Config::parse("[roles.worker]\nsession_tokens = 50000000\n").unwrap(),
+        );
+        assert_eq!(
+            raised.resolve_session_tokens(&Role::Worker),
+            Some(DEFAULT_WORKER_SESSION_TOKENS)
+        );
+        let via_limits = Config::layered(
+            Config::default(),
+            Config::parse("[limits]\nsession_tokens = 50000000\n").unwrap(),
+        );
+        assert_eq!(
+            via_limits.resolve_session_tokens(&Role::Worker),
+            Some(DEFAULT_WORKER_SESSION_TOKENS)
+        );
+        // Coordinator has no global limit, so the repo value applies.
+        assert_eq!(
+            via_limits.resolve_session_tokens(&Role::Coordinator),
+            Some(50_000_000)
+        );
+        let disabled = Config::layered(
+            Config::default(),
+            Config::parse("[roles.worker]\nsession_tokens = 0\n[limits]\nsession_tokens = 0\n")
+                .unwrap(),
+        );
+        assert_eq!(
+            disabled.resolve_session_tokens(&Role::Worker),
+            Some(DEFAULT_WORKER_SESSION_TOKENS)
+        );
+
+        // Global role value caps the repo role value; lower values are adopted.
+        let global = Config::parse("[roles.worker]\nsession_tokens = 5000000\n").unwrap();
+        let capped = Config::layered(
+            global.clone(),
+            Config::parse("[roles.worker]\nsession_tokens = 8000000\n").unwrap(),
+        );
+        assert_eq!(
+            capped.resolve_session_tokens(&Role::Worker),
+            Some(5_000_000)
+        );
+        let lowered = Config::layered(
+            global.clone(),
+            Config::parse("[roles.worker]\nsession_tokens = 2000000\n").unwrap(),
+        );
+        assert_eq!(
+            lowered.resolve_session_tokens(&Role::Worker),
+            Some(2_000_000)
+        );
+        let lowered_by_limits = Config::layered(
+            global,
+            Config::parse("[limits]\nsession_tokens = 1000000\n").unwrap(),
+        );
+        assert_eq!(
+            lowered_by_limits.resolve_session_tokens(&Role::Worker),
+            Some(1_000_000)
+        );
+
+        // Globally disabled: repo may set a positive limit.
+        let off = Config::parse("[roles.worker]\nsession_tokens = 0\n").unwrap();
+        let repo_on = Config::layered(
+            off,
+            Config::parse("[roles.worker]\nsession_tokens = 4000000\n").unwrap(),
+        );
+        assert_eq!(
+            repo_on.resolve_session_tokens(&Role::Worker),
+            Some(4_000_000)
+        );
     }
 
     #[test]
