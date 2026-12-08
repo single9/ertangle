@@ -1,6 +1,5 @@
 # T131 — Add absolute `max_tokens` cap to `auto_compact` for 1M-context models
 
-Status: ready-for-agent
 Priority: P1 / Scope: `ertangle-daemon` (`config.rs`, `compact.rs`), `ertangle-tui` (`settings.rs`), `locales/` / Depends on: —
 
 ## Problem

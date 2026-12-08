@@ -1,6 +1,5 @@
 # T134 — ACP token usage accounting and `ertangle cost --by-project` observability
 
-Status: ready-for-agent
 Priority: P2 / Scope: `ertangle-adapter` (`acp.rs`), `ertangle` CLI (`src/main.rs`, `src/cmd/cost.rs`), `locales/` / Depends on: —
 
 ## Problem

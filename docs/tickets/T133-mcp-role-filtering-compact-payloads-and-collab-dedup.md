@@ -1,6 +1,5 @@
 # T133 — Role-scoped MCP `tools/list`, compact tool responses (`whoami`/`task_list`/`peers`), and `collab` prompt deduplication
 
-Status: ready-for-agent
 Priority: P1 / Scope: `ertangle-daemon` (`mcp.rs`, `collab.rs`), `.ertangle/instructions.md` / Depends on: —
 
 ## Problem

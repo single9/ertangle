@@ -1,6 +1,5 @@
 # T132 — Cap `handoff` brief tail and diff attachment size to prevent Turn-1 context bloat
 
-Status: ready-for-agent
 Priority: P1 / Scope: `ertangle-daemon` (`handoff.rs`, `handlers/session.rs`) / Depends on: —
 
 ## Problem

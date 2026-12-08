@@ -136,10 +136,10 @@
 | [T128](T128-project-scoped-bus-and-topic-filter.md) | Hardware-bus-style project isolation, topic subscription filter, and cross-project addressing (已完成) | P1 | T126 |
 | [T129](T129-coordinator-wait-loop-and-cache-ttl-guard.md) | Prevent coordinator `ertangle_wait` timeout loops from expiring 5-minute prompt cache (已完成) | P1 | — |
 | [T130](T130-skill-install-agent-detection.md) | skill 安裝自動偵測 agent 並支援選擇目標 (已完成) | P2 | — |
-| [T131](T131-auto-compact-max-tokens-cap.md) | Add absolute `max_tokens` cap to `auto_compact` for 1M-context models | P1 | — |
-| [T132](T132-handoff-brief-and-diff-size-caps.md) | Cap `handoff` brief tail and diff attachment size to prevent Turn-1 context bloat | P1 | — |
-| [T133](T133-mcp-role-filtering-compact-payloads-and-collab-dedup.md) | Role-scoped MCP `tools/list`, compact tool responses (`whoami`/`task_list`/`peers`), and `collab` prompt deduplication | P1 | — |
-| [T134](T134-acp-token-accounting-and-project-cost-report.md) | ACP token usage accounting and `ertangle cost --by-project` observability | P2 | — |
+| [T131](T131-auto-compact-max-tokens-cap.md) | Add absolute `max_tokens` cap to `auto_compact` for 1M-context models (已完成) | P1 | — |
+| [T132](T132-handoff-brief-and-diff-size-caps.md) | Cap `handoff` brief tail and diff attachment size to prevent Turn-1 context bloat (已完成) | P1 | — |
+| [T133](T133-mcp-role-filtering-compact-payloads-and-collab-dedup.md) | Role-scoped MCP `tools/list`, compact tool responses (`whoami`/`task_list`/`peers`), and `collab` prompt deduplication (已完成) | P1 | — |
+| [T134](T134-acp-token-accounting-and-project-cost-report.md) | ACP token usage accounting and `ertangle cost --by-project` observability (已完成) | P2 | — |
 
 ## Language convention
 
