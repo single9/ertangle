@@ -2189,6 +2189,8 @@ fn read_git_branch(cwd: &std::path::Path) -> Option<String> {
 }
 
 /// Snapshot of view/layout/overlay state used to detect TUI switches that warrant a full screen clear.
+///
+/// Session selection is deliberately excluded: j/k moves are frequent and the normal cell diff repaints them.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct RenderSnapshot {
     view: CenterView,
@@ -2197,7 +2199,6 @@ pub(crate) struct RenderSnapshot {
     is_layout_pinned: bool,
     term_size: (u16, u16),
     mode: Mode,
-    selected: Option<String>,
     home_project: String,
     active_host: String,
     preview_path: Option<std::path::PathBuf>,
@@ -2219,7 +2220,6 @@ impl App {
             is_layout_pinned: self.layout_pinned,
             term_size,
             mode: self.mode,
-            selected: self.selected_id(),
             home_project: self.home_project.clone(),
             active_host: self.active_host.clone(),
             preview_path: self.file_preview.as_ref().map(|p| p.path.clone()),

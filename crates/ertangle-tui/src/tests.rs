@@ -9533,4 +9533,8 @@ fn render_snapshot_detects_view_and_overlay_switches() {
     assert_ne!(s2, s3);
 
     assert_ne!(s3, app.render_snapshot((140, 40)));
+
+    // Moving the session selection must not force a full clear.
+    app.selected = app.selected.saturating_add(1);
+    assert_eq!(s3, app.render_snapshot((120, 40)));
 }
