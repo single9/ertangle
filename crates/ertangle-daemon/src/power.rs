@@ -6,9 +6,12 @@
 //! - macOS: `caffeinate -d -i -m -s -w <pid>` (exits automatically if the daemon exits unexpectedly).
 //! - Linux: `systemd-inhibit ... tail --pid=<pid> -f /dev/null`; using `tail --pid` rather than
 //!   `sleep infinity` ensures the inhibited command exits if the daemon receives SIGKILL, leaving no orphans.
+//!   Tries `idle:sleep` first and falls back to `idle` when polkit denies sleep locks (e.g. SSH sessions).
 //! - Other platforms: unsupported; logs a warning and continues unlocked.
 
-use std::process::{Child, Command, Stdio};
+use std::io::Read;
+use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 /// Current OS type (injectable for testing platform branches).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,32 +41,46 @@ pub struct InhibitCommand {
     pub args: Vec<String>,
 }
 
-/// Selects the inhibitor command for the platform; returns `None` on unsupported platforms.
-pub fn inhibit_command(platform: Platform, pid: u32) -> Option<InhibitCommand> {
+/// Linux `systemd-inhibit` candidates, strongest first.
+///
+/// polkit only grants `sleep` block locks to *active local* sessions without a password; a daemon
+/// started over SSH or from a background service gets "Access denied". Falling back to `idle` keeps
+/// at least the logind idle action blocked in that case.
+const LINUX_INHIBIT_WHATS: [&str; 2] = ["idle:sleep", "idle"];
+
+fn systemd_inhibit(what: &str, pid: u32) -> InhibitCommand {
+    InhibitCommand {
+        program: "systemd-inhibit",
+        args: vec![
+            "--no-ask-password".to_string(),
+            format!("--what={what}"),
+            "--who=ertangle".to_string(),
+            "--why=ertangle daemon active".to_string(),
+            "--mode=block".to_string(),
+            "tail".to_string(),
+            format!("--pid={pid}"),
+            "-f".to_string(),
+            "/dev/null".to_string(),
+        ],
+    }
+}
+
+/// Inhibitor commands for the platform, in order of preference; empty on unsupported platforms.
+pub fn inhibit_commands(platform: Platform, pid: u32) -> Vec<InhibitCommand> {
     match platform {
-        Platform::MacOs => Some(InhibitCommand {
+        Platform::MacOs => vec![InhibitCommand {
             program: "caffeinate",
             args: ["-d", "-i", "-m", "-s", "-w"]
                 .iter()
                 .map(|s| s.to_string())
                 .chain(std::iter::once(pid.to_string()))
                 .collect(),
-        }),
-        Platform::Linux => Some(InhibitCommand {
-            program: "systemd-inhibit",
-            args: vec![
-                "--no-ask-password".to_string(),
-                "--what=idle:sleep".to_string(),
-                "--who=ertangle".to_string(),
-                "--why=ertangle daemon active".to_string(),
-                "--mode=block".to_string(),
-                "tail".to_string(),
-                format!("--pid={pid}"),
-                "-f".to_string(),
-                "/dev/null".to_string(),
-            ],
-        }),
-        Platform::Other => None,
+        }],
+        Platform::Linux => LINUX_INHIBIT_WHATS
+            .iter()
+            .map(|what| systemd_inhibit(what, pid))
+            .collect(),
+        Platform::Other => Vec::new(),
     }
 }
 
@@ -99,16 +116,43 @@ impl Inhibitor for ChildInhibitor {
 /// Launcher that actually spawns system commands.
 pub struct SystemLauncher;
 
+/// How long a freshly spawned inhibitor must survive to count as acquired.
+///
+/// `systemd-inhibit` exits within milliseconds when polkit denies the lock; without this check the
+/// daemon would keep a zombie child and wrongly report the lock as active.
+const STARTUP_GRACE: Duration = Duration::from_millis(300);
+const STARTUP_POLL: Duration = Duration::from_millis(25);
+
 impl Launcher for SystemLauncher {
     fn launch(&self, cmd: &InhibitCommand) -> std::io::Result<Box<dyn Inhibitor>> {
-        let child = Command::new(cmd.program)
+        let mut child = Command::new(cmd.program)
             .args(&cmd.args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()?;
+        let deadline = Instant::now() + STARTUP_GRACE;
+        while Instant::now() < deadline {
+            if let Some(status) = child.try_wait()? {
+                return Err(early_exit_error(status, child.stderr.take()));
+            }
+            std::thread::sleep(STARTUP_POLL);
+        }
+        // Drop the stderr pipe so a long-lived child never blocks on a full buffer.
+        drop(child.stderr.take());
         Ok(Box::new(ChildInhibitor(Some(child))))
     }
+}
+
+/// Builds an error describing why the inhibitor exited during startup (includes its stderr).
+fn early_exit_error(status: ExitStatus, stderr: Option<ChildStderr>) -> std::io::Error {
+    let mut msg = String::new();
+    if let Some(mut err) = stderr {
+        if let Err(e) = err.read_to_string(&mut msg) {
+            tracing::debug!("讀取 keep-awake 子處理程序 stderr 失敗：{e}");
+        }
+    }
+    std::io::Error::other(format!("exited early ({status}): {}", msg.trim()))
 }
 
 /// RAII keep-awake lock: prevents system idle sleep while held; releases on drop (or [`WakeLock::release`]).
@@ -150,25 +194,24 @@ impl WakeLock {
         if !enabled {
             return Self::disabled();
         }
-        let Some(cmd) = inhibit_command(platform, pid) else {
+        let cmds = inhibit_commands(platform, pid);
+        if cmds.is_empty() {
             tracing::warn!("keep_awake 已啟用，但此平台不支援防休眠，將以未鎖定狀態繼續");
             return Self::disabled();
-        };
-        match launcher.launch(&cmd) {
-            Ok(inhibitor) => {
-                tracing::info!("已啟用防休眠 ({})", cmd.program);
-                WakeLock {
-                    inner: Some(inhibitor),
+        }
+        for cmd in &cmds {
+            match launcher.launch(cmd) {
+                Ok(inhibitor) => {
+                    tracing::info!("已啟用防休眠 ({} {})", cmd.program, cmd.args.join(" "));
+                    return WakeLock {
+                        inner: Some(inhibitor),
+                    };
                 }
-            }
-            Err(e) => {
-                tracing::warn!(
-                    "keep_awake 已啟用，但無法啟動 {} ({e})，將以未鎖定狀態繼續",
-                    cmd.program
-                );
-                Self::disabled()
+                Err(e) => tracing::warn!("無法啟動 {} {} ({e})", cmd.program, cmd.args.join(" ")),
             }
         }
+        tracing::warn!("keep_awake 已啟用，但所有防休眠方式皆失敗，將以未鎖定狀態繼續");
+        Self::disabled()
     }
 
     /// Whether an inhibitor is actually held.
@@ -199,6 +242,8 @@ mod tests {
     #[derive(Default)]
     struct FakeLauncher {
         fail: bool,
+        /// Number of initial launches that fail before succeeding.
+        fail_first: usize,
         launched: Mutex<Vec<InhibitCommand>>,
         released: Arc<AtomicUsize>,
     }
@@ -213,11 +258,9 @@ mod tests {
 
     impl Launcher for FakeLauncher {
         fn launch(&self, cmd: &InhibitCommand) -> std::io::Result<Box<dyn Inhibitor>> {
-            self.launched
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(cmd.clone());
-            if self.fail {
+            let mut launched = self.launched.lock().unwrap_or_else(|e| e.into_inner());
+            launched.push(cmd.clone());
+            if self.fail || launched.len() <= self.fail_first {
                 return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "missing"));
             }
             Ok(Box::new(FakeInhibitor(self.released.clone())))
@@ -235,37 +278,80 @@ mod tests {
 
     #[test]
     fn macos_uses_caffeinate_bound_to_pid() {
-        let cmd = inhibit_command(Platform::MacOs, 42);
+        let cmds = inhibit_commands(Platform::MacOs, 42);
         assert_eq!(
-            cmd,
-            Some(InhibitCommand {
+            cmds,
+            vec![InhibitCommand {
                 program: "caffeinate",
                 args: ["-d", "-i", "-m", "-s", "-w", "42"]
                     .iter()
                     .map(|s| s.to_string())
                     .collect(),
-            })
+            }]
         );
     }
 
     #[test]
-    fn linux_uses_systemd_inhibit_bound_to_pid() {
-        let cmd = inhibit_command(Platform::Linux, 7);
-        assert_eq!(cmd.as_ref().map(|c| c.program), Some("systemd-inhibit"));
-        let args = cmd.map(|c| c.args).unwrap_or_default();
-        assert!(args.contains(&"--no-ask-password".to_string()));
-        assert!(args.contains(&"--what=idle:sleep".to_string()));
-        assert!(args.contains(&"--mode=block".to_string()));
-        assert!(args.contains(&"--pid=7".to_string()));
+    fn linux_tries_sleep_then_idle_only() {
+        let cmds = inhibit_commands(Platform::Linux, 7);
+        let whats: Vec<_> = cmds
+            .iter()
+            .filter_map(|c| c.args.iter().find(|a| a.starts_with("--what=")).cloned())
+            .collect();
+        assert_eq!(whats, vec!["--what=idle:sleep", "--what=idle"]);
+        for cmd in &cmds {
+            assert_eq!(cmd.program, "systemd-inhibit");
+            assert!(cmd.args.contains(&"--no-ask-password".to_string()));
+            assert!(cmd.args.contains(&"--mode=block".to_string()));
+            assert!(cmd.args.contains(&"--pid=7".to_string()));
+        }
     }
 
     #[test]
     fn other_platform_is_unsupported() {
-        assert_eq!(inhibit_command(Platform::Other, 1), None);
+        assert!(inhibit_commands(Platform::Other, 1).is_empty());
         let launcher = FakeLauncher::default();
         let lock = WakeLock::acquire_with(true, Platform::Other, 1, &launcher);
         assert!(!lock.is_active());
         assert!(launcher.launched().is_empty());
+    }
+
+    #[test]
+    fn linux_falls_back_to_idle_when_sleep_denied() {
+        let launcher = FakeLauncher {
+            fail_first: 1,
+            ..Default::default()
+        };
+        let lock = WakeLock::acquire_with(true, Platform::Linux, 1, &launcher);
+        assert!(lock.is_active());
+        let launched = launcher.launched();
+        assert_eq!(launched.len(), 2);
+        assert!(launched
+            .get(1)
+            .is_some_and(|c| c.args.contains(&"--what=idle".to_string())));
+    }
+
+    #[test]
+    fn system_launcher_rejects_inhibitor_that_exits_immediately() {
+        let cmd = InhibitCommand {
+            program: "sh",
+            args: vec!["-c".to_string(), "echo denied >&2; exit 1".to_string()],
+        };
+        let err = SystemLauncher.launch(&cmd).err().map(|e| e.to_string());
+        assert!(err.is_some_and(|e| e.contains("denied")));
+    }
+
+    #[test]
+    fn system_launcher_keeps_long_running_inhibitor() {
+        let cmd = InhibitCommand {
+            program: "sleep",
+            args: vec!["5".to_string()],
+        };
+        let mut inhibitor = SystemLauncher.launch(&cmd).ok();
+        assert!(inhibitor.is_some());
+        if let Some(i) = inhibitor.as_mut() {
+            i.release();
+        }
     }
 
     #[test]
@@ -284,7 +370,7 @@ mod tests {
         };
         let lock = WakeLock::acquire_with(true, Platform::Linux, 1, &launcher);
         assert!(!lock.is_active());
-        assert_eq!(launcher.launched().len(), 1);
+        assert_eq!(launcher.launched().len(), 2);
     }
 
     #[test]
