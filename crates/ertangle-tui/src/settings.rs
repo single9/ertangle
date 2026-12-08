@@ -42,6 +42,7 @@ pub(crate) enum Item {
     TokenHints,
     AutoCompact,
     AutoCompactThreshold,
+    AutoCompactMaxTokens,
     WebCompanion,
     WebPort,
     KeepAwake,
@@ -50,7 +51,7 @@ pub(crate) enum Item {
     Language,
 }
 
-pub(crate) const ITEMS: [Item; 35] = [
+pub(crate) const ITEMS: [Item; 36] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -80,6 +81,7 @@ pub(crate) const ITEMS: [Item; 35] = [
     Item::TokenHints,
     Item::AutoCompact,
     Item::AutoCompactThreshold,
+    Item::AutoCompactMaxTokens,
     Item::WebCompanion,
     Item::WebPort,
     Item::KeepAwake,
@@ -249,7 +251,8 @@ impl Item {
             | Item::InjectSkill
             | Item::TokenHints
             | Item::AutoCompact
-            | Item::AutoCompactThreshold => 2,
+            | Item::AutoCompactThreshold
+            | Item::AutoCompactMaxTokens => 2,
             Item::WebCompanion
             | Item::WebPort
             | Item::KeepAwake
@@ -325,6 +328,7 @@ impl Item {
             Item::TokenHints => tr!("把省 token 提示注入協作說明"),
             Item::AutoCompact => tr!("上下文快滿時自動 compact"),
             Item::AutoCompactThreshold => tr!("自動 compact 的觸發門檻 (上下文用量 %)"),
+            Item::AutoCompactMaxTokens => tr!("自動 compact 的絕對 token 上限"),
             Item::WebCompanion => tr!("Web 版支援 (Web UI)"),
             Item::WebPort => tr!("Web 版連接埠 (Web Port)"),
             Item::KeepAwake => tr!("daemon 執行期間防止系統休眠"),
@@ -355,6 +359,11 @@ impl Item {
             Item::AutoResume => on_off(c.agent_spawn.auto_resume()),
             Item::AutoCompact => on_off(c.auto_compact.enabled()),
             Item::AutoCompactThreshold => c.auto_compact.threshold_percent().to_string(),
+            Item::AutoCompactMaxTokens => c
+                .auto_compact
+                .max_tokens
+                .map(|n| n.to_string())
+                .unwrap_or_default(),
             Item::SharedCargoTarget => on_off(c.agent_spawn.shared_cargo_target()),
             Item::MergeStrategy => c
                 .git
@@ -480,6 +489,15 @@ impl Item {
                 .iter()
                 .map(|p| pair(p, &format!("{p}%")))
                 .collect(),
+            Item::AutoCompactMaxTokens => vec![
+                pair("", &tr!("預設 (150,000 tokens)")),
+                pair("100000", "100,000"),
+                pair("120000", "120,000"),
+                pair("150000", "150,000"),
+                pair("200000", "200,000"),
+                pair("300000", "300,000"),
+                pair("0", &tr!("停用 (0，僅依百分比)")),
+            ],
             Item::SpawnConfirm => vec![
                 pair("costly", &tr!("超出範圍才問使用者")),
                 pair("always", &tr!("每次都問使用者")),
@@ -605,6 +623,9 @@ impl Item {
             Item::TokenHints => tr!("在協作說明附上減少回合數與輸出長度的省 token 守則。"),
             Item::AutoCompact => tr!("當對話上下文用量達到門檻且 session 閒置時，自動觸發 compact。"),
             Item::AutoCompactThreshold => tr!("觸發自動 compact 的上下文使用率百分比 (預設 85%)。"),
+            Item::AutoCompactMaxTokens => tr!(
+                "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 150000，設為 0 停用)。"
+            ),
             Item::WebCompanion => tr!("啟用或切換 Web UI 監聽位址 (localhost / tailscale / 0.0.0.0)，可立即套用。"),
             Item::WebPort => tr!("Web UI HTTP/WebSocket 服務監聽的連接埠 (預設 7421)。"),
             Item::KeepAwake => tr!("有執行中 session 時防止系統進入休眠，確保長任務不中斷。"),
@@ -687,6 +708,7 @@ impl Item {
             Item::TokenHints => l.collab.token_hints.is_some(),
             Item::AutoCompact => l.auto_compact.enabled.is_some(),
             Item::AutoCompactThreshold => l.auto_compact.threshold_percent.is_some(),
+            Item::AutoCompactMaxTokens => l.auto_compact.max_tokens.is_some(),
             Item::SpawnWorktree
             | Item::SpawnConfirm
             | Item::SpawnMaxEffort
@@ -729,6 +751,7 @@ impl Item {
             Item::TokenHints => (&["collab"], "token_hints"),
             Item::AutoCompact => (&["auto_compact"], "enabled"),
             Item::AutoCompactThreshold => (&["auto_compact"], "threshold_percent"),
+            Item::AutoCompactMaxTokens => (&["auto_compact"], "max_tokens"),
             Item::SandboxMode => (&["sandbox"], "mode"),
             Item::SandboxNetwork => (&["sandbox"], "allow_network"),
             Item::Language => (&["tui"], "language"),
@@ -901,12 +924,22 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         }
         return;
     }
-    if item == Item::AutoCompactThreshold {
-        let val = value
-            .parse::<i64>()
-            .ok()
-            .map(ertangle_daemon::config::TomlValue::Integer);
-        app.status = match Config::set_toml(&path, &["auto_compact"], "threshold_percent", val) {
+    if item == Item::AutoCompactThreshold || item == Item::AutoCompactMaxTokens {
+        let key = if item == Item::AutoCompactThreshold {
+            "threshold_percent"
+        } else {
+            "max_tokens"
+        };
+        let val = if value.is_empty() {
+            None
+        } else {
+            let Some(n) = value.parse::<i64>().ok() else {
+                app.status = tr!("無效的數字：{value}", value = value);
+                return;
+            };
+            Some(ertangle_daemon::config::TomlValue::Integer(n))
+        };
+        app.status = match Config::set_toml(&path, &["auto_compact"], key, val) {
             Ok(()) => {
                 s.reload_configs();
                 tr!("已儲存到 {path}", path = path.display())
@@ -979,7 +1012,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::TokenHints => (&["collab"], "token_hints"),
         Item::AutoResume => (&["agent_spawn"], "auto_resume"),
         Item::AutoCompact => (&["auto_compact"], "enabled"),
-        Item::AutoCompactThreshold => return,
+        Item::AutoCompactThreshold | Item::AutoCompactMaxTokens => return,
         Item::SharedCargoTarget => (&["agent_spawn"], "shared_cargo_target"),
         Item::MergeStrategy => (&["git"], "merge_strategy"),
         Item::WebCompanion | Item::WebPort | Item::KeepAwake => return,

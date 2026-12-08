@@ -5187,6 +5187,10 @@ msgid "自動 compact 的觸發門檻 (上下文用量 %)"
 msgstr "Auto-compact threshold (%)"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "自動 compact 的絕對 token 上限"
+msgstr "Auto-compact absolute token cap"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "Web 版支援 (Web UI)"
 msgstr "Web UI"
 
@@ -5265,6 +5269,14 @@ msgstr "Workspace write only (workspace_write)"
 #: crates/ertangle-tui/src/settings.rs
 msgid "唯讀 (read_only)"
 msgstr "Read only (read_only)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "預設 (150,000 tokens)"
+msgstr "Default (150,000 tokens)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "停用 (0，僅依百分比)"
+msgstr "Disabled (0, percentage only)"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "超出範圍才問使用者"
@@ -5407,6 +5419,10 @@ msgid "觸發自動 compact 的上下文使用率百分比 (預設 85%)。"
 msgstr "Context usage percentage threshold that triggers auto-compact (default 85%)."
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 150000，設為 0 停用)。"
+msgstr "Trigger auto-compact once context reaches this token count, avoiding late compaction on 1M-window models (default 150000, set 0 to disable)."
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "啟用或切換 Web UI 監聽位址 (localhost / tailscale / 0.0.0.0)，可立即套用。"
 msgstr "Enable or switch Web UI bind address (localhost / tailscale / 0.0.0.0); applies immediately."
 
@@ -5473,6 +5489,10 @@ msgstr "Web version started and saved to {path}"
 #: crates/ertangle-tui/src/settings.rs
 msgid "已儲存到 {path}"
 msgstr "Saved to {path}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "無效的數字：{value}"
+msgstr "Invalid number: {value}"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已更新 Web 版連接埠並儲存至 {path}"

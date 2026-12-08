@@ -5168,6 +5168,10 @@ msgid "自動 compact 的觸發門檻 (上下文用量 %)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "自動 compact 的絕對 token 上限"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "Web 版支援 (Web UI)"
 msgstr ""
 
@@ -5245,6 +5249,14 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "唯讀 (read_only)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "預設 (150,000 tokens)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "停用 (0，僅依百分比)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -5388,6 +5400,10 @@ msgid "觸發自動 compact 的上下文使用率百分比 (預設 85%)。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 150000，設為 0 停用)。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "啟用或切換 Web UI 監聽位址 (localhost / tailscale / 0.0.0.0)，可立即套用。"
 msgstr ""
 
@@ -5453,6 +5469,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "已儲存到 {path}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "無效的數字：{value}"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

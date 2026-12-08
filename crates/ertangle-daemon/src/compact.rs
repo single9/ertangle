@@ -23,10 +23,11 @@ pub(crate) fn should_compact(
     let Some(ctx) = s.context else {
         return false;
     };
-    let Some(window) = ctx.window.filter(|w| *w > 0) else {
-        return false;
-    };
-    ctx.used.saturating_mul(100) >= window.saturating_mul(u64::from(cfg.threshold_percent()))
+    let pct_due = ctx.window.filter(|w| *w > 0).is_some_and(|window| {
+        ctx.used.saturating_mul(100) >= window.saturating_mul(u64::from(cfg.threshold_percent()))
+    });
+    let cap_due = cfg.max_tokens().is_some_and(|cap| ctx.used >= cap);
+    pct_due || cap_due
 }
 
 impl Shared {
@@ -91,16 +92,29 @@ mod tests {
         let cfg = config::AutoCompactCfg::default();
         assert!(cfg.enabled());
         assert_eq!(cfg.threshold_percent(), 80);
+        assert_eq!(
+            cfg.max_tokens(),
+            Some(config::AUTO_COMPACT_DEFAULT_MAX_TOKENS)
+        );
         let lo = config::AutoCompactCfg {
             threshold_percent: Some(0),
+            max_tokens: Some(1_000),
             ..Default::default()
         };
         assert_eq!(lo.threshold_percent(), 10);
+        assert_eq!(lo.max_tokens(), Some(config::AUTO_COMPACT_MIN_MAX_TOKENS));
         let hi = config::AutoCompactCfg {
             threshold_percent: Some(100),
+            max_tokens: Some(300_000),
             ..Default::default()
         };
         assert_eq!(hi.threshold_percent(), 95);
+        assert_eq!(hi.max_tokens(), Some(300_000));
+        let disabled_cap = config::AutoCompactCfg {
+            max_tokens: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(disabled_cap.max_tokens(), None);
     }
 
     #[test]
@@ -150,15 +164,72 @@ mod tests {
         let off = config::AutoCompactCfg {
             enabled: Some(false),
             threshold_percent: Some(50),
+            ..Default::default()
         };
         assert!(!should_compact(&s, &off, false));
     }
 
     #[test]
+    fn max_tokens_cap_triggers_on_large_window_and_can_be_disabled() {
+        let idle = SessionStatus::Idle;
+        let cfg = config::AutoCompactCfg {
+            threshold_percent: Some(60),
+            ..Default::default()
+        };
+        // 1M-context model: 60% would be 629,145, but default 150,000 cap triggers first.
+        assert!(!should_compact(
+            &session(149_999, Some(1_048_576), &["compact"], idle),
+            &cfg,
+            false
+        ));
+        assert!(should_compact(
+            &session(150_000, Some(1_048_576), &["compact"], idle),
+            &cfg,
+            false
+        ));
+        // 200k model: 60% (120,000) is lower than 150,000 cap, so percentage still triggers.
+        assert!(should_compact(
+            &session(120_000, Some(200_000), &["compact"], idle),
+            &cfg,
+            false
+        ));
+        // Unknown window (`None`) still triggers when `max_tokens` cap is reached.
+        assert!(should_compact(
+            &session(150_000, None, &["compact"], idle),
+            &cfg,
+            false
+        ));
+        // `max_tokens = 0` disables the absolute cap and restores percentage-only behavior.
+        let no_cap = config::AutoCompactCfg {
+            threshold_percent: Some(60),
+            max_tokens: Some(0),
+            ..Default::default()
+        };
+        assert!(!should_compact(
+            &session(150_000, Some(1_048_576), &["compact"], idle),
+            &no_cap,
+            false
+        ));
+        assert!(!should_compact(
+            &session(150_000, None, &["compact"], idle),
+            &no_cap,
+            false
+        ));
+        assert!(should_compact(
+            &session(629_146, Some(1_048_576), &["compact"], idle),
+            &no_cap,
+            false
+        ));
+    }
+
+    #[test]
     fn config_parses_auto_compact_section() {
-        let c = config::Config::parse("[auto_compact]\nenabled = false\nthreshold_percent = 65\n")
-            .unwrap();
+        let c = config::Config::parse(
+            "[auto_compact]\nenabled = false\nthreshold_percent = 65\nmax_tokens = 120000\n",
+        )
+        .unwrap();
         assert!(!c.auto_compact.enabled());
         assert_eq!(c.auto_compact.threshold_percent(), 65);
+        assert_eq!(c.auto_compact.max_tokens(), Some(120_000));
     }
 }

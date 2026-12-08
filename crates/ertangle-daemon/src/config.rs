@@ -545,10 +545,17 @@ pub struct AutoCompactCfg {
     pub enabled: Option<bool>,
     /// Trigger threshold: context usage as a percentage of window size (default 80, clamped to `10..=95`).
     pub threshold_percent: Option<u8>,
+    /// Absolute token cap: triggers auto-compact when context usage reaches this count even on large-window models
+    /// (default `150_000`, clamped to `>= 20_000`; `0` disables the absolute cap).
+    pub max_tokens: Option<u64>,
 }
 
 /// Default auto-compact threshold (percentage).
 pub const AUTO_COMPACT_DEFAULT_PERCENT: u8 = 80;
+/// Default auto-compact absolute token cap.
+pub const AUTO_COMPACT_DEFAULT_MAX_TOKENS: u64 = 150_000;
+/// Minimum auto-compact absolute token cap (prevents compacting every turn).
+pub const AUTO_COMPACT_MIN_MAX_TOKENS: u64 = 20_000;
 
 impl AutoCompactCfg {
     pub fn enabled(&self) -> bool {
@@ -560,6 +567,15 @@ impl AutoCompactCfg {
         self.threshold_percent
             .unwrap_or(AUTO_COMPACT_DEFAULT_PERCENT)
             .clamp(10, 95)
+    }
+
+    /// Effective absolute token cap; `Some(0)` disables the cap (`None`), otherwise defaults to `150_000` and clamps to `>= 20_000`.
+    pub fn max_tokens(&self) -> Option<u64> {
+        match self.max_tokens {
+            Some(0) => None,
+            Some(n) => Some(n.max(AUTO_COMPACT_MIN_MAX_TOKENS)),
+            None => Some(AUTO_COMPACT_DEFAULT_MAX_TOKENS),
+        }
     }
 }
 
@@ -959,6 +975,9 @@ impl Config {
         }
         if local.auto_compact.threshold_percent.is_some() {
             out.auto_compact.threshold_percent = local.auto_compact.threshold_percent;
+        }
+        if local.auto_compact.max_tokens.is_some() {
+            out.auto_compact.max_tokens = local.auto_compact.max_tokens;
         }
         // `pre_merge_command` is global-only: repo config is untrusted and must not choose shell commands to execute.
         if local.git.merge_strategy.is_some() {
@@ -2397,6 +2416,7 @@ confirm = "costly"
 [auto_compact]
 enabled = false
 threshold_percent = 85
+max_tokens = 200000
 "#,
         )
         .unwrap();
@@ -2412,6 +2432,7 @@ confirm = "never"
 [auto_compact]
 enabled = true
 threshold_percent = 70
+max_tokens = 120000
 "#,
         )
         .unwrap();
@@ -2424,6 +2445,7 @@ threshold_percent = 70
         assert_eq!(layered.agent_spawn.confirm.as_deref(), Some("costly"));
         assert_eq!(layered.auto_compact.enabled, Some(true));
         assert_eq!(layered.auto_compact.threshold_percent, Some(70));
+        assert_eq!(layered.auto_compact.max_tokens, Some(120_000));
     }
 
     #[test]
