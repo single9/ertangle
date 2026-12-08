@@ -480,15 +480,32 @@ fn open_url_at(app: &mut App, line: usize, col: usize) -> bool {
         return activate_link(app, &url);
     }
 
-    // 2. Fallback: scan plain text for URLs.
+    // 2. Fallback: scan plain text for URLs, then existing local file paths (e.g. `/path/doc.md`, `src/a.rs:42`).
     let Some(rendered) = cache.lines.get(line) else {
         return false;
     };
     let text: String = rendered.spans.iter().map(|s| s.content.as_ref()).collect();
-    let Some(url) = url_at_display_col(&text, col) else {
+    if let Some(url) = url_at_display_col(&text, col) {
+        return activate_link(app, &url);
+    }
+    let base_cwd = selected_base_cwd(app);
+    let Some(path_target) = file_path_at_display_col(&text, col, Some(base_cwd.as_path())) else {
         return false;
     };
-    activate_link(app, &url)
+    activate_link(app, &path_target)
+}
+
+fn selected_base_cwd(app: &App) -> std::path::PathBuf {
+    app.selected_id()
+        .and_then(|id| app.state.sessions.get(&id))
+        .filter(|s| !s.cwd.is_empty())
+        .map(|s| std::path::PathBuf::from(&s.cwd))
+        .unwrap_or_else(|| app.active_project.clone())
+}
+
+fn is_local_file_target(url: &str) -> bool {
+    url.starts_with("file://")
+        || (!url.is_empty() && !url.starts_with('#') && !crate::preview::has_uri_scheme(url))
 }
 
 /// True when launching a local GUI browser (`xdg-open` / `open`) cannot reach the user's screen
@@ -510,13 +527,8 @@ fn has_gui_display() -> bool {
 }
 
 fn activate_link(app: &mut App, url: &str) -> bool {
-    if url.starts_with("file://") {
-        let base_cwd = app
-            .selected_id()
-            .and_then(|id| app.state.sessions.get(&id))
-            .filter(|s| !s.cwd.is_empty())
-            .map(|s| std::path::PathBuf::from(&s.cwd))
-            .unwrap_or_else(|| app.active_project.clone());
+    if is_local_file_target(url) {
+        let base_cwd = selected_base_cwd(app);
         match crate::preview::FilePreview::open(url, Some(base_cwd.as_path())) {
             Ok(preview) => {
                 app.file_preview = Some(preview);
@@ -659,6 +671,84 @@ fn url_at_display_col(text: &str, col: usize) -> Option<String> {
     None
 }
 
+/// Find a plain-text or inline-code local file path covering `col` (display column),
+/// returning it only if it resolves to an existing regular file under `base_cwd`.
+fn file_path_at_display_col(
+    text: &str,
+    col: usize,
+    base_cwd: Option<&std::path::Path>,
+) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut dcol = 0usize;
+    let mut hit_idx = None;
+    for (idx, &ch) in chars.iter().enumerate() {
+        let w = ch.width().unwrap_or(0);
+        if col >= dcol && col < dcol + w.max(1) {
+            hit_idx = Some(idx);
+            break;
+        }
+        dcol += w;
+    }
+    let hit = hit_idx?;
+    let is_delim = |c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\''
+                    | '`'
+                    | '<'
+                    | '>'
+                    | '('
+                    | ')'
+                    | '['
+                    | ']'
+                    | '{'
+                    | '}'
+                    | '「'
+                    | '」'
+                    | '『'
+                    | '』'
+                    | '（'
+                    | '）'
+                    | '，'
+                    | '。'
+                    | '、'
+                    | '；'
+                    | '：'
+            )
+    };
+    if chars.get(hit).is_some_and(|&c| is_delim(c)) {
+        return None;
+    }
+    let mut start = hit;
+    while start > 0 && !chars.get(start - 1).is_some_and(|&c| is_delim(c)) {
+        start -= 1;
+    }
+    let mut end = hit + 1;
+    while end < chars.len() && !chars.get(end).is_some_and(|&c| is_delim(c)) {
+        end += 1;
+    }
+    while end > start
+        && chars
+            .get(end - 1)
+            .is_some_and(|&c| matches!(c, '.' | ',' | ';' | ':' | '!' | '?'))
+    {
+        end -= 1;
+    }
+    if start >= end {
+        return None;
+    }
+    let token: String = chars.get(start..end).unwrap_or(&[]).iter().collect();
+    if !token.contains('/') && !token.contains('.') {
+        return None;
+    }
+    if crate::preview::is_existing_local_file(&token, base_cwd) {
+        Some(token)
+    } else {
+        None
+    }
+}
+
 fn open_external(url: &str) -> std::io::Result<()> {
     let clean_target = if let Some(stripped) = url.strip_prefix("file://") {
         let path = stripped.split('#').next().unwrap_or(stripped);
@@ -695,5 +785,53 @@ mod tests {
         assert!(should_copy_instead_of_open(true, false));
         assert!(should_copy_instead_of_open(false, false));
         assert!(!should_copy_instead_of_open(false, true));
+    }
+
+    #[test]
+    fn local_file_target_detects_plain_and_file_urls_without_web_schemes() {
+        assert!(is_local_file_target("file:///tmp/doc.md"));
+        assert!(is_local_file_target("/tmp/doc.md"));
+        assert!(is_local_file_target("docs/CONFIG.md#L10-L20"));
+        assert!(is_local_file_target("src/main.rs:42"));
+        assert!(!is_local_file_target("https://example.com/doc.md"));
+        assert!(!is_local_file_target("http://localhost:7421"));
+        assert!(!is_local_file_target("mailto:test@example.com"));
+        assert!(!is_local_file_target("#heading"));
+        assert!(!is_local_file_target(""));
+    }
+
+    #[test]
+    fn file_path_at_display_col_matches_existing_plain_and_backticked_paths() {
+        let dir = ertangle_test_support::temp_dir("ertangle-mouse-path");
+        let sub = dir.join("docs");
+        std::fs::create_dir_all(&sub).expect("create docs dir");
+        let doc = sub.join("doc.md");
+        std::fs::write(&doc, "line 1\nline 2\nline 3\n").expect("write doc.md");
+
+        // Absolute path wrapped in backticks with `:2` line suffix.
+        let abs_line = format!("請看 `{}:2` 內容", doc.display());
+        let abs_col = 6; // inside the absolute path
+        assert_eq!(
+            file_path_at_display_col(&abs_line, abs_col, Some(dir.as_path())).as_deref(),
+            Some(format!("{}:2", doc.display()).as_str())
+        );
+
+        // Relative path resolved against session base_cwd.
+        let rel_line = "check docs/doc.md#L2-L3 now";
+        assert_eq!(
+            file_path_at_display_col(rel_line, 8, Some(dir.as_path())).as_deref(),
+            Some("docs/doc.md#L2-L3")
+        );
+
+        // Nonexistent slash-separated text like `on/off` is not treated as a file link.
+        let noise = "toggle on/off or missing/file.md here";
+        assert_eq!(
+            file_path_at_display_col(noise, 8, Some(dir.as_path())),
+            None
+        );
+        assert_eq!(
+            file_path_at_display_col(noise, 20, Some(dir.as_path())),
+            None
+        );
     }
 }

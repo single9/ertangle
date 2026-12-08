@@ -44,20 +44,18 @@ pub(crate) struct FilePreview {
 }
 
 impl FilePreview {
-    /// Open and parse a `file://` URL into a bounded [`FilePreview`].
+    /// Open and parse a `file://` URL or local file path (absolute, relative, or `~/...`)
+    /// into a bounded [`FilePreview`].
     pub(crate) fn open(url: &str, base_cwd: Option<&Path>) -> Result<Self, String> {
-        let Some((decoded_path, parsed_range)) = parse_file_url(url) else {
+        let Some((decoded_path, parsed_range)) = parse_file_target(url) else {
             return Err(tr!("無效的檔案連結：{url}", url = url));
         };
 
-        let raw_path = PathBuf::from(&decoded_path);
-        let path = if raw_path.is_relative() {
-            match base_cwd {
-                Some(cwd) => cwd.join(&raw_path),
-                None => raw_path,
-            }
+        let path = resolve_local_path(&decoded_path, base_cwd);
+        let raw_url = if url.starts_with("file://") {
+            url.to_string()
         } else {
-            raw_path
+            format!("file://{}", path.display())
         };
 
         let meta = std::fs::metadata(&path)
@@ -94,7 +92,7 @@ impl FilePreview {
                 highlight_range: parsed_range,
                 scroll: 0,
                 area: Rect::default(),
-                raw_url: url.to_string(),
+                raw_url,
                 viewport_height: 20,
             });
         }
@@ -140,7 +138,7 @@ impl FilePreview {
             highlight_range,
             scroll,
             area: Rect::default(),
-            raw_url: url.to_string(),
+            raw_url,
             viewport_height: 20,
         })
     }
@@ -174,6 +172,112 @@ fn is_binary_bytes(sniff: &[u8]) -> bool {
     let total_chars = lossy.chars().count().max(1);
     let replacements = lossy.chars().filter(|&c| c == '\u{FFFD}').count();
     replacements * 10 > total_chars
+}
+
+/// Parse either a `file://` URL or a plain local file path (e.g. `/path/doc.md`,
+/// `docs/doc.md#L10-L20`, `src/main.rs:42`, `src/main.rs:42:5`, `~/notes.md`).
+pub(crate) fn parse_file_target(target: &str) -> Option<(String, Option<(usize, usize)>)> {
+    if target.starts_with("file://") {
+        return parse_file_url(target);
+    }
+    let trimmed = target.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') || has_uri_scheme(trimmed) {
+        return None;
+    }
+    let (without_frag, fragment) = match trimmed.split_once('#') {
+        Some((p, frag)) => (p, Some(frag)),
+        None => (trimmed, None),
+    };
+    let (raw_path, range) = if let Some(frag) = fragment {
+        (without_frag, parse_line_fragment(frag))
+    } else if let Some((p, r)) = split_colon_line_suffix(without_frag) {
+        (p, Some(r))
+    } else {
+        (without_frag, None)
+    };
+    let decoded = percent_decode(raw_path);
+    if decoded.is_empty() {
+        return None;
+    }
+    Some((decoded, range))
+}
+
+/// True when `s` starts with a URI scheme like `http://`, `https://`, `mailto:`, etc.
+/// Single-letter prefixes (e.g. Windows drive `C:\...`) are not treated as URI schemes.
+pub(crate) fn has_uri_scheme(s: &str) -> bool {
+    let Some((scheme, _)) = s.split_once(':') else {
+        return false;
+    };
+    if scheme.len() < 2 {
+        return false;
+    }
+    let mut chars = scheme.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_alphabetic()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+/// Resolve a decoded local path (expanding leading `~/` and joining relative paths onto `base_cwd`).
+pub(crate) fn resolve_local_path(decoded_path: &str, base_cwd: Option<&Path>) -> PathBuf {
+    if let Some(tail) = decoded_path.strip_prefix("~/") {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join(tail);
+        }
+    }
+    let raw_path = PathBuf::from(decoded_path);
+    if raw_path.is_relative() {
+        match base_cwd {
+            Some(cwd) => cwd.join(&raw_path),
+            None => raw_path,
+        }
+    } else {
+        raw_path
+    }
+}
+
+/// Return `true` when `target` parses as a local file path that exists on disk as a regular file.
+pub(crate) fn is_existing_local_file(target: &str, base_cwd: Option<&Path>) -> bool {
+    let Some((decoded_path, _)) = parse_file_target(target) else {
+        return false;
+    };
+    let path = resolve_local_path(&decoded_path, base_cwd);
+    std::fs::metadata(&path).is_ok_and(|m| m.is_file())
+}
+
+/// Split trailing `:line`, `:line:col`, or `:start-end` suffix from a plain file path.
+fn split_colon_line_suffix(path: &str) -> Option<(&str, (usize, usize))> {
+    let (head, tail) = path.rsplit_once(':')?;
+    if head.is_empty() || tail.is_empty() {
+        return None;
+    }
+    // Handle `path:line:col` by checking if `head` also ends with `:line`.
+    if tail.chars().all(|c| c.is_ascii_digit()) {
+        if let Some((file_head, line_part)) = head.rsplit_once(':') {
+            if !file_head.is_empty() && !line_part.is_empty() {
+                if let Ok(line) = line_part.parse::<usize>() {
+                    if line > 0 {
+                        return Some((file_head, (line, line)));
+                    }
+                }
+            }
+        }
+        let line: usize = tail.parse().ok()?;
+        if line == 0 {
+            return None;
+        }
+        return Some((head, (line, line)));
+    }
+    if let Some((a, b)) = tail.split_once('-') {
+        let start: usize = a.parse().ok()?;
+        let end: usize = b.parse().ok()?;
+        if start == 0 || end == 0 {
+            return None;
+        }
+        return Some((head, (start.min(end), start.max(end))));
+    }
+    None
 }
 
 /// Parse a `file://` URL into `(decoded_path, Option<(start_line, end_line)>)`.
@@ -709,5 +813,45 @@ mod tests {
         app.file_preview = Some(FilePreview::open(&url, None).unwrap());
         handle_preview_key(&mut app, key(KeyCode::Char('q')));
         assert!(app.file_preview.is_none());
+    }
+
+    #[test]
+    fn parse_and_open_plain_local_paths_with_line_suffixes() {
+        assert_eq!(
+            parse_file_target("/tmp/doc.md"),
+            Some(("/tmp/doc.md".to_string(), None))
+        );
+        assert_eq!(
+            parse_file_target("docs/doc.md#L10-L20"),
+            Some(("docs/doc.md".to_string(), Some((10, 20))))
+        );
+        assert_eq!(
+            parse_file_target("src/main.rs:42"),
+            Some(("src/main.rs".to_string(), Some((42, 42))))
+        );
+        assert_eq!(
+            parse_file_target("src/main.rs:42:7"),
+            Some(("src/main.rs".to_string(), Some((42, 42))))
+        );
+        assert_eq!(
+            parse_file_target("src/main.rs:10-25"),
+            Some(("src/main.rs".to_string(), Some((10, 25))))
+        );
+        assert_eq!(parse_file_target("https://example.com/a.md"), None);
+        assert_eq!(parse_file_target("#section"), None);
+
+        let dir = ertangle_test_support::temp_dir("ertangle-preview-plain");
+        let sub = dir.join("docs");
+        std::fs::create_dir_all(&sub).unwrap();
+        let file = sub.join("note.md");
+        std::fs::write(&file, "l1\nl2\nl3\nl4\nl5\n").unwrap();
+
+        let p_rel = FilePreview::open("docs/note.md:3", Some(dir.as_path())).unwrap();
+        assert_eq!(p_rel.path, file);
+        assert_eq!(p_rel.highlight_range, Some((3, 3)));
+        assert_eq!(p_rel.raw_url, format!("file://{}", file.display()));
+
+        let p_abs = FilePreview::open(&format!("{}#L2-L4", file.display()), None).unwrap();
+        assert_eq!(p_abs.highlight_range, Some((2, 4)));
     }
 }
