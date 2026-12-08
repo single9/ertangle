@@ -1,6 +1,12 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [1.11.1] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- *(web)* Guard state map accesses against prototype pollution
+
 ## [1.11.0] - 2026-12-08
 
 ### 🚀 Features
