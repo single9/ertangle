@@ -8,10 +8,48 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tr::tr;
 
-type FileCache = Mutex<HashMap<PathBuf, (Instant, Vec<String>)>>;
-static FILE_CACHE: std::sync::OnceLock<FileCache> = std::sync::OnceLock::new();
+type TtlCache<K> = Mutex<HashMap<K, (Instant, Vec<String>)>>;
+static FILE_CACHE: std::sync::OnceLock<TtlCache<PathBuf>> = std::sync::OnceLock::new();
 const FILE_CACHE_TTL: Duration = Duration::from_secs(5);
 const MAX_FILES: usize = 20_000;
+
+type WalkCacheKey = (PathBuf, bool, bool);
+type SearchCacheKey = (PathBuf, String, String, bool, usize);
+static WALK_CACHE: std::sync::OnceLock<TtlCache<WalkCacheKey>> = std::sync::OnceLock::new();
+static SEARCH_CACHE: std::sync::OnceLock<TtlCache<SearchCacheKey>> = std::sync::OnceLock::new();
+const LOCAL_CACHE_TTL: Duration = Duration::from_secs(3);
+const MAX_LOCAL_CACHE_ENTRIES: usize = 64;
+
+fn ttl_cache_get<K: Eq + std::hash::Hash>(
+    cell: &std::sync::OnceLock<TtlCache<K>>,
+    key: &K,
+    ttl: Duration,
+) -> Option<Vec<String>> {
+    let cache = cell.get_or_init(Default::default);
+    let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .get(key)
+        .filter(|(t, _)| t.elapsed() < ttl)
+        .map(|(_, v)| v.clone())
+}
+
+fn ttl_cache_insert<K: Eq + std::hash::Hash>(
+    cell: &std::sync::OnceLock<TtlCache<K>>,
+    key: K,
+    val: Vec<String>,
+    ttl: Duration,
+    max_entries: usize,
+) {
+    let cache = cell.get_or_init(Default::default);
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.len() >= max_entries {
+        guard.retain(|_, (t, _)| t.elapsed() < ttl);
+        if guard.len() >= max_entries {
+            guard.clear();
+        }
+    }
+    guard.insert(key, (Instant::now(), val));
+}
 
 /// File list inside the project (paths relative to `root`): prefers `git ls-files` (including untracked, excluding .gitignore);
 /// falls back to directory walk when not a git repo (skipping hidden dirs, target, node_modules). Cached for 5 seconds.
@@ -105,18 +143,31 @@ pub(crate) fn fuzzy_score(query: &str, path: &str) -> Option<i64> {
     // Large bonus for exact filename / prefix match.
     let base: String = p.get(base_start..base_end).unwrap_or(&[]).iter().collect();
     let ql: String = q.iter().collect();
-    if base == ql {
+    let q_base = ql.rsplit('/').next().unwrap_or(&ql);
+    if base == ql || (!q_base.is_empty() && base == q_base) {
         score += 200;
-    } else if base.starts_with(&ql) {
+    } else if base.starts_with(&ql) || (!q_base.is_empty() && base.starts_with(q_base)) {
         score += 100;
-    } else if base.contains(&ql) {
+    } else if base.contains(&ql) || (!q_base.is_empty() && base.contains(q_base)) {
         score += 50;
+    }
+    if ql.contains('/') && trimmed.to_lowercase().contains(&ql) {
+        score += 120;
     }
     Some(score - p.len() as i64 / 4)
 }
 
 /// List direct children under a directory (directories first with trailing `/`, then files, sorted by name).
 fn list_dir_entries(dir: &Path, prefix: &str, show_hidden: bool) -> Vec<String> {
+    list_dir_entries_filtered(dir, prefix, show_hidden, false)
+}
+
+fn list_dir_entries_filtered(
+    dir: &Path,
+    prefix: &str,
+    show_hidden: bool,
+    dirs_only: bool,
+) -> Vec<String> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -129,6 +180,9 @@ fn list_dir_entries(dir: &Path, prefix: &str, show_hidden: bool) -> Vec<String> 
                 return None;
             }
             let is_dir = e.path().is_dir();
+            if dirs_only && !is_dir {
+                return None;
+            }
             let display = format!("{prefix}{name}{}", if is_dir { "/" } else { "" });
             Some((!is_dir, name.to_lowercase(), display))
         })
@@ -151,45 +205,382 @@ fn project_dirs(files: &[String]) -> Vec<String> {
     dirs.into_iter().collect()
 }
 
-/// Sort by descending score, ascending path length, then lexicographically, and take the top `limit`.
+const MAX_LOCAL_SCAN: usize = 1_500;
+const MAX_LOCAL_DEPTH: usize = 5;
+const MAX_BRANCHES: usize = 10;
+
+/// Sort by descending score, ascending path length, then lexicographically, deduplicate, and take the top `limit`.
 fn sort_and_take(mut scored: Vec<(i64, String)>, limit: usize) -> Vec<String> {
     scored.sort_by(|a, b| {
         b.0.cmp(&a.0)
             .then(a.1.len().cmp(&b.1.len()))
             .then(a.1.cmp(&b.1))
     });
-    scored.into_iter().take(limit).map(|(_, f)| f).collect()
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (_, path) in scored {
+        if seen.insert(path.clone()) {
+            out.push(path);
+            if out.len() >= limit {
+                break;
+            }
+        }
+    }
+    out
 }
 
-/// Browse local absolute paths (`/`) or home paths (`~` / `~/`), fuzzy-filtering by the trailing name.
-fn local_path_suggestions(query: &str, limit: usize) -> Vec<String> {
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|h| h.is_dir())
+}
+
+/// Parse an anchored path query (`~`, `~/...`, `/...`, `..`, `../...`) into
+/// `(anchor_fs_path, anchor_display_prefix, remaining_query)`.
+fn parse_anchor(root: &Path, query: &str) -> Option<(PathBuf, String, String)> {
     if query == "~" {
-        return list_dir_entries(&resolve("~/"), "~/", false)
+        return home_dir().map(|h| (h, "~/".to_string(), String::new()));
+    }
+    if let Some(rest) = query.strip_prefix("~/") {
+        return home_dir().map(|h| (h, "~/".to_string(), rest.to_string()));
+    }
+    if let Some(rest) = query.strip_prefix('/') {
+        return Some((PathBuf::from("/"), "/".to_string(), rest.to_string()));
+    }
+    if query == ".." || query.starts_with("../") {
+        let mut cur = root.to_path_buf();
+        let mut disp = String::new();
+        let mut rem = query;
+        while rem == ".." || rem.starts_with("../") {
+            cur = cur.parent().map(Path::to_path_buf).unwrap_or(cur);
+            disp.push_str("../");
+            rem = rem.strip_prefix("../").unwrap_or("");
+        }
+        return Some((cur, disp, rem.to_string()));
+    }
+    None
+}
+
+/// Advance `path` and `display` through any leading `seg/` components of `rest` that exist as directories.
+fn advance_existing_prefix(
+    mut path: PathBuf,
+    mut display: String,
+    mut rest: String,
+) -> (PathBuf, String, String) {
+    while let Some(slash) = rest.find('/') {
+        let seg = rest.get(..slash).unwrap_or("");
+        let after = rest.get(slash + 1..).unwrap_or("").to_string();
+        if seg.is_empty() {
+            rest = after;
+            continue;
+        }
+        let next = path.join(seg);
+        if next.is_dir() {
+            path = next;
+            display.push_str(seg);
+            display.push('/');
+            rest = after;
+        } else {
+            break;
+        }
+    }
+    (path, display, rest)
+}
+
+/// Bounded BFS walk from `root` collecting relative paths (directories end with `/`), cached briefly for repeated keystrokes.
+fn walk_bounded(
+    root: &Path,
+    show_hidden: bool,
+    dirs_only: bool,
+    max_depth: usize,
+    max_entries: usize,
+) -> Vec<String> {
+    let key = (root.to_path_buf(), show_hidden, dirs_only);
+    if let Some(cached) = ttl_cache_get(&WALK_CACHE, &key, LOCAL_CACHE_TTL) {
+        return cached;
+    }
+    let mut out = Vec::new();
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back((root.to_path_buf(), String::new(), 0usize));
+    while let Some((dir, prefix, depth)) = queue.pop_front() {
+        if out.len() >= max_entries || depth >= max_depth {
+            continue;
+        }
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut children: Vec<(bool, String, PathBuf)> = rd
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().to_string();
+                if !show_hidden
+                    && (name.starts_with('.') || name == "target" || name == "node_modules")
+                {
+                    return None;
+                }
+                let p = e.path();
+                let is_dir = p.is_dir();
+                Some((is_dir, name, p))
+            })
+            .collect();
+        children.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        for (is_dir, name, p) in children {
+            if out.len() >= max_entries {
+                break;
+            }
+            let rel = format!("{prefix}{name}{}", if is_dir { "/" } else { "" });
+            if is_dir {
+                out.push(rel.clone());
+                if depth + 1 < max_depth {
+                    queue.push_back((p, rel, depth + 1));
+                }
+            } else if !dirs_only {
+                out.push(rel);
+            }
+        }
+    }
+    ttl_cache_insert(
+        &WALK_CACHE,
+        key,
+        out.clone(),
+        LOCAL_CACHE_TTL,
+        MAX_LOCAL_CACHE_ENTRIES,
+    );
+    out
+}
+
+/// Collect relative candidate paths inside `dir` (reusing `project_files` for git repos when searching files).
+fn collect_subtree_entries(dir: &Path, show_hidden: bool, dirs_only: bool) -> Vec<String> {
+    if !dirs_only && dir.join(".git").exists() {
+        let files = project_files(dir);
+        if !files.is_empty() {
+            let dirs = project_dirs(&files);
+            return files.into_iter().chain(dirs).collect();
+        }
+    }
+    walk_bounded(dir, show_hidden, dirs_only, MAX_LOCAL_DEPTH, MAX_LOCAL_SCAN)
+}
+
+/// Search files or directories starting from an existing `anchor_path` with `anchor_display` prefix.
+/// Results are cached for [`LOCAL_CACHE_TTL`] so repeated draw/keystroke queries avoid redundant disk I/O.
+fn search_from_anchor(
+    anchor_path: &Path,
+    anchor_display: &str,
+    rest: &str,
+    dirs_only: bool,
+    limit: usize,
+) -> Vec<String> {
+    let key = (
+        anchor_path.to_path_buf(),
+        anchor_display.to_string(),
+        rest.to_string(),
+        dirs_only,
+        limit,
+    );
+    if let Some(cached) = ttl_cache_get(&SEARCH_CACHE, &key, LOCAL_CACHE_TTL) {
+        return cached;
+    }
+    let out = search_from_anchor_uncached(anchor_path, anchor_display, rest, dirs_only, limit);
+    ttl_cache_insert(
+        &SEARCH_CACHE,
+        key,
+        out.clone(),
+        LOCAL_CACHE_TTL,
+        MAX_LOCAL_CACHE_ENTRIES,
+    );
+    out
+}
+
+fn search_from_anchor_uncached(
+    anchor_path: &Path,
+    anchor_display: &str,
+    rest: &str,
+    dirs_only: bool,
+    limit: usize,
+) -> Vec<String> {
+    let (cur_path, cur_display, rem) = advance_existing_prefix(
+        anchor_path.to_path_buf(),
+        anchor_display.to_string(),
+        rest.to_string(),
+    );
+    if rem.is_empty() {
+        return list_dir_entries_filtered(&cur_path, &cur_display, false, dirs_only)
             .into_iter()
             .take(limit)
             .collect();
     }
-    let (dir_part, name_part) = match query.rfind('/') {
-        Some(i) => (&query[..=i], &query[i + 1..]),
-        None => ("", query),
-    };
-    let entries = list_dir_entries(&resolve(dir_part), dir_part, name_part.starts_with('.'));
-    if name_part.is_empty() {
-        return entries.into_iter().take(limit).collect();
+    let show_hidden = rem.split('/').any(|s| s.starts_with('.'));
+    let trailing_slash = rem.ends_with('/');
+    let segs: Vec<&str> = rem.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.is_empty() {
+        return list_dir_entries_filtered(&cur_path, &cur_display, show_hidden, dirs_only)
+            .into_iter()
+            .take(limit)
+            .collect();
     }
-    let scored = entries
-        .into_iter()
-        .filter_map(|e| {
-            let tail = e.get(dir_part.len()..).unwrap_or(&e);
-            fuzzy_score(name_part, tail).map(|s| (s, e))
-        })
-        .collect();
+
+    // Single-segment query under an existing directory: score direct children first,
+    // and also search inside non-root/non-home project subtrees so e.g. `~/Development/ertangle/attach` finds `src/attach.rs`.
+    if segs.len() == 1 && !trailing_slash {
+        let seg = segs.first().copied().unwrap_or("");
+        let mut scored: Vec<(i64, String)> =
+            list_dir_entries_filtered(&cur_path, &cur_display, seg.starts_with('.'), dirs_only)
+                .into_iter()
+                .filter_map(|e| {
+                    let tail = e.get(cur_display.len()..).unwrap_or(&e);
+                    fuzzy_score(seg, tail).map(|s| (s + 20, e))
+                })
+                .collect();
+        let is_broad_root =
+            cur_path == Path::new("/") || home_dir().as_deref() == Some(cur_path.as_path());
+        if !is_broad_root && (!dirs_only || scored.is_empty()) {
+            for rel in collect_subtree_entries(&cur_path, seg.starts_with('.'), dirs_only) {
+                if let Some(s) = fuzzy_score(seg, &rel) {
+                    scored.push((s, format!("{cur_display}{rel}")));
+                }
+            }
+        }
+        return sort_and_take(scored, limit);
+    }
+
+    // Multi-segment (or trailing-slash) query: segment-guided directory matching first.
+    let dir_seg_count = if trailing_slash {
+        segs.len()
+    } else {
+        segs.len().saturating_sub(1)
+    };
+    let mut frontier = vec![(cur_path.clone(), cur_display.clone())];
+    let mut matched_segs = 0usize;
+    for &seg in segs.get(..dir_seg_count).unwrap_or(&[]) {
+        let mut next_scored: Vec<(i64, PathBuf, String)> = Vec::new();
+        for (dir, disp) in &frontier {
+            let Ok(rd) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in rd.filter_map(|e| e.ok()) {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if !seg.starts_with('.')
+                    && (name.starts_with('.') || name == "target" || name == "node_modules")
+                {
+                    continue;
+                }
+                let p = entry.path();
+                if !p.is_dir() {
+                    continue;
+                }
+                if let Some(s) = fuzzy_score(seg, &name) {
+                    next_scored.push((s, p, format!("{disp}{name}/")));
+                }
+            }
+        }
+        if next_scored.is_empty() {
+            break;
+        }
+        next_scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.2.len().cmp(&b.2.len())));
+        frontier = next_scored
+            .into_iter()
+            .take(MAX_BRANCHES)
+            .map(|(_, p, d)| (p, d))
+            .collect();
+        matched_segs += 1;
+    }
+
+    let mut scored: Vec<(i64, String)> = Vec::new();
+    if matched_segs == dir_seg_count {
+        if trailing_slash {
+            for (dir, disp) in &frontier {
+                for entry in list_dir_entries_filtered(dir, disp, show_hidden, dirs_only) {
+                    let tail = entry.get(cur_display.len()..).unwrap_or(&entry);
+                    let score = fuzzy_score(&rem, tail).unwrap_or(0);
+                    scored.push((score, entry));
+                }
+            }
+        } else if let Some(&last_seg) = segs.last() {
+            for (dir, disp) in &frontier {
+                let mut direct_hits = 0usize;
+                for entry in
+                    list_dir_entries_filtered(dir, disp, last_seg.starts_with('.'), dirs_only)
+                {
+                    let tail = entry.get(disp.len()..).unwrap_or(&entry);
+                    if let Some(s) = fuzzy_score(last_seg, tail) {
+                        scored.push((s + 20, entry));
+                        direct_hits += 1;
+                    }
+                }
+                if !dirs_only || direct_hits == 0 {
+                    for rel in collect_subtree_entries(dir, last_seg.starts_with('.'), dirs_only) {
+                        if let Some(s) = fuzzy_score(last_seg, &rel) {
+                            scored.push((s, format!("{disp}{rel}")));
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        // An intermediate segment was skipped (e.g. `ertangle/tui/att` skipping `crates/`):
+        // search inside the deepest matched frontier directories using the remaining segments.
+        let rem_from_frontier = segs.get(matched_segs..).unwrap_or(&[]).join("/");
+        for (dir, disp) in &frontier {
+            for rel in collect_subtree_entries(dir, show_hidden, dirs_only) {
+                if let Some(s) = fuzzy_score(&rem_from_frontier, &rel) {
+                    scored.push((s, format!("{disp}{rel}")));
+                }
+            }
+        }
+    }
+
+    // Fallback: bounded BFS from `cur_path` if nothing matched yet.
+    if scored.is_empty() {
+        for rel in walk_bounded(
+            &cur_path,
+            show_hidden,
+            dirs_only,
+            MAX_LOCAL_DEPTH,
+            MAX_LOCAL_SCAN,
+        ) {
+            if let Some(s) = fuzzy_score(&rem, &rel) {
+                scored.push((s, format!("{cur_display}{rel}")));
+            }
+        }
+    }
     sort_and_take(scored, limit)
 }
 
+/// Directory suggestions for the folder picker: supports relative paths (`crates/tui`),
+/// `~/...`, `/...`, and `../...`, returning `(display_label, resolved_or_relative_value)` pairs.
+pub(crate) fn directory_suggestions(
+    root: &Path,
+    query: &str,
+    limit: usize,
+) -> Vec<(String, String)> {
+    let q = query.trim();
+    if let Some((anchor_path, anchor_display, rest)) = parse_anchor(root, q) {
+        return search_from_anchor(&anchor_path, &anchor_display, &rest, true, limit)
+            .into_iter()
+            .map(|disp| {
+                let resolved = if disp.starts_with('/') {
+                    disp.clone()
+                } else if let Some(rest) = disp.strip_prefix("~/") {
+                    home_dir()
+                        .map(|h| h.join(rest).to_string_lossy().to_string())
+                        .unwrap_or_else(|| disp.clone())
+                } else {
+                    root.join(&disp).to_string_lossy().to_string()
+                };
+                (disp, resolved)
+            })
+            .collect();
+    }
+    let rel_q = q.strip_prefix("./").unwrap_or(q);
+    search_from_anchor(root, "", rel_q, true, limit)
+        .into_iter()
+        .map(|rel| (rel.clone(), rel))
+        .collect()
+}
+
 /// Project file browsing and fuzzy search:
-/// * When `query` is empty or ends with `/`, list directories and files under that directory (directories first).
-/// * When `query` starts with `/` or `~`, browse local paths and fuzzy-filter by trailing name.
+/// * When `query` is empty or ends with `/` (existing dir), list directories and files under that directory (directories first).
+/// * When `query` starts with `/`, `~`, or `..`, search local paths from the deepest existing ancestor.
 /// * Otherwise, fuzzy-match across all project directories and files, returning the top `limit` by score.
 pub(crate) fn suggestions(root: &Path, query: &str, limit: usize) -> Vec<String> {
     if query.is_empty() {
@@ -198,13 +589,20 @@ pub(crate) fn suggestions(root: &Path, query: &str, limit: usize) -> Vec<String>
             .take(limit)
             .collect();
     }
-    if query == "~" || query.starts_with('/') || query.starts_with("~/") {
-        return local_path_suggestions(query, limit);
+    if let Some((anchor_path, anchor_display, rest)) = parse_anchor(root, query) {
+        return search_from_anchor(&anchor_path, &anchor_display, &rest, false, limit);
     }
-    if query.ends_with('/') {
-        let sub = root.join(query);
+    let rel_q = query.strip_prefix("./").unwrap_or(query);
+    if rel_q.is_empty() {
+        return list_dir_entries(root, "", false)
+            .into_iter()
+            .take(limit)
+            .collect();
+    }
+    if rel_q.ends_with('/') {
+        let sub = root.join(rel_q);
         if sub.is_dir() {
-            return list_dir_entries(&sub, query, false)
+            return list_dir_entries(&sub, rel_q, false)
                 .into_iter()
                 .take(limit)
                 .collect();
@@ -215,7 +613,7 @@ pub(crate) fn suggestions(root: &Path, query: &str, limit: usize) -> Vec<String>
     let scored = files
         .into_iter()
         .chain(dirs)
-        .filter_map(|f| fuzzy_score(query, &f).map(|s| (s, f)))
+        .filter_map(|f| fuzzy_score(rel_q, &f).map(|s| (s, f)))
         .collect();
     sort_and_take(scored, limit)
 }

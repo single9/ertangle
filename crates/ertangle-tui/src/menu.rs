@@ -451,6 +451,18 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     }
 }
 
+pub(crate) fn expand_tilde_path(raw: &str) -> PathBuf {
+    if raw == "~" {
+        home_dir().unwrap_or_else(|| PathBuf::from(raw))
+    } else if let Some(rest) = raw.strip_prefix("~/") {
+        home_dir()
+            .map(|home| home.join(rest))
+            .unwrap_or_else(|| PathBuf::from(raw))
+    } else {
+        PathBuf::from(raw)
+    }
+}
+
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -466,6 +478,110 @@ fn is_directory_shortcut(value: &str) -> bool {
     matches!(value, SELECT_VALUE | PARENT_VALUE | HOME_VALUE)
 }
 
+/// Refresh `Picker::items` for `PickStage::Directory` based on the current filter.
+/// Keeps direct children + shortcuts for simple matching filters, and switches to recursive/anchored
+/// path search when the query contains `/`, `~`, `..`, or has no direct child match.
+fn refresh_directory_items(p: &mut Picker) {
+    let PickStage::Directory { current } = &p.stage else {
+        return;
+    };
+    let f = p.filter.trim();
+    if f.is_empty() {
+        p.items = directory_items(current);
+        return;
+    }
+    let is_path_query = f.contains('/') || f.starts_with('~') || f == ".." || f.starts_with('.');
+    if !is_path_query {
+        let base = directory_items(current);
+        if base
+            .iter()
+            .any(|(_, v)| !is_directory_shortcut(v) && fuzzy_score(f, v).is_some())
+        {
+            p.items = base;
+            return;
+        }
+    }
+    p.items = crate::attach::directory_suggestions(current, f, 50)
+        .into_iter()
+        .map(|(disp, resolved)| (format!("  {disp}"), resolved))
+        .collect();
+}
+
+/// Refresh `Picker::items` for `PickStage::Project` based on the current filter.
+/// Known projects are scored first; when typing a path (`/`, `~`, `./`, `../`, or containing `/`)
+/// or when no known project matches, local directory suggestions are appended.
+fn refresh_project_items(p: &mut Picker) {
+    if !matches!(p.stage, PickStage::Project) {
+        return;
+    }
+    let f = p.filter.trim();
+    if f.is_empty() {
+        p.items = p.base_items.clone();
+        return;
+    }
+    let is_path_query = f.starts_with('/')
+        || f.starts_with('~')
+        || f.starts_with("./")
+        || f.starts_with("../")
+        || f == ".."
+        || f.contains('/');
+
+    let mut scored: Vec<(i32, &(String, String))> = p
+        .base_items
+        .iter()
+        .filter_map(|item| {
+            let (label, value) = item;
+            if is_path_query && value == ALL_PROJECTS_VALUE {
+                return None;
+            }
+            fuzzy_score(f, label)
+                .max(fuzzy_score(f, value))
+                .map(|s| (s, item))
+        })
+        .collect();
+    scored.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
+
+    let mut out: Vec<(String, String)> = Vec::with_capacity(scored.len() + 16);
+    let mut seen = std::collections::HashSet::new();
+    for (_, (label, value)) in scored {
+        seen.insert(value.trim_end_matches('/').to_string());
+        out.push((label.clone(), value.clone()));
+    }
+
+    if is_path_query || out.is_empty() {
+        let typed = expand_tilde_path(f);
+        let resolved_typed = if typed.is_absolute() {
+            typed
+        } else {
+            p.search_root.join(typed)
+        };
+        if is_path_query && resolved_typed.is_dir() {
+            let key = resolved_typed
+                .to_string_lossy()
+                .trim_end_matches('/')
+                .to_string();
+            if seen.insert(key) {
+                out.push((
+                    format!("+ {}/", f.trim_end_matches('/')),
+                    resolved_typed.to_string_lossy().to_string(),
+                ));
+            }
+        }
+        for (disp, resolved) in crate::attach::directory_suggestions(&p.search_root, f, 30) {
+            let key = resolved.trim_end_matches('/').to_string();
+            if seen.insert(key) {
+                out.push((format!("+ {disp}"), resolved));
+            }
+        }
+    }
+    p.items = out;
+}
+
+fn refresh_filtered_items(p: &mut Picker) {
+    refresh_directory_items(p);
+    refresh_project_items(p);
+}
+
 /// Enter (or refresh) the folder picker.
 fn start_directory_picker(app: &mut App, current: PathBuf) {
     let items = directory_items(&current);
@@ -475,6 +591,8 @@ fn start_directory_picker(app: &mut App, current: PathBuf) {
         resume_scope: ResumeScope::default(),
         title,
         items,
+        base_items: Vec::new(),
+        search_root: PathBuf::new(),
         filter: String::new(),
         filter_cursor: 0,
         cursor: 0,
@@ -493,6 +611,10 @@ pub(crate) struct Picker {
     pub title: String,
     /// `(display_label, value)`; empty string value means "default".
     pub items: Vec<(String, String)>,
+    /// Unfiltered items for stages that dynamically merge external suggestions (e.g. `PickStage::Project`).
+    pub base_items: Vec<(String, String)>,
+    /// Base directory for path-based suggestions in `PickStage::Project`.
+    pub search_root: PathBuf,
     pub filter: String,
     /// Cursor position in the filter input (char index).
     pub filter_cursor: usize,
@@ -533,7 +655,8 @@ impl Picker {
     /// Keybinding hint shown at the bottom-right of the picker (currently used only by the folder browser).
     pub(crate) fn hint(&self) -> Option<String> {
         match &self.stage {
-            PickStage::Directory { .. } => Some(tr!("Enter 進入／選取 · Esc 取消")),
+            PickStage::Directory { .. } => Some(tr!("Enter 開啟 · Tab 進入 · Esc 取消")),
+            PickStage::Project => Some(tr!("Enter 開啟 · Ctrl-B 瀏覽資料夾 · Esc 取消")),
             PickStage::SwitchModel { .. } => Some(tr!("Enter 切換 · Esc 取消")),
             PickStage::SkillTarget { action, .. } => {
                 Some(tr!("Enter {action} · Esc 取消", action = action))
@@ -638,9 +761,15 @@ impl Picker {
         if f.is_empty() {
             return self.items.iter().collect();
         }
-        // Folder browser: filter only against subdirectory names (shortcut descriptions include paths and would false-match);
-        // hide shortcut rows while a filter query is active.
+        // Folder browser: when `items` was populated by path search (no shortcut rows), it is already filtered and ranked.
+        // Otherwise filter only against subdirectory names and hide shortcut rows while a filter query is active.
         let directory = matches!(self.stage, PickStage::Directory { .. });
+        if directory && !self.items.iter().any(|(_, v)| is_directory_shortcut(v)) {
+            return self.items.iter().collect();
+        }
+        if matches!(self.stage, PickStage::Project) {
+            return self.items.iter().collect();
+        }
         let mut scored: Vec<(i32, &(String, String))> = self
             .items
             .iter()
@@ -867,6 +996,8 @@ pub(crate) fn start_model_picker(app: &mut App) {
         resume_scope: ResumeScope::default(),
         title,
         items,
+        base_items: Vec::new(),
+        search_root: PathBuf::new(),
         filter: String::new(),
         filter_cursor: 0,
         cursor,
@@ -930,6 +1061,8 @@ pub(crate) fn start_question_picker(app: &mut App, q: &ertangle_core::UserQuesti
         resume_scope: ResumeScope::default(),
         title: String::new(),
         items: Vec::new(),
+        base_items: Vec::new(),
+        search_root: PathBuf::new(),
         filter: String::new(),
         filter_cursor: 0,
         cursor: 0,
@@ -1355,6 +1488,7 @@ fn edit_line_filter(p: &mut Picker, key: &KeyEvent) -> bool {
     }
     if p.filter != before {
         p.cursor = 0;
+        refresh_filtered_items(p);
     }
     true
 }
@@ -1382,6 +1516,7 @@ pub(crate) fn paste_custom(app: &mut App, text: &str) -> bool {
         let flat = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
         insert_at(&mut p.filter, &mut p.filter_cursor, &flat);
         p.cursor = 0;
+        refresh_filtered_items(p);
         return true;
     };
     let flat = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
@@ -1529,6 +1664,8 @@ pub(crate) fn start_spawn_picker(app: &mut App) {
         resume_scope: ResumeScope::default(),
         title: tr!("選擇 agent"),
         items,
+        base_items: Vec::new(),
+        search_root: PathBuf::new(),
         filter: String::new(),
         filter_cursor: 0,
         cursor: 0,
@@ -1559,6 +1696,8 @@ pub(crate) fn start_playbook_picker(app: &mut App) {
         resume_scope: ResumeScope::default(),
         title: tr!("選擇團隊範本 (選完輸入目標需求)"),
         items,
+        base_items: Vec::new(),
+        search_root: PathBuf::new(),
         filter: String::new(),
         filter_cursor: 0,
         cursor: 0,
@@ -1588,6 +1727,8 @@ pub(crate) fn start_skill_target_picker(
         resume_scope: ResumeScope::default(),
         title: tr!("選擇 skill 目標"),
         items,
+        base_items: Vec::new(),
+        search_root: PathBuf::new(),
         filter: String::new(),
         filter_cursor: 0,
         cursor: 0,
@@ -1798,6 +1939,8 @@ pub(crate) fn start_resume_picker(app: &mut App) {
         resume_scope,
         title: tr!("接續 session (Tab 切換專案範圍 · Enter 確認 · Esc 取消)"),
         items,
+        base_items: Vec::new(),
+        search_root: PathBuf::new(),
         filter: String::new(),
         filter_cursor: 0,
         cursor,
@@ -1856,6 +1999,8 @@ pub(crate) fn start_confirm_resume_prompt(
         resume_scope: ResumeScope::Here,
         title,
         items,
+        base_items: Vec::new(),
+        search_root: PathBuf::new(),
         filter: String::new(),
         filter_cursor: 0,
         cursor: 0,
@@ -1935,6 +2080,8 @@ pub(crate) fn start_no_session_prompt(app: &mut App, text: String, attachments: 
         resume_scope: ResumeScope::Here,
         title: tr!("目前沒有作用中的 session，要如何處理這則 prompt？"),
         items,
+        base_items: Vec::new(),
+        search_root: PathBuf::new(),
         filter: String::new(),
         filter_cursor: 0,
         cursor: 0,
@@ -2024,11 +2171,14 @@ pub(crate) fn start_project_picker(app: &mut App) {
         0
     };
 
+    let base_items = items.clone();
     app.picker = Some(Picker {
         stage: PickStage::Project,
         resume_scope: ResumeScope::default(),
-        title: tr!("選擇專案 (Enter 確認 · Esc 取消)"),
+        title: tr!("選擇專案"),
         items,
+        base_items,
+        search_root: app.active_project.clone(),
         filter: String::new(),
         filter_cursor: 0,
         cursor,
@@ -2181,6 +2331,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
         p.filter.clear();
         p.filter_cursor = 0;
         p.cursor = 0;
+        refresh_directory_items(p);
         return Ok(());
     }
     if matches!(p.stage, PickStage::Directory { .. })
@@ -2231,6 +2382,41 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                 }
                 return Ok(());
             }
+            if key.code == KeyCode::Tab {
+                if let PickStage::Directory { current } = &p.stage {
+                    let current = current.clone();
+                    let value = p
+                        .visible()
+                        .get(p.cursor)
+                        .map(|(_, v)| v.clone())
+                        .unwrap_or_default();
+                    if value == HOME_VALUE {
+                        if let Some(home) = home_dir() {
+                            start_directory_picker(app, home);
+                        } else {
+                            app.status = tr!("找不到家目錄");
+                        }
+                    } else if value == PARENT_VALUE {
+                        let parent = current
+                            .parent()
+                            .filter(|parent| *parent != current.as_path())
+                            .map(Path::to_path_buf)
+                            .unwrap_or(current);
+                        start_directory_picker(app, parent);
+                    } else if !value.is_empty() && value != SELECT_VALUE {
+                        let cand = PathBuf::from(&value);
+                        let target = if cand.is_absolute() {
+                            cand
+                        } else {
+                            current.join(cand)
+                        };
+                        if target.is_dir() {
+                            start_directory_picker(app, target);
+                        }
+                    }
+                    return Ok(());
+                }
+            }
             if n > 0 {
                 if key.code == KeyCode::Tab {
                     p.cursor = (p.cursor + 1) % n;
@@ -2247,6 +2433,20 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
         KeyCode::Up => {
             if n > 0 {
                 p.cursor = (p.cursor + n - 1) % n;
+            }
+        }
+        KeyCode::Char('b') if ctrl => {
+            if matches!(p.stage, PickStage::Project) {
+                let target = p
+                    .visible()
+                    .get(p.cursor)
+                    .map(|(_, v)| v.as_str())
+                    .filter(|v| *v != ALL_PROJECTS_VALUE)
+                    .map(expand_tilde_path)
+                    .filter(|path| path.is_dir())
+                    .unwrap_or_else(|| app.active_project.clone());
+                start_directory_picker(app, target);
+                return Ok(());
             }
         }
         KeyCode::Char('t') if ctrl => {
@@ -2600,10 +2800,10 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                 }
                 PickStage::Project => {
                     let from_list = chosen.is_some();
-                    let chosen_path = if chosen.is_some() {
-                        chosen
+                    let chosen_path = if let Some(v) = chosen {
+                        Some(v)
                     } else if !custom.is_empty() {
-                        Some(custom)
+                        Some(expand_tilde_path(&custom).to_string_lossy().to_string())
                     } else {
                         None
                     };
@@ -2611,71 +2811,72 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                     app.mode = Mode::Normal;
                     match chosen_path {
                         Some(target) if target == ALL_PROJECTS_VALUE => switch_to_all_projects(app),
-                        Some(target) => match app.set_active_project(Path::new(&target)) {
-                            Ok(()) => {
-                                app.sidebar_focus = None;
-                                app.clamp_selection();
+                        Some(target) => {
+                            let target_path = expand_tilde_path(&target);
+                            match app.set_active_project(&target_path) {
+                                Ok(()) => {
+                                    app.sidebar_focus = None;
+                                    app.clamp_selection();
+                                }
+                                // Listed roots may live on another host and not exist locally.
+                                Err(_) if from_list => {
+                                    let name = crate::app::project_name(&target, &[]);
+                                    app.switch_to_project_root(&target, &name);
+                                }
+                                Err(err) => app.status = err,
                             }
-                            // Listed roots may live on another host and not exist locally.
-                            Err(_) if from_list => {
-                                let name = crate::app::project_name(&target, &[]);
-                                app.switch_to_project_root(&target, &name);
-                            }
-                            Err(err) => app.status = err,
-                        },
+                        }
                         None => {}
                     }
                 }
                 PickStage::Directory { current } => {
                     let value = chosen.unwrap_or_default();
-                    // Prefer a directly typed absolute path over accidentally matching the "Use current folder" description.
-                    let typed = if custom == "~" {
-                        home_dir().unwrap_or_else(|| PathBuf::from(&custom))
-                    } else if let Some(rest) = custom.strip_prefix("~/") {
-                        home_dir()
-                            .map(|home| home.join(rest))
-                            .unwrap_or_else(|| PathBuf::from(&custom))
-                    } else {
-                        PathBuf::from(&custom)
-                    };
-                    let typed_dir =
-                        if (custom.starts_with('/') || custom == "~" || custom.starts_with("~/"))
-                            && typed.is_dir()
-                        {
-                            Some(typed)
-                        } else {
-                            None
-                        };
-                    if let Some(target) = typed_dir {
-                        start_directory_picker(app, target);
-                    } else if value == SELECT_VALUE {
-                        app.picker = None;
-                        app.mode = Mode::Normal;
-                        if let Err(err) = app.set_active_project(&current) {
-                            app.status = err;
-                        } else {
-                            app.status = tr!("已切換專案：{path}", path = current.display());
-                        }
-                    } else if value == HOME_VALUE {
+                    if custom == "~" || value == HOME_VALUE {
                         match home_dir() {
                             Some(home) => start_directory_picker(app, home),
                             None => app.status = tr!("找不到家目錄"),
                         }
-                    } else if value == PARENT_VALUE {
+                    } else if custom == ".." || value == PARENT_VALUE {
                         let parent = current
                             .parent()
                             .filter(|parent| *parent != current.as_path())
                             .map(Path::to_path_buf)
                             .unwrap_or(current);
                         start_directory_picker(app, parent);
-                    } else if !value.is_empty() {
-                        start_directory_picker(app, current.join(value));
-                    } else if !custom.is_empty() {
-                        let candidate = current.join(&custom);
-                        if candidate.is_dir() {
-                            start_directory_picker(app, candidate);
-                        } else {
-                            app.status = tr!("找不到資料夾：{path}", path = custom);
+                    } else {
+                        let target =
+                            if value == SELECT_VALUE || (value.is_empty() && custom.is_empty()) {
+                                Some(current)
+                            } else if !value.is_empty() {
+                                let cand = PathBuf::from(&value);
+                                Some(if cand.is_absolute() {
+                                    cand
+                                } else {
+                                    current.join(cand)
+                                })
+                            } else {
+                                let expanded = expand_tilde_path(&custom);
+                                let cand = if expanded.is_absolute() {
+                                    expanded
+                                } else {
+                                    current.join(expanded)
+                                };
+                                if cand.is_dir() {
+                                    Some(cand)
+                                } else {
+                                    app.status = tr!("找不到資料夾：{path}", path = custom);
+                                    None
+                                }
+                            };
+                        if let Some(target) = target {
+                            app.picker = None;
+                            app.mode = Mode::Normal;
+                            if let Err(err) = app.set_active_project(&target) {
+                                app.status = err;
+                            } else {
+                                app.sidebar_focus = None;
+                                app.clamp_selection();
+                            }
                         }
                     }
                 }

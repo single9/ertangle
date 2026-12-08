@@ -1165,6 +1165,8 @@ fn picker_filters_and_offers_default_model() {
         resume_scope: Default::default(),
         title: "t".into(),
         items: choices,
+        base_items: vec![],
+        search_root: Default::default(),
         filter: "op".into(),
         filter_cursor: 2,
         cursor: 0,
@@ -1286,6 +1288,8 @@ fn antigravity_models_are_grouped_by_base_name() {
         resume_scope: Default::default(),
         title: "t".into(),
         items: vec![],
+        base_items: vec![],
+        search_root: Default::default(),
         filter: String::new(),
         filter_cursor: 0,
         cursor: 0,
@@ -1317,6 +1321,8 @@ fn model_query_problem_is_shown_in_picker() {
         resume_scope: Default::default(),
         title: "t".into(),
         items: vec![("default".into(), String::new())],
+        base_items: vec![],
+        search_root: Default::default(),
         filter: String::new(),
         filter_cursor: 0,
         cursor: 0,
@@ -1457,6 +1463,38 @@ fn project_search_finds_files_and_resolves_bare_names() {
     // Do not guess when no file exists.
     let (_, none) = crate::attach::extract_attachments("@nothing.rs", &d).unwrap();
     assert!(none.is_empty());
+}
+
+#[test]
+fn attach_suggestions_search_local_and_relative_paths_across_segments() {
+    let root = ertangle_test_support::temp_dir("attach_path_search");
+    let proj = root.join("Development/ertangle/crates/ertangle-tui/src");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join("attach.rs"), "").unwrap();
+    std::fs::create_dir_all(root.join("sibling")).unwrap();
+    std::fs::write(root.join("sibling/notes.md"), "").unwrap();
+
+    // Absolute path with fuzzy intermediate directories (`dev/ert/tui/att`).
+    let q_abs = format!("{}/dev/ert/tui/att", root.display());
+    let abs_hits = crate::attach::suggestions(&proj, &q_abs, 5);
+    assert_eq!(
+        abs_hits.first().map(String::as_str),
+        Some(proj.join("attach.rs").to_string_lossy().as_ref())
+    );
+
+    // `./` prefix in project-relative search.
+    let rel_hits = crate::attach::suggestions(&root.join("Development/ertangle"), "./src/att", 5);
+    assert_eq!(
+        rel_hits.first().map(String::as_str),
+        Some("crates/ertangle-tui/src/attach.rs")
+    );
+
+    // `../` parent-relative search.
+    let parent_hits = crate::attach::suggestions(&root.join("Development"), "../sib/not", 5);
+    assert_eq!(
+        parent_hits.first().map(String::as_str),
+        Some("../sibling/notes.md")
+    );
 }
 
 #[test]
@@ -6157,23 +6195,35 @@ fn project_folder_browser_is_separate_from_project_list() {
         .position(|(_, v)| v == "child_dir")
         .unwrap();
     app.picker.as_mut().unwrap().cursor = target;
-    key(&mut app, &mut w, KeyCode::Enter);
+    // Tab drills into the folder; Backspace goes back to parent; Enter directly opens it.
+    key(&mut app, &mut w, KeyCode::Tab);
     match &app.picker.as_ref().unwrap().stage {
         crate::menu::PickStage::Directory { current } => assert_eq!(current, &child),
         _other => panic!("expected directory stage"),
     }
 
-    // Backspace goes to parent; Esc closes the picker directly.
     key(&mut app, &mut w, KeyCode::Backspace);
     match &app.picker.as_ref().unwrap().stage {
         crate::menu::PickStage::Directory { current } => assert_eq!(current, &tmp),
         _other => panic!("expected directory stage"),
     }
-    key(&mut app, &mut w, KeyCode::Esc);
+
+    let target = app
+        .picker
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .position(|(_, v)| v == "child_dir")
+        .unwrap();
+    app.picker.as_mut().unwrap().cursor = target;
+    key(&mut app, &mut w, KeyCode::Enter);
     assert!(app.picker.is_none());
     assert_eq!(app.mode, Mode::Normal);
+    assert_eq!(app.active_project, child.canonicalize().unwrap());
 
     // `:project browse` also opens the browser directly and allows selecting the current folder.
+    app.active_project = tmp.clone();
     crate::commands::execute_command(&mut app, &mut w, "project browse").unwrap();
     let select = app
         .picker
@@ -6259,16 +6309,148 @@ fn folder_browser_filters_subfolders_and_backspace_edits_filter() {
     key(&mut app, &mut w, KeyCode::Esc);
     assert!(app.picker.is_none());
 
-    // Enter navigates into the first filtered folder.
+    // Tab drills into the first filtered folder; Enter directly opens it as the active project.
+    open_browser_at(&mut app, &mut w, &tmp);
+    for c in "beta".chars() {
+        key(&mut app, &mut w, KeyCode::Char(c));
+    }
+    key(&mut app, &mut w, KeyCode::Tab);
+    match &app.picker.as_ref().unwrap().stage {
+        crate::menu::PickStage::Directory { current } => assert_eq!(current, &tmp.join("beta")),
+        _ => panic!("expected directory stage"),
+    }
+    key(&mut app, &mut w, KeyCode::Esc);
+
     open_browser_at(&mut app, &mut w, &tmp);
     for c in "beta".chars() {
         key(&mut app, &mut w, KeyCode::Char(c));
     }
     key(&mut app, &mut w, KeyCode::Enter);
+    assert!(app.picker.is_none());
+    assert_eq!(app.active_project, tmp.join("beta").canonicalize().unwrap());
+}
+
+#[test]
+fn folder_browser_searches_nested_and_absolute_paths() {
+    let mut app = test_app();
+    let (mut w, _rx) = pair_writer();
+    let tmp = ertangle_test_support::temp_dir("dir_path_search");
+    let nested = tmp.join("Development/ertangle/crates/ertangle-tui");
+    std::fs::create_dir_all(&nested).unwrap();
+
+    // Nested relative path (`dev/ert/tui`) finds `Development/ertangle/crates/ertangle-tui/`,
+    // Tab drills into it, and Enter directly opens it.
+    open_browser_at(&mut app, &mut w, &tmp);
+    for c in "dev/ert/tui".chars() {
+        key(&mut app, &mut w, KeyCode::Char(c));
+    }
+    let visible: Vec<String> = app
+        .picker
+        .as_ref()
+        .unwrap()
+        .visible()
+        .iter()
+        .map(|(_, v)| v.clone())
+        .collect();
+    assert!(
+        visible
+            .first()
+            .is_some_and(|v| v == "Development/ertangle/crates/ertangle-tui/"),
+        "nested path search should rank closest match first, got {visible:?}"
+    );
+    key(&mut app, &mut w, KeyCode::Tab);
     match &app.picker.as_ref().unwrap().stage {
-        crate::menu::PickStage::Directory { current } => assert_eq!(current, &tmp.join("beta")),
+        crate::menu::PickStage::Directory { current } => assert_eq!(current, &nested),
         _ => panic!("expected directory stage"),
     }
+    key(&mut app, &mut w, KeyCode::Esc);
+
+    open_browser_at(&mut app, &mut w, &tmp);
+    for c in "dev/ert/tui".chars() {
+        key(&mut app, &mut w, KeyCode::Char(c));
+    }
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert!(app.picker.is_none());
+    assert_eq!(app.active_project, nested.canonicalize().unwrap());
+
+    // Absolute path with fuzzy segments (`<tmp>/dev/ert`) opens `<tmp>/Development/ertangle` directly on Enter.
+    open_browser_at(&mut app, &mut w, &tmp);
+    let q_abs = format!("{}/dev/ert", tmp.display());
+    for c in q_abs.chars() {
+        key(&mut app, &mut w, KeyCode::Char(c));
+    }
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert!(app.picker.is_none());
+    assert_eq!(
+        app.active_project,
+        tmp.join("Development/ertangle").canonicalize().unwrap()
+    );
+
+    // Esc clears filter and restores direct children + shortcuts.
+    open_browser_at(&mut app, &mut w, &tmp);
+    for c in "dev/ert".chars() {
+        key(&mut app, &mut w, KeyCode::Char(c));
+    }
+    key(&mut app, &mut w, KeyCode::Esc);
+    assert!(app.picker.as_ref().unwrap().filter.is_empty());
+    assert!(app
+        .picker
+        .as_ref()
+        .unwrap()
+        .visible()
+        .iter()
+        .any(|(_, v)| v == crate::menu::SELECT_VALUE));
+}
+
+#[test]
+fn project_picker_searches_local_paths_and_opens_directly() {
+    let mut app = test_app();
+    let (mut w, _rx) = pair_writer();
+    let tmp = ertangle_test_support::temp_dir("proj_path_search");
+    let known = tmp.join("known_proj");
+    let fresh = tmp.join("Development/new_app");
+    std::fs::create_dir_all(&known).unwrap();
+    std::fs::create_dir_all(&fresh).unwrap();
+    app.active_project = tmp.clone();
+    app.switch_to_project_root(&known.to_string_lossy(), "known_proj");
+
+    // Typing an explicit path in PickStage::Project suggests and opens the typed directory
+    // instead of hijacking to a fuzzy-matched known project.
+    crate::menu::start_project_picker(&mut app);
+    let query = format!("{}/dev/new", tmp.display());
+    for c in query.chars() {
+        key(&mut app, &mut w, KeyCode::Char(c));
+    }
+    let vis: Vec<String> = app
+        .picker
+        .as_ref()
+        .unwrap()
+        .visible()
+        .iter()
+        .map(|(_, v)| v.clone())
+        .collect();
+    assert!(
+        vis.iter()
+            .any(|v| v.trim_end_matches('/') == fresh.to_string_lossy()),
+        "project picker should suggest local directory, got {vis:?}"
+    );
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert!(app.picker.is_none());
+    assert_eq!(app.active_project, fresh.canonicalize().unwrap());
+
+    // Ctrl-B in PickStage::Project switches into the folder browser.
+    app.active_project = tmp.clone();
+    crate::menu::start_project_picker(&mut app);
+    handle_key(
+        &mut app,
+        &mut w,
+        KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL),
+    )
+    .unwrap();
+    assert!(matches!(
+        app.picker.as_ref().map(|p| &p.stage),
+        Some(crate::menu::PickStage::Directory { .. })
+    ));
 }
 
 #[test]
@@ -6390,7 +6572,7 @@ fn folder_browser_hides_home_row_in_home_and_shows_hint_bottom_right() {
     // Bottom-right Enter hint: on the last border row, right-aligned.
     open_browser_at(&mut app, &mut w, &tmp);
     let (term, text) = render_size(&mut app, 100, 30);
-    let hint = squash("Enter 進入／選取 · Esc 取消");
+    let hint = squash("Enter 開啟 · Tab 進入 · Esc 取消");
     assert!(squash(&text).contains(&hint));
     let buf = term.backend().buffer();
     let bottom_row = (0..buf.area.height)
@@ -8642,6 +8824,8 @@ fn model_picker(items: &[&str], filter: &str) -> crate::menu::Picker {
             .iter()
             .map(|v| (v.to_string(), v.to_string()))
             .collect(),
+        base_items: vec![],
+        search_root: Default::default(),
         filter: filter.into(),
         filter_cursor: filter.chars().count(),
         cursor: 0,

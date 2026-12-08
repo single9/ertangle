@@ -1113,7 +1113,7 @@ fn project_command(app: &mut App, rest: &str) -> Result<()> {
         let path_str = path_arg.trim();
         if path_str.is_empty() {
             crate::menu::start_project_picker(app);
-        } else if let Err(err) = app.set_active_project(std::path::Path::new(path_str)) {
+        } else if let Err(err) = app.set_active_project(&crate::menu::expand_tilde_path(path_str)) {
             app.status = err;
         }
     } else if rest == "browse" || rest == "folder" {
