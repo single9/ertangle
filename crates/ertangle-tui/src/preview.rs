@@ -44,7 +44,7 @@ pub(crate) struct FilePreview {
     /// True when the previewed file is a Markdown document (`.md`, `.markdown`, `.mdx`).
     pub(crate) is_markdown: bool,
     /// True when rendering Markdown instead of raw line-numbered text.
-    pub(crate) render_markdown: bool,
+    pub(crate) is_rendered_markdown: bool,
     /// Cached rendered Markdown lines keyed by body inner width.
     rendered_cache: Option<(u16, Vec<Line<'static>>)>,
 }
@@ -107,7 +107,7 @@ impl FilePreview {
                 raw_url,
                 viewport_height: 20,
                 is_markdown: false,
-                render_markdown: false,
+                is_rendered_markdown: false,
                 rendered_cache: None,
             });
         }
@@ -140,16 +140,8 @@ impl FilePreview {
 
         let is_markdown = is_markdown_path(&path);
         // Default Markdown files to rendered view unless a specific line range was requested.
-        let render_markdown = is_markdown && highlight_range.is_none();
-
-        let scroll = if render_markdown {
-            0
-        } else {
-            match highlight_range {
-                Some((start, _)) => start.saturating_sub(4).min(lines.len().saturating_sub(1)),
-                None => 0,
-            }
-        };
+        let is_rendered_markdown = is_markdown && highlight_range.is_none();
+        let scroll = initial_scroll(is_rendered_markdown, highlight_range, lines.len());
 
         Ok(Self {
             path,
@@ -164,14 +156,14 @@ impl FilePreview {
             raw_url,
             viewport_height: 20,
             is_markdown,
-            render_markdown,
+            is_rendered_markdown,
             rendered_cache: None,
         })
     }
 
     /// Total scrollable line count in the active view mode (rendered Markdown vs raw).
     fn total_display_lines(&self) -> usize {
-        if self.render_markdown {
+        if self.is_rendered_markdown {
             self.rendered_cache
                 .as_ref()
                 .map_or(self.lines.len(), |(_, v)| v.len())
@@ -201,17 +193,12 @@ impl FilePreview {
         if !self.is_markdown || self.is_binary {
             return;
         }
-        self.render_markdown = !self.render_markdown;
-        self.scroll = if self.render_markdown {
-            0
-        } else {
-            match self.highlight_range {
-                Some((start, _)) => start
-                    .saturating_sub(4)
-                    .min(self.lines.len().saturating_sub(1)),
-                None => 0,
-            }
-        };
+        self.is_rendered_markdown = !self.is_rendered_markdown;
+        self.scroll = initial_scroll(
+            self.is_rendered_markdown,
+            self.highlight_range,
+            self.lines.len(),
+        );
     }
 
     /// Format the path for clipboard copy (`y`), preserving `#L...` when present.
@@ -221,6 +208,20 @@ impl FilePreview {
             Some((s, e)) => format!("{}#L{s}-L{e}", self.path.display()),
             None => self.path.display().to_string(),
         }
+    }
+}
+
+fn initial_scroll(
+    is_rendered_markdown: bool,
+    highlight_range: Option<(usize, usize)>,
+    total_lines: usize,
+) -> usize {
+    if is_rendered_markdown {
+        return 0;
+    }
+    match highlight_range {
+        Some((start, _)) => start.saturating_sub(4).min(total_lines.saturating_sub(1)),
+        None => 0,
     }
 }
 
@@ -273,12 +274,7 @@ pub(crate) fn parse_file_target(target: &str) -> Option<(String, Option<(usize, 
     Some((decoded, range))
 }
 
-/// True when `s` starts with a URI scheme like `http://`, `https://`, `mailto:`, etc.
-/// Single-letter prefixes (e.g. Windows drive `C:\...`) are not treated as URI schemes.
-pub(crate) fn has_uri_scheme(s: &str) -> bool {
-    let Some((scheme, _)) = s.split_once(':') else {
-        return false;
-    };
+fn is_valid_uri_scheme(scheme: &str) -> bool {
     if scheme.len() < 2 {
         return false;
     }
@@ -288,6 +284,24 @@ pub(crate) fn has_uri_scheme(s: &str) -> bool {
     };
     first.is_ascii_alphabetic()
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+/// True when `s` starts with a URI scheme like `http://`, `https://`, `mailto:`, etc.
+/// Single-letter prefixes (e.g. Windows drive `C:\...`) and `file:line` paths (e.g. `README.md:42`)
+/// are not treated as URI schemes.
+pub(crate) fn has_uri_scheme(s: &str) -> bool {
+    if let Some((scheme, _)) = s.split_once("://") {
+        if is_valid_uri_scheme(scheme) {
+            return true;
+        }
+    }
+    if split_colon_line_suffix(s).is_some() {
+        return false;
+    }
+    let Some((scheme, _)) = s.split_once(':') else {
+        return false;
+    };
+    is_valid_uri_scheme(scheme)
 }
 
 /// Resolve a decoded local path (expanding leading `~/` and joining relative paths onto `base_cwd`).
@@ -317,38 +331,33 @@ pub(crate) fn is_existing_local_file(target: &str, base_cwd: Option<&Path>) -> b
     std::fs::metadata(&path).is_ok_and(|m| m.is_file())
 }
 
+fn parse_positive_usize(s: &str) -> Option<usize> {
+    s.parse::<usize>().ok().filter(|&n| n > 0)
+}
+
 /// Split trailing `:line`, `:line:col`, or `:start-end` suffix from a plain file path.
 fn split_colon_line_suffix(path: &str) -> Option<(&str, (usize, usize))> {
     let (head, tail) = path.rsplit_once(':')?;
     if head.is_empty() || tail.is_empty() {
         return None;
     }
-    // Handle `path:line:col` by checking if `head` also ends with `:line`.
     if tail.chars().all(|c| c.is_ascii_digit()) {
+        // Handle `path:line:col` when `head` also ends with a positive `:line`.
         if let Some((file_head, line_part)) = head.rsplit_once(':') {
-            if !file_head.is_empty() && !line_part.is_empty() {
-                if let Ok(line) = line_part.parse::<usize>() {
-                    if line > 0 {
-                        return Some((file_head, (line, line)));
-                    }
-                }
+            if let Some(line) = (!file_head.is_empty())
+                .then(|| parse_positive_usize(line_part))
+                .flatten()
+            {
+                return Some((file_head, (line, line)));
             }
         }
-        let line: usize = tail.parse().ok()?;
-        if line == 0 {
-            return None;
-        }
+        let line = parse_positive_usize(tail)?;
         return Some((head, (line, line)));
     }
-    if let Some((a, b)) = tail.split_once('-') {
-        let start: usize = a.parse().ok()?;
-        let end: usize = b.parse().ok()?;
-        if start == 0 || end == 0 {
-            return None;
-        }
-        return Some((head, (start.min(end), start.max(end))));
-    }
-    None
+    let (a, b) = tail.split_once('-')?;
+    let start = parse_positive_usize(a)?;
+    let end = parse_positive_usize(b)?;
+    Some((head, (start.min(end), start.max(end))))
 }
 
 /// Parse a `file://` URL into `(decoded_path, Option<(start_line, end_line)>)`.
@@ -465,7 +474,7 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
         None => String::new(),
     };
     let mode_badge = if preview.is_markdown && !preview.is_binary {
-        if preview.render_markdown {
+        if preview.is_rendered_markdown {
             " [Rendered]"
         } else {
             " [Raw]"
@@ -507,7 +516,7 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
     let footer_area = chunks.get(2).copied().unwrap_or(inner);
 
     preview.viewport_height = usize::from(body_area.height).max(1);
-    if preview.render_markdown && !preview.is_binary && !preview.lines.is_empty() {
+    if preview.is_rendered_markdown && !preview.is_binary && !preview.lines.is_empty() {
         // Reserve 3 columns for left padding and scrollbar.
         let md_width = body_area.width.saturating_sub(3).max(10);
         let _ = preview.ensure_rendered(md_width);
@@ -566,7 +575,7 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
             )),
             body_area,
         );
-    } else if preview.render_markdown {
+    } else if preview.is_rendered_markdown {
         let visible_h = usize::from(body_area.height);
         let md_width = body_area.width.saturating_sub(3).max(10);
         let scroll = preview.scroll;
@@ -952,6 +961,14 @@ mod tests {
             parse_file_target("src/main.rs:10-25"),
             Some(("src/main.rs".to_string(), Some((10, 25))))
         );
+        assert_eq!(
+            parse_file_target("README.md:42"),
+            Some(("README.md".to_string(), Some((42, 42))))
+        );
+        assert_eq!(
+            parse_file_target("Cargo.toml:10-20"),
+            Some(("Cargo.toml".to_string(), Some((10, 20))))
+        );
         assert_eq!(parse_file_target("https://example.com/a.md"), None);
         assert_eq!(parse_file_target("#section"), None);
 
@@ -969,29 +986,29 @@ mod tests {
         let p_abs = FilePreview::open(&format!("{}#L2-L4", file.display()), None).unwrap();
         assert_eq!(p_abs.highlight_range, Some((2, 4)));
         assert!(p_abs.is_markdown);
-        assert!(!p_abs.render_markdown); // line range opens in Raw mode so line numbers align
+        assert!(!p_abs.is_rendered_markdown); // line range opens in Raw mode so line numbers align
 
         // Markdown without line range defaults to Rendered, and `r`/`m` toggles Raw/Rendered.
         let mut p_md = FilePreview::open("docs/note.md", Some(dir.as_path())).unwrap();
         assert!(p_md.is_markdown);
-        assert!(p_md.render_markdown);
+        assert!(p_md.is_rendered_markdown);
         assert!(!p_md.ensure_rendered(60).is_empty());
 
         let mut app = App::new();
         app.file_preview = Some(p_md);
         handle_preview_key(&mut app, key(KeyCode::Char('r')));
-        assert!(!app.file_preview.as_ref().unwrap().render_markdown);
+        assert!(!app.file_preview.as_ref().unwrap().is_rendered_markdown);
         handle_preview_key(&mut app, key(KeyCode::Char('m')));
-        assert!(app.file_preview.as_ref().unwrap().render_markdown);
+        assert!(app.file_preview.as_ref().unwrap().is_rendered_markdown);
 
         // Non-Markdown file stays in Raw mode even when `r` is pressed.
         let rs_file = dir.join("lib.rs");
         std::fs::write(&rs_file, "fn main() {}\n").unwrap();
         let p_rs = FilePreview::open("lib.rs", Some(dir.as_path())).unwrap();
         assert!(!p_rs.is_markdown);
-        assert!(!p_rs.render_markdown);
+        assert!(!p_rs.is_rendered_markdown);
         app.file_preview = Some(p_rs);
         handle_preview_key(&mut app, key(KeyCode::Char('r')));
-        assert!(!app.file_preview.as_ref().unwrap().render_markdown);
+        assert!(!app.file_preview.as_ref().unwrap().is_rendered_markdown);
     }
 }

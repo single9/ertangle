@@ -671,61 +671,53 @@ fn url_at_display_col(text: &str, col: usize) -> Option<String> {
     None
 }
 
-/// Find a plain-text or inline-code local file path covering `col` (display column),
-/// returning it only if it resolves to an existing regular file under `base_cwd`.
-fn file_path_at_display_col(
-    text: &str,
-    col: usize,
-    base_cwd: Option<&std::path::Path>,
-) -> Option<String> {
+fn is_path_delimiter(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '"' | '\''
+                | '`'
+                | '<'
+                | '>'
+                | '('
+                | ')'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | '「'
+                | '」'
+                | '『'
+                | '』'
+                | '（'
+                | '）'
+                | '，'
+                | '。'
+                | '、'
+                | '；'
+                | '：'
+        )
+}
+
+/// Extract a candidate path token covering `col` (display column), trimming trailing punctuation.
+fn extract_path_token_at_col(text: &str, col: usize) -> Option<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut dcol = 0usize;
-    let mut hit_idx = None;
-    for (idx, &ch) in chars.iter().enumerate() {
+    let hit = chars.iter().enumerate().find_map(|(idx, &ch)| {
         let w = ch.width().unwrap_or(0);
-        if col >= dcol && col < dcol + w.max(1) {
-            hit_idx = Some(idx);
-            break;
-        }
+        let matches = col >= dcol && col < dcol + w.max(1);
         dcol += w;
-    }
-    let hit = hit_idx?;
-    let is_delim = |c: char| {
-        c.is_whitespace()
-            || matches!(
-                c,
-                '"' | '\''
-                    | '`'
-                    | '<'
-                    | '>'
-                    | '('
-                    | ')'
-                    | '['
-                    | ']'
-                    | '{'
-                    | '}'
-                    | '「'
-                    | '」'
-                    | '『'
-                    | '』'
-                    | '（'
-                    | '）'
-                    | '，'
-                    | '。'
-                    | '、'
-                    | '；'
-                    | '：'
-            )
-    };
-    if chars.get(hit).is_some_and(|&c| is_delim(c)) {
+        matches.then_some(idx)
+    })?;
+    if chars.get(hit).is_some_and(|&c| is_path_delimiter(c)) {
         return None;
     }
     let mut start = hit;
-    while start > 0 && !chars.get(start - 1).is_some_and(|&c| is_delim(c)) {
+    while start > 0 && !chars.get(start - 1).is_some_and(|&c| is_path_delimiter(c)) {
         start -= 1;
     }
     let mut end = hit + 1;
-    while end < chars.len() && !chars.get(end).is_some_and(|&c| is_delim(c)) {
+    while end < chars.len() && !chars.get(end).is_some_and(|&c| is_path_delimiter(c)) {
         end += 1;
     }
     while end > start
@@ -739,14 +731,18 @@ fn file_path_at_display_col(
         return None;
     }
     let token: String = chars.get(start..end).unwrap_or(&[]).iter().collect();
-    if !token.contains('/') && !token.contains('.') {
-        return None;
-    }
-    if crate::preview::is_existing_local_file(&token, base_cwd) {
-        Some(token)
-    } else {
-        None
-    }
+    (token.contains('/') || token.contains('.')).then_some(token)
+}
+
+/// Find a plain-text or inline-code local file path covering `col` (display column),
+/// returning it only if it resolves to an existing regular file under `base_cwd`.
+fn file_path_at_display_col(
+    text: &str,
+    col: usize,
+    base_cwd: Option<&std::path::Path>,
+) -> Option<String> {
+    let token = extract_path_token_at_col(text, col)?;
+    crate::preview::is_existing_local_file(&token, base_cwd).then_some(token)
 }
 
 fn open_external(url: &str) -> std::io::Result<()> {
@@ -793,6 +789,8 @@ mod tests {
         assert!(is_local_file_target("/tmp/doc.md"));
         assert!(is_local_file_target("docs/CONFIG.md#L10-L20"));
         assert!(is_local_file_target("src/main.rs:42"));
+        assert!(is_local_file_target("README.md:42"));
+        assert!(is_local_file_target("Cargo.toml:10-20"));
         assert!(!is_local_file_target("https://example.com/doc.md"));
         assert!(!is_local_file_target("http://localhost:7421"));
         assert!(!is_local_file_target("mailto:test@example.com"));
@@ -821,6 +819,15 @@ mod tests {
         assert_eq!(
             file_path_at_display_col(rel_line, 8, Some(dir.as_path())).as_deref(),
             Some("docs/doc.md#L2-L3")
+        );
+
+        // Slashless root-level `file:line` path is not misidentified as a URI scheme.
+        let root_doc = dir.join("README.md");
+        std::fs::write(&root_doc, "a\nb\nc\n").expect("write README.md");
+        let root_line = "see README.md:2 here";
+        assert_eq!(
+            file_path_at_display_col(root_line, 6, Some(dir.as_path())).as_deref(),
+            Some("README.md:2")
         );
 
         // Nonexistent slash-separated text like `on/off` is not treated as a file link.

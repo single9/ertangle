@@ -191,8 +191,8 @@ struct Conn {
     cost: Mutex<ertangle_core::Cost>,
     /// Last observed `used` context tokens from `usage_update` (deduplicates consecutive identical updates).
     last_ctx_used: Mutex<Option<u64>>,
-    /// Whether explicit usage was already recorded in the current `session/prompt` turn.
-    explicit_usage_seen: AtomicBool,
+    /// Whether explicit token usage was already recorded in the current `session/prompt` turn.
+    has_explicit_usage: AtomicBool,
     /// Input tokens accumulated via `usage_update` context fallback in the current turn
     /// (reconciled if the turn's `session/prompt` result later returns explicit `usage`).
     turn_ctx_fallback_tokens: AtomicU64,
@@ -281,7 +281,7 @@ impl Conn {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .begin(Instant::now());
-        self.explicit_usage_seen.store(false, Ordering::SeqCst);
+        self.has_explicit_usage.store(false, Ordering::SeqCst);
         self.turn_ctx_fallback_tokens.store(0, Ordering::SeqCst);
         self.emit(AgentEvent::Status(SessionStatus::Busy));
         let res = self.call(
@@ -391,40 +391,41 @@ impl Conn {
         });
     }
 
-    fn add_cost(&self, input_tokens: u64, output_tokens: u64, usd: f64) {
-        if input_tokens == 0 && output_tokens == 0 && usd == 0.0 {
+    fn apply_cost_delta(&self, subtract_input: u64, add_input: u64, add_output: u64, add_usd: f64) {
+        let valid_usd = add_usd.is_finite() && add_usd > 0.0;
+        if subtract_input == 0 && add_input == 0 && add_output == 0 && !valid_usd {
             return;
         }
         let updated = {
             let mut cost = self.cost.lock().unwrap_or_else(|e| e.into_inner());
-            cost.input_tokens = cost.input_tokens.saturating_add(input_tokens);
-            cost.output_tokens = cost.output_tokens.saturating_add(output_tokens);
-            if usd.is_finite() && usd > 0.0 {
-                cost.usd += usd;
+            cost.input_tokens = cost
+                .input_tokens
+                .saturating_sub(subtract_input)
+                .saturating_add(add_input);
+            cost.output_tokens = cost.output_tokens.saturating_add(add_output);
+            if valid_usd {
+                cost.usd += add_usd;
             }
             *cost
         };
         self.emit(AgentEvent::Cost(updated));
     }
 
+    fn record_explicit_usage(&self, in_tok: u64, out_tok: u64, usd: f64) {
+        if in_tok > 0 || out_tok > 0 {
+            self.has_explicit_usage.store(true, Ordering::SeqCst);
+            let fallback = self.turn_ctx_fallback_tokens.swap(0, Ordering::SeqCst);
+            self.apply_cost_delta(fallback, in_tok, out_tok, usd);
+        } else {
+            // Cost-only update (no token fields): record USD without suppressing token fallback.
+            self.apply_cost_delta(0, 0, 0, usd);
+        }
+    }
+
     fn record_prompt_usage(&self, val: &Value) {
-        if !self.explicit_usage_seen.load(Ordering::SeqCst) {
+        if !self.has_explicit_usage.load(Ordering::SeqCst) {
             if let Some((in_tok, out_tok, usd)) = extract_acp_usage(val) {
-                self.explicit_usage_seen.store(true, Ordering::SeqCst);
-                let fallback = self.turn_ctx_fallback_tokens.swap(0, Ordering::SeqCst);
-                let updated = {
-                    let mut cost = self.cost.lock().unwrap_or_else(|e| e.into_inner());
-                    cost.input_tokens = cost
-                        .input_tokens
-                        .saturating_sub(fallback)
-                        .saturating_add(in_tok);
-                    cost.output_tokens = cost.output_tokens.saturating_add(out_tok);
-                    if usd.is_finite() && usd > 0.0 {
-                        cost.usd += usd;
-                    }
-                    *cost
-                };
-                self.emit(AgentEvent::Cost(updated));
+                self.record_explicit_usage(in_tok, out_tok, usd);
             }
         }
     }
@@ -456,24 +457,29 @@ impl Conn {
                     });
                 }
                 if !self.loading.load(Ordering::SeqCst) {
+                    let mut recorded_explicit_tokens = false;
                     if let Some((in_tok, out_tok, usd)) = extract_acp_usage(update) {
-                        self.explicit_usage_seen.store(true, Ordering::SeqCst);
-                        self.add_cost(in_tok, out_tok, usd);
-                    } else if let Some(u) = used.filter(|&u| u > 0) {
-                        let should_add = {
-                            let mut last =
-                                self.last_ctx_used.lock().unwrap_or_else(|e| e.into_inner());
-                            if *last != Some(u) {
-                                *last = Some(u);
-                                true
-                            } else {
-                                false
+                        recorded_explicit_tokens = in_tok > 0 || out_tok > 0;
+                        self.record_explicit_usage(in_tok, out_tok, usd);
+                    }
+                    if !recorded_explicit_tokens && !self.has_explicit_usage.load(Ordering::SeqCst)
+                    {
+                        if let Some(u) = used.filter(|&u| u > 0) {
+                            let should_add = {
+                                let mut last =
+                                    self.last_ctx_used.lock().unwrap_or_else(|e| e.into_inner());
+                                if *last != Some(u) {
+                                    *last = Some(u);
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+                            if should_add {
+                                // Accumulate context step as input tokens while keeping usd = 0.0 when unreported.
+                                self.turn_ctx_fallback_tokens.fetch_add(u, Ordering::SeqCst);
+                                self.apply_cost_delta(0, u, 0, 0.0);
                             }
-                        };
-                        if should_add {
-                            // Accumulate context step as input tokens while keeping usd = 0.0 when unreported.
-                            self.turn_ctx_fallback_tokens.fetch_add(u, Ordering::SeqCst);
-                            self.add_cost(u, 0, 0.0);
                         }
                     }
                 }
@@ -1320,7 +1326,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         closed: std::sync::atomic::AtomicBool::new(false),
         cost: Mutex::new(ertangle_core::Cost::default()),
         last_ctx_used: Mutex::new(None),
-        explicit_usage_seen: AtomicBool::new(false),
+        has_explicit_usage: AtomicBool::new(false),
         turn_ctx_fallback_tokens: AtomicU64::new(0),
         tx: tx.clone(),
     });
@@ -1744,7 +1750,7 @@ mod model_tests {
             closed: std::sync::atomic::AtomicBool::new(false),
             cost: Mutex::new(ertangle_core::Cost::default()),
             last_ctx_used: Mutex::new(None),
-            explicit_usage_seen: AtomicBool::new(false),
+            has_explicit_usage: AtomicBool::new(false),
             turn_ctx_fallback_tokens: AtomicU64::new(0),
             tx,
         };
@@ -2600,5 +2606,80 @@ mod rate_limit_tests {
         assert_eq!(costs[0].input_tokens, 5000);
         assert_eq!(costs[1].input_tokens, 4800);
         assert_eq!(costs[1].output_tokens, 250);
+    }
+
+    #[test]
+    fn mid_turn_explicit_usage_reconciles_prior_context_fallback() {
+        let (conn, rx, mut child) = super::model_tests::test_conn();
+
+        // First usage_update has context only -> fallback records 5000.
+        conn.on_update(&json!({
+            "params": {
+                "update": {
+                    "sessionUpdate": "usage_update",
+                    "used": 5000,
+                    "size": 200_000
+                }
+            }
+        }));
+        // Later mid-turn usage_update has explicit usage -> subtracts 5000 fallback, no double count.
+        conn.on_update(&json!({
+            "params": {
+                "update": {
+                    "sessionUpdate": "usage_update",
+                    "used": 5200,
+                    "usage": { "inputTokens": 4900, "outputTokens": 300 }
+                }
+            }
+        }));
+
+        let _ = child.kill();
+        let _ = child.wait();
+        let costs: Vec<_> = rx
+            .try_iter()
+            .filter_map(|ev| match ev {
+                AgentEvent::Cost(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(costs.len(), 2);
+        assert_eq!(costs[0].input_tokens, 5000);
+        assert_eq!(costs[1].input_tokens, 4900);
+        assert_eq!(costs[1].output_tokens, 300);
+    }
+
+    #[test]
+    fn cost_only_usage_update_does_not_suppress_token_accounting() {
+        let (conn, rx, mut child) = super::model_tests::test_conn();
+
+        // usage_update has `used` + `cost` but no inputTokens/outputTokens.
+        conn.on_update(&json!({
+            "params": {
+                "update": {
+                    "sessionUpdate": "usage_update",
+                    "used": 3000,
+                    "size": 200_000,
+                    "cost": { "amount": 0.02 }
+                }
+            }
+        }));
+        // Turn-end session/prompt provides authoritative tokens -> replaces 3000 fallback and keeps USD.
+        conn.record_prompt_usage(&json!({
+            "usage": { "inputTokens": 2800, "outputTokens": 150 }
+        }));
+
+        let _ = child.kill();
+        let _ = child.wait();
+        let costs: Vec<_> = rx
+            .try_iter()
+            .filter_map(|ev| match ev {
+                AgentEvent::Cost(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        let last = costs.last().expect("at least one cost event");
+        assert_eq!(last.input_tokens, 2800);
+        assert_eq!(last.output_tokens, 150);
+        assert!((last.usd - 0.02).abs() < 1e-9);
     }
 }

@@ -2040,17 +2040,7 @@ mod tests {
 /// Collapses whitespace into a single line and truncates to at most `max_bytes` UTF-8 bytes.
 fn detail_preview(detail: &str, max_bytes: usize) -> String {
     let single_line = detail.split_whitespace().collect::<Vec<_>>().join(" ");
-    if single_line.len() <= max_bytes {
-        return single_line;
-    }
-    let ellipsis = '…';
-    let mut cut = max_bytes.saturating_sub(ellipsis.len_utf8());
-    while !single_line.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    let mut out = single_line[..cut].to_string();
-    out.push(ellipsis);
-    out
+    crate::handoff::truncate_utf8(&single_line, max_bytes)
 }
 
 /// Return payload for `ertangle_task_list`: enriches each task with `waiting_on` (unfinished prerequisites)
