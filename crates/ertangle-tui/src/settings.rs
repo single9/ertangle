@@ -33,6 +33,8 @@ pub(crate) enum Item {
     ReviewSpawnIfMissing,
     ReviewGateMerge,
     ReviewMaxRounds,
+    ReviewerAgent,
+    ReviewerModel,
     CollabInstructions,
     CollabDelegation,
     InjectSkill,
@@ -47,7 +49,7 @@ pub(crate) enum Item {
     Language,
 }
 
-pub(crate) const ITEMS: [Item; 32] = [
+pub(crate) const ITEMS: [Item; 34] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -68,6 +70,8 @@ pub(crate) const ITEMS: [Item; 32] = [
     Item::ReviewSpawnIfMissing,
     Item::ReviewGateMerge,
     Item::ReviewMaxRounds,
+    Item::ReviewerAgent,
+    Item::ReviewerModel,
     Item::CollabInstructions,
     Item::CollabDelegation,
     Item::InjectSkill,
@@ -151,22 +155,35 @@ pub(crate) fn open(app: &mut App) {
         local_cfg,
         cfg: Config::load_file(&config_path()),
     };
-    s.fetch_models();
+    let target_agent = s.agent.clone();
+    s.fetch_models_for(&target_agent);
+    if let Some(ra) = s.reviewer_agent() {
+        s.fetch_models_for(&ra);
+    }
     app.settings = Some(s);
     app.mode = Mode::Settings;
 }
 
 impl Settings {
-    /// Query the model list for the current agent in the background (queried at most once per agent).
-    fn fetch_models(&mut self) {
-        let Some(kind) = AgentKind::parse(&self.agent) else {
+    /// Configured agent for the `reviewer` role, if non-empty.
+    pub(crate) fn reviewer_agent(&self) -> Option<String> {
+        self.cfg
+            .roles
+            .get("reviewer")
+            .and_then(|r| r.agent.as_deref())
+            .filter(|a| !a.is_empty())
+            .map(str::to_string)
+    }
+
+    /// Query the model list for `agent` in the background (queried at most once per agent).
+    fn fetch_models_for(&mut self, agent: &str) {
+        let Some(kind) = AgentKind::parse(agent) else {
             return;
         };
-        if !LIVE_KINDS.contains(&self.agent.as_str()) || !self.requested.insert(self.agent.clone())
-        {
+        if !LIVE_KINDS.contains(&agent) || !self.requested.insert(agent.to_string()) {
             return;
         }
-        let (live, name) = (self.live.clone(), self.agent.clone());
+        let (live, name) = (self.live.clone(), agent.to_string());
         std::thread::spawn(move || {
             let found = crate::menu::query_models(&kind);
             if let Ok(mut m) = live.lock() {
@@ -176,12 +193,11 @@ impl Settings {
     }
 
     pub(crate) fn loading_models_pub(&self) -> bool {
-        self.loading_models()
+        self.loading_models_for(&self.agent)
     }
 
-    fn loading_models(&self) -> bool {
-        LIVE_KINDS.contains(&self.agent.as_str())
-            && !self.live.lock().is_ok_and(|m| m.contains_key(&self.agent))
+    fn loading_models_for(&self, agent: &str) -> bool {
+        LIVE_KINDS.contains(&agent) && !self.live.lock().is_ok_and(|m| m.contains_key(agent))
     }
 }
 
@@ -222,7 +238,9 @@ impl Item {
             | Item::ReviewMode
             | Item::ReviewSpawnIfMissing
             | Item::ReviewGateMerge
-            | Item::ReviewMaxRounds => 1,
+            | Item::ReviewMaxRounds
+            | Item::ReviewerAgent
+            | Item::ReviewerModel => 1,
             Item::CollabInstructions
             | Item::CollabDelegation
             | Item::InjectSkill
@@ -292,6 +310,11 @@ impl Item {
             Item::ReviewSpawnIfMissing => tr!("沒有 Reviewer 時自動建立"),
             Item::ReviewGateMerge => tr!("自動合併前須通過審查"),
             Item::ReviewMaxRounds => tr!("退回修改的輪數上限"),
+            Item::ReviewerAgent => tr!("Reviewer agent"),
+            Item::ReviewerModel => match s.reviewer_agent() {
+                Some(a) => tr!("Reviewer model ({agent})", agent = a),
+                None => tr!("Reviewer model"),
+            },
             Item::CollabInstructions => tr!("把協作說明注入每個 agent"),
             Item::CollabDelegation => tr!("Coordinator 主動分派 worker 策略"),
             Item::InjectSkill => tr!("把 ertangle-ade skill 注入協作說明"),
@@ -338,6 +361,16 @@ impl Item {
             Item::ReviewSpawnIfMissing => on_off(c.review.spawn_if_missing()),
             Item::ReviewGateMerge => on_off(c.review.gate_merge()),
             Item::ReviewMaxRounds => c.review.max_rounds().to_string(),
+            Item::ReviewerAgent => c
+                .roles
+                .get("reviewer")
+                .and_then(|r| r.agent.clone())
+                .unwrap_or_default(),
+            Item::ReviewerModel => c
+                .roles
+                .get("reviewer")
+                .and_then(|r| r.model.clone())
+                .unwrap_or_default(),
             Item::CollabInstructions => on_off(c.collab.instructions != Some(false)),
             Item::CollabDelegation => c
                 .collab
@@ -401,30 +434,16 @@ impl Item {
                 pair("manual", "manual"),
             ],
             Item::TargetAgent => installed_agents().into_iter().map(|a| pair(a, a)).collect(),
-            Item::Model => {
-                let kind = AgentKind::parse(&s.agent);
-                let mut v = vec![pair("", &tr!("未設定 (agent 自己的預設)"))];
-                if let Some(k) = kind {
-                    v.extend(
-                        crate::menu::model_choices(&k)
-                            .into_iter()
-                            .filter(|(_, val)| !val.is_empty())
-                            .map(|(label, val)| (val, label)),
-                    );
-                }
-                let live = s
-                    .live
-                    .lock()
-                    .ok()
-                    .and_then(|m| m.get(&s.agent).cloned())
-                    .unwrap_or_default();
-                for (label, val) in live {
-                    if !v.iter().any(|(x, _)| *x == val) {
-                        v.push((val, label));
-                    }
-                }
+            Item::Model => model_choices_for(s, &s.agent),
+            Item::ReviewerAgent => {
+                let mut v = vec![pair("", &tr!("未設定 (沿用 worker 設定)"))];
+                v.extend(installed_agents().into_iter().map(|a| pair(a, a)));
                 v
             }
+            Item::ReviewerModel => match s.reviewer_agent() {
+                Some(a) => model_choices_for(s, &a),
+                None => vec![pair("", &tr!("沿用 worker 設定 (請先指定 Reviewer agent)"))],
+            },
             Item::Effort => {
                 let mut v = vec![pair("", &tr!("未設定"))];
                 v.extend(ertangle_adapter::EFFORT_LEVELS.iter().map(|l| pair(l, l)));
@@ -533,7 +552,12 @@ impl Item {
             .find(|(v, _)| *v == cur)
             .map(|(_, l)| l)
             .unwrap_or(cur);
-        if self == Item::Model && s.loading_models() {
+        let is_loading = match self {
+            Item::Model => s.loading_models_for(&s.agent),
+            Item::ReviewerModel => s.reviewer_agent().is_some_and(|a| s.loading_models_for(&a)),
+            _ => false,
+        };
+        if is_loading {
             format!("{val} ({})", tr!("載入中…"))
         } else {
             val
@@ -564,6 +588,8 @@ impl Item {
             Item::ReviewSpawnIfMissing => tr!("專案中沒有執行中的 Reviewer 時，自動建立臨時的 Reviewer session。"),
             Item::ReviewGateMerge => tr!("啟用自動審查時，自動合併佇列只合併已核准的 worker 分支。"),
             Item::ReviewMaxRounds => tr!("審查要求修改的最多輪數 (1–5)，超過後任務標為 blocked 並往上回報。"),
+            Item::ReviewerAgent => tr!("指定自動審查與 Reviewer 使用的 agent；未設定或額度已滿時沿用 worker 設定。"),
+            Item::ReviewerModel => tr!("指定 Reviewer 使用的 model (須先指定 Reviewer agent)；未設定時沿用該 agent 的預設 model。"),
             Item::CollabInstructions => tr!("啟動或連線時自動注入 [ertangle collaboration instructions] 協作規範。"),
             Item::CollabDelegation => tr!(
                 "proactive：實作優先派給 worker；balanced：小改 inline、多檔或測試迴圈派給 worker；manual：除非明確要求否則不主動派工。"
@@ -636,6 +662,16 @@ impl Item {
             Item::ReviewSpawnIfMissing => l.review.spawn_if_missing.is_some(),
             Item::ReviewGateMerge => l.review.gate_merge.is_some(),
             Item::ReviewMaxRounds => l.review.max_rounds.is_some(),
+            Item::ReviewerAgent => l
+                .roles
+                .get("reviewer")
+                .and_then(|r| r.agent.as_ref())
+                .is_some(),
+            Item::ReviewerModel => l
+                .roles
+                .get("reviewer")
+                .and_then(|r| r.model.as_ref())
+                .is_some(),
             Item::CollabInstructions => l.collab.instructions.is_some(),
             Item::CollabDelegation => l.collab.delegation.is_some(),
             Item::InjectSkill => l.collab.inject_skill.is_some(),
@@ -675,6 +711,8 @@ impl Item {
             Item::ReviewSpawnIfMissing => (&["review"], "spawn_if_missing"),
             Item::ReviewGateMerge => (&["review"], "gate_merge"),
             Item::ReviewMaxRounds => (&["review"], "max_rounds"),
+            Item::ReviewerAgent => (&["roles", "reviewer"], "agent"),
+            Item::ReviewerModel => (&["roles", "reviewer"], "model"),
             Item::CollabInstructions => (&["collab"], "instructions"),
             Item::CollabDelegation => (&["collab"], "delegation"),
             Item::InjectSkill => (&["collab"], "inject_skill"),
@@ -690,6 +728,30 @@ impl Item {
         };
         Some((tbl.iter().map(|s| (*s).to_string()).collect(), key))
     }
+}
+
+fn model_choices_for(s: &Settings, agent_name: &str) -> Vec<(String, String)> {
+    let mut v = vec![(String::new(), tr!("未設定 (agent 自己的預設)"))];
+    if let Some(k) = AgentKind::parse(agent_name) {
+        v.extend(
+            crate::menu::model_choices(&k)
+                .into_iter()
+                .filter(|(_, val)| !val.is_empty())
+                .map(|(label, val)| (val, label)),
+        );
+    }
+    let live = s
+        .live
+        .lock()
+        .ok()
+        .and_then(|m| m.get(agent_name).cloned())
+        .unwrap_or_default();
+    for (label, val) in live {
+        if !v.iter().any(|(x, _)| *x == val) {
+            v.push((val, label));
+        }
+    }
+    v
 }
 
 fn on_off(b: bool) -> String {
@@ -744,11 +806,16 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
     };
     if item == Item::TargetAgent {
         s.agent = value;
-        s.fetch_models();
+        let agent = s.agent.clone();
+        s.fetch_models_for(&agent);
         return;
     }
     if matches!(s.scope, Scope::Project(_)) && !item.is_project_overridable() {
         app.status = tr!("此設定僅限全域 config.toml (請按 s 切換回全域)");
+        return;
+    }
+    if item == Item::ReviewerModel && s.reviewer_agent().is_none() && !value.is_empty() {
+        app.status = tr!("請先設定 Reviewer agent，再指定 Reviewer model");
         return;
     }
     let path = s.target_path();
@@ -893,6 +960,8 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::ReviewSpawnIfMissing => (&["review"], "spawn_if_missing"),
         Item::ReviewGateMerge => (&["review"], "gate_merge"),
         Item::ReviewMaxRounds => (&["review"], "max_rounds"),
+        Item::ReviewerAgent => (&["roles", "reviewer"], "agent"),
+        Item::ReviewerModel => (&["roles", "reviewer"], "model"),
         Item::CollabInstructions => (&["collab"], "instructions"),
         Item::CollabDelegation => (&["collab"], "delegation"),
         Item::InjectSkill => (&["collab"], "inject_skill"),
@@ -929,8 +998,24 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
     } else {
         Some(ertangle_daemon::config::TomlValue::String(value.clone()))
     };
+    let prev_reviewer_agent = (item == Item::ReviewerAgent).then(|| item.current(s));
     match Config::set_toml(&path, &tbl, key, toml_value) {
         Ok(()) => {
+            if item == Item::ReviewerAgent {
+                if prev_reviewer_agent.as_deref() != Some(value.as_str()) {
+                    // Best-effort cleanup of stale reviewer model when agent changes.
+                    let _ = Config::set_toml(&path, &["roles", "reviewer"], "model", None);
+                }
+                s.reload_configs();
+                if !value.is_empty() {
+                    s.fetch_models_for(&value);
+                }
+                app.status = tr!(
+                    "已儲存到 {path} (新建立的 session 起生效)",
+                    path = path.display()
+                );
+                return;
+            }
             s.reload_configs();
             if item == Item::MergeStrategy {
                 app.status = tr!("已更新合併策略並儲存至 {path}", path = path.display());
@@ -968,6 +1053,9 @@ impl Settings {
             Scope::Global => Config::load_file(&config_path()),
             Scope::Project(root) => Config::load(&ertangle_daemon::config_dir(), root),
         };
+        if let Some(ra) = self.reviewer_agent() {
+            self.fetch_models_for(&ra);
+        }
     }
 
     pub(crate) fn toggle_scope(&mut self) {
@@ -1319,5 +1407,159 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(Item::SandboxMode.current(&s), "read_only");
         assert_eq!(Item::SandboxNetwork.current(&s), "off");
+    }
+
+    #[test]
+    fn reviewer_agent_and_model_metadata_choices_and_overrides() {
+        let mut s = settings_with(None);
+        let max_rounds_idx = ITEMS.iter().position(|i| *i == Item::ReviewMaxRounds);
+        let agent_idx = ITEMS.iter().position(|i| *i == Item::ReviewerAgent);
+        let model_idx = ITEMS.iter().position(|i| *i == Item::ReviewerModel);
+        assert!(max_rounds_idx.is_some());
+        assert_eq!(agent_idx, max_rounds_idx.map(|i| i + 1));
+        assert_eq!(model_idx, max_rounds_idx.map(|i| i + 2));
+
+        for item in [Item::ReviewerAgent, Item::ReviewerModel] {
+            assert_eq!(item.tab(), 1);
+            assert!(!item.is_toggle());
+            assert!(item.is_project_overridable());
+            assert!(!item.is_project_overridden(&s));
+            assert_eq!(item.current(&s), "");
+        }
+        assert_eq!(s.reviewer_agent(), None);
+        assert_eq!(Item::ReviewerModel.label(&s), "Reviewer model");
+        let unset_model_choices = Item::ReviewerModel.choices(&s);
+        assert_eq!(unset_model_choices.len(), 1);
+        assert_eq!(
+            unset_model_choices.first().map(|(v, _)| v.as_str()),
+            Some("")
+        );
+
+        let toml = "[roles.reviewer]\nagent = \"claude\"\nmodel = \"sonnet\"\n";
+        s.cfg = Config::parse(toml).unwrap_or_default();
+        assert_eq!(s.reviewer_agent().as_deref(), Some("claude"));
+        assert_eq!(Item::ReviewerAgent.current(&s), "claude");
+        assert_eq!(Item::ReviewerModel.current(&s), "sonnet");
+        assert_eq!(Item::ReviewerModel.label(&s), "Reviewer model (claude)");
+        let claude_choices = Item::ReviewerModel.choices(&s);
+        assert!(claude_choices.len() > 1);
+        assert!(claude_choices.iter().any(|(v, _)| v == "sonnet"));
+
+        s.local_cfg = Config::parse(toml).unwrap_or_default();
+        assert!(Item::ReviewerAgent.is_project_overridden(&s));
+        assert!(Item::ReviewerModel.is_project_overridden(&s));
+    }
+
+    #[test]
+    fn reviewer_agent_and_model_apply_value_writes_and_clears_config() {
+        let dir = ertangle_test_support::temp_dir("ertangle-reviewer-settings");
+        let mut app = App::new();
+        let mut s = settings_with(None);
+        s.scope = Scope::Project(dir.clone());
+        s.project_root = dir.clone();
+        app.settings = Some(s);
+
+        let item_idx = |target: Item| ITEMS.iter().position(|i| *i == target).unwrap_or(0);
+
+        // Selecting a ReviewerModel before ReviewerAgent is set does not write config.
+        if let Some(s) = app.settings.as_mut() {
+            s.cursor = item_idx(Item::ReviewerModel);
+        }
+        apply_value(&mut app, None, "sonnet".into());
+        assert!(app.status.contains("Reviewer agent"));
+        let proj_path = project_config_path(&dir);
+        assert!(!proj_path.exists());
+
+        // Setting ReviewerAgent writes [roles.reviewer] agent.
+        if let Some(s) = app.settings.as_mut() {
+            s.cursor = item_idx(Item::ReviewerAgent);
+        }
+        apply_value(&mut app, None, "claude".into());
+        let loaded = Config::load_file(&proj_path);
+        assert_eq!(
+            loaded
+                .roles
+                .get("reviewer")
+                .and_then(|r| r.agent.as_deref()),
+            Some("claude")
+        );
+
+        // Setting ReviewerModel when ReviewerAgent is set writes [roles.reviewer] model.
+        if let Some(s) = app.settings.as_mut() {
+            s.cursor = item_idx(Item::ReviewerModel);
+        }
+        apply_value(&mut app, None, "sonnet".into());
+        let loaded = Config::load_file(&proj_path);
+        assert_eq!(
+            loaded
+                .roles
+                .get("reviewer")
+                .and_then(|r| r.model.as_deref()),
+            Some("sonnet")
+        );
+
+        // Changing ReviewerAgent clears stale [roles.reviewer] model.
+        if let Some(s) = app.settings.as_mut() {
+            s.cursor = item_idx(Item::ReviewerAgent);
+        }
+        apply_value(&mut app, None, "codex".into());
+        let loaded = Config::load_file(&proj_path);
+        assert_eq!(
+            loaded
+                .roles
+                .get("reviewer")
+                .and_then(|r| r.agent.as_deref()),
+            Some("codex")
+        );
+        assert_eq!(
+            loaded
+                .roles
+                .get("reviewer")
+                .and_then(|r| r.model.as_deref()),
+            None
+        );
+
+        // Clearing ReviewerAgent removes [roles.reviewer] agent.
+        apply_value(&mut app, None, String::new());
+        let loaded = Config::load_file(&proj_path);
+        assert_eq!(
+            loaded
+                .roles
+                .get("reviewer")
+                .and_then(|r| r.agent.as_deref()),
+            None
+        );
+
+        // Also verify Global scope target_path writes/clears [roles.reviewer] agent.
+        let prev_xdg = std::env::var_os("XDG_CONFIG_HOME");
+        std::env::set_var("XDG_CONFIG_HOME", &dir);
+        if let Some(s) = app.settings.as_mut() {
+            s.scope = Scope::Global;
+            s.reload_configs();
+            s.cursor = item_idx(Item::ReviewerAgent);
+        }
+        apply_value(&mut app, None, "claude".into());
+        let global_path = config_path();
+        let loaded_global = Config::load_file(&global_path);
+        assert_eq!(
+            loaded_global
+                .roles
+                .get("reviewer")
+                .and_then(|r| r.agent.as_deref()),
+            Some("claude")
+        );
+        apply_value(&mut app, None, String::new());
+        let loaded_global = Config::load_file(&global_path);
+        assert_eq!(
+            loaded_global
+                .roles
+                .get("reviewer")
+                .and_then(|r| r.agent.as_deref()),
+            None
+        );
+        match prev_xdg {
+            Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+            None => std::env::remove_var("XDG_CONFIG_HOME"),
+        }
     }
 }
