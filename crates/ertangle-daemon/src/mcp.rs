@@ -745,6 +745,19 @@ pub(crate) fn format_task_parent_report(
     }
 }
 
+/// Returns `true` when a `Done` transition was held for review, so the parent report must wait.
+pub(crate) fn should_defer_parent_report(
+    state: &ertangle_core::State,
+    task_id: &str,
+    requested: Option<TaskStatus>,
+) -> bool {
+    requested == Some(TaskStatus::Done)
+        && state
+            .tasks
+            .get(task_id)
+            .is_some_and(|t| t.status == TaskStatus::Review && t.pending_done_after_review)
+}
+
 /// Extracts the `warning: ...` line a task handler appended to its reply note.
 pub(crate) fn note_warning(note: &str) -> Option<&str> {
     note.lines()
@@ -1239,26 +1252,32 @@ where
             }
             if let Some(report_body) = format_task_parent_report(&id, status, report) {
                 if let Ok(Frame::Snapshot { state }) = roundtrip(&Request::StateSummary) {
-                    let parent_id = state
-                        .resolve_session_id(session)
-                        .and_then(|sid| state.sessions.get(&sid))
-                        .and_then(|s| s.parent.clone());
-                    if let Some(pid) = parent_id {
-                        if let Ok(send_frame) = roundtrip(&Request::BusSend {
-                            from: Some(session.to_string()),
-                            to: Target::Direct(pid.clone()),
-                            kind: MsgKind::Chat,
-                            body: report_body,
-                            reply_to: None,
-                            project: None,
-                        }) {
-                            if let Some(obj) = out.as_object_mut() {
-                                obj.insert("reported_to".to_string(), json!(pid));
-                            }
-                            if let Frame::Ok { note: Some(n) } = send_frame {
-                                if let Some(w) = note_warning(&n) {
-                                    if let Some(obj) = out.as_object_mut() {
-                                        obj.insert("report_warning".to_string(), json!(w));
+                    if should_defer_parent_report(&state, &id, status) {
+                        if let Some(obj) = out.as_object_mut() {
+                            obj.insert("held_for_review".to_string(), json!(true));
+                        }
+                    } else {
+                        let parent_id = state
+                            .resolve_session_id(session)
+                            .and_then(|sid| state.sessions.get(&sid))
+                            .and_then(|s| s.parent.clone());
+                        if let Some(pid) = parent_id {
+                            if let Ok(send_frame) = roundtrip(&Request::BusSend {
+                                from: Some(session.to_string()),
+                                to: Target::Direct(pid.clone()),
+                                kind: MsgKind::Chat,
+                                body: report_body,
+                                reply_to: None,
+                                project: None,
+                            }) {
+                                if let Some(obj) = out.as_object_mut() {
+                                    obj.insert("reported_to".to_string(), json!(pid));
+                                }
+                                if let Frame::Ok { note: Some(n) } = send_frame {
+                                    if let Some(w) = note_warning(&n) {
+                                        if let Some(obj) = out.as_object_mut() {
+                                            obj.insert("report_warning".to_string(), json!(w));
+                                        }
                                     }
                                 }
                             }
@@ -2163,6 +2182,64 @@ mod merge_strategy_tests {
             format_task_parent_report("task_1", Some(TaskStatus::Done), Some("   ")),
             None
         );
+
+        let mut state = ertangle_core::State::default();
+        state.tasks.insert(
+            "task_held".to_string(),
+            ertangle_core::Task {
+                id: "task_held".to_string(),
+                title: "held".to_string(),
+                detail: String::new(),
+                status: TaskStatus::Review,
+                assignee: Some("ses_w".to_string()),
+                created_by: Some("ses_c".to_string()),
+                updated_ms: 0,
+                depends_on: Vec::new(),
+                project_root: None,
+                contract: None,
+                review_round: 0,
+                review_verdict: None,
+                pending_done_after_review: true,
+            },
+        );
+        state.tasks.insert(
+            "task_done".to_string(),
+            ertangle_core::Task {
+                id: "task_done".to_string(),
+                title: "done".to_string(),
+                detail: String::new(),
+                status: TaskStatus::Done,
+                assignee: Some("ses_w".to_string()),
+                created_by: Some("ses_c".to_string()),
+                updated_ms: 0,
+                depends_on: Vec::new(),
+                project_root: None,
+                contract: None,
+                review_round: 0,
+                review_verdict: None,
+                pending_done_after_review: false,
+            },
+        );
+        assert!(should_defer_parent_report(
+            &state,
+            "task_held",
+            Some(TaskStatus::Done)
+        ));
+        assert!(!should_defer_parent_report(
+            &state,
+            "task_held",
+            Some(TaskStatus::Blocked)
+        ));
+        assert!(!should_defer_parent_report(
+            &state,
+            "task_done",
+            Some(TaskStatus::Done)
+        ));
+        assert!(!should_defer_parent_report(
+            &state,
+            "task_missing",
+            Some(TaskStatus::Done)
+        ));
     }
 
     #[test]

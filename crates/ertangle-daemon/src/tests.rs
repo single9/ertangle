@@ -8324,6 +8324,47 @@ mod auto_review {
             .clone();
         assert_eq!(reviewer_kind, AgentKind::Codex);
     }
+
+    #[test]
+    fn approve_delivers_review_approved_as_chat_to_owner() {
+        let f = fixture("mode = \"on_review\"");
+        let id = new_task(&f.shared);
+        set_task_status(&f.shared, &id, TaskStatus::Review);
+        assert!(matches!(
+            submit(&f.shared, &id, ReviewVerdict::Approve),
+            Frame::Ok { .. }
+        ));
+        let msgs = lock(&f.shared.inner).state.inbox_for("ses_c", None);
+        let approved = msgs
+            .iter()
+            .find(|m| m.body.starts_with(&format!("REVIEW_APPROVED {id}")))
+            .expect("owner must receive REVIEW_APPROVED");
+        assert_eq!(approved.kind, MsgKind::Chat);
+    }
+
+    #[test]
+    fn reviewer_ended_without_verdict_cleans_up_and_notifies_owner() {
+        let f = fixture("mode = \"on_review\"");
+        use_fake_spawner(&f.shared);
+        let id = new_task(&f.shared);
+        set_task_status(&f.shared, &id, TaskStatus::Review);
+        wait_until("spawn reviewer", || ephemerals(&f.shared).len() == 1);
+        let reviewer_id = ephemerals(&f.shared).remove(0);
+
+        assert!(!lock(&f.shared.inner).review.in_flight.is_empty());
+        review::on_reviewer_ended(&f.shared, &reviewer_id, "exited(1)");
+
+        assert!(ephemerals(&f.shared).is_empty());
+        assert!(lock(&f.shared.inner).review.in_flight.is_empty());
+
+        let msgs = lock(&f.shared.inner).state.inbox_for("ses_c", None);
+        let skipped = msgs
+            .iter()
+            .find(|m| m.body.starts_with(&format!("REVIEW_SKIPPED {id}")))
+            .expect("owner must receive REVIEW_SKIPPED");
+        assert_eq!(skipped.kind, MsgKind::Chat);
+        assert!(skipped.body.contains("exited(1)"));
+    }
 }
 
 mod t128_project_bus_tests {

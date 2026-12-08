@@ -908,6 +908,7 @@ impl Shared {
             }
             self.clear_queue_for_ended(sid, false);
             self.block_tasks_for_ended_session(sid, reason);
+            handlers::review::on_reviewer_ended(self, sid, reason);
         } else if became_idle {
             self.scan_bg_procs_for_session(sid);
             // Compact first when context is nearly full (queued prompts wait until compact finishes).

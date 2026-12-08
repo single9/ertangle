@@ -561,7 +561,7 @@ fn apply_task_verdict(shared: &Arc<Shared>, mut task: Task, verdict: ReviewVerdi
                 shared,
                 owner.as_ref(),
                 assignee.as_deref(),
-                MsgKind::Status,
+                MsgKind::Chat,
                 body,
             );
             if task.status == TaskStatus::Done {
@@ -678,6 +678,64 @@ pub(crate) fn maybe_archive_ephemeral_reviewer(shared: &Arc<Shared>, sid: &Sessi
     }
     lock(&shared.inner).review.ephemeral_reviewers.remove(sid);
     true
+}
+
+/// Cleans up in-flight review state when a Reviewer session exits without submitting a verdict.
+pub(crate) fn on_reviewer_ended(shared: &Arc<Shared>, sid: &SessionId, reason: &str) {
+    enum EndedTarget {
+        Task(Box<Task>),
+        Session(String),
+    }
+
+    let targets: Vec<(String, EndedTarget)> = {
+        let mut inner = lock(&shared.inner);
+        inner.review.ephemeral_reviewers.remove(sid);
+        let mut removed = Vec::new();
+        inner.review.in_flight.retain(|(key, _), reviewer| {
+            if reviewer.as_ref() == Some(sid) {
+                removed.push(key.clone());
+                false
+            } else {
+                true
+            }
+        });
+        removed
+            .into_iter()
+            .filter_map(|key| {
+                if let Some(task) = inner.state.tasks.get(&key).cloned() {
+                    Some((key, EndedTarget::Task(Box::new(task))))
+                } else if inner.state.sessions.contains_key(&key) {
+                    inner.review.last_reviewed_diff_hash.remove(&key);
+                    Some((key.clone(), EndedTarget::Session(key)))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
+
+    for (key, target) in targets {
+        match target {
+            EndedTarget::Task(task) => {
+                let owner = task_owner(shared, &task);
+                let assignee = task.assignee.clone();
+                let body =
+                    format!("REVIEW_SKIPPED {key} reviewer ended without verdict ({reason})");
+                notify_owner(
+                    shared,
+                    owner.as_ref(),
+                    assignee.as_deref(),
+                    MsgKind::Chat,
+                    body,
+                );
+            }
+            EndedTarget::Session(subject_sid) => {
+                tracing::warn!(
+                    "advisory reviewer {sid} ended without verdict for {subject_sid} ({reason})"
+                );
+            }
+        }
+    }
 }
 
 /// `on_turn_with_diff`: requests an advisory review when an idle session has new changes.
