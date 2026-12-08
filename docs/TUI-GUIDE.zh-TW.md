@@ -204,4 +204,5 @@
 - `:host <target|all>` — 在多主機模式下依主機過濾 Session
 - `:remote` — 顯示遠端連線資訊、Tailscale IP 與 Web 版網址
 - `:notify on|off|test` — 切換桌面通知或發送測試通知
+- `:skill install|uninstall [targets...]` — 安裝或移除內嵌的 `ertangle-ade` 技能 (`claude`、`agents`、`codex`、`opencode`、`all`；省略目標時會開啟自動偵測選擇器)
 - `:shutdown` — 關閉 Daemon 與所有執行中的 Agent (需以 `:shutdown!` 確認)

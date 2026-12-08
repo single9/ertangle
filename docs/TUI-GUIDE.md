@@ -204,4 +204,5 @@ Press `:` to open the command line with `Tab` completion:
 - `:host <target|all>` — Filter sessions by host in multi-host mode
 - `:remote` — Display remote connection details, Tailscale IP, and Web version URL
 - `:notify on|off|test` — Toggle desktop notifications or send a test alert
+- `:skill install|uninstall [targets...]` — Install or uninstall the built-in `ertangle-ade` skill across agent directories (`claude`, `agents`, `codex`, `opencode`, `all`; omits target to open auto-detect picker)
 - `:shutdown` — Shut down daemon and all running agents (requires `:shutdown!` to confirm)

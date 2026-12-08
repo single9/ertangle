@@ -26,19 +26,20 @@
 
 ---
 
-## MCP 協作工具 (共 16 項工具)
+## MCP 協作工具 (共 21 項工具，依角色過濾)
 
-每個結構化 Agent Session 都會自動注入一個 stdio MCP 伺服器，提供 **16 項協作工具**：
+每個結構化 Agent Session 都會自動注入一個 stdio MCP 伺服器，提供最多 **21 項協作工具** (依 Session 角色與 Agent 類型自動過濾，讓 Worker 與非 Claude Agent 只看到所需工具以節省 Token)：
 
 | 分類 | 工具名稱 | 說明 |
 | --- | --- | --- |
-| **自身與同儕** | `ertangle_whoami`、`ertangle_peers` | 查詢自身 Session ID、分支、Worktree 路徑、額度，以及同儕 Agent 資訊 |
-| **訊息傳遞** | `ertangle_send`、`ertangle_inbox`、`ertangle_wait`、`ertangle_ask` | 發送點對點或廣播訊息、非同步讀取收件匣、阻塞等待訊息、同步問答 |
-| **任務看板** | `ertangle_task_list`、`ertangle_task_create`、`ertangle_task_update` | 建立任務、指派負責人、設定 `depends_on` 前置相依性；在 `ertangle_task_update` (`done`/`blocked`) 傳入 `report` 可原子化回報 `TASK_DONE` / `TASK_BLOCKED` 給父 Session |
-| **衍生與輸出** | `ertangle_spawn`、`ertangle_artifact_share`、`ertangle_status` | 衍生子 Agent (支援 `task_title` / `task_id` 原子化建立或綁定看板任務)、分享產出物 (檔案、分支、Diff)、廣播狀態摘要 |
-| **互動與核准** | `ertangle_question`、`ertangle_approve` | 發起互動式單選/多選提問、轉發工具權限核准請求 |
+| **自身與同儕** | `ertangle_whoami`、`ertangle_peers` | 查詢自身 Session ID、分支、Worktree 路徑、額度，以及同儕 Session 資訊 (預設限目前專案；支援 `all_projects`、`project` 與 `limit`) |
+| **訊息傳遞與頻道** | `ertangle_send`、`ertangle_inbox`、`ertangle_wait`、`ertangle_ask`、`ertangle_subscribe`、`ertangle_unsubscribe` | 發送專案內或跨專案 (`project:target`) 的點對點／頻道／廣播訊息、訂閱 `#topic` 頻道、非同步讀取收件匣、阻塞等待訊息、同步問答 |
+| **任務看板** | `ertangle_task_list`、`ertangle_task_create`、`ertangle_task_update`、`ertangle_task_delete` | 列出 (預設回傳精簡 `detail_preview`，傳入 `include_detail: true` 取完整內容)、建立、指派、刪除任務，設定 `depends_on` 前置相依性；在 `ertangle_task_update` (`done`/`blocked`) 傳入 `report` 可原子化回報 `TASK_DONE` / `TASK_BLOCKED` 給父 Session |
+| **衍生與輸出** | `ertangle_spawn`、`ertangle_artifact_share`、`ertangle_status`、`ertangle_shell_history` | 衍生子 Agent (支援 `task_title` / `task_id` 與 `channels`)、分享產出物 (檔案、分支、Diff)、廣播狀態摘要、查詢近期使用者 `!` / `!!` Shell 執行紀錄 |
+| **互動、審查與核准** | `ertangle_question`、`ertangle_review_submit`、`ertangle_approve` | 發起互動式單選/多選提問、提交結構化程式碼審查結果 (`approve` / `request_changes` / `comment`，限 Reviewer 角色)、轉發工具權限核准請求 (限 Claude Code) |
 | **Git 操作** | `ertangle_diff`、`ertangle_merge` | 查詢分支相對於 main 的 Diff (支援 `stat_only`、`paths`、`max_lines`，並自動摺疊大型 Lock 檔與產生檔)、請求合併 Worktree |
 
+- **專案隔離匯流排與頻道訂閱**：`*`、`#topic` 與標籤預設僅作用於目前專案；跨專案傳訊請使用 `project:target` (例如 `other-repo:coordinator`、`other-repo:#topic`、`other-repo:*`)。`#topic` 僅投遞給透過建立時 `channels` 或 `ertangle_subscribe` 訂閱的 Session。
 - **閒置時合併提醒 (Unread Nudge on Idle)**：傳送給忙碌中 Agent 的訊息會先暫存緩衝，不會中斷進行中的回合；待其閒置時，未讀訊息會整併為單一提醒。
 - **任務相依性**：帶有 `depends_on` 建立的任務會維持 `blocked` 狀態，直到所有前置任務皆為 `done`，隨後自動轉為 `todo` 並喚醒受指派者。
 - **信箱後備機制**：所有訊息皆會同步複寫儲存至 `<repo>/.ertangle/mailbox/<session>.jsonl`。
@@ -86,12 +87,19 @@ ertangle dev start [--cwd <dir>] [--port <port>] [--timeout-secs <n>] [--json] [
 ertangle dev status [--cwd <dir>] [--json]
 ertangle dev stop [--cwd <dir>] [--json]
 
-# 跨 Agent 訊息與任務
-ertangle send <session-or-label> "訊息內容"        # 傳送訊息給目標 Agent
+# 跨 Agent 訊息、頻道與任務
+ertangle send --to <target> "訊息內容"             # 傳送訊息給目標 Agent (支援 project:target、--channel、--broadcast)
+ertangle subscribe <channels...>                   # 訂閱 #topic 匯流排頻道
+ertangle unsubscribe <channels...>                 # 取消訂閱 #topic 匯流排頻道
 ertangle inbox [--session <id>]                    # 讀取 Session 收件匣
 ertangle tasks                                     # 列出任務與相依性狀態
 ertangle task "任務標題" [--assignee <label>] [--depends-on <id>]
 ertangle task-update <id> --status <status>        # 更新任務狀態 (todo/doing/blocked/review/done)
+
+# Agent 技能管理
+ertangle skill install [targets...]                # 安裝內嵌的 ertangle-ade 技能 (省略目標時自動偵測，或指定 claude/agents/codex/opencode/all)
+ertangle skill uninstall [targets...]              # 從目標 Agent 目錄移除 ertangle-ade 技能
+ertangle skill show                                # 印出內嵌的 SKILL.md 內容
 
 # 成本、額度與事件重播
 ertangle quota [--json]                            # 查詢帳號額度與重置時間

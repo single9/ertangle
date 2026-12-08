@@ -26,19 +26,20 @@ Each agent communicates via its official, native structured interface without ex
 
 ---
 
-## MCP Collaboration Tools (16 Tools)
+## MCP Collaboration Tools (21 Tools, Role-Filtered)
 
-Every structured agent session is automatically injected with a stdio MCP server exposing **16 collaboration tools**:
+Every structured agent session is automatically injected with a stdio MCP server exposing up to **21 collaboration tools** (filtered by session role and agent kind so workers and non-Claude agents only receive the tools they need):
 
 | Category | Tool Name | Description |
 | --- | --- | --- |
-| **Self & Peers** | `ertangle_whoami`, `ertangle_peers` | Inspect own session ID, branch, worktree path, quotas, and peer agent details |
-| **Messaging** | `ertangle_send`, `ertangle_inbox`, `ertangle_wait`, `ertangle_ask` | Send direct/broadcast messages, non-blocking inbox reads, blocking wait, synchronous Q&A |
-| **Task Board** | `ertangle_task_list`, `ertangle_task_create`, `ertangle_task_update` | Create tasks, assign owners, specify `depends_on` prerequisites; pass `report` to `ertangle_task_update` (`done`/`blocked`) to atomically send `TASK_DONE` / `TASK_BLOCKED` to the parent session |
-| **Spawning & Output** | `ertangle_spawn`, `ertangle_artifact_share`, `ertangle_status` | Spawn sub-agents (supports `task_title` / `task_id` to atomically create or bind a board task), share artifacts (files, branches, diffs), broadcast status summaries |
-| **Interaction & Approval** | `ertangle_question`, `ertangle_approve` | Ask interactive single/multi-select questions, forward tool permission approvals |
+| **Self & Peers** | `ertangle_whoami`, `ertangle_peers` | Inspect own session ID, branch, worktree path, quotas, and peer sessions (scoped to current project by default; supports `all_projects`, `project`, and `limit`) |
+| **Messaging & Channels** | `ertangle_send`, `ertangle_inbox`, `ertangle_wait`, `ertangle_ask`, `ertangle_subscribe`, `ertangle_unsubscribe` | Send project-scoped or cross-project (`project:target`) direct/channel/broadcast messages, opt into `#topic` channels, non-blocking inbox reads, blocking wait, synchronous Q&A |
+| **Task Board** | `ertangle_task_list`, `ertangle_task_create`, `ertangle_task_update`, `ertangle_task_delete` | List (compact `detail_preview` by default; `include_detail: true` for full text), create, assign, delete tasks, specify `depends_on` prerequisites; pass `report` to `ertangle_task_update` (`done`/`blocked`) to atomically send `TASK_DONE` / `TASK_BLOCKED` to the parent session |
+| **Spawning & Output** | `ertangle_spawn`, `ertangle_artifact_share`, `ertangle_status`, `ertangle_shell_history` | Spawn sub-agents (supports `task_title` / `task_id` and `channels`), share artifacts (files, branches, diffs), broadcast status summaries, query recent user `!` / `!!` shell history |
+| **Interaction, Review & Approval** | `ertangle_question`, `ertangle_review_submit`, `ertangle_approve` | Ask interactive single/multi-select questions, submit structured code review verdicts (`approve` / `request_changes` / `comment`, Reviewer role), forward tool permission approvals (Claude Code only) |
 | **Git Operations** | `ertangle_diff`, `ertangle_merge` | Query branch diff vs. main (supports `stat_only`, `paths`, `max_lines`, and auto-folds giant lock/generated files), request worktree merge |
 
+- **Project-Scoped Bus & Topic Subscriptions**: `*`, `#topic`, and labels are scoped to the current project by default; use `project:target` (e.g., `other-repo:coordinator`, `other-repo:#topic`, `other-repo:*`) for cross-project delivery. `#topic` delivers only to sessions subscribed via `channels` on spawn or `ertangle_subscribe`.
 - **Unread Nudge on Idle**: Messages sent to busy agents are buffered without interrupting active turns; once idle, unread messages are consolidated into a single reminder.
 - **Task Dependencies**: Tasks created with `depends_on` stay `blocked` until all prerequisites are `done`, then automatically transition to `todo` and wake their assignee.
 - **Mailbox Fallback**: All messages are mirrored to `<repo>/.ertangle/mailbox/<session>.jsonl`.
@@ -86,12 +87,19 @@ ertangle dev start [--cwd <dir>] [--port <port>] [--timeout-secs <n>] [--json] [
 ertangle dev status [--cwd <dir>] [--json]
 ertangle dev stop [--cwd <dir>] [--json]
 
-# Cross-Agent Messaging & Tasks
-ertangle send <session-or-label> "message content" # Send message to target agent
+# Cross-Agent Messaging, Channels & Tasks
+ertangle send --to <target> "message content"      # Send message (supports project:target, --channel, --broadcast)
+ertangle subscribe <channels...>                   # Subscribe session to #topic bus channels
+ertangle unsubscribe <channels...>                 # Unsubscribe session from #topic bus channels
 ertangle inbox [--session <id>]                    # Read session inbox
 ertangle tasks                                     # List tasks and dependency states
 ertangle task "Task title" [--assignee <label>] [--depends-on <id>]
 ertangle task-update <id> --status <status>        # Update task status (todo/doing/blocked/review/done)
+
+# Agent Skills
+ertangle skill install [targets...]                # Install built-in ertangle-ade skill (auto-detects or claude/agents/codex/opencode/all)
+ertangle skill uninstall [targets...]              # Uninstall ertangle-ade skill from target agent directories
+ertangle skill show                                # Print embedded SKILL.md
 
 # Cost, Quota & Event Replay
 ertangle quota [--json]                            # Query account quotas and reset times
