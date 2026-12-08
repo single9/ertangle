@@ -631,7 +631,7 @@ impl Item {
             Item::TokenHints => tr!("在協作說明附上減少回合數與輸出長度的省 token 守則。"),
             Item::AutoCompact => tr!("當對話上下文用量達到門檻且 session 閒置時，自動觸發 compact。"),
             Item::AutoCompactMidTurn => tr!(
-                "單一回合中上下文就超過門檻時，請 agent 先 commit 並結束回合，閒置後自動 compact 再接續任務。"
+                "單一回合中上下文就超過門檻時，請 Claude session 先 commit 並結束回合，閒置後自動 compact 再接續任務 (ACP agent 已有原生 compact，不受影響)。"
             ),
             Item::AutoCompactThreshold => tr!("觸發自動 compact 的上下文使用率百分比 (預設 85%)。"),
             Item::AutoCompactMaxTokens => tr!(

@@ -50,12 +50,17 @@ pub(crate) fn should_compact(
 
 /// Determines whether a busy session should receive the mid-turn checkpoint prompt (pure function).
 /// `already_handled` is true when the session is already compacting or was nudged this turn.
+/// Limited to Claude stream-json sessions: ACP agents compact natively and may reject prompts mid-turn,
+/// and PTY sessions would get the text typed into the terminal.
 pub(crate) fn should_checkpoint(
     s: &ertangle_core::Session,
     cfg: &config::AutoCompactCfg,
     already_handled: bool,
 ) -> bool {
     if !cfg.enabled() || !cfg.mid_turn() || already_handled {
+        return false;
+    }
+    if s.kind != ertangle_core::AgentKind::ClaudeCode || s.transport == "pty" {
         return false;
     }
     if s.status != SessionStatus::Busy || s.over_budget || !supports_compact(s) {
@@ -283,6 +288,13 @@ mod tests {
             &cfg,
             true
         ));
+        let mut acp = session(90, Some(100), &["compact"], busy);
+        acp.kind = ertangle_core::AgentKind::Antigravity;
+        acp.transport = "acp".into();
+        assert!(!should_checkpoint(&acp, &cfg, false));
+        let mut pty = session(90, Some(100), &["compact"], busy);
+        pty.transport = "pty".into();
+        assert!(!should_checkpoint(&pty, &cfg, false));
         let mut over = session(90, Some(100), &["compact"], busy);
         over.over_budget = true;
         assert!(!should_checkpoint(&over, &cfg, false));

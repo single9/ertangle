@@ -5412,7 +5412,7 @@ msgid "當對話上下文用量達到門檻且 session 閒置時，自動觸發 
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "單一回合中上下文就超過門檻時，請 agent 先 commit 並結束回合，閒置後自動 compact 再接續任務。"
+msgid "單一回合中上下文就超過門檻時，請 Claude session 先 commit 並結束回合，閒置後自動 compact 再接續任務 (ACP agent 已有原生 compact，不受影響)。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

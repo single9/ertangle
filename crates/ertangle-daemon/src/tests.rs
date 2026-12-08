@@ -3384,6 +3384,16 @@ fn auto_compact_sends_once_when_idle_over_threshold_then_skips_its_own_turn() {
 }
 
 fn checkpoint_session(shared: &Arc<Shared>, ctl: &MockCtl, dir: &std::path::Path, cmds: &[&str]) {
+    checkpoint_session_of(shared, ctl, dir, cmds, ertangle_core::AgentKind::ClaudeCode);
+}
+
+fn checkpoint_session_of(
+    shared: &Arc<Shared>,
+    ctl: &MockCtl,
+    dir: &std::path::Path,
+    cmds: &[&str],
+    kind: ertangle_core::AgentKind,
+) {
     add_session(
         shared,
         "ses_cp",
@@ -3392,6 +3402,9 @@ fn checkpoint_session(shared: &Arc<Shared>, ctl: &MockCtl, dir: &std::path::Path
         ctl.as_ctl(),
         dir,
     );
+    if let Some(sess) = lock(&shared.inner).state.sessions.get_mut("ses_cp") {
+        sess.kind = kind;
+    }
     shared.emit(Event::SessionCommands {
         session: "ses_cp".into(),
         commands: cmds.iter().map(|c| c.to_string()).collect(),
@@ -3461,6 +3474,23 @@ fn mid_turn_checkpoint_skips_agents_without_compact_command() {
     let dir = temp_cwd();
     let ctl = MockCtl::default();
     checkpoint_session(&shared, &ctl, &dir, &["model"]);
+    ingest_context(&shared, 95_000);
+    assert!(ctl.inputs().is_empty());
+    assert!(lock(&shared.inner).checkpoint_nudged.is_empty());
+}
+
+#[test]
+fn mid_turn_checkpoint_skips_acp_agents() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    let ctl = MockCtl::default();
+    checkpoint_session_of(
+        &shared,
+        &ctl,
+        &dir,
+        &["compact"],
+        ertangle_core::AgentKind::Antigravity,
+    );
     ingest_context(&shared, 95_000);
     assert!(ctl.inputs().is_empty());
     assert!(lock(&shared.inner).checkpoint_nudged.is_empty());

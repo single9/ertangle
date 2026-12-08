@@ -5431,8 +5431,8 @@ msgid "當對話上下文用量達到門檻且 session 閒置時，自動觸發 
 msgstr "Automatically compact idle sessions when context usage reaches the threshold."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "單一回合中上下文就超過門檻時，請 agent 先 commit 並結束回合，閒置後自動 compact 再接續任務。"
-msgstr "When context crosses the threshold within a single turn, ask the agent to commit and end its turn, then auto-compact at idle and resume the task."
+msgid "單一回合中上下文就超過門檻時，請 Claude session 先 commit 並結束回合，閒置後自動 compact 再接續任務 (ACP agent 已有原生 compact，不受影響)。"
+msgstr "When context crosses the threshold within a single turn, ask the Claude session to commit and end its turn, then auto-compact at idle and resume the task (ACP agents compact natively and are unaffected)."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "觸發自動 compact 的上下文使用率百分比 (預設 85%)。"
