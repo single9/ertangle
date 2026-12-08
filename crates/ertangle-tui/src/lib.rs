@@ -225,6 +225,21 @@ fn setup_terminal() -> Result<Terminal<CrosstermBackend<io::Stdout>>> {
     Ok(Terminal::new(backend)?)
 }
 
+/// Clears the whole screen and resets ratatui's diff baseline so the next `draw` repaints every cell.
+///
+/// Unlike `Terminal::clear`, this never queries the cursor position (CSI 6n): crossterm waits up to
+/// 2 s for that reply and swallows pending input meanwhile, which stalls the UI on terminals that
+/// don't answer DSR.
+fn force_full_repaint(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<()> {
+    execute!(
+        terminal.backend_mut(),
+        crossterm::terminal::Clear(crossterm::terminal::ClearType::All)
+    )?;
+    // The current buffer is already blank after the last draw; swapping makes it the diff baseline.
+    terminal.swap_buffers();
+    Ok(())
+}
+
 fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> Result<()> {
     let backend = terminal.backend_mut();
     if std::env::var_os("TMUX").is_some() {
@@ -445,7 +460,7 @@ fn event_loop(
                 crossterm::terminal::BeginSynchronizedUpdate
             );
             let clear_res = if needs_clear {
-                terminal.clear()
+                force_full_repaint(terminal)
             } else {
                 Ok(())
             };
