@@ -2,6 +2,8 @@
 
 Priority: P2    Scope: `ertangle-tui`    Depends on: T59
 
+Status: done
+
 ## Problem
 
 1. Command-line autocomplete only completes the top-level verb. After typing a space,

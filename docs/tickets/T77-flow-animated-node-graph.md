@@ -1,6 +1,6 @@
 # T77 — Animated node graph for the Flow view
 
-Status: ready-for-agent
+Status: done
 
 Priority: P3　Scope: `ertangle-tui`　Depends on: T76
 

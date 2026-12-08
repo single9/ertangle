@@ -2,7 +2,7 @@
 
 Priority: P3　Scope: contributor documentation　Depends on: —
 
-Status: needs-triage
+Status: done
 
 ## Problem
 

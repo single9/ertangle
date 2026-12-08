@@ -59,31 +59,31 @@
 | [T52](T52-sast-security-hardening.md) | SAST 靜態安全分析修復 (WebSocket 長度上限、常數時間比對、Web 檔案存取隔離、DOM XSS 與暫存檔安全) (已完成) | P1 | — |
 | [T53](T53-agent-scoped-quota-warn.md) | 額度警告 (`QUOTA_WARN` / `QUOTA_NOTICE`) 依 Agent 種類精準分發與明確化訊息語意 (已完成) | P2 | T38, T46 |
 | [T54](T54-codex-model-list-pipe-deadlock.md) | 修復 Codex 模型清單因 stdout pipe 阻塞而空白 (已完成) | P1 | — |
-| [T55](T55-rust-clean-code-conventions.md) | 建立 Rust 程式寫作慣例並減少 production unwrap 與 unsafe | P2 | — |
-| [T56](T56-selectable-merge-strategy.md) | 讓使用者選擇 worktree 合併策略 (merge / squash / rebase) | P2 | — |
-| [T57](T57-rename-to-ertangle.md) | 專案改名：termade → ertangle (ER=EPR) | P1 | — |
-| [T58](T58-resume-picker-scope-and-parent.md) | Scope tabs and parent context in the session resume picker | P2 | — |
-| [T59](T59-open-project-from-any-directory.md) | Open a project from any directory instead of starting ertangle inside it | P2 | — |
-| [T60](T60-english-first-convention.md) | Adopt English-first tickets and code comments | P3 | — |
-| [T61](T61-gemma-comment-translation.md) | Translate legacy code comments to English with gemma4:std | P3 | T60 |
-| [T62](T62-question-tool-support-for-all-agents.md) | Render interactive question tool calls for every agent | P1 | — |
-| [T63](T63-complete-question-tool-coverage.md) | Complete question tool coverage (web, Claude native, multi-question) | P1 | T62 |
-| [T64](T64-web-question-banner-visibility.md) | Show the web question banner outside tab views | P1 | T63 |
-| [T65](T65-web-question-card-usability.md) | Make the web pending-question card usable | P1 | T64 |
-| [T66](T66-tui-question-picker-usability.md) | Make the TUI question picker usable | P1 | T63 |
-| [T67](T67-tui-question-auto-open.md) | Auto-open the TUI question picker, docked above the input | P1 | T66 |
-| [T68](T68-web-image-attachments.md) | Send images with prompts from the web UI | P2 | T65 |
-| [T69](T69-daemon-restart.md) | Daemon restart that keeps sessions resumable | P2 | — |
-| [T70](T70-inbox-cursor-and-dead-assignee.md) | Persist inbox cursors; warn on dead task assignee | P2 | — |
-| [T71](T71-web-review-question-stale.md) | Web: question card stays in Review after answering | P1 | — |
-| [T72](T72-tui-picker-remote-resolve-and-editing.md) | TUI picker: close on remote answer, editable custom answer | P1 | — |
-| [T73](T73-session-cleanup.md) | Session cleanup: auto-archive merged workers, retention, prune | P2 | — |
-| [T79](T79-antigravity-quota-pools.md) | Antigravity multi-model quota false positive | P1 | T51, T53 |
-| [T74](T74-shell-exec-and-web-commands.md) | Shell command execution in session cwd + web command palette | P2 | — |
-| [T75](T75-thinking-display-without-emoji.md) | Emoji-free animated thinking display with folded preview | P2 | — |
-| [T76](T76-tui-session-flow-dashboard.md) | TUI session flow dashboard: live session status and message flow | P3 | — |
-| [T77](T77-flow-animated-node-graph.md) | Animated node graph for the Flow view | P3 | T76 |
-| [T78](T78-command-autocomplete-and-project-folder-picker.md) | Subcommand autocomplete, local folder picker for projects, Space P shortcut | P2 | T59 |
+| [T55](T55-rust-clean-code-conventions.md) | 建立 Rust 程式寫作慣例並減少 production unwrap 與 unsafe (已完成) | P2 | — |
+| [T56](T56-selectable-merge-strategy.md) | 讓使用者選擇 worktree 合併策略 (merge / squash / rebase) (已完成) | P2 | — |
+| [T57](T57-rename-to-ertangle.md) | 專案改名：termade → ertangle (ER=EPR) (已完成) | P1 | — |
+| [T58](T58-resume-picker-scope-and-parent.md) | Scope tabs and parent context in the session resume picker (已完成) | P2 | — |
+| [T59](T59-open-project-from-any-directory.md) | Open a project from any directory instead of starting ertangle inside it (已完成) | P2 | — |
+| [T60](T60-english-first-convention.md) | Adopt English-first tickets and code comments (已完成) | P3 | — |
+| [T61](T61-gemma-comment-translation.md) | Translate legacy code comments to English with gemma4:std (已完成) | P3 | T60 |
+| [T62](T62-question-tool-support-for-all-agents.md) | Render interactive question tool calls for every agent (已完成) | P1 | — |
+| [T63](T63-complete-question-tool-coverage.md) | Complete question tool coverage (web, Claude native, multi-question) (已完成) | P1 | T62 |
+| [T64](T64-web-question-banner-visibility.md) | Show the web question banner outside tab views (已完成) | P1 | T63 |
+| [T65](T65-web-question-card-usability.md) | Make the web pending-question card usable (已完成) | P1 | T64 |
+| [T66](T66-tui-question-picker-usability.md) | Make the TUI question picker usable (已完成) | P1 | T63 |
+| [T67](T67-tui-question-auto-open.md) | Auto-open the TUI question picker, docked above the input (已完成) | P1 | T66 |
+| [T68](T68-web-image-attachments.md) | Send images with prompts from the web UI (已完成) | P2 | T65 |
+| [T69](T69-daemon-restart.md) | Daemon restart that keeps sessions resumable (已完成) | P2 | — |
+| [T70](T70-inbox-cursor-and-dead-assignee.md) | Persist inbox cursors; warn on dead task assignee (已完成) | P2 | — |
+| [T71](T71-web-review-question-stale.md) | Web: question card stays in Review after answering (已完成) | P1 | — |
+| [T72](T72-tui-picker-remote-resolve-and-editing.md) | TUI picker: close on remote answer, editable custom answer (已完成) | P1 | — |
+| [T73](T73-session-cleanup.md) | Session cleanup: auto-archive merged workers, retention, prune (已完成) | P2 | — |
+| [T79](T79-antigravity-quota-pools.md) | Antigravity multi-model quota false positive (已完成) | P1 | T51, T53 |
+| [T74](T74-shell-exec-and-web-commands.md) | Shell command execution in session cwd + web command palette (已完成) | P2 | — |
+| [T75](T75-thinking-display-without-emoji.md) | Emoji-free animated thinking display with folded preview (已完成) | P2 | — |
+| [T76](T76-tui-session-flow-dashboard.md) | TUI session flow dashboard: live session status and message flow (已完成) | P3 | — |
+| [T77](T77-flow-animated-node-graph.md) | Animated node graph for the Flow view (已完成) | P3 | T76 |
+| [T78](T78-command-autocomplete-and-project-folder-picker.md) | Subcommand autocomplete, local folder picker for projects, Space P shortcut (已完成) | P2 | T59 |
 | [T80](T80-dead-peer-message-delivery.md) | Prevent silent delivery to quota-exhausted peers (已完成) | P1 | T24 |
 | [T81](T81-quota-reached-reset-stale.md) | Stale `Quota::reached` after rate-limit window resets (已完成) | P1 | — |
 | [T82](T82-tui-right-pane-flow-graph.md) | Replace right-pane Bus display with live Agent/Session Flow graph (已完成) | P2 | T77 |

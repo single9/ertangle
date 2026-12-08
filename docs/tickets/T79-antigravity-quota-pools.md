@@ -1,6 +1,6 @@
 # T79: Antigravity multi-model quota false positive
 
-Status: ready-for-human
+Status: done
 
 ## Problem
 

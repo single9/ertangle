@@ -1,6 +1,6 @@
 # T76 — TUI session flow dashboard
 
-Status: ready-for-agent
+Status: done
 
 Priority: P3　Scope: `ertangle-tui` (plus i18n catalogs)　Depends on: —
 

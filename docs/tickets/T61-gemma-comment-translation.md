@@ -2,7 +2,7 @@
 
 Priority: P3　Scope: all Rust crates and `src/`　Depends on: T60
 
-Status: needs-triage
+Status: done
 
 ## Problem
 

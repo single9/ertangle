@@ -2,7 +2,7 @@
 
 Priority: P2　Scope: `ertangle-tui`, `ertangle` CLI　Depends on: —
 
-Status: needs-triage
+Status: done
 
 ## Problem
 
