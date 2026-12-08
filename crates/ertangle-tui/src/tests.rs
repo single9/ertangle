@@ -6438,6 +6438,19 @@ fn project_picker_searches_local_paths_and_opens_directly() {
     assert!(app.picker.is_none());
     assert_eq!(app.active_project, fresh.canonicalize().unwrap());
 
+    // Invalid typed path keeps PickStage::Project open and reports an error.
+    app.active_project = tmp.clone();
+    crate::menu::start_project_picker(&mut app);
+    for c in "/nonexistent_ertangle_path_xyz".chars() {
+        key(&mut app, &mut w, KeyCode::Char(c));
+    }
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert!(matches!(
+        app.picker.as_ref().map(|p| &p.stage),
+        Some(crate::menu::PickStage::Project)
+    ));
+    key(&mut app, &mut w, KeyCode::Esc);
+
     // Ctrl-B in PickStage::Project switches into the folder browser.
     app.active_project = tmp.clone();
     crate::menu::start_project_picker(&mut app);

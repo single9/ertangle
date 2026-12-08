@@ -451,6 +451,7 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Expand leading `~` or `~/` to the user's home directory.
 pub(crate) fn expand_tilde_path(raw: &str) -> PathBuf {
     if raw == "~" {
         home_dir().unwrap_or_else(|| PathBuf::from(raw))
@@ -507,9 +508,26 @@ fn refresh_directory_items(p: &mut Picker) {
         .collect();
 }
 
+fn resolve_dir_target(current: &Path, raw: &str) -> PathBuf {
+    let cand = expand_tilde_path(raw);
+    if cand.is_absolute() {
+        cand
+    } else {
+        current.join(cand)
+    }
+}
+
+fn parent_dir(current: &Path) -> PathBuf {
+    current
+        .parent()
+        .filter(|parent| *parent != current)
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| current.to_path_buf())
+}
+
 /// Refresh `Picker::items` for `PickStage::Project` based on the current filter.
-/// Known projects are scored first; when typing a path (`/`, `~`, `./`, `../`, or containing `/`)
-/// or when no known project matches, local directory suggestions are appended.
+/// Known projects are scored first for non-path queries; when typing a path (`/`, `~`, `..`)
+/// an exact typed directory is prioritized first and local directory suggestions are appended.
 fn refresh_project_items(p: &mut Picker) {
     if !matches!(p.stage, PickStage::Project) {
         return;
@@ -519,12 +537,23 @@ fn refresh_project_items(p: &mut Picker) {
         p.items = p.base_items.clone();
         return;
     }
-    let is_path_query = f.starts_with('/')
-        || f.starts_with('~')
-        || f.starts_with("./")
-        || f.starts_with("../")
-        || f == ".."
-        || f.contains('/');
+    let is_path_query = f.starts_with('~') || f == ".." || f.contains('/');
+
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let resolved_typed = resolve_dir_target(&p.search_root, f);
+    if is_path_query && resolved_typed.is_dir() {
+        let key = resolved_typed
+            .to_string_lossy()
+            .trim_end_matches('/')
+            .to_string();
+        if seen.insert(key) {
+            out.push((
+                format!("+ {}/", f.trim_end_matches('/')),
+                resolved_typed.to_string_lossy().to_string(),
+            ));
+        }
+    }
 
     let mut scored: Vec<(i32, &(String, String))> = p
         .base_items
@@ -541,32 +570,13 @@ fn refresh_project_items(p: &mut Picker) {
         .collect();
     scored.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
 
-    let mut out: Vec<(String, String)> = Vec::with_capacity(scored.len() + 16);
-    let mut seen = std::collections::HashSet::new();
     for (_, (label, value)) in scored {
-        seen.insert(value.trim_end_matches('/').to_string());
-        out.push((label.clone(), value.clone()));
+        if seen.insert(value.trim_end_matches('/').to_string()) {
+            out.push((label.clone(), value.clone()));
+        }
     }
 
     if is_path_query || out.is_empty() {
-        let typed = expand_tilde_path(f);
-        let resolved_typed = if typed.is_absolute() {
-            typed
-        } else {
-            p.search_root.join(typed)
-        };
-        if is_path_query && resolved_typed.is_dir() {
-            let key = resolved_typed
-                .to_string_lossy()
-                .trim_end_matches('/')
-                .to_string();
-            if seen.insert(key) {
-                out.push((
-                    format!("+ {}/", f.trim_end_matches('/')),
-                    resolved_typed.to_string_lossy().to_string(),
-                ));
-            }
-        }
         for (disp, resolved) in crate::attach::directory_suggestions(&p.search_root, f, 30) {
             let key = resolved.trim_end_matches('/').to_string();
             if seen.insert(key) {
@@ -2397,19 +2407,9 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                             app.status = tr!("找不到家目錄");
                         }
                     } else if value == PARENT_VALUE {
-                        let parent = current
-                            .parent()
-                            .filter(|parent| *parent != current.as_path())
-                            .map(Path::to_path_buf)
-                            .unwrap_or(current);
-                        start_directory_picker(app, parent);
+                        start_directory_picker(app, parent_dir(&current));
                     } else if !value.is_empty() && value != SELECT_VALUE {
-                        let cand = PathBuf::from(&value);
-                        let target = if cand.is_absolute() {
-                            cand
-                        } else {
-                            current.join(cand)
-                        };
+                        let target = resolve_dir_target(&current, &value);
                         if target.is_dir() {
                             start_directory_picker(app, target);
                         }
@@ -2807,26 +2807,35 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                     } else {
                         None
                     };
-                    app.picker = None;
-                    app.mode = Mode::Normal;
                     match chosen_path {
-                        Some(target) if target == ALL_PROJECTS_VALUE => switch_to_all_projects(app),
+                        Some(target) if target == ALL_PROJECTS_VALUE => {
+                            app.picker = None;
+                            app.mode = Mode::Normal;
+                            switch_to_all_projects(app);
+                        }
                         Some(target) => {
                             let target_path = expand_tilde_path(&target);
                             match app.set_active_project(&target_path) {
                                 Ok(()) => {
+                                    app.picker = None;
+                                    app.mode = Mode::Normal;
                                     app.sidebar_focus = None;
                                     app.clamp_selection();
                                 }
                                 // Listed roots may live on another host and not exist locally.
                                 Err(_) if from_list => {
+                                    app.picker = None;
+                                    app.mode = Mode::Normal;
                                     let name = crate::app::project_name(&target, &[]);
                                     app.switch_to_project_root(&target, &name);
                                 }
                                 Err(err) => app.status = err,
                             }
                         }
-                        None => {}
+                        None => {
+                            app.picker = None;
+                            app.mode = Mode::Normal;
+                        }
                     }
                 }
                 PickStage::Directory { current } => {
@@ -2837,30 +2846,15 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                             None => app.status = tr!("找不到家目錄"),
                         }
                     } else if custom == ".." || value == PARENT_VALUE {
-                        let parent = current
-                            .parent()
-                            .filter(|parent| *parent != current.as_path())
-                            .map(Path::to_path_buf)
-                            .unwrap_or(current);
-                        start_directory_picker(app, parent);
+                        start_directory_picker(app, parent_dir(&current));
                     } else {
                         let target =
                             if value == SELECT_VALUE || (value.is_empty() && custom.is_empty()) {
                                 Some(current)
                             } else if !value.is_empty() {
-                                let cand = PathBuf::from(&value);
-                                Some(if cand.is_absolute() {
-                                    cand
-                                } else {
-                                    current.join(cand)
-                                })
+                                Some(resolve_dir_target(&current, &value))
                             } else {
-                                let expanded = expand_tilde_path(&custom);
-                                let cand = if expanded.is_absolute() {
-                                    expanded
-                                } else {
-                                    current.join(expanded)
-                                };
+                                let cand = resolve_dir_target(&current, &custom);
                                 if cand.is_dir() {
                                     Some(cand)
                                 } else {

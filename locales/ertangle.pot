@@ -3922,7 +3922,7 @@ msgid "顯示 Web 版網址與 QR Code"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "切換專案 (:project open)；Space p 或 :project browse 瀏覽資料夾開啟新專案"
+msgid "開啟專案選擇器 (:project open，支援搜尋路徑與 Ctrl-B 瀏覽)；Space p 直接瀏覽資料夾"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -4154,7 +4154,7 @@ msgid "接續已結束的 session (選擇器中 Tab 切換範圍)；可接 promp
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "切換專案範圍 (here|all)；:project open <路徑> 開啟專案 (省略開專案清單)；:project browse 瀏覽資料夾"
+msgid "切換專案範圍 (here|all)；:project open [路徑] 開啟或搜尋專案；:project browse 瀏覽資料夾 (Enter 開啟、Tab 進入)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs

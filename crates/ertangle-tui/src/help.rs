@@ -28,7 +28,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Space w", tr_noop!("顯示 Web 版網址與 QR Code")),
             (
                 "Space P",
-                tr_noop!("切換專案 (:project open)；Space p 或 :project browse 瀏覽資料夾開啟新專案"),
+                tr_noop!("開啟專案選擇器 (:project open，支援搜尋路徑與 Ctrl-B 瀏覽)；Space p 直接瀏覽資料夾"),
             ),
             ("q / Q", tr_noop!("離開 (保留 daemon)／關閉 daemon 並離開")),
         ],
@@ -147,7 +147,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 ":project :scope",
-                tr_noop!("切換專案範圍 (here|all)；:project open <路徑> 開啟專案 (省略開專案清單)；:project browse 瀏覽資料夾"),
+                tr_noop!("切換專案範圍 (here|all)；:project open [路徑] 開啟或搜尋專案；:project browse 瀏覽資料夾 (Enter 開啟、Tab 進入)"),
             ),
             (":rm :clean", tr_noop!("移除選取的 session／清除所有已結束的 session (含 worktree)")),
             (":copy [N]", tr_noop!("複製內容；Transcript 可指定第 N 則訊息 (預設最新)")),
