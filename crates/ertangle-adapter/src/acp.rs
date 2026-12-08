@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -193,6 +193,9 @@ struct Conn {
     last_ctx_used: Mutex<Option<u64>>,
     /// Whether explicit usage was already recorded in the current `session/prompt` turn.
     explicit_usage_seen: AtomicBool,
+    /// Input tokens accumulated via `usage_update` context fallback in the current turn
+    /// (reconciled if the turn's `session/prompt` result later returns explicit `usage`).
+    turn_ctx_fallback_tokens: AtomicU64,
     /// Permission policy: directly auto-approved by adapter when `Auto` / `Bypass`.
     tx: Sender<AgentEvent>,
 }
@@ -279,6 +282,7 @@ impl Conn {
             .unwrap_or_else(|e| e.into_inner())
             .begin(Instant::now());
         self.explicit_usage_seen.store(false, Ordering::SeqCst);
+        self.turn_ctx_fallback_tokens.store(0, Ordering::SeqCst);
         self.emit(AgentEvent::Status(SessionStatus::Busy));
         let res = self.call(
             "session/prompt",
@@ -407,7 +411,20 @@ impl Conn {
         if !self.explicit_usage_seen.load(Ordering::SeqCst) {
             if let Some((in_tok, out_tok, usd)) = extract_acp_usage(val) {
                 self.explicit_usage_seen.store(true, Ordering::SeqCst);
-                self.add_cost(in_tok, out_tok, usd);
+                let fallback = self.turn_ctx_fallback_tokens.swap(0, Ordering::SeqCst);
+                let updated = {
+                    let mut cost = self.cost.lock().unwrap_or_else(|e| e.into_inner());
+                    cost.input_tokens = cost
+                        .input_tokens
+                        .saturating_sub(fallback)
+                        .saturating_add(in_tok);
+                    cost.output_tokens = cost.output_tokens.saturating_add(out_tok);
+                    if usd.is_finite() && usd > 0.0 {
+                        cost.usd += usd;
+                    }
+                    *cost
+                };
+                self.emit(AgentEvent::Cost(updated));
             }
         }
     }
@@ -455,6 +472,7 @@ impl Conn {
                         };
                         if should_add {
                             // Accumulate context step as input tokens while keeping usd = 0.0 when unreported.
+                            self.turn_ctx_fallback_tokens.fetch_add(u, Ordering::SeqCst);
                             self.add_cost(u, 0, 0.0);
                         }
                     }
@@ -1303,6 +1321,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         cost: Mutex::new(ertangle_core::Cost::default()),
         last_ctx_used: Mutex::new(None),
         explicit_usage_seen: AtomicBool::new(false),
+        turn_ctx_fallback_tokens: AtomicU64::new(0),
         tx: tx.clone(),
     });
 
@@ -1726,6 +1745,7 @@ mod model_tests {
             cost: Mutex::new(ertangle_core::Cost::default()),
             last_ctx_used: Mutex::new(None),
             explicit_usage_seen: AtomicBool::new(false),
+            turn_ctx_fallback_tokens: AtomicU64::new(0),
             tx,
         };
         (conn, rx, child)
@@ -2546,5 +2566,39 @@ mod rate_limit_tests {
         assert_eq!(costs[0].input_tokens, 4000);
         assert_eq!(costs[0].output_tokens, 200);
         assert_eq!(costs[0].usd, 0.0);
+    }
+
+    #[test]
+    fn record_prompt_usage_reconciles_context_fallback_without_double_counting() {
+        let (conn, rx, mut child) = super::model_tests::test_conn();
+
+        // Mid-turn usage_update with context only (no explicit usage) -> fallback accumulates 5000
+        conn.on_update(&json!({
+            "params": {
+                "update": {
+                    "sessionUpdate": "usage_update",
+                    "used": 5000,
+                    "size": 200_000
+                }
+            }
+        }));
+        // Turn-end session/prompt carries authoritative explicit usage -> replaces fallback
+        conn.record_prompt_usage(&json!({
+            "usage": { "inputTokens": 4800, "outputTokens": 250 }
+        }));
+
+        let _ = child.kill();
+        let _ = child.wait();
+        let costs: Vec<_> = rx
+            .try_iter()
+            .filter_map(|ev| match ev {
+                AgentEvent::Cost(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(costs.len(), 2);
+        assert_eq!(costs[0].input_tokens, 5000);
+        assert_eq!(costs[1].input_tokens, 4800);
+        assert_eq!(costs[1].output_tokens, 250);
     }
 }
