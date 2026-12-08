@@ -1658,6 +1658,16 @@ mod tests {
         assert!(!INDEX_HTML.contains("navigator.clipboard.writeText(currentFileActionPath"));
     }
 
+    #[test]
+    fn web_state_updates_guard_against_prototype_pollution() {
+        assert!(INDEX_HTML.contains("function isSafeKey(k)"));
+        assert!(INDEX_HTML.contains("Object.prototype.hasOwnProperty.call(map, key)"));
+        assert!(INDEX_HTML.contains("function getOwn(map, key)"));
+        assert!(INDEX_HTML.contains("function setOwn(map, key, value)"));
+        assert!(!INDEX_HTML.contains("state.sessions[event."));
+        assert!(!INDEX_HTML.contains("state.sessions[sessionId].status"));
+    }
+
     mod hex {
         pub fn encode(bytes: [u8; 20]) -> String {
             bytes.iter().map(|b| format!("{b:02x}")).collect()

@@ -2890,12 +2890,37 @@
       }
     }
 
+    function isSafeKey(k) {
+      return typeof k === "string" && k.length > 0 && k !== "__proto__" && k !== "constructor" && k !== "prototype";
+    }
+
+    function getOwn(map, key) {
+      return (map && isSafeKey(key) && Object.prototype.hasOwnProperty.call(map, key)) ? map[key] : null;
+    }
+
+    function setOwn(map, key, value) {
+      if (map && isSafeKey(key)) map[key] = value;
+    }
+
+    function delOwn(map, key) {
+      if (map && isSafeKey(key)) delete map[key];
+    }
+
+    function getOrCreateTranscript(sessionId) {
+      if (!isSafeKey(sessionId)) return null;
+      if (!Object.prototype.hasOwnProperty.call(state.transcripts, sessionId)) {
+        state.transcripts[sessionId] = [];
+      }
+      return state.transcripts[sessionId];
+    }
+
     function resumeIfNoPendingPrompts(sessionId) {
       const hasPending =
         Object.values(state.pending_permissions || {}).some((p) => p.session === sessionId) ||
         Object.values(state.pending_questions || {}).some((q) => q.session === sessionId);
-      if (!hasPending && state.sessions[sessionId]?.status === "waiting_approval") {
-        state.sessions[sessionId].status = "busy";
+      const sess = getOwn(state.sessions, sessionId);
+      if (!hasPending && sess?.status === "waiting_approval") {
+        sess.status = "busy";
       }
     }
 
@@ -2949,15 +2974,17 @@
       const kind = event.kind;
 
       if (kind === "session_started") {
-        if (state.archived_sessions) delete state.archived_sessions[event.session.id];
-        state.sessions[event.session.id] = event.session;
-        if (!state.transcripts[event.session.id]) state.transcripts[event.session.id] = [];
+        const sid = event.session?.id;
+        if (!isSafeKey(sid)) return;
+        delOwn(state.archived_sessions, sid);
+        setOwn(state.sessions, sid, event.session);
+        getOrCreateTranscript(sid);
         if (pendingSelectSpawned && !event.session.parent) {
           pendingSelectSpawned = false;
-          activeSession = event.session.id;
+          activeSession = sid;
         }
       } else if (kind === "session_status") {
-        const x = state.sessions[event.session];
+        const x = getOwn(state.sessions, event.session);
         if (x) {
           x.status = event.status;
           if (["exited", "failed"].includes(event.status)) {
@@ -2968,15 +2995,16 @@
           if (event.status !== "busy" && event.status !== "waiting_approval") x.active_tools = [];
         }
       } else if (kind === "session_bg_procs") {
-        if (state.sessions[event.session]) state.sessions[event.session].bg_procs = event.procs || [];
+        const x = getOwn(state.sessions, event.session);
+        if (x) x.bg_procs = event.procs || [];
       } else if (kind === "session_context") {
-        const x = state.sessions[event.session];
+        const x = getOwn(state.sessions, event.session);
         if (x) {
           const old = x.context || {};
           x.context = { used: event.used === 0 ? (old.used || 0) : event.used, window: event.window != null ? event.window : old.window };
         }
       } else if (kind === "session_limited") {
-        const x = state.sessions[event.session];
+        const x = getOwn(state.sessions, event.session);
         if (x) {
           x.status = "failed";
           x.active_tools = [];
@@ -2984,125 +3012,122 @@
           x.ended_ms = x.ended_ms || record.ts || Date.now();
         }
       } else if (kind === "session_exited") {
-        const x = state.sessions[event.session];
+        const x = getOwn(state.sessions, event.session);
         if (x) {
           if (isLive(x)) x.status = "exited";
           x.active_tools = [];
           x.ended_ms = x.ended_ms || record.ts || Date.now();
         }
       } else if (kind === "session_over_budget") {
-        if (state.sessions[event.session]) state.sessions[event.session].over_budget = true;
+        const x = getOwn(state.sessions, event.session);
+        if (x) x.over_budget = true;
       } else if (kind === "session_budget") {
-        const x = state.sessions[event.session];
+        const x = getOwn(state.sessions, event.session);
         if (x) { x.budget_usd = event.budget_usd; x.over_budget = false; }
       } else if (kind === "session_label") {
-        if (state.sessions[event.session]) state.sessions[event.session].label = event.label;
+        const x = getOwn(state.sessions, event.session);
+        if (x) x.label = event.label;
       } else if (kind === "session_handed_off") {
-        if (state.sessions[event.from]) state.sessions[event.from].handed_off_to = event.to;
+        const x = getOwn(state.sessions, event.from);
+        if (x) x.handed_off_to = event.to;
       } else if (kind === "queue_changed") {
-        if (event.items && event.items.length) state.queues[event.session] = event.items;
-        else delete state.queues[event.session];
+        if (event.items && event.items.length) setOwn(state.queues, event.session, event.items);
+        else delOwn(state.queues, event.session);
       } else if (kind === "bus_message") {
         if (!state.messages) state.messages = [];
         state.messages.push(event.message);
         while (state.messages.length > 200) state.messages.shift();
       } else if (kind === "session_model") {
-        if (state.sessions[event.session]) {
-          state.sessions[event.session].model = event.model;
-        }
+        const x = getOwn(state.sessions, event.session);
+        if (x) x.model = event.model;
       } else if (kind === "session_effort") {
-        if (state.sessions[event.session]) {
-          state.sessions[event.session].effort = event.effort;
-        }
+        const x = getOwn(state.sessions, event.session);
+        if (x) x.effort = event.effort;
       } else if (kind === "session_native_id") {
-        if (state.sessions[event.session]) {
-          state.sessions[event.session].native_id = event.native_id;
-        }
+        const x = getOwn(state.sessions, event.session);
+        if (x) x.native_id = event.native_id;
       } else if (kind === "session_commands") {
-        if (state.sessions[event.session]) {
-          state.sessions[event.session].slash_commands = event.commands || [];
-        }
+        const x = getOwn(state.sessions, event.session);
+        if (x) x.slash_commands = event.commands || [];
       } else if (kind === "session_note") {
-        if (state.sessions[event.session]) {
-          state.sessions[event.session].status_note = event.note;
-        }
+        const x = getOwn(state.sessions, event.session);
+        if (x) x.status_note = event.note;
       } else if (kind === "session_removed") {
-        const removed = state.sessions[event.session];
+        const removed = getOwn(state.sessions, event.session);
         if (removed && removed.native_id) {
           if (!state.archived_sessions) state.archived_sessions = {};
           removed.status = "exited";
           if (!removed.ended_ms) removed.ended_ms = record.ts || Date.now();
-          state.archived_sessions[event.session] = removed;
+          setOwn(state.archived_sessions, event.session, removed);
         } else {
-          delete state.transcripts[event.session];
+          delOwn(state.transcripts, event.session);
         }
-        delete state.sessions[event.session];
-        delete state.queues[event.session];
+        delOwn(state.sessions, event.session);
+        delOwn(state.queues, event.session);
         if (activeSession === event.session) {
           activeSession = pickSession(curScope()) || Object.keys(state.sessions)[0] || null;
         }
       } else if (kind === "archive_pruned") {
         if (state.archived_sessions && event.sessions) {
           for (const id of event.sessions) {
-            delete state.archived_sessions[id];
-            if (state.transcripts) delete state.transcripts[id];
+            delOwn(state.archived_sessions, id);
+            delOwn(state.transcripts, id);
           }
         }
       } else if (kind === "permission_requested") {
-        state.pending_permissions[event.request.req] = event.request;
-        if (state.sessions[event.request.session]) {
-          state.sessions[event.request.session].status = "waiting_approval";
-        }
+        setOwn(state.pending_permissions, event.request?.req, event.request);
+        const x = getOwn(state.sessions, event.request?.session);
+        if (x) x.status = "waiting_approval";
         if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
       } else if (kind === "permission_resolved") {
-        delete state.pending_permissions[event.req];
+        delOwn(state.pending_permissions, event.req);
         resumeIfNoPendingPrompts(event.session);
       } else if (kind === "question_requested") {
         if (!state.pending_questions) state.pending_questions = {};
-        state.pending_questions[event.question.id] = event.question;
-        if (state.sessions[event.question.session]) {
-          state.sessions[event.question.session].status = "waiting_approval";
-        }
+        setOwn(state.pending_questions, event.question?.id, event.question);
+        const x = getOwn(state.sessions, event.question?.session);
+        if (x) x.status = "waiting_approval";
         if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
       } else if (kind === "question_resolved") {
-        if (state.pending_questions) delete state.pending_questions[event.id];
+        delOwn(state.pending_questions, event.id);
         resumeIfNoPendingPrompts(event.session);
       } else if (kind === "task_changed") {
-        state.tasks[event.task.id] = event.task;
+        setOwn(state.tasks, event.task?.id, event.task);
       } else if (kind === "quota_updated") {
         if (!state.quotas) state.quotas = {};
-        state.quotas[event.quota.agent] = event.quota;
+        setOwn(state.quotas, event.quota?.agent, event.quota);
       } else if (kind === "cost") {
-        if (state.sessions[event.session]) {
-          state.sessions[event.session].cost = event.cost;
-        }
+        const x = getOwn(state.sessions, event.session);
+        if (x) x.cost = event.cost;
       } else if (kind === "user_prompt") {
-        const target = state.sessions[event.session];
+        const target = getOwn(state.sessions, event.session);
         if (target) target.active_tools = (target.active_tools || []).filter(t => !t.launched);
-        if (!state.transcripts[event.session]) state.transcripts[event.session] = [];
+        const buf = getOrCreateTranscript(event.session);
+        if (!buf) return;
         // 與 core/TUI 一致：第一行 `❯ `，後續行兩個空格縮排，讓分組邏輯可正確辨識多行 prompt。
         const parts = String(event.text).split("\n");
         if (parts[parts.length - 1] === "") parts.pop();
         // 非使用者 (其他 agent 或 ertangle) 送的 prompt 以 `» [來源] ` 標示，與 core 的 fold 一致。
         let head = "❯ ";
         if (event.from) {
-          const src = state.sessions[event.from];
+          const src = getOwn(state.sessions, event.from);
           head = `» [${src ? src.label : event.from}] `;
         }
-        parts.forEach((l, i) => state.transcripts[event.session].push(i === 0 ? `${head}${l}` : `  ${l}`));
+        parts.forEach((l, i) => buf.push(i === 0 ? `${head}${l}` : `  ${l}`));
         if (event.session === activeSession) renderCurrentChatTranscript();
       } else if (kind === "output") {
-        if (!state.transcripts[event.session]) state.transcripts[event.session] = [];
+        const buf = getOrCreateTranscript(event.session);
+        if (!buf) return;
         const parts = String(event.text).split("\n");
         if (parts[parts.length - 1] === "") parts.pop();
-        parts.forEach(l => state.transcripts[event.session].push(l));
-        if (state.transcripts[event.session].length > 2000) state.transcripts[event.session].splice(0, state.transcripts[event.session].length - 2000);
+        parts.forEach(l => buf.push(l));
+        if (buf.length > 2000) buf.splice(0, buf.length - 2000);
         if (event.session === activeSession) renderCurrentChatTranscript();
         return;
       } else if (kind === "output_append") {
         // 與 ertangle-core Event::OutputAppend 一致：接續最後一行再依換行切分後續行。
-        if (!state.transcripts[event.session]) state.transcripts[event.session] = [];
-        const buf = state.transcripts[event.session];
+        const buf = getOrCreateTranscript(event.session);
+        if (!buf) return;
         const parts = String(event.text).split("\n");
         if (parts.length > 0) {
           const first = parts[0];
@@ -3116,7 +3141,7 @@
         if (event.session === activeSession) renderCurrentChatTranscript();
         return;
       } else if (kind === "tool_call") {
-        const x = state.sessions[event.session];
+        const x = getOwn(state.sessions, event.session);
         if (x) {
           if (!x.active_tools) x.active_tools = [];
           if (event.ok == null && event.name) {
@@ -3127,10 +3152,11 @@
         }
         const icon = event.ok === true ? "✓" : (event.ok === false ? "✗" : "…");
         const summary = `▸ ${event.name} ${event.input || ""}`;
-        if (!state.transcripts[event.session]) state.transcripts[event.session] = [];
-        state.transcripts[event.session].push(summary);
+        const buf = getOrCreateTranscript(event.session);
+        if (!buf) return;
+        buf.push(summary);
         if (event.ok != null) {
-          state.transcripts[event.session].push(`  ${icon} ${event.ok ? "ok" : "fail"}`);
+          buf.push(`  ${icon} ${event.ok ? "ok" : "fail"}`);
         }
         if (event.session === activeSession) renderCurrentChatTranscript();
       }
