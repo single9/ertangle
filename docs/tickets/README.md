@@ -140,6 +140,9 @@
 | [T132](T132-handoff-brief-and-diff-size-caps.md) | Cap `handoff` brief tail and diff attachment size to prevent Turn-1 context bloat (已完成) | P1 | — |
 | [T133](T133-mcp-role-filtering-compact-payloads-and-collab-dedup.md) | Role-scoped MCP `tools/list`, compact tool responses (`whoami`/`task_list`/`peers`), and `collab` prompt deduplication (已完成) | P1 | — |
 | [T134](T134-acp-token-accounting-and-project-cost-report.md) | ACP token usage accounting and `ertangle cost --by-project` observability (已完成) | P2 | — |
+| T135 | Mid-turn context checkpoint → compact → auto-resume for Claude sessions (進行中) | P1 | T131 |
+| T136 | Role-aware default `session_tokens` limits for agents without USD reporting (進行中) | P1 | T134 |
+| [T137](T137-coalesce-wakeups-and-cache-expiry-cost.md) | Coalesce idle wakeups and avoid prompt-cache expiry rewrites on large-context sessions (規劃中) | P2 | T135 |
 
 ## Language convention
 
