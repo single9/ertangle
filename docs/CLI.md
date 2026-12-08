@@ -95,7 +95,7 @@ ertangle task-update <id> --status <status>        # Update task status (todo/do
 
 # Cost, Quota & Event Replay
 ertangle quota [--json]                            # Query account quotas and reset times
-ertangle cost [--json]                             # Breakdown token and USD spend
+ertangle cost [--by-project] [--json]              # Breakdown token, context, and USD spend (per session or per project)
 ertangle budget <session-or-label> <amount>        # Set or raise budget cap
 ertangle replay [--since <seq>] [--json]           # Audit and replay events.jsonl
 

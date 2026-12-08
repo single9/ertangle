@@ -50,6 +50,11 @@ warn_percent = 90                 # 額度達 90% 時提示 :handoff 建議
 auto = false                      # 額度耗盡時是否自動交接 (預設 false)
 fallback = ["codex", "claude:sonnet"]
 
+[auto_compact]
+enabled = true                    # Session 閒置且上下文用量達門檻時自動送出 /compact
+threshold_percent = 80            # 觸發門檻百分比 (限制在 10..=95)
+max_tokens = 0                    # 選用的絕對 token 上限 (預設 0 = 停用，僅依百分比；非零值最低限制為 20000)
+
 [collab]
 instructions = true               # 將 ertangle 協作規範注入 Agent 系統提示詞
 delegation = "balanced"           # Coordinator 委派策略："conservative" | "balanced" | "proactive"

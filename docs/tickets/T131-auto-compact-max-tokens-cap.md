@@ -53,3 +53,8 @@ Cross-project token usage analysis (2026-11-28 to 2026-12-08, 1,097.6M combined 
 3. Setting `[auto_compact] max_tokens = 0` disables the absolute cap and reverts to percentage-only behavior.
 4. TUI settings panel displays and edits `auto_compact.max_tokens` cleanly.
 5. `make pre-commit` and `cargo test --workspace` pass.
+
+## Follow-up Adjustments
+
+- `a421a0a`: Changed `AUTO_COMPACT_DEFAULT_MAX_TOKENS` from `150_000` to `0` (disabled / percentage-only by default) so long-running sessions are not compacted early unless opted in.
+- `d767555`: Added `400,000` / `500,000` presets and freeform numeric input in TUI `:settings` (`Item::AutoCompactMaxTokens`).

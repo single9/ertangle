@@ -95,7 +95,7 @@ ertangle task-update <id> --status <status>        # 更新任務狀態 (todo/do
 
 # 成本、額度與事件重播
 ertangle quota [--json]                            # 查詢帳號額度與重置時間
-ertangle cost [--json]                             # 統計 Token 與 USD 花費明細
+ertangle cost [--by-project] [--json]              # 統計 Token、上下文用量與 USD 花費明細 (可依專案彙整)
 ertangle budget <session-or-label> <amount>        # 設定或調高預算上限
 ertangle replay [--since <seq>] [--json]           # 稽核與重播 events.jsonl
 

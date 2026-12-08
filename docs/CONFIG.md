@@ -50,6 +50,11 @@ warn_percent = 90                 # Warn with :handoff suggestion at 90% quota
 auto = false                      # Automatically hand off on quota exhaustion (default false)
 fallback = ["codex", "claude:sonnet"]
 
+[auto_compact]
+enabled = true                    # Automatically send /compact to idle sessions over threshold
+threshold_percent = 80            # Context usage percentage threshold (clamped to 10..=95)
+max_tokens = 0                    # Optional absolute token cap (default 0 = disabled, percentage-only; non-zero clamped to >= 20000)
+
 [collab]
 instructions = true               # Inject ertangle collaboration rules into agent system prompt
 delegation = "balanced"           # Coordinator delegation policy: "conservative" | "balanced" | "proactive"
