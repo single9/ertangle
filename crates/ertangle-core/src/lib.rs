@@ -1150,6 +1150,39 @@ pub enum Event {
         session: SessionId,
         checkpoint: SessionCheckpoint,
     },
+    /// Cross-host audit trail entry (T155). Never carries message bodies or bundle content.
+    XHostAudit {
+        audit: XHostAudit,
+    },
+}
+
+/// One cross-host audit entry: who talked to whom, with what outcome. Only sizes and hashes of
+/// payloads are recorded, never the payloads themselves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XHostAudit {
+    /// Operation: `msg_send`, `msg_recv`, `xfer_start`, `xfer_resume`, `xfer_complete`,
+    /// `xfer_fail`, `xfer_recv_start`, `xfer_recv_complete`, `xfer_recv_fail`, `relay_gate`.
+    pub op: String,
+    /// Remote (source or destination) host name; empty when unknown.
+    pub host: String,
+    /// Project the operation concerns.
+    pub project: String,
+    /// Target address (session, `#channel`, branch, ...).
+    pub target: String,
+    /// `ok` or `rejected` or `failed`.
+    pub outcome: String,
+    /// Rejection code (`allowlist`, `rate_limit`, `hop_loop`, `relay_only`, ...) or failure detail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Payload size in bytes (message body or bundle).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// Hex SHA-256 of the payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Message or transfer id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 /// Event + sequence number + timestamp; unit of external communication (socket / log).
@@ -1829,6 +1862,8 @@ impl State {
                     self.checkpoints.insert(session.clone(), checkpoint.clone());
                 }
             }
+            // Audit entries only live in the log; they do not change state.
+            Event::XHostAudit { .. } => {}
         }
     }
 

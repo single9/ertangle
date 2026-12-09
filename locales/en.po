@@ -344,6 +344,18 @@ msgid "取消訂閱匯流排頻道"
 msgstr "Unsubscribe from bus channels"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "只列出指定主機的跨主機稽核事件 (隱含 --xhost)"
+msgstr "Only list cross-host audit events for this host (implies --xhost)"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "只列出指定專案的跨主機稽核事件 (隱含 --xhost)"
+msgstr "Only list cross-host audit events for this project (implies --xhost)"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "只列出跨主機稽核事件 (訊息收發、傳輸、被拒絕的請求)"
+msgstr "Only list cross-host audit events (messages, transfers, rejected requests)"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "只檢視指定的檔案或目錄路徑"
 msgstr "Show diff only for the specified file or directory paths"
 

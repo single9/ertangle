@@ -223,7 +223,47 @@ pub(crate) fn cmd_cost(json: bool, by_project: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn cmd_replay(since: u64, file: Option<PathBuf>, all: bool, json: bool) -> Result<()> {
+/// Optional cross-host audit filter for `ertangle replay` (T155).
+#[derive(Default)]
+pub(crate) struct XhostFilter {
+    enabled: bool,
+    host: Option<String>,
+    project: Option<String>,
+}
+
+impl XhostFilter {
+    /// `--host` / `--project` imply `--xhost`.
+    pub(crate) fn new(xhost: bool, host: Option<String>, project: Option<String>) -> Self {
+        Self {
+            enabled: xhost || host.is_some() || project.is_some(),
+            host,
+            project,
+        }
+    }
+
+    /// Whether `event` passes: always when disabled, else only matching audit entries.
+    fn matches(&self, event: &ertangle_core::Event) -> bool {
+        if !self.enabled {
+            return true;
+        }
+        let ertangle_core::Event::XHostAudit { audit } = event else {
+            return false;
+        };
+        self.host.as_deref().is_none_or(|h| audit.host == h)
+            && self
+                .project
+                .as_deref()
+                .is_none_or(|p| audit.project == p || audit.project.ends_with(&format!("/{p}")))
+    }
+}
+
+pub(crate) fn cmd_replay(
+    since: u64,
+    file: Option<PathBuf>,
+    all: bool,
+    json: bool,
+    filter: XhostFilter,
+) -> Result<()> {
     let path = file.unwrap_or_else(ertangle_daemon::log_path);
     let (state, records) = if all {
         ertangle_daemon::replay_log_all(&path)?
@@ -242,7 +282,11 @@ pub(crate) fn cmd_replay(since: u64, file: Option<PathBuf>, all: bool, json: boo
     };
     let filtered: Vec<_> = records
         .into_iter()
-        .filter(|r| r.seq > since && !matches!(r.event, ertangle_core::Event::Snapshot { .. }))
+        .filter(|r| {
+            r.seq > since
+                && !matches!(r.event, ertangle_core::Event::Snapshot { .. })
+                && filter.matches(&r.event)
+        })
         .collect();
     if json {
         println!(
@@ -277,6 +321,35 @@ pub(crate) fn cmd_replay(since: u64, file: Option<PathBuf>, all: bool, json: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn audit_event(host: &str, project: &str) -> ertangle_core::Event {
+        ertangle_core::Event::XHostAudit {
+            audit: ertangle_core::XHostAudit {
+                op: "msg_send".into(),
+                host: host.into(),
+                project: project.into(),
+                target: "peer".into(),
+                outcome: "ok".into(),
+                reason: None,
+                size: Some(3),
+                sha256: None,
+                id: None,
+            },
+        }
+    }
+
+    #[test]
+    fn xhost_filter_selects_audit_events_by_host_and_project() {
+        let ev = audit_event("gpu", "/w/api");
+        assert!(XhostFilter::default().matches(&ev), "disabled passes all");
+        assert!(XhostFilter::new(true, None, None).matches(&ev));
+        assert!(!XhostFilter::new(true, None, None)
+            .matches(&ertangle_core::Event::LogHealth { ok: true }));
+        assert!(XhostFilter::new(false, Some("gpu".into()), None).matches(&ev));
+        assert!(!XhostFilter::new(false, Some("nas".into()), None).matches(&ev));
+        assert!(XhostFilter::new(false, None, Some("api".into())).matches(&ev));
+        assert!(!XhostFilter::new(false, None, Some("web".into())).matches(&ev));
+    }
     use ertangle_core::{AgentKind, ContextUsage, Cost, Role, Session, SessionStatus};
 
     fn make_session(

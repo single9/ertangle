@@ -108,6 +108,7 @@ ertangle quota [--json]                            # 查詢帳號額度與重置
 ertangle cost [--by-project] [--json]              # 統計 Token、上下文用量與 USD 花費明細 (可依專案彙整)
 ertangle budget <session-or-label> <amount>        # 設定或調高預算上限
 ertangle replay [--since <seq>] [--json]           # 稽核與重播 events.jsonl
+ertangle replay --xhost [--host <h>] [--project <p>]  # 跨主機稽核紀錄 (訊息、傳輸、被拒絕的請求；只含大小與雜湊)
 
 # 遠端 Daemon、多主機聚合與 Web 版支援
 ertangle daemon --listen tailscale                 # 啟動 Daemon 並綁定至 Tailscale WireGuard IP

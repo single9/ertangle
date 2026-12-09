@@ -11,8 +11,8 @@ use std::sync::Arc;
 use crate::config::{Config, CrossHostCfg, RemoteHostCfg};
 use crate::xhost_pool::{HostConn, OnDown, Timing};
 use crate::{lock, ClientTx, Shared};
-use ertangle_core::BusMessage;
 use ertangle_core::{new_id, now_millis, MsgId, MsgKind, SessionId, Target};
+use ertangle_core::{BusMessage, Event, XHostAudit};
 use ertangle_protocol::{Frame, Request};
 use tr::tr;
 
@@ -197,6 +197,53 @@ const PENDING_ASK_TTL_MS: u64 = 10 * 60 * 1000;
 /// How many message-id -> hop entries the receiver remembers (for reply hop counting).
 const HOP_MEMORY: usize = 2048;
 
+/// Longest reason text kept in an audit entry.
+const AUDIT_REASON_MAX: usize = 200;
+
+/// Builds an audit entry with the identifying fields set; callers fill in the optional ones.
+pub(crate) fn audit_entry(
+    op: &str,
+    outcome: &str,
+    host: &str,
+    project: &str,
+    target: &str,
+) -> XHostAudit {
+    XHostAudit {
+        op: op.to_string(),
+        host: host.to_string(),
+        project: project.to_string(),
+        target: target.to_string(),
+        outcome: outcome.to_string(),
+        reason: None,
+        size: None,
+        sha256: None,
+        id: None,
+    }
+}
+
+/// Bounds a free-form reason so a hostile peer cannot bloat the log.
+pub(crate) fn clip_reason(reason: &str) -> String {
+    reason.chars().take(AUDIT_REASON_MAX).collect()
+}
+
+/// Audit entry for one message: size and hash only, never the body.
+fn msg_audit(
+    op: &str,
+    outcome: &str,
+    (host, project, target): (&str, &str, &str),
+    body: &str,
+    id: Option<&str>,
+    reason: Option<&str>,
+) -> XHostAudit {
+    XHostAudit {
+        size: Some(body.len() as u64),
+        sha256: Some(crate::xfer_codec::sha256_hex(body.as_bytes())),
+        id: id.map(str::to_string),
+        reason: reason.map(clip_reason),
+        ..audit_entry(op, outcome, host, project, target)
+    }
+}
+
 /// Sliding one-minute window counter per key (remote host name).
 #[derive(Default)]
 pub(crate) struct RateLimiter {
@@ -295,6 +342,15 @@ fn ask_failure_message(session: &str, reply_to: &str, reason: &str) -> BusMessag
     }
 }
 
+/// Address-style label of a bus target (`session`, `#channel`, `*`).
+pub(crate) fn cross_target_label(to: &Target) -> String {
+    match to {
+        Target::Direct(s) => s.clone(),
+        Target::Channel(c) => format!("#{c}"),
+        Target::Broadcast => "*".to_string(),
+    }
+}
+
 /// Returns the cross-host address when `project` (from `parse_scoped`) names a registered remote.
 pub(crate) fn cross_addr_for(
     project: Option<&str>,
@@ -305,11 +361,7 @@ pub(crate) fn cross_addr_for(
     if !project.contains('@') {
         return None;
     }
-    let target = match to {
-        Target::Direct(s) => s.clone(),
-        Target::Channel(c) => format!("#{c}"),
-        Target::Broadcast => "*".to_string(),
-    };
+    let target = cross_target_label(to);
     match parse_cross_addr(&format!("{project}:{target}"), remotes) {
         Ok(Some(a)) => Some(Ok(a)),
         Ok(None) => None,
@@ -348,49 +400,81 @@ impl Shared {
             Some(Err(e)) => return Err(e.to_string()),
             None => return Err(XHostError::Malformed(project.to_string()).to_string()),
         };
+        let who = (
+            addr.host.as_str(),
+            addr.project.as_str(),
+            addr.target.as_str(),
+        );
+        let reject = |code: &str, msg: String| -> String {
+            self.audit(msg_audit(
+                "msg_send",
+                "rejected",
+                who,
+                &body,
+                None,
+                Some(code),
+            ));
+            msg
+        };
         if matches!(to, Target::Broadcast) {
-            return Err(tr!("跨主機不支援廣播，請指定收件者或頻道"));
+            return Err(reject(
+                "broadcast",
+                tr!("跨主機不支援廣播，請指定收件者或頻道"),
+            ));
         }
         let remote_root = cfg
             .resolve_cross_project(&addr)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| reject("no_mapping", e.to_string()))?;
         let remote = cfg
             .remotes
             .get(&addr.host)
             .filter(|r| r.enabled)
-            .ok_or_else(|| XHostError::UnknownHost(addr.host.clone()).to_string())?;
-        let (from_label, hops) = {
+            .ok_or_else(|| {
+                reject(
+                    "unknown_host",
+                    XHostError::UnknownHost(addr.host.clone()).to_string(),
+                )
+            })?;
+        // Decided under the lock, audited after it is released (emit takes the `inner` lock).
+        let gate: std::result::Result<u32, (&str, String)> = {
             let mut rt = lock(&self.xhost);
             let hops = reply_to
                 .as_deref()
                 .and_then(|r| rt.hops.get(r))
                 .map_or(1, |h| h.saturating_add(1));
             if hops > cfg.cross_host.max_hops() {
-                return Err(tr!(
-                    "偵測到跨主機訊息迴圈 (跳數 {hops} 超過上限 {max})，已丟棄",
-                    hops = hops,
-                    max = cfg.cross_host.max_hops()
-                ));
-            }
-            if !rt.send_rl.allow(
+                Err((
+                    "hop_loop",
+                    tr!(
+                        "偵測到跨主機訊息迴圈 (跳數 {hops} 超過上限 {max})，已丟棄",
+                        hops = hops,
+                        max = cfg.cross_host.max_hops()
+                    ),
+                ))
+            } else if !rt.send_rl.allow(
                 &addr.host,
                 cfg.cross_host.rate_limit_per_min(),
                 now_millis(),
             ) {
-                return Err(tr!(
-                    "跨主機訊息速率超過上限 (主機 '{h}'，每分鐘 {n} 則)",
-                    h = addr.host,
-                    n = cfg.cross_host.rate_limit_per_min()
-                ));
+                Err((
+                    "rate_limit",
+                    tr!(
+                        "跨主機訊息速率超過上限 (主機 '{h}'，每分鐘 {n} 則)",
+                        h = addr.host,
+                        n = cfg.cross_host.rate_limit_per_min()
+                    ),
+                ))
+            } else {
+                Ok(hops)
             }
-            drop(rt);
+        };
+        let hops = gate.map_err(|(code, msg)| reject(code, msg))?;
+        let from_label = {
             let inner = lock(&self.inner);
-            let label = from
-                .as_deref()
+            from.as_deref()
                 .and_then(|f| inner.state.resolve_session_id(f))
                 .and_then(|id| inner.state.sessions.get(&id).map(|s| s.label.clone()))
-                .unwrap_or_else(|| "human".to_string());
-            (label, hops)
+                .unwrap_or_else(|| "human".to_string())
         };
         let id = new_id("msg");
         let origin_host = cfg.cross_host.local_host_name();
@@ -405,6 +489,10 @@ impl Shared {
             rt.pending_asks.insert(id.clone(), (addr.host.clone(), now));
         }
         let sent_id = id.clone();
+        let audit_body = (
+            body.len() as u64,
+            crate::xfer_codec::sha256_hex(body.as_bytes()),
+        );
         let sent = conn.request(move |req_id| Request::BusRelay {
             origin_host,
             from: from_label,
@@ -417,11 +505,24 @@ impl Shared {
             hops,
             req_id: Some(req_id),
         });
+        let mut entry = audit_entry("msg_send", "ok", who.0, who.1, who.2);
+        entry.size = Some(audit_body.0);
+        entry.sha256 = Some(audit_body.1);
+        entry.id = Some(id.clone());
         if let Err(e) = sent {
             lock(&self.xhost).pending_asks.remove(&id);
+            entry.outcome = "failed".into();
+            entry.reason = Some(clip_reason(&e));
+            self.audit(entry);
             return Err(e);
         }
+        self.audit(entry);
         Ok((id, tr!("已轉送至主機 {h}", h = addr.host)))
+    }
+
+    /// Appends one cross-host audit entry to the event log (secrets redacted by the log writer).
+    pub(crate) fn audit(&self, entry: XHostAudit) {
+        self.emit(Event::XHostAudit { audit: entry });
     }
 
     /// The pooled connection for `host`, (re)created when absent or when its address or token changed.
@@ -503,15 +604,23 @@ impl Shared {
         let cfg = self.xhost_config();
         let m_req_id = m.req_id.clone();
         let reply_to = m.reply_to.clone();
-        let result = (|| -> std::result::Result<MsgId, String> {
+        let target = cross_target_label(&m.to);
+        let (size, hash) = (
+            m.body.len() as u64,
+            crate::xfer_codec::sha256_hex(m.body.as_bytes()),
+        );
+        let result = (|| -> std::result::Result<MsgId, (&'static str, String)> {
             cfg.cross_host
                 .check_receive(&m.project_root)
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| ("allowlist", e.to_string()))?;
             if m.hops > cfg.cross_host.max_hops() {
-                return Err(tr!(
-                    "偵測到跨主機訊息迴圈 (跳數 {hops} 超過上限 {max})，已丟棄",
-                    hops = m.hops,
-                    max = cfg.cross_host.max_hops()
+                return Err((
+                    "hop_loop",
+                    tr!(
+                        "偵測到跨主機訊息迴圈 (跳數 {hops} 超過上限 {max})，已丟棄",
+                        hops = m.hops,
+                        max = cfg.cross_host.max_hops()
+                    ),
                 ));
             }
             if !lock(&self.xhost).recv_rl.allow(
@@ -519,22 +628,27 @@ impl Shared {
                 cfg.cross_host.rate_limit_per_min(),
                 now_millis(),
             ) {
-                return Err(tr!(
-                    "跨主機訊息速率超過上限 (來源 '{h}'，每分鐘 {n} 則)",
-                    h = m.origin_host,
-                    n = cfg.cross_host.rate_limit_per_min()
+                return Err((
+                    "rate_limit",
+                    tr!(
+                        "跨主機訊息速率超過上限 (來源 '{h}'，每分鐘 {n} 則)",
+                        h = m.origin_host,
+                        n = cfg.cross_host.rate_limit_per_min()
+                    ),
                 ));
             }
             let from = format!("{}@{}", m.from, m.origin_host);
-            let (id, _) = self.deliver_message_inner(
-                Some(from),
-                m.to,
-                m.kind,
-                m.body,
-                m.reply_to,
-                Some(m.project_root),
-                Some(m.id),
-            )?;
+            let (id, _) = self
+                .deliver_message_inner(
+                    Some(from),
+                    m.to.clone(),
+                    m.kind,
+                    m.body.clone(),
+                    m.reply_to,
+                    Some(m.project_root.clone()),
+                    Some(m.id.clone()),
+                )
+                .map_err(|e| ("delivery", e))?;
             {
                 let mut rt = lock(&self.xhost);
                 rt.remember_hops(&id, m.hops);
@@ -544,6 +658,16 @@ impl Shared {
             }
             Ok(id)
         })();
+        let mut entry = audit_entry("msg_recv", "ok", &m.origin_host, &m.project_root, &target);
+        entry.size = Some(size);
+        entry.sha256 = Some(hash);
+        entry.id = Some(m.id.clone());
+        let result = result.map_err(|(code, msg)| {
+            entry.outcome = "rejected".into();
+            entry.reason = Some(code.to_string());
+            msg
+        });
+        self.audit(entry);
         let frame = match (m_req_id, result) {
             (Some(req_id), Ok(_)) => Frame::RelayAck {
                 req_id,

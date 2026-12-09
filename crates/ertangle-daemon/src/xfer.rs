@@ -20,6 +20,7 @@ use crate::config::{CrossHostCfg, RemoteHostCfg};
 use crate::xfer_codec::{
     chunk_count, codec, expected_chunk_len, sha256_hex, StreamHash, WireMsg, CHUNK_SIZE,
 };
+use crate::xhost::{audit_entry, clip_reason};
 use crate::{lock, ClientTx, Shared};
 use ertangle_core::{new_id, MsgKind, Target};
 use ertangle_protocol::{Frame, Request};
@@ -209,6 +210,73 @@ pub(crate) fn recv_step(
             tr!("非預期的訊息: {m}", m = format!("{other:?}")),
             false,
         )),
+    }
+}
+
+/// What the receiver should audit about an incoming transfer message, captured before it is consumed.
+struct RecvAuditInfo {
+    begin: Option<(String, u64, String, String)>,
+    finish: bool,
+}
+
+fn recv_audit_prefix(msg: &WireMsg) -> RecvAuditInfo {
+    match msg {
+        WireMsg::Begin {
+            xfer_id,
+            branch,
+            total_size,
+            sha256,
+            ..
+        } => RecvAuditInfo {
+            begin: Some((xfer_id.clone(), *total_size, sha256.clone(), branch.clone())),
+            finish: false,
+        },
+        WireMsg::Finish { .. } => RecvAuditInfo {
+            begin: None,
+            finish: true,
+        },
+        _ => RecvAuditInfo {
+            begin: None,
+            finish: false,
+        },
+    }
+}
+
+/// Audit entry for the receiver's reply: transfer start/complete, or any rejection. Chunks and
+/// base listings are not audited when they succeed (too noisy); sizes and hashes only.
+fn recv_audit(
+    cfg: &CrossHostCfg,
+    origin_host: &str,
+    project_root: &str,
+    info: RecvAuditInfo,
+    reply: &WireMsg,
+) -> Option<ertangle_core::XHostAudit> {
+    let mk = |op: &str, outcome: &str| audit_entry(op, outcome, origin_host, project_root, "");
+    match reply {
+        WireMsg::Rejected { reason, .. } => {
+            let mut e = mk("xfer_recv_fail", "rejected");
+            e.reason = Some(if cfg.check_receive(project_root).is_err() {
+                "allowlist".to_string()
+            } else {
+                clip_reason(reason)
+            });
+            if let Some((id, size, sha, branch)) = info.begin {
+                e.id = Some(id);
+                e.size = Some(size);
+                e.sha256 = Some(sha);
+                e.target = branch;
+            }
+            Some(e)
+        }
+        WireMsg::Done { .. } if info.finish => Some(mk("xfer_recv_complete", "ok")),
+        _ => info.begin.map(|(id, size, sha, branch)| {
+            let mut e = mk("xfer_recv_start", "ok");
+            e.id = Some(id);
+            e.size = Some(size);
+            e.sha256 = Some(sha);
+            e.target = branch;
+            e
+        }),
     }
 }
 
@@ -555,18 +623,31 @@ impl Shared {
             .map_err(|e| e.to_string())?
             .to_string();
         let origin = cfg.cross_host.local_host_name();
-        let bases = match self.xfer_request(host, remote, &origin, &remote_root, &WireMsg::Bases)? {
+        let refuse = |code: &str, msg: String| -> String {
+            let mut e = audit_entry("xfer_start", "rejected", host, &local_root, branch);
+            e.reason = Some(clip_reason(code));
+            self.audit(e);
+            msg
+        };
+        let bases = match self
+            .xfer_request(host, remote, &origin, &remote_root, &WireMsg::Bases)
+            .map_err(|e| refuse(&e, e.clone()))?
+        {
             WireMsg::BaseList { shas } => shas,
             WireMsg::Rejected { reason, .. } => {
-                return Err(tr!("主機 '{h}' 拒絕: {r}", h = host, r = reason))
+                return Err(refuse(
+                    &reason,
+                    tr!("主機 '{h}' 拒絕: {r}", h = host, r = reason),
+                ))
             }
-            _ => return Err(tr!("對端回覆格式不符")),
+            _ => return Err(refuse("bad_reply", tr!("對端回覆格式不符"))),
         };
         let id = new_id("xfer");
         let out_dir = staging_root(&cfg.cross_host).join(OUT_DIR);
         fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
         let bundle = out_dir.join(format!("{id}.bundle"));
-        build_bundle(Path::new(&local_root), branch, &bases, &bundle)?;
+        build_bundle(Path::new(&local_root), branch, &bases, &bundle)
+            .map_err(|e| refuse(&e, e.clone()))?;
         let checked = fs::metadata(&bundle)
             .map_err(|e| e.to_string())
             .and_then(|m| {
@@ -585,9 +666,14 @@ impl Shared {
             Ok(v) => v,
             Err(e) => {
                 let _ = fs::remove_file(&bundle); // best-effort; refused before transfer
-                return Err(e);
+                return Err(refuse(&e, e.clone()));
             }
         };
+        let mut started = audit_entry("xfer_start", "ok", host, &local_root, branch);
+        started.size = Some(size);
+        started.sha256 = Some(sha256.clone());
+        started.id = Some(id.clone());
+        self.audit(started);
         lock(&self.xhost).xfers.insert(
             id.clone(),
             SendState {
@@ -611,7 +697,7 @@ impl Shared {
 
     /// Manual resume of a transfer that exhausted its automatic retries.
     pub(crate) fn xfer_resume(self: &Arc<Self>, id: &str) -> Result<(), String> {
-        {
+        let audit = {
             let mut rt = lock(&self.xhost);
             let st = rt
                 .xfers
@@ -625,7 +711,13 @@ impl Shared {
             }
             st.status = SendStatus::Running;
             st.attempts = 0;
-        }
+            let mut e = audit_entry("xfer_resume", "ok", &st.host, &st.remote_root, &st.branch);
+            e.size = Some(st.size);
+            e.sha256 = Some(st.sha256.clone());
+            e.id = Some(id.to_string());
+            e
+        };
+        self.audit(audit);
         self.spawn_xfer_driver(id);
         Ok(())
     }
@@ -671,7 +763,7 @@ impl Shared {
     }
 
     fn finish_xfer(self: &Arc<Self>, id: &str, outcome: Result<String, String>) {
-        let (notify, branch, host) = {
+        let (notify, branch, host, mut entry) = {
             let mut rt = lock(&self.xhost);
             let Some(st) = rt.xfers.get_mut(id) else {
                 return;
@@ -683,8 +775,18 @@ impl Shared {
             if outcome.is_ok() {
                 let _ = fs::remove_file(&st.bundle); // best-effort; the receiver has everything
             }
-            (st.notify.clone(), st.branch.clone(), st.host.clone())
+            let mut e = audit_entry("xfer_complete", "ok", &st.host, &st.remote_root, &st.branch);
+            e.size = Some(st.size);
+            e.sha256 = Some(st.sha256.clone());
+            e.id = Some(id.to_string());
+            (st.notify.clone(), st.branch.clone(), st.host.clone(), e)
         };
+        if let Err(reason) = &outcome {
+            entry.op = "xfer_fail".into();
+            entry.outcome = "failed".into();
+            entry.reason = Some(clip_reason(reason));
+        }
+        self.audit(entry);
         let body = match outcome {
             Ok(refname) => tr!(
                 "跨主機傳輸完成 {id}: 分支 {branch} 已送達 {host} ({refname})",
@@ -824,23 +926,30 @@ impl Shared {
     pub(crate) fn handle_xfer_relay(
         self: &Arc<Self>,
         reply: &ClientTx,
-        _origin_host: &str,
+        origin_host: &str,
         project_root: &str,
         req_id: String,
         payload: &str,
     ) {
         let cfg = self.xhost_config();
         let guard = lock(&self.xhost).xfer_lock.clone();
+        let mut audit = None;
         let outcome = match codec().decode(payload) {
             Ok(msg) => {
+                let pre = recv_audit_prefix(&msg);
                 let _serial = lock(&guard);
-                recv_step(&cfg.cross_host, project_root, msg, SystemTime::now())
+                let out = recv_step(&cfg.cross_host, project_root, msg, SystemTime::now());
+                audit = recv_audit(&cfg.cross_host, origin_host, project_root, pre, &out.reply);
+                out
             }
             Err(e) => RecvOutcome {
                 reply: rejected(e, false),
                 progress: None,
             },
         };
+        if let Some(e) = audit {
+            self.audit(e);
+        }
         if let Some(text) = outcome.progress {
             self.xfer_broadcast(text);
         }

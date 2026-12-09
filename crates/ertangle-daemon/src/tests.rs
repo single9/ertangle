@@ -10097,3 +10097,219 @@ fn xfer_requests_are_blocked_on_relay_connections_except_xfer_relay() {
     }
     assert!(p.ctl.inputs().is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// Cross-host audit log (T155)
+// ---------------------------------------------------------------------------
+
+/// Audit entries emitted so far, oldest first.
+fn xaudits(sh: &Arc<Shared>) -> Vec<ertangle_core::XHostAudit> {
+    sh.inner
+        .lock()
+        .unwrap()
+        .backlog
+        .iter()
+        .filter_map(|r| match &r.event {
+            Event::XHostAudit { audit } => Some(audit.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn xaudits_op(sh: &Arc<Shared>, op: &str) -> Vec<ertangle_core::XHostAudit> {
+    xaudits(sh).into_iter().filter(|a| a.op == op).collect()
+}
+
+#[test]
+fn xhost_audit_delivery_logs_one_event_per_side_without_body() {
+    let p = xhost_pair(true, None, None);
+    let _ = xsend(&p.sender, "api@gpu", "peer", None);
+    let sent = xaudits_op(&p.sender, "msg_send");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].outcome, "ok");
+    assert_eq!(sent[0].host, "gpu");
+    assert_eq!(sent[0].project, "api");
+    assert_eq!(sent[0].target, "peer");
+    assert!(sent[0].size.is_some_and(|n| n > 0));
+    assert_eq!(sent[0].sha256.as_deref().map(str::len), Some(64));
+    let recv = xaudits_op(&p.receiver, "msg_recv");
+    assert_eq!(recv.len(), 1, "{recv:?}");
+    assert_eq!(recv[0].outcome, "ok");
+    assert_eq!(recv[0].host, "laptop");
+    assert_eq!(recv[0].sha256, sent[0].sha256, "same body, same hash");
+    // The serialized log line must carry no body text.
+    for sh in [&p.sender, &p.receiver] {
+        for a in xaudits(sh) {
+            let line = serde_json::to_string(&Event::XHostAudit { audit: a }).unwrap();
+            assert!(!line.contains("hello"), "{line}");
+        }
+    }
+}
+
+#[test]
+fn xhost_audit_logs_allowlist_rejection_on_both_sides() {
+    let p = xhost_pair(false, None, None);
+    let _ = xsend(&p.sender, "api@gpu", "peer", None);
+    let recv = xaudits_op(&p.receiver, "msg_recv");
+    assert_eq!(recv.len(), 1, "{recv:?}");
+    assert_eq!(recv[0].outcome, "rejected");
+    assert_eq!(recv[0].reason.as_deref(), Some("allowlist"));
+    assert_eq!(xaudits_op(&p.sender, "msg_send").len(), 1);
+}
+
+#[test]
+fn xhost_audit_logs_rate_limit_rejection() {
+    let p = xhost_pair(true, None, Some(1));
+    assert!(matches!(
+        xsend(&p.sender, "api@gpu", "peer", None),
+        Frame::Ok { .. }
+    ));
+    let _ = xsend(&p.sender, "api@gpu", "peer", None);
+    let sent = xaudits_op(&p.sender, "msg_send");
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[1].outcome, "rejected");
+    assert_eq!(sent[1].reason.as_deref(), Some("rate_limit"));
+}
+
+#[test]
+fn xhost_audit_logs_hop_loop_rejection() {
+    let p = xhost_pair(true, Some(2), None);
+    p.sender
+        .xhost
+        .lock()
+        .unwrap()
+        .remember_hops_for_test("msg_old", 2);
+    let _ = xsend(&p.sender, "api@gpu", "peer", Some("msg_old".into()));
+    let sent = xaudits_op(&p.sender, "msg_send");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].reason.as_deref(), Some("hop_loop"));
+    let (tx, _rx) = client_channel(None);
+    p.receiver.handle_bus_relay(
+        &tx,
+        crate::xhost::RelayMsg {
+            origin_host: "laptop".into(),
+            from: "x".into(),
+            project_root: p.recv_root.to_string_lossy().to_string(),
+            to: Target::Direct("peer".into()),
+            kind: MsgKind::Chat,
+            body: "loop".into(),
+            id: "msg_loop".into(),
+            reply_to: None,
+            hops: 3,
+            req_id: None,
+        },
+    );
+    let recv = xaudits_op(&p.receiver, "msg_recv");
+    assert_eq!(recv.len(), 1, "{recv:?}");
+    assert_eq!(recv[0].reason.as_deref(), Some("hop_loop"));
+}
+
+#[test]
+fn xhost_audit_logs_relay_only_gate_rejection() {
+    use std::io::{BufRead, Write};
+    let p = xhost_pair(true, None, None);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let rs = p.receiver.clone();
+    std::thread::spawn(move || {
+        let (s, _) = listener.accept().unwrap();
+        let _ = handle_conn(rs, ConnStream::Tcp(s), true);
+    });
+    let mut c = TcpStream::connect(addr).unwrap();
+    let mut r = BufReader::new(c.try_clone().unwrap());
+    for line in [
+        r#"{"op":"hello","client":"xhost-relay","token":"tok"}"#,
+        r#"{"op":"snapshot"}"#,
+    ] {
+        c.write_all(format!("{line}\n").as_bytes()).unwrap();
+    }
+    let mut l = String::new();
+    r.read_line(&mut l).unwrap();
+    let gate = xaudits_op(&p.receiver, "relay_gate");
+    assert_eq!(gate.len(), 1, "{gate:?}");
+    assert_eq!(gate[0].outcome, "rejected");
+    assert_eq!(gate[0].reason.as_deref(), Some("relay_only"));
+}
+
+#[test]
+fn xfer_audit_logs_start_fail_resume_complete_once_each() {
+    let env = xfer_env(true);
+    env.p
+        .sender
+        .xhost
+        .lock()
+        .unwrap()
+        .cfg_override
+        .as_mut()
+        .unwrap()
+        .cross_host
+        .xfer_retry_attempts = Some(1);
+    env.p.sender.xhost.lock().unwrap().xfer_interrupt_after = Some(1);
+    let id = env
+        .p
+        .sender
+        .xfer_start(
+            &format!("{}@gpu", env.sender_repo.display()),
+            "feature",
+            None,
+        )
+        .unwrap();
+    let st = wait_xfer(&env.p.sender, &id);
+    assert!(matches!(st.status, crate::xfer::SendStatus::Failed(_)));
+    assert_eq!(xaudits_op(&env.p.sender, "xfer_start").len(), 1);
+    let failed = xaudits_op(&env.p.sender, "xfer_fail");
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].outcome, "failed");
+    assert_eq!(failed[0].id.as_deref(), Some(id.as_str()));
+    // The dropped connection needs a few backoff retries to come back.
+    env.p
+        .sender
+        .xhost
+        .lock()
+        .unwrap()
+        .cfg_override
+        .as_mut()
+        .unwrap()
+        .cross_host
+        .xfer_retry_attempts = Some(8);
+    env.p.sender.xfer_resume(&id).unwrap();
+    let st = wait_xfer(&env.p.sender, &id);
+    assert!(
+        matches!(st.status, crate::xfer::SendStatus::Done(_)),
+        "{:?}",
+        st.status
+    );
+    assert_eq!(xaudits_op(&env.p.sender, "xfer_resume").len(), 1);
+    let done = xaudits_op(&env.p.sender, "xfer_complete");
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert_eq!(done[0].sha256.as_deref(), Some(st.sha256.as_str()));
+    assert_eq!(done[0].size, Some(st.size));
+    assert_eq!(xaudits_op(&env.p.receiver, "xfer_recv_start").len(), 2);
+    assert_eq!(xaudits_op(&env.p.receiver, "xfer_recv_complete").len(), 1);
+    // Only sizes and hashes: no bundle bytes, no file content.
+    for a in xaudits(&env.p.sender) {
+        let line = serde_json::to_string(&a).unwrap();
+        assert!(!line.contains("big.bin"), "{line}");
+    }
+}
+
+#[test]
+fn xfer_audit_logs_rejections_on_both_sides() {
+    let env = xfer_env(false);
+    let err = env
+        .p
+        .sender
+        .xfer_start(
+            &format!("{}@gpu", env.sender_repo.display()),
+            "feature",
+            None,
+        )
+        .unwrap_err();
+    assert!(err.contains("未開放"), "{err}");
+    let sent = xaudits_op(&env.p.sender, "xfer_start");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].outcome, "rejected");
+    let recv = xaudits_op(&env.p.receiver, "xfer_recv_fail");
+    assert_eq!(recv.len(), 1, "{recv:?}");
+    assert_eq!(recv[0].reason.as_deref(), Some("allowlist"));
+}

@@ -512,6 +512,15 @@ enum Cmd {
         /// 包含已輪替的舊紀錄檔 (events.jsonl.1 等；預設只讀目前活躍檔)
         #[arg(long)]
         all: bool,
+        /// 只列出跨主機稽核事件 (訊息收發、傳輸、被拒絕的請求)
+        #[arg(long)]
+        xhost: bool,
+        /// 只列出指定主機的跨主機稽核事件 (隱含 --xhost)
+        #[arg(long)]
+        host: Option<String>,
+        /// 只列出指定專案的跨主機稽核事件 (隱含 --xhost)
+        #[arg(long)]
+        project: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -892,8 +901,17 @@ fn main() -> Result<()> {
             since,
             file,
             all,
+            xhost,
+            host,
+            project,
             json,
-        } => cmd_replay(since, file, all, json),
+        } => cmd_replay(
+            since,
+            file,
+            all,
+            json,
+            XhostFilter::new(xhost, host, project),
+        ),
         Cmd::Playbook { name, goal } => cmd_playbook(name, goal),
         Cmd::Export {
             session,

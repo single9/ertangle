@@ -82,6 +82,10 @@ pub(crate) fn handle_conn(
                             | Request::XferRelay { .. }
                     )
                 {
+                    // The peer's host name is unknown before a relay frame arrives.
+                    let mut entry = crate::xhost::audit_entry("relay_gate", "rejected", "", "", "");
+                    entry.reason = Some("relay_only".into());
+                    shared.audit(entry);
                     let _ = tx.send(Frame::error(tr!("跨主機轉送連線僅允許轉送訊息")));
                     continue;
                 }

@@ -108,6 +108,7 @@ ertangle quota [--json]                            # Query account quotas and re
 ertangle cost [--by-project] [--json]              # Breakdown token, context, and USD spend (per session or per project)
 ertangle budget <session-or-label> <amount>        # Set or raise budget cap
 ertangle replay [--since <seq>] [--json]           # Audit and replay events.jsonl
+ertangle replay --xhost [--host <h>] [--project <p>]  # Cross-host audit trail (messages, transfers, rejections; sizes and hashes only)
 
 # Remote Daemon, Multi-Host & Web Version Support
 ertangle daemon --listen tailscale                 # Start daemon bound to Tailscale WireGuard IP
