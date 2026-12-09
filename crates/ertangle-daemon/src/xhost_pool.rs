@@ -62,7 +62,7 @@ enum Phase {
     Down { retry_at: Instant, reason: String },
 }
 
-type Verdict = Result<(), String>;
+type Verdict = Result<Option<String>, String>;
 
 struct Link {
     phase: Phase,
@@ -165,7 +165,12 @@ impl HostConn {
 
     /// Sends the request built by `make` (given a fresh request id) and waits for its ack.
     /// Fails immediately when the host is down; fails as soon as the link drops mid-flight.
-    pub(crate) fn request(&self, make: impl FnOnce(String) -> Request) -> Verdict {
+    pub(crate) fn request(&self, make: impl FnOnce(String) -> Request) -> Result<(), String> {
+        self.request_ack(make).map(|_| ())
+    }
+
+    /// Like [`Self::request`] but returns the acknowledgement's `message` (used by transfers).
+    pub(crate) fn request_ack(&self, make: impl FnOnce(String) -> Request) -> Verdict {
         let inner = &self.inner;
         let (req_id, rx) = inner.register()?;
         let line = match encode_line(&make(req_id.clone())) {
@@ -399,7 +404,7 @@ impl Inner {
                 match link.pending.remove(&req_id) {
                     Some(tx) => {
                         let verdict = if ok {
-                            Ok(())
+                            Ok(message)
                         } else {
                             Err(tr!(
                                 "主機 '{h}' 拒絕: {m}",

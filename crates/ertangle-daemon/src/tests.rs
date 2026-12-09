@@ -9432,6 +9432,9 @@ fn xhost_pair(allow: bool, max_hops: Option<u32>, rate: Option<u32>) -> XHostPai
     }
 }
 
+/// Makes every test message unique so the duplicate-content loop guard never trips on a same-millisecond clock.
+static XSEND_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn xsend(sh: &Arc<Shared>, project: &str, to: &str, reply_to: Option<String>) -> Frame {
     let (tx, mut rx) = client_channel(None);
     sh.handle_bus_send(
@@ -9440,7 +9443,11 @@ fn xsend(sh: &Arc<Shared>, project: &str, to: &str, reply_to: Option<String>) ->
             from: Some("human".into()),
             to: Target::Direct(to.into()),
             kind: MsgKind::Chat,
-            body: format!("hello {}", now_millis()),
+            body: format!(
+                "hello {} {}",
+                now_millis(),
+                XSEND_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ),
             reply_to,
             project: Some(project.into()),
         },
@@ -9557,10 +9564,8 @@ fn xhost_conn(p: &XHostPair) -> Arc<crate::xhost_pool::HostConn> {
 fn xhost_many_messages_use_one_connection() {
     let p = xhost_pair(true, None, None);
     for _ in 0..5 {
-        assert!(matches!(
-            xsend(&p.sender, "api@gpu", "peer", None),
-            Frame::Ok { .. }
-        ));
+        let f = xsend(&p.sender, "api@gpu", "peer", None);
+        assert!(matches!(f, Frame::Ok { .. }), "{f:?}");
     }
     assert_eq!(xhost_conn(&p).connects(), 1);
 }
@@ -9720,4 +9725,375 @@ fn local_project_routing_is_unchanged_by_xhost() {
     assert!(p
         .sender
         .is_cross_send(Some("api@gpu"), &Target::Direct("x".into())));
+}
+
+// -----------------------------------------------------------------------
+// Resumable bundle transfer (T153)
+// -----------------------------------------------------------------------
+
+fn git_in(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn init_repo(dir: &Path) {
+    git_in(dir, &["init", "-q", "-b", "main"]);
+    fs::write(dir.join("a.txt"), "base\n").unwrap();
+    git_in(dir, &["add", "."]);
+    git_in(dir, &["commit", "-q", "-m", "base"]);
+}
+
+/// Deterministic incompressible bytes so the bundle spans several 1 MiB chunks.
+fn noise(len: usize) -> Vec<u8> {
+    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 24) as u8
+        })
+        .collect()
+}
+
+struct XferEnv {
+    p: XHostPair,
+    sender_repo: PathBuf,
+}
+
+/// Receiver repo with a base commit; sender repo cloned from it plus a `feature` branch carrying
+/// ~3 MiB of new content. Sender maps its repo path to the receiver's root.
+fn xfer_env(allow: bool) -> XferEnv {
+    let p = xhost_pair(allow, None, None);
+    init_repo(&p.recv_root);
+    let sender_repo = ertangle_test_support::temp_dir("ertangle-xfer-sender");
+    git_in(
+        &sender_repo,
+        &["clone", "-q", p.recv_root.to_str().unwrap(), "."],
+    );
+    git_in(&sender_repo, &["checkout", "-q", "-b", "feature"]);
+    fs::write(sender_repo.join("big.bin"), noise(3 * 1024 * 1024)).unwrap();
+    git_in(&sender_repo, &["add", "."]);
+    git_in(&sender_repo, &["commit", "-q", "-m", "big"]);
+    let root = p.recv_root.to_string_lossy().to_string();
+    for (sh, name) in [(&p.sender, "send"), (&p.receiver, "recv")] {
+        let mut rt = sh.xhost.lock().unwrap();
+        let cfg = rt.cfg_override.as_mut().unwrap();
+        cfg.cross_host.staging_dir = Some(
+            ertangle_test_support::temp_dir(&format!("ertangle-xfer-{name}"))
+                .to_string_lossy()
+                .to_string(),
+        );
+        cfg.cross_host.xfer_retry_attempts = Some(8);
+        if name == "send" {
+            cfg.cross_host.project_map.insert(
+                sender_repo.to_string_lossy().to_string(),
+                [("gpu".to_string(), root.clone())].into(),
+            );
+        }
+    }
+    p.sender.xhost.lock().unwrap().timing = Some(crate::xhost_pool::Timing {
+        backoff_base: Duration::from_millis(40),
+        backoff_max: Duration::from_millis(160),
+        ..Default::default()
+    });
+    XferEnv { p, sender_repo }
+}
+
+fn wait_xfer(sh: &Arc<Shared>, id: &str) -> crate::xfer::SendState {
+    for _ in 0..400 {
+        if let Some(st) = sh.xfer_state_for_test(id) {
+            if !matches!(st.status, crate::xfer::SendStatus::Running) {
+                return st;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("transfer did not finish");
+}
+
+#[test]
+fn xfer_resumes_after_interrupt_and_sends_only_missing_chunks() {
+    let env = xfer_env(true);
+    env.p.sender.xhost.lock().unwrap().xfer_interrupt_after = Some(1);
+    let id = env
+        .p
+        .sender
+        .xfer_start(
+            &format!("{}@gpu", env.sender_repo.display()),
+            "feature",
+            None,
+        )
+        .unwrap();
+    let st = wait_xfer(&env.p.sender, &id);
+    assert!(
+        matches!(st.status, crate::xfer::SendStatus::Done(_)),
+        "{:?}",
+        st.status
+    );
+    assert!(st.total_chunks >= 3, "chunks {}", st.total_chunks);
+    assert!(
+        st.attempts >= 2,
+        "interrupted once, so a second attempt ran"
+    );
+    assert_eq!(st.sent_chunks, st.total_chunks, "no chunk sent twice");
+    assert_eq!(st.have_chunks, st.total_chunks);
+    let tip = git_in(&env.sender_repo, &["rev-parse", "feature"]);
+    assert_eq!(
+        git_in(
+            &env.p.recv_root,
+            &["rev-parse", "refs/ertangle/xfer/feature"]
+        ),
+        tip
+    );
+    // Uncommitted content is never part of the transfer and the receiver's worktree is untouched.
+    assert!(!env.p.recv_root.join("big.bin").exists());
+}
+
+#[test]
+fn xfer_over_cap_is_rejected_before_any_transfer() {
+    let env = xfer_env(true);
+    env.p
+        .sender
+        .xhost
+        .lock()
+        .unwrap()
+        .cfg_override
+        .as_mut()
+        .unwrap()
+        .cross_host
+        .max_transfer_bytes = Some(1000);
+    let err = env
+        .p
+        .sender
+        .xfer_start(
+            &format!("{}@gpu", env.sender_repo.display()),
+            "feature",
+            None,
+        )
+        .unwrap_err();
+    assert!(err.contains("超過"), "{err}");
+    let recv_cfg = env.p.receiver.xfer_cfg_for_test();
+    let staged = fs::read_dir(crate::xfer::staging_root(&recv_cfg))
+        .map(|d| d.count())
+        .unwrap_or(0);
+    assert_eq!(staged, 0, "nothing reached the receiver");
+}
+
+#[test]
+fn xfer_without_common_ancestor_is_refused_with_reason() {
+    let env = xfer_env(true);
+    let stranger = ertangle_test_support::temp_dir("ertangle-xfer-stranger");
+    git_in(&stranger, &["init", "-q", "-b", "main"]);
+    fs::write(stranger.join("b.txt"), "unrelated\n").unwrap();
+    git_in(&stranger, &["add", "."]);
+    git_in(&stranger, &["commit", "-q", "-m", "unrelated root"]);
+    env.p
+        .sender
+        .xhost
+        .lock()
+        .unwrap()
+        .cfg_override
+        .as_mut()
+        .unwrap()
+        .cross_host
+        .project_map
+        .insert(
+            stranger.to_string_lossy().to_string(),
+            [(
+                "gpu".to_string(),
+                env.p.recv_root.to_string_lossy().to_string(),
+            )]
+            .into(),
+        );
+    let err = env
+        .p
+        .sender
+        .xfer_start(&format!("{}@gpu", stranger.display()), "main", None)
+        .unwrap_err();
+    assert!(err.contains("共同祖先"), "{err}");
+}
+
+#[test]
+fn xfer_receiver_enforces_allowlist() {
+    let env = xfer_env(false);
+    let err = env
+        .p
+        .sender
+        .xfer_start(
+            &format!("{}@gpu", env.sender_repo.display()),
+            "feature",
+            None,
+        )
+        .unwrap_err();
+    assert!(err.contains("未開放"), "{err}");
+}
+
+#[test]
+fn xfer_receiver_rejects_bad_hashes_and_caps() {
+    use crate::xfer::recv_step;
+    use crate::xfer_codec::{chunk_count, sha256_hex, WireMsg};
+    let repo = ertangle_test_support::temp_dir("ertangle-xfer-recv");
+    init_repo(&repo);
+    let staging = ertangle_test_support::temp_dir("ertangle-xfer-stage");
+    let cfg = Config::parse(&format!(
+        "[cross_host]\nallow_projects = [\"{}\"]\nstaging_dir = \"{}\"\nstaging_cap_bytes = 1500\n",
+        repo.display(),
+        staging.display()
+    ))
+    .unwrap()
+    .cross_host;
+    let root = repo.to_string_lossy().to_string();
+    let now = std::time::SystemTime::now();
+    let data = b"hello bundle".to_vec();
+    let begin = |id: &str, size: u64, sha: String| WireMsg::Begin {
+        xfer_id: id.into(),
+        branch: "feature".into(),
+        total_size: size,
+        total_chunks: chunk_count(size),
+        sha256: sha,
+    };
+    // Whole-content hash mismatch is fatal.
+    let wrong = sha256_hex(b"something else");
+    assert!(matches!(
+        recv_step(&cfg, &root, begin("a1", data.len() as u64, wrong), now).reply,
+        WireMsg::Missing { .. }
+    ));
+    // A corrupted chunk is rejected as retryable.
+    let bad = recv_step(
+        &cfg,
+        &root,
+        WireMsg::Chunk {
+            xfer_id: "a1".into(),
+            seq: 0,
+            sha256: sha256_hex(b"nope"),
+            data: data.clone(),
+        },
+        now,
+    );
+    assert!(matches!(bad.reply, WireMsg::Rejected { retry: true, .. }));
+    let ok = recv_step(
+        &cfg,
+        &root,
+        WireMsg::Chunk {
+            xfer_id: "a1".into(),
+            seq: 0,
+            sha256: sha256_hex(&data),
+            data,
+        },
+        now,
+    );
+    assert_eq!(ok.reply, WireMsg::Missing { missing: vec![] });
+    let fin = recv_step(
+        &cfg,
+        &root,
+        WireMsg::Finish {
+            xfer_id: "a1".into(),
+        },
+        now,
+    );
+    match fin.reply {
+        WireMsg::Rejected { reason, retry } => {
+            assert!(!retry);
+            assert!(reason.contains("雜湊"), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // Re-announcing the same transfer is a resume: it does not reserve capacity twice,
+    // while a second transfer that no longer fits is refused.
+    let again = recv_step(&cfg, &root, begin("a2", 1000, sha256_hex(b"x")), now);
+    assert!(matches!(again.reply, WireMsg::Missing { .. }));
+    for _ in 0..2 {
+        let resumed = recv_step(&cfg, &root, begin("a2", 1000, sha256_hex(b"x")), now);
+        assert!(matches!(resumed.reply, WireMsg::Missing { .. }));
+    }
+    let over = recv_step(&cfg, &root, begin("a3", 1000, sha256_hex(b"y")), now);
+    assert!(matches!(over.reply, WireMsg::Rejected { retry: false, .. }));
+    // A transfer above the per-transfer cap is refused outright.
+    let mut small = cfg.clone();
+    small.max_transfer_bytes = Some(10);
+    let big = recv_step(&small, &root, begin("a4", 11, sha256_hex(b"z")), now);
+    assert!(matches!(big.reply, WireMsg::Rejected { retry: false, .. }));
+}
+
+#[test]
+fn xfer_staging_is_purged_after_ttl_without_progress() {
+    use crate::xfer::{purge_stale, recv_step};
+    use crate::xfer_codec::{sha256_hex, WireMsg};
+    let repo = ertangle_test_support::temp_dir("ertangle-xfer-purge");
+    init_repo(&repo);
+    let staging = ertangle_test_support::temp_dir("ertangle-xfer-purge-stage");
+    let cfg = Config::parse(&format!(
+        "[cross_host]\nallow_projects = [\"{}\"]\nstaging_dir = \"{}\"\n",
+        repo.display(),
+        staging.display()
+    ))
+    .unwrap()
+    .cross_host;
+    let now = std::time::SystemTime::now();
+    let r = recv_step(
+        &cfg,
+        &repo.to_string_lossy(),
+        WireMsg::Begin {
+            xfer_id: "old".into(),
+            branch: "feature".into(),
+            total_size: 5,
+            total_chunks: 1,
+            sha256: sha256_hex(b"12345"),
+        },
+        now,
+    );
+    assert!(matches!(r.reply, WireMsg::Missing { .. }));
+    let ttl = Duration::from_secs(24 * 3600);
+    assert_eq!(purge_stale(&staging, ttl, now), 0);
+    assert!(staging.join("old").is_dir());
+    let later = now + Duration::from_secs(25 * 3600);
+    assert_eq!(purge_stale(&staging, ttl, later), 1);
+    assert!(!staging.join("old").exists());
+}
+
+#[test]
+fn xfer_requests_are_blocked_on_relay_connections_except_xfer_relay() {
+    use std::io::{BufRead, Write};
+    let p = xhost_pair(true, None, None);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let rs = p.receiver.clone();
+    std::thread::spawn(move || {
+        let (s, _) = listener.accept().unwrap();
+        let _ = handle_conn(rs, ConnStream::Tcp(s), true);
+    });
+    let mut c = TcpStream::connect(addr).unwrap();
+    let mut r = BufReader::new(c.try_clone().unwrap());
+    for line in [
+        r#"{"op":"hello","client":"xhost-relay","token":"tok"}"#,
+        r#"{"op":"xfer_start","target":"x@gpu","branch":"main"}"#,
+        r#"{"op":"xfer_resume","xfer_id":"x"}"#,
+    ] {
+        c.write_all(format!("{line}\n").as_bytes()).unwrap();
+    }
+    for _ in 0..2 {
+        let mut l = String::new();
+        r.read_line(&mut l).unwrap();
+        assert!(l.contains("僅允許轉送"), "{l}");
+    }
+    assert!(p.ctl.inputs().is_empty());
 }

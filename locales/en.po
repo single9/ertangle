@@ -2533,13 +2533,169 @@ msgstr "removal failed: {e}"
 msgid "未自動封存：{reason}"
 msgstr "not auto-archived: {reason}"
 
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "無法建立暫存目錄: {e}"
+msgstr "Cannot create staging directory: {e}"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "非預期的訊息: {m}"
+msgstr "Unexpected message: {m}"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "傳輸 ID 或分支名稱不合法"
+msgstr "Invalid transfer id or branch name"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "區塊數與內容大小不符"
+msgstr "Chunk count does not match content size"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "傳輸內容 {size} 位元組超過單一傳輸上限 {max}"
+msgstr "Transfer of {size} bytes exceeds the per-transfer limit of {max}"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "暫存資料毀損，請重新開始傳輸"
+msgstr "Staged data is corrupt; restart the transfer"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "傳輸 ID 衝突: 內容描述與先前不同"
+msgstr "Transfer id conflict: description differs from the earlier one"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "接收端暫存容量不足 (上限 {cap} 位元組)"
+msgstr "Receiver staging capacity exhausted (limit {cap} bytes)"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "無法建立暫存: {e}"
+msgstr "Cannot create staging entry: {e}"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "未知的傳輸 ID，請重新開始"
+msgstr "Unknown transfer id; restart the transfer"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "區塊 {seq} 的序號或長度不合法"
+msgstr "Chunk {seq} has an invalid sequence number or length"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "區塊 {seq} 雜湊不符"
+msgstr "Chunk {seq} hash mismatch"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "寫入區塊失敗: {e}"
+msgstr "Failed to write chunk: {e}"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "接收 {id}: {have}/{total} 塊"
+msgstr "Receiving {id}: {have}/{total} chunks"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "無法記錄完成狀態: {e}"
+msgstr "Cannot record completion: {e}"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "bundle 驗證或匯入失敗: {e}"
+msgstr "Bundle verification or import failed: {e}"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "整體內容雜湊或大小不符，已拒絕"
+msgstr "Whole-content hash or size mismatch; rejected"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "分支名稱不合法: {b}"
+msgstr "Invalid branch name: {b}"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "找不到已提交的分支 '{b}' (只傳送已提交內容)"
+msgstr "Committed branch '{b}' not found (only committed content is sent)"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "與接收端沒有共同祖先，無法自動打包缺少的 commit，已拒絕"
+msgstr "No common ancestor with the receiver, cannot bundle the missing commits; refused"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "接收端已有全部 commit，沒有需要傳送的內容"
+msgstr "The receiver already has every commit; nothing to send"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "建立 bundle 失敗: {e}"
+msgstr "Failed to create bundle: {e}"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "對端未回傳內容"
+msgstr "The peer returned no content"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "目標格式應為 project@host: '{t}'"
+msgstr "Target must look like project@host: '{t}'"
+
+#: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost.rs
+msgid "未登記的主機: '{h}' (請先於 :remotes 登記)"
+msgstr "Unregistered host: '{h}' (register it in :remotes first)"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "找不到本機專案 '{p}'"
+msgstr "Local project '{p}' not found"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "主機 '{h}' 拒絕: {r}"
+msgstr "Host '{h}' refused: {r}"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "對端回覆格式不符"
+msgstr "Unexpected reply from the peer"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "bundle {size} 位元組超過單一傳輸上限 {max}，未開始傳輸"
+msgstr "Bundle of {size} bytes exceeds the per-transfer limit of {max}; transfer not started"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "未知的傳輸 ID: {id}"
+msgstr "Unknown transfer id: {id}"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "傳輸 {id} 並未處於失敗狀態"
+msgstr "Transfer {id} is not in a failed state"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "暫存的 bundle 已被清除，請重新開始傳輸"
+msgstr "The staged bundle was purged; restart the transfer"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "自動重試 {n} 次後仍失敗，可手動接續: {r}"
+msgstr "Still failing after {n} automatic retries, resume manually: {r}"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "跨主機傳輸完成 {id}: 分支 {branch} 已送達 {host} ({refname})"
+msgstr "Cross-host transfer {id} complete: branch {branch} delivered to {host} ({refname})"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "跨主機傳輸失敗 {id}: 分支 {branch} → {host}: {reason} (可用 xfer_resume 接續)"
+msgstr "Cross-host transfer {id} failed: branch {branch} -> {host}: {reason} (resume with xfer_resume)"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "未登記的主機: '{h}'"
+msgstr "Unregistered host: '{h}'"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "接收端仍有缺漏的區塊"
+msgstr "The receiver is still missing chunks"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "傳輸 {id} → {host}: {have}/{total} 塊"
+msgstr "Transfer {id} -> {host}: {have}/{total} chunks"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "已開始傳輸 {id}"
+msgstr "Transfer {id} started"
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "已接續傳輸 {id}"
+msgstr "Transfer {id} resumed"
+
 #: crates/ertangle-daemon/src/xhost.rs
 msgid "跨主機位址格式錯誤: '{a}' (應為 project@host:target)"
 msgstr "Malformed cross-host address: '{a}' (expected project@host:target)"
-
-#: crates/ertangle-daemon/src/xhost.rs
-msgid "未登記的主機: '{h}' (請先於 :remotes 登記)"
-msgstr "Unregistered host: '{h}' (register it in :remotes first)"
 
 #: crates/ertangle-daemon/src/xhost.rs
 msgid "專案 '{p}' 未設定主機 '{h}' 的對應路徑 ([cross_host.project_map])"

@@ -352,6 +352,29 @@ pub enum Request {
     RelayPing {
         req_id: String,
     },
+    /// Resumable bundle transfer step (T153), relay-connection only. `payload` is opaque to the
+    /// protocol (encoded by the daemon's chunk codec); the answer is a `Frame::RelayAck` whose
+    /// `message` carries the codec-encoded reply.
+    XferRelay {
+        origin_host: String,
+        /// Project root on the receiving host; must be in `[cross_host].allow_projects`.
+        project_root: String,
+        req_id: String,
+        payload: String,
+    },
+    /// Start sending a committed branch of a local project to `target` (`project@host`) as a
+    /// resumable git bundle (T153). Local clients only; relay connections cannot use it.
+    XferStart {
+        target: String,
+        branch: String,
+        /// Session to notify on completion or failure (default: broadcast).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<SessionId>,
+    },
+    /// Manually resume a failed transfer (T153).
+    XferResume {
+        xfer_id: String,
+    },
     /// Read a session's inbox (by default unread only, advancing the cursor).
     BusInbox {
         session: SessionId,
@@ -614,6 +637,10 @@ pub enum Frame {
         ok: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
+    },
+    /// One-line transfer progress for the TUI (T153).
+    XferProgress {
+        text: String,
     },
     /// Reply to `ListModels`: empty `id` means "use config default".
     Models {

@@ -79,6 +79,7 @@ pub(crate) fn handle_conn(
                         Request::Hello { .. }
                             | Request::BusRelay { .. }
                             | Request::RelayPing { .. }
+                            | Request::XferRelay { .. }
                     )
                 {
                     let _ = tx.send(Frame::error(tr!("跨主機轉送連線僅允許轉送訊息")));

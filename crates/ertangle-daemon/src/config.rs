@@ -401,9 +401,45 @@ pub struct CrossHostCfg {
     pub max_hops: Option<u32>,
     /// Per-remote cap on cross-host messages per minute, applied on send and receive (default 30).
     pub rate_limit_per_min: Option<u32>,
+    /// Largest single bundle transfer in bytes, checked by the sender before starting (default 500 MB).
+    pub max_transfer_bytes: Option<u64>,
+    /// Receiver staging capacity in bytes across all in-progress transfers (default 2 GB).
+    pub staging_cap_bytes: Option<u64>,
+    /// Staging directory for received/outgoing bundle chunks (default: `<state dir>/xfer`).
+    pub staging_dir: Option<String>,
+    /// Automatic retry rounds before a transfer is marked failed (default 5); then resume manually.
+    pub xfer_retry_attempts: Option<u32>,
+    /// Hours without progress before staged data is purged (default 24).
+    pub staging_ttl_hours: Option<u64>,
 }
 
 impl CrossHostCfg {
+    pub const DEFAULT_MAX_TRANSFER_BYTES: u64 = 500 * 1024 * 1024;
+    pub const DEFAULT_STAGING_CAP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+    pub const DEFAULT_XFER_RETRY_ATTEMPTS: u32 = 5;
+    pub const DEFAULT_STAGING_TTL_HOURS: u64 = 24;
+
+    pub fn max_transfer_bytes(&self) -> u64 {
+        self.max_transfer_bytes
+            .unwrap_or(Self::DEFAULT_MAX_TRANSFER_BYTES)
+    }
+
+    pub fn staging_cap_bytes(&self) -> u64 {
+        self.staging_cap_bytes
+            .unwrap_or(Self::DEFAULT_STAGING_CAP_BYTES)
+    }
+
+    pub fn xfer_retry_attempts(&self) -> u32 {
+        self.xfer_retry_attempts
+            .unwrap_or(Self::DEFAULT_XFER_RETRY_ATTEMPTS)
+            .max(1)
+    }
+
+    pub fn staging_ttl_hours(&self) -> u64 {
+        self.staging_ttl_hours
+            .unwrap_or(Self::DEFAULT_STAGING_TTL_HOURS)
+    }
+
     pub const DEFAULT_MAX_HOPS: u32 = 4;
     pub const DEFAULT_RATE_LIMIT_PER_MIN: u32 = 30;
 

@@ -1647,6 +1647,7 @@ impl App {
             }
             Frame::Messages { .. } | Frame::RelayAck { .. } => {}
             Frame::PermissionDecision { .. } | Frame::Models { .. } => {}
+            Frame::XferProgress { text } => self.status = text,
             Frame::Diff { session, diff, .. } => {
                 let raw_lines: Vec<String> = diff.lines().map(|l| l.to_string()).collect();
                 let files = parse_files(&raw_lines);

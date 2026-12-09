@@ -317,6 +317,7 @@ CLI 內部直接打 daemon 的 control socket，零額外成本。
 - 長連線與多工 (T152b)：每個已登記遠端主機由 daemon 管理一條復用的長連線 (`xhost_pool.rs`)，請求以 `req_id` 區分，接收端以 `RelayAck` 回覆 (訊息、`ask` 回覆與日後的傳輸區塊共用同一條連線)。每 15 秒閒置送 `RelayPing` 心跳，10 秒無回應即判定斷線並以 1 秒起、上限 30 秒的指數退避自動重連；退避期間的傳送立即失敗。斷線時進行中的請求與 `ask` 立即失敗 (`timed_out` 並註明原因)，不等 60 秒逾時；回覆中收到未知 `req_id` 會被忽略並記錄。位址或 token 變更時重建連線，daemon 結束時連線與管理執行緒一併關閉。速率限制與迴圈偵測仍在傳送前檢查，不因復用連線而繞過。
 - 迴圈與流量：訊息帶跳數 (回覆已轉送訊息時加一)，超過 `max_hops` 即丟棄並回報；每個遠端主機每分鐘 `rate_limit_per_min` 則，收發兩端各自限制。
 - 任務以 `task@host` 引用，各 daemon 的任務板互不共用。
+- 可續傳的 bundle 傳輸 (T153，`xfer.rs`、`xfer_codec.rs`)：發送方以 `XferStart { target: "project@host", branch }` 啟動，先用 `Bases` 取得接收端已有的 commit，只打包缺少的部分 (`git bundle create <branch> --not <共同基底>`)；沒有共同祖先就拒絕並說明原因，只傳已提交的分支，不含未提交內容。檔案超過 `max_transfer_bytes` (預設 500 MB) 在傳送前即拒絕。內容切成 1 MiB 區塊，每塊帶序號與 SHA-256，另有整體 SHA-256；接收端把區塊暫存在 `staging_dir` (預設 `<state dir>/xfer`)，總預留量以 `staging_cap_bytes` (預設 2 GB) 限制，24 小時無進展即清除。斷線重連後發送方重新 `Begin`，接收端回報缺少的區塊，只補送缺少的部分，續傳不重複計入上限。`Finish` 時接收端驗證整體雜湊與 `git bundle verify`，成功後匯入 `refs/ertangle/xfer/<branch>` (不動工作目錄；合併由 T154 處理)。發送方失敗時以指數退避自動重試 `xfer_retry_attempts` 次 (預設 5)，之後標為失敗，可用 `XferResume` 手動接續。完成與失敗各發一則狀態訊息，進度只以 `XferProgress` 顯示在 TUI 狀態列。傳輸一律走轉送連線的 `XferRelay` (受 `allow_projects` 檢查；轉送連線仍不能 spawn 或核准)。所有區塊與回覆經 `ChunkCodec` 介面編解碼 (目前為 JSON + base64)，日後換成二進位訊框或 TLS 不需動續傳邏輯。
 
 ## 6. Control API (daemon ↔ client)
 

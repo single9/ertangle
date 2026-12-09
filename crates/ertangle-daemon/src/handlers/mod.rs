@@ -283,6 +283,18 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
                 req_id,
             },
         ),
+        Request::XferRelay {
+            origin_host,
+            project_root,
+            req_id,
+            payload,
+        } => shared.handle_xfer_relay(reply, &origin_host, &project_root, req_id, &payload),
+        Request::XferStart {
+            target,
+            branch,
+            from,
+        } => shared.handle_xfer_start(reply, &target, &branch, from),
+        Request::XferResume { xfer_id } => shared.handle_xfer_resume(reply, &xfer_id),
         Request::RelayPing { req_id } => {
             let _ = reply.send(Frame::RelayAck {
                 req_id,

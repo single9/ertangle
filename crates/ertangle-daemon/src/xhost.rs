@@ -239,6 +239,13 @@ pub(crate) struct Runtime {
     /// Asks failed by a disconnect: question id -> reason (bounded by `FAILED_ASK_MEMORY`).
     failed_asks: HashMap<String, String>,
     failed_order: VecDeque<String>,
+    /// Outgoing bundle transfers by id (T153).
+    pub(crate) xfers: HashMap<String, crate::xfer::SendState>,
+    /// Serializes receiver-side staging operations (T153).
+    pub(crate) xfer_lock: Arc<std::sync::Mutex<()>>,
+    /// Test hook: drop the connection after this many chunks of an attempt, once.
+    #[cfg(test)]
+    pub(crate) xfer_interrupt_after: Option<u32>,
 }
 
 impl Runtime {
@@ -311,7 +318,7 @@ pub(crate) fn cross_addr_for(
 }
 
 impl Shared {
-    fn xhost_config(&self) -> Config {
+    pub(crate) fn xhost_config(&self) -> Config {
         if let Some(c) = lock(&self.xhost).cfg_override.clone() {
             return c;
         }
@@ -418,7 +425,7 @@ impl Shared {
     }
 
     /// The pooled connection for `host`, (re)created when absent or when its address or token changed.
-    fn host_conn(self: &Arc<Self>, host: &str, remote: &RemoteHostCfg) -> Arc<HostConn> {
+    pub(crate) fn host_conn(self: &Arc<Self>, host: &str, remote: &RemoteHostCfg) -> Arc<HostConn> {
         let token = remote.resolve_token();
         let mut rt = lock(&self.xhost);
         if let Some(c) = rt.pool.get(host) {

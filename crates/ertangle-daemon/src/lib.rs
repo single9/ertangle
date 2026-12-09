@@ -26,6 +26,8 @@ mod server;
 pub(crate) mod shell_history;
 pub mod skill;
 mod sweep;
+mod xfer;
+mod xfer_codec;
 pub mod xhost;
 pub(crate) mod xhost_pool;
 use logwriter::*;
