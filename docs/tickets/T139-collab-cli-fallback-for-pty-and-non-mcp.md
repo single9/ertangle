@@ -19,9 +19,10 @@ When a session runs under `pty.rs` (`Custom(...)` agents), uses an agent without
 
 ## Analysis / decisions
 
-- Keep the added fallback instruction to 1–2 concise lines in `collab.rs` to avoid inflating prompt token cost on every session turn (consistent with T133).
-- Do not duplicate the full CLI reference in `collab.rs`; list only the core fallback commands (`ertangle sessions`, `ertangle send`, `ertangle task-update`, `ertangle status`) and note that `ertangle --help` covers the rest.
-- **To confirm**: check whether `pty.rs` propagates all entries of `spec.env` to `portable_pty::CommandBuilder` without stripping `ERTANGLE_*`.
+Settled design decisions:
+- Inject a single concise CLI fallback line (~25 tokens) into `collab.rs` for **all** sessions (not just PTY), so any agent can self-recover if MCP tools are absent or disconnect mid-session.
+- Do not duplicate the full CLI reference; list only the core fallback commands (`ertangle sessions`, `ertangle send`, `ertangle task-update`, `ertangle status`) and note that `ERTANGLE_SESSION` / `ERTANGLE_SOCKET` are already set.
+- Confirmed `crates/ertangle-adapter/src/pty.rs:121-122` already forwards all `spec.env` entries via `cmd.env(k, v)`; add an explicit test to prevent regression.
 
 ## Implementation
 

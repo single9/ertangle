@@ -20,16 +20,16 @@ When the session is created, `acp.rs` passes `mcpServers: [{ name: "ertangle", .
 
 ## Analysis / decisions
 
-- **To confirm before implementing**: verify whether OpenCode v2.3.2 merges `OPENCODE_CONFIG_CONTENT` (or a per-process config env var) with the user's `~/.config/opencode/` config rather than replacing it, so user-defined MCP servers (e.g. `sast`) are preserved.
-- If per-process static config merging is supported, injecting the `ertangle` MCP server definition via env var ensures OpenCode automatically reconnects `ertangle` on every `location services booted`.
-- Fallback if env-var config is not merged or not supported by `opencode acp`: track last-activity time in `acp.rs` (for `AgentKind::OpenCode` with `can_load == true`) and issue a lightweight `session/load` with `mcpServers` before sending a prompt after long idle periods.
+Settled design decisions:
+- Confirmed `/home/duye/.opencode/bin/opencode` (v2.3.2) supports `OPENCODE_CONFIG_CONTENT`.
+- Inject the `ertangle` MCP server definition via `OPENCODE_CONFIG_CONTENT` for `AgentKind::OpenCode` (deep-merging into any pre-existing `OPENCODE_CONFIG_CONTENT` JSON so user-supplied env overrides and `~/.config/opencode/` MCP servers like `sast` are preserved).
+- Pass an empty `mcpServers: []` array in ACP `session/new` / `session/load` for `AgentKind::OpenCode` (keeping `mcpServers` for `Antigravity` and `Copilot`) to avoid spawning duplicate `ertangle mcp` child processes.
 - Must not write to or mutate `~/.config/opencode/` on disk.
 
 ## Implementation
 
-1. Probe `opencode acp` config-merge behavior with `OPENCODE_CONFIG_CONTENT` (confirming existing user MCP servers remain intact).
-2. Implement the verified injection or idle-reattach strategy in `crates/ertangle-adapter/src/acp.rs` scoped to `AgentKind::OpenCode`.
-3. Add unit tests in `crates/ertangle-adapter/src/acp.rs` and `crates/ertangle-adapter/tests/acp_fake.rs` covering env/config construction and avoiding duplicate `ertangle` MCP launches.
+1. Build and merge `OPENCODE_CONFIG_CONTENT` with `mcp.ertangle` in `crates/ertangle-adapter/src/acp.rs` for `AgentKind::OpenCode`, and pass `mcpServers: []` in `session/new` / `session/load` for OpenCode.
+2. Add unit tests in `crates/ertangle-adapter/src/acp.rs` and `crates/ertangle-adapter/tests/acp_fake.rs` covering `OPENCODE_CONFIG_CONTENT` generation, JSON merging with pre-existing env values, and empty ACP `mcpServers` for OpenCode.
 
 ## Acceptance criteria
 

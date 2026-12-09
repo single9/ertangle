@@ -1,8 +1,8 @@
 # T141 — Suspend-TUI interactive passthrough for native CLI login and setup
 
-Priority: P3 / Scope: `ertangle-tui` (`lib.rs`, `commands.rs`, `input.rs`), `ertangle-daemon` (optional auth refresh op) / Depends on: —
+Priority: P3 / Scope: `ertangle-tui` (`lib.rs`, `commands.rs`, `input.rs`), `ertangle-protocol` (`lib.rs`), `ertangle-daemon` (auth refresh handler) / Depends on: —
 
-Status: needs-triage
+Status: ready-for-agent
 
 ## Problem
 
@@ -18,17 +18,21 @@ Embedding a full VT emulator inside Ratatui would add significant rendering and 
 
 ## Analysis / decisions
 
+Settled design decisions:
 - **Non-goal**: do not embed a VT100/terminal-emulator widget inside Ratatui.
-- **Remote safety**: if the TUI is connected to a remote daemon (`--remote`), reject or warn on interactive passthrough commands because spawning a child process locally would not authenticate the remote host.
+- **Two separated commands**:
+  - `:login <agent>`: allowlisted native login command per `AgentKind` (after exit, sends `Request::RefreshAuth` so auth badges update immediately).
+  - `:shell` / `:interactive [cmd]`: suspends TUI and launches `$SHELL` (or the specified foreground interactive command), then restores TUI on exit.
+- **Remote safety**: both commands are rejected with a clear status message when connected to a remote daemon (`--remote`).
 - **Signal & error safety**: wrap suspend/restore in a RAII guard (or explicit restore path) so that even if the child process fails, exits non-zero, or receives Ctrl-C, the terminal always returns cleanly to raw mode + alternate screen and calls `terminal.clear()`.
-- **To confirm**: check whether daemon already exposes a protocol request to re-run `probe_auth` on demand, or if a small `RefreshAuth` request should be added so auth badges update immediately after `:login`.
+- **Immediate auth refresh**: add a lightweight `Request::RefreshAuth` in `ertangle-protocol` + daemon handler calling `probe_auth` and broadcasting updated `auth_statuses`.
 
 ## Implementation
 
-1. Add a terminal suspend/restore helper in `crates/ertangle-tui/src/lib.rs` that leaves alternate screen, disables raw mode, runs a foreground `std::process::Command` inheriting stdio, restores raw mode + alternate screen, and forces a full redraw (`terminal.clear()`).
-2. Add TUI command(s) in `crates/ertangle-tui/src/commands.rs` (e.g. `:login <agent>` mapping to each agent's native login invocation, and optionally `:interactive <cmd>`), guarded against `--remote` connections.
-3. Trigger an auth status refresh after `:login` exits so `auth_statuses` reflects the new state immediately.
-4. Add unit tests for command parsing, remote-mode rejection, and agent login command mapping; update `docs/TUI-GUIDE.md`, `docs/TUI-GUIDE.zh-TW.md`, and i18n catalogs (`make i18n-extract` / `locales/en.po` / `make i18n-check`).
+1. Add `Request::RefreshAuth` in `crates/ertangle-protocol/src/lib.rs` and handle it in `ertangle-daemon` by re-running `probe_auth` and emitting `Event::AuthUpdated`.
+2. Add a terminal suspend/restore helper in `crates/ertangle-tui/src/lib.rs` that leaves alternate screen, disables raw mode, runs a foreground `std::process::Command` inheriting stdio, restores raw mode + alternate screen, and forces a full redraw (`terminal.clear()`).
+3. Add `:login <agent>` and `:shell` / `:interactive [cmd]` in `crates/ertangle-tui/src/commands.rs`, guarded against `--remote` connections; trigger `Request::RefreshAuth` after `:login` exits.
+4. Add unit tests for command parsing, remote-mode rejection, agent login command mapping, and `Request::RefreshAuth`; update `docs/TUI-GUIDE.md`, `docs/TUI-GUIDE.zh-TW.md`, and i18n catalogs (`make i18n-extract` / `locales/en.po` / `make i18n-check`).
 
 ## Acceptance criteria
 

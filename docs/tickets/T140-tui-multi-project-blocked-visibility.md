@@ -10,24 +10,21 @@ The TUI already provides `w` (`jump_to_pending()`) to cycle through sessions wai
 
 ## Evidence
 
-- `crates/ertangle-tui/src/app.rs:1150-1225`: `jump_to_pending()` collects sessions from `pending_permissions` and `pending_questions`, and reopens dismissed question pickers.
-- `crates/ertangle-tui/src/draw.rs:1340-1373`: yellow top banner formats `pending_permissions` with `(+N)` count and `(按 w 跳到該 session 後 a/d)`, but needs audit for question-only pending states and cross-project visibility.
-- `crates/ertangle-tui/src/draw.rs:1376-1420`: `draw_session_tabs` highlights waiting sessions in the current tab list, which does not show sessions belonging to other collapsed/inactive projects.
+- `crates/ertangle-tui/src/draw.rs:1295-1327`: question-only pending banner already renders in Cyan with `(按 w 跳到該 session 回答)`.
+- `crates/ertangle-tui/src/app.rs:1170-1182`: `jump_to_pending()` looks up `target` inside `self.session_ids()`, which is filtered by `self.scope_here`. When `scope_here == true` and the pending session belongs to another project, the top banner still tells the user to press `w`, but `jump_to_pending()` silently returns `false` and does nothing.
+- `crates/ertangle-tui/src/draw.rs:1376-1420`: `draw_session_tabs` highlights waiting sessions in the current tab list, which does not show sessions belonging to other filtered-out projects.
 
 ## Analysis / decisions
 
-- **To confirm**: inspect `draw_permission_banner` (or equivalent caller in `draw.rs`) to see what renders when `pending_permissions` is empty and `pending_questions` is non-empty, and verify how `jump_to_pending()` behaves when the target session belongs to another project or remote host.
-- Keep the visual indicator minimal and consistent with existing TUI styling (e.g. a compact pending count badge with `w` hint in the status/top bar, and project-switcher badge if another project has waiting sessions).
+Settled design decisions:
+- When `scope_here == true` and `jump_to_pending()` (`w`) targets a pending session in another project, automatically switch `scope_here = false` (showing all projects) so the jump always succeeds, and display a brief status note indicating the cross-project jump.
+- Keep existing Cyan (question) and Yellow (permission) top banners; ensure both remain visible and actionable regardless of `scope_here`.
 
 ## Implementation
 
-1. Audit `draw.rs` and `app.rs` for three cases:
-   - Pending question with zero pending permissions.
-   - Pending permission or question in a non-active project.
-   - Multi-host pending sessions (`app.hosts`).
-2. Ensure the top/status indicator surfaces total blocked sessions (permissions + questions) with a clear `w` jump hint in all three cases, and that `w` reliably switches focus (including project context if filtered) to the waiting session.
-3. Add TUI unit tests in `crates/ertangle-tui/src/tests.rs` covering question-only banners and cross-project `w` cycling.
-4. If any user-facing strings change, run `make i18n-extract`, update `locales/en.po`, and verify `make i18n-check`.
+1. Update `jump_to_pending()` in `crates/ertangle-tui/src/app.rs` so that if `target` is not in the current `scope_here`-filtered `session_ids()`, it sets `self.scope_here = false`, recalculates indices, jumps to `target`, and sets a concise status message.
+2. Add TUI unit tests in `crates/ertangle-tui/src/tests.rs` covering `scope_here = true` + pending permission/question in another project, verifying `w` unlocks `scope_here` and focuses the target session (and reopens its question picker if applicable).
+3. If any user-facing strings change, run `make i18n-extract`, update `locales/en.po`, and verify `make i18n-check`.
 
 ## Acceptance criteria
 
