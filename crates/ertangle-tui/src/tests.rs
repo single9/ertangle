@@ -10392,6 +10392,31 @@ fn remotes_panel_mouse_wheel_click_and_outside_close() {
 }
 
 #[test]
+fn remotes_command_with_args_connects_directly() {
+    use crate::app::Mode;
+    use crate::remotes::HostRequest;
+    let mut app = two_host_app();
+    let (mut w, _peer) = pair_writer();
+    crate::commands::execute_command(&mut app, &mut w, "remotes gpu 10.0.0.9:7420 tok").unwrap();
+    assert_eq!(
+        app.host_requests,
+        vec![HostRequest::Add {
+            name: "gpu".into(),
+            addr: "10.0.0.9:7420".into(),
+            token: Some("tok".into()),
+        }]
+    );
+    assert!(app.hosts.contains_key("gpu"));
+    assert_eq!(app.mode, Mode::Normal, "panel closes after a direct add");
+    // Bad address keeps the form open with the typed values.
+    app.host_requests.clear();
+    crate::commands::execute_command(&mut app, &mut w, "remotes bad noport").unwrap();
+    assert!(app.host_requests.is_empty());
+    assert_eq!(app.mode, Mode::Remotes);
+    assert!(app.remotes_panel.as_ref().is_some_and(|p| p.form.is_some()));
+}
+
+#[test]
 fn remotes_form_accepts_bracketed_paste() {
     use crate::input::handle_paste;
     let mut app = two_host_app();

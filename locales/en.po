@@ -2783,8 +2783,8 @@ msgid "[命令]  同 :shell：暫停 TUI 執行前景互動式命令 (僅限本�
 msgstr "[cmd]  Same as :shell: suspend the TUI and run a foreground interactive command (local only)"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "開啟遠端主機面板：連線、中斷、立即重試或新增暫時遠端"
-msgstr "Open the remotes panel: connect, disconnect, retry now, or add a temporary remote"
+msgid "[<名稱> <host:port> [token]] [--save]  開啟遠端主機面板；帶參數則直接新增並連線 (預設僅本次執行)"
+msgstr "[<name> <host:port> [token]] [--save]  Open the remote hosts panel; with arguments, add and connect directly (this run only by default)"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "開啟額度面板：已安裝 agent 的各視窗用量與重置時間"
@@ -5170,6 +5170,10 @@ msgid "無法編輯本機 daemon"
 msgstr "Cannot edit the local daemon"
 
 #: crates/ertangle-tui/src/remotes.rs
+msgid "用法：:remotes [<名稱> <host:port> [token]] [--save]"
+msgstr "Usage: :remotes [<name> <host:port> [token]] [--save]"
+
+#: crates/ertangle-tui/src/remotes.rs
 msgid "已更新遠端主機 {host} 並儲存到設定檔"
 msgstr "Updated remote host {host} and saved to the config"
 
@@ -5956,6 +5960,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "開啟遠端主機面板：連線、中斷、立即重試或新增暫時遠端"
+#~ msgstr "Open the remotes panel: connect, disconnect, retry now, or add a temporary remote"
 
 #~ msgid "本機連線：ertangle --remote 127.0.0.1:7420 --token {token}"
 #~ msgstr "Local connection: ertangle --remote 127.0.0.1:7420 --token {token}"

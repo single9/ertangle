@@ -273,6 +273,44 @@ fn edit_selected(app: &mut App) {
     }
 }
 
+/// `:remotes` command: no arguments opens the panel; `<name> <host:port> [token] [--save]` connects directly.
+///
+/// Without `--save` the host is temporary (this run only). On a validation error the add form stays
+/// open, prefilled, so the user can correct it.
+pub(crate) fn run_command(app: &mut App, rest: &str) {
+    let mut save = false;
+    let args: Vec<&str> = rest
+        .split_whitespace()
+        .filter(|a| {
+            let is_flag = matches!(*a, "--save" | "-s");
+            save |= is_flag;
+            !is_flag
+        })
+        .collect();
+    let (name, addr, token) = match args.as_slice() {
+        [] if !save => return open(app),
+        [name, addr] => (*name, *addr, ""),
+        [name, addr, token] => (*name, *addr, *token),
+        _ => {
+            app.status = tr!("用法：:remotes [<名稱> <host:port> [token]] [--save]");
+            return;
+        }
+    };
+    open(app);
+    if let Some(panel) = app.remotes_panel.as_mut() {
+        panel.form = Some(AddRemoteForm {
+            name: name.to_string(),
+            addr: addr.to_string(),
+            token: token.to_string(),
+            ..AddRemoteForm::default()
+        });
+    }
+    submit_form(app, save);
+    if app.remotes_panel.as_ref().is_some_and(|p| p.form.is_none()) {
+        close(app);
+    }
+}
+
 fn submit_form(app: &mut App, save: bool) {
     let Some(form) = app.remotes_panel.as_ref().and_then(|p| p.form.clone()) else {
         return;
