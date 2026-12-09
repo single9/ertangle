@@ -201,6 +201,23 @@ fn probe_antigravity(
     }
 
     let gemini_dir = home.join(".gemini");
+    let agy_cli_dir = gemini_dir.join("antigravity-cli");
+
+    // Check agy's own token file before legacy ~/.gemini/oauth_creds.json, because
+    // an expired user-OAuth file from gemini-cli should not mask an active agy login
+    // (such as GCP project-based login in antigravity-cli).
+    let agy_token_path = agy_cli_dir.join("antigravity-oauth-token");
+    if let Some(res) = probe_agy_oauth_token(&agy_token_path, now_ms) {
+        return res;
+    }
+
+    if has_agy_gcp_project(&agy_cli_dir.join("settings.json")) {
+        return (
+            AuthState::Unknown,
+            Some("antigravity gcp project configured".to_string()),
+        );
+    }
+
     let oauth_path = gemini_dir.join("oauth_creds.json");
     if oauth_path.is_file() {
         if let Some(json) = read_json(&oauth_path) {
@@ -214,7 +231,7 @@ fn probe_antigravity(
         );
     }
 
-    if gemini_dir.join("antigravity").is_dir() {
+    if agy_cli_dir.is_dir() || gemini_dir.join("antigravity").is_dir() {
         return (
             AuthState::Unknown,
             Some("antigravity app-managed auth".to_string()),
@@ -222,6 +239,64 @@ fn probe_antigravity(
     }
 
     missing_or_macos_unknown(is_macos, "Antigravity")
+}
+
+fn probe_agy_oauth_token(path: &Path, now_ms: u64) -> Option<(AuthState, Option<String>)> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    if let Ok(json) = serde_json::from_str::<Value>(trimmed) {
+        let has_token = non_empty_json_str(json.get("token"))
+            || non_empty_json_str(json.get("access_token"))
+            || non_empty_json_str(json.get("refresh_token"));
+        if !has_token {
+            return None;
+        }
+        let auth_method = json
+            .get("auth_method")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let has_refresh = non_empty_json_str(json.get("refresh_token"));
+        let detail = match auth_method {
+            Some(method) => format!("antigravity-oauth-token ({method})"),
+            None => "antigravity-oauth-token present".to_string(),
+        };
+        // GCP project auth and refreshable tokens auto-renew short-lived access tokens,
+        // so an access-token expiry timestamp should not mark them Expired.
+        if auth_method == Some("gcp") || has_refresh {
+            return Some((AuthState::Ready, Some(detail)));
+        }
+        let exp = json
+            .get("expiry_date")
+            .or_else(|| json.get("expires_at"))
+            .or_else(|| json.get("expiresAt"))
+            .and_then(parse_epoch_ms);
+        if let Some(exp_ms) = exp {
+            return Some(classify_expiry(exp_ms, now_ms, "antigravity-oauth-token"));
+        }
+        return Some((AuthState::Ready, Some(detail)));
+    }
+
+    // Non-JSON plain token string
+    Some((
+        AuthState::Ready,
+        Some("antigravity-oauth-token present".to_string()),
+    ))
+}
+
+fn has_agy_gcp_project(settings_path: &Path) -> bool {
+    read_json(settings_path)
+        .and_then(|json| {
+            json.get("gcp")
+                .and_then(|gcp| gcp.get("project"))
+                .and_then(Value::as_str)
+                .map(|s| !s.trim().is_empty())
+        })
+        .unwrap_or(false)
 }
 
 fn probe_copilot(
@@ -438,6 +513,53 @@ mod tests {
         assert_eq!(
             probe_auth_in(&AgentKind::Antigravity, &home, &empty_env, now, false).state,
             AuthState::Expired
+        );
+
+        // Antigravity CLI: gcp.project in settings.json prevents expired oauth_creds.json from blocking
+        let agy_cli_dir = home.join(".gemini").join("antigravity-cli");
+        std::fs::create_dir_all(&agy_cli_dir).expect("create antigravity-cli dir");
+        std::fs::write(
+            agy_cli_dir.join("settings.json"),
+            r#"{"gcp":{"project":"my-gcp-project","location":"us"}}"#,
+        )
+        .expect("write antigravity-cli settings.json");
+        assert_eq!(
+            probe_auth_in(&AgentKind::Antigravity, &home, &empty_env, now, false).state,
+            AuthState::Unknown
+        );
+
+        // Antigravity CLI: antigravity-oauth-token with gcp auth_method reports Ready even if
+        // oauth_creds.json or an access-token expiry_date is in the past
+        std::fs::write(
+            agy_cli_dir.join("antigravity-oauth-token"),
+            format!(
+                r#"{{"token":"tok-123","auth_method":"gcp","project_id":"my-gcp-project","expiry_date":{}}}"#,
+                now - 1
+            ),
+        )
+        .expect("write gcp antigravity-oauth-token");
+        let status = probe_auth_in(&AgentKind::Antigravity, &home, &empty_env, now, false);
+        assert_eq!(status.state, AuthState::Ready);
+        assert_eq!(
+            status.detail.as_deref(),
+            Some("antigravity-oauth-token (gcp)")
+        );
+
+        // Antigravity CLI: non-gcp token without refresh_token respects expiry, and empty JSON falls back
+        std::fs::write(
+            agy_cli_dir.join("antigravity-oauth-token"),
+            format!(r#"{{"token":"tok-123","expiry_date":{}}}"#, now - 1),
+        )
+        .expect("write expired antigravity-oauth-token");
+        assert_eq!(
+            probe_auth_in(&AgentKind::Antigravity, &home, &empty_env, now, false).state,
+            AuthState::Expired
+        );
+        std::fs::write(agy_cli_dir.join("antigravity-oauth-token"), r#"{}"#)
+            .expect("write empty antigravity-oauth-token");
+        assert_eq!(
+            probe_auth_in(&AgentKind::Antigravity, &home, &empty_env, now, false).state,
+            AuthState::Unknown
         );
 
         // Copilot
