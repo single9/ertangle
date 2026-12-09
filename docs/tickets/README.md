@@ -154,6 +154,7 @@
 | [T146](T146-tui-project-picker-layout-and-alignment.md) | Redesign project picker layout, CJK column alignment, and visual hierarchy (已完成) | P2 | — |
 | [T147](T147-tui-project-remove-and-unknown-cwd-prompt.md) | Remove projects from project picker and prompt on unknown startup directory (已完成) | P2 | T146 |
 | [T148](T148-tui-settings-remote-listen.md) | Configure remote connections (listener and `[remotes]`) from TUI Settings (已完成) | P2 | — |
+| [T149](T149-tui-project-first-multi-host-sidebar.md) | Project-first multi-host sidebar, per-host ended folds, host-aware project picker | P2 | T142, T143, T144, T147 |
 
 ## Language convention
 
