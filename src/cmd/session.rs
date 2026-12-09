@@ -104,6 +104,7 @@ pub(crate) fn cmd_spawn(
     effort: Option<String>,
     budget: Option<f64>,
     channels: Vec<String>,
+    project: Option<String>,
     attach: Vec<String>,
     extra: Vec<String>,
 ) -> Result<()> {
@@ -168,10 +169,24 @@ pub(crate) fn cmd_spawn(
         args: extra,
         budget_usd: budget,
         channels,
+        project,
     });
     match roundtrip(&req)? {
         Frame::Ok { note } => {
             println!("{}", note.unwrap_or_else(|| tr!("已建立 session")));
+            Ok(())
+        }
+        Frame::Error { message } => bail!("{message}"),
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn cmd_xhost_trust(revoke: Option<String>) -> Result<()> {
+    match roundtrip(&Request::XHostTrust { revoke })? {
+        Frame::Ok { note } => {
+            if let Some(n) = note {
+                println!("{n}");
+            }
             Ok(())
         }
         Frame::Error { message } => bail!("{message}"),

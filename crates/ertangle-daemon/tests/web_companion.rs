@@ -264,6 +264,7 @@ fn test_web_companion_http_and_websocket() {
                 args: vec![],
                 budget_usd: None,
                 channels: vec![],
+                project: None,
             }))
             .unwrap();
 

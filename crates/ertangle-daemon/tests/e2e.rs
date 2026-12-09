@@ -72,6 +72,7 @@ fn spawn_prompt_output_shutdown() {
         args: vec![],
         budget_usd: None,
         channels: vec![],
+        project: None,
     }))
     .unwrap();
 
@@ -106,6 +107,7 @@ fn spawn_prompt_output_shutdown() {
             args: vec![],
             budget_usd: None,
             channels: vec![],
+            project: None,
         }))
         .unwrap();
         loop {
@@ -358,6 +360,7 @@ fn resume_keeps_session_transcript_branch_and_cost(root: &std::path::Path) {
         args: vec![],
         budget_usd: None,
         channels: vec![],
+        project: None,
     }));
     let find = || {
         let st = snapshot();

@@ -299,6 +299,10 @@ pub(crate) struct Runtime {
     /// Test counter: binary chunk frames accepted by the receiver side.
     #[cfg(test)]
     pub(crate) xfer_blob_frames: u32,
+    /// Cross-host workers spawned by this daemon: remote session id -> metadata (T154).
+    pub(crate) remote_workers: HashMap<String, crate::xhost_spawn::RemoteWorker>,
+    /// Optional override for the trusted-hosts persistence file (used in tests).
+    pub(crate) trust_path: Option<std::path::PathBuf>,
 }
 
 impl Runtime {

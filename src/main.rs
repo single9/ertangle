@@ -75,6 +75,10 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "clap Subcommand enum 僅在啟動時解析一次"
+)]
 enum Cmd {
     /// 啟動 TUI (預設行為)
     Tui {
@@ -182,6 +186,9 @@ enum Cmd {
         /// 訂閱的匯流排頻道 (可重複)
         #[arg(long = "channel")]
         channels: Vec<String>,
+        /// 目標專案或跨主機位址 project@host (例如 api@gpu)
+        #[arg(long)]
+        project: Option<String>,
         /// 附加檔案或圖片到初始 prompt (可重複)
         #[arg(short = 'a', long = "attach")]
         attach: Vec<String>,
@@ -550,6 +557,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: SkillCmd,
     },
+    /// 列出或撤銷跨主機 spawn 的永久信任主機 (T154)
+    XhostTrust {
+        /// 要撤銷永久信任的主機名稱
+        #[arg(long)]
+        revoke: Option<String>,
+    },
     /// 執行跨語言低雜訊建置、型別與測試檢查 (Rust / Node / Vite / .NET Core / Python / Godot)
     Check {
         /// 目標專案目錄 (預設為目前目錄)
@@ -766,11 +779,12 @@ fn main() -> Result<()> {
             effort,
             budget,
             channels,
+            project,
             attach,
             extra,
         } => cmd_spawn(
             kind, prompt, cwd, label, role, worktree, transport, permission, parent, model, effort,
-            budget, channels, attach, extra,
+            budget, channels, project, attach, extra,
         ),
         Cmd::Prompt {
             session,
@@ -920,6 +934,7 @@ fn main() -> Result<()> {
             output,
         } => cmd_export(session, tree, diff, output),
         Cmd::Skill { cmd } => cmd_skill(cmd),
+        Cmd::XhostTrust { revoke } => cmd_xhost_trust(revoke),
         Cmd::Check {
             cwd,
             stack,

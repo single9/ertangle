@@ -1557,6 +1557,7 @@ pub(crate) fn submit_spawn(app: &mut App, writer: &mut HostRouter, text: &str) -
             args: vec![],
             budget_usd: None,
             channels: vec![],
+            project: None,
         }),
     )?;
     app.status = tr!("已要求啟動 {kind}", kind = kind);

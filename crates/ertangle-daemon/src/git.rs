@@ -568,11 +568,16 @@ pub fn compute_worktree_diff_with_options(cwd: &Path, opts: &DiffOptions) -> Res
         }
     }
 
+    Ok(apply_diff_options(&raw, opts))
+}
+
+/// Formats raw unified diff text according to `opts` (empty notice, stat-only, folding, max_lines).
+pub(crate) fn apply_diff_options(raw: &str, opts: &DiffOptions) -> String {
     if raw.trim().is_empty() {
-        return Ok(format!("{}\n", tr!("(目前工作區沒有尚未合併的變更)")));
+        return format!("{}\n", tr!("(目前工作區沒有尚未合併的變更)"));
     }
 
-    let blocks = split_diff_blocks(&raw);
+    let blocks = split_diff_blocks(raw);
     let mut out = String::new();
 
     if opts.stat_only {
@@ -617,11 +622,11 @@ pub fn compute_worktree_diff_with_options(cwd: &Path, opts: &DiffOptions) -> Res
             truncated.push_str(&format!(
                 "\n... ({omitted} more lines truncated; use stat_only=true or paths=[...] to narrow scope)\n"
             ));
-            return Ok(truncated);
+            return truncated;
         }
     }
 
-    Ok(out)
+    out
 }
 
 /// Whether a `git status --porcelain` line refers to a path under `.ertangle/`.

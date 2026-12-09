@@ -87,6 +87,7 @@ fn test_multi_host_aggregation_and_routing() {
             args: vec![],
             budget_usd: None,
             channels: vec![],
+            project: None,
         }))
         .unwrap();
 

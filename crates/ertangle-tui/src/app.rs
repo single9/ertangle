@@ -1865,6 +1865,19 @@ impl App {
             .iter()
             .position(|(h, s)| *h == target_host && *s == target_session)
         else {
+            if let Some(q) = self.state_for_host(&target_host).and_then(|s| {
+                s.pending_questions
+                    .values()
+                    .find(|q| q.session == target_session)
+                    .cloned()
+            }) {
+                if target_host != self.active_host {
+                    self.switch_active_host(&target_host);
+                }
+                self.dismissed_questions.clear();
+                crate::menu::start_question_picker(self, &q);
+                return true;
+            }
             return false;
         };
         self.selected = idx;
@@ -1918,12 +1931,24 @@ impl App {
             .cloned()
     }
 
-    /// In Normal mode, auto-open the picker if the selected session has a non-dismissed question.
+    /// In Normal mode, auto-open the picker if the selected session (or a daemon-level question) has a non-dismissed question.
     pub(crate) fn auto_open_question(&mut self) {
         let pending = &self.state.pending_questions;
         self.dismissed_questions
             .retain(|id| pending.contains_key(id));
         if self.mode != Mode::Normal || self.picker.is_some() {
+            return;
+        }
+        let daemon_q = pending
+            .values()
+            .filter(|q| {
+                !self.state.sessions.contains_key(&q.session)
+                    && !self.dismissed_questions.contains(&q.id)
+            })
+            .min_by(|a, b| a.id.cmp(&b.id))
+            .cloned();
+        if let Some(q) = daemon_q {
+            crate::menu::start_question_picker(self, &q);
             return;
         }
         let Some(id) = self.selected_id() else { return };

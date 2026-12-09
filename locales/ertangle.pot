@@ -310,6 +310,10 @@ msgid "列出已儲存的遠端主機"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "列出或撤銷跨主機 spawn 的永久信任主機 (T154)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "列出所有 session"
 msgstr ""
 
@@ -714,6 +718,10 @@ msgid "目標 session id 或標籤"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "目標專案或跨主機位址 project@host (例如 api@gpu)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "目標專案目錄 (預設為目前目錄)"
 msgstr ""
 
@@ -787,6 +795,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "要接續的 session id、label 或原生對話 id；搭配 --list 可省略"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "要撤銷永久信任的主機名稱"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -1812,7 +1824,7 @@ msgstr ""
 msgid "主工作區正在合併、rebase 中 ({marker})，請先處理完畢"
 msgstr ""
 
-#: crates/ertangle-daemon/src/git.rs
+#: crates/ertangle-daemon/src/git.rs crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "主工作區有未 commit 的變更，請先 commit 或 stash 後再合併"
 msgstr ""
 
@@ -2635,7 +2647,7 @@ msgstr ""
 msgid "目標格式應為 project@host: '{t}'"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost.rs
+#: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost.rs crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "未登記的主機: '{h}' (請先於 :remotes 登記)"
 msgstr ""
 
@@ -2647,7 +2659,7 @@ msgstr ""
 msgid "主機 '{h}' 拒絕: {r}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xfer.rs
+#: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "對端回覆格式不符"
 msgstr ""
 
@@ -2679,7 +2691,7 @@ msgstr ""
 msgid "跨主機傳輸失敗 {id}: 分支 {branch} → {host}: {reason} (可用 xfer_resume 接續)"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xfer.rs
+#: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "未登記的主機: '{h}'"
 msgstr ""
 
@@ -2773,6 +2785,155 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_pool.rs crates/ertangle-daemon/src/xhost_pool.rs
 msgid "主機 '{h}' 拒絕: {m}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "目前沒有已信任的跨主機 spawn 來源"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已信任的跨主機 spawn 來源：{hosts}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "主機名稱不可為空"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已撤銷主機 '{host}' 的跨主機 spawn 永久信任"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "主機 '{host}' 不在永久信任清單中"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "撤銷信任失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "跨主機 spawn 目標格式應為 project@host: '{t}'"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "跨主機 spawn 不允許要求 bypass 權限"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已於主機 '{host}' 建立遠端 session {id}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已於主機 '{host}' 建立遠端 session {id} (branch: {branch})"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "接收端未開放跨主機 spawn ([cross_host].allow_spawn = false)"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "跨主機 spawn 不可要求 bypass 權限"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "允許本次"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "總是允許該主機"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "拒絕"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "跨主機 Spawn ({host})"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "遠端主機「{host}」(來源：{origin_proj}) 要求在「{proj}」啟動 worker。\n"
+"prompt：{prompt}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "僅允許此次跨主機 spawn"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "記住並永久允許此主機 (可用 ertangle xhost-trust revoke 撤銷)"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "拒絕此次 spawn 請求"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "接收端使用者已拒絕跨主機 spawn"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "建立遠端 session 時未收到回覆"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "接收端未開放跨主機 spawn/fetch"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "無效的分支名稱: '{b}'"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "bundle {size} 位元組超過單一傳輸上限 {max}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "無效的傳輸 ID"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "對端未回傳 fetch 資料"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "遠端 session {id} 沒有 worktree 分支"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "對端區塊回覆格式不符"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "區塊 #{seq} SHA-256 驗證失敗"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "整體 bundle 雜湊或大小不符"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "取回遠端分支失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "取得遠端 diff 失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "合併遠端分支失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "遠端分支沒有新 commit，無需合併"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "dry-run：可合併遠端 {label} 的 {ahead} 筆 commit (策略：{s})"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已合併遠端 {label} 的 {ahead} 筆 commit (策略：{s})"
 msgstr ""
 
 #: crates/ertangle-daemon/src/web.rs
@@ -4052,6 +4213,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "{arrows} PgUp/PgDn 捲動問題 ({shown}/{total})"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "跨主機"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs

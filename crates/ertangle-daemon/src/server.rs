@@ -131,6 +131,8 @@ pub(crate) fn handle_conn(
                             | Request::BusRelay { .. }
                             | Request::RelayPing { .. }
                             | Request::XferRelay { .. }
+                            | Request::XHostSpawnRelay { .. }
+                            | Request::XHostFetchRelay { .. }
                     )
                 {
                     // The peer's host name is unknown before a relay frame arrives.

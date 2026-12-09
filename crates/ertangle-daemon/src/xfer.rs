@@ -136,7 +136,7 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
-fn valid_branch(branch: &str) -> bool {
+pub(crate) fn valid_branch(branch: &str) -> bool {
     !branch.is_empty()
         && !branch.starts_with('-')
         && Command::new("git")
@@ -496,7 +496,12 @@ enum Attempt {
 }
 
 /// Builds the bundle of `branch` relative to the receiver's `bases`; refuses without a common ancestor.
-fn build_bundle(repo: &Path, branch: &str, bases: &[String], out: &Path) -> Result<(), String> {
+pub(crate) fn build_bundle(
+    repo: &Path,
+    branch: &str,
+    bases: &[String],
+    out: &Path,
+) -> Result<(), String> {
     if !valid_branch(branch) {
         return Err(tr!("分支名稱不合法: {b}", b = branch));
     }
@@ -530,7 +535,7 @@ fn build_bundle(repo: &Path, branch: &str, bases: &[String], out: &Path) -> Resu
 }
 
 /// SHA-256 of a whole file, streamed.
-fn hash_file(path: &Path) -> Result<String, String> {
+pub(crate) fn hash_file(path: &Path) -> Result<String, String> {
     let mut f = File::open(path).map_err(|e| e.to_string())?;
     let mut hash = StreamHash::default();
     let mut buf = vec![0u8; CHUNK_SIZE];

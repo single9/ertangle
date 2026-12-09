@@ -597,6 +597,10 @@ pub fn tool_definitions() -> Vec<Value> {
                         "type": "array",
                         "items": { "type": "string" },
                         "description": "Optional #topic channels to subscribe the spawned session to on startup"
+                    },
+                    "project": {
+                        "type": "string",
+                        "description": "Optional target project or cross-host address `project@host` (e.g. `api@gpu`). When `project@host` is given, spawns the worker on the remote host using the mapped project path."
                     }
                 },
                 "required": ["prompt"]
@@ -1614,6 +1618,11 @@ where
                             .collect()
                     })
                     .unwrap_or_default(),
+                project: args["project"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
             }));
             let frame = match spawn_result {
                 Ok(frame @ Frame::Ok { .. }) => frame,

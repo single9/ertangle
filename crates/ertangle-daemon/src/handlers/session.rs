@@ -116,6 +116,11 @@ pub(crate) fn handle_spawn_with(
     spawn: SpawnRequest,
     overrides: SpawnOverrides,
 ) {
+    if let Some(proj) = spawn.project.as_deref().filter(|s| s.contains('@')) {
+        let target = proj.to_string();
+        crate::xhost_spawn::send_cross_spawn(shared, reply, spawn, &target);
+        return;
+    }
     let handoff_guard = spawn
         .inherit_from
         .as_deref()
@@ -1822,6 +1827,7 @@ pub(crate) fn handle_handoff(
             args: vec![],
             budget_usd: None,
             channels: Vec::new(),
+            project: None,
         },
     );
 }

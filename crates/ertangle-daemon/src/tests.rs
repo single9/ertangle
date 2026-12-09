@@ -2729,6 +2729,7 @@ fn failed_spawn_leaves_no_session() {
             args: vec![],
             budget_usd: None,
             channels: Default::default(),
+            project: None,
         }),
     );
     let frames: Vec<Frame> = rx.try_iter().collect();
@@ -2902,6 +2903,7 @@ fn spawn_enforces_max_depth_and_max_children_only_for_child_sessions() {
             args: vec![],
             budget_usd: None,
             channels: Default::default(),
+            project: None,
         })
     };
 
@@ -3270,6 +3272,7 @@ done
             args: vec![],
             budget_usd: None,
             channels: Default::default(),
+            project: None,
         }),
     );
 
@@ -4914,6 +4917,7 @@ fn t50_default_role_with_and_without_parent() {
             args: vec![],
             budget_usd: None,
             channels: Default::default(),
+            project: None,
         }),
     );
     let frames1: Vec<Frame> = rx1.try_iter().collect();
@@ -4952,6 +4956,7 @@ fn t50_default_role_with_and_without_parent() {
             args: vec![],
             budget_usd: None,
             channels: Default::default(),
+            project: None,
         }),
     );
     let frames2: Vec<Frame> = rx2.try_iter().collect();
@@ -10690,4 +10695,329 @@ fn xhost_rejects_spoofed_origin_host_on_bus_and_xfer_relay() {
             .any(|a| a.outcome == "rejected" && a.reason.as_deref() == Some("origin_mismatch")),
         "{xfer_audits:?}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Cross-host spawn, human confirmation, trust & fetch/merge (T154)
+// ---------------------------------------------------------------------------
+
+fn setup_xhost_spawn_env(allow_proj: bool, allow_spawn: bool) -> XferEnv {
+    let env = xfer_env(allow_proj);
+    let trust_dir = ertangle_test_support::temp_dir("ertangle-xhost-trust");
+    {
+        let mut rt = env.p.receiver.xhost.lock().unwrap();
+        rt.trust_path = Some(trust_dir.join("trusted.json"));
+        if let Some(cfg) = rt.cfg_override.as_mut() {
+            cfg.cross_host.allow_spawn = allow_spawn;
+        }
+    }
+    env
+}
+
+fn dummy_spawn_req(
+    project: Option<String>,
+    perm: Option<PermissionPolicy>,
+) -> ertangle_protocol::SpawnRequest {
+    ertangle_protocol::SpawnRequest {
+        kind: None,
+        cwd: None,
+        label: Some("worker/remote".into()),
+        role: Some(Role::Worker),
+        prompt: Some("implement feature X".into()),
+        worktree: true,
+        transport: ertangle_protocol::Transport::Auto,
+        permission: perm,
+        parent: None,
+        model: None,
+        effort: None,
+        attachments: vec![],
+        inherit_from: None,
+        args: vec![],
+        budget_usd: None,
+        channels: vec![],
+        project,
+    }
+}
+
+#[test]
+fn xhost_spawn_rejected_when_disabled_by_default_and_audited() {
+    let env = setup_xhost_spawn_env(true, false);
+    let (tx, rx) = crate::client_channel(None);
+    env.p.sender.handle(
+        &tx,
+        Request::Spawn(dummy_spawn_req(
+            Some(format!("{}@gpu", env.sender_repo.display())),
+            Some(PermissionPolicy::Auto),
+        )),
+    );
+    let frame = rx
+        .rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("spawn reply");
+    let Frame::Error { message } = frame else {
+        panic!("expected error, got {frame:?}");
+    };
+    assert!(message.contains("allow_spawn"), "{message}");
+    let recv = xaudits_op(&env.p.receiver, "spawn_recv");
+    assert_eq!(recv.len(), 1, "{recv:?}");
+    assert_eq!(recv[0].outcome, "rejected");
+    assert_eq!(recv[0].reason.as_deref(), Some("allow_spawn_disabled"));
+}
+
+#[test]
+fn xhost_spawn_rejected_when_project_not_allowlisted() {
+    let env = setup_xhost_spawn_env(false, true);
+    let (tx, rx) = crate::client_channel(None);
+    env.p.sender.handle(
+        &tx,
+        Request::Spawn(dummy_spawn_req(
+            Some(format!("{}@gpu", env.sender_repo.display())),
+            Some(PermissionPolicy::Auto),
+        )),
+    );
+    let frame = rx
+        .rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("spawn reply");
+    let Frame::Error { message } = frame else {
+        panic!("expected error, got {frame:?}");
+    };
+    assert!(message.contains("未開放"), "{message}");
+    let recv = xaudits_op(&env.p.receiver, "spawn_recv");
+    assert_eq!(recv.len(), 1, "{recv:?}");
+    assert_eq!(recv[0].reason.as_deref(), Some("allowlist"));
+}
+
+#[test]
+fn xhost_spawn_rejects_bypass_permission_on_sender_and_receiver() {
+    let env = setup_xhost_spawn_env(true, true);
+    let (tx, rx) = crate::client_channel(None);
+    env.p.sender.handle(
+        &tx,
+        Request::Spawn(dummy_spawn_req(
+            Some(format!("{}@gpu", env.sender_repo.display())),
+            Some(PermissionPolicy::Bypass),
+        )),
+    );
+    let frame = rx
+        .rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("spawn reply");
+    let Frame::Error { message } = frame else {
+        panic!("expected error, got {frame:?}");
+    };
+    assert!(message.contains("bypass"), "{message}");
+    let sent = xaudits_op(&env.p.sender, "spawn_send");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].reason.as_deref(), Some("bypass_forbidden"));
+
+    // Even if a hostile peer sends XHostSpawnRelay directly with bypass, receiver rejects it.
+    let (rtx, rrx) = crate::client_channel(None);
+    crate::xhost_spawn::handle_xhost_spawn_relay(
+        &env.p.receiver,
+        &rtx,
+        "alpha".into(),
+        "/a".into(),
+        env.p.recv_root.to_string_lossy().to_string(),
+        "req_bypass".into(),
+        dummy_spawn_req(None, Some(PermissionPolicy::Bypass)),
+    );
+    let rframe = rrx
+        .rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("relay reply");
+    let Frame::RelayAck { ok, message, .. } = rframe else {
+        panic!("expected RelayAck, got {rframe:?}");
+    };
+    assert!(!ok);
+    assert!(message.unwrap_or_default().contains("bypass"));
+}
+
+#[test]
+fn xhost_spawn_human_confirmation_reject_always_allow_and_revoke() {
+    let env = setup_xhost_spawn_env(true, true);
+
+    // 1. First spawn from alpha triggers a pending_question on receiver; human rejects it.
+    let (tx, rx) = crate::client_channel(None);
+    env.p.sender.handle(
+        &tx,
+        Request::Spawn(dummy_spawn_req(
+            Some(format!("{}@gpu", env.sender_repo.display())),
+            Some(PermissionPolicy::Auto),
+        )),
+    );
+
+    let q_id = (0..100)
+        .find_map(|_| {
+            let id = env
+                .p
+                .receiver
+                .inner
+                .lock()
+                .unwrap()
+                .state
+                .pending_questions
+                .keys()
+                .next()
+                .cloned();
+            if id.is_none() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            id
+        })
+        .expect("receiver should emit QuestionRequested for first cross-host spawn");
+
+    {
+        let st = &env.p.receiver.inner.lock().unwrap().state;
+        let q = &st.pending_questions[&q_id];
+        assert_eq!(
+            q.options.len(),
+            3,
+            "expected once / always / reject options"
+        );
+        assert!(
+            q.question.contains("laptop") || q.header.as_deref().unwrap_or("").contains("laptop")
+        );
+    }
+
+    let (atx, arx) = crate::client_channel(None);
+    env.p.receiver.handle(
+        &atx,
+        Request::AnswerQuestion {
+            session: crate::xhost_spawn::XHOST_SPAWN_QUESTION_SESSION.into(),
+            id: q_id,
+            answers: vec!["拒絕".into()],
+        },
+    );
+    assert!(matches!(
+        arx.rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        Frame::Ok { .. }
+    ));
+
+    let frame = rx
+        .rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("spawn reply");
+    let Frame::Error { message } = frame else {
+        panic!("expected rejected error, got {frame:?}");
+    };
+    assert!(message.contains("拒絕"), "{message}");
+    let recv_audits = xaudits_op(&env.p.receiver, "spawn_recv");
+    assert_eq!(
+        recv_audits.last().unwrap().reason.as_deref(),
+        Some("human_rejected")
+    );
+
+    // 2. Trust persistence & revocation via XHostTrust.
+    crate::xhost_spawn::trust_host(&env.p.receiver, "alpha").expect("trust alpha");
+    assert!(crate::xhost_spawn::is_host_trusted(
+        &env.p.receiver,
+        "alpha"
+    ));
+
+    let (ltx, lrx) = crate::client_channel(None);
+    env.p
+        .receiver
+        .handle(&ltx, Request::XHostTrust { revoke: None });
+    let Frame::Ok { note } = lrx.rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+        panic!("expected Frame::Ok");
+    };
+    assert!(note.unwrap_or_default().contains("alpha"));
+
+    let (vtx, vrx) = crate::client_channel(None);
+    env.p.receiver.handle(
+        &vtx,
+        Request::XHostTrust {
+            revoke: Some("alpha".into()),
+        },
+    );
+    assert!(matches!(
+        vrx.rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        Frame::Ok { .. }
+    ));
+    assert!(!crate::xhost_spawn::is_host_trusted(
+        &env.p.receiver,
+        "alpha"
+    ));
+}
+
+#[test]
+fn xhost_fetch_diff_and_merge_transfers_only_committed_content() {
+    let env = setup_xhost_spawn_env(true, true);
+    let branch = "ertangle/ses_remote1";
+
+    // Create a committed branch on receiver plus an uncommitted file that must NOT be transferred.
+    git_in(&env.p.recv_root, &["checkout", "-q", "-b", branch]);
+    fs::write(
+        env.p.recv_root.join("worker_committed.txt"),
+        "hello from B\n",
+    )
+    .unwrap();
+    git_in(&env.p.recv_root, &["add", "worker_committed.txt"]);
+    git_in(&env.p.recv_root, &["commit", "-q", "-m", "worker commit"]);
+    fs::write(env.p.recv_root.join("uncommitted_secret.txt"), "dirty\n").unwrap();
+    git_in(&env.p.recv_root, &["checkout", "-q", "main"]);
+
+    // Register tracked remote worker on sender.
+    let sid = "ses_remote1".to_string();
+    env.p.sender.xhost.lock().unwrap().remote_workers.insert(
+        sid.clone(),
+        crate::xhost_spawn::RemoteWorker {
+            session_id: sid.clone(),
+            host: "gpu".into(),
+            local_root: env.sender_repo.to_string_lossy().to_string(),
+            remote_root: env.p.recv_root.to_string_lossy().to_string(),
+            branch: Some(branch.into()),
+            label: "worker/remote".into(),
+        },
+    );
+
+    // 1. WorktreeDiff fetches the branch via T153 bundle transfer and returns only committed changes.
+    let (dtx, drx) = crate::client_channel(None);
+    env.p.sender.handle(
+        &dtx,
+        Request::WorktreeDiff {
+            session: sid.clone(),
+            stat_only: false,
+            paths: vec![],
+            max_lines: None,
+            fold_generated: true,
+        },
+    );
+    let Frame::Diff { diff, .. } = drx.rx.recv_timeout(Duration::from_secs(10)).expect("diff")
+    else {
+        panic!("expected Frame::Diff");
+    };
+    assert!(diff.contains("worker_committed.txt"), "{diff}");
+    assert!(!diff.contains("uncommitted_secret.txt"), "{diff}");
+
+    // 2. WorktreeMerge merges the committed changes into sender's repo (ensure sender is on main).
+    git_in(&env.sender_repo, &["checkout", "-q", "main"]);
+    git_in(&env.sender_repo, &["config", "user.name", "t"]);
+    git_in(&env.sender_repo, &["config", "user.email", "t@t"]);
+    git_in(&env.sender_repo, &["config", "commit.gpgsign", "false"]);
+    let (mtx, mrx) = crate::client_channel(None);
+    env.p.sender.handle(
+        &mtx,
+        Request::WorktreeMerge {
+            session: sid.clone(),
+            dry_run: false,
+            resolve: false,
+            strategy: Some(ertangle_protocol::MergeStrategy::Merge),
+        },
+    );
+    let mframe = mrx.rx.recv_timeout(Duration::from_secs(10)).expect("merge");
+    let Frame::Ok { note } = mframe else {
+        panic!("expected Frame::Ok on merge, got {mframe:?}");
+    };
+    assert!(note.unwrap_or_default().contains("已合併"), "merge note");
+    assert_eq!(
+        fs::read_to_string(env.sender_repo.join("worker_committed.txt")).unwrap(),
+        "hello from B\n"
+    );
+    assert!(!env.sender_repo.join("uncommitted_secret.txt").exists());
+
+    let merge_audits = xaudits_op(&env.p.sender, "xhost_merge");
+    assert_eq!(merge_audits.len(), 1);
+    assert_eq!(merge_audits[0].outcome, "ok");
 }

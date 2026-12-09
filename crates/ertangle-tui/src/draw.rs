@@ -1431,10 +1431,13 @@ pub(crate) fn banner_questions(app: &App) -> Vec<(&str, &ertangle_core::UserQues
 }
 
 fn format_banner_label(app: &App, host: &str, session: &str) -> String {
-    let label = app
-        .state_for_host(host)
-        .and_then(|s| s.sessions.get(session))
-        .map_or_else(|| short(session), |s| s.label.clone());
+    let label = if session == "xhost-spawn" {
+        tr!("跨主機")
+    } else {
+        app.state_for_host(host)
+            .and_then(|s| s.sessions.get(session))
+            .map_or_else(|| short(session), |s| s.label.clone())
+    };
     if app.has_multiple_hosts() {
         format!("[{host}] {label}")
     } else {

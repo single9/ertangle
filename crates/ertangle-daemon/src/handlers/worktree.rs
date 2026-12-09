@@ -76,6 +76,10 @@ pub(crate) fn handle_diff(
             }
         },
         None => {
+            if let Some(worker) = crate::xhost_spawn::lookup_remote_worker(shared, &session) {
+                crate::xhost_spawn::handle_remote_diff(shared, reply, &worker, opts);
+                return;
+            }
             let _ = reply.send(Frame::error(tr!(
                 "找不到 session {session}",
                 session = session
@@ -400,6 +404,10 @@ pub(crate) fn handle_merge(
             }
         }
         None => {
+            if let Some(worker) = crate::xhost_spawn::lookup_remote_worker(shared, &session) {
+                crate::xhost_spawn::handle_remote_merge(shared, reply, &worker, dry_run, strategy);
+                return;
+            }
             let _ = reply.send(Frame::error(tr!(
                 "找不到 session {session}",
                 session = session

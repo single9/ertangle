@@ -443,6 +443,10 @@ pub struct CrossHostCfg {
     /// Per-source-host relay tokens and revocation (`[cross_host.peers.<host>]`, T157).
     /// When empty, all peers fall back to the daemon's shared auth token.
     pub peers: BTreeMap<String, CrossHostPeerCfg>,
+    /// Receive side: whether remote hosts may spawn workers on allowlisted projects (default false, T154).
+    pub allow_spawn: bool,
+    /// Receive side: maximum permission policy for remotely spawned workers (default `auto`; `bypass` is never allowed, T154).
+    pub max_spawn_permission: Option<PermissionPolicy>,
 }
 
 impl CrossHostCfg {
@@ -470,6 +474,13 @@ impl CrossHostCfg {
     pub fn staging_ttl_hours(&self) -> u64 {
         self.staging_ttl_hours
             .unwrap_or(Self::DEFAULT_STAGING_TTL_HOURS)
+    }
+
+    /// Maximum permission policy allowed for cross-host spawned workers (capped at `Auto`, never `Bypass`).
+    pub fn effective_max_spawn_permission(&self) -> PermissionPolicy {
+        self.max_spawn_permission
+            .unwrap_or(PermissionPolicy::Auto)
+            .min_policy(PermissionPolicy::Auto)
     }
 
     pub const DEFAULT_MAX_HOPS: u32 = 4;
@@ -1388,6 +1399,7 @@ impl Config {
                     args: Vec::new(),
                     budget_usd: None,
                     channels: Vec::new(),
+                    project: None,
                 })
             })
             .collect()

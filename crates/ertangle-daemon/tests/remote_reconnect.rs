@@ -106,6 +106,7 @@ fn test_remote_auto_token_and_incremental_reconnect() {
             args: vec![],
             budget_usd: None,
             channels: vec![],
+            project: None,
         }))
         .unwrap();
 
@@ -153,6 +154,7 @@ fn test_remote_auto_token_and_incremental_reconnect() {
             args: vec![],
             budget_usd: None,
             channels: vec![],
+            project: None,
         }))
         .unwrap();
 

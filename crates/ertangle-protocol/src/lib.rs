@@ -91,6 +91,9 @@ pub struct SpawnRequest {
     /// Bus channels to subscribe on startup (normalized names).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub channels: Vec<String>,
+    /// Optional target project or cross-host address (`project@host`) (T154).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 /// Strategy used when merging a worktree branch back into the main branch.
@@ -385,6 +388,26 @@ pub enum Request {
     /// Manually resume a failed transfer (T153).
     XferResume {
         xfer_id: String,
+    },
+    /// Cross-host worker spawn relay (T154), relay-connection only.
+    XHostSpawnRelay {
+        origin_host: String,
+        origin_project: String,
+        project_root: String,
+        req_id: String,
+        spawn: Box<SpawnRequest>,
+    },
+    /// Cross-host branch fetch relay (T154), relay-connection only.
+    XHostFetchRelay {
+        origin_host: String,
+        project_root: String,
+        req_id: String,
+        payload: String,
+    },
+    /// List or revoke trusted remote hosts allowed to spawn workers without confirmation (T154).
+    XHostTrust {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revoke: Option<String>,
     },
     /// Read a session's inbox (by default unread only, advancing the cursor).
     BusInbox {
@@ -1001,6 +1024,7 @@ mod tests {
             args: vec![],
             budget_usd: None,
             channels: vec![],
+            project: None,
         });
         let line = encode_line(&req).unwrap();
         assert!(line.ends_with('\n'));

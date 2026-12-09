@@ -218,7 +218,7 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T151](T151-cross-host-project-mapping-and-addressing.md) | 跨主機專案對應表、project@host:target 定址與接收白名單 (已完成) | P2 | T149 |
 | [T152](T152-cross-host-message-forwarding.md) | 跨主機訊息轉送與 ask (含速率限制與迴圈偵測) (已完成) | P2 | T151 |
 | [T153](T153-cross-host-resumable-bundle-transfer.md) | 跨主機可續傳的 git bundle 傳輸 (已完成) | P2 | T152b |
-| [T154](T154-cross-host-spawn-and-merge.md) | 跨主機 spawn 與 merge | P2 | T153, T155 |
+| [T154](T154-cross-host-spawn-and-merge.md) | 跨主機 spawn 與 merge (已完成) | P2 | T153, T155 |
 | [T152b](T152b-cross-host-persistent-connections.md) | 跨主機長連線與多工 (已完成) | P2 | T152 |
 | [T155](T155-cross-host-audit-log.md) | 跨主機稽核紀錄 (已完成) | P2 | T152, T153 |
 | [T156](T156-cross-host-binary-chunk-frames.md) | 跨主機傳輸改用二進位區塊幀 (已完成) | P2 | T153 |

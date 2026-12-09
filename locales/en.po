@@ -304,6 +304,10 @@ msgid "列出已儲存的遠端主機"
 msgstr "List the saved remote hosts"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "列出或撤銷跨主機 spawn 的永久信任主機 (T154)"
+msgstr "List or revoke permanently trusted hosts for cross-host spawn (T154)"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "列出所有 session"
 msgstr "List all sessions"
 
@@ -709,6 +713,10 @@ msgid "目標 session id 或標籤"
 msgstr "Target session ID or label"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "目標專案或跨主機位址 project@host (例如 api@gpu)"
+msgstr "Target project or cross-host address project@host (e.g. api@gpu)"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "目標專案目錄 (預設為目前目錄)"
 msgstr "Target project directory (defaults to the current directory)"
 
@@ -783,6 +791,10 @@ msgstr "Command to run (may contain spaces, e.g. `ertangle exec ses_x -- ls -la`
 #: src/cmd/helptext/help_strings.rs
 msgid "要接續的 session id、label 或原生對話 id；搭配 --list 可省略"
 msgstr "Session id, label, or native conversation id to resume; may be omitted with --list"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "要撤銷永久信任的主機名稱"
+msgstr "Host name whose permanent trust should be revoked"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "要終止的背景處理程序 PID (未指定且有 --all 則終止全部)"
@@ -1821,7 +1833,7 @@ msgstr "{repo} is not a git repo"
 msgid "主工作區正在合併、rebase 中 ({marker})，請先處理完畢"
 msgstr "The main worktree is in the middle of a merge or rebase ({marker}); finish it first"
 
-#: crates/ertangle-daemon/src/git.rs
+#: crates/ertangle-daemon/src/git.rs crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "主工作區有未 commit 的變更，請先 commit 或 stash 後再合併"
 msgstr "The main worktree has uncommitted changes; commit or stash them before merging"
 
@@ -2654,6 +2666,7 @@ msgid "目標格式應為 project@host: '{t}'"
 msgstr "Target must look like project@host: '{t}'"
 
 #: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost.rs
+#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "未登記的主機: '{h}' (請先於 :remotes 登記)"
 msgstr "Unregistered host: '{h}' (register it in :remotes first)"
 
@@ -2665,7 +2678,7 @@ msgstr "Local project '{p}' not found"
 msgid "主機 '{h}' 拒絕: {r}"
 msgstr "Host '{h}' refused: {r}"
 
-#: crates/ertangle-daemon/src/xfer.rs
+#: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "對端回覆格式不符"
 msgstr "Unexpected reply from the peer"
 
@@ -2697,7 +2710,7 @@ msgstr "Cross-host transfer {id} complete: branch {branch} delivered to {host} (
 msgid "跨主機傳輸失敗 {id}: 分支 {branch} → {host}: {reason} (可用 xfer_resume 接續)"
 msgstr "Cross-host transfer {id} failed: branch {branch} -> {host}: {reason} (resume with xfer_resume)"
 
-#: crates/ertangle-daemon/src/xfer.rs
+#: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "未登記的主機: '{h}'"
 msgstr "Unregistered host: '{h}'"
 
@@ -2792,6 +2805,158 @@ msgstr "Heartbeat timed out"
 #: crates/ertangle-daemon/src/xhost_pool.rs
 msgid "主機 '{h}' 拒絕: {m}"
 msgstr "Host '{h}' rejected: {m}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "目前沒有已信任的跨主機 spawn 來源"
+msgstr "No trusted cross-host spawn sources"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已信任的跨主機 spawn 來源：{hosts}"
+msgstr "Trusted cross-host spawn sources: {hosts}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "主機名稱不可為空"
+msgstr "Host name cannot be empty"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已撤銷主機 '{host}' 的跨主機 spawn 永久信任"
+msgstr "Revoked permanent cross-host spawn trust for host '{host}'"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "主機 '{host}' 不在永久信任清單中"
+msgstr "Host '{host}' is not in the trusted list"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "撤銷信任失敗：{e}"
+msgstr "Failed to revoke trust: {e}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "跨主機 spawn 目標格式應為 project@host: '{t}'"
+msgstr "Cross-host spawn target must be project@host: '{t}'"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "跨主機 spawn 不允許要求 bypass 權限"
+msgstr "Cross-host spawn cannot request bypass permission"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已於主機 '{host}' 建立遠端 session {id}"
+msgstr "Spawned remote session {id} on host '{host}'"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已於主機 '{host}' 建立遠端 session {id} (branch: {branch})"
+msgstr "Spawned remote session {id} on host '{host}' (branch: {branch})"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "接收端未開放跨主機 spawn ([cross_host].allow_spawn = false)"
+msgstr "Receiver has not enabled cross-host spawn ([cross_host].allow_spawn = false)"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "跨主機 spawn 不可要求 bypass 權限"
+msgstr "Cross-host spawn may not request bypass permission"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "允許本次"
+msgstr "Allow once"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "總是允許該主機"
+msgstr "Always allow this host"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "拒絕"
+msgstr "Reject"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "跨主機 Spawn ({host})"
+msgstr "Cross-Host Spawn ({host})"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid ""
+"遠端主機「{host}」(來源：{origin_proj}) 要求在「{proj}」啟動 worker。\n"
+"prompt：{prompt}"
+msgstr ""
+"Remote host '{host}' (origin: {origin_proj}) requests to spawn a worker in '{proj}'.\n"
+"prompt: {prompt}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "僅允許此次跨主機 spawn"
+msgstr "Allow this cross-host spawn once"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "記住並永久允許此主機 (可用 ertangle xhost-trust revoke 撤銷)"
+msgstr "Remember and always allow this host (revoke with ertangle xhost-trust --revoke)"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "拒絕此次 spawn 請求"
+msgstr "Reject this spawn request"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "接收端使用者已拒絕跨主機 spawn"
+msgstr "Receiver user rejected cross-host spawn"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "建立遠端 session 時未收到回覆"
+msgstr "No reply received while spawning remote session"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "接收端未開放跨主機 spawn/fetch"
+msgstr "Receiver has not enabled cross-host spawn/fetch"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "無效的分支名稱: '{b}'"
+msgstr "Invalid branch name: '{b}'"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "bundle {size} 位元組超過單一傳輸上限 {max}"
+msgstr "Bundle {size} bytes exceeds single-transfer limit {max}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "無效的傳輸 ID"
+msgstr "Invalid transfer ID"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "對端未回傳 fetch 資料"
+msgstr "Peer returned no fetch data"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "遠端 session {id} 沒有 worktree 分支"
+msgstr "Remote session {id} has no worktree branch"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "對端區塊回覆格式不符"
+msgstr "Unexpected chunk reply format from peer"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "區塊 #{seq} SHA-256 驗證失敗"
+msgstr "Chunk #{seq} SHA-256 verification failed"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "整體 bundle 雜湊或大小不符"
+msgstr "Bundle overall hash or size mismatch"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "取回遠端分支失敗：{e}"
+msgstr "Failed to fetch remote branch: {e}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "取得遠端 diff 失敗：{e}"
+msgstr "Failed to get remote diff: {e}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "合併遠端分支失敗：{e}"
+msgstr "Failed to merge remote branch: {e}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "遠端分支沒有新 commit，無需合併"
+msgstr "Remote branch has no new commits; nothing to merge"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "dry-run：可合併遠端 {label} 的 {ahead} 筆 commit (策略：{s})"
+msgstr "dry-run: can merge {ahead} commit(s) from remote {label} (strategy: {s})"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已合併遠端 {label} 的 {ahead} 筆 commit (策略：{s})"
+msgstr "Merged {ahead} commit(s) from remote {label} (strategy: {s})"
 
 #: crates/ertangle-daemon/src/web.rs
 msgid "綁定 Web 伴侶服務位址 {addr} 失敗"
@@ -4074,6 +4239,10 @@ msgstr "Enter on empty input to skip"
 #: crates/ertangle-tui/src/draw.rs
 msgid "{arrows} PgUp/PgDn 捲動問題 ({shown}/{total})"
 msgstr "{arrows} PgUp/PgDn scroll question ({shown}/{total})"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "跨主機"
+msgstr "Cross-Host"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "[Enter 回答]"

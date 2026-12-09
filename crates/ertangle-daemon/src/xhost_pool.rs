@@ -177,6 +177,15 @@ impl HostConn {
         self.request_ack_blob(make, None)
     }
 
+    /// Like [`Self::request_ack`] with a custom timeout (e.g. remote spawn awaiting human confirm).
+    pub(crate) fn request_ack_timeout(
+        &self,
+        timeout: Duration,
+        make: impl FnOnce(String) -> Request,
+    ) -> Verdict {
+        self.request_ack_blob_timeout(timeout, make, None)
+    }
+
     /// Whether the peer advertised binary chunk frames (known after its first ack).
     pub(crate) fn peer_binary(&self) -> bool {
         lock(&self.inner.link).peer_binary
@@ -186,6 +195,15 @@ impl HostConn {
     /// must carry its length). Line and blob go out under one lock so frames never interleave.
     pub(crate) fn request_ack_blob(
         &self,
+        make: impl FnOnce(String) -> Request,
+        blob: Option<Vec<u8>>,
+    ) -> Verdict {
+        self.request_ack_blob_timeout(self.inner.timing.request, make, blob)
+    }
+
+    fn request_ack_blob_timeout(
+        &self,
+        timeout: Duration,
         make: impl FnOnce(String) -> Request,
         blob: Option<Vec<u8>>,
     ) -> Verdict {
@@ -203,7 +221,7 @@ impl HostConn {
             inner.shutdown_socket();
             return Err(inner.offline(&e));
         }
-        match rx.recv_timeout(inner.timing.request) {
+        match rx.recv_timeout(timeout) {
             Ok(v) => v,
             Err(RecvTimeoutError::Timeout) => {
                 lock(&inner.link).pending.remove(&req_id);

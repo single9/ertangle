@@ -317,6 +317,37 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             from,
         } => shared.handle_xfer_start(reply, &target, &branch, from),
         Request::XferResume { xfer_id } => shared.handle_xfer_resume(reply, &xfer_id),
+        Request::XHostSpawnRelay {
+            origin_host,
+            origin_project,
+            project_root,
+            req_id,
+            spawn,
+        } => crate::xhost_spawn::handle_xhost_spawn_relay(
+            shared,
+            reply,
+            origin_host,
+            origin_project,
+            project_root,
+            req_id,
+            *spawn,
+        ),
+        Request::XHostFetchRelay {
+            origin_host,
+            project_root,
+            req_id,
+            payload,
+        } => crate::xhost_spawn::handle_xhost_fetch_relay(
+            shared,
+            reply,
+            &origin_host,
+            &project_root,
+            req_id,
+            &payload,
+        ),
+        Request::XHostTrust { revoke } => {
+            crate::xhost_spawn::handle_xhost_trust(shared, reply, revoke)
+        }
         Request::RelayPing { req_id } => {
             let _ = reply.send(Frame::relay_ack(req_id, true, None));
         }
