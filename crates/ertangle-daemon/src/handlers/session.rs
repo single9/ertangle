@@ -807,9 +807,7 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
                 break;
             }
             if let AgentEvent::Cost(c) = &mut ev {
-                c.usd += cost_base.usd;
-                c.input_tokens = c.input_tokens.saturating_add(cost_base.input_tokens);
-                c.output_tokens = c.output_tokens.saturating_add(cost_base.output_tokens);
+                c.accumulate(cost_base);
             }
             shared_worker.ingest(&id, ev);
         }

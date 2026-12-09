@@ -2,7 +2,7 @@
 
 Priority: P2 / Scope: `ertangle-adapter` (`claude.rs`), `ertangle-core` (`Cost`), `ertangle-daemon` (`bus.rs`, `compact.rs`, `config.rs`), `ertangle` CLI (`cost`) / Depends on: T135
 
-Status: needs-triage (planning only; step 1 must confirm the hypothesis before steps 2–3 are built)
+Status: needs-triage (step 1 implemented; pending measurement data before steps 2–3 are built)
 
 ## Problem
 
@@ -25,7 +25,7 @@ Hypothesis: the expensive sessions are large-context coordinators that sit idle 
 
 ## Plan
 
-1. **Measure first**: add `cache_write_tokens` / `cache_read_tokens` to `Cost` (serde default 0 for old state), fill them in the Claude adapter, and show a cache-write share column in `ertangle cost` / `--by-project`. Re-run the table above; continue only if cache writes dominate the expensive sessions.
+1. **Measure first** *(done)*: add `cache_write_tokens` / `cache_read_tokens` to `Cost` (serde default 0 for old state), fill them in the Claude adapter, and show a cache-write share column in `ertangle cost` / `--by-project`. Re-run the table above; continue only if cache writes dominate the expensive sessions.
 2. **Coalesce wakeups for Idle recipients**: when a wake-worthy message (`TASK_DONE`, `TASK_BLOCKED`, chat) targets an Idle session whose context is over a size threshold (e.g. 100k), delay the nudge by a short window (config `[collab] wake_coalesce_ms`, default ~20 s, `0` = off) and deliver all messages that arrived during the window in one nudge. Questions and permission requests and messages from the user are never delayed.
 3. **Compact before an expensive cold wake**: if the session has been Idle longer than the cache TTL and its context exceeds `[auto_compact]` thresholds, run `/compact` first and deliver the nudge after it (reuse the T135 `resume_after_compact` path). Skip agents without the `compact` slash command.
 

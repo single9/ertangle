@@ -42,6 +42,8 @@ struct ProjectCost {
     usd: f64,
     input_tokens: u64,
     output_tokens: u64,
+    cache_write_tokens: u64,
+    cache_read_tokens: u64,
     max_context_used: u64,
     agents: BTreeMap<String, usize>,
 }
@@ -58,6 +60,8 @@ impl ProjectCost {
             "usd": self.usd,
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
+            "cache_write_tokens": self.cache_write_tokens,
+            "cache_read_tokens": self.cache_read_tokens,
             "max_context_used": self.max_context_used,
             "agents": self.agents,
         })
@@ -77,6 +81,8 @@ where
             usd: 0.0,
             input_tokens: 0,
             output_tokens: 0,
+            cache_write_tokens: 0,
+            cache_read_tokens: 0,
             max_context_used: 0,
             agents: BTreeMap::new(),
         });
@@ -84,6 +90,12 @@ where
         entry.usd += s.cost.usd;
         entry.input_tokens = entry.input_tokens.saturating_add(s.cost.input_tokens);
         entry.output_tokens = entry.output_tokens.saturating_add(s.cost.output_tokens);
+        entry.cache_write_tokens = entry
+            .cache_write_tokens
+            .saturating_add(s.cost.cache_write_tokens);
+        entry.cache_read_tokens = entry
+            .cache_read_tokens
+            .saturating_add(s.cost.cache_read_tokens);
         if let Some(ctx) = s.context {
             entry.max_context_used = entry.max_context_used.max(ctx.used);
         }
@@ -97,6 +109,14 @@ where
             .then_with(|| a.project.cmp(&b.project))
     });
     list
+}
+
+fn format_cache_write_share(cache_write: u64, input_tokens: u64) -> String {
+    if input_tokens == 0 || cache_write == 0 {
+        "-".to_string()
+    } else {
+        format!("{:.1}%", cache_write as f64 * 100.0 / input_tokens as f64)
+    }
 }
 
 fn format_context_col(ctx: Option<ertangle_core::ContextUsage>) -> String {
@@ -146,19 +166,23 @@ pub(crate) fn cmd_cost(json: bool, by_project: bool) -> Result<()> {
             };
             let agents: Vec<String> = p.agents.iter().map(|(k, v)| format!("{k}:{v}")).collect();
             println!(
-                "{}  {}  ${:.4}  ({} in / {} out)  ctx_max={}  [{}]",
+                "{}  {}  ${:.4}  ({} in / {} out)  cw={}  ctx_max={}  [{}]",
                 p.project,
                 tr!("{n} 個 session", n = p.sessions),
                 p.usd,
                 ertangle_core::human_tokens(p.input_tokens),
                 ertangle_core::human_tokens(p.output_tokens),
+                format_cache_write_share(p.cache_write_tokens, p.input_tokens),
                 max_ctx,
                 agents.join(", "),
             );
         }
         println!(
-            "total: ${:.4}  ({} input tokens / {} output tokens)",
-            total.usd, total.input_tokens, total.output_tokens
+            "total: ${:.4}  ({} input tokens / {} output tokens, cw {})",
+            total.usd,
+            total.input_tokens,
+            total.output_tokens,
+            format_cache_write_share(total.cache_write_tokens, total.input_tokens),
         );
         return Ok(());
     }
@@ -177,6 +201,8 @@ pub(crate) fn cmd_cost(json: bool, by_project: bool) -> Result<()> {
                     "over_budget": s.over_budget,
                     "input_tokens": s.cost.input_tokens,
                     "output_tokens": s.cost.output_tokens,
+                    "cache_write_tokens": s.cost.cache_write_tokens,
+                    "cache_read_tokens": s.cost.cache_read_tokens,
                     "context_used": s.context.map(|c| c.used),
                     "context_window": s.context.and_then(|c| c.window),
                 })
@@ -204,21 +230,33 @@ pub(crate) fn cmd_cost(json: bool, by_project: bool) -> Result<()> {
             }
             _ => format!("${:.4}", s.cost.usd),
         };
+        let cw_col = if s.cost.cache_write_tokens > 0 && s.cost.input_tokens > 0 {
+            format!(
+                "  cw {}",
+                format_cache_write_share(s.cost.cache_write_tokens, s.cost.input_tokens)
+            )
+        } else {
+            String::new()
+        };
         let ctx_col = format_context_col(s.context);
         println!(
-            "{}  {:<20} {:<10} {}  ({} in / {} out){}",
+            "{}  {:<20} {:<10} {}  ({} in / {} out){}{}",
             s.id,
             s.label,
             s.kind.id(),
             cost_col,
             s.cost.input_tokens,
             s.cost.output_tokens,
+            cw_col,
             ctx_col,
         );
     }
     println!(
-        "total: ${:.4}  ({} input tokens / {} output tokens)",
-        total.usd, total.input_tokens, total.output_tokens
+        "total: ${:.4}  ({} input tokens / {} output tokens, cw {})",
+        total.usd,
+        total.input_tokens,
+        total.output_tokens,
+        format_cache_write_share(total.cache_write_tokens, total.input_tokens),
     );
     Ok(())
 }
@@ -402,6 +440,7 @@ mod tests {
                 usd: 0.0,
                 input_tokens: 500_000,
                 output_tokens: 10_000,
+                ..Cost::default()
             },
             Some(ContextUsage {
                 used: 180_000,
@@ -417,6 +456,8 @@ mod tests {
                 usd: 1.5,
                 input_tokens: 200_000,
                 output_tokens: 5_000,
+                cache_write_tokens: 50_000,
+                cache_read_tokens: 140_000,
             },
             Some(ContextUsage {
                 used: 90_000,
@@ -432,6 +473,7 @@ mod tests {
                 usd: 2.0,
                 input_tokens: 100_000,
                 output_tokens: 2_000,
+                ..Cost::default()
             },
             None,
         );
@@ -442,14 +484,27 @@ mod tests {
         assert_eq!(grouped[0].sessions, 2);
         assert_eq!(grouped[0].input_tokens, 700_000);
         assert_eq!(grouped[0].output_tokens, 15_000);
+        assert_eq!(grouped[0].cache_write_tokens, 50_000);
+        assert_eq!(grouped[0].cache_read_tokens, 140_000);
         assert!((grouped[0].usd - 1.5).abs() < 1e-9);
         assert_eq!(grouped[0].max_context_used, 180_000);
         assert_eq!(grouped[0].agents.get("antigravity"), Some(&1));
         assert_eq!(grouped[0].agents.get("claude"), Some(&1));
+        let json = grouped[0].to_json();
+        assert_eq!(json["cache_write_tokens"], 50_000);
+        assert_eq!(json["cache_read_tokens"], 140_000);
 
         assert_eq!(grouped[1].project, "/other");
         assert_eq!(grouped[1].sessions, 1);
         assert_eq!(grouped[1].max_context_used, 0);
+    }
+
+    #[test]
+    fn format_cache_write_share_formats_percentage_or_dash() {
+        assert_eq!(format_cache_write_share(0, 0), "-");
+        assert_eq!(format_cache_write_share(0, 1000), "-");
+        assert_eq!(format_cache_write_share(100, 0), "-");
+        assert_eq!(format_cache_write_share(250, 1000), "25.0%");
     }
 
     #[test]

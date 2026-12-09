@@ -2961,6 +2961,7 @@ fn ingest_cost_for_role(role: Role, usd: f64, input_tokens: u64) -> (Arc<Shared>
             usd,
             input_tokens,
             output_tokens: 1000,
+            ..Cost::default()
         }),
     );
     (shared, ctl)
@@ -3026,6 +3027,7 @@ fn budget_warn_once_and_exceed_cancels_blocks_prompt_and_raises() {
             usd: 4.10,
             input_tokens: 1000,
             output_tokens: 500,
+            ..Cost::default()
         }),
     );
     let note1 = lock(&shared.inner).state.sessions["s1"]
@@ -3048,6 +3050,7 @@ fn budget_warn_once_and_exceed_cancels_blocks_prompt_and_raises() {
             usd: 4.25,
             input_tokens: 1100,
             output_tokens: 600,
+            ..Cost::default()
         }),
     );
     assert!(lock(&shared.inner).state.sessions["s1"]
@@ -3062,6 +3065,7 @@ fn budget_warn_once_and_exceed_cancels_blocks_prompt_and_raises() {
             usd: 5.05,
             input_tokens: 1500,
             output_tokens: 800,
+            ..Cost::default()
         }),
     );
     assert_eq!(ctl.cancel_count(), 1);
@@ -3181,6 +3185,7 @@ fn child_cost_counts_toward_parent_tree_usd_and_stops_tree() {
             usd: 6.0,
             input_tokens: 100,
             output_tokens: 100,
+            ..Cost::default()
         }),
     );
     assert!(!lock(&shared.inner).state.sessions["parent"].over_budget);
@@ -3192,6 +3197,7 @@ fn child_cost_counts_toward_parent_tree_usd_and_stops_tree() {
             usd: 4.5,
             input_tokens: 100,
             output_tokens: 100,
+            ..Cost::default()
         }),
     );
     assert_eq!(lock(&shared.inner).state.tree_cost_usd("parent"), 10.5);

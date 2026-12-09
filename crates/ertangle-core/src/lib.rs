@@ -265,6 +265,25 @@ pub struct Cost {
     pub usd: f64,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    #[serde(default)]
+    pub cache_write_tokens: u64,
+    #[serde(default)]
+    pub cache_read_tokens: u64,
+}
+
+impl Cost {
+    /// Accumulates `other` into `self` using saturating arithmetic for token counts.
+    pub fn accumulate(&mut self, other: Cost) {
+        self.usd += other.usd;
+        self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
+        self.cache_write_tokens = self
+            .cache_write_tokens
+            .saturating_add(other.cache_write_tokens);
+        self.cache_read_tokens = self
+            .cache_read_tokens
+            .saturating_add(other.cache_read_tokens);
+    }
 }
 
 /// Current context usage of a session (tokens used by conversation and the model context window).
@@ -1948,9 +1967,7 @@ impl State {
     pub fn total_cost(&self) -> Cost {
         let mut total = Cost::default();
         for s in self.sessions.values() {
-            total.usd += s.cost.usd;
-            total.input_tokens = total.input_tokens.saturating_add(s.cost.input_tokens);
-            total.output_tokens = total.output_tokens.saturating_add(s.cost.output_tokens);
+            total.accumulate(s.cost);
         }
         total
     }
@@ -3404,6 +3421,7 @@ pub(crate) mod tests {
             usd: 1.5,
             input_tokens: 10,
             output_tokens: 20,
+            ..Cost::default()
         };
         s.context = Some(ContextUsage {
             used: 5,
@@ -4056,6 +4074,7 @@ pub(crate) mod tests {
             usd: 1.25,
             input_tokens: 1000,
             output_tokens: 200,
+            ..Cost::default()
         };
         st.apply(&rec(1, Event::SessionStarted { session: root }));
 
@@ -4073,6 +4092,7 @@ pub(crate) mod tests {
                 usd,
                 input_tokens: 100,
                 output_tokens: 20,
+                ..Cost::default()
             };
             st.apply(&rec(2, Event::SessionStarted { session: child }));
         }
@@ -4531,6 +4551,55 @@ mod attachment_tests {
         });
         assert!(!st.archived_sessions.contains_key("ses_arch"));
         assert!(st.sessions.contains_key("ses_arch"));
+    }
+
+    #[test]
+    fn cost_deserializes_old_state_without_cache_fields() {
+        let old_json = r#"{"usd":1.25,"input_tokens":1000,"output_tokens":200}"#;
+        let cost: Cost = serde_json::from_str(old_json).unwrap();
+        assert!((cost.usd - 1.25).abs() < 1e-9);
+        assert_eq!(cost.input_tokens, 1000);
+        assert_eq!(cost.output_tokens, 200);
+        assert_eq!(cost.cache_write_tokens, 0);
+        assert_eq!(cost.cache_read_tokens, 0);
+    }
+
+    #[test]
+    fn total_cost_sums_cache_write_and_read_tokens() {
+        let mut st = State::new();
+        let mut s1 = crate::tests::sample_session("s1");
+        s1.cost = Cost {
+            usd: 1.5,
+            input_tokens: 1000,
+            output_tokens: 100,
+            cache_write_tokens: 300,
+            cache_read_tokens: 600,
+        };
+        let mut s2 = crate::tests::sample_session("s2");
+        s2.cost = Cost {
+            usd: 0.5,
+            input_tokens: 500,
+            output_tokens: 50,
+            cache_write_tokens: 100,
+            cache_read_tokens: 250,
+        };
+        st.apply(&Record {
+            seq: 1,
+            ts: 0,
+            event: Event::SessionStarted { session: s1 },
+        });
+        st.apply(&Record {
+            seq: 2,
+            ts: 0,
+            event: Event::SessionStarted { session: s2 },
+        });
+
+        let total = st.total_cost();
+        assert!((total.usd - 2.0).abs() < 1e-9);
+        assert_eq!(total.input_tokens, 1500);
+        assert_eq!(total.output_tokens, 150);
+        assert_eq!(total.cache_write_tokens, 400);
+        assert_eq!(total.cache_read_tokens, 850);
     }
 }
 

@@ -39,6 +39,10 @@ struct Conn {
     input_total: AtomicU64,
     /// Output tokens summed over every `result` of this process.
     output_total: AtomicU64,
+    /// Cache-write tokens summed over every `result` of this process.
+    cache_write_total: AtomicU64,
+    /// Cache-read tokens summed over every `result` of this process.
+    cache_read_total: AtomicU64,
     tx: Sender<AgentEvent>,
 }
 
@@ -271,14 +275,21 @@ impl Conn {
                 window: Some(window),
             });
         }
-        let prev = (
-            self.input_total.load(Ordering::SeqCst),
-            self.output_total.load(Ordering::SeqCst),
-        );
+        let prev = Cost {
+            usd: 0.0,
+            input_tokens: self.input_total.load(Ordering::SeqCst),
+            output_tokens: self.output_total.load(Ordering::SeqCst),
+            cache_write_tokens: self.cache_write_total.load(Ordering::SeqCst),
+            cache_read_tokens: self.cache_read_total.load(Ordering::SeqCst),
+        };
         if let Some(cost) = result_cost(msg, prev) {
             self.input_total.store(cost.input_tokens, Ordering::SeqCst);
             self.output_total
                 .store(cost.output_tokens, Ordering::SeqCst);
+            self.cache_write_total
+                .store(cost.cache_write_tokens, Ordering::SeqCst);
+            self.cache_read_total
+                .store(cost.cache_read_tokens, Ordering::SeqCst);
             self.emit(AgentEvent::Cost(cost));
         }
         let was_interrupted = self.interrupted.swap(false, Ordering::SeqCst);
@@ -352,19 +363,23 @@ pub(crate) fn parse_rate_limit_event(msg: &Value) -> Option<ertangle_core::Quota
 /// Builds the cumulative cost of this process from a `result` message.
 ///
 /// `total_cost_usd` is already cumulative for the process, but `usage` only covers the turn that
-/// just ended, so its tokens are added to `prev` (the `(input, output)` totals so far). Input
+/// just ended, so its tokens are added to `prev` (the cumulative token totals so far). Input
 /// tokens count uncached input, cache reads and cache writes, since all of them are billed input.
-fn result_cost(msg: &Value, prev: (u64, u64)) -> Option<Cost> {
+fn result_cost(msg: &Value, prev: Cost) -> Option<Cost> {
     let usd = msg["total_cost_usd"].as_f64()?;
     let usage = &msg["usage"];
     let field = |k: &str| usage[k].as_u64().unwrap_or(0);
+    let cache_read = field("cache_read_input_tokens");
+    let cache_write = field("cache_creation_input_tokens");
     let turn_input = field("input_tokens")
-        .saturating_add(field("cache_read_input_tokens"))
-        .saturating_add(field("cache_creation_input_tokens"));
+        .saturating_add(cache_read)
+        .saturating_add(cache_write);
     Some(Cost {
         usd,
-        input_tokens: prev.0.saturating_add(turn_input),
-        output_tokens: prev.1.saturating_add(field("output_tokens")),
+        input_tokens: prev.input_tokens.saturating_add(turn_input),
+        output_tokens: prev.output_tokens.saturating_add(field("output_tokens")),
+        cache_write_tokens: prev.cache_write_tokens.saturating_add(cache_write),
+        cache_read_tokens: prev.cache_read_tokens.saturating_add(cache_read),
     })
 }
 
@@ -620,6 +635,8 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         interrupted: AtomicBool::new(false),
         input_total: AtomicU64::new(0),
         output_total: AtomicU64::new(0),
+        cache_write_total: AtomicU64::new(0),
+        cache_read_total: AtomicU64::new(0),
         saw_delta: AtomicBool::new(false),
         tx: tx.clone(),
     });
@@ -680,9 +697,11 @@ mod tests {
             "total_cost_usd":0.5,
             "usage":{"input_tokens":10,"cache_read_input_tokens":5,"output_tokens":20}
         });
-        let c = result_cost(&msg, (0, 0)).unwrap();
+        let c = result_cost(&msg, Cost::default()).unwrap();
         assert_eq!(c.input_tokens, 15);
         assert_eq!(c.output_tokens, 20);
+        assert_eq!(c.cache_write_tokens, 0);
+        assert_eq!(c.cache_read_tokens, 5);
         assert!((c.usd - 0.5).abs() < 1e-9);
     }
 
@@ -694,11 +713,20 @@ mod tests {
             "usage":{"input_tokens":3,"cache_read_input_tokens":100,
                      "cache_creation_input_tokens":40,"output_tokens":7}
         });
-        let c = result_cost(&msg, (1000, 50)).unwrap();
+        let prev = Cost {
+            usd: 0.5,
+            input_tokens: 1000,
+            output_tokens: 50,
+            cache_write_tokens: 200,
+            cache_read_tokens: 700,
+        };
+        let c = result_cost(&msg, prev).unwrap();
         assert_eq!(c.input_tokens, 1143);
         assert_eq!(c.output_tokens, 57);
+        assert_eq!(c.cache_write_tokens, 240);
+        assert_eq!(c.cache_read_tokens, 800);
         assert!((c.usd - 1.25).abs() < 1e-9);
-        assert!(result_cost(&json!({"type":"result"}), (1, 1)).is_none());
+        assert!(result_cost(&json!({"type":"result"}), prev).is_none());
     }
 
     #[test]

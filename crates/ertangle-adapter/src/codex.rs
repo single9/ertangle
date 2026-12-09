@@ -396,6 +396,7 @@ impl Conn {
                         .and_then(|t| t.get("outputTokens"))
                         .and_then(|o| o.as_u64())
                         .unwrap_or(0),
+                    ..Cost::default()
                 };
                 self.emit(AgentEvent::Cost(cost));
             }
