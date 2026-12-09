@@ -85,6 +85,18 @@ impl AgentControl for PtyControl {
     }
 }
 
+/// Applies the PTY child environment: `TERM`, per-kind removals, then `spec.env` (which carries
+/// `ERTANGLE_SESSION` / `ERTANGLE_SOCKET`, so the agent can fall back to the `ertangle` CLI).
+fn apply_env(cmd: &mut CommandBuilder, removals: &[&str], env: &[(String, String)]) {
+    cmd.env("TERM", "xterm-256color");
+    for k in removals {
+        cmd.env_remove(k);
+    }
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+}
+
 pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentControl>> {
     let pty_system = native_pty_system();
     let pair = pty_system
@@ -114,13 +126,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         cmd.arg(a);
     }
     cmd.cwd(&spec.cwd);
-    cmd.env("TERM", "xterm-256color");
-    for k in crate::env_removals(&spec.kind) {
-        cmd.env_remove(k);
-    }
-    for (k, v) in &spec.env {
-        cmd.env(k, v);
-    }
+    apply_env(&mut cmd, crate::env_removals(&spec.kind), &spec.env);
 
     let child = pair
         .slave
@@ -203,4 +209,90 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
     }
 
     Ok(Box::new(control))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ertangle_env() -> Vec<(String, String)> {
+        vec![
+            ("ERTANGLE_SESSION".to_string(), "ses_pty_test".to_string()),
+            (
+                "ERTANGLE_SOCKET".to_string(),
+                "/tmp/ertangle-test.sock".to_string(),
+            ),
+        ]
+    }
+
+    #[test]
+    fn apply_env_forwards_ertangle_vars() {
+        let mut cmd = CommandBuilder::new("true");
+        apply_env(&mut cmd, &[], &ertangle_env());
+        assert_eq!(
+            cmd.get_env("ERTANGLE_SESSION").and_then(|v| v.to_str()),
+            Some("ses_pty_test")
+        );
+        assert_eq!(
+            cmd.get_env("ERTANGLE_SOCKET").and_then(|v| v.to_str()),
+            Some("/tmp/ertangle-test.sock")
+        );
+        assert_eq!(
+            cmd.get_env("TERM").and_then(|v| v.to_str()),
+            Some("xterm-256color")
+        );
+    }
+
+    #[test]
+    fn apply_env_spec_env_overrides_removals() {
+        let mut cmd = CommandBuilder::new("true");
+        apply_env(&mut cmd, &["ERTANGLE_SESSION"], &ertangle_env());
+        assert_eq!(
+            cmd.get_env("ERTANGLE_SESSION").and_then(|v| v.to_str()),
+            Some("ses_pty_test")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pty_child_inherits_ertangle_vars() -> Result<()> {
+        let pair = native_pty_system().openpty(PtySize {
+            rows: 24,
+            cols: 200,
+            pixel_width: 0,
+            pixel_height: 0,
+        })?;
+        let mut cmd = CommandBuilder::new("sh");
+        cmd.args([
+            "-c",
+            "printf '%s|%s\\n' \"$ERTANGLE_SESSION\" \"$ERTANGLE_SOCKET\"",
+        ]);
+        apply_env(&mut cmd, &[], &ertangle_env());
+        let mut child = pair.slave.spawn_command(cmd)?;
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader()?;
+        // Read on a helper thread: on Linux the master returns EIO once the child exits.
+        let handle = std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let mut buf = [0u8; 1024];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => out.extend_from_slice(buf.get(..n).unwrap_or_default()),
+                }
+            }
+            out
+        });
+        child.wait()?;
+        drop(pair.master);
+        let out = handle
+            .join()
+            .map_err(|_| anyhow::anyhow!("reader thread panicked"))?;
+        let text = String::from_utf8_lossy(&out);
+        assert!(
+            text.contains("ses_pty_test|/tmp/ertangle-test.sock"),
+            "unexpected PTY output: {text:?}"
+        );
+        Ok(())
+    }
 }

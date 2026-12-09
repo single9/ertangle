@@ -23,6 +23,9 @@ const REVIEWER_RULES: &str = "- Review: Call ertangle_diff(session=..., stat_onl
 
 const BUS_SCOPE_RULE: &str = "- Bus Scope & Channels: `*`, `#topic`, and labels are scoped to your current project; `#topic` delivers only to sessions that opted in via `channels` on spawn or `ertangle_subscribe`. For cross-project messages, use `project:target` (e.g. `project:coordinator`, `project:#topic`, `project:*`).\n";
 
+/// CLI fallback for PTY / non-MCP agents (T139): `ERTANGLE_SESSION` and `ERTANGLE_SOCKET` are always set.
+const CLI_FALLBACK_RULE: &str = "- CLI fallback: if ertangle_* tools are unavailable or fail, run `ertangle sessions|send|task-update|status` (env already set).\n";
+
 /// General guidelines shared by all sessions (returned alone when the session is not found).
 fn general_rules(out: &mut String) {
     out.push_str(
@@ -31,6 +34,7 @@ fn general_rules(out: &mut String) {
          - Questions: Use ertangle_ask when blocked waiting for peer answers; use ertangle_peers to query active sessions (scoped to your project by default).\n",
     );
     out.push_str(BUS_SCOPE_RULE);
+    out.push_str(CLI_FALLBACK_RULE);
     out.push_str(
         "- Communication Protocol: All inter-agent messages MUST use concise English format (`TASK_DONE <id> <summary>`, `TASK_BLOCKED <id> <reason>`, `QUERY: <question>`, `ANSWER: <reply>`, `ACK`) to minimize token usage.\n\
          - Zero Pleasantries Policy: Strictly forbid pleasantries, courtesy ping-pong, and polite sign-offs (e.g. \"Thank you\", \"Goodbye\", \"辛苦了\", \"合作愉快\"). Once `TASK_DONE` is sent, terminate your turn immediately without further replies. When reading `ACK`/`ANSWER`/`TASK_DONE`, do not reply and do not repeat this policy to the user—only summarize what was read.\n",
@@ -292,6 +296,19 @@ mod tests {
         let d = ertangle_test_support::temp_dir(tag);
         std::fs::create_dir_all(d.join(".ertangle")).unwrap();
         d
+    }
+
+    #[test]
+    fn general_rules_include_concise_cli_fallback() {
+        let mut out = String::new();
+        general_rules(&mut out);
+        assert!(out.contains(CLI_FALLBACK_RULE));
+        for sub in ["sessions", "send", "task-update", "status"] {
+            assert!(CLI_FALLBACK_RULE.contains(sub), "missing `{sub}`");
+        }
+        // Roughly 25 tokens: keep the line short so every session pays little for it.
+        assert!(CLI_FALLBACK_RULE.split_whitespace().count() <= 25);
+        assert!(CLI_FALLBACK_RULE.len() <= 160);
     }
 
     #[test]
