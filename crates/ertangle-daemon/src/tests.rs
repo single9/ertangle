@@ -2833,7 +2833,7 @@ fn spawn_enforces_max_depth_and_max_children_only_for_child_sessions() {
     fs::create_dir_all(cwd.join(".ertangle")).unwrap();
     fs::write(
         cwd.join(".ertangle").join("config.toml"),
-        "[limits]\nmax_depth = 2\nmax_children = 2\n",
+        "[defaults]\nagent = \"claude\"\n[limits]\nmax_depth = 2\nmax_children = 2\n",
     )
     .unwrap();
 
@@ -4852,6 +4852,12 @@ fn t50_default_role_with_and_without_parent() {
     setup_fake_claude();
     let shared = test_shared();
     let cwd = temp_cwd();
+    fs::create_dir_all(cwd.join(".ertangle")).expect("create .ertangle dir");
+    fs::write(
+        cwd.join(".ertangle").join("config.toml"),
+        "[defaults]\nagent = \"claude\"\n",
+    )
+    .expect("write config.toml");
 
     // 1. No parent and no role specified: defaults to Coordinator
     let (tx1, rx1) = client_channel(None);
@@ -8439,10 +8445,13 @@ mod auto_review {
                 "spawn_if_missing",
             ),
             (
-                "mode = \"on_review\"\n[limits]\nmax_children = 0",
+                "mode = \"on_review\"\n[roles.reviewer]\nagent = \"opencode\"\n[limits]\nmax_children = 0",
                 "max_children",
             ),
-            ("mode = \"on_review\"\n[limits]\ntree_usd = 0.0", "tree_usd"),
+            (
+                "mode = \"on_review\"\n[roles.reviewer]\nagent = \"opencode\"\n[limits]\ntree_usd = 0.0",
+                "tree_usd",
+            ),
             (
                 "mode = \"on_review\"\n[roles.reviewer]\nagent = \"opencode\"",
                 "quota",

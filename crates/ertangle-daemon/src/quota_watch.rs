@@ -160,6 +160,16 @@ pub(crate) fn check_spawn_quota(
     ))
 }
 
+/// Parses a `handoff.fallback` entry (`"kind"` or `"kind:model"`) into `(AgentKind, Option<model>)`.
+pub(crate) fn parse_fallback_entry(entry: &str) -> Option<(AgentKind, Option<String>)> {
+    let (k, m) = match entry.split_once(':') {
+        Some((k, m)) if !m.is_empty() => (k, Some(m.to_string())),
+        _ => (entry, None),
+    };
+    let kind = AgentKind::parse(k)?;
+    Some((kind, m))
+}
+
 /// Picks the first available handoff target from `fallback` (`kind[:model]`): must be a different agent from source, schedulable auth, and not at full quota.
 pub(crate) fn pick_fallback(
     fallback: &[String],
@@ -169,11 +179,7 @@ pub(crate) fn pick_fallback(
     now_ms: u64,
 ) -> Option<(AgentKind, Option<String>)> {
     fallback.iter().find_map(|entry| {
-        let (k, m) = match entry.split_once(':') {
-            Some((k, m)) if !m.is_empty() => (k, Some(m.to_string())),
-            _ => (entry.as_str(), None),
-        };
-        let kind = AgentKind::parse(k)?;
+        let (kind, m) = parse_fallback_entry(entry)?;
         // Switching models on the same agent usually shares the same account quota and does not help.
         if kind.id() == source.id() {
             return None;

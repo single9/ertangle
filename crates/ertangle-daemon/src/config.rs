@@ -1442,6 +1442,107 @@ impl Config {
         }
     }
 
+    /// Returns `true` if `kind` is allowed by the user's configured agents for `role`.
+    pub(crate) fn is_agent_configured_for_spawn(&self, kind: &AgentKind, role: &Role) -> bool {
+        let mut configured: Vec<AgentKind> = Vec::new();
+        if let Some(pinned) = self.role_agent(role) {
+            configured.push(pinned);
+        }
+        if matches!(role, Role::Worker | Role::Reviewer) {
+            configured.extend(
+                self.defaults
+                    .worker_order
+                    .iter()
+                    .filter_map(|s| AgentKind::parse(s)),
+            );
+        }
+        if let Some(default_agent) = self.defaults.agent.as_deref().and_then(AgentKind::parse) {
+            configured.push(default_agent);
+        }
+        configured.extend(
+            self.handoff
+                .fallback
+                .iter()
+                .filter_map(|s| crate::quota_watch::parse_fallback_entry(s).map(|(k, _)| k)),
+        );
+        configured.contains(kind)
+    }
+
+    /// Strict agent resolution for agent-spawned sessions (`parent.is_some()`).
+    ///
+    /// Unlike [`Config::resolve_kind_with_quotas`], this never falls back to an unconfigured
+    /// agent (`parent_kind` or `OpenCode`) and rejects explicit `requested` kinds that are not
+    /// in the user's config.
+    pub(crate) fn resolve_spawn_kind_strict(
+        &self,
+        requested: Option<&AgentKind>,
+        role: &Role,
+        installed: impl Fn(&AgentKind) -> bool,
+        quota: WorkerQuotaSnapshot<'_>,
+    ) -> Result<(AgentKind, Option<String>), String> {
+        if let Some(req) = requested {
+            if !self.is_agent_configured_for_spawn(req, role) {
+                return Err(format!(
+                    "agent '{}' is not configured for role '{}'; refusing to spawn unconfigured agent",
+                    req.id(),
+                    role.id()
+                ));
+            }
+            return Ok((req.clone(), None));
+        }
+
+        if let Some(pinned) = self.role_agent(role) {
+            if *role == Role::Reviewer {
+                if let Some(reason) = self.reviewer_unusable_reason(&pinned, &installed, &quota) {
+                    let fallback = self
+                        .quota_pick(&installed, &quota)
+                        .or_else(|| self.worker_pick(&installed))
+                        .or_else(|| self.defaults.agent.as_deref().and_then(AgentKind::parse));
+                    return match fallback {
+                        Some(fb) => {
+                            let note = (fb != pinned).then(|| {
+                                format!(
+                                    "reviewer agent {} unavailable ({reason}); fell back to {}",
+                                    pinned.id(),
+                                    fb.id()
+                                )
+                            });
+                            Ok((fb, note))
+                        }
+                        None => Err(format!(
+                            "reviewer agent {} unavailable ({reason}) and no configured fallback agent is available",
+                            pinned.id()
+                        )),
+                    };
+                }
+            }
+            return Ok((pinned, None));
+        }
+
+        if matches!(role, Role::Worker | Role::Reviewer) && !self.defaults.worker_order.is_empty() {
+            if let Some(picked) = self
+                .quota_pick(&installed, &quota)
+                .or_else(|| self.worker_pick(&installed))
+            {
+                return Ok((picked, None));
+            }
+            return Err(
+                "no installed agent found in configured defaults.worker_order; refusing to fall back to an unconfigured agent"
+                    .to_string(),
+            );
+        }
+
+        if let Some(default_agent) = self.defaults.agent.as_deref().and_then(AgentKind::parse) {
+            return Ok((default_agent, None));
+        }
+
+        Err(format!(
+            "no agent configured for role '{}' (set roles.{}.agent, defaults.worker_order, or defaults.agent)",
+            role.id(),
+            role.id()
+        ))
+    }
+
     /// Resolve a Reviewer agent kind with quota awareness and optional author-agent exclusion,
     /// returning `(kind, optional_note)`.
     pub(crate) fn resolve_reviewer_kind_with_quotas(
@@ -3157,5 +3258,92 @@ worker_order = ["claude"]
             pinned_cfg.resolve_reviewer_kind_with_quotas(None, None, all_installed, snap());
         assert_eq!(kind, AgentKind::ClaudeCode);
         assert_eq!(note, None);
+    }
+
+    #[test]
+    fn resolve_spawn_kind_strict_rejects_unconfigured_or_missing_agents() {
+        let quotas = BTreeMap::new();
+        let auth = BTreeMap::new();
+        let snap = || WorkerQuotaSnapshot {
+            quotas: &quotas,
+            auth_statuses: &auth,
+            warn_percent: 90.0,
+            now_ms: 0,
+        };
+        let all_installed = |_: &AgentKind| true;
+        let only_claude = |k: &AgentKind| *k == AgentKind::ClaudeCode;
+
+        let cfg = Config::parse(
+            r#"
+[defaults]
+worker_order = ["antigravity"]
+"#,
+        )
+        .unwrap();
+
+        // When worker_order is configured and none of its agents is installed, reject instead of
+        // falling back to parent_kind (claude) or opencode.
+        let err = cfg
+            .resolve_spawn_kind_strict(None, &Role::Worker, only_claude, snap())
+            .unwrap_err();
+        assert!(err.contains("worker_order"), "{err}");
+
+        // Explicit request for an unconfigured agent is also rejected.
+        let err = cfg
+            .resolve_spawn_kind_strict(
+                Some(&AgentKind::ClaudeCode),
+                &Role::Worker,
+                all_installed,
+                snap(),
+            )
+            .unwrap_err();
+        assert!(err.contains("not configured"), "{err}");
+
+        // Configured agent succeeds.
+        let (kind, _) = cfg
+            .resolve_spawn_kind_strict(
+                Some(&AgentKind::Antigravity),
+                &Role::Worker,
+                all_installed,
+                snap(),
+            )
+            .unwrap();
+        assert_eq!(kind, AgentKind::Antigravity);
+
+        // Non-worker roles are also strictly checked (no fallback to parent_kind/OpenCode).
+        let err = cfg
+            .resolve_spawn_kind_strict(None, &Role::Coordinator, all_installed, snap())
+            .unwrap_err();
+        assert!(err.contains("no agent configured"), "{err}");
+
+        // handoff.fallback and defaults.agent are also recognized as configured.
+        let cfg_with_fb = Config::parse(
+            r#"
+[defaults]
+agent = "claude"
+worker_order = ["antigravity"]
+[handoff]
+fallback = ["codex:gpt-5"]
+"#,
+        )
+        .unwrap();
+        assert!(cfg_with_fb.is_agent_configured_for_spawn(&AgentKind::Antigravity, &Role::Worker));
+        assert!(cfg_with_fb.is_agent_configured_for_spawn(&AgentKind::ClaudeCode, &Role::Worker));
+        assert!(cfg_with_fb.is_agent_configured_for_spawn(&AgentKind::Codex, &Role::Worker));
+        assert!(!cfg_with_fb.is_agent_configured_for_spawn(&AgentKind::OpenCode, &Role::Worker));
+
+        // Completely empty config rejects both implicit and explicit spawn requests.
+        let empty = Config::default();
+        assert!(empty
+            .resolve_spawn_kind_strict(None, &Role::Worker, all_installed, snap())
+            .is_err());
+        assert!(empty
+            .resolve_spawn_kind_strict(
+                Some(&AgentKind::ClaudeCode),
+                &Role::Worker,
+                all_installed,
+                snap(),
+            )
+            .is_err());
     }
 }

@@ -190,18 +190,35 @@ pub(crate) fn handle_spawn_with(
         .warn_percent
         .unwrap_or(crate::quota_watch::DEFAULT_WARN_PERCENT);
     let (mut kind, mut spawn_note) = if let Some(quotas) = &spawn_quotas {
-        cfg.resolve_kind_with_quotas(
-            spawn.kind.as_ref(),
-            &role,
-            parent_kind.as_ref(),
-            ertangle_adapter::is_installed,
-            config::WorkerQuotaSnapshot {
-                quotas,
-                auth_statuses: &spawn_auth,
-                warn_percent: warn,
-                now_ms: now_millis(),
-            },
-        )
+        let snapshot = config::WorkerQuotaSnapshot {
+            quotas,
+            auth_statuses: &spawn_auth,
+            warn_percent: warn,
+            now_ms: now_millis(),
+        };
+        if spawn.inherit_from.is_none() {
+            match cfg.resolve_spawn_kind_strict(
+                spawn.kind.as_ref(),
+                &role,
+                ertangle_adapter::is_installed,
+                snapshot,
+            ) {
+                Ok(res) => res,
+                Err(e) => {
+                    // Ignore send error if caller disconnected before receiving the spawn error.
+                    let _ = reply.send(Frame::error(e));
+                    return;
+                }
+            }
+        } else {
+            cfg.resolve_kind_with_quotas(
+                spawn.kind.as_ref(),
+                &role,
+                parent_kind.as_ref(),
+                ertangle_adapter::is_installed,
+                snapshot,
+            )
+        }
     } else {
         (
             cfg.resolve_kind(spawn.kind.as_ref(), &role, parent_kind.as_ref()),
