@@ -85,6 +85,12 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             let _ = reply.send(Frame::ok_note(tr!("已重新偵測登入狀態")));
         }
 
+        Request::RemoteInfo => {
+            let _ = reply.send(Frame::RemoteInfo {
+                info: shared.remote_info(),
+            });
+        }
+
         Request::Shutdown => {
             let _ = reply.send(Frame::ok_note(tr!("daemon 關閉中")));
             let shared = shared.clone();

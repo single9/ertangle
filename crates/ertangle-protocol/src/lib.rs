@@ -506,6 +506,19 @@ pub enum Request {
     Shutdown,
     /// Request the daemon to restart with the same binary (re-exec); running sessions resume automatically.
     Restart,
+    /// Ask which remote endpoints the daemon actually bound (answered with `Frame::RemoteInfo`).
+    RemoteInfo,
+}
+
+/// Endpoints a running daemon actually bound (reflects `--listen` / `--web` flags, not just the config).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RemoteInfo {
+    /// Bound `host:port` of the remote TCP listener, if listening.
+    pub listen: Option<String>,
+    /// Bound `host:port` of the web companion, if running.
+    pub web: Option<String>,
+    /// Token file the daemon authenticates with; `None` when the token came from the environment or a flag.
+    pub token_file: Option<String>,
 }
 
 /// daemon -> client.
@@ -519,6 +532,10 @@ pub enum Frame {
         /// Daemon startup generation id; clients discard local state if the log was replaced or deleted.
         #[serde(default)]
         epoch: String,
+    },
+    /// Reply to `Request::RemoteInfo`.
+    RemoteInfo {
+        info: RemoteInfo,
     },
     /// Full state (on initial connection or when Snapshot is requested).
     Snapshot {
@@ -685,6 +702,26 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn remote_info_serde_roundtrip() {
+        assert_eq!(
+            serde_json::to_string(&Request::RemoteInfo).unwrap(),
+            r#"{"op":"remote_info"}"#
+        );
+        let frame = Frame::RemoteInfo {
+            info: RemoteInfo {
+                listen: Some("1.2.3.4:7420".into()),
+                web: None,
+                token_file: Some("/t".into()),
+            },
+        };
+        let json = serde_json::to_string(&frame).unwrap();
+        let Frame::RemoteInfo { info } = serde_json::from_str(&json).unwrap() else {
+            panic!("expected RemoteInfo");
+        };
+        assert_eq!(info.listen.as_deref(), Some("1.2.3.4:7420"));
     }
 
     #[test]

@@ -166,7 +166,11 @@ msgid "設定檔未啟用 Web 版 ([web])"
 msgstr ""
 
 #: src/cmd/daemon.rs
-msgid "以上資訊依設定檔推算；若 daemon 以 --listen / --web 旗標啟動，實際位址可能不同"
+msgid "以上位址為 daemon 實際綁定的位址"
+msgstr ""
+
+#: src/cmd/daemon.rs
+msgid "以上資訊依設定檔推算 (daemon 未執行或版本較舊)；以 --listen / --web 旗標啟動時，實際位址可能不同"
 msgstr ""
 
 #: src/cmd/export.rs crates/ertangle-daemon/src/config.rs crates/ertangle-tui/src/commands.rs

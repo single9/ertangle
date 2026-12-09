@@ -1414,6 +1414,8 @@ impl App {
                 }
             }
             Frame::QuestionAnswer { .. } => {}
+            // Only requested by the `remote-info` CLI; the TUI never asks for it.
+            Frame::RemoteInfo { .. } => {}
             Frame::Ok { note } => {
                 if let Some(n) = note {
                     self.status = if self.has_multiple_hosts() {

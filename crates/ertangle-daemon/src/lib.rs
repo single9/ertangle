@@ -416,6 +416,8 @@ pub(crate) struct Shared {
     /// Sessions already warned about approaching budget (re-warned only after dropping below threshold or raising limit).
     pub(crate) budget_warned: Mutex<std::collections::HashSet<SessionId>>,
     pub(crate) web_server: Mutex<Option<WebServerState>>,
+    /// Remote TCP listener address and token file the daemon actually bound (set once at startup).
+    pub(crate) remote_bound: Mutex<(Option<String>, Option<String>)>,
     /// OS keep-awake lock; held for daemon lifetime and released on teardown (`process::exit` skips `Drop`).
     pub(crate) wake_lock: Mutex<power::WakeLock>,
     /// Bounded in-memory history of user `!` / `!!` shell executions and pending `!!` prompt attachments.
@@ -481,6 +483,7 @@ impl Shared {
             quota_warned: Default::default(),
             budget_warned: Default::default(),
             web_server: Mutex::new(None),
+            remote_bound: Mutex::new((None, None)),
             wake_lock: Mutex::new(power::WakeLock::disabled()),
             shell_history: Mutex::new(shell_history::ShellHistory::default()),
         });
@@ -1140,6 +1143,20 @@ impl Shared {
         let tok = crate::server::get_or_create_default_token()?;
         *tok_guard = Some(tok.clone());
         Ok(tok)
+    }
+
+    /// Endpoints currently bound, for `Request::RemoteInfo`.
+    pub(crate) fn remote_info(&self) -> ertangle_protocol::RemoteInfo {
+        let (listen, token_file) = lock(&self.remote_bound).clone();
+        let web = lock(&self.web_server)
+            .as_ref()
+            .filter(|s| s.running.load(Ordering::Relaxed))
+            .map(|s| s.addr.clone());
+        ertangle_protocol::RemoteInfo {
+            listen,
+            web,
+            token_file,
+        }
     }
 
     pub(crate) fn web_info(&self) -> String {

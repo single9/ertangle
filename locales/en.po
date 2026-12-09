@@ -159,8 +159,12 @@ msgid "設定檔未啟用 Web 版 ([web])"
 msgstr "The web companion is not enabled in the config ([web])"
 
 #: src/cmd/daemon.rs
-msgid "以上資訊依設定檔推算；若 daemon 以 --listen / --web 旗標啟動，實際位址可能不同"
-msgstr "The above is derived from the config; if the daemon was started with --listen / --web flags, the actual addresses may differ"
+msgid "以上位址為 daemon 實際綁定的位址"
+msgstr "The addresses above are the ones the daemon actually bound"
+
+#: src/cmd/daemon.rs
+msgid "以上資訊依設定檔推算 (daemon 未執行或版本較舊)；以 --listen / --web 旗標啟動時，實際位址可能不同"
+msgstr "The above is derived from the config (daemon not running or too old); if started with --listen / --web flags, the actual addresses may differ"
 
 #: src/cmd/export.rs crates/ertangle-daemon/src/config.rs
 #: crates/ertangle-tui/src/commands.rs
@@ -6064,6 +6068,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "以上資訊依設定檔推算；若 daemon 以 --listen / --web 旗標啟動，實際位址可能不同"
+#~ msgstr "The above is derived from the config; if the daemon was started with --listen / --web flags, the actual addresses may differ"
 
 #~ msgid "開啟遠端主機面板：連線、中斷、立即重試或新增暫時遠端"
 #~ msgstr "Open the remotes panel: connect, disconnect, retry now, or add a temporary remote"

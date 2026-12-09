@@ -9315,3 +9315,43 @@ fn refresh_auth_request_replies_ok() {
         assert!(inner.state.auth_statuses.contains_key(&auth.agent));
     }
 }
+
+#[test]
+fn remote_info_request_reports_bound_endpoints() {
+    let shared = test_shared();
+    let (tx, rx) = client_channel(None);
+    shared.handle(&tx, Request::RemoteInfo);
+    let Frame::RemoteInfo { info } = rx.rx.try_recv().expect("RemoteInfo should reply") else {
+        panic!("expected RemoteInfo frame");
+    };
+    assert_eq!(info, ertangle_protocol::RemoteInfo::default());
+
+    *lock(&shared.remote_bound) = (
+        Some("100.64.0.1:7420".into()),
+        Some("/t/remote.token".into()),
+    );
+    shared.handle(&tx, Request::RemoteInfo);
+    let Frame::RemoteInfo { info } = rx.rx.try_recv().unwrap() else {
+        panic!("expected RemoteInfo frame");
+    };
+    assert_eq!(info.listen.as_deref(), Some("100.64.0.1:7420"));
+    assert_eq!(info.token_file.as_deref(), Some("/t/remote.token"));
+    assert!(info.web.is_none());
+}
+
+#[test]
+fn token_source_path_follows_resolve_token_precedence() {
+    let flag_file = RemoteOptions {
+        token_file: Some("/x/y.token".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        crate::server::token_source_path(&flag_file),
+        Some("/x/y.token".into())
+    );
+    let flag_token = RemoteOptions {
+        token: Some("abc".into()),
+        ..Default::default()
+    };
+    assert_eq!(crate::server::token_source_path(&flag_token), None);
+}

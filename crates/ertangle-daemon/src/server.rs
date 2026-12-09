@@ -379,6 +379,17 @@ pub(crate) fn resolve_token(opts: &RemoteOptions, cfg: &Config) -> Result<Option
     Ok(None)
 }
 
+/// Token file the daemon authenticates with, mirroring [`resolve_token`]'s precedence;
+/// `None` when the token comes from `--token` or `ERTANGLE_TOKEN`.
+pub(crate) fn token_source_path(opts: &RemoteOptions) -> Option<std::path::PathBuf> {
+    if let Some(p) = &opts.token_file {
+        return Some(p.clone());
+    }
+    let env_set = ertangle_core::env_var("ERTANGLE_TOKEN").is_some_and(|t| !t.trim().is_empty());
+    let flag_set = opts.token.as_deref().is_some_and(|t| !t.is_empty());
+    (!env_set && !flag_set).then(default_token_path)
+}
+
 /// Validates `--listen` config: requires a token; non-loopback and non-Tailscale addresses require `insecure_listen_public`.
 pub(crate) fn validate_listen(addr: &str, has_token: bool, insecure_public: bool) -> Result<()> {
     use std::net::ToSocketAddrs;
@@ -576,6 +587,14 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
     if let Some(addr) = listen_tcp {
         let tcp_listener =
             TcpListener::bind(&addr).with_context(|| tr!("綁定 TCP {addr} 失敗", addr = addr))?;
+        // Report the real bound address (differs from the spec for port 0).
+        let bound = tcp_listener
+            .local_addr()
+            .map_or_else(|_| addr.clone(), |a| a.to_string());
+        *lock(&shared.remote_bound) = (
+            Some(bound),
+            token_source_path(&opts).map(|p| p.display().to_string()),
+        );
         tracing::info!("ertangle daemon 遠端監聽已啟動：tcp={addr}");
         eprintln!(
             "{}",

@@ -123,13 +123,39 @@ fn suggested_host_name() -> String {
     }
 }
 
+/// Ask the running daemon which endpoints it actually bound; `None` for an older daemon that
+/// does not know the request, or when it is not running.
+fn query_daemon_endpoints() -> Option<ertangle_protocol::RemoteInfo> {
+    match super::roundtrip(&Request::RemoteInfo).ok()? {
+        ertangle_protocol::Frame::RemoteInfo { info } => Some(info),
+        _ => None,
+    }
+}
+
+/// Overlay what the daemon reports on config-derived endpoints (the daemon is authoritative).
+fn apply_daemon_endpoints(ep: &mut RemoteEndpoints, info: ertangle_protocol::RemoteInfo) {
+    ep.listen = info.listen;
+    ep.listen_error = None;
+    ep.web = info.web;
+    if let Some(file) = info.token_file {
+        let path = PathBuf::from(file);
+        ep.token = ertangle_daemon::read_token_file(&path).ok();
+        ep.token_path = path;
+    }
+}
+
 pub(crate) fn cmd_remote_info(json: bool) -> Result<()> {
     let sock = ertangle_daemon::socket_path();
     let running = ertangle_daemon::is_running();
     let cfg = ertangle_daemon::config::Config::load_file(
         &ertangle_daemon::config_dir().join("config.toml"),
     );
-    let ep = resolve_remote_endpoints(&cfg);
+    let mut ep = resolve_remote_endpoints(&cfg);
+    let from_daemon = running
+        && query_daemon_endpoints().is_some_and(|info| {
+            apply_daemon_endpoints(&mut ep, info);
+            true
+        });
     let token_exists = ep.token_path.exists();
     let tailscale_ip = ertangle_daemon::detect_tailscale_ip()
         .ok()
@@ -149,6 +175,7 @@ pub(crate) fn cmd_remote_info(json: bool) -> Result<()> {
             "token": ep.token,
             "tailscale_ip": tailscale_ip,
             "listen_addr": ep.listen,
+            "source": if from_daemon { "daemon" } else { "config" },
             "web_url": web_url,
         });
         println!("{}", serde_json::to_string_pretty(&val)?);
@@ -250,7 +277,11 @@ pub(crate) fn cmd_remote_info(json: bool) -> Result<()> {
     println!();
     println!(
         "  {}",
-        tr!("以上資訊依設定檔推算；若 daemon 以 --listen / --web 旗標啟動，實際位址可能不同")
+        if from_daemon {
+            tr!("以上位址為 daemon 實際綁定的位址")
+        } else {
+            tr!("以上資訊依設定檔推算 (daemon 未執行或版本較舊)；以 --listen / --web 旗標啟動時，實際位址可能不同")
+        }
     );
     Ok(())
 }
