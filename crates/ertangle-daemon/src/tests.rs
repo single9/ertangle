@@ -162,6 +162,7 @@ fn wrong_token_tcp_connection_is_closed() {
     });
     let mut c = TcpStream::connect(addr).unwrap();
     let hello = Request::Hello {
+        caps: Vec::new(),
         client: "t".into(),
         since: None,
         token: Some("wrong".into()),
@@ -1909,6 +1910,7 @@ fn hello_with_wrong_epoch_gets_snapshot() {
     shared.handle(
         &tx,
         Request::Hello {
+            caps: Vec::new(),
             client: "t".into(),
             since: Some(1),
             token: None,
@@ -1921,6 +1923,7 @@ fn hello_with_wrong_epoch_gets_snapshot() {
     shared.handle(
         &tx2,
         Request::Hello {
+            caps: Vec::new(),
             client: "t".into(),
             since: Some(1),
             token: None,
@@ -9830,9 +9833,9 @@ fn wait_xfer(sh: &Arc<Shared>, id: &str) -> crate::xfer::SendState {
     panic!("transfer did not finish");
 }
 
-#[test]
-fn xfer_resumes_after_interrupt_and_sends_only_missing_chunks() {
+fn resume_roundtrip(force_json: bool) {
     let env = xfer_env(true);
+    env.p.sender.xhost.lock().unwrap().xfer_force_json = force_json;
     env.p.sender.xhost.lock().unwrap().xfer_interrupt_after = Some(1);
     let id = env
         .p
@@ -9866,6 +9869,144 @@ fn xfer_resumes_after_interrupt_and_sends_only_missing_chunks() {
     );
     // Uncommitted content is never part of the transfer and the receiver's worktree is untouched.
     assert!(!env.p.recv_root.join("big.bin").exists());
+    // Binary frames carry the chunks unless the peer is treated as lacking the capability.
+    let frames = env.p.receiver.xhost.lock().unwrap().xfer_blob_frames;
+    if force_json {
+        assert_eq!(frames, 0, "fallback must stay on JSON+base64");
+    } else {
+        assert!(frames >= 3, "binary frames used: {frames}");
+    }
+}
+
+#[test]
+fn xfer_resumes_after_interrupt_and_sends_only_missing_chunks() {
+    resume_roundtrip(false);
+}
+
+#[test]
+fn xfer_resumes_in_json_fallback_when_peer_lacks_binary_capability() {
+    resume_roundtrip(true);
+}
+
+/// Raw relay connection to the pair's receiver, as a (possibly newer/older) remote daemon.
+struct RawRelay {
+    stream: std::net::TcpStream,
+    reader: BufReader<std::net::TcpStream>,
+}
+
+impl RawRelay {
+    fn connect(p: &XHostPair, caps: &[&str]) -> Self {
+        let addr = p.sender.xhost_config().remotes["gpu"].addr.clone();
+        let stream = std::net::TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let reader = BufReader::new(stream.try_clone().unwrap());
+        let mut me = Self { stream, reader };
+        me.send(&Request::Hello {
+            client: crate::xhost::RELAY_CLIENT.into(),
+            since: None,
+            token: Some("tok".into()),
+            epoch: None,
+            caps: caps.iter().map(|c| c.to_string()).collect(),
+        });
+        me
+    }
+
+    fn send(&mut self, req: &Request) {
+        let line = encode_line(req).unwrap();
+        self.stream.write_all(line.as_bytes()).unwrap();
+    }
+
+    /// Next frame, or `None` once the receiver closed the connection.
+    fn next(&mut self) -> Option<Frame> {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match self.reader.read_line(&mut line) {
+                Ok(0) | Err(_) => return None,
+                Ok(_) => {
+                    if let Ok(f) = decode_line::<Frame>(line.trim()) {
+                        if matches!(f, Frame::Error { .. } | Frame::RelayAck { .. }) {
+                            return Some(f);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn blob_request(p: &XHostPair, blob_len: u32, sha: &str) -> Request {
+    let header = crate::xfer_codec::WireMsg::Chunk {
+        xfer_id: "x1".into(),
+        seq: 0,
+        sha256: sha.into(),
+        data: Vec::new(),
+    };
+    Request::XferRelay {
+        origin_host: "laptop".into(),
+        project_root: p.recv_root.to_string_lossy().to_string(),
+        req_id: "r1".into(),
+        payload: serde_json::to_string(&header).unwrap(),
+        blob_len: Some(blob_len),
+    }
+}
+
+/// The receiver answers with an error frame and then drops the connection.
+fn assert_closed_with_error(r: &mut RawRelay) {
+    assert!(matches!(r.next(), Some(Frame::Error { .. })));
+    assert!(r.next().is_none(), "connection must be closed");
+}
+
+#[test]
+fn xfer_blob_with_oversize_length_closes_connection_before_reading() {
+    let p = xfer_env(true).p;
+    let mut r = RawRelay::connect(&p, &[ertangle_protocol::CAP_XFER_BIN]);
+    // No payload bytes follow: a receiver that tried to read or allocate would hang (5s timeout).
+    let started = std::time::Instant::now();
+    r.send(&blob_request(&p, u32::MAX, "00"));
+    assert_closed_with_error(&mut r);
+    assert!(started.elapsed() < Duration::from_secs(4));
+    let mut r = RawRelay::connect(&p, &[ertangle_protocol::CAP_XFER_BIN]);
+    r.send(&blob_request(
+        &p,
+        crate::xfer_codec::MAX_BLOB_LEN as u32 + 1,
+        "00",
+    ));
+    assert_closed_with_error(&mut r);
+}
+
+#[test]
+fn xfer_blob_without_negotiation_is_refused() {
+    let p = xfer_env(true).p;
+    let mut r = RawRelay::connect(&p, &[]);
+    r.send(&blob_request(&p, 4, "00"));
+    r.stream.write_all(b"abcd").unwrap();
+    assert_closed_with_error(&mut r);
+}
+
+#[test]
+fn xfer_blob_truncated_payload_closes_connection() {
+    let p = xfer_env(true).p;
+    let mut r = RawRelay::connect(&p, &[ertangle_protocol::CAP_XFER_BIN]);
+    r.send(&blob_request(&p, 100, "00"));
+    r.stream.write_all(b"only ten b").unwrap();
+    r.stream.shutdown(std::net::Shutdown::Write).unwrap();
+    assert_closed_with_error(&mut r);
+}
+
+#[test]
+fn xfer_blob_hash_mismatch_closes_connection() {
+    let p = xfer_env(true).p;
+    let mut r = RawRelay::connect(&p, &[ertangle_protocol::CAP_XFER_BIN]);
+    r.send(&blob_request(
+        &p,
+        4,
+        &crate::xfer_codec::sha256_hex(b"other"),
+    ));
+    r.stream.write_all(b"abcd").unwrap();
+    assert_closed_with_error(&mut r);
 }
 
 #[test]

@@ -341,6 +341,7 @@ impl HostWorker {
             HostConnectSpec::Tcp { token, .. } => token.clone(),
         };
         client.send(&Request::Hello {
+            caps: Vec::new(),
             client: "tui".into(),
             since: if seq > 0 { Some(seq) } else { None },
             token,

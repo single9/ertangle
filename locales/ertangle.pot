@@ -2321,6 +2321,10 @@ msgid "daemon 重啟中"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
+msgid "此連線不支援二進位區塊"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/mod.rs
 msgid "Web 版已啟動：{url}"
 msgstr ""
 
@@ -2379,6 +2383,10 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/server.rs
 msgid "未認證的遠端連線：請先送 Hello 帶 token"
+msgstr ""
+
+#: crates/ertangle-daemon/src/server.rs
+msgid "二進位區塊被拒: {e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/server.rs
@@ -2613,6 +2621,10 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
 msgid "建立 bundle 失敗: {e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xfer.rs
+msgid "區塊過大"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs

@@ -55,6 +55,7 @@ fn test_multi_host_aggregation_and_routing() {
     let mut remote_client = Client::connect_tcp(&listen_addr, Some(token.clone())).unwrap();
     remote_client
         .send(&Request::Hello {
+            caps: Vec::new(),
             client: "tui".into(),
             since: None,
             token: Some(token),

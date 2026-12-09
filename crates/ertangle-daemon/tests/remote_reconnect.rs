@@ -58,6 +58,7 @@ fn test_remote_auto_token_and_incremental_reconnect() {
     // 2. Client 1 initial connection (simulating TUI startup)
     let mut c1 = Client::connect().unwrap();
     c1.send(&Request::Hello {
+        caps: Vec::new(),
         client: "tui".into(),
         since: None,
         token: Some(auto_token.clone()),
@@ -172,6 +173,7 @@ fn test_remote_auto_token_and_incremental_reconnect() {
     // 6. Client 2 simulates reconnect: pass `since = seq_at_disconnect` and the same `epoch`
     let mut c2 = Client::connect().unwrap();
     c2.send(&Request::Hello {
+        caps: Vec::new(),
         client: "tui".into(),
         since: Some(seq_at_disconnect),
         token: Some(auto_token),

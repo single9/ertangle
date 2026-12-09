@@ -73,6 +73,8 @@ struct Link {
     connects: u64,
     /// Acks whose request id matched nothing in flight.
     mismatched: u64,
+    /// The peer's acks advertised `xfer-bin` on this connection (T156); reset on reconnect.
+    peer_binary: bool,
 }
 
 struct Inner {
@@ -121,6 +123,7 @@ impl HostConn {
                 closed: false,
                 connects: 0,
                 mismatched: 0,
+                peer_binary: false,
             }),
             cv: Condvar::new(),
             writer: Mutex::new(None),
@@ -171,6 +174,21 @@ impl HostConn {
 
     /// Like [`Self::request`] but returns the acknowledgement's `message` (used by transfers).
     pub(crate) fn request_ack(&self, make: impl FnOnce(String) -> Request) -> Verdict {
+        self.request_ack_blob(make, None)
+    }
+
+    /// Whether the peer advertised binary chunk frames (known after its first ack).
+    pub(crate) fn peer_binary(&self) -> bool {
+        lock(&self.inner.link).peer_binary
+    }
+
+    /// Like [`Self::request_ack`], writing `blob` raw right after the request line (the request
+    /// must carry its length). Line and blob go out under one lock so frames never interleave.
+    pub(crate) fn request_ack_blob(
+        &self,
+        make: impl FnOnce(String) -> Request,
+        blob: Option<Vec<u8>>,
+    ) -> Verdict {
         let inner = &self.inner;
         let (req_id, rx) = inner.register()?;
         let line = match encode_line(&make(req_id.clone())) {
@@ -180,7 +198,7 @@ impl HostConn {
                 return Err(e.to_string());
             }
         };
-        if let Err(e) = inner.write_line(&line) {
+        if let Err(e) = inner.write_frame(&line, blob.as_deref()) {
             lock(&inner.link).pending.remove(&req_id);
             inner.shutdown_socket();
             return Err(inner.offline(&e));
@@ -221,9 +239,14 @@ impl Inner {
     }
 
     fn write_line(&self, line: &str) -> Result<(), String> {
+        self.write_frame(line, None)
+    }
+
+    fn write_frame(&self, line: &str, blob: Option<&[u8]>) -> Result<(), String> {
         let mut guard = lock(&self.writer);
         let s = guard.as_mut().ok_or_else(|| "not connected".to_string())?;
         s.write_all(line.as_bytes())
+            .and_then(|()| blob.map_or(Ok(()), |b| s.write_all(b)))
             .and_then(|()| s.flush())
             .map_err(|e| e.to_string())
     }
@@ -321,6 +344,7 @@ impl Inner {
             since: None,
             token: self.token.clone(),
             epoch: None,
+            caps: vec![ertangle_protocol::CAP_XFER_BIN.to_string()],
         };
         let line = encode_line(&hello).map_err(|e| e.to_string())?;
         writer
@@ -333,6 +357,7 @@ impl Inner {
                 return Err("closed".into());
             }
             link.phase = Phase::Up;
+            link.peer_binary = false; // learned again from the first ack
             link.connects = link.connects.saturating_add(1);
         }
         *lock(&self.writer) = Some(writer);
@@ -396,7 +421,10 @@ impl Inner {
                 req_id,
                 ok,
                 message,
+                caps,
             }) => {
+                lock(&self.link).peer_binary =
+                    caps.iter().any(|c| c == ertangle_protocol::CAP_XFER_BIN);
                 if req_id.starts_with("hb") {
                     return Ok(()); // heartbeat answer: receiving anything already reset the timer
                 }
@@ -484,6 +512,7 @@ mod tests {
             req_id: id.into(),
             ok,
             message: (!ok).then(|| "nope".to_string()),
+            caps: Vec::new(),
         };
         encode_line(&f).unwrap()
     }

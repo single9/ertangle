@@ -13,7 +13,8 @@ pub(crate) fn handle_conn(
     stream: ConnStream,
     require_auth: bool,
 ) -> Result<()> {
-    let reader = BufReader::new(stream.try_clone()?);
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let blob_stream = stream.try_clone()?;
     let stream_closer = stream.try_clone().ok();
     let mut writer = stream;
     let (tx, rx) = client_channel(stream_closer);
@@ -38,9 +39,15 @@ pub(crate) fn handle_conn(
     // Relay-only connections (cross-host forwarding, T152) may send nothing but `BusRelay`:
     // a remote daemon can never spawn sessions or answer approvals through them.
     let mut relay_only = false;
+    // Set when the peer's Hello advertised `xfer-bin`; only then are blob frames accepted (T156).
+    let mut peer_xfer_bin = false;
 
-    for line in reader.lines() {
-        let line = line?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            break;
+        }
         if line.trim().is_empty() {
             continue;
         }
@@ -70,8 +77,36 @@ pub(crate) fn handle_conn(
                         break;
                     }
                 }
-                if let Request::Hello { client, .. } = &req {
+                if let Request::Hello { client, caps, .. } = &req {
                     relay_only |= client == crate::xhost::RELAY_CLIENT;
+                    peer_xfer_bin |= caps.iter().any(|c| c == ertangle_protocol::CAP_XFER_BIN);
+                }
+                if let Request::XferRelay {
+                    origin_host,
+                    project_root,
+                    req_id,
+                    payload,
+                    blob_len: Some(len),
+                } = req
+                {
+                    // Close on any violation: after a bad blob header the byte stream cannot be
+                    // resynchronised, so continuing would misread the payload as requests.
+                    match read_xfer_blob(&mut reader, &blob_stream, peer_xfer_bin, len, &payload) {
+                        Ok(blob) => shared.handle_xfer_relay(
+                            &tx,
+                            &origin_host,
+                            &project_root,
+                            req_id,
+                            &payload,
+                            Some(blob),
+                        ),
+                        Err(e) => {
+                            tracing::warn!("二進位區塊被拒: {e}");
+                            let _ = tx.send(Frame::error(tr!("二進位區塊被拒: {e}", e = e)));
+                            break;
+                        }
+                    }
+                    continue;
                 }
                 if relay_only
                     && !matches!(
@@ -107,6 +142,51 @@ pub(crate) fn handle_conn(
         }
     }
     Ok(())
+}
+
+/// Reads and validates the raw bytes behind a blob `XferRelay` line (T156). The announced length
+/// is checked against the limit before anything is allocated or read.
+fn read_xfer_blob(
+    reader: &mut BufReader<ConnStream>,
+    stream: &ConnStream,
+    negotiated: bool,
+    len: u32,
+    payload: &str,
+) -> Result<Vec<u8>, String> {
+    use crate::xfer_codec::{read_blob, verify_blob, BLOB_READ_TIMEOUT, MAX_BLOB_LEN};
+    if !negotiated {
+        return Err("binary frames were not negotiated".into());
+    }
+    let len = usize::try_from(len).map_err(|e| e.to_string())?;
+    if len > MAX_BLOB_LEN {
+        return Err(format!("blob length {len} exceeds limit {MAX_BLOB_LEN}"));
+    }
+    let set_timeout = |left: Duration| match stream {
+        ConnStream::Tcp(t) => {
+            let _ = t.set_read_timeout(Some(left)); // a failure only loses the finer-grained timeout
+        }
+        ConnStream::Unix(u) => {
+            let _ = u.set_read_timeout(Some(left));
+        }
+    };
+    let result = read_blob(
+        reader,
+        len,
+        std::time::Instant::now() + BLOB_READ_TIMEOUT,
+        set_timeout,
+    );
+    // Back to blocking reads for the control lines.
+    match stream {
+        ConnStream::Tcp(t) => {
+            let _ = t.set_read_timeout(None);
+        }
+        ConnStream::Unix(u) => {
+            let _ = u.set_read_timeout(None);
+        }
+    }
+    let blob = result?;
+    verify_blob(payload, &blob)?;
+    Ok(blob)
 }
 
 /// Delay before replying and closing the connection after an authentication failure.

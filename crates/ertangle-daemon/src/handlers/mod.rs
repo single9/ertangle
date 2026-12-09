@@ -20,6 +20,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             since,
             token,
             epoch,
+            ..
         } => {
             let expected_token = shared.auth_token();
             if let Some(expected) = expected_token.as_deref() {
@@ -288,7 +289,23 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             project_root,
             req_id,
             payload,
-        } => shared.handle_xfer_relay(reply, &origin_host, &project_root, req_id, &payload),
+            blob_len,
+        } => {
+            // A blob frame is consumed by the connection reader (it must read the raw bytes
+            // that follow the line); reaching this point with one means an unsupported path.
+            if blob_len.is_some() {
+                let _ = reply.send(Frame::error(tr!("此連線不支援二進位區塊")));
+            } else {
+                shared.handle_xfer_relay(
+                    reply,
+                    &origin_host,
+                    &project_root,
+                    req_id,
+                    &payload,
+                    None,
+                );
+            }
+        }
         Request::XferStart {
             target,
             branch,
@@ -296,11 +313,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
         } => shared.handle_xfer_start(reply, &target, &branch, from),
         Request::XferResume { xfer_id } => shared.handle_xfer_resume(reply, &xfer_id),
         Request::RelayPing { req_id } => {
-            let _ = reply.send(Frame::RelayAck {
-                req_id,
-                ok: true,
-                message: None,
-            });
+            let _ = reply.send(Frame::relay_ack(req_id, true, None));
         }
         Request::BusInbox {
             session,

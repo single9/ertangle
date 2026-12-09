@@ -181,6 +181,7 @@ fn test_web_companion_http_and_websocket() {
 
         // Send wrong token
         let bad_hello = encode_line(&Request::Hello {
+            caps: Vec::new(),
             client: "web".into(),
             since: None,
             token: Some("invalid_wrong_token".into()),
@@ -223,6 +224,7 @@ fn test_web_companion_http_and_websocket() {
 
         // Send Hello with valid token
         let hello = encode_line(&Request::Hello {
+            caps: Vec::new(),
             client: "web".into(),
             since: None,
             token: Some(token.clone()),
@@ -436,6 +438,7 @@ fn test_web_companion_dynamic_control_and_config() {
         let mut client = Client::connect().unwrap();
         client
             .send(&Request::Hello {
+                caps: Vec::new(),
                 epoch: None,
                 client: "test".into(),
                 since: None,

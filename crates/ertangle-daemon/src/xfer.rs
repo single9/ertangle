@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{CrossHostCfg, RemoteHostCfg};
 use crate::xfer_codec::{
-    chunk_count, codec, expected_chunk_len, sha256_hex, StreamHash, WireMsg, CHUNK_SIZE,
+    chunk_count, codec, codec_for, expected_chunk_len, sha256_hex, Encoded, StreamHash, WireMsg,
+    CHUNK_SIZE,
 };
 use crate::xhost::{audit_entry, clip_reason};
 use crate::{lock, ClientTx, Shared};
@@ -584,16 +585,28 @@ impl Shared {
         project_root: &str,
         msg: &WireMsg,
     ) -> Result<WireMsg, String> {
-        let payload = codec().encode(msg)?;
         let conn = self.host_conn(host, remote);
+        #[cfg(test)]
+        let binary = conn.peer_binary() && !lock(&self.xhost).xfer_force_json;
+        #[cfg(not(test))]
+        let binary = conn.peer_binary();
+        let Encoded { payload, blob } = codec_for(binary).encode(msg)?;
+        let blob_len = match &blob {
+            Some(b) => Some(u32::try_from(b.len()).map_err(|_| tr!("區塊過大"))?),
+            None => None,
+        };
         let (origin_host, project_root) = (origin_host.to_string(), project_root.to_string());
-        let ack = conn.request_ack(move |req_id| Request::XferRelay {
-            origin_host,
-            project_root,
-            req_id,
-            payload,
-        })?;
-        codec().decode(&ack.ok_or_else(|| tr!("對端未回傳內容"))?)
+        let ack = conn.request_ack_blob(
+            move |req_id| Request::XferRelay {
+                origin_host,
+                project_root,
+                req_id,
+                payload,
+                blob_len,
+            },
+            blob,
+        )?;
+        codec().decode(&ack.ok_or_else(|| tr!("對端未回傳內容"))?, None)
     }
 
     /// Local entry point: bundle `branch` of the local project and start sending it to
@@ -930,11 +943,16 @@ impl Shared {
         project_root: &str,
         req_id: String,
         payload: &str,
+        blob: Option<Vec<u8>>,
     ) {
         let cfg = self.xhost_config();
         let guard = lock(&self.xhost).xfer_lock.clone();
         let mut audit = None;
-        let outcome = match codec().decode(payload) {
+        #[cfg(test)]
+        if blob.is_some() {
+            lock(&self.xhost).xfer_blob_frames += 1;
+        }
+        let outcome = match codec().decode(payload, blob) {
             Ok(msg) => {
                 let pre = recv_audit_prefix(&msg);
                 let _serial = lock(&guard);
@@ -954,16 +972,8 @@ impl Shared {
             self.xfer_broadcast(text);
         }
         let ack = match codec().encode(&outcome.reply) {
-            Ok(message) => Frame::RelayAck {
-                req_id,
-                ok: true,
-                message: Some(message),
-            },
-            Err(e) => Frame::RelayAck {
-                req_id,
-                ok: false,
-                message: Some(e),
-            },
+            Ok(e) => Frame::relay_ack(req_id, true, Some(e.payload)),
+            Err(e) => Frame::relay_ack(req_id, false, Some(e)),
         };
         let _ = reply.send(ack); // the peer may have disconnected already
     }

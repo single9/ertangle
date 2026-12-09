@@ -97,6 +97,7 @@ pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {
     let mut client = Client::connect()?;
     let client_token = ertangle_daemon::get_client_token();
     client.send(&Request::Hello {
+        caps: Vec::new(),
         client: "tui".into(),
         since: None,
         token: client_token,

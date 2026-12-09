@@ -48,6 +48,7 @@ fn spawn_prompt_output_shutdown() {
 
     let mut c = Client::connect().unwrap();
     c.send(&Request::Hello {
+        caps: Vec::new(),
         client: "e2e".into(),
         since: None,
         token: None,

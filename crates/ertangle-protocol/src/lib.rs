@@ -147,6 +147,9 @@ pub struct ShellHistoryQuery {
     pub tail_lines: Option<usize>,
 }
 
+/// Capability: the peer accepts binary chunk frames on relay connections (T156).
+pub const CAP_XFER_BIN: &str = "xfer-bin";
+
 /// client -> daemon.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -161,6 +164,10 @@ pub enum Request {
         /// Daemon epoch reported on the client's previous connection; if mismatched, daemon ignores `since` and sends a full snapshot.
         #[serde(default)]
         epoch: Option<String>,
+        /// Optional capabilities the client supports (T156), e.g. [`CAP_XFER_BIN`]; peers that
+        /// predate the field ignore it and never send it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        caps: Vec<String>,
     },
     /// Request a full state snapshot.
     Snapshot,
@@ -361,6 +368,10 @@ pub enum Request {
         project_root: String,
         req_id: String,
         payload: String,
+        /// Binary chunk frame (T156, needs [`CAP_XFER_BIN`]): exactly this many raw bytes follow
+        /// the request line. The receiver checks it against its maximum before reading.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        blob_len: Option<u32>,
     },
     /// Start sending a committed branch of a local project to `target` (`project@host`) as a
     /// resumable git bundle (T153). Local clients only; relay connections cannot use it.
@@ -637,6 +648,9 @@ pub enum Frame {
         ok: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
+        /// Capabilities of the answering daemon (T156); empty from peers that predate the field.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        caps: Vec<String>,
     },
     /// One-line transfer progress for the TUI (T153).
     XferProgress {
@@ -692,6 +706,15 @@ pub struct ModelInfo {
 }
 
 impl Frame {
+    /// A relay acknowledgement that advertises this daemon's capabilities (T156).
+    pub fn relay_ack(req_id: String, ok: bool, message: Option<String>) -> Self {
+        Frame::RelayAck {
+            req_id,
+            ok,
+            message,
+            caps: vec![CAP_XFER_BIN.to_string()],
+        }
+    }
     pub fn ok() -> Self {
         Frame::Ok { note: None }
     }

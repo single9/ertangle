@@ -76,6 +76,7 @@ impl Client {
         // If a remote token is available, automatically send Hello authentication before the first request.
         if let Some(token) = get_client_token() {
             client.send(&Request::Hello {
+                caps: Vec::new(),
                 epoch: None,
                 client: "auth".into(),
                 since: None,
@@ -94,6 +95,7 @@ impl Client {
         let mut client = Client { stream, reader };
         if let Some(token) = token {
             client.send(&Request::Hello {
+                caps: Vec::new(),
                 epoch: None,
                 client: "auth".into(),
                 since: None,
