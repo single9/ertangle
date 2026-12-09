@@ -10417,6 +10417,93 @@ fn new_remote_validation_rejects_bad_input() {
     assert!(v(&app, "gpu", "noport").is_err());
     assert!(v(&app, "gpu", "host:99999").is_err());
     assert!(v(&app, "gpu", "host:7420").is_ok());
+    assert!(v(&app, "../evil", "host:7420").is_err());
+    assert!(v(&app, "remote_box", "host:7420").is_err());
+}
+
+#[test]
+fn persist_remote_writes_config_and_private_token_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = ertangle_test_support::temp_dir("tui-persist-remote");
+    let cfg_path = dir.join("config.toml");
+    let token_path =
+        crate::remotes::persist_remote(&cfg_path, "gpu", "10.0.0.9:7420", Some("s3cret"))
+            .unwrap()
+            .unwrap();
+    let cfg = ertangle_daemon::config::Config::load_file(&cfg_path);
+    let saved = &cfg.remotes["gpu"];
+    assert_eq!(saved.addr, "10.0.0.9:7420");
+    assert_eq!(
+        saved.token_file.as_deref(),
+        Some(token_path.to_str().unwrap())
+    );
+    // The raw token must never be written into config.toml.
+    let src = std::fs::read_to_string(&cfg_path).unwrap();
+    assert!(!src.contains("s3cret"), "{src}");
+    let mode = std::fs::metadata(&token_path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o077, 0, "token file must be private, got {mode:o}");
+    assert_eq!(saved.resolve_token().as_deref(), Some("s3cret"));
+    // Without a token no token file is created.
+    assert_eq!(
+        crate::remotes::persist_remote(&cfg_path, "ws", "10.0.0.8:7420", None).unwrap(),
+        None
+    );
+    assert!(
+        ertangle_daemon::config::Config::load_file(&cfg_path).remotes["ws"]
+            .token_file
+            .is_none()
+    );
+    // Invalid input writes nothing.
+    assert!(crate::remotes::persist_remote(&cfg_path, "bad", "noport", Some("t")).is_err());
+    assert!(!dir.join("tokens").join("bad.token").exists());
+}
+
+#[test]
+fn remotes_form_ctrl_s_saves_and_x_forgets() {
+    let dir = ertangle_test_support::temp_dir("tui-remotes-save");
+    let mut app = two_host_app();
+    app.global_config_path = dir.join("config.toml");
+    let (mut w, _peer) = pair_writer();
+    crate::remotes::open(&mut app);
+    key(&mut app, &mut w, KeyCode::Char('a'));
+    for c in "gpu".chars() {
+        key(&mut app, &mut w, KeyCode::Char(c));
+    }
+    key(&mut app, &mut w, KeyCode::Tab);
+    for c in "10.0.0.9:7420".chars() {
+        key(&mut app, &mut w, KeyCode::Char(c));
+    }
+    handle_key(
+        &mut app,
+        &mut w,
+        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
+    )
+    .unwrap();
+    assert!(
+        ertangle_daemon::config::Config::load_file(&app.global_config_path)
+            .remotes
+            .contains_key("gpu")
+    );
+    assert!(app.hosts.contains_key("gpu"));
+
+    // `x` on the saved host removes it from config and queues a disconnect.
+    let idx = app.hosts.keys().position(|k| k == "gpu").unwrap();
+    app.remotes_panel.as_mut().unwrap().cursor = idx;
+    app.host_requests.clear();
+    key(&mut app, &mut w, KeyCode::Char('x'));
+    assert!(
+        ertangle_daemon::config::Config::load_file(&app.global_config_path)
+            .remotes
+            .is_empty()
+    );
+    assert_eq!(app.host_requests.len(), 1);
+
+    // `x` on a temporary (unsaved) host leaves config alone and queues nothing.
+    app.host_requests.clear();
+    let idx = app.hosts.keys().position(|k| k == "remote_box").unwrap();
+    app.remotes_panel.as_mut().unwrap().cursor = idx;
+    key(&mut app, &mut w, KeyCode::Char('x'));
+    assert!(app.host_requests.is_empty());
 }
 
 #[test]

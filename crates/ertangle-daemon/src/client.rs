@@ -143,7 +143,10 @@ pub fn ensure_daemon() -> Result<()> {
         return Ok(());
     }
     if ertangle_core::env_var_os("ERTANGLE_REMOTE").is_some() {
-        bail!("{}", tr!("無法連線至 ERTANGLE_REMOTE 指定的遠端 daemon"));
+        bail!(
+            "{}",
+            tr!("無法連線至 ERTANGLE_REMOTE 指定的遠端 daemon (請確認對方 daemon 以 --listen 或 [listen] 開啟遠端監聽，且位址與 token 正確)")
+        );
     }
     let sock = socket_path();
     if let Some(dir) = sock.parent() {

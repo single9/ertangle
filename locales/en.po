@@ -1542,8 +1542,8 @@ msgid "daemon 已關閉連線"
 msgstr "The daemon closed the connection"
 
 #: crates/ertangle-daemon/src/client.rs
-msgid "無法連線至 ERTANGLE_REMOTE 指定的遠端 daemon"
-msgstr "Cannot connect to the remote daemon given by ERTANGLE_REMOTE"
+msgid "無法連線至 ERTANGLE_REMOTE 指定的遠端 daemon (請確認對方 daemon 以 --listen 或 [listen] 開啟遠端監聽，且位址與 token 正確)"
+msgstr "Cannot connect to the remote daemon given by ERTANGLE_REMOTE (check that it was started with --listen or [listen], and that the address and token are correct)"
 
 #: crates/ertangle-daemon/src/client.rs
 msgid "取得自身執行檔路徑失敗"
@@ -1584,6 +1584,14 @@ msgstr "Test-implement pair: write failing tests first, then make them pass"
 #: crates/ertangle-daemon/src/config.rs
 msgid "兩個不同 agent 平行審查同一份變更"
 msgstr "Two different agents review the same change in parallel"
+
+#: crates/ertangle-daemon/src/config.rs
+msgid "名稱不可為空、不可包含空白或路徑分隔字元，也不可為 local"
+msgstr "Name must not be empty, contain whitespace or path separators, or be \"local\""
+
+#: crates/ertangle-daemon/src/config.rs
+msgid "位址格式應為 host:port"
+msgstr "Address must be host:port"
 
 #: crates/ertangle-daemon/src/config.rs
 msgid "目標需求不可為空"
@@ -3250,7 +3258,8 @@ msgstr "Removed default {key} ({path})"
 msgid "已將預設 {key} 設為 {value} ({path})，新建立的 session 起生效"
 msgstr "Set default {key} to {value} ({path}); applies to new sessions"
 
-#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/remotes.rs
+#: crates/ertangle-tui/src/settings.rs
 msgid "寫入設定失敗：{e}"
 msgstr "Failed to write settings: {e}"
 
@@ -5125,16 +5134,24 @@ msgid "立即重試連線 {host}…"
 msgstr "Retrying {host} now…"
 
 #: crates/ertangle-tui/src/remotes.rs
-msgid "名稱不可為空且不可包含空白"
-msgstr "Name must be non-empty and contain no whitespace"
-
-#: crates/ertangle-tui/src/remotes.rs
 msgid "主機 {host} 已存在"
 msgstr "Host {host} already exists"
 
 #: crates/ertangle-tui/src/remotes.rs
-msgid "位址格式應為 host:port"
-msgstr "Address must be host:port"
+msgid "寫入 token 檔失敗：{e}"
+msgstr "Failed to write token file: {e}"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "{host} 不在設定檔中 (暫時遠端無須移除)"
+msgstr "{host} is not in the config file (temporary remotes need no removal)"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "已從設定檔移除 {host} 並中斷連線 (token 檔保留；重開 TUI 後從清單消失)"
+msgstr "Removed {host} from the config and disconnected (token file kept; it disappears from the list after restarting the TUI)"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "已新增遠端主機 {host} 並儲存到設定檔"
+msgstr "Added remote host {host} and saved it to the config file"
 
 #: crates/ertangle-tui/src/remotes.rs
 msgid "已新增暫時遠端主機 {host} (不會寫入設定檔)"
@@ -5173,20 +5190,20 @@ msgid "錯誤：{err}"
 msgstr "Error: {err}"
 
 #: crates/ertangle-tui/src/remotes.rs
-msgid " ─── 新增暫時遠端主機 (僅限本次執行) ───"
-msgstr " ─── Add temporary remote (this run only) ───"
+msgid " ─── 新增遠端主機 (Enter 僅限本次執行；Ctrl+S 寫入設定檔) ───"
+msgstr " ─── Add remote host (Enter: this run only; Ctrl+S: save to config) ───"
 
 #: crates/ertangle-tui/src/remotes.rs
 msgid "Token (選填)"
 msgstr "Token (optional)"
 
 #: crates/ertangle-tui/src/remotes.rs
-msgid " Tab/↑↓ 切換欄位 · Enter 新增 · Esc 取消"
-msgstr " Tab/↑↓ switch field · Enter add · Esc cancel"
+msgid " Tab/↑↓ 切換欄位 · Enter 暫時新增 · Ctrl+S 新增並儲存 · Esc 取消"
+msgstr " Tab/↑↓ switch field · Enter add temporarily · Ctrl+S add and save · Esc cancel"
 
 #: crates/ertangle-tui/src/remotes.rs
-msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 立即重試 · a 新增 · Esc/q 關閉"
-msgstr " ↑↓/j/k move · c connect · d disconnect · r retry now · a add · Esc/q close"
+msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · x 移除已儲存 · Esc/q 關閉"
+msgstr " ↑↓/j/k move · c connect · d disconnect · r retry · a add · x remove saved · Esc/q close"
 
 #: crates/ertangle-tui/src/search.rs
 msgid "這個視圖不支援搜尋 (逐字稿與 Diff 才有)"
@@ -5267,6 +5284,10 @@ msgstr "Context"
 #: crates/ertangle-tui/src/settings.rs
 msgid "Web 版"
 msgstr "Web companion"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "遠端連線"
+msgstr "Remote access"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "電源"
@@ -5417,6 +5438,14 @@ msgid "Web 版連接埠 (Web Port)"
 msgstr "Web port"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "遠端監聽位址 (Remote Listen)"
+msgstr "Remote listen address"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "允許公開位址 (明文傳輸)"
+msgstr "Allow public address (plaintext)"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "daemon 執行期間防止系統休眠"
 msgstr "Keep awake while daemon runs"
 
@@ -5519,6 +5548,22 @@ msgstr "Local (127.0.0.1:{port})"
 #: crates/ertangle-tui/src/settings.rs
 msgid "全網 (0.0.0.0:{port})"
 msgstr "Public (0.0.0.0:{port})"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "關閉 (僅本機 socket)"
+msgstr "Off (local socket only)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Tailscale (自動 IP:7420)"
+msgstr "Tailscale (auto IP:7420)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "本機 (127.0.0.1:7420，搭配 SSH 轉發)"
+msgstr "Local (127.0.0.1:7420, use with SSH forwarding)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "全網 (0.0.0.0:7420，需開啟「允許公開位址」)"
+msgstr "All interfaces (0.0.0.0:7420, requires \"Allow public address\")"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "預設 (7421)"
@@ -5653,6 +5698,14 @@ msgid "Web UI HTTP/WebSocket 服務監聽的連接埠 (預設 7421)。"
 msgstr "Port for the Web UI HTTP/WebSocket server (default 7421)."
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "daemon 開放遠端 TCP 連線的位址 (預設連接埠 7420，需 token)。重新啟動 daemon 後生效。"
+msgstr "Address on which the daemon accepts remote TCP connections (default port 7420, token required). Takes effect after restarting the daemon."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "允許綁定非 loopback、非 Tailscale 的位址。傳輸為明文，僅限專用私有網路。"
+msgstr "Allow binding to non-loopback, non-Tailscale addresses. Transport is plaintext; use on dedicated private networks only."
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "有執行中 session 時防止系統進入休眠，確保長任務不中斷。"
 msgstr "Prevent system sleep while sessions are active."
 
@@ -5687,6 +5740,18 @@ msgstr "sandbox-exec available"
 #: crates/ertangle-tui/src/settings.rs
 msgid "此作業系統不支援"
 msgstr "unsupported on this OS"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已關閉遠端監聽並儲存至 {path} (重啟 daemon 後生效)"
+msgstr "Remote listening disabled and saved to {path} (takes effect after restarting the daemon)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已儲存，但 {value} 屬公開位址：請同時開啟「允許公開位址」，否則 daemon 會拒絕啟動"
+msgstr "Saved, but {value} is a public address: also enable \"Allow public address\", otherwise the daemon refuses to start"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已儲存至 {path} (重啟 daemon 後生效)"
+msgstr "Saved to {path} (takes effect after restarting the daemon)"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "此設定僅限全域 config.toml (請按 s 切換回全域)"
@@ -5859,6 +5924,21 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "無法連線至 ERTANGLE_REMOTE 指定的遠端 daemon"
+#~ msgstr "Cannot connect to the remote daemon given by ERTANGLE_REMOTE"
+
+#~ msgid "名稱不可為空且不可包含空白"
+#~ msgstr "Name must be non-empty and contain no whitespace"
+
+#~ msgid " ─── 新增暫時遠端主機 (僅限本次執行) ───"
+#~ msgstr " ─── Add temporary remote (this run only) ───"
+
+#~ msgid " Tab/↑↓ 切換欄位 · Enter 新增 · Esc 取消"
+#~ msgstr " Tab/↑↓ switch field · Enter add · Esc cancel"
+
+#~ msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 立即重試 · a 新增 · Esc/q 關閉"
+#~ msgstr " ↑↓/j/k move · c connect · d disconnect · r retry now · a add · Esc/q close"
 
 #~ msgid "Enter 開啟 · Ctrl-B 瀏覽資料夾 · Esc 取消"
 #~ msgstr "Enter open · Ctrl-B browse folders · Esc cancel"

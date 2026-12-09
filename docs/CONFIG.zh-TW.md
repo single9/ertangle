@@ -34,6 +34,14 @@ enabled = true                    # 啟用 Web 版
 port = 7421                       # 自訂連接埠：預設 7421 (或直接寫在 addr 中，例如 "127.0.0.1:8080")
 addr = "tailscale"                # 監聽位址："tailscale" (自動偵測 IP) | "127.0.0.1" | "0.0.0.0"
 
+[listen]
+# 遠端 TCP 監聽 (僅限全域設定；亦可在 TUI :settings 的「Web & 系統」分頁設定，重啟 daemon 後生效)
+# `ertangle daemon --listen / --token-file / --insecure-listen-public` 旗標優先於此區段
+addr = "tailscale"                # "tailscale[:port]" (預設連接埠 7420) | "127.0.0.1:7420" | "0.0.0.0:7420"
+# enabled = false                 # 設為 false 可保留 addr 但停用監聽
+# token_file = "~/.config/ertangle/remote.token"  # 權限需為 0600 或 0400；未設定則使用預設 remote.token
+# allow_public = false            # 綁定非 loopback、非 Tailscale 位址時必須為 true (明文傳輸，僅限專用私有網路)
+
 [remotes]
 # 多主機聚合 (僅限全域設定；欄位：addr、token_file、token_env、enabled、default_cwd、auto_connect)
 workstation = { addr = "100.64.0.5:7420", token_file = "~/.config/ertangle/workstation.token", default_cwd = "/srv/work" }
@@ -99,7 +107,7 @@ pre_merge_command = "cargo test"  # 合併前驗證指令；非零結束碼會�
 >
 > **Session token 上限**：回報不出 USD 成本的 Agent (例如 antigravity) 改以 token 用量 (輸入 + 輸出) 計算單一 Session 上限，優先順序為 `[roles.<role>] session_tokens` > `[limits] session_tokens` > 內建預設值。Worker 的內建預設值為 12,000,000 tokens (達 `warn_percent` 時先提示，超過即中止)，其他角色預設不限制；設為 `0` 表示停用。專案設定只能調低此上限，不能調高或停用。
 >
-> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]`、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`confirm`、`notify_command`、`pre_merge_command`、`[tui].hidden_projects`、`[web]`、`[power]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
+> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]`、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`confirm`、`notify_command`、`pre_merge_command`、`[tui].hidden_projects`、`[web]`、`[listen]`、`[power]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
 
 ### 自動程式碼審查 (`[review]`)
 
@@ -170,6 +178,7 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 ### 多主機聚合
 
 - 在 `~/.config/ertangle/config.toml` 設定 `[remotes.<name>]` (僅限全域設定)，或直接執行 `ertangle --remote workstation:7420 --remote gpu-box:7420`。
+  - 在 TUI 的 `:remotes` 按 `a` 新增遠端：`Enter` 只在本次執行有效，`Ctrl+S` 則寫入全域 `config.toml`。貼上的 token 會存成 `~/.config/ertangle/tokens/<name>.token` (權限 0600)，設定檔只記錄 `token_file` 路徑，絕不寫入 token 本身。按 `x` 可移除已儲存的遠端。
   - 支援的 `[remotes.<name>]` 欄位：`addr` (必填)、`token_file`、`token_env`、`enabled` (預設 `true`)、`default_cwd` (遠端建立新 Session 時的工作目錄；TUI 絕不會回退使用本機專案路徑)，以及 `auto_connect` (預設 `true`；設為 `false` 時會保持未連線，直到在 `:remotes` 手動連線)。
 - 設定多台主機時，側邊欄會依可摺疊的主機標頭分組顯示 Session；提示詞、Diff 與核准請求皆會嚴格路由至所屬主機。可隨時透過 `:remotes` 管理連線，或以 `:host <target|all>` 篩選檢視。
 

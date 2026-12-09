@@ -415,21 +415,86 @@ impl RemoteHostCfg {
             }
         }
         if let Some(file) = &self.token_file {
-            let p = if let Some(rest) = file.strip_prefix("~/") {
-                if let Some(home) = std::env::var_os("HOME") {
-                    PathBuf::from(home).join(rest)
-                } else {
-                    PathBuf::from(file)
-                }
-            } else {
-                PathBuf::from(file)
-            };
+            let p = expand_home(file);
             if let Ok(t) = crate::read_token_file(&p) {
                 return Some(t);
             }
         }
         crate::get_client_token()
     }
+}
+
+/// Remote TCP listener configuration (`[listen]`).
+/// Loaded from global config only for security; repo config overrides are not accepted.
+/// The `ertangle daemon --listen/--token-file/--insecure-listen-public` flags take precedence.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ListenCfg {
+    pub enabled: Option<bool>,
+    /// Listen address: `host:port` or `tailscale[:port]`.
+    pub addr: Option<String>,
+    /// Token file (permissions 0600 or 0400); defaults to `remote.token` when unset.
+    pub token_file: Option<String>,
+    /// Allow binding to non-loopback, non-Tailscale addresses (plaintext transport).
+    pub allow_public: Option<bool>,
+}
+
+impl ListenCfg {
+    /// Whether the config asks the daemon to open the remote TCP listener.
+    pub fn is_enabled(&self) -> bool {
+        match (self.enabled, self.addr.as_deref()) {
+            (Some(false), _) => false,
+            (_, Some(a)) => !a.trim().is_empty() && a != "off",
+            (Some(true), None) => true,
+            (None, None) => false,
+        }
+    }
+
+    /// Address spec to hand to the listener resolver (defaults to `tailscale`, port 7420).
+    pub fn resolved_addr(&self) -> String {
+        match self.addr.as_deref().map(str::trim) {
+            Some(a) if !a.is_empty() && a != "off" => a.to_string(),
+            _ => "tailscale".to_string(),
+        }
+    }
+
+    pub fn allow_public(&self) -> bool {
+        self.allow_public.unwrap_or(false)
+    }
+
+    /// Token file path with a leading `~/` expanded.
+    pub fn token_path(&self) -> Option<PathBuf> {
+        self.token_file
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(expand_home)
+    }
+}
+
+/// Expands a leading `~/` using `$HOME`; other paths are returned unchanged.
+pub fn expand_home(path: &str) -> PathBuf {
+    match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(path),
+    }
+}
+
+/// Checks a remote name and `host:port` address; returns the message to show on error.
+pub fn validate_remote_entry(name: &str, addr: &str) -> Result<(), String> {
+    let bad_char = |c: char| c.is_whitespace() || c == '/' || c == '\\';
+    if name.is_empty() || name.starts_with('.') || name.chars().any(bad_char) || name == "local" {
+        return Err(tr!(
+            "名稱不可為空、不可包含空白或路徑分隔字元，也不可為 local"
+        ));
+    }
+    let port_ok = addr
+        .rsplit_once(':')
+        .is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok());
+    if !port_ok {
+        return Err(tr!("位址格式應為 host:port"));
+    }
+    Ok(())
 }
 
 /// Web companion configuration (`[web]`).
@@ -782,6 +847,8 @@ pub struct Config {
     pub web: WebCfg,
     /// Power config (`[power]`); loaded from global config only; repo config cannot enable keep-awake.
     pub power: PowerCfg,
+    /// Remote TCP listener (`[listen]`); loaded from global config only for security.
+    pub listen: ListenCfg,
     /// Remote host list; loaded from global config only for security, repo overrides not accepted.
     pub remotes: BTreeMap<String, RemoteHostCfg>,
     /// User-defined multi-agent team templates; merged with built-in templates, overriding on name match.
@@ -1191,6 +1258,59 @@ impl Config {
             None => {
                 cur.remove(key);
             }
+        }
+        write_toml_atomic(path, &root)
+    }
+
+    /// Writes `[remotes.<name>]` to the global config at `path`, replacing any previous entry.
+    /// Only the token *location* is stored (`token_file` / `token_env`), never the token itself.
+    pub fn save_remote(path: &Path, name: &str, cfg: &RemoteHostCfg) -> anyhow::Result<()> {
+        validate_remote_entry(name, &cfg.addr).map_err(|e| anyhow::anyhow!(e))?;
+        let mut entry = toml::Table::new();
+        entry.insert("addr".into(), toml::Value::String(cfg.addr.clone()));
+        let strings = [
+            ("token_file", &cfg.token_file),
+            ("token_env", &cfg.token_env),
+            ("default_cwd", &cfg.default_cwd),
+        ];
+        for (key, val) in strings {
+            if let Some(v) = val.as_ref().filter(|v| !v.is_empty()) {
+                entry.insert(key.into(), toml::Value::String(v.clone()));
+            }
+        }
+        entry.insert("enabled".into(), toml::Value::Boolean(cfg.enabled));
+        entry.insert(
+            "auto_connect".into(),
+            toml::Value::Boolean(cfg.auto_connect),
+        );
+        Config::edit_remotes_table(path, |remotes| {
+            remotes.insert(name.to_string(), toml::Value::Table(entry));
+        })
+    }
+
+    /// Removes `[remotes.<name>]` from the global config at `path`; returns whether it existed.
+    pub fn remove_remote(path: &Path, name: &str) -> anyhow::Result<bool> {
+        let mut existed = false;
+        Config::edit_remotes_table(path, |remotes| {
+            existed = remotes.remove(name).is_some();
+        })?;
+        Ok(existed)
+    }
+
+    /// Read-modify-write the `[remotes]` table (atomic rename on write; the table is dropped when empty).
+    fn edit_remotes_table(path: &Path, f: impl FnOnce(&mut toml::Table)) -> anyhow::Result<()> {
+        let mut root: toml::Table = match std::fs::read_to_string(path) {
+            Ok(src) => src.parse()?,
+            Err(_) => toml::Table::new(),
+        };
+        let remotes = root
+            .entry("remotes".to_string())
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| anyhow::anyhow!(tr!("`{t}` 不是表格", t = "remotes")))?;
+        f(remotes);
+        if remotes.is_empty() {
+            root.remove("remotes");
         }
         write_toml_atomic(path, &root)
     }
@@ -2351,6 +2471,98 @@ session_usd = 1.5
             repo_on.resolve_session_tokens(&Role::Worker),
             Some(4_000_000)
         );
+    }
+
+    #[test]
+    fn listen_cfg_enablement_and_defaults() {
+        assert!(!ListenCfg::default().is_enabled());
+        let on = Config::parse("[listen]\nenabled = true\n").unwrap().listen;
+        assert!(on.is_enabled());
+        assert_eq!(on.resolved_addr(), "tailscale");
+        let addr = Config::parse("[listen]\naddr = \"127.0.0.1:7420\"\n")
+            .unwrap()
+            .listen;
+        assert!(addr.is_enabled());
+        assert_eq!(addr.resolved_addr(), "127.0.0.1:7420");
+        let off = Config::parse("[listen]\nenabled = false\naddr = \"127.0.0.1:7420\"\n")
+            .unwrap()
+            .listen;
+        assert!(!off.is_enabled());
+        let blank = Config::parse("[listen]\naddr = \"off\"\n").unwrap().listen;
+        assert!(!blank.is_enabled());
+        assert!(!addr.allow_public());
+    }
+
+    #[test]
+    fn listen_cfg_ignored_in_repo_config() {
+        let global = Config::parse("[listen]\naddr = \"127.0.0.1:7420\"\n").unwrap();
+        let local = Config::parse("[listen]\naddr = \"0.0.0.0:1\"\nallow_public = true\n").unwrap();
+        let merged = Config::layered(global, local);
+        assert_eq!(merged.listen.addr.as_deref(), Some("127.0.0.1:7420"));
+        assert!(!merged.listen.allow_public());
+    }
+
+    #[test]
+    fn save_remote_roundtrip_and_remove() {
+        let dir = ertangle_test_support::temp_dir("ertangle-remotes");
+        let path = dir.join("config.toml");
+        let cfg = RemoteHostCfg {
+            addr: "100.64.0.8:7420".into(),
+            token_file: Some("/tmp/gpu.token".into()),
+            token_env: None,
+            enabled: true,
+            auto_connect: false,
+            default_cwd: Some("/srv/work".into()),
+        };
+        Config::save_remote(&path, "gpu", &cfg).unwrap();
+        Config::set_value(&path, &["defaults"], "agent", "claude").unwrap();
+        let loaded = Config::load_file(&path);
+        assert_eq!(loaded.remotes["gpu"], cfg);
+        assert_eq!(loaded.defaults.agent.as_deref(), Some("claude"));
+        // Replacing drops stale fields.
+        let updated = RemoteHostCfg {
+            addr: "100.64.0.9:7420".into(),
+            token_file: None,
+            token_env: Some("GPU_TOKEN".into()),
+            enabled: true,
+            auto_connect: true,
+            default_cwd: None,
+        };
+        Config::save_remote(&path, "gpu", &updated).unwrap();
+        assert_eq!(Config::load_file(&path).remotes["gpu"], updated);
+        assert!(Config::remove_remote(&path, "gpu").unwrap());
+        assert!(!Config::remove_remote(&path, "gpu").unwrap());
+        let src = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !src.contains("remotes"),
+            "empty [remotes] should be dropped: {src}"
+        );
+        assert_eq!(
+            Config::load_file(&path).defaults.agent.as_deref(),
+            Some("claude")
+        );
+    }
+
+    #[test]
+    fn save_remote_rejects_invalid_entries() {
+        let dir = ertangle_test_support::temp_dir("ertangle-remotes-bad");
+        let path = dir.join("config.toml");
+        let mk = |addr: &str| RemoteHostCfg {
+            addr: addr.into(),
+            token_file: None,
+            token_env: None,
+            enabled: true,
+            auto_connect: true,
+            default_cwd: None,
+        };
+        assert!(Config::save_remote(&path, "gpu", &mk("no-port")).is_err());
+        assert!(Config::save_remote(&path, "gpu", &mk("host:notaport")).is_err());
+        assert!(Config::save_remote(&path, "", &mk("h:1")).is_err());
+        assert!(Config::save_remote(&path, "a b", &mk("h:1")).is_err());
+        assert!(Config::save_remote(&path, "local", &mk("h:1")).is_err());
+        assert!(Config::save_remote(&path, "../evil", &mk("h:1")).is_err());
+        assert!(Config::save_remote(&path, ".hidden", &mk("h:1")).is_err());
+        assert!(!path.exists());
     }
 
     #[test]

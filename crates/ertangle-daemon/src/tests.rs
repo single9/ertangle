@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::Config;
 use crate::git::*;
 use ertangle_core::{AgentKind, Cost, Decision, Quota, QuotaWindow, Role, TaskStatus};
 
@@ -21,6 +22,30 @@ fn token_compare_diff_256_length() {
     let padded = format!("secret{}", "\0".repeat(256));
     assert!(!token_matches(Some(&padded), secret));
     assert!(!token_matches(Some(secret), &padded));
+}
+
+#[test]
+fn listen_config_fills_unset_options_and_cli_wins() {
+    let cfg = Config::parse(
+        "[listen]\naddr = \"127.0.0.1:7420\"\ntoken_file = \"/tmp/cfg.token\"\nallow_public = true\n",
+    )
+    .unwrap();
+    let merged = apply_listen_config(RemoteOptions::default(), &cfg);
+    assert_eq!(merged.listen.as_deref(), Some("127.0.0.1:7420"));
+    assert_eq!(merged.token_file, Some(PathBuf::from("/tmp/cfg.token")));
+    assert!(merged.insecure_listen_public);
+
+    let cli = RemoteOptions {
+        listen: Some("127.0.0.1:9999".into()),
+        token_file: Some(PathBuf::from("/tmp/cli.token")),
+        ..Default::default()
+    };
+    let merged = apply_listen_config(cli, &cfg);
+    assert_eq!(merged.listen.as_deref(), Some("127.0.0.1:9999"));
+    assert_eq!(merged.token_file, Some(PathBuf::from("/tmp/cli.token")));
+
+    let off = apply_listen_config(RemoteOptions::default(), &Config::default());
+    assert!(off.listen.is_none() && off.token_file.is_none() && !off.insecure_listen_public);
 }
 
 #[test]

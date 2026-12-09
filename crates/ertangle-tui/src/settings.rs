@@ -46,13 +46,15 @@ pub(crate) enum Item {
     AutoCompactMaxTokens,
     WebCompanion,
     WebPort,
+    ListenAddr,
+    ListenAllowPublic,
     KeepAwake,
     SandboxMode,
     SandboxNetwork,
     Language,
 }
 
-pub(crate) const ITEMS: [Item; 37] = [
+pub(crate) const ITEMS: [Item; 39] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -86,6 +88,8 @@ pub(crate) const ITEMS: [Item; 37] = [
     Item::AutoCompactMaxTokens,
     Item::WebCompanion,
     Item::WebPort,
+    Item::ListenAddr,
+    Item::ListenAllowPublic,
     Item::KeepAwake,
     Item::SandboxMode,
     Item::SandboxNetwork,
@@ -258,6 +262,8 @@ impl Item {
             | Item::AutoCompactMaxTokens => 2,
             Item::WebCompanion
             | Item::WebPort
+            | Item::ListenAddr
+            | Item::ListenAllowPublic
             | Item::KeepAwake
             | Item::SandboxMode
             | Item::SandboxNetwork
@@ -279,6 +285,7 @@ impl Item {
             Item::CollabInstructions => tr!("協作說明"),
             Item::AutoCompact => tr!("上下文"),
             Item::WebCompanion => tr!("Web 版"),
+            Item::ListenAddr => tr!("遠端連線"),
             Item::KeepAwake => tr!("電源"),
             Item::SandboxMode => tr!("外層沙箱 (OS Sandbox)"),
             Item::Language => tr!("介面"),
@@ -335,6 +342,8 @@ impl Item {
             Item::AutoCompactMaxTokens => tr!("自動 compact 的絕對 token 上限"),
             Item::WebCompanion => tr!("Web 版支援 (Web UI)"),
             Item::WebPort => tr!("Web 版連接埠 (Web Port)"),
+            Item::ListenAddr => tr!("遠端監聽位址 (Remote Listen)"),
+            Item::ListenAllowPublic => tr!("允許公開位址 (明文傳輸)"),
             Item::KeepAwake => tr!("daemon 執行期間防止系統休眠"),
             Item::SandboxMode => tr!("外層沙箱模式 (OS Sandbox)"),
             Item::SandboxNetwork => tr!("沙箱內允許網路存取"),
@@ -412,6 +421,14 @@ impl Item {
                 }
             }
             Item::WebPort => c.web.port.map(|p| p.to_string()).unwrap_or_default(),
+            Item::ListenAddr => {
+                if c.listen.is_enabled() {
+                    c.listen.resolved_addr()
+                } else {
+                    "".into()
+                }
+            }
+            Item::ListenAllowPublic => on_off(c.listen.allow_public()),
             Item::KeepAwake => on_off(c.power.keep_awake()),
             Item::SandboxMode => c.sandbox.mode().id().to_string(),
             Item::SandboxNetwork => on_off(c.sandbox.allow_network()),
@@ -480,6 +497,7 @@ impl Item {
             | Item::AutoCompactMidTurn
             | Item::SharedCargoTarget
             | Item::KeepAwake
+            | Item::ListenAllowPublic
             | Item::SandboxNetwork => {
                 vec![pair("on", &tr!("開")), pair("off", &tr!("關"))]
             }
@@ -549,6 +567,18 @@ impl Item {
                     ),
                 ]
             }
+            Item::ListenAddr => vec![
+                pair("", &tr!("關閉 (僅本機 socket)")),
+                pair("tailscale", &tr!("Tailscale (自動 IP:7420)")),
+                pair(
+                    "127.0.0.1:7420",
+                    &tr!("本機 (127.0.0.1:7420，搭配 SSH 轉發)"),
+                ),
+                pair(
+                    "0.0.0.0:7420",
+                    &tr!("全網 (0.0.0.0:7420，需開啟「允許公開位址」)"),
+                ),
+            ],
             Item::WebPort => vec![
                 pair("", &tr!("預設 (7421)")),
                 pair("7421", "7421"),
@@ -639,6 +669,8 @@ impl Item {
             ),
             Item::WebCompanion => tr!("啟用或切換 Web UI 監聽位址 (localhost / tailscale / 0.0.0.0)，可立即套用。"),
             Item::WebPort => tr!("Web UI HTTP/WebSocket 服務監聽的連接埠 (預設 7421)。"),
+            Item::ListenAddr => tr!("daemon 開放遠端 TCP 連線的位址 (預設連接埠 7420，需 token)。重新啟動 daemon 後生效。"),
+            Item::ListenAllowPublic => tr!("允許綁定非 loopback、非 Tailscale 的位址。傳輸為明文，僅限專用私有網路。"),
             Item::KeepAwake => tr!("有執行中 session 時防止系統進入休眠，確保長任務不中斷。"),
             Item::SandboxMode => tr!(
                 "統一以 OS 沙箱 (Linux bwrap / macOS sandbox-exec) 包裝所有 agent，遮蔽 ~/.ssh 等敏感目錄；僅限全域設定，本機狀態：{status}。",
@@ -664,6 +696,7 @@ impl Item {
                 | Item::AutoCompactMidTurn
                 | Item::SharedCargoTarget
                 | Item::KeepAwake
+                | Item::ListenAllowPublic
                 | Item::SandboxNetwork
         )
     }
@@ -677,6 +710,8 @@ impl Item {
                 | Item::AutoResume
                 | Item::WebCompanion
                 | Item::WebPort
+                | Item::ListenAddr
+                | Item::ListenAllowPublic
                 | Item::KeepAwake
                 | Item::SandboxMode
                 | Item::SandboxNetwork
@@ -728,6 +763,8 @@ impl Item {
             | Item::AutoResume
             | Item::WebCompanion
             | Item::WebPort
+            | Item::ListenAddr
+            | Item::ListenAllowPublic
             | Item::KeepAwake
             | Item::SandboxMode
             | Item::SandboxNetwork
@@ -769,7 +806,12 @@ impl Item {
             Item::SandboxMode => (&["sandbox"], "mode"),
             Item::SandboxNetwork => (&["sandbox"], "allow_network"),
             Item::Language => (&["tui"], "language"),
-            Item::TargetAgent | Item::WebCompanion | Item::WebPort | Item::KeepAwake => {
+            Item::ListenAllowPublic => (&["listen"], "allow_public"),
+            Item::TargetAgent
+            | Item::WebCompanion
+            | Item::WebPort
+            | Item::ListenAddr
+            | Item::KeepAwake => {
                 return None;
             }
         };
@@ -841,6 +883,54 @@ fn cycle(app: &mut App, writer: Option<&mut HostRouter>, dir: isize) {
         .get(next)
         .map_or_else(String::new, |(v, _)| v.clone());
     apply_value(app, writer, value);
+}
+
+/// Write `[listen]` enabled/addr (empty `value` disables) and return the status message.
+/// The listener is bound at daemon start, so the message says a restart is needed.
+fn apply_listen_addr(s: &mut Settings, path: &std::path::Path, value: &str) -> String {
+    use ertangle_daemon::config::TomlValue;
+    let (enabled, addr) = if value.is_empty() {
+        (TomlValue::Boolean(false), None)
+    } else {
+        (
+            TomlValue::Boolean(true),
+            Some(TomlValue::String(value.to_string())),
+        )
+    };
+    let written = Config::set_toml(path, &["listen"], "enabled", Some(enabled))
+        .and_then(|()| Config::set_toml(path, &["listen"], "addr", addr));
+    if let Err(e) = written {
+        return tr!("寫入設定失敗：{e}", e = e);
+    }
+    s.cfg = Config::load_file(path);
+    if value.is_empty() {
+        tr!(
+            "已關閉遠端監聽並儲存至 {path} (重啟 daemon 後生效)",
+            path = path.display()
+        )
+    } else if listen_needs_allow_public(value) && !s.cfg.listen.allow_public() {
+        tr!(
+            "已儲存，但 {value} 屬公開位址：請同時開啟「允許公開位址」，否則 daemon 會拒絕啟動",
+            value = value
+        )
+    } else {
+        tr!(
+            "已儲存至 {path} (重啟 daemon 後生效)",
+            path = path.display()
+        )
+    }
+}
+
+/// Whether `addr` is neither loopback nor Tailscale, so the daemon refuses it without `allow_public`.
+fn listen_needs_allow_public(addr: &str) -> bool {
+    if addr == "tailscale" || addr.starts_with("tailscale:") {
+        return false;
+    }
+    let host = addr.rsplit_once(':').map_or(addr, |(h, _)| h);
+    match host.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
+        Ok(ip) => !ip.is_loopback() && !ertangle_daemon::is_tailscale_ip(ip),
+        Err(_) => host != "localhost",
+    }
 }
 
 /// Set the currently selected item to `value` and write to config.
@@ -967,6 +1057,10 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         };
         return;
     }
+    if item == Item::ListenAddr {
+        app.status = apply_listen_addr(s, &path, &value);
+        return;
+    }
     if item == Item::WebPort {
         let port_val = if value.is_empty() {
             None
@@ -1035,7 +1129,8 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::AutoCompactThreshold | Item::AutoCompactMaxTokens => return,
         Item::SharedCargoTarget => (&["agent_spawn"], "shared_cargo_target"),
         Item::MergeStrategy => (&["git"], "merge_strategy"),
-        Item::WebCompanion | Item::WebPort | Item::KeepAwake => return,
+        Item::ListenAllowPublic => (&["listen"], "allow_public"),
+        Item::WebCompanion | Item::WebPort | Item::ListenAddr | Item::KeepAwake => return,
         Item::SandboxMode => (&["sandbox"], "mode"),
         Item::SandboxNetwork => (&["sandbox"], "allow_network"),
         Item::Language => (&["tui"], "language"),
@@ -1380,6 +1475,54 @@ mod tests {
             .choices(&s)
             .first()
             .is_some_and(|(v, _)| v.is_empty()));
+    }
+
+    #[test]
+    fn listen_settings_are_global_only_and_backed_by_listen_config() {
+        let mut s = settings_with(None);
+        for item in [Item::ListenAddr, Item::ListenAllowPublic] {
+            assert!(ITEMS.contains(&item));
+            assert!(!item.is_project_overridable());
+        }
+        assert!(Item::ListenAllowPublic.is_toggle());
+        assert_eq!(Item::ListenAddr.current(&s), "");
+        assert_eq!(Item::ListenAllowPublic.current(&s), "off");
+        s.cfg = Config::parse("[listen]\naddr = \"127.0.0.1:7420\"\nallow_public = true\n")
+            .unwrap_or_default();
+        assert_eq!(Item::ListenAddr.current(&s), "127.0.0.1:7420");
+        assert_eq!(Item::ListenAllowPublic.current(&s), "on");
+    }
+
+    #[test]
+    fn apply_listen_addr_writes_config_and_warns_on_public_addresses() {
+        let dir = ertangle_test_support::temp_dir("settings-listen");
+        let path = dir.join("config.toml");
+        let mut s = settings_with(None);
+        let msg = apply_listen_addr(&mut s, &path, "127.0.0.1:7420");
+        assert!(msg.contains("daemon"), "{msg}");
+        let c = Config::load_file(&path);
+        assert!(c.listen.is_enabled());
+        assert_eq!(c.listen.resolved_addr(), "127.0.0.1:7420");
+        // A public address without allow_public gets an explicit warning.
+        let msg = apply_listen_addr(&mut s, &path, "0.0.0.0:7420");
+        assert!(
+            msg.contains("允許公開位址") || msg.contains("public"),
+            "{msg}"
+        );
+        // Disabling keeps the address but turns the listener off.
+        apply_listen_addr(&mut s, &path, "");
+        assert!(!Config::load_file(&path).listen.is_enabled());
+    }
+
+    #[test]
+    fn listen_public_address_detection() {
+        assert!(!listen_needs_allow_public("127.0.0.1:7420"));
+        assert!(!listen_needs_allow_public("localhost:7420"));
+        assert!(!listen_needs_allow_public("tailscale"));
+        assert!(!listen_needs_allow_public("100.111.26.104:7420"));
+        assert!(listen_needs_allow_public("0.0.0.0:7420"));
+        assert!(listen_needs_allow_public("192.168.1.5:7420"));
+        assert!(listen_needs_allow_public("example.com:7420"));
     }
 
     #[test]

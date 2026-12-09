@@ -477,11 +477,24 @@ pub fn run_with_options(listen_tcp: Option<String>, token: Option<String>) -> Re
     })
 }
 
+/// Fills unset listener options from `[listen]`; explicit CLI options always win.
+pub(crate) fn apply_listen_config(mut opts: RemoteOptions, cfg: &Config) -> RemoteOptions {
+    if opts.listen.is_none() && cfg.listen.is_enabled() {
+        opts.listen = Some(cfg.listen.resolved_addr());
+    }
+    if opts.token_file.is_none() && opts.token.is_none() {
+        opts.token_file = cfg.listen.token_path();
+    }
+    opts.insecure_listen_public |= cfg.listen.allow_public();
+    opts
+}
+
 /// Runs the daemon in the foreground, optionally opening a TCP remote listener (M5, with security checks).
 pub fn run_remote(opts: RemoteOptions) -> Result<()> {
     let default_cwd = std::env::current_dir()?;
     let policy = load_policy(&default_cwd);
     let cfg = Config::load(&config_dir(), &default_cwd);
+    let opts = apply_listen_config(opts, &cfg);
 
     let resolved_listen = if let Some(addr_spec) = &opts.listen {
         let (resolved, _) = resolve_listen_addr(addr_spec)?;

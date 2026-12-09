@@ -1,11 +1,14 @@
 //! `:remotes` panel: inspect remote host connections and connect / disconnect / retry them,
-//! or add a temporary remote for this TUI process. Never writes `config.toml`.
+//! or add a remote. A remote is temporary (this TUI process only) unless saved with Ctrl+S,
+//! which writes `[remotes.<name>]` to the global `config.toml`. A pasted token is never put in
+//! `config.toml`; it goes to a private (0600) token file that the entry points at.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
+use std::path::{Path, PathBuf};
 use tr::tr;
 
 use crate::app::{App, Mode};
@@ -114,22 +117,94 @@ fn control_selected(app: &mut App, ctl: HostControl) {
 
 /// Check a new remote's name and address; returns the error message to show.
 pub(crate) fn validate_new_remote(app: &App, name: &str, addr: &str) -> Result<(), String> {
-    if name.is_empty() || name.chars().any(char::is_whitespace) {
-        return Err(tr!("名稱不可為空且不可包含空白"));
-    }
+    ertangle_daemon::config::validate_remote_entry(name, addr)?;
     if app.hosts.contains_key(name) {
         return Err(tr!("主機 {host} 已存在", host = name));
-    }
-    let port_ok = addr
-        .rsplit_once(':')
-        .is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok());
-    if !port_ok {
-        return Err(tr!("位址格式應為 host:port"));
     }
     Ok(())
 }
 
-fn submit_form(app: &mut App) {
+/// Writes `token` to a private `tokens/<name>.token` file next to the config file at `config_path`.
+fn write_token_file(config_path: &Path, name: &str, token: &str) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let dir = config_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("tokens");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    let path = dir.join(format!("{name}.token"));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&path)?;
+    // `mode` only applies on creation; tighten a pre-existing file too.
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    writeln!(file, "{token}")?;
+    Ok(path)
+}
+
+/// Persist a remote to the global config at `config_path`; returns the token file written, if any.
+pub(crate) fn persist_remote(
+    config_path: &Path,
+    name: &str,
+    addr: &str,
+    token: Option<&str>,
+) -> Result<Option<PathBuf>, String> {
+    ertangle_daemon::config::validate_remote_entry(name, addr)?;
+    let token_path = token
+        .map(|t| write_token_file(config_path, name, t))
+        .transpose()
+        .map_err(|e| tr!("寫入 token 檔失敗：{e}", e = e))?;
+    let cfg = ertangle_daemon::config::RemoteHostCfg {
+        addr: addr.to_string(),
+        token_file: token_path.as_ref().map(|p| p.display().to_string()),
+        token_env: None,
+        enabled: true,
+        auto_connect: true,
+        default_cwd: None,
+    };
+    ertangle_daemon::config::Config::save_remote(config_path, name, &cfg)
+        .map_err(|e| tr!("寫入設定失敗：{e}", e = e))?;
+    Ok(token_path)
+}
+
+/// Whether `name` is saved under `[remotes]` in the global config at `config_path`.
+fn is_saved(config_path: &Path, name: &str) -> bool {
+    ertangle_daemon::config::Config::load_file(config_path)
+        .remotes
+        .contains_key(name)
+}
+
+/// Remove the saved entry for the host under the cursor and disconnect it.
+fn forget_selected(app: &mut App) {
+    let Some(host) = selected_host(app) else {
+        return;
+    };
+    let path = app.global_config_path.clone();
+    if host == "local" || !is_saved(&path, &host) {
+        app.status = tr!("{host} 不在設定檔中 (暫時遠端無須移除)", host = host);
+        return;
+    }
+    match ertangle_daemon::config::Config::remove_remote(&path, &host) {
+        Ok(_) => {
+            app.host_requests.push(HostRequest::Control {
+                host: host.clone(),
+                ctl: HostControl::Disconnect,
+            });
+            app.status = tr!(
+                "已從設定檔移除 {host} 並中斷連線 (token 檔保留；重開 TUI 後從清單消失)",
+                host = host
+            );
+        }
+        Err(e) => app.status = tr!("寫入設定失敗：{e}", e = e),
+    }
+}
+
+fn submit_form(app: &mut App, save: bool) {
     let Some(form) = app.remotes_panel.as_ref().and_then(|p| p.form.clone()) else {
         return;
     };
@@ -140,6 +215,13 @@ fn submit_form(app: &mut App) {
         return;
     }
     let token = Some(form.token.trim().to_string()).filter(|t| !t.is_empty());
+    if save {
+        let path = app.global_config_path.clone();
+        if let Err(msg) = persist_remote(&path, &name, &addr, token.as_deref()) {
+            app.status = msg;
+            return;
+        }
+    }
     app.add_remote_host(&name, &addr);
     app.host_requests.push(HostRequest::Add {
         name: name.clone(),
@@ -150,7 +232,11 @@ fn submit_form(app: &mut App) {
         panel.form = None;
         panel.cursor = app.hosts.keys().position(|k| *k == name).unwrap_or(0);
     }
-    app.status = tr!("已新增暫時遠端主機 {host} (不會寫入設定檔)", host = name);
+    app.status = if save {
+        tr!("已新增遠端主機 {host} 並儲存到設定檔", host = name)
+    } else {
+        tr!("已新增暫時遠端主機 {host} (不會寫入設定檔)", host = name)
+    };
 }
 
 fn handle_form_key(app: &mut App, key: KeyEvent) {
@@ -168,7 +254,10 @@ fn handle_form_key(app: &mut App, key: KeyEvent) {
         KeyCode::Backspace => {
             form.focused_mut().pop();
         }
-        KeyCode::Enter => submit_form(app),
+        KeyCode::Enter => submit_form(app, false),
+        KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            submit_form(app, true);
+        }
         KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
             form.focused_mut().push(c);
         }
@@ -197,6 +286,7 @@ pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('c') | KeyCode::Enter => control_selected(app, HostControl::Connect),
         KeyCode::Char('d') => control_selected(app, HostControl::Disconnect),
         KeyCode::Char('r') => control_selected(app, HostControl::Retry),
+        KeyCode::Char('x') => forget_selected(app),
         _ => {}
     }
 }
@@ -284,7 +374,7 @@ fn form_lines(form: &AddRemoteForm) -> Vec<Line<'static>> {
     vec![
         Line::raw(""),
         Line::styled(
-            tr!(" ─── 新增暫時遠端主機 (僅限本次執行) ───"),
+            tr!(" ─── 新增遠端主機 (Enter 僅限本次執行；Ctrl+S 寫入設定檔) ───"),
             Style::default()
                 .fg(Color::Yellow)
                 .add_modifier(Modifier::BOLD),
@@ -307,9 +397,9 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
     let hint = match &panel.form {
         Some(form) => {
             lines.extend(form_lines(form));
-            tr!(" Tab/↑↓ 切換欄位 · Enter 新增 · Esc 取消")
+            tr!(" Tab/↑↓ 切換欄位 · Enter 暫時新增 · Ctrl+S 新增並儲存 · Esc 取消")
         }
-        None => tr!(" ↑↓/j/k 移動 · c 連線 · d 中斷 · r 立即重試 · a 新增 · Esc/q 關閉"),
+        None => tr!(" ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · x 移除已儲存 · Esc/q 關閉"),
     };
     lines.push(Line::raw(""));
     lines.push(Line::styled(hint, Style::default().fg(Color::Gray)));

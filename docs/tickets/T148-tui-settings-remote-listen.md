@@ -1,6 +1,6 @@
 # T148 — Configure remote connections (listener and `[remotes]`) from TUI Settings
 
-Status: needs-triage
+Status: done
 
 Priority: P2　Scope: `ertangle-daemon` (config), `ertangle-tui` (settings), `src/cmd/daemon.rs`, docs　Depends on: —
 
@@ -46,3 +46,12 @@ Client side has the mirror gap: the `:remotes` panel can only add a *temporary* 
 - Adding a remote in `:remotes` with "save" writes `[remotes.<name>]` to the global config, survives a TUI restart, and never writes a raw token into `config.toml`.
 - Settings can edit and remove saved remotes; project-level config cannot define `[remotes]`.
 - Unit tests cover config parsing, CLI/config precedence, and the non-loopback refusal; `make pre-commit` passes.
+
+## Comments
+
+Implemented. Differences from the proposal above:
+
+- Server side: `[listen]` (`enabled`, `addr`, `token_file`, `allow_public`) is global-only; CLI flags win. Settings has `ListenAddr` and `ListenAllowPublic` (no token-file item: the default `remote.token` is used unless set in `config.toml`). The listener is bound at daemon start, so changes need a daemon restart; the status line says so.
+- Client side: persistence lives in the `:remotes` panel rather than a Settings section. `Ctrl+S` in the add form saves to `[remotes.<name>]`, `x` removes a saved remote. A pasted token goes to `tokens/<name>.token` (0600); `config.toml` only records the path. Editing an existing entry (enable/disable, `auto_connect`, `default_cwd`) is still done by hand-editing `config.toml`.
+- A removed remote disappears from the sidebar only after restarting the TUI (it is disconnected immediately).
+- `ensure_daemon` failure for `ERTANGLE_REMOTE` now hints at `--listen` / `[listen]`.
