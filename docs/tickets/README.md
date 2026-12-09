@@ -151,7 +151,7 @@
 | [T143](T143-tui-remotes-management-panel-and-auto-connect.md) | `:remotes` connection management panel and `auto_connect` lifecycle | P2 | T142 |
 | [T144](T144-tui-cross-host-pending-aggregation-and-jump.md) | Cross-host pending approval/question aggregation and `w` jump | P2 | T140, T142 |
 | [T145](T145-docs-sync-for-t138-to-t144.md) | Synchronize bilingual documentation and changelog for T138–T144 | P3 | T138–T144 |
-| [T146](T146-tui-project-picker-layout-and-alignment.md) | Redesign project picker layout, CJK column alignment, and visual hierarchy | P2 | — |
+| [T146](T146-tui-project-picker-layout-and-alignment.md) | Redesign project picker layout, CJK column alignment, and visual hierarchy (已完成) | P2 | — |
 | [T147](T147-tui-project-remove-and-unknown-cwd-prompt.md) | Remove projects from project picker and prompt on unknown startup directory | P2 | T146 |
 
 ## Language convention
