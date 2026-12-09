@@ -366,6 +366,17 @@ pub(crate) fn handle_xhost_spawn_relay(
     spawn: SpawnRequest,
 ) {
     let cfg = shared.xhost_config();
+    if let Err((code, msg)) = crate::xhost::verify_relay_origin(
+        &cfg.cross_host,
+        reply.peer_host().as_deref(),
+        &origin_host,
+    ) {
+        let mut entry = audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
+        entry.reason = Some(code.to_string());
+        shared.audit(entry);
+        let _ = reply.send(Frame::relay_ack(req_id, false, Some(msg)));
+        return;
+    }
     let capped_perm = match validate_remote_spawn(&cfg.cross_host, &project_root, spawn.permission)
     {
         Ok(p) => p,
@@ -544,6 +555,17 @@ pub(crate) fn handle_xhost_fetch_relay(
     payload: &str,
 ) {
     let cfg = shared.xhost_config();
+    if let Err((code, msg)) = crate::xhost::verify_relay_origin(
+        &cfg.cross_host,
+        reply.peer_host().as_deref(),
+        origin_host,
+    ) {
+        let mut entry = audit_entry("xhost_fetch", "rejected", origin_host, project_root, "");
+        entry.reason = Some(code.to_string());
+        shared.audit(entry);
+        send_fetch_reply(reply, req_id, false, &FetchReply::Rejected { reason: msg });
+        return;
+    }
     if !cfg.cross_host.allow_spawn {
         send_fetch_reply(
             reply,

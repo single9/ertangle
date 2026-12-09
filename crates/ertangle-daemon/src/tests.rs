@@ -10834,6 +10834,95 @@ fn xhost_spawn_rejects_bypass_permission_on_sender_and_receiver() {
 }
 
 #[test]
+fn xhost_spawn_and_fetch_reject_spoofed_origin_host() {
+    let env = setup_xhost_spawn_env(true, true);
+    {
+        let mut rt = env.p.receiver.xhost.lock().unwrap();
+        let cfg = rt.cfg_override.as_mut().unwrap();
+        for (host, tok) in [("laptop", "tok_laptop"), ("desktop", "tok_desktop")] {
+            cfg.cross_host.peers.insert(
+                host.into(),
+                crate::config::CrossHostPeerCfg {
+                    token: Some(tok.into()),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    let root = env.p.recv_root.to_string_lossy().to_string();
+
+    // Authenticated as laptop, claims desktop: spawn is rejected before any confirmation.
+    let (rtx, rrx) = crate::client_channel(None);
+    rtx.set_peer_host("laptop");
+    crate::xhost_spawn::handle_xhost_spawn_relay(
+        &env.p.receiver,
+        &rtx,
+        "desktop".into(),
+        "/a".into(),
+        root.clone(),
+        "req_spawn_spoof".into(),
+        dummy_spawn_req(None, Some(PermissionPolicy::Auto)),
+    );
+    let Frame::RelayAck { ok, message, .. } = rrx.rx.recv_timeout(Duration::from_secs(5)).unwrap()
+    else {
+        panic!("expected RelayAck");
+    };
+    assert!(!ok);
+    assert!(message.unwrap_or_default().contains("來源主機不符"));
+    assert!(env
+        .p
+        .receiver
+        .inner
+        .lock()
+        .unwrap()
+        .state
+        .pending_questions
+        .is_empty());
+
+    // Matching identity passes the origin check and reaches the policy checks (bypass here).
+    crate::xhost_spawn::handle_xhost_spawn_relay(
+        &env.p.receiver,
+        &rtx,
+        "laptop".into(),
+        "/a".into(),
+        root.clone(),
+        "req_spawn_ok_origin".into(),
+        dummy_spawn_req(None, Some(PermissionPolicy::Bypass)),
+    );
+    let Frame::RelayAck { ok, message, .. } = rrx.rx.recv_timeout(Duration::from_secs(5)).unwrap()
+    else {
+        panic!("expected RelayAck");
+    };
+    assert!(!ok);
+    assert!(message.unwrap_or_default().contains("bypass"));
+
+    // Fetch relay with spoofed origin is rejected too.
+    crate::xhost_spawn::handle_xhost_fetch_relay(
+        &env.p.receiver,
+        &rtx,
+        "desktop",
+        &root,
+        "req_fetch_spoof".into(),
+        r#"{"op":"cleanup","xfer_id":"x"}"#,
+    );
+    let Frame::RelayAck { ok, message, .. } = rrx.rx.recv_timeout(Duration::from_secs(5)).unwrap()
+    else {
+        panic!("expected RelayAck");
+    };
+    assert!(!ok);
+    assert!(message.unwrap_or_default().contains("來源主機不符"));
+
+    let spawn_audits = xaudits_op(&env.p.receiver, "spawn_recv");
+    assert!(spawn_audits
+        .iter()
+        .any(|a| a.reason.as_deref() == Some("origin_mismatch")));
+    let fetch_audits = xaudits_op(&env.p.receiver, "xhost_fetch");
+    assert!(fetch_audits
+        .iter()
+        .any(|a| a.reason.as_deref() == Some("origin_mismatch")));
+}
+
+#[test]
 fn xhost_spawn_human_confirmation_reject_always_allow_and_revoke() {
     let env = setup_xhost_spawn_env(true, true);
 
