@@ -127,12 +127,16 @@ msgid "連線範例："
 msgstr "Connection examples:"
 
 #: src/cmd/daemon.rs
-msgid "本機連線：ertangle --remote 127.0.0.1:7420 --token {token}"
-msgstr "Local connection: ertangle --remote 127.0.0.1:7420 --token {token}"
+msgid "遠端連線：ertangle --remote {addr} --token {token}"
+msgstr "Remote connection: ertangle --remote {addr} --token {token}"
 
 #: src/cmd/daemon.rs
-msgid "Tailscale 遠端連線：ertangle --remote {ip}:7420 --token {token}"
-msgstr "Tailscale remote connection: ertangle --remote {ip}:7420 --token {token}"
+msgid "無法解析監聽位址：{err}"
+msgstr "Cannot resolve the listen address: {err}"
+
+#: src/cmd/daemon.rs
+msgid "設定檔未啟用遠端監聽 ([listen])；請以 --listen 啟動 daemon 或在設定檔啟用"
+msgstr "Remote listening is not enabled in the config ([listen]); start the daemon with --listen or enable it in the config"
 
 #: src/cmd/daemon.rs
 msgid "Web 版網址：{url}"
@@ -141,6 +145,14 @@ msgstr "Web version URL: {url}"
 #: src/cmd/daemon.rs
 msgid "掃描 QR Code 連線 Web 版："
 msgstr "Scan QR Code to connect to Web version:"
+
+#: src/cmd/daemon.rs
+msgid "設定檔未啟用 Web 版 ([web])"
+msgstr "The web companion is not enabled in the config ([web])"
+
+#: src/cmd/daemon.rs
+msgid "以上資訊依設定檔推算；若 daemon 以 --listen / --web 旗標啟動，實際位址可能不同"
+msgstr "The above is derived from the config; if the daemon was started with --listen / --web flags, the actual addresses may differ"
 
 #: src/cmd/export.rs crates/ertangle-daemon/src/config.rs
 #: crates/ertangle-tui/src/commands.rs
@@ -5944,6 +5956,12 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "本機連線：ertangle --remote 127.0.0.1:7420 --token {token}"
+#~ msgstr "Local connection: ertangle --remote 127.0.0.1:7420 --token {token}"
+
+#~ msgid "Tailscale 遠端連線：ertangle --remote {ip}:7420 --token {token}"
+#~ msgstr "Tailscale remote connection: ertangle --remote {ip}:7420 --token {token}"
 
 #~ msgid "{host} 不在設定檔中 (暫時遠端無須移除)"
 #~ msgstr "{host} is not in the config file (temporary remotes need no removal)"

@@ -58,39 +58,83 @@ pub(crate) fn cmd_restart() -> Result<()> {
     )
 }
 
-pub(crate) fn cmd_remote_info(json: bool) -> Result<()> {
-    let sock = ertangle_daemon::socket_path();
-    let running = ertangle_daemon::is_running();
-    let token_path = ertangle_daemon::default_token_path();
-    let token_exists = token_path.exists();
-    let token = if token_exists {
-        ertangle_daemon::read_token_file(&token_path).ok()
+/// Remote endpoints as the daemon would resolve them from the global config.
+struct RemoteEndpoints {
+    /// Resolved `host:port` of the remote TCP listener (`None` when disabled or unresolvable).
+    listen: Option<String>,
+    /// Why the listener address could not be resolved, if it was enabled.
+    listen_error: Option<String>,
+    /// Resolved `host:port` of the web companion (`None` when disabled or unresolvable).
+    web: Option<String>,
+    token_path: PathBuf,
+    token: Option<String>,
+}
+
+/// Mirrors the daemon's own resolution: `[listen]`/`[web]` address specs and the token precedence
+/// (`[listen].token_file` > `ERTANGLE_TOKEN` > default `remote.token`).
+fn resolve_remote_endpoints(cfg: &ertangle_daemon::config::Config) -> RemoteEndpoints {
+    let (listen, listen_error) = if cfg.listen.is_enabled() {
+        match ertangle_daemon::resolve_listen_addr(&cfg.listen.resolved_addr()) {
+            Ok((addr, _)) => (Some(addr), None),
+            Err(e) => (None, Some(e.to_string())),
+        }
+    } else {
+        (None, None)
+    };
+    let web = if cfg.web.is_enabled() {
+        ertangle_daemon::resolve_web_addr(&cfg.web.resolved_addr())
+            .ok()
+            .map(|(addr, _)| addr)
     } else {
         None
     };
-    let tailscale_ip = ertangle_daemon::detect_tailscale_ip()
-        .ok()
-        .map(|ip| ip.to_string());
+    let configured_token = cfg.listen.token_path();
+    let token_path = configured_token
+        .clone()
+        .unwrap_or_else(ertangle_daemon::default_token_path);
+    let env_token = ertangle_core::env_var("ERTANGLE_TOKEN")
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
+    let token = match (&configured_token, env_token) {
+        (None, Some(t)) => Some(t),
+        _ if token_path.exists() => ertangle_daemon::read_token_file(&token_path).ok(),
+        _ => None,
+    };
+    RemoteEndpoints {
+        listen,
+        listen_error,
+        web,
+        token_path,
+        token,
+    }
+}
 
+pub(crate) fn cmd_remote_info(json: bool) -> Result<()> {
+    let sock = ertangle_daemon::socket_path();
+    let running = ertangle_daemon::is_running();
     let cfg = ertangle_daemon::config::Config::load_file(
         &ertangle_daemon::config_dir().join("config.toml"),
     );
-    let web_port = cfg.web.resolved_port();
-    let token_hint = token.as_deref().unwrap_or("<token>");
-    let web_url = if let Some(ip) = &tailscale_ip {
-        format!("http://{ip}:{web_port}/?token={token_hint}")
-    } else {
-        format!("http://127.0.0.1:{web_port}/?token={token_hint}")
-    };
+    let ep = resolve_remote_endpoints(&cfg);
+    let token_exists = ep.token_path.exists();
+    let tailscale_ip = ertangle_daemon::detect_tailscale_ip()
+        .ok()
+        .map(|ip| ip.to_string());
+    let token_hint = ep.token.as_deref().unwrap_or("<token>");
+    let web_url = ep
+        .web
+        .as_ref()
+        .map(|addr| format!("http://{addr}/?token={token_hint}"));
 
     if json {
         let val = serde_json::json!({
             "socket": sock.to_string_lossy(),
             "running": running,
-            "token_path": token_path.to_string_lossy(),
+            "token_path": ep.token_path.to_string_lossy(),
             "token_exists": token_exists,
-            "token": token,
+            "token": ep.token,
             "tailscale_ip": tailscale_ip,
+            "listen_addr": ep.listen,
             "web_url": web_url,
         });
         println!("{}", serde_json::to_string_pretty(&val)?);
@@ -110,12 +154,12 @@ pub(crate) fn cmd_remote_info(json: bool) -> Result<()> {
         println!("  {}", tr!("Daemon 狀態：未執行"));
     }
 
-    if token_exists {
+    if token_exists || ep.token.is_some() {
         println!(
             "  {}",
             tr!(
                 "遠端 Token 路徑：{path} (已就緒)",
-                path = token_path.to_string_lossy()
+                path = ep.token_path.to_string_lossy()
             )
         );
     } else {
@@ -123,7 +167,7 @@ pub(crate) fn cmd_remote_info(json: bool) -> Result<()> {
             "  {}",
             tr!(
                 "遠端 Token 路徑：{path} (尚未建立，啟動 --listen 時將自動產生)",
-                path = token_path.to_string_lossy()
+                path = ep.token_path.to_string_lossy()
             )
         );
     }
@@ -139,31 +183,84 @@ pub(crate) fn cmd_remote_info(json: bool) -> Result<()> {
 
     println!();
     println!("{}", tr!("連線範例："));
-    let token_hint = token.as_deref().unwrap_or("<token>");
-    println!(
-        "  {}",
-        tr!(
-            "本機連線：ertangle --remote 127.0.0.1:7420 --token {token}",
-            token = token_hint
-        )
-    );
-    if let Some(ip) = &tailscale_ip {
-        println!(
+    match (&ep.listen, &ep.listen_error) {
+        (Some(addr), _) => println!(
             "  {}",
             tr!(
-                "Tailscale 遠端連線：ertangle --remote {ip}:7420 --token {token}",
-                ip = ip,
+                "遠端連線：ertangle --remote {addr} --token {token}",
+                addr = addr,
                 token = token_hint
             )
-        );
+        ),
+        (None, Some(err)) => println!("  {}", tr!("無法解析監聽位址：{err}", err = err)),
+        (None, None) => println!(
+            "  {}",
+            tr!("設定檔未啟用遠端監聽 ([listen])；請以 --listen 啟動 daemon 或在設定檔啟用")
+        ),
     }
 
-    println!();
-    println!("  {}", tr!("Web 版網址：{url}", url = &web_url));
-    if let Some(qr) = ertangle_daemon::web::qr::QrCode::encode(&web_url) {
+    if let Some(url) = &web_url {
         println!();
-        println!("{}", tr!("掃描 QR Code 連線 Web 版："));
-        print!("{}", qr.render_terminal());
+        println!("  {}", tr!("Web 版網址：{url}", url = url));
+        if let Some(qr) = ertangle_daemon::web::qr::QrCode::encode(url) {
+            println!();
+            println!("{}", tr!("掃描 QR Code 連線 Web 版："));
+            print!("{}", qr.render_terminal());
+        }
+    } else {
+        println!();
+        println!("  {}", tr!("設定檔未啟用 Web 版 ([web])"));
     }
+    println!();
+    println!(
+        "  {}",
+        tr!("以上資訊依設定檔推算；若 daemon 以 --listen / --web 旗標啟動，實際位址可能不同")
+    );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(toml: &str) -> ertangle_daemon::config::Config {
+        ertangle_daemon::config::Config::parse(toml).unwrap()
+    }
+
+    #[test]
+    fn listen_disabled_yields_no_endpoints() {
+        let ep = resolve_remote_endpoints(&cfg(""));
+        assert!(ep.listen.is_none() && ep.listen_error.is_none() && ep.web.is_none());
+    }
+
+    #[test]
+    fn explicit_listen_and_web_addresses_are_used_verbatim() {
+        let ep = resolve_remote_endpoints(&cfg(
+            "[listen]\naddr = \"127.0.0.1:9000\"\n[web]\naddr = \"127.0.0.1:9100\"\n",
+        ));
+        assert_eq!(ep.listen.as_deref(), Some("127.0.0.1:9000"));
+        assert_eq!(ep.web.as_deref(), Some("127.0.0.1:9100"));
+    }
+
+    #[test]
+    fn unresolvable_listen_address_reports_error() {
+        let ep = resolve_remote_endpoints(&cfg("[listen]\naddr = \"tailscale:notaport\"\n"));
+        assert!(ep.listen.is_none());
+        assert!(ep.listen_error.is_some());
+    }
+
+    #[test]
+    fn configured_token_file_wins_over_default_path() {
+        let dir = ertangle_test_support::temp_dir("ertangle-remote-info");
+        let tok = dir.join("custom.token");
+        std::fs::write(&tok, "abc123\n").unwrap();
+        std::fs::set_permissions(&tok, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
+        let ep = resolve_remote_endpoints(&cfg(&format!(
+            "[listen]\naddr = \"127.0.0.1:9000\"\ntoken_file = \"{}\"\n",
+            tok.display()
+        )));
+        assert_eq!(ep.token_path, tok);
+        assert_eq!(ep.token.as_deref(), Some("abc123"));
+    }
 }

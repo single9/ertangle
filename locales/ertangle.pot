@@ -134,11 +134,15 @@ msgid "連線範例："
 msgstr ""
 
 #: src/cmd/daemon.rs
-msgid "本機連線：ertangle --remote 127.0.0.1:7420 --token {token}"
+msgid "遠端連線：ertangle --remote {addr} --token {token}"
 msgstr ""
 
 #: src/cmd/daemon.rs
-msgid "Tailscale 遠端連線：ertangle --remote {ip}:7420 --token {token}"
+msgid "無法解析監聽位址：{err}"
+msgstr ""
+
+#: src/cmd/daemon.rs
+msgid "設定檔未啟用遠端監聽 ([listen])；請以 --listen 啟動 daemon 或在設定檔啟用"
 msgstr ""
 
 #: src/cmd/daemon.rs
@@ -147,6 +151,14 @@ msgstr ""
 
 #: src/cmd/daemon.rs
 msgid "掃描 QR Code 連線 Web 版："
+msgstr ""
+
+#: src/cmd/daemon.rs
+msgid "設定檔未啟用 Web 版 ([web])"
+msgstr ""
+
+#: src/cmd/daemon.rs
+msgid "以上資訊依設定檔推算；若 daemon 以 --listen / --web 旗標啟動，實際位址可能不同"
 msgstr ""
 
 #: src/cmd/export.rs crates/ertangle-daemon/src/config.rs crates/ertangle-tui/src/commands.rs
