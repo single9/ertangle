@@ -1,6 +1,6 @@
 # T153: 跨主機可續傳的 git bundle 傳輸
 
-Priority: P2 / Depends on: T152
+Priority: P2 / Depends on: T152b
 
 Status: ready-for-agent
 
