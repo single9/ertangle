@@ -1168,9 +1168,22 @@ impl App {
 
     /// Jump to the next session with a pending question or approval; questions open the picker directly. Returns whether a jump occurred.
     pub(crate) fn jump_to_pending(&mut self) -> bool {
-        let Some(target) = self.next_pending_session() else {
-            self.status = tr!("目前沒有待處理的提問或核准");
-            return false;
+        let mut cross_project = false;
+        let target = match self.next_pending_session() {
+            Some(target) => target,
+            None if self.scope_here => {
+                // Pending items in other projects are hidden by the project scope; widen it so `w` still works.
+                let Some(target) = self.next_pending_session_all_projects() else {
+                    self.status = tr!("目前沒有待處理的提問或核准");
+                    return false;
+                };
+                cross_project = true;
+                target
+            }
+            None => {
+                self.status = tr!("目前沒有待處理的提問或核准");
+                return false;
+            }
         };
         let Some(idx) = self.session_ids().iter().position(|s| *s == target) else {
             return false;
@@ -1187,9 +1200,33 @@ impl App {
             .sessions
             .get(&target)
             .map_or_else(|| short(&target), |s| s.label.clone());
-        self.status = tr!("已跳到 {label}", label = label);
+        self.status = if cross_project {
+            tr!(
+                "已跳到其他專案的 {label} (已切換為顯示全部專案)",
+                label = label
+            )
+        } else {
+            tr!("已跳到 {label}", label = label)
+        };
         self.auto_open_question();
         true
+    }
+
+    /// Switch `scope_here` off and find the next pending session across all projects, keeping the
+    /// current selection anchored on the same session. Restores the scope when nothing is pending.
+    fn next_pending_session_all_projects(&mut self) -> Option<SessionId> {
+        let current = self.selected_id();
+        self.scope_here = false;
+        let prev_selected = self.selected;
+        if let Some(pos) = current.and_then(|id| self.session_ids().iter().position(|s| *s == id)) {
+            self.selected = pos;
+        }
+        let target = self.next_pending_session();
+        if target.is_none() {
+            self.scope_here = true;
+            self.selected = prev_selected;
+        }
+        target
     }
 
     /// Return the unanswered approval request id for the currently selected session.

@@ -2468,6 +2468,10 @@ msgid "目前沒有待處理的提問或核准"
 msgstr "No pending questions or approvals"
 
 #: crates/ertangle-tui/src/app.rs
+msgid "已跳到其他專案的 {label} (已切換為顯示全部專案)"
+msgstr "Jumped to {label} in another project (now showing all projects)"
+
+#: crates/ertangle-tui/src/app.rs
 msgid "已跳到 {label}"
 msgstr "Jumped to {label}"
 

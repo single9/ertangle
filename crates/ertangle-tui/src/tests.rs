@@ -6064,6 +6064,63 @@ fn w_jumps_to_next_pending_session_and_cycles() {
     assert!(["ses_b", "ses_c"].contains(&second.as_str()));
 }
 
+/// App scoped to `/work/alpha` with a `ses_beta` session in `/work/beta`.
+fn scoped_app_with_other_project() -> App {
+    let mut app = sample_app(&["hi"]);
+    app.home_project = "/work/alpha".into();
+    app.state.sessions.get_mut("ses_test").unwrap().cwd = "/work/alpha".into();
+    add_session(&mut app, "ses_beta", "beta-worker", 2);
+    app.state.sessions.get_mut("ses_beta").unwrap().cwd = "/work/beta".into();
+    app.scope_here = true;
+    assert!(!app.session_ids().contains(&"ses_beta".to_string()));
+    app.selected = 0;
+    app
+}
+
+#[test]
+fn w_unlocks_scope_for_permission_in_other_project() {
+    let mut app = scoped_app_with_other_project();
+    app.state.pending_permissions.insert(
+        "r1".into(),
+        ertangle_core::PermissionRequest {
+            req: "r1".into(),
+            session: "ses_beta".into(),
+            title: "Bash".into(),
+            detail: "x".into(),
+        },
+    );
+    let banner = render(&mut app);
+    assert!(banner.contains("beta-worker"), "{banner}");
+    assert!(app.jump_to_pending());
+    assert!(!app.scope_here, "跨專案跳轉應切換為顯示全部專案");
+    assert_eq!(app.selected_id().as_deref(), Some("ses_beta"));
+    assert!(app.status.contains("beta-worker"), "{}", app.status);
+}
+
+#[test]
+fn w_unlocks_scope_for_question_in_other_project() {
+    let mut app = scoped_app_with_other_project();
+    app.state
+        .pending_questions
+        .insert("q1".into(), question_for("ses_beta", "q1"));
+    app.dismissed_questions.insert("q1".into());
+    app.mode = Mode::Normal;
+    let banner = render(&mut app);
+    assert!(banner.contains("beta-worker"), "{banner}");
+    assert!(app.jump_to_pending());
+    assert!(!app.scope_here);
+    assert_eq!(app.selected_id().as_deref(), Some("ses_beta"));
+    assert!(app.picker.is_some(), "跳過去應直接開啟提問選擇器");
+}
+
+#[test]
+fn w_keeps_scope_when_nothing_pending_anywhere() {
+    let mut app = scoped_app_with_other_project();
+    assert!(!app.jump_to_pending());
+    assert!(app.scope_here);
+    assert_eq!(app.selected, 0);
+}
+
 #[test]
 fn jump_to_pending_reopens_dismissed_question_picker() {
     let mut app = sample_app(&["hi"]);
