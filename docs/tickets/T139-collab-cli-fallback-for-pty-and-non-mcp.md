@@ -2,7 +2,7 @@
 
 Priority: P2 / Scope: `ertangle-daemon` (`collab.rs`), `ertangle-adapter` (`pty.rs`) / Depends on: —
 
-Status: ready-for-agent
+Status: done
 
 ## Problem
 

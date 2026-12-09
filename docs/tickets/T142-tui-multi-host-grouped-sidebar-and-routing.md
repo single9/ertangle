@@ -2,7 +2,7 @@
 
 Priority: P1 / Scope: `ertangle-tui` (`app.rs`, `draw.rs`, `hosts.rs`, `input.rs`, `mouse.rs`, `commands.rs`), `ertangle-daemon` (`config.rs`) / Depends on: —
 
-Status: ready-for-agent
+Status: done
 
 ## Problem
 

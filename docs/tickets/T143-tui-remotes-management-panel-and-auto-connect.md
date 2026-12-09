@@ -2,7 +2,7 @@
 
 Priority: P2 / Scope: `ertangle-tui` (`hosts.rs`, `app.rs`, `draw.rs`, `commands.rs`, `input.rs`, `lib.rs`), `ertangle-daemon` (`config.rs`) / Depends on: T142
 
-Status: ready-for-agent
+Status: done
 
 ## Problem
 

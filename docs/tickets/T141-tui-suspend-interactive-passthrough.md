@@ -2,7 +2,7 @@
 
 Priority: P3 / Scope: `ertangle-tui` (`lib.rs`, `commands.rs`, `input.rs`), `ertangle-protocol` (`lib.rs`), `ertangle-daemon` (auth refresh handler) / Depends on: —
 
-Status: ready-for-agent
+Status: done
 
 ## Problem
 

@@ -2,7 +2,7 @@
 
 Priority: P1 / Scope: `ertangle-adapter` (`acp.rs`) / Depends on: —
 
-Status: ready-for-agent
+Status: done
 
 ## Problem
 

@@ -2,7 +2,7 @@
 
 Priority: P2 / Scope: `ertangle-tui` (`app.rs`, `draw.rs`, `input.rs`, `mouse.rs`, `menu.rs`, `commands.rs`, `tests.rs`) / Depends on: T142, T143, T144, T147
 
-Status: ready-for-agent
+Status: done
 
 ## Problem
 

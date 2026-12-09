@@ -2,7 +2,7 @@
 
 Priority: P2 / Scope: `ertangle-tui` (`draw.rs`, `app.rs`) / Depends on: —
 
-Status: ready-for-agent
+Status: done
 
 ## Problem
 

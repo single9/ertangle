@@ -2,7 +2,7 @@
 
 Priority: P3 / Scope: `README.md`, `README.zh-TW.md`, `docs/TUI-GUIDE.md`, `docs/TUI-GUIDE.zh-TW.md`, `docs/CONFIG.md`, `docs/CONFIG.zh-TW.md`, `docs/CLI.md`, `docs/CLI.zh-TW.md`, `docs/DESIGN.md`, `docs/VERIFICATION.md`, `CHANGELOG.md` / Depends on: T138, T139, T140, T141, T142, T143, T144
 
-Status: ready-for-agent
+Status: done
 
 ## Problem
 
