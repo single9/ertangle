@@ -399,6 +399,7 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
         }
         KeyCode::Char('w') => {
             app.jump_to_pending();
+            writer.set_active(&app.active_host);
         }
         KeyCode::Char('n') => crate::menu::start_spawn_picker(app),
         KeyCode::Char('f') => crate::search::open(app, None),

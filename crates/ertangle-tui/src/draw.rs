@@ -107,8 +107,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     };
 
     // Pending approvals and questions must remain visible.
-    let has_pending =
-        !app.state.pending_permissions.is_empty() || !banner_questions(app).is_empty();
+    let has_pending = !banner_permissions(app).is_empty() || !banner_questions(app).is_empty();
     let center = if has_pending {
         let rows = Layout::default()
             .direction(Direction::Vertical)
@@ -1393,56 +1392,85 @@ pub(crate) fn question_layout(
     }
 }
 
-/// One-line approval or question banner (used when the bus is hidden): prefer the selected session.
-/// Question shown in the top banner: the selected session's question is shown by the picker itself when open, so avoid duplicating it.
-pub(crate) fn banner_questions(app: &App) -> Vec<&ertangle_core::UserQuestion> {
-    let open_for = match app.picker.as_ref().map(|p| &p.stage) {
-        Some(crate::menu::PickStage::Question { session, .. }) => Some(session),
-        _ => None,
-    };
-    app.state
-        .pending_questions
-        .values()
-        .filter(|q| Some(&q.session) != open_for)
+/// Pending permissions across all hosts in `app.hosts`.
+pub(crate) fn banner_permissions(app: &App) -> Vec<(&str, &ertangle_core::PermissionRequest)> {
+    app.host_states()
+        .into_iter()
+        .flat_map(|(host, state)| state.pending_permissions.values().map(move |p| (host, p)))
         .collect()
 }
 
+/// One-line approval or question banner (used when the bus is hidden): prefer the selected session.
+/// Question shown in the top banner: the selected session's question is shown by the picker itself when open, so avoid duplicating it.
+pub(crate) fn banner_questions(app: &App) -> Vec<(&str, &ertangle_core::UserQuestion)> {
+    let open_for = match app.picker.as_ref().map(|p| &p.stage) {
+        Some(crate::menu::PickStage::Question { session, .. }) => {
+            Some((app.active_host(), session))
+        }
+        _ => None,
+    };
+    app.host_states()
+        .into_iter()
+        .flat_map(|(host, state)| {
+            state
+                .pending_questions
+                .values()
+                .filter(move |q| Some((host, &q.session)) != open_for)
+                .map(move |q| (host, q))
+        })
+        .collect()
+}
+
+fn format_banner_label(app: &App, host: &str, session: &str) -> String {
+    let label = app
+        .state_for_host(host)
+        .and_then(|s| s.sessions.get(session))
+        .map_or_else(|| short(session), |s| s.label.clone());
+    if app.has_multiple_hosts() {
+        format!("[{host}] {label}")
+    } else {
+        label
+    }
+}
+
 pub(crate) fn draw_pending_banner(f: &mut TuiFrame, area: Rect, app: &App) {
-    let selected = app.selected_id();
-    let perm_mine = app
-        .state
-        .pending_permissions
-        .values()
-        .find(|p| Some(&p.session) == selected.as_ref());
+    let selected = app.selected_id().map(|id| (app.selected_host(), id));
+    let is_selected = |h: &str, sid: &SessionId| -> bool {
+        selected.as_ref().is_some_and(|(sh, s)| sh == h && s == sid)
+    };
+    let permissions = banner_permissions(app);
+    let perm_mine = permissions
+        .iter()
+        .copied()
+        .find(|(h, p)| is_selected(h, &p.session));
     let questions = banner_questions(app);
     // When no selected session is waiting, show the one `w` will jump to so the title and keybinding match.
-    let target = app.next_pending_session();
+    let target = app.next_pending_target();
+    let is_target = |h: &str, sid: &SessionId| -> bool {
+        target.as_ref().is_some_and(|(th, t)| th == h && t == sid)
+    };
     let qst_mine = questions
         .iter()
         .copied()
-        .find(|q| Some(&q.session) == selected.as_ref());
+        .find(|(h, q)| is_selected(h, &q.session));
 
-    if let Some(q) = qst_mine.or_else(|| {
+    if let Some((q_host, q)) = qst_mine.or_else(|| {
         if perm_mine.is_none() {
             questions
                 .iter()
                 .copied()
-                .find(|q| Some(&q.session) == target.as_ref())
+                .find(|(h, q)| is_target(h, &q.session))
                 .or_else(|| questions.first().copied())
         } else {
             None
         }
     }) {
-        let label = app
-            .state
-            .sessions
-            .get(&q.session)
-            .map_or_else(|| short(&q.session), |s| s.label.clone());
-        let mine = Some(&q.session) == selected.as_ref();
-        let total = questions.len() + app.state.pending_permissions.len();
+        let label = format_banner_label(app, q_host, &q.session);
+        let mine = is_selected(q_host, &q.session);
+        let total = questions.len() + permissions.len();
         let qst_for_session = questions
             .iter()
-            .filter(|item| Some(&item.session) == selected.as_ref())
+            .filter(|(h, item)| is_selected(h, &item.session))
             .count();
         let more = if qst_for_session > 1 {
             format!(" (+{} 問題)", qst_for_session - 1)
@@ -1479,22 +1507,23 @@ pub(crate) fn draw_pending_banner(f: &mut TuiFrame, area: Rect, app: &App) {
         return;
     }
 
-    let p = perm_mine
+    let perm = perm_mine
         .or_else(|| {
-            app.state
-                .pending_permissions
-                .values()
-                .find(|p| Some(&p.session) == target.as_ref())
+            permissions
+                .iter()
+                .copied()
+                .find(|(h, p)| is_target(h, &p.session))
         })
-        .or_else(|| app.state.pending_permissions.values().next());
-    let Some(p) = p else { return };
-    let label = app
-        .state
-        .sessions
-        .get(&p.session)
-        .map_or_else(|| short(&p.session), |s| s.label.clone());
-    let mine = Some(&p.session) == selected.as_ref();
-    let total = app.state.pending_permissions.len() + app.state.pending_questions.len();
+        .or_else(|| permissions.first().copied());
+    let Some((p_host, p)) = perm else { return };
+    let label = format_banner_label(app, p_host, &p.session);
+    let mine = is_selected(p_host, &p.session);
+    let total_questions: usize = app
+        .host_states()
+        .into_iter()
+        .map(|(_, s)| s.pending_questions.len())
+        .sum();
+    let total = permissions.len() + total_questions;
     let more = if total > 1 {
         format!(" (+{})", total - 1)
     } else {
@@ -1539,27 +1568,28 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
         return;
     }
     let sel = app.selected.min(ids.len() - 1);
-    let mut waiting: Vec<&SessionId> = app
-        .state
-        .pending_permissions
-        .values()
-        .map(|p| &p.session)
-        .collect();
-    waiting.extend(app.state.pending_questions.values().map(|q| &q.session));
     let vis = app.visible_sessions();
     let multi_host = app.has_multiple_hosts();
     // (text, style)
     let mut items: Vec<(String, Style)> = Vec::new();
     for (i, id) in ids.iter().enumerate() {
-        let s_opt = vis
-            .get(i)
-            .and_then(|(h, _)| app.hosts.get(h))
-            .and_then(|h| h.state.sessions.get(id))
-            .or_else(|| app.state.sessions.get(id));
-        let Some(s) = s_opt else {
+        let host_name = vis.get(i).map(|(h, _)| h.as_str());
+        let host_state = host_name
+            .and_then(|h| app.state_for_host(h))
+            .unwrap_or(&app.state);
+        let Some(s) = host_state.sessions.get(id) else {
             items.push((String::new(), Style::default()));
             continue;
         };
+        let is_waiting = s.status == SessionStatus::WaitingApproval
+            || host_state
+                .pending_permissions
+                .values()
+                .any(|p| p.session == *id)
+            || host_state
+                .pending_questions
+                .values()
+                .any(|q| q.session == *id);
         let mut style = Style::default().fg(match s.status {
             SessionStatus::Failed => Color::Red,
             SessionStatus::Busy => Color::Green,
@@ -1567,7 +1597,7 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
             SessionStatus::Idle => Color::Gray,
             _ => Color::DarkGray,
         });
-        if s.status == SessionStatus::WaitingApproval || waiting.contains(&id) {
+        if is_waiting {
             style = Style::default()
                 .fg(Color::Black)
                 .bg(Color::Yellow)
@@ -2181,9 +2211,9 @@ pub(crate) fn host_header_line(app: &App, host: &str) -> Line<'static> {
         crate::hosts::HostStatus::Reconnecting(_) => ("◌", Color::Yellow),
         crate::hosts::HostStatus::Disconnected => ("◌", Color::DarkGray),
     };
+    let host_state = app.state_for_host(host).unwrap_or(&data.state);
     let detail = if matches!(data.status, crate::hosts::HostStatus::Connected) {
-        let n = data
-            .state
+        let n = host_state
             .sessions
             .values()
             .filter(|s| s.status.is_live())
@@ -2195,7 +2225,8 @@ pub(crate) fn host_header_line(app: &App, host: &str) -> Line<'static> {
     } else {
         tr!("(離線)")
     };
-    Line::from(vec![
+    let pending = host_state.pending_permissions.len() + host_state.pending_questions.len();
+    let mut spans = vec![
         Span::styled(format!("{arrow} "), Style::default().fg(Color::DarkGray)),
         Span::styled(format!("{sym} "), Style::default().fg(color)),
         Span::styled(
@@ -2205,7 +2236,16 @@ pub(crate) fn host_header_line(app: &App, host: &str) -> Line<'static> {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(format!(" {detail}"), Style::default().fg(Color::DarkGray)),
-    ])
+    ];
+    if pending > 0 {
+        spans.push(Span::styled(
+            format!(" ⏸{pending}"),
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+    Line::from(spans)
 }
 
 /// Multi-host sidebar: sessions grouped under collapsible, selectable host headers.

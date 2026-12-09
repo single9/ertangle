@@ -10418,3 +10418,107 @@ fn new_remote_validation_rejects_bad_input() {
     assert!(v(&app, "gpu", "host:99999").is_err());
     assert!(v(&app, "gpu", "host:7420").is_ok());
 }
+
+#[test]
+fn multi_host_pending_banner_badge_and_status_prefix() {
+    let mut app = two_host_app();
+    // Both sessions idle initially -> no waiting prefix.
+    app.hosts
+        .get_mut("local")
+        .unwrap()
+        .state
+        .sessions
+        .get_mut("ses_local_1")
+        .unwrap()
+        .status = SessionStatus::Idle;
+    app.state = app.hosts["local"].state.clone();
+    app.hosts
+        .get_mut("remote_box")
+        .unwrap()
+        .state
+        .sessions
+        .get_mut("ses_remote_1")
+        .unwrap()
+        .status = SessionStatus::Idle;
+    assert_eq!(crate::status_prefix(&app), "");
+
+    // Add a pending permission and a pending question on collapsed remote_box.
+    app.collapsed_hosts.insert("remote_box".into());
+    {
+        let remote = app.hosts.get_mut("remote_box").unwrap();
+        remote.state.pending_permissions.insert(
+            "r_remote".into(),
+            ertangle_core::PermissionRequest {
+                req: "r_remote".into(),
+                session: "ses_remote_1".into(),
+                title: "Bash".into(),
+                detail: "ls -la".into(),
+            },
+        );
+        remote
+            .state
+            .pending_questions
+            .insert("q_remote".into(), question_for("ses_remote_1", "q_remote"));
+    }
+
+    assert_eq!(
+        app.all_pending_sessions(),
+        vec![("remote_box".to_string(), "ses_remote_1".to_string())]
+    );
+    assert_eq!(crate::status_prefix(&app), "⏸ ");
+
+    let buf = render(&mut app);
+    assert!(
+        buf.contains("[remote_box] remote_api"),
+        "top banner should prefix [remote_box]: {buf}"
+    );
+    assert!(
+        buf.contains("▸ ● remote_box (1) ⏸2"),
+        "collapsed host header should show ⏸2 badge: {buf}"
+    );
+}
+
+#[test]
+fn w_cycles_across_hosts_expands_collapsed_and_clears_filter() {
+    let mut app = two_host_app();
+    // Add pending permission on local and pending question on collapsed, filtered remote_box.
+    app.state.pending_permissions.insert(
+        "r_local".into(),
+        ertangle_core::PermissionRequest {
+            req: "r_local".into(),
+            session: "ses_local_1".into(),
+            title: "Bash".into(),
+            detail: "pwd".into(),
+        },
+    );
+    app.hosts
+        .get_mut("local")
+        .unwrap()
+        .state
+        .pending_permissions = app.state.pending_permissions.clone();
+    app.hosts
+        .get_mut("remote_box")
+        .unwrap()
+        .state
+        .pending_questions
+        .insert("q_remote".into(), question_for("ses_remote_1", "q_remote"));
+    app.collapsed_hosts.insert("remote_box".into());
+    app.host_filter = Some("local".into());
+    app.selected = 0;
+
+    // First `w` from local's pending session jumps to remote_box, expanding it and clearing filter.
+    let (mut w, _peer) = pair_writer();
+    key(&mut app, &mut w, KeyCode::Char('w'));
+    assert_eq!(app.active_host, "remote_box");
+    assert_eq!(app.selected_id().as_deref(), Some("ses_remote_1"));
+    assert!(!app.collapsed_hosts.contains("remote_box"));
+    assert_eq!(app.host_filter, None);
+    assert!(app.picker.is_some(), "question picker should auto-open");
+
+    // Dismiss picker with Esc and press `w` again to cycle back to local.
+    key(&mut app, &mut w, KeyCode::Esc);
+    assert_eq!(app.mode, Mode::Normal);
+    key(&mut app, &mut w, KeyCode::Char('w'));
+    assert_eq!(app.active_host, "local");
+    assert_eq!(app.selected_id().as_deref(), Some("ses_local_1"));
+}

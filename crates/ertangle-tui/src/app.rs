@@ -706,6 +706,28 @@ impl App {
         &self.active_host
     }
 
+    /// Authoritative `State` for `host` (`self.state` when `host == self.active_host`,
+    /// so single-host tests that mutate `app.state` directly stay consistent).
+    pub(crate) fn state_for_host(&self, host: &str) -> Option<&State> {
+        if host == self.active_host {
+            Some(&self.state)
+        } else {
+            self.hosts.get(host).map(|h| &h.state)
+        }
+    }
+
+    /// Iterate `(host_name, &State)` across all hosts in `self.hosts` key order.
+    /// Falls back to `(self.active_host, &self.state)` when `self.hosts` is empty (e.g. unit tests).
+    pub(crate) fn host_states(&self) -> Vec<(&str, &State)> {
+        if self.hosts.is_empty() {
+            return vec![(self.active_host.as_str(), &self.state)];
+        }
+        self.hosts
+            .keys()
+            .filter_map(|name| self.state_for_host(name).map(|s| (name.as_str(), s)))
+            .collect()
+    }
+
     /// Sessions shown in the sidebar (ended ones only when the ended group is expanded).
     pub(crate) fn visible_sessions(&self) -> Vec<(String, SessionId)> {
         self.visible_sessions_with(self.show_ended)
@@ -1436,50 +1458,99 @@ impl App {
         self.session_ids().get(self.selected).cloned()
     }
 
-    /// Next session with a pending question or approval (in tab order, wrapping after the currently selected one;
-    /// returns itself if only the current session has pending items, or `None` if none).
-    pub(crate) fn next_pending_session(&self) -> Option<SessionId> {
-        let waiting: std::collections::HashSet<&SessionId> = self
-            .state
-            .pending_permissions
-            .values()
-            .map(|p| &p.session)
-            .chain(self.state.pending_questions.values().map(|q| &q.session))
-            .collect();
-        let ids = self.session_ids();
-        let n = ids.len();
-        if n == 0 {
-            return None;
+    /// All `(host_name, session_id)` pairs with a pending permission or question across all hosts,
+    /// ordered deterministically by host order and session tree order.
+    pub(crate) fn all_pending_sessions(&self) -> Vec<(String, SessionId)> {
+        let mut out = Vec::new();
+        for (host, state) in self.host_states() {
+            let mut waiting: std::collections::HashSet<&SessionId> = state
+                .pending_permissions
+                .values()
+                .map(|p| &p.session)
+                .chain(state.pending_questions.values().map(|q| &q.session))
+                .collect();
+            if waiting.is_empty() {
+                continue;
+            }
+            for id in Self::tree_order_sessions(state, false, &self.home_project, true) {
+                if waiting.remove(&id) {
+                    out.push((host.to_string(), id));
+                }
+            }
+            if !waiting.is_empty() {
+                let mut rest: Vec<SessionId> = waiting.into_iter().cloned().collect();
+                rest.sort();
+                for id in rest {
+                    out.push((host.to_string(), id));
+                }
+            }
         }
-        (1..=n)
-            .filter_map(|step| ids.get((self.selected + step) % n))
-            .find(|id| waiting.contains(*id))
-            .cloned()
+        out
     }
 
-    /// Jump to the next session with a pending question or approval; questions open the picker directly. Returns whether a jump occurred.
+    /// Next `(host_name, session_id)` that `jump_to_pending()` will focus.
+    pub(crate) fn next_pending_target(&self) -> Option<(String, SessionId)> {
+        let all = self.all_pending_sessions();
+        if all.is_empty() {
+            return None;
+        }
+        if self.sidebar_focus.is_none() {
+            if let Some(cur_id) = self.selected_id() {
+                let cur = (self.selected_host(), cur_id);
+                if let Some(pos) = all.iter().position(|e| *e == cur) {
+                    return all.get((pos + 1) % all.len()).cloned();
+                }
+            }
+        }
+        let waiting: std::collections::HashSet<(&str, &str)> =
+            all.iter().map(|(h, s)| (h.as_str(), s.as_str())).collect();
+        let vis = self.visible_sessions();
+        let n = vis.len();
+        if n > 0 {
+            if let Some(found) = (1..=n)
+                .filter_map(|step| vis.get((self.selected + step) % n))
+                .find(|(h, id)| waiting.contains(&(h.as_str(), id.as_str())))
+            {
+                return Some(found.clone());
+            }
+        }
+        all.into_iter().next()
+    }
+
+    /// Jump to the next session with a pending question or approval across all hosts; questions open the picker directly. Returns whether a jump occurred.
     pub(crate) fn jump_to_pending(&mut self) -> bool {
-        let mut cross_project = false;
-        let target = match self.next_pending_session() {
-            Some(target) => target,
-            None if self.scope_here => {
-                // Pending items in other projects are hidden by the project scope; widen it so `w` still works.
-                let Some(target) = self.next_pending_session_all_projects() else {
-                    self.status = tr!("目前沒有待處理的提問或核准");
-                    return false;
-                };
-                cross_project = true;
-                target
-            }
-            None => {
-                self.status = tr!("目前沒有待處理的提問或核准");
-                return false;
-            }
+        let Some((target_host, target_session)) = self.next_pending_target() else {
+            self.status = tr!("目前沒有待處理的提問或核准");
+            return false;
         };
-        let Some(idx) = self.session_ids().iter().position(|s| *s == target) else {
+        self.collapsed_hosts.remove(&target_host);
+        if self.host_filter.as_ref().is_some_and(|f| f != &target_host) {
+            self.host_filter = None;
+        }
+        let mut cross_project = false;
+        if target_host == "local"
+            && self.scope_here
+            && self
+                .state_for_host("local")
+                .and_then(|s| s.sessions.get(&target_session))
+                .is_some_and(|s| s.project_root() != self.home_project)
+        {
+            // Pending items in other projects are hidden by the project scope; widen it so `w` still works.
+            self.scope_here = false;
+            cross_project = true;
+        }
+        let Some(idx) = self
+            .visible_sessions()
+            .iter()
+            .position(|(h, s)| *h == target_host && *s == target_session)
+        else {
             return false;
         };
         self.selected = idx;
+        self.sidebar_focus = None;
+        if target_host != self.active_host {
+            self.switch_active_host(&target_host);
+        }
         self.view = CenterView::Transcript;
         self.selection = None;
         self.md_cache = None;
@@ -1489,35 +1560,20 @@ impl App {
         let label = self
             .state
             .sessions
-            .get(&target)
-            .map_or_else(|| short(&target), |s| s.label.clone());
+            .get(&target_session)
+            .map_or_else(|| short(&target_session), |s| s.label.clone());
         self.status = if cross_project {
             tr!(
                 "已跳到其他專案的 {label} (已切換為顯示全部專案)",
                 label = label
             )
+        } else if self.has_multiple_hosts() {
+            tr!("已跳到 [{host}] {label}", host = target_host, label = label)
         } else {
             tr!("已跳到 {label}", label = label)
         };
         self.auto_open_question();
         true
-    }
-
-    /// Switch `scope_here` off and find the next pending session across all projects, keeping the
-    /// current selection anchored on the same session. Restores the scope when nothing is pending.
-    fn next_pending_session_all_projects(&mut self) -> Option<SessionId> {
-        let current = self.selected_id();
-        self.scope_here = false;
-        let prev_selected = self.selected;
-        if let Some(pos) = current.and_then(|id| self.session_ids().iter().position(|s| *s == id)) {
-            self.selected = pos;
-        }
-        let target = self.next_pending_session();
-        if target.is_none() {
-            self.scope_here = true;
-            self.selected = prev_selected;
-        }
-        target
     }
 
     /// Return the unanswered approval request id for the currently selected session.
@@ -2831,7 +2887,7 @@ impl App {
             host_filter: self.host_filter.clone(),
             is_scope_here: self.scope_here,
             show_ended: self.show_ended,
-            has_pending_banner: !self.state.pending_permissions.is_empty()
+            has_pending_banner: !crate::draw::banner_permissions(self).is_empty()
                 || !crate::draw::banner_questions(self).is_empty(),
         }
     }

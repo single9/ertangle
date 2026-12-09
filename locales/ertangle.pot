@@ -2466,12 +2466,16 @@ msgstr ""
 msgid "錯誤：{message}"
 msgstr ""
 
-#: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/app.rs
+#: crates/ertangle-tui/src/app.rs
 msgid "目前沒有待處理的提問或核准"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs
 msgid "已跳到其他專案的 {label} (已切換為顯示全部專案)"
+msgstr ""
+
+#: crates/ertangle-tui/src/app.rs
+msgid "已跳到 [{host}] {label}"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs

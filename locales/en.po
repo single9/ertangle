@@ -2494,6 +2494,10 @@ msgid "已跳到其他專案的 {label} (已切換為顯示全部專案)"
 msgstr "Jumped to {label} in another project (now showing all projects)"
 
 #: crates/ertangle-tui/src/app.rs
+msgid "已跳到 [{host}] {label}"
+msgstr "Jumped to [{host}] {label}"
+
+#: crates/ertangle-tui/src/app.rs
 msgid "已跳到 {label}"
 msgstr "Jumped to {label}"
 
