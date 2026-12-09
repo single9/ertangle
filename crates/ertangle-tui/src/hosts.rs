@@ -106,7 +106,10 @@ pub(crate) struct HostRouter {
 }
 
 impl HostRouter {
-    #[expect(dead_code, reason = "供單元測試或未來擴充之建構函式")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "供單元測試或未來擴充之建構函式")
+    )]
     pub fn new() -> Self {
         Self {
             writers: BTreeMap::new(),

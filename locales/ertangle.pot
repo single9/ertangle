@@ -3995,11 +3995,11 @@ msgid " prompt (排隊 {n} 則 · Alt-Enter 再排) "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " spawn → {target} · role={role} · worktree={worktree} · 權限={permission} · Ctrl-T worktree · Ctrl-R role · Ctrl-E 權限 · Ctrl-F effort "
+msgid " spawn → {target} · role={role} · worktree={worktree} · 權限={permission} · Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " spawn：<agent[:model]> <prompt> · Ctrl-T worktree · Ctrl-R role · Ctrl-E 權限 · Ctrl-F effort "
+msgid " spawn：<agent[:model]> <prompt> · Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -4523,14 +4523,6 @@ msgid "worktree = {state}"
 msgstr ""
 
 #: crates/ertangle-tui/src/input.rs
-msgid "權限 = {permission}"
-msgstr ""
-
-#: crates/ertangle-tui/src/input.rs
-msgid "預設(config)"
-msgstr ""
-
-#: crates/ertangle-tui/src/input.rs
 msgid "effort = {effort}"
 msgstr ""
 
@@ -4556,6 +4548,14 @@ msgstr ""
 
 #: crates/ertangle-tui/src/input.rs
 msgid "已切換到輸入模式 (Enter 送出 · Esc 取消)"
+msgstr ""
+
+#: crates/ertangle-tui/src/input.rs
+msgid "權限 = {permission}"
+msgstr ""
+
+#: crates/ertangle-tui/src/input.rs
+msgid "預設(config)"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
@@ -4908,7 +4908,7 @@ msgid "已要求交接給 {target} (舊 session 會停止，新 agent 沿用同�
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "spawn → {target}：輸入 prompt 後 Enter (可留空)，Ctrl-R 切換角色，Ctrl-F 切換 effort"
+msgid "spawn → {target}：輸入 prompt 後 Enter (可留空)，Ctrl-R 切換角色，Shift-Tab 切換權限，Ctrl-F 切換 effort"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs

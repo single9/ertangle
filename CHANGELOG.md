@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file.
 
 - *(adapter)* Inject `ertangle` MCP server into OpenCode via `OPENCODE_CONFIG_CONTENT` to survive idle location-service eviction without duplicate child processes (T138)
 - *(tui)* Widen project picker modal and align styled columns by unicode display width with active projects first (T146)
+- *(tui)* Rebind spawn permission policy cycling from `Ctrl-E` to `Shift-Tab` (`BackTab`) so `Ctrl-E` works as Emacs end-of-line (T150)
 
 ## [1.11.1] - 2026-12-08
 

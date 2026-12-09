@@ -157,7 +157,7 @@
 | --- | --- |
 | `Ctrl-R` | 循環切換角色：`worker` ↔ `coordinator` ↔ `reviewer` (依角色客製注入協作指令) |
 | `Ctrl-T` | 切換是否建立獨立 Git Worktree 分支 |
-| `Ctrl-E` | 循環切換權限政策：預設 (設定檔) ↔ `ask` ↔ `auto` ↔ `bypass` |
+| `Shift-Tab` | 循環切換權限政策：預設 (設定檔) ↔ `ask` ↔ `auto` ↔ `bypass` |
 | `Ctrl-F` | 循環切換推理深度 (Effort)：預設 ↔ `low` ↔ `medium` ↔ `high` ↔ `max` |
 
 ### 程式碼審查、Git 與 Session 生命週期

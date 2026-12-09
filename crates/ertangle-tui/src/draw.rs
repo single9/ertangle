@@ -3453,7 +3453,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         },
         Mode::Spawn => format!("{}{}", spawn_host_prefix(app), match &app.spawn_target {
             Some((kind, model)) => tr!(
-                " spawn → {target} · role={role} · worktree={worktree} · 權限={permission} · Ctrl-T worktree · Ctrl-R role · Ctrl-E 權限 · Ctrl-F effort ",
+                " spawn → {target} · role={role} · worktree={worktree} · 權限={permission} · Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort ",
                 target = format!(
                     "{}{}{}",
                     kind.id(),
@@ -3472,7 +3472,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
                     .spawn_permission
                     .map_or_else(|| tr!("預設"), |p| p.id().to_string()),
             ),
-            None => tr!(" spawn：<agent[:model]> <prompt> · Ctrl-T worktree · Ctrl-R role · Ctrl-E 權限 · Ctrl-F effort "),
+            None => tr!(" spawn：<agent[:model]> <prompt> · Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort "),
         }),
         Mode::Menu => tr!(" 選單 "),
         Mode::Pick => tr!(" 選擇 (Enter 確認 · Esc 取消) "),

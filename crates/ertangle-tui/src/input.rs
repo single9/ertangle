@@ -578,22 +578,8 @@ pub(crate) fn handle_input_mode(
                 state = if app.spawn_worktree { "on" } else { "off" }
             );
         }
-        KeyCode::Char('e')
-            if key.modifiers.contains(KeyModifiers::CONTROL) && app.mode == Mode::Spawn =>
-        {
-            app.spawn_permission = match app.spawn_permission {
-                None => Some(PermissionPolicy::Ask),
-                Some(PermissionPolicy::Ask) => Some(PermissionPolicy::Auto),
-                Some(PermissionPolicy::Auto) => Some(PermissionPolicy::Bypass),
-                Some(PermissionPolicy::Bypass) => None,
-            };
-            app.spawn_bypass_armed = false;
-            app.status = tr!(
-                "權限 = {permission}",
-                permission = app
-                    .spawn_permission
-                    .map_or_else(|| tr!("預設(config)"), |p| p.id().to_string())
-            );
+        KeyCode::BackTab if app.mode == Mode::Spawn => {
+            cycle_spawn_permission(app);
         }
         KeyCode::Char('f')
             if key.modifiers.contains(KeyModifiers::CONTROL) && app.mode == Mode::Spawn =>
@@ -1177,4 +1163,21 @@ pub(crate) fn move_cursor_row(app: &mut App, up: bool) -> bool {
     };
     app.input_cursor = crate::inputbox::index_at(&app.input, &rows, target, col);
     true
+}
+
+/// Cycle `app.spawn_permission` through `None -> Ask -> Auto -> Bypass -> None` and reset `spawn_bypass_armed`.
+fn cycle_spawn_permission(app: &mut App) {
+    app.spawn_permission = match app.spawn_permission {
+        None => Some(PermissionPolicy::Ask),
+        Some(PermissionPolicy::Ask) => Some(PermissionPolicy::Auto),
+        Some(PermissionPolicy::Auto) => Some(PermissionPolicy::Bypass),
+        Some(PermissionPolicy::Bypass) => None,
+    };
+    app.spawn_bypass_armed = false;
+    app.status = tr!(
+        "權限 = {permission}",
+        permission = app
+            .spawn_permission
+            .map_or_else(|| tr!("預設(config)"), |p| p.id().to_string())
+    );
 }

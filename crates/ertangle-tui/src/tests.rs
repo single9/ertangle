@@ -11036,3 +11036,47 @@ fn t149_narrow_width_truncation_order() {
     let tiny = line_text(12);
     assert!(tiny.contains("(1)"), "{tiny}");
 }
+
+#[test]
+fn spawn_backtab_cycles_permission_and_ctrl_e_moves_cursor_to_eol() {
+    use ertangle_core::PermissionPolicy;
+
+    let mut app = test_app();
+    let mut w = crate::hosts::HostRouter::new();
+    app.mode = Mode::Spawn;
+    app.spawn_target = Some((ertangle_core::AgentKind::ClaudeCode, None));
+    app.input = "hello".into();
+    app.input_cursor = 0;
+    assert_eq!(app.spawn_permission, None);
+
+    // BackTab cycles None -> Ask -> Auto -> Bypass -> None.
+    key(&mut app, &mut w, KeyCode::BackTab);
+    assert_eq!(app.spawn_permission, Some(PermissionPolicy::Ask));
+    assert!(
+        app.status.contains("ask") && (app.status.contains("權限") || app.status.contains("perm")),
+        "status should show permission: {}",
+        app.status
+    );
+
+    key(&mut app, &mut w, KeyCode::BackTab);
+    assert_eq!(app.spawn_permission, Some(PermissionPolicy::Auto));
+
+    key(&mut app, &mut w, KeyCode::BackTab);
+    assert_eq!(app.spawn_permission, Some(PermissionPolicy::Bypass));
+
+    // BackTab resets spawn_bypass_armed.
+    app.spawn_bypass_armed = true;
+    key(&mut app, &mut w, KeyCode::BackTab);
+    assert_eq!(app.spawn_permission, None);
+    assert!(!app.spawn_bypass_armed);
+
+    // Ctrl-E no longer changes spawn_permission; it moves cursor to end-of-line.
+    crate::input::handle_key(
+        &mut app,
+        &mut w,
+        crossterm::event::KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL),
+    )
+    .expect("handle_key");
+    assert_eq!(app.spawn_permission, None);
+    assert_eq!(app.input_cursor, 5);
+}

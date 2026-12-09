@@ -157,7 +157,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | --- | --- |
 | `Ctrl-R` | Cycle role: `worker` ↔ `coordinator` ↔ `reviewer` (customizes injected prompt per role) |
 | `Ctrl-T` | Toggle dedicated Git Worktree branch |
-| `Ctrl-E` | Cycle permission policy: default (config) ↔ `ask` ↔ `auto` ↔ `bypass` |
+| `Shift-Tab` | Cycle permission policy: default (config) ↔ `ask` ↔ `auto` ↔ `bypass` |
 | `Ctrl-F` | Cycle reasoning effort: default ↔ `low` ↔ `medium` ↔ `high` ↔ `max` |
 
 ### Review, Git & Session Lifecycle
