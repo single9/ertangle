@@ -36,6 +36,10 @@ pub(crate) fn handle_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) 
             return Ok(());
         }
         Mode::Ps => return crate::ps::handle_key(app, Some(writer), key),
+        Mode::Remotes => {
+            crate::remotes::handle_key(app, key);
+            return Ok(());
+        }
         Mode::Quota => {
             crate::quota::handle_key(app, key);
             return Ok(());
@@ -800,7 +804,8 @@ pub(crate) fn handle_input_mode(
                 | Mode::Settings
                 | Mode::Qr
                 | Mode::Quota
-                | Mode::Ps => {}
+                | Mode::Ps
+                | Mode::Remotes => {}
             }
         }
         _ => {}

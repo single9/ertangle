@@ -200,6 +200,7 @@
 - `:rm` / `:clean` — 移除已結束的 Session / 清除所有已結束的 Session
 - `:prune` — 封存已合併且結束的 Worker Session 並移除其 Worktree
 - `:budget <amount>` — 檢視或提高 Session 的美元預算上限
+- `:remotes` — 遠端主機面板：列出每台主機的位址、即時狀態、最近錯誤與 session 數；`c` 連線、`d` 中斷、`r` 立即重試、`a` 新增暫時遠端 (只存在記憶體，不會寫入 `config.toml`)。離線的遠端以 5 秒 → 15 秒 → 60 秒退避重試，連線前在側邊欄預設摺疊，手動摺疊／展開過的主機則維持你的選擇
 - `:quota` — 顯示所有 Agent 帳號的速率限制視窗與重置倒數
 - `:task <title>` / `:tasks` — 建立任務 / 切換至任務看板視圖
 - `:task-status <todo|doing|blocked|review|done>` — 更新所選任務狀態

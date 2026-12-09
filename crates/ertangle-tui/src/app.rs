@@ -50,6 +50,8 @@ pub(crate) enum Mode {
     Quota,
     /// Background processes and subagent monitor overlay (`:ps` or `Space s p`).
     Ps,
+    /// Remote host connection manager (`:remotes`).
+    Remotes,
 }
 
 #[derive(Clone, Debug)]
@@ -200,6 +202,12 @@ pub(crate) struct HostData {
     pub(crate) diff_added: usize,
     pub(crate) diff_removed: usize,
     pub(crate) worktrees: Vec<WorktreeInfo>,
+    /// `host:port` for remote hosts (`None` for the local daemon).
+    pub(crate) addr: Option<String>,
+    /// Reason of the most recent failed connection attempt.
+    pub(crate) last_error: Option<String>,
+    /// When the connection thread will try again after a failure.
+    pub(crate) next_retry: Option<std::time::Instant>,
 }
 
 impl HostData {
@@ -219,7 +227,20 @@ impl HostData {
             diff_added: 0,
             diff_removed: 0,
             worktrees: Vec::new(),
+            addr: None,
+            last_error: None,
+            next_retry: None,
         }
+    }
+
+    /// A remote host entry at `addr`, connecting (`auto_connect`) or idle.
+    pub(crate) fn remote(name: &str, addr: &str, connecting: bool) -> Self {
+        let mut h = Self::new(name);
+        h.addr = Some(addr.to_string());
+        if connecting {
+            h.status = crate::hosts::HostStatus::Reconnecting(tr!("連線中"));
+        }
+        h
     }
 }
 
@@ -375,6 +396,12 @@ pub(crate) struct App {
     pub(crate) sidebar_focus: Option<SidebarFocus>,
     /// Hosts whose sidebar group is folded (multi-host mode only).
     pub(crate) collapsed_hosts: BTreeSet<String>,
+    /// Hosts the user folded/unfolded by hand; offline auto-collapse leaves them alone.
+    pub(crate) host_fold_explicit: BTreeSet<String>,
+    /// `:remotes` panel state (present only during `Mode::Remotes`).
+    pub(crate) remotes_panel: Option<crate::remotes::RemotesPanel>,
+    /// Host lifecycle actions queued by the UI for the event loop to execute.
+    pub(crate) host_requests: Vec<crate::remotes::HostRequest>,
     /// Whether to temporarily show Bus as an overlay when the Bus column is hidden.
     pub(crate) bus_overlay: bool,
     /// Show Bus in the right column of the 3-column layout (otherwise show Project).
@@ -453,9 +480,15 @@ impl App {
         hosts.insert("local".into(), HostData::new("local"));
         for (name, r) in &cfg.remotes {
             if r.enabled {
-                hosts.insert(name.clone(), HostData::new(name));
+                hosts.insert(
+                    name.clone(),
+                    HostData::remote(name, &r.addr, r.auto_connect),
+                );
             }
         }
+        // Remote hosts start offline, so their sidebar groups start folded (T143).
+        let collapsed_hosts: BTreeSet<String> =
+            hosts.keys().filter(|n| *n != "local").cloned().collect();
         App {
             state: State::new(),
             hosts,
@@ -550,7 +583,10 @@ impl App {
             rendered_layout: layout,
             layout_pinned,
             sidebar_focus: None,
-            collapsed_hosts: BTreeSet::new(),
+            collapsed_hosts,
+            host_fold_explicit: BTreeSet::new(),
+            remotes_panel: None,
+            host_requests: Vec::new(),
             bus_overlay: false,
             right_bus: true,
             bus_visible: true,
@@ -787,6 +823,7 @@ impl App {
             return;
         };
         let keep = self.selected_id();
+        self.host_fold_explicit.insert(name.clone());
         if !self.collapsed_hosts.remove(&name) {
             self.collapsed_hosts.insert(name);
         }
@@ -1111,18 +1148,67 @@ impl App {
 
     pub(crate) fn set_host_status(&mut self, host: &str, status: crate::hosts::HostStatus) {
         if let Some(entry) = self.hosts.get_mut(host) {
+            if status == crate::hosts::HostStatus::Connected {
+                entry.next_retry = None;
+            }
             entry.status = status;
         }
+        self.auto_fold_host(host);
+    }
+
+    /// Record a failed connection attempt: the host shows the reason and retry time.
+    pub(crate) fn set_host_error(&mut self, host: &str, error: &str, retry_in: Duration) {
+        if let Some(entry) = self.hosts.get_mut(host) {
+            entry.last_error = Some(error.to_string());
+            entry.next_retry = std::time::Instant::now().checked_add(retry_in);
+            entry.status = crate::hosts::HostStatus::Reconnecting(error.to_string());
+        }
+        self.auto_fold_host(host);
+    }
+
+    /// Register a temporary (in-memory) remote added from `:remotes`.
+    pub(crate) fn add_remote_host(&mut self, name: &str, addr: &str) {
+        self.hosts
+            .insert(name.to_string(), HostData::remote(name, addr, true));
+        self.collapsed_hosts.insert(name.to_string());
+        self.clamp_selection();
+    }
+
+    /// Fold offline remote hosts and unfold them once connected, unless the user folded or
+    /// unfolded that host by hand. The local host is never auto-folded.
+    pub(crate) fn auto_fold_host(&mut self, host: &str) {
+        if host == "local" || self.host_fold_explicit.contains(host) {
+            return;
+        }
+        let Some(entry) = self.hosts.get(host) else {
+            return;
+        };
+        let offline = entry.status != crate::hosts::HostStatus::Connected;
+        if offline == self.collapsed_hosts.contains(host) {
+            return;
+        }
+        let keep = self.selected_id();
+        if offline {
+            self.collapsed_hosts.insert(host.to_string());
+        } else {
+            self.collapsed_hosts.remove(host);
+        }
+        if let Some(pos) = keep.and_then(|id| self.session_ids().iter().position(|s| *s == id)) {
+            self.selected = pos;
+        }
+        self.clamp_selection();
     }
 
     pub(crate) fn apply_host_frame(&mut self, host: &str, frame: Frame) {
         let is_active = self.active_host == host;
-        if let Some(entry) = self.hosts.get_mut(host) {
-            entry.status = crate::hosts::HostStatus::Connected;
-        } else {
-            let mut h = HostData::new(host);
-            h.status = crate::hosts::HostStatus::Connected;
-            self.hosts.insert(host.to_string(), h);
+        match self.hosts.get(host).map(|e| &e.status) {
+            Some(crate::hosts::HostStatus::Connected) => {}
+            Some(_) => self.set_host_status(host, crate::hosts::HostStatus::Connected),
+            None => {
+                let mut h = HostData::new(host);
+                h.status = crate::hosts::HostStatus::Connected;
+                self.hosts.insert(host.to_string(), h);
+            }
         }
 
         match frame {

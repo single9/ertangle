@@ -1,7 +1,7 @@
 //! Multi-host connection management and request routing.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,9 +24,28 @@ pub(crate) enum HostStatus {
 
 /// Asynchronous events from each host.
 pub(crate) enum HostEvent {
-    Frame { host: String, frame: Frame },
-    Disconnected { host: String },
-    Reconnected { host: String, writer: ConnStream },
+    Frame {
+        host: String,
+        frame: Frame,
+    },
+    /// The connection dropped; the thread is reconnecting.
+    Disconnected {
+        host: String,
+    },
+    Reconnected {
+        host: String,
+        writer: ConnStream,
+    },
+    /// A connection attempt failed; the next one starts after `retry_in`.
+    ConnectFailed {
+        host: String,
+        error: String,
+        retry_in: Duration,
+    },
+    /// The thread went idle after a manual disconnect.
+    Stopped {
+        host: String,
+    },
 }
 
 impl std::fmt::Debug for HostEvent {
@@ -43,6 +62,20 @@ impl std::fmt::Debug for HostEvent {
                 .finish(),
             HostEvent::Reconnected { host, .. } => f
                 .debug_struct("HostEvent::Reconnected")
+                .field("host", host)
+                .finish(),
+            HostEvent::ConnectFailed {
+                host,
+                error,
+                retry_in,
+            } => f
+                .debug_struct("HostEvent::ConnectFailed")
+                .field("host", host)
+                .field("error", error)
+                .field("retry_in", retry_in)
+                .finish(),
+            HostEvent::Stopped { host } => f
+                .debug_struct("HostEvent::Stopped")
                 .field("host", host)
                 .finish(),
         }
@@ -185,128 +218,334 @@ fn should_restart_local_daemon(
         && last_restart.is_none_or(|t| now.saturating_duration_since(t) >= LOCAL_RESTART_THROTTLE)
 }
 
-/// Spawn the async connect / read / reconnect thread for a single host.
-pub(crate) fn spawn_host_thread(
-    host_name: String,
-    initial_client: Option<Client>,
+/// Lifecycle commands sent from the UI thread to one host's connection thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HostControl {
+    /// Start connecting (no-op when already connecting or connected).
+    Connect,
+    /// Drop the connection and stay idle until the next `Connect` / `Retry`.
+    Disconnect,
+    /// Skip the remaining backoff wait and try to connect right now.
+    Retry,
+}
+
+/// What the connection thread is doing between connections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Manually disconnected (or `auto_connect = false`): wait for a command.
+    Idle,
+    /// Trying to connect, backing off between failed attempts.
+    Connecting,
+}
+
+/// Phase after receiving `ctl` while not connected.
+fn phase_after(ctl: HostControl) -> Phase {
+    match ctl {
+        HostControl::Disconnect => Phase::Idle,
+        HostControl::Connect | HostControl::Retry => Phase::Connecting,
+    }
+}
+
+/// Delay before the next attempt after `failures` consecutive failed attempts.
+///
+/// Remote hosts back off `5s → 15s → 60s` (capped) so an unreachable machine does not spam
+/// connection attempts. The local daemon keeps a short schedule because the TUI is useless
+/// without it and [`should_restart_local_daemon`] counts on quick consecutive failures.
+pub(crate) fn reconnect_backoff(spec: &HostConnectSpec, failures: u32) -> Duration {
+    match spec {
+        HostConnectSpec::Local => match failures {
+            0 | 1 => Duration::from_millis(200),
+            2 => Duration::from_millis(500),
+            3 => Duration::from_secs(1),
+            4 => Duration::from_secs(2),
+            _ => Duration::from_secs(5),
+        },
+        HostConnectSpec::Tcp { .. } => match failures {
+            0 | 1 => Duration::from_secs(5),
+            2 => Duration::from_secs(15),
+            _ => Duration::from_secs(60),
+        },
+    }
+}
+
+/// Shut down both directions of `stream` so a reader blocked on a clone of it wakes up.
+pub(crate) fn shutdown_stream(stream: &ConnStream) {
+    // Ignored: the peer may already have closed the socket, which is the state we want.
+    let _ = match stream {
+        ConnStream::Unix(u) => u.shutdown(std::net::Shutdown::Both),
+        ConnStream::Tcp(t) => t.shutdown(std::net::Shutdown::Both),
+    };
+}
+
+impl HostRouter {
+    /// Forget and close the writer for `host` (manual disconnect from `:remotes`).
+    pub fn drop_writer(&mut self, host: &str) {
+        if let Some(stream) = self.writers.remove(host) {
+            shutdown_stream(&stream);
+        }
+    }
+}
+
+/// Connection parameters and shared resume state for one host thread.
+struct HostWorker {
+    host: String,
     spec: HostConnectSpec,
     tx: mpsc::Sender<HostEvent>,
+    ctl: mpsc::Receiver<HostControl>,
     shared_seq: Arc<AtomicU64>,
     shared_epoch: Arc<Mutex<Option<String>>>,
-    running: Arc<AtomicBool>,
-) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || {
-        let mut current_client = initial_client;
-        while running.load(Ordering::Relaxed) {
-            let mut client = match current_client.take() {
-                Some(c) => c,
-                None => {
-                    let mut backoff = Duration::from_millis(200);
-                    let max_backoff = Duration::from_secs(5);
-                    let mut connected_client = None;
-                    let mut failed_attempts: u32 = 0;
-                    let mut last_restart: Option<Instant> = None;
+}
 
-                    while running.load(Ordering::Relaxed) {
-                        let start = std::time::Instant::now();
-                        while start.elapsed() < backoff {
-                            if !running.load(Ordering::Relaxed) {
-                                break;
-                            }
-                            std::thread::sleep(Duration::from_millis(50));
-                        }
-                        if !running.load(Ordering::Relaxed) {
-                            break;
-                        }
+/// Outcome of waiting on the control channel.
+enum Wait {
+    Elapsed,
+    Control(HostControl),
+    /// The UI dropped the control sender: the TUI is exiting.
+    Closed,
+}
 
-                        if let Ok(mut new_client) = spec.connect() {
-                            // The daemon is reachable, so do not try to restart it.
-                            failed_attempts = 0;
-                            let seq = shared_seq.load(Ordering::Relaxed);
-                            let epoch = shared_epoch
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .clone();
-                            let token = match &spec {
-                                HostConnectSpec::Local => ertangle_daemon::get_client_token(),
-                                HostConnectSpec::Tcp { token, .. } => token.clone(),
-                            };
+impl HostWorker {
+    fn wait(&self, timeout: Option<Duration>) -> Wait {
+        let res = match timeout {
+            Some(t) => self.ctl.recv_timeout(t),
+            None => self
+                .ctl
+                .recv()
+                .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+        };
+        match res {
+            Ok(c) => Wait::Control(c),
+            Err(mpsc::RecvTimeoutError::Timeout) => Wait::Elapsed,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Wait::Closed,
+        }
+    }
 
-                            let hello = Request::Hello {
-                                client: "tui".into(),
-                                since: if seq > 0 { Some(seq) } else { None },
-                                token,
-                                epoch,
-                            };
-                            if new_client.send(&hello).is_ok() {
-                                if let Ok(new_writer) = new_client.try_clone_stream() {
-                                    // Ignore if the receiver is already closed.
-                                    let _ = tx.send(HostEvent::Reconnected {
-                                        host: host_name.clone(),
-                                        writer: new_writer,
-                                    });
-                                    connected_client = Some(new_client);
-                                    break;
-                                }
-                            }
-                        } else {
-                            failed_attempts = failed_attempts.saturating_add(1);
-                            let now = Instant::now();
-                            if should_restart_local_daemon(
-                                &spec,
-                                failed_attempts,
-                                last_restart,
-                                now,
-                            ) {
-                                last_restart = Some(now);
-                                // The shared daemon died or its socket is stale; start it again
-                                // so the next attempt can reconnect instead of retrying forever.
-                                let _ = ertangle_daemon::ensure_daemon();
-                            }
-                        }
+    fn emit(&self, event: HostEvent) -> bool {
+        self.tx.send(event).is_ok()
+    }
 
-                        backoff = match backoff.as_millis() {
-                            200 => Duration::from_millis(500),
-                            500 => Duration::from_millis(1000),
-                            1000 => Duration::from_millis(2000),
-                            _ => (backoff * 2).min(max_backoff),
-                        };
-                    }
+    /// One connection attempt including the `Hello` handshake.
+    fn try_connect(&self) -> Result<Client> {
+        let mut client = self.spec.connect()?;
+        let seq = self.shared_seq.load(Ordering::Relaxed);
+        let epoch = self
+            .shared_epoch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let token = match &self.spec {
+            HostConnectSpec::Local => ertangle_daemon::get_client_token(),
+            HostConnectSpec::Tcp { token, .. } => token.clone(),
+        };
+        client.send(&Request::Hello {
+            client: "tui".into(),
+            since: if seq > 0 { Some(seq) } else { None },
+            token,
+            epoch,
+        })?;
+        Ok(client)
+    }
 
-                    match connected_client {
-                        Some(c) => c,
-                        None => break,
-                    }
+    /// Connect with backoff until success; `None` when told to go idle or to exit
+    /// (`exit` is set for the latter).
+    fn connect_loop(&self, exit: &mut bool) -> Option<Client> {
+        let mut failures: u32 = 0;
+        let mut last_restart: Option<Instant> = None;
+        loop {
+            match self.try_connect().and_then(|c| {
+                let w = c.try_clone_stream()?;
+                Ok((c, w))
+            }) {
+                Ok((client, writer)) => {
+                    *exit = !self.emit(HostEvent::Reconnected {
+                        host: self.host.clone(),
+                        writer,
+                    });
+                    return Some(client);
                 }
-            };
-
-            loop {
-                if !running.load(Ordering::Relaxed) {
-                    break;
-                }
-                match client.recv() {
-                    Ok(frame) => {
-                        if tx
-                            .send(HostEvent::Frame {
-                                host: host_name.clone(),
-                                frame,
-                            })
-                            .is_err()
-                        {
-                            return;
-                        }
+                Err(e) => {
+                    failures = failures.saturating_add(1);
+                    let now = Instant::now();
+                    if should_restart_local_daemon(&self.spec, failures, last_restart, now) {
+                        last_restart = Some(now);
+                        // The shared daemon died or its socket is stale; start it again so the
+                        // next attempt can reconnect. A failure surfaces on the next attempt.
+                        let _ = ertangle_daemon::ensure_daemon();
                     }
-                    Err(_) => {
-                        // Ignore if the receiver is already closed.
-                        let _ = tx.send(HostEvent::Disconnected {
-                            host: host_name.clone(),
-                        });
-                        break;
+                    let delay = reconnect_backoff(&self.spec, failures);
+                    if !self.emit(HostEvent::ConnectFailed {
+                        host: self.host.clone(),
+                        error: format!("{e:#}"),
+                        retry_in: delay,
+                    }) {
+                        *exit = true;
+                        return None;
+                    }
+                    match self.wait(Some(delay)) {
+                        Wait::Elapsed => {}
+                        Wait::Control(c) => {
+                            if phase_after(c) == Phase::Idle {
+                                return None;
+                            }
+                        }
+                        Wait::Closed => {
+                            *exit = true;
+                            return None;
+                        }
                     }
                 }
             }
         }
-    })
+    }
+
+    /// Forward frames until the connection drops. Returns `false` when the UI is gone.
+    fn read_loop(&self, client: &mut Client) -> bool {
+        loop {
+            match client.recv() {
+                Ok(frame) => {
+                    if !self.emit(HostEvent::Frame {
+                        host: self.host.clone(),
+                        frame,
+                    }) {
+                        return false;
+                    }
+                }
+                // EOF / read error: the connection is gone either way.
+                Err(_) => return true,
+            }
+        }
+    }
+
+    /// Drain pending commands after a connection drop; the last one wins.
+    fn pending_phase(&self) -> Option<Phase> {
+        let mut out = None;
+        while let Ok(c) = self.ctl.try_recv() {
+            out = Some(phase_after(c));
+        }
+        out
+    }
+
+    fn run(self, initial_client: Option<Client>, start: Phase) {
+        let mut phase = start;
+        let mut current = initial_client;
+        loop {
+            let mut client = match current.take() {
+                Some(c) => c,
+                None => match phase {
+                    Phase::Idle => match self.wait(None) {
+                        Wait::Control(c) => {
+                            phase = phase_after(c);
+                            continue;
+                        }
+                        Wait::Elapsed => continue,
+                        Wait::Closed => return,
+                    },
+                    Phase::Connecting => {
+                        let mut exit = false;
+                        match self.connect_loop(&mut exit) {
+                            Some(c) => c,
+                            None if exit => return,
+                            None => {
+                                phase = Phase::Idle;
+                                if !self.emit(HostEvent::Stopped {
+                                    host: self.host.clone(),
+                                }) {
+                                    return;
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                },
+            };
+            if !self.read_loop(&mut client) {
+                return;
+            }
+            drop(client);
+            // A manual `Disconnect` shuts the socket down from the UI side; distinguish it
+            // from a real drop so the host goes idle instead of reconnecting.
+            phase = self.pending_phase().unwrap_or(Phase::Connecting);
+            let event = match phase {
+                Phase::Idle => HostEvent::Stopped {
+                    host: self.host.clone(),
+                },
+                Phase::Connecting => HostEvent::Disconnected {
+                    host: self.host.clone(),
+                },
+            };
+            if !self.emit(event) {
+                return;
+            }
+        }
+    }
+}
+
+/// Handle to control one host's connection thread.
+pub(crate) struct HostHandle {
+    ctl: mpsc::Sender<HostControl>,
+    pub(crate) sync: HostSync,
+}
+
+/// Resume cursor (`seq`, daemon epoch) shared between the UI and a host thread.
+pub(crate) type HostSync = (Arc<AtomicU64>, Arc<Mutex<Option<String>>>);
+
+/// Owns every host connection thread and routes lifecycle commands to them.
+pub(crate) struct HostManager {
+    tx: mpsc::Sender<HostEvent>,
+    handles: BTreeMap<String, HostHandle>,
+}
+
+impl HostManager {
+    pub(crate) fn new(tx: mpsc::Sender<HostEvent>) -> Self {
+        Self {
+            tx,
+            handles: BTreeMap::new(),
+        }
+    }
+
+    /// Start the thread for `name`. With `connect = false` (and no `initial_client`) the
+    /// host stays idle until a [`HostControl::Connect`] arrives.
+    pub(crate) fn add(
+        &mut self,
+        name: &str,
+        spec: HostConnectSpec,
+        initial_client: Option<Client>,
+        connect: bool,
+    ) {
+        let (ctl_tx, ctl_rx) = mpsc::channel();
+        let sync: HostSync = (Arc::new(AtomicU64::new(0)), Arc::new(Mutex::new(None)));
+        let worker = HostWorker {
+            host: name.to_string(),
+            spec,
+            tx: self.tx.clone(),
+            ctl: ctl_rx,
+            shared_seq: sync.0.clone(),
+            shared_epoch: sync.1.clone(),
+        };
+        let start = if connect {
+            Phase::Connecting
+        } else {
+            Phase::Idle
+        };
+        std::thread::spawn(move || worker.run(initial_client, start));
+        self.handles
+            .insert(name.to_string(), HostHandle { ctl: ctl_tx, sync });
+    }
+
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        self.handles.contains_key(name)
+    }
+
+    pub(crate) fn sync(&self, name: &str) -> Option<&HostSync> {
+        self.handles.get(name).map(|h| &h.sync)
+    }
+
+    /// Send `ctl` to the thread of `name`; `false` if the host is unknown or its thread ended.
+    pub(crate) fn control(&self, name: &str, ctl: HostControl) -> bool {
+        self.handles
+            .get(name)
+            .is_some_and(|h| h.ctl.send(ctl).is_ok())
+    }
 }
 
 #[cfg(test)]
@@ -352,6 +591,59 @@ mod tests {
     fn remote_hosts_never_restart_the_local_daemon() {
         let now = Instant::now();
         assert!(!should_restart_local_daemon(&remote(), 100, None, now));
+    }
+
+    #[test]
+    fn remote_backoff_grows_5_15_60_and_caps() {
+        let secs = |n| reconnect_backoff(&remote(), n).as_secs();
+        assert_eq!(secs(1), 5);
+        assert_eq!(secs(2), 15);
+        assert_eq!(secs(3), 60);
+        assert_eq!(secs(50), 60);
+    }
+
+    #[test]
+    fn local_backoff_stays_short() {
+        assert!(reconnect_backoff(&local(), 1) < Duration::from_secs(1));
+        assert_eq!(reconnect_backoff(&local(), 99), Duration::from_secs(5));
+    }
+
+    #[test]
+    fn disconnect_goes_idle_and_connect_or_retry_resumes() {
+        assert_eq!(phase_after(HostControl::Disconnect), Phase::Idle);
+        assert_eq!(phase_after(HostControl::Connect), Phase::Connecting);
+        assert_eq!(phase_after(HostControl::Retry), Phase::Connecting);
+    }
+
+    #[test]
+    fn idle_host_connects_on_command_and_reports_failure_reason() {
+        let (tx, rx) = mpsc::channel();
+        let mut mgr = HostManager::new(tx);
+        // Port 1 on loopback refuses connections, so the attempt fails fast.
+        mgr.add("dead", remote(), None, false);
+        assert!(mgr.contains("dead"));
+        // Idle: no attempt until told to connect.
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        assert!(mgr.control("dead", HostControl::Connect));
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(HostEvent::ConnectFailed {
+                host,
+                error,
+                retry_in,
+            }) => {
+                assert_eq!(host, "dead");
+                assert!(!error.is_empty());
+                assert_eq!(retry_in, Duration::from_secs(5));
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        // Disconnect during the backoff wait parks the thread again.
+        assert!(mgr.control("dead", HostControl::Disconnect));
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(5)),
+            Ok(HostEvent::Stopped { .. })
+        ));
+        assert!(!mgr.control("missing", HostControl::Retry));
     }
 
     #[test]

@@ -36,7 +36,7 @@ addr = "tailscale"                # Listen address: "tailscale" (auto-detect IP)
 [remotes]
 # Multi-host aggregation
 workstation = { addr = "100.64.0.5:7420", token_file = "~/.config/ertangle/workstation.token" }
-gpu-box = { addr = "100.64.0.8:7420" }
+gpu-box = { addr = "100.64.0.8:7420", auto_connect = false }  # auto_connect (default true): false = stay disconnected until connected from :remotes
 
 [limits]
 session_usd = 5.0                 # Max USD budget per session
