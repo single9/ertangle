@@ -234,6 +234,10 @@ msgid "stdio MCP server 模式 (供 agent 子處理程序設定為 MCP 工具)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "token 內容 (會寫入私有 token 檔；但會出現在 process list，建議改用 --token-file)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "不阻止系統休眠 (覆寫設定檔 [power] keep_awake)"
 msgstr ""
 
@@ -242,7 +246,19 @@ msgid "中斷正在執行的 turn"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "主機名稱"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "主機名稱 (不可含空白或路徑分隔字元，也不可為 local)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "以前景方式執行 daemon"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "位址，格式為 host:port"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -275,6 +291,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "列出原始碼檔案或目錄的符號骨架與起訖行號 (Rust / TS / JS / Vue / C# / Python / Godot)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "列出已儲存的遠端主機"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -362,6 +382,10 @@ msgid "啟動 TUI (預設行為)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "啟動 TUI 時不自動連線 (之後可在 :remotes 面板手動連線)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "啟動 Web 版 HTTP/WebSocket 介面 (例如 tailscale、127.0.0.1:7421 或 8080)"
 msgstr ""
 
@@ -391,6 +415,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "在背景啟動開發伺服器 (自動分配空閒連接埠並等待就緒)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "在該主機建立新 session 時使用的工作目錄"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -482,6 +510,10 @@ msgid "從所有偵測到的目標移除 (若未偵測到則從全部移除)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "從既有檔案讀取 token (只記錄路徑)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "從檔案讀取 token (權限需為 0600 或 0400；避免 token 出現在 process list)"
 msgstr ""
 
@@ -489,8 +521,16 @@ msgstr ""
 msgid "從清單移除已結束的 session (有 worktree 分支時需已合併，或加 --force)"
 msgstr ""
 
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "從環境變數讀取 token (只記錄變數名稱)"
+msgstr ""
+
 #: src/cmd/helptext/help_strings.rs src/main.rs src/cmd/helptext/help_strings.rs
 msgid "從目前專案移除 (預設)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "從設定檔移除遠端主機 (token 檔保留)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -543,6 +583,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "收件者：session id、標籤 (例如 worker/b)、或 @id / @label"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "新增或更新遠端主機 (未指定的欄位沿用既有設定)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -667,6 +711,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "等待伺服器就緒的逾時秒數 (預設 25)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "管理設定檔中儲存的遠端主機 ([remotes])"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -835,6 +883,50 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "顯示遠端連線資訊 (Tailscale 位址、Token 路徑與連線指令)"
+msgstr ""
+
+#: src/cmd/remotes.rs
+msgid "檔案 {path}"
+msgstr ""
+
+#: src/cmd/remotes.rs
+msgid "環境變數 {var}"
+msgstr ""
+
+#: src/cmd/remotes.rs
+msgid "無"
+msgstr ""
+
+#: src/cmd/remotes.rs
+msgid "設定檔中沒有遠端主機；用 `ertangle remotes add` 新增"
+msgstr ""
+
+#: src/cmd/remotes.rs
+msgid "自動連線"
+msgstr ""
+
+#: src/cmd/remotes.rs
+msgid "手動連線"
+msgstr ""
+
+#: src/cmd/remotes.rs
+msgid "token：{src}"
+msgstr ""
+
+#: src/cmd/remotes.rs
+msgid "已更新遠端主機 {name} ({addr})"
+msgstr ""
+
+#: src/cmd/remotes.rs
+msgid "已新增遠端主機 {name} ({addr})"
+msgstr ""
+
+#: src/cmd/remotes.rs
+msgid "設定檔中沒有遠端主機 {name}"
+msgstr ""
+
+#: src/cmd/remotes.rs
+msgid "已移除遠端主機 {name} (token 檔保留)"
 msgstr ""
 
 #: src/cmd/session.rs
@@ -3488,6 +3580,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs
 msgid "常用連接埠"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "同時寫入設定檔 (否則僅本次執行)"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs

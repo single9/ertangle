@@ -9,6 +9,7 @@ pub(crate) mod dev;
 pub(crate) mod export;
 pub(crate) mod helptext;
 pub(crate) mod outline;
+pub(crate) mod remotes;
 pub(crate) mod session;
 pub(crate) mod skill;
 pub(crate) mod task;

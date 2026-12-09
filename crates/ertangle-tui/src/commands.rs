@@ -2113,6 +2113,10 @@ pub(crate) fn arg_candidates(app: &App, input: &str) -> Option<(String, Vec<(Str
                 _ => Vec::new(),
             }
         }
+        // Name, address and token are free text; only the `--save` flag is worth completing.
+        "remotes" if !words.iter().any(|w| matches!(*w, "--save" | "-s")) => {
+            vec![("--save".into(), tr!("同時寫入設定檔 (否則僅本次執行)"))]
+        }
         "project" if words.len() == 1 => path_candidates(cur),
         "export" => path_candidates(cur),
         _ if words.is_empty() => subcommand_candidates(verb),

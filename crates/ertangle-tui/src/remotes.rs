@@ -155,29 +155,6 @@ pub(crate) fn validate_new_remote(
     Ok(())
 }
 
-/// Writes `token` to a private `tokens/<name>.token` file next to the config file at `config_path`.
-fn write_token_file(config_path: &Path, name: &str, token: &str) -> std::io::Result<PathBuf> {
-    use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let dir = config_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join("tokens");
-    std::fs::create_dir_all(&dir)?;
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-    let path = dir.join(format!("{name}.token"));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&path)?;
-    // `mode` only applies on creation; tighten a pre-existing file too.
-    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    writeln!(file, "{token}")?;
-    Ok(path)
-}
-
 /// Persist a remote to the global config at `config_path`; returns the token file written, if any.
 #[cfg(test)]
 pub(crate) fn persist_remote(
@@ -200,7 +177,7 @@ pub(crate) fn persist_remote_from(
 ) -> Result<Option<PathBuf>, String> {
     ertangle_daemon::config::validate_remote_entry(name, addr)?;
     let token_path = token
-        .map(|t| write_token_file(config_path, name, t))
+        .map(|t| ertangle_daemon::config::write_remote_token_file(config_path, name, t))
         .transpose()
         .map_err(|e| tr!("寫入 token 檔失敗：{e}", e = e))?;
     let mut cfg = base.unwrap_or(ertangle_daemon::config::RemoteHostCfg {

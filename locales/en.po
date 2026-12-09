@@ -228,6 +228,10 @@ msgid "stdio MCP server 模式 (供 agent 子處理程序設定為 MCP 工具)"
 msgstr "Run as a stdio MCP server (for agent child processes to use as an MCP tool)"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "token 內容 (會寫入私有 token 檔；但會出現在 process list，建議改用 --token-file)"
+msgstr "Token value (written to a private token file; it shows up in the process list, so prefer --token-file)"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "不阻止系統休眠 (覆寫設定檔 [power] keep_awake)"
 msgstr "Do not prevent system sleep (overrides [power] keep_awake in config)"
 
@@ -236,8 +240,20 @@ msgid "中斷正在執行的 turn"
 msgstr "Interrupt the turn that is running"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "主機名稱"
+msgstr "Host name"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "主機名稱 (不可含空白或路徑分隔字元，也不可為 local)"
+msgstr "Host name (no whitespace or path separators, and not `local`)"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "以前景方式執行 daemon"
 msgstr "Run the daemon in the foreground"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "位址，格式為 host:port"
+msgstr "Address in host:port form"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "依專案分組顯示成本統計"
@@ -270,6 +286,10 @@ msgstr "Share an important artifact (a file, PR link, test report, etc.)"
 #: src/cmd/helptext/help_strings.rs
 msgid "列出原始碼檔案或目錄的符號骨架與起訖行號 (Rust / TS / JS / Vue / C# / Python / Godot)"
 msgstr "List symbol outlines and line ranges for source files or directories (Rust / TS / JS / Vue / C# / Python / Godot)"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "列出已儲存的遠端主機"
+msgstr "List the saved remote hosts"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "列出所有 session"
@@ -356,6 +376,10 @@ msgid "啟動 TUI (預設行為)"
 msgstr "Start the TUI (default behavior)"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "啟動 TUI 時不自動連線 (之後可在 :remotes 面板手動連線)"
+msgstr "Do not connect automatically when the TUI starts (connect manually later in the :remotes panel)"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "啟動 Web 版 HTTP/WebSocket 介面 (例如 tailscale、127.0.0.1:7421 或 8080)"
 msgstr "Start Web version HTTP/WebSocket interface (e.g. tailscale, 127.0.0.1:7421 or 8080)"
 
@@ -386,6 +410,10 @@ msgstr "Run in a separate git worktree (M3)"
 #: src/cmd/helptext/help_strings.rs
 msgid "在背景啟動開發伺服器 (自動分配空閒連接埠並等待就緒)"
 msgstr "Start the dev server in the background (auto-assigns a free port and waits until ready)"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "在該主機建立新 session 時使用的工作目錄"
+msgstr "Working directory used for new sessions spawned on that host"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "執行期切換 session 的 model 與／或 effort (下一個回合起生效)"
@@ -477,6 +505,10 @@ msgid "從所有偵測到的目標移除 (若未偵測到則從全部移除)"
 msgstr "Remove from all detected targets (or all targets if none detected)"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "從既有檔案讀取 token (只記錄路徑)"
+msgstr "Read the token from an existing file (only the path is recorded)"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "從檔案讀取 token (權限需為 0600 或 0400；避免 token 出現在 process list)"
 msgstr "Read the token from a file (permissions must be 0600 or 0400; keeps the token out of the process list)"
 
@@ -484,9 +516,17 @@ msgstr "Read the token from a file (permissions must be 0600 or 0400; keeps the 
 msgid "從清單移除已結束的 session (有 worktree 分支時需已合併，或加 --force)"
 msgstr "Remove a finished session from the list (a worktree branch must be merged first, or add --force)"
 
+#: src/cmd/helptext/help_strings.rs
+msgid "從環境變數讀取 token (只記錄變數名稱)"
+msgstr "Read the token from an environment variable (only the variable name is recorded)"
+
 #: src/cmd/helptext/help_strings.rs src/main.rs
 msgid "從目前專案移除 (預設)"
 msgstr "Remove from the current project (default)"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "從設定檔移除遠端主機 (token 檔保留)"
+msgstr "Remove a remote host from the config (the token file is kept)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "快速檢查模式 (僅執行編譯／型別檢查，略過單元測試)"
@@ -539,6 +579,10 @@ msgstr "Reasoning effort: low / medium / high / xhigh / max (defaults to config.
 #: src/cmd/helptext/help_strings.rs
 msgid "收件者：session id、標籤 (例如 worker/b)、或 @id / @label"
 msgstr "Recipient: a session id, a label (e.g. worker/b), or @id / @label"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "新增或更新遠端主機 (未指定的欄位沿用既有設定)"
+msgstr "Add or update a remote host (unspecified fields keep their existing values)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "新狀態：todo / doing / done / blocked"
@@ -663,6 +707,10 @@ msgstr "Kind: code / pr / doc / test / run (default code)"
 #: src/cmd/helptext/help_strings.rs
 msgid "等待伺服器就緒的逾時秒數 (預設 25)"
 msgstr "Timeout in seconds while waiting for the server to become ready (default: 25)"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "管理設定檔中儲存的遠端主機 ([remotes])"
+msgstr "Manage the remote hosts saved in the config ([remotes])"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "管理非阻塞背景開發伺服器並自動分配獨立連接埠 (Vite / Node / ASP.NET Core / Rust)"
@@ -831,6 +879,50 @@ msgstr "Show information about the session named by the environment variable"
 #: src/cmd/helptext/help_strings.rs
 msgid "顯示遠端連線資訊 (Tailscale 位址、Token 路徑與連線指令)"
 msgstr "Show remote connection info (Tailscale IP, token path, and connection commands)"
+
+#: src/cmd/remotes.rs
+msgid "檔案 {path}"
+msgstr "file {path}"
+
+#: src/cmd/remotes.rs
+msgid "環境變數 {var}"
+msgstr "env var {var}"
+
+#: src/cmd/remotes.rs
+msgid "無"
+msgstr "none"
+
+#: src/cmd/remotes.rs
+msgid "設定檔中沒有遠端主機；用 `ertangle remotes add` 新增"
+msgstr "No remote hosts in the config; add one with `ertangle remotes add`"
+
+#: src/cmd/remotes.rs
+msgid "自動連線"
+msgstr "auto-connect"
+
+#: src/cmd/remotes.rs
+msgid "手動連線"
+msgstr "manual connect"
+
+#: src/cmd/remotes.rs
+msgid "token：{src}"
+msgstr "token: {src}"
+
+#: src/cmd/remotes.rs
+msgid "已更新遠端主機 {name} ({addr})"
+msgstr "Updated remote host {name} ({addr})"
+
+#: src/cmd/remotes.rs
+msgid "已新增遠端主機 {name} ({addr})"
+msgstr "Added remote host {name} ({addr})"
+
+#: src/cmd/remotes.rs
+msgid "設定檔中沒有遠端主機 {name}"
+msgstr "No remote host {name} in the config"
+
+#: src/cmd/remotes.rs
+msgid "已移除遠端主機 {name} (token 檔保留)"
+msgstr "Removed remote host {name} (token file kept)"
 
 #: src/cmd/session.rs
 msgid "{sid}  (非受管 session)"
@@ -3510,6 +3602,10 @@ msgstr "Default port"
 #: crates/ertangle-tui/src/commands.rs
 msgid "常用連接埠"
 msgstr "Common port"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "同時寫入設定檔 (否則僅本次執行)"
+msgstr "Also write to the config (otherwise this run only)"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "用法：:skill [install|uninstall|show] [claude|agents|codex|opencode|all]... [global|project]"

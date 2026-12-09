@@ -6351,6 +6351,7 @@ fn subcommand_candidates_complete_via_tab_and_hints() {
         (":queue c", "clear"),
         (":task-status bl", "blocked"),
         (":merge --dr", "--dry-run"),
+        (":remotes gpu 10.0.0.9:7420 --sa", "--save"),
     ] {
         let (_, cands) = crate::commands::arg_candidates(&app, input).unwrap();
         assert!(

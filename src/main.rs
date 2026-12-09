@@ -15,8 +15,44 @@ use std::path::PathBuf;
 mod cmd;
 use cmd::{
     bus::*, check::*, completions::*, cost::*, daemon::*, dev::*, export::*, outline::*,
-    session::*, skill::*, task::*, worktree::*,
+    remotes::*, session::*, skill::*, task::*, worktree::*,
 };
+
+#[derive(Subcommand)]
+enum RemotesAction {
+    /// 列出已儲存的遠端主機
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// 新增或更新遠端主機 (未指定的欄位沿用既有設定)
+    Add {
+        /// 主機名稱 (不可含空白或路徑分隔字元，也不可為 local)
+        name: String,
+        /// 位址，格式為 host:port
+        addr: String,
+        /// token 內容 (會寫入私有 token 檔；但會出現在 process list，建議改用 --token-file)
+        #[arg(long, conflicts_with_all = ["token_file", "token_env"])]
+        token: Option<String>,
+        /// 從既有檔案讀取 token (只記錄路徑)
+        #[arg(long, conflicts_with = "token_env")]
+        token_file: Option<std::path::PathBuf>,
+        /// 從環境變數讀取 token (只記錄變數名稱)
+        #[arg(long)]
+        token_env: Option<String>,
+        /// 啟動 TUI 時不自動連線 (之後可在 :remotes 面板手動連線)
+        #[arg(long)]
+        no_auto_connect: bool,
+        /// 在該主機建立新 session 時使用的工作目錄
+        #[arg(long)]
+        default_cwd: Option<String>,
+    },
+    /// 從設定檔移除遠端主機 (token 檔保留)
+    Remove {
+        /// 主機名稱
+        name: String,
+    },
+}
 
 #[derive(Parser)]
 #[command(
@@ -77,6 +113,11 @@ enum Cmd {
     RemoteInfo {
         #[arg(long)]
         json: bool,
+    },
+    /// 管理設定檔中儲存的遠端主機 ([remotes])
+    Remotes {
+        #[command(subcommand)]
+        action: RemotesAction,
     },
     /// stdio MCP server 模式 (供 agent 子處理程序設定為 MCP 工具)
     Mcp {
@@ -678,6 +719,27 @@ fn main() -> Result<()> {
             keep_awake_flag(keep_awake, no_keep_awake),
         ),
         Cmd::RemoteInfo { json } => cmd_remote_info(json),
+        Cmd::Remotes { action } => match action {
+            RemotesAction::List { json } => cmd_remotes_list(json),
+            RemotesAction::Add {
+                name,
+                addr,
+                token,
+                token_file,
+                token_env,
+                no_auto_connect,
+                default_cwd,
+            } => cmd_remotes_add(AddArgs {
+                name,
+                addr,
+                token,
+                token_file,
+                token_env,
+                no_auto_connect,
+                default_cwd,
+            }),
+            RemotesAction::Remove { name } => cmd_remotes_remove(&name),
+        },
         Cmd::Mcp { session, socket } => ertangle_daemon::mcp::run_with_socket(session, socket),
         Cmd::Whoami { session, json } => cmd_whoami(session, json),
         Cmd::Sessions { json } => cmd_sessions(json),

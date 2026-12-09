@@ -497,6 +497,34 @@ pub fn validate_remote_entry(name: &str, addr: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Writes `token` to a private `tokens/<name>.token` file (dir 0700, file 0600) next to the config
+/// file at `config_path`, and returns its path.
+pub fn write_remote_token_file(
+    config_path: &Path,
+    name: &str,
+    token: &str,
+) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let dir = config_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("tokens");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    let path = dir.join(format!("{name}.token"));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&path)?;
+    // `mode` only applies on creation; tighten a pre-existing file too.
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    writeln!(file, "{token}")?;
+    Ok(path)
+}
+
 /// Web companion configuration (`[web]`).
 /// Loaded from global config only for security; repo config overrides are not accepted.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
