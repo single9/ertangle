@@ -189,6 +189,8 @@ Press `:` to open the command line with `Tab` completion:
 - `:playbook [<name> <goal>]` — Launch a multi-agent team playbook; no args opens the picker (also `Space s b`)
 - `:export [path]` — Export the selected session (and its sub-session tree) as Markdown to `.ertangle/exports/<label>-<timestamp>.md` and copy it via OSC 52
 - `:exec <cmd>` (or `:sh`) — Execute a shell command in the session workspace directly (bypass agent; or type `!<cmd>`)
+- `:login <agent>` — Suspend the TUI and run the agent's native login flow (`claude /login`, `codex login`, `opencode auth login`, `copilot`, `agy`); auth badges refresh on exit. Local only.
+- `:shell [cmd]` / `:interactive [cmd]` — Suspend the TUI and open `$SHELL` (or run `cmd` via `$SHELL -c`); the TUI is restored on exit, including non-zero exit or Ctrl-C. Local only (rejected for remote daemons).
 - `:handoff <agent> [note]` — Hand over current session to another agent
 - `:resume [prompt]` — Reconnect to an exited session and continue dialogue
 - `:restart` — Re-execute daemon and automatically resume in-flight sessions

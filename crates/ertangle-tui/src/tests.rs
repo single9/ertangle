@@ -9814,3 +9814,97 @@ fn branch_cache_lookup_does_not_block_caller() {
     }
     assert_eq!(got.as_deref(), Some("feat"));
 }
+
+// ---- T141: suspend-TUI interactive passthrough ----
+
+#[test]
+fn t141_login_maps_builtin_agents_to_allowlisted_commands() {
+    use crate::passthrough::{login_command_for, parse_login};
+    assert_eq!(
+        login_command_for(&AgentKind::ClaudeCode),
+        Some(("claude", &["/login"][..]))
+    );
+    assert_eq!(
+        login_command_for(&AgentKind::Codex),
+        Some(("codex", &["login"][..]))
+    );
+    assert_eq!(
+        login_command_for(&AgentKind::OpenCode),
+        Some(("opencode", &["auth", "login"][..]))
+    );
+    assert_eq!(
+        login_command_for(&AgentKind::Copilot).map(|c| c.0),
+        Some("copilot")
+    );
+    assert_eq!(
+        login_command_for(&AgentKind::Antigravity).map(|c| c.0),
+        Some("agy")
+    );
+    assert_eq!(login_command_for(&AgentKind::Custom("evil".into())), None);
+
+    let cmd = parse_login("codex").unwrap();
+    assert_eq!(cmd.program, "codex");
+    assert_eq!(cmd.args, vec!["login".to_string()]);
+    assert!(cmd.refresh_auth);
+    // Aliases resolve through AgentKind::parse.
+    assert_eq!(parse_login("agy").unwrap().program, "agy");
+    assert!(parse_login("").is_err());
+    assert!(parse_login("rm -rf /").is_err());
+}
+
+#[test]
+fn t141_interactive_parsing_uses_shell_and_dash_c() {
+    use crate::passthrough::parse_interactive;
+    let bare = parse_interactive("  ", Some("/usr/bin/zsh"));
+    assert_eq!(bare.program, "/usr/bin/zsh");
+    assert!(bare.args.is_empty());
+    assert!(!bare.refresh_auth);
+
+    let with_cmd = parse_interactive("htop -d 5", Some("/bin/bash"));
+    assert_eq!(with_cmd.program, "/bin/bash");
+    assert_eq!(
+        with_cmd.args,
+        vec!["-c".to_string(), "htop -d 5".to_string()]
+    );
+
+    assert_eq!(parse_interactive("", None).program, "/bin/sh");
+    assert_eq!(parse_interactive("", Some("")).program, "/bin/sh");
+}
+
+#[test]
+fn t141_passthrough_blocked_on_remote() {
+    use crate::passthrough::passthrough_blocked;
+    assert!(!passthrough_blocked("local", false));
+    assert!(passthrough_blocked("gpu", false));
+    assert!(passthrough_blocked("local", true));
+}
+
+#[test]
+fn t141_commands_queue_or_reject_interactive_passthrough() {
+    let (mut w, _peer) = pair_writer();
+    let mut app = test_app();
+    // Remote host selected: both commands refuse and leave nothing queued.
+    app.active_host = "gpu".into();
+    crate::commands::execute_command(&mut app, &mut w, "login claude").unwrap();
+    assert!(app.pending_interactive.is_none());
+    assert!(app.status.contains(":login"));
+    crate::commands::execute_command(&mut app, &mut w, "shell").unwrap();
+    assert!(app.pending_interactive.is_none());
+
+    if ertangle_core::env_var_os("ERTANGLE_REMOTE").is_some() {
+        return;
+    }
+    app.active_host = "local".into();
+    crate::commands::execute_command(&mut app, &mut w, "login codex").unwrap();
+    let queued = app.pending_interactive.take().unwrap();
+    assert_eq!(queued.program, "codex");
+    assert!(queued.refresh_auth);
+
+    crate::commands::execute_command(&mut app, &mut w, "login nope").unwrap();
+    assert!(app.pending_interactive.is_none());
+
+    crate::commands::execute_command(&mut app, &mut w, "interactive vim notes.md").unwrap();
+    let queued = app.pending_interactive.take().unwrap();
+    assert_eq!(queued.args.last().map(String::as_str), Some("vim notes.md"));
+    assert!(!queued.refresh_auth);
+}

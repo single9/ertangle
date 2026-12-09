@@ -347,6 +347,18 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
         "exec",
         ertangle_core::tr_noop!("<命令>  在選取 session 的工作目錄執行 shell 命令 (亦可在輸入框打 !<命令>)"),
     ),
+    (
+        "login",
+        ertangle_core::tr_noop!("<agent>  暫停 TUI 並執行該 agent 的原生登入流程，結束後更新登入狀態 (僅限本機)"),
+    ),
+    (
+        "shell",
+        ertangle_core::tr_noop!("[命令]  暫停 TUI 並開啟 $SHELL (或執行互動式命令)，結束後回到 TUI (僅限本機)"),
+    ),
+    (
+        "interactive",
+        ertangle_core::tr_noop!("[命令]  同 :shell：暫停 TUI 執行前景互動式命令 (僅限本機)"),
+    ),
     ("quota", ertangle_core::tr_noop!("開啟額度面板：已安裝 agent 的各視窗用量與重置時間")),
     (
         "budget",
@@ -515,6 +527,8 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
 
     match verb.as_str() {
         "exec" | "sh" => exec_shell_command(app, writer, rest)?,
+        "login" => crate::passthrough::login_command(app, rest),
+        "shell" | "interactive" => crate::passthrough::interactive_command(app, rest),
         "help" | "h" | "?" => crate::help::open_help(app),
         "find" => crate::search::open(app, (!rest.is_empty()).then_some(rest)),
         "quota" => crate::quota::open(app),

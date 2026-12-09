@@ -392,6 +392,8 @@ pub(crate) struct App {
     pub(crate) grid_cache: std::collections::HashMap<SessionId, GridCellCache>,
     /// Pending external editor launch from Diff view: `(file_path, optional_line)` (T106).
     pub(crate) pending_editor: Option<(std::path::PathBuf, Option<usize>)>,
+    /// Pending foreground command (`:login` / `:shell` / `:interactive`) run with the TUI suspended (T141).
+    pub(crate) pending_interactive: Option<crate::passthrough::InteractiveCommand>,
     /// Notification config and state (T15).
     pub(crate) notify: crate::notify::Notifier,
     /// Tasks view: cursor (index in `tasks::visible_task_ids`) and list scroll offset.
@@ -558,6 +560,7 @@ impl App {
             grid_areas: Vec::new(),
             grid_cache: std::collections::HashMap::new(),
             pending_editor: None,
+            pending_interactive: None,
             notify: crate::notify::Notifier::from_cfg(&cfg.tui),
             task_cursor: 0,
             flow_cursor: 0,

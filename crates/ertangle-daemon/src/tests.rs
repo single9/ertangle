@@ -9266,3 +9266,18 @@ mod t128_project_bus_tests {
             .contains_key("ses_a"));
     }
 }
+
+#[test]
+fn refresh_auth_request_replies_ok() {
+    let shared = test_shared();
+    let (tx, rx) = client_channel(None);
+    shared.handle(&tx, Request::RefreshAuth);
+    let frame = rx.rx.try_recv().expect("RefreshAuth should reply");
+    assert!(matches!(frame, Frame::Ok { note: Some(_) }));
+    // Every probed agent must be reflected in the cached auth state afterwards.
+    let probed = ertangle_adapter::auth::probe_all_installed();
+    let inner = lock(&shared.inner);
+    for auth in probed {
+        assert!(inner.state.auth_statuses.contains_key(&auth.agent));
+    }
+}

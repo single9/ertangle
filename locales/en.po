@@ -2189,6 +2189,11 @@ msgstr "Review comment sent"
 msgid "遠端認證失敗：token 不符"
 msgstr "Remote authentication failed: token mismatch"
 
+#. Client may have disconnected before reading the reply.
+#: crates/ertangle-daemon/src/handlers/mod.rs
+msgid "已重新偵測登入狀態"
+msgstr "Re-probed login status"
+
 #: crates/ertangle-daemon/src/handlers/mod.rs
 msgid "daemon 關閉中"
 msgstr "daemon shutting down"
@@ -2719,6 +2724,18 @@ msgstr "Help panel: all keys and commands"
 #: crates/ertangle-tui/src/commands.rs
 msgid "<命令>  在選取 session 的工作目錄執行 shell 命令 (亦可在輸入框打 !<命令>)"
 msgstr "<command>  Run a shell command in the selected session's working directory (or type !<command> in the prompt)"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "<agent>  暫停 TUI 並執行該 agent 的原生登入流程，結束後更新登入狀態 (僅限本機)"
+msgstr "<agent>  Suspend the TUI and run the agent's native login flow, then refresh login status (local only)"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "[命令]  暫停 TUI 並開啟 $SHELL (或執行互動式命令)，結束後回到 TUI (僅限本機)"
+msgstr "[cmd]  Suspend the TUI and open $SHELL (or run an interactive command), returning to the TUI on exit (local only)"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "[命令]  同 :shell：暫停 TUI 執行前景互動式命令 (僅限本機)"
+msgstr "[cmd]  Same as :shell: suspend the TUI and run a foreground interactive command (local only)"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "開啟額度面板：已安裝 agent 的各視窗用量與重置時間"
@@ -4854,6 +4871,18 @@ msgstr "Notifications: notify_command is not set"
 msgid "通知命令執行失敗：{e}"
 msgstr "Notification command failed: {e}"
 
+#: crates/ertangle-tui/src/passthrough.rs
+msgid "不支援登入的 agent：{name}"
+msgstr "Login not supported for agent: {name}"
+
+#: crates/ertangle-tui/src/passthrough.rs
+msgid "用法：:login <claude|codex|opencode|copilot|antigravity>"
+msgstr "Usage: :login <claude|codex|opencode|copilot|antigravity>"
+
+#: crates/ertangle-tui/src/passthrough.rs
+msgid "遠端 daemon 連線不支援本機終端機互動 (:login / :shell)"
+msgstr "Local terminal passthrough (:login / :shell) is not available on remote daemon connections"
+
 #: crates/ertangle-tui/src/preview.rs
 msgid "無效的檔案連結：{url}"
 msgstr "Invalid file link: {url}"
@@ -5641,6 +5670,18 @@ msgstr "Cannot find connection for host {host}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "專案目錄不存在或不是目錄"
 msgstr "Project directory does not exist or is not a directory"
+
+#: crates/ertangle-tui/src/lib.rs
+msgid "已結束 {program}，回到 TUI"
+msgstr "{program} exited; back to the TUI"
+
+#: crates/ertangle-tui/src/lib.rs
+msgid "{program} 結束：{code}"
+msgstr "{program} exited: {code}"
+
+#: crates/ertangle-tui/src/lib.rs
+msgid "無法啟動 {program}：{e}"
+msgstr "Failed to start {program}: {e}"
 
 #: crates/ertangle-tui/src/lib.rs
 msgid "重連中"

@@ -499,6 +499,9 @@ pub enum Request {
         /// Agent kind (`claude`, `codex`, `opencode`, `antigravity`).
         kind: String,
     },
+    /// Re-probe local authentication status for all installed agents and broadcast
+    /// `Event::AuthUpdated` for any change (e.g. after a native `:login` flow).
+    RefreshAuth,
     /// Request the daemon to shut down.
     Shutdown,
     /// Request the daemon to restart with the same binary (re-exec); running sessions resume automatically.
@@ -691,6 +694,16 @@ mod tests {
         assert!(matches!(
             serde_json::from_str::<Request>(&json).unwrap(),
             Request::Restart
+        ));
+    }
+
+    #[test]
+    fn refresh_auth_request_serde_roundtrip() {
+        let json = serde_json::to_string(&Request::RefreshAuth).unwrap();
+        assert_eq!(json, r#"{"op":"refresh_auth"}"#);
+        assert!(matches!(
+            serde_json::from_str::<Request>(&json).unwrap(),
+            Request::RefreshAuth
         ));
     }
 
