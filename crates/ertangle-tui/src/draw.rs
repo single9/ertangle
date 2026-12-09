@@ -755,7 +755,9 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
     let p = &*p;
     let vis = p.visible();
     let is_resume = matches!(p.stage, crate::menu::PickStage::Resume);
+    let is_project = matches!(p.stage, crate::menu::PickStage::Project);
     let is_wide = is_resume
+        || is_project
         || matches!(
             p.stage,
             crate::menu::PickStage::ConfirmResumePrompt { .. }
@@ -832,6 +834,7 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
     let header_lines = if is_resume { 2 } else { 1 } + warn_h;
     let room = h.saturating_sub(header_lines + 2) as usize;
     let start = p.cursor.saturating_sub(room.saturating_sub(1));
+    let home = std::env::var("HOME").ok();
     for (i, (label, value)) in vis.iter().enumerate().skip(start).take(room) {
         let sel = i == p.cursor;
         let prefix = match &p.stage {
@@ -849,6 +852,23 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
             }
             _ => format!("{} ", if sel { "▸" } else { " " }),
         };
+        if let Some(row) = p.project_rows.get(value).filter(|_| is_project) {
+            // Inner width minus borders and the selection prefix.
+            let row_w = (w as usize).saturating_sub(2 + prefix.width());
+            let mut spans = vec![Span::raw(prefix)];
+            spans.extend(project_row_spans(row, row_w, home.as_deref()));
+            if sel {
+                spans = spans
+                    .into_iter()
+                    .map(|s| {
+                        let style = s.style.fg(Color::Black).bg(Color::Cyan);
+                        Span::styled(s.content, style)
+                    })
+                    .collect();
+            }
+            lines.push(Line::from(spans));
+            continue;
+        }
         lines.push(Line::from(Span::styled(
             format!("{prefix}{label}"),
             if sel {
@@ -925,6 +945,137 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
     app.picker_list_y = area.y + 1 + header_lines;
     app.picker_list_start = start;
     app.picker_list_rows = shown;
+}
+
+/// Display-column width of the name column in project picker rows.
+const PROJECT_NAME_W: usize = 24;
+/// Display-column width of the live/total count badge in project picker rows.
+const PROJECT_BADGE_W: usize = 13;
+
+/// Truncate `s` to `w` display columns (with `…`) and right-pad with spaces to exactly `w`.
+pub(crate) fn pad_width(s: &str, w: usize) -> String {
+    if w == 0 {
+        return String::new();
+    }
+    let mut out = crate::app::truncate_width(s, w);
+    let used = UnicodeWidthStr::width(out.as_str());
+    out.push_str(&" ".repeat(w.saturating_sub(used)));
+    out
+}
+
+/// Replace a leading `home` directory with `~` (e.g. `/home/u/dev/x` → `~/dev/x`).
+pub(crate) fn tilde_path(path: &str, home: Option<&str>) -> String {
+    let Some(home) = home
+        .map(|h| h.trim_end_matches('/'))
+        .filter(|h| !h.is_empty())
+    else {
+        return path.to_string();
+    };
+    match path.strip_prefix(home) {
+        Some("") => "~".to_string(),
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ => path.to_string(),
+    }
+}
+
+/// Shorten `s` to at most `max` display columns by replacing its middle with `…`,
+/// keeping both the head and the (usually more informative) tail.
+pub(crate) fn middle_truncate(s: &str, max: usize) -> String {
+    use unicode_width::UnicodeWidthChar;
+    if UnicodeWidthStr::width(s) <= max {
+        return s.to_string();
+    }
+    if max == 0 {
+        return String::new();
+    }
+    let budget = max.saturating_sub(1);
+    let head_budget = budget / 2;
+    let tail_budget = budget.saturating_sub(head_budget);
+    let mut head = String::new();
+    let mut used = 0usize;
+    for c in s.chars() {
+        let cw = c.width().unwrap_or(0);
+        if used.saturating_add(cw) > head_budget {
+            break;
+        }
+        used = used.saturating_add(cw);
+        head.push(c);
+    }
+    let mut tail: Vec<char> = Vec::new();
+    let mut used = 0usize;
+    for c in s.chars().rev() {
+        let cw = c.width().unwrap_or(0);
+        if used.saturating_add(cw) > tail_budget {
+            break;
+        }
+        used = used.saturating_add(cw);
+        tail.push(c);
+    }
+    let tail: String = tail.into_iter().rev().collect();
+    format!("{head}…{tail}")
+}
+
+/// Styled columns for one project picker row, fitted to `width` display columns:
+/// active mark, color dot, bold name, count badge, and a dimmed `~/`-shortened path.
+/// Column widths depend only on `width`, so rows with ASCII and CJK names align.
+pub(crate) fn project_row_spans(
+    row: &crate::menu::ProjectRow,
+    width: usize,
+    home: Option<&str>,
+) -> Vec<Span<'static>> {
+    // Fixed leading columns: "✓ " + "● ".
+    const LEAD_W: usize = 4;
+    let rest = width.saturating_sub(LEAD_W);
+    // Narrow terminals: keep the name readable first, then the badge, then the path.
+    let name_w = rest
+        .saturating_sub(PROJECT_BADGE_W + 1)
+        .clamp(rest.min(6), PROJECT_NAME_W);
+    let badge_w = rest.saturating_sub(name_w + 1).min(PROJECT_BADGE_W);
+    let path_w = rest.saturating_sub(name_w + 1 + badge_w + 1);
+
+    let all = row.path.is_empty();
+    let dot_color = if all {
+        Color::Cyan
+    } else {
+        crate::app::project_color(&row.path)
+    };
+    let mut name_style = Style::default().add_modifier(Modifier::BOLD);
+    if all {
+        name_style = name_style.fg(Color::Cyan);
+    }
+    let (badge, badge_style) = if row.live > 0 {
+        (
+            format!("{} live / {}", row.live, row.total),
+            Style::default().fg(Color::Green),
+        )
+    } else {
+        (
+            format!("({})", row.total),
+            Style::default().fg(Color::DarkGray),
+        )
+    };
+
+    let mut spans = vec![
+        Span::styled(
+            if row.active { "✓ " } else { "  " },
+            Style::default().fg(Color::Green),
+        ),
+        Span::styled("● ", Style::default().fg(dot_color)),
+        Span::styled(pad_width(&row.name, name_w), name_style),
+    ];
+    if badge_w > 0 {
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(pad_width(&badge, badge_w), badge_style));
+    }
+    if path_w > 0 && !all {
+        let path = middle_truncate(&tilde_path(&row.path, home), path_w);
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(
+            pad_width(&path, path_w),
+            Style::default().fg(Color::DarkGray),
+        ));
+    }
+    spans
 }
 
 /// Wrap text by display width (CJK counts as 2 columns); preserves existing newlines.

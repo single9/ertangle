@@ -610,6 +610,7 @@ fn start_directory_picker(app: &mut App, current: PathBuf) {
         loading: false,
         group_effort: false,
         variants: Default::default(),
+        project_rows: Default::default(),
         load_error: None,
     });
     app.mode = Mode::Pick;
@@ -638,6 +639,22 @@ pub(crate) struct Picker {
     /// and this maps each base to its available effort variants.
     pub group_effort: bool,
     pub variants: std::collections::HashMap<String, Vec<String>>,
+    /// Structured row data for `PickStage::Project`, keyed by item value, so the
+    /// renderer can lay out styled columns by display width instead of a flat label.
+    pub project_rows: std::collections::HashMap<String, ProjectRow>,
+}
+
+/// Column data for one `PickStage::Project` row (rendered by `draw::project_row_spans`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProjectRow {
+    /// Display name (`project_name()` or the localized "All Projects" label).
+    pub name: String,
+    /// Full project root path; empty for the "All Projects" row.
+    pub path: String,
+    pub live: usize,
+    pub total: usize,
+    /// Whether this row is the currently active scope.
+    pub active: bool,
 }
 
 /// Split ids like `base-medium` into `(base, effort)`; returns `None` if there is no effort suffix.
@@ -1015,6 +1032,7 @@ pub(crate) fn start_model_picker(app: &mut App) {
         loading: false,
         group_effort: matches!(kind, AgentKind::Antigravity),
         variants: Default::default(),
+        project_rows: Default::default(),
         load_error: None,
     };
     if matches!(
@@ -1080,6 +1098,7 @@ pub(crate) fn start_question_picker(app: &mut App, q: &ertangle_core::UserQuesti
         loading: false,
         group_effort: false,
         variants: Default::default(),
+        project_rows: Default::default(),
         load_error: None,
     };
     load_question(&mut picker, index);
@@ -1685,6 +1704,7 @@ pub(crate) fn start_spawn_picker(app: &mut App) {
         loading: false,
         group_effort: false,
         variants: Default::default(),
+        project_rows: Default::default(),
         load_error: None,
     });
     app.mode = Mode::Pick;
@@ -1717,6 +1737,7 @@ pub(crate) fn start_playbook_picker(app: &mut App) {
         loading: false,
         group_effort: false,
         variants: Default::default(),
+        project_rows: Default::default(),
         load_error: None,
     });
     app.mode = Mode::Pick;
@@ -1748,6 +1769,7 @@ pub(crate) fn start_skill_target_picker(
         loading: false,
         group_effort: false,
         variants: Default::default(),
+        project_rows: Default::default(),
         load_error: None,
     });
     app.mode = Mode::Pick;
@@ -1960,6 +1982,7 @@ pub(crate) fn start_resume_picker(app: &mut App) {
         loading: false,
         group_effort: false,
         variants: Default::default(),
+        project_rows: Default::default(),
         load_error: None,
     });
     app.mode = Mode::Pick;
@@ -2020,6 +2043,7 @@ pub(crate) fn start_confirm_resume_prompt(
         loading: false,
         group_effort: false,
         variants: Default::default(),
+        project_rows: Default::default(),
         load_error: None,
     });
     app.mode = Mode::Pick;
@@ -2101,6 +2125,7 @@ pub(crate) fn start_no_session_prompt(app: &mut App, text: String, attachments: 
         loading: false,
         group_effort: false,
         variants: Default::default(),
+        project_rows: Default::default(),
         load_error: None,
     });
     app.mode = Mode::Pick;
@@ -2140,40 +2165,48 @@ pub(crate) fn start_project_picker(app: &mut App) {
         }
     }
 
+    // Active projects (with live sessions) first; the sort is stable so recency order
+    // is preserved within each group.
+    rows.sort_by_key(|&(_, live, _)| live == 0);
     let (all_live, all_total) = rows
         .iter()
-        .fold((0, 0), |(l, t), &(_, live, total)| (l + live, t + total));
-    let counts = |live: usize, total: usize| {
-        if live > 0 {
-            format!("({live} live / {total})")
-        } else {
-            format!("({total})")
-        }
-    };
-    let mark = |active: bool| if active { "✓" } else { " " };
+        .fold((0usize, 0usize), |(l, t), &(_, live, total)| {
+            (l.saturating_add(live), t.saturating_add(total))
+        });
 
     let all_roots_refs: Vec<&str> = rows.iter().map(|(r, _, _)| r.as_str()).collect();
-    let mut items: Vec<(String, String)> = Vec::with_capacity(rows.len() + 1);
-    items.push((
-        format!(
-            "{} {:<16} {}",
-            mark(!app.scope_here),
-            tr!("全部專案"),
-            counts(all_live, all_total)
-        ),
+    let mut project_rows = std::collections::HashMap::with_capacity(rows.len().saturating_add(1));
+    project_rows.insert(
         ALL_PROJECTS_VALUE.to_string(),
-    ));
+        ProjectRow {
+            name: tr!("全部專案"),
+            path: String::new(),
+            live: all_live,
+            total: all_total,
+            active: !app.scope_here,
+        },
+    );
     for (r, live, total) in &rows {
-        let pname = crate::app::project_name(r, &all_roots_refs);
-        let active = app.scope_here && r == &app.home_project;
-        let label = format!(
-            "{} {:<16} {:<14} {r}",
-            mark(active),
-            pname,
-            counts(*live, *total)
+        project_rows.insert(
+            r.clone(),
+            ProjectRow {
+                name: crate::app::project_name(r, &all_roots_refs),
+                path: r.clone(),
+                live: *live,
+                total: *total,
+                active: app.scope_here && r == &app.home_project,
+            },
         );
-        items.push((label, r.clone()));
     }
+    // "All Projects" stays pinned at the top; labels are plain text used for
+    // filtering (name + path) and as a fallback when no structured row exists.
+    let items: Vec<(String, String)> = std::iter::once(ALL_PROJECTS_VALUE.to_string())
+        .chain(rows.iter().map(|(r, _, _)| r.clone()))
+        .filter_map(|value| {
+            let row = project_rows.get(&value)?;
+            Some((project_row_label(row), value))
+        })
+        .collect();
     let cursor = if app.scope_here {
         items
             .iter()
@@ -2198,9 +2231,26 @@ pub(crate) fn start_project_picker(app: &mut App) {
         loading: false,
         group_effort: false,
         variants: Default::default(),
+        project_rows,
         load_error: None,
     });
     app.mode = Mode::Pick;
+}
+
+/// Plain-text label for a project row: active mark, name, counts, and full path.
+/// Used for filtering and as an unstyled fallback; rendering uses `ProjectRow` directly.
+fn project_row_label(row: &ProjectRow) -> String {
+    let mark = if row.active { "✓" } else { " " };
+    let counts = if row.live > 0 {
+        format!("({} live / {})", row.live, row.total)
+    } else {
+        format!("({})", row.total)
+    };
+    if row.path.is_empty() {
+        format!("{mark} {} {counts}", row.name)
+    } else {
+        format!("{mark} {} {counts} {}", row.name, row.path)
+    }
 }
 
 /// Switch the view to "All Projects" scope and reset per-project view state.

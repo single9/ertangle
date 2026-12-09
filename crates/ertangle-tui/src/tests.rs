@@ -1174,6 +1174,7 @@ fn picker_filters_and_offers_default_model() {
         loading: false,
         group_effort: false,
         variants: Default::default(),
+        project_rows: Default::default(),
         load_error: None,
     };
     let vis = p.visible();
@@ -1297,6 +1298,7 @@ fn antigravity_models_are_grouped_by_base_name() {
         loading: true,
         group_effort: true,
         variants: Default::default(),
+        project_rows: Default::default(),
         load_error: None,
     };
     p.poll_pending();
@@ -1330,6 +1332,7 @@ fn model_query_problem_is_shown_in_picker() {
         loading: true,
         group_effort: true,
         variants: Default::default(),
+        project_rows: Default::default(),
         load_error: None,
     });
     app.mode = Mode::Pick;
@@ -9097,6 +9100,7 @@ fn model_picker(items: &[&str], filter: &str) -> crate::menu::Picker {
         loading: false,
         group_effort: false,
         variants: Default::default(),
+        project_rows: Default::default(),
         load_error: None,
     }
 }
@@ -9813,4 +9817,169 @@ fn branch_cache_lookup_does_not_block_caller() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert_eq!(got.as_deref(), Some("feat"));
+}
+
+fn t146_row(name: &str, path: &str, live: usize, total: usize) -> crate::menu::ProjectRow {
+    crate::menu::ProjectRow {
+        name: name.into(),
+        path: path.into(),
+        live,
+        total,
+        active: false,
+    }
+}
+
+/// Display-column offset where each span starts.
+fn t146_span_offsets(spans: &[ratatui::text::Span<'_>]) -> Vec<usize> {
+    let mut acc = 0usize;
+    spans
+        .iter()
+        .map(|s| {
+            let start = acc;
+            acc += UnicodeWidthStr::width(s.content.as_ref());
+            start
+        })
+        .collect()
+}
+
+#[test]
+fn t146_project_rows_align_mixed_ascii_and_cjk_names() {
+    let rows = [
+        t146_row("ertangle", "/home/u/dev/ertangle", 2, 5),
+        t146_row("全部專案中文名稱", "/home/u/dev/中文專案", 0, 3),
+        t146_row(
+            "2d-pixel-art-anitmation-extra-long",
+            "/mnt/disk/Development/2d-pixel-art-anitmation-extra-long",
+            0,
+            0,
+        ),
+    ];
+    for width in [90usize, 60] {
+        let lines: Vec<_> = rows
+            .iter()
+            .map(|r| crate::draw::project_row_spans(r, width, Some("/home/u")))
+            .collect();
+        let offsets: Vec<_> = lines.iter().map(|l| t146_span_offsets(l)).collect();
+        assert!(offsets.iter().all(|o| o == &offsets[0]), "{offsets:?}");
+        for l in &lines {
+            let total: usize = l
+                .iter()
+                .map(|s| UnicodeWidthStr::width(s.content.as_ref()))
+                .sum();
+            assert_eq!(total, width, "row fills exactly {width} columns: {l:?}");
+        }
+    }
+    let wide = crate::draw::project_row_spans(&rows[0], 90, Some("/home/u"));
+    let text: String = wide.iter().map(|s| s.content.as_ref()).collect();
+    assert!(
+        text.contains("2 live / 5") && text.contains("~/dev/ertangle"),
+        "{text}"
+    );
+    assert!(wide[2].style.add_modifier.contains(Modifier::BOLD));
+    assert_eq!(wide.last().unwrap().style.fg, Some(Color::DarkGray));
+    let inactive = crate::draw::project_row_spans(&rows[1], 90, None);
+    let text: String = inactive.iter().map(|s| s.content.as_ref()).collect();
+    assert!(text.contains("(3)") && !text.contains("live"), "{text}");
+}
+
+#[test]
+fn t146_project_rows_truncate_on_narrow_widths() {
+    let row = t146_row(
+        "很長的中文專案名稱很長的中文專案名稱",
+        "/mnt/disk/Development/very/deep/nested/path/project",
+        12,
+        34,
+    );
+    for width in 0..40usize {
+        let spans = crate::draw::project_row_spans(&row, width, None);
+        let total: usize = spans
+            .iter()
+            .map(|s| UnicodeWidthStr::width(s.content.as_ref()))
+            .sum();
+        assert!(total <= width.max(4), "width {width}: {total} {spans:?}");
+    }
+    assert_eq!(
+        crate::draw::middle_truncate("/mnt/disk/Development/project", 12),
+        "/mnt/…roject"
+    );
+    assert_eq!(crate::draw::middle_truncate("/a/b", 10), "/a/b");
+    assert_eq!(crate::draw::middle_truncate("/a/b/c", 0), "");
+    assert_eq!(
+        crate::draw::tilde_path("/home/u/dev/x", Some("/home/u/")),
+        "~/dev/x"
+    );
+    assert_eq!(
+        crate::draw::tilde_path("/home/user2/x", Some("/home/u")),
+        "/home/user2/x"
+    );
+
+    // Rendering the full picker in a tiny terminal must not panic or overflow.
+    let mut app = many_projects_app(3);
+    crate::menu::start_project_picker(&mut app);
+    let _ = render_size(&mut app, 24, 12);
+    let (_, text) = render_size(&mut app, 120, 40);
+    assert!(text.contains("● "), "styled project rows: {text}");
+    assert_eq!(app.picker_area.width, 96, "project picker uses wide modal");
+}
+
+#[test]
+fn t146_project_picker_orders_active_first_and_filters_name_and_path() {
+    let mut app = many_projects_app(2);
+    app.scope_here = false;
+    // Inactive roots come from archived sessions (no live sessions).
+    let template = app.state.sessions.get("ses_p01").unwrap().clone();
+    for (i, cwd) in ["/work/idle_zz", "/data/中文庫"].iter().enumerate() {
+        let mut s = template.clone();
+        s.id = format!("ses_arch{i}");
+        s.cwd = (*cwd).into();
+        app.state.archived_sessions.insert(s.id.clone(), s);
+    }
+    crate::menu::start_project_picker(&mut app);
+    let p = app.picker.as_ref().unwrap();
+    let values: Vec<&str> = p.items.iter().map(|(_, v)| v.as_str()).collect();
+    assert_eq!(values.first(), Some(&crate::menu::ALL_PROJECTS_VALUE));
+    let pos = |v: &str| values.iter().position(|x| *x == v).unwrap();
+    let last_live = pos("/work/p01").max(pos("/work/p02"));
+    assert!(
+        last_live < pos("/work/idle_zz") && last_live < pos("/data/中文庫"),
+        "{values:?}"
+    );
+    assert_eq!(p.project_rows.get("/work/p01").map(|r| r.live), Some(1));
+
+    let (mut w, _peer) = pair_writer();
+    for c in "中文庫".chars() {
+        key(&mut app, &mut w, KeyCode::Char(c));
+    }
+    let vis: Vec<String> = app
+        .picker
+        .as_ref()
+        .unwrap()
+        .visible()
+        .iter()
+        .map(|(_, v)| v.clone())
+        .collect();
+    assert_eq!(
+        vis.first().map(String::as_str),
+        Some("/data/中文庫"),
+        "name match: {vis:?}"
+    );
+    key(&mut app, &mut w, KeyCode::Esc);
+
+    crate::menu::start_project_picker(&mut app);
+    for c in "data".chars() {
+        key(&mut app, &mut w, KeyCode::Char(c));
+    }
+    let vis: Vec<String> = app
+        .picker
+        .as_ref()
+        .unwrap()
+        .visible()
+        .iter()
+        .map(|(_, v)| v.clone())
+        .collect();
+    assert_eq!(
+        vis.first().map(String::as_str),
+        Some("/data/中文庫"),
+        "path match: {vis:?}"
+    );
 }
