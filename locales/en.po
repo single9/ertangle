@@ -2569,15 +2569,31 @@ msgstr "forwarded to host {h}"
 msgid "跨主機訊息速率超過上限 (來源 '{h}'，每分鐘 {n} 則)"
 msgstr "Cross-host rate limit exceeded (origin '{h}', {n} per minute)"
 
-#: crates/ertangle-daemon/src/xhost.rs
+#: crates/ertangle-daemon/src/xhost_pool.rs
+msgid "主機 '{h}' 未在時限內回覆 (timed_out)"
+msgstr "Host '{h}' did not answer in time (timed_out)"
+
+#: crates/ertangle-daemon/src/xhost_pool.rs
 msgid "主機 '{h}' 無法連線，訊息未送達 (不排隊、不重試): {e}"
 msgstr "Host '{h}' is unreachable; message not delivered (no queueing, no retry): {e}"
 
-#: crates/ertangle-daemon/src/xhost.rs
-msgid "主機 '{h}' 已斷線，未收到確認 (timed_out，不自動重試)"
-msgstr "Host '{h}' disconnected before acknowledging (timed_out, no automatic retry)"
+#: crates/ertangle-daemon/src/xhost_pool.rs
+msgid "主機 '{h}' 已斷線 (timed_out，不自動重試): {r}"
+msgstr "Host '{h}' disconnected (timed_out, no automatic retry): {r}"
 
-#: crates/ertangle-daemon/src/xhost.rs
+#: crates/ertangle-daemon/src/xhost_pool.rs
+msgid "{r}；約 {s} 秒後重試連線"
+msgstr "{r}; reconnecting in about {s} s"
+
+#: crates/ertangle-daemon/src/xhost_pool.rs
+msgid "對端關閉連線"
+msgstr "Peer closed the connection"
+
+#: crates/ertangle-daemon/src/xhost_pool.rs
+msgid "心跳逾時"
+msgstr "Heartbeat timed out"
+
+#: crates/ertangle-daemon/src/xhost_pool.rs
 msgid "主機 '{h}' 拒絕: {m}"
 msgstr "Host '{h}' rejected: {m}"
 
@@ -6140,6 +6156,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "主機 '{h}' 已斷線，未收到確認 (timed_out，不自動重試)"
+#~ msgstr "Host '{h}' disconnected before acknowledging (timed_out, no automatic retry)"
 
 #~ msgid " spawn → {target} · role={role} · worktree={worktree} · 權限={permission} · Ctrl-T worktree · Ctrl-R role · Ctrl-E 權限 · Ctrl-F effort "
 #~ msgstr " spawn → {target} · role={role} · worktree={worktree} · permission={permission} · Ctrl-T worktree · Ctrl-R role · Ctrl-E permission · Ctrl-F effort "

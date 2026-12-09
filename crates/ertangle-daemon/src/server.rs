@@ -73,7 +73,14 @@ pub(crate) fn handle_conn(
                 if let Request::Hello { client, .. } = &req {
                     relay_only |= client == crate::xhost::RELAY_CLIENT;
                 }
-                if relay_only && !matches!(req, Request::Hello { .. } | Request::BusRelay { .. }) {
+                if relay_only
+                    && !matches!(
+                        req,
+                        Request::Hello { .. }
+                            | Request::BusRelay { .. }
+                            | Request::RelayPing { .. }
+                    )
+                {
                     let _ = tx.send(Frame::error(tr!("跨主機轉送連線僅允許轉送訊息")));
                     continue;
                 }

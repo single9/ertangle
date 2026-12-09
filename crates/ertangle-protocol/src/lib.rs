@@ -343,6 +343,14 @@ pub enum Request {
         /// Hop count; the receiver drops the message above `[cross_host].max_hops`.
         #[serde(default)]
         hops: u32,
+        /// Request id (T152b): the receiver answers with `Frame::RelayAck` carrying the same id so
+        /// replies can be multiplexed on one long-lived connection. Absent = legacy `Ok`/`Error`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req_id: Option<String>,
+    },
+    /// Heartbeat on a relay connection (T152b); answered with `Frame::RelayAck { ok: true }`.
+    RelayPing {
+        req_id: String,
     },
     /// Read a session's inbox (by default unread only, advancing the cursor).
     BusInbox {
@@ -599,6 +607,13 @@ pub enum Frame {
     },
     Error {
         message: String,
+    },
+    /// Answer to a `BusRelay` / `RelayPing` that carried a request id (T152b).
+    RelayAck {
+        req_id: String,
+        ok: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
     /// Reply to `ListModels`: empty `id` means "use config default".
     Models {

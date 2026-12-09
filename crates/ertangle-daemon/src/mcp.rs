@@ -1317,11 +1317,26 @@ where
                 Frame::Messages {
                     mut messages,
                     timed_out,
-                } => Ok(json!({
-                    "question_id": qid,
-                    "reply": messages.pop(),
-                    "timed_out": timed_out
-                })),
+                } => {
+                    let reply = messages.pop();
+                    // A dropped cross-host connection surfaces as a synthetic message (T152b).
+                    if let Some(m) = reply
+                        .as_ref()
+                        .filter(|m| m.from == crate::xhost::XHOST_SYSTEM_SENDER)
+                    {
+                        return Ok(json!({
+                            "question_id": qid,
+                            "reply": Value::Null,
+                            "timed_out": true,
+                            "reason": m.body
+                        }));
+                    }
+                    Ok(json!({
+                        "question_id": qid,
+                        "reply": reply,
+                        "timed_out": timed_out
+                    }))
+                }
                 other => bail!("unexpected response: {other:?}"),
             }
         }

@@ -2,7 +2,7 @@
 
 Priority: P2 / Depends on: T152
 
-Status: ready-for-agent
+Status: done
 
 設計見 [cross-host-collaboration.md](../research/cross-host-collaboration.md)。T152 目前每則訊息各開一次連線，無法偵測 `ask` 等待期間的斷線，也不適合 T153 的大量區塊往返。
 

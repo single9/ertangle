@@ -2551,15 +2551,31 @@ msgstr ""
 msgid "跨主機訊息速率超過上限 (來源 '{h}'，每分鐘 {n} 則)"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost.rs
+#: crates/ertangle-daemon/src/xhost_pool.rs
+msgid "主機 '{h}' 未在時限內回覆 (timed_out)"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_pool.rs
 msgid "主機 '{h}' 無法連線，訊息未送達 (不排隊、不重試): {e}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost.rs
-msgid "主機 '{h}' 已斷線，未收到確認 (timed_out，不自動重試)"
+#: crates/ertangle-daemon/src/xhost_pool.rs
+msgid "主機 '{h}' 已斷線 (timed_out，不自動重試): {r}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost.rs
+#: crates/ertangle-daemon/src/xhost_pool.rs
+msgid "{r}；約 {s} 秒後重試連線"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_pool.rs
+msgid "對端關閉連線"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_pool.rs
+msgid "心跳逾時"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_pool.rs crates/ertangle-daemon/src/xhost_pool.rs
 msgid "主機 '{h}' 拒絕: {m}"
 msgstr ""
 

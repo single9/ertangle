@@ -314,6 +314,7 @@ CLI 內部直接打 daemon 的 control socket，零額外成本。
 - 接收端以 `[cross_host].allow_projects` 檢查，預設拒絕。
 - 轉送連線 (`Hello.client = "xhost-relay"`) 只接受 `BusRelay`，其他請求 (spawn、核准等) 一律拒絕，遠端來源無法建立 session 或核准權限。
 - 離線立即失敗，不排隊、不自動重試；跨主機 `ertangle_ask` 沿用 60 秒逾時，投遞失敗回傳 `timed_out` 並附 `reason`。
+- 長連線與多工 (T152b)：每個已登記遠端主機由 daemon 管理一條復用的長連線 (`xhost_pool.rs`)，請求以 `req_id` 區分，接收端以 `RelayAck` 回覆 (訊息、`ask` 回覆與日後的傳輸區塊共用同一條連線)。每 15 秒閒置送 `RelayPing` 心跳，10 秒無回應即判定斷線並以 1 秒起、上限 30 秒的指數退避自動重連；退避期間的傳送立即失敗。斷線時進行中的請求與 `ask` 立即失敗 (`timed_out` 並註明原因)，不等 60 秒逾時；回覆中收到未知 `req_id` 會被忽略並記錄。位址或 token 變更時重建連線，daemon 結束時連線與管理執行緒一併關閉。速率限制與迴圈偵測仍在傳送前檢查，不因復用連線而繞過。
 - 迴圈與流量：訊息帶跳數 (回覆已轉送訊息時加一)，超過 `max_hops` 即丟棄並回報；每個遠端主機每分鐘 `rate_limit_per_min` 則，收發兩端各自限制。
 - 任務以 `task@host` 引用，各 daemon 的任務板互不共用。
 

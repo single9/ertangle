@@ -267,6 +267,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             id,
             reply_to,
             hops,
+            req_id,
         } => shared.handle_bus_relay(
             reply,
             crate::xhost::RelayMsg {
@@ -279,8 +280,16 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
                 id,
                 reply_to,
                 hops,
+                req_id,
             },
         ),
+        Request::RelayPing { req_id } => {
+            let _ = reply.send(Frame::RelayAck {
+                req_id,
+                ok: true,
+                message: None,
+            });
+        }
         Request::BusInbox {
             session,
             unread_only,

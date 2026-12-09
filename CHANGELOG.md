@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 - *(tui)* Group multi-host sidebar by project (`@host` on remote headers, one-line stubs for offline/empty hosts), split Ended into per-host sub-folds, list all hosts' projects in the project picker, and spawn with project root `cwd` from project headers (T149)
 - *(daemon)* Add `[cross_host]` project map and receive allowlist (default deny), `project@host:target` parsing limited to registered `[remotes]` hosts, and a root-commit hint that is never auto-applied; routing unchanged (T151)
 - *(daemon)* Forward `project@host:target` messages and `ertangle_ask` to remote daemons over the `--remote` + token channel with receiver allowlist, relay-only connections (no spawn/approve), hop-count loop detection, per-remote rate limiting, and fail-fast offline handling (T152)
+- *(daemon)* Replace per-message cross-host connections with one pooled long-lived relay connection per remote host, multiplexed by request id (`RelayAck`), with heartbeat, exponential-backoff reconnect, and immediate `timed_out` + reason for in-flight asks on disconnect (T152b)
 
 ### 🐛 Bug Fixes
 

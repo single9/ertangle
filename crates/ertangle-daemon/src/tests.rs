@@ -9541,9 +9541,103 @@ fn xhost_loop_is_dropped_when_hops_exceed_limit() {
             id: "msg_loop".into(),
             reply_to: None,
             hops: 3,
+            req_id: None,
         },
     );
     assert!(err_text(rx.next().unwrap()).contains("迴圈"));
+}
+
+fn xhost_conn(p: &XHostPair) -> Arc<crate::xhost_pool::HostConn> {
+    p.sender
+        .xhost_conn_for_test("gpu")
+        .expect("pooled connection")
+}
+
+#[test]
+fn xhost_many_messages_use_one_connection() {
+    let p = xhost_pair(true, None, None);
+    for _ in 0..5 {
+        assert!(matches!(
+            xsend(&p.sender, "api@gpu", "peer", None),
+            Frame::Ok { .. }
+        ));
+    }
+    assert_eq!(xhost_conn(&p).connects(), 1);
+}
+
+#[test]
+fn xhost_disconnect_fails_in_flight_ask_immediately_and_reconnect_works() {
+    let p = xhost_pair(true, None, None);
+    p.sender.xhost.lock().unwrap().timing = Some(crate::xhost_pool::Timing {
+        backoff_base: Duration::from_millis(50),
+        ..Default::default()
+    });
+    add_session(
+        &p.sender,
+        "ses_asker",
+        "asker",
+        SessionStatus::Idle,
+        MockCtl::default().as_ctl(),
+        &temp_cwd(),
+    );
+    // The ask itself: a Question the receiver never answers.
+    let (tx, mut rx) = client_channel(None);
+    p.sender.handle_bus_send(
+        &tx,
+        crate::bus::BusSendParams {
+            from: Some("ses_asker".into()),
+            to: Target::Direct("peer".into()),
+            kind: MsgKind::Question,
+            body: "q?".into(),
+            reply_to: None,
+            project: Some("api@gpu".into()),
+        },
+    );
+    let Frame::Ok { note: Some(n) } = rx.next().unwrap() else {
+        panic!("ask not sent");
+    };
+    let qid = n.split_whitespace().nth(1).unwrap().to_string();
+    // Waiter is blocked for up to a minute, then the link drops.
+    let (wtx, mut wrx) = client_channel(None);
+    p.sender.handle_bus_wait(
+        &wtx,
+        "ses_asker".into(),
+        None,
+        Some(qid.clone()),
+        60_000,
+        None,
+    );
+    let t0 = std::time::Instant::now();
+    xhost_conn(&p).kill_for_test();
+    let Frame::Messages { messages, .. } = wrx.next().unwrap() else {
+        panic!("expected Messages");
+    };
+    assert!(t0.elapsed() < Duration::from_secs(5));
+    assert_eq!(messages[0].from, crate::xhost::XHOST_SYSTEM_SENDER);
+    assert!(
+        messages[0].body.contains("timed_out"),
+        "{}",
+        messages[0].body
+    );
+    // A wait registered after the drop learns the same thing at once.
+    let (w2, mut r2) = client_channel(None);
+    p.sender
+        .handle_bus_wait(&w2, "ses_asker".into(), None, Some(qid), 60_000, None);
+    let Frame::Messages { messages, .. } = r2.next().unwrap() else {
+        panic!("expected Messages");
+    };
+    assert_eq!(messages[0].from, crate::xhost::XHOST_SYSTEM_SENDER);
+    // After the backoff the connection comes back and messages flow again.
+    let mut ok = false;
+    for _ in 0..100 {
+        if matches!(xsend(&p.sender, "api@gpu", "peer", None), Frame::Ok { .. }) {
+            ok = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(ok, "did not reconnect");
+    assert_eq!(xhost_conn(&p).connects(), 2);
 }
 
 #[test]
@@ -9578,6 +9672,7 @@ fn xhost_receiver_rate_limit_applies_per_origin() {
                 id: id.into(),
                 reply_to: None,
                 hops: 1,
+                req_id: None,
             },
         );
         rx.next().unwrap()

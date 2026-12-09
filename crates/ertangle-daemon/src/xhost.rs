@@ -4,17 +4,16 @@
 //! behavior is unchanged. Defaults deny everything; the root-commit hash is a hint, never applied.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Duration;
 
 use crate::config::{Config, CrossHostCfg, RemoteHostCfg};
-use crate::{lock, ClientTx, ConnStream, Shared};
+use crate::xhost_pool::{HostConn, OnDown, Timing};
+use crate::{lock, ClientTx, Shared};
+use ertangle_core::BusMessage;
 use ertangle_core::{new_id, now_millis, MsgId, MsgKind, SessionId, Target};
-use ertangle_protocol::{decode_line, encode_line, Frame, Request};
-use std::io::{BufRead, BufReader, Write};
+use ertangle_protocol::{Frame, Request};
 use tr::tr;
 
 /// `Hello.client` value that marks a relay-only connection (may send nothing but `BusRelay`).
@@ -189,8 +188,12 @@ pub fn root_commit_hint(local: Option<&str>, remote: Option<&str>) -> bool {
 // Message forwarding (T152)
 // ---------------------------------------------------------------------------
 
-/// Connect / IO timeout for one relay attempt; an unreachable host fails fast instead of queueing.
-const RELAY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Sender name of the synthetic message that fails an in-flight cross-host `ask` (T152b).
+pub(crate) const XHOST_SYSTEM_SENDER: &str = "xhost";
+/// How many failed asks are remembered so a late `BusWait` still learns why it will never be answered.
+const FAILED_ASK_MEMORY: usize = 256;
+/// Pending asks older than this can no longer be waited on (matches the maximum wait).
+const PENDING_ASK_TTL_MS: u64 = 10 * 60 * 1000;
 /// How many message-id -> hop entries the receiver remembers (for reply hop counting).
 const HOP_MEMORY: usize = 2048;
 
@@ -227,6 +230,15 @@ pub(crate) struct Runtime {
     recv_rl: RateLimiter,
     hops: HashMap<String, u32>,
     hop_order: VecDeque<String>,
+    /// One managed long-lived connection per remote host (T152b).
+    pool: HashMap<String, Arc<HostConn>>,
+    /// Test hook: connection timing override.
+    pub(crate) timing: Option<Timing>,
+    /// Asks sent to a host whose reply has not arrived: question id -> (host, sent at ms).
+    pending_asks: HashMap<String, (String, u64)>,
+    /// Asks failed by a disconnect: question id -> reason (bounded by `FAILED_ASK_MEMORY`).
+    failed_asks: HashMap<String, String>,
+    failed_order: VecDeque<String>,
 }
 
 impl Runtime {
@@ -258,6 +270,22 @@ pub(crate) struct RelayMsg {
     pub(crate) id: MsgId,
     pub(crate) reply_to: Option<MsgId>,
     pub(crate) hops: u32,
+    /// Present on multiplexed connections: answer with `Frame::RelayAck` carrying this id.
+    pub(crate) req_id: Option<String>,
+}
+
+/// Synthetic message delivered to a waiter whose cross-host ask was failed by a disconnect.
+fn ask_failure_message(session: &str, reply_to: &str, reason: &str) -> BusMessage {
+    BusMessage {
+        id: new_id("msg"),
+        from: XHOST_SYSTEM_SENDER.to_string(),
+        to: Target::Direct(session.to_string()),
+        kind: MsgKind::Status,
+        body: reason.to_string(),
+        reply_to: Some(reply_to.to_string()),
+        ts: now_millis(),
+        project_root: None,
+    }
 }
 
 /// Returns the cross-host address when `project` (from `parse_scoped`) names a registered remote.
@@ -299,7 +327,7 @@ impl Shared {
     /// Sender side: forwards one message to the remote daemon and returns its id and a note.
     /// Offline hosts fail immediately; nothing is queued or retried.
     pub(crate) fn send_cross(
-        &self,
+        self: &Arc<Self>,
         from: Option<SessionId>,
         to: &Target,
         kind: MsgKind,
@@ -358,24 +386,116 @@ impl Shared {
             (label, hops)
         };
         let id = new_id("msg");
-        let req = Request::BusRelay {
-            origin_host: cfg.cross_host.local_host_name(),
+        let origin_host = cfg.cross_host.local_host_name();
+        let is_ask = matches!(kind, MsgKind::Question);
+        let conn = self.host_conn(&addr.host, remote);
+        // Registered before sending so a disconnect during the request still fails the ask.
+        if is_ask {
+            let now = now_millis();
+            let mut rt = lock(&self.xhost);
+            rt.pending_asks
+                .retain(|_, (_, at)| now.saturating_sub(*at) < PENDING_ASK_TTL_MS);
+            rt.pending_asks.insert(id.clone(), (addr.host.clone(), now));
+        }
+        let sent_id = id.clone();
+        let sent = conn.request(move |req_id| Request::BusRelay {
+            origin_host,
             from: from_label,
             project_root: remote_root,
             to: to.clone(),
             kind,
             body,
-            id: id.clone(),
+            id: sent_id,
             reply_to,
             hops,
-        };
-        relay_request(&addr.host, remote, &req)?;
+            req_id: Some(req_id),
+        });
+        if let Err(e) = sent {
+            lock(&self.xhost).pending_asks.remove(&id);
+            return Err(e);
+        }
         Ok((id, tr!("已轉送至主機 {h}", h = addr.host)))
+    }
+
+    /// The pooled connection for `host`, (re)created when absent or when its address or token changed.
+    fn host_conn(self: &Arc<Self>, host: &str, remote: &RemoteHostCfg) -> Arc<HostConn> {
+        let token = remote.resolve_token();
+        let mut rt = lock(&self.xhost);
+        if let Some(c) = rt.pool.get(host) {
+            if c.same_target(&remote.addr, token.as_deref()) {
+                return c.clone();
+            }
+        }
+        let weak = Arc::downgrade(self);
+        let name = host.to_string();
+        let on_down: OnDown = Arc::new(move |reason| {
+            if let Some(shared) = weak.upgrade() {
+                shared.fail_pending_asks(&name, reason);
+            }
+        });
+        let timing = rt.timing.unwrap_or_default();
+        let conn = Arc::new(HostConn::spawn(host, &remote.addr, token, timing, on_down));
+        rt.pool.insert(host.to_string(), conn.clone());
+        conn
+    }
+
+    #[cfg(test)]
+    pub(crate) fn xhost_conn_for_test(&self, host: &str) -> Option<Arc<HostConn>> {
+        lock(&self.xhost).pool.get(host).cloned()
+    }
+
+    /// Fails every in-flight ask to `host` at once: its waiter gets a synthetic message that
+    /// `ertangle_ask` turns into `timed_out` plus the reason (T152b).
+    pub(crate) fn fail_pending_asks(&self, host: &str, reason: &str) {
+        let ids: Vec<String> = {
+            let mut rt = lock(&self.xhost);
+            let ids: Vec<String> = rt
+                .pending_asks
+                .iter()
+                .filter(|(_, (h, _))| h == host)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in &ids {
+                rt.pending_asks.remove(id);
+                rt.failed_asks.insert(id.clone(), reason.to_string());
+                rt.failed_order.push_back(id.clone());
+            }
+            while rt.failed_order.len() > FAILED_ASK_MEMORY {
+                if let Some(old) = rt.failed_order.pop_front() {
+                    rt.failed_asks.remove(&old);
+                }
+            }
+            ids
+        };
+        if ids.is_empty() {
+            return;
+        }
+        let mut inner = lock(&self.inner);
+        let waiters = std::mem::take(&mut inner.waiters);
+        for w in waiters {
+            match w.reply_to.as_deref().filter(|r| ids.iter().any(|i| i == r)) {
+                Some(id) => {
+                    // Waiter may have timed out already.
+                    let _ = w.tx.send(ask_failure_message(&w.session, id, reason));
+                }
+                None => inner.waiters.push(w),
+            }
+        }
+    }
+
+    /// Synthetic failure message when `reply_to` names an ask that a disconnect already failed.
+    pub(crate) fn failed_ask_message(&self, session: &str, reply_to: &str) -> Option<BusMessage> {
+        let rt = lock(&self.xhost);
+        rt.failed_asks
+            .get(reply_to)
+            .map(|reason| ask_failure_message(session, reply_to, reason))
     }
 
     /// Receiver side of [`Request::BusRelay`]: allowlist, loop and rate checks, then local delivery.
     pub(crate) fn handle_bus_relay(self: &Arc<Self>, reply: &ClientTx, m: RelayMsg) {
         let cfg = self.xhost_config();
+        let m_req_id = m.req_id.clone();
+        let reply_to = m.reply_to.clone();
         let result = (|| -> std::result::Result<MsgId, String> {
             cfg.cross_host
                 .check_receive(&m.project_root)
@@ -408,74 +528,30 @@ impl Shared {
                 Some(m.project_root),
                 Some(m.id),
             )?;
-            lock(&self.xhost).remember_hops(&id, m.hops);
+            {
+                let mut rt = lock(&self.xhost);
+                rt.remember_hops(&id, m.hops);
+                if let Some(r) = reply_to.as_deref() {
+                    rt.pending_asks.remove(r); // the awaited answer arrived
+                }
+            }
             Ok(id)
         })();
-        let _ = reply.send(match result {
-            Ok(id) => Frame::ok_note(tr!("已送出訊息 {msg_id}", msg_id = id)),
-            Err(e) => Frame::error(e),
-        });
-    }
-}
-
-/// Connects to `remote` with its token, sends `req` on a relay-only connection and waits for the verdict.
-fn relay_request(
-    host: &str,
-    remote: &RemoteHostCfg,
-    req: &Request,
-) -> std::result::Result<(), String> {
-    let offline = |e: &dyn std::fmt::Display| {
-        tr!(
-            "主機 '{h}' 無法連線，訊息未送達 (不排隊、不重試): {e}",
-            h = host,
-            e = e
-        )
-    };
-    let sock = remote
-        .addr
-        .trim()
-        .to_socket_addrs()
-        .map_err(|e| offline(&e))?
-        .next()
-        .ok_or_else(|| offline(&"no address"))?;
-    let tcp = TcpStream::connect_timeout(&sock, RELAY_TIMEOUT).map_err(|e| offline(&e))?;
-    let _ = tcp.set_read_timeout(Some(RELAY_TIMEOUT));
-    let _ = tcp.set_write_timeout(Some(RELAY_TIMEOUT));
-    let mut writer = ConnStream::Tcp(tcp);
-    let reader_half = writer.try_clone().map_err(|e| offline(&e))?;
-    let mut reader = BufReader::new(reader_half);
-    let hello = Request::Hello {
-        client: RELAY_CLIENT.into(),
-        since: None,
-        token: remote.resolve_token(),
-        epoch: None,
-    };
-    for r in [&hello, req] {
-        let line = encode_line(r).map_err(|e| e.to_string())?;
-        writer
-            .write_all(line.as_bytes())
-            .and_then(|()| writer.flush())
-            .map_err(|e| offline(&e))?;
-    }
-    let mut line = String::new();
-    loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => {
-                return Err(tr!(
-                    "主機 '{h}' 已斷線，未收到確認 (timed_out，不自動重試)",
-                    h = host
-                ))
-            }
-            Ok(_) => {}
-        }
-        match decode_line::<Frame>(line.trim()) {
-            Ok(Frame::Ok { .. }) => return Ok(()),
-            Ok(Frame::Error { message, .. }) => {
-                return Err(tr!("主機 '{h}' 拒絕: {m}", h = host, m = message))
-            }
-            _ => {}
-        }
+        let frame = match (m_req_id, result) {
+            (Some(req_id), Ok(_)) => Frame::RelayAck {
+                req_id,
+                ok: true,
+                message: None,
+            },
+            (Some(req_id), Err(e)) => Frame::RelayAck {
+                req_id,
+                ok: false,
+                message: Some(e),
+            },
+            (None, Ok(id)) => Frame::ok_note(tr!("已送出訊息 {msg_id}", msg_id = id)),
+            (None, Err(e)) => Frame::error(e),
+        };
+        let _ = reply.send(frame);
     }
 }
 

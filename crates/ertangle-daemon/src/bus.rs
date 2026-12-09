@@ -724,6 +724,17 @@ impl Shared {
         let normalized_channel = channel
             .as_deref()
             .and_then(ertangle_core::normalize_channel);
+        // A cross-host ask whose connection already dropped will never be answered (T152b).
+        if let Some(msg) = reply_to
+            .as_deref()
+            .and_then(|r| self.failed_ask_message(&sid, r))
+        {
+            let _ = reply.send(Frame::Messages {
+                messages: vec![msg],
+                timed_out: false,
+            });
+            return;
+        }
         let (tx, rx) = mpsc::channel();
         let waiter = Waiter {
             session: sid.clone(),

@@ -1645,7 +1645,7 @@ impl App {
                     self.clamp_selection();
                 }
             }
-            Frame::Messages { .. } => {}
+            Frame::Messages { .. } | Frame::RelayAck { .. } => {}
             Frame::PermissionDecision { .. } | Frame::Models { .. } => {}
             Frame::Diff { session, diff, .. } => {
                 let raw_lines: Vec<String> = diff.lines().map(|l| l.to_string()).collect();
