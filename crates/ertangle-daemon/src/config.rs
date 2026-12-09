@@ -383,6 +383,20 @@ pub fn builtin_playbooks() -> BTreeMap<String, PlaybookConfig> {
     ])
 }
 
+/// Cross-host collaboration settings (`[cross_host]`, T151). Global config only.
+///
+/// Both tables default to empty, which means "deny": no project may be addressed on, or receive
+/// from, another host until the user lists it explicitly.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct CrossHostCfg {
+    /// Receive side: project roots that remote daemons may address. Empty = deny all.
+    pub allow_projects: Vec<String>,
+    /// Send side: local project (root path or basename) -> `{ host name -> project path on that
+    /// host }`. Host names must be registered in `[remotes]`. Never inferred automatically.
+    pub project_map: BTreeMap<String, BTreeMap<String, String>>,
+}
+
 /// Remote host connection configuration (`[remotes.<name>]`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RemoteHostCfg {
@@ -879,6 +893,9 @@ pub struct Config {
     pub listen: ListenCfg,
     /// Remote host list; loaded from global config only for security, repo overrides not accepted.
     pub remotes: BTreeMap<String, RemoteHostCfg>,
+    /// Cross-host project mapping and receive allowlist (`[cross_host]`); global config only
+    /// (`Config::layered` never copies it from repo config).
+    pub cross_host: CrossHostCfg,
     /// User-defined multi-agent team templates; merged with built-in templates, overriding on name match.
     pub playbooks: BTreeMap<String, PlaybookConfig>,
     /// Outer OS sandbox settings (`[sandbox]`); loaded from global config only for security.

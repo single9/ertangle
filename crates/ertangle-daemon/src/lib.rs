@@ -26,6 +26,7 @@ mod server;
 pub(crate) mod shell_history;
 pub mod skill;
 mod sweep;
+pub mod xhost;
 use logwriter::*;
 pub use logwriter::{rotated_log_path, LogConfig};
 use server::*;

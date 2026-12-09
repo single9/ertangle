@@ -215,7 +215,7 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 ## 更正紀錄
 
 檢視當下的口頭結論說「Claude 和 Codex 都不轉發核准」。寫票時再看程式碼，Codex 其實有轉發路徑 (`codex.rs:132` 送出 `AgentEvent::Permission`，`codex.rs:307` 實作 `resolve_permission`)，只是 README 註明尚未實機驗證。不轉發的只有 Claude (`claude.rs:267-269`)。T04 以更正後的版本為準。
-| [T151](T151-cross-host-project-mapping-and-addressing.md) | 跨主機專案對應表、project@host:target 定址與接收白名單 | P2 | T149 |
+| [T151](T151-cross-host-project-mapping-and-addressing.md) | 跨主機專案對應表、project@host:target 定址與接收白名單 (已完成) | P2 | T149 |
 | [T152](T152-cross-host-message-forwarding.md) | 跨主機訊息轉送與 ask (含速率限制與迴圈偵測) | P2 | T151 |
 | [T153](T153-cross-host-resumable-bundle-transfer.md) | 跨主機可續傳的 git bundle 傳輸 | P2 | T152 |
 | [T154](T154-cross-host-spawn-and-merge.md) | 跨主機 spawn 與 merge | P2 | T153 |

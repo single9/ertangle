@@ -2529,6 +2529,22 @@ msgstr "removal failed: {e}"
 msgid "未自動封存：{reason}"
 msgstr "not auto-archived: {reason}"
 
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "跨主機位址格式錯誤: '{a}' (應為 project@host:target)"
+msgstr "Malformed cross-host address: '{a}' (expected project@host:target)"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "未登記的主機: '{h}' (請先於 :remotes 登記)"
+msgstr "Unregistered host: '{h}' (register it in :remotes first)"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "專案 '{p}' 未設定主機 '{h}' 的對應路徑 ([cross_host.project_map])"
+msgstr "Project '{p}' has no path mapped for host '{h}' ([cross_host.project_map])"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "專案 '{p}' 未開放接收跨主機訊息 ([cross_host].allow_projects)"
+msgstr "Project '{p}' is not allowlisted for cross-host messages ([cross_host].allow_projects)"
+
 #: crates/ertangle-daemon/src/web.rs
 msgid "綁定 Web 伴侶服務位址 {addr} 失敗"
 msgstr "Failed to bind Web companion address {addr}"

@@ -180,6 +180,7 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 - 在 `~/.config/ertangle/config.toml` 設定 `[remotes.<name>]` (僅限全域設定)，或直接執行 `ertangle --remote workstation:7420 --remote gpu-box:7420`。
   - 在 TUI 的 `:remotes` 按 `a` 新增遠端：`Enter` 只在本次執行有效，`Ctrl+S` 則寫入全域 `config.toml`。貼上的 token 會存成 `~/.config/ertangle/tokens/<name>.token` (權限 0600)，設定檔只記錄 `token_file` 路徑，絕不寫入 token 本身。按 `x` 可移除已儲存的遠端。
   - 支援的 `[remotes.<name>]` 欄位：`addr` (必填)、`token_file`、`token_env`、`enabled` (預設 `true`)、`default_cwd` (遠端建立新 Session 時的工作目錄；TUI 絕不會回退使用本機專案路徑)，以及 `auto_connect` (預設 `true`；設為 `false` 時會保持未連線，直到在 `:remotes` 手動連線)。
+- 跨主機定址基礎 (T151，僅限全域設定；路由尚未接上)：`project@host:target` 只接受已在 `[remotes]` 登記的主機，未知主機與格式錯誤的位址一律拒絕。`[cross_host].project_map` 將本機專案 (根目錄路徑或名稱) 對應到各主機上的路徑 (`[cross_host.project_map.api]` 下設 `gpu = "/srv/api"`)；`[cross_host].allow_projects` 列出可接收跨主機訊息的專案根目錄。兩者預設皆為空 (拒絕)。git root commit 雜湊相同只作為「可能是同一專案」的提示，不會自動套用。
 - 設定多台主機時，側邊欄會依可摺疊的主機標頭分組顯示 Session；提示詞、Diff 與核准請求皆會嚴格路由至所屬主機。可隨時透過 `:remotes` 管理連線，或以 `:host <target|all>` 篩選檢視。
 
 ### 行動端伴隨 Web PWA
