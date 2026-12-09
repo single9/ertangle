@@ -30,15 +30,12 @@ pub const CLAUDE_MODELS: &[(&str, &str)] = &[
 pub const ANTIGRAVITY_MODELS: &[(&str, &str)] = &[
     ("gemini-4-neon", "Gemini 4 Neon"),
     ("gemini-4-carbon", "Gemini 4 Carbon"),
-    ("gemini-4-argon", "Gemini 4 Argon"),
     ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
-    ("gemini-3.8-flash", "Gemini 3.8 Flash"),
     ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
     ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
     ("gemini-pro-orchestrator-argon", "Orchestrator (Argon)"),
     ("claude-opus-5-5", "Claude Opus 5.5"),
     ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
-    ("gpt-oss-120b-medium", "GPT-OSS 120B (Medium)"),
 ];
 
 /// Default available models for GitHub Copilot CLI (`copilot` has no `models` subcommand).
@@ -526,7 +523,7 @@ mod tests {
             .any(|(id, _)| *id == "gemini-4-neon"));
         assert!(ANTIGRAVITY_MODELS
             .iter()
-            .any(|(id, _)| *id == "gemini-3.8-flash"));
+            .any(|(id, _)| *id == "gemini-4-hydrogen"));
     }
 
     #[test]
