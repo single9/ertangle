@@ -2662,6 +2662,10 @@ msgid "已切換專案：{project}"
 msgstr "Switched project: {project}"
 
 #: crates/ertangle-tui/src/app.rs
+msgid "已切換專案：{project} @{host}"
+msgstr "Switched project: {project} @{host}"
+
+#: crates/ertangle-tui/src/app.rs
 msgid "專案 {project} 仍有 {n} 個執行中的 session，請先停止或結束後再移除"
 msgstr "Project {project} still has {n} live session(s); stop or kill them before removing it"
 
@@ -3241,6 +3245,14 @@ msgstr "Daemon restart requested, waiting to reconnect…"
 #: crates/ertangle-tui/src/commands.rs
 msgid "已要求結束本專案 {n} 個執行中的 session"
 msgstr "Requested stop of {n} running sessions in this project"
+
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs
+msgid "開啟資料夾路徑僅支援本機主機"
+msgstr "Opening a folder path is only supported on the local host"
+
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs
+msgid "瀏覽資料夾僅支援本機主機"
+msgstr "Browsing folders is only supported on the local host"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "用法：:project [here|all|browse|open <路徑>]"

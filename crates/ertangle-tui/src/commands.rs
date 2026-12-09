@@ -1134,11 +1134,17 @@ fn project_command(app: &mut App, rest: &str) -> Result<()> {
         let path_str = path_arg.trim();
         if path_str.is_empty() {
             crate::menu::start_project_picker(app);
+        } else if app.active_host != "local" {
+            app.status = tr!("開啟資料夾路徑僅支援本機主機");
         } else if let Err(err) = app.set_active_project(&crate::menu::expand_tilde_path(path_str)) {
             app.status = err;
         }
     } else if rest == "browse" || rest == "folder" {
-        crate::menu::start_folder_browser(app);
+        if app.active_host != "local" {
+            app.status = tr!("瀏覽資料夾僅支援本機主機");
+        } else {
+            crate::menu::start_folder_browser(app);
+        }
     } else if rest == "pick" || rest == "select" || rest == "list" {
         crate::menu::start_project_picker(app);
     } else {

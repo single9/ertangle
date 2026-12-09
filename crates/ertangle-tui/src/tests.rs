@@ -3149,19 +3149,10 @@ fn multi_host_aggregated_sessions_and_filter_cycling() {
         !buf.contains("[remote_box]"),
         "分組 sidebar 不應重複 [remote_box] 前綴"
     );
+    assert!(buf.contains("▾ ● tmp (1)"), "應顯示 local 專案標頭: {buf}");
     assert!(
-        app.sidebar_rows().iter().any(|r| matches!(
-            r,
-            crate::app::SidebarRow::Project(k) if k.host == "local"
-        )),
-        "應包含 local 專案標頭"
-    );
-    assert!(
-        app.sidebar_rows().iter().any(|r| matches!(
-            r,
-            crate::app::SidebarRow::Project(k) if k.host == "remote_box"
-        )),
-        "應包含 remote_box 專案標頭"
+        buf.contains("▾ ● tmp @remote_box (1)"),
+        "應顯示 remote_box 專案標頭: {buf}"
     );
     assert!(buf.contains("● local"), "標題列應顯示 local 連線燈號");
     assert!(
@@ -9871,6 +9862,7 @@ fn t146_row(name: &str, path: &str, live: usize, total: usize) -> crate::menu::P
     crate::menu::ProjectRow {
         name: name.into(),
         path: path.into(),
+        host: None,
         live,
         total,
         active: false,
@@ -10798,4 +10790,249 @@ fn w_cycles_across_hosts_expands_collapsed_and_clears_filter() {
     key(&mut app, &mut w, KeyCode::Char('w'));
     assert_eq!(app.active_host, "local");
     assert_eq!(app.selected_id().as_deref(), Some("ses_local_1"));
+}
+
+#[test]
+fn t149_project_grouping_across_two_hosts_and_collapsed_project() {
+    use crate::app::{ProjectKey, SidebarRow};
+    let mut app = two_host_app();
+    app.scope_here = false;
+
+    // Add a second local project (/work/zeta) and a second remote project (/remote/newer).
+    let mut s_local2 = app.hosts["local"].state.sessions["ses_local_1"].clone();
+    s_local2.id = "ses_local_2".into();
+    s_local2.cwd = "/work/zeta".into();
+    s_local2.repo_root = None;
+    s_local2.label = "local_zeta".into();
+    s_local2.created_ms = 50;
+    app.hosts
+        .get_mut("local")
+        .unwrap()
+        .state
+        .sessions
+        .insert("ses_local_2".into(), s_local2);
+    app.state = app.hosts["local"].state.clone();
+
+    let mut s_remote2 = app.hosts["remote_box"].state.sessions["ses_remote_1"].clone();
+    s_remote2.id = "ses_remote_2".into();
+    s_remote2.cwd = "/remote/newer".into();
+    s_remote2.repo_root = None;
+    s_remote2.label = "remote_newer".into();
+    s_remote2.created_ms = 900;
+    app.hosts
+        .get_mut("remote_box")
+        .unwrap()
+        .state
+        .sessions
+        .insert("ses_remote_2".into(), s_remote2);
+
+    // Local home_project first, then other local project, then remote projects by recency.
+    let rows = app.sidebar_rows();
+    assert_eq!(
+        rows,
+        vec![
+            SidebarRow::Project(ProjectKey {
+                host: "local".into(),
+                root: "/work/app".into(),
+            }),
+            SidebarRow::Session(0),
+            SidebarRow::Project(ProjectKey {
+                host: "local".into(),
+                root: "/work/zeta".into(),
+            }),
+            SidebarRow::Session(1),
+            SidebarRow::Project(ProjectKey {
+                host: "remote_box".into(),
+                root: "/remote/newer".into(),
+            }),
+            SidebarRow::Session(2),
+            SidebarRow::Project(ProjectKey {
+                host: "remote_box".into(),
+                root: "/remote/proj".into(),
+            }),
+            SidebarRow::Session(3),
+        ]
+    );
+
+    // Collapse /remote/newer and verify its header stays with ▸ while its session hides.
+    let newer_key = ProjectKey {
+        host: "remote_box".into(),
+        root: "/remote/newer".into(),
+    };
+    app.toggle_project_collapsed(&newer_key);
+    let buf = render(&mut app);
+    assert!(buf.contains("▸ ● newer @remote_box (1)"), "{buf}");
+    assert!(!buf.contains("remote_newer"), "{buf}");
+    assert!(buf.contains("▾ ● proj @remote_box (1)"), "{buf}");
+}
+
+#[test]
+fn t149_host_stub_for_offline_and_empty_host() {
+    let mut app = two_host_app();
+    let mut empty_host = crate::app::HostData::new("empty_box");
+    empty_host.status = crate::hosts::HostStatus::Connected;
+    app.hosts.insert("empty_box".into(), empty_host);
+
+    let off_host = crate::app::HostData::new("gpu_off");
+    app.hosts.insert("gpu_off".into(), off_host);
+    app.set_host_status(
+        "gpu_off",
+        crate::hosts::HostStatus::Reconnecting("timeout".into()),
+    );
+
+    let buf = render(&mut app);
+    assert!(buf.contains("● empty_box (0)"), "{buf}");
+    assert!(buf.contains("◌ gpu_off"), "{buf}");
+}
+
+#[test]
+fn t149_per_host_ended_subfolds() {
+    use crate::app::{SidebarFocus, SidebarRow};
+    let mut app = two_host_app();
+
+    let mut e_local = app.hosts["local"].state.sessions["ses_local_1"].clone();
+    e_local.id = "ses_local_end".into();
+    e_local.label = "local_done".into();
+    e_local.status = SessionStatus::Exited;
+    app.hosts
+        .get_mut("local")
+        .unwrap()
+        .state
+        .sessions
+        .insert("ses_local_end".into(), e_local);
+    app.state = app.hosts["local"].state.clone();
+
+    let mut e_remote = app.hosts["remote_box"].state.sessions["ses_remote_1"].clone();
+    e_remote.id = "ses_remote_end".into();
+    e_remote.label = "remote_done".into();
+    e_remote.status = SessionStatus::Exited;
+    app.hosts
+        .get_mut("remote_box")
+        .unwrap()
+        .state
+        .sessions
+        .insert("ses_remote_end".into(), e_remote);
+
+    assert_eq!(app.ended_count(), 2);
+    let collapsed_buf = render(&mut app);
+    assert!(collapsed_buf.contains("▸ 已 結 束  (2)"), "{collapsed_buf}");
+    assert!(!collapsed_buf.contains("local_done"));
+
+    // Expand EndedFold -> shows per-host sub-folds and ended sessions without [host] tag.
+    app.show_ended = true;
+    let rows = app.sidebar_rows();
+    assert!(rows.contains(&SidebarRow::EndedFold));
+    assert!(rows.contains(&SidebarRow::EndedHost(0)));
+    assert!(rows.contains(&SidebarRow::EndedHost(1)));
+    let expanded_buf = render(&mut app);
+    assert!(expanded_buf.contains("▾ 已 結 束  (2)"), "{expanded_buf}");
+    assert!(expanded_buf.contains("▾ local (1)"), "{expanded_buf}");
+    assert!(expanded_buf.contains("▾ remote_box (1)"), "{expanded_buf}");
+    assert!(expanded_buf.contains("local_done"), "{expanded_buf}");
+    assert!(expanded_buf.contains("remote_done"), "{expanded_buf}");
+    assert!(!expanded_buf.contains("[local]"), "{expanded_buf}");
+    assert!(!expanded_buf.contains("[remote_box]"), "{expanded_buf}");
+
+    // Collapse remote_box ended sub-fold via EndedHost focus.
+    app.sidebar_focus = Some(SidebarFocus::EndedHost(1));
+    app.activate_sidebar_focus();
+    assert!(app.collapsed_ended_hosts.contains("remote_box"));
+    let buf2 = render(&mut app);
+    assert!(buf2.contains("▸ remote_box (1)"), "{buf2}");
+    assert!(!buf2.contains("remote_done"), "{buf2}");
+    assert!(buf2.contains("local_done"), "{buf2}");
+}
+
+#[test]
+fn t149_picker_lists_and_selects_remote_project_and_guards_local_browse() {
+    let mut app = two_host_app();
+    let (mut w, _peer) = pair_writer();
+
+    crate::menu::start_project_picker(&mut app);
+    let picker = app.picker.as_ref().unwrap();
+    assert!(
+        picker
+            .items
+            .iter()
+            .any(|(label, val)| val == "@remote_box:/remote/proj" && label.contains("@remote_box")),
+        "picker items: {:?}",
+        picker.items
+    );
+
+    // Select the remote project in the picker.
+    let idx = picker
+        .items
+        .iter()
+        .position(|(_, val)| val == "@remote_box:/remote/proj")
+        .unwrap();
+    app.picker.as_mut().unwrap().cursor = idx;
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert_eq!(app.active_host, "remote_box");
+    assert_eq!(
+        app.selected_remote_project,
+        Some(crate::app::ProjectKey {
+            host: "remote_box".into(),
+            root: "/remote/proj".into(),
+        })
+    );
+    let (_, text) = render_size(&mut app, 160, 40);
+    assert!(text.contains("proj @remote_box"), "{text}");
+    assert!(!text.contains("他案"), "{text}");
+
+    // Local-only browse/open guards when active host is remote.
+    crate::commands::execute_command(&mut app, &mut w, "project browse").unwrap();
+    assert!(app.status.contains("本機"), "status: {}", app.status);
+    assert!(app.picker.is_none());
+
+    crate::commands::execute_command(&mut app, &mut w, "project open /tmp/other").unwrap();
+    assert!(app.status.contains("本機"), "status: {}", app.status);
+
+    crate::menu::start_project_picker(&mut app);
+    crate::input::handle_key(
+        &mut app,
+        &mut w,
+        KeyEvent::new(KeyCode::Char('b'), crossterm::event::KeyModifiers::CONTROL),
+    )
+    .unwrap();
+    assert!(app.status.contains("本機"), "status: {}", app.status);
+
+    // Selecting All Projects clears remote project scope.
+    app.picker.as_mut().unwrap().cursor = 0;
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert_eq!(app.selected_remote_project, None);
+    assert!(!app.scope_here);
+}
+
+#[test]
+fn t149_narrow_width_truncation_order() {
+    let mut app = two_host_app();
+    let key = crate::app::ProjectKey {
+        host: "duye-ubuntu".into(),
+        root: "/remote/super-long-project-name".into(),
+    };
+    let mut h = crate::app::HostData::new("duye-ubuntu");
+    h.status = crate::hosts::HostStatus::Connected;
+    let mut s = app.hosts["remote_box"].state.sessions["ses_remote_1"].clone();
+    s.cwd = key.root.clone();
+    s.repo_root = None;
+    h.state.sessions.insert(s.id.clone(), s);
+    app.hosts.insert("duye-ubuntu".into(), h);
+
+    let line_text = |w: usize| -> String {
+        crate::draw::project_header_line(&app, &key, w)
+            .spans
+            .iter()
+            .map(|sp| sp.content.as_ref())
+            .collect()
+    };
+
+    // Medium narrow (30 cols): project name truncated first, @duye-ubuntu and (1) kept.
+    let mid = line_text(30);
+    assert!(mid.contains("@duye-ubuntu"), "{mid}");
+    assert!(mid.contains("(1)"), "{mid}");
+    assert!(mid.contains('…'), "{mid}");
+
+    // Very narrow (12 cols): @host is truncated/dropped before count; (1) is never dropped.
+    let tiny = line_text(12);
+    assert!(tiny.contains("(1)"), "{tiny}");
 }

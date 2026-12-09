@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 - *(tui,daemon)* Add `:remotes` management panel (`c`/`d`/`r`/`a`), per-host control channels, backoff reconnect, and `[remotes.<name>].auto_connect` (T143)
 - *(tui)* Aggregate cross-host and cross-project pending approvals/questions with `⏸N` badges and `w` jump (T140, T144)
 - *(tui,daemon)* Support removing inactive projects from the project picker (`Ctrl-D` / `Delete` into `[tui].hidden_projects`) and prompt on unknown startup directories (T147)
+- *(tui)* Group multi-host sidebar by project (`@host` on remote headers, one-line stubs for offline/empty hosts), split Ended into per-host sub-folds, list all hosts' projects in the project picker, and spawn with project root `cwd` from project headers (T149)
 
 ### 🐛 Bug Fixes
 

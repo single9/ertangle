@@ -364,6 +364,8 @@ pub(crate) struct App {
     pub(crate) home_project: String,
     /// List only sessions belonging to `home_project`.
     pub(crate) scope_here: bool,
+    /// Selected remote project scope (from the project picker); `None` when unscoped or local.
+    pub(crate) selected_remote_project: Option<ProjectKey>,
     /// Whether the bottom "ended" group of the session sidebar is expanded (collapsed by default).
     pub(crate) show_ended: bool,
     /// Inner width of the input box (updated by draw), used for vertical cursor row calculation.
@@ -585,6 +587,7 @@ impl App {
             active_project,
             home_project: home_proj.clone(),
             scope_here: true,
+            selected_remote_project: None,
             show_ended: false,
             input_inner_w: 80,
             prompt_history: crate::history::History::default(),
@@ -791,7 +794,17 @@ impl App {
                     self.host_scope_here(host_name),
                     &self.home_project,
                 );
-                live_out.extend(ended.into_iter().map(|id| (host_name.clone(), id)));
+                let ended_filtered = ended.into_iter().filter(|id| {
+                    self.selected_remote_project.as_ref().is_none_or(|sel| {
+                        sel.host == *host_name
+                            && host
+                                .state
+                                .sessions
+                                .get(id)
+                                .is_some_and(|s| s.project_root() == sel.root)
+                    })
+                });
+                live_out.extend(ended_filtered.map(|id| (host_name.clone(), id)));
             }
         }
         live_out
@@ -804,7 +817,13 @@ impl App {
             .hosts
             .iter()
             .enumerate()
-            .filter(|(_, (name, _))| self.host_filter.as_ref().is_none_or(|f| f == *name))
+            .filter(|(_, (name, _))| {
+                self.host_filter.as_ref().is_none_or(|f| f == *name)
+                    && self
+                        .selected_remote_project
+                        .as_ref()
+                        .is_none_or(|sel| sel.host == **name)
+            })
             .map(|(idx, (name, data))| (idx, name, data))
             .collect();
         out.sort_by_key(|(idx, name, _)| (*name != "local", *idx));
@@ -830,6 +849,13 @@ impl App {
                 }
                 let root = s.project_root();
                 if scope && root != self.home_project {
+                    continue;
+                }
+                if self
+                    .selected_remote_project
+                    .as_ref()
+                    .is_some_and(|sel| sel.host != *host_name || sel.root != root)
+                {
                     continue;
                 }
                 let entry = by_root.entry(root).or_default();
@@ -866,13 +892,6 @@ impl App {
     /// remote filesystem, so it only applies to the local host.
     fn host_scope_here(&self, host: &str) -> bool {
         self.scope_here && host == "local"
-    }
-
-    /// Hosts shown in the grouped sidebar (respecting the `H` host filter), in key order.
-    fn grouped_hosts(&self) -> impl Iterator<Item = (&String, &HostData)> {
-        self.hosts
-            .iter()
-            .filter(|(name, _)| self.host_filter.as_ref().is_none_or(|f| f == *name))
     }
 
     /// Name of the host at `idx` in `App::hosts` key order.
@@ -924,6 +943,19 @@ impl App {
                         self.host_scope_here(host_name),
                         &self.home_project,
                     );
+                    let ended: Vec<_> = ended
+                        .into_iter()
+                        .filter(|id| {
+                            self.selected_remote_project.as_ref().is_none_or(|sel| {
+                                sel.host == *host_name
+                                    && host
+                                        .state
+                                        .sessions
+                                        .get(id)
+                                        .is_some_and(|s| s.project_root() == sel.root)
+                            })
+                        })
+                        .collect();
                     if ended.is_empty() {
                         continue;
                     }
@@ -1080,20 +1112,32 @@ impl App {
 
     /// Number of ended (non-live) sessions in scope, across all hosts when connected to several.
     pub(crate) fn ended_count(&self) -> usize {
-        let count = |state: &State, scope_here: bool| {
-            state
+        if !self.has_multiple_hosts() {
+            return self
+                .state
                 .sessions
                 .values()
                 .filter(|s| !s.status.is_live())
-                .filter(|s| !scope_here || s.project_root() == self.home_project)
-                .count()
-        };
-        if !self.has_multiple_hosts() {
-            return count(&self.state, self.scope_here);
+                .filter(|s| !self.scope_here || s.project_root() == self.home_project)
+                .count();
         }
-        self.grouped_hosts()
-            .filter(|(name, _)| !self.collapsed_hosts.contains(*name))
-            .map(|(name, h)| count(&h.state, self.host_scope_here(name)))
+        self.multi_host_hosts_ordered()
+            .into_iter()
+            .filter(|(_, name, _)| !self.collapsed_hosts.contains(*name))
+            .map(|(_, name, h)| {
+                let scope = self.host_scope_here(name);
+                h.state
+                    .sessions
+                    .values()
+                    .filter(|s| !s.status.is_live())
+                    .filter(|s| !scope || s.project_root() == self.home_project)
+                    .filter(|s| {
+                        self.selected_remote_project
+                            .as_ref()
+                            .is_none_or(|sel| sel.host == *name && s.project_root() == sel.root)
+                    })
+                    .count()
+            })
             .sum()
     }
 
@@ -1208,6 +1252,7 @@ impl App {
 
     /// Summary of all projects on the active host ordered by most recently opened:
     /// `(project_root, project_name, live_count, total_count)`.
+    #[cfg(test)]
     pub(crate) fn all_project_roots(&self) -> Vec<(String, String, usize, usize)> {
         self.all_project_entries()
             .into_iter()
@@ -1450,6 +1495,13 @@ impl App {
         self.collapsed_projects.retain(|k| k.host != name);
         self.collapsed_ended_hosts.remove(name);
         self.host_fold_explicit.remove(name);
+        if self
+            .selected_remote_project
+            .as_ref()
+            .is_some_and(|k| k.host == name)
+        {
+            self.selected_remote_project = None;
+        }
         if self.active_host == name {
             self.switch_active_host("local");
         }
@@ -1782,8 +1834,15 @@ impl App {
         {
             self.collapsed_projects.remove(&ProjectKey {
                 host: target_host.clone(),
-                root,
+                root: root.clone(),
             });
+            if self
+                .selected_remote_project
+                .as_ref()
+                .is_some_and(|sel| sel.host != target_host || sel.root != root)
+            {
+                self.selected_remote_project = None;
+            }
         }
         if self.host_filter.as_ref().is_some_and(|f| f != &target_host) {
             self.host_filter = None;
@@ -2200,6 +2259,10 @@ impl App {
     /// Switch `home_project` / `active_project` to `root` and scope the view to it.
     pub(crate) fn switch_to_project_root(&mut self, root: &str, name: &str) {
         self.unhide_project(root);
+        self.selected_remote_project = None;
+        if self.active_host != "local" && self.hosts.contains_key("local") {
+            self.switch_active_host("local");
+        }
         self.active_project = std::path::PathBuf::from(root);
         self.home_project = root.to_string();
         self.record_recent_project(root);
@@ -2211,6 +2274,29 @@ impl App {
         self.rebuild_pending = true;
         self.clamp_selection();
         self.status = tr!("已切換專案：{project}", project = name);
+    }
+
+    /// Switch the active host and scope the sidebar to a remote project.
+    pub(crate) fn switch_to_remote_project(&mut self, key: ProjectKey) {
+        self.selected_remote_project = Some(key.clone());
+        self.collapsed_hosts.remove(&key.host);
+        self.collapsed_projects.remove(&key);
+        if self.host_filter.as_ref().is_some_and(|f| f != &key.host) {
+            self.host_filter = None;
+        }
+        self.switch_active_host(&key.host);
+        self.sidebar_focus = None;
+        self.selected = 0;
+        self.selection = None;
+        self.md_cache = None;
+        self.rebuild_pending = true;
+        self.clamp_selection();
+        let name = project_name(&key.root, &[]);
+        self.status = tr!(
+            "已切換專案：{project} @{host}",
+            project = name,
+            host = key.host
+        );
     }
 
     /// Whether `root` was removed from the project list and should stay out of it.
@@ -2997,6 +3083,9 @@ pub(crate) fn toggle_ended(app: &mut App, show: Option<bool>) {
 }
 
 pub(crate) fn toggle_scope(app: &mut App, here: Option<bool>) {
+    if here == Some(false) || (here.is_none() && app.selected_remote_project.is_some()) {
+        app.selected_remote_project = None;
+    }
     app.scope_here = here.unwrap_or(!app.scope_here);
     app.sidebar_focus = None;
     app.selected = 0;

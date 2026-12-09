@@ -2643,6 +2643,10 @@ msgid "已切換專案：{project}"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs
+msgid "已切換專案：{project} @{host}"
+msgstr ""
+
+#: crates/ertangle-tui/src/app.rs
 msgid "專案 {project} 仍有 {n} 個執行中的 session，請先停止或結束後再移除"
 msgstr ""
 
@@ -3220,6 +3224,14 @@ msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "已要求結束本專案 {n} 個執行中的 session"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs
+msgid "開啟資料夾路徑僅支援本機主機"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs
+msgid "瀏覽資料夾僅支援本機主機"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs

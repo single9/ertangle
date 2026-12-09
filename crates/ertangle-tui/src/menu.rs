@@ -661,6 +661,8 @@ pub(crate) struct ProjectRow {
     pub name: String,
     /// Full project root path; empty for the "All Projects" row.
     pub path: String,
+    /// Remote host name (`None` for local / single-host projects).
+    pub host: Option<String>,
     pub live: usize,
     pub total: usize,
     /// Whether this row is the currently active scope.
@@ -2161,31 +2163,56 @@ pub(crate) fn start_project_picker(app: &mut App) {
     let global_dir = ertangle_daemon::config_dir();
     let cfg = ertangle_daemon::config::Config::load(&global_dir, &app.active_project);
 
-    // `all_project_roots()` is already ordered by recency and carries counts.
-    let mut rows: Vec<(String, usize, usize)> = app
-        .all_project_roots()
+    let multi_host = app.has_multiple_hosts();
+    // `all_project_entries()` is already ordered by recency and carries counts across all hosts.
+    let mut rows: Vec<(crate::app::ProjectKey, usize, usize)> = app
+        .all_project_entries()
         .into_iter()
-        .map(|(root, _, live, total)| (root, live, total))
-        .filter(|(root, _, _)| !root.trim().is_empty())
+        .map(|(key, _, live, total)| (key, live, total))
+        .filter(|(key, _, _)| !key.root.trim().is_empty())
         .collect();
-    let mut extra: Vec<&str> = cfg.tui.projects.iter().map(String::as_str).collect();
+    let mut extra: Vec<(String, &str)> = cfg
+        .tui
+        .projects
+        .iter()
+        .map(|r| ("local".to_string(), r.as_str()))
+        .collect();
     extra.extend(
         app.state
             .archived_sessions
             .values()
-            .map(|s| s.project_root()),
+            .map(|s| (app.active_host.clone(), s.project_root())),
     );
-    for h in app.hosts.values() {
-        extra.extend(h.state.sessions.values().map(|s| s.project_root()));
-        extra.extend(h.state.archived_sessions.values().map(|s| s.project_root()));
+    for (host_name, h) in &app.hosts {
+        extra.extend(
+            h.state
+                .sessions
+                .values()
+                .map(|s| (host_name.clone(), s.project_root())),
+        );
+        extra.extend(
+            h.state
+                .archived_sessions
+                .values()
+                .map(|s| (host_name.clone(), s.project_root())),
+        );
     }
-    for r in extra {
+    for (host_name, r) in extra {
         let trimmed = r.trim();
         if !trimmed.is_empty()
-            && !app.is_project_hidden(trimmed)
-            && !rows.iter().any(|(existing, _, _)| existing == trimmed)
+            && (host_name != "local" || !app.is_project_hidden(trimmed))
+            && !rows
+                .iter()
+                .any(|(k, _, _)| k.host == host_name && k.root == trimmed)
         {
-            rows.push((trimmed.to_string(), 0, 0));
+            rows.push((
+                crate::app::ProjectKey {
+                    host: host_name,
+                    root: trimmed.to_string(),
+                },
+                0,
+                0,
+            ));
         }
     }
 
@@ -2198,40 +2225,61 @@ pub(crate) fn start_project_picker(app: &mut App) {
             (l.saturating_add(live), t.saturating_add(total))
         });
 
-    let all_roots_refs: Vec<&str> = rows.iter().map(|(r, _, _)| r.as_str()).collect();
+    let all_roots_refs: Vec<&str> = rows.iter().map(|(k, _, _)| k.root.as_str()).collect();
     let mut project_rows = std::collections::HashMap::with_capacity(rows.len().saturating_add(1));
     project_rows.insert(
         ALL_PROJECTS_VALUE.to_string(),
         ProjectRow {
             name: tr!("全部專案"),
             path: String::new(),
+            host: None,
             live: all_live,
             total: all_total,
-            active: !app.scope_here,
+            active: !app.scope_here && app.selected_remote_project.is_none(),
         },
     );
-    for (r, live, total) in &rows {
+    let item_value = |key: &crate::app::ProjectKey| -> String {
+        if !multi_host || key.host == "local" {
+            key.root.clone()
+        } else {
+            format!("@{}:{}", key.host, key.root)
+        }
+    };
+    for (key, live, total) in &rows {
+        let val = item_value(key);
+        let is_remote = multi_host && key.host != "local";
+        let active = if is_remote {
+            app.selected_remote_project
+                .as_ref()
+                .is_some_and(|sel| sel == key)
+        } else {
+            app.active_host == "local" && app.scope_here && key.root == app.home_project
+        };
         project_rows.insert(
-            r.clone(),
+            val,
             ProjectRow {
-                name: crate::app::project_name(r, &all_roots_refs),
-                path: r.clone(),
+                name: crate::app::project_name(&key.root, &all_roots_refs),
+                path: key.root.clone(),
+                host: is_remote.then(|| key.host.clone()),
                 live: *live,
                 total: *total,
-                active: app.scope_here && r == &app.home_project,
+                active,
             },
         );
     }
     // "All Projects" stays pinned at the top; labels are plain text used for
     // filtering (name + path) and as a fallback when no structured row exists.
     let items: Vec<(String, String)> = std::iter::once(ALL_PROJECTS_VALUE.to_string())
-        .chain(rows.iter().map(|(r, _, _)| r.clone()))
+        .chain(rows.iter().map(|(k, _, _)| item_value(k)))
         .filter_map(|value| {
             let row = project_rows.get(&value)?;
             Some((project_row_label(row), value))
         })
         .collect();
-    let cursor = if app.scope_here {
+    let cursor = if let Some(sel) = &app.selected_remote_project {
+        let val = item_value(sel);
+        items.iter().position(|(_, v)| v == &val).unwrap_or(0)
+    } else if app.scope_here {
         items
             .iter()
             .position(|(_, path)| path == &app.home_project)
@@ -2328,7 +2376,9 @@ fn remove_project_at_cursor(app: &mut App) {
         .visible()
         .get(p.cursor)
         .map(|(_, v)| v.clone())
-        .filter(|v| v != ALL_PROJECTS_VALUE && p.project_rows.contains_key(v))
+        .filter(|v| {
+            v != ALL_PROJECTS_VALUE && p.project_rows.get(v).is_some_and(|r| r.host.is_none())
+        })
     else {
         app.status = tr!("此列無法移除");
         return;
@@ -2359,16 +2409,22 @@ fn project_row_label(row: &ProjectRow) -> String {
     } else {
         format!("({})", row.total)
     };
+    let host_tag = row
+        .host
+        .as_deref()
+        .map(|h| format!(" @{h}"))
+        .unwrap_or_default();
     if row.path.is_empty() {
         format!("{mark} {} {counts}", row.name)
     } else {
-        format!("{mark} {} {counts} {}", row.name, row.path)
+        format!("{mark} {}{host_tag} {counts} {}", row.name, row.path)
     }
 }
 
 /// Switch the view to "All Projects" scope and reset per-project view state.
 fn switch_to_all_projects(app: &mut App) {
     app.scope_here = false;
+    app.selected_remote_project = None;
     app.sidebar_focus = None;
     app.selected = 0;
     app.selection = None;
@@ -2610,6 +2666,10 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
         }
         KeyCode::Char('b') if ctrl => {
             if matches!(p.stage, PickStage::Project) {
+                if app.active_host != "local" {
+                    app.status = tr!("瀏覽資料夾僅支援本機主機");
+                    return Ok(());
+                }
                 let target = p
                     .visible()
                     .get(p.cursor)
@@ -2995,41 +3055,61 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                 },
                 PickStage::Project => {
                     let from_list = chosen.is_some();
-                    let chosen_path = if let Some(v) = chosen {
-                        Some(v)
-                    } else if !custom.is_empty() {
-                        Some(expand_tilde_path(&custom).to_string_lossy().to_string())
+                    let remote_selected = chosen.as_deref().and_then(|v| {
+                        app.picker
+                            .as_ref()
+                            .and_then(|p| p.project_rows.get(v))
+                            .and_then(|r| {
+                                r.host.as_ref().map(|h| crate::app::ProjectKey {
+                                    host: h.clone(),
+                                    root: r.path.clone(),
+                                })
+                            })
+                    });
+                    if let Some(key) = remote_selected {
+                        app.picker = None;
+                        app.mode = Mode::Normal;
+                        app.switch_to_remote_project(key);
                     } else {
-                        None
-                    };
-                    match chosen_path {
-                        Some(target) if target == ALL_PROJECTS_VALUE => {
-                            app.picker = None;
-                            app.mode = Mode::Normal;
-                            switch_to_all_projects(app);
-                        }
-                        Some(target) => {
-                            let target_path = expand_tilde_path(&target);
-                            match app.set_active_project(&target_path) {
-                                Ok(()) => {
-                                    app.picker = None;
-                                    app.mode = Mode::Normal;
-                                    app.sidebar_focus = None;
-                                    app.clamp_selection();
-                                }
-                                // Listed roots may live on another host and not exist locally.
-                                Err(_) if from_list => {
-                                    app.picker = None;
-                                    app.mode = Mode::Normal;
-                                    let name = crate::app::project_name(&target, &[]);
-                                    app.switch_to_project_root(&target, &name);
-                                }
-                                Err(err) => app.status = err,
+                        let chosen_path = if let Some(v) = chosen {
+                            Some(v)
+                        } else if !custom.is_empty() {
+                            Some(expand_tilde_path(&custom).to_string_lossy().to_string())
+                        } else {
+                            None
+                        };
+                        match chosen_path {
+                            Some(target) if target == ALL_PROJECTS_VALUE => {
+                                app.picker = None;
+                                app.mode = Mode::Normal;
+                                switch_to_all_projects(app);
                             }
-                        }
-                        None => {
-                            app.picker = None;
-                            app.mode = Mode::Normal;
+                            Some(_target) if !from_list && app.active_host != "local" => {
+                                app.status = tr!("開啟資料夾路徑僅支援本機主機");
+                            }
+                            Some(target) => {
+                                let target_path = expand_tilde_path(&target);
+                                match app.set_active_project(&target_path) {
+                                    Ok(()) => {
+                                        app.picker = None;
+                                        app.mode = Mode::Normal;
+                                        app.sidebar_focus = None;
+                                        app.clamp_selection();
+                                    }
+                                    // Listed roots may live on another host and not exist locally.
+                                    Err(_) if from_list => {
+                                        app.picker = None;
+                                        app.mode = Mode::Normal;
+                                        let name = crate::app::project_name(&target, &[]);
+                                        app.switch_to_project_root(&target, &name);
+                                    }
+                                    Err(err) => app.status = err,
+                                }
+                            }
+                            None => {
+                                app.picker = None;
+                                app.mode = Mode::Normal;
+                            }
                         }
                     }
                 }
