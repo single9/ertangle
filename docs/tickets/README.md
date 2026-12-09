@@ -150,7 +150,7 @@
 | [T142](T142-tui-multi-host-grouped-sidebar-and-routing.md) | Host-grouped collapsible sidebar, `scope_here` fix, and safe remote routing (已完成) | P1 | — |
 | [T143](T143-tui-remotes-management-panel-and-auto-connect.md) | `:remotes` connection management panel and `auto_connect` lifecycle (已完成) | P2 | T142 |
 | [T144](T144-tui-cross-host-pending-aggregation-and-jump.md) | Cross-host pending approval/question aggregation and `w` jump (已完成) | P2 | T140, T142 |
-| [T145](T145-docs-sync-for-t138-to-t144.md) | Synchronize bilingual documentation and changelog for T138–T144 | P3 | T138–T144 |
+| [T145](T145-docs-sync-for-t138-to-t144.md) | Synchronize bilingual documentation and changelog for T138–T144 (已完成) | P3 | T138–T144 |
 | [T146](T146-tui-project-picker-layout-and-alignment.md) | Redesign project picker layout, CJK column alignment, and visual hierarchy (已完成) | P2 | — |
 | [T147](T147-tui-project-remove-and-unknown-cwd-prompt.md) | Remove projects from project picker and prompt on unknown startup directory (已完成) | P2 | T146 |
 
