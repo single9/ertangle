@@ -611,6 +611,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
         "spawn" => {
             // A typed `:spawn <agent> ...` targets the cursor's host, not a stale picker pin.
             app.spawn_host = None;
+            app.spawn_cwd = None;
             submit_spawn(app, writer, rest)?
         }
         "playbook" if rest.is_empty() => crate::menu::start_playbook_picker(app),
@@ -1526,13 +1527,16 @@ pub(crate) fn submit_spawn(app: &mut App, writer: &mut HostRouter, text: &str) -
     }
     app.spawn_target = None;
     app.spawn_host = None;
+    let spawn_cwd = app.spawn_cwd.take();
     let effort = app.spawn_effort.take();
     app.spawn_variants.clear();
     send(
         writer,
         &Request::Spawn(SpawnRequest {
             kind: Some(kind.clone()),
-            cwd: explicit_cwd.or_else(|| app.spawn_cwd_for(&target_host)),
+            cwd: explicit_cwd
+                .or(spawn_cwd)
+                .or_else(|| app.spawn_cwd_for(&target_host)),
             label: None,
             role: Some(role),
             prompt,

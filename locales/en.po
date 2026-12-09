@@ -2582,6 +2582,14 @@ msgid "已連線 daemon"
 msgstr "Connected to daemon"
 
 #: crates/ertangle-tui/src/app.rs
+msgid "專案 {name}：Enter 摺疊/展開 · n 在此專案啟動"
+msgstr "Project {name}: Enter fold/unfold · n spawn here"
+
+#: crates/ertangle-tui/src/app.rs
+msgid "專案 {name} @{host}：Enter 摺疊/展開 · n 在此專案啟動"
+msgstr "Project {name} @{host}: Enter fold/unfold · n spawn here"
+
+#: crates/ertangle-tui/src/app.rs
 msgid "主機 {host}：Enter 摺疊/展開 · n 在此主機啟動"
 msgstr "Host {host}: Enter fold/unfold · n spawn here"
 

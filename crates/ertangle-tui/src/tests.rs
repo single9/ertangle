@@ -3139,7 +3139,7 @@ fn multi_host_aggregated_sessions_and_filter_cycling() {
     assert_eq!(app.host_filter, None);
     assert_eq!(app.visible_sessions().len(), 2);
 
-    // 3. Rendering: grouped host headers replace the per-row `[host]` prefix.
+    // 3. Rendering: grouped project headers replace the per-row `[host]` prefix.
     let buf = render(&mut app);
     assert!(
         !buf.contains("[local]"),
@@ -3150,12 +3150,18 @@ fn multi_host_aggregated_sessions_and_filter_cycling() {
         "分組 sidebar 不應重複 [remote_box] 前綴"
     );
     assert!(
-        buf.contains("▾ ● local (1)"),
-        "應顯示 local 主機標頭: {buf}"
+        app.sidebar_rows().iter().any(|r| matches!(
+            r,
+            crate::app::SidebarRow::Project(k) if k.host == "local"
+        )),
+        "應包含 local 專案標頭"
     );
     assert!(
-        buf.contains("▾ ● remote_box (1)"),
-        "應顯示 remote_box 主機標頭: {buf}"
+        app.sidebar_rows().iter().any(|r| matches!(
+            r,
+            crate::app::SidebarRow::Project(k) if k.host == "remote_box"
+        )),
+        "應包含 remote_box 專案標頭"
     );
     assert!(buf.contains("● local"), "標題列應顯示 local 連線燈號");
     assert!(
@@ -3231,46 +3237,59 @@ fn scope_here_only_filters_local_host_sessions() {
 }
 
 #[test]
-fn grouped_sidebar_navigates_and_folds_host_headers() {
-    use crate::app::{SidebarFocus, SidebarRow};
+fn grouped_sidebar_navigates_and_folds_project_headers() {
+    use crate::app::{ProjectKey, SidebarFocus, SidebarRow};
     let mut app = two_host_app();
+    let local_key = ProjectKey {
+        host: "local".into(),
+        root: "/work/app".into(),
+    };
+    let remote_key = ProjectKey {
+        host: "remote_box".into(),
+        root: "/remote/proj".into(),
+    };
     assert_eq!(
         app.sidebar_rows(),
         vec![
-            SidebarRow::Host(0),
+            SidebarRow::Project(local_key.clone()),
             SidebarRow::Session(0),
-            SidebarRow::Host(1),
+            SidebarRow::Project(remote_key.clone()),
             SidebarRow::Session(1),
         ]
     );
-    // From the first session, k lands on the local header, then on the project switcher.
+    // From the first session, k lands on the local project header, then on the project switcher.
     app.move_selection(-1);
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::HostHeader(0)));
+    assert_eq!(
+        app.sidebar_focus,
+        Some(SidebarFocus::ProjectHeader(local_key.clone()))
+    );
     app.move_selection(-1);
     assert_eq!(app.sidebar_focus, Some(SidebarFocus::ProjectSwitcher));
-    // j walks header -> session -> remote header.
+    // j walks project header -> session -> remote project header.
     app.move_selection(3);
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::HostHeader(1)));
+    assert_eq!(
+        app.sidebar_focus,
+        Some(SidebarFocus::ProjectHeader(remote_key.clone()))
+    );
     assert_eq!(app.selected_host(), "remote_box");
 
-    // Enter folds the remote host; its sessions disappear but the header stays selectable.
+    // Enter folds the remote project; its sessions disappear but the header stays selectable.
     app.activate_sidebar_focus();
-    assert!(app.collapsed_hosts.contains("remote_box"));
+    assert!(app.collapsed_projects.contains(&remote_key));
     assert_eq!(app.visible_sessions().len(), 1);
     assert_eq!(
         app.sidebar_rows(),
         vec![
-            SidebarRow::Host(0),
+            SidebarRow::Project(local_key),
             SidebarRow::Session(0),
-            SidebarRow::Host(1)
+            SidebarRow::Project(remote_key.clone()),
         ]
     );
     let buf = render(&mut app);
-    assert!(buf.contains("▸ ● remote_box"), "folded header arrow: {buf}");
     assert!(!buf.contains("remote_api"));
     // Enter again unfolds it.
     app.activate_sidebar_focus();
-    assert!(app.collapsed_hosts.is_empty());
+    assert!(app.collapsed_projects.is_empty());
     assert_eq!(app.visible_sessions().len(), 2);
 }
 
@@ -3316,11 +3335,16 @@ fn remote_spawn_never_sends_local_home_project_as_cwd() {
     let mut app = two_host_app();
     router.update_from_app(&app);
 
-    // `n` on the remote header pins the spawn to that host, even from a header row.
+    // `n` on the remote project header pins the spawn to that host and project root cwd.
     app.move_selection(1);
     assert_eq!(
         app.sidebar_focus,
-        Some(crate::app::SidebarFocus::HostHeader(1))
+        Some(crate::app::SidebarFocus::ProjectHeader(
+            crate::app::ProjectKey {
+                host: "remote_box".into(),
+                root: "/remote/proj".into(),
+            }
+        ))
     );
     crate::menu::start_spawn_picker(&mut app);
     assert_eq!(app.spawn_host.as_deref(), Some("remote_box"));
@@ -7668,7 +7692,7 @@ fn t87_sidebar_activation_and_project_switch() {
     assert_eq!(app.sidebar_focus, Some(SidebarFocus::EndedFold));
     // Down from the fold re-enters the first ended session below it.
     handle_key(&mut app, &mut w, kev(KeyCode::Char('j'))).unwrap();
-    assert_eq!((app.sidebar_focus, app.selected), (None, 1));
+    assert_eq!((app.sidebar_focus.clone(), app.selected), (None, 1));
     handle_key(&mut app, &mut w, kev(KeyCode::Char('k'))).unwrap();
     assert_eq!(app.sidebar_focus, Some(SidebarFocus::EndedFold));
     handle_key(&mut app, &mut w, kev(KeyCode::Char('h'))).unwrap();

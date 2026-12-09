@@ -2171,14 +2171,17 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
     }
 
     let mut list_state = ListState::default();
-    if let Some(focus) = app.sidebar_focus {
+    if let Some(focus) = &app.sidebar_focus {
         match focus {
             SidebarFocus::EndedFold => {
                 if ended > 0 {
                     list_state.select(Some(fold_row));
                 }
             }
-            SidebarFocus::ProjectSwitcher | SidebarFocus::HostHeader(_) => {}
+            SidebarFocus::ProjectSwitcher
+            | SidebarFocus::HostHeader(_)
+            | SidebarFocus::ProjectHeader(_)
+            | SidebarFocus::EndedHost(_) => {}
         }
     } else if !sessions.is_empty() {
         let selected = app.selected.min(sessions.len() - 1);
@@ -2275,6 +2278,10 @@ fn draw_grouped_sessions(
             crate::app::SidebarRow::Host(i) => app
                 .host_name_at(*i)
                 .map(|h| ListItem::new(host_header_line(app, h))),
+            crate::app::SidebarRow::Project(key) => {
+                let name = crate::app::project_name(&key.root, &[]);
+                Some(ListItem::new(Line::from(format!("● {name} @{}", key.host))))
+            }
             crate::app::SidebarRow::Session(i) => slots.get_mut(*i).and_then(Option::take),
             crate::app::SidebarRow::EndedFold => {
                 let arrow = if app.show_ended { "▾" } else { "▸" };
@@ -2283,6 +2290,9 @@ fn draw_grouped_sessions(
                     Style::default().fg(Color::DarkGray),
                 ))))
             }
+            crate::app::SidebarRow::EndedHost(i) => app
+                .host_name_at(*i)
+                .map(|h| ListItem::new(Line::from(format!("  ▾ {h}")))),
         };
         items.push(item.unwrap_or_else(|| ListItem::new(Line::default())));
     }

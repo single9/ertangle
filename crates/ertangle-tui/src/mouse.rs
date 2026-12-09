@@ -309,6 +309,20 @@ fn click_grouped_row(app: &mut App, writer: &mut HostRouter, idx: usize) -> Resu
             }
             app.focus_sidebar_row(&row);
         }
+        crate::app::SidebarRow::Project(ref key) => {
+            if app.sidebar_focus.as_ref()
+                == Some(&crate::app::SidebarFocus::ProjectHeader(key.clone()))
+            {
+                app.toggle_project_collapsed(key);
+            }
+            app.focus_sidebar_row(&row);
+        }
+        crate::app::SidebarRow::EndedHost(i) => {
+            if app.sidebar_focus == Some(crate::app::SidebarFocus::EndedHost(i)) {
+                app.toggle_ended_host_collapsed(i);
+            }
+            app.focus_sidebar_row(&row);
+        }
         crate::app::SidebarRow::Session(_) => app.focus_sidebar_row(&row),
     }
     app.sync_active_host_from_selection();
