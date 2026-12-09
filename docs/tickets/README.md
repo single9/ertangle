@@ -145,7 +145,7 @@
 | [T137](T137-coalesce-wakeups-and-cache-expiry-cost.md) | Coalesce idle wakeups and avoid prompt-cache expiry rewrites on large-context sessions (規劃中) | P2 | T135 |
 | [T138](T138-opencode-acp-mcp-eviction-recovery.md) | Recover OpenCode ACP `ertangle` MCP connection after idle location eviction | P1 | — |
 | [T139](T139-collab-cli-fallback-for-pty-and-non-mcp.md) | Add CLI collaboration fallback guidance for PTY and non-MCP sessions (已完成) | P2 | — |
-| [T140](T140-tui-multi-project-blocked-visibility.md) | Strengthen multi-project and question-only blocked visibility in TUI | P2 | — |
+| [T140](T140-tui-multi-project-blocked-visibility.md) | Strengthen multi-project and question-only blocked visibility in TUI (已完成) | P2 | — |
 | [T141](T141-tui-suspend-interactive-passthrough.md) | Suspend-TUI interactive passthrough for native CLI login and setup | P3 | — |
 | [T142](T142-tui-multi-host-grouped-sidebar-and-routing.md) | Host-grouped collapsible sidebar, `scope_here` fix, and safe remote routing | P1 | — |
 | [T143](T143-tui-remotes-management-panel-and-auto-connect.md) | `:remotes` connection management panel and `auto_connect` lifecycle | P2 | T142 |
