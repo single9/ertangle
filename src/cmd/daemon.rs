@@ -109,6 +109,20 @@ fn resolve_remote_endpoints(cfg: &ertangle_daemon::config::Config) -> RemoteEndp
     }
 }
 
+/// This machine's hostname as a valid remote name (falls back to `remote`), for copy-paste examples.
+fn suggested_host_name() -> String {
+    let raw = std::fs::read_to_string("/etc/hostname")
+        .ok()
+        .or_else(|| ertangle_core::env_var("HOSTNAME"))
+        .unwrap_or_default();
+    let name = raw.trim();
+    if ertangle_daemon::config::validate_remote_entry(name, "h:1").is_ok() {
+        name.to_string()
+    } else {
+        "remote".to_string()
+    }
+}
+
 pub(crate) fn cmd_remote_info(json: bool) -> Result<()> {
     let sock = ertangle_daemon::socket_path();
     let running = ertangle_daemon::is_running();
@@ -184,14 +198,36 @@ pub(crate) fn cmd_remote_info(json: bool) -> Result<()> {
     println!();
     println!("{}", tr!("連線範例："));
     match (&ep.listen, &ep.listen_error) {
-        (Some(addr), _) => println!(
-            "  {}",
-            tr!(
-                "遠端連線：ertangle --remote {addr} --token {token}",
-                addr = addr,
-                token = token_hint
-            )
-        ),
+        (Some(addr), _) => {
+            println!(
+                "  {}",
+                tr!(
+                    "遠端連線：ertangle --remote {addr} --token {token}",
+                    addr = addr,
+                    token = token_hint
+                )
+            );
+            // Copy-paste lines for the machine that should connect to this daemon.
+            let name = suggested_host_name();
+            println!(
+                "  {}",
+                tr!(
+                    "TUI 內新增：:remotes {name} {addr} {token} --save",
+                    name = name,
+                    addr = addr,
+                    token = token_hint
+                )
+            );
+            println!(
+                "  {}",
+                tr!(
+                    "CLI 新增：ertangle remotes add {name} {addr} --token {token}",
+                    name = name,
+                    addr = addr,
+                    token = token_hint
+                )
+            );
+        }
         (None, Some(err)) => println!("  {}", tr!("無法解析監聽位址：{err}", err = err)),
         (None, None) => println!(
             "  {}",

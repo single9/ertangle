@@ -138,6 +138,14 @@ msgid "遠端連線：ertangle --remote {addr} --token {token}"
 msgstr ""
 
 #: src/cmd/daemon.rs
+msgid "TUI 內新增：:remotes {name} {addr} {token} --save"
+msgstr ""
+
+#: src/cmd/daemon.rs
+msgid "CLI 新增：ertangle remotes add {name} {addr} --token {token}"
+msgstr ""
+
+#: src/cmd/daemon.rs
 msgid "無法解析監聽位址：{err}"
 msgstr ""
 

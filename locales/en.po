@@ -131,6 +131,14 @@ msgid "遠端連線：ertangle --remote {addr} --token {token}"
 msgstr "Remote connection: ertangle --remote {addr} --token {token}"
 
 #: src/cmd/daemon.rs
+msgid "TUI 內新增：:remotes {name} {addr} {token} --save"
+msgstr "Add in the TUI: :remotes {name} {addr} {token} --save"
+
+#: src/cmd/daemon.rs
+msgid "CLI 新增：ertangle remotes add {name} {addr} --token {token}"
+msgstr "Add via CLI: ertangle remotes add {name} {addr} --token {token}"
+
+#: src/cmd/daemon.rs
 msgid "無法解析監聽位址：{err}"
 msgstr "Cannot resolve the listen address: {err}"
 
