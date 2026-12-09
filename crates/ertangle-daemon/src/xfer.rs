@@ -946,23 +946,40 @@ impl Shared {
         blob: Option<Vec<u8>>,
     ) {
         let cfg = self.xhost_config();
+        let peer_host = reply.peer_host();
         let guard = lock(&self.xhost).xfer_lock.clone();
         let mut audit = None;
         #[cfg(test)]
         if blob.is_some() {
             lock(&self.xhost).xfer_blob_frames += 1;
         }
-        let outcome = match codec().decode(payload, blob) {
-            Ok(msg) => {
-                let pre = recv_audit_prefix(&msg);
-                let _serial = lock(&guard);
-                let out = recv_step(&cfg.cross_host, project_root, msg, SystemTime::now());
-                audit = recv_audit(&cfg.cross_host, origin_host, project_root, pre, &out.reply);
-                out
+        let outcome = match crate::xhost::verify_relay_origin(
+            &cfg.cross_host,
+            peer_host.as_deref(),
+            origin_host,
+        ) {
+            Err((code, msg)) => {
+                let mut e =
+                    audit_entry("xfer_recv_fail", "rejected", origin_host, project_root, "");
+                e.reason = Some(code.to_string());
+                audit = Some(e);
+                RecvOutcome {
+                    reply: rejected(msg, false),
+                    progress: None,
+                }
             }
-            Err(e) => RecvOutcome {
-                reply: rejected(e, false),
-                progress: None,
+            Ok(()) => match codec().decode(payload, blob) {
+                Ok(msg) => {
+                    let pre = recv_audit_prefix(&msg);
+                    let _serial = lock(&guard);
+                    let out = recv_step(&cfg.cross_host, project_root, msg, SystemTime::now());
+                    audit = recv_audit(&cfg.cross_host, origin_host, project_root, pre, &out.reply);
+                    out
+                }
+                Err(e) => RecvOutcome {
+                    reply: rejected(e, false),
+                    progress: None,
+                },
             },
         };
         if let Some(e) = audit {

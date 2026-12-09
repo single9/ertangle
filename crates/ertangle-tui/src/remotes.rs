@@ -182,6 +182,7 @@ pub(crate) fn persist_remote_from(
         .map_err(|e| tr!("寫入 token 檔失敗：{e}", e = e))?;
     let mut cfg = base.unwrap_or(ertangle_daemon::config::RemoteHostCfg {
         addr: String::new(),
+        token: None,
         token_file: None,
         token_env: None,
         enabled: true,

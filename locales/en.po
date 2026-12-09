@@ -2749,6 +2749,22 @@ msgstr "forwarded to host {h}"
 msgid "跨主機訊息速率超過上限 (來源 '{h}'，每分鐘 {n} 則)"
 msgstr "Cross-host rate limit exceeded (origin '{h}', {n} per minute)"
 
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "來源主機不符：連線認證為 '{auth}'，但請求宣稱來自 '{origin}'"
+msgstr "Origin host mismatch: connection authenticated as '{auth}', but request claims '{origin}'"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "來源主機 '{h}' 的金鑰已撤銷或移除"
+msgstr "Key for origin host '{h}' has been revoked or removed"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "來源主機 '{h}' 的金鑰已撤銷"
+msgstr "Key for origin host '{h}' has been revoked"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "來源主機 '{h}' 已設定獨立金鑰，不允許使用共享 token 冒名轉送"
+msgstr "Origin host '{h}' requires its per-host key; shared token relay is not allowed"
+
 #: crates/ertangle-daemon/src/xhost_pool.rs
 msgid "主機 '{h}' 未在時限內回覆 (timed_out)"
 msgstr "Host '{h}' did not answer in time (timed_out)"

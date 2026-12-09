@@ -605,9 +605,10 @@ impl Shared {
             .map(|reason| ask_failure_message(session, reply_to, reason))
     }
 
-    /// Receiver side of [`Request::BusRelay`]: allowlist, loop and rate checks, then local delivery.
+    /// Receiver side of [`Request::BusRelay`]: peer verification, allowlist, loop and rate checks, then local delivery.
     pub(crate) fn handle_bus_relay(self: &Arc<Self>, reply: &ClientTx, m: RelayMsg) {
         let cfg = self.xhost_config();
+        let peer_host = reply.peer_host();
         let m_req_id = m.req_id.clone();
         let reply_to = m.reply_to.clone();
         let target = cross_target_label(&m.to);
@@ -616,6 +617,7 @@ impl Shared {
             crate::xfer_codec::sha256_hex(m.body.as_bytes()),
         );
         let result = (|| -> std::result::Result<MsgId, (&'static str, String)> {
+            verify_relay_origin(&cfg.cross_host, peer_host.as_deref(), &m.origin_host)?;
             cfg.cross_host
                 .check_receive(&m.project_root)
                 .map_err(|e| ("allowlist", e.to_string()))?;
@@ -682,6 +684,56 @@ impl Shared {
         };
         let _ = reply.send(frame);
     }
+}
+
+/// Verifies that the relay connection's authenticated identity (if any) matches `origin_host`
+/// and that `origin_host` is not revoked (T157).
+pub(crate) fn verify_relay_origin(
+    cfg: &CrossHostCfg,
+    authenticated_host: Option<&str>,
+    origin_host: &str,
+) -> std::result::Result<(), (&'static str, String)> {
+    if let Some(auth_host) = authenticated_host {
+        if auth_host != origin_host {
+            return Err((
+                "origin_mismatch",
+                tr!(
+                    "來源主機不符：連線認證為 '{auth}'，但請求宣稱來自 '{origin}'",
+                    auth = auth_host,
+                    origin = origin_host
+                ),
+            ));
+        }
+        let still_valid = cfg
+            .peers
+            .get(auth_host)
+            .is_some_and(|p| !p.revoked && p.resolve_token().is_some());
+        if !still_valid {
+            return Err((
+                "revoked",
+                tr!("來源主機 '{h}' 的金鑰已撤銷或移除", h = auth_host),
+            ));
+        }
+        return Ok(());
+    }
+    if let Some(peer) = cfg.peers.get(origin_host) {
+        if peer.revoked {
+            return Err((
+                "revoked",
+                tr!("來源主機 '{h}' 的金鑰已撤銷", h = origin_host),
+            ));
+        }
+        if peer.resolve_token().is_some() {
+            return Err((
+                "origin_mismatch",
+                tr!(
+                    "來源主機 '{h}' 已設定獨立金鑰，不允許使用共享 token 冒名轉送",
+                    h = origin_host
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

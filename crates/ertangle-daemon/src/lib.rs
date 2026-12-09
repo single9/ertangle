@@ -295,6 +295,8 @@ struct ClientTx {
     pending: Arc<AtomicUsize>,
     /// Used to close the underlying connection when the queue is full.
     closer: Option<Arc<ConnStream>>,
+    /// Authenticated source host name for cross-host relay connections (T157).
+    peer_host: Arc<Mutex<Option<String>>>,
 }
 
 struct ClientRx {
@@ -310,6 +312,7 @@ pub(crate) fn client_channel(closer: Option<ConnStream>) -> (ClientTx, ClientRx)
             tx,
             pending: pending.clone(),
             closer: closer.map(Arc::new),
+            peer_host: Arc::new(Mutex::new(None)),
         },
         ClientRx { rx, pending },
     )
@@ -319,6 +322,16 @@ impl ClientTx {
     /// Returns true when both handles point to the same underlying client connection channel.
     pub(crate) fn same_channel(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.pending, &other.pending)
+    }
+
+    /// Binds this connection to the authenticated cross-host peer name (T157).
+    pub(crate) fn set_peer_host(&self, host: &str) {
+        *lock(&self.peer_host) = Some(host.to_string());
+    }
+
+    /// Returns the authenticated cross-host peer name for this connection, if any (T157).
+    pub(crate) fn peer_host(&self) -> Option<String> {
+        lock(&self.peer_host).clone()
     }
 
     /// Sends a frame to the client; returns `false` if the receiver has disconnected.
@@ -1142,6 +1155,37 @@ impl Shared {
         lock(&self.auth_token).clone()
     }
 
+    /// Authenticates a `Request::Hello` token against per-host peer keys (`[cross_host.peers]`)
+    /// first, then falls back to the daemon's shared `auth_token` (T157).
+    pub(crate) fn authenticate_hello(&self, given: Option<&str>) -> AuthResult {
+        let cfg = self.xhost_config();
+        let mut matched_peer: Option<(String, bool)> = None;
+        for (host, peer) in &cfg.cross_host.peers {
+            if let Some(expected) = peer.resolve_token() {
+                if token_matches(given, &expected) && matched_peer.is_none() {
+                    matched_peer = Some((host.clone(), peer.revoked));
+                }
+            }
+        }
+        if let Some((host, revoked)) = matched_peer {
+            return if revoked {
+                AuthResult::Rejected {
+                    revoked_host: Some(host),
+                }
+            } else {
+                AuthResult::PeerToken(host)
+            };
+        }
+        let shared_ok = lock(&self.auth_token)
+            .as_deref()
+            .is_some_and(|expected| token_matches(given, expected));
+        if shared_ok {
+            AuthResult::SharedToken
+        } else {
+            AuthResult::Rejected { revoked_host: None }
+        }
+    }
+
     pub(crate) fn ensure_auth_token(&self) -> Result<String> {
         let mut tok_guard = lock(&self.auth_token);
         if let Some(t) = tok_guard.as_ref() {
@@ -1342,6 +1386,16 @@ impl Shared {
     fn handle(self: &Arc<Self>, reply: &ClientTx, req: Request) {
         handlers::dispatch(self, reply, req);
     }
+}
+
+/// Outcome of authenticating a `Request::Hello` token (T157).
+pub(crate) enum AuthResult {
+    /// Matched the daemon's shared auth token.
+    SharedToken,
+    /// Matched a non-revoked per-host peer token in `[cross_host.peers]`.
+    PeerToken(String),
+    /// Authentication failed; `revoked_host` is `Some` when the token belonged to a revoked peer.
+    Rejected { revoked_host: Option<String> },
 }
 
 #[cfg(test)]

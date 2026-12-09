@@ -55,19 +55,35 @@ pub(crate) fn handle_conn(
             Ok(req) => {
                 if !authenticated {
                     if let Request::Hello { ref token, .. } = req {
-                        let ok = crate::lock(&shared.auth_token)
-                            .as_deref()
-                            .is_some_and(|expected| token_matches(token.as_deref(), expected));
-                        if ok {
-                            authenticated = true;
-                        } else {
-                            // Delay response before closing after auth failure to slow down brute-force attempts.
-                            std::thread::sleep(AUTH_FAIL_DELAY);
-                            // Notify client of auth failure; ignore if connection closed
-                            let _ = tx.send(Frame::error(tr!(
-                                "遠端認證失敗：請設定正確的 ERTANGLE_TOKEN"
-                            )));
-                            break;
+                        match shared.authenticate_hello(token.as_deref()) {
+                            AuthResult::SharedToken => {
+                                authenticated = true;
+                            }
+                            AuthResult::PeerToken(host) => {
+                                authenticated = true;
+                                relay_only = true;
+                                tx.set_peer_host(&host);
+                            }
+                            AuthResult::Rejected { revoked_host } => {
+                                if let Some(host) = revoked_host {
+                                    let mut entry = crate::xhost::audit_entry(
+                                        "relay_auth",
+                                        "rejected",
+                                        &host,
+                                        "",
+                                        "",
+                                    );
+                                    entry.reason = Some("revoked".into());
+                                    shared.audit(entry);
+                                }
+                                // Delay response before closing after auth failure to slow down brute-force attempts.
+                                std::thread::sleep(AUTH_FAIL_DELAY);
+                                // Notify client of auth failure; ignore if connection closed
+                                let _ = tx.send(Frame::error(tr!(
+                                    "遠端認證失敗：請設定正確的 ERTANGLE_TOKEN"
+                                )));
+                                break;
+                            }
                         }
                     } else {
                         std::thread::sleep(AUTH_FAIL_DELAY);

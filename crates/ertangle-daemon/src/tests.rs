@@ -10460,3 +10460,234 @@ fn xfer_audit_logs_rejections_on_both_sides() {
     assert_eq!(recv.len(), 1, "{recv:?}");
     assert_eq!(recv[0].reason.as_deref(), Some("allowlist"));
 }
+
+#[test]
+fn xhost_per_host_keys_allow_peers_and_reject_revoked_host() {
+    let p = xhost_pair(true, None, None);
+    let root = p.recv_root.to_string_lossy().to_string();
+    let gpu_addr = p.sender.xhost_config().remotes["gpu"].addr.clone();
+
+    // Receiver configures per-host keys for laptop and desktop.
+    p.receiver.xhost.lock().unwrap().cfg_override = Some(
+        Config::parse(&format!(
+            "[cross_host]\nallow_projects = [\"{root}\"]\nhost_name = \"gpu\"\n\
+             [cross_host.peers.laptop]\ntoken = \"tok_laptop\"\n\
+             [cross_host.peers.desktop]\ntoken = \"tok_desktop\"\n"
+        ))
+        .unwrap(),
+    );
+    // Sender uses laptop's own token.
+    p.sender.xhost.lock().unwrap().cfg_override = Some(
+        Config::parse(&format!(
+            "[remotes.gpu]\naddr = \"{gpu_addr}\"\ntoken = \"tok_laptop\"\n\
+             [cross_host]\nhost_name = \"laptop\"\n\
+             [cross_host.project_map.api]\ngpu = \"{root}\"\n"
+        ))
+        .unwrap(),
+    );
+    // Second sender (desktop) uses desktop's own token.
+    let desktop = test_shared();
+    desktop.xhost.lock().unwrap().cfg_override = Some(
+        Config::parse(&format!(
+            "[remotes.gpu]\naddr = \"{gpu_addr}\"\ntoken = \"tok_desktop\"\n\
+             [cross_host]\nhost_name = \"desktop\"\n\
+             [cross_host.project_map.api]\ngpu = \"{root}\"\n"
+        ))
+        .unwrap(),
+    );
+
+    assert!(matches!(
+        xsend(&p.sender, "api@gpu", "peer", None),
+        Frame::Ok { .. }
+    ));
+    assert!(matches!(
+        xsend(&desktop, "api@gpu", "peer", None),
+        Frame::Ok { .. }
+    ));
+
+    // Revoke laptop while desktop remains valid (even on laptop's existing pooled connection).
+    p.receiver
+        .xhost
+        .lock()
+        .unwrap()
+        .cfg_override
+        .as_mut()
+        .unwrap()
+        .cross_host
+        .peers
+        .get_mut("laptop")
+        .unwrap()
+        .revoked = true;
+
+    let err = err_text(xsend(&p.sender, "api@gpu", "peer", None));
+    assert!(err.contains("撤銷"), "expected revoked error, got: {err}");
+    assert!(matches!(
+        xsend(&desktop, "api@gpu", "peer", None),
+        Frame::Ok { .. }
+    ));
+
+    // A fresh connection using laptop's revoked token is also rejected at Hello and audited.
+    let stream = std::net::TcpStream::connect(&gpu_addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let reader = BufReader::new(stream.try_clone().unwrap());
+    let mut r = RawRelay { stream, reader };
+    r.send(&Request::Hello {
+        client: crate::xhost::RELAY_CLIENT.into(),
+        since: None,
+        token: Some("tok_laptop".into()),
+        epoch: None,
+        caps: vec![],
+    });
+    assert_closed_with_error(&mut r);
+    let auth_audits = xaudits_op(&p.receiver, "relay_auth");
+    assert!(
+        auth_audits.iter().any(|a| a.host == "laptop"
+            && a.outcome == "rejected"
+            && a.reason.as_deref() == Some("revoked")),
+        "{auth_audits:?}"
+    );
+}
+
+#[test]
+fn xhost_rejects_spoofed_origin_host_on_bus_and_xfer_relay() {
+    let p = xhost_pair(true, None, None);
+    let root = p.recv_root.to_string_lossy().to_string();
+    let gpu_addr = p.sender.xhost_config().remotes["gpu"].addr.clone();
+
+    p.receiver.xhost.lock().unwrap().cfg_override = Some(
+        Config::parse(&format!(
+            "[cross_host]\nallow_projects = [\"{root}\"]\nhost_name = \"gpu\"\n\
+             [cross_host.peers.laptop]\ntoken = \"tok_laptop\"\n\
+             [cross_host.peers.desktop]\ntoken = \"tok_desktop\"\n"
+        ))
+        .unwrap(),
+    );
+
+    let connect_with = |tok: &str| {
+        let stream = std::net::TcpStream::connect(&gpu_addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let reader = BufReader::new(stream.try_clone().unwrap());
+        let mut r = RawRelay { stream, reader };
+        r.send(&Request::Hello {
+            client: crate::xhost::RELAY_CLIENT.into(),
+            since: None,
+            token: Some(tok.into()),
+            epoch: None,
+            caps: vec![],
+        });
+        r
+    };
+
+    // Authenticated as laptop, but claims origin_host = "desktop" on BusRelay.
+    let mut r = connect_with("tok_laptop");
+    r.send(&Request::BusRelay {
+        origin_host: "desktop".into(),
+        from: "human".into(),
+        project_root: root.clone(),
+        to: Target::Direct("peer".into()),
+        kind: MsgKind::Chat,
+        body: "spoofed".into(),
+        id: "msg_spoof".into(),
+        reply_to: None,
+        hops: 1,
+        req_id: Some("req_bus_spoof".into()),
+    });
+    match r.next().expect("bus relay ack") {
+        Frame::RelayAck {
+            req_id,
+            ok,
+            message,
+            ..
+        } => {
+            assert_eq!(req_id, "req_bus_spoof");
+            assert!(!ok);
+            assert!(
+                message
+                    .as_deref()
+                    .is_some_and(|e| e.contains("來源主機不符")),
+                "{message:?}"
+            );
+        }
+        other => panic!("expected RelayAck, got {other:?}"),
+    }
+
+    // Authenticated as laptop, but claims origin_host = "desktop" on XferRelay.
+    let xfer_begin = crate::xfer_codec::WireMsg::Begin {
+        xfer_id: "x_spoof".into(),
+        branch: "main".into(),
+        total_size: 10,
+        total_chunks: 1,
+        sha256: "00".repeat(32),
+    };
+    r.send(&Request::XferRelay {
+        origin_host: "desktop".into(),
+        project_root: root.clone(),
+        req_id: "req_xfer_spoof".into(),
+        payload: serde_json::to_string(&xfer_begin).unwrap(),
+        blob_len: None,
+    });
+    match r.next().expect("xfer relay ack") {
+        Frame::RelayAck {
+            req_id,
+            ok,
+            message,
+            ..
+        } => {
+            assert_eq!(req_id, "req_xfer_spoof");
+            assert!(ok);
+            let reply: crate::xfer_codec::WireMsg =
+                serde_json::from_str(message.as_deref().unwrap()).unwrap();
+            assert!(
+                matches!(reply, crate::xfer_codec::WireMsg::Rejected { ref reason, .. } if reason.contains("來源主機不符")),
+                "{reply:?}"
+            );
+        }
+        other => panic!("expected RelayAck, got {other:?}"),
+    }
+
+    // Shared-token client also cannot spoof a host that has a per-host key configured.
+    let mut shared_conn = connect_with("tok");
+    shared_conn.send(&Request::BusRelay {
+        origin_host: "laptop".into(),
+        from: "human".into(),
+        project_root: root,
+        to: Target::Direct("peer".into()),
+        kind: MsgKind::Chat,
+        body: "spoofed-via-shared".into(),
+        id: "msg_spoof_shared".into(),
+        reply_to: None,
+        hops: 1,
+        req_id: Some("req_shared_spoof".into()),
+    });
+    match shared_conn.next().expect("shared spoof ack") {
+        Frame::RelayAck { ok, message, .. } => {
+            assert!(!ok);
+            assert!(
+                message.as_deref().is_some_and(|e| e.contains("獨立金鑰")),
+                "{message:?}"
+            );
+        }
+        other => panic!("expected RelayAck, got {other:?}"),
+    }
+
+    let recv_audits = xaudits_op(&p.receiver, "msg_recv");
+    assert_eq!(
+        recv_audits
+            .iter()
+            .filter(|a| a.outcome == "rejected" && a.reason.as_deref() == Some("origin_mismatch"))
+            .count(),
+        2,
+        "{recv_audits:?}"
+    );
+    let xfer_audits = xaudits_op(&p.receiver, "xfer_recv_fail");
+    assert!(
+        xfer_audits
+            .iter()
+            .any(|a| a.outcome == "rejected" && a.reason.as_deref() == Some("origin_mismatch")),
+        "{xfer_audits:?}"
+    );
+}

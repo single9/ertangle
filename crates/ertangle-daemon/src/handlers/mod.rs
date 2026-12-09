@@ -11,7 +11,7 @@ use std::time::Duration;
 use ertangle_protocol::{Frame, Request};
 use tr::tr;
 
-use crate::{lock, token_matches, ClientTx, Shared, VERSION};
+use crate::{lock, AuthResult, ClientTx, Shared, VERSION};
 
 pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
     match req {
@@ -22,11 +22,16 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             epoch,
             ..
         } => {
-            let expected_token = shared.auth_token();
-            if let Some(expected) = expected_token.as_deref() {
-                if !token_matches(token.as_deref(), expected) {
-                    let _ = reply.send(Frame::error(tr!("遠端認證失敗：token 不符")));
-                    return;
+            if shared.auth_token().is_some() {
+                match shared.authenticate_hello(token.as_deref()) {
+                    AuthResult::SharedToken => {}
+                    AuthResult::PeerToken(host) if client == crate::xhost::RELAY_CLIENT => {
+                        reply.set_peer_host(&host);
+                    }
+                    AuthResult::PeerToken(_) | AuthResult::Rejected { .. } => {
+                        let _ = reply.send(Frame::error(tr!("遠端認證失敗：token 不符")));
+                        return;
+                    }
                 }
             }
             if client == "auth" || client == crate::xhost::RELAY_CLIENT {

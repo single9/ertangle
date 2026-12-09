@@ -383,6 +383,35 @@ pub fn builtin_playbooks() -> BTreeMap<String, PlaybookConfig> {
     ])
 }
 
+/// Per-peer authentication and revocation settings (`[cross_host.peers.<host>]`, T157).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct CrossHostPeerCfg {
+    /// Inline token presented by this peer when relaying to this daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    /// Path to a file containing this peer's token (permissions 0600 or 0400).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_file: Option<String>,
+    /// Environment variable holding this peer's token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_env: Option<String>,
+    /// When `true`, this peer is revoked and all connections/relays from it are rejected.
+    #[serde(default)]
+    pub revoked: bool,
+}
+
+impl CrossHostPeerCfg {
+    /// Resolves this peer's expected token: `token_env` > `token_file` > inline `token`.
+    pub fn resolve_token(&self) -> Option<String> {
+        resolve_token_fields(
+            self.token_env.as_deref(),
+            self.token_file.as_deref(),
+            self.token.as_deref(),
+        )
+    }
+}
+
 /// Cross-host collaboration settings (`[cross_host]`, T151). Global config only.
 ///
 /// Both tables default to empty, which means "deny": no project may be addressed on, or receive
@@ -411,6 +440,9 @@ pub struct CrossHostCfg {
     pub xfer_retry_attempts: Option<u32>,
     /// Hours without progress before staged data is purged (default 24).
     pub staging_ttl_hours: Option<u64>,
+    /// Per-source-host relay tokens and revocation (`[cross_host.peers.<host>]`, T157).
+    /// When empty, all peers fall back to the daemon's shared auth token.
+    pub peers: BTreeMap<String, CrossHostPeerCfg>,
 }
 
 impl CrossHostCfg {
@@ -471,6 +503,8 @@ impl CrossHostCfg {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RemoteHostCfg {
     pub addr: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
     #[serde(default)]
     pub token_file: Option<String>,
     #[serde(default)]
@@ -488,23 +522,42 @@ pub struct RemoteHostCfg {
     pub default_cwd: Option<String>,
 }
 
+fn resolve_token_fields(
+    token_env: Option<&str>,
+    token_file: Option<&str>,
+    inline_token: Option<&str>,
+) -> Option<String> {
+    if let Some(env) = token_env {
+        if let Some(t) = ertangle_core::env_var(env) {
+            let trimmed = t.trim().to_string();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+    }
+    if let Some(file) = token_file {
+        let p = expand_home(file);
+        if let Ok(t) = crate::read_token_file(&p) {
+            return Some(t);
+        }
+    }
+    if let Some(tok) = inline_token {
+        let trimmed = tok.trim().to_string();
+        if !trimmed.is_empty() {
+            return Some(trimmed);
+        }
+    }
+    None
+}
+
 impl RemoteHostCfg {
     pub fn resolve_token(&self) -> Option<String> {
-        if let Some(env) = &self.token_env {
-            if let Some(t) = ertangle_core::env_var(env) {
-                let trimmed = t.trim().to_string();
-                if !trimmed.is_empty() {
-                    return Some(trimmed);
-                }
-            }
-        }
-        if let Some(file) = &self.token_file {
-            let p = expand_home(file);
-            if let Ok(t) = crate::read_token_file(&p) {
-                return Some(t);
-            }
-        }
-        crate::get_client_token()
+        resolve_token_fields(
+            self.token_env.as_deref(),
+            self.token_file.as_deref(),
+            self.token.as_deref(),
+        )
+        .or_else(crate::get_client_token)
     }
 }
 
@@ -1410,6 +1463,33 @@ impl Config {
             existed = remotes.remove(name).is_some();
         })?;
         Ok(existed)
+    }
+
+    /// Sets `revoked` on `[cross_host.peers.<host>]` in `path`; returns whether the peer existed.
+    pub fn set_cross_host_peer_revoked(
+        path: &Path,
+        host: &str,
+        revoked: bool,
+    ) -> anyhow::Result<bool> {
+        let src = match std::fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e.into()),
+        };
+        let mut root: toml::Table = src.parse()?;
+        let Some(peer) = root
+            .get_mut("cross_host")
+            .and_then(|v| v.as_table_mut())
+            .and_then(|t| t.get_mut("peers"))
+            .and_then(|v| v.as_table_mut())
+            .and_then(|t| t.get_mut(host))
+            .and_then(|v| v.as_table_mut())
+        else {
+            return Ok(false);
+        };
+        peer.insert("revoked".into(), toml::Value::Boolean(revoked));
+        write_toml_atomic(path, &root)?;
+        Ok(true)
     }
 
     /// Read-modify-write the `[remotes]` table (atomic rename on write; the table is dropped when empty).
@@ -2623,6 +2703,7 @@ session_usd = 1.5
         let path = dir.join("config.toml");
         let cfg = RemoteHostCfg {
             addr: "100.64.0.8:7420".into(),
+            token: None,
             token_file: Some("/tmp/gpu.token".into()),
             token_env: None,
             enabled: true,
@@ -2637,6 +2718,7 @@ session_usd = 1.5
         // Replacing drops stale fields.
         let updated = RemoteHostCfg {
             addr: "100.64.0.9:7420".into(),
+            token: None,
             token_file: None,
             token_env: Some("GPU_TOKEN".into()),
             enabled: true,
@@ -2664,6 +2746,7 @@ session_usd = 1.5
         let path = dir.join("config.toml");
         let mk = |addr: &str| RemoteHostCfg {
             addr: addr.into(),
+            token: None,
             token_file: None,
             token_env: None,
             enabled: true,
@@ -2678,6 +2761,30 @@ session_usd = 1.5
         assert!(Config::save_remote(&path, "../evil", &mk("h:1")).is_err());
         assert!(Config::save_remote(&path, ".hidden", &mk("h:1")).is_err());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn cross_host_peer_config_and_revoke_roundtrip() {
+        let dir = ertangle_test_support::temp_dir("ertangle-xhost-peers");
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "[cross_host.peers.laptop]\ntoken = \"tok_laptop\"\n\
+             [cross_host.peers.desktop]\ntoken = \"tok_desktop\"\n",
+        )
+        .unwrap();
+        let cfg = Config::load_file(&path);
+        assert_eq!(
+            cfg.cross_host.peers["laptop"].resolve_token().as_deref(),
+            Some("tok_laptop")
+        );
+        assert!(!cfg.cross_host.peers["laptop"].revoked);
+
+        assert!(Config::set_cross_host_peer_revoked(&path, "laptop", true).unwrap());
+        assert!(!Config::set_cross_host_peer_revoked(&path, "missing", true).unwrap());
+        let updated = Config::load_file(&path);
+        assert!(updated.cross_host.peers["laptop"].revoked);
+        assert!(!updated.cross_host.peers["desktop"].revoked);
     }
 
     #[test]

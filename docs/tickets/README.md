@@ -222,4 +222,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T152b](T152b-cross-host-persistent-connections.md) | 跨主機長連線與多工 (已完成) | P2 | T152 |
 | [T155](T155-cross-host-audit-log.md) | 跨主機稽核紀錄 (已完成) | P2 | T152, T153 |
 | [T156](T156-cross-host-binary-chunk-frames.md) | 跨主機傳輸改用二進位區塊幀 (已完成) | P2 | T153 |
-| [T157](T157-cross-host-per-host-keys.md) | 跨主機每台主機獨立金鑰與撤銷 | P2 | T152b |
+| [T157](T157-cross-host-per-host-keys.md) | 跨主機每台主機獨立金鑰與撤銷 (已完成) | P2 | T152b |

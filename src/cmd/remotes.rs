@@ -98,6 +98,7 @@ fn add_remote_at(path: &std::path::Path, args: AddArgs) -> Result<bool> {
     // Start from the existing entry so unspecified settings (cwd, auto-connect) survive an update.
     let mut cfg = existing.unwrap_or(RemoteHostCfg {
         addr: String::new(),
+        token: None,
         token_file: None,
         token_env: None,
         enabled: true,

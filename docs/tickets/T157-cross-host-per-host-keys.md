@@ -2,7 +2,7 @@
 
 Priority: P2 / Depends on: T152b
 
-Status: ready-for-agent
+Status: done
 
 設計見 [cross-host-collaboration.md](../research/cross-host-collaboration.md)。
 
