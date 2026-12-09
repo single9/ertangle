@@ -27,6 +27,13 @@ fn spawn_prompt_output_shutdown() {
         ),
     );
     std::env::remove_var("ERTANGLE_TOKEN");
+    // Child spawns are rejected for unconfigured agents, so declare claude as the default agent.
+    std::fs::create_dir_all(root.join("config/ertangle")).unwrap();
+    std::fs::write(
+        root.join("config/ertangle/config.toml"),
+        "[defaults]\nagent = \"claude\"\n",
+    )
+    .unwrap();
     // Ensure auth probe marks Claude as Ready in CI environments without ~/.claude credentials.
     std::env::set_var("ANTHROPIC_API_KEY", "test-e2e-dummy-key");
 
