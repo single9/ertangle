@@ -5121,11 +5121,27 @@ msgid "寫入 token 檔失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-tui/src/remotes.rs
-msgid "{host} 不在設定檔中 (暫時遠端無須移除)"
+msgid "無法移除本機 daemon"
 msgstr ""
 
 #: crates/ertangle-tui/src/remotes.rs
-msgid "已從設定檔移除 {host} 並中斷連線 (token 檔保留；重開 TUI 後從清單消失)"
+msgid "已從設定檔與清單移除 {host} (token 檔保留)"
+msgstr ""
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "已移除暫時遠端主機 {host}"
+msgstr ""
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "無法編輯本機 daemon"
+msgstr ""
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "已更新遠端主機 {host} 並儲存到設定檔"
+msgstr ""
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "已更新遠端主機 {host} (僅本次執行)"
 msgstr ""
 
 #: crates/ertangle-tui/src/remotes.rs
@@ -5169,6 +5185,10 @@ msgid "錯誤：{err}"
 msgstr ""
 
 #: crates/ertangle-tui/src/remotes.rs
+msgid " ─── 編輯遠端主機 (Token 留空沿用原值；Enter 僅限本次執行；Ctrl+S 寫入設定檔) ───"
+msgstr ""
+
+#: crates/ertangle-tui/src/remotes.rs
 msgid " ─── 新增遠端主機 (Enter 僅限本次執行；Ctrl+S 寫入設定檔) ───"
 msgstr ""
 
@@ -5181,7 +5201,7 @@ msgid " Tab/↑↓ 切換欄位 · Enter 暫時新增 · Ctrl+S 新增並儲存 
 msgstr ""
 
 #: crates/ertangle-tui/src/remotes.rs
-msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · x 移除已儲存 · Esc/q 關閉"
+msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · e 編輯 · x 移除 · Esc/q 關閉"
 msgstr ""
 
 #: crates/ertangle-tui/src/search.rs

@@ -426,6 +426,14 @@ fn apply_host_requests(app: &mut App, router: &mut HostRouter, hosts: &mut HostM
                     }
                 }
             }
+            remotes::HostRequest::Remove { name } => {
+                hosts.remove(&name);
+                router.drop_writer(&name);
+                if app.active_host == name {
+                    router.set_active("local");
+                }
+                app.remove_remote_host(&name);
+            }
             remotes::HostRequest::Add { name, addr, token } => {
                 if hosts.contains(&name) {
                     continue;

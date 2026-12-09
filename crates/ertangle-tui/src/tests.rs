@@ -10466,9 +10466,74 @@ fn remotes_panel_adds_temporary_remote_with_validation() {
 }
 
 #[test]
+fn remotes_panel_removes_temporary_host_and_blocks_local() {
+    use crate::remotes::HostRequest;
+    let mut app = two_host_app();
+    let (mut w, _peer) = pair_writer();
+    crate::commands::execute_command(&mut app, &mut w, "remotes").unwrap();
+    // Cursor starts on `local`: removal is refused.
+    key(&mut app, &mut w, KeyCode::Char('x'));
+    assert!(app.host_requests.is_empty());
+    key(&mut app, &mut w, KeyCode::Down);
+    let name = app.hosts.keys().nth(1).cloned().unwrap();
+    key(&mut app, &mut w, KeyCode::Char('x'));
+    assert_eq!(
+        app.host_requests,
+        vec![HostRequest::Remove { name: name.clone() }]
+    );
+    app.remove_remote_host(&name);
+    assert!(!app.hosts.contains_key(&name));
+    assert_eq!(app.remotes_panel.as_ref().unwrap().cursor, 0);
+}
+
+#[test]
+fn remotes_panel_edit_prefills_and_replaces_host() {
+    use crate::remotes::HostRequest;
+    let mut app = two_host_app();
+    let (mut w, _peer) = pair_writer();
+    crate::commands::execute_command(&mut app, &mut w, "remotes").unwrap();
+    key(&mut app, &mut w, KeyCode::Char('e'));
+    assert!(
+        app.remotes_panel.as_ref().is_some_and(|p| p.form.is_none()),
+        "local host is not editable"
+    );
+    key(&mut app, &mut w, KeyCode::Down);
+    let old = app.hosts.keys().nth(1).cloned().unwrap();
+    let host = app.hosts.get_mut(&old).unwrap();
+    host.token = Some("keep".into());
+    host.addr = Some("10.0.0.1:7420".into());
+    key(&mut app, &mut w, KeyCode::Char('e'));
+    let form = app.remotes_panel.as_ref().unwrap().form.clone().unwrap();
+    assert_eq!(form.name, old);
+    assert_eq!(form.editing.as_deref(), Some(old.as_str()));
+    // Change the address only; the same name must not count as a duplicate.
+    key(&mut app, &mut w, KeyCode::Tab);
+    for _ in 0..form.addr.chars().count() {
+        key(&mut app, &mut w, KeyCode::Backspace);
+    }
+    for c in "10.9.9.9:7420".chars() {
+        key(&mut app, &mut w, KeyCode::Char(c));
+    }
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert_eq!(
+        app.host_requests,
+        vec![
+            HostRequest::Remove { name: old.clone() },
+            HostRequest::Add {
+                name: old.clone(),
+                addr: "10.9.9.9:7420".into(),
+                token: Some("keep".into()),
+            },
+        ]
+    );
+    assert_eq!(app.hosts[&old].addr.as_deref(), Some("10.9.9.9:7420"));
+}
+
+#[test]
 fn new_remote_validation_rejects_bad_input() {
     let app = two_host_app();
-    use crate::remotes::validate_new_remote as v;
+    use crate::remotes::validate_new_remote as v4;
+    let v = |app: &App, n: &str, a: &str| v4(app, n, a, None);
     assert!(v(&app, "", "a:1").is_err());
     assert!(v(&app, "a b", "a:1").is_err());
     assert!(v(&app, "local", "a:1").is_err());
@@ -10544,7 +10609,7 @@ fn remotes_form_ctrl_s_saves_and_x_forgets() {
     );
     assert!(app.hosts.contains_key("gpu"));
 
-    // `x` on the saved host removes it from config and queues a disconnect.
+    // `x` on the saved host removes it from config and queues its removal.
     let idx = app.hosts.keys().position(|k| k == "gpu").unwrap();
     app.remotes_panel.as_mut().unwrap().cursor = idx;
     app.host_requests.clear();
@@ -10556,12 +10621,12 @@ fn remotes_form_ctrl_s_saves_and_x_forgets() {
     );
     assert_eq!(app.host_requests.len(), 1);
 
-    // `x` on a temporary (unsaved) host leaves config alone and queues nothing.
+    // `x` on a temporary (unsaved) host leaves config alone but still removes it from the list.
     app.host_requests.clear();
     let idx = app.hosts.keys().position(|k| k == "remote_box").unwrap();
     app.remotes_panel.as_mut().unwrap().cursor = idx;
     key(&mut app, &mut w, KeyCode::Char('x'));
-    assert!(app.host_requests.is_empty());
+    assert_eq!(app.host_requests.len(), 1);
 }
 
 #[test]

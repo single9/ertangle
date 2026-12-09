@@ -189,6 +189,8 @@ pub(crate) struct MdCache {
 pub(crate) struct HostData {
     #[expect(dead_code, reason = "保留供偵錯與未來主機狀態顯示使用之欄位")]
     pub(crate) name: String,
+    /// Token supplied through `:remotes` for a temporary host (kept so an edit can reuse it).
+    pub(crate) token: Option<String>,
     pub(crate) state: State,
     pub(crate) status: crate::hosts::HostStatus,
     pub(crate) daemon_epoch: Option<String>,
@@ -214,6 +216,7 @@ impl HostData {
     pub(crate) fn new(name: &str) -> Self {
         Self {
             name: name.to_string(),
+            token: None,
             state: State::default(),
             status: crate::hosts::HostStatus::Disconnected,
             daemon_epoch: None,
@@ -1204,11 +1207,29 @@ impl App {
     }
 
     /// Register a temporary (in-memory) remote added from `:remotes`.
-    pub(crate) fn add_remote_host(&mut self, name: &str, addr: &str) {
-        self.hosts
-            .insert(name.to_string(), HostData::remote(name, addr, true));
+    pub(crate) fn add_remote_host(&mut self, name: &str, addr: &str, token: Option<String>) {
+        let mut host = HostData::remote(name, addr, true);
+        host.token = token;
+        self.hosts.insert(name.to_string(), host);
         self.collapsed_hosts.insert(name.to_string());
         self.clamp_selection();
+    }
+
+    /// Drop a remote host from the UI; falls back to `local` when it was the active host.
+    pub(crate) fn remove_remote_host(&mut self, name: &str) {
+        if name == "local" || self.hosts.remove(name).is_none() {
+            return;
+        }
+        self.collapsed_hosts.remove(name);
+        self.host_fold_explicit.remove(name);
+        if self.active_host == name {
+            self.switch_active_host("local");
+        }
+        self.clamp_selection();
+        let count = self.hosts.len();
+        if let Some(panel) = self.remotes_panel.as_mut() {
+            panel.cursor = panel.cursor.min(count.saturating_sub(1));
+        }
     }
 
     /// Fold offline remote hosts and unfold them once connected, unless the user folded or

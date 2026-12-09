@@ -26,6 +26,10 @@ pub(crate) enum HostRequest {
         addr: String,
         token: Option<String>,
     },
+    /// Stop and forget a host (processed before a following `Add`, so an edit can reuse the name).
+    Remove {
+        name: String,
+    },
 }
 
 /// Field focused in the add-remote form.
@@ -70,6 +74,8 @@ pub(crate) struct AddRemoteForm {
     pub(crate) addr: String,
     pub(crate) token: String,
     pub(crate) field: FormField,
+    /// Original host name when editing an existing entry (`None` when adding).
+    pub(crate) editing: Option<String>,
 }
 
 impl AddRemoteForm {
@@ -136,9 +142,14 @@ fn control_selected(app: &mut App, ctl: HostControl) {
 }
 
 /// Check a new remote's name and address; returns the error message to show.
-pub(crate) fn validate_new_remote(app: &App, name: &str, addr: &str) -> Result<(), String> {
+pub(crate) fn validate_new_remote(
+    app: &App,
+    name: &str,
+    addr: &str,
+    editing: Option<&str>,
+) -> Result<(), String> {
     ertangle_daemon::config::validate_remote_entry(name, addr)?;
-    if app.hosts.contains_key(name) {
+    if editing != Some(name) && app.hosts.contains_key(name) {
         return Err(tr!("主機 {host} 已存在", host = name));
     }
     Ok(())
@@ -168,25 +179,43 @@ fn write_token_file(config_path: &Path, name: &str, token: &str) -> std::io::Res
 }
 
 /// Persist a remote to the global config at `config_path`; returns the token file written, if any.
+#[cfg(test)]
 pub(crate) fn persist_remote(
     config_path: &Path,
     name: &str,
     addr: &str,
     token: Option<&str>,
 ) -> Result<Option<PathBuf>, String> {
+    persist_remote_from(config_path, name, addr, token, None)
+}
+
+/// [`persist_remote`] that starts from `base` (an existing entry being edited): the token location,
+/// `default_cwd` and `auto_connect` are kept unless a new `token` is given.
+pub(crate) fn persist_remote_from(
+    config_path: &Path,
+    name: &str,
+    addr: &str,
+    token: Option<&str>,
+    base: Option<ertangle_daemon::config::RemoteHostCfg>,
+) -> Result<Option<PathBuf>, String> {
     ertangle_daemon::config::validate_remote_entry(name, addr)?;
     let token_path = token
         .map(|t| write_token_file(config_path, name, t))
         .transpose()
         .map_err(|e| tr!("寫入 token 檔失敗：{e}", e = e))?;
-    let cfg = ertangle_daemon::config::RemoteHostCfg {
-        addr: addr.to_string(),
-        token_file: token_path.as_ref().map(|p| p.display().to_string()),
+    let mut cfg = base.unwrap_or(ertangle_daemon::config::RemoteHostCfg {
+        addr: String::new(),
+        token_file: None,
         token_env: None,
         enabled: true,
         auto_connect: true,
         default_cwd: None,
-    };
+    });
+    cfg.addr = addr.to_string();
+    if let Some(p) = &token_path {
+        cfg.token_file = Some(p.display().to_string());
+        cfg.token_env = None;
+    }
     ertangle_daemon::config::Config::save_remote(config_path, name, &cfg)
         .map_err(|e| tr!("寫入設定失敗：{e}", e = e))?;
     Ok(token_path)
@@ -199,28 +228,48 @@ fn is_saved(config_path: &Path, name: &str) -> bool {
         .contains_key(name)
 }
 
-/// Remove the saved entry for the host under the cursor and disconnect it.
+/// Remove the host under the cursor from the list; a saved entry is also deleted from the config.
 fn forget_selected(app: &mut App) {
     let Some(host) = selected_host(app) else {
         return;
     };
-    let path = app.global_config_path.clone();
-    if host == "local" || !is_saved(&path, &host) {
-        app.status = tr!("{host} 不在設定檔中 (暫時遠端無須移除)", host = host);
+    if host == "local" {
+        app.status = tr!("無法移除本機 daemon");
         return;
     }
-    match ertangle_daemon::config::Config::remove_remote(&path, &host) {
-        Ok(_) => {
-            app.host_requests.push(HostRequest::Control {
-                host: host.clone(),
-                ctl: HostControl::Disconnect,
-            });
-            app.status = tr!(
-                "已從設定檔移除 {host} 並中斷連線 (token 檔保留；重開 TUI 後從清單消失)",
-                host = host
-            );
+    let path = app.global_config_path.clone();
+    let saved = is_saved(&path, &host);
+    if saved {
+        if let Err(e) = ertangle_daemon::config::Config::remove_remote(&path, &host) {
+            app.status = tr!("寫入設定失敗：{e}", e = e);
+            return;
         }
-        Err(e) => app.status = tr!("寫入設定失敗：{e}", e = e),
+    }
+    app.host_requests
+        .push(HostRequest::Remove { name: host.clone() });
+    app.status = if saved {
+        tr!("已從設定檔與清單移除 {host} (token 檔保留)", host = host)
+    } else {
+        tr!("已移除暫時遠端主機 {host}", host = host)
+    };
+}
+
+/// Open the form prefilled with the host under the cursor (token left blank = keep the current one).
+fn edit_selected(app: &mut App) {
+    let Some(host) = selected_host(app) else {
+        return;
+    };
+    let Some(addr) = app.hosts.get(&host).and_then(|h| h.addr.clone()) else {
+        app.status = tr!("無法編輯本機 daemon");
+        return;
+    };
+    if let Some(panel) = app.remotes_panel.as_mut() {
+        panel.form = Some(AddRemoteForm {
+            name: host.clone(),
+            addr,
+            editing: Some(host),
+            ..AddRemoteForm::default()
+        });
     }
 }
 
@@ -230,19 +279,44 @@ fn submit_form(app: &mut App, save: bool) {
     };
     let name = form.name.trim().to_string();
     let addr = form.addr.trim().to_string();
-    if let Err(msg) = validate_new_remote(app, &name, &addr) {
+    let editing = form.editing.clone();
+    if let Err(msg) = validate_new_remote(app, &name, &addr, editing.as_deref()) {
         app.status = msg;
         return;
     }
-    let token = Some(form.token.trim().to_string()).filter(|t| !t.is_empty());
+    let path = app.global_config_path.clone();
+    let typed = Some(form.token.trim().to_string()).filter(|t| !t.is_empty());
+    // Existing entry being edited: keep its token (typed value wins) and saved settings.
+    let old_cfg = editing.as_deref().and_then(|old| {
+        ertangle_daemon::config::Config::load_file(&path)
+            .remotes
+            .get(old)
+            .cloned()
+    });
+    let token = typed.clone().or_else(|| {
+        let old = editing.as_deref()?;
+        app.hosts
+            .get(old)
+            .and_then(|h| h.token.clone())
+            .or_else(|| old_cfg.as_ref().and_then(|c| c.resolve_token()))
+    });
     if save {
-        let path = app.global_config_path.clone();
-        if let Err(msg) = persist_remote(&path, &name, &addr, token.as_deref()) {
+        if let Err(msg) = persist_remote_from(&path, &name, &addr, typed.as_deref(), old_cfg) {
             app.status = msg;
             return;
         }
+        if let Some(old) = editing.as_deref().filter(|old| *old != name) {
+            // Renamed: drop the old saved entry (a no-op error if it was never saved).
+            let _ = ertangle_daemon::config::Config::remove_remote(&path, old);
+        }
     }
-    app.add_remote_host(&name, &addr);
+    if let Some(old) = &editing {
+        app.host_requests
+            .push(HostRequest::Remove { name: old.clone() });
+        // Remove the old row now so `add_remote_host` below does not collide with the same name.
+        app.hosts.remove(old);
+    }
+    app.add_remote_host(&name, &addr, token.clone());
     app.host_requests.push(HostRequest::Add {
         name: name.clone(),
         addr,
@@ -252,10 +326,11 @@ fn submit_form(app: &mut App, save: bool) {
         panel.form = None;
         panel.cursor = app.hosts.keys().position(|k| *k == name).unwrap_or(0);
     }
-    app.status = if save {
-        tr!("已新增遠端主機 {host} 並儲存到設定檔", host = name)
-    } else {
-        tr!("已新增暫時遠端主機 {host} (不會寫入設定檔)", host = name)
+    app.status = match (editing.is_some(), save) {
+        (true, true) => tr!("已更新遠端主機 {host} 並儲存到設定檔", host = name),
+        (true, false) => tr!("已更新遠端主機 {host} (僅本次執行)", host = name),
+        (false, true) => tr!("已新增遠端主機 {host} 並儲存到設定檔", host = name),
+        (false, false) => tr!("已新增暫時遠端主機 {host} (不會寫入設定檔)", host = name),
     };
 }
 
@@ -351,6 +426,7 @@ pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('c') | KeyCode::Enter => control_selected(app, HostControl::Connect),
         KeyCode::Char('d') => control_selected(app, HostControl::Disconnect),
         KeyCode::Char('r') => control_selected(app, HostControl::Retry),
+        KeyCode::Char('e') => edit_selected(app),
         KeyCode::Char('x') => forget_selected(app),
         _ => {}
     }
@@ -447,7 +523,11 @@ fn form_lines(form: &AddRemoteForm) -> Vec<Line<'static>> {
     vec![
         Line::raw(""),
         Line::styled(
-            tr!(" ─── 新增遠端主機 (Enter 僅限本次執行；Ctrl+S 寫入設定檔) ───"),
+            if form.editing.is_some() {
+                tr!(" ─── 編輯遠端主機 (Token 留空沿用原值；Enter 僅限本次執行；Ctrl+S 寫入設定檔) ───")
+            } else {
+                tr!(" ─── 新增遠端主機 (Enter 僅限本次執行；Ctrl+S 寫入設定檔) ───")
+            },
             Style::default()
                 .fg(Color::Yellow)
                 .add_modifier(Modifier::BOLD),
@@ -473,7 +553,9 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
             lines.extend(form_lines(form));
             tr!(" Tab/↑↓ 切換欄位 · Enter 暫時新增 · Ctrl+S 新增並儲存 · Esc 取消")
         }
-        None => tr!(" ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · x 移除已儲存 · Esc/q 關閉"),
+        None => {
+            tr!(" ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · e 編輯 · x 移除 · Esc/q 關閉")
+        }
     };
     lines.push(Line::raw(""));
     lines.push(Line::styled(hint, Style::default().fg(Color::Gray)));

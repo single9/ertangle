@@ -5142,12 +5142,28 @@ msgid "寫入 token 檔失敗：{e}"
 msgstr "Failed to write token file: {e}"
 
 #: crates/ertangle-tui/src/remotes.rs
-msgid "{host} 不在設定檔中 (暫時遠端無須移除)"
-msgstr "{host} is not in the config file (temporary remotes need no removal)"
+msgid "無法移除本機 daemon"
+msgstr "Cannot remove the local daemon"
 
 #: crates/ertangle-tui/src/remotes.rs
-msgid "已從設定檔移除 {host} 並中斷連線 (token 檔保留；重開 TUI 後從清單消失)"
-msgstr "Removed {host} from the config and disconnected (token file kept; it disappears from the list after restarting the TUI)"
+msgid "已從設定檔與清單移除 {host} (token 檔保留)"
+msgstr "Removed {host} from the config and the list (token file kept)"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "已移除暫時遠端主機 {host}"
+msgstr "Removed temporary remote host {host}"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "無法編輯本機 daemon"
+msgstr "Cannot edit the local daemon"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "已更新遠端主機 {host} 並儲存到設定檔"
+msgstr "Updated remote host {host} and saved to the config"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "已更新遠端主機 {host} (僅本次執行)"
+msgstr "Updated remote host {host} (this run only)"
 
 #: crates/ertangle-tui/src/remotes.rs
 msgid "已新增遠端主機 {host} 並儲存到設定檔"
@@ -5190,6 +5206,10 @@ msgid "錯誤：{err}"
 msgstr "Error: {err}"
 
 #: crates/ertangle-tui/src/remotes.rs
+msgid " ─── 編輯遠端主機 (Token 留空沿用原值；Enter 僅限本次執行；Ctrl+S 寫入設定檔) ───"
+msgstr " ─── Edit remote host (blank token keeps the current one; Enter applies to this run only; Ctrl+S writes the config) ───"
+
+#: crates/ertangle-tui/src/remotes.rs
 msgid " ─── 新增遠端主機 (Enter 僅限本次執行；Ctrl+S 寫入設定檔) ───"
 msgstr " ─── Add remote host (Enter: this run only; Ctrl+S: save to config) ───"
 
@@ -5202,8 +5222,8 @@ msgid " Tab/↑↓ 切換欄位 · Enter 暫時新增 · Ctrl+S 新增並儲存 
 msgstr " Tab/↑↓ switch field · Enter add temporarily · Ctrl+S add and save · Esc cancel"
 
 #: crates/ertangle-tui/src/remotes.rs
-msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · x 移除已儲存 · Esc/q 關閉"
-msgstr " ↑↓/j/k move · c connect · d disconnect · r retry · a add · x remove saved · Esc/q close"
+msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · e 編輯 · x 移除 · Esc/q 關閉"
+msgstr " ↑↓/j/k move · c connect · d disconnect · r retry · a add · e edit · x remove · Esc/q close"
 
 #: crates/ertangle-tui/src/search.rs
 msgid "這個視圖不支援搜尋 (逐字稿與 Diff 才有)"
@@ -5924,6 +5944,15 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "{host} 不在設定檔中 (暫時遠端無須移除)"
+#~ msgstr "{host} is not in the config file (temporary remotes need no removal)"
+
+#~ msgid "已從設定檔移除 {host} 並中斷連線 (token 檔保留；重開 TUI 後從清單消失)"
+#~ msgstr "Removed {host} from the config and disconnected (token file kept; it disappears from the list after restarting the TUI)"
+
+#~ msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · x 移除已儲存 · Esc/q 關閉"
+#~ msgstr " ↑↓/j/k move · c connect · d disconnect · r retry · a add · x remove saved · Esc/q close"
 
 #~ msgid "無法連線至 ERTANGLE_REMOTE 指定的遠端 daemon"
 #~ msgstr "Cannot connect to the remote daemon given by ERTANGLE_REMOTE"

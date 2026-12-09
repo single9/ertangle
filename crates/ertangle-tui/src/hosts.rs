@@ -532,6 +532,18 @@ impl HostManager {
             .insert(name.to_string(), HostHandle { ctl: ctl_tx, sync });
     }
 
+    /// Stop the thread of `name` and forget it: it goes idle, then exits once its control channel closes.
+    pub(crate) fn remove(&mut self, name: &str) -> bool {
+        match self.handles.remove(name) {
+            Some(h) => {
+                // Ignore a send error: the thread may already have ended.
+                let _ = h.ctl.send(HostControl::Disconnect);
+                true
+            }
+            None => false,
+        }
+    }
+
     pub(crate) fn contains(&self, name: &str) -> bool {
         self.handles.contains_key(name)
     }
