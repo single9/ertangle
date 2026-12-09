@@ -152,13 +152,12 @@ impl HostRouter {
 
     pub fn send(&mut self, req: &Request) -> Result<()> {
         let host = self.target_host(req).to_string();
-        if let Some(stream) = self.writers.get_mut(&host) {
-            ertangle_daemon::send_request(stream, req)
-        } else if let Some(stream) = self.writers.get_mut(&self.active_host) {
-            ertangle_daemon::send_request(stream, req)
-        } else {
+        // Never fall back to another host: a request meant for a disconnected host must
+        // fail loudly instead of acting on a different machine.
+        let Some(stream) = self.writers.get_mut(&host) else {
             bail!("{}", tr!("找不到主機 {host} 的連線", host = host));
-        }
+        };
+        ertangle_daemon::send_request(stream, req)
     }
 }
 
@@ -323,6 +322,22 @@ mod tests {
             addr: "127.0.0.1:1".into(),
             token: None,
         }
+    }
+
+    #[test]
+    fn send_to_missing_host_errors_instead_of_falling_back_to_active() {
+        let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut router = HostRouter::single(ertangle_daemon::ConnStream::Unix(a));
+        router
+            .session_to_host
+            .insert("s-remote".into(), "gpu".into());
+        let req = Request::Kill {
+            session: "s-remote".into(),
+        };
+        assert_eq!(router.target_host(&req), "gpu");
+        assert!(router.send(&req).is_err());
+        // Requests targeting the connected active host still go through.
+        assert!(router.send(&Request::WorktreeList).is_ok());
     }
 
     #[test]

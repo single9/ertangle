@@ -593,7 +593,11 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
         }
         "spawn" if rest.is_empty() => crate::menu::start_spawn_picker(app),
         "new" => crate::menu::start_spawn_picker(app),
-        "spawn" => submit_spawn(app, writer, rest)?,
+        "spawn" => {
+            // A typed `:spawn <agent> ...` targets the cursor's host, not a stale picker pin.
+            app.spawn_host = None;
+            submit_spawn(app, writer, rest)?
+        }
         "playbook" if rest.is_empty() => crate::menu::start_playbook_picker(app),
         "playbook" => {
             let mut parts = rest.splitn(2, char::is_whitespace);
@@ -1437,9 +1441,12 @@ pub(crate) fn submit_spawn(app: &mut App, writer: &mut HostRouter, text: &str) -
     } else {
         (None, text.to_string())
     };
-    if let Some(h) = &target_host {
-        writer.set_active(h);
-    }
+    let target_host = target_host
+        .or_else(|| app.spawn_host.clone())
+        .unwrap_or_else(|| writer.active_host.clone());
+    writer.set_active(&target_host);
+    // `--cwd <path>` overrides the working directory (e.g. a path on a remote host).
+    let (explicit_cwd, clean_text) = extract_named_flag(&clean_text, "--cwd");
     // Support specifying role: --role <role> or -r <role>
     let (target_role, clean_text) = {
         let (r, t) = extract_named_flag(&clean_text, "--role");
@@ -1502,13 +1509,14 @@ pub(crate) fn submit_spawn(app: &mut App, writer: &mut HostRouter, text: &str) -
         return Ok(());
     }
     app.spawn_target = None;
+    app.spawn_host = None;
     let effort = app.spawn_effort.take();
     app.spawn_variants.clear();
     send(
         writer,
         &Request::Spawn(SpawnRequest {
             kind: Some(kind.clone()),
-            cwd: Some(app.active_project.to_string_lossy().to_string()),
+            cwd: explicit_cwd.or_else(|| app.spawn_cwd_for(&target_host)),
             label: None,
             role: Some(role),
             prompt,

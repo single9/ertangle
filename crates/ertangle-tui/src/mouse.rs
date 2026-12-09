@@ -160,6 +160,9 @@ pub(crate) fn handle_mouse(
                 // One session per row; `ListState.offset` is an item count (equal to row count here).
                 let rel_row = mouse.row.saturating_sub(area.y + 1);
                 let idx = app.sessions_offset + (rel_row / crate::SESSION_ITEM_ROWS) as usize;
+                if app.has_multiple_hosts() {
+                    return click_grouped_row(app, writer, idx);
+                }
                 let visible = app.session_ids().len();
                 let has_fold = app.ended_count() > 0;
                 let fold_row = app.ended_fold_row(visible);
@@ -285,6 +288,34 @@ pub(crate) fn handle_mouse(
 }
 
 /// Modes that edit text in the input box (clicking moves the cursor, dragging selects for copy).
+/// Click on row `idx` of the host-grouped sidebar: a host header gets the cursor (a second
+/// click folds/unfolds it), a session is selected, the ended fold header toggles.
+fn click_grouped_row(app: &mut App, writer: &mut HostRouter, idx: usize) -> Result<()> {
+    let Some(row) = app.sidebar_rows().get(idx).cloned() else {
+        return Ok(());
+    };
+    match row {
+        crate::app::SidebarRow::EndedFold => {
+            crate::app::toggle_ended(app, None);
+            return Ok(());
+        }
+        crate::app::SidebarRow::Host(i) => {
+            if app.sidebar_focus == Some(crate::app::SidebarFocus::HostHeader(i)) {
+                app.toggle_host_collapsed(i);
+            }
+            app.focus_sidebar_row(&row);
+        }
+        crate::app::SidebarRow::Session(_) => app.focus_sidebar_row(&row),
+    }
+    app.sync_active_host_from_selection();
+    writer.set_active(&app.active_host);
+    app.selection = None;
+    if app.view == CenterView::Diff && app.sidebar_focus.is_none() {
+        request_selected_diff(app, writer)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn is_input_mode(mode: Mode) -> bool {
     matches!(
         mode,

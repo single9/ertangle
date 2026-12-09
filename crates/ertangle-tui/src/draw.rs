@@ -1838,9 +1838,13 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
 
     // Single row per session: status + label + a few alert markers.
     // Model, branch, context, cost, etc. are shown in the transcript footer below, not repeated in the sidebar.
-    let mut items: Vec<ListItem> = sessions
+    // In the host-grouped sidebar the host header replaces the per-row `[host]` tag; only
+    // ended sessions (listed below the shared fold header, outside their host group) keep it.
+    let live_count = app.live_visible_count();
+    let session_items: Vec<ListItem> = sessions
         .iter()
-        .map(|(host_name, s)| {
+        .enumerate()
+        .map(|(row_idx, (host_name, s))| {
             let color = match s.status {
                 SessionStatus::Failed => Color::Red,
                 SessionStatus::WaitingApproval => Color::Yellow,
@@ -1875,7 +1879,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                         .bg(project_color(s.project_root())),
                 );
             }
-            if multi_host {
+            if multi_host && row_idx >= live_count {
                 push_span(
                     &mut spans,
                     &mut used,
@@ -1952,6 +1956,12 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
         })
         .collect();
 
+    if multi_host {
+        draw_grouped_sessions(f, area, app, session_items);
+        return;
+    }
+    let mut items = session_items;
+
     // Fold header for ended sessions. When expanded it sits between the live and the ended
     // sessions so the ended ones render below it; when collapsed it closes the session list.
     let ended = app.ended_count();
@@ -1975,13 +1985,22 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                     list_state.select(Some(fold_row));
                 }
             }
-            SidebarFocus::ProjectSwitcher => {}
+            SidebarFocus::ProjectSwitcher | SidebarFocus::HostHeader(_) => {}
         }
     } else if !sessions.is_empty() {
         let selected = app.selected.min(sessions.len() - 1);
         list_state.select(Some(app.session_list_row(selected, ended > 0)));
     }
 
+    let list = List::new(items)
+        .block(sessions_block(app, ended))
+        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+    f.render_stateful_widget(list, area, &mut list_state);
+    app.sessions_offset = list_state.offset();
+}
+
+/// Sidebar block with the title / fold hint shared by flat and grouped session lists.
+fn sessions_block(app: &App, ended: usize) -> Block<'static> {
     let mut block = Block::default()
         .borders(Borders::ALL)
         .title(if !app.scope_here {
@@ -1994,9 +2013,80 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
             Line::styled(tr!(" E 摺疊 "), Style::default().fg(Color::DarkGray)).right_aligned(),
         );
     }
+    block
+}
 
+/// Header line of one host group: `▾ ● local (3)` / `▸ ◌ gpu (offline)`.
+pub(crate) fn host_header_line(app: &App, host: &str) -> Line<'static> {
+    let folded = app.collapsed_hosts.contains(host);
+    let arrow = if folded { "▸" } else { "▾" };
+    let Some(data) = app.hosts.get(host) else {
+        return Line::from(format!("{arrow} {host}"));
+    };
+    let (sym, color) = match data.status {
+        crate::hosts::HostStatus::Connected => ("●", Color::Green),
+        crate::hosts::HostStatus::Reconnecting(_) => ("◌", Color::Yellow),
+        crate::hosts::HostStatus::Disconnected => ("◌", Color::DarkGray),
+    };
+    let detail = if matches!(data.status, crate::hosts::HostStatus::Connected) {
+        let n = data
+            .state
+            .sessions
+            .values()
+            .filter(|s| s.status.is_live())
+            .filter(|s| {
+                !(app.scope_here && host == "local") || s.project_root() == app.home_project
+            })
+            .count();
+        format!("({n})")
+    } else {
+        tr!("(離線)")
+    };
+    Line::from(vec![
+        Span::styled(format!("{arrow} "), Style::default().fg(Color::DarkGray)),
+        Span::styled(format!("{sym} "), Style::default().fg(color)),
+        Span::styled(
+            host.to_string(),
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(format!(" {detail}"), Style::default().fg(Color::DarkGray)),
+    ])
+}
+
+/// Multi-host sidebar: sessions grouped under collapsible, selectable host headers.
+fn draw_grouped_sessions(
+    f: &mut TuiFrame,
+    area: Rect,
+    app: &mut App,
+    session_items: Vec<ListItem<'static>>,
+) {
+    let ended = app.ended_count();
+    let rows = app.sidebar_rows();
+    let current = app.current_sidebar_row();
+    let mut slots: Vec<Option<ListItem<'static>>> = session_items.into_iter().map(Some).collect();
+    let mut items: Vec<ListItem> = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let item = match row {
+            crate::app::SidebarRow::Host(i) => app
+                .host_name_at(*i)
+                .map(|h| ListItem::new(host_header_line(app, h))),
+            crate::app::SidebarRow::Session(i) => slots.get_mut(*i).and_then(Option::take),
+            crate::app::SidebarRow::EndedFold => {
+                let arrow = if app.show_ended { "▾" } else { "▸" };
+                Some(ListItem::new(Line::from(Span::styled(
+                    format!("{arrow} {}", tr!("已結束 ({n})", n = ended)),
+                    Style::default().fg(Color::DarkGray),
+                ))))
+            }
+        };
+        items.push(item.unwrap_or_else(|| ListItem::new(Line::default())));
+    }
+    let mut list_state = ListState::default();
+    list_state.select(current.and_then(|cur| rows.iter().position(|r| *r == cur)));
     let list = List::new(items)
-        .block(block)
+        .block(sessions_block(app, ended))
         .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
     f.render_stateful_widget(list, area, &mut list_state);
     app.sessions_offset = list_state.offset();
@@ -2966,6 +3056,26 @@ fn draw_right_flow_and_bus(f: &mut TuiFrame, area: Rect, app: &App) {
     }
 }
 
+/// Target host and working directory of the pending spawn, shown in the spawn input title
+/// whenever more than one host is connected (empty otherwise, keeping single-host UI unchanged).
+pub(crate) fn spawn_host_prefix(app: &App) -> String {
+    if !app.has_multiple_hosts() {
+        return String::new();
+    }
+    let host = app
+        .spawn_host
+        .clone()
+        .unwrap_or_else(|| app.selected_host());
+    let cwd = app
+        .spawn_cwd_for(&host)
+        .unwrap_or_else(|| tr!("遠端預設目錄"));
+    tr!(
+        " @{host} · cwd={cwd} (--cwd 可改) ·",
+        host = host,
+        cwd = cwd
+    )
+}
+
 pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     app.input_area = area;
     let nudging = app.mode == Mode::Normal && app.input_nudging();
@@ -2986,7 +3096,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
             0 => tr!(" prompt (@ 附檔 · Enter 送出 · Alt-Enter 排隊) "),
             n => tr!(" prompt (排隊 {n} 則 · Alt-Enter 再排) ", n = n),
         },
-        Mode::Spawn => match &app.spawn_target {
+        Mode::Spawn => format!("{}{}", spawn_host_prefix(app), match &app.spawn_target {
             Some((kind, model)) => tr!(
                 " spawn → {target} · role={role} · worktree={worktree} · 權限={permission} · Ctrl-T worktree · Ctrl-R role · Ctrl-E 權限 · Ctrl-F effort ",
                 target = format!(
@@ -3008,7 +3118,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
                     .map_or_else(|| tr!("預設"), |p| p.id().to_string()),
             ),
             None => tr!(" spawn：<agent[:model]> <prompt> · Ctrl-T worktree · Ctrl-R role · Ctrl-E 權限 · Ctrl-F effort "),
-        },
+        }),
         Mode::Menu => tr!(" 選單 "),
         Mode::Pick => tr!(" 選擇 (Enter 確認 · Esc 取消) "),
         Mode::Message => tr!(" message → 選取的 session "),

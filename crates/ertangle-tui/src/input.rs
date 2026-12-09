@@ -556,6 +556,7 @@ pub(crate) fn handle_input_mode(
             app.input.clear();
             app.input_cursor = 0;
             app.spawn_target = None;
+            app.spawn_host = None;
             app.spawn_effort = None;
             app.spawn_variants.clear();
             app.pending_prompt_draft = None;

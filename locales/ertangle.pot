@@ -2430,6 +2430,18 @@ msgid "已連線 daemon"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs
+msgid "主機 {host}：Enter 摺疊/展開 · n 在此主機啟動"
+msgstr ""
+
+#: crates/ertangle-tui/src/app.rs
+msgid "主機 {host} 離線：{err}"
+msgstr ""
+
+#: crates/ertangle-tui/src/app.rs
+msgid "主機 {host} 未連線"
+msgstr ""
+
+#: crates/ertangle-tui/src/app.rs
 msgid "主機篩選：{h}"
 msgstr ""
 
@@ -3657,7 +3669,7 @@ msgstr ""
 msgid " Project ({n}) "
 msgstr ""
 
-#: crates/ertangle-tui/src/draw.rs
+#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs
 msgid "已結束 ({n})"
 msgstr ""
 
@@ -3671,6 +3683,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " E 摺疊 "
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "(離線)"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -3735,6 +3751,14 @@ msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " Bus / Tasks · +{n} "
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "遠端預設目錄"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " @{host} · cwd={cwd} (--cwd 可改) ·"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs

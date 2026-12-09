@@ -2448,6 +2448,18 @@ msgid "已連線 daemon"
 msgstr "Connected to daemon"
 
 #: crates/ertangle-tui/src/app.rs
+msgid "主機 {host}：Enter 摺疊/展開 · n 在此主機啟動"
+msgstr "Host {host}: Enter fold/unfold · n spawn here"
+
+#: crates/ertangle-tui/src/app.rs
+msgid "主機 {host} 離線：{err}"
+msgstr "Host {host} offline: {err}"
+
+#: crates/ertangle-tui/src/app.rs
+msgid "主機 {host} 未連線"
+msgstr "Host {host} not connected"
+
+#: crates/ertangle-tui/src/app.rs
 msgid "主機篩選：{h}"
 msgstr "Host filter: {h}"
 
@@ -3693,6 +3705,10 @@ msgid " E 摺疊 "
 msgstr " E fold "
 
 #: crates/ertangle-tui/src/draw.rs
+msgid "(離線)"
+msgstr "(offline)"
+
+#: crates/ertangle-tui/src/draw.rs
 msgid "思考中"
 msgstr "Thinking"
 
@@ -3755,6 +3771,14 @@ msgstr " Bus / Tasks · This project "
 #: crates/ertangle-tui/src/draw.rs
 msgid " Bus / Tasks · +{n} "
 msgstr " Bus / Tasks · +{n} "
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "遠端預設目錄"
+msgstr "remote default dir"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " @{host} · cwd={cwd} (--cwd 可改) ·"
+msgstr " @{host} · cwd={cwd} (--cwd to change) ·"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " 請先按 {keys} 才能輸入 "

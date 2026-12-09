@@ -1657,6 +1657,8 @@ fn handle_custom_input(app: &mut App, writer: &mut HostRouter, key: KeyEvent) ->
 
 pub(crate) fn start_spawn_picker(app: &mut App) {
     app.handoff_from = None;
+    // Pin the target host now so later cursor/frame updates cannot redirect the spawn.
+    app.spawn_host = Some(app.selected_host());
     // User-configured worker order comes first; remaining keep built-in order.
     let order =
         ertangle_daemon::config::Config::load(&ertangle_daemon::config_dir(), &app.active_project)

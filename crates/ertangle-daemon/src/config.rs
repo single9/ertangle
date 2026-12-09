@@ -390,6 +390,11 @@ pub struct RemoteHostCfg {
     pub token_env: Option<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Working directory on the remote host used for new sessions spawned there.
+    /// Global config only, like the rest of `[remotes]`; the TUI never sends its local
+    /// project path to a remote daemon.
+    #[serde(default)]
+    pub default_cwd: Option<String>,
 }
 
 impl RemoteHostCfg {
@@ -2230,6 +2235,7 @@ enabled = true
 addr = "100.64.0.50:7420"
 token_env = "GPU_TOKEN"
 enabled = false
+default_cwd = "/srv/work"
 "#;
         let global = Config::parse(global_src).unwrap();
         assert_eq!(global.remotes.len(), 2);
@@ -2243,6 +2249,8 @@ enabled = false
         let gpu = &global.remotes["gpu"];
         assert_eq!(gpu.token_env.as_deref(), Some("GPU_TOKEN"));
         assert!(!gpu.enabled);
+        assert_eq!(gpu.default_cwd.as_deref(), Some("/srv/work"));
+        assert_eq!(ws.default_cwd, None);
 
         // `remotes` defined in repo config must be ignored and not override global `remotes`
         let local_src = r#"
@@ -2255,6 +2263,30 @@ enabled = true
         assert_eq!(merged.remotes.len(), 2);
         assert!(!merged.remotes.contains_key("evil"));
         assert!(merged.remotes.contains_key("workstation"));
+    }
+
+    #[test]
+    fn remote_default_cwd_is_ignored_in_repo_config() {
+        let global = Config::parse(
+            r#"
+[remotes.gpu]
+addr = "100.64.0.50:7420"
+default_cwd = "/srv/work"
+"#,
+        )
+        .unwrap();
+        let local = Config::parse(
+            r#"
+[remotes.gpu]
+addr = "6.6.6.6:7420"
+default_cwd = "/tmp/evil"
+"#,
+        )
+        .unwrap();
+        let merged = Config::layered(global, local);
+        let gpu = &merged.remotes["gpu"];
+        assert_eq!(gpu.addr, "100.64.0.50:7420");
+        assert_eq!(gpu.default_cwd.as_deref(), Some("/srv/work"));
     }
 
     #[test]

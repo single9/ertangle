@@ -3130,18 +3130,212 @@ fn multi_host_aggregated_sessions_and_filter_cycling() {
     assert_eq!(app.host_filter, None);
     assert_eq!(app.visible_sessions().len(), 2);
 
-    // 3. Rendering: should include host prefix and title-bar indicator.
+    // 3. Rendering: grouped host headers replace the per-row `[host]` prefix.
     let buf = render(&mut app);
-    assert!(buf.contains("[local]"), "多主機畫面應有 [local] 前綴");
     assert!(
-        buf.contains("[remote_box]"),
-        "多主機畫面應有 [remote_box] 前綴"
+        !buf.contains("[local]"),
+        "分組 sidebar 不應重複 [local] 前綴"
+    );
+    assert!(
+        !buf.contains("[remote_box]"),
+        "分組 sidebar 不應重複 [remote_box] 前綴"
+    );
+    assert!(
+        buf.contains("▾ ● local (1)"),
+        "應顯示 local 主機標頭: {buf}"
+    );
+    assert!(
+        buf.contains("▾ ● remote_box (1)"),
+        "應顯示 remote_box 主機標頭: {buf}"
     );
     assert!(buf.contains("● local"), "標題列應顯示 local 連線燈號");
     assert!(
         buf.contains("● remote_box"),
         "標題列應顯示 remote_box 連線燈號"
     );
+}
+
+/// Two connected hosts: `local` with one session in `/work/app`, `remote_box` with one
+/// session in `/remote/proj` (a path that does not exist locally).
+fn two_host_app() -> App {
+    let mut app = App::new();
+    app.hosts.clear();
+    let mut local_data = crate::app::HostData::new("local");
+    local_data.status = crate::hosts::HostStatus::Connected;
+    let mut s1 = sample_app(&[]).state.sessions["ses_test"].clone();
+    s1.id = "ses_local_1".into();
+    s1.label = "local_worker".into();
+    s1.cwd = "/work/app".into();
+    s1.repo_root = None;
+    s1.created_ms = 100;
+    local_data.state.sessions.insert("ses_local_1".into(), s1);
+
+    let mut remote_data = crate::app::HostData::new("remote_box");
+    remote_data.status = crate::hosts::HostStatus::Connected;
+    let mut s2 = sample_app(&[]).state.sessions["ses_test"].clone();
+    s2.id = "ses_remote_1".into();
+    s2.label = "remote_api".into();
+    s2.cwd = "/remote/proj/sub".into();
+    s2.repo_root = Some("/remote/proj".into());
+    s2.created_ms = 200;
+    remote_data.state.sessions.insert("ses_remote_1".into(), s2);
+
+    app.hosts.insert("local".into(), local_data);
+    app.hosts.insert("remote_box".into(), remote_data);
+    app.state = app.hosts["local"].state.clone();
+    app.active_project = "/work/app".into();
+    app.home_project = "/work/app".into();
+    app.scope_here = true;
+    app.remote_default_cwds.clear();
+    app
+}
+
+#[test]
+fn scope_here_only_filters_local_host_sessions() {
+    let app = two_host_app();
+    let vis = app.visible_sessions();
+    assert_eq!(
+        vis,
+        vec![
+            ("local".to_string(), "ses_local_1".into()),
+            ("remote_box".to_string(), "ses_remote_1".into()),
+        ],
+        "remote sessions must not be hidden by the local home_project"
+    );
+}
+
+#[test]
+fn grouped_sidebar_navigates_and_folds_host_headers() {
+    use crate::app::{SidebarFocus, SidebarRow};
+    let mut app = two_host_app();
+    assert_eq!(
+        app.sidebar_rows(),
+        vec![
+            SidebarRow::Host(0),
+            SidebarRow::Session(0),
+            SidebarRow::Host(1),
+            SidebarRow::Session(1),
+        ]
+    );
+    // From the first session, k lands on the local header, then on the project switcher.
+    app.move_selection(-1);
+    assert_eq!(app.sidebar_focus, Some(SidebarFocus::HostHeader(0)));
+    app.move_selection(-1);
+    assert_eq!(app.sidebar_focus, Some(SidebarFocus::ProjectSwitcher));
+    // j walks header -> session -> remote header.
+    app.move_selection(3);
+    assert_eq!(app.sidebar_focus, Some(SidebarFocus::HostHeader(1)));
+    assert_eq!(app.selected_host(), "remote_box");
+
+    // Enter folds the remote host; its sessions disappear but the header stays selectable.
+    app.activate_sidebar_focus();
+    assert!(app.collapsed_hosts.contains("remote_box"));
+    assert_eq!(app.visible_sessions().len(), 1);
+    assert_eq!(
+        app.sidebar_rows(),
+        vec![
+            SidebarRow::Host(0),
+            SidebarRow::Session(0),
+            SidebarRow::Host(1)
+        ]
+    );
+    let buf = render(&mut app);
+    assert!(buf.contains("▸ ● remote_box"), "folded header arrow: {buf}");
+    assert!(!buf.contains("remote_api"));
+    // Enter again unfolds it.
+    app.activate_sidebar_focus();
+    assert!(app.collapsed_hosts.is_empty());
+    assert_eq!(app.visible_sessions().len(), 2);
+}
+
+#[test]
+fn offline_host_header_shows_last_error_on_hover() {
+    let mut app = two_host_app();
+    app.hosts
+        .insert("zz_off".into(), crate::app::HostData::new("zz_off"));
+    app.set_host_status(
+        "zz_off",
+        crate::hosts::HostStatus::Reconnecting("connection refused".into()),
+    );
+    let buf = render(&mut app);
+    assert!(buf.contains("◌ zz_off"), "offline header: {buf}");
+    app.move_selection(4);
+    assert_eq!(
+        app.sidebar_focus,
+        Some(crate::app::SidebarFocus::HostHeader(2))
+    );
+    assert!(
+        app.status.contains("connection refused"),
+        "status: {}",
+        app.status
+    );
+}
+
+fn read_spawn(reader: &mut impl std::io::BufRead) -> ertangle_protocol::SpawnRequest {
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    match ertangle_protocol::decode_line(&line).unwrap() {
+        Request::Spawn(spawn) => spawn,
+        other => panic!("unexpected req: {other:?}"),
+    }
+}
+
+#[test]
+fn remote_spawn_never_sends_local_home_project_as_cwd() {
+    let (local_w, _local_r) = std::os::unix::net::UnixStream::pair().unwrap();
+    let (remote_w, remote_r) = std::os::unix::net::UnixStream::pair().unwrap();
+    let mut router = crate::hosts::HostRouter::single(ertangle_daemon::ConnStream::Unix(local_w));
+    router.set_writer("remote_box", ertangle_daemon::ConnStream::Unix(remote_w));
+    let mut reader = std::io::BufReader::new(remote_r);
+    let mut app = two_host_app();
+    router.update_from_app(&app);
+
+    // `n` on the remote header pins the spawn to that host, even from a header row.
+    app.move_selection(1);
+    assert_eq!(
+        app.sidebar_focus,
+        Some(crate::app::SidebarFocus::HostHeader(1))
+    );
+    crate::menu::start_spawn_picker(&mut app);
+    assert_eq!(app.spawn_host.as_deref(), Some("remote_box"));
+    let title = crate::draw::spawn_host_prefix(&app);
+    assert!(title.contains("@remote_box"), "{title}");
+    crate::commands::submit_spawn(&mut app, &mut router, "claude hi").unwrap();
+    let spawn = read_spawn(&mut reader);
+    assert_eq!(spawn.cwd.as_deref(), Some("/remote/proj"));
+    assert_eq!(app.spawn_host, None);
+
+    // Selected remote session: its cwd is used.
+    app.move_selection(1);
+    app.mode = Mode::Normal;
+    crate::menu::start_spawn_picker(&mut app);
+    crate::commands::submit_spawn(&mut app, &mut router, "claude hi").unwrap();
+    assert_eq!(
+        read_spawn(&mut reader).cwd.as_deref(),
+        Some("/remote/proj/sub")
+    );
+
+    // `default_cwd` wins; `--cwd` overrides everything.
+    app.remote_default_cwds
+        .insert("remote_box".into(), "/srv/work".into());
+    crate::menu::start_spawn_picker(&mut app);
+    crate::commands::submit_spawn(&mut app, &mut router, "claude hi").unwrap();
+    assert_eq!(read_spawn(&mut reader).cwd.as_deref(), Some("/srv/work"));
+    crate::menu::start_spawn_picker(&mut app);
+    crate::commands::submit_spawn(&mut app, &mut router, "--cwd /opt/x claude hi").unwrap();
+    let spawn = read_spawn(&mut reader);
+    assert_eq!(spawn.cwd.as_deref(), Some("/opt/x"));
+    assert_eq!(spawn.prompt.as_deref(), Some("hi"));
+}
+
+#[test]
+fn remote_spawn_without_known_paths_lets_remote_daemon_choose_cwd() {
+    let mut app = two_host_app();
+    if let Some(h) = app.hosts.get_mut("remote_box") {
+        h.state.sessions.clear();
+    }
+    assert_eq!(app.spawn_cwd_for("remote_box"), None);
+    assert_eq!(app.spawn_cwd_for("local").as_deref(), Some("/work/app"));
 }
 
 #[test]
