@@ -1906,7 +1906,17 @@ fn draw_projects(f: &mut TuiFrame, area: Rect, app: &mut App) {
         all_total += total;
     }
 
-    let spans = if app.scope_here {
+    let remote_active = app.active_host != "local";
+    let spans = if remote_active {
+        // The local `home_project` path does not exist on a remote host, so show that host's totals.
+        switcher_spans(
+            Span::styled("● ", Style::default().fg(Color::Cyan)),
+            &app.active_host,
+            &format_project_counts(all_live, all_total),
+            None,
+            inner_w,
+        )
+    } else if app.scope_here {
         let (live, total) = projects
             .iter()
             .find(|(root, _, _, _)| root == &app.home_project)

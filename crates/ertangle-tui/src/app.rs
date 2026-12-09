@@ -951,7 +951,8 @@ impl App {
     /// Always includes `home_project` (when non-empty) so the active project stays visible in place.
     pub(crate) fn all_project_roots(&self) -> Vec<(String, String, usize, usize)> {
         let mut map: BTreeMap<&str, (usize, usize, u64)> = BTreeMap::new();
-        if !self.home_project.is_empty() {
+        // `home_project` is a local path: it means nothing on a remote host's filesystem.
+        if !self.home_project.is_empty() && self.active_host == "local" {
             map.entry(self.home_project.as_str()).or_default();
         }
         for s in self.state.sessions.values() {

@@ -3200,6 +3200,23 @@ fn two_host_app() -> App {
 }
 
 #[test]
+fn project_panel_for_remote_host_ignores_local_home_project() {
+    let mut app = two_host_app();
+    app.switch_active_host("remote_box");
+    // Local `home_project` (/work/app) must not appear as an empty project or "other project" badge.
+    assert!(app
+        .all_project_roots()
+        .iter()
+        .all(|(root, ..)| root != "/work/app"));
+    let (_, text) = render_size(&mut app, 160, 40);
+    assert!(
+        !text.contains("他案"),
+        "no other-project badge on remote: {text}"
+    );
+    assert!(text.contains("remote_box"), "host name in switcher: {text}");
+}
+
+#[test]
 fn scope_here_only_filters_local_host_sessions() {
     let app = two_host_app();
     let vis = app.visible_sessions();
