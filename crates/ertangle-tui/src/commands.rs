@@ -359,6 +359,7 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
         "interactive",
         ertangle_core::tr_noop!("[命令]  同 :shell：暫停 TUI 執行前景互動式命令 (僅限本機)"),
     ),
+    ("remotes", ertangle_core::tr_noop!("開啟遠端主機面板：連線、中斷、立即重試或新增暫時遠端")),
     ("quota", ertangle_core::tr_noop!("開啟額度面板：已安裝 agent 的各視窗用量與重置時間")),
     (
         "budget",
@@ -670,6 +671,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
             }
         }
         "ps" => crate::ps::open(app),
+        "remotes" => crate::remotes::open(app),
         "bg-kill" => {
             let Some(id) = app.selected_id() else {
                 app.status = tr!("沒有選取的 session");

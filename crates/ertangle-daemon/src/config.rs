@@ -393,6 +393,10 @@ pub struct RemoteHostCfg {
     pub token_env: Option<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Connect automatically when the TUI starts. `false` keeps the host listed (sidebar and
+    /// `:remotes`) as disconnected until it is connected manually. Global config only.
+    #[serde(default = "default_true")]
+    pub auto_connect: bool,
     /// Working directory on the remote host used for new sessions spawned there.
     /// Global config only, like the rest of `[remotes]`; the TUI never sends its local
     /// project path to a remote daemon.
@@ -2342,6 +2346,33 @@ enabled = true
         assert_eq!(merged.remotes.len(), 2);
         assert!(!merged.remotes.contains_key("evil"));
         assert!(merged.remotes.contains_key("workstation"));
+    }
+
+    #[test]
+    fn remote_auto_connect_defaults_true_and_is_global_only() {
+        let global = Config::parse(
+            r#"
+[remotes.ws]
+addr = "100.64.0.12:7420"
+
+[remotes.gpu]
+addr = "100.64.0.50:7420"
+auto_connect = false
+"#,
+        )
+        .unwrap();
+        assert!(global.remotes["ws"].auto_connect);
+        assert!(!global.remotes["gpu"].auto_connect);
+        let local = Config::parse(
+            r#"
+[remotes.gpu]
+addr = "100.64.0.50:7420"
+auto_connect = true
+"#,
+        )
+        .unwrap();
+        let merged = Config::layered(global, local);
+        assert!(!merged.remotes["gpu"].auto_connect);
     }
 
     #[test]

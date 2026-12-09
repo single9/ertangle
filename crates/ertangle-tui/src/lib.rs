@@ -30,6 +30,7 @@ mod preview;
 mod project;
 mod ps;
 mod quota;
+mod remotes;
 mod search;
 mod settings;
 mod tasks;
@@ -105,57 +106,24 @@ pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {
     let mut router = HostRouter::single(writer);
 
     let (tx, rx) = mpsc::channel::<HostEvent>();
-    let running = Arc::new(AtomicBool::new(true));
+    let mut hosts = HostManager::new(tx);
+    hosts.add("local", HostConnectSpec::Local, Some(client), true);
 
-    // Start local connection thread.
-    let local_seq = Arc::new(AtomicU64::new(0));
-    let local_epoch = Arc::new(Mutex::new(None));
-    let mut host_sync = HashMap::new();
-    host_sync.insert(
-        "local".to_string(),
-        (local_seq.clone(), local_epoch.clone()),
-    );
-
-    spawn_host_thread(
-        "local".into(),
-        Some(client),
-        HostConnectSpec::Local,
-        tx.clone(),
-        local_seq,
-        local_epoch,
-        running.clone(),
-    );
-
-    // Load config and start a dedicated connection thread for each enabled remote host.
+    // One connection thread per enabled remote; `auto_connect = false` ones stay idle until
+    // connected from `:remotes`.
     let global_dir = ertangle_daemon::config_dir();
     let cwd = std::env::current_dir().unwrap_or_default();
     let cfg = ertangle_daemon::config::Config::load(&global_dir, &cwd);
-
-    for (name, r) in &cfg.remotes {
-        if !r.enabled {
-            continue;
-        }
-        let seq = Arc::new(AtomicU64::new(0));
-        let epoch = Arc::new(Mutex::new(None));
-        host_sync.insert(name.clone(), (seq.clone(), epoch.clone()));
-
-        spawn_host_thread(
-            name.clone(),
-            None,
-            HostConnectSpec::Tcp {
-                addr: r.addr.clone(),
-                token: r.resolve_token(),
-            },
-            tx.clone(),
-            seq,
-            epoch,
-            running.clone(),
-        );
+    for (name, r) in cfg.remotes.iter().filter(|(_, r)| r.enabled) {
+        let spec = HostConnectSpec::Tcp {
+            addr: r.addr.clone(),
+            token: r.resolve_token(),
+        };
+        hosts.add(name, spec, None, r.auto_connect);
     }
 
     let mut terminal = setup_terminal()?;
-    let result = event_loop(&mut terminal, &mut router, rx, host_sync, initial_project);
-    running.store(false, Ordering::Relaxed);
+    let result = event_loop(&mut terminal, &mut router, rx, hosts, initial_project);
     restore_terminal(&mut terminal)?;
     result
 }
@@ -427,13 +395,97 @@ pub(crate) fn sanitize_display_text(s: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
-type HostSyncMap = HashMap<String, (Arc<AtomicU64>, Arc<Mutex<Option<String>>>)>;
+/// Execute host lifecycle actions queued by the UI (`:remotes`).
+fn apply_host_requests(app: &mut App, router: &mut HostRouter, hosts: &mut HostManager) {
+    for req in std::mem::take(&mut app.host_requests) {
+        match req {
+            remotes::HostRequest::Control { host, ctl } => {
+                if !hosts.control(&host, ctl) {
+                    app.status = tr!("找不到主機 {host} 的連線", host = host);
+                    continue;
+                }
+                match ctl {
+                    HostControl::Disconnect => {
+                        // Closing the socket wakes the reader thread, which then goes idle.
+                        router.drop_writer(&host);
+                        app.set_host_status(&host, HostStatus::Disconnected);
+                    }
+                    HostControl::Connect | HostControl::Retry => {
+                        if app.hosts.get(&host).map(|h| &h.status) != Some(&HostStatus::Connected) {
+                            if let Some(h) = app.hosts.get_mut(&host) {
+                                h.next_retry = None;
+                            }
+                            app.set_host_status(&host, HostStatus::Reconnecting(tr!("連線中")));
+                        }
+                    }
+                }
+            }
+            remotes::HostRequest::Add { name, addr, token } => {
+                if hosts.contains(&name) {
+                    continue;
+                }
+                hosts.add(&name, HostConnectSpec::Tcp { addr, token }, None, true);
+            }
+        }
+    }
+}
+
+/// Apply one event from a host connection thread.
+fn apply_host_event(app: &mut App, router: &mut HostRouter, hosts: &HostManager, event: HostEvent) {
+    match event {
+        HostEvent::Frame { host, frame } => {
+            let local_snapshot =
+                host == "local" && matches!(frame, ertangle_protocol::Frame::Snapshot { .. });
+            app.apply_host_frame(&host, frame);
+            if local_snapshot && app.startup_project_check.is_some() {
+                let cfg = ertangle_daemon::config::Config::load(
+                    &ertangle_daemon::config_dir(),
+                    &app.active_project,
+                );
+                app.check_startup_project(&cfg.tui.projects);
+            }
+            router.update_from_app(app);
+            if let (Some((seq_arc, epoch_arc)), Some(h)) = (hosts.sync(&host), app.hosts.get(&host))
+            {
+                seq_arc.store(h.state.seq, Ordering::Relaxed);
+                *epoch_arc.lock().unwrap_or_else(|e| e.into_inner()) = h.daemon_epoch.clone();
+            }
+        }
+        HostEvent::Disconnected { host } => {
+            app.set_host_status(&host, HostStatus::Reconnecting(tr!("重連中")));
+            if host == app.active_host {
+                app.disconnected = true;
+                app.status = tr!("與 {host} 連線中斷，正在重連…", host = host);
+            }
+        }
+        HostEvent::Reconnected {
+            host,
+            writer: new_stream,
+        } => {
+            router.set_writer(&host, new_stream);
+            app.set_host_status(&host, HostStatus::Connected);
+            if host == app.active_host {
+                app.disconnected = false;
+                app.status = tr!("已重新連線至 {host}", host = host);
+            }
+        }
+        HostEvent::ConnectFailed {
+            host,
+            error,
+            retry_in,
+        } => app.set_host_error(&host, &error, retry_in),
+        HostEvent::Stopped { host } => {
+            router.drop_writer(&host);
+            app.set_host_status(&host, HostStatus::Disconnected);
+        }
+    }
+}
 
 fn event_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     writer: &mut HostRouter,
     rx: Receiver<HostEvent>,
-    host_sync: HostSyncMap,
+    mut hosts: HostManager,
     initial_project: Option<std::path::PathBuf>,
 ) -> Result<()> {
     let mut app = App::with_project(initial_project);
@@ -447,49 +499,10 @@ fn event_loop(
     loop {
         loop {
             match rx.try_recv() {
-                Ok(event) => match event {
-                    HostEvent::Frame { host, frame } => {
-                        let local_snapshot = host == "local"
-                            && matches!(frame, ertangle_protocol::Frame::Snapshot { .. });
-                        app.apply_host_frame(&host, frame);
-                        if local_snapshot && app.startup_project_check.is_some() {
-                            let cfg = ertangle_daemon::config::Config::load(
-                                &ertangle_daemon::config_dir(),
-                                &app.active_project,
-                            );
-                            app.check_startup_project(&cfg.tui.projects);
-                        }
-                        writer.update_from_app(&app);
-                        if let Some((seq_arc, epoch_arc)) = host_sync.get(&host) {
-                            if let Some(h) = app.hosts.get(&host) {
-                                seq_arc.store(h.state.seq, Ordering::Relaxed);
-                                *epoch_arc.lock().unwrap_or_else(|e| e.into_inner()) =
-                                    h.daemon_epoch.clone();
-                            }
-                        }
-                        dirty = true;
-                    }
-                    HostEvent::Disconnected { host } => {
-                        app.set_host_status(&host, HostStatus::Reconnecting(tr!("重連中")));
-                        if host == app.active_host {
-                            app.disconnected = true;
-                            app.status = tr!("與 {host} 連線中斷，正在重連…", host = host);
-                        }
-                        dirty = true;
-                    }
-                    HostEvent::Reconnected {
-                        host,
-                        writer: new_stream,
-                    } => {
-                        writer.set_writer(&host, new_stream);
-                        app.set_host_status(&host, HostStatus::Connected);
-                        if host == app.active_host {
-                            app.disconnected = false;
-                            app.status = tr!("已重新連線至 {host}", host = host);
-                        }
-                        dirty = true;
-                    }
-                },
+                Ok(event) => {
+                    apply_host_event(&mut app, writer, &hosts, event);
+                    dirty = true;
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     if !app.disconnected {
@@ -588,6 +601,11 @@ fn event_loop(
                     break;
                 }
             }
+        }
+
+        if !app.host_requests.is_empty() {
+            apply_host_requests(&mut app, writer, &mut hosts);
+            dirty = true;
         }
 
         if let Some(cmd) = app.pending_interactive.take() {

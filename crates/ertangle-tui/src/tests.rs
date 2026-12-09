@@ -10287,3 +10287,134 @@ fn t147_home_or_system_dir_detection() {
         assert!(!is_home_or_system_dir(d, Some(home)), "{d}");
     }
 }
+
+#[test]
+fn offline_remote_auto_collapses_until_user_toggles() {
+    use crate::hosts::HostStatus;
+    let mut app = two_host_app();
+    app.collapsed_hosts.clear();
+    app.set_host_status("remote_box", HostStatus::Reconnecting("refused".into()));
+    assert!(app.collapsed_hosts.contains("remote_box"));
+    assert_eq!(app.visible_sessions().len(), 1);
+    app.set_host_status("remote_box", HostStatus::Connected);
+    assert!(!app.collapsed_hosts.contains("remote_box"));
+    // The local host never auto-collapses.
+    app.set_host_status("local", HostStatus::Reconnecting("gone".into()));
+    assert!(!app.collapsed_hosts.contains("local"));
+
+    // An explicit unfold survives the host going offline.
+    app.toggle_host_collapsed(1);
+    app.toggle_host_collapsed(1);
+    app.set_host_status("remote_box", HostStatus::Disconnected);
+    assert!(!app.collapsed_hosts.contains("remote_box"));
+}
+
+#[test]
+fn connect_failure_records_reason_and_retry_time() {
+    let mut app = two_host_app();
+    app.set_host_error(
+        "remote_box",
+        "connection refused",
+        std::time::Duration::from_secs(15),
+    );
+    let h = &app.hosts["remote_box"];
+    assert_eq!(h.last_error.as_deref(), Some("connection refused"));
+    assert!(h.next_retry.is_some());
+    app.set_host_status("remote_box", crate::hosts::HostStatus::Connected);
+    assert!(app.hosts["remote_box"].next_retry.is_none());
+}
+
+#[test]
+fn remotes_panel_queues_connect_disconnect_retry() {
+    use crate::hosts::HostControl;
+    use crate::remotes::HostRequest;
+    let mut app = two_host_app();
+    let (mut w, _peer) = pair_writer();
+    crate::commands::execute_command(&mut app, &mut w, "remotes").unwrap();
+    assert_eq!(app.mode, Mode::Remotes);
+    let buf = render(&mut app);
+    assert!(buf.contains("remote_box"), "{buf}");
+
+    // Cursor on `local`: disconnect is refused.
+    key(&mut app, &mut w, KeyCode::Char('d'));
+    assert!(app.host_requests.is_empty());
+    key(&mut app, &mut w, KeyCode::Char('j'));
+    key(&mut app, &mut w, KeyCode::Char('d'));
+    key(&mut app, &mut w, KeyCode::Char('r'));
+    key(&mut app, &mut w, KeyCode::Char('c'));
+    let ctl = |c| HostRequest::Control {
+        host: "remote_box".into(),
+        ctl: c,
+    };
+    assert_eq!(
+        app.host_requests,
+        vec![
+            ctl(HostControl::Disconnect),
+            ctl(HostControl::Retry),
+            ctl(HostControl::Connect)
+        ]
+    );
+    key(&mut app, &mut w, KeyCode::Esc);
+    assert_eq!(app.mode, Mode::Normal);
+    assert!(app.remotes_panel.is_none());
+}
+
+#[test]
+fn remotes_panel_adds_temporary_remote_with_validation() {
+    use crate::remotes::HostRequest;
+    let mut app = two_host_app();
+    let (mut w, _peer) = pair_writer();
+    crate::commands::execute_command(&mut app, &mut w, "remotes").unwrap();
+    key(&mut app, &mut w, KeyCode::Char('a'));
+    for c in "remote_box".chars() {
+        key(&mut app, &mut w, KeyCode::Char(c));
+    }
+    key(&mut app, &mut w, KeyCode::Tab);
+    for c in "10.0.0.9:7420".chars() {
+        key(&mut app, &mut w, KeyCode::Char(c));
+    }
+    // Duplicate name is rejected and the form stays open.
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert!(app.host_requests.is_empty());
+    assert!(app.remotes_panel.as_ref().is_some_and(|p| p.form.is_some()));
+
+    key(&mut app, &mut w, KeyCode::BackTab);
+    for _ in 0.."remote_box".len() {
+        key(&mut app, &mut w, KeyCode::Backspace);
+    }
+    for c in "gpu".chars() {
+        key(&mut app, &mut w, KeyCode::Char(c));
+    }
+    key(&mut app, &mut w, KeyCode::Tab);
+    key(&mut app, &mut w, KeyCode::Tab);
+    for c in "secret".chars() {
+        key(&mut app, &mut w, KeyCode::Char(c));
+    }
+    let buf = render(&mut app);
+    assert!(!buf.contains("secret"), "token must be masked: {buf}");
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert_eq!(
+        app.host_requests,
+        vec![HostRequest::Add {
+            name: "gpu".into(),
+            addr: "10.0.0.9:7420".into(),
+            token: Some("secret".into()),
+        }]
+    );
+    let gpu = &app.hosts["gpu"];
+    assert_eq!(gpu.addr.as_deref(), Some("10.0.0.9:7420"));
+    assert!(app.collapsed_hosts.contains("gpu"));
+    assert!(app.remotes_panel.as_ref().is_some_and(|p| p.form.is_none()));
+}
+
+#[test]
+fn new_remote_validation_rejects_bad_input() {
+    let app = two_host_app();
+    use crate::remotes::validate_new_remote as v;
+    assert!(v(&app, "", "a:1").is_err());
+    assert!(v(&app, "a b", "a:1").is_err());
+    assert!(v(&app, "local", "a:1").is_err());
+    assert!(v(&app, "gpu", "noport").is_err());
+    assert!(v(&app, "gpu", "host:99999").is_err());
+    assert!(v(&app, "gpu", "host:7420").is_ok());
+}

@@ -200,6 +200,7 @@ Press `:` to open the command line with `Tab` completion:
 - `:rm` / `:clean` — Remove an exited session / purge all finished sessions
 - `:prune` — Archive merged and ended worker sessions and remove their worktrees
 - `:budget <amount>` — View or increase session USD budget cap
+- `:remotes` — Remote host panel: address, live status, last error and session count per host; `c` connect, `d` disconnect, `r` retry now, `a` add a temporary remote (in memory only, never written to `config.toml`). Offline remotes retry with 5s → 15s → 60s backoff and stay folded in the sidebar until they connect, unless you fold/unfold them by hand
 - `:quota` — Display rate limit windows and reset countdowns for all agent accounts
 - `:task <title>` / `:tasks` — Create task / switch to Tasks board view
 - `:task-status <todo|doing|blocked|review|done>` — Update status of selected task

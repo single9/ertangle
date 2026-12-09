@@ -36,7 +36,7 @@ addr = "tailscale"                # 監聽位址："tailscale" (自動偵測 IP)
 [remotes]
 # 多主機聚合
 workstation = { addr = "100.64.0.5:7420", token_file = "~/.config/ertangle/workstation.token" }
-gpu-box = { addr = "100.64.0.8:7420" }
+gpu-box = { addr = "100.64.0.8:7420", auto_connect = false }  # auto_connect (預設 true)：false 表示保持未連線，直到在 :remotes 手動連線
 
 [limits]
 session_usd = 5.0                 # 單一 Session 的最大 USD 預算

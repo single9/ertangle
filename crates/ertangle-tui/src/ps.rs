@@ -273,7 +273,7 @@ fn format_elapsed(secs: u64) -> String {
     }
 }
 
-fn truncate_str(s: &str, max_w: usize) -> String {
+pub(crate) fn truncate_str(s: &str, max_w: usize) -> String {
     if UnicodeWidthStr::width(s) <= max_w {
         return s.to_string();
     }

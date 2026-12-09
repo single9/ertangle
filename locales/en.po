@@ -1367,7 +1367,7 @@ msgstr "Role"
 msgid "分支"
 msgstr "Branch"
 
-#: crates/ertangle-core/src/lib.rs
+#: crates/ertangle-core/src/lib.rs crates/ertangle-tui/src/remotes.rs
 msgid "狀態"
 msgstr "Status"
 
@@ -2448,6 +2448,11 @@ msgstr "Auto-resume after daemon restart failed: {e}"
 msgid "daemon 重啟，已自動接續"
 msgstr "daemon restarted; resumed automatically"
 
+#: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/remotes.rs
+#: crates/ertangle-tui/src/lib.rs
+msgid "連線中"
+msgstr "Connecting"
+
 #: crates/ertangle-tui/src/app.rs
 msgid "已連線 daemon"
 msgstr "Connected to daemon"
@@ -2752,6 +2757,10 @@ msgstr "[cmd]  Suspend the TUI and open $SHELL (or run an interactive command), 
 #: crates/ertangle-tui/src/commands.rs
 msgid "[命令]  同 :shell：暫停 TUI 執行前景互動式命令 (僅限本機)"
 msgstr "[cmd]  Same as :shell: suspend the TUI and run a foreground interactive command (local only)"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "開啟遠端主機面板：連線、中斷、立即重試或新增暫時遠端"
+msgstr "Open the remotes panel: connect, disconnect, retry now, or add a temporary remote"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "開啟額度面板：已安裝 agent 的各視窗用量與重置時間"
@@ -3840,6 +3849,10 @@ msgstr " Quota "
 #: crates/ertangle-tui/src/draw.rs
 msgid " 處理程序 "
 msgstr " Processes "
+
+#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/remotes.rs
+msgid " 遠端主機 "
+msgstr " Remotes "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " prompt (@ 附檔 · Enter 送出 · Alt-Enter 排隊) "
@@ -5091,6 +5104,86 @@ msgstr "Tab / ← → switch agent · Esc / q close"
 msgid "Agent 額度 (剩餘)"
 msgstr "Agent Quotas (Remaining)"
 
+#: crates/ertangle-tui/src/remotes.rs
+msgid "無法中斷本機 daemon 的連線"
+msgstr "Cannot disconnect the local daemon"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "正在連線 {host}…"
+msgstr "Connecting to {host}…"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "已中斷 {host} 的連線"
+msgstr "Disconnected from {host}"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "立即重試連線 {host}…"
+msgstr "Retrying {host} now…"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "名稱不可為空且不可包含空白"
+msgstr "Name must be non-empty and contain no whitespace"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "主機 {host} 已存在"
+msgstr "Host {host} already exists"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "位址格式應為 host:port"
+msgstr "Address must be host:port"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "已新增暫時遠端主機 {host} (不會寫入設定檔)"
+msgstr "Added temporary remote {host} (not saved to config)"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "已連線"
+msgstr "Connected"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "未連線"
+msgstr "Disconnected"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "{secs} 秒後重試"
+msgstr "Retry in {secs}s"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "名稱"
+msgstr "Name"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "位址"
+msgstr "Address"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "Session 數"
+msgstr "Sessions"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "(本機)"
+msgstr "(local)"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "錯誤：{err}"
+msgstr "Error: {err}"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid " ─── 新增暫時遠端主機 (僅限本次執行) ───"
+msgstr " ─── Add temporary remote (this run only) ───"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "Token (選填)"
+msgstr "Token (optional)"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid " Tab/↑↓ 切換欄位 · Enter 新增 · Esc 取消"
+msgstr " Tab/↑↓ switch field · Enter add · Esc cancel"
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 立即重試 · a 新增 · Esc/q 關閉"
+msgstr " ↑↓/j/k move · c connect · d disconnect · r retry now · a add · Esc/q close"
+
 #: crates/ertangle-tui/src/search.rs
 msgid "這個視圖不支援搜尋 (逐字稿與 Diff 才有)"
 msgstr "This view does not support search (only the transcript and Diff do)"
@@ -5711,7 +5804,7 @@ msgstr "(no description)"
 msgid " 任務說明 (Enter 跳到負責人 · :task-status <狀態>) "
 msgstr " Task details (Enter go to assignee · :task-status <status>) "
 
-#: crates/ertangle-tui/src/hosts.rs
+#: crates/ertangle-tui/src/hosts.rs crates/ertangle-tui/src/lib.rs
 msgid "找不到主機 {host} 的連線"
 msgstr "Cannot find connection for host {host}"
 

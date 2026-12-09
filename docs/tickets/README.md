@@ -148,7 +148,7 @@
 | [T140](T140-tui-multi-project-blocked-visibility.md) | Strengthen multi-project and question-only blocked visibility in TUI (已完成) | P2 | — |
 | [T141](T141-tui-suspend-interactive-passthrough.md) | Suspend-TUI interactive passthrough for native CLI login and setup (已完成) | P3 | — |
 | [T142](T142-tui-multi-host-grouped-sidebar-and-routing.md) | Host-grouped collapsible sidebar, `scope_here` fix, and safe remote routing (已完成) | P1 | — |
-| [T143](T143-tui-remotes-management-panel-and-auto-connect.md) | `:remotes` connection management panel and `auto_connect` lifecycle | P2 | T142 |
+| [T143](T143-tui-remotes-management-panel-and-auto-connect.md) | `:remotes` connection management panel and `auto_connect` lifecycle (已完成) | P2 | T142 |
 | [T144](T144-tui-cross-host-pending-aggregation-and-jump.md) | Cross-host pending approval/question aggregation and `w` jump | P2 | T140, T142 |
 | [T145](T145-docs-sync-for-t138-to-t144.md) | Synchronize bilingual documentation and changelog for T138–T144 | P3 | T138–T144 |
 | [T146](T146-tui-project-picker-layout-and-alignment.md) | Redesign project picker layout, CJK column alignment, and visual hierarchy (已完成) | P2 | — |
