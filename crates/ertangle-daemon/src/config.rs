@@ -219,6 +219,9 @@ pub struct TuiCfg {
     /// Last active project root (global config only). Deprecated: no longer written or used at
     /// startup (the launch directory always wins); kept so existing config files still parse.
     pub last_project: Option<String>,
+    /// Project roots the user removed from the project picker (global config only). They stay
+    /// hidden even when archived/ended sessions still reference them, until explicitly reopened.
+    pub hidden_projects: Vec<String>,
 }
 
 /// Cost and child-agent count limits.
@@ -1185,14 +1188,56 @@ impl Config {
                 cur.remove(key);
             }
         }
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        // Write to a temp file first, then rename to avoid partial reads.
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, toml::to_string_pretty(&root)?)?;
-        std::fs::rename(&tmp, path)?;
-        Ok(())
+        write_toml_atomic(path, &root)
+    }
+
+    /// Forgets project `root` in the global config at `path`: removes it from `[tui].projects`,
+    /// clears `[tui].last_project` if it matches, and (when `hide` is set) records it in
+    /// `[tui].hidden_projects` so archived sessions do not bring it back into the project picker.
+    pub fn forget_tui_project(path: &Path, root: &str, hide: bool) -> anyhow::Result<()> {
+        Config::edit_tui_table(path, |tui| {
+            edit_string_array(tui, "projects", |v| v.retain(|r| r != root));
+            if tui.get("last_project").and_then(toml::Value::as_str) == Some(root) {
+                tui.remove("last_project");
+            }
+            if hide {
+                edit_string_array(tui, "hidden_projects", |v| {
+                    if !v.iter().any(|r| r == root) {
+                        v.push(root.to_string());
+                    }
+                });
+            }
+        })
+    }
+
+    /// Registers project `root` in the global config at `path`: un-hides it and, when `register`
+    /// is set, appends it to `[tui].projects` (no duplicates).
+    pub fn remember_tui_project(path: &Path, root: &str, register: bool) -> anyhow::Result<()> {
+        Config::edit_tui_table(path, |tui| {
+            edit_string_array(tui, "hidden_projects", |v| v.retain(|r| r != root));
+            if register {
+                edit_string_array(tui, "projects", |v| {
+                    if !v.iter().any(|r| r == root) {
+                        v.push(root.to_string());
+                    }
+                });
+            }
+        })
+    }
+
+    /// Read-modify-write the `[tui]` table of the TOML file at `path` (atomic rename on write).
+    fn edit_tui_table(path: &Path, f: impl FnOnce(&mut toml::Table)) -> anyhow::Result<()> {
+        let mut root: toml::Table = match std::fs::read_to_string(path) {
+            Ok(src) => src.parse()?,
+            Err(_) => toml::Table::new(),
+        };
+        let tui = root
+            .entry("tui".to_string())
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| anyhow::anyhow!(tr!("`{t}` 不是表格", t = "tui")))?;
+        f(tui);
+        write_toml_atomic(path, &root)
     }
 
     /// Validates and writes a `review.*` or `roles.reviewer.{agent,model}` key (an empty value deletes it).
@@ -1671,6 +1716,40 @@ impl Config {
             .and_then(|r| r.session_tokens)
             .or(self.limits.session_tokens)
             .or_else(|| default_session_tokens(role_id))
+    }
+}
+
+/// Write `root` to `path` via a temp file and rename, so readers never see a partial file.
+fn write_toml_atomic(path: &Path, root: &toml::Table) -> anyhow::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, toml::to_string_pretty(root)?)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Apply `f` to the string array at `table[key]` (non-string entries are dropped); an empty
+/// result removes the key.
+fn edit_string_array(table: &mut toml::Table, key: &str, f: impl FnOnce(&mut Vec<String>)) {
+    let mut values: Vec<String> = table
+        .get(key)
+        .and_then(toml::Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    f(&mut values);
+    if values.is_empty() {
+        table.remove(key);
+    } else {
+        table.insert(
+            key.to_string(),
+            toml::Value::Array(values.into_iter().map(toml::Value::String).collect()),
+        );
     }
 }
 
@@ -2619,6 +2698,48 @@ last_project = "/local/malicious"
         let layered = Config::layered(c, local);
         assert_eq!(layered.tui.projects, vec!["/repo/a", "/repo/b"]);
         assert_eq!(layered.tui.last_project.as_deref(), Some("/repo/a"));
+    }
+
+    #[test]
+    fn forget_and_remember_tui_project_round_trip() {
+        let dir = ertangle_test_support::temp_dir("ertangle-tui-projects");
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "[tui]\nlayout = \"two\"\nprojects = [\"/a\", \"/b\"]\nlast_project = \"/a\"\n",
+        )
+        .unwrap();
+
+        Config::forget_tui_project(&path, "/a", true).unwrap();
+        let c = Config::load_file(&path);
+        assert_eq!(c.tui.projects, vec!["/b"]);
+        assert_eq!(c.tui.last_project, None);
+        assert_eq!(c.tui.hidden_projects, vec!["/a"]);
+        assert_eq!(c.tui.layout.as_deref(), Some("two"), "other keys preserved");
+
+        // Hiding twice keeps one entry; forgetting without hide leaves hidden list alone.
+        Config::forget_tui_project(&path, "/a", true).unwrap();
+        Config::forget_tui_project(&path, "/b", false).unwrap();
+        let c = Config::load_file(&path);
+        assert!(c.tui.projects.is_empty());
+        assert_eq!(c.tui.hidden_projects, vec!["/a"]);
+
+        // Reopening un-hides and (optionally) registers it.
+        Config::remember_tui_project(&path, "/a", true).unwrap();
+        Config::remember_tui_project(&path, "/a", true).unwrap();
+        let c = Config::load_file(&path);
+        assert_eq!(c.tui.projects, vec!["/a"]);
+        assert!(c.tui.hidden_projects.is_empty());
+
+        // Missing file is created.
+        let fresh = dir.join("sub/config.toml");
+        Config::remember_tui_project(&fresh, "/x", true).unwrap();
+        assert_eq!(Config::load_file(&fresh).tui.projects, vec!["/x"]);
+
+        // Local config cannot set hidden_projects.
+        let g = Config::parse("[tui]\nhidden_projects = [\"/g\"]\n").unwrap();
+        let l = Config::parse("[tui]\nhidden_projects = [\"/l\"]\n").unwrap();
+        assert_eq!(Config::layered(g, l).tui.hidden_projects, vec!["/g"]);
     }
 
     #[test]

@@ -352,6 +352,14 @@ pub(crate) struct App {
     pub(crate) picker_list_rows: usize,
     /// Recently opened project root directories (newest first, for sorting the `Projects` panel).
     pub(crate) recent_projects: Vec<String>,
+    /// Project roots removed from the project picker (`[tui].hidden_projects` plus in-session removals);
+    /// hidden from project lists unless they have live sessions.
+    pub(crate) hidden_projects: Vec<String>,
+    /// Global config file that project removal / registration is persisted to.
+    pub(crate) global_config_path: std::path::PathBuf,
+    /// Startup project root awaiting the "unknown directory" check after the first local
+    /// snapshot; `None` when `--project` was passed or the check already ran.
+    pub(crate) startup_project_check: Option<String>,
     /// Sessions list rect from the last draw (for mouse clicks).
     pub(crate) sessions_area: Rect,
     /// Current scroll start index of the Sessions list (added to mouse click offset).
@@ -539,6 +547,12 @@ impl App {
             } else {
                 vec![home_proj.clone()]
             },
+            hidden_projects: cfg.tui.hidden_projects.clone(),
+            global_config_path: global_dir.join("config.toml"),
+            startup_project_check: initial_project
+                .is_none()
+                .then(|| home_proj.clone())
+                .filter(|p| !p.is_empty()),
             sessions_area: Rect::default(),
             sessions_offset: 0,
             transcript_area: Rect::default(),
@@ -888,6 +902,7 @@ impl App {
         }
         let mut out: Vec<(String, String, usize, usize, u64)> = map
             .into_iter()
+            .filter(|&(root, (live, _, _))| live > 0 || !self.is_project_hidden(root))
             .map(|(root, (live, total, latest_ms))| {
                 (
                     root.to_string(),
@@ -1749,6 +1764,7 @@ impl App {
 
     /// Switch `home_project` / `active_project` to `root` and scope the view to it.
     pub(crate) fn switch_to_project_root(&mut self, root: &str, name: &str) {
+        self.unhide_project(root);
         self.active_project = std::path::PathBuf::from(root);
         self.home_project = root.to_string();
         self.record_recent_project(root);
@@ -1760,6 +1776,145 @@ impl App {
         self.rebuild_pending = true;
         self.clamp_selection();
         self.status = tr!("已切換專案：{project}", project = name);
+    }
+
+    /// Whether `root` was removed from the project list and should stay out of it.
+    /// The active scoped project is never hidden so the current view stays visible.
+    pub(crate) fn is_project_hidden(&self, root: &str) -> bool {
+        !(self.scope_here && root == self.home_project)
+            && self.hidden_projects.iter().any(|h| h == root)
+    }
+
+    /// Number of live local sessions whose project root is `root`.
+    pub(crate) fn project_live_count(&self, root: &str) -> usize {
+        self.state
+            .sessions
+            .values()
+            .filter(|s| s.status.is_live() && s.project_root() == root)
+            .count()
+    }
+
+    /// Whether any local session (active or archived) still references `root`, which would make
+    /// it reappear in the project picker unless it is recorded as hidden.
+    fn project_has_sessions(&self, root: &str) -> bool {
+        self.state
+            .sessions
+            .values()
+            .chain(self.state.archived_sessions.values())
+            .any(|s| s.project_root() == root)
+    }
+
+    /// Remove `root` from the project list (picker `Ctrl-D` / `Delete`).
+    ///
+    /// Refuses when the project still has live sessions so active work is never orphaned.
+    /// Otherwise drops it from recent projects, persists the removal to the global config, and
+    /// switches to "All Projects" if it was the active scope. Returns the status message.
+    pub(crate) fn remove_project(&mut self, root: &str) -> Result<String, String> {
+        let name = project_name(root, &[]);
+        let live = self.project_live_count(root);
+        if live > 0 {
+            return Err(tr!(
+                "專案 {project} 仍有 {n} 個執行中的 session，請先停止或結束後再移除",
+                project = name,
+                n = live
+            ));
+        }
+        self.recent_projects.retain(|r| r != root);
+        if !self.hidden_projects.iter().any(|h| h == root) {
+            self.hidden_projects.push(root.to_string());
+        }
+        let hide = self.project_has_sessions(root);
+        let persisted = ertangle_daemon::config::Config::forget_tui_project(
+            &self.global_config_path,
+            root,
+            hide,
+        );
+        if self.scope_here && self.home_project == root {
+            self.scope_here = false;
+            self.sidebar_focus = None;
+            self.selected = 0;
+            self.selection = None;
+            self.md_cache = None;
+            self.rebuild_pending = true;
+            self.clamp_selection();
+        }
+        match persisted {
+            Ok(()) => Ok(tr!("已從專案清單移除：{project}", project = name)),
+            Err(e) => Ok(tr!(
+                "已從專案清單移除：{project} (寫入設定檔失敗：{err})",
+                project = name,
+                err = e
+            )),
+        }
+    }
+
+    /// Un-hide `root` after the user explicitly opens it again (in memory and in the global config).
+    pub(crate) fn unhide_project(&mut self, root: &str) {
+        let before = self.hidden_projects.len();
+        self.hidden_projects.retain(|h| h != root);
+        if self.hidden_projects.len() != before {
+            // Best effort: a failed write only means the project may stay hidden next launch.
+            let _ = ertangle_daemon::config::Config::remember_tui_project(
+                &self.global_config_path,
+                root,
+                false,
+            );
+        }
+    }
+
+    /// Register the startup directory `root` as a known project and scope the view to it.
+    pub(crate) fn adopt_startup_project(&mut self, root: &str) {
+        self.hidden_projects.retain(|h| h != root);
+        let name = project_name(root, &[]);
+        self.switch_to_project_root(root, &name);
+        if let Err(e) = ertangle_daemon::config::Config::remember_tui_project(
+            &self.global_config_path,
+            root,
+            true,
+        ) {
+            self.status = tr!(
+                "已切換專案：{project} (寫入設定檔失敗：{err})",
+                project = name,
+                err = e
+            );
+        }
+    }
+
+    /// Known project roots: `[tui].projects` plus roots of local sessions (active or archived),
+    /// excluding hidden ones.
+    pub(crate) fn known_project_roots(&self, cfg_projects: &[String]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let roots = cfg_projects.iter().map(String::as_str).chain(
+            self.state
+                .sessions
+                .values()
+                .chain(self.state.archived_sessions.values())
+                .map(|s| s.project_root()),
+        );
+        for r in roots {
+            let r = r.trim();
+            if !r.is_empty()
+                && !self.hidden_projects.iter().any(|h| h == r)
+                && !out.iter().any(|o| o == r)
+            {
+                out.push(r.to_string());
+            }
+        }
+        out
+    }
+
+    /// Run once after the first local snapshot: when launched without `--project` from a
+    /// directory that is not a known project, ask before adopting it (T147).
+    pub(crate) fn check_startup_project(&mut self, cfg_projects: &[String]) {
+        let Some(root) = self.startup_project_check.take() else {
+            return;
+        };
+        let known = self.known_project_roots(cfg_projects);
+        if known.iter().any(|k| k == &root) || self.picker.is_some() {
+            return;
+        }
+        let others = known.iter().filter(|k| *k != &root).count();
+        crate::menu::start_startup_project_prompt(self, root, others);
     }
 
     /// Collapse the currently focused sidebar item: if on `EndedFold` and expanded, collapse it.
@@ -1862,6 +2017,7 @@ impl App {
         let root_str = home_project(&canonical);
         let root_path = std::path::PathBuf::from(&root_str);
 
+        self.unhide_project(&root_str);
         self.active_project = root_path;
         self.home_project = root_str.clone();
         self.record_recent_project(&root_str);
@@ -2404,6 +2560,45 @@ pub(crate) fn toggle_scope(app: &mut App, here: Option<bool>) {
     } else {
         tr!("顯示全部專案的 session、Bus 訊息與任務，P 只看本專案")
     };
+}
+
+/// Whether `root` is the user's home directory or a filesystem root / system directory that
+/// should never silently become a project (`/`, `/etc`, `/usr`, `/tmp`, `/var`, `/opt`, ...).
+pub(crate) fn is_home_or_system_dir(root: &str, home: Option<&std::path::Path>) -> bool {
+    const SYSTEM: &[&str] = &[
+        "/",
+        "/etc",
+        "/usr",
+        "/tmp",
+        "/var",
+        "/opt",
+        "/bin",
+        "/sbin",
+        "/lib",
+        "/boot",
+        "/dev",
+        "/proc",
+        "/sys",
+        "/root",
+        "/home",
+        "/mnt",
+        "/media",
+        "/srv",
+        "/private/tmp",
+        "/Users",
+        "/System",
+        "/Library",
+        "/Applications",
+    ];
+    let trimmed = if root.len() > 1 {
+        root.trim_end_matches('/')
+    } else {
+        root
+    };
+    if SYSTEM.contains(&trimmed) {
+        return true;
+    }
+    home.is_some_and(|h| std::path::Path::new(trimmed) == h)
 }
 
 /// Resolve the startup project: CLI flag > the directory ertangle was launched from.

@@ -1784,6 +1784,12 @@ fn scope_filters_sessions_by_project_and_names_disambiguate() {
 fn test_app() -> App {
     let mut app = App::new();
     app.scope_here = false;
+    // Never touch the real user config or its hidden-project list from tests.
+    app.hidden_projects.clear();
+    app.global_config_path = std::env::temp_dir()
+        .join(format!("ertangle-test-cfg-{}", std::process::id()))
+        .join("config.toml");
+    app.startup_project_check = None;
     // Answer-key arming is covered by dedicated tests; others answer right away.
     app.question_arm_delay = std::time::Duration::ZERO;
     app
@@ -10076,4 +10082,208 @@ fn t141_commands_queue_or_reject_interactive_passthrough() {
     let queued = app.pending_interactive.take().unwrap();
     assert_eq!(queued.args.last().map(String::as_str), Some("vim notes.md"));
     assert!(!queued.refresh_auth);
+}
+
+fn t147_app() -> (App, std::path::PathBuf) {
+    let mut app = many_projects_app(2);
+    app.scope_here = false;
+    let dir = ertangle_test_support::temp_dir("t147-cfg");
+    app.global_config_path = dir.join("config.toml");
+    // p02 is idle (ended session), p01 stays live.
+    if let Some(s) = app.state.sessions.get_mut("ses_p02") {
+        s.status = SessionStatus::Exited;
+    }
+    (app, dir)
+}
+
+fn project_values(app: &App) -> Vec<String> {
+    app.picker
+        .as_ref()
+        .map(|p| p.visible().iter().map(|(_, v)| v.clone()).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn t147_project_picker_removes_idle_project_and_refuses_live() {
+    let (mut app, _dir) = t147_app();
+    let (mut w, _rx) = pair_writer();
+    std::fs::write(
+        &app.global_config_path,
+        "[tui]\nprojects = [\"/work/p02\", \"/keep\"]\nlast_project = \"/work/p02\"\n",
+    )
+    .unwrap();
+    app.switch_to_project_root("/work/p02", "p02");
+    crate::menu::start_project_picker(&mut app);
+    assert!(project_values(&app).contains(&"/work/p02".to_string()));
+    let hint = app
+        .picker
+        .as_ref()
+        .and_then(|p| p.hint())
+        .unwrap_or_default();
+    assert!(hint.contains("Ctrl-D"), "footer shows delete hint: {hint}");
+
+    // Live project: refused, stays listed.
+    let live_idx = project_values(&app)
+        .iter()
+        .position(|v| v == "/work/p01")
+        .unwrap();
+    app.picker.as_mut().unwrap().cursor = live_idx;
+    handle_key(
+        &mut app,
+        &mut w,
+        KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
+    )
+    .unwrap();
+    assert!(project_values(&app).contains(&"/work/p01".to_string()));
+    assert!(app.status.contains("p01"), "refusal status: {}", app.status);
+
+    // "All Projects" row cannot be removed.
+    app.picker.as_mut().unwrap().cursor = 0;
+    key(&mut app, &mut w, KeyCode::Delete);
+    assert!(project_values(&app).contains(&crate::menu::ALL_PROJECTS_VALUE.to_string()));
+
+    // Idle active project: removed, view switches to All Projects, persisted as hidden.
+    let idx = project_values(&app)
+        .iter()
+        .position(|v| v == "/work/p02")
+        .unwrap();
+    app.picker.as_mut().unwrap().cursor = idx;
+    key(&mut app, &mut w, KeyCode::Delete);
+    assert!(!project_values(&app).contains(&"/work/p02".to_string()));
+    assert!(!app.scope_here, "switched to All Projects");
+    assert!(!app.recent_projects.contains(&"/work/p02".to_string()));
+    assert!(app
+        .all_project_roots()
+        .iter()
+        .all(|(r, _, _, _)| r != "/work/p02"));
+    let cfg = ertangle_daemon::config::Config::load_file(&app.global_config_path);
+    assert_eq!(cfg.tui.projects, vec!["/keep"]);
+    assert_eq!(cfg.tui.last_project, None);
+    assert_eq!(cfg.tui.hidden_projects, vec!["/work/p02"]);
+
+    // Typing `d` still filters instead of removing.
+    key(&mut app, &mut w, KeyCode::Char('d'));
+    assert_eq!(app.picker.as_ref().unwrap().filter, "d");
+
+    // Explicitly reopening un-hides it.
+    key(&mut app, &mut w, KeyCode::Esc);
+    app.switch_to_project_root("/work/p02", "p02");
+    assert!(app.hidden_projects.is_empty());
+    let cfg = ertangle_daemon::config::Config::load_file(&app.global_config_path);
+    assert!(cfg.tui.hidden_projects.is_empty());
+}
+
+#[test]
+fn t147_startup_prompt_only_for_unknown_directory() {
+    // Known project (has sessions): no prompt.
+    let (mut app, _dir) = t147_app();
+    app.startup_project_check = Some("/work/p01".into());
+    app.check_startup_project(&[]);
+    assert!(app.picker.is_none());
+    assert!(app.startup_project_check.is_none());
+
+    // Registered in [tui].projects: no prompt.
+    let (mut app, _dir) = t147_app();
+    app.startup_project_check = Some("/repo/registered".into());
+    app.check_startup_project(&["/repo/registered".to_string()]);
+    assert!(app.picker.is_none());
+
+    // Explicit --project leaves the check unset: no prompt.
+    let (mut app, _dir) = t147_app();
+    app.startup_project_check = None;
+    app.check_startup_project(&[]);
+    assert!(app.picker.is_none());
+
+    // Unknown system dir: prompt with warning, safer row preselected.
+    let (mut app, _dir) = t147_app();
+    app.startup_project_check = Some("/tmp".into());
+    app.check_startup_project(&[]);
+    let p = app.picker.as_ref().unwrap();
+    assert!(matches!(
+        p.stage,
+        crate::menu::PickStage::ConfirmStartupProject {
+            warn: true,
+            others: 2,
+            ..
+        }
+    ));
+    assert_eq!(p.cursor, 1);
+    assert!(p.items.iter().any(|(l, _)| l.contains("⚠")));
+    let _ = render_size(&mut app, 120, 40);
+}
+
+#[test]
+fn t147_startup_prompt_open_or_pick_another() {
+    let (mut w, _rx) = pair_writer();
+
+    // (a) Open current directory as a project.
+    let (mut app, _dir) = t147_app();
+    app.home_project = "/repo/newapp".into();
+    app.scope_here = true;
+    app.startup_project_check = Some("/repo/newapp".into());
+    app.check_startup_project(&[]);
+    let p = app.picker.as_ref().unwrap();
+    assert!(matches!(
+        p.stage,
+        crate::menu::PickStage::ConfirmStartupProject { warn: false, .. }
+    ));
+    assert_eq!(p.cursor, 0, "plain repo: Enter opens it directly");
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert!(app.picker.is_none());
+    assert!(app.scope_here);
+    assert_eq!(app.home_project, "/repo/newapp");
+    let cfg = ertangle_daemon::config::Config::load_file(&app.global_config_path);
+    assert_eq!(cfg.tui.projects, vec!["/repo/newapp"]);
+
+    // (b) Choose another project: opens the project picker without the unknown dir.
+    let (mut app, _dir) = t147_app();
+    app.home_project = "/home/someone".into();
+    app.scope_here = true;
+    app.recent_projects = vec!["/home/someone".into()];
+    app.startup_project_check = Some("/home/someone".into());
+    app.check_startup_project(&[]);
+    app.picker.as_mut().unwrap().cursor = 1;
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert!(!app.scope_here);
+    assert!(matches!(
+        app.picker.as_ref().map(|p| &p.stage),
+        Some(crate::menu::PickStage::Project)
+    ));
+    assert!(!project_values(&app).contains(&"/home/someone".to_string()));
+    let cfg = ertangle_daemon::config::Config::load_file(&app.global_config_path);
+    assert!(
+        cfg.tui.projects.is_empty(),
+        "declining does not persist anything"
+    );
+
+    // Esc: All Projects, no picker.
+    let (mut app, _dir) = t147_app();
+    app.startup_project_check = Some("/".into());
+    app.check_startup_project(&[]);
+    key(&mut app, &mut w, KeyCode::Esc);
+    assert!(app.picker.is_none());
+    assert!(!app.scope_here);
+
+    // No other projects: "choose another" falls back to All Projects.
+    let mut app = test_app();
+    app.state.sessions.clear();
+    app.global_config_path = ertangle_test_support::temp_dir("t147-none").join("config.toml");
+    app.startup_project_check = Some("/srv/x".into());
+    app.check_startup_project(&[]);
+    app.picker.as_mut().unwrap().cursor = 1;
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert!(app.picker.is_none());
+    assert!(!app.scope_here);
+}
+
+#[test]
+fn t147_home_or_system_dir_detection() {
+    use crate::app::is_home_or_system_dir;
+    let home = std::path::Path::new("/home/u");
+    for d in ["/", "/etc", "/usr", "/tmp", "/var/", "/opt", "/home/u"] {
+        assert!(is_home_or_system_dir(d, Some(home)), "{d}");
+    }
+    for d in ["/home/u/dev/app", "/tmp/x", "/srv/x"] {
+        assert!(!is_home_or_system_dir(d, Some(home)), "{d}");
+    }
 }

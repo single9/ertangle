@@ -762,6 +762,7 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
             p.stage,
             crate::menu::PickStage::ConfirmResumePrompt { .. }
                 | crate::menu::PickStage::NoSessionPrompt { .. }
+                | crate::menu::PickStage::ConfirmStartupProject { .. }
         );
     let max_w = if is_wide { 96 } else { 72 };
     let w = max_w.min(f.area().width.saturating_sub(2));

@@ -2521,6 +2521,22 @@ msgid "已切換專案：{project}"
 msgstr "Switched project: {project}"
 
 #: crates/ertangle-tui/src/app.rs
+msgid "專案 {project} 仍有 {n} 個執行中的 session，請先停止或結束後再移除"
+msgstr "Project {project} still has {n} live session(s); stop or kill them before removing it"
+
+#: crates/ertangle-tui/src/app.rs
+msgid "已從專案清單移除：{project}"
+msgstr "Removed from project list: {project}"
+
+#: crates/ertangle-tui/src/app.rs
+msgid "已從專案清單移除：{project} (寫入設定檔失敗：{err})"
+msgstr "Removed from project list: {project} (failed to write config: {err})"
+
+#: crates/ertangle-tui/src/app.rs
+msgid "已切換專案：{project} (寫入設定檔失敗：{err})"
+msgstr "Switched project: {project} (failed to write config: {err})"
+
+#: crates/ertangle-tui/src/app.rs
 msgid "目前是命令模式：按 {keys} 才能輸入文字"
 msgstr "Normal mode: press {keys} to type"
 
@@ -4555,6 +4571,10 @@ msgid "資料夾 {path}"
 msgstr "Folder {path}"
 
 #: crates/ertangle-tui/src/menu.rs
+msgid "⚠ 這是家目錄或系統目錄，agent 會在此執行並可存取其中所有檔案"
+msgstr "⚠ This is your home or a system directory; agents would run here with access to every file in it"
+
+#: crates/ertangle-tui/src/menu.rs
 msgid "輸入過濾資料夾，~ 回家目錄"
 msgstr "Type to filter folders, ~ for home"
 
@@ -4579,8 +4599,12 @@ msgid "Enter 開啟 · Tab 進入 · Esc 取消"
 msgstr "Enter open · Tab enter · Esc cancel"
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "Enter 開啟 · Ctrl-B 瀏覽資料夾 · Esc 取消"
-msgstr "Enter open · Ctrl-B browse folders · Esc cancel"
+msgid "Enter 開啟 · Ctrl-D/Del 移除 · Ctrl-B 瀏覽資料夾 · Esc 取消"
+msgstr "Enter open · Ctrl-D/Del remove · Ctrl-B browse folders · Esc cancel"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "Enter 選擇 · Esc 全部專案"
+msgstr "Enter select · Esc All Projects"
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "Enter 切換 · Esc 取消"
@@ -4705,6 +4729,30 @@ msgstr "No active session selected. How should this prompt be handled?"
 #: crates/ertangle-tui/src/menu.rs
 msgid "選擇專案"
 msgstr "Select project"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "開啟目前資料夾作為專案：{path} ⚠ 家目錄或系統目錄"
+msgstr "Open current folder as a project: {path} ⚠ home or system directory"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "開啟目前資料夾作為專案：{path}"
+msgstr "Open current folder as a project: {path}"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "選擇其他專案 ({n} 個)"
+msgstr "Choose another project ({n})"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "改用全部專案檢視"
+msgstr "Use All Projects view instead"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "目前資料夾不是已知專案"
+msgstr "Current folder is not a known project"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "此列無法移除"
+msgstr "This row cannot be removed"
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "已切換至全部專案"
@@ -5714,6 +5762,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "Enter 開啟 · Ctrl-B 瀏覽資料夾 · Esc 取消"
+#~ msgstr "Enter open · Ctrl-B browse folders · Esc cancel"
 
 #~ msgid "切換專案 (:project open)；Space p 或 :project browse 瀏覽資料夾開啟新專案"
 #~ msgstr "Switch project (:project open); Space p or :project browse browses folders to open a new project"

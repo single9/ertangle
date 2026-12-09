@@ -449,7 +449,16 @@ fn event_loop(
             match rx.try_recv() {
                 Ok(event) => match event {
                     HostEvent::Frame { host, frame } => {
+                        let local_snapshot = host == "local"
+                            && matches!(frame, ertangle_protocol::Frame::Snapshot { .. });
                         app.apply_host_frame(&host, frame);
+                        if local_snapshot && app.startup_project_check.is_some() {
+                            let cfg = ertangle_daemon::config::Config::load(
+                                &ertangle_daemon::config_dir(),
+                                &app.active_project,
+                            );
+                            app.check_startup_project(&cfg.tui.projects);
+                        }
                         writer.update_from_app(&app);
                         if let Some((seq_arc, epoch_arc)) = host_sync.get(&host) {
                             if let Some(h) = app.hosts.get(&host) {

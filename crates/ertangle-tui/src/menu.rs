@@ -410,6 +410,16 @@ pub(crate) enum PickStage {
         attachments: Vec<Attachment>,
         can_resume: bool,
     },
+    /// Launched without `--project` from a directory that is not a known project (T147):
+    /// open it as a project, or choose another one.
+    ConfirmStartupProject {
+        /// Resolved startup project root.
+        root: String,
+        /// `root` is `$HOME` or a root/system directory.
+        warn: bool,
+        /// Number of other known projects (0 means "choose another" falls back to All Projects).
+        others: usize,
+    },
 }
 
 /// Sentinel value for the "Browse local folder..." item in the project picker. Uses a control char to avoid colliding with real paths.
@@ -669,12 +679,15 @@ impl Picker {
     /// Hint shown when the input box is empty.
     pub(crate) fn placeholder(&self) -> String {
         match self.stage {
+            PickStage::ConfirmStartupProject { warn: true, .. } => {
+                tr!("⚠ 這是家目錄或系統目錄，agent 會在此執行並可存取其中所有檔案")
+            }
             PickStage::Directory { .. } => tr!("輸入過濾資料夾，~ 回家目錄"),
             PickStage::Project => tr!("輸入過濾專案，或直接輸入路徑"),
             PickStage::SwitchModel { .. } => tr!("輸入過濾 model，或直接輸入名稱"),
-            PickStage::ConfirmResumePrompt { .. } | PickStage::NoSessionPrompt { .. } => {
-                tr!("選擇以確認或取消")
-            }
+            PickStage::ConfirmResumePrompt { .. }
+            | PickStage::NoSessionPrompt { .. }
+            | PickStage::ConfirmStartupProject { .. } => tr!("選擇以確認或取消"),
             _ => tr!("輸入以過濾"),
         }
     }
@@ -683,7 +696,10 @@ impl Picker {
     pub(crate) fn hint(&self) -> Option<String> {
         match &self.stage {
             PickStage::Directory { .. } => Some(tr!("Enter 開啟 · Tab 進入 · Esc 取消")),
-            PickStage::Project => Some(tr!("Enter 開啟 · Ctrl-B 瀏覽資料夾 · Esc 取消")),
+            PickStage::Project => Some(tr!(
+                "Enter 開啟 · Ctrl-D/Del 移除 · Ctrl-B 瀏覽資料夾 · Esc 取消"
+            )),
+            PickStage::ConfirmStartupProject { .. } => Some(tr!("Enter 選擇 · Esc 全部專案")),
             PickStage::SwitchModel { .. } => Some(tr!("Enter 切換 · Esc 取消")),
             PickStage::SkillTarget { action, .. } => {
                 Some(tr!("Enter {action} · Esc 取消", action = action))
@@ -2160,7 +2176,10 @@ pub(crate) fn start_project_picker(app: &mut App) {
     }
     for r in extra {
         let trimmed = r.trim();
-        if !trimmed.is_empty() && !rows.iter().any(|(existing, _, _)| existing == trimmed) {
+        if !trimmed.is_empty()
+            && !app.is_project_hidden(trimmed)
+            && !rows.iter().any(|(existing, _, _)| existing == trimmed)
+        {
             rows.push((trimmed.to_string(), 0, 0));
         }
     }
@@ -2235,6 +2254,95 @@ pub(crate) fn start_project_picker(app: &mut App) {
         load_error: None,
     });
     app.mode = Mode::Pick;
+}
+
+/// Open the startup prompt for an unknown launch directory `root` (T147).
+pub(crate) fn start_startup_project_prompt(app: &mut App, root: String, others: usize) {
+    let home = home_dir();
+    let warn = crate::app::is_home_or_system_dir(&root, home.as_deref());
+    let short = crate::draw::tilde_path(&root, home.as_deref().and_then(Path::to_str));
+    let open_label = if warn {
+        tr!(
+            "開啟目前資料夾作為專案：{path} ⚠ 家目錄或系統目錄",
+            path = short
+        )
+    } else {
+        tr!("開啟目前資料夾作為專案：{path}", path = short)
+    };
+    let pick_label = if others > 0 {
+        tr!("選擇其他專案 ({n} 個)", n = others)
+    } else {
+        tr!("改用全部專案檢視")
+    };
+    let items = vec![
+        (open_label, "open".to_string()),
+        (pick_label, "pick".to_string()),
+    ];
+    // Opening a home/system directory should be a deliberate choice, so default to the safer row.
+    let cursor = usize::from(warn);
+    app.picker = Some(Picker {
+        stage: PickStage::ConfirmStartupProject { root, warn, others },
+        resume_scope: ResumeScope::default(),
+        title: tr!("目前資料夾不是已知專案"),
+        items,
+        base_items: Vec::new(),
+        search_root: PathBuf::new(),
+        filter: String::new(),
+        filter_cursor: 0,
+        cursor,
+        pending: None,
+        loading: false,
+        group_effort: false,
+        variants: Default::default(),
+        project_rows: Default::default(),
+        load_error: None,
+    });
+    app.mode = Mode::Pick;
+}
+
+/// "Choose another project" / Esc from the startup prompt: keep the unknown directory out of
+/// the project list for this run (not persisted), view All Projects, and open the project
+/// picker when other projects exist.
+fn decline_startup_project(app: &mut App, root: &str, others: usize, open_picker: bool) {
+    app.recent_projects.retain(|r| r != root);
+    if !app.hidden_projects.iter().any(|h| h == root) {
+        app.hidden_projects.push(root.to_string());
+    }
+    app.picker = None;
+    app.mode = Mode::Normal;
+    switch_to_all_projects(app);
+    if open_picker && others > 0 {
+        start_project_picker(app);
+    }
+}
+
+/// `Ctrl-D` / `Delete` in the project picker: remove the highlighted project (T147).
+fn remove_project_at_cursor(app: &mut App) {
+    let Some(p) = app.picker.as_ref() else { return };
+    let Some(root) = p
+        .visible()
+        .get(p.cursor)
+        .map(|(_, v)| v.clone())
+        .filter(|v| v != ALL_PROJECTS_VALUE && p.project_rows.contains_key(v))
+    else {
+        app.status = tr!("此列無法移除");
+        return;
+    };
+    let (filter, filter_cursor, cursor) = (p.filter.clone(), p.filter_cursor, p.cursor);
+    match app.remove_project(&root) {
+        Ok(msg) => {
+            start_project_picker(app);
+            if let Some(p) = app.picker.as_mut() {
+                p.filter = filter;
+                p.filter_cursor = filter_cursor;
+                refresh_filtered_items(p);
+                let n = p.visible().len();
+                p.cursor = cursor.min(n.saturating_sub(1));
+            }
+            app.status = msg;
+        }
+        Err(msg) => app.status = msg,
+    }
 }
 
 /// Plain-text label for a project row: active mark, name, counts, and full path.
@@ -2373,6 +2481,14 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
         }
         return Ok(());
     }
+    if key.code == KeyCode::Esc {
+        if let Some(PickStage::ConfirmStartupProject { root, others, .. }) =
+            app.picker.as_ref().map(|p| p.stage.clone())
+        {
+            decline_startup_project(app, &root, others, false);
+            return Ok(());
+        }
+    }
     let Some(p) = app.picker.as_mut() else {
         app.mode = Mode::Normal;
         return Ok(());
@@ -2500,6 +2616,19 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                 start_directory_picker(app, target);
                 return Ok(());
             }
+        }
+        // Ctrl-D always removes; Delete only when it would not edit the filter (cursor at end),
+        // so plain letters (including `d`) keep filtering.
+        KeyCode::Char('d') if ctrl && matches!(p.stage, PickStage::Project) => {
+            remove_project_at_cursor(app);
+            return Ok(());
+        }
+        KeyCode::Delete
+            if matches!(p.stage, PickStage::Project)
+                && p.filter_cursor >= p.filter.chars().count() =>
+        {
+            remove_project_at_cursor(app);
+            return Ok(());
         }
         KeyCode::Char('t') if ctrl => {
             if matches!(p.stage, PickStage::Resume) {
@@ -2850,6 +2979,15 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                         _ => restore_prompt_draft(app, text),
                     }
                 }
+                PickStage::ConfirmStartupProject { root, others, .. } => match chosen.as_deref() {
+                    Some("open") => {
+                        app.picker = None;
+                        app.mode = Mode::Normal;
+                        app.adopt_startup_project(&root);
+                    }
+                    Some("pick") => decline_startup_project(app, &root, others, true),
+                    _ => {}
+                },
                 PickStage::Project => {
                     let from_list = chosen.is_some();
                     let chosen_path = if let Some(v) = chosen {
