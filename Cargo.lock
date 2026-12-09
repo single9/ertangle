@@ -549,6 +549,7 @@ dependencies = [
  "ertangle-test-support",
  "ratatui",
  "serde_json",
+ "signal-hook",
  "tr",
  "unicode-width",
 ]

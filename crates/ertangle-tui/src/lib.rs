@@ -25,6 +25,7 @@ mod markdown;
 mod menu;
 mod mouse;
 mod notify;
+mod passthrough;
 mod preview;
 mod project;
 mod ps;
@@ -196,6 +197,13 @@ fn status_prefix(app: &App) -> &'static str {
 fn setup_terminal() -> Result<Terminal<CrosstermBackend<io::Stdout>>> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
+    enter_tui_modes(&mut stdout)?;
+    let backend = CrosstermBackend::new(stdout);
+    Ok(Terminal::new(backend)?)
+}
+
+/// Switches the terminal into the TUI's alternate screen and input modes (raw mode is handled by callers).
+fn enter_tui_modes(stdout: &mut impl Write) -> io::Result<()> {
     // Capture mouse by default: allows drag-selecting the center pane with OSC 52 copy and wheel scrolling.
     // Press `F2` to disable capture for native terminal selection (Shift+drag also bypasses in most terminals).
     // Also keep DECSET 1007 so mouse wheel still maps to Up/Down to scroll the transcript when capture is off.
@@ -220,9 +228,87 @@ fn setup_terminal() -> Result<Terminal<CrosstermBackend<io::Stdout>>> {
     // Include project name in window title to identify the project in window managers.
     // Push (XTWINOPS 22) original title first, and pop on exit to restore.
     write!(stdout, "\x1b[22;0t\x1b]0;ertangle\x07")?;
-    stdout.flush()?;
-    let backend = CrosstermBackend::new(stdout);
-    Ok(Terminal::new(backend)?)
+    stdout.flush()
+}
+
+/// RAII guard that hands the real terminal to a foreground child process (T141).
+///
+/// Creation leaves the alternate screen and disables raw mode; dropping it always re-enables raw
+/// mode, re-enters the alternate screen, and clears the screen for a full redraw, so the TUI
+/// recovers even when the child fails to start, exits non-zero, or is interrupted by Ctrl-C.
+/// While suspended, SIGINT/SIGQUIT are caught by a no-op flag handler so Ctrl-C reaches only the
+/// child (handlers are reset to default on `exec`) instead of killing the TUI.
+struct SuspendGuard<'a> {
+    terminal: &'a mut Terminal<CrosstermBackend<io::Stdout>>,
+    signal_ids: Vec<signal_hook::SigId>,
+}
+
+impl<'a> SuspendGuard<'a> {
+    fn suspend(terminal: &'a mut Terminal<CrosstermBackend<io::Stdout>>) -> Result<Self> {
+        let mut guard = SuspendGuard {
+            terminal,
+            signal_ids: Vec::new(),
+        };
+        for sig in [signal_hook::consts::SIGINT, signal_hook::consts::SIGQUIT] {
+            // A missing handler only means Ctrl-C may also stop the TUI; still allow the passthrough.
+            if let Ok(id) = signal_hook::flag::register(sig, Arc::new(AtomicBool::new(false))) {
+                guard.signal_ids.push(id);
+            }
+        }
+        // On failure the guard is dropped here, which restores the TUI modes.
+        restore_terminal(guard.terminal)?;
+        Ok(guard)
+    }
+}
+
+impl Drop for SuspendGuard<'_> {
+    fn drop(&mut self) {
+        // Drop cannot propagate errors; restoring as much as possible keeps the TUI usable.
+        if let Err(e) = resume_terminal(self.terminal) {
+            eprintln!("ertangle: failed to restore terminal: {e}");
+        }
+        for id in self.signal_ids.drain(..) {
+            signal_hook::low_level::unregister(id);
+        }
+    }
+}
+
+fn resume_terminal(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<()> {
+    enable_raw_mode()?;
+    enter_tui_modes(terminal.backend_mut())?;
+    terminal.hide_cursor()?;
+    terminal.clear()
+}
+
+/// Suspends the TUI, runs `program args` in the foreground with inherited stdio, and restores the TUI.
+///
+/// The outer `Result` reports suspend failures; the inner one is the child's launch/exit result.
+fn run_foreground(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    program: &str,
+    args: &[String],
+) -> Result<io::Result<std::process::ExitStatus>> {
+    let _guard = SuspendGuard::suspend(terminal)?;
+    Ok(std::process::Command::new(program).args(args).status())
+}
+
+/// Runs a queued `:login` / `:shell` / `:interactive` command and reports the outcome in the status bar.
+fn launch_interactive(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    app: &mut App,
+    writer: &mut HostRouter,
+    cmd: &passthrough::InteractiveCommand,
+) -> Result<()> {
+    let res = run_foreground(terminal, &cmd.program, &cmd.args)?;
+    app.status = match res {
+        Ok(st) if st.success() => tr!("已結束 {program}，回到 TUI", program = cmd.program),
+        Ok(st) => tr!("{program} 結束：{code}", program = cmd.program, code = st),
+        Err(e) => tr!("無法啟動 {program}：{e}", program = cmd.program, e = e),
+    };
+    if cmd.refresh_auth {
+        send(writer, &Request::RefreshAuth)?;
+    }
+    Ok(())
 }
 
 /// Clears the whole screen and resets ratatui's diff baseline so the next `draw` repaints every cell.
@@ -493,6 +579,11 @@ fn event_loop(
                     break;
                 }
             }
+        }
+
+        if let Some(cmd) = app.pending_interactive.take() {
+            launch_interactive(terminal, &mut app, writer, &cmd)?;
+            dirty = true;
         }
 
         if let Some((path, line)) = app.pending_editor.take() {

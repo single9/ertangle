@@ -189,6 +189,8 @@
 - `:playbook [<name> <goal>]` — 啟動多 Agent 團隊劇本；不帶參數會開啟選擇器 (亦可按 `Space s b`)
 - `:export [path]` — 將所選 Session (含其子 Session 樹) 匯出為 Markdown 至 `.ertangle/exports/<label>-<timestamp>.md` 並透過 OSC 52 複製
 - `:exec <cmd>` (或 `:sh`) — 直接在 Session 工作區執行 Shell 指令 (繞過 Agent；亦可直接輸入 `!<cmd>`)
+- `:login <agent>` — 暫停 TUI 並執行該 agent 的原生登入流程 (`claude /login`、`codex login`、`opencode auth login`、`copilot`、`agy`)，結束後立即更新登入狀態。僅限本機。
+- `:shell [cmd]` / `:interactive [cmd]` — 暫停 TUI 並開啟 `$SHELL` (或透過 `$SHELL -c` 執行 `cmd`)，結束後回到 TUI (含非零結束碼或 Ctrl-C)。僅限本機，連線遠端 daemon 時會拒絕。
 - `:handoff <agent> [note]` — 將目前 Session 交接給其他 Agent
 - `:resume [prompt]` — 重新連線至已結束的 Session 並接續對話
 - `:restart` — 重新啟動 Daemon 並自動恢復進行中的 Session

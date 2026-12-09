@@ -79,6 +79,12 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             });
         }
 
+        Request::RefreshAuth => {
+            shared.refresh_auth_statuses();
+            // Client may have disconnected before reading the reply.
+            let _ = reply.send(Frame::ok_note(tr!("已重新偵測登入狀態")));
+        }
+
         Request::Shutdown => {
             let _ = reply.send(Frame::ok_note(tr!("daemon 關閉中")));
             let shared = shared.clone();

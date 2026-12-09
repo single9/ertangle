@@ -62,6 +62,7 @@ clap_complete = "4"
 uuid = { version = "1", features = ["v4", "serde"] }
 ratatui = "0.30"
 crossterm = "0.29"
+signal-hook = "0.3"
 portable-pty = "0.9"
 unicode-width = "0.2.3"
 # `internal::set_translator` 是 doc(hidden) API，鎖定版本避免小版號變動。

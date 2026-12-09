@@ -2171,6 +2171,11 @@ msgstr ""
 msgid "遠端認證失敗：token 不符"
 msgstr ""
 
+#. Client may have disconnected before reading the reply.
+#: crates/ertangle-daemon/src/handlers/mod.rs
+msgid "已重新偵測登入狀態"
+msgstr ""
+
 #: crates/ertangle-daemon/src/handlers/mod.rs
 msgid "daemon 關閉中"
 msgstr ""
@@ -2699,6 +2704,18 @@ msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "<命令>  在選取 session 的工作目錄執行 shell 命令 (亦可在輸入框打 !<命令>)"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "<agent>  暫停 TUI 並執行該 agent 的原生登入流程，結束後更新登入狀態 (僅限本機)"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "[命令]  暫停 TUI 並開啟 $SHELL (或執行互動式命令)，結束後回到 TUI (僅限本機)"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "[命令]  同 :shell：暫停 TUI 執行前景互動式命令 (僅限本機)"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -4835,6 +4852,18 @@ msgstr ""
 msgid "通知命令執行失敗：{e}"
 msgstr ""
 
+#: crates/ertangle-tui/src/passthrough.rs
+msgid "不支援登入的 agent：{name}"
+msgstr ""
+
+#: crates/ertangle-tui/src/passthrough.rs
+msgid "用法：:login <claude|codex|opencode|copilot|antigravity>"
+msgstr ""
+
+#: crates/ertangle-tui/src/passthrough.rs
+msgid "遠端 daemon 連線不支援本機終端機互動 (:login / :shell)"
+msgstr ""
+
 #: crates/ertangle-tui/src/preview.rs
 msgid "無效的檔案連結：{url}"
 msgstr ""
@@ -5621,6 +5650,18 @@ msgstr ""
 
 #: crates/ertangle-tui/src/lib.rs
 msgid "專案目錄不存在或不是目錄"
+msgstr ""
+
+#: crates/ertangle-tui/src/lib.rs
+msgid "已結束 {program}，回到 TUI"
+msgstr ""
+
+#: crates/ertangle-tui/src/lib.rs
+msgid "{program} 結束：{code}"
+msgstr ""
+
+#: crates/ertangle-tui/src/lib.rs
+msgid "無法啟動 {program}：{e}"
 msgstr ""
 
 #: crates/ertangle-tui/src/lib.rs
