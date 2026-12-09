@@ -35,6 +35,9 @@ pub(crate) fn handle_conn(
 
     // Remote connections always require authentication; fail closed when no token is configured (never allow silently).
     let mut authenticated = !require_auth;
+    // Relay-only connections (cross-host forwarding, T152) may send nothing but `BusRelay`:
+    // a remote daemon can never spawn sessions or answer approvals through them.
+    let mut relay_only = false;
 
     for line in reader.lines() {
         let line = line?;
@@ -66,6 +69,13 @@ pub(crate) fn handle_conn(
                             tx.send(Frame::error(tr!("未認證的遠端連線：請先送 Hello 帶 token")));
                         break;
                     }
+                }
+                if let Request::Hello { client, .. } = &req {
+                    relay_only |= client == crate::xhost::RELAY_CLIENT;
+                }
+                if relay_only && !matches!(req, Request::Hello { .. } | Request::BusRelay { .. }) {
+                    let _ = tx.send(Frame::error(tr!("跨主機轉送連線僅允許轉送訊息")));
+                    continue;
                 }
                 // A panic in a single request only drops this connection without affecting the daemon or other sessions.
                 let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -1580,13 +1580,13 @@ msgstr "Rate limit: {from} → {to_key} sent more than {cap} messages within 1 m
 msgid "迴圈偵測：{from} → {to_key} 連續傳送相同內容超過 {cap} 次，已斷路"
 msgstr "Loop detected: {from} → {to_key} sent identical content more than {cap} times in a row; circuit broken"
 
+#: crates/ertangle-daemon/src/bus.rs crates/ertangle-daemon/src/xhost.rs
+msgid "已送出訊息 {msg_id}"
+msgstr "Message {msg_id} sent"
+
 #: crates/ertangle-daemon/src/bus.rs
 msgid "已送出訊息 {msg_id} (收件者已超過成本上限 over_budget，拒絕自動喚醒)"
 msgstr "Message {msg_id} sent (recipient is over_budget, so it will not be woken automatically)"
-
-#: crates/ertangle-daemon/src/bus.rs
-msgid "已送出訊息 {msg_id}"
-msgstr "Message {msg_id} sent"
 
 #: crates/ertangle-daemon/src/bus.rs
 #: crates/ertangle-daemon/src/handlers/session.rs
@@ -2387,6 +2387,10 @@ msgstr "Remote authentication failed: set the correct ERTANGLE_TOKEN"
 msgid "未認證的遠端連線：請先送 Hello 帶 token"
 msgstr "Unauthenticated remote connection: send Hello with a token first"
 
+#: crates/ertangle-daemon/src/server.rs
+msgid "跨主機轉送連線僅允許轉送訊息"
+msgstr "Cross-host relay connections may only forward messages"
+
 #. Notify client of internal server error; ignore if connection closed
 #: crates/ertangle-daemon/src/server.rs
 msgid "daemon 處理請求時發生內部錯誤"
@@ -2544,6 +2548,38 @@ msgstr "Project '{p}' has no path mapped for host '{h}' ([cross_host.project_map
 #: crates/ertangle-daemon/src/xhost.rs
 msgid "專案 '{p}' 未開放接收跨主機訊息 ([cross_host].allow_projects)"
 msgstr "Project '{p}' is not allowlisted for cross-host messages ([cross_host].allow_projects)"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "跨主機不支援廣播，請指定收件者或頻道"
+msgstr "Broadcast is not supported across hosts; specify a recipient or channel"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "偵測到跨主機訊息迴圈 (跳數 {hops} 超過上限 {max})，已丟棄"
+msgstr "Cross-host message loop detected (hops {hops} exceeds limit {max}); dropped"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "跨主機訊息速率超過上限 (主機 '{h}'，每分鐘 {n} 則)"
+msgstr "Cross-host rate limit exceeded (host '{h}', {n} per minute)"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "已轉送至主機 {h}"
+msgstr "forwarded to host {h}"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "跨主機訊息速率超過上限 (來源 '{h}'，每分鐘 {n} 則)"
+msgstr "Cross-host rate limit exceeded (origin '{h}', {n} per minute)"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "主機 '{h}' 無法連線，訊息未送達 (不排隊、不重試): {e}"
+msgstr "Host '{h}' is unreachable; message not delivered (no queueing, no retry): {e}"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "主機 '{h}' 已斷線，未收到確認 (timed_out，不自動重試)"
+msgstr "Host '{h}' disconnected before acknowledging (timed_out, no automatic retry)"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "主機 '{h}' 拒絕: {m}"
+msgstr "Host '{h}' rejected: {m}"
 
 #: crates/ertangle-daemon/src/web.rs
 msgid "綁定 Web 伴侶服務位址 {addr} 失敗"

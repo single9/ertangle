@@ -181,6 +181,7 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
   - 在 TUI 的 `:remotes` 按 `a` 新增遠端：`Enter` 只在本次執行有效，`Ctrl+S` 則寫入全域 `config.toml`。貼上的 token 會存成 `~/.config/ertangle/tokens/<name>.token` (權限 0600)，設定檔只記錄 `token_file` 路徑，絕不寫入 token 本身。按 `x` 可移除已儲存的遠端。
   - 支援的 `[remotes.<name>]` 欄位：`addr` (必填)、`token_file`、`token_env`、`enabled` (預設 `true`)、`default_cwd` (遠端建立新 Session 時的工作目錄；TUI 絕不會回退使用本機專案路徑)，以及 `auto_connect` (預設 `true`；設為 `false` 時會保持未連線，直到在 `:remotes` 手動連線)。
 - 跨主機定址基礎 (T151，僅限全域設定；路由尚未接上)：`project@host:target` 只接受已在 `[remotes]` 登記的主機，未知主機與格式錯誤的位址一律拒絕。`[cross_host].project_map` 將本機專案 (根目錄路徑或名稱) 對應到各主機上的路徑 (`[cross_host.project_map.api]` 下設 `gpu = "/srv/api"`)；`[cross_host].allow_projects` 列出可接收跨主機訊息的專案根目錄。兩者預設皆為空 (拒絕)。git root commit 雜湊相同只作為「可能是同一專案」的提示，不會自動套用。
+- 跨主機訊息轉送 (T152)：傳給 `project@host:target` 的訊息 (含 `ertangle_ask`) 由發送方 daemon 以該主機 `[remotes]` 的 token 連線至遠端 daemon，轉入對應專案的收件匣。接收端須將該專案列入 `[cross_host].allow_projects` (預設拒絕)。轉送連線只能轉送訊息，無法建立 session 或核准權限。主機離線或斷線時立即失敗 (不排隊、不自動重試；`ertangle_ask` 回傳 `timed_out` 並附 `reason`，其餘沿用預設 60 秒逾時)。迴圈與流量防護：`[cross_host].max_hops` (預設 4；回覆已轉送的訊息會多算一跳) 與 `[cross_host].rate_limit_per_min` (預設每個遠端主機 30 則，收發兩端皆限)。`[cross_host].host_name` 設定對外自稱的名稱 (預設為機器主機名稱)；要回覆時，接收端須以該名稱在 `[remotes]` 登記發送方。跨主機不支援廣播。任務僅以 `task@host` 文字引用，不共用資料。
 - 設定多台主機時，側邊欄會依可摺疊的主機標頭分組顯示 Session；提示詞、Diff 與核准請求皆會嚴格路由至所屬主機。可隨時透過 `:remotes` 管理連線，或以 `:host <target|all>` 篩選檢視。
 
 ### 行動端伴隨 Web PWA

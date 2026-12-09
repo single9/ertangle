@@ -323,6 +323,27 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<String>,
     },
+    /// Cross-host relay (T152): a message forwarded by another daemon. Only valid on a connection
+    /// that said `Hello { client: "xhost-relay" }`, which may do nothing else (no spawn/approve).
+    BusRelay {
+        /// Sender daemon's own host name (`[cross_host].host_name`).
+        origin_host: String,
+        /// Sender session label on the origin host.
+        from: String,
+        /// Project root on this (receiving) host; must be in `[cross_host].allow_projects`.
+        project_root: String,
+        to: Target,
+        #[serde(default)]
+        kind: MsgKind,
+        body: String,
+        /// Message id assigned by the origin so `reply_to` correlation (ask) keeps working.
+        id: MsgId,
+        #[serde(default)]
+        reply_to: Option<MsgId>,
+        /// Hop count; the receiver drops the message above `[cross_host].max_hops`.
+        #[serde(default)]
+        hops: u32,
+    },
     /// Read a session's inbox (by default unread only, advancing the cursor).
     BusInbox {
         session: SessionId,

@@ -395,6 +395,40 @@ pub struct CrossHostCfg {
     /// Send side: local project (root path or basename) -> `{ host name -> project path on that
     /// host }`. Host names must be registered in `[remotes]`. Never inferred automatically.
     pub project_map: BTreeMap<String, BTreeMap<String, String>>,
+    /// This daemon's own name as seen by peers (T152); falls back to the machine host name.
+    pub host_name: Option<String>,
+    /// Maximum hop count of a relayed message before it is dropped as a loop (default 4).
+    pub max_hops: Option<u32>,
+    /// Per-remote cap on cross-host messages per minute, applied on send and receive (default 30).
+    pub rate_limit_per_min: Option<u32>,
+}
+
+impl CrossHostCfg {
+    pub const DEFAULT_MAX_HOPS: u32 = 4;
+    pub const DEFAULT_RATE_LIMIT_PER_MIN: u32 = 30;
+
+    pub fn max_hops(&self) -> u32 {
+        self.max_hops.unwrap_or(Self::DEFAULT_MAX_HOPS)
+    }
+
+    pub fn rate_limit_per_min(&self) -> u32 {
+        self.rate_limit_per_min
+            .unwrap_or(Self::DEFAULT_RATE_LIMIT_PER_MIN)
+    }
+
+    /// Name this daemon announces to peers.
+    pub fn local_host_name(&self) -> String {
+        self.host_name
+            .clone()
+            .filter(|n| !n.trim().is_empty())
+            .or_else(|| {
+                std::fs::read_to_string("/etc/hostname")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| "local".to_string())
+    }
 }
 
 /// Remote host connection configuration (`[remotes.<name>]`).

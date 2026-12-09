@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 - *(tui,daemon)* Support removing inactive projects from the project picker (`Ctrl-D` / `Delete` into `[tui].hidden_projects`) and prompt on unknown startup directories (T147)
 - *(tui)* Group multi-host sidebar by project (`@host` on remote headers, one-line stubs for offline/empty hosts), split Ended into per-host sub-folds, list all hosts' projects in the project picker, and spawn with project root `cwd` from project headers (T149)
 - *(daemon)* Add `[cross_host]` project map and receive allowlist (default deny), `project@host:target` parsing limited to registered `[remotes]` hosts, and a root-commit hint that is never auto-applied; routing unchanged (T151)
+- *(daemon)* Forward `project@host:target` messages and `ertangle_ask` to remote daemons over the `--remote` + token channel with receiver allowlist, relay-only connections (no spawn/approve), hop-count loop detection, per-remote rate limiting, and fail-fast offline handling (T152)
 
 ### 🐛 Bug Fixes
 

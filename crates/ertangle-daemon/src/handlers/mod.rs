@@ -28,7 +28,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
                     return;
                 }
             }
-            if client == "auth" {
+            if client == "auth" || client == crate::xhost::RELAY_CLIENT {
                 return;
             }
             let _ = reply.send(Frame::Ready {
@@ -255,6 +255,30 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
                 body,
                 reply_to,
                 project,
+            },
+        ),
+        Request::BusRelay {
+            origin_host,
+            from,
+            project_root,
+            to,
+            kind,
+            body,
+            id,
+            reply_to,
+            hops,
+        } => shared.handle_bus_relay(
+            reply,
+            crate::xhost::RelayMsg {
+                origin_host,
+                from,
+                project_root,
+                to,
+                kind,
+                body,
+                id,
+                reply_to,
+                hops,
             },
         ),
         Request::BusInbox {

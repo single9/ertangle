@@ -9355,3 +9355,274 @@ fn token_source_path_follows_resolve_token_precedence() {
     };
     assert_eq!(crate::server::token_source_path(&flag_token), None);
 }
+
+// -----------------------------------------------------------------------
+// Cross-host message forwarding (T152): two daemons in one process
+// -----------------------------------------------------------------------
+
+struct XHostPair {
+    sender: Arc<Shared>,
+    receiver: Arc<Shared>,
+    ctl: MockCtl,
+    recv_root: PathBuf,
+}
+
+/// Starts a receiver daemon listening on loopback (one `peer` session) and a sender daemon whose
+/// config maps project `api` on host `gpu` to the receiver's project root.
+fn xhost_pair(allow: bool, max_hops: Option<u32>, rate: Option<u32>) -> XHostPair {
+    use std::os::unix::fs::PermissionsExt;
+    let receiver = test_shared();
+    *receiver.auth_token.lock().unwrap() = Some("tok".into());
+    let recv_root = temp_cwd();
+    let ctl = MockCtl::default();
+    add_session(
+        &receiver,
+        "ses_peer",
+        "peer",
+        SessionStatus::Idle,
+        ctl.as_ctl(),
+        &recv_root,
+    );
+    let root = recv_root.to_string_lossy().to_string();
+    let allow_line = if allow {
+        format!("allow_projects = [\"{root}\"]\n")
+    } else {
+        String::new()
+    };
+    let limits = format!(
+        "max_hops = {}\nrate_limit_per_min = {}\n",
+        max_hops.unwrap_or(4),
+        rate.unwrap_or(30)
+    );
+    receiver.xhost.lock().unwrap().cfg_override = Some(
+        Config::parse(&format!(
+            "[cross_host]\n{allow_line}{limits}host_name = \"gpu\"\n"
+        ))
+        .unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let rs = receiver.clone();
+    std::thread::spawn(move || {
+        for s in listener.incoming().flatten() {
+            let sh = rs.clone();
+            std::thread::spawn(move || {
+                let _ = handle_conn(sh, ConnStream::Tcp(s), true);
+            });
+        }
+    });
+    let sender = test_shared();
+    let tok = ertangle_test_support::temp_dir("ertangle-xhost-tok").join("tok");
+    fs::write(&tok, "tok\n").unwrap();
+    fs::set_permissions(&tok, fs::Permissions::from_mode(0o600)).unwrap();
+    sender.xhost.lock().unwrap().cfg_override = Some(
+        Config::parse(&format!(
+            "[remotes.gpu]\naddr = \"{addr}\"\ntoken_file = \"{}\"\n\
+             [cross_host]\nhost_name = \"laptop\"\n{limits}\
+             [cross_host.project_map.api]\ngpu = \"{root}\"\n",
+            tok.display()
+        ))
+        .unwrap(),
+    );
+    XHostPair {
+        sender,
+        receiver,
+        ctl,
+        recv_root,
+    }
+}
+
+fn xsend(sh: &Arc<Shared>, project: &str, to: &str, reply_to: Option<String>) -> Frame {
+    let (tx, mut rx) = client_channel(None);
+    sh.handle_bus_send(
+        &tx,
+        crate::bus::BusSendParams {
+            from: Some("human".into()),
+            to: Target::Direct(to.into()),
+            kind: MsgKind::Chat,
+            body: format!("hello {}", now_millis()),
+            reply_to,
+            project: Some(project.into()),
+        },
+    );
+    rx.next().expect("send response")
+}
+
+fn err_text(f: Frame) -> String {
+    match f {
+        Frame::Error { message } => message,
+        other => panic!("expected error, got {other:?}"),
+    }
+}
+
+#[test]
+fn xhost_message_is_delivered_to_remote_inbox() {
+    let p = xhost_pair(true, None, None);
+    let Frame::Ok { note: Some(note) } = xsend(&p.sender, "api@gpu", "peer", None) else {
+        panic!("expected ok");
+    };
+    assert!(note.contains("gpu"), "{note}");
+    let (tx, mut rx) = client_channel(None);
+    p.receiver
+        .handle_bus_inbox(&tx, "ses_peer".into(), true, None);
+    let Frame::Messages { messages, .. } = rx.next().unwrap() else {
+        panic!("expected Messages");
+    };
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].from, "human@laptop");
+    assert_eq!(messages[0].project_root.as_deref(), p.recv_root.to_str());
+    let _ = &p.ctl;
+}
+
+#[test]
+fn xhost_offline_host_fails_immediately_without_queueing() {
+    let p = xhost_pair(true, None, None);
+    // Re-point the remote to a closed port.
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = closed.local_addr().unwrap();
+    drop(closed);
+    {
+        let mut rt = p.sender.xhost.lock().unwrap();
+        let cfg = rt.cfg_override.as_mut().unwrap();
+        cfg.remotes.get_mut("gpu").unwrap().addr = addr.to_string();
+    }
+    let start = std::time::Instant::now();
+    let e = err_text(xsend(&p.sender, "api@gpu", "peer", None));
+    assert!(e.contains("不排隊"), "{e}");
+    assert!(start.elapsed() < Duration::from_secs(4));
+    let (tx, mut rx) = client_channel(None);
+    p.receiver
+        .handle_bus_inbox(&tx, "ses_peer".into(), true, None);
+    let Frame::Messages { messages, .. } = rx.next().unwrap() else {
+        panic!("expected Messages");
+    };
+    assert!(messages.is_empty());
+}
+
+#[test]
+fn xhost_receiver_rejects_project_not_in_allowlist() {
+    let p = xhost_pair(false, None, None);
+    let e = err_text(xsend(&p.sender, "api@gpu", "peer", None));
+    assert!(e.contains("allow_projects"), "{e}");
+    assert!(p.ctl.inputs().is_empty());
+}
+
+#[test]
+fn xhost_unmapped_project_and_unknown_host_fail_on_sender() {
+    let p = xhost_pair(true, None, None);
+    let e = err_text(xsend(&p.sender, "web@gpu", "peer", None));
+    assert!(e.contains("對應路徑"), "{e}");
+    let e = err_text(xsend(&p.sender, "api@nope", "peer", None));
+    assert!(e.contains("未登記"), "{e}");
+}
+
+#[test]
+fn xhost_loop_is_dropped_when_hops_exceed_limit() {
+    let p = xhost_pair(true, Some(2), None);
+    // Pretend the message being replied to already travelled 2 hops.
+    p.sender
+        .xhost
+        .lock()
+        .unwrap()
+        .remember_hops_for_test("msg_old", 2);
+    let e = err_text(xsend(&p.sender, "api@gpu", "peer", Some("msg_old".into())));
+    assert!(e.contains("迴圈"), "{e}");
+    // The receiver enforces it too, independent of the sender.
+    let (tx, mut rx) = client_channel(None);
+    p.receiver.handle_bus_relay(
+        &tx,
+        crate::xhost::RelayMsg {
+            origin_host: "laptop".into(),
+            from: "x".into(),
+            project_root: p.recv_root.to_string_lossy().to_string(),
+            to: Target::Direct("peer".into()),
+            kind: MsgKind::Chat,
+            body: "loop".into(),
+            id: "msg_loop".into(),
+            reply_to: None,
+            hops: 3,
+        },
+    );
+    assert!(err_text(rx.next().unwrap()).contains("迴圈"));
+}
+
+#[test]
+fn xhost_rate_limit_applies_per_remote() {
+    let p = xhost_pair(true, None, Some(2));
+    assert!(matches!(
+        xsend(&p.sender, "api@gpu", "peer", None),
+        Frame::Ok { .. }
+    ));
+    assert!(matches!(
+        xsend(&p.sender, "api@gpu", "peer", None),
+        Frame::Ok { .. }
+    ));
+    let e = err_text(xsend(&p.sender, "api@gpu", "peer", None));
+    assert!(e.contains("速率"), "{e}");
+}
+
+#[test]
+fn xhost_receiver_rate_limit_applies_per_origin() {
+    let p = xhost_pair(true, None, Some(1));
+    let relay = |id: &str| {
+        let (tx, mut rx) = client_channel(None);
+        p.receiver.handle_bus_relay(
+            &tx,
+            crate::xhost::RelayMsg {
+                origin_host: "laptop".into(),
+                from: "x".into(),
+                project_root: p.recv_root.to_string_lossy().to_string(),
+                to: Target::Direct("peer".into()),
+                kind: MsgKind::Chat,
+                body: id.into(),
+                id: id.into(),
+                reply_to: None,
+                hops: 1,
+            },
+        );
+        rx.next().unwrap()
+    };
+    assert!(matches!(relay("m1"), Frame::Ok { .. }));
+    assert!(err_text(relay("m2")).contains("速率"));
+}
+
+#[test]
+fn xhost_relay_connection_cannot_spawn_or_do_anything_else() {
+    use std::io::{BufRead, Write};
+    let p = xhost_pair(true, None, None);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let rs = p.receiver.clone();
+    std::thread::spawn(move || {
+        let (s, _) = listener.accept().unwrap();
+        let _ = handle_conn(rs, ConnStream::Tcp(s), true);
+    });
+    let mut c = TcpStream::connect(addr).unwrap();
+    let mut r = BufReader::new(c.try_clone().unwrap());
+    for line in [
+        r#"{"op":"hello","client":"xhost-relay","token":"tok"}"#,
+        r#"{"op":"spawn","label":"evil","prompt":"rm -rf"}"#,
+        r#"{"op":"prompt","session":"ses_peer","text":"hi"}"#,
+        r#"{"op":"snapshot"}"#,
+    ] {
+        c.write_all(format!("{line}\n").as_bytes()).unwrap();
+    }
+    for _ in 0..3 {
+        let mut l = String::new();
+        r.read_line(&mut l).unwrap();
+        assert!(l.contains("僅允許轉送"), "{l}");
+    }
+    assert!(p.ctl.inputs().is_empty());
+    assert_eq!(p.receiver.inner.lock().unwrap().state.sessions.len(), 1);
+}
+
+#[test]
+fn local_project_routing_is_unchanged_by_xhost() {
+    let p = xhost_pair(true, None, None);
+    assert!(!p
+        .sender
+        .is_cross_send(Some("api"), &Target::Direct("x".into())));
+    assert!(p
+        .sender
+        .is_cross_send(Some("api@gpu"), &Target::Direct("x".into())));
+}

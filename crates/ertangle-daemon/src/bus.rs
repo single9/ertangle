@@ -180,6 +180,19 @@ impl Shared {
             reply_to,
             project,
         } = params;
+        if self.is_cross_send(project.as_deref(), &to) {
+            let proj = project.as_deref().unwrap_or_default();
+            let r = self.send_cross(from, &to, kind, body, reply_to, proj);
+            // Client may have disconnected before reading the reply.
+            let _ = reply.send(match r {
+                Ok((id, note)) => Frame::ok_note(format!(
+                    "{} ({note})",
+                    tr!("已送出訊息 {msg_id}", msg_id = id)
+                )),
+                Err(e) => Frame::error(e),
+            });
+            return;
+        }
         // Handed-off recipients are rerouted to their successor (T24); budget checks apply to the actual recipient (T25).
         let (over_budget_target, quota_blocked_target) = match &to {
             Target::Direct(t) => {
@@ -283,9 +296,27 @@ impl Shared {
         from: Option<SessionId>,
         to: Target,
         kind: MsgKind,
+        body: String,
+        reply_to: Option<MsgId>,
+        project: Option<String>,
+    ) -> std::result::Result<(MsgId, Vec<String>), String> {
+        self.deliver_message_inner(from, to, kind, body, reply_to, project, None)
+    }
+
+    /// [`Self::deliver_message_noted`] with an optional pre-assigned message id (cross-host relay keeps the origin's id).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "thin wrapper target; params mirror deliver_message_noted plus a fixed id"
+    )]
+    pub(crate) fn deliver_message_inner(
+        self: &Arc<Self>,
+        from: Option<SessionId>,
+        to: Target,
+        kind: MsgKind,
         mut body: String,
         reply_to: Option<MsgId>,
         project: Option<String>,
+        fixed_id: Option<MsgId>,
     ) -> std::result::Result<(MsgId, Vec<String>), String> {
         let now = now_millis();
         let mut route_notes: Vec<String> = Vec::new();
@@ -309,7 +340,7 @@ impl Shared {
             (from_sid, resolved_to, stamped_project_root)
         };
 
-        let msg_id = new_id("msg");
+        let msg_id = fixed_id.unwrap_or_else(|| new_id("msg"));
         let message = BusMessage {
             id: msg_id.clone(),
             from: from_sid.clone(),

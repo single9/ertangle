@@ -1262,25 +1262,50 @@ where
                 .to_string();
             let timeout_ms = args["timeout_ms"].as_u64().unwrap_or(60_000);
 
-            let send_frame = roundtrip(&Request::BusSend {
+            // `project@host:target` peers go to another daemon (T152); the reply comes back as a
+            // relayed message whose `reply_to` is our question id, so wait without a sender filter.
+            let (scoped_project, scoped_target) = Target::parse_scoped(peer);
+            let cross_project = scoped_project.filter(|p| p.contains('@'));
+            let (to, project) = match &cross_project {
+                Some(_) => (scoped_target, cross_project.clone()),
+                None => (Target::Direct(peer.to_string()), None),
+            };
+            let send_frame = match roundtrip(&Request::BusSend {
                 from: Some(session.to_string()),
-                to: Target::Direct(peer.to_string()),
+                to,
                 kind: MsgKind::Question,
                 body: question,
                 reply_to: None,
-                project: None,
-            })?;
+                project,
+            }) {
+                Ok(f) => f,
+                Err(e) if cross_project.is_some() => {
+                    return Ok(json!({
+                        "question_id": "",
+                        "reply": Value::Null,
+                        "timed_out": true,
+                        "reason": e.to_string()
+                    }));
+                }
+                Err(e) => return Err(e),
+            };
             let qid = match send_frame {
-                Frame::Ok { note: Some(n) } => n
-                    .rsplit_once(' ')
-                    .map(|(_, id)| id.to_string())
-                    .unwrap_or(n),
+                Frame::Ok { note: Some(n) } => {
+                    let head = n.split(" (").next().unwrap_or(&n);
+                    head.rsplit_once(' ')
+                        .map(|(_, id)| id.to_string())
+                        .unwrap_or_else(|| head.to_string())
+                }
                 _ => String::new(),
             };
 
             match roundtrip(&Request::BusWait {
                 session: session.to_string(),
-                from: Some(peer.to_string()),
+                from: if cross_project.is_some() {
+                    None
+                } else {
+                    Some(peer.to_string())
+                },
                 reply_to: if qid.is_empty() {
                     None
                 } else {

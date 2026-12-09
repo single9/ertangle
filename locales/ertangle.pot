@@ -1575,12 +1575,12 @@ msgstr ""
 msgid "迴圈偵測：{from} → {to_key} 連續傳送相同內容超過 {cap} 次，已斷路"
 msgstr ""
 
-#: crates/ertangle-daemon/src/bus.rs
-msgid "已送出訊息 {msg_id} (收件者已超過成本上限 over_budget，拒絕自動喚醒)"
+#: crates/ertangle-daemon/src/bus.rs crates/ertangle-daemon/src/bus.rs crates/ertangle-daemon/src/xhost.rs
+msgid "已送出訊息 {msg_id}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/bus.rs
-msgid "已送出訊息 {msg_id}"
+msgid "已送出訊息 {msg_id} (收件者已超過成本上限 over_budget，拒絕自動喚醒)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/bus.rs crates/ertangle-daemon/src/handlers/session.rs
@@ -2369,6 +2369,10 @@ msgstr ""
 msgid "未認證的遠端連線：請先送 Hello 帶 token"
 msgstr ""
 
+#: crates/ertangle-daemon/src/server.rs
+msgid "跨主機轉送連線僅允許轉送訊息"
+msgstr ""
+
 #. Notify client of internal server error; ignore if connection closed
 #: crates/ertangle-daemon/src/server.rs
 msgid "daemon 處理請求時發生內部錯誤"
@@ -2525,6 +2529,38 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
 msgid "專案 '{p}' 未開放接收跨主機訊息 ([cross_host].allow_projects)"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "跨主機不支援廣播，請指定收件者或頻道"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost.rs crates/ertangle-daemon/src/xhost.rs
+msgid "偵測到跨主機訊息迴圈 (跳數 {hops} 超過上限 {max})，已丟棄"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "跨主機訊息速率超過上限 (主機 '{h}'，每分鐘 {n} 則)"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "已轉送至主機 {h}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "跨主機訊息速率超過上限 (來源 '{h}'，每分鐘 {n} 則)"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "主機 '{h}' 無法連線，訊息未送達 (不排隊、不重試): {e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "主機 '{h}' 已斷線，未收到確認 (timed_out，不自動重試)"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "主機 '{h}' 拒絕: {m}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/web.rs

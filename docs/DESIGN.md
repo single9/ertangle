@@ -307,6 +307,16 @@ CLI 內部直接打 daemon 的 control socket，零額外成本。
 
 ---
 
+### 跨主機訊息轉送 (T152)
+
+位址 `project@host:target` 由發送方 daemon 當客戶端，沿用 `--remote` + token 連到遠端 daemon，以專用的 `BusRelay` 請求投遞進對應專案的收件匣；不新增反向連線。安全邊界：
+
+- 接收端以 `[cross_host].allow_projects` 檢查，預設拒絕。
+- 轉送連線 (`Hello.client = "xhost-relay"`) 只接受 `BusRelay`，其他請求 (spawn、核准等) 一律拒絕，遠端來源無法建立 session 或核准權限。
+- 離線立即失敗，不排隊、不自動重試；跨主機 `ertangle_ask` 沿用 60 秒逾時，投遞失敗回傳 `timed_out` 並附 `reason`。
+- 迴圈與流量：訊息帶跳數 (回覆已轉送訊息時加一)，超過 `max_hops` 即丟棄並回報；每個遠端主機每分鐘 `rate_limit_per_min` 則，收發兩端各自限制。
+- 任務以 `task@host` 引用，各 daemon 的任務板互不共用。
+
 ## 6. Control API (daemon ↔ client)
 
 - 傳輸：Unix domain socket，`newline-delimited JSON` (先求簡單；未來可換 JSON-RPC 2.0)。

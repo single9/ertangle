@@ -423,6 +423,8 @@ pub(crate) struct Shared {
     pub(crate) wake_lock: Mutex<power::WakeLock>,
     /// Bounded in-memory history of user `!` / `!!` shell executions and pending `!!` prompt attachments.
     pub(crate) shell_history: Mutex<shell_history::ShellHistory>,
+    /// Cross-host forwarding state: rate limiters and hop memory (T152).
+    pub(crate) xhost: Mutex<xhost::Runtime>,
 }
 
 impl Shared {
@@ -487,6 +489,7 @@ impl Shared {
             remote_bound: Mutex::new((None, None)),
             wake_lock: Mutex::new(power::WakeLock::disabled()),
             shell_history: Mutex::new(shell_history::ShellHistory::default()),
+            xhost: Mutex::new(xhost::Runtime::default()),
         });
 
         let weak_shared = Arc::downgrade(&shared);
