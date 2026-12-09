@@ -143,6 +143,10 @@
 | T135 | Mid-turn context checkpoint → compact → auto-resume for Claude sessions (已完成) | P1 | T131 |
 | T136 | Role-aware default `session_tokens` limits for agents without USD reporting (已完成) | P1 | T134 |
 | [T137](T137-coalesce-wakeups-and-cache-expiry-cost.md) | Coalesce idle wakeups and avoid prompt-cache expiry rewrites on large-context sessions (規劃中) | P2 | T135 |
+| [T138](T138-opencode-acp-mcp-eviction-recovery.md) | Recover OpenCode ACP `ertangle` MCP connection after idle location eviction | P1 | — |
+| [T139](T139-collab-cli-fallback-for-pty-and-non-mcp.md) | Add CLI collaboration fallback guidance for PTY and non-MCP sessions | P2 | — |
+| [T140](T140-tui-multi-project-blocked-visibility.md) | Strengthen multi-project and question-only blocked visibility in TUI | P2 | — |
+| [T141](T141-tui-suspend-interactive-passthrough.md) | Suspend-TUI interactive passthrough for native CLI login and setup | P3 | — |
 
 ## Language convention
 
