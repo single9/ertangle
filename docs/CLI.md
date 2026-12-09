@@ -43,6 +43,7 @@ Every structured agent session is automatically injected with a stdio MCP server
 - **Unread Nudge on Idle**: Messages sent to busy agents are buffered without interrupting active turns; once idle, unread messages are consolidated into a single reminder.
 - **Task Dependencies**: Tasks created with `depends_on` stay `blocked` until all prerequisites are `done`, then automatically transition to `todo` and wake their assignee.
 - **Mailbox Fallback**: All messages are mirrored to `<repo>/.ertangle/mailbox/<session>.jsonl`.
+- **CLI Collaboration Fallback (PTY / Non-MCP Sessions)**: Every spawned session (including PTY fallback sessions) inherits `ERTANGLE_SESSION` and `ERTANGLE_SOCKET`. When `ertangle_*` MCP tools are unavailable or fail, agents can run `ertangle sessions`, `ertangle send`, `ertangle task-update`, and `ertangle status` directly from the shell without extra flags.
 
 ---
 
@@ -95,6 +96,7 @@ ertangle inbox [--session <id>]                    # Read session inbox
 ertangle tasks                                     # List tasks and dependency states
 ertangle task "Task title" [--assignee <label>] [--depends-on <id>]
 ertangle task-update <id> --status <status>        # Update task status (todo/doing/blocked/review/done)
+ertangle status "one-line status"                  # Broadcast one-line progress update (reads ERTANGLE_SESSION/ERTANGLE_SOCKET)
 
 # Agent Skills
 ertangle skill install [targets...]                # Install built-in ertangle-ade skill (auto-detects or claude/agents/codex/opencode/all)

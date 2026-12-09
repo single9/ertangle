@@ -1,6 +1,23 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+
+## [Unreleased]
+
+### 🚀 Features
+
+- *(daemon)* Add CLI collaboration fallback rule (`ertangle sessions|send|task-update|status`) with `ERTANGLE_SESSION` / `ERTANGLE_SOCKET` for PTY and non-MCP sessions (T139)
+- *(tui,daemon)* Add `:login <agent>` and `:shell` / `:interactive [cmd]` suspend-TUI passthrough with `Request::RefreshAuth` and `--remote` guard (T141)
+- *(tui,daemon)* Group multi-host sidebar under selectable collapsible host headers, keep `scope_here` local-only, enforce strict `HostRouter` routing, and add `[remotes.<name>].default_cwd` (T142)
+- *(tui,daemon)* Add `:remotes` management panel (`c`/`d`/`r`/`a`), per-host control channels, backoff reconnect, and `[remotes.<name>].auto_connect` (T143)
+- *(tui)* Aggregate cross-host and cross-project pending approvals/questions with `⏸N` badges and `w` jump (T140, T144)
+- *(tui,daemon)* Support removing inactive projects from the project picker (`Ctrl-D` / `Delete` into `[tui].hidden_projects`) and prompt on unknown startup directories (T147)
+
+### 🐛 Bug Fixes
+
+- *(adapter)* Inject `ertangle` MCP server into OpenCode via `OPENCODE_CONFIG_CONTENT` to survive idle location-service eviction without duplicate child processes (T138)
+- *(tui)* Widen project picker modal and align styled columns by unicode display width with active projects first (T146)
+
 ## [1.11.1] - 2026-12-08
 
 ### 🐛 Bug Fixes

@@ -98,11 +98,12 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `Space` | Open **Which-key menu** (`s` session, `g` git, `v` view, `m` message, `?` help) |
 | `:` or `/` | Open **Command-line** (supports `Tab` completion) |
 | `!` | Enter **Shell Command mode** (run shell commands directly in the selected session's workspace `!<cmd>`) |
-| `n` | Create new session (select Agent, Model, input Prompt; supports `Ctrl-R` for Role, `Ctrl-T` for Worktree, `Ctrl-F` for Effort) |
+| `n` | Create new session (select Agent, Model, input Prompt; supports `Ctrl-R` for Role, `Ctrl-T` for Worktree, `Ctrl-F` for Effort; pressing `n` on a host header spawns on that host using `[remotes.<name>].default_cwd` or known remote cwd) |
 | `i` / `Enter` | Focus input box to send prompt (supports `@peer` and `#channel` routing) |
-| `j` / `k` or `↑` / `↓` | Select the project switcher (`Project`), sessions (`Sessions`), and ended fold (`Ended`) in the left sidebar; move line cursor in Diff; select task in Tasks view |
-| `p` (or click `Project (N)`) | Open the mouse-enabled **Project Picker** overlay (All Projects + recency-sorted projects with live/total counts, search filter, scrollbar, click to switch, wheel to scroll, click outside to close) |
-| `l` / `→` / `h` / `←` / `Space` | Expand (`l` / `→`) or collapse (`h` / `←`) the ended fold (`▸ Ended (N)`) in the sidebar (`Space` toggles) |
+| `j` / `k` or `↑` / `↓` | Select the project switcher (`Project`), host headers (multi-host mode), sessions (`Sessions`), and ended fold (`Ended`) in the left sidebar; move line cursor in Diff; select task in Tasks view |
+| `p` (or click `Project (N)`) | Open the wide mouse-enabled **Project Picker** overlay (All Projects + active-first, recency-sorted projects with display-width-aligned styled rows, live/total counts, search filter, scrollbar, click to switch, wheel to scroll, `Ctrl-D` / `Delete` to remove inactive projects into `[tui].hidden_projects`, click outside to close). Launching without `--project` in an unknown directory prompts to confirm opening it or choosing another (with a warning for `$HOME` / system roots) |
+| `l` / `→` / `h` / `←` / `Space` | Expand (`l` / `→`) or collapse (`h` / `←`) host group headers (multi-host mode; offline remotes auto-collapse unless toggled manually) or the ended fold (`▸ Ended (N)`) in the sidebar (`Space` toggles) |
+| `w` | Jump to the next pending approval or question (`⏸N` badge) across all projects and connected hosts (auto-switches host and widens `here` scope to `all` if needed) |
 | `[` / `]` | Jump to previous / next session |
 | `Ctrl-K` | **Jump-Anywhere**: Fuzzy search and jump to any session |
 | `Space s m` (or `:model`) | Open the **Model Picker** for the selected session (type any substring/subsequence to filter, `Enter` to switch) |
@@ -134,7 +135,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `F2` | Toggle mouse capture mode (disable to use native terminal selection, or use `Shift`+Drag) |
 | `PgUp` / `PgDn` | Scroll transcript up / down (pauses auto-scroll) |
 | `Home` / `End` | Jump to top / jump to bottom and resume auto-following (`▼ follow`) |
-| `P` | Toggle project scope: Current project only (`here`) ↔ All projects (`all`) |
+| `P` | Toggle project scope: Current project only (`here`) ↔ All projects (`all`). In multi-host mode, `here` filters only local-host sessions so remote sessions remain visible; `⏸N` badges surface pending items in other projects/hosts |
 
 ### Prompt Input & Queuing
 
@@ -189,7 +190,7 @@ Press `:` to open the command line with `Tab` completion:
 - `:playbook [<name> <goal>]` — Launch a multi-agent team playbook; no args opens the picker (also `Space s b`)
 - `:export [path]` — Export the selected session (and its sub-session tree) as Markdown to `.ertangle/exports/<label>-<timestamp>.md` and copy it via OSC 52
 - `:exec <cmd>` (or `:sh`) — Execute a shell command in the session workspace directly (bypass agent; or type `!<cmd>`)
-- `:login <agent>` — Suspend the TUI and run the agent's native login flow (`claude /login`, `codex login`, `opencode auth login`, `copilot`, `agy`); auth badges refresh on exit. Local only.
+- `:login <agent>` — Suspend the TUI and run the agent's native login flow (`claude /login`, `codex login`, `opencode auth login`, `copilot`, `agy`); auth badges refresh on exit (`Request::RefreshAuth`). Local only (rejected for remote daemons).
 - `:shell [cmd]` / `:interactive [cmd]` — Suspend the TUI and open `$SHELL` (or run `cmd` via `$SHELL -c`); the TUI is restored on exit, including non-zero exit or Ctrl-C. Local only (rejected for remote daemons).
 - `:handoff <agent> [note]` — Hand over current session to another agent
 - `:resume [prompt]` — Reconnect to an exited session and continue dialogue

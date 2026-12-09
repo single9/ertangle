@@ -22,7 +22,7 @@ https://github.com/user-attachments/assets/4e86a5cd-e9fb-48d6-a9c8-f78826417eab
 - **Multi-Vendor Multi-Agent Collaboration**: Mix Claude Code, Antigravity, OpenCode, and Codex in one team. Every structured session receives a built-in **16-tool MCP server** so a Coordinator can create dependency-aware tasks, spawn isolated Workers, exchange messages, and wait for results autonomously.
 - **Zero-Conflict Worktrees + Inline Review & Safe Merge**: Every worker runs in its own `git worktree` (`ertangle/<session>`). Inspect colored diffs live in the TUI, press `c` on any line to send review feedback back to the agent, discard unwanted hunks with `X`, and merge safely with `M` (or delegate conflict resolution to the worker via `:merge --resolve`).
 - **Quota Awareness & Cross-Agent Handoff**: Track real-time `5h / 7d` quotas across accounts. When one provider nears its limit, hand off the exact same worktree, branch, and synthesized briefing to another agent (`:handoff`)—messages to the old session automatically forward to the successor.
-- **Detachable Daemon, Multi-Host SSH & Mobile Web PWA**: Built in Rust + Ratatui (`< 20 MB` RAM). Detach with `q` and agents keep running; aggregate multiple remote machines over Tailscale; press `Space w` to pop up a terminal QR code and approve permissions, answer agent questions, or merge diffs from your phone.
+- **Detachable Daemon, Multi-Host Aggregation & Mobile Web PWA**: Built in Rust + Ratatui (`< 20 MB` RAM). Detach with `q` and agents keep running; aggregate multiple remote machines in a collapsible host-grouped sidebar with `:remotes` lifecycle control and cross-host `w` jump to pending prompts; press `Space w` to pop up a terminal QR code and approve permissions, answer agent questions, or merge diffs from your phone.
 
 ```text
 You (TUI / CLI / Mobile PWA)
@@ -93,6 +93,7 @@ The resident daemon starts automatically in the background. Inside the TUI:
 | `Tab` / `F` | Cycle views (Overview / Diff / Worktrees / Tasks / Flow) |
 | `c` / `M` / `G` | (Diff) Inline review comment / Safe merge to main / GC merged worktrees |
 | `Space s m` | Fuzzy model switcher for the active session |
+| `w` / `:remotes` | Jump to next pending approval/question across projects & hosts / Manage remote hosts |
 | `Space w` / `Space ,` | Mobile Web QR code / Settings panel |
 | `q` | Detach TUI (daemon and agents keep running) |
 

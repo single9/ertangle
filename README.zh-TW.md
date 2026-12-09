@@ -22,7 +22,7 @@ https://github.com/user-attachments/assets/4e86a5cd-e9fb-48d6-a9c8-f78826417eab
 - **跨廠商多 Agent 協同開發**：同時混合 Claude Code、Antigravity、OpenCode 與 Codex。每個結構化 session 都會自動注入 **16 個 MCP 協作工具**，讓 Coordinator 拆解相依任務、平行啟動 Worker、互傳訊息並自動等待回報。
 - **Worktree 隔離 + TUI 行內審查與安全合併**：每個 Worker 在獨立的 `git worktree` (`ertangle/<session>`) 開發不打架。直接在 TUI 看彩色 Diff、按 `c` 逐行留審查意見打回修正、按 `X` 退回單一區塊，確認無誤後按 `M` 安全合併 (遇衝突可用 `:merge --resolve` 委派 Worker 解衝突)。
 - **額度感知與跨 Agent 無縫交接**：即時監控各家帳號的 `5h / 7d` 額度。當某家快達上限時，可透過 `:handoff` 把同一個 worktree、分支與自動整理的交接摘要無縫交給另一家 Agent 接棒，發給舊 session 的訊息也會自動轉寄。
-- **常駐 Daemon、多主機 SSH 與手機 Web PWA**：Rust + Ratatui 原生打造 (`< 20 MB` 記憶體)。按 `q` 離開 TUI 後 Agent 繼續在背景執行；支援透過 Tailscale 聚合多台遠端主機；按 `Space w` 顯示終端機 QR Code，出門用手機就能看進度、核准權限、回答 Agent 問題與一鍵合併。
+- **常駐 Daemon、多主機聚合與手機 Web PWA**：Rust + Ratatui 原生打造 (`< 20 MB` 記憶體)。按 `q` 離開 TUI 後 Agent 繼續在背景執行；支援在可摺疊主機分組側邊欄中聚合多台遠端主機，透過 `:remotes` 管理連線並以 `w` 跨專案／跨主機跳轉至待處理請求；按 `Space w` 顯示終端機 QR Code，出門用手機就能看進度、核准權限、回答 Agent 問題與一鍵合併。
 
 ```text
 開發者 (TUI / CLI / 手機 PWA)
@@ -93,6 +93,7 @@ ertangle   # 或短別名：ert
 | `Tab` / `F` | 切換視圖 (Overview / Diff / Worktrees / Tasks / Flow) |
 | `c` / `M` / `G` | (Diff 視圖) 行內審查評論 / 安全合併回主分支 / 清理已合併 worktree |
 | `Space s m` | 開啟 Model 選擇器 (執行中切換模型) |
+| `w` / `:remotes` | 跨專案／跨主機跳轉至下一個待核准或提問 / 管理遠端主機連線 |
 | `Space w` / `Space ,` | 顯示手機 Web QR Code / 開啟設定面板 |
 | `q` | 離開 TUI (Daemon 與 Agent 繼續在背景執行) |
 

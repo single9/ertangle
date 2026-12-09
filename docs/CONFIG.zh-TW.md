@@ -16,6 +16,7 @@ layout = "two"                    # 預設版面配置："two" | "three" | "tabs
 notify = ["bell", "command"]      # 通知方式："bell" | "osc9" | "command"
 notify_command = "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\""
 notify_min_turn_secs = 10         # 短於此秒數門檻的回合不發送通知
+hidden_projects = []              # 僅限全域設定：從 TUI 專案選擇器隱藏的專案路徑 (透過 Ctrl-D / Delete 管理)
 
 [power]
 # 僅限全域設定 (專案層級設定檔無法啟用)；亦可在 TUI :settings 中切換
@@ -34,9 +35,9 @@ port = 7421                       # 自訂連接埠：預設 7421 (或直接寫�
 addr = "tailscale"                # 監聽位址："tailscale" (自動偵測 IP) | "127.0.0.1" | "0.0.0.0"
 
 [remotes]
-# 多主機聚合
-workstation = { addr = "100.64.0.5:7420", token_file = "~/.config/ertangle/workstation.token" }
-gpu-box = { addr = "100.64.0.8:7420", auto_connect = false }  # auto_connect (預設 true)：false 表示保持未連線，直到在 :remotes 手動連線
+# 多主機聚合 (僅限全域設定；欄位：addr、token_file、token_env、enabled、default_cwd、auto_connect)
+workstation = { addr = "100.64.0.5:7420", token_file = "~/.config/ertangle/workstation.token", default_cwd = "/srv/work" }
+gpu-box = { addr = "100.64.0.8:7420", token_env = "GPU_BOX_TOKEN", enabled = true, auto_connect = false }  # auto_connect (預設 true)：false 表示保持未連線，直到在 :remotes 手動連線
 
 [limits]
 session_usd = 5.0                 # 單一 Session 的最大 USD 預算
@@ -98,7 +99,7 @@ pre_merge_command = "cargo test"  # 合併前驗證指令；非零結束碼會�
 >
 > **Session token 上限**：回報不出 USD 成本的 Agent (例如 antigravity) 改以 token 用量 (輸入 + 輸出) 計算單一 Session 上限，優先順序為 `[roles.<role>] session_tokens` > `[limits] session_tokens` > 內建預設值。Worker 的內建預設值為 12,000,000 tokens (達 `warn_percent` 時先提示，超過即中止)，其他角色預設不限制；設為 `0` 表示停用。專案設定只能調低此上限，不能調高或停用。
 >
-> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]`、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`confirm`、`notify_command`、`pre_merge_command`、`[web]`、`[power]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
+> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]`、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`confirm`、`notify_command`、`pre_merge_command`、`[tui].hidden_projects`、`[web]`、`[power]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
 
 ### 自動程式碼審查 (`[review]`)
 
@@ -168,8 +169,9 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 
 ### 多主機聚合
 
-- 在 `config.toml` 設定 `[remotes]`，或直接執行 `ertangle --remote workstation:7420 --remote gpu-box:7420`。
-- 各 Session 會標記主機徽章 (`[workstation]`、`[gpu-box]`)；提示詞、Diff 與核准請求皆會透明地路由至所屬主機。可隨時透過 `:host <target|all>` 篩選檢視。
+- 在 `~/.config/ertangle/config.toml` 設定 `[remotes.<name>]` (僅限全域設定)，或直接執行 `ertangle --remote workstation:7420 --remote gpu-box:7420`。
+  - 支援的 `[remotes.<name>]` 欄位：`addr` (必填)、`token_file`、`token_env`、`enabled` (預設 `true`)、`default_cwd` (遠端建立新 Session 時的工作目錄；TUI 絕不會回退使用本機專案路徑)，以及 `auto_connect` (預設 `true`；設為 `false` 時會保持未連線，直到在 `:remotes` 手動連線)。
+- 設定多台主機時，側邊欄會依可摺疊的主機標頭分組顯示 Session；提示詞、Diff 與核准請求皆會嚴格路由至所屬主機。可隨時透過 `:remotes` 管理連線，或以 `:host <target|all>` 篩選檢視。
 
 ### 行動端伴隨 Web PWA
 

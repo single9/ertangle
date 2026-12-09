@@ -219,3 +219,17 @@ opencode (本機 gemma4)：`spawn nx --prompt "用 shell 執行 sleep 25…"`，
 | T103：Godot Engine 跨模組支援 | 驗證 `.godot/imported` 掛載與 `global_script_class_cache.cfg` 複製、`*.import` 與 `.tscn` 超長 `Packed*Array(...)` diff 摺疊、`dehydrate_godot_output` 多行 `SCRIPT ERROR:` + `at: (res://...:line)` 單行合併，以及 `.gd` / `.tscn` (`[node]` / `[connection]`) / `.gdshader` 符號骨架提取 | 全數通過單元與整合測試；移除 worktree 時安全卸載 `.godot/imported` 不影響主專案匯入資產 |
 | 平行 Git 測試防 GPG 簽章鎖死 | 在開啟全域 `commit.gpgsign=true` 的環境平行跑 `cargo test --workspace` | `tests.rs` 的 `git()` 與 `temp_repo()` 強制注入 `commit.gpgsign=false` 與 `tag.gpgsign=false`，消除平行測試時 `gpg-agent` / `pinentry` 搶鎖造成的隨機失敗 |
 - 2026-11-25 (`88a7de9`): E2E verified `[Assigned task_id]` prompt injection, committed worktree `ertangle_diff`, and single-call `ertangle_task_update(report=...)`.
+
+## T138、T141、T142–T144、T146–T147 手動驗證檢查清單
+
+以下項目除既有的單元／整合測試外，建議於實機終端機環境進行目視與互動驗證：
+
+- [ ] **T138 (OpenCode MCP 注入)**：啟動 OpenCode Session 並閒置超過位置服務驅逐時間後，確認 `ertangle_*` MCP 工具仍透過 `OPENCODE_CONFIG_CONTENT` 維持可用，且未重複啟動多餘的 `ertangle mcp` 子行程。
+- [ ] **T141 (`:login` / `:shell` / `:interactive` 暫停 TUI 直通)**：在本機 TUI 執行 `:login <agent>` 與 `:shell` / `:interactive`，確認終端機正確退出 alternate screen 與 raw mode；結束後 (含非零結束碼與 `Ctrl-C`) TUI 畫面完整重繪且驗證徽章透過 `Request::RefreshAuth` 更新；連線遠端 Daemon 時兩者應被拒絕。
+- [ ] **T142–T144 (多主機分組側邊欄、`:remotes` 與跨主機 `w` 跳轉)**：
+  - 設定多台 `[remotes.<name>]` (含 `default_cwd` 與 `auto_connect = false`)，確認側邊欄依主機標頭分組、離線遠端預設收合、在主機標頭按 `n` 使用該主機 `default_cwd` (絕不傳送本機路徑)，且 `P` (`scope_here`) 僅過濾本機 Session。
+  - 開啟 `:remotes` 面板測試 `c` (連線)、`d` (中斷)、`r` (重試) 與 `a` (新增暫時遠端)。
+  - 在其他專案或遠端主機出現待核准／提問時，確認 `⏸N` 徽章顯示正常，按 `w` 可自動切換主機並放寬範圍跳轉至該 Session。
+- [ ] **T146–T147 (專案選擇器版面與移除、未知啟動目錄確認)**：
+  - 開啟專案選擇器確認寬版欄位依顯示寬度對齊 (含 CJK 字元) 且活躍專案排於上方；對無活躍 Session 的專案按 `Ctrl-D` / `Delete` 可移至 `[tui].hidden_projects`，對有活躍 Session 的專案則拒絕移除。
+  - 在未曾開啟過的目錄 (以及 `$HOME` / 系統目錄) 不帶 `--project` 執行 `ertangle`，確認彈出啟動確認提示與警語。

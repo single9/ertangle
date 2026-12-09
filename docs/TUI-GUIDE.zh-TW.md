@@ -98,11 +98,12 @@
 | `Space` | 開啟 **Which-key 選單** (`s` Session、`g` Git、`v` 視圖、`m` 訊息、`?` 說明) |
 | `:` 或 `/` | 開啟**命令列** (支援 `Tab` 自動完成) |
 | `!` | 進入 **Shell 指令模式** (直接在所選 Session 的工作區執行 Shell 指令 `!<cmd>`) |
-| `n` | 建立新 Session (選擇 Agent、模型、輸入提示詞；支援 `Ctrl-R` 角色、`Ctrl-T` Worktree、`Ctrl-F` 推理深度) |
+| `n` | 建立新 Session (選擇 Agent、模型、輸入提示詞；支援 `Ctrl-R` 角色、`Ctrl-T` Worktree、`Ctrl-F` 推理深度；在主機標頭上按 `n` 可直接在該主機建立，使用 `[remotes.<name>].default_cwd` 或已知遠端工作目錄) |
 | `i` / `Enter` | 聚焦輸入框以送出提示詞 (支援 `@peer` 與 `#channel` 路由) |
-| `j` / `k` 或 `↑` / `↓` | 在左側欄選取專案切換器 (`Project`)、Session (`Sessions`) 與已結束摺疊區 (`Ended`)；在 Diff 移動游標列；在 Tasks 視圖選取任務 |
-| `p` (或點擊 `Project (N)`) | 開啟支援滑鼠的**專案選擇器 (Project Picker)** 浮層 (含全部專案與依最近使用排序的專案清單、活躍/總數計數、搜尋過濾、捲軸、點擊切換、滾輪捲動、點擊外部關閉) |
-| `l` / `→` / `h` / `←` / `Space` | 在側邊欄展開 (`l` / `→`) 或收合 (`h` / `←`) 已結束摺疊區 (`▸ Ended (N)`) (`Space` 為切換) |
+| `j` / `k` 或 `↑` / `↓` | 在左側欄選取專案切換器 (`Project`)、主機標頭 (多主機模式)、Session (`Sessions`) 與已結束摺疊區 (`Ended`)；在 Diff 移動游標列；在 Tasks 視圖選取任務 |
+| `p` (或點擊 `Project (N)`) | 開啟寬版支援滑鼠的**專案選擇器 (Project Picker)** 浮層 (含全部專案與活躍優先、依最近使用排序的專案清單，採顯示寬度對齊與樣式標記列、活躍/總數計數、搜尋過濾、捲軸、點擊切換、滾輪捲動、按 `Ctrl-D` / `Delete` 移除無活躍 Session 的專案至 `[tui].hidden_projects`、點擊外部關閉)。若未帶 `--project` 從未知目錄啟動，會先彈出確認提示詢問是否開啟該目錄或改選其他專案 (若為 `$HOME` 或系統根目錄會顯示警告) |
+| `l` / `→` / `h` / `←` / `Space` | 在側邊欄展開 (`l` / `→`) 或收合 (`h` / `←`) 主機群組標頭 (多主機模式；離線遠端預設自動收合，除非手動切換過) 或已結束摺疊區 (`▸ Ended (N)`) (`Space` 為切換) |
+| `w` | 跨專案與跨已連線主機跳轉至下一個待處理的核准請求或提問 (`⏸N` 徽章；若目標位於其他專案或主機，會自動切換主機並將 `here` 範圍放寬為 `all`) |
 | `[` / `]` | 跳至上一個 / 下一個 Session |
 | `Ctrl-K` | **任意跳轉 (Jump-Anywhere)**：模糊搜尋並跳至任意 Session |
 | `Space s m` (或 `:model`) | 開啟所選 Session 的**模型選擇器** (輸入任意子字串/子序列過濾，`Enter` 切換) |
@@ -134,7 +135,7 @@
 | `F2` | 切換滑鼠擷取模式 (關閉後可使用終端機原生選取，或直接用 `Shift`+拖曳) |
 | `PgUp` / `PgDn` | 向上 / 向下捲動對話紀錄 (會暫停自動捲動) |
 | `Home` / `End` | 跳至頂端 / 跳至底端並恢復自動追蹤 (`▼ follow`) |
-| `P` | 切換專案檢視範圍：僅目前專案 (`here`) ↔ 全部專案 (`all`) |
+| `P` | 切換專案檢視範圍：僅目前專案 (`here`) ↔ 全部專案 (`all`)。在多主機模式下，`here` 僅過濾本機 Session，遠端主機 Session 仍保持可見；其他專案或主機有待處理項目時會顯示 `⏸N` 徽章 |
 
 ### 提示詞輸入與佇列
 
@@ -189,7 +190,7 @@
 - `:playbook [<name> <goal>]` — 啟動多 Agent 團隊劇本；不帶參數會開啟選擇器 (亦可按 `Space s b`)
 - `:export [path]` — 將所選 Session (含其子 Session 樹) 匯出為 Markdown 至 `.ertangle/exports/<label>-<timestamp>.md` 並透過 OSC 52 複製
 - `:exec <cmd>` (或 `:sh`) — 直接在 Session 工作區執行 Shell 指令 (繞過 Agent；亦可直接輸入 `!<cmd>`)
-- `:login <agent>` — 暫停 TUI 並執行該 agent 的原生登入流程 (`claude /login`、`codex login`、`opencode auth login`、`copilot`、`agy`)，結束後立即更新登入狀態。僅限本機。
+- `:login <agent>` — 暫停 TUI 並執行該 Agent 的原生登入流程 (`claude /login`、`codex login`、`opencode auth login`、`copilot`、`agy`)，結束後立即更新登入狀態 (`Request::RefreshAuth`)。僅限本機，連線遠端 Daemon 時會拒絕。
 - `:shell [cmd]` / `:interactive [cmd]` — 暫停 TUI 並開啟 `$SHELL` (或透過 `$SHELL -c` 執行 `cmd`)，結束後回到 TUI (含非零結束碼或 Ctrl-C)。僅限本機，連線遠端 daemon 時會拒絕。
 - `:handoff <agent> [note]` — 將目前 Session 交接給其他 Agent
 - `:resume [prompt]` — 重新連線至已結束的 Session 並接續對話

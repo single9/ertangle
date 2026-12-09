@@ -16,6 +16,7 @@ layout = "two"                    # Default layout: "two" | "three" | "tabs" | "
 notify = ["bell", "command"]      # Notification methods: "bell" | "osc9" | "command"
 notify_command = "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\""
 notify_min_turn_secs = 10         # Turns shorter than this threshold do not notify
+hidden_projects = []              # Global only: project paths hidden from the TUI project picker (managed via Ctrl-D / Delete)
 
 [power]
 # Global only (repo-local config cannot enable it); can also be toggled in TUI :settings
@@ -34,9 +35,9 @@ port = 7421                       # Custom port: default 7421 (or include in add
 addr = "tailscale"                # Listen address: "tailscale" (auto-detect IP) | "127.0.0.1" | "0.0.0.0"
 
 [remotes]
-# Multi-host aggregation
-workstation = { addr = "100.64.0.5:7420", token_file = "~/.config/ertangle/workstation.token" }
-gpu-box = { addr = "100.64.0.8:7420", auto_connect = false }  # auto_connect (default true): false = stay disconnected until connected from :remotes
+# Multi-host aggregation (global only; fields: addr, token_file, token_env, enabled, default_cwd, auto_connect)
+workstation = { addr = "100.64.0.5:7420", token_file = "~/.config/ertangle/workstation.token", default_cwd = "/srv/work" }
+gpu-box = { addr = "100.64.0.8:7420", token_env = "GPU_BOX_TOKEN", enabled = true, auto_connect = false }  # auto_connect (default true): false = stay disconnected until connected from :remotes
 
 [limits]
 session_usd = 5.0                 # Max USD budget per session
@@ -98,7 +99,7 @@ pre_merge_command = "cargo test"  # Pre-merge validation command; non-zero exits
 >
 > **Session token cap**: agents that report no USD cost (e.g. antigravity) are capped per session by token usage (input + output), with precedence `[roles.<role>] session_tokens` > `[limits] session_tokens` > built-in default. Workers default to 12,000,000 tokens (a note at `warn_percent`, cancelled once exceeded); other roles are unlimited by default. `0` disables the cap. Project config can only lower it, never raise or disable it.
 >
-> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]`, `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `confirm`, `notify_command`, `pre_merge_command`, `[web]`, `[power]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
+> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]`, `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `confirm`, `notify_command`, `pre_merge_command`, `[tui].hidden_projects`, `[web]`, `[power]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
 
 ### Automatic Code Review (`[review]`)
 
@@ -168,8 +169,9 @@ Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and
 
 ### Multi-Host Aggregation
 
-- Configure `[remotes]` in `config.toml` or launch `ertangle --remote workstation:7420 --remote gpu-box:7420`.
-- Sessions are tagged with host badges (`[workstation]`, `[gpu-box]`); prompts, diffs, and approvals route transparently to the owning host. Filter anytime with `:host <target|all>`.
+- Configure `[remotes.<name>]` in `~/.config/ertangle/config.toml` (global-only) or launch `ertangle --remote workstation:7420 --remote gpu-box:7420`.
+  - Supported `[remotes.<name>]` keys: `addr` (required), `token_file`, `token_env`, `enabled` (default `true`), `default_cwd` (remote working directory for new spawns; TUI never falls back to the local project path), and `auto_connect` (default `true`; `false` keeps the host disconnected until manually connected in `:remotes`).
+- Sessions are grouped under collapsible host headers in the sidebar when multiple hosts are configured; prompts, diffs, and approvals route strictly to the owning host. Manage connections anytime via `:remotes` or filter with `:host <target|all>`.
 
 ### Mobile Companion Web PWA
 

@@ -235,7 +235,7 @@ daemon 開一個 MCP server (`ertangle mcp`)。spawn agent 時，透過該 agent
 
 - Claude Code：`--mcp-config <ertangle.json>`
 - Codex：`~/.codex/config.toml` 的 `[mcp_servers.ertangle]` (或在 session 建立時帶入)
-- OpenCode：`opencode.json` 的 `mcp` 欄位 (ACP `session/new` 也接受 MCP servers)
+- OpenCode：透過環境變數 `OPENCODE_CONFIG_CONTENT` 注入 `mcp.servers.ertangle` (與既有的 `OPENCODE_CONFIG_CONTENT` 深度合併)，並在 ACP `session/new` 傳送空的 `mcpServers` 陣列，避免 OpenCode 驅逐閒置位置服務後遺失動態註冊的 MCP server 或重複啟動子程序 (T138)
 - Antigravity：`~/.gemini/antigravity-cli/settings.json` 的 MCP 設定
 
 對 agent 曝露的工具 (語意為「協作原語」)：
@@ -324,6 +324,7 @@ CLI 內部直接打 daemon 的 control socket，零額外成本。
 
 TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重建。
 事件以 `seq` 單調遞增，log 落地為 `.ertangle/log/events.jsonl` (可選 rotate / 上限)。
+另提供 `Request::RefreshAuth` 讓本機 `:login <agent>` 結束後即時重新探測帳號驗證狀態 (T141)。
 
 ---
 
@@ -395,6 +396,10 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 - TUI 只持有「渲染所需」的鏡像狀態；逐字稿以 ring buffer (`TRANSCRIPT_CAP`) 上限，避免長對話吃記憶體。
 - 事件批次渲染 (~30–60fps 上限)，串流 delta 合併後再重繪。
 - 逐字稿 Markdown 渲染結果以 `(session, seq, 寬度, 模式)` 為鍵快取，只有來源或寬度變動時才重算；大量輸出時只取可見視窗。
+
+### 7.4 多主機路由與暫停 TUI 直通生命週期
+- **嚴格 `HostRouter` 路由 (T142/T143)**：`HostRouter` 依 `session_to_host` 與目標主機名稱直接路由請求；若目標主機未連線或找不到對應 writer，直接回報錯誤，絕不靜默回退至 `active_host`。遠端主機管理由 `HostManager` 為每台主機配置獨立控制通道與退避重連 (`5s → 15s → 60s`)。
+- **暫停 TUI 直通生命週期 (T141)**：`:login <agent>` 與 `:shell` / `:interactive` 透過 RAII guard 暫停 TUI (離開 alternate screen、停用 raw mode、在父行程忽略 `SIGINT`/`SIGQUIT`)，執行原生互動式子行程，結束時 (包含非零結束碼或 `Ctrl-C`) 一律恢復 raw mode、alternate screen 並觸發完整重繪。
 
 ---
 

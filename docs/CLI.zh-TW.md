@@ -43,6 +43,7 @@
 - **閒置時合併提醒 (Unread Nudge on Idle)**：傳送給忙碌中 Agent 的訊息會先暫存緩衝，不會中斷進行中的回合；待其閒置時，未讀訊息會整併為單一提醒。
 - **任務相依性**：帶有 `depends_on` 建立的任務會維持 `blocked` 狀態，直到所有前置任務皆為 `done`，隨後自動轉為 `todo` 並喚醒受指派者。
 - **信箱後備機制**：所有訊息皆會同步複寫儲存至 `<repo>/.ertangle/mailbox/<session>.jsonl`。
+- **CLI 協作後備模式 (PTY / 非 MCP Session)**：所有啟動的 Session (含 PTY 後備模式) 皆會自動繼承 `ERTANGLE_SESSION` 與 `ERTANGLE_SOCKET` 環境變數。當 `ertangle_*` MCP 工具無法使用或失敗時，Agent 可直接於 Shell 執行 `ertangle sessions`、`ertangle send`、`ertangle task-update` 與 `ertangle status`，無須額外指定參數。
 
 ---
 
@@ -95,6 +96,7 @@ ertangle inbox [--session <id>]                    # 讀取 Session 收件匣
 ertangle tasks                                     # 列出任務與相依性狀態
 ertangle task "任務標題" [--assignee <label>] [--depends-on <id>]
 ertangle task-update <id> --status <status>        # 更新任務狀態 (todo/doing/blocked/review/done)
+ertangle status "單行進度摘要"                     # 廣播單行進度更新 (自動讀取 ERTANGLE_SESSION/ERTANGLE_SOCKET)
 
 # Agent 技能管理
 ertangle skill install [targets...]                # 安裝內嵌的 ertangle-ade 技能 (省略目標時自動偵測，或指定 claude/agents/codex/opencode/all)
