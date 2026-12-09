@@ -10360,6 +10360,32 @@ fn remotes_panel_queues_connect_disconnect_retry() {
 }
 
 #[test]
+fn remotes_form_accepts_bracketed_paste() {
+    use crate::input::handle_paste;
+    let mut app = two_host_app();
+    let (mut w, _peer) = pair_writer();
+    crate::commands::execute_command(&mut app, &mut w, "remotes").unwrap();
+    // Paste outside the form is ignored (no hidden input-box writes).
+    handle_paste(&mut app, "ignored");
+    assert!(app.input.is_empty());
+    key(&mut app, &mut w, KeyCode::Char('a'));
+    handle_paste(&mut app, "  gpu\n");
+    key(&mut app, &mut w, KeyCode::Tab);
+    handle_paste(&mut app, "100.64.0.9:7420\r\n");
+    key(&mut app, &mut w, KeyCode::Tab);
+    handle_paste(&mut app, "tok\nen");
+    let form = app
+        .remotes_panel
+        .as_ref()
+        .and_then(|p| p.form.as_ref())
+        .unwrap();
+    assert_eq!(form.name, "gpu");
+    assert_eq!(form.addr, "100.64.0.9:7420");
+    assert_eq!(form.token, "token");
+    assert!(app.input.is_empty());
+}
+
+#[test]
 fn remotes_panel_adds_temporary_remote_with_validation() {
     use crate::remotes::HostRequest;
     let mut app = two_host_app();

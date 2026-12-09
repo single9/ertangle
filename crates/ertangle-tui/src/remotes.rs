@@ -46,6 +46,14 @@ impl FormField {
         }
     }
 
+    fn index(self) -> usize {
+        match self {
+            FormField::Name => 0,
+            FormField::Addr => 1,
+            FormField::Token => 2,
+        }
+    }
+
     fn prev(self) -> Self {
         match self {
             FormField::Name => FormField::Token,
@@ -65,6 +73,14 @@ pub(crate) struct AddRemoteForm {
 }
 
 impl AddRemoteForm {
+    fn focused_ref(&self) -> &String {
+        match self.field {
+            FormField::Name => &self.name,
+            FormField::Addr => &self.addr,
+            FormField::Token => &self.token,
+        }
+    }
+
     fn focused_mut(&mut self) -> &mut String {
         match self.field {
             FormField::Name => &mut self.name,
@@ -265,6 +281,19 @@ fn handle_form_key(app: &mut App, key: KeyEvent) {
     }
 }
 
+/// Insert pasted text into the focused add-remote form field; returns `false` when no form is open.
+///
+/// Newlines are dropped (all fields are single-line) and surrounding whitespace is trimmed so a
+/// copied address or token does not carry a trailing line break.
+pub(crate) fn paste(app: &mut App, text: &str) -> bool {
+    let Some(form) = app.remotes_panel.as_mut().and_then(|p| p.form.as_mut()) else {
+        return false;
+    };
+    let cleaned: String = text.trim().chars().filter(|c| !c.is_control()).collect();
+    form.focused_mut().push_str(&cleaned);
+    true
+}
+
 /// Handle a key while the `:remotes` panel is open.
 pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
     let Some(panel) = app.remotes_panel.as_mut() else {
@@ -364,10 +393,9 @@ fn form_lines(form: &AddRemoteForm) -> Vec<Line<'static>> {
         } else {
             Style::default()
         };
-        let cursor = if focused { "▏" } else { "" };
         Line::from(vec![
             Span::styled(format!("  {}", pad(&label, 14)), style),
-            Span::raw(format!("{value}{cursor}")),
+            Span::raw(value.to_string()),
         ])
     };
     let masked = "•".repeat(form.token.chars().count());
@@ -394,6 +422,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
     let w = full.width.saturating_sub(6).clamp(50, 100).min(full.width);
     let inner_w = usize::from(w.saturating_sub(2));
     let mut lines = host_lines(app, panel.cursor, inner_w);
+    let form_start = lines.len();
     let hint = match &panel.form {
         Some(form) => {
             lines.extend(form_lines(form));
@@ -414,6 +443,20 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
         w,
         h,
     );
+    let form_cursor = panel.form.as_ref().map(|form| {
+        // Form rows follow the host list, a blank line and the form title.
+        let row = form_start
+            .saturating_add(2)
+            .saturating_add(form.field.index());
+        let value_w = if form.field == FormField::Token {
+            form.token.chars().count()
+        } else {
+            unicode_width::UnicodeWidthStr::width(form.focused_ref().as_str())
+        };
+        // Border (1) + indent (2) + label column (14) precede the value.
+        let col = value_w.saturating_add(17);
+        (col, row)
+    });
     f.render_widget(ratatui::widgets::Clear, area);
     f.render_widget(
         Paragraph::new(lines).block(
@@ -424,4 +467,16 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
         ),
         area,
     );
+    if let Some((col, row)) = form_cursor {
+        let x = area
+            .x
+            .saturating_add(u16::try_from(col).unwrap_or(u16::MAX))
+            .min(area.x + area.width.saturating_sub(2));
+        let y = area
+            .y
+            .saturating_add(1)
+            .saturating_add(u16::try_from(row).unwrap_or(u16::MAX))
+            .min(area.y + area.height.saturating_sub(2));
+        f.set_cursor_position((x, y));
+    }
 }

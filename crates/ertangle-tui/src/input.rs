@@ -1104,6 +1104,10 @@ pub(crate) fn handle_paste_with(
     if app.mode == Mode::Pick && crate::menu::paste_custom(app, text) {
         return;
     }
+    if app.mode == Mode::Remotes {
+        crate::remotes::paste(app, text);
+        return;
+    }
     // Switch directly into input mode when pasting in `Normal` mode; otherwise text would go into the hidden
     // input box and look unresponsive (and pressing `i` next would clear it).
     if app.mode == Mode::Normal && !text.trim().is_empty() {
