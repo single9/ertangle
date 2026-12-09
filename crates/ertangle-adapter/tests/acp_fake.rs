@@ -93,3 +93,21 @@ fn agent_without_load_session_cannot_resume_and_reports_no_id() {
     assert_eq!(native, None);
     ctl.kill().unwrap();
 }
+
+#[test]
+fn opencode_injects_ertangle_via_config_env_and_sends_empty_mcp_servers() {
+    let (tx, rx) = mpsc::channel();
+    let spec = SessionSpec {
+        mcp_exe: Some("/opt/ertangle".into()),
+        env: vec![(
+            "OPENCODE_CONFIG_CONTENT".into(),
+            r#"{"mcp":{"servers":{"sast":{"type":"local","command":["sast"]}}}}"#.into(),
+        )],
+        ..fake_spec(None, Some("hi"), false)
+    };
+    let ctl = spawn(spec, tx).expect("啟動假 ACP agent");
+    let (out, _) = collect(&rx, |o, _| o.contains("CONFIG_ERTANGLE="));
+    assert!(out.contains("MCP_SERVERS=empty"), "output: {out:?}");
+    assert!(out.contains("CONFIG_ERTANGLE=yes"), "output: {out:?}");
+    ctl.kill().unwrap();
+}

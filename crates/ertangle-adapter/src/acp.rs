@@ -1247,6 +1247,103 @@ fn copilot_cli_args(spec: &SessionSpec) -> Vec<String> {
     out
 }
 
+/// Env var OpenCode reads as an inline JSON config layer on top of its config files.
+const OPENCODE_CONFIG_ENV: &str = "OPENCODE_CONFIG_CONTENT";
+
+/// Arguments for the `ertangle mcp` child process bound to this session.
+fn ertangle_mcp_args(spec: &SessionSpec) -> Vec<String> {
+    let mut args = vec!["mcp".to_string(), "--session".to_string(), spec.id.clone()];
+    if let Some((_, sock)) = spec.env.iter().find(|(k, _)| k == "ERTANGLE_SOCKET") {
+        args.push("--socket".to_string());
+        args.push(sock.clone());
+    }
+    args
+}
+
+/// `mcpServers` sent in ACP `session/new` / `session/load`.
+///
+/// OpenCode gets an empty list: dynamically registered ACP MCP servers are dropped when
+/// OpenCode evicts idle location services and never come back, so `ertangle` is injected
+/// through [`OPENCODE_CONFIG_ENV`] instead (see [`opencode_env_config`]). Listing it here
+/// as well would spawn a duplicate `ertangle mcp` child.
+fn acp_mcp_servers(spec: &SessionSpec) -> Value {
+    if matches!(spec.kind, ertangle_core::AgentKind::OpenCode) {
+        return json!([]);
+    }
+    match &spec.mcp_exe {
+        Some(exe) => json!([{
+            "name": "ertangle",
+            "command": exe.to_string_lossy(),
+            "args": ertangle_mcp_args(spec),
+            "env": []
+        }]),
+        None => json!([]),
+    }
+}
+
+/// Value for [`OPENCODE_CONFIG_ENV`] on an OpenCode session with an MCP executable, or `None`.
+///
+/// The pre-existing value is taken from `spec.env` (last entry wins) or else the inherited
+/// process env, so user overrides survive. Config files under `~/.config/opencode/` are
+/// merged by OpenCode itself and never touched here.
+fn opencode_env_config(spec: &SessionSpec) -> Option<String> {
+    if !matches!(spec.kind, ertangle_core::AgentKind::OpenCode) {
+        return None;
+    }
+    let exe = spec.mcp_exe.as_ref()?;
+    let existing = spec
+        .env
+        .iter()
+        .rev()
+        .find(|(k, _)| k == OPENCODE_CONFIG_ENV)
+        .map(|(_, v)| v.clone())
+        .or_else(|| std::env::var(OPENCODE_CONFIG_ENV).ok());
+    let mut command = vec![exe.to_string_lossy().into_owned()];
+    command.extend(ertangle_mcp_args(spec));
+    Some(opencode_config_content(existing.as_deref(), command))
+}
+
+/// Deep-merges an `mcp.servers.ertangle` local server entry into an OpenCode JSON config.
+///
+/// An unparsable or non-object `existing` value is replaced, because OpenCode would reject
+/// it anyway and losing the `ertangle` server is worse.
+fn opencode_config_content(existing: Option<&str>, command: Vec<String>) -> String {
+    let mut base = existing
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    let overlay = json!({
+        "mcp": {
+            "servers": {
+                "ertangle": {
+                    "type": "local",
+                    "command": command,
+                    "enabled": true
+                }
+            }
+        }
+    });
+    merge_json(&mut base, overlay);
+    base.to_string()
+}
+
+/// Recursively merges `overlay` into `base`; objects merge key by key, anything else is replaced.
+fn merge_json(base: &mut Value, overlay: Value) {
+    match (base, overlay) {
+        (Value::Object(b), Value::Object(o)) => {
+            for (k, v) in o {
+                match b.get_mut(&k) {
+                    Some(slot) => merge_json(slot, v),
+                    None => {
+                        b.insert(k, v);
+                    }
+                }
+            }
+        }
+        (slot, v) => *slot = v,
+    }
+}
+
 pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentControl>> {
     let (default_prog, args) = spec
         .kind
@@ -1277,6 +1374,9 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
     }
     for (k, v) in &spec.env {
         cmd.env(k, v);
+    }
+    if let Some(content) = opencode_env_config(&spec) {
+        cmd.env(OPENCODE_CONFIG_ENV, content);
     }
     #[cfg(unix)]
     {
@@ -1421,22 +1521,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         Ordering::SeqCst,
     );
 
-    let mcp_servers = match &spec.mcp_exe {
-        Some(exe) => {
-            let mut args = vec!["mcp".to_string(), "--session".to_string(), spec.id.clone()];
-            if let Some((_, sock)) = spec.env.iter().find(|(k, _)| k == "ERTANGLE_SOCKET") {
-                args.push("--socket".to_string());
-                args.push(sock.clone());
-            }
-            json!([{
-                "name": "ertangle",
-                "command": exe.to_string_lossy(),
-                "args": args,
-                "env": []
-            }])
-        }
-        None => json!([]),
-    };
+    let mcp_servers = acp_mcp_servers(&spec);
     // Only agents declaring `loadSession` can be reconnected later.
     let can_load = init
         .get("agentCapabilities")
@@ -1968,6 +2053,131 @@ mod model_tests {
             ..base
         };
         assert!(copilot_cli_args(&resumed).is_empty());
+    }
+
+    fn mcp_spec(kind: ertangle_core::AgentKind, env: Vec<(String, String)>) -> SessionSpec {
+        SessionSpec {
+            id: "ses-x".into(),
+            kind,
+            cwd: std::env::temp_dir(),
+            transport: ertangle_protocol::Transport::Structured,
+            bin: None,
+            args: vec![],
+            model: None,
+            effort: None,
+            allowed_tools: vec![],
+            disallowed_tools: vec![],
+            read_only: false,
+            sandbox: None,
+            outer_sandbox: None,
+            env,
+            permission: ertangle_core::PermissionPolicy::Auto,
+            mcp_exe: Some("/opt/ertangle".into()),
+            system_append: None,
+            initial_prompt: None,
+            initial_attachments: vec![],
+            resume: None,
+            cols: 80,
+            rows: 24,
+        }
+    }
+
+    fn parse(s: &str) -> Value {
+        serde_json::from_str(s).unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn opencode_gets_empty_acp_mcp_servers() {
+        let spec = mcp_spec(ertangle_core::AgentKind::OpenCode, vec![]);
+        assert_eq!(acp_mcp_servers(&spec), json!([]));
+    }
+
+    #[test]
+    fn other_acp_agents_keep_ertangle_mcp_server() {
+        for kind in [
+            ertangle_core::AgentKind::Antigravity,
+            ertangle_core::AgentKind::Copilot,
+        ] {
+            let spec = mcp_spec(kind, vec![("ERTANGLE_SOCKET".into(), "/tmp/sock".into())]);
+            assert_eq!(
+                acp_mcp_servers(&spec),
+                json!([{
+                    "name": "ertangle",
+                    "command": "/opt/ertangle",
+                    "args": ["mcp", "--session", "ses-x", "--socket", "/tmp/sock"],
+                    "env": []
+                }])
+            );
+            assert_eq!(opencode_env_config(&spec), None);
+        }
+    }
+
+    #[test]
+    fn opencode_env_config_injects_ertangle_server() {
+        let spec = mcp_spec(
+            ertangle_core::AgentKind::OpenCode,
+            vec![("ERTANGLE_SOCKET".into(), "/tmp/sock".into())],
+        );
+        let cfg = parse(&opencode_env_config(&spec).unwrap_or_default());
+        assert_eq!(
+            cfg.pointer("/mcp/servers/ertangle"),
+            Some(&json!({
+                "type": "local",
+                "command": ["/opt/ertangle", "mcp", "--session", "ses-x", "--socket", "/tmp/sock"],
+                "enabled": true
+            }))
+        );
+    }
+
+    #[test]
+    fn opencode_env_config_requires_mcp_exe() {
+        let spec = SessionSpec {
+            mcp_exe: None,
+            ..mcp_spec(ertangle_core::AgentKind::OpenCode, vec![])
+        };
+        assert_eq!(opencode_env_config(&spec), None);
+    }
+
+    #[test]
+    fn opencode_env_config_merges_existing_spec_env_value() {
+        let existing = json!({
+            "model": "x/y",
+            "mcp": { "servers": {
+                "sast": { "type": "local", "command": ["sast"] },
+                "ertangle": { "type": "local", "command": ["stale"], "environment": { "A": "1" } }
+            } }
+        });
+        let spec = mcp_spec(
+            ertangle_core::AgentKind::OpenCode,
+            vec![(OPENCODE_CONFIG_ENV.into(), existing.to_string())],
+        );
+        let cfg = parse(&opencode_env_config(&spec).unwrap_or_default());
+        assert_eq!(cfg.get("model"), Some(&json!("x/y")));
+        assert_eq!(
+            cfg.pointer("/mcp/servers/sast"),
+            Some(&json!({ "type": "local", "command": ["sast"] }))
+        );
+        assert_eq!(
+            cfg.pointer("/mcp/servers/ertangle/command"),
+            Some(&json!(["/opt/ertangle", "mcp", "--session", "ses-x"]))
+        );
+        assert_eq!(
+            cfg.pointer("/mcp/servers/ertangle/environment"),
+            Some(&json!({ "A": "1" }))
+        );
+    }
+
+    #[test]
+    fn opencode_config_content_replaces_invalid_or_non_object_json() {
+        for bad in [Some("not json"), Some("[1,2]"), None] {
+            let cfg = parse(&opencode_config_content(bad, vec!["e".into()]));
+            assert_eq!(
+                cfg,
+                json!({ "mcp": { "servers": { "ertangle": {
+                    "type": "local", "command": ["e"], "enabled": true
+                } } } })
+            );
+        }
     }
 
     #[test]
