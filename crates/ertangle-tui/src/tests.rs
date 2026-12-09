@@ -1188,7 +1188,7 @@ fn antigravity_models_are_offered_in_choices_and_command_candidates() {
     let choices = crate::menu::model_choices(&AgentKind::Antigravity);
     assert_eq!(choices[0].1, "");
     assert!(choices.iter().any(|(_, v)| v == "gemini-4-neon"));
-    assert!(choices.iter().any(|(_, v)| v == "gemini-3.8-flash"));
+    assert!(choices.iter().any(|(_, v)| v == "gemini-4-hydrogen"));
 
     let mut app = test_app();
     let id = SessionId::from("ses_agy_test");
@@ -1205,8 +1205,8 @@ fn antigravity_models_are_offered_in_choices_and_command_candidates() {
         "candidates should offer gemini-4-neon, got {cands:?}"
     );
     assert!(
-        cands.iter().any(|(v, _)| v == "gemini-3.8-flash"),
-        "candidates should offer gemini-3.8-flash, got {cands:?}"
+        cands.iter().any(|(v, _)| v == "gemini-4-hydrogen"),
+        "candidates should offer gemini-4-hydrogen, got {cands:?}"
     );
 }
 
