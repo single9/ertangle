@@ -93,6 +93,10 @@ impl AddRemoteForm {
 /// `:remotes` panel state.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RemotesPanel {
+    /// Panel rectangle from the last draw (for mouse hit-testing).
+    pub(crate) area: ratatui::layout::Rect,
+    /// Absolute screen row of each host entry from the last draw.
+    pub(crate) host_rows: Vec<u16>,
     pub(crate) cursor: usize,
     pub(crate) form: Option<AddRemoteForm>,
 }
@@ -281,6 +285,38 @@ fn handle_form_key(app: &mut App, key: KeyEvent) {
     }
 }
 
+/// Mouse handling while the `:remotes` panel is open: events never reach the widgets below.
+/// Wheel moves the cursor, a click selects a host row, clicking outside closes the panel
+/// (unless the add form is open, which only swallows events).
+pub(crate) fn handle_mouse(app: &mut App, mouse: crossterm::event::MouseEvent) {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    let count = app.hosts.len();
+    let Some(panel) = app.remotes_panel.as_mut() else {
+        app.mode = Mode::Normal;
+        return;
+    };
+    if panel.form.is_some() {
+        return;
+    }
+    match mouse.kind {
+        MouseEventKind::ScrollUp => panel.cursor = panel.cursor.saturating_sub(1),
+        MouseEventKind::ScrollDown => {
+            panel.cursor = panel.cursor.saturating_add(1).min(count.saturating_sub(1));
+        }
+        MouseEventKind::Down(MouseButton::Left) => {
+            let pos = ratatui::layout::Position::new(mouse.column, mouse.row);
+            if !panel.area.contains(pos) {
+                close(app);
+                return;
+            }
+            if let Some(idx) = panel.host_rows.iter().position(|y| *y == mouse.row) {
+                panel.cursor = idx;
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Insert pasted text into the focused add-remote form field; returns `false` when no form is open.
 ///
 /// Newlines are dropped (all fields are single-line) and surrounding whitespace is trimmed so a
@@ -320,6 +356,11 @@ pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
     }
 }
 
+/// Panel background: a dark slate instead of pure black, so the panel stands out from the terminal.
+const PANEL_BG: Color = Color::Rgb(26, 30, 42);
+/// Background of the selected host row.
+const SELECTED_BG: Color = Color::Rgb(52, 62, 92);
+
 /// Short status label and color for a host row.
 fn status_label(host: &crate::app::HostData) -> (String, Color) {
     match &host.status {
@@ -343,8 +384,9 @@ fn pad(s: &str, width: usize) -> String {
     format!("{s}{}", " ".repeat(width.saturating_sub(w)))
 }
 
-fn host_lines(app: &App, cursor: usize, inner_w: usize) -> Vec<Line<'static>> {
+fn host_lines(app: &App, cursor: usize, inner_w: usize) -> (Vec<Line<'static>>, Vec<usize>) {
     let mut lines = Vec::new();
+    let mut offsets = Vec::new();
     lines.push(Line::styled(
         format!(
             "  {}{}{}{}",
@@ -358,10 +400,13 @@ fn host_lines(app: &App, cursor: usize, inner_w: usize) -> Vec<Line<'static>> {
     for (idx, (name, host)) in app.hosts.iter().enumerate() {
         let sel = idx == cursor;
         let base = if sel {
-            Style::default().add_modifier(Modifier::REVERSED)
+            Style::default()
+                .bg(SELECTED_BG)
+                .add_modifier(Modifier::BOLD)
         } else {
             Style::default()
         };
+        offsets.push(lines.len());
         let (label, color) = status_label(host);
         let addr = host.addr.clone().unwrap_or_else(|| tr!("(本機)"));
         lines.push(Line::from(vec![
@@ -380,7 +425,7 @@ fn host_lines(app: &App, cursor: usize, inner_w: usize) -> Vec<Line<'static>> {
             ));
         }
     }
-    lines
+    (lines, offsets)
 }
 
 fn form_lines(form: &AddRemoteForm) -> Vec<Line<'static>> {
@@ -414,14 +459,14 @@ fn form_lines(form: &AddRemoteForm) -> Vec<Line<'static>> {
 }
 
 /// Render the centered `:remotes` panel.
-pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
+pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
     let Some(panel) = &app.remotes_panel else {
         return;
     };
     let full = f.area();
     let w = full.width.saturating_sub(6).clamp(50, 100).min(full.width);
     let inner_w = usize::from(w.saturating_sub(2));
-    let mut lines = host_lines(app, panel.cursor, inner_w);
+    let (mut lines, host_offsets) = host_lines(app, panel.cursor, inner_w);
     let form_start = lines.len();
     let hint = match &panel.form {
         Some(form) => {
@@ -459,14 +504,27 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
     });
     f.render_widget(ratatui::widgets::Clear, area);
     f.render_widget(
-        Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Cyan))
-                .title(tr!(" 遠端主機 ")),
-        ),
+        Paragraph::new(lines)
+            .style(Style::default().bg(PANEL_BG))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(Color::Cyan))
+                    .title(tr!(" 遠端主機 ")),
+            ),
         area,
     );
+    if let Some(panel) = app.remotes_panel.as_mut() {
+        panel.area = area;
+        panel.host_rows = host_offsets
+            .iter()
+            .map(|off| {
+                area.y
+                    .saturating_add(1)
+                    .saturating_add(u16::try_from(*off).unwrap_or(u16::MAX))
+            })
+            .collect();
+    }
     if let Some((col, row)) = form_cursor {
         let x = area
             .x

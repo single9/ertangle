@@ -10360,6 +10360,38 @@ fn remotes_panel_queues_connect_disconnect_retry() {
 }
 
 #[test]
+fn remotes_panel_mouse_wheel_click_and_outside_close() {
+    use crate::app::Mode;
+    let mut app = two_host_app();
+    let (mut w, _peer) = pair_writer();
+    crate::commands::execute_command(&mut app, &mut w, "remotes").unwrap();
+    render(&mut app);
+    let (area, rows) = {
+        let p = app.remotes_panel.as_ref().unwrap();
+        (p.area, p.host_rows.clone())
+    };
+    assert!(rows.len() >= 2, "each host has a recorded row");
+    // Click on the second host row selects it.
+    let ev = click_at(area.x + 4, rows[1]);
+    crate::mouse::handle_mouse(&mut app, &mut w, ev).unwrap();
+    assert_eq!(app.remotes_panel.as_ref().unwrap().cursor, 1);
+    assert_eq!(app.mode, Mode::Remotes);
+    // Wheel up moves back.
+    let wheel = MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        column: area.x + 4,
+        row: rows[0],
+        modifiers: KeyModifiers::NONE,
+    };
+    crate::mouse::handle_mouse(&mut app, &mut w, wheel).unwrap();
+    assert_eq!(app.remotes_panel.as_ref().unwrap().cursor, 0);
+    // Click outside closes the panel.
+    crate::mouse::handle_mouse(&mut app, &mut w, click_at(0, 0)).unwrap();
+    assert!(app.remotes_panel.is_none());
+    assert_eq!(app.mode, Mode::Normal);
+}
+
+#[test]
 fn remotes_form_accepts_bracketed_paste() {
     use crate::input::handle_paste;
     let mut app = two_host_app();
