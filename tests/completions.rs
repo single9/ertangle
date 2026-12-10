@@ -2,8 +2,18 @@
 
 use std::os::unix::net::UnixListener;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+
+struct DaemonGuard(Child);
+
+impl Drop for DaemonGuard {
+    fn drop(&mut self) {
+        // Best-effort cleanup so a panic/assertion failure never leaks an orphan test daemon.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
 
 fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_ertangle")
@@ -81,13 +91,15 @@ fn cli_completions_and_complete_sessions_e2e() {
 
     // 4. daemon 有 session 時，輸出目前專案的 session label (不列其他專案)。
     let live_sock = root.join("d.sock");
-    let mut daemon = cmd_with_env(&root, &live_sock)
-        .arg("daemon")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut daemon = DaemonGuard(
+        cmd_with_env(&root, &live_sock)
+            .arg("daemon")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
 
     let deadline = Instant::now() + Duration::from_secs(10);
     while !live_sock.exists() {
@@ -143,6 +155,7 @@ fn cli_completions_and_complete_sessions_e2e() {
         .collect();
     assert_eq!(lines_a, ["worker/alpha"]);
 
+    // Best-effort graceful shutdown; DaemonGuard::drop kills/reaps if anything failed earlier.
     let _ = cmd_with_env(&root, &live_sock).arg("shutdown").output();
-    let _ = daemon.wait();
+    let _ = daemon.0.wait();
 }
