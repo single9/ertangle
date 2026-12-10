@@ -121,7 +121,35 @@ pre_merge_command = "cargo test"  # Pre-merge validation command; non-zero exits
 
 You can override any semantic token with `[tui.theme_colors]`. Color values accept `"#rrggbb"`, `"#rgb"`, `"reset"` / `"none"` / `"transparent"`, ANSI color names (for example `"yellow"`, `"dark_gray"`, `"light_cyan"`), or indexed colors (`"ansi(208)"` / `"208"`). `project_palette` takes a comma-separated list.
 
-Available semantic tokens: `bg`, `surface`, `border`, `border_focused`, `rule`, `underline`, `title`, `text`, `body`, `label`, `muted`, `dim`, `accent`, `accent_secondary`, `success`, `warn`, `error`, `info`, `diff_add`, `diff_del`, `diff_hunk`, `code`, `user_prompt` (falls back to `success`), `peer_prompt` (falls back to `warn`), `project_palette`.
+Available semantic tokens:
+
+| Token | Purpose |
+| --- | --- |
+| `bg` | Base screen background (`"reset"` inherits terminal transparency; `light` sets an explicit background) |
+| `surface` | Elevated surface tint, non-current search match background, and contrasting foreground on filled badges |
+| `border` | Unfocused pane and modal borders |
+| `border_focused` | Focused pane border |
+| `rule` | Horizontal section dividers (`─`) |
+| `underline` | Inactive baseline under tab bars |
+| `title` | Pane titles and prominent headings |
+| `text` | Primary text (session names, input box, main list rows, agent replies) |
+| `body` | Help overlay descriptions, settings descriptions, and secondary body copy |
+| `label` | Section headings (`▎…`), subheaders, and scrollbar thumb (`┃`) |
+| `muted` | Hints, footer keybindings, thinking lines (`· …`), and inactive tabs |
+| `dim` | Collapsed/ended items, disabled controls, and low-emphasis glyphs |
+| `accent` | Primary accent (active tab underline, help key column, active pills, key highlights) |
+| `accent_secondary` | Secondary accent (bus echo `💬`, remote hosts, and secondary badges) |
+| `success` | Success, completed, and connected status indicators |
+| `warn` | Warning, pending approval, high-usage alerts, and current search match highlight |
+| `error` | Error, failed, disconnected, and over-limit alerts |
+| `info` | Informational notices, links, and status badges |
+| `diff_add` | Added diff lines (`+`) |
+| `diff_del` | Deleted diff lines (`-`) |
+| `diff_hunk` | Diff hunk headers (`@@ ... @@`) |
+| `code` | Inline code spans and fenced code block contents |
+| `user_prompt` | Your prompt lines (`❯ ...`) in transcripts; falls back to `success` when unset |
+| `peer_prompt` | Peer/agent prompt lines (`❯[name] ...`) in transcripts; falls back to `warn` when unset |
+| `project_palette` | Distinct project colors (sidebar badges and guide bars); comma-separated in `[tui.theme_colors]` |
 
 For a reusable custom theme, create `~/.config/ertangle/themes/<name>.toml` (the file stem is the theme name used by `:theme` and Settings). An optional `base = "<preset>"` inherits a built-in preset; token keys can be top-level or under `[colors]` ( `[colors]` wins on conflicts ). Unknown tokens, invalid colors, or missing files fall back safely to defaults.
 

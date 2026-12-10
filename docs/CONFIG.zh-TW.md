@@ -121,7 +121,35 @@ pre_merge_command = "cargo test"  # 合併前驗證指令；非零結束碼會�
 
 你可以用 `[tui.theme_colors]` 覆寫任一語意色票。顏色值支援 `"#rrggbb"`、`"#rgb"`、`"reset"` / `"none"` / `"transparent"`、ANSI 色名 (例如 `"yellow"`、`"dark_gray"`、`"light_cyan"`)，或索引色 (`"ansi(208)"` / `"208"`)。`project_palette` 則接受以逗號分隔的顏色清單。
 
-可用語意色票：`bg`、`surface`、`border`、`border_focused`、`rule`、`underline`、`title`、`text`、`body`、`label`、`muted`、`dim`、`accent`、`accent_secondary`、`success`、`warn`、`error`、`info`、`diff_add`、`diff_del`、`diff_hunk`、`code`、`user_prompt` (未指定時沿用 `success`)、`peer_prompt` (未指定時沿用 `warn`)、`project_palette`。
+可用語意色票一覽：
+
+| 色票名稱 | 用途說明 |
+| --- | --- |
+| `bg` | 整體背景色 (`"reset"` 會繼承終端機透明度；`light` 等淺色主題會填滿明確底色) |
+| `surface` | 浮層背景、搜尋非目前符合項底色，以及強調徽章的反差前景色 |
+| `border` | 一般視窗與彈窗的外框顏色 |
+| `border_focused` | 目前焦點視窗的外框顏色 |
+| `rule` | 區塊之間的水平分隔線 (`─`) |
+| `underline` | 分頁列底下的非作用中底線 |
+| `title` | 面板標題與重點區段標題 |
+| `text` | 主要文字 (Sessions 名稱、輸入區、清單主要項目、Agent 一般回覆) |
+| `body` | 說明面板內文、設定說明與次要段落文字 |
+| `label` | 區塊小標 (`▎…`)、次標題、捲軸滑塊 (`┃`) |
+| `muted` | 輔助提示、底部快速鍵列、思考過程 (`· …`)、非作用中分頁 |
+| `dim` | 折疊項目、停用狀態與低權重輔助符號 |
+| `accent` | 主強調色 (active tab 底線、說明左欄快速鍵、作用中頁籤與重要強調標籤) |
+| `accent_secondary` | 次強調色 (匯流排訊息 `💬`、遠端主機與輔助標籤) |
+| `success` | 成功 / 完成 / 連線中狀態指示 |
+| `warn` | 警告 / 等待核准 / 高用量警示、搜尋目前符合項底色 |
+| `error` | 錯誤 / 失敗 / 斷線 / 超限警示 |
+| `info` | 一般資訊提示、連結與狀態徽章 |
+| `diff_add` | Diff 新增行 (`+`) |
+| `diff_del` | Diff 刪除行 (`-`) |
+| `diff_hunk` | Diff 區塊標頭 (`@@ ... @@`) |
+| `code` | 行內程式碼與程式碼區塊內容 |
+| `user_prompt` | 逐字稿中你輸入的訊息 (`❯ ...`)；未指定時自動沿用 `success` |
+| `peer_prompt` | 逐字稿中其他 agent 傳來的訊息 (`❯[name] ...`)；未指定時自動沿用 `warn` |
+| `project_palette` | 多專案區分色組 (側邊欄專案標籤與色條)；在 `[tui.theme_colors]` 中以逗號分隔 |
 
 若要建立可重複使用的自訂主題，請建立 `~/.config/ertangle/themes/<name>.toml` (檔名主幹即為 `:theme` 與設定面板使用的主題名稱)。可選的 `base = "<preset>"` 會繼承指定的內建預設主題；色票欄位可放在頂層或 `[colors]` 區段中 ( `[colors]` 衝突時優先)。未知欄位、無效顏色或找不到檔案時，都會安全退回預設值。
 
