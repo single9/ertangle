@@ -161,7 +161,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
         lines.push(Line::from(vec![Span::styled(
             tr!(" ─── 執行中工具／Subagent ───"),
             Style::default()
-                .fg(Color::Cyan)
+                .fg(app.theme.accent)
                 .add_modifier(Modifier::BOLD),
         )]));
         for t in &s.active_tools {
@@ -172,9 +172,9 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
                 _ => "[run]",
             };
             let tag_color = if t.is_subagent {
-                Color::Magenta
+                app.theme.accent_secondary
             } else {
-                Color::Cyan
+                app.theme.accent
             };
             let sum_str = if t.summary.is_empty() {
                 String::new()
@@ -185,11 +185,11 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
                 Span::styled(format!("  {tag} "), Style::default().fg(tag_color)),
                 Span::styled(
                     format!("{}{sum_str} ", t.name),
-                    Style::default().fg(Color::White),
+                    Style::default().fg(app.theme.title),
                 ),
                 Span::styled(
                     format!("({elapsed_secs}s)"),
-                    Style::default().fg(Color::Yellow),
+                    Style::default().fg(app.theme.warn),
                 ),
             ]));
         }
@@ -200,14 +200,14 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
     lines.push(Line::from(vec![Span::styled(
         tr!(" ─── 背景子處理程序 (PID / 執行時間 / 命令列) ───"),
         Style::default()
-            .fg(Color::Yellow)
+            .fg(app.theme.warn)
             .add_modifier(Modifier::BOLD),
     )]));
 
     if s.bg_procs.is_empty() {
         lines.push(Line::styled(
             tr!("  (目前沒有殘留的背景子處理程序)"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(app.theme.muted),
         ));
     } else {
         lines.push(Line::from(vec![Span::styled(
@@ -217,7 +217,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
                 tr!("執行時間"),
                 tr!("命令列摘要")
             ),
-            Style::default().fg(Color::Gray),
+            Style::default().fg(app.theme.label),
         )]));
 
         for (idx, proc) in s.bg_procs.iter().enumerate() {
@@ -236,7 +236,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
                 ),
                 Span::styled(
                     truncate_str(&proc.cmdline, w.saturating_sub(26) as usize),
-                    base_style.fg(Color::White),
+                    base_style.fg(app.theme.title),
                 ),
             ]));
         }
@@ -245,7 +245,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
     lines.push(Line::raw(""));
     lines.push(Line::from(Span::styled(
         tr!(" ↑↓/j/k 移動 · x 單獨終止 (連按強制) · X 清理全部 · Esc/q 關閉"),
-        Style::default().fg(Color::Gray),
+        Style::default().fg(app.theme.label),
     )));
 
     f.render_widget(ratatui::widgets::Clear, area);
@@ -253,7 +253,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Cyan))
+                .border_style(Style::default().fg(app.theme.accent))
                 .title(tr!(" 處理程序與 Subagent 監控 ({label}) ", label = s.label)),
         ),
         area,

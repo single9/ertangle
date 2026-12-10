@@ -20,8 +20,14 @@ const SHORT_ROWS: u16 = 10;
 /// Draws the Flow view: summary strip, node board, edge ribbon.
 ///
 /// `cursor` is the selected index into `model.nodes` (already clamped by the caller).
-pub(crate) fn draw_flow(f: &mut TuiFrame, area: Rect, model: &FlowModel, cursor: usize) {
-    draw_flow_titled(f, area, model, cursor, "Flow");
+pub(crate) fn draw_flow(
+    f: &mut TuiFrame,
+    area: Rect,
+    model: &FlowModel,
+    cursor: usize,
+    theme: &crate::theme::Theme,
+) {
+    draw_flow_titled(f, area, model, cursor, "Flow", theme);
 }
 
 pub(crate) fn draw_flow_titled(
@@ -30,6 +36,7 @@ pub(crate) fn draw_flow_titled(
     model: &FlowModel,
     cursor: usize,
     title: &str,
+    theme: &crate::theme::Theme,
 ) {
     let block = Block::default().borders(Borders::ALL).title(title);
     let inner = block.inner(area);
@@ -44,7 +51,7 @@ pub(crate) fn draw_flow_titled(
     f.render_widget(
         Paragraph::new(Line::styled(
             truncate(&summary_text(model), w),
-            Style::default().fg(Color::Cyan),
+            Style::default().fg(theme.accent),
         )),
         summary,
     );
@@ -62,7 +69,14 @@ pub(crate) fn draw_flow_titled(
     };
     let board = Rect::new(inner.x, inner.y + 1, inner.width, board_h);
     f.render_widget(
-        Paragraph::new(node_lines(model, cursor, board_h as usize, w, narrow)),
+        Paragraph::new(node_lines(
+            model,
+            cursor,
+            board_h as usize,
+            w,
+            narrow,
+            theme,
+        )),
         board,
     );
 
@@ -72,7 +86,7 @@ pub(crate) fn draw_flow_titled(
     }
     let ribbon = Rect::new(inner.x, inner.y + 1 + board_h, inner.width, ribbon_h);
     f.render_widget(
-        Paragraph::new(edge_lines(model, ribbon_h as usize, w, narrow)),
+        Paragraph::new(edge_lines(model, ribbon_h as usize, w, narrow, theme)),
         ribbon,
     );
 }
@@ -114,12 +128,12 @@ pub(super) fn summary_text(model: &FlowModel) -> String {
     groups.join(" │ ")
 }
 
-pub(super) fn status_style(status: SessionStatus) -> Style {
+pub(super) fn status_style(status: SessionStatus, theme: &crate::theme::Theme) -> Style {
     match status {
-        SessionStatus::Busy => Style::default().fg(Color::Green),
-        SessionStatus::WaitingApproval => Style::default().fg(Color::Yellow),
-        SessionStatus::Failed => Style::default().fg(Color::Red),
-        SessionStatus::Sleeping | SessionStatus::Exited => Style::default().fg(Color::DarkGray),
+        SessionStatus::Busy => Style::default().fg(theme.success),
+        SessionStatus::WaitingApproval => Style::default().fg(theme.warn),
+        SessionStatus::Failed => Style::default().fg(theme.error),
+        SessionStatus::Sleeping | SessionStatus::Exited => Style::default().fg(theme.muted),
         _ => Style::default(),
     }
 }
@@ -186,6 +200,7 @@ fn node_lines(
     rows: usize,
     w: usize,
     narrow: bool,
+    theme: &crate::theme::Theme,
 ) -> Vec<Line<'static>> {
     if rows == 0 {
         return Vec::new();
@@ -193,7 +208,7 @@ fn node_lines(
     if model.nodes.is_empty() && model.ended_folded == 0 {
         return vec![Line::styled(
             truncate(&tr!("(沒有 session)"), w),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.muted),
         )];
     }
     let fold = model.ended_folded > 0;
@@ -205,18 +220,24 @@ fn node_lines(
         .enumerate()
         .skip(start)
         .take(visible)
-        .map(|(i, n)| node_line(n, i == cursor, w, narrow))
+        .map(|(i, n)| node_line(n, i == cursor, w, narrow, theme))
         .collect();
     if fold && rows > 1 {
         lines.push(Line::styled(
             truncate(&tr!("… {n} 個已結束 (E 顯示)", n = model.ended_folded), w),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.muted),
         ));
     }
     lines
 }
 
-fn node_line(node: &FlowNode, selected: bool, w: usize, narrow: bool) -> Line<'static> {
+fn node_line(
+    node: &FlowNode,
+    selected: bool,
+    w: usize,
+    narrow: bool,
+    theme: &crate::theme::Theme,
+) -> Line<'static> {
     let prefix = format!("{}{} ", "  ".repeat(node.depth), node.status.glyph());
     let badge = badges(node, narrow);
     let badge_w = if badge.is_empty() {
@@ -237,9 +258,9 @@ fn node_line(node: &FlowNode, selected: bool, w: usize, narrow: bool) -> Line<'s
     if !badge.is_empty() {
         let gap = w.saturating_sub(used + badge.width()).max(1);
         spans.push(Span::raw(" ".repeat(gap)));
-        spans.push(Span::styled(badge, Style::default().fg(Color::Yellow)));
+        spans.push(Span::styled(badge, Style::default().fg(theme.warn)));
     }
-    let base = status_style(node.status);
+    let base = status_style(node.status, theme);
     let style = if selected {
         base.add_modifier(Modifier::REVERSED)
     } else {
@@ -280,7 +301,13 @@ fn kind_name(kind: MsgKind) -> &'static str {
     kind.id()
 }
 
-fn edge_line(model: &FlowModel, e: &FlowEdge, w: usize, narrow: bool) -> Line<'static> {
+fn edge_line(
+    model: &FlowModel,
+    e: &FlowEdge,
+    w: usize,
+    narrow: bool,
+    theme: &crate::theme::Theme,
+) -> Line<'static> {
     let from = session_name(model, &e.from);
     let to = endpoint_name(model, &e.to);
     match &e.kind {
@@ -290,7 +317,7 @@ fn edge_line(model: &FlowModel, e: &FlowEdge, w: usize, narrow: bool) -> Line<'s
                 short(task),
                 short(dep)
             );
-            Line::styled(truncate(&text, w), Style::default().fg(Color::Red))
+            Line::styled(truncate(&text, w), Style::default().fg(theme.error))
         }
         FlowEdgeKind::Message(kind) => {
             let pulse = model.now_ms.saturating_sub(e.last_ts) <= FLOW_PULSE_MS;
@@ -310,7 +337,7 @@ fn edge_line(model: &FlowModel, e: &FlowEdge, w: usize, narrow: bool) -> Line<'s
             text.push_str(&" ".repeat(pad));
             text.push_str(&when);
             let style = if pulse {
-                Style::default().fg(Color::Yellow)
+                Style::default().fg(theme.warn)
             } else {
                 Style::default()
             };
@@ -325,6 +352,7 @@ pub(super) fn edge_lines(
     rows: usize,
     w: usize,
     narrow: bool,
+    theme: &crate::theme::Theme,
 ) -> Vec<Line<'static>> {
     let total = model.edges.len();
     let dropped = model.edges_truncated;
@@ -338,13 +366,13 @@ pub(super) fn edge_lines(
         .edges
         .iter()
         .take(shown)
-        .map(|e| edge_line(model, e, w, narrow))
+        .map(|e| edge_line(model, e, w, narrow, theme))
         .collect();
     let more = total - shown + dropped;
     if more > 0 && rows > 0 {
         lines.push(Line::styled(
             truncate(&tr!("+{n} 筆更多", n = more), w),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.muted),
         ));
     }
     lines

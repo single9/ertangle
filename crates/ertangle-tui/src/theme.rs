@@ -1,10 +1,3 @@
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Theme is wired into App and all widgets in T159 Phase 2; this phase only adds the core."
-    )
-)]
 //! TUI theme tokens, built-in presets, and user-defined theme files.
 //!
 //! Every widget color should come from a semantic [`Theme`] token instead of a hard-coded
@@ -106,12 +99,17 @@ impl Theme {
         }
     }
 
-    /// Color for project `idx`, falling back to the accent for out-of-range indices.
+    /// Color for project `idx`, wrapping around the palette and falling back to the accent
+    /// when the palette is empty.
     pub fn project_color(&self, idx: usize) -> Color {
-        self.project_palette
-            .get(idx)
-            .copied()
-            .unwrap_or(self.accent)
+        match self.project_palette.len() {
+            0 => self.accent,
+            len => self
+                .project_palette
+                .get(idx % len)
+                .copied()
+                .unwrap_or(self.accent),
+        }
     }
 
     /// Applies `[tui.theme_colors]`-style token overrides in place.
@@ -731,7 +729,14 @@ mod tests {
     fn project_color_is_safe() {
         let theme = Theme::builtin("amber").unwrap();
         assert_eq!(theme.project_color(0), theme.project_palette[0]);
-        assert_eq!(theme.project_color(99), theme.accent);
+        // Out-of-range indices wrap around instead of panicking.
+        let wrapped = 99 % theme.project_palette.len();
+        assert_eq!(theme.project_color(99), theme.project_palette[wrapped]);
+        let empty = Theme {
+            project_palette: Vec::new(),
+            ..Theme::default()
+        };
+        assert_eq!(empty.project_color(42), empty.accent);
     }
 
     #[test]

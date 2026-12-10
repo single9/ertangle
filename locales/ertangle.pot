@@ -2991,6 +2991,18 @@ msgstr ""
 msgid "已連線 daemon"
 msgstr ""
 
+#: crates/ertangle-tui/src/app.rs
+msgid "已套用主題 {name} (未寫入設定，找不到 config.toml)"
+msgstr ""
+
+#: crates/ertangle-tui/src/app.rs
+msgid "已套用主題 {name} 並儲存至 {path}"
+msgstr ""
+
+#: crates/ertangle-tui/src/app.rs
+msgid "套用主題失敗：{e}"
+msgstr ""
+
 #: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/app.rs
 msgid "專案 {name}：Enter 摺疊/展開 · n 在此專案啟動"
 msgstr ""
@@ -3421,6 +3433,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "[three|two|tabs|auto]  切換版面"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "[name]  顯示或切換 TUI 主題 (設定面板可即時預覽)"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -4069,6 +4085,18 @@ msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "同時寫入設定檔 (否則僅本次執行)"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "主題 {name}"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "目前主題：{current} · 可用：{available}"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "未知的主題：{name} (可用：{available})"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -4865,6 +4893,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
 msgid "切換多主機側欄模式 (scope|hosts)"
+msgstr ""
+
+#: crates/ertangle-tui/src/help.rs
+msgid "不帶參數列出目前與可用主題；:theme <名稱> 切換並寫入全域設定 (支援 Tab 完成)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6089,6 +6121,10 @@ msgstr ""
 msgid "介面語言"
 msgstr ""
 
+#: crates/ertangle-tui/src/settings.rs
+msgid "主題 (Theme)"
+msgstr ""
+
 #: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "未設定"
 msgstr ""
@@ -6350,6 +6386,10 @@ msgid "切換 TUI 顯示語言 (繁體中文 / English / 自動偵測)，變更�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "切換 TUI 主題 (全域限定)；上下瀏覽即時預覽，Enter 儲存，Esc 還原。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "未設定 (agent 自己的預設)"
 msgstr ""
 
@@ -6367,6 +6407,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "此作業系統不支援"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "預覽主題 {value} (Enter 儲存，Esc 還原)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6427,6 +6471,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "自訂：{value}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已還原原本的主題"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

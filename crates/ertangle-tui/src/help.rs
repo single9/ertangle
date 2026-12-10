@@ -154,6 +154,10 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
                 ":sidebar",
                 tr_noop!("切換多主機側欄模式 (scope|hosts)"),
             ),
+            (
+                ":theme",
+                tr_noop!("不帶參數列出目前與可用主題；:theme <名稱> 切換並寫入全域設定 (支援 Tab 完成)"),
+            ),
             (":rm :clean", tr_noop!("移除選取的 session／清除所有已結束的 session (含 worktree)")),
             (":copy [N]", tr_noop!("複製內容；Transcript 可指定第 N 則訊息 (預設最新)")),
             (":kill :cancel", tr_noop!("結束／中斷選取的 session")),

@@ -15,20 +15,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-pub const CODE_FG: Color = Color::Rgb(214, 216, 228);
-pub const CODE_BG: Color = Color::Rgb(30, 30, 40);
-pub const CODE_BAR: Color = Color::Rgb(86, 122, 186);
-pub const THOUGHT: Color = Color::Rgb(128, 132, 152);
-pub const TOOL: Color = Color::Rgb(224, 184, 96);
-pub const REVIEW: Color = Color::Rgb(198, 122, 206);
-pub const PROMPT: Color = Color::Rgb(126, 222, 160);
-/// Prompt sent by another agent or ertangle (not by the user directly).
-pub const PEER_PROMPT: Color = Color::Rgb(222, 184, 110);
-pub const LINK: Color = Color::Rgb(112, 172, 255);
-pub const HEADING: Color = Color::Rgb(122, 202, 255);
-pub const BULLET: Color = Color::Rgb(122, 202, 255);
-pub const QUOTE: Color = Color::Rgb(122, 182, 122);
-pub const RULE: Color = Color::Rgb(80, 84, 100);
+use crate::theme::Theme;
 
 /// Clickable link in transcript (line index, display-column range, and target URL).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,11 +40,24 @@ pub(crate) struct FenceOpen {
 #[derive(Default)]
 pub struct Renderer {
     fence: Option<FenceOpen>,
+    theme: Theme,
 }
 
 impl Renderer {
+    #[cfg(test)]
     pub fn new() -> Self {
-        Self { fence: None }
+        Self {
+            fence: None,
+            theme: Theme::default(),
+        }
+    }
+
+    /// Renderer that draws with `theme` (T159).
+    pub fn with_theme(theme: &Theme) -> Self {
+        Self {
+            fence: None,
+            theme: theme.clone(),
+        }
     }
 
     /// Render and wrap lines, returning all column-aligned link targets.
@@ -78,6 +78,7 @@ impl Renderer {
         width: usize,
     ) -> Vec<LineWithLinks> {
         self.fence = None;
+        let theme = &self.theme;
         let mut prompt_color: Option<Color> = None;
         let sanitized: Vec<std::borrow::Cow<'_, str>> = src
             .iter()
@@ -95,7 +96,7 @@ impl Renderer {
                     if rest.trim().is_empty() {
                         out.push((Line::raw(String::new()), Vec::new()));
                     } else {
-                        out.push(prefixed_with_links("  ", rest, color, false));
+                        out.push(prefixed_with_links("  ", rest, color, false, theme));
                     }
                     i += 1;
                     continue;
@@ -105,8 +106,12 @@ impl Renderer {
 
             if self.fence.is_none() {
                 if let Some((from, _)) = ertangle_core::parse_prompt_line(line) {
-                    prompt_color = Some(if from.is_none() { PROMPT } else { PEER_PROMPT });
-                    out.push(render_line_with_links(line, width));
+                    prompt_color = Some(if from.is_none() {
+                        theme.success
+                    } else {
+                        theme.warn
+                    });
+                    out.push(render_line_with_links(line, width, theme));
                     i += 1;
                     continue;
                 }
@@ -116,11 +121,11 @@ impl Renderer {
                 if is_closing_fence(line, open) {
                     self.fence = None;
                     out.push((
-                        Line::styled("  ▌ ```", Style::default().fg(CODE_BAR)),
+                        Line::styled("  ▌ ```", Style::default().fg(theme.accent)),
                         Vec::new(),
                     ));
                 } else {
-                    for cl in code_line(line, width) {
+                    for cl in code_line(line, width, theme) {
                         out.push((cl, Vec::new()));
                     }
                 }
@@ -137,10 +142,12 @@ impl Renderer {
                 };
                 out.push((
                     Line::from(vec![
-                        Span::styled("  ▌ ", Style::default().fg(CODE_BAR)),
+                        Span::styled("  ▌ ", Style::default().fg(theme.accent)),
                         Span::styled(
                             format!("``` {label}"),
-                            Style::default().fg(CODE_BAR).add_modifier(Modifier::BOLD),
+                            Style::default()
+                                .fg(theme.accent)
+                                .add_modifier(Modifier::BOLD),
                         ),
                     ]),
                     Vec::new(),
@@ -161,14 +168,14 @@ impl Renderer {
                     block.push(row_str);
                     j += 1;
                 }
-                for tl in render_table(&block, sep_line, width) {
+                for tl in render_table(&block, sep_line, width, theme) {
                     out.push(tl);
                 }
                 i = j;
                 continue;
             }
 
-            out.push(render_line_with_links(line, width));
+            out.push(render_line_with_links(line, width, theme));
             i += 1;
         }
         out
@@ -190,45 +197,56 @@ impl Renderer {
 fn render_line_with_links(
     line: &str,
     width: usize,
+    theme: &Theme,
 ) -> (Line<'static>, Vec<(usize, usize, String)>) {
     if line.trim().is_empty() {
         return (Line::raw(String::new()), Vec::new());
     }
     if let Some((from, rest)) = ertangle_core::parse_prompt_line(line) {
         return match from {
-            None => prefixed_with_links(ertangle_core::USER_PROMPT_MARK, rest, PROMPT, false),
+            None => prefixed_with_links(
+                ertangle_core::USER_PROMPT_MARK,
+                rest,
+                theme.success,
+                false,
+                theme,
+            ),
             Some(name) => prefixed_with_links(
                 &format!("{}[{name}] ", ertangle_core::OTHER_PROMPT_MARK),
                 rest,
-                PEER_PROMPT,
+                theme.warn,
                 false,
+                theme,
             ),
         };
     }
     if let Some(rest) = crate::app::strip_thought_prefix(line) {
-        return prefixed_with_links("· ", rest, THOUGHT, true);
+        return prefixed_with_links("· ", rest, theme.muted, true, theme);
     }
     if let Some(rest) = line.strip_prefix("▸ ") {
-        return (tool_line(rest), Vec::new());
+        return (tool_line(rest, theme), Vec::new());
     }
     if let Some(rest) = line.strip_prefix("💬 ") {
-        return prefixed_with_links("💬 ", rest, REVIEW, false);
+        return prefixed_with_links("💬 ", rest, theme.accent_secondary, false, theme);
     }
     if let Some((level, rest)) = heading(line) {
-        return heading_line_with_links(level, rest);
+        return heading_line_with_links(level, rest, theme);
     }
     if is_hr(line) {
         return (
-            Line::styled("─".repeat(width.max(1)), Style::default().fg(RULE)),
+            Line::styled("─".repeat(width.max(1)), Style::default().fg(theme.rule)),
             Vec::new(),
         );
     }
     if let Some(rest) = line.strip_prefix("> ") {
-        let prefix_span = Span::styled("▏ ", Style::default().fg(QUOTE));
+        let prefix_span = Span::styled("▏ ", Style::default().fg(theme.success));
         let prefix_w = prefix_span.content.width();
         let (inline_spans, inline_links) = inline_with_links(
             rest,
-            Style::default().fg(QUOTE).add_modifier(Modifier::ITALIC),
+            Style::default()
+                .fg(theme.success)
+                .add_modifier(Modifier::ITALIC),
+            theme,
         );
         let mut spans = vec![prefix_span];
         spans.extend(inline_spans);
@@ -239,12 +257,15 @@ fn render_line_with_links(
         return (Line::from(spans), shifted);
     }
     if line.trim() == ">" {
-        return (Line::styled("▏", Style::default().fg(QUOTE)), Vec::new());
+        return (
+            Line::styled("▏", Style::default().fg(theme.success)),
+            Vec::new(),
+        );
     }
-    if let Some((l, links)) = list_line_with_links(line) {
+    if let Some((l, links)) = list_line_with_links(line, theme) {
         return (l, links);
     }
-    let (spans, links) = inline_with_links(line, Style::default());
+    let (spans, links) = inline_with_links(line, Style::default(), theme);
     (Line::from(spans), links)
 }
 
@@ -253,6 +274,7 @@ fn prefixed_with_links(
     rest: &str,
     color: Color,
     italic: bool,
+    theme: &Theme,
 ) -> (Line<'static>, Vec<(usize, usize, String)>) {
     let mut base = Style::default().fg(color);
     if italic {
@@ -263,7 +285,7 @@ fn prefixed_with_links(
         Style::default().fg(color).add_modifier(Modifier::BOLD),
     );
     let p_w = p_span.content.width();
-    let (inline_spans, inline_links) = inline_with_links(rest, base);
+    let (inline_spans, inline_links) = inline_with_links(rest, base, theme);
     let mut spans = vec![p_span];
     spans.extend(inline_spans);
     let shifted = inline_links
@@ -273,8 +295,10 @@ fn prefixed_with_links(
     (Line::from(spans), shifted)
 }
 
-fn tool_line(rest: &str) -> Line<'static> {
-    let bold = Style::default().fg(TOOL).add_modifier(Modifier::BOLD);
+fn tool_line(rest: &str, theme: &Theme) -> Line<'static> {
+    let bold = Style::default()
+        .fg(theme.accent_secondary)
+        .add_modifier(Modifier::BOLD);
     let mut spans = vec![Span::styled("▸ ", bold)];
     let mut it = rest.splitn(2, ' ');
     let name = it.next().unwrap_or("");
@@ -282,7 +306,11 @@ fn tool_line(rest: &str) -> Line<'static> {
     spans.push(Span::styled(name.to_string(), bold));
     if !tail.is_empty() {
         spans.push(Span::raw(" "));
-        spans.extend(inline(tail, Style::default().fg(TOOL)));
+        spans.extend(inline(
+            tail,
+            Style::default().fg(theme.accent_secondary),
+            theme,
+        ));
     }
     Line::from(spans)
 }
@@ -303,19 +331,22 @@ fn heading(line: &str) -> Option<(usize, &str)> {
 fn heading_line_with_links(
     level: usize,
     rest: &str,
+    theme: &Theme,
 ) -> (Line<'static>, Vec<(usize, usize, String)>) {
     let style = match level {
         1 => Style::default()
-            .fg(HEADING)
+            .fg(theme.accent)
             .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-        2 => Style::default().fg(HEADING).add_modifier(Modifier::BOLD),
+        2 => Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD),
         _ => Style::default()
-            .fg(HEADING)
+            .fg(theme.accent)
             .add_modifier(Modifier::BOLD | Modifier::DIM),
     };
-    let p_span = Span::styled("▎ ", Style::default().fg(HEADING));
+    let p_span = Span::styled("▎ ", Style::default().fg(theme.accent));
     let p_w = p_span.content.width();
-    let (inline_spans, inline_links) = inline_with_links(rest, style);
+    let (inline_spans, inline_links) = inline_with_links(rest, style, theme);
     let mut spans = vec![p_span];
     spans.extend(inline_spans);
     let shifted = inline_links
@@ -345,7 +376,7 @@ fn is_hr(line: &str) -> bool {
     count >= 3
 }
 
-fn list_line_with_links(line: &str) -> Option<LineWithLinks> {
+fn list_line_with_links(line: &str, theme: &Theme) -> Option<LineWithLinks> {
     let indent_len = line.len() - line.trim_start().len();
     let indent = " ".repeat(indent_len);
     let t = line.trim_start();
@@ -354,9 +385,9 @@ fn list_line_with_links(line: &str) -> Option<LineWithLinks> {
         if let Some(rest) = t.strip_prefix(m) {
             let (mark, body) = task_marker(rest);
             let s1 = Span::raw(indent);
-            let s2 = Span::styled(format!("{mark} "), Style::default().fg(BULLET));
+            let s2 = Span::styled(format!("{mark} "), Style::default().fg(theme.accent));
             let prefix_w = s1.content.width() + s2.content.width();
-            let (inline_spans, inline_links) = inline_with_links(body, Style::default());
+            let (inline_spans, inline_links) = inline_with_links(body, Style::default(), theme);
             let mut spans = vec![s1, s2];
             spans.extend(inline_spans);
             let shifted = inline_links
@@ -375,9 +406,9 @@ fn list_line_with_links(line: &str) -> Option<LineWithLinks> {
             .or_else(|| after.strip_prefix(") "))
         {
             let s1 = Span::raw(indent);
-            let s2 = Span::styled(format!("{digits}. "), Style::default().fg(BULLET));
+            let s2 = Span::styled(format!("{digits}. "), Style::default().fg(theme.accent));
             let prefix_w = s1.content.width() + s2.content.width();
-            let (inline_spans, inline_links) = inline_with_links(body, Style::default());
+            let (inline_spans, inline_links) = inline_with_links(body, Style::default(), theme);
             let mut spans = vec![s1, s2];
             spans.extend(inline_spans);
             let shifted = inline_links
@@ -433,7 +464,7 @@ pub(crate) fn is_closing_fence(line: &str, open: FenceOpen) -> bool {
     count >= open.count && t.get(count..).is_some_and(|rest| rest.trim().is_empty())
 }
 
-fn code_line(line: &str, width: usize) -> Vec<Line<'static>> {
+fn code_line(line: &str, width: usize, theme: &Theme) -> Vec<Line<'static>> {
     let budget = width.saturating_sub(4).max(8);
     let chunks = split_display_width(if line.is_empty() { " " } else { line }, budget);
     chunks
@@ -441,10 +472,10 @@ fn code_line(line: &str, width: usize) -> Vec<Line<'static>> {
         .map(|s| {
             let pad = budget.saturating_sub(UnicodeWidthStr::width(s.as_str()));
             Line::from(vec![
-                Span::styled("  ▌ ", Style::default().fg(CODE_BAR)),
+                Span::styled("  ▌ ", Style::default().fg(theme.accent)),
                 Span::styled(
                     format!("{s}{}", " ".repeat(pad)),
-                    Style::default().fg(CODE_FG).bg(CODE_BG),
+                    Style::default().fg(theme.body).bg(theme.surface),
                 ),
             ])
         })
@@ -564,7 +595,7 @@ fn spans_width(spans: &[Span<'_>]) -> usize {
 }
 
 /// Truncate spans by display width (preserving styles), appending `…` on overflow.
-fn truncate_spans(spans: Vec<Span<'static>>, max: usize) -> Vec<Span<'static>> {
+fn truncate_spans(spans: Vec<Span<'static>>, max: usize, theme: &Theme) -> Vec<Span<'static>> {
     if spans_width(&spans) <= max {
         return spans;
     }
@@ -593,11 +624,19 @@ fn truncate_spans(spans: Vec<Span<'static>>, max: usize) -> Vec<Span<'static>> {
             break;
         }
     }
-    out.push(Span::styled("…".to_string(), Style::default().fg(RULE)));
+    out.push(Span::styled(
+        "…".to_string(),
+        Style::default().fg(theme.rule),
+    ));
     out
 }
 
-fn render_table<S: AsRef<str>>(rows: &[S], sep: &str, width: usize) -> Vec<LineWithLinks> {
+fn render_table<S: AsRef<str>>(
+    rows: &[S],
+    sep: &str,
+    width: usize,
+    theme: &Theme,
+) -> Vec<LineWithLinks> {
     let header = rows
         .first()
         .map_or_else(Vec::new, |r| split_row(r.as_ref()));
@@ -609,18 +648,20 @@ fn render_table<S: AsRef<str>>(rows: &[S], sep: &str, width: usize) -> Vec<LineW
         .iter()
         .map(|r| split_row(r.as_ref()))
         .collect();
-    let header_style = Style::default().fg(HEADING).add_modifier(Modifier::BOLD);
+    let header_style = Style::default()
+        .fg(theme.accent)
+        .add_modifier(Modifier::BOLD);
 
     let mut widths = vec![1usize; n];
     for (c, cell) in header.iter().enumerate().take(n) {
         if let Some(w) = widths.get_mut(c) {
-            *w = (*w).max(spans_width(&inline(cell, header_style)));
+            *w = (*w).max(spans_width(&inline(cell, header_style, theme)));
         }
     }
     for row in &body {
         for (c, cell) in row.iter().enumerate().take(n) {
             if let Some(w) = widths.get_mut(c) {
-                *w = (*w).max(spans_width(&inline(cell, Style::default())));
+                *w = (*w).max(spans_width(&inline(cell, Style::default(), theme)));
             }
         }
     }
@@ -653,41 +694,41 @@ fn render_table<S: AsRef<str>>(rows: &[S], sep: &str, width: usize) -> Vec<LineW
     }
 
     // Wrap inside cells when content overflows (no truncation); add a separator between data rows when any row wraps.
-    let head_lines = table_row(&header, &widths, &aligns, true);
+    let head_lines = table_row(&header, &widths, &aligns, true, theme);
     let body_lines: Vec<Vec<LineWithLinks>> = body
         .iter()
-        .map(|row| table_row(row, &widths, &aligns, false))
+        .map(|row| table_row(row, &widths, &aligns, false, theme))
         .collect();
     let multiline = body_lines.iter().any(|r| r.len() > 1);
     let mut out: Vec<LineWithLinks> = head_lines
         .into_iter()
-        .map(|l| clip_with_links(l, width))
+        .map(|l| clip_with_links(l, width, theme))
         .collect();
-    out.push((clip(table_sep(&widths), width), Vec::new()));
+    out.push((clip(table_sep(&widths, theme), width, theme), Vec::new()));
     for (i, row) in body_lines.into_iter().enumerate() {
         if multiline && i > 0 {
-            out.push((clip(table_sep(&widths), width), Vec::new()));
+            out.push((clip(table_sep(&widths, theme), width, theme), Vec::new()));
         }
-        out.extend(row.into_iter().map(|l| clip_with_links(l, width)));
+        out.extend(row.into_iter().map(|l| clip_with_links(l, width, theme)));
     }
     out
 }
 
 /// Hard-truncate a line to `width` display columns (ending with `…` on overflow), preserving span styles.
 /// Only used for tables when even the borders do not fit in the available width.
-fn clip(line: Line<'static>, width: usize) -> Line<'static> {
+fn clip(line: Line<'static>, width: usize, theme: &Theme) -> Line<'static> {
     if spans_width(&line.spans) <= width {
         line
     } else {
-        Line::from(truncate_spans(line.spans, width))
+        Line::from(truncate_spans(line.spans, width, theme))
     }
 }
 
-fn clip_with_links((line, links): LineWithLinks, width: usize) -> LineWithLinks {
+fn clip_with_links((line, links): LineWithLinks, width: usize, theme: &Theme) -> LineWithLinks {
     if spans_width(&line.spans) <= width {
         return (line, links);
     }
-    let clipped = Line::from(truncate_spans(line.spans, width));
+    let clipped = Line::from(truncate_spans(line.spans, width, theme));
     let max_col = spans_width(&clipped.spans).saturating_sub(1);
     let kept = links
         .into_iter()
@@ -708,19 +749,22 @@ fn table_row(
     widths: &[usize],
     aligns: &[Align],
     header: bool,
+    theme: &Theme,
 ) -> Vec<LineWithLinks> {
     let style = if header {
-        Style::default().fg(HEADING).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD)
     } else {
         Style::default()
     };
-    let rule = Style::default().fg(RULE);
+    let rule = Style::default().fg(theme.rule);
     let wrapped: Vec<(Vec<Line<'static>>, Vec<LinkTarget>)> = widths
         .iter()
         .enumerate()
         .map(|(c, w)| {
             let cell = cells.get(c).map(String::as_str).unwrap_or("");
-            let (cell_spans, cell_links) = inline_with_links(cell, style);
+            let (cell_spans, cell_links) = inline_with_links(cell, style, theme);
             wrap_line_with_links(Line::from(cell_spans), &cell_links, 0, *w)
         })
         .collect();
@@ -780,13 +824,13 @@ fn table_row(
         .collect()
 }
 
-fn table_sep(widths: &[usize]) -> Line<'static> {
+fn table_sep(widths: &[usize], theme: &Theme) -> Line<'static> {
     let mut s = String::from("├");
     for (i, w) in widths.iter().enumerate() {
         s.push_str(&"─".repeat(w + 2));
         s.push(if i + 1 < widths.len() { '┼' } else { '┤' });
     }
-    Line::styled(s, Style::default().fg(RULE))
+    Line::styled(s, Style::default().fg(theme.rule))
 }
 
 // ---------------------------------------------------------------------------
@@ -936,6 +980,7 @@ fn parse_inline_link(rest: &str) -> Option<(&str, &str, usize)> {
 pub fn inline_with_links(
     text: &str,
     base: Style,
+    theme: &Theme,
 ) -> (Vec<Span<'static>>, Vec<(usize, usize, String)>) {
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut links: Vec<(usize, usize, String)> = Vec::new();
@@ -966,7 +1011,8 @@ pub fn inline_with_links(
     // and shift any link columns by where the emphasis starts.
     macro_rules! push_nested {
         ($content:expr, $modifier:expr) => {{
-            let (inner, inner_links) = inline_with_links($content, base.add_modifier($modifier));
+            let (inner, inner_links) =
+                inline_with_links($content, base.add_modifier($modifier), theme);
             links.extend(
                 inner_links
                     .into_iter()
@@ -1061,7 +1107,7 @@ pub fn inline_with_links(
                             cur_col = cur_col.saturating_add(content.width());
                             spans.push(Span::styled(
                                 content.to_string(),
-                                Style::default().fg(CODE_FG).bg(CODE_BG),
+                                Style::default().fg(theme.body).bg(theme.surface),
                             ));
                             i = i
                                 .saturating_add(ticks)
@@ -1085,14 +1131,14 @@ pub fn inline_with_links(
         if !no_link && rest.starts_with('[') {
             if let Some((label, url, consumed)) = parse_inline_link(rest) {
                 flush_buf!();
-                let link_style = base.fg(LINK).add_modifier(Modifier::UNDERLINED);
+                let link_style = base.fg(theme.info).add_modifier(Modifier::UNDERLINED);
                 let col_start = cur_col;
                 if label.is_empty() {
                     let w = url.width();
                     cur_col = cur_col.saturating_add(w);
                     spans.push(Span::styled(url.to_string(), link_style));
                 } else {
-                    let inner = inline(label, link_style);
+                    let inner = inline(label, link_style, theme);
                     let w = spans_width(&inner);
                     cur_col = cur_col.saturating_add(w);
                     spans.extend(inner);
@@ -1152,8 +1198,8 @@ pub fn inline_with_links(
 }
 
 /// Parse inline Markdown (bold, italic, strikethrough, code, links).
-pub fn inline(text: &str, base: Style) -> Vec<Span<'static>> {
-    inline_with_links(text, base).0
+pub fn inline(text: &str, base: Style, theme: &Theme) -> Vec<Span<'static>> {
+    inline_with_links(text, base, theme).0
 }
 
 // ---------------------------------------------------------------------------
@@ -1310,7 +1356,11 @@ mod tests {
 
     #[test]
     fn inline_link_inside_bold_is_parsed_with_shifted_columns() {
-        let (spans, links) = inline_with_links("x **[SC2P-1](https://j/1)** y", Style::default());
+        let (spans, links) = inline_with_links(
+            "x **[SC2P-1](https://j/1)** y",
+            Style::default(),
+            &Theme::default(),
+        );
         let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(text, "x SC2P-1 y");
         assert_eq!(links, vec![(2, 8, "https://j/1".to_string())]);
@@ -1321,17 +1371,21 @@ mod tests {
 
     #[test]
     fn inline_code_inside_bold_is_parsed() {
-        let (spans, _) = inline_with_links("**a `b` c**", Style::default());
+        let (spans, _) = inline_with_links("**a `b` c**", Style::default(), &Theme::default());
         let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(text, "a b c");
         assert!(spans
             .iter()
-            .any(|s| s.content == "b" && s.style.bg == Some(CODE_BG)));
+            .any(|s| s.content == "b" && s.style.bg == Some(Theme::default().surface)));
     }
 
     #[test]
     fn inline_bold_italic_code_link() {
-        let (spans, links) = inline_with_links("a **b** *c* `d` [e](http://x)", Style::default());
+        let (spans, links) = inline_with_links(
+            "a **b** *c* `d` [e](http://x)",
+            Style::default(),
+            &Theme::default(),
+        );
         let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(text, "a b c d e");
 
@@ -1343,9 +1397,9 @@ mod tests {
             .expect("italic span");
         assert!(italic.style.add_modifier.contains(Modifier::ITALIC));
         let code = spans.iter().find(|s| s.content == "d").expect("code span");
-        assert_eq!(code.style.bg, Some(CODE_BG));
+        assert_eq!(code.style.bg, Some(Theme::default().surface));
         let link = spans.iter().find(|s| s.content == "e").expect("link span");
-        assert_eq!(link.style.fg, Some(LINK));
+        assert_eq!(link.style.fg, Some(Theme::default().info));
         assert!(link.style.add_modifier.contains(Modifier::UNDERLINED));
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].2, "http://x");
@@ -1361,7 +1415,10 @@ mod tests {
         assert!(contents(&out[0]).join("").contains("before"));
         assert!(contents(&out[1]).join("").contains("rust"));
         assert!(contents(&out[2]).join("").contains("let x = 1;"));
-        assert_eq!(out[2].spans.last().unwrap().style.bg, Some(CODE_BG));
+        assert_eq!(
+            out[2].spans.last().unwrap().style.bg,
+            Some(Theme::default().surface)
+        );
         assert!(contents(&out[4]).join("").contains("after"));
     }
 
@@ -1456,8 +1513,8 @@ mod tests {
                 .and_then(|s| s.style.fg)
         };
         assert_eq!(contents(&out[0]).join(""), "» [coord/a] do it");
-        assert_eq!(fg(&out[0], "do it"), Some(PEER_PROMPT));
-        assert_eq!(fg(&out[1], "mine"), Some(PROMPT));
+        assert_eq!(fg(&out[0], "do it"), Some(Theme::default().warn));
+        assert_eq!(fg(&out[1], "mine"), Some(Theme::default().success));
     }
 
     #[test]
@@ -1473,12 +1530,12 @@ mod tests {
             &plain("❯ first line\n  # not heading\n  - not bullet\n  ```\n  \n  after blank\nassistant reply"),
             80,
         );
-        assert_eq!(fg(&out[0], "first line"), Some(PROMPT));
-        assert_eq!(fg(&out[1], "# not heading"), Some(PROMPT));
-        assert_eq!(fg(&out[2], "- not bullet"), Some(PROMPT));
-        assert_eq!(fg(&out[3], "  "), Some(PROMPT));
+        assert_eq!(fg(&out[0], "first line"), Some(Theme::default().success));
+        assert_eq!(fg(&out[1], "# not heading"), Some(Theme::default().success));
+        assert_eq!(fg(&out[2], "- not bullet"), Some(Theme::default().success));
+        assert_eq!(fg(&out[3], "  "), Some(Theme::default().success));
         assert!(r.fence.is_none());
-        assert_eq!(fg(&out[5], "after blank"), Some(PROMPT));
+        assert_eq!(fg(&out[5], "after blank"), Some(Theme::default().success));
         assert_eq!(fg(&out[6], "assistant reply"), None);
     }
 
@@ -1570,15 +1627,18 @@ mod tests {
 
     #[test]
     fn link_shows_clean_label_and_tracks_target() {
-        let (spans, links) =
-            inline_with_links("see [docs](https://example.com/x) now", Style::default());
+        let (spans, links) = inline_with_links(
+            "see [docs](https://example.com/x) now",
+            Style::default(),
+            &Theme::default(),
+        );
         let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(text, "see docs now");
         let link = spans
             .iter()
             .find(|s| s.content == "docs")
             .expect("link span");
-        assert_eq!(link.style.fg, Some(LINK));
+        assert_eq!(link.style.fg, Some(Theme::default().info));
         assert!(link.style.add_modifier.contains(Modifier::UNDERLINED));
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].2, "https://example.com/x");
@@ -1586,7 +1646,11 @@ mod tests {
 
     #[test]
     fn strike_and_escapes() {
-        let spans = inline("~~gone~~ and \\*literal\\*", Style::default());
+        let spans = inline(
+            "~~gone~~ and \\*literal\\*",
+            Style::default(),
+            &Theme::default(),
+        );
         let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(text, "gone and *literal*");
         let gone = spans
@@ -1602,21 +1666,30 @@ mod tests {
         let src = plain("⋯ thinking\n💭 legacy thought\n▸ Bash ls\n💬 review x");
         let out = r.render(&src, 80);
         assert_eq!(out[0].spans[0].content, "· ");
-        assert_eq!(out[0].spans[0].style.fg, Some(THOUGHT));
+        assert_eq!(out[0].spans[0].style.fg, Some(Theme::default().muted));
         assert_eq!(out[1].spans[0].content, "· ");
-        assert_eq!(out[1].spans[0].style.fg, Some(THOUGHT));
-        assert_eq!(out[2].spans[1].style.fg, Some(TOOL));
-        assert_eq!(out[3].spans[0].style.fg, Some(REVIEW));
+        assert_eq!(out[1].spans[0].style.fg, Some(Theme::default().muted));
+        assert_eq!(
+            out[2].spans[1].style.fg,
+            Some(Theme::default().accent_secondary)
+        );
+        assert_eq!(
+            out[3].spans[0].style.fg,
+            Some(Theme::default().accent_secondary)
+        );
     }
 
     #[test]
     fn wrap_preserves_style_and_width() {
-        let spans = vec![Span::styled("abcdef", Style::default().fg(LINK))];
+        let spans = vec![Span::styled(
+            "abcdef",
+            Style::default().fg(Theme::default().info),
+        )];
         let out = wrap_line(Line::from(spans), 4);
         assert_eq!(out.len(), 2);
         assert_eq!(contents(&out[0]).join(""), "abcd");
         assert_eq!(contents(&out[1]).join(""), "ef");
-        assert_eq!(out[1].spans[0].style.fg, Some(LINK));
+        assert_eq!(out[1].spans[0].style.fg, Some(Theme::default().info));
     }
 
     #[test]
@@ -1624,6 +1697,7 @@ mod tests {
         let spans = inline(
             "call foo_bar_baz and mcp__ertangle__send plus _italic_ and __bold__",
             Style::default(),
+            &Theme::default(),
         );
         let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(
@@ -1645,8 +1719,14 @@ mod tests {
         let out = r.render(&src, 80);
         // open(````) + 4 code lines + close(````) + after = 7 lines
         assert_eq!(out.len(), 7, "lines: {out:?}");
-        assert_eq!(out[1].spans.last().unwrap().style.bg, Some(CODE_BG));
-        assert_eq!(out[4].spans.last().unwrap().style.bg, Some(CODE_BG));
+        assert_eq!(
+            out[1].spans.last().unwrap().style.bg,
+            Some(Theme::default().surface)
+        );
+        assert_eq!(
+            out[4].spans.last().unwrap().style.bg,
+            Some(Theme::default().surface)
+        );
         assert_eq!(contents(&out[6]).join(""), "after");
     }
 
@@ -1655,6 +1735,7 @@ mod tests {
         let (spans, links) = inline_with_links(
             "`` `x` `` **a `**` b** [**bold**](https://en.wikipedia.org/wiki/Rust_(lang))",
             Style::default(),
+            &Theme::default(),
         );
         let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(text, "`x` a ** b bold");

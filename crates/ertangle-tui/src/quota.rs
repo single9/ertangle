@@ -51,13 +51,13 @@ pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
 }
 
 /// Color for remaining quota: <=10% red, <=30% yellow, otherwise green.
-fn level_color_remaining(rem: f32) -> Color {
+fn level_color_remaining(rem: f32, theme: &crate::theme::Theme) -> Color {
     if rem <= 10.0 {
-        Color::Red
+        theme.error
     } else if rem <= 30.0 {
-        Color::Yellow
+        theme.warn
     } else {
-        Color::Green
+        theme.success
     }
 }
 
@@ -92,19 +92,24 @@ fn window_label(agent: &str, name: &str) -> String {
 }
 
 /// Section for one agent (header line + one line per window).
-pub(crate) fn agent_lines(agent: &str, quota: Option<&Quota>, now_ms: u64) -> Vec<Line<'static>> {
+pub(crate) fn agent_lines(
+    agent: &str,
+    quota: Option<&Quota>,
+    now_ms: u64,
+    theme: &crate::theme::Theme,
+) -> Vec<Line<'static>> {
     let mut out = Vec::new();
     let Some(q) = quota else {
         out.push(Line::from(vec![
             Span::styled(
                 agent.to_string(),
                 Style::default()
-                    .fg(Color::Gray)
+                    .fg(theme.label)
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 format!("  {}", tr!("此 agent 尚未回報額度資料")),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(theme.muted),
             ),
         ]));
         return out;
@@ -112,20 +117,20 @@ pub(crate) fn agent_lines(agent: &str, quota: Option<&Quota>, now_ms: u64) -> Ve
     let mut head = vec![Span::styled(
         agent.to_string(),
         Style::default()
-            .fg(Color::Cyan)
+            .fg(theme.accent)
             .add_modifier(Modifier::BOLD),
     )];
     if q.is_reached(now_ms) {
         head.push(Span::styled(
             format!("  {}", tr!("✗ 額度已滿")),
-            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme.error)
+                .add_modifier(Modifier::BOLD),
         ));
     } else if q.warning {
         head.push(Span::styled(
             format!("  {}", tr!("⚠ 接近上限")),
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(theme.warn).add_modifier(Modifier::BOLD),
         ));
     }
     head.push(Span::styled(
@@ -136,7 +141,7 @@ pub(crate) fn agent_lines(agent: &str, quota: Option<&Quota>, now_ms: u64) -> Ve
                 ago = format_remaining(now_ms.saturating_sub(q.updated_ms))
             )
         ),
-        Style::default().fg(Color::DarkGray),
+        Style::default().fg(theme.muted),
     ));
     out.push(Line::from(head));
     let labels: Vec<String> = q
@@ -165,15 +170,15 @@ pub(crate) fn agent_lines(agent: &str, quota: Option<&Quota>, now_ms: u64) -> Ve
             _ => (100.0 - w.used_percent).clamp(0.0, 100.0),
         };
         let (fill, empty) = bar(rem, BAR_CELLS);
-        let color = level_color_remaining(rem);
+        let color = level_color_remaining(rem, theme);
         let pct_label = tr!("剩 {pct}%", pct = format!("{rem:>3.0}"));
         let mut spans = vec![
             Span::styled(
                 format!("  {label:<width$}  ", width = name_w),
-                Style::default().fg(Color::White),
+                Style::default().fg(theme.title),
             ),
             Span::styled(fill, Style::default().fg(color)),
-            Span::styled(empty, Style::default().fg(Color::DarkGray)),
+            Span::styled(empty, Style::default().fg(theme.muted)),
             Span::styled(
                 format!("  {pct_label}"),
                 Style::default().fg(color).add_modifier(Modifier::BOLD),
@@ -182,7 +187,7 @@ pub(crate) fn agent_lines(agent: &str, quota: Option<&Quota>, now_ms: u64) -> Ve
         if let Some(r) = reset {
             spans.push(Span::styled(
                 format!("  ·  {r}"),
-                Style::default().fg(Color::Gray),
+                Style::default().fg(theme.label),
             ));
         }
         out.push(Line::from(spans));
@@ -196,7 +201,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
     if app.quota_agents.is_empty() {
         lines.push(Line::from(Span::styled(
             tr!("找不到已安裝的 agent"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(app.theme.muted),
         )));
     } else {
         let active = app.quota_tab.min(app.quota_agents.len());
@@ -212,11 +217,11 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
             };
             let style = if idx == active {
                 Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Cyan)
+                    .fg(app.theme.surface)
+                    .bg(app.theme.accent)
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(Color::Gray)
+                Style::default().fg(app.theme.label)
             };
             tab_spans.push(Span::styled(format!(" {title} "), style));
         }
@@ -232,13 +237,18 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
             if i > 0 {
                 lines.push(Line::from(""));
             }
-            lines.extend(agent_lines(agent, app.state.quotas.get(*agent), now));
+            lines.extend(agent_lines(
+                agent,
+                app.state.quotas.get(*agent),
+                now,
+                &app.theme,
+            ));
         }
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         tr!("Tab / ← → 切換 agent · Esc / q 關閉"),
-        Style::default().fg(Color::DarkGray),
+        Style::default().fg(app.theme.muted),
     )));
 
     let full = f.area();
@@ -254,11 +264,11 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
     let block = Block::default()
         .borders(Borders::ALL)
         .padding(Padding::new(2, 2, 1, 1))
-        .border_style(Style::default().fg(Color::Cyan))
+        .border_style(Style::default().fg(app.theme.accent))
         .title(Span::styled(
             format!(" {} ", tr!("Agent 額度 (剩餘)")),
             Style::default()
-                .fg(Color::Cyan)
+                .fg(app.theme.accent)
                 .add_modifier(Modifier::BOLD),
         ));
     f.render_widget(Paragraph::new(lines).block(block), area);

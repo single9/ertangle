@@ -23,12 +23,12 @@ const GROUPS: [TaskStatus; 5] = [
     TaskStatus::Done,
 ];
 
-pub(crate) fn status_color(s: TaskStatus) -> Color {
+pub(crate) fn status_color(s: TaskStatus, theme: &crate::theme::Theme) -> Color {
     match s {
-        TaskStatus::Done => Color::Green,
-        TaskStatus::Doing | TaskStatus::Review => Color::Cyan,
-        TaskStatus::Blocked => Color::Red,
-        TaskStatus::Todo => Color::Gray,
+        TaskStatus::Done => theme.success,
+        TaskStatus::Doing | TaskStatus::Review => theme.info,
+        TaskStatus::Blocked => theme.error,
+        TaskStatus::Todo => theme.label,
     }
 }
 
@@ -246,10 +246,10 @@ fn dep_spans(app: &App, t: &Task) -> Vec<Span<'static>> {
             .get(id)
             .is_none_or(|d| d.status == TaskStatus::Done);
         let style = if done {
-            Style::default().fg(Color::DarkGray)
+            Style::default().fg(app.theme.muted)
         } else {
             Style::default()
-                .fg(Color::Yellow)
+                .fg(app.theme.warn)
                 .add_modifier(Modifier::BOLD)
         };
         spans.push(Span::styled(
@@ -278,7 +278,7 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
         app.task_rows.clear();
         let para = Paragraph::new(Line::styled(
             tr!("還沒有任務。用 :task <標題> 建立，或讓 agent 呼叫 ertangle_task_create。"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(app.theme.muted),
         ))
         .block(Block::default().borders(Borders::ALL).title(title))
         .wrap(Wrap { trim: false });
@@ -318,7 +318,7 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
             lines.push(Line::styled(
                 format!("── {} ({n}) ──", t.status.id()),
                 Style::default()
-                    .fg(status_color(t.status))
+                    .fg(status_color(t.status, &app.theme))
                     .add_modifier(Modifier::BOLD),
             ));
             rows.push(None);
@@ -331,10 +331,10 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
         };
         let mut spans = vec![
             Span::styled(if selected { "▶ " } else { "  " }, base),
-            Span::styled(format!("{:<6} ", short(&t.id)), base.fg(Color::DarkGray)),
+            Span::styled(format!("{:<6} ", short(&t.id)), base.fg(app.theme.muted)),
             Span::styled(
                 format!("{:<8}", t.status.id()),
-                base.fg(status_color(t.status)),
+                base.fg(status_color(t.status, &app.theme)),
             ),
             Span::styled(fit(&t.title, title_w), base),
             Span::styled(
@@ -347,11 +347,11 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
                         14
                     )
                 ),
-                Style::default().fg(Color::Magenta),
+                Style::default().fg(app.theme.accent_secondary),
             ),
             Span::styled(
                 format!("{:>4}", fmt_age(now, t.updated_ms)),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(app.theme.muted),
             ),
         ];
         spans.extend(dep_spans(app, t));
@@ -398,7 +398,7 @@ fn draw_task_detail(f: &mut TuiFrame, area: Rect, app: &App, id: &str) {
         Line::from(vec![
             Span::styled(
                 format!("[{}] ", t.status.id()),
-                Style::default().fg(status_color(t.status)),
+                Style::default().fg(status_color(t.status, &app.theme)),
             ),
             Span::styled(
                 t.title.clone(),
@@ -412,14 +412,14 @@ fn draw_task_detail(f: &mut TuiFrame, area: Rect, app: &App, id: &str) {
                 assignee = who(&t.assignee),
                 creator = who(&t.created_by)
             ),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(app.theme.muted),
         ),
     ];
     for dep in &t.depends_on {
         let (text, style) = match app.state.tasks.get(dep) {
             Some(d) if d.status == TaskStatus::Done => (
                 format!("  ✓ {} {}", short(dep), d.title),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(app.theme.muted),
             ),
             Some(d) => (
                 format!(
@@ -429,11 +429,11 @@ fn draw_task_detail(f: &mut TuiFrame, area: Rect, app: &App, id: &str) {
                     d.status.id(),
                     who(&d.assignee)
                 ),
-                Style::default().fg(Color::Yellow),
+                Style::default().fg(app.theme.warn),
             ),
             None => (
                 tr!("  ? {id} (已不存在)", id = short(dep)),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(app.theme.muted),
             ),
         };
         lines.push(Line::styled(text, style));
@@ -441,7 +441,7 @@ fn draw_task_detail(f: &mut TuiFrame, area: Rect, app: &App, id: &str) {
     if t.detail.trim().is_empty() {
         lines.push(Line::styled(
             tr!("(沒有說明)"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(app.theme.muted),
         ));
     } else {
         lines.extend(t.detail.lines().map(|l| Line::raw(l.to_string())));

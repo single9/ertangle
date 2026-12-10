@@ -1126,6 +1126,7 @@ fn tool_like_lines_inside_code_fence_do_not_break_fence_state() {
         &[],
         80,
         0,
+        &crate::theme::Theme::default(),
     );
     let plain: Vec<String> = rendered
         .iter()
@@ -2425,9 +2426,9 @@ fn search_jumps_to_first_match_and_shows_count() {
     let buf = term.backend().buffer();
     let x = app.transcript_area.x + 1;
     let y = app.transcript_area.y + 1;
-    assert_eq!(buf[(x, y)].bg, Color::Yellow);
+    assert_eq!(buf[(x, y)].bg, crate::theme::Theme::default().warn);
     assert_eq!(buf[(x, y + 1)].bg, Color::Reset);
-    assert_eq!(buf[(x, y + 15)].bg, Color::Rgb(70, 70, 120));
+    assert_eq!(buf[(x, y + 15)].bg, crate::theme::Theme::default().surface);
 }
 
 #[test]
@@ -4579,7 +4580,12 @@ fn quota_popup_lines_show_bars_resets_and_missing_data() {
             })
             .collect::<Vec<_>>()
     };
-    let l = text(crate::quota::agent_lines("claude", Some(&q), now));
+    let l = text(crate::quota::agent_lines(
+        "claude",
+        Some(&q),
+        now,
+        &crate::theme::Theme::default(),
+    ));
     assert_eq!(l.len(), 3, "{l:?}");
     assert!(
         l[1].contains("5h") && l[1].contains("█") && l[1].contains("44%"),
@@ -4589,8 +4595,19 @@ fn quota_popup_lines_show_bars_resets_and_missing_data() {
     assert!(l[2].contains("7d") && l[2].contains("100%"), "{l:?}");
     let mut w = q.clone();
     w.warning = true;
-    assert!(text(crate::quota::agent_lines("claude", Some(&w), now))[0].contains("⚠"));
-    let none = text(crate::quota::agent_lines("opencode", None, now));
+    assert!(text(crate::quota::agent_lines(
+        "claude",
+        Some(&w),
+        now,
+        &crate::theme::Theme::default()
+    ))[0]
+        .contains("⚠"));
+    let none = text(crate::quota::agent_lines(
+        "opencode",
+        None,
+        now,
+        &crate::theme::Theme::default(),
+    ));
     assert_eq!(none.len(), 1);
     assert!(none[0].starts_with("opencode"));
 }
@@ -4641,7 +4658,12 @@ fn quota_popup_renders_and_header_click_area_is_set() {
         warning: false,
         updated_ms: now,
     };
-    let agy_lines = crate::quota::agent_lines("antigravity", Some(&agy_q), now);
+    let agy_lines = crate::quota::agent_lines(
+        "antigravity",
+        Some(&agy_q),
+        now,
+        &crate::theme::Theme::default(),
+    );
     let agy_text: String = agy_lines
         .iter()
         .flat_map(|l| l.spans.iter().map(|s| s.content.as_ref()))
@@ -4694,12 +4716,22 @@ fn quota_ui_clears_exhausted_after_window_resets() {
     };
 
     // When 5h reset and 7d at 51%, agent_lines does not show the quota-reached marker.
-    let l = text(crate::quota::agent_lines("claude", Some(&q), now));
+    let l = text(crate::quota::agent_lines(
+        "claude",
+        Some(&q),
+        now,
+        &crate::theme::Theme::default(),
+    ));
     assert!(!l[0].contains("✗ 額度已滿"), "{:?}", l[0]);
 
     // When 7d is 100%, agent_lines shows the quota-reached marker.
     q.windows[1].used_percent = 100.0;
-    let l_full = text(crate::quota::agent_lines("claude", Some(&q), now));
+    let l_full = text(crate::quota::agent_lines(
+        "claude",
+        Some(&q),
+        now,
+        &crate::theme::Theme::default(),
+    ));
     assert!(l_full[0].contains("✗ 額度已滿"), "{:?}", l_full[0]);
 }
 
@@ -6289,7 +6321,7 @@ fn flow_model() -> crate::flow::FlowModel {
 
 fn render_flow(model: &crate::flow::FlowModel, w: u16, h: u16) -> String {
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
-    term.draw(|f| crate::flow::draw_flow(f, f.area(), model, 1))
+    term.draw(|f| crate::flow::draw_flow(f, f.area(), model, 1, &crate::theme::Theme::default()))
         .unwrap();
     buffer_text(&term)
 }
@@ -9556,10 +9588,11 @@ fn quota_ui_copilot_window_labels() {
         warning: false,
         updated_ms: now,
     };
-    let s: String = crate::quota::agent_lines("copilot", Some(&q), now)
-        .iter()
-        .flat_map(|l| l.spans.iter().map(|s| s.content.as_ref()))
-        .collect();
+    let s: String =
+        crate::quota::agent_lines("copilot", Some(&q), now, &crate::theme::Theme::default())
+            .iter()
+            .flat_map(|l| l.spans.iter().map(|s| s.content.as_ref()))
+            .collect();
     for label in ["Premium", "Chat", "Completions"] {
         assert!(s.contains(label), "{s}");
     }
@@ -10100,7 +10133,14 @@ fn t146_project_rows_align_mixed_ascii_and_cjk_names() {
     for width in [90usize, 60] {
         let lines: Vec<_> = rows
             .iter()
-            .map(|r| crate::draw::project_row_spans(r, width, Some("/home/u")))
+            .map(|r| {
+                crate::draw::project_row_spans(
+                    r,
+                    width,
+                    Some("/home/u"),
+                    &crate::theme::Theme::default(),
+                )
+            })
             .collect();
         let offsets: Vec<_> = lines.iter().map(|l| t146_span_offsets(l)).collect();
         assert!(offsets.iter().all(|o| o == &offsets[0]), "{offsets:?}");
@@ -10112,15 +10152,24 @@ fn t146_project_rows_align_mixed_ascii_and_cjk_names() {
             assert_eq!(total, width, "row fills exactly {width} columns: {l:?}");
         }
     }
-    let wide = crate::draw::project_row_spans(&rows[0], 90, Some("/home/u"));
+    let wide = crate::draw::project_row_spans(
+        &rows[0],
+        90,
+        Some("/home/u"),
+        &crate::theme::Theme::default(),
+    );
     let text: String = wide.iter().map(|s| s.content.as_ref()).collect();
     assert!(
         text.contains("2 live / 5") && text.contains("~/dev/ertangle"),
         "{text}"
     );
     assert!(wide[2].style.add_modifier.contains(Modifier::BOLD));
-    assert_eq!(wide.last().unwrap().style.fg, Some(Color::DarkGray));
-    let inactive = crate::draw::project_row_spans(&rows[1], 90, None);
+    assert_eq!(
+        wide.last().unwrap().style.fg,
+        Some(crate::theme::Theme::default().muted)
+    );
+    let inactive =
+        crate::draw::project_row_spans(&rows[1], 90, None, &crate::theme::Theme::default());
     let text: String = inactive.iter().map(|s| s.content.as_ref()).collect();
     assert!(text.contains("(3)") && !text.contains("live"), "{text}");
 }
@@ -10134,7 +10183,8 @@ fn t146_project_rows_truncate_on_narrow_widths() {
         34,
     );
     for width in 0..40usize {
-        let spans = crate::draw::project_row_spans(&row, width, None);
+        let spans =
+            crate::draw::project_row_spans(&row, width, None, &crate::theme::Theme::default());
         let total: usize = spans
             .iter()
             .map(|s| UnicodeWidthStr::width(s.content.as_ref()))
@@ -11551,4 +11601,133 @@ fn t158_logical_project_picker_and_spawn_target_resolution() {
         app.resolve_spawn_target(),
         ("local".to_string(), Some("/work/shared_loc".to_string()))
     );
+}
+
+#[test]
+fn help_underline_and_key_column_use_theme_accent() {
+    let mut app = sample_app(&["x"]);
+    let theme = crate::theme::Theme::builtin("amber").expect("amber preset");
+    assert_eq!(theme.accent, Color::Rgb(234, 154, 102));
+    app.theme = theme.clone();
+    app.theme_name = "amber".to_string();
+    crate::help::open_help(&mut app);
+    help_key(&mut app, KeyCode::Tab);
+    assert_eq!(
+        app.help_tab, 1,
+        "tab 1 is active so its underline is checked"
+    );
+    let (term, _text) = render_size(&mut app, 120, 40);
+    let (rect, _) = app
+        .help_tab_areas
+        .iter()
+        .find(|(_, i)| *i == 1)
+        .copied()
+        .expect("help tab rect");
+    let buf = term.backend().buffer();
+    let underline_y = rect.y + 1;
+    for x in rect.x..rect.x + rect.width {
+        assert_eq!(
+            buf[(x, underline_y)].fg,
+            theme.accent,
+            "underline cell {x} uses theme.accent"
+        );
+    }
+    // Left key column is painted with the same accent (and bold).
+    let key_y = (0..buf.area.height)
+        .find(|&y| row_text(&term, y).contains("Ctrl-K"))
+        .expect("a key row");
+    let row = row_text(&term, key_y);
+    let key_x = row.find("Ctrl-K").expect("key x") as u16;
+    assert_eq!(buf[(key_x, key_y)].fg, theme.accent);
+    assert!(buf[(key_x, key_y)].modifier.contains(Modifier::BOLD));
+}
+
+#[test]
+fn theme_command_switches_and_rejects_unknown_names() {
+    let mut app = sample_app(&["x"]);
+    let (mut w, _peer) = pair_writer();
+    app.theme = crate::theme::Theme::builtin("amber").expect("amber");
+    app.theme_name = "amber".into();
+
+    crate::commands::execute_command(&mut app, &mut w, "theme light").unwrap();
+    assert_eq!(app.theme_name, "light");
+    assert_eq!(
+        app.theme.bg,
+        crate::theme::Theme::builtin("light").unwrap().bg
+    );
+    assert_ne!(app.theme.bg, Color::Reset);
+
+    crate::commands::execute_command(&mut app, &mut w, "theme not-a-theme").unwrap();
+    assert_eq!(
+        app.theme_name, "light",
+        "unknown theme must not change current"
+    );
+    assert!(app.status.contains("未知的主題"), "{}", app.status);
+
+    crate::commands::execute_command(&mut app, &mut w, "theme").unwrap();
+    assert!(app.status.contains("目前主題：light"), "{}", app.status);
+    assert!(app.status.contains("amber"), "{}", app.status);
+}
+
+#[test]
+fn light_theme_paints_an_explicit_background() {
+    let mut app = sample_app(&["hello"]);
+    let light = crate::theme::Theme::builtin("light").expect("light preset");
+    app.theme = light.clone();
+    let (term, _) = render_size(&mut app, 80, 24);
+    let buf = term.backend().buffer();
+    assert_ne!(light.bg, Color::Reset);
+    let painted = buf.content.iter().any(|cell| cell.bg == light.bg);
+    assert!(painted, "some cells must use the light theme background");
+}
+
+#[test]
+fn settings_theme_previews_reverts_and_persists() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let dir = ertangle_test_support::temp_dir("ertangle-theme-settings");
+    let cfg_path = dir.join("ertangle").join("config.toml");
+    std::fs::create_dir_all(cfg_path.parent().expect("config dir")).unwrap();
+    std::fs::write(&cfg_path, "[tui]\ntheme = \"amber\"\n").unwrap();
+
+    let mut app = test_app();
+    app.global_config_path = cfg_path.clone();
+    app.theme = crate::theme::Theme::builtin("amber").expect("amber");
+    app.theme_name = "amber".into();
+    crate::settings::open(&mut app);
+    let theme_idx = crate::settings::ITEMS
+        .iter()
+        .position(|i| *i == crate::settings::Item::Theme)
+        .expect("Theme item");
+    app.settings.as_mut().unwrap().cursor = theme_idx;
+    assert!(
+        !crate::settings::Item::Theme.is_project_overridable(),
+        "theme is global-only"
+    );
+    let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
+
+    // Enter opens the picker at the current theme; Down previews the next one live.
+    crate::settings::handle_key(&mut app, None, key(KeyCode::Enter));
+    assert!(app.settings.as_ref().unwrap().sub.is_some());
+    crate::settings::handle_key(&mut app, None, key(KeyCode::Down));
+    assert_eq!(
+        app.theme_name, "monochrome",
+        "live preview follows the cursor"
+    );
+
+    // Esc restores the theme that was active when the panel opened.
+    crate::settings::handle_key(&mut app, None, key(KeyCode::Esc));
+    assert!(app.settings.as_ref().unwrap().sub.is_none());
+    assert_eq!(app.theme_name, "amber");
+    assert_eq!(
+        app.theme.accent,
+        crate::theme::Theme::builtin("amber").unwrap().accent
+    );
+
+    // Enter again, pick the next theme and commit it with Enter.
+    crate::settings::handle_key(&mut app, None, key(KeyCode::Enter));
+    crate::settings::handle_key(&mut app, None, key(KeyCode::Down));
+    crate::settings::handle_key(&mut app, None, key(KeyCode::Enter));
+    let saved = ertangle_daemon::config::Config::load_file(&cfg_path);
+    assert_eq!(saved.tui.theme.as_deref(), Some("monochrome"));
+    assert_eq!(app.theme_name, "monochrome");
 }

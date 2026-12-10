@@ -158,8 +158,9 @@ pub(crate) fn draw_flow_graph(
     area: Rect,
     model: &FlowModel,
     cursor: usize,
+    theme: &crate::theme::Theme,
 ) -> bool {
-    draw_flow_graph_titled(f, area, model, cursor, "Flow")
+    draw_flow_graph_titled(f, area, model, cursor, "Flow", theme)
 }
 
 pub(crate) fn draw_flow_graph_titled(
@@ -168,6 +169,7 @@ pub(crate) fn draw_flow_graph_titled(
     model: &FlowModel,
     cursor: usize,
     title: &str,
+    theme: &crate::theme::Theme,
 ) -> bool {
     let block = Block::default().borders(Borders::ALL).title(title);
     let inner = block.inner(area);
@@ -185,14 +187,14 @@ pub(crate) fn draw_flow_graph_titled(
     f.render_widget(
         Paragraph::new(Line::styled(
             truncate(&summary_text(model), inner.width as usize),
-            Style::default().fg(Color::Cyan),
+            Style::default().fg(theme.accent),
         )),
         Rect::new(inner.x, inner.y, inner.width, 1),
     );
-    draw_links(f, graph_area, model, &laid);
+    draw_links(f, graph_area, model, &laid, theme);
     for (i, node) in model.nodes.iter().enumerate() {
         if let Some(r) = laid.rects.get(i) {
-            draw_box(f, *r, node, i == cursor, model.now_ms);
+            draw_box(f, *r, node, i == cursor, model.now_ms, theme);
         }
     }
     if model.ended_folded > 0 {
@@ -202,7 +204,7 @@ pub(crate) fn draw_flow_graph_titled(
         );
         let y = graph_area.y + graph_area.height.saturating_sub(1);
         f.render_widget(
-            Paragraph::new(Line::styled(hint, Style::default().fg(Color::DarkGray))),
+            Paragraph::new(Line::styled(hint, Style::default().fg(theme.muted))),
             Rect::new(graph_area.x, y, graph_area.width, 1),
         );
     }
@@ -219,6 +221,7 @@ pub(crate) fn draw_flow_graph_titled(
                 ribbon_h as usize,
                 r.width as usize,
                 false,
+                theme,
             )),
             r,
         );
@@ -237,14 +240,14 @@ fn fit(model: &FlowModel, body: Rect, ribbon_rows: u16) -> Option<(Rect, u16, Gr
     layout(&model.nodes, body).map(|l| (body, 0, l))
 }
 
-fn kind_color(kind: MsgKind) -> Color {
+fn kind_color(kind: MsgKind, theme: &crate::theme::Theme) -> Color {
     match kind {
-        MsgKind::Chat => Color::White,
-        MsgKind::Handoff => Color::Magenta,
-        MsgKind::Question => Color::Yellow,
-        MsgKind::Answer => Color::Cyan,
-        MsgKind::Status => Color::Blue,
-        MsgKind::Artifact => Color::Green,
+        MsgKind::Chat => theme.title,
+        MsgKind::Handoff => theme.accent_secondary,
+        MsgKind::Question => theme.warn,
+        MsgKind::Answer => theme.info,
+        MsgKind::Status => theme.info,
+        MsgKind::Artifact => theme.success,
     }
 }
 
@@ -430,7 +433,7 @@ fn draw_orthogonal(
 /// Packets in flight: `(from_anchor, to_anchor, progress 0..1, color)` in cell space.
 type Packet = ((f64, f64), (f64, f64), f64, Color);
 
-fn packets(model: &FlowModel, laid: &GraphLayout) -> Vec<Packet> {
+fn packets(model: &FlowModel, laid: &GraphLayout, theme: &crate::theme::Theme) -> Vec<Packet> {
     let index = |id: &str| model.nodes.iter().position(|n| n.id == id);
     let mut out = Vec::new();
     for e in &model.edges {
@@ -453,16 +456,22 @@ fn packets(model: &FlowModel, laid: &GraphLayout) -> Vec<Packet> {
         for to in targets.into_iter().filter(|&to| to != from) {
             if let (Some(a), Some(b)) = (laid.rects.get(from), laid.rects.get(to)) {
                 let (pa, pb) = anchors(*a, *b);
-                out.push((pa, pb, t, kind_color(kind)));
+                out.push((pa, pb, t, kind_color(kind, theme)));
             }
         }
     }
     out
 }
 
-fn draw_links(f: &mut TuiFrame, area: Rect, model: &FlowModel, laid: &GraphLayout) {
+fn draw_links(
+    f: &mut TuiFrame,
+    area: Rect,
+    model: &FlowModel,
+    laid: &GraphLayout,
+    theme: &crate::theme::Theme,
+) {
     let index = |id: &str| model.nodes.iter().position(|n| n.id == id);
-    let in_flight = packets(model, laid);
+    let in_flight = packets(model, laid, theme);
     let canvas = Canvas::default()
         .marker(Marker::Braille)
         .x_bounds([0.0, f64::from(area.width)])
@@ -476,7 +485,7 @@ fn draw_links(f: &mut TuiFrame, area: Rect, model: &FlowModel, laid: &GraphLayou
                     continue;
                 };
                 let (a, b) = anchors(*p, *c);
-                draw_orthogonal(ctx, area, a, b, Color::DarkGray, false);
+                draw_orthogonal(ctx, area, a, b, theme.muted, false);
             }
             for e in &model.edges {
                 let Some(from) = index(&e.from).and_then(|i| laid.rects.get(i)) else {
@@ -494,12 +503,12 @@ fn draw_links(f: &mut TuiFrame, area: Rect, model: &FlowModel, laid: &GraphLayou
                 let (a, b) = anchors(*from, *to);
                 match e.kind {
                     FlowEdgeKind::BlockedBy { .. } => {
-                        draw_orthogonal(ctx, area, a, b, Color::Red, true);
+                        draw_orthogonal(ctx, area, a, b, theme.error, true);
                     }
                     FlowEdgeKind::Message(kind) => {
                         let hot = model.now_ms.saturating_sub(e.last_ts) < HOT_EDGE_MS;
                         if hot {
-                            draw_orthogonal(ctx, area, a, b, kind_color(kind), false);
+                            draw_orthogonal(ctx, area, a, b, kind_color(kind, theme), false);
                         }
                     }
                 }
@@ -531,23 +540,35 @@ fn draw_links(f: &mut TuiFrame, area: Rect, model: &FlowModel, laid: &GraphLayou
 }
 
 /// Border color for a node at `now_ms`: busy breathes, waiting blinks.
-fn border_style(status: SessionStatus, now_ms: u64) -> Style {
+fn border_style(status: SessionStatus, now_ms: u64, theme: &crate::theme::Theme) -> Style {
     match status {
         SessionStatus::Busy => {
             let phase = (now_ms / 120) as usize % BREATH.len();
-            let idx = BREATH.get(phase).copied().unwrap_or(22);
-            Style::default().fg(Color::Indexed(idx))
+            let bright = BREATH.get(phase).copied().unwrap_or(22) >= 40;
+            let style = Style::default().fg(theme.success);
+            if bright {
+                style.add_modifier(Modifier::BOLD)
+            } else {
+                style.add_modifier(Modifier::DIM)
+            }
         }
         SessionStatus::WaitingApproval if (now_ms / 500).is_multiple_of(2) => {
-            Style::default().fg(Color::Yellow)
+            Style::default().fg(theme.warn)
         }
-        SessionStatus::WaitingApproval => Style::default().fg(Color::DarkGray),
-        other => Style::default().fg(status_style(other).fg.unwrap_or(Color::Gray)),
+        SessionStatus::WaitingApproval => Style::default().fg(theme.muted),
+        other => Style::default().fg(status_style(other, theme).fg.unwrap_or(theme.label)),
     }
 }
 
-fn draw_box(f: &mut TuiFrame, r: Rect, node: &FlowNode, selected: bool, now_ms: u64) {
-    let mut style = border_style(node.status, now_ms);
+fn draw_box(
+    f: &mut TuiFrame,
+    r: Rect,
+    node: &FlowNode,
+    selected: bool,
+    now_ms: u64,
+    theme: &crate::theme::Theme,
+) {
+    let mut style = border_style(node.status, now_ms, theme);
     let border = if selected {
         style = style.add_modifier(Modifier::BOLD);
         BorderType::Double
@@ -562,15 +583,15 @@ fn draw_box(f: &mut TuiFrame, r: Rect, node: &FlowNode, selected: bool, now_ms: 
     let label = truncate(&format!("{} {}", node.status.glyph(), node.label), inner_w);
     let badge = truncate(&box_badges(node), inner_w);
     let label_style = if selected {
-        status_style(node.status).add_modifier(Modifier::BOLD)
+        status_style(node.status, theme).add_modifier(Modifier::BOLD)
     } else {
-        status_style(node.status)
+        status_style(node.status, theme)
     };
     f.render_widget(Clear, r);
     f.render_widget(
         Paragraph::new(vec![
             Line::styled(label, label_style),
-            Line::styled(badge, Style::default().fg(Color::Yellow)),
+            Line::styled(badge, Style::default().fg(theme.warn)),
         ])
         .block(block),
         r,
@@ -627,7 +648,7 @@ mod tests {
     fn render(m: &FlowModel, w: u16, h: u16) -> (bool, String) {
         let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
         let mut drawn = false;
-        term.draw(|f| drawn = draw_flow_graph(f, f.area(), m, 0))
+        term.draw(|f| drawn = draw_flow_graph(f, f.area(), m, 0, &crate::theme::Theme::default()))
             .unwrap();
         let text = term
             .backend()
@@ -712,13 +733,17 @@ mod tests {
             now,
         );
         let laid = layout(&m.nodes, Rect::new(0, 1, 80, 18)).unwrap();
-        assert_eq!(packets(&m, &laid).len(), 2);
+        assert_eq!(packets(&m, &laid, &crate::theme::Theme::default()).len(), 2);
     }
 
     #[test]
     fn busy_border_breathes_over_time() {
-        let a = border_style(SessionStatus::Busy, 0);
-        let b = border_style(SessionStatus::Busy, 120 * 4);
+        let a = border_style(SessionStatus::Busy, 0, &crate::theme::Theme::default());
+        let b = border_style(
+            SessionStatus::Busy,
+            120 * 4,
+            &crate::theme::Theme::default(),
+        );
         assert_ne!(a, b);
     }
 

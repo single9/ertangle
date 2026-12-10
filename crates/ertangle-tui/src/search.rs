@@ -224,17 +224,21 @@ pub(crate) fn mark(app: &App, idx: usize) -> Option<bool> {
 }
 
 /// Background color for matching lines; the current match uses a brighter highlight.
-pub(crate) fn mark_style(current: bool) -> Style {
+pub(crate) fn mark_style(current: bool, theme: &crate::theme::Theme) -> Style {
     if current {
-        Style::default().fg(Color::Black).bg(Color::Yellow)
+        Style::default().fg(theme.surface).bg(theme.warn)
     } else {
-        Style::default().bg(Color::Rgb(70, 70, 120))
+        Style::default().bg(theme.surface)
     }
 }
 
 /// Apply match background highlight to the entire line.
-pub(crate) fn highlight(line: &Line<'static>, current: bool) -> Line<'static> {
-    let style = mark_style(current);
+pub(crate) fn highlight(
+    line: &Line<'static>,
+    current: bool,
+    theme: &crate::theme::Theme,
+) -> Line<'static> {
+    let style = mark_style(current, theme);
     let mut out = line.clone();
     for span in &mut out.spans {
         span.style = span.style.patch(style);

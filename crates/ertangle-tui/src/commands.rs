@@ -421,6 +421,10 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
         ertangle_core::tr_noop!("[文字]  在逐字稿或 diff 裡搜尋畫面上顯示的內容 (同 f)"),
     ),
     ("layout", ertangle_core::tr_noop!("[three|two|tabs|auto]  切換版面")),
+    (
+        "theme",
+        ertangle_core::tr_noop!("[name]  顯示或切換 TUI 主題 (設定面板可即時預覽)"),
+    ),
     ("raw", ertangle_core::tr_noop!("原始文字／Markdown 切換")),
     ("thoughts", ertangle_core::tr_noop!("顯示／隱藏思考")),
     ("tools", ertangle_core::tr_noop!("展開／摺疊工具呼叫")),
@@ -986,6 +990,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                 app.status = tr!("用法：/layout three|two|tabs|auto");
             }
         }
+        "theme" => theme_command(app, rest),
         "prune" => {
             let project = app.scope_here.then(|| app.home_project.clone());
             send(writer, &Request::Prune { project })?;
@@ -2143,6 +2148,12 @@ pub(crate) fn arg_candidates(app: &App, input: &str) -> Option<(String, Vec<(Str
         "remotes" if !words.iter().any(|w| matches!(*w, "--save" | "-s")) => {
             vec![("--save".into(), tr!("同時寫入設定檔 (否則僅本次執行)"))]
         }
+        "theme" => {
+            crate::theme::available_themes(ertangle_daemon::config::Config::themes_dir().as_deref())
+                .into_iter()
+                .map(|name| (name.clone(), tr!("主題 {name}", name = name)))
+                .collect()
+        }
         "project" if words.len() == 1 => path_candidates(cur),
         "export" => path_candidates(cur),
         _ if words.is_empty() => subcommand_candidates(verb),
@@ -2165,6 +2176,30 @@ pub(crate) fn arg_candidates(app: &App, input: &str) -> Option<(String, Vec<(Str
             .collect()
     };
     Some((cur.to_string(), out))
+}
+
+/// `:theme` — list available themes or apply/persist one by name.
+fn theme_command(app: &mut App, rest: &str) {
+    let name = rest.trim();
+    let available =
+        crate::theme::available_themes(ertangle_daemon::config::Config::themes_dir().as_deref());
+    if name.is_empty() {
+        app.status = tr!(
+            "目前主題：{current} · 可用：{available}",
+            current = app.theme_name,
+            available = available.join(", ")
+        );
+        return;
+    }
+    if !available.iter().any(|candidate| candidate == name) {
+        app.status = tr!(
+            "未知的主題：{name} (可用：{available})",
+            name = name,
+            available = available.join(", ")
+        );
+        return;
+    }
+    app.set_theme(name);
 }
 
 /// Percent-encode URL query values (keeps only unreserved characters).

@@ -52,9 +52,10 @@ pub(crate) enum Item {
     SandboxMode,
     SandboxNetwork,
     Language,
+    Theme,
 }
 
-pub(crate) const ITEMS: [Item; 39] = [
+pub(crate) const ITEMS: [Item; 40] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -94,6 +95,7 @@ pub(crate) const ITEMS: [Item; 39] = [
     Item::SandboxMode,
     Item::SandboxNetwork,
     Item::Language,
+    Item::Theme,
 ];
 
 const AGENTS: [&str; 5] = ["opencode", "claude", "codex", "antigravity", "copilot"];
@@ -135,6 +137,11 @@ pub(crate) struct Settings {
     pub project_root: std::path::PathBuf,
     pub local_cfg: Config,
     pub cfg: Config,
+    /// Theme in effect when the panel opened; `Esc` restores it after live previews.
+    saved_theme: crate::theme::Theme,
+    saved_theme_name: String,
+    /// Theme currently previewed but not yet persisted (T159).
+    preview_theme: Option<String>,
 }
 
 pub(crate) fn config_path() -> std::path::PathBuf {
@@ -164,6 +171,9 @@ pub(crate) fn open(app: &mut App) {
         project_root,
         local_cfg,
         cfg: Config::load_file(&config_path()),
+        saved_theme: app.theme.clone(),
+        saved_theme_name: app.theme_name.clone(),
+        preview_theme: None,
     };
     let target_agent = s.agent.clone();
     s.fetch_models_for(&target_agent);
@@ -267,7 +277,8 @@ impl Item {
             | Item::KeepAwake
             | Item::SandboxMode
             | Item::SandboxNetwork
-            | Item::Language => 3,
+            | Item::Language
+            | Item::Theme => 3,
         }
     }
 
@@ -348,6 +359,7 @@ impl Item {
             Item::SandboxMode => tr!("外層沙箱模式 (OS Sandbox)"),
             Item::SandboxNetwork => tr!("沙箱內允許網路存取"),
             Item::Language => tr!("介面語言"),
+            Item::Theme => tr!("主題 (Theme)"),
         }
     }
 
@@ -433,6 +445,11 @@ impl Item {
             Item::SandboxMode => c.sandbox.mode().id().to_string(),
             Item::SandboxNetwork => on_off(c.sandbox.allow_network()),
             Item::Language => c.tui.language.clone().unwrap_or_default(),
+            Item::Theme => c
+                .tui
+                .theme
+                .clone()
+                .unwrap_or_else(|| crate::theme::DEFAULT_THEME_NAME.to_string()),
         }
     }
 
@@ -596,6 +613,12 @@ impl Item {
                 );
                 v
             }
+            Item::Theme => crate::theme::available_themes(
+                ertangle_daemon::config::Config::themes_dir().as_deref(),
+            )
+            .into_iter()
+            .map(|name| pair(&name, &name))
+            .collect(),
         };
         // Include values hand-written in config.toml that are not in the list so switching doesn't overwrite them irreversibly.
         let cur = self.current(s);
@@ -678,6 +701,9 @@ impl Item {
             ),
             Item::SandboxNetwork => tr!("控制外層沙箱內是否允許連網 (預設開啟，雲端模型 API 需要網路；關閉會停用網路存取)。"),
             Item::Language => tr!("切換 TUI 顯示語言 (繁體中文 / English / 自動偵測)，變更立即生效。"),
+            Item::Theme => tr!(
+                "切換 TUI 主題 (全域限定)；上下瀏覽即時預覽，Enter 儲存，Esc 還原。"
+            ),
         }
     }
 
@@ -716,6 +742,7 @@ impl Item {
                 | Item::SandboxMode
                 | Item::SandboxNetwork
                 | Item::Language
+                | Item::Theme
         )
     }
 
@@ -768,7 +795,8 @@ impl Item {
             | Item::KeepAwake
             | Item::SandboxMode
             | Item::SandboxNetwork
-            | Item::Language => false,
+            | Item::Language
+            | Item::Theme => false,
         }
     }
 
@@ -806,6 +834,7 @@ impl Item {
             Item::SandboxMode => (&["sandbox"], "mode"),
             Item::SandboxNetwork => (&["sandbox"], "allow_network"),
             Item::Language => (&["tui"], "language"),
+            Item::Theme => (&["tui"], "theme"),
             Item::ListenAllowPublic => (&["listen"], "allow_public"),
             Item::TargetAgent
             | Item::WebCompanion
@@ -869,19 +898,35 @@ fn sandbox_host_status() -> String {
 
 /// Cycle the current row to the next (`dir = 1`) or previous (`-1`) value and write to config.
 fn cycle(app: &mut App, writer: Option<&mut HostRouter>, dir: isize) {
-    let Some(s) = app.settings.as_mut() else {
-        return;
+    let (item, value) = {
+        let Some(s) = app.settings.as_ref() else {
+            return;
+        };
+        let Some(&item) = ITEMS.get(s.cursor) else {
+            return;
+        };
+        let choices = item.choices(s);
+        if choices.is_empty() {
+            return;
+        }
+        let cur = item.current(s);
+        let idx = choices.iter().position(|(v, _)| *v == cur).unwrap_or(0) as isize;
+        let next = (idx + dir).rem_euclid(choices.len() as isize) as usize;
+        let value = choices
+            .get(next)
+            .map_or_else(String::new, |(v, _)| v.clone());
+        (item, value)
     };
-    let Some(&item) = ITEMS.get(s.cursor) else {
+    if item == Item::Theme {
+        // Live preview only; `Enter` persists and `Esc` restores the saved theme.
+        app.preview_theme(&value);
+        if let Some(s) = app.settings.as_mut() {
+            s.preview_theme = Some(value.clone());
+            s.cfg.tui.theme = Some(value.clone());
+        }
+        app.status = tr!("預覽主題 {value} (Enter 儲存，Esc 還原)", value = value);
         return;
-    };
-    let choices = item.choices(s);
-    let cur = item.current(s);
-    let idx = choices.iter().position(|(v, _)| *v == cur).unwrap_or(0) as isize;
-    let next = (idx + dir).rem_euclid(choices.len() as isize) as usize;
-    let value = choices
-        .get(next)
-        .map_or_else(String::new, |(v, _)| v.clone());
+    }
     apply_value(app, writer, value);
 }
 
@@ -935,10 +980,24 @@ fn listen_needs_allow_public(addr: &str) -> bool {
 
 /// Set the currently selected item to `value` and write to config.
 fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
-    let Some(s) = app.settings.as_mut() else {
+    let item = app
+        .settings
+        .as_ref()
+        .and_then(|s| ITEMS.get(s.cursor).copied());
+    let Some(item) = item else {
         return;
     };
-    let Some(&item) = ITEMS.get(s.cursor) else {
+    if item == Item::Theme {
+        app.set_theme(&value);
+        if let Some(s) = app.settings.as_mut() {
+            s.reload_configs();
+            s.saved_theme = app.theme.clone();
+            s.saved_theme_name = app.theme_name.clone();
+            s.preview_theme = None;
+        }
+        return;
+    }
+    let Some(s) = app.settings.as_mut() else {
         return;
     };
     if item == Item::TargetAgent {
@@ -1134,6 +1193,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::SandboxMode => (&["sandbox"], "mode"),
         Item::SandboxNetwork => (&["sandbox"], "allow_network"),
         Item::Language => (&["tui"], "language"),
+        Item::Theme => return,
         Item::Model => (&["agents", ""], "model"),
         Item::Effort => (&["agents", ""], "effort"),
         Item::TargetAgent => return,
@@ -1252,34 +1312,69 @@ impl Settings {
 }
 
 fn handle_sub_key(app: &mut App, writer: Option<&mut HostRouter>, key: KeyEvent) {
-    let Some(s) = app.settings.as_mut() else {
+    let item = app
+        .settings
+        .as_ref()
+        .and_then(|s| ITEMS.get(s.cursor).copied());
+    let Some(item) = item else {
         return;
     };
-    let n = s.sub_visible().len();
-    let Some(sub) = s.sub.as_mut() else { return };
-    match key.code {
-        KeyCode::Esc => s.sub = None,
-        KeyCode::Down => sub.cursor = (sub.cursor + 1).min(n.saturating_sub(1)),
-        KeyCode::Up => sub.cursor = sub.cursor.saturating_sub(1),
-        KeyCode::PageDown => sub.cursor = (sub.cursor + 10).min(n.saturating_sub(1)),
-        KeyCode::PageUp => sub.cursor = sub.cursor.saturating_sub(10),
-        KeyCode::Backspace => {
-            sub.filter.pop();
-            sub.cursor = 0;
-        }
-        KeyCode::Char(c) => {
-            sub.filter.push(c);
-            sub.cursor = 0;
-        }
-        KeyCode::Enter => {
-            let cursor = sub.cursor;
-            let pick = s.sub_visible().get(cursor).map(|(v, _)| v.clone());
-            s.sub = None;
-            if let Some(v) = pick {
-                apply_value(app, writer, v);
+    // Theme preview follows the highlighted row so users see the palette before committing.
+    let mut preview: Option<String> = None;
+    {
+        let Some(s) = app.settings.as_mut() else {
+            return;
+        };
+        let n = s.sub_visible().len();
+        let Some(sub) = s.sub.as_mut() else { return };
+        match key.code {
+            KeyCode::Esc => {
+                s.sub = None;
+                if item == Item::Theme {
+                    app.theme = s.saved_theme.clone();
+                    app.theme_name = s.saved_theme_name.clone();
+                    s.preview_theme = None;
+                    s.cfg.tui.theme = Some(s.saved_theme_name.clone());
+                    app.status = tr!("已還原原本的主題");
+                }
+                return;
             }
+            KeyCode::Down => sub.cursor = (sub.cursor + 1).min(n.saturating_sub(1)),
+            KeyCode::Up => sub.cursor = sub.cursor.saturating_sub(1),
+            KeyCode::PageDown => sub.cursor = (sub.cursor + 10).min(n.saturating_sub(1)),
+            KeyCode::PageUp => sub.cursor = sub.cursor.saturating_sub(10),
+            KeyCode::Backspace => {
+                sub.filter.pop();
+                sub.cursor = 0;
+            }
+            KeyCode::Char(c) => {
+                sub.filter.push(c);
+                sub.cursor = 0;
+            }
+            KeyCode::Enter => {
+                let cursor = sub.cursor;
+                let pick = s.sub_visible().get(cursor).map(|(v, _)| v.clone());
+                s.sub = None;
+                if let Some(v) = pick {
+                    apply_value(app, writer, v);
+                }
+                return;
+            }
+            _ => {}
         }
-        _ => {}
+        if item == Item::Theme {
+            preview = s
+                .sub_visible()
+                .get(s.sub.as_ref().map_or(0, |sub| sub.cursor))
+                .map(|(v, _)| v.clone());
+        }
+    }
+    if let Some(value) = preview {
+        app.preview_theme(&value);
+        if let Some(s) = app.settings.as_mut() {
+            s.preview_theme = Some(value.clone());
+            s.cfg.tui.theme = Some(value.clone());
+        }
     }
 }
 
@@ -1345,6 +1440,12 @@ pub(crate) fn handle_key(app: &mut App, writer: Option<&mut HostRouter>, key: Ke
     }
     match key.code {
         KeyCode::Esc | KeyCode::Char('q') => {
+            if let Some(s) = app.settings.as_mut() {
+                if s.preview_theme.take().is_some() {
+                    app.theme = s.saved_theme.clone();
+                    app.theme_name = s.saved_theme_name.clone();
+                }
+            }
             app.mode = Mode::Normal;
             app.settings = None;
         }
@@ -1360,13 +1461,21 @@ pub(crate) fn handle_key(app: &mut App, writer: Option<&mut HostRouter>, key: Ke
         }
         // Toggle switches directly; open a picker list for other items (lists are too long for Left/Right cycling).
         KeyCode::Char(' ') | KeyCode::Enter => {
-            let toggle = app
+            let item = app
                 .settings
                 .as_ref()
-                .and_then(|s| ITEMS.get(s.cursor))
-                .is_some_and(|item| item.is_toggle());
+                .and_then(|s| ITEMS.get(s.cursor).copied());
+            let toggle = item.is_some_and(|item| item.is_toggle());
             if toggle {
                 cycle(app, writer, 1)
+            } else if item == Some(Item::Theme) {
+                // Right/Left cycles preview a theme; `Enter` commits the preview.
+                let preview = app.settings.as_ref().and_then(|s| s.preview_theme.clone());
+                if let Some(value) = preview {
+                    apply_value(app, writer, value);
+                } else {
+                    open_sub(app);
+                }
             } else {
                 open_sub(app)
             }
@@ -1451,6 +1560,9 @@ mod tests {
             project_root: std::path::PathBuf::from("/tmp"),
             local_cfg: Config::default(),
             cfg,
+            saved_theme: crate::theme::Theme::default(),
+            saved_theme_name: crate::theme::DEFAULT_THEME_NAME.to_string(),
+            preview_theme: None,
         }
     }
 

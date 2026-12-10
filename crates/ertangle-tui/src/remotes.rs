@@ -448,25 +448,20 @@ pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
     }
 }
 
-/// Panel background: a dark slate instead of pure black, so the panel stands out from the terminal.
-const PANEL_BG: Color = Color::Rgb(26, 30, 42);
-/// Background of the selected host row.
-const SELECTED_BG: Color = Color::Rgb(52, 62, 92);
-
 /// Short status label and color for a host row.
-fn status_label(host: &crate::app::HostData) -> (String, Color) {
+fn status_label(host: &crate::app::HostData, theme: &crate::theme::Theme) -> (String, Color) {
     match &host.status {
-        HostStatus::Connected => (tr!("已連線"), Color::Green),
-        HostStatus::Disconnected => (tr!("未連線"), Color::DarkGray),
+        HostStatus::Connected => (tr!("已連線"), theme.success),
+        HostStatus::Disconnected => (tr!("未連線"), theme.muted),
         HostStatus::Reconnecting(_) => match host.next_retry {
             Some(at) => {
                 let secs = at
                     .saturating_duration_since(std::time::Instant::now())
                     .as_secs()
                     .saturating_add(1);
-                (tr!("{secs} 秒後重試", secs = secs), Color::Yellow)
+                (tr!("{secs} 秒後重試", secs = secs), theme.warn)
             }
-            None => (tr!("連線中"), Color::Yellow),
+            None => (tr!("連線中"), theme.warn),
         },
     }
 }
@@ -487,23 +482,23 @@ fn host_lines(app: &App, cursor: usize, inner_w: usize) -> (Vec<Line<'static>>, 
             pad(&tr!("狀態"), 16),
             tr!("Session 數")
         ),
-        Style::default().fg(Color::Gray),
+        Style::default().fg(app.theme.label),
     ));
     for (idx, (name, host)) in app.hosts.iter().enumerate() {
         let sel = idx == cursor;
         let base = if sel {
             Style::default()
-                .bg(SELECTED_BG)
+                .bg(app.theme.surface)
                 .add_modifier(Modifier::BOLD)
         } else {
             Style::default()
         };
         offsets.push(lines.len());
-        let (label, color) = status_label(host);
+        let (label, color) = status_label(host, &app.theme);
         let addr = host.addr.clone().unwrap_or_else(|| tr!("(本機)"));
         lines.push(Line::from(vec![
             Span::styled(if sel { "▶ " } else { "  " }, base),
-            Span::styled(pad(name, 16), base.fg(Color::White)),
+            Span::styled(pad(name, 16), base.fg(app.theme.title)),
             Span::styled(pad(&addr, 24), base),
             Span::styled(pad(&label, 16), base.fg(color)),
             Span::styled(host.state.sessions.len().to_string(), base),
@@ -513,19 +508,19 @@ fn host_lines(app: &App, cursor: usize, inner_w: usize) -> (Vec<Line<'static>>, 
                 crate::ps::truncate_str(&tr!("錯誤：{err}", err = err), inner_w.saturating_sub(4));
             lines.push(Line::styled(
                 format!("    {text}"),
-                Style::default().fg(Color::Red),
+                Style::default().fg(app.theme.error),
             ));
         }
     }
     (lines, offsets)
 }
 
-fn form_lines(form: &AddRemoteForm) -> Vec<Line<'static>> {
+fn form_lines(form: &AddRemoteForm, theme: &crate::theme::Theme) -> Vec<Line<'static>> {
     let row = |label: String, value: &str, field: FormField| {
         let focused = form.field == field;
         let style = if focused {
             Style::default()
-                .fg(Color::Cyan)
+                .fg(theme.accent)
                 .add_modifier(Modifier::BOLD)
         } else {
             Style::default()
@@ -544,9 +539,7 @@ fn form_lines(form: &AddRemoteForm) -> Vec<Line<'static>> {
             } else {
                 tr!(" ─── 新增遠端主機 (Enter 僅限本次執行；Ctrl+S 寫入設定檔) ───")
             },
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(theme.warn).add_modifier(Modifier::BOLD),
         ),
         row(tr!("名稱"), &form.name, FormField::Name),
         row(tr!("位址"), &form.addr, FormField::Addr),
@@ -566,7 +559,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
     let form_start = lines.len();
     let hint = match &panel.form {
         Some(form) => {
-            lines.extend(form_lines(form));
+            lines.extend(form_lines(form, &app.theme));
             tr!(" Tab/↑↓ 切換欄位 · Enter 暫時新增 · Ctrl+S 新增並儲存 · Esc 取消")
         }
         None => {
@@ -574,7 +567,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
         }
     };
     lines.push(Line::raw(""));
-    lines.push(Line::styled(hint, Style::default().fg(Color::Gray)));
+    lines.push(Line::styled(hint, Style::default().fg(app.theme.label)));
 
     let rows = u16::try_from(lines.len())
         .unwrap_or(u16::MAX)
@@ -603,11 +596,11 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
     f.render_widget(ratatui::widgets::Clear, area);
     f.render_widget(
         Paragraph::new(lines)
-            .style(Style::default().bg(PANEL_BG))
+            .style(Style::default().bg(app.theme.surface))
             .block(
                 Block::default()
                     .borders(Borders::ALL)
-                    .border_style(Style::default().fg(Color::Cyan))
+                    .border_style(Style::default().fg(app.theme.accent))
                     .title(tr!(" 遠端主機 ")),
             ),
         area,

@@ -359,6 +359,12 @@ pub(crate) struct GridCellCache {
 pub(crate) const QUESTION_ARM_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
 
 pub(crate) struct App {
+    /// Active semantic color theme (T159).
+    pub(crate) theme: crate::theme::Theme,
+    /// Name of the active theme (used by `:theme` and settings).
+    pub(crate) theme_name: String,
+    /// `[tui.theme_colors]` overrides applied on top of every selected theme.
+    pub(crate) theme_overrides: BTreeMap<String, String>,
     pub(crate) state: State,
     /// Multi-host state snapshots (keyed by host name).
     pub(crate) hosts: BTreeMap<String, HostData>,
@@ -610,6 +616,21 @@ impl App {
             .unwrap_or(SidebarMode::Scope);
         let active_project = resolve_active_project(initial_project.as_deref(), &cwd);
         let home_proj = active_project.to_string_lossy().to_string();
+        let themes_dir = ertangle_daemon::config::Config::themes_dir();
+        let theme = crate::theme::Theme::resolve(
+            cfg.tui.theme.as_deref(),
+            &cfg.tui.theme_colors,
+            themes_dir.as_deref(),
+        );
+        let theme_name = cfg
+            .tui
+            .theme
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(crate::theme::DEFAULT_THEME_NAME)
+            .to_string();
+        let theme_overrides = cfg.tui.theme_colors.clone();
         let initial_scope = (!home_proj.is_empty())
             .then(|| resolve_logical_project("local", &home_proj, &BTreeMap::new()));
 
@@ -627,6 +648,9 @@ impl App {
         let collapsed_hosts: BTreeSet<String> =
             hosts.keys().filter(|n| *n != "local").cloned().collect();
         App {
+            theme,
+            theme_name,
+            theme_overrides,
             state: State::new(),
             hosts,
             active_host: "local".into(),
@@ -769,6 +793,37 @@ impl App {
             pending_select: None,
             branch_cache: BranchCache::default(),
             should_quit: false,
+        }
+    }
+
+    /// Resolve `name` (built-in preset or `themes/<name>.toml`) and apply it visually without writing config.
+    pub(crate) fn preview_theme(&mut self, name: &str) {
+        let themes_dir = ertangle_daemon::config::Config::themes_dir();
+        self.theme =
+            crate::theme::Theme::resolve(Some(name), &self.theme_overrides, themes_dir.as_deref());
+        self.theme_name = name.to_string();
+    }
+
+    /// Apply `name` and persist it to the global `config.toml` (when that file exists).
+    pub(crate) fn set_theme(&mut self, name: &str) {
+        self.preview_theme(name);
+        let path = self.global_config_path.clone();
+        if !path.exists() {
+            self.status = tr!(
+                "已套用主題 {name} (未寫入設定，找不到 config.toml)",
+                name = name
+            );
+            return;
+        }
+        match ertangle_daemon::config::Config::set_tui_theme(&path, name) {
+            Ok(()) => {
+                self.status = tr!(
+                    "已套用主題 {name} 並儲存至 {path}",
+                    name = name,
+                    path = path.display()
+                )
+            }
+            Err(e) => self.status = tr!("套用主題失敗：{e}", e = e),
         }
     }
 
@@ -3556,24 +3611,12 @@ pub(crate) fn project_name(root: &str, all_roots: &[&str]) -> String {
     }
 }
 
-/// Project badge color: deterministic per project.
-pub(crate) fn project_color(root: &str) -> ratatui::style::Color {
-    use ratatui::style::Color;
-    const PALETTE: [Color; 6] = [
-        Color::LightBlue,
-        Color::LightMagenta,
-        Color::LightGreen,
-        Color::LightYellow,
-        Color::LightCyan,
-        Color::LightRed,
-    ];
+/// Stable palette index for a project root; pair with [`crate::theme::Theme::project_color`].
+pub(crate) fn project_color_index(root: &str) -> usize {
     let h = root
         .bytes()
         .fold(5381u32, |h, b| h.wrapping_mul(33).wrapping_add(b as u32));
-    PALETTE
-        .get(h as usize % PALETTE.len())
-        .copied()
-        .unwrap_or(Color::LightBlue)
+    h as usize
 }
 
 /// Toggles the Flow view, remembering the view to return to (T76).

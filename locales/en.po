@@ -3015,6 +3015,18 @@ msgid "已連線 daemon"
 msgstr "Connected to daemon"
 
 #: crates/ertangle-tui/src/app.rs
+msgid "已套用主題 {name} (未寫入設定，找不到 config.toml)"
+msgstr "Applied theme {name} (not saved: config.toml not found)"
+
+#: crates/ertangle-tui/src/app.rs
+msgid "已套用主題 {name} 並儲存至 {path}"
+msgstr "Applied theme {name} and saved to {path}"
+
+#: crates/ertangle-tui/src/app.rs
+msgid "套用主題失敗：{e}"
+msgstr "Failed to apply theme: {e}"
+
+#: crates/ertangle-tui/src/app.rs
 msgid "專案 {name}：Enter 摺疊/展開 · n 在此專案啟動"
 msgstr "Project {name}: Enter fold/unfold · n spawn here"
 
@@ -3447,6 +3459,10 @@ msgstr "[text]  Search the visible transcript or diff (same as f)"
 #: crates/ertangle-tui/src/commands.rs
 msgid "[three|two|tabs|auto]  切換版面"
 msgstr "[three|two|tabs|auto]  Switch layout"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "[name]  顯示或切換 TUI 主題 (設定面板可即時預覽)"
+msgstr "[name]  Show or switch the TUI theme (live preview in Settings)"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "原始文字／Markdown 切換"
@@ -4096,6 +4112,18 @@ msgstr "Common port"
 #: crates/ertangle-tui/src/commands.rs
 msgid "同時寫入設定檔 (否則僅本次執行)"
 msgstr "Also write to the config (otherwise this run only)"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "主題 {name}"
+msgstr "Theme {name}"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "目前主題：{current} · 可用：{available}"
+msgstr "Current theme: {current} · Available: {available}"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "未知的主題：{name} (可用：{available})"
+msgstr "Unknown theme: {name} (available: {available})"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "用法：:skill [install|uninstall|show] [claude|agents|codex|opencode|all]... [global|project]"
@@ -4892,6 +4920,10 @@ msgstr "Switch project scope (here|all); :project open [path] opens or searches 
 #: crates/ertangle-tui/src/help.rs
 msgid "切換多主機側欄模式 (scope|hosts)"
 msgstr "Switch multi-host sidebar mode (scope|hosts)"
+
+#: crates/ertangle-tui/src/help.rs
+msgid "不帶參數列出目前與可用主題；:theme <名稱> 切換並寫入全域設定 (支援 Tab 完成)"
+msgstr "With no argument, list the current and available themes; :theme <name> switches and saves to the global config (Tab completion supported)"
 
 #: crates/ertangle-tui/src/help.rs
 msgid "移除選取的 session／清除所有已結束的 session (含 worktree)"
@@ -6116,6 +6148,10 @@ msgid "介面語言"
 msgstr "Language"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "主題 (Theme)"
+msgstr "Theme"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "未設定"
 msgstr "Not set"
 
@@ -6376,6 +6412,10 @@ msgid "切換 TUI 顯示語言 (繁體中文 / English / 自動偵測)，變更�
 msgstr "Switch TUI display language (Traditional Chinese / English / Auto); applies immediately."
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "切換 TUI 主題 (全域限定)；上下瀏覽即時預覽，Enter 儲存，Esc 還原。"
+msgstr "Switch the TUI theme (global only); Up/Down previews live, Enter saves, Esc reverts."
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "未設定 (agent 自己的預設)"
 msgstr "Not set (agent default)"
 
@@ -6394,6 +6434,10 @@ msgstr "sandbox-exec available"
 #: crates/ertangle-tui/src/settings.rs
 msgid "此作業系統不支援"
 msgstr "unsupported on this OS"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "預覽主題 {value} (Enter 儲存，Esc 還原)"
+msgstr "Previewing theme {value} (Enter saves, Esc reverts)"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已關閉遠端監聽並儲存至 {path} (重啟 daemon 後生效)"
@@ -6454,6 +6498,10 @@ msgstr "Failed to load translation: {e}"
 #: crates/ertangle-tui/src/settings.rs
 msgid "自訂：{value}"
 msgstr "Custom: {value}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已還原原本的主題"
+msgstr "Restored the previous theme"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已切換至全域設定 (config.toml)"

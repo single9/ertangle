@@ -173,14 +173,14 @@ impl FilePreview {
     }
 
     /// Ensure rendered Markdown lines are cached for `width`.
-    fn ensure_rendered(&mut self, width: u16) -> &[Line<'static>] {
+    fn ensure_rendered(&mut self, width: u16, theme: &crate::theme::Theme) -> &[Line<'static>] {
         let needs_rebuild = self
             .rendered_cache
             .as_ref()
             .is_none_or(|(cached_w, _)| *cached_w != width);
         if needs_rebuild {
             let wrap_w = usize::from(width.max(10));
-            let rendered = crate::markdown::Renderer::new().render(&self.lines, wrap_w);
+            let rendered = crate::markdown::Renderer::with_theme(theme).render(&self.lines, wrap_w);
             self.rendered_cache = Some((width, rendered));
         }
         self.rendered_cache
@@ -490,7 +490,7 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::Cyan))
+        .border_style(Style::default().fg(app.theme.accent))
         .title(format!(
             " {}{}{}{} ",
             preview.display_title, range_badge, mode_badge, trunc_badge
@@ -519,7 +519,7 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
     if preview.is_rendered_markdown && !preview.is_binary && !preview.lines.is_empty() {
         // Reserve 3 columns for left padding and scrollbar.
         let md_width = body_area.width.saturating_sub(3).max(10);
-        let _ = preview.ensure_rendered(md_width);
+        let _ = preview.ensure_rendered(md_width, &app.theme);
     }
     let total_lines = preview.total_display_lines();
     let max_scroll = total_lines.saturating_sub(1);
@@ -535,11 +535,11 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
     let header_line = Line::from(vec![
         Span::styled(
             format!(" {} ", preview.path.display()),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(app.theme.muted),
         ),
         Span::styled(
             format!("({})  {}%", format_size(preview.file_size), pct),
-            Style::default().fg(Color::Gray),
+            Style::default().fg(app.theme.label),
         ),
     ]);
     f.render_widget(Paragraph::new(header_line), header_area);
@@ -550,7 +550,7 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
             Line::from(Span::styled(
                 format!("  {}", tr!("二進位檔案無法預覽")),
                 Style::default()
-                    .fg(Color::Yellow)
+                    .fg(app.theme.warn)
                     .add_modifier(Modifier::BOLD),
             )),
             Line::raw(""),
@@ -563,7 +563,7 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
             Line::raw(""),
             Line::from(Span::styled(
                 format!("  {}", tr!("按 y 複製路徑，或按 o 嘗試以外部程式開啟")),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(app.theme.muted),
             )),
         ];
         f.render_widget(Paragraph::new(info), body_area);
@@ -571,7 +571,7 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
         f.render_widget(
             Paragraph::new(Span::styled(
                 format!("  {}", tr!("(空白檔案)")),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(app.theme.muted),
             )),
             body_area,
         );
@@ -580,7 +580,7 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
         let md_width = body_area.width.saturating_sub(3).max(10);
         let scroll = preview.scroll;
         let rendered: Vec<Line<'static>> = preview
-            .ensure_rendered(md_width)
+            .ensure_rendered(md_width, &app.theme)
             .iter()
             .skip(scroll)
             .take(visible_h)
@@ -619,15 +619,15 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
                 .is_some_and(|(s, e)| line_no >= s && line_no <= e);
             let gutter_style = if highlighted {
                 Style::default()
-                    .fg(Color::Yellow)
+                    .fg(app.theme.warn)
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(Color::DarkGray)
+                Style::default().fg(app.theme.muted)
             };
             let content_style = if highlighted {
                 Style::default()
-                    .bg(Color::Rgb(42, 50, 68))
-                    .fg(Color::White)
+                    .bg(app.theme.surface)
+                    .fg(app.theme.title)
                     .add_modifier(Modifier::BOLD)
             } else {
                 Style::default()
@@ -657,7 +657,7 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
     };
     let footer = Line::from(Span::styled(
         format!(" {footer_text} "),
-        Style::default().fg(Color::DarkGray),
+        Style::default().fg(app.theme.muted),
     ));
     f.render_widget(Paragraph::new(footer), footer_area);
 }
@@ -992,7 +992,9 @@ mod tests {
         let mut p_md = FilePreview::open("docs/note.md", Some(dir.as_path())).unwrap();
         assert!(p_md.is_markdown);
         assert!(p_md.is_rendered_markdown);
-        assert!(!p_md.ensure_rendered(60).is_empty());
+        assert!(!p_md
+            .ensure_rendered(60, &crate::theme::Theme::default())
+            .is_empty());
 
         let mut app = App::new();
         app.file_preview = Some(p_md);

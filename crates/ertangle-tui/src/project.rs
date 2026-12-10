@@ -26,27 +26,27 @@ fn fmt_elapsed(secs: u64) -> String {
     }
 }
 
-fn dim() -> Style {
-    Style::default().fg(Color::DarkGray)
+fn dim(theme: &crate::theme::Theme) -> Style {
+    Style::default().fg(theme.muted)
 }
 
-fn section(title: String) -> Line<'static> {
+fn section(title: String, theme: &crate::theme::Theme) -> Line<'static> {
     Line::styled(
         title,
         Style::default()
-            .fg(Color::White)
+            .fg(theme.title)
             .add_modifier(Modifier::BOLD),
     )
 }
 
-fn status_color(s: SessionStatus) -> Color {
+fn status_color(s: SessionStatus, theme: &crate::theme::Theme) -> Color {
     match s {
-        SessionStatus::Failed => Color::Red,
-        SessionStatus::Busy => Color::Green,
-        SessionStatus::Sleeping => Color::Blue,
-        SessionStatus::Idle => Color::Gray,
-        SessionStatus::WaitingApproval => Color::Yellow,
-        _ => Color::DarkGray,
+        SessionStatus::Failed => theme.error,
+        SessionStatus::Busy => theme.success,
+        SessionStatus::Sleeping => theme.info,
+        SessionStatus::Idle => theme.label,
+        SessionStatus::WaitingApproval => theme.warn,
+        _ => theme.muted,
     }
 }
 
@@ -106,18 +106,21 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
                     if depth > 0 { "↳ " } else { "" },
                     s.status.glyph()
                 ),
-                Style::default().fg(status_color(s.status)),
+                Style::default().fg(status_color(s.status, &app.theme)),
             ),
             Span::raw(truncate(&s.label, 22)),
         ];
         if s.role != Role::Worker || s.parent.is_some() {
             spans.push(Span::styled(
                 format!(" [{}]", s.role.id()),
-                Style::default().fg(Color::Magenta),
+                Style::default().fg(app.theme.accent_secondary),
             ));
         }
         if let Some(note) = s.status_note.as_deref().filter(|n| !n.is_empty()) {
-            spans.push(Span::styled(format!(" · {}", truncate(note, 24)), dim()));
+            spans.push(Span::styled(
+                format!(" · {}", truncate(note, 24)),
+                dim(&app.theme),
+            ));
         }
         out.push(Line::from(spans));
         for t in held.get(id).into_iter().flatten() {
@@ -125,7 +128,7 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
                 Span::raw(format!("{indent}   ")),
                 Span::styled(
                     format!("● {}: ", t.status.id()),
-                    Style::default().fg(crate::tasks::status_color(t.status)),
+                    Style::default().fg(crate::tasks::status_color(t.status, &app.theme)),
                 ),
                 Span::raw(truncate(&t.title, 28)),
             ]));
@@ -140,7 +143,7 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
         }
     }
     if !collab.is_empty() {
-        lines.push(section(tr!("協作")));
+        lines.push(section(tr!("協作"), &app.theme));
         lines.extend(collab);
     }
 
@@ -157,9 +160,9 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
                 Span::styled(
                     format!("{tag}:{} ", truncate(&t.name, 14)),
                     Style::default().fg(if t.is_subagent {
-                        Color::Magenta
+                        app.theme.accent_secondary
                     } else {
-                        Color::Cyan
+                        app.theme.accent
                     }),
                 ),
                 Span::raw(truncate(&s.label, 12)),
@@ -167,10 +170,13 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
             if !t.summary.is_empty() {
                 spans.push(Span::styled(
                     format!(" {}", truncate(&t.summary, 24)),
-                    dim(),
+                    dim(&app.theme),
                 ));
             }
-            spans.push(Span::styled(format!(" {}", fmt_elapsed(secs)), dim()));
+            spans.push(Span::styled(
+                format!(" {}", fmt_elapsed(secs)),
+                dim(&app.theme),
+            ));
             running.push(Line::from(spans));
         }
         let idle = s.status == SessionStatus::Idle;
@@ -178,10 +184,14 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
             running.push(Line::from(vec![
                 Span::styled(
                     format!("bg:{} ", p.pid),
-                    Style::default().fg(if idle { Color::Yellow } else { Color::Gray }),
+                    Style::default().fg(if idle {
+                        app.theme.warn
+                    } else {
+                        app.theme.label
+                    }),
                 ),
                 Span::raw(truncate(&p.name, 14)),
-                Span::styled(format!(" {}", truncate(&s.label, 12)), dim()),
+                Span::styled(format!(" {}", truncate(&s.label, 12)), dim(&app.theme)),
             ]));
         }
     }
@@ -189,7 +199,7 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
         if !lines.is_empty() {
             lines.push(Line::raw(""));
         }
-        lines.push(section(tr!("執行中")));
+        lines.push(section(tr!("執行中"), &app.theme));
         lines.extend(running);
     }
 
@@ -199,7 +209,7 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
         if !lines.is_empty() {
             lines.push(Line::raw(""));
         }
-        lines.push(section(tr!("最新訊息")));
+        lines.push(section(tr!("最新訊息"), &app.theme));
         let name = |sid: &str| {
             app.state
                 .sessions
@@ -215,11 +225,11 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
             };
             let mut spans = Vec::with_capacity(3);
             if let Some(badge) = app.bus_project_badge(m) {
-                spans.push(Span::styled(badge, Style::default().fg(Color::Cyan)));
+                spans.push(Span::styled(badge, Style::default().fg(app.theme.accent)));
             }
             spans.push(Span::styled(
                 format!("{}→{} ", name(&m.from), to),
-                Style::default().fg(Color::Magenta),
+                Style::default().fg(app.theme.accent_secondary),
             ));
             spans.push(Span::raw(truncate(&m.body, 40)));
             lines.push(Line::from(spans));
@@ -228,7 +238,7 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
     if lines.is_empty() {
         lines.push(Line::styled(
             tr!("目前沒有協作或執行中的項目。b 切換 Bus。"),
-            dim(),
+            dim(&app.theme),
         ));
     }
     lines
@@ -451,14 +461,14 @@ pub(crate) fn draw_grid(f: &mut TuiFrame, area: Rect, app: &mut App) {
         let has_question = has_pending_question(app, &id);
         let border = if selected {
             Style::default()
-                .fg(Color::Cyan)
+                .fg(app.theme.accent)
                 .add_modifier(Modifier::BOLD)
         } else if has_question || s.status == SessionStatus::WaitingApproval {
             Style::default()
-                .fg(Color::Yellow)
+                .fg(app.theme.warn)
                 .add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(status_color(s.status))
+            Style::default().fg(status_color(s.status, &app.theme))
         };
         let block = Block::default()
             .borders(Borders::ALL)

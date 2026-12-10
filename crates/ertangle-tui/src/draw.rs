@@ -7,15 +7,6 @@ use tr::tr;
 pub(crate) const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 // Monochrome overlay palette shared by the Help and Settings panels (Linear-style).
-const OVERLAY_BORDER: Color = Color::Rgb(82, 82, 91);
-const OVERLAY_TITLE: Color = Color::Rgb(244, 244, 245);
-const OVERLAY_TEXT: Color = Color::Rgb(244, 244, 245);
-const OVERLAY_BODY: Color = Color::Rgb(212, 212, 216);
-const OVERLAY_LABEL: Color = Color::Rgb(161, 161, 170);
-const OVERLAY_MUTED: Color = Color::Rgb(113, 113, 122);
-const OVERLAY_DIM: Color = Color::Rgb(82, 82, 91);
-const OVERLAY_RULE: Color = Color::Rgb(45, 45, 50);
-const OVERLAY_UNDERLINE: Color = Color::Rgb(63, 63, 70);
 
 /// Current spinner frame, advancing every 120ms so busy redraws animate it.
 pub(crate) fn spinner_frame() -> &'static str {
@@ -24,6 +15,14 @@ pub(crate) fn spinner_frame() -> &'static str {
 }
 
 pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
+    // Paint the whole screen for themes with an explicit background (e.g. `light`); dark
+    // presets keep `bg = Reset` so the terminal's own transparency shows through.
+    if app.theme.bg != Color::Reset {
+        f.render_widget(
+            Block::default().style(Style::default().bg(app.theme.bg)),
+            f.area(),
+        );
+    }
     app.input_inner_w = f.area().width.saturating_sub(2) as usize;
     let input_h = crate::inputbox::height_for(&app.input, f.area().width)
         .min(f.area().height.saturating_sub(10).max(3));
@@ -142,8 +141,9 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         CenterView::Flow => {
             let model = crate::flow::build_flow_model(app, ertangle_core::now_millis());
             let cursor = app.flow_cursor.min(model.nodes.len().saturating_sub(1));
-            if app.flow_list || !crate::flow::draw_flow_graph(f, center, &model, cursor) {
-                crate::flow::draw_flow(f, center, &model, cursor);
+            if app.flow_list || !crate::flow::draw_flow_graph(f, center, &model, cursor, &app.theme)
+            {
+                crate::flow::draw_flow(f, center, &model, cursor, &app.theme);
             }
         }
     }
@@ -217,7 +217,7 @@ pub(crate) fn draw_menu(f: &mut TuiFrame, input_area: Rect, app: &App) {
                 Span::styled(
                     format!(" {} ", i.key),
                     Style::default()
-                        .fg(Color::Yellow)
+                        .fg(app.theme.warn)
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::raw(label),
@@ -229,7 +229,7 @@ pub(crate) fn draw_menu(f: &mut TuiFrame, input_area: Rect, app: &App) {
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Cyan))
+                .border_style(Style::default().fg(app.theme.accent))
                 .title(format!(" {title} ")),
         ),
         area,
@@ -263,10 +263,10 @@ pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) 
                 Span::styled(
                     format!(" {n:<name_w$}  "),
                     Style::default()
-                        .fg(Color::Yellow)
+                        .fg(app.theme.warn)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(d.clone(), Style::default().fg(Color::Gray)),
+                Span::styled(d.clone(), Style::default().fg(app.theme.label)),
             ])
         })
         .collect();
@@ -275,7 +275,7 @@ pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) 
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Cyan))
+                .border_style(Style::default().fg(app.theme.accent))
                 .title(tr!(" 命令 (Tab 自動完成) ")),
         ),
         area,
@@ -334,9 +334,9 @@ pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &Ap
         .into_iter()
         .map(|(i, c)| {
             let style = if i == sel {
-                Style::default().fg(Color::Black).bg(Color::Cyan)
+                Style::default().fg(app.theme.surface).bg(app.theme.accent)
             } else if c.ends_with('/') {
-                Style::default().fg(Color::Cyan)
+                Style::default().fg(app.theme.accent)
             } else {
                 Style::default()
             };
@@ -351,7 +351,7 @@ pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &Ap
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Cyan))
+                .border_style(Style::default().fg(app.theme.accent))
                 .title(title),
         ),
         area,
@@ -366,6 +366,7 @@ fn underline_tab_rows(
     selected: usize,
     inner: Rect,
     row_y: u16,
+    theme: &crate::theme::Theme,
     mut register: Option<&mut Vec<(Rect, usize)>>,
 ) -> (Line<'static>, Line<'static>) {
     let width = inner.width as usize;
@@ -416,7 +417,7 @@ fn underline_tab_rows(
     if overflow {
         spans.push(Span::styled(
             if lo > 0 { "‹" } else { " " },
-            Style::default().fg(OVERLAY_LABEL),
+            Style::default().fg(theme.label),
         ));
         x = x.saturating_add(1);
     }
@@ -437,16 +438,14 @@ fn underline_tab_rows(
             active = Some((x, w));
             spans.push(Span::styled(
                 format!("{number} {label}"),
-                Style::default()
-                    .fg(OVERLAY_TEXT)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
             ));
         } else {
-            spans.push(Span::styled(number, Style::default().fg(OVERLAY_DIM)));
+            spans.push(Span::styled(number, Style::default().fg(theme.dim)));
             spans.push(Span::raw(" "));
             spans.push(Span::styled(
                 label.clone(),
-                Style::default().fg(OVERLAY_LABEL),
+                Style::default().fg(theme.label),
             ));
         }
         if let Some(reg) = register.as_mut() {
@@ -460,7 +459,7 @@ fn underline_tab_rows(
         spans.push(Span::raw(" ".repeat(pad)));
         spans.push(Span::styled(
             if hi + 1 < labels.len() { "›" } else { " " },
-            Style::default().fg(OVERLAY_LABEL),
+            Style::default().fg(theme.label),
         ));
     }
 
@@ -476,24 +475,24 @@ fn underline_tab_rows(
         if before > 0 {
             underline.push(Span::styled(
                 "─".repeat(before),
-                Style::default().fg(OVERLAY_UNDERLINE),
+                Style::default().fg(theme.underline),
             ));
         }
         underline.push(Span::styled(
             "━".repeat(active_w),
-            Style::default().fg(OVERLAY_TEXT),
+            Style::default().fg(theme.accent),
         ));
         let after = width.saturating_sub(before + active_w);
         if after > 0 {
             underline.push(Span::styled(
                 "─".repeat(after),
-                Style::default().fg(OVERLAY_UNDERLINE),
+                Style::default().fg(theme.underline),
             ));
         }
     } else {
         underline.push(Span::styled(
             "─".repeat(width),
-            Style::default().fg(OVERLAY_UNDERLINE),
+            Style::default().fg(theme.underline),
         ));
     }
     (Line::from(spans), Line::from(underline))
@@ -508,6 +507,7 @@ fn render_overlay_scrollbar(
     body_h: u16,
     max_scroll: usize,
     pos: usize,
+    theme: &crate::theme::Theme,
 ) {
     if max_scroll == 0 || body_h == 0 || overlay_area.width == 0 {
         return;
@@ -524,15 +524,16 @@ fn render_overlay_scrollbar(
             .begin_symbol(None)
             .end_symbol(None)
             .track_symbol(Some("│"))
-            .track_style(Style::default().fg(OVERLAY_BORDER))
+            .track_style(Style::default().fg(theme.border))
             .thumb_symbol("┃")
-            .thumb_style(Style::default().fg(OVERLAY_LABEL)),
+            .thumb_style(Style::default().fg(theme.label)),
         sb_area,
         &mut sb_state,
     );
 }
 
 pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
+    let theme = &app.theme.clone();
     let full = f.area();
     let w = full.width.saturating_sub(6).clamp(40, 110);
     let h = full.height.saturating_sub(4).max(8);
@@ -566,6 +567,7 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
         app.help_tab,
         inner,
         inner.y,
+        theme,
         Some(&mut app.help_tab_areas),
     );
     let mut header_lines: Vec<Line> = vec![tab_row, underline_row];
@@ -575,7 +577,7 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
     let mut search: Vec<Span<'static>> = vec![Span::styled(
         " /",
         Style::default()
-            .fg(if active { OVERLAY_TEXT } else { OVERLAY_MUTED })
+            .fg(if active { theme.text } else { theme.muted })
             .add_modifier(if app.help_searching {
                 Modifier::BOLD
             } else {
@@ -585,11 +587,11 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
     if !app.help_search.is_empty() {
         search.push(Span::styled(
             app.help_search.clone(),
-            Style::default().fg(OVERLAY_TEXT),
+            Style::default().fg(theme.text),
         ));
     }
     if app.help_searching {
-        search.push(Span::styled("▏", Style::default().fg(OVERLAY_TEXT)));
+        search.push(Span::styled("▏", Style::default().fg(theme.text)));
     }
     let left_w: usize = search.iter().map(|s| s.width()).sum();
     let count_text = tr!("  {count} 個結果", count = count);
@@ -597,11 +599,11 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
     search.push(Span::raw(
         " ".repeat(inner_w.saturating_sub(left_w + count_w)),
     ));
-    search.push(Span::styled(count_text, Style::default().fg(OVERLAY_MUTED)));
+    search.push(Span::styled(count_text, Style::default().fg(theme.muted)));
     header_lines.push(Line::from(search));
     header_lines.push(Line::from(Span::styled(
         "─".repeat(inner_w.max(1)),
-        Style::default().fg(OVERLAY_RULE),
+        Style::default().fg(theme.rule),
     )));
     header_lines.push(Line::raw(""));
 
@@ -610,7 +612,7 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
     if filtered.is_empty() {
         body_lines.push(Line::from(Span::styled(
             tr!(" 沒有符合的說明"),
-            Style::default().fg(OVERLAY_MUTED),
+            Style::default().fg(theme.muted),
         )));
     } else {
         for (is_title, k, d) in filtered {
@@ -619,7 +621,7 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
                 body_lines.push(Line::from(Span::styled(
                     format!(" ▎{k}"),
                     Style::default()
-                        .fg(OVERLAY_LABEL)
+                        .fg(theme.label)
                         .add_modifier(Modifier::BOLD),
                 )));
                 body_lines.push(Line::raw(""));
@@ -631,10 +633,10 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
                     Span::styled(
                         format!("   {k}{}   ", " ".repeat(pad)),
                         Style::default()
-                            .fg(OVERLAY_TEXT)
+                            .fg(theme.accent)
                             .add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled(d, Style::default().fg(OVERLAY_BODY)),
+                    Span::styled(d, Style::default().fg(theme.body)),
                 ]));
             }
         }
@@ -643,17 +645,17 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(OVERLAY_BORDER))
+        .border_style(Style::default().fg(theme.border))
         .title(Line::styled(
             tr!(" 說明 "),
             Style::default()
-                .fg(OVERLAY_TITLE)
+                .fg(theme.title)
                 .add_modifier(Modifier::BOLD),
         ))
         .title_bottom(
             Line::styled(
                 tr!(" Tab/1-9 分類 · / 搜尋 · j/k 捲動 · Esc 關閉 "),
-                Style::default().fg(OVERLAY_MUTED),
+                Style::default().fg(theme.muted),
             )
             .centered(),
         );
@@ -695,6 +697,7 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
         body_area.height,
         max_scroll,
         clamped_scroll,
+        theme,
     );
 }
 
@@ -714,6 +717,7 @@ fn settings_tab_label(tab: usize) -> String {
 
 /// Settings panel: displays settings by tab, supporting Tab / 1-4 to switch tabs, Up/Down to select, Left/Right/Enter to adjust.
 pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
+    let theme = &app.theme;
     let Some(s) = app.settings.as_ref() else {
         return;
     };
@@ -757,7 +761,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
             lines.push(Line::from(Span::styled(
                 sec_text,
                 Style::default()
-                    .fg(OVERLAY_LABEL)
+                    .fg(theme.label)
                     .add_modifier(Modifier::BOLD),
             )));
             lines.push(Line::raw(""));
@@ -793,16 +797,16 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
                 Style::default()
             };
             let val_style = if is_project && !overridable {
-                base.fg(OVERLAY_MUTED)
+                base.fg(theme.muted)
             } else {
-                base.fg(OVERLAY_TEXT)
+                base.fg(theme.text)
             };
             let mut spans = vec![
                 Span::styled(format!("   {label}{}  ", " ".repeat(pad)), base),
                 Span::styled(value, val_style),
             ];
             if overridden {
-                spans.push(Span::styled(badge, base.fg(OVERLAY_LABEL)));
+                spans.push(Span::styled(badge, base.fg(theme.label)));
             }
             Line::from(spans)
         });
@@ -826,7 +830,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
         area.height.saturating_sub(2),
     );
     let (tab_row, underline_row) =
-        underline_tab_rows(&labels, active_tab, tab_inner, tab_inner.y, None);
+        underline_tab_rows(&labels, active_tab, tab_inner, tab_inner.y, theme, None);
 
     let title = match &s.scope {
         crate::settings::Scope::Global => tr!(" 設定 [全域 config.toml] "),
@@ -849,14 +853,14 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(OVERLAY_BORDER))
+        .border_style(Style::default().fg(theme.border))
         .title(Line::styled(
             title,
             Style::default()
-                .fg(OVERLAY_TITLE)
+                .fg(theme.title)
                 .add_modifier(Modifier::BOLD),
         ))
-        .title_bottom(Line::styled(hint, Style::default().fg(OVERLAY_MUTED)).centered());
+        .title_bottom(Line::styled(hint, Style::default().fg(theme.muted)).centered());
     let inner = block.inner(area);
     f.render_widget(ratatui::widgets::Clear, area);
     f.render_widget(block, area);
@@ -885,7 +889,15 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
         Paragraph::new(lines).scroll((scroll_y as u16, 0)),
         list_area,
     );
-    render_overlay_scrollbar(f, area, list_area.y, list_area.height, max_scroll, scroll_y);
+    render_overlay_scrollbar(
+        f,
+        area,
+        list_area.y,
+        list_area.height,
+        max_scroll,
+        scroll_y,
+        theme,
+    );
 
     if desc_area.height >= 2 {
         let desc = crate::settings::ITEMS
@@ -900,7 +912,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
             f.render_widget(
                 Paragraph::new(Span::styled(
                     "─".repeat(inner_w.max(1)),
-                    Style::default().fg(OVERLAY_RULE),
+                    Style::default().fg(theme.rule),
                 )),
                 div_rect,
             );
@@ -908,14 +920,14 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
         if let Some(&text_rect) = desc_chunks.get(1) {
             f.render_widget(
                 Paragraph::new(format!(" {desc}"))
-                    .style(Style::default().fg(OVERLAY_BODY))
+                    .style(Style::default().fg(theme.body))
                     .wrap(Wrap { trim: true }),
                 text_rect,
             );
         }
     }
     if let Some(sub) = &s.sub {
-        draw_settings_sub(f, s, sub, area);
+        draw_settings_sub(f, s, sub, area, theme);
     }
 }
 
@@ -925,6 +937,7 @@ fn draw_settings_sub(
     s: &crate::settings::Settings,
     sub: &crate::settings::Sub,
     panel: Rect,
+    theme: &crate::theme::Theme,
 ) {
     let Some(&item) = crate::settings::ITEMS.get(s.cursor) else {
         return;
@@ -951,19 +964,19 @@ fn draw_settings_sub(
     let cur = item.display(s);
     let mut lines: Vec<Line> = vec![
         Line::from(vec![
-            Span::styled(tr!(" 過濾："), Style::default().fg(OVERLAY_MUTED)),
-            Span::styled(sub.filter.clone(), Style::default().fg(OVERLAY_TEXT)),
-            Span::styled("▏", Style::default().fg(OVERLAY_TEXT)),
+            Span::styled(tr!(" 過濾："), Style::default().fg(theme.muted)),
+            Span::styled(sub.filter.clone(), Style::default().fg(theme.text)),
+            Span::styled("▏", Style::default().fg(theme.text)),
         ]),
         Line::from(Span::styled(
             "─".repeat(inner_w.max(1)),
-            Style::default().fg(OVERLAY_RULE),
+            Style::default().fg(theme.rule),
         )),
     ];
     if all.is_empty() {
         lines.push(Line::from(Span::styled(
             tr!(" (沒有符合的項目)"),
-            Style::default().fg(OVERLAY_MUTED),
+            Style::default().fg(theme.muted),
         )));
     }
     for (i, (_, label)) in all.iter().enumerate().skip(top).take(rows) {
@@ -971,7 +984,7 @@ fn draw_settings_sub(
         let style = if i == sub.cursor {
             Style::default().add_modifier(Modifier::REVERSED)
         } else {
-            Style::default().fg(OVERLAY_BODY)
+            Style::default().fg(theme.body)
         };
         lines.push(Line::from(Span::styled(format!(" {mark} {label}"), style)));
     }
@@ -991,11 +1004,11 @@ fn draw_settings_sub(
             Block::default()
                 .borders(Borders::ALL)
                 .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(OVERLAY_BORDER))
+                .border_style(Style::default().fg(theme.border))
                 .title(Line::styled(
                     title,
                     Style::default()
-                        .fg(OVERLAY_TITLE)
+                        .fg(theme.title)
                         .add_modifier(Modifier::BOLD),
                 )),
         ),
@@ -1008,6 +1021,7 @@ fn draw_settings_sub(
         rows as u16,
         max_scroll,
         top,
+        theme,
     );
 }
 
@@ -1021,12 +1035,12 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
     let (hint_text, hint_color) = if modal.copied {
         (
             tr!("已複製網址到剪貼簿 · 按 c 再次複製 · Esc / Enter / q 關閉"),
-            Color::Green,
+            app.theme.success,
         )
     } else {
         (
             tr!("按 c 複製網址 · Esc / Enter / Space / q 關閉"),
-            Color::DarkGray,
+            app.theme.muted,
         )
     };
     let qr_w = modal
@@ -1053,11 +1067,11 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
     f.render_widget(ratatui::widgets::Clear, area);
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::Cyan))
+        .border_style(Style::default().fg(app.theme.accent))
         .title(Span::styled(
             format!(" {} ", modal.title),
             Style::default()
-                .fg(Color::Cyan)
+                .fg(app.theme.accent)
                 .add_modifier(Modifier::BOLD),
         ));
     let inner = block.inner(area);
@@ -1065,11 +1079,11 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
 
     let mut lines = Vec::new();
     lines.push(Line::from(vec![
-        Span::styled(url_label, Style::default().fg(Color::Gray)),
+        Span::styled(url_label, Style::default().fg(app.theme.label)),
         Span::styled(
             modal.url.clone(),
             Style::default()
-                .fg(Color::Yellow)
+                .fg(app.theme.warn)
                 .add_modifier(Modifier::UNDERLINED),
         ),
     ]));
@@ -1077,7 +1091,7 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
     for line in &modal.qr_lines {
         lines.push(Line::from(Span::styled(
             line.clone(),
-            Style::default().fg(Color::Black).bg(Color::White),
+            Style::default().fg(app.theme.surface).bg(app.theme.title),
         )));
     }
     lines.push(Line::from(""));
@@ -1132,47 +1146,47 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
         let here_active = p.resume_scope == crate::menu::ResumeScope::Here;
         let here_style = if here_active {
             Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
+                .fg(app.theme.surface)
+                .bg(app.theme.accent)
                 .add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(Color::DarkGray)
+            Style::default().fg(app.theme.muted)
         };
         let all_style = if !here_active {
             Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
+                .fg(app.theme.surface)
+                .bg(app.theme.accent)
                 .add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(Color::DarkGray)
+            Style::default().fg(app.theme.muted)
         };
         lines.push(Line::from(vec![
             Span::styled(format!(" [ {} ] ", tr!("本專案")), here_style),
             Span::raw(" "),
             Span::styled(format!(" [ {} ] ", tr!("全部專案")), all_style),
-            Span::styled(tr!(" (Tab 切換)"), Style::default().fg(Color::DarkGray)),
+            Span::styled(tr!(" (Tab 切換)"), Style::default().fg(app.theme.muted)),
         ]));
     }
     let cur = p.filter_cursor.min(p.filter.chars().count());
     let before: String = p.filter.chars().take(cur).collect();
     let after: String = p.filter.chars().skip(cur).collect();
     let mut input_line = vec![
-        Span::styled("> ", Style::default().fg(Color::Cyan)),
+        Span::styled("> ", Style::default().fg(app.theme.accent)),
         Span::raw(before),
-        Span::styled("▏", Style::default().fg(Color::Cyan)),
+        Span::styled("▏", Style::default().fg(app.theme.accent)),
         Span::raw(after),
     ];
     if p.filter.is_empty() {
         input_line.push(Span::styled(
             p.placeholder(),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(app.theme.muted),
         ));
     }
     lines.push(Line::from(input_line));
     for l in warn_lines {
         lines.push(Line::from(Span::styled(
             format!(" {l}"),
-            Style::default().fg(Color::Yellow),
+            Style::default().fg(app.theme.warn),
         )));
     }
     let header_lines = if is_resume { 2 } else { 1 } + warn_h;
@@ -1200,12 +1214,12 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
             // Inner width minus borders and the selection prefix.
             let row_w = (w as usize).saturating_sub(2 + prefix.width());
             let mut spans = vec![Span::raw(prefix)];
-            spans.extend(project_row_spans(row, row_w, home.as_deref()));
+            spans.extend(project_row_spans(row, row_w, home.as_deref(), &app.theme));
             if sel {
                 spans = spans
                     .into_iter()
                     .map(|s| {
-                        let style = s.style.fg(Color::Black).bg(Color::Cyan);
+                        let style = s.style.fg(app.theme.surface).bg(app.theme.accent);
                         Span::styled(s.content, style)
                     })
                     .collect();
@@ -1216,7 +1230,7 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
         lines.push(Line::from(Span::styled(
             format!("{prefix}{label}"),
             if sel {
-                Style::default().fg(Color::Black).bg(Color::Cyan)
+                Style::default().fg(app.theme.surface).bg(app.theme.accent)
             } else {
                 Style::default()
             },
@@ -1225,7 +1239,7 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
     if loading {
         lines.push(Line::from(Span::styled(
             tr!("  載入可用 model 中…"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(app.theme.muted),
         )));
     }
     if vis.is_empty() && !loading {
@@ -1243,7 +1257,7 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
             };
         lines.push(Line::from(Span::styled(
             empty_msg,
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(app.theme.muted),
         )));
     }
     f.render_widget(ratatui::widgets::Clear, area);
@@ -1259,11 +1273,11 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
     };
     let mut block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::Cyan))
+        .border_style(Style::default().fg(app.theme.accent))
         .title(title);
     if let Some(hint) = p.hint() {
         block = block.title_bottom(
-            Line::styled(format!(" {hint} "), Style::default().fg(Color::DarkGray)).right_aligned(),
+            Line::styled(format!(" {hint} "), Style::default().fg(app.theme.muted)).right_aligned(),
         );
     }
     f.render_widget(Paragraph::new(lines).block(block), area);
@@ -1366,6 +1380,7 @@ pub(crate) fn project_row_spans(
     row: &crate::menu::ProjectRow,
     width: usize,
     home: Option<&str>,
+    theme: &crate::theme::Theme,
 ) -> Vec<Span<'static>> {
     // Fixed leading columns: "✓ " + "● ".
     const LEAD_W: usize = 4;
@@ -1379,30 +1394,27 @@ pub(crate) fn project_row_spans(
 
     let all = row.path.is_empty();
     let dot_color = if all {
-        Color::Cyan
+        theme.accent
     } else {
-        crate::app::project_color(&row.path)
+        theme.project_color(crate::app::project_color_index(&row.path))
     };
     let mut name_style = Style::default().add_modifier(Modifier::BOLD);
     if all {
-        name_style = name_style.fg(Color::Cyan);
+        name_style = name_style.fg(theme.accent);
     }
     let (badge, badge_style) = if row.live > 0 {
         (
             format!("{} live / {}", row.live, row.total),
-            Style::default().fg(Color::Green),
+            Style::default().fg(theme.success),
         )
     } else {
-        (
-            format!("({})", row.total),
-            Style::default().fg(Color::DarkGray),
-        )
+        (format!("({})", row.total), Style::default().fg(theme.muted))
     };
 
     let mut spans = vec![
         Span::styled(
             if row.active { "✓ " } else { "  " },
-            Style::default().fg(Color::Green),
+            Style::default().fg(theme.success),
         ),
         Span::styled("● ", Style::default().fg(dot_color)),
         if let Some(host) = &row.host {
@@ -1425,7 +1437,7 @@ pub(crate) fn project_row_spans(
         spans.push(Span::raw(" "));
         spans.push(Span::styled(
             pad_width(&path, path_w),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.muted),
         ));
     }
     spans
@@ -1481,14 +1493,14 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
     };
     let w = input_area.width;
     let inner_w = w.saturating_sub(4) as usize;
-    let dim = Style::default().fg(Color::DarkGray);
+    let dim = Style::default().fg(app.theme.muted);
     let mut q_lines: Vec<Line> = Vec::new();
     if let Some(h) = q.header.as_deref().filter(|h| !h.is_empty()) {
         for l in wrap_display(h, inner_w) {
             q_lines.push(Line::from(Span::styled(
                 l,
                 Style::default()
-                    .fg(Color::Yellow)
+                    .fg(app.theme.warn)
                     .add_modifier(Modifier::BOLD),
             )));
         }
@@ -1521,7 +1533,7 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
             opt.label
         );
         let style = if sel {
-            Style::default().fg(Color::Black).bg(Color::Cyan)
+            Style::default().fg(app.theme.surface).bg(app.theme.accent)
         } else {
             Style::default()
         };
@@ -1538,7 +1550,7 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
             cursor_line = lines.len();
         }
         let style = if sel && !*custom_mode {
-            Style::default().fg(Color::Black).bg(Color::Cyan)
+            Style::default().fg(app.theme.surface).bg(app.theme.accent)
         } else {
             Style::default()
         };
@@ -1565,7 +1577,7 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
             for (i, row) in rows.iter().enumerate() {
                 let prefix = if i == 0 { "     > " } else { "       " };
                 lines.push(Line::from(vec![
-                    Span::styled(prefix, Style::default().fg(Color::Cyan)),
+                    Span::styled(prefix, Style::default().fg(app.theme.accent)),
                     Span::raw(crate::inputbox::row_text(custom_text, *row)),
                 ]));
             }
@@ -1605,7 +1617,7 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
     let area = Rect::new(input_area.x, input_area.y.saturating_sub(h), w, h);
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::Cyan))
+        .border_style(Style::default().fg(app.theme.accent))
         .title(format!(" {} ", p.title));
     let inner = block.inner(area);
     f.render_widget(ratatui::widgets::Clear, area);
@@ -1640,7 +1652,7 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
         f.render_widget(
             Paragraph::new(Line::from(Span::styled(
                 text,
-                Style::default().fg(Color::Yellow),
+                Style::default().fg(app.theme.warn),
             ))),
             Rect::new(inner.x, y, inner.width, 1),
         );
@@ -1853,8 +1865,8 @@ pub(crate) fn draw_pending_banner(f: &mut TuiFrame, area: Rect, app: &App) {
             Paragraph::new(Line::styled(
                 text,
                 Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Cyan)
+                    .fg(app.theme.surface)
+                    .bg(app.theme.accent)
                     .add_modifier(Modifier::BOLD),
             )),
             area,
@@ -1901,8 +1913,8 @@ pub(crate) fn draw_pending_banner(f: &mut TuiFrame, area: Rect, app: &App) {
         Paragraph::new(Line::styled(
             text,
             Style::default()
-                .fg(Color::Black)
-                .bg(Color::Yellow)
+                .fg(app.theme.surface)
+                .bg(app.theme.warn)
                 .add_modifier(Modifier::BOLD),
         )),
         area,
@@ -1916,7 +1928,7 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
         f.render_widget(
             Paragraph::new(Span::styled(
                 tr!(" (尚無 session，按 n 建立或輸入 prompt)"),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(app.theme.muted),
             )),
             area,
         );
@@ -1946,16 +1958,16 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 .values()
                 .any(|q| q.session == *id);
         let mut style = Style::default().fg(match s.status {
-            SessionStatus::Failed => Color::Red,
-            SessionStatus::Busy => Color::Green,
-            SessionStatus::Sleeping => Color::Blue,
-            SessionStatus::Idle => Color::Gray,
-            _ => Color::DarkGray,
+            SessionStatus::Failed => app.theme.error,
+            SessionStatus::Busy => app.theme.success,
+            SessionStatus::Sleeping => app.theme.info,
+            SessionStatus::Idle => app.theme.label,
+            _ => app.theme.muted,
         });
         if is_waiting {
             style = Style::default()
-                .fg(Color::Black)
-                .bg(Color::Yellow)
+                .fg(app.theme.surface)
+                .bg(app.theme.warn)
                 .add_modifier(Modifier::BOLD);
         }
         if i == sel {
@@ -2027,17 +2039,17 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-pub(crate) fn tab(label: &str, active: bool) -> Span<'static> {
+pub(crate) fn tab(label: &str, active: bool, theme: &crate::theme::Theme) -> Span<'static> {
     if active {
         Span::styled(
             format!(" [{label}] "),
             Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
+                .fg(theme.surface)
+                .bg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         )
     } else {
-        Span::styled(format!("  {label}  "), Style::default().fg(Color::DarkGray))
+        Span::styled(format!("  {label}  "), Style::default().fg(theme.muted))
     }
 }
 
@@ -2064,11 +2076,11 @@ pub(crate) fn quota_spans(app: &App) -> Vec<Span<'static>> {
         };
         let rem = (100.0 - w.used_percent).clamp(0.0, 100.0);
         let color = if q.is_reached(now) || rem <= 10.0 {
-            Color::Red
+            app.theme.error
         } else if rem <= 30.0 || q.warning {
-            Color::Yellow
+            app.theme.warn
         } else {
-            Color::Gray
+            app.theme.label
         };
         let short = match q.agent.as_str() {
             "antigravity" => "agy",
@@ -2091,16 +2103,23 @@ pub(crate) fn draw_header(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let (left_badge, left_badge_bg) = if !app.has_multiple_hosts() {
         (
             format!(" {} ", project_name(&app.home_project, &[])),
-            project_color(&app.home_project),
+            app.theme
+                .project_color(crate::app::project_color_index(&app.home_project)),
         )
     } else if app.sidebar_mode == crate::app::SidebarMode::HostTree {
-        (format!(" {} ", tr!("全部主機")), Color::Cyan)
+        (format!(" {} ", tr!("全部主機")), app.theme.accent)
     } else {
         match (app.effective_project_scope(), &app.host_filter) {
-            (Some(p), None) => (format!(" {p} "), project_color(&p)),
-            (Some(p), Some(h)) => (format!(" {p} @{h} "), project_color(&p)),
-            (None, Some(h)) => (format!(" @{h} "), Color::Cyan),
-            (None, None) => (format!(" {} ", tr!("全部專案")), Color::Cyan),
+            (Some(p), None) => (
+                format!(" {p} "),
+                app.theme.project_color(crate::app::project_color_index(&p)),
+            ),
+            (Some(p), Some(h)) => (
+                format!(" {p} @{h} "),
+                app.theme.project_color(crate::app::project_color_index(&p)),
+            ),
+            (None, Some(h)) => (format!(" @{h} "), app.theme.accent),
+            (None, None) => (format!(" {} ", tr!("全部專案")), app.theme.accent),
         }
     };
 
@@ -2108,41 +2127,41 @@ pub(crate) fn draw_header(f: &mut TuiFrame, area: Rect, app: &mut App) {
         Span::styled(
             " ertangle ",
             Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
+                .fg(app.theme.surface)
+                .bg(app.theme.accent)
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
             left_badge,
-            Style::default().fg(Color::Black).bg(left_badge_bg),
+            Style::default().fg(app.theme.surface).bg(left_badge_bg),
         ),
-        tab("Overview", app.view == CenterView::Transcript),
-        tab("Diff (g)", app.view == CenterView::Diff),
-        tab("Worktrees", app.view == CenterView::Worktrees),
-        tab("Tasks", app.view == CenterView::Tasks),
-        tab("Flow (F)", app.view == CenterView::Flow),
+        tab("Overview", app.view == CenterView::Transcript, &app.theme),
+        tab("Diff (g)", app.view == CenterView::Diff, &app.theme),
+        tab("Worktrees", app.view == CenterView::Worktrees, &app.theme),
+        tab("Tasks", app.view == CenterView::Tasks, &app.theme),
+        tab("Flow (F)", app.view == CenterView::Flow, &app.theme),
         Span::raw("   "),
         Span::styled(
             format!("{live}/{} live", app.state.sessions.len()),
-            Style::default().fg(Color::Green),
+            Style::default().fg(app.theme.success),
         ),
         Span::styled(
             format!("  · {} tasks", crate::tasks::open_task_count(app)),
-            Style::default().fg(Color::Gray),
+            Style::default().fg(app.theme.label),
         ),
     ];
 
     if app.view == CenterView::Grid {
-        tab_spans.insert(7, tab("Grid", true));
+        tab_spans.insert(7, tab("Grid", true, &app.theme));
     }
 
     if app.has_multiple_hosts() {
         tab_spans.push(Span::raw("  "));
         for (hname, hdata) in &app.hosts {
             let (sym, color) = match hdata.status {
-                crate::hosts::HostStatus::Connected => ("●", Color::Green),
-                crate::hosts::HostStatus::Reconnecting(_) => ("◌", Color::Yellow),
-                crate::hosts::HostStatus::Disconnected => ("◌", Color::DarkGray),
+                crate::hosts::HostStatus::Connected => ("●", app.theme.success),
+                crate::hosts::HostStatus::Reconnecting(_) => ("◌", app.theme.warn),
+                crate::hosts::HostStatus::Disconnected => ("◌", app.theme.muted),
             };
             let is_filtered = app.host_filter.as_deref() == Some(hname.as_str());
             let name_str = if is_filtered {
@@ -2155,9 +2174,9 @@ pub(crate) fn draw_header(f: &mut TuiFrame, area: Rect, app: &mut App) {
             tab_spans.push(Span::styled(
                 name_str,
                 Style::default().fg(if is_filtered {
-                    Color::Cyan
+                    app.theme.accent
                 } else {
-                    Color::White
+                    app.theme.title
                 }),
             ));
             let pill_end: usize = tab_spans.iter().map(Span::width).sum();
@@ -2175,14 +2194,14 @@ pub(crate) fn draw_header(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let tabs = Line::from(tab_spans);
 
     let mut stat_spans = vec![
-        Span::styled("  cost ", Style::default().fg(Color::DarkGray)),
+        Span::styled("  cost ", Style::default().fg(app.theme.muted)),
         Span::styled(
             format!("${:.4}", cost.usd),
-            Style::default().fg(Color::Yellow),
+            Style::default().fg(app.theme.warn),
         ),
         Span::styled(
             format!("  ({} in / {} out)", cost.input_tokens, cost.output_tokens),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(app.theme.muted),
         ),
     ];
     let q_start = stat_spans.len();
@@ -2195,7 +2214,7 @@ pub(crate) fn draw_header(f: &mut TuiFrame, area: Rect, app: &mut App) {
             } else {
                 String::new()
             },
-            Style::default().fg(Color::Magenta),
+            Style::default().fg(app.theme.accent_secondary),
         ),
         // Only show non-default states; default values take no space.
         Span::styled(
@@ -2212,11 +2231,13 @@ pub(crate) fn draw_header(f: &mut TuiFrame, area: Rect, app: &mut App) {
             .flatten()
             .map(|t| format!("  [{t}]"))
             .collect::<String>(),
-            Style::default().fg(Color::Yellow),
+            Style::default().fg(app.theme.warn),
         ),
         Span::styled(
             if app.state.log_ok { "" } else { "   log ✗" },
-            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(app.theme.error)
+                .add_modifier(Modifier::BOLD),
         ),
     ]);
     let stats = Line::from(stat_spans);
@@ -2278,9 +2299,9 @@ fn format_project_counts(live: usize, total: usize) -> String {
 
 fn host_status_color(app: &App, host: &str) -> Color {
     match app.hosts.get(host).map(|h| &h.status) {
-        Some(crate::hosts::HostStatus::Connected) | None => Color::Green,
-        Some(crate::hosts::HostStatus::Reconnecting(_)) => Color::Yellow,
-        Some(crate::hosts::HostStatus::Disconnected) => Color::DarkGray,
+        Some(crate::hosts::HostStatus::Connected) | None => app.theme.success,
+        Some(crate::hosts::HostStatus::Reconnecting(_)) => app.theme.warn,
+        Some(crate::hosts::HostStatus::Disconnected) => app.theme.muted,
     }
 }
 
@@ -2318,7 +2339,11 @@ fn draw_projects(f: &mut TuiFrame, area: Rect, app: &mut App) {
                     format!(" ({live} live)")
                 };
                 (
-                    Span::styled("■ ", Style::default().fg(project_color(p))),
+                    Span::styled(
+                        "■ ",
+                        Style::default()
+                            .fg(app.theme.project_color(crate::app::project_color_index(p))),
+                    ),
                     p.to_string(),
                     c,
                 )
@@ -2330,7 +2355,7 @@ fn draw_projects(f: &mut TuiFrame, area: Rect, app: &mut App) {
                     format!(" ({live} live)")
                 };
                 (
-                    Span::styled("● ", Style::default().fg(Color::Cyan)),
+                    Span::styled("● ", Style::default().fg(app.theme.accent)),
                     tr!("全部專案"),
                     c,
                 )
@@ -2341,12 +2366,16 @@ fn draw_projects(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 format!(" ({live} live)"),
             ),
             (Some(p), Some(h)) => (
-                Span::styled("■ ", Style::default().fg(project_color(p))),
+                Span::styled(
+                    "■ ",
+                    Style::default()
+                        .fg(app.theme.project_color(crate::app::project_color_index(p))),
+                ),
                 format!("{p} @{h}"),
                 format!(" ({live} live)"),
             ),
         };
-        let spans = switcher_spans(dot, &name, &counts, None, inner_w);
+        let spans = switcher_spans(dot, &name, &counts, None, inner_w, &app.theme);
         let mut row = Line::from(spans);
         if app.sidebar_focus == Some(SidebarFocus::ProjectSwitcher) {
             row = row.patch_style(Style::default().add_modifier(Modifier::REVERSED));
@@ -2357,7 +2386,7 @@ fn draw_projects(f: &mut TuiFrame, area: Rect, app: &mut App) {
             .title(
                 Line::styled(
                     tr!(" p 專案 · H 主機 "),
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(app.theme.muted),
                 )
                 .right_aligned(),
             );
@@ -2384,19 +2413,26 @@ fn draw_projects(f: &mut TuiFrame, area: Rect, app: &mut App) {
             .sum();
         let name = crate::app::project_name(&app.home_project, &[]);
         switcher_spans(
-            Span::styled("● ", Style::default().fg(project_color(&app.home_project))),
+            Span::styled(
+                "● ",
+                Style::default().fg(app
+                    .theme
+                    .project_color(crate::app::project_color_index(&app.home_project))),
+            ),
             &name,
             &format_project_counts(live, total),
             (other_live > 0).then(|| tr!(" · 他案 {n} live", n = other_live)),
             inner_w,
+            &app.theme,
         )
     } else {
         switcher_spans(
-            Span::styled("● ", Style::default().fg(Color::Cyan)),
+            Span::styled("● ", Style::default().fg(app.theme.accent)),
             &tr!("全部專案"),
             &format_project_counts(all_live, all_total),
             None,
             inner_w,
+            &app.theme,
         )
     };
     let mut row = Line::from(spans);
@@ -2412,7 +2448,7 @@ fn draw_projects(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let block = Block::default()
         .borders(Borders::ALL)
         .title(title)
-        .title(Line::styled(" p · [▾] ", Style::default().fg(Color::DarkGray)).right_aligned());
+        .title(Line::styled(" p · [▾] ", Style::default().fg(app.theme.muted)).right_aligned());
     f.render_widget(Paragraph::new(row).block(block), area);
 }
 
@@ -2424,6 +2460,7 @@ fn switcher_spans(
     counts: &str,
     badge: Option<String>,
     inner_w: usize,
+    theme: &crate::theme::Theme,
 ) -> Vec<Span<'static>> {
     use unicode_width::UnicodeWidthStr;
     let counts = format!(" {counts}");
@@ -2437,15 +2474,16 @@ fn switcher_spans(
             truncate_width(name, max_name),
             Style::default().add_modifier(Modifier::BOLD),
         ),
-        Span::styled(counts, Style::default().fg(Color::DarkGray)),
+        Span::styled(counts, Style::default().fg(theme.muted)),
     ];
     if let Some(b) = badge {
-        spans.push(Span::styled(b, Style::default().fg(Color::Yellow)));
+        spans.push(Span::styled(b, Style::default().fg(theme.warn)));
     }
     spans
 }
 
 pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
+    let theme = app.theme.clone();
     let multi_host = app.has_multiple_hosts();
     let hide_scope_box = multi_host && app.sidebar_mode == crate::app::SidebarMode::HostTree;
     let area = if !hide_scope_box && area.height >= 7 {
@@ -2507,14 +2545,14 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
         .enumerate()
         .map(|(row_idx, (host_name, s))| {
             let color = match s.status {
-                SessionStatus::Failed => Color::Red,
-                SessionStatus::WaitingApproval => Color::Yellow,
-                SessionStatus::Busy => Color::Green,
-                SessionStatus::Sleeping => Color::Blue,
-                SessionStatus::Idle => Color::Gray,
-                _ => Color::DarkGray,
+                SessionStatus::Failed => theme.error,
+                SessionStatus::WaitingApproval => theme.warn,
+                SessionStatus::Busy => theme.success,
+                SessionStatus::Sleeping => theme.info,
+                SessionStatus::Idle => theme.label,
+                _ => theme.muted,
             };
-            let dim = Style::default().fg(Color::DarkGray);
+            let dim = Style::default().fg(theme.muted);
             let is_ended = !s.status.is_live();
             let depth = app.session_tree_depth(host_name, &s.id);
             let mut spans: Vec<Span<'static>> = Vec::new();
@@ -2524,9 +2562,11 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 push_span(&mut spans, &mut used, "  ", dim);
             } else if show_project_guide {
                 let guide_color = if app.sidebar_mode == crate::app::SidebarMode::HostTree {
-                    project_color(s.project_root())
+                    theme.project_color(crate::app::project_color_index(s.project_root()))
                 } else {
-                    project_color(&app.resolve_logical_project(host_name, s.project_root()))
+                    theme.project_color(crate::app::project_color_index(
+                        &app.resolve_logical_project(host_name, s.project_root()),
+                    ))
                 };
                 push_span(&mut spans, &mut used, "│", Style::default().fg(guide_color));
             }
@@ -2548,8 +2588,8 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                         truncate_width(&project_name(s.project_root(), &roots), 8)
                     ),
                     Style::default()
-                        .fg(Color::Black)
-                        .bg(project_color(s.project_root())),
+                        .fg(theme.surface)
+                        .bg(theme.project_color(crate::app::project_color_index(s.project_root()))),
                 );
             }
             let glyph = if s.status == SessionStatus::Busy {
@@ -2564,21 +2604,21 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
             if let Some(p) = s.context.and_then(|c| c.percent()).filter(|p| *p >= 80.0) {
                 right.push((
                     format!("{p:.0}%"),
-                    if p >= 92.0 { Color::Red } else { Color::Yellow },
+                    if p >= 92.0 { theme.error } else { theme.warn },
                 ));
             }
             if !s.bg_procs.is_empty() {
                 right.push((
                     format!("bg{}", s.bg_procs.len()),
                     if s.status == SessionStatus::Idle {
-                        Color::Yellow
+                        theme.warn
                     } else {
-                        Color::DarkGray
+                        theme.muted
                     },
                 ));
             }
             if show_remote_host_badge && host_name != "local" {
-                right.push((format!("@{host_name}"), Color::Cyan));
+                right.push((format!("@{host_name}"), theme.accent));
             }
             let right_w: usize = right
                 .iter()
@@ -2592,12 +2632,12 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 dim
             } else {
                 match s.status {
-                    SessionStatus::WaitingApproval => Style::default()
-                        .fg(Color::Yellow)
-                        .add_modifier(Modifier::BOLD),
-                    SessionStatus::Failed => {
-                        Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+                    SessionStatus::WaitingApproval => {
+                        Style::default().fg(theme.warn).add_modifier(Modifier::BOLD)
                     }
+                    SessionStatus::Failed => Style::default()
+                        .fg(theme.error)
+                        .add_modifier(Modifier::BOLD),
                     _ => Style::default(),
                 }
             };
@@ -2640,7 +2680,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
             fold_row.min(items.len()),
             ListItem::new(Line::from(Span::styled(
                 format!("{arrow} {}", tr!("已結束 ({n})", n = ended)),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(theme.muted),
             ))),
         );
     }
@@ -2673,6 +2713,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
 
 /// Sidebar block with the title / fold hint shared by flat and grouped session lists.
 fn sessions_block(app: &App, ended: usize) -> Block<'static> {
+    let theme = app.theme.clone();
     let title = if app.has_multiple_hosts() {
         if app.sidebar_mode == crate::app::SidebarMode::HostTree {
             tr!(" Hosts ")
@@ -2689,7 +2730,7 @@ fn sessions_block(app: &App, ended: usize) -> Block<'static> {
     let mut block = Block::default().borders(Borders::ALL).title(title);
     if ended > 0 {
         block = block.title_bottom(
-            Line::styled(tr!(" E 摺疊 "), Style::default().fg(Color::DarkGray)).right_aligned(),
+            Line::styled(tr!(" E 摺疊 "), Style::default().fg(theme.muted)).right_aligned(),
         );
     }
     block
@@ -2697,15 +2738,16 @@ fn sessions_block(app: &App, ended: usize) -> Block<'static> {
 
 /// Header line of one host group in HostTree mode: `─ ▾ ● local (3) ──────────`.
 pub(crate) fn host_header_line(app: &App, host: &str, inner_w: usize) -> Line<'static> {
+    let theme = app.theme.clone();
     let folded = app.collapsed_hosts.contains(host);
     let arrow = if folded { "▸" } else { "▾" };
     let Some(data) = app.hosts.get(host) else {
         return Line::from(format!("{arrow} {host}"));
     };
     let (sym, color) = match data.status {
-        crate::hosts::HostStatus::Connected => ("●", Color::Green),
-        crate::hosts::HostStatus::Reconnecting(_) => ("◌", Color::Yellow),
-        crate::hosts::HostStatus::Disconnected => ("◌", Color::DarkGray),
+        crate::hosts::HostStatus::Connected => ("●", theme.success),
+        crate::hosts::HostStatus::Reconnecting(_) => ("◌", theme.warn),
+        crate::hosts::HostStatus::Disconnected => ("◌", theme.muted),
     };
     let host_state = app.state_for_host(host).unwrap_or(&data.state);
     let detail = if matches!(data.status, crate::hosts::HostStatus::Connected) {
@@ -2720,22 +2762,20 @@ pub(crate) fn host_header_line(app: &App, host: &str, inner_w: usize) -> Line<'s
     };
     let pending = host_state.pending_permissions.len() + host_state.pending_questions.len();
     let mut spans = vec![
-        Span::styled(format!("─ {arrow} "), Style::default().fg(Color::DarkGray)),
+        Span::styled(format!("─ {arrow} "), Style::default().fg(theme.muted)),
         Span::styled(format!("{sym} "), Style::default().fg(color)),
         Span::styled(
             host.to_string(),
             Style::default()
-                .fg(Color::Cyan)
+                .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(format!(" {detail}"), Style::default().fg(Color::DarkGray)),
+        Span::styled(format!(" {detail}"), Style::default().fg(theme.muted)),
     ];
     if pending > 0 {
         spans.push(Span::styled(
             format!(" ⏸{pending}"),
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(theme.warn).add_modifier(Modifier::BOLD),
         ));
     }
     let used: usize = spans
@@ -2746,7 +2786,7 @@ pub(crate) fn host_header_line(app: &App, host: &str, inner_w: usize) -> Line<'s
         let fill = inner_w - used - 1;
         spans.push(Span::styled(
             format!(" {}", "─".repeat(fill)),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.muted),
         ));
     }
     Line::from(spans)
@@ -2759,6 +2799,7 @@ pub(crate) fn project_header_line(
     key: &crate::app::ProjectKey,
     inner_w: usize,
 ) -> Line<'static> {
+    let theme = app.theme.clone();
     let folded = app.collapsed_projects.contains(key);
     let arrow = if folded { "▸" } else { "▾" };
     let host_state = app.state_for_host(&key.host);
@@ -2801,17 +2842,18 @@ pub(crate) fn project_header_line(
     let shown_name = truncate_width(&name, avail);
 
     let mut spans = vec![
-        Span::styled(format!("{arrow} "), Style::default().fg(Color::DarkGray)),
-        Span::styled("■ ", Style::default().fg(project_color(&key.root))),
+        Span::styled(format!("{arrow} "), Style::default().fg(theme.muted)),
+        Span::styled(
+            "■ ",
+            Style::default().fg(theme.project_color(crate::app::project_color_index(&key.root))),
+        ),
         Span::styled(shown_name, Style::default().add_modifier(Modifier::BOLD)),
-        Span::styled(count_str, Style::default().fg(Color::DarkGray)),
+        Span::styled(count_str, Style::default().fg(theme.muted)),
     ];
     if let Some(badge) = badge_str {
         spans.push(Span::styled(
             badge,
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(theme.warn).add_modifier(Modifier::BOLD),
         ));
     }
     Line::from(spans)
@@ -2823,6 +2865,7 @@ pub(crate) fn logical_project_header_line(
     logical: &str,
     inner_w: usize,
 ) -> Line<'static> {
+    let theme = app.theme.clone();
     let folded = app.collapsed_logical_projects.contains(logical);
     let arrow = if folded { "▸" } else { "▾" };
     let mut live = 0usize;
@@ -2864,17 +2907,18 @@ pub(crate) fn logical_project_header_line(
     let shown_name = truncate_width(logical, avail);
 
     let mut spans = vec![
-        Span::styled(format!("{arrow} "), Style::default().fg(Color::DarkGray)),
-        Span::styled("■ ", Style::default().fg(project_color(logical))),
+        Span::styled(format!("{arrow} "), Style::default().fg(theme.muted)),
+        Span::styled(
+            "■ ",
+            Style::default().fg(theme.project_color(crate::app::project_color_index(logical))),
+        ),
         Span::styled(shown_name, Style::default().add_modifier(Modifier::BOLD)),
-        Span::styled(count_str, Style::default().fg(Color::DarkGray)),
+        Span::styled(count_str, Style::default().fg(theme.muted)),
     ];
     if let Some(badge) = badge_str {
         spans.push(Span::styled(
             badge,
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(theme.warn).add_modifier(Modifier::BOLD),
         ));
     }
     Line::from(spans)
@@ -2882,6 +2926,7 @@ pub(crate) fn logical_project_header_line(
 
 /// Per-host sub-fold line under `Ended (N)` in the multi-host HostTree sidebar.
 fn ended_host_line(app: &App, host: &str) -> Line<'static> {
+    let theme = app.theme.clone();
     let folded = app.collapsed_ended_hosts.contains(host);
     let arrow = if folded { "▸" } else { "▾" };
     let count = app.state_for_host(host).map_or(0, |st| {
@@ -2889,7 +2934,7 @@ fn ended_host_line(app: &App, host: &str) -> Line<'static> {
     });
     Line::from(Span::styled(
         format!("  {arrow} {host} ({count})"),
-        Style::default().fg(Color::DarkGray),
+        Style::default().fg(theme.muted),
     ))
 }
 
@@ -2900,6 +2945,7 @@ fn draw_grouped_sessions(
     app: &mut App,
     session_items: Vec<ListItem<'static>>,
 ) {
+    let theme = app.theme.clone();
     let inner_w = area.width.saturating_sub(2) as usize;
     let ended = app.ended_count();
     let rows = app.sidebar_rows();
@@ -2934,7 +2980,7 @@ fn draw_grouped_sessions(
                 };
                 Some(ListItem::new(Line::from(Span::styled(
                     label,
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(theme.muted),
                 ))))
             }
             crate::app::SidebarRow::EndedHost(i) => app
@@ -3086,15 +3132,15 @@ fn find_safe_boundary_from(buf: &std::collections::VecDeque<String>, start: usiz
 
 /// Build styled, wrapped lines from the transcript according to current mode (Markdown / raw) and width.
 /// Tool calls (`▸ ...`) and results (`  ✓ ...` / `  ✗ ...`) are shown verbatim and colored.
-fn tool_line(l: &str) -> Option<Line<'static>> {
+fn tool_line(l: &str, theme: &crate::theme::Theme) -> Option<Line<'static>> {
     let style = if l.starts_with("▸ [subagent]") {
-        Style::default().fg(Color::Magenta)
+        Style::default().fg(theme.accent_secondary)
     } else if l.starts_with("▸ ") {
-        Style::default().fg(Color::Cyan)
+        Style::default().fg(theme.accent)
     } else if l.starts_with("  ✓") {
-        Style::default().fg(Color::DarkGray)
+        Style::default().fg(theme.muted)
     } else if l.starts_with("  ✗") {
-        Style::default().fg(Color::Red)
+        Style::default().fg(theme.error)
     } else {
         return None;
     };
@@ -3108,6 +3154,7 @@ pub(crate) fn render_transcript_slice<'a>(
     active_tools: &[ertangle_core::ActiveTool],
     width: usize,
     base_line_idx: usize,
+    theme: &crate::theme::Theme,
 ) -> (Vec<Line<'static>>, Vec<markdown::LinkTarget>) {
     let src = crate::app::visible_transcript(lines_iter, filter, active_tools);
     if raw_md {
@@ -3141,9 +3188,9 @@ pub(crate) fn render_transcript_slice<'a>(
             if ertangle_core::parse_prompt_line(s).is_some() {
                 in_prompt = true;
                 batch.push(s);
-            } else if let Some(line) = tool_line(crate::sanitize_display_text(s).as_ref()) {
+            } else if let Some(line) = tool_line(crate::sanitize_display_text(s).as_ref(), theme) {
                 if !batch.is_empty() {
-                    let (b_lines, b_links) = markdown::Renderer::new().render_and_wrap(
+                    let (b_lines, b_links) = markdown::Renderer::with_theme(theme).render_and_wrap(
                         &batch,
                         width,
                         base_line_idx + out.len(),
@@ -3161,8 +3208,11 @@ pub(crate) fn render_transcript_slice<'a>(
             }
         }
         if !batch.is_empty() {
-            let (b_lines, b_links) =
-                markdown::Renderer::new().render_and_wrap(&batch, width, base_line_idx + out.len());
+            let (b_lines, b_links) = markdown::Renderer::with_theme(theme).render_and_wrap(
+                &batch,
+                width,
+                base_line_idx + out.len(),
+            );
             out.extend(b_lines);
             links.extend(b_links);
         }
@@ -3175,6 +3225,7 @@ pub(crate) fn build_transcript_lines(
     id: &SessionId,
     width: usize,
 ) -> (Vec<Line<'static>>, Vec<markdown::LinkTarget>) {
+    let theme = app.theme.clone();
     let buf = match app.state.transcripts.get(id) {
         Some(b) => b,
         None => return (Vec::new(), Vec::new()),
@@ -3192,6 +3243,7 @@ pub(crate) fn build_transcript_lines(
         active,
         width,
         0,
+        &theme,
     )
 }
 
@@ -3201,6 +3253,7 @@ pub(crate) fn update_transcript_cache(
     width: usize,
     area_width: u16,
 ) {
+    let theme = app.theme.clone();
     let buf = match app.state.transcripts.get(id) {
         Some(b) => b,
         None => {
@@ -3252,6 +3305,7 @@ pub(crate) fn update_transcript_cache(
                         &[],
                         width,
                         c.prefix_lines_count,
+                        &theme,
                     );
                     c.prefix_lines_count += mid_lines.len();
                     c.prefix_links_count += mid_links.len();
@@ -3277,6 +3331,7 @@ pub(crate) fn update_transcript_cache(
                 active,
                 width,
                 c.prefix_lines_count,
+                &theme,
             );
             c.lines.extend(tail_lines);
             c.links.extend(tail_links);
@@ -3294,6 +3349,7 @@ pub(crate) fn update_transcript_cache(
                 &[],
                 width,
                 0,
+                &theme,
             );
             let p_len = p_lines.len();
             let p_links_len = p_links.len();
@@ -3305,6 +3361,7 @@ pub(crate) fn update_transcript_cache(
                 active,
                 width,
                 p_len,
+                &theme,
             );
 
             p_lines.extend(t_lines);
@@ -3312,7 +3369,7 @@ pub(crate) fn update_transcript_cache(
             (p_lines, p_links, p_len, p_links_len)
         } else {
             let (all_lines, all_links) =
-                render_transcript_slice(buf.iter(), app.raw_md, &filter, active, width, 0);
+                render_transcript_slice(buf.iter(), app.raw_md, &filter, active, width, 0, &theme);
             (all_lines, all_links, 0, 0)
         };
 
@@ -3352,6 +3409,7 @@ pub(crate) fn update_transcript_cache(
 }
 
 pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
+    let theme = app.theme.clone();
     let selected = app.selected_id();
     // Reserve one column on the right for the scrollbar.
     let inner_w = area.width.saturating_sub(3).max(8) as usize;
@@ -3516,7 +3574,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
             let text = format!(" {} ", parts.join(" · "));
             let mut spans = vec![Span::styled(
                 truncate(&text, inner_w.max(8)),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(theme.muted),
             )];
             if !s.bg_procs.is_empty() {
                 let count = s.bg_procs.len();
@@ -3527,9 +3585,9 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
                     format!(" · bg:{count} ({name})")
                 };
                 let bg_color = if s.status == SessionStatus::Idle {
-                    Color::Yellow
+                    theme.warn
                 } else {
-                    Color::DarkGray
+                    theme.muted
                 };
                 spans.push(Span::styled(bg_label, Style::default().fg(bg_color)));
             }
@@ -3547,7 +3605,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 None => line.clone(),
             };
             let line = match crate::search::mark(app, idx) {
-                Some(current) => crate::search::highlight(&line, current),
+                Some(current) => crate::search::highlight(&line, current, &theme),
                 None => line,
             };
             visible.push(line);
@@ -3556,7 +3614,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     if visible.is_empty() {
         visible.push(Line::styled(
             tr!("這裡會顯示 agent 的輸出。按 i 輸入 prompt、n 建立 session、g 切換 Diff 視圖。"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.muted),
         ));
     }
 
@@ -3565,7 +3623,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
             let live = Line::styled(
                 text,
                 Style::default()
-                    .fg(Color::Cyan)
+                    .fg(theme.accent)
                     .add_modifier(Modifier::ITALIC),
             );
             visible.push(live);
@@ -3599,7 +3657,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     }
 }
 
-pub(crate) fn diff_line_style(l: &str) -> Style {
+pub(crate) fn diff_line_style(l: &str, theme: &crate::theme::Theme) -> Style {
     if l.starts_with("▸ ")
         || l.starts_with("+++")
         || l.starts_with("---")
@@ -3607,20 +3665,21 @@ pub(crate) fn diff_line_style(l: &str) -> Style {
         || l.starts_with("index ")
     {
         Style::default()
-            .fg(Color::Yellow)
+            .fg(theme.diff_hunk)
             .add_modifier(Modifier::BOLD)
     } else if l.starts_with("@@") {
-        Style::default().fg(Color::Cyan)
+        Style::default().fg(theme.info)
     } else if l.starts_with('+') {
-        Style::default().fg(Color::Green)
+        Style::default().fg(theme.diff_add)
     } else if l.starts_with('-') {
-        Style::default().fg(Color::Red)
+        Style::default().fg(theme.diff_del)
     } else {
         Style::default()
     }
 }
 
 pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
+    let theme = app.theme.clone();
     let file_part = crate::diff::current_file_progress(app)
         .map(|(idx, total, path)| format!("· [{idx}/{total}] {path}  "))
         .unwrap_or_default();
@@ -3648,7 +3707,7 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
     let items: Vec<ListItem> = if app.diff_lines.is_empty() {
         vec![ListItem::new(Line::styled(
             tr!("(尚無 diff 資料，按 r 重新載入)"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.muted),
         ))]
     } else {
         app.diff_lines
@@ -3663,22 +3722,15 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
                     .map(|n| format!("{n:>4}"))
                     .unwrap_or_else(|| "    ".into());
                 let spans = vec![
-                    Span::styled(
-                        format!("{g_old} "),
-                        Style::default().fg(Color::Rgb(150, 100, 100)),
-                    ),
-                    Span::styled(
-                        format!("{g_new} "),
-                        Style::default().fg(Color::Rgb(100, 150, 100)),
-                    ),
-                    Span::styled("│ ", Style::default().fg(Color::DarkGray)),
+                    Span::styled(format!("{g_old} "), Style::default().fg(theme.diff_del)),
+                    Span::styled(format!("{g_new} "), Style::default().fg(theme.diff_add)),
+                    Span::styled("│ ", Style::default().fg(theme.muted)),
                     Span::styled(
                         crate::sanitize_display_text(l).into_owned(),
                         match crate::search::mark(app, i) {
-                            Some(current) => {
-                                diff_line_style(l).patch(crate::search::mark_style(current))
-                            }
-                            None => diff_line_style(l),
+                            Some(current) => diff_line_style(l, &theme)
+                                .patch(crate::search::mark_style(current, &theme)),
+                            None => diff_line_style(l, &theme),
                         },
                     ),
                 ];
@@ -3720,11 +3772,12 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
 }
 
 pub(crate) fn draw_worktrees(f: &mut TuiFrame, area: Rect, app: &App) {
+    let theme = app.theme.clone();
     let mut lines: Vec<Line> = Vec::new();
     if app.worktrees.is_empty() {
         lines.push(Line::styled(
             tr!("(目前沒有獨立 worktree；建立 session 時開啟 --worktree 或按 Ctrl-T)"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.muted),
         ));
     } else {
         for wt in &app.worktrees {
@@ -3736,7 +3789,7 @@ pub(crate) fn draw_worktrees(f: &mut TuiFrame, area: Rect, app: &App) {
                 ),
                 Span::styled(
                     format!("@{}  ", wt.branch),
-                    Style::default().fg(Color::Cyan),
+                    Style::default().fg(theme.accent),
                 ),
                 Span::raw(format!("{state_tag}  {}  ({})", wt.summary, wt.path)),
             ]));
@@ -3749,6 +3802,7 @@ pub(crate) fn draw_worktrees(f: &mut TuiFrame, area: Rect, app: &App) {
 }
 
 pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
+    let theme = app.theme.clone();
     let inner_w = area.width.saturating_sub(2) as usize;
     let inner_h = area.height.saturating_sub(2) as usize;
     let mut lines: Vec<Line> = Vec::new();
@@ -3761,7 +3815,7 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
             Span::styled(
                 tr!("⏸ 提問 "),
                 Style::default()
-                    .fg(Color::Cyan)
+                    .fg(theme.accent)
                     .add_modifier(Modifier::BOLD),
             ),
             Span::raw(truncate_width(
@@ -3777,7 +3831,7 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
     if !app.state.pending_questions.is_empty() {
         lines.push(Line::styled(
             truncate_width(&tr!("  [Enter] 回答問題  [w] 跳到下一個待處理"), inner_w),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.muted),
         ));
     }
 
@@ -3786,9 +3840,7 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
         lines.push(Line::from(vec![
             Span::styled(
                 tr!("⏸ 核准 "),
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(theme.warn).add_modifier(Modifier::BOLD),
             ),
             Span::raw(truncate_width(
                 &tr!("{title}：{detail}", title = p.title, detail = p.detail),
@@ -3799,7 +3851,7 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
     if !app.state.pending_permissions.is_empty() {
         lines.push(Line::styled(
             truncate_width(&tr!("  [a] 允許  [A] 一律允許  [d] 拒絕"), inner_w),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.muted),
         ));
     }
 
@@ -3815,10 +3867,12 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
                 continue;
             };
             let color = match t.status {
-                ertangle_core::TaskStatus::Done => Color::Green,
-                ertangle_core::TaskStatus::Doing | ertangle_core::TaskStatus::Review => Color::Cyan,
-                ertangle_core::TaskStatus::Blocked => Color::Red,
-                ertangle_core::TaskStatus::Todo => Color::Gray,
+                ertangle_core::TaskStatus::Done => theme.success,
+                ertangle_core::TaskStatus::Doing | ertangle_core::TaskStatus::Review => {
+                    theme.accent
+                }
+                ertangle_core::TaskStatus::Blocked => theme.error,
+                ertangle_core::TaskStatus::Todo => theme.label,
             };
             let tag = format!("[{}] ", t.status.id());
             let title_w = inner_w
@@ -3838,7 +3892,7 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
         } else {
             "─".repeat(inner_w.max(1))
         };
-        lines.push(Line::styled(div, Style::default().fg(Color::DarkGray)));
+        lines.push(Line::styled(div, Style::default().fg(theme.muted)));
     }
 
     let h = inner_h.saturating_sub(lines.len());
@@ -3869,9 +3923,12 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
             .max(8);
         let mut spans = Vec::with_capacity(3);
         if !badge.is_empty() {
-            spans.push(Span::styled(badge, Style::default().fg(Color::Cyan)));
+            spans.push(Span::styled(badge, Style::default().fg(theme.accent)));
         }
-        spans.push(Span::styled(prefix, Style::default().fg(Color::Magenta)));
+        spans.push(Span::styled(
+            prefix,
+            Style::default().fg(theme.accent_secondary),
+        ));
         spans.push(Span::raw(truncate_width(
             m.body.lines().next().unwrap_or(""),
             body_w,
@@ -3881,7 +3938,7 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
     if lines.is_empty() {
         lines.push(Line::styled(
             tr!("agent 之間的訊息與任務看板會出現在這裡。"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.muted),
         ));
     }
 
@@ -3937,6 +3994,7 @@ pub(crate) fn spawn_host_prefix(app: &App) -> String {
 }
 
 pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
+    let theme = app.theme.clone();
     app.input_area = area;
     let nudging = app.mode == Mode::Normal && app.input_nudging();
     let keys = app.input_key_hint();
@@ -3989,11 +4047,11 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         Mode::Search => tr!(" 搜尋 (Enter／↓ 下一個 · ↑ 上一個 · Esc 離開) "),
     };
     let style = if nudging {
-        Style::default().fg(Color::Yellow)
+        Style::default().fg(theme.warn)
     } else if app.mode == Mode::Normal {
         Style::default()
     } else {
-        Style::default().fg(Color::Cyan)
+        Style::default().fg(theme.accent)
     };
 
     // Soft-wrap layout; when exceeding MAX_ROWS, show only the window around the cursor.
@@ -4015,21 +4073,18 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     // In `Normal` mode when there is no typing cursor, show a one-line hint so the user doesn't think the app is unresponsive.
     if app.input.is_empty() && app.mode == Mode::Normal {
         let (hint, color) = if nudging {
-            (
-                tr!("請先按 {keys} 才能輸入文字", keys = keys),
-                Color::Yellow,
-            )
+            (tr!("請先按 {keys} 才能輸入文字", keys = keys), theme.warn)
         } else {
             (
                 tr!("按 {keys} 開始輸入，? 看說明", keys = keys),
-                Color::DarkGray,
+                theme.muted,
             )
         };
         visible = vec![Line::styled(hint, Style::default().fg(color))];
     }
 
     let border = if nudging {
-        Style::default().fg(Color::Yellow)
+        Style::default().fg(theme.warn)
     } else {
         Style::default()
     };
@@ -4055,6 +4110,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
 }
 
 pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
+    let theme = app.theme.clone();
     let hints = match app.view {
         CenterView::Transcript => tr!("  i 輸入  ? 說明  Space 選單  : 命令  q 離開"),
         CenterView::Diff => tr!("  ? 說明  e 編輯  c 註解  M 合併  q 離開"),
@@ -4075,7 +4131,7 @@ pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
                     .as_deref()
                     .unwrap_or(&app.status)
             ),
-            Style::default().fg(Color::Black).bg(Color::DarkGray),
+            Style::default().fg(theme.surface).bg(theme.muted),
         ),
         Span::raw(hints),
     ]);
