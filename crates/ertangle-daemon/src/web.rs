@@ -1081,6 +1081,9 @@ mod tests {
         assert!(css.contains("max-height:50vh"));
         assert!(css.contains("overflow-y:auto"));
         assert!(INDEX_HTML.contains("function answerQuestionInChat("));
+        // Session-less questions (cross-host spawn) are answered on Review and still counted.
+        assert!(INDEX_HTML.contains("switchNavTab(\"review\")"));
+        assert!(INDEX_HTML.contains("!state.sessions[q.session] || inScope("));
     }
 
     #[test]

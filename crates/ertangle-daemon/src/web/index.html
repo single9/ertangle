@@ -4879,7 +4879,7 @@
       const pe = getAllProjects().find(x => x.root === sc);
       const tasks = Object.values(state.tasks || {}).filter(t => inScope(state.sessions[t.assignee]) || inScope(state.sessions[t.created_by]));
       const pend = Object.values(state.pending_permissions || {}).filter(r => inScope(state.sessions[r.session])).length
-        + Object.values(state.pending_questions || {}).filter(q => inScope(state.sessions[q.session])).length;
+        + Object.values(state.pending_questions || {}).filter(q => !state.sessions[q.session] || inScope(state.sessions[q.session])).length;
       document.getElementById("ov-summary").innerHTML =
         `<b>${escapeHtml(sc === "all" ? "全部專案" : (pe ? pe.name : "專案"))}</b>` +
         `<span>${ids.length} 個 Session</span><span>運作中 ${ids.filter(i => isLive(state.sessions[i])).length}</span>` +
@@ -5402,8 +5402,13 @@
     }
 
     function answerQuestionInChat(sessionId) {
-      if (state.sessions[sessionId]) activeSession = sessionId;
-      switchNavTab("chat");
+      // Daemon-level questions (cross-host spawn) have no session, so Chat cannot show them.
+      if (state.sessions[sessionId]) {
+        activeSession = sessionId;
+        switchNavTab("chat");
+      } else {
+        switchNavTab("review");
+      }
       updateAllViews();
     }
 
