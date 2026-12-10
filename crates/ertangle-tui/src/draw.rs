@@ -14,12 +14,25 @@ pub(crate) fn spinner_frame() -> &'static str {
     SPINNER_FRAMES.get(idx).copied().unwrap_or("⠋")
 }
 
+/// Clear an overlay rectangle and re-apply the active theme's base background/foreground
+/// when the theme uses an explicit background (such as `light`), so `Clear` never leaves
+/// terminal-default white-on-white or dark holes on top of light themes.
+pub(crate) fn clear_overlay(f: &mut TuiFrame, area: Rect, theme: &crate::theme::Theme) {
+    f.render_widget(ratatui::widgets::Clear, area);
+    if theme.bg != Color::Reset {
+        f.render_widget(
+            Block::default().style(Style::default().fg(theme.text).bg(theme.bg)),
+            area,
+        );
+    }
+}
+
 pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
-    // Paint the whole screen for themes with an explicit background (e.g. `light`); dark
-    // presets keep `bg = Reset` so the terminal's own transparency shows through.
+    // Paint the whole screen (both bg and base fg) for themes with an explicit background
+    // (e.g. `light`); dark presets keep `bg = Reset` so terminal transparency shows through.
     if app.theme.bg != Color::Reset {
         f.render_widget(
-            Block::default().style(Style::default().bg(app.theme.bg)),
+            Block::default().style(Style::default().fg(app.theme.text).bg(app.theme.bg)),
             f.area(),
         );
     }
@@ -156,7 +169,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     } else if app.bus_overlay {
         let ow = (main.width * 2 / 5).max(30).min(main.width);
         let r = Rect::new(main.x + main.width - ow, main.y, ow, main.height);
-        f.render_widget(Clear, r);
+        clear_overlay(f, r, &app.theme);
         draw_right_flow_and_bus(f, r, app);
     }
     let input_chunk = chunks.get(2).copied().unwrap_or(f.area());
@@ -186,6 +199,16 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     }
     if app.file_preview.is_some() {
         crate::preview::draw_preview(f, app);
+    }
+    if app.theme.bg != Color::Reset {
+        for cell in &mut f.buffer_mut().content {
+            if cell.bg == Color::Reset {
+                cell.bg = app.theme.bg;
+            }
+            if cell.fg == Color::Reset {
+                cell.fg = app.theme.text;
+            }
+        }
     }
 }
 
@@ -224,7 +247,7 @@ pub(crate) fn draw_menu(f: &mut TuiFrame, input_area: Rect, app: &App) {
             ])
         })
         .collect();
-    f.render_widget(ratatui::widgets::Clear, area);
+    clear_overlay(f, area, &app.theme);
     f.render_widget(
         Paragraph::new(lines).block(
             Block::default()
@@ -270,7 +293,7 @@ pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) 
             ])
         })
         .collect();
-    f.render_widget(ratatui::widgets::Clear, area);
+    clear_overlay(f, area, &app.theme);
     f.render_widget(
         Paragraph::new(lines).block(
             Block::default()
@@ -346,7 +369,7 @@ pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &Ap
             ))
         })
         .collect();
-    f.render_widget(ratatui::widgets::Clear, area);
+    clear_overlay(f, area, &app.theme);
     f.render_widget(
         Paragraph::new(lines).block(
             Block::default()
@@ -659,7 +682,7 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
             )
             .centered(),
         );
-    f.render_widget(ratatui::widgets::Clear, area);
+    clear_overlay(f, area, &app.theme);
     f.render_widget(block, area);
 
     let header_h = (header_lines.len() as u16).min(inner.height);
@@ -862,7 +885,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
         ))
         .title_bottom(Line::styled(hint, Style::default().fg(theme.muted)).centered());
     let inner = block.inner(area);
-    f.render_widget(ratatui::widgets::Clear, area);
+    clear_overlay(f, area, &app.theme);
     f.render_widget(block, area);
 
     let chunks = Layout::default()
@@ -998,7 +1021,7 @@ fn draw_settings_sub(
             String::new()
         }
     );
-    f.render_widget(ratatui::widgets::Clear, area);
+    clear_overlay(f, area, theme);
     f.render_widget(
         Paragraph::new(lines).block(
             Block::default()
@@ -1064,7 +1087,7 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
         h,
     );
 
-    f.render_widget(ratatui::widgets::Clear, area);
+    clear_overlay(f, area, &app.theme);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(Style::default().fg(app.theme.accent))
@@ -1260,7 +1283,7 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
             Style::default().fg(app.theme.muted),
         )));
     }
-    f.render_widget(ratatui::widgets::Clear, area);
+    clear_overlay(f, area, &app.theme);
     let total = vis.len();
     let overflow = total > room;
     let shown = total.saturating_sub(start).min(room);
@@ -1620,7 +1643,7 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
         .border_style(Style::default().fg(app.theme.accent))
         .title(format!(" {} ", p.title));
     let inner = block.inner(area);
-    f.render_widget(ratatui::widgets::Clear, area);
+    clear_overlay(f, area, &app.theme);
     f.render_widget(block, area);
 
     // Question text: scrolled only by the user (PgUp/PgDn), never by the option cursor.

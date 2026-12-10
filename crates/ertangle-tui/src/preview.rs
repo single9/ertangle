@@ -8,7 +8,7 @@ use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
+    Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
 };
 use ratatui::Frame as TuiFrame;
 use std::io::Read;
@@ -466,7 +466,7 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
     );
     preview.area = area;
 
-    f.render_widget(Clear, area);
+    crate::draw::clear_overlay(f, area, &app.theme);
 
     let range_badge = match preview.highlight_range {
         Some((s, e)) if s == e => format!(" #L{s}"),

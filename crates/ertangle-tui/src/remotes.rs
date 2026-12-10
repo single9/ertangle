@@ -593,7 +593,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
         let col = value_w.saturating_add(17);
         (col, row)
     });
-    f.render_widget(ratatui::widgets::Clear, area);
+    crate::draw::clear_overlay(f, area, &app.theme);
     f.render_widget(
         Paragraph::new(lines)
             .style(Style::default().bg(app.theme.surface))

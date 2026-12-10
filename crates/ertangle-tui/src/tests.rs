@@ -2426,9 +2426,9 @@ fn search_jumps_to_first_match_and_shows_count() {
     let buf = term.backend().buffer();
     let x = app.transcript_area.x + 1;
     let y = app.transcript_area.y + 1;
-    assert_eq!(buf[(x, y)].bg, crate::theme::Theme::default().warn);
-    assert_eq!(buf[(x, y + 1)].bg, Color::Reset);
-    assert_eq!(buf[(x, y + 15)].bg, crate::theme::Theme::default().surface);
+    assert_eq!(buf[(x, y)].bg, app.theme.warn);
+    assert_eq!(buf[(x, y + 1)].bg, app.theme.bg);
+    assert_eq!(buf[(x, y + 15)].bg, app.theme.surface);
 }
 
 #[test]
@@ -11671,14 +11671,43 @@ fn theme_command_switches_and_rejects_unknown_names() {
 
 #[test]
 fn light_theme_paints_an_explicit_background() {
+    let assert_explicit_colors = |buf: &ratatui::buffer::Buffer, w: usize, ctx: &str| {
+        let mut bad_bg = Vec::new();
+        let mut bad_fg = Vec::new();
+        for (i, cell) in buf.content.iter().enumerate() {
+            let x = i % w;
+            // TestBackend leaves trailing continuation cells of 2-column CJK glyphs at Reset.
+            let is_wide_tail = x > 0
+                && buf
+                    .content
+                    .get(i - 1)
+                    .is_some_and(|prev| UnicodeWidthStr::width(prev.symbol()) > 1);
+            if is_wide_tail {
+                continue;
+            }
+            if cell.bg == Color::Reset && bad_bg.len() < 5 {
+                bad_bg.push((x, i / w, cell.symbol(), cell.fg, cell.bg));
+            }
+            if cell.fg == Color::Reset && bad_fg.len() < 5 {
+                bad_fg.push((x, i / w, cell.symbol(), cell.fg, cell.bg));
+            }
+        }
+        assert!(bad_bg.is_empty(), "{ctx}: Reset bg cells: {bad_bg:?}");
+        assert!(bad_fg.is_empty(), "{ctx}: Reset fg cells: {bad_fg:?}");
+    };
+
     let mut app = sample_app(&["hello"]);
     let light = crate::theme::Theme::builtin("light").expect("light preset");
     app.theme = light.clone();
-    let (term, _) = render_size(&mut app, 80, 24);
-    let buf = term.backend().buffer();
     assert_ne!(light.bg, Color::Reset);
-    let painted = buf.content.iter().any(|cell| cell.bg == light.bg);
-    assert!(painted, "some cells must use the light theme background");
+
+    let (term, _) = render_size(&mut app, 100, 30);
+    assert_explicit_colors(term.backend().buffer(), 100, "main view");
+
+    // Overlays using clear_overlay must also keep explicit bg/fg under light theme.
+    crate::help::open_help(&mut app);
+    let (term, _) = render_size(&mut app, 100, 30);
+    assert_explicit_colors(term.backend().buffer(), 100, "help overlay");
 }
 
 #[test]

@@ -9,7 +9,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::canvas::{Canvas, Context, Line as CanvasLine, Points};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame as TuiFrame;
 use unicode_width::UnicodeWidthStr;
 
@@ -587,7 +587,7 @@ fn draw_box(
     } else {
         status_style(node.status, theme)
     };
-    f.render_widget(Clear, r);
+    crate::draw::clear_overlay(f, r, theme);
     f.render_widget(
         Paragraph::new(vec![
             Line::styled(label, label_style),

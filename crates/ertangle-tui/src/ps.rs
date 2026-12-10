@@ -248,7 +248,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
         Style::default().fg(app.theme.label),
     )));
 
-    f.render_widget(ratatui::widgets::Clear, area);
+    crate::draw::clear_overlay(f, area, &app.theme);
     f.render_widget(
         Paragraph::new(lines).block(
             Block::default()

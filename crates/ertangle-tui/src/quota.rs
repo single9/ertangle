@@ -5,7 +5,7 @@ use ertangle_core::{format_remaining, AgentKind, Quota};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
+use ratatui::widgets::{Block, Borders, Padding, Paragraph};
 use tr::tr;
 
 use crate::app::{App, Mode};
@@ -260,7 +260,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
         w,
         h,
     );
-    f.render_widget(Clear, area);
+    crate::draw::clear_overlay(f, area, &app.theme);
     let block = Block::default()
         .borders(Borders::ALL)
         .padding(Padding::new(2, 2, 1, 1))
