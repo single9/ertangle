@@ -83,6 +83,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
             ("U", tr_noop!("展開／摺疊長訊息與 shell 輸出 (預設摺疊)")),
             ("↑ / ↓", tr_noop!("(輸入 prompt 或命令時)回顧歷史輸入")),
             ("P", tr_noop!("只看本專案／顯示全部專案 (session、Bus、任務)")),
+            ("H / S", tr_noop!("(多主機)循環篩選主機／切換側欄模式 (Scope／HostTree)")),
             ("E", tr_noop!("展開／摺疊側欄底部「已結束」群組")),
             (
                 "Shift-Enter / Ctrl-J",
@@ -148,6 +149,10 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
             (
                 ":project :scope",
                 tr_noop!("切換專案範圍 (here|all)；:project open [路徑] 開啟或搜尋專案；:project browse 瀏覽資料夾 (Enter 開啟、Tab 進入)"),
+            ),
+            (
+                ":sidebar",
+                tr_noop!("切換多主機側欄模式 (scope|hosts)"),
             ),
             (":rm :clean", tr_noop!("移除選取的 session／清除所有已結束的 session (含 worktree)")),
             (":copy [N]", tr_noop!("複製內容；Transcript 可指定第 N 則訊息 (預設最新)")),

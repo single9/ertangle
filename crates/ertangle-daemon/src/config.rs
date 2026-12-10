@@ -205,6 +205,8 @@ pub struct CollabCfg {
 #[serde(default)]
 pub struct TuiCfg {
     pub layout: Option<String>,
+    /// Multi-host sidebar mode: `scope` (default) or `hosts`.
+    pub sidebar_mode: Option<String>,
     /// UI language: `auto` (from `LC_ALL`/`LC_MESSAGES`/`LANG`), `zh-TW`, `en`; omitted = `auto`.
     /// Global config only; see `ertangle_core::i18n`.
     pub language: Option<String>,
@@ -1270,6 +1272,9 @@ impl Config {
         if local.tui.layout.is_some() {
             out.tui.layout = local.tui.layout;
         }
+        if local.tui.sidebar_mode.is_some() {
+            out.tui.sidebar_mode = local.tui.sidebar_mode;
+        }
         if local.tui.notify.is_some() {
             out.tui.notify = local.tui.notify;
         }
@@ -1553,6 +1558,16 @@ impl Config {
                     }
                 });
             }
+        })
+    }
+
+    /// Persist `[tui].sidebar_mode` (`"scope"` or `"hosts"`) in the global config at `path`.
+    pub fn set_tui_sidebar_mode(path: &Path, mode: &str) -> anyhow::Result<()> {
+        Config::edit_tui_table(path, |tui| {
+            tui.insert(
+                "sidebar_mode".to_string(),
+                toml::Value::String(mode.to_string()),
+            );
         })
     }
 

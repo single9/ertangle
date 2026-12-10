@@ -426,6 +426,7 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
     ("tools", ertangle_core::tr_noop!("展開／摺疊工具呼叫")),
     ("long", ertangle_core::tr_noop!("展開／摺疊長訊息與 shell 輸出")),
     ("scope", ertangle_core::tr_noop!("[here|all]  只看本專案／顯示全部專案 (session、Bus、任務)")),
+    ("sidebar", ertangle_core::tr_noop!("[scope|hosts]  切換多主機側欄模式 (Scope／HostTree)")),
     (
         "project",
         ertangle_core::tr_noop!("[here|all|browse|open <路徑>]  切換專案範圍或開啟專案 (browse 瀏覽資料夾；open 省略路徑開專案清單)"),
@@ -797,6 +798,13 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
             "all" => toggle_scope(app, Some(false)),
             "" => toggle_scope(app, None),
             _ => app.status = tr!("用法：:scope [here|all]"),
+        },
+        "sidebar" => match rest.trim() {
+            "" => app.toggle_sidebar_mode(),
+            arg => match crate::app::SidebarMode::parse(arg) {
+                Some(m) => app.set_sidebar_mode(m),
+                None => app.status = tr!("用法：:sidebar [scope|hosts]"),
+            },
         },
         "project" => project_command(app, rest)?,
         "notify" => match rest {
@@ -1842,6 +1850,13 @@ const SUBCOMMANDS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("here", ertangle_core::tr_noop!("只看本專案")),
             ("all", ertangle_core::tr_noop!("顯示所有專案")),
+        ],
+    ),
+    (
+        "sidebar",
+        &[
+            ("scope", ertangle_core::tr_noop!("依專案／主機範圍顯示")),
+            ("hosts", ertangle_core::tr_noop!("依主機拓樸展開")),
         ],
     ),
     (

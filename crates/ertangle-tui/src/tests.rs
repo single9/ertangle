@@ -3139,8 +3139,8 @@ fn multi_host_aggregated_sessions_and_filter_cycling() {
     assert_eq!(app.host_filter, None);
     assert_eq!(app.visible_sessions().len(), 2);
 
-    // 3. Rendering: grouped project headers replace the per-row `[host]` prefix.
-    let buf = render(&mut app);
+    // 3. Rendering: Scope mode aggregates same-name project across hosts and shows right-aligned @host.
+    let (_, buf) = render_size(&mut app, 140, 40);
     assert!(
         !buf.contains("[local]"),
         "分組 sidebar 不應重複 [local] 前綴"
@@ -3149,10 +3149,13 @@ fn multi_host_aggregated_sessions_and_filter_cycling() {
         !buf.contains("[remote_box]"),
         "分組 sidebar 不應重複 [remote_box] 前綴"
     );
-    assert!(buf.contains("▾ ● tmp (1)"), "應顯示 local 專案標頭: {buf}");
     assert!(
-        buf.contains("▾ ● tmp @remote_box (1)"),
-        "應顯示 remote_box 專案標頭: {buf}"
+        buf.contains("▾ ■ tmp (2)"),
+        "應顯示跨主機聚合專案標頭: {buf}"
+    );
+    assert!(
+        buf.contains("@remote_box"),
+        "遠端 session 應顯示 @remote_box 標記: {buf}"
     );
     assert!(buf.contains("● local"), "標題列應顯示 local 連線燈號");
     assert!(
@@ -3192,6 +3195,7 @@ fn two_host_app() -> App {
     app.active_project = "/work/app".into();
     app.home_project = "/work/app".into();
     app.scope_here = true;
+    app.project_scope = Some("app".into());
     app.remote_default_cwds.clear();
     app
 }
@@ -3219,18 +3223,16 @@ fn scope_here_only_filters_local_host_sessions() {
     let vis = app.visible_sessions();
     assert_eq!(
         vis,
-        vec![
-            ("local".to_string(), "ses_local_1".into()),
-            ("remote_box".to_string(), "ses_remote_1".into()),
-        ],
-        "remote sessions must not be hidden by the local home_project"
+        vec![("local".to_string(), "ses_local_1".into())],
+        "Scope mode filters all hosts by logical project without leaking unrelated remote projects"
     );
 }
 
 #[test]
 fn grouped_sidebar_navigates_and_folds_project_headers() {
-    use crate::app::{ProjectKey, SidebarFocus, SidebarRow};
+    use crate::app::{ProjectKey, SidebarFocus, SidebarMode, SidebarRow};
     let mut app = two_host_app();
+    app.sidebar_mode = SidebarMode::HostTree;
     let local_key = ProjectKey {
         host: "local".into(),
         root: "/work/app".into(),
@@ -3242,22 +3244,24 @@ fn grouped_sidebar_navigates_and_folds_project_headers() {
     assert_eq!(
         app.sidebar_rows(),
         vec![
+            SidebarRow::Host(0),
             SidebarRow::Project(local_key.clone()),
             SidebarRow::Session(0),
+            SidebarRow::Host(1),
             SidebarRow::Project(remote_key.clone()),
             SidebarRow::Session(1),
         ]
     );
-    // From the first session, k lands on the local project header, then on the project switcher.
+    // From the first session, k lands on the local project header, then on the host header.
     app.move_selection(-1);
     assert_eq!(
         app.sidebar_focus,
         Some(SidebarFocus::ProjectHeader(local_key.clone()))
     );
     app.move_selection(-1);
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::ProjectSwitcher));
-    // j walks project header -> session -> remote project header.
-    app.move_selection(3);
+    assert_eq!(app.sidebar_focus, Some(SidebarFocus::HostHeader(0)));
+    // j walks host header -> project header -> session -> remote host header -> remote project header.
+    app.move_selection(4);
     assert_eq!(
         app.sidebar_focus,
         Some(SidebarFocus::ProjectHeader(remote_key.clone()))
@@ -3271,8 +3275,10 @@ fn grouped_sidebar_navigates_and_folds_project_headers() {
     assert_eq!(
         app.sidebar_rows(),
         vec![
+            SidebarRow::Host(0),
             SidebarRow::Project(local_key),
             SidebarRow::Session(0),
+            SidebarRow::Host(1),
             SidebarRow::Project(remote_key.clone()),
         ]
     );
@@ -3287,6 +3293,7 @@ fn grouped_sidebar_navigates_and_folds_project_headers() {
 #[test]
 fn offline_host_header_shows_last_error_on_hover() {
     let mut app = two_host_app();
+    app.sidebar_mode = crate::app::SidebarMode::HostTree;
     app.hosts
         .insert("zz_off".into(), crate::app::HostData::new("zz_off"));
     app.set_host_status(
@@ -3324,10 +3331,11 @@ fn remote_spawn_never_sends_local_home_project_as_cwd() {
     router.set_writer("remote_box", ertangle_daemon::ConnStream::Unix(remote_w));
     let mut reader = std::io::BufReader::new(remote_r);
     let mut app = two_host_app();
+    app.sidebar_mode = crate::app::SidebarMode::HostTree;
     router.update_from_app(&app);
 
     // `n` on the remote project header pins the spawn to that host and project root cwd.
-    app.move_selection(1);
+    app.move_selection(2);
     assert_eq!(
         app.sidebar_focus,
         Some(crate::app::SidebarFocus::ProjectHeader(
@@ -10711,7 +10719,8 @@ fn multi_host_pending_banner_badge_and_status_prefix() {
         .status = SessionStatus::Idle;
     assert_eq!(crate::status_prefix(&app), "");
 
-    // Add a pending permission and a pending question on collapsed remote_box.
+    // Add a pending permission and a pending question on collapsed remote_box (HostTree mode).
+    app.sidebar_mode = crate::app::SidebarMode::HostTree;
     app.collapsed_hosts.insert("remote_box".into());
     {
         let remote = app.hosts.get_mut("remote_box").unwrap();
@@ -10794,8 +10803,9 @@ fn w_cycles_across_hosts_expands_collapsed_and_clears_filter() {
 
 #[test]
 fn t149_project_grouping_across_two_hosts_and_collapsed_project() {
-    use crate::app::{ProjectKey, SidebarRow};
+    use crate::app::{ProjectKey, SidebarMode, SidebarRow};
     let mut app = two_host_app();
+    app.sidebar_mode = SidebarMode::HostTree;
     app.scope_here = false;
 
     // Add a second local project (/work/zeta) and a second remote project (/remote/newer).
@@ -10831,6 +10841,7 @@ fn t149_project_grouping_across_two_hosts_and_collapsed_project() {
     assert_eq!(
         rows,
         vec![
+            SidebarRow::Host(0),
             SidebarRow::Project(ProjectKey {
                 host: "local".into(),
                 root: "/work/app".into(),
@@ -10841,6 +10852,7 @@ fn t149_project_grouping_across_two_hosts_and_collapsed_project() {
                 root: "/work/zeta".into(),
             }),
             SidebarRow::Session(1),
+            SidebarRow::Host(1),
             SidebarRow::Project(ProjectKey {
                 host: "remote_box".into(),
                 root: "/remote/newer".into(),
@@ -10861,14 +10873,15 @@ fn t149_project_grouping_across_two_hosts_and_collapsed_project() {
     };
     app.toggle_project_collapsed(&newer_key);
     let buf = render(&mut app);
-    assert!(buf.contains("▸ ● newer @remote_box (1)"), "{buf}");
+    assert!(buf.contains("▸ ■ newer (1)"), "{buf}");
     assert!(!buf.contains("remote_newer"), "{buf}");
-    assert!(buf.contains("▾ ● proj @remote_box (1)"), "{buf}");
+    assert!(buf.contains("▾ ■ proj (1)"), "{buf}");
 }
 
 #[test]
 fn t149_host_stub_for_offline_and_empty_host() {
     let mut app = two_host_app();
+    app.sidebar_mode = crate::app::SidebarMode::HostTree;
     let mut empty_host = crate::app::HostData::new("empty_box");
     empty_host.status = crate::hosts::HostStatus::Connected;
     app.hosts.insert("empty_box".into(), empty_host);
@@ -10887,8 +10900,9 @@ fn t149_host_stub_for_offline_and_empty_host() {
 
 #[test]
 fn t149_per_host_ended_subfolds() {
-    use crate::app::{SidebarFocus, SidebarRow};
+    use crate::app::{SidebarFocus, SidebarMode, SidebarRow};
     let mut app = two_host_app();
+    app.sidebar_mode = SidebarMode::HostTree;
 
     let mut e_local = app.hosts["local"].state.sessions["ses_local_1"].clone();
     e_local.id = "ses_local_end".into();
@@ -10954,29 +10968,23 @@ fn t149_picker_lists_and_selects_remote_project_and_guards_local_browse() {
         picker
             .items
             .iter()
-            .any(|(label, val)| val == "@remote_box:/remote/proj" && label.contains("@remote_box")),
+            .any(|(label, val)| val == "__logical__:proj" && label.contains("@remote_box")),
         "picker items: {:?}",
         picker.items
     );
 
-    // Select the remote project in the picker.
+    // Select the logical project in the picker: updates project_scope without hijacking active_host.
     let idx = picker
         .items
         .iter()
-        .position(|(_, val)| val == "@remote_box:/remote/proj")
+        .position(|(_, val)| val == "__logical__:proj")
         .unwrap();
     app.picker.as_mut().unwrap().cursor = idx;
     key(&mut app, &mut w, KeyCode::Enter);
+    assert_eq!(app.project_scope.as_deref(), Some("proj"));
     assert_eq!(app.active_host, "remote_box");
-    assert_eq!(
-        app.selected_remote_project,
-        Some(crate::app::ProjectKey {
-            host: "remote_box".into(),
-            root: "/remote/proj".into(),
-        })
-    );
     let (_, text) = render_size(&mut app, 160, 40);
-    assert!(text.contains("proj @remote_box"), "{text}");
+    assert!(text.contains("proj"), "{text}");
     assert!(!text.contains("他案"), "{text}");
 
     // Local-only browse/open guards when active host is remote.
@@ -10996,10 +11004,10 @@ fn t149_picker_lists_and_selects_remote_project_and_guards_local_browse() {
     .unwrap();
     assert!(app.status.contains("本機"), "status: {}", app.status);
 
-    // Selecting All Projects clears remote project scope.
+    // Selecting All Projects clears project_scope.
     app.picker.as_mut().unwrap().cursor = 0;
     key(&mut app, &mut w, KeyCode::Enter);
-    assert_eq!(app.selected_remote_project, None);
+    assert_eq!(app.project_scope, None);
     assert!(!app.scope_here);
 }
 
@@ -11026,13 +11034,12 @@ fn t149_narrow_width_truncation_order() {
             .collect()
     };
 
-    // Medium narrow (30 cols): project name truncated first, @duye-ubuntu and (1) kept.
-    let mid = line_text(30);
-    assert!(mid.contains("@duye-ubuntu"), "{mid}");
+    // Narrow (18 cols): project name truncated with `…`, (1) is never dropped.
+    let mid = line_text(18);
     assert!(mid.contains("(1)"), "{mid}");
     assert!(mid.contains('…'), "{mid}");
 
-    // Very narrow (12 cols): @host is truncated/dropped before count; (1) is never dropped.
+    // Very narrow (12 cols): (1) is never dropped.
     let tiny = line_text(12);
     assert!(tiny.contains("(1)"), "{tiny}");
 }
@@ -11079,4 +11086,274 @@ fn spawn_backtab_cycles_permission_and_ctrl_e_moves_cursor_to_eol() {
     .expect("handle_key");
     assert_eq!(app.spawn_permission, None);
     assert_eq!(app.input_cursor, 5);
+}
+
+#[test]
+fn t158_resolve_logical_project_with_project_map_and_fallback() {
+    let mut map: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> =
+        std::collections::BTreeMap::new();
+    let mut inner = std::collections::BTreeMap::new();
+    inner.insert("local".to_string(), "/work/foo".to_string());
+    inner.insert("gpu".to_string(), "/srv/bar".to_string());
+    map.insert("myproj".to_string(), inner);
+
+    // Exact match via project_map even when directory basenames differ.
+    assert_eq!(
+        crate::app::resolve_logical_project("local", "/work/foo", &map),
+        "myproj"
+    );
+    assert_eq!(
+        crate::app::resolve_logical_project("gpu", "/srv/bar", &map),
+        "myproj"
+    );
+
+    // Basename fallback when not in project_map.
+    assert_eq!(
+        crate::app::resolve_logical_project("local", "/work/ertangle", &map),
+        "ertangle"
+    );
+    assert_eq!(
+        crate::app::resolve_logical_project("gpu", "/data/ertangle", &map),
+        "ertangle"
+    );
+}
+
+#[test]
+fn t158_scope_mode_flat_grouped_and_cursor_never_hijacks_scope_box() {
+    use crate::app::SidebarRow;
+    let mut app = two_host_app();
+    // Map local /work/app and remote /remote/proj to the same logical project "unified",
+    // plus an unrelated remote session in /remote/other.
+    let mut inner = std::collections::BTreeMap::new();
+    inner.insert("local".to_string(), "/work/app".to_string());
+    inner.insert("remote_box".to_string(), "/remote/proj".to_string());
+    app.hosts
+        .get_mut("local")
+        .unwrap()
+        .state
+        .project_map
+        .insert("unified".to_string(), inner.clone());
+    app.state.project_map.insert("unified".to_string(), inner);
+    app.project_scope = Some("unified".to_string());
+    app.scope_here = true;
+
+    let mut s_other = app.hosts["remote_box"].state.sessions["ses_remote_1"].clone();
+    s_other.id = "ses_remote_other".into();
+    s_other.label = "other_task".into();
+    s_other.cwd = "/remote/other".into();
+    s_other.repo_root = Some("/remote/other".into());
+    app.hosts
+        .get_mut("remote_box")
+        .unwrap()
+        .state
+        .sessions
+        .insert("ses_remote_other".into(), s_other);
+
+    // Offline host must be omitted from Scope mode sidebar.
+    let mut off_host = crate::app::HostData::new("gpu_off");
+    off_host.status = crate::hosts::HostStatus::Disconnected;
+    app.hosts.insert("gpu_off".into(), off_host);
+
+    // Scoped to "unified": flat list of 2 matching sessions (no duplicate project header, no unrelated remote).
+    let vis = app.visible_sessions();
+    assert_eq!(
+        vis,
+        vec![
+            ("local".to_string(), "ses_local_1".into()),
+            ("remote_box".to_string(), "ses_remote_1".into()),
+        ]
+    );
+    assert_eq!(
+        app.sidebar_rows(),
+        vec![SidebarRow::Session(0), SidebarRow::Session(1)]
+    );
+
+    // Move cursor onto remote session: active_host switches, but Scope box stays "unified (2 live · 2 hosts)".
+    let (mut w, _peer) = pair_writer();
+    key(&mut app, &mut w, KeyCode::Char('j'));
+    assert_eq!(app.active_host, "remote_box");
+    let (_, text) = render_size(&mut app, 140, 40);
+    assert!(text.contains("unified"), "{text}");
+    assert!(text.contains("(2 live · 2 hosts)"), "{text}");
+    assert!(text.contains("@remote_box"), "{text}");
+    assert!(!text.contains("◌ gpu_off ("), "{text}");
+    assert!(!text.contains("other_task"), "{text}");
+
+    // Toggle to All Projects (`P`): groups by logical project across hosts, includes ended flat at bottom.
+    let mut ended = app.hosts["remote_box"].state.sessions["ses_remote_1"].clone();
+    ended.id = "ses_remote_ended".into();
+    ended.label = "remote_done".into();
+    ended.status = SessionStatus::Exited;
+    app.hosts
+        .get_mut("remote_box")
+        .unwrap()
+        .state
+        .sessions
+        .insert("ses_remote_ended".into(), ended);
+
+    key(&mut app, &mut w, KeyCode::Char('P'));
+    assert_eq!(app.project_scope, None);
+    assert_eq!(
+        app.sidebar_rows(),
+        vec![
+            SidebarRow::LogicalProject("unified".into()),
+            SidebarRow::Session(0),
+            SidebarRow::Session(1),
+            SidebarRow::LogicalProject("other".into()),
+            SidebarRow::Session(2),
+            SidebarRow::EndedFold,
+        ]
+    );
+    app.show_ended = true;
+    let (_, text_all) = render_size(&mut app, 140, 40);
+    assert!(text_all.contains("▾ ■ unified (2)"), "{text_all}");
+    assert!(text_all.contains("▾ ■ other (1)"), "{text_all}");
+    assert!(text_all.contains("remote_done"), "{text_all}");
+}
+
+#[test]
+fn t158_host_tree_mode_persistence_and_restore() {
+    use crate::app::{SidebarMode, SidebarRow};
+    let mut app = two_host_app();
+    let dir = std::env::temp_dir().join(format!(
+        "ertangle_t158_cfg_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    app.global_config_path = dir.join("config.toml");
+    app.host_filter = Some("local".into());
+    let (mut w, _peer) = pair_writer();
+
+    // `S` switches Scope -> HostTree and persists to config.toml.
+    key(&mut app, &mut w, KeyCode::Char('S'));
+    assert_eq!(app.sidebar_mode, SidebarMode::HostTree);
+    let cfg = ertangle_daemon::config::Config::load_file(&app.global_config_path);
+    assert_eq!(cfg.tui.sidebar_mode.as_deref(), Some("hosts"));
+
+    // HostTree ignores host_filter and project_scope, hides Scope box, shows Host -> Project -> Session.
+    assert!(app
+        .sidebar_rows()
+        .iter()
+        .any(|r| matches!(r, SidebarRow::Host(1))));
+    let (_, tree_text) = render_size(&mut app, 140, 40);
+    assert_eq!(app.projects_area.height, 0);
+    assert!(tree_text.contains("全 部 主 機"), "{tree_text}");
+    assert!(tree_text.contains("▾ ● local (1)"), "{tree_text}");
+    assert!(tree_text.contains("▾ ● remote_box (1)"), "{tree_text}");
+    assert!(tree_text.contains("▾ ■ proj (1)"), "{tree_text}");
+
+    // `:sidebar scope` switches back and restores previous (project_scope, host_filter).
+    crate::commands::execute_command(&mut app, &mut w, "sidebar scope").unwrap();
+    assert_eq!(app.sidebar_mode, SidebarMode::Scope);
+    assert_eq!(app.project_scope.as_deref(), Some("app"));
+    assert_eq!(app.host_filter.as_deref(), Some("local"));
+
+    // Pressing `H` in HostTree switches to Scope and cycles host_filter.
+    key(&mut app, &mut w, KeyCode::Char('S'));
+    assert_eq!(app.sidebar_mode, SidebarMode::HostTree);
+    key(&mut app, &mut w, KeyCode::Char('H'));
+    assert_eq!(app.sidebar_mode, SidebarMode::Scope);
+    assert_eq!(app.host_filter.as_deref(), Some("remote_box"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn t158_header_sync_and_mouse_click_host_pills() {
+    let mut app = two_host_app();
+    let (mut w, _peer) = pair_writer();
+    let (_, text) = render_size(&mut app, 140, 40);
+    assert!(text.contains("app"), "{text}");
+    assert_eq!(app.header_host_areas.len(), 2);
+
+    // Click remote_box pill in header -> sets host_filter = Some("remote_box").
+    let (rect, _) = app
+        .header_host_areas
+        .iter()
+        .find(|(_, h)| h == "remote_box")
+        .unwrap()
+        .clone();
+    crate::mouse::handle_mouse(
+        &mut app,
+        &mut w,
+        crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column: rect.x,
+            row: rect.y,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        },
+    )
+    .unwrap();
+    assert_eq!(app.host_filter.as_deref(), Some("remote_box"));
+
+    // Click same pill again -> clears host_filter to None.
+    crate::mouse::handle_mouse(
+        &mut app,
+        &mut w,
+        crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column: rect.x,
+            row: rect.y,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        },
+    )
+    .unwrap();
+    assert_eq!(app.host_filter, None);
+}
+
+#[test]
+fn t158_logical_project_picker_and_spawn_target_resolution() {
+    let mut app = two_host_app();
+    let (mut w, _peer) = pair_writer();
+
+    // Map "shared" -> { local: /work/shared_loc, remote_box: /srv/shared_rem }.
+    let mut inner = std::collections::BTreeMap::new();
+    inner.insert("local".to_string(), "/work/shared_loc".to_string());
+    inner.insert("remote_box".to_string(), "/srv/shared_rem".to_string());
+    app.hosts
+        .get_mut("local")
+        .unwrap()
+        .state
+        .project_map
+        .insert("shared".to_string(), inner.clone());
+    app.state.project_map.insert("shared".to_string(), inner);
+
+    // Filter to local, then pick remote-only "proj" via `p` -> clears incompatible host_filter.
+    app.host_filter = Some("local".to_string());
+    crate::menu::start_project_picker(&mut app);
+    let idx = app
+        .picker
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .position(|(_, v)| v == "__logical__:proj")
+        .unwrap();
+    app.picker.as_mut().unwrap().cursor = idx;
+    key(&mut app, &mut w, KeyCode::Enter);
+    assert_eq!(app.project_scope.as_deref(), Some("proj"));
+    assert_eq!(app.host_filter, None);
+
+    // Spawn target resolution in Scope mode:
+    // 1) host_filter = Some("remote_box") + project_scope = Some("shared") -> ("remote_box", Some("/srv/shared_rem"))
+    app.project_scope = Some("shared".to_string());
+    app.host_filter = Some("remote_box".to_string());
+    assert_eq!(
+        app.resolve_spawn_target(),
+        (
+            "remote_box".to_string(),
+            Some("/srv/shared_rem".to_string())
+        )
+    );
+
+    // 2) host_filter = None, no selected session in "shared" -> defaults to "local" with "/work/shared_loc"
+    app.host_filter = None;
+    app.sidebar_focus = Some(crate::app::SidebarFocus::ProjectSwitcher);
+    assert_eq!(
+        app.resolve_spawn_target(),
+        ("local".to_string(), Some("/work/shared_loc".to_string()))
+    );
 }

@@ -3031,10 +3031,23 @@ msgid "主機 {host} 未連線"
 msgstr "Host {host} not connected"
 
 #: crates/ertangle-tui/src/app.rs
+msgid "單一主機模式不支援切換側欄顯示模式"
+msgstr "Sidebar mode toggle is only available in multi-host mode"
+
+#: crates/ertangle-tui/src/app.rs
+msgid "側欄模式：Scope (依專案／主機範圍顯示)"
+msgstr "Sidebar mode: Scope (filter by project / host)"
+
+#: crates/ertangle-tui/src/app.rs
+msgid "側欄模式：HostTree (依主機拓樸展開)"
+msgstr "Sidebar mode: HostTree (expand by host topology)"
+
+#: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/mouse.rs
 msgid "主機篩選：{h}"
 msgstr "Host filter: {h}"
 
 #: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/commands.rs
+#: crates/ertangle-tui/src/mouse.rs
 msgid "主機篩選：全部主機"
 msgstr "Host filter: all hosts"
 
@@ -3089,10 +3102,6 @@ msgstr "Ended sessions collapsed ({n}), E to expand"
 #: crates/ertangle-tui/src/app.rs
 msgid "已切換專案：{project}"
 msgstr "Switched project: {project}"
-
-#: crates/ertangle-tui/src/app.rs
-msgid "已切換專案：{project} @{host}"
-msgstr "Switched project: {project} @{host}"
 
 #: crates/ertangle-tui/src/app.rs
 msgid "專案 {project} 仍有 {n} 個執行中的 session，請先停止或結束後再移除"
@@ -3456,6 +3465,10 @@ msgid "[here|all]  只看本專案／顯示全部專案 (session、Bus、任務)
 msgstr "[here|all]  Show this project only / all projects (sessions, Bus, tasks)"
 
 #: crates/ertangle-tui/src/commands.rs
+msgid "[scope|hosts]  切換多主機側欄模式 (Scope／HostTree)"
+msgstr "[scope|hosts]  Switch multi-host sidebar mode (Scope / HostTree)"
+
+#: crates/ertangle-tui/src/commands.rs
 msgid "[here|all|browse|open <路徑>]  切換專案範圍或開啟專案 (browse 瀏覽資料夾；open 省略路徑開專案清單)"
 msgstr "[here|all|browse|open <path>]  Switch project scope or open a project (browse = folder browser; open without a path = project list)"
 
@@ -3606,6 +3619,10 @@ msgstr "Transcript: rendered Markdown"
 #: crates/ertangle-tui/src/commands.rs
 msgid "用法：:scope [here|all]"
 msgstr "Usage: :scope [here|all]"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "用法：:sidebar [scope|hosts]"
+msgstr "Usage: :sidebar [scope|hosts]"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "ertangle：測試通知"
@@ -3851,6 +3868,14 @@ msgstr "Same as open"
 #: crates/ertangle-tui/src/commands.rs
 msgid "開啟專案選擇器"
 msgstr "Open the project picker"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "依專案／主機範圍顯示"
+msgstr "Show by project / host scope"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "依主機拓樸展開"
+msgstr "Expand by host topology"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "三欄：Sessions／中央／Project"
@@ -4281,6 +4306,10 @@ msgid "剩{pct}%"
 msgstr "{pct}% left"
 
 #: crates/ertangle-tui/src/draw.rs
+msgid "全部主機"
+msgstr "All Hosts"
+
+#: crates/ertangle-tui/src/draw.rs
 msgid "  bus:{n} 未讀"
 msgstr "  bus:{n} unread"
 
@@ -4305,6 +4334,10 @@ msgid "⏸暫停跟隨"
 msgstr "⏸not following"
 
 #: crates/ertangle-tui/src/draw.rs
+msgid " p 專案 · H 主機 "
+msgstr " p Project · H Host "
+
+#: crates/ertangle-tui/src/draw.rs
 msgid " · 他案 {n} live"
 msgstr " · +{n} live elsewhere"
 
@@ -4319,6 +4352,10 @@ msgstr " Project ({n}) "
 #: crates/ertangle-tui/src/draw.rs
 msgid "已結束 ({n})"
 msgstr "Ended ({n})"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " Hosts "
+msgstr " Hosts "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " Sessions · 全部 "
@@ -4741,6 +4778,10 @@ msgid "只看本專案／顯示全部專案 (session、Bus、任務)"
 msgstr "Show this project only / all projects (sessions, Bus, tasks)"
 
 #: crates/ertangle-tui/src/help.rs
+msgid "(多主機)循環篩選主機／切換側欄模式 (Scope／HostTree)"
+msgstr "(Multi-host) Cycle host filter / toggle sidebar mode (Scope / HostTree)"
+
+#: crates/ertangle-tui/src/help.rs
 msgid "展開／摺疊側欄底部「已結束」群組"
 msgstr "Expand/collapse the \"Ended\" group at the bottom of the sidebar"
 
@@ -4835,6 +4876,10 @@ msgstr "Resume ended session (Tab in picker toggles scope); prompt optional"
 #: crates/ertangle-tui/src/help.rs
 msgid "切換專案範圍 (here|all)；:project open [路徑] 開啟或搜尋專案；:project browse 瀏覽資料夾 (Enter 開啟、Tab 進入)"
 msgstr "Switch project scope (here|all); :project open [path] opens or searches projects; :project browse browses folders (Enter open, Tab enter)"
+
+#: crates/ertangle-tui/src/help.rs
+msgid "切換多主機側欄模式 (scope|hosts)"
+msgstr "Switch multi-host sidebar mode (scope|hosts)"
 
 #: crates/ertangle-tui/src/help.rs
 msgid "移除選取的 session／清除所有已結束的 session (含 worktree)"
@@ -6521,6 +6566,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "已切換專案：{project} @{host}"
+#~ msgstr "Switched project: {project} @{host}"
 
 #~ msgid "主機 '{h}' 已斷線，未收到確認 (timed_out，不自動重試)"
 #~ msgstr "Host '{h}' disconnected before acknowledging (timed_out, no automatic retry)"

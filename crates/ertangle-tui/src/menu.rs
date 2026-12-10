@@ -1696,11 +1696,9 @@ pub(crate) fn start_spawn_picker(app: &mut App) {
     app.handoff_from = None;
     // Pin the target host (and project cwd when on a project header) now so later
     // cursor/frame updates cannot redirect the spawn.
-    app.spawn_host = Some(app.selected_host());
-    app.spawn_cwd = match &app.sidebar_focus {
-        Some(crate::app::SidebarFocus::ProjectHeader(key)) => Some(key.root.clone()),
-        _ => None,
-    };
+    let (target_host, target_cwd) = app.resolve_spawn_target();
+    app.spawn_host = Some(target_host);
+    app.spawn_cwd = target_cwd;
     // User-configured worker order comes first; remaining keep built-in order.
     let order =
         ertangle_daemon::config::Config::load(&ertangle_daemon::config_dir(), &app.active_project)
@@ -2156,15 +2154,22 @@ pub(crate) fn start_no_session_prompt(app: &mut App, text: String, attachments: 
 
 /// Sentinel picker value for the "All Projects" row of `PickStage::Project`.
 pub(crate) const ALL_PROJECTS_VALUE: &str = "__all_projects__";
+/// Prefix for aggregated logical project values in multi-host `PickStage::Project`.
+pub(crate) const LOGICAL_PROJECT_PREFIX: &str = "__logical__:";
 
 /// `:project` / `:project open` / `p`: list "All Projects" plus every known project root
-/// (recency-first, with live/total counts), then switch to the chosen one.
+/// (single-host) or aggregated logical project (multi-host), then switch to the chosen one.
 pub(crate) fn start_project_picker(app: &mut App) {
     let global_dir = ertangle_daemon::config_dir();
     let cfg = ertangle_daemon::config::Config::load(&global_dir, &app.active_project);
 
     let multi_host = app.has_multiple_hosts();
-    // `all_project_entries()` is already ordered by recency and carries counts across all hosts.
+    if multi_host {
+        start_multi_host_project_picker(app, &cfg);
+        return;
+    }
+
+    // Single-host mode: preserve exact existing behavior.
     let mut rows: Vec<(crate::app::ProjectKey, usize, usize)> = app
         .all_project_entries()
         .into_iter()
@@ -2183,20 +2188,6 @@ pub(crate) fn start_project_picker(app: &mut App) {
             .values()
             .map(|s| (app.active_host.clone(), s.project_root())),
     );
-    for (host_name, h) in &app.hosts {
-        extra.extend(
-            h.state
-                .sessions
-                .values()
-                .map(|s| (host_name.clone(), s.project_root())),
-        );
-        extra.extend(
-            h.state
-                .archived_sessions
-                .values()
-                .map(|s| (host_name.clone(), s.project_root())),
-        );
-    }
     for (host_name, r) in extra {
         let trimmed = r.trim();
         if !trimmed.is_empty()
@@ -2216,8 +2207,6 @@ pub(crate) fn start_project_picker(app: &mut App) {
         }
     }
 
-    // Active projects (with live sessions) first; the sort is stable so recency order
-    // is preserved within each group.
     rows.sort_by_key(|&(_, live, _)| live == 0);
     let (all_live, all_total) = rows
         .iter()
@@ -2235,54 +2224,167 @@ pub(crate) fn start_project_picker(app: &mut App) {
             host: None,
             live: all_live,
             total: all_total,
-            active: !app.scope_here && app.selected_remote_project.is_none(),
+            active: !app.scope_here,
         },
     );
-    let item_value = |key: &crate::app::ProjectKey| -> String {
-        if !multi_host || key.host == "local" {
-            key.root.clone()
-        } else {
-            format!("@{}:{}", key.host, key.root)
-        }
-    };
     for (key, live, total) in &rows {
-        let val = item_value(key);
-        let is_remote = multi_host && key.host != "local";
-        let active = if is_remote {
-            app.selected_remote_project
-                .as_ref()
-                .is_some_and(|sel| sel == key)
-        } else {
-            app.active_host == "local" && app.scope_here && key.root == app.home_project
-        };
+        let val = key.root.clone();
+        let active = app.scope_here && key.root == app.home_project;
         project_rows.insert(
             val,
             ProjectRow {
                 name: crate::app::project_name(&key.root, &all_roots_refs),
                 path: key.root.clone(),
-                host: is_remote.then(|| key.host.clone()),
+                host: None,
                 live: *live,
                 total: *total,
                 active,
             },
         );
     }
-    // "All Projects" stays pinned at the top; labels are plain text used for
-    // filtering (name + path) and as a fallback when no structured row exists.
     let items: Vec<(String, String)> = std::iter::once(ALL_PROJECTS_VALUE.to_string())
-        .chain(rows.iter().map(|(k, _, _)| item_value(k)))
+        .chain(rows.iter().map(|(k, _, _)| k.root.clone()))
         .filter_map(|value| {
             let row = project_rows.get(&value)?;
             Some((project_row_label(row), value))
         })
         .collect();
-    let cursor = if let Some(sel) = &app.selected_remote_project {
-        let val = item_value(sel);
-        items.iter().position(|(_, v)| v == &val).unwrap_or(0)
-    } else if app.scope_here {
+    let cursor = if app.scope_here {
         items
             .iter()
             .position(|(_, path)| path == &app.home_project)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+
+    let base_items = items.clone();
+    app.picker = Some(Picker {
+        stage: PickStage::Project,
+        resume_scope: ResumeScope::default(),
+        title: tr!("選擇專案"),
+        items,
+        base_items,
+        search_root: app.active_project.clone(),
+        filter: String::new(),
+        filter_cursor: 0,
+        cursor,
+        pending: None,
+        loading: false,
+        group_effort: false,
+        variants: Default::default(),
+        project_rows,
+        load_error: None,
+    });
+    app.mode = Mode::Pick;
+}
+
+fn start_multi_host_project_picker(app: &mut App, cfg: &ertangle_daemon::config::Config) {
+    let mut entries = app.all_logical_project_entries();
+    let mut ensure_extra = |host: &str, root: &str| {
+        let trimmed = root.trim();
+        if trimmed.is_empty() || (host == "local" && app.is_project_hidden(trimmed)) {
+            return;
+        }
+        let logical = app.resolve_logical_project(host, trimmed);
+        if let Some(existing) = entries.iter_mut().find(|e| e.name == logical) {
+            if !existing.hosts.iter().any(|h| h == host) {
+                existing.hosts.push(host.to_string());
+                existing.hosts.sort_by_key(|h| (h != "local", h.clone()));
+            }
+            if existing.local_root.is_none() && host == "local" {
+                existing.local_root = Some(trimmed.to_string());
+            }
+        } else {
+            entries.push(crate::app::LogicalProjectEntry {
+                name: logical,
+                hosts: vec![host.to_string()],
+                live: 0,
+                total: 0,
+                latest_ms: 0,
+                local_root: (host == "local").then(|| trimmed.to_string()),
+            });
+        }
+    };
+    for r in &cfg.tui.projects {
+        ensure_extra("local", r);
+    }
+    for (host_name, h) in &app.hosts {
+        for s in &h.state.archived_sessions {
+            ensure_extra(host_name, s.1.project_root());
+        }
+    }
+    for hosts in app.project_map().values() {
+        for (h, r) in hosts {
+            if app.hosts.contains_key(h) {
+                ensure_extra(h, r);
+            }
+        }
+    }
+
+    let (all_live, all_total) = entries.iter().fold((0usize, 0usize), |(l, t), e| {
+        (l.saturating_add(e.live), t.saturating_add(e.total))
+    });
+    let current_scope = app.effective_project_scope();
+    let mut project_rows =
+        std::collections::HashMap::with_capacity(entries.len().saturating_add(1));
+    project_rows.insert(
+        ALL_PROJECTS_VALUE.to_string(),
+        ProjectRow {
+            name: tr!("全部專案"),
+            path: String::new(),
+            host: None,
+            live: all_live,
+            total: all_total,
+            active: current_scope.is_none(),
+        },
+    );
+    let mut values = Vec::with_capacity(entries.len() + 1);
+    values.push(ALL_PROJECTS_VALUE.to_string());
+    for entry in &entries {
+        let val = format!("{LOGICAL_PROJECT_PREFIX}{}", entry.name);
+        let host_label = match entry.hosts.as_slice() {
+            [] => None,
+            [single] if single == "local" => None,
+            many => Some(many.join(",")),
+        };
+        let display_path = entry
+            .local_root
+            .clone()
+            .or_else(|| {
+                entry
+                    .hosts
+                    .first()
+                    .and_then(|h| app.cwd_for_logical_on_host(&entry.name, h))
+            })
+            .unwrap_or_default();
+        let active = current_scope.as_deref() == Some(entry.name.as_str());
+        project_rows.insert(
+            val.clone(),
+            ProjectRow {
+                name: entry.name.clone(),
+                path: display_path,
+                host: host_label,
+                live: entry.live,
+                total: entry.total,
+                active,
+            },
+        );
+        values.push(val);
+    }
+
+    let items: Vec<(String, String)> = values
+        .into_iter()
+        .filter_map(|value| {
+            let row = project_rows.get(&value)?;
+            Some((project_row_label(row), value))
+        })
+        .collect();
+    let cursor = if let Some(ref scope) = current_scope {
+        let target_val = format!("{LOGICAL_PROJECT_PREFIX}{scope}");
+        items
+            .iter()
+            .position(|(_, v)| v == &target_val)
             .unwrap_or(0)
     } else {
         0
@@ -2379,6 +2481,16 @@ fn remove_project_at_cursor(app: &mut App) {
         .filter(|v| {
             v != ALL_PROJECTS_VALUE && p.project_rows.get(v).is_some_and(|r| r.host.is_none())
         })
+        .and_then(|v| {
+            if v.starts_with(LOGICAL_PROJECT_PREFIX) {
+                p.project_rows
+                    .get(&v)
+                    .map(|r| r.path.clone())
+                    .filter(|s| !s.is_empty())
+            } else {
+                Some(v)
+            }
+        })
     else {
         app.status = tr!("此列無法移除");
         return;
@@ -2423,8 +2535,15 @@ fn project_row_label(row: &ProjectRow) -> String {
 
 /// Switch the view to "All Projects" scope and reset per-project view state.
 fn switch_to_all_projects(app: &mut App) {
+    if app.has_multiple_hosts() && app.sidebar_mode == crate::app::SidebarMode::HostTree {
+        app.sidebar_mode = crate::app::SidebarMode::Scope;
+        let _ = ertangle_daemon::config::Config::set_tui_sidebar_mode(
+            &app.global_config_path,
+            app.sidebar_mode.id(),
+        );
+    }
     app.scope_here = false;
-    app.selected_remote_project = None;
+    app.project_scope = None;
     app.sidebar_focus = None;
     app.selected = 0;
     app.selection = None;
@@ -3055,21 +3174,14 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                 },
                 PickStage::Project => {
                     let from_list = chosen.is_some();
-                    let remote_selected = chosen.as_deref().and_then(|v| {
-                        app.picker
-                            .as_ref()
-                            .and_then(|p| p.project_rows.get(v))
-                            .and_then(|r| {
-                                r.host.as_ref().map(|h| crate::app::ProjectKey {
-                                    host: h.clone(),
-                                    root: r.path.clone(),
-                                })
-                            })
-                    });
-                    if let Some(key) = remote_selected {
+                    if let Some(logical) = chosen
+                        .as_deref()
+                        .and_then(|v| v.strip_prefix(LOGICAL_PROJECT_PREFIX))
+                        .map(str::to_string)
+                    {
                         app.picker = None;
                         app.mode = Mode::Normal;
-                        app.switch_to_remote_project(key);
+                        app.switch_to_logical_project(&logical);
                     } else {
                         let chosen_path = if let Some(v) = chosen {
                             Some(v)

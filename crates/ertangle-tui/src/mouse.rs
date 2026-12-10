@@ -139,6 +139,30 @@ pub(crate) fn handle_mouse(
                     return Ok(());
                 }
             }
+            if let Some((_, hname)) = app.header_host_areas.iter().find(|(r, _)| r.contains(pos)) {
+                let target = hname.clone();
+                if app.sidebar_mode == crate::app::SidebarMode::HostTree {
+                    app.sidebar_mode = crate::app::SidebarMode::Scope;
+                    let _ = ertangle_daemon::config::Config::set_tui_sidebar_mode(
+                        &app.global_config_path,
+                        app.sidebar_mode.id(),
+                    );
+                }
+                app.host_filter = if app.host_filter.as_deref() == Some(target.as_str()) {
+                    None
+                } else {
+                    Some(target)
+                };
+                app.sidebar_focus = None;
+                app.selected = 0;
+                app.clamp_selection();
+                writer.set_active(&app.active_host);
+                app.status = match &app.host_filter {
+                    Some(h) => tr!("主機篩選：{h}", h = h),
+                    None => tr!("主機篩選：全部主機"),
+                };
+                return Ok(());
+            }
             if let Some(&(_, idx)) = app.tab_areas.iter().find(|(r, _)| r.contains(pos)) {
                 if idx < app.session_ids().len() {
                     app.selected = idx;
@@ -314,6 +338,16 @@ fn click_grouped_row(app: &mut App, writer: &mut HostRouter, idx: usize) -> Resu
                 == Some(&crate::app::SidebarFocus::ProjectHeader(key.clone()))
             {
                 app.toggle_project_collapsed(key);
+            }
+            app.focus_sidebar_row(&row);
+        }
+        crate::app::SidebarRow::LogicalProject(ref name) => {
+            if app.sidebar_focus.as_ref()
+                == Some(&crate::app::SidebarFocus::LogicalProjectHeader(
+                    name.clone(),
+                ))
+            {
+                app.toggle_logical_project_collapsed(name);
             }
             app.focus_sidebar_row(&row);
         }

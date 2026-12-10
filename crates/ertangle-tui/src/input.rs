@@ -201,6 +201,10 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
             app.cycle_host_filter();
             writer.set_active(&app.active_host);
         }
+        KeyCode::Char('S') if app.has_multiple_hosts() => {
+            app.toggle_sidebar_mode();
+            writer.set_active(&app.active_host);
+        }
         KeyCode::Tab => {
             app.selection = None;
             app.view = match app.view {
@@ -454,7 +458,10 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
         }
         KeyCode::Char('T') => toggle_thoughts(app),
         KeyCode::Char('p') => app.toggle_projects_focus(),
-        KeyCode::Char('P') => crate::app::toggle_scope(app, None),
+        KeyCode::Char('P') => {
+            crate::app::toggle_scope(app, None);
+            writer.set_active(&app.active_host);
+        }
         KeyCode::Char('E') => crate::app::toggle_ended(app, None),
         KeyCode::Char('O') => toggle_tools(app),
         KeyCode::Char('U') => toggle_long(app),
