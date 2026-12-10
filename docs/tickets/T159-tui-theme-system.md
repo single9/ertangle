@@ -1,6 +1,6 @@
 # T159: TUI Theme 系統與使用者自訂配色
 
-Status: ready-for-agent
+Status: done
 Priority: P2
 
 ## 背景與目標
