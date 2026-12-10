@@ -4940,7 +4940,7 @@ msgid "忙碌／閒置／失敗／結束"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "(Tasks 視圖)任務的前置任務；黃色是還沒完成的"
+msgid "(Tasks 視圖) 需等待的前置任務；黃色 = 尚未完成、灰色 = 已完成"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/quota.rs

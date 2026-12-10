@@ -16,7 +16,6 @@ const OVERLAY_MUTED: Color = Color::Rgb(113, 113, 122);
 const OVERLAY_DIM: Color = Color::Rgb(82, 82, 91);
 const OVERLAY_RULE: Color = Color::Rgb(45, 45, 50);
 const OVERLAY_UNDERLINE: Color = Color::Rgb(63, 63, 70);
-const OVERLAY_BADGE_BG: Color = Color::Rgb(39, 39, 42);
 
 /// Current spinner frame, advancing every 120ms so busy redraws animate it.
 pub(crate) fn spinner_frame() -> &'static str {
@@ -542,7 +541,7 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
     let count = crate::help::match_count(&filtered);
     let active = app.help_searching || !app.help_search.is_empty();
     let mut search: Vec<Span<'static>> = vec![Span::styled(
-        "/",
+        " /",
         Style::default()
             .fg(if active { OVERLAY_TEXT } else { OVERLAY_MUTED })
             .add_modifier(if app.help_searching {
@@ -572,6 +571,7 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
         "─".repeat(inner_w.max(1)),
         Style::default().fg(OVERLAY_RULE),
     )));
+    lines.push(Line::raw(""));
 
     if filtered.is_empty() {
         lines.push(Line::from(Span::styled(
@@ -579,33 +579,30 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
             Style::default().fg(OVERLAY_MUTED),
         )));
     } else {
-        lines.extend(
-            filtered
-                .into_iter()
-                .skip(app.help_scroll)
-                .map(|(is_title, k, d)| {
-                    if is_title {
-                        Line::from(Span::styled(
-                            format!(" ▎{k}"),
-                            Style::default()
-                                .fg(OVERLAY_LABEL)
-                                .add_modifier(Modifier::BOLD),
-                        ))
-                    } else if k.is_empty() {
-                        Line::raw("")
-                    } else {
-                        let pad = key_w.saturating_sub(UnicodeWidthStr::width(k.as_str()));
-                        Line::from(vec![
-                            Span::styled(
-                                format!(" {k}{} ", " ".repeat(pad)),
-                                Style::default().fg(OVERLAY_TEXT).bg(OVERLAY_BADGE_BG),
-                            ),
-                            Span::raw(" "),
-                            Span::styled(d, Style::default().fg(OVERLAY_BODY)),
-                        ])
-                    }
-                }),
-        );
+        for (is_title, k, d) in filtered.into_iter().skip(app.help_scroll) {
+            if is_title {
+                lines.push(Line::from(Span::styled(
+                    format!(" ▎{k}"),
+                    Style::default()
+                        .fg(OVERLAY_LABEL)
+                        .add_modifier(Modifier::BOLD),
+                )));
+                lines.push(Line::raw(""));
+            } else if k.is_empty() {
+                lines.push(Line::raw(""));
+            } else {
+                let pad = key_w.saturating_sub(UnicodeWidthStr::width(k.as_str()));
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        format!("   {k}{}   ", " ".repeat(pad)),
+                        Style::default()
+                            .fg(OVERLAY_TEXT)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(d, Style::default().fg(OVERLAY_BODY)),
+                ]));
+            }
+        }
     }
 
     f.render_widget(ratatui::widgets::Clear, area);

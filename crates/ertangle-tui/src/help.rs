@@ -197,7 +197,10 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
                 tr_noop!("agent:model；!bypass 表示跳過所有權限檢查"),
             ),
             ("● ○ ✗ ✓", tr_noop!("忙碌／閒置／失敗／結束")),
-            ("⧗a1b2c3", tr_noop!("(Tasks 視圖)任務的前置任務；黃色是還沒完成的")),
+            (
+                "⧗<ID>",
+                tr_noop!("(Tasks 視圖) 需等待的前置任務；黃色 = 尚未完成、灰色 = 已完成"),
+            ),
         ],
     ),
 ];

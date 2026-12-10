@@ -4966,8 +4966,8 @@ msgid "忙碌／閒置／失敗／結束"
 msgstr "busy / idle / failed / ended"
 
 #: crates/ertangle-tui/src/help.rs
-msgid "(Tasks 視圖)任務的前置任務；黃色是還沒完成的"
-msgstr "(Tasks view) prerequisite tasks; yellow ones are not done yet"
+msgid "(Tasks 視圖) 需等待的前置任務；黃色 = 尚未完成、灰色 = 已完成"
+msgstr "(Tasks view) prerequisite task to wait for; yellow = pending, gray = done"
 
 #: crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/quota.rs
 msgid "全部"
@@ -6578,6 +6578,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "(Tasks 視圖)任務的前置任務；黃色是還沒完成的"
+#~ msgstr "(Tasks view) prerequisite tasks; yellow ones are not done yet"
 
 #~ msgid " / 搜尋"
 #~ msgstr " / Search"
