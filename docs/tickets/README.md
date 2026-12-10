@@ -223,4 +223,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T155](T155-cross-host-audit-log.md) | 跨主機稽核紀錄 (已完成) | P2 | T152, T153 |
 | [T156](T156-cross-host-binary-chunk-frames.md) | 跨主機傳輸改用二進位區塊幀 (已完成) | P2 | T153 |
 | [T157](T157-cross-host-per-host-keys.md) | 跨主機每台主機獨立金鑰與撤銷 (已完成) | P2 | T152b |
-| [T158](T158-tui-unified-scope-and-host-tree-sidebar.md) | 多連線左側版面重構：統一 Scope 模式 (A+C) 與 Host Tree 模式 (B) (進行中) | P2 | T149, T151 |
+| [T158](T158-tui-unified-scope-and-host-tree-sidebar.md) | 多連線左側版面重構：統一 Scope 模式 (A+C) 與 Host Tree 模式 (B) (已完成) | P2 | T149, T151 |

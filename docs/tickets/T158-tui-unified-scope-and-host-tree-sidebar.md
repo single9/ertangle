@@ -2,7 +2,7 @@
 
 Priority: P2 / Scope: `ertangle-core`, `ertangle-daemon`, `ertangle-tui` / Depends on: T149, T151
 
-Status: ready-for-agent
+Status: done
 
 ## Problem
 
