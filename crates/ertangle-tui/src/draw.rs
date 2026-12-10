@@ -500,6 +500,38 @@ fn underline_tab_rows(
 }
 
 /// Help panel: category tabs, live search, and scrollable filtered content.
+/// Render a subtle monochrome scrollbar along the right border of an overlay body area.
+fn render_overlay_scrollbar(
+    f: &mut TuiFrame,
+    overlay_area: Rect,
+    body_y: u16,
+    body_h: u16,
+    max_scroll: usize,
+    pos: usize,
+) {
+    if max_scroll == 0 || body_h == 0 || overlay_area.width == 0 {
+        return;
+    }
+    let sb_area = Rect {
+        x: overlay_area.x + overlay_area.width.saturating_sub(1),
+        y: body_y,
+        width: 1,
+        height: body_h,
+    };
+    let mut sb_state = ScrollbarState::new(max_scroll).position(pos.min(max_scroll));
+    f.render_stateful_widget(
+        Scrollbar::new(ScrollbarOrientation::VerticalRight)
+            .begin_symbol(None)
+            .end_symbol(None)
+            .track_symbol(Some("│"))
+            .track_style(Style::default().fg(OVERLAY_BORDER))
+            .thumb_symbol("┃")
+            .thumb_style(Style::default().fg(OVERLAY_LABEL)),
+        sb_area,
+        &mut sb_state,
+    );
+}
+
 pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
     let full = f.area();
     let w = full.width.saturating_sub(6).clamp(40, 110);
@@ -536,7 +568,7 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
         inner.y,
         Some(&mut app.help_tab_areas),
     );
-    let mut lines: Vec<Line> = vec![tab_row, underline_row];
+    let mut header_lines: Vec<Line> = vec![tab_row, underline_row];
 
     let count = crate::help::match_count(&filtered);
     let active = app.help_searching || !app.help_search.is_empty();
@@ -566,33 +598,36 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
         " ".repeat(inner_w.saturating_sub(left_w + count_w)),
     ));
     search.push(Span::styled(count_text, Style::default().fg(OVERLAY_MUTED)));
-    lines.push(Line::from(search));
-    lines.push(Line::from(Span::styled(
+    header_lines.push(Line::from(search));
+    header_lines.push(Line::from(Span::styled(
         "─".repeat(inner_w.max(1)),
         Style::default().fg(OVERLAY_RULE),
     )));
-    lines.push(Line::raw(""));
+    header_lines.push(Line::raw(""));
 
+    let mut body_lines: Vec<Line> = Vec::new();
+    let mut item_starts: Vec<usize> = Vec::with_capacity(filtered.len());
     if filtered.is_empty() {
-        lines.push(Line::from(Span::styled(
+        body_lines.push(Line::from(Span::styled(
             tr!(" 沒有符合的說明"),
             Style::default().fg(OVERLAY_MUTED),
         )));
     } else {
-        for (is_title, k, d) in filtered.into_iter().skip(app.help_scroll) {
+        for (is_title, k, d) in filtered {
+            item_starts.push(body_lines.len());
             if is_title {
-                lines.push(Line::from(Span::styled(
+                body_lines.push(Line::from(Span::styled(
                     format!(" ▎{k}"),
                     Style::default()
                         .fg(OVERLAY_LABEL)
                         .add_modifier(Modifier::BOLD),
                 )));
-                lines.push(Line::raw(""));
+                body_lines.push(Line::raw(""));
             } else if k.is_empty() {
-                lines.push(Line::raw(""));
+                body_lines.push(Line::raw(""));
             } else {
                 let pad = key_w.saturating_sub(UnicodeWidthStr::width(k.as_str()));
-                lines.push(Line::from(vec![
+                body_lines.push(Line::from(vec![
                     Span::styled(
                         format!("   {k}{}   ", " ".repeat(pad)),
                         Style::default()
@@ -605,28 +640,61 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
         }
     }
 
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(OVERLAY_BORDER))
+        .title(Line::styled(
+            tr!(" 說明 "),
+            Style::default()
+                .fg(OVERLAY_TITLE)
+                .add_modifier(Modifier::BOLD),
+        ))
+        .title_bottom(
+            Line::styled(
+                tr!(" Tab/1-9 分類 · / 搜尋 · j/k 捲動 · Esc 關閉 "),
+                Style::default().fg(OVERLAY_MUTED),
+            )
+            .centered(),
+        );
     f.render_widget(ratatui::widgets::Clear, area);
+    f.render_widget(block, area);
+
+    let header_h = (header_lines.len() as u16).min(inner.height);
+    let header_area = Rect::new(inner.x, inner.y, inner.width, header_h);
+    let body_area = Rect::new(
+        inner.x,
+        inner.y.saturating_add(header_h),
+        inner.width,
+        inner.height.saturating_sub(header_h),
+    );
+    f.render_widget(Paragraph::new(header_lines), header_area);
+
+    let body_h = body_area.height as usize;
+    let max_scroll = body_lines.len().saturating_sub(body_h);
+    let max_item_scroll = item_starts
+        .partition_point(|&row| row < max_scroll)
+        .min(item_starts.len().saturating_sub(1));
+    if app.help_scroll > max_item_scroll {
+        app.help_scroll = max_item_scroll;
+    }
+    let clamped_scroll = item_starts
+        .get(app.help_scroll)
+        .copied()
+        .unwrap_or(0)
+        .min(max_scroll);
+
     f.render_widget(
-        Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(OVERLAY_BORDER))
-                .title(Line::styled(
-                    tr!(" 說明 "),
-                    Style::default()
-                        .fg(OVERLAY_TITLE)
-                        .add_modifier(Modifier::BOLD),
-                ))
-                .title_bottom(
-                    Line::styled(
-                        tr!(" Tab/1-9 分類 · / 搜尋 · j/k 捲動 · Esc 關閉 "),
-                        Style::default().fg(OVERLAY_MUTED),
-                    )
-                    .centered(),
-                ),
-        ),
+        Paragraph::new(body_lines).scroll((clamped_scroll as u16, 0)),
+        body_area,
+    );
+    render_overlay_scrollbar(
+        f,
         area,
+        body_area.y,
+        body_area.height,
+        max_scroll,
+        clamped_scroll,
     );
 }
 
@@ -661,19 +729,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
 
     let full = f.area();
     let w = full.width.saturating_sub(6).clamp(40, 100);
-    let sections = tab_items
-        .iter()
-        .filter(|(_, i)| i.section().is_some())
-        .count() as u16;
-    // Tab bar (2) + items + section headers + desc divider (1) + desc (3) + borders (2).
-    let h = (tab_items.len() as u16 + sections + 8).min(full.height);
     let box_w = w.min(full.width);
-    let area = Rect::new(
-        full.x + full.width.saturating_sub(box_w) / 2,
-        full.y + full.height.saturating_sub(h) / 2,
-        box_w,
-        h,
-    );
     let inner_w = box_w.saturating_sub(2) as usize;
     let raw_label_w = tab_items
         .iter()
@@ -684,25 +740,19 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
     let label_w = raw_label_w
         .min((inner_w.saturating_mul(55) / 100).max(16))
         .max(12);
-    let val_budget = inner_w.saturating_sub(label_w + 4).max(8);
+    let val_budget = inner_w.saturating_sub(label_w + 6).max(8);
 
-    let labels: Vec<String> = (0..crate::settings::TAB_COUNT)
-        .map(settings_tab_label)
-        .collect();
-    let tab_inner = Rect::new(
-        area.x.saturating_add(1),
-        area.y.saturating_add(1),
-        area.width.saturating_sub(2),
-        area.height.saturating_sub(2),
-    );
-    let (tab_row, underline_row) =
-        underline_tab_rows(&labels, active_tab, tab_inner, tab_inner.y, None);
-
-    let mut lines: Vec<Line> = Vec::new();
+    // Top breathing room below the underline tab bar.
+    let mut lines: Vec<Line> = vec![Line::raw("")];
     let mut cursor_line = 0usize;
+    let mut first_section = true;
     for (i, item) in tab_items {
-        let sec_start = lines.len();
         if let Some(title) = item.section() {
+            if !first_section {
+                lines.push(Line::raw(""));
+            }
+            first_section = false;
+            let sec_start = lines.len();
             let sec_text = truncate_width(&format!(" ▎{title}"), inner_w.max(1));
             lines.push(Line::from(Span::styled(
                 sec_text,
@@ -710,15 +760,14 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
                     .fg(OVERLAY_LABEL)
                     .add_modifier(Modifier::BOLD),
             )));
+            lines.push(Line::raw(""));
+            if i == s.cursor {
+                cursor_line = sec_start;
+            }
+        } else if i == s.cursor {
+            cursor_line = lines.len();
         }
         let sel = i == s.cursor;
-        if sel {
-            cursor_line = if item.section().is_some() {
-                sec_start
-            } else {
-                lines.len()
-            };
-        }
         lines.push({
             let is_project = matches!(s.scope, crate::settings::Scope::Project(_));
             let overridable = item.is_project_overridable();
@@ -749,7 +798,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
                 base.fg(OVERLAY_TEXT)
             };
             let mut spans = vec![
-                Span::styled(format!(" {label}{}  ", " ".repeat(pad)), base),
+                Span::styled(format!("   {label}{}  ", " ".repeat(pad)), base),
                 Span::styled(value, val_style),
             ];
             if overridden {
@@ -758,6 +807,27 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
             Line::from(spans)
         });
     }
+
+    // Tab bar (2) + list lines + desc divider (1) + desc (3) + borders (2).
+    let h = (lines.len() as u16 + 8).min(full.height.saturating_sub(2).max(10).min(full.height));
+    let area = Rect::new(
+        full.x + full.width.saturating_sub(box_w) / 2,
+        full.y + full.height.saturating_sub(h) / 2,
+        box_w,
+        h,
+    );
+    let labels: Vec<String> = (0..crate::settings::TAB_COUNT)
+        .map(settings_tab_label)
+        .collect();
+    let tab_inner = Rect::new(
+        area.x.saturating_add(1),
+        area.y.saturating_add(1),
+        area.width.saturating_sub(2),
+        area.height.saturating_sub(2),
+    );
+    let (tab_row, underline_row) =
+        underline_tab_rows(&labels, active_tab, tab_inner, tab_inner.y, None);
+
     let title = match &s.scope {
         crate::settings::Scope::Global => tr!(" 設定 [全域 config.toml] "),
         crate::settings::Scope::Project(root) => {
@@ -805,14 +875,17 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
     f.render_widget(Paragraph::new(vec![tab_row, underline_row]), tab_area);
 
     let list_h = list_area.height as usize;
-    let scroll_y = if list_h > 0 && lines.len() > list_h {
-        cursor_line
-            .saturating_sub(list_h / 2)
-            .min(lines.len() - list_h) as u16
+    let max_scroll = lines.len().saturating_sub(list_h);
+    let scroll_y = if list_h > 0 && max_scroll > 0 {
+        cursor_line.saturating_sub(list_h / 2).min(max_scroll)
     } else {
         0
     };
-    f.render_widget(Paragraph::new(lines).scroll((scroll_y, 0)), list_area);
+    f.render_widget(
+        Paragraph::new(lines).scroll((scroll_y as u16, 0)),
+        list_area,
+    );
+    render_overlay_scrollbar(f, area, list_area.y, list_area.height, max_scroll, scroll_y);
 
     if desc_area.height >= 2 {
         let desc = crate::settings::ITEMS
@@ -858,8 +931,9 @@ fn draw_settings_sub(
     };
     let all = s.sub_visible();
     let w = panel.width.saturating_sub(8).clamp(30, 80);
-    let h = (all.len() as u16 + 3)
-        .clamp(5, panel.height.max(5))
+    // Filter row (1) + divider (1) + items + borders (2).
+    let h = (all.len() as u16 + 4)
+        .clamp(6, panel.height.max(6))
         .min(f.area().height);
     let area = Rect::new(
         panel.x + panel.width.saturating_sub(w) / 2,
@@ -867,18 +941,29 @@ fn draw_settings_sub(
         w.min(f.area().width),
         h,
     );
-    let rows = h.saturating_sub(3) as usize;
-    let top = sub.cursor.saturating_sub(rows.saturating_sub(1));
+    let inner_w = area.width.saturating_sub(2) as usize;
+    let rows = h.saturating_sub(4) as usize;
+    let max_scroll = all.len().saturating_sub(rows);
+    let top = sub
+        .cursor
+        .saturating_sub(rows.saturating_sub(1))
+        .min(max_scroll);
     let cur = item.display(s);
-    let mut lines: Vec<Line> = vec![Line::from(vec![
-        Span::styled(tr!(" 過濾："), Style::default().fg(Color::Gray)),
-        Span::raw(sub.filter.clone()),
-        Span::styled("▏", Style::default().fg(Color::Yellow)),
-    ])];
+    let mut lines: Vec<Line> = vec![
+        Line::from(vec![
+            Span::styled(tr!(" 過濾："), Style::default().fg(OVERLAY_MUTED)),
+            Span::styled(sub.filter.clone(), Style::default().fg(OVERLAY_TEXT)),
+            Span::styled("▏", Style::default().fg(OVERLAY_TEXT)),
+        ]),
+        Line::from(Span::styled(
+            "─".repeat(inner_w.max(1)),
+            Style::default().fg(OVERLAY_RULE),
+        )),
+    ];
     if all.is_empty() {
         lines.push(Line::from(Span::styled(
             tr!(" (沒有符合的項目)"),
-            Style::default().fg(Color::Gray),
+            Style::default().fg(OVERLAY_MUTED),
         )));
     }
     for (i, (_, label)) in all.iter().enumerate().skip(top).take(rows) {
@@ -886,7 +971,7 @@ fn draw_settings_sub(
         let style = if i == sub.cursor {
             Style::default().add_modifier(Modifier::REVERSED)
         } else {
-            Style::default()
+            Style::default().fg(OVERLAY_BODY)
         };
         lines.push(Line::from(Span::styled(format!(" {mark} {label}"), style)));
     }
@@ -905,10 +990,24 @@ fn draw_settings_sub(
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Yellow))
-                .title(title),
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(OVERLAY_BORDER))
+                .title(Line::styled(
+                    title,
+                    Style::default()
+                        .fg(OVERLAY_TITLE)
+                        .add_modifier(Modifier::BOLD),
+                )),
         ),
         area,
+    );
+    render_overlay_scrollbar(
+        f,
+        area,
+        area.y.saturating_add(3),
+        rows as u16,
+        max_scroll,
+        top,
     );
 }
 
