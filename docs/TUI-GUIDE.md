@@ -19,6 +19,33 @@ Complete keyboard, mouse, command-line, and multi-agent workflow guide for the `
 
 ---
 
+## Multi-Host Sidebar: Scope and Host Tree
+
+When two or more hosts are connected, the left sidebar offers two complementary views, toggled with `S` or `:sidebar [scope|hosts]`. The choice is persisted in `[tui].sidebar_mode` (see [CONFIG.md](CONFIG.md#configuration-file-configtoml)).
+
+### Scope mode (default)
+
+Scope mode filters the sidebar with an orthogonal `(Project × Host)` selector shown in the top `Scope` box:
+
+- **`p`** opens the logical project picker (`全部專案` plus aggregated logical projects); selecting one narrows the sidebar to that project across hosts.
+- **`P`** toggles between the current project and all projects, preserving the host filter.
+- **`H`** cycles the host filter (`all → local → remote… → all`). You can also click the host pills in the top Header to toggle `host_filter` directly.
+
+Logical projects are resolved per session root by consulting `[cross_host.project_map]` first and falling back to the directory basename, so identically named projects aggregate across hosts.
+
+- With a single project selected, sessions render as a flat list (no duplicate project header).
+- With all projects selected, sessions are grouped by logical project across the matching hosts, and remote sessions carry a right-aligned cyan `@host` tag.
+- Offline or empty hosts are omitted from the left list; they remain visible in the Header, `:remotes`, and Host Tree mode.
+- `Ended (N)` honours the same `(project × host)` scope.
+
+### Host Tree mode
+
+Press `S` or run `:sidebar hosts` to switch to a full `Host → Project → Session` topology that ignores the `(project × host)` filter. It hides the `Scope` box and also lists offline hosts plus per-host `Ended (N)` sub-folds. Run `:sidebar scope` (or press `S` again) to return to Scope mode with the previous filters restored.
+
+In either mode the Header's left project badge mirrors the active scope; in Host Tree mode it reads `全部主機`.
+
+---
+
 ## Walkthrough: Coordinator + Worker Multi-Agent Collaboration
 
 For medium-to-large features spanning multiple modules, you can spawn a **Coordinator** session that decomposes requirements, schedules tasks with dependencies on the shared board, and spawns multiple isolated **Worker** sessions in dedicated Git Worktrees—while you review and merge everything from a single TUI.
@@ -98,11 +125,11 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `Space` | Open **Which-key menu** (`s` session, `g` git, `v` view, `m` message, `?` help) |
 | `:` or `/` | Open **Command-line** (supports `Tab` completion) |
 | `!` | Enter **Shell Command mode** (run shell commands directly in the selected session's workspace `!<cmd>`) |
-| `n` | Create new session (select Agent, Model, input Prompt; supports `Ctrl-R` for Role, `Ctrl-T` for Worktree, `Ctrl-F` for Effort; pressing `n` on a project header spawns on that host with `cwd` set to the project root, or on a host stub using `[remotes.<name>].default_cwd` / known remote cwd) |
+| `n` | Create new session (select Agent, Model, input Prompt; supports `Ctrl-R` for Role, `Ctrl-T` for Worktree, `Ctrl-F` for Effort; pressing `n` on a project header spawns on that host with `cwd` set to the project root, or on a host stub using `[remotes.<name>].default_cwd` / known remote cwd; in Host Tree mode `n` on a `Host` or `Project` header targets that host or root) |
 | `i` / `Enter` | Focus input box to send prompt (supports `@peer` and `#channel` routing) |
-| `j` / `k` or `↑` / `↓` | Select the project switcher (`Project`), project headers / host stubs (multi-host mode), sessions (`Sessions`), and ended fold (`Ended`) with per-host sub-folds in the left sidebar; move line cursor in Diff; select task in Tasks view |
-| `p` (or click `Project (N)`) | Open the wide mouse-enabled **Project Picker** overlay (All Projects + active-first, recency-sorted projects across all connected hosts with `@host` tags on remote entries, display-width-aligned styled rows, live/total counts, search filter, scrollbar, click to switch, wheel to scroll, `Ctrl-D` / `Delete` to remove inactive local projects into `[tui].hidden_projects`, click outside to close; `Ctrl-B` / `:project open` stay local-only). Launching without `--project` in an unknown directory prompts to confirm opening it or choosing another (with a warning for `$HOME` / system roots) |
-| `l` / `→` / `h` / `←` / `Space` | Expand (`l` / `→`) or collapse (`h` / `←`) project headers, host stubs (multi-host mode; offline remotes auto-collapse unless toggled manually), the ended fold (`▸ Ended (N)`), or per-host ended sub-folds in the sidebar (`Space` toggles) |
+| `j` / `k` or `↑` / `↓` | Select the project switcher (`Project`), project headers / host stubs (Host Tree mode), sessions (`Sessions`), and ended fold (`Ended`) with per-host sub-folds in the left sidebar; moving the cursor never changes the `Scope` filter; move line cursor in Diff; select task in Tasks view |
+| `p` (or click `Project (N)`) | Open the wide mouse-enabled **Project Picker** overlay (All Projects + active-first, recency-sorted projects across all connected hosts with `@host` tags on remote entries, display-width-aligned styled rows, live/total counts, search filter, scrollbar, click to switch, wheel to scroll, `Ctrl-D` / `Delete` to remove inactive local projects into `[tui].hidden_projects`, click outside to close; `Ctrl-B` / `:project open` stay local-only). In multi-host Scope mode, selecting a logical project sets the `Scope` project across hosts. Launching without `--project` in an unknown directory prompts to confirm opening it or choosing another (with a warning for `$HOME` / system roots) |
+| `l` / `→` / `h` / `←` / `Space` | Expand (`l` / `→`) or collapse (`h` / `←`) project headers, host stubs (Host Tree mode; offline remotes auto-collapse unless toggled manually), the ended fold (`▸ Ended (N)`), or per-host ended sub-folds in the sidebar (`Space` toggles) |
 | `w` | Jump to the next pending approval or question (`⏸N` badge) across all projects and connected hosts (auto-switches host and widens `here` scope to `all` if needed) |
 | `[` / `]` | Jump to previous / next session |
 | `Ctrl-K` | **Jump-Anywhere**: Fuzzy search and jump to any session |
@@ -135,7 +162,9 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `F2` | Toggle mouse capture mode (disable to use native terminal selection, or use `Shift`+Drag) |
 | `PgUp` / `PgDn` | Scroll transcript up / down (pauses auto-scroll) |
 | `Home` / `End` | Jump to top / jump to bottom and resume auto-following (`▼ follow`) |
-| `P` | Toggle project scope: Current project only (`here`) ↔ All projects (`all`). In multi-host mode, `here` filters only local-host sessions so remote sessions remain visible; `⏸N` badges surface pending items in other projects/hosts |
+| `P` | Toggle project scope: Current project only (`here`) ↔ All projects (`all`). In multi-host Scope mode this toggles the `Scope` project while preserving the host filter; `⏸N` badges surface pending items in other projects/hosts |
+| `H` | (Multi-host) Cycle the host filter: all hosts → local → each remote → all hosts. Switch from Host Tree to Scope and apply when needed |
+| `S` | (Multi-host) Toggle the sidebar between **Scope** and **Host Tree** modes (persisted in `[tui].sidebar_mode`; also `:sidebar [scope|hosts]`) |
 
 ### Prompt Input & Queuing
 
@@ -206,6 +235,7 @@ Press `:` to open the command line with `Tab` completion:
 - `:task <title>` / `:tasks` — Create task / switch to Tasks board view
 - `:task-status <todo|doing|blocked|review|done>` — Update status of selected task
 - `:host <target|all>` — Filter sessions by host in multi-host mode
+- `:sidebar [scope|hosts]` — Switch the multi-host sidebar between Scope (orthogonal project × host filter) and Host Tree (Host → Project → Session) modes; no argument toggles and the choice is persisted in `[tui].sidebar_mode`
 - `:remote` — Display remote connection details, Tailscale IP, and Web version URL
 - `:notify on|off|test` — Toggle desktop notifications or send a test alert
 - `:skill install|uninstall [targets...]` — Install or uninstall the built-in `ertangle-ade` skill across agent directories (`claude`, `agents`, `codex`, `opencode`, `all`; omits target to open auto-detect picker)

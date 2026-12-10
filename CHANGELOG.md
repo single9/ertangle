@@ -19,9 +19,11 @@ All notable changes to this project will be documented in this file.
 - *(daemon,tui,protocol)* Add resumable cross-host `git bundle` transfer: 1 MiB hashed chunks over the relay connection behind a swappable `ChunkCodec`, whole-content hash verification, sender-side size cap (500 MB) and receiver staging cap (2 GB) configurable under `[cross_host]`, resume by receiver-reported missing chunks, 24 h staging purge, exponential-backoff auto retry then manual `XferResume`, no-common-ancestor refusal, and TUI progress line (T153)
 - *(daemon,core)* Add cross-host audit trail (`Event::XHostAudit`) in the existing event log for message send/receive, transfer start/resume/complete/fail and rejected requests (allowlist, rate limit, hop loop, relay-only gate), recording only sizes and SHA-256 hashes (never bodies or bundle content); query with `ertangle replay --xhost [--host H] [--project P]` (T155)
 - *(daemon,protocol)* Add binary chunk frames for cross-host transfers: a JSON header line followed by exactly `blob_len` raw bytes (about 25% smaller than base64), negotiated through `Hello.caps` / `RelayAck.caps` (`xfer-bin`) with automatic JSON+base64 fallback for older peers; the length is validated against 1 MiB + 4 KiB before any allocation or read, reads have a 30 s deadline, and oversize, un-negotiated, truncated or hash-mismatched blobs close the connection (T156)
+- *(tui,daemon,core)* Unify the multi-host sidebar into orthogonal Scope (project × host filter, grouped or flat with right-aligned `@host` tags) and Host Tree (`Host → Project → Session`) modes, sync `State::project_map` for cross-host logical project resolution, and make the Header badge follow the active scope with clickable host pills (T158)
 
 ### 🐛 Bug Fixes
 
+- *(adapter,collab)* Warn when a native ACP `ask_question` call dangles and steer Antigravity sessions to `ertangle_question`
 - *(adapter)* Inject `ertangle` MCP server into OpenCode via `OPENCODE_CONFIG_CONTENT` to survive idle location-service eviction without duplicate child processes (T138)
 - *(tui)* Widen project picker modal and align styled columns by unicode display width with active projects first (T146)
 - *(tui)* Rebind spawn permission policy cycling from `Ctrl-E` to `Shift-Tab` (`BackTab`) so `Ctrl-E` works as Emacs end-of-line (T150)
