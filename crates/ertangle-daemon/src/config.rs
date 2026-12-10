@@ -210,6 +210,12 @@ pub struct TuiCfg {
     /// UI language: `auto` (from `LC_ALL`/`LC_MESSAGES`/`LANG`), `zh-TW`, `en`; omitted = `auto`.
     /// Global config only; see `ertangle_core::i18n`.
     pub language: Option<String>,
+    /// TUI theme name (built-in preset or `themes/<name>.toml`); omitted = `amber`.
+    /// Global config only (repo config is untrusted and must not change the visual identity).
+    pub theme: Option<String>,
+    /// Per-token theme color overrides (`[tui.theme_colors]`), e.g. `accent = "#ea9a66"`.
+    /// Global config only.
+    pub theme_colors: BTreeMap<String, String>,
     /// Notification methods: `bell`, `osc9`, `command`; empty array = disabled, omitted = `["bell"]`.
     pub notify: Option<Vec<String>>,
     /// Command run for `command` method (`sh -c`), with details passed via `ERTANGLE_NOTIFY_*` env vars.
@@ -1569,6 +1575,20 @@ impl Config {
                 toml::Value::String(mode.to_string()),
             );
         })
+    }
+
+    /// Persist `[tui].theme` (a built-in preset or external `themes/<name>.toml`) in the global config at `path`.
+    pub fn set_tui_theme(path: &Path, theme: &str) -> anyhow::Result<()> {
+        Config::edit_tui_table(path, |tui| {
+            tui.insert("theme".to_string(), toml::Value::String(theme.to_string()));
+        })
+    }
+
+    /// Directory holding external theme files (`<global config dir>/themes`).
+    ///
+    /// Returns `None` only when no config directory can be determined.
+    pub fn themes_dir() -> Option<PathBuf> {
+        Some(crate::config_dir().join("themes"))
     }
 
     /// Read-modify-write the `[tui]` table of the TOML file at `path` (atomic rename on write).
@@ -3806,5 +3826,100 @@ fallback = ["codex:gpt-5"]
                 snap(),
             )
             .is_err());
+    }
+
+    #[test]
+    fn tui_theme_and_theme_colors_parse() {
+        let cfg = Config::parse(
+            r##"
+[tui]
+theme = "light"
+
+[tui.theme_colors]
+accent = "#ea9a66"
+muted = "yellow"
+"##,
+        )
+        .unwrap();
+        assert_eq!(cfg.tui.theme.as_deref(), Some("light"));
+        assert_eq!(
+            cfg.tui.theme_colors.get("accent").map(String::as_str),
+            Some("#ea9a66")
+        );
+        assert_eq!(
+            cfg.tui.theme_colors.get("muted").map(String::as_str),
+            Some("yellow")
+        );
+        // Unset theme falls back to the implicit default (resolved by the TUI as `amber`).
+        assert_eq!(Config::default().tui.theme, None);
+        assert!(Config::default().tui.theme_colors.is_empty());
+    }
+
+    #[test]
+    fn tui_theme_is_global_only() {
+        let global = Config::parse(
+            r##"
+[tui]
+theme = "tokyo-night"
+
+[tui.theme_colors]
+accent = "#112233"
+"##,
+        )
+        .unwrap();
+        let local = Config::parse(
+            r##"
+[tui]
+theme = "light"
+
+[tui.theme_colors]
+accent = "#ff0000"
+error = "#000000"
+"##,
+        )
+        .unwrap();
+        let merged = Config::layered(global, local);
+        assert_eq!(merged.tui.theme.as_deref(), Some("tokyo-night"));
+        assert_eq!(merged.tui.theme_colors.len(), 1);
+        assert_eq!(
+            merged.tui.theme_colors.get("accent").map(String::as_str),
+            Some("#112233")
+        );
+
+        // Repo-only theme settings are ignored entirely.
+        let local_only = Config::parse("[tui]\ntheme = \"light\"\n").unwrap();
+        let merged = Config::layered(Config::default(), local_only);
+        assert_eq!(merged.tui.theme, None);
+    }
+
+    #[test]
+    fn set_tui_theme_persists_and_preserves_other_keys() {
+        let dir = ertangle_test_support::temp_dir("tuitheme");
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "[tui]\nlayout = \"tabs\"\nsidebar_mode = \"hosts\"\n",
+        )
+        .unwrap();
+
+        Config::set_tui_theme(&path, "catppuccin-mocha").unwrap();
+        let src = std::fs::read_to_string(&path).unwrap();
+        let cfg = Config::parse(&src).unwrap();
+        assert_eq!(cfg.tui.theme.as_deref(), Some("catppuccin-mocha"));
+        assert_eq!(cfg.tui.layout.as_deref(), Some("tabs"));
+        assert_eq!(cfg.tui.sidebar_mode.as_deref(), Some("hosts"));
+
+        // A missing file is created with just the theme.
+        let fresh = dir.join("fresh.toml");
+        Config::set_tui_theme(&fresh, "ansi").unwrap();
+        let cfg = Config::parse(&std::fs::read_to_string(&fresh).unwrap()).unwrap();
+        assert_eq!(cfg.tui.theme.as_deref(), Some("ansi"));
+    }
+
+    #[test]
+    fn themes_dir_lives_under_config_dir() {
+        let dir = Config::themes_dir().expect("config dir should be available");
+        assert_eq!(dir.file_name().and_then(|s| s.to_str()), Some("themes"));
+        assert_eq!(dir.parent(), Some(crate::config_dir().as_path()));
     }
 }

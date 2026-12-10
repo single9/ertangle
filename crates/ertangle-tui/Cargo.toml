@@ -21,6 +21,7 @@ ratatui.workspace = true
 crossterm.workspace = true
 signal-hook.workspace = true
 unicode-width.workspace = true
+toml = "1"
 
 [dev-dependencies]
 ertangle-test-support = { workspace = true }

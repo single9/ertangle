@@ -35,6 +35,7 @@ mod search;
 mod settings;
 mod tasks;
 mod term_reply;
+mod theme;
 
 pub(crate) use app::*;
 pub(crate) use clipboard::*;
