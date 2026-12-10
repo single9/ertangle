@@ -121,7 +121,7 @@ pre_merge_command = "cargo test"  # Pre-merge validation command; non-zero exits
 
 You can override any semantic token with `[tui.theme_colors]`. Color values accept `"#rrggbb"`, `"#rgb"`, `"reset"` / `"none"` / `"transparent"`, ANSI color names (for example `"yellow"`, `"dark_gray"`, `"light_cyan"`), or indexed colors (`"ansi(208)"` / `"208"`). `project_palette` takes a comma-separated list.
 
-Available semantic tokens: `bg`, `surface`, `border`, `border_focused`, `rule`, `underline`, `title`, `text`, `body`, `label`, `muted`, `dim`, `accent`, `accent_secondary`, `success`, `warn`, `error`, `info`, `diff_add`, `diff_del`, `diff_hunk`, `code`, `project_palette`.
+Available semantic tokens: `bg`, `surface`, `border`, `border_focused`, `rule`, `underline`, `title`, `text`, `body`, `label`, `muted`, `dim`, `accent`, `accent_secondary`, `success`, `warn`, `error`, `info`, `diff_add`, `diff_del`, `diff_hunk`, `code`, `user_prompt` (falls back to `success`), `peer_prompt` (falls back to `warn`), `project_palette`.
 
 For a reusable custom theme, create `~/.config/ertangle/themes/<name>.toml` (the file stem is the theme name used by `:theme` and Settings). An optional `base = "<preset>"` inherits a built-in preset; token keys can be top-level or under `[colors]` ( `[colors]` wins on conflicts ). Unknown tokens, invalid colors, or missing files fall back safely to defaults.
 

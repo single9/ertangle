@@ -121,7 +121,7 @@ pre_merge_command = "cargo test"  # 合併前驗證指令；非零結束碼會�
 
 你可以用 `[tui.theme_colors]` 覆寫任一語意色票。顏色值支援 `"#rrggbb"`、`"#rgb"`、`"reset"` / `"none"` / `"transparent"`、ANSI 色名 (例如 `"yellow"`、`"dark_gray"`、`"light_cyan"`)，或索引色 (`"ansi(208)"` / `"208"`)。`project_palette` 則接受以逗號分隔的顏色清單。
 
-可用語意色票：`bg`、`surface`、`border`、`border_focused`、`rule`、`underline`、`title`、`text`、`body`、`label`、`muted`、`dim`、`accent`、`accent_secondary`、`success`、`warn`、`error`、`info`、`diff_add`、`diff_del`、`diff_hunk`、`code`、`project_palette`。
+可用語意色票：`bg`、`surface`、`border`、`border_focused`、`rule`、`underline`、`title`、`text`、`body`、`label`、`muted`、`dim`、`accent`、`accent_secondary`、`success`、`warn`、`error`、`info`、`diff_add`、`diff_del`、`diff_hunk`、`code`、`user_prompt` (未指定時沿用 `success`)、`peer_prompt` (未指定時沿用 `warn`)、`project_palette`。
 
 若要建立可重複使用的自訂主題，請建立 `~/.config/ertangle/themes/<name>.toml` (檔名主幹即為 `:theme` 與設定面板使用的主題名稱)。可選的 `base = "<preset>"` 會繼承指定的內建預設主題；色票欄位可放在頂層或 `[colors]` 區段中 ( `[colors]` 衝突時優先)。未知欄位、無效顏色或找不到檔案時，都會安全退回預設值。
 

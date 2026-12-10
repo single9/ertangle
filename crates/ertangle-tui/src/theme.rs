@@ -71,6 +71,10 @@ pub struct Theme {
     pub diff_hunk: Color,
     /// Inline code and code blocks.
     pub code: Color,
+    /// Optional dedicated color for user prompts (`❯ ...`) in transcripts; falls back to `success`.
+    pub user_prompt: Option<Color>,
+    /// Optional dedicated color for peer/agent prompts (`❯[name] ...`) in transcripts; falls back to `warn`.
+    pub peer_prompt: Option<Color>,
     /// Distinct colors for project labels and badges.
     pub project_palette: Vec<Color>,
     /// Preset or external file name this theme was loaded from.
@@ -110,6 +114,16 @@ impl Theme {
                 .copied()
                 .unwrap_or(self.accent),
         }
+    }
+
+    /// Color for user prompt lines (`❯ ...`) in transcripts; falls back to `success`.
+    pub fn user_prompt_color(&self) -> Color {
+        self.user_prompt.unwrap_or(self.success)
+    }
+
+    /// Color for peer/agent prompt lines (`❯[name] ...`) in transcripts; falls back to `warn`.
+    pub fn peer_prompt_color(&self) -> Color {
+        self.peer_prompt.unwrap_or(self.warn)
     }
 
     /// Applies `[tui.theme_colors]`-style token overrides in place.
@@ -152,6 +166,8 @@ impl Theme {
                 "diff_del" => self.diff_del = color,
                 "diff_hunk" => self.diff_hunk = color,
                 "code" => self.code = color,
+                "user_prompt" => self.user_prompt = Some(color),
+                "peer_prompt" => self.peer_prompt = Some(color),
                 _ => {}
             }
         }
@@ -385,6 +401,8 @@ fn amber() -> Theme {
             Color::Rgb(253, 164, 175),
             Color::Rgb(103, 232, 249),
         ],
+        user_prompt: None,
+        peer_prompt: None,
         name: "amber".to_string(),
     }
 }
@@ -421,6 +439,8 @@ fn monochrome() -> Theme {
             Color::Rgb(113, 113, 122),
             Color::Rgb(82, 82, 91),
         ],
+        user_prompt: None,
+        peer_prompt: None,
         name: "monochrome".to_string(),
     }
 }
@@ -459,6 +479,8 @@ fn tokyo_night() -> Theme {
             Color::Rgb(255, 158, 100),
             Color::Rgb(115, 218, 202),
         ],
+        user_prompt: None,
+        peer_prompt: None,
         name: "tokyo-night".to_string(),
     }
 }
@@ -497,6 +519,8 @@ fn catppuccin_mocha() -> Theme {
             Color::Rgb(180, 190, 254),
             Color::Rgb(148, 226, 213),
         ],
+        user_prompt: None,
+        peer_prompt: None,
         name: "catppuccin-mocha".to_string(),
     }
 }
@@ -535,6 +559,8 @@ fn light() -> Theme {
             Color::Rgb(185, 28, 28),
             Color::Rgb(3, 105, 161),
         ],
+        user_prompt: None,
+        peer_prompt: None,
         name: "light".to_string(),
     }
 }
@@ -571,6 +597,8 @@ fn ansi() -> Theme {
             Color::Blue,
             Color::Red,
         ],
+        user_prompt: None,
+        peer_prompt: None,
         name: "ansi".to_string(),
     }
 }
@@ -895,5 +923,30 @@ error = "light_red"
             available_themes(Some(&dir.join("missing"))),
             available_themes(None)
         );
+    }
+
+    #[test]
+    fn prompt_colors_fall_back_and_override_independently() {
+        let mut theme = Theme::default();
+        assert_eq!(theme.user_prompt_color(), theme.success);
+        assert_eq!(theme.peer_prompt_color(), theme.warn);
+
+        // Overriding success/warn propagates when dedicated prompt tokens are unset.
+        let mut ov = BTreeMap::new();
+        ov.insert("success".into(), "#11aa22".into());
+        ov.insert("warn".into(), "#cc8800".into());
+        theme.apply_overrides(&ov);
+        assert_eq!(theme.user_prompt_color(), Color::Rgb(0x11, 0xaa, 0x22));
+        assert_eq!(theme.peer_prompt_color(), Color::Rgb(0xcc, 0x88, 0x00));
+
+        // Setting dedicated user_prompt/peer_prompt overrides only prompts, not success/warn.
+        let mut prompt_ov = BTreeMap::new();
+        prompt_ov.insert("user_prompt".into(), "#ea9a66".into());
+        prompt_ov.insert("peer_prompt".into(), "#7aa2f7".into());
+        theme.apply_overrides(&prompt_ov);
+        assert_eq!(theme.user_prompt_color(), Color::Rgb(0xea, 0x9a, 0x66));
+        assert_eq!(theme.peer_prompt_color(), Color::Rgb(0x7a, 0xa2, 0xf7));
+        assert_eq!(theme.success, Color::Rgb(0x11, 0xaa, 0x22));
+        assert_eq!(theme.warn, Color::Rgb(0xcc, 0x88, 0x00));
     }
 }

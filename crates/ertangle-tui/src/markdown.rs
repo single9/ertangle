@@ -107,9 +107,9 @@ impl Renderer {
             if self.fence.is_none() {
                 if let Some((from, _)) = ertangle_core::parse_prompt_line(line) {
                     prompt_color = Some(if from.is_none() {
-                        theme.success
+                        theme.user_prompt_color()
                     } else {
-                        theme.warn
+                        theme.peer_prompt_color()
                     });
                     out.push(render_line_with_links(line, width, theme));
                     i += 1;
@@ -207,14 +207,14 @@ fn render_line_with_links(
             None => prefixed_with_links(
                 ertangle_core::USER_PROMPT_MARK,
                 rest,
-                theme.success,
+                theme.user_prompt_color(),
                 false,
                 theme,
             ),
             Some(name) => prefixed_with_links(
                 &format!("{}[{name}] ", ertangle_core::OTHER_PROMPT_MARK),
                 rest,
-                theme.warn,
+                theme.peer_prompt_color(),
                 false,
                 theme,
             ),
