@@ -3,7 +3,7 @@
 
 pub mod qr;
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,7 +16,7 @@ use ertangle_protocol::{decode_line, encode_line, Frame, Request};
 use tr::tr;
 
 use crate::client_channel;
-use crate::server::{token_matches, AUTH_FAIL_DELAY};
+use crate::server::{read_line_capped, token_matches, AUTH_FAIL_DELAY};
 use crate::Shared;
 
 const INDEX_HTML: &str = include_str!("web/index.html");
@@ -142,12 +142,16 @@ pub(crate) fn start_web_server(
     Ok(handle)
 }
 
+/// Limits on the HTTP request head, which is read before any authentication.
+const MAX_HTTP_LINE_LEN: usize = 16 * 1024;
+const MAX_HTTP_HEADERS: usize = 100;
+
 fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
     // On macOS (BSD), accept() inherits the listener's non-blocking attribute; explicitly reset to blocking mode.
     stream.set_nonblocking(false)?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut first_line = String::new();
-    if reader.read_line(&mut first_line)? == 0 {
+    if read_line_capped(&mut reader, &mut first_line, MAX_HTTP_LINE_LEN)? == 0 {
         return Ok(());
     }
 
@@ -163,8 +167,13 @@ fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
 
     loop {
         let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 || line.trim().is_empty() {
+        if read_line_capped(&mut reader, &mut line, MAX_HTTP_LINE_LEN)? == 0
+            || line.trim().is_empty()
+        {
             break;
+        }
+        if headers.len() >= MAX_HTTP_HEADERS {
+            bail!("HTTP header 數量超過上限");
         }
         let lower = line.to_ascii_lowercase();
         if lower.starts_with("sec-websocket-key:") {

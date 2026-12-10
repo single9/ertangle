@@ -9557,6 +9557,43 @@ fn xhost_label_at_host_reply_is_routed_from_the_sender_project() {
 }
 
 #[test]
+fn read_line_capped_enforces_the_limit() {
+    use crate::server::read_line_capped;
+    let mut line = String::new();
+    let mut ok: &[u8] = b"abc\nrest";
+    assert_eq!(read_line_capped(&mut ok, &mut line, 4).unwrap(), 4);
+    assert_eq!(line, "abc\n");
+    assert_eq!(ok, b"rest");
+    // Too long, including a cut inside a multi-byte character.
+    for input in ["abcdef", "abc中文"] {
+        let mut r = input.as_bytes();
+        let e = read_line_capped(&mut r, &mut String::new(), 4).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{input}");
+        assert!(e.to_string().contains("size limit"), "{e}");
+    }
+}
+
+#[test]
+fn unauthenticated_connection_is_dropped_on_an_oversized_line() {
+    use std::io::{Read, Write};
+    let shared = test_shared();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (s, _) = listener.accept().unwrap();
+        handle_conn(shared, ConnStream::Tcp(s), true)
+    });
+    let mut c = TcpStream::connect(addr).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    // The write may fail once the server closes, which is the expected outcome.
+    let _ = c.write_all(&vec![b'a'; 256 * 1024]);
+    assert!(server.join().unwrap().is_err());
+    let mut rest = Vec::new();
+    // A reset is as good as EOF here.
+    let _ = c.read_to_end(&mut rest);
+}
+
+#[test]
 fn xhost_offline_host_fails_immediately_without_queueing() {
     let p = xhost_pair(true, None, None);
     // Re-point the remote to a closed port.

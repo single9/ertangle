@@ -8,6 +8,30 @@ use tr::tr;
 // Server
 // ---------------------------------------------------------------------------
 
+/// Longest request line accepted before the peer has authenticated (a `Hello` is far smaller).
+const MAX_UNAUTH_LINE_LEN: usize = 64 * 1024;
+/// Longest request line accepted afterwards; leaves room for base64 image attachments.
+const MAX_LINE_LEN: usize = 64 * 1024 * 1024;
+
+/// `read_line` that fails with `InvalidData` once the line exceeds `max` bytes, so a peer that
+/// never sends a newline cannot make the daemon allocate without bound.
+pub(crate) fn read_line_capped<R: BufRead>(
+    reader: &mut R,
+    line: &mut String,
+    max: usize,
+) -> std::io::Result<usize> {
+    let limit = u64::try_from(max).map_or(u64::MAX, |m| m.saturating_add(1));
+    let mut bytes = Vec::new();
+    let read = reader.take(limit).read_until(b'\n', &mut bytes)?;
+    let invalid = |msg: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, msg.to_string());
+    // Checked before UTF-8 decoding: the cut may fall inside a character.
+    if read > max {
+        return Err(invalid("line exceeds the size limit"));
+    }
+    line.push_str(std::str::from_utf8(&bytes).map_err(|_| invalid("line is not valid UTF-8"))?);
+    Ok(read)
+}
+
 pub(crate) fn handle_conn(
     shared: Arc<Shared>,
     stream: ConnStream,
@@ -45,7 +69,12 @@ pub(crate) fn handle_conn(
     let mut line = String::new();
     loop {
         line.clear();
-        if reader.read_line(&mut line)? == 0 {
+        let max_len = if authenticated {
+            MAX_LINE_LEN
+        } else {
+            MAX_UNAUTH_LINE_LEN
+        };
+        if read_line_capped(&mut reader, &mut line, max_len)? == 0 {
             break;
         }
         if line.trim().is_empty() {
