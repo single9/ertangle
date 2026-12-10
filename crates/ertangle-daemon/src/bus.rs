@@ -180,6 +180,14 @@ impl Shared {
             reply_to,
             project,
         } = params;
+        let reply_route = match project {
+            Some(_) => None,
+            None => self.reply_route(from.as_deref(), &to),
+        };
+        let (project, to) = match reply_route {
+            Some((project, to)) => (Some(project), to),
+            None => (project, to),
+        };
         if self.is_cross_send(project.as_deref(), &to) {
             let proj = project.as_deref().unwrap_or_default();
             let r = self.send_cross(from, &to, kind, body, reply_to, proj);

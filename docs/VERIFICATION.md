@@ -233,3 +233,23 @@ opencode (本機 gemma4)：`spawn nx --prompt "用 shell 執行 sleep 25…"`，
 - [ ] **T146–T147 (專案選擇器版面與移除、未知啟動目錄確認)**：
   - 開啟專案選擇器確認寬版欄位依顯示寬度對齊 (含 CJK 字元) 且活躍專案排於上方；對無活躍 Session 的專案按 `Ctrl-D` / `Delete` 可移至 `[tui].hidden_projects`，對有活躍 Session 的專案則拒絕移除。
   - 在未曾開啟過的目錄 (以及 `$HOME` / 系統目錄) 不帶 `--project` 執行 `ertangle`，確認彈出啟動確認提示與警語。
+
+## 跨主機協作端對端驗證 (T151–T157，2026-12-11)
+
+環境：同一台機器上兩個完全隔離的 daemon (各自的 `HOME`、XDG 目錄、socket 與每台主機 token)，透過 TCP loopback 連線；agent 為假的 `claude` stream-json 腳本。
+
+已驗證：
+
+- 傳訊、`ertangle_ask` 與 `ertangle ask` 往返、以 `label@host` 直接回覆。
+- 遠端 spawn 的人工確認 (允許本次、總是允許、拒絕) 與 `xhost-trust --revoke`。
+- 遠端分支的 diff、dry-run、merge，以及 `xfer_start` 傳送分支。
+- 拒絕 `bypass`、未對應的專案與未登記的主機；撤銷金鑰後傳訊與 spawn 被拒，恢復後可用。
+- 主機離線時立即失敗；稽核紀錄包含傳訊、spawn、fetch 與 merge。
+
+未驗證：
+
+- 兩台實體機器與實際網路 (例如 Tailscale)。
+- 傳輸中斷後續傳。
+- TUI 確認對話框的目視檢查 (本次以 protocol 直接回答)。
+- 端對端的 `origin_host` 冒名 (僅有單元測試)。
+

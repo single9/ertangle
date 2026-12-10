@@ -9496,6 +9496,67 @@ fn xhost_message_is_delivered_to_remote_inbox() {
 }
 
 #[test]
+fn xhost_label_at_host_reply_is_routed_from_the_sender_project() {
+    let p = xhost_pair(true, None, None);
+    let root = temp_cwd();
+    let ctl = MockCtl::default();
+    add_session(
+        &p.sender,
+        "ses_me",
+        "me",
+        SessionStatus::Idle,
+        ctl.as_ctl(),
+        &root,
+    );
+    let send = |to: &str| {
+        let (tx, mut rx) = client_channel(None);
+        p.sender.handle_bus_send(
+            &tx,
+            crate::bus::BusSendParams {
+                from: Some("ses_me".into()),
+                to: Target::Direct(to.into()),
+                kind: MsgKind::Answer,
+                body: format!("reply {to}"),
+                reply_to: None,
+                project: None,
+            },
+        );
+        rx.next().expect("send response")
+    };
+
+    // No mapping for the sender's project: an explicit error instead of a lost message.
+    let e = err_text(send("peer@gpu"));
+    assert!(e.contains("project_map"), "{e}");
+
+    {
+        let mut rt = p.sender.xhost.lock().unwrap();
+        let cfg = rt.cfg_override.as_mut().unwrap();
+        cfg.cross_host.project_map.insert(
+            root.to_string_lossy().to_string(),
+            [("gpu".to_string(), p.recv_root.to_string_lossy().to_string())].into(),
+        );
+    }
+    let Frame::Ok { note: Some(note) } = send("peer@gpu") else {
+        panic!("expected ok");
+    };
+    assert!(note.contains("gpu"), "{note}");
+    let (tx, mut rx) = client_channel(None);
+    p.receiver
+        .handle_bus_inbox(&tx, "ses_peer".into(), true, None);
+    let Frame::Messages { messages, .. } = rx.next().unwrap() else {
+        panic!("expected Messages");
+    };
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].from, "me@laptop");
+
+    // Unregistered hosts and non-session senders keep the local behaviour.
+    let to = Target::Direct("peer@nope".into());
+    assert!(p.sender.reply_route(Some("ses_me"), &to).is_none());
+    let to = Target::Direct("peer@gpu".into());
+    assert!(p.sender.reply_route(None, &to).is_none());
+}
+
+#[test]
 fn xhost_offline_host_fails_immediately_without_queueing() {
     let p = xhost_pair(true, None, None);
     // Re-point the remote to a closed port.

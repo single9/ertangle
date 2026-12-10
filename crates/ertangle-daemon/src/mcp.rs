@@ -274,7 +274,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "ertangle_send",
-            "description": "Send a message to another session (by id or label), a channel (#topic), or broadcast (*). By default, *, #topic, and labels are scoped to your current project; use `project:target` (e.g. `ertangle:*`, `ertangle:#topic`, `ertangle:coordinator`, `ertangle:worker/impl`) or `project` for cross-project delivery. Idle or sleeping recipients are woken automatically; status and artifact messages only land in the inbox without waking them.",
+            "description": "Send a message to another session (by id or label), a channel (#topic), or broadcast (*). By default, *, #topic, and labels are scoped to your current project; use `project:target` (e.g. `ertangle:*`, `ertangle:#topic`, `ertangle:coordinator`, `ertangle:worker/impl`) or `project` for cross-project delivery. For another host use `project@host:target`, or reply to a remote sender with its `from` value (`label@host`). Idle or sleeping recipients are woken automatically; status and artifact messages only land in the inbox without waking them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -380,7 +380,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 "properties": {
                     "peer": {
                         "type": "string",
-                        "description": "Session id or label of the peer"
+                        "description": "Session id or label of the peer; on another host `project@host:target`, or the `label@host` a remote message came from"
                     },
                     "question": {
                         "type": "string",
@@ -857,6 +857,12 @@ fn roundtrip(req: &Request) -> Result<Frame> {
     }
 }
 
+/// Whether `peer` has the `label@host` form of a session on another host.
+pub fn is_remote_label(peer: &str) -> bool {
+    peer.rsplit_once('@')
+        .is_some_and(|(label, _)| !label.is_empty())
+}
+
 /// Response format required by Claude `--permission-prompt-tool` (returned as a JSON string).
 fn approval_response(allowed: bool, input: &Value) -> Value {
     let v = if allowed {
@@ -1305,7 +1311,9 @@ where
 
             match roundtrip(&Request::BusWait {
                 session: session.to_string(),
-                from: if cross_project.is_some() {
+                // A `label@host` peer is answered by a relayed message (or a system failure
+                // notice), so only `reply_to` can identify it.
+                from: if cross_project.is_some() || is_remote_label(peer) {
                     None
                 } else {
                     Some(peer.to_string())

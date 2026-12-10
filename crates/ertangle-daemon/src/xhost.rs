@@ -189,7 +189,7 @@ pub fn root_commit_hint(local: Option<&str>, remote: Option<&str>) -> bool {
 // ---------------------------------------------------------------------------
 
 /// Sender name of the synthetic message that fails an in-flight cross-host `ask` (T152b).
-pub(crate) const XHOST_SYSTEM_SENDER: &str = "xhost";
+pub const XHOST_SYSTEM_SENDER: &str = "xhost";
 /// How many failed asks are remembered so a late `BusWait` still learns why it will never be answered.
 const FAILED_ASK_MEMORY: usize = 256;
 /// Pending asks older than this can no longer be waited on (matches the maximum wait).
@@ -391,6 +391,27 @@ impl Shared {
     pub(crate) fn is_cross_send(&self, project: Option<&str>, to: &Target) -> bool {
         project.is_some_and(|p| p.contains('@'))
             && cross_addr_for(project, to, &self.xhost_config().remotes).is_some()
+    }
+
+    /// Turns a `label@host` recipient (the form remote senders are displayed in) into the
+    /// cross-host address `<sender's project>@host` + `label`, so a received message can be
+    /// answered by its `from` value. `None` when `to` is not of that form, names a local session,
+    /// the host is not in `[remotes]`, or the sender is not a session.
+    pub(crate) fn reply_route(&self, from: Option<&str>, to: &Target) -> Option<(String, Target)> {
+        let Target::Direct(addr) = to else {
+            return None;
+        };
+        let (label, host) = addr.rsplit_once('@')?;
+        if label.is_empty() || !self.xhost_config().remotes.contains_key(host) {
+            return None;
+        }
+        let inner = lock(&self.inner);
+        if inner.state.resolve_session_id(addr).is_some() {
+            return None;
+        }
+        let sender = inner.state.resolve_session_id(from?)?;
+        let root = inner.state.sessions.get(&sender)?.project_root();
+        Some((format!("{root}@{host}"), Target::Direct(label.to_string())))
     }
 
     /// Sender side: forwards one message to the remote daemon and returns its id and a note.

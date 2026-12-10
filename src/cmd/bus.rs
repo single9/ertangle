@@ -2,6 +2,7 @@
 
 use anyhow::{bail, Context, Result};
 use ertangle_core::{ArtifactKind, MsgKind, Target};
+use ertangle_daemon::{mcp::is_remote_label, xhost::XHOST_SYSTEM_SENDER};
 use ertangle_protocol::{Frame, Request};
 use tr::tr;
 
@@ -132,13 +133,20 @@ pub(crate) fn cmd_ask(
 ) -> Result<()> {
     let session = resolve_self_session(session)?;
     let question_str = join(question);
+    // `project@host:target` peers are forwarded to another daemon, like `ertangle_ask` does.
+    let (scoped_project, scoped_target) = Target::parse_scoped(&peer);
+    let (to, project) = match scoped_project.filter(|p| p.contains('@')) {
+        Some(project) => (scoped_target, Some(project)),
+        None => (Target::Direct(peer.clone()), None),
+    };
+    let remote = project.is_some() || is_remote_label(&peer);
     let send_frame = roundtrip(&Request::BusSend {
         from: Some(session.clone()),
-        to: Target::Direct(peer.clone()),
+        to,
         kind: MsgKind::Question,
         body: question_str,
         reply_to: None,
-        project: None,
+        project,
     })?;
     let qid = match send_frame {
         Frame::Ok { note: Some(n) } => msg_id_in(&n).unwrap_or(n),
@@ -149,7 +157,7 @@ pub(crate) fn cmd_ask(
         timed_out,
     } = roundtrip(&Request::BusWait {
         session,
-        from: Some(peer),
+        from: (!remote).then_some(peer),
         reply_to: if qid.is_empty() {
             None
         } else {
@@ -162,6 +170,10 @@ pub(crate) fn cmd_ask(
         bail!("{}", tr!("等待回覆失敗"));
     };
     let reply = messages.pop();
+    // A dropped cross-host connection surfaces as a synthetic message (T152b).
+    if let Some(failure) = reply.as_ref().filter(|m| m.from == XHOST_SYSTEM_SENDER) {
+        bail!("{}", failure.body);
+    }
     if json {
         println!(
             "{}",
