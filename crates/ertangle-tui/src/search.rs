@@ -226,7 +226,9 @@ pub(crate) fn mark(app: &App, idx: usize) -> Option<bool> {
 /// Background color for matching lines; the current match uses a brighter highlight.
 pub(crate) fn mark_style(current: bool, theme: &crate::theme::Theme) -> Style {
     if current {
-        Style::default().fg(theme.surface).bg(theme.warn)
+        Style::default()
+            .fg(theme.badge_fg(theme.warn))
+            .bg(theme.warn)
     } else {
         Style::default().bg(theme.surface)
     }

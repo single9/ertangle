@@ -252,7 +252,7 @@ pub(crate) fn draw_menu(f: &mut TuiFrame, input_area: Rect, app: &App) {
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(app.theme.accent))
+                .border_style(Style::default().fg(app.theme.border_focused))
                 .title(format!(" {title} ")),
         ),
         area,
@@ -298,7 +298,7 @@ pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) 
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(app.theme.accent))
+                .border_style(Style::default().fg(app.theme.border_focused))
                 .title(tr!(" 命令 (Tab 自動完成) ")),
         ),
         area,
@@ -357,7 +357,9 @@ pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &Ap
         .into_iter()
         .map(|(i, c)| {
             let style = if i == sel {
-                Style::default().fg(app.theme.surface).bg(app.theme.accent)
+                Style::default()
+                    .fg(app.theme.badge_fg(app.theme.accent))
+                    .bg(app.theme.accent)
             } else if c.ends_with('/') {
                 Style::default().fg(app.theme.accent)
             } else {
@@ -374,7 +376,7 @@ pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &Ap
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(app.theme.accent))
+                .border_style(Style::default().fg(app.theme.border_focused))
                 .title(title),
         ),
         area,
@@ -541,7 +543,8 @@ fn render_overlay_scrollbar(
         width: 1,
         height: body_h,
     };
-    let mut sb_state = ScrollbarState::new(max_scroll).position(pos.min(max_scroll));
+    let mut sb_state =
+        ScrollbarState::new(max_scroll.saturating_add(1)).position(pos.min(max_scroll));
     f.render_stateful_widget(
         Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .begin_symbol(None)
@@ -809,10 +812,14 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
             } else {
                 format!("{raw_val} ▾")
             };
-            let badge = if overridden { " [專案]" } else { "" };
+            let badge = if overridden {
+                tr!(" [專案]")
+            } else {
+                String::new()
+            };
             let value = truncate_width(
                 &value,
-                val_budget.saturating_sub(UnicodeWidthStr::width(badge)),
+                val_budget.saturating_sub(UnicodeWidthStr::width(badge.as_str())),
             );
             let base = if sel {
                 Style::default().add_modifier(Modifier::REVERSED)
@@ -985,6 +992,8 @@ fn draw_settings_sub(
         .saturating_sub(rows.saturating_sub(1))
         .min(max_scroll);
     let cur = item.display(s);
+    // The theme picker previews rows live, so mark the saved theme rather than the preview.
+    let saved_theme = (item == crate::settings::Item::Theme).then(|| s.saved_theme_name());
     let mut lines: Vec<Line> = vec![
         Line::from(vec![
             Span::styled(tr!(" 過濾："), Style::default().fg(theme.muted)),
@@ -1002,8 +1011,9 @@ fn draw_settings_sub(
             Style::default().fg(theme.muted),
         )));
     }
-    for (i, (_, label)) in all.iter().enumerate().skip(top).take(rows) {
-        let mark = if *label == cur { "●" } else { " " };
+    for (i, (value, label)) in all.iter().enumerate().skip(top).take(rows) {
+        let is_current = saved_theme.map_or(*label == cur, |saved| value == saved);
+        let mark = if is_current { "●" } else { " " };
         let style = if i == sub.cursor {
             Style::default().add_modifier(Modifier::REVERSED)
         } else {
@@ -1090,7 +1100,7 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
     clear_overlay(f, area, &app.theme);
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(app.theme.accent))
+        .border_style(Style::default().fg(app.theme.border_focused))
         .title(Span::styled(
             format!(" {} ", modal.title),
             Style::default()
@@ -1114,7 +1124,7 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
     for line in &modal.qr_lines {
         lines.push(Line::from(Span::styled(
             line.clone(),
-            Style::default().fg(app.theme.surface).bg(app.theme.title),
+            Style::default().fg(Color::Black).bg(Color::White),
         )));
     }
     lines.push(Line::from(""));
@@ -1169,7 +1179,7 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
         let here_active = p.resume_scope == crate::menu::ResumeScope::Here;
         let here_style = if here_active {
             Style::default()
-                .fg(app.theme.surface)
+                .fg(app.theme.badge_fg(app.theme.accent))
                 .bg(app.theme.accent)
                 .add_modifier(Modifier::BOLD)
         } else {
@@ -1177,7 +1187,7 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
         };
         let all_style = if !here_active {
             Style::default()
-                .fg(app.theme.surface)
+                .fg(app.theme.badge_fg(app.theme.accent))
                 .bg(app.theme.accent)
                 .add_modifier(Modifier::BOLD)
         } else {
@@ -1242,7 +1252,10 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
                 spans = spans
                     .into_iter()
                     .map(|s| {
-                        let style = s.style.fg(app.theme.surface).bg(app.theme.accent);
+                        let style = s
+                            .style
+                            .fg(app.theme.badge_fg(app.theme.accent))
+                            .bg(app.theme.accent);
                         Span::styled(s.content, style)
                     })
                     .collect();
@@ -1253,7 +1266,9 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
         lines.push(Line::from(Span::styled(
             format!("{prefix}{label}"),
             if sel {
-                Style::default().fg(app.theme.surface).bg(app.theme.accent)
+                Style::default()
+                    .fg(app.theme.badge_fg(app.theme.accent))
+                    .bg(app.theme.accent)
             } else {
                 Style::default()
             },
@@ -1296,7 +1311,7 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
     };
     let mut block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(app.theme.accent))
+        .border_style(Style::default().fg(app.theme.border_focused))
         .title(title);
     if let Some(hint) = p.hint() {
         block = block.title_bottom(
@@ -1556,7 +1571,9 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
             opt.label
         );
         let style = if sel {
-            Style::default().fg(app.theme.surface).bg(app.theme.accent)
+            Style::default()
+                .fg(app.theme.badge_fg(app.theme.accent))
+                .bg(app.theme.accent)
         } else {
             Style::default()
         };
@@ -1573,7 +1590,9 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
             cursor_line = lines.len();
         }
         let style = if sel && !*custom_mode {
-            Style::default().fg(app.theme.surface).bg(app.theme.accent)
+            Style::default()
+                .fg(app.theme.badge_fg(app.theme.accent))
+                .bg(app.theme.accent)
         } else {
             Style::default()
         };
@@ -1640,7 +1659,7 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
     let area = Rect::new(input_area.x, input_area.y.saturating_sub(h), w, h);
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(app.theme.accent))
+        .border_style(Style::default().fg(app.theme.border_focused))
         .title(format!(" {} ", p.title));
     let inner = block.inner(area);
     clear_overlay(f, area, &app.theme);
@@ -1888,7 +1907,7 @@ pub(crate) fn draw_pending_banner(f: &mut TuiFrame, area: Rect, app: &App) {
             Paragraph::new(Line::styled(
                 text,
                 Style::default()
-                    .fg(app.theme.surface)
+                    .fg(app.theme.badge_fg(app.theme.accent))
                     .bg(app.theme.accent)
                     .add_modifier(Modifier::BOLD),
             )),
@@ -1936,7 +1955,7 @@ pub(crate) fn draw_pending_banner(f: &mut TuiFrame, area: Rect, app: &App) {
         Paragraph::new(Line::styled(
             text,
             Style::default()
-                .fg(app.theme.surface)
+                .fg(app.theme.badge_fg(app.theme.warn))
                 .bg(app.theme.warn)
                 .add_modifier(Modifier::BOLD),
         )),
@@ -1989,7 +2008,7 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
         });
         if is_waiting {
             style = Style::default()
-                .fg(app.theme.surface)
+                .fg(app.theme.badge_fg(app.theme.warn))
                 .bg(app.theme.warn)
                 .add_modifier(Modifier::BOLD);
         }
@@ -2067,7 +2086,7 @@ pub(crate) fn tab(label: &str, active: bool, theme: &crate::theme::Theme) -> Spa
         Span::styled(
             format!(" [{label}] "),
             Style::default()
-                .fg(theme.surface)
+                .fg(theme.badge_fg(theme.accent))
                 .bg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         )
@@ -2150,13 +2169,15 @@ pub(crate) fn draw_header(f: &mut TuiFrame, area: Rect, app: &mut App) {
         Span::styled(
             " ertangle ",
             Style::default()
-                .fg(app.theme.surface)
+                .fg(app.theme.badge_fg(app.theme.accent))
                 .bg(app.theme.accent)
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
             left_badge,
-            Style::default().fg(app.theme.surface).bg(left_badge_bg),
+            Style::default()
+                .fg(app.theme.badge_fg(left_badge_bg))
+                .bg(left_badge_bg),
         ),
         tab("Overview", app.view == CenterView::Transcript, &app.theme),
         tab("Diff (g)", app.view == CenterView::Diff, &app.theme),
@@ -2611,7 +2632,9 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                         truncate_width(&project_name(s.project_root(), &roots), 8)
                     ),
                     Style::default()
-                        .fg(theme.surface)
+                        .fg(theme.badge_fg(
+                            theme.project_color(crate::app::project_color_index(s.project_root())),
+                        ))
                         .bg(theme.project_color(crate::app::project_color_index(s.project_root()))),
                 );
             }
@@ -4154,7 +4177,9 @@ pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
                     .as_deref()
                     .unwrap_or(&app.status)
             ),
-            Style::default().fg(theme.surface).bg(theme.muted),
+            Style::default()
+                .fg(theme.badge_fg(theme.muted))
+                .bg(theme.muted),
         ),
         Span::raw(hints),
     ]);

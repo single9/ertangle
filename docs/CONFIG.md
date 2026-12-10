@@ -151,7 +151,7 @@ Available semantic tokens:
 | `peer_prompt` | Peer/agent prompt lines (`❯[name] ...`) in transcripts; falls back to `warn` when unset |
 | `project_palette` | Distinct project colors (sidebar badges and guide bars); comma-separated in `[tui.theme_colors]` |
 
-For a reusable custom theme, create `~/.config/ertangle/themes/<name>.toml` (the file stem is the theme name used by `:theme` and Settings). An optional `base = "<preset>"` inherits a built-in preset; token keys can be top-level or under `[colors]` ( `[colors]` wins on conflicts ). Unknown tokens, invalid colors, or missing files fall back safely to defaults.
+For a reusable custom theme, create `~/.config/ertangle/themes/<name>.toml` (the file stem is the theme name used by `:theme` and Settings). An optional `base = "<preset>"` inherits a built-in preset; token keys can be top-level or under `[colors]` (`[colors]` wins on conflicts). Unknown tokens, invalid colors, or missing files fall back safely to defaults.
 
 ```toml
 # ~/.config/ertangle/themes/my-amber.toml

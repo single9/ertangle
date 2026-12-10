@@ -253,7 +253,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(app.theme.accent))
+                .border_style(Style::default().fg(app.theme.border_focused))
                 .title(tr!(" 處理程序與 Subagent 監控 ({label}) ", label = s.label)),
         ),
         area,

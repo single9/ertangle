@@ -2992,7 +2992,7 @@ msgid "已連線 daemon"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs
-msgid "已套用主題 {name} (未寫入設定，找不到 config.toml)"
+msgid "無法載入主題 {name} (檔案不存在或格式錯誤)"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs
@@ -4181,6 +4181,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "{val} (全域限定)"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " [專案]"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -6413,6 +6417,10 @@ msgstr ""
 msgid "預覽主題 {value} (Enter 儲存，Esc 還原)"
 msgstr ""
 
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+msgid "此設定僅限全域 config.toml (請按 s 切換回全域)"
+msgstr ""
+
 #: crates/ertangle-tui/src/settings.rs
 msgid "已關閉遠端監聽並儲存至 {path} (重啟 daemon 後生效)"
 msgstr ""
@@ -6423,10 +6431,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已儲存至 {path} (重啟 daemon 後生效)"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
-msgid "此設定僅限全域 config.toml (請按 s 切換回全域)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

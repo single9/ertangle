@@ -461,7 +461,7 @@ pub(crate) fn draw_grid(f: &mut TuiFrame, area: Rect, app: &mut App) {
         let has_question = has_pending_question(app, &id);
         let border = if selected {
             Style::default()
-                .fg(app.theme.accent)
+                .fg(app.theme.border_focused)
                 .add_modifier(Modifier::BOLD)
         } else if has_question || s.status == SessionStatus::WaitingApproval {
             Style::default()

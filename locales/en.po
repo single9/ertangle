@@ -3015,8 +3015,8 @@ msgid "已連線 daemon"
 msgstr "Connected to daemon"
 
 #: crates/ertangle-tui/src/app.rs
-msgid "已套用主題 {name} (未寫入設定，找不到 config.toml)"
-msgstr "Applied theme {name} (not saved: config.toml not found)"
+msgid "無法載入主題 {name} (檔案不存在或格式錯誤)"
+msgstr "Cannot load theme {name} (file is missing or malformed)"
 
 #: crates/ertangle-tui/src/app.rs
 msgid "已套用主題 {name} 並儲存至 {path}"
@@ -4208,6 +4208,10 @@ msgstr " Tab/1-9 categories · / search · j/k scroll · Esc close "
 #: crates/ertangle-tui/src/draw.rs
 msgid "{val} (全域限定)"
 msgstr "{val} (global-only)"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " [專案]"
+msgstr " [project]"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " 設定 [全域 config.toml] "
@@ -6440,6 +6444,10 @@ msgid "預覽主題 {value} (Enter 儲存，Esc 還原)"
 msgstr "Previewing theme {value} (Enter saves, Esc reverts)"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "此設定僅限全域 config.toml (請按 s 切換回全域)"
+msgstr "Global config.toml only (press s to switch to global)"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "已關閉遠端監聽並儲存至 {path} (重啟 daemon 後生效)"
 msgstr "Remote listening disabled and saved to {path} (takes effect after restarting the daemon)"
 
@@ -6450,10 +6458,6 @@ msgstr "Saved, but {value} is a public address: also enable \"Allow public addre
 #: crates/ertangle-tui/src/settings.rs
 msgid "已儲存至 {path} (重啟 daemon 後生效)"
 msgstr "Saved to {path} (takes effect after restarting the daemon)"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "此設定僅限全域 config.toml (請按 s 切換回全域)"
-msgstr "Global config.toml only (press s to switch to global)"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "請先設定 Reviewer agent，再指定 Reviewer model"
@@ -6626,6 +6630,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "已套用主題 {name} (未寫入設定，找不到 config.toml)"
+#~ msgstr "Applied theme {name} (not saved: config.toml not found)"
 
 #~ msgid "(Tasks 視圖)任務的前置任務；黃色是還沒完成的"
 #~ msgstr "(Tasks view) prerequisite tasks; yellow ones are not done yet"

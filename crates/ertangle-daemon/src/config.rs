@@ -201,6 +201,40 @@ pub struct CollabCfg {
     pub token_hints: Option<bool>,
 }
 
+/// Accepts integers (color indices) and arrays (`project_palette`) besides strings; any other
+/// value is skipped with a warning, so one bad color never discards the whole `config.toml`.
+fn lenient_theme_colors<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    fn scalar(value: &toml::Value) -> Option<String> {
+        match value {
+            toml::Value::String(s) => Some(s.clone()),
+            toml::Value::Integer(n) => Some(n.to_string()),
+            _ => None,
+        }
+    }
+    let raw = BTreeMap::<String, toml::Value>::deserialize(deserializer)?;
+    let mut colors = BTreeMap::new();
+    for (key, value) in raw {
+        let text = match &value {
+            toml::Value::Array(items) => items
+                .iter()
+                .map(scalar)
+                .collect::<Option<Vec<_>>>()
+                .map(|parts| parts.join(", ")),
+            other => scalar(other),
+        };
+        match text {
+            Some(text) => {
+                colors.insert(key, text);
+            }
+            None => tracing::warn!(%key, "ignoring invalid [tui.theme_colors] value"),
+        }
+    }
+    Ok(colors)
+}
+
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct TuiCfg {
@@ -215,6 +249,7 @@ pub struct TuiCfg {
     pub theme: Option<String>,
     /// Per-token theme color overrides (`[tui.theme_colors]`), e.g. `accent = "#ea9a66"`.
     /// Global config only.
+    #[serde(deserialize_with = "lenient_theme_colors")]
     pub theme_colors: BTreeMap<String, String>,
     /// Notification methods: `bell`, `osc9`, `command`; empty array = disabled, omitted = `["bell"]`.
     pub notify: Option<Vec<String>>,
@@ -3890,6 +3925,40 @@ error = "#000000"
         let local_only = Config::parse("[tui]\ntheme = \"light\"\n").unwrap();
         let merged = Config::layered(Config::default(), local_only);
         assert_eq!(merged.tui.theme, None);
+    }
+
+    #[test]
+    fn theme_colors_tolerate_non_string_values() {
+        let dir = ertangle_test_support::temp_dir("theme-colors-lenient");
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            r##"
+[limits]
+session_usd = 3.5
+
+[tui.theme_colors]
+accent = 208
+project_palette = ["#aaaaaa", 12]
+bg = true
+muted = 1.5
+text = { r = 1 }
+rule = [true]
+"##,
+        )
+        .unwrap();
+        let cfg = Config::load_file(&path);
+        assert_eq!(cfg.limits.session_usd, Some(3.5));
+        let colors: Vec<(&str, &str)> = cfg
+            .tui
+            .theme_colors
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(
+            colors,
+            vec![("accent", "208"), ("project_palette", "#aaaaaa, 12")]
+        );
     }
 
     #[test]

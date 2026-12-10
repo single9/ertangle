@@ -796,25 +796,27 @@ impl App {
         }
     }
 
-    /// Resolve `name` (built-in preset or `themes/<name>.toml`) and apply it visually without writing config.
-    pub(crate) fn preview_theme(&mut self, name: &str) {
+    /// Resolve `name` (built-in preset or `themes/<name>.toml`) and apply it visually without
+    /// writing config. A broken or missing theme keeps the current one and returns `false`.
+    pub(crate) fn preview_theme(&mut self, name: &str) -> bool {
         let themes_dir = ertangle_daemon::config::Config::themes_dir();
+        if !crate::theme::Theme::is_loadable(name, themes_dir.as_deref()) {
+            self.status = tr!("無法載入主題 {name} (檔案不存在或格式錯誤)", name = name);
+            return false;
+        }
         self.theme =
             crate::theme::Theme::resolve(Some(name), &self.theme_overrides, themes_dir.as_deref());
         self.theme_name = name.to_string();
+        true
     }
 
-    /// Apply `name` and persist it to the global `config.toml` (when that file exists).
-    pub(crate) fn set_theme(&mut self, name: &str) {
-        self.preview_theme(name);
-        let path = self.global_config_path.clone();
-        if !path.exists() {
-            self.status = tr!(
-                "已套用主題 {name} (未寫入設定，找不到 config.toml)",
-                name = name
-            );
-            return;
+    /// Apply `name` and persist it to the global `config.toml`, creating the file if needed.
+    /// Returns `false`, writing nothing, when the theme cannot be loaded.
+    pub(crate) fn set_theme(&mut self, name: &str) -> bool {
+        if !self.preview_theme(name) {
+            return false;
         }
+        let path = self.global_config_path.clone();
         match ertangle_daemon::config::Config::set_tui_theme(&path, name) {
             Ok(()) => {
                 self.status = tr!(
@@ -825,6 +827,7 @@ impl App {
             }
             Err(e) => self.status = tr!("套用主題失敗：{e}", e = e),
         }
+        true
     }
 
     /// Resolve the current git branch for a session (worktree branch or cached `git rev-parse`).

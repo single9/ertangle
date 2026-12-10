@@ -217,7 +217,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
             };
             let style = if idx == active {
                 Style::default()
-                    .fg(app.theme.surface)
+                    .fg(app.theme.badge_fg(app.theme.accent))
                     .bg(app.theme.accent)
                     .add_modifier(Modifier::BOLD)
             } else {
@@ -264,7 +264,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
     let block = Block::default()
         .borders(Borders::ALL)
         .padding(Padding::new(2, 2, 1, 1))
-        .border_style(Style::default().fg(app.theme.accent))
+        .border_style(Style::default().fg(app.theme.border_focused))
         .title(Span::styled(
             format!(" {} ", tr!("Agent 額度 (剩餘)")),
             Style::default()

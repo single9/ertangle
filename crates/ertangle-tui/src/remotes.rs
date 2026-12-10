@@ -488,6 +488,7 @@ fn host_lines(app: &App, cursor: usize, inner_w: usize) -> (Vec<Line<'static>>, 
         let sel = idx == cursor;
         let base = if sel {
             Style::default()
+                .fg(app.theme.badge_fg(app.theme.surface))
                 .bg(app.theme.surface)
                 .add_modifier(Modifier::BOLD)
         } else {
@@ -596,11 +597,15 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
     crate::draw::clear_overlay(f, area, &app.theme);
     f.render_widget(
         Paragraph::new(lines)
-            .style(Style::default().bg(app.theme.surface))
+            .style(
+                Style::default()
+                    .fg(app.theme.badge_fg(app.theme.surface))
+                    .bg(app.theme.surface),
+            )
             .block(
                 Block::default()
                     .borders(Borders::ALL)
-                    .border_style(Style::default().fg(app.theme.accent))
+                    .border_style(Style::default().fg(app.theme.border_focused))
                     .title(tr!(" 遠端主機 ")),
             ),
         area,

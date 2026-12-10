@@ -490,7 +490,7 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(app.theme.accent))
+        .border_style(Style::default().fg(app.theme.border_focused))
         .title(format!(
             " {}{}{}{} ",
             preview.display_title, range_badge, mode_badge, trunc_badge
@@ -627,7 +627,7 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
             let content_style = if highlighted {
                 Style::default()
                     .bg(app.theme.surface)
-                    .fg(app.theme.title)
+                    .fg(app.theme.badge_fg(app.theme.surface))
                     .add_modifier(Modifier::BOLD)
             } else {
                 Style::default()

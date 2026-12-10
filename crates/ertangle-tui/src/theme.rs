@@ -116,6 +116,25 @@ impl Theme {
         }
     }
 
+    /// Foreground that stays readable on a surface or badge filled with `fill`.
+    ///
+    /// RGB fills pick whichever of near-white / near-black has the higher contrast; the 16-color
+    /// names pick white or black, so they never depend on the terminal's default foreground.
+    pub fn badge_fg(&self, fill: Color) -> Color {
+        match fill {
+            Color::Rgb(..) => {
+                if contrast_ratio(fill, ON_DARK) >= contrast_ratio(fill, ON_LIGHT) {
+                    ON_DARK
+                } else {
+                    ON_LIGHT
+                }
+            }
+            Color::Black | Color::Blue | Color::DarkGray => Color::White,
+            Color::Reset => self.text,
+            _ => Color::Black,
+        }
+    }
+
     /// Color for user prompt lines (`❯ ...`) in transcripts; falls back to `success`.
     pub fn user_prompt_color(&self) -> Color {
         self.user_prompt.unwrap_or(self.success)
@@ -187,35 +206,36 @@ impl Theme {
         let mut theme = Theme::builtin(base).unwrap_or_default();
         theme.name = name.to_string();
 
-        if let Some(items) = doc.get("project_palette").and_then(toml::Value::as_array) {
-            let palette: Vec<Color> = items
-                .iter()
-                .filter_map(toml::Value::as_str)
-                .filter_map(parse_color)
-                .collect();
-            if !palette.is_empty() {
-                theme.project_palette = palette;
-            }
-        }
-
         let mut overrides: BTreeMap<String, String> = BTreeMap::new();
         for (key, value) in &doc {
-            if key == "base" || key == "colors" || key == "project_palette" {
+            if key == "base" || key == "colors" {
                 continue;
             }
-            if let Some(text) = value.as_str() {
-                overrides.insert(key.clone(), text.to_string());
+            if let Some(text) = override_text(key, value) {
+                overrides.insert(key.clone(), text);
             }
         }
         if let Some(colors) = doc.get("colors").and_then(toml::Value::as_table) {
             for (key, value) in colors {
-                if let Some(text) = value.as_str() {
-                    overrides.insert(key.clone(), text.to_string());
+                if let Some(text) = override_text(key, value) {
+                    overrides.insert(key.clone(), text);
                 }
             }
         }
         theme.apply_overrides(&overrides);
         Some(theme)
+    }
+
+    /// Whether selecting `name` would really load that theme rather than silently fall back:
+    /// an existing `<themes_dir>/<name>.toml` must parse, otherwise `name` must be a built-in.
+    pub fn is_loadable(name: &str, themes_dir: Option<&Path>) -> bool {
+        if !is_safe_name(name) {
+            return false;
+        }
+        match themes_dir.map(|dir| dir.join(format!("{name}.toml"))) {
+            Some(path) if path.exists() => Theme::load_from_file(&path, name).is_some(),
+            _ => Theme::builtin(name).is_some(),
+        }
     }
 
     /// Resolves the effective theme.
@@ -293,6 +313,45 @@ pub fn parse_color(spec: &str) -> Option<Color> {
     normalized.parse::<u8>().ok().map(Color::Indexed)
 }
 
+/// Near-white and near-black candidates for [`Theme::badge_fg`].
+const ON_DARK: Color = Color::Rgb(250, 250, 250);
+const ON_LIGHT: Color = Color::Rgb(24, 24, 27);
+
+/// WCAG contrast ratio of two RGB colors; non-RGB colors count as black.
+fn contrast_ratio(a: Color, b: Color) -> f32 {
+    fn luminance(color: Color) -> f32 {
+        fn linear(channel: u8) -> f32 {
+            let c = f32::from(channel) / 255.0;
+            if c <= 0.040_45 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        match color {
+            Color::Rgb(r, g, b) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b),
+            _ => 0.0,
+        }
+    }
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// Text form of a theme-file value; `project_palette` also accepts an array of strings.
+fn override_text(key: &str, value: &toml::Value) -> Option<String> {
+    match value {
+        toml::Value::String(text) => Some(text.clone()),
+        toml::Value::Array(items) if key == "project_palette" => Some(
+            items
+                .iter()
+                .filter_map(toml::Value::as_str)
+                .collect::<Vec<_>>()
+                .join(","),
+        ),
+        _ => None,
+    }
+}
+
 fn lookup(name: &str, themes_dir: Option<&Path>) -> Option<Theme> {
     if is_safe_name(name) {
         if let Some(dir) = themes_dir {
@@ -326,6 +385,10 @@ fn parse_palette(spec: &str) -> Option<Vec<Color>> {
 }
 
 fn parse_hex(hex: &str) -> Option<Color> {
+    // `from_str_radix` accepts a leading `+`, so check the digits first.
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     match hex.len() {
         6 => {
             let r = u8::from_str_radix(hex.get(0..2)?, 16).ok()?;
@@ -528,7 +591,7 @@ fn catppuccin_mocha() -> Theme {
 fn light() -> Theme {
     Theme {
         bg: Color::Rgb(250, 250, 250),
-        surface: Color::Rgb(244, 244, 245),
+        surface: Color::Rgb(228, 228, 231),
         border: Color::Rgb(212, 212, 216),
         border_focused: Color::Rgb(194, 65, 12),
         rule: Color::Rgb(228, 228, 231),
@@ -538,7 +601,7 @@ fn light() -> Theme {
         body: Color::Rgb(39, 39, 42),
         label: Color::Rgb(63, 63, 70),
         muted: Color::Rgb(113, 113, 122),
-        dim: Color::Rgb(161, 161, 170),
+        dim: Color::Rgb(120, 120, 130),
         accent: Color::Rgb(194, 65, 12),
         accent_secondary: Color::Rgb(15, 118, 110),
         success: Color::Rgb(21, 128, 61),
@@ -568,13 +631,13 @@ fn light() -> Theme {
 fn ansi() -> Theme {
     Theme {
         bg: Color::Reset,
-        surface: Color::DarkGray,
+        surface: Color::Black,
         border: Color::DarkGray,
         border_focused: Color::Yellow,
         rule: Color::DarkGray,
         underline: Color::DarkGray,
-        title: Color::White,
-        text: Color::White,
+        title: Color::Reset,
+        text: Color::Reset,
         body: Color::Gray,
         label: Color::Gray,
         muted: Color::DarkGray,
@@ -948,5 +1011,64 @@ error = "light_red"
         assert_eq!(theme.peer_prompt_color(), Color::Rgb(0x7a, 0xa2, 0xf7));
         assert_eq!(theme.success, Color::Rgb(0x11, 0xaa, 0x22));
         assert_eq!(theme.warn, Color::Rgb(0xcc, 0x88, 0x00));
+    }
+
+    #[test]
+    fn builtins_keep_surfaces_and_badges_readable() {
+        for name in BUILTIN_THEMES {
+            let theme = Theme::builtin(name).unwrap();
+            assert_ne!(theme.surface, theme.muted, "{name}: surface vs muted");
+            if theme.bg != Color::Reset {
+                assert_ne!(theme.surface, theme.bg, "{name}: surface vs bg");
+            }
+            let fills = [theme.accent, theme.muted, theme.warn, theme.surface];
+            for fill in fills.into_iter().chain(theme.project_palette.clone()) {
+                let fg = theme.badge_fg(fill);
+                assert_ne!(fg, fill, "{name}: badge {fill:?}");
+                if matches!(fill, Color::Rgb(..)) {
+                    assert!(
+                        contrast_ratio(fg, fill) >= 3.0,
+                        "{name}: {fg:?} on {fill:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn parse_color_rejects_signed_hex() {
+        assert_eq!(parse_color("#+f+f+f"), None);
+        assert_eq!(parse_color("#+ff"), None);
+    }
+
+    #[test]
+    fn external_project_palette_accepts_string_or_array_in_both_places() {
+        let dir = temp_dir("theme-palette");
+        let path = dir.join("p.toml");
+        let load = |src: &str| {
+            std::fs::write(&path, src).unwrap();
+            Theme::load_from_file(&path, "p").unwrap().project_palette
+        };
+        let one = vec![Color::Rgb(1, 1, 1)];
+        let two = vec![Color::Rgb(2, 2, 2)];
+        assert_eq!(load("project_palette = \"#010101\""), one);
+        assert_eq!(load("[colors]\nproject_palette = \"#010101\""), one);
+        assert_eq!(load("[colors]\nproject_palette = [\"#010101\"]"), one);
+        assert_eq!(
+            load("project_palette = [\"#010101\"]\n[colors]\nproject_palette = \"#020202\""),
+            two
+        );
+    }
+
+    #[test]
+    fn is_loadable_rejects_broken_and_missing_themes() {
+        let dir = temp_dir("theme-loadable");
+        std::fs::write(dir.join("broken.toml"), "not = [valid").unwrap();
+        std::fs::write(dir.join("good.toml"), "").unwrap();
+        assert!(Theme::is_loadable("good", Some(&dir)));
+        assert!(Theme::is_loadable("amber", Some(&dir)));
+        assert!(!Theme::is_loadable("broken", Some(&dir)));
+        assert!(!Theme::is_loadable("gone", Some(&dir)));
+        assert!(!Theme::is_loadable("../good", Some(&dir)));
     }
 }

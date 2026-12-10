@@ -3095,6 +3095,7 @@ fn settings_panel_cycles_values_and_writes_config() {
 
     // Do not use sample_app: it selects opencode, which triggers background CLI queries and writes to the external config dir.
     let mut app = test_app();
+    app.global_config_path = dir.join("ertangle").join("config.toml");
     app.selected = 0;
     crate::settings::open(&mut app);
     assert_eq!(app.mode, Mode::Settings);
@@ -11759,4 +11760,63 @@ fn settings_theme_previews_reverts_and_persists() {
     let saved = ertangle_daemon::config::Config::load_file(&cfg_path);
     assert_eq!(saved.tui.theme.as_deref(), Some("monochrome"));
     assert_eq!(app.theme_name, "monochrome");
+}
+
+#[test]
+fn settings_theme_preview_is_dropped_on_navigation_and_blocked_in_project_scope() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let dir = ertangle_test_support::temp_dir("ertangle-theme-revert");
+    let cfg_path = dir.join("config.toml");
+
+    let mut app = test_app();
+    app.global_config_path = cfg_path.clone();
+    app.theme = crate::theme::Theme::builtin("amber").expect("amber");
+    app.theme_name = "amber".into();
+    crate::settings::open(&mut app);
+    let theme_idx = crate::settings::ITEMS
+        .iter()
+        .position(|i| *i == crate::settings::Item::Theme)
+        .expect("Theme item");
+    let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
+
+    for leave in [
+        KeyCode::Down,
+        KeyCode::Tab,
+        KeyCode::Char('s'),
+        KeyCode::Esc,
+    ] {
+        crate::settings::open(&mut app);
+        app.settings.as_mut().unwrap().cursor = theme_idx;
+        crate::settings::handle_key(&mut app, None, key(KeyCode::Right));
+        assert_eq!(app.theme_name, "monochrome", "{leave:?}");
+        crate::settings::handle_key(&mut app, None, key(leave));
+        assert_eq!(app.theme_name, "amber", "{leave:?}");
+    }
+
+    crate::settings::open(&mut app);
+    app.settings.as_mut().unwrap().cursor = theme_idx;
+    crate::settings::handle_key(&mut app, None, key(KeyCode::Char('s')));
+    for code in [KeyCode::Right, KeyCode::Enter] {
+        crate::settings::handle_key(&mut app, None, key(code));
+        assert_eq!(app.theme_name, "amber", "{code:?}");
+        assert!(app.settings.as_ref().unwrap().sub.is_none(), "{code:?}");
+    }
+    assert!(!cfg_path.exists(), "previews never write config");
+}
+
+#[test]
+fn set_theme_creates_missing_config_and_rejects_unloadable_names() {
+    let dir = ertangle_test_support::temp_dir("ertangle-theme-set");
+    let cfg_path = dir.join("nested").join("config.toml");
+    let mut app = test_app();
+    app.global_config_path = cfg_path.clone();
+    let before = app.theme_name.clone();
+
+    assert!(!app.set_theme("no-such-theme"));
+    assert!(!cfg_path.exists());
+    assert_eq!(app.theme_name, before);
+
+    assert!(app.set_theme("light"));
+    let saved = ertangle_daemon::config::Config::load_file(&cfg_path);
+    assert_eq!(saved.tui.theme.as_deref(), Some("light"));
 }

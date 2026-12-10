@@ -142,8 +142,11 @@ pub(crate) struct Settings {
     saved_theme_name: String,
     /// Theme currently previewed but not yet persisted (T159).
     preview_theme: Option<String>,
+    /// Global `config.toml` this panel reads and writes.
+    global_path: std::path::PathBuf,
 }
 
+#[cfg(test)]
 pub(crate) fn config_path() -> std::path::PathBuf {
     ertangle_daemon::config_dir().join("config.toml")
 }
@@ -170,10 +173,11 @@ pub(crate) fn open(app: &mut App) {
         scope: Scope::Global,
         project_root,
         local_cfg,
-        cfg: Config::load_file(&config_path()),
+        cfg: Config::load_file(&app.global_config_path),
         saved_theme: app.theme.clone(),
         saved_theme_name: app.theme_name.clone(),
         preview_theme: None,
+        global_path: app.global_config_path.clone(),
     };
     let target_agent = s.agent.clone();
     s.fetch_models_for(&target_agent);
@@ -896,6 +900,44 @@ fn sandbox_host_status() -> String {
     }
 }
 
+/// Drop an unconfirmed theme preview and put the saved theme back.
+fn revert_theme_preview(app: &mut App) -> bool {
+    let Some(s) = app.settings.as_mut() else {
+        return false;
+    };
+    if s.preview_theme.take().is_none() {
+        return false;
+    }
+    app.theme = s.saved_theme.clone();
+    app.theme_name = s.saved_theme_name.clone();
+    s.cfg.tui.theme = Some(s.saved_theme_name.clone());
+    true
+}
+
+/// Show `value` without persisting it.
+fn show_theme_preview(app: &mut App, value: String) {
+    if !app.preview_theme(&value) {
+        return;
+    }
+    app.status = tr!("預覽主題 {value} (Enter 儲存，Esc 還原)", value = value);
+    if let Some(s) = app.settings.as_mut() {
+        s.cfg.tui.theme = Some(value.clone());
+        s.preview_theme = Some(value);
+    }
+}
+
+/// The theme is global-only: refuse to edit it from project scope.
+fn theme_locked(app: &mut App) -> bool {
+    let locked = app
+        .settings
+        .as_ref()
+        .is_some_and(|s| matches!(s.scope, Scope::Project(_)));
+    if locked {
+        app.status = tr!("此設定僅限全域 config.toml (請按 s 切換回全域)");
+    }
+    locked
+}
+
 /// Cycle the current row to the next (`dir = 1`) or previous (`-1`) value and write to config.
 fn cycle(app: &mut App, writer: Option<&mut HostRouter>, dir: isize) {
     let (item, value) = {
@@ -918,13 +960,10 @@ fn cycle(app: &mut App, writer: Option<&mut HostRouter>, dir: isize) {
         (item, value)
     };
     if item == Item::Theme {
-        // Live preview only; `Enter` persists and `Esc` restores the saved theme.
-        app.preview_theme(&value);
-        if let Some(s) = app.settings.as_mut() {
-            s.preview_theme = Some(value.clone());
-            s.cfg.tui.theme = Some(value.clone());
+        // Live preview only; `Enter` persists and anything else restores the saved theme.
+        if !theme_locked(app) {
+            show_theme_preview(app, value);
         }
-        app.status = tr!("預覽主題 {value} (Enter 儲存，Esc 還原)", value = value);
         return;
     }
     apply_value(app, writer, value);
@@ -988,8 +1027,12 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         return;
     };
     if item == Item::Theme {
-        app.set_theme(&value);
-        if let Some(s) = app.settings.as_mut() {
+        if theme_locked(app) {
+            return;
+        }
+        if !app.set_theme(&value) {
+            revert_theme_preview(app);
+        } else if let Some(s) = app.settings.as_mut() {
             s.reload_configs();
             s.saved_theme = app.theme.clone();
             s.saved_theme_name = app.theme_name.clone();
@@ -1259,9 +1302,14 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
 }
 
 impl Settings {
+    /// Persisted theme name, as opposed to one being previewed.
+    pub(crate) fn saved_theme_name(&self) -> &str {
+        &self.saved_theme_name
+    }
+
     pub(crate) fn target_path(&self) -> std::path::PathBuf {
         match &self.scope {
-            Scope::Global => config_path(),
+            Scope::Global => self.global_path.clone(),
             Scope::Project(root) => project_config_path(root),
         }
     }
@@ -1269,7 +1317,7 @@ impl Settings {
     pub(crate) fn reload_configs(&mut self) {
         self.local_cfg = Config::load_file(&project_config_path(&self.project_root));
         self.cfg = match &self.scope {
-            Scope::Global => Config::load_file(&config_path()),
+            Scope::Global => Config::load_file(&self.global_path),
             Scope::Project(root) => Config::load(&ertangle_daemon::config_dir(), root),
         };
         if let Some(ra) = self.reviewer_agent() {
@@ -1330,11 +1378,7 @@ fn handle_sub_key(app: &mut App, writer: Option<&mut HostRouter>, key: KeyEvent)
         match key.code {
             KeyCode::Esc => {
                 s.sub = None;
-                if item == Item::Theme {
-                    app.theme = s.saved_theme.clone();
-                    app.theme_name = s.saved_theme_name.clone();
-                    s.preview_theme = None;
-                    s.cfg.tui.theme = Some(s.saved_theme_name.clone());
+                if item == Item::Theme && revert_theme_preview(app) {
                     app.status = tr!("已還原原本的主題");
                 }
                 return;
@@ -1357,10 +1401,22 @@ fn handle_sub_key(app: &mut App, writer: Option<&mut HostRouter>, key: KeyEvent)
                 s.sub = None;
                 if let Some(v) = pick {
                     apply_value(app, writer, v);
+                } else {
+                    revert_theme_preview(app);
                 }
                 return;
             }
             _ => {}
+        }
+        // Keep the cursor on the saved theme while it still matches the filter.
+        if item == Item::Theme && matches!(key.code, KeyCode::Backspace | KeyCode::Char(_)) {
+            let saved = s
+                .sub_visible()
+                .iter()
+                .position(|(v, _)| *v == s.saved_theme_name);
+            if let (Some(pos), Some(sub)) = (saved, s.sub.as_mut()) {
+                sub.cursor = pos;
+            }
         }
         if item == Item::Theme {
             preview = s
@@ -1370,11 +1426,7 @@ fn handle_sub_key(app: &mut App, writer: Option<&mut HostRouter>, key: KeyEvent)
         }
     }
     if let Some(value) = preview {
-        app.preview_theme(&value);
-        if let Some(s) = app.settings.as_mut() {
-            s.preview_theme = Some(value.clone());
-            s.cfg.tui.theme = Some(value.clone());
-        }
+        show_theme_preview(app, value);
     }
 }
 
@@ -1438,14 +1490,15 @@ pub(crate) fn handle_key(app: &mut App, writer: Option<&mut HostRouter>, key: Ke
     if app.settings.as_ref().is_some_and(|s| s.sub.is_some()) {
         return handle_sub_key(app, writer, key);
     }
+    // Only cycling and confirming keep a preview; every other key abandons it.
+    if !matches!(
+        key.code,
+        KeyCode::Enter | KeyCode::Char(' ' | 'h' | 'l') | KeyCode::Left | KeyCode::Right
+    ) {
+        revert_theme_preview(app);
+    }
     match key.code {
         KeyCode::Esc | KeyCode::Char('q') => {
-            if let Some(s) = app.settings.as_mut() {
-                if s.preview_theme.take().is_some() {
-                    app.theme = s.saved_theme.clone();
-                    app.theme_name = s.saved_theme_name.clone();
-                }
-            }
             app.mode = Mode::Normal;
             app.settings = None;
         }
@@ -1469,6 +1522,9 @@ pub(crate) fn handle_key(app: &mut App, writer: Option<&mut HostRouter>, key: Ke
             if toggle {
                 cycle(app, writer, 1)
             } else if item == Some(Item::Theme) {
+                if theme_locked(app) {
+                    return;
+                }
                 // Right/Left cycles preview a theme; `Enter` commits the preview.
                 let preview = app.settings.as_ref().and_then(|s| s.preview_theme.clone());
                 if let Some(value) = preview {
@@ -1563,6 +1619,7 @@ mod tests {
             saved_theme: crate::theme::Theme::default(),
             saved_theme_name: crate::theme::DEFAULT_THEME_NAME.to_string(),
             preview_theme: None,
+            global_path: config_path(),
         }
     }
 
@@ -1863,6 +1920,7 @@ mod tests {
         std::env::set_var("XDG_CONFIG_HOME", &dir);
         if let Some(s) = app.settings.as_mut() {
             s.scope = Scope::Global;
+            s.global_path = config_path();
             s.reload_configs();
             s.cursor = item_idx(Item::ReviewerAgent);
         }
