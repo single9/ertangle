@@ -61,7 +61,8 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
                     });
                 }
             } else {
-                let snap = inner.state.clone();
+                let mut snap = inner.state.clone();
+                snap.project_map = shared.xhost_config().cross_host.project_map;
                 let _ = reply.send(Frame::Snapshot {
                     state: Box::new(snap),
                 });

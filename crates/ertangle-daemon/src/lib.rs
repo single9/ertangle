@@ -638,7 +638,8 @@ impl Shared {
             return;
         }
         inner.state.log_ok = ok;
-        let snap = inner.state.clone();
+        let mut snap = inner.state.clone();
+        snap.project_map = self.xhost_config().cross_host.project_map;
         let frame = Frame::Snapshot {
             state: Box::new(snap),
         };
@@ -1138,6 +1139,7 @@ impl Shared {
     pub(crate) fn snapshot(&self) -> State {
         let mut st = lock(&self.inner).state.clone();
         st.log_ok = self.log_ok.load(Ordering::SeqCst);
+        st.project_map = self.xhost_config().cross_host.project_map;
         st
     }
 
@@ -1145,6 +1147,7 @@ impl Shared {
     pub(crate) fn state_summary(&self) -> State {
         let mut st = lock(&self.inner).state.clone_without_transcripts();
         st.log_ok = self.log_ok.load(Ordering::SeqCst);
+        st.project_map = self.xhost_config().cross_host.project_map;
         st
     }
 

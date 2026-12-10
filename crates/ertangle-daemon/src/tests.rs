@@ -11110,3 +11110,26 @@ fn xhost_fetch_diff_and_merge_transfers_only_committed_content() {
     assert_eq!(merge_audits.len(), 1);
     assert_eq!(merge_audits[0].outcome, "ok");
 }
+
+#[test]
+fn snapshot_includes_cross_host_project_map() {
+    let shared = test_shared();
+    let mut cfg = crate::config::Config::default();
+    cfg.cross_host.project_map.insert(
+        "ertangle".into(),
+        std::collections::BTreeMap::from([("gpu".into(), "/srv/ertangle".into())]),
+    );
+    shared.xhost.lock().unwrap().cfg_override = Some(cfg);
+
+    let snap = shared.snapshot();
+    assert_eq!(
+        snap.project_map
+            .get("ertangle")
+            .and_then(|m| m.get("gpu"))
+            .map(String::as_str),
+        Some("/srv/ertangle")
+    );
+
+    let summary = shared.state_summary();
+    assert_eq!(summary.project_map, snap.project_map);
+}
