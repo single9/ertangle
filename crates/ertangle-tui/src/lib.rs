@@ -55,8 +55,8 @@ pub(crate) use ratatui::layout::{Constraint, Direction, Layout, Rect};
 pub(crate) use ratatui::style::{Color, Modifier, Style};
 pub(crate) use ratatui::text::{Line, Span};
 pub(crate) use ratatui::widgets::{
-    Block, Borders, Clear, List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation,
-    ScrollbarState, Wrap,
+    Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Scrollbar,
+    ScrollbarOrientation, ScrollbarState, Wrap,
 };
 pub(crate) use ratatui::{Frame as TuiFrame, Terminal};
 pub(crate) use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};

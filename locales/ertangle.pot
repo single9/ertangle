@@ -4135,12 +4135,8 @@ msgstr ""
 msgid " 檔案瀏覽 (Enter/Tab 進入/採用) "
 msgstr ""
 
-#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs
-msgid "  {count} 個結果"
-msgstr ""
-
 #: crates/ertangle-tui/src/draw.rs
-msgid " / 搜尋"
+msgid "  {count} 個結果"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs

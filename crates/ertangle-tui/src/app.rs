@@ -540,6 +540,8 @@ pub(crate) struct App {
     pub(crate) bus_baselined: bool,
     /// Rect and session index for each tab in Tabs mode (for mouse clicks).
     pub(crate) tab_areas: Vec<(Rect, usize)>,
+    /// Rect and category tab index for the Help overlay (for mouse clicks).
+    pub(crate) help_tab_areas: Vec<(Rect, usize)>,
     /// Grid view cell rectangles and corresponding session IDs for mouse selection.
     pub(crate) grid_areas: Vec<(Rect, SessionId)>,
     /// Per-pane transcript render cache for Grid view.
@@ -744,6 +746,7 @@ impl App {
             bus_seen: 0,
             bus_baselined: false,
             tab_areas: Vec::new(),
+            help_tab_areas: Vec::new(),
             grid_areas: Vec::new(),
             grid_cache: std::collections::HashMap::new(),
             pending_editor: None,

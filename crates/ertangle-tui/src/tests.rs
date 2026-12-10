@@ -1661,6 +1661,59 @@ fn help_renders_tabs_and_search_on_narrow_and_wide_terminals() {
     }
 }
 
+#[test]
+fn help_underline_tabs_render_and_switch_on_click() {
+    let mut app = sample_app(&["x"]);
+    crate::help::open_help(&mut app);
+    let (_term, text) = render_size(&mut app, 120, 40);
+    assert!(
+        text.contains('━'),
+        "active tab uses an underline indicator: {text}"
+    );
+    assert!(
+        !text.contains("[全部]"),
+        "tabs must not use bracket styling: {text}"
+    );
+
+    let (rect, idx) = app
+        .help_tab_areas
+        .iter()
+        .find(|(_, i)| *i == 2)
+        .copied()
+        .expect("help tab rect recorded");
+    app.help_scroll = 5;
+    app.help_searching = true;
+    let (mut w, _peer) = pair_writer();
+    let ev = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: rect.x,
+        row: rect.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    handle_mouse(&mut app, &mut w, ev).unwrap();
+    assert_eq!(app.help_tab, idx);
+    assert_eq!(app.help_scroll, 0);
+    assert!(!app.help_searching);
+
+    // Re-render: the white `━` sits exactly under the newly active tab.
+    let (term, _text) = render_size(&mut app, 120, 40);
+    let (rect, _) = app
+        .help_tab_areas
+        .iter()
+        .find(|(_, i)| *i == 2)
+        .copied()
+        .expect("help tab rect recorded after switch");
+    let underline = row_text(&term, rect.y + 1);
+    assert!(
+        underline
+            .chars()
+            .skip(rect.x as usize)
+            .take(rect.width as usize)
+            .all(|c| c == '━'),
+        "underline under active tab: {underline}"
+    );
+}
+
 fn help_key(app: &mut App, code: KeyCode) {
     crate::help::handle_help_key(app, KeyEvent::new(code, KeyModifiers::NONE));
 }
@@ -3046,7 +3099,11 @@ fn settings_panel_cycles_values_and_writes_config() {
     assert_eq!(app.mode, Mode::Settings);
     // Wide chars have padding spaces in the buffer; strip spaces before comparing.
     let text: String = render(&mut app).split_whitespace().collect();
-    assert!(text.contains("預設權限") && text.contains("1:Agent"));
+    assert!(text.contains("預設權限") && text.contains("1Agent"));
+    assert!(
+        text.contains('━'),
+        "settings tabs use the underline indicator: {text}"
+    );
 
     // Tab switches to page 2 (Spawn & Git).
     crate::settings::handle_key(&mut app, None, key(KeyCode::Tab));

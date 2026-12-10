@@ -6,6 +6,18 @@ use tr::tr;
 /// Braille spinner frames for live thinking indicators.
 pub(crate) const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
+// Monochrome overlay palette shared by the Help and Settings panels (Linear-style).
+const OVERLAY_BORDER: Color = Color::Rgb(82, 82, 91);
+const OVERLAY_TITLE: Color = Color::Rgb(244, 244, 245);
+const OVERLAY_TEXT: Color = Color::Rgb(244, 244, 245);
+const OVERLAY_BODY: Color = Color::Rgb(212, 212, 216);
+const OVERLAY_LABEL: Color = Color::Rgb(161, 161, 170);
+const OVERLAY_MUTED: Color = Color::Rgb(113, 113, 122);
+const OVERLAY_DIM: Color = Color::Rgb(82, 82, 91);
+const OVERLAY_RULE: Color = Color::Rgb(45, 45, 50);
+const OVERLAY_UNDERLINE: Color = Color::Rgb(63, 63, 70);
+const OVERLAY_BADGE_BG: Color = Color::Rgb(39, 39, 42);
+
 /// Current spinner frame, advancing every 120ms so busy redraws animate it.
 pub(crate) fn spinner_frame() -> &'static str {
     let idx = (ertangle_core::now_millis() / 120) as usize % SPINNER_FRAMES.len();
@@ -48,6 +60,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     app.picker_list_start = 0;
     app.picker_list_rows = 0;
     app.tab_areas.clear();
+    app.help_tab_areas.clear();
     app.grid_areas.clear();
     app.tasks_area = Rect::default();
     app.task_rows.clear();
@@ -346,8 +359,149 @@ pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &Ap
     );
 }
 
+/// Tab labels shown as `1 Label`, `2 Label`, ... with a `━` underline under the active tab.
+/// Returns the numbered tab row and the underline indicator row. Overflowing tabs scroll
+/// horizontally with `‹` / `›` while keeping `selected` visible.
+fn underline_tab_rows(
+    labels: &[String],
+    selected: usize,
+    inner: Rect,
+    row_y: u16,
+    mut register: Option<&mut Vec<(Rect, usize)>>,
+) -> (Line<'static>, Line<'static>) {
+    let width = inner.width as usize;
+    let item_widths: Vec<usize> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| format!("{} {label}", i + 1).width())
+        .collect();
+    let total =
+        item_widths.iter().sum::<usize>() + item_widths.len().saturating_sub(1).saturating_mul(2);
+    let overflow = total > width;
+    let avail = if overflow {
+        width.saturating_sub(2)
+    } else {
+        width
+    };
+    let last = labels.len().saturating_sub(1);
+    let (lo, hi) = if overflow {
+        let selected = selected.min(last);
+        let (mut lo, mut hi) = (selected, selected);
+        let mut used = item_widths.get(selected).copied().unwrap_or(0);
+        loop {
+            let next = item_widths
+                .get(hi + 1)
+                .copied()
+                .filter(|w| used + 2 + *w <= avail);
+            let prev = lo
+                .checked_sub(1)
+                .and_then(|i| item_widths.get(i).copied())
+                .filter(|w| used + 2 + *w <= avail);
+            if let Some(w) = next {
+                hi += 1;
+                used += 2 + w;
+            } else if let Some(w) = prev {
+                lo -= 1;
+                used += 2 + w;
+            } else {
+                break;
+            }
+        }
+        (lo, hi)
+    } else {
+        (0, last)
+    };
+
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut x = inner.x;
+    if overflow {
+        spans.push(Span::styled(
+            if lo > 0 { "‹" } else { " " },
+            Style::default().fg(OVERLAY_LABEL),
+        ));
+        x = x.saturating_add(1);
+    }
+    let mut active: Option<(u16, usize)> = None;
+    for (i, label) in labels
+        .iter()
+        .enumerate()
+        .skip(lo)
+        .take(hi.saturating_sub(lo).saturating_add(1))
+    {
+        if i > lo {
+            spans.push(Span::raw("  "));
+            x = x.saturating_add(2);
+        }
+        let number = format!("{}", i + 1);
+        let w = item_widths.get(i).copied().unwrap_or(0).min(avail);
+        if i == selected {
+            active = Some((x, w));
+            spans.push(Span::styled(
+                format!("{number} {label}"),
+                Style::default()
+                    .fg(OVERLAY_TEXT)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        } else {
+            spans.push(Span::styled(number, Style::default().fg(OVERLAY_DIM)));
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(
+                label.clone(),
+                Style::default().fg(OVERLAY_LABEL),
+            ));
+        }
+        if let Some(reg) = register.as_mut() {
+            reg.push((Rect::new(x, row_y, w as u16, 1), i));
+        }
+        x = x.saturating_add(u16::try_from(w).unwrap_or(u16::MAX));
+    }
+    if overflow {
+        let used = x.saturating_sub(inner.x) as usize;
+        let pad = width.saturating_sub(used).saturating_sub(1);
+        spans.push(Span::raw(" ".repeat(pad)));
+        spans.push(Span::styled(
+            if hi + 1 < labels.len() { "›" } else { " " },
+            Style::default().fg(OVERLAY_LABEL),
+        ));
+    }
+
+    let mut underline: Vec<Span<'static>> = Vec::new();
+    let before = active
+        .map(|(start, _)| start.saturating_sub(inner.x) as usize)
+        .unwrap_or(0);
+    let active_w = active
+        .map(|(_, w)| w)
+        .unwrap_or(0)
+        .min(width.saturating_sub(before));
+    if active.is_some() && active_w > 0 {
+        if before > 0 {
+            underline.push(Span::styled(
+                "─".repeat(before),
+                Style::default().fg(OVERLAY_UNDERLINE),
+            ));
+        }
+        underline.push(Span::styled(
+            "━".repeat(active_w),
+            Style::default().fg(OVERLAY_TEXT),
+        ));
+        let after = width.saturating_sub(before + active_w);
+        if after > 0 {
+            underline.push(Span::styled(
+                "─".repeat(after),
+                Style::default().fg(OVERLAY_UNDERLINE),
+            ));
+        }
+    } else {
+        underline.push(Span::styled(
+            "─".repeat(width),
+            Style::default().fg(OVERLAY_UNDERLINE),
+        ));
+    }
+    (Line::from(spans), Line::from(underline))
+}
+
 /// Help panel: category tabs, live search, and scrollable filtered content.
-pub(crate) fn draw_help(f: &mut TuiFrame, app: &App) {
+pub(crate) fn draw_help(f: &mut TuiFrame, app: &mut App) {
     let full = f.area();
     let w = full.width.saturating_sub(6).clamp(40, 110);
     let h = full.height.saturating_sub(4).max(8);
@@ -357,7 +511,13 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &App) {
         w.min(full.width),
         h.min(full.height),
     );
-    let inner_w = area.width.saturating_sub(2) as usize;
+    let inner = Rect::new(
+        area.x.saturating_add(1),
+        area.y.saturating_add(1),
+        area.width.saturating_sub(2),
+        area.height.saturating_sub(2),
+    );
+    let inner_w = inner.width as usize;
     let filtered = crate::help::filtered_help_lines(app.help_tab, &app.help_search);
     let key_w = filtered
         .iter()
@@ -367,64 +527,56 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &App) {
         .unwrap_or(10)
         .min(18);
 
-    let mut lines: Vec<Line> = Vec::new();
-    let mut tab_spans: Vec<Span<'static>> = vec![Span::raw(" ")];
-    for tab in 0..crate::help::tab_count() {
-        if tab > 0 {
-            tab_spans.push(Span::styled(" │ ", Style::default().fg(Color::DarkGray)));
-        }
-        let title = crate::help::tab_title(tab);
-        if tab == app.help_tab {
-            tab_spans.push(Span::styled(
-                format!("[{title}]"),
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
-            ));
-        } else {
-            tab_spans.push(Span::styled(title, Style::default().fg(Color::DarkGray)));
-        }
-    }
-    lines.push(Line::from(tab_spans));
+    let labels: Vec<String> = (0..crate::help::tab_count())
+        .map(crate::help::tab_title)
+        .collect();
+    let (tab_row, underline_row) = underline_tab_rows(
+        &labels,
+        app.help_tab,
+        inner,
+        inner.y,
+        Some(&mut app.help_tab_areas),
+    );
+    let mut lines: Vec<Line> = vec![tab_row, underline_row];
 
     let count = crate::help::match_count(&filtered);
-    let search_line = if app.help_searching {
-        Line::from(vec![
-            Span::styled("/ ", Style::default().fg(Color::Cyan)),
-            Span::styled(
-                format!("{}▏", app.help_search),
-                Style::default().fg(Color::Yellow),
-            ),
-            Span::styled(
-                tr!("  {count} 個結果", count = count),
-                Style::default().fg(Color::DarkGray),
-            ),
-        ])
-    } else if app.help_search.is_empty() {
-        Line::from(Span::styled(
-            tr!(" / 搜尋"),
-            Style::default().fg(Color::DarkGray),
-        ))
-    } else {
-        Line::from(vec![
-            Span::styled("/ ", Style::default().fg(Color::Cyan)),
-            Span::styled(app.help_search.clone(), Style::default().fg(Color::Yellow)),
-            Span::styled(
-                tr!("  {count} 個結果", count = count),
-                Style::default().fg(Color::DarkGray),
-            ),
-        ])
-    };
-    lines.push(search_line);
+    let active = app.help_searching || !app.help_search.is_empty();
+    let mut search: Vec<Span<'static>> = vec![Span::styled(
+        "/",
+        Style::default()
+            .fg(if active { OVERLAY_TEXT } else { OVERLAY_MUTED })
+            .add_modifier(if app.help_searching {
+                Modifier::BOLD
+            } else {
+                Modifier::empty()
+            }),
+    )];
+    if !app.help_search.is_empty() {
+        search.push(Span::styled(
+            app.help_search.clone(),
+            Style::default().fg(OVERLAY_TEXT),
+        ));
+    }
+    if app.help_searching {
+        search.push(Span::styled("▏", Style::default().fg(OVERLAY_TEXT)));
+    }
+    let left_w: usize = search.iter().map(|s| s.width()).sum();
+    let count_text = tr!("  {count} 個結果", count = count);
+    let count_w = UnicodeWidthStr::width(count_text.as_str());
+    search.push(Span::raw(
+        " ".repeat(inner_w.saturating_sub(left_w + count_w)),
+    ));
+    search.push(Span::styled(count_text, Style::default().fg(OVERLAY_MUTED)));
+    lines.push(Line::from(search));
     lines.push(Line::from(Span::styled(
         "─".repeat(inner_w.max(1)),
-        Style::default().fg(Color::DarkGray),
+        Style::default().fg(OVERLAY_RULE),
     )));
 
     if filtered.is_empty() {
         lines.push(Line::from(Span::styled(
             tr!(" 沒有符合的說明"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(OVERLAY_MUTED),
         )));
     } else {
         lines.extend(
@@ -436,7 +588,7 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &App) {
                         Line::from(Span::styled(
                             format!(" ▎{k}"),
                             Style::default()
-                                .fg(Color::Cyan)
+                                .fg(OVERLAY_LABEL)
                                 .add_modifier(Modifier::BOLD),
                         ))
                     } else if k.is_empty() {
@@ -445,10 +597,11 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &App) {
                         let pad = key_w.saturating_sub(UnicodeWidthStr::width(k.as_str()));
                         Line::from(vec![
                             Span::styled(
-                                format!("   {k}{}  ", " ".repeat(pad)),
-                                Style::default().fg(Color::Yellow),
+                                format!(" {k}{} ", " ".repeat(pad)),
+                                Style::default().fg(OVERLAY_TEXT).bg(OVERLAY_BADGE_BG),
                             ),
-                            Span::raw(d),
+                            Span::raw(" "),
+                            Span::styled(d, Style::default().fg(OVERLAY_BODY)),
                         ])
                     }
                 }),
@@ -460,18 +613,38 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &App) {
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Cyan))
-                .title(tr!(" 說明 "))
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(OVERLAY_BORDER))
+                .title(Line::styled(
+                    tr!(" 說明 "),
+                    Style::default()
+                        .fg(OVERLAY_TITLE)
+                        .add_modifier(Modifier::BOLD),
+                ))
                 .title_bottom(
                     Line::styled(
                         tr!(" Tab/1-9 分類 · / 搜尋 · j/k 捲動 · Esc 關閉 "),
-                        Style::default().fg(Color::Gray),
+                        Style::default().fg(OVERLAY_MUTED),
                     )
                     .centered(),
                 ),
         ),
         area,
     );
+}
+
+/// Strip the `1: ` numbering from a settings tab title so the shared underline tab bar
+/// can render the number in its own muted style.
+fn settings_tab_label(tab: usize) -> String {
+    let title = crate::settings::tab_title(tab);
+    match title.split_once(": ") {
+        Some((number, rest))
+            if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) =>
+        {
+            rest.to_string()
+        }
+        _ => title,
+    }
 }
 
 /// Settings panel: displays settings by tab, supporting Tab / 1-4 to switch tabs, Up/Down to select, Left/Right/Enter to adjust.
@@ -495,7 +668,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
         .iter()
         .filter(|(_, i)| i.section().is_some())
         .count() as u16;
-    // Tab bar (1) + divider (1) + items + section headers + desc divider (1) + desc (3) + borders (2).
+    // Tab bar (2) + items + section headers + desc divider (1) + desc (3) + borders (2).
     let h = (tab_items.len() as u16 + sections + 8).min(full.height);
     let box_w = w.min(full.width);
     let area = Rect::new(
@@ -516,39 +689,28 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
         .max(12);
     let val_budget = inner_w.saturating_sub(label_w + 4).max(8);
 
-    let mut lines: Vec<Line> = Vec::new();
-    let mut tab_spans: Vec<Span<'static>> = vec![Span::raw(" ")];
-    for t in 0..crate::settings::TAB_COUNT {
-        if t > 0 {
-            tab_spans.push(Span::styled(" │ ", Style::default().fg(Color::DarkGray)));
-        }
-        let title = crate::settings::tab_title(t);
-        if t == active_tab {
-            tab_spans.push(Span::styled(
-                format!("[{title}]"),
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
-            ));
-        } else {
-            tab_spans.push(Span::styled(title, Style::default().fg(Color::DarkGray)));
-        }
-    }
-    lines.push(Line::from(tab_spans));
-    lines.push(Line::from(Span::styled(
-        "─".repeat(inner_w.max(1)),
-        Style::default().fg(Color::DarkGray),
-    )));
+    let labels: Vec<String> = (0..crate::settings::TAB_COUNT)
+        .map(settings_tab_label)
+        .collect();
+    let tab_inner = Rect::new(
+        area.x.saturating_add(1),
+        area.y.saturating_add(1),
+        area.width.saturating_sub(2),
+        area.height.saturating_sub(2),
+    );
+    let (tab_row, underline_row) =
+        underline_tab_rows(&labels, active_tab, tab_inner, tab_inner.y, None);
 
+    let mut lines: Vec<Line> = Vec::new();
     let mut cursor_line = 0usize;
     for (i, item) in tab_items {
         let sec_start = lines.len();
         if let Some(title) = item.section() {
-            let sec_text = truncate_width(&format!(" ── {title} ──"), inner_w.max(1));
+            let sec_text = truncate_width(&format!(" ▎{title}"), inner_w.max(1));
             lines.push(Line::from(Span::styled(
                 sec_text,
                 Style::default()
-                    .fg(Color::Cyan)
+                    .fg(OVERLAY_LABEL)
                     .add_modifier(Modifier::BOLD),
             )));
         }
@@ -585,16 +747,16 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
                 Style::default()
             };
             let val_style = if is_project && !overridable {
-                base.fg(Color::DarkGray)
+                base.fg(OVERLAY_MUTED)
             } else {
-                base.fg(Color::Yellow)
+                base.fg(OVERLAY_TEXT)
             };
             let mut spans = vec![
                 Span::styled(format!(" {label}{}  ", " ".repeat(pad)), base),
                 Span::styled(value, val_style),
             ];
             if overridden {
-                spans.push(Span::styled(badge, base.fg(Color::Cyan)));
+                spans.push(Span::styled(badge, base.fg(OVERLAY_LABEL)));
             }
             Line::from(spans)
         });
@@ -619,19 +781,31 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
     };
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::Cyan))
-        .title(title)
-        .title_bottom(Line::styled(hint, Style::default().fg(Color::Gray)).centered());
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(OVERLAY_BORDER))
+        .title(Line::styled(
+            title,
+            Style::default()
+                .fg(OVERLAY_TITLE)
+                .add_modifier(Modifier::BOLD),
+        ))
+        .title_bottom(Line::styled(hint, Style::default().fg(OVERLAY_MUTED)).centered());
     let inner = block.inner(area);
     f.render_widget(ratatui::widgets::Clear, area);
     f.render_widget(block, area);
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(3), Constraint::Length(4)])
+        .constraints([
+            Constraint::Length(2),
+            Constraint::Min(3),
+            Constraint::Length(4),
+        ])
         .split(inner);
-    let list_area = chunks.first().copied().unwrap_or(inner);
-    let desc_area = chunks.get(1).copied().unwrap_or(Rect::default());
+    let tab_area = chunks.first().copied().unwrap_or(inner);
+    let list_area = chunks.get(1).copied().unwrap_or(inner);
+    let desc_area = chunks.get(2).copied().unwrap_or(Rect::default());
+    f.render_widget(Paragraph::new(vec![tab_row, underline_row]), tab_area);
 
     let list_h = list_area.height as usize;
     let scroll_y = if list_h > 0 && lines.len() > list_h {
@@ -656,7 +830,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
             f.render_widget(
                 Paragraph::new(Span::styled(
                     "─".repeat(inner_w.max(1)),
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(OVERLAY_RULE),
                 )),
                 div_rect,
             );
@@ -664,7 +838,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
         if let Some(&text_rect) = desc_chunks.get(1) {
             f.render_widget(
                 Paragraph::new(format!(" {desc}"))
-                    .style(Style::default().fg(Color::Gray))
+                    .style(Style::default().fg(OVERLAY_BODY))
                     .wrap(Wrap { trim: true }),
                 text_rect,
             );

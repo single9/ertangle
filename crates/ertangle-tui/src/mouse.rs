@@ -53,6 +53,28 @@ fn handle_picker_mouse(app: &mut App, writer: &mut HostRouter, mouse: MouseEvent
     Ok(())
 }
 
+/// Mouse handling for the Help overlay: clicking a category tab switches pages and scrolls
+/// wheel events through the filtered content.
+fn handle_help_mouse(app: &mut App, mouse: MouseEvent, pos: ratatui::layout::Position) {
+    match mouse.kind {
+        MouseEventKind::Down(MouseButton::Left) => {
+            if let Some(&(_, tab)) = app.help_tab_areas.iter().find(|(r, _)| r.contains(pos)) {
+                app.help_tab = tab;
+                app.help_scroll = 0;
+                app.help_searching = false;
+            }
+        }
+        MouseEventKind::ScrollUp => {
+            app.help_scroll = app.help_scroll.saturating_sub(3);
+        }
+        MouseEventKind::ScrollDown => {
+            let total = crate::help::filtered_help_lines(app.help_tab, &app.help_search).len();
+            app.help_scroll = (app.help_scroll + 3).min(total.saturating_sub(1));
+        }
+        _ => {}
+    }
+}
+
 pub(crate) fn handle_mouse(
     app: &mut App,
     writer: &mut HostRouter,
@@ -69,6 +91,10 @@ pub(crate) fn handle_mouse(
         return Ok(());
     }
     let pos = ratatui::layout::Position::new(mouse.column, mouse.row);
+    if app.mode == Mode::Help {
+        handle_help_mouse(app, mouse, pos);
+        return Ok(());
+    }
     let over_sessions = app.sessions_area.width > 0 && app.sessions_area.contains(pos);
     match mouse.kind {
         MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if over_sessions => {
