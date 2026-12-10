@@ -34,7 +34,26 @@ const REPLAY_MAX_WAIT: Duration = Duration::from_secs(20);
 /// (agy has been observed accepting `session/prompt` and then never calling the model.)
 const STALL_AFTER: Duration = Duration::from_secs(180);
 /// How often the stall watchdog checks in-flight turns.
-const STALL_POLL: Duration = Duration::from_secs(15);
+const STALL_POLL: Duration = Duration::from_secs(5);
+/// If a native ACP question tool (e.g. `Run ask_question`) runs for this long without a matching
+/// `elicitation/create`, warn the user immediately instead of waiting for `STALL_AFTER`.
+const DANGLING_QUESTION_AFTER: Duration = Duration::from_secs(5);
+
+/// Returns true when an ACP `tool_call` name refers to a native interactive question tool
+/// (such as Antigravity's `Run ask_question`), excluding ertangle's own MCP `ertangle_question`.
+fn is_native_acp_question_tool(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let token = lower.split_whitespace().last().unwrap_or(&lower);
+    let base = token
+        .rsplit_once(':')
+        .map(|(_, b)| b)
+        .or_else(|| token.rsplit_once("__").map(|(_, b)| b))
+        .unwrap_or(token);
+    if matches!(base, "ertangle_question" | "ertangle_ask_question") {
+        return false;
+    }
+    crate::question::is_question_tool(token)
+}
 
 /// Tracks in-flight `session/prompt` turns.
 ///
@@ -169,6 +188,8 @@ struct Conn {
     perms: Mutex<HashMap<String, (Value, Vec<Value>)>>,
     /// Interactive questions: internal qst id -> pending question state
     questions: Mutex<HashMap<String, PendingAcpQuestion>>,
+    /// Tracks a native ACP question `tool_call` awaiting `elicitation/create`: `(started_at, warned)`.
+    dangling_question: Mutex<Option<(std::time::Instant, bool)>>,
     /// Line buffer for streaming output (combines token-level chunks into complete lines).
     stream: Mutex<StreamBuf>,
     /// Notifies the idle-flush thread whenever a streaming chunk is buffered.
@@ -325,6 +346,32 @@ impl Conn {
                 .unwrap_or_else(|e| e.into_inner())
                 .is_empty();
         if waiting_on_user {
+            return;
+        }
+        // Warn quickly when a native question tool (e.g. `Run ask_question`) never triggers `elicitation/create`.
+        let dangling_warn = {
+            let mut dg = self
+                .dangling_question
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some((started, warned)) = dg.as_mut() {
+                if !*warned && now.saturating_duration_since(*started) >= DANGLING_QUESTION_AFTER {
+                    *warned = true;
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        };
+        if dangling_warn {
+            self.flush_stream();
+            let note = tr!(
+                "問答工具已啟動但未收到 agent 的互動請求 (elicitation/create)，可能與此版本不相容；可用 /cancel 中斷並改用 ertangle_question"
+            );
+            self.emit(AgentEvent::Output(format!("⚠ {note}\n")));
+            self.emit(AgentEvent::Note(note));
             return;
         }
         let last = *self.last_update.lock().unwrap_or_else(|e| e.into_inner());
@@ -523,6 +570,12 @@ impl Conn {
                 self.flush_stream();
                 let name = tool_name(update);
                 let input = update["rawInput"].to_string();
+                if is_native_acp_question_tool(&name) {
+                    *self
+                        .dangling_question
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), false));
+                }
                 // Native ACP questions arrive via `elicitation/create` and MCP `ertangle_question`
                 // emits its own `QuestionPending`; emitting here would duplicate the question.
                 self.emit(AgentEvent::ToolCall {
@@ -540,6 +593,12 @@ impl Conn {
                     return;
                 };
                 let name = tool_name(update);
+                if is_native_acp_question_tool(&name) {
+                    *self
+                        .dangling_question
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = None;
+                }
                 let output = tool_result_text(update);
                 self.emit(AgentEvent::ToolCall {
                     name,
@@ -628,11 +687,20 @@ impl Conn {
     }
 
     fn on_elicitation(&self, msg: &Value) {
+        *self
+            .dangling_question
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         let jid = extract_request_id(msg);
         let params = &msg["params"];
         let list =
             crate::question::parse_acp_elicitations_with_companions(&self.session_id, params);
         if list.is_empty() {
+            tracing::warn!(
+                session = %self.session_id,
+                params = %params,
+                "ACP elicitation/create rejected: invalid or empty params"
+            );
             self.respond_error(&jid, -32602, "invalid elicitation params");
             return;
         }
@@ -885,6 +953,11 @@ fn reader_loop(conn: Arc<Conn>, stdout: impl BufRead) {
                     "session/request_permission" => conn.on_permission(&msg),
                     "elicitation/create" => conn.on_elicitation(&msg),
                     _ => {
+                        tracing::warn!(
+                            session = %conn.session_id,
+                            method,
+                            "Unsupported ACP request method"
+                        );
                         let id = extract_request_id(&msg);
                         conn.respond_error(&id, -32601, "not supported");
                     }
@@ -896,7 +969,13 @@ fn reader_loop(conn: Arc<Conn>, stdout: impl BufRead) {
                         conn.on_update(&msg);
                     }
                 }
-                None => {}
+                None => {
+                    tracing::debug!(
+                        session = %conn.session_id,
+                        method,
+                        "Ignoring unknown ACP notification"
+                    );
+                }
             }
         } else if let Some(id) = msg.get("id").and_then(|v| v.as_i64()) {
             if let Some(s) = conn
@@ -1416,6 +1495,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         pending: Mutex::new(HashMap::new()),
         perms: Mutex::new(HashMap::new()),
         questions: Mutex::new(HashMap::new()),
+        dangling_question: Mutex::new(None),
         stream: Mutex::new(StreamBuf::default()),
         stream_poke,
         prepend_once: Mutex::new(spec.system_append.clone().filter(|s| !s.trim().is_empty())),
@@ -1825,6 +1905,7 @@ mod model_tests {
             pending: Mutex::new(HashMap::new()),
             perms: Mutex::new(HashMap::new()),
             questions: Mutex::new(HashMap::new()),
+            dangling_question: Mutex::new(None),
             stream: Mutex::new(StreamBuf::default()),
             stream_poke: poke_tx,
             prepend_once: Mutex::new(None),
@@ -1894,6 +1975,56 @@ mod model_tests {
         assert!(events
             .iter()
             .any(|e| matches!(e, AgentEvent::ToolCall { name, .. } if name == "ask_question")));
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn dangling_native_ask_question_warns_after_grace_period_and_clears_on_finish() {
+        assert!(is_native_acp_question_tool("Run ask_question"));
+        assert!(is_native_acp_question_tool("ask_question"));
+        assert!(!is_native_acp_question_tool("ertangle_question"));
+        assert!(!is_native_acp_question_tool(
+            "mcp__ertangle__ertangle_question"
+        ));
+
+        let (conn, rx, mut child) = super::model_tests::test_conn();
+        conn.on_update(&json!({
+            "params": {
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "title": "Run ask_question",
+                    "rawInput": {"questions": [{"question": "Q1?"}]}
+                }
+            }
+        }));
+        let _ = rx.try_iter().count();
+
+        let later = Instant::now() + DANGLING_QUESTION_AFTER + Duration::from_secs(1);
+        conn.check_stall(later);
+        let events: Vec<_> = rx.try_iter().collect();
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, AgentEvent::Note(n) if n.contains("elicitation/create"))),
+            "expected dangling question warning, got {events:?}"
+        );
+
+        // Warning fires at most once per dangling tool call.
+        conn.check_stall(later + Duration::from_secs(5));
+        assert!(rx.try_recv().is_err());
+
+        // Completing the tool clears dangling state.
+        conn.on_update(&json!({
+            "params": {
+                "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "title": "Run ask_question",
+                    "status": "failed"
+                }
+            }
+        }));
+        assert!(conn.dangling_question.lock().unwrap().is_none());
         let _ = child.kill();
         let _ = child.wait();
     }

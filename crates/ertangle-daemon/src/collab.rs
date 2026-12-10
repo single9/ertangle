@@ -26,6 +26,10 @@ const BUS_SCOPE_RULE: &str = "- Bus Scope & Channels: `*`, `#topic`, and labels 
 /// CLI fallback for PTY / non-MCP agents (T139): `ERTANGLE_SESSION` and `ERTANGLE_SOCKET` are always set.
 const CLI_FALLBACK_RULE: &str = "- CLI fallback: if ertangle_* tools are unavailable or fail, run `ertangle sessions|send|task-update|status` (env already set).\n";
 
+/// Antigravity 1.5.27+ may not emit ACP `elicitation/create` for native `ask_question`, leaving turns stalled;
+/// steer Antigravity sessions to use the MCP `ertangle_question` tool instead.
+const ANTIGRAVITY_QUESTION_RULE: &str = "- Interactive Questions: When asking the user structured or multiple-choice questions (e.g. /grill-me), use the MCP tool ertangle_question instead of the native ask_question tool (some agy versions do not bridge ask_question over ACP).\n";
+
 /// General guidelines shared by all sessions (returned alone when the session is not found).
 fn general_rules(out: &mut String) {
     out.push_str(
@@ -106,6 +110,9 @@ fn collab_instructions_inner(
         out.push_str(BUS_SCOPE_RULE);
     } else {
         general_rules(&mut out);
+    }
+    if me.kind.id() == "antigravity" {
+        out.push_str(ANTIGRAVITY_QUESTION_RULE);
     }
     if let Some(branch) = &me.branch {
         out.push_str(&format!(

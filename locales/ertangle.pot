@@ -1178,6 +1178,10 @@ msgid "session 尚未就緒"
 msgstr ""
 
 #: crates/ertangle-adapter/src/acp.rs
+msgid "問答工具已啟動但未收到 agent 的互動請求 (elicitation/create)，可能與此版本不相容；可用 /cancel 中斷並改用 ertangle_question"
+msgstr ""
+
+#: crates/ertangle-adapter/src/acp.rs
 msgid "agent 已 {mins} 分鐘沒有任何回應，可能卡住；可用 /cancel 中斷本回合後重送"
 msgstr ""
 

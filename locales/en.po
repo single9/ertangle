@@ -1175,6 +1175,10 @@ msgid "session 尚未就緒"
 msgstr "session is not ready yet"
 
 #: crates/ertangle-adapter/src/acp.rs
+msgid "問答工具已啟動但未收到 agent 的互動請求 (elicitation/create)，可能與此版本不相容；可用 /cancel 中斷並改用 ertangle_question"
+msgstr "Question tool started without an interactive request (elicitation/create) from the agent; this agent version may be incompatible. Use /cancel and prefer ertangle_question"
+
+#: crates/ertangle-adapter/src/acp.rs
 msgid "agent 已 {mins} 分鐘沒有任何回應，可能卡住；可用 /cancel 中斷本回合後重送"
 msgstr "agent has not responded for {mins} min and may be stuck; use /cancel to abort this turn and resend"
 
