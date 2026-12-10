@@ -14,10 +14,15 @@
 [tui]
 layout = "two"                    # 預設版面配置："two" | "three" | "tabs" | "auto"
 sidebar_mode = "scope"            # 多主機側邊欄："scope" (專案 × 主機篩選) | "hosts" (Host → Project → Session 拓撲)
+theme = "amber"                   # 僅限全域設定：TUI 主題預設或自訂主題名稱 (見下方「TUI 主題」)
 notify = ["bell", "command"]      # 通知方式："bell" | "osc9" | "command"
 notify_command = "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\""
 notify_min_turn_secs = 10         # 短於此秒數門檻的回合不發送通知
 hidden_projects = []              # 僅限全域設定：從 TUI 專案選擇器隱藏的專案路徑 (透過 Ctrl-D / Delete 管理)
+
+# [tui.theme_colors]              # 僅限全域設定：逐項覆寫語意色票 (會套用在預設 / 檔案之後)
+# accent = "#ea9a66"
+# muted = "dark_gray"
 
 [power]
 # 僅限全域設定 (專案層級設定檔無法啟用)；亦可在 TUI :settings 中切換
@@ -108,7 +113,27 @@ pre_merge_command = "cargo test"  # 合併前驗證指令；非零結束碼會�
 >
 > **Session token 上限**：回報不出 USD 成本的 Agent (例如 antigravity) 改以 token 用量 (輸入 + 輸出) 計算單一 Session 上限，優先順序為 `[roles.<role>] session_tokens` > `[limits] session_tokens` > 內建預設值。Worker 的內建預設值為 12,000,000 tokens (達 `warn_percent` 時先提示，超過即中止)，其他角色預設不限制；設為 `0` 表示停用。專案設定只能調低此上限，不能調高或停用。
 >
-> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]`、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`confirm`、`notify_command`、`pre_merge_command`、`[tui].hidden_projects`、`[web]`、`[listen]`、`[power]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
+> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]`、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`confirm`、`notify_command`、`pre_merge_command`、`[tui].theme`、`[tui].theme_colors`、`[tui].hidden_projects`、`[web]`、`[listen]`、`[power]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
+
+### TUI 主題 (`[tui]`，僅限全域設定)
+
+`[tui].theme` 用來選擇目前主題，預設值為 `"amber"` (Zinc 單色骨架搭配暖橘強調色，且 `bg = Reset`，會繼承終端機背景)。內建預設主題包含：`amber`、`monochrome`、`tokyo-night`、`catppuccin-mocha`、`light` (明確淺色背景) 與 `ansi` (16 色相容，不需 TrueColor)。
+
+你可以用 `[tui.theme_colors]` 覆寫任一語意色票。顏色值支援 `"#rrggbb"`、`"#rgb"`、`"reset"` / `"none"` / `"transparent"`、ANSI 色名 (例如 `"yellow"`、`"dark_gray"`、`"light_cyan"`)，或索引色 (`"ansi(208)"` / `"208"`)。`project_palette` 則接受以逗號分隔的顏色清單。
+
+可用語意色票：`bg`、`surface`、`border`、`border_focused`、`rule`、`underline`、`title`、`text`、`body`、`label`、`muted`、`dim`、`accent`、`accent_secondary`、`success`、`warn`、`error`、`info`、`diff_add`、`diff_del`、`diff_hunk`、`code`、`project_palette`。
+
+若要建立可重複使用的自訂主題，請建立 `~/.config/ertangle/themes/<name>.toml` (檔名主幹即為 `:theme` 與設定面板使用的主題名稱)。可選的 `base = "<preset>"` 會繼承指定的內建預設主題；色票欄位可放在頂層或 `[colors]` 區段中 ( `[colors]` 衝突時優先)。未知欄位、無效顏色或找不到檔案時，都會安全退回預設值。
+
+```toml
+# ~/.config/ertangle/themes/my-amber.toml
+base = "amber"                     # 繼承內建預設主題 (預設：amber)
+
+[colors]
+accent = "#ffb86c"
+border_focused = "#ffb86c"
+project_palette = "#ffb86c, #8be9fd, #50fa7b, #f1fa8c, #bd93f9, #ff79c6"
+```
 
 ### 自動程式碼審查 (`[review]`)
 

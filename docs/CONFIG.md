@@ -14,10 +14,15 @@ Configuration reference for `config.toml`, `policy.toml`, environment variables,
 [tui]
 layout = "two"                    # Default layout: "two" | "three" | "tabs" | "auto"
 sidebar_mode = "scope"            # Multi-host sidebar: "scope" (project × host filter) | "hosts" (Host → Project → Session tree)
+theme = "amber"                   # Global only: TUI theme preset or custom theme name (see "TUI Theme")
 notify = ["bell", "command"]      # Notification methods: "bell" | "osc9" | "command"
 notify_command = "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\""
 notify_min_turn_secs = 10         # Turns shorter than this threshold do not notify
 hidden_projects = []              # Global only: project paths hidden from the TUI project picker (managed via Ctrl-D / Delete)
+
+# [tui.theme_colors]              # Global only: per-token color overrides (applied after preset/file)
+# accent = "#ea9a66"
+# muted = "dark_gray"
 
 [power]
 # Global only (repo-local config cannot enable it); can also be toggled in TUI :settings
@@ -108,7 +113,27 @@ pre_merge_command = "cargo test"  # Pre-merge validation command; non-zero exits
 >
 > **Session token cap**: agents that report no USD cost (e.g. antigravity) are capped per session by token usage (input + output), with precedence `[roles.<role>] session_tokens` > `[limits] session_tokens` > built-in default. Workers default to 12,000,000 tokens (a note at `warn_percent`, cancelled once exceeded); other roles are unlimited by default. `0` disables the cap. Project config can only lower it, never raise or disable it.
 >
-> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]`, `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `confirm`, `notify_command`, `pre_merge_command`, `[tui].hidden_projects`, `[web]`, `[listen]`, `[power]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
+> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]`, `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `confirm`, `notify_command`, `pre_merge_command`, `[tui].theme`, `[tui].theme_colors`, `[tui].hidden_projects`, `[web]`, `[listen]`, `[power]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
+
+### TUI Theme (`[tui]`, global only)
+
+`[tui].theme` selects the active theme. The default is `"amber"` (a warm-amber accent on a Zinc monochrome skeleton with `bg = Reset`, inheriting the terminal background). Built-in presets: `amber`, `monochrome`, `tokyo-night`, `catppuccin-mocha`, `light` (explicit light background), and `ansi` (16-color compatible, no TrueColor required).
+
+You can override any semantic token with `[tui.theme_colors]`. Color values accept `"#rrggbb"`, `"#rgb"`, `"reset"` / `"none"` / `"transparent"`, ANSI color names (for example `"yellow"`, `"dark_gray"`, `"light_cyan"`), or indexed colors (`"ansi(208)"` / `"208"`). `project_palette` takes a comma-separated list.
+
+Available semantic tokens: `bg`, `surface`, `border`, `border_focused`, `rule`, `underline`, `title`, `text`, `body`, `label`, `muted`, `dim`, `accent`, `accent_secondary`, `success`, `warn`, `error`, `info`, `diff_add`, `diff_del`, `diff_hunk`, `code`, `project_palette`.
+
+For a reusable custom theme, create `~/.config/ertangle/themes/<name>.toml` (the file stem is the theme name used by `:theme` and Settings). An optional `base = "<preset>"` inherits a built-in preset; token keys can be top-level or under `[colors]` ( `[colors]` wins on conflicts ). Unknown tokens, invalid colors, or missing files fall back safely to defaults.
+
+```toml
+# ~/.config/ertangle/themes/my-amber.toml
+base = "amber"                     # inherit a built-in preset (default: amber)
+
+[colors]
+accent = "#ffb86c"
+border_focused = "#ffb86c"
+project_palette = "#ffb86c, #8be9fd, #50fa7b, #f1fa8c, #bd93f9, #ff79c6"
+```
 
 ### Automatic Code Review (`[review]`)
 

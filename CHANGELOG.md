@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🚀 Features
 
+- *(tui,config)* Add TUI Theme system with 6 built-in presets (`amber` warm default, `monochrome`, `tokyo-night`, `catppuccin-mocha`, `light`, `ansi`), global `[tui.theme_colors]` overrides, custom `~/.config/ertangle/themes/<name>.toml` themes (`base` inheritance + token overrides), live-preview theme picker in Settings (`Space ,` -> Interface -> Theme, `Esc` revert), and `:theme [name]` command with Tab completion (T159)
 - *(daemon)* Add CLI collaboration fallback rule (`ertangle sessions|send|task-update|status`) with `ERTANGLE_SESSION` / `ERTANGLE_SOCKET` for PTY and non-MCP sessions (T139)
 - *(tui,daemon)* Add `:login <agent>` and `:shell` / `:interactive [cmd]` suspend-TUI passthrough with `Request::RefreshAuth` and `--remote` guard (T141)
 - *(tui,daemon)* Group multi-host sidebar under selectable collapsible host headers, keep `scope_here` local-only, enforce strict `HostRouter` routing, and add `[remotes.<name>].default_cwd` (T142)

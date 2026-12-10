@@ -15,6 +15,8 @@
   3. **Worktrees**：列出所有受管理的 Git Worktree 路徑與磁碟狀態。
   4. **Tasks**：依狀態 (`doing`、`review`、`todo`、`blocked`、`done`) 分組的協作任務看板，附相依性標記 (`⧗`)。按 `Enter` 可直接跳至負責人的 Session。
   5. **Flow**：直角 90 度節點拓撲圖搭配封包動畫，即時呈現 Coordinator / Worker 階層與訊息流向。
+- **主題與外觀**：按 `Space ,` 開啟設定面板後，進入 `介面 -> 主題` 即可切換主題 (僅限全域設定)。在主題子選單上下瀏覽時會即時預覽；按 `Enter` 會寫入全域 `config.toml`，按 `Esc` 則會還原原本的主題。也可以執行 `:theme` 顯示目前主題與可用名稱，或執行 `:theme <name>` 直接套用 (支援 Tab 自動完成)。內建預設主題：`amber` (預設)、`monochrome`、`tokyo-night`、`catppuccin-mocha`、`light`、`ansi`；自訂主題可放在 `~/.config/ertangle/themes/<name>.toml` (詳見 [CONFIG.zh-TW.md](CONFIG.zh-TW.md#tui-主題-tui僅限全域設定))。
+- **說明與覆蓋層**：說明面板 (`?` / `:help` / `Space ?`) 以分類分頁整理，並支援即時 `/` 搜尋；較長的覆蓋層內容 (包含說明面板) 會顯示低調的單色捲軸。
 - **版本識別**：`ert --version` 與 TUI 狀態列皆會顯示 `v<semver>+<short_hash>`，方便辨識建置版本。
 
 ---
