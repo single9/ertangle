@@ -393,6 +393,12 @@ pub(crate) struct App {
     /// Pre-extracted attachments carried into `Mode::Spawn` from `NoSessionPrompt` (T96).
     pub(crate) pending_spawn_attachments: Vec<ertangle_core::Attachment>,
     pub(crate) help_scroll: usize,
+    /// Active help category tab: `0` is "All", `n` maps to `HELP[n - 1]`.
+    pub(crate) help_tab: usize,
+    /// Live filter query for the help overlay.
+    pub(crate) help_search: String,
+    /// Whether the help search input is focused.
+    pub(crate) help_searching: bool,
     pub(crate) file_preview: Option<crate::preview::FilePreview>,
     pub(crate) settings: Option<crate::settings::Settings>,
     /// Source session when picker is used for handoff.
@@ -650,6 +656,9 @@ impl App {
             pending_prompt_draft: None,
             pending_spawn_attachments: Vec::new(),
             help_scroll: 0,
+            help_tab: 0,
+            help_search: String::new(),
+            help_searching: false,
             file_preview: None,
             settings: None,
             handoff_from: None,

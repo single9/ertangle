@@ -346,7 +346,7 @@ pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &Ap
     );
 }
 
-/// Help panel: large centered scrollable overlay.
+/// Help panel: category tabs, live search, and scrollable filtered content.
 pub(crate) fn draw_help(f: &mut TuiFrame, app: &App) {
     let full = f.area();
     let w = full.width.saturating_sub(6).clamp(40, 110);
@@ -357,45 +357,118 @@ pub(crate) fn draw_help(f: &mut TuiFrame, app: &App) {
         w.min(full.width),
         h.min(full.height),
     );
-    let key_w = crate::help::help_lines()
+    let inner_w = area.width.saturating_sub(2) as usize;
+    let filtered = crate::help::filtered_help_lines(app.help_tab, &app.help_search);
+    let key_w = filtered
         .iter()
         .filter(|(title, _, _)| !title)
         .map(|(_, k, _)| UnicodeWidthStr::width(k.as_str()))
         .max()
         .unwrap_or(10)
         .min(18);
-    let lines: Vec<Line> = crate::help::help_lines()
-        .into_iter()
-        .skip(app.help_scroll)
-        .map(|(is_title, k, d)| {
-            if is_title {
-                Line::from(Span::styled(
-                    format!(" ▎{k}"),
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD),
-                ))
-            } else if k.is_empty() {
-                Line::raw("")
-            } else {
-                let pad = key_w.saturating_sub(UnicodeWidthStr::width(k.as_str()));
-                Line::from(vec![
-                    Span::styled(
-                        format!("   {k}{}  ", " ".repeat(pad)),
-                        Style::default().fg(Color::Yellow),
-                    ),
-                    Span::raw(d),
-                ])
-            }
-        })
-        .collect();
+
+    let mut lines: Vec<Line> = Vec::new();
+    let mut tab_spans: Vec<Span<'static>> = vec![Span::raw(" ")];
+    for tab in 0..crate::help::tab_count() {
+        if tab > 0 {
+            tab_spans.push(Span::styled(" │ ", Style::default().fg(Color::DarkGray)));
+        }
+        let title = crate::help::tab_title(tab);
+        if tab == app.help_tab {
+            tab_spans.push(Span::styled(
+                format!("[{title}]"),
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        } else {
+            tab_spans.push(Span::styled(title, Style::default().fg(Color::DarkGray)));
+        }
+    }
+    lines.push(Line::from(tab_spans));
+
+    let count = crate::help::match_count(&filtered);
+    let search_line = if app.help_searching {
+        Line::from(vec![
+            Span::styled("/ ", Style::default().fg(Color::Cyan)),
+            Span::styled(
+                format!("{}▏", app.help_search),
+                Style::default().fg(Color::Yellow),
+            ),
+            Span::styled(
+                tr!("  {count} 個結果", count = count),
+                Style::default().fg(Color::DarkGray),
+            ),
+        ])
+    } else if app.help_search.is_empty() {
+        Line::from(Span::styled(
+            tr!(" / 搜尋"),
+            Style::default().fg(Color::DarkGray),
+        ))
+    } else {
+        Line::from(vec![
+            Span::styled("/ ", Style::default().fg(Color::Cyan)),
+            Span::styled(app.help_search.clone(), Style::default().fg(Color::Yellow)),
+            Span::styled(
+                tr!("  {count} 個結果", count = count),
+                Style::default().fg(Color::DarkGray),
+            ),
+        ])
+    };
+    lines.push(search_line);
+    lines.push(Line::from(Span::styled(
+        "─".repeat(inner_w.max(1)),
+        Style::default().fg(Color::DarkGray),
+    )));
+
+    if filtered.is_empty() {
+        lines.push(Line::from(Span::styled(
+            tr!(" 沒有符合的說明"),
+            Style::default().fg(Color::DarkGray),
+        )));
+    } else {
+        lines.extend(
+            filtered
+                .into_iter()
+                .skip(app.help_scroll)
+                .map(|(is_title, k, d)| {
+                    if is_title {
+                        Line::from(Span::styled(
+                            format!(" ▎{k}"),
+                            Style::default()
+                                .fg(Color::Cyan)
+                                .add_modifier(Modifier::BOLD),
+                        ))
+                    } else if k.is_empty() {
+                        Line::raw("")
+                    } else {
+                        let pad = key_w.saturating_sub(UnicodeWidthStr::width(k.as_str()));
+                        Line::from(vec![
+                            Span::styled(
+                                format!("   {k}{}  ", " ".repeat(pad)),
+                                Style::default().fg(Color::Yellow),
+                            ),
+                            Span::raw(d),
+                        ])
+                    }
+                }),
+        );
+    }
+
     f.render_widget(ratatui::widgets::Clear, area);
     f.render_widget(
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(Color::Cyan))
-                .title(tr!(" 說明 (Esc 關閉) ")),
+                .title(tr!(" 說明 "))
+                .title_bottom(
+                    Line::styled(
+                        tr!(" Tab/1-9 分類 · / 搜尋 · j/k 捲動 · Esc 關閉 "),
+                        Style::default().fg(Color::Gray),
+                    )
+                    .centered(),
+                ),
         ),
         area,
     );

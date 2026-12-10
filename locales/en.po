@@ -4162,8 +4162,24 @@ msgid " 檔案瀏覽 (Enter/Tab 進入/採用) "
 msgstr " File browser (Enter/Tab to open/select) "
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " 說明 (Esc 關閉) "
-msgstr " Help (Esc to close) "
+msgid "  {count} 個結果"
+msgstr "  {count} results"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " / 搜尋"
+msgstr " / Search"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " 沒有符合的說明"
+msgstr " No matching help entries"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " 說明 "
+msgstr " Help "
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " Tab/1-9 分類 · / 搜尋 · j/k 捲動 · Esc 關閉 "
+msgstr " Tab/1-9 categories · / search · j/k scroll · Esc close "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "{val} (全域限定)"
@@ -4456,10 +4472,6 @@ msgstr " Press {keys} to type "
 #: crates/ertangle-tui/src/draw.rs
 msgid " 輸入 (i 輸入 · ? 說明) "
 msgstr " Input (i to type · ? help) "
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " 說明 "
-msgstr " Help "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " 設定 "
@@ -4960,6 +4972,10 @@ msgstr "busy / idle / failed / ended"
 #: crates/ertangle-tui/src/help.rs
 msgid "(Tasks 視圖)任務的前置任務；黃色是還沒完成的"
 msgstr "(Tasks view) prerequisite tasks; yellow ones are not done yet"
+
+#: crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/quota.rs
+msgid "全部"
+msgstr "All"
 
 #: crates/ertangle-tui/src/input.rs
 msgid "已複製 Web 版網址 ({backend})"
@@ -5726,10 +5742,6 @@ msgstr "{pct}% left"
 #: crates/ertangle-tui/src/quota.rs
 msgid "找不到已安裝的 agent"
 msgstr "No installed agents found"
-
-#: crates/ertangle-tui/src/quota.rs
-msgid "全部"
-msgstr "All"
 
 #: crates/ertangle-tui/src/quota.rs
 msgid "Tab / ← → 切換 agent · Esc / q 關閉"
@@ -6570,6 +6582,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid " 說明 (Esc 關閉) "
+#~ msgstr " Help (Esc to close) "
 
 #~ msgid "已切換專案：{project} @{host}"
 #~ msgstr "Switched project: {project} @{host}"

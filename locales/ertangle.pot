@@ -4135,8 +4135,24 @@ msgstr ""
 msgid " 檔案瀏覽 (Enter/Tab 進入/採用) "
 msgstr ""
 
+#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs
+msgid "  {count} 個結果"
+msgstr ""
+
 #: crates/ertangle-tui/src/draw.rs
-msgid " 說明 (Esc 關閉) "
+msgid " / 搜尋"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " 沒有符合的說明"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs
+msgid " 說明 "
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " Tab/1-9 分類 · / 搜尋 · j/k 捲動 · Esc 關閉 "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -4429,10 +4445,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " 輸入 (i 輸入 · ? 說明) "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " 說明 "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -4933,6 +4945,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
 msgid "(Tasks 視圖)任務的前置任務；黃色是還沒完成的"
+msgstr ""
+
+#: crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/quota.rs
+msgid "全部"
 msgstr ""
 
 #: crates/ertangle-tui/src/input.rs
@@ -5699,10 +5715,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/quota.rs
 msgid "找不到已安裝的 agent"
-msgstr ""
-
-#: crates/ertangle-tui/src/quota.rs
-msgid "全部"
 msgstr ""
 
 #: crates/ertangle-tui/src/quota.rs

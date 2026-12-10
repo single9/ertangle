@@ -48,7 +48,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
             (tr_noop!("拖曳檔案"), tr_noop!("把檔案拖進終端機會自動轉成 @路徑")),
             ("Ctrl-T", tr_noop!("(spawn 時)切換是否使用獨立 git worktree")),
             ("Ctrl-R", tr_noop!("(spawn 時)切換角色 worker／coordinator／reviewer")),
-            ("Ctrl-E", tr_noop!("(spawn 時)切換權限 ask／auto／bypass")),
+            ("Shift-Tab", tr_noop!("(spawn 時)切換權限 ask／auto／bypass")),
             ("Ctrl-F", tr_noop!("(spawn 時)切換 effort；預設不指定")),
         ],
     ),
@@ -203,6 +203,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
 ];
 
 /// Flatten help content into display lines.
+#[cfg(test)]
 pub(crate) fn help_lines() -> Vec<(bool, String, String)> {
     let mut out = Vec::new();
     for (title, rows) in HELP {
@@ -217,24 +218,168 @@ pub(crate) fn help_lines() -> Vec<(bool, String, String)> {
     out
 }
 
+/// Title of the first ("All") tab.
+const ALL_TAB: &str = tr_noop!("全部");
+
+/// Tab count: the "All" tab plus one tab per [`HELP`] section.
+pub(crate) fn tab_count() -> usize {
+    HELP.len() + 1
+}
+
+/// Translated title of a help tab; tab `0` is the "All" tab.
+pub(crate) fn tab_title(tab: usize) -> String {
+    if tab == 0 {
+        return tr_dyn!(ALL_TAB);
+    }
+    HELP.get(tab - 1)
+        .map_or_else(|| tr_dyn!(ALL_TAB), |(title, _)| tr_dyn!(title))
+}
+
+/// Clamp a requested tab index to the available range.
+pub(crate) fn clamp_tab(tab: usize) -> usize {
+    tab.min(tab_count().saturating_sub(1))
+}
+
+fn matches_query(needle: &str, title: &str, key: &str, desc: &str) -> bool {
+    title.to_lowercase().contains(needle)
+        || key.to_lowercase().contains(needle)
+        || desc.to_lowercase().contains(needle)
+}
+
+/// Filtered help lines for a tab and search query: `(is_title, key, description)`.
+///
+/// Tab `0` searches every section; other tabs search only that section. A query is
+/// matched case-insensitively against the section title, key, or description. Sections
+/// keep their header only when at least one row remains, and a title match keeps all of
+/// that section's rows.
+pub(crate) fn filtered_help_lines(tab: usize, query: &str) -> Vec<(bool, String, String)> {
+    let needle = query.trim().to_lowercase();
+    let tab = clamp_tab(tab);
+    let mut out = Vec::new();
+    for (index, (title, rows)) in HELP.iter().enumerate() {
+        // Tab 0 is "All"; otherwise only the selected section is shown.
+        if tab != 0 && index + 1 != tab {
+            continue;
+        }
+        let translated_title = tr_dyn!(title);
+        let title_matches = !needle.is_empty() && translated_title.to_lowercase().contains(&needle);
+        let mut kept: Vec<(String, String)> = Vec::new();
+        for (k, d) in *rows {
+            let key = tr_dyn!(k);
+            let desc = tr_dyn!(d);
+            if needle.is_empty() || title_matches || matches_query(&needle, "", &key, &desc) {
+                kept.push((key, desc));
+            }
+        }
+        if kept.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push((false, String::new(), String::new()));
+        }
+        out.push((true, translated_title, String::new()));
+        for (key, desc) in kept {
+            out.push((false, key, desc));
+        }
+    }
+    out
+}
+
+/// Number of matching rows (excluding section headers) in the filtered help lines.
+pub(crate) fn match_count(lines: &[(bool, String, String)]) -> usize {
+    lines
+        .iter()
+        .filter(|(is_title, key, _)| !is_title && !key.is_empty())
+        .count()
+}
+
 pub(crate) fn open_help(app: &mut App) {
     app.mode = Mode::Help;
     app.help_scroll = 0;
+    app.help_tab = 0;
+    app.help_search.clear();
+    app.help_searching = false;
+}
+
+/// Close the help overlay and clear its transient state.
+fn close_help(app: &mut App) {
+    app.mode = Mode::Normal;
+    app.help_search.clear();
+    app.help_searching = false;
 }
 
 pub(crate) fn handle_help_key(app: &mut App, key: KeyEvent) {
-    let total = help_lines().len();
+    if app.help_searching {
+        handle_search_key(app, key);
+        return;
+    }
     match key.code {
-        KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?') | KeyCode::Enter => {
-            app.mode = Mode::Normal;
+        KeyCode::Esc => {
+            if app.help_search.is_empty() {
+                close_help(app);
+            } else {
+                app.help_search.clear();
+                app.help_scroll = 0;
+            }
         }
-        KeyCode::Down | KeyCode::Char('j') => app.help_scroll = (app.help_scroll + 1).min(total),
+        KeyCode::Char('q') | KeyCode::Char('?') | KeyCode::Enter => close_help(app),
+        KeyCode::Char('/') => {
+            app.help_searching = true;
+            app.help_scroll = 0;
+        }
+        KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
+            app.help_tab = (app.help_tab + 1) % tab_count();
+            app.help_scroll = 0;
+        }
+        KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => {
+            app.help_tab = (app.help_tab + tab_count() - 1) % tab_count();
+            app.help_scroll = 0;
+        }
+        KeyCode::Char(c @ '1'..='9') => {
+            let tab = (c as usize).saturating_sub('1' as usize);
+            app.help_tab = clamp_tab(tab);
+            app.help_scroll = 0;
+        }
+        KeyCode::Down | KeyCode::Char('j') => app.help_scroll = app.help_scroll.saturating_add(1),
         KeyCode::Up | KeyCode::Char('k') => app.help_scroll = app.help_scroll.saturating_sub(1),
         KeyCode::PageDown | KeyCode::Char(' ') => {
-            app.help_scroll = (app.help_scroll + 10).min(total)
+            app.help_scroll = app.help_scroll.saturating_add(10)
         }
         KeyCode::PageUp => app.help_scroll = app.help_scroll.saturating_sub(10),
-        KeyCode::Home => app.help_scroll = 0,
+        KeyCode::Char('g') | KeyCode::Home => app.help_scroll = 0,
+        KeyCode::Char('G') | KeyCode::End => app.help_scroll = usize::MAX,
+        _ => {}
+    }
+    let total = filtered_help_lines(app.help_tab, &app.help_search).len();
+    app.help_scroll = app.help_scroll.min(total.saturating_sub(1));
+}
+
+/// Handle keys while the help search input is focused.
+fn handle_search_key(app: &mut App, key: KeyEvent) {
+    match key.code {
+        KeyCode::Esc => {
+            app.help_search.clear();
+            app.help_searching = false;
+            app.help_scroll = 0;
+        }
+        KeyCode::Enter => {
+            // Keep the filter so the user can scroll the results with `j` / `k`.
+            app.help_searching = false;
+        }
+        KeyCode::Backspace => {
+            if app.help_search.pop().is_some() {
+                app.help_scroll = 0;
+            }
+        }
+        KeyCode::Char(c)
+            if !key
+                .modifiers
+                .contains(crossterm::event::KeyModifiers::CONTROL)
+                && !key.modifiers.contains(crossterm::event::KeyModifiers::ALT) =>
+        {
+            app.help_search.push(c);
+            app.help_scroll = 0;
+        }
         _ => {}
     }
 }

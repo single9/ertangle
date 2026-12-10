@@ -1528,6 +1528,144 @@ fn help_panel_lists_sections_and_closes() {
 }
 
 #[test]
+fn help_tabs_switch_wrap_and_clamp() {
+    let mut app = sample_app(&["x"]);
+    crate::help::open_help(&mut app);
+    assert_eq!(app.help_tab, 0);
+    assert_eq!(crate::help::tab_title(0), "全部");
+    assert_eq!(crate::help::tab_title(1), "常用");
+    let max_tab = crate::help::tab_count() - 1;
+
+    help_key(&mut app, KeyCode::Tab);
+    assert_eq!(app.help_tab, 1);
+    help_key(&mut app, KeyCode::BackTab);
+    assert_eq!(app.help_tab, 0);
+    help_key(&mut app, KeyCode::BackTab);
+    assert_eq!(app.help_tab, max_tab, "BackTab wraps to the last tab");
+
+    help_key(&mut app, KeyCode::Char('3'));
+    assert_eq!(app.help_tab, 2);
+    help_key(&mut app, KeyCode::Char('9'));
+    assert_eq!(app.help_tab, max_tab, "number keys clamp to available tabs");
+
+    // Selecting a tab keeps only that section's lines.
+    let lines = crate::help::filtered_help_lines(2, "");
+    assert_eq!(lines.iter().filter(|(is_title, _, _)| *is_title).count(), 1);
+    assert!(lines
+        .iter()
+        .any(|(is_title, k, _)| *is_title && k == "prompt 輸入"));
+
+    // Switching tabs resets scroll.
+    app.help_tab = 0;
+    app.help_scroll = 5;
+    help_key(&mut app, KeyCode::Tab);
+    assert_eq!(app.help_scroll, 0);
+}
+
+#[test]
+fn help_search_filters_case_insensitively_and_esc_clears_first() {
+    let mut app = sample_app(&["x"]);
+    crate::help::open_help(&mut app);
+    help_key(&mut app, KeyCode::Char('/'));
+    assert!(app.help_searching);
+
+    for c in "SPAWN".chars() {
+        help_key(&mut app, KeyCode::Char(c));
+    }
+    assert_eq!(app.help_search, "SPAWN");
+    assert_eq!(app.help_scroll, 0);
+    let lower = crate::help::filtered_help_lines(app.help_tab, "spawn");
+    let upper = crate::help::filtered_help_lines(app.help_tab, &app.help_search);
+    assert_eq!(
+        crate::help::match_count(&lower),
+        crate::help::match_count(&upper),
+        "search is case-insensitive"
+    );
+    assert!(
+        lower
+            .iter()
+            .any(|(is_title, k, _)| !is_title && k == ":spawn"),
+        "key match keeps :spawn"
+    );
+
+    // Backspace pops one character.
+    help_key(&mut app, KeyCode::Backspace);
+    assert_eq!(app.help_search, "SPAW");
+
+    // Enter leaves input mode but keeps the filter for scrolling.
+    help_key(&mut app, KeyCode::Enter);
+    assert!(!app.help_searching);
+    assert_eq!(app.help_search, "SPAW");
+
+    // Esc clears the non-empty search first, staying in Help.
+    help_key(&mut app, KeyCode::Esc);
+    assert_eq!(app.help_search, "");
+    assert_eq!(app.mode, Mode::Help);
+    assert_eq!(app.help_scroll, 0);
+
+    // Esc again closes Help.
+    help_key(&mut app, KeyCode::Esc);
+    assert_eq!(app.mode, Mode::Normal);
+}
+
+#[test]
+fn help_search_matches_translated_description() {
+    let lines = crate::help::filtered_help_lines(0, "剪貼簿");
+    let count = crate::help::match_count(&lines);
+    assert!(count >= 1, "description search should find rows: {lines:?}");
+    assert!(lines
+        .iter()
+        .any(|(is_title, k, _)| !is_title && k == "Ctrl-V"));
+    // Headers survive only for sections that still have matches.
+    assert!(lines
+        .iter()
+        .any(|(is_title, k, _)| *is_title && k == "prompt 輸入"));
+}
+
+#[test]
+fn help_scroll_is_clamped_and_reset() {
+    let mut app = sample_app(&["x"]);
+    crate::help::open_help(&mut app);
+    app.help_scroll = 3;
+    help_key(&mut app, KeyCode::Char('g'));
+    assert_eq!(app.help_scroll, 0);
+
+    help_key(&mut app, KeyCode::Char('G'));
+    let total = crate::help::filtered_help_lines(app.help_tab, &app.help_search).len();
+    assert_eq!(app.help_scroll, total.saturating_sub(1));
+
+    // Typing a query while searching resets scroll.
+    app.help_scroll = 4;
+    help_key(&mut app, KeyCode::Char('/'));
+    assert_eq!(app.help_scroll, 0);
+    help_key(&mut app, KeyCode::Char('a'));
+    assert_eq!(app.help_scroll, 0);
+}
+
+#[test]
+fn help_renders_tabs_and_search_on_narrow_and_wide_terminals() {
+    for (w, h) in [(40u16, 10u16), (160, 60)] {
+        let mut app = sample_app(&["x"]);
+        crate::help::open_help(&mut app);
+        let (_, text) = render_size(&mut app, w, h);
+        assert!(squash(&text).contains("說明"), "{w}x{h}: {text}");
+        assert!(squash(&text).contains("全部"), "{w}x{h}: {text}");
+
+        help_key(&mut app, KeyCode::Char('/'));
+        for c in "task".chars() {
+            help_key(&mut app, KeyCode::Char(c));
+        }
+        let (_, text) = render_size(&mut app, w, h);
+        assert!(text.contains("task"), "{w}x{h}: {text}");
+        assert!(squash(&text).contains("結果"), "{w}x{h}: {text}");
+    }
+}
+
+fn help_key(app: &mut App, code: KeyCode) {
+    crate::help::handle_help_key(app, KeyEvent::new(code, KeyModifiers::NONE));
+}
+
+#[test]
 fn header_hides_default_flags_and_shows_deviations() {
     let mut app = sample_app(&["x"]);
     let (_, text) = render_size(&mut app, 120, 40);
