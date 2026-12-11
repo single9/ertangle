@@ -232,7 +232,9 @@ Press `:` to open the command line with `Tab` completion:
 - `:rm` / `:clean` — Remove an exited session / purge all finished sessions
 - `:prune` — Archive merged and ended worker sessions and remove their worktrees
 - `:budget <amount>` — View or increase session USD budget cap
-- `:remotes` — Remote host panel: address, live status, last error and session count per host; `c` connect, `d` disconnect, `r` retry now, `a` add a temporary remote (in memory only, never written to `config.toml`). Offline remotes retry with 5s → 15s → 60s backoff and stay folded in the sidebar until they connect, unless you fold/unfold them by hand
+- `:remotes` — Remote host panel with two tabs (`Tab` switches). **Outbound**: address, live status, last error and session count per host; `c` connect, `d` disconnect, `r` retry now, `a` add, `e` edit, `x` remove. Offline remotes retry with 5s → 15s → 60s backoff and stay folded in the sidebar until they connect, unless you fold/unfold them by hand. **Inbound** (hosts paired to this machine): `v` revoke/unrevoke, `f` toggle full control, `x` forget, `r` refresh
+- `:remotes <name> <host:port> [token] [--save]` — Add a host; without a token it starts 6-digit code pairing
+- `:xhost [status]` — Open the Cross-host section of the settings panel. Also: `:xhost pair <host>`, `allow [path] [--spawn]`, `deny [path]`, `spawn on|off`, `perm ask|auto`, `full-control on|off`, `trust [--revoke <host>]`
 - `:quota` — Display rate limit windows and reset countdowns for all agent accounts
 - `:task <title>` / `:tasks` — Create task / switch to Tasks board view
 - `:task-status <todo|doing|blocked|review|done>` — Update status of selected task
@@ -242,3 +244,17 @@ Press `:` to open the command line with `Tab` completion:
 - `:notify on|off|test` — Toggle desktop notifications or send a test alert
 - `:skill install|uninstall [targets...]` — Install or uninstall the built-in `ertangle-ade` skill across agent directories (`claude`, `agents`, `codex`, `opencode`, `all`; omits target to open auto-detect picker)
 - `:shutdown` — Shut down daemon and all running agents (requires `:shutdown!` to confirm)
+
+## Cross-Host Pairing and Consent
+
+Pair two machines (A connects to B) once; no token copying is needed.
+
+1. On A, run `:remotes <name> <host:port>` (or `ertangle xhost pair <name> <host:port>`).
+2. B shows a pairing notice with a 6-digit code in its TUI and Web UI. The notice says whether the code grants **full control** or **relay only**.
+3. Type the code into the prompt on A (`Enter` submits, `Esc` cancels). The code expires after 60s; if it fails, start pairing again.
+
+With full control (the default), A saves the host and connects right away, so B's sessions can be driven from A's TUI. Traffic is Noise-encrypted; see [CONFIG](CONFIG.md) for the limits.
+
+**Consent questions on B.** A spawn from a relay-only paired host into a project that is not allowlisted (or while remote spawn is off) asks: allow once, always allow this project, or deny. Full-control hosts skip this question. If a project name matches more than one project on B, B asks which one to use. Questions can be answered in the TUI or on the Web UI; no answer means the spawn is refused.
+
+**Settings → Cross-host** (`Space ,` or `:xhost`) edits: allow remote spawn, maximum spawn permission, full control on pairing, require encryption, current project allowed, allowlisted projects, and paired hosts (`Enter` opens the Inbound tab).

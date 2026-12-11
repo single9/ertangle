@@ -2,6 +2,8 @@
 
 日期：2026-12-09 / 狀態：設計定案，尚未實作 / 票：T151–T154
 
+> **Status / follow-ups (2026-12-11)**：本文為 T151–T154 的原始設計，已實作。後續變更見 [T161](../tickets/T161-cross-host-pairing-and-spawn-consent.md) (配對碼與 spawn 同意)、[T162](../tickets/T162-cross-host-pake-pairing-replaces-token-copy.md) (PAKE 配對)、[T163](../tickets/T163-cross-host-challenge-response-auth.md) (Noise 加密)、[T164](../tickets/T164-cross-host-pairing-full-control-for-personal-use.md) (配對即完整控制) 與 [T165](../tickets/T165-cross-host-host-management.md) (主機管理)；與本文不一致時以票與 `docs/DESIGN.md` 為準。
+
 ## 背景
 
 目前每個 daemon 各自一份 state 與訊息匯流排。`--remote` 是 TUI/CLI 連到另一個 daemon 的客戶端關係，T149 只是把多個 daemon 的 state 並排顯示。不同主機上的 agent 無法互相傳訊息。

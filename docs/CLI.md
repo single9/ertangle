@@ -119,6 +119,23 @@ ertangle daemon info                               # Print current Tailscale IP,
 ertangle --remote tailscale                        # Connect to local Tailscale daemon
 ertangle --remote workstation:7420 --remote gpu:7420 # Aggregate multiple remote hosts into a single TUI
 ertangle completions <bash|zsh|fish>               # Generate shell completion script
+
+# Cross-Host Pairing & Hosts (settings are global-only, see docs/CONFIG.md)
+ertangle xhost status                              # Cross-host settings, this host's public key, paired hosts
+ertangle xhost pair <name> <host:port>             # Pair by typing the 6-digit code shown on the peer; no token copying
+ertangle xhost pair <name>                         # Pair a host already listed in [remotes]
+ertangle xhost allow [path] [--spawn]              # Allow remote access to a project (default: current git root); --spawn also enables spawning
+ertangle xhost deny [path]                         # Remove a project from the allowlist
+ertangle xhost spawn <on|off>                      # Allow or stop remote spawns
+ertangle xhost perm <ask|auto>                     # Highest permission a remote spawn may use (bypass is always refused)
+ertangle xhost full-control <on|off>               # Whether new pairings get full control (default on)
+ertangle xhost peer <host> full-control <on|off>   # Grant or withdraw full control for one paired host
+ertangle xhost hosts                               # List paired inbound hosts (access, revoked, connected, last seen)
+ertangle xhost revoke <host>                       # Revoke a host and drop its live connections
+ertangle xhost unrevoke <host>                     # Lift a revocation
+ertangle xhost forget <host>                       # Delete a host and its key (it must pair again)
+ertangle xhost encryption <require|allow>          # Refuse plaintext remote connections (default: require)
+# `ertangle xhost trust [--revoke <host>]` and `ertangle xhost-trust` still work as hidden compatibility aliases.
 ```
 
 ---
