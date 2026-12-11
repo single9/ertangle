@@ -34,6 +34,8 @@ pub fn run_with_socket(
     if let Some(sock) = socket_override {
         std::env::set_var("ERTANGLE_SOCKET", sock);
     }
+    // Everything this process says goes to the agent.
+    let _english = ertangle_core::i18n::agent_scope();
     let session = session_override
         .or_else(|| ertangle_core::env_var("ERTANGLE_SESSION"))
         .unwrap_or_else(|| "human".to_string());
@@ -972,7 +974,11 @@ pub(crate) fn parse_merge_strategy(s: Option<&str>) -> Option<MergeStrategy> {
 
 fn roundtrip(req: &Request) -> Result<Frame> {
     let mut c = Client::connect()?;
-    c.send(req)?;
+    // Approval and question requests become cards a human reads; the rest answer the agent.
+    match req {
+        Request::McpPermission { .. } | Request::McpQuestion { .. } => c.send(req)?,
+        _ => c.send_for_agent(req)?,
+    }
     loop {
         match c.recv()? {
             Frame::Ready { .. } => continue,

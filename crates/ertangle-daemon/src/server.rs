@@ -264,6 +264,8 @@ pub(crate) fn handle_conn(
                     let _ = tx.send(Frame::error(tr!("跨主機轉送連線僅允許轉送訊息")));
                     continue;
                 }
+                let _english =
+                    crate::client::is_for_agent(line.trim()).then(ertangle_core::i18n::agent_scope);
                 // A panic in a single request only drops this connection without affecting the daemon or other sessions.
                 let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     shared.handle(&tx, req)

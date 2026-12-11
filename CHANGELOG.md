@@ -46,6 +46,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Bug Fixes
 
+- *(daemon,mcp)* Everything ertangle puts into an agent conversation (bus nudges, briefs, merge-conflict prompts, tool replies) is in English; the UI keeps its language
 - *(xhost,mcp)* Workers spawned on another host, scratch ones included, can report back to the session that spawned them, and be messaged by it without naming a project
 - *(daemon)* Idle sessions survive a daemon restart as sleeping instead of failed: a message, task handoff or prompt resumes them, so a coordinator waiting for `TASK_DONE` is woken
 - *(web)* The Web server answers `400 Bad Request` to a malformed `Content-Length` (previously read as an empty body) and to a `/api/pair` body that is not valid JSON (previously `401`) (T177)

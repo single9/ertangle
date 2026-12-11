@@ -176,6 +176,16 @@ pub(crate) fn exchange_keys(stream: &ConnStream, own: &str) -> Result<Option<Str
 
 const MAX_KEY_REPLY: usize = 4096;
 
+/// Request field set by [`Client::send_for_agent`].
+const FOR_AGENT: &str = "for_agent";
+
+/// Whether the request line carries the agent marker.
+pub(crate) fn is_for_agent(line: &str) -> bool {
+    line.contains(FOR_AGENT)
+        && serde_json::from_str::<serde_json::Value>(line)
+            .is_ok_and(|v| v.get(FOR_AGENT).and_then(serde_json::Value::as_bool) == Some(true))
+}
+
 fn auth_hello(token: Option<String>) -> Request {
     Request::Hello {
         caps: Vec::new(),
@@ -278,6 +288,19 @@ impl Client {
 
     pub fn send(&mut self, req: &Request) -> Result<()> {
         let line = encode_line(req)?;
+        self.stream.write_all(line.as_bytes())?;
+        self.stream.flush()?;
+        Ok(())
+    }
+
+    /// [`Self::send`] for a request an agent made, so the daemon answers it in English. The
+    /// marker is an extra field, which an older daemon ignores.
+    pub(crate) fn send_for_agent(&mut self, req: &Request) -> Result<()> {
+        let mut value = serde_json::to_value(req)?;
+        if let Some(map) = value.as_object_mut() {
+            map.insert(FOR_AGENT.into(), true.into());
+        }
+        let line = encode_line(&value)?;
         self.stream.write_all(line.as_bytes())?;
         self.stream.flush()?;
         Ok(())

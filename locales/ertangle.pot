@@ -1677,6 +1677,10 @@ msgstr ""
 msgid "自訂 agent 沒有原生結構化協定，請用 --transport pty"
 msgstr ""
 
+#: crates/ertangle-core/src/i18n.rs crates/ertangle-daemon/src/handlers/task.rs
+msgid "已建立任務 {id}"
+msgstr ""
+
 #: crates/ertangle-core/src/lib.rs
 msgid "額度用完：{d} (可用 handoff 交接)"
 msgstr ""
@@ -1869,10 +1873,6 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/bus.rs
 msgid "目前專案 {proj} 無任何活躍 session 訂閱 #{channel}，不會喚醒收件者"
-msgstr ""
-
-#: crates/ertangle-daemon/src/bus.rs
-msgid "連續多次等待逾時且無新訊息；請結束回合進入 Idle，待對方送出訊息時 daemon 會自動喚醒 (0 token 成本)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/bus.rs
@@ -2516,10 +2516,6 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/task.rs
 msgid "找不到前置任務：{list}"
-msgstr ""
-
-#: crates/ertangle-daemon/src/handlers/task.rs
-msgid "已建立任務 {id}"
 msgstr ""
 
 #. Still waiting on prerequisites: skip notifying assignee now; `unblock_dependents` will notify once dependencies finish.

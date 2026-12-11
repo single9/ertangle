@@ -665,7 +665,7 @@ fn direct_message_to_handed_off_session_goes_to_successor() {
         .unwrap();
     assert!(notes.iter().any(|n| n.contains("改投")), "{notes:?}");
     assert_eq!(new.inputs().len(), 1, "接手者應被喚醒");
-    assert!(new.inputs()[0].contains("提案") && new.inputs()[0].contains("原收件者 t17"));
+    assert!(new.inputs()[0].contains("提案") && new.inputs()[0].contains("originally to t17"));
     assert!(old.inputs().is_empty());
     let inner = lock(&shared.inner);
     assert_eq!(inner.state.inbox_for("ses_b", None).len(), 1);
@@ -815,7 +815,7 @@ fn task_assignment_wakes_idle_assignee() {
 
     let inputs = assignee.inputs();
     assert_eq!(inputs.len(), 1, "指派任務應喚醒負責人");
-    assert!(inputs[0].contains("任務指派"));
+    assert!(inputs[0].contains("task assigned"));
     assert!(inputs[0].contains("跑測試"));
 
     let inbox = shared
@@ -960,7 +960,7 @@ fn finishing_dependency_unblocks_and_wakes_assignee() {
 
     let inputs = worker.inputs();
     assert_eq!(inputs.len(), 1, "閒置中的負責人應被喚醒一次");
-    assert!(inputs[0].contains("任務指派"));
+    assert!(inputs[0].contains("task assigned"));
 
     // Marking a prerequisite done again does not notify a second time.
     set_task_status(&shared, &first, TaskStatus::Done);
@@ -5653,7 +5653,7 @@ fn t50_auto_handoff_keeps_identity() {
             kind: AgentKind::ClaudeCode,
             model: None,
             effort: None,
-            note: Some("自動交接：原 agent 額度用完".into()),
+            note: Some("auto handoff: the previous agent ran out of quota".into()),
             role: None,
             parent: None,
             force: false,
@@ -8454,7 +8454,7 @@ mod auto_review {
         // Live reviewer is reused.
         set_task_status(&f.shared, &id, TaskStatus::Doing);
         set_task_status(&f.shared, &id, TaskStatus::Review);
-        assert!(has(&f.shared, &reviewer, "[ertangle 審查請求"));
+        assert!(has(&f.shared, &reviewer, "[ertangle review request"));
         assert_eq!(ephemerals(&f.shared).len(), 1);
         submit(&f.shared, &id, ReviewVerdict::Approve);
         assert!(review::maybe_archive_ephemeral_reviewer(
@@ -15311,7 +15311,7 @@ fn an_idle_session_sleeps_over_a_restart_and_a_message_wakes_it_once() {
     assert_eq!(*RESUMES.lock().unwrap(), ["ses-idle"]);
     let inputs = WOKEN_INPUTS.inputs();
     assert_eq!(inputs.len(), 1, "{inputs:?}");
-    assert!(inputs[0].contains("2 則訊息"), "{inputs:?}");
+    assert!(inputs[0].contains("2 message(s)"), "{inputs:?}");
 }
 
 #[test]

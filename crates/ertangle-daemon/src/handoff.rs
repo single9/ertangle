@@ -55,7 +55,7 @@ pub(crate) fn cap_handoff_diff(diff: String) -> String {
         return diff;
     }
     const HINT: &str =
-        "\n…(diff 過長已截斷；請執行 `git diff --stat` 或 `git diff <path>` 查看完整變更)\n";
+        "\n…(diff truncated; run `git diff --stat` or `git diff <path>` to see all changes)\n";
     let budget = MAX_HANDOFF_DIFF_BYTES.saturating_sub(HINT.len());
     let mut truncated = truncate_utf8(&diff, budget);
     truncated.push_str(HINT);
@@ -142,21 +142,14 @@ pub(crate) fn build_handoff_brief(
     let role_changed = &s.role != new_role;
     let mut b = String::new();
     if role_changed {
-        let (report_en, report_zh) = match new_parent {
-            None => (
-                "you now report to the user".to_string(),
-                "你現在向使用者回報".to_string(),
-            ),
-            Some(pid) => (
-                format!("you now report to parent session {pid}"),
-                format!("你現在向父 session {pid} 回報"),
-            ),
+        let report = match new_parent {
+            None => "you now report to the user".to_string(),
+            Some(pid) => format!("you now report to parent session {pid}"),
         };
         b.push_str(&format!(
-            "Your role changed from {old_role} to {new_role}; {report_en}.\n\
-             你的角色已由 {old_role} 變更為 {new_role}；{report_zh}。\n\
-             你正在接手另一個 agent ({label}，{kind})的工作目錄，但你的身分與職責已調整。\n\
-             以下原任務、最後輸出、未讀訊息與 diff 僅為背景資訊供參考，而非你要直接繼續執行的工作 (background context, not work to resume)；請依新角色的職責出發。\n\n",
+            "Your role changed from {old_role} to {new_role}; {report}.\n\
+             You are taking over another agent's ({label}, {kind}) working directory with a different identity and duty.\n\
+             Its task, last output, unread messages and diff below are background context, not work to resume; start from your new role.\n\n",
             old_role = s.role.id(),
             new_role = new_role.id(),
             label = s.label,
@@ -164,31 +157,30 @@ pub(crate) fn build_handoff_brief(
         ));
     } else {
         b.push_str(&format!(
-            "你正在接手另一個 agent ({}，{})未完成的工作。它因為額度用完或中斷而停止，無法再回答問題，\n\
-             請依下列資訊與工作目錄中的實際內容繼續；不要重做已完成的部分，先檢查目前的 git 狀態與附上的 diff 再動手。\n\n",
+            "You are taking over unfinished work from another agent ({}, {}). It ran out of quota or was interrupted and cannot answer questions.\n\
+             Continue from the information below and the actual working directory; do not redo finished parts, and check git status and the attached diff first.\n\n",
             s.label,
             s.kind.id()
         ));
     }
 
     if !live_children.is_empty() {
-        b.push_str("## 警告：執行中的子 session (Warning: running children)\n");
-        b.push_str("原 coordinator 降級時，下列子 session 仍在執行中：\n");
+        b.push_str("## Warning: running children\n");
+        b.push_str("These child sessions were still running when the coordinator was demoted:\n");
         for c in live_children {
             b.push_str(&format!("- {} ({})\n", c.id, c.label));
         }
         b.push('\n');
     }
 
-    let bg_prefix = if role_changed { "背景資訊：" } else { "" };
-    let bg_suffix = if role_changed { " (Background)" } else { "" };
+    let bg_prefix = if role_changed { "Background: " } else { "" };
 
     if let Some(first) = prompts.first() {
         let capped = truncate_utf8(first, MAX_PROMPT_BYTES);
-        b.push_str(&format!("## {bg_prefix}原始任務{bg_suffix}\n{capped}\n\n"));
+        b.push_str(&format!("## {bg_prefix}Original task\n{capped}\n\n"));
     }
     if prompts.len() > 1 {
-        b.push_str(&format!("## {bg_prefix}之後的追加指示{bg_suffix}\n"));
+        b.push_str(&format!("## {bg_prefix}Follow-up instructions\n"));
         for p in prompts.iter().skip(1).rev().take(5).rev() {
             let collapsed = p.replace('\n', " ");
             let capped = truncate_utf8(&collapsed, MAX_FOLLOWUP_BYTES);
@@ -197,30 +189,30 @@ pub(crate) fn build_handoff_brief(
         b.push('\n');
     }
     if !tasks.is_empty() {
-        b.push_str(&format!("## {bg_prefix}指派給它的任務{bg_suffix}\n"));
+        b.push_str(&format!("## {bg_prefix}Its assigned tasks\n"));
         for t in tasks {
             let detail = if t.detail.is_empty() {
                 String::new()
             } else {
-                format!("：{}", truncate_utf8(&t.detail, MAX_TASK_DETAIL_BYTES))
+                format!(": {}", truncate_utf8(&t.detail, MAX_TASK_DETAIL_BYTES))
             };
             b.push_str(&format!("- [{:?}] {}{}\n", t.status, t.title, detail));
         }
         b.push('\n');
     }
     if !created_open_tasks.is_empty() {
-        b.push_str(&format!("## {bg_prefix}它建立的未完成任務{bg_suffix}\n"));
+        b.push_str(&format!("## {bg_prefix}Open tasks it created\n"));
         for t in created_open_tasks {
             let assignee_note = t
                 .assignee
                 .as_deref()
-                .map(|a| format!(" (指派給 {a})"))
+                .map(|a| format!(" (assigned to {a})"))
                 .unwrap_or_default();
             let detail = if t.detail.is_empty() {
                 String::new()
             } else {
                 format!(
-                    "：{}",
+                    ": {}",
                     truncate_utf8(&t.detail, MAX_CREATED_TASK_DETAIL_BYTES)
                 )
             };
@@ -232,24 +224,20 @@ pub(crate) fn build_handoff_brief(
         b.push('\n');
     }
     if let Some(n) = &s.status_note {
-        b.push_str(&format!(
-            "## {bg_prefix}它最後回報的狀態{bg_suffix}\n{n}\n\n"
-        ));
+        b.push_str(&format!("## {bg_prefix}Its last reported status\n{n}\n\n"));
     }
     if !unread.is_empty() {
-        b.push_str(&format!(
-            "## {bg_prefix}它收件匣裡尚未讀取的訊息{bg_suffix}\n"
-        ));
+        b.push_str(&format!("## {bg_prefix}Unread messages in its inbox\n"));
         let mut unread_bytes: usize = 0;
         let mut truncated_unread: usize = 0;
         for (idx, m) in unread.iter().enumerate() {
             let to = match &m.to {
-                Target::Direct(_) => "直接",
-                Target::Broadcast => "廣播",
-                Target::Channel(_) => "頻道",
+                Target::Direct(_) => "direct",
+                Target::Broadcast => "broadcast",
+                Target::Channel(_) => "channel",
             };
             let entry = format!(
-                "- 來自 {} ({}，{})：{}\n",
+                "- from {} ({}, {}): {}\n",
                 m.from,
                 to,
                 m.kind.id(),
@@ -269,21 +257,21 @@ pub(crate) fn build_handoff_brief(
         }
         if truncated_unread > 0 {
             b.push_str(&format!(
-                "… (尚有 {truncated_unread} 則或部分未讀訊息已截斷，請用 ertangle_inbox 查看)\n"
+                "… ({truncated_unread} unread message(s) truncated or omitted; see ertangle_inbox)\n"
             ));
         }
-        b.push_str("需要回覆時用 ertangle_send；之後送給舊 session 的訊息會自動轉給你。\n\n");
+        b.push_str("Reply with ertangle_send when needed; messages sent to the old session are forwarded to you.\n\n");
     }
     if let Some(n) = note.filter(|n| !n.trim().is_empty()) {
-        b.push_str(&format!("## 補充說明\n{n}\n\n"));
+        b.push_str(&format!("## Additional notes\n{n}\n\n"));
     }
     b.push_str(&format!(
-        "## {bg_prefix}工作目錄現況{bg_suffix}\n路徑：{}{}\n{git_summary}\n注意：未 commit 的變更已由 ertangle 自動 commit 到這個分支，可能是做到一半的狀態。\n\n",
+        "## {bg_prefix}Working directory\nPath: {}{}\n{git_summary}\nNote: ertangle auto-committed uncommitted changes to this branch, so it may be half-finished.\n\n",
         s.cwd,
-        s.branch.as_deref().map(|b| format!("(分支 {b})")).unwrap_or_default()
+        s.branch.as_deref().map(|b| format!(" (branch {b})")).unwrap_or_default()
     ));
     if let Some(cp) = state.checkpoints.get(&s.id).filter(|c| !c.is_empty()) {
-        b.push_str(&format!("## {bg_prefix}Structured Checkpoint{bg_suffix}\n"));
+        b.push_str(&format!("## {bg_prefix}Structured Checkpoint\n"));
         if !cp.verified_facts.is_empty() {
             b.push_str("Verified facts:\n");
             for f in &cp.verified_facts {
@@ -310,7 +298,7 @@ pub(crate) fn build_handoff_brief(
     }
     if !tail_rev.is_empty() {
         b.push_str(&format!(
-            "## {bg_prefix}它最後的輸出 (最近幾十行){bg_suffix}\n```\n"
+            "## {bg_prefix}Its last output (recent lines)\n```\n"
         ));
         if tail_dropped {
             b.push_str("… (truncated)\n");
@@ -388,7 +376,7 @@ mod tests {
             &[],
         );
         assert!(
-            b.contains("## 原始任務\n實作 EU 郵遞區號驗證\n含單元測試"),
+            b.contains("## Original task\n實作 EU 郵遞區號驗證\n含單元測試"),
             "{b}"
         );
         assert!(b.contains("順便更新文件"));
@@ -403,11 +391,17 @@ mod tests {
         let t = st.transcripts.entry("s1".into()).or_default();
         t.push_back("» [coord/a] 實作 T49".into());
         t.push_back("  照票上的步驟".into());
-        t.push_back("» [ertangle] [ertangle 未讀訊息提醒] 你忙碌時收到 1 則訊息".into());
+        t.push_back(
+            "» [ertangle] [ertangle unread reminder] 1 message(s) arrived while you were busy"
+                .into(),
+        );
         t.push_back("  請呼叫 ertangle_inbox 查看".into());
         let s = sess();
         let b = build_handoff_brief(&st, &s, "", None, &[], &s.role, s.parent.as_deref(), &[]);
-        assert!(b.contains("## 原始任務\n實作 T49\n照票上的步驟"), "{b}");
+        assert!(
+            b.contains("## Original task\n實作 T49\n照票上的步驟"),
+            "{b}"
+        );
         assert!(!b.contains("照票上的步驟\n請呼叫"), "{b}");
         assert!(!b.contains("## 後續指示"), "{b}");
     }
@@ -440,13 +434,13 @@ mod tests {
         let st = State::new();
         let s = sess();
         let b = build_handoff_brief(&st, &s, "", None, &[msg], &s.role, s.parent.as_deref(), &[]);
-        assert!(b.contains("尚未讀取的訊息"), "{b}");
+        assert!(b.contains("Unread messages in its inbox"), "{b}");
         assert!(
             b.contains("ses_other") && b.contains("超限時佇列怎麼處理？"),
             "{b}"
         );
         let none = build_handoff_brief(&st, &s, "", None, &[], &s.role, s.parent.as_deref(), &[]);
-        assert!(!none.contains("尚未讀取的訊息"));
+        assert!(!none.contains("Unread messages in its inbox"));
     }
 
     #[test]
@@ -468,9 +462,8 @@ mod tests {
         assert!(
             b.contains("Your role changed from worker to coordinator; you now report to the user")
         );
-        assert!(b.contains("你的角色已由 worker 變更為 coordinator；你現在向使用者回報"));
-        assert!(b.contains("## 背景資訊：原始任務 (Background)"));
-        assert!(b.contains("## 背景資訊：工作目錄現況 (Background)"));
+        assert!(b.contains("## Background: Original task"));
+        assert!(b.contains("## Background: Working directory"));
     }
 
     #[test]
@@ -540,12 +533,12 @@ mod tests {
         let s = sess();
         let b = build_handoff_brief(&st, &s, "", None, &[], &s.role, s.parent.as_deref(), &[]);
         assert!(
-            b.contains("## 指派給它的任務\n- [Doing] Assigned and created"),
+            b.contains("## Its assigned tasks\n- [Doing] Assigned and created"),
             "{b}"
         );
         assert!(
             b.contains(
-                "## 它建立的未完成任務\n- [Doing] Delegated open task (t2) (指派給 w1)：check logs"
+                "## Open tasks it created\n- [Doing] Delegated open task (t2) (assigned to w1): check logs"
             ),
             "{b}"
         );

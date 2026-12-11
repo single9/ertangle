@@ -422,12 +422,12 @@ fn delegate_conflict(
         .join("\n");
     let mut prompt = match strategy {
         MergeStrategy::Rebase => format!(
-            "[ertangle 衝突解決通知]\n在嘗試將分支「{branch}」rebase 至主分支「{target}」時發生 Git 衝突。\n已在你的工作目錄保留合併衝突標記。\n\n衝突檔案：\n{conflict_list}\n\n請執行以下步驟解決衝突：\n1. 檢視衝突檔案中的衝突標記 (<<<<<<<, =======, >>>>>>>)，根據上下文保留正確修改。\n2. 解決衝突後，使用 git add 標記已解決，並執行專案測試確保功能正常。\n3. 確認完成後執行 git rebase --continue 完成 rebase，並透過 ertangle_status 回報進度。",
+            "[ertangle merge conflict]\nRebasing branch `{branch}` onto `{target}` hit Git conflicts. Conflict markers are left in your working directory.\n\nConflicted files:\n{conflict_list}\n\nResolve them:\n1. Inspect the conflict markers (<<<<<<<, =======, >>>>>>>) and keep the correct changes.\n2. `git add` the resolved files and run the project tests.\n3. Run `git rebase --continue`, then report with ertangle_status.",
             branch = conflict.branch,
             target = conflict.target,
         ),
         _ => format!(
-            "[ertangle 衝突解決通知]\n在嘗試將分支「{branch}」合併至主分支「{target}」時發生 Git 合併衝突。\n已在你的工作目錄保留合併衝突標記。\n\n衝突檔案：\n{conflict_list}\n\n請執行以下步驟解決衝突：\n1. 檢視衝突檔案中的衝突標記 (<<<<<<<, =======, >>>>>>>)，根據上下文保留正確修改。\n2. 解決衝突後，執行專案的測試與檢查以確保功能正常。\n3. 確認完成後進行 commit，並透過 ertangle_status 回報進度。",
+            "[ertangle merge conflict]\nMerging branch `{branch}` into `{target}` hit Git conflicts. Conflict markers are left in your working directory.\n\nConflicted files:\n{conflict_list}\n\nResolve them:\n1. Inspect the conflict markers (<<<<<<<, =======, >>>>>>>) and keep the correct changes.\n2. Run the project tests and checks.\n3. Commit, then report with ertangle_status.",
             branch = conflict.branch,
             target = conflict.target,
         ),
@@ -439,7 +439,7 @@ fn delegate_conflict(
     if let Some(to) = &requester {
         let task_id = conflict_task_id(shared, &s.id);
         prompt.push_str(&format!(
-            "\n4. commit 完成後，用 ertangle_send (to=\"{to}\"，或 `ertangle send {to}`) 傳送 `TASK_DONE {task_id} conflicts resolved`，然後結束本回合。"
+            "\n4. After committing, send `TASK_DONE {task_id} conflicts resolved` with ertangle_send (to=\"{to}\", or `ertangle send {to}`), then end your turn."
         ));
     }
 
@@ -605,7 +605,7 @@ pub(crate) fn handle_comment(
     if let Some((target_id, ctl)) = shared.control(&sid) {
         shared.wake_if_sleeping(&target_id, &ctl);
         let prompt = format!(
-            "[ertangle 程式碼審查註解]\n位置：{location}\n意見：{comment}\n請針對上述位置與審查意見修正程式碼。"
+            "[ertangle code review comment]\nLocation: {location}\nComment: {comment}\nFix the code at that location accordingly."
         );
         // Ignore if target session has exited or cannot receive input
         let _ = ctl.send_input(&prompt);

@@ -196,7 +196,7 @@ fn spawn_prompt_output_shutdown() {
     assert_eq!(new.cwd, old.cwd);
     let echoed = state.transcripts[&new.id]
         .iter()
-        .any(|l| l.contains("接手"));
+        .any(|l| l.contains("taking over"));
     assert!(echoed, "新 session 的第一個 prompt 應是交接簡報");
 
     // T33: MCP secret masking: a message containing an API key sent via `ertangle_send` is masked to `<REDACTED>` when read back via `ertangle_inbox` / `ertangle_wait`.

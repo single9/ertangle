@@ -19,13 +19,13 @@ pub(super) static TASK_OPS: Mutex<()> = Mutex::new(());
 /// Body of an assignment message. Includes prerequisite titles and assignees when present so the assignee knows whom to ask.
 fn assignment_body(state: &State, task: &Task) -> String {
     let mut body = format!(
-        "[ertangle 任務指派 id={}]\n標題：{}\n狀態：{}\n指派者：{}\n說明：{}\n",
+        "[ertangle task assigned id={}]\nTitle: {}\nStatus: {}\nAssigned by: {}\nDetail: {}\n",
         task.id,
         task.title,
         task.status.id(),
         task.created_by.as_deref().unwrap_or("human"),
         if task.detail.is_empty() {
-            "(無)"
+            "(none)"
         } else {
             &task.detail
         }
@@ -36,7 +36,7 @@ fn assignment_body(state: &State, task: &Task) -> String {
         .filter_map(|id| state.tasks.get(id))
         .collect();
     if !deps.is_empty() {
-        body.push_str("前置任務：\n");
+        body.push_str("Prerequisites:\n");
         for d in deps {
             let owner = d
                 .assignee
@@ -45,9 +45,9 @@ fn assignment_body(state: &State, task: &Task) -> String {
                     Some(s) => s.label.clone(),
                     None => a.clone(),
                 })
-                .unwrap_or_else(|| "無負責人".into());
+                .unwrap_or_else(|| "unassigned".into());
             body.push_str(&format!(
-                "- {}「{}」({}，負責人：{owner})\n",
+                "- {} \"{}\" ({}, owner: {owner})\n",
                 d.id,
                 d.title,
                 d.status.id()
@@ -56,7 +56,7 @@ fn assignment_body(state: &State, task: &Task) -> String {
         body.push('\n');
     }
     if let Some(c) = task.contract.as_ref().filter(|c| !c.is_empty()) {
-        body.push_str("完成契約 (Task Contract)：\n");
+        body.push_str("Task contract:\n");
         if !c.allowed_paths.is_empty() {
             body.push_str(&format!(
                 "- allowed_paths: {}\n",

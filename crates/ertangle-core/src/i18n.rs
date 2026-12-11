@@ -8,6 +8,7 @@
 //! so switching languages requires registering all crates that call `tr!`; see [`DOMAINS`].
 
 use std::borrow::Cow;
+use std::cell::Cell;
 
 #[doc(hidden)]
 pub use tr as __tr;
@@ -83,13 +84,6 @@ impl Language {
             Language::En => "en",
         }
     }
-
-    fn po(self) -> Option<&'static str> {
-        match self {
-            Language::ZhTw => None,
-            Language::En => Some(EN_PO),
-        }
-    }
 }
 
 /// Resolve language: config value (`auto` or blank treated as unset) -> `LC_ALL`/`LC_MESSAGES`/`LANG` -> Traditional Chinese.
@@ -120,31 +114,62 @@ pub fn current() -> Language {
     }
 }
 
+thread_local! {
+    /// Language forced on this thread, overriding the UI language.
+    static OVERRIDE: Cell<Option<Language>> = const { Cell::new(None) };
+}
+
+/// Restores the previous override when dropped.
+#[must_use]
+pub struct LanguageScope(Option<Language>);
+
+impl Drop for LanguageScope {
+    fn drop(&mut self) {
+        OVERRIDE.set(self.0);
+    }
+}
+
+fn scope(lang: Option<Language>) -> LanguageScope {
+    LanguageScope(OVERRIDE.replace(lang))
+}
+
+/// Makes `tr!` on this thread answer in English, for text an agent reads.
+pub fn agent_scope() -> LanguageScope {
+    // Without the catalog the text stays in the source language, which is all that can be done.
+    let _ = install();
+    scope(Some(Language::En))
+}
+
+/// Back to the UI language inside an [`agent_scope`], for text a human reads.
+pub fn ui_scope() -> LanguageScope {
+    scope(None)
+}
+
+/// Registers the translators once; which language they answer in is decided per call.
+fn install() -> Result<(), String> {
+    static INSTALLED: OnceLock<Result<(), String>> = OnceLock::new();
+    INSTALLED
+        .get_or_init(|| {
+            let catalog = catalog()?;
+            for d in DOMAINS {
+                tr::internal::set_translator(d, Switched(Shared(catalog.clone())));
+            }
+            Ok(())
+        })
+        .clone()
+}
+
 /// Switch UI language; takes effect immediately for all subsequent `tr!` calls. Keeps original text and returns an error if parsing fails.
 pub fn set_language(lang: Language) -> Result<(), String> {
-    let Some(src) = lang.po() else {
-        for d in DOMAINS {
-            tr::internal::unset_translator(d);
-        }
-        CURRENT.store(0, Ordering::Relaxed);
-        return Ok(());
-    };
-    let catalog = catalog(lang, src)?;
-    for d in DOMAINS {
-        tr::internal::set_translator(d, Shared(catalog.clone()));
-    }
+    install()?;
     CURRENT.store(lang as u8, Ordering::Relaxed);
     Ok(())
 }
 
-/// Parse each translation catalog only once.
-fn catalog(lang: Language, src: &'static str) -> Result<Arc<Catalog>, String> {
+/// Parse the English catalog (Traditional Chinese needs none) only once.
+fn catalog() -> Result<Arc<Catalog>, String> {
     static EN: OnceLock<Result<Arc<Catalog>, String>> = OnceLock::new();
-    let cell = match lang {
-        Language::En => &EN,
-        Language::ZhTw => return Err("繁體中文沒有翻譯檔".to_string()),
-    };
-    cell.get_or_init(|| Catalog::parse(src).map(Arc::new))
+    EN.get_or_init(|| Catalog::parse(EN_PO).map(Arc::new))
         .clone()
 }
 
@@ -211,6 +236,39 @@ impl tr::Translator for Shared {
     }
 }
 
+/// Answers in the thread's override or else the UI language.
+struct Switched(Shared);
+
+impl Switched {
+    fn english(&self) -> bool {
+        OVERRIDE.get().unwrap_or_else(current) == Language::En
+    }
+}
+
+impl tr::Translator for Switched {
+    fn translate<'a>(&'a self, string: &'a str, context: Option<&'a str>) -> Cow<'a, str> {
+        if self.english() {
+            self.0.translate(string, context)
+        } else {
+            Cow::Borrowed(string)
+        }
+    }
+
+    fn ntranslate<'a>(
+        &'a self,
+        n: u64,
+        singular: &'a str,
+        plural: &'a str,
+        context: Option<&'a str>,
+    ) -> Cow<'a, str> {
+        if self.english() {
+            self.0.ntranslate(n, singular, plural, context)
+        } else {
+            Cow::Borrowed(if n == 1 { singular } else { plural })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,8 +308,23 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_scope_is_english_on_its_own_thread_only() {
+        let say = || tr::tr!("已建立任務 {id}", id = 1);
+        let zh = say();
+        {
+            let _agent = agent_scope();
+            assert_eq!(say(), "Created task 1");
+            let ui = ui_scope();
+            assert_eq!(say(), zh);
+            drop(ui);
+            assert_eq!(std::thread::spawn(say).join().unwrap(), zh);
+        }
+        assert_eq!(say(), zh);
+    }
+
+    #[test]
     fn embedded_po_parses() {
-        assert!(catalog(Language::En, EN_PO).is_ok());
+        assert!(catalog().is_ok());
     }
 
     #[test]

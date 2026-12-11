@@ -1681,6 +1681,10 @@ msgstr "`{target}` not found; install it or use --transport pty"
 msgid "自訂 agent 沒有原生結構化協定，請用 --transport pty"
 msgstr "Custom agents have no native structured protocol; use --transport pty"
 
+#: crates/ertangle-core/src/i18n.rs crates/ertangle-daemon/src/handlers/task.rs
+msgid "已建立任務 {id}"
+msgstr "Created task {id}"
+
 #: crates/ertangle-core/src/lib.rs
 msgid "額度用完：{d} (可用 handoff 交接)"
 msgstr "Quota exhausted: {d} (use handoff to hand off)"
@@ -1879,10 +1883,6 @@ msgstr "Channel name cannot be empty"
 #: crates/ertangle-daemon/src/bus.rs
 msgid "目前專案 {proj} 無任何活躍 session 訂閱 #{channel}，不會喚醒收件者"
 msgstr "No active session in project {proj} subscribes to #{channel}; no recipients will be woken"
-
-#: crates/ertangle-daemon/src/bus.rs
-msgid "連續多次等待逾時且無新訊息；請結束回合進入 Idle，待對方送出訊息時 daemon 會自動喚醒 (0 token 成本)"
-msgstr "Multiple consecutive wait timeouts with no new messages; end your turn (Idle) so the daemon wakes you automatically when a peer sends a message (0 token cost)"
 
 #: crates/ertangle-daemon/src/bus.rs
 msgid "找不到 session {sid}"
@@ -2539,10 +2539,6 @@ msgstr "Shared artifact {id}"
 #: crates/ertangle-daemon/src/handlers/task.rs
 msgid "找不到前置任務：{list}"
 msgstr "Prerequisite task(s) not found: {list}"
-
-#: crates/ertangle-daemon/src/handlers/task.rs
-msgid "已建立任務 {id}"
-msgstr "Created task {id}"
 
 #. Still waiting on prerequisites: skip notifying assignee now; `unblock_dependents` will notify once dependencies finish.
 #: crates/ertangle-daemon/src/handlers/task.rs
@@ -7563,6 +7559,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "連續多次等待逾時且無新訊息；請結束回合進入 Idle，待對方送出訊息時 daemon 會自動喚醒 (0 token 成本)"
+#~ msgstr "Multiple consecutive wait timeouts with no new messages; end your turn (Idle) so the daemon wakes you automatically when a peer sends a message (0 token cost)"
 
 #~ msgid ""
 #~ "主機「{host}」要求啟動 worker，但專案名稱「{name}」對應到多個候選專案。\n"

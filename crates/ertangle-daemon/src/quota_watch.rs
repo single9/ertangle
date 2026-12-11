@@ -519,7 +519,7 @@ impl Shared {
                 kind,
                 model,
                 None,
-                Some("自動交接：原 agent 額度用完".into()),
+                Some("auto handoff: the previous agent ran out of quota".into()),
                 None,
                 None,
                 false,

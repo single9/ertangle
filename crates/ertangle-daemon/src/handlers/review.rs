@@ -215,13 +215,13 @@ pub(super) fn on_task_review(shared: &Arc<Shared>, task: &Task) {
         .as_ref()
         .map(|s| s.label.clone())
         .or_else(|| task.assignee.clone())
-        .unwrap_or_else(|| "未知".into());
+        .unwrap_or_else(|| "unknown".into());
     let branch = worker
         .as_ref()
         .and_then(|s| s.branch.clone())
-        .unwrap_or_else(|| "未知".into());
+        .unwrap_or_else(|| "unknown".into());
     let header = format!(
-        "[ertangle 審查請求 id={id}]\n任務：{title}\n負責 Worker：{worker_label}\n分支：{branch}\n狀態：review",
+        "[ertangle review request id={id}]\nTask: {title}\nWorker: {worker_label}\nBranch: {branch}\nStatus: review",
         id = task.id,
         title = task.title,
     );
@@ -767,7 +767,7 @@ pub(crate) fn on_turn_with_diff(shared: &Arc<Shared>, sid: &SessionId) {
         }
     }
     let header = format!(
-        "[ertangle 審查請求 session={sid}]\nSession：{label}\nAdvisory review of the current changes.",
+        "[ertangle review request session={sid}]\nSession: {label}\nAdvisory review of the current changes.",
         label = s.label
     );
     let prompt = review_prompt(

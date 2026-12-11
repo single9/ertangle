@@ -805,23 +805,30 @@ impl Shared {
             entry.reason = Some(clip_reason(reason));
         }
         self.audit(entry);
-        let body = match outcome {
-            Ok(refname) => tr!(
-                "跨主機傳輸完成 {id}: 分支 {branch} 已送達 {host} ({refname})",
-                id = id,
-                branch = branch,
-                host = host,
-                refname = refname
+        // The progress line is for the human watching; the message goes into an agent's chat.
+        let (shown, body) = match outcome {
+            Ok(refname) => (
+                tr!(
+                    "跨主機傳輸完成 {id}: 分支 {branch} 已送達 {host} ({refname})",
+                    id = id,
+                    branch = branch,
+                    host = host,
+                    refname = refname
+                ),
+                format!("Cross-host transfer {id} done: branch {branch} delivered to {host} ({refname})"),
             ),
-            Err(reason) => tr!(
-                "跨主機傳輸失敗 {id}: 分支 {branch} → {host}: {reason} (可用 xfer_resume 接續)",
-                id = id,
-                branch = branch,
-                host = host,
-                reason = reason
+            Err(reason) => (
+                tr!(
+                    "跨主機傳輸失敗 {id}: 分支 {branch} → {host}: {reason} (可用 xfer_resume 接續)",
+                    id = id,
+                    branch = branch,
+                    host = host,
+                    reason = reason
+                ),
+                format!("Cross-host transfer {id} failed: branch {branch} → {host}: {reason} (resume with xfer_resume)"),
             ),
         };
-        self.xfer_broadcast(body.clone());
+        self.xfer_broadcast(shown);
         let to = notify.map_or(Target::Broadcast, Target::Direct);
         if let Err(e) = self.deliver_message_inner(
             Some(crate::xhost::XHOST_SYSTEM_SENDER.to_string()),

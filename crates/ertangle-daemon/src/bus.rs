@@ -484,14 +484,14 @@ impl Shared {
             self.wake_if_sleeping(&sid, &ctl);
             let reply_hint = match &message.to {
                 Target::Direct(_) => format!(
-                    "請處理並使用 ertangle_send (或 `ertangle send --to {}`)回覆。",
+                    "Handle it and reply with ertangle_send (or `ertangle send --to {}`).",
                     message.from
                 ),
-                _ => "請處理；可先呼叫 ertangle_inbox 查看完整收件匣，再用 ertangle_send 回覆。"
+                _ => "Handle it; call ertangle_inbox for the full inbox, then reply with ertangle_send."
                     .to_string(),
             };
             let nudge = format!(
-                "[ertangle 匯流排訊息 {proj_tag}id={} 來自 {} ({})]: {}\n{reply_hint}",
+                "[ertangle bus message {proj_tag}id={} from {} ({})]: {}\n{reply_hint}",
                 message.id,
                 message.from,
                 message.kind.id(),
@@ -592,7 +592,7 @@ fn resolve_direct_delivery(
                 .get(&succ)
                 .map(|s| s.label.clone())
                 .unwrap_or_else(|| succ.clone());
-            *body = format!("(原收件者 {t}，已交接)\n{body}");
+            *body = format!("(originally to {t}, handed off)\n{body}");
             route_notes.push(tr!(
                 "收件者 {t} 已交接，訊息改投給接手的 {succ_label} ({succ})",
                 t = t,
@@ -718,13 +718,13 @@ impl Shared {
                         .then(|| inner.state.infer_sender_project(&m.from))
                         .flatten();
                     let badge = cross_project_badge(sender_proj, recipient_proj.as_deref());
-                    format!("{badge}id={} 來自 {} ({})", m.id, m.from, m.kind.id())
+                    format!("{badge}id={} from {} ({})", m.id, m.from, m.kind.id())
                 })
                 .collect();
             let text = format!(
-                "[ertangle 未讀訊息提醒] 你忙碌或休眠時收到 {} 則訊息：{}。\n請呼叫 ertangle_inbox 查看 (僅在需要時以 ertangle_send 回覆；收到 ACK / ANSWER / TASK_DONE 不需回覆，亦不需向使用者重複說明規則)。",
+                "[ertangle unread reminder] {} message(s) arrived while you were busy or asleep: {}.\nRead them with ertangle_inbox (reply with ertangle_send only if needed; ACK / ANSWER / TASK_DONE need no reply, and do not explain this rule to the user).",
                 unread.len(),
-                list.join("；"),
+                list.join("; "),
             );
             (ids, text)
         };
@@ -799,9 +799,8 @@ impl Shared {
                 .unwrap_or(0)
                 >= MAX_CONSECUTIVE_WAIT_TIMEOUTS
             {
-                let err_frame = Frame::error(tr!(
-                    "連續多次等待逾時且無新訊息；請結束回合進入 Idle，待對方送出訊息時 daemon 會自動喚醒 (0 token 成本)"
-                ));
+                let err_frame = Frame::error("Several waits in a row timed out with no new message; end your turn (Idle) and the daemon wakes you when one arrives (0 token cost)."
+                );
                 // Client may have disconnected before reading the reply.
                 let _ = reply.send(err_frame);
                 return;

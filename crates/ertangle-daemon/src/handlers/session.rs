@@ -430,6 +430,8 @@ pub(crate) fn handle_spawn_with(
     if let Some(pid) = &parent {
         if spawn.inherit_from.is_none() {
             let pol = &cfg.agent_spawn;
+            // The confirmation is read by a human even when an agent asked for the spawn.
+            let ui = ertangle_core::i18n::ui_scope();
             let check = pol.check(resolved.model.as_deref(), resolved.effort.as_deref());
             let exceeds = !matches!(check, config::SpawnCheck::Fine);
             let must_ask = pol.confirm() == "always" || (pol.confirm() == "costly" && exceeds);
@@ -454,6 +456,7 @@ pub(crate) fn handle_spawn_with(
                         .collect::<String>(),
                 );
                 let d = ask_user(shared, pid, tr!("建立子 agent"), detail, false);
+                drop(ui);
                 if d == Decision::Deny {
                     let _ = reply.send(Frame::error(tr!(
                         "使用者拒絕 (或逾時未回應)建立這個 session；請改用較便宜的 model／較低的 effort，或請使用者自己建立"
@@ -1855,7 +1858,7 @@ pub(crate) fn handle_handoff(
     let mut git_note = String::new();
     if src.branch.is_some() && wt.is_dir() {
         if let Err(e) = crate::git::auto_commit_worktree(wt, &src.label) {
-            git_note = format!("(自動 commit 失敗：{e})\n");
+            git_note = format!("(auto-commit failed: {e})\n");
         }
     }
     let (_, status) = crate::git::git_status_summary(wt);
@@ -1867,7 +1870,9 @@ pub(crate) fn handle_handoff(
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default();
-    let git_summary = format!("{git_note}工作區狀態：{status}\n最近的 commit：\n{log}\n最後一個 commit 的變更：\n{stat}\n");
+    let git_summary = format!(
+        "{git_note}Working tree: {status}\nRecent commits:\n{log}\nLast commit changes:\n{stat}\n"
+    );
     let brief = {
         let inner = lock(&shared.inner);
         let after = inner.state.inbox_cursors.get(&sid).cloned();
