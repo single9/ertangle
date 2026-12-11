@@ -1,6 +1,6 @@
 # T184: Remove legacy and restricted cross-host paths
 
-Status: ready-for-agent
+Status: done
 
 Priority: P1 / Scope: `crates/ertangle-daemon/src/xhost*.rs`, `noise.rs`, `client.rs`, `xfer*.rs`, `config.rs`, protocol, CLI, TUI, tests / Depends on: T183
 

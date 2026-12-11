@@ -236,7 +236,7 @@ Configure `[remotes.<name>]` in the global `config.toml`, or run `ertangle --rem
 
 - In TUI `:remotes`, press `a` to add a remote: `Enter` keeps it for this run only, `Ctrl+S` writes it to the global `config.toml`. Press `x` to remove a saved remote.
 - A pasted token is stored in `~/.config/ertangle/tokens/<name>.token` (mode 0600); the config records only the `token_file` path.
-- The multi-host sidebar applies a project × host filter and groups the same logical project across hosts (via `project_map`, falling back to the directory name). Filter hosts with `H` or `:host <target|all>`.
+- The multi-host sidebar applies a project × host filter and groups the same logical project across hosts (by directory name). Filter hosts with `H` or `:host <target|all>`.
 
 | `[remotes.<name>]` key | Default | Meaning |
 | --- | --- | --- |
@@ -264,23 +264,16 @@ One pairing works in both directions: each machine saves the other, so either si
 - The access rules are the same as for a direct connection, and revoking or forgetting on either side closes the connection.
 - If either machine runs a version without this, only A can reach B and the pairing result says so.
 
-Full control is on by default and applies both ways (turn it off on either machine before pairing to withhold it from the other): you can drive the other host from the TUI, and cross-host spawns no longer ask for consent (`bypass` is still refused and `max_spawn_permission` still applies). With it off, the paired key can only relay messages, transfer branches and request spawns.
-
-- All new pairings: `ertangle xhost full-control on|off`, `:xhost full-control on|off`, or the Cross-host section in Settings.
-- One host: `ertangle xhost peer <host> full-control on|off`, or `f` in the Inbound tab of `:remotes`.
-
-No daemon restart is needed; withdrawing full control drops that host's connections at once.
+Every paired host may send messages, transfer branches and start workers here, and you can drive its sessions from the TUI. `bypass` is always refused, and remote workers never run above `auto` permission. Pair only with machines you trust, and revoke a host at any time (see below).
 
 | Key (`[cross_host]`, global only) | Default | Meaning |
 | --- | --- | --- |
-| `pair_full_control` | `true` | Whether newly paired hosts get full control |
 | `allow_unauthenticated_pairing` | `true` | Whether pairing requests are accepted (only reachable while remote listening is on) |
-| `peers.<host>.full_control` | set from `pair_full_control` at pairing | Full control for one host |
 
 > [!WARNING]
-> Full control equals `remote.token`. Pair only with machines you trust, and keep transport encryption on.
+> A paired host has the same reach as `remote.token`. Pair only with machines you trust.
 
-Hosts paired with an older version stay relay-only. Pairing a host again clears its revoked state.
+Pairing a host again clears its revoked state.
 
 ### Phone / Web Pairing
 
@@ -305,57 +298,31 @@ Paired devices have full control and the Web version speaks unencrypted HTTP, so
 Remote TCP connections are encrypted with the [Noise Protocol](https://noiseprotocol.org/) by default; you normally do nothing.
 
 - Show this host's public key: `ertangle xhost status`.
-- Only to talk to an older daemon without encryption, run `ertangle xhost encryption allow`; switch back with `ertangle xhost encryption require`. The Cross-host section in Settings has the same toggle.
 
-| Key (`[remote]`, global only) | Default | Meaning |
-| --- | --- | --- |
-| `require_encryption` | `true` | Refuse plaintext connections, inbound and outbound |
+Hosts always talk over Noise; a plaintext connection is refused, and the shared `remote.token` is only a login for your own TUI / Web clients, never a host identity.
 
 **Host names**: a paired host is identified by its key, so renaming a machine does not break the pairing. The name you see is a local alias chosen at pairing time (the name you typed, or the one the other host announced, with `-2` and so on added if another host already has it). The host list shows the announced name when it differs; rename the alias with `ertangle xhost rename <old> <new>`, `:xhost rename`, or `n` in the Inbound tab of `:remotes`.
 
-**Pinned key**: pairing makes each side remember the other's public key, and afterwards only a host holding that key is accepted. Hosts paired with an older version pin their key on the first encrypted connection. A pinned key is never overwritten automatically; if the other host's key changes (for example its state directory was wiped), connections fail and you must pair again. A host with a pinned key also cannot connect with its token alone.
+**Pinned key**: pairing makes each side remember the other's public key, and afterwards only a host holding that key is accepted. A pinned key is never overwritten automatically; if the other host's key changes (for example its state directory was wiped), connections fail and you must pair again. A host can only connect with its pinned key; the token alone is not enough.
 
 Caveats:
 
-- With `require_encryption = false`, a peer with no pinned key that answers in plaintext is sent the token in plaintext, and anyone on the path can fake that answer. Set it back to `true` once every host is upgraded.
 - The Web version and the local Unix socket are not encrypted.
 - Encryption does not hide that a connection exists, its timing or traffic volume.
 
 ### Remote Spawn & Permissions
 
-The receiving side denies cross-host access by default. On the receiver (B) run:
+Only hosts paired with this machine can reach it. The sender (A) starts a worker on B with `ertangle_spawn` or `ertangle spawn --project project@host`. `@host` (no project) targets the project on that host with the same name as your current project.
 
-```bash
-ertangle xhost allow [path] --spawn   # Allow a project (default: current git root) and turn on remote spawn
-ertangle xhost perm ask               # Optional: limit remote workers' permission (ask or auto)
-```
-
-The TUI equivalents are `:xhost allow`, `:xhost spawn on|off` and `:xhost perm`. The sender (A) starts a worker with `ertangle_spawn` or `ertangle spawn --project project@host`. `@host` (no project) targets the project on that host with the same name as your current project; a `project_map` entry for your project takes precedence.
+B is never asked to approve a spawn. When a remote worker starts, B's TUI shows "<host> started <label> in <project>" and the audit log keeps the entry. Workers run at most at `auto` permission (`bypass` is always refused), and agent CLI arguments and `inherit_from` sent by the other host are ignored.
 
 You can end a worker you spawned on another host with `ertangle kill <id>`; a host can only kill the workers it spawned itself. A killed worker can still be reviewed with `ertangle_diff` / `ertangle_merge`; `ertangle rm <id>` stops tracking it.
 
-When a relay-only paired host spawns into a project that is not allowed (or while remote spawn is off), B asks: allow once, always allow this project, or deny; no answer means refused. Full-control hosts are not asked.
+How B finds the project, by the name the sender gave:
 
-When B cannot tell which project the sender means, it asks B's user (full-control hosts included):
-
-- **Inexact name**: if only similarly named projects are found, B lists the candidates plus "reject" and never picks one on its own.
-- **Missing project**: if the sender asked for its own current project and that project has a git `origin` remote, B asks whether to clone it into `<clone_dir>/<project name>`. On approval B runs `git clone`, adds the directory to `allow_projects` and starts the worker; `allow_spawn` is not turned on. Credentials and query parameters in the URL are never sent, so B needs its own git access (no password prompt appears). An existing target directory is reported as an error and never overwritten.
-
-| Key (`[cross_host]`, global only) | Default | Meaning |
-| --- | --- | --- |
-| `allow_projects` | `[]` | Project roots that may receive cross-host messages, transfers and spawns |
-| `allow_spawn` | `false` | Whether remote hosts may start workers |
-| `max_spawn_permission` | `"auto"` | Highest permission for remote workers (`bypass` is always refused) |
-| `project_map` | `{}` | Where a local project (root path or name) lives on each host |
-| `clone_dir` | `~/ertangle-projects` | Parent directory for missing projects you agree to clone |
-
-```toml
-[cross_host]
-allow_projects = ["/srv/api"]
-
-[cross_host.project_map.api]
-gpu = "/srv/api"
-```
+- **Exact name**: B uses that project.
+- **Similar names only**: B asks its user to pick one of the candidates (or reject); it never chooses on its own, and no answer means refused.
+- **No match**: the sender gets an error suggesting `scratch@host`, which needs no project.
 
 ### Messaging remote workers
 
@@ -363,7 +330,7 @@ A worker started on another host (scratch included) remembers the session that s
 
 The other direction works the same way: the spawner sends to the worker's session id, label or `label@host` with `ertangle_send`, with no project to name.
 
-For a report to arrive, the worker's host needs a `[remotes]` entry for the spawner: an address it can dial, or `via = "reverse"` while the spawner is online. When the hosts are paired with per-host keys, messages between a spawner and its worker are delivered directly regardless of `allow_projects`; with only a shared token they pass the usual project name resolution and `allow_projects` check.
+For a report to arrive, the worker's host needs a `[remotes]` entry for the spawner: an address it can dial, or `via = "reverse"` while the spawner is online. Messages between a spawner and its worker are delivered directly, without project name resolution.
 
 ### Scratch Sessions (No Project Needed)
 
@@ -378,14 +345,13 @@ ertangle kill <id>                                                              
 
 `rm` or `kill` deletes the directory and the transcript (remote sessions too); a session that ends on its own is purged after `scratch_ttl_hours`. Child sessions and handoff successors share the directory, which goes when the last of them ends. The conversation is never written to the event log, so it does not survive a daemon restart; bus messages, tasks and audit records are kept as usual, and the agent tool's own conversation history is not erased.
 
-When `allow_scratch` is off, the receiving user is asked (allow once, always allow scratch, or reject); full-control hosts are not asked. The permission ceiling is the same as for other remote spawns. Extra agent CLI arguments from a host without full control are ignored.
+Scratch sessions start without a prompt, with the same permission ceiling as other remote spawns.
 
 > [!NOTE]
 > A scratch directory is not a sandbox: the agent can still reach other files as your user. Enable [`[sandbox]`](#outer-os-sandbox-sandbox) if you need isolation.
 
 | Key (`[cross_host]`, global only) | Default | Meaning |
 | --- | --- | --- |
-| `allow_scratch` | `false` | Whether paired hosts may start scratch sessions without asking |
 | `scratch_max_sessions` | `4` | Most scratch sessions running at once |
 | `scratch_max_mb` | `2048` | Disk space for all scratch directories; beyond it new sessions are refused and running ones warned |
 | `scratch_ttl_hours` | `24` | Hours an ended scratch session is kept |
@@ -395,7 +361,7 @@ When `allow_scratch` is off, the receiving user is asked (allow once, always all
 Cross-host addresses look like `project@host:target`, and the host must be registered in `[remotes]`. `ertangle ask` / `ertangle_ask` and `send` use the same addresses.
 
 - **Replying**: a remote sender appears as `label@host`; send to that value to reply. After pairing nothing else needs to be set up.
-- **Which project**: without a `project_map` entry, the project of the same name on the other host is used. Full-control hosts can reach any project that host knows; other hosts only those in `allow_projects`.
+- **Which project**: the project of the same name on the other host is used (see "Remote Spawn & Permissions" for similar or missing names).
 - **Merging**: after a remote worker commits, use `ertangle_diff` / `ertangle_merge` to fetch its branch, review and merge it.
 - **Transfer limits**: only committed branches are sent, and a branch with no common ancestor is refused. Interrupted transfers can be resumed; the receiver's working tree is not touched.
 - Messages to an offline host fail at once, with no queueing or retry. There is no broadcast, and task boards are not shared across hosts (refer to tasks as `task@host`).
@@ -417,12 +383,11 @@ Cross-host addresses look like `project@host:target`, and the host must be regis
 | --- | --- | --- |
 | List | `ertangle xhost hosts` | `Tab` switches tabs, `r` refreshes |
 | Revoke / restore | `ertangle xhost revoke\|unrevoke <host>` | `v` |
-| Full control | `ertangle xhost peer <host> full-control on\|off` | `f` |
 | Forget (must pair again) | `ertangle xhost forget <host>` | `x`, then `y` to confirm |
 
 Revoking and forgetting cut both directions on the machine where you run them: revoking also disables the saved `[remotes]` entry (restoring enables it again), and forgetting deletes it. Do the same on the other machine to remove its records. Revoking and forgetting drop the host's connections at once. Forgetting deletes only the token file created by pairing; a `token_file` you set yourself is kept. The Web Review page can only revoke. Query cross-host activity with `ertangle replay --xhost`.
 
-A host using the shared `remote.token` has no key of its own and is known only by the name it claims, so a token holder can use another name. To shut it out for good, replace `remote.token`.
+Replacing `remote.token` logs out every TUI / Web client that signed in with it; it does not affect paired hosts.
 
 ---
 

@@ -29,7 +29,7 @@ When two or more hosts are connected, the left sidebar is filtered with an ortho
 - **`P`** toggles between the current project and all projects, preserving the host filter.
 - **`H`** cycles the host filter (`all → local → remote… → all`). You can also click the host pills in the top Header to toggle `host_filter` directly.
 
-Logical projects are resolved per session root by consulting `[cross_host.project_map]` first and falling back to the directory basename, so identically named projects aggregate across hosts.
+Logical projects are named after the session root's directory, so identically named projects aggregate across hosts.
 
 - With a single project selected, sessions render as a flat list (no duplicate project header).
 - With all projects selected, sessions are grouped by logical project across the matching hosts, and remote sessions carry a right-aligned cyan `@host` tag.
@@ -227,7 +227,7 @@ Press `:` to open the command line with `Tab` completion:
 - `:budget <amount>` — View or increase session USD budget cap
 - `:remotes` — Remote host panel with two tabs (`Tab` switches). **Outbound**: address, live status, last error and session count per host; `c` connect, `d` disconnect, `r` retry now, `a` add, `e` edit, `x` remove. Offline remotes retry with 5s → 15s → 60s backoff and stay folded in the sidebar until they connect, unless you fold/unfold them by hand. **Inbound** (hosts paired to this machine): `v` revoke/unrevoke, `x` forget, `r` refresh
 - `:remotes <name> <host:port> [token] [--save]` — Add a host; without a token it starts 6-digit code pairing
-- `:xhost [status]` — Open the Cross-host section of the settings panel. Also: `:xhost pair <host>`, `allow [path] [--spawn]`, `deny [path]`, `spawn on|off`, `perm ask|auto`, `full-control on|off`, `trust [--revoke <host>]`
+- `:xhost [status]` — Open the Cross-host section of the settings panel. Also: `:xhost pair <host>`, `:xhost rename <host> <new name>`
 - `:quota` — Display rate limit windows and reset countdowns for all agent accounts
 - `:task <title>` / `:tasks` — Create task / switch to Tasks board view
 - `:task-status <todo|doing|blocked|review|done>` — Update status of selected task
@@ -237,16 +237,14 @@ Press `:` to open the command line with `Tab` completion:
 - `:skill install|uninstall [targets...]` — Install or uninstall the built-in `ertangle-ade` skill across agent directories (`claude`, `agents`, `codex`, `opencode`, `all`; omits target to open auto-detect picker)
 - `:shutdown` — Shut down daemon and all running agents (requires `:shutdown!` to confirm)
 
-## Cross-Host Pairing and Consent
+## Cross-Host Pairing
 
-Pair two machines (A connects to B) once; no token copying is needed.
+Pair two machines (A connects to B) once; no token copying is needed. Both directions work afterwards, and traffic is always Noise-encrypted.
 
 1. On A, run `:remotes <name> <host:port>` (or `ertangle xhost pair <name> <host:port>`).
-2. B shows a pairing notice with a 6-digit code in its TUI and Web UI. The notice says whether the code grants **full control** or **relay only**.
+2. B shows a pairing notice with a 6-digit code in its TUI and Web UI.
 3. Type the code into the prompt on A (`Enter` submits, `Esc` cancels). The code expires after 60s; if it fails, start pairing again.
 
-With full control (the default), A saves the host and connects right away, so B's sessions can be driven from A's TUI. Traffic is Noise-encrypted; see [CONFIG](CONFIG.md) for the limits.
+Every paired host may message, send branches and start workers on B. B is never asked to approve a spawn: when a remote worker starts, a notification shows which host started which session in which project, and the audit log keeps the entry. If the project name the sender used matches several similar projects on B, B asks which one to use (in the TUI or on the Web UI; no answer means the spawn is refused). If none matches, the sender gets an error suggesting `scratch@host`. Revoke or forget a host at any time to cut it off.
 
-**Consent questions on B.** A spawn from a relay-only paired host into a project that is not allowlisted (or while remote spawn is off) asks: allow once, always allow this project, or deny. Full-control hosts skip this question. If a project name matches more than one project on B, B asks which one to use. Questions can be answered in the TUI or on the Web UI; no answer means the spawn is refused.
-
-**Settings → Cross-host** (`Space ,` or `:xhost`) edits: allow remote spawn, maximum spawn permission, full control on pairing, require encryption, current project allowed, allowlisted projects, and paired hosts (`Enter` opens the Inbound tab).
+**Settings → Cross-host** (`Space ,` or `:xhost`) shows the public key and paired Web devices; `Enter` on the hosts row opens the Inbound tab.
