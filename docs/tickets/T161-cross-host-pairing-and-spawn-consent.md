@@ -1,7 +1,5 @@
 # T161: Cross-host pairing code, spawn consent on demand, and xhost controls in CLI/TUI/Web
 
-Status: ready-for-agent
-
 Priority: P2 / Scope: ertangle-daemon (xhost, xhost_spawn, handlers, web), ertangle-protocol, ertangle-tui (settings, commands, question UI), CLI (`src/cmd`) / Depends on: T154, T157, T160
 
 ## Problem
