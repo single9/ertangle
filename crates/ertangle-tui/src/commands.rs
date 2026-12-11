@@ -915,11 +915,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
             }
 
             let token_path = crate::paths::default_token_path();
-            let token = if token_path.exists() {
-                ertangle_daemon::read_token_file(&token_path).ok()
-            } else {
-                ertangle_daemon::get_client_token()
-            };
+            let token = web_client_token(&token_path);
             let tailscale_ip = ertangle_daemon::detect_tailscale_ip()
                 .ok()
                 .map(|ip| ip.to_string());
@@ -2507,6 +2503,22 @@ pub(crate) fn skill_action(
     target: &str,
 ) -> Result<String> {
     skill_actions(base, action, &[target.to_string()], false)
+}
+
+/// Token embedded in the Web URL: the token file when present, otherwise the daemon default.
+/// Tests never fall back to the real environment / `remote.token`; they get a fake token.
+fn web_client_token(token_path: &std::path::Path) -> Option<String> {
+    if token_path.exists() {
+        return ertangle_daemon::read_token_file(token_path).ok();
+    }
+    #[cfg(test)]
+    {
+        Some("test-fake-token".to_string())
+    }
+    #[cfg(not(test))]
+    {
+        ertangle_daemon::get_client_token()
+    }
 }
 
 #[cfg(test)]
