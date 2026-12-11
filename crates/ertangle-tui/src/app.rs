@@ -2268,6 +2268,7 @@ impl App {
                 }
             }
             Frame::Messages { .. } | Frame::RelayAck { .. } => {}
+            Frame::XHostPair { .. } | Frame::XHostStatus { .. } => {}
             Frame::PermissionDecision { .. } | Frame::Models { .. } => {}
             Frame::XferProgress { text } => self.status = text,
             Frame::Diff { session, diff, .. } => {

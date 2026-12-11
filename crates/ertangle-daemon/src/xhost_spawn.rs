@@ -11,24 +11,38 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde::{Deserialize, Serialize};
 use tr::tr;
 
-use crate::config::CrossHostCfg;
+use crate::config::{Config, CrossHostCfg};
 use crate::git::{apply_diff_options, git_output, has_uncommitted, DiffOptions, MergeConflict};
 use crate::handlers::session::{ask_user_question, handle_spawn_with, SpawnOverrides};
 use crate::xfer::{build_bundle, hash_file, staging_root, valid_branch};
 use crate::xfer_codec::{sha256_hex, CHUNK_SIZE};
 use crate::xhost::{
-    audit_entry, basename, clip_reason, is_old_receiver_rejection, resolve_receive_project,
+    audit_entry, basename, clip_reason, is_old_receiver_rejection, norm, verify_relay_origin,
     XHostError,
 };
 use crate::{lock, ClientTx, Shared};
-use ertangle_core::{new_id, PermissionPolicy, Role, UserQuestion};
-use ertangle_protocol::{Frame, MergeStrategy, Request, SpawnRequest};
+use ertangle_core::{
+    new_id, now_millis, Event, PermissionPolicy, QuestionOption, Role, UserQuestion,
+};
+use ertangle_protocol::{
+    Frame, MergeStrategy, PairBeginReply, PairOp, PairSubmitReply, Request, SpawnRequest,
+    XHostConfigOp, XHostStatus,
+};
 
 /// Synthetic session id used for daemon-level cross-host spawn confirmation questions.
 pub(crate) const XHOST_SPAWN_QUESTION_SESSION: &str = "xhost-spawn";
+/// Synthetic session id used for cross-host pairing code notices and code-entry prompts (T161).
+pub(crate) const XHOST_PAIR_QUESTION_SESSION: &str = "xhost-pair";
 
 /// Timeout for cross-host spawn relay when waiting for human confirmation on the receiver TUI.
 const SPAWN_RELAY_TIMEOUT: Duration = Duration::from_secs(310);
+
+/// Pairing code lifetime and how long the receiver keeps it valid (T161).
+const PAIR_TTL_MS: u64 = 60_000;
+const PAIR_TTL_SECS: u64 = 60;
+/// Wrong-code submissions accepted before a pairing request is considered exhausted (T161).
+/// Any wrong code already invalidates it; the counter bounds hostile retries and is audited.
+const PAIR_MAX_ATTEMPTS: u32 = 3;
 
 const FETCH_OUT_DIR: &str = "fetch_out";
 const FETCH_IN_DIR: &str = "fetch_in";
@@ -173,6 +187,572 @@ pub(crate) fn handle_xhost_trust(shared: &Arc<Shared>, reply: &ClientTx, revoke:
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Cross-host pairing (T161)
+// ---------------------------------------------------------------------------
+
+/// Receiver-side pairing request: the code the human reads on B, its expiry, and the id of the
+/// session-less question that displays it (dismissed on success, failure, or expiry).
+#[derive(Debug, Clone)]
+pub(crate) struct PairState {
+    pub(crate) code: String,
+    pub(crate) origin_host: String,
+    pub(crate) attempts: u32,
+    pub(crate) expires_at: u64,
+    pub(crate) question_id: String,
+}
+
+/// Milliseconds since the epoch, honouring the test clock override.
+fn pair_now(shared: &Shared) -> u64 {
+    lock(&shared.xhost).clock_ms.unwrap_or_else(now_millis)
+}
+
+/// 64 random bits from `/dev/urandom`, falling back to UUID v4 (also CSPRNG-backed).
+fn random_u64() -> u64 {
+    use std::io::Read;
+    if let Ok(mut f) = fs::File::open("/dev/urandom") {
+        let mut buf = [0u8; 8];
+        if f.read_exact(&mut buf).is_ok() {
+            return u64::from_le_bytes(buf);
+        }
+    }
+    uuid::Uuid::new_v4().as_u128() as u64
+}
+
+/// A fresh 6-digit pairing code (`000000`..=`999999`).
+fn generate_pair_code() -> String {
+    format!("{:06}", random_u64() % 1_000_000)
+}
+
+/// Constant-time string comparison (both operands have the same length here).
+fn ct_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Removes expired pairing requests and dismisses their code questions, auditing each expiry.
+fn prune_expired_pairs(shared: &Arc<Shared>) -> usize {
+    let now = pair_now(shared);
+    let expired: Vec<(String, PairState)> = {
+        let mut rt = lock(&shared.xhost);
+        let ids: Vec<String> = rt
+            .pairs
+            .iter()
+            .filter(|(_, p)| now >= p.expires_at)
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| rt.pairs.remove_entry(&id))
+            .collect()
+    };
+    for (pair_id, state) in &expired {
+        let mut entry = audit_entry("pair_expired", "rejected", &state.origin_host, "", "");
+        entry.reason = Some("expired".into());
+        entry.id = Some(pair_id.clone());
+        shared.audit(entry);
+        resolve_pair_question(shared, &state.question_id, Vec::new());
+    }
+    expired.len()
+}
+
+/// Resolves (dismisses) a pairing code question, waking its waiter if a client answers it.
+fn resolve_pair_question(shared: &Arc<Shared>, question_id: &str, answers: Vec<String>) {
+    lock(&shared.inner).question_waiters.remove(question_id);
+    shared.emit(Event::QuestionResolved {
+        session: XHOST_PAIR_QUESTION_SESSION.to_string(),
+        id: question_id.to_string(),
+        answers,
+    });
+}
+
+/// Emits B's session-less pairing code notice. It is display-only: the daemon never blocks on it,
+/// but a client may answer the single "關閉" option to dismiss it.
+fn emit_pair_question(shared: &Arc<Shared>, origin_host: &str, code: &str) -> String {
+    let question_id = new_id("qst");
+    let question = UserQuestion {
+        id: question_id.clone(),
+        session: XHOST_PAIR_QUESTION_SESSION.to_string(),
+        header: Some(tr!("跨主機配對 ({host})", host = origin_host)),
+        question: tr!(
+            "主機「{host}」要求與本機配對。\n請在該主機輸入配對碼：{code}\n配對碼 {ttl} 秒內有效；輸入錯誤或逾時後請重新發起配對。",
+            host = origin_host,
+            code = code,
+            ttl = PAIR_TTL_SECS
+        ),
+        options: vec![QuestionOption::new(
+            tr!("關閉"),
+            Some(&tr!("關閉此配對提示")),
+        )],
+        multi_select: false,
+        custom: false,
+        group: None,
+    };
+    // Register a throwaway waiter so answering "關閉" resolves cleanly instead of failing with
+    // "session not found"; the daemon never waits on it.
+    let (tx, _rx) = std::sync::mpsc::channel();
+    lock(&shared.inner)
+        .question_waiters
+        .insert(question_id.clone(), tx);
+    shared.emit(Event::QuestionRequested { question });
+    question_id
+}
+
+/// Watches one pairing request so its code question is dismissed even when nobody submits a code.
+fn watch_pair_expiry(shared: &Arc<Shared>) {
+    let sh = Arc::clone(shared);
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(PAIR_TTL_MS));
+        prune_expired_pairs(&sh);
+    });
+}
+
+/// Receiver (B) step 1: mint a code, show it, and return the pairing id the sender submits it with.
+fn begin_pairing(shared: &Arc<Shared>, origin_host: &str) -> PairBeginReply {
+    prune_expired_pairs(shared);
+    let pair_id = new_id("pair");
+    let code = generate_pair_code();
+    let question_id = emit_pair_question(shared, origin_host, &code);
+    let state = PairState {
+        code,
+        origin_host: origin_host.to_string(),
+        attempts: 0,
+        expires_at: pair_now(shared).saturating_add(PAIR_TTL_MS),
+        question_id,
+    };
+    lock(&shared.xhost).pairs.insert(pair_id.clone(), state);
+
+    let mut entry = audit_entry("pair_request", "ok", origin_host, "", "");
+    entry.id = Some(pair_id.clone());
+    shared.audit(entry);
+    watch_pair_expiry(shared);
+    PairBeginReply {
+        pair_id,
+        expires_in_secs: PAIR_TTL_SECS,
+    }
+}
+
+/// Receiver (B) step 2: verify the submitted code. Any failure (wrong code, stale request, wrong
+/// origin) invalidates it, so a fresh `Begin` is required; success records the host as paired.
+fn submit_pairing(
+    shared: &Arc<Shared>,
+    origin_host: &str,
+    pair_id: &str,
+    code: &str,
+) -> PairSubmitReply {
+    let now = pair_now(shared);
+    let Some(state) = lock(&shared.xhost).pairs.get(pair_id).cloned() else {
+        let mut entry = audit_entry("pair_failed", "rejected", origin_host, "", "");
+        entry.reason = Some("unknown_pair".into());
+        entry.id = Some(pair_id.to_string());
+        shared.audit(entry);
+        return PairSubmitReply {
+            ok: false,
+            reason: Some("unknown_pair".into()),
+            message: Some(tr!("配對請求不存在或已失效，請重新發起配對")),
+        };
+    };
+    if now >= state.expires_at {
+        lock(&shared.xhost).pairs.remove(pair_id);
+        resolve_pair_question(shared, &state.question_id, Vec::new());
+        let mut entry = audit_entry("pair_expired", "rejected", origin_host, "", "");
+        entry.reason = Some("expired".into());
+        entry.id = Some(pair_id.to_string());
+        shared.audit(entry);
+        return PairSubmitReply {
+            ok: false,
+            reason: Some("expired".into()),
+            message: Some(tr!("配對碼已逾時，請重新發起配對")),
+        };
+    }
+    let invalidate = |reason: &str, message: String| -> PairSubmitReply {
+        lock(&shared.xhost).pairs.remove(pair_id);
+        resolve_pair_question(shared, &state.question_id, Vec::new());
+        let mut entry = audit_entry("pair_failed", "rejected", origin_host, "", "");
+        entry.reason = Some(reason.to_string());
+        entry.id = Some(pair_id.to_string());
+        shared.audit(entry);
+        PairSubmitReply {
+            ok: false,
+            reason: Some(reason.to_string()),
+            message: Some(message),
+        }
+    };
+
+    if state.attempts >= PAIR_MAX_ATTEMPTS {
+        return invalidate(
+            "too_many_attempts",
+            tr!("配對嘗試次數過多，配對碼已失效，請重新發起配對"),
+        );
+    }
+    if state.origin_host != origin_host {
+        return invalidate(
+            "origin_mismatch",
+            tr!(
+                "配對來源主機不符：配對碼屬於 '{owner}'，但請求來自 '{host}'",
+                owner = state.origin_host,
+                host = origin_host
+            ),
+        );
+    }
+    if !ct_eq(code.trim(), &state.code) {
+        let attempts = state.attempts.saturating_add(1);
+        return invalidate(
+            "invalid_code",
+            tr!(
+                "配對碼錯誤 (第 {attempts}/{max} 次嘗試)，配對碼已失效，請於接收端重新發起配對",
+                attempts = attempts,
+                max = PAIR_MAX_ATTEMPTS
+            ),
+        );
+    }
+
+    lock(&shared.xhost).pairs.remove(pair_id);
+    resolve_pair_question(shared, &state.question_id, vec![tr!("已配對")]);
+    match trust_host(shared, origin_host) {
+        Ok(()) => {
+            let mut entry = audit_entry("pair_ok", "ok", origin_host, "", "");
+            entry.id = Some(pair_id.to_string());
+            shared.audit(entry);
+            PairSubmitReply {
+                ok: true,
+                reason: None,
+                message: Some(tr!("已與主機 '{host}' 完成配對", host = origin_host)),
+            }
+        }
+        Err(e) => {
+            let mut entry = audit_entry("pair_failed", "rejected", origin_host, "", "");
+            entry.reason = Some("persist_failed".into());
+            entry.id = Some(pair_id.to_string());
+            shared.audit(entry);
+            PairSubmitReply {
+                ok: false,
+                reason: Some("persist_failed".into()),
+                message: Some(tr!("儲存已配對主機失敗：{e}", e = e)),
+            }
+        }
+    }
+}
+
+/// Receiver (B) side of [`Request::XHostPairRelay`].
+pub(crate) fn handle_xhost_pair_relay(
+    shared: &Arc<Shared>,
+    reply: &ClientTx,
+    origin_host: String,
+    req_id: String,
+    op: PairOp,
+) {
+    let cfg = shared.xhost_config();
+    if let Err((code, msg)) =
+        verify_relay_origin(&cfg.cross_host, reply.peer_host().as_deref(), &origin_host)
+    {
+        let mut entry = audit_entry("pair_failed", "rejected", &origin_host, "", "");
+        entry.reason = Some(code.to_string());
+        shared.audit(entry);
+        let payload = serde_json::to_string(&PairSubmitReply {
+            ok: false,
+            reason: Some(code.to_string()),
+            message: Some(msg),
+        })
+        .unwrap_or_default();
+        let _ = reply.send(Frame::relay_ack(req_id, false, Some(payload)));
+        return;
+    }
+    let payload = match op {
+        PairOp::Begin => serde_json::to_string(&begin_pairing(shared, &origin_host)),
+        PairOp::Submit { pair_id, code } => {
+            serde_json::to_string(&submit_pairing(shared, &origin_host, &pair_id, &code))
+        }
+    }
+    .unwrap_or_default();
+    let _ = reply.send(Frame::relay_ack(req_id, true, Some(payload)));
+}
+
+/// Registers `host` and returns the connection used for pairing RPCs.
+fn pair_conn(
+    shared: &Arc<Shared>,
+    host: &str,
+) -> Result<(String, Arc<crate::xhost_pool::HostConn>), String> {
+    let cfg = shared.xhost_config();
+    let remote = cfg
+        .remotes
+        .get(host)
+        .filter(|r| r.enabled)
+        .ok_or_else(|| tr!("未登記的主機: '{h}'", h = host))?;
+    let origin_host = cfg.cross_host.local_host_name();
+    let conn = shared.host_conn(host, remote);
+    Ok((origin_host, conn))
+}
+
+/// Sender (A) side: starts pairing with `host` and returns the pairing id plus TTL.
+pub(crate) fn begin_pair_with_host(
+    shared: &Arc<Shared>,
+    host: &str,
+) -> Result<PairBeginReply, String> {
+    let (origin_host, conn) = pair_conn(shared, host)?;
+    let raw = conn
+        .request_ack(|req_id| Request::XHostPairRelay {
+            origin_host,
+            req_id,
+            pair_op: PairOp::Begin,
+        })?
+        .ok_or_else(|| tr!("對端未回傳配對資訊"))?;
+    serde_json::from_str(&raw).map_err(|e| tr!("配對回覆格式不符：{e}", e = e))
+}
+
+/// Sender (A) side: submits `code` for `pair_id` to `host`.
+pub(crate) fn submit_pair_with_host(
+    shared: &Arc<Shared>,
+    host: &str,
+    pair_id: &str,
+    code: &str,
+) -> Result<PairSubmitReply, String> {
+    let (origin_host, conn) = pair_conn(shared, host)?;
+    let raw = conn
+        .request_ack(|req_id| Request::XHostPairRelay {
+            origin_host,
+            req_id,
+            pair_op: PairOp::Submit {
+                pair_id: pair_id.to_string(),
+                code: code.to_string(),
+            },
+        })?
+        .ok_or_else(|| tr!("對端未回傳配對結果"))?;
+    serde_json::from_str(&raw).map_err(|e| tr!("配對回覆格式不符：{e}", e = e))
+}
+
+/// Local client handler for [`Request::XHostPair`]: start pairing or submit the code.
+pub(crate) fn handle_xhost_pair(
+    shared: &Arc<Shared>,
+    reply: &ClientTx,
+    host: String,
+    pair_id: Option<String>,
+    code: Option<String>,
+) {
+    let host = host.trim().to_string();
+    if host.is_empty() {
+        let _ = reply.send(Frame::error(tr!("主機名稱不可為空")));
+        return;
+    }
+    match code {
+        None => match begin_pair_with_host(shared, &host) {
+            Ok(begin) => {
+                let mut entry = audit_entry("pair_request", "ok", &host, "", "");
+                entry.id = Some(begin.pair_id.clone());
+                shared.audit(entry);
+                let _ = reply.send(Frame::XHostPair {
+                    ok: true,
+                    pair_id: Some(begin.pair_id),
+                    message: Some(tr!(
+                        "請於主機 '{host}' 的 TUI 或 Web UI 讀取 {ttl} 秒內有效的 6 位數配對碼，接著輸入以完成配對",
+                        host = host,
+                        ttl = begin.expires_in_secs
+                    )),
+                });
+            }
+            Err(e) => {
+                let mut entry = audit_entry("pair_failed", "rejected", &host, "", "");
+                entry.reason = Some(clip_reason(&e));
+                shared.audit(entry);
+                let _ = reply.send(Frame::error(tr!("發起配對失敗：{e}", e = e)));
+            }
+        },
+        Some(code) => {
+            let Some(pair_id) = pair_id.filter(|p| !p.trim().is_empty()) else {
+                let _ = reply.send(Frame::error(tr!("提交配對碼需要配對請求 ID (pair_id)")));
+                return;
+            };
+            match submit_pair_with_host(shared, &host, &pair_id, &code) {
+                Ok(result) if result.ok => {
+                    let mut entry = audit_entry("pair_ok", "ok", &host, "", "");
+                    entry.id = Some(pair_id);
+                    shared.audit(entry);
+                    let _ = reply.send(Frame::XHostPair {
+                        ok: true,
+                        pair_id: None,
+                        message: Some(
+                            result
+                                .message
+                                .unwrap_or_else(|| tr!("已與主機 '{host}' 完成配對", host = host)),
+                        ),
+                    });
+                }
+                Ok(result) => {
+                    let reason = result.reason.unwrap_or_else(|| "failed".to_string());
+                    let mut entry = audit_entry("pair_failed", "rejected", &host, "", "");
+                    entry.reason = Some(reason);
+                    entry.id = Some(pair_id);
+                    shared.audit(entry);
+                    let _ = reply.send(Frame::XHostPair {
+                        ok: false,
+                        pair_id: None,
+                        message: result.message,
+                    });
+                }
+                Err(e) => {
+                    let mut entry = audit_entry("pair_failed", "rejected", &host, "", "");
+                    entry.reason = Some(clip_reason(&e));
+                    shared.audit(entry);
+                    let _ = reply.send(Frame::error(tr!("提交配對碼失敗：{e}", e = e)));
+                }
+            }
+        }
+    }
+}
+
+/// Starts pairing automatically after a spawn was rejected as `not_paired`, asks the human on A
+/// for the code shown on B, submits it, and reports the outcome on the original reply channel.
+fn auto_pair_after_not_paired(shared: &Arc<Shared>, host: &str, reply: &ClientTx) {
+    let begin = match begin_pair_with_host(shared, host) {
+        Ok(b) => b,
+        Err(e) => {
+            let mut entry = audit_entry("pair_failed", "rejected", host, "", "");
+            entry.reason = Some(clip_reason(&e));
+            shared.audit(entry);
+            let _ = reply.send(Frame::error(tr!("自動配對失敗：{e}", e = e)));
+            return;
+        }
+    };
+    let question = UserQuestion {
+        id: new_id("qst"),
+        session: XHOST_PAIR_QUESTION_SESSION.to_string(),
+        header: Some(tr!("輸入 {host} 上顯示的配對碼", host = host)),
+        question: tr!(
+            "主機「{host}」尚未配對。\n請讀取該主機 TUI 或 Web UI 顯示的 6 位數配對碼並輸入；配對碼 {ttl} 秒內有效。",
+            host = host,
+            ttl = begin.expires_in_secs
+        ),
+        options: Vec::new(),
+        multi_select: false,
+        custom: true,
+        group: None,
+    };
+    let answers = ask_user_question(shared, XHOST_PAIR_QUESTION_SESSION, question);
+    let Some(code) = answers
+        .first()
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty())
+    else {
+        let mut entry = audit_entry("pair_failed", "rejected", host, "", "");
+        entry.reason = Some("no_code".into());
+        shared.audit(entry);
+        let _ = reply.send(Frame::error(tr!(
+            "未輸入配對碼，已取消配對 (可稍後執行 ertangle xhost pair {host})",
+            host = host
+        )));
+        return;
+    };
+    match submit_pair_with_host(shared, host, &begin.pair_id, &code) {
+        Ok(result) if result.ok => {
+            let mut entry = audit_entry("pair_ok", "ok", host, "", "");
+            entry.id = Some(begin.pair_id);
+            shared.audit(entry);
+            let _ = reply.send(Frame::ok_note(result.message.unwrap_or_else(|| {
+                tr!(
+                    "已與主機 '{host}' 完成配對，請重新執行跨主機 spawn",
+                    host = host
+                )
+            })));
+        }
+        Ok(result) => {
+            let reason = result.reason.unwrap_or_else(|| "failed".to_string());
+            let mut entry = audit_entry("pair_failed", "rejected", host, "", "");
+            entry.reason = Some(reason);
+            entry.id = Some(begin.pair_id);
+            shared.audit(entry);
+            let _ = reply.send(Frame::error(tr!(
+                "配對失敗：{m}",
+                m = result
+                    .message
+                    .unwrap_or_else(|| tr!("請重新執行 ertangle xhost pair {host}", host = host))
+            )));
+        }
+        Err(e) => {
+            let mut entry = audit_entry("pair_failed", "rejected", host, "", "");
+            entry.reason = Some(clip_reason(&e));
+            shared.audit(entry);
+            let _ = reply.send(Frame::error(tr!("提交配對碼失敗：{e}", e = e)));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Cross-host settings ([cross_host] read/write) (T161)
+// ---------------------------------------------------------------------------
+
+/// Applies a `[cross_host]` mutation to an in-memory config (used for the test override and for
+/// keeping the returned status consistent with the file just written).
+fn apply_xhost_config_op(cfg: &mut Config, op: &XHostConfigOp) {
+    match op {
+        XHostConfigOp::Status => {}
+        XHostConfigOp::SetAllowSpawn { enabled } => cfg.cross_host.allow_spawn = *enabled,
+        XHostConfigOp::AllowProject { path } => {
+            if !cfg.cross_host.is_allowed(path) {
+                cfg.cross_host.allow_projects.push(path.clone());
+            }
+        }
+        XHostConfigOp::DenyProject { path } => {
+            let want = norm(path);
+            cfg.cross_host.allow_projects.retain(|p| norm(p) != want);
+        }
+        XHostConfigOp::SetMaxSpawnPermission { permission } => {
+            cfg.cross_host.max_spawn_permission = Some(*permission);
+        }
+    }
+}
+
+/// Builds the current [`XHostStatus`] from the config and the trusted-hosts store.
+fn current_xhost_status(shared: &Arc<Shared>) -> XHostStatus {
+    let cfg = shared.xhost_config();
+    XHostStatus {
+        allow_spawn: cfg.cross_host.allow_spawn,
+        max_spawn_permission: cfg.cross_host.effective_max_spawn_permission(),
+        allow_projects: cfg.cross_host.allow_projects.clone(),
+        trusted_hosts: load_trusted_hosts(&trust_store_path(shared))
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// Local client handler for [`Request::XHostConfig`]: read or change `[cross_host]`.
+pub(crate) fn handle_xhost_config(shared: &Arc<Shared>, reply: &ClientTx, op: XHostConfigOp) {
+    let path = shared.xhost_config_path();
+    let applied = match &op {
+        XHostConfigOp::Status => Ok(()),
+        XHostConfigOp::SetAllowSpawn { enabled } => {
+            Config::set_cross_host_allow_spawn(&path, *enabled)
+        }
+        XHostConfigOp::AllowProject { path: project } => {
+            Config::cross_host_allow_project(&path, project)
+        }
+        XHostConfigOp::DenyProject { path: project } => {
+            Config::cross_host_deny_project(&path, project)
+        }
+        XHostConfigOp::SetMaxSpawnPermission { permission } => {
+            Config::set_cross_host_max_spawn_permission(&path, *permission)
+        }
+    };
+    if let Err(e) = applied {
+        let _ = reply.send(Frame::error(tr!("更新跨主機設定失敗：{e}", e = e)));
+        return;
+    }
+    {
+        let mut rt = lock(&shared.xhost);
+        if let Some(cfg) = rt.cfg_override.as_mut() {
+            apply_xhost_config_op(cfg, &op);
+        }
+    }
+    let _ = reply.send(Frame::XHostStatus {
+        status: current_xhost_status(shared),
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -350,39 +930,217 @@ pub(crate) fn send_cross_spawn(
                 } else {
                     e
                 };
+                let not_paired = err_msg.contains("not_paired");
                 let mut entry =
                     audit_entry("spawn_send", "rejected", &host_owned, &local_owned, "");
-                entry.reason = Some(clip_reason(&err_msg));
+                entry.reason = Some(if not_paired {
+                    "not_paired".to_string()
+                } else {
+                    clip_reason(&err_msg)
+                });
                 shared_bg.audit(entry);
-                let _ = reply_bg.send(Frame::error(err_msg));
+                if not_paired {
+                    let _ = reply_bg.send(Frame::error(tr!(
+                        "not_paired: 主機 '{host}' 尚未配對。已開始配對流程，請完成後重新執行跨主機 spawn (或先執行 ertangle xhost pair {host})",
+                        host = host_owned
+                    )));
+                    auto_pair_after_not_paired(&shared_bg, &host_owned, &reply_bg);
+                } else {
+                    let _ = reply_bg.send(Frame::error(err_msg));
+                }
             }
         }
     });
 }
 
-/// Validates receiver policy (`allow_spawn`, `allow_projects`, no `bypass`) and caps permission.
-pub(crate) fn validate_remote_spawn(
+/// Receiver policy for a spawn from a paired host. `bypass` is always refused; the returned flag
+/// says whether the human must consent because `allow_spawn` is off or the project is not listed.
+pub(crate) fn reception_policy(
     cfg: &CrossHostCfg,
     project_root: &str,
     requested_perm: Option<PermissionPolicy>,
-) -> Result<PermissionPolicy, (&'static str, String)> {
-    if !cfg.allow_spawn {
-        return Err((
-            "allow_spawn_disabled",
-            tr!("接收端未開放跨主機 spawn (請於接收端 config.toml 設定 [cross_host].allow_spawn = true)"),
-        ));
-    }
-    cfg.check_receive(project_root)
-        .map_err(|e| ("allowlist", e.to_string()))?;
+) -> Result<(PermissionPolicy, bool), (&'static str, String)> {
     if requested_perm == Some(PermissionPolicy::Bypass) {
         return Err(("bypass_forbidden", tr!("跨主機 spawn 不可要求 bypass 權限")));
     }
     let max_perm = cfg.effective_max_spawn_permission();
-    Ok(requested_perm.unwrap_or(max_perm).min_policy(max_perm))
+    let capped = requested_perm.unwrap_or(max_perm).min_policy(max_perm);
+    let needs_consent = !cfg.allow_spawn || cfg.check_receive(project_root).is_err();
+    Ok((capped, needs_consent))
 }
 
-/// Receiver side of [`Request::XHostSpawnRelay`]: checks opt-in, allowlist, permission cap,
-/// prompts TUI on first spawn from `origin_host`, spawns worker, and returns session metadata.
+/// Whether `path` is an existing directory containing a git repository (a `.git` dir or file).
+fn is_git_project_dir(path: &str) -> bool {
+    let p = Path::new(path);
+    p.is_dir() && p.join(".git").exists()
+}
+
+/// Project roots this daemon knows from its sessions, deduped and normalized.
+fn known_project_roots(shared: &Shared) -> Vec<String> {
+    let inner = lock(&shared.inner);
+    let mut roots: BTreeSet<String> = BTreeSet::new();
+    for session in inner.state.sessions.values() {
+        let root = norm(session.project_root());
+        if !root.is_empty() {
+            roots.insert(root.to_string());
+        }
+    }
+    roots.into_iter().collect()
+}
+
+/// Resolves the receiver project for a spawn sent by a paired host. Allowlisted roots and names
+/// keep the old behavior; otherwise an existing git project is accepted (and needs consent), and a
+/// name-only request may match a project this daemon already knows by basename.
+pub(crate) fn resolve_spawn_project(
+    shared: &Shared,
+    cfg: &CrossHostCfg,
+    project_root: &str,
+    project_name: Option<&str>,
+) -> Result<(String, Option<&'static str>), (&'static str, String)> {
+    let explicit = project_root.trim();
+    if !explicit.is_empty() {
+        let root = norm(explicit).to_string();
+        if cfg.check_receive(&root).is_ok() {
+            return Ok((root, None));
+        }
+        if is_git_project_dir(&root) {
+            return Ok((root, Some("unlisted_git_project")));
+        }
+        return Err(("allowlist", XHostError::NotAllowlisted(root).to_string()));
+    }
+    let Some(name) = project_name else {
+        return Ok((String::new(), None));
+    };
+    match cfg.resolve_by_name(name) {
+        Ok(root) => return Ok((root, Some("resolved_by_name"))),
+        Err(XHostError::AmbiguousProjectName { name, candidates }) => {
+            return Err((
+                "ambiguous_name",
+                XHostError::AmbiguousProjectName { name, candidates }.to_string(),
+            ));
+        }
+        Err(_) => {}
+    }
+    let candidates = || -> Vec<String> {
+        cfg.allow_projects
+            .iter()
+            .map(|p| norm(p).to_string())
+            .collect()
+    };
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err((
+            "no_allowlisted_match",
+            XHostError::NoAllowlistedMatch {
+                name: String::new(),
+                candidates: candidates(),
+            }
+            .to_string(),
+        ));
+    }
+    let target = basename(trimmed).to_string();
+    let mut matches: Vec<String> = known_project_roots(shared)
+        .into_iter()
+        .filter(|root| basename(root) == target)
+        .collect();
+    match matches.len() {
+        1 => Ok((
+            matches.pop().unwrap_or_default(),
+            Some("resolved_known_project"),
+        )),
+        0 => Err((
+            "no_allowlisted_match",
+            XHostError::NoAllowlistedMatch {
+                name: target,
+                candidates: candidates(),
+            }
+            .to_string(),
+        )),
+        _ => Err((
+            "ambiguous_name",
+            XHostError::AmbiguousProjectName {
+                name: target,
+                candidates: matches,
+            }
+            .to_string(),
+        )),
+    }
+}
+
+/// Human decision on a spawn-consent question.
+enum ConsentDecision {
+    Once,
+    Always,
+    Deny,
+}
+
+/// Asks the human on B whether a paired host may spawn into `project_root`.
+fn ask_spawn_consent(
+    shared: &Arc<Shared>,
+    origin_host: &str,
+    origin_project: &str,
+    project_root: &str,
+    spawn: &SpawnRequest,
+) -> ConsentDecision {
+    let opt_once = tr!("允許本次");
+    let opt_always = tr!("總是允許此專案");
+    let opt_deny = tr!("拒絕");
+    let preview: String = spawn
+        .prompt
+        .as_deref()
+        .unwrap_or("")
+        .chars()
+        .take(120)
+        .collect();
+    let question = UserQuestion {
+        id: new_id("qst"),
+        session: XHOST_SPAWN_QUESTION_SESSION.to_string(),
+        header: Some(tr!("跨主機 Spawn ({host})", host = origin_host)),
+        question: tr!(
+            "已配對的主機「{host}」(來源：{origin_proj}) 要求在「{proj}」啟動 worker。\n允許一次、永久允許此專案，或拒絕？\nprompt：{prompt}",
+            host = origin_host,
+            origin_proj = origin_project,
+            proj = project_root,
+            prompt = preview
+        ),
+        options: vec![
+            QuestionOption::new(opt_once.clone(), Some(&tr!("僅允許此次跨主機 spawn"))),
+            QuestionOption::new(
+                opt_always.clone(),
+                Some(&tr!("將此專案加入 allow_projects 並開啟 allow_spawn")),
+            ),
+            QuestionOption::new(opt_deny.clone(), Some(&tr!("拒絕此次 spawn 請求"))),
+        ],
+        multi_select: false,
+        custom: false,
+        group: None,
+    };
+    let answers = ask_user_question(shared, XHOST_SPAWN_QUESTION_SESSION, question);
+    match answers.first().map(String::as_str) {
+        Some(a) if a == opt_always => ConsentDecision::Always,
+        Some(a) if a == opt_once => ConsentDecision::Once,
+        _ => ConsentDecision::Deny,
+    }
+}
+
+/// Persists "always allow this project": appends it to `allow_projects` and enables `allow_spawn`
+/// in the global config, keeping a test override in sync so the next spawn already sees it.
+fn persist_spawn_consent(shared: &Arc<Shared>, project_root: &str) -> anyhow::Result<()> {
+    let path = shared.xhost_config_path();
+    Config::cross_host_allow_project(&path, project_root)?;
+    Config::set_cross_host_allow_spawn(&path, true)?;
+    let mut rt = lock(&shared.xhost);
+    if let Some(cfg) = rt.cfg_override.as_mut() {
+        if !cfg.cross_host.is_allowed(project_root) {
+            cfg.cross_host.allow_projects.push(project_root.to_string());
+        }
+        cfg.cross_host.allow_spawn = true;
+    }
+    Ok(())
+}
+
+/// Receiver side of [`Request::XHostSpawnRelay`]: verifies pairing, resolves the project, asks for
+/// consent when `allow_spawn`/the allowlist says so, spawns the worker, and returns metadata.
 #[expect(
     clippy::too_many_arguments,
     reason = "mirrors Request::XHostSpawnRelay fields"
@@ -398,115 +1156,100 @@ pub(crate) fn handle_xhost_spawn_relay(
     spawn: SpawnRequest,
 ) {
     let cfg = shared.xhost_config();
-    if let Err((code, msg)) = crate::xhost::verify_relay_origin(
-        &cfg.cross_host,
-        reply.peer_host().as_deref(),
-        &origin_host,
-    ) {
+    if let Err((code, msg)) =
+        verify_relay_origin(&cfg.cross_host, reply.peer_host().as_deref(), &origin_host)
+    {
         let mut entry = audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
         entry.reason = Some(code.to_string());
         shared.audit(entry);
         let _ = reply.send(Frame::relay_ack(req_id, false, Some(msg)));
         return;
     }
-    if !cfg.cross_host.allow_spawn {
+    // A forbidden permission never needs pairing or consent.
+    if spawn.permission == Some(PermissionPolicy::Bypass) {
         let mut entry = audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
-        entry.reason = Some("allow_spawn_disabled".into());
+        entry.reason = Some("bypass_forbidden".into());
+        shared.audit(entry);
+        let _ = reply.send(Frame::relay_ack(
+            req_id,
+            false,
+            Some(tr!("跨主機 spawn 不可要求 bypass 權限")),
+        ));
+        return;
+    }
+    if !is_host_trusted(shared, &origin_host) {
+        let mut entry = audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
+        entry.reason = Some("not_paired".into());
         shared.audit(entry);
         let _ = reply.send(Frame::relay_ack(
             req_id,
             false,
             Some(tr!(
-                "接收端未開放跨主機 spawn (請於接收端 config.toml 設定 [cross_host].allow_spawn = true)"
+                "not_paired: 來源主機 '{host}' 尚未與本機配對。請先於來源主機執行 ertangle xhost pair {host}，或在來源主機重新發起 spawn 以自動配對",
+                host = origin_host
             )),
         ));
         return;
     }
-    let (project_root, resolve_reason) =
-        match resolve_receive_project(&cfg.cross_host, &project_root, project_name.as_deref()) {
-            Ok(res) => res,
-            Err((code, msg)) => {
-                let audit_proj = project_name.as_deref().unwrap_or(&project_root);
-                let mut entry = audit_entry("spawn_recv", "rejected", &origin_host, audit_proj, "");
-                entry.reason = Some(code.to_string());
-                shared.audit(entry);
-                let _ = reply.send(Frame::relay_ack(req_id, false, Some(msg)));
-                return;
-            }
-        };
-    let capped_perm = match validate_remote_spawn(&cfg.cross_host, &project_root, spawn.permission)
-    {
-        Ok(p) => p,
+    let (project_root, resolve_reason) = match resolve_spawn_project(
+        shared,
+        &cfg.cross_host,
+        &project_root,
+        project_name.as_deref(),
+    ) {
+        Ok(res) => res,
         Err((code, msg)) => {
-            let mut entry = audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
+            let audit_proj = project_name.as_deref().unwrap_or(&project_root);
+            let mut entry = audit_entry("spawn_recv", "rejected", &origin_host, audit_proj, "");
             entry.reason = Some(code.to_string());
             shared.audit(entry);
             let _ = reply.send(Frame::relay_ack(req_id, false, Some(msg)));
             return;
         }
     };
+    let (capped_perm, needs_consent) =
+        match reception_policy(&cfg.cross_host, &project_root, spawn.permission) {
+            Ok(p) => p,
+            Err((code, msg)) => {
+                let mut entry =
+                    audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
+                entry.reason = Some(code.to_string());
+                shared.audit(entry);
+                let _ = reply.send(Frame::relay_ack(req_id, false, Some(msg)));
+                return;
+            }
+        };
 
     let shared_bg = Arc::clone(shared);
     let reply_bg = reply.clone();
     // Run on a background thread so human confirmation does not block the relay read/heartbeat loop.
     std::thread::spawn(move || {
-        if !is_host_trusted(&shared_bg, &origin_host) {
-            let opt_once = tr!("允許本次");
-            let opt_always = tr!("總是允許該主機");
-            let opt_reject = tr!("拒絕");
-            let preview: String = spawn
-                .prompt
-                .as_deref()
-                .unwrap_or("")
-                .chars()
-                .take(120)
-                .collect();
-            let q = UserQuestion {
-                id: new_id("qst"),
-                session: XHOST_SPAWN_QUESTION_SESSION.to_string(),
-                header: Some(tr!("跨主機 Spawn ({host})", host = origin_host)),
-                question: tr!(
-                    "遠端主機「{host}」(來源：{origin_proj}) 要求在「{proj}」啟動 worker。\nprompt：{prompt}",
-                    host = origin_host,
-                    origin_proj = origin_project,
-                    proj = project_root,
-                    prompt = preview
-                ),
-                options: vec![
-                    ertangle_core::QuestionOption::new(
-                        opt_once.clone(),
-                        Some(&tr!("僅允許此次跨主機 spawn")),
-                    ),
-                    ertangle_core::QuestionOption::new(
-                        opt_always.clone(),
-                        Some(&tr!("記住並永久允許此主機 (可用 ertangle xhost-trust revoke 撤銷)")),
-                    ),
-                    ertangle_core::QuestionOption::new(
-                        opt_reject.clone(),
-                        Some(&tr!("拒絕此次 spawn 請求")),
-                    ),
-                ],
-                multi_select: false,
-                custom: false,
-                group: None,
-            };
-            let answers = ask_user_question(&shared_bg, XHOST_SPAWN_QUESTION_SESSION, q);
-            let chosen = answers.first().map(String::as_str);
-            if chosen == Some(opt_always.as_str()) {
-                if let Err(e) = trust_host(&shared_bg, &origin_host) {
-                    tracing::warn!("儲存跨主機信任主機失敗: {e}");
+        if needs_consent {
+            match ask_spawn_consent(
+                &shared_bg,
+                &origin_host,
+                &origin_project,
+                &project_root,
+                &spawn,
+            ) {
+                ConsentDecision::Once => {}
+                ConsentDecision::Always => {
+                    if let Err(e) = persist_spawn_consent(&shared_bg, &project_root) {
+                        tracing::warn!("儲存跨主機 spawn 同意設定失敗: {e}");
+                    }
                 }
-            } else if chosen != Some(opt_once.as_str()) {
-                let mut entry =
-                    audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
-                entry.reason = Some("human_rejected".into());
-                shared_bg.audit(entry);
-                let _ = reply_bg.send(Frame::relay_ack(
-                    req_id,
-                    false,
-                    Some(tr!("接收端使用者已拒絕跨主機 spawn")),
-                ));
-                return;
+                ConsentDecision::Deny => {
+                    let mut entry =
+                        audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
+                    entry.reason = Some("human_rejected".into());
+                    shared_bg.audit(entry);
+                    let _ = reply_bg.send(Frame::relay_ack(
+                        req_id,
+                        false,
+                        Some(tr!("接收端使用者已拒絕跨主機 spawn")),
+                    ));
+                    return;
+                }
             }
         }
 
@@ -1149,40 +1892,61 @@ mod tests {
     use ertangle_core::PermissionPolicy;
 
     #[test]
-    fn validate_remote_spawn_rejects_disabled_allowlist_and_bypass_and_caps_permission() {
+    fn reception_policy_needs_consent_and_caps_permission() {
         let mut cfg = CrossHostCfg::default();
+        // Paired host, default deny: consent required, cap is the default (`auto`).
         assert_eq!(
-            validate_remote_spawn(&cfg, "/srv/api", None).unwrap_err().0,
-            "allow_spawn_disabled"
+            reception_policy(&cfg, "/srv/api", None),
+            Ok((PermissionPolicy::Auto, true))
         );
 
         cfg.allow_spawn = true;
+        // Allowlist still empty: consent required.
         assert_eq!(
-            validate_remote_spawn(&cfg, "/srv/api", None).unwrap_err().0,
-            "allowlist"
+            reception_policy(&cfg, "/srv/api", None),
+            Ok((PermissionPolicy::Auto, true))
         );
 
         cfg.allow_projects = vec!["/srv/api".into()];
+        // Paired + opted in + allowlisted: no prompt.
         assert_eq!(
-            validate_remote_spawn(&cfg, "/srv/api", Some(PermissionPolicy::Bypass))
+            reception_policy(&cfg, "/srv/api", Some(PermissionPolicy::Auto)),
+            Ok((PermissionPolicy::Auto, false))
+        );
+        assert_eq!(
+            reception_policy(&cfg, "/srv/api", Some(PermissionPolicy::Bypass))
                 .unwrap_err()
                 .0,
             "bypass_forbidden"
         );
 
-        assert_eq!(
-            validate_remote_spawn(&cfg, "/srv/api", Some(PermissionPolicy::Auto)),
-            Ok(PermissionPolicy::Auto)
-        );
         cfg.max_spawn_permission = Some(PermissionPolicy::Ask);
         assert_eq!(
-            validate_remote_spawn(&cfg, "/srv/api", Some(PermissionPolicy::Auto)),
-            Ok(PermissionPolicy::Ask)
+            reception_policy(&cfg, "/srv/api", Some(PermissionPolicy::Auto)),
+            Ok((PermissionPolicy::Ask, false))
         );
         assert_eq!(
-            validate_remote_spawn(&cfg, "/srv/api", None),
-            Ok(PermissionPolicy::Ask)
+            reception_policy(&cfg, "/srv/api", None),
+            Ok((PermissionPolicy::Ask, false))
         );
+        // A non-allowlisted project always needs consent, even when spawning is enabled.
+        assert_eq!(
+            reception_policy(&cfg, "/srv/other", None),
+            Ok((PermissionPolicy::Ask, true))
+        );
+    }
+
+    #[test]
+    fn pair_codes_are_six_digits_and_compare_in_constant_time() {
+        for _ in 0..64 {
+            let code = generate_pair_code();
+            assert_eq!(code.len(), 6, "{code}");
+            assert!(code.chars().all(|c| c.is_ascii_digit()), "{code}");
+        }
+        assert!(ct_eq("123456", "123456"));
+        assert!(!ct_eq("123456", "123457"));
+        assert!(!ct_eq("123456", "12345"));
+        assert!(!ct_eq("", "0"));
     }
 
     #[test]

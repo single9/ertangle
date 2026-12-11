@@ -353,6 +353,21 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
         Request::XHostTrust { revoke } => {
             crate::xhost_spawn::handle_xhost_trust(shared, reply, revoke)
         }
+        Request::XHostPairRelay {
+            origin_host,
+            req_id,
+            pair_op,
+        } => {
+            crate::xhost_spawn::handle_xhost_pair_relay(shared, reply, origin_host, req_id, pair_op)
+        }
+        Request::XHostPair {
+            host,
+            pair_id,
+            code,
+        } => crate::xhost_spawn::handle_xhost_pair(shared, reply, host, pair_id, code),
+        Request::XHostConfig { config_op } => {
+            crate::xhost_spawn::handle_xhost_config(shared, reply, config_op)
+        }
         Request::RelayPing { req_id } => {
             let _ = reply.send(Frame::relay_ack(req_id, true, None));
         }

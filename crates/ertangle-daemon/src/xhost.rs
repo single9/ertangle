@@ -404,8 +404,14 @@ pub(crate) struct Runtime {
     pub(crate) xfer_blob_frames: u32,
     /// Cross-host workers spawned by this daemon: remote session id -> metadata (T154).
     pub(crate) remote_workers: HashMap<String, crate::xhost_spawn::RemoteWorker>,
+    /// Pending pairing requests on this (receiver) daemon: pair id -> state (T161).
+    pub(crate) pairs: HashMap<String, crate::xhost_spawn::PairState>,
+    /// Test hook: overrides "now" (milliseconds since the epoch) for pairing TTL checks (T161).
+    pub(crate) clock_ms: Option<u64>,
     /// Optional override for the trusted-hosts persistence file (used in tests).
     pub(crate) trust_path: Option<std::path::PathBuf>,
+    /// Optional override for the config file read/written by `[cross_host]` edits (used in tests).
+    pub(crate) config_path: Option<std::path::PathBuf>,
 }
 
 impl Runtime {
@@ -512,11 +518,19 @@ pub(crate) fn cross_addr_for(
 }
 
 impl Shared {
+    /// Path of the global config file this daemon reads and writes (`[cross_host]` is global-only).
+    pub(crate) fn xhost_config_path(&self) -> std::path::PathBuf {
+        lock(&self.xhost)
+            .config_path
+            .clone()
+            .unwrap_or_else(|| crate::config_dir().join("config.toml"))
+    }
+
     pub(crate) fn xhost_config(&self) -> Config {
         if let Some(c) = lock(&self.xhost).cfg_override.clone() {
             return c;
         }
-        Config::load_file(&crate::config_dir().join("config.toml"))
+        Config::load_file(&self.xhost_config_path())
     }
 
     /// Whether `project` + `to` is a cross-host address (so the caller routes it via [`Self::send_cross`]).

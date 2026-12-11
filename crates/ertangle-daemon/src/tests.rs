@@ -2,6 +2,7 @@ use super::*;
 use crate::config::Config;
 use crate::git::*;
 use ertangle_core::{AgentKind, Cost, Decision, Quota, QuotaWindow, Role, TaskStatus};
+use ertangle_protocol::XHostConfigOp;
 
 // -----------------------------------------------------------------------
 // T05: Remote and socket security
@@ -10810,14 +10811,389 @@ fn xhost_rejects_spoofed_origin_host_on_bus_and_xfer_relay() {
 fn setup_xhost_spawn_env(allow_proj: bool, allow_spawn: bool) -> XferEnv {
     let env = xfer_env(allow_proj);
     let trust_dir = ertangle_test_support::temp_dir("ertangle-xhost-trust");
-    {
+    let cfg_dir = ertangle_test_support::temp_dir("ertangle-xhost-cfg");
+    let cfg_path = cfg_dir.join("config.toml");
+    let initial = {
         let mut rt = env.p.receiver.xhost.lock().unwrap();
         rt.trust_path = Some(trust_dir.join("trusted.json"));
+        // Never write the developer's real config: `[cross_host]` edits go to this temp file.
+        rt.config_path = Some(cfg_path.clone());
         if let Some(cfg) = rt.cfg_override.as_mut() {
             cfg.cross_host.allow_spawn = allow_spawn;
         }
+        rt.cfg_override
+            .as_ref()
+            .map(|cfg| &cfg.cross_host)
+            .map(|c| {
+                (
+                    c.allow_spawn,
+                    c.allow_projects.clone(),
+                    c.max_spawn_permission,
+                )
+            })
+    };
+    // Seed the temp file with the effective `[cross_host]` so read-modify-write edits behave like
+    // they do in production (where this file is the only source of truth).
+    if let Some((allow_spawn, allow_projects, max_perm)) = initial {
+        Config::edit_cross_host_table(&cfg_path, |t| {
+            t.insert("allow_spawn".to_string(), toml::Value::Boolean(allow_spawn));
+            if !allow_projects.is_empty() {
+                t.insert(
+                    "allow_projects".to_string(),
+                    toml::Value::Array(
+                        allow_projects
+                            .into_iter()
+                            .map(toml::Value::String)
+                            .collect(),
+                    ),
+                );
+            }
+            if let Some(p) = max_perm {
+                t.insert(
+                    "max_spawn_permission".to_string(),
+                    toml::Value::String(p.id().to_string()),
+                );
+            }
+        })
+        .expect("seed cross_host config");
     }
     env
+}
+
+/// Marks the sender's origin host as paired on the receiver (T161).
+fn pair_sender_with_receiver(env: &XferEnv) {
+    let origin = env.p.sender.xhost_config().cross_host.local_host_name();
+    crate::xhost_spawn::trust_host(&env.p.receiver, &origin).expect("trust sender");
+}
+
+/// Waits for the session-less question posted for `session` and returns its id and content.
+fn wait_question_for(sh: &Arc<Shared>, session: &str) -> (String, ertangle_core::UserQuestion) {
+    for _ in 0..400 {
+        let found = sh
+            .inner
+            .lock()
+            .unwrap()
+            .state
+            .pending_questions
+            .iter()
+            .find(|(_, q)| q.session == session)
+            .map(|(id, q)| (id.clone(), q.clone()));
+        if let Some(found) = found {
+            return found;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("no pending question for session {session}");
+}
+
+/// Answers an existing question through the normal client request path.
+fn answer_question(sh: &Arc<Shared>, session: &str, id: &str, answers: Vec<String>) -> Frame {
+    let (tx, rx) = crate::client_channel(None);
+    sh.handle(
+        &tx,
+        Request::AnswerQuestion {
+            session: session.into(),
+            id: id.into(),
+            answers,
+        },
+    );
+    rx.rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("answer reply")
+}
+
+/// Starts a cross-host spawn of `sender_repo` onto `gpu` and returns the reply channel.
+fn start_cross_spawn(env: &XferEnv, perm: Option<PermissionPolicy>) -> crate::ClientRx {
+    let (tx, rx) = crate::client_channel(None);
+    env.p.sender.handle(
+        &tx,
+        Request::Spawn(dummy_spawn_req(
+            Some(format!("{}@gpu", env.sender_repo.display())),
+            perm,
+        )),
+    );
+    rx
+}
+
+/// Starts pairing from A and returns the pairing id.
+fn pair_begin(p: &XHostPair) -> String {
+    let (tx, rx) = crate::client_channel(None);
+    p.sender.handle(
+        &tx,
+        Request::XHostPair {
+            host: "gpu".into(),
+            pair_id: None,
+            code: None,
+        },
+    );
+    let frame = rx
+        .rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("pair begin");
+    let Frame::XHostPair {
+        ok,
+        pair_id: Some(pair_id),
+        ..
+    } = frame
+    else {
+        panic!("expected XHostPair begin reply, got {frame:?}");
+    };
+    assert!(ok);
+    pair_id
+}
+
+/// Submits a pairing code from A and returns the reply frame.
+fn pair_submit(p: &XHostPair, pair_id: &str, code: &str) -> Frame {
+    let (tx, rx) = crate::client_channel(None);
+    p.sender.handle(
+        &tx,
+        Request::XHostPair {
+            host: "gpu".into(),
+            pair_id: Some(pair_id.into()),
+            code: Some(code.into()),
+        },
+    );
+    rx.rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("pair submit")
+}
+
+/// The code B currently shows for `pair_id`.
+fn pair_code(p: &XHostPair, pair_id: &str) -> String {
+    p.receiver
+        .xhost
+        .lock()
+        .unwrap()
+        .pairs
+        .get(pair_id)
+        .map(|s| s.code.clone())
+        .expect("pair state")
+}
+
+/// A 6-digit code guaranteed not to equal `actual`.
+fn wrong_code(actual: &str) -> String {
+    if actual == "000000" {
+        "000001".to_string()
+    } else {
+        "000000".to_string()
+    }
+}
+
+/// Sends `Request::XHostConfig` to `sh` and returns the refreshed status.
+fn xhost_config(
+    sh: &Arc<Shared>,
+    op: ertangle_protocol::XHostConfigOp,
+) -> ertangle_protocol::XHostStatus {
+    let (tx, rx) = crate::client_channel(None);
+    sh.handle(&tx, Request::XHostConfig { config_op: op });
+    match rx
+        .rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("xhost config reply")
+    {
+        Frame::XHostStatus { status } => status,
+        other => panic!("expected XHostStatus, got {other:?}"),
+    }
+}
+
+#[test]
+fn xhost_pair_begin_wrong_code_invalidates_then_success_pairs() {
+    let env = setup_xhost_spawn_env(true, true);
+    let pair_id = pair_begin(&env.p);
+    let code = pair_code(&env.p, &pair_id);
+    assert_eq!(code.len(), 6, "{code}");
+    assert!(code.chars().all(|c| c.is_ascii_digit()), "{code}");
+
+    // B shows a display-only notice carrying the code.
+    let (q_id, q) = wait_question_for(&env.p.receiver, "xhost-pair");
+    assert_eq!(q.options.len(), 1, "{q:?}");
+    assert!(!q.custom);
+    assert!(q.question.contains(&code), "{q:?}");
+
+    // A wrong code invalidates the request and dismisses the notice.
+    let frame = pair_submit(&env.p, &pair_id, &wrong_code(&code));
+    let Frame::XHostPair { ok, message, .. } = frame else {
+        panic!("expected XHostPair, got {frame:?}");
+    };
+    assert!(!ok);
+    assert!(message.unwrap_or_default().contains("錯誤"));
+    assert!(env.p.receiver.xhost.lock().unwrap().pairs.is_empty());
+    assert!(!crate::xhost_spawn::is_host_trusted(
+        &env.p.receiver,
+        "laptop"
+    ));
+    assert!(!env
+        .p
+        .receiver
+        .inner
+        .lock()
+        .unwrap()
+        .state
+        .pending_questions
+        .contains_key(&q_id));
+    let failed = xaudits_op(&env.p.receiver, "pair_failed");
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].reason.as_deref(), Some("invalid_code"));
+
+    // A fresh begin and the correct code pair the host.
+    let pair_id = pair_begin(&env.p);
+    let code = pair_code(&env.p, &pair_id);
+    let frame = pair_submit(&env.p, &pair_id, &code);
+    let Frame::XHostPair { ok, message, .. } = frame else {
+        panic!("expected XHostPair, got {frame:?}");
+    };
+    assert!(ok, "{message:?}");
+    assert!(crate::xhost_spawn::is_host_trusted(
+        &env.p.receiver,
+        "laptop"
+    ));
+    assert_eq!(xaudits_op(&env.p.receiver, "pair_request").len(), 2);
+    assert_eq!(xaudits_op(&env.p.receiver, "pair_ok").len(), 1);
+}
+
+#[test]
+fn xhost_pair_wrong_codes_require_a_fresh_begin_each_time() {
+    let env = setup_xhost_spawn_env(true, true);
+    for _ in 0..3 {
+        let pair_id = pair_begin(&env.p);
+        let code = pair_code(&env.p, &pair_id);
+        let frame = pair_submit(&env.p, &pair_id, &wrong_code(&code));
+        let Frame::XHostPair { ok, .. } = frame else {
+            panic!("expected XHostPair, got {frame:?}");
+        };
+        assert!(!ok);
+        assert!(env.p.receiver.xhost.lock().unwrap().pairs.is_empty());
+    }
+    let failed = xaudits_op(&env.p.receiver, "pair_failed");
+    assert_eq!(failed.len(), 3, "{failed:?}");
+    assert!(failed
+        .iter()
+        .all(|a| a.reason.as_deref() == Some("invalid_code")));
+    assert!(!crate::xhost_spawn::is_host_trusted(
+        &env.p.receiver,
+        "laptop"
+    ));
+}
+
+#[test]
+fn xhost_pair_code_expires_and_is_audited() {
+    let env = setup_xhost_spawn_env(true, true);
+    let pair_id = pair_begin(&env.p);
+    let code = pair_code(&env.p, &pair_id);
+    let (q_id, _) = wait_question_for(&env.p.receiver, "xhost-pair");
+
+    env.p.receiver.xhost.lock().unwrap().clock_ms =
+        Some(ertangle_core::now_millis().saturating_add(120_000));
+
+    let frame = pair_submit(&env.p, &pair_id, &code);
+    let Frame::XHostPair { ok, message, .. } = frame else {
+        panic!("expected XHostPair, got {frame:?}");
+    };
+    assert!(!ok);
+    assert!(message.unwrap_or_default().contains("逾時"));
+    assert!(env.p.receiver.xhost.lock().unwrap().pairs.is_empty());
+    assert!(!crate::xhost_spawn::is_host_trusted(
+        &env.p.receiver,
+        "laptop"
+    ));
+    assert!(!env
+        .p
+        .receiver
+        .inner
+        .lock()
+        .unwrap()
+        .state
+        .pending_questions
+        .contains_key(&q_id));
+    let expired = xaudits_op(&env.p.receiver, "pair_expired");
+    assert_eq!(expired.len(), 1, "{expired:?}");
+    assert_eq!(expired[0].reason.as_deref(), Some("expired"));
+}
+
+#[test]
+fn xhost_config_ops_persist_and_are_visible_without_restart() {
+    use ertangle_protocol::XHostConfigOp;
+    let env = setup_xhost_spawn_env(true, false);
+    pair_sender_with_receiver(&env);
+    let root = env.p.recv_root.to_string_lossy().to_string();
+
+    let status = xhost_config(&env.p.receiver, XHostConfigOp::Status);
+    assert!(!status.allow_spawn);
+    assert_eq!(status.allow_projects, vec![root.clone()]);
+    assert_eq!(status.trusted_hosts, vec!["laptop"]);
+
+    let status = xhost_config(
+        &env.p.receiver,
+        XHostConfigOp::SetAllowSpawn { enabled: true },
+    );
+    assert!(status.allow_spawn);
+
+    let status = xhost_config(
+        &env.p.receiver,
+        XHostConfigOp::AllowProject {
+            path: "/srv/extra".into(),
+        },
+    );
+    assert!(status.allow_projects.iter().any(|p| p == "/srv/extra"));
+
+    let status = xhost_config(
+        &env.p.receiver,
+        XHostConfigOp::DenyProject {
+            path: "/srv/extra/".into(),
+        },
+    );
+    assert!(!status.allow_projects.iter().any(|p| p == "/srv/extra"));
+
+    let status = xhost_config(
+        &env.p.receiver,
+        XHostConfigOp::SetMaxSpawnPermission {
+            permission: PermissionPolicy::Ask,
+        },
+    );
+    assert_eq!(status.max_spawn_permission, PermissionPolicy::Ask);
+
+    // `bypass` can never be configured as the remote spawn cap.
+    let (tx, rx) = crate::client_channel(None);
+    env.p.receiver.handle(
+        &tx,
+        Request::XHostConfig {
+            config_op: XHostConfigOp::SetMaxSpawnPermission {
+                permission: PermissionPolicy::Bypass,
+            },
+        },
+    );
+    let Frame::Error { message } = rx.rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+        panic!("expected bypass rejection");
+    };
+    assert!(message.contains("bypass"), "{message}");
+
+    // The writes went to the temp config file, not the developer's real one.
+    let path = env.p.receiver.xhost_config_path();
+    let file_cfg = Config::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(file_cfg.cross_host.allow_spawn);
+    assert_eq!(file_cfg.cross_host.allow_projects, vec![root.clone()]);
+    assert_eq!(
+        file_cfg.cross_host.max_spawn_permission,
+        Some(PermissionPolicy::Ask)
+    );
+
+    // Dropping the in-memory override proves the file is what the daemon reads next.
+    env.p.receiver.xhost.lock().unwrap().cfg_override = None;
+    let live = env.p.receiver.xhost_config();
+    assert!(live.cross_host.allow_spawn);
+    assert_eq!(live.cross_host.allow_projects, vec![root.clone()]);
+    assert_eq!(
+        live.cross_host.max_spawn_permission,
+        Some(PermissionPolicy::Ask)
+    );
+    assert_eq!(
+        crate::xhost_spawn::reception_policy(&live.cross_host, &root, Some(PermissionPolicy::Auto)),
+        Ok((PermissionPolicy::Ask, false))
+    );
+    let status = xhost_config(&env.p.receiver, XHostConfigOp::Status);
+    assert!(status.allow_spawn);
+    assert_eq!(status.max_spawn_permission, PermissionPolicy::Ask);
+    assert_eq!(status.trusted_hosts, vec!["laptop"]);
 }
 
 fn dummy_spawn_req(
@@ -10846,41 +11222,55 @@ fn dummy_spawn_req(
 }
 
 #[test]
-fn xhost_spawn_rejected_when_disabled_by_default_and_audited() {
-    let env = setup_xhost_spawn_env(true, false);
-    let (tx, rx) = crate::client_channel(None);
-    env.p.sender.handle(
-        &tx,
-        Request::Spawn(dummy_spawn_req(
-            Some(format!("{}@gpu", env.sender_repo.display())),
-            Some(PermissionPolicy::Auto),
-        )),
+fn xhost_spawn_unpaired_rejected_with_pairing_hint_and_audited() {
+    let env = setup_xhost_spawn_env(true, true);
+
+    // Direct relay from an unpaired host is rejected before any policy or consent step.
+    let (rtx, rrx) = crate::client_channel(None);
+    crate::xhost_spawn::handle_xhost_spawn_relay(
+        &env.p.receiver,
+        &rtx,
+        "alpha".into(),
+        "/a".into(),
+        env.p.recv_root.to_string_lossy().to_string(),
+        None,
+        "req_unpaired".into(),
+        dummy_spawn_req(None, Some(PermissionPolicy::Auto)),
     );
-    let frame = rx
-        .rx
-        .recv_timeout(Duration::from_secs(30))
-        .expect("spawn reply");
-    let Frame::Error { message } = frame else {
-        panic!("expected error, got {frame:?}");
+    let Frame::RelayAck { ok, message, .. } = rrx.rx.recv_timeout(Duration::from_secs(5)).unwrap()
+    else {
+        panic!("expected RelayAck");
     };
-    assert!(message.contains("allow_spawn"), "{message}");
+    assert!(!ok);
+    let message = message.unwrap_or_default();
+    assert!(message.starts_with("not_paired"), "{message}");
+    assert!(message.contains("xhost pair"), "{message}");
+    assert!(env
+        .p
+        .receiver
+        .inner
+        .lock()
+        .unwrap()
+        .state
+        .pending_questions
+        .is_empty());
+
     let recv = xaudits_op(&env.p.receiver, "spawn_recv");
     assert_eq!(recv.len(), 1, "{recv:?}");
     assert_eq!(recv[0].outcome, "rejected");
-    assert_eq!(recv[0].reason.as_deref(), Some("allow_spawn_disabled"));
+    assert_eq!(recv[0].reason.as_deref(), Some("not_paired"));
 }
 
 #[test]
-fn xhost_spawn_rejected_when_project_not_allowlisted() {
-    let env = setup_xhost_spawn_env(false, true);
-    let (tx, rx) = crate::client_channel(None);
-    env.p.sender.handle(
-        &tx,
-        Request::Spawn(dummy_spawn_req(
-            Some(format!("{}@gpu", env.sender_repo.display())),
-            Some(PermissionPolicy::Auto),
-        )),
-    );
+fn xhost_spawn_from_sender_auto_pairs_after_not_paired() {
+    let env = setup_xhost_spawn_env(true, true);
+    assert!(!crate::xhost_spawn::is_host_trusted(
+        &env.p.receiver,
+        "laptop"
+    ));
+
+    // The original spawn still fails, but A starts pairing on its own.
+    let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
     let frame = rx
         .rx
         .recv_timeout(Duration::from_secs(30))
@@ -10888,10 +11278,80 @@ fn xhost_spawn_rejected_when_project_not_allowlisted() {
     let Frame::Error { message } = frame else {
         panic!("expected error, got {frame:?}");
     };
-    assert!(message.contains("未開放"), "{message}");
-    let recv = xaudits_op(&env.p.receiver, "spawn_recv");
+    assert!(message.contains("not_paired"), "{message}");
+    assert!(message.contains("xhost pair gpu"), "{message}");
+
+    // B shows the code as a session-less, display-only question.
+    let (code_qid, code_q) = wait_question_for(&env.p.receiver, "xhost-pair");
+    assert_eq!(code_q.options.len(), 1, "{code_q:?}");
+    assert!(!code_q.custom);
+    assert!(code_q.question.contains("laptop"), "{code_q:?}");
+
+    // A asks the human for that code through a custom, session-less question.
+    let (ask_qid, ask_q) = wait_question_for(&env.p.sender, "xhost-pair");
+    assert!(ask_q.custom);
+    assert!(ask_q.options.is_empty(), "{ask_q:?}");
+    assert!(
+        ask_q.header.as_deref().unwrap_or("").contains("gpu"),
+        "{ask_q:?}"
+    );
+
+    let pair_id = env
+        .p
+        .receiver
+        .xhost
+        .lock()
+        .unwrap()
+        .pairs
+        .keys()
+        .next()
+        .cloned()
+        .expect("pair state");
+    let code = pair_code(&env.p, &pair_id);
+
+    // Dismissing B's notice does not cancel the pairing request.
+    assert!(matches!(
+        answer_question(
+            &env.p.receiver,
+            "xhost-pair",
+            &code_qid,
+            vec!["關閉".into()]
+        ),
+        Frame::Ok { .. }
+    ));
+    assert!(matches!(
+        answer_question(&env.p.sender, "xhost-pair", &ask_qid, vec![code]),
+        Frame::Ok { .. }
+    ));
+
+    // The auto-pair thread reports the successful pairing on the original reply channel.
+    let frame = rx
+        .rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("pair outcome");
+    let Frame::Ok { note } = frame else {
+        panic!("expected pairing success note, got {frame:?}");
+    };
+    assert!(
+        note.unwrap_or_default().contains("配對"),
+        "expected pairing success note"
+    );
+    assert!(crate::xhost_spawn::is_host_trusted(
+        &env.p.receiver,
+        "laptop"
+    ));
+    let recv = xaudits_op(&env.p.receiver, "pair_request");
     assert_eq!(recv.len(), 1, "{recv:?}");
-    assert_eq!(recv[0].reason.as_deref(), Some("allowlist"));
+    let recv = xaudits_op(&env.p.receiver, "pair_ok");
+    assert_eq!(recv.len(), 1, "{recv:?}");
+
+    // Retrying now spawns without another prompt: paired + allow_spawn + allowlisted.
+    let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
+    let frame = rx
+        .rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("retry spawn");
+    assert!(matches!(frame, Frame::Ok { .. }), "got {frame:?}");
 }
 
 #[test]
@@ -11032,81 +11492,178 @@ fn xhost_spawn_and_fetch_reject_spoofed_origin_host() {
 }
 
 #[test]
-fn xhost_spawn_human_confirmation_reject_always_allow_and_revoke() {
-    let env = setup_xhost_spawn_env(true, true);
+fn xhost_spawn_consent_once_deny_and_timeout() {
+    let env = setup_xhost_spawn_env(true, false);
+    pair_sender_with_receiver(&env);
 
-    // 1. First spawn from alpha triggers a pending_question on receiver; human rejects it.
-    let (tx, rx) = crate::client_channel(None);
-    env.p.sender.handle(
-        &tx,
-        Request::Spawn(dummy_spawn_req(
-            Some(format!("{}@gpu", env.sender_repo.display())),
-            Some(PermissionPolicy::Auto),
-        )),
+    // 1. Paired but allow_spawn is off: consent is asked; "once" spawns without persisting.
+    let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
+    let (q_id, q) = wait_question_for(&env.p.receiver, "xhost-spawn");
+    assert_eq!(
+        q.options.len(),
+        3,
+        "expected once / always / reject options"
     );
-
-    let q_id = (0..100)
-        .find_map(|_| {
-            let id = env
-                .p
-                .receiver
-                .inner
-                .lock()
-                .unwrap()
-                .state
-                .pending_questions
-                .keys()
-                .next()
-                .cloned();
-            if id.is_none() {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            id
-        })
-        .expect("receiver should emit QuestionRequested for first cross-host spawn");
-
-    {
-        let st = &env.p.receiver.inner.lock().unwrap().state;
-        let q = &st.pending_questions[&q_id];
-        assert_eq!(
-            q.options.len(),
-            3,
-            "expected once / always / reject options"
-        );
-        assert!(
-            q.question.contains("laptop") || q.header.as_deref().unwrap_or("").contains("laptop")
-        );
-    }
-
-    let (atx, arx) = crate::client_channel(None);
-    env.p.receiver.handle(
-        &atx,
-        Request::AnswerQuestion {
-            session: crate::xhost_spawn::XHOST_SPAWN_QUESTION_SESSION.into(),
-            id: q_id,
-            answers: vec!["拒絕".into()],
-        },
-    );
+    assert!(q.question.contains("laptop") || q.header.as_deref().unwrap_or("").contains("laptop"));
     assert!(matches!(
-        arx.rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        answer_question(
+            &env.p.receiver,
+            "xhost-spawn",
+            &q_id,
+            vec!["允許本次".into()]
+        ),
         Frame::Ok { .. }
     ));
+    let frame = rx
+        .rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("spawn reply");
+    assert!(matches!(frame, Frame::Ok { .. }), "got {frame:?}");
+    assert!(!env.p.receiver.xhost_config().cross_host.allow_spawn);
 
+    // 2. A second spawn asks again; an empty answer (timeout) counts as a denial.
+    let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
+    let (q_id, _) = wait_question_for(&env.p.receiver, "xhost-spawn");
+    assert!(matches!(
+        answer_question(&env.p.receiver, "xhost-spawn", &q_id, vec![]),
+        Frame::Ok { .. }
+    ));
     let frame = rx
         .rx
         .recv_timeout(Duration::from_secs(30))
         .expect("spawn reply");
     let Frame::Error { message } = frame else {
-        panic!("expected rejected error, got {frame:?}");
+        panic!("expected denial, got {frame:?}");
     };
     assert!(message.contains("拒絕"), "{message}");
+
+    // 3. Explicit denial is audited as `human_rejected`.
+    let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
+    let (q_id, _) = wait_question_for(&env.p.receiver, "xhost-spawn");
+    assert!(matches!(
+        answer_question(&env.p.receiver, "xhost-spawn", &q_id, vec!["拒絕".into()]),
+        Frame::Ok { .. }
+    ));
+    assert!(matches!(
+        rx.rx.recv_timeout(Duration::from_secs(30)).unwrap(),
+        Frame::Error { .. }
+    ));
     let recv_audits = xaudits_op(&env.p.receiver, "spawn_recv");
+    assert_eq!(recv_audits[0].outcome, "ok");
     assert_eq!(
         recv_audits.last().unwrap().reason.as_deref(),
         Some("human_rejected")
     );
+}
 
-    // 2. Trust persistence & revocation via XHostTrust.
+#[test]
+fn xhost_spawn_consent_always_allows_project_and_persists() {
+    let env = setup_xhost_spawn_env(true, false);
+    pair_sender_with_receiver(&env);
+
+    let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
+    let (q_id, _) = wait_question_for(&env.p.receiver, "xhost-spawn");
+    assert!(matches!(
+        answer_question(
+            &env.p.receiver,
+            "xhost-spawn",
+            &q_id,
+            vec!["總是允許此專案".into()]
+        ),
+        Frame::Ok { .. }
+    ));
+    assert!(matches!(
+        rx.rx.recv_timeout(Duration::from_secs(30)).unwrap(),
+        Frame::Ok { .. }
+    ));
+
+    // The decision was written to the temp config and is visible without a restart.
+    let cfg_path = env.p.receiver.xhost_config_path();
+    let cfg = Config::parse(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
+    assert!(cfg.cross_host.allow_spawn);
+    let root = env.p.recv_root.to_string_lossy().to_string();
+    assert!(
+        cfg.cross_host
+            .allow_projects
+            .iter()
+            .any(|p| crate::xhost::norm(p) == crate::xhost::norm(&root)),
+        "{cfg:?}"
+    );
+    let status = xhost_config(&env.p.receiver, XHostConfigOp::Status);
+    assert!(status.allow_spawn);
+    assert!(status.allow_projects.contains(&root));
+
+    // The next spawn sees a paired, opted-in, allowlisted project: no question at all.
+    let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
+    assert!(matches!(
+        rx.rx.recv_timeout(Duration::from_secs(30)).unwrap(),
+        Frame::Ok { .. }
+    ));
+    let pending = env
+        .p
+        .receiver
+        .inner
+        .lock()
+        .unwrap()
+        .state
+        .pending_questions
+        .values()
+        .filter(|q| q.session == "xhost-spawn")
+        .count();
+    assert_eq!(pending, 0);
+}
+
+#[test]
+fn xhost_spawn_unlisted_git_project_asks_consent_and_non_git_is_rejected() {
+    let env = setup_xhost_spawn_env(false, true);
+    pair_sender_with_receiver(&env);
+    let recv_root = env.p.recv_root.to_string_lossy().to_string();
+
+    // An explicit project that is a real git repo but not allowlisted gets a consent prompt.
+    let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
+    let (q_id, q) = wait_question_for(&env.p.receiver, "xhost-spawn");
+    assert!(q.question.contains(&recv_root), "{q:?}");
+    assert!(matches!(
+        answer_question(
+            &env.p.receiver,
+            "xhost-spawn",
+            &q_id,
+            vec!["允許本次".into()]
+        ),
+        Frame::Ok { .. }
+    ));
+    assert!(matches!(
+        rx.rx.recv_timeout(Duration::from_secs(30)).unwrap(),
+        Frame::Ok { .. }
+    ));
+
+    // A plain directory (no git repo) is still refused outright, without a prompt.
+    let nongit = ertangle_test_support::temp_dir("ertangle-xhost-nongit");
+    let (rtx, rrx) = crate::client_channel(None);
+    crate::xhost_spawn::handle_xhost_spawn_relay(
+        &env.p.receiver,
+        &rtx,
+        "laptop".into(),
+        "/a".into(),
+        nongit.to_string_lossy().to_string(),
+        None,
+        "req_nongit".into(),
+        dummy_spawn_req(None, Some(PermissionPolicy::Auto)),
+    );
+    let Frame::RelayAck { ok, message, .. } = rrx.rx.recv_timeout(Duration::from_secs(5)).unwrap()
+    else {
+        panic!("expected RelayAck");
+    };
+    assert!(!ok);
+    assert!(message.unwrap_or_default().contains("未開放"));
+    let recv = xaudits_op(&env.p.receiver, "spawn_recv");
+    assert_eq!(recv.last().unwrap().reason.as_deref(), Some("allowlist"));
+}
+
+#[test]
+fn xhost_trust_list_and_revoke() {
+    let env = setup_xhost_spawn_env(true, true);
+
     crate::xhost_spawn::trust_host(&env.p.receiver, "alpha").expect("trust alpha");
     assert!(crate::xhost_spawn::is_host_trusted(
         &env.p.receiver,

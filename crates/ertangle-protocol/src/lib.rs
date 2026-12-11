@@ -416,6 +416,28 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         revoke: Option<String>,
     },
+    /// Cross-host pairing relay (T161), relay-connection only. Answered with a `Frame::RelayAck`
+    /// whose `message` is a JSON [`PairBeginReply`] / [`PairSubmitReply`].
+    XHostPairRelay {
+        origin_host: String,
+        req_id: String,
+        /// Pairing step; named `pair_op` because the request enum's own tag is `op`.
+        pair_op: PairOp,
+    },
+    /// Start pairing with a remote host (no `code`) or finish it (`pair_id` + `code`) (T161).
+    /// Answered with [`Frame::XHostPair`].
+    XHostPair {
+        host: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pair_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+    },
+    /// Read or change the local `[cross_host]` settings (T161). Answered with [`Frame::XHostStatus`].
+    XHostConfig {
+        /// Setting change; named `config_op` because the request enum's own tag is `op`.
+        config_op: XHostConfigOp,
+    },
     /// Read a session's inbox (by default unread only, advancing the cursor).
     BusInbox {
         session: SessionId,
@@ -614,6 +636,67 @@ pub struct RemoteInfo {
     pub token_file: Option<String>,
 }
 
+/// Cross-host pairing step (T161).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum PairOp {
+    /// Ask the receiver for a fresh 6-digit code and a pairing id.
+    Begin,
+    /// Submit the code shown on the receiver for `pair_id`.
+    Submit { pair_id: String, code: String },
+}
+
+/// Payload of a successful `PairOp::Begin`, carried as JSON in `Frame::RelayAck.message` (T161).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairBeginReply {
+    /// Pairing id the sender submits the code with.
+    pub pair_id: String,
+    /// Seconds the code stays valid (the receiver rejects it afterwards).
+    pub expires_in_secs: u64,
+}
+
+/// Payload of a `PairOp::Submit`, carried as JSON in `Frame::RelayAck.message` (T161).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairSubmitReply {
+    /// Whether the receiver recorded this host as paired.
+    pub ok: bool,
+    /// Stable machine-readable reason on failure (`invalid_code`, `expired`, `unknown_pair`, `origin_mismatch`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Human-readable explanation or hint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Local `[cross_host]` change requested by `Request::XHostConfig` (T161).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum XHostConfigOp {
+    /// Read the current settings without changing them.
+    Status,
+    /// Set `[cross_host].allow_spawn`.
+    SetAllowSpawn { enabled: bool },
+    /// Append `path` to `[cross_host].allow_projects` (no duplicates).
+    AllowProject { path: String },
+    /// Remove `path` from `[cross_host].allow_projects`.
+    DenyProject { path: String },
+    /// Set `[cross_host].max_spawn_permission` (`bypass` is rejected).
+    SetMaxSpawnPermission { permission: PermissionPolicy },
+}
+
+/// Current `[cross_host]` settings and trusted hosts, as returned by `Frame::XHostStatus` (T161).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XHostStatus {
+    /// Whether paired hosts may spawn without asking each time.
+    pub allow_spawn: bool,
+    /// Effective permission cap for remotely spawned workers (`bypass` never appears here).
+    pub max_spawn_permission: PermissionPolicy,
+    /// Project roots remote hosts may address.
+    pub allow_projects: Vec<String>,
+    /// Hosts recorded as paired, so they never see the first-spawn prompt.
+    pub trusted_hosts: Vec<String>,
+}
+
 /// daemon -> client.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "ev", rename_all = "snake_case")]
@@ -681,6 +764,18 @@ pub enum Frame {
         /// Capabilities of the answering daemon (T156); empty from peers that predate the field.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         caps: Vec<String>,
+    },
+    /// Answer to `Request::XHostPair` (T161): a pairing id on begin, or the submit result.
+    XHostPair {
+        ok: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pair_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+    /// Answer to `Request::XHostConfig` with the current `[cross_host]` state (T161).
+    XHostStatus {
+        status: XHostStatus,
     },
     /// One-line transfer progress for the TUI (T153).
     XferProgress {
@@ -1365,5 +1460,136 @@ mod tests {
             Request::XHostSpawnRelay { project_name, .. } => assert_eq!(project_name, None),
             other => panic!("expected XHostSpawnRelay, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn xhost_pair_and_config_requests_roundtrip() {
+        let begin = Request::XHostPairRelay {
+            origin_host: "laptop".into(),
+            req_id: "r1".into(),
+            pair_op: PairOp::Begin,
+        };
+        let line = encode_line(&begin).unwrap();
+        assert!(line.contains(r#""op":"begin""#), "{line}");
+        let back: Request = decode_line(line.trim()).unwrap();
+        assert_eq!(back_xhost_pair_op(&back), Some(PairOp::Begin));
+
+        let submit = Request::XHostPairRelay {
+            origin_host: "laptop".into(),
+            req_id: "r2".into(),
+            pair_op: PairOp::Submit {
+                pair_id: "pair_1".into(),
+                code: "123456".into(),
+            },
+        };
+        let back: Request = decode_line(encode_line(&submit).unwrap().trim()).unwrap();
+        assert_eq!(
+            back_xhost_pair_op(&back),
+            Some(PairOp::Submit {
+                pair_id: "pair_1".into(),
+                code: "123456".into(),
+            })
+        );
+
+        let local = Request::XHostPair {
+            host: "gpu".into(),
+            pair_id: None,
+            code: None,
+        };
+        let back: Request = decode_line(encode_line(&local).unwrap().trim()).unwrap();
+        let Request::XHostPair {
+            host,
+            pair_id,
+            code,
+        } = back
+        else {
+            panic!("expected XHostPair");
+        };
+        assert_eq!(host, "gpu");
+        assert!(pair_id.is_none() && code.is_none());
+
+        // Optional fields default when an older client omits them.
+        let legacy: Request = decode_line(r#"{"op":"x_host_pair","host":"gpu"}"#).unwrap();
+        let Request::XHostPair { pair_id, code, .. } = legacy else {
+            panic!("expected XHostPair");
+        };
+        assert!(pair_id.is_none() && code.is_none());
+
+        let cfg = Request::XHostConfig {
+            config_op: XHostConfigOp::SetMaxSpawnPermission {
+                permission: PermissionPolicy::Ask,
+            },
+        };
+        let back: Request = decode_line(encode_line(&cfg).unwrap().trim()).unwrap();
+        assert_eq!(
+            back_xhost_config_op(&back),
+            Some(XHostConfigOp::SetMaxSpawnPermission {
+                permission: PermissionPolicy::Ask
+            })
+        );
+    }
+
+    fn back_xhost_pair_op(req: &Request) -> Option<PairOp> {
+        match req {
+            Request::XHostPairRelay { pair_op, .. } => Some(pair_op.clone()),
+            _ => None,
+        }
+    }
+
+    fn back_xhost_config_op(req: &Request) -> Option<XHostConfigOp> {
+        match req {
+            Request::XHostConfig { config_op } => Some(config_op.clone()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn xhost_pair_and_status_frames_roundtrip() {
+        let begin = Frame::XHostPair {
+            ok: true,
+            pair_id: Some("pair_1".into()),
+            message: None,
+        };
+        let line = encode_line(&begin).unwrap();
+        assert!(line.contains(r#""ev":"x_host_pair""#), "{line}");
+        let back: Frame = decode_line(line.trim()).unwrap();
+        let Frame::XHostPair { ok, pair_id, .. } = back else {
+            panic!("expected XHostPair frame");
+        };
+        assert!(ok);
+        assert_eq!(pair_id.as_deref(), Some("pair_1"));
+
+        let status = Frame::XHostStatus {
+            status: XHostStatus {
+                allow_spawn: true,
+                max_spawn_permission: PermissionPolicy::Ask,
+                allow_projects: vec!["/srv/api".into()],
+                trusted_hosts: vec!["laptop".into()],
+            },
+        };
+        let back: Frame = decode_line(encode_line(&status).unwrap().trim()).unwrap();
+        let Frame::XHostStatus { status } = back else {
+            panic!("expected XHostStatus frame");
+        };
+        assert!(status.allow_spawn);
+        assert_eq!(status.max_spawn_permission, PermissionPolicy::Ask);
+        assert_eq!(status.allow_projects, vec!["/srv/api"]);
+        assert_eq!(status.trusted_hosts, vec!["laptop"]);
+
+        let begin_reply = PairBeginReply {
+            pair_id: "pair_1".into(),
+            expires_in_secs: 60,
+        };
+        let back: PairBeginReply = decode_line(encode_line(&begin_reply).unwrap().trim()).unwrap();
+        assert_eq!(back, begin_reply);
+
+        let submit_reply = PairSubmitReply {
+            ok: false,
+            reason: Some("invalid_code".into()),
+            message: None,
+        };
+        let back: PairSubmitReply =
+            decode_line(encode_line(&submit_reply).unwrap().trim()).unwrap();
+        assert_eq!(back.reason.as_deref(), Some("invalid_code"));
     }
 }

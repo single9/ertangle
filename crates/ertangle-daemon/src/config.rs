@@ -1628,16 +1628,86 @@ impl Config {
 
     /// Read-modify-write the `[tui]` table of the TOML file at `path` (atomic rename on write).
     fn edit_tui_table(path: &Path, f: impl FnOnce(&mut toml::Table)) -> anyhow::Result<()> {
+        Config::edit_toml_table(path, "tui", f)
+    }
+
+    /// Read-modify-write the `[cross_host]` table of the TOML file at `path` (atomic rename on
+    /// write). `[cross_host]` is global-only; callers pass the global `config.toml` path.
+    pub fn edit_cross_host_table(
+        path: &Path,
+        f: impl FnOnce(&mut toml::Table),
+    ) -> anyhow::Result<()> {
+        Config::edit_toml_table(path, "cross_host", f)
+    }
+
+    /// Sets `[cross_host].allow_spawn` in the config at `path`.
+    pub fn set_cross_host_allow_spawn(path: &Path, enabled: bool) -> anyhow::Result<()> {
+        Config::edit_cross_host_table(path, |t| {
+            t.insert("allow_spawn".to_string(), toml::Value::Boolean(enabled));
+        })
+    }
+
+    /// Adds `project` to `[cross_host].allow_projects` in the config at `path` (no duplicates).
+    pub fn cross_host_allow_project(path: &Path, project: &str) -> anyhow::Result<()> {
+        let project = project.trim().to_string();
+        if project.is_empty() {
+            anyhow::bail!("{}", tr!("專案路徑不可為空"));
+        }
+        Config::edit_cross_host_table(path, |t| {
+            edit_string_array(t, "allow_projects", |v| {
+                if !v
+                    .iter()
+                    .any(|p| crate::xhost::norm(p) == crate::xhost::norm(&project))
+                {
+                    v.push(project);
+                }
+            });
+        })
+    }
+
+    /// Removes `project` from `[cross_host].allow_projects` in the config at `path`.
+    pub fn cross_host_deny_project(path: &Path, project: &str) -> anyhow::Result<()> {
+        let want = crate::xhost::norm(project).to_string();
+        Config::edit_cross_host_table(path, |t| {
+            edit_string_array(t, "allow_projects", |v| {
+                v.retain(|p| crate::xhost::norm(p) != want);
+            });
+        })
+    }
+
+    /// Sets `[cross_host].max_spawn_permission` in the config at `path`. `bypass` is rejected:
+    /// remote spawns may never bypass permissions.
+    pub fn set_cross_host_max_spawn_permission(
+        path: &Path,
+        permission: PermissionPolicy,
+    ) -> anyhow::Result<()> {
+        if permission == PermissionPolicy::Bypass {
+            anyhow::bail!("{}", tr!("跨主機 spawn 不可設定 bypass 權限"));
+        }
+        Config::edit_cross_host_table(path, |t| {
+            t.insert(
+                "max_spawn_permission".to_string(),
+                toml::Value::String(permission.id().to_string()),
+            );
+        })
+    }
+
+    /// Read-modify-write `[<table>]` of the TOML file at `path` (atomic rename on write).
+    fn edit_toml_table(
+        path: &Path,
+        table: &str,
+        f: impl FnOnce(&mut toml::Table),
+    ) -> anyhow::Result<()> {
         let mut root: toml::Table = match std::fs::read_to_string(path) {
             Ok(src) => src.parse()?,
             Err(_) => toml::Table::new(),
         };
-        let tui = root
-            .entry("tui".to_string())
+        let table = root
+            .entry(table.to_string())
             .or_insert_with(|| toml::Value::Table(toml::Table::new()))
             .as_table_mut()
-            .ok_or_else(|| anyhow::anyhow!(tr!("`{t}` 不是表格", t = "tui")))?;
-        f(tui);
+            .ok_or_else(|| anyhow::anyhow!(tr!("`{t}` 不是表格", t = table)))?;
+        f(table);
         write_toml_atomic(path, &root)
     }
 
@@ -3990,5 +4060,39 @@ rule = [true]
         let dir = Config::themes_dir().expect("config dir should be available");
         assert_eq!(dir.file_name().and_then(|s| s.to_str()), Some("themes"));
         assert_eq!(dir.parent(), Some(crate::config_dir().as_path()));
+    }
+
+    #[test]
+    fn cross_host_edits_persist_and_preserve_other_tables() {
+        let dir = ertangle_test_support::temp_dir("xhostcfg");
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "[tui]\nlayout = \"tabs\"\n[cross_host]\nallow_spawn = false\nallow_projects = [\"/srv/api\"]\nmax_spawn_permission = \"auto\"\n[remotes.gpu]\naddr = \"gpu:7420\"\n",
+        )
+        .unwrap();
+
+        Config::set_cross_host_allow_spawn(&path, true).unwrap();
+        Config::cross_host_allow_project(&path, "/srv/web/").unwrap();
+        Config::cross_host_allow_project(&path, "/srv/web").unwrap();
+        Config::cross_host_deny_project(&path, "/srv/api").unwrap();
+        Config::set_cross_host_max_spawn_permission(&path, PermissionPolicy::Ask).unwrap();
+
+        let cfg = Config::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(cfg.cross_host.allow_spawn);
+        assert_eq!(cfg.cross_host.allow_projects, vec!["/srv/web/"]);
+        assert_eq!(
+            cfg.cross_host.max_spawn_permission,
+            Some(PermissionPolicy::Ask)
+        );
+        // Unrelated tables survive the read-modify-write.
+        assert_eq!(cfg.tui.layout.as_deref(), Some("tabs"));
+        assert!(cfg.remotes.contains_key("gpu"));
+
+        // `bypass` is never a valid cap.
+        assert!(
+            Config::set_cross_host_max_spawn_permission(&path, PermissionPolicy::Bypass).is_err()
+        );
+        assert!(Config::cross_host_allow_project(&path, "  ").is_err());
     }
 }

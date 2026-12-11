@@ -1754,6 +1754,14 @@ msgid "`{t}` 不是表格"
 msgstr "`{t}` is not a table"
 
 #: crates/ertangle-daemon/src/config.rs
+msgid "專案路徑不可為空"
+msgstr "Project path must not be empty"
+
+#: crates/ertangle-daemon/src/config.rs
+msgid "跨主機 spawn 不可設定 bypass 權限"
+msgstr "Cross-host spawn cannot be configured with bypass permission"
+
+#: crates/ertangle-daemon/src/config.rs
 msgid "無效的設定值：{key} = {value}"
 msgstr "Invalid config value: {key} = {value}"
 
@@ -2856,6 +2864,125 @@ msgid "撤銷信任失敗：{e}"
 msgstr "Failed to revoke trust: {e}"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "跨主機配對 ({host})"
+msgstr "Cross-host pairing ({host})"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid ""
+"主機「{host}」要求與本機配對。\n"
+"請在該主機輸入配對碼：{code}\n"
+"配對碼 {ttl} 秒內有效；輸入錯誤或逾時後請重新發起配對。"
+msgstr ""
+"Host '{host}' wants to pair with this daemon.\n"
+"Enter this code on that host: {code}\n"
+"The code is valid for {ttl} seconds; after a wrong entry or timeout, start pairing again."
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs
+msgid "關閉"
+msgstr "Off"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "關閉此配對提示"
+msgstr "Dismiss this pairing notice"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "配對請求不存在或已失效，請重新發起配對"
+msgstr "Pairing request does not exist or has expired; start pairing again"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "配對碼已逾時，請重新發起配對"
+msgstr "Pairing code has expired; start pairing again"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "配對嘗試次數過多，配對碼已失效，請重新發起配對"
+msgstr "Too many pairing attempts; the code is no longer valid. Start pairing again"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "配對來源主機不符：配對碼屬於 '{owner}'，但請求來自 '{host}'"
+msgstr "Pairing origin mismatch: the code belongs to '{owner}' but the request came from '{host}'"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "配對碼錯誤 (第 {attempts}/{max} 次嘗試)，配對碼已失效，請於接收端重新發起配對"
+msgstr "Wrong pairing code (attempt {attempts}/{max}); the code is no longer valid. Start pairing again on the receiving host"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已配對"
+msgstr "Paired"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已與主機 '{host}' 完成配對"
+msgstr "Paired with host '{host}'"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "儲存已配對主機失敗：{e}"
+msgstr "Failed to save the paired host: {e}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "對端未回傳配對資訊"
+msgstr "Peer did not return pairing information"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "配對回覆格式不符：{e}"
+msgstr "Malformed pairing reply: {e}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "對端未回傳配對結果"
+msgstr "Peer did not return the pairing result"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "請於主機 '{host}' 的 TUI 或 Web UI 讀取 {ttl} 秒內有效的 6 位數配對碼，接著輸入以完成配對"
+msgstr "Read the 6-digit pairing code (valid for {ttl} seconds) on host '{host}' in its TUI or web UI, then enter it to finish pairing"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "發起配對失敗：{e}"
+msgstr "Failed to start pairing: {e}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "提交配對碼需要配對請求 ID (pair_id)"
+msgstr "Submitting a pairing code requires a pairing request id (pair_id)"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "提交配對碼失敗：{e}"
+msgstr "Failed to submit the pairing code: {e}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "自動配對失敗：{e}"
+msgstr "Automatic pairing failed: {e}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "輸入 {host} 上顯示的配對碼"
+msgstr "Enter the pairing code shown on {host}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid ""
+"主機「{host}」尚未配對。\n"
+"請讀取該主機 TUI 或 Web UI 顯示的 6 位數配對碼並輸入；配對碼 {ttl} 秒內有效。"
+msgstr ""
+"Host '{host}' is not paired yet.\n"
+"Read the 6-digit pairing code shown in its TUI or web UI and enter it; the code is valid for {ttl} seconds."
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "未輸入配對碼，已取消配對 (可稍後執行 ertangle xhost pair {host})"
+msgstr "No pairing code entered; pairing cancelled (you can run ertangle xhost pair {host} later)"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已與主機 '{host}' 完成配對，請重新執行跨主機 spawn"
+msgstr "Paired with host '{host}'; run the cross-host spawn again"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "配對失敗：{m}"
+msgstr "Pairing failed: {m}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "請重新執行 ertangle xhost pair {host}"
+msgstr "Run ertangle xhost pair {host} again"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "更新跨主機設定失敗：{e}"
+msgstr "Failed to update cross-host settings: {e}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "跨主機 spawn 目標格式應為 project@host 或 @host: '{t}'"
 msgstr "Cross-host spawn target must be project@host or @host: '{t}'"
 
@@ -2872,8 +2999,8 @@ msgid "已於主機 '{host}' 建立遠端 session {id} (branch: {branch})"
 msgstr "Spawned remote session {id} on host '{host}' (branch: {branch})"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "接收端未開放跨主機 spawn (請於接收端 config.toml 設定 [cross_host].allow_spawn = true)"
-msgstr "Receiver has not enabled cross-host spawn (set [cross_host].allow_spawn = true in receiver config.toml)"
+msgid "not_paired: 主機 '{host}' 尚未配對。已開始配對流程，請完成後重新執行跨主機 spawn (或先執行 ertangle xhost pair {host})"
+msgstr "not_paired: host '{host}' is not paired yet. Pairing has started; retry the cross-host spawn after finishing (or run ertangle xhost pair {host} first)"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "跨主機 spawn 不可要求 bypass 權限"
@@ -2884,8 +3011,8 @@ msgid "允許本次"
 msgstr "Allow once"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "總是允許該主機"
-msgstr "Always allow this host"
+msgid "總是允許此專案"
+msgstr "Always allow this project"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "拒絕"
@@ -2897,10 +3024,12 @@ msgstr "Cross-Host Spawn ({host})"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid ""
-"遠端主機「{host}」(來源：{origin_proj}) 要求在「{proj}」啟動 worker。\n"
+"已配對的主機「{host}」(來源：{origin_proj}) 要求在「{proj}」啟動 worker。\n"
+"允許一次、永久允許此專案，或拒絕？\n"
 "prompt：{prompt}"
 msgstr ""
-"Remote host '{host}' (origin: {origin_proj}) requests to spawn a worker in '{proj}'.\n"
+"Paired host '{host}' (origin: {origin_proj}) requests to spawn a worker in '{proj}'.\n"
+"Allow once, always allow this project, or reject?\n"
 "prompt: {prompt}"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -2908,12 +3037,16 @@ msgid "僅允許此次跨主機 spawn"
 msgstr "Allow this cross-host spawn once"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "記住並永久允許此主機 (可用 ertangle xhost-trust revoke 撤銷)"
-msgstr "Remember and always allow this host (revoke with ertangle xhost-trust --revoke)"
+msgid "將此專案加入 allow_projects 並開啟 allow_spawn"
+msgstr "Add this project to allow_projects and enable allow_spawn"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "拒絕此次 spawn 請求"
 msgstr "Reject this spawn request"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "not_paired: 來源主機 '{host}' 尚未與本機配對。請先於來源主機執行 ertangle xhost pair {host}，或在來源主機重新發起 spawn 以自動配對"
+msgstr "not_paired: origin host '{host}' is not paired with this daemon. Run ertangle xhost pair {host} on the origin host first, or start the spawn there again to pair automatically"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "接收端使用者已拒絕跨主機 spawn"
@@ -4105,10 +4238,6 @@ msgstr "Approve routine actions automatically"
 #: crates/ertangle-tui/src/commands.rs
 msgid "完全不問"
 msgstr "Never ask"
-
-#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs
-msgid "關閉"
-msgstr "Off"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "Tailscale 自動偵測"
@@ -6675,6 +6804,22 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "接收端未開放跨主機 spawn (請於接收端 config.toml 設定 [cross_host].allow_spawn = true)"
+#~ msgstr "Receiver has not enabled cross-host spawn (set [cross_host].allow_spawn = true in receiver config.toml)"
+
+#~ msgid "總是允許該主機"
+#~ msgstr "Always allow this host"
+
+#~ msgid ""
+#~ "遠端主機「{host}」(來源：{origin_proj}) 要求在「{proj}」啟動 worker。\n"
+#~ "prompt：{prompt}"
+#~ msgstr ""
+#~ "Remote host '{host}' (origin: {origin_proj}) requests to spawn a worker in '{proj}'.\n"
+#~ "prompt: {prompt}"
+
+#~ msgid "記住並永久允許此主機 (可用 ertangle xhost-trust revoke 撤銷)"
+#~ msgstr "Remember and always allow this host (revoke with ertangle xhost-trust --revoke)"
 
 #~ msgid "專案 '{p}' 未設定主機 '{h}' 的對應路徑 ([cross_host.project_map])"
 #~ msgstr "Project '{p}' has no path mapped for host '{h}' ([cross_host.project_map])"
