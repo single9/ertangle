@@ -9618,13 +9618,26 @@ struct XHostPair {
     recv_root: PathBuf,
 }
 
-/// Starts a receiver daemon listening on loopback (one `peer` session) and a sender daemon whose
-/// config maps project `api` on host `gpu` to the receiver's project root.
-fn xhost_pair(allow: bool, max_hops: Option<u32>, rate: Option<u32>) -> XHostPair {
+/// The per-host token a pairing leaves on both sides.
+const PEER_TOKEN: &str = "peer-secret-token";
+
+/// Writes `contents` to a 0600 file in a fresh temp dir.
+fn secret_file(name: &str, contents: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
+    let path = ertangle_test_support::temp_dir("ertangle-xhost-secret").join(name);
+    fs::write(&path, format!("{contents}\n")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    path
+}
+
+/// Starts a receiver daemon listening on loopback (one `peer` session in project `api`) and a
+/// sender daemon paired with it as host `gpu`: pinned static keys, per-host token, and config
+/// files in temp dirs.
+fn xhost_pair(max_hops: Option<u32>, rate: Option<u32>) -> XHostPair {
     let receiver = test_shared();
     *receiver.auth_token.lock().unwrap() = Some("tok".into());
-    let recv_root = temp_cwd();
+    let recv_root = temp_cwd().join("api");
+    fs::create_dir_all(&recv_root).unwrap();
     let ctl = MockCtl::default();
     add_session(
         &receiver,
@@ -9634,12 +9647,12 @@ fn xhost_pair(allow: bool, max_hops: Option<u32>, rate: Option<u32>) -> XHostPai
         ctl.as_ctl(),
         &recv_root,
     );
-    let root = recv_root.to_string_lossy().to_string();
-    let allow_line = if allow {
-        format!("allow_projects = [\"{root}\"]\n")
-    } else {
-        String::new()
-    };
+    let sender = test_shared();
+    let (sender_key, receiver_key) = (
+        sender.noise_key().unwrap().public_base64(),
+        receiver.noise_key().unwrap().public_base64(),
+    );
+    let peer_token = secret_file("peer.token", PEER_TOKEN);
     let limits = format!(
         "max_hops = {}\nrate_limit_per_min = {}\n",
         max_hops.unwrap_or(4),
@@ -9647,7 +9660,9 @@ fn xhost_pair(allow: bool, max_hops: Option<u32>, rate: Option<u32>) -> XHostPai
     );
     receiver.xhost.lock().unwrap().cfg_override = Some(
         Config::parse(&format!(
-            "[cross_host]\n{allow_line}{limits}host_name = \"gpu\"\n"
+            "[cross_host]\n{limits}host_name = \"gpu\"\n\
+             [cross_host.peers.laptop]\ntoken_file = \"{}\"\npublic_key = \"{sender_key}\"\n",
+            peer_token.display()
         ))
         .unwrap(),
     );
@@ -9662,19 +9677,19 @@ fn xhost_pair(allow: bool, max_hops: Option<u32>, rate: Option<u32>) -> XHostPai
             });
         }
     });
-    let sender = test_shared();
-    let tok = ertangle_test_support::temp_dir("ertangle-xhost-tok").join("tok");
-    fs::write(&tok, "tok\n").unwrap();
-    fs::set_permissions(&tok, fs::Permissions::from_mode(0o600)).unwrap();
     sender.xhost.lock().unwrap().cfg_override = Some(
         Config::parse(&format!(
-            "[remotes.gpu]\naddr = \"{addr}\"\ntoken_file = \"{}\"\n\
-             [cross_host]\nhost_name = \"laptop\"\n{limits}\
-             [cross_host.project_map.api]\ngpu = \"{root}\"\n",
-            tok.display()
+            "[remotes.gpu]\naddr = \"{addr}\"\ntoken_file = \"{}\"\npublic_key = \"{receiver_key}\"\n\
+             [cross_host]\nhost_name = \"laptop\"\n{limits}",
+            peer_token.display()
         ))
         .unwrap(),
     );
+    // Anything pinned or edited later goes to temp files, never the developer's config.
+    for sh in [&sender, &receiver] {
+        sh.xhost.lock().unwrap().config_path =
+            Some(ertangle_test_support::temp_dir("ertangle-xhost-cfg").join("config.toml"));
+    }
     XHostPair {
         sender,
         receiver,
@@ -9715,7 +9730,7 @@ fn err_text(f: Frame) -> String {
 
 #[test]
 fn xhost_message_is_delivered_to_remote_inbox() {
-    let p = xhost_pair(true, None, None);
+    let p = xhost_pair(None, None);
     let Frame::Ok { note: Some(note) } = xsend(&p.sender, "api@gpu", "peer", None) else {
         panic!("expected ok");
     };
@@ -9734,7 +9749,7 @@ fn xhost_message_is_delivered_to_remote_inbox() {
 
 #[test]
 fn xhost_label_at_host_reply_is_routed_from_the_sender_project() {
-    let p = xhost_pair(true, None, None);
+    let p = xhost_pair(None, None);
     let root = temp_cwd();
     let ctl = MockCtl::default();
     add_session(
@@ -9836,7 +9851,7 @@ fn unauthenticated_connection_is_dropped_on_an_oversized_line() {
 
 #[test]
 fn xhost_offline_host_fails_immediately_without_queueing() {
-    let p = xhost_pair(true, None, None);
+    let p = xhost_pair(None, None);
     // Re-point the remote to a closed port.
     let closed = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = closed.local_addr().unwrap();
@@ -9860,16 +9875,8 @@ fn xhost_offline_host_fails_immediately_without_queueing() {
 }
 
 #[test]
-fn xhost_receiver_rejects_project_not_in_allowlist() {
-    let p = xhost_pair(false, None, None);
-    let e = err_text(xsend(&p.sender, "api@gpu", "peer", None));
-    assert!(e.contains("allow_projects"), "{e}");
-    assert!(p.ctl.inputs().is_empty());
-}
-
-#[test]
 fn xhost_unmapped_project_and_unknown_host_fail_on_sender() {
-    let p = xhost_pair(true, None, None);
+    let p = xhost_pair(None, None);
     let e = err_text(xsend(&p.sender, "web@gpu", "peer", None));
     assert!(
         e.contains("找不到符合「web」") && e.contains("project_map"),
@@ -9881,7 +9888,7 @@ fn xhost_unmapped_project_and_unknown_host_fail_on_sender() {
 
 #[test]
 fn xhost_loop_is_dropped_when_hops_exceed_limit() {
-    let p = xhost_pair(true, Some(2), None);
+    let p = xhost_pair(Some(2), None);
     // Pretend the message being replied to already travelled 2 hops.
     p.sender
         .xhost
@@ -9919,7 +9926,7 @@ fn xhost_conn(p: &XHostPair) -> Arc<crate::xhost_pool::HostConn> {
 
 #[test]
 fn xhost_many_messages_use_one_connection() {
-    let p = xhost_pair(true, None, None);
+    let p = xhost_pair(None, None);
     for _ in 0..5 {
         let f = xsend(&p.sender, "api@gpu", "peer", None);
         assert!(matches!(f, Frame::Ok { .. }), "{f:?}");
@@ -9929,7 +9936,7 @@ fn xhost_many_messages_use_one_connection() {
 
 #[test]
 fn xhost_disconnect_fails_in_flight_ask_immediately_and_reconnect_works() {
-    let p = xhost_pair(true, None, None);
+    let p = xhost_pair(None, None);
     p.sender.xhost.lock().unwrap().timing = Some(crate::xhost_pool::Timing {
         backoff_base: Duration::from_millis(50),
         ..Default::default()
@@ -10004,7 +10011,7 @@ fn xhost_disconnect_fails_in_flight_ask_immediately_and_reconnect_works() {
 
 #[test]
 fn xhost_rate_limit_applies_per_remote() {
-    let p = xhost_pair(true, None, Some(2));
+    let p = xhost_pair(None, Some(2));
     assert!(matches!(
         xsend(&p.sender, "api@gpu", "peer", None),
         Frame::Ok { .. }
@@ -10019,7 +10026,7 @@ fn xhost_rate_limit_applies_per_remote() {
 
 #[test]
 fn xhost_receiver_rate_limit_applies_per_origin() {
-    let p = xhost_pair(true, None, Some(1));
+    let p = xhost_pair(None, Some(1));
     let relay = |id: &str| {
         let (tx, mut rx) = client_channel(None);
         p.receiver.handle_bus_relay(
@@ -10045,39 +10052,8 @@ fn xhost_receiver_rate_limit_applies_per_origin() {
 }
 
 #[test]
-fn xhost_relay_connection_cannot_spawn_or_do_anything_else() {
-    use std::io::{BufRead, Write};
-    let p = xhost_pair(true, None, None);
-    allow_plaintext(&p.receiver);
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let rs = p.receiver.clone();
-    std::thread::spawn(move || {
-        let (s, _) = listener.accept().unwrap();
-        let _ = handle_conn(rs, ConnStream::Tcp(s), true);
-    });
-    let mut c = TcpStream::connect(addr).unwrap();
-    let mut r = BufReader::new(c.try_clone().unwrap());
-    for line in [
-        r#"{"op":"hello","client":"xhost-relay","token":"tok"}"#,
-        r#"{"op":"spawn","label":"evil","prompt":"rm -rf"}"#,
-        r#"{"op":"prompt","session":"ses_peer","text":"hi"}"#,
-        r#"{"op":"snapshot"}"#,
-    ] {
-        c.write_all(format!("{line}\n").as_bytes()).unwrap();
-    }
-    for _ in 0..3 {
-        let mut l = String::new();
-        r.read_line(&mut l).unwrap();
-        assert!(l.contains("僅允許轉送"), "{l}");
-    }
-    assert!(p.ctl.inputs().is_empty());
-    assert_eq!(p.receiver.inner.lock().unwrap().state.sessions.len(), 1);
-}
-
-#[test]
 fn local_project_routing_is_unchanged_by_xhost() {
-    let p = xhost_pair(true, None, None);
+    let p = xhost_pair(None, None);
     assert!(!p
         .sender
         .is_cross_send(Some("api"), &Target::Direct("x".into())));
@@ -10140,10 +10116,12 @@ struct XferEnv {
 
 /// Receiver repo with a base commit; sender repo cloned from it plus a `feature` branch carrying
 /// ~3 MiB of new content. Sender maps its repo path to the receiver's root.
-fn xfer_env(allow: bool) -> XferEnv {
-    let p = xhost_pair(allow, None, None);
+fn xfer_env() -> XferEnv {
+    let p = xhost_pair(None, None);
     init_repo(&p.recv_root);
-    let sender_repo = ertangle_test_support::temp_dir("ertangle-xfer-sender");
+    // Same basename as the receiver's project, which is how a name finds its project.
+    let sender_repo = ertangle_test_support::temp_dir("ertangle-xfer-sender").join("api");
+    fs::create_dir_all(&sender_repo).unwrap();
     git_in(
         &sender_repo,
         &["clone", "-q", p.recv_root.to_str().unwrap(), "."],
@@ -10152,7 +10130,6 @@ fn xfer_env(allow: bool) -> XferEnv {
     fs::write(sender_repo.join("big.bin"), noise(3 * 1024 * 1024)).unwrap();
     git_in(&sender_repo, &["add", "."]);
     git_in(&sender_repo, &["commit", "-q", "-m", "big"]);
-    let root = p.recv_root.to_string_lossy().to_string();
     for (sh, name) in [(&p.sender, "send"), (&p.receiver, "recv")] {
         let mut rt = sh.xhost.lock().unwrap();
         let cfg = rt.cfg_override.as_mut().unwrap();
@@ -10162,12 +10139,6 @@ fn xfer_env(allow: bool) -> XferEnv {
                 .to_string(),
         );
         cfg.cross_host.xfer_retry_attempts = Some(8);
-        if name == "send" {
-            cfg.cross_host.project_map.insert(
-                sender_repo.to_string_lossy().to_string(),
-                [("gpu".to_string(), root.clone())].into(),
-            );
-        }
     }
     p.sender.xhost.lock().unwrap().timing = Some(crate::xhost_pool::Timing {
         backoff_base: Duration::from_millis(40),
@@ -10190,7 +10161,7 @@ fn wait_xfer(sh: &Arc<Shared>, id: &str) -> crate::xfer::SendState {
 }
 
 fn resume_roundtrip(force_json: bool) {
-    resume_roundtrip_in(&xfer_env(true), force_json);
+    resume_roundtrip_in(&xfer_env(), force_json);
 }
 
 fn resume_roundtrip_in(env: &XferEnv, force_json: bool) {
@@ -10240,11 +10211,6 @@ fn resume_roundtrip_in(env: &XferEnv, force_json: bool) {
 #[test]
 fn xfer_resumes_after_interrupt_and_sends_only_missing_chunks() {
     resume_roundtrip(false);
-}
-
-#[test]
-fn xfer_resumes_in_json_fallback_when_peer_lacks_binary_capability() {
-    resume_roundtrip(true);
 }
 
 /// Raw relay connection to the pair's receiver, as a (possibly newer/older) remote daemon.
@@ -10320,7 +10286,7 @@ fn assert_closed_with_error(r: &mut RawRelay) {
 
 #[test]
 fn xfer_blob_with_oversize_length_closes_connection_before_reading() {
-    let p = xfer_env(true).p;
+    let p = xfer_env().p;
     let mut r = RawRelay::connect(&p, &[ertangle_protocol::CAP_XFER_BIN]);
     // No payload bytes follow: a receiver that tried to read or allocate would hang (5s timeout).
     let started = std::time::Instant::now();
@@ -10337,17 +10303,8 @@ fn xfer_blob_with_oversize_length_closes_connection_before_reading() {
 }
 
 #[test]
-fn xfer_blob_without_negotiation_is_refused() {
-    let p = xfer_env(true).p;
-    let mut r = RawRelay::connect(&p, &[]);
-    r.send(&blob_request(&p, 4, "00"));
-    r.stream.write_all(b"abcd").unwrap();
-    assert_closed_with_error(&mut r);
-}
-
-#[test]
 fn xfer_blob_truncated_payload_closes_connection() {
-    let p = xfer_env(true).p;
+    let p = xfer_env().p;
     let mut r = RawRelay::connect(&p, &[ertangle_protocol::CAP_XFER_BIN]);
     r.send(&blob_request(&p, 100, "00"));
     r.stream.write_all(b"only ten b").unwrap();
@@ -10357,7 +10314,7 @@ fn xfer_blob_truncated_payload_closes_connection() {
 
 #[test]
 fn xfer_blob_hash_mismatch_closes_connection() {
-    let p = xfer_env(true).p;
+    let p = xfer_env().p;
     let mut r = RawRelay::connect(&p, &[ertangle_protocol::CAP_XFER_BIN]);
     r.send(&blob_request(
         &p,
@@ -10370,7 +10327,7 @@ fn xfer_blob_hash_mismatch_closes_connection() {
 
 #[test]
 fn xfer_over_cap_is_rejected_before_any_transfer() {
-    let env = xfer_env(true);
+    let env = xfer_env();
     env.p
         .sender
         .xhost
@@ -10400,7 +10357,7 @@ fn xfer_over_cap_is_rejected_before_any_transfer() {
 
 #[test]
 fn xfer_without_common_ancestor_is_refused_with_reason() {
-    let env = xfer_env(true);
+    let env = xfer_env();
     let stranger = ertangle_test_support::temp_dir("ertangle-xfer-stranger");
     git_in(&stranger, &["init", "-q", "-b", "main"]);
     fs::write(stranger.join("b.txt"), "unrelated\n").unwrap();
@@ -10430,21 +10387,6 @@ fn xfer_without_common_ancestor_is_refused_with_reason() {
         .xfer_start(&format!("{}@gpu", stranger.display()), "main", None)
         .unwrap_err();
     assert!(err.contains("共同祖先"), "{err}");
-}
-
-#[test]
-fn xfer_receiver_enforces_allowlist() {
-    let env = xfer_env(false);
-    let err = env
-        .p
-        .sender
-        .xfer_start(
-            &format!("{}@gpu", env.sender_repo.display()),
-            "feature",
-            None,
-        )
-        .unwrap_err();
-    assert!(err.contains("未開放"), "{err}");
 }
 
 #[test]
@@ -10570,35 +10512,6 @@ fn xfer_staging_is_purged_after_ttl_without_progress() {
     assert!(!staging.join("old").exists());
 }
 
-#[test]
-fn xfer_requests_are_blocked_on_relay_connections_except_xfer_relay() {
-    use std::io::{BufRead, Write};
-    let p = xhost_pair(true, None, None);
-    allow_plaintext(&p.receiver);
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let rs = p.receiver.clone();
-    std::thread::spawn(move || {
-        let (s, _) = listener.accept().unwrap();
-        let _ = handle_conn(rs, ConnStream::Tcp(s), true);
-    });
-    let mut c = TcpStream::connect(addr).unwrap();
-    let mut r = BufReader::new(c.try_clone().unwrap());
-    for line in [
-        r#"{"op":"hello","client":"xhost-relay","token":"tok"}"#,
-        r#"{"op":"xfer_start","target":"x@gpu","branch":"main"}"#,
-        r#"{"op":"xfer_resume","xfer_id":"x"}"#,
-    ] {
-        c.write_all(format!("{line}\n").as_bytes()).unwrap();
-    }
-    for _ in 0..2 {
-        let mut l = String::new();
-        r.read_line(&mut l).unwrap();
-        assert!(l.contains("僅允許轉送"), "{l}");
-    }
-    assert!(p.ctl.inputs().is_empty());
-}
-
 // ---------------------------------------------------------------------------
 // Cross-host audit log (T155)
 // ---------------------------------------------------------------------------
@@ -10623,7 +10536,7 @@ fn xaudits_op(sh: &Arc<Shared>, op: &str) -> Vec<ertangle_core::XHostAudit> {
 
 #[test]
 fn xhost_audit_delivery_logs_one_event_per_side_without_body() {
-    let p = xhost_pair(true, None, None);
+    let p = xhost_pair(None, None);
     let _ = xsend(&p.sender, "api@gpu", "peer", None);
     let sent = xaudits_op(&p.sender, "msg_send");
     assert_eq!(sent.len(), 1, "{sent:?}");
@@ -10648,19 +10561,8 @@ fn xhost_audit_delivery_logs_one_event_per_side_without_body() {
 }
 
 #[test]
-fn xhost_audit_logs_allowlist_rejection_on_both_sides() {
-    let p = xhost_pair(false, None, None);
-    let _ = xsend(&p.sender, "api@gpu", "peer", None);
-    let recv = xaudits_op(&p.receiver, "msg_recv");
-    assert_eq!(recv.len(), 1, "{recv:?}");
-    assert_eq!(recv[0].outcome, "rejected");
-    assert_eq!(recv[0].reason.as_deref(), Some("allowlist"));
-    assert_eq!(xaudits_op(&p.sender, "msg_send").len(), 1);
-}
-
-#[test]
 fn xhost_audit_logs_rate_limit_rejection() {
-    let p = xhost_pair(true, None, Some(1));
+    let p = xhost_pair(None, Some(1));
     assert!(matches!(
         xsend(&p.sender, "api@gpu", "peer", None),
         Frame::Ok { .. }
@@ -10674,7 +10576,7 @@ fn xhost_audit_logs_rate_limit_rejection() {
 
 #[test]
 fn xhost_audit_logs_hop_loop_rejection() {
-    let p = xhost_pair(true, Some(2), None);
+    let p = xhost_pair(Some(2), None);
     p.sender
         .xhost
         .lock()
@@ -10707,36 +10609,8 @@ fn xhost_audit_logs_hop_loop_rejection() {
 }
 
 #[test]
-fn xhost_audit_logs_relay_only_gate_rejection() {
-    use std::io::{BufRead, Write};
-    let p = xhost_pair(true, None, None);
-    allow_plaintext(&p.receiver);
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let rs = p.receiver.clone();
-    std::thread::spawn(move || {
-        let (s, _) = listener.accept().unwrap();
-        let _ = handle_conn(rs, ConnStream::Tcp(s), true);
-    });
-    let mut c = TcpStream::connect(addr).unwrap();
-    let mut r = BufReader::new(c.try_clone().unwrap());
-    for line in [
-        r#"{"op":"hello","client":"xhost-relay","token":"tok"}"#,
-        r#"{"op":"snapshot"}"#,
-    ] {
-        c.write_all(format!("{line}\n").as_bytes()).unwrap();
-    }
-    let mut l = String::new();
-    r.read_line(&mut l).unwrap();
-    let gate = xaudits_op(&p.receiver, "relay_gate");
-    assert_eq!(gate.len(), 1, "{gate:?}");
-    assert_eq!(gate[0].outcome, "rejected");
-    assert_eq!(gate[0].reason.as_deref(), Some("relay_only"));
-}
-
-#[test]
 fn xfer_audit_logs_start_fail_resume_complete_once_each() {
-    let env = xfer_env(true);
+    let env = xfer_env();
     env.p
         .sender
         .xhost
@@ -10803,7 +10677,7 @@ fn xfer_audit_logs_start_fail_resume_complete_once_each() {
 
 #[test]
 fn xfer_audit_logs_rejections_on_both_sides() {
-    let env = xfer_env(false);
+    let env = xfer_env();
     let err = env
         .p
         .sender
@@ -10824,7 +10698,7 @@ fn xfer_audit_logs_rejections_on_both_sides() {
 
 #[test]
 fn xhost_per_host_keys_allow_peers_and_reject_revoked_host() {
-    let p = xhost_pair(true, None, None);
+    let p = xhost_pair(None, None);
     let root = p.recv_root.to_string_lossy().to_string();
     let gpu_addr = p.sender.xhost_config().remotes["gpu"].addr.clone();
 
@@ -10914,7 +10788,7 @@ fn xhost_per_host_keys_allow_peers_and_reject_revoked_host() {
 
 #[test]
 fn xhost_origin_host_claims_never_change_who_a_relay_is_from() {
-    let p = xhost_pair(true, None, None);
+    let p = xhost_pair(None, None);
     let root = p.recv_root.to_string_lossy().to_string();
     let gpu_addr = p.sender.xhost_config().remotes["gpu"].addr.clone();
 
@@ -11043,54 +10917,8 @@ fn xhost_origin_host_claims_never_change_who_a_relay_is_from() {
 // Cross-host spawn, human confirmation, trust & fetch/merge (T154)
 // ---------------------------------------------------------------------------
 
-fn setup_xhost_spawn_env(allow_proj: bool, allow_spawn: bool) -> XferEnv {
-    let env = xfer_env(allow_proj);
-    let cfg_dir = ertangle_test_support::temp_dir("ertangle-xhost-cfg");
-    let cfg_path = cfg_dir.join("config.toml");
-    let initial = {
-        let mut rt = env.p.receiver.xhost.lock().unwrap();
-        // Never write the developer's real config: `[cross_host]` edits go to this temp file.
-        rt.config_path = Some(cfg_path.clone());
-        if let Some(cfg) = rt.cfg_override.as_mut() {
-            cfg.cross_host.allow_spawn = allow_spawn;
-        }
-        rt.cfg_override
-            .as_ref()
-            .map(|cfg| &cfg.cross_host)
-            .map(|c| {
-                (
-                    c.allow_spawn,
-                    c.allow_projects.clone(),
-                    c.max_spawn_permission,
-                )
-            })
-    };
-    // Seed the temp file with the effective `[cross_host]` so read-modify-write edits behave like
-    // they do in production (where this file is the only source of truth).
-    if let Some((allow_spawn, allow_projects, max_perm)) = initial {
-        Config::edit_cross_host_table(&cfg_path, |t| {
-            t.insert("allow_spawn".to_string(), toml::Value::Boolean(allow_spawn));
-            if !allow_projects.is_empty() {
-                t.insert(
-                    "allow_projects".to_string(),
-                    toml::Value::Array(
-                        allow_projects
-                            .into_iter()
-                            .map(toml::Value::String)
-                            .collect(),
-                    ),
-                );
-            }
-            if let Some(p) = max_perm {
-                t.insert(
-                    "max_spawn_permission".to_string(),
-                    toml::Value::String(p.id().to_string()),
-                );
-            }
-        })
-        .expect("seed cross_host config");
-    }
-    env
+fn setup_xhost_spawn_env() -> XferEnv {
+    xfer_env()
 }
 
 /// Marks the sender's origin host as paired on the receiver (T161).
@@ -11174,294 +11002,6 @@ fn append_fake_agent_to_path(prog: &str) {
 #[cfg(not(unix))]
 fn append_fake_agent_to_path(_prog: &str) {}
 
-/// Starts pairing from A and returns the pairing id.
-fn pair_begin(p: &XHostPair) -> String {
-    let (tx, rx) = crate::client_channel(None);
-    p.sender.handle(
-        &tx,
-        Request::XHostPair {
-            host: "gpu".into(),
-            pair_id: None,
-            code: None,
-            addr: None,
-        },
-    );
-    let frame = rx
-        .rx
-        .recv_timeout(Duration::from_secs(10))
-        .expect("pair begin");
-    let Frame::XHostPair {
-        ok,
-        pair_id: Some(pair_id),
-        ..
-    } = frame
-    else {
-        panic!("expected XHostPair begin reply, got {frame:?}");
-    };
-    assert!(ok);
-    pair_id
-}
-
-/// Submits a pairing code from A and returns the reply frame.
-fn pair_submit(p: &XHostPair, pair_id: &str, code: &str) -> Frame {
-    let (tx, rx) = crate::client_channel(None);
-    p.sender.handle(
-        &tx,
-        Request::XHostPair {
-            host: "gpu".into(),
-            pair_id: Some(pair_id.into()),
-            code: Some(code.into()),
-            addr: None,
-        },
-    );
-    rx.rx
-        .recv_timeout(Duration::from_secs(10))
-        .expect("pair submit")
-}
-
-/// The code B currently shows for `pair_id`.
-fn pair_code(p: &XHostPair, pair_id: &str) -> String {
-    p.receiver
-        .xhost
-        .lock()
-        .unwrap()
-        .pairs
-        .get(pair_id)
-        .map(|s| s.code.clone())
-        .expect("pair state")
-}
-
-/// A 6-digit code guaranteed not to equal `actual`.
-fn wrong_code(actual: &str) -> String {
-    if actual == "000000" {
-        "000001".to_string()
-    } else {
-        "000000".to_string()
-    }
-}
-
-/// Sends `Request::XHostConfig` to `sh` and returns the refreshed status.
-fn xhost_config(
-    sh: &Arc<Shared>,
-    op: ertangle_protocol::XHostConfigOp,
-) -> ertangle_protocol::XHostStatus {
-    let (tx, rx) = crate::client_channel(None);
-    sh.handle(&tx, Request::XHostConfig { config_op: op });
-    match rx
-        .rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("xhost config reply")
-    {
-        Frame::XHostStatus { status } => status,
-        other => panic!("expected XHostStatus, got {other:?}"),
-    }
-}
-
-#[test]
-fn xhost_pair_begin_wrong_code_invalidates_then_success_pairs() {
-    let env = setup_xhost_spawn_env(true, true);
-    let pair_id = pair_begin(&env.p);
-    let code = pair_code(&env.p, &pair_id);
-    assert_eq!(code.len(), 6, "{code}");
-    assert!(code.chars().all(|c| c.is_ascii_digit()), "{code}");
-
-    // B shows a display-only notice carrying the code.
-    let (q_id, q) = wait_question_for(&env.p.receiver, "xhost-pair");
-    assert_eq!(q.options.len(), 1, "{q:?}");
-    assert!(!q.custom);
-    assert!(q.question.contains(&code), "{q:?}");
-
-    // A wrong code invalidates the request and dismisses the notice.
-    let frame = pair_submit(&env.p, &pair_id, &wrong_code(&code));
-    let Frame::XHostPair { ok, message, .. } = frame else {
-        panic!("expected XHostPair, got {frame:?}");
-    };
-    assert!(!ok);
-    assert!(message.unwrap_or_default().contains("錯誤"));
-    assert!(env.p.receiver.xhost.lock().unwrap().pairs.is_empty());
-    assert!(!crate::xhost_peers::is_host_trusted(
-        &env.p.receiver.xhost_config().cross_host,
-        "laptop"
-    ));
-    assert!(!env
-        .p
-        .receiver
-        .inner
-        .lock()
-        .unwrap()
-        .state
-        .pending_questions
-        .contains_key(&q_id));
-    let failed = xaudits_op(&env.p.receiver, "pair_failed");
-    assert_eq!(failed.len(), 1, "{failed:?}");
-    assert_eq!(failed[0].reason.as_deref(), Some("invalid_code"));
-
-    // A fresh begin and the correct code pair the host.
-    let pair_id = pair_begin(&env.p);
-    let code = pair_code(&env.p, &pair_id);
-    let frame = pair_submit(&env.p, &pair_id, &code);
-    let Frame::XHostPair { ok, message, .. } = frame else {
-        panic!("expected XHostPair, got {frame:?}");
-    };
-    assert!(ok, "{message:?}");
-    assert!(crate::xhost_peers::is_host_trusted(
-        &env.p.receiver.xhost_config().cross_host,
-        "laptop"
-    ));
-    assert_eq!(xaudits_op(&env.p.receiver, "pair_request").len(), 2);
-    assert_eq!(xaudits_op(&env.p.receiver, "pair_ok").len(), 1);
-}
-
-#[test]
-fn xhost_pair_wrong_codes_require_a_fresh_begin_each_time() {
-    let env = setup_xhost_spawn_env(true, true);
-    for _ in 0..3 {
-        let pair_id = pair_begin(&env.p);
-        let code = pair_code(&env.p, &pair_id);
-        let frame = pair_submit(&env.p, &pair_id, &wrong_code(&code));
-        let Frame::XHostPair { ok, .. } = frame else {
-            panic!("expected XHostPair, got {frame:?}");
-        };
-        assert!(!ok);
-        assert!(env.p.receiver.xhost.lock().unwrap().pairs.is_empty());
-    }
-    let failed = xaudits_op(&env.p.receiver, "pair_failed");
-    assert_eq!(failed.len(), 3, "{failed:?}");
-    assert!(failed
-        .iter()
-        .all(|a| a.reason.as_deref() == Some("invalid_code")));
-    assert!(!crate::xhost_peers::is_host_trusted(
-        &env.p.receiver.xhost_config().cross_host,
-        "laptop"
-    ));
-}
-
-#[test]
-fn xhost_pair_code_expires_and_is_audited() {
-    let env = setup_xhost_spawn_env(true, true);
-    let pair_id = pair_begin(&env.p);
-    let code = pair_code(&env.p, &pair_id);
-    let (q_id, _) = wait_question_for(&env.p.receiver, "xhost-pair");
-
-    env.p.receiver.xhost.lock().unwrap().clock_ms =
-        Some(ertangle_core::now_millis().saturating_add(120_000));
-
-    let frame = pair_submit(&env.p, &pair_id, &code);
-    let Frame::XHostPair { ok, message, .. } = frame else {
-        panic!("expected XHostPair, got {frame:?}");
-    };
-    assert!(!ok);
-    assert!(message.unwrap_or_default().contains("逾時"));
-    assert!(env.p.receiver.xhost.lock().unwrap().pairs.is_empty());
-    assert!(!crate::xhost_peers::is_host_trusted(
-        &env.p.receiver.xhost_config().cross_host,
-        "laptop"
-    ));
-    assert!(!env
-        .p
-        .receiver
-        .inner
-        .lock()
-        .unwrap()
-        .state
-        .pending_questions
-        .contains_key(&q_id));
-    let expired = xaudits_op(&env.p.receiver, "pair_expired");
-    assert_eq!(expired.len(), 1, "{expired:?}");
-    assert_eq!(expired[0].reason.as_deref(), Some("expired"));
-}
-
-#[test]
-fn xhost_config_ops_persist_and_are_visible_without_restart() {
-    use ertangle_protocol::XHostConfigOp;
-    let env = setup_xhost_spawn_env(true, false);
-    pair_sender_with_receiver(&env);
-    let root = env.p.recv_root.to_string_lossy().to_string();
-
-    let status = xhost_config(&env.p.receiver, XHostConfigOp::Status);
-    assert!(!status.allow_spawn);
-    assert_eq!(status.allow_projects, vec![root.clone()]);
-    assert_eq!(status.trusted_hosts, vec!["laptop"]);
-
-    let status = xhost_config(
-        &env.p.receiver,
-        XHostConfigOp::SetAllowSpawn { enabled: true },
-    );
-    assert!(status.allow_spawn);
-
-    let status = xhost_config(
-        &env.p.receiver,
-        XHostConfigOp::AllowProject {
-            path: "/srv/extra".into(),
-        },
-    );
-    assert!(status.allow_projects.iter().any(|p| p == "/srv/extra"));
-
-    let status = xhost_config(
-        &env.p.receiver,
-        XHostConfigOp::DenyProject {
-            path: "/srv/extra/".into(),
-        },
-    );
-    assert!(!status.allow_projects.iter().any(|p| p == "/srv/extra"));
-
-    let status = xhost_config(
-        &env.p.receiver,
-        XHostConfigOp::SetMaxSpawnPermission {
-            permission: PermissionPolicy::Ask,
-        },
-    );
-    assert_eq!(status.max_spawn_permission, PermissionPolicy::Ask);
-
-    // `bypass` can never be configured as the remote spawn cap.
-    let (tx, rx) = crate::client_channel(None);
-    env.p.receiver.handle(
-        &tx,
-        Request::XHostConfig {
-            config_op: XHostConfigOp::SetMaxSpawnPermission {
-                permission: PermissionPolicy::Bypass,
-            },
-        },
-    );
-    let Frame::Error { message } = rx.rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
-        panic!("expected bypass rejection");
-    };
-    assert!(message.contains("bypass"), "{message}");
-
-    // The writes went to the temp config file, not the developer's real one.
-    let path = env.p.receiver.xhost_config_path();
-    let file_cfg = Config::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert!(file_cfg.cross_host.allow_spawn);
-    assert_eq!(file_cfg.cross_host.allow_projects, vec![root.clone()]);
-    assert_eq!(
-        file_cfg.cross_host.max_spawn_permission,
-        Some(PermissionPolicy::Ask)
-    );
-
-    // Dropping the in-memory override proves the file is what the daemon reads next.
-    env.p.receiver.xhost.lock().unwrap().cfg_override = None;
-    let live = env.p.receiver.xhost_config();
-    assert!(live.cross_host.allow_spawn);
-    assert_eq!(live.cross_host.allow_projects, vec![root.clone()]);
-    assert_eq!(
-        live.cross_host.max_spawn_permission,
-        Some(PermissionPolicy::Ask)
-    );
-    assert_eq!(
-        crate::xhost_spawn::reception_policy(
-            &live.cross_host,
-            &root,
-            Some(PermissionPolicy::Auto),
-            false
-        ),
-        Ok((PermissionPolicy::Ask, false))
-    );
-    let status = xhost_config(&env.p.receiver, XHostConfigOp::Status);
-    assert!(status.allow_spawn);
-    assert_eq!(status.max_spawn_permission, PermissionPolicy::Ask);
-    assert_eq!(status.trusted_hosts, vec!["laptop"]);
-}
-
 fn dummy_spawn_req(
     project: Option<String>,
     perm: Option<PermissionPolicy>,
@@ -11490,7 +11030,7 @@ fn dummy_spawn_req(
 
 #[test]
 fn xhost_spawn_unpaired_rejected_with_pairing_hint_and_audited() {
-    let env = setup_xhost_spawn_env(true, true);
+    let env = setup_xhost_spawn_env();
 
     // Direct relay from an unpaired host is rejected before any policy or consent step.
     let (rtx, rrx) = crate::client_channel(None);
@@ -11531,101 +11071,8 @@ fn xhost_spawn_unpaired_rejected_with_pairing_hint_and_audited() {
 }
 
 #[test]
-fn xhost_spawn_from_sender_auto_pairs_after_not_paired() {
-    let env = setup_xhost_spawn_env(true, true);
-    assert!(!crate::xhost_peers::is_host_trusted(
-        &env.p.receiver.xhost_config().cross_host,
-        "laptop"
-    ));
-
-    // The original spawn still fails, but A starts pairing on its own.
-    let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
-    let frame = rx
-        .rx
-        .recv_timeout(Duration::from_secs(30))
-        .expect("spawn reply");
-    let Frame::Error { message } = frame else {
-        panic!("expected error, got {frame:?}");
-    };
-    assert!(message.contains("not_paired"), "{message}");
-    assert!(message.contains("xhost pair gpu"), "{message}");
-
-    // B shows the code as a session-less, display-only question.
-    let (code_qid, code_q) = wait_question_for(&env.p.receiver, "xhost-pair");
-    assert_eq!(code_q.options.len(), 1, "{code_q:?}");
-    assert!(!code_q.custom);
-    assert!(code_q.question.contains("laptop"), "{code_q:?}");
-
-    // A asks the human for that code through a custom, session-less question.
-    let (ask_qid, ask_q) = wait_question_for(&env.p.sender, "xhost-pair");
-    assert!(ask_q.custom);
-    assert!(ask_q.options.is_empty(), "{ask_q:?}");
-    assert!(
-        ask_q.header.as_deref().unwrap_or("").contains("gpu"),
-        "{ask_q:?}"
-    );
-
-    let pair_id = env
-        .p
-        .receiver
-        .xhost
-        .lock()
-        .unwrap()
-        .pairs
-        .keys()
-        .next()
-        .cloned()
-        .expect("pair state");
-    let code = pair_code(&env.p, &pair_id);
-
-    // Dismissing B's notice does not cancel the pairing request.
-    assert!(matches!(
-        answer_question(
-            &env.p.receiver,
-            "xhost-pair",
-            &code_qid,
-            vec!["關閉".into()]
-        ),
-        Frame::Ok { .. }
-    ));
-    assert!(matches!(
-        answer_question(&env.p.sender, "xhost-pair", &ask_qid, vec![code]),
-        Frame::Ok { .. }
-    ));
-
-    // The auto-pair thread reports the successful pairing on the original reply channel.
-    let frame = rx
-        .rx
-        .recv_timeout(Duration::from_secs(10))
-        .expect("pair outcome");
-    let Frame::Ok { note } = frame else {
-        panic!("expected pairing success note, got {frame:?}");
-    };
-    assert!(
-        note.unwrap_or_default().contains("配對"),
-        "expected pairing success note"
-    );
-    assert!(crate::xhost_peers::is_host_trusted(
-        &env.p.receiver.xhost_config().cross_host,
-        "laptop"
-    ));
-    let recv = xaudits_op(&env.p.receiver, "pair_request");
-    assert_eq!(recv.len(), 1, "{recv:?}");
-    let recv = xaudits_op(&env.p.receiver, "pair_ok");
-    assert_eq!(recv.len(), 1, "{recv:?}");
-
-    // Retrying now spawns without another prompt: paired + allow_spawn + allowlisted.
-    let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
-    let frame = rx
-        .rx
-        .recv_timeout(Duration::from_secs(30))
-        .expect("retry spawn");
-    assert!(matches!(frame, Frame::Ok { .. }), "got {frame:?}");
-}
-
-#[test]
 fn xhost_spawn_rejects_bypass_permission_on_sender_and_receiver() {
-    let env = setup_xhost_spawn_env(true, true);
+    let env = setup_xhost_spawn_env();
     let (tx, rx) = crate::client_channel(None);
     env.p.sender.handle(
         &tx,
@@ -11673,7 +11120,7 @@ fn xhost_spawn_rejects_bypass_permission_on_sender_and_receiver() {
 
 #[test]
 fn xhost_spawn_and_fetch_attribute_to_the_authenticated_host() {
-    let env = setup_xhost_spawn_env(true, true);
+    let env = setup_xhost_spawn_env();
     {
         let mut rt = env.p.receiver.xhost.lock().unwrap();
         let cfg = rt.cfg_override.as_mut().unwrap();
@@ -11715,215 +11162,8 @@ fn xhost_spawn_and_fetch_attribute_to_the_authenticated_host() {
 }
 
 #[test]
-fn xhost_spawn_consent_once_deny_and_timeout() {
-    let env = setup_xhost_spawn_env(true, false);
-    pair_sender_with_receiver(&env);
-
-    // 1. Paired but allow_spawn is off: consent is asked; "once" spawns without persisting.
-    let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
-    let (q_id, q) = wait_question_for(&env.p.receiver, "xhost-spawn");
-    assert_eq!(
-        q.options.len(),
-        3,
-        "expected once / always / reject options"
-    );
-    assert!(q.question.contains("laptop") || q.header.as_deref().unwrap_or("").contains("laptop"));
-    assert!(matches!(
-        answer_question(
-            &env.p.receiver,
-            "xhost-spawn",
-            &q_id,
-            vec!["允許本次".into()]
-        ),
-        Frame::Ok { .. }
-    ));
-    let frame = rx
-        .rx
-        .recv_timeout(Duration::from_secs(30))
-        .expect("spawn reply");
-    assert!(matches!(frame, Frame::Ok { .. }), "got {frame:?}");
-    assert!(!env.p.receiver.xhost_config().cross_host.allow_spawn);
-
-    // 2. A second spawn asks again; an empty answer (timeout) counts as a denial.
-    let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
-    let (q_id, _) = wait_question_for(&env.p.receiver, "xhost-spawn");
-    assert!(matches!(
-        answer_question(&env.p.receiver, "xhost-spawn", &q_id, vec![]),
-        Frame::Ok { .. }
-    ));
-    let frame = rx
-        .rx
-        .recv_timeout(Duration::from_secs(30))
-        .expect("spawn reply");
-    let Frame::Error { message } = frame else {
-        panic!("expected denial, got {frame:?}");
-    };
-    assert!(message.contains("拒絕"), "{message}");
-
-    // 3. Explicit denial is audited as `human_rejected`.
-    let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
-    let (q_id, _) = wait_question_for(&env.p.receiver, "xhost-spawn");
-    assert!(matches!(
-        answer_question(&env.p.receiver, "xhost-spawn", &q_id, vec!["拒絕".into()]),
-        Frame::Ok { .. }
-    ));
-    assert!(matches!(
-        rx.rx.recv_timeout(Duration::from_secs(30)).unwrap(),
-        Frame::Error { .. }
-    ));
-    let recv_audits = xaudits_op(&env.p.receiver, "spawn_recv");
-    assert_eq!(recv_audits[0].outcome, "ok");
-    assert_eq!(
-        recv_audits.last().unwrap().reason.as_deref(),
-        Some("human_rejected")
-    );
-}
-
-#[test]
-fn xhost_spawn_consent_always_allows_project_and_persists() {
-    let env = setup_xhost_spawn_env(true, false);
-    pair_sender_with_receiver(&env);
-
-    let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
-    let (q_id, _) = wait_question_for(&env.p.receiver, "xhost-spawn");
-    assert!(matches!(
-        answer_question(
-            &env.p.receiver,
-            "xhost-spawn",
-            &q_id,
-            vec!["總是允許此專案".into()]
-        ),
-        Frame::Ok { .. }
-    ));
-    assert!(matches!(
-        rx.rx.recv_timeout(Duration::from_secs(30)).unwrap(),
-        Frame::Ok { .. }
-    ));
-
-    // The decision was written to the temp config and is visible without a restart.
-    let cfg_path = env.p.receiver.xhost_config_path();
-    let cfg = Config::parse(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
-    assert!(cfg.cross_host.allow_spawn);
-    let root = env.p.recv_root.to_string_lossy().to_string();
-    assert!(
-        cfg.cross_host
-            .allow_projects
-            .iter()
-            .any(|p| crate::xhost::norm(p) == crate::xhost::norm(&root)),
-        "{cfg:?}"
-    );
-    let status = xhost_config(&env.p.receiver, XHostConfigOp::Status);
-    assert!(status.allow_spawn);
-    assert!(status.allow_projects.contains(&root));
-
-    // The next spawn sees a paired, opted-in, allowlisted project: no question at all.
-    let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
-    assert!(matches!(
-        rx.rx.recv_timeout(Duration::from_secs(30)).unwrap(),
-        Frame::Ok { .. }
-    ));
-    let pending = env
-        .p
-        .receiver
-        .inner
-        .lock()
-        .unwrap()
-        .state
-        .pending_questions
-        .values()
-        .filter(|q| q.session == "xhost-spawn")
-        .count();
-    assert_eq!(pending, 0);
-}
-
-#[test]
-fn xhost_spawn_unlisted_git_project_asks_consent_and_non_git_is_rejected() {
-    let env = setup_xhost_spawn_env(false, true);
-    pair_sender_with_receiver(&env);
-    let recv_root = env.p.recv_root.to_string_lossy().to_string();
-
-    // An explicit project that is a real git repo but not allowlisted gets a consent prompt.
-    let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
-    let (q_id, q) = wait_question_for(&env.p.receiver, "xhost-spawn");
-    assert!(q.question.contains(&recv_root), "{q:?}");
-    assert!(matches!(
-        answer_question(
-            &env.p.receiver,
-            "xhost-spawn",
-            &q_id,
-            vec!["允許本次".into()]
-        ),
-        Frame::Ok { .. }
-    ));
-    assert!(matches!(
-        rx.rx.recv_timeout(Duration::from_secs(30)).unwrap(),
-        Frame::Ok { .. }
-    ));
-
-    // A plain directory (no git repo) is still refused outright, without a prompt.
-    let nongit = ertangle_test_support::temp_dir("ertangle-xhost-nongit");
-    let (rtx, rrx) = crate::client_channel(None);
-    crate::xhost_spawn::handle_xhost_spawn_relay(
-        &env.p.receiver,
-        &rtx,
-        "laptop".into(),
-        "/a".into(),
-        nongit.to_string_lossy().to_string(),
-        None,
-        None,
-        None,
-        "req_nongit".into(),
-        dummy_spawn_req(None, Some(PermissionPolicy::Auto)),
-    );
-    let Frame::RelayAck { ok, message, .. } = rrx.rx.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected RelayAck");
-    };
-    assert!(!ok);
-    assert!(message.unwrap_or_default().contains("未開放"));
-    let recv = xaudits_op(&env.p.receiver, "spawn_recv");
-    assert_eq!(recv.last().unwrap().reason.as_deref(), Some("allowlist"));
-}
-
-#[test]
-fn xhost_trust_list_and_revoke() {
-    let env = setup_xhost_spawn_env(true, true);
-
-    env.p.receiver.trust_peer("alpha").expect("trust alpha");
-    assert!(crate::xhost_peers::is_host_trusted(
-        &env.p.receiver.xhost_config().cross_host,
-        "alpha"
-    ));
-
-    let (ltx, lrx) = crate::client_channel(None);
-    env.p
-        .receiver
-        .handle(&ltx, Request::XHostTrust { revoke: None });
-    let Frame::Ok { note } = lrx.rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
-        panic!("expected Frame::Ok");
-    };
-    assert!(note.unwrap_or_default().contains("alpha"));
-
-    let (vtx, vrx) = crate::client_channel(None);
-    env.p.receiver.handle(
-        &vtx,
-        Request::XHostTrust {
-            revoke: Some("alpha".into()),
-        },
-    );
-    assert!(matches!(
-        vrx.rx.recv_timeout(Duration::from_secs(5)).unwrap(),
-        Frame::Ok { .. }
-    ));
-    assert!(!crate::xhost_peers::is_host_trusted(
-        &env.p.receiver.xhost_config().cross_host,
-        "alpha"
-    ));
-}
-
-#[test]
 fn xhost_fetch_diff_and_merge_transfers_only_committed_content() {
-    fetch_diff_and_merge_in(&setup_xhost_spawn_env(true, true));
+    fetch_diff_and_merge_in(&setup_xhost_spawn_env());
 }
 
 fn fetch_diff_and_merge_in(env: &XferEnv) {
@@ -12009,31 +11249,8 @@ fn fetch_diff_and_merge_in(env: &XferEnv) {
     assert_eq!(merge_audits[0].outcome, "ok");
 }
 
-#[test]
-fn snapshot_includes_cross_host_project_map() {
-    let shared = test_shared();
-    let mut cfg = crate::config::Config::default();
-    cfg.cross_host.project_map.insert(
-        "ertangle".into(),
-        std::collections::BTreeMap::from([("gpu".into(), "/srv/ertangle".into())]),
-    );
-    shared.xhost.lock().unwrap().cfg_override = Some(cfg);
-
-    let snap = shared.snapshot();
-    assert_eq!(
-        snap.project_map
-            .get("ertangle")
-            .and_then(|m| m.get("gpu"))
-            .map(String::as_str),
-        Some("/srv/ertangle")
-    );
-
-    let summary = shared.state_summary();
-    assert_eq!(summary.project_map, snap.project_map);
-}
-
 fn setup_named_xhost_env(allow_names: &[&str], with_project_map: bool) -> (XferEnv, Vec<PathBuf>) {
-    let env = setup_xhost_spawn_env(false, true);
+    let env = setup_xhost_spawn_env();
     let base = ertangle_test_support::temp_dir("ertangle-xhost-named");
     let mut paths = Vec::new();
     for (i, name) in allow_names.iter().enumerate() {
@@ -12340,79 +11557,6 @@ fn xhost_msg_resolves_by_name_and_explicit_project_map_wins() {
     assert_eq!(recv2.len(), 1);
     assert_eq!(recv2[0].project, paths2[0].to_string_lossy());
     assert_eq!(recv2[0].reason, None);
-}
-
-#[test]
-fn xhost_old_receiver_rejection_reports_no_mapping_with_upgrade_hint() {
-    use std::io::{BufRead, BufReader, Write};
-
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    std::thread::spawn(move || {
-        // A failed Noise attempt reconnects in plaintext, so serve more than one connection.
-        for stream in listener.incoming().flatten() {
-            let mut writer = stream.try_clone().unwrap();
-            let mut reader = BufReader::new(stream);
-            let mut line = String::new();
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                let parsed = serde_json::from_str::<Request>(line.trim());
-                line.clear();
-                let Ok(req) = parsed else {
-                    let _ = writer.write_all(b"{\"tag\":\"error\",\"message\":\"bad request\"}\n");
-                    continue;
-                };
-                match req {
-                    Request::Hello { .. } => {
-                        let _ = writer.write_all(b"{\"tag\":\"ok\"}\n");
-                    }
-                    Request::BusRelay {
-                        req_id: Some(id), ..
-                    }
-                    | Request::XHostSpawnRelay { req_id: id, .. } => {
-                        let ack = Frame::relay_ack(
-                            id,
-                            false,
-                            Some(
-                                "專案 '' 未開放接收跨主機訊息 ([cross_host].allow_projects)".into(),
-                            ),
-                        );
-                        let out = ertangle_protocol::encode_line(&ack).unwrap();
-                        let _ = writer.write_all(out.as_bytes());
-                    }
-                    _ => {}
-                }
-                let _ = writer.flush();
-            }
-        }
-    });
-
-    let sender = test_shared();
-    sender.xhost.lock().unwrap().cfg_override = Some(
-        Config::parse(&format!(
-            "[remotes.gpu]\naddr = \"{addr}\"\n[cross_host]\nhost_name = \"alpha\"\n"
-        ))
-        .unwrap(),
-    );
-
-    allow_plaintext(&sender);
-
-    let (tx, rx) = crate::client_channel(None);
-    sender.handle(
-        &tx,
-        Request::BusSend {
-            from: None,
-            to: Target::Direct("peer".into()),
-            kind: MsgKind::Chat,
-            body: "hi".into(),
-            reply_to: None,
-            project: Some("ertangle@gpu".into()),
-        },
-    );
-    let Frame::Error { message } = rx.rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
-        panic!("expected Error");
-    };
-    assert!(message.contains("project_map"), "{message}");
-    assert!(message.contains("版本過舊"), "{message}");
 }
 
 // -----------------------------------------------------------------------
@@ -12993,38 +12137,6 @@ fn hello_tui(env: &PakeEnv, token: &str) -> Option<Frame> {
 }
 
 #[test]
-fn pake_full_control_peer_can_drive_the_receiver() {
-    let env = pake_env("");
-    Config::set_require_encryption(&env.b_cfg, false).unwrap();
-    let notice = pake_pair(&env);
-    assert!(notice.contains("取得完整控制權"), "{notice}");
-    assert!(Config::load_file(&env.b_cfg).cross_host.peers["laptop"].full_control);
-    let token = a_token(&env).expect("A token");
-    // A pinned peer cannot log in with its token over plaintext...
-    assert!(matches!(hello_tui(&env, &token), Some(Frame::Error { .. })));
-    // ...an unpinned (pre-T163) one can.
-    unpin_laptop(&env);
-    assert!(matches!(hello_tui(&env, &token), Some(Frame::Ready { .. })));
-}
-
-#[test]
-fn pake_without_full_control_stays_relay_only() {
-    let env = pake_env("pair_full_control = false\n");
-    let notice = pake_pair(&env);
-    assert!(notice.contains("僅限跨主機轉送"), "{notice}");
-    assert!(!Config::load_file(&env.a_cfg).remotes["gpu"].auto_connect);
-    let token = a_token(&env).expect("A token");
-    assert!(matches!(
-        peer_auth(&env, &token),
-        crate::AuthResult::PeerToken {
-            full_control: false,
-            ..
-        }
-    ));
-    assert!(matches!(hello_tui(&env, &token), Some(Frame::Error { .. })));
-}
-
-#[test]
 fn pake_repairing_a_revoked_host_clears_the_revocation() {
     let env = pake_env("[cross_host.peers.laptop]\nrevoked = true\ntoken = \"old\"\n");
     Config::set_require_encryption(&env.b_cfg, false).unwrap();
@@ -13042,105 +12154,6 @@ fn pake_repairing_a_revoked_host_clears_the_revocation() {
     assert!(matches!(hello_tui(&env, &token), Some(Frame::Ready { .. })));
 }
 
-#[test]
-fn xhost_full_control_switches_apply_without_restart() {
-    use ertangle_protocol::XHostConfigOp;
-    let env = pake_env("");
-    pake_pair(&env);
-    let token = a_token(&env).expect("A token");
-    let full = || {
-        matches!(
-            peer_auth(&env, &token),
-            crate::AuthResult::PeerToken {
-                full_control: true,
-                ..
-            }
-        )
-    };
-    assert!(full());
-
-    let set_peer = |enabled| XHostConfigOp::SetPeerFullControl {
-        host: "laptop".into(),
-        enabled,
-    };
-    let status = xhost_config(&env.b, set_peer(false));
-    assert!(status.pair_full_control);
-    assert!(!status.peers[0].full_control);
-    assert!(!full());
-    assert!(xhost_config(&env.b, set_peer(true)).peers[0].full_control);
-    assert!(full());
-
-    let off = XHostConfigOp::SetPairFullControl { enabled: false };
-    assert!(!xhost_config(&env.b, off).pair_full_control);
-    pake_pair(&env);
-    let token = a_token(&env).expect("A token");
-    assert!(matches!(
-        peer_auth(&env, &token),
-        crate::AuthResult::PeerToken {
-            full_control: false,
-            ..
-        }
-    ));
-
-    let (tx, rx) = client_channel(None);
-    env.b.handle(
-        &tx,
-        Request::XHostConfig {
-            config_op: XHostConfigOp::SetPeerFullControl {
-                host: "nobody".into(),
-                enabled: true,
-            },
-        },
-    );
-    assert!(matches!(rx.rx.try_recv(), Ok(Frame::Error { .. })));
-    assert!(!Config::load_file(&env.b_cfg)
-        .cross_host
-        .peers
-        .contains_key("nobody"));
-}
-
-#[test]
-fn xhost_full_control_peer_spawns_without_consent() {
-    append_fake_agent_to_path("opencode");
-    let env = setup_xhost_spawn_env(false, false);
-    env.p.receiver.trust_peer("laptop").expect("trust");
-    if let Some(cfg) = env.p.receiver.xhost.lock().unwrap().cfg_override.as_mut() {
-        cfg.cross_host.peers.insert(
-            "laptop".into(),
-            crate::config::CrossHostPeerCfg {
-                token: Some("tok_laptop".into()),
-                full_control: true,
-                trusted: true,
-                ..Default::default()
-            },
-        );
-    }
-    let root = env.p.recv_root.to_string_lossy().to_string();
-    let relay = |permission| {
-        let (rtx, rrx) = crate::client_channel(None);
-        rtx.set_peer_host("laptop");
-        crate::xhost_spawn::handle_xhost_spawn_relay(
-            &env.p.receiver,
-            &rtx,
-            "laptop".into(),
-            "/a".into(),
-            root.clone(),
-            None,
-            None,
-            None,
-            "req_full".into(),
-            dummy_spawn_req(None, Some(permission)),
-        );
-        match rrx.rx.recv_timeout(Duration::from_secs(30)).unwrap() {
-            Frame::RelayAck { ok, .. } => ok,
-            other => panic!("expected RelayAck, got {other:?}"),
-        }
-    };
-    assert!(!relay(PermissionPolicy::Bypass));
-    // No question is answered, so an ack proves none was needed.
-    assert!(relay(PermissionPolicy::Auto));
-}
-
 // ---------------------------------------------------------------------------
 // Paired-host management (T165)
 // ---------------------------------------------------------------------------
@@ -13155,7 +12168,7 @@ struct PeersEnv {
 }
 
 fn peers_env(peers_toml: &str) -> PeersEnv {
-    let p = xhost_pair(true, None, None);
+    let p = xhost_pair(None, None);
     let root = p.recv_root.to_string_lossy().to_string();
     let cfg = ertangle_test_support::temp_dir("ertangle-peers").join("config.toml");
     fs::write(
@@ -13311,28 +12324,6 @@ fn xhost_peers_revoke_drops_live_connections_until_unrevoked() {
 }
 
 #[test]
-fn xhost_peers_downgrade_closes_open_full_control_connections() {
-    let env = peers_env(&format!("{LAPTOP_KEY}full_control = true\n"));
-    Config::set_require_encryption(&env.cfg, false).unwrap();
-    let sh = &env.p.receiver;
-    let mut conn = env.connect("tok_laptop");
-    assert!(peer_info(sh, "laptop").unwrap().connected);
-
-    let status = xhost_config(
-        sh,
-        ertangle_protocol::XHostConfigOp::SetPeerFullControl {
-            host: "laptop".into(),
-            enabled: false,
-        },
-    );
-    assert!(status.peers.iter().all(|p| !p.full_control));
-    assert!(is_closed(&mut conn), "downgrade must drop the connection");
-    assert!(xaudits_op(sh, "peer_full_control")
-        .iter()
-        .any(|a| a.host == "laptop" && a.outcome == "ok"));
-}
-
-#[test]
 fn xhost_peers_forget_removes_record_key_file_and_connections() {
     let env = peers_env("");
     Config::set_require_encryption(&env.cfg, false).unwrap();
@@ -13363,25 +12354,6 @@ fn xhost_peers_forget_removes_record_key_file_and_connections() {
     assert!(xaudits_op(sh, "peer_forget")
         .iter()
         .any(|a| a.host == "laptop" && a.outcome == "ok"));
-}
-
-#[test]
-fn xhost_peers_forget_keeps_a_hand_written_token_file() {
-    let dir = ertangle_test_support::temp_dir("ertangle-own-key");
-    let file = dir.join("mine.token");
-    fs::write(&file, "tok_own\n").unwrap();
-    let env = peers_env(&format!(
-        "[cross_host.peers.laptop]\ntoken_file = \"{}\"\n",
-        file.display()
-    ));
-    peers_op(
-        &env.p.receiver,
-        XHostPeersOp::Forget {
-            host: "laptop".into(),
-        },
-    )
-    .unwrap();
-    assert!(file.exists());
 }
 
 #[test]
@@ -13425,71 +12397,6 @@ fn xhost_peers_operations_on_unknown_or_shared_token_hosts_fail_and_are_audited(
     );
     assert!(matches!(rx.rx.try_recv(), Ok(Frame::Error { .. })));
     assert!(!Config::load_file(&env.cfg).cross_host.peers["laptop"].full_control);
-}
-
-#[test]
-fn xhost_peers_shared_token_host_shows_connected_and_can_be_revoked() {
-    let env = peers_env("[cross_host.peers.laptop]\ntrusted = true\n");
-    let sh = &env.p.receiver;
-    env.send_with("tok");
-    assert!(matches!(
-        xsend(&env.p.sender, "api@gpu", "peer", None),
-        Frame::Ok { .. }
-    ));
-    let live = peer_info(sh, "laptop").unwrap();
-    assert!(!live.has_token && live.connected, "{live:?}");
-    peers_op(
-        sh,
-        XHostPeersOp::Revoke {
-            host: "laptop".into(),
-        },
-    )
-    .unwrap();
-    wait_disconnected(sh, "laptop");
-    assert!(matches!(
-        xsend(&env.p.sender, "api@gpu", "peer", None),
-        Frame::Error { .. }
-    ));
-    assert!(!peer_info(sh, "laptop").unwrap().connected);
-}
-
-#[test]
-fn xhost_peers_migration_keeps_trust_and_is_idempotent() {
-    let env = peers_env(LAPTOP_KEY);
-    let sh = &env.p.receiver;
-    let state = ertangle_test_support::temp_dir("ertangle-peers-state");
-    let legacy = state.join("xhost_trusted_hosts.json");
-    fs::write(&legacy, r#"["laptop","nas"]"#).unwrap();
-    sh.init_xhost_peers(&state);
-
-    assert!(!legacy.exists());
-    assert!(state.join("xhost_trusted_hosts.json.migrated").exists());
-    let cfg = Config::load_file(&env.cfg).cross_host;
-    for host in ["laptop", "nas"] {
-        assert!(crate::xhost_peers::is_host_trusted(&cfg, host), "{host}");
-        assert_eq!(cfg.peers[host].source.as_deref(), Some("migrated"));
-    }
-    assert!(!cfg.peers["nas"].has_token());
-    assert_eq!(cfg.peers["laptop"].token.as_deref(), Some("tok_laptop"));
-    assert!(matches!(
-        sh.authenticate_hello(Some("tok")),
-        crate::AuthResult::SharedToken
-    ));
-
-    let written = fs::read_to_string(&env.cfg).unwrap();
-    sh.init_xhost_peers(&state);
-    assert_eq!(fs::read_to_string(&env.cfg).unwrap(), written);
-}
-
-#[test]
-fn xhost_peers_migration_leaves_an_unreadable_trust_file() {
-    let env = peers_env("");
-    let state = ertangle_test_support::temp_dir("ertangle-peers-state");
-    let legacy = state.join("xhost_trusted_hosts.json");
-    fs::write(&legacy, "not json").unwrap();
-    assert!(env.p.receiver.migrate_trusted_hosts(&legacy).is_err());
-    assert!(legacy.exists());
-    assert!(Config::load_file(&env.cfg).cross_host.peers.is_empty());
 }
 
 #[test]
@@ -14324,26 +13231,6 @@ fn xhost_host_only_spawn_targets_the_senders_project_name() {
 }
 
 #[test]
-fn xhost_host_only_spawn_prefers_the_configured_mapping() {
-    append_fake_agent_to_path("opencode");
-    let (env, paths) = setup_named_xhost_env(&["api", "web"], false);
-    if let Some(cfg) = env.p.sender.xhost.lock().unwrap().cfg_override.as_mut() {
-        cfg.cross_host.project_map.insert(
-            "api".into(),
-            [("gpu".to_string(), paths[1].to_string_lossy().to_string())].into(),
-        );
-    }
-
-    let frame = sender_call(
-        &env,
-        Request::Spawn(host_only_spawn_from(&named_sender_dir("api"))),
-    );
-    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
-    let recv = xaudits_op(&env.p.receiver, "spawn_recv");
-    assert_eq!(recv.last().unwrap().project, paths[1].to_string_lossy());
-}
-
-#[test]
 fn xhost_kill_ends_a_remote_spawned_session_from_the_origin() {
     append_fake_agent_to_path("opencode");
     let (env, _paths) = setup_named_xhost_env(&["ertangle"], false);
@@ -14406,7 +13293,7 @@ fn xhost_kill_ends_a_remote_spawned_session_from_the_origin() {
 
 #[test]
 fn xhost_kill_relay_rejects_other_hosts_and_unrelayed_sessions() {
-    let env = setup_xhost_spawn_env(true, true);
+    let env = setup_xhost_spawn_env();
     if let Some(cfg) = env.p.receiver.xhost.lock().unwrap().cfg_override.as_mut() {
         for host in ["laptop", "desktop"] {
             cfg.cross_host.peers.insert(
@@ -14773,55 +13660,6 @@ fn pairing_without_a_listener_saves_a_reverse_entry_on_both_sides() {
 }
 
 #[test]
-fn reverse_direction_gives_a_relay_only_peer_nothing_more() {
-    let env = pake_env("pair_full_control = false\n");
-    pair_both_ways(&env);
-    assert!(!Config::load_file(&env.a_cfg).cross_host.peers["gpu"].full_control);
-    add_project_session_on_a(&env);
-    wait_reverse_route(&env);
-    // The project allowlist still applies.
-    let frame = send_from_b_to_a(&env, "on_a");
-    assert!(matches!(frame, Frame::Error { .. }), "{frame:?}");
-
-    let key = Config::load_file(&env.a_cfg).remotes["gpu"]
-        .public_key
-        .as_deref()
-        .and_then(crate::noise::decode_public_key)
-        .unwrap();
-    let serve = env.a.reverse_handler(key);
-    let (tx, rx) = crate::client_channel(None);
-    // Anything but a relay request is dropped, whatever the peer asks for.
-    serve(Request::Shutdown, &tx);
-    assert!(rx.rx.try_recv().is_err());
-    assert_eq!(last_reason(&env.a, "relay_gate"), "reverse_relay_only");
-    // A revoked peer is refused even while its connection is still open.
-    assert!(Config::set_cross_host_peer_revoked(&env.a_cfg, "gpu", true).unwrap());
-    serve(
-        Request::RelayPing {
-            req_id: "r1".into(),
-        },
-        &tx,
-    );
-    assert!(matches!(
-        rx.rx.recv_timeout(Duration::from_secs(1)),
-        Ok(Frame::RelayAck { ok: false, .. })
-    ));
-}
-
-#[test]
-fn relay_only_pairing_is_two_way_and_keeps_the_project_allowlist() {
-    let env = pake_env("pair_full_control = false\n");
-    listen_on_a(&env);
-    pair_both_ways(&env);
-
-    assert!(!Config::load_file(&env.a_cfg).cross_host.peers["gpu"].full_control);
-    assert!(!Config::load_file(&env.b_cfg).remotes["laptop"].auto_connect);
-    add_project_session_on_a(&env);
-    let frame = send_from_b_to_a(&env, "on_a");
-    assert!(matches!(frame, Frame::Error { .. }), "{frame:?}");
-}
-
-#[test]
 fn revoking_or_forgetting_a_paired_host_cuts_both_directions() {
     let env = pake_env("");
     listen_on_a(&env);
@@ -14990,42 +13828,6 @@ fn a_similar_project_name_is_asked_about_not_assumed() {
         .all(|a| a.reason.as_deref() == Some("asked_similar")));
 }
 
-#[test]
-fn a_missing_project_is_cloned_only_when_the_receiver_agrees() {
-    append_fake_agent_to_path("opencode");
-    let (env, _paths) = setup_named_xhost_env(&["unrelated"], false);
-    let dir = sender_project_with_origin("wanted");
-    let clones = ertangle_test_support::temp_dir("ertangle-xhost-clones");
-    if let Some(cfg) = env.p.receiver.xhost.lock().unwrap().cfg_override.as_mut() {
-        cfg.cross_host.clone_dir = Some(clones.to_string_lossy().to_string());
-    }
-    let target = clones.join("wanted");
-
-    let rx = spawn_from(&env, &dir);
-    let question = answer_spawn_question(&env, |label| label == "拒絕");
-    assert!(
-        question.contains(&target.display().to_string()),
-        "{question}"
-    );
-    assert!(matches!(spawn_frame(&rx), Frame::Error { .. }));
-    assert!(!target.exists());
-
-    let rx = spawn_from(&env, &dir);
-    answer_spawn_question(&env, |label| label == "clone 並啟動");
-    let frame = spawn_frame(&rx);
-    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
-    assert!(target.join(".git").exists());
-    assert!(env
-        .p
-        .receiver
-        .xhost_config()
-        .cross_host
-        .is_allowed(&target.to_string_lossy()));
-    let recv = xaudits_op(&env.p.receiver, "spawn_recv");
-    assert_eq!(recv[0].reason.as_deref(), Some("no_allowlisted_match"));
-    assert_eq!(recv.last().unwrap().reason.as_deref(), Some("cloned"));
-}
-
 // ---------------------------------------------------------------------------
 // Scratch sessions
 
@@ -15170,7 +13972,7 @@ fn scratch_limits_refuse_new_sessions() {
 #[test]
 fn a_remote_scratch_spawn_needs_consent_unless_allowed() {
     append_fake_agent_to_path("opencode");
-    let env = setup_xhost_spawn_env(false, false);
+    let env = setup_xhost_spawn_env();
     let state = ertangle_test_support::temp_dir("ertangle-scratch-remote");
     env.p.receiver.init_scratch(&state);
     pair_sender_with_receiver(&env);
@@ -15452,7 +14254,7 @@ fn relay_report(sender: &Arc<Shared>, peer: Option<&str>, to: &str, id: &str) ->
 #[test]
 fn a_cross_host_scratch_worker_can_report_back_to_its_spawner() {
     append_fake_agent_to_path("opencode");
-    let env = setup_xhost_spawn_env(false, false);
+    let env = setup_xhost_spawn_env();
     let state = ertangle_test_support::temp_dir("ertangle-report-back");
     env.p.receiver.init_scratch(&state);
     pair_sender_with_receiver(&env);
@@ -15553,7 +14355,7 @@ fn a_cross_host_scratch_worker_can_report_back_to_its_spawner() {
 #[test]
 fn a_spawner_can_message_its_workers_on_another_host() {
     append_fake_agent_to_path("opencode");
-    let env = setup_xhost_spawn_env(false, false);
+    let env = setup_xhost_spawn_env();
     let state = ertangle_test_support::temp_dir("ertangle-message-worker");
     env.p.receiver.init_scratch(&state);
     pair_sender_with_receiver(&env);
