@@ -4692,6 +4692,17 @@ fn session_config_error_leaves_state_untouched() {
     assert!(lock(&shared.inner).state.sessions["s1"].model.is_none());
 }
 
+/// Kills and reaps a test child process even when an assertion fails first.
+struct KillOnDrop(std::process::Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        // The child may already have exited; there is nothing to do about errors here.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 #[test]
 fn kill_bg_proc_refuses_non_descendant_and_terminates_real_child() {
     let shared = test_shared();
@@ -4705,18 +4716,27 @@ fn kill_bg_proc_refuses_non_descendant_and_terminates_real_child() {
     add_session(&shared, "s1", "w1", SessionStatus::Idle, ctl.as_ctl(), &cwd);
 
     // Simulate MCP server: non-shell child process spawned directly by agent; must not be listed or killed.
-    let mut mcp = Command::new("sleep")
-        .arg("31")
-        .spawn()
-        .expect("spawn mcp stand-in failed");
-    let mcp_pid = mcp.id();
+    // Both stand-ins outlive any realistic test run, so neither can exit on its own under load.
+    let mut mcp = KillOnDrop(
+        Command::new("sleep")
+            .arg("600")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn mcp stand-in failed"),
+    );
+    let mcp_pid = mcp.0.id();
 
-    // Simulate tool command: real background process under shell wrapper (`; :` prevents direct shell exec).
-    let mut wrapper = Command::new("sh")
-        .args(["-c", "sleep 30; :"])
-        .spawn()
-        .expect("spawn sh wrapper failed");
-    let wrapper_pid = wrapper.id();
+    // Simulate tool command: real background process under shell wrapper (`; exit $?` prevents direct shell exec and reports how `sleep` ended).
+    let mut wrapper = KillOnDrop(
+        Command::new("sh")
+            .args(["-c", "sleep 600; exit $?"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn sh wrapper failed"),
+    );
+    let wrapper_pid = wrapper.0.id();
     let root = std::process::id();
     let child_pid = (0..50)
         .find_map(|_| {
@@ -4789,12 +4809,17 @@ fn kill_bg_proc_refuses_non_descendant_and_terminates_real_child() {
     let frames: Vec<Frame> = rx.try_iter().collect();
     assert!(matches!(&frames[0], Frame::Ok { .. }));
 
-    // After `sleep` is killed, the wrapper exits; the MCP stand-in must still be running.
-    let status = wrapper.wait().expect("wait wrapper failed");
-    assert!(status.success() || status.code().is_some());
-    assert!(mcp.try_wait().unwrap().is_none(), "MCP 替身不應被終止");
-    let _ = mcp.kill();
-    let _ = mcp.wait();
+    // After `sleep` is killed by SIGTERM the wrapper exits with 128 + 15; the MCP stand-in must still be running.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let status = loop {
+        if let Some(status) = wrapper.0.try_wait().expect("wait wrapper failed") {
+            break status;
+        }
+        assert!(std::time::Instant::now() < deadline, "子處理程序未被終止");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(status.code(), Some(143), "子處理程序應由 SIGTERM 終止");
+    assert!(mcp.0.try_wait().unwrap().is_none(), "MCP 替身不應被終止");
 }
 
 #[test]
