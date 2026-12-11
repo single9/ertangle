@@ -618,6 +618,10 @@ msgid "指定連接埠 (省略時自動分配空閒連接埠)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "授予或收回此主機的完整控制權"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "接手的 agent，可加 `:model`，例如 codex、claude:sonnet"
 msgstr ""
 
@@ -858,7 +862,15 @@ msgid "設定遠端 spawn 的權限上限"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "設定配對時是否授予完整控制權 (預設 on；傳輸未加密，見 docs/CONFIG.zh-TW.md)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "說明備註"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "調整單一已配對主機"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -1205,6 +1217,18 @@ msgstr ""
 msgid "(無)"
 msgstr ""
 
+#: src/cmd/xhost.rs src/cmd/xhost.rs
+msgid "完整控制權"
+msgstr ""
+
+#: src/cmd/xhost.rs src/cmd/xhost.rs
+msgid "僅限轉送"
+msgstr ""
+
+#: src/cmd/xhost.rs
+msgid "配對授予完整控制權：{v}"
+msgstr ""
+
 #: src/cmd/xhost.rs
 msgid "允許遠端 spawn：{v}"
 msgstr ""
@@ -1219,6 +1243,10 @@ msgstr ""
 
 #: src/cmd/xhost.rs
 msgid "信任主機："
+msgstr ""
+
+#: src/cmd/xhost.rs
+msgid "已配對金鑰："
 msgstr ""
 
 #: src/cmd/xhost.rs
@@ -2871,7 +2899,7 @@ msgstr ""
 msgid "來源主機 '{h}' 的金鑰已撤銷或移除"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost.rs crates/ertangle-daemon/src/xhost_pake.rs
+#: crates/ertangle-daemon/src/xhost.rs
 msgid "來源主機 '{h}' 的金鑰已撤銷"
 msgstr ""
 
@@ -2964,6 +2992,10 @@ msgid "主機 '{host}' 已儲存配對金鑰，但本機儲存失敗：{e}。請
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "已與主機 '{host}' 完成配對，取得完整控制權"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
 msgid "已與主機 '{host}' 完成配對，金鑰僅供跨主機轉送使用"
 msgstr ""
 
@@ -3020,13 +3052,21 @@ msgid "撤銷信任失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "跨主機配對 ({host})"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "主機「{host}」要求與本機配對。\n"
 "請在該主機輸入配對碼：{code}\n"
 "配對碼 {ttl} 秒內有效；輸入錯誤或逾時後請重新發起配對。"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "配對後此主機將取得完整控制權"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "配對後此主機僅限跨主機轉送"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "跨主機配對 ({host})"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs
@@ -3096,6 +3136,10 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "請重新執行 ertangle xhost pair {host}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "沒有已配對的主機 '{host}'"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -6459,6 +6503,10 @@ msgid "遠端 spawn 權限上限"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "配對後授予完整控制權"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "目前專案開放給遠端"
 msgstr ""
 
@@ -6747,7 +6795,11 @@ msgid "按 Enter 選取要從允許清單移除的專案。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "按 Enter 選取要撤銷信任的主機；之後需重新配對。"
+msgid "按 Enter 撤銷主機信任 (之後需重新配對)，或開關其完整控制權。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "配對成功的主機可從 TUI 完整遙控本機；傳輸為明文，請僅在 LAN 或 VPN 上使用。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6775,7 +6827,19 @@ msgid "切換 TUI 主題 (全域限定)；上下瀏覽即時預覽，Enter 儲�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "{host} (完整控制)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "移除 {entry}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "收回 {host} 的完整控制權"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "授予 {host} 完整控制權"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6947,7 +7011,7 @@ msgid " 任務說明 (Enter 跳到負責人 · :task-status <狀態>) "
 msgstr ""
 
 #: crates/ertangle-tui/src/xhost.rs
-msgid "用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>]"
+msgid "用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>] | full-control on|off"
 msgstr ""
 
 #: crates/ertangle-tui/src/xhost.rs crates/ertangle-tui/src/xhost.rs
@@ -6955,7 +7019,7 @@ msgid "正在向主機 '{host}' 發起配對…"
 msgstr ""
 
 #: crates/ertangle-tui/src/xhost.rs
-msgid "跨主機：遠端 spawn {spawn} · 權限上限 {perm} · 允許專案 {projects} · 信任主機 {hosts}"
+msgid "跨主機：遠端 spawn {spawn} · 權限上限 {perm} · 允許專案 {projects} · 信任主機 {hosts} · 配對完整控制權 {pair} · 完整控制主機 {full}"
 msgstr ""
 
 #: crates/ertangle-tui/src/xhost.rs

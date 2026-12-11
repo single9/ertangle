@@ -11189,7 +11189,12 @@ fn xhost_config_ops_persist_and_are_visible_without_restart() {
         Some(PermissionPolicy::Ask)
     );
     assert_eq!(
-        crate::xhost_spawn::reception_policy(&live.cross_host, &root, Some(PermissionPolicy::Auto)),
+        crate::xhost_spawn::reception_policy(
+            &live.cross_host,
+            &root,
+            Some(PermissionPolicy::Auto),
+            false
+        ),
         Ok((PermissionPolicy::Ask, false))
     );
     let status = xhost_config(&env.p.receiver, XHostConfigOp::Status);
@@ -12409,7 +12414,7 @@ fn pake_pairing_persists_a_per_host_token_on_both_sides() {
     let a = Config::load_file(&env.a_cfg);
     let remote = &a.remotes["gpu"];
     assert_eq!(remote.addr, env.addr);
-    assert!(!remote.auto_connect);
+    assert!(remote.auto_connect);
     assert!(remote.token.is_none());
     let b = Config::load_file(&env.b_cfg);
     let peer = &b.cross_host.peers["laptop"];
@@ -12437,7 +12442,7 @@ fn pake_pairing_persists_a_per_host_token_on_both_sides() {
     // The next connection authenticates through T157; the shared token still works.
     assert!(matches!(
         env.b.authenticate_hello(Some(&token)),
-        crate::AuthResult::PeerToken(h) if h == "laptop"
+        crate::AuthResult::PeerToken { host, full_control: true } if host == "laptop"
     ));
     assert!(matches!(
         env.b.authenticate_hello(Some("tok")),
@@ -12552,9 +12557,7 @@ fn pake_init_is_refused_when_disabled_revoked_or_malformed() {
     assert_eq!(last_reason(&env.b, "pair_failed"), "disabled");
     assert!(env.b.xhost.lock().unwrap().pending_pake.is_none());
 
-    let env = pake_env("[cross_host.peers.laptop]\nrevoked = true\n");
-    assert!(refused(RawPeer::connect(&env).init("laptop")));
-    assert_eq!(last_reason(&env.b, "pair_failed"), "revoked");
+    let env = pake_env("");
     assert!(refused(RawPeer::connect(&env).init("../evil")));
     assert_eq!(last_reason(&env.b, "pair_failed"), "invalid_host");
 }
@@ -12627,6 +12630,7 @@ fn pake_sender_rejects_a_forged_receiver_tag() {
                 ok: true,
                 confirm_tag: Some("AAAA".into()),
                 message: None,
+                full_control: true,
             },
         ];
         for reply in replies {
@@ -12678,4 +12682,159 @@ fn pake_sender_reports_bad_address_and_unreachable_host() {
         pake_error(pake_local(&env.a, None, None, Some(addr)));
     }
     assert_eq!(xaudits_op(&env.a, "pair_failed").len(), 2);
+}
+
+/// Pairs A (`laptop`) with B (`gpu`) and returns the notice B showed.
+fn pake_pair(env: &PakeEnv) -> String {
+    let pair_id = pake_begin(env);
+    let code = pake_code(env);
+    let (_, question) = wait_question_for(&env.b, "xhost-pair");
+    let (ok, message) = pake_submit(env, &pair_id, &code);
+    assert!(ok, "{message}");
+    question.question
+}
+
+fn hello_tui(env: &PakeEnv, token: &str) -> Option<Frame> {
+    RawPeer::connect(env).call(&Request::Hello {
+        client: "tui".into(),
+        since: None,
+        token: Some(token.into()),
+        epoch: None,
+        caps: Vec::new(),
+    })
+}
+
+#[test]
+fn pake_full_control_peer_can_drive_the_receiver() {
+    let env = pake_env("");
+    let notice = pake_pair(&env);
+    assert!(notice.contains("取得完整控制權"), "{notice}");
+    assert!(Config::load_file(&env.b_cfg).cross_host.peers["laptop"].full_control);
+    let token = a_token(&env).expect("A token");
+    assert!(matches!(hello_tui(&env, &token), Some(Frame::Ready { .. })));
+}
+
+#[test]
+fn pake_without_full_control_stays_relay_only() {
+    let env = pake_env("pair_full_control = false\n");
+    let notice = pake_pair(&env);
+    assert!(notice.contains("僅限跨主機轉送"), "{notice}");
+    assert!(!Config::load_file(&env.a_cfg).remotes["gpu"].auto_connect);
+    let token = a_token(&env).expect("A token");
+    assert!(matches!(
+        env.b.authenticate_hello(Some(&token)),
+        crate::AuthResult::PeerToken {
+            full_control: false,
+            ..
+        }
+    ));
+    assert!(matches!(hello_tui(&env, &token), Some(Frame::Error { .. })));
+}
+
+#[test]
+fn pake_repairing_a_revoked_host_clears_the_revocation() {
+    let env = pake_env("[cross_host.peers.laptop]\nrevoked = true\ntoken = \"old\"\n");
+    assert!(matches!(
+        env.b.authenticate_hello(Some("old")),
+        crate::AuthResult::Rejected { .. }
+    ));
+    pake_pair(&env);
+    assert!(!Config::load_file(&env.b_cfg).cross_host.peers["laptop"].revoked);
+    let token = a_token(&env).expect("A token");
+    assert!(matches!(hello_tui(&env, &token), Some(Frame::Ready { .. })));
+}
+
+#[test]
+fn xhost_full_control_switches_apply_without_restart() {
+    use ertangle_protocol::XHostConfigOp;
+    let env = pake_env("");
+    pake_pair(&env);
+    let token = a_token(&env).expect("A token");
+    let full = || {
+        matches!(
+            env.b.authenticate_hello(Some(&token)),
+            crate::AuthResult::PeerToken {
+                full_control: true,
+                ..
+            }
+        )
+    };
+    assert!(full());
+
+    let set_peer = |enabled| XHostConfigOp::SetPeerFullControl {
+        host: "laptop".into(),
+        enabled,
+    };
+    let status = xhost_config(&env.b, set_peer(false));
+    assert!(status.pair_full_control);
+    assert!(!status.peers[0].full_control);
+    assert!(!full());
+    assert!(xhost_config(&env.b, set_peer(true)).peers[0].full_control);
+    assert!(full());
+
+    let off = XHostConfigOp::SetPairFullControl { enabled: false };
+    assert!(!xhost_config(&env.b, off).pair_full_control);
+    pake_pair(&env);
+    let token = a_token(&env).expect("A token");
+    assert!(matches!(
+        env.b.authenticate_hello(Some(&token)),
+        crate::AuthResult::PeerToken {
+            full_control: false,
+            ..
+        }
+    ));
+
+    let (tx, rx) = client_channel(None);
+    env.b.handle(
+        &tx,
+        Request::XHostConfig {
+            config_op: XHostConfigOp::SetPeerFullControl {
+                host: "nobody".into(),
+                enabled: true,
+            },
+        },
+    );
+    assert!(matches!(rx.rx.try_recv(), Ok(Frame::Error { .. })));
+    assert!(!Config::load_file(&env.b_cfg)
+        .cross_host
+        .peers
+        .contains_key("nobody"));
+}
+
+#[test]
+fn xhost_full_control_peer_spawns_without_consent() {
+    let env = setup_xhost_spawn_env(false, false);
+    crate::xhost_spawn::trust_host(&env.p.receiver, "laptop").expect("trust");
+    if let Some(cfg) = env.p.receiver.xhost.lock().unwrap().cfg_override.as_mut() {
+        cfg.cross_host.peers.insert(
+            "laptop".into(),
+            crate::config::CrossHostPeerCfg {
+                token: Some("tok_laptop".into()),
+                full_control: true,
+                ..Default::default()
+            },
+        );
+    }
+    let root = env.p.recv_root.to_string_lossy().to_string();
+    let relay = |permission| {
+        let (rtx, rrx) = crate::client_channel(None);
+        rtx.set_peer_host("laptop");
+        crate::xhost_spawn::handle_xhost_spawn_relay(
+            &env.p.receiver,
+            &rtx,
+            "laptop".into(),
+            "/a".into(),
+            root.clone(),
+            None,
+            "req_full".into(),
+            dummy_spawn_req(None, Some(permission)),
+        );
+        match rrx.rx.recv_timeout(Duration::from_secs(30)).unwrap() {
+            Frame::RelayAck { ok, .. } => ok,
+            other => panic!("expected RelayAck, got {other:?}"),
+        }
+    };
+    assert!(!relay(PermissionPolicy::Bypass));
+    // No question is answered, so an ack proves none was needed.
+    assert!(relay(PermissionPolicy::Auto));
 }

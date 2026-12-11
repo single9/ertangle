@@ -1164,21 +1164,21 @@ impl Shared {
     /// first, then falls back to the daemon's shared `auth_token` (T157).
     pub(crate) fn authenticate_hello(&self, given: Option<&str>) -> AuthResult {
         let cfg = self.xhost_config();
-        let mut matched_peer: Option<(String, bool)> = None;
+        let mut matched_peer = None;
         for (host, peer) in &cfg.cross_host.peers {
             if let Some(expected) = peer.resolve_token() {
                 if token_matches(given, &expected) && matched_peer.is_none() {
-                    matched_peer = Some((host.clone(), peer.revoked));
+                    matched_peer = Some((host.clone(), peer.revoked, peer.full_control));
                 }
             }
         }
-        if let Some((host, revoked)) = matched_peer {
+        if let Some((host, revoked, full_control)) = matched_peer {
             return if revoked {
                 AuthResult::Rejected {
                     revoked_host: Some(host),
                 }
             } else {
-                AuthResult::PeerToken(host)
+                AuthResult::PeerToken { host, full_control }
             };
         }
         let shared_ok = lock(&self.auth_token)
@@ -1397,8 +1397,9 @@ impl Shared {
 pub(crate) enum AuthResult {
     /// Matched the daemon's shared auth token.
     SharedToken,
-    /// Matched a non-revoked per-host peer token in `[cross_host.peers]`.
-    PeerToken(String),
+    /// Matched a non-revoked per-host peer token in `[cross_host.peers]`. Without
+    /// `full_control` (T164) the connection may only relay (T157).
+    PeerToken { host: String, full_control: bool },
     /// Authentication failed; `revoked_host` is `Some` when the token belonged to a revoked peer.
     Rejected { revoked_host: Option<String> },
 }

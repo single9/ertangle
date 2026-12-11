@@ -2279,7 +2279,8 @@ impl App {
                 ok,
                 pair_id,
                 message,
-            } => crate::xhost::on_pair(self, ok, pair_id, message),
+                full_control,
+            } => crate::xhost::on_pair(self, ok, pair_id, message, full_control),
             Frame::XHostStatus { status } => crate::xhost::on_status(self, status),
             Frame::PermissionDecision { .. } | Frame::Models { .. } => {}
             Frame::XferProgress { text } => self.status = text,

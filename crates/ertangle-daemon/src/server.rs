@@ -93,9 +93,9 @@ pub(crate) fn handle_conn(
                             AuthResult::SharedToken => {
                                 authenticated = true;
                             }
-                            AuthResult::PeerToken(host) => {
+                            AuthResult::PeerToken { host, full_control } => {
                                 authenticated = true;
-                                relay_only = true;
+                                relay_only = !full_control;
                                 tx.set_peer_host(&host);
                             }
                             AuthResult::Rejected { revoked_host } => {

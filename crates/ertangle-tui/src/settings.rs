@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ertangle_core::AgentKind;
 use ertangle_core::PermissionPolicy;
 use ertangle_daemon::config::{Config, ReviewMode};
-use ertangle_protocol::{Request, XHostConfigOp, XHostStatus};
+use ertangle_protocol::{Request, XHostConfigOp, XHostPeerStatus, XHostStatus};
 use tr::tr;
 
 use crate::app::{App, Mode};
@@ -52,6 +52,7 @@ pub(crate) enum Item {
     ListenAllowPublic,
     XHostAllowSpawn,
     XHostMaxPermission,
+    XHostPairFullControl,
     XHostCurrentProject,
     XHostAllowedProjects,
     XHostTrustedHosts,
@@ -62,7 +63,7 @@ pub(crate) enum Item {
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 45] = [
+pub(crate) const ITEMS: [Item; 46] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -100,6 +101,7 @@ pub(crate) const ITEMS: [Item; 45] = [
     Item::ListenAllowPublic,
     Item::XHostAllowSpawn,
     Item::XHostMaxPermission,
+    Item::XHostPairFullControl,
     Item::XHostCurrentProject,
     Item::XHostAllowedProjects,
     Item::XHostTrustedHosts,
@@ -314,6 +316,7 @@ impl Item {
             | Item::Language
             | Item::XHostAllowSpawn
             | Item::XHostMaxPermission
+            | Item::XHostPairFullControl
             | Item::XHostCurrentProject
             | Item::XHostAllowedProjects
             | Item::XHostTrustedHosts
@@ -397,6 +400,7 @@ impl Item {
             Item::ListenAllowPublic => tr!("允許公開位址 (明文傳輸)"),
             Item::XHostAllowSpawn => tr!("允許遠端 spawn"),
             Item::XHostMaxPermission => tr!("遠端 spawn 權限上限"),
+            Item::XHostPairFullControl => tr!("配對後授予完整控制權"),
             Item::XHostCurrentProject => tr!("目前專案開放給遠端"),
             Item::XHostAllowedProjects => tr!("允許清單中的專案"),
             Item::XHostTrustedHosts => tr!("信任主機"),
@@ -488,6 +492,7 @@ impl Item {
             Item::ListenAllowPublic => on_off(c.listen.allow_public()),
             Item::XHostAllowSpawn
             | Item::XHostMaxPermission
+            | Item::XHostPairFullControl
             | Item::XHostCurrentProject
             | Item::XHostAllowedProjects
             | Item::XHostTrustedHosts => self.xhost_current(s),
@@ -509,6 +514,7 @@ impl Item {
         let mut out = match self {
             Item::XHostAllowSpawn
             | Item::XHostMaxPermission
+            | Item::XHostPairFullControl
             | Item::XHostCurrentProject
             | Item::XHostAllowedProjects
             | Item::XHostTrustedHosts => return self.xhost_choices(s),
@@ -750,7 +756,8 @@ impl Item {
             Item::XHostMaxPermission => tr!("遠端建立的 session 最高可用的權限；bypass 一律禁止。"),
             Item::XHostCurrentProject => tr!("將目前專案加入或移出跨主機允許清單。"),
             Item::XHostAllowedProjects => tr!("按 Enter 選取要從允許清單移除的專案。"),
-            Item::XHostTrustedHosts => tr!("按 Enter 選取要撤銷信任的主機；之後需重新配對。"),
+            Item::XHostTrustedHosts => tr!("按 Enter 撤銷主機信任 (之後需重新配對)，或開關其完整控制權。"),
+            Item::XHostPairFullControl => tr!("配對成功的主機可從 TUI 完整遙控本機；傳輸為明文，請僅在 LAN 或 VPN 上使用。"),
             Item::ListenAllowPublic => tr!("允許綁定非 loopback、非 Tailscale 的位址。傳輸為明文，僅限專用私有網路。"),
             Item::KeepAwake => tr!("有執行中 session 時防止系統進入休眠，確保長任務不中斷。"),
             Item::SandboxMode => tr!(
@@ -782,6 +789,7 @@ impl Item {
                 | Item::KeepAwake
                 | Item::ListenAllowPublic
                 | Item::XHostAllowSpawn
+                | Item::XHostPairFullControl
                 | Item::XHostCurrentProject
                 | Item::SandboxNetwork
         )
@@ -801,6 +809,7 @@ impl Item {
                 | Item::KeepAwake
                 | Item::XHostAllowSpawn
                 | Item::XHostMaxPermission
+                | Item::XHostPairFullControl
                 | Item::XHostCurrentProject
                 | Item::XHostAllowedProjects
                 | Item::XHostTrustedHosts
@@ -863,6 +872,7 @@ impl Item {
             | Item::Language
             | Item::XHostAllowSpawn
             | Item::XHostMaxPermission
+            | Item::XHostPairFullControl
             | Item::XHostCurrentProject
             | Item::XHostAllowedProjects
             | Item::XHostTrustedHosts
@@ -913,6 +923,7 @@ impl Item {
             | Item::KeepAwake
             | Item::XHostAllowSpawn
             | Item::XHostMaxPermission
+            | Item::XHostPairFullControl
             | Item::XHostCurrentProject
             | Item::XHostAllowedProjects
             | Item::XHostTrustedHosts => {
@@ -930,6 +941,7 @@ impl Item {
             self,
             Item::XHostAllowSpawn
                 | Item::XHostMaxPermission
+                | Item::XHostPairFullControl
                 | Item::XHostCurrentProject
                 | Item::XHostAllowedProjects
                 | Item::XHostTrustedHosts
@@ -955,9 +967,23 @@ impl Item {
         match self {
             Item::XHostAllowSpawn => on_off(status.allow_spawn),
             Item::XHostMaxPermission => status.max_spawn_permission.id().to_string(),
+            Item::XHostPairFullControl => on_off(status.pair_full_control),
             Item::XHostCurrentProject => on_off(project_is_allowed(status, &s.xhost_project)),
             Item::XHostAllowedProjects => summary(&status.allow_projects),
-            Item::XHostTrustedHosts => summary(&status.trusted_hosts),
+            Item::XHostTrustedHosts => {
+                let hosts: Vec<String> = status
+                    .trusted_hosts
+                    .iter()
+                    .map(|h| {
+                        if status.peers.iter().any(|p| p.full_control && p.host == *h) {
+                            tr!("{host} (完整控制)", host = h)
+                        } else {
+                            h.clone()
+                        }
+                    })
+                    .collect();
+                summary(&hosts)
+            }
             _ => String::new(),
         }
     }
@@ -973,13 +999,40 @@ impl Item {
             return Vec::new();
         };
         match self {
-            Item::XHostAllowSpawn | Item::XHostCurrentProject => vec![same("on"), same("off")],
+            Item::XHostAllowSpawn | Item::XHostPairFullControl | Item::XHostCurrentProject => {
+                vec![same("on"), same("off")]
+            }
             Item::XHostMaxPermission => vec![same("ask"), same("auto")],
             Item::XHostAllowedProjects => removals(&status.allow_projects),
-            Item::XHostTrustedHosts => removals(&status.trusted_hosts),
+            Item::XHostTrustedHosts => {
+                let mut v: Vec<(String, String)> = removals(&status.trusted_hosts);
+                v.extend(status.peers.iter().map(|p| {
+                    let host = &p.host;
+                    if p.full_control {
+                        (
+                            full_control_value(false, host),
+                            tr!("收回 {host} 的完整控制權", host = host),
+                        )
+                    } else {
+                        (
+                            full_control_value(true, host),
+                            tr!("授予 {host} 完整控制權", host = host),
+                        )
+                    }
+                }));
+                v
+            }
             _ => Vec::new(),
         }
     }
+}
+
+/// Marks a trusted-hosts choice that toggles full control; a tab never occurs in a host name.
+const FULL_CONTROL_PREFIX: &str = "full\t";
+
+fn full_control_value(enabled: bool, host: &str) -> String {
+    let state = if enabled { "on" } else { "off" };
+    format!("{FULL_CONTROL_PREFIX}{state}\t{host}")
 }
 
 fn project_is_allowed(status: &XHostStatus, project: &str) -> bool {
@@ -1013,6 +1066,19 @@ fn xhost_requests(item: Item, s: &Settings, value: &str) -> Vec<Request> {
         Item::XHostAllowedProjects => vec![config(XHostConfigOp::DenyProject {
             path: value.to_string(),
         })],
+        Item::XHostPairFullControl => vec![config(XHostConfigOp::SetPairFullControl {
+            enabled: value == "on",
+        })],
+        Item::XHostTrustedHosts if value.starts_with(FULL_CONTROL_PREFIX) => {
+            let mut parts = value.split('\t').skip(1);
+            let enabled = parts.next() == Some("on");
+            parts.next().map_or_else(Vec::new, |host| {
+                vec![config(XHostConfigOp::SetPeerFullControl {
+                    host: host.to_string(),
+                    enabled,
+                })]
+            })
+        }
         Item::XHostTrustedHosts => vec![
             Request::XHostTrust {
                 revoke: Some(value.to_string()),
@@ -1425,6 +1491,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::WebCompanion | Item::WebPort | Item::ListenAddr | Item::KeepAwake => return,
         Item::XHostAllowSpawn
         | Item::XHostMaxPermission
+        | Item::XHostPairFullControl
         | Item::XHostCurrentProject
         | Item::XHostAllowedProjects
         | Item::XHostTrustedHosts => return,
@@ -2237,6 +2304,7 @@ mod tests {
             max_spawn_permission: PermissionPolicy::Ask,
             allow_projects: vec!["/srv/api".into()],
             trusted_hosts: vec!["gpu".into(), "nas".into()],
+            ..Default::default()
         });
         s
     }
@@ -2262,6 +2330,51 @@ mod tests {
         assert_eq!(Item::XHostMaxPermission.choices(&s).len(), 2);
         assert!(!Item::XHostAllowSpawn.is_project_overridable());
         assert_eq!(Item::XHostAllowSpawn.tab(), 3);
+    }
+
+    #[test]
+    fn cross_host_full_control_switches() {
+        let mut s = xhost_settings();
+        if let Some(status) = s.xhost.as_mut() {
+            status.pair_full_control = true;
+            status.peers = vec![
+                XHostPeerStatus {
+                    host: "gpu".into(),
+                    full_control: true,
+                },
+                XHostPeerStatus {
+                    host: "nas".into(),
+                    full_control: false,
+                },
+            ];
+        }
+        assert_eq!(Item::XHostPairFullControl.current(&s), "on");
+        assert!(Item::XHostTrustedHosts.current(&s).contains("gpu ("));
+        let toggles: Vec<_> = Item::XHostTrustedHosts
+            .choices(&s)
+            .into_iter()
+            .map(|(v, _)| v)
+            .filter(|v| v.starts_with(FULL_CONTROL_PREFIX))
+            .collect();
+        assert_eq!(
+            toggles,
+            [
+                full_control_value(false, "gpu"),
+                full_control_value(true, "nas")
+            ]
+        );
+        assert!(matches!(
+            xhost_requests(Item::XHostTrustedHosts, &s, &toggles[1]).as_slice(),
+            [Request::XHostConfig {
+                config_op: XHostConfigOp::SetPeerFullControl { host, enabled: true }
+            }] if host == "nas"
+        ));
+        assert!(matches!(
+            xhost_requests(Item::XHostPairFullControl, &s, "off").as_slice(),
+            [Request::XHostConfig {
+                config_op: XHostConfigOp::SetPairFullControl { enabled: false }
+            }]
+        ));
     }
 
     #[test]

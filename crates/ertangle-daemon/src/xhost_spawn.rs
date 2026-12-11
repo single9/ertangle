@@ -26,7 +26,7 @@ use ertangle_core::{
 };
 use ertangle_protocol::{
     Frame, MergeStrategy, PairBeginReply, PairOp, PairSubmitReply, Request, SpawnRequest,
-    XHostConfigOp, XHostStatus,
+    XHostConfigOp, XHostPeerStatus, XHostStatus,
 };
 
 /// Synthetic session id used for daemon-level cross-host spawn confirmation questions.
@@ -276,17 +276,31 @@ pub(crate) fn resolve_pair_question(shared: &Arc<Shared>, question_id: &str, ans
 
 /// Builds B's display-only pairing code notice (T161). The Web UI renders this session-less
 /// `xhost-pair` question as a large monospace code, so keep the 6-digit code in the question text.
-pub(crate) fn pair_notice_question(origin_host: &str, code: &str) -> UserQuestion {
+/// `grant` is the access the pairing will give (T164); `None` when no key is issued.
+pub(crate) fn pair_notice_question(
+    origin_host: &str,
+    code: &str,
+    grant: Option<bool>,
+) -> UserQuestion {
+    let mut question = tr!(
+        "主機「{host}」要求與本機配對。\n請在該主機輸入配對碼：{code}\n配對碼 {ttl} 秒內有效；輸入錯誤或逾時後請重新發起配對。",
+        host = origin_host,
+        code = code,
+        ttl = PAIR_TTL_SECS
+    );
+    if let Some(full_control) = grant {
+        question.push('\n');
+        question.push_str(&if full_control {
+            tr!("配對後此主機將取得完整控制權")
+        } else {
+            tr!("配對後此主機僅限跨主機轉送")
+        });
+    }
     UserQuestion {
         id: new_id("qst"),
         session: XHOST_PAIR_QUESTION_SESSION.to_string(),
         header: Some(tr!("跨主機配對 ({host})", host = origin_host)),
-        question: tr!(
-            "主機「{host}」要求與本機配對。\n請在該主機輸入配對碼：{code}\n配對碼 {ttl} 秒內有效；輸入錯誤或逾時後請重新發起配對。",
-            host = origin_host,
-            code = code,
-            ttl = PAIR_TTL_SECS
-        ),
+        question,
         options: vec![QuestionOption::new(
             tr!("關閉"),
             Some(&tr!("關閉此配對提示")),
@@ -299,8 +313,13 @@ pub(crate) fn pair_notice_question(origin_host: &str, code: &str) -> UserQuestio
 
 /// Emits B's session-less pairing code notice. It is display-only: the daemon never blocks on it,
 /// but a client may answer the single "關閉" option to dismiss it.
-pub(crate) fn emit_pair_question(shared: &Arc<Shared>, origin_host: &str, code: &str) -> String {
-    let question = pair_notice_question(origin_host, code);
+pub(crate) fn emit_pair_question(
+    shared: &Arc<Shared>,
+    origin_host: &str,
+    code: &str,
+    grant: Option<bool>,
+) -> String {
+    let question = pair_notice_question(origin_host, code, grant);
     let question_id = question.id.clone();
     // Register a throwaway waiter so answering "關閉" resolves cleanly instead of failing with
     // "session not found"; the daemon never waits on it.
@@ -326,7 +345,7 @@ fn begin_pairing(shared: &Arc<Shared>, origin_host: &str) -> PairBeginReply {
     prune_expired_pairs(shared);
     let pair_id = new_id("pair");
     let code = generate_pair_code();
-    let question_id = emit_pair_question(shared, origin_host, &code);
+    let question_id = emit_pair_question(shared, origin_host, &code, None);
     let state = PairState {
         code,
         origin_host: origin_host.to_string(),
@@ -545,6 +564,7 @@ fn begin_pake_pairing(shared: &Arc<Shared>, reply: &ClientTx, host: &str, addr: 
             let _ = reply.send(Frame::XHostPair {
                 ok: true,
                 pair_id: Some(pair_id),
+                full_control: false,
                 message: Some(tr!(
                     "請於主機 '{host}' 的 TUI 或 Web UI 讀取 {ttl} 秒內有效的 6 位數配對碼，接著輸入以完成配對",
                     host = host,
@@ -580,13 +600,14 @@ fn finish_pake_pairing(
     };
     entry.id = Some(pair_id.to_string());
     shared.audit(entry);
-    let (ok, message) = match result {
-        Ok(m) => (true, m),
-        Err(e) => (false, tr!("配對失敗：{m}", m = e)),
+    let (ok, full_control, message) = match result {
+        Ok((message, full_control)) => (true, full_control, message),
+        Err(e) => (false, false, tr!("配對失敗：{m}", m = e)),
     };
     let _ = reply.send(Frame::XHostPair {
         ok,
         pair_id: None,
+        full_control,
         message: Some(message),
     });
 }
@@ -627,6 +648,7 @@ pub(crate) fn handle_xhost_pair(
                 let _ = reply.send(Frame::XHostPair {
                     ok: true,
                     pair_id: Some(begin.pair_id),
+                    full_control: false,
                     message: Some(tr!(
                         "請於主機 '{host}' 的 TUI 或 Web UI 讀取 {ttl} 秒內有效的 6 位數配對碼，接著輸入以完成配對",
                         host = host,
@@ -654,6 +676,7 @@ pub(crate) fn handle_xhost_pair(
                     let _ = reply.send(Frame::XHostPair {
                         ok: true,
                         pair_id: None,
+                        full_control: false,
                         message: Some(
                             result
                                 .message
@@ -670,6 +693,7 @@ pub(crate) fn handle_xhost_pair(
                     let _ = reply.send(Frame::XHostPair {
                         ok: false,
                         pair_id: None,
+                        full_control: false,
                         message: result.message,
                     });
                 }
@@ -782,6 +806,14 @@ fn apply_xhost_config_op(cfg: &mut Config, op: &XHostConfigOp) {
         XHostConfigOp::SetMaxSpawnPermission { permission } => {
             cfg.cross_host.max_spawn_permission = Some(*permission);
         }
+        XHostConfigOp::SetPairFullControl { enabled } => {
+            cfg.cross_host.pair_full_control = Some(*enabled);
+        }
+        XHostConfigOp::SetPeerFullControl { host, enabled } => {
+            if let Some(peer) = cfg.cross_host.peers.get_mut(host) {
+                peer.full_control = *enabled;
+            }
+        }
     }
 }
 
@@ -789,6 +821,16 @@ fn apply_xhost_config_op(cfg: &mut Config, op: &XHostConfigOp) {
 fn current_xhost_status(shared: &Arc<Shared>) -> XHostStatus {
     let cfg = shared.xhost_config();
     XHostStatus {
+        pair_full_control: cfg.cross_host.pair_full_control(),
+        peers: cfg
+            .cross_host
+            .peers
+            .iter()
+            .map(|(host, peer)| XHostPeerStatus {
+                host: host.clone(),
+                full_control: peer.full_control,
+            })
+            .collect(),
         allow_spawn: cfg.cross_host.allow_spawn,
         max_spawn_permission: cfg.cross_host.effective_max_spawn_permission(),
         allow_projects: cfg.cross_host.allow_projects.clone(),
@@ -814,6 +856,21 @@ pub(crate) fn handle_xhost_config(shared: &Arc<Shared>, reply: &ClientTx, op: XH
         }
         XHostConfigOp::SetMaxSpawnPermission { permission } => {
             Config::set_cross_host_max_spawn_permission(&path, *permission)
+        }
+        XHostConfigOp::SetPairFullControl { enabled } => {
+            Config::set_cross_host_pair_full_control(&path, *enabled)
+        }
+        XHostConfigOp::SetPeerFullControl { host, enabled } => {
+            Config::set_cross_host_peer_full_control(&path, host, *enabled).and_then(|existed| {
+                if existed {
+                    Ok(())
+                } else {
+                    Err(anyhow::anyhow!(tr!(
+                        "沒有已配對的主機 '{host}'",
+                        host = host
+                    )))
+                }
+            })
         }
     };
     if let Err(e) = applied {
@@ -1031,17 +1088,20 @@ pub(crate) fn send_cross_spawn(
 
 /// Receiver policy for a spawn from a paired host. `bypass` is always refused; the returned flag
 /// says whether the human must consent because `allow_spawn` is off or the project is not listed.
+/// A `full_control` peer (T164) could do all of this over remote control, so it is never asked.
 pub(crate) fn reception_policy(
     cfg: &CrossHostCfg,
     project_root: &str,
     requested_perm: Option<PermissionPolicy>,
+    full_control: bool,
 ) -> Result<(PermissionPolicy, bool), (&'static str, String)> {
     if requested_perm == Some(PermissionPolicy::Bypass) {
         return Err(("bypass_forbidden", tr!("跨主機 spawn 不可要求 bypass 權限")));
     }
     let max_perm = cfg.effective_max_spawn_permission();
     let capped = requested_perm.unwrap_or(max_perm).min_policy(max_perm);
-    let needs_consent = !cfg.allow_spawn || cfg.check_receive(project_root).is_err();
+    let needs_consent =
+        !full_control && (!cfg.allow_spawn || cfg.check_receive(project_root).is_err());
     Ok((capped, needs_consent))
 }
 
@@ -1364,6 +1424,13 @@ pub(crate) fn handle_xhost_spawn_relay(
         ));
         return;
     }
+    // Only the connection authenticated with the peer's own key counts, not a claimed origin.
+    let full_control = reply.peer_host().is_some()
+        && cfg
+            .cross_host
+            .peers
+            .get(&origin_host)
+            .is_some_and(|p| p.full_control);
     let shared_bg = Arc::clone(shared);
     let reply_bg = reply.clone();
     // Run resolution/consent/spawn on a background thread so a human choice or confirmation does not
@@ -1403,18 +1470,22 @@ pub(crate) fn handle_xhost_spawn_relay(
                 return;
             }
         };
-        let (capped_perm, needs_consent) =
-            match reception_policy(&cfg.cross_host, &project_root, spawn.permission) {
-                Ok(p) => p,
-                Err((code, msg)) => {
-                    let mut entry =
-                        audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
-                    entry.reason = Some(code.to_string());
-                    shared_bg.audit(entry);
-                    let _ = reply_bg.send(Frame::relay_ack(req_id, false, Some(msg)));
-                    return;
-                }
-            };
+        let (capped_perm, needs_consent) = match reception_policy(
+            &cfg.cross_host,
+            &project_root,
+            spawn.permission,
+            full_control,
+        ) {
+            Ok(p) => p,
+            Err((code, msg)) => {
+                let mut entry =
+                    audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
+                entry.reason = Some(code.to_string());
+                shared_bg.audit(entry);
+                let _ = reply_bg.send(Frame::relay_ack(req_id, false, Some(msg)));
+                return;
+            }
+        };
         if needs_consent {
             match ask_spawn_consent(
                 &shared_bg,
@@ -2087,25 +2158,25 @@ mod tests {
         let mut cfg = CrossHostCfg::default();
         // Paired host, default deny: consent required, cap is the default (`auto`).
         assert_eq!(
-            reception_policy(&cfg, "/srv/api", None),
+            reception_policy(&cfg, "/srv/api", None, false),
             Ok((PermissionPolicy::Auto, true))
         );
 
         cfg.allow_spawn = true;
         // Allowlist still empty: consent required.
         assert_eq!(
-            reception_policy(&cfg, "/srv/api", None),
+            reception_policy(&cfg, "/srv/api", None, false),
             Ok((PermissionPolicy::Auto, true))
         );
 
         cfg.allow_projects = vec!["/srv/api".into()];
         // Paired + opted in + allowlisted: no prompt.
         assert_eq!(
-            reception_policy(&cfg, "/srv/api", Some(PermissionPolicy::Auto)),
+            reception_policy(&cfg, "/srv/api", Some(PermissionPolicy::Auto), false),
             Ok((PermissionPolicy::Auto, false))
         );
         assert_eq!(
-            reception_policy(&cfg, "/srv/api", Some(PermissionPolicy::Bypass))
+            reception_policy(&cfg, "/srv/api", Some(PermissionPolicy::Bypass), false)
                 .unwrap_err()
                 .0,
             "bypass_forbidden"
@@ -2113,17 +2184,35 @@ mod tests {
 
         cfg.max_spawn_permission = Some(PermissionPolicy::Ask);
         assert_eq!(
-            reception_policy(&cfg, "/srv/api", Some(PermissionPolicy::Auto)),
+            reception_policy(&cfg, "/srv/api", Some(PermissionPolicy::Auto), false),
             Ok((PermissionPolicy::Ask, false))
         );
         assert_eq!(
-            reception_policy(&cfg, "/srv/api", None),
+            reception_policy(&cfg, "/srv/api", None, false),
             Ok((PermissionPolicy::Ask, false))
         );
         // A non-allowlisted project always needs consent, even when spawning is enabled.
         assert_eq!(
-            reception_policy(&cfg, "/srv/other", None),
+            reception_policy(&cfg, "/srv/other", None, false),
             Ok((PermissionPolicy::Ask, true))
+        );
+    }
+
+    #[test]
+    fn reception_policy_never_asks_a_full_control_peer_but_still_caps() {
+        let cfg = CrossHostCfg {
+            max_spawn_permission: Some(PermissionPolicy::Ask),
+            ..Default::default()
+        };
+        assert_eq!(
+            reception_policy(&cfg, "/srv/api", Some(PermissionPolicy::Auto), true),
+            Ok((PermissionPolicy::Ask, false))
+        );
+        assert_eq!(
+            reception_policy(&cfg, "/srv/api", Some(PermissionPolicy::Bypass), true)
+                .unwrap_err()
+                .0,
+            "bypass_forbidden"
         );
     }
 

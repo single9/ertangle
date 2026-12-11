@@ -697,6 +697,19 @@ pub enum XHostConfigOp {
     DenyProject { path: String },
     /// Set `[cross_host].max_spawn_permission` (`bypass` is rejected).
     SetMaxSpawnPermission { permission: PermissionPolicy },
+    /// Set `[cross_host].pair_full_control` (T164).
+    SetPairFullControl { enabled: bool },
+    /// Set `[cross_host.peers.<host>].full_control` (T164); fails for an unknown host.
+    SetPeerFullControl { host: String, enabled: bool },
+}
+
+/// One host in `[cross_host.peers]` (T164).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XHostPeerStatus {
+    pub host: String,
+    /// Whether its key grants more than cross-host relaying.
+    #[serde(default)]
+    pub full_control: bool,
 }
 
 /// Current `[cross_host]` settings and trusted hosts, as returned by `Frame::XHostStatus` (T161).
@@ -710,6 +723,12 @@ pub struct XHostStatus {
     pub allow_projects: Vec<String>,
     /// Hosts recorded as paired, so they never see the first-spawn prompt.
     pub trusted_hosts: Vec<String>,
+    /// Whether a new pairing grants full control (T164); `false` from older daemons.
+    #[serde(default)]
+    pub pair_full_control: bool,
+    /// Hosts holding their own key, with the access it grants (T164).
+    #[serde(default)]
+    pub peers: Vec<XHostPeerStatus>,
 }
 
 /// daemon -> client.
@@ -787,6 +806,9 @@ pub enum Frame {
         pair_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
+        /// Set after a pairing by address that granted this daemon full control (T164).
+        #[serde(default)]
+        full_control: bool,
     },
     /// Answer to `Request::PairInit` (T162): the receiver's host name and SPAKE2 message (base64).
     PairChallenge {
@@ -802,6 +824,9 @@ pub enum Frame {
         confirm_tag: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
+        /// Whether the receiver granted the new key full control (T164).
+        #[serde(default)]
+        full_control: bool,
     },
     /// Answer to `Request::XHostConfig` with the current `[cross_host]` state (T161).
     XHostStatus {
@@ -1581,6 +1606,7 @@ mod tests {
             ok: true,
             pair_id: Some("pair_1".into()),
             message: None,
+            full_control: false,
         };
         let line = encode_line(&begin).unwrap();
         assert!(line.contains(r#""ev":"x_host_pair""#), "{line}");
@@ -1597,6 +1623,11 @@ mod tests {
                 max_spawn_permission: PermissionPolicy::Ask,
                 allow_projects: vec!["/srv/api".into()],
                 trusted_hosts: vec!["laptop".into()],
+                pair_full_control: true,
+                peers: vec![XHostPeerStatus {
+                    host: "laptop".into(),
+                    full_control: true,
+                }],
             },
         };
         let back: Frame = decode_line(encode_line(&status).unwrap().trim()).unwrap();
@@ -1662,9 +1693,43 @@ mod tests {
             Frame::PairResult {
                 ok: false,
                 confirm_tag: None,
-                message: None
+                message: None,
+                full_control: false
             }
         ));
+    }
+
+    #[test]
+    fn full_control_fields_default_for_older_peers() {
+        let status: Frame = decode_line(
+            r#"{"ev":"x_host_status","status":{"allow_spawn":false,"max_spawn_permission":"auto","allow_projects":[],"trusted_hosts":[]}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            status,
+            Frame::XHostStatus { status } if !status.pair_full_control && status.peers.is_empty()
+        ));
+        let pair: Frame = decode_line(r#"{"ev":"x_host_pair","ok":true}"#).unwrap();
+        assert!(matches!(
+            pair,
+            Frame::XHostPair {
+                full_control: false,
+                ..
+            }
+        ));
+        for op in [
+            XHostConfigOp::SetPairFullControl { enabled: false },
+            XHostConfigOp::SetPeerFullControl {
+                host: "gpu".into(),
+                enabled: true,
+            },
+        ] {
+            let req = Request::XHostConfig {
+                config_op: op.clone(),
+            };
+            let back: Request = decode_line(encode_line(&req).unwrap().trim()).unwrap();
+            assert_eq!(back_xhost_config_op(&back), Some(op));
+        }
     }
 
     #[test]

@@ -1116,7 +1116,7 @@ mod tests {
     /// question whose text carries the 6-digit code, so the Review page can show it large.
     #[test]
     fn pairing_notice_payload_carries_code_for_web_ui() {
-        let question = crate::xhost_spawn::pair_notice_question("phone-host", "482913");
+        let question = crate::xhost_spawn::pair_notice_question("phone-host", "482913", None);
         assert_eq!(question.session, "xhost-pair");
         assert!(
             !question.custom,

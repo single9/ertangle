@@ -613,6 +613,10 @@ msgid "指定連接埠 (省略時自動分配空閒連接埠)"
 msgstr "Target port (auto-assigns a free port if omitted)"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "授予或收回此主機的完整控制權"
+msgstr "Grant or withdraw full control for this host"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "接手的 agent，可加 `:model`，例如 codex、claude:sonnet"
 msgstr "The agent taking over; may include `:model`, e.g. codex, claude:sonnet"
 
@@ -853,8 +857,16 @@ msgid "設定遠端 spawn 的權限上限"
 msgstr "Set the permission cap for remote spawns"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "設定配對時是否授予完整控制權 (預設 on；傳輸未加密，見 docs/CONFIG.zh-TW.md)"
+msgstr "Set whether pairing grants full control (default on; transport is unencrypted, see docs/CONFIG.md)"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "說明備註"
 msgstr "Description or notes"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "調整單一已配對主機"
+msgstr "Change one paired host"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "變更父 session：<session_id|none|keep>"
@@ -1204,6 +1216,18 @@ msgid "(無)"
 msgstr "(none)"
 
 #: src/cmd/xhost.rs
+msgid "完整控制權"
+msgstr "full control"
+
+#: src/cmd/xhost.rs
+msgid "僅限轉送"
+msgstr "relay only"
+
+#: src/cmd/xhost.rs
+msgid "配對授予完整控制權：{v}"
+msgstr "Pairing grants full control: {v}"
+
+#: src/cmd/xhost.rs
 msgid "允許遠端 spawn：{v}"
 msgstr "Allow remote spawn: {v}"
 
@@ -1218,6 +1242,10 @@ msgstr "Allowed projects:"
 #: src/cmd/xhost.rs
 msgid "信任主機："
 msgstr "Trusted hosts:"
+
+#: src/cmd/xhost.rs
+msgid "已配對金鑰："
+msgstr "Paired keys:"
 
 #: src/cmd/xhost.rs
 msgid "無法取得目前目錄"
@@ -2893,7 +2921,7 @@ msgstr "Origin host mismatch: connection authenticated as '{auth}', but request 
 msgid "來源主機 '{h}' 的金鑰已撤銷或移除"
 msgstr "Key for origin host '{h}' has been revoked or removed"
 
-#: crates/ertangle-daemon/src/xhost.rs crates/ertangle-daemon/src/xhost_pake.rs
+#: crates/ertangle-daemon/src/xhost.rs
 msgid "來源主機 '{h}' 的金鑰已撤銷"
 msgstr "Key for origin host '{h}' has been revoked"
 
@@ -2994,6 +3022,10 @@ msgid "主機 '{host}' 已儲存配對金鑰，但本機儲存失敗：{e}。請
 msgstr "Host '{host}' saved the pairing key but saving it locally failed: {e}. Revoke the key on that host, or fix the problem and pair again"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "已與主機 '{host}' 完成配對，取得完整控制權"
+msgstr "Paired with host '{host}' with full control"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
 msgid "已與主機 '{host}' 完成配對，金鑰僅供跨主機轉送使用"
 msgstr "Paired with host '{host}'; the key is only valid for cross-host relay"
 
@@ -3050,10 +3082,6 @@ msgid "撤銷信任失敗：{e}"
 msgstr "Failed to revoke trust: {e}"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "跨主機配對 ({host})"
-msgstr "Cross-host pairing ({host})"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid ""
 "主機「{host}」要求與本機配對。\n"
 "請在該主機輸入配對碼：{code}\n"
@@ -3062,6 +3090,18 @@ msgstr ""
 "Host '{host}' wants to pair with this daemon.\n"
 "Enter this code on that host: {code}\n"
 "The code is valid for {ttl} seconds; after a wrong entry or timeout, start pairing again."
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "配對後此主機將取得完整控制權"
+msgstr "After pairing, this host will have full control"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "配對後此主機僅限跨主機轉送"
+msgstr "After pairing, this host can only relay across hosts"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "跨主機配對 ({host})"
+msgstr "Cross-host pairing ({host})"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 #: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs
@@ -3135,6 +3175,10 @@ msgstr "Paired with host '{host}'; run the cross-host spawn again"
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "請重新執行 ertangle xhost pair {host}"
 msgstr "Run ertangle xhost pair {host} again"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "沒有已配對的主機 '{host}'"
+msgstr "No paired host named '{host}'"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "更新跨主機設定失敗：{e}"
@@ -6507,6 +6551,10 @@ msgid "遠端 spawn 權限上限"
 msgstr "Max remote spawn permission"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "配對後授予完整控制權"
+msgstr "Full control after pairing"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "目前專案開放給遠端"
 msgstr "Current project allowed"
 
@@ -6795,8 +6843,12 @@ msgid "按 Enter 選取要從允許清單移除的專案。"
 msgstr "Press Enter to pick a project to remove from the allowlist."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "按 Enter 選取要撤銷信任的主機；之後需重新配對。"
-msgstr "Press Enter to pick a host to untrust; it must pair again afterwards."
+msgid "按 Enter 撤銷主機信任 (之後需重新配對)，或開關其完整控制權。"
+msgstr "Press Enter to revoke a host's trust (it must pair again) or toggle its full control."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "配對成功的主機可從 TUI 完整遙控本機；傳輸為明文，請僅在 LAN 或 VPN 上使用。"
+msgstr "A paired host can fully control this machine from its TUI; traffic is unencrypted, so use only on a LAN or VPN."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "允許綁定非 loopback、非 Tailscale 的位址。傳輸為明文，僅限專用私有網路。"
@@ -6823,8 +6875,20 @@ msgid "切換 TUI 主題 (全域限定)；上下瀏覽即時預覽，Enter 儲�
 msgstr "Switch the TUI theme (global only); Up/Down previews live, Enter saves, Esc reverts."
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "{host} (完整控制)"
+msgstr "{host} (full control)"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "移除 {entry}"
 msgstr "Remove {entry}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "收回 {host} 的完整控制權"
+msgstr "Withdraw full control from {host}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "授予 {host} 完整控制權"
+msgstr "Grant {host} full control"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "未設定 (agent 自己的預設)"
@@ -6995,16 +7059,16 @@ msgid " 任務說明 (Enter 跳到負責人 · :task-status <狀態>) "
 msgstr " Task details (Enter go to assignee · :task-status <status>) "
 
 #: crates/ertangle-tui/src/xhost.rs
-msgid "用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>]"
-msgstr "Usage: :xhost status | pair <host> | allow [path] [--spawn] | deny [path] | spawn on|off | perm ask|auto | trust [--revoke <host>]"
+msgid "用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>] | full-control on|off"
+msgstr "Usage: :xhost status | pair <host> | allow [path] [--spawn] | deny [path] | spawn on|off | perm ask|auto | trust [--revoke <host>] | full-control on|off"
 
 #: crates/ertangle-tui/src/xhost.rs
 msgid "正在向主機 '{host}' 發起配對…"
 msgstr "Starting pairing with host '{host}'…"
 
 #: crates/ertangle-tui/src/xhost.rs
-msgid "跨主機：遠端 spawn {spawn} · 權限上限 {perm} · 允許專案 {projects} · 信任主機 {hosts}"
-msgstr "Cross-host: remote spawn {spawn} · permission cap {perm} · allowed projects {projects} · trusted hosts {hosts}"
+msgid "跨主機：遠端 spawn {spawn} · 權限上限 {perm} · 允許專案 {projects} · 信任主機 {hosts} · 配對完整控制權 {pair} · 完整控制主機 {full}"
+msgstr "Cross-host: remote spawn {spawn} · permission cap {perm} · allowed projects {projects} · trusted hosts {hosts} · full control on pairing {pair} · full-control hosts {full}"
 
 #: crates/ertangle-tui/src/xhost.rs
 msgid " 輸入主機 '{host}' 上顯示的 6 位數配對碼 (Enter 送出 · Esc 取消) "
@@ -7069,6 +7133,15 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "按 Enter 選取要撤銷信任的主機；之後需重新配對。"
+#~ msgstr "Press Enter to pick a host to untrust; it must pair again afterwards."
+
+#~ msgid "用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>]"
+#~ msgstr "Usage: :xhost status | pair <host> | allow [path] [--spawn] | deny [path] | spawn on|off | perm ask|auto | trust [--revoke <host>]"
+
+#~ msgid "跨主機：遠端 spawn {spawn} · 權限上限 {perm} · 允許專案 {projects} · 信任主機 {hosts}"
+#~ msgstr "Cross-host: remote spawn {spawn} · permission cap {perm} · allowed projects {projects} · trusted hosts {hosts}"
 
 #~ msgid "[<名稱> <host:port> [token]] [--save]  開啟遠端主機面板；帶參數則直接新增並連線 (預設僅本次執行)"
 #~ msgstr "[<name> <host:port> [token]] [--save]  Open the remote hosts panel; with arguments, add and connect directly (this run only by default)"

@@ -128,6 +128,8 @@ pub(crate) struct PendingPake {
     pub(crate) code: String,
     spake: Spake2<Ed25519Group>,
     msg_b: Vec<u8>,
+    /// Grant shown in B's notice, so a setting change mid-pairing cannot widen it (T164).
+    full_control: bool,
     pub(crate) expires_at: u64,
     pub(crate) question_id: String,
 }
@@ -147,6 +149,7 @@ fn send_failure(reply: &ClientTx, message: String) {
     let _ = reply.send(Frame::PairResult {
         ok: false,
         confirm_tag: None,
+        full_control: false,
         message: Some(message),
     });
 }
@@ -231,13 +234,6 @@ pub(crate) fn handle_pair_init(
             tr!("配對請求過於頻繁，請稍後再試"),
         );
     }
-    if cfg.peers.get(origin_host).is_some_and(|p| p.revoked) {
-        return refuse(
-            "pair_failed",
-            "revoked",
-            tr!("來源主機 '{h}' 的金鑰已撤銷", h = origin_host),
-        );
-    }
     prune_pending(shared);
 
     let pair_id = new_id("pair");
@@ -268,11 +264,12 @@ pub(crate) fn handle_pair_init(
             code: code.clone(),
             spake,
             msg_b: msg_b.clone(),
+            full_control: cfg.pair_full_control(),
             expires_at,
             question_id: String::new(),
         });
     }
-    let question_id = emit_pair_question(shared, origin_host, &code);
+    let question_id = emit_pair_question(shared, origin_host, &code, Some(cfg.pair_full_control()));
     if let Some(p) = lock(&shared.xhost).pending_pake.as_mut() {
         p.question_id = question_id;
     }
@@ -341,7 +338,7 @@ pub(crate) fn handle_pair_confirm(
     let Some(own_tag) = confirm_tag(&keys.confirm_b, pair_id, &msg_a, &p.msg_b) else {
         return fail("kdf_failed", tr!("配對失敗"));
     };
-    if let Err(e) = persist_peer(shared, &p.origin_host, &keys.token) {
+    if let Err(e) = persist_peer(shared, &p.origin_host, &keys.token, p.full_control) {
         return fail("persist_failed", tr!("儲存已配對主機失敗：{e}", e = e));
     }
     resolve_pair_question(shared, &p.question_id, vec![tr!("已配對")]);
@@ -349,24 +346,31 @@ pub(crate) fn handle_pair_confirm(
     let _ = reply.send(Frame::PairResult {
         ok: true,
         confirm_tag: Some(own_tag),
+        full_control: p.full_control,
         message: Some(tr!("已與主機 '{host}' 完成配對", host = p.origin_host)),
     });
 }
 
 /// Writes B's side of a successful pairing: token file, peer entry, trusted host.
-fn persist_peer(shared: &Arc<Shared>, host: &str, token: &str) -> Result<(), String> {
+fn persist_peer(
+    shared: &Arc<Shared>,
+    host: &str,
+    token: &str,
+    full_control: bool,
+) -> Result<(), String> {
     let path = shared.xhost_config_path();
     // A distinct name: `tokens/<host>.token` is B's own outbound token for the same host.
     let file = write_remote_token_file(&path, &format!("peer-{host}"), token)
         .map_err(|e| tr!("寫入 token 檔失敗：{e}", e = e))?;
     let file = file.display().to_string();
-    Config::set_cross_host_peer_token_file(&path, host, &file)
+    Config::set_cross_host_peer_paired(&path, host, &file, full_control)
         .map_err(|e| tr!("寫入設定失敗：{e}", e = e))?;
     if let Some(cfg) = lock(&shared.xhost).cfg_override.as_mut() {
         cfg.cross_host.peers.insert(
             host.to_string(),
             CrossHostPeerCfg {
                 token_file: Some(file),
+                full_control,
                 ..Default::default()
             },
         );
@@ -502,7 +506,7 @@ pub(crate) fn finish_with_code(
     shared: &Arc<Shared>,
     mut session: ClientPake,
     code: &str,
-) -> Result<String, String> {
+) -> Result<(String, bool), String> {
     let (spake, msg_a) = Spake2::<Ed25519Group>::start_a(
         &Password::new(code.trim().as_bytes()),
         &Identity::new(session.origin_host.as_bytes()),
@@ -521,6 +525,7 @@ pub(crate) fn finish_with_code(
     };
     let Frame::PairResult {
         confirm_tag: Some(peer_tag),
+        full_control,
         ..
     } = session.exchange(&confirm)?
     else {
@@ -535,21 +540,42 @@ pub(crate) fn finish_with_code(
     ) {
         return Err(tr!("對端的配對確認碼不符，本機未儲存任何資料"));
     }
-    persist_remote(shared, &session.name, &session.addr, &keys.token).map_err(|e| {
+    persist_remote(
+        shared,
+        &session.name,
+        &session.addr,
+        &keys.token,
+        full_control,
+    )
+    .map_err(|e| {
         tr!(
             "主機 '{host}' 已儲存配對金鑰，但本機儲存失敗：{e}。請於該主機撤銷此金鑰，或排除問題後重新配對",
             host = session.name,
             e = e
         )
     })?;
-    Ok(tr!(
-        "已與主機 '{host}' 完成配對，金鑰僅供跨主機轉送使用",
-        host = session.name
-    ))
+    let message = if full_control {
+        tr!(
+            "已與主機 '{host}' 完成配對，取得完整控制權",
+            host = session.name
+        )
+    } else {
+        tr!(
+            "已與主機 '{host}' 完成配對，金鑰僅供跨主機轉送使用",
+            host = session.name
+        )
+    };
+    Ok((message, full_control))
 }
 
 /// Writes A's side: a 0600 token file and `[remotes.<name>]` pointing at it.
-fn persist_remote(shared: &Shared, name: &str, addr: &str, token: &str) -> Result<(), String> {
+fn persist_remote(
+    shared: &Shared,
+    name: &str,
+    addr: &str,
+    token: &str,
+    full_control: bool,
+) -> Result<(), String> {
     let path = shared.xhost_config_path();
     let prior = Config::load_file(&path).remotes.get(name).cloned();
     let file = write_remote_token_file(&path, name, token)
@@ -560,8 +586,8 @@ fn persist_remote(shared: &Shared, name: &str, addr: &str, token: &str) -> Resul
         token_file: Some(file.display().to_string()),
         token_env: None,
         enabled: true,
-        // A per-host key is relay-only (T157), so the TUI cannot drive this host with it.
-        auto_connect: false,
+        // A relay-only key (T157) cannot drive this host, so only connect with full control.
+        auto_connect: full_control,
         default_cwd: prior.as_ref().and_then(|p| p.default_cwd.clone()),
     };
     if let Err(e) = Config::save_remote(&path, name, &cfg) {

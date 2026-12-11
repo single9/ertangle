@@ -20,7 +20,7 @@ pub(crate) struct XHostUi {
     /// Whether the next `XHostStatus` frame should be summarized on the status line.
     announce: bool,
     /// Host we asked to pair with, waiting for its `pair_id`.
-    pairing: Option<String>,
+    pub(crate) pairing: Option<String>,
     /// `(name, host:port)` of a PAKE pairing (T162) still to be sent to the local daemon.
     pub begin: Option<(String, String)>,
     /// Pairing waiting for the input box to become free.
@@ -45,10 +45,11 @@ pub(crate) enum XHostCmd {
     Spawn { enabled: bool },
     Perm { permission: PermissionPolicy },
     Trust { revoke: Option<String> },
+    FullControl { enabled: bool },
 }
 
 pub(crate) fn usage() -> String {
-    tr!("用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>]")
+    tr!("用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>] | full-control on|off")
 }
 
 /// Parse the arguments of `:xhost`. Paths may contain spaces.
@@ -85,6 +86,8 @@ pub(crate) fn parse(rest: &str) -> Result<XHostCmd, String> {
         ("perm", ["auto"]) => Ok(XHostCmd::Perm {
             permission: PermissionPolicy::Auto,
         }),
+        ("full-control", ["on"]) => Ok(XHostCmd::FullControl { enabled: true }),
+        ("full-control", ["off"]) => Ok(XHostCmd::FullControl { enabled: false }),
         ("trust", []) => Ok(XHostCmd::Trust { revoke: None }),
         ("trust", ["--revoke", host]) => Ok(XHostCmd::Trust {
             revoke: Some((*host).to_string()),
@@ -170,6 +173,10 @@ pub(crate) fn run_command(
             app.xhost.announce = true;
             config(writer, XHostConfigOp::SetMaxSpawnPermission { permission })?;
         }
+        XHostCmd::FullControl { enabled } => {
+            app.xhost.announce = true;
+            config(writer, XHostConfigOp::SetPairFullControl { enabled })?;
+        }
         XHostCmd::Trust { revoke: None } => {
             app.xhost.announce = true;
             config(writer, XHostConfigOp::Status)?;
@@ -191,8 +198,16 @@ fn summary(status: &XHostStatus) -> String {
             v.join(", ")
         }
     };
+    let full: Vec<String> = status
+        .peers
+        .iter()
+        .filter(|p| p.full_control)
+        .map(|p| p.host.clone())
+        .collect();
     tr!(
-        "跨主機：遠端 spawn {spawn} · 權限上限 {perm} · 允許專案 {projects} · 信任主機 {hosts}",
+        "跨主機：遠端 spawn {spawn} · 權限上限 {perm} · 允許專案 {projects} · 信任主機 {hosts} · 配對完整控制權 {pair} · 完整控制主機 {full}",
+        pair = if status.pair_full_control { "on" } else { "off" },
+        full = list(&full),
         spawn = if status.allow_spawn { "on" } else { "off" },
         perm = status.max_spawn_permission.id(),
         projects = list(&status.allow_projects),
@@ -212,12 +227,22 @@ pub(crate) fn on_status(app: &mut App, status: XHostStatus) {
 }
 
 /// Handle `Frame::XHostPair`: either the `pair_id` of a new pairing or a submit result.
-pub(crate) fn on_pair(app: &mut App, ok: bool, pair_id: Option<String>, message: Option<String>) {
+pub(crate) fn on_pair(
+    app: &mut App,
+    ok: bool,
+    pair_id: Option<String>,
+    message: Option<String>,
+    full_control: bool,
+) {
     let pairing = app.xhost.pairing.take();
-    if let (true, Some(host), Some(pair_id)) = (ok, pairing, pair_id) {
-        app.xhost.ready = Some(PairPrompt { host, pair_id });
-    } else {
-        app.xhost.refresh = true;
+    match (ok, pairing, pair_id) {
+        (true, Some(host), Some(pair_id)) => app.xhost.ready = Some(PairPrompt { host, pair_id }),
+        (ok, host, _) => {
+            if let Some(host) = host.filter(|_| ok && full_control) {
+                crate::remotes::connect_paired_host(app, &host);
+            }
+            app.xhost.refresh = true;
+        }
     }
     if let Some(message) = message {
         app.status = message;
@@ -266,6 +291,8 @@ pub(crate) fn submit_code(
     let Some(prompt) = app.xhost.active.take() else {
         return Ok(());
     };
+    // Remembered so a full-control result can connect the host.
+    app.xhost.pairing = Some(prompt.host.clone());
     writer.send(&Request::XHostPair {
         host: prompt.host,
         pair_id: Some(prompt.pair_id),
@@ -345,6 +372,8 @@ mod tests {
                 },
             ),
             ("trust", XHostCmd::Trust { revoke: None }),
+            ("full-control on", XHostCmd::FullControl { enabled: true }),
+            ("full-control off", XHostCmd::FullControl { enabled: false }),
             (
                 "trust --revoke gpu",
                 XHostCmd::Trust {
@@ -387,7 +416,13 @@ mod tests {
     fn pair_frames_open_and_submit_the_code_prompt() {
         let mut app = App::new();
         app.xhost.pairing = Some("gpu".into());
-        on_pair(&mut app, true, Some("p1".into()), Some("read it".into()));
+        on_pair(
+            &mut app,
+            true,
+            Some("p1".into()),
+            Some("read it".into()),
+            false,
+        );
         assert_eq!(app.status, "read it");
         auto_open_pair_prompt(&mut app);
         assert_eq!(app.mode, Mode::PairCode);

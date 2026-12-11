@@ -619,7 +619,22 @@ enum Cmd {
 }
 
 #[derive(Subcommand)]
+pub(crate) enum PeerAction {
+    /// 授予或收回此主機的完整控制權
+    FullControl { state: OnOff },
+}
+
+#[derive(Subcommand)]
 pub(crate) enum XhostAction {
+    /// 設定配對時是否授予完整控制權 (預設 on；傳輸未加密，見 docs/CONFIG.zh-TW.md)
+    FullControl { state: OnOff },
+    /// 調整單一已配對主機
+    Peer {
+        /// 主機名稱
+        host: String,
+        #[command(subcommand)]
+        action: PeerAction,
+    },
     /// 顯示跨主機設定與信任主機
     Status,
     /// 與遠端主機配對 (在對端畫面讀取 6 位數配對碼)
@@ -1169,6 +1184,22 @@ mod xhost_cli_tests {
         match Cli::try_parse_from(argv)?.cmd {
             Some(Cmd::Xhost { action }) => Ok(action),
             _ => Err(clap::Error::new(clap::error::ErrorKind::InvalidSubcommand)),
+        }
+    }
+
+    #[test]
+    fn parses_full_control_switches() {
+        assert!(matches!(
+            parse(&["full-control", "off"]),
+            Ok(XhostAction::FullControl { state: OnOff::Off })
+        ));
+        assert!(matches!(
+            parse(&["peer", "gpu", "full-control", "on"]),
+            Ok(XhostAction::Peer { host, action: PeerAction::FullControl { state: OnOff::On } })
+                if host == "gpu"
+        ));
+        for bad in [&["full-control"][..], &["peer", "gpu"][..]] {
+            assert!(parse(bad).is_err(), "{bad:?}");
         }
     }
 

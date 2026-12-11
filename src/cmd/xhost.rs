@@ -9,7 +9,7 @@ use ertangle_protocol::{Frame, Request, XHostConfigOp, XHostStatus};
 use tr::tr;
 
 use super::{connect, roundtrip, session::cmd_xhost_trust};
-use crate::{OnOff, PermArg, XhostAction};
+use crate::{OnOff, PeerAction, PermArg, XhostAction};
 
 pub(crate) fn cmd_xhost(action: XhostAction) -> Result<()> {
     match action {
@@ -36,6 +36,16 @@ pub(crate) fn cmd_xhost(action: XhostAction) -> Result<()> {
             },
         }),
         XhostAction::Trust { revoke } => cmd_xhost_trust(revoke),
+        XhostAction::FullControl { state } => print_config(XHostConfigOp::SetPairFullControl {
+            enabled: matches!(state, OnOff::On),
+        }),
+        XhostAction::Peer { host, action } => {
+            let PeerAction::FullControl { state } = action;
+            print_config(XHostConfigOp::SetPeerFullControl {
+                host,
+                enabled: matches!(state, OnOff::On),
+            })
+        }
     }
 }
 
@@ -71,8 +81,28 @@ fn format_status(status: &XHostStatus) -> String {
             items.iter().map(|i| format!("  {i}\n")).collect()
         }
     };
+    let peers: Vec<String> = status
+        .peers
+        .iter()
+        .map(|p| {
+            let access = if p.full_control {
+                tr!("完整控制權")
+            } else {
+                tr!("僅限轉送")
+            };
+            format!("{} ({access})", p.host)
+        })
+        .collect();
     format!(
-        "{}\n{}\n{}\n{}{}\n{}",
+        "{}\n{}\n{}\n{}\n{}{}\n{}{}\n{}",
+        tr!(
+            "配對授予完整控制權：{v}",
+            v = if status.pair_full_control {
+                "on"
+            } else {
+                "off"
+            }
+        ),
         tr!(
             "允許遠端 spawn：{v}",
             v = if status.allow_spawn { "on" } else { "off" }
@@ -85,6 +115,8 @@ fn format_status(status: &XHostStatus) -> String {
         list(&status.allow_projects),
         tr!("信任主機："),
         list(&status.trusted_hosts),
+        tr!("已配對金鑰："),
+        list(&peers),
     )
 }
 
@@ -143,6 +175,7 @@ fn cmd_pair(host: String, addr: Option<String>) -> Result<()> {
         ok,
         pair_id: Some(pair_id),
         message,
+        ..
     } = pair_request(&host, None, None, addr)?
     else {
         bail!("{}", tr!("配對失敗"));
@@ -182,6 +215,7 @@ fn read_code(mut input: impl BufRead) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ertangle_protocol::XHostPeerStatus;
 
     #[test]
     fn code_must_be_six_digits() {
@@ -216,5 +250,23 @@ mod tests {
             ..Default::default()
         });
         assert!(out.contains("on") && out.contains("/srv/api") && out.contains("gpu"));
+    }
+
+    #[test]
+    fn status_shows_the_access_of_each_peer() {
+        let peer = |host: &str, full_control| XHostPeerStatus {
+            host: host.into(),
+            full_control,
+        };
+        let out = format_status(&XHostStatus {
+            pair_full_control: true,
+            peers: vec![peer("desk", true), peer("lap", false)],
+            ..Default::default()
+        });
+        assert!(
+            out.contains(&format!("desk ({})", tr!("完整控制權"))),
+            "{out}"
+        );
+        assert!(out.contains(&format!("lap ({})", tr!("僅限轉送"))), "{out}");
     }
 }

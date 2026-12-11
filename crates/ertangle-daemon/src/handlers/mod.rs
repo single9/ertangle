@@ -25,10 +25,12 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             if shared.auth_token().is_some() {
                 match shared.authenticate_hello(token.as_deref()) {
                     AuthResult::SharedToken => {}
-                    AuthResult::PeerToken(host) if client == crate::xhost::RELAY_CLIENT => {
+                    AuthResult::PeerToken { host, full_control }
+                        if full_control || client == crate::xhost::RELAY_CLIENT =>
+                    {
                         reply.set_peer_host(&host);
                     }
-                    AuthResult::PeerToken(_) | AuthResult::Rejected { .. } => {
+                    AuthResult::PeerToken { .. } | AuthResult::Rejected { .. } => {
                         let _ = reply.send(Frame::error(tr!("遠端認證失敗：token 不符")));
                         return;
                     }

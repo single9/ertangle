@@ -442,6 +442,10 @@ pub struct CrossHostPeerCfg {
     /// When `true`, this peer is revoked and all connections/relays from it are rejected.
     #[serde(default)]
     pub revoked: bool,
+    /// When `true`, this peer's token grants the same access as the shared token instead of
+    /// relay-only access (T164). Peers saved before T164 stay relay-only.
+    #[serde(default)]
+    pub full_control: bool,
 }
 
 impl CrossHostPeerCfg {
@@ -493,11 +497,18 @@ pub struct CrossHostCfg {
     /// Receive side: whether unauthenticated remote connections may start PAKE pairing
     /// (default true; only reachable while a listen address is open, T162).
     pub allow_unauthenticated_pairing: Option<bool>,
+    /// Receive side: whether a successful pairing grants the peer full control (default true,
+    /// T164). The transport is plain TCP, so a sniffed token gives full control (T163).
+    pub pair_full_control: Option<bool>,
 }
 
 impl CrossHostCfg {
     pub fn allow_unauthenticated_pairing(&self) -> bool {
         self.allow_unauthenticated_pairing.unwrap_or(true)
+    }
+
+    pub fn pair_full_control(&self) -> bool {
+        self.pair_full_control.unwrap_or(true)
     }
 
     pub const DEFAULT_MAX_TRANSFER_BYTES: u64 = 500 * 1024 * 1024;
@@ -1647,12 +1658,14 @@ impl Config {
         Config::edit_toml_table(path, "cross_host", f)
     }
 
-    /// Points `[cross_host.peers.<host>]` at `token_file`, dropping any other token source so
-    /// the paired key is the one in effect (T162).
-    pub fn set_cross_host_peer_token_file(
+    /// Records a successful pairing in `[cross_host.peers.<host>]`: points it at `token_file`
+    /// (dropping any other token source so the paired key is the one in effect, T162), applies
+    /// the `full_control` grant and clears any earlier revocation (T164).
+    pub fn set_cross_host_peer_paired(
         path: &Path,
         host: &str,
         token_file: &str,
+        full_control: bool,
     ) -> anyhow::Result<()> {
         let mut written = false;
         Config::edit_cross_host_table(path, |t| {
@@ -1676,12 +1689,56 @@ impl Config {
                 "token_file".to_string(),
                 toml::Value::String(token_file.to_string()),
             );
+            peer.insert("revoked".to_string(), toml::Value::Boolean(false));
+            peer.insert(
+                "full_control".to_string(),
+                toml::Value::Boolean(full_control),
+            );
             written = true;
         })?;
         if !written {
             anyhow::bail!("{}", tr!("`{t}` 不是表格", t = "cross_host.peers"));
         }
         Ok(())
+    }
+
+    /// Sets `[cross_host].pair_full_control` in the config at `path`.
+    pub fn set_cross_host_pair_full_control(path: &Path, enabled: bool) -> anyhow::Result<()> {
+        Config::edit_cross_host_table(path, |t| {
+            t.insert(
+                "pair_full_control".to_string(),
+                toml::Value::Boolean(enabled),
+            );
+        })
+    }
+
+    /// Sets `full_control` on `[cross_host.peers.<host>]` in `path`; returns whether the peer
+    /// existed.
+    pub fn set_cross_host_peer_full_control(
+        path: &Path,
+        host: &str,
+        full_control: bool,
+    ) -> anyhow::Result<bool> {
+        let exists = Config::load_file(path).cross_host.peers.contains_key(host);
+        if !exists {
+            return Ok(false);
+        }
+        let mut written = false;
+        Config::edit_cross_host_table(path, |t| {
+            if let Some(peer) = t
+                .get_mut("peers")
+                .and_then(toml::Value::as_table_mut)
+                .and_then(|peers| peers.get_mut(host))
+                .and_then(toml::Value::as_table_mut)
+            {
+                peer.insert(
+                    "full_control".to_string(),
+                    toml::Value::Boolean(full_control),
+                );
+                written = true;
+            }
+        })?;
+        Ok(written)
     }
 
     /// Sets `[cross_host].allow_spawn` in the config at `path`.
@@ -2975,6 +3032,9 @@ session_usd = 1.5
             Some("tok_laptop")
         );
         assert!(!cfg.cross_host.peers["laptop"].revoked);
+        // Peers saved before T164 stay relay-only, while new pairings default to full control.
+        assert!(!cfg.cross_host.peers["laptop"].full_control);
+        assert!(cfg.cross_host.pair_full_control());
 
         assert!(Config::set_cross_host_peer_revoked(&path, "laptop", true).unwrap());
         assert!(!Config::set_cross_host_peer_revoked(&path, "missing", true).unwrap());

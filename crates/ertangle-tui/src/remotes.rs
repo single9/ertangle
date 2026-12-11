@@ -199,6 +199,31 @@ pub(crate) fn persist_remote_from(
     Ok(token_path)
 }
 
+/// Show and connect a host the daemon just saved after a full-control pairing (T164),
+/// replacing any earlier row of the same name so the new token takes effect.
+pub(crate) fn connect_paired_host(app: &mut App, name: &str) {
+    let saved = ertangle_daemon::config::Config::load_file(&app.global_config_path)
+        .remotes
+        .get(name)
+        .cloned();
+    let Some(cfg) = saved.filter(|c| c.enabled && c.auto_connect) else {
+        return;
+    };
+    let token = cfg.resolve_token();
+    if app.hosts.contains_key(name) {
+        app.host_requests.push(HostRequest::Remove {
+            name: name.to_string(),
+        });
+        app.hosts.remove(name);
+    }
+    app.add_remote_host(name, &cfg.addr, token.clone());
+    app.host_requests.push(HostRequest::Add {
+        name: name.to_string(),
+        addr: cfg.addr,
+        token,
+    });
+}
+
 /// Whether `name` is saved under `[remotes]` in the global config at `config_path`.
 fn is_saved(config_path: &Path, name: &str) -> bool {
     ertangle_daemon::config::Config::load_file(config_path)

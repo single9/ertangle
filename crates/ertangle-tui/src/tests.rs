@@ -13144,7 +13144,36 @@ fn remotes_command_without_token_starts_pairing() {
     ));
 
     // The reply opens the same code box as T161 pairing.
-    crate::xhost::on_pair(&mut app, true, Some("pair_1".into()), None);
+    crate::xhost::on_pair(&mut app, true, Some("pair_1".into()), None, false);
     crate::xhost::auto_open_pair_prompt(&mut app);
     assert!(app.mode == crate::app::Mode::PairCode);
+}
+
+#[test]
+fn full_control_pairing_result_connects_the_saved_host() {
+    let dir = ertangle_test_support::temp_dir("ertangle-tui-full-control");
+    let path = dir.join("config.toml");
+    std::fs::write(
+        &path,
+        "[remotes.box]\naddr = \"10.0.0.9:7420\"\ntoken = \"k\"\nauto_connect = true\n",
+    )
+    .unwrap();
+    let mut app = two_host_app();
+    app.global_config_path = path;
+
+    // Relay-only results and failures connect nothing.
+    for (ok, full_control) in [(true, false), (false, true)] {
+        app.xhost.pairing = Some("box".into());
+        crate::xhost::on_pair(&mut app, ok, None, None, full_control);
+        assert!(app.host_requests.is_empty());
+    }
+
+    app.xhost.pairing = Some("box".into());
+    crate::xhost::on_pair(&mut app, true, None, None, true);
+    assert!(app.hosts.contains_key("box"));
+    assert!(matches!(
+        app.host_requests.as_slice(),
+        [crate::remotes::HostRequest::Add { name, token: Some(token), .. }]
+            if name == "box" && token == "k"
+    ));
 }
