@@ -17,6 +17,8 @@ pub(crate) struct XHostUi {
     pub status: Option<XHostStatus>,
     /// Set when something needs a fresh `Status` request (the main loop owns the writer).
     pub refresh: bool,
+    /// Daemon requests queued by panels that have no writer (T165).
+    pub(crate) requests: Vec<Request>,
     /// Whether the next `XHostStatus` frame should be summarized on the status line.
     announce: bool,
     /// Host we asked to pair with, waiting for its `pair_id`.
@@ -322,6 +324,11 @@ pub(crate) fn flush_refresh(app: &mut App, writer: &mut HostRouter) {
         if let Err(e) = writer.send(&req) {
             app.xhost.pairing = None;
             app.status = tr!("發起配對失敗：{e}", e = e);
+        }
+    }
+    for req in std::mem::take(&mut app.xhost.requests) {
+        if let Err(e) = writer.send(&req) {
+            app.status = tr!("讀取跨主機設定失敗：{e}", e = e);
         }
     }
     if std::mem::take(&mut app.xhost.refresh) {

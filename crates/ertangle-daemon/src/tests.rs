@@ -10810,12 +10810,10 @@ fn xhost_rejects_spoofed_origin_host_on_bus_and_xfer_relay() {
 
 fn setup_xhost_spawn_env(allow_proj: bool, allow_spawn: bool) -> XferEnv {
     let env = xfer_env(allow_proj);
-    let trust_dir = ertangle_test_support::temp_dir("ertangle-xhost-trust");
     let cfg_dir = ertangle_test_support::temp_dir("ertangle-xhost-cfg");
     let cfg_path = cfg_dir.join("config.toml");
     let initial = {
         let mut rt = env.p.receiver.xhost.lock().unwrap();
-        rt.trust_path = Some(trust_dir.join("trusted.json"));
         // Never write the developer's real config: `[cross_host]` edits go to this temp file.
         rt.config_path = Some(cfg_path.clone());
         if let Some(cfg) = rt.cfg_override.as_mut() {
@@ -10863,7 +10861,7 @@ fn setup_xhost_spawn_env(allow_proj: bool, allow_spawn: bool) -> XferEnv {
 /// Marks the sender's origin host as paired on the receiver (T161).
 fn pair_sender_with_receiver(env: &XferEnv) {
     let origin = env.p.sender.xhost_config().cross_host.local_host_name();
-    crate::xhost_spawn::trust_host(&env.p.receiver, &origin).expect("trust sender");
+    env.p.receiver.trust_peer(&origin).expect("trust sender");
 }
 
 /// Waits for the session-less question posted for `session` and returns its id and content.
@@ -11020,8 +11018,8 @@ fn xhost_pair_begin_wrong_code_invalidates_then_success_pairs() {
     assert!(!ok);
     assert!(message.unwrap_or_default().contains("錯誤"));
     assert!(env.p.receiver.xhost.lock().unwrap().pairs.is_empty());
-    assert!(!crate::xhost_spawn::is_host_trusted(
-        &env.p.receiver,
+    assert!(!crate::xhost_peers::is_host_trusted(
+        &env.p.receiver.xhost_config().cross_host,
         "laptop"
     ));
     assert!(!env
@@ -11045,8 +11043,8 @@ fn xhost_pair_begin_wrong_code_invalidates_then_success_pairs() {
         panic!("expected XHostPair, got {frame:?}");
     };
     assert!(ok, "{message:?}");
-    assert!(crate::xhost_spawn::is_host_trusted(
-        &env.p.receiver,
+    assert!(crate::xhost_peers::is_host_trusted(
+        &env.p.receiver.xhost_config().cross_host,
         "laptop"
     ));
     assert_eq!(xaudits_op(&env.p.receiver, "pair_request").len(), 2);
@@ -11071,8 +11069,8 @@ fn xhost_pair_wrong_codes_require_a_fresh_begin_each_time() {
     assert!(failed
         .iter()
         .all(|a| a.reason.as_deref() == Some("invalid_code")));
-    assert!(!crate::xhost_spawn::is_host_trusted(
-        &env.p.receiver,
+    assert!(!crate::xhost_peers::is_host_trusted(
+        &env.p.receiver.xhost_config().cross_host,
         "laptop"
     ));
 }
@@ -11094,8 +11092,8 @@ fn xhost_pair_code_expires_and_is_audited() {
     assert!(!ok);
     assert!(message.unwrap_or_default().contains("逾時"));
     assert!(env.p.receiver.xhost.lock().unwrap().pairs.is_empty());
-    assert!(!crate::xhost_spawn::is_host_trusted(
-        &env.p.receiver,
+    assert!(!crate::xhost_peers::is_host_trusted(
+        &env.p.receiver.xhost_config().cross_host,
         "laptop"
     ));
     assert!(!env
@@ -11271,8 +11269,8 @@ fn xhost_spawn_unpaired_rejected_with_pairing_hint_and_audited() {
 #[test]
 fn xhost_spawn_from_sender_auto_pairs_after_not_paired() {
     let env = setup_xhost_spawn_env(true, true);
-    assert!(!crate::xhost_spawn::is_host_trusted(
-        &env.p.receiver,
+    assert!(!crate::xhost_peers::is_host_trusted(
+        &env.p.receiver.xhost_config().cross_host,
         "laptop"
     ));
 
@@ -11343,8 +11341,8 @@ fn xhost_spawn_from_sender_auto_pairs_after_not_paired() {
         note.unwrap_or_default().contains("配對"),
         "expected pairing success note"
     );
-    assert!(crate::xhost_spawn::is_host_trusted(
-        &env.p.receiver,
+    assert!(crate::xhost_peers::is_host_trusted(
+        &env.p.receiver.xhost_config().cross_host,
         "laptop"
     ));
     let recv = xaudits_op(&env.p.receiver, "pair_request");
@@ -11671,9 +11669,9 @@ fn xhost_spawn_unlisted_git_project_asks_consent_and_non_git_is_rejected() {
 fn xhost_trust_list_and_revoke() {
     let env = setup_xhost_spawn_env(true, true);
 
-    crate::xhost_spawn::trust_host(&env.p.receiver, "alpha").expect("trust alpha");
-    assert!(crate::xhost_spawn::is_host_trusted(
-        &env.p.receiver,
+    env.p.receiver.trust_peer("alpha").expect("trust alpha");
+    assert!(crate::xhost_peers::is_host_trusted(
+        &env.p.receiver.xhost_config().cross_host,
         "alpha"
     ));
 
@@ -11697,8 +11695,8 @@ fn xhost_trust_list_and_revoke() {
         vrx.rx.recv_timeout(Duration::from_secs(5)).unwrap(),
         Frame::Ok { .. }
     ));
-    assert!(!crate::xhost_spawn::is_host_trusted(
-        &env.p.receiver,
+    assert!(!crate::xhost_peers::is_host_trusted(
+        &env.p.receiver.xhost_config().cross_host,
         "alpha"
     ));
 }
@@ -11837,7 +11835,7 @@ fn setup_named_xhost_env(allow_names: &[&str], with_project_map: bool) -> (XferE
         }
     }
     let origin_host = env.p.sender.xhost_config().cross_host.local_host_name();
-    crate::xhost_spawn::trust_host(&env.p.receiver, &origin_host).unwrap();
+    env.p.receiver.trust_peer(&origin_host).unwrap();
 
     if !with_project_map {
         let mut rt = env.p.sender.xhost.lock().unwrap();
@@ -12211,7 +12209,6 @@ fn pake_env(b_extra: &str) -> PakeEnv {
         {
             let mut rt = sh.xhost.lock().unwrap();
             rt.config_path = Some(cfg.clone());
-            rt.trust_path = Some(dir.join(name).join("trusted.json"));
         }
         (sh, cfg)
     };
@@ -12306,7 +12303,10 @@ fn assert_nothing_written(env: &PakeEnv) {
     assert!(Config::load_file(&env.b_cfg).cross_host.peers.is_empty());
     assert!(!env.a_cfg.parent().unwrap().join("tokens").exists());
     assert!(!env.b_cfg.parent().unwrap().join("tokens").exists());
-    assert!(!crate::xhost_spawn::is_host_trusted(&env.b, "laptop"));
+    assert!(!crate::xhost_peers::is_host_trusted(
+        &env.b.xhost_config().cross_host,
+        "laptop"
+    ));
 }
 
 fn last_reason(sh: &Arc<Shared>, op: &str) -> String {
@@ -12426,7 +12426,10 @@ fn pake_pairing_persists_a_per_host_token_on_both_sides() {
     }
     assert!(!fs::read_to_string(&env.a_cfg).unwrap().contains(&token));
     assert!(!fs::read_to_string(&env.b_cfg).unwrap().contains(&token));
-    assert!(crate::xhost_spawn::is_host_trusted(&env.b, "laptop"));
+    assert!(crate::xhost_peers::is_host_trusted(
+        &env.b.xhost_config().cross_host,
+        "laptop"
+    ));
     assert!(!env
         .b
         .inner
@@ -12804,13 +12807,14 @@ fn xhost_full_control_switches_apply_without_restart() {
 #[test]
 fn xhost_full_control_peer_spawns_without_consent() {
     let env = setup_xhost_spawn_env(false, false);
-    crate::xhost_spawn::trust_host(&env.p.receiver, "laptop").expect("trust");
+    env.p.receiver.trust_peer("laptop").expect("trust");
     if let Some(cfg) = env.p.receiver.xhost.lock().unwrap().cfg_override.as_mut() {
         cfg.cross_host.peers.insert(
             "laptop".into(),
             crate::config::CrossHostPeerCfg {
                 token: Some("tok_laptop".into()),
                 full_control: true,
+                trusted: true,
                 ..Default::default()
             },
         );
@@ -12837,4 +12841,391 @@ fn xhost_full_control_peer_spawns_without_consent() {
     assert!(!relay(PermissionPolicy::Bypass));
     // No question is answered, so an ack proves none was needed.
     assert!(relay(PermissionPolicy::Auto));
+}
+
+// ---------------------------------------------------------------------------
+// Paired-host management (T165)
+// ---------------------------------------------------------------------------
+
+use ertangle_protocol::{PeerInfo, XHostPeersOp};
+
+/// A relay pair whose receiver reads `[cross_host]` from a real temp file.
+struct PeersEnv {
+    p: XHostPair,
+    cfg: PathBuf,
+    root: String,
+}
+
+fn peers_env(peers_toml: &str) -> PeersEnv {
+    let p = xhost_pair(true, None, None);
+    let root = p.recv_root.to_string_lossy().to_string();
+    let cfg = ertangle_test_support::temp_dir("ertangle-peers").join("config.toml");
+    fs::write(
+        &cfg,
+        format!("[cross_host]\nhost_name = \"gpu\"\nallow_projects = [\"{root}\"]\n{peers_toml}"),
+    )
+    .unwrap();
+    {
+        let mut rt = p.receiver.xhost.lock().unwrap();
+        rt.cfg_override = None;
+        rt.config_path = Some(cfg.clone());
+    }
+    PeersEnv { p, cfg, root }
+}
+
+impl PeersEnv {
+    /// Makes the sender relay as `laptop` with `token`.
+    fn send_with(&self, token: &str) {
+        let addr = self.p.sender.xhost_config().remotes["gpu"].addr.clone();
+        self.p.sender.xhost.lock().unwrap().cfg_override = Some(
+            Config::parse(&format!(
+                "[remotes.gpu]\naddr = \"{addr}\"\ntoken = \"{token}\"\n\
+                 [cross_host]\nhost_name = \"laptop\"\n\
+                 [cross_host.project_map.api]\ngpu = \"{}\"\n",
+                self.root
+            ))
+            .unwrap(),
+        );
+    }
+
+    /// A `Hello`-authenticated connection using `token`.
+    fn connect(&self, token: &str) -> RawRelay {
+        let addr = self.p.sender.xhost_config().remotes["gpu"].addr.clone();
+        let stream = std::net::TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let reader = BufReader::new(stream.try_clone().unwrap());
+        let mut conn = RawRelay { stream, reader };
+        conn.send(&Request::Hello {
+            client: "tui".into(),
+            since: None,
+            token: Some(token.into()),
+            epoch: None,
+            caps: vec![],
+        });
+        conn.send(&Request::RelayPing {
+            req_id: "ping".into(),
+        });
+        assert!(
+            std::iter::from_fn(|| conn.next()).any(|f| matches!(f, Frame::RelayAck { .. })),
+            "connection must be accepted"
+        );
+        conn
+    }
+}
+
+fn peers_op(sh: &Arc<Shared>, op: XHostPeersOp) -> Result<Vec<PeerInfo>, String> {
+    let (tx, rx) = crate::client_channel(None);
+    sh.handle(&tx, Request::XHostPeers { peers_op: op });
+    match rx.rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+        Frame::XHostPeers { peers } => Ok(peers),
+        Frame::Error { message } => Err(message),
+        other => panic!("expected XHostPeers, got {other:?}"),
+    }
+}
+
+fn peer_info(sh: &Arc<Shared>, host: &str) -> Option<PeerInfo> {
+    peers_op(sh, XHostPeersOp::List)
+        .unwrap()
+        .into_iter()
+        .find(|p| p.host == host)
+}
+
+/// Whether the daemon ends the connection (rather than leaving it open until the read times out).
+fn is_closed(conn: &mut RawRelay) -> bool {
+    let started = std::time::Instant::now();
+    while conn.next().is_some() {}
+    started.elapsed() < Duration::from_secs(4)
+}
+
+fn wait_disconnected(sh: &Arc<Shared>, host: &str) {
+    for _ in 0..200 {
+        if !peer_info(sh, host).is_some_and(|p| p.connected) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("{host} still connected");
+}
+
+const LAPTOP_KEY: &str = "[cross_host.peers.laptop]\ntoken = \"tok_laptop\"\n";
+
+#[test]
+fn xhost_peers_revoke_drops_live_connections_until_unrevoked() {
+    let env = peers_env(LAPTOP_KEY);
+    let sh = &env.p.receiver;
+    let before = peer_info(sh, "laptop").unwrap();
+    assert!(before.has_token && !before.connected && !before.revoked);
+    assert_eq!(before.last_seen_ms, None);
+
+    env.send_with("tok_laptop");
+    assert!(matches!(
+        xsend(&env.p.sender, "api@gpu", "peer", None),
+        Frame::Ok { .. }
+    ));
+    let live = peer_info(sh, "laptop").unwrap();
+    assert!(live.connected && live.last_seen_ms.is_some(), "{live:?}");
+
+    let revoked = peers_op(
+        sh,
+        XHostPeersOp::Revoke {
+            host: "laptop".into(),
+        },
+    )
+    .unwrap();
+    assert!(revoked.iter().any(|p| p.host == "laptop" && p.revoked));
+    wait_disconnected(sh, "laptop");
+    assert!(matches!(
+        xsend(&env.p.sender, "api@gpu", "peer", None),
+        Frame::Error { .. }
+    ));
+
+    let back = peers_op(
+        sh,
+        XHostPeersOp::Unrevoke {
+            host: "laptop".into(),
+        },
+    )
+    .unwrap();
+    assert!(back.iter().any(|p| p.host == "laptop" && !p.revoked));
+    // The pooled sender connection reconnects on its own schedule.
+    let ok = (0..100).any(|_| {
+        let sent = matches!(
+            xsend(&env.p.sender, "api@gpu", "peer", None),
+            Frame::Ok { .. }
+        );
+        if !sent {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        sent
+    });
+    assert!(ok, "unrevoked host must be accepted again");
+    for op in ["peer_revoke", "peer_unrevoke"] {
+        let audits = xaudits_op(sh, op);
+        assert!(
+            audits
+                .iter()
+                .any(|a| a.host == "laptop" && a.outcome == "ok"),
+            "{op}: {audits:?}"
+        );
+    }
+}
+
+#[test]
+fn xhost_peers_downgrade_closes_open_full_control_connections() {
+    let env = peers_env(&format!("{LAPTOP_KEY}full_control = true\n"));
+    let sh = &env.p.receiver;
+    let mut conn = env.connect("tok_laptop");
+    assert!(peer_info(sh, "laptop").unwrap().connected);
+
+    let status = xhost_config(
+        sh,
+        ertangle_protocol::XHostConfigOp::SetPeerFullControl {
+            host: "laptop".into(),
+            enabled: false,
+        },
+    );
+    assert!(status.peers.iter().all(|p| !p.full_control));
+    assert!(is_closed(&mut conn), "downgrade must drop the connection");
+    assert!(xaudits_op(sh, "peer_full_control")
+        .iter()
+        .any(|a| a.host == "laptop" && a.outcome == "ok"));
+}
+
+#[test]
+fn xhost_peers_forget_removes_record_key_file_and_connections() {
+    let env = peers_env("");
+    let sh = &env.p.receiver;
+    let file =
+        crate::config::write_remote_token_file(&env.cfg, "peer-laptop", "tok_laptop").unwrap();
+    Config::set_cross_host_peer_paired(&env.cfg, "laptop", &file.display().to_string(), true)
+        .unwrap();
+    let paired = peer_info(sh, "laptop").unwrap();
+    assert!(paired.trusted && paired.paired_at.is_some());
+    assert_eq!(paired.source.as_deref(), Some("pairing"));
+    let mut conn = env.connect("tok_laptop");
+
+    let after = peers_op(
+        sh,
+        XHostPeersOp::Forget {
+            host: "laptop".into(),
+        },
+    )
+    .unwrap();
+    assert!(after.is_empty(), "{after:?}");
+    assert!(is_closed(&mut conn), "forget must drop the connection");
+    assert!(!file.exists(), "the paired key file must be deleted");
+    assert!(matches!(
+        sh.authenticate_hello(Some("tok_laptop")),
+        crate::AuthResult::Rejected { revoked_host: None }
+    ));
+    assert!(xaudits_op(sh, "peer_forget")
+        .iter()
+        .any(|a| a.host == "laptop" && a.outcome == "ok"));
+}
+
+#[test]
+fn xhost_peers_forget_keeps_a_hand_written_token_file() {
+    let dir = ertangle_test_support::temp_dir("ertangle-own-key");
+    let file = dir.join("mine.token");
+    fs::write(&file, "tok_own\n").unwrap();
+    let env = peers_env(&format!(
+        "[cross_host.peers.laptop]\ntoken_file = \"{}\"\n",
+        file.display()
+    ));
+    peers_op(
+        &env.p.receiver,
+        XHostPeersOp::Forget {
+            host: "laptop".into(),
+        },
+    )
+    .unwrap();
+    assert!(file.exists());
+}
+
+#[test]
+fn xhost_peers_operations_on_unknown_or_shared_token_hosts_fail_and_are_audited() {
+    let env = peers_env("[cross_host.peers.laptop]\ntrusted = true\n");
+    let sh = &env.p.receiver;
+    for (op, name) in [
+        (
+            XHostPeersOp::Revoke {
+                host: "nobody".into(),
+            },
+            "peer_revoke",
+        ),
+        (
+            XHostPeersOp::Unrevoke {
+                host: "nobody".into(),
+            },
+            "peer_unrevoke",
+        ),
+        (
+            XHostPeersOp::Forget {
+                host: "nobody".into(),
+            },
+            "peer_forget",
+        ),
+    ] {
+        assert!(peers_op(sh, op).is_err());
+        assert!(xaudits_op(sh, name)
+            .iter()
+            .any(|a| a.host == "nobody" && a.outcome == "rejected"));
+    }
+    let (tx, rx) = crate::client_channel(None);
+    sh.handle(
+        &tx,
+        Request::XHostConfig {
+            config_op: ertangle_protocol::XHostConfigOp::SetPeerFullControl {
+                host: "laptop".into(),
+                enabled: true,
+            },
+        },
+    );
+    assert!(matches!(rx.rx.try_recv(), Ok(Frame::Error { .. })));
+    assert!(!Config::load_file(&env.cfg).cross_host.peers["laptop"].full_control);
+}
+
+#[test]
+fn xhost_peers_shared_token_host_shows_connected_and_can_be_revoked() {
+    let env = peers_env("[cross_host.peers.laptop]\ntrusted = true\n");
+    let sh = &env.p.receiver;
+    env.send_with("tok");
+    assert!(matches!(
+        xsend(&env.p.sender, "api@gpu", "peer", None),
+        Frame::Ok { .. }
+    ));
+    let live = peer_info(sh, "laptop").unwrap();
+    assert!(!live.has_token && live.connected, "{live:?}");
+    peers_op(
+        sh,
+        XHostPeersOp::Revoke {
+            host: "laptop".into(),
+        },
+    )
+    .unwrap();
+    wait_disconnected(sh, "laptop");
+    assert!(matches!(
+        xsend(&env.p.sender, "api@gpu", "peer", None),
+        Frame::Error { .. }
+    ));
+    assert!(!peer_info(sh, "laptop").unwrap().connected);
+}
+
+#[test]
+fn xhost_peers_migration_keeps_trust_and_is_idempotent() {
+    let env = peers_env(LAPTOP_KEY);
+    let sh = &env.p.receiver;
+    let state = ertangle_test_support::temp_dir("ertangle-peers-state");
+    let legacy = state.join("xhost_trusted_hosts.json");
+    fs::write(&legacy, r#"["laptop","nas"]"#).unwrap();
+    sh.init_xhost_peers(&state);
+
+    assert!(!legacy.exists());
+    assert!(state.join("xhost_trusted_hosts.json.migrated").exists());
+    let cfg = Config::load_file(&env.cfg).cross_host;
+    for host in ["laptop", "nas"] {
+        assert!(crate::xhost_peers::is_host_trusted(&cfg, host), "{host}");
+        assert_eq!(cfg.peers[host].source.as_deref(), Some("migrated"));
+    }
+    assert!(!cfg.peers["nas"].has_token());
+    assert_eq!(cfg.peers["laptop"].token.as_deref(), Some("tok_laptop"));
+    assert!(matches!(
+        sh.authenticate_hello(Some("tok")),
+        crate::AuthResult::SharedToken
+    ));
+
+    let written = fs::read_to_string(&env.cfg).unwrap();
+    sh.init_xhost_peers(&state);
+    assert_eq!(fs::read_to_string(&env.cfg).unwrap(), written);
+}
+
+#[test]
+fn xhost_peers_migration_leaves_an_unreadable_trust_file() {
+    let env = peers_env("");
+    let state = ertangle_test_support::temp_dir("ertangle-peers-state");
+    let legacy = state.join("xhost_trusted_hosts.json");
+    fs::write(&legacy, "not json").unwrap();
+    assert!(env.p.receiver.migrate_trusted_hosts(&legacy).is_err());
+    assert!(legacy.exists());
+    assert!(Config::load_file(&env.cfg).cross_host.peers.is_empty());
+}
+
+#[test]
+fn xhost_peers_last_seen_survives_a_restart() {
+    let env = peers_env(LAPTOP_KEY);
+    let state = ertangle_test_support::temp_dir("ertangle-peers-state");
+    env.p.receiver.init_xhost_peers(&state);
+    let _conn = env.connect("tok_laptop");
+    let seen = peer_info(&env.p.receiver, "laptop").unwrap().last_seen_ms;
+    assert!(seen.is_some());
+
+    let restarted = test_shared();
+    restarted.xhost.lock().unwrap().config_path = Some(env.cfg.clone());
+    restarted.init_xhost_peers(&state);
+    let info = peer_info(&restarted, "laptop").unwrap();
+    assert!(!info.connected);
+    assert!(info.last_seen_ms.is_some());
+}
+
+/// The exact JSON the Web UI sends, and the frame fields its list renders.
+#[test]
+fn xhost_peers_web_payload_lists_and_revokes() {
+    let env = peers_env(LAPTOP_KEY);
+    let send = |json: &str| {
+        let (tx, rx) = crate::client_channel(None);
+        env.p
+            .receiver
+            .handle(&tx, serde_json::from_str::<Request>(json).unwrap());
+        let frame = rx.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        serde_json::to_value(&frame).unwrap()
+    };
+    let list = send(r#"{"op":"x_host_peers","peers_op":{"op":"list"}}"#);
+    assert_eq!(list["ev"], "x_host_peers");
+    assert_eq!(list["peers"][0]["host"], "laptop");
+    assert_eq!(list["peers"][0]["has_token"], true);
+    assert_eq!(list["peers"][0]["revoked"], false);
+    let revoked = send(r#"{"op":"x_host_peers","peers_op":{"op":"revoke","host":"laptop"}}"#);
+    assert_eq!(revoked["peers"][0]["revoked"], true);
 }

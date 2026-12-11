@@ -2282,6 +2282,7 @@ impl App {
                 full_control,
             } => crate::xhost::on_pair(self, ok, pair_id, message, full_control),
             Frame::XHostStatus { status } => crate::xhost::on_status(self, status),
+            Frame::XHostPeers { peers } => crate::peers::on_peers(self, peers),
             Frame::PermissionDecision { .. } | Frame::Models { .. } => {}
             Frame::XferProgress { text } => self.status = text,
             Frame::Diff { session, diff, .. } => {

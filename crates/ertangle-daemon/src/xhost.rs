@@ -376,6 +376,8 @@ impl RateLimiter {
 pub(crate) struct Runtime {
     /// Test hook: use this config instead of reading the global `config.toml`.
     pub(crate) cfg_override: Option<Config>,
+    /// Live connections and last-seen times of paired hosts (T165).
+    pub(crate) peers: crate::xhost_peers::PeerRegistry,
     send_rl: RateLimiter,
     recv_rl: RateLimiter,
     hops: HashMap<String, u32>,
@@ -414,8 +416,6 @@ pub(crate) struct Runtime {
     pub(crate) client_pakes: HashMap<String, crate::xhost_pake::ClientPake>,
     /// Test hook: overrides "now" (milliseconds since the epoch) for pairing TTL checks (T161).
     pub(crate) clock_ms: Option<u64>,
-    /// Optional override for the trusted-hosts persistence file (used in tests).
-    pub(crate) trust_path: Option<std::path::PathBuf>,
     /// Optional override for the config file read/written by `[cross_host]` edits (used in tests).
     pub(crate) config_path: Option<std::path::PathBuf>,
 }

@@ -13177,3 +13177,63 @@ fn full_control_pairing_result_connects_the_saved_host() {
             if name == "box" && token == "k"
     ));
 }
+
+fn sent_xhost_ops(app: &mut App) -> Vec<String> {
+    std::mem::take(&mut app.xhost.requests)
+        .iter()
+        .map(|r| serde_json::to_string(r).unwrap_or_default())
+        .collect()
+}
+
+#[test]
+fn remotes_inbound_tab_manages_paired_hosts() {
+    let mut app = test_app();
+    let press = |app: &mut App, code| {
+        crate::remotes::handle_key(app, KeyEvent::new(code, KeyModifiers::NONE))
+    };
+    crate::remotes::open(&mut app);
+    press(&mut app, KeyCode::Tab);
+    assert!(sent_xhost_ops(&mut app).concat().contains("\"list\""));
+
+    let peer = |host: &str, has_token, revoked| ertangle_protocol::PeerInfo {
+        host: host.into(),
+        has_token,
+        revoked,
+        ..Default::default()
+    };
+    crate::peers::on_peers(
+        &mut app,
+        vec![peer("laptop", true, false), peer("nas", false, true)],
+    );
+    press(&mut app, KeyCode::Char('v'));
+    assert!(sent_xhost_ops(&mut app).concat().contains("\"revoke\""));
+    press(&mut app, KeyCode::Char('f'));
+    let ops = sent_xhost_ops(&mut app);
+    assert_eq!(ops.len(), 2, "{ops:?}");
+    assert!(ops[0].contains("set_peer_full_control") && ops[0].contains("true"));
+
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Char('v'));
+    assert!(sent_xhost_ops(&mut app).concat().contains("unrevoke"));
+    press(&mut app, KeyCode::Char('f'));
+    assert!(
+        sent_xhost_ops(&mut app).is_empty(),
+        "shared token has no grant"
+    );
+
+    // Forget needs a confirmation; `Esc` only cancels it.
+    press(&mut app, KeyCode::Char('x'));
+    press(&mut app, KeyCode::Esc);
+    assert!(sent_xhost_ops(&mut app).is_empty());
+    assert_eq!(app.mode, Mode::Remotes);
+    press(&mut app, KeyCode::Char('x'));
+    press(&mut app, KeyCode::Char('y'));
+    let ops = sent_xhost_ops(&mut app).concat();
+    assert!(ops.contains("forget") && ops.contains("nas"), "{ops}");
+
+    press(&mut app, KeyCode::Tab);
+    assert!(app
+        .remotes_panel
+        .as_ref()
+        .is_some_and(|p| p.inbound.is_none()));
+}

@@ -24,11 +24,13 @@ use sha2::Sha256;
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 use tr::tr;
 
-use crate::config::{write_remote_token_file, Config, CrossHostPeerCfg, RemoteHostCfg};
+use crate::config::{
+    write_remote_token_file, Config, CrossHostPeerCfg, RemoteHostCfg, PEER_SOURCE_PAIRING,
+};
 use crate::xhost::{audit_entry, clip_reason};
 use crate::xhost_spawn::{
-    emit_pair_question, generate_pair_code, pair_now, resolve_pair_question, trust_host,
-    PAIR_TTL_MS, PAIR_TTL_SECS,
+    emit_pair_question, generate_pair_code, pair_now, resolve_pair_question, PAIR_TTL_MS,
+    PAIR_TTL_SECS,
 };
 use crate::{lock, new_id, ClientTx, Shared};
 
@@ -351,7 +353,8 @@ pub(crate) fn handle_pair_confirm(
     });
 }
 
-/// Writes B's side of a successful pairing: token file, peer entry, trusted host.
+/// Writes B's side of a successful pairing: token file and the trusted peer entry. Connections
+/// opened with an earlier key or grant are dropped.
 fn persist_peer(
     shared: &Arc<Shared>,
     host: &str,
@@ -371,11 +374,15 @@ fn persist_peer(
             CrossHostPeerCfg {
                 token_file: Some(file),
                 full_control,
+                trusted: true,
+                paired_at: Some(ertangle_core::now_millis()),
+                source: Some(PEER_SOURCE_PAIRING.into()),
                 ..Default::default()
             },
         );
     }
-    trust_host(shared, host).map_err(|e| e.to_string())
+    shared.close_peer_conns(host);
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

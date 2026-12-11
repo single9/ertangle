@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use ertangle_core::PermissionPolicy;
-use ertangle_protocol::{Frame, Request, XHostConfigOp, XHostStatus};
+use ertangle_protocol::{Frame, PeerInfo, Request, XHostConfigOp, XHostPeersOp, XHostStatus};
 use tr::tr;
 
 use super::{connect, roundtrip, session::cmd_xhost_trust};
@@ -36,6 +36,10 @@ pub(crate) fn cmd_xhost(action: XhostAction) -> Result<()> {
             },
         }),
         XhostAction::Trust { revoke } => cmd_xhost_trust(revoke),
+        XhostAction::Hosts => print_peers(XHostPeersOp::List),
+        XhostAction::Revoke { host } => print_peers(XHostPeersOp::Revoke { host }),
+        XhostAction::Unrevoke { host } => print_peers(XHostPeersOp::Unrevoke { host }),
+        XhostAction::Forget { host } => print_peers(XHostPeersOp::Forget { host }),
         XhostAction::FullControl { state } => print_config(XHostConfigOp::SetPairFullControl {
             enabled: matches!(state, OnOff::On),
         }),
@@ -71,6 +75,29 @@ fn print_config(op: XHostConfigOp) -> Result<()> {
     let status = config(op)?;
     print!("{}", format_status(&status));
     Ok(())
+}
+
+fn print_peers(peers_op: XHostPeersOp) -> Result<()> {
+    match roundtrip(&Request::XHostPeers { peers_op })? {
+        Frame::XHostPeers { peers } => {
+            print!("{}", format_peers(&peers, ertangle_core::now_millis()));
+            Ok(())
+        }
+        _ => bail!(
+            "{}",
+            tr!("daemon 未回傳跨主機設定 (請重啟 daemon 以更新版本)")
+        ),
+    }
+}
+
+fn format_peers(peers: &[PeerInfo], now_ms: u64) -> String {
+    if peers.is_empty() {
+        return format!("{}\n", tr!("尚無已配對的主機"));
+    }
+    ertangle_tui::peer_table(peers, now_ms)
+        .into_iter()
+        .map(|line| line + "\n")
+        .collect()
 }
 
 fn format_status(status: &XHostStatus) -> String {
@@ -268,5 +295,23 @@ mod tests {
             "{out}"
         );
         assert!(out.contains(&format!("lap ({})", tr!("僅限轉送"))), "{out}");
+    }
+
+    #[test]
+    fn peers_are_listed_as_a_table() {
+        assert!(format_peers(&[], 0).contains(&tr!("尚無已配對的主機")));
+        let out = format_peers(
+            &[PeerInfo {
+                host: "laptop".into(),
+                has_token: true,
+                ..Default::default()
+            }],
+            0,
+        );
+        assert_eq!(out.lines().count(), 2, "{out}");
+        assert!(
+            out.contains("laptop") && out.contains(&tr!("僅限轉送")),
+            "{out}"
+        );
     }
 }

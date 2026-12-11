@@ -446,9 +446,29 @@ pub struct CrossHostPeerCfg {
     /// relay-only access (T164). Peers saved before T164 stay relay-only.
     #[serde(default)]
     pub full_control: bool,
+    /// When `true`, this peer is paired and may spawn without the pairing prompt (T165).
+    #[serde(default)]
+    pub trusted: bool,
+    /// Pairing time in milliseconds since the epoch (T165).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired_at: Option<u64>,
+    /// How the entry was created ([`PEER_SOURCE_PAIRING`] / [`PEER_SOURCE_MIGRATED`]); `None`
+    /// for hand-written entries (T165).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
+/// [`CrossHostPeerCfg::source`] of an entry created by pairing.
+pub const PEER_SOURCE_PAIRING: &str = "pairing";
+/// [`CrossHostPeerCfg::source`] of an entry migrated from the trusted-hosts file.
+pub const PEER_SOURCE_MIGRATED: &str = "migrated";
+
 impl CrossHostPeerCfg {
+    /// Whether the entry names its own key, as opposed to relying on the shared token.
+    pub fn has_token(&self) -> bool {
+        self.token.is_some() || self.token_file.is_some() || self.token_env.is_some()
+    }
+
     /// Resolves this peer's expected token: `token_env` > `token_file` > inline `token`.
     pub fn resolve_token(&self) -> Option<String> {
         resolve_token_fields(
@@ -704,6 +724,17 @@ pub fn validate_remote_entry(name: &str, addr: &str) -> Result<(), String> {
         return Err(tr!("位址格式應為 host:port"));
     }
     Ok(())
+}
+
+fn insert_pairing_record(peer: &mut toml::Table, source: &str, paired_at: Option<u64>) {
+    peer.insert("trusted".to_string(), toml::Value::Boolean(true));
+    peer.insert(
+        "source".to_string(),
+        toml::Value::String(source.to_string()),
+    );
+    if let Some(at) = paired_at.and_then(|at| i64::try_from(at).ok()) {
+        peer.insert("paired_at".to_string(), toml::Value::Integer(at));
+    }
 }
 
 /// Writes `token` to a private `tokens/<name>.token` file (dir 0700, file 0600) next to the config
@@ -1667,6 +1698,57 @@ impl Config {
         token_file: &str,
         full_control: bool,
     ) -> anyhow::Result<()> {
+        Config::edit_cross_host_peer(path, host, |peer| {
+            peer.remove("token");
+            peer.remove("token_env");
+            peer.insert(
+                "token_file".to_string(),
+                toml::Value::String(token_file.to_string()),
+            );
+            peer.insert("revoked".to_string(), toml::Value::Boolean(false));
+            peer.insert(
+                "full_control".to_string(),
+                toml::Value::Boolean(full_control),
+            );
+            insert_pairing_record(peer, PEER_SOURCE_PAIRING, Some(ertangle_core::now_millis()));
+        })
+    }
+
+    /// Marks `[cross_host.peers.<host>]` as trusted, creating the entry when missing (T165).
+    /// `source` and `paired_at` describe how that happened; `None` keeps the recorded time.
+    pub fn set_cross_host_peer_trusted(
+        path: &Path,
+        host: &str,
+        source: &str,
+        paired_at: Option<u64>,
+    ) -> anyhow::Result<()> {
+        Config::edit_cross_host_peer(path, host, |peer| {
+            insert_pairing_record(peer, source, paired_at);
+        })
+    }
+
+    /// Clears the trusted mark of an existing peer (T165).
+    pub fn clear_cross_host_peer_trusted(path: &Path, host: &str) -> anyhow::Result<()> {
+        Config::edit_cross_host_peer(path, host, |peer| {
+            peer.insert("trusted".to_string(), toml::Value::Boolean(false));
+        })
+    }
+
+    /// Deletes `[cross_host.peers.<host>]` (T165).
+    pub fn remove_cross_host_peer(path: &Path, host: &str) -> anyhow::Result<()> {
+        Config::edit_cross_host_table(path, |t| {
+            if let Some(peers) = t.get_mut("peers").and_then(toml::Value::as_table_mut) {
+                peers.remove(host);
+            }
+        })
+    }
+
+    /// Read-modify-write one `[cross_host.peers.<host>]` table, creating it when missing.
+    fn edit_cross_host_peer(
+        path: &Path,
+        host: &str,
+        f: impl FnOnce(&mut toml::Table),
+    ) -> anyhow::Result<()> {
         let mut written = false;
         Config::edit_cross_host_table(path, |t| {
             let Some(peers) = t
@@ -1683,17 +1765,7 @@ impl Config {
             else {
                 return;
             };
-            peer.remove("token");
-            peer.remove("token_env");
-            peer.insert(
-                "token_file".to_string(),
-                toml::Value::String(token_file.to_string()),
-            );
-            peer.insert("revoked".to_string(), toml::Value::Boolean(false));
-            peer.insert(
-                "full_control".to_string(),
-                toml::Value::Boolean(full_control),
-            );
+            f(peer);
             written = true;
         })?;
         if !written {

@@ -661,7 +661,25 @@ pub(crate) enum XhostAction {
     Spawn { state: OnOff },
     /// 設定遠端 spawn 的權限上限
     Perm { permission: PermArg },
+    /// 列出已配對的連入主機
+    Hosts,
+    /// 撤銷已配對主機並中斷其連線
+    Revoke {
+        /// 主機名稱
+        host: String,
+    },
+    /// 解除已配對主機的撤銷
+    Unrevoke {
+        /// 主機名稱
+        host: String,
+    },
+    /// 刪除已配對主機與其金鑰 (之後需重新配對)
+    Forget {
+        /// 主機名稱
+        host: String,
+    },
     /// 列出或撤銷信任主機
+    #[command(hide = true)]
     Trust {
         /// 要撤銷永久信任的主機名稱
         #[arg(long)]

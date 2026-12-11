@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
@@ -94,99 +94,6 @@ enum FetchReply {
     Rejected {
         reason: String,
     },
-}
-
-// ---------------------------------------------------------------------------
-// Trusted host persistence ("always allow" + revocable)
-// ---------------------------------------------------------------------------
-
-fn trust_store_path(shared: &Shared) -> PathBuf {
-    if let Some(p) = lock(&shared.xhost).trust_path.clone() {
-        return p;
-    }
-    crate::paths::state_dir().join("xhost_trusted_hosts.json")
-}
-
-pub(crate) fn load_trusted_hosts(path: &Path) -> BTreeSet<String> {
-    let Ok(raw) = fs::read_to_string(path) else {
-        return BTreeSet::new();
-    };
-    serde_json::from_str::<BTreeSet<String>>(&raw).unwrap_or_default()
-}
-
-fn save_trusted_hosts(path: &Path, hosts: &BTreeSet<String>) -> anyhow::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let json = serde_json::to_string_pretty(hosts)?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, json)?;
-    fs::rename(&tmp, path)?;
-    Ok(())
-}
-
-pub(crate) fn is_host_trusted(shared: &Shared, host: &str) -> bool {
-    let path = trust_store_path(shared);
-    load_trusted_hosts(&path).contains(host)
-}
-
-pub(crate) fn trust_host(shared: &Shared, host: &str) -> anyhow::Result<()> {
-    let path = trust_store_path(shared);
-    let mut hosts = load_trusted_hosts(&path);
-    hosts.insert(host.to_string());
-    save_trusted_hosts(&path, &hosts)
-}
-
-pub(crate) fn revoke_trusted_host(shared: &Shared, host: &str) -> anyhow::Result<bool> {
-    let path = trust_store_path(shared);
-    let mut hosts = load_trusted_hosts(&path);
-    let removed = hosts.remove(host);
-    if removed {
-        save_trusted_hosts(&path, &hosts)?;
-    }
-    Ok(removed)
-}
-
-/// Handles `Request::XHostTrust`: list or revoke hosts allowed to spawn without confirmation.
-pub(crate) fn handle_xhost_trust(shared: &Arc<Shared>, reply: &ClientTx, revoke: Option<String>) {
-    match revoke {
-        None => {
-            let hosts = load_trusted_hosts(&trust_store_path(shared));
-            let msg = if hosts.is_empty() {
-                tr!("目前沒有已信任的跨主機 spawn 來源")
-            } else {
-                let list = hosts.into_iter().collect::<Vec<_>>().join(", ");
-                tr!("已信任的跨主機 spawn 來源：{hosts}", hosts = list)
-            };
-            let _ = reply.send(Frame::ok_note(msg));
-        }
-        Some(host) => {
-            let host = host.trim().to_string();
-            if host.is_empty() {
-                let _ = reply.send(Frame::error(tr!("主機名稱不可為空")));
-                return;
-            }
-            match revoke_trusted_host(shared, &host) {
-                Ok(true) => {
-                    let entry = audit_entry("spawn_trust", "revoked", &host, "", "");
-                    shared.audit(entry);
-                    let _ = reply.send(Frame::ok_note(tr!(
-                        "已撤銷主機 '{host}' 的跨主機 spawn 永久信任",
-                        host = host
-                    )));
-                }
-                Ok(false) => {
-                    let _ = reply.send(Frame::ok_note(tr!(
-                        "主機 '{host}' 不在永久信任清單中",
-                        host = host
-                    )));
-                }
-                Err(e) => {
-                    let _ = reply.send(Frame::error(tr!("撤銷信任失敗：{e}", e = e)));
-                }
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -442,7 +349,7 @@ fn submit_pairing(
 
     lock(&shared.xhost).pairs.remove(pair_id);
     resolve_pair_question(shared, &state.question_id, vec![tr!("已配對")]);
-    match trust_host(shared, origin_host) {
+    match shared.trust_peer(origin_host) {
         Ok(()) => {
             let mut entry = audit_entry("pair_ok", "ok", origin_host, "", "");
             entry.id = Some(pair_id.to_string());
@@ -817,7 +724,7 @@ fn apply_xhost_config_op(cfg: &mut Config, op: &XHostConfigOp) {
     }
 }
 
-/// Builds the current [`XHostStatus`] from the config and the trusted-hosts store.
+/// Builds the current [`XHostStatus`] from the config.
 fn current_xhost_status(shared: &Arc<Shared>) -> XHostStatus {
     let cfg = shared.xhost_config();
     XHostStatus {
@@ -834,9 +741,7 @@ fn current_xhost_status(shared: &Arc<Shared>) -> XHostStatus {
         allow_spawn: cfg.cross_host.allow_spawn,
         max_spawn_permission: cfg.cross_host.effective_max_spawn_permission(),
         allow_projects: cfg.cross_host.allow_projects.clone(),
-        trusted_hosts: load_trusted_hosts(&trust_store_path(shared))
-            .into_iter()
-            .collect(),
+        trusted_hosts: crate::xhost_peers::trusted_hosts(&cfg.cross_host),
     }
 }
 
@@ -861,16 +766,7 @@ pub(crate) fn handle_xhost_config(shared: &Arc<Shared>, reply: &ClientTx, op: XH
             Config::set_cross_host_pair_full_control(&path, *enabled)
         }
         XHostConfigOp::SetPeerFullControl { host, enabled } => {
-            Config::set_cross_host_peer_full_control(&path, host, *enabled).and_then(|existed| {
-                if existed {
-                    Ok(())
-                } else {
-                    Err(anyhow::anyhow!(tr!(
-                        "沒有已配對的主機 '{host}'",
-                        host = host
-                    )))
-                }
-            })
+            shared.set_peer_full_control(host, *enabled)
         }
     };
     if let Err(e) = applied {
@@ -882,6 +778,14 @@ pub(crate) fn handle_xhost_config(shared: &Arc<Shared>, reply: &ClientTx, op: XH
         if let Some(cfg) = rt.cfg_override.as_mut() {
             apply_xhost_config_op(cfg, &op);
         }
+    }
+    // The grant is fixed at `Hello`, so a downgrade has to drop what is already open (T165).
+    if let XHostConfigOp::SetPeerFullControl {
+        host,
+        enabled: false,
+    } = &op
+    {
+        shared.close_peer_conns(host);
     }
     let _ = reply.send(Frame::XHostStatus {
         status: current_xhost_status(shared),
@@ -1410,7 +1314,7 @@ pub(crate) fn handle_xhost_spawn_relay(
         ));
         return;
     }
-    if !is_host_trusted(shared, &origin_host) {
+    if !crate::xhost_peers::is_host_trusted(&cfg.cross_host, &origin_host) {
         let mut entry = audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
         entry.reason = Some("not_paired".into());
         shared.audit(entry);
@@ -2227,28 +2131,5 @@ mod tests {
         assert!(!ct_eq("123456", "123457"));
         assert!(!ct_eq("123456", "12345"));
         assert!(!ct_eq("", "0"));
-    }
-
-    #[test]
-    fn trust_store_roundtrip_and_revoke() {
-        let dir = std::env::temp_dir().join(format!("ertangle-trust-test-{}", new_id("tmp")));
-        fs::create_dir_all(&dir).expect("mkdir");
-        let path = dir.join("trusted.json");
-        assert!(load_trusted_hosts(&path).is_empty());
-
-        let mut set = BTreeSet::new();
-        set.insert("alpha".to_string());
-        set.insert("beta".to_string());
-        save_trusted_hosts(&path, &set).expect("save");
-        let loaded = load_trusted_hosts(&path);
-        assert!(loaded.contains("alpha"));
-        assert!(loaded.contains("beta"));
-
-        set.remove("alpha");
-        save_trusted_hosts(&path, &set).expect("save after revoke");
-        let loaded2 = load_trusted_hosts(&path);
-        assert!(!loaded2.contains("alpha"));
-        assert!(loaded2.contains("beta"));
-        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1112,6 +1112,20 @@ mod tests {
         assert!(!INDEX_HTML.contains("attachments: [],\n        queue: queueMode"));
     }
 
+    /// T165: the Review page lists paired hosts and offers only revoke.
+    #[test]
+    fn web_ui_lists_paired_hosts_with_a_revoke_button() {
+        for needle in [
+            "id=\"review-hosts-list\"",
+            "op === \"x_host_peers\"",
+            "peers_op: { op: \"list\" }",
+            "peers_op: { op: \"revoke\", host }",
+            "data-host=\"${escapeHtml(p.host)}\"",
+        ] {
+            assert!(INDEX_HTML.contains(needle), "{needle}");
+        }
+    }
+
     /// T161: B's pairing code notice is delivered to the Web UI as a session-less `xhost-pair`
     /// question whose text carries the 6-digit code, so the Review page can show it large.
     #[test]

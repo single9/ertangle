@@ -30,6 +30,7 @@ mod xfer;
 mod xfer_codec;
 pub mod xhost;
 pub(crate) mod xhost_pake;
+mod xhost_peers;
 pub(crate) mod xhost_pool;
 pub(crate) mod xhost_spawn;
 use logwriter::*;
@@ -321,6 +322,13 @@ pub(crate) fn client_channel(closer: Option<ConnStream>) -> (ClientTx, ClientRx)
 }
 
 impl ClientTx {
+    /// Shuts the underlying connection down; the server loop then ends it.
+    pub(crate) fn disconnect(&self) {
+        if let Some(c) = &self.closer {
+            c.shutdown();
+        }
+    }
+
     /// Returns true when both handles point to the same underlying client connection channel.
     pub(crate) fn same_channel(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.pending, &other.pending)

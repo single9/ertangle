@@ -317,6 +317,10 @@ msgstr ""
 msgid "列出已儲存的遠端主機"
 msgstr ""
 
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "列出已配對的連入主機"
+msgstr ""
+
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs crates/ertangle-tui/src/commands.rs
 msgid "列出或撤銷信任主機"
 msgstr ""
@@ -339,6 +343,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "列出所有由 ertangle 管理的 git worktree (M3)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "刪除已配對主機與其金鑰 (之後需重新配對)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -638,6 +646,10 @@ msgid "推理強度：low / medium / high / xhigh / max (省略則依 config.tom
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "撤銷已配對主機並中斷其連線"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "收件者：session id、標籤 (例如 worker/b)、或 @id / @label"
 msgstr ""
 
@@ -839,6 +851,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "角色：coordinator / worker / reviewer / tester (省略時無 parent 依 [defaults] role，有 parent 則 worker)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "解除已配對主機的撤銷"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -1209,19 +1225,23 @@ msgstr ""
 msgid "已建立 PR"
 msgstr ""
 
-#: src/cmd/xhost.rs
+#: src/cmd/xhost.rs src/cmd/xhost.rs
 msgid "daemon 未回傳跨主機設定 (請重啟 daemon 以更新版本)"
+msgstr ""
+
+#: src/cmd/xhost.rs src/cmd/xhost.rs crates/ertangle-tui/src/peers.rs
+msgid "尚無已配對的主機"
 msgstr ""
 
 #: src/cmd/xhost.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/xhost.rs
 msgid "(無)"
 msgstr ""
 
-#: src/cmd/xhost.rs src/cmd/xhost.rs
+#: src/cmd/xhost.rs src/cmd/xhost.rs crates/ertangle-tui/src/peers.rs crates/ertangle-tui/src/peers.rs
 msgid "完整控制權"
 msgstr ""
 
-#: src/cmd/xhost.rs src/cmd/xhost.rs
+#: src/cmd/xhost.rs src/cmd/xhost.rs src/cmd/xhost.rs crates/ertangle-tui/src/peers.rs
 msgid "僅限轉送"
 msgstr ""
 
@@ -2999,6 +3019,46 @@ msgstr ""
 msgid "已與主機 '{host}' 完成配對，金鑰僅供跨主機轉送使用"
 msgstr ""
 
+#: crates/ertangle-daemon/src/xhost_peers.rs
+msgid "沒有已配對的主機 '{host}'"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_peers.rs crates/ertangle-tui/src/peers.rs
+msgid "主機 '{host}' 使用共用 token，沒有可調整的控制權"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_peers.rs
+msgid "刪除 token 檔失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_peers.rs
+msgid "管理已配對主機失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_peers.rs
+msgid "目前沒有已信任的跨主機 spawn 來源"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_peers.rs
+msgid "已信任的跨主機 spawn 來源：{hosts}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_peers.rs crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "主機名稱不可為空"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_peers.rs
+msgid "已撤銷主機 '{host}' 的跨主機 spawn 永久信任"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_peers.rs
+msgid "主機 '{host}' 不在永久信任清單中"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_peers.rs
+msgid "撤銷信任失敗：{e}"
+msgstr ""
+
 #: crates/ertangle-daemon/src/xhost_pool.rs
 msgid "主機 '{h}' 未在時限內回覆 (timed_out)"
 msgstr ""
@@ -3025,30 +3085,6 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_pool.rs crates/ertangle-daemon/src/xhost_pool.rs
 msgid "主機 '{h}' 拒絕: {m}"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "目前沒有已信任的跨主機 spawn 來源"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "已信任的跨主機 spawn 來源：{hosts}"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "主機名稱不可為空"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "已撤銷主機 '{host}' 的跨主機 spawn 永久信任"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "主機 '{host}' 不在永久信任清單中"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "撤銷信任失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3136,10 +3172,6 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "請重新執行 ertangle xhost pair {host}"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "沒有已配對的主機 '{host}'"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3332,7 +3364,7 @@ msgstr ""
 msgid "daemon 重啟，已自動接續"
 msgstr ""
 
-#: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/remotes.rs crates/ertangle-tui/src/lib.rs
+#: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/peers.rs crates/ertangle-tui/src/remotes.rs crates/ertangle-tui/src/lib.rs
 msgid "連線中"
 msgstr ""
 
@@ -5990,6 +6022,50 @@ msgstr ""
 msgid "遠端 daemon 連線不支援本機終端機互動 (:login / :shell)"
 msgstr ""
 
+#: crates/ertangle-tui/src/peers.rs crates/ertangle-tui/src/remotes.rs crates/ertangle-tui/src/remotes.rs
+msgid "名稱"
+msgstr ""
+
+#: crates/ertangle-tui/src/peers.rs
+msgid "權限"
+msgstr ""
+
+#: crates/ertangle-tui/src/peers.rs
+msgid "撤銷"
+msgstr ""
+
+#: crates/ertangle-tui/src/peers.rs
+msgid "最後出現"
+msgstr ""
+
+#: crates/ertangle-tui/src/peers.rs
+msgid "配對時間"
+msgstr ""
+
+#: crates/ertangle-tui/src/peers.rs crates/ertangle-tui/src/peers.rs
+msgid "共用 token"
+msgstr ""
+
+#: crates/ertangle-tui/src/peers.rs crates/ertangle-tui/src/peers.rs
+msgid "是"
+msgstr ""
+
+#: crates/ertangle-tui/src/peers.rs crates/ertangle-tui/src/peers.rs
+msgid "否"
+msgstr ""
+
+#: crates/ertangle-tui/src/peers.rs
+msgid "{age} 前"
+msgstr ""
+
+#: crates/ertangle-tui/src/peers.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+msgid "載入中…"
+msgstr ""
+
+#: crates/ertangle-tui/src/peers.rs
+msgid "忘記主機 '{host}'？它的金鑰會被刪除，必須重新配對。按 y 確認，其他鍵取消"
+msgstr ""
+
 #: crates/ertangle-tui/src/preview.rs
 msgid "無效的檔案連結：{url}"
 msgstr ""
@@ -6215,10 +6291,6 @@ msgid "{secs} 秒後重試"
 msgstr ""
 
 #: crates/ertangle-tui/src/remotes.rs crates/ertangle-tui/src/remotes.rs
-msgid "名稱"
-msgstr ""
-
-#: crates/ertangle-tui/src/remotes.rs crates/ertangle-tui/src/remotes.rs
 msgid "位址"
 msgstr ""
 
@@ -6247,11 +6319,23 @@ msgid "Token (選填)"
 msgstr ""
 
 #: crates/ertangle-tui/src/remotes.rs
+msgid "連出"
+msgstr ""
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid "連入"
+msgstr ""
+
+#: crates/ertangle-tui/src/remotes.rs
 msgid " Tab/↑↓ 切換欄位 · Enter 暫時新增 · Ctrl+S 新增並儲存 · Esc 取消"
 msgstr ""
 
 #: crates/ertangle-tui/src/remotes.rs
-msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · e 編輯 · x 移除 · Esc/q 關閉"
+msgid " ↑↓/j/k 移動 · v 撤銷/解除 · f 完整控制權 · x 忘記 · r 重新整理 · Tab 連出 · Esc/q 關閉"
+msgstr ""
+
+#: crates/ertangle-tui/src/remotes.rs
+msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · e 編輯 · x 移除 · Tab 連入 · Esc/q 關閉"
 msgstr ""
 
 #: crates/ertangle-tui/src/search.rs
@@ -6515,7 +6599,7 @@ msgid "允許清單中的專案"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "信任主機"
+msgid "已配對主機"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6648,10 +6732,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "自動 (依 LANG 環境變數)"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
-msgid "載入中…"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6795,7 +6875,7 @@ msgid "按 Enter 選取要從允許清單移除的專案。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "按 Enter 撤銷主機信任 (之後需重新配對)，或開關其完整控制權。"
+msgid "按 Enter 開啟 :remotes 的「連入」分頁管理已配對主機。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6827,19 +6907,7 @@ msgid "切換 TUI 主題 (全域限定)；上下瀏覽即時預覽，Enter 儲�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "{host} (完整控制)"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
 msgid "移除 {entry}"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "收回 {host} 的完整控制權"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "授予 {host} 完整控制權"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7030,7 +7098,7 @@ msgstr ""
 msgid "已送出配對碼"
 msgstr ""
 
-#: crates/ertangle-tui/src/xhost.rs
+#: crates/ertangle-tui/src/xhost.rs crates/ertangle-tui/src/xhost.rs
 msgid "讀取跨主機設定失敗：{e}"
 msgstr ""
 

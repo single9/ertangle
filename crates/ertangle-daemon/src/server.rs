@@ -68,6 +68,8 @@ pub(crate) fn handle_conn(
         shared: &shared,
         pair_id: None,
     };
+    // The paired host behind this connection, so revoke / forget can drop it (T165).
+    let mut peer_conn = crate::xhost_peers::PeerConn::new(&shared);
     // Set when the peer's Hello advertised `xfer-bin`; only then are blob frames accepted (T156).
     let mut peer_xfer_bin = false;
 
@@ -80,6 +82,10 @@ pub(crate) fn handle_conn(
             MAX_UNAUTH_LINE_LEN
         };
         if read_line_capped(&mut reader, &mut line, max_len)? == 0 {
+            break;
+        }
+        // Buffered lines of a dropped host must not be served after the socket was shut down.
+        if peer_conn.dropped() {
             break;
         }
         if line.trim().is_empty() {
@@ -97,6 +103,14 @@ pub(crate) fn handle_conn(
                                 authenticated = true;
                                 relay_only = !full_control;
                                 tx.set_peer_host(&host);
+                                peer_conn.bind(&host, &tx);
+                                // Rechecked after binding: a revoke or downgrade that raced this
+                                // `Hello` either sees the bound connection or is seen here.
+                                let current = shared.authenticate_hello(token.as_deref());
+                                if !matches!(current, AuthResult::PeerToken { full_control: f, .. } if f == full_control)
+                                {
+                                    break;
+                                }
                             }
                             AuthResult::Rejected { revoked_host } => {
                                 if let Some(host) = revoked_host {
@@ -153,6 +167,9 @@ pub(crate) fn handle_conn(
                             tx.send(Frame::error(tr!("未認證的遠端連線：請先送 Hello 帶 token")));
                         break;
                     }
+                }
+                if require_auth {
+                    peer_conn.note_request(&tx, &req);
                 }
                 if let Request::Hello { client, caps, .. } = &req {
                     relay_only |= client == crate::xhost::RELAY_CLIENT;
@@ -779,6 +796,7 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
     fs::create_dir_all(state_dir())?;
 
     let shared = Shared::restore(&log_path(), policy, default_cwd, auth_token)?;
+    shared.init_xhost_peers(&state_dir());
     {
         let sh = shared.clone();
         std::thread::spawn(move || sh.refresh_auth_statuses());

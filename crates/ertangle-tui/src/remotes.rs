@@ -105,12 +105,31 @@ pub(crate) struct RemotesPanel {
     pub(crate) host_rows: Vec<u16>,
     pub(crate) cursor: usize,
     pub(crate) form: Option<AddRemoteForm>,
+    /// `Some` while the 「連入」 tab is shown (T165).
+    pub(crate) inbound: Option<crate::peers::Inbound>,
 }
 
 /// Open the `:remotes` panel.
 pub(crate) fn open(app: &mut App) {
     app.mode = Mode::Remotes;
     app.remotes_panel = Some(RemotesPanel::default());
+}
+
+/// Open the panel on the 「連入」 tab.
+pub(crate) fn open_inbound(app: &mut App) {
+    open(app);
+    switch_tab(app);
+}
+
+/// Switch between the 「連出」 and 「連入」 tabs.
+fn switch_tab(app: &mut App) {
+    let Some(panel) = app.remotes_panel.as_mut() else {
+        return;
+    };
+    if panel.inbound.take().is_none() {
+        panel.inbound = Some(crate::peers::Inbound::default());
+        crate::peers::refresh(app);
+    }
 }
 
 fn close(app: &mut App) {
@@ -422,6 +441,22 @@ pub(crate) fn handle_mouse(app: &mut App, mouse: crossterm::event::MouseEvent) {
     if panel.form.is_some() {
         return;
     }
+    if let Some(inbound) = panel.inbound.as_mut() {
+        match mouse.kind {
+            MouseEventKind::ScrollUp => inbound.move_cursor(false),
+            MouseEventKind::ScrollDown => inbound.move_cursor(true),
+            MouseEventKind::Down(MouseButton::Left) => {
+                let pos = ratatui::layout::Position::new(mouse.column, mouse.row);
+                if !panel.area.contains(pos) {
+                    close(app);
+                } else if let Some(idx) = panel.host_rows.iter().position(|y| *y == mouse.row) {
+                    inbound.cursor = idx;
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
     match mouse.kind {
         MouseEventKind::ScrollUp => panel.cursor = panel.cursor.saturating_sub(1),
         MouseEventKind::ScrollDown => {
@@ -464,9 +499,25 @@ pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
         handle_form_key(app, key);
         return;
     }
+    // A pending confirmation consumes every key, including `Esc` and `Tab`.
+    let confirming = panel
+        .inbound
+        .as_ref()
+        .is_some_and(|i| i.confirm_forget.is_some());
+    if !confirming {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => return close(app),
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => {
+                return switch_tab(app)
+            }
+            _ => {}
+        }
+    }
+    if panel.inbound.is_some() {
+        return crate::peers::handle_key(app, key);
+    }
     let count = app.hosts.len();
     match key.code {
-        KeyCode::Esc | KeyCode::Char('q') => close(app),
         KeyCode::Up | KeyCode::Char('k') => panel.cursor = panel.cursor.saturating_sub(1),
         KeyCode::Down | KeyCode::Char('j') => {
             panel.cursor = panel.cursor.saturating_add(1).min(count.saturating_sub(1));
@@ -581,6 +632,25 @@ fn form_lines(form: &AddRemoteForm, theme: &crate::theme::Theme) -> Vec<Line<'st
     ]
 }
 
+fn tab_bar(app: &App, inbound: bool) -> Line<'static> {
+    let tab = |label: String, active: bool| {
+        let style = if active {
+            Style::default()
+                .fg(app.theme.accent)
+                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+        } else {
+            Style::default().fg(app.theme.label)
+        };
+        Span::styled(label, style)
+    };
+    Line::from(vec![
+        Span::raw("  "),
+        tab(tr!("連出"), !inbound),
+        Span::raw("   "),
+        tab(tr!("連入"), inbound),
+    ])
+}
+
 /// Render the centered `:remotes` panel.
 pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
     let Some(panel) = &app.remotes_panel else {
@@ -589,15 +659,25 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
     let full = f.area();
     let w = full.width.saturating_sub(6).clamp(50, 100).min(full.width);
     let inner_w = usize::from(w.saturating_sub(2));
-    let (mut lines, host_offsets) = host_lines(app, panel.cursor, inner_w);
+    let (body, offsets) = match &panel.inbound {
+        Some(inbound) => crate::peers::lines(app, inbound),
+        None => host_lines(app, panel.cursor, inner_w),
+    };
+    // The tab bar sits above the body.
+    let mut lines = vec![tab_bar(app, panel.inbound.is_some())];
+    lines.extend(body);
+    let host_offsets: Vec<usize> = offsets.iter().map(|o| o.saturating_add(1)).collect();
     let form_start = lines.len();
     let hint = match &panel.form {
         Some(form) => {
             lines.extend(form_lines(form, &app.theme));
             tr!(" Tab/↑↓ 切換欄位 · Enter 暫時新增 · Ctrl+S 新增並儲存 · Esc 取消")
         }
+        None if panel.inbound.is_some() => {
+            tr!(" ↑↓/j/k 移動 · v 撤銷/解除 · f 完整控制權 · x 忘記 · r 重新整理 · Tab 連出 · Esc/q 關閉")
+        }
         None => {
-            tr!(" ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · e 編輯 · x 移除 · Esc/q 關閉")
+            tr!(" ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · e 編輯 · x 移除 · Tab 連入 · Esc/q 關閉")
         }
     };
     lines.push(Line::raw(""));

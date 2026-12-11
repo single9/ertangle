@@ -453,6 +453,11 @@ pub enum Request {
         /// Setting change; named `config_op` because the request enum's own tag is `op`.
         config_op: XHostConfigOp,
     },
+    /// List or manage paired (inbound) hosts (T165). Answered with [`Frame::XHostPeers`].
+    XHostPeers {
+        /// Named `peers_op` because the request enum's own tag is `op`.
+        peers_op: XHostPeersOp,
+    },
     /// Read a session's inbox (by default unread only, advancing the cursor).
     BusInbox {
         session: SessionId,
@@ -703,6 +708,45 @@ pub enum XHostConfigOp {
     SetPeerFullControl { host: String, enabled: bool },
 }
 
+/// Paired-host operation requested by `Request::XHostPeers` (T165). Full control is changed
+/// with [`XHostConfigOp::SetPeerFullControl`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum XHostPeersOp {
+    /// Read the paired hosts without changing them.
+    List,
+    /// Reject the host and drop its live connections.
+    Revoke { host: String },
+    /// Accept a revoked host again.
+    Unrevoke { host: String },
+    /// Delete the host's record and key; it has to pair again.
+    Forget { host: String },
+}
+
+/// One paired (inbound) host as returned by `Frame::XHostPeers` (T165).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PeerInfo {
+    pub host: String,
+    /// Whether its key grants more than cross-host relaying.
+    pub full_control: bool,
+    pub revoked: bool,
+    /// Whether it may spawn without the pairing prompt.
+    pub trusted: bool,
+    /// `false` for hosts that authenticate with the daemon's shared token.
+    pub has_token: bool,
+    /// Whether a live connection from this host exists right now.
+    pub connected: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_seen_ms: Option<u64>,
+    /// Pairing time in milliseconds; unknown for migrated and hand-written entries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paired_at: Option<u64>,
+    /// How the record was created (`pairing`, `migrated`); `None` for hand-written entries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
 /// One host in `[cross_host.peers]` (T164).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XHostPeerStatus {
@@ -831,6 +875,11 @@ pub enum Frame {
     /// Answer to `Request::XHostConfig` with the current `[cross_host]` state (T161).
     XHostStatus {
         status: XHostStatus,
+    },
+    /// Answer to `Request::XHostPeers` with every paired host (T165).
+    XHostPeers {
+        #[serde(default)]
+        peers: Vec<PeerInfo>,
     },
     /// One-line transfer progress for the TUI (T153).
     XferProgress {
@@ -1752,5 +1801,46 @@ mod tests {
             decode_line::<Request>(tagged.trim()).unwrap(),
             Request::XHostPair { addr: None, .. }
         ));
+    }
+
+    #[test]
+    fn xhost_peers_request_and_frame_roundtrip() {
+        for peers_op in [
+            XHostPeersOp::List,
+            XHostPeersOp::Revoke { host: "a".into() },
+            XHostPeersOp::Unrevoke { host: "a".into() },
+            XHostPeersOp::Forget { host: "a".into() },
+        ] {
+            let req = Request::XHostPeers {
+                peers_op: peers_op.clone(),
+            };
+            let line = serde_json::to_string(&req).expect("encode");
+            let back: Request = serde_json::from_str(&line).expect("decode");
+            assert!(matches!(back, Request::XHostPeers { peers_op: p } if p == peers_op));
+        }
+        let info = PeerInfo {
+            host: "laptop".into(),
+            full_control: true,
+            connected: true,
+            last_seen_ms: Some(5),
+            paired_at: Some(1),
+            source: Some("pairing".into()),
+            ..Default::default()
+        };
+        let line = serde_json::to_string(&Frame::XHostPeers {
+            peers: vec![info.clone()],
+        })
+        .expect("encode");
+        let back: Frame = serde_json::from_str(&line).expect("decode");
+        assert!(matches!(back, Frame::XHostPeers { peers } if peers == vec![info]));
+    }
+
+    #[test]
+    fn xhost_peers_frame_tolerates_missing_fields() {
+        let empty: Frame = serde_json::from_str(r#"{"ev":"x_host_peers"}"#).expect("decode");
+        assert!(matches!(empty, Frame::XHostPeers { peers } if peers.is_empty()));
+        let info: PeerInfo = serde_json::from_str(r#"{"host":"a"}"#).expect("decode");
+        assert_eq!(info.host, "a");
+        assert!(!info.connected && info.last_seen_ms.is_none());
     }
 }

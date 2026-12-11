@@ -27,6 +27,7 @@ mod mouse;
 mod notify;
 mod passthrough;
 mod paths;
+mod peers;
 mod preview;
 mod project;
 mod ps;
@@ -87,6 +88,7 @@ use tr::tr;
 
 pub(crate) mod hosts;
 pub(crate) use hosts::*;
+pub use peers::peer_table;
 
 /// Launch the TUI (ensures the daemon is running first).
 pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {

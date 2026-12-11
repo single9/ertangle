@@ -1,6 +1,6 @@
 # T165: Unified host management for paired (inbound) hosts in TUI, CLI and Web
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: ertangle-daemon (xhost_spawn trust store, config peers, xhost_pake, web), ertangle-protocol, ertangle-tui (`remotes.rs` panel, settings Cross-host section), CLI (`src/cmd/xhost.rs`) / Depends on: T161, T162, T164
 
