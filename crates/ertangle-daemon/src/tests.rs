@@ -9714,12 +9714,12 @@ fn xhost_label_at_host_reply_is_routed_from_the_sender_project() {
         ctl.as_ctl(),
         &root,
     );
-    let send = |to: &str| {
+    let send = |from: &str, to: &str| {
         let (tx, mut rx) = client_channel(None);
         p.sender.handle_bus_send(
             &tx,
             crate::bus::BusSendParams {
-                from: Some("ses_me".into()),
+                from: Some(from.into()),
                 to: Target::Direct(to.into()),
                 kind: MsgKind::Answer,
                 body: format!("reply {to}"),
@@ -9730,23 +9730,34 @@ fn xhost_label_at_host_reply_is_routed_from_the_sender_project() {
         rx.next().expect("send response")
     };
 
-    // No mapping for the sender's project: an explicit error instead of a lost message.
-    let e = err_text(send("peer@gpu"));
-    assert!(e.contains("project_map"), "{e}");
+    // The receiver knows no project named like the sender's: an explicit error pointing at
+    // `scratch@host` instead of a lost message.
+    let e = err_text(send("ses_me", "peer@gpu"));
+    assert!(e.contains("scratch@"), "{e}");
 
-    {
-        let mut rt = p.sender.xhost.lock().unwrap();
-        let cfg = rt.cfg_override.as_mut().unwrap();
-        cfg.cross_host.project_map.insert(
-            root.to_string_lossy().to_string(),
-            [("gpu".to_string(), p.recv_root.to_string_lossy().to_string())].into(),
-        );
-    }
-    let Frame::Ok { note: Some(note) } = send("peer@gpu") else {
+    // A sender project that shares the receiver's project name gets through.
+    let api_root = temp_cwd().join("api");
+    fs::create_dir_all(&api_root).unwrap();
+    add_session(
+        &p.sender,
+        "ses_me2",
+        "me2",
+        SessionStatus::Idle,
+        MockCtl::default().as_ctl(),
+        &api_root,
+    );
+    let Frame::Ok { note: Some(note) } = send("ses_me2", "peer@gpu") else {
         panic!("expected ok");
     };
     assert!(note.contains("gpu"), "{note}");
     let (tx, mut rx) = client_channel(None);
+    p.receiver
+        .handle_bus_inbox(&tx, "ses_peer".into(), true, None);
+    let Frame::Messages { messages, .. } = rx.next().unwrap() else {
+        panic!("expected Messages");
+    };
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].from, "me2@laptop");    let (tx, mut rx) = client_channel(None);
     p.receiver
         .handle_bus_inbox(&tx, "ses_peer".into(), true, None);
     let Frame::Messages { messages, .. } = rx.next().unwrap() else {
@@ -10292,7 +10303,7 @@ fn xfer_blob_truncated_payload_closes_connection() {
     let mut r = RawRelay::connect(&p);
     r.send(&blob_request(&p, 100, "00"));
     r.stream.write_all(b"only ten b").unwrap();
-    r.stream.shutdown(std::net::Shutdown::Write).unwrap();
+    r.stream.shutdown();
     assert_closed_with_error(&mut r);
 }
 
@@ -10838,12 +10849,6 @@ fn setup_xhost_spawn_env() -> XferEnv {
     xfer_env()
 }
 
-/// Marks the sender's origin host as paired on the receiver (T161).
-fn pair_sender_with_receiver(env: &XferEnv) {
-    let origin = env.p.sender.xhost_config().cross_host.local_host_name();
-    env.p.receiver.trust_peer(&origin).expect("trust sender");
-}
-
 /// Waits for the session-less question posted for `session` and returns its id and content.
 fn wait_question_for(sh: &Arc<Shared>, session: &str) -> (String, ertangle_core::UserQuestion) {
     for _ in 0..400 {
@@ -10959,7 +10964,6 @@ fn xhost_spawn_unpaired_rejected_with_pairing_hint_and_audited() {
         env.p.recv_root.to_string_lossy().to_string(),
         None,
         None,
-        None,
         "req_unpaired".into(),
         dummy_spawn_req(None, Some(PermissionPolicy::Auto)),
     );
@@ -11020,7 +11024,6 @@ fn xhost_spawn_rejects_bypass_permission_on_sender_and_receiver() {
         env.p.recv_root.to_string_lossy().to_string(),
         None,
         None,
-        None,
         "req_bypass".into(),
         dummy_spawn_req(None, Some(PermissionPolicy::Bypass)),
     );
@@ -11038,19 +11041,7 @@ fn xhost_spawn_rejects_bypass_permission_on_sender_and_receiver() {
 #[test]
 fn xhost_spawn_and_fetch_attribute_to_the_authenticated_host() {
     let env = setup_xhost_spawn_env();
-    {
-        let mut rt = env.p.receiver.xhost.lock().unwrap();
-        let cfg = rt.cfg_override.as_mut().unwrap();
-        for (host, tok) in [("laptop", "tok_laptop"), ("desktop", "tok_desktop")] {
-            cfg.cross_host.peers.insert(
-                host.into(),
-                crate::config::CrossHostPeerCfg {
-                    token: Some(tok.into()),
-                    ..Default::default()
-                },
-            );
-        }
-    }
+    let _desktop = add_paired_sender(&env.p, "desktop");
     let root = env.p.recv_root.to_string_lossy().to_string();
 
     // Authenticated as laptop but claiming desktop: handled and audited as laptop.
@@ -11062,7 +11053,6 @@ fn xhost_spawn_and_fetch_attribute_to_the_authenticated_host() {
         "desktop".into(),
         "/a".into(),
         root.clone(),
-        None,
         None,
         None,
         "req_spawn_spoof".into(),
@@ -11166,73 +11156,50 @@ fn fetch_diff_and_merge_in(env: &XferEnv) {
     assert_eq!(merge_audits[0].outcome, "ok");
 }
 
-fn setup_named_xhost_env(allow_names: &[&str], with_project_map: bool) -> (XferEnv, Vec<PathBuf>) {
+/// Receiver with one extra project session per name (same-named projects live in different
+/// parent dirs), on top of the pair's own `api` project.
+fn setup_named_xhost_env(names: &[&str]) -> (XferEnv, Vec<PathBuf>) {
     let env = setup_xhost_spawn_env();
     let base = ertangle_test_support::temp_dir("ertangle-xhost-named");
     let mut paths = Vec::new();
-    for (i, name) in allow_names.iter().enumerate() {
+    for (i, name) in names.iter().enumerate() {
         let p = base.join(format!("slot_{i}")).join(name);
         fs::create_dir_all(&p).unwrap();
         init_repo(&p);
+        add_session(
+            &env.p.receiver,
+            &format!("ses_named_{i}"),
+            if i == 0 { "peer_named" } else { "other_named" },
+            SessionStatus::Idle,
+            MockCtl::default().as_ctl(),
+            &p,
+        );
         paths.push(p);
-    }
-    {
-        let mut rt = env.p.receiver.xhost.lock().unwrap();
-        let cfg = rt.cfg_override.as_mut().unwrap();
-        cfg.cross_host.allow_projects = paths
-            .iter()
-            .map(|p| p.to_string_lossy().to_string())
-            .collect();
-        if let Some(first) = paths.first() {
-            let ctl = MockCtl::default();
-            add_session(
-                &env.p.receiver,
-                "ses_named_peer",
-                "peer_named",
-                SessionStatus::Idle,
-                ctl.as_ctl(),
-                first,
-            );
-        }
-    }
-    let origin_host = env.p.sender.xhost_config().cross_host.local_host_name();
-    env.p.receiver.trust_peer(&origin_host).unwrap();
-
-    if !with_project_map {
-        let mut rt = env.p.sender.xhost.lock().unwrap();
-        if let Some(cfg) = rt.cfg_override.as_mut() {
-            cfg.cross_host.project_map.clear();
-        }
-    } else if let Some(first) = paths.first() {
-        let mut rt = env.p.sender.xhost.lock().unwrap();
-        if let Some(cfg) = rt.cfg_override.as_mut() {
-            cfg.cross_host.project_map.clear();
-            cfg.cross_host.project_map.insert(
-                "ertangle".into(),
-                [("gpu".to_string(), first.to_string_lossy().to_string())].into(),
-            );
-        }
     }
     (env, paths)
 }
 
-#[test]
-fn xhost_spawn_resolves_by_name_and_host_only_without_project_map() {
-    // The receiver really starts the default agent; CI has none installed.
-    append_fake_agent_to_path("opencode");
-    let (env, paths) = setup_named_xhost_env(&["ertangle"], false);
-    let expected_root = paths[0].to_string_lossy().to_string();
-
-    // 1. project@host without project_map resolves on receiver.
+fn spawn_to(env: &XferEnv, project: &str) -> crate::ClientRx {
     let (tx, rx) = crate::client_channel(None);
     env.p.sender.handle(
         &tx,
         Request::Spawn(dummy_spawn_req(
-            Some("ertangle@gpu".into()),
+            Some(project.into()),
             Some(PermissionPolicy::Auto),
         )),
     );
-    let frame = rx
+    rx
+}
+
+#[test]
+fn xhost_spawn_resolves_by_name_and_host_only() {
+    // The receiver really starts the default agent; CI has none installed.
+    append_fake_agent_to_path("opencode");
+    let (env, paths) = setup_named_xhost_env(&["ertangle"]);
+    let expected_root = paths[0].to_string_lossy().to_string();
+
+    // 1. project@host resolves on the receiver by exact name.
+    let frame = spawn_to(&env, "ertangle@gpu")
         .rx
         .recv_timeout(Duration::from_secs(30))
         .expect("spawn reply");
@@ -11270,34 +11237,24 @@ fn xhost_spawn_resolves_by_name_and_host_only_without_project_map() {
 }
 
 #[test]
-fn xhost_spawn_asks_user_between_ambiguous_names_and_msg_rejects() {
-    let (env, paths) = setup_named_xhost_env(&["api", "api"], false);
+fn xhost_spawn_asks_user_between_ambiguous_names_and_points_to_scratch_otherwise() {
+    append_fake_agent_to_path("opencode");
+    let (env, paths) = setup_named_xhost_env(&["svc", "svc"]);
     let p0 = paths[0].to_string_lossy().to_string();
     let p1 = paths[1].to_string_lossy().to_string();
 
-    // Zero match on spawn.
-    let (tx, rx) = crate::client_channel(None);
-    env.p.sender.handle(
-        &tx,
-        Request::Spawn(dummy_spawn_req(
-            Some("missing@gpu".into()),
-            Some(PermissionPolicy::Auto),
-        )),
-    );
-    let Frame::Error { message } = rx.rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+    // Zero match on spawn: the error names `scratch@host` as the way out.
+    let Frame::Error { message } = spawn_to(&env, "missing@gpu")
+        .rx
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap()
+    else {
         panic!("expected error for missing name");
     };
-    assert!(message.contains(&p0) && message.contains(&p1), "{message}");
+    assert!(message.contains("scratch@gpu"), "{message}");
 
     // Ambiguous match on spawn: the receiver user picks one of the candidate paths.
-    let (tx, rx) = crate::client_channel(None);
-    env.p.sender.handle(
-        &tx,
-        Request::Spawn(dummy_spawn_req(
-            Some("api@gpu".into()),
-            Some(PermissionPolicy::Auto),
-        )),
-    );
+    let rx = spawn_to(&env, "svc@gpu");
     let (q_id, q) = wait_question_for(&env.p.receiver, "xhost-spawn");
     assert!(q.options.iter().any(|o| o.label == p0), "{q:?}");
     assert!(q.options.iter().any(|o| o.label == p1), "{q:?}");
@@ -11311,43 +11268,33 @@ fn xhost_spawn_asks_user_between_ambiguous_names_and_msg_rejects() {
         Frame::Ok { .. }
     ));
 
-    // Host-only from an unrelated project is rejected with the candidate list.
-    let (tx, rx) = crate::client_channel(None);
-    env.p.sender.handle(
-        &tx,
-        Request::Spawn(dummy_spawn_req(
-            Some("@gpu".into()),
-            Some(PermissionPolicy::Auto),
-        )),
-    );
-    let Frame::Error { message } = rx.rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+    // Host-only from an unrelated project is rejected the same way.
+    let Frame::Error { message } = spawn_to(&env, "@gpu")
+        .rx
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap()
+    else {
         panic!("expected error for unmatched host-only");
     };
-    assert!(message.contains(&p0) && message.contains(&p1), "{message}");
+    assert!(message.contains("scratch@gpu"), "{message}");
 
     let recv = xaudits_op(&env.p.receiver, "spawn_recv");
     assert_eq!(recv.len(), 3);
-    assert_eq!(recv[0].reason.as_deref(), Some("no_allowlisted_match"));
+    assert_eq!(recv[0].reason.as_deref(), Some("no_project_match"));
     assert_eq!(recv[1].outcome, "ok");
     assert_eq!(recv[1].reason.as_deref(), Some("resolved_by_user_choice"));
     assert_eq!(recv[1].project, p1);
-    assert_eq!(recv[2].reason.as_deref(), Some("no_allowlisted_match"));
+    assert_eq!(recv[2].reason.as_deref(), Some("no_project_match"));
 }
 
 #[test]
 fn xhost_spawn_similar_names_ask_user_and_deny_or_timeout_reject() {
-    let (env, paths) = setup_named_xhost_env(&["api-server", "api-client"], false);
+    append_fake_agent_to_path("opencode");
+    let (env, paths) = setup_named_xhost_env(&["svc-server", "svc-client"]);
     let p0 = paths[0].to_string_lossy().to_string();
 
-    // "api" matches both basenames as a substring: the user chooses one.
-    let (tx, rx) = crate::client_channel(None);
-    env.p.sender.handle(
-        &tx,
-        Request::Spawn(dummy_spawn_req(
-            Some("api@gpu".into()),
-            Some(PermissionPolicy::Auto),
-        )),
-    );
+    // "svc" matches both basenames as a substring: the user chooses one.
+    let rx = spawn_to(&env, "svc@gpu");
     let (q_id, q) = wait_question_for(&env.p.receiver, "xhost-spawn");
     assert_eq!(q.options.len(), 3, "{q:?}");
     assert!(
@@ -11370,14 +11317,7 @@ fn xhost_spawn_similar_names_ask_user_and_deny_or_timeout_reject() {
     assert_eq!(recv.last().unwrap().project, p0);
 
     // An explicit rejection rejects the spawn.
-    let (tx, rx) = crate::client_channel(None);
-    env.p.sender.handle(
-        &tx,
-        Request::Spawn(dummy_spawn_req(
-            Some("api@gpu".into()),
-            Some(PermissionPolicy::Auto),
-        )),
-    );
+    let rx = spawn_to(&env, "svc@gpu");
     let (q_id, _) = wait_question_for(&env.p.receiver, "xhost-spawn");
     assert!(matches!(
         answer_question(&env.p.receiver, "xhost-spawn", &q_id, vec!["拒絕".into()]),
@@ -11393,14 +11333,7 @@ fn xhost_spawn_similar_names_ask_user_and_deny_or_timeout_reject() {
     );
 
     // An empty answer (timeout) also rejects.
-    let (tx, rx) = crate::client_channel(None);
-    env.p.sender.handle(
-        &tx,
-        Request::Spawn(dummy_spawn_req(
-            Some("api@gpu".into()),
-            Some(PermissionPolicy::Auto),
-        )),
-    );
+    let rx = spawn_to(&env, "svc@gpu");
     let (q_id, _) = wait_question_for(&env.p.receiver, "xhost-spawn");
     assert!(matches!(
         answer_question(&env.p.receiver, "xhost-spawn", &q_id, vec![]),
@@ -11419,61 +11352,41 @@ fn xhost_spawn_similar_names_ask_user_and_deny_or_timeout_reject() {
 }
 
 #[test]
-fn xhost_msg_resolves_by_name_and_explicit_project_map_wins() {
-    // 1. No project_map: BusSend resolves by name on receiver.
-    let (env, _) = setup_named_xhost_env(&["ertangle"], false);
-    let (tx, rx) = crate::client_channel(None);
-    env.p.sender.handle(
-        &tx,
-        Request::BusSend {
-            from: None,
-            to: Target::Direct("peer_named".into()),
-            kind: MsgKind::Chat,
-            body: "hello via name".into(),
-            reply_to: None,
-            project: Some("ertangle@gpu".into()),
-        },
-    );
-    let frame = rx
-        .rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("bus send");
+fn xhost_msg_resolves_by_name_and_never_guesses_among_ambiguous_names() {
+    let (env, _) = setup_named_xhost_env(&["ertangle"]);
+    let send = |env: &XferEnv, project: &str| {
+        let (tx, rx) = crate::client_channel(None);
+        env.p.sender.handle(
+            &tx,
+            Request::BusSend {
+                from: None,
+                to: Target::Direct("peer_named".into()),
+                kind: MsgKind::Chat,
+                body: "hello via name".into(),
+                reply_to: None,
+                project: Some(project.into()),
+            },
+        );
+        rx.rx.recv_timeout(Duration::from_secs(5)).expect("bus send")
+    };
+    let frame = send(&env, "ertangle@gpu");
     assert!(
         matches!(frame, Frame::Ok { .. }),
         "expected Ok, got {frame:?}"
     );
-
     let recv = xaudits_op(&env.p.receiver, "msg_recv");
     assert_eq!(recv.len(), 1);
     assert_eq!(recv[0].outcome, "ok");
     assert_eq!(recv[0].reason.as_deref(), Some("resolved_by_name"));
 
-    // 2. Explicit project_map wins even when receiver has ambiguous basenames.
-    let (env2, paths2) = setup_named_xhost_env(&["ertangle", "ertangle"], true);
-    let (tx2, rx2) = crate::client_channel(None);
-    env2.p.sender.handle(
-        &tx2,
-        Request::BusSend {
-            from: None,
-            to: Target::Direct("peer_named".into()),
-            kind: MsgKind::Chat,
-            body: "hello via map".into(),
-            reply_to: None,
-            project: Some("ertangle@gpu".into()),
-        },
-    );
-    let frame2 = rx2
-        .rx
-        .recv_timeout(Duration::from_secs(15))
-        .expect("mapped bus send");
-    assert!(
-        matches!(frame2, Frame::Ok { .. }),
-        "expected Ok, got {frame2:?}"
-    );
+    // Messages cannot ask the human, so two projects of one name are an error.
+    let (env2, _) = setup_named_xhost_env(&["ertangle", "ertangle"]);
+    let frame2 = send(&env2, "ertangle@gpu");
+    assert!(matches!(frame2, Frame::Error { .. }), "got {frame2:?}");
     let recv2 = xaudits_op(&env2.p.receiver, "msg_recv");
     assert_eq!(recv2.len(), 1);
-    assert_eq!(recv2[0].project, paths2[0].to_string_lossy());
-    assert_eq!(recv2[0].reason, None);
+    assert_eq!(recv2[0].outcome, "rejected");
+    assert_eq!(recv2[0].reason.as_deref(), Some("ambiguous_name"));
 }
 
 // -----------------------------------------------------------------------
@@ -13892,7 +13805,6 @@ fn a_remote_scratch_spawn_needs_consent_unless_allowed() {
     let env = setup_xhost_spawn_env();
     let state = ertangle_test_support::temp_dir("ertangle-scratch-remote");
     env.p.receiver.init_scratch(&state);
-    pair_sender_with_receiver(&env);
     let spawn = || {
         let mut spawn = dummy_spawn_req(Some("scratch@gpu".into()), None);
         spawn.worktree = false;
@@ -14174,7 +14086,6 @@ fn a_cross_host_scratch_worker_can_report_back_to_its_spawner() {
     let env = setup_xhost_spawn_env();
     let state = ertangle_test_support::temp_dir("ertangle-report-back");
     env.p.receiver.init_scratch(&state);
-    pair_sender_with_receiver(&env);
     if let Some(cfg) = env.p.receiver.xhost.lock().unwrap().cfg_override.as_mut() {
         cfg.cross_host.allow_scratch = true;
     }
@@ -14275,7 +14186,6 @@ fn a_spawner_can_message_its_workers_on_another_host() {
     let env = setup_xhost_spawn_env();
     let state = ertangle_test_support::temp_dir("ertangle-message-worker");
     env.p.receiver.init_scratch(&state);
-    pair_sender_with_receiver(&env);
     if let Some(cfg) = env.p.receiver.xhost.lock().unwrap().cfg_override.as_mut() {
         cfg.cross_host.allow_scratch = true;
         for name in ["laptop", "stranger"] {
