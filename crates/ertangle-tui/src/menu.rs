@@ -2607,13 +2607,6 @@ fn project_row_label(row: &ProjectRow) -> String {
 
 /// Switch the view to "All Projects" scope and reset per-project view state.
 fn switch_to_all_projects(app: &mut App) {
-    if app.has_multiple_hosts() && app.sidebar_mode == crate::app::SidebarMode::HostTree {
-        app.sidebar_mode = crate::app::SidebarMode::Scope;
-        let _ = ertangle_daemon::config::Config::set_tui_sidebar_mode(
-            &app.global_config_path,
-            app.sidebar_mode.id(),
-        );
-    }
     app.scope_here = false;
     app.project_scope = None;
     app.sidebar_focus = None;

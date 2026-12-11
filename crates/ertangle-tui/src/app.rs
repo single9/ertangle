@@ -121,40 +121,6 @@ pub(crate) enum CenterView {
     Flow,
 }
 
-/// Multi-host left sidebar mode.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub(crate) enum SidebarMode {
-    /// Unified Scope (A+C): top Scope box + flat or logical-project-grouped sessions.
-    #[default]
-    Scope,
-    /// HostTree (B): full topology `Host -> Project -> Session` without Scope box or filters.
-    HostTree,
-}
-
-impl SidebarMode {
-    pub(crate) fn toggle(self) -> Self {
-        match self {
-            Self::Scope => Self::HostTree,
-            Self::HostTree => Self::Scope,
-        }
-    }
-
-    pub(crate) fn id(self) -> &'static str {
-        match self {
-            Self::Scope => "scope",
-            Self::HostTree => "hosts",
-        }
-    }
-
-    pub(crate) fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "scope" => Some(Self::Scope),
-            "hosts" | "host" | "host-tree" | "host_tree" => Some(Self::HostTree),
-            _ => None,
-        }
-    }
-}
-
 /// Whether `event` can add, remove, rename, or change the live/ended status of a session
 /// in the sidebar list. Streaming `Output` / `ToolCall` / `Cost` events return `false` so
 /// they never trigger `visible_sessions()` rebuilds or selection/host resyncs.
@@ -229,14 +195,8 @@ pub(crate) fn resolve_logical_project(
 pub(crate) enum SidebarFocus {
     /// "▸ Ended (N)" fold row.
     EndedFold,
-    /// Per-host ended sub-fold in multi-host HostTree mode; index into `App::hosts` key order.
-    EndedHost(usize),
     /// Compact project/scope switcher at the top of the sidebar (Enter opens project picker).
     ProjectSwitcher,
-    /// Host stub row in the multi-host HostTree sidebar; index into `App::hosts` key order.
-    HostHeader(usize),
-    /// Project group header in the multi-host HostTree sidebar.
-    ProjectHeader(ProjectKey),
     /// Logical project group header in the multi-host Scope sidebar.
     LogicalProjectHeader(String),
 }
@@ -244,18 +204,12 @@ pub(crate) enum SidebarFocus {
 /// One row of the grouped sidebar (multi-host mode only).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SidebarRow {
-    /// Collapsible host header (HostTree mode); index into `App::hosts` key order.
-    Host(usize),
-    /// Collapsible per-host project header (HostTree mode).
-    Project(ProjectKey),
     /// Collapsible cross-host logical project header (Scope mode with `project_scope == None`).
     LogicalProject(String),
     /// Session at this index of `App::visible_sessions()`.
     Session(usize),
     /// The "Ended (N)" fold header.
     EndedFold,
-    /// Per-host sub-fold under "Ended (N)" (HostTree mode); index into `App::hosts` key order.
-    EndedHost(usize),
 }
 
 /// Main area layout mode.
@@ -532,8 +486,6 @@ pub(crate) struct App {
     pub(crate) scope_here: bool,
     /// Logical project scope across hosts (`None` = all projects).
     pub(crate) project_scope: Option<String>,
-    /// Multi-host sidebar display mode (`Scope` or `HostTree`).
-    pub(crate) sidebar_mode: SidebarMode,
     /// Whether the bottom "ended" group of the session sidebar is expanded (collapsed by default).
     pub(crate) show_ended: bool,
     /// Inner width of the input box (updated by draw), used for vertical cursor row calculation.
@@ -592,18 +544,10 @@ pub(crate) struct App {
     pub(crate) layout_pinned: bool,
     /// Keyboard focus for sidebar collapsible rows (`None` means normal session selection).
     pub(crate) sidebar_focus: Option<SidebarFocus>,
-    /// Hosts whose sidebar group is folded (multi-host mode only).
-    pub(crate) collapsed_hosts: BTreeSet<String>,
-    /// Projects whose sidebar group is folded (multi-host HostTree mode only).
-    pub(crate) collapsed_projects: BTreeSet<ProjectKey>,
     /// Logical projects whose sidebar group is folded (multi-host Scope mode only).
     pub(crate) collapsed_logical_projects: BTreeSet<String>,
     /// Clickable host pill rects in the top header (`(rect, host_name)`).
     pub(crate) header_host_areas: Vec<(Rect, String)>,
-    /// Hosts whose ended sub-fold is folded (multi-host mode only).
-    pub(crate) collapsed_ended_hosts: BTreeSet<String>,
-    /// Hosts the user folded/unfolded by hand; offline auto-collapse leaves them alone.
-    pub(crate) host_fold_explicit: BTreeSet<String>,
     /// `:remotes` panel state (present only during `Mode::Remotes`).
     pub(crate) remotes_panel: Option<crate::remotes::RemotesPanel>,
     /// Host lifecycle actions queued by the UI for the event loop to execute.
@@ -685,12 +629,6 @@ impl App {
             .as_deref()
             .and_then(LayoutMode::parse)
             .unwrap_or(LayoutMode::Two);
-        let sidebar_mode = cfg
-            .tui
-            .sidebar_mode
-            .as_deref()
-            .and_then(SidebarMode::parse)
-            .unwrap_or(SidebarMode::Scope);
         let active_project = resolve_active_project(initial_project.as_deref(), &cwd);
         let home_proj = active_project.to_string_lossy().to_string();
         let themes_dir = crate::paths::themes_dir();
@@ -721,9 +659,6 @@ impl App {
                 );
             }
         }
-        // Remote hosts start offline, so their sidebar groups start folded (T143).
-        let collapsed_hosts: BTreeSet<String> =
-            hosts.keys().filter(|n| *n != "local").cloned().collect();
         App {
             theme,
             theme_name,
@@ -796,7 +731,6 @@ impl App {
             home_project: home_proj.clone(),
             scope_here: true,
             project_scope: initial_scope,
-            sidebar_mode,
             show_ended: false,
             input_inner_w: 80,
             prompt_history: crate::history::History::default(),
@@ -834,12 +768,8 @@ impl App {
             rendered_layout: layout,
             layout_pinned,
             sidebar_focus: None,
-            collapsed_hosts,
-            collapsed_projects: BTreeSet::new(),
             collapsed_logical_projects: BTreeSet::new(),
             header_host_areas: Vec::new(),
-            collapsed_ended_hosts: BTreeSet::new(),
-            host_fold_explicit: BTreeSet::new(),
             remotes_panel: None,
             host_requests: Vec::new(),
             bus_overlay: false,
@@ -921,14 +851,9 @@ impl App {
         self.branch_cache.get(&s.cwd, read_git_branch)
     }
 
-    /// Unfold any collapsed host, project, or logical-project group containing `(host, root)`
+    /// Unfold any collapsed logical-project group containing `(host, root)`
     /// so sessions under it can appear in `visible_sessions()`.
     fn unfold_group_for(&mut self, host: &str, root: &str) {
-        self.collapsed_hosts.remove(host);
-        self.collapsed_projects.remove(&ProjectKey {
-            host: host.to_string(),
-            root: root.to_string(),
-        });
         let logical = self.resolve_logical_project(host, root);
         self.collapsed_logical_projects.remove(&logical);
     }
@@ -1112,28 +1037,6 @@ impl App {
             }
             return out;
         }
-        if self.sidebar_mode == SidebarMode::HostTree {
-            let mut live_out = Vec::new();
-            for (key, live_rows) in self.multi_host_project_groups() {
-                if self.collapsed_projects.contains(&key) {
-                    continue;
-                }
-                live_out.extend(live_rows);
-            }
-            if show_ended {
-                for (_, host_name, host) in self.multi_host_hosts_ordered_all() {
-                    if self.collapsed_hosts.contains(host_name)
-                        || self.collapsed_ended_hosts.contains(host_name)
-                    {
-                        continue;
-                    }
-                    let (_, ended) = Self::tree_order_split(&host.state, false, &self.home_project);
-                    live_out.extend(ended.into_iter().map(|id| (host_name.clone(), id)));
-                }
-            }
-            return live_out;
-        }
-        // Scope mode (A+C)
         let scope = self.effective_project_scope();
         let mut live_out = Vec::new();
         if let Some(ref target_proj) = scope {
@@ -1188,20 +1091,7 @@ impl App {
         live_out
     }
 
-    /// All hosts ordered with `"local"` first, then remote hosts in `BTreeMap` key order
-    /// (used by `HostTree` mode, which ignores `host_filter` and `project_scope`).
-    pub(crate) fn multi_host_hosts_ordered_all(&self) -> Vec<(usize, &String, &HostData)> {
-        let mut out: Vec<(usize, &String, &HostData)> = self
-            .hosts
-            .iter()
-            .enumerate()
-            .map(|(idx, (name, data))| (idx, name, data))
-            .collect();
-        out.sort_by_key(|(idx, name, _)| (*name != "local", *idx));
-        out
-    }
-
-    /// Hosts shown in `Scope` mode (respecting `host_filter`), `"local"` first,
+    /// Hosts shown in the sidebar (respecting `host_filter`), `"local"` first,
     /// then remote hosts in `BTreeMap` key order, paired with their index in `App::hosts`.
     pub(crate) fn multi_host_hosts_ordered(&self) -> Vec<(usize, &String, &HostData)> {
         let mut out: Vec<(usize, &String, &HostData)> = self
@@ -1266,116 +1156,11 @@ impl App {
         groups
     }
 
-    /// Live sessions grouped by `ProjectKey` for `HostTree` mode (ignores `host_filter` and `project_scope`).
-    /// Local projects come first (`home_project` first, then alphabetical); remote projects
-    /// are ordered by host key, then recency (latest `created_ms` descending).
-    fn multi_host_project_groups(&self) -> Vec<(ProjectKey, Vec<(String, SessionId)>)> {
-        use std::collections::BTreeMap;
-
-        let mut groups = Vec::new();
-        for (_, host_name, host) in self.multi_host_hosts_ordered_all() {
-            if self.collapsed_hosts.contains(host_name) {
-                continue;
-            }
-            let mut by_root: BTreeMap<&str, (Vec<&ertangle_core::Session>, u64)> = BTreeMap::new();
-            for s in host.state.sessions_sorted() {
-                if !s.status.is_live() {
-                    continue;
-                }
-                let root = s.project_root();
-                let entry = by_root.entry(root).or_default();
-                entry.0.push(s);
-                entry.1 = entry.1.max(s.created_ms);
-            }
-            let mut entries: Vec<(&str, Vec<&ertangle_core::Session>, u64)> = by_root
-                .into_iter()
-                .map(|(root, (sessions, latest))| (root, sessions, latest))
-                .collect();
-            if host_name == "local" {
-                entries.sort_by(|a, b| {
-                    (a.0 != self.home_project)
-                        .cmp(&(b.0 != self.home_project))
-                        .then_with(|| a.0.cmp(b.0))
-                });
-            } else {
-                entries.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(b.0)));
-            }
-            for (root, sessions, _) in entries {
-                groups.push((
-                    ProjectKey {
-                        host: host_name.clone(),
-                        root: root.to_string(),
-                    },
-                    Self::tree_order(&sessions)
-                        .into_iter()
-                        .map(|id| (host_name.clone(), id))
-                        .collect::<Vec<_>>(),
-                ));
-            }
-        }
-        self.nest_remote_workers(&mut groups.iter_mut().map(|g| &mut g.1).collect::<Vec<_>>());
-        groups.retain(|(_, rows)| !rows.is_empty());
-        groups
-    }
-
-    /// Name of the host at `idx` in `App::hosts` key order.
-    pub(crate) fn host_name_at(&self, idx: usize) -> Option<&String> {
-        self.hosts.keys().nth(idx)
-    }
-
-    /// Rows of the grouped sidebar in multi-host mode (`Scope` or `HostTree`).
+    /// Rows of the grouped sidebar in multi-host mode.
     pub(crate) fn sidebar_rows(&self) -> Vec<SidebarRow> {
         let mut rows = Vec::new();
         let mut vis_idx = 0usize;
 
-        if self.sidebar_mode == SidebarMode::HostTree {
-            let groups = self.multi_host_project_groups();
-            for (hidx, host_name, _) in self.multi_host_hosts_ordered_all() {
-                rows.push(SidebarRow::Host(hidx));
-                if self.collapsed_hosts.contains(host_name) {
-                    continue;
-                }
-                let host_groups: Vec<&(ProjectKey, Vec<(String, SessionId)>)> = groups
-                    .iter()
-                    .filter(|(k, _)| k.host == *host_name)
-                    .collect();
-                for (key, live_ids) in host_groups {
-                    rows.push(SidebarRow::Project(key.clone()));
-                    if !self.collapsed_projects.contains(key) {
-                        for _ in 0..live_ids.len() {
-                            rows.push(SidebarRow::Session(vis_idx));
-                            vis_idx += 1;
-                        }
-                    }
-                }
-            }
-
-            if self.ended_count() > 0 {
-                rows.push(SidebarRow::EndedFold);
-                if self.show_ended {
-                    for (hidx, host_name, host) in self.multi_host_hosts_ordered_all() {
-                        if self.collapsed_hosts.contains(host_name) {
-                            continue;
-                        }
-                        let (_, ended) =
-                            Self::tree_order_split(&host.state, false, &self.home_project);
-                        if ended.is_empty() {
-                            continue;
-                        }
-                        rows.push(SidebarRow::EndedHost(hidx));
-                        if !self.collapsed_ended_hosts.contains(host_name) {
-                            for _ in 0..ended.len() {
-                                rows.push(SidebarRow::Session(vis_idx));
-                                vis_idx += 1;
-                            }
-                        }
-                    }
-                }
-            }
-            return rows;
-        }
-
-        // Scope mode
         let scope = self.effective_project_scope();
         if scope.is_some() {
             let live_len = self.visible_sessions_with(false).len();
@@ -1413,13 +1198,10 @@ impl App {
     /// Sidebar row the cursor is on in grouped mode.
     pub(crate) fn current_sidebar_row(&self) -> Option<SidebarRow> {
         match &self.sidebar_focus {
-            Some(SidebarFocus::HostHeader(i)) => Some(SidebarRow::Host(*i)),
-            Some(SidebarFocus::ProjectHeader(key)) => Some(SidebarRow::Project(key.clone())),
             Some(SidebarFocus::LogicalProjectHeader(name)) => {
                 Some(SidebarRow::LogicalProject(name.clone()))
             }
             Some(SidebarFocus::EndedFold) => Some(SidebarRow::EndedFold),
-            Some(SidebarFocus::EndedHost(i)) => Some(SidebarRow::EndedHost(*i)),
             Some(SidebarFocus::ProjectSwitcher) => None,
             None if self.visible_sessions().is_empty() => None,
             None => Some(SidebarRow::Session(self.selected)),
@@ -1429,14 +1211,6 @@ impl App {
     /// Put the sidebar cursor on `row` (grouped mode); returns whether it changed focus.
     pub(crate) fn focus_sidebar_row(&mut self, row: &SidebarRow) {
         match row {
-            SidebarRow::Host(i) => {
-                self.sidebar_focus = Some(SidebarFocus::HostHeader(*i));
-                self.report_host_header_status(*i);
-            }
-            SidebarRow::Project(key) => {
-                self.sidebar_focus = Some(SidebarFocus::ProjectHeader(key.clone()));
-                self.report_project_header_status(key);
-            }
             SidebarRow::LogicalProject(name) => {
                 self.sidebar_focus = Some(SidebarFocus::LogicalProjectHeader(name.clone()));
                 self.report_logical_project_header_status(name);
@@ -1446,7 +1220,6 @@ impl App {
                 self.selected = *i;
             }
             SidebarRow::EndedFold => self.sidebar_focus = Some(SidebarFocus::EndedFold),
-            SidebarRow::EndedHost(i) => self.sidebar_focus = Some(SidebarFocus::EndedHost(*i)),
         }
     }
 
@@ -1455,112 +1228,11 @@ impl App {
         self.status = tr!("專案 {name}：Enter 摺疊/展開 · n 在此專案啟動", name = name);
     }
 
-    /// Show project actions in the status bar when its header gets the cursor.
-    fn report_project_header_status(&mut self, key: &ProjectKey) {
-        let name = project_name(&key.root, &[]);
-        if key.host == "local" {
-            self.status = tr!("專案 {name}：Enter 摺疊/展開 · n 在此專案啟動", name = name);
-        } else {
-            self.status = tr!(
-                "專案 {name} @{host}：Enter 摺疊/展開 · n 在此專案啟動",
-                name = name,
-                host = key.host
-            );
-        }
-    }
-
-    /// Show the host's connection state in the status bar when its header gets the cursor,
-    /// including the last error for an offline host.
-    fn report_host_header_status(&mut self, idx: usize) {
-        let Some((name, host)) = self.hosts.iter().nth(idx) else {
-            return;
-        };
-        self.status = match &host.status {
-            crate::hosts::HostStatus::Connected => {
-                tr!("主機 {host}：Enter 摺疊/展開 · n 在此主機啟動", host = name)
-            }
-            crate::hosts::HostStatus::Reconnecting(err) => {
-                tr!("主機 {host} 離線：{err}", host = name, err = err)
-            }
-            crate::hosts::HostStatus::Disconnected => {
-                tr!("主機 {host} 未連線", host = name)
-            }
-        };
-    }
-
-    /// Fold or unfold the sidebar group of the host at `idx`.
-    pub(crate) fn toggle_host_collapsed(&mut self, idx: usize) {
-        let Some(name) = self.host_name_at(idx).cloned() else {
-            return;
-        };
-        let keep = self.selected_id();
-        self.host_fold_explicit.insert(name.clone());
-        if !self.collapsed_hosts.remove(&name) {
-            self.collapsed_hosts.insert(name);
-        }
-        if let Some(pos) = keep.and_then(|id| self.session_ids().iter().position(|s| *s == id)) {
-            self.selected = pos;
-        }
-        self.clamp_selection();
-    }
-
-    /// Fold or unfold a project group in the multi-host HostTree sidebar.
-    pub(crate) fn toggle_project_collapsed(&mut self, key: &ProjectKey) {
-        let keep = self.selected_id();
-        if !self.collapsed_projects.remove(key) {
-            self.collapsed_projects.insert(key.clone());
-        }
-        if let Some(pos) = keep.and_then(|id| self.session_ids().iter().position(|s| *s == id)) {
-            self.selected = pos;
-        }
-        self.clamp_selection();
-    }
-
     /// Fold or unfold a logical project group in the multi-host Scope sidebar.
     pub(crate) fn toggle_logical_project_collapsed(&mut self, name: &str) {
         let keep = self.selected_id();
         if !self.collapsed_logical_projects.remove(name) {
             self.collapsed_logical_projects.insert(name.to_string());
-        }
-        if let Some(pos) = keep.and_then(|id| self.session_ids().iter().position(|s| *s == id)) {
-            self.selected = pos;
-        }
-        self.clamp_selection();
-    }
-
-    /// Toggle multi-host sidebar mode (`Scope` <-> `HostTree`) and persist to config.
-    pub(crate) fn toggle_sidebar_mode(&mut self) {
-        self.set_sidebar_mode(self.sidebar_mode.toggle());
-    }
-
-    /// Set multi-host sidebar mode (`Scope` or `HostTree`) and persist to config.
-    pub(crate) fn set_sidebar_mode(&mut self, mode: SidebarMode) {
-        if !self.has_multiple_hosts() {
-            self.status = tr!("單一主機模式不支援切換側欄顯示模式");
-            return;
-        }
-        self.sidebar_mode = mode;
-        self.sidebar_focus = None;
-        self.selected = 0;
-        self.clamp_selection();
-        let _ = ertangle_daemon::config::Config::set_tui_sidebar_mode(
-            &self.global_config_path,
-            mode.id(),
-        );
-        self.status = match mode {
-            SidebarMode::Scope => tr!("側欄模式：Scope (依專案／主機範圍顯示)"),
-            SidebarMode::HostTree => tr!("側欄模式：HostTree (依主機拓樸展開)"),
-        };
-    }
-
-    /// Fold or unfold a per-host sub-fold under Ended in the multi-host sidebar.
-    pub(crate) fn toggle_ended_host_collapsed(&mut self, idx: usize) {
-        let Some(name) = self.host_name_at(idx).cloned() else {
-            return;
-        };
-        let keep = self.selected_id();
-        if !self.collapsed_ended_hosts.remove(&name) {
-            self.collapsed_ended_hosts.insert(name);
         }
         if let Some(pos) = keep.and_then(|id| self.session_ids().iter().position(|s| *s == id)) {
             self.selected = pos;
@@ -1603,20 +1275,6 @@ impl App {
                 .filter(|s| !s.status.is_live())
                 .filter(|s| !self.scope_here || s.project_root() == self.home_project)
                 .count();
-        }
-        if self.sidebar_mode == SidebarMode::HostTree {
-            return self
-                .multi_host_hosts_ordered_all()
-                .into_iter()
-                .filter(|(_, name, _)| !self.collapsed_hosts.contains(*name))
-                .map(|(_, _, h)| {
-                    h.state
-                        .sessions
-                        .values()
-                        .filter(|s| !s.status.is_live())
-                        .count()
-                })
-                .sum();
         }
         let scope = self.effective_project_scope();
         self.multi_host_hosts_ordered()
@@ -1746,22 +1404,7 @@ impl App {
         if !self.has_multiple_hosts() {
             return (self.active_host.clone(), None);
         }
-        if self.sidebar_mode == SidebarMode::HostTree {
-            return match &self.sidebar_focus {
-                Some(SidebarFocus::HostHeader(i)) => (
-                    self.host_name_at(*i)
-                        .cloned()
-                        .unwrap_or_else(|| self.active_host.clone()),
-                    None,
-                ),
-                Some(SidebarFocus::ProjectHeader(key)) => {
-                    (key.host.clone(), Some(key.root.clone()))
-                }
-                _ => (self.selected_host(), None),
-            };
-        }
-
-        // Scope mode: the cursor's session host is deliberately ignored, so `n` prefers local.
+        // The cursor's session host is deliberately ignored, so `n` prefers local.
         let scope = self.effective_project_scope();
         let target_host = self
             .host_filter
@@ -1776,7 +1419,7 @@ impl App {
 
     /// Connected hosts in spawn order: `"local"` first, then by name.
     pub(crate) fn connected_hosts(&self) -> Vec<&String> {
-        self.multi_host_hosts_ordered_all()
+        self.multi_host_hosts_ordered()
             .into_iter()
             .filter(|(_, _, data)| data.status == crate::hosts::HostStatus::Connected)
             .map(|(_, name, _)| name)
@@ -2049,15 +1692,6 @@ impl App {
     }
 
     pub(crate) fn selected_host(&self) -> String {
-        match &self.sidebar_focus {
-            Some(SidebarFocus::HostHeader(i)) | Some(SidebarFocus::EndedHost(i)) => {
-                if let Some(name) = self.host_name_at(*i) {
-                    return name.clone();
-                }
-            }
-            Some(SidebarFocus::ProjectHeader(key)) => return key.host.clone(),
-            _ => {}
-        }
         let vis = self.visible_sessions();
         vis.get(self.selected)
             .map(|(h, _)| h.clone())
@@ -2113,13 +1747,6 @@ impl App {
         if !self.has_multiple_hosts() {
             return;
         }
-        if self.sidebar_mode == SidebarMode::HostTree {
-            self.sidebar_mode = SidebarMode::Scope;
-            let _ = ertangle_daemon::config::Config::set_tui_sidebar_mode(
-                &self.global_config_path,
-                self.sidebar_mode.id(),
-            );
-        }
         let mut names: Vec<String> = self.hosts.keys().cloned().collect();
         names.sort_by_key(|n| (n != "local", n.clone()));
         self.host_filter = match &self.host_filter {
@@ -2149,7 +1776,6 @@ impl App {
             }
             entry.status = status;
         }
-        self.auto_fold_host(host);
     }
 
     /// Record a failed connection attempt: the host shows the reason and retry time.
@@ -2159,7 +1785,6 @@ impl App {
             entry.next_retry = std::time::Instant::now().checked_add(retry_in);
             entry.status = crate::hosts::HostStatus::Reconnecting(error.to_string());
         }
-        self.auto_fold_host(host);
     }
 
     /// Register a temporary (in-memory) remote added from `:remotes`.
@@ -2167,7 +1792,6 @@ impl App {
         let mut host = HostData::remote(name, addr, true);
         host.token = token;
         self.hosts.insert(name.to_string(), host);
-        self.collapsed_hosts.insert(name.to_string());
         self.clamp_selection();
     }
 
@@ -2176,10 +1800,6 @@ impl App {
         if name == "local" || self.hosts.remove(name).is_none() {
             return;
         }
-        self.collapsed_hosts.remove(name);
-        self.collapsed_projects.retain(|k| k.host != name);
-        self.collapsed_ended_hosts.remove(name);
-        self.host_fold_explicit.remove(name);
         if self.host_filter.as_deref() == Some(name) {
             self.host_filter = None;
         }
@@ -2191,31 +1811,6 @@ impl App {
         if let Some(panel) = self.remotes_panel.as_mut() {
             panel.cursor = panel.cursor.min(count.saturating_sub(1));
         }
-    }
-
-    /// Fold offline remote hosts and unfold them once connected, unless the user folded or
-    /// unfolded that host by hand. The local host is never auto-folded.
-    pub(crate) fn auto_fold_host(&mut self, host: &str) {
-        if host == "local" || self.host_fold_explicit.contains(host) {
-            return;
-        }
-        let Some(entry) = self.hosts.get(host) else {
-            return;
-        };
-        let offline = entry.status != crate::hosts::HostStatus::Connected;
-        if offline == self.collapsed_hosts.contains(host) {
-            return;
-        }
-        let keep = self.selected_id();
-        if offline {
-            self.collapsed_hosts.insert(host.to_string());
-        } else {
-            self.collapsed_hosts.remove(host);
-        }
-        if let Some(pos) = keep.and_then(|id| self.session_ids().iter().position(|s| *s == id)) {
-            self.selected = pos;
-        }
-        self.clamp_selection();
     }
 
     pub(crate) fn apply_host_frame(&mut self, host: &str, frame: Frame) {
@@ -2613,7 +2208,6 @@ impl App {
             self.status = tr!("目前沒有待處理的提問或核准");
             return false;
         };
-        self.collapsed_hosts.remove(&target_host);
         let mut cross_project = false;
         let listed = self.is_listed_outside_scope(&target_host, &target_session);
         if let Some(root) = self
@@ -2621,15 +2215,10 @@ impl App {
             .and_then(|s| s.sessions.get(&target_session))
             .map(|s| s.project_root().to_string())
         {
-            self.collapsed_projects.remove(&ProjectKey {
-                host: target_host.clone(),
-                root: root.clone(),
-            });
             let logical = self.resolve_logical_project(&target_host, &root);
             self.collapsed_logical_projects.remove(&logical);
             if self.has_multiple_hosts() {
-                if self.sidebar_mode == SidebarMode::Scope
-                    && !listed
+                if !listed
                     && self
                         .effective_project_scope()
                         .as_ref()
@@ -2885,38 +2474,7 @@ impl App {
                         self.sidebar_focus = None;
                     }
                 }
-                SidebarFocus::EndedHost(i) => {
-                    if !self.has_multiple_hosts()
-                        || !self.show_ended
-                        || !self
-                            .sidebar_rows()
-                            .iter()
-                            .any(|r| matches!(r, SidebarRow::EndedHost(h) if *h == i))
-                    {
-                        self.sidebar_focus = None;
-                    }
-                }
                 SidebarFocus::ProjectSwitcher => {}
-                SidebarFocus::HostHeader(i) => {
-                    if !self.has_multiple_hosts()
-                        || !self
-                            .sidebar_rows()
-                            .iter()
-                            .any(|r| matches!(r, SidebarRow::Host(h) if *h == i))
-                    {
-                        self.sidebar_focus = None;
-                    }
-                }
-                SidebarFocus::ProjectHeader(key) => {
-                    if !self.has_multiple_hosts()
-                        || !self
-                            .sidebar_rows()
-                            .iter()
-                            .any(|r| matches!(r, SidebarRow::Project(k) if k == &key))
-                    {
-                        self.sidebar_focus = None;
-                    }
-                }
                 SidebarFocus::LogicalProjectHeader(name) => {
                     if !self.has_multiple_hosts()
                         || !self
@@ -2966,10 +2524,7 @@ impl App {
                             self.sidebar_focus = Some(SidebarFocus::EndedFold);
                         }
                     }
-                    Some(SidebarFocus::HostHeader(_))
-                    | Some(SidebarFocus::ProjectHeader(_))
-                    | Some(SidebarFocus::LogicalProjectHeader(_))
-                    | Some(SidebarFocus::EndedHost(_)) => self.sidebar_focus = None,
+                    Some(SidebarFocus::LogicalProjectHeader(_)) => self.sidebar_focus = None,
                     Some(SidebarFocus::EndedFold) => {
                         let live = self.live_visible_count();
                         if self.show_ended && n > live {
@@ -2992,10 +2547,7 @@ impl App {
                             self.sidebar_focus = Some(SidebarFocus::ProjectSwitcher);
                         }
                     }
-                    Some(SidebarFocus::HostHeader(_))
-                    | Some(SidebarFocus::ProjectHeader(_))
-                    | Some(SidebarFocus::LogicalProjectHeader(_))
-                    | Some(SidebarFocus::EndedHost(_)) => self.sidebar_focus = None,
+                    Some(SidebarFocus::LogicalProjectHeader(_)) => self.sidebar_focus = None,
                     Some(SidebarFocus::EndedFold) => {
                         let live = self.live_visible_count();
                         let last = if self.show_ended { live } else { n };
@@ -3027,9 +2579,7 @@ impl App {
                 (None, false) => None,
                 (Some(p), true) => rows.get(p + 1).cloned(),
                 (Some(0), false) => {
-                    if self.sidebar_mode == SidebarMode::Scope {
-                        self.sidebar_focus = Some(SidebarFocus::ProjectSwitcher);
-                    }
+                    self.sidebar_focus = Some(SidebarFocus::ProjectSwitcher);
                     None
                 }
                 (Some(p), false) => rows.get(p - 1).cloned(),
@@ -3074,13 +2624,10 @@ impl App {
                     );
                 }
             }
-            SidebarFocus::EndedHost(i) => self.toggle_ended_host_collapsed(i),
             SidebarFocus::ProjectSwitcher => {
                 self.sidebar_focus = None;
                 crate::menu::start_project_picker(self);
             }
-            SidebarFocus::HostHeader(i) => self.toggle_host_collapsed(i),
-            SidebarFocus::ProjectHeader(key) => self.toggle_project_collapsed(&key),
             SidebarFocus::LogicalProjectHeader(name) => {
                 self.toggle_logical_project_collapsed(&name);
             }
@@ -3120,13 +2667,6 @@ impl App {
     /// Scope the multi-host view to logical project `logical`, preserving `host_filter`
     /// unless `host_filter` does not contain `logical` (in which case `host_filter` is cleared).
     pub(crate) fn switch_to_logical_project(&mut self, logical: &str) {
-        if self.sidebar_mode == SidebarMode::HostTree {
-            self.sidebar_mode = SidebarMode::Scope;
-            let _ = ertangle_daemon::config::Config::set_tui_sidebar_mode(
-                &self.global_config_path,
-                self.sidebar_mode.id(),
-            );
-        }
         self.project_scope = Some(logical.to_string());
         self.scope_here = true;
         self.collapsed_logical_projects.remove(logical);
@@ -3297,30 +2837,9 @@ impl App {
     /// Collapse the currently focused sidebar item: if on `EndedFold` and expanded, collapse it.
     pub(crate) fn collapse_sidebar_focus(&mut self) {
         match self.sidebar_focus.clone() {
-            Some(SidebarFocus::HostHeader(i)) => {
-                let folded = self
-                    .host_name_at(i)
-                    .is_some_and(|h| self.collapsed_hosts.contains(h));
-                if !folded {
-                    self.toggle_host_collapsed(i);
-                }
-            }
-            Some(SidebarFocus::ProjectHeader(key)) => {
-                if !self.collapsed_projects.contains(&key) {
-                    self.toggle_project_collapsed(&key);
-                }
-            }
             Some(SidebarFocus::LogicalProjectHeader(name)) => {
                 if !self.collapsed_logical_projects.contains(&name) {
                     self.toggle_logical_project_collapsed(&name);
-                }
-            }
-            Some(SidebarFocus::EndedHost(i)) => {
-                let folded = self
-                    .host_name_at(i)
-                    .is_some_and(|h| self.collapsed_ended_hosts.contains(h));
-                if !folded {
-                    self.toggle_ended_host_collapsed(i);
                 }
             }
             Some(SidebarFocus::EndedFold) if self.show_ended => {
@@ -3934,13 +3453,6 @@ pub(crate) fn toggle_ended(app: &mut App, show: Option<bool>) {
 
 pub(crate) fn toggle_scope(app: &mut App, here: Option<bool>) {
     if app.has_multiple_hosts() {
-        if app.sidebar_mode == SidebarMode::HostTree {
-            app.sidebar_mode = SidebarMode::Scope;
-            let _ = ertangle_daemon::config::Config::set_tui_sidebar_mode(
-                &app.global_config_path,
-                app.sidebar_mode.id(),
-            );
-        }
         let target_here = here.unwrap_or(app.effective_project_scope().is_none());
         if target_here {
             let logical = app.home_logical_project();
@@ -4145,7 +3657,6 @@ pub(crate) struct RenderSnapshot {
     is_flow_list: bool,
     host_filter: Option<String>,
     project_scope: Option<String>,
-    sidebar_mode: SidebarMode,
     is_scope_here: bool,
     show_ended: bool,
     has_pending_banner: bool,
@@ -4168,7 +3679,6 @@ impl App {
             is_flow_list: self.flow_list,
             host_filter: self.host_filter.clone(),
             project_scope: self.project_scope.clone(),
-            sidebar_mode: self.sidebar_mode,
             is_scope_here: self.scope_here,
             show_ended: self.show_ended,
             has_pending_banner: !crate::draw::banner_permissions(self).is_empty()

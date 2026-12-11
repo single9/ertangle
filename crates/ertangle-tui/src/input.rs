@@ -202,10 +202,6 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
             app.cycle_host_filter();
             writer.set_active(&app.active_host);
         }
-        KeyCode::Char('S') if app.has_multiple_hosts() => {
-            app.toggle_sidebar_mode();
-            writer.set_active(&app.active_host);
-        }
         KeyCode::Tab => {
             app.selection = None;
             app.view = match app.view {

@@ -13,7 +13,6 @@
 ```toml
 [tui]
 layout = "two"                    # 預設版面配置："two" | "three" | "tabs" | "auto"
-sidebar_mode = "scope"            # 多主機側邊欄："scope" (專案 × 主機篩選) | "hosts" (Host → Project → Session 拓撲)
 theme = "amber"                   # 僅限全域設定：TUI 主題預設或自訂主題名稱 (見下方「TUI 主題」)
 notify = ["bell", "command"]      # 通知方式："bell" | "osc9" | "command"
 notify_command = "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\""
@@ -237,7 +236,7 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 
 - 在 TUI 的 `:remotes` 按 `a` 新增遠端：`Enter` 只在本次執行有效，`Ctrl+S` 寫入全域 `config.toml`；按 `x` 移除已儲存的遠端。
 - 貼上的 token 會存成 `~/.config/ertangle/tokens/<name>.token` (權限 0600)，設定檔只記錄 `token_file` 路徑。
-- 多主機側邊欄按 `S` 或執行 `:sidebar [scope|hosts]` 切換：**Scope** (預設) 套用專案 × 主機篩選，跨主機聚合同一個邏輯專案 (依 `project_map`，找不到時改用目錄名稱)；**Host Tree** 顯示完整的 `Host → Project → Session` (含離線主機)。以 `H` 或 `:host <target|all>` 篩選主機。
+- 多主機側邊欄套用專案 × 主機篩選，跨主機聚合同一個邏輯專案 (依 `project_map`，找不到時改用目錄名稱)。以 `H` 或 `:host <target|all>` 篩選主機。
 
 | `[remotes.<name>]` 欄位 | 預設值 | 說明 |
 | --- | --- | --- |

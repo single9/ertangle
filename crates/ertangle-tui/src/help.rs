@@ -84,7 +84,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
             ("U", tr_noop!("展開／摺疊長訊息與 shell 輸出 (預設摺疊)")),
             ("↑ / ↓", tr_noop!("(輸入 prompt 或命令時)回顧歷史輸入")),
             ("P", tr_noop!("只看本專案／顯示全部專案 (session、Bus、任務)")),
-            ("H / S", tr_noop!("(多主機)循環篩選主機／切換側欄模式 (Scope／HostTree)")),
+            ("H", tr_noop!("(多主機)循環篩選主機")),
             ("E", tr_noop!("展開／摺疊側欄底部「已結束」群組")),
             (
                 "Shift-Enter / Ctrl-J",

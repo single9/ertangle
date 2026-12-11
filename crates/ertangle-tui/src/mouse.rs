@@ -167,13 +167,6 @@ pub(crate) fn handle_mouse(
             }
             if let Some((_, hname)) = app.header_host_areas.iter().find(|(r, _)| r.contains(pos)) {
                 let target = hname.clone();
-                if app.sidebar_mode == crate::app::SidebarMode::HostTree {
-                    app.sidebar_mode = crate::app::SidebarMode::Scope;
-                    let _ = ertangle_daemon::config::Config::set_tui_sidebar_mode(
-                        &app.global_config_path,
-                        app.sidebar_mode.id(),
-                    );
-                }
                 app.host_filter = if app.host_filter.as_deref() == Some(target.as_str()) {
                     None
                 } else {
@@ -342,7 +335,7 @@ pub(crate) fn handle_mouse(
 }
 
 /// Modes that edit text in the input box (clicking moves the cursor, dragging selects for copy).
-/// Click on row `idx` of the host-grouped sidebar: a host header gets the cursor (a second
+/// Click on row `idx` of the grouped sidebar: a project header gets the cursor (a second
 /// click folds/unfolds it), a session is selected, the ended fold header toggles.
 fn click_grouped_row(app: &mut App, writer: &mut HostRouter, idx: usize) -> Result<()> {
     let Some(row) = app.sidebar_rows().get(idx).cloned() else {
@@ -353,20 +346,6 @@ fn click_grouped_row(app: &mut App, writer: &mut HostRouter, idx: usize) -> Resu
             crate::app::toggle_ended(app, None);
             return Ok(());
         }
-        crate::app::SidebarRow::Host(i) => {
-            if app.sidebar_focus == Some(crate::app::SidebarFocus::HostHeader(i)) {
-                app.toggle_host_collapsed(i);
-            }
-            app.focus_sidebar_row(&row);
-        }
-        crate::app::SidebarRow::Project(ref key) => {
-            if app.sidebar_focus.as_ref()
-                == Some(&crate::app::SidebarFocus::ProjectHeader(key.clone()))
-            {
-                app.toggle_project_collapsed(key);
-            }
-            app.focus_sidebar_row(&row);
-        }
         crate::app::SidebarRow::LogicalProject(ref name) => {
             if app.sidebar_focus.as_ref()
                 == Some(&crate::app::SidebarFocus::LogicalProjectHeader(
@@ -374,12 +353,6 @@ fn click_grouped_row(app: &mut App, writer: &mut HostRouter, idx: usize) -> Resu
                 ))
             {
                 app.toggle_logical_project_collapsed(name);
-            }
-            app.focus_sidebar_row(&row);
-        }
-        crate::app::SidebarRow::EndedHost(i) => {
-            if app.sidebar_focus == Some(crate::app::SidebarFocus::EndedHost(i)) {
-                app.toggle_ended_host_collapsed(i);
             }
             app.focus_sidebar_row(&row);
         }

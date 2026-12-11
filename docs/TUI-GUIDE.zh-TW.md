@@ -21,13 +21,9 @@
 
 ---
 
-## 多主機側邊欄：Scope 與 Host Tree
+## 多主機側邊欄
 
-連線兩台以上主機時，左側側邊欄提供兩種互補檢視，可按 `S` 或執行 `:sidebar [scope|hosts]` 切換，選擇會儲存在 `[tui].sidebar_mode` (詳見 [CONFIG.zh-TW.md](CONFIG.zh-TW.md#設定檔-configtoml))。
-
-### Scope 模式 (預設)
-
-Scope 模式以頂部 `Scope` 方塊的正交 `(專案 × 主機)` 選擇器篩選側邊欄：
+連線兩台以上主機時，左側側邊欄以頂部 `Scope` 方塊的正交 `(專案 × 主機)` 選擇器篩選側邊欄：
 
 - **`p`**：開啟邏輯專案選擇器 (`全部專案` 加上跨主機聚合的邏輯專案)；選取後會將側邊欄縮小至該專案 (跨主機)。
 - **`P`**：在目前專案與全部專案之間切換，並保留主機篩選條件。
@@ -39,14 +35,10 @@ Scope 模式以頂部 `Scope` 方塊的正交 `(專案 × 主機)` 選擇器篩�
 - 選取全部專案時，session 會依邏輯專案分組並涵蓋相符的主機，遠端 session 右側會標註青色 `@host`。
 - 在其他主機建立的 worker (`專案@host`、`@host`、scratch) 會列在建立它的本機 session 底下，並沿用父 session 的專案範圍。該主機未連線時，改顯示一列淡色的 `標籤@host`：無法查看內容，但仍可終止。
 - 反向的情況 (其他主機在這台主機建立的 session)：執行中時不受專案範圍限制，一律列出，右側標註建立者的 `@host` (該列已有 `@host` 標籤時除外)。
-- 離線或沒有 session 的主機不會出現在左側清單，仍可在 Header、`:remotes` 與 Host Tree 模式中看到。
+- 離線或沒有 session 的主機不會出現在左側清單，仍可在 Header 與 `:remotes` 中看到。
 - `Ended (N)` 也套用相同的 `(專案 × 主機)` 範圍。
 
-### Host Tree 模式
-
-按 `S` 或執行 `:sidebar hosts` 可切換為完整的 `Host → Project → Session` 拓撲，並忽略 `(專案 × 主機)` 篩選。此模式會隱藏 `Scope` 方塊，同時列出離線主機與各主機的 `Ended (N)` 子摺疊。執行 `:sidebar scope` (或再按一次 `S`) 可回到 Scope 模式，並還原先前的篩選條件。
-
-無論哪種模式，Header 左側的專案徽章都會反映目前 Scope；Host Tree 模式下顯示 `全部主機`。
+Header 左側的專案徽章會反映目前 Scope。
 
 ---
 
@@ -129,11 +121,11 @@ Scope 模式以頂部 `Scope` 方塊的正交 `(專案 × 主機)` 選擇器篩�
 | `Space` | 開啟 **Which-key 選單** (`s` Session、`g` Git、`v` 視圖、`m` 訊息、`?` 說明) |
 | `:` 或 `/` | 開啟**命令列** (支援 `Tab` 自動完成) |
 | `!` | 進入 **Shell 指令模式** (直接在所選 Session 的工作區執行 Shell 指令 `!<cmd>`) |
-| `n` | 建立新 Session (選擇 Agent、模型、輸入提示詞；支援 `Ctrl-R` 角色、`Ctrl-T` Worktree、`Ctrl-F` 推理深度；在專案標頭上按 `n` 可直接在該主機以專案根目錄為 `cwd` 建立，或在主機存根上使用 `[remotes.<name>].default_cwd` 或已知遠端工作目錄；Host Tree 模式下在 `Host` 或 `Project` 標頭上按 `n` 會以該主機或根目錄為目標) |
+| `n` | 建立新 Session (選擇 Agent、模型、輸入提示詞；支援 `Ctrl-R` 角色、`Ctrl-T` Worktree、`Ctrl-F` 推理深度；在專案標頭上按 `n` 可直接在該主機以專案根目錄為 `cwd` 建立，或在主機存根上使用 `[remotes.<name>].default_cwd` 或已知遠端工作目錄) |
 | `i` / `Enter` | 聚焦輸入框以送出提示詞 (支援 `@peer` 與 `#channel` 路由) |
-| `j` / `k` 或 `↑` / `↓` | 在左側欄選取專案切換器 (`Project`)、專案標頭與主機存根 (Host Tree 模式)、Session (`Sessions`) 與已結束摺疊區 (`Ended`) 及各主機子摺疊；移動游標不會改變 `Scope` 篩選；在 Diff 移動游標列；在 Tasks 視圖選取任務 |
+| `j` / `k` 或 `↑` / `↓` | 在左側欄選取專案切換器 (`Project`)、專案標頭、Session (`Sessions`) 與已結束摺疊區 (`Ended`)；移動游標不會改變 `Scope` 篩選；在 Diff 移動游標列；在 Tasks 視圖選取任務 |
 | `p` (或點擊 `Project (N)`) | 開啟寬版支援滑鼠的**專案選擇器 (Project Picker)** 浮層 (含全部專案與跨所有已連線主機的活躍優先、依最近使用排序專案清單，遠端專案標註 `@host`，採顯示寬度對齊與樣式標記列、活躍/總數計數、搜尋過濾、捲軸、點擊切換、滾輪捲動、按 `Ctrl-D` / `Delete` 移除無活躍 Session 的本機專案至 `[tui].hidden_projects`、點擊外部關閉；`Ctrl-B` 與 `:project open` 僅支援本機)。多主機 Scope 模式下選取邏輯專案會設定 `Scope` 的專案範圍 (跨主機)。若未帶 `--project` 從未知目錄啟動，會先彈出確認提示詢問是否開啟該目錄或改選其他專案 (若為 `$HOME` 或系統根目錄會顯示警告) |
-| `l` / `→` / `h` / `←` / `Space` | 在側邊欄展開 (`l` / `→`) 或收合 (`h` / `←`) 專案群組標頭、主機存根 (Host Tree 模式；離線遠端預設自動收合，除非手動切換過)、已結束摺疊區 (`▸ Ended (N)`) 或各主機已結束子摺疊 (`Space` 為切換) |
+| `l` / `→` / `h` / `←` / `Space` | 在側邊欄展開 (`l` / `→`) 或收合 (`h` / `←`) 專案群組標頭或已結束摺疊區 (`▸ Ended (N)`) (`Space` 為切換) |
 | `w` | 跨專案與跨已連線主機跳轉至下一個待處理的核准請求或提問 (`⏸N` 徽章；若目標位於其他專案或主機，會自動切換主機並將 `here` 範圍放寬為 `all`) |
 | `[` / `]` | 跳至上一個 / 下一個 Session |
 | `Ctrl-K` | **任意跳轉 (Jump-Anywhere)**：模糊搜尋並跳至任意 Session |
@@ -167,8 +159,7 @@ Scope 模式以頂部 `Scope` 方塊的正交 `(專案 × 主機)` 選擇器篩�
 | `PgUp` / `PgDn` | 向上 / 向下捲動對話紀錄 (會暫停自動捲動) |
 | `Home` / `End` | 跳至頂端 / 跳至底端並恢復自動追蹤 (`▼ follow`) |
 | `P` | 切換專案檢視範圍：僅目前專案 (`here`) ↔ 全部專案 (`all`)。多主機 Scope 模式會切換 `Scope` 的專案範圍並保留主機篩選條件；其他專案或主機有待處理項目時會顯示 `⏸N` 徽章 |
-| `H` | (多主機) 循環切換主機篩選：全部主機 → 本機 → 各遠端 → 全部主機；必要時會從 Host Tree 切回 Scope 並套用 |
-| `S` | (多主機) 在 **Scope** 與 **Host Tree** 模式間切換側邊欄 (儲存於 `[tui].sidebar_mode`；亦可執行 `:sidebar [scope|hosts]`) |
+| `H` | (多主機) 循環切換主機篩選：全部主機 → 本機 → 各遠端 → 全部主機 |
 
 ### 提示詞輸入與佇列
 
@@ -241,7 +232,6 @@ Scope 模式以頂部 `Scope` 方塊的正交 `(專案 × 主機)` 選擇器篩�
 - `:task <title>` / `:tasks` — 建立任務 / 切換至任務看板視圖
 - `:task-status <todo|doing|blocked|review|done>` — 更新所選任務狀態
 - `:host <target|all>` — 在多主機模式下依主機過濾 Session
-- `:sidebar [scope|hosts]` — 在多主機模式下切換側邊欄為 Scope (正交的專案 × 主機篩選) 或 Host Tree (`Host → Project → Session` 拓撲)；不帶參數會直接切換，選擇儲存於 `[tui].sidebar_mode`
 - `:remote` — 顯示遠端連線資訊、Tailscale IP 與 Web 版網址
 - `:notify on|off|test` — 切換桌面通知或發送測試通知
 - `:skill install|uninstall [targets...]` — 安裝或移除內嵌的 `ertangle-ade` 技能 (`claude`、`agents`、`codex`、`opencode`、`all`；省略目標時會開啟自動偵測選擇器)

@@ -3742,34 +3742,6 @@ msgstr "Failed to apply theme: {e}"
 msgid "專案 {name}：Enter 摺疊/展開 · n 在此專案啟動"
 msgstr "Project {name}: Enter fold/unfold · n spawn here"
 
-#: crates/ertangle-tui/src/app.rs
-msgid "專案 {name} @{host}：Enter 摺疊/展開 · n 在此專案啟動"
-msgstr "Project {name} @{host}: Enter fold/unfold · n spawn here"
-
-#: crates/ertangle-tui/src/app.rs
-msgid "主機 {host}：Enter 摺疊/展開 · n 在此主機啟動"
-msgstr "Host {host}: Enter fold/unfold · n spawn here"
-
-#: crates/ertangle-tui/src/app.rs
-msgid "主機 {host} 離線：{err}"
-msgstr "Host {host} offline: {err}"
-
-#: crates/ertangle-tui/src/app.rs
-msgid "主機 {host} 未連線"
-msgstr "Host {host} not connected"
-
-#: crates/ertangle-tui/src/app.rs
-msgid "單一主機模式不支援切換側欄顯示模式"
-msgstr "Sidebar mode toggle is only available in multi-host mode"
-
-#: crates/ertangle-tui/src/app.rs
-msgid "側欄模式：Scope (依專案／主機範圍顯示)"
-msgstr "Sidebar mode: Scope (filter by project / host)"
-
-#: crates/ertangle-tui/src/app.rs
-msgid "側欄模式：HostTree (依主機拓樸展開)"
-msgstr "Sidebar mode: HostTree (expand by host topology)"
-
 #: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/mouse.rs
 msgid "主機篩選：{h}"
 msgstr "Host filter: {h}"
@@ -4205,10 +4177,6 @@ msgid "[here|all]  只看本專案／顯示全部專案 (session、Bus、任務)
 msgstr "[here|all]  Show this project only / all projects (sessions, Bus, tasks)"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "[scope|hosts]  切換多主機側欄模式 (Scope／HostTree)"
-msgstr "[scope|hosts]  Switch multi-host sidebar mode (Scope / HostTree)"
-
-#: crates/ertangle-tui/src/commands.rs
 msgid "[here|all|browse|open <路徑>]  切換專案範圍或開啟專案 (browse 瀏覽資料夾；open 省略路徑開專案清單)"
 msgstr "[here|all|browse|open <path>]  Switch project scope or open a project (browse = folder browser; open without a path = project list)"
 
@@ -4359,10 +4327,6 @@ msgstr "Transcript: rendered Markdown"
 #: crates/ertangle-tui/src/commands.rs
 msgid "用法：:scope [here|all]"
 msgstr "Usage: :scope [here|all]"
-
-#: crates/ertangle-tui/src/commands.rs
-msgid "用法：:sidebar [scope|hosts]"
-msgstr "Usage: :sidebar [scope|hosts]"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "ertangle：測試通知"
@@ -5105,10 +5069,6 @@ msgid "剩{pct}%"
 msgstr "{pct}% left"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "全部主機"
-msgstr "All Hosts"
-
-#: crates/ertangle-tui/src/draw.rs
 msgid "  bus:{n} 未讀"
 msgstr "  bus:{n} unread"
 
@@ -5153,10 +5113,6 @@ msgid "已結束 ({n})"
 msgstr "Ended ({n})"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " Hosts "
-msgstr " Hosts "
-
-#: crates/ertangle-tui/src/draw.rs
 msgid " Sessions · 全部 "
 msgstr " Sessions · all "
 
@@ -5167,10 +5123,6 @@ msgstr " Sessions "
 #: crates/ertangle-tui/src/draw.rs
 msgid " E 摺疊 "
 msgstr " E fold "
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "(離線)"
-msgstr "(offline)"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "思考中"
@@ -5581,8 +5533,8 @@ msgid "只看本專案／顯示全部專案 (session、Bus、任務)"
 msgstr "Show this project only / all projects (sessions, Bus, tasks)"
 
 #: crates/ertangle-tui/src/help.rs
-msgid "(多主機)循環篩選主機／切換側欄模式 (Scope／HostTree)"
-msgstr "(Multi-host) Cycle host filter / toggle sidebar mode (Scope / HostTree)"
+msgid "(多主機)循環篩選主機"
+msgstr "(Multi-host) Cycle the host filter"
 
 #: crates/ertangle-tui/src/help.rs
 msgid "展開／摺疊側欄底部「已結束」群組"
@@ -7573,6 +7525,45 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "專案 {name} @{host}：Enter 摺疊/展開 · n 在此專案啟動"
+#~ msgstr "Project {name} @{host}: Enter fold/unfold · n spawn here"
+
+#~ msgid "主機 {host}：Enter 摺疊/展開 · n 在此主機啟動"
+#~ msgstr "Host {host}: Enter fold/unfold · n spawn here"
+
+#~ msgid "主機 {host} 離線：{err}"
+#~ msgstr "Host {host} offline: {err}"
+
+#~ msgid "主機 {host} 未連線"
+#~ msgstr "Host {host} not connected"
+
+#~ msgid "單一主機模式不支援切換側欄顯示模式"
+#~ msgstr "Sidebar mode toggle is only available in multi-host mode"
+
+#~ msgid "側欄模式：Scope (依專案／主機範圍顯示)"
+#~ msgstr "Sidebar mode: Scope (filter by project / host)"
+
+#~ msgid "側欄模式：HostTree (依主機拓樸展開)"
+#~ msgstr "Sidebar mode: HostTree (expand by host topology)"
+
+#~ msgid "[scope|hosts]  切換多主機側欄模式 (Scope／HostTree)"
+#~ msgstr "[scope|hosts]  Switch multi-host sidebar mode (Scope / HostTree)"
+
+#~ msgid "用法：:sidebar [scope|hosts]"
+#~ msgstr "Usage: :sidebar [scope|hosts]"
+
+#~ msgid "全部主機"
+#~ msgstr "All Hosts"
+
+#~ msgid " Hosts "
+#~ msgstr " Hosts "
+
+#~ msgid "(離線)"
+#~ msgstr "(offline)"
+
+#~ msgid "(多主機)循環篩選主機／切換側欄模式 (Scope／HostTree)"
+#~ msgstr "(Multi-host) Cycle host filter / toggle sidebar mode (Scope / HostTree)"
 
 #~ msgid "連續多次等待逾時且無新訊息；請結束回合進入 Idle，待對方送出訊息時 daemon 會自動喚醒 (0 token 成本)"
 #~ msgstr "Multiple consecutive wait timeouts with no new messages; end your turn (Idle) so the daemon wakes you automatically when a peer sends a message (0 token cost)"

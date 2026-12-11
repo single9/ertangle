@@ -13,7 +13,6 @@ Configuration reference for `config.toml`, `policy.toml`, environment variables,
 ```toml
 [tui]
 layout = "two"                    # Default layout: "two" | "three" | "tabs" | "auto"
-sidebar_mode = "scope"            # Multi-host sidebar: "scope" (project × host filter) | "hosts" (Host → Project → Session tree)
 theme = "amber"                   # Global only: TUI theme preset or custom theme name (see "TUI Theme")
 notify = ["bell", "command"]      # Notification methods: "bell" | "osc9" | "command"
 notify_command = "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\""
@@ -237,7 +236,7 @@ Configure `[remotes.<name>]` in the global `config.toml`, or run `ertangle --rem
 
 - In TUI `:remotes`, press `a` to add a remote: `Enter` keeps it for this run only, `Ctrl+S` writes it to the global `config.toml`. Press `x` to remove a saved remote.
 - A pasted token is stored in `~/.config/ertangle/tokens/<name>.token` (mode 0600); the config records only the `token_file` path.
-- Press `S` or run `:sidebar [scope|hosts]` to switch the multi-host sidebar: **Scope** (default) applies a project × host filter and groups the same logical project across hosts (via `project_map`, falling back to the directory name); **Host Tree** shows the full `Host → Project → Session` tree (including offline hosts). Filter hosts with `H` or `:host <target|all>`.
+- The multi-host sidebar applies a project × host filter and groups the same logical project across hosts (via `project_map`, falling back to the directory name). Filter hosts with `H` or `:host <target|all>`.
 
 | `[remotes.<name>]` key | Default | Meaning |
 | --- | --- | --- |

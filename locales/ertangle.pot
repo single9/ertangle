@@ -3671,36 +3671,8 @@ msgstr ""
 msgid "套用主題失敗：{e}"
 msgstr ""
 
-#: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/app.rs
+#: crates/ertangle-tui/src/app.rs
 msgid "專案 {name}：Enter 摺疊/展開 · n 在此專案啟動"
-msgstr ""
-
-#: crates/ertangle-tui/src/app.rs
-msgid "專案 {name} @{host}：Enter 摺疊/展開 · n 在此專案啟動"
-msgstr ""
-
-#: crates/ertangle-tui/src/app.rs
-msgid "主機 {host}：Enter 摺疊/展開 · n 在此主機啟動"
-msgstr ""
-
-#: crates/ertangle-tui/src/app.rs
-msgid "主機 {host} 離線：{err}"
-msgstr ""
-
-#: crates/ertangle-tui/src/app.rs
-msgid "主機 {host} 未連線"
-msgstr ""
-
-#: crates/ertangle-tui/src/app.rs
-msgid "單一主機模式不支援切換側欄顯示模式"
-msgstr ""
-
-#: crates/ertangle-tui/src/app.rs
-msgid "側欄模式：Scope (依專案／主機範圍顯示)"
-msgstr ""
-
-#: crates/ertangle-tui/src/app.rs
-msgid "側欄模式：HostTree (依主機拓樸展開)"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/mouse.rs
@@ -4136,10 +4108,6 @@ msgid "[here|all]  只看本專案／顯示全部專案 (session、Bus、任務)
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "[scope|hosts]  切換多主機側欄模式 (Scope／HostTree)"
-msgstr ""
-
-#: crates/ertangle-tui/src/commands.rs
 msgid "[here|all|browse|open <路徑>]  切換專案範圍或開啟專案 (browse 瀏覽資料夾；open 省略路徑開專案清單)"
 msgstr ""
 
@@ -4289,10 +4257,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "用法：:scope [here|all]"
-msgstr ""
-
-#: crates/ertangle-tui/src/commands.rs
-msgid "用法：:sidebar [scope|hosts]"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -5036,10 +5000,6 @@ msgid "剩{pct}%"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "全部主機"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
 msgid "  bus:{n} 未讀"
 msgstr ""
 
@@ -5083,10 +5043,6 @@ msgstr ""
 msgid "已結束 ({n})"
 msgstr ""
 
-#: crates/ertangle-tui/src/draw.rs
-msgid " Hosts "
-msgstr ""
-
 #: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs
 msgid " Sessions · 全部 "
 msgstr ""
@@ -5097,10 +5053,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " E 摺疊 "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "(離線)"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5512,7 +5464,7 @@ msgid "只看本專案／顯示全部專案 (session、Bus、任務)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "(多主機)循環篩選主機／切換側欄模式 (Scope／HostTree)"
+msgid "(多主機)循環篩選主機"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs

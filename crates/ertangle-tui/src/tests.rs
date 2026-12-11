@@ -3437,92 +3437,6 @@ fn scope_here_only_filters_local_host_sessions() {
 }
 
 #[test]
-fn grouped_sidebar_navigates_and_folds_project_headers() {
-    use crate::app::{ProjectKey, SidebarFocus, SidebarMode, SidebarRow};
-    let mut app = two_host_app();
-    app.sidebar_mode = SidebarMode::HostTree;
-    let local_key = ProjectKey {
-        host: "local".into(),
-        root: "/work/app".into(),
-    };
-    let remote_key = ProjectKey {
-        host: "remote_box".into(),
-        root: "/remote/proj".into(),
-    };
-    assert_eq!(
-        app.sidebar_rows(),
-        vec![
-            SidebarRow::Host(0),
-            SidebarRow::Project(local_key.clone()),
-            SidebarRow::Session(0),
-            SidebarRow::Host(1),
-            SidebarRow::Project(remote_key.clone()),
-            SidebarRow::Session(1),
-        ]
-    );
-    // From the first session, k lands on the local project header, then on the host header.
-    app.move_selection(-1);
-    assert_eq!(
-        app.sidebar_focus,
-        Some(SidebarFocus::ProjectHeader(local_key.clone()))
-    );
-    app.move_selection(-1);
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::HostHeader(0)));
-    // j walks host header -> project header -> session -> remote host header -> remote project header.
-    app.move_selection(4);
-    assert_eq!(
-        app.sidebar_focus,
-        Some(SidebarFocus::ProjectHeader(remote_key.clone()))
-    );
-    assert_eq!(app.selected_host(), "remote_box");
-
-    // Enter folds the remote project; its sessions disappear but the header stays selectable.
-    app.activate_sidebar_focus();
-    assert!(app.collapsed_projects.contains(&remote_key));
-    assert_eq!(app.visible_sessions().len(), 1);
-    assert_eq!(
-        app.sidebar_rows(),
-        vec![
-            SidebarRow::Host(0),
-            SidebarRow::Project(local_key),
-            SidebarRow::Session(0),
-            SidebarRow::Host(1),
-            SidebarRow::Project(remote_key.clone()),
-        ]
-    );
-    let buf = render(&mut app);
-    assert!(!buf.contains("remote_api"));
-    // Enter again unfolds it.
-    app.activate_sidebar_focus();
-    assert!(app.collapsed_projects.is_empty());
-    assert_eq!(app.visible_sessions().len(), 2);
-}
-
-#[test]
-fn offline_host_header_shows_last_error_on_hover() {
-    let mut app = two_host_app();
-    app.sidebar_mode = crate::app::SidebarMode::HostTree;
-    app.hosts
-        .insert("zz_off".into(), crate::app::HostData::new("zz_off"));
-    app.set_host_status(
-        "zz_off",
-        crate::hosts::HostStatus::Reconnecting("connection refused".into()),
-    );
-    let buf = render(&mut app);
-    assert!(buf.contains("◌ zz_off"), "offline header: {buf}");
-    app.move_selection(4);
-    assert_eq!(
-        app.sidebar_focus,
-        Some(crate::app::SidebarFocus::HostHeader(2))
-    );
-    assert!(
-        app.status.contains("connection refused"),
-        "status: {}",
-        app.status
-    );
-}
-
-#[test]
 fn scope_mode_spawn_ignores_cursor_host_and_prefers_local() {
     let mut app = two_host_app();
     app.scope_here = false;
@@ -3649,19 +3563,6 @@ fn spawn_picker_picks_host_before_agent_and_spawns_there() {
 }
 
 #[test]
-fn spawn_picker_host_stage_keeps_project_header_target() {
-    let mut app = two_host_app();
-    app.sidebar_mode = crate::app::SidebarMode::HostTree;
-    app.move_selection(2);
-    let (mut w, _peer) = pair_writer();
-    crate::menu::start_spawn_picker(&mut app);
-    assert_eq!(app.picker.as_ref().unwrap().cursor, 1);
-    key(&mut app, &mut w, KeyCode::Enter);
-    assert_eq!(app.spawn_host.as_deref(), Some("remote_box"));
-    assert_eq!(app.spawn_cwd.as_deref(), Some("/remote/proj"));
-}
-
-#[test]
 fn spawn_picker_skips_host_stage_for_single_host_and_handoff() {
     let mut app = sample_app(&["x"]);
     let (mut w, _peer) = pair_writer();
@@ -3690,60 +3591,6 @@ fn read_spawn(reader: &mut impl std::io::BufRead) -> ertangle_protocol::SpawnReq
         Request::Spawn(spawn) => spawn,
         other => panic!("unexpected req: {other:?}"),
     }
-}
-
-#[test]
-fn remote_spawn_never_sends_local_home_project_as_cwd() {
-    let (local_w, _local_r) = std::os::unix::net::UnixStream::pair().unwrap();
-    let (remote_w, remote_r) = std::os::unix::net::UnixStream::pair().unwrap();
-    let mut router = crate::hosts::HostRouter::single(ertangle_daemon::ConnStream::Unix(local_w));
-    router.set_writer("remote_box", ertangle_daemon::ConnStream::Unix(remote_w));
-    let mut reader = std::io::BufReader::new(remote_r);
-    let mut app = two_host_app();
-    app.sidebar_mode = crate::app::SidebarMode::HostTree;
-    router.update_from_app(&app);
-
-    // `n` on the remote project header pins the spawn to that host and project root cwd.
-    app.move_selection(2);
-    assert_eq!(
-        app.sidebar_focus,
-        Some(crate::app::SidebarFocus::ProjectHeader(
-            crate::app::ProjectKey {
-                host: "remote_box".into(),
-                root: "/remote/proj".into(),
-            }
-        ))
-    );
-    crate::menu::start_spawn_picker(&mut app);
-    assert_eq!(app.spawn_host.as_deref(), Some("remote_box"));
-    let title = crate::draw::spawn_title(&app, 200);
-    assert!(title.contains("@remote_box"), "{title}");
-    crate::commands::submit_spawn(&mut app, &mut router, "claude hi").unwrap();
-    let spawn = read_spawn(&mut reader);
-    assert_eq!(spawn.cwd.as_deref(), Some("/remote/proj"));
-    assert_eq!(app.spawn_host, None);
-
-    // Selected remote session: its cwd is used.
-    app.move_selection(1);
-    app.mode = Mode::Normal;
-    crate::menu::start_spawn_picker(&mut app);
-    crate::commands::submit_spawn(&mut app, &mut router, "claude hi").unwrap();
-    assert_eq!(
-        read_spawn(&mut reader).cwd.as_deref(),
-        Some("/remote/proj/sub")
-    );
-
-    // `default_cwd` wins; `--cwd` overrides everything.
-    app.remote_default_cwds
-        .insert("remote_box".into(), "/srv/work".into());
-    crate::menu::start_spawn_picker(&mut app);
-    crate::commands::submit_spawn(&mut app, &mut router, "claude hi").unwrap();
-    assert_eq!(read_spawn(&mut reader).cwd.as_deref(), Some("/srv/work"));
-    crate::menu::start_spawn_picker(&mut app);
-    crate::commands::submit_spawn(&mut app, &mut router, "--cwd /opt/x claude hi").unwrap();
-    let spawn = read_spawn(&mut reader);
-    assert_eq!(spawn.cwd.as_deref(), Some("/opt/x"));
-    assert_eq!(spawn.prompt.as_deref(), Some("hi"));
 }
 
 #[test]
@@ -10883,27 +10730,6 @@ fn t147_home_or_system_dir_detection() {
 }
 
 #[test]
-fn offline_remote_auto_collapses_until_user_toggles() {
-    use crate::hosts::HostStatus;
-    let mut app = two_host_app();
-    app.collapsed_hosts.clear();
-    app.set_host_status("remote_box", HostStatus::Reconnecting("refused".into()));
-    assert!(app.collapsed_hosts.contains("remote_box"));
-    assert_eq!(app.visible_sessions().len(), 1);
-    app.set_host_status("remote_box", HostStatus::Connected);
-    assert!(!app.collapsed_hosts.contains("remote_box"));
-    // The local host never auto-collapses.
-    app.set_host_status("local", HostStatus::Reconnecting("gone".into()));
-    assert!(!app.collapsed_hosts.contains("local"));
-
-    // An explicit unfold survives the host going offline.
-    app.toggle_host_collapsed(1);
-    app.toggle_host_collapsed(1);
-    app.set_host_status("remote_box", HostStatus::Disconnected);
-    assert!(!app.collapsed_hosts.contains("remote_box"));
-}
-
-#[test]
 fn connect_failure_records_reason_and_retry_time() {
     let mut app = two_host_app();
     app.set_host_error(
@@ -11080,7 +10906,6 @@ fn remotes_panel_adds_temporary_remote_with_validation() {
     );
     let gpu = &app.hosts["gpu"];
     assert_eq!(gpu.addr.as_deref(), Some("10.0.0.9:7420"));
-    assert!(app.collapsed_hosts.contains("gpu"));
     assert!(app.remotes_panel.as_ref().is_some_and(|p| p.form.is_none()));
 }
 
@@ -11271,9 +11096,7 @@ fn multi_host_pending_banner_badge_and_status_prefix() {
         .status = SessionStatus::Idle;
     assert_eq!(crate::status_prefix(&app), "");
 
-    // Add a pending permission and a pending question on collapsed remote_box (HostTree mode).
-    app.sidebar_mode = crate::app::SidebarMode::HostTree;
-    app.collapsed_hosts.insert("remote_box".into());
+    // Add a pending permission and a pending question on remote_box.
     {
         let remote = app.hosts.get_mut("remote_box").unwrap();
         remote.state.pending_permissions.insert(
@@ -11302,14 +11125,10 @@ fn multi_host_pending_banner_badge_and_status_prefix() {
         buf.contains("[remote_box] remote_api"),
         "top banner should prefix [remote_box]: {buf}"
     );
-    assert!(
-        buf.contains("▸ ● remote_box (1) ⏸2"),
-        "collapsed host header should show ⏸2 badge: {buf}"
-    );
 }
 
 #[test]
-fn w_cycles_across_hosts_expands_collapsed_and_clears_filter() {
+fn w_cycles_across_hosts_and_clears_filter() {
     let mut app = two_host_app();
     // Add pending permission on local and pending question on collapsed, filtered remote_box.
     app.state.pending_permissions.insert(
@@ -11332,7 +11151,6 @@ fn w_cycles_across_hosts_expands_collapsed_and_clears_filter() {
         .state
         .pending_questions
         .insert("q_remote".into(), question_for("ses_remote_1", "q_remote"));
-    app.collapsed_hosts.insert("remote_box".into());
     app.host_filter = Some("local".into());
     app.selected = 0;
 
@@ -11341,7 +11159,6 @@ fn w_cycles_across_hosts_expands_collapsed_and_clears_filter() {
     key(&mut app, &mut w, KeyCode::Char('w'));
     assert_eq!(app.active_host, "remote_box");
     assert_eq!(app.selected_id().as_deref(), Some("ses_remote_1"));
-    assert!(!app.collapsed_hosts.contains("remote_box"));
     assert_eq!(app.host_filter, None);
     assert!(app.picker.is_some(), "question picker should auto-open");
 
@@ -11351,162 +11168,6 @@ fn w_cycles_across_hosts_expands_collapsed_and_clears_filter() {
     key(&mut app, &mut w, KeyCode::Char('w'));
     assert_eq!(app.active_host, "local");
     assert_eq!(app.selected_id().as_deref(), Some("ses_local_1"));
-}
-
-#[test]
-fn t149_project_grouping_across_two_hosts_and_collapsed_project() {
-    use crate::app::{ProjectKey, SidebarMode, SidebarRow};
-    let mut app = two_host_app();
-    app.sidebar_mode = SidebarMode::HostTree;
-    app.scope_here = false;
-
-    // Add a second local project (/work/zeta) and a second remote project (/remote/newer).
-    let mut s_local2 = app.hosts["local"].state.sessions["ses_local_1"].clone();
-    s_local2.id = "ses_local_2".into();
-    s_local2.cwd = "/work/zeta".into();
-    s_local2.repo_root = None;
-    s_local2.label = "local_zeta".into();
-    s_local2.created_ms = 50;
-    app.hosts
-        .get_mut("local")
-        .unwrap()
-        .state
-        .sessions
-        .insert("ses_local_2".into(), s_local2);
-    app.state = app.hosts["local"].state.clone();
-
-    let mut s_remote2 = app.hosts["remote_box"].state.sessions["ses_remote_1"].clone();
-    s_remote2.id = "ses_remote_2".into();
-    s_remote2.cwd = "/remote/newer".into();
-    s_remote2.repo_root = None;
-    s_remote2.label = "remote_newer".into();
-    s_remote2.created_ms = 900;
-    app.hosts
-        .get_mut("remote_box")
-        .unwrap()
-        .state
-        .sessions
-        .insert("ses_remote_2".into(), s_remote2);
-
-    // Local home_project first, then other local project, then remote projects by recency.
-    let rows = app.sidebar_rows();
-    assert_eq!(
-        rows,
-        vec![
-            SidebarRow::Host(0),
-            SidebarRow::Project(ProjectKey {
-                host: "local".into(),
-                root: "/work/app".into(),
-            }),
-            SidebarRow::Session(0),
-            SidebarRow::Project(ProjectKey {
-                host: "local".into(),
-                root: "/work/zeta".into(),
-            }),
-            SidebarRow::Session(1),
-            SidebarRow::Host(1),
-            SidebarRow::Project(ProjectKey {
-                host: "remote_box".into(),
-                root: "/remote/newer".into(),
-            }),
-            SidebarRow::Session(2),
-            SidebarRow::Project(ProjectKey {
-                host: "remote_box".into(),
-                root: "/remote/proj".into(),
-            }),
-            SidebarRow::Session(3),
-        ]
-    );
-
-    // Collapse /remote/newer and verify its header stays with ▸ while its session hides.
-    let newer_key = ProjectKey {
-        host: "remote_box".into(),
-        root: "/remote/newer".into(),
-    };
-    app.toggle_project_collapsed(&newer_key);
-    let buf = render(&mut app);
-    assert!(buf.contains("▸ ■ newer (1)"), "{buf}");
-    assert!(!buf.contains("remote_newer"), "{buf}");
-    assert!(buf.contains("▾ ■ proj (1)"), "{buf}");
-}
-
-#[test]
-fn t149_host_stub_for_offline_and_empty_host() {
-    let mut app = two_host_app();
-    app.sidebar_mode = crate::app::SidebarMode::HostTree;
-    let mut empty_host = crate::app::HostData::new("empty_box");
-    empty_host.status = crate::hosts::HostStatus::Connected;
-    app.hosts.insert("empty_box".into(), empty_host);
-
-    let off_host = crate::app::HostData::new("gpu_off");
-    app.hosts.insert("gpu_off".into(), off_host);
-    app.set_host_status(
-        "gpu_off",
-        crate::hosts::HostStatus::Reconnecting("timeout".into()),
-    );
-
-    let buf = render(&mut app);
-    assert!(buf.contains("● empty_box (0)"), "{buf}");
-    assert!(buf.contains("◌ gpu_off"), "{buf}");
-}
-
-#[test]
-fn t149_per_host_ended_subfolds() {
-    use crate::app::{SidebarFocus, SidebarMode, SidebarRow};
-    let mut app = two_host_app();
-    app.sidebar_mode = SidebarMode::HostTree;
-
-    let mut e_local = app.hosts["local"].state.sessions["ses_local_1"].clone();
-    e_local.id = "ses_local_end".into();
-    e_local.label = "local_done".into();
-    e_local.status = SessionStatus::Exited;
-    app.hosts
-        .get_mut("local")
-        .unwrap()
-        .state
-        .sessions
-        .insert("ses_local_end".into(), e_local);
-    app.state = app.hosts["local"].state.clone();
-
-    let mut e_remote = app.hosts["remote_box"].state.sessions["ses_remote_1"].clone();
-    e_remote.id = "ses_remote_end".into();
-    e_remote.label = "remote_done".into();
-    e_remote.status = SessionStatus::Exited;
-    app.hosts
-        .get_mut("remote_box")
-        .unwrap()
-        .state
-        .sessions
-        .insert("ses_remote_end".into(), e_remote);
-
-    assert_eq!(app.ended_count(), 2);
-    let collapsed_buf = render(&mut app);
-    assert!(collapsed_buf.contains("▸ 已 結 束  (2)"), "{collapsed_buf}");
-    assert!(!collapsed_buf.contains("local_done"));
-
-    // Expand EndedFold -> shows per-host sub-folds and ended sessions without [host] tag.
-    app.show_ended = true;
-    let rows = app.sidebar_rows();
-    assert!(rows.contains(&SidebarRow::EndedFold));
-    assert!(rows.contains(&SidebarRow::EndedHost(0)));
-    assert!(rows.contains(&SidebarRow::EndedHost(1)));
-    let expanded_buf = render(&mut app);
-    assert!(expanded_buf.contains("▾ 已 結 束  (2)"), "{expanded_buf}");
-    assert!(expanded_buf.contains("▾ local (1)"), "{expanded_buf}");
-    assert!(expanded_buf.contains("▾ remote_box (1)"), "{expanded_buf}");
-    assert!(expanded_buf.contains("local_done"), "{expanded_buf}");
-    assert!(expanded_buf.contains("remote_done"), "{expanded_buf}");
-    assert!(!expanded_buf.contains("[local]"), "{expanded_buf}");
-    assert!(!expanded_buf.contains("[remote_box]"), "{expanded_buf}");
-
-    // Collapse remote_box ended sub-fold via EndedHost focus.
-    app.sidebar_focus = Some(SidebarFocus::EndedHost(1));
-    app.activate_sidebar_focus();
-    assert!(app.collapsed_ended_hosts.contains("remote_box"));
-    let buf2 = render(&mut app);
-    assert!(buf2.contains("▸ remote_box (1)"), "{buf2}");
-    assert!(!buf2.contains("remote_done"), "{buf2}");
-    assert!(buf2.contains("local_done"), "{buf2}");
 }
 
 #[test]
@@ -11561,39 +11222,6 @@ fn t149_picker_lists_and_selects_remote_project_and_guards_local_browse() {
     key(&mut app, &mut w, KeyCode::Enter);
     assert_eq!(app.project_scope, None);
     assert!(!app.scope_here);
-}
-
-#[test]
-fn t149_narrow_width_truncation_order() {
-    let mut app = two_host_app();
-    let key = crate::app::ProjectKey {
-        host: "duye-ubuntu".into(),
-        root: "/remote/super-long-project-name".into(),
-    };
-    let mut h = crate::app::HostData::new("duye-ubuntu");
-    h.status = crate::hosts::HostStatus::Connected;
-    let mut s = app.hosts["remote_box"].state.sessions["ses_remote_1"].clone();
-    s.cwd = key.root.clone();
-    s.repo_root = None;
-    h.state.sessions.insert(s.id.clone(), s);
-    app.hosts.insert("duye-ubuntu".into(), h);
-
-    let line_text = |w: usize| -> String {
-        crate::draw::project_header_line(&app, &key, w)
-            .spans
-            .iter()
-            .map(|sp| sp.content.as_ref())
-            .collect()
-    };
-
-    // Narrow (18 cols): project name truncated with `…`, (1) is never dropped.
-    let mid = line_text(18);
-    assert!(mid.contains("(1)"), "{mid}");
-    assert!(mid.contains('…'), "{mid}");
-
-    // Very narrow (12 cols): (1) is never dropped.
-    let tiny = line_text(12);
-    assert!(tiny.contains("(1)"), "{tiny}");
 }
 
 #[test]
@@ -11761,56 +11389,6 @@ fn t158_scope_mode_flat_grouped_and_cursor_never_hijacks_scope_box() {
     assert!(text_all.contains("▾ ■ unified (2)"), "{text_all}");
     assert!(text_all.contains("▾ ■ other (1)"), "{text_all}");
     assert!(text_all.contains("remote_done"), "{text_all}");
-}
-
-#[test]
-fn t158_host_tree_mode_persistence_and_restore() {
-    use crate::app::{SidebarMode, SidebarRow};
-    let mut app = two_host_app();
-    let dir = std::env::temp_dir().join(format!(
-        "ertangle_t158_cfg_{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    app.global_config_path = dir.join("config.toml");
-    app.host_filter = Some("local".into());
-    let (mut w, _peer) = pair_writer();
-
-    // `S` switches Scope -> HostTree and persists to config.toml.
-    key(&mut app, &mut w, KeyCode::Char('S'));
-    assert_eq!(app.sidebar_mode, SidebarMode::HostTree);
-    let cfg = ertangle_daemon::config::Config::load_file(&app.global_config_path);
-    assert_eq!(cfg.tui.sidebar_mode.as_deref(), Some("hosts"));
-
-    // HostTree ignores host_filter and project_scope, hides Scope box, shows Host -> Project -> Session.
-    assert!(app
-        .sidebar_rows()
-        .iter()
-        .any(|r| matches!(r, SidebarRow::Host(1))));
-    let (_, tree_text) = render_size(&mut app, 140, 40);
-    assert_eq!(app.projects_area.height, 0);
-    assert!(tree_text.contains("全 部 主 機"), "{tree_text}");
-    assert!(tree_text.contains("▾ ● local (1)"), "{tree_text}");
-    assert!(tree_text.contains("▾ ● remote_box (1)"), "{tree_text}");
-    assert!(tree_text.contains("▾ ■ proj (1)"), "{tree_text}");
-
-    // `:sidebar scope` switches back and restores previous (project_scope, host_filter).
-    crate::commands::execute_command(&mut app, &mut w, "sidebar scope").unwrap();
-    assert_eq!(app.sidebar_mode, SidebarMode::Scope);
-    assert_eq!(app.project_scope.as_deref(), Some("app"));
-    assert_eq!(app.host_filter.as_deref(), Some("local"));
-
-    // Pressing `H` in HostTree switches to Scope and cycles host_filter.
-    key(&mut app, &mut w, KeyCode::Char('S'));
-    assert_eq!(app.sidebar_mode, SidebarMode::HostTree);
-    key(&mut app, &mut w, KeyCode::Char('H'));
-    assert_eq!(app.sidebar_mode, SidebarMode::Scope);
-    assert_eq!(app.host_filter.as_deref(), Some("remote_box"));
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -12151,7 +11729,6 @@ fn pending_select_resolves_from_non_active_host_and_switches_active_host() {
     app.home_project = "/work/alpha".into();
     app.project_scope = None;
     app.scope_here = true;
-    app.sidebar_mode = SidebarMode::Scope;
 
     let mut local_data = crate::app::HostData::new("local");
     local_data.status = crate::hosts::HostStatus::Connected;
@@ -12241,9 +11818,8 @@ fn pending_select_resolves_from_non_active_host_and_switches_active_host() {
 
 #[test]
 fn pending_select_unfolds_collapsed_groups_on_arrival() {
-    // 1. Multi-host HostTree mode with collapsed host + project.
+    // 1. Multi-host Scope mode (one project) pending select.
     let mut app = test_app();
-    app.sidebar_mode = SidebarMode::HostTree;
     let mut local_data = crate::app::HostData::new("local");
     local_data.status = crate::hosts::HostStatus::Connected;
     let mut remote_data = crate::app::HostData::new("remote_box");
@@ -12264,11 +11840,6 @@ fn pending_select_unfolds_collapsed_groups_on_arrival() {
     app.hosts.insert("remote_box".into(), remote_data);
     app.switch_active_host("local");
 
-    app.collapsed_hosts.insert("remote_box".into());
-    app.collapsed_projects.insert(crate::app::ProjectKey {
-        host: "remote_box".into(),
-        root: "/srv/alpha".into(),
-    });
     app.select_or_pend("ses_new_remote");
     assert_eq!(app.pending_select.as_deref(), Some("ses_new_remote"));
 
@@ -12294,16 +11865,10 @@ fn pending_select_unfolds_collapsed_groups_on_arrival() {
     );
 
     assert_eq!(app.pending_select, None);
-    assert!(!app.collapsed_hosts.contains("remote_box"));
-    assert!(!app.collapsed_projects.contains(&crate::app::ProjectKey {
-        host: "remote_box".into(),
-        root: "/srv/alpha".into(),
-    }));
     assert_eq!(app.selected_id().as_deref(), Some("ses_new_remote"));
     assert_eq!(app.active_host(), "remote_box");
 
     // 2. Multi-host Scope mode (All projects) with collapsed_logical_projects.
-    app.sidebar_mode = SidebarMode::Scope;
     app.scope_here = false;
     app.collapsed_logical_projects.insert("beta".into());
     app.select_or_pend("ses_new_beta");
@@ -12337,7 +11902,6 @@ fn resume_picker_here_respects_logical_project_switch_and_all_shows_host() {
     app.home_project = "/work/alpha".into();
     app.project_scope = None;
     app.scope_here = true;
-    app.sidebar_mode = SidebarMode::Scope;
 
     let mut local_data = crate::app::HostData::new("local");
     local_data.status = crate::hosts::HostStatus::Connected;
@@ -12458,7 +12022,6 @@ fn pending_spawn_focuses_new_session_and_switches_active_host() {
     app.home_project = "/work/alpha".into();
     app.project_scope = None;
     app.scope_here = true;
-    app.sidebar_mode = SidebarMode::Scope;
 
     let mut local_data = crate::app::HostData::new("local");
     local_data.status = crate::hosts::HostStatus::Connected;
@@ -12548,7 +12111,6 @@ fn non_active_host_session_started_without_pending_spawn_preserves_selection() {
     app.home_project = "/work/alpha".into();
     app.project_scope = None;
     app.scope_here = false;
-    app.sidebar_mode = SidebarMode::HostTree;
 
     let mut local_data = crate::app::HostData::new("local");
     local_data.status = crate::hosts::HostStatus::Connected;
@@ -12576,7 +12138,7 @@ fn non_active_host_session_started_without_pending_spawn_preserves_selection() {
     assert_eq!(app.active_host(), "remote_box");
     assert!(app.pending_spawn.is_none());
 
-    // Unrelated session starts on "local" (which sorts before "remote_box" in HostTree).
+    // Unrelated session starts on "local" (which sorts before "remote_box").
     let other_local = make_scoped_session(
         "ses_other_local",
         "other-local",
@@ -12612,7 +12174,6 @@ fn pending_spawn_incremental_render_updates_transcript_on_same_terminal() {
     app.home_project = "/work/alpha".into();
     app.project_scope = None;
     app.scope_here = true;
-    app.sidebar_mode = SidebarMode::Scope;
 
     let mut local_data = crate::app::HostData::new("local");
     local_data.status = crate::hosts::HostStatus::Connected;
@@ -13040,7 +12601,6 @@ fn snapshot_and_output_from_non_active_host_preserve_selection_and_host() {
     let mut app = test_app();
     app.home_project = "/work/alpha".into();
     app.scope_here = false;
-    app.sidebar_mode = SidebarMode::HostTree;
 
     let mut local_data = crate::app::HostData::new("local");
     local_data.status = crate::hosts::HostStatus::Connected;
@@ -13079,7 +12639,7 @@ fn snapshot_and_output_from_non_active_host_preserve_selection_and_host() {
     assert_eq!(app.selected_id().as_deref(), Some("ses_remote_1"));
     assert_eq!(app.active_host(), "remote_box");
 
-    // Snapshot from non-active host adds another session before remote_box in HostTree.
+    // Snapshot from non-active host adds another session before remote_box.
     let mut local_snap = ertangle_core::State::default();
     let s_local_2 = make_scoped_session(
         "ses_local_2",
@@ -13122,7 +12682,6 @@ fn session_exit_on_non_active_host_keeps_selected_session() {
     let mut app = test_app();
     app.home_project = "/work/alpha".into();
     app.scope_here = false;
-    app.sidebar_mode = SidebarMode::HostTree;
 
     let mut local_data = crate::app::HostData::new("local");
     local_data.status = crate::hosts::HostStatus::Connected;
@@ -13166,63 +12725,6 @@ fn session_exit_on_non_active_host_keeps_selected_session() {
         },
     );
     assert_eq!(app.selected_id().as_deref(), Some("ses_remote_1"));
-    assert_eq!(app.active_host(), "remote_box");
-}
-
-#[test]
-fn removing_session_while_sidebar_header_focused_does_not_switch_host() {
-    let mut app = test_app();
-    app.home_project = "/work/alpha".into();
-    app.scope_here = false;
-    app.sidebar_mode = SidebarMode::HostTree;
-
-    let mut local_data = crate::app::HostData::new("local");
-    local_data.status = crate::hosts::HostStatus::Connected;
-    let s_local = make_scoped_session(
-        "ses_local_1",
-        "local-w",
-        "/work/alpha",
-        SessionStatus::Idle,
-        None,
-        10,
-    );
-    local_data
-        .state
-        .sessions
-        .insert(s_local.id.clone(), s_local);
-
-    let mut remote_data = crate::app::HostData::new("remote_box");
-    remote_data.status = crate::hosts::HostStatus::Connected;
-    let s_remote = make_scoped_session(
-        "ses_remote_1",
-        "remote-w",
-        "/srv/alpha",
-        SessionStatus::Idle,
-        None,
-        20,
-    );
-    remote_data
-        .state
-        .sessions
-        .insert(s_remote.id.clone(), s_remote);
-
-    app.hosts.insert("local".into(), local_data);
-    app.hosts.insert("remote_box".into(), remote_data);
-    app.switch_active_host("remote_box");
-    app.sidebar_focus = Some(crate::app::SidebarFocus::HostHeader(0));
-
-    app.apply_host_frame(
-        "remote_box",
-        ertangle_protocol::Frame::Record {
-            record: Box::new(ertangle_core::Record {
-                seq: 1,
-                ts: 30,
-                event: ertangle_core::Event::SessionRemoved {
-                    session: "ses_remote_1".into(),
-                },
-            }),
-        },
-    );
     assert_eq!(app.active_host(), "remote_box");
 }
 
@@ -13440,7 +12942,6 @@ fn connected_cross_host_worker_nests_under_its_parent() {
         "emptied remote group is dropped: {groups:?}"
     );
 
-    app.sidebar_mode = crate::app::SidebarMode::HostTree;
     assert_eq!(app.visible_sessions(), nested);
     let session_rows = app
         .sidebar_rows()

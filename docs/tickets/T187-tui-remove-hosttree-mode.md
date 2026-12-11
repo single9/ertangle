@@ -1,6 +1,6 @@
 # T187: Remove the HostTree sidebar mode
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: `crates/ertangle-tui/src/{app,draw,mouse,menu,input,settings}.rs`, tests, `docs/TUI-GUIDE*` / Depends on: T183
 

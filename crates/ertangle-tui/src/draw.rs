@@ -2176,8 +2176,6 @@ pub(crate) fn draw_header(f: &mut TuiFrame, area: Rect, app: &mut App) {
             app.theme
                 .project_color(crate::app::project_color_index(&app.home_project)),
         )
-    } else if app.sidebar_mode == crate::app::SidebarMode::HostTree {
-        (format!(" {} ", tr!("全部主機")), app.theme.accent)
     } else {
         match (app.effective_project_scope(), &app.host_filter) {
             (Some(p), None) => (
@@ -2557,8 +2555,7 @@ fn switcher_spans(
 pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let theme = app.theme.clone();
     let multi_host = app.has_multiple_hosts();
-    let hide_scope_box = multi_host && app.sidebar_mode == crate::app::SidebarMode::HostTree;
-    let area = if !hide_scope_box && area.height >= 7 {
+    let area = if area.height >= 7 {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([Constraint::Length(3), Constraint::Min(4)])
@@ -2587,17 +2584,12 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
     };
     let multi_project = roots.len() > 1;
     let show_project = if multi_host {
-        app.sidebar_mode == crate::app::SidebarMode::Scope
-            && app.effective_project_scope().is_none()
+        app.effective_project_scope().is_none()
     } else {
         multi_project || !app.scope_here
     };
-    let show_remote_host_badge = multi_host
-        && app.sidebar_mode == crate::app::SidebarMode::Scope
-        && app.host_filter.is_none();
-    let show_project_guide = multi_host
-        && (app.sidebar_mode == crate::app::SidebarMode::HostTree
-            || app.effective_project_scope().is_none());
+    let show_remote_host_badge = multi_host && app.host_filter.is_none();
+    let show_project_guide = multi_host && app.effective_project_scope().is_none();
     // Borders take 2 columns.
     let inner_w = area.width.saturating_sub(2) as usize;
 
@@ -2629,13 +2621,9 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
             if is_ended {
                 push_span(&mut spans, &mut used, "  ", dim);
             } else if show_project_guide {
-                let guide_color = if app.sidebar_mode == crate::app::SidebarMode::HostTree {
-                    theme.project_color(crate::app::project_color_index(s.project_root()))
-                } else {
-                    theme.project_color(crate::app::project_color_index(
-                        &app.resolve_logical_project(host_name, s.project_root()),
-                    ))
-                };
+                let guide_color = theme.project_color(crate::app::project_color_index(
+                    &app.resolve_logical_project(host_name, s.project_root()),
+                ));
                 push_span(&mut spans, &mut used, "│", Style::default().fg(guide_color));
             }
             if depth > 0 {
@@ -2769,11 +2757,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                     list_state.select(Some(fold_row));
                 }
             }
-            SidebarFocus::ProjectSwitcher
-            | SidebarFocus::HostHeader(_)
-            | SidebarFocus::ProjectHeader(_)
-            | SidebarFocus::LogicalProjectHeader(_)
-            | SidebarFocus::EndedHost(_) => {}
+            SidebarFocus::ProjectSwitcher | SidebarFocus::LogicalProjectHeader(_) => {}
         }
     } else if !sessions.is_empty() {
         let selected = app.selected.min(sessions.len() - 1);
@@ -2791,9 +2775,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
 fn sessions_block(app: &App, ended: usize) -> Block<'static> {
     let theme = app.theme.clone();
     let title = if app.has_multiple_hosts() {
-        if app.sidebar_mode == crate::app::SidebarMode::HostTree {
-            tr!(" Hosts ")
-        } else if app.effective_project_scope().is_none() {
+        if app.effective_project_scope().is_none() {
             tr!(" Sessions · 全部 ")
         } else {
             tr!(" Sessions ")
@@ -2810,129 +2792,6 @@ fn sessions_block(app: &App, ended: usize) -> Block<'static> {
         );
     }
     block
-}
-
-/// Header line of one host group in HostTree mode: `─ ▾ ● local (3) ──────────`.
-pub(crate) fn host_header_line(app: &App, host: &str, inner_w: usize) -> Line<'static> {
-    let theme = app.theme.clone();
-    let folded = app.collapsed_hosts.contains(host);
-    let arrow = if folded { "▸" } else { "▾" };
-    let Some(data) = app.hosts.get(host) else {
-        return Line::from(format!("{arrow} {host}"));
-    };
-    let (sym, color) = match data.status {
-        crate::hosts::HostStatus::Connected => ("●", theme.success),
-        crate::hosts::HostStatus::Reconnecting(_) => ("◌", theme.warn),
-        crate::hosts::HostStatus::Disconnected => ("◌", theme.muted),
-    };
-    let host_state = app.state_for_host(host).unwrap_or(&data.state);
-    let detail = if matches!(data.status, crate::hosts::HostStatus::Connected) {
-        let n = host_state
-            .sessions
-            .values()
-            .filter(|s| s.status.is_live())
-            .count();
-        format!("({n})")
-    } else {
-        tr!("(離線)")
-    };
-    let pending = host_state.pending_permissions.len() + host_state.pending_questions.len();
-    let mut spans = vec![
-        Span::styled(format!("─ {arrow} "), Style::default().fg(theme.muted)),
-        Span::styled(format!("{sym} "), Style::default().fg(color)),
-        Span::styled(
-            host.to_string(),
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(format!(" {detail}"), Style::default().fg(theme.muted)),
-    ];
-    if pending > 0 {
-        spans.push(Span::styled(
-            format!(" ⏸{pending}"),
-            Style::default().fg(theme.warn).add_modifier(Modifier::BOLD),
-        ));
-    }
-    let used: usize = spans
-        .iter()
-        .map(|s| UnicodeWidthStr::width(s.content.as_ref()))
-        .sum();
-    if inner_w > used + 1 {
-        let fill = inner_w - used - 1;
-        spans.push(Span::styled(
-            format!(" {}", "─".repeat(fill)),
-            Style::default().fg(theme.muted),
-        ));
-    }
-    Line::from(spans)
-}
-
-/// Header line of one per-host project group in HostTree mode: `▾ ■ ertangle (2)`.
-/// Truncates the project name, never the count.
-pub(crate) fn project_header_line(
-    app: &App,
-    key: &crate::app::ProjectKey,
-    inner_w: usize,
-) -> Line<'static> {
-    let theme = app.theme.clone();
-    let folded = app.collapsed_projects.contains(key);
-    let arrow = if folded { "▸" } else { "▾" };
-    let host_state = app.state_for_host(&key.host);
-    let live = host_state.map_or(0, |st| {
-        st.sessions
-            .values()
-            .filter(|s| s.status.is_live() && s.project_root() == key.root)
-            .count()
-    });
-    let pending = host_state.map_or(0, |st| {
-        let perm = st
-            .pending_permissions
-            .values()
-            .filter(|p| {
-                st.sessions
-                    .get(&p.session)
-                    .is_some_and(|s| s.project_root() == key.root)
-            })
-            .count();
-        let ques = st
-            .pending_questions
-            .values()
-            .filter(|q| {
-                st.sessions
-                    .get(&q.session)
-                    .is_some_and(|s| s.project_root() == key.root)
-            })
-            .count();
-        perm + ques
-    });
-
-    let name = crate::app::project_name(&key.root, &[]);
-    let count_str = format!(" ({live})");
-    let badge_str = (pending > 0).then(|| format!(" ⏸{pending}"));
-    // "▾ ■ " = 4 columns
-    let fixed_w = 4
-        + UnicodeWidthStr::width(count_str.as_str())
-        + badge_str.as_deref().map_or(0, UnicodeWidthStr::width);
-    let avail = inner_w.saturating_sub(fixed_w).max(1);
-    let shown_name = truncate_width(&name, avail);
-
-    let mut spans = vec![
-        Span::styled(format!("{arrow} "), Style::default().fg(theme.muted)),
-        Span::styled(
-            "■ ",
-            Style::default().fg(theme.project_color(crate::app::project_color_index(&key.root))),
-        ),
-        Span::styled(shown_name, Style::default().add_modifier(Modifier::BOLD)),
-        Span::styled(count_str, Style::default().fg(theme.muted)),
-    ];
-    if let Some(badge) = badge_str {
-        spans.push(Span::styled(
-            badge,
-            Style::default().fg(theme.warn).add_modifier(Modifier::BOLD),
-        ));
-    }
-    Line::from(spans)
 }
 
 /// Header line of one cross-host logical project group in Scope mode: `▾ ■ ertangle (3) ⏸1`.
@@ -3000,21 +2859,7 @@ pub(crate) fn logical_project_header_line(
     Line::from(spans)
 }
 
-/// Per-host sub-fold line under `Ended (N)` in the multi-host HostTree sidebar.
-fn ended_host_line(app: &App, host: &str) -> Line<'static> {
-    let theme = app.theme.clone();
-    let folded = app.collapsed_ended_hosts.contains(host);
-    let arrow = if folded { "▸" } else { "▾" };
-    let count = app.state_for_host(host).map_or(0, |st| {
-        st.sessions.values().filter(|s| !s.status.is_live()).count()
-    });
-    Line::from(Span::styled(
-        format!("  {arrow} {host} ({count})"),
-        Style::default().fg(theme.muted),
-    ))
-}
-
-/// Multi-host sidebar: sessions grouped according to `SidebarMode` (`Scope` or `HostTree`).
+/// Multi-host sidebar: sessions grouped by logical project, with the Ended fold at the bottom.
 fn draw_grouped_sessions(
     f: &mut TuiFrame,
     area: Rect,
@@ -3030,12 +2875,6 @@ fn draw_grouped_sessions(
     let mut items: Vec<ListItem> = Vec::with_capacity(rows.len());
     for row in &rows {
         let item = match row {
-            crate::app::SidebarRow::Host(i) => app
-                .host_name_at(*i)
-                .map(|h| ListItem::new(host_header_line(app, h, inner_w))),
-            crate::app::SidebarRow::Project(key) => {
-                Some(ListItem::new(project_header_line(app, key, inner_w)))
-            }
             crate::app::SidebarRow::LogicalProject(name) => Some(ListItem::new(
                 logical_project_header_line(app, name, inner_w),
             )),
@@ -3043,25 +2882,11 @@ fn draw_grouped_sessions(
             crate::app::SidebarRow::EndedFold => {
                 let arrow = if app.show_ended { "▾" } else { "▸" };
                 let ended_text = tr!("已結束 ({n})", n = ended);
-                let label = if app.sidebar_mode == crate::app::SidebarMode::HostTree {
-                    let prefix = format!("─ {arrow} {ended_text}");
-                    let used = UnicodeWidthStr::width(prefix.as_str());
-                    if inner_w > used + 1 {
-                        format!("{prefix} {}", "─".repeat(inner_w - used - 1))
-                    } else {
-                        prefix
-                    }
-                } else {
-                    format!("{arrow} {ended_text}")
-                };
                 Some(ListItem::new(Line::from(Span::styled(
-                    label,
+                    format!("{arrow} {ended_text}"),
                     Style::default().fg(theme.muted),
                 ))))
             }
-            crate::app::SidebarRow::EndedHost(i) => app
-                .host_name_at(*i)
-                .map(|h| ListItem::new(ended_host_line(app, h))),
         };
         items.push(item.unwrap_or_else(|| ListItem::new(Line::default())));
     }

@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🚀 Features
 
-
+- *(tui)* Removed the Host Tree sidebar mode, its `S` key, `:sidebar` command and per-host fold state; the sidebar always uses the project × host Scope view (`H` still filters by host). `[tui].sidebar_mode` is now ignored (T187)
 - *(xhost,cli,tui)* A machine without a remote listener can pair and receive reports and messages from its workers: paired hosts send requests back over the connection it keeps open (`[remotes]` entry with `via = "reverse"`), and the paired host appears in the other side's TUI without a restart. Pairs made earlier without a listener must be paired again
 - *(tui)* Live sessions that another host spawned here are always listed, whatever the project scope, and tagged with the spawner's `@host`
 - *(tui)* Workers spawned on another host are nested under the session that spawned them, with a dimmed read-only row while that host is not connected
