@@ -3,7 +3,7 @@
 use super::*;
 use tr::tr;
 
-fn quota_exhausted(state: &ertangle_core::State, sid: &str) -> bool {
+pub(crate) fn quota_exhausted(state: &ertangle_core::State, sid: &str) -> bool {
     let now = ertangle_core::now_millis();
     state.sessions.get(sid).is_some_and(|session| {
         let model = session.model.as_deref();

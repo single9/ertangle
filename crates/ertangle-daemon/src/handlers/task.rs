@@ -7,6 +7,7 @@ use ertangle_core::{now_millis, Event, MsgKind, State, Target, Task, TaskContrac
 use ertangle_protocol::Frame;
 use tr::tr;
 
+use crate::bus::quota_exhausted;
 use crate::{lock, new_id, ClientTx, Shared};
 
 /// Process one task request at a time: another task update must not interleave between
@@ -82,38 +83,56 @@ fn assignment_body(state: &State, task: &Task) -> String {
 /// Prefix of the note line that reports a delivery problem (parsed by the MCP layer).
 pub(crate) const WARNING_PREFIX: &str = "warning: ";
 
-/// Whether the assignee session is currently live. Unknown ids count as not live.
-fn assignee_is_live(shared: &Arc<Shared>, target: &str) -> bool {
-    lock(&shared.inner)
-        .state
-        .sessions
-        .get(target)
-        .is_some_and(|s| s.status.is_live())
+/// Why an assignee will not act on an assignment.
+struct Unreachable {
+    label: String,
+    reason: String,
 }
 
-/// Builds the warning for an assignee that could not be woken.
-fn dead_assignee_warning(shared: &Arc<Shared>, target: &str, reason: &str) -> String {
-    let status = lock(&shared.inner)
-        .state
-        .sessions
-        .get(target)
-        .map(|s| format!("{:?}", s.status).to_lowercase())
-        .unwrap_or_else(|| "unknown".into());
-    format!(
-        "{WARNING_PREFIX}assignee {target} is {status} and could not be resumed ({reason}); reassign the task or :resume it"
-    )
+impl Unreachable {
+    /// The `warning:` line appended to the reply of the call that assigned the task.
+    fn warning(&self) -> String {
+        format!(
+            "{WARNING_PREFIX}assignee {} is unreachable ({}); reassign the task or spawn a new worker",
+            self.label, self.reason
+        )
+    }
 }
 
 /// Delivers the assignment to the assignee (an idle assignee is woken). Self-assignment
 /// does not notify. A dead (failed/exited) assignee is auto-resumed with the assignment
-/// as its prompt; if that is impossible, returns a warning for the caller to surface.
-fn notify_assignee(shared: &Arc<Shared>, task: &Task) -> Option<String> {
+/// as its prompt. Returns why the assignee cannot be woken, if so.
+fn notify_assignee(shared: &Arc<Shared>, task: &Task) -> Option<Unreachable> {
     let target = task.assignee.clone().filter(|a| !a.is_empty())?;
     if task.created_by.as_ref() == Some(&target) {
         return None;
     }
-    let body = assignment_body(&lock(&shared.inner).state, task);
-    if !assignee_is_live(shared, &target) {
+    let (body, label, live, blocker) = {
+        let inner = lock(&shared.inner);
+        let state = &inner.state;
+        let session = state.sessions.get(&target);
+        let successor = state.successor_of(&target);
+        // The bus reroutes to a usable successor, so only a session without one is stuck.
+        let handed_off = successor != target
+            && state.sessions.get(&successor).is_some_and(|s| {
+                s.status.is_live() && !s.over_budget && !quota_exhausted(state, &successor)
+            });
+        let blocker = match session {
+            Some(s) if s.over_budget => Some("over_budget"),
+            Some(_) if quota_exhausted(state, &target) => Some("quota exhausted"),
+            _ => None,
+        }
+        .filter(|_| !handed_off);
+        (
+            assignment_body(state, task),
+            session.map_or_else(|| target.clone(), |s| s.label.clone()),
+            session.is_some_and(|s| s.status.is_live()),
+            blocker,
+        )
+    };
+    let unreachable = |reason: String| Some(Unreachable { label, reason });
+    // Resuming a session that is over a limit would only run into it again.
+    if !live && blocker.is_none() {
         return match crate::handlers::session::resume_session(
             shared,
             &target,
@@ -121,7 +140,13 @@ fn notify_assignee(shared: &Arc<Shared>, task: &Task) -> Option<String> {
             Some(ertangle_core::PROMPT_FROM_ERTANGLE.to_string()),
         ) {
             Ok(_) => None,
-            Err(e) => Some(dead_assignee_warning(shared, &target, &e.to_string())),
+            Err(e) => {
+                let status = lock(&shared.inner).state.sessions.get(&target).map_or_else(
+                    || "unknown".into(),
+                    |s| format!("{:?}", s.status).to_lowercase(),
+                );
+                unreachable(format!("{status}, could not be resumed: {e}"))
+            }
         };
     }
     // Ignore handoff message delivery failure (e.g. target session no longer exists)
@@ -132,7 +157,25 @@ fn notify_assignee(shared: &Arc<Shared>, task: &Task) -> Option<String> {
         body,
         None,
     );
-    None
+    blocker.and_then(|b| unreachable(b.to_string()))
+}
+
+/// Tells the task creator that an automatically unblocked task has nobody to run it.
+fn report_unreachable(shared: &Arc<Shared>, task: &Task, why: &Unreachable) {
+    let Some(creator) = task.created_by.clone().filter(|c| c != "human") else {
+        return;
+    };
+    // Ignore delivery failure (e.g. the creator is gone)
+    let _ = shared.deliver_message(
+        Some("ertangle".into()),
+        Target::Direct(creator),
+        MsgKind::Chat,
+        format!(
+            "TASK_BLOCKED {} assignee {} unreachable ({})",
+            task.id, why.label, why.reason
+        ),
+        None,
+    );
 }
 
 /// Whether a task is still waiting on prerequisites (`blocked` with unfinished dependencies).
@@ -238,7 +281,7 @@ pub(crate) fn handle_create(shared: &Arc<Shared>, reply: &ClientTx, args: Create
 
     if waiting.is_empty() {
         // Deliver a handoff message on assignment so an idle assignee is woken up.
-        let warning = notify_assignee(shared, &task);
+        let warning = notify_assignee(shared, &task).map(|u| u.warning());
         let _ = reply.send(Frame::ok_note(with_warning(
             tr!("已建立任務 {id}", id = id),
             warning,
@@ -342,7 +385,7 @@ pub(crate) fn handle_update(
             // Do not notify while still waiting on prerequisites: `unblock_dependents` will notify the assignee on unblock.
             let mut warning = None;
             if newly_assigned && !waiting_on_deps(&lock(&shared.inner).state, &task) {
-                warning = notify_assignee(shared, &task);
+                warning = notify_assignee(shared, &task).map(|u| u.warning());
             }
             if now_done && !was_done {
                 unblock_dependents(shared, &task_id);
@@ -401,6 +444,8 @@ pub(super) fn unblock_dependents(shared: &Arc<Shared>, done_id: &str) {
         task.status = TaskStatus::Todo;
         task.updated_ms = now_millis();
         shared.emit(ertangle_core::Event::TaskChanged { task: task.clone() });
-        notify_assignee(shared, &task);
+        if let Some(why) = notify_assignee(shared, &task) {
+            report_unreachable(shared, &task, &why);
+        }
     }
 }

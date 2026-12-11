@@ -5599,7 +5599,7 @@ fn task_for_unresumable_dead_assignee_warns() {
         panic!("expected ok");
     };
     let w = crate::mcp::note_warning(&note).expect("warning present");
-    assert!(w.contains("ses_dead") && w.contains("failed"), "{w}");
+    assert!(w.contains("worker/dead") && w.contains("failed"), "{w}");
     assert!(lock(&shared.inner)
         .state
         .inbox_for("ses_dead", None)
@@ -13228,4 +13228,275 @@ fn xhost_peers_web_payload_lists_and_revokes() {
     assert_eq!(list["peers"][0]["revoked"], false);
     let revoked = send(r#"{"op":"x_host_peers","peers_op":{"op":"revoke","host":"laptop"}}"#);
     assert_eq!(revoked["peers"][0]["revoked"], true);
+}
+
+// ---- T167: unreachable assignees, end reasons, finished workers ----
+
+fn reply_text(frame: Frame) -> String {
+    match frame {
+        Frame::Ok { note } => note.unwrap_or_default(),
+        other => panic!("expected ok, got {other:?}"),
+    }
+}
+
+fn t167_session(shared: &Arc<Shared>, id: &str, dir: &Path, parent: Option<&str>) -> MockCtl {
+    let ctl = MockCtl::default();
+    add_session(
+        shared,
+        id,
+        &format!("w/{id}"),
+        SessionStatus::Idle,
+        ctl.as_ctl(),
+        dir,
+    );
+    if let Some(s) = lock(&shared.inner).state.sessions.get_mut(id) {
+        s.parent = parent.map(String::from);
+    }
+    ctl
+}
+
+fn t167_task(shared: &Arc<Shared>, id: &str, assignee: &str, status: TaskStatus) {
+    shared.emit(Event::TaskChanged {
+        task: ertangle_core::Task {
+            id: id.into(),
+            title: id.into(),
+            detail: String::new(),
+            status,
+            assignee: Some(assignee.into()),
+            created_by: Some("boss".into()),
+            depends_on: vec![],
+            project_root: None,
+            contract: None,
+            review_round: 0,
+            review_verdict: None,
+            pending_done_after_review: false,
+            updated_ms: 0,
+        },
+    });
+}
+
+fn boss_inbox(shared: &Arc<Shared>) -> Vec<String> {
+    lock(&shared.inner)
+        .state
+        .inbox_for("boss", None)
+        .iter()
+        .map(|m| m.body.clone())
+        .collect()
+}
+
+#[test]
+fn assigning_to_over_budget_session_records_it_and_warns() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    let ctl = t167_session(&shared, "w1", &dir, None);
+    lock(&shared.inner)
+        .state
+        .sessions
+        .get_mut("w1")
+        .unwrap()
+        .over_budget = true;
+
+    let (frame, id) = create_task(&shared, "t", Some("w1"), &[]);
+    let note = reply_text(frame);
+    assert!(note.contains("unreachable (over_budget)"), "{note}");
+    assert!(note.contains("spawn a new worker"), "{note}");
+    assert!(ctl.inputs().is_empty());
+    let id = id.unwrap();
+    assert_eq!(
+        lock(&shared.inner).state.tasks[&id].assignee.as_deref(),
+        Some("w1")
+    );
+}
+
+#[test]
+fn assigning_to_quota_exhausted_ended_session_warns_without_resuming() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    t167_session(&shared, "w1", &dir, None);
+    exhaust_session_quota(&shared, "opencode");
+    shared.emit(Event::SessionExited {
+        session: "w1".into(),
+        code: None,
+    });
+
+    let (frame, _) = create_task(&shared, "t", Some("w1"), &[]);
+    let note = reply_text(frame);
+    assert!(note.contains("unreachable (quota exhausted)"), "{note}");
+}
+
+#[test]
+fn unblocking_a_task_with_unreachable_assignee_tells_the_creator() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    t167_session(&shared, "boss", &dir, None);
+    t167_session(&shared, "w1", &dir, None);
+    lock(&shared.inner)
+        .state
+        .sessions
+        .get_mut("w1")
+        .unwrap()
+        .over_budget = true;
+    t167_task(&shared, "dep", "boss", TaskStatus::Doing);
+    t167_task(&shared, "next", "w1", TaskStatus::Blocked);
+    let mut next = lock(&shared.inner).state.tasks["next"].clone();
+    next.depends_on = vec!["dep".into()];
+    shared.emit(Event::TaskChanged { task: next });
+
+    set_task_status(&shared, "dep", TaskStatus::Done);
+
+    let inbox = boss_inbox(&shared);
+    assert!(
+        inbox
+            .iter()
+            .any(|b| b == "TASK_BLOCKED next assignee w/w1 unreachable (over_budget)"),
+        "{inbox:?}"
+    );
+}
+
+#[test]
+fn limited_notice_names_agent_model_window_and_releases_early_failures() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    t167_session(&shared, "boss", &dir, None);
+    t167_session(&shared, "w1", &dir, Some("boss"));
+    t167_task(&shared, "t1", "w1", TaskStatus::Doing);
+    exhaust_session_quota(&shared, "opencode");
+    shared.emit(Event::SessionLimited {
+        session: "w1".into(),
+        detail: "usage limit".into(),
+    });
+
+    shared.block_tasks_for_limited_session("w1", "usage limit");
+
+    let inbox = boss_inbox(&shared);
+    assert!(
+        inbox.iter().any(|b| b
+            == "TASK_BLOCKED t1 assignee w/w1 ended (limited: opencode model=default, 5h 100%); task returned to todo, unassigned"),
+        "{inbox:?}"
+    );
+    let task = lock(&shared.inner).state.tasks["t1"].clone();
+    assert_eq!(task.status, TaskStatus::Todo);
+    assert_eq!(task.assignee, None);
+}
+
+#[test]
+fn limit_after_a_completed_turn_blocks_and_quotes_the_adapter_text() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    t167_session(&shared, "boss", &dir, None);
+    t167_session(&shared, "w1", &dir, Some("boss"));
+    t167_task(&shared, "t1", "w1", TaskStatus::Doing);
+    lock(&shared.inner).turn_completed.insert("w1".into());
+
+    shared.block_tasks_for_limited_session("w1", "429 slow down\nmore");
+
+    let inbox = boss_inbox(&shared);
+    assert!(
+        inbox.iter().any(|b| b
+            == "TASK_BLOCKED t1 assignee w/w1 ended (limited: opencode model=default, 429 slow down)"),
+        "{inbox:?}"
+    );
+    let task = lock(&shared.inner).state.tasks["t1"].clone();
+    assert_eq!(task.status, TaskStatus::Blocked);
+    assert_eq!(task.assignee.as_deref(), Some("w1"));
+}
+
+#[test]
+fn limit_with_a_commit_on_the_branch_is_not_an_early_failure() {
+    let shared = test_shared();
+    let repo = temp_repo("t167");
+    let wt = wt_session(&repo, "w1");
+    fs::write(Path::new(&wt.cwd).join("new.txt"), "x").unwrap();
+    for args in [&["add", "."][..], &["commit", "-qm", "work"][..]] {
+        assert!(crate::git::git_output(Path::new(&wt.cwd), args)
+            .unwrap()
+            .status
+            .success());
+    }
+    t167_session(&shared, "boss", &repo, None);
+    lock(&shared.inner).state.sessions.insert("w1".into(), wt);
+    t167_task(&shared, "t1", "w1", TaskStatus::Doing);
+
+    shared.block_tasks_for_limited_session("w1", "");
+
+    assert_eq!(
+        lock(&shared.inner).state.tasks["t1"].status,
+        TaskStatus::Blocked
+    );
+}
+
+#[test]
+fn finished_idle_workers_free_their_child_slot() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    t167_session(&shared, "boss", &dir, None);
+    t167_session(&shared, "w1", &dir, Some("boss"));
+    t167_session(&shared, "w2", &dir, Some("boss"));
+    let count = || lock(&shared.inner).state.live_children_count("boss");
+    assert_eq!(count(), 2);
+
+    t167_task(&shared, "t1", "w1", TaskStatus::Done);
+    shared
+        .deliver_message(
+            Some("w2".into()),
+            Target::Direct("boss".into()),
+            MsgKind::Chat,
+            "TASK_DONE tx ok".into(),
+            None,
+        )
+        .unwrap();
+    assert_eq!(count(), 0);
+
+    // Reassigned work counts again, as does a busy session.
+    t167_task(&shared, "t2", "w1", TaskStatus::Todo);
+    shared.emit(Event::SessionStatus {
+        session: "w2".into(),
+        status: SessionStatus::Busy,
+    });
+    assert_eq!(count(), 2);
+}
+
+#[test]
+fn spawn_reply_names_the_chosen_agent_and_model() {
+    setup_fake_claude();
+    let shared = test_shared();
+    let cwd = temp_cwd();
+    fs::create_dir_all(cwd.join(".ertangle")).unwrap();
+    fs::write(
+        cwd.join(".ertangle").join("config.toml"),
+        "[defaults]\nagent = \"claude\"\n",
+    )
+    .unwrap();
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::Spawn(ertangle_protocol::SpawnRequest {
+            kind: Some(AgentKind::ClaudeCode),
+            cwd: Some(cwd.to_string_lossy().to_string()),
+            label: None,
+            role: None,
+            prompt: None,
+            worktree: false,
+            transport: ertangle_protocol::Transport::Structured,
+            permission: None,
+            parent: None,
+            model: None,
+            effort: None,
+            attachments: vec![],
+            inherit_from: None,
+            args: vec![],
+            budget_usd: None,
+            channels: Default::default(),
+            project: None,
+        }),
+    );
+    let note = rx
+        .try_iter()
+        .find_map(|f| match f {
+            Frame::Ok { note } => note,
+            _ => None,
+        })
+        .unwrap();
+    assert!(note.contains(" kind=claude model="), "{note}");
+    kill_all_sessions(&shared);
 }

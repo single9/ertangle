@@ -1,6 +1,6 @@
 # T167: Warn on assigning tasks to unreachable sessions; explain why a worker ended
 
-Status: ready-for-agent
+Status: done
 
 Priority: P1 / Scope: ertangle-daemon (task board handlers, bus wake, spawn reply, session-end task notice, quota_watch) / Depends on: none
 

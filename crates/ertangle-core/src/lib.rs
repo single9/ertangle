@@ -1955,8 +1955,31 @@ impl State {
     pub fn live_children_count(&self, parent_id: &str) -> usize {
         self.sessions
             .values()
-            .filter(|s| s.parent.as_deref() == Some(parent_id) && s.status.is_live())
+            .filter(|s| {
+                s.parent.as_deref() == Some(parent_id)
+                    && s.status.is_live()
+                    && !self.is_finished_worker(s)
+            })
             .count()
+    }
+
+    /// An idle child whose work is done: all its tasks are `done`, or it has none and sent `TASK_DONE`.
+    /// It stays alive for reuse but no longer occupies one of its parent's `max_children` slots.
+    fn is_finished_worker(&self, s: &Session) -> bool {
+        if !matches!(s.status, SessionStatus::Idle | SessionStatus::Sleeping) {
+            return false;
+        }
+        let mut assigned = self
+            .tasks
+            .values()
+            .filter(|t| t.assignee.as_deref() == Some(s.id.as_str()))
+            .peekable();
+        if assigned.peek().is_some() {
+            return assigned.all(|t| t.status == TaskStatus::Done);
+        }
+        self.messages
+            .iter()
+            .any(|m| m.from == s.id && m.body.starts_with("TASK_DONE "))
     }
 
     /// Helper for TUI to retrieve sessions sorted by creation time.

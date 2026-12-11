@@ -1675,16 +1675,20 @@ where
                 } else {
                     None
                 };
-                if roundtrip(&Request::TaskUpdate {
+                if let Ok(reply) = roundtrip(&Request::TaskUpdate {
                     id: tid.clone(),
                     status,
                     assignee: Some(spawned_id.clone()),
                     detail: None,
-                })
-                .is_ok()
-                {
+                }) {
                     if let Some(obj) = out.as_object_mut() {
                         obj.insert("task_id".to_string(), json!(tid));
+                        // The new worker may already be gone (e.g. it hit a limit at once).
+                        if let Frame::Ok { note: Some(n) } = &reply {
+                            if let Some(w) = note_warning(n) {
+                                obj.insert("warning".to_string(), json!(w));
+                            }
+                        }
                     }
                 }
             }

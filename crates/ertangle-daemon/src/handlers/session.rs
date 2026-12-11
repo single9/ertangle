@@ -567,6 +567,11 @@ pub(crate) fn handle_spawn_with(
                     to = to.id()
                 ));
             }
+            note.push_str(&format!(
+                " kind={} model={}",
+                kind.id(),
+                session.model.as_deref().unwrap_or("default")
+            ));
             if let Some(n) = &spawn_note {
                 note.push_str(&tr!("({n})", n = n));
             }
