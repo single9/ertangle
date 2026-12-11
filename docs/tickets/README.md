@@ -242,3 +242,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T174](T174-serialize-checks-sharing-target-dir.md) | Queue `ertangle check` runs that share a cargo target directory (已完成) | P2 | - |
 | [T175](T175-auto-resolve-merge-conflicts.md) | Resolve worker merge conflicts automatically (已完成) | P2 | - |
 | [T176](T176-web-qr-device-pairing.md) | Pair Web / phone devices with one-time QR codes instead of the master token (已完成) | P2 | T161, T165 |
+| [T177](T177-review-cleanup-pairing-and-automerge.md) | Clean up code review findings in pairing, web and automerge code | P3 | T175, T176 |
