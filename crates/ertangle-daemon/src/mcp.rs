@@ -176,6 +176,7 @@ pub fn tool_definitions_for(role: Option<Role>, kind: Option<AgentKind>) -> Vec<
     const WORKER_EXCLUDED: &[&str] = &[
         "ertangle_spawn",
         "ertangle_merge",
+        "ertangle_kill",
         "ertangle_diff",
         "ertangle_task_delete",
         "ertangle_review_submit",
@@ -809,6 +810,20 @@ pub fn tool_definitions() -> Vec<Value> {
                         "description": "Maximum tail lines of output per entry (default 40, max 200; 0 omits output)"
                     }
                 }
+            }
+        }),
+        json!({
+            "name": "ertangle_kill",
+            "description": "Terminate a session you spawned (directly or through its descendants), including a worker on another host.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "session": {
+                        "type": "string",
+                        "description": "Session id or label to terminate. Merge its branch first if you need it."
+                    }
+                },
+                "required": ["session"]
             }
         }),
         json!({
@@ -2043,6 +2058,22 @@ where
                 args, session,
             )))? {
                 Frame::ShellHistory { entries } => Ok(json!({ "entries": entries })),
+                other => bail!("unexpected response: {other:?}"),
+            }
+        }
+
+        "ertangle_kill" => {
+            let target = args["session"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .context("missing required parameter `session`")?
+                .to_string();
+            match roundtrip(&Request::KillSpawned {
+                caller: session.to_string(),
+                session: target,
+            })? {
+                Frame::Ok { note } => Ok(json!({ "ok": true, "note": note })),
                 other => bail!("unexpected response: {other:?}"),
             }
         }
@@ -3534,6 +3565,7 @@ mod merge_strategy_tests {
         for forbidden in [
             "ertangle_spawn",
             "ertangle_merge",
+            "ertangle_kill",
             "ertangle_diff",
             "ertangle_task_delete",
             "ertangle_review_submit",

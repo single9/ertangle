@@ -63,6 +63,9 @@ pub(crate) struct RemoteWorker {
     pub(crate) remote_root: String,
     pub(crate) branch: Option<String>,
     pub(crate) label: String,
+    /// Local session that asked for this worker (`None` when a human did); it may kill it.
+    #[serde(default)]
+    pub(crate) parent: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -902,6 +905,7 @@ pub(crate) fn send_cross_spawn(
         (String::new(), Some(basename(project).to_string()))
     };
     let origin_host = cfg.cross_host.local_host_name();
+    let parent = spawn.parent.as_deref().map(|p| shared.resolve_session(p));
     let mut forwarded = spawn;
     forwarded.project = None;
     forwarded.parent = None;
@@ -955,6 +959,7 @@ pub(crate) fn send_cross_spawn(
                             remote_root: resolved_remote_root,
                             branch: ack.branch,
                             label: ack.label,
+                            parent,
                         },
                     );
                     let note = if branch_str.is_empty() {

@@ -141,6 +141,9 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
         Request::QueuePop { session } => session::handle_queue_pop(shared, reply, session),
         Request::Cancel { session } => session::handle_cancel(shared, reply, session),
         Request::Kill { session } => session::handle_kill(shared, reply, session),
+        Request::KillSpawned { caller, session } => {
+            session::handle_kill_spawned(shared, reply, &caller, &session)
+        }
         Request::KillBgProc {
             session,
             pid,

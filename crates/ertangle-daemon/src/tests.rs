@@ -11976,6 +11976,7 @@ fn fetch_diff_and_merge_in(env: &XferEnv) {
             remote_root: env.p.recv_root.to_string_lossy().to_string(),
             branch: Some(branch.into()),
             label: "worker/remote".into(),
+            parent: None,
         },
     );
 
@@ -14466,4 +14467,103 @@ fn xhost_kill_relay_rejects_other_hosts_and_unrelayed_sessions() {
         ]
     );
     assert!(kill("laptop", "laptop", "ses_relayed"));
+}
+
+/// Sends `ertangle_kill` of `session` as the agent `caller`.
+fn kill_as(sh: &Arc<Shared>, caller: &str, session: &str) -> Frame {
+    let (tx, rx) = crate::client_channel(None);
+    sh.handle(
+        &tx,
+        Request::KillSpawned {
+            caller: caller.into(),
+            session: session.into(),
+        },
+    );
+    rx.rx.recv_timeout(Duration::from_secs(30)).expect("reply")
+}
+
+#[test]
+fn kill_spawned_is_limited_to_the_callers_descendants() {
+    let shared = test_shared();
+    let ctl = MockCtl::default();
+    let root = ertangle_test_support::temp_dir("ertangle-kill-spawned");
+    let ids = ["ses_boss", "ses_child", "ses_grandchild", "ses_other"];
+    for sid in ids {
+        add_session(&shared, sid, sid, SessionStatus::Idle, ctl.as_ctl(), &root);
+    }
+    for (child, parent) in [("ses_child", "ses_boss"), ("ses_grandchild", "ses_child")] {
+        if let Some(s) = shared.inner.lock().unwrap().state.sessions.get_mut(child) {
+            s.parent = Some(parent.into());
+        }
+    }
+
+    for (caller, target) in [
+        ("ses_boss", "ses_boss"),
+        ("ses_boss", "ses_other"),
+        ("ses_child", "ses_boss"),
+        ("ses_boss", "ses_missing"),
+    ] {
+        let frame = kill_as(&shared, caller, target);
+        assert!(matches!(frame, Frame::Error { .. }), "{target}: {frame:?}");
+    }
+    for target in ["ses_grandchild", "ses_child"] {
+        let frame = kill_as(&shared, "ses_boss", target);
+        assert!(matches!(frame, Frame::Ok { .. }), "{target}: {frame:?}");
+        assert!(!shared.inner.lock().unwrap().sessions.contains_key(target));
+    }
+    assert!(shared
+        .inner
+        .lock()
+        .unwrap()
+        .sessions
+        .contains_key("ses_other"));
+}
+
+#[test]
+fn kill_spawned_forwards_to_the_host_running_the_callers_worker() {
+    append_fake_agent_to_path("opencode");
+    let (env, _paths) = setup_named_xhost_env(&["ertangle"], false);
+    let ctl = MockCtl::default();
+    for sid in ["ses_boss", "ses_other"] {
+        add_session(
+            &env.p.sender,
+            sid,
+            sid,
+            SessionStatus::Idle,
+            ctl.as_ctl(),
+            &env.sender_repo,
+        );
+    }
+    let mut spawn = dummy_spawn_req(Some("ertangle@gpu".into()), Some(PermissionPolicy::Auto));
+    spawn.parent = Some("ses_boss".into());
+    let frame = sender_call(&env, Request::Spawn(spawn));
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    let worker = env
+        .p
+        .sender
+        .xhost
+        .lock()
+        .unwrap()
+        .remote_workers
+        .values()
+        .next()
+        .cloned()
+        .expect("tracked worker");
+    let sid = worker.session_id;
+
+    assert!(matches!(
+        kill_as(&env.p.sender, "ses_other", &sid),
+        Frame::Error { .. }
+    ));
+    assert!(xaudits_op(&env.p.sender, "kill_send").is_empty());
+    let frame = kill_as(&env.p.sender, "ses_boss", &sid);
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    assert!(!env
+        .p
+        .receiver
+        .inner
+        .lock()
+        .unwrap()
+        .sessions
+        .contains_key(&sid));
 }

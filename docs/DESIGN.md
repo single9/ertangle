@@ -253,6 +253,7 @@ daemon 開一個 MCP server (`ertangle mcp`)。spawn agent 時，透過該 agent
 | `ertangle_artifact_share(path\|branch\|diff)` | 分享產出 (檔案、分支、diff) 給他人或看板 |
 | `ertangle_status(text)` | 更新自己在 TUI 上的狀態字串 (輕量進度回報) |
 | `ertangle_diff(session?, stat_only?, paths?, max_lines?)` / `ertangle_merge(...)` | 查詢工作區 diff (支援統計模式、路徑過濾、大型 lockfile / `.Designer.cs` / `*ModelSnapshot.cs` / Godot `*.import` / `*.uid` / `*.translation` 與 `.tscn` / `.tres` 龐大 `Packed*Array(...)` 自動摺疊) 與合併分支 |
+| `ertangle_kill(session)` | 終止呼叫者自己啟動的 session (含後代)；其他主機上的 worker 透過 `XHostKillRelay` 轉送，由 daemon 檢查所有權 |
 
 > 這是「agent 驅動 orchestration」的關鍵：**協調者 agent 可以直接 `ertangle_spawn` 出 worker**，
 > 而 worker 的核准、狀態、訊息全部回到 TUI，人類可隨時介入。

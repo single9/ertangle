@@ -2444,6 +2444,14 @@ msgid "已移除 {label}"
 msgstr "Removed {label}"
 
 #: crates/ertangle-daemon/src/handlers/session.rs
+msgid "不可終止自己的 session"
+msgstr "You cannot kill your own session"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "只能終止自己啟動的 session：{session}"
+msgstr "You can only kill sessions you spawned: {session}"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
 msgid "無法取得 session 主處理程序 PID"
 msgstr "Failed to get session main process PID"
 

@@ -2064,6 +2064,73 @@ pub(crate) fn handle_kill(shared: &Arc<Shared>, reply: &ClientTx, session: Strin
     }
 }
 
+/// Whether `ancestor` spawned `session`, directly or through intermediate sessions.
+fn spawned_by(shared: &Shared, session: &str, ancestor: &str) -> bool {
+    let inner = lock(&shared.inner);
+    let mut seen = std::collections::HashSet::new();
+    let mut current = session;
+    while seen.insert(current) {
+        let Some(parent) = inner
+            .state
+            .sessions
+            .get(current)
+            .and_then(|s| s.parent.as_deref())
+        else {
+            return false;
+        };
+        if parent == ancestor {
+            return true;
+        }
+        current = parent;
+    }
+    false
+}
+
+/// Kill on behalf of an agent: only sessions it spawned (transitively), here or on another host.
+pub(crate) fn handle_kill_spawned(
+    shared: &Arc<Shared>,
+    reply: &ClientTx,
+    caller: &str,
+    session: &str,
+) {
+    let caller = shared.resolve_session(caller);
+    let sid = shared.resolve_session(session);
+    if sid == caller {
+        let _ = reply.send(Frame::error(tr!("不可終止自己的 session")));
+        return;
+    }
+    let denied = || {
+        Frame::error(tr!(
+            "只能終止自己啟動的 session：{session}",
+            session = session
+        ))
+    };
+    if lock(&shared.inner).state.sessions.contains_key(&sid) {
+        if spawned_by(shared, &sid, &caller) {
+            handle_kill(shared, reply, sid);
+        } else {
+            let _ = reply.send(denied());
+        }
+        return;
+    }
+    let Some(worker) = crate::xhost_spawn::lookup_remote_worker(shared, session) else {
+        let _ = reply.send(Frame::error(tr!(
+            "找不到 session {session}",
+            session = session
+        )));
+        return;
+    };
+    let owned = worker
+        .parent
+        .as_deref()
+        .is_some_and(|p| p == caller || spawned_by(shared, p, &caller));
+    if owned {
+        crate::xhost_spawn::send_cross_kill(shared, reply, worker);
+    } else {
+        let _ = reply.send(denied());
+    }
+}
+
 pub(crate) fn handle_kill_bg_proc(
     shared: &Arc<Shared>,
     reply: &ClientTx,

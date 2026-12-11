@@ -411,6 +411,11 @@ pub enum Request {
         req_id: String,
         payload: String,
     },
+    /// Kill on behalf of the agent `caller`, limited to sessions it spawned (MCP `ertangle_kill`).
+    KillSpawned {
+        caller: SessionId,
+        session: String,
+    },
     /// Cross-host kill of a worker the origin host spawned, relay-connection only.
     XHostKillRelay {
         origin_host: String,
