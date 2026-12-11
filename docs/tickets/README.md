@@ -234,6 +234,6 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T166](T166-antigravity-third-party-model-quota.md) | Antigravity quota checks should use the 3p windows for third-party models (已完成) | P2 | - |
 | [T167](T167-unreachable-assignee-and-exit-reasons.md) | Warn on assigning tasks to unreachable sessions; explain why a worker ended (已完成) | P1 | - |
 | [T168](T168-task-amendments.md) | Task amendments that a worker must acknowledge before finishing | P2 | - |
-| [T169](T169-deferred-spawn-when-quota-available.md) | Deferred spawn: start a task's worker automatically when quota is available | P2 | T166 |
+| [T169](T169-deferred-spawn-when-quota-available.md) | Deferred spawn: start a task's worker automatically when quota is available | P2 | T166 (已完成) |
 | [T170](T170-worktree-light-pre-commit-hook.md) | Light pre-commit checks on worker worktree branches (已完成) | P2 | - |
 | [T171](T171-completions-test-isolation-in-worktrees.md) | tests/completions.rs fails inside agent worktrees (已完成) | P2 | - |

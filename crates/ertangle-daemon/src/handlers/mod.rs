@@ -1,5 +1,6 @@
 //! Request dispatch module.
 
+mod deferred;
 pub(crate) mod review;
 pub(crate) mod session;
 pub(crate) mod task;
@@ -428,6 +429,12 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             detail,
         } => task::handle_update(shared, reply, id, status, assignee, detail),
         Request::TaskDelete { id } => task::handle_delete(shared, reply, id),
+        Request::TaskSetSpawn { id, spawn } => deferred::handle_set_spawn(shared, reply, id, spawn),
+        Request::SpawnDeferrable {
+            spawn,
+            task_id,
+            max_used_percent,
+        } => deferred::handle_spawn_deferrable(shared, reply, spawn, task_id, max_used_percent),
         Request::ReviewSubmit {
             task_id,
             session,

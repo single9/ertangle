@@ -443,6 +443,8 @@ pub(crate) struct Shared {
     pub(crate) epoch: String,
     /// Agents already warned about approaching quota (re-warned only after dropping below threshold).
     pub(crate) quota_warned: Mutex<std::collections::HashSet<String>>,
+    /// Held while deferred spawns run, so each fires once.
+    pub(crate) deferred_run: Mutex<()>,
     /// Sessions already warned about approaching budget (re-warned only after dropping below threshold or raising limit).
     pub(crate) budget_warned: Mutex<std::collections::HashSet<SessionId>>,
     pub(crate) web_server: Mutex<Option<WebServerState>>,
@@ -514,6 +516,7 @@ impl Shared {
             auth_token: Mutex::new(auth_token),
             epoch: new_id("ep"),
             quota_warned: Default::default(),
+            deferred_run: Default::default(),
             budget_warned: Default::default(),
             web_server: Mutex::new(None),
             remote_bound: Mutex::new((None, None)),
@@ -604,6 +607,7 @@ impl Shared {
         }
         shared.prune_ended_sessions(now_millis(), &orphan_ids);
         shared.spawn_sweeper();
+        shared.spawn_deferred_runner();
         Ok(shared)
     }
 

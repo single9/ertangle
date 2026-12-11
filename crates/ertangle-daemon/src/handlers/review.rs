@@ -455,6 +455,7 @@ fn spawn_reviewer(shared: &Arc<Shared>, job: &Job) -> Result<SessionId, String> 
     let overrides = SpawnOverrides {
         no_worktree: true,
         read_only_sandbox: job.cfg.review.read_only_sandbox(),
+        ..Default::default()
     };
     #[cfg(test)]
     {

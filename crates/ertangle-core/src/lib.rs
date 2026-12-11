@@ -689,6 +689,76 @@ impl ReviewVerdict {
     }
 }
 
+/// Quota condition that releases a deferred spawn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpawnCondition {
+    /// Agent whose quota is watched.
+    pub agent: AgentKind,
+    /// The spawn is released once the agent's busiest live window is at or below this.
+    pub max_used_percent: f32,
+}
+
+/// A spawn stored on a task, run by the daemon once [`SpawnCondition`] holds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PendingSpawn {
+    /// `None` = `when.agent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<AgentKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
+    #[serde(default)]
+    pub worktree: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission: Option<PermissionPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<String>,
+    /// Session that asked for the spawn: parent of the new session and subject of the spawn gate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_by: Option<SessionId>,
+    /// The requester's permission when the spawn was stored; it may be gone by the time it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_cap: Option<PermissionPolicy>,
+    pub when: SpawnCondition,
+}
+
+impl PendingSpawn {
+    /// Model that picks the quota windows: only meaningful when it runs on the watched agent.
+    fn quota_model(&self) -> Option<&str> {
+        self.model
+            .as_deref()
+            .filter(|_| self.kind.as_ref().is_none_or(|k| *k == self.when.agent))
+    }
+
+    /// Whether the quota condition holds. An agent that never reported a quota is not held back,
+    /// matching the spawn gate.
+    pub fn is_ready(&self, quotas: &BTreeMap<String, Quota>, now_ms: u64) -> bool {
+        let model = self.quota_model();
+        quotas.get(self.when.agent.id()).is_none_or(|q| {
+            !q.is_reached_for(model, now_ms)
+                && q.max_used_live_for(model, now_ms) <= self.when.max_used_percent
+        })
+    }
+
+    /// Latest reset among the windows that currently hold the spawn back.
+    pub fn resets_at_ms(&self, quotas: &BTreeMap<String, Quota>, now_ms: u64) -> Option<u64> {
+        quotas
+            .get(self.when.agent.id())?
+            .live_windows_for(self.quota_model(), now_ms)
+            .filter(|w| w.used_percent > self.when.max_used_percent || w.used_percent >= 100.0)
+            .filter_map(|w| w.resets_at_ms)
+            .max()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
     pub id: TaskId,
@@ -713,6 +783,9 @@ pub struct Task {
     /// Set when a `done` transition was intercepted and awaits approval.
     #[serde(default)]
     pub pending_done_after_review: bool,
+    /// Spawn waiting for quota; cleared once it ran, failed for good or was cancelled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawn: Option<Box<PendingSpawn>>,
     pub updated_ms: u64,
 }
 
@@ -4197,6 +4270,7 @@ pub(crate) mod tests {
                     review_round: 0,
                     review_verdict: None,
                     pending_done_after_review: false,
+                    spawn: None,
                     updated_ms: 0,
                 },
             },

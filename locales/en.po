@@ -2091,10 +2091,39 @@ msgstr "Failed to restore file: {detail}"
 msgid "已還原檔案 {file}"
 msgstr "Restored file {file}"
 
+#: crates/ertangle-daemon/src/handlers/deferred.rs
+msgid "延後啟動需要 prompt"
+msgstr "Deferred spawn needs a prompt"
+
+#: crates/ertangle-daemon/src/handlers/deferred.rs
+msgid "max_used_percent 必須介於 0 到 100"
+msgstr "max_used_percent must be between 0 and 100"
+
+#: crates/ertangle-daemon/src/handlers/deferred.rs
 #: crates/ertangle-daemon/src/handlers/review.rs
 #: crates/ertangle-daemon/src/handlers/task.rs
 msgid "找不到任務 {id}"
 msgstr "Task {id} not found"
+
+#: crates/ertangle-daemon/src/handlers/deferred.rs
+msgid "任務 {id} 已完成，無法延後啟動"
+msgstr "Task {id} is done; cannot defer a spawn on it"
+
+#: crates/ertangle-daemon/src/handlers/deferred.rs
+msgid "任務 {id} 的負責人仍在執行中，無法延後啟動"
+msgstr "Task {id} still has a running assignee; cannot defer a spawn on it"
+
+#: crates/ertangle-daemon/src/handlers/deferred.rs
+msgid "已設定任務 {id} 的延後啟動"
+msgstr "Deferred spawn set on task {id}"
+
+#: crates/ertangle-daemon/src/handlers/deferred.rs
+msgid "已取消任務 {id} 的延後啟動"
+msgstr "Deferred spawn of task {id} cancelled"
+
+#: crates/ertangle-daemon/src/handlers/deferred.rs
+msgid "已延後啟動：任務 {id} 將在 {agent} 配額降到 {max}% 以下時自動建立 session"
+msgstr "Spawn deferred: task {id} starts a session once {agent} quota is at or below {max}%"
 
 #: crates/ertangle-daemon/src/handlers/review.rs
 msgid "審查結果需要有效的任務或 session"
@@ -2103,6 +2132,26 @@ msgstr "A review verdict needs a valid task or session"
 #: crates/ertangle-daemon/src/handlers/review.rs
 msgid "已提交審查結果 {key}"
 msgstr "Submitted review verdict for {key}"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "超過子 agent 層數上限 max_depth：目前第 {depth} 層 (上限 {max_depth})"
+msgstr "Sub-agent depth limit max_depth exceeded: now at level {depth} (limit {max_depth})"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "已達直接子 agent 數量上限 max_children：目前 {live_children} 個執行中 (上限 {max_children})"
+msgstr "Direct sub-agent limit max_children reached: {live_children} running (limit {max_children})"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "已達整棵樹成本上限 tree_usd：目前已花費 ${spent} (上限 ${limit})"
+msgstr "Tree cost limit tree_usd reached: spent ${spent} (limit ${limit})"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "父 session {label} 已達成本上限 session_usd (over_budget)，無法產生子 agent"
+msgstr "Parent session {label} reached its cost limit session_usd (over_budget); cannot spawn a sub-agent"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "父 session {label} 剩餘預算 session_usd 為 $0.00 (已花費 ${spent} / 上限 ${limit})，無法產生子 agent"
+msgstr "Parent session {label} has $0.00 of session_usd budget left (spent ${spent} / limit ${limit}); cannot spawn a sub-agent"
 
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid "設定要求每次都先確認"
@@ -2138,26 +2187,6 @@ msgstr "{reasons} (agent_spawn.confirm = never)"
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid "effort 已調降為 {max}"
 msgstr "effort lowered to {max}"
-
-#: crates/ertangle-daemon/src/handlers/session.rs
-msgid "超過子 agent 層數上限 max_depth：目前第 {depth} 層 (上限 {max_depth})"
-msgstr "Sub-agent depth limit max_depth exceeded: now at level {depth} (limit {max_depth})"
-
-#: crates/ertangle-daemon/src/handlers/session.rs
-msgid "已達直接子 agent 數量上限 max_children：目前 {live_children} 個執行中 (上限 {max_children})"
-msgstr "Direct sub-agent limit max_children reached: {live_children} running (limit {max_children})"
-
-#: crates/ertangle-daemon/src/handlers/session.rs
-msgid "已達整棵樹成本上限 tree_usd：目前已花費 ${spent} (上限 ${limit})"
-msgstr "Tree cost limit tree_usd reached: spent ${spent} (limit ${limit})"
-
-#: crates/ertangle-daemon/src/handlers/session.rs
-msgid "父 session {label} 已達成本上限 session_usd (over_budget)，無法產生子 agent"
-msgstr "Parent session {label} reached its cost limit session_usd (over_budget); cannot spawn a sub-agent"
-
-#: crates/ertangle-daemon/src/handlers/session.rs
-msgid "父 session {label} 剩餘預算 session_usd 為 $0.00 (已花費 ${spent} / 上限 ${limit})，無法產生子 agent"
-msgstr "Parent session {label} has $0.00 of session_usd budget left (spent ${spent} / limit ${limit}); cannot spawn a sub-agent"
 
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid "建立 worktree 失敗：{e}"
@@ -7104,6 +7133,10 @@ msgid "task-delete 作用在任務視圖選取的任務：先用 :tasks 或 Tab 
 msgstr "task-delete acts on the selected task in Tasks view: switch with :tasks or Tab first"
 
 #: crates/ertangle-tui/src/tasks.rs
+msgid " ({left} 後重置)"
+msgstr " (resets in {left})"
+
+#: crates/ertangle-tui/src/tasks.rs
 msgid " Tasks ({n}/{total} · 本專案，P 顯示全部) "
 msgstr " Tasks ({n}/{total} · this project, P to show all) "
 
@@ -7114,6 +7147,10 @@ msgstr "No tasks yet. Create one with :task <title>, or have an agent call ertan
 #: crates/ertangle-tui/src/tasks.rs
 msgid "{id} · 負責人 {assignee} · 建立者 {creator}"
 msgstr "{id} · assignee {assignee} · created by {creator}"
+
+#: crates/ertangle-tui/src/tasks.rs
+msgid "⏲ 延後啟動：{wait}"
+msgstr "⏲ Deferred spawn: {wait}"
 
 #: crates/ertangle-tui/src/tasks.rs
 msgid "  ? {id} (已不存在)"

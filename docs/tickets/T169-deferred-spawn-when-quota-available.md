@@ -1,6 +1,6 @@
 # T169: Deferred spawn: start a task's worker automatically when quota is available
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: ertangle-daemon (task board, quota_watch, spawn), MCP tools, ertangle-tui (task panel) / Depends on: T166
 

@@ -513,6 +513,19 @@ pub enum Request {
     TaskDelete {
         id: TaskId,
     },
+    /// Stores (`Some`) or cancels (`None`) a task's deferred spawn.
+    TaskSetSpawn {
+        id: TaskId,
+        #[serde(default)]
+        spawn: Option<Box<ertangle_core::PendingSpawn>>,
+    },
+    /// `Spawn`, but a quota rejection stores the request on `task_id` to run after the reset.
+    SpawnDeferrable {
+        spawn: SpawnRequest,
+        task_id: TaskId,
+        #[serde(default)]
+        max_used_percent: Option<f32>,
+    },
     /// Submit a structured code review verdict for a task or session
     /// (corresponds to `ertangle_review_submit`).
     ReviewSubmit {

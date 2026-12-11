@@ -439,6 +439,26 @@ pub fn tool_definitions() -> Vec<Value> {
                         "items": { "type": "string" },
                         "description": "Ids of prerequisite tasks (must exist). The task stays blocked until all of them are done."
                     },
+                    "spawn": {
+                        "type": "object",
+                        "description": "Deferred spawn: the daemon starts a worker for this task once `when` holds and the normal spawn gate passes, then sends the creator `TASK_SPAWNED <id> <session>`. Survives daemon restarts. Pass `null` in ertangle_task_update to cancel.",
+                        "properties": {
+                            "kind": { "type": "string", "description": "Agent kind (default: `when.agent`)" },
+                            "model": { "type": "string" },
+                            "label": { "type": "string" },
+                            "prompt": { "type": "string", "description": "Initial prompt of the worker" },
+                            "effort": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"] },
+                            "when": {
+                                "type": "object",
+                                "properties": {
+                                    "agent": { "type": "string", "description": "Agent whose quota is watched" },
+                                    "max_used_percent": { "type": "number", "description": "Start at or below this usage (default 90)" }
+                                },
+                                "required": ["agent"]
+                            }
+                        },
+                        "required": ["prompt", "when"]
+                    },
                     "contract": {
                         "type": "object",
                         "description": "Optional deterministic completion contract enforced when transitioning to `review` or `done`.",
@@ -493,6 +513,26 @@ pub fn tool_definitions() -> Vec<Value> {
                     "detail": {
                         "type": "string",
                         "description": "New task details"
+                    },
+                    "spawn": {
+                        "type": "object",
+                        "description": "Deferred spawn: the daemon starts a worker for this task once `when` holds and the normal spawn gate passes, then sends the creator `TASK_SPAWNED <id> <session>`. Survives daemon restarts. Pass `null` in ertangle_task_update to cancel.",
+                        "properties": {
+                            "kind": { "type": "string", "description": "Agent kind (default: `when.agent`)" },
+                            "model": { "type": "string" },
+                            "label": { "type": "string" },
+                            "prompt": { "type": "string", "description": "Initial prompt of the worker" },
+                            "effort": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"] },
+                            "when": {
+                                "type": "object",
+                                "properties": {
+                                    "agent": { "type": "string", "description": "Agent whose quota is watched" },
+                                    "max_used_percent": { "type": "number", "description": "Start at or below this usage (default 90)" }
+                                },
+                                "required": ["agent"]
+                            }
+                        },
+                        "required": ["prompt", "when"]
                     },
                     "report": {
                         "type": "string",
@@ -579,6 +619,14 @@ pub fn tool_definitions() -> Vec<Value> {
                     "budget_usd": {
                         "type": "number",
                         "description": "Cost limit in USD for the child session (defaults to config.toml; never higher than the parent's remaining budget)"
+                    },
+                    "defer_until_quota": {
+                        "type": "boolean",
+                        "description": "If the spawn is refused for quota, store it on a task and start it automatically after the reset instead of failing"
+                    },
+                    "max_used_percent": {
+                        "type": "number",
+                        "description": "Usage threshold for `defer_until_quota` (default: the quota warn threshold)"
                     },
                     "task_id": {
                         "type": "string",
@@ -791,6 +839,48 @@ pub(crate) fn prepend_assigned_task_id(prompt: &str, task_id: Option<&str>) -> S
         }
     }
     prompt.to_string()
+}
+
+/// Default threshold of a deferred spawn that names no `max_used_percent`.
+const DEFAULT_DEFER_PERCENT: f32 = crate::quota_watch::DEFAULT_WARN_PERCENT;
+
+/// Parses the `spawn` parameter of the task tools; `requester` becomes the new session's parent.
+fn parse_pending_spawn(v: &Value, requester: &str) -> Result<Box<ertangle_core::PendingSpawn>> {
+    let text = |key: &str| {
+        v[key]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let agent_kind =
+        |s: &str| AgentKind::parse(s).with_context(|| format!("unknown agent kind: {s}"));
+    let when = &v["when"];
+    let agent = agent_kind(
+        when["agent"]
+            .as_str()
+            .context("missing required parameter `spawn.when.agent`")?,
+    )?;
+    let max_used_percent = when["max_used_percent"]
+        .as_f64()
+        .map_or(DEFAULT_DEFER_PERCENT, |p| p as f32);
+    Ok(Box::new(ertangle_core::PendingSpawn {
+        kind: v["kind"].as_str().map(agent_kind).transpose()?,
+        model: text("model"),
+        label: text("label"),
+        prompt: text("prompt").context("missing required parameter `spawn.prompt`")?,
+        effort: text("effort"),
+        role: v["role"].as_str().map(Role::parse),
+        worktree: v["worktree"].as_bool().unwrap_or(false),
+        permission: v["permission"].as_str().and_then(PermissionPolicy::parse),
+        budget_usd: v["budget_usd"].as_f64(),
+        channels: Vec::new(),
+        requested_by: Some(requester.to_string()),
+        permission_cap: None,
+        when: ertangle_core::SpawnCondition {
+            agent,
+            max_used_percent,
+        },
+    }))
 }
 
 /// Formats an automatic parent report body for `ertangle_task_update` when `report` is provided (T99).
@@ -1399,6 +1489,13 @@ where
                 ),
                 _ => None,
             };
+            let spawn = match args.get("spawn") {
+                Some(v) if !v.is_null() => Some(parse_pending_spawn(v, session)?),
+                _ => None,
+            };
+            if spawn.is_some() && assignee.is_some() {
+                bail!("pass either `assignee` or `spawn`, not both");
+            }
 
             let frame = roundtrip(&Request::TaskCreate {
                 title,
@@ -1417,6 +1514,22 @@ where
                 .split_whitespace()
                 .find(|t| t.starts_with("task_"))
                 .unwrap_or(&note);
+            if let Some(spawn) = spawn {
+                let stored = roundtrip(&Request::TaskSetSpawn {
+                    id: id.to_string(),
+                    spawn: Some(spawn),
+                });
+                let failure = match stored {
+                    Ok(Frame::Ok { .. }) => None,
+                    Ok(other) => Some(anyhow::anyhow!("unexpected response: {other:?}")),
+                    Err(e) => Some(e),
+                };
+                if let Some(e) = failure {
+                    // Best effort: the task is useless without its spawn, so do not leave it.
+                    let _ = roundtrip(&Request::TaskDelete { id: id.to_string() });
+                    return Err(e);
+                }
+            }
             Ok(json!({ "ok": true, "id": id, "note": note }))
         }
 
@@ -1434,6 +1547,12 @@ where
             let assignee = args["assignee"].as_str().map(|s| s.to_string());
             let detail = args["detail"].as_str().map(|s| s.to_string());
             let report = args["report"].as_str();
+            // Absent = unchanged, `null` = cancel.
+            let spawn = match args.get("spawn") {
+                None => None,
+                Some(Value::Null) => Some(None),
+                Some(v) => Some(Some(parse_pending_spawn(v, session)?)),
+            };
 
             let frame = roundtrip(&Request::TaskUpdate {
                 id: id.clone(),
@@ -1441,6 +1560,15 @@ where
                 assignee,
                 detail,
             })?;
+            if let Some(spawn) = spawn {
+                match roundtrip(&Request::TaskSetSpawn {
+                    id: id.clone(),
+                    spawn,
+                })? {
+                    Frame::Ok { .. } => {}
+                    other => bail!("unexpected response: {other:?}"),
+                }
+            }
             let mut out = json!({ "ok": true, "id": id });
             if let Frame::Ok { note: Some(note) } = &frame {
                 if let Some(w) = note_warning(note) {
@@ -1581,6 +1709,19 @@ where
                 })
                 .unwrap_or_default();
 
+            let defer = args["defer_until_quota"].as_bool().unwrap_or(false);
+            if defer && args["project"].as_str().is_some_and(|p| p.contains('@')) {
+                bail!("`defer_until_quota` does not support cross-host `project`");
+            }
+            // A deferred spawn lives on a task, so one is needed even without `task_title`.
+            let fallback_title = args["label"]
+                .as_str()
+                .or_else(|| prompt.lines().next())
+                .map(|s| detail_preview(s, 80));
+            let task_title_arg = task_title_arg
+                .map(str::to_string)
+                .or_else(|| fallback_title.filter(|_| defer));
+
             let mut bound_task_id = None;
             let mut created_new_task = false;
             if let Some(tid) = task_id_arg {
@@ -1589,7 +1730,7 @@ where
                 if let Ok(Frame::Ok {
                     note: Some(task_note),
                 }) = roundtrip(&Request::TaskCreate {
-                    title: title.to_string(),
+                    title,
                     detail: prompt.clone(),
                     assignee: None,
                     created_by: Some(session.to_string()),
@@ -1607,7 +1748,7 @@ where
 
             let spawn_prompt = prepend_assigned_task_id(&prompt, bound_task_id.as_deref());
 
-            let spawn_result = roundtrip(&Request::Spawn(SpawnRequest {
+            let request = SpawnRequest {
                 kind,
                 cwd: None,
                 label,
@@ -1636,7 +1777,16 @@ where
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_string),
-            }));
+            };
+            let spawn_result = match bound_task_id.clone().filter(|_| defer) {
+                Some(task_id) => roundtrip(&Request::SpawnDeferrable {
+                    spawn: request,
+                    task_id,
+                    max_used_percent: args["max_used_percent"].as_f64().map(|p| p as f32),
+                }),
+                None if defer => Err(anyhow::anyhow!("could not create a task to defer on")),
+                None => roundtrip(&Request::Spawn(request)),
+            };
             let frame = match spawn_result {
                 Ok(frame @ Frame::Ok { .. }) => frame,
                 Ok(other) => {
@@ -1664,6 +1814,11 @@ where
                 Frame::Ok { note } => note.unwrap_or_default(),
                 _ => String::new(),
             };
+            if defer && extract_prefixed_id(&note, "ses_").is_none() {
+                return Ok(
+                    json!({ "ok": true, "deferred": true, "task_id": bound_task_id, "note": note }),
+                );
+            }
             let spawned_id = extract_prefixed_id(&note, "ses_")
                 .unwrap_or(&note)
                 .to_string();
@@ -2173,6 +2328,20 @@ fn task_list_json(
                 if t.depends_on.is_empty() {
                     obj.remove("depends_on");
                 }
+                if let Some(spawn) = &t.spawn {
+                    if !include_detail {
+                        if let Some(p) = obj.get_mut("spawn").and_then(Value::as_object_mut) {
+                            p.insert("prompt".into(), json!(detail_preview(&spawn.prompt, 120)));
+                        }
+                    }
+                    let now = ertangle_core::now_millis();
+                    if let Some(reset) = spawn.resets_at_ms(&state.quotas, now) {
+                        obj.insert(
+                            "spawn_resets_in".to_string(),
+                            json!(ertangle_core::format_remaining(reset.saturating_sub(now))),
+                        );
+                    }
+                }
                 obj.insert("waiting_on".to_string(), Value::Array(waiting));
                 obj.insert("assignee_dead".to_string(), Value::Bool(assignee_dead));
                 obj.insert("creator_dead".to_string(), Value::Bool(creator_dead));
@@ -2202,6 +2371,7 @@ mod task_list_tests {
             review_round: 0,
             review_verdict: None,
             pending_done_after_review: false,
+            spawn: None,
             updated_ms: 0,
         }
     }
@@ -2427,6 +2597,7 @@ mod merge_strategy_tests {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: true,
+                spawn: None,
             },
         );
         state.tasks.insert(
@@ -2445,6 +2616,7 @@ mod merge_strategy_tests {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                spawn: None,
             },
         );
         assert!(should_defer_parent_report(
@@ -2603,6 +2775,7 @@ mod merge_strategy_tests {
             review_round: 0,
             review_verdict: None,
             pending_done_after_review: false,
+            spawn: None,
             updated_ms: 0,
         };
 
@@ -3411,6 +3584,7 @@ mod merge_strategy_tests {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                spawn: None,
                 updated_ms: 0,
             },
         );
@@ -3542,5 +3716,56 @@ mod merge_strategy_tests {
         .unwrap();
         assert_eq!(custom["peers"].as_array().unwrap().len(), 3);
         assert_eq!(custom["truncated"], true);
+    }
+
+    #[test]
+    fn deferred_spawn_tools_send_requests_and_report_deferral() {
+        let sent = std::cell::RefCell::new(Vec::new());
+        let reply = |req: &Request| {
+            sent.borrow_mut().push(req.clone());
+            Ok(Frame::ok_note(match req {
+                Request::TaskCreate { .. } => "created task_x".to_string(),
+                Request::SpawnDeferrable { .. } => "deferred task_x".to_string(),
+                _ => "ok".to_string(),
+            }))
+        };
+        let out = call_tool_with(
+            "ses_a",
+            "ertangle_spawn",
+            &json!({ "prompt": "go", "defer_until_quota": true }),
+            reply,
+        )
+        .unwrap();
+        assert_eq!(out["deferred"], true);
+        assert_eq!(out["task_id"], "task_x");
+        assert_eq!(sent.borrow().len(), 2, "no assignment while deferred");
+
+        sent.borrow_mut().clear();
+        call_tool_with(
+            "ses_a",
+            "ertangle_task_update",
+            &json!({ "id": "task_x", "spawn": null }),
+            reply,
+        )
+        .unwrap();
+        assert!(matches!(
+            sent.borrow().last(),
+            Some(Request::TaskSetSpawn { spawn: None, .. })
+        ));
+    }
+
+    #[test]
+    fn deferred_spawn_spec_rejects_bad_input() {
+        let ok = json!({ "prompt": "go", "when": { "agent": "claude" } });
+        let spec = parse_pending_spawn(&ok, "ses_a").unwrap();
+        assert_eq!(spec.when.max_used_percent, DEFAULT_DEFER_PERCENT);
+        assert_eq!(spec.requested_by.as_deref(), Some("ses_a"));
+        for bad in [
+            json!({ "prompt": "go" }),
+            json!({ "when": { "agent": "claude" } }),
+            json!({ "prompt": "go", "when": { "agent": "nope" } }),
+        ] {
+            assert!(parse_pending_spawn(&bad, "ses_a").is_err(), "{bad}");
+        }
     }
 }

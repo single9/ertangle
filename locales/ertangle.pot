@@ -2080,8 +2080,36 @@ msgstr ""
 msgid "已還原檔案 {file}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/handlers/review.rs crates/ertangle-daemon/src/handlers/task.rs crates/ertangle-daemon/src/handlers/task.rs
+#: crates/ertangle-daemon/src/handlers/deferred.rs
+msgid "延後啟動需要 prompt"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/deferred.rs
+msgid "max_used_percent 必須介於 0 到 100"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/deferred.rs crates/ertangle-daemon/src/handlers/deferred.rs crates/ertangle-daemon/src/handlers/review.rs crates/ertangle-daemon/src/handlers/task.rs crates/ertangle-daemon/src/handlers/task.rs
 msgid "找不到任務 {id}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/deferred.rs
+msgid "任務 {id} 已完成，無法延後啟動"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/deferred.rs
+msgid "任務 {id} 的負責人仍在執行中，無法延後啟動"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/deferred.rs
+msgid "已設定任務 {id} 的延後啟動"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/deferred.rs
+msgid "已取消任務 {id} 的延後啟動"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/deferred.rs
+msgid "已延後啟動：任務 {id} 將在 {agent} 配額降到 {max}% 以下時自動建立 session"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/review.rs
@@ -2090,6 +2118,26 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/review.rs
 msgid "已提交審查結果 {key}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "超過子 agent 層數上限 max_depth：目前第 {depth} 層 (上限 {max_depth})"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "已達直接子 agent 數量上限 max_children：目前 {live_children} 個執行中 (上限 {max_children})"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "已達整棵樹成本上限 tree_usd：目前已花費 ${spent} (上限 ${limit})"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "父 session {label} 已達成本上限 session_usd (over_budget)，無法產生子 agent"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "父 session {label} 剩餘預算 session_usd 為 $0.00 (已花費 ${spent} / 上限 ${limit})，無法產生子 agent"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
@@ -2120,26 +2168,6 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid "effort 已調降為 {max}"
-msgstr ""
-
-#: crates/ertangle-daemon/src/handlers/session.rs
-msgid "超過子 agent 層數上限 max_depth：目前第 {depth} 層 (上限 {max_depth})"
-msgstr ""
-
-#: crates/ertangle-daemon/src/handlers/session.rs
-msgid "已達直接子 agent 數量上限 max_children：目前 {live_children} 個執行中 (上限 {max_children})"
-msgstr ""
-
-#: crates/ertangle-daemon/src/handlers/session.rs
-msgid "已達整棵樹成本上限 tree_usd：目前已花費 ${spent} (上限 ${limit})"
-msgstr ""
-
-#: crates/ertangle-daemon/src/handlers/session.rs
-msgid "父 session {label} 已達成本上限 session_usd (over_budget)，無法產生子 agent"
-msgstr ""
-
-#: crates/ertangle-daemon/src/handlers/session.rs
-msgid "父 session {label} 剩餘預算 session_usd 為 $0.00 (已花費 ${spent} / 上限 ${limit})，無法產生子 agent"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
@@ -7055,6 +7083,10 @@ msgid "task-delete 作用在任務視圖選取的任務：先用 :tasks 或 Tab 
 msgstr ""
 
 #: crates/ertangle-tui/src/tasks.rs
+msgid " ({left} 後重置)"
+msgstr ""
+
+#: crates/ertangle-tui/src/tasks.rs
 msgid " Tasks ({n}/{total} · 本專案，P 顯示全部) "
 msgstr ""
 
@@ -7064,6 +7096,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/tasks.rs
 msgid "{id} · 負責人 {assignee} · 建立者 {creator}"
+msgstr ""
+
+#: crates/ertangle-tui/src/tasks.rs
+msgid "⏲ 延後啟動：{wait}"
 msgstr ""
 
 #: crates/ertangle-tui/src/tasks.rs
