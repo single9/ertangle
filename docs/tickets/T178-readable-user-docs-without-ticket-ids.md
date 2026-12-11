@@ -1,6 +1,6 @@
 # T178: Make the user docs readable and drop ticket ids from them
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: `README{,.zh-TW}.md`, `docs/CLI{,.zh-TW}.md`, `docs/TUI-GUIDE{,.zh-TW}.md`, `docs/CONFIG{,.zh-TW}.md`, `docs/DESIGN.md`, `AGENTS.md` / Depends on: none
 

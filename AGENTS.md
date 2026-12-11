@@ -100,6 +100,10 @@ Whenever generating, modifying, or reviewing documentation, comments, or user-fa
    - Use full-width commas `，` and periods `。` for Chinese sentences.
    - Use Chinese quotation marks 「」 and 『』 instead of ASCII quotes `""` for Chinese text.
 
+## User Docs (使用者文件)
+
+User-facing docs (`README*`, `docs/CLI*`, `docs/TUI-GUIDE*`, `docs/CONFIG*`) **MUST NOT** cite ticket ids (`Txxx`) or implementation history ("since T163", "older daemons…"); those belong in `CHANGELOG.md`, `docs/tickets/` and `docs/DESIGN.md`. Describe current behaviour, task-first (how to do it, then settings, then caveats), and keep the zh-TW and English versions' headings and tables in sync. Protocol internals belong in `docs/DESIGN.md`.
+
 ## Agent skills
 
 ### Issue tracker

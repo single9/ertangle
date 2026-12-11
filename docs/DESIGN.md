@@ -432,10 +432,10 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 
 - **配對確認與 spawn 同意 (T161)**：接收端 B 顯示 6 位數配對碼，由使用者在發起端 A 輸入，證明看得到 B 螢幕的人核准了配對 (A 上的 agent 無法自行核准)。配對一次後持續信任直到撤銷。spawn 到未開放的專案時不直接失敗，改在 B 詢問：允許本次／總是允許此專案 (寫入 `allow_projects` 並開啟 `allow_spawn`)／拒絕；無人回應即拒絕。`bypass` 一律禁止，`max_spawn_permission` 封頂。
 - **PAKE 配對 (T162，`xhost_pake.rs`)**：6 位數配對碼本身不足以當共享金鑰，因此用 SPAKE2 (`spake2` crate，上游未經獨立安全稽核) 使每次猜測都必須是線上嘗試，再以 HMAC 確認金鑰、HKDF 衍生每對主機專屬 token (0600 token 檔，不寫入設定檔)。配對碼 60 秒失效、失敗一次即作廢，同時只允許一個待處理配對並限制每個來源 IP 的頻率；`allow_unauthenticated_pairing = false` 可停用。
-- **Noise 傳輸 (T163)**：加密連線以 `ERTNOISE` 前導加模式位元組開頭，內層沿用原協定。雙方公鑰於配對時釘選，使用 `Noise_IKpsk2` (需要靜態私鑰與每主機 token)；只有 token 的用戶端使用 `Noise_NNpsk0`。已釘選公鑰的主機不接受以其 token 走 NNpsk0。`[remote].require_encryption` 預設 `true`，拒絕明文連線；配對流程本身仍為明文，由 SPAKE2 保護。
+- **Noise 傳輸 (T163)**：加密連線以 `ERTNOISE` 前導加模式位元組開頭，內層沿用原協定。雙方公鑰於配對時釘選，使用 `Noise_IKpsk2` (需要靜態私鑰與每主機 token)；只有 token 的用戶端使用 `Noise_NNpsk0`。已釘選公鑰的主機不接受以其 token 走 NNpsk0。`[remote].require_encryption` 預設 `true`，拒絕明文連線；配對流程本身仍為明文，由 SPAKE2 保護。靜態金鑰首次使用時產生於 `<state dir>/noise_static.key` (0600)。尚未釘選公鑰的舊配對，於第一次加密連線後自動釘選。token 或金鑰錯誤時 daemon 不回覆即中斷 (`IKpsk2` 的 token 錯誤例外：須先回覆交握訊息，由發起端中斷)。`require_encryption = false` 且未釘選公鑰時，對端以明文回應會退回明文連線。稽核事件：`noise_ok`、`noise_failed` (只記原因)、`plaintext_fallback`、`key_pinned`。
 - **完整控制 (T164)**：`[cross_host].pair_full_control` (預設 `true`) 讓配對成功的主機取得與共享 token 相同的存取權 (仍記錄來源主機供稽核)，並略過 spawn 同意。可逐一主機收回。
 - **統一主機紀錄 (T165)**：已配對主機以 `[cross_host.peers.<host>]` 為唯一紀錄 (token 檔、`trusted`、`full_control`、`revoked`、`paired_at`)；舊的 `xhost_trusted_hosts.json` 於 daemon 啟動時遷移並改名為 `.migrated`。連線狀態與最後上線時間不寫入設定檔，另存 `xhost_peers_seen.json`。撤銷與忘記會立即中斷該主機的連線。
-- **安全限制**：Web companion 與 QR 登入仍以共享 token 走明文 HTTP，不受 Noise 保護；本機 Unix socket 不加密；Noise 不隱藏連線的存在、時間與流量大小。
+- **安全限制**：Web companion 走明文 HTTP (QR 為一次性配對連結)，不受 Noise 保護；本機 Unix socket 不加密；Noise 不隱藏連線的存在、時間與流量大小。
 
 ## 9. 權限、核准與安全
 

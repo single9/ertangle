@@ -47,7 +47,7 @@ accept_master_token = true        # false: only paired devices may use the Web s
 addr = "tailscale"                # "tailscale[:port]" (default port 7420) | "127.0.0.1:7420" | "0.0.0.0:7420"
 # enabled = false                 # false keeps addr but disables the listener
 # token_file = "~/.config/ertangle/remote.token"  # permissions must be 0600 or 0400; defaults to remote.token
-# allow_public = false            # required for non-loopback, non-Tailscale addresses (older clients are plaintext; private networks only)
+# allow_public = false            # required for non-loopback, non-Tailscale addresses (private networks only)
 
 [remotes]
 # Multi-host aggregation (global only; fields: addr, token_file, token_env, enabled, default_cwd, auto_connect)
@@ -233,27 +233,143 @@ Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and
 
 ### Multi-Host Aggregation
 
-- Configure `[remotes.<name>]` in `~/.config/ertangle/config.toml` (global-only) or launch `ertangle --remote workstation:7420 --remote gpu-box:7420`.
-  - In TUI `:remotes`, press `a` to add a remote: `Enter` keeps it for this run only, `Ctrl+S` writes it to the global `config.toml`. A pasted token is stored in `~/.config/ertangle/tokens/<name>.token` (mode 0600); the config records only the `token_file` path, never the token itself. Press `x` to remove a saved remote.
-  - Supported `[remotes.<name>]` keys: `addr` (required), `token_file`, `token_env`, `enabled` (default `true`), `default_cwd` (remote working directory for new spawns; TUI never falls back to the local project path), and `auto_connect` (default `true`; `false` keeps the host disconnected until manually connected in `:remotes`).
-- Cross-host addressing (T151, global config only): `project@host:target` is accepted only for hosts registered in `[remotes]`; unknown hosts and malformed addresses are rejected. `[cross_host].project_map` maps a local project (root path or basename) to its path on each host (`[cross_host.project_map.api]` / `gpu = "/srv/api"`), and `[cross_host].allow_projects` lists the project roots that may receive cross-host messages. Both default to empty (deny). A matching git root-commit hash is only a hint that two paths may be the same project; it is never applied automatically.
-- Cross-host bundle transfer (T153): `XferStart { target = "project@host", branch }` sends a committed branch as a resumable `git bundle` (only commits the receiver lacks; refused when there is no common ancestor; uncommitted content is never sent). Settings under `[cross_host]` (global only): `max_transfer_bytes` (default 500 MB per transfer, checked by the sender before anything is sent), `staging_cap_bytes` (default 2 GB reserved on the receiver), `staging_dir` (default `<state dir>/xfer`), `xfer_retry_attempts` (default 5 automatic retries with exponential backoff, then `XferResume` is needed) and `staging_ttl_hours` (default 24 without progress before staged data is purged). The receiver imports the verified bundle into `refs/ertangle/xfer/<branch>`, leaving its working tree alone, and still requires the project in `allow_projects`. One status message is sent on completion and one on failure; progress shows only in the TUI status line.
-- Cross-host forwarding (T152): a message to `project@host:target` (also `ertangle_ask`) is delivered by the sender daemon connecting to the remote daemon with that host's `[remotes]` token and relaying it into the inbox of the mapped project. The receiver requires the project in `[cross_host].allow_projects` (default deny). Relay connections can only forward messages: they can never spawn sessions or answer approvals. The daemon keeps one long-lived, multiplexed connection per remote host (request ids, 15 s heartbeat with 10 s timeout, automatic reconnect with 1 s → 30 s exponential backoff). Offline or disconnected hosts fail immediately (no queueing, no automatic retry; an in-flight `ertangle_ask` fails at once when the connection drops; `ertangle_ask` returns `timed_out` with a `reason`, otherwise the usual 60 s timeout applies). Loop and flood guards: `[cross_host].max_hops` (default 4; a reply to a relayed message counts one more hop) and `[cross_host].rate_limit_per_min` (default 30 per remote host, on both send and receive). `[cross_host].host_name` sets the name announced to peers (defaults to the machine host name); to reply, the receiver registers the sender under that name in `[remotes]`. Broadcast is not supported across hosts. Tasks are referenced as `task@host` text only; no state is shared. A remote sender is shown as `label@host`; a session can answer by sending to that value, which is routed from its own project, so the receiving side also needs a `[cross_host.project_map]` entry for that host. `ertangle ask` accepts the same addresses as `ertangle_ask`.
-- The multi-host sidebar has two views, toggled with `S` or `:sidebar [scope|hosts]` and persisted in `[tui].sidebar_mode`: **Scope** (default) applies an orthogonal project × host filter and aggregates logical projects across hosts via `[cross_host].project_map` with a directory-basename fallback; **Host Tree** hides the filter and shows the full `Host → Project → Session` topology (including offline hosts). Prompts, diffs, and approvals route strictly to the owning host. Manage connections anytime via `:remotes` or narrow the host filter with `H` / `:host <target|all>`.
-- Pairing grants full control (T164, global config only): with `[cross_host].pair_full_control` (default `true`), a host paired by 6-digit code (`:remotes <name> <host:port>` or `ertangle xhost pair <name> <host:port>`) gets the same access as `remote.token`. The sender saves it with `auto_connect = true` and connects, so it can be driven from the TUI. Its cross-host spawns skip the consent prompt (`bypass` is still refused and `max_spawn_permission` still applies). With `false`, the paired key can only relay.
-  - Switches: `ertangle xhost full-control on|off`, TUI `:xhost full-control on|off`, or the settings Cross-host section; per host `ertangle xhost peer <host> full-control on|off` or the Inbound tab of `:remotes` (`[cross_host.peers.<host>].full_control`; hosts paired before T164 stay relay-only). No daemon restart is needed; withdrawing full control drops that host's open connections.
-  - Paired hosts (T165): `ertangle xhost hosts`, `xhost revoke|unrevoke|forget <host>`, or the Inbound tab of `:remotes` (`v`, `f`, `x`). Revoke and forget drop live connections at once. The old `xhost_trusted_hosts.json` is migrated into `[cross_host.peers]` on daemon start. A host using the shared token is only known by the name it claims, so replace `remote.token` to shut it out for good.
-  - Pairing again clears that host's `revoked`.
-  - **Security note:** remote connections are encrypted with Noise (T163): `IKpsk2` between paired hosts, `NNpsk0` for token-only clients. `[remote].require_encryption` defaults to `true`, refusing plaintext in both directions. Set it to `false` (`ertangle xhost encryption allow`) only to talk to daemons older than T163: a peer that answers like one and has no pinned key is then sent the token in plaintext, and anyone on the path can fake that answer. The Unix socket and the web companion are not covered.
+Configure `[remotes.<name>]` in the global `config.toml`, or run `ertangle --remote workstation:7420 --remote gpu-box:7420`.
 
-### Mobile Companion Web PWA
+- In TUI `:remotes`, press `a` to add a remote: `Enter` keeps it for this run only, `Ctrl+S` writes it to the global `config.toml`. Press `x` to remove a saved remote.
+- A pasted token is stored in `~/.config/ertangle/tokens/<name>.token` (mode 0600); the config records only the `token_file` path.
+- Press `S` or run `:sidebar [scope|hosts]` to switch the multi-host sidebar: **Scope** (default) applies a project × host filter and groups the same logical project across hosts (via `project_map`, falling back to the directory name); **Host Tree** shows the full `Host → Project → Session` tree (including offline hosts). Filter hosts with `H` or `:host <target|all>`.
 
-- Enable in TUI via `:settings` (`Space ,`), `:web on [addr]`, or CLI `ertangle daemon --web tailscale`.
-- Display a scannable terminal **Unicode QR Code** with `Space w` or `:web qr`.
-- `:web qr`, `:web copy` and `ertangle web qr` issue a one-time pairing link (`…/#pair=<secret>`, valid 5 minutes, single use) instead of embedding the remote token. The page asks for a device name and receives its own token; only its hash is stored (`web_devices.json` in the state directory). The Web server must be running.
-- Paired devices have full control. List them with `ertangle web devices` (or the `:remotes` "inbound" tab) and revoke one with `ertangle web revoke <name|id>`, which closes its open connections immediately.
-- The remote token still works in the Web UI for local use; set `[web].accept_master_token = false` to refuse it.
-- Pure Rust zero-dependency HTTP/WebSocket server embedded in the single binary—supports approval banners, interactive questions, slash command palette, `!` shell commands, Markdown + inline image/file previews, and one-tap Diff review & merge.
+| `[remotes.<name>]` key | Default | Meaning |
+| --- | --- | --- |
+| `addr` | (required) | Remote address `host:port` |
+| `token_file` / `token_env` | — | File path or environment variable holding the token |
+| `enabled` | `true` | Whether this remote is enabled |
+| `auto_connect` | `true` | `false` keeps it disconnected until you connect it in `:remotes` |
+| `default_cwd` | — | Working directory for new sessions on that host; the TUI never uses your local project path |
+
+### Pairing Hosts
+
+Pairing gives two machines their own keys, so you do not copy `remote.token`.
+
+1. On the other machine (B), listen for remote connections: `ertangle daemon --listen tailscale`.
+2. On this machine (A), run `ertangle xhost pair <name> <host:port>`, or `:remotes <name> <host:port>` in the TUI.
+3. Type the 6-digit code shown on B (valid for 60 seconds; a wrong entry voids it, so start again).
+
+Full control is on by default: A saves B and connects, you can drive it from the TUI, and cross-host spawns no longer ask for consent (`bypass` is still refused and `max_spawn_permission` still applies). With it off, the paired key can only relay messages, transfer branches and request spawns.
+
+- All new pairings: `ertangle xhost full-control on|off`, `:xhost full-control on|off`, or the Cross-host section in Settings.
+- One host: `ertangle xhost peer <host> full-control on|off`, or `f` in the Inbound tab of `:remotes`.
+
+No daemon restart is needed; withdrawing full control drops that host's connections at once.
+
+| Key (`[cross_host]`, global only) | Default | Meaning |
+| --- | --- | --- |
+| `pair_full_control` | `true` | Whether newly paired hosts get full control |
+| `allow_unauthenticated_pairing` | `true` | Whether pairing requests are accepted (only reachable while remote listening is on) |
+| `peers.<host>.full_control` | set from `pair_full_control` at pairing | Full control for one host |
+
+> [!WARNING]
+> Full control equals `remote.token`. Pair only with machines you trust, and keep transport encryption on.
+
+Hosts paired with an older version stay relay-only. Pairing a host again clears its revoked state.
+
+### Phone / Web Pairing
+
+1. Enable the Web version: `:web on [addr]`, Settings (`Space ,`), or `ertangle daemon --web tailscale`.
+2. Press `Space w`, run `:web qr` or `ertangle web qr` to show a QR code (`:web copy` copies the link). The link is valid for 5 minutes and works once; press `r` in the QR window for a new one.
+3. Open the link on your phone and enter a device name.
+
+- List devices: `ertangle web devices`, or the Inbound tab of `:remotes`.
+- Revoke a device: `ertangle web revoke <name|id>`; its open connections close at once.
+
+| Key (`[web]`, global only) | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | on when `addr` is set | Whether the Web version runs |
+| `addr` | — | Listen address: `tailscale`, `127.0.0.1`, `0.0.0.0`, etc. |
+| `port` | `7421` | Port |
+| `accept_master_token` | `true` | `false` accepts paired devices only and refuses the remote token |
+
+Paired devices have full control and the Web version speaks unencrypted HTTP, so use it only on a private network such as Tailscale. It is built into the binary and supports permission approvals, interactive questions, the slash command palette, `!` shell commands, file and image previews, and Diff review and merge.
+
+### Transport Encryption
+
+Remote TCP connections are encrypted with the [Noise Protocol](https://noiseprotocol.org/) by default; you normally do nothing.
+
+- Show this host's public key: `ertangle xhost status`.
+- Only to talk to an older daemon without encryption, run `ertangle xhost encryption allow`; switch back with `ertangle xhost encryption require`. The Cross-host section in Settings has the same toggle.
+
+| Key (`[remote]`, global only) | Default | Meaning |
+| --- | --- | --- |
+| `require_encryption` | `true` | Refuse plaintext connections, inbound and outbound |
+
+**Pinned key**: pairing makes each side remember the other's public key, and afterwards only a host holding that key is accepted. Hosts paired with an older version pin their key on the first encrypted connection. A pinned key is never overwritten automatically; if the other host's key changes (for example its state directory was wiped), connections fail and you must pair again. A host with a pinned key also cannot connect with its token alone.
+
+Caveats:
+
+- With `require_encryption = false`, a peer with no pinned key that answers in plaintext is sent the token in plaintext, and anyone on the path can fake that answer. Set it back to `true` once every host is upgraded.
+- The Web version and the local Unix socket are not encrypted.
+- Encryption does not hide that a connection exists, its timing or traffic volume.
+
+### Remote Spawn & Permissions
+
+The receiving side denies cross-host access by default. On the receiver (B) run:
+
+```bash
+ertangle xhost allow [path] --spawn   # Allow a project (default: current git root) and turn on remote spawn
+ertangle xhost perm ask               # Optional: limit remote workers' permission (ask or auto)
+```
+
+The TUI equivalents are `:xhost allow`, `:xhost spawn on|off` and `:xhost perm`. The sender (A) starts a worker with `ertangle_spawn` or `ertangle spawn --project project@host`.
+
+When a relay-only paired host spawns into a project that is not allowed (or while remote spawn is off), B asks: allow once, always allow this project, or deny; no answer means refused. Full-control hosts are not asked.
+
+| Key (`[cross_host]`, global only) | Default | Meaning |
+| --- | --- | --- |
+| `allow_projects` | `[]` | Project roots that may receive cross-host messages, transfers and spawns |
+| `allow_spawn` | `false` | Whether remote hosts may start workers |
+| `max_spawn_permission` | `"auto"` | Highest permission for remote workers (`bypass` is always refused) |
+| `project_map` | `{}` | Where a local project (root path or name) lives on each host |
+
+```toml
+[cross_host]
+allow_projects = ["/srv/api"]
+
+[cross_host.project_map.api]
+gpu = "/srv/api"
+```
+
+### Messages, File Transfer & Merge
+
+Cross-host addresses look like `project@host:target`, and the host must be registered in `[remotes]`. `ertangle ask` / `ertangle_ask` and `send` use the same addresses.
+
+- **Replying**: a remote sender appears as `label@host`; send to that value to reply. The receiver must also register that host in `[remotes]` under its `host_name` and set `project_map`.
+- **Merging**: after a remote worker commits, use `ertangle_diff` / `ertangle_merge` to fetch its branch, review and merge it.
+- **Transfer limits**: only committed branches are sent, and a branch with no common ancestor is refused. Interrupted transfers can be resumed; the receiver's working tree is not touched.
+- Messages to an offline host fail at once, with no queueing or retry. There is no broadcast, and task boards are not shared across hosts (refer to tasks as `task@host`).
+
+| Key (`[cross_host]`, global only) | Default | Meaning |
+| --- | --- | --- |
+| `host_name` | machine host name | Name this host presents to others |
+| `max_hops` | `4` | Maximum relays of a message (loop guard) |
+| `rate_limit_per_min` | `30` | Messages per minute per remote host (send and receive) |
+| `max_transfer_bytes` | 500 MB | Largest single transfer |
+| `staging_cap_bytes` | 2 GB | Receiver's staging space limit |
+| `staging_dir` | `<state dir>/xfer` | Staging directory |
+| `xfer_retry_attempts` | `5` | Automatic retries before a manual resume is needed |
+| `staging_ttl_hours` | `24` | How long a stalled transfer is kept |
+
+### Managing & Revoking
+
+| Action | CLI | TUI `:remotes` Inbound tab |
+| --- | --- | --- |
+| List | `ertangle xhost hosts` | `Tab` switches tabs, `r` refreshes |
+| Revoke / restore | `ertangle xhost revoke\|unrevoke <host>` | `v` |
+| Full control | `ertangle xhost peer <host> full-control on\|off` | `f` |
+| Forget (must pair again) | `ertangle xhost forget <host>` | `x`, then `y` to confirm |
+
+Revoking and forgetting drop the host's connections at once. Forgetting deletes only the token file created by pairing; a `token_file` you set yourself is kept. The Web Review page can only revoke. Query cross-host activity with `ertangle replay --xhost`.
+
+A host using the shared `remote.token` has no key of its own and is known only by the name it claims, so a token holder can use another name. To shut it out for good, replace `remote.token`.
 
 ---
 

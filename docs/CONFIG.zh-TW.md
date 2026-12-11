@@ -47,7 +47,7 @@ accept_master_token = true        # false：Web 版只接受已配對的裝置
 addr = "tailscale"                # "tailscale[:port]" (預設連接埠 7420) | "127.0.0.1:7420" | "0.0.0.0:7420"
 # enabled = false                 # 設為 false 可保留 addr 但停用監聽
 # token_file = "~/.config/ertangle/remote.token"  # 權限需為 0600 或 0400；未設定則使用預設 remote.token
-# allow_public = false            # 綁定非 loopback、非 Tailscale 位址時必須為 true (舊版用戶端為明文傳輸，僅限專用私有網路)
+# allow_public = false            # 綁定非 loopback、非 Tailscale 位址時必須為 true (僅限專用私有網路)
 
 [remotes]
 # 多主機聚合 (僅限全域設定；欄位：addr、token_file、token_env、enabled、default_cwd、auto_connect)
@@ -231,75 +231,145 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 - 執行 `ertangle daemon info` 可印出本機 / Tailscale 位址、Token 路徑，以及可直接複製貼上的連線指令。
 - 筆電休眠或網路切換後，TUI 會以指數退避 (Exponential Backoff) 自動重新連線，並無縫補齊遺漏的事件。
 
-### 傳輸加密 (T163)
-
-遠端 TCP 連線使用 [Noise Protocol](https://noiseprotocol.org/) 加密 (`snow`，X25519、ChaCha20-Poly1305、BLAKE2s)。本機 Unix socket 不加密。
-
-| 連線 | 模式 | 需要持有 |
-| --- | --- | --- |
-| 已配對主機 | `Noise_IKpsk2` | 本機靜態私鑰與每主機 token |
-| 只有 token (含 `remote.token`、`ERTANGLE_REMOTE`) | `Noise_NNpsk0` | token |
-
-- 靜態金鑰在第一次使用時產生於 `<state dir>/noise_static.key` (權限 0600)；公鑰以 `ertangle xhost status` 查看。
-- 配對 (T162) 時雙方交換公鑰並納入確認碼驗證，儲存於 `[remotes.<主機>].public_key` 與 `[cross_host.peers.<主機>].public_key`。T163 之前配對的主機會在第一次加密連線後自動釘選公鑰，不需重新配對。已釘選的公鑰不會被覆寫；主機更換金鑰 (例如 state 目錄被清除) 後需重新配對。
-- `[remote].require_encryption` (僅限全域設定，預設 `true`)：入站與出站都拒絕明文連線。只有需要與早於 T163 的 daemon 互連時才設為 `false`，此時 token 會以明文傳給對方。切換方式：`ertangle xhost encryption require|allow` 或設定面板的「跨主機」區段。
-
-```toml
-[remote]
-require_encryption = false  # 僅供與舊版 daemon 互連
-```
-
-**有保護的部分：** 加密連線中的 token、請求與回應內容、bundle 二進位資料，無法被路徑上的人讀取或竄改。token 或金鑰錯誤時，daemon 不會回覆即中斷 (`Noise_IKpsk2` 的 token 錯誤例外：協定上須先回覆交握訊息，隨後由發起端中斷)。
-
-**沒有保護的部分：**
-
-- `require_encryption = false` 時，若對端像舊版一樣以明文回應，且本機沒有釘選其公鑰，會退回明文連線並送出 token。路徑上的攻擊者可以偽造這個回應，因此所有主機升級後請移除此設定 (回到預設的 `true`)。
-- 配對流程本身以明文進行 (由 SPAKE2 保護配對碼與金鑰)，`require_encryption = true` 時仍然可用。
-- 公鑰已釘選的主機只能用 `Noise_IKpsk2` 連線，僅持有其每主機 token 無法以 `Noise_NNpsk0` 連入；遺失金鑰時需重新配對。
-- Web 版 (`[web]`) 不在此範圍，仍是 HTTP。
-- 不隱藏連線的存在、時間與流量大小。
-
-稽核紀錄：`noise_ok`、`noise_failed` (只記原因，不含 token)、`plaintext_fallback`、`key_pinned`。
-
 ### 多主機聚合
 
-- 在 `~/.config/ertangle/config.toml` 設定 `[remotes.<name>]` (僅限全域設定)，或直接執行 `ertangle --remote workstation:7420 --remote gpu-box:7420`。
-  - 在 TUI 的 `:remotes` 按 `a` 新增遠端：`Enter` 只在本次執行有效，`Ctrl+S` 則寫入全域 `config.toml`。貼上的 token 會存成 `~/.config/ertangle/tokens/<name>.token` (權限 0600)，設定檔只記錄 `token_file` 路徑，絕不寫入 token 本身。按 `x` 可移除已儲存的遠端。
-  - 支援的 `[remotes.<name>]` 欄位：`addr` (必填)、`token_file`、`token_env`、`enabled` (預設 `true`)、`default_cwd` (遠端建立新 Session 時的工作目錄；TUI 絕不會回退使用本機專案路徑)，以及 `auto_connect` (預設 `true`；設為 `false` 時會保持未連線，直到在 `:remotes` 手動連線)。
-- 跨主機定址 (T151，僅限全域設定)：`project@host:target` 只接受已在 `[remotes]` 登記的主機，未知主機與格式錯誤的位址一律拒絕。`[cross_host].project_map` 將本機專案 (根目錄路徑或名稱) 對應到各主機上的路徑 (`[cross_host.project_map.api]` 下設 `gpu = "/srv/api"`)；`[cross_host].allow_projects` 列出可接收跨主機訊息的專案根目錄。兩者預設皆為空 (拒絕)。git root commit 雜湊相同只作為「可能是同一專案」的提示，不會自動套用。
-- 跨主機 bundle 傳輸 (T153)：`XferStart { target = "project@host", branch }` 以可續傳的 `git bundle` 傳送已提交的分支 (只含接收端缺少的 commit；沒有共同祖先即拒絕；絕不傳送未提交內容)。`[cross_host]` 設定 (僅限全域)：`max_transfer_bytes` (單一傳輸上限，預設 500 MB，發送方在傳送前檢查)、`staging_cap_bytes` (接收端暫存預留總量，預設 2 GB)、`staging_dir` (預設 `<state dir>/xfer`)、`xfer_retry_attempts` (自動以指數退避重試次數，預設 5，之後需 `XferResume` 手動接續)、`staging_ttl_hours` (無進展多久後清除暫存，預設 24)。接收端驗證後把 bundle 匯入 `refs/ertangle/xfer/<branch>`，不動工作目錄，且仍須將專案列入 `allow_projects`。完成與失敗各發一則狀態訊息；進度只顯示在 TUI 狀態列。
-- 跨主機訊息轉送 (T152)：傳給 `project@host:target` 的訊息 (含 `ertangle_ask`) 由發送方 daemon 以該主機 `[remotes]` 的 token 連線至遠端 daemon，轉入對應專案的收件匣。接收端須將該專案列入 `[cross_host].allow_projects` (預設拒絕)。轉送連線只能轉送訊息，無法建立 session 或核准權限。主機離線或斷線時立即失敗 (不排隊、不自動重試；`ertangle_ask` 回傳 `timed_out` 並附 `reason`，其餘沿用預設 60 秒逾時)。迴圈與流量防護：`[cross_host].max_hops` (預設 4；回覆已轉送的訊息會多算一跳) 與 `[cross_host].rate_limit_per_min` (預設每個遠端主機 30 則，收發兩端皆限)。`[cross_host].host_name` 設定對外自稱的名稱 (預設為機器主機名稱)；要回覆時，接收端須以該名稱在 `[remotes]` 登記發送方。跨主機不支援廣播。任務僅以 `task@host` 文字引用，不共用資料。遠端寄件者會顯示為 `label@host`，session 直接傳給這個值即可回覆；daemon 依回覆者所在專案查表，因此接收端也需要為該主機設定 `[cross_host.project_map]`。`ertangle ask` 接受與 `ertangle_ask` 相同的位址。
-- 跨主機 spawn 與合併 (T154)：`ertangle_spawn` (MCP 與 CLI `--project project@host`) 可在遠端主機的白名單專案啟動 worker。接收端預設關閉 (`[cross_host].allow_spawn = false`)，須明確開啟；權限上限由 `[cross_host].max_spawn_permission` 控制 (預設 `auto`，遠端要求 `bypass` 一律拒絕)。首次來自某主機的 spawn 會在接收端 TUI 彈出人工確認 (可選允許本次、總是允許該主機或拒絕)；永久信任記錄於 `[cross_host.peers.<主機>].trusted`，管理方式見下方「已配對主機管理」。worker 提交後，本機 `ertangle_diff` / `ertangle_merge` 會透過 T153 bundle 傳輸取回遠端分支 (僅傳已提交內容) 並檢視／合併，所有 spawn、拒絕與合併均記入 T155 稽核紀錄。
-- 配對碼配對 (T162)：`:remotes <名稱> <host:port>` (不帶 token) 或 `ertangle xhost pair <名稱> <host:port>`，在本機輸入對端顯示的 6 位數配對碼即可建立每主機專屬金鑰 (SPAKE2)，不需複製 `remote.token`。金鑰的存取範圍由接收端的 `pair_full_control` 決定 (見下一項)。接收端可用 `[cross_host].allow_unauthenticated_pairing = false` 停用 (預設啟用，僅在有開啟遠端監聽時可觸及)。
-- 配對即完整控制 (T164，僅限全域設定)：`[cross_host].pair_full_control` (預設 `true`) 讓配對成功的主機取得與 `remote.token` 相同的存取權。發起端會以 `auto_connect = true` 儲存該主機並直接連線，之後可從 TUI 遙控。這類主機的跨主機 spawn 不再詢問同意 (`bypass` 仍一律拒絕，`max_spawn_permission` 仍然生效)。設為 `false` 則配對金鑰僅供跨主機轉送。
-  - 切換方式：`ertangle xhost full-control on|off`、TUI `:xhost full-control on|off` 或設定面板的「跨主機」區段；單一主機用 `ertangle xhost peer <主機> full-control on|off` 或 `:remotes` 的「連入」分頁 (對應 `[cross_host.peers.<主機>].full_control`，T164 之前配對的主機維持僅限轉送)。變更不需重啟 daemon；收回完整控制權會立即中斷該主機已建立的連線。
-  - 重新配對會清除該主機的 `revoked`。
-  - **安全注意：** 若允許明文連線 (`[remote].require_encryption = false`，預設為 `true`) 且對端是舊版，token 會以明文傳送；完整控制金鑰一旦被竊聽，對方即可完全控制本機。詳見「傳輸加密」。
-- 多主機側邊欄提供兩種檢視，可按 `S` 或執行 `:sidebar [scope|hosts]` 切換並儲存於 `[tui].sidebar_mode`：**Scope** (預設) 套用正交的專案 × 主機篩選，並透過 `[cross_host].project_map` (找不到時改用目錄名稱) 跨主機聚合邏輯專案；**Host Tree** 則隱藏篩選，顯示完整的 `Host → Project → Session` 拓撲 (含離線主機)。提示詞、Diff 與核准請求皆會嚴格路由至所屬主機。可隨時透過 `:remotes` 管理連線，或以 `H` / `:host <target|all>` 縮小主機篩選。
+在全域 `config.toml` 設定 `[remotes.<name>]`，或直接執行 `ertangle --remote workstation:7420 --remote gpu-box:7420`。
 
-### 已配對主機管理 (T165)
+- 在 TUI 的 `:remotes` 按 `a` 新增遠端：`Enter` 只在本次執行有效，`Ctrl+S` 寫入全域 `config.toml`；按 `x` 移除已儲存的遠端。
+- 貼上的 token 會存成 `~/.config/ertangle/tokens/<name>.token` (權限 0600)，設定檔只記錄 `token_file` 路徑。
+- 多主機側邊欄按 `S` 或執行 `:sidebar [scope|hosts]` 切換：**Scope** (預設) 套用專案 × 主機篩選，跨主機聚合同一個邏輯專案 (依 `project_map`，找不到時改用目錄名稱)；**Host Tree** 顯示完整的 `Host → Project → Session` (含離線主機)。以 `H` 或 `:host <target|all>` 篩選主機。
 
-每台連入主機在全域設定中只有一筆 `[cross_host.peers.<主機>]` 紀錄：金鑰 (`token_file` 等)、`revoked`、`full_control`、`trusted` (spawn 免配對)、`paired_at` 與 `source`。舊版的 `<state dir>/xhost_trusted_hosts.json` 會在 daemon 啟動時移轉到這些紀錄，原檔更名為 `xhost_trusted_hosts.json.migrated`。「最後出現」時間另存於 `<state dir>/xhost_peers_seen.json`，不會改寫 `config.toml`。
+| `[remotes.<name>]` 欄位 | 預設值 | 說明 |
+| --- | --- | --- |
+| `addr` | (必填) | 遠端位址 `host:port` |
+| `token_file` / `token_env` | — | token 的檔案路徑或環境變數名稱 |
+| `enabled` | `true` | 是否啟用此遠端 |
+| `auto_connect` | `true` | `false` 表示保持未連線，直到在 `:remotes` 手動連線 |
+| `default_cwd` | — | 在該主機建立新 session 的工作目錄；TUI 不會改用本機專案路徑 |
+
+### 配對主機
+
+配對讓兩台機器取得彼此專屬的金鑰，不需複製 `remote.token`。
+
+1. 在對端 (B) 開啟遠端監聽：`ertangle daemon --listen tailscale`。
+2. 在本機 (A) 執行 `ertangle xhost pair <名稱> <host:port>`，或在 TUI 執行 `:remotes <名稱> <host:port>`。
+3. 輸入 B 畫面顯示的 6 位數配對碼 (60 秒內有效，輸入錯誤即作廢，需重新開始)。
+
+完整控制權預設開啟：A 會儲存 B 並自動連線，可直接從 TUI 遙控，跨主機 spawn 也不再詢問同意 (`bypass` 仍一律拒絕，`max_spawn_permission` 仍生效)。關閉時，配對金鑰只能用來轉送訊息、傳輸分支與提出 spawn 要求。
+
+- 全部新配對：`ertangle xhost full-control on|off`、`:xhost full-control on|off`，或設定面板的「跨主機」區段。
+- 單一主機：`ertangle xhost peer <主機> full-control on|off`，或 `:remotes` 的「連入」分頁按 `f`。
+
+變更不需重啟 daemon；收回完整控制權會立即中斷該主機的連線。
+
+| 設定 (`[cross_host]`，僅限全域) | 預設值 | 說明 |
+| --- | --- | --- |
+| `pair_full_control` | `true` | 新配對的主機是否取得完整控制權 |
+| `allow_unauthenticated_pairing` | `true` | 是否接受配對要求 (僅在遠端監聽開啟時可觸及) |
+| `peers.<主機>.full_control` | 配對時依 `pair_full_control` 設定 | 單一主機的完整控制權 |
+
+> [!WARNING]
+> 完整控制權等同 `remote.token`。請只與你信任的機器配對，並保持傳輸加密開啟。
+
+以較舊版本配對的主機維持僅限轉送。重新配對會解除該主機的撤銷狀態。
+
+### 手機 / Web 配對
+
+1. 啟用 Web 版：`:web on [addr]`、設定面板 (`Space ,`)，或 `ertangle daemon --web tailscale`。
+2. 按 `Space w`、執行 `:web qr` 或 `ertangle web qr` 顯示 QR Code (`:web copy` 則複製連結)。連結 5 分鐘內有效、限用一次；在 QR 視窗按 `r` 重新產生。
+3. 手機開啟連結並輸入裝置名稱。
+
+- 列出裝置：`ertangle web devices`，或 `:remotes` 的「連入」分頁。
+- 撤銷裝置：`ertangle web revoke <名稱|id>`，該裝置開啟中的連線會立即中斷。
+
+| 設定 (`[web]`，僅限全域) | 預設值 | 說明 |
+| --- | --- | --- |
+| `enabled` | 設定了 `addr` 即啟用 | 是否啟用 Web 版 |
+| `addr` | — | 監聽位址：`tailscale`、`127.0.0.1`、`0.0.0.0` 等 |
+| `port` | `7421` | 連接埠 |
+| `accept_master_token` | `true` | `false` 表示只接受已配對的裝置，拒絕遠端 token |
+
+已配對的裝置擁有完整控制權，且 Web 版使用未加密的 HTTP，建議只在 Tailscale 等私有網路上使用。Web 版內建於執行檔，支援權限核准、互動式提問、斜線指令面板、`!` shell 指令、檔案與圖片預覽，以及 Diff 審查與合併。
+
+### 傳輸加密
+
+遠端 TCP 連線預設以 [Noise Protocol](https://noiseprotocol.org/) 加密，一般不需要任何操作。
+
+- 查看本機公鑰：`ertangle xhost status`。
+- 只有需要與不支援加密的舊版 daemon 互連時，才執行 `ertangle xhost encryption allow`；之後以 `ertangle xhost encryption require` 改回。也可在設定面板的「跨主機」區段切換。
+
+| 設定 (`[remote]`，僅限全域) | 預設值 | 說明 |
+| --- | --- | --- |
+| `require_encryption` | `true` | 入站與出站都拒絕明文連線 |
+
+**釘選公鑰 (pinned key)**：配對時雙方會記住對方的公鑰，之後只接受持有相同金鑰的主機。以較舊版本配對的主機，會在第一次加密連線時釘選。已釘選的公鑰不會自動覆寫；若對方更換金鑰 (例如 state 目錄被清除)，連線會失敗，請重新配對。公鑰已釘選的主機也無法只憑 token 連入。
+
+注意事項：
+
+- `require_encryption = false` 時，尚未釘選公鑰的對端若以明文回應，token 會以明文送出，且路徑上的攻擊者可以偽造這種回應。所有主機升級後請改回 `true`。
+- Web 版與本機 Unix socket 不加密。
+- 加密不會隱藏連線的存在、時間與流量大小。
+
+### 遠端 spawn 與權限
+
+接收端預設拒絕跨主機存取。在接收端 (B) 執行：
+
+```bash
+ertangle xhost allow [path] --spawn   # 允許存取專案 (預設為目前的 git 根目錄) 並開啟遠端 spawn
+ertangle xhost perm ask               # 選用：限制遠端 worker 的權限 (ask 或 auto)
+```
+
+TUI 對應指令為 `:xhost allow`、`:xhost spawn on|off` 與 `:xhost perm`。發送端 (A) 以 `ertangle_spawn` 或 `ertangle spawn --project project@host` 啟動 worker。
+
+僅限轉送的已配對主機若要 spawn 到未開放的專案 (或遠端 spawn 未開啟)，B 會詢問：允許本次、總是允許此專案，或拒絕；無人回應即拒絕。完整控制權主機不會詢問。
+
+| 設定 (`[cross_host]`，僅限全域) | 預設值 | 說明 |
+| --- | --- | --- |
+| `allow_projects` | `[]` | 可接收跨主機訊息、傳輸與 spawn 的專案根目錄 |
+| `allow_spawn` | `false` | 是否允許遠端主機啟動 worker |
+| `max_spawn_permission` | `"auto"` | 遠端 worker 的權限上限 (`bypass` 一律拒絕) |
+| `project_map` | `{}` | 本機專案 (根目錄路徑或名稱) 在各主機上的路徑 |
+
+```toml
+[cross_host]
+allow_projects = ["/srv/api"]
+
+[cross_host.project_map.api]
+gpu = "/srv/api"
+```
+
+### 訊息、檔案傳輸與合併
+
+跨主機位址寫成 `project@host:target`，主機必須先登記在 `[remotes]`。`ertangle ask` / `ertangle_ask` 與 `send` 使用相同的位址。
+
+- **回覆**：遠端寄件者顯示為 `label@host`，直接傳給該值即可回覆。接收端也需要在 `[remotes]` 以對方的 `host_name` 登記它，並設定 `project_map`。
+- **合併**：遠端 worker 提交後，用 `ertangle_diff` / `ertangle_merge` 取回其分支並檢視、合併。
+- **傳輸限制**：只傳送已提交的分支；與接收端沒有共同祖先會被拒絕。中斷的傳輸可續傳，接收端不會改動工作目錄。
+- 主機離線時訊息立即失敗，不排隊也不重試。不支援廣播，任務板也不跨主機同步 (僅能以 `task@host` 引用)。
+
+| 設定 (`[cross_host]`，僅限全域) | 預設值 | 說明 |
+| --- | --- | --- |
+| `host_name` | 機器主機名稱 | 本機對外的名稱 |
+| `max_hops` | `4` | 訊息最多轉送次數 (防止迴圈) |
+| `rate_limit_per_min` | `30` | 每個遠端主機每分鐘訊息上限 (收發皆限) |
+| `max_transfer_bytes` | 500 MB | 單次傳輸大小上限 |
+| `staging_cap_bytes` | 2 GB | 接收端暫存空間上限 |
+| `staging_dir` | `<state dir>/xfer` | 暫存目錄 |
+| `xfer_retry_attempts` | `5` | 自動重試次數，超過後需手動續傳 |
+| `staging_ttl_hours` | `24` | 傳輸停滯多久後清除暫存 |
+
+### 管理與撤銷
 
 | 操作 | CLI | TUI `:remotes`「連入」分頁 |
-|---|---|---|
+| --- | --- | --- |
 | 清單 | `ertangle xhost hosts` | `Tab` 切換分頁，`r` 重新整理 |
-| 撤銷／解除 | `ertangle xhost revoke\|unrevoke <主機>` | `v` |
+| 撤銷 / 解除 | `ertangle xhost revoke\|unrevoke <主機>` | `v` |
 | 完整控制權 | `ertangle xhost peer <主機> full-control on\|off` | `f` |
 | 忘記 (須重新配對) | `ertangle xhost forget <主機>` | `x`，再按 `y` 確認 |
 
-撤銷與忘記會立即中斷該主機的連線，所有操作都會寫入稽核紀錄。忘記只會刪除配對時產生的 `tokens/peer-<主機>.token`，手動指定的 `token_file` 會保留。Web 版的「審核」頁列出已配對主機，僅提供撤銷。
+撤銷與忘記會立即中斷該主機的連線。忘記只刪除配對時產生的 token 檔，手動指定的 `token_file` 會保留。Web 版的「審核」頁只提供撤銷。跨主機活動可用 `ertangle replay --xhost` 查詢。
 
-使用共用 `remote.token` 的主機沒有專屬金鑰，只能以它宣稱的名稱辨識：撤銷會拒絕該名稱的轉送，但持有共用 token 者可改用其他名稱。要徹底阻擋，請更換 `remote.token`。
-
-### 行動端伴隨 Web PWA
-
-- 可在 TUI 透過 `:settings` (`Space ,`)、`:web on [addr]`，或 CLI 指令 `ertangle daemon --web tailscale` 啟用。
-- 使用 `Space w` 或 `:web qr` 可在終端機顯示可供掃描的 **Unicode QR Code**。
-- `:web qr`、`:web copy` 與 `ertangle web qr` 會產生一次性配對連結 (`…/#pair=<secret>`，5 分鐘內有效、限用一次)，不再內嵌遠端 token。頁面詢問裝置名稱後取得專屬 token，伺服端只儲存其雜湊值 (狀態目錄下的 `web_devices.json`)。Web 版必須正在執行。
-- 已配對的裝置擁有完整控制權。以 `ertangle web devices` (或 `:remotes` 的「連入」分頁) 列出，用 `ertangle web revoke <名稱|id>` 撤銷，該裝置開啟中的連線會立即中斷。
-- Web 介面仍接受遠端 token 供本機使用；設定 `[web].accept_master_token = false` 可拒絕。
-- 內建於單一執行檔中的純 Rust 零相依性 HTTP/WebSocket 伺服器——支援權限核准橫幅、互動式提問、斜線指令面板、`!` Shell 指令、Markdown 與行內圖片/檔案預覽，以及一鍵 Diff 審查與合併。
+使用共用 `remote.token` 的主機沒有專屬金鑰，只能以它宣稱的名稱辨識；持有 token 的人可以改用其他名稱。要徹底阻擋，請更換 `remote.token`。
 
 ---
 
