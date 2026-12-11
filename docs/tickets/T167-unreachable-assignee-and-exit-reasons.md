@@ -24,7 +24,9 @@ Observed 2026-12-11 while coordinating T161:
 - **Ended-limited message** includes agent kind, model, the limit hit (budget / quota window name / rate-limit text from the adapter when available) and reset time when known, e.g. `TASK_BLOCKED <id> assignee <label> ended (limited: codex 30d 97%, resets 1d19h)`.
 - **Early limit = bad pick.** If a worker hits a quota limit before its first commit / within its first turn, set the task back to `todo` with no assignee instead of leaving it bound to a dead session, so the coordinator can reassign without cleanup.
 
+- **Finished workers free their child slot.** A worker that sent `TASK_DONE` (or whose task moved to `done` via `task_update` with `report`) and then went idle no longer counts toward the parent's `max_children`. Observed 2026-12-11: after T171's worker reported done, spawning the next worker failed with "已達直接子 agent 數量上限 max_children" until the coordinator ran `ertangle kill` on it. Do not kill the session automatically (the coordinator may still reuse it via `task_create`); only exclude it from the count, and count it again if it is reassigned and becomes busy.
+
 ## Acceptance criteria
 
-- Tests for each of the four decisions (over-budget assignee warning, unblock-to-unreachable notice, spawn note contents, limited-exit message contents and early-limit unassignment).
+- Tests for each of the five decisions (over-budget assignee warning, unblock-to-unreachable notice, spawn note contents, limited-exit message contents and early-limit unassignment, finished workers excluded from `max_children`).
 - `make pre-commit` and `cargo test -p ertangle-daemon` pass.
