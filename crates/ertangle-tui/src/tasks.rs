@@ -236,6 +236,22 @@ fn fit(s: &str, w: usize) -> String {
     out
 }
 
+/// Condition of a deferred spawn, with the time left until the blocking window resets.
+fn spawn_wait(app: &App, spawn: &ertangle_core::PendingSpawn, now_ms: u64) -> String {
+    let mut text = format!(
+        "{} ≤{:.0}%",
+        spawn.when.agent.id(),
+        spawn.when.max_used_percent
+    );
+    if let Some(reset) = spawn.resets_at_ms(&app.state.quotas, now_ms) {
+        text.push_str(&tr!(
+            " ({left} 後重置)",
+            left = ertangle_core::format_remaining(reset.saturating_sub(now_ms))
+        ));
+    }
+    text
+}
+
 /// Dependency list: unfinished dependencies are highlighted, finished ones dimmed.
 fn dep_spans(app: &App, t: &Task) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
@@ -355,6 +371,12 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
             ),
         ];
         spans.extend(dep_spans(app, t));
+        if let Some(spawn) = &t.spawn {
+            spans.push(Span::styled(
+                format!(" ⏲ {}", spawn_wait(app, spawn, now)),
+                Style::default().fg(app.theme.warn),
+            ));
+        }
         lines.push(Line::from(spans));
         rows.push(Some(i));
     }
@@ -415,6 +437,15 @@ fn draw_task_detail(f: &mut TuiFrame, area: Rect, app: &App, id: &str) {
             Style::default().fg(app.theme.muted),
         ),
     ];
+    if let Some(spawn) = &t.spawn {
+        lines.push(Line::styled(
+            tr!(
+                "⏲ 延後啟動：{wait}",
+                wait = spawn_wait(app, spawn, ertangle_core::now_millis())
+            ),
+            Style::default().fg(app.theme.warn),
+        ));
+    }
     for dep in &t.depends_on {
         let (text, style) = match app.state.tasks.get(dep) {
             Some(d) if d.status == TaskStatus::Done => (

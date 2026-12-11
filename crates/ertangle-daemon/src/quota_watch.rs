@@ -338,7 +338,10 @@ impl Shared {
     /// Called by `ingest` after a quota event.
     pub(crate) fn react_to_quota(self: &Arc<Self>, event: &Event) {
         match event {
-            Event::QuotaUpdated { quota } => self.warn_if_quota_high(quota),
+            Event::QuotaUpdated { quota } => {
+                self.warn_if_quota_high(quota);
+                self.trigger_deferred_spawns();
+            }
             Event::SessionLimited { session, .. } => self.maybe_auto_handoff(session),
             _ => {}
         }

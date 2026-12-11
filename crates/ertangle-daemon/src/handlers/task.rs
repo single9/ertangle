@@ -238,6 +238,7 @@ pub(crate) fn handle_create(shared: &Arc<Shared>, reply: &ClientTx, args: Create
         review_round: 0,
         review_verdict: None,
         pending_done_after_review: false,
+        spawn: None,
         updated_ms: now_millis(),
     };
     let waiting: Vec<String> = {
@@ -321,6 +322,10 @@ pub(crate) fn handle_update(
             }
             if let Some(d) = detail {
                 task.detail = d;
+            }
+            // A manual assignment or completion supersedes the waiting spawn.
+            if task.assignee.is_some() || task.status == TaskStatus::Done {
+                task.spawn = None;
             }
             task.updated_ms = now_millis();
 
@@ -448,4 +453,5 @@ pub(super) fn unblock_dependents(shared: &Arc<Shared>, done_id: &str) {
             report_unreachable(shared, &task, &why);
         }
     }
+    shared.trigger_deferred_spawns();
 }

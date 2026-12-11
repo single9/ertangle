@@ -5217,6 +5217,7 @@ fn t50_promotion_returns_tasks_to_todo_and_notifies_parent() {
             review_round: 0,
             review_verdict: None,
             pending_done_after_review: false,
+            spawn: None,
             updated_ms: 1000,
             depends_on: vec![],
             project_root: None,
@@ -5306,6 +5307,7 @@ fn t50_handoff_without_role_change_keeps_tasks_and_permission() {
             review_round: 0,
             review_verdict: None,
             pending_done_after_review: false,
+            spawn: None,
             updated_ms: 1000,
             depends_on: vec![],
             project_root: None,
@@ -5668,6 +5670,7 @@ fn add_task(shared: &Arc<Shared>, id: &str, assignee: &str, status: TaskStatus) 
             review_round: 0,
             review_verdict: None,
             pending_done_after_review: false,
+            spawn: None,
             updated_ms: 0,
         },
     );
@@ -7233,6 +7236,7 @@ fn t117_session_end_blocks_doing_tasks_and_notifies_creator_or_successor() {
                     review_round: 0,
                     review_verdict: None,
                     pending_done_after_review: false,
+                    spawn: None,
                     updated_ms: 100,
                     depends_on: vec![],
                     project_root: None,
@@ -7295,6 +7299,7 @@ fn t117_same_role_handoff_transfers_open_assigned_and_created_tasks() {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                spawn: None,
                 updated_ms: 100,
                 depends_on: vec![],
                 project_root: None,
@@ -7313,6 +7318,7 @@ fn t117_same_role_handoff_transfers_open_assigned_and_created_tasks() {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                spawn: None,
                 updated_ms: 100,
                 depends_on: vec![],
                 project_root: None,
@@ -7331,6 +7337,7 @@ fn t117_same_role_handoff_transfers_open_assigned_and_created_tasks() {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                spawn: None,
                 updated_ms: 100,
                 depends_on: vec![],
                 project_root: None,
@@ -7422,6 +7429,7 @@ fn t117_handoff_early_reject_clears_guard_and_blocks_doing_tasks() {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                spawn: None,
                 updated_ms: 100,
                 depends_on: vec![],
                 project_root: None,
@@ -7519,6 +7527,7 @@ fn t117_cross_role_handoff_blocks_untransferred_doing_tasks() {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                spawn: None,
                 updated_ms: 100,
                 depends_on: vec![],
                 project_root: None,
@@ -7648,6 +7657,7 @@ fn t117_clear_session_launch_failure_blocks_doing_tasks() {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                spawn: None,
                 updated_ms: 100,
                 depends_on: vec![],
                 project_root: None,
@@ -7721,6 +7731,7 @@ fn t117_auto_resume_orphan_failure_blocks_doing_tasks() {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                spawn: None,
                 updated_ms: 100,
                 depends_on: vec![],
                 project_root: None,
@@ -13294,6 +13305,7 @@ fn t167_task(shared: &Arc<Shared>, id: &str, assignee: &str, status: TaskStatus)
             review_round: 0,
             review_verdict: None,
             pending_done_after_review: false,
+            spawn: None,
             updated_ms: 0,
         },
     });
@@ -13523,4 +13535,295 @@ fn spawn_reply_names_the_chosen_agent_and_model() {
         .unwrap();
     assert!(note.contains(" kind=claude model="), "{note}");
     kill_all_sessions(&shared);
+}
+
+// --- T169: deferred spawn ---
+
+fn claude_quota(used: f32) -> Event {
+    Event::QuotaUpdated {
+        quota: ertangle_core::Quota {
+            agent: "claude".into(),
+            windows: vec![ertangle_core::QuotaWindow {
+                name: "5h".into(),
+                used_percent: used,
+                resets_at_ms: Some(now_millis() + 3_600_000),
+            }],
+            reached: false,
+            warning: false,
+            updated_ms: now_millis(),
+        },
+    }
+}
+
+/// A project that spawns claude workers without confirmation, plus a coordinator session in it.
+fn deferred_fixture(shared: &Arc<Shared>, extra_config: &str) -> PathBuf {
+    setup_fake_claude();
+    let cwd = temp_cwd();
+    fs::create_dir_all(cwd.join(".ertangle")).expect("create .ertangle dir");
+    fs::write(
+        cwd.join(".ertangle").join("config.toml"),
+        format!(
+            "[defaults]\nagent = \"claude\"\n[agent_spawn]\nconfirm = \"never\"\n{extra_config}"
+        ),
+    )
+    .expect("write config.toml");
+    add_session(
+        shared,
+        "ses_boss",
+        "boss",
+        SessionStatus::Idle,
+        Arc::new(MockCtl::default()),
+        &cwd,
+    );
+    cwd
+}
+
+fn request_note(shared: &Arc<Shared>, request: Request) -> Result<String, String> {
+    let (tx, rx) = client_channel(None);
+    shared.handle(&tx, request);
+    let frame = rx.try_iter().next();
+    match frame {
+        Some(Frame::Ok { note }) => Ok(note.unwrap_or_default()),
+        Some(Frame::Error { message }) => Err(message),
+        other => Err(format!("unexpected reply: {other:?}")),
+    }
+}
+
+fn pending_spawn(max_used_percent: f32) -> Box<ertangle_core::PendingSpawn> {
+    Box::new(ertangle_core::PendingSpawn {
+        kind: None,
+        model: None,
+        label: Some("worker/deferred".into()),
+        prompt: "do it".into(),
+        effort: None,
+        role: None,
+        worktree: false,
+        permission: None,
+        budget_usd: None,
+        channels: Vec::new(),
+        requested_by: Some("ses_boss".into()),
+        permission_cap: None,
+        when: ertangle_core::SpawnCondition {
+            agent: AgentKind::ClaudeCode,
+            max_used_percent,
+        },
+    })
+}
+
+fn deferred_task(shared: &Arc<Shared>) -> String {
+    let note = request_note(
+        shared,
+        Request::TaskCreate {
+            title: "later".into(),
+            detail: String::new(),
+            assignee: None,
+            created_by: Some("ses_boss".into()),
+            depends_on: Vec::new(),
+            project_root: None,
+            contract: None,
+        },
+    )
+    .expect("create task");
+    crate::mcp::extract_prefixed_id(&note, "task_")
+        .expect("task id")
+        .to_string()
+}
+
+fn set_spawn(
+    shared: &Arc<Shared>,
+    id: &str,
+    spawn: Option<Box<ertangle_core::PendingSpawn>>,
+) -> Result<String, String> {
+    request_note(
+        shared,
+        Request::TaskSetSpawn {
+            id: id.to_string(),
+            spawn,
+        },
+    )
+}
+
+fn task_of(shared: &Arc<Shared>, id: &str) -> ertangle_core::Task {
+    lock(&shared.inner).state.tasks[id].clone()
+}
+
+fn deferred_children(shared: &Arc<Shared>) -> usize {
+    lock(&shared.inner)
+        .state
+        .sessions
+        .values()
+        .filter(|s| s.label == "worker/deferred")
+        .count()
+}
+
+fn notices(shared: &Arc<Shared>, prefix: &str) -> Vec<ertangle_core::BusMessage> {
+    lock(&shared.inner)
+        .state
+        .messages
+        .iter()
+        .filter(|m| m.body.starts_with(prefix))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn deferred_spawn_waits_then_fires_once_and_notifies_creator() {
+    let shared = test_shared();
+    deferred_fixture(&shared, "");
+    shared.emit(claude_quota(80.0));
+    let id = deferred_task(&shared);
+    set_spawn(&shared, &id, Some(pending_spawn(50.0))).expect("store spawn");
+
+    shared.run_deferred_spawns();
+    assert_eq!(
+        deferred_children(&shared),
+        0,
+        "must wait above the threshold"
+    );
+    assert!(task_of(&shared, &id).spawn.is_some());
+
+    shared.emit(claude_quota(10.0));
+    shared.run_deferred_spawns();
+    shared.run_deferred_spawns();
+    assert_eq!(deferred_children(&shared), 1);
+    let task = task_of(&shared, &id);
+    assert!(task.spawn.is_none());
+    assert_eq!(task.status, TaskStatus::Doing);
+    let session = task.assignee.expect("assignee");
+    let sent = notices(&shared, "TASK_SPAWNED");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].body, format!("TASK_SPAWNED {id} {session}"));
+    kill_all_sessions(&shared);
+}
+
+#[test]
+fn deferred_spawn_can_be_cancelled() {
+    let shared = test_shared();
+    deferred_fixture(&shared, "");
+    shared.emit(claude_quota(80.0));
+    let id = deferred_task(&shared);
+    set_spawn(&shared, &id, Some(pending_spawn(50.0))).expect("store spawn");
+    set_spawn(&shared, &id, None).expect("cancel");
+    shared.emit(claude_quota(10.0));
+    shared.run_deferred_spawns();
+    assert!(task_of(&shared, &id).spawn.is_none());
+    assert_eq!(deferred_children(&shared), 0);
+}
+
+#[test]
+fn deferred_spawn_stays_pending_while_max_children_blocks() {
+    let shared = test_shared();
+    deferred_fixture(&shared, "[limits]\nmax_children = 0\n");
+    let id = deferred_task(&shared);
+    set_spawn(&shared, &id, Some(pending_spawn(50.0))).expect("store spawn");
+    shared.run_deferred_spawns();
+    assert_eq!(deferred_children(&shared), 0);
+    let task = task_of(&shared, &id);
+    assert!(task.spawn.is_some());
+    assert_eq!(task.status, TaskStatus::Todo);
+}
+
+#[test]
+fn deferred_spawn_permanent_failure_blocks_task() {
+    let shared = test_shared();
+    deferred_fixture(&shared, "[limits]\nmax_depth = 0\n");
+    let id = deferred_task(&shared);
+    set_spawn(&shared, &id, Some(pending_spawn(50.0))).expect("store spawn");
+    shared.run_deferred_spawns();
+    let task = task_of(&shared, &id);
+    assert!(task.spawn.is_none());
+    assert_eq!(task.status, TaskStatus::Blocked);
+    assert_eq!(notices(&shared, "TASK_BLOCKED").len(), 1);
+}
+
+#[test]
+fn deferred_spawn_rejects_invalid_requests() {
+    let shared = test_shared();
+    deferred_fixture(&shared, "");
+    assert!(set_spawn(&shared, "task_missing", Some(pending_spawn(50.0))).is_err());
+    let id = deferred_task(&shared);
+    assert!(set_spawn(&shared, &id, Some(pending_spawn(101.0))).is_err());
+    let mut empty = pending_spawn(50.0);
+    empty.prompt = " ".into();
+    assert!(set_spawn(&shared, &id, Some(empty)).is_err());
+    request_note(
+        &shared,
+        Request::TaskUpdate {
+            id: id.clone(),
+            status: None,
+            assignee: Some("ses_boss".into()),
+            detail: None,
+        },
+    )
+    .expect("assign");
+    assert!(
+        set_spawn(&shared, &id, Some(pending_spawn(50.0))).is_err(),
+        "a live assignee keeps the task"
+    );
+}
+
+#[test]
+fn quota_rejection_with_defer_stores_pending_spawn() {
+    let shared = test_shared();
+    let cwd = deferred_fixture(&shared, "");
+    shared.emit(claude_quota(95.0));
+    let id = deferred_task(&shared);
+    let spawn = ertangle_protocol::SpawnRequest {
+        kind: Some(AgentKind::ClaudeCode),
+        cwd: Some(cwd.to_string_lossy().to_string()),
+        label: None,
+        role: None,
+        prompt: Some("do it".into()),
+        worktree: false,
+        transport: ertangle_protocol::Transport::Auto,
+        permission: None,
+        parent: Some("ses_boss".into()),
+        model: None,
+        effort: None,
+        attachments: vec![],
+        inherit_from: None,
+        args: vec![],
+        budget_usd: None,
+        channels: Vec::new(),
+        project: None,
+    };
+    let err = request_note(&shared, Request::Spawn(spawn.clone())).unwrap_err();
+    assert!(err.contains("defer_until_quota"), "{err}");
+    request_note(
+        &shared,
+        Request::SpawnDeferrable {
+            spawn,
+            task_id: id.clone(),
+            max_used_percent: None,
+        },
+    )
+    .expect("deferred");
+    let pending = task_of(&shared, &id).spawn.expect("pending spawn");
+    assert_eq!(pending.when.agent, AgentKind::ClaudeCode);
+    assert_eq!(pending.when.max_used_percent, 90.0);
+    assert!(pending.permission_cap.is_some());
+    assert!(pending
+        .resets_at_ms(&lock(&shared.inner).state.quotas, now_millis())
+        .is_some());
+}
+
+#[test]
+fn deferred_spawn_survives_daemon_restart() {
+    isolate_global_config();
+    let log = temp_cwd().join("events.jsonl");
+    let restore = || {
+        Shared::restore(&log, PolicyEngine::default(), std::env::temp_dir(), None)
+            .expect("restore Shared")
+    };
+    let (id, spec) = {
+        let shared = restore();
+        deferred_fixture(&shared, "");
+        shared.emit(claude_quota(80.0));
+        let id = deferred_task(&shared);
+        set_spawn(&shared, &id, Some(pending_spawn(50.0))).expect("store spawn");
+        let spec = task_of(&shared, &id).spawn;
+        shared.flush_log();
+        (id, spec)
+    };
+    assert_eq!(task_of(&restore(), &id).spawn, spec);
 }

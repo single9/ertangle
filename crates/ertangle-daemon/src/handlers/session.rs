@@ -102,12 +102,34 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
 }
 
 /// Daemon-internal spawn constraints that clients cannot request over the protocol.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct SpawnOverrides {
     /// Skip the `[agent_spawn] worktree` default.
     pub(crate) no_worktree: bool,
     /// Force the read-only outer OS sandbox.
     pub(crate) read_only_sandbox: bool,
+    /// Extra permission ceiling, on top of the parent's.
+    pub(crate) permission_cap: Option<ertangle_core::PermissionPolicy>,
+    /// Receives why the spawn was refused, when waiting could change the answer.
+    pub(crate) refusal: Option<Arc<std::sync::Mutex<Option<Refusal>>>>,
+}
+
+/// A spawn refusal that is expected to clear by itself.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Refusal {
+    Quota {
+        agent: ertangle_core::AgentKind,
+        warn_percent: f32,
+    },
+    ChildLimit,
+}
+
+impl SpawnOverrides {
+    fn refuse(&self, why: Refusal) {
+        if let Some(slot) = &self.refusal {
+            *lock(slot) = Some(why);
+        }
+    }
 }
 
 pub(crate) fn handle_spawn_with(
@@ -282,11 +304,88 @@ pub(crate) fn handle_spawn_with(
                 );
             }
             crate::quota_watch::SpawnQuota::Reject(e) => {
+                overrides.refuse(Refusal::Quota {
+                    agent: kind.clone(),
+                    warn_percent: warn,
+                });
+                let e = format!("{e} To start it automatically after the reset, retry with `defer_until_quota: true`.");
                 let _ = reply.send(Frame::error(e));
                 return;
             }
         }
     }
+    // When `parent` is set, check child agent depth, concurrency, and tree-wide budget limits.
+    let mut parent_remaining_usd: Option<f64> = None;
+    if let Some(pid) = &parent {
+        let inner = lock(&shared.inner);
+        if spawn.inherit_from.is_none() {
+            let depth = if inner.state.sessions.contains_key(pid) {
+                inner.state.session_depth(pid).saturating_add(1)
+            } else {
+                1
+            };
+            if let Some(max_depth) = cfg.limits.max_depth {
+                if depth > max_depth {
+                    let _ = reply.send(Frame::error(tr!(
+                        "超過子 agent 層數上限 max_depth：目前第 {depth} 層 (上限 {max_depth})",
+                        depth = depth,
+                        max_depth = max_depth
+                    )));
+                    return;
+                }
+            }
+            {
+                let max_children = cfg
+                    .limits
+                    .max_children
+                    .unwrap_or_else(|| cfg.agent_spawn.max_live_children());
+                let live_children = inner.state.live_children_count(pid);
+                if live_children >= max_children {
+                    overrides.refuse(Refusal::ChildLimit);
+                    let _ = reply.send(Frame::error(tr!(
+                        "已達直接子 agent 數量上限 max_children：目前 {live_children} 個執行中 (上限 {max_children})",
+                        live_children = live_children,
+                        max_children = max_children
+                    )));
+                    return;
+                }
+            }
+            if let Some(tree_usd) = cfg.limits.tree_usd {
+                let tree_spent = inner.state.tree_cost_usd(pid);
+                if tree_spent >= tree_usd {
+                    let _ = reply.send(Frame::error(tr!(
+                        "已達整棵樹成本上限 tree_usd：目前已花費 ${spent} (上限 ${limit})",
+                        spent = format!("{tree_spent:.2}"),
+                        limit = format!("{tree_usd:.2}")
+                    )));
+                    return;
+                }
+            }
+        }
+        if let Some(p_sess) = inner.state.sessions.get(pid) {
+            if p_sess.over_budget {
+                let _ = reply.send(Frame::error(tr!(
+                    "父 session {label} 已達成本上限 session_usd (over_budget)，無法產生子 agent",
+                    label = p_sess.label
+                )));
+                return;
+            }
+            if let Some(p_limit) = p_sess.budget_usd {
+                let rem = (p_limit - p_sess.cost.usd).max(0.0);
+                if rem <= 0.0 {
+                    let _ = reply.send(Frame::error(tr!(
+                        "父 session {label} 剩餘預算 session_usd 為 $0.00 (已花費 ${spent} / 上限 ${limit})，無法產生子 agent",
+                        label = p_sess.label,
+                        spent = format!("{:.2}", p_sess.cost.usd),
+                        limit = format!("{p_limit:.2}")
+                    )));
+                    return;
+                }
+                parent_remaining_usd = Some(rem);
+            }
+        }
+    }
+
     if let Some(pid) = &parent {
         if spawn.inherit_from.is_none() {
             let pol = &cfg.agent_spawn;
@@ -347,77 +446,6 @@ pub(crate) fn handle_spawn_with(
         }
     }
 
-    // When `parent` is set, check child agent depth, concurrency, and tree-wide budget limits.
-    let mut parent_remaining_usd: Option<f64> = None;
-    if let Some(pid) = &parent {
-        let inner = lock(&shared.inner);
-        if spawn.inherit_from.is_none() {
-            let depth = if inner.state.sessions.contains_key(pid) {
-                inner.state.session_depth(pid).saturating_add(1)
-            } else {
-                1
-            };
-            if let Some(max_depth) = cfg.limits.max_depth {
-                if depth > max_depth {
-                    let _ = reply.send(Frame::error(tr!(
-                        "超過子 agent 層數上限 max_depth：目前第 {depth} 層 (上限 {max_depth})",
-                        depth = depth,
-                        max_depth = max_depth
-                    )));
-                    return;
-                }
-            }
-            {
-                let max_children = cfg
-                    .limits
-                    .max_children
-                    .unwrap_or_else(|| cfg.agent_spawn.max_live_children());
-                let live_children = inner.state.live_children_count(pid);
-                if live_children >= max_children {
-                    let _ = reply.send(Frame::error(tr!(
-                        "已達直接子 agent 數量上限 max_children：目前 {live_children} 個執行中 (上限 {max_children})",
-                        live_children = live_children,
-                        max_children = max_children
-                    )));
-                    return;
-                }
-            }
-            if let Some(tree_usd) = cfg.limits.tree_usd {
-                let tree_spent = inner.state.tree_cost_usd(pid);
-                if tree_spent >= tree_usd {
-                    let _ = reply.send(Frame::error(tr!(
-                        "已達整棵樹成本上限 tree_usd：目前已花費 ${spent} (上限 ${limit})",
-                        spent = format!("{tree_spent:.2}"),
-                        limit = format!("{tree_usd:.2}")
-                    )));
-                    return;
-                }
-            }
-        }
-        if let Some(p_sess) = inner.state.sessions.get(pid) {
-            if p_sess.over_budget {
-                let _ = reply.send(Frame::error(tr!(
-                    "父 session {label} 已達成本上限 session_usd (over_budget)，無法產生子 agent",
-                    label = p_sess.label
-                )));
-                return;
-            }
-            if let Some(p_limit) = p_sess.budget_usd {
-                let rem = (p_limit - p_sess.cost.usd).max(0.0);
-                if rem <= 0.0 {
-                    let _ = reply.send(Frame::error(tr!(
-                        "父 session {label} 剩餘預算 session_usd 為 $0.00 (已花費 ${spent} / 上限 ${limit})，無法產生子 agent",
-                        label = p_sess.label,
-                        spent = format!("{:.2}", p_sess.cost.usd),
-                        limit = format!("{p_limit:.2}")
-                    )));
-                    return;
-                }
-                parent_remaining_usd = Some(rem);
-            }
-        }
-    }
-
     // Agent-spawned sessions use a worktree by default (`[agent_spawn] worktree`); skip if not inside a git repo.
     let forced_worktree = !overrides.no_worktree
         && parent.is_some()
@@ -459,6 +487,9 @@ pub(crate) fn handle_spawn_with(
                 permission = clamped;
             }
         }
+    }
+    if let Some(cap) = overrides.permission_cap {
+        permission = permission.min_policy(cap);
     }
 
     // Resolve effective budget limit for this session; child limit cannot exceed config or parent's remaining budget.

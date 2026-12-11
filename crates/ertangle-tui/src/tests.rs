@@ -2162,6 +2162,7 @@ fn add_task(
             review_round: 0,
             review_verdict: None,
             pending_done_after_review: false,
+            spawn: None,
             updated_ms: 1,
         },
     );
@@ -4392,6 +4393,7 @@ fn task(
         review_round: 0,
         review_verdict: None,
         pending_done_after_review: false,
+        spawn: None,
         updated_ms: 1,
     }
 }

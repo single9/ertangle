@@ -490,6 +490,7 @@ mod tests {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                spawn: None,
                 updated_ms: 0,
             },
         );
@@ -508,6 +509,7 @@ mod tests {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                spawn: None,
                 updated_ms: 0,
             },
         );
@@ -526,6 +528,7 @@ mod tests {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                spawn: None,
                 updated_ms: 0,
             },
         );
@@ -651,6 +654,7 @@ mod tests {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                spawn: None,
                 updated_ms: 0,
             },
         );
@@ -669,6 +673,7 @@ mod tests {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                spawn: None,
                 updated_ms: 0,
             },
         );
