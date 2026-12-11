@@ -364,7 +364,12 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             host,
             pair_id,
             code,
-        } => crate::xhost_spawn::handle_xhost_pair(shared, reply, host, pair_id, code),
+            addr,
+        } => crate::xhost_spawn::handle_xhost_pair(shared, reply, host, pair_id, code, addr),
+        // `server.rs` serves these on unauthenticated remote connections only.
+        Request::PairInit { .. } | Request::PairConfirm { .. } => {
+            let _ = reply.send(Frame::error(tr!("配對訊息僅限尚未認證的遠端連線")));
+        }
         Request::XHostConfig { config_op } => {
             crate::xhost_spawn::handle_xhost_config(shared, reply, config_op)
         }

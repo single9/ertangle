@@ -10924,6 +10924,7 @@ fn pair_begin(p: &XHostPair) -> String {
             host: "gpu".into(),
             pair_id: None,
             code: None,
+            addr: None,
         },
     );
     let frame = rx
@@ -10951,6 +10952,7 @@ fn pair_submit(p: &XHostPair, pair_id: &str, code: &str) -> Frame {
             host: "gpu".into(),
             pair_id: Some(pair_id.into()),
             code: Some(code.into()),
+            addr: None,
         },
     );
     rx.rx

@@ -1,0 +1,636 @@
+//! PAKE-based cross-host pairing (T162): SPAKE2 over a 6-digit code replaces copying tokens.
+//!
+//! The sender (A) opens an unauthenticated connection to the receiver (B):
+//!
+//! 1. A → B `PairInit { origin_host }`; B shows a code and answers `PairChallenge` carrying its
+//!    SPAKE2 message and host name.
+//! 2. The user types the code on A; A → B `PairConfirm { spake_msg, confirm_tag }`.
+//! 3. B verifies the tag, persists the per-host token, and answers `PairResult` with its own tag,
+//!    which A verifies before persisting.
+//!
+//! Every guess at the code costs one online run, and a single failure invalidates it.
+
+use std::io::{BufReader, Write};
+use std::net::{IpAddr, TcpStream, ToSocketAddrs};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::Engine;
+use ertangle_protocol::{decode_line, encode_line, Frame, Request};
+use hkdf::Hkdf;
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
+use spake2::{Ed25519Group, Identity, Password, Spake2};
+use tr::tr;
+
+use crate::config::{write_remote_token_file, Config, CrossHostPeerCfg, RemoteHostCfg};
+use crate::xhost::{audit_entry, clip_reason};
+use crate::xhost_spawn::{
+    emit_pair_question, generate_pair_code, pair_now, resolve_pair_question, trust_host,
+    PAIR_TTL_MS, PAIR_TTL_SECS,
+};
+use crate::{lock, new_id, ClientTx, Shared};
+
+/// Domain separation label for the key schedule.
+const PROTOCOL: &str = "ertangle-pair-v1";
+/// `PairInit` requests accepted from one source IP per [`RATE_WINDOW_MS`].
+pub(crate) const PAIR_INITS_PER_IP: usize = 3;
+const RATE_WINDOW_MS: u64 = 60_000;
+const MAX_HOST_NAME_LEN: usize = 64;
+const MAX_REPLY_LINE: usize = 64 * 1024;
+const NET_TIMEOUT: Duration = Duration::from_secs(10);
+
+type HmacSha256 = Hmac<Sha256>;
+
+fn b64(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+fn unb64(text: &str) -> Option<Vec<u8>> {
+    base64::engine::general_purpose::STANDARD.decode(text).ok()
+}
+
+/// Keys derived from a SPAKE2 session key, bound to both host names.
+pub(crate) struct Keys {
+    pub(crate) confirm_a: [u8; 32],
+    pub(crate) confirm_b: [u8; 32],
+    /// Per-pair bearer token (hex), presented by A in later `Hello`s.
+    pub(crate) token: String,
+}
+
+pub(crate) fn derive_keys(session_key: &[u8], host_a: &str, host_b: &str) -> Result<Keys, String> {
+    let hk = Hkdf::<Sha256>::new(None, session_key);
+    let expand = |purpose: &str| -> Result<[u8; 32], String> {
+        // Length prefixes keep ("ab", "c") and ("a", "bc") distinct.
+        let info = format!(
+            "{PROTOCOL}|{purpose}|{}:{host_a}|{}:{host_b}",
+            host_a.len(),
+            host_b.len()
+        );
+        let mut out = [0u8; 32];
+        hk.expand(info.as_bytes(), &mut out)
+            .map_err(|e| e.to_string())?;
+        Ok(out)
+    };
+    Ok(Keys {
+        confirm_a: expand("confirm-a")?,
+        confirm_b: expand("confirm-b")?,
+        token: expand("token")?
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    })
+}
+
+fn tag_mac(key: &[u8], pair_id: &str, msg_a: &[u8], msg_b: &[u8]) -> Option<HmacSha256> {
+    let mut mac = HmacSha256::new_from_slice(key).ok()?;
+    mac.update(pair_id.as_bytes());
+    mac.update(msg_a);
+    mac.update(msg_b);
+    Some(mac)
+}
+
+pub(crate) fn confirm_tag(
+    key: &[u8],
+    pair_id: &str,
+    msg_a: &[u8],
+    msg_b: &[u8],
+) -> Option<String> {
+    tag_mac(key, pair_id, msg_a, msg_b).map(|m| b64(&m.finalize().into_bytes()))
+}
+
+/// Constant-time check of a peer's confirmation tag.
+pub(crate) fn verify_tag(
+    key: &[u8],
+    pair_id: &str,
+    msg_a: &[u8],
+    msg_b: &[u8],
+    tag: &str,
+) -> bool {
+    match (tag_mac(key, pair_id, msg_a, msg_b), unb64(tag)) {
+        (Some(mac), Some(tag)) => mac.verify_slice(&tag).is_ok(),
+        _ => false,
+    }
+}
+
+/// Host names reach file paths and TOML keys, and arrive from unauthenticated peers.
+pub(crate) fn valid_pair_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= MAX_HOST_NAME_LEN
+        && host != "local"
+        && !host.starts_with('.')
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+// ---------------------------------------------------------------------------
+// Receiver (B)
+// ---------------------------------------------------------------------------
+
+/// The single unauthenticated pairing B is currently waiting on.
+pub(crate) struct PendingPake {
+    pub(crate) pair_id: String,
+    pub(crate) origin_host: String,
+    pub(crate) local_host: String,
+    /// Kept only so tests can read the code B shows.
+    #[cfg(test)]
+    pub(crate) code: String,
+    spake: Spake2<Ed25519Group>,
+    msg_b: Vec<u8>,
+    pub(crate) expires_at: u64,
+    pub(crate) question_id: String,
+}
+
+fn audit(shared: &Shared, op: &str, host: &str, pair_id: Option<&str>, reason: Option<&str>) {
+    let result = if reason.is_none() { "ok" } else { "rejected" };
+    // An unvalidated peer string must not bloat the audit log.
+    let mut entry = audit_entry(op, result, &clip_reason(host), "", "");
+    entry.id = pair_id.map(str::to_string);
+    entry.reason = reason.map(clip_reason);
+    shared.audit(entry);
+}
+
+fn send_failure(reply: &ClientTx, message: String) {
+    // Slows down repeated attempts on top of the per-IP limit.
+    std::thread::sleep(crate::server::AUTH_FAIL_DELAY);
+    let _ = reply.send(Frame::PairResult {
+        ok: false,
+        confirm_tag: None,
+        message: Some(message),
+    });
+}
+
+/// Records one `PairInit` from `ip`; `false` once the window's budget is used up.
+fn within_rate_limit(shared: &Shared, ip: IpAddr, now: u64) -> bool {
+    let mut rt = lock(&shared.xhost);
+    rt.pair_inits.retain(|_, times| {
+        times.retain(|t| now.saturating_sub(*t) < RATE_WINDOW_MS);
+        !times.is_empty()
+    });
+    let times = rt.pair_inits.entry(ip).or_default();
+    if times.len() >= PAIR_INITS_PER_IP {
+        return false;
+    }
+    times.push(now);
+    true
+}
+
+/// Drops the pending pairing if it has expired, dismissing its code notice.
+pub(crate) fn prune_pending(shared: &Arc<Shared>) {
+    let now = pair_now(shared);
+    let expired = lock(&shared.xhost)
+        .pending_pake
+        .take_if(|p| now >= p.expires_at);
+    if let Some(p) = expired {
+        audit(
+            shared,
+            "pair_expired",
+            &p.origin_host,
+            Some(&p.pair_id),
+            Some("expired"),
+        );
+        resolve_pair_question(shared, &p.question_id, Vec::new());
+    }
+}
+
+fn take_pending(shared: &Shared, pair_id: &str) -> Option<PendingPake> {
+    lock(&shared.xhost)
+        .pending_pake
+        .take_if(|p| p.pair_id == pair_id)
+}
+
+/// Releases the slot when the initiating connection goes away without confirming.
+pub(crate) fn abort_pairing(shared: &Arc<Shared>, pair_id: &str) {
+    if let Some(p) = take_pending(shared, pair_id) {
+        audit(
+            shared,
+            "pair_failed",
+            &p.origin_host,
+            Some(pair_id),
+            Some("aborted"),
+        );
+        resolve_pair_question(shared, &p.question_id, Vec::new());
+    }
+}
+
+/// Handles an unauthenticated `PairInit`. Returns the pairing id when the connection should stay
+/// open for `PairConfirm`; `None` means the request was refused.
+pub(crate) fn handle_pair_init(
+    shared: &Arc<Shared>,
+    reply: &ClientTx,
+    ip: IpAddr,
+    origin_host: &str,
+) -> Option<String> {
+    let cfg = shared.xhost_config().cross_host;
+    let refuse = |op: &str, reason: &str, message: String| {
+        audit(shared, op, origin_host, None, Some(reason));
+        send_failure(reply, message);
+        None
+    };
+    if !cfg.allow_unauthenticated_pairing() {
+        return refuse("pair_failed", "disabled", tr!("對端已停用配對功能"));
+    }
+    if !valid_pair_host(origin_host) {
+        return refuse("pair_failed", "invalid_host", tr!("主機名稱格式不符"));
+    }
+    if !within_rate_limit(shared, ip, pair_now(shared)) {
+        return refuse(
+            "pair_rate_limited",
+            "per_ip",
+            tr!("配對請求過於頻繁，請稍後再試"),
+        );
+    }
+    if cfg.peers.get(origin_host).is_some_and(|p| p.revoked) {
+        return refuse(
+            "pair_failed",
+            "revoked",
+            tr!("來源主機 '{h}' 的金鑰已撤銷", h = origin_host),
+        );
+    }
+    prune_pending(shared);
+
+    let pair_id = new_id("pair");
+    let code = generate_pair_code();
+    let local_host = cfg.local_host_name();
+    let (spake, msg_b) = Spake2::<Ed25519Group>::start_b(
+        &Password::new(code.as_bytes()),
+        &Identity::new(origin_host.as_bytes()),
+        &Identity::new(local_host.as_bytes()),
+    );
+    let expires_at = pair_now(shared).saturating_add(PAIR_TTL_MS);
+    {
+        // Check and claim the slot under one lock so concurrent requests cannot both win.
+        let mut rt = lock(&shared.xhost);
+        if rt.pending_pake.is_some() {
+            drop(rt);
+            return refuse(
+                "pair_rate_limited",
+                "pending",
+                tr!("對端已有一個配對正在進行，請稍後再試"),
+            );
+        }
+        rt.pending_pake = Some(PendingPake {
+            pair_id: pair_id.clone(),
+            origin_host: origin_host.to_string(),
+            local_host: local_host.clone(),
+            #[cfg(test)]
+            code: code.clone(),
+            spake,
+            msg_b: msg_b.clone(),
+            expires_at,
+            question_id: String::new(),
+        });
+    }
+    let question_id = emit_pair_question(shared, origin_host, &code);
+    if let Some(p) = lock(&shared.xhost).pending_pake.as_mut() {
+        p.question_id = question_id;
+    }
+    audit(shared, "pair_init", origin_host, Some(&pair_id), None);
+    let sh = Arc::clone(shared);
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(PAIR_TTL_MS));
+        prune_pending(&sh);
+    });
+    let _ = reply.send(Frame::PairChallenge {
+        pair_id: pair_id.clone(),
+        host_name: local_host,
+        spake_msg: b64(&msg_b),
+        expires_in_secs: PAIR_TTL_SECS,
+    });
+    Some(pair_id)
+}
+
+/// Handles `PairConfirm` from the connection that started `own_pair`. The connection is closed by
+/// the caller afterwards, whatever the outcome.
+pub(crate) fn handle_pair_confirm(
+    shared: &Arc<Shared>,
+    reply: &ClientTx,
+    own_pair: Option<&str>,
+    pair_id: &str,
+    spake_msg: &str,
+    tag: &str,
+) {
+    prune_pending(shared);
+    // Only the initiating connection may spend the code.
+    let pending = own_pair
+        .filter(|own| *own == pair_id)
+        .and_then(|own| take_pending(shared, own));
+    let Some(p) = pending else {
+        audit(shared, "pair_failed", "", None, Some("unknown_pair"));
+        send_failure(reply, tr!("配對請求不存在或已失效，請重新發起配對"));
+        return;
+    };
+    let fail = |reason: &str, message: String| {
+        resolve_pair_question(shared, &p.question_id, Vec::new());
+        audit(
+            shared,
+            "pair_failed",
+            &p.origin_host,
+            Some(pair_id),
+            Some(reason),
+        );
+        send_failure(reply, message);
+    };
+    let Some(msg_a) = unb64(spake_msg) else {
+        return fail("bad_message", tr!("配對訊息格式不符"));
+    };
+    let Ok(session_key) = p.spake.finish(&msg_a) else {
+        return fail("bad_message", tr!("配對訊息格式不符"));
+    };
+    let keys = match derive_keys(&session_key, &p.origin_host, &p.local_host) {
+        Ok(k) => k,
+        Err(e) => return fail("kdf_failed", e),
+    };
+    if !verify_tag(&keys.confirm_a, pair_id, &msg_a, &p.msg_b, tag) {
+        return fail(
+            "invalid_code",
+            tr!("配對碼錯誤，配對碼已失效，請重新發起配對"),
+        );
+    }
+    let Some(own_tag) = confirm_tag(&keys.confirm_b, pair_id, &msg_a, &p.msg_b) else {
+        return fail("kdf_failed", tr!("配對失敗"));
+    };
+    if let Err(e) = persist_peer(shared, &p.origin_host, &keys.token) {
+        return fail("persist_failed", tr!("儲存已配對主機失敗：{e}", e = e));
+    }
+    resolve_pair_question(shared, &p.question_id, vec![tr!("已配對")]);
+    audit(shared, "pair_ok", &p.origin_host, Some(pair_id), None);
+    let _ = reply.send(Frame::PairResult {
+        ok: true,
+        confirm_tag: Some(own_tag),
+        message: Some(tr!("已與主機 '{host}' 完成配對", host = p.origin_host)),
+    });
+}
+
+/// Writes B's side of a successful pairing: token file, peer entry, trusted host.
+fn persist_peer(shared: &Arc<Shared>, host: &str, token: &str) -> Result<(), String> {
+    let path = shared.xhost_config_path();
+    // A distinct name: `tokens/<host>.token` is B's own outbound token for the same host.
+    let file = write_remote_token_file(&path, &format!("peer-{host}"), token)
+        .map_err(|e| tr!("寫入 token 檔失敗：{e}", e = e))?;
+    let file = file.display().to_string();
+    Config::set_cross_host_peer_token_file(&path, host, &file)
+        .map_err(|e| tr!("寫入設定失敗：{e}", e = e))?;
+    if let Some(cfg) = lock(&shared.xhost).cfg_override.as_mut() {
+        cfg.cross_host.peers.insert(
+            host.to_string(),
+            CrossHostPeerCfg {
+                token_file: Some(file),
+                ..Default::default()
+            },
+        );
+    }
+    trust_host(shared, host).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Sender (A)
+// ---------------------------------------------------------------------------
+
+/// A's half of a pairing between the challenge and the user typing the code.
+pub(crate) struct ClientPake {
+    pub(crate) name: String,
+    addr: String,
+    origin_host: String,
+    peer_host: String,
+    pair_id: String,
+    msg_b: Vec<u8>,
+    stream: TcpStream,
+    reader: BufReader<TcpStream>,
+    expires_at: u64,
+}
+
+impl ClientPake {
+    fn exchange(&mut self, req: &Request) -> Result<Frame, String> {
+        exchange(&mut self.stream, &mut self.reader, req)
+    }
+}
+
+fn exchange(
+    stream: &mut TcpStream,
+    reader: &mut BufReader<TcpStream>,
+    req: &Request,
+) -> Result<Frame, String> {
+    let line = encode_line(req).map_err(|e| e.to_string())?;
+    stream
+        .write_all(line.as_bytes())
+        .and_then(|()| stream.flush())
+        .map_err(|e| tr!("傳送配對訊息失敗：{e}", e = e))?;
+    let mut reply = String::new();
+    let read = crate::server::read_line_capped(reader, &mut reply, MAX_REPLY_LINE)
+        .map_err(|e| tr!("讀取配對回覆失敗：{e}", e = e))?;
+    if read == 0 {
+        return Err(tr!("對端已關閉連線"));
+    }
+    match decode_line::<Frame>(reply.trim()).map_err(|e| tr!("配對回覆格式不符：{e}", e = e))?
+    {
+        Frame::Error { message } => Err(message),
+        Frame::PairResult {
+            ok: false, message, ..
+        } => Err(message.unwrap_or_else(|| tr!("配對失敗"))),
+        frame => Ok(frame),
+    }
+}
+
+fn connect(addr: &str) -> Result<TcpStream, String> {
+    let fail = |e: std::io::Error| tr!("無法連線到 {addr}：{e}", addr = addr, e = e);
+    let mut last = std::io::Error::from(std::io::ErrorKind::AddrNotAvailable);
+    for candidate in addr.to_socket_addrs().map_err(fail)? {
+        match TcpStream::connect_timeout(&candidate, NET_TIMEOUT) {
+            Ok(stream) => {
+                stream.set_read_timeout(Some(NET_TIMEOUT)).map_err(fail)?;
+                stream.set_write_timeout(Some(NET_TIMEOUT)).map_err(fail)?;
+                return Ok(stream);
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(fail(last))
+}
+
+/// Step 1 on A: connects to `addr` and asks it to show a code. Returns the pairing id and TTL.
+pub(crate) fn begin_with_addr(
+    shared: &Arc<Shared>,
+    name: &str,
+    addr: &str,
+) -> Result<(String, u64), String> {
+    crate::config::validate_remote_entry(name, addr)?;
+    let origin_host = shared.xhost_config().cross_host.local_host_name();
+    let mut stream = connect(addr)?;
+    let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
+    let init = Request::PairInit {
+        origin_host: origin_host.clone(),
+    };
+    let Frame::PairChallenge {
+        pair_id,
+        host_name,
+        spake_msg,
+        expires_in_secs,
+    } = exchange(&mut stream, &mut reader, &init)?
+    else {
+        return Err(tr!("對端未回傳配對資訊"));
+    };
+    if !valid_pair_host(&host_name) {
+        return Err(tr!("主機名稱格式不符"));
+    }
+    let msg_b = unb64(&spake_msg).ok_or_else(|| tr!("配對訊息格式不符"))?;
+    let now = pair_now(shared);
+    let ttl = expires_in_secs.min(PAIR_TTL_SECS);
+    let session = ClientPake {
+        name: name.to_string(),
+        addr: addr.to_string(),
+        origin_host,
+        peer_host: host_name,
+        pair_id: pair_id.clone(),
+        msg_b,
+        stream,
+        reader,
+        expires_at: now.saturating_add(ttl.saturating_mul(1000)),
+    };
+    let mut rt = lock(&shared.xhost);
+    rt.client_pakes.retain(|_, s| now < s.expires_at);
+    rt.client_pakes.insert(pair_id.clone(), session);
+    Ok((pair_id, ttl))
+}
+
+/// Removes A's pending session for `pair_id` if it belongs to `name` (one attempt per session).
+pub(crate) fn take_client_session(
+    shared: &Shared,
+    pair_id: &str,
+    name: &str,
+) -> Option<ClientPake> {
+    let mut rt = lock(&shared.xhost);
+    if rt.client_pakes.get(pair_id)?.name != name {
+        return None;
+    }
+    rt.client_pakes.remove(pair_id)
+}
+
+/// Step 2 on A: runs SPAKE2 with the typed code, confirms keys both ways, then persists.
+pub(crate) fn finish_with_code(
+    shared: &Arc<Shared>,
+    mut session: ClientPake,
+    code: &str,
+) -> Result<String, String> {
+    let (spake, msg_a) = Spake2::<Ed25519Group>::start_a(
+        &Password::new(code.trim().as_bytes()),
+        &Identity::new(session.origin_host.as_bytes()),
+        &Identity::new(session.peer_host.as_bytes()),
+    );
+    let session_key = spake
+        .finish(&session.msg_b)
+        .map_err(|_| tr!("配對訊息格式不符"))?;
+    let keys = derive_keys(&session_key, &session.origin_host, &session.peer_host)?;
+    let tag = confirm_tag(&keys.confirm_a, &session.pair_id, &msg_a, &session.msg_b)
+        .ok_or_else(|| tr!("配對失敗"))?;
+    let confirm = Request::PairConfirm {
+        pair_id: session.pair_id.clone(),
+        spake_msg: b64(&msg_a),
+        confirm_tag: tag,
+    };
+    let Frame::PairResult {
+        confirm_tag: Some(peer_tag),
+        ..
+    } = session.exchange(&confirm)?
+    else {
+        return Err(tr!("對端未回傳配對結果"));
+    };
+    if !verify_tag(
+        &keys.confirm_b,
+        &session.pair_id,
+        &msg_a,
+        &session.msg_b,
+        &peer_tag,
+    ) {
+        return Err(tr!("對端的配對確認碼不符，本機未儲存任何資料"));
+    }
+    persist_remote(shared, &session.name, &session.addr, &keys.token).map_err(|e| {
+        tr!(
+            "主機 '{host}' 已儲存配對金鑰，但本機儲存失敗：{e}。請於該主機撤銷此金鑰，或排除問題後重新配對",
+            host = session.name,
+            e = e
+        )
+    })?;
+    Ok(tr!(
+        "已與主機 '{host}' 完成配對，金鑰僅供跨主機轉送使用",
+        host = session.name
+    ))
+}
+
+/// Writes A's side: a 0600 token file and `[remotes.<name>]` pointing at it.
+fn persist_remote(shared: &Shared, name: &str, addr: &str, token: &str) -> Result<(), String> {
+    let path = shared.xhost_config_path();
+    let prior = Config::load_file(&path).remotes.get(name).cloned();
+    let file = write_remote_token_file(&path, name, token)
+        .map_err(|e| tr!("寫入 token 檔失敗：{e}", e = e))?;
+    let cfg = RemoteHostCfg {
+        addr: addr.to_string(),
+        token: None,
+        token_file: Some(file.display().to_string()),
+        token_env: None,
+        enabled: true,
+        // A per-host key is relay-only (T157), so the TUI cannot drive this host with it.
+        auto_connect: false,
+        default_cwd: prior.as_ref().and_then(|p| p.default_cwd.clone()),
+    };
+    if let Err(e) = Config::save_remote(&path, name, &cfg) {
+        if prior.is_none() {
+            remove_orphan(&file);
+        }
+        return Err(tr!("寫入設定失敗：{e}", e = e));
+    }
+    if let Some(over) = lock(&shared.xhost).cfg_override.as_mut() {
+        over.remotes.insert(name.to_string(), cfg);
+    }
+    Ok(())
+}
+
+fn remove_orphan(file: &Path) {
+    if let Err(e) = std::fs::remove_file(file) {
+        tracing::warn!("無法移除 token 檔 {file:?}：{e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_depend_on_session_key_and_both_hosts() {
+        let base = derive_keys(b"k", "ab", "c").unwrap();
+        assert_eq!(base.token.len(), 64);
+        for other in [
+            derive_keys(b"j", "ab", "c").unwrap(),
+            derive_keys(b"k", "a", "bc").unwrap(),
+            derive_keys(b"k", "c", "ab").unwrap(),
+        ] {
+            assert_ne!(base.token, other.token);
+        }
+        assert_ne!(base.confirm_a, base.confirm_b);
+    }
+
+    #[test]
+    fn tags_reject_any_tampering() {
+        let tag = confirm_tag(b"key", "p", b"a", b"b").unwrap();
+        assert!(verify_tag(b"key", "p", b"a", b"b", &tag));
+        assert!(!verify_tag(b"yek", "p", b"a", b"b", &tag));
+        assert!(!verify_tag(b"key", "q", b"a", b"b", &tag));
+        assert!(!verify_tag(b"key", "p", b"x", b"b", &tag));
+        assert!(!verify_tag(b"key", "p", b"a", b"x", &tag));
+        assert!(!verify_tag(b"key", "p", b"a", b"b", "not base64!"));
+        assert!(!verify_tag(b"key", "p", b"a", b"b", &tag[..8]));
+    }
+
+    #[test]
+    fn host_names_are_restricted() {
+        for ok in ["laptop", "gpu-2.lan", "a_b"] {
+            assert!(valid_pair_host(ok), "{ok}");
+        }
+        let long = "a".repeat(MAX_HOST_NAME_LEN + 1);
+        for bad in ["", "local", ".x", "a/b", "a b", "a\"b", "主機", &long] {
+            assert!(!valid_pair_host(bad), "{bad:?}");
+        }
+    }
+}

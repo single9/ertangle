@@ -38,8 +38,8 @@ pub(crate) const XHOST_PAIR_QUESTION_SESSION: &str = "xhost-pair";
 const SPAWN_RELAY_TIMEOUT: Duration = Duration::from_secs(310);
 
 /// Pairing code lifetime and how long the receiver keeps it valid (T161).
-const PAIR_TTL_MS: u64 = 60_000;
-const PAIR_TTL_SECS: u64 = 60;
+pub(crate) const PAIR_TTL_MS: u64 = 60_000;
+pub(crate) const PAIR_TTL_SECS: u64 = 60;
 /// Wrong-code submissions accepted before a pairing request is considered exhausted (T161).
 /// Any wrong code already invalidates it; the counter bounds hostile retries and is audited.
 const PAIR_MAX_ATTEMPTS: u32 = 3;
@@ -205,7 +205,7 @@ pub(crate) struct PairState {
 }
 
 /// Milliseconds since the epoch, honouring the test clock override.
-fn pair_now(shared: &Shared) -> u64 {
+pub(crate) fn pair_now(shared: &Shared) -> u64 {
     lock(&shared.xhost).clock_ms.unwrap_or_else(now_millis)
 }
 
@@ -222,7 +222,7 @@ fn random_u64() -> u64 {
 }
 
 /// A fresh 6-digit pairing code (`000000`..=`999999`).
-fn generate_pair_code() -> String {
+pub(crate) fn generate_pair_code() -> String {
     format!("{:06}", random_u64() % 1_000_000)
 }
 
@@ -265,7 +265,7 @@ fn prune_expired_pairs(shared: &Arc<Shared>) -> usize {
 }
 
 /// Resolves (dismisses) a pairing code question, waking its waiter if a client answers it.
-fn resolve_pair_question(shared: &Arc<Shared>, question_id: &str, answers: Vec<String>) {
+pub(crate) fn resolve_pair_question(shared: &Arc<Shared>, question_id: &str, answers: Vec<String>) {
     lock(&shared.inner).question_waiters.remove(question_id);
     shared.emit(Event::QuestionResolved {
         session: XHOST_PAIR_QUESTION_SESSION.to_string(),
@@ -299,7 +299,7 @@ pub(crate) fn pair_notice_question(origin_host: &str, code: &str) -> UserQuestio
 
 /// Emits B's session-less pairing code notice. It is display-only: the daemon never blocks on it,
 /// but a client may answer the single "關閉" option to dismiss it.
-fn emit_pair_question(shared: &Arc<Shared>, origin_host: &str, code: &str) -> String {
+pub(crate) fn emit_pair_question(shared: &Arc<Shared>, origin_host: &str, code: &str) -> String {
     let question = pair_notice_question(origin_host, code);
     let question_id = question.id.clone();
     // Register a throwaway waiter so answering "關閉" resolves cleanly instead of failing with
@@ -535,6 +535,62 @@ pub(crate) fn submit_pair_with_host(
     serde_json::from_str(&raw).map_err(|e| tr!("配對回覆格式不符：{e}", e = e))
 }
 
+/// Address mode of `XHostPair` (T162): ask the host at `addr` to show a code.
+fn begin_pake_pairing(shared: &Arc<Shared>, reply: &ClientTx, host: &str, addr: &str) {
+    match crate::xhost_pake::begin_with_addr(shared, host, addr) {
+        Ok((pair_id, ttl)) => {
+            let mut entry = audit_entry("pair_request", "ok", host, "", "");
+            entry.id = Some(pair_id.clone());
+            shared.audit(entry);
+            let _ = reply.send(Frame::XHostPair {
+                ok: true,
+                pair_id: Some(pair_id),
+                message: Some(tr!(
+                    "請於主機 '{host}' 的 TUI 或 Web UI 讀取 {ttl} 秒內有效的 6 位數配對碼，接著輸入以完成配對",
+                    host = host,
+                    ttl = ttl
+                )),
+            });
+        }
+        Err(e) => {
+            let mut entry = audit_entry("pair_failed", "rejected", host, "", "");
+            entry.reason = Some(clip_reason(&e));
+            shared.audit(entry);
+            let _ = reply.send(Frame::error(tr!("發起配對失敗：{e}", e = e)));
+        }
+    }
+}
+
+fn finish_pake_pairing(
+    shared: &Arc<Shared>,
+    reply: &ClientTx,
+    session: crate::xhost_pake::ClientPake,
+    pair_id: &str,
+    code: &str,
+) {
+    let host = session.name.clone();
+    let result = crate::xhost_pake::finish_with_code(shared, session, code);
+    let mut entry = match &result {
+        Ok(_) => audit_entry("pair_ok", "ok", &host, "", ""),
+        Err(e) => {
+            let mut entry = audit_entry("pair_failed", "rejected", &host, "", "");
+            entry.reason = Some(clip_reason(e));
+            entry
+        }
+    };
+    entry.id = Some(pair_id.to_string());
+    shared.audit(entry);
+    let (ok, message) = match result {
+        Ok(m) => (true, m),
+        Err(e) => (false, tr!("配對失敗：{m}", m = e)),
+    };
+    let _ = reply.send(Frame::XHostPair {
+        ok,
+        pair_id: None,
+        message: Some(message),
+    });
+}
+
 /// Local client handler for [`Request::XHostPair`]: start pairing or submit the code.
 pub(crate) fn handle_xhost_pair(
     shared: &Arc<Shared>,
@@ -542,11 +598,27 @@ pub(crate) fn handle_xhost_pair(
     host: String,
     pair_id: Option<String>,
     code: Option<String>,
+    addr: Option<String>,
 ) {
     let host = host.trim().to_string();
     if host.is_empty() {
         let _ = reply.send(Frame::error(tr!("主機名稱不可為空")));
         return;
+    }
+    match (&code, &pair_id) {
+        (None, _) => {
+            if let Some(addr) = addr {
+                return begin_pake_pairing(shared, reply, &host, addr.trim());
+            }
+        }
+        (Some(code), Some(pair_id)) => {
+            if let Some(session) =
+                crate::xhost_pake::take_client_session(shared, pair_id, &host)
+            {
+                return finish_pake_pairing(shared, reply, session, pair_id, code);
+            }
+        }
+        _ => {}
     }
     match code {
         None => match begin_pair_with_host(shared, &host) {

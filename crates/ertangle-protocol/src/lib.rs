@@ -432,6 +432,21 @@ pub enum Request {
         pair_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         code: Option<String>,
+        /// `host:port` of a host to pair by PAKE (T162); `host` is then the name to save it as.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        addr: Option<String>,
+    },
+    /// Start PAKE pairing (T162). Besides `Hello` and `PairConfirm`, the only request a remote
+    /// connection may send before authenticating. Answered with [`Frame::PairChallenge`].
+    PairInit {
+        origin_host: String,
+    },
+    /// Finish PAKE pairing on the connection that sent `PairInit` (T162): the sender's SPAKE2
+    /// message and key-confirmation tag, both base64. Answered with [`Frame::PairResult`].
+    PairConfirm {
+        pair_id: String,
+        spake_msg: String,
+        confirm_tag: String,
     },
     /// Read or change the local `[cross_host]` settings (T161). Answered with [`Frame::XHostStatus`].
     XHostConfig {
@@ -770,6 +785,21 @@ pub enum Frame {
         ok: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pair_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+    /// Answer to `Request::PairInit` (T162): the receiver's host name and SPAKE2 message (base64).
+    PairChallenge {
+        pair_id: String,
+        host_name: String,
+        spake_msg: String,
+        expires_in_secs: u64,
+    },
+    /// Answer to `Request::PairInit` (refusal) or `Request::PairConfirm` (T162).
+    PairResult {
+        ok: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirm_tag: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },
@@ -1495,6 +1525,7 @@ mod tests {
             host: "gpu".into(),
             pair_id: None,
             code: None,
+            addr: None,
         };
         let back: Request = decode_line(encode_line(&local).unwrap().trim()).unwrap();
         let Request::XHostPair {
@@ -1592,4 +1623,69 @@ mod tests {
             decode_line(encode_line(&submit_reply).unwrap().trim()).unwrap();
         assert_eq!(back.reason.as_deref(), Some("invalid_code"));
     }
+
+    #[test]
+    fn pake_pairing_messages_roundtrip() {
+        let init = Request::PairInit {
+            origin_host: "laptop".into(),
+        };
+        let line = encode_line(&init).unwrap();
+        assert!(matches!(
+            decode_line::<Request>(line.trim()).unwrap(),
+            Request::PairInit { origin_host } if origin_host == "laptop"
+        ));
+        let confirm = Request::PairConfirm {
+            pair_id: "p".into(),
+            spake_msg: "m".into(),
+            confirm_tag: "t".into(),
+        };
+        let line = encode_line(&confirm).unwrap();
+        assert!(matches!(
+            decode_line::<Request>(line.trim()).unwrap(),
+            Request::PairConfirm { confirm_tag, .. } if confirm_tag == "t"
+        ));
+        let challenge = Frame::PairChallenge {
+            pair_id: "p".into(),
+            host_name: "gpu".into(),
+            spake_msg: "m".into(),
+            expires_in_secs: 60,
+        };
+        let line = encode_line(&challenge).unwrap();
+        assert!(matches!(
+            decode_line::<Frame>(line.trim()).unwrap(),
+            Frame::PairChallenge { host_name, .. } if host_name == "gpu"
+        ));
+        let refused = decode_line::<Frame>(r#"{"ev":"pair_result","ok":false}"#).unwrap();
+        assert!(matches!(
+            refused,
+            Frame::PairResult {
+                ok: false,
+                confirm_tag: None,
+                message: None
+            }
+        ));
+    }
+
+    #[test]
+    fn xhost_pair_without_addr_stays_compatible() {
+        let legacy = r#"{"op":"x_host_pair","host":"gpu"}"#;
+        let line = encode_line(&Request::XHostPair {
+            host: "gpu".into(),
+            pair_id: None,
+            code: None,
+            addr: None,
+        })
+        .unwrap();
+        assert!(!line.contains("addr"), "{line}");
+        let tagged = if line.contains("x_host_pair") {
+            legacy.to_string()
+        } else {
+            line
+        };
+        assert!(matches!(
+            decode_line::<Request>(tagged.trim()).unwrap(),
+            Request::XHostPair { addr: None, .. }
+        ));
+    }
+
 }

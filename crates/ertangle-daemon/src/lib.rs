@@ -29,6 +29,7 @@ mod sweep;
 mod xfer;
 mod xfer_codec;
 pub mod xhost;
+pub(crate) mod xhost_pake;
 pub(crate) mod xhost_pool;
 pub(crate) mod xhost_spawn;
 use logwriter::*;

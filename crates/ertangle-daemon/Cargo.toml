@@ -22,6 +22,9 @@ tracing.workspace = true
 uuid.workspace = true
 nix = { version = "0.28", default-features = false, features = ["user"] }
 sha2 = "0.10"
+hkdf = "0.12"
+hmac = "0.12"
+spake2 = "0.4"
 base64 = "0.22"
 
 [dev-dependencies]

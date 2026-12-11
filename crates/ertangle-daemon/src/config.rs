@@ -490,9 +490,16 @@ pub struct CrossHostCfg {
     pub allow_spawn: bool,
     /// Receive side: maximum permission policy for remotely spawned workers (default `auto`; `bypass` is never allowed, T154).
     pub max_spawn_permission: Option<PermissionPolicy>,
+    /// Receive side: whether unauthenticated remote connections may start PAKE pairing
+    /// (default true; only reachable while a listen address is open, T162).
+    pub allow_unauthenticated_pairing: Option<bool>,
 }
 
 impl CrossHostCfg {
+    pub fn allow_unauthenticated_pairing(&self) -> bool {
+        self.allow_unauthenticated_pairing.unwrap_or(true)
+    }
+
     pub const DEFAULT_MAX_TRANSFER_BYTES: u64 = 500 * 1024 * 1024;
     pub const DEFAULT_STAGING_CAP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
     pub const DEFAULT_XFER_RETRY_ATTEMPTS: u32 = 5;
@@ -1638,6 +1645,43 @@ impl Config {
         f: impl FnOnce(&mut toml::Table),
     ) -> anyhow::Result<()> {
         Config::edit_toml_table(path, "cross_host", f)
+    }
+
+    /// Points `[cross_host.peers.<host>]` at `token_file`, dropping any other token source so
+    /// the paired key is the one in effect (T162).
+    pub fn set_cross_host_peer_token_file(
+        path: &Path,
+        host: &str,
+        token_file: &str,
+    ) -> anyhow::Result<()> {
+        let mut written = false;
+        Config::edit_cross_host_table(path, |t| {
+            let Some(peers) = t
+                .entry("peers".to_string())
+                .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+                .as_table_mut()
+            else {
+                return;
+            };
+            let Some(peer) = peers
+                .entry(host.to_string())
+                .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+                .as_table_mut()
+            else {
+                return;
+            };
+            peer.remove("token");
+            peer.remove("token_env");
+            peer.insert(
+                "token_file".to_string(),
+                toml::Value::String(token_file.to_string()),
+            );
+            written = true;
+        })?;
+        if !written {
+            anyhow::bail!("{}", tr!("`{t}` 不是表格", t = "cross_host.peers"));
+        }
+        Ok(())
     }
 
     /// Sets `[cross_host].allow_spawn` in the config at `path`.

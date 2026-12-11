@@ -63,6 +63,11 @@ pub(crate) fn handle_conn(
     // Relay-only connections (cross-host forwarding, T152) may send nothing but `BusRelay`:
     // a remote daemon can never spawn sessions or answer approvals through them.
     let mut relay_only = false;
+    // The PAKE pairing this unauthenticated connection started, released when it goes away.
+    let mut pairing = PairingGuard {
+        shared: &shared,
+        pair_id: None,
+    };
     // Set when the peer's Hello advertised `xfer-bin`; only then are blob frames accepted (T156).
     let mut peer_xfer_bin = false;
 
@@ -114,6 +119,37 @@ pub(crate) fn handle_conn(
                                 break;
                             }
                         }
+                    } else if let Request::PairInit { ref origin_host } = req {
+                        // One pairing per connection, from a peer with a known address.
+                        let ip = peer_ip(&blob_stream);
+                        let Some(ip) = ip.filter(|_| pairing.pair_id.is_none()) else {
+                            break;
+                        };
+                        pairing.pair_id = crate::xhost_pake::handle_pair_init(
+                            &shared,
+                            &tx,
+                            ip,
+                            origin_host,
+                        );
+                        if pairing.pair_id.is_none() {
+                            break;
+                        }
+                        continue;
+                    } else if let Request::PairConfirm {
+                        ref pair_id,
+                        ref spake_msg,
+                        ref confirm_tag,
+                    } = req
+                    {
+                        crate::xhost_pake::handle_pair_confirm(
+                            &shared,
+                            &tx,
+                            pairing.pair_id.as_deref(),
+                            pair_id,
+                            spake_msg,
+                            confirm_tag,
+                        );
+                        break;
                     } else {
                         std::thread::sleep(AUTH_FAIL_DELAY);
                         // Notify client of auth failure; ignore if connection closed
@@ -190,6 +226,27 @@ pub(crate) fn handle_conn(
         }
     }
     Ok(())
+}
+
+struct PairingGuard<'a> {
+    shared: &'a Arc<Shared>,
+    pair_id: Option<String>,
+}
+
+impl Drop for PairingGuard<'_> {
+    fn drop(&mut self) {
+        // A no-op once the pairing was confirmed or expired.
+        if let Some(id) = self.pair_id.take() {
+            crate::xhost_pake::abort_pairing(self.shared, &id);
+        }
+    }
+}
+
+fn peer_ip(stream: &ConnStream) -> Option<std::net::IpAddr> {
+    match stream {
+        ConnStream::Tcp(t) => t.peer_addr().ok().map(|a| a.ip()),
+        ConnStream::Unix(_) => None,
+    }
 }
 
 /// Reads and validates the raw bytes behind a blob `XferRelay` line (T156). The announced length

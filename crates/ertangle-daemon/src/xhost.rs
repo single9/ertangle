@@ -406,6 +406,12 @@ pub(crate) struct Runtime {
     pub(crate) remote_workers: HashMap<String, crate::xhost_spawn::RemoteWorker>,
     /// Pending pairing requests on this (receiver) daemon: pair id -> state (T161).
     pub(crate) pairs: HashMap<String, crate::xhost_spawn::PairState>,
+    /// The one unauthenticated PAKE pairing awaiting confirmation on this daemon (T162).
+    pub(crate) pending_pake: Option<crate::xhost_pake::PendingPake>,
+    /// Recent `PairInit` times per source IP, for rate limiting (T162).
+    pub(crate) pair_inits: HashMap<std::net::IpAddr, Vec<u64>>,
+    /// Pairings this daemon initiated that await the user's code: pair id -> session (T162).
+    pub(crate) client_pakes: HashMap<String, crate::xhost_pake::ClientPake>,
     /// Test hook: overrides "now" (milliseconds since the epoch) for pairing TTL checks (T161).
     pub(crate) clock_ms: Option<u64>,
     /// Optional override for the trusted-hosts persistence file (used in tests).
