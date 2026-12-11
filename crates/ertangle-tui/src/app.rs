@@ -841,17 +841,45 @@ impl App {
         self.branch_cache.get(&s.cwd, read_git_branch)
     }
 
-    /// Select `session` immediately if in the visible list; otherwise record in `pending_select` to auto-focus when `SessionStarted` arrives.
-    pub(crate) fn select_or_pend(&mut self, session: &str) {
-        // Unfold the host and project group that owns the session so it can be selected.
-        if let Some((host, root)) = self.hosts.iter().find_map(|(name, h)| {
-            h.state
-                .sessions
+    /// Unfold any collapsed host, project, or logical-project group containing `(host, root)`
+    /// so sessions under it can appear in `visible_sessions()`.
+    fn unfold_group_for(&mut self, host: &str, root: &str) {
+        self.collapsed_hosts.remove(host);
+        self.collapsed_projects.remove(&ProjectKey {
+            host: host.to_string(),
+            root: root.to_string(),
+        });
+        let logical = self.resolve_logical_project(host, root);
+        self.collapsed_logical_projects.remove(&logical);
+    }
+
+    /// Try to select `session` in `visible_sessions()`, unfolding its owning group first if known.
+    /// When `adjust_scope` is true (pending-select resolution), widens `scope_here` / `host_filter`
+    /// if the newly started session lives outside the current filter.
+    fn try_select_session(&mut self, session: &str, adjust_scope: bool) -> bool {
+        if let Some((host, root)) = self.host_states().into_iter().find_map(|(name, st)| {
+            st.sessions
                 .get(session)
-                .map(|s| (name.clone(), s.project_root().to_string()))
+                .map(|s| (name.to_string(), s.project_root().to_string()))
         }) {
-            self.collapsed_hosts.remove(&host);
-            self.collapsed_projects.remove(&ProjectKey { host, root });
+            if adjust_scope && self.scope_here {
+                let out_of_scope = if self.has_multiple_hosts()
+                    && self.sidebar_mode == SidebarMode::Scope
+                {
+                    self.effective_project_scope()
+                        .is_some_and(|target| self.resolve_logical_project(&host, &root) != target)
+                } else {
+                    root != self.home_project
+                };
+                if out_of_scope {
+                    self.scope_here = false;
+                    self.project_scope = None;
+                }
+            }
+            if adjust_scope && self.host_filter.as_ref().is_some_and(|f| f != &host) {
+                self.host_filter = None;
+            }
+            self.unfold_group_for(&host, &root);
         }
         let vis = self.visible_sessions();
         if let Some(idx) = vis.iter().position(|(_, id)| id == session) {
@@ -859,7 +887,15 @@ impl App {
             self.sidebar_focus = None;
             self.pending_select = None;
             self.sync_active_host_from_selection();
+            true
         } else {
+            false
+        }
+    }
+
+    /// Select `session` immediately if in the visible list; otherwise record in `pending_select` to auto-focus when `SessionStarted` arrives.
+    pub(crate) fn select_or_pend(&mut self, session: &str) {
+        if !self.try_select_session(session, false) {
             self.pending_select = Some(session.to_string());
         }
     }
@@ -2147,12 +2183,12 @@ impl App {
                     );
                     entry.state.apply(&record);
                 }
+                let prev_id = if is_active && self.sidebar_focus.is_none() {
+                    self.selected_id()
+                } else {
+                    None
+                };
                 if is_active {
-                    let prev_id = if self.sidebar_focus.is_none() {
-                        self.selected_id()
-                    } else {
-                        None
-                    };
                     let before = self.state.messages.len();
                     self.state.apply(&record);
                     // When bus messages hit the cap, older entries are dropped from the front; shift `bus_seen` forward
@@ -2161,33 +2197,26 @@ impl App {
                         let dropped = (before + 1).saturating_sub(self.state.messages.len());
                         self.bus_seen = self.bus_seen.saturating_sub(dropped);
                     }
-                    let started_or_resumed = match &record.event {
-                        ertangle_core::Event::SessionStarted { session } => {
-                            Some((session.id.as_str(), session.project_root()))
-                        }
-                        ertangle_core::Event::SessionStatus { session, status }
-                            if status.is_live() =>
-                        {
-                            self.state
-                                .sessions
-                                .get(session)
-                                .map(|s| (session.as_str(), s.project_root()))
-                        }
-                        _ => None,
-                    };
-                    if let Some((sid, root)) = started_or_resumed {
-                        if self.pending_select.as_deref() == Some(sid) {
-                            if self.scope_here && root != self.home_project {
-                                self.scope_here = false;
-                            }
-                            let vis = self.visible_sessions();
-                            if let Some(idx) = vis.iter().position(|(_, id)| id == sid) {
-                                self.selected = idx;
-                            }
-                            self.pending_select = None;
-                        }
+                }
+                let mut resolved_pending = false;
+                let started_or_resumed = match &record.event {
+                    ertangle_core::Event::SessionStarted { session } => Some(session.id.as_str()),
+                    ertangle_core::Event::SessionStatus { session, status } if status.is_live() => {
+                        self.state_for_host(host)
+                            .and_then(|st| st.sessions.get(session))
+                            .map(|_| session.as_str())
                     }
-                    if self.pending_select.is_none() {
+                    _ => None,
+                };
+                if let Some(sid) = started_or_resumed {
+                    if self.pending_select.as_deref() == Some(sid) {
+                        self.try_select_session(sid, true);
+                        self.pending_select = None;
+                        resolved_pending = true;
+                    }
+                }
+                if is_active {
+                    if !resolved_pending && self.pending_select.is_none() {
                         if let Some(id) = prev_id {
                             let vis = self.visible_sessions();
                             if let Some(idx) = vis.iter().position(|(_, vid)| vid == &id) {
@@ -2195,6 +2224,8 @@ impl App {
                             }
                         }
                     }
+                    self.clamp_selection();
+                } else if resolved_pending {
                     self.clamp_selection();
                 }
             }

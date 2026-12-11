@@ -1871,15 +1871,15 @@ pub(crate) fn resume_summary(app: &App, s: &ertangle_core::Session) -> Option<St
 
 /// Rebuild resume picker items: filter by scope, add parent annotation and project prefix.
 pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String, String)> {
-    let mut ended: Vec<(&ertangle_core::Session, bool)> = Vec::new();
+    let mut ended: Vec<(&str, &ertangle_core::Session, bool)> = Vec::new();
     // Collect ended and archived historical sessions across local and multi-host.
     for (host_name, h) in &app.hosts {
         if app.host_filter.as_ref().is_some_and(|f| f != host_name) {
             continue;
         }
         for s in h.state.sessions.values().filter(|s| !s.status.is_live()) {
-            if !ended.iter().any(|(existing, _)| existing.id == s.id) {
-                ended.push((s, false));
+            if !ended.iter().any(|(_, existing, _)| existing.id == s.id) {
+                ended.push((host_name.as_str(), s, false));
             }
         }
         for s in h
@@ -1888,24 +1888,30 @@ pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String
             .values()
             .filter(|s| s.native_id.is_some())
         {
-            if !ended.iter().any(|(existing, _)| existing.id == s.id) {
-                ended.push((s, true));
+            if !ended.iter().any(|(_, existing, _)| existing.id == s.id) {
+                ended.push((host_name.as_str(), s, true));
             }
         }
     }
-    for s in app.state.sessions.values().filter(|s| !s.status.is_live()) {
-        if !ended.iter().any(|(existing, _)| existing.id == s.id) {
-            ended.push((s, false));
-        }
-    }
-    for s in app
-        .state
-        .archived_sessions
-        .values()
-        .filter(|s| s.native_id.is_some())
+    if app
+        .host_filter
+        .as_ref()
+        .is_none_or(|f| f == &app.active_host)
     {
-        if !ended.iter().any(|(existing, _)| existing.id == s.id) {
-            ended.push((s, true));
+        for s in app.state.sessions.values().filter(|s| !s.status.is_live()) {
+            if !ended.iter().any(|(_, existing, _)| existing.id == s.id) {
+                ended.push((app.active_host.as_str(), s, false));
+            }
+        }
+        for s in app
+            .state
+            .archived_sessions
+            .values()
+            .filter(|s| s.native_id.is_some())
+        {
+            if !ended.iter().any(|(_, existing, _)| existing.id == s.id) {
+                ended.push((app.active_host.as_str(), s, true));
+            }
         }
     }
 
@@ -1931,25 +1937,38 @@ pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String
         parent_map.insert(s.id.clone(), s.label.clone());
     }
 
-    // Collect all project roots so project_name can disambiguate identical names.
-    let mut all_roots: Vec<String> = Vec::new();
-    for (s, _) in &ended {
-        let root = s.project_root().to_string();
-        if !all_roots.contains(&root) {
-            all_roots.push(root);
+    // Single-host labels keep path-based disambiguation of identical directory names.
+    let mut all_roots: Vec<&str> = Vec::new();
+    for (_, s, _) in &ended {
+        if !all_roots.contains(&s.project_root()) {
+            all_roots.push(s.project_root());
         }
     }
-    let all_roots_refs: Vec<&str> = all_roots.iter().map(|s| s.as_str()).collect();
 
+    let multi_host = app.has_multiple_hosts();
     if scope == ResumeScope::Here {
-        ended.retain(|(s, _)| s.project_root() == app.home_project);
+        if multi_host {
+            let target = app
+                .effective_project_scope()
+                .or_else(|| app.project_scope.clone())
+                .or_else(|| app.home_logical_project());
+            if let Some(target_proj) = target {
+                ended.retain(|(host_name, s, _)| {
+                    app.resolve_logical_project(host_name, s.project_root()) == target_proj
+                });
+            } else {
+                ended.retain(|(_, s, _)| s.project_root() == app.home_project);
+            }
+        } else {
+            ended.retain(|(_, s, _)| s.project_root() == app.home_project);
+        }
     }
 
-    ended.sort_by_key(|(a, _)| std::cmp::Reverse(a.ended_or_created_ms()));
+    ended.sort_by_key(|(_, a, _)| std::cmp::Reverse(a.ended_or_created_ms()));
     let now_ms = ertangle_core::now_millis();
     ended
         .into_iter()
-        .map(|(s, is_archived)| {
+        .map(|(host_name, s, is_archived)| {
             let kind_model = match &s.model {
                 Some(m) if !m.is_empty() => format!("{}:{}", s.kind.id(), m),
                 _ => s.kind.id().to_string(),
@@ -1970,8 +1989,13 @@ pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String
                 None => String::new(),
             };
             let proj_prefix = if scope == ResumeScope::All {
-                let pname = crate::app::project_name(s.project_root(), &all_roots_refs);
-                format!("[{pname}] ")
+                if multi_host {
+                    let pname = app.resolve_logical_project(host_name, s.project_root());
+                    format!("[{pname}@{host_name}] ")
+                } else {
+                    let pname = crate::app::project_name(s.project_root(), &all_roots);
+                    format!("[{pname}] ")
+                }
             } else {
                 String::new()
             };
@@ -2001,7 +2025,12 @@ pub(crate) fn start_resume_picker(app: &mut App) {
         return;
     }
 
-    let resume_scope = if app.scope_here {
+    let use_here = if app.has_multiple_hosts() {
+        app.effective_project_scope().is_some()
+    } else {
+        app.scope_here
+    };
+    let resume_scope = if use_here {
         ResumeScope::Here
     } else {
         ResumeScope::All

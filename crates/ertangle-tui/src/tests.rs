@@ -11981,3 +11981,305 @@ fn set_theme_creates_missing_config_and_rejects_unloadable_names() {
     let saved = ertangle_daemon::config::Config::load_file(&cfg_path);
     assert_eq!(saved.tui.theme.as_deref(), Some("light"));
 }
+
+fn make_scoped_session(
+    id: &str,
+    label: &str,
+    root: &str,
+    status: SessionStatus,
+    native_id: Option<&str>,
+    created_ms: u64,
+) -> Session {
+    let mut s = make_test_session(id);
+    s.label = label.into();
+    s.cwd = root.into();
+    s.repo_root = Some(root.into());
+    s.status = status;
+    s.native_id = native_id.map(str::to_string);
+    s.created_ms = created_ms;
+    s
+}
+
+#[test]
+fn pending_select_resolves_from_non_active_host_and_switches_active_host() {
+    let mut app = test_app();
+    app.home_project = "/work/alpha".into();
+    app.project_scope = None;
+    app.scope_here = true;
+    app.sidebar_mode = SidebarMode::Scope;
+
+    let mut local_data = crate::app::HostData::new("local");
+    local_data.status = crate::hosts::HostStatus::Connected;
+    let s_local = make_scoped_session(
+        "ses_local_1",
+        "local-w",
+        "/work/alpha",
+        SessionStatus::Idle,
+        None,
+        10,
+    );
+    local_data
+        .state
+        .sessions
+        .insert(s_local.id.clone(), s_local);
+
+    let mut remote_data = crate::app::HostData::new("remote_box");
+    remote_data.status = crate::hosts::HostStatus::Connected;
+    let s_remote = make_scoped_session(
+        "ses_remote_1",
+        "remote-w",
+        "/srv/alpha",
+        SessionStatus::Idle,
+        None,
+        20,
+    );
+    remote_data
+        .state
+        .sessions
+        .insert(s_remote.id.clone(), s_remote);
+
+    app.hosts.insert("local".into(), local_data);
+    app.hosts.insert("remote_box".into(), remote_data);
+    app.switch_active_host("remote_box");
+    app.select_or_pend("ses_remote_1");
+    assert_eq!(app.active_host(), "remote_box");
+    assert_eq!(app.selected_id().as_deref(), Some("ses_remote_1"));
+
+    // Spawned session is on non-active "local" host; pending_select waits for SessionStarted.
+    app.select_or_pend("ses_new_local");
+    assert_eq!(app.pending_select.as_deref(), Some("ses_new_local"));
+
+    let new_session = make_scoped_session(
+        "ses_new_local",
+        "new-local",
+        "/work/alpha",
+        SessionStatus::Idle,
+        None,
+        30,
+    );
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 1,
+                ts: 30,
+                event: ertangle_core::Event::SessionStarted {
+                    session: new_session,
+                },
+            }),
+        },
+    );
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 2,
+                ts: 31,
+                event: ertangle_core::Event::UserPrompt {
+                    session: "ses_new_local".into(),
+                    text: "hello from local spawn".into(),
+                    from: None,
+                },
+            }),
+        },
+    );
+
+    assert_eq!(app.pending_select, None);
+    assert_eq!(app.selected_id().as_deref(), Some("ses_new_local"));
+    assert_eq!(app.active_host(), "local");
+    let rendered = render(&mut app);
+    assert!(
+        rendered.contains("hello from local spawn"),
+        "transcript should reflect switched active host: {rendered}"
+    );
+}
+
+#[test]
+fn pending_select_unfolds_collapsed_groups_on_arrival() {
+    // 1. Multi-host HostTree mode with collapsed host + project.
+    let mut app = test_app();
+    app.sidebar_mode = SidebarMode::HostTree;
+    let mut local_data = crate::app::HostData::new("local");
+    local_data.status = crate::hosts::HostStatus::Connected;
+    let mut remote_data = crate::app::HostData::new("remote_box");
+    remote_data.status = crate::hosts::HostStatus::Connected;
+    let s_remote = make_scoped_session(
+        "ses_remote_1",
+        "remote-w",
+        "/srv/alpha",
+        SessionStatus::Idle,
+        None,
+        10,
+    );
+    remote_data
+        .state
+        .sessions
+        .insert(s_remote.id.clone(), s_remote);
+    app.hosts.insert("local".into(), local_data);
+    app.hosts.insert("remote_box".into(), remote_data);
+    app.switch_active_host("local");
+
+    app.collapsed_hosts.insert("remote_box".into());
+    app.collapsed_projects.insert(crate::app::ProjectKey {
+        host: "remote_box".into(),
+        root: "/srv/alpha".into(),
+    });
+    app.select_or_pend("ses_new_remote");
+    assert_eq!(app.pending_select.as_deref(), Some("ses_new_remote"));
+
+    let new_remote = make_scoped_session(
+        "ses_new_remote",
+        "new-remote",
+        "/srv/alpha",
+        SessionStatus::Idle,
+        None,
+        20,
+    );
+    app.apply_host_frame(
+        "remote_box",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 1,
+                ts: 20,
+                event: ertangle_core::Event::SessionStarted {
+                    session: new_remote,
+                },
+            }),
+        },
+    );
+
+    assert_eq!(app.pending_select, None);
+    assert!(!app.collapsed_hosts.contains("remote_box"));
+    assert!(!app.collapsed_projects.contains(&crate::app::ProjectKey {
+        host: "remote_box".into(),
+        root: "/srv/alpha".into(),
+    }));
+    assert_eq!(app.selected_id().as_deref(), Some("ses_new_remote"));
+    assert_eq!(app.active_host(), "remote_box");
+
+    // 2. Multi-host Scope mode (All projects) with collapsed_logical_projects.
+    app.sidebar_mode = SidebarMode::Scope;
+    app.scope_here = false;
+    app.collapsed_logical_projects.insert("beta".into());
+    app.select_or_pend("ses_new_beta");
+    let new_beta = make_scoped_session(
+        "ses_new_beta",
+        "new-beta",
+        "/work/beta",
+        SessionStatus::Idle,
+        None,
+        30,
+    );
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 1,
+                ts: 30,
+                event: ertangle_core::Event::SessionStarted { session: new_beta },
+            }),
+        },
+    );
+    assert_eq!(app.pending_select, None);
+    assert!(!app.collapsed_logical_projects.contains("beta"));
+    assert_eq!(app.selected_id().as_deref(), Some("ses_new_beta"));
+    assert_eq!(app.active_host(), "local");
+}
+
+#[test]
+fn resume_picker_here_respects_logical_project_switch_and_all_shows_host() {
+    let mut app = test_app();
+    app.home_project = "/work/alpha".into();
+    app.project_scope = None;
+    app.scope_here = true;
+    app.sidebar_mode = SidebarMode::Scope;
+
+    let mut local_data = crate::app::HostData::new("local");
+    local_data.status = crate::hosts::HostStatus::Connected;
+    local_data.state.project_map.insert(
+        "beta".into(),
+        [
+            ("local".into(), "/work/beta".into()),
+            ("gpu".into(), "/srv/beta_repo".into()),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    local_data.state.sessions.insert(
+        "ses_old_alpha".into(),
+        make_scoped_session(
+            "ses_old_alpha",
+            "alpha-ended",
+            "/work/alpha",
+            SessionStatus::Exited,
+            Some("n_alpha"),
+            10,
+        ),
+    );
+    local_data.state.sessions.insert(
+        "ses_local_beta".into(),
+        make_scoped_session(
+            "ses_local_beta",
+            "beta-local",
+            "/work/beta",
+            SessionStatus::Exited,
+            Some("n_beta_l"),
+            20,
+        ),
+    );
+
+    let mut gpu_data = crate::app::HostData::new("gpu");
+    gpu_data.status = crate::hosts::HostStatus::Connected;
+    gpu_data.state.sessions.insert(
+        "ses_gpu_beta".into(),
+        make_scoped_session(
+            "ses_gpu_beta",
+            "beta-gpu",
+            "/srv/beta_repo",
+            SessionStatus::Exited,
+            Some("n_beta_g"),
+            30,
+        ),
+    );
+
+    app.hosts.insert("local".into(), local_data);
+    app.hosts.insert("gpu".into(), gpu_data);
+    app.switch_active_host("local");
+
+    // Switch logical project to "beta" (home_project remains "/work/alpha").
+    app.switch_to_logical_project("beta");
+    crate::menu::start_resume_picker(&mut app);
+    let picker = app.picker.as_ref().expect("resume picker opened");
+    assert_eq!(picker.resume_scope, crate::menu::ResumeScope::Here);
+
+    let here_ids: Vec<&str> = picker.items.iter().map(|(_, id)| id.as_str()).collect();
+    assert!(
+        !here_ids.contains(&"ses_old_alpha"),
+        "Here should exclude old home_project after switching logical project: {here_ids:?}"
+    );
+    assert!(
+        here_ids.contains(&"ses_local_beta") && here_ids.contains(&"ses_gpu_beta"),
+        "Here should include same logical project across hosts: {here_ids:?}"
+    );
+
+    // All-scope labels include logical project name + @host in multi-host mode.
+    let all_items = crate::menu::rebuild_resume_items(&app, crate::menu::ResumeScope::All);
+    let gpu_row = all_items
+        .iter()
+        .find(|(_, id)| id == "ses_gpu_beta")
+        .expect("gpu beta row");
+    assert!(
+        gpu_row.0.starts_with("[beta@gpu] "),
+        "All label should prefix [logical@host]: {}",
+        gpu_row.0
+    );
+    let alpha_row = all_items
+        .iter()
+        .find(|(_, id)| id == "ses_old_alpha")
+        .expect("local alpha row");
+    assert!(
+        alpha_row.0.starts_with("[alpha@local] "),
+        "All label should prefix [logical@local]: {}",
+        alpha_row.0
+    );
+}
