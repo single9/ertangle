@@ -1869,50 +1869,73 @@ pub(crate) fn resume_summary(app: &App, s: &ertangle_core::Session) -> Option<St
     }
 }
 
+struct ResumeCandidate<'a> {
+    host: &'a str,
+    session: &'a ertangle_core::Session,
+    is_archived: bool,
+}
+
+fn push_resume_candidates<'a>(
+    out: &mut Vec<ResumeCandidate<'a>>,
+    host: &'a str,
+    sessions: impl Iterator<Item = &'a ertangle_core::Session>,
+    is_archived: bool,
+) {
+    for session in sessions {
+        if !out.iter().any(|c| c.session.id == session.id) {
+            out.push(ResumeCandidate {
+                host,
+                session,
+                is_archived,
+            });
+        }
+    }
+}
+
 /// Rebuild resume picker items: filter by scope, add parent annotation and project prefix.
 pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String, String)> {
-    let mut ended: Vec<(&str, &ertangle_core::Session, bool)> = Vec::new();
+    let mut ended: Vec<ResumeCandidate<'_>> = Vec::new();
     // Collect ended and archived historical sessions across local and multi-host.
     for (host_name, h) in &app.hosts {
         if app.host_filter.as_ref().is_some_and(|f| f != host_name) {
             continue;
         }
-        for s in h.state.sessions.values().filter(|s| !s.status.is_live()) {
-            if !ended.iter().any(|(_, existing, _)| existing.id == s.id) {
-                ended.push((host_name.as_str(), s, false));
-            }
-        }
-        for s in h
-            .state
-            .archived_sessions
-            .values()
-            .filter(|s| s.native_id.is_some())
-        {
-            if !ended.iter().any(|(_, existing, _)| existing.id == s.id) {
-                ended.push((host_name.as_str(), s, true));
-            }
-        }
+        push_resume_candidates(
+            &mut ended,
+            host_name.as_str(),
+            h.state.sessions.values().filter(|s| !s.status.is_live()),
+            false,
+        );
+        push_resume_candidates(
+            &mut ended,
+            host_name.as_str(),
+            h.state
+                .archived_sessions
+                .values()
+                .filter(|s| s.native_id.is_some()),
+            true,
+        );
     }
     if app
         .host_filter
         .as_ref()
         .is_none_or(|f| f == &app.active_host)
     {
-        for s in app.state.sessions.values().filter(|s| !s.status.is_live()) {
-            if !ended.iter().any(|(_, existing, _)| existing.id == s.id) {
-                ended.push((app.active_host.as_str(), s, false));
-            }
-        }
-        for s in app
-            .state
-            .archived_sessions
-            .values()
-            .filter(|s| s.native_id.is_some())
-        {
-            if !ended.iter().any(|(_, existing, _)| existing.id == s.id) {
-                ended.push((app.active_host.as_str(), s, true));
-            }
-        }
+        push_resume_candidates(
+            &mut ended,
+            app.active_host.as_str(),
+            app.state.sessions.values().filter(|s| !s.status.is_live()),
+            false,
+        );
+        push_resume_candidates(
+            &mut ended,
+            app.active_host.as_str(),
+            app.state
+                .archived_sessions
+                .values()
+                .filter(|s| s.native_id.is_some()),
+            true,
+        );
     }
 
     // Build an id -> label map covering live, ended, and archived sessions on all hosts.
@@ -1939,36 +1962,25 @@ pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String
 
     // Single-host labels keep path-based disambiguation of identical directory names.
     let mut all_roots: Vec<&str> = Vec::new();
-    for (_, s, _) in &ended {
-        if !all_roots.contains(&s.project_root()) {
-            all_roots.push(s.project_root());
+    for candidate in &ended {
+        let root = candidate.session.project_root();
+        if !all_roots.contains(&root) {
+            all_roots.push(root);
         }
     }
 
-    let multi_host = app.has_multiple_hosts();
+    let is_multi_host = app.has_multiple_hosts();
     if scope == ResumeScope::Here {
-        if multi_host {
-            let target = app
-                .effective_project_scope()
-                .or_else(|| app.project_scope.clone())
-                .or_else(|| app.home_logical_project());
-            if let Some(target_proj) = target {
-                ended.retain(|(host_name, s, _)| {
-                    app.resolve_logical_project(host_name, s.project_root()) == target_proj
-                });
-            } else {
-                ended.retain(|(_, s, _)| s.project_root() == app.home_project);
-            }
-        } else {
-            ended.retain(|(_, s, _)| s.project_root() == app.home_project);
-        }
+        ended.retain(|c| app.is_in_scope(c.host, c.session.project_root()));
     }
 
-    ended.sort_by_key(|(_, a, _)| std::cmp::Reverse(a.ended_or_created_ms()));
+    ended.sort_by_key(|c| std::cmp::Reverse(c.session.ended_or_created_ms()));
     let now_ms = ertangle_core::now_millis();
     ended
         .into_iter()
-        .map(|(host_name, s, is_archived)| {
+        .map(|candidate| {
+            let s = candidate.session;
+            let host_name = candidate.host;
             let kind_model = match &s.model {
                 Some(m) if !m.is_empty() => format!("{}:{}", s.kind.id(), m),
                 _ => s.kind.id().to_string(),
@@ -1977,7 +1989,7 @@ pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String
             let summary_suffix = resume_summary(app, s)
                 .map(|snippet| format!("  — {snippet}"))
                 .unwrap_or_default();
-            let resumable = if s.native_id.is_some() { "↻" } else { "–" };
+            let resumable_glyph = if s.native_id.is_some() { "↻" } else { "–" };
             let parent_suffix = match &s.parent {
                 Some(pid) => {
                     let plabel = parent_map
@@ -1989,20 +2001,20 @@ pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String
                 None => String::new(),
             };
             let proj_prefix = if scope == ResumeScope::All {
-                if multi_host {
+                if is_multi_host {
                     let pname = app.resolve_logical_project(host_name, s.project_root());
                     format!("[{pname}@{host_name}] ")
                 } else {
                     let pname = crate::app::project_name(s.project_root(), &all_roots);
                     format!("[{pname}] ")
                 }
-            } else if multi_host && host_name != "local" {
+            } else if is_multi_host && host_name != crate::hosts::LOCAL_HOST {
                 // Here scope already implies the project; only flag remote sessions.
                 format!("[@{host_name}] ")
             } else {
                 String::new()
             };
-            let tag_part = if is_archived {
+            let tag_part = if candidate.is_archived {
                 let tag = tr!("封存");
                 format!(" [{tag}]")
             } else {
@@ -2014,7 +2026,7 @@ pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String
                 s.label,
                 kind_model,
                 age,
-                resumable
+                resumable_glyph
             );
             (label, s.id.clone())
         })
@@ -2028,12 +2040,12 @@ pub(crate) fn start_resume_picker(app: &mut App) {
         return;
     }
 
-    let use_here = if app.has_multiple_hosts() {
+    let is_here_scope = if app.has_multiple_hosts() {
         app.effective_project_scope().is_some()
     } else {
         app.scope_here
     };
-    let resume_scope = if use_here {
+    let resume_scope = if is_here_scope {
         ResumeScope::Here
     } else {
         ResumeScope::All

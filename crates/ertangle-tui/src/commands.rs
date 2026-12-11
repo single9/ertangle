@@ -1323,19 +1323,20 @@ pub(crate) fn launch_playbook(
         .first()
         .and_then(|req| req.label.clone())
         .unwrap_or_default();
+    let target_host = writer.active_host.clone();
+    let default_kind = cfg.defaults.agent.as_deref().and_then(AgentKind::parse);
     let count = spawns.len();
     for (i, mut req) in spawns.drain(..).enumerate() {
         if i > 0 {
             req.parent = Some(main_label.clone());
         }
-        let main_kind = (i == 0).then(|| req.kind.clone()).flatten();
+        let main_kind = req.kind.clone().or_else(|| default_kind.clone());
         send(writer, &Request::Spawn(req))?;
-        if let Some(kind) = main_kind {
-            app.pending_spawn = Some(crate::app::PendingSpawn {
-                host: writer.active_host.clone(),
-                kind,
-                since: std::time::Instant::now(),
-            });
+        if i == 0 {
+            app.pending_spawn = Some(crate::app::PendingSpawn::new(
+                target_host.clone(),
+                main_kind,
+            ));
         }
     }
     app.status = tr!(
@@ -1581,11 +1582,10 @@ pub(crate) fn submit_spawn(app: &mut App, writer: &mut HostRouter, text: &str) -
             project: None,
         }),
     )?;
-    app.pending_spawn = Some(crate::app::PendingSpawn {
-        host: target_host,
-        kind: kind.clone(),
-        since: std::time::Instant::now(),
-    });
+    app.pending_spawn = Some(crate::app::PendingSpawn::new(
+        target_host,
+        Some(kind.clone()),
+    ));
     app.status = tr!("已要求啟動 {kind}", kind = kind);
     Ok(())
 }

@@ -14,6 +14,9 @@ use tr::tr;
 
 use crate::app::App;
 
+/// Host name used for the local daemon connection.
+pub(crate) const LOCAL_HOST: &str = "local";
+
 /// Host connection state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HostStatus {

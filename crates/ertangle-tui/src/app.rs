@@ -54,11 +54,30 @@ pub(crate) enum Mode {
     Remotes,
 }
 
+/// Maximum time to wait for a newly spawned session before clearing `pending_spawn`.
+pub(crate) const PENDING_SPAWN_TIMEOUT: Duration = Duration::from_secs(60);
+
 #[derive(Clone, Debug)]
 pub(crate) struct PendingSpawn {
     pub(crate) host: String,
-    pub(crate) kind: AgentKind,
+    /// Expected agent kind for fallback `SessionStarted` matching when `SessionStarted` arrives
+    /// before `Frame::Ok`; `None` when a playbook member has no explicit kind.
+    pub(crate) kind: Option<AgentKind>,
     pub(crate) since: std::time::Instant,
+}
+
+impl PendingSpawn {
+    pub(crate) fn new(host: impl Into<String>, kind: Option<AgentKind>) -> Self {
+        Self {
+            host: host.into(),
+            kind,
+            since: std::time::Instant::now(),
+        }
+    }
+
+    pub(crate) fn is_expired(&self) -> bool {
+        self.since.elapsed() >= PENDING_SPAWN_TIMEOUT
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -114,6 +133,21 @@ impl SidebarMode {
             _ => None,
         }
     }
+}
+
+/// Whether `event` can add, remove, rename, or change the live/ended status of a session
+/// in the sidebar list. Streaming `Output` / `ToolCall` / `Cost` events return `false` so
+/// they never trigger `visible_sessions()` rebuilds or selection/host resyncs.
+fn event_changes_session_list(event: &ertangle_core::Event) -> bool {
+    matches!(
+        event,
+        ertangle_core::Event::Snapshot { .. }
+            | ertangle_core::Event::SessionStarted { .. }
+            | ertangle_core::Event::SessionStatus { .. }
+            | ertangle_core::Event::SessionLimited { .. }
+            | ertangle_core::Event::SessionRemoved { .. }
+            | ertangle_core::Event::SessionLabel { .. }
+    )
 }
 
 /// Unique identifier for a project on a specific host.
@@ -872,19 +906,9 @@ impl App {
                 .get(session)
                 .map(|s| (name.to_string(), s.project_root().to_string()))
         }) {
-            if adjust_scope && self.scope_here {
-                let out_of_scope = if self.has_multiple_hosts()
-                    && self.sidebar_mode == SidebarMode::Scope
-                {
-                    self.effective_project_scope()
-                        .is_some_and(|target| self.resolve_logical_project(&host, &root) != target)
-                } else {
-                    root != self.home_project
-                };
-                if out_of_scope {
-                    self.scope_here = false;
-                    self.project_scope = None;
-                }
+            if adjust_scope && self.scope_here && !self.is_in_scope(&host, &root) {
+                self.scope_here = false;
+                self.project_scope = None;
             }
             if adjust_scope && self.host_filter.as_ref().is_some_and(|f| f != &host) {
                 self.host_filter = None;
@@ -936,10 +960,28 @@ impl App {
     /// Working directory sent with a spawn on `host`: the active project locally, the
     /// remote-safe choice from `remote_spawn_cwd` elsewhere.
     pub(crate) fn spawn_cwd_for(&self, host: &str) -> Option<String> {
-        if host == "local" {
+        if host == crate::hosts::LOCAL_HOST {
             Some(self.active_project.to_string_lossy().to_string())
         } else {
             self.remote_spawn_cwd(host)
+        }
+    }
+
+    /// Whether `(host, root)` belongs to the active project scope.
+    /// In multi-host mode, compares logical project names (falling back to `home_project`);
+    /// in single-host mode, compares `root == self.home_project`.
+    pub(crate) fn is_in_scope(&self, host: &str, root: &str) -> bool {
+        if self.has_multiple_hosts() {
+            let target = self
+                .effective_project_scope()
+                .or_else(|| self.project_scope.clone())
+                .or_else(|| self.home_logical_project());
+            match target {
+                Some(target_proj) => self.resolve_logical_project(host, root) == target_proj,
+                None => root == self.home_project,
+            }
+        } else {
+            root == self.home_project
         }
     }
 
@@ -966,10 +1008,10 @@ impl App {
         resolve_logical_project(host, root, self.project_map())
     }
 
-    /// Logical project name for `self.home_project` on `"local"`.
+    /// Logical project name for `self.home_project` on `LOCAL_HOST`.
     pub(crate) fn home_logical_project(&self) -> Option<String> {
         (!self.home_project.is_empty())
-            .then(|| self.resolve_logical_project("local", &self.home_project))
+            .then(|| self.resolve_logical_project(crate::hosts::LOCAL_HOST, &self.home_project))
     }
 
     /// Active logical project scope, honoring direct `scope_here` mutations in tests.
@@ -2164,6 +2206,12 @@ impl App {
             }
             Frame::Snapshot { state } => {
                 self.notify.observe_snapshot(&state);
+                let prev_id = if self.sidebar_focus.is_none() {
+                    self.selected_id()
+                } else {
+                    None
+                };
+                let prev_host = self.active_host.clone();
                 if let Some(entry) = self.hosts.get_mut(host) {
                     entry.state = *state.clone();
                 }
@@ -2176,8 +2224,8 @@ impl App {
                         self.bus_seen = self.state.messages.len();
                         self.bus_baselined = true;
                     }
-                    self.clamp_selection();
                 }
+                self.restore_selection(prev_id.as_deref(), &prev_host);
             }
             Frame::Record { record } => {
                 let selected = self.selected_id();
@@ -2193,11 +2241,6 @@ impl App {
                     );
                     entry.state.apply(&record);
                 }
-                let prev_id = if self.sidebar_focus.is_none() {
-                    selected
-                } else {
-                    None
-                };
                 if is_active {
                     let before = self.state.messages.len();
                     self.state.apply(&record);
@@ -2208,47 +2251,17 @@ impl App {
                         self.bus_seen = self.bus_seen.saturating_sub(dropped);
                     }
                 }
-                if let ertangle_core::Event::SessionStarted { session } = &record.event {
-                    if let Some(pending) = &self.pending_spawn {
-                        if pending.since.elapsed() >= Duration::from_secs(60) {
-                            self.pending_spawn = None;
-                        } else if host == pending.host
-                            && session.parent.is_none()
-                            && session.kind == pending.kind
-                        {
-                            self.pending_select = Some(session.id.clone());
-                            self.pending_spawn = None;
-                        }
-                    }
+                if !event_changes_session_list(&record.event) {
+                    return;
                 }
-                let mut resolved_pending = false;
-                let started_or_resumed = match &record.event {
-                    ertangle_core::Event::SessionStarted { session } => Some(session.id.as_str()),
-                    ertangle_core::Event::SessionStatus { session, status } if status.is_live() => {
-                        self.state_for_host(host)
-                            .and_then(|st| st.sessions.get(session))
-                            .map(|_| session.as_str())
-                    }
-                    _ => None,
+                let prev_id = if self.sidebar_focus.is_none() {
+                    selected
+                } else {
+                    None
                 };
-                if let Some(sid) = started_or_resumed {
-                    if self.pending_select.as_deref() == Some(sid) {
-                        self.try_select_session(sid, true);
-                        self.pending_select = None;
-                        resolved_pending = true;
-                    }
-                }
-                if !resolved_pending && self.pending_select.is_none() {
-                    if let Some(id) = prev_id {
-                        let vis = self.visible_sessions();
-                        if let Some(idx) = vis.iter().position(|(_, vid)| vid == &id) {
-                            self.selected = idx;
-                        }
-                    }
-                }
-                self.clamp_selection();
-                if self.selected_host() != self.active_host {
-                    self.sync_active_host_from_selection();
+                let prev_host = self.active_host.clone();
+                if !self.resolve_pending_spawn(host, &record.event) {
+                    self.restore_selection(prev_id.as_deref(), &prev_host);
                 }
             }
             Frame::Messages { .. } | Frame::RelayAck { .. } => {}
@@ -2304,6 +2317,22 @@ impl App {
             // Only requested by the `remote-info` CLI; the TUI never asks for it.
             Frame::RemoteInfo { .. } => {}
             Frame::Ok { note } => {
+                if self
+                    .pending_spawn
+                    .as_ref()
+                    .is_some_and(PendingSpawn::is_expired)
+                {
+                    self.pending_spawn = None;
+                } else if self.pending_spawn.as_ref().is_some_and(|p| p.host == host) {
+                    if let Some(id) = note
+                        .as_deref()
+                        .and_then(|n| ertangle_core::extract_prefixed_id(n, "ses_"))
+                        .map(str::to_string)
+                    {
+                        self.select_or_pend(&id);
+                        self.pending_spawn = None;
+                    }
+                }
                 if let Some(n) = note {
                     self.status = if self.has_multiple_hosts() {
                         format!("[{host}] {n}")
@@ -2313,6 +2342,13 @@ impl App {
                 }
             }
             Frame::Error { message } => {
+                if self
+                    .pending_spawn
+                    .as_ref()
+                    .is_some_and(|p| p.host == host || p.is_expired())
+                {
+                    self.pending_spawn = None;
+                }
                 self.status = if self.has_multiple_hosts() {
                     tr!("[{host}] 錯誤：{message}", host = host, message = message)
                 } else {
@@ -2320,6 +2356,77 @@ impl App {
                 };
             }
             Frame::ShellHistory { .. } => {}
+        }
+    }
+
+    /// Resolves `pending_spawn` (fallback if `SessionStarted` arrives before `Frame::Ok`; the
+    /// daemon emits `SessionStarted` on the broadcast channel before `reply.send(Frame::ok_note)`,
+    /// so `Record` and `Ok` can arrive in either order) and `pending_select`.
+    fn resolve_pending_spawn(&mut self, host: &str, event: &ertangle_core::Event) -> bool {
+        if let ertangle_core::Event::SessionStarted { session } = event {
+            if let Some(pending) = &self.pending_spawn {
+                if pending.is_expired() {
+                    self.pending_spawn = None;
+                } else if host == pending.host
+                    && session.parent.is_none()
+                    && pending.kind.as_ref().is_none_or(|k| &session.kind == k)
+                {
+                    self.pending_select = Some(session.id.clone());
+                    self.pending_spawn = None;
+                }
+            }
+        }
+        let started_or_resumed = match event {
+            ertangle_core::Event::SessionStarted { session } => Some(session.id.as_str()),
+            ertangle_core::Event::SessionStatus { session, status } if status.is_live() => self
+                .state_for_host(host)
+                .and_then(|st| st.sessions.get(session))
+                .map(|_| session.as_str()),
+            _ => None,
+        };
+        if let Some(sid) = started_or_resumed {
+            if self.pending_select.as_deref() == Some(sid) {
+                self.try_select_session(sid, true);
+                self.pending_select = None;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Restore selection after a `Snapshot` or session-list-mutating `Record` frame.
+    /// Keeps `prev_id` if still visible, prefers a neighbor on `prev_host` if it disappeared,
+    /// and never silently switches hosts while `sidebar_focus` is set.
+    fn restore_selection(&mut self, prev_id: Option<&str>, prev_host: &str) {
+        if self.pending_select.is_some() || self.sidebar_focus.is_some() {
+            self.clamp_selection_only();
+            return;
+        }
+        let vis = self.visible_sessions();
+        if let Some(id) = prev_id {
+            if let Some(idx) = vis.iter().position(|(_, vid)| vid == id) {
+                self.selected = idx;
+                self.clamp_selection_only();
+                return;
+            }
+            self.clamp_selection_only();
+            if vis.get(self.selected).is_some_and(|(h, _)| h != prev_host) {
+                if let Some(same_host_idx) = vis
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (h, _))| h == prev_host)
+                    .min_by_key(|(i, _)| i.abs_diff(self.selected))
+                    .map(|(i, _)| i)
+                {
+                    self.selected = same_host_idx;
+                }
+            }
+        } else {
+            self.clamp_selection_only();
+        }
+        let next_id = self.selected_id();
+        if next_id.as_deref() != prev_id && self.selected_host() != self.active_host {
+            self.sync_active_host_from_selection();
         }
     }
 
@@ -2681,6 +2788,11 @@ impl App {
     }
 
     pub(crate) fn clamp_selection(&mut self) {
+        self.clamp_selection_only();
+        self.sync_active_host_from_selection();
+    }
+
+    fn clamp_selection_only(&mut self) {
         let n = self.session_ids().len();
         if n == 0 {
             self.selected = 0;
@@ -2738,7 +2850,6 @@ impl App {
                 }
             }
         }
-        self.sync_active_host_from_selection();
     }
 
     /// Move sidebar selection from top to bottom: `ProjectSwitcher`, `Sessions` list, and `EndedFold`.
