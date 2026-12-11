@@ -1,7 +1,7 @@
 //! End-to-end Noise transport tests (T163): two daemons over loopback TCP.
 
 use super::*;
-use crate::client::{dial, exchange_keys, Transport};
+use crate::client::{dial, Transport};
 use crate::config::CrossHostPeerCfg;
 use crate::noise::{Pattern, StaticKey};
 use std::sync::Mutex;
@@ -264,6 +264,28 @@ fn nn_token_decides_the_identity_and_access() {
 }
 
 #[test]
+fn pinned_peer_token_alone_is_refused_over_nn() {
+    let p = xhost_pair(true, None, None);
+    pair_hosts(&p, true);
+    let addr = receiver_addr(&p);
+    let refused = dial(
+        || std::net::TcpStream::connect(&addr).map_err(|e| e.to_string()),
+        Some(PEER_TOKEN),
+        None,
+        None,
+        false,
+    );
+    assert!(
+        refused.is_err(),
+        "a pinned peer must not authenticate by token alone"
+    );
+    assert!(xaudits_op(&p.receiver, "noise_ok").is_empty());
+    assert!(xaudits_op(&p.receiver, "noise_failed")
+        .iter()
+        .any(|a| a.reason.as_deref() == Some("unknown_token")));
+}
+
+#[test]
 fn plaintext_is_accepted_only_while_encryption_is_optional() {
     let p = xhost_pair(true, None, None);
     let mut legacy = RawRelay::connect(&p, &[]);
@@ -342,30 +364,20 @@ fn pre_t163_peers_pin_keys_once_then_use_ik() {
     let ok = xaudits_op(&p.receiver, "noise_ok");
     assert_eq!(ok.last().unwrap().target, "IKpsk2");
 
-    // Whoever holds only the token cannot replace the pinned key.
+    // Once the key is pinned, the token alone no longer opens a connection at all,
+    // so whoever holds only the token cannot reach the key exchange to replace the key.
     let addr = receiver_addr(&p);
-    let dialed = dial(
+    let refused = dial(
         || std::net::TcpStream::connect(&addr).map_err(|e| e.to_string()),
         Some(PEER_TOKEN),
         None,
         None,
         true,
-    )
-    .unwrap();
-    let mut writer = dialed.stream.try_clone().unwrap();
-    crate::send_request(
-        &mut writer,
-        &Request::Hello {
-            client: crate::xhost::RELAY_CLIENT.into(),
-            since: None,
-            token: None,
-            epoch: None,
-            caps: Vec::new(),
-        },
-    )
-    .unwrap();
-    let thief = StaticKey::generate().unwrap().public_base64();
-    assert_eq!(exchange_keys(&dialed.stream, &thief).unwrap(), None);
+    );
+    assert!(
+        refused.is_err(),
+        "pinned peer token alone must be refused over NN"
+    );
     assert_eq!(
         p.receiver.xhost_config().cross_host.peers["laptop"]
             .public_key

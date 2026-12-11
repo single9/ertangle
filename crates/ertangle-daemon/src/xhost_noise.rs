@@ -46,10 +46,13 @@ fn peer_by_key(cfg: &CrossHostCfg, key: &[u8; 32]) -> Lookup {
 }
 
 /// Every token that may open an NNpsk0 connection; per-host ones first, as for `Hello`.
+///
+/// A peer whose static key is pinned must use IKpsk2: accepting its token alone over NNpsk0
+/// would let a stolen token bypass the key, defeating the second factor.
 fn nn_candidates(cfg: &CrossHostCfg, shared_token: Option<String>) -> Vec<(noise::Psk, Identity)> {
     cfg.peers
         .iter()
-        .filter(|(_, p)| !p.revoked)
+        .filter(|(_, p)| !p.revoked && p.public_key.is_none())
         .filter_map(|(host, p)| Some((p.resolve_token()?, Identity::Peer(host.clone()))))
         .chain(shared_token.map(|t| (t, Identity::Shared)))
         .filter_map(|(token, id)| Some((derive_psk(&token).ok()?, id)))
