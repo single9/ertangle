@@ -146,7 +146,10 @@ pub(crate) fn spawn_auto_merge_if_enabled(shared: &Arc<Shared>, sid: &str) {
     let sh = shared.clone();
     let sid = sid.to_string();
     std::thread::spawn(move || {
-        let _ = run_auto_merge(&sh, &sid, strategy);
+        // Runs detached, so nobody else sees the error: log it.
+        if let Err(e) = run_auto_merge(&sh, &sid, strategy) {
+            tracing::warn!(session = %sid, error = %e, "auto-merge failed");
+        }
     });
 }
 

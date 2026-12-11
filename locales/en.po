@@ -2646,7 +2646,7 @@ msgid "建立 Web 配對連結失敗：{e}"
 msgstr "Failed to create a Web pairing link: {e}"
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
-msgid "已撤銷 Web 裝置 '{name}'"
+msgid "已撤銷 Web 裝置「{name}」"
 msgstr "Revoked Web device '{name}'"
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
@@ -2703,7 +2703,7 @@ msgid "未認證的遠端連線：請先送 Hello 帶 token"
 msgstr "Unauthenticated remote connection: send Hello with a token first"
 
 #: crates/ertangle-daemon/src/server.rs
-msgid "二進位區塊被拒: {e}"
+msgid "二進位區塊被拒：{e}"
 msgstr "Binary chunk rejected: {e}"
 
 #: crates/ertangle-daemon/src/server.rs
@@ -2853,19 +2853,19 @@ msgid "未自動封存：{reason}"
 msgstr "not auto-archived: {reason}"
 
 #: crates/ertangle-daemon/src/web_devices.rs
-msgid "有多個名為 '{name}' 的 Web 裝置，請改用 id"
+msgid "有多個名為「{name}」的 Web 裝置，請改用 id"
 msgstr "Several Web devices are named '{name}'; use the id instead"
 
 #: crates/ertangle-daemon/src/web_devices.rs
-msgid "沒有 Web 裝置 '{name}'"
+msgid "沒有 Web 裝置「{name}」"
 msgstr "No Web device '{name}'"
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "無法建立暫存目錄: {e}"
+msgid "無法建立暫存目錄：{e}"
 msgstr "Cannot create staging directory: {e}"
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "非預期的訊息: {m}"
+msgid "非預期的訊息：{m}"
 msgstr "Unexpected message: {m}"
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -2885,7 +2885,7 @@ msgid "暫存資料毀損，請重新開始傳輸"
 msgstr "Staged data is corrupt; restart the transfer"
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "傳輸 ID 衝突: 內容描述與先前不同"
+msgid "傳輸 ID 衝突：內容描述與先前不同"
 msgstr "Transfer id conflict: description differs from the earlier one"
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -2893,7 +2893,7 @@ msgid "接收端暫存容量不足 (上限 {cap} 位元組)"
 msgstr "Receiver staging capacity exhausted (limit {cap} bytes)"
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "無法建立暫存: {e}"
+msgid "無法建立暫存：{e}"
 msgstr "Cannot create staging entry: {e}"
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -2909,7 +2909,7 @@ msgid "區塊 {seq} 雜湊不符"
 msgstr "Chunk {seq} hash mismatch"
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "寫入區塊失敗: {e}"
+msgid "寫入區塊失敗：{e}"
 msgstr "Failed to write chunk: {e}"
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -2917,11 +2917,11 @@ msgid "接收 {id}: {have}/{total} 塊"
 msgstr "Receiving {id}: {have}/{total} chunks"
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "無法記錄完成狀態: {e}"
+msgid "無法記錄完成狀態：{e}"
 msgstr "Cannot record completion: {e}"
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "bundle 驗證或匯入失敗: {e}"
+msgid "bundle 驗證或匯入失敗：{e}"
 msgstr "Bundle verification or import failed: {e}"
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -2929,11 +2929,11 @@ msgid "整體內容雜湊或大小不符，已拒絕"
 msgstr "Whole-content hash or size mismatch; rejected"
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "分支名稱不合法: {b}"
+msgid "分支名稱不合法：{b}"
 msgstr "Invalid branch name: {b}"
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "找不到已提交的分支 '{b}' (只傳送已提交內容)"
+msgid "找不到已提交的分支「{b}」 (只傳送已提交內容)"
 msgstr "Committed branch '{b}' not found (only committed content is sent)"
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -2945,7 +2945,7 @@ msgid "接收端已有全部 commit，沒有需要傳送的內容"
 msgstr "The receiver already has every commit; nothing to send"
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "建立 bundle 失敗: {e}"
+msgid "建立 bundle 失敗：{e}"
 msgstr "Failed to create bundle: {e}"
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -2957,20 +2957,20 @@ msgid "對端未回傳內容"
 msgstr "The peer returned no content"
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "目標格式應為 project@host: '{t}'"
+msgid "目標格式應為 project@host：「{t}」"
 msgstr "Target must look like project@host: '{t}'"
 
 #: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost.rs
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "未登記的主機: '{h}' (請先於 :remotes 登記)"
+msgid "未登記的主機：「{h}」 (請先於 :remotes 登記)"
 msgstr "Unregistered host: '{h}' (register it in :remotes first)"
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "找不到本機專案 '{p}'"
+msgid "找不到本機專案「{p}」"
 msgstr "Local project '{p}' not found"
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "主機 '{h}' 拒絕: {r}"
+msgid "主機「{h}」拒絕：{r}"
 msgstr "Host '{h}' refused: {r}"
 
 #: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost_spawn.rs
@@ -2994,7 +2994,7 @@ msgid "暫存的 bundle 已被清除，請重新開始傳輸"
 msgstr "The staged bundle was purged; restart the transfer"
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "自動重試 {n} 次後仍失敗，可手動接續: {r}"
+msgid "自動重試 {n} 次後仍失敗，可手動接續：{r}"
 msgstr "Still failing after {n} automatic retries, resume manually: {r}"
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -3006,7 +3006,7 @@ msgid "跨主機傳輸失敗 {id}: 分支 {branch} → {host}: {reason} (可用 
 msgstr "Cross-host transfer {id} failed: branch {branch} -> {host}: {reason} (resume with xfer_resume)"
 
 #: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "未登記的主機: '{h}'"
+msgid "未登記的主機：「{h}」"
 msgstr "Unregistered host: '{h}'"
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -3026,15 +3026,15 @@ msgid "已接續傳輸 {id}"
 msgstr "Transfer {id} resumed"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "跨主機位址格式錯誤: '{a}' (應為 project@host:target)"
+msgid "跨主機位址格式錯誤：「{a}」 (應為 project@host:target)"
 msgstr "Malformed cross-host address: '{a}' (expected project@host:target)"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "專案 '{p}' 未設定主機 '{h}' 的對應路徑 (請於發送端 config.toml 設定 [cross_host.project_map]，或於接收端將專案加入 [cross_host].allow_projects)"
+msgid "專案「{p}」未設定主機「{h}」的對應路徑 (請於發送端 config.toml 設定 [cross_host.project_map]，或於接收端將專案加入 [cross_host].allow_projects)"
 msgstr "Project '{p}' has no path mapped for host '{h}' (configure [cross_host.project_map] in sender config.toml, or add the project to [cross_host].allow_projects on the receiver)"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "專案 '{p}' 未開放接收跨主機訊息 (請於接收端 config.toml 設定 [cross_host].allow_projects)"
+msgid "專案「{p}」未開放接收跨主機訊息 (請於接收端 config.toml 設定 [cross_host].allow_projects)"
 msgstr "Project '{p}' is not allowlisted for cross-host messages (configure [cross_host].allow_projects in receiver config.toml)"
 
 #: crates/ertangle-daemon/src/xhost.rs
@@ -3042,7 +3042,7 @@ msgid "接收端未開放任何專案，請於接收端 config.toml 設定 [cros
 msgstr "Receiver has no allowlisted projects; configure [cross_host].allow_projects in receiver config.toml"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "接收端找不到符合 '{name}' 的開放專案；已開放專案：{list}。請指定上述專案名稱，或於發送端 config.toml 設定 [cross_host.project_map]"
+msgid "接收端找不到符合「{name}」的開放專案；已開放專案：{list}。請指定上述專案名稱，或於發送端 config.toml 設定 [cross_host.project_map]"
 msgstr "Receiver has no allowlisted project matching '{name}'; allowlisted projects: {list}. Specify one of those names, or configure [cross_host.project_map] in sender config.toml"
 
 #: crates/ertangle-daemon/src/xhost.rs
@@ -3050,7 +3050,7 @@ msgid "未指定專案名稱，且接收端開放了多個專案：{list}。請�
 msgstr "No project name specified, and receiver allowlists multiple projects: {list}. Use project@host to specify one, or configure [cross_host.project_map] in sender config.toml"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "專案名稱 '{name}' 在接收端對應到多個開放專案：{list}。請於發送端 config.toml 的 [cross_host.project_map] 設定明確路徑"
+msgid "專案名稱「{name}」在接收端對應到多個開放專案：{list}。請於發送端 config.toml 的 [cross_host.project_map] 設定明確路徑"
 msgstr "Project name '{name}' matches multiple allowlisted projects on receiver: {list}. Configure an explicit path in sender config.toml [cross_host.project_map]"
 
 #: crates/ertangle-daemon/src/xhost.rs
@@ -3062,7 +3062,7 @@ msgid "偵測到跨主機訊息迴圈 (跳數 {hops} 超過上限 {max})，已�
 msgstr "Cross-host message loop detected (hops {hops} exceeds limit {max}); dropped"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "跨主機訊息速率超過上限 (主機 '{h}'，每分鐘 {n} 則)"
+msgid "跨主機訊息速率超過上限 (主機「{h}」，每分鐘 {n} 則)"
 msgstr "Cross-host rate limit exceeded (host '{h}', {n} per minute)"
 
 #: crates/ertangle-daemon/src/xhost.rs
@@ -3075,23 +3075,23 @@ msgid "已轉送至主機 {h}"
 msgstr "forwarded to host {h}"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "跨主機訊息速率超過上限 (來源 '{h}'，每分鐘 {n} 則)"
+msgid "跨主機訊息速率超過上限 (來源「{h}」，每分鐘 {n} 則)"
 msgstr "Cross-host rate limit exceeded (origin '{h}', {n} per minute)"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "來源主機不符：連線認證為 '{auth}'，但請求宣稱來自 '{origin}'"
+msgid "來源主機不符：連線認證為「{auth}」，但請求宣稱來自「{origin}」"
 msgstr "Origin host mismatch: connection authenticated as '{auth}', but request claims '{origin}'"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "來源主機 '{h}' 的金鑰已撤銷或移除"
+msgid "來源主機「{h}」的金鑰已撤銷或移除"
 msgstr "Key for origin host '{h}' has been revoked or removed"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "來源主機 '{h}' 的金鑰已撤銷"
+msgid "來源主機「{h}」的金鑰已撤銷"
 msgstr "Key for origin host '{h}' has been revoked"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "來源主機 '{h}' 已設定獨立金鑰，不允許使用共享 token 冒名轉送"
+msgid "來源主機「{h}」已設定獨立金鑰，不允許使用共享 token 冒名轉送"
 msgstr "Origin host '{h}' requires its per-host key; shared token relay is not allowed"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
@@ -3135,7 +3135,7 @@ msgstr "Paired"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "已與主機 '{host}' 完成配對"
+msgid "已與主機「{host}」完成配對"
 msgstr "Paired with host '{host}'"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/remotes.rs
@@ -3183,23 +3183,23 @@ msgid "對端的配對確認碼不符，本機未儲存任何資料"
 msgstr "The peer's pairing confirmation does not match; nothing was saved locally"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
-msgid "主機 '{host}' 已儲存配對金鑰，但本機儲存失敗：{e}。請於該主機撤銷此金鑰，或排除問題後重新配對"
+msgid "主機「{host}」已儲存配對金鑰，但本機儲存失敗：{e}。請於該主機撤銷此金鑰，或排除問題後重新配對"
 msgstr "Host '{host}' saved the pairing key but saving it locally failed: {e}. Revoke the key on that host, or fix the problem and pair again"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
-msgid "已與主機 '{host}' 完成配對，取得完整控制權"
+msgid "已與主機「{host}」完成配對，取得完整控制權"
 msgstr "Paired with host '{host}' with full control"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
-msgid "已與主機 '{host}' 完成配對，金鑰僅供跨主機轉送使用"
+msgid "已與主機「{host}」完成配對，金鑰僅供跨主機轉送使用"
 msgstr "Paired with host '{host}'; the key is only valid for cross-host relay"
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
-msgid "沒有已配對的主機 '{host}'"
+msgid "沒有已配對的主機「{host}」"
 msgstr "No paired host named '{host}'"
 
 #: crates/ertangle-daemon/src/xhost_peers.rs crates/ertangle-tui/src/peers.rs
-msgid "主機 '{host}' 使用共用 token，沒有可調整的控制權"
+msgid "主機「{host}」使用共用 token，沒有可調整的控制權"
 msgstr "Host '{host}' uses the shared token; it has no access level to change"
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
@@ -3224,11 +3224,11 @@ msgid "主機名稱不可為空"
 msgstr "Host name cannot be empty"
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
-msgid "已撤銷主機 '{host}' 的跨主機 spawn 永久信任"
+msgid "已撤銷主機「{host}」的跨主機 spawn 永久信任"
 msgstr "Revoked permanent cross-host spawn trust for host '{host}'"
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
-msgid "主機 '{host}' 不在永久信任清單中"
+msgid "主機「{host}」不在永久信任清單中"
 msgstr "Host '{host}' is not in the trusted list"
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
@@ -3236,15 +3236,15 @@ msgid "撤銷信任失敗：{e}"
 msgstr "Failed to revoke trust: {e}"
 
 #: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "主機 '{h}' 未在時限內回覆 (timed_out)"
+msgid "主機「{h}」未在時限內回覆 (timed_out)"
 msgstr "Host '{h}' did not answer in time (timed_out)"
 
 #: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "主機 '{h}' 無法連線，訊息未送達 (不排隊、不重試): {e}"
+msgid "主機「{h}」無法連線，訊息未送達 (不排隊、不重試): {e}"
 msgstr "Host '{h}' is unreachable; message not delivered (no queueing, no retry): {e}"
 
 #: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "主機 '{h}' 已斷線 (timed_out，不自動重試): {r}"
+msgid "主機「{h}」已斷線 (timed_out，不自動重試): {r}"
 msgstr "Host '{h}' disconnected (timed_out, no automatic retry): {r}"
 
 #: crates/ertangle-daemon/src/xhost_pool.rs
@@ -3260,7 +3260,7 @@ msgid "心跳逾時"
 msgstr "Heartbeat timed out"
 
 #: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "主機 '{h}' 拒絕: {m}"
+msgid "主機「{h}」拒絕：{m}"
 msgstr "Host '{h}' rejected: {m}"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3303,7 +3303,7 @@ msgid "配對嘗試次數過多，配對碼已失效，請重新發起配對"
 msgstr "Too many pairing attempts; the code is no longer valid. Start pairing again"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "配對來源主機不符：配對碼屬於 '{owner}'，但請求來自 '{host}'"
+msgid "配對來源主機不符：配對碼屬於「{owner}」，但請求來自「{host}」"
 msgstr "Pairing origin mismatch: the code belongs to '{owner}' but the request came from '{host}'"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3311,7 +3311,7 @@ msgid "配對碼錯誤 (第 {attempts}/{max} 次嘗試)，配對碼已失效，�
 msgstr "Wrong pairing code (attempt {attempts}/{max}); the code is no longer valid. Start pairing again on the receiving host"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "請於主機 '{host}' 的 TUI 或 Web UI 讀取 {ttl} 秒內有效的 6 位數配對碼，接著輸入以完成配對"
+msgid "請於主機「{host}」的 TUI 或 Web UI 讀取 {ttl} 秒內有效的 6 位數配對碼，接著輸入以完成配對"
 msgstr "Read the 6-digit pairing code (valid for {ttl} seconds) on host '{host}' in its TUI or web UI, then enter it to finish pairing"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-tui/src/xhost.rs
@@ -3351,7 +3351,7 @@ msgid "未輸入配對碼，已取消配對 (可稍後執行 ertangle xhost pair
 msgstr "No pairing code entered; pairing cancelled (you can run ertangle xhost pair {host} later)"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "已與主機 '{host}' 完成配對，請重新執行跨主機 spawn"
+msgid "已與主機「{host}」完成配對，請重新執行跨主機 spawn"
 msgstr "Paired with host '{host}'; run the cross-host spawn again"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3363,7 +3363,7 @@ msgid "更新跨主機設定失敗：{e}"
 msgstr "Failed to update cross-host settings: {e}"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "跨主機 spawn 目標格式應為 project@host 或 @host: '{t}'"
+msgid "跨主機 spawn 目標格式應為 project@host 或 @host:「{t}」"
 msgstr "Cross-host spawn target must be project@host or @host: '{t}'"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3371,15 +3371,15 @@ msgid "跨主機 spawn 不允許要求 bypass 權限"
 msgstr "Cross-host spawn cannot request bypass permission"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "已於主機 '{host}' 建立遠端 session {id}"
+msgid "已於主機「{host}」建立遠端 session {id}"
 msgstr "Spawned remote session {id} on host '{host}'"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "已於主機 '{host}' 建立遠端 session {id} (branch: {branch})"
+msgid "已於主機「{host}」建立遠端 session {id} (branch: {branch})"
 msgstr "Spawned remote session {id} on host '{host}' (branch: {branch})"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "not_paired: 主機 '{host}' 尚未配對。已開始配對流程，請完成後重新執行跨主機 spawn (或先執行 ertangle xhost pair {host})"
+msgid "not_paired: 主機「{host}」尚未配對。已開始配對流程，請完成後重新執行跨主機 spawn (或先執行 ertangle xhost pair {host})"
 msgstr "not_paired: host '{host}' is not paired yet. Pairing has started; retry the cross-host spawn after finishing (or run ertangle xhost pair {host} first)"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3437,7 +3437,7 @@ msgid "拒絕此次 spawn 請求"
 msgstr "Reject this spawn request"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "not_paired: 來源主機 '{host}' 尚未與本機配對。請先於來源主機執行 ertangle xhost pair {host}，或在來源主機重新發起 spawn 以自動配對"
+msgid "not_paired: 來源主機「{host}」尚未與本機配對。請先於來源主機執行 ertangle xhost pair {host}，或在來源主機重新發起 spawn 以自動配對"
 msgstr "not_paired: origin host '{host}' is not paired with this daemon. Run ertangle xhost pair {host} on the origin host first, or start the spawn there again to pair automatically"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3457,7 +3457,7 @@ msgid "接收端未開放跨主機 spawn/fetch"
 msgstr "Receiver has not enabled cross-host spawn/fetch"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "無效的分支名稱: '{b}'"
+msgid "無效的分支名稱：「{b}」"
 msgstr "Invalid branch name: '{b}'"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3622,7 +3622,7 @@ msgid "主機篩選：全部主機"
 msgstr "Host filter: all hosts"
 
 #: crates/ertangle-tui/src/app.rs
-msgid "Web 裝置 '{name}' 已完成配對"
+msgid "Web 裝置「{name}」已完成配對"
 msgstr "Web device '{name}' paired"
 
 #: crates/ertangle-tui/src/app.rs
@@ -4799,7 +4799,7 @@ msgid " 設定 [全域 config.toml] "
 msgstr " Settings [Global config.toml] "
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " 設定 [專案: {name}/.ertangle/config.toml] "
+msgid " 設定 [專案：{name}/.ertangle/config.toml] "
 msgstr " Settings [Project: {name}/.ertangle/config.toml] "
 
 #: crates/ertangle-tui/src/draw.rs
@@ -6293,7 +6293,7 @@ msgid "載入中…"
 msgstr "loading…"
 
 #: crates/ertangle-tui/src/peers.rs
-msgid "忘記主機 '{host}'？它的金鑰會被刪除，必須重新配對。按 y 確認，其他鍵取消"
+msgid "忘記主機「{host}」？它的金鑰會被刪除，必須重新配對。按 y 確認，其他鍵取消"
 msgstr "Forget host '{host}'? Its key is deleted and it must pair again. Press y to confirm, any other key to cancel"
 
 #: crates/ertangle-tui/src/preview.rs
@@ -7337,7 +7337,7 @@ msgid "用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny 
 msgstr "Usage: :xhost status | pair <host> | allow [path] [--spawn] | deny [path] | spawn on|off | perm ask|auto | trust [--revoke <host>] | full-control on|off"
 
 #: crates/ertangle-tui/src/xhost.rs
-msgid "正在向主機 '{host}' 發起配對…"
+msgid "正在向主機「{host}」發起配對…"
 msgstr "Starting pairing with host '{host}'…"
 
 #: crates/ertangle-tui/src/xhost.rs
@@ -7345,7 +7345,7 @@ msgid "跨主機：遠端 spawn {spawn} · 權限上限 {perm} · 允許專案 {
 msgstr "Cross-host: remote spawn {spawn} · permission cap {perm} · allowed projects {projects} · trusted hosts {hosts} · full control on pairing {pair} · full-control hosts {full}"
 
 #: crates/ertangle-tui/src/xhost.rs
-msgid " 輸入主機 '{host}' 上顯示的 6 位數配對碼 (Enter 送出 · Esc 取消) "
+msgid " 輸入主機「{host}」上顯示的 6 位數配對碼 (Enter 送出 · Esc 取消) "
 msgstr " Enter the 6-digit pairing code shown on host '{host}' (Enter submit · Esc cancel) "
 
 #: crates/ertangle-tui/src/xhost.rs
@@ -7407,6 +7407,177 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "已撤銷 Web 裝置 '{name}'"
+#~ msgstr "Revoked Web device '{name}'"
+
+#~ msgid "二進位區塊被拒: {e}"
+#~ msgstr "Binary chunk rejected: {e}"
+
+#~ msgid "有多個名為 '{name}' 的 Web 裝置，請改用 id"
+#~ msgstr "Several Web devices are named '{name}'; use the id instead"
+
+#~ msgid "沒有 Web 裝置 '{name}'"
+#~ msgstr "No Web device '{name}'"
+
+#~ msgid "無法建立暫存目錄: {e}"
+#~ msgstr "Cannot create staging directory: {e}"
+
+#~ msgid "非預期的訊息: {m}"
+#~ msgstr "Unexpected message: {m}"
+
+#~ msgid "傳輸 ID 衝突: 內容描述與先前不同"
+#~ msgstr "Transfer id conflict: description differs from the earlier one"
+
+#~ msgid "無法建立暫存: {e}"
+#~ msgstr "Cannot create staging entry: {e}"
+
+#~ msgid "寫入區塊失敗: {e}"
+#~ msgstr "Failed to write chunk: {e}"
+
+#~ msgid "無法記錄完成狀態: {e}"
+#~ msgstr "Cannot record completion: {e}"
+
+#~ msgid "bundle 驗證或匯入失敗: {e}"
+#~ msgstr "Bundle verification or import failed: {e}"
+
+#~ msgid "分支名稱不合法: {b}"
+#~ msgstr "Invalid branch name: {b}"
+
+#~ msgid "找不到已提交的分支 '{b}' (只傳送已提交內容)"
+#~ msgstr "Committed branch '{b}' not found (only committed content is sent)"
+
+#~ msgid "建立 bundle 失敗: {e}"
+#~ msgstr "Failed to create bundle: {e}"
+
+#~ msgid "目標格式應為 project@host: '{t}'"
+#~ msgstr "Target must look like project@host: '{t}'"
+
+#~ msgid "未登記的主機: '{h}' (請先於 :remotes 登記)"
+#~ msgstr "Unregistered host: '{h}' (register it in :remotes first)"
+
+#~ msgid "找不到本機專案 '{p}'"
+#~ msgstr "Local project '{p}' not found"
+
+#~ msgid "主機 '{h}' 拒絕: {r}"
+#~ msgstr "Host '{h}' refused: {r}"
+
+#~ msgid "自動重試 {n} 次後仍失敗，可手動接續: {r}"
+#~ msgstr "Still failing after {n} automatic retries, resume manually: {r}"
+
+#~ msgid "未登記的主機: '{h}'"
+#~ msgstr "Unregistered host: '{h}'"
+
+#~ msgid "跨主機位址格式錯誤: '{a}' (應為 project@host:target)"
+#~ msgstr "Malformed cross-host address: '{a}' (expected project@host:target)"
+
+#~ msgid "專案 '{p}' 未設定主機 '{h}' 的對應路徑 (請於發送端 config.toml 設定 [cross_host.project_map]，或於接收端將專案加入 [cross_host].allow_projects)"
+#~ msgstr "Project '{p}' has no path mapped for host '{h}' (configure [cross_host.project_map] in sender config.toml, or add the project to [cross_host].allow_projects on the receiver)"
+
+#~ msgid "專案 '{p}' 未開放接收跨主機訊息 (請於接收端 config.toml 設定 [cross_host].allow_projects)"
+#~ msgstr "Project '{p}' is not allowlisted for cross-host messages (configure [cross_host].allow_projects in receiver config.toml)"
+
+#~ msgid "接收端找不到符合 '{name}' 的開放專案；已開放專案：{list}。請指定上述專案名稱，或於發送端 config.toml 設定 [cross_host.project_map]"
+#~ msgstr "Receiver has no allowlisted project matching '{name}'; allowlisted projects: {list}. Specify one of those names, or configure [cross_host.project_map] in sender config.toml"
+
+#~ msgid "專案名稱 '{name}' 在接收端對應到多個開放專案：{list}。請於發送端 config.toml 的 [cross_host.project_map] 設定明確路徑"
+#~ msgstr "Project name '{name}' matches multiple allowlisted projects on receiver: {list}. Configure an explicit path in sender config.toml [cross_host.project_map]"
+
+#~ msgid "跨主機訊息速率超過上限 (主機 '{h}'，每分鐘 {n} 則)"
+#~ msgstr "Cross-host rate limit exceeded (host '{h}', {n} per minute)"
+
+#~ msgid "跨主機訊息速率超過上限 (來源 '{h}'，每分鐘 {n} 則)"
+#~ msgstr "Cross-host rate limit exceeded (origin '{h}', {n} per minute)"
+
+#~ msgid "來源主機不符：連線認證為 '{auth}'，但請求宣稱來自 '{origin}'"
+#~ msgstr "Origin host mismatch: connection authenticated as '{auth}', but request claims '{origin}'"
+
+#~ msgid "來源主機 '{h}' 的金鑰已撤銷或移除"
+#~ msgstr "Key for origin host '{h}' has been revoked or removed"
+
+#~ msgid "來源主機 '{h}' 的金鑰已撤銷"
+#~ msgstr "Key for origin host '{h}' has been revoked"
+
+#~ msgid "來源主機 '{h}' 已設定獨立金鑰，不允許使用共享 token 冒名轉送"
+#~ msgstr "Origin host '{h}' requires its per-host key; shared token relay is not allowed"
+
+#~ msgid "已與主機 '{host}' 完成配對"
+#~ msgstr "Paired with host '{host}'"
+
+#~ msgid "主機 '{host}' 已儲存配對金鑰，但本機儲存失敗：{e}。請於該主機撤銷此金鑰，或排除問題後重新配對"
+#~ msgstr "Host '{host}' saved the pairing key but saving it locally failed: {e}. Revoke the key on that host, or fix the problem and pair again"
+
+#~ msgid "已與主機 '{host}' 完成配對，取得完整控制權"
+#~ msgstr "Paired with host '{host}' with full control"
+
+#~ msgid "已與主機 '{host}' 完成配對，金鑰僅供跨主機轉送使用"
+#~ msgstr "Paired with host '{host}'; the key is only valid for cross-host relay"
+
+#~ msgid "沒有已配對的主機 '{host}'"
+#~ msgstr "No paired host named '{host}'"
+
+#~ msgid "主機 '{host}' 使用共用 token，沒有可調整的控制權"
+#~ msgstr "Host '{host}' uses the shared token; it has no access level to change"
+
+#~ msgid "已撤銷主機 '{host}' 的跨主機 spawn 永久信任"
+#~ msgstr "Revoked permanent cross-host spawn trust for host '{host}'"
+
+#~ msgid "主機 '{host}' 不在永久信任清單中"
+#~ msgstr "Host '{host}' is not in the trusted list"
+
+#~ msgid "主機 '{h}' 未在時限內回覆 (timed_out)"
+#~ msgstr "Host '{h}' did not answer in time (timed_out)"
+
+#~ msgid "主機 '{h}' 無法連線，訊息未送達 (不排隊、不重試): {e}"
+#~ msgstr "Host '{h}' is unreachable; message not delivered (no queueing, no retry): {e}"
+
+#~ msgid "主機 '{h}' 已斷線 (timed_out，不自動重試): {r}"
+#~ msgstr "Host '{h}' disconnected (timed_out, no automatic retry): {r}"
+
+#~ msgid "主機 '{h}' 拒絕: {m}"
+#~ msgstr "Host '{h}' rejected: {m}"
+
+#~ msgid "配對來源主機不符：配對碼屬於 '{owner}'，但請求來自 '{host}'"
+#~ msgstr "Pairing origin mismatch: the code belongs to '{owner}' but the request came from '{host}'"
+
+#~ msgid "請於主機 '{host}' 的 TUI 或 Web UI 讀取 {ttl} 秒內有效的 6 位數配對碼，接著輸入以完成配對"
+#~ msgstr "Read the 6-digit pairing code (valid for {ttl} seconds) on host '{host}' in its TUI or web UI, then enter it to finish pairing"
+
+#~ msgid "已與主機 '{host}' 完成配對，請重新執行跨主機 spawn"
+#~ msgstr "Paired with host '{host}'; run the cross-host spawn again"
+
+#~ msgid "跨主機 spawn 目標格式應為 project@host 或 @host: '{t}'"
+#~ msgstr "Cross-host spawn target must be project@host or @host: '{t}'"
+
+#~ msgid "已於主機 '{host}' 建立遠端 session {id}"
+#~ msgstr "Spawned remote session {id} on host '{host}'"
+
+#~ msgid "已於主機 '{host}' 建立遠端 session {id} (branch: {branch})"
+#~ msgstr "Spawned remote session {id} on host '{host}' (branch: {branch})"
+
+#~ msgid "not_paired: 主機 '{host}' 尚未配對。已開始配對流程，請完成後重新執行跨主機 spawn (或先執行 ertangle xhost pair {host})"
+#~ msgstr "not_paired: host '{host}' is not paired yet. Pairing has started; retry the cross-host spawn after finishing (or run ertangle xhost pair {host} first)"
+
+#~ msgid "not_paired: 來源主機 '{host}' 尚未與本機配對。請先於來源主機執行 ertangle xhost pair {host}，或在來源主機重新發起 spawn 以自動配對"
+#~ msgstr "not_paired: origin host '{host}' is not paired with this daemon. Run ertangle xhost pair {host} on the origin host first, or start the spawn there again to pair automatically"
+
+#~ msgid "無效的分支名稱: '{b}'"
+#~ msgstr "Invalid branch name: '{b}'"
+
+#~ msgid "Web 裝置 '{name}' 已完成配對"
+#~ msgstr "Web device '{name}' paired"
+
+#~ msgid " 設定 [專案: {name}/.ertangle/config.toml] "
+#~ msgstr " Settings [Project: {name}/.ertangle/config.toml] "
+
+#~ msgid "忘記主機 '{host}'？它的金鑰會被刪除，必須重新配對。按 y 確認，其他鍵取消"
+#~ msgstr "Forget host '{host}'? Its key is deleted and it must pair again. Press y to confirm, any other key to cancel"
+
+#~ msgid "正在向主機 '{host}' 發起配對…"
+#~ msgstr "Starting pairing with host '{host}'…"
+
+#~ msgid " 輸入主機 '{host}' 上顯示的 6 位數配對碼 (Enter 送出 · Esc 取消) "
+#~ msgstr " Enter the 6-digit pairing code shown on host '{host}' (Enter submit · Esc cancel) "
 
 #~ msgid "允許公開位址 (明文傳輸)"
 #~ msgstr "Allow public address (plaintext)"

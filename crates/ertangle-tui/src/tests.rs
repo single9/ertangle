@@ -3349,11 +3349,11 @@ fn multi_host_aggregated_sessions_and_filter_cycling() {
     );
     assert!(
         buf.contains("▾ ■ tmp (2)"),
-        "應顯示跨主機聚合專案標頭: {buf}"
+        "應顯示跨主機聚合專案標頭：{buf}"
     );
     assert!(
         buf.contains("@remote_box"),
-        "遠端 session 應顯示 @remote_box 標記: {buf}"
+        "遠端 session 應顯示 @remote_box 標記：{buf}"
     );
     assert!(buf.contains("● local"), "標題列應顯示 local 連線燈號");
     assert!(

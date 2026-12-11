@@ -567,7 +567,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             }
             shared.audit(entry);
             let _ = reply.send(match result {
-                Ok(()) => Frame::ok_note(tr!("已撤銷 Web 裝置 '{name}'", name = target)),
+                Ok(()) => Frame::ok_note(tr!("已撤銷 Web 裝置「{name}」", name = target)),
                 Err(e) => Frame::error(tr!("撤銷 Web 裝置失敗：{e}", e = e)),
             });
         }

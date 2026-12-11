@@ -151,7 +151,7 @@ pub(crate) fn run_command(
                 code: None,
                 addr: None,
             })?;
-            app.status = tr!("正在向主機 '{host}' 發起配對…", host = host);
+            app.status = tr!("正在向主機「{host}」發起配對…", host = host);
             app.xhost.pairing = Some(host);
         }
         XHostCmd::Allow { path, spawn } => {
@@ -279,7 +279,7 @@ pub(crate) fn auto_open_pair_prompt(app: &mut App) {
 pub(crate) fn prompt_title(app: &App) -> String {
     let host = app.xhost.active.as_ref().map_or("", |p| p.host.as_str());
     tr!(
-        " 輸入主機 '{host}' 上顯示的 6 位數配對碼 (Enter 送出 · Esc 取消) ",
+        " 輸入主機「{host}」上顯示的 6 位數配對碼 (Enter 送出 · Esc 取消) ",
         host = host
     )
 }
@@ -315,7 +315,7 @@ pub(crate) fn submit_code(
 
 /// Queue PAKE pairing with the daemon at `addr`, saved as `name` (T162).
 pub(crate) fn start_address_pairing(app: &mut App, name: &str, addr: &str) {
-    app.status = tr!("正在向主機 '{host}' 發起配對…", host = name);
+    app.status = tr!("正在向主機「{host}」發起配對…", host = name);
     app.xhost.pairing = Some(name.to_string());
     app.xhost.begin = Some((name.to_string(), addr.to_string()));
 }

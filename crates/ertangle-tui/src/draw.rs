@@ -869,7 +869,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("project");
-            tr!(" 設定 [專案: {name}/.ertangle/config.toml] ", name = name)
+            tr!(" 設定 [專案：{name}/.ertangle/config.toml] ", name = name)
         }
     };
     let hint = match s.scope {

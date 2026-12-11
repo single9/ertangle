@@ -329,7 +329,7 @@ fn submit_pairing(
         return invalidate(
             "origin_mismatch",
             tr!(
-                "配對來源主機不符：配對碼屬於 '{owner}'，但請求來自 '{host}'",
+                "配對來源主機不符：配對碼屬於「{owner}」，但請求來自「{host}」",
                 owner = state.origin_host,
                 host = origin_host
             ),
@@ -357,7 +357,7 @@ fn submit_pairing(
             PairSubmitReply {
                 ok: true,
                 reason: None,
-                message: Some(tr!("已與主機 '{host}' 完成配對", host = origin_host)),
+                message: Some(tr!("已與主機「{host}」完成配對", host = origin_host)),
             }
         }
         Err(e) => {
@@ -418,7 +418,7 @@ fn pair_conn(
         .remotes
         .get(host)
         .filter(|r| r.enabled)
-        .ok_or_else(|| tr!("未登記的主機: '{h}'", h = host))?;
+        .ok_or_else(|| tr!("未登記的主機：「{h}」", h = host))?;
     let origin_host = cfg.cross_host.local_host_name();
     let conn = shared.host_conn(host, remote);
     Ok((origin_host, conn))
@@ -473,7 +473,7 @@ fn begin_pake_pairing(shared: &Arc<Shared>, reply: &ClientTx, host: &str, addr: 
                 pair_id: Some(pair_id),
                 full_control: false,
                 message: Some(tr!(
-                    "請於主機 '{host}' 的 TUI 或 Web UI 讀取 {ttl} 秒內有效的 6 位數配對碼，接著輸入以完成配對",
+                    "請於主機「{host}」的 TUI 或 Web UI 讀取 {ttl} 秒內有效的 6 位數配對碼，接著輸入以完成配對",
                     host = host,
                     ttl = ttl
                 )),
@@ -557,7 +557,7 @@ pub(crate) fn handle_xhost_pair(
                     pair_id: Some(begin.pair_id),
                     full_control: false,
                     message: Some(tr!(
-                        "請於主機 '{host}' 的 TUI 或 Web UI 讀取 {ttl} 秒內有效的 6 位數配對碼，接著輸入以完成配對",
+                        "請於主機「{host}」的 TUI 或 Web UI 讀取 {ttl} 秒內有效的 6 位數配對碼，接著輸入以完成配對",
                         host = host,
                         ttl = begin.expires_in_secs
                     )),
@@ -587,7 +587,7 @@ pub(crate) fn handle_xhost_pair(
                         message: Some(
                             result
                                 .message
-                                .unwrap_or_else(|| tr!("已與主機 '{host}' 完成配對", host = host)),
+                                .unwrap_or_else(|| tr!("已與主機「{host}」完成配對", host = host)),
                         ),
                     });
                 }
@@ -664,7 +664,7 @@ fn auto_pair_after_not_paired(shared: &Arc<Shared>, host: &str, reply: &ClientTx
             shared.audit(entry);
             let _ = reply.send(Frame::ok_note(result.message.unwrap_or_else(|| {
                 tr!(
-                    "已與主機 '{host}' 完成配對，請重新執行跨主機 spawn",
+                    "已與主機「{host}」完成配對，請重新執行跨主機 spawn",
                     host = host
                 )
             })));
@@ -849,14 +849,14 @@ pub(crate) fn send_cross_spawn(
         .filter(|(_, h)| !h.is_empty())
     else {
         let _ = reply.send(Frame::error(tr!(
-            "跨主機 spawn 目標格式應為 project@host 或 @host: '{t}'",
+            "跨主機 spawn 目標格式應為 project@host 或 @host:「{t}」",
             t = target
         )));
         return;
     };
     let Some(remote) = cfg.remotes.get(host).filter(|r| r.enabled) else {
         let _ = reply.send(Frame::error(tr!(
-            "未登記的主機: '{h}' (請先於 :remotes 登記)",
+            "未登記的主機：「{h}」 (請先於 :remotes 登記)",
             h = host
         )));
         return;
@@ -938,13 +938,13 @@ pub(crate) fn send_cross_spawn(
                     );
                     let note = if branch_str.is_empty() {
                         tr!(
-                            "已於主機 '{host}' 建立遠端 session {id}",
+                            "已於主機「{host}」建立遠端 session {id}",
                             host = host_owned,
                             id = sid
                         )
                     } else {
                         tr!(
-                            "已於主機 '{host}' 建立遠端 session {id} (branch: {branch})",
+                            "已於主機「{host}」建立遠端 session {id} (branch: {branch})",
                             host = host_owned,
                             id = sid,
                             branch = branch_str
@@ -992,7 +992,7 @@ pub(crate) fn send_cross_spawn(
                 shared_bg.audit(entry);
                 if not_paired {
                     let _ = reply_bg.send(Frame::error(tr!(
-                        "not_paired: 主機 '{host}' 尚未配對。已開始配對流程，請完成後重新執行跨主機 spawn (或先執行 ertangle xhost pair {host})",
+                        "not_paired: 主機「{host}」尚未配對。已開始配對流程，請完成後重新執行跨主機 spawn (或先執行 ertangle xhost pair {host})",
                         host = host_owned
                     )));
                     auto_pair_after_not_paired(&shared_bg, &host_owned, &reply_bg);
@@ -1336,7 +1336,7 @@ pub(crate) fn handle_xhost_spawn_relay(
             req_id,
             false,
             Some(tr!(
-                "not_paired: 來源主機 '{host}' 尚未與本機配對。請先於來源主機執行 ertangle xhost pair {host}，或在來源主機重新發起 spawn 以自動配對",
+                "not_paired: 來源主機「{host}」尚未與本機配對。請先於來源主機執行 ertangle xhost pair {host}，或在來源主機重新發起 spawn 以自動配對",
                 host = origin_host
             )),
         ));
@@ -1415,7 +1415,7 @@ pub(crate) fn handle_xhost_spawn_relay(
                 ConsentDecision::Once => {}
                 ConsentDecision::Always => {
                     if let Err(e) = persist_spawn_consent(&shared_bg, &project_root) {
-                        tracing::warn!("儲存跨主機 spawn 同意設定失敗: {e}");
+                        tracing::warn!("儲存跨主機 spawn 同意設定失敗：{e}");
                     }
                 }
                 ConsentDecision::Deny => {
@@ -1593,7 +1593,7 @@ pub(crate) fn handle_xhost_fetch_relay(
                     req_id,
                     false,
                     &FetchReply::Rejected {
-                        reason: tr!("無效的分支名稱: '{b}'", b = branch),
+                        reason: tr!("無效的分支名稱：「{b}」", b = branch),
                     },
                 );
                 return;
@@ -1746,7 +1746,7 @@ fn fetch_rpc(
         .remotes
         .get(host)
         .filter(|r| r.enabled)
-        .ok_or_else(|| tr!("未登記的主機: '{h}'", h = host))?;
+        .ok_or_else(|| tr!("未登記的主機：「{h}」", h = host))?;
     let origin_host = cfg.cross_host.local_host_name();
     let payload = serde_json::to_string(req).map_err(|e| e.to_string())?;
     let conn = shared.host_conn(host, remote);

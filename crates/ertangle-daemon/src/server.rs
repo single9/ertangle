@@ -232,8 +232,8 @@ pub(crate) fn handle_conn(
                             Some(blob),
                         ),
                         Err(e) => {
-                            tracing::warn!("二進位區塊被拒: {e}");
-                            let _ = tx.send(Frame::error(tr!("二進位區塊被拒: {e}", e = e)));
+                            tracing::warn!("二進位區塊被拒：{e}");
+                            let _ = tx.send(Frame::error(tr!("二進位區塊被拒：{e}", e = e)));
                             break;
                         }
                     }

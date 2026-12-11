@@ -302,7 +302,7 @@ impl Shared {
             .peers
             .get(host)
             .cloned()
-            .ok_or_else(|| anyhow::anyhow!(tr!("沒有已配對的主機 '{host}'", host = host)))
+            .ok_or_else(|| anyhow::anyhow!(tr!("沒有已配對的主機「{host}」", host = host)))
     }
 
     fn audit_peer(&self, op: &str, host: &str, error: Option<&anyhow::Error>) {
@@ -332,7 +332,7 @@ impl Shared {
         let result = self.known_peer(host).and_then(|peer| {
             if !peer.has_token() {
                 anyhow::bail!(tr!(
-                    "主機 '{host}' 使用共用 token，沒有可調整的控制權",
+                    "主機「{host}」使用共用 token，沒有可調整的控制權",
                     host = host
                 ));
             }
@@ -477,11 +477,11 @@ pub(crate) fn handle_xhost_trust(shared: &Arc<Shared>, reply: &ClientTx, revoke:
         Ok(true) => {
             shared.audit(audit_entry("spawn_trust", "revoked", host, "", ""));
             Frame::ok_note(tr!(
-                "已撤銷主機 '{host}' 的跨主機 spawn 永久信任",
+                "已撤銷主機「{host}」的跨主機 spawn 永久信任",
                 host = host
             ))
         }
-        Ok(false) => Frame::ok_note(tr!("主機 '{host}' 不在永久信任清單中", host = host)),
+        Ok(false) => Frame::ok_note(tr!("主機「{host}」不在永久信任清單中", host = host)),
         Err(e) => Frame::error(tr!("撤銷信任失敗：{e}", e = e)),
     };
     let _ = reply.send(frame);

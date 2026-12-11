@@ -12,7 +12,7 @@ fn outdated() -> String {
 }
 
 fn devices(peers: Vec<PeerInfo>) -> Vec<PeerInfo> {
-    peers.into_iter().filter(|p| p.name.is_some()).collect()
+    peers.into_iter().filter(PeerInfo::is_web_device).collect()
 }
 
 pub(crate) fn cmd_web(action: WebAction) -> Result<()> {

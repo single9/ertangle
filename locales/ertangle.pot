@@ -2622,7 +2622,7 @@ msgid "建立 Web 配對連結失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
-msgid "已撤銷 Web 裝置 '{name}'"
+msgid "已撤銷 Web 裝置「{name}」"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
@@ -2679,7 +2679,7 @@ msgid "未認證的遠端連線：請先送 Hello 帶 token"
 msgstr ""
 
 #: crates/ertangle-daemon/src/server.rs
-msgid "二進位區塊被拒: {e}"
+msgid "二進位區塊被拒：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/server.rs
@@ -2829,19 +2829,19 @@ msgid "未自動封存：{reason}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/web_devices.rs
-msgid "有多個名為 '{name}' 的 Web 裝置，請改用 id"
+msgid "有多個名為「{name}」的 Web 裝置，請改用 id"
 msgstr ""
 
 #: crates/ertangle-daemon/src/web_devices.rs
-msgid "沒有 Web 裝置 '{name}'"
+msgid "沒有 Web 裝置「{name}」"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "無法建立暫存目錄: {e}"
+msgid "無法建立暫存目錄：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "非預期的訊息: {m}"
+msgid "非預期的訊息：{m}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -2861,7 +2861,7 @@ msgid "暫存資料毀損，請重新開始傳輸"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "傳輸 ID 衝突: 內容描述與先前不同"
+msgid "傳輸 ID 衝突：內容描述與先前不同"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -2869,7 +2869,7 @@ msgid "接收端暫存容量不足 (上限 {cap} 位元組)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "無法建立暫存: {e}"
+msgid "無法建立暫存：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xfer.rs
@@ -2885,7 +2885,7 @@ msgid "區塊 {seq} 雜湊不符"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "寫入區塊失敗: {e}"
+msgid "寫入區塊失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -2893,11 +2893,11 @@ msgid "接收 {id}: {have}/{total} 塊"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "無法記錄完成狀態: {e}"
+msgid "無法記錄完成狀態：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "bundle 驗證或匯入失敗: {e}"
+msgid "bundle 驗證或匯入失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -2905,11 +2905,11 @@ msgid "整體內容雜湊或大小不符，已拒絕"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "分支名稱不合法: {b}"
+msgid "分支名稱不合法：{b}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "找不到已提交的分支 '{b}' (只傳送已提交內容)"
+msgid "找不到已提交的分支「{b}」 (只傳送已提交內容)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -2921,7 +2921,7 @@ msgid "接收端已有全部 commit，沒有需要傳送的內容"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "建立 bundle 失敗: {e}"
+msgid "建立 bundle 失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -2933,19 +2933,19 @@ msgid "對端未回傳內容"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "目標格式應為 project@host: '{t}'"
+msgid "目標格式應為 project@host：「{t}」"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost.rs crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "未登記的主機: '{h}' (請先於 :remotes 登記)"
+msgid "未登記的主機：「{h}」 (請先於 :remotes 登記)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "找不到本機專案 '{p}'"
+msgid "找不到本機專案「{p}」"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xfer.rs
-msgid "主機 '{h}' 拒絕: {r}"
+msgid "主機「{h}」拒絕：{r}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost_spawn.rs
@@ -2969,7 +2969,7 @@ msgid "暫存的 bundle 已被清除，請重新開始傳輸"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
-msgid "自動重試 {n} 次後仍失敗，可手動接續: {r}"
+msgid "自動重試 {n} 次後仍失敗，可手動接續：{r}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -2981,7 +2981,7 @@ msgid "跨主機傳輸失敗 {id}: 分支 {branch} → {host}: {reason} (可用 
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "未登記的主機: '{h}'"
+msgid "未登記的主機：「{h}」"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -3001,15 +3001,15 @@ msgid "已接續傳輸 {id}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "跨主機位址格式錯誤: '{a}' (應為 project@host:target)"
+msgid "跨主機位址格式錯誤：「{a}」 (應為 project@host:target)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "專案 '{p}' 未設定主機 '{h}' 的對應路徑 (請於發送端 config.toml 設定 [cross_host.project_map]，或於接收端將專案加入 [cross_host].allow_projects)"
+msgid "專案「{p}」未設定主機「{h}」的對應路徑 (請於發送端 config.toml 設定 [cross_host.project_map]，或於接收端將專案加入 [cross_host].allow_projects)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "專案 '{p}' 未開放接收跨主機訊息 (請於接收端 config.toml 設定 [cross_host].allow_projects)"
+msgid "專案「{p}」未開放接收跨主機訊息 (請於接收端 config.toml 設定 [cross_host].allow_projects)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
@@ -3017,7 +3017,7 @@ msgid "接收端未開放任何專案，請於接收端 config.toml 設定 [cros
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "接收端找不到符合 '{name}' 的開放專案；已開放專案：{list}。請指定上述專案名稱，或於發送端 config.toml 設定 [cross_host.project_map]"
+msgid "接收端找不到符合「{name}」的開放專案；已開放專案：{list}。請指定上述專案名稱，或於發送端 config.toml 設定 [cross_host.project_map]"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
@@ -3025,7 +3025,7 @@ msgid "未指定專案名稱，且接收端開放了多個專案：{list}。請�
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "專案名稱 '{name}' 在接收端對應到多個開放專案：{list}。請於發送端 config.toml 的 [cross_host.project_map] 設定明確路徑"
+msgid "專案名稱「{name}」在接收端對應到多個開放專案：{list}。請於發送端 config.toml 的 [cross_host.project_map] 設定明確路徑"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
@@ -3037,7 +3037,7 @@ msgid "偵測到跨主機訊息迴圈 (跳數 {hops} 超過上限 {max})，已�
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "跨主機訊息速率超過上限 (主機 '{h}'，每分鐘 {n} 則)"
+msgid "跨主機訊息速率超過上限 (主機「{h}」，每分鐘 {n} 則)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3049,23 +3049,23 @@ msgid "已轉送至主機 {h}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "跨主機訊息速率超過上限 (來源 '{h}'，每分鐘 {n} 則)"
+msgid "跨主機訊息速率超過上限 (來源「{h}」，每分鐘 {n} 則)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "來源主機不符：連線認證為 '{auth}'，但請求宣稱來自 '{origin}'"
+msgid "來源主機不符：連線認證為「{auth}」，但請求宣稱來自「{origin}」"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "來源主機 '{h}' 的金鑰已撤銷或移除"
+msgid "來源主機「{h}」的金鑰已撤銷或移除"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "來源主機 '{h}' 的金鑰已撤銷"
+msgid "來源主機「{h}」的金鑰已撤銷"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "來源主機 '{h}' 已設定獨立金鑰，不允許使用共享 token 冒名轉送"
+msgid "來源主機「{h}」已設定獨立金鑰，不允許使用共享 token 冒名轉送"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
@@ -3105,7 +3105,7 @@ msgid "已配對"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "已與主機 '{host}' 完成配對"
+msgid "已與主機「{host}」完成配對"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/remotes.rs
@@ -3149,23 +3149,23 @@ msgid "對端的配對確認碼不符，本機未儲存任何資料"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
-msgid "主機 '{host}' 已儲存配對金鑰，但本機儲存失敗：{e}。請於該主機撤銷此金鑰，或排除問題後重新配對"
+msgid "主機「{host}」已儲存配對金鑰，但本機儲存失敗：{e}。請於該主機撤銷此金鑰，或排除問題後重新配對"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
-msgid "已與主機 '{host}' 完成配對，取得完整控制權"
+msgid "已與主機「{host}」完成配對，取得完整控制權"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
-msgid "已與主機 '{host}' 完成配對，金鑰僅供跨主機轉送使用"
+msgid "已與主機「{host}」完成配對，金鑰僅供跨主機轉送使用"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
-msgid "沒有已配對的主機 '{host}'"
+msgid "沒有已配對的主機「{host}」"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_peers.rs crates/ertangle-tui/src/peers.rs
-msgid "主機 '{host}' 使用共用 token，沒有可調整的控制權"
+msgid "主機「{host}」使用共用 token，沒有可調整的控制權"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
@@ -3189,11 +3189,11 @@ msgid "主機名稱不可為空"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
-msgid "已撤銷主機 '{host}' 的跨主機 spawn 永久信任"
+msgid "已撤銷主機「{host}」的跨主機 spawn 永久信任"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
-msgid "主機 '{host}' 不在永久信任清單中"
+msgid "主機「{host}」不在永久信任清單中"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
@@ -3201,15 +3201,15 @@ msgid "撤銷信任失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "主機 '{h}' 未在時限內回覆 (timed_out)"
+msgid "主機「{h}」未在時限內回覆 (timed_out)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "主機 '{h}' 無法連線，訊息未送達 (不排隊、不重試): {e}"
+msgid "主機「{h}」無法連線，訊息未送達 (不排隊、不重試): {e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "主機 '{h}' 已斷線 (timed_out，不自動重試): {r}"
+msgid "主機「{h}」已斷線 (timed_out，不自動重試): {r}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_pool.rs
@@ -3225,7 +3225,7 @@ msgid "心跳逾時"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_pool.rs crates/ertangle-daemon/src/xhost_pool.rs
-msgid "主機 '{h}' 拒絕: {m}"
+msgid "主機「{h}」拒絕：{m}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3263,7 +3263,7 @@ msgid "配對嘗試次數過多，配對碼已失效，請重新發起配對"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "配對來源主機不符：配對碼屬於 '{owner}'，但請求來自 '{host}'"
+msgid "配對來源主機不符：配對碼屬於「{owner}」，但請求來自「{host}」"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3271,7 +3271,7 @@ msgid "配對碼錯誤 (第 {attempts}/{max} 次嘗試)，配對碼已失效，�
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "請於主機 '{host}' 的 TUI 或 Web UI 讀取 {ttl} 秒內有效的 6 位數配對碼，接著輸入以完成配對"
+msgid "請於主機「{host}」的 TUI 或 Web UI 讀取 {ttl} 秒內有效的 6 位數配對碼，接著輸入以完成配對"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-tui/src/xhost.rs
@@ -3308,7 +3308,7 @@ msgid "未輸入配對碼，已取消配對 (可稍後執行 ertangle xhost pair
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "已與主機 '{host}' 完成配對，請重新執行跨主機 spawn"
+msgid "已與主機「{host}」完成配對，請重新執行跨主機 spawn"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3320,7 +3320,7 @@ msgid "更新跨主機設定失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "跨主機 spawn 目標格式應為 project@host 或 @host: '{t}'"
+msgid "跨主機 spawn 目標格式應為 project@host 或 @host:「{t}」"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3328,15 +3328,15 @@ msgid "跨主機 spawn 不允許要求 bypass 權限"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "已於主機 '{host}' 建立遠端 session {id}"
+msgid "已於主機「{host}」建立遠端 session {id}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "已於主機 '{host}' 建立遠端 session {id} (branch: {branch})"
+msgid "已於主機「{host}」建立遠端 session {id} (branch: {branch})"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "not_paired: 主機 '{host}' 尚未配對。已開始配對流程，請完成後重新執行跨主機 spawn (或先執行 ertangle xhost pair {host})"
+msgid "not_paired: 主機「{host}」尚未配對。已開始配對流程，請完成後重新執行跨主機 spawn (或先執行 ertangle xhost pair {host})"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3387,7 +3387,7 @@ msgid "拒絕此次 spawn 請求"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "not_paired: 來源主機 '{host}' 尚未與本機配對。請先於來源主機執行 ertangle xhost pair {host}，或在來源主機重新發起 spawn 以自動配對"
+msgid "not_paired: 來源主機「{host}」尚未與本機配對。請先於來源主機執行 ertangle xhost pair {host}，或在來源主機重新發起 spawn 以自動配對"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3407,7 +3407,7 @@ msgid "接收端未開放跨主機 spawn/fetch"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "無效的分支名稱: '{b}'"
+msgid "無效的分支名稱：「{b}」"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3570,7 +3570,7 @@ msgid "主機篩選：全部主機"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs
-msgid "Web 裝置 '{name}' 已完成配對"
+msgid "Web 裝置「{name}」已完成配對"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs
@@ -4746,7 +4746,7 @@ msgid " 設定 [全域 config.toml] "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " 設定 [專案: {name}/.ertangle/config.toml] "
+msgid " 設定 [專案：{name}/.ertangle/config.toml] "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -6240,7 +6240,7 @@ msgid "載入中…"
 msgstr ""
 
 #: crates/ertangle-tui/src/peers.rs
-msgid "忘記主機 '{host}'？它的金鑰會被刪除，必須重新配對。按 y 確認，其他鍵取消"
+msgid "忘記主機「{host}」？它的金鑰會被刪除，必須重新配對。按 y 確認，其他鍵取消"
 msgstr ""
 
 #: crates/ertangle-tui/src/preview.rs
@@ -7284,7 +7284,7 @@ msgid "用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny 
 msgstr ""
 
 #: crates/ertangle-tui/src/xhost.rs crates/ertangle-tui/src/xhost.rs
-msgid "正在向主機 '{host}' 發起配對…"
+msgid "正在向主機「{host}」發起配對…"
 msgstr ""
 
 #: crates/ertangle-tui/src/xhost.rs
@@ -7292,7 +7292,7 @@ msgid "跨主機：遠端 spawn {spawn} · 權限上限 {perm} · 允許專案 {
 msgstr ""
 
 #: crates/ertangle-tui/src/xhost.rs
-msgid " 輸入主機 '{host}' 上顯示的 6 位數配對碼 (Enter 送出 · Esc 取消) "
+msgid " 輸入主機「{host}」上顯示的 6 位數配對碼 (Enter 送出 · Esc 取消) "
 msgstr ""
 
 #: crates/ertangle-tui/src/xhost.rs

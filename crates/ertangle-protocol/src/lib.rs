@@ -794,6 +794,16 @@ pub struct PeerInfo {
     pub name: Option<String>,
 }
 
+/// `PeerInfo::source` of a paired Web / phone device (T176).
+pub const WEB_DEVICE_SOURCE: &str = "web-device";
+
+impl PeerInfo {
+    /// Whether this record is a paired Web / phone device rather than a host.
+    pub fn is_web_device(&self) -> bool {
+        self.source.as_deref() == Some(WEB_DEVICE_SOURCE)
+    }
+}
+
 /// One host in `[cross_host.peers]` (T164).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XHostPeerStatus {

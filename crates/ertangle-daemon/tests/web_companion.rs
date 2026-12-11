@@ -478,7 +478,7 @@ fn test_web_companion_dynamic_control_and_config() {
             let note_str = note.unwrap();
             assert!(
                 note_str.contains(&format!("http://{addr}/")) && !note_str.contains("token="),
-                "note 應包含網址且不含 token，實際為: {note_str}"
+                "note 應包含網址且不含 token，實際為：{note_str}"
             );
         } else {
             panic!("預期 Frame::Ok，實際為 {:?}", frame);

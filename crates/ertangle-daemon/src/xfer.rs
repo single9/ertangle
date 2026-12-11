@@ -172,7 +172,7 @@ pub(crate) fn recv_step(
     let root = staging_root(cfg);
     if let Err(e) = fs::create_dir_all(&root) {
         return plain(rejected(
-            tr!("無法建立暫存目錄: {e}", e = e.to_string()),
+            tr!("無法建立暫存目錄：{e}", e = e.to_string()),
             false,
         ));
     }
@@ -208,7 +208,7 @@ pub(crate) fn recv_step(
         } => recv_chunk(&root, &xfer_id, seq, &sha256, &data),
         WireMsg::Finish { xfer_id } => plain(recv_finish(&root, &xfer_id, project_root)),
         other => plain(rejected(
-            tr!("非預期的訊息: {m}", m = format!("{other:?}")),
+            tr!("非預期的訊息：{m}", m = format!("{other:?}")),
             false,
         )),
     }
@@ -320,7 +320,7 @@ fn recv_begin(cfg: &CrossHostCfg, root: &Path, id: &str, meta: Meta) -> WireMsg 
             return rejected(tr!("暫存資料毀損，請重新開始傳輸"), false);
         };
         if old != meta {
-            return rejected(tr!("傳輸 ID 衝突: 內容描述與先前不同"), false);
+            return rejected(tr!("傳輸 ID 衝突：內容描述與先前不同"), false);
         }
         if let Ok(refname) = fs::read_to_string(dir.join("done")) {
             return WireMsg::Done { refname };
@@ -344,7 +344,7 @@ fn recv_begin(cfg: &CrossHostCfg, root: &Path, id: &str, meta: Meta) -> WireMsg 
         .and_then(|b| fs::write(dir.join("meta.json"), b).map_err(|e| e.to_string()));
     if let Err(e) = written {
         let _ = fs::remove_dir_all(&dir); // best-effort cleanup of a half-created reservation
-        return rejected(tr!("無法建立暫存: {e}", e = e), false);
+        return rejected(tr!("無法建立暫存：{e}", e = e), false);
     }
     WireMsg::Missing {
         missing: (0..meta.total_chunks).collect(),
@@ -377,7 +377,7 @@ fn recv_chunk(root: &Path, id: &str, seq: u32, sha256: &str, data: &[u8]) -> Rec
     let tmp = dir.join(format!("{seq}.tmp"));
     let stored = fs::write(&tmp, data).and_then(|()| fs::rename(&tmp, part_path(&dir, seq)));
     if let Err(e) = stored {
-        return plain(rejected(tr!("寫入區塊失敗: {e}", e = e.to_string()), true));
+        return plain(rejected(tr!("寫入區塊失敗：{e}", e = e.to_string()), true));
     }
     let missing = missing_chunks(&dir, &meta);
     let have = meta.total_chunks.saturating_sub(missing.len() as u32);
@@ -430,11 +430,11 @@ fn recv_finish(root: &Path, id: &str, project_root: &str) -> WireMsg {
     match imported {
         Ok(_) => {
             if let Err(e) = fs::write(dir.join("done"), &refname) {
-                return rejected(tr!("無法記錄完成狀態: {e}", e = e.to_string()), false);
+                return rejected(tr!("無法記錄完成狀態：{e}", e = e.to_string()), false);
             }
             WireMsg::Done { refname }
         }
-        Err(e) => rejected(tr!("bundle 驗證或匯入失敗: {e}", e = e), false),
+        Err(e) => rejected(tr!("bundle 驗證或匯入失敗：{e}", e = e), false),
     }
 }
 
@@ -503,14 +503,14 @@ pub(crate) fn build_bundle(
     out: &Path,
 ) -> Result<(), String> {
     if !valid_branch(branch) {
-        return Err(tr!("分支名稱不合法: {b}", b = branch));
+        return Err(tr!("分支名稱不合法：{b}", b = branch));
     }
     let tip = format!("refs/heads/{branch}");
     git(
         repo,
         &["rev-parse", "--verify", &format!("{tip}^{{commit}}")],
     )
-    .map_err(|_| tr!("找不到已提交的分支 '{b}' (只傳送已提交內容)", b = branch))?;
+    .map_err(|_| tr!("找不到已提交的分支「{b}」 (只傳送已提交內容)", b = branch))?;
     let common: Vec<&String> = bases
         .iter()
         .filter(|s| s.chars().all(|c| c.is_ascii_hexdigit()) && !s.is_empty())
@@ -528,7 +528,7 @@ pub(crate) fn build_bundle(
         if e.contains("empty bundle") {
             tr!("接收端已有全部 commit，沒有需要傳送的內容")
         } else {
-            tr!("建立 bundle 失敗: {e}", e = e)
+            tr!("建立 bundle 失敗：{e}", e = e)
         }
     })?;
     Ok(())
@@ -626,15 +626,15 @@ impl Shared {
         let (project, host) = target
             .rsplit_once('@')
             .filter(|(p, h)| !p.is_empty() && !h.is_empty())
-            .ok_or_else(|| tr!("目標格式應為 project@host: '{t}'", t = target))?;
+            .ok_or_else(|| tr!("目標格式應為 project@host：「{t}」", t = target))?;
         let remote = cfg
             .remotes
             .get(host)
             .filter(|r| r.enabled)
-            .ok_or_else(|| tr!("未登記的主機: '{h}' (請先於 :remotes 登記)", h = host))?;
+            .ok_or_else(|| tr!("未登記的主機：「{h}」 (請先於 :remotes 登記)", h = host))?;
         let local_root = self
             .local_project_root(project)
-            .ok_or_else(|| tr!("找不到本機專案 '{p}'", p = project))?;
+            .ok_or_else(|| tr!("找不到本機專案「{p}」", p = project))?;
         let remote_root = cfg
             .cross_host
             .remote_path(&local_root, host)
@@ -655,7 +655,7 @@ impl Shared {
             WireMsg::Rejected { reason, .. } => {
                 return Err(refuse(
                     &reason,
-                    tr!("主機 '{h}' 拒絕: {r}", h = host, r = reason),
+                    tr!("主機「{h}」拒絕：{r}", h = host, r = reason),
                 ))
             }
             _ => return Err(refuse("bad_reply", tr!("對端回覆格式不符"))),
@@ -766,7 +766,7 @@ impl Shared {
                 Err(Attempt::Fatal(reason)) => return self.finish_xfer(id, Err(reason)),
                 Err(Attempt::Retry(reason)) if attempt >= max => {
                     let why = tr!(
-                        "自動重試 {n} 次後仍失敗，可手動接續: {r}",
+                        "自動重試 {n} 次後仍失敗，可手動接續：{r}",
                         n = max,
                         r = reason
                     );
@@ -832,7 +832,7 @@ impl Shared {
             None,
             None,
         ) {
-            tracing::warn!("傳輸狀態訊息送出失敗: {e}");
+            tracing::warn!("傳輸狀態訊息送出失敗：{e}");
         }
     }
 
@@ -846,14 +846,14 @@ impl Shared {
             .remotes
             .get(&st.host)
             .filter(|r| r.enabled)
-            .ok_or_else(|| Attempt::Fatal(tr!("未登記的主機: '{h}'", h = st.host)))?;
+            .ok_or_else(|| Attempt::Fatal(tr!("未登記的主機：「{h}」", h = st.host)))?;
         let origin = cfg.cross_host.local_host_name();
         let rq = |m: &WireMsg| {
             self.xfer_request(&st.host, remote, &origin, &st.remote_root, m)
                 .map_err(Attempt::Retry)
         };
         let refused = |reason: String, retry: bool| {
-            let why = tr!("主機 '{h}' 拒絕: {r}", h = st.host, r = reason);
+            let why = tr!("主機「{h}」拒絕：{r}", h = st.host, r = reason);
             if retry {
                 Attempt::Retry(why)
             } else {

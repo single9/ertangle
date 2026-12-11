@@ -2273,7 +2273,7 @@ impl App {
                 if is_active {
                     if let ertangle_core::Event::XHostAudit { audit } = &record.event {
                         if audit.op == "web_pair" {
-                            self.status = tr!("Web 裝置 '{name}' 已完成配對", name = audit.host);
+                            self.status = tr!("Web 裝置「{name}」已完成配對", name = audit.host);
                         }
                     }
                     let before = self.state.messages.len();

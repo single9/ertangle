@@ -21,7 +21,7 @@ use crate::{lock, ClientTx, Shared};
 
 const DEVICES_FILE: &str = "web_devices.json";
 /// `PeerInfo::source` of a Web device.
-pub const WEB_DEVICE_KIND: &str = "web-device";
+pub const WEB_DEVICE_KIND: &str = ertangle_protocol::WEB_DEVICE_SOURCE;
 /// Prefix that tells a device id apart from a paired host name.
 pub const WEB_DEVICE_PREFIX: &str = "web:";
 /// How long a pairing link stays valid.
@@ -209,10 +209,10 @@ impl WebDevices {
         match (named.next(), named.next()) {
             (Some(d), None) => Ok(d.id.clone()),
             (Some(_), Some(_)) => bail!(tr!(
-                "有多個名為 '{name}' 的 Web 裝置，請改用 id",
+                "有多個名為「{name}」的 Web 裝置，請改用 id",
                 name = target
             )),
-            _ => bail!(tr!("沒有 Web 裝置 '{name}'", name = target)),
+            _ => bail!(tr!("沒有 Web 裝置「{name}」", name = target)),
         }
     }
 

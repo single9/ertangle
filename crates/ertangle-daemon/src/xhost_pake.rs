@@ -384,7 +384,7 @@ pub(crate) fn handle_pair_confirm(
         ok: true,
         confirm_tag: Some(own_tag),
         full_control: p.full_control,
-        message: Some(tr!("已與主機 '{host}' 完成配對", host = p.origin_host)),
+        message: Some(tr!("已與主機「{host}」完成配對", host = p.origin_host)),
     });
 }
 
@@ -613,19 +613,19 @@ pub(crate) fn finish_with_code(
     )
     .map_err(|e| {
         tr!(
-            "主機 '{host}' 已儲存配對金鑰，但本機儲存失敗：{e}。請於該主機撤銷此金鑰，或排除問題後重新配對",
+            "主機「{host}」已儲存配對金鑰，但本機儲存失敗：{e}。請於該主機撤銷此金鑰，或排除問題後重新配對",
             host = session.name,
             e = e
         )
     })?;
     let message = if full_control {
         tr!(
-            "已與主機 '{host}' 完成配對，取得完整控制權",
+            "已與主機「{host}」完成配對，取得完整控制權",
             host = session.name
         )
     } else {
         tr!(
-            "已與主機 '{host}' 完成配對，金鑰僅供跨主機轉送使用",
+            "已與主機「{host}」完成配對，金鑰僅供跨主機轉送使用",
             host = session.name
         )
     };

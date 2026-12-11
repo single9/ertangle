@@ -62,20 +62,20 @@ impl std::fmt::Display for XHostError {
                 f,
                 "{}",
                 tr!(
-                    "跨主機位址格式錯誤: '{a}' (應為 project@host:target)",
+                    "跨主機位址格式錯誤：「{a}」 (應為 project@host:target)",
                     a = a
                 )
             ),
             Self::UnknownHost(h) => write!(
                 f,
                 "{}",
-                tr!("未登記的主機: '{h}' (請先於 :remotes 登記)", h = h)
+                tr!("未登記的主機：「{h}」 (請先於 :remotes 登記)", h = h)
             ),
             Self::NoMapping { project, host } => write!(
                 f,
                 "{}",
                 tr!(
-                    "專案 '{p}' 未設定主機 '{h}' 的對應路徑 (請於發送端 config.toml 設定 [cross_host.project_map]，或於接收端將專案加入 [cross_host].allow_projects)",
+                    "專案「{p}」未設定主機「{h}」的對應路徑 (請於發送端 config.toml 設定 [cross_host.project_map]，或於接收端將專案加入 [cross_host].allow_projects)",
                     p = project,
                     h = host
                 )
@@ -84,7 +84,7 @@ impl std::fmt::Display for XHostError {
                 f,
                 "{}",
                 tr!(
-                    "專案 '{p}' 未開放接收跨主機訊息 (請於接收端 config.toml 設定 [cross_host].allow_projects)",
+                    "專案「{p}」未開放接收跨主機訊息 (請於接收端 config.toml 設定 [cross_host].allow_projects)",
                     p = p
                 )
             ),
@@ -101,7 +101,7 @@ impl std::fmt::Display for XHostError {
                         f,
                         "{}",
                         tr!(
-                            "接收端找不到符合 '{name}' 的開放專案；已開放專案：{list}。請指定上述專案名稱，或於發送端 config.toml 設定 [cross_host.project_map]",
+                            "接收端找不到符合「{name}」的開放專案；已開放專案：{list}。請指定上述專案名稱，或於發送端 config.toml 設定 [cross_host.project_map]",
                             name = name,
                             list = list
                         )
@@ -124,7 +124,7 @@ impl std::fmt::Display for XHostError {
                         f,
                         "{}",
                         tr!(
-                            "專案名稱 '{name}' 在接收端對應到多個開放專案：{list}。請於發送端 config.toml 的 [cross_host.project_map] 設定明確路徑",
+                            "專案名稱「{name}」在接收端對應到多個開放專案：{list}。請於發送端 config.toml 的 [cross_host.project_map] 設定明確路徑",
                             name = name,
                             list = list
                         )
@@ -650,7 +650,7 @@ impl Shared {
                 Err((
                     "rate_limit",
                     tr!(
-                        "跨主機訊息速率超過上限 (主機 '{h}'，每分鐘 {n} 則)",
+                        "跨主機訊息速率超過上限 (主機「{h}」，每分鐘 {n} 則)",
                         h = addr.host,
                         n = cfg.cross_host.rate_limit_per_min()
                     ),
@@ -847,7 +847,7 @@ impl Shared {
                 return Err((
                     "rate_limit",
                     tr!(
-                        "跨主機訊息速率超過上限 (來源 '{h}'，每分鐘 {n} 則)",
+                        "跨主機訊息速率超過上限 (來源「{h}」，每分鐘 {n} 則)",
                         h = m.origin_host,
                         n = cfg.cross_host.rate_limit_per_min()
                     ),
@@ -907,7 +907,7 @@ pub(crate) fn verify_relay_origin(
             return Err((
                 "origin_mismatch",
                 tr!(
-                    "來源主機不符：連線認證為 '{auth}'，但請求宣稱來自 '{origin}'",
+                    "來源主機不符：連線認證為「{auth}」，但請求宣稱來自「{origin}」",
                     auth = auth_host,
                     origin = origin_host
                 ),
@@ -920,7 +920,7 @@ pub(crate) fn verify_relay_origin(
         if !still_valid {
             return Err((
                 "revoked",
-                tr!("來源主機 '{h}' 的金鑰已撤銷或移除", h = auth_host),
+                tr!("來源主機「{h}」的金鑰已撤銷或移除", h = auth_host),
             ));
         }
         return Ok(());
@@ -929,14 +929,14 @@ pub(crate) fn verify_relay_origin(
         if peer.revoked {
             return Err((
                 "revoked",
-                tr!("來源主機 '{h}' 的金鑰已撤銷", h = origin_host),
+                tr!("來源主機「{h}」的金鑰已撤銷", h = origin_host),
             ));
         }
         if peer.resolve_token().is_some() {
             return Err((
                 "origin_mismatch",
                 tr!(
-                    "來源主機 '{h}' 已設定獨立金鑰，不允許使用共享 token 冒名轉送",
+                    "來源主機「{h}」已設定獨立金鑰，不允許使用共享 token 冒名轉送",
                     h = origin_host
                 ),
             ));
@@ -1135,7 +1135,7 @@ mod tests {
     #[test]
     fn old_receiver_rejection_helper_matches_only_empty_project_allowlist_error() {
         assert!(is_old_receiver_rejection(
-            "主機 'gpu' 拒絕: 專案 '' 未開放接收跨主機訊息 ([cross_host].allow_projects)"
+            "主機 'gpu' 拒絕：專案 '' 未開放接收跨主機訊息 ([cross_host].allow_projects)"
         ));
         assert!(is_old_receiver_rejection(
             "Host 'gpu' rejected: Project '' is not allowlisted ([cross_host].allow_projects)"

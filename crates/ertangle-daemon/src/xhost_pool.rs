@@ -265,7 +265,7 @@ impl HostConn {
             Ok(v) => v,
             Err(RecvTimeoutError::Timeout) => {
                 lock(&inner.link).pending.remove(&req_id);
-                Err(tr!("主機 '{h}' 未在時限內回覆 (timed_out)", h = inner.host))
+                Err(tr!("主機「{h}」未在時限內回覆 (timed_out)", h = inner.host))
             }
             Err(RecvTimeoutError::Disconnected) => Err(inner.offline(&"link closed")),
         }
@@ -275,7 +275,7 @@ impl HostConn {
 impl Inner {
     fn offline(&self, e: &dyn std::fmt::Display) -> String {
         tr!(
-            "主機 '{h}' 無法連線，訊息未送達 (不排隊、不重試): {e}",
+            "主機「{h}」無法連線，訊息未送達 (不排隊、不重試): {e}",
             h = self.host,
             e = e
         )
@@ -283,7 +283,7 @@ impl Inner {
 
     fn dropped(&self, reason: &str) -> String {
         tr!(
-            "主機 '{h}' 已斷線 (timed_out，不自動重試): {r}",
+            "主機「{h}」已斷線 (timed_out，不自動重試): {r}",
             h = self.host,
             r = reason
         )
@@ -524,7 +524,7 @@ impl Inner {
                             Ok(message)
                         } else {
                             Err(tr!(
-                                "主機 '{h}' 拒絕: {m}",
+                                "主機「{h}」拒絕：{m}",
                                 h = self.host,
                                 m = message.unwrap_or_default()
                             ))
@@ -540,7 +540,7 @@ impl Inner {
                 Ok(())
             }
             Ok(Frame::Error { message }) => {
-                Err(tr!("主機 '{h}' 拒絕: {m}", h = self.host, m = message))
+                Err(tr!("主機「{h}」拒絕：{m}", h = self.host, m = message))
             }
             _ => Ok(()),
         }
