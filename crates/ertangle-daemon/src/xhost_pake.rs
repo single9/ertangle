@@ -91,23 +91,12 @@ fn tag_mac(key: &[u8], pair_id: &str, msg_a: &[u8], msg_b: &[u8]) -> Option<Hmac
     Some(mac)
 }
 
-pub(crate) fn confirm_tag(
-    key: &[u8],
-    pair_id: &str,
-    msg_a: &[u8],
-    msg_b: &[u8],
-) -> Option<String> {
+pub(crate) fn confirm_tag(key: &[u8], pair_id: &str, msg_a: &[u8], msg_b: &[u8]) -> Option<String> {
     tag_mac(key, pair_id, msg_a, msg_b).map(|m| b64(&m.finalize().into_bytes()))
 }
 
 /// Constant-time check of a peer's confirmation tag.
-pub(crate) fn verify_tag(
-    key: &[u8],
-    pair_id: &str,
-    msg_a: &[u8],
-    msg_b: &[u8],
-    tag: &str,
-) -> bool {
+pub(crate) fn verify_tag(key: &[u8], pair_id: &str, msg_a: &[u8], msg_b: &[u8], tag: &str) -> bool {
     match (tag_mac(key, pair_id, msg_a, msg_b), unb64(tag)) {
         (Some(mac), Some(tag)) => mac.verify_slice(&tag).is_ok(),
         _ => false,

@@ -359,7 +359,7 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
         "interactive",
         ertangle_core::tr_noop!("[命令]  同 :shell：暫停 TUI 執行前景互動式命令 (僅限本機)"),
     ),
-    ("remotes", ertangle_core::tr_noop!("[<名稱> <host:port> [token]] [--save]  開啟遠端主機面板；帶參數則直接新增並連線 (預設僅本次執行)")),
+    ("remotes", ertangle_core::tr_noop!("[<名稱> <host:port> [token]] [--save]  開啟遠端主機面板；帶 token 直接新增並連線，省略 token 則以配對碼配對")),
     (
         "xhost",
         ertangle_core::tr_noop!("[status|pair|allow|deny|spawn|perm|trust]  跨主機配對與遠端 spawn 設定；不帶參數開設定面板"),

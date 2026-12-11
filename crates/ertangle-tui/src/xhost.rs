@@ -21,6 +21,8 @@ pub(crate) struct XHostUi {
     announce: bool,
     /// Host we asked to pair with, waiting for its `pair_id`.
     pairing: Option<String>,
+    /// `(name, host:port)` of a PAKE pairing (T162) still to be sent to the local daemon.
+    pub begin: Option<(String, String)>,
     /// Pairing waiting for the input box to become free.
     ready: Option<PairPrompt>,
     /// Pairing whose code is being typed (`Mode::PairCode`).
@@ -142,6 +144,7 @@ pub(crate) fn run_command(
                 host: host.clone(),
                 pair_id: None,
                 code: None,
+                addr: None,
             })?;
             app.status = tr!("正在向主機 '{host}' 發起配對…", host = host);
             app.xhost.pairing = Some(host);
@@ -267,13 +270,33 @@ pub(crate) fn submit_code(
         host: prompt.host,
         pair_id: Some(prompt.pair_id),
         code: Some(code.to_string()),
+        addr: None,
     })?;
     app.status = tr!("已送出配對碼");
     Ok(())
 }
 
-/// Send the pending `Status` request, if any. Failures are shown on the status line.
+/// Queue PAKE pairing with the daemon at `addr`, saved as `name` (T162).
+pub(crate) fn start_address_pairing(app: &mut App, name: &str, addr: &str) {
+    app.status = tr!("正在向主機 '{host}' 發起配對…", host = name);
+    app.xhost.pairing = Some(name.to_string());
+    app.xhost.begin = Some((name.to_string(), addr.to_string()));
+}
+
+/// Send the pending pairing and `Status` requests, if any. Failures are shown on the status line.
 pub(crate) fn flush_refresh(app: &mut App, writer: &mut HostRouter) {
+    if let Some((host, addr)) = app.xhost.begin.take() {
+        let req = Request::XHostPair {
+            host,
+            pair_id: None,
+            code: None,
+            addr: Some(addr),
+        };
+        if let Err(e) = writer.send(&req) {
+            app.xhost.pairing = None;
+            app.status = tr!("發起配對失敗：{e}", e = e);
+        }
+    }
     if std::mem::take(&mut app.xhost.refresh) {
         if let Err(e) = config(writer, XHostConfigOp::Status) {
             app.status = tr!("讀取跨主機設定失敗：{e}", e = e);

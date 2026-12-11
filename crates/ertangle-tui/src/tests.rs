@@ -13116,3 +13116,35 @@ fn session_less_pairing_questions_render() {
         assert!(text.contains(&q.question), "{text}");
     }
 }
+
+#[test]
+fn remotes_command_without_token_starts_pairing() {
+    use std::io::BufRead;
+    let mut app = two_host_app();
+    let (mut w, peer) = pair_writer();
+    crate::commands::execute_command(&mut app, &mut w, "remotes box noport").unwrap();
+    assert!(app.xhost.begin.is_none(), "invalid address is refused");
+    assert!(app.mode == crate::app::Mode::Remotes, "the form stays open");
+    app.mode = crate::app::Mode::Normal;
+    app.remotes_panel = None;
+
+    crate::commands::execute_command(&mut app, &mut w, "remotes box 10.0.0.9:7420").unwrap();
+    assert!(
+        app.host_requests.is_empty(),
+        "nothing connects before pairing"
+    );
+    assert!(app.mode == crate::app::Mode::Normal);
+    crate::xhost::flush_refresh(&mut app, &mut w);
+    let mut line = String::new();
+    std::io::BufReader::new(peer).read_line(&mut line).unwrap();
+    assert!(matches!(
+        ertangle_protocol::decode_line(line.trim()).unwrap(),
+        ertangle_protocol::Request::XHostPair { host, addr: Some(addr), code: None, .. }
+            if host == "box" && addr == "10.0.0.9:7420"
+    ));
+
+    // The reply opens the same code box as T161 pairing.
+    crate::xhost::on_pair(&mut app, true, Some("pair_1".into()), None);
+    crate::xhost::auto_open_pair_prompt(&mut app);
+    assert!(app.mode == crate::app::Mode::PairCode);
+}

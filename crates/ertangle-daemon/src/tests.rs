@@ -12178,3 +12178,504 @@ fn xhost_old_receiver_rejection_reports_no_mapping_with_upgrade_hint() {
     assert!(message.contains("project_map"), "{message}");
     assert!(message.contains("版本過舊"), "{message}");
 }
+
+// -----------------------------------------------------------------------
+// PAKE cross-host pairing (T162)
+// -----------------------------------------------------------------------
+
+struct PakeEnv {
+    a: Arc<Shared>,
+    b: Arc<Shared>,
+    a_cfg: PathBuf,
+    b_cfg: PathBuf,
+    addr: String,
+}
+
+/// Two daemons persisting to real config files; B listens on loopback with auth required.
+fn pake_env(b_extra: &str) -> PakeEnv {
+    let dir = ertangle_test_support::temp_dir("ertangle-pake");
+    let daemon = |name: &str, host: &str, extra: &str| {
+        let sh = test_shared();
+        let cfg = dir.join(name).join("config.toml");
+        fs::create_dir_all(dir.join(name)).unwrap();
+        fs::write(
+            &cfg,
+            format!("[cross_host]\nhost_name = \"{host}\"\n{extra}"),
+        )
+        .unwrap();
+        {
+            let mut rt = sh.xhost.lock().unwrap();
+            rt.config_path = Some(cfg.clone());
+            rt.trust_path = Some(dir.join(name).join("trusted.json"));
+        }
+        (sh, cfg)
+    };
+    let (a, a_cfg) = daemon("a", "laptop", "");
+    let (b, b_cfg) = daemon("b", "gpu", b_extra);
+    *b.auth_token.lock().unwrap() = Some("tok".into());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let rs = b.clone();
+    std::thread::spawn(move || {
+        for s in listener.incoming().flatten() {
+            let sh = rs.clone();
+            std::thread::spawn(move || {
+                let _ = handle_conn(sh, ConnStream::Tcp(s), true);
+            });
+        }
+    });
+    PakeEnv {
+        a,
+        b,
+        a_cfg,
+        b_cfg,
+        addr,
+    }
+}
+
+fn pake_local(
+    a: &Arc<Shared>,
+    pair_id: Option<&str>,
+    code: Option<&str>,
+    addr: Option<&str>,
+) -> Frame {
+    let (tx, rx) = client_channel(None);
+    a.handle(
+        &tx,
+        Request::XHostPair {
+            host: "gpu".into(),
+            pair_id: pair_id.map(Into::into),
+            code: code.map(Into::into),
+            addr: addr.map(Into::into),
+        },
+    );
+    rx.rx
+        .recv_timeout(Duration::from_secs(20))
+        .expect("pair reply")
+}
+
+fn pake_begin(env: &PakeEnv) -> String {
+    match pake_local(&env.a, None, None, Some(&env.addr)) {
+        Frame::XHostPair {
+            ok: true,
+            pair_id: Some(id),
+            ..
+        } => id,
+        other => panic!("expected begin reply, got {other:?}"),
+    }
+}
+
+fn pake_code(env: &PakeEnv) -> String {
+    let rt = env.b.xhost.lock().unwrap();
+    rt.pending_pake
+        .as_ref()
+        .expect("pending pairing")
+        .code
+        .clone()
+}
+
+/// Submits `code` and returns `(ok, message)`.
+fn pake_submit(env: &PakeEnv, pair_id: &str, code: &str) -> (bool, String) {
+    match pake_local(&env.a, Some(pair_id), Some(code), None) {
+        Frame::XHostPair { ok, message, .. } => (ok, message.unwrap_or_default()),
+        other => panic!("expected submit reply, got {other:?}"),
+    }
+}
+
+fn pake_error(frame: Frame) -> String {
+    match frame {
+        Frame::Error { message } => message,
+        other => panic!("expected error, got {other:?}"),
+    }
+}
+
+fn a_token(env: &PakeEnv) -> Option<String> {
+    Config::load_file(&env.a_cfg)
+        .remotes
+        .get("gpu")
+        .and_then(|r| r.resolve_token())
+}
+
+fn assert_nothing_written(env: &PakeEnv) {
+    assert!(Config::load_file(&env.a_cfg).remotes.is_empty());
+    assert!(Config::load_file(&env.b_cfg).cross_host.peers.is_empty());
+    assert!(!env.a_cfg.parent().unwrap().join("tokens").exists());
+    assert!(!env.b_cfg.parent().unwrap().join("tokens").exists());
+    assert!(!crate::xhost_spawn::is_host_trusted(&env.b, "laptop"));
+}
+
+fn last_reason(sh: &Arc<Shared>, op: &str) -> String {
+    xaudits_op(sh, op)
+        .last()
+        .and_then(|a| a.reason.clone())
+        .unwrap_or_default()
+}
+
+/// A bare unauthenticated connection to B.
+struct RawPeer {
+    w: std::net::TcpStream,
+    r: BufReader<std::net::TcpStream>,
+}
+
+impl RawPeer {
+    fn connect(env: &PakeEnv) -> Self {
+        let w = std::net::TcpStream::connect(&env.addr).unwrap();
+        w.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let r = BufReader::new(w.try_clone().unwrap());
+        Self { w, r }
+    }
+
+    /// Sends `req` and returns the reply, or `None` if B closed the connection.
+    fn call(&mut self, req: &Request) -> Option<Frame> {
+        self.w
+            .write_all(ertangle_protocol::encode_line(req).unwrap().as_bytes())
+            .unwrap();
+        let mut line = String::new();
+        if self.r.read_line(&mut line).unwrap_or(0) == 0 {
+            return None;
+        }
+        Some(ertangle_protocol::decode_line(line.trim()).unwrap())
+    }
+
+    fn init(&mut self, host: &str) -> Option<Frame> {
+        self.call(&Request::PairInit {
+            origin_host: host.into(),
+        })
+    }
+
+    /// Runs the sender's half correctly, letting `tamper` alter message and tag before sending.
+    fn confirm(
+        &mut self,
+        challenge: Frame,
+        code: &str,
+        tamper: impl FnOnce(&mut Vec<u8>, &mut String),
+    ) -> Option<Frame> {
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let Frame::PairChallenge {
+            pair_id,
+            host_name,
+            spake_msg,
+            ..
+        } = challenge
+        else {
+            panic!("expected PairChallenge, got {challenge:?}");
+        };
+        let msg_b = b64.decode(spake_msg).unwrap();
+        let (spake, mut msg_a) = spake2::Spake2::<spake2::Ed25519Group>::start_a(
+            &spake2::Password::new(code.as_bytes()),
+            &spake2::Identity::new(b"laptop"),
+            &spake2::Identity::new(host_name.as_bytes()),
+        );
+        let key = spake.finish(&msg_b).unwrap();
+        let keys = crate::xhost_pake::derive_keys(&key, "laptop", &host_name).unwrap();
+        let mut tag =
+            crate::xhost_pake::confirm_tag(&keys.confirm_a, &pair_id, &msg_a, &msg_b).unwrap();
+        tamper(&mut msg_a, &mut tag);
+        self.call(&Request::PairConfirm {
+            pair_id,
+            spake_msg: b64.encode(msg_a),
+            confirm_tag: tag,
+        })
+    }
+}
+
+fn refused(frame: Option<Frame>) -> bool {
+    matches!(frame, Some(Frame::PairResult { ok: false, .. }))
+}
+
+fn wait_slot_free(env: &PakeEnv) {
+    for _ in 0..200 {
+        if env.b.xhost.lock().unwrap().pending_pake.is_none() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("pending pairing was not released");
+}
+
+#[test]
+fn pake_pairing_persists_a_per_host_token_on_both_sides() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = pake_env("");
+    let pair_id = pake_begin(&env);
+    let code = pake_code(&env);
+    let (q_id, q) = wait_question_for(&env.b, "xhost-pair");
+    assert!(q.question.contains(&code), "{q:?}");
+    let (ok, message) = pake_submit(&env, &pair_id, &code);
+    assert!(ok, "{message}");
+
+    let token = a_token(&env).expect("A token");
+    let a = Config::load_file(&env.a_cfg);
+    let remote = &a.remotes["gpu"];
+    assert_eq!(remote.addr, env.addr);
+    assert!(!remote.auto_connect);
+    assert!(remote.token.is_none());
+    let b = Config::load_file(&env.b_cfg);
+    let peer = &b.cross_host.peers["laptop"];
+    assert_eq!(peer.resolve_token().as_deref(), Some(token.as_str()));
+    for file in [&remote.token_file, &peer.token_file] {
+        let path = file.as_deref().unwrap();
+        let mode = fs::metadata(path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{path}");
+    }
+    assert!(!fs::read_to_string(&env.a_cfg).unwrap().contains(&token));
+    assert!(!fs::read_to_string(&env.b_cfg).unwrap().contains(&token));
+    assert!(crate::xhost_spawn::is_host_trusted(&env.b, "laptop"));
+    assert!(!env
+        .b
+        .inner
+        .lock()
+        .unwrap()
+        .state
+        .pending_questions
+        .contains_key(&q_id));
+    for op in ["pair_init", "pair_ok"] {
+        assert_eq!(xaudits_op(&env.b, op).len(), 1, "{op}");
+    }
+
+    // The next connection authenticates through T157; the shared token still works.
+    assert!(matches!(
+        env.b.authenticate_hello(Some(&token)),
+        crate::AuthResult::PeerToken(h) if h == "laptop"
+    ));
+    assert!(matches!(
+        env.b.authenticate_hello(Some("tok")),
+        crate::AuthResult::SharedToken
+    ));
+
+    // Re-pairing replaces the per-host token.
+    let pair_id = pake_begin(&env);
+    let (ok, message) = pake_submit(&env, &pair_id, &pake_code(&env));
+    assert!(ok, "{message}");
+    assert_ne!(a_token(&env).unwrap(), token);
+    assert!(matches!(
+        env.b.authenticate_hello(Some(&token)),
+        crate::AuthResult::Rejected { .. }
+    ));
+}
+
+#[test]
+fn pake_wrong_code_invalidates_and_writes_nothing() {
+    let env = pake_env("");
+    let pair_id = pake_begin(&env);
+    let code = pake_code(&env);
+    let (ok, _) = pake_submit(&env, &pair_id, &wrong_code(&code));
+    assert!(!ok);
+    assert_nothing_written(&env);
+    assert!(env.b.xhost.lock().unwrap().pending_pake.is_none());
+    assert_eq!(last_reason(&env.b, "pair_failed"), "invalid_code");
+    // The session is spent: even the right code no longer works.
+    assert!(matches!(
+        pake_local(&env.a, Some(&pair_id), Some(&code), None),
+        Frame::Error { .. } | Frame::XHostPair { ok: false, .. }
+    ));
+    assert_nothing_written(&env);
+}
+
+#[test]
+fn pake_tampered_message_or_tag_persists_nothing() {
+    type Tamper = fn(&mut Vec<u8>, &mut String);
+    let cases: [Tamper; 3] = [
+        |msg, _| msg[5] ^= 1,
+        |msg, _| msg.truncate(4),
+        |_, tag| *tag = "AAAA".into(),
+    ];
+    let env = pake_env("");
+    for tamper in cases {
+        let mut peer = RawPeer::connect(&env);
+        let challenge = peer.init("laptop").unwrap();
+        let code = pake_code(&env);
+        assert!(refused(peer.confirm(challenge, &code, tamper)));
+        assert!(env.b.xhost.lock().unwrap().pending_pake.is_none());
+        assert_nothing_written(&env);
+    }
+}
+
+#[test]
+fn pake_expired_code_is_rejected_and_audited() {
+    let env = pake_env("");
+    let pair_id = pake_begin(&env);
+    let code = pake_code(&env);
+    env.b.xhost.lock().unwrap().clock_ms =
+        Some(ertangle_core::now_millis().saturating_add(120_000));
+    let (ok, _) = pake_submit(&env, &pair_id, &code);
+    assert!(!ok);
+    assert_eq!(last_reason(&env.b, "pair_expired"), "expired");
+    assert_nothing_written(&env);
+}
+
+#[test]
+fn pake_allows_one_pending_pairing_and_frees_it_on_disconnect() {
+    let env = pake_env("");
+    let mut first = RawPeer::connect(&env);
+    assert!(matches!(
+        first.init("laptop"),
+        Some(Frame::PairChallenge { .. })
+    ));
+    let mut second = RawPeer::connect(&env);
+    assert!(refused(second.init("other")));
+    assert_eq!(last_reason(&env.b, "pair_rate_limited"), "pending");
+
+    drop(first);
+    wait_slot_free(&env);
+    assert_eq!(last_reason(&env.b, "pair_failed"), "aborted");
+}
+
+#[test]
+fn pake_rate_limits_each_source_ip() {
+    let env = pake_env("");
+    for _ in 0..crate::xhost_pake::PAIR_INITS_PER_IP {
+        let mut peer = RawPeer::connect(&env);
+        assert!(matches!(
+            peer.init("laptop"),
+            Some(Frame::PairChallenge { .. })
+        ));
+        drop(peer);
+        wait_slot_free(&env);
+    }
+    assert!(refused(RawPeer::connect(&env).init("laptop")));
+    assert_eq!(last_reason(&env.b, "pair_rate_limited"), "per_ip");
+    // The budget returns once the window has passed.
+    env.b.xhost.lock().unwrap().clock_ms = Some(ertangle_core::now_millis().saturating_add(61_000));
+    assert!(matches!(
+        RawPeer::connect(&env).init("laptop"),
+        Some(Frame::PairChallenge { .. })
+    ));
+}
+
+#[test]
+fn pake_init_is_refused_when_disabled_revoked_or_malformed() {
+    let env = pake_env("allow_unauthenticated_pairing = false\n");
+    let error = pake_error(pake_local(&env.a, None, None, Some(&env.addr)));
+    assert!(error.contains("停用"), "{error}");
+    assert_eq!(last_reason(&env.b, "pair_failed"), "disabled");
+    assert!(env.b.xhost.lock().unwrap().pending_pake.is_none());
+
+    let env = pake_env("[cross_host.peers.laptop]\nrevoked = true\n");
+    assert!(refused(RawPeer::connect(&env).init("laptop")));
+    assert_eq!(last_reason(&env.b, "pair_failed"), "revoked");
+    assert!(refused(RawPeer::connect(&env).init("../evil")));
+    assert_eq!(last_reason(&env.b, "pair_failed"), "invalid_host");
+}
+
+#[test]
+fn pake_unauthenticated_connections_can_do_nothing_else() {
+    let env = pake_env("");
+    // Anything but Hello / PairInit / PairConfirm closes the connection, even mid-pairing.
+    let mut peer = RawPeer::connect(&env);
+    peer.init("laptop").unwrap();
+    assert!(matches!(
+        peer.call(&Request::Snapshot),
+        Some(Frame::Error { .. })
+    ));
+    assert!(peer.call(&Request::Snapshot).is_none());
+    wait_slot_free(&env);
+
+    // A pairing can only be confirmed by the connection that started it.
+    let mut owner = RawPeer::connect(&env);
+    let challenge = owner.init("laptop").unwrap();
+    let Frame::PairChallenge { pair_id, .. } = &challenge else {
+        panic!("expected PairChallenge, got {challenge:?}");
+    };
+    let mut thief = RawPeer::connect(&env);
+    assert!(refused(thief.call(&Request::PairConfirm {
+        pair_id: pair_id.clone(),
+        spake_msg: String::new(),
+        confirm_tag: String::new(),
+    })));
+    let code = pake_code(&env);
+    assert!(matches!(
+        owner.confirm(challenge, &code, |_, _| {}),
+        Some(Frame::PairResult { ok: true, .. })
+    ));
+
+    // An already authenticated client gets an error instead of a code.
+    let (tx, rx) = client_channel(None);
+    env.b.handle(
+        &tx,
+        Request::PairInit {
+            origin_host: "laptop".into(),
+        },
+    );
+    assert!(matches!(rx.rx.try_recv(), Ok(Frame::Error { .. })));
+}
+
+#[test]
+fn pake_sender_rejects_a_forged_receiver_tag() {
+    let env = pake_env("");
+    // A fake receiver that knows no code and answers with a made-up confirmation tag.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        let mut r = BufReader::new(s.try_clone().unwrap());
+        let (_, msg_b) = spake2::Spake2::<spake2::Ed25519Group>::start_b(
+            &spake2::Password::new(b"123456"),
+            &spake2::Identity::new(b"laptop"),
+            &spake2::Identity::new(b"gpu"),
+        );
+        use base64::Engine;
+        let replies = [
+            Frame::PairChallenge {
+                pair_id: "p".into(),
+                host_name: "gpu".into(),
+                spake_msg: base64::engine::general_purpose::STANDARD.encode(msg_b),
+                expires_in_secs: 60,
+            },
+            Frame::PairResult {
+                ok: true,
+                confirm_tag: Some("AAAA".into()),
+                message: None,
+            },
+        ];
+        for reply in replies {
+            let mut line = String::new();
+            r.read_line(&mut line).unwrap();
+            s.write_all(ertangle_protocol::encode_line(&reply).unwrap().as_bytes())
+                .unwrap();
+        }
+    });
+    let frame = pake_local(&env.a, None, None, Some(&addr));
+    assert!(matches!(frame, Frame::XHostPair { ok: true, .. }));
+    let (ok, message) = pake_submit(&env, "p", "123456");
+    assert!(!ok, "{message}");
+    assert_nothing_written(&env);
+}
+
+#[test]
+fn pake_persist_failures_are_reported() {
+    // B cannot persist: A writes nothing.
+    let env = pake_env("");
+    let pair_id = pake_begin(&env);
+    let code = pake_code(&env);
+    fs::write(env.b_cfg.parent().unwrap().join("tokens"), "not a dir").unwrap();
+    let (ok, _) = pake_submit(&env, &pair_id, &code);
+    assert!(!ok);
+    assert_eq!(last_reason(&env.b, "pair_failed"), "persist_failed");
+    assert!(a_token(&env).is_none());
+
+    // A cannot persist after B did: A says so, B can revoke.
+    let env = pake_env("");
+    let pair_id = pake_begin(&env);
+    let code = pake_code(&env);
+    fs::write(env.a_cfg.parent().unwrap().join("tokens"), "not a dir").unwrap();
+    let (ok, message) = pake_submit(&env, &pair_id, &code);
+    assert!(!ok);
+    assert!(message.contains("撤銷"), "{message}");
+    assert!(Config::load_file(&env.a_cfg).remotes.is_empty());
+    assert!(Config::load_file(&env.b_cfg)
+        .cross_host
+        .peers
+        .contains_key("laptop"));
+    assert!(Config::set_cross_host_peer_revoked(&env.b_cfg, "laptop", true).unwrap());
+}
+
+#[test]
+fn pake_sender_reports_bad_address_and_unreachable_host() {
+    let env = pake_env("");
+    for addr in ["noport", "127.0.0.1:1"] {
+        pake_error(pake_local(&env.a, None, None, Some(addr)));
+    }
+    assert_eq!(xaudits_op(&env.a, "pair_failed").len(), 2);
+}

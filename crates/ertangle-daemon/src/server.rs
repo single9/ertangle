@@ -125,12 +125,8 @@ pub(crate) fn handle_conn(
                         let Some(ip) = ip.filter(|_| pairing.pair_id.is_none()) else {
                             break;
                         };
-                        pairing.pair_id = crate::xhost_pake::handle_pair_init(
-                            &shared,
-                            &tx,
-                            ip,
-                            origin_host,
-                        );
+                        pairing.pair_id =
+                            crate::xhost_pake::handle_pair_init(&shared, &tx, ip, origin_host);
                         if pairing.pair_id.is_none() {
                             break;
                         }

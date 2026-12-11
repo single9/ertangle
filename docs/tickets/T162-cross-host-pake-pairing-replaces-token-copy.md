@@ -1,6 +1,6 @@
 # T162: Replace manual remote token copy with PAKE-based pairing
 
-Status: ready-for-agent
+Status: done
 
 Priority: P3 / Scope: ertangle-daemon (server auth, xhost, xhost_spawn, config), ertangle-protocol, ertangle-tui (`:remotes`, `:xhost`), CLI (`src/cmd/xhost.rs`), Web UI (code display only) / Depends on: T157, T161
 
@@ -31,6 +31,11 @@ Adding a remote host requires copying the receiver's `remote.token` (`<state>/re
 - **Atomicity.** Nothing is written on either side unless key confirmation succeeds on both. If A fails to persist after B persisted, A reports it and the user can revoke on B; test this path.
 - **Coexistence.** Existing token-only peers and the shared `remote.token` keep working; no forced migration. Re-pairing an existing host replaces its per-host token. Deprecating the shared token is a later decision.
 - **Not done here:** encrypting the transport or removing the clear-text token from `Hello` (T163).
+
+- **`spake2` check (2026-12-11):** use `0.4.0` (latest stable; `0.5.0-pre.0` is a prerelease on release-candidate dependencies). Maintained (RustCrypto/PAKEs, `spake2` commits through 2026-11); no RustSec advisory found (no `crates/spake2` entry in `advisory-db`; `cargo audit` not installed). Upstream states it has **never had an independent security audit**.
+- **Wire format as built:** the code is unknown to A when it sends `PairInit`, so A's SPAKE2 message travels in `PairConfirm`: `PairInit { origin_host }` -> `PairChallenge { pair_id, host_name, spake_msg, expires_in_secs }` -> `PairConfirm { pair_id, spake_msg, confirm_tag }` -> `PairResult`. The local request is `XHostPair { addr }` and reuses the T161 code entry.
+- **Per-pair tokens are relay-only (T157).** A paired `[remotes.<name>]` entry serves cross-host messaging, spawn and transfer; it cannot drive the host from the TUI, so it is saved with `auto_connect = false`. Full remote control still needs the shared token.
+- **Other choices:** a revoked peer cannot re-pair until the user lifts the revocation; B persists before A has verified B's tag (two messages cannot make both writes atomic).
 
 ## Implementation
 

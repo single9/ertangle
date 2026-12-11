@@ -1532,6 +1532,7 @@ mod tests {
             host,
             pair_id,
             code,
+            ..
         } = back
         else {
             panic!("expected XHostPair");
@@ -1687,5 +1688,4 @@ mod tests {
             Request::XHostPair { addr: None, .. }
         ));
     }
-
 }

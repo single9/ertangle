@@ -79,6 +79,7 @@ pub(super) const HELP_STRINGS: &[&str] = &[
     ertangle_core::tr_noop!("將指定 session 的 worktree 合併回主分支 (M3)"),
     ertangle_core::tr_noop!("專案路徑 (預設為目前目錄的 git 根目錄)"),
     ertangle_core::tr_noop!("對指定 session 的程式碼留下審查註解並送回該 agent (M3)"),
+    ertangle_core::tr_noop!("對端位址 host:port；提供時以配對碼建立金鑰，不需複製 token"),
     ertangle_core::tr_noop!("對象 session id 或標籤"),
     ertangle_core::tr_noop!("工作目錄 (預設為目前目錄)"),
     ertangle_core::tr_noop!("廣播給所有 session"),

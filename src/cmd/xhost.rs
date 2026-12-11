@@ -14,7 +14,7 @@ use crate::{OnOff, PermArg, XhostAction};
 pub(crate) fn cmd_xhost(action: XhostAction) -> Result<()> {
     match action {
         XhostAction::Status => print_config(XHostConfigOp::Status),
-        XhostAction::Pair { host } => cmd_pair(host),
+        XhostAction::Pair { host, addr } => cmd_pair(host, addr),
         XhostAction::Allow { path, spawn } => {
             let path = project_path(path)?;
             let ops = allow_ops(path, spawn);
@@ -116,12 +116,18 @@ fn git_toplevel(cwd: &Path) -> Option<PathBuf> {
     (!top.is_empty()).then(|| PathBuf::from(top))
 }
 
-fn pair_request(host: &str, pair_id: Option<String>, code: Option<String>) -> Result<Frame> {
+fn pair_request(
+    host: &str,
+    pair_id: Option<String>,
+    code: Option<String>,
+    addr: Option<String>,
+) -> Result<Frame> {
     let mut client = connect()?;
     client.send(&Request::XHostPair {
         host: host.to_string(),
         pair_id,
         code,
+        addr,
     })?;
     loop {
         match client.recv()? {
@@ -132,12 +138,12 @@ fn pair_request(host: &str, pair_id: Option<String>, code: Option<String>) -> Re
     }
 }
 
-fn cmd_pair(host: String) -> Result<()> {
+fn cmd_pair(host: String, addr: Option<String>) -> Result<()> {
     let Frame::XHostPair {
         ok,
         pair_id: Some(pair_id),
         message,
-    } = pair_request(&host, None, None)?
+    } = pair_request(&host, None, None, addr)?
     else {
         bail!("{}", tr!("配對失敗"));
     };
@@ -150,7 +156,8 @@ fn cmd_pair(host: String) -> Result<()> {
     print!("{}", tr!("配對碼 (6 位數)："));
     std::io::stdout().flush()?;
     let code = read_code(std::io::stdin().lock())?;
-    let Frame::XHostPair { ok, message, .. } = pair_request(&host, Some(pair_id), Some(code))?
+    let Frame::XHostPair { ok, message, .. } =
+        pair_request(&host, Some(pair_id), Some(code), None)?
     else {
         bail!("{}", tr!("配對失敗"));
     };

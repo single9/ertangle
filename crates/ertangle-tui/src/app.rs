@@ -2273,6 +2273,8 @@ impl App {
                 }
             }
             Frame::Messages { .. } | Frame::RelayAck { .. } => {}
+            // Only the unauthenticated connection a daemon opens for pairing sees these (T162).
+            Frame::PairChallenge { .. } | Frame::PairResult { .. } => {}
             Frame::XHostPair {
                 ok,
                 pair_id,

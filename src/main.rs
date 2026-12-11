@@ -626,6 +626,8 @@ pub(crate) enum XhostAction {
     Pair {
         /// 主機名稱
         host: String,
+        /// 對端位址 host:port；提供時以配對碼建立金鑰，不需複製 token
+        addr: Option<String>,
     },
     /// 允許遠端主機存取專案
     Allow {
@@ -1175,7 +1177,11 @@ mod xhost_cli_tests {
         assert!(matches!(parse(&["status"]), Ok(XhostAction::Status)));
         assert!(matches!(
             parse(&["pair", "gpu"]),
-            Ok(XhostAction::Pair { host }) if host == "gpu"
+            Ok(XhostAction::Pair { host, addr: None }) if host == "gpu"
+        ));
+        assert!(matches!(
+            parse(&["pair", "gpu", "10.0.0.9:7420"]),
+            Ok(XhostAction::Pair { addr: Some(a), .. }) if a == "10.0.0.9:7420"
         ));
         assert!(matches!(
             parse(&["allow", "--spawn"]),

@@ -612,9 +612,7 @@ pub(crate) fn handle_xhost_pair(
             }
         }
         (Some(code), Some(pair_id)) => {
-            if let Some(session) =
-                crate::xhost_pake::take_client_session(shared, pair_id, &host)
-            {
+            if let Some(session) = crate::xhost_pake::take_client_session(shared, pair_id, &host) {
                 return finish_pake_pairing(shared, reply, session, pair_id, code);
             }
         }

@@ -501,6 +501,10 @@ msgid "對指定 session 的程式碼留下審查註解並送回該 agent (M3)"
 msgstr "Leave a review comment on the given session's code and send it back to that agent (M3)"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "對端位址 host:port；提供時以配對碼建立金鑰，不需複製 token"
+msgstr "Peer address host:port; when given, a pairing code establishes the key, no token copying needed"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "對象 session id 或標籤"
 msgstr "Target session id or label"
 
@@ -1219,7 +1223,8 @@ msgstr "Trusted hosts:"
 msgid "無法取得目前目錄"
 msgstr "Cannot get the current directory"
 
-#: src/cmd/xhost.rs crates/ertangle-tui/src/xhost.rs
+#: src/cmd/xhost.rs crates/ertangle-daemon/src/xhost_pake.rs
+#: crates/ertangle-tui/src/xhost.rs
 msgid "配對失敗"
 msgstr "Pairing failed"
 
@@ -2448,6 +2453,10 @@ msgid "此連線不支援二進位區塊"
 msgstr "This connection does not support binary chunks"
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
+msgid "配對訊息僅限尚未認證的遠端連線"
+msgstr "Pairing messages are only accepted from unauthenticated remote connections"
+
+#: crates/ertangle-daemon/src/handlers/mod.rs
 msgid "Web 版已啟動：{url}"
 msgstr "Web version started: {url}"
 
@@ -2884,13 +2893,109 @@ msgstr "Origin host mismatch: connection authenticated as '{auth}', but request 
 msgid "來源主機 '{h}' 的金鑰已撤銷或移除"
 msgstr "Key for origin host '{h}' has been revoked or removed"
 
-#: crates/ertangle-daemon/src/xhost.rs
+#: crates/ertangle-daemon/src/xhost.rs crates/ertangle-daemon/src/xhost_pake.rs
 msgid "來源主機 '{h}' 的金鑰已撤銷"
 msgstr "Key for origin host '{h}' has been revoked"
 
 #: crates/ertangle-daemon/src/xhost.rs
 msgid "來源主機 '{h}' 已設定獨立金鑰，不允許使用共享 token 冒名轉送"
 msgstr "Origin host '{h}' requires its per-host key; shared token relay is not allowed"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "對端已停用配對功能"
+msgstr "Pairing is disabled on the peer"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "主機名稱格式不符"
+msgstr "Invalid host name"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "配對請求過於頻繁，請稍後再試"
+msgstr "Too many pairing requests, try again later"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "對端已有一個配對正在進行，請稍後再試"
+msgstr "Another pairing is already in progress on the peer, try again later"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "配對請求不存在或已失效，請重新發起配對"
+msgstr "Pairing request does not exist or has expired; start pairing again"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "配對訊息格式不符"
+msgstr "Malformed pairing message"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "配對碼錯誤，配對碼已失效，請重新發起配對"
+msgstr "Wrong pairing code; the code is now invalid, start pairing again"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "儲存已配對主機失敗：{e}"
+msgstr "Failed to save the paired host: {e}"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已配對"
+msgstr "Paired"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已與主機 '{host}' 完成配對"
+msgstr "Paired with host '{host}'"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/remotes.rs
+msgid "寫入 token 檔失敗：{e}"
+msgstr "Failed to write token file: {e}"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/commands.rs
+#: crates/ertangle-tui/src/remotes.rs crates/ertangle-tui/src/settings.rs
+msgid "寫入設定失敗：{e}"
+msgstr "Failed to write settings: {e}"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "傳送配對訊息失敗：{e}"
+msgstr "Failed to send the pairing message: {e}"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "讀取配對回覆失敗：{e}"
+msgstr "Failed to read the pairing reply: {e}"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "對端已關閉連線"
+msgstr "The peer closed the connection"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "配對回覆格式不符：{e}"
+msgstr "Malformed pairing reply: {e}"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "無法連線到 {addr}：{e}"
+msgstr "Cannot connect to {addr}: {e}"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "對端未回傳配對資訊"
+msgstr "Peer did not return pairing information"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "對端未回傳配對結果"
+msgstr "Peer did not return the pairing result"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "對端的配對確認碼不符，本機未儲存任何資料"
+msgstr "The peer's pairing confirmation does not match; nothing was saved locally"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "主機 '{host}' 已儲存配對金鑰，但本機儲存失敗：{e}。請於該主機撤銷此金鑰，或排除問題後重新配對"
+msgstr "Host '{host}' saved the pairing key but saving it locally failed: {e}. Revoke the key on that host, or fix the problem and pair again"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "已與主機 '{host}' 完成配對，金鑰僅供跨主機轉送使用"
+msgstr "Paired with host '{host}'; the key is only valid for cross-host relay"
 
 #: crates/ertangle-daemon/src/xhost_pool.rs
 msgid "主機 '{h}' 未在時限內回覆 (timed_out)"
@@ -2968,10 +3073,6 @@ msgid "關閉此配對提示"
 msgstr "Dismiss this pairing notice"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "配對請求不存在或已失效，請重新發起配對"
-msgstr "Pairing request does not exist or has expired; start pairing again"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "配對碼已逾時，請重新發起配對"
 msgstr "Pairing code has expired; start pairing again"
 
@@ -2988,36 +3089,16 @@ msgid "配對碼錯誤 (第 {attempts}/{max} 次嘗試)，配對碼已失效，�
 msgstr "Wrong pairing code (attempt {attempts}/{max}); the code is no longer valid. Start pairing again on the receiving host"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "已配對"
-msgstr "Paired"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "已與主機 '{host}' 完成配對"
-msgstr "Paired with host '{host}'"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "儲存已配對主機失敗：{e}"
-msgstr "Failed to save the paired host: {e}"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "對端未回傳配對資訊"
-msgstr "Peer did not return pairing information"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "配對回覆格式不符：{e}"
-msgstr "Malformed pairing reply: {e}"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "對端未回傳配對結果"
-msgstr "Peer did not return the pairing result"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "請於主機 '{host}' 的 TUI 或 Web UI 讀取 {ttl} 秒內有效的 6 位數配對碼，接著輸入以完成配對"
 msgstr "Read the 6-digit pairing code (valid for {ttl} seconds) on host '{host}' in its TUI or web UI, then enter it to finish pairing"
 
-#: crates/ertangle-daemon/src/xhost_spawn.rs
+#: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-tui/src/xhost.rs
 msgid "發起配對失敗：{e}"
 msgstr "Failed to start pairing: {e}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "配對失敗：{m}"
+msgstr "Pairing failed: {m}"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "提交配對碼需要配對請求 ID (pair_id)"
@@ -3050,10 +3131,6 @@ msgstr "No pairing code entered; pairing cancelled (you can run ertangle xhost p
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "已與主機 '{host}' 完成配對，請重新執行跨主機 spawn"
 msgstr "Paired with host '{host}'; run the cross-host spawn again"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "配對失敗：{m}"
-msgstr "Pairing failed: {m}"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "請重新執行 ertangle xhost pair {host}"
@@ -3604,8 +3681,8 @@ msgid "[命令]  同 :shell：暫停 TUI 執行前景互動式命令 (僅限本�
 msgstr "[cmd]  Same as :shell: suspend the TUI and run a foreground interactive command (local only)"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "[<名稱> <host:port> [token]] [--save]  開啟遠端主機面板；帶參數則直接新增並連線 (預設僅本次執行)"
-msgstr "[<name> <host:port> [token]] [--save]  Open the remote hosts panel; with arguments, add and connect directly (this run only by default)"
+msgid "[<名稱> <host:port> [token]] [--save]  開啟遠端主機面板；帶 token 直接新增並連線，省略 token 則以配對碼配對"
+msgstr "[<name> <host:port> [token]] [--save]  Open the remote hosts panel; with a token add and connect, without one pair by code"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "[status|pair|allow|deny|spawn|perm|trust]  跨主機配對與遠端 spawn 設定；不帶參數開設定面板"
@@ -4114,11 +4191,6 @@ msgstr "Removed default {key} ({path})"
 #: crates/ertangle-tui/src/commands.rs
 msgid "已將預設 {key} 設為 {value} ({path})，新建立的 session 起生效"
 msgstr "Set default {key} to {value} ({path}); applies to new sessions"
-
-#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/remotes.rs
-#: crates/ertangle-tui/src/settings.rs
-msgid "寫入設定失敗：{e}"
-msgstr "Failed to write settings: {e}"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "顯示跨主機設定"
@@ -6099,10 +6171,6 @@ msgid "主機 {host} 已存在"
 msgstr "Host {host} already exists"
 
 #: crates/ertangle-tui/src/remotes.rs
-msgid "寫入 token 檔失敗：{e}"
-msgstr "Failed to write token file: {e}"
-
-#: crates/ertangle-tui/src/remotes.rs
 msgid "無法移除本機 daemon"
 msgstr "Cannot remove the local daemon"
 
@@ -6119,8 +6187,8 @@ msgid "無法編輯本機 daemon"
 msgstr "Cannot edit the local daemon"
 
 #: crates/ertangle-tui/src/remotes.rs
-msgid "用法：:remotes [<名稱> <host:port> [token]] [--save]"
-msgstr "Usage: :remotes [<name> <host:port> [token]] [--save]"
+msgid "用法：:remotes [<名稱> <host:port> [token]] [--save] (省略 token 時以配對碼配對)"
+msgstr "Usage: :remotes [<name> <host:port> [token]] [--save] (omit the token to pair by code)"
 
 #: crates/ertangle-tui/src/remotes.rs
 msgid "已更新遠端主機 {host} 並儲存到設定檔"
@@ -7001,6 +7069,12 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "[<名稱> <host:port> [token]] [--save]  開啟遠端主機面板；帶參數則直接新增並連線 (預設僅本次執行)"
+#~ msgstr "[<name> <host:port> [token]] [--save]  Open the remote hosts panel; with arguments, add and connect directly (this run only by default)"
+
+#~ msgid "用法：:remotes [<名稱> <host:port> [token]] [--save]"
+#~ msgstr "Usage: :remotes [<name> <host:port> [token]] [--save]"
 
 #~ msgid "接收端未開放跨主機 spawn (請於接收端 config.toml 設定 [cross_host].allow_spawn = true)"
 #~ msgstr "Receiver has not enabled cross-host spawn (set [cross_host].allow_spawn = true in receiver config.toml)"

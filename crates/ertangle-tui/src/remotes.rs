@@ -251,9 +251,11 @@ fn edit_selected(app: &mut App) {
     }
 }
 
-/// `:remotes` command: no arguments opens the panel; `<name> <host:port> [token] [--save]` connects directly.
+/// `:remotes` command: no arguments opens the panel; `<name> <host:port> <token> [--save]` connects
+/// directly, and `<name> <host:port>` without a token starts PAKE pairing (T162), which saves the
+/// host once the code is confirmed.
 ///
-/// Without `--save` the host is temporary (this run only). On a validation error the add form stays
+/// Without `--save` a host added with a token is temporary (this run only). On a validation error the add form stays
 /// open, prefilled, so the user can correct it.
 pub(crate) fn run_command(app: &mut App, rest: &str) {
     let mut save = false;
@@ -267,10 +269,16 @@ pub(crate) fn run_command(app: &mut App, rest: &str) {
         .collect();
     let (name, addr, token) = match args.as_slice() {
         [] if !save => return open(app),
+        // Without a token the host is paired by code; invalid input falls through to the form.
+        [name, addr] if ertangle_daemon::config::validate_remote_entry(name, addr).is_ok() => {
+            return crate::xhost::start_address_pairing(app, name, addr);
+        }
         [name, addr] => (*name, *addr, ""),
         [name, addr, token] => (*name, *addr, *token),
         _ => {
-            app.status = tr!("用法：:remotes [<名稱> <host:port> [token]] [--save]");
+            app.status = tr!(
+                "用法：:remotes [<名稱> <host:port> [token]] [--save] (省略 token 時以配對碼配對)"
+            );
             return;
         }
     };
