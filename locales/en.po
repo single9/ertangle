@@ -276,10 +276,6 @@ msgid "token 內容 (會寫入私有 token 檔；但會出現在 process list，
 msgstr "Token value (written to a private token file; it shows up in the process list, so prefer --token-file)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "一併允許遠端 spawn"
-msgstr "Also allow remote spawn"
-
-#: src/cmd/helptext/help_strings.rs
 msgid "不阻止系統休眠 (覆寫設定檔 [power] keep_awake)"
 msgstr "Do not prevent system sleep (overrides [power] keep_awake in config)"
 
@@ -328,10 +324,6 @@ msgid "允許在未走 SSH 轉發下綁定非 loopback 位址 (危險：傳輸�
 msgstr "Allow binding a non-loopback address without SSH forwarding (dangerous: traffic is plaintext; only for dedicated private networks)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "允許遠端主機存取專案"
-msgstr "Allow remote hosts to access a project"
-
-#: src/cmd/helptext/help_strings.rs
 msgid "分享重要產出物 (檔案、PR 連結、測試報告等)"
 msgstr "Share an important artifact (a file, PR link, test report, etc.)"
 
@@ -350,14 +342,6 @@ msgstr "List paired Web devices"
 #: src/cmd/helptext/help_strings.rs
 msgid "列出已配對的連入主機"
 msgstr "List paired inbound hosts"
-
-#: src/cmd/helptext/help_strings.rs crates/ertangle-tui/src/commands.rs
-msgid "列出或撤銷信任主機"
-msgstr "List or revoke trusted hosts"
-
-#: src/cmd/helptext/help_strings.rs
-msgid "列出或撤銷跨主機 spawn 的永久信任主機 (T154)"
-msgstr "List or revoke permanently trusted hosts for cross-host spawn (T154)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "列出所有 session"
@@ -541,16 +525,12 @@ msgid "將指定 session 的 worktree 合併回主分支 (M3)"
 msgstr "Merge the given session's worktree back into the main branch (M3)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "專案路徑 (預設為目前目錄的 git 根目錄)"
-msgstr "Project path (default: git root of the current directory)"
-
-#: src/cmd/helptext/help_strings.rs
 msgid "對指定 session 的程式碼留下審查註解並送回該 agent (M3)"
 msgstr "Leave a review comment on the given session's code and send it back to that agent (M3)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "對端位址 host:port；提供時以配對碼建立金鑰，不需複製 token"
-msgstr "Peer address host:port; when given, a pairing code establishes the key, no token copying needed"
+msgid "對端位址 host:port (省略時使用 [remotes] 已儲存的位址)"
+msgstr "Peer address host:port (defaults to the address saved in [remotes])"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "對象 session id 或標籤"
@@ -591,10 +571,6 @@ msgstr "Force kill (SIGKILL)"
 #: src/cmd/helptext/help_strings.rs
 msgid "強制結束 agent 子處理程序"
 msgstr "Forcibly end the agent child process"
-
-#: src/cmd/helptext/help_strings.rs crates/ertangle-tui/src/commands.rs
-msgid "從允許清單移除專案"
-msgstr "Remove a project from the allowlist"
 
 #: src/cmd/helptext/help_strings.rs src/main.rs
 msgid "從家目錄移除"
@@ -659,10 +635,6 @@ msgstr "Target stack: auto | rust | node | dotnet | python | godot (default: aut
 #: src/cmd/helptext/help_strings.rs
 msgid "指定連接埠 (省略時自動分配空閒連接埠)"
 msgstr "Target port (auto-assigns a free port if omitted)"
-
-#: src/cmd/helptext/help_strings.rs
-msgid "授予或收回此主機的完整控制權"
-msgstr "Grant or withdraw full control for this host"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "接手的 agent，可加 `:model`，例如 codex、claude:sonnet"
@@ -897,14 +869,6 @@ msgid "要接續的 session id、label 或原生對話 id；搭配 --list 可省
 msgstr "Session id, label, or native conversation id to resume; may be omitted with --list"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "要撤銷永久信任的主機名稱"
-msgstr "Host name whose permanent trust should be revoked"
-
-#: src/cmd/helptext/help_strings.rs
-msgid "要求遠端連線加密，或允許舊版明文連線 (預設 require)"
-msgstr "Require encrypted remote connections, or allow legacy plaintext ones (default: require)"
-
-#: src/cmd/helptext/help_strings.rs
 msgid "要終止的背景處理程序 PID (未指定且有 --all 則終止全部)"
 msgstr "PID of the background process to terminate (terminates all if omitted and --all is set)"
 
@@ -933,20 +897,8 @@ msgid "設定或調高指定 session 的成本上限 (美元)"
 msgstr "Set or raise the given session's cost limit (USD)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "設定遠端 spawn 的權限上限"
-msgstr "Set the permission cap for remote spawns"
-
-#: src/cmd/helptext/help_strings.rs
-msgid "設定配對時是否授予完整控制權 (預設 on；見 docs/CONFIG.zh-TW.md)"
-msgstr "Set whether pairing grants full control (default on; see docs/CONFIG.md)"
-
-#: src/cmd/helptext/help_strings.rs
 msgid "說明備註"
 msgstr "Description or notes"
-
-#: src/cmd/helptext/help_strings.rs
-msgid "調整單一已配對主機"
-msgstr "Change one paired host"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "變更已配對主機在本機的別名 (配對維持有效)"
@@ -965,8 +917,8 @@ msgid "讓 session 休眠 (停止處理程序但保留對話紀錄，可隨時�
 msgstr "Put a session to sleep (stops the process but keeps the transcript; can be woken at any time)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "跨主機配對與遠端 spawn 設定 (T161)"
-msgstr "Cross-host pairing and remote spawn settings (T161)"
+msgid "跨主機配對與已配對主機管理"
+msgstr "Cross-host pairing and paired-host management"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "輸出檔案路徑 (省略則印到 stdout)"
@@ -1013,10 +965,6 @@ msgid "錯誤輸出行數上限 (預設 60)"
 msgstr "Maximum number of error output lines (default: 60)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "開關遠端 spawn"
-msgstr "Turn remote spawn on or off"
-
-#: src/cmd/helptext/help_strings.rs
 msgid "關閉常駐的 daemon 與所有受管 agent 子處理程序"
 msgstr "Shut down the resident daemon and all managed agent child processes"
 
@@ -1045,12 +993,12 @@ msgid "顯示各 agent 帳號的額度 (5 小時／7 天視窗與重置時間)"
 msgstr "Show each agent account's quota (5-hour / 7-day windows and reset times)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "顯示目前環境變數指定的 session 資訊"
-msgstr "Show information about the session named by the environment variable"
+msgid "顯示本機公鑰與已連線的 Web 裝置"
+msgstr "Show this machine's public key and connected Web devices"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "顯示跨主機設定與信任主機"
-msgstr "Show cross-host settings and trusted hosts"
+msgid "顯示目前環境變數指定的 session 資訊"
+msgstr "Show information about the session named by the environment variable"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "顯示遠端連線資訊 (Tailscale 位址、Token 路徑與連線指令)"
@@ -1311,54 +1259,17 @@ msgstr "The daemon did not return cross-host settings (restart it to update)"
 msgid "尚無已配對的主機"
 msgstr "No paired hosts yet"
 
-#: src/cmd/xhost.rs crates/ertangle-tui/src/settings.rs
-#: crates/ertangle-tui/src/xhost.rs
-msgid "(無)"
-msgstr "(none)"
-
-#: src/cmd/xhost.rs crates/ertangle-tui/src/peers.rs
-msgid "完整控制權"
-msgstr "full control"
-
-#: src/cmd/xhost.rs crates/ertangle-tui/src/peers.rs
-msgid "僅限轉送"
-msgstr "relay only"
-
-#: src/cmd/xhost.rs
-msgid "要求加密連線：{v}"
-msgstr "Require encryption: {v}"
-
 #: src/cmd/xhost.rs
 msgid "本機公鑰：{v}"
 msgstr "Local public key: {v}"
 
-#: src/cmd/xhost.rs
-msgid "配對授予完整控制權：{v}"
-msgstr "Pairing grants full control: {v}"
+#: src/cmd/xhost.rs crates/ertangle-tui/src/settings.rs
+msgid "(無)"
+msgstr "(none)"
 
 #: src/cmd/xhost.rs
-msgid "允許遠端 spawn：{v}"
-msgstr "Allow remote spawn: {v}"
-
-#: src/cmd/xhost.rs
-msgid "遠端 spawn 權限上限：{v}"
-msgstr "Remote spawn permission cap: {v}"
-
-#: src/cmd/xhost.rs
-msgid "允許的專案："
-msgstr "Allowed projects:"
-
-#: src/cmd/xhost.rs
-msgid "信任主機："
-msgstr "Trusted hosts:"
-
-#: src/cmd/xhost.rs
-msgid "已配對金鑰："
-msgstr "Paired keys:"
-
-#: src/cmd/xhost.rs
-msgid "無法取得目前目錄"
-msgstr "Cannot get the current directory"
+msgid "Web 裝置："
+msgstr "Web devices:"
 
 #: src/cmd/xhost.rs crates/ertangle-daemon/src/xhost_pake.rs
 #: crates/ertangle-tui/src/xhost.rs
@@ -1909,16 +1820,16 @@ msgid "加密交握失敗：{e}"
 msgstr "Encryption handshake failed: {e}"
 
 #: crates/ertangle-daemon/src/client.rs
-msgid "daemon 已關閉連線"
-msgstr "The daemon closed the connection"
-
-#: crates/ertangle-daemon/src/client.rs
 msgid "無法連線 daemon ({path})"
 msgstr "Cannot connect to daemon ({path})"
 
 #: crates/ertangle-daemon/src/client.rs
 msgid "無法連線遠端 daemon ({addr}): {e}"
 msgstr "Cannot connect to remote daemon ({addr}): {e}"
+
+#: crates/ertangle-daemon/src/client.rs
+msgid "daemon 已關閉連線"
+msgstr "The daemon closed the connection"
 
 #: crates/ertangle-daemon/src/client.rs
 msgid "無法連線至 ERTANGLE_REMOTE 指定的遠端 daemon (請確認對方 daemon 以 --listen 或 [listen] 開啟遠端監聽，且位址與 token 正確)"
@@ -1987,14 +1898,6 @@ msgstr "Unknown agent: {k}"
 #: crates/ertangle-daemon/src/config.rs
 msgid "`{t}` 不是表格"
 msgstr "`{t}` is not a table"
-
-#: crates/ertangle-daemon/src/config.rs
-msgid "專案路徑不可為空"
-msgstr "Project path must not be empty"
-
-#: crates/ertangle-daemon/src/config.rs
-msgid "跨主機 spawn 不可設定 bypass 權限"
-msgstr "Cross-host spawn cannot be configured with bypass permission"
 
 #: crates/ertangle-daemon/src/config.rs
 msgid "無效的設定值：{key} = {value}"
@@ -2775,10 +2678,6 @@ msgid "二進位區塊被拒：{e}"
 msgstr "Binary chunk rejected: {e}"
 
 #: crates/ertangle-daemon/src/server.rs
-msgid "跨主機轉送連線僅允許轉送訊息"
-msgstr "Cross-host relay connections may only forward messages"
-
-#: crates/ertangle-daemon/src/server.rs
 #: crates/ertangle-daemon/src/xhost_reverse.rs
 msgid "daemon 處理請求時發生內部錯誤"
 msgstr "Internal error while the daemon was handling the request"
@@ -3098,28 +2997,12 @@ msgid "跨主機位址格式錯誤：「{a}」 (應為 project@host:target)"
 msgstr "Malformed cross-host address: '{a}' (expected project@host:target)"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "專案「{p}」未設定主機「{h}」的對應路徑 (請於發送端 config.toml 設定 [cross_host.project_map]，或於接收端將專案加入 [cross_host].allow_projects)"
-msgstr "Project '{p}' has no path mapped for host '{h}' (configure [cross_host.project_map] in sender config.toml, or add the project to [cross_host].allow_projects on the receiver)"
+msgid "接收端找不到專案「{name}」。若不需要專案，可改用 scratch@host 啟動拋棄式 session"
+msgstr "The receiving host has no project named \"{name}\". If no project is needed, start a throwaway session with scratch@host"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "專案「{p}」未開放接收跨主機訊息 (請於接收端 config.toml 設定 [cross_host].allow_projects)"
-msgstr "Project '{p}' is not allowlisted for cross-host messages (configure [cross_host].allow_projects in receiver config.toml)"
-
-#: crates/ertangle-daemon/src/xhost.rs
-msgid "接收端未開放任何專案，請於接收端 config.toml 設定 [cross_host].allow_projects"
-msgstr "Receiver has no allowlisted projects; configure [cross_host].allow_projects in receiver config.toml"
-
-#: crates/ertangle-daemon/src/xhost.rs
-msgid "接收端找不到符合「{name}」的開放專案；已開放專案：{list}。請指定上述專案名稱，或於發送端 config.toml 設定 [cross_host.project_map]"
-msgstr "Receiver has no allowlisted project matching '{name}'; allowlisted projects: {list}. Specify one of those names, or configure [cross_host.project_map] in sender config.toml"
-
-#: crates/ertangle-daemon/src/xhost.rs
-msgid "未指定專案名稱，且接收端開放了多個專案：{list}。請改用 project@host 指定專案，或於發送端 config.toml 設定 [cross_host.project_map]"
-msgstr "No project name specified, and receiver allowlists multiple projects: {list}. Use project@host to specify one, or configure [cross_host.project_map] in sender config.toml"
-
-#: crates/ertangle-daemon/src/xhost.rs
-msgid "專案名稱「{name}」在接收端對應到多個開放專案：{list}。請於發送端 config.toml 的 [cross_host.project_map] 設定明確路徑"
-msgstr "Project name '{name}' matches multiple allowlisted projects on receiver: {list}. Configure an explicit path in sender config.toml [cross_host.project_map]"
+msgid "接收端沒有專案「{p}」(不是已知專案或 git 專案目錄)"
+msgstr "The receiving host has no project \"{p}\" (not a known project or a git project directory)"
 
 #: crates/ertangle-daemon/src/xhost.rs
 msgid "跨主機不支援廣播，請指定收件者或頻道"
@@ -3134,11 +3017,6 @@ msgid "跨主機訊息速率超過上限 (主機「{h}」，每分鐘 {n} 則)"
 msgstr "Cross-host rate limit exceeded (host '{h}', {n} per minute)"
 
 #: crates/ertangle-daemon/src/xhost.rs
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "遠端主機版本過舊，不支援自動解析專案名稱，請升級遠端 ertangle 或於發送端設定 [cross_host.project_map]"
-msgstr "Remote host version is too old to auto-resolve project names; upgrade remote ertangle or configure [cross_host.project_map] on the sender"
-
-#: crates/ertangle-daemon/src/xhost.rs
 msgid "已轉送至主機 {h}"
 msgstr "forwarded to host {h}"
 
@@ -3151,24 +3029,8 @@ msgid "來源主機「{h}」的金鑰已撤銷或移除"
 msgstr "Key for origin host '{h}' has been revoked or removed"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "來源主機「{h}」的金鑰已撤銷"
-msgstr "Key for origin host '{h}' has been revoked"
-
-#: crates/ertangle-daemon/src/xhost.rs
-msgid "來源主機「{h}」已設定獨立金鑰，不允許使用共享 token 冒名轉送"
-msgstr "Origin host '{h}' requires its per-host key; shared token relay is not allowed"
-
-#: crates/ertangle-daemon/src/xhost_clone.rs
-msgid "目標目錄已存在：{dir}"
-msgstr "Target directory already exists: {dir}"
-
-#: crates/ertangle-daemon/src/xhost_clone.rs
-msgid "git clone 失敗：{e}"
-msgstr "git clone failed: {e}"
-
-#: crates/ertangle-daemon/src/xhost_clone.rs
-msgid "逾時"
-msgstr "timed out"
+msgid "not_paired: 來源主機「{h}」尚未與本機配對，請先執行 ertangle xhost pair 完成配對"
+msgstr "not_paired: source host \"{h}\" is not paired with this machine; run ertangle xhost pair first"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
 msgid "對端已停用配對功能"
@@ -3184,11 +3046,14 @@ msgid "配對請求過於頻繁，請稍後再試"
 msgstr "Too many pairing requests, try again later"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "本機無法讀取 Noise 金鑰"
+msgstr "Cannot read this machine's Noise key"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
 msgid "對端已有一個配對正在進行，請稍後再試"
 msgstr "Another pairing is already in progress on the peer, try again later"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
-#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "配對請求不存在或已失效，請重新發起配對"
 msgstr "Pairing request does not exist or has expired; start pairing again"
 
@@ -3201,17 +3066,14 @@ msgid "配對碼錯誤，配對碼已失效，請重新發起配對"
 msgstr "Wrong pairing code; the code is now invalid, start pairing again"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
-#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "儲存已配對主機失敗：{e}"
 msgstr "Failed to save the paired host: {e}"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
-#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "已配對"
 msgstr "Paired"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
-#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "已與主機「{host}」完成配對"
 msgstr "Paired with host '{host}'"
 
@@ -3237,7 +3099,6 @@ msgid "對端已關閉連線"
 msgstr "The peer closed the connection"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
-#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "配對回覆格式不符：{e}"
 msgstr "Malformed pairing reply: {e}"
 
@@ -3246,12 +3107,14 @@ msgid "無法連線到 {addr}：{e}"
 msgstr "Cannot connect to {addr}: {e}"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
-#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "對端未回傳配對資訊"
 msgstr "Peer did not return pairing information"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
-#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "無法讀取 Noise 金鑰：{e}"
+msgstr "Cannot read the Noise key: {e}"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
 msgid "對端未回傳配對結果"
 msgstr "Peer did not return the pairing result"
 
@@ -3264,28 +3127,12 @@ msgid "主機「{host}」已儲存配對金鑰，但本機儲存失敗：{e}。�
 msgstr "Host '{host}' saved the pairing key but saving it locally failed: {e}. Revoke the key on that host, or fix the problem and pair again"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
-msgid "已與主機「{host}」完成配對，取得完整控制權"
-msgstr "Paired with host '{host}' with full control"
-
-#: crates/ertangle-daemon/src/xhost_pake.rs
-msgid "已與主機「{host}」完成配對，金鑰僅供跨主機轉送使用"
-msgstr "Paired with host '{host}'; the key is only valid for cross-host relay"
-
-#: crates/ertangle-daemon/src/xhost_pake.rs
-msgid "對方版本不支援雙向配對；若要讓對方連回本機，請由對方再配對一次"
-msgstr "The other host does not support two-way pairing; to let it connect back, pair again from that host"
-
-#: crates/ertangle-daemon/src/xhost_pake.rs
 msgid "本機未啟用對方可連線的遠端監聽，對方無法連回；啟用監聽後重新配對即可雙向使用"
 msgstr "This host has no remote listener the other side can reach, so it cannot connect back; enable listening and pair again for both directions"
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
 msgid "沒有已配對的主機「{host}」"
 msgstr "No paired host named '{host}'"
-
-#: crates/ertangle-daemon/src/xhost_peers.rs crates/ertangle-tui/src/peers.rs
-msgid "主機「{host}」使用共用 token，沒有可調整的控制權"
-msgstr "Host '{host}' uses the shared token; it has no access level to change"
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
 msgid "名稱「{host}」已被使用"
@@ -3302,31 +3149,6 @@ msgstr "Web devices cannot be renamed"
 #: crates/ertangle-daemon/src/xhost_peers.rs
 msgid "管理已配對主機失敗：{e}"
 msgstr "Failed to manage paired host: {e}"
-
-#: crates/ertangle-daemon/src/xhost_peers.rs
-msgid "目前沒有已信任的跨主機 spawn 來源"
-msgstr "No trusted cross-host spawn sources"
-
-#: crates/ertangle-daemon/src/xhost_peers.rs
-msgid "已信任的跨主機 spawn 來源：{hosts}"
-msgstr "Trusted cross-host spawn sources: {hosts}"
-
-#: crates/ertangle-daemon/src/xhost_peers.rs
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "主機名稱不可為空"
-msgstr "Host name cannot be empty"
-
-#: crates/ertangle-daemon/src/xhost_peers.rs
-msgid "已撤銷主機「{host}」的跨主機 spawn 永久信任"
-msgstr "Revoked permanent cross-host spawn trust for host '{host}'"
-
-#: crates/ertangle-daemon/src/xhost_peers.rs
-msgid "主機「{host}」不在永久信任清單中"
-msgstr "Host '{host}' is not in the trusted list"
-
-#: crates/ertangle-daemon/src/xhost_peers.rs
-msgid "撤銷信任失敗：{e}"
-msgstr "Failed to revoke trust: {e}"
 
 #: crates/ertangle-daemon/src/xhost_pool.rs
 #: crates/ertangle-daemon/src/xhost_reverse.rs
@@ -3345,6 +3167,10 @@ msgstr "Host '{h}' disconnected (timed_out, no automatic retry): {r}"
 #: crates/ertangle-daemon/src/xhost_pool.rs
 msgid "{r}；約 {s} 秒後重試連線"
 msgstr "{r}; reconnecting in about {s} s"
+
+#: crates/ertangle-daemon/src/xhost_pool.rs
+msgid "not_paired: 尚未與對端主機配對，請先執行 ertangle xhost pair 完成配對"
+msgstr "not_paired: not paired with the peer host; run ertangle xhost pair first"
 
 #: crates/ertangle-daemon/src/xhost_pool.rs
 msgid "對端關閉連線"
@@ -3374,14 +3200,6 @@ msgstr ""
 "The code is valid for {ttl} seconds; after a wrong entry or timeout, start pairing again."
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "配對後此主機將取得完整控制權"
-msgstr "After pairing, this host will have full control"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "配對後此主機僅限跨主機轉送"
-msgstr "After pairing, this host can only relay across hosts"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "跨主機配對 ({host})"
 msgstr "Cross-host pairing ({host})"
 
@@ -3393,22 +3211,6 @@ msgstr "Off"
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "關閉此配對提示"
 msgstr "Dismiss this pairing notice"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "配對碼已逾時，請重新發起配對"
-msgstr "Pairing code has expired; start pairing again"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "配對嘗試次數過多，配對碼已失效，請重新發起配對"
-msgstr "Too many pairing attempts; the code is no longer valid. Start pairing again"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "配對來源主機不符：配對碼屬於「{owner}」，但請求來自「{host}」"
-msgstr "Pairing origin mismatch: the code belongs to '{owner}' but the request came from '{host}'"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "配對碼錯誤 (第 {attempts}/{max} 次嘗試)，配對碼已失效，請於接收端重新發起配對"
-msgstr "Wrong pairing code (attempt {attempts}/{max}); the code is no longer valid. Start pairing again on the receiving host"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "請於主機「{host}」的 TUI 或 Web UI 讀取 {ttl} 秒內有效的 6 位數配對碼，接著輸入以完成配對"
@@ -3423,44 +3225,20 @@ msgid "配對失敗：{m}"
 msgstr "Pairing failed: {m}"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "主機名稱不可為空"
+msgstr "Host name cannot be empty"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "沒有進行中的配對，請重新執行 ertangle xhost pair {host} <host:port>"
+msgstr "No pairing in progress; run ertangle xhost pair {host} <host:port> again"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "提交配對碼需要配對請求 ID (pair_id)"
 msgstr "Submitting a pairing code requires a pairing request id (pair_id)"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "提交配對碼失敗：{e}"
-msgstr "Failed to submit the pairing code: {e}"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "自動配對失敗：{e}"
-msgstr "Automatic pairing failed: {e}"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "輸入 {host} 上顯示的配對碼"
-msgstr "Enter the pairing code shown on {host}"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid ""
-"主機「{host}」尚未配對。\n"
-"請讀取該主機 TUI 或 Web UI 顯示的 6 位數配對碼並輸入；配對碼 {ttl} 秒內有效。"
-msgstr ""
-"Host '{host}' is not paired yet.\n"
-"Read the 6-digit pairing code shown in its TUI or web UI and enter it; the code is valid for {ttl} seconds."
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "未輸入配對碼，已取消配對 (可稍後執行 ertangle xhost pair {host})"
-msgstr "No pairing code entered; pairing cancelled (you can run ertangle xhost pair {host} later)"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "已與主機「{host}」完成配對，請重新執行跨主機 spawn"
-msgstr "Paired with host '{host}'; run the cross-host spawn again"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "請重新執行 ertangle xhost pair {host}"
-msgstr "Run ertangle xhost pair {host} again"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "更新跨主機設定失敗：{e}"
-msgstr "Failed to update cross-host settings: {e}"
+msgid "配對需要對方的位址：ertangle xhost pair {host} <host:port>"
+msgstr "Pairing needs the peer's address: ertangle xhost pair {host} <host:port>"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "跨主機 spawn 目標格式應為 project@host 或 @host:「{t}」"
@@ -3479,44 +3257,16 @@ msgid "已於主機「{host}」建立遠端 session {id} (branch: {branch})"
 msgstr "Spawned remote session {id} on host '{host}' (branch: {branch})"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "not_paired: 主機「{host}」尚未配對。已開始配對流程，請完成後重新執行跨主機 spawn (或先執行 ertangle xhost pair {host})"
-msgstr "not_paired: host '{host}' is not paired yet. Pairing has started; retry the cross-host spawn after finishing (or run ertangle xhost pair {host} first)"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "跨主機 spawn 不可要求 bypass 權限"
-msgstr "Cross-host spawn may not request bypass permission"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "clone 並啟動"
-msgstr "Clone and start"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "拒絕"
 msgstr "Reject"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "跨主機 Spawn ({host})"
-msgstr "Cross-Host Spawn ({host})"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid ""
-"主機「{host}」要求啟動 worker，但本機沒有專案「{name}」。\n"
-"要將 {url} clone 到 {dir} 嗎？"
-msgstr ""
-"Host \"{host}\" asks to start a worker, but there is no project \"{name}\" here.\n"
-"Clone {url} into {dir}?"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "clone 後加入允許清單"
-msgstr "Clone, then add to the allowlist"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "拒絕此次跨主機 spawn"
 msgstr "Reject this cross-host spawn"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "儲存設定失敗：{e}"
-msgstr "Failed to save settings: {e}"
+msgid "跨主機 Spawn ({host})"
+msgstr "Cross-Host Spawn ({host})"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid ""
@@ -3527,64 +3277,16 @@ msgstr ""
 "Choose the project path to use:"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid ""
-"已配對的主機「{host}」(來源：{origin_proj}) 要求在「{proj}」啟動 worker。\n"
-"允許一次、永久允許此專案，或拒絕？\n"
-"prompt：{prompt}"
-msgstr ""
-"Paired host '{host}' (origin: {origin_proj}) requests to spawn a worker in '{proj}'.\n"
-"Allow once, always allow this project, or reject?\n"
-"prompt: {prompt}"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "總是允許此專案"
-msgstr "Always allow this project"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "將此專案加入 allow_projects 並開啟 allow_spawn"
-msgstr "Add this project to allow_projects and enable allow_spawn"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid ""
-"已配對的主機「{host}」(來源：{origin_proj}) 要求啟動 scratch session (拋棄式目錄，不使用任何專案)。\n"
-"允許一次、永久允許，或拒絕？\n"
-"prompt：{prompt}"
-msgstr ""
-"Paired host \"{host}\" (from {origin_proj}) asks to start a scratch session (throwaway directory, no project).\n"
-"Allow once, always allow, or reject?\n"
-"prompt: {prompt}"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "總是允許 scratch"
-msgstr "Always allow scratch"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "開啟 allow_scratch"
-msgstr "Turn on allow_scratch"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "允許本次"
-msgstr "Allow once"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "僅允許此次跨主機 spawn"
-msgstr "Allow this cross-host spawn once"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "拒絕此次 spawn 請求"
-msgstr "Reject this spawn request"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "not_paired: 來源主機「{host}」尚未與本機配對。請先於來源主機執行 ertangle xhost pair {host}，或在來源主機重新發起 spawn 以自動配對"
-msgstr "not_paired: origin host '{host}' is not paired with this daemon. Run ertangle xhost pair {host} on the origin host first, or start the spawn there again to pair automatically"
+msgid "跨主機 spawn 不可要求 bypass 權限"
+msgstr "Cross-host spawn may not request bypass permission"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "接收端使用者未選擇專案，已拒絕跨主機 spawn"
 msgstr "Receiver user chose no project; the cross-host spawn was rejected"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "接收端使用者已拒絕跨主機 spawn"
-msgstr "Receiver user rejected cross-host spawn"
+msgid "{host} 已在「{project}」啟動 {label}"
+msgstr "{host} started {label} in {project}"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "建立遠端 session 時未收到回覆"
@@ -3605,10 +3307,6 @@ msgstr "This session was not spawned by host \"{h}\"; refusing to kill it"
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "scratch session 沒有分支；請透過訊息或檔案傳輸分享成果"
 msgstr "A scratch session has no branch; share results through messages or file transfer"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "接收端未開放跨主機 spawn/fetch"
-msgstr "Receiver has not enabled cross-host spawn/fetch"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "無效的分支名稱：「{b}」"
@@ -4545,12 +4243,20 @@ msgid "允許遠端主機存取專案 (--spawn 一併允許 spawn)"
 msgstr "Allow remote hosts to access a project (--spawn also allows spawn)"
 
 #: crates/ertangle-tui/src/commands.rs
+msgid "從允許清單移除專案"
+msgstr "Remove a project from the allowlist"
+
+#: crates/ertangle-tui/src/commands.rs
 msgid "開關遠端 spawn (on|off)"
 msgstr "Turn remote spawn on or off (on|off)"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "遠端 spawn 的權限上限 (ask|auto)"
 msgstr "Permission cap for remote spawns (ask|auto)"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "列出或撤銷信任主機"
+msgstr "List or revoke trusted hosts"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "只看本專案"
@@ -6354,17 +6060,13 @@ msgstr "Usage: :login <claude|codex|opencode|copilot|antigravity>"
 msgid "遠端 daemon 連線不支援本機終端機互動 (:login / :shell)"
 msgstr "Local terminal passthrough (:login / :shell) is not available on remote daemon connections"
 
-#: crates/ertangle-tui/src/peers.rs
-msgid "Web 裝置固定擁有完整控制權，要收回請撤銷"
-msgstr "Web devices always have full control; revoke the device to take it away"
-
 #: crates/ertangle-tui/src/peers.rs crates/ertangle-tui/src/remotes.rs
 msgid "名稱"
 msgstr "Name"
 
 #: crates/ertangle-tui/src/peers.rs
-msgid "權限"
-msgstr "Access"
+msgid "類型"
+msgstr "Type"
 
 #: crates/ertangle-tui/src/peers.rs
 msgid "撤銷"
@@ -6383,8 +6085,8 @@ msgid "Web 裝置"
 msgstr "Web device"
 
 #: crates/ertangle-tui/src/peers.rs
-msgid "共用 token"
-msgstr "shared token"
+msgid "主機"
+msgstr "Host"
 
 #: crates/ertangle-tui/src/peers.rs
 msgid "是"
@@ -6923,30 +6625,6 @@ msgid "允許公開位址"
 msgstr "Allow public addresses"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "允許遠端 spawn"
-msgstr "Allow remote spawn"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "遠端 spawn 權限上限"
-msgstr "Max remote spawn permission"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "配對後授予完整控制權"
-msgstr "Full control after pairing"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "遠端連線要求加密"
-msgstr "Require encrypted remote connections"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "目前專案開放給遠端"
-msgstr "Current project allowed"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "允許清單中的專案"
-msgstr "Allowlisted projects"
-
-#: crates/ertangle-tui/src/settings.rs
 msgid "已配對主機與裝置"
 msgstr "Paired hosts and devices"
 
@@ -7006,11 +6684,11 @@ msgstr "Unset (follow worker config)"
 msgid "沿用 worker 設定 (請先指定 Reviewer agent)"
 msgstr "Follow worker config (set Reviewer agent first)"
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/xhost.rs
+#: crates/ertangle-tui/src/settings.rs
 msgid "開"
 msgstr "On"
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/xhost.rs
+#: crates/ertangle-tui/src/settings.rs
 msgid "關"
 msgstr "Off"
 
@@ -7207,36 +6885,12 @@ msgid "daemon 開放遠端 TCP 連線的位址 (預設連接埠 7420，需 token
 msgstr "Address on which the daemon accepts remote TCP connections (default port 7420, token required). Takes effect after restarting the daemon."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "允許已配對主機在允許清單中的專案直接建立 session；關閉時每次詢問。"
-msgstr "Let paired hosts create sessions in allowlisted projects directly; when off, ask every time."
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "遠端建立的 session 最高可用的權限；bypass 一律禁止。"
-msgstr "Highest permission for remotely created sessions; bypass is always forbidden."
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "將目前專案加入或移出跨主機允許清單。"
-msgstr "Add or remove the current project from the cross-host allowlist."
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "按 Enter 選取要從允許清單移除的專案。"
-msgstr "Press Enter to pick a project to remove from the allowlist."
-
-#: crates/ertangle-tui/src/settings.rs
 msgid "按 Enter 開啟 :remotes 的「連入」分頁，管理已配對的主機與 Web / 手機裝置。"
 msgstr "Press Enter to open the Inbound tab of :remotes and manage paired hosts and Web / phone devices."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "配對成功的主機可從 TUI 完整遙控本機。"
-msgstr "Paired hosts can fully control this machine from their TUI."
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "拒絕未加密的遠端連線 (入站與出站)；舊版 ertangle 將無法連線。"
-msgstr "Refuse unencrypted remote connections (inbound and outbound); older ertangle versions cannot connect."
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "允許綁定非 loopback、非 Tailscale 的位址。開啟「遠端連線要求加密」時連線以 Noise 加密，但連接埠會暴露在該網路上，建議只用於私有網路。"
-msgstr "Allow binding non-loopback, non-Tailscale addresses. With \"Require encrypted remote connections\" on, connections are Noise-encrypted, but the port is exposed on that network; prefer private networks."
+msgid "允許綁定非 loopback、非 Tailscale 的位址。連線以 Noise 加密，但連接埠會暴露在該網路上，建議只用於私有網路。"
+msgstr "Allow binding to an address that is neither loopback nor Tailscale. Connections are Noise-encrypted, but the port is exposed on that network; use it only on private networks."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "有執行中 session 時防止系統進入休眠，確保長任務不中斷。"
@@ -7261,10 +6915,6 @@ msgstr "Switch the TUI theme (global only); Up/Down previews live, Enter saves, 
 #: crates/ertangle-tui/src/settings.rs
 msgid "{device} (Web)"
 msgstr "{device} (Web)"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "移除 {entry}"
-msgstr "Remove {entry}"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "未設定 (agent 自己的預設)"
@@ -7305,14 +6955,6 @@ msgstr "Saved, but {value} is a public address: also enable \"Allow public addre
 #: crates/ertangle-tui/src/settings.rs
 msgid "已儲存至 {path} (重啟 daemon 後生效)"
 msgstr "Saved to {path} (takes effect after restarting the daemon)"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "尚未連線 daemon"
-msgstr "Not connected to the daemon"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "已送出跨主機設定變更"
-msgstr "Cross-host setting change sent"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "請先設定 Reviewer agent，再指定 Reviewer model"
@@ -7447,8 +7089,8 @@ msgid " 任務說明 (Enter 跳到負責人 · :task-status <狀態>) "
 msgstr " Task details (Enter go to assignee · :task-status <status>) "
 
 #: crates/ertangle-tui/src/xhost.rs
-msgid "用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>] | full-control on|off | rename <主機> <新名稱>"
-msgstr "Usage: :xhost status | pair <host> | allow [path] [--spawn] | deny [path] | spawn on|off | perm ask|auto | trust [--revoke <host>] | full-control on|off | rename <host> <new name>"
+msgid "用法：:xhost status | pair <主機> | rename <主機> <新名稱>"
+msgstr "Usage: :xhost status | pair <host> | rename <host> <new name>"
 
 #: crates/ertangle-tui/src/xhost.rs
 msgid "正在向主機「{host}」發起配對…"
@@ -7457,10 +7099,6 @@ msgstr "Starting pairing with host '{host}'…"
 #: crates/ertangle-tui/src/xhost.rs
 msgid "已要求將主機「{host}」改名為「{name}」，重新開啟 TUI 後清單生效"
 msgstr "Requested renaming host \"{host}\" to \"{name}\"; reopen the TUI to update the list"
-
-#: crates/ertangle-tui/src/xhost.rs
-msgid "跨主機：遠端 spawn {spawn} · 權限上限 {perm} · 允許專案 {projects} · 信任主機 {hosts} · 配對完整控制權 {pair} · 完整控制主機 {full}"
-msgstr "Cross-host: remote spawn {spawn} · permission cap {perm} · allowed projects {projects} · trusted hosts {hosts} · full control on pairing {pair} · full-control hosts {full}"
 
 #: crates/ertangle-tui/src/xhost.rs
 msgid " 輸入主機「{host}」上顯示的 6 位數配對碼 (Enter 送出 · Esc 取消) "
@@ -7525,6 +7163,326 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "一併允許遠端 spawn"
+#~ msgstr "Also allow remote spawn"
+
+#~ msgid "允許遠端主機存取專案"
+#~ msgstr "Allow remote hosts to access a project"
+
+#~ msgid "列出或撤銷跨主機 spawn 的永久信任主機 (T154)"
+#~ msgstr "List or revoke permanently trusted hosts for cross-host spawn (T154)"
+
+#~ msgid "專案路徑 (預設為目前目錄的 git 根目錄)"
+#~ msgstr "Project path (default: git root of the current directory)"
+
+#~ msgid "對端位址 host:port；提供時以配對碼建立金鑰，不需複製 token"
+#~ msgstr "Peer address host:port; when given, a pairing code establishes the key, no token copying needed"
+
+#~ msgid "授予或收回此主機的完整控制權"
+#~ msgstr "Grant or withdraw full control for this host"
+
+#~ msgid "要撤銷永久信任的主機名稱"
+#~ msgstr "Host name whose permanent trust should be revoked"
+
+#~ msgid "要求遠端連線加密，或允許舊版明文連線 (預設 require)"
+#~ msgstr "Require encrypted remote connections, or allow legacy plaintext ones (default: require)"
+
+#~ msgid "設定遠端 spawn 的權限上限"
+#~ msgstr "Set the permission cap for remote spawns"
+
+#~ msgid "設定配對時是否授予完整控制權 (預設 on；見 docs/CONFIG.zh-TW.md)"
+#~ msgstr "Set whether pairing grants full control (default on; see docs/CONFIG.md)"
+
+#~ msgid "調整單一已配對主機"
+#~ msgstr "Change one paired host"
+
+#~ msgid "跨主機配對與遠端 spawn 設定 (T161)"
+#~ msgstr "Cross-host pairing and remote spawn settings (T161)"
+
+#~ msgid "開關遠端 spawn"
+#~ msgstr "Turn remote spawn on or off"
+
+#~ msgid "顯示跨主機設定與信任主機"
+#~ msgstr "Show cross-host settings and trusted hosts"
+
+#~ msgid "完整控制權"
+#~ msgstr "full control"
+
+#~ msgid "僅限轉送"
+#~ msgstr "relay only"
+
+#~ msgid "要求加密連線：{v}"
+#~ msgstr "Require encryption: {v}"
+
+#~ msgid "配對授予完整控制權：{v}"
+#~ msgstr "Pairing grants full control: {v}"
+
+#~ msgid "允許遠端 spawn：{v}"
+#~ msgstr "Allow remote spawn: {v}"
+
+#~ msgid "遠端 spawn 權限上限：{v}"
+#~ msgstr "Remote spawn permission cap: {v}"
+
+#~ msgid "允許的專案："
+#~ msgstr "Allowed projects:"
+
+#~ msgid "信任主機："
+#~ msgstr "Trusted hosts:"
+
+#~ msgid "已配對金鑰："
+#~ msgstr "Paired keys:"
+
+#~ msgid "無法取得目前目錄"
+#~ msgstr "Cannot get the current directory"
+
+#~ msgid "專案路徑不可為空"
+#~ msgstr "Project path must not be empty"
+
+#~ msgid "跨主機 spawn 不可設定 bypass 權限"
+#~ msgstr "Cross-host spawn cannot be configured with bypass permission"
+
+#~ msgid "跨主機轉送連線僅允許轉送訊息"
+#~ msgstr "Cross-host relay connections may only forward messages"
+
+#~ msgid "專案「{p}」未設定主機「{h}」的對應路徑 (請於發送端 config.toml 設定 [cross_host.project_map]，或於接收端將專案加入 [cross_host].allow_projects)"
+#~ msgstr "Project '{p}' has no path mapped for host '{h}' (configure [cross_host.project_map] in sender config.toml, or add the project to [cross_host].allow_projects on the receiver)"
+
+#~ msgid "專案「{p}」未開放接收跨主機訊息 (請於接收端 config.toml 設定 [cross_host].allow_projects)"
+#~ msgstr "Project '{p}' is not allowlisted for cross-host messages (configure [cross_host].allow_projects in receiver config.toml)"
+
+#~ msgid "接收端未開放任何專案，請於接收端 config.toml 設定 [cross_host].allow_projects"
+#~ msgstr "Receiver has no allowlisted projects; configure [cross_host].allow_projects in receiver config.toml"
+
+#~ msgid "接收端找不到符合「{name}」的開放專案；已開放專案：{list}。請指定上述專案名稱，或於發送端 config.toml 設定 [cross_host.project_map]"
+#~ msgstr "Receiver has no allowlisted project matching '{name}'; allowlisted projects: {list}. Specify one of those names, or configure [cross_host.project_map] in sender config.toml"
+
+#~ msgid "未指定專案名稱，且接收端開放了多個專案：{list}。請改用 project@host 指定專案，或於發送端 config.toml 設定 [cross_host.project_map]"
+#~ msgstr "No project name specified, and receiver allowlists multiple projects: {list}. Use project@host to specify one, or configure [cross_host.project_map] in sender config.toml"
+
+#~ msgid "專案名稱「{name}」在接收端對應到多個開放專案：{list}。請於發送端 config.toml 的 [cross_host.project_map] 設定明確路徑"
+#~ msgstr "Project name '{name}' matches multiple allowlisted projects on receiver: {list}. Configure an explicit path in sender config.toml [cross_host.project_map]"
+
+#~ msgid "遠端主機版本過舊，不支援自動解析專案名稱，請升級遠端 ertangle 或於發送端設定 [cross_host.project_map]"
+#~ msgstr "Remote host version is too old to auto-resolve project names; upgrade remote ertangle or configure [cross_host.project_map] on the sender"
+
+#~ msgid "來源主機「{h}」的金鑰已撤銷"
+#~ msgstr "Key for origin host '{h}' has been revoked"
+
+#~ msgid "來源主機「{h}」已設定獨立金鑰，不允許使用共享 token 冒名轉送"
+#~ msgstr "Origin host '{h}' requires its per-host key; shared token relay is not allowed"
+
+#~ msgid "目標目錄已存在：{dir}"
+#~ msgstr "Target directory already exists: {dir}"
+
+#~ msgid "git clone 失敗：{e}"
+#~ msgstr "git clone failed: {e}"
+
+#~ msgid "逾時"
+#~ msgstr "timed out"
+
+#~ msgid "已與主機「{host}」完成配對，取得完整控制權"
+#~ msgstr "Paired with host '{host}' with full control"
+
+#~ msgid "已與主機「{host}」完成配對，金鑰僅供跨主機轉送使用"
+#~ msgstr "Paired with host '{host}'; the key is only valid for cross-host relay"
+
+#~ msgid "對方版本不支援雙向配對；若要讓對方連回本機，請由對方再配對一次"
+#~ msgstr "The other host does not support two-way pairing; to let it connect back, pair again from that host"
+
+#~ msgid "主機「{host}」使用共用 token，沒有可調整的控制權"
+#~ msgstr "Host '{host}' uses the shared token; it has no access level to change"
+
+#~ msgid "目前沒有已信任的跨主機 spawn 來源"
+#~ msgstr "No trusted cross-host spawn sources"
+
+#~ msgid "已信任的跨主機 spawn 來源：{hosts}"
+#~ msgstr "Trusted cross-host spawn sources: {hosts}"
+
+#~ msgid "已撤銷主機「{host}」的跨主機 spawn 永久信任"
+#~ msgstr "Revoked permanent cross-host spawn trust for host '{host}'"
+
+#~ msgid "主機「{host}」不在永久信任清單中"
+#~ msgstr "Host '{host}' is not in the trusted list"
+
+#~ msgid "撤銷信任失敗：{e}"
+#~ msgstr "Failed to revoke trust: {e}"
+
+#~ msgid "配對後此主機將取得完整控制權"
+#~ msgstr "After pairing, this host will have full control"
+
+#~ msgid "配對後此主機僅限跨主機轉送"
+#~ msgstr "After pairing, this host can only relay across hosts"
+
+#~ msgid "配對碼已逾時，請重新發起配對"
+#~ msgstr "Pairing code has expired; start pairing again"
+
+#~ msgid "配對嘗試次數過多，配對碼已失效，請重新發起配對"
+#~ msgstr "Too many pairing attempts; the code is no longer valid. Start pairing again"
+
+#~ msgid "配對來源主機不符：配對碼屬於「{owner}」，但請求來自「{host}」"
+#~ msgstr "Pairing origin mismatch: the code belongs to '{owner}' but the request came from '{host}'"
+
+#~ msgid "配對碼錯誤 (第 {attempts}/{max} 次嘗試)，配對碼已失效，請於接收端重新發起配對"
+#~ msgstr "Wrong pairing code (attempt {attempts}/{max}); the code is no longer valid. Start pairing again on the receiving host"
+
+#~ msgid "提交配對碼失敗：{e}"
+#~ msgstr "Failed to submit the pairing code: {e}"
+
+#~ msgid "自動配對失敗：{e}"
+#~ msgstr "Automatic pairing failed: {e}"
+
+#~ msgid "輸入 {host} 上顯示的配對碼"
+#~ msgstr "Enter the pairing code shown on {host}"
+
+#~ msgid ""
+#~ "主機「{host}」尚未配對。\n"
+#~ "請讀取該主機 TUI 或 Web UI 顯示的 6 位數配對碼並輸入；配對碼 {ttl} 秒內有效。"
+#~ msgstr ""
+#~ "Host '{host}' is not paired yet.\n"
+#~ "Read the 6-digit pairing code shown in its TUI or web UI and enter it; the code is valid for {ttl} seconds."
+
+#~ msgid "未輸入配對碼，已取消配對 (可稍後執行 ertangle xhost pair {host})"
+#~ msgstr "No pairing code entered; pairing cancelled (you can run ertangle xhost pair {host} later)"
+
+#~ msgid "已與主機「{host}」完成配對，請重新執行跨主機 spawn"
+#~ msgstr "Paired with host '{host}'; run the cross-host spawn again"
+
+#~ msgid "請重新執行 ertangle xhost pair {host}"
+#~ msgstr "Run ertangle xhost pair {host} again"
+
+#~ msgid "更新跨主機設定失敗：{e}"
+#~ msgstr "Failed to update cross-host settings: {e}"
+
+#~ msgid "not_paired: 主機「{host}」尚未配對。已開始配對流程，請完成後重新執行跨主機 spawn (或先執行 ertangle xhost pair {host})"
+#~ msgstr "not_paired: host '{host}' is not paired yet. Pairing has started; retry the cross-host spawn after finishing (or run ertangle xhost pair {host} first)"
+
+#~ msgid "clone 並啟動"
+#~ msgstr "Clone and start"
+
+#~ msgid ""
+#~ "主機「{host}」要求啟動 worker，但本機沒有專案「{name}」。\n"
+#~ "要將 {url} clone 到 {dir} 嗎？"
+#~ msgstr ""
+#~ "Host \"{host}\" asks to start a worker, but there is no project \"{name}\" here.\n"
+#~ "Clone {url} into {dir}?"
+
+#~ msgid "clone 後加入允許清單"
+#~ msgstr "Clone, then add to the allowlist"
+
+#~ msgid "儲存設定失敗：{e}"
+#~ msgstr "Failed to save settings: {e}"
+
+#~ msgid ""
+#~ "已配對的主機「{host}」(來源：{origin_proj}) 要求在「{proj}」啟動 worker。\n"
+#~ "允許一次、永久允許此專案，或拒絕？\n"
+#~ "prompt：{prompt}"
+#~ msgstr ""
+#~ "Paired host '{host}' (origin: {origin_proj}) requests to spawn a worker in '{proj}'.\n"
+#~ "Allow once, always allow this project, or reject?\n"
+#~ "prompt: {prompt}"
+
+#~ msgid "總是允許此專案"
+#~ msgstr "Always allow this project"
+
+#~ msgid "將此專案加入 allow_projects 並開啟 allow_spawn"
+#~ msgstr "Add this project to allow_projects and enable allow_spawn"
+
+#~ msgid ""
+#~ "已配對的主機「{host}」(來源：{origin_proj}) 要求啟動 scratch session (拋棄式目錄，不使用任何專案)。\n"
+#~ "允許一次、永久允許，或拒絕？\n"
+#~ "prompt：{prompt}"
+#~ msgstr ""
+#~ "Paired host \"{host}\" (from {origin_proj}) asks to start a scratch session (throwaway directory, no project).\n"
+#~ "Allow once, always allow, or reject?\n"
+#~ "prompt: {prompt}"
+
+#~ msgid "總是允許 scratch"
+#~ msgstr "Always allow scratch"
+
+#~ msgid "開啟 allow_scratch"
+#~ msgstr "Turn on allow_scratch"
+
+#~ msgid "允許本次"
+#~ msgstr "Allow once"
+
+#~ msgid "僅允許此次跨主機 spawn"
+#~ msgstr "Allow this cross-host spawn once"
+
+#~ msgid "拒絕此次 spawn 請求"
+#~ msgstr "Reject this spawn request"
+
+#~ msgid "not_paired: 來源主機「{host}」尚未與本機配對。請先於來源主機執行 ertangle xhost pair {host}，或在來源主機重新發起 spawn 以自動配對"
+#~ msgstr "not_paired: origin host '{host}' is not paired with this daemon. Run ertangle xhost pair {host} on the origin host first, or start the spawn there again to pair automatically"
+
+#~ msgid "接收端使用者已拒絕跨主機 spawn"
+#~ msgstr "Receiver user rejected cross-host spawn"
+
+#~ msgid "接收端未開放跨主機 spawn/fetch"
+#~ msgstr "Receiver has not enabled cross-host spawn/fetch"
+
+#~ msgid "Web 裝置固定擁有完整控制權，要收回請撤銷"
+#~ msgstr "Web devices always have full control; revoke the device to take it away"
+
+#~ msgid "權限"
+#~ msgstr "Access"
+
+#~ msgid "共用 token"
+#~ msgstr "shared token"
+
+#~ msgid "允許遠端 spawn"
+#~ msgstr "Allow remote spawn"
+
+#~ msgid "遠端 spawn 權限上限"
+#~ msgstr "Max remote spawn permission"
+
+#~ msgid "配對後授予完整控制權"
+#~ msgstr "Full control after pairing"
+
+#~ msgid "遠端連線要求加密"
+#~ msgstr "Require encrypted remote connections"
+
+#~ msgid "目前專案開放給遠端"
+#~ msgstr "Current project allowed"
+
+#~ msgid "允許清單中的專案"
+#~ msgstr "Allowlisted projects"
+
+#~ msgid "允許已配對主機在允許清單中的專案直接建立 session；關閉時每次詢問。"
+#~ msgstr "Let paired hosts create sessions in allowlisted projects directly; when off, ask every time."
+
+#~ msgid "遠端建立的 session 最高可用的權限；bypass 一律禁止。"
+#~ msgstr "Highest permission for remotely created sessions; bypass is always forbidden."
+
+#~ msgid "將目前專案加入或移出跨主機允許清單。"
+#~ msgstr "Add or remove the current project from the cross-host allowlist."
+
+#~ msgid "按 Enter 選取要從允許清單移除的專案。"
+#~ msgstr "Press Enter to pick a project to remove from the allowlist."
+
+#~ msgid "配對成功的主機可從 TUI 完整遙控本機。"
+#~ msgstr "Paired hosts can fully control this machine from their TUI."
+
+#~ msgid "拒絕未加密的遠端連線 (入站與出站)；舊版 ertangle 將無法連線。"
+#~ msgstr "Refuse unencrypted remote connections (inbound and outbound); older ertangle versions cannot connect."
+
+#~ msgid "允許綁定非 loopback、非 Tailscale 的位址。開啟「遠端連線要求加密」時連線以 Noise 加密，但連接埠會暴露在該網路上，建議只用於私有網路。"
+#~ msgstr "Allow binding non-loopback, non-Tailscale addresses. With \"Require encrypted remote connections\" on, connections are Noise-encrypted, but the port is exposed on that network; prefer private networks."
+
+#~ msgid "移除 {entry}"
+#~ msgstr "Remove {entry}"
+
+#~ msgid "尚未連線 daemon"
+#~ msgstr "Not connected to the daemon"
+
+#~ msgid "已送出跨主機設定變更"
+#~ msgstr "Cross-host setting change sent"
+
+#~ msgid "用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>] | full-control on|off | rename <主機> <新名稱>"
+#~ msgstr "Usage: :xhost status | pair <host> | allow [path] [--spawn] | deny [path] | spawn on|off | perm ask|auto | trust [--revoke <host>] | full-control on|off | rename <host> <new name>"
+
+#~ msgid "跨主機：遠端 spawn {spawn} · 權限上限 {perm} · 允許專案 {projects} · 信任主機 {hosts} · 配對完整控制權 {pair} · 完整控制主機 {full}"
+#~ msgstr "Cross-host: remote spawn {spawn} · permission cap {perm} · allowed projects {projects} · trusted hosts {hosts} · full control on pairing {pair} · full-control hosts {full}"
 
 #~ msgid "專案 {name} @{host}：Enter 摺疊/展開 · n 在此專案啟動"
 #~ msgstr "Project {name} @{host}: Enter fold/unfold · n spawn here"
