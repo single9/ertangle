@@ -988,6 +988,30 @@ pub fn is_remote_label(peer: &str) -> bool {
         .is_some_and(|(label, _)| !label.is_empty())
 }
 
+/// Whether `peer` is this session's spawner or worker on another host, so that its answer
+/// arrives under a `label@host` name.
+fn is_relayed_peer(session: &str, peer: &str) -> bool {
+    matches!(
+        roundtrip(&Request::StateSummary),
+        Ok(Frame::Snapshot { state }) if relayed_peer_in(&state, session, peer)
+    )
+}
+
+fn relayed_peer_in(state: &ertangle_core::State, session: &str, peer: &str) -> bool {
+    if state.resolve_session_id(peer).is_some() {
+        return false;
+    }
+    let is_spawner = state
+        .resolve_session_id(session)
+        .and_then(|sid| state.sessions.get(&sid)?.remote_parent.as_ref())
+        .is_some_and(|p| peer == "parent" || peer == p.session);
+    is_spawner
+        || state
+            .remote_workers
+            .iter()
+            .any(|w| w.session_id == peer || w.label == peer)
+}
+
 /// Response format required by Claude `--permission-prompt-tool` (returned as a JSON string).
 fn approval_response(allowed: bool, input: &Value) -> Value {
     let v = if allowed {
@@ -1455,7 +1479,10 @@ where
                 session: session.to_string(),
                 // A `label@host` peer is answered by a relayed message (or a system failure
                 // notice), so only `reply_to` can identify it.
-                from: if cross_project.is_some() || is_remote_label(peer) {
+                from: if cross_project.is_some()
+                    || is_remote_label(peer)
+                    || is_relayed_peer(session, peer)
+                {
                     None
                 } else {
                     Some(peer.to_string())
@@ -2710,6 +2737,18 @@ mod merge_strategy_tests {
             project: "/p".into(),
         });
         state.sessions.insert("ses_1".into(), worker);
+        assert!(relayed_peer_in(&state, "ses_1", "parent"));
+        assert!(!relayed_peer_in(&state, "ses_1", "ses_1"));
+        assert!(!relayed_peer_in(&state, "ses_1", "ses_far"));
+        state.remote_workers.push(ertangle_core::RemoteWorkerInfo {
+            session_id: "ses_far".into(),
+            host: "gpu".into(),
+            label: "far".into(),
+            parent: None,
+            scratch: true,
+        });
+        assert!(relayed_peer_in(&state, "ses_1", "ses_far"));
+        assert!(relayed_peer_in(&state, "ses_1", "far"));
         assert_eq!(
             remote_parent_of_unknown_task(&state, "ses_1", "task_9").as_deref(),
             Some("boss@laptop")

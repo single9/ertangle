@@ -350,11 +350,13 @@ allow_projects = ["/srv/api"]
 gpu = "/srv/api"
 ```
 
-### 遠端 worker 回報
+### 與遠端 worker 互傳訊息
 
 在其他主機啟動的 worker (含 scratch) 會記得啟動它的 session：`ertangle_whoami` 的 `parent` 顯示為 `標籤@主機`，worker 可用 `ertangle_send` 傳給該位址 (或 `parent`)，或在 `ertangle_task_update` 帶上 `report`。這不是本機的父子關係，worker 不會繼承預算或權限。
 
-回報要能送達，worker 所在主機必須能連回發起端 (`[remotes]`)。雙方以各自的金鑰配對時，訊息會直接送到啟動它的 session，不受 `allow_projects` 限制；只用共享 token 時，仍須通過一般的專案名稱解析與 `allow_projects` 檢查。
+反方向也一樣：發起端以 `ertangle_send` 傳給 worker 的 session id、標籤或 `標籤@主機` 即可，不需指定專案。
+
+回報要能送達，worker 所在主機必須能連回發起端 (`[remotes]`)。雙方以各自的金鑰配對時，啟動者與 worker 之間的訊息直接送達，不受 `allow_projects` 限制；只用共享 token 時，仍須通過一般的專案名稱解析與 `allow_projects` 檢查。
 
 ### Scratch session (不需要專案)
 

@@ -46,7 +46,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Bug Fixes
 
-- *(xhost,mcp)* Workers spawned on another host, scratch ones included, can report back to the session that spawned them
+- *(xhost,mcp)* Workers spawned on another host, scratch ones included, can report back to the session that spawned them, and be messaged by it without naming a project
 - *(daemon)* Idle sessions survive a daemon restart as sleeping instead of failed: a message, task handoff or prompt resumes them, so a coordinator waiting for `TASK_DONE` is woken
 - *(web)* The Web server answers `400 Bad Request` to a malformed `Content-Length` (previously read as an empty body) and to a `/api/pair` body that is not valid JSON (previously `401`) (T177)
 - *(adapter,collab)* Warn when a native ACP `ask_question` call dangles and steer Antigravity sessions to `ertangle_question`

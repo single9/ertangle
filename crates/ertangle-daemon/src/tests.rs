@@ -15459,3 +15459,110 @@ fn a_cross_host_scratch_worker_can_report_back_to_its_spawner() {
     ));
     assert!(!relay_report(&env.p.sender, None, "ses_boss", "msg_e"));
 }
+
+#[test]
+fn a_spawner_can_message_its_workers_on_another_host() {
+    append_fake_agent_to_path("opencode");
+    let env = setup_xhost_spawn_env(false, false);
+    let state = ertangle_test_support::temp_dir("ertangle-message-worker");
+    env.p.receiver.init_scratch(&state);
+    pair_sender_with_receiver(&env);
+    if let Some(cfg) = env.p.receiver.xhost.lock().unwrap().cfg_override.as_mut() {
+        cfg.cross_host.allow_scratch = true;
+        for name in ["laptop", "stranger"] {
+            cfg.cross_host.peers.entry(name.into()).or_default().token =
+                Some(format!("{name}-secret"));
+        }
+    }
+    // The sender connects with its own key, as a paired host does.
+    let key = ertangle_test_support::temp_dir("ertangle-message-key").join("key");
+    fs::write(&key, "laptop-secret\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    if let Some(cfg) = env.p.sender.xhost.lock().unwrap().cfg_override.as_mut() {
+        if let Some(remote) = cfg.remotes.get_mut("gpu") {
+            remote.token_file = Some(key.to_string_lossy().to_string());
+        }
+    }
+    let mut spawn = dummy_spawn_req(Some("scratch@gpu".into()), None);
+    spawn.worktree = false;
+    let (tx, rx) = crate::client_channel(None);
+    env.p.sender.handle(&tx, Request::Spawn(spawn));
+    let frame = spawn_frame(&rx);
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    let scratch = scratch_session(&env.p.receiver);
+    // A worker in an ordinary project that the receiver does not allow either.
+    let far_root = temp_cwd();
+    add_session(
+        &env.p.receiver,
+        "ses_far",
+        "far",
+        SessionStatus::Idle,
+        MockCtl::default().as_ctl(),
+        &far_root,
+    );
+    {
+        let mut inner = env.p.receiver.inner.lock().unwrap();
+        if let Some(s) = inner.state.sessions.get_mut("ses_far") {
+            s.remote_parent = Some(ertangle_core::RemoteParent {
+                host: "laptop".into(),
+                session: "ses_boss".into(),
+                label: "boss".into(),
+                project: "/elsewhere".into(),
+            });
+        }
+    }
+
+    // Spawner side: id, label and `label@host` all resolve to the worker's session on its host.
+    for to in [
+        scratch.id.clone(),
+        scratch.label.clone(),
+        format!("{}@gpu", scratch.label),
+    ] {
+        let (project, target) = env
+            .p
+            .sender
+            .reply_route(None, &Target::Direct(to.clone()))
+            .unwrap_or_else(|| panic!("no route for {to}"));
+        assert!(project.ends_with("@gpu"), "{project}");
+        assert_eq!(target, Target::Direct(scratch.id.clone()));
+    }
+
+    // End to end, over the real connection.
+    let (tx, mut rx) = client_channel(None);
+    env.p.sender.handle_bus_send(
+        &tx,
+        crate::bus::BusSendParams {
+            from: None,
+            to: Target::Direct(scratch.id.clone()),
+            kind: MsgKind::Chat,
+            body: "status?".into(),
+            reply_to: None,
+            project: None,
+        },
+    );
+    let frame = rx.next().expect("send response");
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+
+    let received = env
+        .p
+        .receiver
+        .inner
+        .lock()
+        .unwrap()
+        .state
+        .messages
+        .iter()
+        .any(|m| m.body == "status?" && m.to == Target::Direct(scratch.id.clone()));
+    assert!(received);
+
+    // Worker side.
+    let to_worker = |peer, to: &str, id| relay_report(&env.p.receiver, peer, to, id);
+    assert!(to_worker(Some("laptop"), &scratch.id, "msg_a"));
+    assert!(to_worker(Some("laptop"), "far", "msg_b"));
+    assert!(!to_worker(Some("stranger"), &scratch.id, "msg_c"));
+    assert!(!to_worker(Some("stranger"), "ses_far", "msg_d"));
+    assert!(!to_worker(None, "ses_far", "msg_e"));
+}

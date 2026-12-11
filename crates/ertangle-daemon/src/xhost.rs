@@ -596,7 +596,10 @@ impl Shared {
         let Target::Direct(addr) = to else {
             return None;
         };
-        if let Some(route) = self.remote_parent_route(from?, addr) {
+        if let Some(route) = from.and_then(|f| self.remote_parent_route(f, addr)) {
+            return Some(route);
+        }
+        if let Some(route) = self.remote_worker_route(from, addr) {
             return Some(route);
         }
         let (label, host) = addr.rsplit_once('@')?;
@@ -643,6 +646,77 @@ impl Shared {
             .filter(|p| !p.is_empty())
             .unwrap_or("parent");
         Some((format!("{project}@{host}"), Target::Direct(parent.session)))
+    }
+
+    /// The route to a worker spawned on another host, when `addr` is its session id, label or
+    /// `label@host`. A local session of that name wins; the sender's own workers win a tie.
+    fn remote_worker_route(&self, from: Option<&str>, addr: &str) -> Option<(String, Target)> {
+        let cfg = self.xhost_config();
+        let (name, host) = match addr.rsplit_once('@') {
+            Some((name, host)) => (name, Some(host)),
+            None => (addr, None),
+        };
+        let sender = {
+            let inner = lock(&self.inner);
+            if inner.state.resolve_session_id(addr).is_some() {
+                return None;
+            }
+            from.and_then(|f| inner.state.resolve_session_id(f))
+        };
+        let mut found: Vec<_> = lock(&self.xhost)
+            .remote_workers
+            .values()
+            .filter(|w| w.session_id == name || w.label == name)
+            .filter(|w| {
+                host.is_none_or(|h| {
+                    h == w.host || remote_name_for(&cfg, h).as_ref() == Some(&w.host)
+                })
+            })
+            .cloned()
+            .collect();
+        if found.iter().any(|w| w.parent == sender) {
+            found.retain(|w| w.parent == sender);
+        }
+        let [worker] = found.as_slice() else {
+            return None;
+        };
+        // The receiver finds the worker by id, so this only has to be a well-formed address.
+        let project = Some(worker.remote_root.as_str())
+            .filter(|p| !p.is_empty())
+            .unwrap_or("worker");
+        Some((
+            format!("{project}@{}", worker.host),
+            Target::Direct(worker.session_id.clone()),
+        ))
+    }
+
+    /// The local session `to` names that the peer `host` spawned here, with its project.
+    fn worker_for_peer(&self, host: &str, to: &Target) -> Option<(SessionId, String)> {
+        let Target::Direct(wanted) = to else {
+            return None;
+        };
+        let origins = lock(&self.xhost).relay_origins.clone();
+        let inner = lock(&self.inner);
+        let mut found: Vec<_> = inner
+            .state
+            .sessions
+            .values()
+            .filter(|s| s.id == *wanted || s.label == *wanted)
+            .filter(|s| {
+                // A handoff successor has no recorded origin, only the parent it inherited.
+                let origin = origins
+                    .get(&s.id)
+                    .or_else(|| s.remote_parent.as_ref().map(|p| &p.host));
+                origin.is_some_and(|o| o == host)
+            })
+            .collect();
+        if found.iter().any(|s| s.status.is_live()) {
+            found.retain(|s| s.status.is_live());
+        }
+        match found.as_slice() {
+            [s] => Some((s.id.clone(), s.project_root().to_string())),
+            _ => None,
+        }
     }
 
     /// The local session `to` names that spawned a worker on the peer `host`, with its project.
@@ -943,21 +1017,27 @@ impl Shared {
                     resolve_receive_project(&cfg.cross_host, root, name)
                 }
             };
-            // Only the connection authenticated with the peer's own key counts here too.
-            let spawner = peer_host
-                .as_deref()
-                .and_then(|_| self.spawner_for_peer(&cfg, &m.origin_host, &m.to));
-            let to_spawner = spawner.is_some();
-            let (project_root, res_reason) = match spawner {
-                Some((session, root)) => {
+            // A spawner and its worker may always talk, but only over a connection
+            // authenticated with the peer's own key.
+            let related = peer_host.as_deref().and_then(|_| {
+                self.spawner_for_peer(&cfg, &m.origin_host, &m.to)
+                    .map(|found| (found, "spawner"))
+                    .or_else(|| {
+                        self.worker_for_peer(&m.origin_host, &m.to)
+                            .map(|found| (found, "worker"))
+                    })
+            });
+            let is_related = related.is_some();
+            let (project_root, res_reason) = match related {
+                Some(((session, root), reason)) => {
                     m.to = Target::Direct(session);
-                    (root, Some("spawner"))
+                    (root, Some(reason))
                 }
                 None => resolve(&m.project_root, m.project_name.as_deref())?,
             };
             resolved_project = project_root.clone();
             resolve_reason = res_reason;
-            if !full_control && !to_spawner {
+            if !full_control && !is_related {
                 cfg.cross_host
                     .check_receive(&project_root)
                     .map_err(|e| ("allowlist", e.to_string()))?;

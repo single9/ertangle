@@ -350,11 +350,13 @@ allow_projects = ["/srv/api"]
 gpu = "/srv/api"
 ```
 
-### Reports from remote workers
+### Messaging remote workers
 
 A worker started on another host (scratch included) remembers the session that started it: `ertangle_whoami` shows `parent` as `label@host`, and the worker reports with `ertangle_send` to that address (or `parent`), or with `report` on `ertangle_task_update`. This is not a local parent: no budget or permission is inherited.
 
-For the report to arrive, the worker's host must be able to connect back (`[remotes]`). When the hosts are paired with per-host keys, the message goes straight to the starting session regardless of `allow_projects`; with only a shared token it passes the usual project name resolution and `allow_projects` check.
+The other direction works the same way: the spawner sends to the worker's session id, label or `label@host` with `ertangle_send`, with no project to name.
+
+For a report to arrive, the worker's host must be able to connect back (`[remotes]`). When the hosts are paired with per-host keys, messages between a spawner and its worker are delivered directly regardless of `allow_projects`; with only a shared token they pass the usual project name resolution and `allow_projects` check.
 
 ### Scratch Sessions (No Project Needed)
 
