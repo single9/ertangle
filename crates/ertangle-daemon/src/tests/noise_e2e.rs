@@ -187,13 +187,7 @@ fn bad_keys_and_tokens_are_refused_and_audited() {
         sabotage(&p);
         let frame = xsend(&p.sender, "api@gpu", "peer", None);
         assert!(matches!(frame, Frame::Error { .. }), "{reason}: {frame:?}");
-        let audited = (0..200).any(|_| {
-            std::thread::sleep(Duration::from_millis(20));
-            xaudits_op(&p.receiver, "noise_failed")
-                .iter()
-                .any(|a| a.reason.as_deref() == Some(reason))
-        });
-        assert!(audited, "{reason} not audited");
+        assert!(noise_failure_audited(&p, reason), "{reason} not audited");
         assert!(xaudits_op(&p.receiver, "noise_ok").is_empty(), "{reason}");
         assert!(xaudits_op(&p.receiver, "msg_recv").is_empty(), "{reason}");
     }
@@ -259,9 +253,7 @@ fn nn_token_decides_the_identity_and_access() {
         false,
     );
     assert!(refused.is_err(), "no plaintext fallback for a bad token");
-    assert!(xaudits_op(&p.receiver, "noise_failed")
-        .iter()
-        .any(|a| a.reason.as_deref() == Some("unknown_token")));
+    assert!(noise_failure_audited(&p, "unknown_token"));
 }
 
 #[test]
@@ -280,18 +272,7 @@ fn pinned_peer_token_alone_is_refused_over_nn() {
         refused.is_err(),
         "a pinned peer must not authenticate by token alone"
     );
-    // The receiver audits the failed handshake on its own thread, possibly after
-    // the dialer has already given up.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    let refused_audited = || {
-        xaudits_op(&p.receiver, "noise_failed")
-            .iter()
-            .any(|a| a.reason.as_deref() == Some("unknown_token"))
-    };
-    while !refused_audited() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert!(refused_audited());
+    assert!(noise_failure_audited(&p, "unknown_token"));
     assert!(xaudits_op(&p.receiver, "noise_ok").is_empty());
 }
 
@@ -477,5 +458,20 @@ fn pairing_fails_when_a_static_key_is_swapped_in_transit() {
             other => panic!("expected failure, got {other:?}"),
         }
         assert_nothing_written(&env);
+    }
+}
+
+/// Waits (up to 5 s) for the receiver to audit a `noise_failed` with `reason`. The
+/// receiver audits on its own thread, often after the dialer has already given up.
+fn noise_failure_audited(p: &XHostPair, reason: &str) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let found = xaudits_op(&p.receiver, "noise_failed")
+            .iter()
+            .any(|a| a.reason.as_deref() == Some(reason));
+        if found || std::time::Instant::now() >= deadline {
+            return found;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
