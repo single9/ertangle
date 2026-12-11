@@ -349,7 +349,7 @@ CLI 內部直接打 daemon 的 control socket，零額外成本。
 
 - 只有已配對且啟用的主機能送出轉送請求；未配對一律以 `not_paired` 拒絕，並提示執行 `ertangle hosts pair`。轉送來源一律取自連線認證到的主機 (`relay_origin`)，frame 內的 `origin_host` 只是顯示名稱。
 - 離線立即失敗，不排隊、不自動重試；跨主機 `ertangle_ask` 沿用 60 秒逾時，投遞失敗回傳 `timed_out` 並附 `reason`。
-- 迴圈與流量：訊息帶跳數 (回覆已轉送訊息時加一)，超過 `CrossHostCfg::DEFAULT_MAX_HOPS` 即丟棄並回報；每個遠端主機每分鐘 `DEFAULT_RATE_LIMIT_PER_MIN` 則，收發兩端各自限制 (目前仍可由 `[cross_host]` 調整，預計改為常數)。
+- 迴圈與流量：訊息帶跳數 (回覆已轉送訊息時加一)，超過 `CrossHostCfg::MAX_HOPS` 即丟棄並回報；每個遠端主機每分鐘 `RATE_LIMIT_PER_MIN` 則，收發兩端各自限制 (皆為常數，不可由設定調整)。
 - 任務以 `task@host` 引用，各 daemon 的任務板互不共用。
 
 #### 專案解析

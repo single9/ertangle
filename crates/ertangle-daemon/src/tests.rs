@@ -9607,14 +9607,9 @@ fn xhost_pair(max_hops: Option<u32>, rate: Option<u32>) -> XHostPair {
         receiver.noise_key().unwrap().public_base64(),
     );
     let peer_token = secret_file("peer.token", PEER_TOKEN);
-    let limits = format!(
-        "max_hops = {}\nrate_limit_per_min = {}\n",
-        max_hops.unwrap_or(4),
-        rate.unwrap_or(30)
-    );
     receiver.xhost.lock().unwrap().cfg_override = Some(
         Config::parse(&format!(
-            "[cross_host]\n{limits}host_name = \"gpu\"\n\
+            "[cross_host]\nhost_name = \"gpu\"\n\
              [hosts.laptop]\ntoken_file = \"{}\"\npublic_key = \"{sender_key}\"\n",
             peer_token.display()
         ))
@@ -9634,11 +9629,18 @@ fn xhost_pair(max_hops: Option<u32>, rate: Option<u32>) -> XHostPair {
     sender.xhost.lock().unwrap().cfg_override = Some(
         Config::parse(&format!(
             "[hosts.gpu]\naddr = \"{addr}\"\ntoken_file = \"{}\"\npublic_key = \"{receiver_key}\"\n\
-             [cross_host]\nhost_name = \"laptop\"\n{limits}",
+             [cross_host]\nhost_name = \"laptop\"",
             peer_token.display()
         ))
         .unwrap(),
     );
+    for sh in [&sender, &receiver] {
+        let mut rt = sh.xhost.lock().unwrap();
+        if let Some(cfg) = rt.cfg_override.as_mut() {
+            cfg.cross_host.limits.max_hops = max_hops;
+            cfg.cross_host.limits.rate_limit_per_min = rate;
+        }
+    }
     // Anything pinned or edited later goes to temp files, never the developer's config.
     for sh in [&sender, &receiver] {
         sh.xhost.lock().unwrap().config_path =
@@ -10093,12 +10095,12 @@ fn xfer_env() -> XferEnv {
     for (sh, name) in [(&p.sender, "send"), (&p.receiver, "recv")] {
         let mut rt = sh.xhost.lock().unwrap();
         let cfg = rt.cfg_override.as_mut().unwrap();
-        cfg.cross_host.staging_dir = Some(
+        cfg.cross_host.limits.staging_dir = Some(
             ertangle_test_support::temp_dir(&format!("ertangle-xfer-{name}"))
                 .to_string_lossy()
                 .to_string(),
         );
-        cfg.cross_host.xfer_retry_attempts = Some(8);
+        cfg.cross_host.limits.xfer_retry_attempts = Some(8);
     }
     p.sender.xhost.lock().unwrap().timing = Some(crate::xhost_pool::Timing {
         backoff_base: Duration::from_millis(40),
@@ -10329,6 +10331,7 @@ fn xfer_over_cap_is_rejected_before_any_transfer() {
         .as_mut()
         .unwrap()
         .cross_host
+        .limits
         .max_transfer_bytes = Some(1000);
     let err = env
         .p
@@ -10371,12 +10374,9 @@ fn xfer_receiver_rejects_bad_hashes_and_caps() {
     let repo = ertangle_test_support::temp_dir("ertangle-xfer-recv");
     init_repo(&repo);
     let staging = ertangle_test_support::temp_dir("ertangle-xfer-stage");
-    let cfg = Config::parse(&format!(
-        "[cross_host]\nstaging_dir = \"{}\"\nstaging_cap_bytes = 1500\n",
-        staging.display()
-    ))
-    .unwrap()
-    .cross_host;
+    let mut cfg = Config::parse("").unwrap().cross_host;
+    cfg.limits.staging_dir = Some(staging.to_string_lossy().to_string());
+    cfg.limits.staging_cap_bytes = Some(1500);
     let root = repo.to_string_lossy().to_string();
     let now = std::time::SystemTime::now();
     let data = b"hello bundle".to_vec();
@@ -10445,7 +10445,7 @@ fn xfer_receiver_rejects_bad_hashes_and_caps() {
     assert!(matches!(over.reply, WireMsg::Rejected { retry: false, .. }));
     // A transfer above the per-transfer cap is refused outright.
     let mut small = cfg.clone();
-    small.max_transfer_bytes = Some(10);
+    small.limits.max_transfer_bytes = Some(10);
     let big = recv_step(&small, &root, begin("a4", 11, sha256_hex(b"z")), now);
     assert!(matches!(big.reply, WireMsg::Rejected { retry: false, .. }));
 }
@@ -10457,13 +10457,8 @@ fn xfer_staging_is_purged_after_ttl_without_progress() {
     let repo = ertangle_test_support::temp_dir("ertangle-xfer-purge");
     init_repo(&repo);
     let staging = ertangle_test_support::temp_dir("ertangle-xfer-purge-stage");
-    let cfg = Config::parse(&format!(
-        "[cross_host]\nallow_projects = [\"{}\"]\nstaging_dir = \"{}\"\n",
-        repo.display(),
-        staging.display()
-    ))
-    .unwrap()
-    .cross_host;
+    let mut cfg = Config::parse("").unwrap().cross_host;
+    cfg.limits.staging_dir = Some(staging.to_string_lossy().to_string());
     let now = std::time::SystemTime::now();
     let r = recv_step(
         &cfg,
@@ -10595,6 +10590,7 @@ fn xfer_audit_logs_start_fail_resume_complete_once_each() {
         .as_mut()
         .unwrap()
         .cross_host
+        .limits
         .xfer_retry_attempts = Some(1);
     env.p.sender.xhost.lock().unwrap().xfer_interrupt_after = Some(1);
     let id = env
@@ -10623,6 +10619,7 @@ fn xfer_audit_logs_start_fail_resume_complete_once_each() {
         .as_mut()
         .unwrap()
         .cross_host
+        .limits
         .xfer_retry_attempts = Some(8);
     env.p.sender.xfer_resume(&id).unwrap();
     let st = wait_xfer(&env.p.sender, &id);

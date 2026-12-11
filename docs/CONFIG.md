@@ -373,13 +373,6 @@ Cross-host addresses look like `project@host:target`, and the host must be paire
 | Key (`[cross_host]`, global only) | Default | Meaning |
 | --- | --- | --- |
 | `host_name` | machine host name | Name this host presents to others |
-| `max_hops` | `4` | Maximum relays of a message (loop guard) |
-| `rate_limit_per_min` | `30` | Messages per minute per remote host (send and receive) |
-| `max_transfer_bytes` | 500 MB | Largest single transfer |
-| `staging_cap_bytes` | 2 GB | Receiver's staging space limit |
-| `staging_dir` | `<state dir>/xfer` | Staging directory |
-| `xfer_retry_attempts` | `5` | Automatic retries before a manual resume is needed |
-| `staging_ttl_hours` | `24` | How long a stalled transfer is kept |
 
 ### Managing Hosts
 

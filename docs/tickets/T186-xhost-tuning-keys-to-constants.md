@@ -1,6 +1,6 @@
 # T186: Cross-host tuning keys become constants
 
-Status: ready-for-agent
+Status: done
 
 Priority: P3 / Scope: `config.rs`, `xfer*.rs`, `xhost.rs`, docs / Depends on: T185
 

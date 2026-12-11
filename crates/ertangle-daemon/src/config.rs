@@ -424,6 +424,18 @@ pub fn builtin_playbooks() -> BTreeMap<String, PlaybookConfig> {
     ])
 }
 
+/// Test-only overrides of the cross-host tuning constants (never read from config files).
+#[cfg(test)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LimitOverrides {
+    pub max_hops: Option<u32>,
+    pub rate_limit_per_min: Option<u32>,
+    pub max_transfer_bytes: Option<u64>,
+    pub staging_cap_bytes: Option<u64>,
+    pub staging_dir: Option<String>,
+    pub xfer_retry_attempts: Option<u32>,
+}
+
 /// Cross-host collaboration settings (`[cross_host]`). Global config only.
 ///
 /// Only hosts paired with this machine (`[hosts]`) may send requests; the receiving user is asked
@@ -439,20 +451,10 @@ pub struct CrossHostCfg {
     pub scratch_ttl_hours: Option<u64>,
     /// This daemon's own name as seen by paired hosts; falls back to the machine host name.
     pub host_name: Option<String>,
-    /// Maximum hop count of a relayed message before it is dropped as a loop (default 4).
-    pub max_hops: Option<u32>,
-    /// Per-remote cap on cross-host messages per minute, applied on send and receive (default 30).
-    pub rate_limit_per_min: Option<u32>,
-    /// Largest single bundle transfer in bytes, checked by the sender before starting (default 500 MB).
-    pub max_transfer_bytes: Option<u64>,
-    /// Receiver staging capacity in bytes across all in-progress transfers (default 2 GB).
-    pub staging_cap_bytes: Option<u64>,
-    /// Staging directory for received/outgoing bundle chunks (default: `<state dir>/xfer`).
-    pub staging_dir: Option<String>,
-    /// Automatic retry rounds before a transfer is marked failed (default 5); then resume manually.
-    pub xfer_retry_attempts: Option<u32>,
-    /// Hours without progress before staged data is purged (default 24).
-    pub staging_ttl_hours: Option<u64>,
+    /// Test-only limit overrides; production always uses the constants on this type.
+    #[cfg(test)]
+    #[serde(skip)]
+    pub(crate) limits: LimitOverrides,
     /// Receive side: whether unauthenticated remote connections may start PAKE pairing
     /// (default true; only reachable while a listen address is open, T162).
     pub allow_unauthenticated_pairing: Option<bool>,
@@ -463,10 +465,18 @@ impl CrossHostCfg {
         self.allow_unauthenticated_pairing.unwrap_or(true)
     }
 
-    pub const DEFAULT_MAX_TRANSFER_BYTES: u64 = 500 * 1024 * 1024;
-    pub const DEFAULT_STAGING_CAP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-    pub const DEFAULT_XFER_RETRY_ATTEMPTS: u32 = 5;
-    pub const DEFAULT_STAGING_TTL_HOURS: u64 = 24;
+    /// Largest single bundle transfer in bytes, checked by the sender before starting.
+    pub const MAX_TRANSFER_BYTES: u64 = 500 * 1024 * 1024;
+    /// Receiver staging capacity in bytes across all in-progress transfers.
+    pub const STAGING_CAP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+    /// Automatic retry rounds before a transfer is marked failed; then resume manually.
+    pub const XFER_RETRY_ATTEMPTS: u32 = 5;
+    /// Hours without progress before staged data is purged.
+    pub const STAGING_TTL_HOURS: u64 = 24;
+    /// Maximum hop count of a relayed message before it is dropped as a loop.
+    pub const MAX_HOPS: u32 = 4;
+    /// Per-remote cap on cross-host messages per minute, applied on send and receive.
+    pub const RATE_LIMIT_PER_MIN: u32 = 30;
     pub const DEFAULT_SCRATCH_MAX_SESSIONS: usize = 4;
     pub const DEFAULT_SCRATCH_MAX_MB: u64 = 2048;
     pub const DEFAULT_SCRATCH_TTL_HOURS: u64 = 24;
@@ -489,39 +499,59 @@ impl CrossHostCfg {
     }
 
     pub fn max_transfer_bytes(&self) -> u64 {
-        self.max_transfer_bytes
-            .unwrap_or(Self::DEFAULT_MAX_TRANSFER_BYTES)
+        #[cfg(test)]
+        if let Some(v) = self.limits.max_transfer_bytes {
+            return v;
+        }
+        Self::MAX_TRANSFER_BYTES
     }
 
     pub fn staging_cap_bytes(&self) -> u64 {
-        self.staging_cap_bytes
-            .unwrap_or(Self::DEFAULT_STAGING_CAP_BYTES)
+        #[cfg(test)]
+        if let Some(v) = self.limits.staging_cap_bytes {
+            return v;
+        }
+        Self::STAGING_CAP_BYTES
     }
 
     pub fn xfer_retry_attempts(&self) -> u32 {
-        self.xfer_retry_attempts
-            .unwrap_or(Self::DEFAULT_XFER_RETRY_ATTEMPTS)
-            .max(1)
+        #[cfg(test)]
+        if let Some(v) = self.limits.xfer_retry_attempts {
+            return v.max(1);
+        }
+        Self::XFER_RETRY_ATTEMPTS
     }
 
     pub fn staging_ttl_hours(&self) -> u64 {
-        self.staging_ttl_hours
-            .unwrap_or(Self::DEFAULT_STAGING_TTL_HOURS)
+        Self::STAGING_TTL_HOURS
+    }
+
+    /// Staging root for bundle chunks: `<state dir>/xfer`.
+    pub fn staging_dir(&self) -> std::path::PathBuf {
+        #[cfg(test)]
+        if let Some(d) = &self.limits.staging_dir {
+            return std::path::PathBuf::from(d);
+        }
+        crate::state_dir().join("xfer")
     }
 
     /// Permission policy ceiling of remotely spawned workers; `bypass` is never allowed.
     pub const MAX_SPAWN_PERMISSION: PermissionPolicy = PermissionPolicy::Auto;
 
-    pub const DEFAULT_MAX_HOPS: u32 = 4;
-    pub const DEFAULT_RATE_LIMIT_PER_MIN: u32 = 30;
-
     pub fn max_hops(&self) -> u32 {
-        self.max_hops.unwrap_or(Self::DEFAULT_MAX_HOPS)
+        #[cfg(test)]
+        if let Some(v) = self.limits.max_hops {
+            return v;
+        }
+        Self::MAX_HOPS
     }
 
     pub fn rate_limit_per_min(&self) -> u32 {
-        self.rate_limit_per_min
-            .unwrap_or(Self::DEFAULT_RATE_LIMIT_PER_MIN)
+        #[cfg(test)]
+        if let Some(v) = self.limits.rate_limit_per_min {
+            return v;
+        }
+        Self::RATE_LIMIT_PER_MIN
     }
 
     /// Name this daemon announces to peers: `[cross_host].host_name`, else the system host

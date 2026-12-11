@@ -44,12 +44,9 @@ struct Meta {
     branch: String,
 }
 
-/// Staging root: `[cross_host].staging_dir` or `<state dir>/xfer`.
+/// Staging root: `<state dir>/xfer`.
 pub(crate) fn staging_root(cfg: &CrossHostCfg) -> PathBuf {
-    cfg.staging_dir
-        .as_deref()
-        .filter(|d| !d.trim().is_empty())
-        .map_or_else(|| crate::state_dir().join("xfer"), PathBuf::from)
+    cfg.staging_dir()
 }
 
 fn valid_xfer_id(id: &str) -> bool {

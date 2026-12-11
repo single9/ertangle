@@ -373,13 +373,6 @@ Scratch session 啟動時不會詢問，權限上限與其他遠端 spawn 相同
 | 設定 (`[cross_host]`，僅限全域) | 預設值 | 說明 |
 | --- | --- | --- |
 | `host_name` | 機器主機名稱 | 本機對外的名稱 |
-| `max_hops` | `4` | 訊息最多轉送次數 (防止迴圈) |
-| `rate_limit_per_min` | `30` | 每個遠端主機每分鐘訊息上限 (收發皆限) |
-| `max_transfer_bytes` | 500 MB | 單次傳輸大小上限 |
-| `staging_cap_bytes` | 2 GB | 接收端暫存空間上限 |
-| `staging_dir` | `<state dir>/xfer` | 暫存目錄 |
-| `xfer_retry_attempts` | `5` | 自動重試次數，超過後需手動續傳 |
-| `staging_ttl_hours` | `24` | 傳輸停滯多久後清除暫存 |
 
 ### 管理主機
 
