@@ -2014,7 +2014,7 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
         let host_state = host_name
             .and_then(|h| app.state_for_host(h))
             .unwrap_or(&app.state);
-        let Some(s) = host_state.sessions.get(id) else {
+        let Some(s) = app.row_session(host_name.unwrap_or(app.active_host()), id) else {
             items.push((String::new(), Style::default()));
             continue;
         };
@@ -2574,15 +2574,9 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
 
     app.sessions_area = area;
     let vis = app.visible_sessions();
-    let sessions: Vec<(String, &ertangle_core::Session)> = vis
+    let sessions: Vec<(String, std::borrow::Cow<'_, ertangle_core::Session>)> = vis
         .iter()
-        .filter_map(|(host, id)| {
-            app.hosts
-                .get(host)
-                .and_then(|h| h.state.sessions.get(id))
-                .or_else(|| app.state.sessions.get(id))
-                .map(|s| (host.clone(), s))
-        })
+        .filter_map(|(host, id)| app.row_session(host, id).map(|s| (host.clone(), s)))
         .collect();
 
     let roots: Vec<&str> = {
@@ -2627,6 +2621,8 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
             let dim = Style::default().fg(theme.muted);
             let is_ended = !s.status.is_live();
             let depth = app.session_tree_depth(host_name, &s.id);
+            // A cross-host worker whose host is not reachable: a read-only stand-in.
+            let placeholder = app.is_remote_placeholder(host_name, &s.id);
             let mut spans: Vec<Span<'static>> = Vec::new();
             let mut used = 0usize;
 
@@ -2694,7 +2690,8 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                     },
                 ));
             }
-            if show_remote_host_badge && host_name != "local" {
+            let nested_remote = app.is_nested_remote(host_name, &s.id);
+            if !placeholder && (nested_remote || show_remote_host_badge && host_name != "local") {
                 right.push((format!("@{host_name}"), theme.accent));
             }
             let right_w: usize = right
@@ -2705,7 +2702,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
             // Label consumes the remaining width (at least 1 column, using `…` when too narrow).
             // Role, model, branch, context, cost, etc. are shown in the transcript footer.
             let budget = inner_w.saturating_sub(used + 1 + right_w).max(1);
-            let label_style = if is_ended {
+            let label_style = if is_ended || placeholder {
                 dim
             } else {
                 match s.status {

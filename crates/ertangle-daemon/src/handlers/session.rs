@@ -2020,6 +2020,7 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
                 return;
             }
             lock(&shared.xhost).forget_remote_worker(&worker.session_id);
+            shared.publish_remote_workers();
             let _ = reply.send(Frame::ok_note(tr!(
                 "已停止追蹤主機「{host}」上的遠端 session {id}",
                 host = worker.host,

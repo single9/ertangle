@@ -14567,8 +14567,14 @@ fn xhost_worker_ownership_survives_a_restart() {
         });
         rt.record_relay_origin("ses_relayed".into(), "laptop".into());
     }
+    first.publish_remote_workers();
+    let published = first.inner.lock().unwrap().state.remote_workers.clone();
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0].host, "gpu");
+    assert_eq!(published[0].parent.as_deref(), Some("ses_boss"));
 
     let second = restarted_daemon(&state);
+    assert_eq!(second.inner.lock().unwrap().state.remote_workers, published);
     {
         let rt = second.xhost.lock().unwrap();
         let worker = rt.remote_workers.get("ses_remote").expect("worker");
@@ -14581,6 +14587,8 @@ fn xhost_worker_ownership_survives_a_restart() {
         rt.forget_remote_worker("ses_remote");
         rt.forget_relay_origin("ses_relayed");
     }
+    second.publish_remote_workers();
+    assert!(second.inner.lock().unwrap().state.remote_workers.is_empty());
     let third = restarted_daemon(&state);
     let rt = third.xhost.lock().unwrap();
     assert!(rt.remote_workers.is_empty() && rt.relay_origins.is_empty());

@@ -13386,3 +13386,108 @@ fn xhost_rename_command_parses_both_names() {
     );
     assert!(parse("rename gpu").is_err());
 }
+
+/// `two_host_app` where `ses_remote_1` was spawned by `ses_local_1`.
+fn cross_spawn_app() -> App {
+    let mut app = two_host_app();
+    let local = app.hosts.get_mut("local").expect("local host");
+    local.state.remote_workers = vec![ertangle_core::RemoteWorkerInfo {
+        session_id: "ses_remote_1".into(),
+        host: "remote_box".into(),
+        label: "remote_api".into(),
+        parent: Some("ses_local_1".into()),
+        scratch: false,
+    }];
+    app.state = app.hosts["local"].state.clone();
+    app
+}
+
+fn row(host: &str, id: &str) -> (String, String) {
+    (host.into(), id.into())
+}
+
+#[test]
+fn connected_cross_host_worker_nests_under_its_parent() {
+    let mut app = cross_spawn_app();
+    let nested = vec![
+        row("local", "ses_local_1"),
+        row("remote_box", "ses_remote_1"),
+    ];
+
+    // The parent's project scope applies although the worker's project differs.
+    assert_eq!(app.visible_sessions(), nested);
+    assert_eq!(app.session_tree_depth("remote_box", "ses_remote_1"), 1);
+    let (_, text) = render_size(&mut app, 160, 40);
+    assert!(text.contains('↳') && text.contains("@remote_box"), "{text}");
+
+    app.scope_here = false;
+    app.project_scope = None;
+    assert_eq!(app.visible_sessions(), nested);
+    let groups = app.scope_logical_project_groups();
+    assert_eq!(
+        groups.len(),
+        1,
+        "emptied remote group is dropped: {groups:?}"
+    );
+
+    app.sidebar_mode = crate::app::SidebarMode::HostTree;
+    assert_eq!(app.visible_sessions(), nested);
+    let session_rows = app
+        .sidebar_rows()
+        .iter()
+        .filter(|r| matches!(r, crate::app::SidebarRow::Session(_)))
+        .count();
+    assert_eq!(session_rows, 2);
+
+    let collab = app.collab_rows();
+    assert_eq!(collab.len(), 2);
+    assert_eq!(collab[1].1.as_deref(), Some("ses_local_1"));
+}
+
+#[test]
+fn unreachable_cross_host_worker_shows_a_placeholder_child() {
+    let mut app = cross_spawn_app();
+    let offline = crate::app::HostData::new("remote_box").status;
+    app.hosts.get_mut("remote_box").expect("remote").status = offline;
+    let nested = vec![row("local", "ses_local_1"), row("local", "ses_remote_1")];
+
+    assert_eq!(app.visible_sessions(), nested);
+    assert!(app.is_remote_placeholder("local", "ses_remote_1"));
+    assert_eq!(app.session_tree_depth("local", "ses_remote_1"), 1);
+    let label = app
+        .row_session("local", "ses_remote_1")
+        .map(|s| s.label.clone());
+    assert_eq!(label.as_deref(), Some("remote_api@remote_box"));
+    let (_, text) = render_size(&mut app, 160, 40);
+    assert!(text.contains("remote_api@remote_box"), "{text}");
+
+    // Same when the TUI is not connected to that host at all.
+    app.hosts.remove("remote_box");
+    assert_eq!(app.visible_sessions(), nested);
+}
+
+#[test]
+fn cross_host_worker_of_an_ended_parent_stays_where_it_is() {
+    let mut app = cross_spawn_app();
+    app.project_scope = None;
+    app.scope_here = false;
+    if let Some(s) = app.state.sessions.get_mut("ses_local_1") {
+        s.status = SessionStatus::Exited;
+    }
+    app.hosts.get_mut("local").expect("local").state = app.state.clone();
+
+    assert_eq!(
+        app.visible_sessions_with(false),
+        vec![row("remote_box", "ses_remote_1")]
+    );
+    assert_eq!(app.session_tree_depth("remote_box", "ses_remote_1"), 0);
+}
+
+#[test]
+fn state_from_an_older_daemon_has_no_remote_workers() {
+    let mut json = serde_json::to_value(ertangle_core::State::default()).expect("serialize");
+    assert!(json.get("remote_workers").is_none());
+    json.as_object_mut().expect("object").remove("project_map");
+    let state: ertangle_core::State = serde_json::from_value(json).expect("deserialize");
+    assert!(state.remote_workers.is_empty());
+}

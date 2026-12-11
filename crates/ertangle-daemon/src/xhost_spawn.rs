@@ -973,6 +973,7 @@ pub(crate) fn send_cross_spawn(
                         parent,
                         scratch,
                     });
+                    shared_bg.publish_remote_workers();
                     let note = if branch_str.is_empty() {
                         tr!(
                             "已於主機「{host}」建立遠端 session {id}",
@@ -1814,6 +1815,7 @@ pub(crate) fn send_cross_kill(
                 shared_bg.audit(entry);
                 if forget {
                     lock(&shared_bg.xhost).forget_remote_worker(&session);
+                    shared_bg.publish_remote_workers();
                 }
                 let _ = reply_bg.send(Frame::ok_note(tr!(
                     "已終止主機「{host}」上的遠端 session {id}",

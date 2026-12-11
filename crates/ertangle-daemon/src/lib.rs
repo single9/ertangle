@@ -504,6 +504,8 @@ pub(crate) struct Shared {
     pub(crate) shell_history: Mutex<shell_history::ShellHistory>,
     /// Cross-host forwarding state: rate limiters and hop memory (T152).
     pub(crate) xhost: Mutex<xhost::Runtime>,
+    /// Orders [`Shared::publish_remote_workers`] calls.
+    pub(crate) remote_workers_publish: Mutex<()>,
     /// `<state dir>/scratch`; `None` until [`Shared::init_scratch`].
     pub(crate) scratch_root: Mutex<Option<std::path::PathBuf>>,
     /// Scratch sessions being spawned or resumed, counted against `scratch_max_sessions`.
@@ -580,6 +582,7 @@ impl Shared {
             wake_lock: Mutex::new(power::WakeLock::disabled()),
             shell_history: Mutex::new(shell_history::ShellHistory::default()),
             xhost: Mutex::new(xhost::Runtime::default()),
+            remote_workers_publish: Mutex::new(()),
             scratch_root: Mutex::new(None),
             scratch_reserved: Mutex::default(),
             resume_lock: Mutex::new(()),

@@ -1279,6 +1279,24 @@ pub enum Event {
     XHostAudit {
         audit: XHostAudit,
     },
+    /// The complete list of workers this daemon spawned on other hosts (replaces the old list).
+    RemoteWorkers {
+        workers: Vec<RemoteWorkerInfo>,
+    },
+}
+
+/// A worker this daemon spawned on another host, as shown to clients.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteWorkerInfo {
+    pub session_id: SessionId,
+    /// Host alias in the daemon's own configuration.
+    pub host: String,
+    pub label: String,
+    /// Local session that asked for the worker (`None` when a human did).
+    #[serde(default)]
+    pub parent: Option<SessionId>,
+    #[serde(default)]
+    pub scratch: bool,
 }
 
 /// One cross-host audit entry: who talked to whom, with what outcome. Only sizes and hashes of
@@ -1399,6 +1417,9 @@ pub struct State {
     /// populated by the daemon from `[cross_host.project_map]` for TUI aggregation (T158).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_map: BTreeMap<String, BTreeMap<String, String>>,
+    /// Workers this daemon spawned on other hosts, sorted by session ID.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_workers: Vec<RemoteWorkerInfo>,
 }
 
 impl Default for State {
@@ -1421,6 +1442,7 @@ impl Default for State {
             inbox_cursors: BTreeMap::new(),
             checkpoints: BTreeMap::new(),
             project_map: BTreeMap::new(),
+            remote_workers: Vec::new(),
         }
     }
 }
@@ -1479,6 +1501,7 @@ impl State {
             inbox_cursors,
             checkpoints,
             project_map,
+            remote_workers,
         } = self;
         State {
             seq: *seq,
@@ -1498,6 +1521,7 @@ impl State {
             inbox_cursors: inbox_cursors.clone(),
             checkpoints: checkpoints.clone(),
             project_map: project_map.clone(),
+            remote_workers: remote_workers.clone(),
         }
     }
 
@@ -1997,6 +2021,7 @@ impl State {
             }
             // Audit entries only live in the log; they do not change state.
             Event::XHostAudit { .. } => {}
+            Event::RemoteWorkers { workers } => self.remote_workers = workers.clone(),
         }
     }
 

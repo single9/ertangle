@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use ertangle_core::{Event, RemoteWorkerInfo};
 use serde::{Deserialize, Serialize};
 
 use crate::xhost::Runtime;
@@ -70,6 +71,23 @@ impl Runtime {
         }
     }
 
+    /// What clients get to see of `remote_workers`, in a stable order.
+    fn remote_worker_infos(&self) -> Vec<RemoteWorkerInfo> {
+        let mut out: Vec<RemoteWorkerInfo> = self
+            .remote_workers
+            .values()
+            .map(|w| RemoteWorkerInfo {
+                session_id: w.session_id.clone(),
+                host: w.host.clone(),
+                label: w.label.clone(),
+                parent: w.parent.clone(),
+                scratch: w.scratch,
+            })
+            .collect();
+        out.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+        out
+    }
+
     /// Follows a host alias change so kill, diff and merge keep working.
     pub(crate) fn rename_worker_host(&mut self, old: &str, new: &str) {
         for worker in self.remote_workers.values_mut().filter(|w| w.host == old) {
@@ -98,9 +116,24 @@ impl Shared {
     pub(crate) fn init_xhost_workers(&self, state_dir: &Path) {
         let path = state_dir.join(WORKERS_FILE);
         let saved = load(&path);
-        let mut rt = lock(&self.xhost);
-        rt.remote_workers = saved.remote_workers;
-        rt.relay_origins = saved.relay_origins;
-        rt.workers_path = Some(path);
+        {
+            let mut rt = lock(&self.xhost);
+            rt.remote_workers = saved.remote_workers;
+            rt.relay_origins = saved.relay_origins;
+            rt.workers_path = Some(path);
+        }
+        self.publish_remote_workers();
+    }
+
+    /// Tells clients about the current `remote_workers`; call after changing the map, without
+    /// holding the runtime lock.
+    pub(crate) fn publish_remote_workers(&self) {
+        // Held across both steps so a slower caller cannot publish an older list last.
+        let _order = lock(&self.remote_workers_publish);
+        let workers = lock(&self.xhost).remote_worker_infos();
+        let mut inner = lock(&self.inner);
+        if inner.state.remote_workers != workers {
+            self.emit_locked(&mut inner, Event::RemoteWorkers { workers });
+        }
     }
 }

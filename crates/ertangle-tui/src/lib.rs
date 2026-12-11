@@ -32,6 +32,7 @@ mod preview;
 mod project;
 mod ps;
 mod quota;
+mod remote_tree;
 mod remotes;
 mod search;
 mod settings;

@@ -482,6 +482,7 @@ impl Shared {
                 .map(|p| (p, rt.peers.seen.clone()))
         };
         write_seen(snapshot);
+        self.publish_remote_workers();
         self.close_peer_conns(old);
         Ok(())
     }

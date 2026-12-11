@@ -1,7 +1,8 @@
 //! Right-column "Project" panel and center "Grid" multi-session view.
 
 use super::*;
-use ertangle_core::{Role, SessionStatus, TaskStatus};
+use ertangle_core::{Role, Session, SessionStatus, TaskStatus};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use tr::tr;
 
@@ -74,14 +75,16 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
     }
 
     // Collaboration: sessions with parent/child relationships or active tasks, arranged as a tree by parent.
+    // Includes workers on other hosts, listed under the parent that spawned them.
+    let tree = app.collab_rows();
+    let sessions: HashMap<&str, &Cow<'_, Session>> =
+        tree.iter().map(|(s, _)| (s.id.as_str(), s)).collect();
     let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut has_parent: HashSet<&str> = HashSet::new();
-    for id in &ids {
-        if let Some(s) = app.state.sessions.get(id) {
-            if let Some(p) = s.parent.as_deref().filter(|p| in_scope.contains(p)) {
-                children.entry(p).or_default().push(id.as_str());
-                has_parent.insert(id.as_str());
-            }
+    for (s, parent) in &tree {
+        if let Some(p) = parent.as_deref().filter(|p| sessions.contains_key(p)) {
+            children.entry(p).or_default().push(s.id.as_str());
+            has_parent.insert(s.id.as_str());
         }
     }
     let participates =
@@ -89,13 +92,14 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
     let mut collab: Vec<Line<'static>> = Vec::new();
     fn walk(
         app: &App,
+        sessions: &HashMap<&str, &Cow<'_, Session>>,
         id: &str,
         depth: usize,
         children: &HashMap<&str, Vec<&str>>,
         held: &HashMap<&str, Vec<&ertangle_core::Task>>,
         out: &mut Vec<Line<'static>>,
     ) {
-        let Some(s) = app.state.sessions.get(id) else {
+        let Some(s) = sessions.get(id) else {
             return;
         };
         let indent = "  ".repeat(depth);
@@ -110,7 +114,7 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
             ),
             Span::raw(truncate(&s.label, 22)),
         ];
-        if s.role != Role::Worker || s.parent.is_some() {
+        if s.role != Role::Worker || depth > 0 {
             spans.push(Span::styled(
                 format!(" [{}]", s.role.id()),
                 Style::default().fg(app.theme.accent_secondary),
@@ -134,12 +138,13 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
             ]));
         }
         for c in children.get(id).into_iter().flatten() {
-            walk(app, c, depth + 1, children, held, out);
+            walk(app, sessions, c, depth + 1, children, held, out);
         }
     }
-    for id in &ids {
-        if !has_parent.contains(id.as_str()) && participates(id) {
-            walk(app, id, 0, &children, &held, &mut collab);
+    for (s, _) in &tree {
+        let id = s.id.as_str();
+        if !has_parent.contains(id) && participates(id) {
+            walk(app, &sessions, id, 0, &children, &held, &mut collab);
         }
     }
     if !collab.is_empty() {

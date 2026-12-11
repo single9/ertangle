@@ -170,6 +170,7 @@ fn event_changes_session_list(event: &ertangle_core::Event) -> bool {
             | ertangle_core::Event::SessionExited { .. }
             | ertangle_core::Event::SessionHandedOff { .. }
             | ertangle_core::Event::ArchivePruned { .. }
+            | ertangle_core::Event::RemoteWorkers { .. }
     )
 }
 
@@ -935,6 +936,9 @@ impl App {
                 .get(session)
                 .map(|s| (name.to_string(), s.project_root().to_string()))
         }) {
+            // A nested cross-host worker is listed in its parent's group, not its own.
+            let row = (host.clone(), session.to_string());
+            let (host, root) = self.tree_root_project(&row).unwrap_or((host, root));
             if adjust_scope && self.scope_here && !self.is_in_scope(&host, &root) {
                 self.scope_here = false;
                 self.project_scope = None;
@@ -1084,19 +1088,23 @@ impl App {
     /// Like `visible_sessions`, with explicit control over whether ended sessions are included.
     pub(crate) fn visible_sessions_with(&self, show_ended: bool) -> Vec<(String, SessionId)> {
         if !self.has_multiple_hosts() {
-            return self
-                .session_ids_single(show_ended)
-                .into_iter()
-                .map(|id| (self.active_host.clone(), id))
-                .collect();
+            let tag = |id| (self.active_host.clone(), id);
+            let (live, ended) =
+                Self::tree_order_split(&self.state, self.scope_here, &self.home_project);
+            let mut out: Vec<(String, SessionId)> = live.into_iter().map(tag).collect();
+            self.nest_remote_workers(&mut [&mut out]);
+            if show_ended {
+                out.extend(ended.into_iter().map(tag));
+            }
+            return out;
         }
         if self.sidebar_mode == SidebarMode::HostTree {
             let mut live_out = Vec::new();
-            for (key, live_ids) in self.multi_host_project_groups() {
+            for (key, live_rows) in self.multi_host_project_groups() {
                 if self.collapsed_projects.contains(&key) {
                     continue;
                 }
-                live_out.extend(live_ids.into_iter().map(|id| (key.host.clone(), id)));
+                live_out.extend(live_rows);
             }
             if show_ended {
                 for (_, host_name, host) in self.multi_host_hosts_ordered_all() {
@@ -1132,6 +1140,7 @@ impl App {
                 let ids = Self::tree_order(&matching);
                 live_out.extend(ids.into_iter().map(|id| (host_name.clone(), id)));
             }
+            self.nest_remote_workers(&mut [&mut live_out]);
         } else {
             for (logical, items) in self.scope_logical_project_groups() {
                 if self.collapsed_logical_projects.contains(&logical) {
@@ -1233,16 +1242,19 @@ impl App {
                 .then_with(|| b.2.cmp(&a.2))
                 .then_with(|| a.0.cmp(&b.0))
         });
-        groups
+        let mut groups: Vec<(String, Vec<(String, SessionId)>)> = groups
             .into_iter()
             .map(|(logical, ids, _)| (logical, ids))
-            .collect()
+            .collect();
+        self.nest_remote_workers(&mut groups.iter_mut().map(|g| &mut g.1).collect::<Vec<_>>());
+        groups.retain(|(_, rows)| !rows.is_empty());
+        groups
     }
 
     /// Live sessions grouped by `ProjectKey` for `HostTree` mode (ignores `host_filter` and `project_scope`).
     /// Local projects come first (`home_project` first, then alphabetical); remote projects
     /// are ordered by host key, then recency (latest `created_ms` descending).
-    fn multi_host_project_groups(&self) -> Vec<(ProjectKey, Vec<SessionId>)> {
+    fn multi_host_project_groups(&self) -> Vec<(ProjectKey, Vec<(String, SessionId)>)> {
         use std::collections::BTreeMap;
 
         let mut groups = Vec::new();
@@ -1279,10 +1291,15 @@ impl App {
                         host: host_name.clone(),
                         root: root.to_string(),
                     },
-                    Self::tree_order(&sessions),
+                    Self::tree_order(&sessions)
+                        .into_iter()
+                        .map(|id| (host_name.clone(), id))
+                        .collect::<Vec<_>>(),
                 ));
             }
         }
+        self.nest_remote_workers(&mut groups.iter_mut().map(|g| &mut g.1).collect::<Vec<_>>());
+        groups.retain(|(_, rows)| !rows.is_empty());
         groups
     }
 
@@ -1303,7 +1320,7 @@ impl App {
                 if self.collapsed_hosts.contains(host_name) {
                     continue;
                 }
-                let host_groups: Vec<&(ProjectKey, Vec<SessionId>)> = groups
+                let host_groups: Vec<&(ProjectKey, Vec<(String, SessionId)>)> = groups
                     .iter()
                     .filter(|(k, _)| k.host == *host_name)
                     .collect();
@@ -1534,10 +1551,6 @@ impl App {
             self.selected = pos;
         }
         self.clamp_selection();
-    }
-
-    fn session_ids_single(&self, show_ended: bool) -> Vec<SessionId> {
-        Self::tree_order_sessions(&self.state, self.scope_here, &self.home_project, show_ended)
     }
 
     /// Number of visible live sessions (those listed above the ended fold header).
@@ -2007,27 +2020,9 @@ impl App {
         out
     }
 
-    /// Get a session's depth in the visible tree (computed from visible parent chain in the same state).
+    /// Get a session's depth in the visible tree (parent chain, following cross-host spawns).
     pub(crate) fn session_tree_depth(&self, host: &str, id: &str) -> usize {
-        let state = self
-            .hosts
-            .get(host)
-            .map(|h| &h.state)
-            .unwrap_or(&self.state);
-        let mut depth = 0usize;
-        let mut cur = id;
-        while let Some(parent) = state.sessions.get(cur).and_then(|s| s.parent.as_deref()) {
-            if state.sessions.contains_key(parent) {
-                depth += 1;
-                cur = parent;
-            } else {
-                break;
-            }
-            if depth > 20 {
-                break;
-            }
-        }
-        depth
+        self.tree_depth(&(host.to_string(), id.to_string()))
     }
 
     pub(crate) fn session_ids(&self) -> Vec<SessionId> {
