@@ -2521,6 +2521,8 @@
       token = "";
     }
 
+    // Declared before the URL parsing below assigns it (a later `let` would throw).
+    let pendingProjectParam = null;
     try {
       const q = new URLSearchParams(window.location.search);
       const h = new URLSearchParams(window.location.hash.replace(/^#/, ""));
@@ -2553,7 +2555,6 @@
     let taskFilter = "all";
     let projectScope = "all";
     try { projectScope = localStorage.getItem("ertangle_project") || "all"; } catch (_) {}
-    let pendingProjectParam = null;
     let pendingReviewLine = null;
     // 跨主機 (T161) 以無 session 的合成 session id 表示配對與 spawn 問題。
     const XHOST_PAIR_SESSION = "xhost-pair";
