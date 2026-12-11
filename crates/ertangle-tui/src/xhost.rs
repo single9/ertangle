@@ -120,12 +120,7 @@ pub(crate) fn on_status(app: &mut App, status: XHostStatus) {
 }
 
 /// Handle `Frame::XHostPair`: either the `pair_id` of a new pairing or a submit result.
-pub(crate) fn on_pair(
-    app: &mut App,
-    ok: bool,
-    pair_id: Option<String>,
-    message: Option<String>,
-) {
+pub(crate) fn on_pair(app: &mut App, ok: bool, pair_id: Option<String>, message: Option<String>) {
     let pairing = app.xhost.pairing.take();
     match (ok, pairing, pair_id) {
         (true, Some(host), Some(pair_id)) => app.xhost.ready = Some(PairPrompt { host, pair_id }),
@@ -247,13 +242,7 @@ mod tests {
 
     #[test]
     fn rejects_bad_commands() {
-        for input in [
-            "pair",
-            "pair a b",
-            "trust",
-            "allow",
-            "nope",
-        ] {
+        for input in ["pair", "pair a b", "trust", "allow", "nope"] {
             assert!(parse(input).is_err(), "{input}");
         }
     }
@@ -262,12 +251,7 @@ mod tests {
     fn pair_frames_open_and_submit_the_code_prompt() {
         let mut app = App::new();
         app.xhost.pairing = Some("gpu".into());
-        on_pair(
-            &mut app,
-            true,
-            Some("p1".into()),
-            Some("read it".into()),
-        );
+        on_pair(&mut app, true, Some("p1".into()), Some("read it".into()));
         assert_eq!(app.status, "read it");
         auto_open_pair_prompt(&mut app);
         assert_eq!(app.mode, Mode::PairCode);

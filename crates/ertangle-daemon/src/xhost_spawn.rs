@@ -156,11 +156,7 @@ pub(crate) fn pair_notice_question(origin_host: &str, code: &str) -> UserQuestio
 
 /// Emits B's session-less pairing code notice. It is display-only: the daemon never blocks on it,
 /// but a client may answer the single "關閉" option to dismiss it.
-pub(crate) fn emit_pair_question(
-    shared: &Arc<Shared>,
-    origin_host: &str,
-    code: &str,
-) -> String {
+pub(crate) fn emit_pair_question(shared: &Arc<Shared>, origin_host: &str, code: &str) -> String {
     let question = pair_notice_question(origin_host, code);
     let question_id = question.id.clone();
     // Register a throwaway waiter so answering "關閉" resolves cleanly instead of failing with
@@ -586,47 +582,49 @@ pub(crate) fn handle_xhost_spawn_relay(
             spawn_scratch_for_peer(request, spawn);
             return;
         }
-        let (project_root, resolve_reason) = match resolve_peer_project(
-            &shared_bg,
-            &project_root,
-            project_name.as_deref(),
-        ) {
-            Ok(ProjectResolution::Resolved { root, reason }) => (root, reason),
-            Ok(ProjectResolution::NeedChoice {
-                name,
-                candidates,
-                similar,
-            }) => {
-                let reason = if similar {
-                    "asked_similar"
-                } else {
-                    "resolved_by_user_choice"
-                };
-                match ask_project_choice(&shared_bg, &origin_host, &name, &candidates) {
-                    Some(root) => (root, Some(reason)),
-                    None => {
-                        let mut entry =
-                            audit_entry("spawn_recv", "rejected", &origin_host, &audit_proj, "");
-                        entry.reason = Some(reason.into());
-                        shared_bg.audit(entry);
-                        let _ = reply_bg.send(Frame::relay_ack(
-                            req_id,
-                            false,
-                            Some(tr!("接收端使用者未選擇專案，已拒絕跨主機 spawn")),
-                        ));
-                        return;
+        let (project_root, resolve_reason) =
+            match resolve_peer_project(&shared_bg, &project_root, project_name.as_deref()) {
+                Ok(ProjectResolution::Resolved { root, reason }) => (root, reason),
+                Ok(ProjectResolution::NeedChoice {
+                    name,
+                    candidates,
+                    similar,
+                }) => {
+                    let reason = if similar {
+                        "asked_similar"
+                    } else {
+                        "resolved_by_user_choice"
+                    };
+                    match ask_project_choice(&shared_bg, &origin_host, &name, &candidates) {
+                        Some(root) => (root, Some(reason)),
+                        None => {
+                            let mut entry = audit_entry(
+                                "spawn_recv",
+                                "rejected",
+                                &origin_host,
+                                &audit_proj,
+                                "",
+                            );
+                            entry.reason = Some(reason.into());
+                            shared_bg.audit(entry);
+                            let _ = reply_bg.send(Frame::relay_ack(
+                                req_id,
+                                false,
+                                Some(tr!("接收端使用者未選擇專案，已拒絕跨主機 spawn")),
+                            ));
+                            return;
+                        }
                     }
                 }
-            }
-            Err((code, msg)) => {
-                let mut entry =
-                    audit_entry("spawn_recv", "rejected", &origin_host, &audit_proj, "");
-                entry.reason = Some(code.to_string());
-                shared_bg.audit(entry);
-                let _ = reply_bg.send(Frame::relay_ack(req_id, false, Some(msg)));
-                return;
-            }
-        };
+                Err((code, msg)) => {
+                    let mut entry =
+                        audit_entry("spawn_recv", "rejected", &origin_host, &audit_proj, "");
+                    entry.reason = Some(code.to_string());
+                    shared_bg.audit(entry);
+                    let _ = reply_bg.send(Frame::relay_ack(req_id, false, Some(msg)));
+                    return;
+                }
+            };
         let capped_perm = capped_permission(spawn.permission);
 
         let mut local_spawn = spawn;
@@ -1536,10 +1534,19 @@ mod tests {
     fn remote_spawn_permission_is_capped_at_the_ceiling() {
         let max = CrossHostCfg::MAX_SPAWN_PERMISSION;
         assert_eq!(capped_permission(None), max);
-        assert_eq!(capped_permission(Some(PermissionPolicy::Ask)), PermissionPolicy::Ask);
-        assert_eq!(capped_permission(Some(PermissionPolicy::Auto)), PermissionPolicy::Auto);
+        assert_eq!(
+            capped_permission(Some(PermissionPolicy::Ask)),
+            PermissionPolicy::Ask
+        );
+        assert_eq!(
+            capped_permission(Some(PermissionPolicy::Auto)),
+            PermissionPolicy::Auto
+        );
         // `bypass` never reaches the cap: the handler refuses it first.
-        assert_ne!(capped_permission(Some(PermissionPolicy::Bypass)), PermissionPolicy::Bypass);
+        assert_ne!(
+            capped_permission(Some(PermissionPolicy::Bypass)),
+            PermissionPolicy::Bypass
+        );
     }
 
     #[test]

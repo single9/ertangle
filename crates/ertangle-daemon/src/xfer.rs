@@ -553,6 +553,13 @@ fn read_chunk(path: &Path, seq: u32) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
+/// The project a relayed transfer names: a root path and/or a name the receiver resolves.
+#[derive(Clone, Copy)]
+pub(crate) struct ProjectRef<'a> {
+    pub root: &'a str,
+    pub name: Option<&'a str>,
+}
+
 impl Shared {
     pub(crate) fn xfer_broadcast(&self, text: String) {
         let frame = Frame::XferProgress { text };
@@ -939,12 +946,15 @@ impl Shared {
         self: &Arc<Self>,
         reply: &ClientTx,
         origin_host: &str,
-        project_root: &str,
-        project_name: Option<&str>,
+        project: ProjectRef<'_>,
         req_id: String,
         payload: &str,
         blob: Option<Vec<u8>>,
     ) {
+        let ProjectRef {
+            root: project_root,
+            name: project_name,
+        } = project;
         let cfg = self.xhost_config();
         let guard = lock(&self.xhost).xfer_lock.clone();
         let audit;
@@ -969,34 +979,37 @@ impl Shared {
                     progress: None,
                 }
             }
-            Ok(_) => match crate::xhost::resolve_peer_project_no_ask(
-                self,
-                project_root,
-                project_name,
-            )
-            .and_then(|(root, _)| {
-                decode(payload, blob)
-                    .map(|msg| (root, msg))
-                    .map_err(|e| ("bad_message", e))
-            }) {
-                Ok((project_root, msg)) => {
-                    let pre = recv_audit_prefix(&msg);
-                    let _serial = lock(&guard);
-                    let out = recv_step(&cfg.cross_host, &project_root, msg, SystemTime::now());
-                    audit = recv_audit(origin_host, &project_root, pre, &out.reply);
-                    out
-                }
-                Err((code, e)) => {
-                    let mut entry =
-                        audit_entry("xfer_recv_fail", "rejected", origin_host, project_root, "");
-                    entry.reason = Some(code.to_string());
-                    audit = Some(entry);
-                    RecvOutcome {
-                        reply: rejected(e, false),
-                        progress: None,
+            Ok(_) => {
+                match crate::xhost::resolve_peer_project_no_ask(self, project_root, project_name)
+                    .and_then(|(root, _)| {
+                        decode(payload, blob)
+                            .map(|msg| (root, msg))
+                            .map_err(|e| ("bad_message", e))
+                    }) {
+                    Ok((project_root, msg)) => {
+                        let pre = recv_audit_prefix(&msg);
+                        let _serial = lock(&guard);
+                        let out = recv_step(&cfg.cross_host, &project_root, msg, SystemTime::now());
+                        audit = recv_audit(origin_host, &project_root, pre, &out.reply);
+                        out
+                    }
+                    Err((code, e)) => {
+                        let mut entry = audit_entry(
+                            "xfer_recv_fail",
+                            "rejected",
+                            origin_host,
+                            project_root,
+                            "",
+                        );
+                        entry.reason = Some(code.to_string());
+                        audit = Some(entry);
+                        RecvOutcome {
+                            reply: rejected(e, false),
+                            progress: None,
+                        }
                     }
                 }
-            },
+            }
         };
         if let Some(e) = audit {
             self.audit(e);

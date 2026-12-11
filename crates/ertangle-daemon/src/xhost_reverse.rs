@@ -198,8 +198,8 @@ impl Shared {
     /// else a new connection to its address.
     pub(crate) fn host_link(self: &Arc<Self>, host: &str, remote: &RemoteHostCfg) -> HostLink {
         let pooled = lock(&self.xhost).pool.get(host).cloned();
-        let up = pooled
-            .filter(|c| c.is_up() && c.same_target(&remote.addr, &self.link_auth(remote)));
+        let up =
+            pooled.filter(|c| c.is_up() && c.same_target(&remote.addr, &self.link_auth(remote)));
         if let Some(c) = up {
             return HostLink::Pooled(c);
         }

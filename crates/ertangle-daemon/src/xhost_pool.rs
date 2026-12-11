@@ -163,8 +163,7 @@ impl HostConn {
 
     /// Whether this handle was built for the same endpoint and credentials.
     pub(crate) fn same_target(&self, addr: &str, auth: &LinkAuth) -> bool {
-        self.inner.addr == addr.trim()
-            && self.inner.auth.token == auth.token
+        self.inner.addr == addr.trim() && self.inner.auth.token == auth.token
     }
 
     /// Closes the connection for good; the manager thread ends.

@@ -250,8 +250,10 @@ pub(crate) fn handle_conn(
                             shared.handle_xfer_relay(
                                 &tx,
                                 &origin_host,
-                                &project_root,
-                                project_name.as_deref(),
+                                crate::xfer::ProjectRef {
+                                    root: &project_root,
+                                    name: project_name.as_deref(),
+                                },
                                 req_id,
                                 &payload,
                                 Some(blob),

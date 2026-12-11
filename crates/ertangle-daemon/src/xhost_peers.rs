@@ -529,4 +529,3 @@ pub(crate) fn handle_xhost_peers(shared: &Arc<Shared>, reply: &ClientTx, op: XHo
     };
     let _ = reply.send(frame);
 }
-

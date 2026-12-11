@@ -338,12 +338,7 @@ fn host_without_listener_is_reached_over_its_own_connection() {
         .port();
     let addr = format!("127.0.0.1:{port}");
     let a = Daemon::start(&root, "a", "", "[cross_host]\nhost_name = \"alpha\"\n");
-    let b = Daemon::start(
-        &root,
-        "b",
-        &addr,
-        "[cross_host]\nhost_name = \"beta\"\npair_full_control = true\n",
-    );
+    let b = Daemon::start(&root, "b", &addr, "[cross_host]\nhost_name = \"beta\"\n");
     wait_for("listener", || std::net::TcpStream::connect(&addr).ok());
     pair(&a, &b, &addr);
 

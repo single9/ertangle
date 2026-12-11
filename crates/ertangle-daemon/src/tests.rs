@@ -10178,7 +10178,8 @@ impl RawRelay {
     /// Dials with the pair's pinned keys and per-host token, without sending anything.
     fn dial(p: &XHostPair) -> Self {
         let remote = p.sender.xhost_config().remotes["gpu"].clone();
-        let pinned = crate::noise::decode_public_key(remote.public_key.as_deref().unwrap()).unwrap();
+        let pinned =
+            crate::noise::decode_public_key(remote.public_key.as_deref().unwrap()).unwrap();
         let local = p.sender.noise_key().unwrap();
         let dialed = crate::client::dial(
             || std::net::TcpStream::connect(&remote.addr).map_err(|e| e.to_string()),
@@ -11368,7 +11369,9 @@ fn xhost_msg_resolves_by_name_and_never_guesses_among_ambiguous_names() {
                 project: Some(project.into()),
             },
         );
-        rx.rx.recv_timeout(Duration::from_secs(5)).expect("bus send")
+        rx.rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("bus send")
     };
     let frame = send(&env, "ertangle@gpu");
     assert!(
@@ -11870,7 +11873,10 @@ fn pake_sender_rejects_a_forged_receiver_tag() {
         }
     });
     let frame = pake_local(&env.a, None, None, Some(&addr));
-    assert!(matches!(frame, Frame::XHostPair { ok: true, .. }), "{frame:?}");
+    assert!(
+        matches!(frame, Frame::XHostPair { ok: true, .. }),
+        "{frame:?}"
+    );
     let (ok, message) = pake_submit(&env, "p", "123456");
     assert!(!ok, "{message}");
     assert_nothing_written(&env);
@@ -12106,8 +12112,7 @@ fn xhost_peers_forget_removes_record_key_file_and_connections() {
     let key = Config::load_file(&env.cfg).cross_host.peers["laptop"]
         .public_key
         .clone();
-    let file =
-        crate::config::write_remote_token_file(&env.cfg, "peer-laptop", PEER_TOKEN).unwrap();
+    let file = crate::config::write_remote_token_file(&env.cfg, "peer-laptop", PEER_TOKEN).unwrap();
     Config::set_cross_host_peer_paired(
         &env.cfg,
         "laptop",

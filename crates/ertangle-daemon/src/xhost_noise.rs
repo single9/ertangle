@@ -4,7 +4,6 @@
 use std::io;
 use std::sync::Arc;
 
-
 use crate::config::{CrossHostCfg, RemoteHostCfg};
 use crate::noise::{self, decode_public_key, derive_psk, HandshakeError, Pattern, StaticKey};
 use crate::server::AUTH_FAIL_DELAY;

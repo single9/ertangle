@@ -467,7 +467,7 @@ impl Item {
                 }
             }
             Item::ListenAllowPublic => on_off(c.listen.allow_public()),
-            | Item::XHostPairedHosts => self.xhost_current(s),
+            Item::XHostPairedHosts => self.xhost_current(s),
             Item::KeepAwake => on_off(c.power.keep_awake()),
             Item::SandboxMode => c.sandbox.mode().id().to_string(),
             Item::SandboxNetwork => on_off(c.sandbox.allow_network()),
@@ -1284,7 +1284,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::MergeStrategy => (&["git"], "merge_strategy"),
         Item::ListenAllowPublic => (&["listen"], "allow_public"),
         Item::WebCompanion | Item::WebPort | Item::ListenAddr | Item::KeepAwake => return,
-        | Item::XHostPairedHosts => return,
+        Item::XHostPairedHosts => return,
         Item::SandboxMode => (&["sandbox"], "mode"),
         Item::SandboxNetwork => (&["sandbox"], "allow_network"),
         Item::Language => (&["tui"], "language"),
@@ -1676,7 +1676,6 @@ mod tests {
             preview_theme: None,
             global_path: config_path(),
             xhost: None,
-            xhost_project: "/tmp".into(),
         }
     }
 
@@ -2091,90 +2090,25 @@ mod tests {
 
     fn xhost_settings() -> Settings {
         let mut s = settings_with(None);
-        s.xhost_project = "/srv/api/".into();
         s.xhost = Some(XHostStatus {
-            allow_spawn: true,
-            max_spawn_permission: PermissionPolicy::Ask,
-            allow_projects: vec!["/srv/api".into()],
-            trusted_hosts: vec!["gpu".into(), "nas".into()],
+            web_devices: vec!["iPhone".into()],
             ..Default::default()
         });
         s
     }
 
     #[test]
-    fn cross_host_rows_reflect_daemon_status() {
+    fn cross_host_header_reflects_daemon_status() {
         let s = xhost_settings();
-        assert_eq!(Item::XHostAllowSpawn.current(&s), "on");
-        assert_eq!(Item::XHostMaxPermission.current(&s), "ask");
-        assert_eq!(Item::XHostCurrentProject.current(&s), "on");
-        assert_eq!(Item::XHostAllowedProjects.current(&s), "1: /srv/api");
+        assert_eq!(Item::XHostPairedHosts.current(&s), "1: iPhone (Web)");
         assert!(Item::XHostPairedHosts.choices(&s).is_empty());
-        assert_eq!(Item::XHostMaxPermission.choices(&s).len(), 2);
-        // Choice labels are translated, not raw config values.
-        assert!(Item::XHostAllowSpawn
-            .choices(&s)
-            .iter()
-            .all(|(v, l)| v != l));
-        assert!(Item::XHostMaxPermission
-            .choices(&s)
-            .iter()
-            .all(|(v, l)| v != l));
-        // Paired Web / phone devices are listed with the hosts.
-        let mut s = s;
-        if let Some(status) = s.xhost.as_mut() {
-            status.peers = vec![ertangle_protocol::XHostPeerStatus {
-                host: "gpu".into(),
-                full_control: true,
-            }];
-            status.web_devices = vec!["iPhone".into()];
-        }
-        assert_eq!(Item::XHostPairedHosts.current(&s), "2: gpu, iPhone (Web)");
-        assert!(!Item::XHostAllowSpawn.is_project_overridable());
-        assert_eq!(Item::XHostAllowSpawn.tab(), 3);
+        assert_eq!(Item::XHostPairedHosts.tab(), 3);
+        assert!(!Item::XHostPairedHosts.is_project_overridable());
     }
 
     #[test]
-    fn cross_host_paired_hosts_row_links_to_the_panel() {
-        let mut s = xhost_settings();
-        if let Some(status) = s.xhost.as_mut() {
-            status.pair_full_control = true;
-            status.peers = vec![ertangle_protocol::XHostPeerStatus {
-                host: "gpu".into(),
-                full_control: true,
-            }];
-        }
-        assert_eq!(Item::XHostPairFullControl.current(&s), "on");
-        assert_eq!(Item::XHostPairedHosts.current(&s), "1: gpu");
-        assert!(Item::XHostPairedHosts.choices(&s).is_empty());
-        assert!(matches!(
-            xhost_requests(Item::XHostPairFullControl, &s, "off").as_slice(),
-            [Request::XHostConfig {
-                config_op: XHostConfigOp::SetPairFullControl { enabled: false }
-            }]
-        ));
-    }
-
-    #[test]
-    fn cross_host_rows_are_inert_before_status_arrives() {
+    fn cross_host_header_is_inert_before_status_arrives() {
         let s = settings_with(None);
-        assert!(Item::XHostAllowSpawn.choices(&s).is_empty());
         assert!(Item::XHostPairedHosts.choices(&s).is_empty());
-    }
-
-    #[test]
-    fn cross_host_changes_become_daemon_requests() {
-        let s = xhost_settings();
-        let ops = |item, value| {
-            xhost_requests(item, &s, value)
-                .iter()
-                .map(|r| serde_json::to_string(r).unwrap_or_default())
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        assert!(ops(Item::XHostAllowSpawn, "off").contains("set_allow_spawn"));
-        assert!(ops(Item::XHostCurrentProject, "off").contains("deny_project"));
-        assert!(ops(Item::XHostCurrentProject, "on").contains("allow_project"));
-        assert!(ops(Item::XHostAllowedProjects, "/srv/api").contains("deny_project"));
     }
 }

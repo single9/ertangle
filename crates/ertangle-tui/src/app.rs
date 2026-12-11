@@ -623,8 +623,7 @@ impl App {
             .unwrap_or(crate::theme::DEFAULT_THEME_NAME)
             .to_string();
         let theme_overrides = cfg.tui.theme_colors.clone();
-        let initial_scope = (!home_proj.is_empty())
-            .then(|| resolve_logical_project(&home_proj));
+        let initial_scope = (!home_proj.is_empty()).then(|| resolve_logical_project(&home_proj));
 
         let mut hosts = BTreeMap::new();
         hosts.insert("local".into(), HostData::new("local"));
@@ -1875,12 +1874,9 @@ impl App {
                     self.restore_selection(prev_id.as_deref(), &prev_host);
                 }
             }
-            Frame::Messages { .. }
-            | Frame::RelayAck { .. }
-            | Frame::RelayRequest { .. } => {}
+            Frame::Messages { .. } | Frame::RelayAck { .. } | Frame::RelayRequest { .. } => {}
             // Only the unauthenticated connection a daemon opens for pairing sees these (T162).
-            Frame::PairChallenge { .. }
-            | Frame::PairResult { .. } => {}
+            Frame::PairChallenge { .. } | Frame::PairResult { .. } => {}
             Frame::XHostPair {
                 ok,
                 pair_id,

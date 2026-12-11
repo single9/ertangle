@@ -375,7 +375,10 @@ pub(crate) fn resolve_peer_project(
         if known.contains(&root) || is_git_project_dir(&root) {
             return Ok(ProjectResolution::Resolved { root, reason: None });
         }
-        return Err(("unknown_project", XHostError::UnknownProject(root).to_string()));
+        return Err((
+            "unknown_project",
+            XHostError::UnknownProject(root).to_string(),
+        ));
     }
     let Some(name) = project_name else {
         return Ok(ProjectResolution::Resolved {
@@ -930,7 +933,9 @@ impl Shared {
                     m.to = Target::Direct(session);
                     (root, Some(reason))
                 }
-                None => resolve_peer_project_no_ask(self, &m.project_root, m.project_name.as_deref())?,
+                None => {
+                    resolve_peer_project_no_ask(self, &m.project_root, m.project_name.as_deref())?
+                }
             };
             resolved_project = project_root.clone();
             resolve_reason = res_reason;

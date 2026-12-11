@@ -3408,6 +3408,19 @@ fn two_host_app() -> App {
     app
 }
 
+/// Adds a session rooted at `root` to `host` of a [`two_host_app`].
+fn add_session_at(app: &mut App, host: &str, id: &str, root: &str, created_ms: u64) {
+    let mut sess = sample_app(&[]).state.sessions["ses_test"].clone();
+    sess.id = id.into();
+    sess.label = id.into();
+    sess.cwd = root.into();
+    sess.repo_root = Some(root.into());
+    sess.created_ms = created_ms;
+    if let Some(h) = app.hosts.get_mut(host) {
+        h.state.sessions.insert(id.into(), sess);
+    }
+}
+
 #[test]
 fn project_panel_for_remote_host_ignores_local_home_project() {
     let mut app = two_host_app();
@@ -3453,18 +3466,7 @@ fn scope_mode_spawn_ignores_cursor_host_and_prefers_local() {
 fn ctrl_o_cycles_spawn_host_and_cwd() {
     let mut app = two_host_app();
     let (mut w, _peer) = pair_writer();
-    let map: std::collections::BTreeMap<String, String> = [
-        ("local".to_string(), "/work/app".to_string()),
-        ("remote_box".to_string(), "/srv/app".to_string()),
-    ]
-    .into();
-    app.state.project_map.insert("app".into(), map.clone());
-    app.hosts
-        .get_mut("local")
-        .unwrap()
-        .state
-        .project_map
-        .insert("app".into(), map);
+    add_session_at(&mut app, "remote_box", "ses_remote_app", "/srv/app", 300);
     let mut offline = crate::app::HostData::new("aaa_off");
     offline.status = crate::hosts::HostStatus::Disconnected;
     app.hosts.insert("aaa_off".into(), offline);
@@ -11269,52 +11271,34 @@ fn spawn_backtab_cycles_permission_and_ctrl_e_moves_cursor_to_eol() {
 }
 
 #[test]
-fn t158_resolve_logical_project_with_project_map_and_fallback() {
-    let mut map: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> =
-        std::collections::BTreeMap::new();
-    let mut inner = std::collections::BTreeMap::new();
-    inner.insert("local".to_string(), "/work/foo".to_string());
-    inner.insert("gpu".to_string(), "/srv/bar".to_string());
-    map.insert("myproj".to_string(), inner);
-
-    // Exact match via project_map even when directory basenames differ.
-    assert_eq!(
-        crate::app::resolve_logical_project("local", "/work/foo", &map),
-        "myproj"
-    );
-    assert_eq!(
-        crate::app::resolve_logical_project("gpu", "/srv/bar", &map),
-        "myproj"
-    );
-
-    // Basename fallback when not in project_map.
-    assert_eq!(
-        crate::app::resolve_logical_project("local", "/work/ertangle", &map),
-        "ertangle"
-    );
-    assert_eq!(
-        crate::app::resolve_logical_project("gpu", "/data/ertangle", &map),
-        "ertangle"
-    );
+fn t158_resolve_logical_project_is_the_directory_basename() {
+    // The same project on different hosts groups together by name.
+    assert_eq!(crate::app::resolve_logical_project("/work/foo"), "foo");
+    assert_eq!(crate::app::resolve_logical_project("/srv/foo"), "foo");
+    assert_eq!(crate::app::resolve_logical_project(""), "");
 }
 
 #[test]
 fn t158_scope_mode_flat_grouped_and_cursor_never_hijacks_scope_box() {
     use crate::app::SidebarRow;
     let mut app = two_host_app();
-    // Map local /work/app and remote /remote/proj to the same logical project "unified",
+    // Local /work/common and remote /remote/common are the same logical project "common",
     // plus an unrelated remote session in /remote/other.
-    let mut inner = std::collections::BTreeMap::new();
-    inner.insert("local".to_string(), "/work/app".to_string());
-    inner.insert("remote_box".to_string(), "/remote/proj".to_string());
-    app.hosts
-        .get_mut("local")
-        .unwrap()
-        .state
-        .project_map
-        .insert("unified".to_string(), inner.clone());
-    app.state.project_map.insert("unified".to_string(), inner);
-    app.project_scope = Some("unified".to_string());
+    for (host, sid, root) in [
+        ("local", "ses_local_1", "/work/common"),
+        ("remote_box", "ses_remote_1", "/remote/common"),
+    ] {
+        if let Some(sess) = app
+            .hosts
+            .get_mut(host)
+            .and_then(|h| h.state.sessions.get_mut(sid))
+        {
+            sess.cwd = root.into();
+            sess.repo_root = Some(root.into());
+        }
+    }
+    app.state = app.hosts["local"].state.clone();
+    app.project_scope = Some("common".to_string());
     app.scope_here = true;
 
     let mut s_other = app.hosts["remote_box"].state.sessions["ses_remote_1"].clone();
@@ -11334,7 +11318,7 @@ fn t158_scope_mode_flat_grouped_and_cursor_never_hijacks_scope_box() {
     off_host.status = crate::hosts::HostStatus::Disconnected;
     app.hosts.insert("gpu_off".into(), off_host);
 
-    // Scoped to "unified": flat list of 2 matching sessions (no duplicate project header, no unrelated remote).
+    // Scoped to "common": flat list of 2 matching sessions (no duplicate project header, no unrelated remote).
     let vis = app.visible_sessions();
     assert_eq!(
         vis,
@@ -11348,12 +11332,12 @@ fn t158_scope_mode_flat_grouped_and_cursor_never_hijacks_scope_box() {
         vec![SidebarRow::Session(0), SidebarRow::Session(1)]
     );
 
-    // Move cursor onto remote session: active_host switches, but Scope box stays "unified (2 live · 2 hosts)".
+    // Move cursor onto remote session: active_host switches, but Scope box stays "common (2 live · 2 hosts)".
     let (mut w, _peer) = pair_writer();
     key(&mut app, &mut w, KeyCode::Char('j'));
     assert_eq!(app.active_host, "remote_box");
     let (_, text) = render_size(&mut app, 140, 40);
-    assert!(text.contains("unified"), "{text}");
+    assert!(text.contains("common"), "{text}");
     assert!(text.contains("(2 live · 2 hosts)"), "{text}");
     assert!(text.contains("@remote_box"), "{text}");
     assert!(!text.contains("◌ gpu_off ("), "{text}");
@@ -11376,7 +11360,7 @@ fn t158_scope_mode_flat_grouped_and_cursor_never_hijacks_scope_box() {
     assert_eq!(
         app.sidebar_rows(),
         vec![
-            SidebarRow::LogicalProject("unified".into()),
+            SidebarRow::LogicalProject("common".into()),
             SidebarRow::Session(0),
             SidebarRow::Session(1),
             SidebarRow::LogicalProject("other".into()),
@@ -11385,10 +11369,11 @@ fn t158_scope_mode_flat_grouped_and_cursor_never_hijacks_scope_box() {
         ]
     );
     app.show_ended = true;
-    let (_, text_all) = render_size(&mut app, 140, 40);
-    assert!(text_all.contains("▾ ■ unified (2)"), "{text_all}");
+    let (_, text_all) = render_size(&mut app, 140, 70);
+    assert!(text_all.contains("▾ ■ common (2)"), "{text_all}");
     assert!(text_all.contains("▾ ■ other (1)"), "{text_all}");
-    assert!(text_all.contains("remote_done"), "{text_all}");
+    // The ended row may be truncated to the column width.
+    assert!(text_all.contains("remote_d"), "{text_all}");
 }
 
 #[test]
@@ -11439,17 +11424,10 @@ fn t158_logical_project_picker_and_spawn_target_resolution() {
     let mut app = two_host_app();
     let (mut w, _peer) = pair_writer();
 
-    // Map "shared" -> { local: /work/shared_loc, remote_box: /srv/shared_rem }.
-    let mut inner = std::collections::BTreeMap::new();
-    inner.insert("local".to_string(), "/work/shared_loc".to_string());
-    inner.insert("remote_box".to_string(), "/srv/shared_rem".to_string());
-    app.hosts
-        .get_mut("local")
-        .unwrap()
-        .state
-        .project_map
-        .insert("shared".to_string(), inner.clone());
-    app.state.project_map.insert("shared".to_string(), inner);
+    // "shared" lives at /work/shared locally and /srv/shared on remote_box.
+    add_session_at(&mut app, "local", "ses_shared_loc", "/work/shared", 300);
+    add_session_at(&mut app, "remote_box", "ses_shared_rem", "/srv/shared", 300);
+    app.state = app.hosts["local"].state.clone();
 
     // Filter to local, then pick remote-only "proj" via `p` -> clears incompatible host_filter.
     app.host_filter = Some("local".to_string());
@@ -11468,23 +11446,20 @@ fn t158_logical_project_picker_and_spawn_target_resolution() {
     assert_eq!(app.host_filter, None);
 
     // Spawn target resolution in Scope mode:
-    // 1) host_filter = Some("remote_box") + project_scope = Some("shared") -> ("remote_box", Some("/srv/shared_rem"))
+    // 1) host_filter = Some("remote_box") + project_scope = Some("shared") -> ("remote_box", Some("/srv/shared"))
     app.project_scope = Some("shared".to_string());
     app.host_filter = Some("remote_box".to_string());
     assert_eq!(
         app.resolve_spawn_target(),
-        (
-            "remote_box".to_string(),
-            Some("/srv/shared_rem".to_string())
-        )
+        ("remote_box".to_string(), Some("/srv/shared".to_string()))
     );
 
-    // 2) host_filter = None, no selected session in "shared" -> defaults to "local" with "/work/shared_loc"
+    // 2) host_filter = None, no selected session in "shared" -> defaults to "local" with "/work/shared"
     app.host_filter = None;
     app.sidebar_focus = Some(crate::app::SidebarFocus::ProjectSwitcher);
     assert_eq!(
         app.resolve_spawn_target(),
-        ("local".to_string(), Some("/work/shared_loc".to_string()))
+        ("local".to_string(), Some("/work/shared".to_string()))
     );
 }
 
@@ -11905,15 +11880,6 @@ fn resume_picker_here_respects_logical_project_switch_and_all_shows_host() {
 
     let mut local_data = crate::app::HostData::new("local");
     local_data.status = crate::hosts::HostStatus::Connected;
-    local_data.state.project_map.insert(
-        "beta".into(),
-        [
-            ("local".into(), "/work/beta".into()),
-            ("gpu".into(), "/srv/beta_repo".into()),
-        ]
-        .into_iter()
-        .collect(),
-    );
     local_data.state.sessions.insert(
         "ses_old_alpha".into(),
         make_scoped_session(
@@ -11944,7 +11910,7 @@ fn resume_picker_here_respects_logical_project_switch_and_all_shows_host() {
         make_scoped_session(
             "ses_gpu_beta",
             "beta-gpu",
-            "/srv/beta_repo",
+            "/srv/beta",
             SessionStatus::Exited,
             Some("n_beta_g"),
             30,
@@ -12792,14 +12758,14 @@ fn remotes_command_without_token_starts_pairing() {
     ));
 
     // The reply opens the same code box as T161 pairing.
-    crate::xhost::on_pair(&mut app, true, Some("pair_1".into()), None, false);
+    crate::xhost::on_pair(&mut app, true, Some("pair_1".into()), None);
     crate::xhost::auto_open_pair_prompt(&mut app);
     assert!(app.mode == crate::app::Mode::PairCode);
 }
 
 #[test]
-fn full_control_pairing_result_connects_the_saved_host() {
-    let dir = ertangle_test_support::temp_dir("ertangle-tui-full-control");
+fn pairing_result_connects_the_saved_host() {
+    let dir = ertangle_test_support::temp_dir("ertangle-tui-pairing");
     let path = dir.join("config.toml");
     std::fs::write(
         &path,
@@ -12809,15 +12775,13 @@ fn full_control_pairing_result_connects_the_saved_host() {
     let mut app = two_host_app();
     app.global_config_path = path;
 
-    // Relay-only results and failures connect nothing.
-    for (ok, full_control) in [(true, false), (false, true)] {
-        app.xhost.pairing = Some("box".into());
-        crate::xhost::on_pair(&mut app, ok, None, None, full_control);
-        assert!(app.host_requests.is_empty());
-    }
+    // A failed pairing connects nothing.
+    app.xhost.pairing = Some("box".into());
+    crate::xhost::on_pair(&mut app, false, None, None);
+    assert!(app.host_requests.is_empty());
 
     app.xhost.pairing = Some("box".into());
-    crate::xhost::on_pair(&mut app, true, None, None, true);
+    crate::xhost::on_pair(&mut app, true, None, None);
     assert!(app.hosts.contains_key("box"));
     assert!(matches!(
         app.host_requests.as_slice(),
@@ -12843,31 +12807,18 @@ fn remotes_inbound_tab_manages_paired_hosts() {
     press(&mut app, KeyCode::Tab);
     assert!(sent_xhost_ops(&mut app).concat().contains("\"list\""));
 
-    let peer = |host: &str, has_token, revoked| ertangle_protocol::PeerInfo {
+    let peer = |host: &str, revoked| ertangle_protocol::PeerInfo {
         host: host.into(),
-        has_token,
         revoked,
         ..Default::default()
     };
-    crate::peers::on_peers(
-        &mut app,
-        vec![peer("laptop", true, false), peer("nas", false, true)],
-    );
+    crate::peers::on_peers(&mut app, vec![peer("laptop", false), peer("nas", true)]);
     press(&mut app, KeyCode::Char('v'));
     assert!(sent_xhost_ops(&mut app).concat().contains("\"revoke\""));
-    press(&mut app, KeyCode::Char('f'));
-    let ops = sent_xhost_ops(&mut app);
-    assert_eq!(ops.len(), 2, "{ops:?}");
-    assert!(ops[0].contains("set_peer_full_control") && ops[0].contains("true"));
 
     press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Char('v'));
     assert!(sent_xhost_ops(&mut app).concat().contains("unrevoke"));
-    press(&mut app, KeyCode::Char('f'));
-    assert!(
-        sent_xhost_ops(&mut app).is_empty(),
-        "shared token has no grant"
-    );
 
     // Forget needs a confirmation; `Esc` only cancels it.
     press(&mut app, KeyCode::Char('x'));

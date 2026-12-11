@@ -369,10 +369,9 @@ pub(crate) fn handle_pair_confirm(
         Err(e) => return fail("kdf_failed", e.to_string()),
     };
     // Pairing is always two-way: the sender's key and a way back are both required.
-    let (Some(peer_key), Some(reverse)) = (
-        peer_key.filter(|k| decode_public_key(k).is_some()),
-        reverse,
-    ) else {
+    let (Some(peer_key), Some(reverse)) =
+        (peer_key.filter(|k| decode_public_key(k).is_some()), reverse)
+    else {
         return fail("bad_message", tr!("配對訊息格式不符"));
     };
     let transcript = Transcript {
