@@ -514,6 +514,15 @@ pub fn tool_definitions() -> Vec<Value> {
                         "type": "string",
                         "description": "New task details"
                     },
+                    "amend": {
+                        "type": "string",
+                        "description": "Append a numbered amendment (A1, A2, ...) to the task and wake the assignee with `TASK_AMENDED <id> A<n>: <text>`. The assignee must acknowledge it before `review` / `done`."
+                    },
+                    "ack_amendments": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Acknowledge amendments by id (e.g. [\"A1\"]) or [\"all\"]. Moving to `review` / `done` with open amendments is rejected; the task creator can force-close."
+                    },
                     "spawn": {
                         "type": "object",
                         "description": "Deferred spawn: the daemon starts a worker for this task once `when` holds and the normal spawn gate passes, then sends the creator `TASK_SPAWNED <id> <session>`. Survives daemon restarts. Pass `null` in ertangle_task_update to cancel.",
@@ -1547,6 +1556,15 @@ where
             let assignee = args["assignee"].as_str().map(|s| s.to_string());
             let detail = args["detail"].as_str().map(|s| s.to_string());
             let report = args["report"].as_str();
+            let amend = args["amend"].as_str().map(|s| s.to_string());
+            let ack_amendments: Vec<String> = args["ack_amendments"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
             // Absent = unchanged, `null` = cancel.
             let spawn = match args.get("spawn") {
                 None => None,
@@ -1559,6 +1577,9 @@ where
                 status,
                 assignee,
                 detail,
+                amend,
+                ack_amendments,
+                actor: Some(session.to_string()),
             })?;
             if let Some(spawn) = spawn {
                 match roundtrip(&Request::TaskSetSpawn {
@@ -1835,6 +1856,9 @@ where
                     status,
                     assignee: Some(spawned_id.clone()),
                     detail: None,
+                    amend: None,
+                    ack_amendments: Vec::new(),
+                    actor: None,
                 }) {
                     if let Some(obj) = out.as_object_mut() {
                         obj.insert("task_id".to_string(), json!(tid));
@@ -2371,6 +2395,7 @@ mod task_list_tests {
             review_round: 0,
             review_verdict: None,
             pending_done_after_review: false,
+            amendments: Vec::new(),
             spawn: None,
             updated_ms: 0,
         }
@@ -2598,6 +2623,7 @@ mod merge_strategy_tests {
                 review_verdict: None,
                 pending_done_after_review: true,
                 spawn: None,
+                amendments: Vec::new(),
             },
         );
         state.tasks.insert(
@@ -2616,6 +2642,7 @@ mod merge_strategy_tests {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                amendments: Vec::new(),
                 spawn: None,
             },
         );
@@ -2775,6 +2802,7 @@ mod merge_strategy_tests {
             review_round: 0,
             review_verdict: None,
             pending_done_after_review: false,
+            amendments: Vec::new(),
             spawn: None,
             updated_ms: 0,
         };
@@ -3584,6 +3612,7 @@ mod merge_strategy_tests {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                amendments: Vec::new(),
                 spawn: None,
                 updated_ms: 0,
             },

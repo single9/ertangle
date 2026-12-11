@@ -169,6 +169,9 @@ pub(crate) fn set_selected_status(app: &mut App, writer: &mut HostRouter, arg: &
             status: Some(status),
             assignee: None,
             detail: None,
+            amend: None,
+            ack_amendments: Vec::new(),
+            actor: None,
         },
     )?;
     app.status = tr!(
@@ -377,6 +380,12 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 Style::default().fg(app.theme.warn),
             ));
         }
+        if !t.open_amendments().is_empty() {
+            spans.push(Span::styled(
+                tr!(" ✎ 已修訂"),
+                Style::default().fg(app.theme.warn),
+            ));
+        }
         lines.push(Line::from(spans));
         rows.push(Some(i));
     }
@@ -444,6 +453,17 @@ fn draw_task_detail(f: &mut TuiFrame, area: Rect, app: &App, id: &str) {
                 wait = spawn_wait(app, spawn, ertangle_core::now_millis())
             ),
             Style::default().fg(app.theme.warn),
+        ));
+    }
+    for a in &t.amendments {
+        let (mark, color) = if a.is_open() {
+            ("✎", app.theme.warn)
+        } else {
+            ("✓", app.theme.muted)
+        };
+        lines.push(Line::styled(
+            format!("  {mark} {} {}", a.id, a.text),
+            Style::default().fg(color),
         ));
     }
     for dep in &t.depends_on {

@@ -2436,6 +2436,15 @@ msgid "已建立任務 {id} (blocked：等待 {waiting} 完成後自動解鎖並
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/task.rs
+msgid "任務 {task} 沒有修訂 {id}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/task.rs
+msgid "任務 {id} 還有未確認的修訂，請實作後用 ack_amendments 確認：\n"
+"- {list}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/task.rs
 msgid "已更新任務 {task_id}"
 msgstr ""
 
@@ -7128,6 +7137,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/tasks.rs
 msgid "還沒有任務。用 :task <標題> 建立，或讓 agent 呼叫 ertangle_task_create。"
+msgstr ""
+
+#: crates/ertangle-tui/src/tasks.rs
+msgid " ✎ 已修訂"
 msgstr ""
 
 #: crates/ertangle-tui/src/tasks.rs

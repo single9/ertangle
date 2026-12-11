@@ -2457,6 +2457,18 @@ msgid "已建立任務 {id} (blocked：等待 {waiting} 完成後自動解鎖並
 msgstr "Created task {id} (blocked: waiting for {waiting}; it will unblock automatically and notify the assignee)"
 
 #: crates/ertangle-daemon/src/handlers/task.rs
+msgid "任務 {task} 沒有修訂 {id}"
+msgstr "Task {task} has no amendment {id}"
+
+#: crates/ertangle-daemon/src/handlers/task.rs
+msgid ""
+"任務 {id} 還有未確認的修訂，請實作後用 ack_amendments 確認：\n"
+"- {list}"
+msgstr ""
+"Task {id} has unacknowledged amendments; implement them, then confirm with ack_amendments:\n"
+"- {list}"
+
+#: crates/ertangle-daemon/src/handlers/task.rs
 msgid "已更新任務 {task_id}"
 msgstr "Updated task {task_id}"
 
@@ -7179,6 +7191,10 @@ msgstr " Tasks ({n}/{total} · this project, P to show all) "
 #: crates/ertangle-tui/src/tasks.rs
 msgid "還沒有任務。用 :task <標題> 建立，或讓 agent 呼叫 ertangle_task_create。"
 msgstr "No tasks yet. Create one with :task <title>, or have an agent call ertangle_task_create."
+
+#: crates/ertangle-tui/src/tasks.rs
+msgid " ✎ 已修訂"
+msgstr " ✎ amended"
 
 #: crates/ertangle-tui/src/tasks.rs
 msgid "{id} · 負責人 {assignee} · 建立者 {creator}"

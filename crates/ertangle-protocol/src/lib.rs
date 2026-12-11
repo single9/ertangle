@@ -517,6 +517,15 @@ pub enum Request {
         assignee: Option<SessionId>,
         #[serde(default)]
         detail: Option<String>,
+        /// Appends a numbered amendment and wakes the assignee.
+        #[serde(default)]
+        amend: Option<String>,
+        /// Amendment ids (`A1`, or `all`) the assignee acknowledges.
+        #[serde(default)]
+        ack_amendments: Vec<String>,
+        /// Session making the change; the creator may force-close open amendments.
+        #[serde(default)]
+        actor: Option<SessionId>,
     },
     TaskDelete {
         id: TaskId,
@@ -1480,6 +1489,40 @@ mod tests {
             };
             assert_eq!(status, Some(expected));
         }
+    }
+
+    #[test]
+    fn task_update_amendment_fields_are_additive() {
+        // Old clients omit the T168 fields entirely.
+        let old: Request =
+            decode_line(r#"{"op":"task_update","id":"task_1","status":"done"}"#).unwrap();
+        let Request::TaskUpdate {
+            amend,
+            ack_amendments,
+            actor,
+            ..
+        } = old
+        else {
+            panic!("expected TaskUpdate")
+        };
+        assert!(amend.is_none() && ack_amendments.is_empty() && actor.is_none());
+
+        let new: Request = decode_line(
+            r#"{"op":"task_update","id":"task_1","amend":"use X","ack_amendments":["A1"],"actor":"ses_a"}"#,
+        )
+        .unwrap();
+        let Request::TaskUpdate {
+            amend,
+            ack_amendments,
+            actor,
+            ..
+        } = new
+        else {
+            panic!("expected TaskUpdate")
+        };
+        assert_eq!(amend.as_deref(), Some("use X"));
+        assert_eq!(ack_amendments, ["A1"]);
+        assert_eq!(actor.as_deref(), Some("ses_a"));
     }
 
     #[test]

@@ -84,6 +84,10 @@ pub(crate) fn cmd_task_update(
         status,
         assignee,
         detail,
+        amend: None,
+        ack_amendments: Vec::new(),
+        // A session running the CLI is subject to the open-amendment gate; a human is not.
+        actor: ertangle_core::env_var("ERTANGLE_SESSION"),
     })?;
     if let Frame::Ok { note: Some(n) } = frame {
         println!("{n}");

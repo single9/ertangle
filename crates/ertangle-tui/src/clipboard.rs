@@ -105,11 +105,38 @@ fn try_command(program: &str, args: &[&str], text: &str) -> bool {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_CLIPBOARD: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Drain and return texts "copied" on this thread by the fake test clipboard.
+#[cfg(test)]
+pub(crate) fn take_test_clipboard() -> Vec<String> {
+    TEST_CLIPBOARD.with(|c| std::mem::take(&mut *c.borrow_mut()))
+}
+
+/// Tests must never reach the real tty/stdout or native clipboard tools: record into a
+/// thread-local sink instead so tests can inspect what would have been copied.
+#[cfg(test)]
+fn record_test_clipboard(text: &str) -> bool {
+    TEST_CLIPBOARD.with(|c| c.borrow_mut().push(text.to_string()));
+    true
+}
+
+#[cfg(not(test))]
+fn record_test_clipboard(_text: &str) -> bool {
+    false
+}
+
 /// Write text to the system clipboard.
 ///
 /// Detects environment first: if remote (SSH / tmux), prefer OSC 52; otherwise try native tools (pbcopy on macOS, wl-copy / xclip / xsel),
 /// falling back to OSC 52 if unavailable or failing.
 pub(crate) fn write_clipboard(text: &str) -> io::Result<ClipBackend> {
+    if record_test_clipboard(text) {
+        return Ok(ClipBackend::Osc52);
+    }
     let remote = is_remote();
     let tmux = is_tmux();
     let wayland = is_wayland();
