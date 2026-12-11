@@ -704,6 +704,13 @@ pub(crate) enum XhostAction {
         /// 主機名稱
         host: String,
     },
+    /// 變更已配對主機在本機的別名 (配對維持有效)
+    Rename {
+        /// 目前的別名
+        host: String,
+        /// 新別名
+        new_name: String,
+    },
     /// 列出或撤銷信任主機
     #[command(hide = true)]
     Trust {

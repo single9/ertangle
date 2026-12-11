@@ -135,6 +135,7 @@ ertangle xhost hosts                               # 列出已配對的連入主
 ertangle xhost revoke <host>                       # 撤銷主機並中斷其連線
 ertangle xhost unrevoke <host>                     # 解除撤銷
 ertangle xhost forget <host>                       # 刪除主機與其金鑰 (之後需重新配對)
+ertangle xhost rename <old> <new>                   # 變更已配對主機的本機別名 (配對維持有效)
 ertangle xhost encryption <require|allow>          # 是否拒絕明文遠端連線 (預設 require)
 # `ertangle xhost trust [--revoke <host>]` 與 `ertangle xhost-trust` 仍可作為隱藏的相容別名使用。
 

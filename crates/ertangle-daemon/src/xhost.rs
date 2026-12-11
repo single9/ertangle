@@ -845,7 +845,11 @@ impl Shared {
     }
 
     /// Receiver side of [`Request::BusRelay`]: peer verification, allowlist, loop and rate checks, then local delivery.
-    pub(crate) fn handle_bus_relay(self: &Arc<Self>, reply: &ClientTx, m: RelayMsg) {
+    pub(crate) fn handle_bus_relay(self: &Arc<Self>, reply: &ClientTx, mut m: RelayMsg) {
+        let origin = self.relay_origin(reply, &m.origin_host);
+        if let Ok(host) = &origin {
+            m.origin_host.clone_from(host);
+        }
         let cfg = self.xhost_config();
         let peer_host = reply.peer_host();
         let m_req_id = m.req_id.clone();
@@ -858,7 +862,7 @@ impl Shared {
         let mut resolved_project = m.project_root.clone();
         let mut resolve_reason: Option<&'static str> = None;
         let result = (|| -> std::result::Result<MsgId, (&'static str, String)> {
-            verify_relay_origin(&cfg.cross_host, peer_host.as_deref(), &m.origin_host)?;
+            origin?;
             // Only the connection authenticated with the peer's own key counts.
             let full_control = peer_host.is_some()
                 && cfg
@@ -947,24 +951,31 @@ impl Shared {
     }
 }
 
+impl Shared {
+    /// The paired host a relay frame really comes from (see [`verify_relay_origin`]).
+    pub(crate) fn relay_origin(
+        &self,
+        reply: &ClientTx,
+        claimed: &str,
+    ) -> std::result::Result<String, (&'static str, String)> {
+        let cfg = self.xhost_config();
+        let origin = verify_relay_origin(&cfg.cross_host, reply.peer_host().as_deref(), claimed)?;
+        if origin != claimed {
+            self.note_announced_name(&origin, claimed);
+        }
+        Ok(origin)
+    }
+}
+
 /// Verifies that the relay connection's authenticated identity (if any) matches `origin_host`
 /// and that `origin_host` is not revoked (T157).
 pub(crate) fn verify_relay_origin(
     cfg: &CrossHostCfg,
     authenticated_host: Option<&str>,
     origin_host: &str,
-) -> std::result::Result<(), (&'static str, String)> {
+) -> std::result::Result<String, (&'static str, String)> {
     if let Some(auth_host) = authenticated_host {
-        if auth_host != origin_host {
-            return Err((
-                "origin_mismatch",
-                tr!(
-                    "來源主機不符：連線認證為「{auth}」，但請求宣稱來自「{origin}」",
-                    auth = auth_host,
-                    origin = origin_host
-                ),
-            ));
-        }
+        // The connection proved who this is; the frame's own claim is only a display name.
         let still_valid = cfg
             .peers
             .get(auth_host)
@@ -975,7 +986,7 @@ pub(crate) fn verify_relay_origin(
                 tr!("來源主機「{h}」的金鑰已撤銷或移除", h = auth_host),
             ));
         }
-        return Ok(());
+        return Ok(auth_host.to_string());
     }
     if let Some(peer) = cfg.peers.get(origin_host) {
         if peer.revoked {
@@ -994,7 +1005,7 @@ pub(crate) fn verify_relay_origin(
             ));
         }
     }
-    Ok(())
+    Ok(origin_host.to_string())
 }
 
 #[cfg(test)]

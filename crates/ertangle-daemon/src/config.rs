@@ -459,6 +459,9 @@ pub struct CrossHostPeerCfg {
     /// The peer's pinned Noise static key (base64), used to recognise it on IKpsk2 (T163).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_key: Option<String>,
+    /// The name the peer calls itself; the table key is only the local alias for its key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announced_name: Option<String>,
 }
 
 /// [`CrossHostPeerCfg::source`] of an entry created by pairing.
@@ -1825,6 +1828,86 @@ impl Config {
             };
             insert_pairing_record(peer, PEER_SOURCE_PAIRING, Some(ertangle_core::now_millis()));
         })
+    }
+
+    /// Records what the peer `host` currently calls itself.
+    pub fn set_cross_host_peer_announced(
+        path: &Path,
+        host: &str,
+        announced: &str,
+    ) -> anyhow::Result<()> {
+        Config::edit_cross_host_peer(path, host, |peer| {
+            peer.insert(
+                "announced_name".to_string(),
+                toml::Value::String(announced.to_string()),
+            );
+        })
+    }
+
+    /// Renames the alias of a host in one write: its `[cross_host.peers]` entry, the
+    /// `[remotes.<remote>]` entry if given, `project_map` host keys and paired token files.
+    pub fn rename_host(
+        path: &Path,
+        old: &str,
+        remote: Option<&str>,
+        new: &str,
+    ) -> anyhow::Result<()> {
+        let mut root: toml::Table = std::fs::read_to_string(path)?.parse()?;
+        let tokens = path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("tokens");
+        let mut moved_files = Vec::new();
+        let mut move_entry = |table: Option<&mut toml::Value>, from: &str, file: [String; 2]| {
+            let Some(table) = table.and_then(toml::Value::as_table_mut) else {
+                return;
+            };
+            let Some(mut entry) = table.remove(from) else {
+                return;
+            };
+            let [old_file, new_file] = file.map(|f| tokens.join(f));
+            if let Some(t) = entry.as_table_mut() {
+                if t.get("token_file").and_then(toml::Value::as_str)
+                    == Some(old_file.display().to_string().as_str())
+                {
+                    t.insert(
+                        "token_file".into(),
+                        toml::Value::String(new_file.display().to_string()),
+                    );
+                    moved_files.push((old_file, new_file));
+                }
+            }
+            table.insert(new.to_string(), entry);
+        };
+        if let Some(from) = remote {
+            let file = [format!("{from}.token"), format!("{new}.token")];
+            move_entry(root.get_mut("remotes"), from, file);
+        }
+        if let Some(cross) = root
+            .get_mut("cross_host")
+            .and_then(toml::Value::as_table_mut)
+        {
+            let file = [format!("peer-{old}.token"), format!("peer-{new}.token")];
+            move_entry(cross.get_mut("peers"), old, file);
+            if let Some(map) = cross
+                .get_mut("project_map")
+                .and_then(toml::Value::as_table_mut)
+            {
+                for (_, hosts) in map.iter_mut() {
+                    if let Some(hosts) = hosts.as_table_mut() {
+                        if let Some(path) = hosts.remove(old) {
+                            hosts.insert(new.to_string(), path);
+                        }
+                    }
+                }
+            }
+        }
+        for (from, to) in moved_files {
+            if from != to && from.exists() {
+                std::fs::rename(from, to)?;
+            }
+        }
+        write_toml_atomic(path, &root)
     }
 
     /// Pins the static key of `[cross_host.peers.<host>]` (T163).

@@ -32,6 +32,7 @@ use crate::config::{
 use crate::noise::decode_public_key;
 use crate::xfer_codec::hex;
 use crate::xhost::{audit_entry, clip_reason};
+use crate::xhost_peers::{alias_by_key, alias_for, sanitize_alias};
 use crate::xhost_spawn::{
     emit_pair_question, generate_pair_code, pair_now, resolve_pair_question, PAIR_TTL_MS,
     PAIR_TTL_SECS,
@@ -44,6 +45,8 @@ const PROTOCOL: &str = "ertangle-pair-v1";
 pub(crate) const PAIR_INITS_PER_IP: usize = 3;
 const RATE_WINDOW_MS: u64 = 60_000;
 const MAX_HOST_NAME_LEN: usize = 64;
+/// Longest name a peer may announce; the local alias is derived from it.
+const MAX_ANNOUNCED_LEN: usize = 255;
 const MAX_REPLY_LINE: usize = 64 * 1024;
 const NET_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -258,7 +261,10 @@ pub(crate) fn handle_pair_init(
     if !cfg.allow_unauthenticated_pairing() {
         return refuse("pair_failed", "disabled", tr!("對端已停用配對功能"));
     }
-    if !valid_pair_host(origin_host) {
+    if origin_host.is_empty()
+        || origin_host.len() > MAX_ANNOUNCED_LEN
+        || origin_host.chars().any(char::is_control)
+    {
         return refuse("pair_failed", "invalid_host", tr!("主機名稱格式不符"));
     }
     if !within_rate_limit(shared, ip, pair_now(shared)) {
@@ -305,7 +311,8 @@ pub(crate) fn handle_pair_init(
             question_id: String::new(),
         });
     }
-    let question_id = emit_pair_question(shared, origin_host, &code, Some(cfg.pair_full_control()));
+    let shown = sanitize_alias(origin_host);
+    let question_id = emit_pair_question(shared, &shown, &code, Some(cfg.pair_full_control()));
     if let Some(p) = lock(&shared.xhost).pending_pake.as_mut() {
         p.question_id = question_id;
     }
@@ -390,7 +397,9 @@ pub(crate) fn handle_pair_confirm(
             tr!("配對碼錯誤，配對碼已失效，請重新發起配對"),
         );
     }
-    if reverse.is_some_and(|(addr, _)| validate_remote_entry(&p.origin_host, addr).is_err()) {
+    // The key is who this is; the announced name only suggests what to call it.
+    let alias = alias_for(&shared.xhost_config(), &p.origin_host, peer_key);
+    if reverse.is_some_and(|(addr, _)| validate_remote_entry(&alias, addr).is_err()) {
         return fail("bad_message", tr!("配對訊息格式不符"));
     }
     let own_transcript = Transcript {
@@ -400,19 +409,13 @@ pub(crate) fn handle_pair_confirm(
     let Some(own_tag) = confirm_tag(&keys.confirm_b, own_transcript) else {
         return fail("kdf_failed", tr!("配對失敗"));
     };
-    if let Err(e) = persist_peer(
-        shared,
-        &p.origin_host,
-        &keys.token,
-        p.full_control,
-        peer_key,
-    ) {
+    if let Err(e) = persist_peer(shared, &alias, &keys.token, p.full_control, peer_key) {
         return fail("persist_failed", tr!("儲存已配對主機失敗：{e}", e = e));
     }
     if let Some((addr, a_allows)) = reverse {
         if let Err(e) = persist_remote(
             shared,
-            &p.origin_host,
+            &alias,
             addr,
             &keys.token_ba,
             p.full_control && a_allows,
@@ -421,13 +424,14 @@ pub(crate) fn handle_pair_confirm(
             return fail("persist_failed", tr!("儲存已配對主機失敗：{e}", e = e));
         }
     }
+    shared.note_announced_name(&alias, &p.origin_host);
     resolve_pair_question(shared, &p.question_id, vec![tr!("已配對")]);
     audit(shared, "pair_ok", &p.origin_host, Some(pair_id), None);
     let _ = reply.send(Frame::PairResult {
         ok: true,
         confirm_tag: Some(own_tag),
         full_control: p.full_control,
-        message: Some(tr!("已與主機「{host}」完成配對", host = p.origin_host)),
+        message: Some(tr!("已與主機「{host}」完成配對", host = alias)),
     });
 }
 
@@ -558,7 +562,7 @@ pub(crate) fn begin_with_addr(
     else {
         return Err(tr!("對端未回傳配對資訊"));
     };
-    if !valid_pair_host(&host_name) {
+    if host_name.is_empty() || host_name.len() > MAX_ANNOUNCED_LEN {
         return Err(tr!("主機名稱格式不符"));
     }
     let msg_b = unb64(&spake_msg).ok_or_else(|| tr!("配對訊息格式不符"))?;
@@ -664,10 +668,21 @@ pub(crate) fn finish_with_code(
     }
     // Pinned only when it was part of the confirmed transcript.
     let pinned = peer_key.filter(|_| own_key.is_some());
+    // A host paired before under another alias takes the one chosen now.
+    if let Some(key) = pinned.as_deref() {
+        if let Some(old) = alias_by_key(&shared.xhost_config(), key) {
+            if old != session.name {
+                if let Err(e) = shared.rename_host(&old, &session.name) {
+                    tracing::warn!("無法將主機「{old}」改名：{e:#}");
+                }
+            }
+        }
+    }
+    let alias = alias_for(&shared.xhost_config(), &session.name, pinned.as_deref());
     let reverse = match &listen_addr {
         Some(_) => persist_peer(
             shared,
-            &session.peer_host,
+            &alias,
             &keys.token_ba,
             full_control && allows,
             pinned.as_deref(),
@@ -676,6 +691,9 @@ pub(crate) fn finish_with_code(
     };
     reverse
         .and_then(|()| {
+            if listen_addr.is_some() {
+                shared.note_announced_name(&alias, &session.peer_host);
+            }
             persist_remote(
                 shared,
                 &session.name,

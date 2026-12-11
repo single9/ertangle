@@ -783,6 +783,8 @@ pub enum XHostPeersOp {
     Unrevoke { host: String },
     /// Delete the host's record and key; it has to pair again.
     Forget { host: String },
+    /// Change the local alias of a paired host; its key, and so the pairing, stays.
+    Rename { host: String, new_name: String },
 }
 
 /// One paired (inbound) host as returned by `Frame::XHostPeers` (T165).
@@ -810,6 +812,12 @@ pub struct PeerInfo {
     /// Display name of a Web device (`source = "web-device"`, `host = "web:<id>"`; T176).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// What the host currently calls itself (`host` is the local alias).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub announced_name: Option<String>,
+    /// Short digest of the host's pinned public key, its actual identity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
 }
 
 /// `PeerInfo::source` of a paired Web / phone device (T176).

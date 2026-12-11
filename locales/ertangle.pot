@@ -694,6 +694,10 @@ msgid "收件者：session id、標籤 (例如 worker/b)、或 @id / @label"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "新別名"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "新增或更新遠端主機 (未指定的欄位沿用既有設定)"
 msgstr ""
 
@@ -791,6 +795,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "產生一次性配對連結並顯示 QR Code (5 分鐘內有效)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "目前的別名"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/main.rs src/main.rs src/cmd/helptext/help_strings.rs
@@ -939,6 +947,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "調整單一已配對主機"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "變更已配對主機在本機的別名 (配對維持有效)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -3081,10 +3093,6 @@ msgid "跨主機訊息速率超過上限 (來源「{h}」，每分鐘 {n} 則)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "來源主機不符：連線認證為「{auth}」，但請求宣稱來自「{origin}」"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost.rs
 msgid "來源主機「{h}」的金鑰已撤銷或移除"
 msgstr ""
 
@@ -3100,7 +3108,7 @@ msgstr ""
 msgid "對端已停用配對功能"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_pake.rs
+#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_peers.rs
 msgid "主機名稱格式不符"
 msgstr ""
 
@@ -3196,7 +3204,7 @@ msgstr ""
 msgid "本機未啟用對方可連線的遠端監聽，對方無法連回；啟用監聽後重新配對即可雙向使用"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost_peers.rs
+#: crates/ertangle-daemon/src/xhost_peers.rs crates/ertangle-daemon/src/xhost_peers.rs
 msgid "沒有已配對的主機「{host}」"
 msgstr ""
 
@@ -3205,7 +3213,15 @@ msgid "主機「{host}」使用共用 token，沒有可調整的控制權"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
+msgid "名稱「{host}」已被使用"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_peers.rs
 msgid "刪除 token 檔失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_peers.rs
+msgid "Web 裝置無法重新命名"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
@@ -6283,6 +6299,10 @@ msgstr ""
 msgid "{age} 前"
 msgstr ""
 
+#: crates/ertangle-tui/src/peers.rs
+msgid "{host} (自稱 {name})"
+msgstr ""
+
 #: crates/ertangle-tui/src/peers.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "載入中…"
 msgstr ""
@@ -6556,7 +6576,7 @@ msgid " Tab/↑↓ 切換欄位 · Enter 暫時新增 · Ctrl+S 新增並儲存 
 msgstr ""
 
 #: crates/ertangle-tui/src/remotes.rs
-msgid " ↑↓/j/k 移動 · v 撤銷/解除 · f 完整控制權 · x 忘記 · r 重新整理 · Tab 連出 · Esc/q 關閉"
+msgid " ↑↓/j/k 移動 · v 撤銷/解除 · f 完整控制權 · n 改名 · x 忘記 · r 重新整理 · Tab 連出 · Esc/q 關閉"
 msgstr ""
 
 #: crates/ertangle-tui/src/remotes.rs
@@ -7328,11 +7348,15 @@ msgid " 任務說明 (Enter 跳到負責人 · :task-status <狀態>) "
 msgstr ""
 
 #: crates/ertangle-tui/src/xhost.rs
-msgid "用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>] | full-control on|off"
+msgid "用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>] | full-control on|off | rename <主機> <新名稱>"
 msgstr ""
 
 #: crates/ertangle-tui/src/xhost.rs crates/ertangle-tui/src/xhost.rs
 msgid "正在向主機「{host}」發起配對…"
+msgstr ""
+
+#: crates/ertangle-tui/src/xhost.rs
+msgid "已要求將主機「{host}」改名為「{name}」，重新開啟 TUI 後清單生效"
 msgstr ""
 
 #: crates/ertangle-tui/src/xhost.rs

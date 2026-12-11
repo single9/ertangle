@@ -4,7 +4,7 @@
 //! the TUI never edits `[cross_host]` itself.
 
 use ertangle_core::PermissionPolicy;
-use ertangle_protocol::{Request, XHostConfigOp, XHostStatus};
+use ertangle_protocol::{Request, XHostConfigOp, XHostPeersOp, XHostStatus};
 use tr::tr;
 
 use crate::app::{App, Mode};
@@ -48,10 +48,11 @@ pub(crate) enum XHostCmd {
     Perm { permission: PermissionPolicy },
     Trust { revoke: Option<String> },
     FullControl { enabled: bool },
+    Rename { host: String, new_name: String },
 }
 
 pub(crate) fn usage() -> String {
-    tr!("用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>] | full-control on|off")
+    tr!("用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>] | full-control on|off | rename <主機> <新名稱>")
 }
 
 /// Parse the arguments of `:xhost`. Paths may contain spaces.
@@ -90,6 +91,10 @@ pub(crate) fn parse(rest: &str) -> Result<XHostCmd, String> {
         }),
         ("full-control", ["on"]) => Ok(XHostCmd::FullControl { enabled: true }),
         ("full-control", ["off"]) => Ok(XHostCmd::FullControl { enabled: false }),
+        ("rename", [host, new_name]) => Ok(XHostCmd::Rename {
+            host: (*host).to_string(),
+            new_name: (*new_name).to_string(),
+        }),
         ("trust", []) => Ok(XHostCmd::Trust { revoke: None }),
         ("trust", ["--revoke", host]) => Ok(XHostCmd::Trust {
             revoke: Some((*host).to_string()),
@@ -178,6 +183,16 @@ pub(crate) fn run_command(
         XHostCmd::FullControl { enabled } => {
             app.xhost.announce = true;
             config(writer, XHostConfigOp::SetPairFullControl { enabled })?;
+        }
+        XHostCmd::Rename { host, new_name } => {
+            app.status = tr!(
+                "已要求將主機「{host}」改名為「{name}」，重新開啟 TUI 後清單生效",
+                host = host,
+                name = new_name
+            );
+            writer.send(&Request::XHostPeers {
+                peers_op: XHostPeersOp::Rename { host, new_name },
+            })?;
         }
         XHostCmd::Trust { revoke: None } => {
             app.xhost.announce = true;

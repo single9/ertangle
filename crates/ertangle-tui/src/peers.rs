@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use tr::tr;
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::App;
+use crate::app::{App, Mode};
 use crate::tasks::fmt_age;
 
 /// State of the 「連入」 tab.
@@ -87,8 +87,21 @@ pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
             }
         }
         KeyCode::Char('x') => inbound.confirm_forget = selected.map(|p| p.host),
+        KeyCode::Char('n') => {
+            if let Some(peer) = selected.filter(|p| !p.is_web_device()) {
+                prefill_rename(app, &peer.host);
+            }
+        }
         _ => {}
     }
+}
+
+/// Closes the panel with the rename command typed up to the new name.
+fn prefill_rename(app: &mut App, host: &str) {
+    app.remotes_panel = None;
+    app.mode = Mode::Command;
+    app.input = format!("xhost rename {host} ");
+    app.input_cursor = app.input.chars().count();
 }
 
 fn toggle_full_control(app: &mut App, peer: PeerInfo) {
@@ -144,7 +157,12 @@ pub fn peer_row(peer: &PeerInfo, now_ms: u64) -> [String; 6] {
     };
     [
         peer.name.as_ref().map_or_else(
-            || peer.host.clone(),
+            || match peer.announced_name.as_deref() {
+                Some(announced) if announced != peer.host => {
+                    tr!("{host} (自稱 {name})", host = peer.host, name = announced)
+                }
+                _ => peer.host.clone(),
+            },
             |name| format!("{name} ({})", peer.host),
         ),
         access,

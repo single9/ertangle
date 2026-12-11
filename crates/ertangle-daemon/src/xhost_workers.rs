@@ -70,6 +70,17 @@ impl Runtime {
         }
     }
 
+    /// Follows a host alias change so kill, diff and merge keep working.
+    pub(crate) fn rename_worker_host(&mut self, old: &str, new: &str) {
+        for worker in self.remote_workers.values_mut().filter(|w| w.host == old) {
+            worker.host = new.to_string();
+        }
+        for origin in self.relay_origins.values_mut().filter(|h| *h == old) {
+            *origin = new.to_string();
+        }
+        self.persist_workers();
+    }
+
     pub(crate) fn record_relay_origin(&mut self, session: String, host: String) {
         self.relay_origins.insert(session, host);
         self.persist_workers();

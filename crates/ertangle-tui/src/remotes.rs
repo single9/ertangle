@@ -683,7 +683,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &mut App) {
             tr!(" Tab/↑↓ 切換欄位 · Enter 暫時新增 · Ctrl+S 新增並儲存 · Esc 取消")
         }
         None if panel.inbound.is_some() => {
-            tr!(" ↑↓/j/k 移動 · v 撤銷/解除 · f 完整控制權 · x 忘記 · r 重新整理 · Tab 連出 · Esc/q 關閉")
+            tr!(" ↑↓/j/k 移動 · v 撤銷/解除 · f 完整控制權 · n 改名 · x 忘記 · r 重新整理 · Tab 連出 · Esc/q 關閉")
         }
         None => {
             tr!(" ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · e 編輯 · x 移除 · Tab 連入 · Esc/q 關閉")

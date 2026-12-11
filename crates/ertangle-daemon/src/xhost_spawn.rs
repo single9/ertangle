@@ -22,8 +22,7 @@ use crate::util::random_bytes;
 use crate::xfer::{build_bundle, hash_file, staging_root, valid_branch};
 use crate::xfer_codec::{sha256_hex, CHUNK_SIZE};
 use crate::xhost::{
-    audit_entry, basename, clip_reason, is_old_receiver_rejection, norm, verify_relay_origin,
-    XHostError,
+    audit_entry, basename, clip_reason, is_old_receiver_rejection, norm, XHostError,
 };
 use crate::{lock, ClientTx, Shared};
 use ertangle_core::{
@@ -387,22 +386,22 @@ pub(crate) fn handle_xhost_pair_relay(
     req_id: String,
     op: PairOp,
 ) {
-    let cfg = shared.xhost_config();
-    if let Err((code, msg)) =
-        verify_relay_origin(&cfg.cross_host, reply.peer_host().as_deref(), &origin_host)
-    {
-        let mut entry = audit_entry("pair_failed", "rejected", &origin_host, "", "");
-        entry.reason = Some(code.to_string());
-        shared.audit(entry);
-        let payload = serde_json::to_string(&PairSubmitReply {
-            ok: false,
-            reason: Some(code.to_string()),
-            message: Some(msg),
-        })
-        .unwrap_or_default();
-        let _ = reply.send(Frame::relay_ack(req_id, false, Some(payload)));
-        return;
-    }
+    let origin_host = match shared.relay_origin(reply, &origin_host) {
+        Ok(host) => host,
+        Err((code, msg)) => {
+            let mut entry = audit_entry("pair_failed", "rejected", &origin_host, "", "");
+            entry.reason = Some(code.to_string());
+            shared.audit(entry);
+            let payload = serde_json::to_string(&PairSubmitReply {
+                ok: false,
+                reason: Some(code.to_string()),
+                message: Some(msg),
+            })
+            .unwrap_or_default();
+            let _ = reply.send(Frame::relay_ack(req_id, false, Some(payload)));
+            return;
+        }
+    };
     let payload = match op {
         PairOp::Begin => serde_json::to_string(&begin_pairing(shared, &origin_host)),
         PairOp::Submit { pair_id, code } => {
@@ -1330,15 +1329,16 @@ pub(crate) fn handle_xhost_spawn_relay(
     spawn: SpawnRequest,
 ) {
     let cfg = shared.xhost_config();
-    if let Err((code, msg)) =
-        verify_relay_origin(&cfg.cross_host, reply.peer_host().as_deref(), &origin_host)
-    {
-        let mut entry = audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
-        entry.reason = Some(code.to_string());
-        shared.audit(entry);
-        let _ = reply.send(Frame::relay_ack(req_id, false, Some(msg)));
-        return;
-    }
+    let origin_host = match shared.relay_origin(reply, &origin_host) {
+        Ok(host) => host,
+        Err((code, msg)) => {
+            let mut entry = audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
+            entry.reason = Some(code.to_string());
+            shared.audit(entry);
+            let _ = reply.send(Frame::relay_ack(req_id, false, Some(msg)));
+            return;
+        }
+    };
     // A forbidden permission never needs pairing or consent.
     if spawn.permission == Some(PermissionPolicy::Bypass) {
         let mut entry = audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
@@ -1588,29 +1588,33 @@ pub(crate) fn handle_xhost_kill_relay(
     req_id: String,
     session: &str,
 ) {
-    let cfg = shared.xhost_config();
-    let result = verify_relay_origin(&cfg.cross_host, reply.peer_host().as_deref(), origin_host)
-        .and_then(|()| {
-            let owned = lock(&shared.xhost)
-                .relay_origins
-                .get(session)
-                .is_some_and(|origin| origin == origin_host);
-            if !owned {
-                return Err((
-                    "not_owner",
-                    tr!(
-                        "此 session 並非由主機「{h}」建立，拒絕終止",
-                        h = origin_host
-                    ),
-                ));
-            }
-            stop_session(shared, session).ok_or_else(|| {
-                (
-                    "not_found",
-                    tr!("找不到 session {session}", session = session),
-                )
-            })
-        });
+    let verified = shared.relay_origin(reply, origin_host);
+    let origin_host = verified
+        .as_ref()
+        .map_or(origin_host, String::as_str)
+        .to_string();
+    let origin_host = origin_host.as_str();
+    let result = verified.clone().and_then(|_| {
+        let owned = lock(&shared.xhost)
+            .relay_origins
+            .get(session)
+            .is_some_and(|origin| origin == origin_host);
+        if !owned {
+            return Err((
+                "not_owner",
+                tr!(
+                    "此 session 並非由主機「{h}」建立，拒絕終止",
+                    h = origin_host
+                ),
+            ));
+        }
+        stop_session(shared, session).ok_or_else(|| {
+            (
+                "not_found",
+                tr!("找不到 session {session}", session = session),
+            )
+        })
+    });
     let outcome = if result.is_ok() { "ok" } else { "rejected" };
     let mut entry = audit_entry("kill_recv", outcome, origin_host, "", session);
     // Ownership stays until `rm`: a killed session can be resumed and killed again.
@@ -1665,17 +1669,17 @@ pub(crate) fn handle_xhost_fetch_relay(
     payload: &str,
 ) {
     let cfg = shared.xhost_config();
-    if let Err((code, msg)) = crate::xhost::verify_relay_origin(
-        &cfg.cross_host,
-        reply.peer_host().as_deref(),
-        origin_host,
-    ) {
-        let mut entry = audit_entry("xhost_fetch", "rejected", origin_host, project_root, "");
-        entry.reason = Some(code.to_string());
-        shared.audit(entry);
-        send_fetch_reply(reply, req_id, false, &FetchReply::Rejected { reason: msg });
-        return;
-    }
+    let origin_host = match shared.relay_origin(reply, origin_host) {
+        Ok(host) => host,
+        Err((code, msg)) => {
+            let mut entry = audit_entry("xhost_fetch", "rejected", origin_host, project_root, "");
+            entry.reason = Some(code.to_string());
+            shared.audit(entry);
+            send_fetch_reply(reply, req_id, false, &FetchReply::Rejected { reason: msg });
+            return;
+        }
+    };
+    let origin_host = origin_host.as_str();
     if !cfg.cross_host.allow_spawn {
         send_fetch_reply(
             reply,

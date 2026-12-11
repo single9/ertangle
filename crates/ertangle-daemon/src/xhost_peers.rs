@@ -174,6 +174,68 @@ impl Drop for PeerConn<'_> {
 }
 
 /// Whether `host` may spawn without the pairing prompt.
+/// Longest alias derived from an announced name; leaves room for a numeric suffix.
+const ALIAS_MAX_LEN: usize = 60;
+
+/// Turns whatever a host calls itself into a name usable as a TOML key and file name.
+pub(crate) fn sanitize_alias(announced: &str) -> String {
+    let mapped: String = announced
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "._-".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(ALIAS_MAX_LEN)
+        .collect();
+    match mapped.trim_matches(['.', '-']) {
+        "" => "host".to_string(),
+        name => name.to_string(),
+    }
+}
+
+/// The alias already given to the host holding `key`.
+pub(crate) fn alias_by_key(cfg: &Config, key: &str) -> Option<String> {
+    let peer = cfg
+        .cross_host
+        .peers
+        .iter()
+        .find(|(_, p)| p.public_key.as_deref() == Some(key));
+    let remote = || {
+        cfg.remotes
+            .iter()
+            .find(|(_, r)| r.public_key.as_deref() == Some(key))
+    };
+    peer.map(|(name, _)| name.clone())
+        .or_else(|| remote().map(|(name, _)| name.clone()))
+}
+
+/// The alias for a host that calls itself `announced` and holds `key`: the one it already has,
+/// else its sanitized name, suffixed while another key (or the reserved `local`) holds it.
+pub(crate) fn alias_for(cfg: &Config, announced: &str, key: Option<&str>) -> String {
+    if let Some(alias) = key.and_then(|k| alias_by_key(cfg, k)) {
+        return alias;
+    }
+    let base = sanitize_alias(announced);
+    let other_key = |existing: Option<&str>| existing.is_some_and(|e| Some(e) != key);
+    let taken = |name: &str| {
+        name == "local"
+            || other_key(
+                cfg.cross_host
+                    .peers
+                    .get(name)
+                    .and_then(|p| p.public_key.as_deref()),
+            )
+            || other_key(cfg.remotes.get(name).and_then(|r| r.public_key.as_deref()))
+    };
+    std::iter::once(base.clone())
+        .chain((2..1000).map(|i| format!("{base}-{i}")))
+        .find(|name| !taken(name))
+        .unwrap_or(base)
+}
+
 pub(crate) fn is_host_trusted(cfg: &CrossHostCfg, host: &str) -> bool {
     cfg.peers.get(host).is_some_and(|p| p.trusted && !p.revoked)
 }
@@ -292,6 +354,11 @@ impl Shared {
                 paired_at: p.paired_at,
                 source: p.source.clone(),
                 name: None,
+                announced_name: p.announced_name.clone(),
+                fingerprint: p.public_key.as_deref().map(|k| {
+                    let digest = crate::xfer_codec::sha256_hex(k.as_bytes());
+                    digest.get(..16).unwrap_or(&digest).to_string()
+                }),
             })
             .chain(devices)
             .collect()
@@ -342,6 +409,81 @@ impl Shared {
         });
         self.audit_peer("peer_full_control", host, result.as_ref().err());
         result
+    }
+
+    /// Remembers what the paired host `alias` now calls itself, for display only.
+    pub(crate) fn note_announced_name(&self, alias: &str, announced: &str) {
+        let name: String = announced
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(ALIAS_MAX_LEN)
+            .collect();
+        let known = self.xhost_config().cross_host.peers.get(alias).cloned();
+        if name.is_empty() || known.is_none_or(|p| p.announced_name.as_deref() == Some(&name)) {
+            return;
+        }
+        tracing::info!("已配對主機「{alias}」目前自稱「{name}」");
+        if let Err(e) =
+            Config::set_cross_host_peer_announced(&self.xhost_config_path(), alias, &name)
+        {
+            tracing::warn!("儲存主機自稱名稱失敗：{e}");
+            return;
+        }
+        self.mirror_peers(|peers| {
+            if let Some(peer) = peers.get_mut(alias) {
+                peer.announced_name = Some(name);
+            }
+        });
+    }
+
+    /// Gives the host known as `old` the alias `new` everywhere this daemon refers to it.
+    pub(crate) fn rename_host(&self, old: &str, new: &str) -> anyhow::Result<()> {
+        if old == new {
+            return Ok(());
+        }
+        if !crate::xhost_pake::valid_pair_host(new) {
+            anyhow::bail!(tr!("主機名稱格式不符"));
+        }
+        let cfg = self.xhost_config();
+        let has_peer = cfg.cross_host.peers.contains_key(old);
+        // An entry pinned to the same key under another name moves too, if unambiguous.
+        let remote = if cfg.remotes.contains_key(old) {
+            Some(old.to_string())
+        } else {
+            let mut linked = cfg.remotes_of_peer(old);
+            linked.pop().filter(|_| linked.is_empty())
+        };
+        if !has_peer && remote.is_none() {
+            anyhow::bail!(tr!("沒有已配對的主機「{host}」", host = old));
+        }
+        let remote_taken = cfg.remotes.contains_key(new) && remote.as_deref() != Some(new);
+        if cfg.cross_host.peers.contains_key(new) || remote_taken {
+            anyhow::bail!(tr!("名稱「{host}」已被使用", host = new));
+        }
+        Config::rename_host(&self.xhost_config_path(), old, remote.as_deref(), new)?;
+        let snapshot = {
+            let mut rt = lock(&self.xhost);
+            if let Some(over) = rt.cfg_override.as_mut() {
+                if let Some(peer) = over.cross_host.peers.remove(old) {
+                    over.cross_host.peers.insert(new.to_string(), peer);
+                }
+                if let Some(entry) = remote.as_deref().and_then(|r| over.remotes.remove(r)) {
+                    over.remotes.insert(new.to_string(), entry);
+                }
+            }
+            rt.rename_worker_host(old, new);
+            if let Some(seen) = rt.peers.seen.remove(old) {
+                rt.peers.seen.insert(new.to_string(), seen);
+            }
+            rt.peers.written.remove(old);
+            rt.peers
+                .seen_path
+                .clone()
+                .map(|p| (p, rt.peers.seen.clone()))
+        };
+        write_seen(snapshot);
+        self.close_peer_conns(old);
+        Ok(())
     }
 
     /// Enables or disables the way back to `host`, so revoking cuts both directions.
@@ -459,6 +601,14 @@ pub(crate) fn handle_xhost_peers(shared: &Arc<Shared>, reply: &ClientTx, op: XHo
                 shared.set_web_device_revoked(host, false)
             } else {
                 shared.set_peer_revoked(host, false)
+            },
+        ),
+        XHostPeersOp::Rename { host, new_name } => (
+            Some(("peer_rename", host)),
+            if device(host) {
+                Err(anyhow::anyhow!(tr!("Web 裝置無法重新命名")))
+            } else {
+                shared.rename_host(host, new_name)
             },
         ),
         XHostPeersOp::Forget { host } => (

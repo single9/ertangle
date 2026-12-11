@@ -689,6 +689,10 @@ msgid "收件者：session id、標籤 (例如 worker/b)、或 @id / @label"
 msgstr "Recipient: a session id, a label (e.g. worker/b), or @id / @label"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "新別名"
+msgstr "New alias"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "新增或更新遠端主機 (未指定的欄位沿用既有設定)"
 msgstr "Add or update a remote host (unspecified fields keep their existing values)"
 
@@ -787,6 +791,10 @@ msgstr "Generate a shell completion script and print it to stdout (bash / zsh / 
 #: src/cmd/helptext/help_strings.rs
 msgid "產生一次性配對連結並顯示 QR Code (5 分鐘內有效)"
 msgstr "Create a one-time pairing link and show its QR code (valid 5 minutes)"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "目前的別名"
+msgstr "Current alias"
 
 #: src/cmd/helptext/help_strings.rs src/main.rs
 msgid "目標 agent (可重複或逗號分隔)：claude、agents、codex、opencode，或 all"
@@ -935,6 +943,10 @@ msgstr "Description or notes"
 #: src/cmd/helptext/help_strings.rs
 msgid "調整單一已配對主機"
 msgstr "Change one paired host"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "變更已配對主機在本機的別名 (配對維持有效)"
+msgstr "Change a paired host's local alias (the pairing stays)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "變更父 session：<session_id|none|keep>"
@@ -3108,10 +3120,6 @@ msgid "跨主機訊息速率超過上限 (來源「{h}」，每分鐘 {n} 則)"
 msgstr "Cross-host rate limit exceeded (origin '{h}', {n} per minute)"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "來源主機不符：連線認證為「{auth}」，但請求宣稱來自「{origin}」"
-msgstr "Origin host mismatch: connection authenticated as '{auth}', but request claims '{origin}'"
-
-#: crates/ertangle-daemon/src/xhost.rs
 msgid "來源主機「{h}」的金鑰已撤銷或移除"
 msgstr "Key for origin host '{h}' has been revoked or removed"
 
@@ -3128,6 +3136,7 @@ msgid "對端已停用配對功能"
 msgstr "Pairing is disabled on the peer"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
+#: crates/ertangle-daemon/src/xhost_peers.rs
 msgid "主機名稱格式不符"
 msgstr "Invalid host name"
 
@@ -3240,8 +3249,16 @@ msgid "主機「{host}」使用共用 token，沒有可調整的控制權"
 msgstr "Host '{host}' uses the shared token; it has no access level to change"
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
+msgid "名稱「{host}」已被使用"
+msgstr "The name \"{host}\" is already in use"
+
+#: crates/ertangle-daemon/src/xhost_peers.rs
 msgid "刪除 token 檔失敗：{e}"
 msgstr "Failed to delete the token file: {e}"
+
+#: crates/ertangle-daemon/src/xhost_peers.rs
+msgid "Web 裝置無法重新命名"
+msgstr "Web devices cannot be renamed"
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
 msgid "管理已配對主機失敗：{e}"
@@ -6337,6 +6354,10 @@ msgstr "no"
 msgid "{age} 前"
 msgstr "{age} ago"
 
+#: crates/ertangle-tui/src/peers.rs
+msgid "{host} (自稱 {name})"
+msgstr "{host} (calls itself {name})"
+
 #: crates/ertangle-tui/src/peers.rs crates/ertangle-tui/src/settings.rs
 msgid "載入中…"
 msgstr "loading…"
@@ -6610,8 +6631,8 @@ msgid " Tab/↑↓ 切換欄位 · Enter 暫時新增 · Ctrl+S 新增並儲存 
 msgstr " Tab/↑↓ switch field · Enter add temporarily · Ctrl+S add and save · Esc cancel"
 
 #: crates/ertangle-tui/src/remotes.rs
-msgid " ↑↓/j/k 移動 · v 撤銷/解除 · f 完整控制權 · x 忘記 · r 重新整理 · Tab 連出 · Esc/q 關閉"
-msgstr " ↑↓/j/k move · v revoke/unrevoke · f full control · x forget · r refresh · Tab outbound · Esc/q close"
+msgid " ↑↓/j/k 移動 · v 撤銷/解除 · f 完整控制權 · n 改名 · x 忘記 · r 重新整理 · Tab 連出 · Esc/q 關閉"
+msgstr " ↑↓/j/k move · v revoke/restore · f full control · n rename · x forget · r refresh · Tab outbound · Esc/q close"
 
 #: crates/ertangle-tui/src/remotes.rs
 msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · e 編輯 · x 移除 · Tab 連入 · Esc/q 關閉"
@@ -7382,12 +7403,16 @@ msgid " 任務說明 (Enter 跳到負責人 · :task-status <狀態>) "
 msgstr " Task details (Enter go to assignee · :task-status <status>) "
 
 #: crates/ertangle-tui/src/xhost.rs
-msgid "用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>] | full-control on|off"
-msgstr "Usage: :xhost status | pair <host> | allow [path] [--spawn] | deny [path] | spawn on|off | perm ask|auto | trust [--revoke <host>] | full-control on|off"
+msgid "用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>] | full-control on|off | rename <主機> <新名稱>"
+msgstr "Usage: :xhost status | pair <host> | allow [path] [--spawn] | deny [path] | spawn on|off | perm ask|auto | trust [--revoke <host>] | full-control on|off | rename <host> <new name>"
 
 #: crates/ertangle-tui/src/xhost.rs
 msgid "正在向主機「{host}」發起配對…"
 msgstr "Starting pairing with host '{host}'…"
+
+#: crates/ertangle-tui/src/xhost.rs
+msgid "已要求將主機「{host}」改名為「{name}」，重新開啟 TUI 後清單生效"
+msgstr "Requested renaming host \"{host}\" to \"{name}\"; reopen the TUI to update the list"
 
 #: crates/ertangle-tui/src/xhost.rs
 msgid "跨主機：遠端 spawn {spawn} · 權限上限 {perm} · 允許專案 {projects} · 信任主機 {hosts} · 配對完整控制權 {pair} · 完整控制主機 {full}"
@@ -7456,6 +7481,15 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "來源主機不符：連線認證為「{auth}」，但請求宣稱來自「{origin}」"
+#~ msgstr "Origin host mismatch: connection authenticated as '{auth}', but request claims '{origin}'"
+
+#~ msgid " ↑↓/j/k 移動 · v 撤銷/解除 · f 完整控制權 · x 忘記 · r 重新整理 · Tab 連出 · Esc/q 關閉"
+#~ msgstr " ↑↓/j/k move · v revoke/unrevoke · f full control · x forget · r refresh · Tab outbound · Esc/q close"
+
+#~ msgid "用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>] | full-control on|off"
+#~ msgstr "Usage: :xhost status | pair <host> | allow [path] [--spawn] | deny [path] | spawn on|off | perm ask|auto | trust [--revoke <host>] | full-control on|off"
 
 #~ msgid "已撤銷 Web 裝置 '{name}'"
 #~ msgstr "Revoked Web device '{name}'"

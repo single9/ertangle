@@ -10877,7 +10877,7 @@ fn xhost_per_host_keys_allow_peers_and_reject_revoked_host() {
 }
 
 #[test]
-fn xhost_rejects_spoofed_origin_host_on_bus_and_xfer_relay() {
+fn xhost_origin_host_claims_never_change_who_a_relay_is_from() {
     let p = xhost_pair(true, None, None);
     let root = p.recv_root.to_string_lossy().to_string();
     let gpu_addr = p.sender.xhost_config().remotes["gpu"].addr.clone();
@@ -10933,13 +10933,7 @@ fn xhost_rejects_spoofed_origin_host_on_bus_and_xfer_relay() {
             ..
         } => {
             assert_eq!(req_id, "req_bus_spoof");
-            assert!(!ok);
-            assert!(
-                message
-                    .as_deref()
-                    .is_some_and(|e| e.contains("來源主機不符")),
-                "{message:?}"
-            );
+            assert!(ok, "{message:?}");
         }
         other => panic!("expected RelayAck, got {other:?}"),
     }
@@ -10967,13 +10961,7 @@ fn xhost_rejects_spoofed_origin_host_on_bus_and_xfer_relay() {
             ..
         } => {
             assert_eq!(req_id, "req_xfer_spoof");
-            assert!(ok);
-            let reply: crate::xfer_codec::WireMsg =
-                serde_json::from_str(message.as_deref().unwrap()).unwrap();
-            assert!(
-                matches!(reply, crate::xfer_codec::WireMsg::Rejected { ref reason, .. } if reason.contains("來源主機不符")),
-                "{reply:?}"
-            );
+            assert!(ok, "{message:?}");
         }
         other => panic!("expected RelayAck, got {other:?}"),
     }
@@ -11004,21 +10992,14 @@ fn xhost_rejects_spoofed_origin_host_on_bus_and_xfer_relay() {
         other => panic!("expected RelayAck, got {other:?}"),
     }
 
+    // The authenticated message is attributed to laptop, whatever it claimed.
     let recv_audits = xaudits_op(&p.receiver, "msg_recv");
+    assert_eq!(recv_audits[0].host, "laptop", "{recv_audits:?}");
+    assert_eq!(recv_audits[0].outcome, "ok");
     assert_eq!(
-        recv_audits
-            .iter()
-            .filter(|a| a.outcome == "rejected" && a.reason.as_deref() == Some("origin_mismatch"))
-            .count(),
-        2,
+        recv_audits[1].reason.as_deref(),
+        Some("origin_mismatch"),
         "{recv_audits:?}"
-    );
-    let xfer_audits = xaudits_op(&p.receiver, "xfer_recv_fail");
-    assert!(
-        xfer_audits
-            .iter()
-            .any(|a| a.outcome == "rejected" && a.reason.as_deref() == Some("origin_mismatch")),
-        "{xfer_audits:?}"
     );
 }
 
@@ -11650,7 +11631,7 @@ fn xhost_spawn_rejects_bypass_permission_on_sender_and_receiver() {
 }
 
 #[test]
-fn xhost_spawn_and_fetch_reject_spoofed_origin_host() {
+fn xhost_spawn_and_fetch_attribute_to_the_authenticated_host() {
     let env = setup_xhost_spawn_env(true, true);
     {
         let mut rt = env.p.receiver.xhost.lock().unwrap();
@@ -11667,7 +11648,7 @@ fn xhost_spawn_and_fetch_reject_spoofed_origin_host() {
     }
     let root = env.p.recv_root.to_string_lossy().to_string();
 
-    // Authenticated as laptop, claims desktop: spawn is rejected before any confirmation.
+    // Authenticated as laptop but claiming desktop: handled and audited as laptop.
     let (rtx, rrx) = crate::client_channel(None);
     rtx.set_peer_host("laptop");
     crate::xhost_spawn::handle_xhost_spawn_relay(
@@ -11678,33 +11659,6 @@ fn xhost_spawn_and_fetch_reject_spoofed_origin_host() {
         root.clone(),
         None,
         "req_spawn_spoof".into(),
-        dummy_spawn_req(None, Some(PermissionPolicy::Auto)),
-    );
-    let Frame::RelayAck { ok, message, .. } = rrx.rx.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected RelayAck");
-    };
-    assert!(!ok);
-    assert!(message.unwrap_or_default().contains("來源主機不符"));
-    assert!(env
-        .p
-        .receiver
-        .inner
-        .lock()
-        .unwrap()
-        .state
-        .pending_questions
-        .is_empty());
-
-    // Matching identity passes the origin check and reaches the policy checks (bypass here).
-    crate::xhost_spawn::handle_xhost_spawn_relay(
-        &env.p.receiver,
-        &rtx,
-        "laptop".into(),
-        "/a".into(),
-        root.clone(),
-        None,
-        "req_spawn_ok_origin".into(),
         dummy_spawn_req(None, Some(PermissionPolicy::Bypass)),
     );
     let Frame::RelayAck { ok, message, .. } = rrx.rx.recv_timeout(Duration::from_secs(5)).unwrap()
@@ -11713,31 +11667,8 @@ fn xhost_spawn_and_fetch_reject_spoofed_origin_host() {
     };
     assert!(!ok);
     assert!(message.unwrap_or_default().contains("bypass"));
-
-    // Fetch relay with spoofed origin is rejected too.
-    crate::xhost_spawn::handle_xhost_fetch_relay(
-        &env.p.receiver,
-        &rtx,
-        "desktop",
-        &root,
-        "req_fetch_spoof".into(),
-        r#"{"op":"cleanup","xfer_id":"x"}"#,
-    );
-    let Frame::RelayAck { ok, message, .. } = rrx.rx.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected RelayAck");
-    };
-    assert!(!ok);
-    assert!(message.unwrap_or_default().contains("來源主機不符"));
-
     let spawn_audits = xaudits_op(&env.p.receiver, "spawn_recv");
-    assert!(spawn_audits
-        .iter()
-        .any(|a| a.reason.as_deref() == Some("origin_mismatch")));
-    let fetch_audits = xaudits_op(&env.p.receiver, "xhost_fetch");
-    assert!(fetch_audits
-        .iter()
-        .any(|a| a.reason.as_deref() == Some("origin_mismatch")));
+    assert_eq!(spawn_audits.last().unwrap().host, "laptop");
 }
 
 #[test]
@@ -12831,7 +12762,7 @@ fn pake_init_is_refused_when_disabled_revoked_or_malformed() {
     assert!(env.b.xhost.lock().unwrap().pending_pake.is_none());
 
     let env = pake_env("");
-    assert!(refused(RawPeer::connect(&env).init("../evil")));
+    assert!(refused(RawPeer::connect(&env).init("bad\u{1}name")));
     assert_eq!(last_reason(&env.b, "pair_failed"), "invalid_host");
 }
 
@@ -14491,7 +14422,8 @@ fn xhost_kill_relay_rejects_other_hosts_and_unrelayed_sessions() {
         reasons,
         [
             rejected("not_owner"),
-            rejected("origin_mismatch"),
+            // Claiming another host's name changes nothing: the connection says who it is.
+            rejected("not_owner"),
             rejected("not_owner")
         ]
     );
@@ -14788,4 +14720,80 @@ fn revoking_or_forgetting_a_paired_host_cuts_both_directions() {
     assert!(Config::load_file(&env.a_cfg).cross_host.peers.is_empty());
     assert!(!token_dir.join("gpu.token").exists());
     assert!(!token_dir.join("peer-gpu.token").exists());
+}
+
+// ---------------------------------------------------------------------------
+// A paired host is its key; the name is only an alias
+// ---------------------------------------------------------------------------
+
+#[test]
+fn aliases_stay_distinct_per_key_and_avoid_reserved_names() {
+    use crate::xhost_peers::{alias_for, sanitize_alias};
+    assert_eq!(sanitize_alias("Foo.local"), "Foo.local");
+    assert_eq!(sanitize_alias("../evil host"), "evil-host");
+    assert_eq!(sanitize_alias("..."), "host");
+
+    let mut cfg = Config::default();
+    assert_eq!(alias_for(&cfg, "local", Some("k1")), "local-2");
+    cfg.cross_host.peers.insert(
+        "laptop".into(),
+        crate::config::CrossHostPeerCfg {
+            public_key: Some("k1".into()),
+            ..Default::default()
+        },
+    );
+    // The same key keeps its alias whatever it now calls itself.
+    assert_eq!(alias_for(&cfg, "renamed", Some("k1")), "laptop");
+    // Another key announcing the same name gets its own.
+    assert_eq!(alias_for(&cfg, "laptop", Some("k2")), "laptop-2");
+    assert_eq!(alias_for(&cfg, "laptop", None), "laptop-2");
+}
+
+#[test]
+fn a_renamed_peer_still_authenticates_and_its_alias_can_change() {
+    let env = pake_env("");
+    listen_on_a(&env);
+    pair_both_ways(&env);
+    add_project_session_on_a(&env);
+
+    // B renames itself: A still knows it by its key and records the new name.
+    let renamed = fs::read_to_string(&env.b_cfg)
+        .unwrap()
+        .replace("host_name = \"gpu\"", "host_name = \"gpu-renamed\"");
+    fs::write(&env.b_cfg, renamed).unwrap();
+    let frame = send_from_b_to_a(&env, "on_a");
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    let peer = Config::load_file(&env.a_cfg).cross_host.peers["gpu"].clone();
+    assert_eq!(peer.announced_name.as_deref(), Some("gpu-renamed"));
+
+    let (tx, rx) = crate::client_channel(None);
+    env.a.handle(
+        &tx,
+        Request::XHostPeers {
+            peers_op: XHostPeersOp::Rename {
+                host: "gpu".into(),
+                new_name: "box".into(),
+            },
+        },
+    );
+    let frame = rx.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(frame, Frame::XHostPeers { .. }), "{frame:?}");
+    let a = Config::load_file(&env.a_cfg);
+    assert!(!a.cross_host.peers.contains_key("gpu") && !a.remotes.contains_key("gpu"));
+    assert!(a.cross_host.peers["box"].resolve_token().is_some());
+    assert!(a.remotes["box"].resolve_token().is_some());
+
+    let delivered = (0..50).any(|_| {
+        std::thread::sleep(Duration::from_millis(100));
+        matches!(send_from_b_to_a(&env, "on_a"), Frame::Ok { .. })
+    });
+    assert!(delivered);
+
+    // Pairing the same keys again updates the entry instead of adding one.
+    pair_both_ways(&env);
+    let a = Config::load_file(&env.a_cfg);
+    assert_eq!(a.cross_host.peers.keys().collect::<Vec<_>>(), ["gpu"]);
+    assert_eq!(a.remotes.keys().collect::<Vec<_>>(), ["gpu"]);
+    let b = Config::load_file(&env.b_cfg);
+    assert_eq!(b.cross_host.peers.keys().collect::<Vec<_>>(), ["laptop"]);
 }

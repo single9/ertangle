@@ -951,18 +951,19 @@ impl Shared {
         blob: Option<Vec<u8>>,
     ) {
         let cfg = self.xhost_config();
-        let peer_host = reply.peer_host();
         let guard = lock(&self.xhost).xfer_lock.clone();
         let mut audit = None;
         #[cfg(test)]
         if blob.is_some() {
             lock(&self.xhost).xfer_blob_frames += 1;
         }
-        let outcome = match crate::xhost::verify_relay_origin(
-            &cfg.cross_host,
-            peer_host.as_deref(),
-            origin_host,
-        ) {
+        let verified = self.relay_origin(reply, origin_host);
+        let origin_host = verified
+            .as_ref()
+            .map_or(origin_host, String::as_str)
+            .to_string();
+        let origin_host = origin_host.as_str();
+        let outcome = match verified {
             Err((code, msg)) => {
                 let mut e =
                     audit_entry("xfer_recv_fail", "rejected", origin_host, project_root, "");
@@ -973,7 +974,7 @@ impl Shared {
                     progress: None,
                 }
             }
-            Ok(()) => match codec().decode(payload, blob) {
+            Ok(_) => match codec().decode(payload, blob) {
                 Ok(msg) => {
                     let pre = recv_audit_prefix(&msg);
                     let _serial = lock(&guard);

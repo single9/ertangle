@@ -304,6 +304,8 @@ Remote TCP connections are encrypted with the [Noise Protocol](https://noiseprot
 | --- | --- | --- |
 | `require_encryption` | `true` | Refuse plaintext connections, inbound and outbound |
 
+**Host names**: a paired host is identified by its key, so renaming a machine does not break the pairing. The name you see is a local alias chosen at pairing time (the name you typed, or the one the other host announced, with `-2` and so on added if another host already has it). The host list shows the announced name when it differs; rename the alias with `ertangle xhost rename <old> <new>`, `:xhost rename`, or `n` in the Inbound tab of `:remotes`.
+
 **Pinned key**: pairing makes each side remember the other's public key, and afterwards only a host holding that key is accepted. Hosts paired with an older version pin their key on the first encrypted connection. A pinned key is never overwritten automatically; if the other host's key changes (for example its state directory was wiped), connections fail and you must pair again. A host with a pinned key also cannot connect with its token alone.
 
 Caveats:

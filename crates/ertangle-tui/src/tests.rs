@@ -13363,3 +13363,16 @@ fn remotes_inbound_tab_manages_paired_hosts() {
         .as_ref()
         .is_some_and(|p| p.inbound.is_none()));
 }
+
+#[test]
+fn xhost_rename_command_parses_both_names() {
+    use crate::xhost::{parse, XHostCmd};
+    assert_eq!(
+        parse("rename gpu box"),
+        Ok(XHostCmd::Rename {
+            host: "gpu".into(),
+            new_name: "box".into()
+        })
+    );
+    assert!(parse("rename gpu").is_err());
+}

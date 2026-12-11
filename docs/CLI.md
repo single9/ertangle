@@ -135,6 +135,7 @@ ertangle xhost hosts                               # List paired inbound hosts (
 ertangle xhost revoke <host>                       # Revoke a host and drop its live connections
 ertangle xhost unrevoke <host>                     # Lift a revocation
 ertangle xhost forget <host>                       # Delete a host and its key (it must pair again)
+ertangle xhost rename <old> <new>                   # Change a paired host's local alias (pairing stays)
 ertangle xhost encryption <require|allow>          # Refuse plaintext remote connections (default: require)
 # `ertangle xhost trust [--revoke <host>]` and `ertangle xhost-trust` still work as hidden compatibility aliases.
 

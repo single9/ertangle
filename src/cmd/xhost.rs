@@ -43,6 +43,9 @@ pub(crate) fn cmd_xhost(action: XhostAction) -> Result<()> {
         XhostAction::Revoke { host } => print_peers(XHostPeersOp::Revoke { host }),
         XhostAction::Unrevoke { host } => print_peers(XHostPeersOp::Unrevoke { host }),
         XhostAction::Forget { host } => print_peers(XHostPeersOp::Forget { host }),
+        XhostAction::Rename { host, new_name } => {
+            print_peers(XHostPeersOp::Rename { host, new_name })
+        }
         XhostAction::FullControl { state } => print_config(XHostConfigOp::SetPairFullControl {
             enabled: matches!(state, OnOff::On),
         }),

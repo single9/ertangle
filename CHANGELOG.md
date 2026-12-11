@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🚀 Features
 
+- *(xhost,cli,tui)* Paired hosts are identified by their key: renaming a machine no longer breaks the pairing, awkward or duplicate names get a usable alias, and `ertangle xhost rename` changes it (T179)
 - *(xhost)* One pairing now works in both directions: each side stores a `[remotes]` entry and a paired peer with its own token, replies and `project@host:target` work without `project_map`, and forgetting or revoking a host cuts both directions (T179)
 - *(xhost,mcp)* `@host` spawns the caller's own project on that host, `ertangle kill` / `ertangle_kill` end workers spawned elsewhere, and cross-host worker ownership survives daemon restarts
 - *(xhost)* Pairing no longer fails with "host name format" on macOS / Windows: without `/etc/hostname` the daemon announced the reserved name `local`; it now uses `gethostname(2)` (or `COMPUTERNAME` / `HOSTNAME`), sanitized to the pairing alphabet
