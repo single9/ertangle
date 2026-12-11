@@ -243,7 +243,6 @@ fn recv_audit_prefix(msg: &WireMsg) -> RecvAuditInfo {
 /// Audit entry for the receiver's reply: transfer start/complete, or any rejection. Chunks and
 /// base listings are not audited when they succeed (too noisy); sizes and hashes only.
 fn recv_audit(
-    cfg: &CrossHostCfg,
     origin_host: &str,
     project_root: &str,
     info: RecvAuditInfo,
@@ -555,7 +554,7 @@ fn read_chunk(path: &Path, seq: u32) -> Result<Vec<u8>, String> {
 }
 
 impl Shared {
-    fn xfer_broadcast(&self, text: String) {
+    pub(crate) fn xfer_broadcast(&self, text: String) {
         let frame = Frame::XferProgress { text };
         lock(&self.inner)
             .clients
@@ -948,7 +947,7 @@ impl Shared {
     ) {
         let cfg = self.xhost_config();
         let guard = lock(&self.xhost).xfer_lock.clone();
-        let mut audit = None;
+        let audit;
         #[cfg(test)]
         if blob.is_some() {
             lock(&self.xhost).xfer_blob_frames += 1;
@@ -983,8 +982,8 @@ impl Shared {
                 Ok((project_root, msg)) => {
                     let pre = recv_audit_prefix(&msg);
                     let _serial = lock(&guard);
-                    let out = recv_step(&cfg.cross_host, project_root, msg, SystemTime::now());
-                    audit = recv_audit(&cfg.cross_host, origin_host, project_root, pre, &out.reply);
+                    let out = recv_step(&cfg.cross_host, &project_root, msg, SystemTime::now());
+                    audit = recv_audit(origin_host, &project_root, pre, &out.reply);
                     out
                 }
                 Err((code, e)) => {

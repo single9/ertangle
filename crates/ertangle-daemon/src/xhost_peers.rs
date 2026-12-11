@@ -1,15 +1,14 @@
 //! Paired (inbound) hosts (T165): the `[cross_host.peers.<host>]` record, the live connections
 //! behind it, and the operations that manage them.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use anyhow::Context;
 use ertangle_core::now_millis;
-use ertangle_protocol::{Frame, PeerInfo, Request, XHostPeersOp};
+use ertangle_protocol::{Frame, PeerInfo, XHostPeersOp};
 use tr::tr;
 
 use crate::config::{Config, CrossHostPeerCfg};

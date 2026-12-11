@@ -6,7 +6,6 @@
 use std::io::{ErrorKind, Read};
 use std::time::{Duration, Instant};
 
-use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

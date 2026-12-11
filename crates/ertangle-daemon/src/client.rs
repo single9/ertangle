@@ -3,7 +3,6 @@
 use super::*;
 use crate::noise::{
     connect_ik, connect_nn, derive_psk, HandshakeError, NoiseStream, Pattern, StaticKey,
-    HANDSHAKE_TIMEOUT,
 };
 use tr::tr;
 

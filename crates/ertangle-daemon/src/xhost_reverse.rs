@@ -258,7 +258,7 @@ impl Shared {
         let authenticated = host.filter(|h| {
             matches!(
                 self.authenticate_noise(&Identity::Peer(h.clone())),
-                AuthResult::PeerToken { .. }
+                AuthResult::Peer { .. }
             )
         });
         let Some(host) = authenticated else {

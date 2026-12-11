@@ -4,9 +4,8 @@
 use std::io;
 use std::sync::Arc;
 
-use ertangle_protocol::Frame;
 
-use crate::config::{Config, CrossHostCfg, RemoteHostCfg};
+use crate::config::{CrossHostCfg, RemoteHostCfg};
 use crate::noise::{self, decode_public_key, derive_psk, HandshakeError, Pattern, StaticKey};
 use crate::server::AUTH_FAIL_DELAY;
 use crate::xhost::{audit_entry, clip_reason};

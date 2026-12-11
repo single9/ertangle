@@ -1,6 +1,5 @@
 //! Cross-host worker spawn, human confirmation, trust persistence, and branch fetch/merge (T154).
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -11,7 +10,7 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde::{Deserialize, Serialize};
 use tr::tr;
 
-use crate::config::{Config, CrossHostCfg};
+use crate::config::CrossHostCfg;
 use crate::git::{
     apply_diff_options, git_output, git_toplevel, has_uncommitted, DiffOptions, MergeConflict,
 };
@@ -539,7 +538,6 @@ pub(crate) fn handle_xhost_spawn_relay(
     req_id: String,
     spawn: SpawnRequest,
 ) {
-    let cfg = shared.xhost_config();
     let origin_host = match shared.relay_origin(reply, &origin_host) {
         Ok(host) => host,
         Err((code, msg)) => {
@@ -732,6 +730,12 @@ impl PeerRequest<'_> {
         entry.id = Some(sid.clone());
         entry.reason = resolve_reason.map(str::to_string);
         self.shared.audit(entry);
+        self.shared.xfer_broadcast(tr!(
+            "{host} 已在「{project}」啟動 {label}",
+            host = self.origin_host,
+            project = audit_proj,
+            label = label
+        ));
 
         let payload = serde_json::to_string(&SpawnAckPayload {
             session_id: sid,
@@ -994,28 +998,14 @@ pub(crate) fn handle_xhost_fetch_relay(
         }
     };
     let origin_host = origin_host.as_str();
-    if !cfg.cross_host.allow_spawn {
-        send_fetch_reply(
-            reply,
-            req_id,
-            false,
-            &FetchReply::Rejected {
-                reason: tr!("接收端未開放跨主機 spawn/fetch"),
-            },
-        );
-        return;
-    }
-    if let Err(e) = cfg.cross_host.check_receive(project_root) {
-        send_fetch_reply(
-            reply,
-            req_id,
-            false,
-            &FetchReply::Rejected {
-                reason: e.to_string(),
-            },
-        );
-        return;
-    }
+    let project_root = match crate::xhost::resolve_peer_project_no_ask(shared, project_root, None) {
+        Ok((root, _)) => root,
+        Err((_, reason)) => {
+            send_fetch_reply(reply, req_id, false, &FetchReply::Rejected { reason });
+            return;
+        }
+    };
+    let project_root = project_root.as_str();
     let req: FetchReq = match serde_json::from_str(payload) {
         Ok(r) => r,
         Err(e) => {

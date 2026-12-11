@@ -7,7 +7,7 @@
 //! immediately (no queue); a disconnect fails every in-flight request at once.
 
 use crate::client::{dial, ConnStream};
-use crate::noise::{decode_public_key, Pattern, StaticKey};
+use crate::noise::{Pattern, StaticKey};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -165,7 +165,6 @@ impl HostConn {
     pub(crate) fn same_target(&self, addr: &str, auth: &LinkAuth) -> bool {
         self.inner.addr == addr.trim()
             && self.inner.auth.token == auth.token
-            && self.inner.auth.require_encryption == auth.require_encryption
     }
 
     /// Closes the connection for good; the manager thread ends.

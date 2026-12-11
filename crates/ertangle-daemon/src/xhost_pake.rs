@@ -434,7 +434,7 @@ fn persist_peer(
     let file = write_remote_token_file(&path, &format!("peer-{host}"), token)
         .map_err(|e| tr!("寫入 token 檔失敗：{e}", e = e))?;
     let file = file.display().to_string();
-    Config::set_cross_host_peer_paired(&path, host, &file, public_key)
+    Config::set_cross_host_peer_paired(&path, host, &file, Some(public_key))
         .map_err(|e| tr!("寫入設定失敗：{e}", e = e))?;
     if let Some(cfg) = lock(&shared.xhost).cfg_override.as_mut() {
         cfg.cross_host.peers.insert(

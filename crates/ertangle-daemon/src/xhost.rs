@@ -255,9 +255,6 @@ pub(crate) struct Runtime {
     /// Test hook: drop the connection after this many chunks of an attempt, once.
     #[cfg(test)]
     pub(crate) xfer_interrupt_after: Option<u32>,
-    /// Test hook: behave like a peer without `xfer-bin` (always send JSON+base64 chunks).
-    #[cfg(test)]
-    pub(crate) xfer_force_json: bool,
     /// Test counter: binary chunk frames accepted by the receiver side.
     #[cfg(test)]
     pub(crate) xfer_blob_frames: u32,
