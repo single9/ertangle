@@ -12628,6 +12628,7 @@ impl RawPeer {
             public_key: None,
             listen_addr: None,
             allow_full_control: false,
+            reverse_channel: false,
         })
     }
 }
@@ -12839,6 +12840,7 @@ fn pake_unauthenticated_connections_can_do_nothing_else() {
         public_key: None,
         listen_addr: None,
         allow_full_control: false,
+        reverse_channel: false,
     })));
     let code = pake_code(&env);
     assert!(matches!(
@@ -12880,6 +12882,7 @@ fn pake_sender_rejects_a_forged_receiver_tag() {
                 expires_in_secs: 60,
                 public_key: None,
                 symmetric: false,
+                reverse_channel: false,
             },
             Frame::PairResult {
                 ok: true,
@@ -14734,13 +14737,75 @@ fn one_pairing_works_in_both_directions() {
     assert_eq!(recv.last().unwrap().outcome, "ok");
 }
 
+/// Waits until B has A's connection registered as a way back.
+fn wait_reverse_route(env: &PakeEnv) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while env.b.xhost.lock().unwrap().routes.is_empty() {
+        assert!(std::time::Instant::now() < deadline, "no reverse route");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
-fn pairing_without_a_listener_stays_one_way_and_says_so() {
+fn pairing_without_a_listener_saves_a_reverse_entry_on_both_sides() {
     let env = pake_env("");
     let message = pair_both_ways(&env);
-    assert!(message.contains("遠端監聽"), "{message}");
-    assert!(Config::load_file(&env.a_cfg).cross_host.peers.is_empty());
-    assert!(Config::load_file(&env.b_cfg).remotes.is_empty());
+    assert!(!message.contains("遠端監聽"), "{message}");
+    assert!(Config::load_file(&env.a_cfg).cross_host.peers["gpu"].full_control);
+    let saved = Config::load_file(&env.b_cfg).remotes["laptop"].clone();
+    assert_eq!(saved.addr, "");
+    assert_eq!(saved.via.as_deref(), Some(crate::config::VIA_REVERSE));
+    assert!(saved.auto_connect && saved.public_key.is_some());
+    assert_eq!(
+        xaudits_op(&env.b, "pair_saved").pop().unwrap().host,
+        "laptop"
+    );
+
+    // Saving it again (as revoking does) keeps it address-less.
+    Config::save_remote(&env.b_cfg, "laptop", &saved).unwrap();
+    assert_eq!(Config::load_file(&env.b_cfg).remotes["laptop"], saved);
+
+    add_project_session_on_a(&env);
+    wait_reverse_route(&env);
+    let frame = send_from_b_to_a(&env, "on_a");
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    assert_eq!(xaudits_op(&env.a, "msg_recv").last().unwrap().outcome, "ok");
+}
+
+#[test]
+fn reverse_direction_gives_a_relay_only_peer_nothing_more() {
+    let env = pake_env("pair_full_control = false\n");
+    pair_both_ways(&env);
+    assert!(!Config::load_file(&env.a_cfg).cross_host.peers["gpu"].full_control);
+    add_project_session_on_a(&env);
+    wait_reverse_route(&env);
+    // The project allowlist still applies.
+    let frame = send_from_b_to_a(&env, "on_a");
+    assert!(matches!(frame, Frame::Error { .. }), "{frame:?}");
+
+    let key = Config::load_file(&env.a_cfg).remotes["gpu"]
+        .public_key
+        .as_deref()
+        .and_then(crate::noise::decode_public_key)
+        .unwrap();
+    let serve = env.a.reverse_handler(key);
+    let (tx, rx) = crate::client_channel(None);
+    // Anything but a relay request is dropped, whatever the peer asks for.
+    serve(Request::Shutdown, &tx);
+    assert!(rx.rx.try_recv().is_err());
+    assert_eq!(last_reason(&env.a, "relay_gate"), "reverse_relay_only");
+    // A revoked peer is refused even while its connection is still open.
+    assert!(Config::set_cross_host_peer_revoked(&env.a_cfg, "gpu", true).unwrap());
+    serve(
+        Request::RelayPing {
+            req_id: "r1".into(),
+        },
+        &tx,
+    );
+    assert!(matches!(
+        rx.rx.recv_timeout(Duration::from_secs(1)),
+        Ok(Frame::RelayAck { ok: false, .. })
+    ));
 }
 
 #[test]

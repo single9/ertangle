@@ -714,7 +714,7 @@ impl App {
         let mut hosts = BTreeMap::new();
         hosts.insert("local".into(), HostData::new("local"));
         for (name, r) in &cfg.remotes {
-            if r.enabled {
+            if r.enabled && !r.addr.is_empty() {
                 hosts.insert(
                     name.clone(),
                     HostData::remote(name, &r.addr, r.auto_connect),
@@ -2270,6 +2270,18 @@ impl App {
             Frame::Record { record } => {
                 let selected = self.selected_id();
                 let now = now_millis();
+                // Our own daemon saved a host that paired with it: show it without a restart.
+                let paired = match &record.event {
+                    ertangle_core::Event::XHostAudit { audit }
+                        if host == "local" && audit.op == "pair_saved" =>
+                    {
+                        Some(audit.host.clone())
+                    }
+                    _ => None,
+                };
+                if let Some(name) = paired {
+                    crate::remotes::connect_paired_host(self, &name);
+                }
                 if let Some(entry) = self.hosts.get_mut(host) {
                     self.notify.observe(
                         &entry.state,
@@ -2309,7 +2321,9 @@ impl App {
                     self.restore_selection(prev_id.as_deref(), &prev_host);
                 }
             }
-            Frame::Messages { .. } | Frame::RelayAck { .. } => {}
+            Frame::Messages { .. }
+            | Frame::RelayAck { .. }
+            | Frame::RelayRequest { .. } => {}
             // Only the unauthenticated connection a daemon opens for pairing sees these (T162).
             Frame::PairChallenge { .. }
             | Frame::PairResult { .. }

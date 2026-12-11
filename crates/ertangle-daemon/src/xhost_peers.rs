@@ -501,6 +501,7 @@ impl Shared {
                 over.remotes.insert(name, remote);
             }
         }
+        self.retire_links();
         Ok(())
     }
 
@@ -527,6 +528,7 @@ impl Shared {
                 remove_file_if_present(&own)?;
             }
         }
+        self.retire_links();
         Ok(())
     }
 

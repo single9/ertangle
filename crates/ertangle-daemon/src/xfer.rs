@@ -590,7 +590,7 @@ impl Shared {
         project_root: &str,
         msg: &WireMsg,
     ) -> Result<WireMsg, String> {
-        let conn = self.host_conn(host, remote);
+        let conn = self.host_link(host, remote);
         #[cfg(test)]
         let binary = conn.peer_binary() && !lock(&self.xhost).xfer_force_json;
         #[cfg(not(test))]

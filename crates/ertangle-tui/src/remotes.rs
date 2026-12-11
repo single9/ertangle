@@ -202,6 +202,7 @@ pub(crate) fn persist_remote_from(
         .map_err(|e| tr!("寫入 token 檔失敗：{e}", e = e))?;
     let mut cfg = base.unwrap_or(ertangle_daemon::config::RemoteHostCfg {
         addr: String::new(),
+        via: None,
         token: None,
         token_file: None,
         token_env: None,
@@ -211,6 +212,7 @@ pub(crate) fn persist_remote_from(
         public_key: None,
     });
     cfg.addr = addr.to_string();
+    cfg.via = None;
     if let Some(p) = &token_path {
         cfg.token_file = Some(p.display().to_string());
         cfg.token_env = None;
@@ -227,7 +229,10 @@ pub(crate) fn connect_paired_host(app: &mut App, name: &str) {
         .remotes
         .get(name)
         .cloned();
-    let Some(cfg) = saved.filter(|c| c.enabled && c.auto_connect) else {
+    let viewable = |c: &ertangle_daemon::config::RemoteHostCfg| {
+        c.enabled && c.auto_connect && !c.addr.is_empty()
+    };
+    let Some(cfg) = saved.filter(viewable) else {
         return;
     };
     let token = cfg.resolve_token();

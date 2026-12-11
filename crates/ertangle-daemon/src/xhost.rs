@@ -388,6 +388,8 @@ pub(crate) struct Runtime {
     hop_order: VecDeque<String>,
     /// One managed long-lived connection per remote host (T152b).
     pub(crate) pool: HashMap<String, Arc<HostConn>>,
+    /// Inbound peer connections requests can be sent back over, oldest first (T181).
+    pub(crate) routes: Vec<Arc<crate::xhost_reverse::ReverseRoute>>,
     /// Test hook: connection timing override.
     pub(crate) timing: Option<Timing>,
     /// Asks sent to a host whose reply has not arrived: question id -> (host, sent at ms).
@@ -850,7 +852,7 @@ impl Shared {
         let id = new_id("msg");
         let origin_host = cfg.cross_host.local_host_name();
         let is_ask = matches!(kind, MsgKind::Question);
-        let conn = self.host_conn(&addr.host, remote);
+        let conn = self.host_link(&addr.host, remote);
         // Registered before sending so a disconnect during the request still fails the ask.
         if is_ask {
             let now = now_millis();

@@ -238,6 +238,11 @@ impl Shared {
                 .ok(),
             require_encryption: self.xhost_config().remote.require_encryption,
             on_event: Some(on_event),
+            on_request: remote
+                .public_key
+                .as_deref()
+                .and_then(decode_public_key)
+                .map(|key| self.reverse_handler(key)),
         }
     }
 

@@ -2646,6 +2646,7 @@ msgid "已送出審查註解"
 msgstr "Review comment sent"
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
+#: crates/ertangle-daemon/src/xhost_reverse.rs
 msgid "遠端認證失敗：token 不符"
 msgstr "Remote authentication failed: token mismatch"
 
@@ -2663,12 +2664,18 @@ msgid "daemon 重啟中"
 msgstr "daemon restarting"
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
+#: crates/ertangle-daemon/src/xhost_reverse.rs
 msgid "此連線不支援二進位區塊"
 msgstr "This connection does not support binary chunks"
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
 msgid "配對訊息僅限尚未認證的遠端連線"
 msgstr "Pairing messages are only accepted from unauthenticated remote connections"
+
+#: crates/ertangle-daemon/src/handlers/mod.rs
+#: crates/ertangle-daemon/src/server.rs
+msgid "此連線沒有待回覆的反向請求"
+msgstr "This connection has no reverse request awaiting a reply"
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
 msgid "Web 版已啟動：{url}"
@@ -2771,8 +2778,8 @@ msgstr "Binary chunk rejected: {e}"
 msgid "跨主機轉送連線僅允許轉送訊息"
 msgstr "Cross-host relay connections may only forward messages"
 
-#. Notify client of internal server error; ignore if connection closed
 #: crates/ertangle-daemon/src/server.rs
+#: crates/ertangle-daemon/src/xhost_reverse.rs
 msgid "daemon 處理請求時發生內部錯誤"
 msgstr "Internal error while the daemon was handling the request"
 
@@ -3322,10 +3329,12 @@ msgid "撤銷信任失敗：{e}"
 msgstr "Failed to revoke trust: {e}"
 
 #: crates/ertangle-daemon/src/xhost_pool.rs
+#: crates/ertangle-daemon/src/xhost_reverse.rs
 msgid "主機「{h}」未在時限內回覆 (timed_out)"
 msgstr "Host '{h}' did not answer in time (timed_out)"
 
 #: crates/ertangle-daemon/src/xhost_pool.rs
+#: crates/ertangle-daemon/src/xhost_reverse.rs
 msgid "主機「{h}」無法連線，訊息未送達 (不排隊、不重試): {e}"
 msgstr "Host '{h}' is unreachable; message not delivered (no queueing, no retry): {e}"
 
@@ -3346,8 +3355,13 @@ msgid "心跳逾時"
 msgstr "Heartbeat timed out"
 
 #: crates/ertangle-daemon/src/xhost_pool.rs
+#: crates/ertangle-daemon/src/xhost_reverse.rs
 msgid "主機「{h}」拒絕：{m}"
 msgstr "Host '{h}' rejected: {m}"
+
+#: crates/ertangle-daemon/src/xhost_reverse.rs
+msgid "對方目前未連線至本機"
+msgstr "it is not currently connected to this host"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid ""

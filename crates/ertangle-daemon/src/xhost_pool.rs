@@ -8,15 +8,15 @@
 
 use crate::client::{dial, exchange_keys, ConnStream, Transport};
 use crate::noise::{decode_public_key, Pattern, StaticKey};
-use std::collections::HashMap;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::lock;
 use crate::xhost::RELAY_CLIENT;
+use crate::xhost_mux::{Mux, Verdict};
+use crate::{client_channel, lock, ClientTx};
 use ertangle_protocol::{decode_line, encode_line, Frame, Request};
 use tr::tr;
 
@@ -64,12 +64,12 @@ enum Phase {
     Down { retry_at: Instant, reason: String },
 }
 
-type Verdict = Result<Option<String>, String>;
+/// Serves one request the dialed host sent back, answering on the given channel.
+pub(crate) type ReverseHandler = Arc<dyn Fn(Request, &ClientTx) + Send + Sync>;
 
 struct Link {
     phase: Phase,
-    pending: HashMap<String, SyncSender<Verdict>>,
-    next_req: u64,
+    mux: Mux,
     closed: bool,
     /// Successful connections so far (observability and tests).
     connects: u64,
@@ -96,6 +96,8 @@ pub(crate) struct LinkAuth {
     pub(crate) local_key: Option<Arc<StaticKey>>,
     pub(crate) require_encryption: bool,
     pub(crate) on_event: Option<OnLinkEvent>,
+    /// Set when the host may send requests back over this connection (needs a pinned key).
+    pub(crate) on_request: Option<ReverseHandler>,
 }
 
 impl LinkAuth {
@@ -124,6 +126,8 @@ struct Inner {
     cv: Condvar,
     /// Write half; the mutex also serializes whole-line writes from concurrent senders.
     writer: Mutex<Option<ConnStream>>,
+    /// Requests from the host, queued for the thread that serves them.
+    inbound: Mutex<Option<Sender<Request>>>,
     on_down: OnDown,
 }
 
@@ -134,9 +138,7 @@ pub(crate) struct HostConn {
 
 impl Drop for HostConn {
     fn drop(&mut self) {
-        lock(&self.inner.link).closed = true;
-        self.inner.cv.notify_all();
-        self.inner.shutdown_socket();
+        self.close();
     }
 }
 
@@ -156,8 +158,7 @@ impl HostConn {
             timing,
             link: Mutex::new(Link {
                 phase: Phase::Connecting,
-                pending: HashMap::new(),
-                next_req: 0,
+                mux: Mux::default(),
                 closed: false,
                 connects: 0,
                 mismatched: 0,
@@ -165,6 +166,7 @@ impl HostConn {
             }),
             cv: Condvar::new(),
             writer: Mutex::new(None),
+            inbound: Mutex::new(None),
             on_down,
         });
         let worker = inner.clone();
@@ -188,6 +190,18 @@ impl HostConn {
             && self.inner.auth.require_encryption == auth.require_encryption
     }
 
+    /// Closes the connection for good; the manager thread ends.
+    pub(crate) fn close(&self) {
+        lock(&self.inner.link).closed = true;
+        self.inner.cv.notify_all();
+        self.inner.shutdown_socket();
+    }
+
+    /// Whether the connection is established right now.
+    pub(crate) fn is_up(&self) -> bool {
+        matches!(lock(&self.inner.link).phase, Phase::Up)
+    }
+
     /// Successful connections so far.
     #[cfg(test)]
     pub(crate) fn connects(&self) -> u64 {
@@ -208,6 +222,7 @@ impl HostConn {
 
     /// Sends the request built by `make` (given a fresh request id) and waits for its ack.
     /// Fails immediately when the host is down; fails as soon as the link drops mid-flight.
+    #[cfg(test)]
     pub(crate) fn request(&self, make: impl FnOnce(String) -> Request) -> Result<(), String> {
         self.request_ack(make).map(|_| ())
     }
@@ -252,19 +267,19 @@ impl HostConn {
         let line = match encode_line(&make(req_id.clone())) {
             Ok(l) => l,
             Err(e) => {
-                lock(&inner.link).pending.remove(&req_id);
+                lock(&inner.link).mux.forget(&req_id);
                 return Err(e.to_string());
             }
         };
         if let Err(e) = inner.write_frame(&line, blob.as_deref()) {
-            lock(&inner.link).pending.remove(&req_id);
+            lock(&inner.link).mux.forget(&req_id);
             inner.shutdown_socket();
             return Err(inner.offline(&e));
         }
         match rx.recv_timeout(timeout) {
             Ok(v) => v,
             Err(RecvTimeoutError::Timeout) => {
-                lock(&inner.link).pending.remove(&req_id);
+                lock(&inner.link).mux.forget(&req_id);
                 Err(tr!("主機「{h}」未在時限內回覆 (timed_out)", h = inner.host))
             }
             Err(RecvTimeoutError::Disconnected) => Err(inner.offline(&"link closed")),
@@ -310,7 +325,7 @@ impl Inner {
     }
 
     /// Reserves a request id and its reply slot, or fails fast when the host is not up.
-    fn register(&self) -> Result<(String, std::sync::mpsc::Receiver<Verdict>), String> {
+    fn register(&self) -> Result<(String, Receiver<Verdict>), String> {
         let deadline = Instant::now() + self.timing.io + Duration::from_secs(1);
         let mut link = lock(&self.link);
         while matches!(link.phase, Phase::Connecting) && !link.closed {
@@ -332,12 +347,7 @@ impl Inner {
                 return Err(self.offline(&tr!("{r}；約 {s} 秒後重試連線", r = reason, s = wait)));
             }
         }
-        let id = link.next_req.checked_add(1).unwrap_or(1);
-        link.next_req = id;
-        let req_id = format!("r{id}");
-        let (tx, rx) = sync_channel(1);
-        link.pending.insert(req_id.clone(), tx);
-        Ok((req_id, rx))
+        Ok(link.mux.register())
     }
 
     fn is_closed(&self) -> bool {
@@ -385,7 +395,7 @@ impl Inner {
         }
     }
 
-    fn connect(&self) -> Result<ConnStream, String> {
+    fn connect(self: &Arc<Self>) -> Result<ConnStream, String> {
         let sock = self
             .addr
             .to_socket_addrs()
@@ -412,13 +422,22 @@ impl Inner {
         let _ = writer.set_write_timeout(Some(self.timing.io));
         let reader = writer.try_clone().map_err(|e| e.to_string())?;
         let encrypted = matches!(dialed.transport, Transport::Noise(_));
+        // Only a handshake that proved the host's own key says who its requests come from.
+        let reverse = auth
+            .on_request
+            .clone()
+            .filter(|_| dialed.transport == Transport::Noise(Pattern::IkPsk2));
+        let mut caps = vec![ertangle_protocol::CAP_XFER_BIN.to_string()];
+        if reverse.is_some() {
+            caps.push(ertangle_protocol::CAP_REVERSE.to_string());
+        }
         let hello = Request::Hello {
             client: RELAY_CLIENT.into(),
             since: None,
             // The handshake already proved the token.
             token: auth.token.clone().filter(|_| !encrypted),
             epoch: None,
-            caps: vec![ertangle_protocol::CAP_XFER_BIN.to_string()],
+            caps,
         };
         let line = encode_line(&hello).map_err(|e| e.to_string())?;
         writer
@@ -440,7 +459,7 @@ impl Inner {
                 }
             }
         }
-        {
+        let generation = {
             let mut link = lock(&self.link);
             if link.closed {
                 return Err("closed".into());
@@ -448,10 +467,71 @@ impl Inner {
             link.phase = Phase::Up;
             link.peer_binary = false; // learned again from the first ack
             link.connects = link.connects.saturating_add(1);
+            link.connects
+        };
+        if let Some(handler) = reverse {
+            let closer = writer.try_clone().map_err(|e| e.to_string())?;
+            self.serve_requests(handler, closer, generation)?;
         }
         *lock(&self.writer) = Some(writer);
         self.cv.notify_all();
         Ok(reader)
+    }
+
+    /// Starts the threads answering the requests of this connection: one serves them in
+    /// order (the reader must stay free for acks), one writes the replies back.
+    fn serve_requests(
+        self: &Arc<Self>,
+        handler: ReverseHandler,
+        closer: ConnStream,
+        generation: u64,
+    ) -> Result<(), String> {
+        let (req_tx, req_rx) = channel::<Request>();
+        let (reply_tx, reply_rx) = client_channel(Some(closer));
+        let name = format!("xhost-rev-{}", self.host);
+        std::thread::Builder::new()
+            .name(name.clone())
+            .spawn(move || {
+                for req in req_rx {
+                    handler(req, &reply_tx);
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        let inner = Arc::downgrade(self);
+        std::thread::Builder::new()
+            .name(name)
+            .spawn(move || {
+                for frame in reply_rx {
+                    let Frame::RelayAck {
+                        req_id,
+                        ok,
+                        message,
+                        ..
+                    } = frame
+                    else {
+                        continue;
+                    };
+                    let Some(inner) = inner.upgrade() else { break };
+                    // Request ids restart with each connection: a late reply stays unsent.
+                    if lock(&inner.link).connects != generation {
+                        break;
+                    }
+                    let reply = Request::RelayReply {
+                        req_id,
+                        ok,
+                        message,
+                    };
+                    let sent = encode_line(&reply)
+                        .map_err(|e| e.to_string())
+                        .and_then(|l| inner.write_line(&l));
+                    if sent.is_err() {
+                        inner.shutdown_socket();
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        *lock(&self.inbound) = Some(req_tx);
+        Ok(())
     }
 
     /// Reads acks and drives heartbeats until the link dies; returns the reason.
@@ -517,25 +597,27 @@ impl Inner {
                 if req_id.starts_with("hb") {
                     return Ok(()); // heartbeat answer: receiving anything already reset the timer
                 }
+                let verdict = if ok {
+                    Ok(message)
+                } else {
+                    Err(tr!(
+                        "主機「{h}」拒絕：{m}",
+                        h = self.host,
+                        m = message.unwrap_or_default()
+                    ))
+                };
                 let mut link = lock(&self.link);
-                match link.pending.remove(&req_id) {
-                    Some(tx) => {
-                        let verdict = if ok {
-                            Ok(message)
-                        } else {
-                            Err(tr!(
-                                "主機「{h}」拒絕：{m}",
-                                h = self.host,
-                                m = message.unwrap_or_default()
-                            ))
-                        };
-                        // Receiver gave up (request timeout) is fine.
-                        let _ = tx.send(verdict);
-                    }
-                    None => {
-                        link.mismatched = link.mismatched.saturating_add(1);
-                        tracing::warn!(host = %self.host, %req_id, "收到未知請求 ID 的回覆，已忽略");
-                    }
+                if !link.mux.resolve(&req_id, verdict) {
+                    link.mismatched = link.mismatched.saturating_add(1);
+                    tracing::warn!(host = %self.host, %req_id, "收到未知請求 ID 的回覆，已忽略");
+                }
+                Ok(())
+            }
+            Ok(Frame::RelayRequest { request }) => {
+                // Dropped when we never offered to serve any.
+                if let Some(tx) = lock(&self.inbound).as_ref() {
+                    // The serving thread only ends with the connection.
+                    let _ = tx.send(*request);
                 }
                 Ok(())
             }
@@ -550,20 +632,17 @@ impl Inner {
     fn go_down(&self, reason: &str, delay: Duration, was_up: bool) {
         self.shutdown_socket();
         *lock(&self.writer) = None;
-        let drained: Vec<SyncSender<Verdict>> = {
+        *lock(&self.inbound) = None;
+        let msg = self.dropped(reason);
+        {
             let mut link = lock(&self.link);
             link.phase = Phase::Down {
                 retry_at: Instant::now() + delay,
                 reason: reason.to_string(),
             };
-            link.pending.drain().map(|(_, tx)| tx).collect()
-        };
-        self.cv.notify_all();
-        let msg = self.dropped(reason);
-        for tx in drained {
-            // Waiter may have timed out already.
-            let _ = tx.send(Err(msg.clone()));
+            link.mux.fail_all(&msg);
         }
+        self.cv.notify_all();
         if was_up {
             (self.on_down)(&msg);
         }

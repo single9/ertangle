@@ -27,7 +27,7 @@ use tr::tr;
 
 use crate::config::{
     validate_remote_entry, write_remote_token_file, Config, CrossHostPeerCfg, RemoteHostCfg,
-    PEER_SOURCE_PAIRING,
+    PEER_SOURCE_PAIRING, VIA_REVERSE,
 };
 use crate::noise::decode_public_key;
 use crate::xfer_codec::hex;
@@ -329,6 +329,7 @@ pub(crate) fn handle_pair_init(
         expires_in_secs: PAIR_TTL_SECS,
         public_key: own_key,
         symmetric: true,
+        reverse_channel: true,
     });
     Some(pair_id)
 }
@@ -399,7 +400,10 @@ pub(crate) fn handle_pair_confirm(
     }
     // The key is who this is; the announced name only suggests what to call it.
     let alias = alias_for(&shared.xhost_config(), &p.origin_host, peer_key);
-    if reverse.is_some_and(|(addr, _)| validate_remote_entry(&alias, addr).is_err()) {
+    // An empty address means A has none and is reached over the connection it dials.
+    if reverse
+        .is_some_and(|(addr, _)| !addr.is_empty() && validate_remote_entry(&alias, addr).is_err())
+    {
         return fail("bad_message", tr!("配對訊息格式不符"));
     }
     let own_transcript = Transcript {
@@ -412,7 +416,9 @@ pub(crate) fn handle_pair_confirm(
     if let Err(e) = persist_peer(shared, &alias, &keys.token, p.full_control, peer_key) {
         return fail("persist_failed", tr!("儲存已配對主機失敗：{e}", e = e));
     }
-    if let Some((addr, a_allows)) = reverse {
+    // Without a pinned key the reverse connection could not be authenticated.
+    let way_back = reverse.filter(|(addr, _)| !addr.is_empty() || peer_key.is_some());
+    if let Some((addr, a_allows)) = way_back {
         if let Err(e) = persist_remote(
             shared,
             &alias,
@@ -425,6 +431,10 @@ pub(crate) fn handle_pair_confirm(
         }
     }
     shared.note_announced_name(&alias, &p.origin_host);
+    if way_back.is_some() {
+        // Tells an attached TUI that `[remotes]` gained this host.
+        audit(shared, "pair_saved", &alias, Some(pair_id), None);
+    }
     resolve_pair_question(shared, &p.question_id, vec![tr!("已配對")]);
     audit(shared, "pair_ok", &p.origin_host, Some(pair_id), None);
     let _ = reply.send(Frame::PairResult {
@@ -485,6 +495,8 @@ pub(crate) struct ClientPake {
     peer_key: Option<String>,
     /// Whether B can store the reverse direction.
     symmetric: bool,
+    /// Whether B can reach us over the connection we dial.
+    reverse_channel: bool,
     stream: TcpStream,
     reader: BufReader<TcpStream>,
     expires_at: u64,
@@ -558,6 +570,7 @@ pub(crate) fn begin_with_addr(
         expires_in_secs,
         public_key,
         symmetric,
+        reverse_channel,
     } = exchange(&mut stream, &mut reader, &init)?
     else {
         return Err(tr!("對端未回傳配對資訊"));
@@ -577,6 +590,7 @@ pub(crate) fn begin_with_addr(
         msg_b,
         peer_key: public_key,
         symmetric,
+        reverse_channel,
         stream,
         reader,
         expires_at: now.saturating_add(ttl.saturating_mul(1000)),
@@ -634,12 +648,15 @@ pub(crate) fn finish_with_code(
         .then(|| reachable_listen_addr(shared, &session.stream))
         .flatten();
     let allows = shared.xhost_config().cross_host.pair_full_control();
+    // B reaching us over our own connection needs both static keys.
+    let over_reverse = listen_addr.is_none() && session.reverse_channel && own_key.is_some();
+    let way_back = listen_addr.as_deref().or(over_reverse.then_some(""));
     let transcript = Transcript {
         pair_id: &pair_id,
         msg_a: &msg_a,
         msg_b: &msg_b,
         static_keys: own_key.as_deref().zip(peer_key.as_deref()),
-        reverse: listen_addr.as_deref().map(|addr| (addr, allows)),
+        reverse: way_back.map(|addr| (addr, allows)),
         granted: None,
     };
     let tag = confirm_tag(&keys.confirm_a, transcript).ok_or_else(|| anyhow!(tr!("配對失敗")))?;
@@ -649,7 +666,8 @@ pub(crate) fn finish_with_code(
         confirm_tag: tag,
         public_key: own_key.clone(),
         listen_addr: listen_addr.clone(),
-        allow_full_control: listen_addr.is_some() && allows,
+        allow_full_control: way_back.is_some() && allows,
+        reverse_channel: over_reverse,
     };
     let Frame::PairResult {
         confirm_tag: Some(peer_tag),
@@ -660,7 +678,7 @@ pub(crate) fn finish_with_code(
         bail!(tr!("對端未回傳配對結果"));
     };
     let peer_transcript = Transcript {
-        granted: listen_addr.as_ref().map(|_| full_control),
+        granted: way_back.map(|_| full_control),
         ..transcript
     };
     if !verify_tag(&keys.confirm_b, peer_transcript, &peer_tag) {
@@ -679,7 +697,7 @@ pub(crate) fn finish_with_code(
         }
     }
     let alias = alias_for(&shared.xhost_config(), &session.name, pinned.as_deref());
-    let reverse = match &listen_addr {
+    let reverse = match way_back {
         Some(_) => persist_peer(
             shared,
             &alias,
@@ -691,7 +709,7 @@ pub(crate) fn finish_with_code(
     };
     reverse
         .and_then(|()| {
-            if listen_addr.is_some() {
+            if way_back.is_some() {
                 shared.note_announced_name(&alias, &session.peer_host);
             }
             persist_remote(
@@ -721,7 +739,9 @@ pub(crate) fn finish_with_code(
             host = session.name
         )
     };
-    let message = match (&listen_addr, session.symmetric) {
+    // Keeps the connection up from now on, so the host can reach us.
+    shared.sync_links();
+    let message = match (way_back, session.symmetric) {
         (Some(_), _) => message,
         (None, false) => format!(
             "{message}\n{}",
@@ -772,6 +792,7 @@ fn persist_remote(
     let file = write_remote_token_file(&path, name, token)
         .map_err(|e| tr!("寫入 token 檔失敗：{e}", e = e))?;
     let cfg = RemoteHostCfg {
+        via: addr.is_empty().then(|| VIA_REVERSE.to_string()),
         addr: addr.to_string(),
         token: None,
         token_file: Some(file.display().to_string()),

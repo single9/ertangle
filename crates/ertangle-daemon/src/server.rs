@@ -84,6 +84,8 @@ pub(crate) fn handle_conn(
     let mut peer_conn = crate::xhost_peers::PeerConn::new(&shared);
     // Set when the peer's Hello advertised `xfer-bin`; only then are blob frames accepted (T156).
     let mut peer_xfer_bin = false;
+    // Set when the peer dialed with `reverse`: requests can be sent back to it (T181).
+    let mut route: Option<crate::xhost_reverse::RouteGuard> = None;
 
     let mut line = String::new();
     loop {
@@ -183,6 +185,7 @@ pub(crate) fn handle_conn(
                         ref public_key,
                         ref listen_addr,
                         allow_full_control,
+                        reverse_channel,
                     } = req
                     {
                         crate::xhost_pake::handle_pair_confirm(
@@ -195,6 +198,7 @@ pub(crate) fn handle_conn(
                             public_key.as_deref(),
                             listen_addr
                                 .as_deref()
+                                .or(reverse_channel.then_some(""))
                                 .map(|addr| (addr, allow_full_control)),
                         );
                         break;
@@ -216,6 +220,33 @@ pub(crate) fn handle_conn(
                 if let Request::Hello { client, caps, .. } = &req {
                     relay_only |= client == crate::xhost::RELAY_CLIENT;
                     peer_xfer_bin |= caps.iter().any(|c| c == ertangle_protocol::CAP_XFER_BIN);
+                    // The route's name must come from the peer's own key, never from a claim.
+                    let keyed = matches!(
+                        noise.as_ref().map(|s| &s.identity),
+                        Some(crate::xhost_noise::Identity::Peer(_))
+                    );
+                    let serves = caps.iter().any(|c| c == ertangle_protocol::CAP_REVERSE);
+                    if let Some(host) = tx.peer_host().filter(|_| {
+                        keyed && serves && route.is_none() && client == crate::xhost::RELAY_CLIENT
+                    }) {
+                        let guard = crate::xhost_reverse::RouteGuard::register(&shared, &host, &tx);
+                        route = Some(guard);
+                        set_idle_timeout(&blob_stream);
+                    }
+                }
+                if let Request::RelayReply {
+                    req_id,
+                    ok,
+                    message,
+                } = req
+                {
+                    match &route {
+                        Some(guard) => guard.route().resolve(&req_id, ok, message),
+                        None => {
+                            let _ = tx.send(Frame::error(tr!("此連線沒有待回覆的反向請求")));
+                        }
+                    }
+                    continue;
                 }
                 if let Request::XferRelay {
                     origin_host,
@@ -228,14 +259,20 @@ pub(crate) fn handle_conn(
                     // Close on any violation: after a bad blob header the byte stream cannot be
                     // resynchronised, so continuing would misread the payload as requests.
                     match read_xfer_blob(&mut reader, &blob_stream, peer_xfer_bin, len, &payload) {
-                        Ok(blob) => shared.handle_xfer_relay(
-                            &tx,
-                            &origin_host,
-                            &project_root,
-                            req_id,
-                            &payload,
-                            Some(blob),
-                        ),
+                        Ok(blob) => {
+                            // Reading the blob cleared the idle timeout.
+                            if route.is_some() {
+                                set_idle_timeout(&blob_stream);
+                            }
+                            shared.handle_xfer_relay(
+                                &tx,
+                                &origin_host,
+                                &project_root,
+                                req_id,
+                                &payload,
+                                Some(blob),
+                            );
+                        }
                         Err(e) => {
                             tracing::warn!("二進位區塊被拒：{e}");
                             let _ = tx.send(Frame::error(tr!("二進位區塊被拒：{e}", e = e)));
@@ -284,6 +321,12 @@ pub(crate) fn handle_conn(
         }
     }
     Ok(())
+}
+
+/// Bounds how long a reverse-capable peer may stay silent before its route is dropped.
+fn set_idle_timeout(stream: &ConnStream) {
+    // Without it only a closed socket is noticed.
+    let _ = stream.set_read_timeout(Some(crate::xhost_reverse::REVERSE_IDLE));
 }
 
 struct PairingGuard<'a> {
@@ -820,6 +863,7 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
 
     let shared = Shared::restore(&log_path(), policy, default_cwd, auth_token)?;
     shared.init_xhost_peers(&state_dir());
+    shared.start_link_keeper();
     shared.init_web_devices(&state_dir());
     shared.init_xhost_workers(&state_dir());
     shared.init_scratch(&state_dir());

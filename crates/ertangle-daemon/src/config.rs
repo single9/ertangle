@@ -667,10 +667,18 @@ pub(crate) fn sanitize_host_name(raw: &str) -> Option<String> {
     (!name.is_empty() && name != "local").then_some(name)
 }
 
+/// `[remotes.<name>].via` of a paired host that has no listener to dial.
+pub const VIA_REVERSE: &str = "reverse";
+
 /// Remote host connection configuration (`[remotes.<name>]`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RemoteHostCfg {
+    /// `host:port` of its remote listener; empty when it has none (see `via`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub addr: String,
+    /// [`VIA_REVERSE`]: reachable only over the connection that host keeps open to this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
     #[serde(default)]
@@ -806,14 +814,19 @@ pub fn expand_home(path: &str) -> PathBuf {
     }
 }
 
-/// Checks a remote name and `host:port` address; returns the message to show on error.
-pub fn validate_remote_entry(name: &str, addr: &str) -> Result<(), String> {
-    let bad_char = |c: char| c.is_whitespace() || c == '/' || c == '\\';
+fn validate_remote_name(name: &str, bad_char: impl Fn(char) -> bool) -> Result<(), String> {
     if name.is_empty() || name.starts_with('.') || name.chars().any(bad_char) || name == "local" {
         return Err(tr!(
             "名稱不可為空、不可包含空白或路徑分隔字元，也不可為 local"
         ));
     }
+    Ok(())
+}
+
+/// Checks a remote name and `host:port` address; returns the message to show on error.
+pub fn validate_remote_entry(name: &str, addr: &str) -> Result<(), String> {
+    let bad_char = |c: char| c.is_whitespace() || c == '/' || c == '\\';
+    validate_remote_name(name, bad_char)?;
     let port_ok = addr
         .rsplit_once(':')
         .is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok());
@@ -1651,10 +1664,20 @@ impl Config {
     /// Writes `[remotes.<name>]` to the global config at `path`, replacing any previous entry.
     /// Only the token *location* is stored (`token_file` / `token_env`), never the token itself.
     pub fn save_remote(path: &Path, name: &str, cfg: &RemoteHostCfg) -> anyhow::Result<()> {
-        validate_remote_entry(name, &cfg.addr).map_err(|e| anyhow::anyhow!(e))?;
+        let reverse_only = cfg.addr.is_empty() && cfg.via.as_deref() == Some(VIA_REVERSE);
+        let checked = if reverse_only {
+            "reverse:1" // stands in for the address it does not have
+        } else {
+            &cfg.addr
+        };
+        validate_remote_entry(name, checked).map_err(|e| anyhow::anyhow!(e))?;
         let mut entry = toml::Table::new();
-        entry.insert("addr".into(), toml::Value::String(cfg.addr.clone()));
+        if !reverse_only {
+            entry.insert("addr".into(), toml::Value::String(cfg.addr.clone()));
+        }
+        let via = reverse_only.then(|| VIA_REVERSE.to_string());
         let strings = [
+            ("via", &via),
             ("token_file", &cfg.token_file),
             ("token_env", &cfg.token_env),
             ("default_cwd", &cfg.default_cwd),
@@ -3350,6 +3373,7 @@ session_usd = 1.5
         let dir = ertangle_test_support::temp_dir("ertangle-remotes");
         let path = dir.join("config.toml");
         let cfg = RemoteHostCfg {
+            via: None,
             addr: "100.64.0.8:7420".into(),
             token: None,
             token_file: Some("/tmp/gpu.token".into()),
@@ -3366,6 +3390,7 @@ session_usd = 1.5
         assert_eq!(loaded.defaults.agent.as_deref(), Some("claude"));
         // Replacing drops stale fields.
         let updated = RemoteHostCfg {
+            via: None,
             addr: "100.64.0.9:7420".into(),
             token: None,
             token_file: None,
@@ -3395,6 +3420,7 @@ session_usd = 1.5
         let dir = ertangle_test_support::temp_dir("ertangle-remotes-bad");
         let path = dir.join("config.toml");
         let mk = |addr: &str| RemoteHostCfg {
+            via: None,
             addr: addr.into(),
             token: None,
             token_file: None,

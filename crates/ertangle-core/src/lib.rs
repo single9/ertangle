@@ -1327,7 +1327,8 @@ pub struct RemoteWorkerInfo {
 pub struct XHostAudit {
     /// Operation: `msg_send`, `msg_recv`, `xfer_start`, `xfer_resume`, `xfer_complete`,
     /// `xfer_fail`, `xfer_recv_start`, `xfer_recv_complete`, `xfer_recv_fail`, `relay_gate`,
-    /// `web_pair`, `web_revoke` (their `host` is the Web device name or id).
+    /// `web_pair`, `web_revoke` (their `host` is the Web device name or id), `pair_saved` (this
+    /// daemon wrote `[remotes].<host>` for a host that paired with it).
     pub op: String,
     /// Remote (source or destination) host name; empty when unknown.
     pub host: String,

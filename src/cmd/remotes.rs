@@ -40,6 +40,7 @@ pub(crate) fn cmd_remotes_list(json: bool) -> Result<()> {
                     name.clone(),
                     serde_json::json!({
                         "addr": c.addr,
+                        "via": c.via,
                         "token_file": c.token_file,
                         "token_env": c.token_env,
                         "enabled": c.enabled,
@@ -68,7 +69,8 @@ pub(crate) fn cmd_remotes_list(json: bool) -> Result<()> {
         let state = if c.enabled { "" } else { " [disabled]" };
         println!(
             "{name}\t{}\t{auto}\t{}{state}",
-            c.addr,
+            // A host without a listener is reached over the connection it keeps open to us.
+            c.via.as_deref().unwrap_or(&c.addr),
             tr!("token：{src}", src = token_source(c))
         );
     }
@@ -98,6 +100,7 @@ fn add_remote_at(path: &std::path::Path, args: AddArgs) -> Result<bool> {
     // Start from the existing entry so unspecified settings (cwd, auto-connect) survive an update.
     let mut cfg = existing.unwrap_or(RemoteHostCfg {
         addr: String::new(),
+        via: None,
         token: None,
         token_file: None,
         token_env: None,
@@ -107,6 +110,7 @@ fn add_remote_at(path: &std::path::Path, args: AddArgs) -> Result<bool> {
         public_key: None,
     });
     cfg.addr = args.addr.clone();
+    cfg.via = None;
     if let Some(t) = args
         .token
         .as_deref()

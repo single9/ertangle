@@ -421,7 +421,7 @@ pub(crate) fn handle_xhost_pair_relay(
 fn pair_conn(
     shared: &Arc<Shared>,
     host: &str,
-) -> Result<(String, Arc<crate::xhost_pool::HostConn>), String> {
+) -> Result<(String, crate::xhost_reverse::HostLink), String> {
     let cfg = shared.xhost_config();
     let remote = cfg
         .remotes
@@ -429,7 +429,7 @@ fn pair_conn(
         .filter(|r| r.enabled)
         .ok_or_else(|| tr!("未登記的主機：「{h}」", h = host))?;
     let origin_host = cfg.cross_host.local_host_name();
-    let conn = shared.host_conn(host, remote);
+    let conn = shared.host_link(host, remote);
     Ok((origin_host, conn))
 }
 
@@ -930,7 +930,7 @@ pub(crate) fn send_cross_spawn(
             .get(p)
             .map(|s| s.label.clone())
     });
-    let conn = shared.host_conn(host, remote);
+    let conn = shared.host_link(host, remote);
     let shared_bg = Arc::clone(shared);
     let reply_bg = reply.clone();
     let host_owned = host.to_string();
@@ -1842,7 +1842,7 @@ pub(crate) fn send_cross_kill(
         return;
     };
     let origin_host = cfg.cross_host.local_host_name();
-    let conn = shared.host_conn(&worker.host, remote);
+    let conn = shared.host_link(&worker.host, remote);
     let shared_bg = Arc::clone(shared);
     let reply_bg = reply.clone();
     std::thread::spawn(move || {
@@ -2221,7 +2221,7 @@ fn fetch_rpc(
         .ok_or_else(|| tr!("未登記的主機：「{h}」", h = host))?;
     let origin_host = cfg.cross_host.local_host_name();
     let payload = serde_json::to_string(req).map_err(|e| e.to_string())?;
-    let conn = shared.host_conn(host, remote);
+    let conn = shared.host_link(host, remote);
     let raw = conn
         .request_ack(|req_id| Request::XHostFetchRelay {
             origin_host,

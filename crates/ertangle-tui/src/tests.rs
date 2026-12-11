@@ -13580,3 +13580,45 @@ fn multi_host_scope_lists_sessions_spawned_from_another_host() {
         ]
     );
 }
+
+#[test]
+fn a_pairing_saved_by_our_daemon_adds_the_host_unless_it_has_no_address() {
+    let dir = ertangle_test_support::temp_dir("ertangle-tui-pair-saved");
+    let path = dir.join("config.toml");
+    std::fs::write(
+        &path,
+        "[remotes.box]\naddr = \"10.0.0.9:7420\"\ntoken = \"k\"\n\
+         [remotes.laptop]\nvia = \"reverse\"\n",
+    )
+    .unwrap();
+    let mut app = two_host_app();
+    app.global_config_path = path;
+
+    let saved = |name: &str| ertangle_protocol::Frame::Record {
+        record: Box::new(ertangle_core::Record {
+            seq: 1,
+            ts: 0,
+            event: ertangle_core::Event::XHostAudit {
+                audit: ertangle_core::XHostAudit {
+                    op: "pair_saved".into(),
+                    host: name.into(),
+                    project: String::new(),
+                    target: String::new(),
+                    outcome: "ok".into(),
+                    reason: None,
+                    size: None,
+                    sha256: None,
+                    id: None,
+                },
+            },
+        }),
+    };
+    app.apply_host_frame("local", saved("laptop"));
+    assert!(app.host_requests.is_empty() && !app.hosts.contains_key("laptop"));
+    app.apply_host_frame("local", saved("box"));
+    assert!(app.hosts.contains_key("box"));
+    assert!(matches!(
+        app.host_requests.as_slice(),
+        [crate::remotes::HostRequest::Add { name, .. }] if name == "box"
+    ));
+}

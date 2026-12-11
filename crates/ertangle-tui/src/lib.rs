@@ -121,7 +121,12 @@ pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {
     let global_dir = crate::paths::config_dir();
     let cwd = std::env::current_dir().unwrap_or_default();
     let cfg = ertangle_daemon::config::Config::load(&global_dir, &cwd);
-    for (name, r) in cfg.remotes.iter().filter(|(_, r)| r.enabled) {
+    // A host without an address (`via = "reverse"`) has nothing to dial.
+    for (name, r) in cfg
+        .remotes
+        .iter()
+        .filter(|(_, r)| r.enabled && !r.addr.is_empty())
+    {
         let spec = HostConnectSpec::Tcp {
             name: name.clone(),
             addr: r.addr.clone(),

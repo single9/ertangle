@@ -155,6 +155,9 @@ pub struct ShellHistoryQuery {
 
 /// Capability: the peer accepts binary chunk frames on relay connections (T156).
 pub const CAP_XFER_BIN: &str = "xfer-bin";
+/// `Hello` capability of a relay connection whose dialer also serves requests sent back to it
+/// ([`Frame::RelayRequest`]), so the receiver needs no listener to dial.
+pub const CAP_REVERSE: &str = "reverse";
 
 /// client -> daemon.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -447,6 +450,14 @@ pub enum Request {
         /// Pairing step; named `pair_op` because the request enum's own tag is `op`.
         pair_op: PairOp,
     },
+    /// Answer to a [`Frame::RelayRequest`], relay-connection only: what [`Frame::RelayAck`]
+    /// carries in the other direction.
+    RelayReply {
+        req_id: String,
+        ok: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
     /// Start pairing with a remote host (no `code`) or finish it (`pair_id` + `code`) (T161).
     /// Answered with [`Frame::XHostPair`].
     XHostPair {
@@ -480,6 +491,10 @@ pub enum Request {
         /// Whether the sender lets the receiver have full control (with `listen_addr`).
         #[serde(default)]
         allow_full_control: bool,
+        /// A has no listener but serves requests over the connection it dials (needs
+        /// `PairChallenge.reverse_channel`); covered by the confirmation tags.
+        #[serde(default)]
+        reverse_channel: bool,
     },
     /// Sent by a token-authenticated Noise connection whose side has no pinned key for the
     /// other (T163). Answered with [`Frame::XHostKeyExchange`].
@@ -942,6 +957,11 @@ pub enum Frame {
         message: String,
     },
     /// Answer to a `BusRelay` / `RelayPing` that carried a request id (T152b).
+    /// A request the receiver of a relay connection sends back to its dialer (which advertised
+    /// [`CAP_REVERSE`]); answered with [`Request::RelayReply`].
+    RelayRequest {
+        request: Box<Request>,
+    },
     RelayAck {
         req_id: String,
         ok: bool,
@@ -974,6 +994,9 @@ pub enum Frame {
         /// The receiver understands `PairConfirm.listen_addr`.
         #[serde(default)]
         symmetric: bool,
+        /// The receiver can send requests back over a connection the sender dials.
+        #[serde(default)]
+        reverse_channel: bool,
     },
     /// Answer to `Request::XHostKeyExchange`: the receiver's static key, or `None` when the
     /// connection is not a paired host or a different key is already pinned for it (T163).
@@ -1940,6 +1963,7 @@ mod tests {
             confirm_tag: "t".into(),
             listen_addr: None,
             allow_full_control: false,
+            reverse_channel: false,
         };
         let line = encode_line(&confirm).unwrap();
         assert!(matches!(
@@ -1953,6 +1977,7 @@ mod tests {
             spake_msg: "m".into(),
             expires_in_secs: 60,
             symmetric: false,
+            reverse_channel: false,
         };
         let line = encode_line(&challenge).unwrap();
         assert!(matches!(
