@@ -1,6 +1,6 @@
 # T183: 跨主機 (xhost) 子系統收斂盤點
 
-Status: needs-triage
+Status: done
 
 Priority: P2 / Scope: 僅文件，本票不改程式碼 / Depends on: —
 
@@ -161,3 +161,24 @@ Priority: P2 / Scope: 僅文件，本票不改程式碼 / Depends on: —
 6. 側欄的 HostTree 模式是否還在使用？
 7. clone 詢問與 scratch 是否都用得到？
 8. T182 (從他機觀看無 listener 的主機) 要做、延後或關閉？
+
+## 5. 決策 (2026-12-12)
+
+跨主機功能從未發布 (`v1.11.1` 不含 `xhost*.rs`)，因此不做舊版相容、不寫遷移程式碼，收斂完成前不發布。
+
+| 面向 | 決策 |
+|------|------|
+| 情境 | 保留 S1、S2 (Web 不納入本次收斂)、S3、S5、S6；不支援 S4、S7、S8 |
+| 認證 | 主機對主機只用配對金鑰 (`IKpsk2`)；共享 token 只給 TUI / Web client；移除 per-host token 的主機用途 |
+| 配對 | 只留 SPAKE2 對稱配對；移除舊配對碼流程、單向配對、明文 fallback、`trusted` 與其遷移 |
+| 主機紀錄 | 合併為 `[hosts.<名稱>]`：`public_key`、`token_file`、`addr` (可省略，代表只能透過反向通道)、`enabled`、`paired_at`；撤銷即刪除紀錄；不寫設定遷移，測試機重新配對 |
+| 權限 | 配對即完整控制；移除 `full_control`、`pair_full_control`、`allow_spawn`、`allow_projects`、`allow_scratch` 與同意詢問；遠端 spawn 權限上限固定為 `auto` (常數)，仍清除 `args` 與 `inherit_from` |
+| 接收端 | 遠端 spawn 只發 TUI 通知並寫稽核紀錄，不詢問 |
+| 連線 | 維持 T181：有位址就撥號並優先使用自己的連線，否則走反向通道；不做去重 |
+| 專案 | 同名比對；無同名時有相似候選就詢問接收端，沒有就回報錯誤並建議 `scratch@host`；三條解析函式合一；移除 `project_map` 與 clone 詢問；保留 scratch |
+| 設定 | 傳輸與限流調校鍵改為常數；scratch 上限保留為設定 |
+| 介面 | 側欄只留 Scope 模式加主機篩選 (移除 HostTree)；CLI `xhost` / `remotes` 合併為 `hosts`，TUI `:xhost` 併入 `:hosts` |
+| 文件 | T185 完成後依新模型整段重寫 `docs/DESIGN.md` 跨主機章節與 `docs/CONFIG*`、`docs/CLI*` 對應段落 |
+| async | 收斂完成後、T182 之前，先做網路層 async 雛型 (T188)，量測記憶體與執行檔大小並試寫多工 stream，再決定是否全面改寫網路層；daemon 核心維持同步 |
+
+執行順序：T184 與 T187 平行 → T185 → T186 → T188 → T182。

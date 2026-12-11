@@ -2,7 +2,7 @@
 
 Status: needs-triage
 
-Priority: P2 / Scope: daemon client proxy, protocol, TUI remotes / Depends on: T181
+Priority: P2 / Scope: daemon client proxy, protocol, TUI remotes / Depends on: T181, T188 (deferred until the T183 consolidation and the async spike are done)
 
 ## Problem
 
