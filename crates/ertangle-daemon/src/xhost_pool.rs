@@ -611,6 +611,36 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::OnceLock;
+
+    const TOKEN: &str = "pool-test-token";
+
+    /// `(server key, client key)` shared by every test: host links are always Noise IK.
+    fn keys() -> &'static (Arc<StaticKey>, Arc<StaticKey>) {
+        static KEYS: OnceLock<(Arc<StaticKey>, Arc<StaticKey>)> = OnceLock::new();
+        KEYS.get_or_init(|| {
+            let make = || Arc::new(StaticKey::generate().unwrap());
+            (make(), make())
+        })
+    }
+
+    fn auth() -> LinkAuth {
+        let (server, client) = keys();
+        LinkAuth {
+            token: Some(TOKEN.to_string()),
+            remote_key: Mutex::new(Some(*server.public())),
+            local_key: Some(Arc::clone(client)),
+            on_request: None,
+        }
+    }
+
+    /// Completes the Noise IK handshake as the remote daemon.
+    fn accept_link(tcp: std::net::TcpStream) -> Option<crate::noise::NoiseStream> {
+        let psk = crate::noise::derive_psk(TOKEN).ok()?;
+        crate::noise::accept(tcp, &keys().0, |_| Ok((psk, ())), Vec::new)
+            .ok()
+            .map(|(stream, _, ())| stream)
+    }
 
     fn fast() -> Timing {
         Timing {
@@ -664,6 +694,7 @@ mod tests {
                 acc.fetch_add(1, Ordering::SeqCst);
                 let answer = answer.clone();
                 std::thread::spawn(move || {
+                    let Some(s) = accept_link(s) else { return };
                     let mut w = s.try_clone().unwrap();
                     let mut n = 0u64;
                     for l in BufReader::new(s).lines().map_while(Result::ok) {
@@ -693,7 +724,7 @@ mod tests {
     #[test]
     fn many_requests_share_one_connection() {
         let (addr, accepts) = serve_with(|id, _| Some(ack(id, true)));
-        let c = HostConn::spawn("gpu", &addr, None, Timing::default(), noop());
+        let c = HostConn::spawn("gpu", &addr, auth(), Timing::default(), noop());
         for _ in 0..10 {
             c.request(relay_req).unwrap();
         }
@@ -704,7 +735,7 @@ mod tests {
     #[test]
     fn rejected_request_reports_remote_message() {
         let (addr, _) = serve_with(|id, _| Some(ack(id, false)));
-        let c = HostConn::spawn("gpu", &addr, None, Timing::default(), noop());
+        let c = HostConn::spawn("gpu", &addr, auth(), Timing::default(), noop());
         let e = c.request(relay_req).unwrap_err();
         assert!(e.contains("nope"), "{e}");
     }
@@ -717,7 +748,7 @@ mod tests {
         let c = HostConn::spawn(
             "gpu",
             &addr,
-            None,
+            auth(),
             Timing {
                 request: Duration::from_secs(30),
                 heartbeat_interval: Duration::from_secs(30),
@@ -746,7 +777,7 @@ mod tests {
         let c = HostConn::spawn(
             "gpu",
             &addr,
-            None,
+            auth(),
             Timing {
                 backoff_base: Duration::from_secs(30),
                 backoff_max: Duration::from_secs(30),
@@ -768,6 +799,7 @@ mod tests {
         std::thread::spawn(move || {
             for (i, s) in listener.incoming().flatten().enumerate() {
                 std::thread::spawn(move || {
+                    let Some(s) = accept_link(s) else { return };
                     let mut w = s.try_clone().unwrap();
                     for l in BufReader::new(s).lines().map_while(Result::ok) {
                         if let Ok(Request::RelayPing { req_id }) = decode_line::<Request>(&l) {
@@ -780,7 +812,7 @@ mod tests {
                 });
             }
         });
-        let c = HostConn::spawn("gpu", &addr, None, fast(), noop());
+        let c = HostConn::spawn("gpu", &addr, auth(), fast(), noop());
         assert!(c.request(relay_req).is_err());
         wait_for(|| c.request(relay_req).is_ok());
         assert_eq!(c.connects(), 2);
@@ -789,7 +821,7 @@ mod tests {
     #[test]
     fn heartbeat_timeout_drops_silent_connection() {
         let (addr, accepts) = serve_with(|_, _| None);
-        let c = HostConn::spawn("gpu", &addr, None, fast(), noop());
+        let c = HostConn::spawn("gpu", &addr, auth(), fast(), noop());
         wait_for(|| accepts.load(Ordering::SeqCst) >= 2);
         assert!(c.connects() >= 2);
     }
@@ -797,7 +829,7 @@ mod tests {
     #[test]
     fn heartbeat_answers_keep_connection_alive() {
         let (addr, accepts) = serve_with(|id, _| Some(ack(id, true)));
-        let c = HostConn::spawn("gpu", &addr, None, fast(), noop());
+        let c = HostConn::spawn("gpu", &addr, auth(), fast(), noop());
         std::thread::sleep(Duration::from_millis(600));
         assert_eq!(accepts.load(Ordering::SeqCst), 1);
         c.request(relay_req).unwrap();
@@ -814,7 +846,7 @@ mod tests {
         let c = HostConn::spawn(
             "gpu",
             &addr,
-            None,
+            auth(),
             Timing {
                 request: Duration::from_millis(300),
                 ..Timing::default()
@@ -829,7 +861,7 @@ mod tests {
     #[test]
     fn drop_stops_the_manager_and_closes_socket() {
         let (addr, _) = serve_with(|id, _| Some(ack(id, true)));
-        let c = HostConn::spawn("gpu", &addr, None, fast(), noop());
+        let c = HostConn::spawn("gpu", &addr, auth(), fast(), noop());
         c.request(relay_req).unwrap();
         let inner = c.inner.clone();
         drop(c);
