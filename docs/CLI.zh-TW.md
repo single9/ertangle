@@ -37,7 +37,7 @@
 | **任務看板** | `ertangle_task_list`、`ertangle_task_create`、`ertangle_task_update`、`ertangle_task_delete` | 列出 (預設回傳精簡 `detail_preview`，傳入 `include_detail: true` 取完整內容)、建立、指派、刪除任務，設定 `depends_on` 前置相依性；在 `ertangle_task_update` (`done`/`blocked`) 傳入 `report` 可原子化回報 `TASK_DONE` / `TASK_BLOCKED` 給父 Session |
 | **衍生與輸出** | `ertangle_spawn`、`ertangle_artifact_share`、`ertangle_status`、`ertangle_shell_history` | 衍生子 Agent (支援 `task_title` / `task_id` 與 `channels`)、分享產出物 (檔案、分支、Diff)、廣播狀態摘要、查詢近期使用者 `!` / `!!` Shell 執行紀錄 |
 | **互動、審查與核准** | `ertangle_question`、`ertangle_review_submit`、`ertangle_approve` | 發起互動式單選/多選提問、提交結構化程式碼審查結果 (`approve` / `request_changes` / `comment`，限 Reviewer 角色)、轉發工具權限核准請求 (限 Claude Code) |
-| **Session 控制** | `ertangle_kill` | 終止自己啟動的 session (含其後代)，也包含其他主機上的 worker；請先合併其分支 |
+| **Session 控制** | `ertangle_kill` | 終止自己啟動的 session (含其後代)，也包含其他主機上的 worker |
 | **Git 操作** | `ertangle_diff`、`ertangle_merge` | 查詢分支相對於 main 的 Diff (支援 `stat_only`、`paths`、`max_lines`，並自動摺疊大型 Lock 檔與產生檔)、請求合併 Worktree |
 
 - **專案隔離匯流排與頻道訂閱**：`*`、`#topic` 與標籤預設僅作用於目前專案；跨專案傳訊請使用 `project:target` (例如 `other-repo:coordinator`、`other-repo:#topic`、`other-repo:*`)。`#topic` 僅投遞給透過建立時 `channels` 或 `ertangle_subscribe` 訂閱的 Session。

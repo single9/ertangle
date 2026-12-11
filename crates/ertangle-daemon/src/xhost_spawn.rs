@@ -950,18 +950,15 @@ pub(crate) fn send_cross_spawn(
                     let branch_str = ack.branch.clone().unwrap_or_default();
                     let sid = ack.session_id.clone();
                     let resolved_remote_root = ack.project_root.unwrap_or(remote_owned);
-                    lock(&shared_bg.xhost).remote_workers.insert(
-                        sid.clone(),
-                        RemoteWorker {
-                            session_id: sid.clone(),
-                            host: host_owned.clone(),
-                            local_root: local_owned,
-                            remote_root: resolved_remote_root,
-                            branch: ack.branch,
-                            label: ack.label,
-                            parent,
-                        },
-                    );
+                    lock(&shared_bg.xhost).track_remote_worker(RemoteWorker {
+                        session_id: sid.clone(),
+                        host: host_owned.clone(),
+                        local_root: local_owned,
+                        remote_root: resolved_remote_root,
+                        branch: ack.branch,
+                        label: ack.label,
+                        parent,
+                    });
                     let note = if branch_str.is_empty() {
                         tr!(
                             "已於主機「{host}」建立遠端 session {id}",
@@ -1487,9 +1484,7 @@ pub(crate) fn handle_xhost_spawn_relay(
                     .unwrap_or_else(|| (None, sid.clone(), project_root.clone()));
 
                 // Remembered so that only this origin may later kill the session.
-                lock(&shared_bg.xhost)
-                    .relay_origins
-                    .insert(sid.clone(), origin_host.clone());
+                lock(&shared_bg.xhost).record_relay_origin(sid.clone(), origin_host.clone());
 
                 let mut entry = audit_entry("spawn_recv", "ok", &origin_host, &project_root, &sid);
                 entry.id = Some(sid.clone());
@@ -1564,7 +1559,6 @@ pub(crate) fn send_cross_kill(shared: &Arc<Shared>, reply: &ClientTx, worker: Re
         match res {
             Ok(_) => {
                 shared_bg.audit(entry);
-                lock(&shared_bg.xhost).remote_workers.remove(&session);
                 let _ = reply_bg.send(Frame::ok_note(tr!(
                     "已終止主機「{host}」上的遠端 session {id}",
                     host = worker.host,
@@ -1619,11 +1613,9 @@ pub(crate) fn handle_xhost_kill_relay(
         });
     let outcome = if result.is_ok() { "ok" } else { "rejected" };
     let mut entry = audit_entry("kill_recv", outcome, origin_host, "", session);
+    // Ownership stays until `rm`: a killed session can be resumed and killed again.
     let message = match result {
-        Ok(_) => {
-            lock(&shared.xhost).relay_origins.remove(session);
-            None
-        }
+        Ok(_) => None,
         Err((code, msg)) => {
             entry.reason = Some(code.to_string());
             Some(msg)

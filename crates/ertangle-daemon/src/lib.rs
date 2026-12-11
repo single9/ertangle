@@ -40,6 +40,7 @@ pub(crate) mod xhost_pake;
 mod xhost_peers;
 pub(crate) mod xhost_pool;
 pub(crate) mod xhost_spawn;
+mod xhost_workers;
 use logwriter::*;
 pub use logwriter::{rotated_log_path, LogConfig};
 use server::*;

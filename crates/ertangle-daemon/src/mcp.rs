@@ -820,7 +820,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 "properties": {
                     "session": {
                         "type": "string",
-                        "description": "Session id or label to terminate. Merge its branch first if you need it."
+                        "description": "Session id or label to terminate"
                     }
                 },
                 "required": ["session"]

@@ -1937,10 +1937,19 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
     let sid = shared.resolve_session(&session);
     let sess = lock(&shared.inner).state.sessions.get(&sid).cloned();
     let Some(s) = sess else {
-        let _ = reply.send(Frame::error(tr!(
-            "找不到 session {session}",
-            session = session
-        )));
+        if let Some(worker) = crate::xhost_spawn::lookup_remote_worker(shared, &session) {
+            lock(&shared.xhost).forget_remote_worker(&worker.session_id);
+            let _ = reply.send(Frame::ok_note(tr!(
+                "已停止追蹤主機「{host}」上的遠端 session {id}",
+                host = worker.host,
+                id = worker.session_id
+            )));
+        } else {
+            let _ = reply.send(Frame::error(tr!(
+                "找不到 session {session}",
+                session = session
+            )));
+        }
         return;
     };
     // A live status without a control handle is stale (the agent process is gone but no exit
@@ -1973,6 +1982,7 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
         shared.emit(Event::SessionRemoved {
             session: sid.clone(),
         });
+        lock(&shared.xhost).forget_relay_origin(&sid);
         shared.clear_queue_for_ended(&sid, true);
         let _ = reply.send(Frame::ok_note(tr!(
             "已移除 {label} (worktree 仍由 {sharers} 參照，保留)",
@@ -2002,6 +2012,7 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
         session: sid.clone(),
     });
     lock(&shared.inner).pending_nudge.remove(&sid);
+    lock(&shared.xhost).forget_relay_origin(&sid);
     shared.clear_queue_for_ended(&sid, true);
     let _ = reply.send(Frame::ok_note(tr!("已移除 {label}", label = s.label)));
 }

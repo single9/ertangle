@@ -2399,6 +2399,10 @@ msgid "已將 {label} 的預算上限設為 ${budget}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
+msgid "已停止追蹤主機「{host}」上的遠端 session {id}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/session.rs
 msgid "session 仍在執行，請先結束 (kill)"
 msgstr ""
 

@@ -12372,13 +12372,18 @@ fn xhost_old_receiver_rejection_reports_no_mapping_with_upgrade_hint() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || {
-        if let Ok((stream, _)) = listener.accept() {
+        // A failed Noise attempt reconnects in plaintext, so serve more than one connection.
+        for stream in listener.incoming().flatten() {
             let mut writer = stream.try_clone().unwrap();
             let mut reader = BufReader::new(stream);
             let mut line = String::new();
             while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                let req: Request = serde_json::from_str(line.trim()).unwrap();
+                let parsed = serde_json::from_str::<Request>(line.trim());
                 line.clear();
+                let Ok(req) = parsed else {
+                    let _ = writer.write_all(b"{\"tag\":\"error\",\"message\":\"bad request\"}\n");
+                    continue;
+                };
                 match req {
                     Request::Hello { .. } => {
                         let _ = writer.write_all(b"{\"tag\":\"ok\"}\n");
@@ -14386,6 +14391,23 @@ fn xhost_kill_ends_a_remote_spawned_session_from_the_origin() {
         .unwrap()
         .sessions
         .contains_key(&sid));
+    // Still tracked, so its branch can be diffed and merged; `rm` forgets it.
+    assert!(env
+        .p
+        .sender
+        .xhost
+        .lock()
+        .unwrap()
+        .remote_workers
+        .contains_key(&sid));
+    let frame = sender_call(
+        &env,
+        Request::SessionRemove {
+            session: sid.clone(),
+            force: false,
+        },
+    );
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
     assert!(env.p.sender.xhost.lock().unwrap().remote_workers.is_empty());
     assert_eq!(xaudits_op(&env.p.sender, "kill_send")[0].outcome, "ok");
     assert_eq!(xaudits_op(&env.p.receiver, "kill_recv")[0].outcome, "ok");
@@ -14566,4 +14588,60 @@ fn kill_spawned_forwards_to_the_host_running_the_callers_worker() {
         .unwrap()
         .sessions
         .contains_key(&sid));
+}
+
+fn restarted_daemon(state: &Path) -> Arc<Shared> {
+    let shared = test_shared();
+    shared.init_xhost_workers(state);
+    shared
+}
+
+#[test]
+fn xhost_worker_ownership_survives_a_restart() {
+    let state = ertangle_test_support::temp_dir("ertangle-xhost-workers");
+    let first = restarted_daemon(&state);
+    {
+        let mut rt = first.xhost.lock().unwrap();
+        rt.track_remote_worker(crate::xhost_spawn::RemoteWorker {
+            session_id: "ses_remote".into(),
+            host: "gpu".into(),
+            local_root: "/a".into(),
+            remote_root: "/b".into(),
+            branch: Some("ertangle/ses_remote".into()),
+            label: "worker/remote".into(),
+            parent: Some("ses_boss".into()),
+        });
+        rt.record_relay_origin("ses_relayed".into(), "laptop".into());
+    }
+
+    let second = restarted_daemon(&state);
+    {
+        let rt = second.xhost.lock().unwrap();
+        let worker = rt.remote_workers.get("ses_remote").expect("worker");
+        assert_eq!(worker.parent.as_deref(), Some("ses_boss"));
+        assert_eq!(worker.branch.as_deref(), Some("ertangle/ses_remote"));
+        assert_eq!(rt.relay_origins.get("ses_relayed").unwrap(), "laptop");
+    }
+    {
+        let mut rt = second.xhost.lock().unwrap();
+        rt.forget_remote_worker("ses_remote");
+        rt.forget_relay_origin("ses_relayed");
+    }
+    let third = restarted_daemon(&state);
+    let rt = third.xhost.lock().unwrap();
+    assert!(rt.remote_workers.is_empty() && rt.relay_origins.is_empty());
+}
+
+#[test]
+fn xhost_corrupt_worker_file_is_ignored_and_replaced() {
+    let state = ertangle_test_support::temp_dir("ertangle-xhost-corrupt");
+    fs::write(state.join("xhost_workers.json"), "{not json").unwrap();
+    let shared = restarted_daemon(&state);
+    shared
+        .xhost
+        .lock()
+        .unwrap()
+        .record_relay_origin("ses_1".into(), "laptop".into());
+    let reloaded = restarted_daemon(&state);
+    assert_eq!(reloaded.xhost.lock().unwrap().relay_origins.len(), 1);
 }
