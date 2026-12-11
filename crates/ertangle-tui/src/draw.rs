@@ -2675,6 +2675,9 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
 
             // Keep only short markers that truly need attention on the right: context nearly full, background processes.
             let mut right: Vec<(String, Color)> = Vec::new();
+            if s.scratch {
+                right.push(("scratch".to_string(), theme.muted));
+            }
             if let Some(p) = s.context.and_then(|c| c.percent()).filter(|p| *p >= 80.0) {
                 right.push((
                     format!("{p:.0}%"),

@@ -84,6 +84,7 @@ fn test_multi_host_aggregation_and_routing() {
             effort: None,
             attachments: vec![],
             inherit_from: None,
+            scratch: false,
             args: vec![],
             budget_usd: None,
             channels: vec![],

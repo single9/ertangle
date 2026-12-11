@@ -241,6 +241,7 @@ fn request_for(state: &State, task: &Task, spec: &PendingSpawn) -> SpawnRequest 
         effort: spec.effort.clone(),
         attachments: Vec::new(),
         inherit_from: None,
+        scratch: false,
         args: Vec::new(),
         budget_usd: spec.budget_usd,
         channels: spec.channels.clone(),

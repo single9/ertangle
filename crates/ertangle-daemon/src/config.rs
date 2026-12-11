@@ -495,6 +495,14 @@ pub struct CrossHostCfg {
     /// Where a project requested by a cross-host spawn is cloned (default `~/ertangle-projects`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clone_dir: Option<String>,
+    /// Whether paired hosts may start scratch sessions without asking (default false).
+    pub allow_scratch: bool,
+    /// Most scratch sessions running at once (default 4).
+    pub scratch_max_sessions: Option<usize>,
+    /// Disk space all scratch directories may use, in MB (default 2048).
+    pub scratch_max_mb: Option<u64>,
+    /// Hours an ended scratch session is kept before it is purged (default 24).
+    pub scratch_ttl_hours: Option<u64>,
     /// Receive side: project roots that remote daemons may address. Empty = deny all.
     pub allow_projects: Vec<String>,
     /// Send side: local project (root path or basename) -> `{ host name -> project path on that
@@ -544,6 +552,18 @@ impl CrossHostCfg {
     pub const DEFAULT_STAGING_CAP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
     pub const DEFAULT_XFER_RETRY_ATTEMPTS: u32 = 5;
     pub const DEFAULT_STAGING_TTL_HOURS: u64 = 24;
+
+    pub fn scratch_max_sessions(&self) -> usize {
+        self.scratch_max_sessions.unwrap_or(4)
+    }
+
+    pub fn scratch_max_mb(&self) -> u64 {
+        self.scratch_max_mb.unwrap_or(2048)
+    }
+
+    pub fn scratch_ttl_hours(&self) -> u64 {
+        self.scratch_ttl_hours.unwrap_or(24)
+    }
 
     pub fn max_transfer_bytes(&self) -> u64 {
         self.max_transfer_bytes
@@ -1573,6 +1593,7 @@ impl Config {
                     effort: m.effort.clone(),
                     attachments: Vec::new(),
                     inherit_from: None,
+                    scratch: false,
                     args: Vec::new(),
                     budget_usd: None,
                     channels: Vec::new(),
@@ -2053,6 +2074,13 @@ impl Config {
             }
         })?;
         Ok(written)
+    }
+
+    /// Sets `[cross_host].allow_scratch` in the config at `path`.
+    pub fn set_cross_host_allow_scratch(path: &Path, enabled: bool) -> anyhow::Result<()> {
+        Config::edit_cross_host_table(path, |t| {
+            t.insert("allow_scratch".to_string(), toml::Value::Boolean(enabled));
+        })
     }
 
     /// Sets `[cross_host].allow_spawn` in the config at `path`.

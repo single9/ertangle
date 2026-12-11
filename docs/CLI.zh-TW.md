@@ -57,6 +57,7 @@
 ertangle sessions [--json]                         # 列出所有 Session (別名：ertangle peers)
 ertangle whoami [--session <id>] [--json]          # 顯示目前 Session 中繼資料
 ertangle spawn --kind <agent> [--label <label>] [--worktree] [--prompt <prompt>]
+ertangle spawn --scratch [--project @<host>] ...    # 在拋棄式目錄執行，不使用任何專案
 ertangle resume <session-or-label> ["prompt"]      # 接續已結束的 Session
 ertangle restart                                   # 重新啟動 Daemon 並自動接續執行中的 Session
 ertangle exec <session> <command...>               # 在 Session 工作區執行 Shell 指令 (別名：ertangle sh)

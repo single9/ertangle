@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🚀 Features
 
+- *(xhost,cli,mcp)* Scratch sessions: `--scratch` / `scratch@host` runs an agent in a throwaway directory without a project and removes it on kill, rm or after `scratch_ttl_hours` (T180)
 - *(xhost)* Remote spawn no longer assumes a similarly named project: the receiving user is asked, and a missing project can be cloned from the sender's git remote after approval (`[cross_host].clone_dir`) (T179)
 - *(xhost,cli,tui)* Paired hosts are identified by their key: renaming a machine no longer breaks the pairing, awkward or duplicate names get a usable alias, and `ertangle xhost rename` changes it (T179)
 - *(xhost)* One pairing now works in both directions: each side stores a `[remotes]` entry and a paired peer with its own token, replies and `project@host:target` work without `project_map`, and forgetting or revoking a host cuts both directions (T179)

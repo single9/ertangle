@@ -110,6 +110,7 @@ impl Shared {
         });
         lock(&self.inner).pending_nudge.remove(&s.id);
         self.clear_queue_for_ended(&s.id, true);
+        self.discard_scratch(s);
         Ok(())
     }
 
@@ -177,6 +178,8 @@ impl Shared {
                     && !active_parents.contains(s.id.as_str())
                     && !s.status.is_live()
                     && s.branch.is_none()
+                    // Scratch sessions follow `scratch_ttl_hours` instead.
+                    && !s.scratch
                     && now_ms.saturating_sub(s.ended_or_created_ms()) > KEEP_ENDED_MS
             })
             .map(|s| s.id.clone())
@@ -209,6 +212,7 @@ impl Shared {
         let now = now_millis();
         self.prune_ended_sessions(now, &HashSet::new());
         self.prune_archive(now);
+        self.sweep_scratch();
         self.refresh_auth_statuses();
     }
 

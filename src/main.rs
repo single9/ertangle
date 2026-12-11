@@ -189,6 +189,13 @@ enum Cmd {
         /// 目標專案或跨主機位址 project@host (例如 api@gpu)
         #[arg(long)]
         project: Option<String>,
+        /// 在拋棄式目錄執行，不使用任何專案 (可用 --project scratch@host)
+        #[arg(
+            long,
+            conflicts_with = "worktree",
+            help = ertangle_core::tr_noop!("在拋棄式目錄執行，不使用任何專案 (可用 --project scratch@host)")
+        )]
+        scratch: bool,
         /// 附加檔案或圖片到初始 prompt (可重複)
         #[arg(short = 'a', long = "attach")]
         attach: Vec<String>,
@@ -900,11 +907,12 @@ fn main() -> Result<()> {
             budget,
             channels,
             project,
+            scratch,
             attach,
             extra,
         } => cmd_spawn(
             kind, prompt, cwd, label, role, worktree, transport, permission, parent, model, effort,
-            budget, channels, project, attach, extra,
+            budget, channels, project, scratch, attach, extra,
         ),
         Cmd::Prompt {
             session,

@@ -820,6 +820,7 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
     shared.init_xhost_peers(&state_dir());
     shared.init_web_devices(&state_dir());
     shared.init_xhost_workers(&state_dir());
+    shared.init_scratch(&state_dir());
     {
         let sh = shared.clone();
         std::thread::spawn(move || sh.refresh_auth_statuses());

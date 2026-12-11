@@ -1545,6 +1545,7 @@ pub(crate) fn submit_spawn(app: &mut App, writer: &mut HostRouter, text: &str) -
             effort,
             attachments,
             inherit_from: None,
+            scratch: false,
             args: vec![],
             budget_usd: None,
             channels: vec![],

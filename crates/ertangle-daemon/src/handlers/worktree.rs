@@ -62,6 +62,9 @@ pub(crate) fn handle_diff(
     let sid = shared.resolve_session(&session);
     let sess = lock(&shared.inner).state.sessions.get(&sid).cloned();
     match sess {
+        Some(s) if s.scratch => {
+            let _ = reply.send(Frame::error(crate::xhost_spawn::scratch_no_branch()));
+        }
         Some(s) => match compute_worktree_diff_with_options(Path::new(&s.cwd), &opts) {
             Ok(diff) => {
                 let _ = reply.send(Frame::Diff {
@@ -279,6 +282,10 @@ pub(crate) fn handle_merge(
         )));
         return;
     };
+    if s.scratch {
+        let _ = reply.send(Frame::error(crate::xhost_spawn::scratch_no_branch()));
+        return;
+    }
     let frame = match merge_or_resolve(shared, &s, &opts) {
         Ok(note) => Frame::ok_note(note),
         Err(message) => Frame::error(message),

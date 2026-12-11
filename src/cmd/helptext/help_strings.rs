@@ -68,6 +68,7 @@ pub(super) const HELP_STRINGS: &[&str] = &[
     ertangle_core::tr_noop!("喚醒已休眠的 session"),
     ertangle_core::tr_noop!("回覆的訊息 id (形成對話串)"),
     ertangle_core::tr_noop!("在報告末尾附上該 session worktree 的 git diff"),
+    ertangle_core::tr_noop!("在拋棄式目錄執行，不使用任何專案 (可用 --project scratch@host)"),
     ertangle_core::tr_noop!("在指定 session 的工作目錄執行 shell 命令 (不經過 agent)"),
     ertangle_core::tr_noop!("在獨立的 git worktree 中執行 (M3)"),
     ertangle_core::tr_noop!("在背景啟動開發伺服器 (自動分配空閒連接埠並等待就緒)"),

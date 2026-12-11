@@ -313,6 +313,7 @@ fn add_session(
             budget_usd: None,
             over_budget: false,
             handed_off_to: None,
+            scratch: false,
             effort: None,
             slash_commands: Vec::new(),
             active_tools: Vec::new(),
@@ -1155,6 +1156,7 @@ fn wt_session(repo: &Path, id: &str) -> Session {
         budget_usd: None,
         over_budget: false,
         handed_off_to: None,
+        scratch: false,
         effort: None,
         slash_commands: Vec::new(),
         active_tools: Vec::new(),
@@ -1898,6 +1900,7 @@ pub(crate) fn restart_session(id: &str, status: SessionStatus) -> Session {
         budget_usd: None,
         over_budget: false,
         handed_off_to: None,
+        scratch: false,
         effort: None,
         slash_commands: Vec::new(),
         active_tools: Vec::new(),
@@ -2893,6 +2896,7 @@ fn failed_spawn_leaves_no_session() {
             effort: None,
             attachments: vec![],
             inherit_from: None,
+            scratch: false,
             args: vec![],
             budget_usd: None,
             channels: Default::default(),
@@ -3067,6 +3071,7 @@ fn spawn_enforces_max_depth_and_max_children_only_for_child_sessions() {
             effort: None,
             attachments: vec![],
             inherit_from: None,
+            scratch: false,
             args: vec![],
             budget_usd: None,
             channels: Default::default(),
@@ -3436,6 +3441,7 @@ done
             effort: None,
             attachments: vec![],
             inherit_from: None,
+            scratch: false,
             args: vec![],
             budget_usd: None,
             channels: Default::default(),
@@ -5081,6 +5087,7 @@ fn t50_default_role_with_and_without_parent() {
             effort: None,
             attachments: vec![],
             inherit_from: None,
+            scratch: false,
             args: vec![],
             budget_usd: None,
             channels: Default::default(),
@@ -5120,6 +5127,7 @@ fn t50_default_role_with_and_without_parent() {
             effort: None,
             attachments: vec![],
             inherit_from: None,
+            scratch: false,
             args: vec![],
             budget_usd: None,
             channels: Default::default(),
@@ -7085,6 +7093,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
             budget_usd: None,
             over_budget: false,
             handed_off_to: None,
+            scratch: false,
             effort: None,
             slash_commands: Vec::new(),
             active_tools: Vec::new(),
@@ -7120,6 +7129,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
             budget_usd: None,
             over_budget: false,
             handed_off_to: None,
+            scratch: false,
             effort: None,
             slash_commands: Vec::new(),
             active_tools: Vec::new(),
@@ -8890,6 +8900,7 @@ mod t128_project_bus_tests {
             budget_usd: None,
             over_budget: false,
             handed_off_to: None,
+            scratch: false,
             effort: None,
             slash_commands: Vec::new(),
             active_tools: Vec::new(),
@@ -11444,6 +11455,7 @@ fn dummy_spawn_req(
         effort: None,
         attachments: vec![],
         inherit_from: None,
+        scratch: false,
         args: vec![],
         budget_usd: None,
         channels: vec![],
@@ -11905,6 +11917,7 @@ fn fetch_diff_and_merge_in(env: &XferEnv) {
     env.p.sender.xhost.lock().unwrap().remote_workers.insert(
         sid.clone(),
         crate::xhost_spawn::RemoteWorker {
+            scratch: false,
             session_id: sid.clone(),
             host: "gpu".into(),
             local_root: env.sender_repo.to_string_lossy().to_string(),
@@ -13743,6 +13756,7 @@ fn spawn_reply_names_the_chosen_agent_and_model() {
             effort: None,
             attachments: vec![],
             inherit_from: None,
+            scratch: false,
             args: vec![],
             budget_usd: None,
             channels: Default::default(),
@@ -14011,6 +14025,7 @@ fn quota_rejection_with_defer_stores_pending_spawn() {
         effort: None,
         attachments: vec![],
         inherit_from: None,
+        scratch: false,
         args: vec![],
         budget_usd: None,
         channels: Vec::new(),
@@ -14547,6 +14562,7 @@ fn xhost_worker_ownership_survives_a_restart() {
     {
         let mut rt = first.xhost.lock().unwrap();
         rt.track_remote_worker(crate::xhost_spawn::RemoteWorker {
+            scratch: false,
             session_id: "ses_remote".into(),
             host: "gpu".into(),
             local_root: "/a".into(),
@@ -14905,4 +14921,206 @@ fn a_missing_project_is_cloned_only_when_the_receiver_agrees() {
     let recv = xaudits_op(&env.p.receiver, "spawn_recv");
     assert_eq!(recv[0].reason.as_deref(), Some("no_allowlisted_match"));
     assert_eq!(recv.last().unwrap().reason.as_deref(), Some("cloned"));
+}
+
+// ---------------------------------------------------------------------------
+// Scratch sessions
+
+/// A daemon with scratch sessions enabled under a temporary state directory.
+fn scratch_shared(edit: impl FnOnce(&mut crate::config::CrossHostCfg)) -> (Arc<Shared>, PathBuf) {
+    append_fake_agent_to_path("opencode");
+    let sh = test_shared();
+    let state = ertangle_test_support::temp_dir("ertangle-scratch-state");
+    let mut cfg = Config::default();
+    edit(&mut cfg.cross_host);
+    sh.xhost.lock().unwrap().cfg_override = Some(cfg);
+    sh.init_scratch(&state);
+    (sh, state.join("scratch"))
+}
+
+fn spawn_scratch(sh: &Arc<Shared>) -> Frame {
+    let mut spawn = dummy_spawn_req(None, None);
+    spawn.scratch = true;
+    let (tx, rx) = crate::client_channel(None);
+    sh.handle(&tx, Request::Spawn(spawn));
+    spawn_frame(&rx)
+}
+
+fn scratch_session(sh: &Arc<Shared>) -> ertangle_core::Session {
+    sh.inner
+        .lock()
+        .unwrap()
+        .state
+        .sessions
+        .values()
+        .find(|s| s.scratch)
+        .cloned()
+        .expect("scratch session")
+}
+
+fn request(sh: &Arc<Shared>, req: Request) -> Frame {
+    let (tx, rx) = crate::client_channel(None);
+    sh.handle(&tx, req);
+    spawn_frame(&rx)
+}
+
+#[test]
+fn a_scratch_session_leaves_nothing_behind_when_removed_or_killed() {
+    let (sh, root) = scratch_shared(|_| {});
+    // `rm` after the agent ended, `kill` while it runs, `kill` after it ended.
+    for (kill, stop) in [(false, true), (true, false), (true, true)] {
+        let frame = spawn_scratch(&sh);
+        assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+        let s = scratch_session(&sh);
+        assert_eq!(PathBuf::from(&s.cwd), root.join(&s.id));
+        assert!(s.branch.is_none() && Path::new(&s.cwd).is_dir());
+
+        for req in [
+            Request::WorktreeDiff {
+                session: s.id.clone(),
+                stat_only: false,
+                paths: Vec::new(),
+                max_lines: None,
+                fold_generated: false,
+            },
+            Request::WorktreeMerge {
+                session: s.id.clone(),
+                dry_run: true,
+                resolve: false,
+                auto_resolve: false,
+                requester: None,
+                strategy: Default::default(),
+            },
+        ] {
+            let frame = request(&sh, req);
+            assert!(
+                matches!(&frame, Frame::Error { message } if message.contains("scratch")),
+                "{frame:?}"
+            );
+        }
+
+        if stop {
+            crate::handlers::session::stop_session(&sh, &s.id);
+        }
+        let session = s.id.clone();
+        let frame = request(
+            &sh,
+            if kill {
+                Request::Kill { session }
+            } else {
+                Request::SessionRemove {
+                    session,
+                    force: false,
+                }
+            },
+        );
+        assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+        assert!(!Path::new(&s.cwd).exists());
+        let inner = sh.inner.lock().unwrap();
+        assert!(!inner.state.sessions.contains_key(&s.id));
+        assert!(!inner.state.archived_sessions.contains_key(&s.id));
+        assert!(!inner.state.transcripts.contains_key(&s.id));
+    }
+}
+
+#[test]
+fn ended_scratch_sessions_expire_and_orphan_directories_are_purged() {
+    let (sh, root) = scratch_shared(|c| c.scratch_ttl_hours = Some(0));
+    let frame = spawn_scratch(&sh);
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    let s = scratch_session(&sh);
+    crate::handlers::session::stop_session(&sh, &s.id);
+    let orphan = root.join("ses_gone");
+    fs::create_dir_all(&orphan).unwrap();
+
+    sh.sweep_scratch();
+    assert!(!orphan.exists(), "orphan purged");
+    assert!(!Path::new(&s.cwd).exists(), "expired session purged");
+    assert!(!sh.inner.lock().unwrap().state.sessions.contains_key(&s.id));
+
+    fs::create_dir_all(&orphan).unwrap();
+    sh.init_scratch(root.parent().unwrap());
+    assert!(!orphan.exists(), "purged at startup");
+}
+
+#[test]
+fn scratch_limits_refuse_new_sessions() {
+    let (sh, root) = scratch_shared(|c| c.scratch_max_sessions = Some(0));
+    let frame = spawn_scratch(&sh);
+    assert!(
+        matches!(&frame, Frame::Error { message } if message.contains("scratch_max_sessions")),
+        "{frame:?}"
+    );
+    sh.xhost.lock().unwrap().cfg_override = Some({
+        let mut cfg = Config::default();
+        cfg.cross_host.scratch_max_mb = Some(0);
+        cfg
+    });
+    let frame = spawn_scratch(&sh);
+    assert!(
+        matches!(&frame, Frame::Error { message } if message.contains("scratch_max_mb")),
+        "{frame:?}"
+    );
+    assert!(!root.exists());
+}
+
+#[test]
+fn a_remote_scratch_spawn_needs_consent_unless_allowed() {
+    append_fake_agent_to_path("opencode");
+    let env = setup_xhost_spawn_env(false, false);
+    let state = ertangle_test_support::temp_dir("ertangle-scratch-remote");
+    env.p.receiver.init_scratch(&state);
+    pair_sender_with_receiver(&env);
+    let spawn = || {
+        let mut spawn = dummy_spawn_req(Some("scratch@gpu".into()), None);
+        spawn.worktree = false;
+        let (tx, rx) = crate::client_channel(None);
+        env.p.sender.handle(&tx, Request::Spawn(spawn));
+        rx
+    };
+
+    let rx = spawn();
+    answer_spawn_question(&env, |label| label == "拒絕");
+    assert!(matches!(spawn_frame(&rx), Frame::Error { .. }));
+    assert!(!state.join("scratch").exists());
+
+    let rx = spawn();
+    answer_spawn_question(&env, |label| label == "總是允許 scratch");
+    let frame = spawn_frame(&rx);
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    assert!(env.p.receiver.xhost_config().cross_host.allow_scratch);
+    let s = scratch_session(&env.p.receiver);
+    assert!(Path::new(&s.cwd).starts_with(state.join("scratch")));
+    assert_eq!(
+        xaudits_op(&env.p.receiver, "spawn_recv")
+            .last()
+            .unwrap()
+            .reason
+            .as_deref(),
+        Some("scratch")
+    );
+
+    // No branch to inspect from the sender; killing it removes everything on the receiver.
+    let frame = request(
+        &env.p.sender,
+        Request::WorktreeDiff {
+            session: s.id.clone(),
+            stat_only: false,
+            paths: Vec::new(),
+            max_lines: None,
+            fold_generated: false,
+        },
+    );
+    assert!(
+        matches!(&frame, Frame::Error { message } if message.contains("scratch")),
+        "{frame:?}"
+    );
+    let frame = request(
+        &env.p.sender,
+        Request::Kill {
+            session: s.id.clone(),
+        },
+    );
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    assert!(!Path::new(&s.cwd).exists());
 }

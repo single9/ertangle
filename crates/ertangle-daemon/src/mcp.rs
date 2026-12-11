@@ -659,6 +659,10 @@ pub fn tool_definitions() -> Vec<Value> {
                     "project": {
                         "type": "string",
                         "description": "Optional target project or cross-host address `project@host` (e.g. `api@gpu`) or `@host`. `@host` targets the project with the same name as the caller's project on that host. Uses `[cross_host.project_map]` when configured, or falls back to matching the project name against the receiver's `[cross_host].allow_projects` and known projects."
+                    },
+                    "scratch": {
+                        "type": "boolean",
+                        "description": "Run in a throwaway directory instead of a project, for tasks that need no checkout. No worktree, diff or merge; share results by message or file transfer. Combine with `project: \"@host\"` (or use `scratch@host`) to run on another host."
                     }
                 },
                 "required": ["prompt"]
@@ -1817,6 +1821,7 @@ where
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_string),
+                scratch: args["scratch"].as_bool().unwrap_or(false),
             };
             let spawn_result = match bound_task_id.clone().filter(|_| defer) {
                 Some(task_id) => roundtrip(&Request::SpawnDeferrable {
@@ -2239,6 +2244,7 @@ mod tests {
         st.sessions.insert(
             "ses_42".into(),
             Session {
+                scratch: false,
                 id: "ses_42".into(),
                 kind: AgentKind::ClaudeCode,
                 label: "worker/alpha".into(),
@@ -2474,6 +2480,7 @@ mod task_list_tests {
         use ertangle_core::SessionStatus;
         let mut state = State::default();
         let make_sess = |id: &str, status: SessionStatus| ertangle_core::Session {
+            scratch: false,
             id: id.into(),
             label: id.into(),
             kind: ertangle_core::AgentKind::ClaudeCode,
@@ -2819,6 +2826,7 @@ mod merge_strategy_tests {
 
         let mut state = State::default();
         let make_session = |id: &str, cwd: &str| Session {
+            scratch: false,
             id: id.into(),
             label: id.into(),
             kind: AgentKind::ClaudeCode,
@@ -3094,6 +3102,7 @@ mod merge_strategy_tests {
         st.sessions.insert(
             "ses_1".into(),
             ertangle_core::Session {
+                scratch: false,
                 id: "ses_1".into(),
                 label: "coord".into(),
                 kind: AgentKind::ClaudeCode,
@@ -3434,6 +3443,7 @@ mod merge_strategy_tests {
         let mut st = ertangle_core::State::new();
         let mk = |id: &str, label: &str, root: &str, status: ertangle_core::SessionStatus| {
             ertangle_core::Session {
+                scratch: false,
                 id: id.into(),
                 label: label.into(),
                 kind: AgentKind::ClaudeCode,
@@ -3595,6 +3605,7 @@ mod merge_strategy_tests {
     fn whoami_payload_is_compact_and_omits_bloated_fields() {
         let mut st = ertangle_core::State::new();
         let mut s = ertangle_core::Session {
+            scratch: false,
             id: "ses_1".into(),
             label: "coord".into(),
             kind: AgentKind::ClaudeCode,
@@ -3730,6 +3741,7 @@ mod merge_strategy_tests {
         let mut st = ertangle_core::State::new();
         let mk = |id: &str, status: ertangle_core::SessionStatus, ended_ms: Option<u64>| {
             ertangle_core::Session {
+                scratch: false,
                 id: id.into(),
                 label: id.into(),
                 kind: AgentKind::ClaudeCode,

@@ -350,6 +350,31 @@ allow_projects = ["/srv/api"]
 gpu = "/srv/api"
 ```
 
+### Scratch Sessions (No Project Needed)
+
+To borrow an agent on another machine (for example opencode with ollama) for work that needs no code checkout, start a scratch session. It runs in a throwaway directory, `<state dir>/scratch/<session id>/`, with no worktree, branch or merge.
+
+```bash
+ertangle spawn --scratch --project @gpu --prompt "Summarize the attachment" -a notes.md   # or --project scratch@gpu
+ertangle kill <id>                                                                        # end it and clean up
+```
+
+`ertangle spawn --scratch` without a host runs locally; agents pass `scratch: true` to `ertangle_spawn`. Attachments are copied into the directory. Send results back with messages or file transfer; `ertangle_diff` / `ertangle_merge` do not apply.
+
+`rm` or `kill` deletes the directory and the transcript; a session that ends on its own is purged after `scratch_ttl_hours`. Use `kill` for a remote session (`rm` on the sender only stops tracking it). The event log and the agent tool's own conversation history are not erased.
+
+When `allow_scratch` is off, the receiving user is asked (allow once, always allow scratch, or reject); full-control hosts are not asked. The permission ceiling is the same as for other remote spawns.
+
+> [!NOTE]
+> A scratch directory is not a sandbox: the agent can still reach other files as your user. Enable [`[sandbox]`](#outer-os-sandbox-sandbox) if you need isolation.
+
+| Key (`[cross_host]`, global only) | Default | Meaning |
+| --- | --- | --- |
+| `allow_scratch` | `false` | Whether paired hosts may start scratch sessions without asking |
+| `scratch_max_sessions` | `4` | Most scratch sessions running at once |
+| `scratch_max_mb` | `2048` | Disk space for all scratch directories; beyond it new sessions are refused and running ones warned |
+| `scratch_ttl_hours` | `24` | Hours an ended scratch session is kept |
+
 ### Messages, File Transfer & Merge
 
 Cross-host addresses look like `project@host:target`, and the host must be registered in `[remotes]`. `ertangle ask` / `ertangle_ask` and `send` use the same addresses.

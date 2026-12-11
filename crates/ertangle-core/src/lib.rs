@@ -404,6 +404,9 @@ pub struct Session {
     /// Subscribed bus channels (normalized names without `#`); empty by default.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub channels: BTreeSet<String>,
+    /// Runs in a throwaway directory instead of a project; removed together with its transcript.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scratch: bool,
 }
 
 impl Session {
@@ -1544,7 +1547,7 @@ impl State {
     pub fn archive_session(&mut self, session: &str) {
         self.remove_session_questions(session);
         if let Some(mut s) = self.sessions.remove(session) {
-            if s.native_id.is_some() {
+            if s.native_id.is_some() && !s.scratch {
                 s.status = SessionStatus::Exited;
                 s.active_tools.clear();
                 s.bg_procs.clear();
@@ -3288,6 +3291,7 @@ pub(crate) mod tests {
             budget_usd: None,
             over_budget: false,
             handed_off_to: None,
+            scratch: false,
             effort: None,
             slash_commands: Vec::new(),
             active_tools: Vec::new(),

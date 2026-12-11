@@ -447,6 +447,7 @@ fn spawn_reviewer(shared: &Arc<Shared>, job: &Job) -> Result<SessionId, String> 
         effort: None,
         attachments: Vec::new(),
         inherit_from: None,
+        scratch: false,
         args: Vec::new(),
         budget_usd: None,
         channels: Vec::new(),

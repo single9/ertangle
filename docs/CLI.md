@@ -57,6 +57,7 @@ Every structured agent session is automatically injected with a stdio MCP server
 ertangle sessions [--json]                         # List all sessions (alias: ertangle peers)
 ertangle whoami [--session <id>] [--json]          # Show current session metadata
 ertangle spawn --kind <agent> [--label <label>] [--worktree] [--prompt <prompt>]
+ertangle spawn --scratch [--project @<host>] ...    # Run in a throwaway directory, without any project
 ertangle resume <session-or-label> ["prompt"]      # Resume an exited session
 ertangle restart                                   # Restart daemon and auto-resume in-flight sessions
 ertangle exec <session> <command...>               # Run shell command in session workspace (alias: ertangle sh)

@@ -483,6 +483,10 @@ msgstr "ID of the message being replied to (forms a conversation thread)"
 msgid "在報告末尾附上該 session worktree 的 git diff"
 msgstr "Append the session worktree git diff to the report"
 
+#: src/cmd/helptext/help_strings.rs src/main.rs
+msgid "在拋棄式目錄執行，不使用任何專案 (可用 --project scratch@host)"
+msgstr "Run in a throwaway directory, without any project (or use --project scratch@host)"
+
 #: src/cmd/helptext/help_strings.rs
 msgid "在指定 session 的工作目錄執行 shell 命令 (不經過 agent)"
 msgstr "Run a shell command in the given session's working directory (without going through the agent)"
@@ -2290,6 +2294,10 @@ msgid "建立 worktree 失敗：{e}"
 msgstr "Failed to create worktree: {e}"
 
 #: crates/ertangle-daemon/src/handlers/session.rs
+msgid "建立 scratch 目錄失敗：{e}"
+msgstr "Failed to create the scratch directory: {e}"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
 msgid "已建立 session {id}"
 msgstr "Created session {id}"
 
@@ -2729,6 +2737,18 @@ msgstr "{agent} quota is {used}% used and nearly exhausted; use :handoff to hand
 #: crates/ertangle-daemon/src/quota_watch.rs
 msgid "額度用完，但 [handoff] fallback 沒有可用的 agent；請手動 :handoff"
 msgstr "Quota exhausted, but the [handoff] fallback has no available agent; run :handoff manually"
+
+#: crates/ertangle-daemon/src/scratch.rs
+msgid "此 daemon 無法建立 scratch session"
+msgstr "This daemon cannot create scratch sessions"
+
+#: crates/ertangle-daemon/src/scratch.rs
+msgid "scratch session 已達上限 scratch_max_sessions：{live} 個執行中 (上限 {max})"
+msgstr "Scratch session limit scratch_max_sessions reached: {live} running (limit {max})"
+
+#: crates/ertangle-daemon/src/scratch.rs
+msgid "scratch 目錄已超過 scratch_max_mb：使用 {used} MB (上限 {max} MB)"
+msgstr "The scratch directory exceeds scratch_max_mb: {used} MB used (limit {max} MB)"
 
 #: crates/ertangle-daemon/src/server.rs
 msgid "本主機要求加密連線，請升級用戶端"
@@ -3493,14 +3513,6 @@ msgstr ""
 "Choose the project path to use:"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "允許本次"
-msgstr "Allow once"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "總是允許此專案"
-msgstr "Always allow this project"
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid ""
 "已配對的主機「{host}」(來源：{origin_proj}) 要求在「{proj}」啟動 worker。\n"
 "允許一次、永久允許此專案，或拒絕？\n"
@@ -3511,12 +3523,38 @@ msgstr ""
 "prompt: {prompt}"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "僅允許此次跨主機 spawn"
-msgstr "Allow this cross-host spawn once"
+msgid "總是允許此專案"
+msgstr "Always allow this project"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "將此專案加入 allow_projects 並開啟 allow_spawn"
 msgstr "Add this project to allow_projects and enable allow_spawn"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid ""
+"已配對的主機「{host}」(來源：{origin_proj}) 要求啟動 scratch session (拋棄式目錄，不使用任何專案)。\n"
+"允許一次、永久允許，或拒絕？\n"
+"prompt：{prompt}"
+msgstr ""
+"Paired host \"{host}\" (from {origin_proj}) asks to start a scratch session (throwaway directory, no project).\n"
+"Allow once, always allow, or reject?\n"
+"prompt: {prompt}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "總是允許 scratch"
+msgstr "Always allow scratch"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "開啟 allow_scratch"
+msgstr "Turn on allow_scratch"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "允許本次"
+msgstr "Allow once"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "僅允許此次跨主機 spawn"
+msgstr "Allow this cross-host spawn once"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "拒絕此次 spawn 請求"
@@ -3549,6 +3587,10 @@ msgstr "Could not kill remote session {id} on host \"{host}\": {e}"
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "此 session 並非由主機「{h}」建立，拒絕終止"
 msgstr "This session was not spawned by host \"{h}\"; refusing to kill it"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "scratch session 沒有分支；請透過訊息或檔案傳輸分享成果"
+msgstr "A scratch session has no branch; share results through messages or file transfer"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "接收端未開放跨主機 spawn/fetch"

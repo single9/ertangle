@@ -58,6 +58,9 @@ const FETCH_IN_DIR: &str = "fetch_in";
 /// Tracks a worker spawned on a remote host so `ertangle_diff` / `ertangle_merge` can fetch its branch.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct RemoteWorker {
+    /// A scratch session: there is no branch to fetch.
+    #[serde(default)]
+    pub(crate) scratch: bool,
     pub(crate) session_id: String,
     pub(crate) host: String,
     pub(crate) local_root: String,
@@ -894,7 +897,10 @@ pub(crate) fn send_cross_spawn(
     } else {
         project
     };
-    let (remote_root, project_name) = if let Ok(mapped) = cfg
+    let scratch = spawn.scratch;
+    let (remote_root, project_name) = if scratch {
+        (String::new(), None)
+    } else if let Ok(mapped) = cfg
         .cross_host
         .remote_path(key, host)
         .or_else(|_| cfg.cross_host.remote_path(&local_root, host))
@@ -915,7 +921,7 @@ pub(crate) fn send_cross_spawn(
     } else {
         Some(remote_root.clone())
     };
-    forwarded.worktree = true;
+    forwarded.worktree = !scratch;
 
     let conn = shared.host_conn(host, remote);
     let shared_bg = Arc::clone(shared);
@@ -965,6 +971,7 @@ pub(crate) fn send_cross_spawn(
                         branch: ack.branch,
                         label: ack.label,
                         parent,
+                        scratch,
                     });
                     let note = if branch_str.is_empty() {
                         tr!(
@@ -1312,33 +1319,71 @@ fn ask_spawn_consent(
     project_root: &str,
     spawn: &SpawnRequest,
 ) -> ConsentDecision {
-    let opt_once = tr!("允許本次");
-    let opt_always = tr!("總是允許此專案");
-    let opt_deny = tr!("拒絕");
-    let preview: String = spawn
+    let question = tr!(
+            "已配對的主機「{host}」(來源：{origin_proj}) 要求在「{proj}」啟動 worker。\n允許一次、永久允許此專案，或拒絕？\nprompt：{prompt}",
+            host = origin_host,
+            origin_proj = origin_project,
+            proj = project_root,
+            prompt = prompt_preview(spawn)
+    );
+    ask_consent(
+        shared,
+        origin_host,
+        question,
+        tr!("總是允許此專案"),
+        tr!("將此專案加入 allow_projects 並開啟 allow_spawn"),
+    )
+}
+
+/// Asks the human on B whether a paired host may start a scratch session.
+fn ask_scratch_consent(
+    shared: &Arc<Shared>,
+    origin_host: &str,
+    origin_project: &str,
+    spawn: &SpawnRequest,
+) -> ConsentDecision {
+    let question = tr!(
+        "已配對的主機「{host}」(來源：{origin_proj}) 要求啟動 scratch session (拋棄式目錄，不使用任何專案)。\n允許一次、永久允許，或拒絕？\nprompt：{prompt}",
+        host = origin_host,
+        origin_proj = origin_project,
+        prompt = prompt_preview(spawn)
+    );
+    ask_consent(
+        shared,
+        origin_host,
+        question,
+        tr!("總是允許 scratch"),
+        tr!("開啟 allow_scratch"),
+    )
+}
+
+fn prompt_preview(spawn: &SpawnRequest) -> String {
+    spawn
         .prompt
         .as_deref()
         .unwrap_or("")
         .chars()
         .take(120)
-        .collect();
+        .collect()
+}
+
+fn ask_consent(
+    shared: &Arc<Shared>,
+    origin_host: &str,
+    text: String,
+    opt_always: String,
+    always_description: String,
+) -> ConsentDecision {
+    let opt_once = tr!("允許本次");
+    let opt_deny = tr!("拒絕");
     let question = UserQuestion {
         id: new_id("qst"),
         session: XHOST_SPAWN_QUESTION_SESSION.to_string(),
         header: Some(tr!("跨主機 Spawn ({host})", host = origin_host)),
-        question: tr!(
-            "已配對的主機「{host}」(來源：{origin_proj}) 要求在「{proj}」啟動 worker。\n允許一次、永久允許此專案，或拒絕？\nprompt：{prompt}",
-            host = origin_host,
-            origin_proj = origin_project,
-            proj = project_root,
-            prompt = preview
-        ),
+        question: text,
         options: vec![
             QuestionOption::new(opt_once.clone(), Some(&tr!("僅允許此次跨主機 spawn"))),
-            QuestionOption::new(
-                opt_always.clone(),
-                Some(&tr!("將此專案加入 allow_projects 並開啟 allow_spawn")),
-            ),
+            QuestionOption::new(opt_always.clone(), Some(&always_description)),
             QuestionOption::new(opt_deny.clone(), Some(&tr!("拒絕此次 spawn 請求"))),
         ],
         multi_select: false,
@@ -1365,6 +1410,15 @@ fn persist_spawn_consent(shared: &Arc<Shared>, project_root: &str) -> anyhow::Re
             cfg.cross_host.allow_projects.push(project_root.to_string());
         }
         cfg.cross_host.allow_spawn = true;
+    }
+    Ok(())
+}
+
+/// Persists "always allow scratch sessions", keeping a test override in sync.
+fn persist_scratch_consent(shared: &Arc<Shared>) -> anyhow::Result<()> {
+    Config::set_cross_host_allow_scratch(&shared.xhost_config_path(), true)?;
+    if let Some(cfg) = lock(&shared.xhost).cfg_override.as_mut() {
+        cfg.cross_host.allow_scratch = true;
     }
     Ok(())
 }
@@ -1436,6 +1490,19 @@ pub(crate) fn handle_xhost_spawn_relay(
     // block the relay read/heartbeat loop.
     std::thread::spawn(move || {
         let audit_proj = project_name.clone().unwrap_or_else(|| project_root.clone());
+        if spawn.scratch {
+            spawn_scratch_for_peer(
+                &shared_bg,
+                &reply_bg,
+                &cfg.cross_host,
+                &origin_host,
+                &origin_project,
+                full_control,
+                req_id,
+                spawn,
+            );
+            return;
+        }
         let mut cloned = None;
         let (project_root, resolve_reason) = match resolve_spawn_project(
             &shared_bg,
@@ -1547,69 +1614,144 @@ pub(crate) fn handle_xhost_spawn_relay(
 
         let mut local_spawn = spawn;
         local_spawn.cwd = Some(project_root.clone());
-        local_spawn.project = None;
-        local_spawn.parent = None;
-        local_spawn.role = Some(local_spawn.role.unwrap_or(Role::Worker));
         local_spawn.permission = Some(capped_perm);
         local_spawn.worktree = true;
+        spawn_and_ack(
+            &shared_bg,
+            &reply_bg,
+            &origin_host,
+            Some(project_root),
+            resolve_reason,
+            req_id,
+            local_spawn,
+        );
+    });
+}
 
-        let (tx, rx) = crate::client_channel(None);
-        handle_spawn_with(&shared_bg, &tx, local_spawn, SpawnOverrides::default());
-        match rx.rx.recv() {
-            Ok(Frame::Ok { note }) => {
-                let sid = note
-                    .as_deref()
-                    .and_then(|n| {
-                        n.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                            .find(|w| w.starts_with("ses_"))
-                    })
-                    .unwrap_or("")
-                    .to_string();
-                let (branch, label, cwd) = lock(&shared_bg.inner)
-                    .state
-                    .sessions
-                    .get(&sid)
-                    .map(|s| (s.branch.clone(), s.label.clone(), s.cwd.clone()))
-                    .unwrap_or_else(|| (None, sid.clone(), project_root.clone()));
+/// Starts the worker a peer asked for and answers its relay request with the new session.
+fn spawn_and_ack(
+    shared: &Arc<Shared>,
+    reply: &ClientTx,
+    origin_host: &str,
+    project_root: Option<String>,
+    resolve_reason: Option<&str>,
+    req_id: String,
+    mut spawn: SpawnRequest,
+) {
+    spawn.project = None;
+    spawn.parent = None;
+    spawn.role = Some(spawn.role.unwrap_or(Role::Worker));
+    let audit_proj = project_root
+        .clone()
+        .unwrap_or_else(|| "scratch".to_string());
+    let rejected = |reason: String| {
+        let mut entry = audit_entry("spawn_recv", "rejected", origin_host, &audit_proj, "");
+        entry.reason = Some(reason);
+        shared.audit(entry);
+    };
 
-                // Remembered so that only this origin may later kill the session.
-                lock(&shared_bg.xhost).record_relay_origin(sid.clone(), origin_host.clone());
-
-                let mut entry = audit_entry("spawn_recv", "ok", &origin_host, &project_root, &sid);
-                entry.id = Some(sid.clone());
-                entry.reason = resolve_reason.map(str::to_string);
-                shared_bg.audit(entry);
-
-                let payload = serde_json::to_string(&SpawnAckPayload {
-                    session_id: sid,
-                    branch,
-                    label,
-                    cwd,
-                    project_root: Some(project_root),
+    let (tx, rx) = crate::client_channel(None);
+    handle_spawn_with(shared, &tx, spawn, SpawnOverrides::default());
+    match rx.rx.recv() {
+        Ok(Frame::Ok { note }) => {
+            let sid = note
+                .as_deref()
+                .and_then(|n| {
+                    n.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .find(|w| w.starts_with("ses_"))
                 })
-                .unwrap_or_else(|_| note.unwrap_or_default());
-                let _ = reply_bg.send(Frame::relay_ack(req_id, true, Some(payload)));
+                .unwrap_or("")
+                .to_string();
+            let (branch, label, cwd) = lock(&shared.inner)
+                .state
+                .sessions
+                .get(&sid)
+                .map(|s| (s.branch.clone(), s.label.clone(), s.cwd.clone()))
+                .unwrap_or_else(|| (None, sid.clone(), audit_proj.clone()));
+
+            // Remembered so that only this origin may later kill the session.
+            lock(&shared.xhost).record_relay_origin(sid.clone(), origin_host.to_string());
+
+            let mut entry = audit_entry("spawn_recv", "ok", origin_host, &audit_proj, &sid);
+            entry.id = Some(sid.clone());
+            entry.reason = resolve_reason.map(str::to_string);
+            shared.audit(entry);
+
+            let payload = serde_json::to_string(&SpawnAckPayload {
+                session_id: sid,
+                branch,
+                label,
+                cwd,
+                project_root,
+            })
+            .unwrap_or_else(|_| note.unwrap_or_default());
+            let _ = reply.send(Frame::relay_ack(req_id, true, Some(payload)));
+        }
+        Ok(Frame::Error { message }) => {
+            rejected(clip_reason(&message));
+            let _ = reply.send(Frame::relay_ack(req_id, false, Some(message)));
+        }
+        _ => {
+            rejected("spawn_no_reply".into());
+            let _ = reply.send(Frame::relay_ack(
+                req_id,
+                false,
+                Some(tr!("建立遠端 session 時未收到回覆")),
+            ));
+        }
+    }
+}
+
+/// A peer's scratch spawn: no project to resolve, only consent unless the host is trusted for it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the relay context of one spawn request"
+)]
+fn spawn_scratch_for_peer(
+    shared: &Arc<Shared>,
+    reply: &ClientTx,
+    cfg: &CrossHostCfg,
+    origin_host: &str,
+    origin_project: &str,
+    full_control: bool,
+    req_id: String,
+    mut spawn: SpawnRequest,
+) {
+    if !cfg.allow_scratch && !full_control {
+        match ask_scratch_consent(shared, origin_host, origin_project, &spawn) {
+            ConsentDecision::Once => {}
+            ConsentDecision::Always => {
+                if let Err(e) = persist_scratch_consent(shared) {
+                    tracing::warn!("儲存跨主機 spawn 同意設定失敗：{e}");
+                }
             }
-            Ok(Frame::Error { message }) => {
-                let mut entry =
-                    audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
-                entry.reason = Some(clip_reason(&message));
-                shared_bg.audit(entry);
-                let _ = reply_bg.send(Frame::relay_ack(req_id, false, Some(message)));
-            }
-            _ => {
-                let mut entry =
-                    audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
-                entry.reason = Some("spawn_no_reply".into());
-                shared_bg.audit(entry);
-                let _ = reply_bg.send(Frame::relay_ack(
+            ConsentDecision::Deny => {
+                let mut entry = audit_entry("spawn_recv", "rejected", origin_host, "scratch", "");
+                entry.reason = Some("human_rejected".into());
+                shared.audit(entry);
+                let _ = reply.send(Frame::relay_ack(
                     req_id,
                     false,
-                    Some(tr!("建立遠端 session 時未收到回覆")),
+                    Some(tr!("接收端使用者已拒絕跨主機 spawn")),
                 ));
+                return;
             }
         }
-    });
+    }
+    let max_perm = cfg.effective_max_spawn_permission();
+    spawn.permission = Some(spawn.permission.unwrap_or(max_perm).min_policy(max_perm));
+    spawn.cwd = None;
+    spawn.worktree = false;
+    spawn.inherit_from = None;
+    spawn_and_ack(
+        shared,
+        reply,
+        origin_host,
+        None,
+        Some("scratch"),
+        req_id,
+        spawn,
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1697,12 +1839,15 @@ pub(crate) fn handle_xhost_kill_relay(
                 ),
             ));
         }
-        stop_session(shared, session).ok_or_else(|| {
-            (
+        if let Some(stopped) = stop_session(shared, session) {
+            shared.drop_scratch_session(&stopped);
+        } else if !shared.drop_ended_scratch(session) {
+            return Err((
                 "not_found",
                 tr!("找不到 session {session}", session = session),
-            )
-        })
+            ));
+        }
+        Ok(())
     });
     let outcome = if result.is_ok() { "ok" } else { "rejected" };
     let mut entry = audit_entry("kill_recv", outcome, origin_host, "", session);
@@ -1721,6 +1866,11 @@ pub(crate) fn handle_xhost_kill_relay(
 // ---------------------------------------------------------------------------
 // Cross-host branch fetch (T153 bundle pull) + diff + merge
 // ---------------------------------------------------------------------------
+
+/// Why `diff` / `merge` do not apply to a scratch session.
+pub(crate) fn scratch_no_branch() -> String {
+    tr!("scratch session 沒有分支；請透過訊息或檔案傳輸分享成果")
+}
 
 fn local_bases(repo: &Path) -> Vec<String> {
     let Ok(out) = Command::new("git")
@@ -2114,6 +2264,10 @@ pub(crate) fn handle_remote_diff(
     worker: &RemoteWorker,
     opts: DiffOptions,
 ) {
+    if worker.scratch {
+        let _ = reply.send(Frame::error(scratch_no_branch()));
+        return;
+    }
     let refname = match fetch_remote_branch(shared, worker) {
         Ok(r) => r,
         Err(e) => {
@@ -2167,6 +2321,10 @@ pub(crate) fn handle_remote_merge(
     dry_run: bool,
     strategy: Option<MergeStrategy>,
 ) {
+    if worker.scratch {
+        let _ = reply.send(Frame::error(scratch_no_branch()));
+        return;
+    }
     let branch_name = worker.branch.clone().unwrap_or_default();
     let refname = match fetch_remote_branch(shared, worker) {
         Ok(r) => r,

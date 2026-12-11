@@ -350,6 +350,31 @@ allow_projects = ["/srv/api"]
 gpu = "/srv/api"
 ```
 
+### Scratch session (不需要專案)
+
+只是想借用另一台機器的 agent (例如 opencode 搭配 ollama) 處理不需要程式碼的工作時，用 scratch session。它在 `<state dir>/scratch/<session id>/` 的拋棄式目錄執行，沒有 worktree、分支或合併。
+
+```bash
+ertangle spawn --scratch --project @gpu --prompt "摘要附件" -a notes.md   # 或 --project scratch@gpu
+ertangle kill <id>                                                        # 結束並清除
+```
+
+不指定主機的 `ertangle spawn --scratch` 在本機執行；agent 則使用 `ertangle_spawn` 的 `scratch: true`。附件會複製到該目錄，成果請用訊息或檔案傳輸帶回；`ertangle_diff` / `ertangle_merge` 不適用。
+
+`rm` 或 `kill` 會刪除目錄與對話紀錄；自行結束的 session 在 `scratch_ttl_hours` 後清除。遠端 session 請用 `kill` (發送端的 `rm` 只停止追蹤)。事件紀錄檔與 agent 工具自己的對話紀錄不在清除範圍。
+
+接收端的 `allow_scratch` 關閉時會詢問使用者 (允許本次、總是允許 scratch，或拒絕)；完整控制權主機不詢問。權限上限與其他遠端 spawn 相同。
+
+> [!NOTE]
+> Scratch 目錄不是沙箱：agent 仍能以你的使用者身分存取其他檔案。需要隔離時請啟用 [`[sandbox]`](#外層-os-沙箱-sandbox)。
+
+| 設定 (`[cross_host]`，僅限全域) | 預設值 | 說明 |
+| --- | --- | --- |
+| `allow_scratch` | `false` | 已配對主機啟動 scratch session 時是否免詢問 |
+| `scratch_max_sessions` | `4` | 同時執行的 scratch session 上限 |
+| `scratch_max_mb` | `2048` | 所有 scratch 目錄的容量上限；超過時拒絕新的 session 並提醒執行中的 session |
+| `scratch_ttl_hours` | `24` | 已結束的 scratch session 保留時數 |
+
 ### 訊息、檔案傳輸與合併
 
 跨主機位址寫成 `project@host:target`，主機必須先登記在 `[remotes]`。`ertangle ask` / `ertangle_ask` 與 `send` 使用相同的位址。

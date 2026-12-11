@@ -245,3 +245,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T177](T177-review-cleanup-pairing-and-automerge.md) | Clean up code review findings in pairing, web and automerge code (已完成) | P3 | T175, T176 |
 | [T178](T178-readable-user-docs-without-ticket-ids.md) | Make the user docs readable and drop ticket ids from them (已完成) | P2 | - |
 | [T179](T179-symmetric-pairing.md) | One pairing enables both directions (已完成) | P2 | T161, T162, T163 |
+| [T180](T180-scratch-projects.md) | Scratch projects for cross-host spawn (已完成) | P2 | T154, T179 |

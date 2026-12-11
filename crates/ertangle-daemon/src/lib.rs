@@ -24,6 +24,7 @@ mod handoff;
 mod logwriter;
 pub mod noise;
 mod quota_watch;
+mod scratch;
 mod server;
 mod session_end;
 pub(crate) mod shell_history;
@@ -493,6 +494,8 @@ pub(crate) struct Shared {
     pub(crate) shell_history: Mutex<shell_history::ShellHistory>,
     /// Cross-host forwarding state: rate limiters and hop memory (T152).
     pub(crate) xhost: Mutex<xhost::Runtime>,
+    /// `<state dir>/scratch`; `None` until [`Shared::init_scratch`].
+    pub(crate) scratch_root: Mutex<Option<std::path::PathBuf>>,
 }
 
 impl Shared {
@@ -560,6 +563,7 @@ impl Shared {
             wake_lock: Mutex::new(power::WakeLock::disabled()),
             shell_history: Mutex::new(shell_history::ShellHistory::default()),
             xhost: Mutex::new(xhost::Runtime::default()),
+            scratch_root: Mutex::new(None),
         });
 
         let weak_shared = Arc::downgrade(&shared);

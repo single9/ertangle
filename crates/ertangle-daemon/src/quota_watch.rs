@@ -815,6 +815,7 @@ mod tests {
             budget_usd: None,
             over_budget: false,
             handed_off_to: None,
+            scratch: false,
             effort: None,
             slash_commands: Vec::new(),
             active_tools: Vec::new(),

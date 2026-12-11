@@ -94,6 +94,9 @@ pub struct SpawnRequest {
     /// Optional target project or cross-host address (`project@host`) (T154).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// Run in a throwaway directory instead of a project (no worktree, branch or merge).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scratch: bool,
 }
 
 /// Strategy used when merging a worktree branch back into the main branch.
@@ -1345,6 +1348,7 @@ mod tests {
             budget_usd: None,
             channels: vec![],
             project: None,
+            scratch: false,
         });
         let line = encode_line(&req).unwrap();
         assert!(line.ends_with('\n'));
