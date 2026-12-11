@@ -225,7 +225,7 @@ Header 左側的專案徽章會反映目前 Scope。
 - `:rm` / `:clean` — 移除已結束的 Session / 清除所有已結束的 Session
 - `:prune` — 封存已合併且結束的 Worker Session 並移除其 Worktree
 - `:budget <amount>` — 檢視或提高 Session 的美元預算上限
-- `:remotes` — 遠端主機面板，分為兩個分頁 (`Tab` 切換)。「連出」：每台主機的位址、即時狀態、最近錯誤與 session 數；`c` 連線、`d` 中斷、`r` 立即重試、`a` 新增、`e` 編輯、`x` 移除。離線的遠端以 5 秒 → 15 秒 → 60 秒退避重試，連線前在側邊欄預設摺疊，手動摺疊／展開過的主機則維持你的選擇。「連入」(已與本機配對的主機)：`v` 撤銷／解除撤銷、`f` 切換完整控制權、`x` 忘記、`r` 重新整理
+- `:remotes` — 遠端主機面板，分為兩個分頁 (`Tab` 切換)。「連出」：每台主機的位址、即時狀態、最近錯誤與 session 數；`c` 連線、`d` 中斷、`r` 立即重試、`a` 新增、`e` 編輯、`x` 移除。離線的遠端以 5 秒 → 15 秒 → 60 秒退避重試，連線前在側邊欄預設摺疊，手動摺疊／展開過的主機則維持你的選擇。「連入」(已與本機配對的主機)：`v` 撤銷／解除撤銷、`x` 忘記、`r` 重新整理
 - `:remotes <name> <host:port> [token] [--save]` — 新增主機；省略 token 時以 6 位數配對碼配對
 - `:xhost [status]` — 開啟設定面板的「跨主機」區段。另有 `:xhost pair <主機>`、`allow [路徑] [--spawn]`、`deny [路徑]`、`spawn on|off`、`perm ask|auto`、`full-control on|off`、`trust [--revoke <主機>]`
 - `:quota` — 顯示所有 Agent 帳號的速率限制視窗與重置倒數

@@ -225,7 +225,7 @@ Press `:` to open the command line with `Tab` completion:
 - `:rm` / `:clean` — Remove an exited session / purge all finished sessions
 - `:prune` — Archive merged and ended worker sessions and remove their worktrees
 - `:budget <amount>` — View or increase session USD budget cap
-- `:remotes` — Remote host panel with two tabs (`Tab` switches). **Outbound**: address, live status, last error and session count per host; `c` connect, `d` disconnect, `r` retry now, `a` add, `e` edit, `x` remove. Offline remotes retry with 5s → 15s → 60s backoff and stay folded in the sidebar until they connect, unless you fold/unfold them by hand. **Inbound** (hosts paired to this machine): `v` revoke/unrevoke, `f` toggle full control, `x` forget, `r` refresh
+- `:remotes` — Remote host panel with two tabs (`Tab` switches). **Outbound**: address, live status, last error and session count per host; `c` connect, `d` disconnect, `r` retry now, `a` add, `e` edit, `x` remove. Offline remotes retry with 5s → 15s → 60s backoff and stay folded in the sidebar until they connect, unless you fold/unfold them by hand. **Inbound** (hosts paired to this machine): `v` revoke/unrevoke, `x` forget, `r` refresh
 - `:remotes <name> <host:port> [token] [--save]` — Add a host; without a token it starts 6-digit code pairing
 - `:xhost [status]` — Open the Cross-host section of the settings panel. Also: `:xhost pair <host>`, `allow [path] [--spawn]`, `deny [path]`, `spawn on|off`, `perm ask|auto`, `full-control on|off`, `trust [--revoke <host>]`
 - `:quota` — Display rate limit windows and reset countdowns for all agent accounts

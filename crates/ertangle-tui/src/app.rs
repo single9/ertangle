@@ -1921,15 +1921,12 @@ impl App {
             | Frame::RelayRequest { .. } => {}
             // Only the unauthenticated connection a daemon opens for pairing sees these (T162).
             Frame::PairChallenge { .. }
-            | Frame::PairResult { .. }
-            // Consumed while connecting (T163).
-            | Frame::XHostKeyExchange { .. } => {}
+            | Frame::PairResult { .. } => {}
             Frame::XHostPair {
                 ok,
                 pair_id,
                 message,
-                full_control,
-            } => crate::xhost::on_pair(self, ok, pair_id, message, full_control),
+            } => crate::xhost::on_pair(self, ok, pair_id, message),
             Frame::XHostStatus { status } => crate::xhost::on_status(self, status),
             Frame::XHostPeers { peers } => crate::peers::on_peers(self, peers),
             Frame::PermissionDecision { .. } | Frame::Models { .. } => {}

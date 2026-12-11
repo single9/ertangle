@@ -1,7 +1,7 @@
 //! 「連入」 tab of the `:remotes` panel (T165): paired hosts and the operations on them.
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ertangle_protocol::{PeerInfo, Request, XHostConfigOp, XHostPeersOp};
+use ertangle_protocol::{PeerInfo, Request, XHostPeersOp};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use tr::tr;
@@ -81,11 +81,6 @@ pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
                 );
             }
         }
-        KeyCode::Char('f') => {
-            if let Some(peer) = selected {
-                toggle_full_control(app, peer);
-            }
-        }
         KeyCode::Char('x') => inbound.confirm_forget = selected.map(|p| p.host),
         KeyCode::Char('n') => {
             if let Some(peer) = selected.filter(|p| !p.is_web_device()) {
@@ -104,32 +99,11 @@ fn prefill_rename(app: &mut App, host: &str) {
     app.input_cursor = app.input.chars().count();
 }
 
-fn toggle_full_control(app: &mut App, peer: PeerInfo) {
-    if peer.is_web_device() {
-        app.status = tr!("Web 裝置固定擁有完整控制權，要收回請撤銷");
-        return;
-    }
-    if !peer.has_token {
-        app.status = tr!(
-            "主機「{host}」使用共用 token，沒有可調整的控制權",
-            host = peer.host
-        );
-        return;
-    }
-    app.xhost.requests.push(Request::XHostConfig {
-        config_op: XHostConfigOp::SetPeerFullControl {
-            host: peer.host,
-            enabled: !peer.full_control,
-        },
-    });
-    refresh(app);
-}
-
 /// Column headings matching [`peer_row`].
 pub fn peer_header() -> [String; 6] {
     [
         tr!("名稱"),
-        tr!("權限"),
+        tr!("類型"),
         tr!("撤銷"),
         tr!("連線中"),
         tr!("最後出現"),
@@ -141,12 +115,8 @@ pub fn peer_header() -> [String; 6] {
 pub fn peer_row(peer: &PeerInfo, now_ms: u64) -> [String; 6] {
     let access = if peer.is_web_device() {
         tr!("Web 裝置")
-    } else if !peer.has_token {
-        tr!("共用 token")
-    } else if peer.full_control {
-        tr!("完整控制權")
     } else {
-        tr!("僅限轉送")
+        tr!("主機")
     };
     let yes_no = |v: bool| if v { tr!("是") } else { tr!("否") };
     let ago = |at: Option<u64>| {
@@ -250,18 +220,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rows_show_access_revocation_connection_and_ages() {
+    fn rows_show_kind_revocation_connection_and_ages() {
         let peer = PeerInfo {
             host: "laptop".into(),
-            full_control: true,
-            has_token: true,
             connected: true,
             last_seen_ms: Some(1_000),
             ..Default::default()
         };
         let [host, access, revoked, connected, seen, paired] = peer_row(&peer, 61_000);
         assert_eq!(host, "laptop");
-        assert_eq!(access, tr!("完整控制權"));
+        assert_eq!(access, tr!("主機"));
         assert_eq!(revoked, tr!("否"));
         assert_eq!(connected, tr!("是"));
         assert!(seen.contains("1m"), "{seen}");
@@ -271,7 +239,7 @@ mod tests {
             revoked: true,
             ..Default::default()
         };
-        assert_eq!(peer_row(&shared, 0)[1], tr!("共用 token"));
+        assert_eq!(peer_row(&shared, 0)[1], tr!("主機"));
         assert_eq!(peer_table(&[peer, shared], 0).len(), 3);
     }
 }

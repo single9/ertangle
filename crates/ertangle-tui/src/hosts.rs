@@ -168,9 +168,7 @@ impl HostRouter {
     pub fn target_host(&self, req: &Request) -> &str {
         match req {
             // `[cross_host]` settings, trust and pairing are this machine's (T161).
-            Request::XHostPair { .. }
-            | Request::XHostConfig { .. }
-            | Request::XHostTrust { .. } => LOCAL_HOST,
+            Request::XHostPair { .. } | Request::XHostConfig => LOCAL_HOST,
             Request::Prompt { session, .. }
             | Request::Cancel { session }
             | Request::Kill { session }

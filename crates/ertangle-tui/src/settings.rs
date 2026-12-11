@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ertangle_core::AgentKind;
 use ertangle_core::PermissionPolicy;
 use ertangle_daemon::config::{Config, ReviewMode};
-use ertangle_protocol::{Request, XHostConfigOp, XHostStatus};
+use ertangle_protocol::{Request, XHostStatus};
 use tr::tr;
 
 use crate::app::{App, Mode};
@@ -50,12 +50,6 @@ pub(crate) enum Item {
     WebPort,
     ListenAddr,
     ListenAllowPublic,
-    XHostAllowSpawn,
-    XHostMaxPermission,
-    XHostPairFullControl,
-    XHostRequireEncryption,
-    XHostCurrentProject,
-    XHostAllowedProjects,
     XHostPairedHosts,
     KeepAwake,
     SandboxMode,
@@ -64,7 +58,7 @@ pub(crate) enum Item {
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 47] = [
+pub(crate) const ITEMS: [Item; 41] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -100,12 +94,6 @@ pub(crate) const ITEMS: [Item; 47] = [
     Item::WebPort,
     Item::ListenAddr,
     Item::ListenAllowPublic,
-    Item::XHostAllowSpawn,
-    Item::XHostMaxPermission,
-    Item::XHostPairFullControl,
-    Item::XHostRequireEncryption,
-    Item::XHostCurrentProject,
-    Item::XHostAllowedProjects,
     Item::XHostPairedHosts,
     Item::KeepAwake,
     Item::SandboxMode,
@@ -162,8 +150,6 @@ pub(crate) struct Settings {
     global_path: std::path::PathBuf,
     /// `[cross_host]` state from the daemon; `None` until the first `XHostStatus` frame (T161).
     pub xhost: Option<XHostStatus>,
-    /// Project the "current project allowed" row refers to.
-    xhost_project: String,
 }
 
 #[cfg(test)]
@@ -199,7 +185,6 @@ pub(crate) fn open(app: &mut App) {
         preview_theme: None,
         global_path: app.global_config_path.clone(),
         xhost: app.xhost.status.clone(),
-        xhost_project: crate::xhost::current_project(app).display().to_string(),
     };
     let target_agent = s.agent.clone();
     s.fetch_models_for(&target_agent);
@@ -216,7 +201,7 @@ pub(crate) fn open_cross_host(app: &mut App) {
     open(app);
     if let (Some(s), Some(pos)) = (
         app.settings.as_mut(),
-        ITEMS.iter().position(|i| *i == Item::XHostAllowSpawn),
+        ITEMS.iter().position(|i| *i == Item::XHostPairedHosts),
     ) {
         s.cursor = pos;
     }
@@ -316,12 +301,6 @@ impl Item {
             | Item::SandboxMode
             | Item::SandboxNetwork
             | Item::Language
-            | Item::XHostAllowSpawn
-            | Item::XHostMaxPermission
-            | Item::XHostPairFullControl
-            | Item::XHostRequireEncryption
-            | Item::XHostCurrentProject
-            | Item::XHostAllowedProjects
             | Item::XHostPairedHosts
             | Item::Theme => 3,
         }
@@ -342,7 +321,7 @@ impl Item {
             Item::AutoCompact => tr!("上下文"),
             Item::WebCompanion => tr!("Web 版"),
             Item::ListenAddr => tr!("遠端連線"),
-            Item::XHostAllowSpawn => tr!("跨主機"),
+            Item::XHostPairedHosts => tr!("跨主機"),
             Item::KeepAwake => tr!("電源"),
             Item::SandboxMode => tr!("外層沙箱 (OS Sandbox)"),
             Item::Language => tr!("介面"),
@@ -401,12 +380,6 @@ impl Item {
             Item::WebPort => tr!("Web 版連接埠 (Web Port)"),
             Item::ListenAddr => tr!("遠端監聽位址 (Remote Listen)"),
             Item::ListenAllowPublic => tr!("允許公開位址"),
-            Item::XHostAllowSpawn => tr!("允許遠端 spawn"),
-            Item::XHostMaxPermission => tr!("遠端 spawn 權限上限"),
-            Item::XHostPairFullControl => tr!("配對後授予完整控制權"),
-            Item::XHostRequireEncryption => tr!("遠端連線要求加密"),
-            Item::XHostCurrentProject => tr!("目前專案開放給遠端"),
-            Item::XHostAllowedProjects => tr!("允許清單中的專案"),
             Item::XHostPairedHosts => tr!("已配對主機與裝置"),
             Item::KeepAwake => tr!("daemon 執行期間防止系統休眠"),
             Item::SandboxMode => tr!("外層沙箱模式 (OS Sandbox)"),
@@ -494,12 +467,6 @@ impl Item {
                 }
             }
             Item::ListenAllowPublic => on_off(c.listen.allow_public()),
-            Item::XHostAllowSpawn
-            | Item::XHostMaxPermission
-            | Item::XHostPairFullControl
-            | Item::XHostRequireEncryption
-            | Item::XHostCurrentProject
-            | Item::XHostAllowedProjects
             | Item::XHostPairedHosts => self.xhost_current(s),
             Item::KeepAwake => on_off(c.power.keep_awake()),
             Item::SandboxMode => c.sandbox.mode().id().to_string(),
@@ -517,13 +484,7 @@ impl Item {
     fn choices(self, s: &Settings) -> Vec<(String, String)> {
         let pair = |v: &str, l: &str| (v.to_string(), l.to_string());
         let mut out = match self {
-            Item::XHostAllowSpawn
-            | Item::XHostMaxPermission
-            | Item::XHostPairFullControl
-            | Item::XHostRequireEncryption
-            | Item::XHostCurrentProject
-            | Item::XHostAllowedProjects
-            | Item::XHostPairedHosts => return self.xhost_choices(s),
+            Item::XHostPairedHosts => return Vec::new(),
             Item::WorkerOrder1 | Item::WorkerOrder2 | Item::WorkerOrder3 | Item::WorkerOrder4 => {
                 // List only installed agents; any stored uninstalled value is still preserved by the out-of-list logic below.
                 let mut v = vec![pair("", &tr!("未設定"))];
@@ -758,14 +719,8 @@ impl Item {
             Item::WebCompanion => tr!("啟用或切換 Web UI 監聽位址 (localhost / tailscale / 0.0.0.0)，可立即套用。"),
             Item::WebPort => tr!("Web UI HTTP/WebSocket 服務監聽的連接埠 (預設 7421)。"),
             Item::ListenAddr => tr!("daemon 開放遠端 TCP 連線的位址 (預設連接埠 7420，需 token)。重新啟動 daemon 後生效。"),
-            Item::XHostAllowSpawn => tr!("允許已配對主機在允許清單中的專案直接建立 session；關閉時每次詢問。"),
-            Item::XHostMaxPermission => tr!("遠端建立的 session 最高可用的權限；bypass 一律禁止。"),
-            Item::XHostCurrentProject => tr!("將目前專案加入或移出跨主機允許清單。"),
-            Item::XHostAllowedProjects => tr!("按 Enter 選取要從允許清單移除的專案。"),
             Item::XHostPairedHosts => tr!("按 Enter 開啟 :remotes 的「連入」分頁，管理已配對的主機與 Web / 手機裝置。"),
-            Item::XHostPairFullControl => tr!("配對成功的主機可從 TUI 完整遙控本機。"),
-            Item::XHostRequireEncryption => tr!("拒絕未加密的遠端連線 (入站與出站)；舊版 ertangle 將無法連線。"),
-            Item::ListenAllowPublic => tr!("允許綁定非 loopback、非 Tailscale 的位址。開啟「遠端連線要求加密」時連線以 Noise 加密，但連接埠會暴露在該網路上，建議只用於私有網路。"),
+            Item::ListenAllowPublic => tr!("允許綁定非 loopback、非 Tailscale 的位址。連線以 Noise 加密，但連接埠會暴露在該網路上，建議只用於私有網路。"),
             Item::KeepAwake => tr!("有執行中 session 時防止系統進入休眠，確保長任務不中斷。"),
             Item::SandboxMode => tr!(
                 "統一以 OS 沙箱 (Linux bwrap / macOS sandbox-exec) 包裝所有 agent，遮蔽 ~/.ssh 等敏感目錄；僅限全域設定，本機狀態：{status}。",
@@ -795,10 +750,6 @@ impl Item {
                 | Item::SharedCargoTarget
                 | Item::KeepAwake
                 | Item::ListenAllowPublic
-                | Item::XHostAllowSpawn
-                | Item::XHostPairFullControl
-                | Item::XHostRequireEncryption
-                | Item::XHostCurrentProject
                 | Item::SandboxNetwork
         )
     }
@@ -815,12 +766,6 @@ impl Item {
                 | Item::ListenAddr
                 | Item::ListenAllowPublic
                 | Item::KeepAwake
-                | Item::XHostAllowSpawn
-                | Item::XHostMaxPermission
-                | Item::XHostPairFullControl
-                | Item::XHostRequireEncryption
-                | Item::XHostCurrentProject
-                | Item::XHostAllowedProjects
                 | Item::XHostPairedHosts
                 | Item::SandboxMode
                 | Item::SandboxNetwork
@@ -879,12 +824,6 @@ impl Item {
             | Item::SandboxMode
             | Item::SandboxNetwork
             | Item::Language
-            | Item::XHostAllowSpawn
-            | Item::XHostMaxPermission
-            | Item::XHostPairFullControl
-            | Item::XHostRequireEncryption
-            | Item::XHostCurrentProject
-            | Item::XHostAllowedProjects
             | Item::XHostPairedHosts
             | Item::Theme => false,
         }
@@ -931,12 +870,6 @@ impl Item {
             | Item::WebPort
             | Item::ListenAddr
             | Item::KeepAwake
-            | Item::XHostAllowSpawn
-            | Item::XHostMaxPermission
-            | Item::XHostPairFullControl
-            | Item::XHostRequireEncryption
-            | Item::XHostCurrentProject
-            | Item::XHostAllowedProjects
             | Item::XHostPairedHosts => {
                 return None;
             }
@@ -946,126 +879,24 @@ impl Item {
 }
 
 impl Item {
-    /// Rows whose values live in the daemon's `[cross_host]` state (T161).
+    /// Rows whose values live in the daemon's cross-host state.
     fn is_xhost(self) -> bool {
-        matches!(
-            self,
-            Item::XHostAllowSpawn
-                | Item::XHostMaxPermission
-                | Item::XHostPairFullControl
-                | Item::XHostRequireEncryption
-                | Item::XHostCurrentProject
-                | Item::XHostAllowedProjects
-                | Item::XHostPairedHosts
-        )
-    }
-
-    /// Rows whose picker removes the chosen entry; never changed by Left/Right.
-    fn is_removal_list(self) -> bool {
-        self == Item::XHostAllowedProjects
+        self == Item::XHostPairedHosts
     }
 
     fn xhost_current(self, s: &Settings) -> String {
         let Some(status) = s.xhost.as_ref() else {
             return tr!("載入中…");
         };
-        let summary = |v: &[String]| {
-            if v.is_empty() {
-                tr!("(無)")
-            } else {
-                format!("{}: {}", v.len(), v.join(", "))
-            }
-        };
-        match self {
-            Item::XHostAllowSpawn => on_off(status.allow_spawn),
-            Item::XHostMaxPermission => status.max_spawn_permission.id().to_string(),
-            Item::XHostPairFullControl => on_off(status.pair_full_control),
-            Item::XHostRequireEncryption => on_off(status.require_encryption),
-            Item::XHostCurrentProject => on_off(project_is_allowed(status, &s.xhost_project)),
-            Item::XHostAllowedProjects => summary(&status.allow_projects),
-            Item::XHostPairedHosts => {
-                let entries: Vec<String> = status
-                    .peers
-                    .iter()
-                    .map(|p| p.host.clone())
-                    .chain(
-                        status
-                            .web_devices
-                            .iter()
-                            .map(|d| tr!("{device} (Web)", device = d)),
-                    )
-                    .collect();
-                summary(&entries)
-            }
-            _ => String::new(),
+        if status.web_devices.is_empty() {
+            return tr!("(無)");
         }
-    }
-
-    fn xhost_choices(self, s: &Settings) -> Vec<(String, String)> {
-        let pair = |v: &str, l: String| (v.to_string(), l);
-        let removals = |v: &[String]| {
-            v.iter()
-                .map(|e| (e.clone(), tr!("移除 {entry}", entry = e)))
-                .collect()
-        };
-        let Some(status) = s.xhost.as_ref() else {
-            return Vec::new();
-        };
-        match self {
-            Item::XHostAllowSpawn
-            | Item::XHostPairFullControl
-            | Item::XHostRequireEncryption
-            | Item::XHostCurrentProject => {
-                vec![pair("on", tr!("開")), pair("off", tr!("關"))]
-            }
-            Item::XHostMaxPermission => vec![
-                pair("ask", tr!("ask：每個動作都問")),
-                pair("auto", tr!("auto：自動核准一般動作")),
-            ],
-            Item::XHostAllowedProjects => removals(&status.allow_projects),
-            _ => Vec::new(),
-        }
-    }
-}
-
-fn project_is_allowed(status: &XHostStatus, project: &str) -> bool {
-    let norm = |p: &str| p.trim_end_matches('/').to_string();
-    let want = norm(project);
-    status.allow_projects.iter().any(|p| norm(p) == want)
-}
-
-/// Requests that apply `value` to a cross-host row.
-fn xhost_requests(item: Item, s: &Settings, value: &str) -> Vec<Request> {
-    let config = |config_op| Request::XHostConfig { config_op };
-    let project = || s.xhost_project.clone();
-    match item {
-        Item::XHostAllowSpawn => vec![config(XHostConfigOp::SetAllowSpawn {
-            enabled: value == "on",
-        })],
-        Item::XHostMaxPermission => {
-            let permission = if value == "ask" {
-                PermissionPolicy::Ask
-            } else {
-                PermissionPolicy::Auto
-            };
-            vec![config(XHostConfigOp::SetMaxSpawnPermission { permission })]
-        }
-        Item::XHostCurrentProject if value == "on" => {
-            vec![config(XHostConfigOp::AllowProject { path: project() })]
-        }
-        Item::XHostCurrentProject => {
-            vec![config(XHostConfigOp::DenyProject { path: project() })]
-        }
-        Item::XHostAllowedProjects => vec![config(XHostConfigOp::DenyProject {
-            path: value.to_string(),
-        })],
-        Item::XHostPairFullControl => vec![config(XHostConfigOp::SetPairFullControl {
-            enabled: value == "on",
-        })],
-        Item::XHostRequireEncryption => vec![config(XHostConfigOp::SetRequireEncryption {
-            enabled: value == "on",
-        })],
-        _ => Vec::new(),
+        let devices: Vec<String> = status
+            .web_devices
+            .iter()
+            .map(|d| tr!("{device} (Web)", device = d))
+            .collect();
+        format!("{}: {}", devices.len(), devices.join(", "))
     }
 }
 
@@ -1165,7 +996,7 @@ fn cycle(app: &mut App, writer: Option<&mut HostRouter>, dir: isize) {
             return;
         };
         let choices = item.choices(s);
-        if choices.is_empty() || item.is_removal_list() {
+        if choices.is_empty() {
             return;
         }
         let cur = item.current(s);
@@ -1244,22 +1075,6 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         return;
     };
     if item.is_xhost() {
-        let requests = app
-            .settings
-            .as_ref()
-            .map(|s| xhost_requests(item, s, &value))
-            .unwrap_or_default();
-        let Some(writer) = writer else {
-            app.status = tr!("尚未連線 daemon");
-            return;
-        };
-        for req in requests {
-            if let Err(e) = writer.send(&req) {
-                app.status = tr!("寫入設定失敗：{e}", e = e);
-                return;
-            }
-        }
-        app.status = tr!("已送出跨主機設定變更");
         return;
     }
     if item == Item::Theme {
@@ -1469,12 +1284,6 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::MergeStrategy => (&["git"], "merge_strategy"),
         Item::ListenAllowPublic => (&["listen"], "allow_public"),
         Item::WebCompanion | Item::WebPort | Item::ListenAddr | Item::KeepAwake => return,
-        Item::XHostAllowSpawn
-        | Item::XHostMaxPermission
-        | Item::XHostPairFullControl
-        | Item::XHostRequireEncryption
-        | Item::XHostCurrentProject
-        | Item::XHostAllowedProjects
         | Item::XHostPairedHosts => return,
         Item::SandboxMode => (&["sandbox"], "mode"),
         Item::SandboxNetwork => (&["sandbox"], "allow_network"),
