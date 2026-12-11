@@ -38,6 +38,7 @@ Logical projects are resolved per session root by consulting `[cross_host.projec
 - With a single project selected, sessions render as a flat list (no duplicate project header).
 - With all projects selected, sessions are grouped by logical project across the matching hosts, and remote sessions carry a right-aligned cyan `@host` tag.
 - A worker spawned on another host (`project@host`, `@host`, scratch) is listed under the local session that spawned it and follows that parent's project scope. While its host is not connected, a dimmed `label@host` row stands in: its contents cannot be viewed, but it can still be killed.
+- The other direction (a session another host spawned on this one): while live it is listed whatever the project scope is, tagged with the spawner's `@host` unless the row already carries an `@host` tag.
 - Offline or empty hosts are omitted from the left list; they remain visible in the Header, `:remotes`, and Host Tree mode.
 - `Ended (N)` honours the same `(project × host)` scope.
 

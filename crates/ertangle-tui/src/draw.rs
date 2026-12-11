@@ -2693,6 +2693,8 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
             let nested_remote = app.is_nested_remote(host_name, &s.id);
             if !placeholder && (nested_remote || show_remote_host_badge && host_name != "local") {
                 right.push((format!("@{host_name}"), theme.accent));
+            } else if let Some(from) = s.remote_parent.as_ref().filter(|_| !nested_remote) {
+                right.push((format!("@{}", from.host), theme.muted));
             }
             let right_w: usize = right
                 .iter()

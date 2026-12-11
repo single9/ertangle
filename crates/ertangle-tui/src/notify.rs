@@ -132,7 +132,10 @@ pub(crate) fn notices_for(before: &State, record: &Record, ctx: &NotifyCtx) -> V
     let Some(s) = before.sessions.get(session) else {
         return Vec::new();
     };
-    if ctx.scope_here && s.project_root() != ctx.home_project {
+    if ctx.scope_here
+        && s.project_root() != ctx.home_project
+        && !crate::app::spawned_from_another_host(s)
+    {
         return Vec::new();
     }
     if ctx.focused && ctx.selected == Some(session.as_str()) {

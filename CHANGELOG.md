@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### 🚀 Features
 
 
+- *(tui)* Live sessions that another host spawned here are always listed, whatever the project scope, and tagged with the spawner's `@host`
 - *(tui)* Workers spawned on another host are nested under the session that spawned them, with a dimmed read-only row while that host is not connected
 - *(xhost,cli,mcp)* Scratch sessions: `--scratch` / `scratch@host` runs an agent in a throwaway directory without a project and removes it on kill, rm or after `scratch_ttl_hours` (T180)
 - *(xhost)* Remote spawn no longer assumes a similarly named project: the receiving user is asked, and a missing project can be cloned from the sender's git remote after approval (`[cross_host].clone_dir`) (T179)

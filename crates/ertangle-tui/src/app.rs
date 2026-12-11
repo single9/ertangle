@@ -423,6 +423,12 @@ pub(crate) struct GridCellCache {
 /// short enough that a deliberate answer is not noticeably delayed.
 pub(crate) const QUESTION_ARM_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
 
+/// A live session that another host spawned here. It is always listed: its project (often a
+/// scratch directory) is rarely the one being viewed, yet it runs on this machine.
+pub(crate) fn spawned_from_another_host(s: &ertangle_core::Session) -> bool {
+    s.status.is_live() && s.remote_parent.is_some()
+}
+
 pub(crate) struct App {
     /// Active semantic color theme (T159).
     pub(crate) theme: crate::theme::Theme,
@@ -939,7 +945,8 @@ impl App {
             // A nested cross-host worker is listed in its parent's group, not its own.
             let row = (host.clone(), session.to_string());
             let (host, root) = self.tree_root_project(&row).unwrap_or((host, root));
-            if adjust_scope && self.scope_here && !self.is_in_scope(&host, &root) {
+            let listed = self.is_listed_outside_scope(&row.0, session);
+            if adjust_scope && self.scope_here && !listed && !self.is_in_scope(&host, &root) {
                 self.scope_here = false;
                 self.project_scope = None;
             }
@@ -1016,6 +1023,13 @@ impl App {
         } else {
             root == self.home_project
         }
+    }
+
+    /// Whether the session on `host` is listed whatever the project scope is.
+    fn is_listed_outside_scope(&self, host: &str, id: &str) -> bool {
+        self.state_for_host(host)
+            .and_then(|st| st.sessions.get(id))
+            .is_some_and(spawned_from_another_host)
     }
 
     pub(crate) fn has_multiple_hosts(&self) -> bool {
@@ -1130,8 +1144,9 @@ impl App {
                     .into_iter()
                     .filter(|s| {
                         s.status.is_live()
-                            && self.resolve_logical_project(host_name, s.project_root())
-                                == *target_proj
+                            && (spawned_from_another_host(s)
+                                || self.resolve_logical_project(host_name, s.project_root())
+                                    == *target_proj)
                     })
                     .collect();
                 if matching.is_empty() {
@@ -1972,11 +1987,12 @@ impl App {
         let mut v: Vec<&ertangle_core::Session> = state
             .sessions_sorted()
             .into_iter()
-            .filter(|s| !scope_here || s.project_root() == home_project)
+            .filter(|s| {
+                !scope_here || s.project_root() == home_project || spawned_from_another_host(s)
+            })
             .collect();
-        if !scope_here {
-            v.sort_by_key(|s| (s.project_root() != home_project, s.project_root()));
-        }
+        // Home project first, also for scoped lists that admit other hosts' workers.
+        v.sort_by_key(|s| (s.project_root() != home_project, s.project_root()));
         let (live, ended): (Vec<_>, Vec<_>) = v.into_iter().partition(|s| s.status.is_live());
         (Self::tree_order(&live), Self::tree_order(&ended))
     }
@@ -2585,6 +2601,7 @@ impl App {
         };
         self.collapsed_hosts.remove(&target_host);
         let mut cross_project = false;
+        let listed = self.is_listed_outside_scope(&target_host, &target_session);
         if let Some(root) = self
             .state_for_host(&target_host)
             .and_then(|s| s.sessions.get(&target_session))
@@ -2598,6 +2615,7 @@ impl App {
             self.collapsed_logical_projects.remove(&logical);
             if self.has_multiple_hosts() {
                 if self.sidebar_mode == SidebarMode::Scope
+                    && !listed
                     && self
                         .effective_project_scope()
                         .as_ref()
@@ -2607,7 +2625,11 @@ impl App {
                     self.scope_here = false;
                     cross_project = true;
                 }
-            } else if target_host == "local" && self.scope_here && root != self.home_project {
+            } else if target_host == "local"
+                && self.scope_here
+                && !listed
+                && root != self.home_project
+            {
                 // Pending items in other projects are hidden by the project scope; widen it so `w` still works.
                 self.scope_here = false;
                 self.project_scope = None;

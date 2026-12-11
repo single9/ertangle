@@ -13501,3 +13501,82 @@ fn state_from_an_older_daemon_has_no_remote_workers() {
     let state: ertangle_core::State = serde_json::from_value(json).expect("deserialize");
     assert!(state.remote_workers.is_empty());
 }
+
+fn from_other_host(mut s: Session) -> Session {
+    s.remote_parent = Some(ertangle_core::RemoteParent {
+        host: "laptop".into(),
+        session: "ses_boss".into(),
+        label: "boss".into(),
+        project: "/home/u/app".into(),
+    });
+    s
+}
+
+fn other_project_session(id: &str, status: SessionStatus) -> Session {
+    make_scoped_session(id, id, "/state/scratch/x", status, None, 300)
+}
+
+#[test]
+fn scope_here_lists_live_sessions_spawned_from_another_host() {
+    let mut app = test_app();
+    app.home_project = "/work/app".into();
+    app.scope_here = true;
+    for s in [
+        make_scoped_session(
+            "ses_home",
+            "home",
+            "/work/app",
+            SessionStatus::Idle,
+            None,
+            900,
+        ),
+        from_other_host(other_project_session("ses_spawned", SessionStatus::Idle)),
+        other_project_session("ses_other", SessionStatus::Idle),
+    ] {
+        app.state.sessions.insert(s.id.clone(), s);
+    }
+    app.hosts.get_mut("local").expect("local host").state = app.state.clone();
+
+    let ids: Vec<String> = app
+        .visible_sessions()
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect();
+    assert_eq!(ids, ["ses_home", "ses_spawned"]);
+    let (_, text) = render_size(&mut app, 160, 40);
+    assert!(text.contains("@laptop"), "{text}");
+}
+
+#[test]
+fn scope_here_hides_ended_sessions_spawned_from_another_host() {
+    let mut app = test_app();
+    app.home_project = "/work/app".into();
+    app.scope_here = true;
+    let s = from_other_host(other_project_session("ses_spawned", SessionStatus::Exited));
+    app.state.sessions.insert(s.id.clone(), s);
+    app.hosts.get_mut("local").expect("local host").state = app.state.clone();
+
+    assert!(app.visible_sessions_with(true).is_empty());
+    assert_eq!(app.ended_count(), 0);
+}
+
+#[test]
+fn multi_host_scope_lists_sessions_spawned_from_another_host() {
+    let mut app = two_host_app();
+    let remote = app.hosts.get_mut("remote_box").expect("remote host");
+    for s in [
+        from_other_host(other_project_session("ses_spawned", SessionStatus::Idle)),
+        from_other_host(other_project_session("ses_done", SessionStatus::Exited)),
+        other_project_session("ses_other", SessionStatus::Idle),
+    ] {
+        remote.state.sessions.insert(s.id.clone(), s);
+    }
+
+    assert_eq!(
+        app.visible_sessions_with(true),
+        vec![
+            row("local", "ses_local_1"),
+            row("remote_box", "ses_spawned")
+        ]
+    );
+}
