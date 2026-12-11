@@ -3511,6 +3511,80 @@ fn offline_host_header_shows_last_error_on_hover() {
     );
 }
 
+#[test]
+fn scope_mode_spawn_ignores_cursor_host_and_prefers_local() {
+    let mut app = two_host_app();
+    app.scope_here = false;
+    app.sidebar_focus = None;
+    app.selected = app
+        .visible_sessions()
+        .iter()
+        .position(|(h, _)| h == "remote_box")
+        .unwrap();
+    assert_eq!(app.resolve_spawn_target(), ("local".to_string(), None));
+}
+
+#[test]
+fn ctrl_o_cycles_spawn_host_and_cwd() {
+    let mut app = two_host_app();
+    let (mut w, _peer) = pair_writer();
+    let map: std::collections::BTreeMap<String, String> = [
+        ("local".to_string(), "/work/app".to_string()),
+        ("remote_box".to_string(), "/srv/app".to_string()),
+    ]
+    .into();
+    app.state.project_map.insert("app".into(), map.clone());
+    app.hosts
+        .get_mut("local")
+        .unwrap()
+        .state
+        .project_map
+        .insert("app".into(), map);
+    let mut offline = crate::app::HostData::new("aaa_off");
+    offline.status = crate::hosts::HostStatus::Disconnected;
+    app.hosts.insert("aaa_off".into(), offline);
+
+    crate::menu::start_spawn_picker(&mut app);
+    app.picker = None;
+    app.mode = Mode::Spawn;
+    assert_eq!(app.spawn_host.as_deref(), Some("local"));
+    let ctrl_o = KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL);
+    handle_key(&mut app, &mut w, ctrl_o).unwrap();
+    assert_eq!(app.spawn_host.as_deref(), Some("remote_box"));
+    assert_eq!(app.spawn_cwd.as_deref(), Some("/srv/app"));
+    assert!(app.status.contains("remote_box"), "{}", app.status);
+    handle_key(&mut app, &mut w, ctrl_o).unwrap();
+    assert_eq!(app.spawn_host.as_deref(), Some("local"));
+    assert_eq!(app.spawn_cwd.as_deref(), Some("/work/app"));
+}
+
+#[test]
+fn spawn_title_drops_hints_then_cwd_to_fit_width() {
+    use unicode_width::UnicodeWidthStr;
+    let mut app = two_host_app();
+    app.spawn_host = Some("local".into());
+    app.spawn_cwd = Some("/work/some_project".into());
+    app.spawn_target = Some((AgentKind::ClaudeCode, Some("opus".into())));
+
+    let wide = crate::draw::spawn_title(&app, 200);
+    assert!(
+        wide.contains("some_project") && wide.contains("Ctrl-O"),
+        "{wide}"
+    );
+    let narrow = crate::draw::spawn_title(&app, 58);
+    assert!(narrow.width() <= 58, "{narrow}");
+    assert!(
+        narrow.contains("@local") && !narrow.contains("Ctrl-"),
+        "{narrow}"
+    );
+    let tiny = crate::draw::spawn_title(&app, 5);
+    assert!(!tiny.contains("some_project"), "{tiny}");
+    app.mode = Mode::Spawn;
+    for w in [1, 10, 60, 200] {
+        render_size(&mut app, w, 20);
+    }
+}
+
 fn read_spawn(reader: &mut impl std::io::BufRead) -> ertangle_protocol::SpawnRequest {
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
@@ -3544,7 +3618,7 @@ fn remote_spawn_never_sends_local_home_project_as_cwd() {
     );
     crate::menu::start_spawn_picker(&mut app);
     assert_eq!(app.spawn_host.as_deref(), Some("remote_box"));
-    let title = crate::draw::spawn_host_prefix(&app);
+    let title = crate::draw::spawn_title(&app, 200);
     assert!(title.contains("@remote_box"), "{title}");
     crate::commands::submit_spawn(&mut app, &mut router, "claude hi").unwrap();
     let spawn = read_spawn(&mut reader);

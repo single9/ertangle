@@ -4490,8 +4490,20 @@ msgid "遠端預設目錄"
 msgstr "remote default dir"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " @{host} · cwd={cwd} (--cwd 可改) ·"
-msgstr " @{host} · cwd={cwd} (--cwd to change) ·"
+msgid "權限={permission}"
+msgstr "perm={permission}"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "spawn：<agent[:model]> <prompt>"
+msgstr "spawn: <agent[:model]> <prompt>"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "Ctrl-O 主機"
+msgstr "Ctrl-O host"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort"
+msgstr "Ctrl-T worktree · Ctrl-R role · Shift-Tab perm · Ctrl-F effort"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " 請先按 {keys} 才能輸入 "
@@ -4528,14 +4540,6 @@ msgstr " prompt (@ attach · Enter send · Alt-Enter queue) "
 #: crates/ertangle-tui/src/draw.rs
 msgid " prompt (排隊 {n} 則 · Alt-Enter 再排) "
 msgstr " prompt ({n} queued · Alt-Enter to queue more) "
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " spawn → {target} · role={role} · worktree={worktree} · 權限={permission} · Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort "
-msgstr " spawn → {target} · role={role} · worktree={worktree} · perm={permission} · Ctrl-T worktree · Ctrl-R role · Shift-Tab perm · Ctrl-F effort "
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " spawn：<agent[:model]> <prompt> · Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort "
-msgstr " spawn: <agent[:model]> <prompt> · Ctrl-T worktree · Ctrl-R role · Shift-Tab perm · Ctrl-F effort "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " 選單 "
@@ -4720,6 +4724,10 @@ msgstr "Drag a file"
 #: crates/ertangle-tui/src/help.rs
 msgid "把檔案拖進終端機會自動轉成 @路徑"
 msgstr "Dropping a file into the terminal turns it into @path"
+
+#: crates/ertangle-tui/src/help.rs
+msgid "(spawn 時)切換目標主機 (多主機)"
+msgstr "(when spawning) cycle the target host (multi-host)"
 
 #: crates/ertangle-tui/src/help.rs
 msgid "(spawn 時)切換是否使用獨立 git worktree"
@@ -5072,6 +5080,10 @@ msgstr "Transcript: at the beginning"
 #: crates/ertangle-tui/src/input.rs
 msgid "worktree = {state}"
 msgstr "worktree = {state}"
+
+#: crates/ertangle-tui/src/input.rs
+msgid "目標主機 = {host}"
+msgstr "target host = {host}"
 
 #: crates/ertangle-tui/src/input.rs
 msgid "effort = {effort}"
@@ -6630,6 +6642,15 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid " @{host} · cwd={cwd} (--cwd 可改) ·"
+#~ msgstr " @{host} · cwd={cwd} (--cwd to change) ·"
+
+#~ msgid " spawn → {target} · role={role} · worktree={worktree} · 權限={permission} · Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort "
+#~ msgstr " spawn → {target} · role={role} · worktree={worktree} · perm={permission} · Ctrl-T worktree · Ctrl-R role · Shift-Tab perm · Ctrl-F effort "
+
+#~ msgid " spawn：<agent[:model]> <prompt> · Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort "
+#~ msgstr " spawn: <agent[:model]> <prompt> · Ctrl-T worktree · Ctrl-R role · Shift-Tab perm · Ctrl-F effort "
 
 #~ msgid "已套用主題 {name} (未寫入設定，找不到 config.toml)"
 #~ msgstr "Applied theme {name} (not saved: config.toml not found)"

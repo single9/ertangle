@@ -4019,24 +4019,88 @@ fn draw_right_flow_and_bus(f: &mut TuiFrame, area: Rect, app: &App) {
     }
 }
 
-/// Target host and working directory of the pending spawn, shown in the spawn input title
-/// whenever more than one host is connected (empty otherwise, keeping single-host UI unchanged).
-pub(crate) fn spawn_host_prefix(app: &App) -> String {
-    if !app.has_multiple_hosts() {
-        return String::new();
+/// Title of the spawn input box, fitted to `max_width` display columns. Key hints are dropped
+/// first, then the cwd; whatever still overflows is clipped by the border widget.
+pub(crate) fn spawn_title(app: &App, max_width: usize) -> String {
+    use unicode_width::UnicodeWidthStr;
+    let multi = app.has_multiple_hosts();
+    let mut head = Vec::new();
+    let mut cwd = None;
+    if multi {
+        let host = app
+            .spawn_host
+            .clone()
+            .unwrap_or_else(|| app.selected_host());
+        cwd = Some(
+            app.spawn_cwd
+                .clone()
+                .or_else(|| app.spawn_cwd_for(&host))
+                .map_or_else(|| tr!("遠端預設目錄"), |path| last_component(&path)),
+        );
+        head.push(format!("@{host}"));
     }
-    let host = app
-        .spawn_host
-        .clone()
-        .unwrap_or_else(|| app.selected_host());
-    let cwd = app
-        .spawn_cwd_for(&host)
-        .unwrap_or_else(|| tr!("遠端預設目錄"));
-    tr!(
-        " @{host} · cwd={cwd} (--cwd 可改) ·",
-        host = host,
-        cwd = cwd
-    )
+    let body = match &app.spawn_target {
+        Some((kind, model)) => {
+            let target = format!(
+                "{}{}{}",
+                kind.id(),
+                model
+                    .as_deref()
+                    .map(|m| format!(":{m}"))
+                    .unwrap_or_default(),
+                app.spawn_effort
+                    .as_deref()
+                    .map(|e| format!(" effort={e}"))
+                    .unwrap_or_default(),
+            );
+            vec![
+                if multi {
+                    target
+                } else {
+                    format!("spawn → {target}")
+                },
+                app.spawn_role.id().to_string(),
+                format!("wt={}", if app.spawn_worktree { "on" } else { "off" }),
+                tr!(
+                    "權限={permission}",
+                    permission = app
+                        .spawn_permission
+                        .map_or_else(|| tr!("預設"), |p| p.id().to_string())
+                ),
+            ]
+        }
+        None => vec![tr!("spawn：<agent[:model]> <prompt>")],
+    };
+    let mut hints = Vec::new();
+    if multi {
+        hints.push(tr!("Ctrl-O 主機"));
+    }
+    hints.push(tr!(
+        "Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort"
+    ));
+
+    let join = |cwd: Option<&String>, hints: &[String]| {
+        let parts: Vec<&str> = head
+            .iter()
+            .chain(cwd)
+            .chain(&body)
+            .chain(hints)
+            .map(String::as_str)
+            .collect();
+        format!(" {} ", parts.join(" · "))
+    };
+    let fits = |title: &String| title.width() <= max_width;
+    Some(join(cwd.as_ref(), &hints))
+        .filter(fits)
+        .or_else(|| Some(join(cwd.as_ref(), &[])).filter(fits))
+        .unwrap_or_else(|| join(None, &[]))
+}
+
+/// Last path component, or the whole string when there is none (e.g. `/`).
+fn last_component(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
 pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
@@ -4061,29 +4125,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
             0 => tr!(" prompt (@ 附檔 · Enter 送出 · Alt-Enter 排隊) "),
             n => tr!(" prompt (排隊 {n} 則 · Alt-Enter 再排) ", n = n),
         },
-        Mode::Spawn => format!("{}{}", spawn_host_prefix(app), match &app.spawn_target {
-            Some((kind, model)) => tr!(
-                " spawn → {target} · role={role} · worktree={worktree} · 權限={permission} · Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort ",
-                target = format!(
-                    "{}{}{}",
-                    kind.id(),
-                    model
-                        .as_deref()
-                        .map(|m| format!(":{m}"))
-                        .unwrap_or_default(),
-                    app.spawn_effort
-                        .as_deref()
-                        .map(|e| format!(" effort={e}"))
-                        .unwrap_or_default(),
-                ),
-                role = app.spawn_role.id(),
-                worktree = if app.spawn_worktree { "on" } else { "off" },
-                permission = app
-                    .spawn_permission
-                    .map_or_else(|| tr!("預設"), |p| p.id().to_string()),
-            ),
-            None => tr!(" spawn：<agent[:model]> <prompt> · Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort "),
-        }),
+        Mode::Spawn => spawn_title(app, usize::from(area.width.saturating_sub(2))),
         Mode::Menu => tr!(" 選單 "),
         Mode::Pick => tr!(" 選擇 (Enter 確認 · Esc 取消) "),
         Mode::Message => tr!(" message → 選取的 session "),

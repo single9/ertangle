@@ -1616,24 +1616,46 @@ impl App {
             };
         }
 
-        // Scope mode
+        // Scope mode: the cursor's session host is deliberately ignored, so `n` prefers local.
         let scope = self.effective_project_scope();
-        let target_host = if let Some(ref hf) = self.host_filter {
-            hf.clone()
-        } else if self.sidebar_focus.is_none() {
-            if let Some((h, _)) = self.visible_sessions().get(self.selected) {
-                h.clone()
-            } else {
-                self.default_host_for_scope(scope.as_deref())
-            }
-        } else {
-            self.default_host_for_scope(scope.as_deref())
-        };
+        let target_host = self
+            .host_filter
+            .clone()
+            .unwrap_or_else(|| self.default_host_for_scope(scope.as_deref()));
 
         let target_cwd = scope
             .as_deref()
             .and_then(|logical| self.cwd_for_logical_on_host(logical, &target_host));
         (target_host, target_cwd)
+    }
+
+    /// Move the pending spawn to the next connected host (`"local"` first, then by name) and
+    /// remap its cwd. Returns the new host, or `None` in single-host mode.
+    pub(crate) fn cycle_spawn_host(&mut self) -> Option<String> {
+        if !self.has_multiple_hosts() {
+            return None;
+        }
+        let connected: Vec<&String> = self
+            .multi_host_hosts_ordered_all()
+            .into_iter()
+            .filter(|(_, _, data)| data.status == crate::hosts::HostStatus::Connected)
+            .map(|(_, name, _)| name)
+            .collect();
+        let current = self
+            .spawn_host
+            .clone()
+            .unwrap_or_else(|| self.selected_host());
+        let next = connected
+            .iter()
+            .position(|name| **name == current)
+            .and_then(|i| connected.get(i + 1))
+            .or_else(|| connected.first())
+            .map(|name| (*name).clone())?;
+        self.spawn_cwd = self
+            .effective_project_scope()
+            .and_then(|logical| self.cwd_for_logical_on_host(&logical, &next));
+        self.spawn_host = Some(next.clone());
+        Some(next)
     }
 
     fn default_host_for_scope(&self, scope: Option<&str>) -> String {

@@ -4464,7 +4464,19 @@ msgid "遠端預設目錄"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " @{host} · cwd={cwd} (--cwd 可改) ·"
+msgid "權限={permission}"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "spawn：<agent[:model]> <prompt>"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "Ctrl-O 主機"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -4501,14 +4513,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " prompt (排隊 {n} 則 · Alt-Enter 再排) "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " spawn → {target} · role={role} · worktree={worktree} · 權限={permission} · Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " spawn：<agent[:model]> <prompt> · Ctrl-T worktree · Ctrl-R role · Shift-Tab 權限 · Ctrl-F effort "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -4693,6 +4697,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
 msgid "把檔案拖進終端機會自動轉成 @路徑"
+msgstr ""
+
+#: crates/ertangle-tui/src/help.rs
+msgid "(spawn 時)切換目標主機 (多主機)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -5045,6 +5053,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/input.rs
 msgid "worktree = {state}"
+msgstr ""
+
+#: crates/ertangle-tui/src/input.rs
+msgid "目標主機 = {host}"
 msgstr ""
 
 #: crates/ertangle-tui/src/input.rs

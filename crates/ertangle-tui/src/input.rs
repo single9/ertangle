@@ -585,6 +585,15 @@ pub(crate) fn handle_input_mode(
                 state = if app.spawn_worktree { "on" } else { "off" }
             );
         }
+        KeyCode::Char('o')
+            if key.modifiers.contains(KeyModifiers::CONTROL) && app.mode == Mode::Spawn =>
+        {
+            if let Some(host) = app.cycle_spawn_host() {
+                // A bypass confirmation was given for the previous host.
+                app.spawn_bypass_armed = false;
+                app.status = tr!("目標主機 = {host}", host = host);
+            }
+        }
         KeyCode::BackTab if app.mode == Mode::Spawn => {
             cycle_spawn_permission(app);
         }
