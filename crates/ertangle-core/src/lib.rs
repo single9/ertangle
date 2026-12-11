@@ -2736,10 +2736,42 @@ pub fn format_remaining(ms: u64) -> String {
     }
 }
 
+/// Whether `model` is a third-party model (`claude-*` / `gpt-*`), which Antigravity meters in
+/// its separate `3p-*` quota windows.
+pub fn is_third_party_model(model: Option<&str>) -> bool {
+    model.is_some_and(|m| {
+        let m = m.to_ascii_lowercase();
+        m.starts_with("claude-") || m.starts_with("gpt-")
+    })
+}
+
 impl Quota {
-    fn is_inactive_window(&self, window: &QuotaWindow) -> bool {
-        // Antigravity 3p windows cover third-party models only and must not drive agent-level quota decisions.
-        self.agent == "antigravity" && window.name.starts_with("3p-")
+    /// Whether this quota meters third-party models separately (Antigravity reporting `3p-*` windows).
+    pub fn splits_by_model_family(&self) -> bool {
+        self.agent == "antigravity" && self.windows.iter().any(|w| w.name.starts_with("3p-"))
+    }
+
+    /// Whether `model` is governed by the `3p-*` windows. Without such windows, every model
+    /// is governed by the primary ones.
+    pub fn uses_third_party_windows(&self, model: Option<&str>) -> bool {
+        self.splits_by_model_family() && is_third_party_model(model)
+    }
+
+    fn is_inactive_window(&self, window: &QuotaWindow, model: Option<&str>) -> bool {
+        self.agent == "antigravity"
+            && window.name.starts_with("3p-") != self.uses_third_party_windows(model)
+    }
+
+    /// Windows that govern `model` and have not reset yet at `now_ms`.
+    pub fn live_windows_for<'a>(
+        &'a self,
+        model: Option<&'a str>,
+        now_ms: u64,
+    ) -> impl Iterator<Item = &'a QuotaWindow> {
+        self.windows
+            .iter()
+            .filter(move |w| !self.is_inactive_window(w, model))
+            .filter(move |w| w.resets_at_ms.is_none_or(|r| r > now_ms))
     }
 
     /// One-line summary: `claude 5h 39% (reset 1h20m) 7d 22%`. Windows past reset time show `reset`.
@@ -2773,21 +2805,24 @@ impl Quota {
     /// has `used_percent >= 100.0`, OR if `self.reached` is `true` and no active window
     /// has reset yet.
     pub fn is_reached(&self, now_ms: u64) -> bool {
+        self.is_reached_for(None, now_ms)
+    }
+
+    /// Like [`Quota::is_reached`], judged by the windows that govern `model`.
+    pub fn is_reached_for(&self, model: Option<&str>, now_ms: u64) -> bool {
         if self.windows.is_empty() {
             return self.reached;
         }
         let any_live_exhausted = self
-            .windows
-            .iter()
-            .filter(|w| !self.is_inactive_window(w))
-            .filter(|w| w.resets_at_ms.is_none_or(|r| r > now_ms))
+            .live_windows_for(model, now_ms)
             .any(|w| w.used_percent >= 100.0);
         if any_live_exhausted {
             return true;
         }
-        if self.reached {
+        // `reached` is derived from the primary windows, so it says nothing about third-party models.
+        if self.reached && !self.uses_third_party_windows(model) {
             let any_reset = self.windows.iter().any(|w| {
-                !self.is_inactive_window(w) && w.resets_at_ms.is_some_and(|r| r <= now_ms)
+                !self.is_inactive_window(w, model) && w.resets_at_ms.is_some_and(|r| r <= now_ms)
             });
             if !any_reset {
                 return true;
@@ -2800,17 +2835,19 @@ impl Quota {
     pub fn max_used(&self) -> f32 {
         self.windows
             .iter()
-            .filter(|w| !self.is_inactive_window(w))
+            .filter(|w| !self.is_inactive_window(w, None))
             .map(|w| w.used_percent)
             .fold(0.0, f32::max)
     }
 
     /// Tightest usage among windows that have not reset yet (percentage).
     pub fn max_used_live(&self, now_ms: u64) -> f32 {
-        self.windows
-            .iter()
-            .filter(|w| !self.is_inactive_window(w))
-            .filter(|w| w.resets_at_ms.is_none_or(|reset| reset > now_ms))
+        self.max_used_live_for(None, now_ms)
+    }
+
+    /// Like [`Quota::max_used_live`], judged by the windows that govern `model`.
+    pub fn max_used_live_for(&self, model: Option<&str>, now_ms: u64) -> f32 {
+        self.live_windows_for(model, now_ms)
             .map(|w| w.used_percent)
             .fold(0.0, f32::max)
     }
@@ -4315,6 +4352,39 @@ mod attachment_tests {
             updated_ms: 0,
         };
         assert!(!empty_not_reached.is_reached(150));
+    }
+
+    #[test]
+    fn antigravity_window_set_follows_model_family() {
+        let w = |name: &str, used_percent| QuotaWindow {
+            name: name.into(),
+            used_percent,
+            resets_at_ms: Some(300),
+        };
+        let mut q = Quota {
+            agent: "antigravity".into(),
+            windows: vec![w("7d", 100.0), w("3p-7d", 10.0)],
+            reached: true,
+            warning: false,
+            updated_ms: 0,
+        };
+        let claude = Some("claude-sonnet-5-5-high");
+
+        assert!(q.is_reached_for(None, 0));
+        assert!(q.is_reached_for(Some("gemini-3-pro"), 0));
+        assert!(!q.is_reached_for(claude, 0));
+        assert!(!q.is_reached_for(Some("gpt-oss-120b"), 0));
+        assert_eq!(q.max_used_live_for(claude, 0), 10.0);
+
+        q.windows = vec![w("7d", 10.0), w("3p-7d", 100.0)];
+        q.reached = false;
+        assert!(q.is_reached_for(claude, 0));
+        assert!(!q.is_reached_for(None, 0));
+        assert!(!q.is_reached_for(claude, 300));
+
+        // No `3p-*` windows reported: every model is judged by the primary ones.
+        q.windows = vec![w("7d", 100.0)];
+        assert!(q.is_reached_for(claude, 0));
     }
 
     #[test]

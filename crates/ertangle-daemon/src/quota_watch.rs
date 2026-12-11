@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use tr::tr;
 
-use ertangle_core::{now_millis, AgentKind, Event, Quota, SessionId};
+use ertangle_core::{is_third_party_model, now_millis, AgentKind, Event, Quota, SessionId};
 
 use crate::config::Config;
 use crate::paths::config_dir;
@@ -14,15 +14,6 @@ use crate::{client_channel, lock, Shared};
 pub(crate) const DEFAULT_WARN_PERCENT: f32 = 90.0;
 /// Maximum chain depth for auto-handoff (prevents A -> B -> A infinite loops).
 const MAX_HANDOFF_DEPTH: usize = 3;
-
-/// Highest usage among "not yet reset" windows; returns 0 if all windows have reset.
-pub(crate) fn live_pressure(q: &Quota, now_ms: u64) -> f32 {
-    q.max_used_live(now_ms)
-}
-
-fn is_inactive_window(q: &Quota, name: &str) -> bool {
-    q.agent == "antigravity" && name.starts_with("3p-")
-}
 
 /// Quota warning sent to agents (fixed English protocol format).
 /// Early notice when the agent itself reports "approaching limit" (Claude `allowed_warning`): milder than `QUOTA_WARN`.
@@ -38,6 +29,16 @@ pub(crate) fn quota_warn_body(agent: &str, used: f32) -> String {
     )
 }
 
+/// Appended to warnings that concern only Antigravity's third-party windows.
+const THIRD_PARTY_SCOPE_NOTE: &str = " Applies to antigravity Claude/GPT models only.";
+
+/// Whether `s` is metered by `agent`'s quota, limited to one model family when `third_party` is set.
+fn draws_on_quota(s: &ertangle_core::Session, agent: &str, third_party: Option<bool>) -> bool {
+    s.kind.id() == agent
+        && third_party
+            .is_none_or(|tp| ertangle_core::is_third_party_model(s.model.as_deref()) == tp)
+}
+
 /// Determines whether a session should receive a quota warning/notice for `agent`:
 /// - Must be in a live state.
 /// - When `only_coordinators = true` (for `QUOTA_NOTICE`), notify only Coordinators that either are `agent` themselves or have a live `agent` session in their subtree.
@@ -46,6 +47,7 @@ pub(crate) fn should_notify_quota(
     s: &ertangle_core::Session,
     all_sessions: &std::collections::BTreeMap<SessionId, ertangle_core::Session>,
     agent: &str,
+    third_party: Option<bool>,
     only_coordinators: bool,
 ) -> bool {
     if !s.status.is_live() {
@@ -54,12 +56,12 @@ pub(crate) fn should_notify_quota(
     if only_coordinators && s.role != ertangle_core::Role::Coordinator {
         return false;
     }
-    if s.kind.id() == agent {
+    if draws_on_quota(s, agent, third_party) {
         return true;
     }
     if s.role == ertangle_core::Role::Coordinator {
         return all_sessions.values().any(|other| {
-            if !other.status.is_live() || other.kind.id() != agent {
+            if !other.status.is_live() || !draws_on_quota(other, agent, third_party) {
                 return false;
             }
             // Walk up `parent` to check if this belongs to the coordinator's subtree
@@ -95,6 +97,7 @@ pub(crate) enum SpawnQuota {
 /// Decides which agent to use when an agent spawns a child: checks auth and quota, switching to `fallback` if needed or rejecting if none available.
 pub(crate) fn check_spawn_quota(
     kind: &AgentKind,
+    model: Option<&str>,
     quotas: &std::collections::BTreeMap<String, Quota>,
     auth_statuses: &std::collections::BTreeMap<String, ertangle_core::AuthStatus>,
     fallback: &[String],
@@ -105,7 +108,7 @@ pub(crate) fn check_spawn_quota(
         .get(kind.id())
         .filter(|a| !a.state.is_schedulable())
     {
-        if let Some((k, m)) = pick_fallback(fallback, kind, quotas, auth_statuses, now_ms) {
+        if let Some((k, m)) = pick_fallback(fallback, kind, model, quotas, auth_statuses, now_ms) {
             let note = format!(
                 "auth for {} is {}; switched to {}",
                 kind.id(),
@@ -123,30 +126,33 @@ pub(crate) fn check_spawn_quota(
     let Some(q) = quotas.get(kind.id()) else {
         return SpawnQuota::Ok(None);
     };
-    let used = live_pressure(q, now_ms);
+    if *kind == AgentKind::Antigravity
+        && model.is_some_and(|m| !m.starts_with("gemini") && !is_third_party_model(Some(m)))
+    {
+        tracing::debug!(
+            ?model,
+            "unknown antigravity model family; using primary quota windows"
+        );
+    }
+    let used = q.max_used_live_for(model, now_ms);
     let window = q
-        .windows
-        .iter()
-        .filter(|w| !is_inactive_window(q, &w.name))
-        .filter(|w| w.resets_at_ms.is_none_or(|r| r > now_ms))
+        .live_windows_for(model, now_ms)
         .max_by(|a, b| a.used_percent.total_cmp(&b.used_percent))
         .map(|w| w.name.clone());
     let summary = match &window {
         Some(w) => format!("quota {} {used:.0}% ({w} window)", q.agent),
         None => format!("quota {} {used:.0}%", q.agent),
     };
-    if !q.is_reached(now_ms) && used < warn_percent {
+    if !q.is_reached_for(model, now_ms) && used < warn_percent {
         return SpawnQuota::Ok(Some(summary));
     }
-    if let Some((k, m)) = pick_fallback(fallback, kind, quotas, auth_statuses, now_ms) {
+    if let Some((k, m)) = pick_fallback(fallback, kind, model, quotas, auth_statuses, now_ms) {
         let note = format!("{summary}; switched to {}", k.id());
         return SpawnQuota::Fallback(k, m, note);
     }
     let reset = q
-        .windows
-        .iter()
-        .filter(|w| !is_inactive_window(q, &w.name))
-        .filter_map(|w| w.resets_at_ms.filter(|r| *r > now_ms))
+        .live_windows_for(model, now_ms)
+        .filter_map(|w| w.resets_at_ms)
         .min()
         .map(|r| {
             format!(
@@ -170,26 +176,35 @@ pub(crate) fn parse_fallback_entry(entry: &str) -> Option<(AgentKind, Option<Str
     Some((kind, m))
 }
 
-/// Picks the first available handoff target from `fallback` (`kind[:model]`): must be a different agent from source, schedulable auth, and not at full quota.
+/// Picks the first available handoff target from `fallback` (`kind[:model]`): must draw on a different quota from the source, have schedulable auth, and not be at full quota.
 pub(crate) fn pick_fallback(
     fallback: &[String],
     source: &AgentKind,
+    source_model: Option<&str>,
     quotas: &std::collections::BTreeMap<String, Quota>,
     auth_statuses: &std::collections::BTreeMap<String, ertangle_core::AuthStatus>,
     now_ms: u64,
 ) -> Option<(AgentKind, Option<String>)> {
     fallback.iter().find_map(|entry| {
         let (kind, m) = parse_fallback_entry(entry)?;
-        // Switching models on the same agent usually shares the same account quota and does not help.
-        if kind.id() == source.id() {
+        let model = m.as_deref();
+        // Switching models on the same agent usually shares the same account quota and does not help,
+        // except across Antigravity's model families, which are metered separately.
+        let other_family = kind == AgentKind::Antigravity
+            && model.is_some()
+            && is_third_party_model(model) != is_third_party_model(source_model);
+        if kind.id() == source.id() && !other_family {
             return None;
         }
         let auth_blocked = auth_statuses
             .get(kind.id())
             .is_some_and(|a| !a.state.is_schedulable());
-        let quota_blocked = quotas
-            .get(kind.id())
-            .is_some_and(|q| q.is_reached(now_ms) || live_pressure(q, now_ms) >= 100.0);
+        let quota_blocked = quotas.get(kind.id()).is_some_and(|q| {
+            // Same quota record as the source: only a separate set of windows can help.
+            (kind.id() == source.id() && !q.splits_by_model_family())
+                || q.is_reached_for(model, now_ms)
+                || q.max_used_live_for(model, now_ms) >= 100.0
+        });
         (!auth_blocked && !quota_blocked).then_some((kind, m))
     })
 }
@@ -335,16 +350,36 @@ impl Shared {
 
     /// Leaves a handoff suggestion on running sessions of `quota.agent` when usage crosses the threshold (notifies once per crossing).
     fn warn_if_quota_high(self: &Arc<Self>, quota: &Quota) {
+        if quota.splits_by_model_family() {
+            self.warn_for_family(quota, Some(false));
+            self.warn_for_family(quota, Some(true));
+        } else {
+            self.warn_for_family(quota, None);
+        }
+    }
+
+    /// `third_party` selects one model family of a split quota; `None` covers the whole agent.
+    fn warn_for_family(self: &Arc<Self>, quota: &Quota, third_party: Option<bool>) {
+        // Any third-party id selects the `3p-*` windows.
+        let model = (third_party == Some(true)).then_some("claude-");
+        let key = match third_party {
+            Some(true) => format!("{}:3p", quota.agent),
+            _ => quota.agent.clone(),
+        };
+        let scope = match third_party {
+            Some(true) => THIRD_PARTY_SCOPE_NOTE,
+            _ => "",
+        };
         let now = now_millis();
         let cwd = self.default_cwd();
         let threshold = self
             .handoff_cfg(&cwd)
             .warn_percent
             .unwrap_or(DEFAULT_WARN_PERCENT);
-        let used = live_pressure(quota, now);
-        let notice_key = format!("{}:notice", quota.agent);
-        if used < threshold && !quota.is_reached(now) {
-            lock_set(&self.quota_warned).remove(&quota.agent);
+        let used = quota.max_used_live_for(model, now);
+        let notice_key = format!("{key}:notice");
+        if used < threshold && !quota.is_reached_for(model, now) {
+            lock_set(&self.quota_warned).remove(&key);
             if !quota.warning {
                 lock_set(&self.quota_warned).remove(&notice_key);
                 return;
@@ -359,11 +394,19 @@ impl Shared {
                     .state
                     .sessions
                     .values()
-                    .filter(|s| should_notify_quota(s, &inner.state.sessions, &quota.agent, true))
+                    .filter(|s| {
+                        should_notify_quota(
+                            s,
+                            &inner.state.sessions,
+                            &quota.agent,
+                            third_party,
+                            true,
+                        )
+                    })
                     .map(|s| s.id.clone())
                     .collect()
             };
-            let body = quota_notice_body(&quota.agent, used);
+            let body = quota_notice_body(&quota.agent, used) + scope;
             for rid in coordinators {
                 // Ignore quota notice delivery failure (e.g. target no longer exists)
                 let _ = self.deliver_message(
@@ -376,14 +419,14 @@ impl Shared {
             }
             return;
         }
-        if !lock_set(&self.quota_warned).insert(quota.agent.clone()) {
+        if !lock_set(&self.quota_warned).insert(key) {
             return;
         }
         let live: Vec<SessionId> = lock(&self.inner)
             .state
             .sessions
             .values()
-            .filter(|s| s.kind.id() == quota.agent && s.status.is_live())
+            .filter(|s| draws_on_quota(s, &quota.agent, third_party) && s.status.is_live())
             .map(|s| s.id.clone())
             .collect();
         // Immediate notification: sessions of this agent and related coordinators (via bus, capable of waking `ertangle_wait`).
@@ -393,11 +436,13 @@ impl Shared {
                 .state
                 .sessions
                 .values()
-                .filter(|s| should_notify_quota(s, &inner.state.sessions, &quota.agent, false))
+                .filter(|s| {
+                    should_notify_quota(s, &inner.state.sessions, &quota.agent, third_party, false)
+                })
                 .map(|s| s.id.clone())
                 .collect()
         };
-        let body = quota_warn_body(&quota.agent, used);
+        let body = quota_warn_body(&quota.agent, used) + scope;
         for rid in recipients {
             // Ignore quota notice delivery failure (e.g. target no longer exists)
             let _ = self.deliver_message(
@@ -440,9 +485,13 @@ impl Shared {
             let g = lock(&self.inner);
             (g.state.quotas.clone(), g.state.auth_statuses.clone())
         };
+        let fallback =
+            self.session_config(&src)
+                .fallback_with_models(&cfg.fallback, &src.role, None);
         let Some((kind, model)) = pick_fallback(
-            &cfg.fallback,
+            &fallback,
             &src.kind,
+            src.model.as_deref(),
             &quotas,
             &auth_statuses,
             now_millis(),
@@ -504,8 +553,8 @@ mod tests {
 
     #[test]
     fn pressure_ignores_reset_windows() {
-        assert_eq!(live_pressure(&q("claude", 95.0, false, Some(5)), 10), 0.0);
-        assert_eq!(live_pressure(&q("claude", 95.0, false, Some(50)), 10), 95.0);
+        assert_eq!(q("claude", 95.0, false, Some(5)).max_used_live(10), 0.0);
+        assert_eq!(q("claude", 95.0, false, Some(50)).max_used_live(10), 95.0);
     }
 
     #[test]
@@ -520,7 +569,15 @@ mod tests {
 
         let empty_auth = BTreeMap::new();
         assert_eq!(
-            check_spawn_quota(&AgentKind::Antigravity, &quotas, &empty_auth, &[], 90.0, 0),
+            check_spawn_quota(
+                &AgentKind::Antigravity,
+                None,
+                &quotas,
+                &empty_auth,
+                &[],
+                90.0,
+                0
+            ),
             SpawnQuota::Ok(Some("quota antigravity 61% (5h window)".into()))
         );
     }
@@ -536,7 +593,7 @@ mod tests {
         let empty_auth = BTreeMap::new();
         let src = AgentKind::ClaudeCode;
         assert_eq!(
-            pick_fallback(&fb, &src, &quotas, &empty_auth, 0)
+            pick_fallback(&fb, &src, None, &quotas, &empty_auth, 0)
                 .unwrap()
                 .0
                 .id(),
@@ -544,14 +601,18 @@ mod tests {
         );
         quotas.insert("codex".into(), q("codex", 100.0, true, None));
         assert_eq!(
-            pick_fallback(&fb, &src, &quotas, &empty_auth, 0)
+            pick_fallback(&fb, &src, None, &quotas, &empty_auth, 0)
                 .unwrap()
                 .0
                 .id(),
             "opencode"
         );
-        assert!(pick_fallback(&["claude".to_string()], &src, &quotas, &empty_auth, 0).is_none());
-        assert!(pick_fallback(&["bogus".to_string()], &src, &quotas, &empty_auth, 0).is_none());
+        assert!(
+            pick_fallback(&["claude".to_string()], &src, None, &quotas, &empty_auth, 0).is_none()
+        );
+        assert!(
+            pick_fallback(&["bogus".to_string()], &src, None, &quotas, &empty_auth, 0).is_none()
+        );
     }
 
     #[test]
@@ -581,12 +642,13 @@ mod tests {
 
         // At now_ms = 50: 5h not reset -> rejected or fallback triggered.
         assert!(matches!(
-            check_spawn_quota(&claude, &quotas, &empty_auth, &[], 90.0, 50),
+            check_spawn_quota(&claude, None, &quotas, &empty_auth, &[], 90.0, 50),
             SpawnQuota::Reject(_)
         ));
         assert!(pick_fallback(
             &["claude".to_string()],
             &AgentKind::Codex,
+            None,
             &quotas,
             &empty_auth,
             50
@@ -595,12 +657,13 @@ mod tests {
 
         // At now_ms = 150: 5h has reset, 7d is 51% < 90% -> allowed.
         assert!(matches!(
-            check_spawn_quota(&claude, &quotas, &empty_auth, &[], 90.0, 150),
+            check_spawn_quota(&claude, None, &quotas, &empty_auth, &[], 90.0, 150),
             SpawnQuota::Ok(_)
         ));
         assert!(pick_fallback(
             &["claude".to_string()],
             &AgentKind::Codex,
+            None,
             &quotas,
             &empty_auth,
             150
@@ -612,12 +675,13 @@ mod tests {
         quota_full.windows[1].used_percent = 100.0;
         quotas.insert("claude".into(), quota_full);
         assert!(matches!(
-            check_spawn_quota(&claude, &quotas, &empty_auth, &[], 90.0, 150),
+            check_spawn_quota(&claude, None, &quotas, &empty_auth, &[], 90.0, 150),
             SpawnQuota::Reject(_)
         ));
         assert!(pick_fallback(
             &["claude".to_string()],
             &AgentKind::Codex,
+            None,
             &quotas,
             &empty_auth,
             150
@@ -632,18 +696,18 @@ mod tests {
         let empty_auth = BTreeMap::new();
         // No quota data: allow with no summary.
         assert_eq!(
-            check_spawn_quota(&claude, &quotas, &empty_auth, &[], 90.0, 0),
+            check_spawn_quota(&claude, None, &quotas, &empty_auth, &[], 90.0, 0),
             SpawnQuota::Ok(None)
         );
         quotas.insert("claude".into(), q("claude", 72.0, false, None));
-        match check_spawn_quota(&claude, &quotas, &empty_auth, &[], 90.0, 0) {
+        match check_spawn_quota(&claude, None, &quotas, &empty_auth, &[], 90.0, 0) {
             SpawnQuota::Ok(Some(n)) => assert_eq!(n, "quota claude 72% (5h window)"),
             o => panic!("{o:?}"),
         }
         // Tight quota with fallback available: switch agent.
         quotas.insert("claude".into(), q("claude", 95.0, false, None));
         let fb = vec!["codex".to_string()];
-        match check_spawn_quota(&claude, &quotas, &empty_auth, &fb, 90.0, 0) {
+        match check_spawn_quota(&claude, None, &quotas, &empty_auth, &fb, 90.0, 0) {
             SpawnQuota::Fallback(k, _, n) => {
                 assert_eq!(k.id(), "codex");
                 assert!(n.contains("switched to codex"), "{n}");
@@ -652,7 +716,7 @@ mod tests {
         }
         // No fallback: reject with reset time.
         quotas.insert("claude".into(), q("claude", 100.0, true, Some(3_600_000)));
-        match check_spawn_quota(&claude, &quotas, &empty_auth, &[], 90.0, 0) {
+        match check_spawn_quota(&claude, None, &quotas, &empty_auth, &[], 90.0, 0) {
             SpawnQuota::Reject(e) => {
                 assert!(e.contains("inline") && e.contains("Resets in 1h00m"), "{e}")
             }
@@ -685,7 +749,7 @@ mod tests {
         );
         let fb = vec!["codex".to_string(), "opencode".to_string()];
         // codex has Missing auth, so fallback skips codex and picks opencode
-        match check_spawn_quota(&claude, &quotas, &auth, &fb, 90.0, 0) {
+        match check_spawn_quota(&claude, None, &quotas, &auth, &fb, 90.0, 0) {
             SpawnQuota::Fallback(k, _, note) => {
                 assert_eq!(k.id(), "opencode");
                 assert!(note.contains("auth for claude is expired"));
@@ -693,7 +757,7 @@ mod tests {
             o => panic!("{o:?}"),
         }
         // No schedulable fallback -> Reject with actionable English error
-        match check_spawn_quota(&claude, &quotas, &auth, &["codex".into()], 90.0, 0) {
+        match check_spawn_quota(&claude, None, &quotas, &auth, &["codex".into()], 90.0, 0) {
             SpawnQuota::Reject(e) => {
                 assert!(e.contains("auth for claude is expired"), "{e}");
             }
@@ -716,51 +780,51 @@ mod tests {
         );
     }
 
+    fn make_sess(
+        id: &str,
+        kind: AgentKind,
+        role: ertangle_core::Role,
+        parent: Option<&str>,
+        live: bool,
+    ) -> ertangle_core::Session {
+        ertangle_core::Session {
+            id: id.into(),
+            kind,
+            label: id.into(),
+            cwd: "/tmp".into(),
+            branch: None,
+            role,
+            status: if live {
+                ertangle_core::SessionStatus::Idle
+            } else {
+                ertangle_core::SessionStatus::Exited
+            },
+            model: None,
+            cost: Default::default(),
+            parent: parent.map(|s| s.into()),
+            created_ms: 0,
+            transport: String::new(),
+            status_note: None,
+            repo_root: None,
+            permission: Default::default(),
+            context: None,
+            native_id: None,
+            budget_usd: None,
+            over_budget: false,
+            handed_off_to: None,
+            effort: None,
+            slash_commands: Vec::new(),
+            active_tools: Vec::new(),
+            bg_procs: Vec::new(),
+            tool_calls: 0,
+            ended_ms: None,
+            channels: Default::default(),
+        }
+    }
+
     #[test]
     fn should_notify_quota_filters_unrelated_coordinators() {
-        use ertangle_core::{AgentKind, Role, Session, SessionStatus};
-
-        fn make_sess(
-            id: &str,
-            kind: AgentKind,
-            role: Role,
-            parent: Option<&str>,
-            live: bool,
-        ) -> Session {
-            Session {
-                id: id.into(),
-                kind,
-                label: id.into(),
-                cwd: "/tmp".into(),
-                branch: None,
-                role,
-                status: if live {
-                    SessionStatus::Idle
-                } else {
-                    SessionStatus::Exited
-                },
-                model: None,
-                cost: Default::default(),
-                parent: parent.map(|s| s.into()),
-                created_ms: 0,
-                transport: String::new(),
-                status_note: None,
-                repo_root: None,
-                permission: Default::default(),
-                context: None,
-                native_id: None,
-                budget_usd: None,
-                over_budget: false,
-                handed_off_to: None,
-                effort: None,
-                slash_commands: Vec::new(),
-                active_tools: Vec::new(),
-                bg_procs: Vec::new(),
-                tool_calls: 0,
-                ended_ms: None,
-                channels: Default::default(),
-            }
-        }
+        use ertangle_core::Role;
 
         let mut all_sessions = BTreeMap::new();
 
@@ -781,12 +845,14 @@ mod tests {
             &claude_worker,
             &all_sessions,
             "claude",
+            None,
             false
         ));
         assert!(should_notify_quota(
             &claude_coord,
             &all_sessions,
             "claude",
+            None,
             false
         ));
         // QUOTA_NOTICE (only_coordinators = true): only coordinator matches
@@ -794,12 +860,14 @@ mod tests {
             &claude_worker,
             &all_sessions,
             "claude",
+            None,
             true
         ));
         assert!(should_notify_quota(
             &claude_coord,
             &all_sessions,
             "claude",
+            None,
             true
         ));
 
@@ -828,12 +896,14 @@ mod tests {
             &agy_coord_with_claude,
             &all_sessions,
             "claude",
+            None,
             false
         ));
         assert!(should_notify_quota(
             &agy_coord_with_claude,
             &all_sessions,
             "claude",
+            None,
             true
         ));
 
@@ -850,12 +920,14 @@ mod tests {
             &agy_coord_solo,
             &all_sessions,
             "claude",
+            None,
             false
         ));
         assert!(!should_notify_quota(
             &agy_coord_solo,
             &all_sessions,
             "claude",
+            None,
             true
         ));
 
@@ -871,12 +943,14 @@ mod tests {
             &agy_coord_solo,
             &all_sessions,
             "claude",
+            None,
             false
         ));
         assert!(!should_notify_quota(
             &agy_coord_solo,
             &all_sessions,
             "claude",
+            None,
             true
         ));
 
@@ -893,13 +967,124 @@ mod tests {
             &agy_coord_solo,
             &all_sessions,
             "claude",
+            None,
             false
         ));
         assert!(!should_notify_quota(
             &agy_coord_solo,
             &all_sessions,
             "claude",
+            None,
             true
+        ));
+    }
+
+    fn split_quota(gemini: f32, third_party: f32) -> Quota {
+        let w = |name: &str, used_percent| QuotaWindow {
+            name: name.into(),
+            used_percent,
+            resets_at_ms: Some(3_600_000),
+        };
+        Quota {
+            agent: "antigravity".into(),
+            windows: vec![w("7d", gemini), w("3p-7d", third_party)],
+            reached: false,
+            warning: false,
+            updated_ms: 0,
+        }
+    }
+
+    const CLAUDE_MODEL: Option<&str> = Some("claude-sonnet-5-5-high");
+
+    #[test]
+    fn spawn_gate_uses_the_window_set_of_the_model() {
+        let kind = AgentKind::Antigravity;
+        let auth = BTreeMap::new();
+        let check = |quota: Quota, model| {
+            let quotas = BTreeMap::from([("antigravity".into(), quota)]);
+            check_spawn_quota(&kind, model, &quotas, &auth, &[], 90.0, 0)
+        };
+
+        assert_eq!(
+            check(split_quota(99.0, 0.0), CLAUDE_MODEL),
+            SpawnQuota::Ok(Some("quota antigravity 0% (3p-7d window)".into()))
+        );
+        let SpawnQuota::Reject(reason) = check(split_quota(0.0, 95.0), CLAUDE_MODEL) else {
+            panic!("third-party model must be rejected");
+        };
+        assert!(
+            reason.contains("95% (3p-7d window)") && reason.contains("Resets in 1h00m"),
+            "{reason}"
+        );
+        for model in [None, Some("gemini-3-pro"), Some("mystery-1")] {
+            assert!(matches!(
+                check(split_quota(99.0, 0.0), model),
+                SpawnQuota::Reject(_)
+            ));
+            assert!(matches!(
+                check(split_quota(0.0, 95.0), model),
+                SpawnQuota::Ok(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn fallback_can_switch_antigravity_model_family() {
+        let auth = BTreeMap::new();
+        let fb = vec!["antigravity:claude-sonnet-5-5-high".to_string()];
+        let pick = |quota: Quota, source: AgentKind, source_model| {
+            let quotas = BTreeMap::from([("antigravity".into(), quota)]);
+            pick_fallback(&fb, &source, source_model, &quotas, &auth, 0)
+        };
+        let agy = AgentKind::Antigravity;
+
+        assert!(pick(split_quota(100.0, 0.0), agy.clone(), None).is_some());
+        assert!(pick(split_quota(100.0, 0.0), AgentKind::Codex, None).is_some());
+        assert!(pick(split_quota(0.0, 100.0), AgentKind::Codex, None).is_none());
+        assert!(pick(split_quota(100.0, 0.0), agy.clone(), CLAUDE_MODEL).is_none());
+        // Without separate `3p-*` windows both families share one quota.
+        assert!(pick(q("antigravity", 10.0, false, None), agy, None).is_none());
+    }
+
+    #[test]
+    fn quota_warning_recipients_follow_the_model_family() {
+        let mut s = make_sess(
+            "agy-worker",
+            AgentKind::Antigravity,
+            ertangle_core::Role::Worker,
+            None,
+            true,
+        );
+        s.model = CLAUDE_MODEL.map(str::to_string);
+        let all = BTreeMap::from([(s.id.clone(), s.clone())]);
+        assert!(should_notify_quota(
+            &s,
+            &all,
+            "antigravity",
+            Some(true),
+            false
+        ));
+        assert!(!should_notify_quota(
+            &s,
+            &all,
+            "antigravity",
+            Some(false),
+            false
+        ));
+        s.model = None;
+        assert!(!should_notify_quota(
+            &s,
+            &all,
+            "antigravity",
+            Some(true),
+            false
+        ));
+        assert!(should_notify_quota(
+            &s,
+            &all,
+            "antigravity",
+            Some(false),
+            false
         ));
     }
 }

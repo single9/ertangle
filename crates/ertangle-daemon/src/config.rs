@@ -2046,7 +2046,8 @@ impl Config {
                 if let Some(pinned) = self.role_agent(role) {
                     if let Some(reason) = self.reviewer_unusable_reason(&pinned, &installed, &quota)
                     {
-                        let fallback = self.worker_fallback_kind(parent_kind, &installed, &quota);
+                        let fallback =
+                            self.worker_fallback_kind(role, parent_kind, &installed, &quota);
                         let note = (fallback != pinned).then(|| {
                             format!(
                                 "reviewer agent {} unavailable ({reason}); fell back to {}",
@@ -2060,7 +2061,7 @@ impl Config {
                     }
                 } else {
                     (
-                        self.worker_fallback_kind(parent_kind, &installed, &quota),
+                        self.worker_fallback_kind(role, parent_kind, &installed, &quota),
                         None,
                     )
                 }
@@ -2070,7 +2071,7 @@ impl Config {
                     (pinned, None)
                 } else {
                     (
-                        self.worker_fallback_kind(parent_kind, &installed, &quota),
+                        self.worker_fallback_kind(role, parent_kind, &installed, &quota),
                         None,
                     )
                 }
@@ -2135,7 +2136,7 @@ impl Config {
             if *role == Role::Reviewer {
                 if let Some(reason) = self.reviewer_unusable_reason(&pinned, &installed, &quota) {
                     let fallback = self
-                        .quota_pick(&installed, &quota)
+                        .quota_pick(role, &installed, &quota)
                         .or_else(|| self.worker_pick(&installed))
                         .or_else(|| self.defaults.agent.as_deref().and_then(AgentKind::parse));
                     return match fallback {
@@ -2161,7 +2162,7 @@ impl Config {
 
         if matches!(role, Role::Worker | Role::Reviewer) && !self.defaults.worker_order.is_empty() {
             if let Some(picked) = self
-                .quota_pick(&installed, &quota)
+                .quota_pick(role, &installed, &quota)
                 .or_else(|| self.worker_pick(&installed))
             {
                 return Ok((picked, None));
@@ -2221,7 +2222,7 @@ impl Config {
         };
 
         let candidate = self
-            .quota_pick_excluding(Some(author), &installed, &quota)
+            .quota_pick_excluding(Some(author), &Role::Reviewer, &installed, &quota)
             .or_else(|| parent_kind.filter(|pk| is_healthy_other(pk)).cloned())
             .or_else(|| {
                 self.defaults
@@ -2282,10 +2283,11 @@ impl Config {
             return Some(format!("auth {}", auth.state.id()));
         }
         if let Some(q) = quota.quotas.get(pinned.id()) {
-            if q.is_reached(quota.now_ms) {
+            let model = self.default_model(pinned, &Role::Reviewer);
+            if q.is_reached_for(model.as_deref(), quota.now_ms) {
                 return Some("quota reached".to_string());
             }
-            let pressure = crate::quota_watch::live_pressure(q, quota.now_ms);
+            let pressure = q.max_used_live_for(model.as_deref(), quota.now_ms);
             if pressure >= quota.warn_percent {
                 return Some(format!(
                     "quota {pressure:.0}% >= {:.0}%",
@@ -2299,30 +2301,61 @@ impl Config {
     /// Worker selection chain: `quota_pick` -> `worker_pick` -> `parent_kind` -> `defaults.agent` -> `OpenCode`.
     fn worker_fallback_kind(
         &self,
+        role: &Role,
         parent_kind: Option<&AgentKind>,
         installed: &impl Fn(&AgentKind) -> bool,
         quota: &WorkerQuotaSnapshot<'_>,
     ) -> AgentKind {
-        self.quota_pick(installed, quota)
+        self.quota_pick(role, installed, quota)
             .or_else(|| self.worker_pick(installed))
             .or_else(|| parent_kind.cloned())
             .or_else(|| self.defaults.agent.as_deref().and_then(AgentKind::parse))
             .unwrap_or(AgentKind::OpenCode)
     }
 
+    /// Model a session of `kind` would run when none is requested; selects the quota windows to judge it by.
+    fn default_model(&self, kind: &AgentKind, role: &Role) -> Option<String> {
+        self.resolve(kind, role, None, None, &[], None).model
+    }
+
+    /// Rewrites `handoff.fallback` entries lacking a model with the one the spawn would actually use.
+    pub(crate) fn fallback_with_models(
+        &self,
+        fallback: &[String],
+        role: &Role,
+        requested: Option<&str>,
+    ) -> Vec<String> {
+        fallback
+            .iter()
+            .map(
+                |entry| match crate::quota_watch::parse_fallback_entry(entry) {
+                    Some((kind, None)) => {
+                        match self.resolve(&kind, role, requested, None, &[], None).model {
+                            Some(model) => format!("{}:{model}", kind.id()),
+                            None => entry.clone(),
+                        }
+                    }
+                    _ => entry.clone(),
+                },
+            )
+            .collect()
+    }
+
     /// First installed agent in `defaults.worker_order` with usable auth and quota, preferring ones below the warn threshold.
     fn quota_pick(
         &self,
+        role: &Role,
         installed: &impl Fn(&AgentKind) -> bool,
         quota: &WorkerQuotaSnapshot<'_>,
     ) -> Option<AgentKind> {
-        self.quota_pick_excluding(None, installed, quota)
+        self.quota_pick_excluding(None, role, installed, quota)
     }
 
     /// Like `quota_pick`, optionally excluding `exclude` (e.g., the diff author's `AgentKind`).
     fn quota_pick_excluding(
         &self,
         exclude: Option<&AgentKind>,
+        role: &Role,
         installed: &impl Fn(&AgentKind) -> bool,
         quota: &WorkerQuotaSnapshot<'_>,
     ) -> Option<AgentKind> {
@@ -2340,16 +2373,16 @@ impl Config {
                     .is_none_or(|a| a.state.is_schedulable())
             })
             .filter(|kind| {
-                !quota
-                    .quotas
-                    .get(kind.id())
-                    .is_some_and(|q| q.is_reached(quota.now_ms))
+                !quota.quotas.get(kind.id()).is_some_and(|q| {
+                    q.is_reached_for(self.default_model(kind, role).as_deref(), quota.now_ms)
+                })
             })
             .collect();
         let preferred = candidates.iter().find(|kind| {
             quota.quotas.get(kind.id()).is_none_or(|q| {
                 !q.warning
-                    && crate::quota_watch::live_pressure(q, quota.now_ms) < quota.warn_percent
+                    && q.max_used_live_for(self.default_model(kind, role).as_deref(), quota.now_ms)
+                        < quota.warn_percent
             })
         });
         preferred.or_else(|| candidates.first()).cloned()

@@ -5,11 +5,12 @@ use tr::tr;
 
 fn quota_exhausted(state: &ertangle_core::State, sid: &str) -> bool {
     let now = ertangle_core::now_millis();
-    state
-        .sessions
-        .get(sid)
-        .and_then(|session| state.quotas.get(session.kind.id()))
-        .is_some_and(|quota| quota.is_reached(now) || quota.max_used_live(now) >= 100.0)
+    state.sessions.get(sid).is_some_and(|session| {
+        let model = session.model.as_deref();
+        state.quotas.get(session.kind.id()).is_some_and(|quota| {
+            quota.is_reached_for(model, now) || quota.max_used_live_for(model, now) >= 100.0
+        })
+    })
 }
 
 // ---------------------------------------------------------------------------

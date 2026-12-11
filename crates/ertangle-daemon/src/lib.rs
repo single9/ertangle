@@ -1500,6 +1500,6 @@ pub(crate) fn auto_resume_eligible(
     ) && s.native_id.is_some()
         && !quotas
             .get(s.kind.id())
-            .is_some_and(|q| q.is_reached(now_ms))
+            .is_some_and(|q| q.is_reached_for(s.model.as_deref(), now_ms))
         && s.status_note.as_deref() != Some(auto_resumed_note().as_str())
 }

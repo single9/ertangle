@@ -916,12 +916,27 @@ fn whoami_payload(
         .quotas
         .values()
         .map(|q| {
-            json!({
+            let mut obj = json!({
                 "agent": q.agent,
                 "used_percent": q.max_used_live(now),
                 "reached": q.is_reached(now),
                 "summary": q.summary(now),
-            })
+            });
+            if q.splits_by_model_family() {
+                // Claude / GPT models are metered separately from the figures above.
+                let model = Some("claude-");
+                if let Some(map) = obj.as_object_mut() {
+                    map.insert(
+                        "third_party_used_percent".into(),
+                        json!(q.max_used_live_for(model, now)),
+                    );
+                    map.insert(
+                        "third_party_reached".into(),
+                        json!(q.is_reached_for(model, now)),
+                    );
+                }
+            }
+            obj
         })
         .collect();
     let auth: Vec<Value> = state
@@ -1047,8 +1062,10 @@ where
         .into_iter()
         .map(|s| {
             let quota = state.quotas.get(s.kind.id());
-            let quota_reached =
-                quota.is_some_and(|q| q.is_reached(now) || q.max_used_live(now) >= 100.0);
+            let model = s.model.as_deref();
+            let quota_reached = quota.is_some_and(|q| {
+                q.is_reached_for(model, now) || q.max_used_live_for(model, now) >= 100.0
+            });
             let auth = state.auth_statuses.get(s.kind.id());
             let unavailable_reason = if let Some(a) = auth.filter(|a| !a.state.is_schedulable()) {
                 Some(match a.state {
@@ -1085,7 +1102,7 @@ where
             obj.insert("quota_reached".into(), json!(quota_reached));
             obj.insert(
                 "quota_used_percent".into(),
-                json!(quota.map_or(0.0, |q| q.max_used_live(now))),
+                json!(quota.map_or(0.0, |q| q.max_used_live_for(model, now))),
             );
             if let Some(a) = auth {
                 obj.insert("auth_state".into(), json!(a.state.id()));
