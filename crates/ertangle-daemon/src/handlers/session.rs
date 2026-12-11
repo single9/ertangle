@@ -2052,12 +2052,15 @@ pub(crate) fn handle_kill(shared: &Arc<Shared>, reply: &ClientTx, session: Strin
         Some(_) => {
             let _ = reply.send(Frame::ok());
         }
-        None => {
-            let _ = reply.send(Frame::error(tr!(
-                "找不到 session {session}",
-                session = session
-            )));
-        }
+        None => match crate::xhost_spawn::lookup_remote_worker(shared, &session) {
+            Some(worker) => crate::xhost_spawn::send_cross_kill(shared, reply, worker),
+            None => {
+                let _ = reply.send(Frame::error(tr!(
+                    "找不到 session {session}",
+                    session = session
+                )));
+            }
+        },
     }
 }
 

@@ -319,7 +319,9 @@ ertangle xhost allow [path] --spawn   # Allow a project (default: current git ro
 ertangle xhost perm ask               # Optional: limit remote workers' permission (ask or auto)
 ```
 
-The TUI equivalents are `:xhost allow`, `:xhost spawn on|off` and `:xhost perm`. The sender (A) starts a worker with `ertangle_spawn` or `ertangle spawn --project project@host`.
+The TUI equivalents are `:xhost allow`, `:xhost spawn on|off` and `:xhost perm`. The sender (A) starts a worker with `ertangle_spawn` or `ertangle spawn --project project@host`. `@host` (no project) targets the project on that host with the same name as your current project; a `project_map` entry for your project takes precedence.
+
+You can end a worker you spawned on another host with `ertangle kill <id>`; a host can only kill the workers it spawned itself. Merge its branch first, because a killed worker is no longer tracked by `ertangle_diff` / `ertangle_merge`.
 
 When a relay-only paired host spawns into a project that is not allowed (or while remote spawn is off), B asks: allow once, always allow this project, or deny; no answer means refused. Full-control hosts are not asked.
 

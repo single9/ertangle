@@ -319,7 +319,9 @@ ertangle xhost allow [path] --spawn   # 允許存取專案 (預設為目前的 g
 ertangle xhost perm ask               # 選用：限制遠端 worker 的權限 (ask 或 auto)
 ```
 
-TUI 對應指令為 `:xhost allow`、`:xhost spawn on|off` 與 `:xhost perm`。發送端 (A) 以 `ertangle_spawn` 或 `ertangle spawn --project project@host` 啟動 worker。
+TUI 對應指令為 `:xhost allow`、`:xhost spawn on|off` 與 `:xhost perm`。發送端 (A) 以 `ertangle_spawn` 或 `ertangle spawn --project project@host` 啟動 worker。`@host` (不指定專案) 代表該主機上與你目前專案同名的專案；若 `project_map` 有你目前專案的對應，則以對應為準。
+
+在其他主機啟動的 worker 可以用 `ertangle kill <id>` 終止；各主機只能終止自己啟動的 worker。請先合併它的分支，因為終止後 `ertangle_diff` / `ertangle_merge` 就不再追蹤該 worker。
 
 僅限轉送的已配對主機若要 spawn 到未開放的專案 (或遠端 spawn 未開啟)，B 會詢問：允許本次、總是允許此專案，或拒絕；無人回應即拒絕。完整控制權主機不會詢問。
 

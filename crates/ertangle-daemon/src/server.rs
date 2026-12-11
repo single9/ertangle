@@ -248,6 +248,7 @@ pub(crate) fn handle_conn(
                             | Request::XferRelay { .. }
                             | Request::XHostSpawnRelay { .. }
                             | Request::XHostFetchRelay { .. }
+                            | Request::XHostKillRelay { .. }
                             | Request::XHostPairRelay { .. }
                     )
                 {

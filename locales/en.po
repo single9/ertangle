@@ -1118,6 +1118,7 @@ msgstr "Queue cleared"
 
 #: src/cmd/session.rs crates/ertangle-daemon/src/handlers/session.rs
 #: crates/ertangle-daemon/src/handlers/worktree.rs
+#: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "找不到 session {session}"
 msgstr "Session {session} not found"
 
@@ -3467,6 +3468,18 @@ msgstr "Receiver user rejected cross-host spawn"
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "建立遠端 session 時未收到回覆"
 msgstr "No reply received while spawning remote session"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已終止主機「{host}」上的遠端 session {id}"
+msgstr "Killed remote session {id} on host \"{host}\""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "無法終止主機「{host}」上的遠端 session {id}：{e}"
+msgstr "Could not kill remote session {id} on host \"{host}\": {e}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "此 session 並非由主機「{h}」建立，拒絕終止"
+msgstr "This session was not spawned by host \"{h}\"; refusing to kill it"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "接收端未開放跨主機 spawn/fetch"

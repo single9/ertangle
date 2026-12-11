@@ -12,8 +12,12 @@ use serde::{Deserialize, Serialize};
 use tr::tr;
 
 use crate::config::{Config, CrossHostCfg};
-use crate::git::{apply_diff_options, git_output, has_uncommitted, DiffOptions, MergeConflict};
-use crate::handlers::session::{ask_user_question, handle_spawn_with, SpawnOverrides};
+use crate::git::{
+    apply_diff_options, git_output, git_toplevel, has_uncommitted, DiffOptions, MergeConflict,
+};
+use crate::handlers::session::{
+    ask_user_question, handle_spawn_with, stop_session, SpawnOverrides,
+};
 use crate::util::random_bytes;
 use crate::xfer::{build_bundle, hash_file, staging_root, valid_branch};
 use crate::xfer_codec::{sha256_hex, CHUNK_SIZE};
@@ -44,6 +48,8 @@ pub(crate) const PAIR_TTL_SECS: u64 = 60;
 /// Wrong-code submissions accepted before a pairing request is considered exhausted (T161).
 /// Any wrong code already invalidates it; the counter bounds hostile retries and is audited.
 const PAIR_MAX_ATTEMPTS: u32 = 3;
+
+const KILL_RELAY_TIMEOUT: Duration = Duration::from_secs(30);
 
 const FETCH_OUT_DIR: &str = "fetch_out";
 const FETCH_IN_DIR: &str = "fetch_in";
@@ -831,6 +837,19 @@ fn resolve_spawn_local_root(shared: &Shared, spawn: &SpawnRequest, project_part:
         .to_string()
 }
 
+/// Name of the project containing `local_root`, which may be a subdirectory or an ertangle
+/// worktree of it.
+fn own_project_name(local_root: &str) -> String {
+    let top = git_toplevel(Path::new(local_root)).map_or_else(
+        || local_root.to_string(),
+        |p| p.to_string_lossy().into_owned(),
+    );
+    let main = top
+        .split_once("/.ertangle/wt/")
+        .map_or(top.as_str(), |(m, _)| m);
+    basename(main).to_string()
+}
+
 /// Sender side of cross-host `ertangle_spawn` (`project = "project@host"`).
 pub(crate) fn send_cross_spawn(
     shared: &Arc<Shared>,
@@ -865,14 +884,20 @@ pub(crate) fn send_cross_spawn(
         return;
     }
     let local_root = resolve_spawn_local_root(shared, &spawn, project);
-    let (remote_root, project_name) = if project.is_empty() {
-        (String::new(), Some(String::new()))
-    } else if let Ok(mapped) = cfg
+    // `@host` means "my own project over there", so it is looked up by the sender's project root.
+    let key = if project.is_empty() {
+        local_root.as_str()
+    } else {
+        project
+    };
+    let (remote_root, project_name) = if let Ok(mapped) = cfg
         .cross_host
-        .remote_path(project, host)
+        .remote_path(key, host)
         .or_else(|_| cfg.cross_host.remote_path(&local_root, host))
     {
         (mapped.to_string(), None)
+    } else if project.is_empty() {
+        (String::new(), Some(own_project_name(&local_root)))
     } else {
         (String::new(), Some(basename(project).to_string()))
     };
@@ -1456,6 +1481,11 @@ pub(crate) fn handle_xhost_spawn_relay(
                     .map(|s| (s.branch.clone(), s.label.clone(), s.cwd.clone()))
                     .unwrap_or_else(|| (None, sid.clone(), project_root.clone()));
 
+                // Remembered so that only this origin may later kill the session.
+                lock(&shared_bg.xhost)
+                    .relay_origins
+                    .insert(sid.clone(), origin_host.clone());
+
                 let mut entry = audit_entry("spawn_recv", "ok", &origin_host, &project_root, &sid);
                 entry.id = Some(sid.clone());
                 entry.reason = resolve_reason.map(str::to_string);
@@ -1491,6 +1521,111 @@ pub(crate) fn handle_xhost_spawn_relay(
             }
         }
     });
+}
+
+// ---------------------------------------------------------------------------
+// Cross-host kill: sender (A) and receiver (B)
+// ---------------------------------------------------------------------------
+
+/// Sender side of killing a worker previously spawned on another host.
+pub(crate) fn send_cross_kill(shared: &Arc<Shared>, reply: &ClientTx, worker: RemoteWorker) {
+    let cfg = shared.xhost_config();
+    let Some(remote) = cfg.remotes.get(&worker.host).filter(|r| r.enabled) else {
+        let _ = reply.send(Frame::error(tr!(
+            "未登記的主機：「{h}」 (請先於 :remotes 登記)",
+            h = worker.host
+        )));
+        return;
+    };
+    let origin_host = cfg.cross_host.local_host_name();
+    let conn = shared.host_conn(&worker.host, remote);
+    let shared_bg = Arc::clone(shared);
+    let reply_bg = reply.clone();
+    std::thread::spawn(move || {
+        let session = worker.session_id.clone();
+        let res = conn.request_ack_timeout(KILL_RELAY_TIMEOUT, |req_id| Request::XHostKillRelay {
+            origin_host,
+            req_id,
+            session: session.clone(),
+        });
+        let outcome = if res.is_ok() { "ok" } else { "rejected" };
+        let mut entry = audit_entry(
+            "kill_send",
+            outcome,
+            &worker.host,
+            &worker.local_root,
+            &session,
+        );
+        match res {
+            Ok(_) => {
+                shared_bg.audit(entry);
+                lock(&shared_bg.xhost).remote_workers.remove(&session);
+                let _ = reply_bg.send(Frame::ok_note(tr!(
+                    "已終止主機「{host}」上的遠端 session {id}",
+                    host = worker.host,
+                    id = session
+                )));
+            }
+            Err(e) => {
+                entry.reason = Some(clip_reason(&e));
+                shared_bg.audit(entry);
+                let _ = reply_bg.send(Frame::error(tr!(
+                    "無法終止主機「{host}」上的遠端 session {id}：{e}",
+                    host = worker.host,
+                    id = session,
+                    e = e
+                )));
+            }
+        }
+    });
+}
+
+/// Receiver side of [`Request::XHostKillRelay`]: a paired host may only kill the sessions it
+/// spawned here.
+pub(crate) fn handle_xhost_kill_relay(
+    shared: &Arc<Shared>,
+    reply: &ClientTx,
+    origin_host: &str,
+    req_id: String,
+    session: &str,
+) {
+    let cfg = shared.xhost_config();
+    let result = verify_relay_origin(&cfg.cross_host, reply.peer_host().as_deref(), origin_host)
+        .and_then(|()| {
+            let owned = lock(&shared.xhost)
+                .relay_origins
+                .get(session)
+                .is_some_and(|origin| origin == origin_host);
+            if !owned {
+                return Err((
+                    "not_owner",
+                    tr!(
+                        "此 session 並非由主機「{h}」建立，拒絕終止",
+                        h = origin_host
+                    ),
+                ));
+            }
+            stop_session(shared, session).ok_or_else(|| {
+                (
+                    "not_found",
+                    tr!("找不到 session {session}", session = session),
+                )
+            })
+        });
+    let outcome = if result.is_ok() { "ok" } else { "rejected" };
+    let mut entry = audit_entry("kill_recv", outcome, origin_host, "", session);
+    let message = match result {
+        Ok(_) => {
+            lock(&shared.xhost).relay_origins.remove(session);
+            None
+        }
+        Err((code, msg)) => {
+            entry.reason = Some(code.to_string());
+            Some(msg)
+        }
+    };
+    shared.audit(entry);
+    let _ = reply.send(Frame::relay_ack(req_id, message.is_none(), message));
 }
 
 // ---------------------------------------------------------------------------

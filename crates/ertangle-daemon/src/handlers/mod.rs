@@ -357,6 +357,17 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             req_id,
             &payload,
         ),
+        Request::XHostKillRelay {
+            origin_host,
+            req_id,
+            session,
+        } => crate::xhost_spawn::handle_xhost_kill_relay(
+            shared,
+            reply,
+            &origin_host,
+            req_id,
+            &session,
+        ),
         Request::XHostTrust { revoke } => {
             crate::xhost_peers::handle_xhost_trust(shared, reply, revoke)
         }

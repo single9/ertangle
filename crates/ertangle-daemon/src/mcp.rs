@@ -657,7 +657,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     },
                     "project": {
                         "type": "string",
-                        "description": "Optional target project or cross-host address `project@host` (e.g. `api@gpu`) or `@host`. Uses `[cross_host.project_map]` when configured, or falls back to matching the project name (or the sole allowlisted project for `@host`) against the receiver's `[cross_host].allow_projects`."
+                        "description": "Optional target project or cross-host address `project@host` (e.g. `api@gpu`) or `@host`. `@host` targets the project with the same name as the caller's project on that host. Uses `[cross_host.project_map]` when configured, or falls back to matching the project name against the receiver's `[cross_host].allow_projects` and known projects."
                     }
                 },
                 "required": ["prompt"]

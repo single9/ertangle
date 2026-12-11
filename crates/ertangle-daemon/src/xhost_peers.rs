@@ -135,6 +135,7 @@ impl<'a> PeerConn<'a> {
         | Request::XferRelay { origin_host, .. }
         | Request::XHostSpawnRelay { origin_host, .. }
         | Request::XHostFetchRelay { origin_host, .. }
+        | Request::XHostKillRelay { origin_host, .. }
         | Request::XHostPairRelay { origin_host, .. }) = req
         else {
             return;

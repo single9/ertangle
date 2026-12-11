@@ -12129,14 +12129,11 @@ fn xhost_spawn_resolves_by_name_and_host_only_without_project_map() {
         "expected Ok, got {frame:?}"
     );
 
-    // 2. @host (host-only) resolves to the sole allowlisted project.
+    // 2. @host (host-only) resolves to the project named like the sender's own.
     let (tx2, rx2) = crate::client_channel(None);
     env.p.sender.handle(
         &tx2,
-        Request::Spawn(dummy_spawn_req(
-            Some("@gpu".into()),
-            Some(PermissionPolicy::Auto),
-        )),
+        Request::Spawn(host_only_spawn_from(&named_sender_dir("ertangle"))),
     );
     let frame2 = rx2
         .rx
@@ -12202,7 +12199,7 @@ fn xhost_spawn_asks_user_between_ambiguous_names_and_msg_rejects() {
         Frame::Ok { .. }
     ));
 
-    // Host-only with multiple allowlisted projects is rejected with candidate list.
+    // Host-only from an unrelated project is rejected with the candidate list.
     let (tx, rx) = crate::client_channel(None);
     env.p.sender.handle(
         &tx,
@@ -12212,7 +12209,7 @@ fn xhost_spawn_asks_user_between_ambiguous_names_and_msg_rejects() {
         )),
     );
     let Frame::Error { message } = rx.rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
-        panic!("expected error for ambiguous host-only");
+        panic!("expected error for unmatched host-only");
     };
     assert!(message.contains(&p0) && message.contains(&p1), "{message}");
 
@@ -12222,7 +12219,7 @@ fn xhost_spawn_asks_user_between_ambiguous_names_and_msg_rejects() {
     assert_eq!(recv[1].outcome, "ok");
     assert_eq!(recv[1].reason.as_deref(), Some("resolved_by_user_choice"));
     assert_eq!(recv[1].project, p1);
-    assert_eq!(recv[2].reason.as_deref(), Some("ambiguous_name"));
+    assert_eq!(recv[2].reason.as_deref(), Some("no_allowlisted_match"));
 }
 
 #[test]
@@ -14288,4 +14285,185 @@ fn task_without_amendments_completes_normally() {
         Some("ses_am_w"),
     );
     assert!(matches!(f, Frame::Ok { .. }), "{f:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Cross-host `@host` project selection and remote kill
+// ---------------------------------------------------------------------------
+
+/// A sender-side git project whose directory is called `name`.
+fn named_sender_dir(name: &str) -> PathBuf {
+    let dir = ertangle_test_support::temp_dir("ertangle-xhost-sender").join(name);
+    fs::create_dir_all(&dir).unwrap();
+    init_repo(&dir);
+    dir
+}
+
+fn host_only_spawn_from(dir: &Path) -> ertangle_protocol::SpawnRequest {
+    let mut req = dummy_spawn_req(Some("@gpu".into()), Some(PermissionPolicy::Auto));
+    req.cwd = Some(dir.to_string_lossy().to_string());
+    req
+}
+
+/// Sends `request` from the sender daemon and returns its reply.
+fn sender_call(env: &XferEnv, request: Request) -> Frame {
+    let (tx, rx) = crate::client_channel(None);
+    env.p.sender.handle(&tx, request);
+    rx.rx.recv_timeout(Duration::from_secs(30)).expect("reply")
+}
+
+#[test]
+fn xhost_host_only_spawn_targets_the_senders_project_name() {
+    append_fake_agent_to_path("opencode");
+    let (env, paths) = setup_named_xhost_env(&["api", "web"], false);
+    // A subdirectory still names its project.
+    let sub = named_sender_dir("web").join("src");
+    fs::create_dir_all(&sub).unwrap();
+
+    let frame = sender_call(&env, Request::Spawn(host_only_spawn_from(&sub)));
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    let recv = xaudits_op(&env.p.receiver, "spawn_recv");
+    assert_eq!(recv.last().unwrap().project, paths[1].to_string_lossy());
+}
+
+#[test]
+fn xhost_host_only_spawn_prefers_the_configured_mapping() {
+    append_fake_agent_to_path("opencode");
+    let (env, paths) = setup_named_xhost_env(&["api", "web"], false);
+    if let Some(cfg) = env.p.sender.xhost.lock().unwrap().cfg_override.as_mut() {
+        cfg.cross_host.project_map.insert(
+            "api".into(),
+            [("gpu".to_string(), paths[1].to_string_lossy().to_string())].into(),
+        );
+    }
+
+    let frame = sender_call(
+        &env,
+        Request::Spawn(host_only_spawn_from(&named_sender_dir("api"))),
+    );
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    let recv = xaudits_op(&env.p.receiver, "spawn_recv");
+    assert_eq!(recv.last().unwrap().project, paths[1].to_string_lossy());
+}
+
+#[test]
+fn xhost_kill_ends_a_remote_spawned_session_from_the_origin() {
+    append_fake_agent_to_path("opencode");
+    let (env, _paths) = setup_named_xhost_env(&["ertangle"], false);
+    let frame = sender_call(
+        &env,
+        Request::Spawn(dummy_spawn_req(
+            Some("ertangle@gpu".into()),
+            Some(PermissionPolicy::Auto),
+        )),
+    );
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    let sid = env
+        .p
+        .sender
+        .xhost
+        .lock()
+        .unwrap()
+        .remote_workers
+        .keys()
+        .next()
+        .cloned()
+        .expect("tracked worker");
+
+    let frame = sender_call(
+        &env,
+        Request::Kill {
+            session: format!("{sid}@gpu"),
+        },
+    );
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    assert!(!env
+        .p
+        .receiver
+        .inner
+        .lock()
+        .unwrap()
+        .sessions
+        .contains_key(&sid));
+    assert!(env.p.sender.xhost.lock().unwrap().remote_workers.is_empty());
+    assert_eq!(xaudits_op(&env.p.sender, "kill_send")[0].outcome, "ok");
+    assert_eq!(xaudits_op(&env.p.receiver, "kill_recv")[0].outcome, "ok");
+}
+
+#[test]
+fn xhost_kill_relay_rejects_other_hosts_and_unrelayed_sessions() {
+    let env = setup_xhost_spawn_env(true, true);
+    if let Some(cfg) = env.p.receiver.xhost.lock().unwrap().cfg_override.as_mut() {
+        for host in ["laptop", "desktop"] {
+            cfg.cross_host.peers.insert(
+                host.into(),
+                crate::config::CrossHostPeerCfg {
+                    token: Some(format!("tok_{host}")),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    let ctl = MockCtl::default();
+    for sid in ["ses_relayed", "ses_local"] {
+        add_session(
+            &env.p.receiver,
+            sid,
+            sid,
+            SessionStatus::Idle,
+            ctl.as_ctl(),
+            &env.p.recv_root,
+        );
+    }
+    env.p
+        .receiver
+        .xhost
+        .lock()
+        .unwrap()
+        .relay_origins
+        .insert("ses_relayed".into(), "laptop".into());
+    let kill = |peer: &str, claimed: &str, session: &str| {
+        let (tx, rx) = crate::client_channel(None);
+        tx.set_peer_host(peer);
+        env.p.receiver.handle(
+            &tx,
+            Request::XHostKillRelay {
+                origin_host: claimed.into(),
+                req_id: "req_kill".into(),
+                session: session.into(),
+            },
+        );
+        match rx.rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            Frame::RelayAck { ok, .. } => ok,
+            other => panic!("expected RelayAck, got {other:?}"),
+        }
+    };
+
+    assert!(!kill("desktop", "desktop", "ses_relayed"));
+    assert!(!kill("desktop", "laptop", "ses_relayed"));
+    assert!(!kill("laptop", "laptop", "ses_local"));
+    for sid in ["ses_relayed", "ses_local"] {
+        assert!(env
+            .p
+            .receiver
+            .inner
+            .lock()
+            .unwrap()
+            .sessions
+            .contains_key(sid));
+    }
+    let reasons: Vec<_> = xaudits_op(&env.p.receiver, "kill_recv")
+        .into_iter()
+        .map(|a| (a.outcome, a.reason.unwrap_or_default()))
+        .collect();
+    let rejected = |r: &str| ("rejected".to_string(), r.to_string());
+    assert_eq!(
+        reasons,
+        [
+            rejected("not_owner"),
+            rejected("origin_mismatch"),
+            rejected("not_owner")
+        ]
+    );
+    assert!(kill("laptop", "laptop", "ses_relayed"));
 }

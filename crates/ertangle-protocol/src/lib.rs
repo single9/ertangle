@@ -411,6 +411,12 @@ pub enum Request {
         req_id: String,
         payload: String,
     },
+    /// Cross-host kill of a worker the origin host spawned, relay-connection only.
+    XHostKillRelay {
+        origin_host: String,
+        req_id: String,
+        session: String,
+    },
     /// List or revoke trusted remote hosts allowed to spawn workers without confirmation (T154).
     XHostTrust {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1678,6 +1684,29 @@ mod tests {
         match legacy_spawn {
             Request::XHostSpawnRelay { project_name, .. } => assert_eq!(project_name, None),
             other => panic!("expected XHostSpawnRelay, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn xhost_kill_relay_roundtrips() {
+        let kill = Request::XHostKillRelay {
+            origin_host: "laptop".into(),
+            req_id: "r1".into(),
+            session: "ses_1".into(),
+        };
+        let line = encode_line(&kill).unwrap();
+        assert!(line.contains(r#""op":"x_host_kill_relay""#), "{line}");
+        match decode_line::<Request>(line.trim()).unwrap() {
+            Request::XHostKillRelay {
+                origin_host,
+                req_id,
+                session,
+            } => {
+                assert_eq!(origin_host, "laptop");
+                assert_eq!(req_id, "r1");
+                assert_eq!(session, "ses_1");
+            }
+            other => panic!("expected XHostKillRelay, got {other:?}"),
         }
     }
 

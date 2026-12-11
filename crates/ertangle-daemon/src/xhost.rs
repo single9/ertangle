@@ -410,6 +410,8 @@ pub(crate) struct Runtime {
     pub(crate) xfer_blob_frames: u32,
     /// Cross-host workers spawned by this daemon: remote session id -> metadata (T154).
     pub(crate) remote_workers: HashMap<String, crate::xhost_spawn::RemoteWorker>,
+    /// Receiver side: session id -> host that spawned it over the relay (may kill it).
+    pub(crate) relay_origins: HashMap<String, String>,
     /// Pending pairing requests on this (receiver) daemon: pair id -> state (T161).
     pub(crate) pairs: HashMap<String, crate::xhost_spawn::PairState>,
     /// The one unauthenticated PAKE pairing awaiting confirmation on this daemon (T162).

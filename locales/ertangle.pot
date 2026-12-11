@@ -1121,7 +1121,7 @@ msgstr ""
 msgid "已清空排隊"
 msgstr ""
 
-#: src/cmd/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs
+#: src/cmd/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "找不到 session {session}"
 msgstr ""
 
@@ -2952,7 +2952,7 @@ msgstr ""
 msgid "目標格式應為 project@host：「{t}」"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost.rs crates/ertangle-daemon/src/xhost_spawn.rs
+#: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost.rs crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "未登記的主機：「{h}」 (請先於 :remotes 登記)"
 msgstr ""
 
@@ -3416,6 +3416,18 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "建立遠端 session 時未收到回覆"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "已終止主機「{host}」上的遠端 session {id}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "無法終止主機「{host}」上的遠端 session {id}：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "此 session 並非由主機「{h}」建立，拒絕終止"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
