@@ -244,6 +244,10 @@ msgid "token 內容 (會寫入私有 token 檔；但會出現在 process list，
 msgstr "Token value (written to a private token file; it shows up in the process list, so prefer --token-file)"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "一併允許遠端 spawn"
+msgstr "Also allow remote spawn"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "不阻止系統休眠 (覆寫設定檔 [power] keep_awake)"
 msgstr "Do not prevent system sleep (overrides [power] keep_awake in config)"
 
@@ -292,6 +296,10 @@ msgid "允許在未走 SSH 轉發下綁定非 loopback 位址 (危險：傳輸�
 msgstr "Allow binding a non-loopback address without SSH forwarding (dangerous: traffic is plaintext; only for dedicated private networks)"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "允許遠端主機存取專案"
+msgstr "Allow remote hosts to access a project"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "分享重要產出物 (檔案、PR 連結、測試報告等)"
 msgstr "Share an important artifact (a file, PR link, test report, etc.)"
 
@@ -302,6 +310,10 @@ msgstr "List symbol outlines and line ranges for source files or directories (Ru
 #: src/cmd/helptext/help_strings.rs
 msgid "列出已儲存的遠端主機"
 msgstr "List the saved remote hosts"
+
+#: src/cmd/helptext/help_strings.rs crates/ertangle-tui/src/commands.rs
+msgid "列出或撤銷信任主機"
+msgstr "List or revoke trusted hosts"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "列出或撤銷跨主機 spawn 的永久信任主機 (T154)"
@@ -481,6 +493,10 @@ msgid "將指定 session 的 worktree 合併回主分支 (M3)"
 msgstr "Merge the given session's worktree back into the main branch (M3)"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "專案路徑 (預設為目前目錄的 git 根目錄)"
+msgstr "Project path (default: git root of the current directory)"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "對指定 session 的程式碼留下審查註解並送回該 agent (M3)"
 msgstr "Leave a review comment on the given session's code and send it back to that agent (M3)"
 
@@ -523,6 +539,10 @@ msgstr "Force kill (SIGKILL)"
 #: src/cmd/helptext/help_strings.rs
 msgid "強制結束 agent 子處理程序"
 msgstr "Forcibly end the agent child process"
+
+#: src/cmd/helptext/help_strings.rs crates/ertangle-tui/src/commands.rs
+msgid "從允許清單移除專案"
+msgstr "Remove a project from the allowlist"
 
 #: src/cmd/helptext/help_strings.rs src/main.rs
 msgid "從家目錄移除"
@@ -769,6 +789,10 @@ msgid "自訂啟動命令 (省略時依專案自動偵測 vite / dotnet / cargo)
 msgstr "Custom launch command (auto-detects vite / dotnet / cargo if omitted)"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "與遠端主機配對 (在對端畫面讀取 6 位數配對碼)"
+msgstr "Pair with a remote host (read the 6-digit code on its screen)"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "若 session 忙碌，先排入待送佇列，等閒下來再自動送出"
 msgstr "If the session is busy, queue the prompt and send it automatically once it is idle"
 
@@ -821,6 +845,10 @@ msgid "設定或調高指定 session 的成本上限 (美元)"
 msgstr "Set or raise the given session's cost limit (USD)"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "設定遠端 spawn 的權限上限"
+msgstr "Set the permission cap for remote spawns"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "說明備註"
 msgstr "Description or notes"
 
@@ -835,6 +863,10 @@ msgstr "Change role: coordinator / worker / reviewer"
 #: src/cmd/helptext/help_strings.rs
 msgid "讓 session 休眠 (停止處理程序但保留對話紀錄，可隨時喚醒)"
 msgstr "Put a session to sleep (stops the process but keeps the transcript; can be woken at any time)"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "跨主機配對與遠端 spawn 設定 (T161)"
+msgstr "Cross-host pairing and remote spawn settings (T161)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "輸出檔案路徑 (省略則印到 stdout)"
@@ -881,6 +913,10 @@ msgid "錯誤輸出行數上限 (預設 60)"
 msgstr "Maximum number of error output lines (default: 60)"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "開關遠端 spawn"
+msgstr "Turn remote spawn on or off"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "關閉常駐的 daemon 與所有受管 agent 子處理程序"
 msgstr "Shut down the resident daemon and all managed agent child processes"
 
@@ -911,6 +947,10 @@ msgstr "Show each agent account's quota (5-hour / 7-day windows and reset times)
 #: src/cmd/helptext/help_strings.rs
 msgid "顯示目前環境變數指定的 session 資訊"
 msgstr "Show information about the session named by the environment variable"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "顯示跨主機設定與信任主機"
+msgstr "Show cross-host settings and trusted hosts"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "顯示遠端連線資訊 (Tailscale 位址、Token 路徑與連線指令)"
@@ -1149,6 +1189,47 @@ msgstr "Merged into main"
 #: src/cmd/worktree.rs
 msgid "已建立 PR"
 msgstr "Created PR"
+
+#: src/cmd/xhost.rs
+msgid "daemon 未回傳跨主機設定 (請重啟 daemon 以更新版本)"
+msgstr "The daemon did not return cross-host settings (restart it to update)"
+
+#: src/cmd/xhost.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/xhost.rs
+msgid "(無)"
+msgstr "(none)"
+
+#: src/cmd/xhost.rs
+msgid "允許遠端 spawn：{v}"
+msgstr "Allow remote spawn: {v}"
+
+#: src/cmd/xhost.rs
+msgid "遠端 spawn 權限上限：{v}"
+msgstr "Remote spawn permission cap: {v}"
+
+#: src/cmd/xhost.rs
+msgid "允許的專案："
+msgstr "Allowed projects:"
+
+#: src/cmd/xhost.rs
+msgid "信任主機："
+msgstr "Trusted hosts:"
+
+#: src/cmd/xhost.rs
+msgid "無法取得目前目錄"
+msgstr "Cannot get the current directory"
+
+#: src/cmd/xhost.rs crates/ertangle-tui/src/xhost.rs
+msgid "配對失敗"
+msgstr "Pairing failed"
+
+#: src/cmd/xhost.rs
+msgid "配對碼 (6 位數)："
+msgstr "Pairing code (6 digits): "
+
+#: src/cmd/xhost.rs crates/ertangle-tui/src/xhost.rs
+msgid "配對碼是 6 位數字"
+msgstr "The pairing code is 6 digits"
 
 #: src/cmd/mod.rs
 msgid "請指定 --session <id> 或設定環境變數 ERTANGLE_SESSION"
@@ -3527,6 +3608,10 @@ msgid "[<名稱> <host:port> [token]] [--save]  開啟遠端主機面板；帶�
 msgstr "[<name> <host:port> [token]] [--save]  Open the remote hosts panel; with arguments, add and connect directly (this run only by default)"
 
 #: crates/ertangle-tui/src/commands.rs
+msgid "[status|pair|allow|deny|spawn|perm|trust]  跨主機配對與遠端 spawn 設定；不帶參數開設定面板"
+msgstr "[status|pair|allow|deny|spawn|perm|trust]  cross-host pairing and remote spawn settings; no argument opens the settings panel"
+
+#: crates/ertangle-tui/src/commands.rs
 msgid "開啟額度面板：已安裝 agent 的各視窗用量與重置時間"
 msgstr "Open the quota panel: usage and reset time per window for installed agents"
 
@@ -4036,6 +4121,26 @@ msgid "寫入設定失敗：{e}"
 msgstr "Failed to write settings: {e}"
 
 #: crates/ertangle-tui/src/commands.rs
+msgid "顯示跨主機設定"
+msgstr "Show cross-host settings"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "與遠端主機配對"
+msgstr "Pair with a remote host"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "允許遠端主機存取專案 (--spawn 一併允許 spawn)"
+msgstr "Allow remote hosts to access a project (--spawn also allows spawn)"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "開關遠端 spawn (on|off)"
+msgstr "Turn remote spawn on or off (on|off)"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "遠端 spawn 的權限上限 (ask|auto)"
+msgstr "Permission cap for remote spawns (ask|auto)"
+
+#: crates/ertangle-tui/src/commands.rs
 msgid "只看本專案"
 msgstr "This project only"
 
@@ -4479,7 +4584,7 @@ msgstr "Enter on empty input to skip"
 msgid "{arrows} PgUp/PgDn 捲動問題 ({shown}/{total})"
 msgstr "{arrows} PgUp/PgDn scroll question ({shown}/{total})"
 
-#: crates/ertangle-tui/src/draw.rs
+#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/settings.rs
 msgid "跨主機"
 msgstr "Cross-Host"
 
@@ -6326,6 +6431,26 @@ msgid "允許公開位址 (明文傳輸)"
 msgstr "Allow public address (plaintext)"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "允許遠端 spawn"
+msgstr "Allow remote spawn"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "遠端 spawn 權限上限"
+msgstr "Max remote spawn permission"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "目前專案開放給遠端"
+msgstr "Current project allowed"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "允許清單中的專案"
+msgstr "Allowlisted projects"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "信任主機"
+msgstr "Trusted hosts"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "daemon 執行期間防止系統休眠"
 msgstr "Keep awake while daemon runs"
 
@@ -6586,6 +6711,26 @@ msgid "daemon 開放遠端 TCP 連線的位址 (預設連接埠 7420，需 token
 msgstr "Address on which the daemon accepts remote TCP connections (default port 7420, token required). Takes effect after restarting the daemon."
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "允許已配對主機在允許清單中的專案直接建立 session；關閉時每次詢問。"
+msgstr "Let paired hosts create sessions in allowlisted projects directly; when off, ask every time."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "遠端建立的 session 最高可用的權限；bypass 一律禁止。"
+msgstr "Highest permission for remotely created sessions; bypass is always forbidden."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "將目前專案加入或移出跨主機允許清單。"
+msgstr "Add or remove the current project from the cross-host allowlist."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "按 Enter 選取要從允許清單移除的專案。"
+msgstr "Press Enter to pick a project to remove from the allowlist."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "按 Enter 選取要撤銷信任的主機；之後需重新配對。"
+msgstr "Press Enter to pick a host to untrust; it must pair again afterwards."
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "允許綁定非 loopback、非 Tailscale 的位址。傳輸為明文，僅限專用私有網路。"
 msgstr "Allow binding to non-loopback, non-Tailscale addresses. Transport is plaintext; use on dedicated private networks only."
 
@@ -6608,6 +6753,10 @@ msgstr "Switch TUI display language (Traditional Chinese / English / Auto); appl
 #: crates/ertangle-tui/src/settings.rs
 msgid "切換 TUI 主題 (全域限定)；上下瀏覽即時預覽，Enter 儲存，Esc 還原。"
 msgstr "Switch the TUI theme (global only); Up/Down previews live, Enter saves, Esc reverts."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "移除 {entry}"
+msgstr "Remove {entry}"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "未設定 (agent 自己的預設)"
@@ -6648,6 +6797,14 @@ msgstr "Saved, but {value} is a public address: also enable \"Allow public addre
 #: crates/ertangle-tui/src/settings.rs
 msgid "已儲存至 {path} (重啟 daemon 後生效)"
 msgstr "Saved to {path} (takes effect after restarting the daemon)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "尚未連線 daemon"
+msgstr "Not connected to the daemon"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已送出跨主機設定變更"
+msgstr "Cross-host setting change sent"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "請先設定 Reviewer agent，再指定 Reviewer model"
@@ -6768,6 +6925,30 @@ msgstr "(no description)"
 #: crates/ertangle-tui/src/tasks.rs
 msgid " 任務說明 (Enter 跳到負責人 · :task-status <狀態>) "
 msgstr " Task details (Enter go to assignee · :task-status <status>) "
+
+#: crates/ertangle-tui/src/xhost.rs
+msgid "用法：:xhost status | pair <主機> | allow [路徑] [--spawn] | deny [路徑] | spawn on|off | perm ask|auto | trust [--revoke <主機>]"
+msgstr "Usage: :xhost status | pair <host> | allow [path] [--spawn] | deny [path] | spawn on|off | perm ask|auto | trust [--revoke <host>]"
+
+#: crates/ertangle-tui/src/xhost.rs
+msgid "正在向主機 '{host}' 發起配對…"
+msgstr "Starting pairing with host '{host}'…"
+
+#: crates/ertangle-tui/src/xhost.rs
+msgid "跨主機：遠端 spawn {spawn} · 權限上限 {perm} · 允許專案 {projects} · 信任主機 {hosts}"
+msgstr "Cross-host: remote spawn {spawn} · permission cap {perm} · allowed projects {projects} · trusted hosts {hosts}"
+
+#: crates/ertangle-tui/src/xhost.rs
+msgid " 輸入主機 '{host}' 上顯示的 6 位數配對碼 (Enter 送出 · Esc 取消) "
+msgstr " Enter the 6-digit pairing code shown on host '{host}' (Enter submit · Esc cancel) "
+
+#: crates/ertangle-tui/src/xhost.rs
+msgid "已送出配對碼"
+msgstr "Pairing code sent"
+
+#: crates/ertangle-tui/src/xhost.rs
+msgid "讀取跨主機設定失敗：{e}"
+msgstr "Failed to read cross-host settings: {e}"
 
 #: crates/ertangle-tui/src/hosts.rs crates/ertangle-tui/src/lib.rs
 msgid "找不到主機 {host} 的連線"
