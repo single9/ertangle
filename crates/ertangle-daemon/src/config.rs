@@ -579,19 +579,58 @@ impl CrossHostCfg {
             .unwrap_or(Self::DEFAULT_RATE_LIMIT_PER_MIN)
     }
 
-    /// Name this daemon announces to peers.
+    /// Name this daemon announces to peers: `[cross_host].host_name`, else the system host
+    /// name made safe for pairing, else `local` (which pairing refuses).
     pub fn local_host_name(&self) -> String {
         self.host_name
             .clone()
             .filter(|n| !n.trim().is_empty())
-            .or_else(|| {
-                std::fs::read_to_string("/etc/hostname")
-                    .ok()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-            })
+            .or_else(system_host_name)
             .unwrap_or_else(|| "local".to_string())
     }
+}
+
+/// The OS host name, sanitized for pairing. macOS and Windows have no `/etc/hostname`,
+/// so fall back to `gethostname(2)` and then the usual environment variables.
+fn system_host_name() -> Option<String> {
+    let etc = std::fs::read_to_string("/etc/hostname").ok();
+    let sys = || {
+        nix::unistd::gethostname()
+            .ok()
+            .and_then(|n| n.into_string().ok())
+    };
+    let env = || {
+        std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .ok()
+    };
+    [etc, sys(), env()]
+        .into_iter()
+        .flatten()
+        .find_map(|raw| sanitize_host_name(&raw))
+}
+
+/// Maps a raw host name onto the pairing alphabet (`[A-Za-z0-9._-]`, at most 64 bytes, no
+/// leading dot). Returns `None` when nothing usable is left or the result is `local`.
+pub(crate) fn sanitize_host_name(raw: &str) -> Option<String> {
+    let mapped: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let name: String = mapped
+        .trim_start_matches('.')
+        .trim_matches('-')
+        .chars()
+        .take(64)
+        .collect();
+    (!name.is_empty() && name != "local").then_some(name)
 }
 
 /// Remote host connection configuration (`[remotes.<name>]`).
@@ -4408,5 +4447,26 @@ rule = [true]
             Config::set_cross_host_max_spawn_permission(&path, PermissionPolicy::Bypass).is_err()
         );
         assert!(Config::cross_host_allow_project(&path, "  ").is_err());
+    }
+
+    #[test]
+    fn host_names_are_sanitized_for_pairing() {
+        assert_eq!(
+            super::sanitize_host_name("Duyes-MacBook-Pro.local\n").as_deref(),
+            Some("Duyes-MacBook-Pro.local")
+        );
+        assert_eq!(
+            super::sanitize_host_name("DESKTOP 01").as_deref(),
+            Some("DESKTOP-01")
+        );
+        assert_eq!(super::sanitize_host_name("  ").as_deref(), None);
+        assert_eq!(super::sanitize_host_name("local").as_deref(), None);
+        assert_eq!(super::sanitize_host_name("..x").as_deref(), Some("x"));
+        let long = "a".repeat(100);
+        assert_eq!(super::sanitize_host_name(&long).map(|n| n.len()), Some(64));
+        // Whatever the platform, the announced name is never the reserved `local`.
+        assert!(crate::xhost_pake::valid_pair_host(
+            &CrossHostCfg::default().local_host_name()
+        ));
     }
 }

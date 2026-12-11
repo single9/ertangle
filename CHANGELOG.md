@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🚀 Features
 
+- *(xhost)* Pairing no longer fails with "host name format" on macOS / Windows: without `/etc/hostname` the daemon announced the reserved name `local`; it now uses `gethostname(2)` (or `COMPUTERNAME` / `HOSTNAME`), sanitized to the pairing alphabet
 - *(tui,web)* Web pairing links scope the project by its directory name only, so QR codes and copied links no longer reveal the full local path; the page maps the name back to a known project (all projects if unknown or ambiguous)
 - *(tui)* Settings: cross-host rows show translated values (開/關, permission labels), "Paired hosts and devices" now lists paired Web / phone devices, and the public-address row no longer claims plaintext transport
 - *(tui)* The Web pairing QR popup shows the remaining validity and `r` issues a fresh one-time code in place (without overwriting the clipboard)
