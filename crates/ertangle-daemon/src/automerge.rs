@@ -114,10 +114,19 @@ fn resolve_file(wt_dir: &Path, file: &str) -> Result<Option<String>> {
     for (path, text) in paths.iter().zip(&blobs) {
         std::fs::write(path, text)?;
     }
-    let [a, b, c] = paths.each_ref().map(|p| p.to_string_lossy().into_owned());
+    let [ours_path, base_path, theirs_path] =
+        paths.each_ref().map(|p| p.to_string_lossy().into_owned());
     let merged = git_output(
         wt_dir,
-        &["merge-file", "-p", "--diff3", &marker, &a, &b, &c],
+        &[
+            "merge-file",
+            "-p",
+            "--diff3",
+            &marker,
+            &ours_path,
+            &base_path,
+            &theirs_path,
+        ],
     );
     for path in &paths {
         // Leftover scratch files inside the git dir are harmless.
@@ -195,23 +204,23 @@ fn resolve_table_rows(ours: &[&str], base: &[&str], theirs: &[&str]) -> Option<S
         return None;
     }
     let mut out = String::new();
-    for ((o, b), t) in ours.iter().zip(base).zip(theirs) {
+    for ((ours_row, base_row), theirs_row) in ours.iter().zip(base).zip(theirs) {
         let key = |row: &str| {
             row.strip_prefix('|')
                 .and_then(|r| r.split('|').next())
                 .map(str::to_string)
         };
         // The same first cell proves the three lines are the same row.
-        let id = key(b)?;
-        if key(o).as_ref() != Some(&id) || key(t).as_ref() != Some(&id) {
+        let id = key(base_row)?;
+        if key(ours_row).as_ref() != Some(&id) || key(theirs_row).as_ref() != Some(&id) {
             return None;
         }
-        if o == b {
-            out.push_str(t);
-        } else if t == b || o == t {
-            out.push_str(o);
+        if ours_row == base_row {
+            out.push_str(theirs_row);
+        } else if theirs_row == base_row || ours_row == theirs_row {
+            out.push_str(ours_row);
         } else {
-            out.push_str(&longer_suffixed_row(o, b, t)?);
+            out.push_str(&longer_suffixed_row(ours_row, base_row, theirs_row)?);
         }
     }
     Some(out)
@@ -220,28 +229,28 @@ fn resolve_table_rows(ours: &[&str], base: &[&str], theirs: &[&str]) -> Option<S
 /// Both rows only appended `(...)` suffixes to cells, one extending the other.
 fn longer_suffixed_row(ours: &str, base: &str, theirs: &str) -> Option<String> {
     let cells = |row: &str| -> Vec<String> { row.split('|').map(str::to_string).collect() };
-    let (o, b, t) = (cells(ours), cells(base), cells(theirs));
-    if o.len() != b.len() || t.len() != b.len() {
+    let (ours_cells, base_cells, theirs_cells) = (cells(ours), cells(base), cells(theirs));
+    if ours_cells.len() != base_cells.len() || theirs_cells.len() != base_cells.len() {
         return None;
     }
-    let mut merged = Vec::with_capacity(b.len());
-    for ((o, b), t) in o.iter().zip(&b).zip(&t) {
+    let mut merged = Vec::with_capacity(base_cells.len());
+    for ((ours, base), theirs) in ours_cells.iter().zip(&base_cells).zip(&theirs_cells) {
         let appended = |side: &str| {
             side.trim_end()
-                .strip_prefix(b.trim_end())
+                .strip_prefix(base.trim_end())
                 .map(str::trim)
                 .is_some_and(|s| s.is_empty() || (s.starts_with('(') && s.ends_with(')')))
         };
-        let cell = if o == b {
-            t
-        } else if t == b || o == t {
-            o
-        } else if !appended(o) || !appended(t) {
+        let cell = if ours == base {
+            theirs
+        } else if theirs == base || ours == theirs {
+            ours
+        } else if !appended(ours) || !appended(theirs) {
             return None;
-        } else if o.trim_end().starts_with(t.trim_end()) {
-            o
-        } else if t.trim_end().starts_with(o.trim_end()) {
-            t
+        } else if ours.trim_end().starts_with(theirs.trim_end()) {
+            ours
+        } else if theirs.trim_end().starts_with(ours.trim_end()) {
+            theirs
         } else {
             return None;
         };
@@ -253,6 +262,7 @@ fn longer_suffixed_row(ours: &str, base: &str, theirs: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn hunk(o: &str, b: &str, t: &str) -> Option<String> {
         let lines = |s: &'static str| s.split_inclusive('\n').collect::<Vec<_>>();
@@ -294,5 +304,100 @@ mod tests {
             ),
             None
         );
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        assert!(git_output(dir, args).unwrap().status.success(), "{args:?}");
+    }
+
+    fn commit_file(dir: &Path, content: &[u8]) {
+        std::fs::write(dir.join("f.txt"), content).unwrap();
+        git(dir, &["add", "f.txt"]);
+        git(dir, &["commit", "-qm", "c"]);
+    }
+
+    /// A repo on `work` whose `f.txt` conflicts with branch `other`.
+    fn conflict_repo(base: &[u8], ours: &[u8], theirs: &[u8], chmod_ours: bool) -> PathBuf {
+        let dir = ertangle_test_support::temp_dir("automerge");
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["config", "user.email", "t@example.com"]);
+        git(&dir, &["config", "user.name", "t"]);
+        git(&dir, &["config", "commit.gpgsign", "false"]);
+        git(&dir, &["config", "core.filemode", "false"]);
+        commit_file(&dir, base);
+        git(&dir, &["checkout", "-qb", "other"]);
+        commit_file(&dir, theirs);
+        git(&dir, &["checkout", "-qb", "work", "HEAD~1"]);
+        if chmod_ours {
+            git(&dir, &["update-index", "--chmod=+x", "f.txt"]);
+        }
+        commit_file(&dir, ours);
+        dir
+    }
+
+    fn refused(dir: &Path) {
+        assert_eq!(try_auto_resolve(dir, "other").unwrap(), None);
+    }
+
+    fn trivial_conflict() -> PathBuf {
+        conflict_repo(b"a\n", b"a\nours\n", b"a\ntheirs\n", false)
+    }
+
+    #[test]
+    fn trivial_conflict_is_committed() {
+        let dir = trivial_conflict();
+        let files = try_auto_resolve(&dir, "other").unwrap();
+        assert_eq!(files, Some(vec!["f.txt".to_string()]));
+    }
+
+    #[test]
+    fn refuses_dirty_worktree_and_keeps_the_change() {
+        let dir = trivial_conflict();
+        std::fs::write(dir.join("f.txt"), "local\n").unwrap();
+        refused(&dir);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("f.txt")).unwrap(),
+            "local\n"
+        );
+    }
+
+    #[test]
+    fn refuses_while_a_merge_is_in_progress() {
+        let dir = trivial_conflict();
+        // `-s ours` leaves a clean status, so only `MERGE_HEAD` can stop the resolver.
+        git(
+            &dir,
+            &[
+                "merge",
+                "-q",
+                "--no-commit",
+                "--no-ff",
+                "-s",
+                "ours",
+                "other",
+            ],
+        );
+        refused(&dir);
+        git(&dir, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
+    }
+
+    #[test]
+    fn refuses_mode_mismatch_non_utf8_and_missing_newline() {
+        for dir in [
+            conflict_repo(b"a\n", b"a\nours\n", b"a\ntheirs\n", true),
+            conflict_repo(b"a\n", b"a\n\xff\n", b"a\ntheirs\n", false),
+            conflict_repo(b"a\n", b"a\nours", b"a\ntheirs\n", false),
+        ] {
+            refused(&dir);
+            // The merge was aborted.
+            let status = git_output(&dir, &["status", "--porcelain"]).unwrap();
+            assert!(status.stdout.is_empty());
+        }
+    }
+
+    #[test]
+    fn unterminated_hunk_is_not_resolved() {
+        let open = "<".repeat(MARKER_LEN);
+        assert_eq!(resolve_markers(&format!("a\n{open} OURS\nb\n")), None);
     }
 }

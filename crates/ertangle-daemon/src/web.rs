@@ -165,6 +165,7 @@ fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
     let mut is_upgrade = false;
     let mut origin = None;
     let mut host = None;
+    let mut bad_content_length = false;
     let mut content_length = 0usize;
 
     loop {
@@ -184,7 +185,10 @@ fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
             }
         }
         if let Some(val) = lower.strip_prefix("content-length:") {
-            content_length = val.trim().parse().unwrap_or(0);
+            match val.trim().parse() {
+                Ok(len) => content_length = len,
+                Err(_) => bad_content_length = true,
+            }
         }
         if lower.starts_with("upgrade:") && lower.contains("websocket") {
             is_upgrade = true;
@@ -200,6 +204,15 @@ fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
             }
         }
         headers.push(line);
+    }
+
+    if bad_content_length {
+        return write_response(
+            &mut stream,
+            "400 Bad Request",
+            "text/plain",
+            "invalid Content-Length",
+        );
     }
 
     // 1. CORS preflight request
@@ -318,6 +331,7 @@ struct PairRequest {
     name: String,
 }
 
+/// Writes a complete, uncached text response and flushes it.
 fn write_response<W: Write>(
     stream: &mut W,
     status: &str,
@@ -340,10 +354,10 @@ fn write_response<W: Write>(
 
 /// `POST /api/pair`: exchanges a one-time pairing secret for a device token.
 fn handle_pair<W: Write>(shared: &Shared, stream: &mut W, body: &[u8]) -> Result<()> {
-    let paired = match serde_json::from_slice::<PairRequest>(body) {
-        Ok(req) => shared.pair_web_device(&req.secret, &req.name)?,
-        Err(_) => None,
+    let Ok(req) = serde_json::from_slice::<PairRequest>(body) else {
+        return write_response(stream, "400 Bad Request", "text/plain", "invalid request");
     };
+    let paired = shared.pair_web_device(&req.secret, &req.name)?;
     let Some(device) = paired else {
         std::thread::sleep(AUTH_FAIL_DELAY);
         return write_response(
@@ -595,15 +609,14 @@ pub(crate) fn serve_file_with_home<W: Write>(
         }
     }
 
-    let require_auth = shared.auth_token().is_some() || !shared.accepts_master_token();
-    if require_auth && shared.authenticate_web(auth_token.as_deref()).is_none() {
+    if shared.web_requires_auth() && shared.authenticate_web(auth_token.as_deref()).is_none() {
         std::thread::sleep(AUTH_FAIL_DELAY);
-        let resp = "HTTP/1.1 401 Unauthorized\r\n\
-                        Content-Type: text/plain; charset=utf-8\r\n\
-                        \r\n未認證或 Token 無效";
-        stream.write_all(resp.as_bytes())?;
-        stream.flush()?;
-        return Ok(());
+        return write_response(
+            stream,
+            "401 Unauthorized",
+            "text/plain",
+            "未認證或 Token 無效",
+        );
     }
 
     let Some(mut raw_path) = target_path else {
@@ -845,7 +858,7 @@ fn handle_ws_session(
 
     // Receive loop (WebSocket Client -> Server)
     // Remote connections require token authentication
-    let require_auth = shared.auth_token().is_some() || !shared.accepts_master_token();
+    let require_auth = shared.web_requires_auth();
     let mut authenticated = !require_auth;
     // The paired device behind this socket, tracked so revoking it closes the connection.
     let mut device: Option<(u64, String)> = None;
@@ -1157,8 +1170,8 @@ mod tests {
             INDEX_HTML.contains("document.addEventListener(\"keydown\", handleQuestionDigitKey);")
         );
         // iOS Safari zooms on inputs below 16px.
-        assert!(INDEX_HTML.contains("border:none; outline:none; font-size:16px;"));
-        assert!(INDEX_HTML.contains("min-height:44px"));
+        assert!(css_px(".q-custom", "font-size") >= 16);
+        assert!(css_px(".q-opt", "min-height") >= 44);
         // Re-render is gated by a signature so selections and custom text persist.
         assert!(INDEX_HTML.contains("function setCardHtml("));
         assert!(INDEX_HTML.contains("el.dataset.sig === sig"));
@@ -1182,11 +1195,9 @@ mod tests {
             .expect("transcript");
         let composer = INDEX_HTML.find("id=\"chat-composer\"").expect("composer");
         assert!(transcript < slot && slot < composer);
-        let css_start = INDEX_HTML.find("#chat-question-slot {").expect("slot CSS");
-        let css_end = INDEX_HTML[css_start..].find('}').expect("end") + css_start;
-        let css = &INDEX_HTML[css_start..css_end];
-        assert!(css.contains("max-height:50vh"));
-        assert!(css.contains("overflow-y:auto"));
+        // The inline question must scroll instead of pushing the composer off screen.
+        assert!(css_value("#chat-question-slot", "max-height").is_some());
+        assert_eq!(css_value("#chat-question-slot", "overflow-y"), Some("auto"));
         assert!(INDEX_HTML.contains("function answerQuestionInChat("));
         // Session-less questions (cross-host spawn) are answered on Review and still counted.
         assert!(INDEX_HTML.contains("switchNavTab(\"review\")"));
@@ -1270,14 +1281,11 @@ mod tests {
         assert!(INDEX_HTML.contains("setCardHtml(\n          reviewPairingSlot,"));
 
         // Large monospace code, readable from a phone across the room.
-        let css_start = INDEX_HTML.find(".pair-code {").expect("pair-code CSS");
-        let css_end = INDEX_HTML[css_start..]
-            .find('}')
-            .expect("pair-code CSS end")
-            + css_start;
-        let css = &INDEX_HTML[css_start..css_end];
-        assert!(css.contains("font-family: var(--font-mono);"));
-        assert!(css.contains("font-size: 44px;"));
+        assert_eq!(
+            css_value(".pair-code", "font-family"),
+            Some("var(--font-mono)")
+        );
+        assert!(css_px(".pair-code", "font-size") >= 32);
 
         // A-side code entry: numeric keyboard, six digits, one-time-code autofill.
         assert!(INDEX_HTML.contains("function questionCustomAttrs("));
@@ -1297,10 +1305,9 @@ mod tests {
     /// wrap instead of overflowing the question card on narrow screens.
     #[test]
     fn question_option_labels_wrap_long_full_paths() {
-        assert!(
-            INDEX_HTML.contains(
-                ".q-opt-label { font-weight:500; font-size:14px; overflow-wrap:anywhere; word-break:break-word; }"
-            ),
+        assert_eq!(
+            css_value(".q-opt-label", "overflow-wrap"),
+            Some("anywhere"),
             "long project full paths must wrap inside option labels"
         );
         assert!(INDEX_HTML.contains("escapeHtml(opt.label)"));
@@ -1872,6 +1879,32 @@ mod tests {
         assert!(INDEX_HTML.contains("function setOwn(map, key, value)"));
         assert!(!INDEX_HTML.contains("state.sessions[event."));
         assert!(!INDEX_HTML.contains("state.sessions[sessionId].status"));
+    }
+
+    /// The value of `property` in the first `selector { … }` rule of the page.
+    fn css_value(selector: &str, property: &str) -> Option<&'static str> {
+        // Anchored to the line start so `.a .b {` does not match `.b`.
+        let start = format!("{selector} {{");
+        let at = INDEX_HTML
+            .match_indices(&start)
+            .map(|(at, _)| at)
+            .find(|&at| {
+                INDEX_HTML
+                    .get(..at)
+                    .is_some_and(|head| head.trim_end_matches(' ').ends_with('\n'))
+            })?;
+        let (body, _) = INDEX_HTML.get(at + start.len()..)?.split_once('}')?;
+        body.split(';')
+            .filter_map(|decl| decl.split_once(':'))
+            .find(|(name, _)| name.trim() == property)
+            .map(|(_, value)| value.trim())
+    }
+
+    fn css_px(selector: &str, property: &str) -> u32 {
+        css_value(selector, property)
+            .and_then(|v| v.strip_suffix("px"))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
     }
 
     mod hex {

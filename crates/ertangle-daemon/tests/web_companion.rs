@@ -697,6 +697,18 @@ fn test_web_companion_device_pairing_and_revoke() {
     let origin = format!("http://{addr}");
     assert!(post_pair(&addr, "http://evil.example", secret).starts_with("HTTP/1.1 403"));
     let started = Instant::now();
+    let raw_pair = |length: &str, body: &str| {
+        http(
+            &addr,
+            &format!(
+                "POST /api/pair HTTP/1.1\r\nHost: {addr}\r\nOrigin: {origin}\r\n\
+                 Content-Length: {length}\r\n\r\n{body}"
+            ),
+        )
+    };
+    assert!(raw_pair("5000", "").starts_with("HTTP/1.1 413"));
+    assert!(raw_pair("8", "not json").starts_with("HTTP/1.1 400"));
+    assert!(raw_pair("nope", "").starts_with("HTTP/1.1 400"));
     assert!(post_pair(&addr, &origin, "wrong").starts_with("HTTP/1.1 401"));
     assert!(started.elapsed() >= Duration::from_millis(500));
     let resp = post_pair(&addr, &origin, secret);

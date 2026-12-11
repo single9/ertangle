@@ -55,12 +55,28 @@ msgid "ERTANGLE_CHECK_LOCK_TIMEOUT 必須是秒數：{value}"
 msgstr "ERTANGLE_CHECK_LOCK_TIMEOUT must be a number of seconds: {value}"
 
 #: src/cmd/check_lock.rs
+msgid "無法建立 {path}"
+msgstr "cannot create {path}"
+
+#: src/cmd/check_lock.rs
+msgid "無法開啟 {path}"
+msgstr "cannot open {path}"
+
+#: src/cmd/check_lock.rs
+msgid "無法鎖定 {path}"
+msgstr "cannot lock {path}"
+
+#: src/cmd/check_lock.rs
 msgid "等待 {dir} 上的另一個 ertangle check 逾時 (pid {pid})"
 msgstr "timed out waiting for another ertangle check on {dir} (pid {pid})"
 
 #: src/cmd/check_lock.rs
 msgid "正在等待 {dir} 上的另一個 ertangle check (pid {pid})…"
 msgstr "waiting for another ertangle check on {dir} (pid {pid})…"
+
+#: src/cmd/check_lock.rs
+msgid "無法寫入 {path}"
+msgstr "cannot write {path}"
 
 #: src/cmd/completions.rs
 msgid "未知的 agent：{kind} (opencode/claude/codex/antigravity/copilot，可加 `:model`)\n"

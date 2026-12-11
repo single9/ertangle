@@ -68,7 +68,7 @@ fn parse_timeout(value: Option<OsString>) -> Result<Option<Duration>> {
 }
 
 fn acquire(target: &Path, timeout: Option<Duration>) -> Result<File> {
-    fs::create_dir_all(target).with_context(|| format!("cannot create {}", target.display()))?;
+    fs::create_dir_all(target).with_context(|| tr!("無法建立 {path}", path = target.display()))?;
     let path = target.join(LOCK_FILE);
     let mut file = File::options()
         .read(true)
@@ -76,7 +76,7 @@ fn acquire(target: &Path, timeout: Option<Duration>) -> Result<File> {
         .create(true)
         .truncate(false)
         .open(&path)
-        .with_context(|| format!("cannot open {}", path.display()))?;
+        .with_context(|| tr!("無法開啟 {path}", path = path.display()))?;
     let start = Instant::now();
     let mut announced = false;
     loop {
@@ -84,7 +84,7 @@ fn acquire(target: &Path, timeout: Option<Duration>) -> Result<File> {
             Ok(()) => break,
             Err(TryLockError::WouldBlock) => {}
             Err(TryLockError::Error(error)) => {
-                return Err(error).with_context(|| format!("cannot lock {}", path.display()));
+                return Err(error).with_context(|| tr!("無法鎖定 {path}", path = path.display()));
             }
         }
         if timeout.is_some_and(|limit| start.elapsed() >= limit) {
@@ -107,7 +107,7 @@ fn acquire(target: &Path, timeout: Option<Duration>) -> Result<File> {
         }
         std::thread::sleep(POLL_INTERVAL);
     }
-    record_pid(&mut file).with_context(|| format!("cannot write {}", path.display()))?;
+    record_pid(&mut file).with_context(|| tr!("無法寫入 {path}", path = path.display()))?;
     Ok(file)
 }
 

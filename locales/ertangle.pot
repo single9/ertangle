@@ -61,11 +61,27 @@ msgid "ERTANGLE_CHECK_LOCK_TIMEOUT 必須是秒數：{value}"
 msgstr ""
 
 #: src/cmd/check_lock.rs
+msgid "無法建立 {path}"
+msgstr ""
+
+#: src/cmd/check_lock.rs
+msgid "無法開啟 {path}"
+msgstr ""
+
+#: src/cmd/check_lock.rs
+msgid "無法鎖定 {path}"
+msgstr ""
+
+#: src/cmd/check_lock.rs
 msgid "等待 {dir} 上的另一個 ertangle check 逾時 (pid {pid})"
 msgstr ""
 
 #: src/cmd/check_lock.rs
 msgid "正在等待 {dir} 上的另一個 ertangle check (pid {pid})…"
+msgstr ""
+
+#: src/cmd/check_lock.rs
+msgid "無法寫入 {path}"
 msgstr ""
 
 #: src/cmd/completions.rs

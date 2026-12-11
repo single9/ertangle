@@ -1,6 +1,6 @@
 # T177: Clean up code review findings in pairing, web and automerge code
 
-Status: ready-for-agent
+Status: done
 
 Priority: P3 / Scope: `crates/ertangle-daemon/src/{web.rs, web_devices.rs, xhost_pake.rs, xhost_spawn.rs, server.rs, automerge.rs, handlers/worktree.rs}` / Depends on: T175, T176
 
@@ -31,3 +31,10 @@ No behaviour change except item 3. Do not print or log tokens or pairing secrets
 
 - All items done or explicitly noted as skipped with a reason in this ticket.
 - New tests for item 10; `make pre-commit` and `ertangle check` pass; CHANGELOG entry for item 3.
+
+## Resolution
+
+All items done.
+
+- Item 3 / 10: `/api/pair` used to answer `401` to malformed JSON; item 10 requires `400`, so that response changed too (the Web UI treats every non-2xx alike).
+- Item 9: `PendingPake`, `handle_pair_init`, `handle_pair_confirm` and `write_response` are covered by Rustdoc (the handlers already had it).

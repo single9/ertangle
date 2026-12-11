@@ -29,6 +29,7 @@ mod session_end;
 pub(crate) mod shell_history;
 pub mod skill;
 mod sweep;
+mod util;
 mod web_devices;
 pub use web_devices::PAIR_TTL_MS as WEB_PAIR_TTL_MS;
 mod xfer;

@@ -219,7 +219,7 @@ impl StaticKey {
         // Written aside and linked into place, so a concurrent reader never sees a partial file
         // and the first writer wins.
         let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-        let hex: String = key.private.iter().map(|b| format!("{b:02x}")).collect();
+        let hex = crate::xfer_codec::hex(&key.private);
         let written = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)

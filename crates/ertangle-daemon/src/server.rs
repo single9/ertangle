@@ -522,17 +522,14 @@ pub fn read_token_file(path: &Path) -> Result<String> {
 }
 
 fn generate_secure_token() -> String {
-    if let Ok(mut f) = fs::File::open("/dev/urandom") {
-        let mut buf = [0u8; 32];
-        if f.read_exact(&mut buf).is_ok() {
-            return buf.iter().map(|b| format!("{b:02x}")).collect();
-        }
+    match crate::util::random_bytes::<32>() {
+        Ok(bytes) => crate::xfer_codec::hex(&bytes),
+        Err(_) => format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        ),
     }
-    format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    )
 }
 
 /// Gets or auto-creates the default remote token file (`~/.local/state/ertangle/remote.token`, mode 0600).

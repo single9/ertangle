@@ -2,20 +2,21 @@
 //! device records (token hashes only) and the live connections behind them.
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context};
+use anyhow::bail;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use ertangle_core::now_millis;
 use ertangle_protocol::PeerInfo;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tr::tr;
 
 use crate::server::token_matches;
+use crate::util::random_bytes;
+use crate::xfer_codec::sha256_hex;
 use crate::xhost::audit_entry;
 use crate::{lock, ClientTx, Shared};
 
@@ -53,32 +54,34 @@ pub(crate) struct Paired {
     pub(crate) token: String,
 }
 
+/// An unused pairing link.
+struct PendingSecret {
+    /// SHA-256 of the secret.
+    hash: String,
+    expires_ms: u64,
+}
+
+/// A live WebSocket of a paired device.
+struct WebConn {
+    device: String,
+    tx: ClientTx,
+}
+
 /// Runtime state of Web devices.
 #[derive(Default)]
 pub(crate) struct WebDevices {
-    /// `(sha256 of the secret, expiry)` of unused pairing links.
-    pending: Vec<(String, u64)>,
+    /// Unused pairing links.
+    pending: Vec<PendingSecret>,
     devices: Vec<Device>,
     /// `None` keeps the records in memory only (tests).
     path: Option<PathBuf>,
     next_conn: u64,
-    conns: HashMap<u64, (String, ClientTx)>,
-}
-
-fn sha256_hex(text: &str) -> String {
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    conns: HashMap<u64, WebConn>,
 }
 
 /// `N` bytes from the OS random source, base64url encoded.
 fn random_text<const N: usize>() -> anyhow::Result<String> {
-    let mut buf = [0u8; N];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut buf))
-        .context("/dev/urandom")?;
-    Ok(URL_SAFE_NO_PAD.encode(buf))
+    Ok(URL_SAFE_NO_PAD.encode(random_bytes::<N>()?))
 }
 
 fn clean_name(raw: &str) -> String {
@@ -135,35 +138,40 @@ impl WebDevices {
     /// Issues a single-use pairing secret valid for [`PAIR_TTL_MS`].
     fn issue(&mut self, now_ms: u64) -> anyhow::Result<String> {
         let secret = random_text::<16>()?;
-        self.pending.retain(|(_, expires)| *expires > now_ms);
+        self.pending.retain(|p| p.expires_ms > now_ms);
         if self.pending.len() >= MAX_PENDING {
             self.pending.remove(0);
         }
-        self.pending
-            .push((sha256_hex(&secret), now_ms.saturating_add(PAIR_TTL_MS)));
+        self.pending.push(PendingSecret {
+            hash: sha256_hex(secret.as_bytes()),
+            expires_ms: now_ms.saturating_add(PAIR_TTL_MS),
+        });
         Ok(secret)
     }
 
     /// Consumes `secret` and creates a device record; `None` when unknown or expired.
     fn pair(&mut self, secret: &str, name: &str, now_ms: u64) -> anyhow::Result<Option<Paired>> {
-        self.pending.retain(|(_, expires)| *expires > now_ms);
-        let hash = sha256_hex(secret);
+        self.pending.retain(|p| p.expires_ms > now_ms);
+        let hash = sha256_hex(secret.as_bytes());
         let found = self
             .pending
             .iter()
-            .position(|(h, _)| token_matches(Some(&hash), h));
+            .position(|p| token_matches(Some(&hash), &p.hash));
         let Some(index) = found else {
             return Ok(None);
         };
         self.pending.remove(index);
         let token = random_text::<32>()?;
-        let id: String = sha256_hex(&random_text::<16>()?).chars().take(8).collect();
+        let id: String = sha256_hex(random_text::<16>()?.as_bytes())
+            .chars()
+            .take(8)
+            .collect();
         let name = clean_name(name);
         self.devices.push(Device {
             id: id.clone(),
             kind: WEB_DEVICE_KIND.to_string(),
             name: name.clone(),
-            token_sha256: sha256_hex(&token),
+            token_sha256: sha256_hex(token.as_bytes()),
             created_ms: now_ms,
             last_seen_ms: Some(now_ms),
             revoked: false,
@@ -177,7 +185,7 @@ impl WebDevices {
 
     /// The id of the active device owning `token`; updates its `last_seen`.
     fn authenticate(&mut self, token: &str, now_ms: u64) -> Option<String> {
-        let hash = sha256_hex(token);
+        let hash = sha256_hex(token.as_bytes());
         let device = self
             .devices
             .iter_mut()
@@ -231,8 +239,8 @@ impl WebDevices {
     fn conns_of(&self, id: &str) -> Vec<ClientTx> {
         self.conns
             .values()
-            .filter(|(device, _)| device == id)
-            .map(|(_, tx)| tx.clone())
+            .filter(|c| c.device == id)
+            .map(|c| c.tx.clone())
             .collect()
     }
 
@@ -245,7 +253,7 @@ impl WebDevices {
                 full_control: true,
                 revoked: d.revoked,
                 has_token: true,
-                connected: self.conns.values().any(|(id, _)| id == &d.id),
+                connected: self.conns.values().any(|c| c.device == d.id),
                 last_seen_ms: d.last_seen_ms,
                 paired_at: Some(d.created_ms),
                 source: Some(WEB_DEVICE_KIND.to_string()),
@@ -272,6 +280,11 @@ impl Shared {
 
     pub(crate) fn accepts_master_token(&self) -> bool {
         self.xhost_config().web.accept_master_token.unwrap_or(true)
+    }
+
+    /// Whether the Web server must see a token before serving files or WebSocket frames.
+    pub(crate) fn web_requires_auth(&self) -> bool {
+        self.auth_token().is_some() || !self.accepts_master_token()
     }
 
     /// Checks a token presented to the Web server.
@@ -312,7 +325,13 @@ impl Shared {
         let mut rt = lock(&self.xhost);
         let conn = rt.web.next_conn;
         rt.web.next_conn = conn.wrapping_add(1);
-        rt.web.conns.insert(conn, (device.to_string(), tx.clone()));
+        rt.web.conns.insert(
+            conn,
+            WebConn {
+                device: device.to_string(),
+                tx: tx.clone(),
+            },
+        );
         conn
     }
 
@@ -388,12 +407,26 @@ mod tests {
         assert_eq!(paired.name, "phone");
         let raw = std::fs::read_to_string(dir.join(DEVICES_FILE)).unwrap();
         assert!(!raw.contains(&paired.token) && !raw.contains(&secret));
-        assert!(raw.contains(&sha256_hex(&paired.token)));
+        assert!(raw.contains(&sha256_hex(paired.token.as_bytes())));
         assert!(raw.contains(WEB_DEVICE_KIND));
 
         let mut reloaded = WebDevices::default();
         reloaded.load(&dir);
         assert_eq!(reloaded.authenticate(&paired.token, 3), Some(paired.id));
+    }
+
+    #[test]
+    fn pairing_rolls_back_when_the_record_cannot_be_saved() {
+        let dir = ertangle_test_support::temp_dir("web_devices_rollback");
+        let blocker = dir.join("not-a-dir");
+        std::fs::write(&blocker, "x").unwrap();
+        let mut web = WebDevices {
+            path: Some(blocker.join(DEVICES_FILE)),
+            ..Default::default()
+        };
+        let secret = web.issue(1).unwrap();
+        assert!(web.pair(&secret, "phone", 1).is_err());
+        assert!(web.devices.is_empty());
     }
 
     #[test]

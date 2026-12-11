@@ -8662,7 +8662,10 @@ mod auto_review {
                 ertangle_protocol::MergeStrategy::Merge,
             )
         };
-        assert!(run().unwrap_err().starts_with("MERGE_DEFERRED w/ses_g"));
+        assert!(run()
+            .unwrap_err()
+            .to_string()
+            .starts_with("MERGE_DEFERRED w/ses_g"));
         assert!(has(&f.shared, "ses_c", "MERGE_DEFERRED"));
         submit(&f.shared, &id, ReviewVerdict::Approve);
         run().unwrap();

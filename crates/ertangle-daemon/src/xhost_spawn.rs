@@ -14,6 +14,7 @@ use tr::tr;
 use crate::config::{Config, CrossHostCfg};
 use crate::git::{apply_diff_options, git_output, has_uncommitted, DiffOptions, MergeConflict};
 use crate::handlers::session::{ask_user_question, handle_spawn_with, SpawnOverrides};
+use crate::util::random_bytes;
 use crate::xfer::{build_bundle, hash_file, staging_root, valid_branch};
 use crate::xfer_codec::{sha256_hex, CHUNK_SIZE};
 use crate::xhost::{
@@ -116,16 +117,11 @@ pub(crate) fn pair_now(shared: &Shared) -> u64 {
     lock(&shared.xhost).clock_ms.unwrap_or_else(now_millis)
 }
 
-/// 64 random bits from `/dev/urandom`, falling back to UUID v4 (also CSPRNG-backed).
+/// 64 random bits from the OS, falling back to UUID v4 (also CSPRNG-backed).
 fn random_u64() -> u64 {
-    use std::io::Read;
-    if let Ok(mut f) = fs::File::open("/dev/urandom") {
-        let mut buf = [0u8; 8];
-        if f.read_exact(&mut buf).is_ok() {
-            return u64::from_le_bytes(buf);
-        }
-    }
-    uuid::Uuid::new_v4().as_u128() as u64
+    random_bytes::<8>()
+        .map(u64::from_le_bytes)
+        .unwrap_or_else(|_| uuid::Uuid::new_v4().as_u128() as u64)
 }
 
 /// A fresh 6-digit pairing code (`000000`..=`999999`).
@@ -501,7 +497,7 @@ fn finish_pake_pairing(
         Ok(_) => audit_entry("pair_ok", "ok", &host, "", ""),
         Err(e) => {
             let mut entry = audit_entry("pair_failed", "rejected", &host, "", "");
-            entry.reason = Some(clip_reason(e));
+            entry.reason = Some(clip_reason(&e.to_string()));
             entry
         }
     };

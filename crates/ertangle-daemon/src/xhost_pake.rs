@@ -16,6 +16,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::{anyhow, bail, Result};
 use base64::Engine;
 use ertangle_protocol::{decode_line, encode_line, Frame, Request};
 use hkdf::Hkdf;
@@ -28,6 +29,7 @@ use crate::config::{
     write_remote_token_file, Config, CrossHostPeerCfg, RemoteHostCfg, PEER_SOURCE_PAIRING,
 };
 use crate::noise::decode_public_key;
+use crate::xfer_codec::hex;
 use crate::xhost::{audit_entry, clip_reason};
 use crate::xhost_spawn::{
     emit_pair_question, generate_pair_code, pair_now, resolve_pair_question, PAIR_TTL_MS,
@@ -62,9 +64,10 @@ pub(crate) struct Keys {
     pub(crate) token: String,
 }
 
-pub(crate) fn derive_keys(session_key: &[u8], host_a: &str, host_b: &str) -> Result<Keys, String> {
+/// Expands `session_key` into both confirmation keys and the token, bound to both host names.
+pub(crate) fn derive_keys(session_key: &[u8], host_a: &str, host_b: &str) -> Result<Keys> {
     let hk = Hkdf::<Sha256>::new(None, session_key);
-    let expand = |purpose: &str| -> Result<[u8; 32], String> {
+    let expand = |purpose: &str| -> Result<[u8; 32]> {
         // Length prefixes keep ("ab", "c") and ("a", "bc") distinct.
         let info = format!(
             "{PROTOCOL}|{purpose}|{}:{host_a}|{}:{host_b}",
@@ -73,16 +76,13 @@ pub(crate) fn derive_keys(session_key: &[u8], host_a: &str, host_b: &str) -> Res
         );
         let mut out = [0u8; 32];
         hk.expand(info.as_bytes(), &mut out)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| anyhow!("{e}"))?;
         Ok(out)
     };
     Ok(Keys {
         confirm_a: expand("confirm-a")?,
         confirm_b: expand("confirm-b")?,
-        token: expand("token")?
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect(),
+        token: hex(&expand("token")?),
     })
 }
 
@@ -107,6 +107,7 @@ fn tag_mac(key: &[u8], t: Transcript<'_>) -> Option<HmacSha256> {
     Some(mac)
 }
 
+/// Base64 HMAC of `transcript` under `key`; `None` if the key is unusable.
 pub(crate) fn confirm_tag(key: &[u8], transcript: Transcript<'_>) -> Option<String> {
     tag_mac(key, transcript).map(|m| b64(&m.finalize().into_bytes()))
 }
@@ -134,7 +135,8 @@ pub(crate) fn valid_pair_host(host: &str) -> bool {
 // Receiver (B)
 // ---------------------------------------------------------------------------
 
-/// The single unauthenticated pairing B is currently waiting on.
+/// The single unauthenticated pairing B is currently waiting on, from `PairInit` until
+/// `PairConfirm`, expiry or disconnect.
 pub(crate) struct PendingPake {
     pub(crate) pair_id: String,
     pub(crate) origin_host: String,
@@ -349,7 +351,7 @@ pub(crate) fn handle_pair_confirm(
     };
     let keys = match derive_keys(&session_key, &p.origin_host, &p.local_host) {
         Ok(k) => k,
-        Err(e) => return fail("kdf_failed", e),
+        Err(e) => return fail("kdf_failed", e.to_string()),
     };
     if peer_key.is_some_and(|k| decode_public_key(k).is_none()) {
         return fail("bad_message", tr!("配對訊息格式不符"));
@@ -554,7 +556,7 @@ pub(crate) fn finish_with_code(
     shared: &Arc<Shared>,
     mut session: ClientPake,
     code: &str,
-) -> Result<(String, bool), String> {
+) -> Result<(String, bool)> {
     let (spake, msg_a) = Spake2::<Ed25519Group>::start_a(
         &Password::new(code.trim().as_bytes()),
         &Identity::new(session.origin_host.as_bytes()),
@@ -562,7 +564,7 @@ pub(crate) fn finish_with_code(
     );
     let session_key = spake
         .finish(&session.msg_b)
-        .map_err(|_| tr!("配對訊息格式不符"))?;
+        .map_err(|_| anyhow!(tr!("配對訊息格式不符")))?;
     let keys = derive_keys(&session_key, &session.origin_host, &session.peer_host)?;
     // Keys are exchanged only when B sent one, so an older B sees the transcript it expects.
     let peer_key = session.peer_key.clone();
@@ -570,7 +572,7 @@ pub(crate) fn finish_with_code(
         .as_deref()
         .is_some_and(|k| decode_public_key(k).is_none())
     {
-        return Err(tr!("配對訊息格式不符"));
+        bail!(tr!("配對訊息格式不符"));
     }
     let own_key = match &peer_key {
         Some(_) => shared.noise_key().ok().map(|k| k.public_base64()),
@@ -584,7 +586,7 @@ pub(crate) fn finish_with_code(
         msg_b: &msg_b,
         static_keys: own_key.as_deref().zip(peer_key.as_deref()),
     };
-    let tag = confirm_tag(&keys.confirm_a, transcript).ok_or_else(|| tr!("配對失敗"))?;
+    let tag = confirm_tag(&keys.confirm_a, transcript).ok_or_else(|| anyhow!(tr!("配對失敗")))?;
     let confirm = Request::PairConfirm {
         pair_id: session.pair_id.clone(),
         spake_msg: b64(&msg_a),
@@ -595,12 +597,12 @@ pub(crate) fn finish_with_code(
         confirm_tag: Some(peer_tag),
         full_control,
         ..
-    } = session.exchange(&confirm)?
+    } = session.exchange(&confirm).map_err(anyhow::Error::msg)?
     else {
-        return Err(tr!("對端未回傳配對結果"));
+        bail!(tr!("對端未回傳配對結果"));
     };
     if !verify_tag(&keys.confirm_b, transcript, &peer_tag) {
-        return Err(tr!("對端的配對確認碼不符，本機未儲存任何資料"));
+        bail!(tr!("對端的配對確認碼不符，本機未儲存任何資料"));
     }
     persist_remote(
         shared,
@@ -612,11 +614,11 @@ pub(crate) fn finish_with_code(
         peer_key.filter(|_| own_key.is_some()),
     )
     .map_err(|e| {
-        tr!(
+        anyhow!(tr!(
             "主機「{host}」已儲存配對金鑰，但本機儲存失敗：{e}。請於該主機撤銷此金鑰，或排除問題後重新配對",
             host = session.name,
             e = e
-        )
+        ))
     })?;
     let message = if full_control {
         tr!(

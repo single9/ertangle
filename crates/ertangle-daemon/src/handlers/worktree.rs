@@ -158,13 +158,13 @@ pub(crate) fn run_auto_merge(
     shared: &Arc<Shared>,
     sid: &str,
     strategy: MergeStrategy,
-) -> std::result::Result<String, String> {
+) -> anyhow::Result<String> {
     let _guard = AUTO_MERGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let Some(s) = lock(&shared.inner).state.sessions.get(sid).cloned() else {
-        return Err("session not found".to_string());
+        anyhow::bail!("session not found");
     };
     if s.branch.is_none() {
-        return Err("session has no dedicated worktree branch".to_string());
+        anyhow::bail!("session has no dedicated worktree branch");
     }
     let contract_tasks: Vec<(String, ertangle_core::TaskContract, bool)> = {
         let inner = lock(&shared.inner);
@@ -199,7 +199,7 @@ pub(crate) fn run_auto_merge(
                     format!("MERGE_FAILED {} {reason}", s.label),
                     None,
                 );
-                return Err(reason);
+                anyhow::bail!(reason);
             }
         }
     }
@@ -214,7 +214,7 @@ pub(crate) fn run_auto_merge(
             reason.clone(),
             None,
         );
-        return Err(reason);
+        anyhow::bail!(reason);
     }
     match merge_worktree_strategy(&repo, &s, strategy, false) {
         Ok(msg) => {
@@ -240,7 +240,7 @@ pub(crate) fn run_auto_merge(
                 format!("MERGE_FAILED {} {reason}", s.label),
                 None,
             );
-            Err(reason)
+            Err(e)
         }
     }
 }
