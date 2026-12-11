@@ -11905,7 +11905,7 @@ fn xhost_spawn_resolves_by_name_and_host_only_without_project_map() {
 }
 
 #[test]
-fn xhost_spawn_and_msg_reject_zero_and_ambiguous_names_with_candidates() {
+fn xhost_spawn_asks_user_between_ambiguous_names_and_msg_rejects() {
     let (env, paths) = setup_named_xhost_env(&["api", "api"], false);
     let p0 = paths[0].to_string_lossy().to_string();
     let p1 = paths[1].to_string_lossy().to_string();
@@ -11924,7 +11924,7 @@ fn xhost_spawn_and_msg_reject_zero_and_ambiguous_names_with_candidates() {
     };
     assert!(message.contains(&p0) && message.contains(&p1), "{message}");
 
-    // Ambiguous match on spawn.
+    // Ambiguous match on spawn: the receiver user picks one of the candidate paths.
     let (tx, rx) = crate::client_channel(None);
     env.p.sender.handle(
         &tx,
@@ -11933,10 +11933,18 @@ fn xhost_spawn_and_msg_reject_zero_and_ambiguous_names_with_candidates() {
             Some(PermissionPolicy::Auto),
         )),
     );
-    let Frame::Error { message } = rx.rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
-        panic!("expected error for ambiguous name");
-    };
-    assert!(message.contains(&p0) && message.contains(&p1), "{message}");
+    let (q_id, q) = wait_question_for(&env.p.receiver, "xhost-spawn");
+    assert!(q.options.iter().any(|o| o.label == p0), "{q:?}");
+    assert!(q.options.iter().any(|o| o.label == p1), "{q:?}");
+    assert!(q.options.iter().any(|o| o.label == "拒絕"), "{q:?}");
+    assert!(matches!(
+        answer_question(&env.p.receiver, "xhost-spawn", &q_id, vec![p1.clone()]),
+        Frame::Ok { .. }
+    ));
+    assert!(matches!(
+        rx.rx.recv_timeout(Duration::from_secs(30)).unwrap(),
+        Frame::Ok { .. }
+    ));
 
     // Host-only with multiple allowlisted projects is rejected with candidate list.
     let (tx, rx) = crate::client_channel(None);
@@ -11955,8 +11963,94 @@ fn xhost_spawn_and_msg_reject_zero_and_ambiguous_names_with_candidates() {
     let recv = xaudits_op(&env.p.receiver, "spawn_recv");
     assert_eq!(recv.len(), 3);
     assert_eq!(recv[0].reason.as_deref(), Some("no_allowlisted_match"));
-    assert_eq!(recv[1].reason.as_deref(), Some("ambiguous_name"));
+    assert_eq!(recv[1].outcome, "ok");
+    assert_eq!(recv[1].reason.as_deref(), Some("resolved_by_user_choice"));
+    assert_eq!(recv[1].project, p1);
     assert_eq!(recv[2].reason.as_deref(), Some("ambiguous_name"));
+}
+
+#[test]
+fn xhost_spawn_similar_names_ask_user_and_deny_or_timeout_reject() {
+    let (env, paths) = setup_named_xhost_env(&["api-server", "api-client"], false);
+    let p0 = paths[0].to_string_lossy().to_string();
+
+    // "api" matches both basenames as a substring: the user chooses one.
+    let (tx, rx) = crate::client_channel(None);
+    env.p.sender.handle(
+        &tx,
+        Request::Spawn(dummy_spawn_req(
+            Some("api@gpu".into()),
+            Some(PermissionPolicy::Auto),
+        )),
+    );
+    let (q_id, q) = wait_question_for(&env.p.receiver, "xhost-spawn");
+    assert_eq!(q.options.len(), 3, "{q:?}");
+    assert!(
+        q.options.iter().any(|o| o.label == p0),
+        "expected {p0} in {q:?}"
+    );
+    assert!(matches!(
+        answer_question(&env.p.receiver, "xhost-spawn", &q_id, vec![p0.clone()]),
+        Frame::Ok { .. }
+    ));
+    assert!(matches!(
+        rx.rx.recv_timeout(Duration::from_secs(30)).unwrap(),
+        Frame::Ok { .. }
+    ));
+    let recv = xaudits_op(&env.p.receiver, "spawn_recv");
+    assert_eq!(
+        recv.last().unwrap().reason.as_deref(),
+        Some("resolved_by_user_choice")
+    );
+    assert_eq!(recv.last().unwrap().project, p0);
+
+    // An explicit rejection rejects the spawn.
+    let (tx, rx) = crate::client_channel(None);
+    env.p.sender.handle(
+        &tx,
+        Request::Spawn(dummy_spawn_req(
+            Some("api@gpu".into()),
+            Some(PermissionPolicy::Auto),
+        )),
+    );
+    let (q_id, _) = wait_question_for(&env.p.receiver, "xhost-spawn");
+    assert!(matches!(
+        answer_question(&env.p.receiver, "xhost-spawn", &q_id, vec!["拒絕".into()]),
+        Frame::Ok { .. }
+    ));
+    let frame = rx.rx.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(matches!(frame, Frame::Error { .. }), "got {frame:?}");
+    let recv = xaudits_op(&env.p.receiver, "spawn_recv");
+    assert_eq!(recv.last().unwrap().outcome, "rejected");
+    assert_eq!(
+        recv.last().unwrap().reason.as_deref(),
+        Some("resolved_by_user_choice")
+    );
+
+    // An empty answer (timeout) also rejects.
+    let (tx, rx) = crate::client_channel(None);
+    env.p.sender.handle(
+        &tx,
+        Request::Spawn(dummy_spawn_req(
+            Some("api@gpu".into()),
+            Some(PermissionPolicy::Auto),
+        )),
+    );
+    let (q_id, _) = wait_question_for(&env.p.receiver, "xhost-spawn");
+    assert!(matches!(
+        answer_question(&env.p.receiver, "xhost-spawn", &q_id, vec![]),
+        Frame::Ok { .. }
+    ));
+    let frame = rx.rx.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(matches!(frame, Frame::Error { .. }), "got {frame:?}");
+    assert_eq!(
+        xaudits_op(&env.p.receiver, "spawn_recv")
+            .last()
+            .unwrap()
+            .reason
+            .as_deref(),
+        Some("resolved_by_user_choice")
+    );
 }
 
 #[test]

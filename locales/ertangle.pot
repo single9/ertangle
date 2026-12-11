@@ -2978,20 +2978,29 @@ msgstr ""
 msgid "跨主機 spawn 不可要求 bypass 權限"
 msgstr ""
 
+#: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "拒絕"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "拒絕此次跨主機 spawn"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "跨主機 Spawn ({host})"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "主機「{host}」要求啟動 worker，但專案名稱「{name}」對應到多個候選專案。\n"
+"請選擇要使用的專案路徑："
+msgstr ""
+
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "允許本次"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "總是允許此專案"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "拒絕"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "跨主機 Spawn ({host})"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -3014,6 +3023,10 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "not_paired: 來源主機 '{host}' 尚未與本機配對。請先於來源主機執行 ertangle xhost pair {host}，或在來源主機重新發起 spawn 以自動配對"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "接收端使用者未選擇專案，已拒絕跨主機 spawn"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs

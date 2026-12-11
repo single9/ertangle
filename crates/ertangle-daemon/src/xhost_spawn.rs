@@ -988,83 +988,180 @@ fn known_project_roots(shared: &Shared) -> Vec<String> {
     roots.into_iter().collect()
 }
 
+/// Outcome of resolving a spawn's receiver project before any human prompt.
+pub(crate) enum SpawnProjectResolution {
+    /// A single project root was resolved.
+    Resolved {
+        root: String,
+        reason: Option<&'static str>,
+    },
+    /// Several similar candidates exist; the receiving human must pick one.
+    NeedChoice {
+        name: String,
+        candidates: Vec<String>,
+    },
+}
+
 /// Resolves the receiver project for a spawn sent by a paired host. Allowlisted roots and names
 /// keep the old behavior; otherwise an existing git project is accepted (and needs consent), and a
-/// name-only request may match a project this daemon already knows by basename.
+/// name-only request may match a project this daemon already knows by basename (or a similar name),
+/// in which case an ambiguous match is returned as [`SpawnProjectResolution::NeedChoice`].
 pub(crate) fn resolve_spawn_project(
     shared: &Shared,
     cfg: &CrossHostCfg,
     project_root: &str,
     project_name: Option<&str>,
-) -> Result<(String, Option<&'static str>), (&'static str, String)> {
+) -> Result<SpawnProjectResolution, (&'static str, String)> {
     let explicit = project_root.trim();
     if !explicit.is_empty() {
         let root = norm(explicit).to_string();
         if cfg.check_receive(&root).is_ok() {
-            return Ok((root, None));
+            return Ok(SpawnProjectResolution::Resolved { root, reason: None });
         }
         if is_git_project_dir(&root) {
-            return Ok((root, Some("unlisted_git_project")));
+            return Ok(SpawnProjectResolution::Resolved {
+                root,
+                reason: Some("unlisted_git_project"),
+            });
         }
         return Err(("allowlist", XHostError::NotAllowlisted(root).to_string()));
     }
     let Some(name) = project_name else {
-        return Ok((String::new(), None));
+        return Ok(SpawnProjectResolution::Resolved {
+            root: String::new(),
+            reason: None,
+        });
     };
-    match cfg.resolve_by_name(name) {
-        Ok(root) => return Ok((root, Some("resolved_by_name"))),
-        Err(XHostError::AmbiguousProjectName { name, candidates }) => {
-            return Err((
-                "ambiguous_name",
-                XHostError::AmbiguousProjectName { name, candidates }.to_string(),
-            ));
-        }
-        Err(_) => {}
-    }
-    let candidates = || -> Vec<String> {
+    let allowlisted = || -> Vec<String> {
         cfg.allow_projects
             .iter()
             .map(|p| norm(p).to_string())
             .collect()
     };
     let trimmed = name.trim();
+    // Host-only requests keep the old behavior: resolve against the allowlist only.
     if trimmed.is_empty() {
-        return Err((
-            "no_allowlisted_match",
-            XHostError::NoAllowlistedMatch {
-                name: String::new(),
-                candidates: candidates(),
+        return match cfg.resolve_by_name(name) {
+            Ok(root) => Ok(SpawnProjectResolution::Resolved {
+                root,
+                reason: Some("resolved_by_name"),
+            }),
+            Err(e @ XHostError::NoAllowlistedMatch { .. }) => {
+                Err(("no_allowlisted_match", e.to_string()))
             }
-            .to_string(),
-        ));
+            Err(e) => Err(("ambiguous_name", e.to_string())),
+        };
     }
-    let target = basename(trimmed).to_string();
-    let mut matches: Vec<String> = known_project_roots(shared)
-        .into_iter()
-        .filter(|root| basename(root) == target)
+    let target = basename(trimmed).to_lowercase();
+
+    // Candidates come from the allowlist plus project roots this daemon already knows.
+    let mut all: Vec<String> = cfg
+        .allow_projects
+        .iter()
+        .map(|p| norm(p).to_string())
         .collect();
-    match matches.len() {
-        1 => Ok((
-            matches.pop().unwrap_or_default(),
-            Some("resolved_known_project"),
-        )),
+    all.extend(known_project_roots(shared));
+    all.sort();
+    all.dedup();
+
+    let exact: Vec<String> = all
+        .iter()
+        .filter(|root| basename(root).to_lowercase() == target)
+        .cloned()
+        .collect();
+    match exact.len() {
+        1 => {
+            let root = exact.into_iter().next().unwrap_or_default();
+            let reason = if cfg.is_allowed(&root) {
+                "resolved_by_name"
+            } else {
+                "resolved_known_project"
+            };
+            return Ok(SpawnProjectResolution::Resolved {
+                root,
+                reason: Some(reason),
+            });
+        }
+        0 => {}
+        _ => {
+            return Ok(SpawnProjectResolution::NeedChoice {
+                name: target,
+                candidates: exact,
+            });
+        }
+    }
+
+    // No exact basename: fall back to similar names (the request is a substring of the basename).
+    let similar: Vec<String> = all
+        .iter()
+        .filter(|root| basename(root).to_lowercase().contains(&target))
+        .cloned()
+        .collect();
+    match similar.len() {
+        1 => {
+            let root = similar.into_iter().next().unwrap_or_default();
+            let reason = if cfg.is_allowed(&root) {
+                "resolved_by_name"
+            } else {
+                "resolved_known_project"
+            };
+            Ok(SpawnProjectResolution::Resolved {
+                root,
+                reason: Some(reason),
+            })
+        }
         0 => Err((
             "no_allowlisted_match",
             XHostError::NoAllowlistedMatch {
                 name: target,
-                candidates: candidates(),
+                candidates: allowlisted(),
             }
             .to_string(),
         )),
-        _ => Err((
-            "ambiguous_name",
-            XHostError::AmbiguousProjectName {
-                name: target,
-                candidates: matches,
-            }
-            .to_string(),
-        )),
+        _ => Ok(SpawnProjectResolution::NeedChoice {
+            name: target,
+            candidates: similar,
+        }),
     }
+}
+
+/// Asks the receiving human which candidate project a name-only spawn refers to. Returns `None`
+/// on deny/timeout.
+fn ask_project_choice(
+    shared: &Arc<Shared>,
+    origin_host: &str,
+    name: &str,
+    candidates: &[String],
+) -> Option<String> {
+    let opt_deny = tr!("拒絕");
+    let mut options: Vec<QuestionOption> = candidates
+        .iter()
+        .map(|path| QuestionOption::new(path.clone(), None))
+        .collect();
+    options.push(QuestionOption::new(
+        opt_deny.clone(),
+        Some(&tr!("拒絕此次跨主機 spawn")),
+    ));
+    let question = UserQuestion {
+        id: new_id("qst"),
+        session: XHOST_SPAWN_QUESTION_SESSION.to_string(),
+        header: Some(tr!("跨主機 Spawn ({host})", host = origin_host)),
+        question: tr!(
+            "主機「{host}」要求啟動 worker，但專案名稱「{name}」對應到多個候選專案。\n請選擇要使用的專案路徑：",
+            host = origin_host,
+            name = name
+        ),
+        options,
+        multi_select: false,
+        custom: false,
+        group: None,
+    };
+    let answers = ask_user_question(shared, XHOST_SPAWN_QUESTION_SESSION, question);
+    let chosen = answers.first()?;
+    if chosen == &opt_deny {
+        return None;
+    }
+    candidates.iter().find(|path| *path == chosen).cloned()
 }
 
 /// Human decision on a spawn-consent question.
@@ -1191,39 +1288,57 @@ pub(crate) fn handle_xhost_spawn_relay(
         ));
         return;
     }
-    let (project_root, resolve_reason) = match resolve_spawn_project(
-        shared,
-        &cfg.cross_host,
-        &project_root,
-        project_name.as_deref(),
-    ) {
-        Ok(res) => res,
-        Err((code, msg)) => {
-            let audit_proj = project_name.as_deref().unwrap_or(&project_root);
-            let mut entry = audit_entry("spawn_recv", "rejected", &origin_host, audit_proj, "");
-            entry.reason = Some(code.to_string());
-            shared.audit(entry);
-            let _ = reply.send(Frame::relay_ack(req_id, false, Some(msg)));
-            return;
-        }
-    };
-    let (capped_perm, needs_consent) =
-        match reception_policy(&cfg.cross_host, &project_root, spawn.permission) {
-            Ok(p) => p,
+    let shared_bg = Arc::clone(shared);
+    let reply_bg = reply.clone();
+    // Run resolution/consent/spawn on a background thread so a human choice or confirmation does not
+    // block the relay read/heartbeat loop.
+    std::thread::spawn(move || {
+        let audit_proj = project_name.clone().unwrap_or_else(|| project_root.clone());
+        let (project_root, resolve_reason) = match resolve_spawn_project(
+            &shared_bg,
+            &cfg.cross_host,
+            &project_root,
+            project_name.as_deref(),
+        ) {
+            Ok(SpawnProjectResolution::Resolved { root, reason }) => (root, reason),
+            Ok(SpawnProjectResolution::NeedChoice { name, candidates }) => {
+                match ask_project_choice(&shared_bg, &origin_host, &name, &candidates) {
+                    Some(root) => (root, Some("resolved_by_user_choice")),
+                    None => {
+                        let mut entry =
+                            audit_entry("spawn_recv", "rejected", &origin_host, &audit_proj, "");
+                        entry.reason = Some("resolved_by_user_choice".into());
+                        shared_bg.audit(entry);
+                        let _ = reply_bg.send(Frame::relay_ack(
+                            req_id,
+                            false,
+                            Some(tr!("接收端使用者未選擇專案，已拒絕跨主機 spawn")),
+                        ));
+                        return;
+                    }
+                }
+            }
             Err((code, msg)) => {
                 let mut entry =
-                    audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
+                    audit_entry("spawn_recv", "rejected", &origin_host, &audit_proj, "");
                 entry.reason = Some(code.to_string());
-                shared.audit(entry);
-                let _ = reply.send(Frame::relay_ack(req_id, false, Some(msg)));
+                shared_bg.audit(entry);
+                let _ = reply_bg.send(Frame::relay_ack(req_id, false, Some(msg)));
                 return;
             }
         };
-
-    let shared_bg = Arc::clone(shared);
-    let reply_bg = reply.clone();
-    // Run on a background thread so human confirmation does not block the relay read/heartbeat loop.
-    std::thread::spawn(move || {
+        let (capped_perm, needs_consent) =
+            match reception_policy(&cfg.cross_host, &project_root, spawn.permission) {
+                Ok(p) => p,
+                Err((code, msg)) => {
+                    let mut entry =
+                        audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
+                    entry.reason = Some(code.to_string());
+                    shared_bg.audit(entry);
+                    let _ = reply_bg.send(Frame::relay_ack(req_id, false, Some(msg)));
+                    return;
+                }
+            };
         if needs_consent {
             match ask_spawn_consent(
                 &shared_bg,
