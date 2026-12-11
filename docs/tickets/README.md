@@ -248,3 +248,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T180](T180-scratch-projects.md) | Scratch projects for cross-host spawn (已完成) | P2 | T154, T179 |
 | [T181](T181-xhost-reverse-channel.md) | Reverse channel over the outbound cross-host connection (已完成) | P1 | T152b, T163, T179 |
 | [T182](T182-tui-view-over-reverse-channel.md) | View a listener-less host from the TUI over the reverse channel | P2 | T181 |
+| [T183](T183-xhost-consolidation-inventory.md) | 跨主機 (xhost) 子系統收斂盤點 | P2 | - |
