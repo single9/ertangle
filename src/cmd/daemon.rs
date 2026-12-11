@@ -116,7 +116,7 @@ fn suggested_host_name() -> String {
         .or_else(|| ertangle_core::env_var("HOSTNAME"))
         .unwrap_or_default();
     let name = raw.trim();
-    if ertangle_daemon::config::validate_remote_entry(name, "h:1").is_ok() {
+    if ertangle_daemon::config::validate_host_name(name).is_ok() {
         name.to_string()
     } else {
         "remote".to_string()
@@ -231,24 +231,14 @@ pub(crate) fn cmd_remote_info(json: bool) -> Result<()> {
                     token = token_hint
                 )
             );
-            // Copy-paste lines for the machine that should connect to this daemon.
+            // Copy-paste line for the machine that should pair with this daemon.
             let name = suggested_host_name();
             println!(
                 "  {}",
                 tr!(
-                    "TUI 內新增：:remotes {name} {addr} {token} --save",
+                    "配對：在另一台主機執行 ertangle hosts pair {name} {addr}",
                     name = name,
-                    addr = addr,
-                    token = token_hint
-                )
-            );
-            println!(
-                "  {}",
-                tr!(
-                    "CLI 新增：ertangle remotes add {name} {addr} --token {token}",
-                    name = name,
-                    addr = addr,
-                    token = token_hint
+                    addr = addr
                 )
             );
         }

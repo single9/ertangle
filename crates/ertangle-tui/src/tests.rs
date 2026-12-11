@@ -3404,7 +3404,6 @@ fn two_host_app() -> App {
     app.home_project = "/work/app".into();
     app.scope_here = true;
     app.project_scope = Some("app".into());
-    app.remote_default_cwds.clear();
     app
 }
 
@@ -6650,7 +6649,8 @@ fn subcommand_candidates_complete_via_tab_and_hints() {
         (":queue c", "clear"),
         (":task-status bl", "blocked"),
         (":merge --dr", "--dry-run"),
-        (":remotes gpu 10.0.0.9:7420 --sa", "--save"),
+        (":hosts pa", "pair"),
+        (":hosts dis", "disable"),
     ] {
         let (_, cands) = crate::commands::arg_candidates(&app, input).unwrap();
         assert!(
@@ -10746,20 +10746,48 @@ fn connect_failure_records_reason_and_retry_time() {
     assert!(app.hosts["remote_box"].next_retry.is_none());
 }
 
+/// Paired hosts as the daemon would report them for [`two_host_app`] (`remote_box` is dialable).
+fn host_peers() -> Vec<ertangle_protocol::PeerInfo> {
+    let peer = |host: &str, addr: Option<&str>, disabled| ertangle_protocol::PeerInfo {
+        host: host.into(),
+        addr: addr.map(str::to_string),
+        disabled,
+        ..Default::default()
+    };
+    vec![
+        peer("laptop", None, false),
+        peer("nas", Some("10.0.0.5:7420"), true),
+        peer("remote_box", Some("10.0.0.2:7420"), false),
+    ]
+}
+
+/// Opens `:hosts` on [`two_host_app`] and feeds it the daemon's answer.
+fn open_hosts(app: &mut App, w: &mut HostRouter) {
+    crate::commands::execute_command(app, w, "hosts").unwrap();
+    assert_eq!(app.mode, Mode::Hosts);
+    assert!(sent_xhost_ops(app).concat().contains("\"list\""));
+    crate::host_panel::on_peers(app, host_peers());
+}
+
 #[test]
-fn remotes_panel_queues_connect_disconnect_retry() {
+fn hosts_panel_queues_connect_disconnect_retry() {
+    use crate::host_panel::HostRequest;
     use crate::hosts::HostControl;
-    use crate::remotes::HostRequest;
     let mut app = two_host_app();
     let (mut w, _peer) = pair_writer();
-    crate::commands::execute_command(&mut app, &mut w, "remotes").unwrap();
-    assert_eq!(app.mode, Mode::Remotes);
+    open_hosts(&mut app, &mut w);
     let buf = render(&mut app);
-    assert!(buf.contains("remote_box"), "{buf}");
+    assert!(
+        buf.contains("remote_box") && buf.contains("laptop"),
+        "{buf}"
+    );
+    assert!(buf.contains("10.0.0.5:7420"), "{buf}");
 
-    // Cursor on `local`: disconnect is refused.
+    // `laptop` has no TUI connection: nothing is queued.
     key(&mut app, &mut w, KeyCode::Char('d'));
     assert!(app.host_requests.is_empty());
+    // Rows are ordered by name: laptop, nas, remote_box.
+    key(&mut app, &mut w, KeyCode::Char('j'));
     key(&mut app, &mut w, KeyCode::Char('j'));
     key(&mut app, &mut w, KeyCode::Char('d'));
     key(&mut app, &mut w, KeyCode::Char('r'));
@@ -10778,26 +10806,26 @@ fn remotes_panel_queues_connect_disconnect_retry() {
     );
     key(&mut app, &mut w, KeyCode::Esc);
     assert_eq!(app.mode, Mode::Normal);
-    assert!(app.remotes_panel.is_none());
+    assert!(app.hosts_panel.is_none());
 }
 
 #[test]
-fn remotes_panel_mouse_wheel_click_and_outside_close() {
+fn hosts_panel_mouse_wheel_click_and_outside_close() {
     use crate::app::Mode;
     let mut app = two_host_app();
     let (mut w, _peer) = pair_writer();
-    crate::commands::execute_command(&mut app, &mut w, "remotes").unwrap();
+    open_hosts(&mut app, &mut w);
     render(&mut app);
     let (area, rows) = {
-        let p = app.remotes_panel.as_ref().unwrap();
+        let p = app.hosts_panel.as_ref().unwrap();
         (p.area, p.host_rows.clone())
     };
-    assert!(rows.len() >= 2, "each host has a recorded row");
+    assert_eq!(rows.len(), 3, "each host has a recorded row");
     // Click on the second host row selects it.
     let ev = click_at(area.x + 4, rows[1]);
     crate::mouse::handle_mouse(&mut app, &mut w, ev).unwrap();
-    assert_eq!(app.remotes_panel.as_ref().unwrap().cursor, 1);
-    assert_eq!(app.mode, Mode::Remotes);
+    assert_eq!(app.hosts_panel.as_ref().unwrap().cursor, 1);
+    assert_eq!(app.mode, Mode::Hosts);
     // Wheel up moves back.
     let wheel = MouseEvent {
         kind: MouseEventKind::ScrollUp,
@@ -10806,82 +10834,60 @@ fn remotes_panel_mouse_wheel_click_and_outside_close() {
         modifiers: KeyModifiers::NONE,
     };
     crate::mouse::handle_mouse(&mut app, &mut w, wheel).unwrap();
-    assert_eq!(app.remotes_panel.as_ref().unwrap().cursor, 0);
+    assert_eq!(app.hosts_panel.as_ref().unwrap().cursor, 0);
     // Click outside closes the panel.
     crate::mouse::handle_mouse(&mut app, &mut w, click_at(0, 0)).unwrap();
-    assert!(app.remotes_panel.is_none());
+    assert!(app.hosts_panel.is_none());
     assert_eq!(app.mode, Mode::Normal);
 }
 
 #[test]
-fn remotes_command_with_args_connects_directly() {
-    use crate::app::Mode;
-    use crate::remotes::HostRequest;
+fn hosts_pair_command_validates_and_starts_pairing() {
     let mut app = two_host_app();
     let (mut w, _peer) = pair_writer();
-    crate::commands::execute_command(&mut app, &mut w, "remotes gpu 10.0.0.9:7420 tok").unwrap();
+    for bad in ["hosts pair box noport", "hosts pair local 10.0.0.9:7420"] {
+        crate::commands::execute_command(&mut app, &mut w, bad).unwrap();
+        assert!(app.xhost.begin.is_none(), "{bad}");
+    }
+    crate::commands::execute_command(&mut app, &mut w, "hosts pair box 10.0.0.9:7420").unwrap();
     assert_eq!(
-        app.host_requests,
-        vec![HostRequest::Add {
-            name: "gpu".into(),
-            addr: "10.0.0.9:7420".into(),
-            token: Some("tok".into()),
-        }]
+        app.xhost.begin,
+        Some(("box".into(), "10.0.0.9:7420".into()))
     );
-    assert!(app.hosts.contains_key("gpu"));
-    assert_eq!(app.mode, Mode::Normal, "panel closes after a direct add");
-    // Bad address keeps the form open with the typed values.
-    app.host_requests.clear();
-    crate::commands::execute_command(&mut app, &mut w, "remotes bad noport").unwrap();
-    assert!(app.host_requests.is_empty());
-    assert_eq!(app.mode, Mode::Remotes);
-    assert!(app.remotes_panel.as_ref().is_some_and(|p| p.form.is_some()));
+    assert!(
+        app.host_requests.is_empty(),
+        "nothing connects before pairing"
+    );
 }
 
 #[test]
-fn remotes_form_accepts_bracketed_paste() {
+fn hosts_panel_pair_form_accepts_paste_and_validates() {
     use crate::input::handle_paste;
     let mut app = two_host_app();
     let (mut w, _peer) = pair_writer();
-    crate::commands::execute_command(&mut app, &mut w, "remotes").unwrap();
+    open_hosts(&mut app, &mut w);
     // Paste outside the form is ignored (no hidden input-box writes).
     handle_paste(&mut app, "ignored");
     assert!(app.input.is_empty());
     key(&mut app, &mut w, KeyCode::Char('a'));
-    handle_paste(&mut app, "  gpu\n");
+    handle_paste(&mut app, "  remote_box\n");
     key(&mut app, &mut w, KeyCode::Tab);
     handle_paste(&mut app, "100.64.0.9:7420\r\n");
-    key(&mut app, &mut w, KeyCode::Tab);
-    handle_paste(&mut app, "tok\nen");
     let form = app
-        .remotes_panel
+        .hosts_panel
         .as_ref()
-        .and_then(|p| p.form.as_ref())
+        .and_then(|p| p.form.clone())
         .unwrap();
-    assert_eq!(form.name, "gpu");
-    assert_eq!(form.addr, "100.64.0.9:7420");
-    assert_eq!(form.token, "token");
+    assert_eq!(
+        (form.name.as_str(), form.addr.as_str()),
+        ("remote_box", "100.64.0.9:7420")
+    );
     assert!(app.input.is_empty());
-}
 
-#[test]
-fn remotes_panel_adds_temporary_remote_with_validation() {
-    use crate::remotes::HostRequest;
-    let mut app = two_host_app();
-    let (mut w, _peer) = pair_writer();
-    crate::commands::execute_command(&mut app, &mut w, "remotes").unwrap();
-    key(&mut app, &mut w, KeyCode::Char('a'));
-    for c in "remote_box".chars() {
-        key(&mut app, &mut w, KeyCode::Char(c));
-    }
-    key(&mut app, &mut w, KeyCode::Tab);
-    for c in "10.0.0.9:7420".chars() {
-        key(&mut app, &mut w, KeyCode::Char(c));
-    }
-    // Duplicate name is rejected and the form stays open.
+    // A name that already exists is refused and the form stays open.
     key(&mut app, &mut w, KeyCode::Enter);
-    assert!(app.host_requests.is_empty());
-    assert!(app.remotes_panel.as_ref().is_some_and(|p| p.form.is_some()));
+    assert!(app.xhost.begin.is_none());
+    assert!(app.hosts_panel.as_ref().is_some_and(|p| p.form.is_some()));
 
     key(&mut app, &mut w, KeyCode::BackTab);
     for _ in 0.."remote_box".len() {
@@ -10890,189 +10896,95 @@ fn remotes_panel_adds_temporary_remote_with_validation() {
     for c in "gpu".chars() {
         key(&mut app, &mut w, KeyCode::Char(c));
     }
-    key(&mut app, &mut w, KeyCode::Tab);
-    key(&mut app, &mut w, KeyCode::Tab);
-    for c in "secret".chars() {
-        key(&mut app, &mut w, KeyCode::Char(c));
-    }
-    let buf = render(&mut app);
-    assert!(!buf.contains("secret"), "token must be masked: {buf}");
     key(&mut app, &mut w, KeyCode::Enter);
     assert_eq!(
+        app.xhost.begin,
+        Some(("gpu".into(), "100.64.0.9:7420".into()))
+    );
+    assert!(
+        app.hosts_panel.is_none(),
+        "the panel closes once pairing starts"
+    );
+}
+
+#[test]
+fn hosts_panel_disables_enables_and_forgets_through_the_daemon() {
+    use crate::host_panel::HostRequest;
+    let mut app = two_host_app();
+    let (mut w, _peer) = pair_writer();
+    open_hosts(&mut app, &mut w);
+
+    // `laptop` (reverse only) is enabled: `v` disables it at the daemon.
+    key(&mut app, &mut w, KeyCode::Char('v'));
+    let ops = sent_xhost_ops(&mut app).concat();
+    assert!(ops.contains("disable") && ops.contains("laptop"), "{ops}");
+    assert!(app.host_requests.is_empty(), "it has no TUI connection");
+
+    // Disabling a connected host also drops its TUI connection.
+    key(&mut app, &mut w, KeyCode::Char('j'));
+    key(&mut app, &mut w, KeyCode::Char('j'));
+    key(&mut app, &mut w, KeyCode::Char('v'));
+    assert!(sent_xhost_ops(&mut app).concat().contains("remote_box"));
+    assert_eq!(
         app.host_requests,
-        vec![HostRequest::Add {
-            name: "gpu".into(),
-            addr: "10.0.0.9:7420".into(),
-            token: Some("secret".into()),
+        vec![HostRequest::Remove {
+            name: "remote_box".into()
         }]
     );
-    let gpu = &app.hosts["gpu"];
-    assert_eq!(gpu.addr.as_deref(), Some("10.0.0.9:7420"));
-    assert!(app.remotes_panel.as_ref().is_some_and(|p| p.form.is_none()));
-}
-
-#[test]
-fn remotes_panel_removes_temporary_host_and_blocks_local() {
-    use crate::remotes::HostRequest;
-    let mut app = two_host_app();
-    let (mut w, _peer) = pair_writer();
-    crate::commands::execute_command(&mut app, &mut w, "remotes").unwrap();
-    // Cursor starts on `local`: removal is refused.
-    key(&mut app, &mut w, KeyCode::Char('x'));
-    assert!(app.host_requests.is_empty());
-    key(&mut app, &mut w, KeyCode::Down);
-    let name = app.hosts.keys().nth(1).cloned().unwrap();
-    key(&mut app, &mut w, KeyCode::Char('x'));
-    assert_eq!(
-        app.host_requests,
-        vec![HostRequest::Remove { name: name.clone() }]
-    );
-    app.remove_remote_host(&name);
-    assert!(!app.hosts.contains_key(&name));
-    assert_eq!(app.remotes_panel.as_ref().unwrap().cursor, 0);
-}
-
-#[test]
-fn remotes_panel_edit_prefills_and_replaces_host() {
-    use crate::remotes::HostRequest;
-    let mut app = two_host_app();
-    let (mut w, _peer) = pair_writer();
-    crate::commands::execute_command(&mut app, &mut w, "remotes").unwrap();
-    key(&mut app, &mut w, KeyCode::Char('e'));
-    assert!(
-        app.remotes_panel.as_ref().is_some_and(|p| p.form.is_none()),
-        "local host is not editable"
-    );
-    key(&mut app, &mut w, KeyCode::Down);
-    let old = app.hosts.keys().nth(1).cloned().unwrap();
-    let host = app.hosts.get_mut(&old).unwrap();
-    host.token = Some("keep".into());
-    host.addr = Some("10.0.0.1:7420".into());
-    key(&mut app, &mut w, KeyCode::Char('e'));
-    let form = app.remotes_panel.as_ref().unwrap().form.clone().unwrap();
-    assert_eq!(form.name, old);
-    assert_eq!(form.editing.as_deref(), Some(old.as_str()));
-    // Change the address only; the same name must not count as a duplicate.
-    key(&mut app, &mut w, KeyCode::Tab);
-    for _ in 0..form.addr.chars().count() {
-        key(&mut app, &mut w, KeyCode::Backspace);
-    }
-    for c in "10.9.9.9:7420".chars() {
-        key(&mut app, &mut w, KeyCode::Char(c));
-    }
-    key(&mut app, &mut w, KeyCode::Enter);
-    assert_eq!(
-        app.host_requests,
-        vec![
-            HostRequest::Remove { name: old.clone() },
-            HostRequest::Add {
-                name: old.clone(),
-                addr: "10.9.9.9:7420".into(),
-                token: Some("keep".into()),
-            },
-        ]
-    );
-    assert_eq!(app.hosts[&old].addr.as_deref(), Some("10.9.9.9:7420"));
-}
-
-#[test]
-fn new_remote_validation_rejects_bad_input() {
-    let app = two_host_app();
-    use crate::remotes::validate_new_remote as v4;
-    let v = |app: &App, n: &str, a: &str| v4(app, n, a, None);
-    assert!(v(&app, "", "a:1").is_err());
-    assert!(v(&app, "a b", "a:1").is_err());
-    assert!(v(&app, "local", "a:1").is_err());
-    assert!(v(&app, "gpu", "noport").is_err());
-    assert!(v(&app, "gpu", "host:99999").is_err());
-    assert!(v(&app, "gpu", "host:7420").is_ok());
-    assert!(v(&app, "../evil", "host:7420").is_err());
-    assert!(v(&app, "remote_box", "host:7420").is_err());
-}
-
-#[test]
-fn persist_remote_writes_config_and_private_token_file() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = ertangle_test_support::temp_dir("tui-persist-remote");
-    let cfg_path = dir.join("config.toml");
-    let token_path =
-        crate::remotes::persist_remote(&cfg_path, "gpu", "10.0.0.9:7420", Some("s3cret"))
-            .unwrap()
-            .unwrap();
-    let cfg = ertangle_daemon::config::Config::load_file(&cfg_path);
-    let saved = &cfg.remotes["gpu"];
-    assert_eq!(saved.addr, "10.0.0.9:7420");
-    assert_eq!(
-        saved.token_file.as_deref(),
-        Some(token_path.to_str().unwrap())
-    );
-    // The raw token must never be written into config.toml.
-    let src = std::fs::read_to_string(&cfg_path).unwrap();
-    assert!(!src.contains("s3cret"), "{src}");
-    let mode = std::fs::metadata(&token_path).unwrap().permissions().mode();
-    assert_eq!(mode & 0o077, 0, "token file must be private, got {mode:o}");
-    assert_eq!(saved.resolve_token().as_deref(), Some("s3cret"));
-    // Without a token no token file is created.
-    assert_eq!(
-        crate::remotes::persist_remote(&cfg_path, "ws", "10.0.0.8:7420", None).unwrap(),
-        None
-    );
-    assert!(
-        ertangle_daemon::config::Config::load_file(&cfg_path).remotes["ws"]
-            .token_file
-            .is_none()
-    );
-    // Invalid input writes nothing.
-    assert!(crate::remotes::persist_remote(&cfg_path, "bad", "noport", Some("t")).is_err());
-    assert!(!dir.join("tokens").join("bad.token").exists());
-}
-
-#[test]
-fn remotes_form_ctrl_s_saves_and_x_forgets() {
-    let dir = ertangle_test_support::temp_dir("tui-remotes-save");
-    let mut app = two_host_app();
-    app.global_config_path = dir.join("config.toml");
-    let (mut w, _peer) = pair_writer();
-    crate::remotes::open(&mut app);
-    key(&mut app, &mut w, KeyCode::Char('a'));
-    for c in "gpu".chars() {
-        key(&mut app, &mut w, KeyCode::Char(c));
-    }
-    key(&mut app, &mut w, KeyCode::Tab);
-    for c in "10.0.0.9:7420".chars() {
-        key(&mut app, &mut w, KeyCode::Char(c));
-    }
-    handle_key(
-        &mut app,
-        &mut w,
-        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
-    )
-    .unwrap();
-    assert!(
-        ertangle_daemon::config::Config::load_file(&app.global_config_path)
-            .remotes
-            .contains_key("gpu")
-    );
-    assert!(app.hosts.contains_key("gpu"));
-
-    // `x` on the saved host removes it from config and queues its removal.
-    let idx = app.hosts.keys().position(|k| k == "gpu").unwrap();
-    app.remotes_panel.as_mut().unwrap().cursor = idx;
     app.host_requests.clear();
-    key(&mut app, &mut w, KeyCode::Char('x'));
-    assert!(
-        ertangle_daemon::config::Config::load_file(&app.global_config_path)
-            .remotes
-            .is_empty()
-    );
-    assert_eq!(app.host_requests.len(), 1);
 
-    // `x` on a temporary (unsaved) host leaves config alone but still removes it from the list.
-    app.host_requests.clear();
-    let idx = app.hosts.keys().position(|k| k == "remote_box").unwrap();
-    app.remotes_panel.as_mut().unwrap().cursor = idx;
+    // Forgetting needs a confirmation; `Esc` only cancels it.
     key(&mut app, &mut w, KeyCode::Char('x'));
-    assert_eq!(app.host_requests.len(), 1);
+    key(&mut app, &mut w, KeyCode::Esc);
+    assert!(sent_xhost_ops(&mut app).is_empty());
+    assert_eq!(app.mode, Mode::Hosts);
+    key(&mut app, &mut w, KeyCode::Char('x'));
+    key(&mut app, &mut w, KeyCode::Char('y'));
+    let ops = sent_xhost_ops(&mut app).concat();
+    assert!(
+        ops.contains("forget") && ops.contains("remote_box"),
+        "{ops}"
+    );
+}
+
+#[test]
+fn hosts_panel_rename_prefills_the_command() {
+    let mut app = two_host_app();
+    let (mut w, _peer) = pair_writer();
+    open_hosts(&mut app, &mut w);
+    key(&mut app, &mut w, KeyCode::Char('n'));
+    assert_eq!(app.mode, Mode::Command);
+    assert_eq!(app.input, "hosts rename laptop ");
+}
+
+#[test]
+fn hosts_panel_devices_tab_lists_only_web_devices() {
+    let mut app = test_app();
+    let press = |app: &mut App, code| {
+        crate::host_panel::handle_key(app, KeyEvent::new(code, KeyModifiers::NONE))
+    };
+    crate::host_panel::open(&mut app);
+    let mut peers = host_peers();
+    peers.push(ertangle_protocol::PeerInfo {
+        host: "web:1".into(),
+        source: Some(ertangle_protocol::WEB_DEVICE_SOURCE.into()),
+        name: Some("phone".into()),
+        ..Default::default()
+    });
+    crate::host_panel::on_peers(&mut app, peers);
+    assert_eq!(app.hosts_panel.as_ref().unwrap().visible().len(), 3);
+    press(&mut app, KeyCode::Tab);
+    let panel = app.hosts_panel.as_ref().unwrap();
+    assert!(panel.devices);
+    assert_eq!(panel.visible().len(), 1);
+    // Pairing, rename and connect keys belong to the hosts tab.
+    press(&mut app, KeyCode::Char('a'));
+    assert!(app.hosts_panel.as_ref().is_some_and(|p| p.form.is_none()));
+    press(&mut app, KeyCode::Char('v'));
+    let ops = sent_xhost_ops(&mut app).concat();
+    assert!(ops.contains("disable") && ops.contains("web:1"), "{ops}");
+    press(&mut app, KeyCode::Tab);
+    assert!(app.hosts_panel.as_ref().is_some_and(|p| !p.devices));
 }
 
 #[test]
@@ -12732,44 +12644,16 @@ fn session_less_pairing_questions_render() {
 }
 
 #[test]
-fn remotes_command_without_token_starts_pairing() {
-    use std::io::BufRead;
-    let mut app = two_host_app();
-    let (mut w, peer) = pair_writer();
-    crate::commands::execute_command(&mut app, &mut w, "remotes box noport").unwrap();
-    assert!(app.xhost.begin.is_none(), "invalid address is refused");
-    assert!(app.mode == crate::app::Mode::Remotes, "the form stays open");
-    app.mode = crate::app::Mode::Normal;
-    app.remotes_panel = None;
-
-    crate::commands::execute_command(&mut app, &mut w, "remotes box 10.0.0.9:7420").unwrap();
-    assert!(
-        app.host_requests.is_empty(),
-        "nothing connects before pairing"
-    );
-    assert!(app.mode == crate::app::Mode::Normal);
-    crate::xhost::flush_refresh(&mut app, &mut w);
-    let mut line = String::new();
-    std::io::BufReader::new(peer).read_line(&mut line).unwrap();
-    assert!(matches!(
-        ertangle_protocol::decode_line(line.trim()).unwrap(),
-        ertangle_protocol::Request::XHostPair { host, addr: Some(addr), code: None, .. }
-            if host == "box" && addr == "10.0.0.9:7420"
-    ));
-
-    // The reply opens the same code box as T161 pairing.
-    crate::xhost::on_pair(&mut app, true, Some("pair_1".into()), None);
-    crate::xhost::auto_open_pair_prompt(&mut app);
-    assert!(app.mode == crate::app::Mode::PairCode);
-}
-
-#[test]
 fn pairing_result_connects_the_saved_host() {
     let dir = ertangle_test_support::temp_dir("ertangle-tui-pairing");
     let path = dir.join("config.toml");
+    let token_file = ertangle_daemon::config::write_remote_token_file(&path, "box", "k").unwrap();
     std::fs::write(
         &path,
-        "[remotes.box]\naddr = \"10.0.0.9:7420\"\ntoken = \"k\"\nauto_connect = true\n",
+        format!(
+            "[hosts.box]\naddr = \"10.0.0.9:7420\"\npublic_key = \"a2V5\"\ntoken_file = \"{}\"\n",
+            token_file.display()
+        ),
     )
     .unwrap();
     let mut app = two_host_app();
@@ -12785,7 +12669,7 @@ fn pairing_result_connects_the_saved_host() {
     assert!(app.hosts.contains_key("box"));
     assert!(matches!(
         app.host_requests.as_slice(),
-        [crate::remotes::HostRequest::Add { name, token: Some(token), .. }]
+        [crate::host_panel::HostRequest::Add { name, token: Some(token), .. }]
             if name == "box" && token == "k"
     ));
 }
@@ -12798,51 +12682,11 @@ fn sent_xhost_ops(app: &mut App) -> Vec<String> {
 }
 
 #[test]
-fn remotes_inbound_tab_manages_paired_hosts() {
-    let mut app = test_app();
-    let press = |app: &mut App, code| {
-        crate::remotes::handle_key(app, KeyEvent::new(code, KeyModifiers::NONE))
-    };
-    crate::remotes::open(&mut app);
-    press(&mut app, KeyCode::Tab);
-    assert!(sent_xhost_ops(&mut app).concat().contains("\"list\""));
-
-    let peer = |host: &str, revoked| ertangle_protocol::PeerInfo {
-        host: host.into(),
-        revoked,
-        ..Default::default()
-    };
-    crate::peers::on_peers(&mut app, vec![peer("laptop", false), peer("nas", true)]);
-    press(&mut app, KeyCode::Char('v'));
-    assert!(sent_xhost_ops(&mut app).concat().contains("\"revoke\""));
-
-    press(&mut app, KeyCode::Down);
-    press(&mut app, KeyCode::Char('v'));
-    assert!(sent_xhost_ops(&mut app).concat().contains("unrevoke"));
-
-    // Forget needs a confirmation; `Esc` only cancels it.
-    press(&mut app, KeyCode::Char('x'));
-    press(&mut app, KeyCode::Esc);
-    assert!(sent_xhost_ops(&mut app).is_empty());
-    assert_eq!(app.mode, Mode::Remotes);
-    press(&mut app, KeyCode::Char('x'));
-    press(&mut app, KeyCode::Char('y'));
-    let ops = sent_xhost_ops(&mut app).concat();
-    assert!(ops.contains("forget") && ops.contains("nas"), "{ops}");
-
-    press(&mut app, KeyCode::Tab);
-    assert!(app
-        .remotes_panel
-        .as_ref()
-        .is_some_and(|p| p.inbound.is_none()));
-}
-
-#[test]
-fn xhost_rename_command_parses_both_names() {
-    use crate::xhost::{parse, XHostCmd};
+fn hosts_rename_command_parses_both_names() {
+    use crate::xhost::{parse, HostsCmd};
     assert_eq!(
         parse("rename gpu box"),
-        Ok(XHostCmd::Rename {
+        Ok(HostsCmd::Rename {
             host: "gpu".into(),
             new_name: "box".into()
         })
@@ -13039,8 +12883,7 @@ fn a_pairing_saved_by_our_daemon_adds_the_host_unless_it_has_no_address() {
     let path = dir.join("config.toml");
     std::fs::write(
         &path,
-        "[remotes.box]\naddr = \"10.0.0.9:7420\"\ntoken = \"k\"\n\
-         [remotes.laptop]\nvia = \"reverse\"\n",
+        "[hosts.box]\naddr = \"10.0.0.9:7420\"\n[hosts.laptop]\npublic_key = \"bGFw\"\n",
     )
     .unwrap();
     let mut app = two_host_app();
@@ -13071,6 +12914,6 @@ fn a_pairing_saved_by_our_daemon_adds_the_host_unless_it_has_no_address() {
     assert!(app.hosts.contains_key("box"));
     assert!(matches!(
         app.host_requests.as_slice(),
-        [crate::remotes::HostRequest::Add { name, .. }] if name == "box"
+        [crate::host_panel::HostRequest::Add { name, .. }] if name == "box"
     ));
 }

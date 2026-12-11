@@ -86,8 +86,8 @@ pub(crate) fn handle_mouse(
     if app.mode == Mode::Pick {
         return handle_picker_mouse(app, writer, mouse);
     }
-    if app.mode == Mode::Remotes {
-        crate::remotes::handle_mouse(app, mouse);
+    if app.mode == Mode::Hosts {
+        crate::host_panel::handle_mouse(app, mouse);
         return Ok(());
     }
     let pos = ratatui::layout::Position::new(mouse.column, mouse.row);

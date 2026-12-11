@@ -19,6 +19,8 @@ mod draw;
 mod flow;
 mod help;
 mod history;
+mod host_panel;
+mod host_table;
 mod input;
 mod inputbox;
 mod markdown;
@@ -27,13 +29,11 @@ mod mouse;
 mod notify;
 mod passthrough;
 mod paths;
-mod peers;
 mod preview;
 mod project;
 mod ps;
 mod quota;
 mod remote_tree;
-mod remotes;
 mod search;
 mod settings;
 mod tasks;
@@ -88,8 +88,8 @@ use std::time::Duration;
 use tr::tr;
 
 pub(crate) mod hosts;
+pub use host_table::peer_table;
 pub(crate) use hosts::*;
-pub use peers::peer_table;
 
 /// Launch the TUI (ensures the daemon is running first).
 pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {
@@ -116,14 +116,13 @@ pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {
     let mut hosts = HostManager::new(tx);
     hosts.add("local", HostConnectSpec::Local, Some(client), true);
 
-    // One connection thread per enabled remote; `auto_connect = false` ones stay idle until
-    // connected from `:remotes`.
+    // One connection thread per enabled host that has an address.
     let global_dir = crate::paths::config_dir();
     let cwd = std::env::current_dir().unwrap_or_default();
     let cfg = ertangle_daemon::config::Config::load(&global_dir, &cwd);
-    // A host without an address (`via = "reverse"`) has nothing to dial.
+    // A host without an address is reachable only over the connection it keeps open to us.
     for (name, r) in cfg
-        .remotes
+        .hosts
         .iter()
         .filter(|(_, r)| r.enabled && !r.addr.is_empty())
     {
@@ -132,7 +131,7 @@ pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {
             addr: r.addr.clone(),
             token: r.resolve_token(),
         };
-        hosts.add(name, spec, None, r.auto_connect);
+        hosts.add(name, spec, None, true);
     }
 
     let mut terminal = setup_terminal()?;
@@ -414,11 +413,11 @@ pub(crate) fn sanitize_display_text(s: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
-/// Execute host lifecycle actions queued by the UI (`:remotes`).
+/// Execute host lifecycle actions queued by the UI (`:hosts`).
 fn apply_host_requests(app: &mut App, router: &mut HostRouter, hosts: &mut HostManager) {
     for req in std::mem::take(&mut app.host_requests) {
         match req {
-            remotes::HostRequest::Control { host, ctl } => {
+            host_panel::HostRequest::Control { host, ctl } => {
                 if !hosts.control(&host, ctl) {
                     app.status = tr!("找不到主機 {host} 的連線", host = host);
                     continue;
@@ -439,7 +438,7 @@ fn apply_host_requests(app: &mut App, router: &mut HostRouter, hosts: &mut HostM
                     }
                 }
             }
-            remotes::HostRequest::Remove { name } => {
+            host_panel::HostRequest::Remove { name } => {
                 hosts.remove(&name);
                 router.drop_writer(&name);
                 if app.active_host == name {
@@ -447,7 +446,7 @@ fn apply_host_requests(app: &mut App, router: &mut HostRouter, hosts: &mut HostM
                 }
                 app.remove_remote_host(&name);
             }
-            remotes::HostRequest::Add { name, addr, token } => {
+            host_panel::HostRequest::Add { name, addr, token } => {
                 if hosts.contains(&name) {
                     continue;
                 }

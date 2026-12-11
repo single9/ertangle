@@ -194,7 +194,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         Mode::Qr => draw_qr_modal(f, app),
         Mode::Quota => crate::quota::draw(f, app),
         Mode::Ps => crate::ps::draw(f, app),
-        Mode::Remotes => crate::remotes::draw(f, app),
+        Mode::Hosts => crate::host_panel::draw(f, app),
         _ => {}
     }
     if app.file_preview.is_some() {
@@ -3971,7 +3971,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         Mode::Qr => tr!(" QR Code "),
         Mode::Quota => tr!(" 額度 "),
         Mode::Ps => tr!(" 處理程序 "),
-        Mode::Remotes => tr!(" 遠端主機 "),
+        Mode::Hosts => tr!(" 主機 "),
         Mode::PairCode => crate::xhost::prompt_title(app),
         Mode::Prompt => match app
             .selected_id()

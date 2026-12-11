@@ -359,10 +359,9 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
         "interactive",
         ertangle_core::tr_noop!("[命令]  同 :shell：暫停 TUI 執行前景互動式命令 (僅限本機)"),
     ),
-    ("remotes", ertangle_core::tr_noop!("[<名稱> <host:port> [token]] [--save]  開啟遠端主機面板；帶 token 直接新增並連線，省略 token 則以配對碼配對")),
     (
-        "xhost",
-        ertangle_core::tr_noop!("[status|pair|allow|deny|spawn|perm|trust]  跨主機配對與遠端 spawn 設定；不帶參數開設定面板"),
+        "hosts",
+        ertangle_core::tr_noop!("[status|pair|rename|enable|disable|forget]  開啟主機面板；配對與管理其他主機"),
     ),
     ("quota", ertangle_core::tr_noop!("開啟額度面板：已安裝 agent 的各視窗用量與重置時間")),
     (
@@ -680,8 +679,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
             }
         }
         "ps" => crate::ps::open(app),
-        "remotes" => crate::remotes::run_command(app, rest),
-        "xhost" => crate::xhost::run_command(app, writer, rest)?,
+        "hosts" => crate::xhost::run_command(app, writer, rest)?,
         "bg-kill" => {
             let Some(id) = app.selected_id() else {
                 app.status = tr!("沒有選取的 session");
@@ -1812,21 +1810,17 @@ fn set_default_command(app: &mut App, rest: &str) {
 /// descriptions are marked with `tr_noop!` so `make i18n-extract` can collect them.
 const SUBCOMMANDS: &[(&str, &[(&str, &str)])] = &[
     (
-        "xhost",
+        "hosts",
         &[
-            ("status", ertangle_core::tr_noop!("顯示跨主機設定")),
-            ("pair", ertangle_core::tr_noop!("與遠端主機配對")),
+            ("status", ertangle_core::tr_noop!("顯示本機公鑰與 Web 裝置")),
+            ("pair", ertangle_core::tr_noop!("與另一台主機配對")),
+            ("rename", ertangle_core::tr_noop!("變更已配對主機的名稱")),
+            ("enable", ertangle_core::tr_noop!("重新啟用已停用的主機")),
             (
-                "allow",
-                ertangle_core::tr_noop!("允許遠端主機存取專案 (--spawn 一併允許 spawn)"),
+                "disable",
+                ertangle_core::tr_noop!("停用主機：中斷連線並拒絕它"),
             ),
-            ("deny", ertangle_core::tr_noop!("從允許清單移除專案")),
-            ("spawn", ertangle_core::tr_noop!("開關遠端 spawn (on|off)")),
-            (
-                "perm",
-                ertangle_core::tr_noop!("遠端 spawn 的權限上限 (ask|auto)"),
-            ),
-            ("trust", ertangle_core::tr_noop!("列出或撤銷信任主機")),
+            ("forget", ertangle_core::tr_noop!("刪除已配對主機與其金鑰")),
         ],
     ),
     (
@@ -2137,29 +2131,12 @@ pub(crate) fn arg_candidates(app: &App, input: &str) -> Option<(String, Vec<(Str
                 _ => Vec::new(),
             }
         }
-        // Name, address and token are free text; only the `--save` flag is worth completing.
-        "remotes" if !words.iter().any(|w| matches!(*w, "--save" | "-s")) => {
-            vec![("--save".into(), tr!("同時寫入設定檔 (否則僅本次執行)"))]
-        }
         "theme" => crate::theme::available_themes(crate::paths::themes_dir().as_deref())
             .into_iter()
             .map(|name| (name.clone(), tr!("主題 {name}", name = name)))
             .collect(),
         "project" if words.len() == 1 => path_candidates(cur),
         "export" => path_candidates(cur),
-        "xhost" if words.len() == 1 => {
-            let values: &[&str] = match words.first().copied() {
-                Some("spawn") => &["on", "off"],
-                Some("perm") => &["ask", "auto"],
-                Some("allow") => &["--spawn"],
-                Some("trust") => &["--revoke"],
-                _ => &[],
-            };
-            values
-                .iter()
-                .map(|v| (v.to_string(), String::new()))
-                .collect()
-        }
         _ if words.is_empty() => subcommand_candidates(verb),
         _ => Vec::new(),
     };

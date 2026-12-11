@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{CrossHostCfg, RemoteHostCfg};
+use crate::config::{CrossHostCfg, HostCfg};
 use crate::xfer_codec::{
     chunk_count, decode, encode, expected_chunk_len, sha256_hex, Encoded, StreamHash, WireMsg,
     CHUNK_SIZE,
@@ -585,7 +585,7 @@ impl Shared {
     fn xfer_request(
         self: &Arc<Self>,
         host: &str,
-        remote: &RemoteHostCfg,
+        remote: &HostCfg,
         origin_host: &str,
         project: &str,
         msg: &WireMsg,
@@ -624,11 +624,12 @@ impl Shared {
             .rsplit_once('@')
             .filter(|(p, h)| !p.is_empty() && !h.is_empty())
             .ok_or_else(|| tr!("目標格式應為 project@host：「{t}」", t = target))?;
-        let remote = cfg
-            .remotes
-            .get(host)
-            .filter(|r| r.enabled)
-            .ok_or_else(|| tr!("未登記的主機：「{h}」 (請先於 :remotes 登記)", h = host))?;
+        let remote = cfg.hosts.get(host).filter(|r| r.enabled).ok_or_else(|| {
+            tr!(
+                "未登記的主機：「{h}」 (請先以 ertangle hosts pair 配對)",
+                h = host
+            )
+        })?;
         let local_root = self
             .local_project_root(project)
             .ok_or_else(|| tr!("找不到本機專案「{p}」", p = project))?;
@@ -844,7 +845,7 @@ impl Shared {
         };
         let cfg = self.xhost_config();
         let remote = cfg
-            .remotes
+            .hosts
             .get(&st.host)
             .filter(|r| r.enabled)
             .ok_or_else(|| Attempt::Fatal(tr!("未登記的主機：「{h}」", h = st.host)))?;

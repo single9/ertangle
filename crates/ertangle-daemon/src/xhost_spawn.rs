@@ -243,7 +243,7 @@ pub(crate) fn handle_xhost_pair(
     // A saved remote's address is the default target when none is typed.
     let addr = addr.or_else(|| {
         let cfg = shared.xhost_config();
-        let saved = cfg.remotes.get(&host)?.addr.trim().to_string();
+        let saved = cfg.hosts.get(&host)?.addr.trim().to_string();
         (!saved.is_empty()).then_some(saved)
     });
     match (code, pair_id, addr) {
@@ -282,7 +282,7 @@ pub(crate) fn handle_xhost_config(shared: &Arc<Shared>, reply: &ClientTx) {
         web_devices: shared
             .web_device_infos()
             .into_iter()
-            .filter(|d| !d.revoked)
+            .filter(|d| !d.disabled)
             .map(|d| d.name.unwrap_or(d.host))
             .collect(),
     };
@@ -350,9 +350,9 @@ pub(crate) fn send_cross_spawn(
         )));
         return;
     };
-    let Some(remote) = cfg.remotes.get(host).filter(|r| r.enabled) else {
+    let Some(remote) = cfg.hosts.get(host).filter(|r| r.enabled) else {
         let _ = reply.send(Frame::error(tr!(
-            "未登記的主機：「{h}」 (請先於 :remotes 登記)",
+            "未登記的主機：「{h}」 (請先以 ertangle hosts pair 配對)",
             h = host
         )));
         return;
@@ -816,9 +816,9 @@ pub(crate) fn send_cross_kill(
     forget: bool,
 ) {
     let cfg = shared.xhost_config();
-    let Some(remote) = cfg.remotes.get(&worker.host).filter(|r| r.enabled) else {
+    let Some(remote) = cfg.hosts.get(&worker.host).filter(|r| r.enabled) else {
         let _ = reply.send(Frame::error(tr!(
-            "未登記的主機：「{h}」 (請先於 :remotes 登記)",
+            "未登記的主機：「{h}」 (請先以 ertangle hosts pair 配對)",
             h = worker.host
         )));
         return;
@@ -1183,7 +1183,7 @@ fn fetch_rpc(
 ) -> Result<FetchReply, String> {
     let cfg = shared.xhost_config();
     let remote = cfg
-        .remotes
+        .hosts
         .get(host)
         .filter(|r| r.enabled)
         .ok_or_else(|| tr!("未登記的主機：「{h}」", h = host))?;

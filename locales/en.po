@@ -159,12 +159,8 @@ msgid "遠端連線：ertangle --remote {addr} --token {token}"
 msgstr "Remote connection: ertangle --remote {addr} --token {token}"
 
 #: src/cmd/daemon.rs
-msgid "TUI 內新增：:remotes {name} {addr} {token} --save"
-msgstr "Add in the TUI: :remotes {name} {addr} {token} --save"
-
-#: src/cmd/daemon.rs
-msgid "CLI 新增：ertangle remotes add {name} {addr} --token {token}"
-msgstr "Add via CLI: ertangle remotes add {name} {addr} --token {token}"
+msgid "配對：在另一台主機執行 ertangle hosts pair {name} {addr}"
+msgstr "Pair: on the other machine run ertangle hosts pair {name} {addr}"
 
 #: src/cmd/daemon.rs
 msgid "無法解析監聽位址：{err}"
@@ -272,10 +268,6 @@ msgid "stdio MCP server 模式 (供 agent 子處理程序設定為 MCP 工具)"
 msgstr "Run as a stdio MCP server (for agent child processes to use as an MCP tool)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "token 內容 (會寫入私有 token 檔；但會出現在 process list，建議改用 --token-file)"
-msgstr "Token value (written to a private token file; it shows up in the process list, so prefer --token-file)"
-
-#: src/cmd/helptext/help_strings.rs
 msgid "不阻止系統休眠 (覆寫設定檔 [power] keep_awake)"
 msgstr "Do not prevent system sleep (overrides [power] keep_awake in config)"
 
@@ -288,16 +280,12 @@ msgid "主機名稱"
 msgstr "Host name"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "主機名稱 (不可含空白或路徑分隔字元，也不可為 local)"
-msgstr "Host name (no whitespace or path separators, and not `local`)"
+msgid "以 JSON 輸出已配對的主機"
+msgstr "Print the paired hosts as JSON"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "以前景方式執行 daemon"
 msgstr "Run the daemon in the foreground"
-
-#: src/cmd/helptext/help_strings.rs
-msgid "位址，格式為 host:port"
-msgstr "Address in host:port form"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "依專案分組顯示成本統計"
@@ -310,6 +298,10 @@ msgstr "Launch a multi-agent team from a built-in or custom playbook"
 #: src/cmd/helptext/help_strings.rs
 msgid "停止目前工作區受管的開發伺服器"
 msgstr "Stop the managed dev server in the current workspace"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "停用已配對主機：中斷連線並拒絕它，保留紀錄"
+msgstr "Disable a paired host: drop its connections and reject it, keeping the record"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "傳輸通道：auto (預設)/ structured / pty"
@@ -332,16 +324,12 @@ msgid "列出原始碼檔案或目錄的符號骨架與起訖行號 (Rust / TS /
 msgstr "List symbol outlines and line ranges for source files or directories (Rust / TS / JS / Vue / C# / Python / Godot)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "列出已儲存的遠端主機"
-msgstr "List the saved remote hosts"
-
-#: src/cmd/helptext/help_strings.rs
 msgid "列出已配對的 Web 裝置"
 msgstr "List paired Web devices"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "列出已配對的連入主機"
-msgstr "List paired inbound hosts"
+msgid "列出已配對的主機"
+msgstr "List the paired hosts"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "列出所有 session"
@@ -444,10 +432,6 @@ msgid "啟動 TUI (預設行為)"
 msgstr "Start the TUI (default behavior)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "啟動 TUI 時不自動連線 (之後可在 :remotes 面板手動連線)"
-msgstr "Do not connect automatically when the TUI starts (connect manually later in the :remotes panel)"
-
-#: src/cmd/helptext/help_strings.rs
 msgid "啟動 Web 版 HTTP/WebSocket 介面 (例如 tailscale、127.0.0.1:7421 或 8080)"
 msgstr "Start Web version HTTP/WebSocket interface (e.g. tailscale, 127.0.0.1:7421 or 8080)"
 
@@ -482,10 +466,6 @@ msgstr "Run in a separate git worktree (M3)"
 #: src/cmd/helptext/help_strings.rs
 msgid "在背景啟動開發伺服器 (自動分配空閒連接埠並等待就緒)"
 msgstr "Start the dev server in the background (auto-assigns a free port and waits until ready)"
-
-#: src/cmd/helptext/help_strings.rs
-msgid "在該主機建立新 session 時使用的工作目錄"
-msgstr "Working directory used for new sessions spawned on that host"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "執行期切換 session 的 model 與／或 effort (下一個回合起生效)"
@@ -529,8 +509,8 @@ msgid "對指定 session 的程式碼留下審查註解並送回該 agent (M3)"
 msgstr "Leave a review comment on the given session's code and send it back to that agent (M3)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "對端位址 host:port (省略時使用 [remotes] 已儲存的位址)"
-msgstr "Peer address host:port (defaults to the address saved in [remotes])"
+msgid "對端位址 host:port (重新配對已知主機時可省略)"
+msgstr "Address host:port of the other side (optional when re-pairing a known host)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "對象 session id 或標籤"
@@ -581,10 +561,6 @@ msgid "從所有偵測到的目標移除 (若未偵測到則從全部移除)"
 msgstr "Remove from all detected targets (or all targets if none detected)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "從既有檔案讀取 token (只記錄路徑)"
-msgstr "Read the token from an existing file (only the path is recorded)"
-
-#: src/cmd/helptext/help_strings.rs
 msgid "從檔案讀取 token (權限需為 0600 或 0400；避免 token 出現在 process list)"
 msgstr "Read the token from a file (permissions must be 0600 or 0400; keeps the token out of the process list)"
 
@@ -592,17 +568,9 @@ msgstr "Read the token from a file (permissions must be 0600 or 0400; keeps the 
 msgid "從清單移除已結束的 session (有 worktree 分支時需已合併，或加 --force)"
 msgstr "Remove a finished session from the list (a worktree branch must be merged first, or add --force)"
 
-#: src/cmd/helptext/help_strings.rs
-msgid "從環境變數讀取 token (只記錄變數名稱)"
-msgstr "Read the token from an environment variable (only the variable name is recorded)"
-
 #: src/cmd/helptext/help_strings.rs src/main.rs
 msgid "從目前專案移除 (預設)"
 msgstr "Remove from the current project (default)"
-
-#: src/cmd/helptext/help_strings.rs
-msgid "從設定檔移除遠端主機 (token 檔保留)"
-msgstr "Remove a remote host from the config (the token file is kept)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "快速檢查模式 (僅執行編譯／型別檢查，略過單元測試)"
@@ -657,20 +625,12 @@ msgid "撤銷 Web 裝置並立即中斷它的連線"
 msgstr "Revoke a Web device and close its connections immediately"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "撤銷已配對主機並中斷其連線"
-msgstr "Revoke a paired host and drop its connections"
-
-#: src/cmd/helptext/help_strings.rs
 msgid "收件者：session id、標籤 (例如 worker/b)、或 @id / @label"
 msgstr "Recipient: a session id, a label (e.g. worker/b), or @id / @label"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "新別名"
-msgstr "New alias"
-
-#: src/cmd/helptext/help_strings.rs
-msgid "新增或更新遠端主機 (未指定的欄位沿用既有設定)"
-msgstr "Add or update a remote host (unspecified fields keep their existing values)"
+msgid "新名稱"
+msgstr "New name"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "新狀態：todo / doing / done / blocked"
@@ -769,8 +729,8 @@ msgid "產生一次性配對連結並顯示 QR Code (5 分鐘內有效)"
 msgstr "Create a one-time pairing link and show its QR code (valid 5 minutes)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "目前的別名"
-msgstr "Current alias"
+msgid "目前的名稱"
+msgstr "Current name"
 
 #: src/cmd/helptext/help_strings.rs src/main.rs
 msgid "目標 agent (可重複或逗號分隔)：claude、agents、codex、opencode，或 all"
@@ -809,10 +769,6 @@ msgid "等待伺服器就緒的逾時秒數 (預設 25)"
 msgstr "Timeout in seconds while waiting for the server to become ready (default: 25)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "管理設定檔中儲存的遠端主機 ([remotes])"
-msgstr "Manage the remote hosts saved in the config ([remotes])"
-
-#: src/cmd/helptext/help_strings.rs
 msgid "管理非阻塞背景開發伺服器並自動分配獨立連接埠 (Vite / Node / ASP.NET Core / Rust)"
 msgstr "Manage non-blocking background dev servers with automatic port allocation (Vite / Node / ASP.NET Core / Rust)"
 
@@ -837,8 +793,8 @@ msgid "自訂啟動命令 (省略時依專案自動偵測 vite / dotnet / cargo)
 msgstr "Custom launch command (auto-detects vite / dotnet / cargo if omitted)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "與遠端主機配對 (在對端畫面讀取 6 位數配對碼)"
-msgstr "Pair with a remote host (read the 6-digit code on its screen)"
+msgid "與另一台主機配對 (在對端畫面讀取 6 位數配對碼)"
+msgstr "Pair with another host (read the 6-digit code on the other side)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "若 session 忙碌，先排入待送佇列，等閒下來再自動送出"
@@ -877,10 +833,6 @@ msgid "角色：coordinator / worker / reviewer / tester (省略時無 parent �
 msgstr "Role: coordinator / worker / reviewer / tester (when omitted: [defaults] role without parent, worker with parent)"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "解除已配對主機的撤銷"
-msgstr "Lift the revocation of a paired host"
-
-#: src/cmd/helptext/help_strings.rs
 msgid "訂閱匯流排頻道"
 msgstr "Subscribe to bus channels"
 
@@ -901,8 +853,8 @@ msgid "說明備註"
 msgstr "Description or notes"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "變更已配對主機在本機的別名 (配對維持有效)"
-msgstr "Change a paired host's local alias (the pairing stays)"
+msgid "變更已配對主機在本機的名稱 (配對維持有效)"
+msgstr "Rename a paired host locally (the pairing stays valid)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "變更父 session：<session_id|none|keep>"
@@ -915,10 +867,6 @@ msgstr "Change role: coordinator / worker / reviewer"
 #: src/cmd/helptext/help_strings.rs
 msgid "讓 session 休眠 (停止處理程序但保留對話紀錄，可隨時喚醒)"
 msgstr "Put a session to sleep (stops the process but keeps the transcript; can be woken at any time)"
-
-#: src/cmd/helptext/help_strings.rs
-msgid "跨主機配對與已配對主機管理"
-msgstr "Cross-host pairing and paired-host management"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "輸出檔案路徑 (省略則印到 stdout)"
@@ -953,12 +901,20 @@ msgid "遠端連線認證用的 token (未指定則讀環境變數 ERTANGLE_TOKE
 msgstr "Token for remote authentication (falls back to the ERTANGLE_TOKEN environment variable; use together with SSH forwarding for safety)"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "配對與管理其他主機 (預設列出已配對的主機)"
+msgstr "Pair with and manage other hosts (lists the paired hosts by default)"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "重啟常駐的 daemon (換上新執行檔)，執行中的 session 自動接續"
 msgstr "Restart the resident daemon (swap in the new binary); running sessions auto-resume"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "重播 event log 並印出歷史事件"
 msgstr "Replay the event log and print past events"
+
+#: src/cmd/helptext/help_strings.rs crates/ertangle-tui/src/commands.rs
+msgid "重新啟用已停用的主機"
+msgstr "Enable a disabled host again"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "錯誤輸出行數上限 (預設 60)"
@@ -1004,49 +960,38 @@ msgstr "Show information about the session named by the environment variable"
 msgid "顯示遠端連線資訊 (Tailscale 位址、Token 路徑與連線指令)"
 msgstr "Show remote connection info (Tailscale IP, token path, and connection commands)"
 
-#: src/cmd/remotes.rs
-msgid "檔案 {path}"
-msgstr "file {path}"
+#: src/cmd/hosts.rs
+msgid "daemon 未回傳跨主機設定 (請重啟 daemon 以更新版本)"
+msgstr "The daemon did not return cross-host settings (restart it to update)"
 
-#: src/cmd/remotes.rs
-msgid "環境變數 {var}"
-msgstr "env var {var}"
+#: src/cmd/hosts.rs
+msgid "尚無已配對的主機"
+msgstr "No paired hosts yet"
 
-#: src/cmd/remotes.rs
-msgid "無"
-msgstr "none"
+#: src/cmd/hosts.rs
+msgid "本機公鑰：{v}"
+msgstr "Local public key: {v}"
 
-#: src/cmd/remotes.rs
-msgid "設定檔中沒有遠端主機；用 `ertangle remotes add` 新增"
-msgstr "No remote hosts in the config; add one with `ertangle remotes add`"
+#: src/cmd/hosts.rs crates/ertangle-tui/src/settings.rs
+msgid "(無)"
+msgstr "(none)"
 
-#: src/cmd/remotes.rs
-msgid "自動連線"
-msgstr "auto-connect"
+#: src/cmd/hosts.rs
+msgid "Web 裝置："
+msgstr "Web devices:"
 
-#: src/cmd/remotes.rs
-msgid "手動連線"
-msgstr "manual connect"
+#: src/cmd/hosts.rs crates/ertangle-daemon/src/xhost_pake.rs
+#: crates/ertangle-tui/src/xhost.rs
+msgid "配對失敗"
+msgstr "Pairing failed"
 
-#: src/cmd/remotes.rs
-msgid "token：{src}"
-msgstr "token: {src}"
+#: src/cmd/hosts.rs
+msgid "配對碼 (6 位數)："
+msgstr "Pairing code (6 digits): "
 
-#: src/cmd/remotes.rs
-msgid "已更新遠端主機 {name} ({addr})"
-msgstr "Updated remote host {name} ({addr})"
-
-#: src/cmd/remotes.rs
-msgid "已新增遠端主機 {name} ({addr})"
-msgstr "Added remote host {name} ({addr})"
-
-#: src/cmd/remotes.rs
-msgid "設定檔中沒有遠端主機 {name}"
-msgstr "No remote host {name} in the config"
-
-#: src/cmd/remotes.rs
-msgid "已移除遠端主機 {name} (token 檔保留)"
-msgstr "Removed remote host {name} (token file kept)"
+#: src/cmd/hosts.rs crates/ertangle-tui/src/xhost.rs
+msgid "配對碼是 6 位數字"
+msgstr "The pairing code is 6 digits"
 
 #: src/cmd/session.rs
 msgid "{sid}  (非受管 session)"
@@ -1227,7 +1172,7 @@ msgstr "Unrecognized daemon reply (restart the daemon to update it)"
 msgid "此連結限用一次，5 分鐘內有效"
 msgstr "This link works once and expires in 5 minutes"
 
-#: src/cmd/web.rs
+#: src/cmd/web.rs crates/ertangle-tui/src/host_panel.rs
 msgid "尚無已配對的 Web 裝置"
 msgstr "No paired Web devices yet"
 
@@ -1250,39 +1195,6 @@ msgstr "Merged into main"
 #: src/cmd/worktree.rs
 msgid "已建立 PR"
 msgstr "Created PR"
-
-#: src/cmd/xhost.rs
-msgid "daemon 未回傳跨主機設定 (請重啟 daemon 以更新版本)"
-msgstr "The daemon did not return cross-host settings (restart it to update)"
-
-#: src/cmd/xhost.rs crates/ertangle-tui/src/peers.rs
-msgid "尚無已配對的主機"
-msgstr "No paired hosts yet"
-
-#: src/cmd/xhost.rs
-msgid "本機公鑰：{v}"
-msgstr "Local public key: {v}"
-
-#: src/cmd/xhost.rs crates/ertangle-tui/src/settings.rs
-msgid "(無)"
-msgstr "(none)"
-
-#: src/cmd/xhost.rs
-msgid "Web 裝置："
-msgstr "Web devices:"
-
-#: src/cmd/xhost.rs crates/ertangle-daemon/src/xhost_pake.rs
-#: crates/ertangle-tui/src/xhost.rs
-msgid "配對失敗"
-msgstr "Pairing failed"
-
-#: src/cmd/xhost.rs
-msgid "配對碼 (6 位數)："
-msgstr "Pairing code (6 digits): "
-
-#: src/cmd/xhost.rs crates/ertangle-tui/src/xhost.rs
-msgid "配對碼是 6 位數字"
-msgstr "The pairing code is 6 digits"
 
 #: src/cmd/mod.rs
 msgid "請指定 --session <id> 或設定環境變數 ERTANGLE_SESSION"
@@ -1649,7 +1561,7 @@ msgstr "Role"
 msgid "分支"
 msgstr "Branch"
 
-#: crates/ertangle-core/src/lib.rs crates/ertangle-tui/src/remotes.rs
+#: crates/ertangle-core/src/lib.rs crates/ertangle-tui/src/host_panel.rs
 msgid "狀態"
 msgstr "Status"
 
@@ -1898,6 +1810,16 @@ msgstr "Unknown agent: {k}"
 #: crates/ertangle-daemon/src/config.rs
 msgid "`{t}` 不是表格"
 msgstr "`{t}` is not a table"
+
+#: crates/ertangle-daemon/src/config.rs
+#: crates/ertangle-daemon/src/xhost_peers.rs
+msgid "沒有已配對的主機「{host}」"
+msgstr "No paired host named '{host}'"
+
+#: crates/ertangle-daemon/src/config.rs
+#: crates/ertangle-daemon/src/xhost_peers.rs
+msgid "名稱「{host}」已被使用"
+msgstr "The name \"{host}\" is already in use"
 
 #: crates/ertangle-daemon/src/config.rs
 msgid "無效的設定值：{key} = {value}"
@@ -2929,8 +2851,8 @@ msgstr "Target must look like project@host: '{t}'"
 
 #: crates/ertangle-daemon/src/xfer.rs crates/ertangle-daemon/src/xhost.rs
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "未登記的主機：「{h}」 (請先於 :remotes 登記)"
-msgstr "Unregistered host: '{h}' (register it in :remotes first)"
+msgid "未登記的主機：「{h}」 (請先以 ertangle hosts pair 配對)"
+msgstr "Unknown host \"{h}\" (pair with it first using ertangle hosts pair)"
 
 #: crates/ertangle-daemon/src/xfer.rs
 msgid "找不到本機專案「{p}」"
@@ -3025,12 +2947,12 @@ msgid "跨主機訊息速率超過上限 (來源「{h}」，每分鐘 {n} 則)"
 msgstr "Cross-host rate limit exceeded (origin '{h}', {n} per minute)"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "來源主機「{h}」的金鑰已撤銷或移除"
-msgstr "Key for origin host '{h}' has been revoked or removed"
+msgid "來源主機「{h}」已停用或移除"
+msgstr "Source host \"{h}\" is disabled or has been removed"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "not_paired: 來源主機「{h}」尚未與本機配對，請先執行 ertangle xhost pair 完成配對"
-msgstr "not_paired: source host \"{h}\" is not paired with this machine; run ertangle xhost pair first"
+msgid "not_paired: 來源主機「{h}」尚未與本機配對，請先執行 ertangle hosts pair 完成配對"
+msgstr "not_paired: source host \"{h}\" is not paired with this machine; run ertangle hosts pair first"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
 msgid "對端已停用配對功能"
@@ -3077,15 +2999,6 @@ msgstr "Paired"
 msgid "已與主機「{host}」完成配對"
 msgstr "Paired with host '{host}'"
 
-#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/remotes.rs
-msgid "寫入 token 檔失敗：{e}"
-msgstr "Failed to write token file: {e}"
-
-#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/commands.rs
-#: crates/ertangle-tui/src/remotes.rs crates/ertangle-tui/src/settings.rs
-msgid "寫入設定失敗：{e}"
-msgstr "Failed to write settings: {e}"
-
 #: crates/ertangle-daemon/src/xhost_pake.rs
 msgid "傳送配對訊息失敗：{e}"
 msgstr "Failed to send the pairing message: {e}"
@@ -3123,20 +3036,21 @@ msgid "對端的配對確認碼不符，本機未儲存任何資料"
 msgstr "The peer's pairing confirmation does not match; nothing was saved locally"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
-msgid "主機「{host}」已儲存配對金鑰，但本機儲存失敗：{e}。請於該主機撤銷此金鑰，或排除問題後重新配對"
-msgstr "Host '{host}' saved the pairing key but saving it locally failed: {e}. Revoke the key on that host, or fix the problem and pair again"
+msgid "主機「{host}」已儲存配對金鑰，但本機儲存失敗：{e}。請在該主機執行 ertangle hosts forget 移除此配對，或排除問題後重新配對"
+msgstr "Host \"{host}\" stored the pairing key, but saving here failed: {e}. Run ertangle hosts forget on that host to remove the pairing, or fix the problem and pair again"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
 msgid "本機未啟用對方可連線的遠端監聽，對方無法連回；啟用監聽後重新配對即可雙向使用"
 msgstr "This host has no remote listener the other side can reach, so it cannot connect back; enable listening and pair again for both directions"
 
-#: crates/ertangle-daemon/src/xhost_peers.rs
-msgid "沒有已配對的主機「{host}」"
-msgstr "No paired host named '{host}'"
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "寫入 token 檔失敗：{e}"
+msgstr "Failed to write token file: {e}"
 
-#: crates/ertangle-daemon/src/xhost_peers.rs
-msgid "名稱「{host}」已被使用"
-msgstr "The name \"{host}\" is already in use"
+#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/commands.rs
+#: crates/ertangle-tui/src/settings.rs
+msgid "寫入設定失敗：{e}"
+msgstr "Failed to write settings: {e}"
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
 msgid "刪除 token 檔失敗：{e}"
@@ -3415,8 +3329,8 @@ msgstr "Auto-resume after daemon restart failed: {e}"
 msgid "daemon 重啟，已自動接續"
 msgstr "daemon restarted; resumed automatically"
 
-#: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/peers.rs
-#: crates/ertangle-tui/src/remotes.rs crates/ertangle-tui/src/lib.rs
+#: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/host_panel.rs
+#: crates/ertangle-tui/src/host_table.rs crates/ertangle-tui/src/lib.rs
 msgid "連線中"
 msgstr "Connecting"
 
@@ -3739,12 +3653,8 @@ msgid "[命令]  同 :shell：暫停 TUI 執行前景互動式命令 (僅限本�
 msgstr "[cmd]  Same as :shell: suspend the TUI and run a foreground interactive command (local only)"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "[<名稱> <host:port> [token]] [--save]  開啟遠端主機面板；帶 token 直接新增並連線，省略 token 則以配對碼配對"
-msgstr "[<name> <host:port> [token]] [--save]  Open the remote hosts panel; with a token add and connect, without one pair by code"
-
-#: crates/ertangle-tui/src/commands.rs
-msgid "[status|pair|allow|deny|spawn|perm|trust]  跨主機配對與遠端 spawn 設定；不帶參數開設定面板"
-msgstr "[status|pair|allow|deny|spawn|perm|trust]  cross-host pairing and remote spawn settings; no argument opens the settings panel"
+msgid "[status|pair|rename|enable|disable|forget]  開啟主機面板；配對與管理其他主機"
+msgstr "[status|pair|rename|enable|disable|forget]  Open the hosts panel; pair with and manage other hosts"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "開啟額度面板：已安裝 agent 的各視窗用量與重置時間"
@@ -4231,32 +4141,24 @@ msgid "已將預設 {key} 設為 {value} ({path})，新建立的 session 起生�
 msgstr "Set default {key} to {value} ({path}); applies to new sessions"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "顯示跨主機設定"
-msgstr "Show cross-host settings"
+msgid "顯示本機公鑰與 Web 裝置"
+msgstr "Show this machine's public key and Web devices"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "與遠端主機配對"
-msgstr "Pair with a remote host"
+msgid "與另一台主機配對"
+msgstr "Pair with another host"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "允許遠端主機存取專案 (--spawn 一併允許 spawn)"
-msgstr "Allow remote hosts to access a project (--spawn also allows spawn)"
+msgid "變更已配對主機的名稱"
+msgstr "Rename a paired host"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "從允許清單移除專案"
-msgstr "Remove a project from the allowlist"
+msgid "停用主機：中斷連線並拒絕它"
+msgstr "Disable a host: drop its connections and reject it"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "開關遠端 spawn (on|off)"
-msgstr "Turn remote spawn on or off (on|off)"
-
-#: crates/ertangle-tui/src/commands.rs
-msgid "遠端 spawn 的權限上限 (ask|auto)"
-msgstr "Permission cap for remote spawns (ask|auto)"
-
-#: crates/ertangle-tui/src/commands.rs
-msgid "列出或撤銷信任主機"
-msgstr "List or revoke trusted hosts"
+msgid "刪除已配對主機與其金鑰"
+msgstr "Delete a paired host and its key"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "只看本專案"
@@ -4497,10 +4399,6 @@ msgstr "Default port"
 #: crates/ertangle-tui/src/commands.rs
 msgid "常用連接埠"
 msgstr "Common port"
-
-#: crates/ertangle-tui/src/commands.rs
-msgid "同時寫入設定檔 (否則僅本次執行)"
-msgstr "Also write to the config (otherwise this run only)"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "主題 {name}"
@@ -4938,9 +4836,9 @@ msgstr " Quota "
 msgid " 處理程序 "
 msgstr " Processes "
 
-#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/remotes.rs
-msgid " 遠端主機 "
-msgstr " Remotes "
+#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/host_panel.rs
+msgid " 主機 "
+msgstr " Hosts "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " prompt (@ 附檔 · Enter 送出 · Alt-Enter 排隊) "
@@ -5425,6 +5323,146 @@ msgstr "(Tasks view) prerequisite task to wait for; yellow = pending, gray = don
 #: crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/quota.rs
 msgid "全部"
 msgstr "All"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "主機 {host} 沒有可連線的位址，或已停用"
+msgstr "Host {host} has no address to connect to, or is disabled"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "正在連線 {host}…"
+msgstr "Connecting to {host}…"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "已中斷 {host} 的連線"
+msgstr "Disconnected from {host}"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "立即重試連線 {host}…"
+msgstr "Retrying {host} now…"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "已啟用 {host}"
+msgstr "Enabled {host}"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "已停用 {host}"
+msgstr "Disabled {host}"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "已忘記 {host} (需重新配對)"
+msgstr "Forgot {host} (pair again to use it)"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "主機 {host} 已存在"
+msgstr "Host {host} already exists"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "已連線"
+msgstr "Connected"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "未連線"
+msgstr "Disconnected"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "{secs} 秒後重試"
+msgstr "Retry in {secs}s"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "已停用"
+msgstr "Disabled"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "已連入"
+msgstr "Connected in"
+
+#: crates/ertangle-tui/src/host_panel.rs crates/ertangle-tui/src/settings.rs
+msgid "載入中…"
+msgstr "loading…"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "尚無已配對的主機；按 a 開始配對"
+msgstr "No paired hosts yet; press a to pair"
+
+#: crates/ertangle-tui/src/host_panel.rs crates/ertangle-tui/src/host_table.rs
+msgid "名稱"
+msgstr "Name"
+
+#: crates/ertangle-tui/src/host_panel.rs crates/ertangle-tui/src/host_table.rs
+msgid "位址"
+msgstr "Address"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "Session 數"
+msgstr "Sessions"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "(僅反向連線)"
+msgstr "(reverse connection only)"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "錯誤：{err}"
+msgstr "Error: {err}"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid " ─── 與主機配對 (對端需已啟用遠端監聽；之後在對端畫面讀取 6 位數配對碼) ───"
+msgstr " ─── Pair with a host (it needs a remote listener; then read the 6-digit code on its screen) ───"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "位址 host:port"
+msgstr "Address host:port"
+
+#: crates/ertangle-tui/src/host_panel.rs crates/ertangle-tui/src/host_table.rs
+msgid "主機"
+msgstr "Host"
+
+#: crates/ertangle-tui/src/host_panel.rs crates/ertangle-tui/src/host_table.rs
+msgid "Web 裝置"
+msgstr "Web device"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid " Tab/↑↓ 切換欄位 · Enter 開始配對 · Esc 取消"
+msgstr " Tab/↑↓ switch field · Enter start pairing · Esc cancel"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid " ↑↓/j/k 移動 · v 撤銷/解除 · x 忘記 · R 重新整理 · Tab 主機 · Esc/q 關閉"
+msgstr " ↑↓/j/k move · v revoke/restore · x forget · R refresh · Tab hosts · Esc/q close"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 配對 · v 停用/啟用 · n 改名 · x 忘記 · Tab Web 裝置 · Esc/q 關閉"
+msgstr " ↑↓/j/k move · c connect · d disconnect · r retry · a pair · v disable/enable · n rename · x forget · Tab Web devices · Esc/q close"
+
+#: crates/ertangle-tui/src/host_panel.rs
+msgid "忘記「{host}」？它的金鑰會被刪除，必須重新配對。按 y 確認，其他鍵取消"
+msgstr "Forget \"{host}\"? Its key is deleted and it must be paired again. Press y to confirm, any other key cancels"
+
+#: crates/ertangle-tui/src/host_table.rs
+msgid "類型"
+msgstr "Type"
+
+#: crates/ertangle-tui/src/host_table.rs
+msgid "停用"
+msgstr "Disabled"
+
+#: crates/ertangle-tui/src/host_table.rs
+msgid "最後出現"
+msgstr "Last seen"
+
+#: crates/ertangle-tui/src/host_table.rs
+msgid "配對時間"
+msgstr "Paired"
+
+#: crates/ertangle-tui/src/host_table.rs
+msgid "是"
+msgstr "yes"
+
+#: crates/ertangle-tui/src/host_table.rs
+msgid "否"
+msgstr "no"
+
+#: crates/ertangle-tui/src/host_table.rs
+msgid "{age} 前"
+msgstr "{age} ago"
 
 #: crates/ertangle-tui/src/input.rs
 msgid "已複製 Web 版網址 ({backend})"
@@ -6060,58 +6098,6 @@ msgstr "Usage: :login <claude|codex|opencode|copilot|antigravity>"
 msgid "遠端 daemon 連線不支援本機終端機互動 (:login / :shell)"
 msgstr "Local terminal passthrough (:login / :shell) is not available on remote daemon connections"
 
-#: crates/ertangle-tui/src/peers.rs crates/ertangle-tui/src/remotes.rs
-msgid "名稱"
-msgstr "Name"
-
-#: crates/ertangle-tui/src/peers.rs
-msgid "類型"
-msgstr "Type"
-
-#: crates/ertangle-tui/src/peers.rs
-msgid "撤銷"
-msgstr "Revoked"
-
-#: crates/ertangle-tui/src/peers.rs
-msgid "最後出現"
-msgstr "Last seen"
-
-#: crates/ertangle-tui/src/peers.rs
-msgid "配對時間"
-msgstr "Paired"
-
-#: crates/ertangle-tui/src/peers.rs
-msgid "Web 裝置"
-msgstr "Web device"
-
-#: crates/ertangle-tui/src/peers.rs
-msgid "主機"
-msgstr "Host"
-
-#: crates/ertangle-tui/src/peers.rs
-msgid "是"
-msgstr "yes"
-
-#: crates/ertangle-tui/src/peers.rs
-msgid "否"
-msgstr "no"
-
-#: crates/ertangle-tui/src/peers.rs
-msgid "{age} 前"
-msgstr "{age} ago"
-
-#: crates/ertangle-tui/src/peers.rs
-msgid "{host} (自稱 {name})"
-msgstr "{host} (calls itself {name})"
-
-#: crates/ertangle-tui/src/peers.rs crates/ertangle-tui/src/settings.rs
-msgid "載入中…"
-msgstr "loading…"
-
-#: crates/ertangle-tui/src/peers.rs
-msgid "忘記主機「{host}」？它的金鑰會被刪除，必須重新配對。按 y 確認，其他鍵取消"
-msgstr "Forget host '{host}'? Its key is deleted and it must pair again. Press y to confirm, any other key to cancel"
-
 #: crates/ertangle-tui/src/preview.rs
 msgid "無效的檔案連結：{url}"
 msgstr "Invalid file link: {url}"
@@ -6267,122 +6253,6 @@ msgstr "Tab / ← → switch agent · Esc / q close"
 #: crates/ertangle-tui/src/quota.rs
 msgid "Agent 額度 (剩餘)"
 msgstr "Agent Quotas (Remaining)"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "無法中斷本機 daemon 的連線"
-msgstr "Cannot disconnect the local daemon"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "正在連線 {host}…"
-msgstr "Connecting to {host}…"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "已中斷 {host} 的連線"
-msgstr "Disconnected from {host}"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "立即重試連線 {host}…"
-msgstr "Retrying {host} now…"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "主機 {host} 已存在"
-msgstr "Host {host} already exists"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "無法移除本機 daemon"
-msgstr "Cannot remove the local daemon"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "已從設定檔與清單移除 {host} (token 檔保留)"
-msgstr "Removed {host} from the config and the list (token file kept)"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "已移除暫時遠端主機 {host}"
-msgstr "Removed temporary remote host {host}"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "無法編輯本機 daemon"
-msgstr "Cannot edit the local daemon"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "用法：:remotes [<名稱> <host:port> [token]] [--save] (省略 token 時以配對碼配對)"
-msgstr "Usage: :remotes [<name> <host:port> [token]] [--save] (omit the token to pair by code)"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "已更新遠端主機 {host} 並儲存到設定檔"
-msgstr "Updated remote host {host} and saved to the config"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "已更新遠端主機 {host} (僅本次執行)"
-msgstr "Updated remote host {host} (this run only)"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "已新增遠端主機 {host} 並儲存到設定檔"
-msgstr "Added remote host {host} and saved it to the config file"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "已新增暫時遠端主機 {host} (不會寫入設定檔)"
-msgstr "Added temporary remote {host} (not saved to config)"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "已連線"
-msgstr "Connected"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "未連線"
-msgstr "Disconnected"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "{secs} 秒後重試"
-msgstr "Retry in {secs}s"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "位址"
-msgstr "Address"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "Session 數"
-msgstr "Sessions"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "(本機)"
-msgstr "(local)"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "錯誤：{err}"
-msgstr "Error: {err}"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid " ─── 編輯遠端主機 (Token 留空沿用原值；Enter 僅限本次執行；Ctrl+S 寫入設定檔) ───"
-msgstr " ─── Edit remote host (blank token keeps the current one; Enter applies to this run only; Ctrl+S writes the config) ───"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid " ─── 新增遠端主機 (Enter 僅限本次執行；Ctrl+S 寫入設定檔) ───"
-msgstr " ─── Add remote host (Enter: this run only; Ctrl+S: save to config) ───"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "Token (選填)"
-msgstr "Token (optional)"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "連出"
-msgstr "Outbound"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid "連入"
-msgstr "Inbound"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid " Tab/↑↓ 切換欄位 · Enter 暫時新增 · Ctrl+S 新增並儲存 · Esc 取消"
-msgstr " Tab/↑↓ switch field · Enter add temporarily · Ctrl+S add and save · Esc cancel"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid " ↑↓/j/k 移動 · v 撤銷/解除 · f 完整控制權 · n 改名 · x 忘記 · r 重新整理 · Tab 連出 · Esc/q 關閉"
-msgstr " ↑↓/j/k move · v revoke/restore · f full control · n rename · x forget · r refresh · Tab outbound · Esc/q close"
-
-#: crates/ertangle-tui/src/remotes.rs
-msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · e 編輯 · x 移除 · Tab 連入 · Esc/q 關閉"
-msgstr " ↑↓/j/k move · c connect · d disconnect · r retry · a add · e edit · x remove · Tab inbound · Esc/q close"
 
 #: crates/ertangle-tui/src/search.rs
 msgid "這個視圖不支援搜尋 (逐字稿與 Diff 才有)"
@@ -6885,8 +6755,8 @@ msgid "daemon 開放遠端 TCP 連線的位址 (預設連接埠 7420，需 token
 msgstr "Address on which the daemon accepts remote TCP connections (default port 7420, token required). Takes effect after restarting the daemon."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "按 Enter 開啟 :remotes 的「連入」分頁，管理已配對的主機與 Web / 手機裝置。"
-msgstr "Press Enter to open the Inbound tab of :remotes and manage paired hosts and Web / phone devices."
+msgid "按 Enter 開啟 :hosts 面板，管理已配對的主機與 Web / 手機裝置。"
+msgstr "Press Enter to open the :hosts panel and manage paired hosts and Web / phone devices."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "允許綁定非 loopback、非 Tailscale 的位址。連線以 Noise 加密，但連接埠會暴露在該網路上，建議只用於私有網路。"
@@ -7089,8 +6959,8 @@ msgid " 任務說明 (Enter 跳到負責人 · :task-status <狀態>) "
 msgstr " Task details (Enter go to assignee · :task-status <status>) "
 
 #: crates/ertangle-tui/src/xhost.rs
-msgid "用法：:xhost status | pair <主機> | rename <主機> <新名稱>"
-msgstr "Usage: :xhost status | pair <host> | rename <host> <new name>"
+msgid "用法：:hosts [status | pair <主機> [host:port] | rename <主機> <新名稱> | enable|disable|forget <主機>]"
+msgstr "Usage: :hosts [status | pair <host> [host:port] | rename <host> <new name> | enable|disable|forget <host>]"
 
 #: crates/ertangle-tui/src/xhost.rs
 msgid "正在向主機「{host}」發起配對…"
@@ -7099,6 +6969,18 @@ msgstr "Starting pairing with host '{host}'…"
 #: crates/ertangle-tui/src/xhost.rs
 msgid "已要求將主機「{host}」改名為「{name}」，重新開啟 TUI 後清單生效"
 msgstr "Requested renaming host \"{host}\" to \"{name}\"; reopen the TUI to update the list"
+
+#: crates/ertangle-tui/src/xhost.rs
+msgid "已要求啟用主機「{host}」，重新開啟 TUI 後清單生效"
+msgstr "Asked to enable host \"{host}\"; the list updates after reopening the TUI"
+
+#: crates/ertangle-tui/src/xhost.rs
+msgid "已要求停用主機「{host}」，重新開啟 TUI 後清單生效"
+msgstr "Asked to disable host \"{host}\"; the list updates after reopening the TUI"
+
+#: crates/ertangle-tui/src/xhost.rs
+msgid "已要求忘記主機「{host}」，重新開啟 TUI 後清單生效"
+msgstr "Asked to forget host \"{host}\"; the list updates after reopening the TUI"
 
 #: crates/ertangle-tui/src/xhost.rs
 msgid " 輸入主機「{host}」上顯示的 6 位數配對碼 (Enter 送出 · Esc 取消) "
@@ -7163,6 +7045,222 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "TUI 內新增：:remotes {name} {addr} {token} --save"
+#~ msgstr "Add in the TUI: :remotes {name} {addr} {token} --save"
+
+#~ msgid "CLI 新增：ertangle remotes add {name} {addr} --token {token}"
+#~ msgstr "Add via CLI: ertangle remotes add {name} {addr} --token {token}"
+
+#~ msgid "token 內容 (會寫入私有 token 檔；但會出現在 process list，建議改用 --token-file)"
+#~ msgstr "Token value (written to a private token file; it shows up in the process list, so prefer --token-file)"
+
+#~ msgid "主機名稱 (不可含空白或路徑分隔字元，也不可為 local)"
+#~ msgstr "Host name (no whitespace or path separators, and not `local`)"
+
+#~ msgid "位址，格式為 host:port"
+#~ msgstr "Address in host:port form"
+
+#~ msgid "列出已儲存的遠端主機"
+#~ msgstr "List the saved remote hosts"
+
+#~ msgid "列出已配對的連入主機"
+#~ msgstr "List paired inbound hosts"
+
+#~ msgid "啟動 TUI 時不自動連線 (之後可在 :remotes 面板手動連線)"
+#~ msgstr "Do not connect automatically when the TUI starts (connect manually later in the :remotes panel)"
+
+#~ msgid "在該主機建立新 session 時使用的工作目錄"
+#~ msgstr "Working directory used for new sessions spawned on that host"
+
+#~ msgid "對端位址 host:port (省略時使用 [remotes] 已儲存的位址)"
+#~ msgstr "Peer address host:port (defaults to the address saved in [remotes])"
+
+#~ msgid "從既有檔案讀取 token (只記錄路徑)"
+#~ msgstr "Read the token from an existing file (only the path is recorded)"
+
+#~ msgid "從環境變數讀取 token (只記錄變數名稱)"
+#~ msgstr "Read the token from an environment variable (only the variable name is recorded)"
+
+#~ msgid "從設定檔移除遠端主機 (token 檔保留)"
+#~ msgstr "Remove a remote host from the config (the token file is kept)"
+
+#~ msgid "撤銷已配對主機並中斷其連線"
+#~ msgstr "Revoke a paired host and drop its connections"
+
+#~ msgid "新別名"
+#~ msgstr "New alias"
+
+#~ msgid "新增或更新遠端主機 (未指定的欄位沿用既有設定)"
+#~ msgstr "Add or update a remote host (unspecified fields keep their existing values)"
+
+#~ msgid "目前的別名"
+#~ msgstr "Current alias"
+
+#~ msgid "管理設定檔中儲存的遠端主機 ([remotes])"
+#~ msgstr "Manage the remote hosts saved in the config ([remotes])"
+
+#~ msgid "與遠端主機配對 (在對端畫面讀取 6 位數配對碼)"
+#~ msgstr "Pair with a remote host (read the 6-digit code on its screen)"
+
+#~ msgid "解除已配對主機的撤銷"
+#~ msgstr "Lift the revocation of a paired host"
+
+#~ msgid "變更已配對主機在本機的別名 (配對維持有效)"
+#~ msgstr "Change a paired host's local alias (the pairing stays)"
+
+#~ msgid "跨主機配對與已配對主機管理"
+#~ msgstr "Cross-host pairing and paired-host management"
+
+#~ msgid "檔案 {path}"
+#~ msgstr "file {path}"
+
+#~ msgid "環境變數 {var}"
+#~ msgstr "env var {var}"
+
+#~ msgid "無"
+#~ msgstr "none"
+
+#~ msgid "設定檔中沒有遠端主機；用 `ertangle remotes add` 新增"
+#~ msgstr "No remote hosts in the config; add one with `ertangle remotes add`"
+
+#~ msgid "自動連線"
+#~ msgstr "auto-connect"
+
+#~ msgid "手動連線"
+#~ msgstr "manual connect"
+
+#~ msgid "token：{src}"
+#~ msgstr "token: {src}"
+
+#~ msgid "已更新遠端主機 {name} ({addr})"
+#~ msgstr "Updated remote host {name} ({addr})"
+
+#~ msgid "已新增遠端主機 {name} ({addr})"
+#~ msgstr "Added remote host {name} ({addr})"
+
+#~ msgid "設定檔中沒有遠端主機 {name}"
+#~ msgstr "No remote host {name} in the config"
+
+#~ msgid "已移除遠端主機 {name} (token 檔保留)"
+#~ msgstr "Removed remote host {name} (token file kept)"
+
+#~ msgid "未登記的主機：「{h}」 (請先於 :remotes 登記)"
+#~ msgstr "Unregistered host: '{h}' (register it in :remotes first)"
+
+#~ msgid "來源主機「{h}」的金鑰已撤銷或移除"
+#~ msgstr "Key for origin host '{h}' has been revoked or removed"
+
+#~ msgid "not_paired: 來源主機「{h}」尚未與本機配對，請先執行 ertangle xhost pair 完成配對"
+#~ msgstr "not_paired: source host \"{h}\" is not paired with this machine; run ertangle xhost pair first"
+
+#~ msgid "主機「{host}」已儲存配對金鑰，但本機儲存失敗：{e}。請於該主機撤銷此金鑰，或排除問題後重新配對"
+#~ msgstr "Host '{host}' saved the pairing key but saving it locally failed: {e}. Revoke the key on that host, or fix the problem and pair again"
+
+#~ msgid "[<名稱> <host:port> [token]] [--save]  開啟遠端主機面板；帶 token 直接新增並連線，省略 token 則以配對碼配對"
+#~ msgstr "[<name> <host:port> [token]] [--save]  Open the remote hosts panel; with a token add and connect, without one pair by code"
+
+#~ msgid "[status|pair|allow|deny|spawn|perm|trust]  跨主機配對與遠端 spawn 設定；不帶參數開設定面板"
+#~ msgstr "[status|pair|allow|deny|spawn|perm|trust]  cross-host pairing and remote spawn settings; no argument opens the settings panel"
+
+#~ msgid "顯示跨主機設定"
+#~ msgstr "Show cross-host settings"
+
+#~ msgid "與遠端主機配對"
+#~ msgstr "Pair with a remote host"
+
+#~ msgid "允許遠端主機存取專案 (--spawn 一併允許 spawn)"
+#~ msgstr "Allow remote hosts to access a project (--spawn also allows spawn)"
+
+#~ msgid "從允許清單移除專案"
+#~ msgstr "Remove a project from the allowlist"
+
+#~ msgid "開關遠端 spawn (on|off)"
+#~ msgstr "Turn remote spawn on or off (on|off)"
+
+#~ msgid "遠端 spawn 的權限上限 (ask|auto)"
+#~ msgstr "Permission cap for remote spawns (ask|auto)"
+
+#~ msgid "列出或撤銷信任主機"
+#~ msgstr "List or revoke trusted hosts"
+
+#~ msgid "同時寫入設定檔 (否則僅本次執行)"
+#~ msgstr "Also write to the config (otherwise this run only)"
+
+#~ msgid " 遠端主機 "
+#~ msgstr " Remotes "
+
+#~ msgid "撤銷"
+#~ msgstr "Revoked"
+
+#~ msgid "{host} (自稱 {name})"
+#~ msgstr "{host} (calls itself {name})"
+
+#~ msgid "忘記主機「{host}」？它的金鑰會被刪除，必須重新配對。按 y 確認，其他鍵取消"
+#~ msgstr "Forget host '{host}'? Its key is deleted and it must pair again. Press y to confirm, any other key to cancel"
+
+#~ msgid "無法中斷本機 daemon 的連線"
+#~ msgstr "Cannot disconnect the local daemon"
+
+#~ msgid "無法移除本機 daemon"
+#~ msgstr "Cannot remove the local daemon"
+
+#~ msgid "已從設定檔與清單移除 {host} (token 檔保留)"
+#~ msgstr "Removed {host} from the config and the list (token file kept)"
+
+#~ msgid "已移除暫時遠端主機 {host}"
+#~ msgstr "Removed temporary remote host {host}"
+
+#~ msgid "無法編輯本機 daemon"
+#~ msgstr "Cannot edit the local daemon"
+
+#~ msgid "用法：:remotes [<名稱> <host:port> [token]] [--save] (省略 token 時以配對碼配對)"
+#~ msgstr "Usage: :remotes [<name> <host:port> [token]] [--save] (omit the token to pair by code)"
+
+#~ msgid "已更新遠端主機 {host} 並儲存到設定檔"
+#~ msgstr "Updated remote host {host} and saved to the config"
+
+#~ msgid "已更新遠端主機 {host} (僅本次執行)"
+#~ msgstr "Updated remote host {host} (this run only)"
+
+#~ msgid "已新增遠端主機 {host} 並儲存到設定檔"
+#~ msgstr "Added remote host {host} and saved it to the config file"
+
+#~ msgid "已新增暫時遠端主機 {host} (不會寫入設定檔)"
+#~ msgstr "Added temporary remote {host} (not saved to config)"
+
+#~ msgid "(本機)"
+#~ msgstr "(local)"
+
+#~ msgid " ─── 編輯遠端主機 (Token 留空沿用原值；Enter 僅限本次執行；Ctrl+S 寫入設定檔) ───"
+#~ msgstr " ─── Edit remote host (blank token keeps the current one; Enter applies to this run only; Ctrl+S writes the config) ───"
+
+#~ msgid " ─── 新增遠端主機 (Enter 僅限本次執行；Ctrl+S 寫入設定檔) ───"
+#~ msgstr " ─── Add remote host (Enter: this run only; Ctrl+S: save to config) ───"
+
+#~ msgid "Token (選填)"
+#~ msgstr "Token (optional)"
+
+#~ msgid "連出"
+#~ msgstr "Outbound"
+
+#~ msgid "連入"
+#~ msgstr "Inbound"
+
+#~ msgid " Tab/↑↓ 切換欄位 · Enter 暫時新增 · Ctrl+S 新增並儲存 · Esc 取消"
+#~ msgstr " Tab/↑↓ switch field · Enter add temporarily · Ctrl+S add and save · Esc cancel"
+
+#~ msgid " ↑↓/j/k 移動 · v 撤銷/解除 · f 完整控制權 · n 改名 · x 忘記 · r 重新整理 · Tab 連出 · Esc/q 關閉"
+#~ msgstr " ↑↓/j/k move · v revoke/restore · f full control · n rename · x forget · r refresh · Tab outbound · Esc/q close"
+
+#~ msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · e 編輯 · x 移除 · Tab 連入 · Esc/q 關閉"
+#~ msgstr " ↑↓/j/k move · c connect · d disconnect · r retry · a add · e edit · x remove · Tab inbound · Esc/q close"
+
+#~ msgid "按 Enter 開啟 :remotes 的「連入」分頁，管理已配對的主機與 Web / 手機裝置。"
+#~ msgstr "Press Enter to open the Inbound tab of :remotes and manage paired hosts and Web / phone devices."
+
+#~ msgid "用法：:xhost status | pair <主機> | rename <主機> <新名稱>"
+#~ msgstr "Usage: :xhost status | pair <host> | rename <host> <new name>"
 
 #~ msgid "一併允許遠端 spawn"
 #~ msgstr "Also allow remote spawn"

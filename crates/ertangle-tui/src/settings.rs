@@ -719,7 +719,7 @@ impl Item {
             Item::WebCompanion => tr!("啟用或切換 Web UI 監聽位址 (localhost / tailscale / 0.0.0.0)，可立即套用。"),
             Item::WebPort => tr!("Web UI HTTP/WebSocket 服務監聽的連接埠 (預設 7421)。"),
             Item::ListenAddr => tr!("daemon 開放遠端 TCP 連線的位址 (預設連接埠 7420，需 token)。重新啟動 daemon 後生效。"),
-            Item::XHostPairedHosts => tr!("按 Enter 開啟 :remotes 的「連入」分頁，管理已配對的主機與 Web / 手機裝置。"),
+            Item::XHostPairedHosts => tr!("按 Enter 開啟 :hosts 面板，管理已配對的主機與 Web / 手機裝置。"),
             Item::ListenAllowPublic => tr!("允許綁定非 loopback、非 Tailscale 的位址。連線以 Noise 加密，但連接埠會暴露在該網路上，建議只用於私有網路。"),
             Item::KeepAwake => tr!("有執行中 session 時防止系統進入休眠，確保長任務不中斷。"),
             Item::SandboxMode => tr!(
@@ -1573,7 +1573,7 @@ pub(crate) fn handle_key(app: &mut App, writer: Option<&mut HostRouter>, key: Ke
             let toggle = item.is_some_and(|item| item.is_toggle());
             if item == Some(Item::XHostPairedHosts) {
                 app.settings = None;
-                crate::remotes::open_inbound(app);
+                crate::host_panel::open(app);
             } else if toggle {
                 cycle(app, writer, 1)
             } else if item == Some(Item::Theme) {

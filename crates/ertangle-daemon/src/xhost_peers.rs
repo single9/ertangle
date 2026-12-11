@@ -1,5 +1,5 @@
-//! Paired (inbound) hosts (T165): the `[cross_host.peers.<host>]` record, the live connections
-//! behind it, and the operations that manage them.
+//! Paired hosts: the `[hosts.<name>]` record, the live inbound connections behind it, and the
+//! operations that manage them (disable, enable, rename, forget).
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -11,7 +11,7 @@ use ertangle_core::now_millis;
 use ertangle_protocol::{Frame, PeerInfo, XHostPeersOp};
 use tr::tr;
 
-use crate::config::{Config, CrossHostPeerCfg};
+use crate::config::{Config, HostCfg};
 use crate::web_devices::WEB_DEVICE_PREFIX;
 use crate::xhost::audit_entry;
 use crate::{lock, ClientTx, Shared};
@@ -146,7 +146,6 @@ impl Drop for PeerConn<'_> {
     }
 }
 
-/// Whether `host` may spawn without the pairing prompt.
 /// Longest alias derived from an announced name; leaves room for a numeric suffix.
 const ALIAS_MAX_LEN: usize = 60;
 
@@ -171,18 +170,7 @@ pub(crate) fn sanitize_alias(announced: &str) -> String {
 
 /// The alias already given to the host holding `key`.
 pub(crate) fn alias_by_key(cfg: &Config, key: &str) -> Option<String> {
-    let peer = cfg
-        .cross_host
-        .peers
-        .iter()
-        .find(|(_, p)| p.public_key.as_deref() == Some(key));
-    let remote = || {
-        cfg.remotes
-            .iter()
-            .find(|(_, r)| r.public_key.as_deref() == Some(key))
-    };
-    peer.map(|(name, _)| name.clone())
-        .or_else(|| remote().map(|(name, _)| name.clone()))
+    cfg.host_by_key(key).map(str::to_string)
 }
 
 /// The alias for a host that calls itself `announced` and holds `key`: the one it already has,
@@ -192,16 +180,13 @@ pub(crate) fn alias_for(cfg: &Config, announced: &str, key: Option<&str>) -> Str
         return alias;
     }
     let base = sanitize_alias(announced);
-    let other_key = |existing: Option<&str>| existing.is_some_and(|e| Some(e) != key);
     let taken = |name: &str| {
         name == "local"
-            || other_key(
-                cfg.cross_host
-                    .peers
-                    .get(name)
-                    .and_then(|p| p.public_key.as_deref()),
-            )
-            || other_key(cfg.remotes.get(name).and_then(|r| r.public_key.as_deref()))
+            || cfg
+                .hosts
+                .get(name)
+                .and_then(|h| h.public_key.as_deref())
+                .is_some_and(|existing| Some(existing) != key)
     };
     std::iter::once(base.clone())
         .chain((2..1000).map(|i| format!("{base}-{i}")))
@@ -224,10 +209,10 @@ impl Shared {
         }
     }
 
-    /// Keeps the in-memory test config in step with a `[cross_host.peers]` write.
-    fn mirror_peers(&self, f: impl FnOnce(&mut BTreeMap<String, CrossHostPeerCfg>)) {
+    /// Keeps the in-memory test config in step with a `[hosts]` write.
+    fn mirror_hosts(&self, f: impl FnOnce(&mut BTreeMap<String, HostCfg>)) {
         if let Some(cfg) = lock(&self.xhost).cfg_override.as_mut() {
-            f(&mut cfg.cross_host.peers);
+            f(&mut cfg.hosts);
         }
     }
 
@@ -255,19 +240,18 @@ impl Shared {
         let cfg = self.xhost_config();
         let devices = self.web_device_infos();
         let rt = lock(&self.xhost);
-        cfg.cross_host
-            .peers
+        cfg.hosts
             .iter()
-            .map(|(host, p)| PeerInfo {
+            .map(|(host, h)| PeerInfo {
                 host: host.clone(),
-                revoked: p.revoked,
+                disabled: !h.enabled,
                 connected: rt.peers.is_connected(host),
                 last_seen_ms: rt.peers.seen.get(host).copied(),
-                paired_at: p.paired_at,
-                source: p.source.clone(),
+                paired_at: h.paired_at,
+                addr: Some(h.addr.clone()).filter(|a| !a.is_empty()),
+                source: None,
                 name: None,
-                announced_name: p.announced_name.clone(),
-                fingerprint: p.public_key.as_deref().map(|k| {
+                fingerprint: h.public_key.as_deref().map(|k| {
                     let digest = crate::xfer_codec::sha256_hex(k.as_bytes());
                     digest.get(..16).unwrap_or(&digest).to_string()
                 }),
@@ -276,10 +260,9 @@ impl Shared {
             .collect()
     }
 
-    fn known_peer(&self, host: &str) -> anyhow::Result<CrossHostPeerCfg> {
+    fn known_host(&self, host: &str) -> anyhow::Result<HostCfg> {
         self.xhost_config()
-            .cross_host
-            .peers
+            .hosts
             .get(host)
             .cloned()
             .ok_or_else(|| anyhow::anyhow!(tr!("沒有已配對的主機「{host}」", host = host)))
@@ -292,43 +275,21 @@ impl Shared {
         self.audit(entry);
     }
 
-    fn set_peer_revoked(&self, host: &str, revoked: bool) -> anyhow::Result<()> {
-        self.known_peer(host)?;
-        Config::set_cross_host_peer_revoked(&self.xhost_config_path(), host, revoked)?;
-        self.mirror_peers(|peers| {
-            if let Some(peer) = peers.get_mut(host) {
-                peer.revoked = revoked;
+    /// Enables or disables the record of `host`. Disabling closes its connections in both
+    /// directions and stops dialing it; enabling lets the link keeper dial it again.
+    fn set_host_enabled(&self, host: &str, enabled: bool) -> anyhow::Result<()> {
+        self.known_host(host)?;
+        Config::set_host_enabled(&self.xhost_config_path(), host, enabled)?;
+        self.mirror_hosts(|hosts| {
+            if let Some(h) = hosts.get_mut(host) {
+                h.enabled = enabled;
             }
         });
-        if revoked {
+        if !enabled {
             self.close_peer_conns(host);
         }
-        self.set_peer_remotes_enabled(host, !revoked)
-    }
-
-    /// Remembers what the paired host `alias` now calls itself, for display only.
-    pub(crate) fn note_announced_name(&self, alias: &str, announced: &str) {
-        let name: String = announced
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(ALIAS_MAX_LEN)
-            .collect();
-        let known = self.xhost_config().cross_host.peers.get(alias).cloned();
-        if name.is_empty() || known.is_none_or(|p| p.announced_name.as_deref() == Some(&name)) {
-            return;
-        }
-        tracing::info!("已配對主機「{alias}」目前自稱「{name}」");
-        if let Err(e) =
-            Config::set_cross_host_peer_announced(&self.xhost_config_path(), alias, &name)
-        {
-            tracing::warn!("儲存主機自稱名稱失敗：{e}");
-            return;
-        }
-        self.mirror_peers(|peers| {
-            if let Some(peer) = peers.get_mut(alias) {
-                peer.announced_name = Some(name);
-            }
-        });
+        self.retire_links();
+        Ok(())
     }
 
     /// Gives the host known as `old` the alias `new` everywhere this daemon refers to it.
@@ -340,30 +301,18 @@ impl Shared {
             anyhow::bail!(tr!("主機名稱格式不符"));
         }
         let cfg = self.xhost_config();
-        let has_peer = cfg.cross_host.peers.contains_key(old);
-        // An entry pinned to the same key under another name moves too, if unambiguous.
-        let remote = if cfg.remotes.contains_key(old) {
-            Some(old.to_string())
-        } else {
-            let mut linked = cfg.remotes_of_peer(old);
-            linked.pop().filter(|_| linked.is_empty())
-        };
-        if !has_peer && remote.is_none() {
+        if !cfg.hosts.contains_key(old) {
             anyhow::bail!(tr!("沒有已配對的主機「{host}」", host = old));
         }
-        let remote_taken = cfg.remotes.contains_key(new) && remote.as_deref() != Some(new);
-        if cfg.cross_host.peers.contains_key(new) || remote_taken {
+        if cfg.hosts.contains_key(new) {
             anyhow::bail!(tr!("名稱「{host}」已被使用", host = new));
         }
-        Config::rename_host(&self.xhost_config_path(), old, remote.as_deref(), new)?;
+        Config::rename_host(&self.xhost_config_path(), old, new)?;
         let snapshot = {
             let mut rt = lock(&self.xhost);
             if let Some(over) = rt.cfg_override.as_mut() {
-                if let Some(peer) = over.cross_host.peers.remove(old) {
-                    over.cross_host.peers.insert(new.to_string(), peer);
-                }
-                if let Some(entry) = remote.as_deref().and_then(|r| over.remotes.remove(r)) {
-                    over.remotes.insert(new.to_string(), entry);
+                if let Some(host) = over.hosts.remove(old) {
+                    over.hosts.insert(new.to_string(), host);
                 }
             }
             rt.rename_worker_host(old, new);
@@ -379,65 +328,21 @@ impl Shared {
         write_seen(snapshot);
         self.publish_remote_workers();
         self.close_peer_conns(old);
-        Ok(())
-    }
-
-    /// Enables or disables the way back to `host`, so revoking cuts both directions.
-    fn set_peer_remotes_enabled(&self, host: &str, enabled: bool) -> anyhow::Result<()> {
-        let cfg = self.xhost_config();
-        let path = self.xhost_config_path();
-        for name in cfg.remotes_of_peer(host) {
-            let Some(mut remote) = cfg.remotes.get(&name).cloned() else {
-                continue;
-            };
-            remote.enabled = enabled;
-            Config::save_remote(&path, &name, &remote)?;
-            if let Some(over) = lock(&self.xhost).cfg_override.as_mut() {
-                over.remotes.insert(name, remote);
-            }
-        }
         self.retire_links();
         Ok(())
     }
 
-    /// Deletes the `[remotes]` entries leading to `host`, with the token files made for them.
-    fn remove_peer_remotes(&self, host: &str) -> anyhow::Result<()> {
-        let cfg = self.xhost_config();
+    /// Deletes the record of `host` with its key file, and closes both directions of its
+    /// connections.
+    fn forget_host(&self, host: &str) -> anyhow::Result<()> {
+        let record = self.known_host(host)?;
         let path = self.xhost_config_path();
-        let tokens = path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join("tokens");
-        for name in cfg.remotes_of_peer(host) {
-            Config::remove_remote(&path, &name)?;
-            if let Some(over) = lock(&self.xhost).cfg_override.as_mut() {
-                over.remotes.remove(&name);
-            }
-            let own = tokens.join(format!("{name}.token"));
-            let ours = cfg
-                .remotes
-                .get(&name)
-                .and_then(|r| r.token_file.as_deref())
-                .is_some_and(|f| Path::new(f) == own);
-            if ours {
-                remove_file_if_present(&own)?;
-            }
-        }
-        self.retire_links();
-        Ok(())
-    }
-
-    /// Removes the record, its paired key file and its live connections.
-    fn forget_peer(&self, host: &str) -> anyhow::Result<()> {
-        let peer = self.known_peer(host)?;
-        let path = self.xhost_config_path();
-        // Looked up first: matching by pinned key needs the peer record.
-        self.remove_peer_remotes(host)?;
-        Config::remove_cross_host_peer(&path, host)?;
-        self.mirror_peers(|peers| {
-            peers.remove(host);
+        Config::remove_host(&path, host)?;
+        self.mirror_hosts(|hosts| {
+            hosts.remove(host);
         });
         self.close_peer_conns(host);
+        self.retire_links();
         let snapshot = {
             let mut rt = lock(&self.xhost);
             rt.peers.seen.remove(host);
@@ -448,24 +353,20 @@ impl Shared {
                 .map(|p| (p, rt.peers.seen.clone()))
         };
         write_seen(snapshot);
-        remove_paired_key(&path, host, &peer)
+        remove_paired_key(&path, host, &record)
     }
 }
 
 /// Deletes the key file pairing wrote for `host`. A hand-configured `token_file` is not ours.
-fn remove_paired_key(
-    config_path: &Path,
-    host: &str,
-    peer: &CrossHostPeerCfg,
-) -> anyhow::Result<()> {
-    let Some(file) = peer.token_file.as_deref().map(Path::new) else {
+fn remove_paired_key(config_path: &Path, host: &str, record: &HostCfg) -> anyhow::Result<()> {
+    let Some(file) = record.token_file.as_deref().map(Path::new) else {
         return Ok(());
     };
     let dir = config_path
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join("tokens");
-    if file != dir.join(format!("peer-{host}.token")) {
+    if file != dir.join(format!("{host}.token")) {
         return Ok(());
     }
     remove_file_if_present(file)
@@ -485,24 +386,24 @@ pub(crate) fn handle_xhost_peers(shared: &Arc<Shared>, reply: &ClientTx, op: XHo
     let device = |host: &str| host.starts_with(WEB_DEVICE_PREFIX);
     let (audit, result) = match &op {
         XHostPeersOp::List => (None, Ok(())),
-        XHostPeersOp::Revoke { host } => (
-            Some(("peer_revoke", host)),
+        XHostPeersOp::Disable { host } => (
+            Some(("host_disable", host)),
             if device(host) {
                 shared.set_web_device_revoked(host, true)
             } else {
-                shared.set_peer_revoked(host, true)
+                shared.set_host_enabled(host, false)
             },
         ),
-        XHostPeersOp::Unrevoke { host } => (
-            Some(("peer_unrevoke", host)),
+        XHostPeersOp::Enable { host } => (
+            Some(("host_enable", host)),
             if device(host) {
                 shared.set_web_device_revoked(host, false)
             } else {
-                shared.set_peer_revoked(host, false)
+                shared.set_host_enabled(host, true)
             },
         ),
         XHostPeersOp::Rename { host, new_name } => (
-            Some(("peer_rename", host)),
+            Some(("host_rename", host)),
             if device(host) {
                 Err(anyhow::anyhow!(tr!("Web 裝置無法重新命名")))
             } else {
@@ -510,11 +411,11 @@ pub(crate) fn handle_xhost_peers(shared: &Arc<Shared>, reply: &ClientTx, op: XHo
             },
         ),
         XHostPeersOp::Forget { host } => (
-            Some(("peer_forget", host)),
+            Some(("host_forget", host)),
             if device(host) {
                 shared.forget_web_device(host)
             } else {
-                shared.forget_peer(host)
+                shared.forget_host(host)
             },
         ),
     };

@@ -5104,12 +5104,12 @@
       card.style.display = peers.length ? "" : "none";
       list.innerHTML = peers.map(p => {
         const label = p.name ? p.name : p.host;
-        const access = p.source === "web-device" ? "Web 裝置" : !p.has_token ? "共用 token" : (p.full_control ? "完整控制權" : "僅限轉送");
+        const access = p.source === "web-device" ? "Web 裝置" : "已配對主機";
         const seen = p.connected ? "連線中"
           : (p.last_seen_ms ? `最後出現 ${new Date(p.last_seen_ms).toLocaleString()}` : "未曾出現");
-        const action = p.revoked
-          ? `<span style="color:var(--text-dim);">已撤銷</span>`
-          : `<button class="btn-pill btn-deny" style="flex:none; padding:6px 12px; font-size:12px;" data-host="${escapeHtml(p.host)}" data-label="${escapeHtml(label)}" onclick="revokePeer(this.dataset.host, this.dataset.label)">撤銷</button>`;
+        const action = p.disabled
+          ? `<span style="color:var(--text-dim);">已停用</span>`
+          : `<button class="btn-pill btn-deny" style="flex:none; padding:6px 12px; font-size:12px;" data-host="${escapeHtml(p.host)}" data-label="${escapeHtml(label)}" onclick="disablePeer(this.dataset.host, this.dataset.label)">停用</button>`;
         return `<div style="display:flex; align-items:center; gap:8px; padding:6px 0;">
           <div style="flex:1; min-width:0; overflow-wrap:anywhere;">
             <div>${escapeHtml(label)}</div>
@@ -5120,10 +5120,10 @@
       }).join("");
     }
 
-    function revokePeer(host, label) {
+    function disablePeer(host, label) {
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
-      if (!confirm(`撤銷 ${label || host}？它的連線會立即中斷。`)) return;
-      ws.send(JSON.stringify({ op: "x_host_peers", peers_op: { op: "revoke", host } }));
+      if (!confirm(`停用 ${label || host}？它的連線會立即中斷。`)) return;
+      ws.send(JSON.stringify({ op: "x_host_peers", peers_op: { op: "disable", host } }));
     }
 
     const MAX_ATTACH_BYTES = 5 * 1024 * 1024;

@@ -1,7 +1,7 @@
-//! `:xhost` commands, the pairing-code prompt, and `[cross_host]` state (T161).
+//! `:hosts` subcommands, the pairing-code prompt and the cross-host status.
 //!
-//! Every change goes through the local daemon (`XHostConfig` / `XHostPair`);
-//! the TUI never edits `[cross_host]` itself.
+//! Every change goes through the local daemon (`XHostConfig` / `XHostPair` / `XHostPeers`);
+//! the TUI never edits `[hosts]` itself.
 
 use ertangle_protocol::{Request, XHostPeersOp, XHostStatus};
 use tr::tr;
@@ -12,15 +12,15 @@ use crate::hosts::HostRouter;
 /// Client-side cross-host state.
 #[derive(Debug, Default)]
 pub(crate) struct XHostUi {
-    /// Last `[cross_host]` state reported by the local daemon.
+    /// Last cross-host status reported by the local daemon.
     pub status: Option<XHostStatus>,
     /// Set when something needs a fresh `Status` request (the main loop owns the writer).
     pub refresh: bool,
-    /// Daemon requests queued by panels that have no writer (T165).
+    /// Daemon requests queued by panels that have no writer.
     pub(crate) requests: Vec<Request>,
     /// Host we asked to pair with, waiting for its `pair_id`.
     pub(crate) pairing: Option<String>,
-    /// `(name, host:port)` of a PAKE pairing (T162) still to be sent to the local daemon.
+    /// `(name, host:port)` of a PAKE pairing  still to be sent to the local daemon.
     pub begin: Option<(String, String)>,
     /// Pairing waiting for the input box to become free.
     ready: Option<PairPrompt>,
@@ -34,36 +34,53 @@ pub(crate) struct PairPrompt {
     pub pair_id: String,
 }
 
-/// Parsed `:xhost` command.
+/// Parsed `:hosts` command.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum XHostCmd {
+pub(crate) enum HostsCmd {
+    Panel,
     Status,
-    Pair { host: String },
+    Pair { host: String, addr: Option<String> },
     Rename { host: String, new_name: String },
+    Enable { host: String },
+    Disable { host: String },
+    Forget { host: String },
 }
 
 pub(crate) fn usage() -> String {
-    tr!("用法：:xhost status | pair <主機> | rename <主機> <新名稱>")
+    tr!("用法：:hosts [status | pair <主機> [host:port] | rename <主機> <新名稱> | enable|disable|forget <主機>]")
 }
 
-/// Parse the arguments of `:xhost`. Paths may contain spaces.
-pub(crate) fn parse(rest: &str) -> Result<XHostCmd, String> {
+/// Parse the arguments of `:hosts`.
+pub(crate) fn parse(rest: &str) -> Result<HostsCmd, String> {
     let mut words = rest.split_whitespace();
     let Some(sub) = words.next() else {
-        return Ok(XHostCmd::Status);
+        return Ok(HostsCmd::Panel);
     };
-    let args: Vec<&str> = words.collect();
-    match (sub, args.as_slice()) {
-        ("status", []) => Ok(XHostCmd::Status),
-        ("pair", [host]) => Ok(XHostCmd::Pair {
-            host: (*host).to_string(),
+    let args: Vec<String> = words.map(str::to_string).collect();
+    let one = |args: &[String]| match args {
+        [host] => Some(host.clone()),
+        _ => None,
+    };
+    let parsed = match (sub, args.as_slice()) {
+        ("status", []) => Some(HostsCmd::Status),
+        ("pair", [host]) => Some(HostsCmd::Pair {
+            host: host.clone(),
+            addr: None,
         }),
-        ("rename", [host, new_name]) => Ok(XHostCmd::Rename {
-            host: (*host).to_string(),
-            new_name: (*new_name).to_string(),
+        ("pair", [host, addr]) => Some(HostsCmd::Pair {
+            host: host.clone(),
+            addr: Some(addr.clone()),
         }),
-        _ => Err(usage()),
-    }
+        ("rename", [host, new_name]) => Some(HostsCmd::Rename {
+            host: host.clone(),
+            new_name: new_name.clone(),
+        }),
+        ("enable", args) => one(args).map(|host| HostsCmd::Enable { host }),
+        ("disable", args) => one(args).map(|host| HostsCmd::Disable { host }),
+        ("forget", args) => one(args).map(|host| HostsCmd::Forget { host }),
+        _ => None,
+    };
+    parsed.ok_or_else(usage)
 }
 
 fn config(writer: &mut HostRouter) -> anyhow::Result<()> {
@@ -83,11 +100,24 @@ pub(crate) fn run_command(
         }
     };
     match cmd {
-        XHostCmd::Status => {
+        HostsCmd::Panel => crate::host_panel::run_command(app),
+        HostsCmd::Status => {
             crate::settings::open_cross_host(app);
             app.xhost.refresh = true;
         }
-        XHostCmd::Pair { host } => {
+        HostsCmd::Pair {
+            host,
+            addr: Some(addr),
+        } => {
+            if let Err(msg) = ertangle_daemon::config::validate_host_name(&host)
+                .and_then(|()| ertangle_daemon::config::validate_addr(&addr))
+            {
+                app.status = msg;
+                return Ok(());
+            }
+            start_address_pairing(app, &host, &addr);
+        }
+        HostsCmd::Pair { host, addr: None } => {
             writer.send(&Request::XHostPair {
                 host: host.clone(),
                 pair_id: None,
@@ -97,18 +127,41 @@ pub(crate) fn run_command(
             app.status = tr!("正在向主機「{host}」發起配對…", host = host);
             app.xhost.pairing = Some(host);
         }
-        XHostCmd::Rename { host, new_name } => {
+        HostsCmd::Rename { host, new_name } => {
             app.status = tr!(
                 "已要求將主機「{host}」改名為「{name}」，重新開啟 TUI 後清單生效",
                 host = host,
                 name = new_name
             );
-            writer.send(&Request::XHostPeers {
-                peers_op: XHostPeersOp::Rename { host, new_name },
-            })?;
+            peers_op(writer, XHostPeersOp::Rename { host, new_name })?;
+        }
+        HostsCmd::Enable { host } => {
+            app.status = tr!(
+                "已要求啟用主機「{host}」，重新開啟 TUI 後清單生效",
+                host = host
+            );
+            peers_op(writer, XHostPeersOp::Enable { host })?;
+        }
+        HostsCmd::Disable { host } => {
+            app.status = tr!(
+                "已要求停用主機「{host}」，重新開啟 TUI 後清單生效",
+                host = host
+            );
+            peers_op(writer, XHostPeersOp::Disable { host })?;
+        }
+        HostsCmd::Forget { host } => {
+            app.status = tr!(
+                "已要求忘記主機「{host}」，重新開啟 TUI 後清單生效",
+                host = host
+            );
+            peers_op(writer, XHostPeersOp::Forget { host })?;
         }
     }
     Ok(())
+}
+
+fn peers_op(writer: &mut HostRouter, peers_op: XHostPeersOp) -> anyhow::Result<()> {
+    writer.send(&Request::XHostPeers { peers_op })
 }
 
 /// Handle `Frame::XHostStatus`.
@@ -126,7 +179,7 @@ pub(crate) fn on_pair(app: &mut App, ok: bool, pair_id: Option<String>, message:
         (true, Some(host), Some(pair_id)) => app.xhost.ready = Some(PairPrompt { host, pair_id }),
         (ok, host, _) => {
             if let Some(host) = host.filter(|_| ok) {
-                crate::remotes::connect_paired_host(app, &host);
+                crate::host_panel::connect_paired_host(app, &host);
             }
             app.xhost.refresh = true;
         }
@@ -190,7 +243,7 @@ pub(crate) fn submit_code(
     Ok(())
 }
 
-/// Queue PAKE pairing with the daemon at `addr`, saved as `name` (T162).
+/// Queue PAKE pairing with the daemon at `addr`, saved as `name` .
 pub(crate) fn start_address_pairing(app: &mut App, name: &str, addr: &str) {
     app.status = tr!("正在向主機「{host}」發起配對…", host = name);
     app.xhost.pairing = Some(name.to_string());
@@ -229,11 +282,34 @@ mod tests {
 
     #[test]
     fn parses_every_subcommand() {
-        let host = || "gpu".to_string();
+        let gpu = || "gpu".to_string();
         let cases = [
-            ("", XHostCmd::Status),
-            ("status", XHostCmd::Status),
-            ("pair gpu", XHostCmd::Pair { host: host() }),
+            ("", HostsCmd::Panel),
+            ("status", HostsCmd::Status),
+            (
+                "pair gpu",
+                HostsCmd::Pair {
+                    host: gpu(),
+                    addr: None,
+                },
+            ),
+            (
+                "pair gpu 10.0.0.9:7420",
+                HostsCmd::Pair {
+                    host: gpu(),
+                    addr: Some("10.0.0.9:7420".into()),
+                },
+            ),
+            (
+                "rename gpu render",
+                HostsCmd::Rename {
+                    host: gpu(),
+                    new_name: "render".into(),
+                },
+            ),
+            ("enable gpu", HostsCmd::Enable { host: gpu() }),
+            ("disable gpu", HostsCmd::Disable { host: gpu() }),
+            ("forget gpu", HostsCmd::Forget { host: gpu() }),
         ];
         for (input, want) in cases {
             assert_eq!(parse(input), Ok(want), "{input}");
@@ -242,7 +318,15 @@ mod tests {
 
     #[test]
     fn rejects_bad_commands() {
-        for input in ["pair", "pair a b", "trust", "allow", "nope"] {
+        for input in [
+            "pair",
+            "pair a b c",
+            "forget",
+            "disable a b",
+            "trust",
+            "allow",
+            "nope",
+        ] {
             assert!(parse(input).is_err(), "{input}");
         }
     }

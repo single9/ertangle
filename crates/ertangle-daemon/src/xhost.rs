@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
-use crate::config::{Config, CrossHostCfg, RemoteHostCfg};
+use crate::config::{Config, HostCfg};
 use crate::xhost_pool::{HostConn, OnDown, Timing};
 use crate::{lock, ClientTx, Shared};
 use ertangle_core::{new_id, now_millis, MsgId, MsgKind, SessionId, Target};
@@ -52,7 +52,7 @@ impl std::fmt::Display for XHostError {
             Self::UnknownHost(h) => write!(
                 f,
                 "{}",
-                tr!("未登記的主機：「{h}」 (請先於 :remotes 登記)", h = h)
+                tr!("未登記的主機：「{h}」 (請先以 ertangle hosts pair 配對)", h = h)
             ),
             Self::NoProjectMatch(name) => write!(
                 f,
@@ -78,7 +78,7 @@ impl std::error::Error for XHostError {}
 /// registered in `remotes`.
 pub fn parse_cross_addr(
     input: &str,
-    remotes: &BTreeMap<String, RemoteHostCfg>,
+    remotes: &BTreeMap<String, HostCfg>,
 ) -> Result<Option<CrossAddr>, XHostError> {
     let Some((head, target)) = input.split_once(':') else {
         return Ok(None);
@@ -310,19 +310,6 @@ pub(crate) struct RelayMsg {
     pub(crate) req_id: Option<String>,
 }
 
-/// The `[remotes]` name under which `host` can be reached: its own name, or the entry pinned
-/// to the same key as the paired host calling itself `host`.
-fn remote_name_for(cfg: &Config, host: &str) -> Option<String> {
-    if cfg.remotes.contains_key(host) {
-        return Some(host.to_string());
-    }
-    let key = cfg.cross_host.peers.get(host)?.public_key.as_deref()?;
-    cfg.remotes
-        .iter()
-        .find(|(_, r)| r.public_key.as_deref() == Some(key))
-        .map(|(name, _)| name.clone())
-}
-
 /// Whether `path` is an existing directory containing a git repository (a `.git` dir or file).
 fn is_git_project_dir(path: &str) -> bool {
     let p = Path::new(path);
@@ -483,7 +470,7 @@ pub(crate) fn cross_target_label(to: &Target) -> String {
 pub(crate) fn cross_addr_for(
     project: Option<&str>,
     to: &Target,
-    remotes: &BTreeMap<String, RemoteHostCfg>,
+    remotes: &BTreeMap<String, HostCfg>,
 ) -> Option<Result<CrossAddr, XHostError>> {
     let project = project?;
     if !project.contains('@') {
@@ -516,7 +503,7 @@ impl Shared {
     /// Whether `project` + `to` is a cross-host address (so the caller routes it via [`Self::send_cross`]).
     pub(crate) fn is_cross_send(&self, project: Option<&str>, to: &Target) -> bool {
         project.is_some_and(|p| p.contains('@'))
-            && cross_addr_for(project, to, &self.xhost_config().remotes).is_some()
+            && cross_addr_for(project, to, &self.xhost_config().hosts).is_some()
     }
 
     /// Turns a `label@host` recipient (the form remote senders are displayed in) into the
@@ -537,7 +524,11 @@ impl Shared {
         if label.is_empty() {
             return None;
         }
-        let host = remote_name_for(&self.xhost_config(), host)?;
+        let host = self
+            .xhost_config()
+            .hosts
+            .contains_key(host)
+            .then_some(host)?;
         let inner = lock(&self.inner);
         if inner.state.resolve_session_id(addr).is_some() {
             return None;
@@ -572,7 +563,7 @@ impl Shared {
         if !(named || addr == "parent" || addr == parent.session) {
             return None;
         }
-        let host = remote_name_for(&self.xhost_config(), &origin).unwrap_or(origin);
+        let host = origin;
         let project = Some(parent.project.as_str())
             .filter(|p| !p.is_empty())
             .unwrap_or("parent");
@@ -582,7 +573,6 @@ impl Shared {
     /// The route to a worker spawned on another host, when `addr` is its session id, label or
     /// `label@host`. A local session of that name wins; the sender's own workers win a tie.
     fn remote_worker_route(&self, from: Option<&str>, addr: &str) -> Option<(String, Target)> {
-        let cfg = self.xhost_config();
         let (name, host) = match addr.rsplit_once('@') {
             Some((name, host)) => (name, Some(host)),
             None => (addr, None),
@@ -598,11 +588,7 @@ impl Shared {
             .remote_workers
             .values()
             .filter(|w| w.session_id == name || w.label == name)
-            .filter(|w| {
-                host.is_none_or(|h| {
-                    h == w.host || remote_name_for(&cfg, h).as_ref() == Some(&w.host)
-                })
-            })
+            .filter(|w| host.is_none_or(|h| h == w.host))
             .cloned()
             .collect();
         if found.iter().any(|w| w.parent == sender) {
@@ -652,20 +638,14 @@ impl Shared {
 
     /// The local session `to` names that spawned a worker on the peer `host`, with its project.
     /// That relationship alone lets the peer's messages reach it.
-    fn spawner_for_peer(
-        &self,
-        cfg: &Config,
-        host: &str,
-        to: &Target,
-    ) -> Option<(SessionId, String)> {
+    fn spawner_for_peer(&self, host: &str, to: &Target) -> Option<(SessionId, String)> {
         let Target::Direct(wanted) = to else {
             return None;
         };
-        let alias = remote_name_for(cfg, host);
         let spawners: Vec<String> = lock(&self.xhost)
             .remote_workers
             .values()
-            .filter(|w| w.host == host || alias.as_ref() == Some(&w.host))
+            .filter(|w| w.host == host)
             .filter_map(|w| w.parent.clone())
             .collect();
         let inner = lock(&self.inner);
@@ -693,7 +673,7 @@ impl Shared {
         project: &str,
     ) -> std::result::Result<(MsgId, String), String> {
         let cfg = self.xhost_config();
-        let addr = match cross_addr_for(Some(project), to, &cfg.remotes) {
+        let addr = match cross_addr_for(Some(project), to, &cfg.hosts) {
             Some(Ok(a)) => a,
             Some(Err(e)) => return Err(e.to_string()),
             None => return Err(XHostError::Malformed(project.to_string()).to_string()),
@@ -724,7 +704,7 @@ impl Shared {
         let (remote_root, project_name) =
             (String::new(), Some(basename(&addr.project).to_string()));
         let remote = cfg
-            .remotes
+            .hosts
             .get(&addr.host)
             .filter(|r| r.enabled)
             .ok_or_else(|| {
@@ -826,7 +806,7 @@ impl Shared {
     }
 
     /// The pooled connection for `host`, (re)created when absent or when its address or token changed.
-    pub(crate) fn host_conn(self: &Arc<Self>, host: &str, remote: &RemoteHostCfg) -> Arc<HostConn> {
+    pub(crate) fn host_conn(self: &Arc<Self>, host: &str, remote: &HostCfg) -> Arc<HostConn> {
         let auth = self.link_auth(remote);
         let mut rt = lock(&self.xhost);
         if let Some(c) = rt.pool.get(host) {
@@ -921,7 +901,7 @@ impl Shared {
             // A spawner and its worker may always talk, but only over a connection
             // authenticated with the peer's own key.
             let related = peer_host.as_deref().and_then(|_| {
-                self.spawner_for_peer(&cfg, &m.origin_host, &m.to)
+                self.spawner_for_peer(&m.origin_host, &m.to)
                     .map(|found| (found, "spawner"))
                     .or_else(|| {
                         self.worker_for_peer(&m.origin_host, &m.to)
@@ -1013,39 +993,31 @@ impl Shared {
         claimed: &str,
     ) -> std::result::Result<String, (&'static str, String)> {
         let cfg = self.xhost_config();
-        let origin = verify_relay_origin(&cfg.cross_host, reply.peer_host().as_deref(), claimed)?;
-        if origin != claimed {
-            self.note_announced_name(&origin, claimed);
-        }
-        Ok(origin)
+        verify_relay_origin(&cfg.hosts, reply.peer_host().as_deref(), claimed)
     }
 }
 
 /// Verifies that the relay connection's authenticated identity (if any) matches `origin_host`
-/// and that `origin_host` is not revoked (T157).
+/// and that the host is still paired and enabled.
 pub(crate) fn verify_relay_origin(
-    cfg: &CrossHostCfg,
+    hosts: &BTreeMap<String, HostCfg>,
     authenticated_host: Option<&str>,
     origin_host: &str,
 ) -> std::result::Result<String, (&'static str, String)> {
     if let Some(auth_host) = authenticated_host {
         // The connection proved who this is; the frame's own claim is only a display name.
-        let still_valid = cfg
-            .peers
+        let still_valid = hosts
             .get(auth_host)
-            .is_some_and(|p| !p.revoked && p.resolve_token().is_some());
+            .is_some_and(|h| h.enabled && h.resolve_token().is_some());
         if !still_valid {
-            return Err((
-                "revoked",
-                tr!("來源主機「{h}」的金鑰已撤銷或移除", h = auth_host),
-            ));
+            return Err(("revoked", tr!("來源主機「{h}」已停用或移除", h = auth_host)));
         }
         return Ok(auth_host.to_string());
     }
     Err((
         "not_paired",
         tr!(
-            "not_paired: 來源主機「{h}」尚未與本機配對，請先執行 ertangle xhost pair 完成配對",
+            "not_paired: 來源主機「{h}」尚未與本機配對，請先執行 ertangle hosts pair 完成配對",
             h = origin_host
         ),
     ))
@@ -1055,9 +1027,9 @@ pub(crate) fn verify_relay_origin(
 mod tests {
     use super::*;
 
-    fn remotes() -> BTreeMap<String, RemoteHostCfg> {
-        let cfg = Config::parse("[remotes.gpu]\naddr = \"gpu:7420\"\n").unwrap();
-        cfg.remotes
+    fn remotes() -> BTreeMap<String, HostCfg> {
+        let cfg = Config::parse("[hosts.gpu]\naddr = \"gpu:7420\"\n").unwrap();
+        cfg.hosts
     }
 
     #[test]

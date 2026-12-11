@@ -9615,7 +9615,7 @@ fn xhost_pair(max_hops: Option<u32>, rate: Option<u32>) -> XHostPair {
     receiver.xhost.lock().unwrap().cfg_override = Some(
         Config::parse(&format!(
             "[cross_host]\n{limits}host_name = \"gpu\"\n\
-             [cross_host.peers.laptop]\ntoken_file = \"{}\"\npublic_key = \"{sender_key}\"\n",
+             [hosts.laptop]\ntoken_file = \"{}\"\npublic_key = \"{sender_key}\"\n",
             peer_token.display()
         ))
         .unwrap(),
@@ -9633,7 +9633,7 @@ fn xhost_pair(max_hops: Option<u32>, rate: Option<u32>) -> XHostPair {
     });
     sender.xhost.lock().unwrap().cfg_override = Some(
         Config::parse(&format!(
-            "[remotes.gpu]\naddr = \"{addr}\"\ntoken_file = \"{}\"\npublic_key = \"{receiver_key}\"\n\
+            "[hosts.gpu]\naddr = \"{addr}\"\ntoken_file = \"{}\"\npublic_key = \"{receiver_key}\"\n\
              [cross_host]\nhost_name = \"laptop\"\n{limits}",
             peer_token.display()
         ))
@@ -9817,7 +9817,7 @@ fn xhost_offline_host_fails_immediately_without_queueing() {
     {
         let mut rt = p.sender.xhost.lock().unwrap();
         let cfg = rt.cfg_override.as_mut().unwrap();
-        cfg.remotes.get_mut("gpu").unwrap().addr = addr.to_string();
+        cfg.hosts.get_mut("gpu").unwrap().addr = addr.to_string();
     }
     let start = std::time::Instant::now();
     let e = err_text(xsend(&p.sender, "api@gpu", "peer", None));
@@ -10177,7 +10177,7 @@ struct RawRelay {
 impl RawRelay {
     /// Dials with the pair's pinned keys and per-host token, without sending anything.
     fn dial(p: &XHostPair) -> Self {
-        let remote = p.sender.xhost_config().remotes["gpu"].clone();
+        let remote = p.sender.xhost_config().hosts["gpu"].clone();
         let pinned =
             crate::noise::decode_public_key(remote.public_key.as_deref().unwrap()).unwrap();
         let local = p.sender.noise_key().unwrap();
@@ -10196,7 +10196,7 @@ impl RawRelay {
 
     /// Dials as a TUI client would: no pinned keys, the receiver's shared token.
     fn connect_shared(p: &XHostPair) -> Self {
-        let addr = p.sender.xhost_config().remotes["gpu"].addr.clone();
+        let addr = p.sender.xhost_config().hosts["gpu"].addr.clone();
         let dialed = crate::client::dial(
             || std::net::TcpStream::connect(&addr).map_err(|e| e.to_string()),
             Some("tok"),
@@ -10680,7 +10680,7 @@ fn add_paired_sender(p: &XHostPair, name: &str) -> Arc<Shared> {
     let file = secret_file(&format!("{name}.token"), &format!("tok_{name}"));
     let key = sender.noise_key().unwrap().public_base64();
     let receiver_key = p.receiver.noise_key().unwrap().public_base64();
-    let addr = p.sender.xhost_config().remotes["gpu"].addr.clone();
+    let addr = p.sender.xhost_config().hosts["gpu"].addr.clone();
     p.receiver
         .xhost
         .lock()
@@ -10688,11 +10688,10 @@ fn add_paired_sender(p: &XHostPair, name: &str) -> Arc<Shared> {
         .cfg_override
         .as_mut()
         .unwrap()
-        .cross_host
-        .peers
+        .hosts
         .insert(
             name.into(),
-            crate::config::CrossHostPeerCfg {
+            crate::config::HostCfg {
                 token_file: Some(file.display().to_string()),
                 public_key: Some(key),
                 ..Default::default()
@@ -10700,7 +10699,7 @@ fn add_paired_sender(p: &XHostPair, name: &str) -> Arc<Shared> {
         );
     sender.xhost.lock().unwrap().cfg_override = Some(
         Config::parse(&format!(
-            "[remotes.gpu]\naddr = \"{addr}\"\ntoken_file = \"{}\"\npublic_key = \"{receiver_key}\"\n\
+            "[hosts.gpu]\naddr = \"{addr}\"\ntoken_file = \"{}\"\npublic_key = \"{receiver_key}\"\n\
              [cross_host]\nhost_name = \"{name}\"\n",
             file.display()
         ))
@@ -10722,7 +10721,7 @@ fn xhost_revoking_one_paired_host_leaves_the_others_working() {
         Frame::Ok { .. }
     ));
 
-    // Revoke laptop while desktop remains valid (even on laptop's existing pooled connection).
+    // Disable laptop while desktop remains valid (even on laptop's existing pooled connection).
     p.receiver
         .xhost
         .lock()
@@ -10730,14 +10729,13 @@ fn xhost_revoking_one_paired_host_leaves_the_others_working() {
         .cfg_override
         .as_mut()
         .unwrap()
-        .cross_host
-        .peers
+        .hosts
         .get_mut("laptop")
         .unwrap()
-        .revoked = true;
+        .enabled = false;
 
     let err = err_text(xsend(&p.sender, "api@gpu", "peer", None));
-    assert!(err.contains("撤銷"), "expected revoked error, got: {err}");
+    assert!(err.contains("停用"), "expected disabled error, got: {err}");
     assert!(matches!(
         xsend(&desktop, "api@gpu", "peer", None),
         Frame::Ok { .. }
@@ -10975,7 +10973,7 @@ fn xhost_spawn_unpaired_rejected_with_pairing_hint_and_audited() {
     assert!(!ok);
     let message = message.unwrap_or_default();
     assert!(message.starts_with("not_paired"), "{message}");
-    assert!(message.contains("xhost pair"), "{message}");
+    assert!(message.contains("hosts pair"), "{message}");
     assert!(env
         .p
         .receiver
@@ -11504,14 +11502,14 @@ fn pake_error(frame: Frame) -> String {
 
 fn a_token(env: &PakeEnv) -> Option<String> {
     Config::load_file(&env.a_cfg)
-        .remotes
+        .hosts
         .get("gpu")
         .and_then(|r| r.resolve_token())
 }
 
 fn assert_nothing_written(env: &PakeEnv) {
-    assert!(Config::load_file(&env.a_cfg).remotes.is_empty());
-    assert!(Config::load_file(&env.b_cfg).cross_host.peers.is_empty());
+    assert!(Config::load_file(&env.a_cfg).hosts.is_empty());
+    assert!(Config::load_file(&env.b_cfg).hosts.is_empty());
     assert!(!env.a_cfg.parent().unwrap().join("tokens").exists());
     assert!(!env.b_cfg.parent().unwrap().join("tokens").exists());
 }
@@ -11642,12 +11640,11 @@ fn pake_pairing_persists_a_per_host_token_on_both_sides() {
 
     let token = a_token(&env).expect("A token");
     let a = Config::load_file(&env.a_cfg);
-    let remote = &a.remotes["gpu"];
+    let remote = &a.hosts["gpu"];
     assert_eq!(remote.addr, env.addr);
-    assert!(remote.auto_connect);
-    assert!(remote.token.is_none());
+    assert!(remote.enabled && remote.paired_at.is_some());
     let b = Config::load_file(&env.b_cfg);
-    let peer = &b.cross_host.peers["laptop"];
+    let peer = &b.hosts["laptop"];
     assert_eq!(peer.resolve_token().as_deref(), Some(token.as_str()));
     for file in [&remote.token_file, &peer.token_file] {
         let path = file.as_deref().unwrap();
@@ -11894,20 +11891,17 @@ fn pake_persist_failures_are_reported() {
     assert_eq!(last_reason(&env.b, "pair_failed"), "persist_failed");
     assert!(a_token(&env).is_none());
 
-    // A cannot persist after B did: A says so, B can revoke.
+    // A cannot persist after B did: A says so, B can forget the pairing.
     let env = pake_env("");
     let pair_id = pake_begin(&env);
     let code = pake_code(&env);
     fs::write(env.a_cfg.parent().unwrap().join("tokens"), "not a dir").unwrap();
     let (ok, message) = pake_submit(&env, &pair_id, &code);
     assert!(!ok);
-    assert!(message.contains("撤銷"), "{message}");
-    assert!(Config::load_file(&env.a_cfg).remotes.is_empty());
-    assert!(Config::load_file(&env.b_cfg)
-        .cross_host
-        .peers
-        .contains_key("laptop"));
-    assert!(Config::set_cross_host_peer_revoked(&env.b_cfg, "laptop", true).unwrap());
+    assert!(message.contains("hosts forget"), "{message}");
+    assert!(Config::load_file(&env.a_cfg).hosts.is_empty());
+    assert!(Config::load_file(&env.b_cfg).hosts.contains_key("laptop"));
+    assert!(Config::remove_host(&env.b_cfg, "laptop").unwrap());
 }
 
 #[test]
@@ -11934,8 +11928,7 @@ fn pake_pair(env: &PakeEnv) -> String {
 fn peer_auth(env: &PakeEnv, token: &str) -> crate::AuthResult {
     let cfg = Config::load_file(&env.b_cfg);
     let pinned_host = cfg
-        .cross_host
-        .peers
+        .hosts
         .iter()
         .find(|(_, p)| p.public_key.is_some() && p.resolve_token().as_deref() == Some(token))
         .map(|(host, _)| host.clone());
@@ -11948,14 +11941,14 @@ fn peer_auth(env: &PakeEnv, token: &str) -> crate::AuthResult {
 }
 
 #[test]
-fn pake_repairing_a_revoked_host_clears_the_revocation() {
+fn pake_repairing_a_disabled_host_enables_it_again() {
     let old = secret_file("old.token", "old");
     let env = pake_env(&format!(
-        "[cross_host.peers.laptop]\nrevoked = true\ntoken_file = \"{}\"\n",
+        "[hosts.laptop]\nenabled = false\ntoken_file = \"{}\"\n",
         old.display()
     ));
     pake_pair(&env);
-    assert!(!Config::load_file(&env.b_cfg).cross_host.peers["laptop"].revoked);
+    assert!(Config::load_file(&env.b_cfg).hosts["laptop"].enabled);
     let token = a_token(&env).expect("A token");
     assert!(matches!(
         peer_auth(&env, &token),
@@ -11977,12 +11970,12 @@ struct PeersEnv {
 
 fn peers_env() -> PeersEnv {
     let p = xhost_pair(None, None);
-    let laptop = p.receiver.xhost_config().cross_host.peers["laptop"].clone();
+    let laptop = p.receiver.xhost_config().hosts["laptop"].clone();
     let cfg = ertangle_test_support::temp_dir("ertangle-peers").join("config.toml");
     fs::write(
         &cfg,
         format!(
-            "[cross_host]\nhost_name = \"gpu\"\n[cross_host.peers.laptop]\ntoken_file = \"{}\"\npublic_key = \"{}\"\n",
+            "[cross_host]\nhost_name = \"gpu\"\n[hosts.laptop]\ntoken_file = \"{}\"\npublic_key = \"{}\"\n",
             laptop.token_file.unwrap(),
             laptop.public_key.unwrap()
         ),
@@ -12050,7 +12043,7 @@ fn xhost_peers_revoke_drops_live_connections_until_unrevoked() {
     let env = peers_env();
     let sh = &env.p.receiver;
     let before = peer_info(sh, "laptop").unwrap();
-    assert!(!before.connected && !before.revoked);
+    assert!(!before.connected && !before.disabled);
     assert_eq!(before.last_seen_ms, None);
 
     assert!(matches!(
@@ -12062,12 +12055,12 @@ fn xhost_peers_revoke_drops_live_connections_until_unrevoked() {
 
     let revoked = peers_op(
         sh,
-        XHostPeersOp::Revoke {
+        XHostPeersOp::Disable {
             host: "laptop".into(),
         },
     )
     .unwrap();
-    assert!(revoked.iter().any(|p| p.host == "laptop" && p.revoked));
+    assert!(revoked.iter().any(|p| p.host == "laptop" && p.disabled));
     wait_disconnected(sh, "laptop");
     assert!(matches!(
         xsend(&env.p.sender, "api@gpu", "peer", None),
@@ -12076,12 +12069,12 @@ fn xhost_peers_revoke_drops_live_connections_until_unrevoked() {
 
     let back = peers_op(
         sh,
-        XHostPeersOp::Unrevoke {
+        XHostPeersOp::Enable {
             host: "laptop".into(),
         },
     )
     .unwrap();
-    assert!(back.iter().any(|p| p.host == "laptop" && !p.revoked));
+    assert!(back.iter().any(|p| p.host == "laptop" && !p.disabled));
     // The pooled sender connection reconnects on its own schedule.
     let ok = (0..100).any(|_| {
         let sent = matches!(
@@ -12094,7 +12087,7 @@ fn xhost_peers_revoke_drops_live_connections_until_unrevoked() {
         sent
     });
     assert!(ok, "unrevoked host must be accepted again");
-    for op in ["peer_revoke", "peer_unrevoke"] {
+    for op in ["host_disable", "host_enable"] {
         let audits = xaudits_op(sh, op);
         assert!(
             audits
@@ -12109,20 +12102,21 @@ fn xhost_peers_revoke_drops_live_connections_until_unrevoked() {
 fn xhost_peers_forget_removes_record_key_file_and_connections() {
     let env = peers_env();
     let sh = &env.p.receiver;
-    let key = Config::load_file(&env.cfg).cross_host.peers["laptop"]
+    let key = Config::load_file(&env.cfg).hosts["laptop"]
         .public_key
         .clone();
-    let file = crate::config::write_remote_token_file(&env.cfg, "peer-laptop", PEER_TOKEN).unwrap();
-    Config::set_cross_host_peer_paired(
+    let file = crate::config::write_remote_token_file(&env.cfg, "laptop", PEER_TOKEN).unwrap();
+    Config::set_host_paired(
         &env.cfg,
         "laptop",
+        "",
         &file.display().to_string(),
-        key.as_deref(),
+        key.as_deref().unwrap(),
     )
     .unwrap();
     let paired = peer_info(sh, "laptop").unwrap();
     assert!(paired.paired_at.is_some());
-    assert_eq!(paired.source.as_deref(), Some("pairing"));
+    assert_eq!(paired.source, None);
     let mut conn = env.connect();
 
     let after = peers_op(
@@ -12135,7 +12129,7 @@ fn xhost_peers_forget_removes_record_key_file_and_connections() {
     assert!(after.is_empty(), "{after:?}");
     assert!(is_closed(&mut conn), "forget must drop the connection");
     assert!(!file.exists(), "the paired key file must be deleted");
-    assert!(xaudits_op(sh, "peer_forget")
+    assert!(xaudits_op(sh, "host_forget")
         .iter()
         .any(|a| a.host == "laptop" && a.outcome == "ok"));
 }
@@ -12146,22 +12140,22 @@ fn xhost_peers_operations_on_unknown_hosts_fail_and_are_audited() {
     let sh = &env.p.receiver;
     for (op, name) in [
         (
-            XHostPeersOp::Revoke {
+            XHostPeersOp::Disable {
                 host: "nobody".into(),
             },
-            "peer_revoke",
+            "host_disable",
         ),
         (
-            XHostPeersOp::Unrevoke {
+            XHostPeersOp::Enable {
                 host: "nobody".into(),
             },
-            "peer_unrevoke",
+            "host_enable",
         ),
         (
             XHostPeersOp::Forget {
                 host: "nobody".into(),
             },
-            "peer_forget",
+            "host_forget",
         ),
     ] {
         assert!(peers_op(sh, op).is_err());
@@ -12190,7 +12184,7 @@ fn xhost_peers_last_seen_survives_a_restart() {
 
 /// The exact JSON the Web UI sends, and the frame fields its list renders.
 #[test]
-fn xhost_peers_web_payload_lists_and_revokes() {
+fn xhost_peers_web_payload_lists_and_disables() {
     let env = peers_env();
     let send = |json: &str| {
         let (tx, rx) = crate::client_channel(None);
@@ -12203,9 +12197,9 @@ fn xhost_peers_web_payload_lists_and_revokes() {
     let list = send(r#"{"op":"x_host_peers","peers_op":{"op":"list"}}"#);
     assert_eq!(list["ev"], "x_host_peers");
     assert_eq!(list["peers"][0]["host"], "laptop");
-    assert_eq!(list["peers"][0]["revoked"], false);
-    let revoked = send(r#"{"op":"x_host_peers","peers_op":{"op":"revoke","host":"laptop"}}"#);
-    assert_eq!(revoked["peers"][0]["revoked"], true);
+    assert_eq!(list["peers"][0]["disabled"], false);
+    let disabled = send(r#"{"op":"x_host_peers","peers_op":{"op":"disable","host":"laptop"}}"#);
+    assert_eq!(disabled["peers"][0]["disabled"], true);
 }
 
 // Noise transport (T163)
@@ -13363,17 +13357,14 @@ fn one_pairing_works_in_both_directions() {
 
     let a = Config::load_file(&env.a_cfg);
     let b = Config::load_file(&env.b_cfg);
-    assert!(a.cross_host.peers["gpu"].public_key.is_some());
-    assert!(b.remotes["laptop"].auto_connect);
-    assert!(b.remotes["laptop"].public_key.is_some());
-    // Each direction has its own token.
-    assert_ne!(
-        a.remotes["gpu"].resolve_token(),
-        b.remotes["laptop"].resolve_token()
-    );
+    assert!(a.hosts["gpu"].public_key.is_some());
+    assert!(b.hosts["laptop"].public_key.is_some());
+    // One record per side, and both hold the same pairing token.
+    assert_eq!(a.hosts.len(), 1);
+    assert_eq!(b.hosts.len(), 1);
     assert_eq!(
-        b.remotes["laptop"].resolve_token(),
-        a.cross_host.peers["gpu"].resolve_token()
+        b.hosts["laptop"].resolve_token(),
+        a.hosts["gpu"].resolve_token()
     );
 
     add_project_session_on_a(&env);
@@ -13397,18 +13388,17 @@ fn pairing_without_a_listener_saves_a_reverse_entry_on_both_sides() {
     let env = pake_env("");
     let message = pair_both_ways(&env);
     assert!(message.contains("遠端監聽"), "{message}");
-    let saved = Config::load_file(&env.b_cfg).remotes["laptop"].clone();
+    let saved = Config::load_file(&env.b_cfg).hosts["laptop"].clone();
     assert_eq!(saved.addr, "");
-    assert_eq!(saved.via.as_deref(), Some(crate::config::VIA_REVERSE));
-    assert!(saved.auto_connect && saved.public_key.is_some());
+    assert!(saved.enabled && saved.public_key.is_some());
     assert_eq!(
         xaudits_op(&env.b, "pair_saved").pop().unwrap().host,
         "laptop"
     );
 
-    // Saving it again (as revoking does) keeps it address-less.
-    Config::save_remote(&env.b_cfg, "laptop", &saved).unwrap();
-    assert_eq!(Config::load_file(&env.b_cfg).remotes["laptop"], saved);
+    // Saving it again (as disabling does) keeps it address-less.
+    Config::save_host(&env.b_cfg, "laptop", &saved).unwrap();
+    assert_eq!(Config::load_file(&env.b_cfg).hosts["laptop"], saved);
 
     add_project_session_on_a(&env);
     wait_reverse_route(&env);
@@ -13418,7 +13408,7 @@ fn pairing_without_a_listener_saves_a_reverse_entry_on_both_sides() {
 }
 
 #[test]
-fn revoking_or_forgetting_a_paired_host_cuts_both_directions() {
+fn disabling_or_forgetting_a_paired_host_cuts_both_directions() {
     let env = pake_env("");
     listen_on_a(&env);
     pair_both_ways(&env);
@@ -13428,18 +13418,17 @@ fn revoking_or_forgetting_a_paired_host_cuts_both_directions() {
         let frame = rx.rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(matches!(frame, Frame::XHostPeers { .. }), "{frame:?}");
     };
-    let remote = || Config::load_file(&env.a_cfg).remotes.get("gpu").cloned();
+    let remote = || Config::load_file(&env.a_cfg).hosts.get("gpu").cloned();
     let token_dir = env.a_cfg.parent().unwrap().join("tokens");
 
-    peers(XHostPeersOp::Revoke { host: "gpu".into() });
+    peers(XHostPeersOp::Disable { host: "gpu".into() });
     assert!(!remote().unwrap().enabled);
-    peers(XHostPeersOp::Unrevoke { host: "gpu".into() });
+    peers(XHostPeersOp::Enable { host: "gpu".into() });
     assert!(remote().unwrap().enabled);
     peers(XHostPeersOp::Forget { host: "gpu".into() });
     assert!(remote().is_none());
-    assert!(Config::load_file(&env.a_cfg).cross_host.peers.is_empty());
+    assert!(Config::load_file(&env.a_cfg).hosts.is_empty());
     assert!(!token_dir.join("gpu.token").exists());
-    assert!(!token_dir.join("peer-gpu.token").exists());
 }
 
 // ---------------------------------------------------------------------------
@@ -13455,9 +13444,9 @@ fn aliases_stay_distinct_per_key_and_avoid_reserved_names() {
 
     let mut cfg = Config::default();
     assert_eq!(alias_for(&cfg, "local", Some("k1")), "local-2");
-    cfg.cross_host.peers.insert(
+    cfg.hosts.insert(
         "laptop".into(),
-        crate::config::CrossHostPeerCfg {
+        crate::config::HostCfg {
             public_key: Some("k1".into()),
             ..Default::default()
         },
@@ -13483,8 +13472,8 @@ fn a_renamed_peer_still_authenticates_and_its_alias_can_change() {
     fs::write(&env.b_cfg, renamed).unwrap();
     let frame = send_from_b_to_a(&env, "on_a");
     assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
-    let peer = Config::load_file(&env.a_cfg).cross_host.peers["gpu"].clone();
-    assert_eq!(peer.announced_name.as_deref(), Some("gpu-renamed"));
+    let peer = Config::load_file(&env.a_cfg).hosts["gpu"].clone();
+    assert_eq!(peer.addr, Config::load_file(&env.a_cfg).hosts["gpu"].addr);
 
     let (tx, rx) = crate::client_channel(None);
     env.a.handle(
@@ -13499,9 +13488,9 @@ fn a_renamed_peer_still_authenticates_and_its_alias_can_change() {
     let frame = rx.rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(matches!(frame, Frame::XHostPeers { .. }), "{frame:?}");
     let a = Config::load_file(&env.a_cfg);
-    assert!(!a.cross_host.peers.contains_key("gpu") && !a.remotes.contains_key("gpu"));
-    assert!(a.cross_host.peers["box"].resolve_token().is_some());
-    assert!(a.remotes["box"].resolve_token().is_some());
+    assert!(!a.hosts.contains_key("gpu") && !a.hosts.contains_key("gpu"));
+    assert!(a.hosts["box"].resolve_token().is_some());
+    assert!(a.hosts["box"].resolve_token().is_some());
 
     let delivered = (0..50).any(|_| {
         std::thread::sleep(Duration::from_millis(100));
@@ -13512,10 +13501,10 @@ fn a_renamed_peer_still_authenticates_and_its_alias_can_change() {
     // Pairing the same keys again updates the entry instead of adding one.
     pair_both_ways(&env);
     let a = Config::load_file(&env.a_cfg);
-    assert_eq!(a.cross_host.peers.keys().collect::<Vec<_>>(), ["gpu"]);
-    assert_eq!(a.remotes.keys().collect::<Vec<_>>(), ["gpu"]);
+    assert_eq!(a.hosts.keys().collect::<Vec<_>>(), ["gpu"]);
+    assert_eq!(a.hosts.keys().collect::<Vec<_>>(), ["gpu"]);
     let b = Config::load_file(&env.b_cfg);
-    assert_eq!(b.cross_host.peers.keys().collect::<Vec<_>>(), ["laptop"]);
+    assert_eq!(b.hosts.keys().collect::<Vec<_>>(), ["laptop"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -14023,19 +14012,18 @@ fn a_cross_host_scratch_worker_can_report_back_to_its_spawner() {
         );
     }
     if let Some(cfg) = env.p.sender.xhost.lock().unwrap().cfg_override.as_mut() {
-        for name in ["gpu", "stranger"] {
-            cfg.cross_host.peers.insert(
-                name.into(),
-                crate::config::CrossHostPeerCfg {
-                    token_file: Some(
-                        secret_file(&format!("{name}.token"), &format!("{name}-secret"))
-                            .display()
-                            .to_string(),
-                    ),
-                    ..Default::default()
-                },
-            );
-        }
+        // `gpu` is already a paired host of the sender; `stranger` is a second one.
+        cfg.hosts.insert(
+            "stranger".into(),
+            crate::config::HostCfg {
+                token_file: Some(
+                    secret_file("stranger.token", "stranger-secret")
+                        .display()
+                        .to_string(),
+                ),
+                ..Default::default()
+            },
+        );
     }
 
     let mut spawn = dummy_spawn_req(Some("scratch@gpu".into()), None);

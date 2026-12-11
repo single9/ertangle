@@ -4,7 +4,9 @@
 use std::io;
 use std::sync::Arc;
 
-use crate::config::{CrossHostCfg, RemoteHostCfg};
+use std::collections::BTreeMap;
+
+use crate::config::HostCfg;
 use crate::noise::{self, decode_public_key, derive_psk, HandshakeError, Pattern, StaticKey};
 use crate::server::AUTH_FAIL_DELAY;
 use crate::xhost::{audit_entry, clip_reason};
@@ -29,14 +31,13 @@ pub(crate) struct Session {
 type Lookup = Result<(noise::Psk, Identity), &'static str>;
 
 /// The paired host pinned to `key`, with the PSK its IKpsk2 handshake must use.
-fn peer_by_key(cfg: &CrossHostCfg, key: &[u8; 32]) -> Lookup {
-    let (host, peer) = cfg
-        .peers
+fn peer_by_key(hosts: &BTreeMap<String, HostCfg>, key: &[u8; 32]) -> Lookup {
+    let (host, peer) = hosts
         .iter()
         .find(|(_, p)| p.public_key.as_deref().and_then(decode_public_key).as_ref() == Some(key))
         .ok_or("unknown_key")?;
-    if peer.revoked {
-        return Err("revoked");
+    if !peer.enabled {
+        return Err("disabled");
     }
     let token = peer.resolve_token().ok_or("no_token")?;
     let psk = derive_psk(&token).map_err(|_| "kdf")?;
@@ -91,11 +92,11 @@ impl Shared {
             return Ok(None);
         }
         let key = self.noise_key()?;
-        let cfg = self.xhost_config().cross_host;
+        let hosts = self.xhost_config().hosts;
         let accepted = noise::accept(
             tcp,
             &key,
-            |remote| peer_by_key(&cfg, remote),
+            |remote| peer_by_key(&hosts, remote),
             || nn_candidates(self.auth_token()),
         );
         match accepted {
@@ -121,8 +122,8 @@ impl Shared {
         match identity {
             Identity::Shared if self.auth_token().is_some() => AuthResult::SharedToken,
             Identity::Shared => rejected,
-            Identity::Peer(host) => match self.xhost_config().cross_host.peers.get(host) {
-                Some(p) if p.revoked => AuthResult::Rejected {
+            Identity::Peer(host) => match self.xhost_config().hosts.get(host) {
+                Some(p) if !p.enabled => AuthResult::Rejected {
                     revoked_host: Some(host.clone()),
                 },
                 Some(p) if p.resolve_token().is_some() => AuthResult::Peer { host: host.clone() },
@@ -150,7 +151,7 @@ impl Shared {
     }
 
     /// Credentials for the pooled outbound link to `host`.
-    pub(crate) fn link_auth(self: &Arc<Self>, remote: &RemoteHostCfg) -> LinkAuth {
+    pub(crate) fn link_auth(self: &Arc<Self>, remote: &HostCfg) -> LinkAuth {
         LinkAuth {
             token: remote.resolve_token(),
             remote_key: std::sync::Mutex::new(

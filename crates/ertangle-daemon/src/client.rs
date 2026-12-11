@@ -176,13 +176,13 @@ impl Client {
         Self::connect_remote(None, addr.trim(), token)
     }
 
-    /// Connects to a remote daemon over Noise (T163). `name` is its `[remotes.<name>]` entry,
+    /// Connects to a remote daemon over Noise (T163). `name` is its `[hosts.<name>]` record,
     /// whose pinned key selects IKpsk2.
     pub fn connect_remote(name: Option<&str>, addr: &str, token: Option<String>) -> Result<Client> {
         let config_path = config_dir().join("config.toml");
         let config = crate::config::Config::load_file(&config_path);
         let pinned = name
-            .and_then(|n| config.remotes.get(n))
+            .and_then(|n| config.hosts.get(n))
             .and_then(|r| r.public_key.as_deref())
             .and_then(crate::noise::decode_public_key);
         // Only touched when needed, so a plain token connection creates no key file.

@@ -250,9 +250,9 @@ impl Daemon {
     fn peer_revoked(&self, host: &str, revoked: bool) {
         let host = host.to_string();
         let peers_op = if revoked {
-            XHostPeersOp::Revoke { host }
+            XHostPeersOp::Disable { host }
         } else {
-            XHostPeersOp::Unrevoke { host }
+            XHostPeersOp::Enable { host }
         };
         let reply = self.call(&Request::XHostPeers { peers_op });
         assert!(!matches!(reply, Frame::Error { .. }), "{reply:?}");
@@ -343,8 +343,8 @@ fn host_without_listener_is_reached_over_its_own_connection() {
     pair(&a, &b, &addr);
 
     let saved = std::fs::read_to_string(root.join("b/config/ertangle/config.toml")).unwrap();
-    assert!(saved.contains("via = \"reverse\""), "{saved}");
     assert!(!saved.contains("addr ="), "{saved}");
+    assert!(saved.contains("[hosts.alpha]"), "{saved}");
 
     a.call(&Request::Spawn(spawn_request(&root, "coordinator")));
     let parent = wait_for("coordinator", || a.session_named("coordinator"));

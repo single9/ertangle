@@ -50,9 +50,9 @@ pub(crate) enum Mode {
     Quota,
     /// Background processes and subagent monitor overlay (`:ps` or `Space s p`).
     Ps,
-    /// Remote host connection manager (`:remotes`).
-    Remotes,
-    /// Typing the pairing code shown on a remote host (`:xhost pair`).
+    /// Paired hosts and Web devices (`:hosts`).
+    Hosts,
+    /// Typing the pairing code shown on a remote host (`:hosts pair`).
     PairCode,
 }
 
@@ -281,8 +281,6 @@ pub(crate) struct MdCache {
 pub(crate) struct HostData {
     #[expect(dead_code, reason = "保留供偵錯與未來主機狀態顯示使用之欄位")]
     pub(crate) name: String,
-    /// Token supplied through `:remotes` for a temporary host (kept so an edit can reuse it).
-    pub(crate) token: Option<String>,
     pub(crate) state: State,
     pub(crate) status: crate::hosts::HostStatus,
     pub(crate) daemon_epoch: Option<String>,
@@ -308,7 +306,6 @@ impl HostData {
     pub(crate) fn new(name: &str) -> Self {
         Self {
             name: name.to_string(),
-            token: None,
             state: State::default(),
             status: crate::hosts::HostStatus::Disconnected,
             daemon_epoch: None,
@@ -328,7 +325,7 @@ impl HostData {
         }
     }
 
-    /// A remote host entry at `addr`, connecting (`auto_connect`) or idle.
+    /// A remote host entry at `addr`, connecting or idle.
     pub(crate) fn remote(name: &str, addr: &str, connecting: bool) -> Self {
         let mut h = Self::new(name);
         h.addr = Some(addr.to_string());
@@ -393,8 +390,6 @@ pub(crate) struct App {
     pub(crate) spawn_host: Option<String>,
     /// Working directory captured when `n` is pressed on a project header.
     pub(crate) spawn_cwd: Option<String>,
-    /// `[remotes.<name>].default_cwd` per remote host (global config only).
-    pub(crate) remote_default_cwds: BTreeMap<String, String>,
     pub(crate) spawn_effort: Option<String>,
     /// Prompt draft preserved while picking create-new or resume from `NoSessionPrompt` (T96).
     pub(crate) pending_prompt_draft: Option<(String, Vec<ertangle_core::Attachment>)>,
@@ -420,7 +415,7 @@ pub(crate) struct App {
     pub(crate) picker: Option<crate::menu::Picker>,
     /// Question ids dismissed (Esc) or answered by the user; will not auto-reopen picker.
     pub(crate) dismissed_questions: std::collections::HashSet<String>,
-    /// Cross-host settings and pairing state (`:xhost`, T161).
+    /// Cross-host status and pairing state (`:hosts`).
     pub(crate) xhost: crate::xhost::XHostUi,
     /// Delay after a question picker shows a question before answer keys are accepted.
     pub(crate) question_arm_delay: std::time::Duration,
@@ -525,10 +520,10 @@ pub(crate) struct App {
     pub(crate) collapsed_logical_projects: BTreeSet<String>,
     /// Clickable host pill rects in the top header (`(rect, host_name)`).
     pub(crate) header_host_areas: Vec<(Rect, String)>,
-    /// `:remotes` panel state (present only during `Mode::Remotes`).
-    pub(crate) remotes_panel: Option<crate::remotes::RemotesPanel>,
+    /// `:hosts` panel state (present only during `Mode::Hosts`).
+    pub(crate) hosts_panel: Option<crate::host_panel::HostsPanel>,
     /// Host lifecycle actions queued by the UI for the event loop to execute.
-    pub(crate) host_requests: Vec<crate::remotes::HostRequest>,
+    pub(crate) host_requests: Vec<crate::host_panel::HostRequest>,
     /// Whether to temporarily show Bus as an overlay when the Bus column is hidden.
     pub(crate) bus_overlay: bool,
     /// Show Bus in the right column of the 3-column layout (otherwise show Project).
@@ -627,12 +622,9 @@ impl App {
 
         let mut hosts = BTreeMap::new();
         hosts.insert("local".into(), HostData::new("local"));
-        for (name, r) in &cfg.remotes {
+        for (name, r) in &cfg.hosts {
             if r.enabled && !r.addr.is_empty() {
-                hosts.insert(
-                    name.clone(),
-                    HostData::remote(name, &r.addr, r.auto_connect),
-                );
+                hosts.insert(name.clone(), HostData::remote(name, &r.addr, true));
             }
         }
         App {
@@ -661,11 +653,6 @@ impl App {
             spawn_target: None,
             spawn_host: None,
             spawn_cwd: None,
-            remote_default_cwds: cfg
-                .remotes
-                .iter()
-                .filter_map(|(name, r)| Some((name.clone(), r.default_cwd.clone()?)))
-                .collect(),
             spawn_effort: None,
             pending_prompt_draft: None,
             pending_spawn_attachments: Vec::new(),
@@ -746,7 +733,7 @@ impl App {
             sidebar_focus: None,
             collapsed_logical_projects: BTreeSet::new(),
             header_host_areas: Vec::new(),
-            remotes_panel: None,
+            hosts_panel: None,
             host_requests: Vec::new(),
             bus_overlay: false,
             right_bus: true,
@@ -876,13 +863,9 @@ impl App {
     }
 
     /// Working directory for a new session on remote `host`; never the local project path.
-    /// Order: `[remotes.<host>].default_cwd`, the selected session's cwd when it lives on
-    /// `host`, then the project root of the newest session there. `None` lets the remote
+    /// Order: the selected session's cwd when it lives on `host`, then the project root of the newest session there. `None` lets the remote
     /// daemon use its own default directory.
     pub(crate) fn remote_spawn_cwd(&self, host: &str) -> Option<String> {
-        if let Some(cwd) = self.remote_default_cwds.get(host) {
-            return Some(cwd.clone());
-        }
         let sessions = &self.hosts.get(host)?.state.sessions;
         let selected = self
             .visible_sessions()
@@ -1745,11 +1728,10 @@ impl App {
         }
     }
 
-    /// Register a temporary (in-memory) remote added from `:remotes`.
-    pub(crate) fn add_remote_host(&mut self, name: &str, addr: &str, token: Option<String>) {
-        let mut host = HostData::remote(name, addr, true);
-        host.token = token;
-        self.hosts.insert(name.to_string(), host);
+    /// Show a host the daemon just paired (or re-enabled) and start connecting to it.
+    pub(crate) fn add_remote_host(&mut self, name: &str, addr: &str) {
+        self.hosts
+            .insert(name.to_string(), HostData::remote(name, addr, true));
         self.clamp_selection();
     }
 
@@ -1766,7 +1748,7 @@ impl App {
         }
         self.clamp_selection();
         let count = self.hosts.len();
-        if let Some(panel) = self.remotes_panel.as_mut() {
+        if let Some(panel) = self.hosts_panel.as_mut() {
             panel.cursor = panel.cursor.min(count.saturating_sub(1));
         }
     }
@@ -1833,7 +1815,7 @@ impl App {
                     _ => None,
                 };
                 if let Some(name) = paired {
-                    crate::remotes::connect_paired_host(self, &name);
+                    crate::host_panel::connect_paired_host(self, &name);
                 }
                 if let Some(entry) = self.hosts.get_mut(host) {
                     self.notify.observe(
@@ -1883,7 +1865,7 @@ impl App {
                 message,
             } => crate::xhost::on_pair(self, ok, pair_id, message),
             Frame::XHostStatus { status } => crate::xhost::on_status(self, status),
-            Frame::XHostPeers { peers } => crate::peers::on_peers(self, peers),
+            Frame::XHostPeers { peers } => crate::host_panel::on_peers(self, peers),
             Frame::PermissionDecision { .. } | Frame::Models { .. } => {}
             Frame::XferProgress { text } => self.status = text,
             Frame::Diff { session, diff, .. } => {

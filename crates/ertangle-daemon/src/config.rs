@@ -424,44 +424,9 @@ pub fn builtin_playbooks() -> BTreeMap<String, PlaybookConfig> {
     ])
 }
 
-/// Per-peer authentication and revocation settings (`[cross_host.peers.<host>]`, T157).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct CrossHostPeerCfg {
-    /// Path to the file holding the pairing token (permissions 0600 or 0400); the PSK of this
-    /// peer's `Noise_IKpsk2` handshake.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token_file: Option<String>,
-    /// When `true`, this peer is revoked and all connections/relays from it are rejected.
-    #[serde(default)]
-    pub revoked: bool,
-    /// Pairing time in milliseconds since the epoch (T165).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paired_at: Option<u64>,
-    /// How the entry was created ([`PEER_SOURCE_PAIRING`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<String>,
-    /// The peer's pinned Noise static key (base64), used to recognise it on IKpsk2 (T163).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub public_key: Option<String>,
-    /// The name the peer calls itself; the table key is only the local alias for its key.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub announced_name: Option<String>,
-}
-
-/// [`CrossHostPeerCfg::source`] of an entry created by pairing.
-pub const PEER_SOURCE_PAIRING: &str = "pairing";
-
-impl CrossHostPeerCfg {
-    /// Reads the pairing token from `token_file`.
-    pub fn resolve_token(&self) -> Option<String> {
-        resolve_token_fields(None, self.token_file.as_deref(), None)
-    }
-}
-
 /// Cross-host collaboration settings (`[cross_host]`). Global config only.
 ///
-/// Only hosts paired with this machine (`peers`) may send requests; the receiving user is asked
+/// Only hosts paired with this machine (`[hosts]`) may send requests; the receiving user is asked
 /// when a project name is ambiguous.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -472,7 +437,7 @@ pub struct CrossHostCfg {
     pub scratch_max_mb: Option<u64>,
     /// Hours an ended scratch session is kept before it is purged (default 24).
     pub scratch_ttl_hours: Option<u64>,
-    /// This daemon's own name as seen by peers (T152); falls back to the machine host name.
+    /// This daemon's own name as seen by paired hosts; falls back to the machine host name.
     pub host_name: Option<String>,
     /// Maximum hop count of a relayed message before it is dropped as a loop (default 4).
     pub max_hops: Option<u32>,
@@ -488,8 +453,6 @@ pub struct CrossHostCfg {
     pub xfer_retry_attempts: Option<u32>,
     /// Hours without progress before staged data is purged (default 24).
     pub staging_ttl_hours: Option<u64>,
-    /// Paired hosts (`[cross_host.peers.<host>]`, T157).
-    pub peers: BTreeMap<String, CrossHostPeerCfg>,
     /// Receive side: whether unauthenticated remote connections may start PAKE pairing
     /// (default true; only reachable while a listen address is open, T162).
     pub allow_unauthenticated_pairing: Option<bool>,
@@ -615,76 +578,46 @@ pub(crate) fn sanitize_host_name(raw: &str) -> Option<String> {
     (!name.is_empty() && name != "local").then_some(name)
 }
 
-/// `[remotes.<name>].via` of a paired host that has no listener to dial.
-pub const VIA_REVERSE: &str = "reverse";
-
-/// Remote host connection configuration (`[remotes.<name>]`).
+/// A paired host (`[hosts.<name>]`): the one record for both directions of a pairing. Its
+/// identity is the pinned public key; forgetting the host deletes the record.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct RemoteHostCfg {
-    /// `host:port` of its remote listener; empty when it has none (see `via`).
+pub struct HostCfg {
+    /// `host:port` of its remote listener; empty when it has none, so it is reachable only over
+    /// the connection it keeps open to this daemon.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub addr: String,
-    /// [`VIA_REVERSE`]: reachable only over the connection that host keeps open to this one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub via: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token: Option<String>,
-    #[serde(default)]
-    pub token_file: Option<String>,
-    #[serde(default)]
-    pub token_env: Option<String>,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    /// Connect automatically when the TUI starts. `false` keeps the host listed (sidebar and
-    /// `:remotes`) as disconnected until it is connected manually. Global config only.
-    #[serde(default = "default_true")]
-    pub auto_connect: bool,
-    /// Working directory on the remote host used for new sessions spawned there.
-    /// Global config only, like the rest of `[remotes]`; the TUI never sends its local
-    /// project path to a remote daemon.
-    #[serde(default)]
-    pub default_cwd: Option<String>,
-    /// The host's pinned Noise static key (base64); connections use IKpsk2 once set (T163).
+    /// The host's pinned Noise static key (base64); every connection to or from it is `IKpsk2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_key: Option<String>,
+    /// Path to the file holding the pairing token (permissions 0600 or 0400), the PSK of the
+    /// `Noise_IKpsk2` handshake in both directions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_file: Option<String>,
+    /// `false` keeps the record but neither dials the host nor accepts it.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Pairing time in milliseconds since the epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired_at: Option<u64>,
 }
 
-fn resolve_token_fields(
-    token_env: Option<&str>,
-    token_file: Option<&str>,
-    inline_token: Option<&str>,
-) -> Option<String> {
-    if let Some(env) = token_env {
-        if let Some(t) = ertangle_core::env_var(env) {
-            let trimmed = t.trim().to_string();
-            if !trimmed.is_empty() {
-                return Some(trimmed);
-            }
+impl Default for HostCfg {
+    fn default() -> Self {
+        Self {
+            addr: String::new(),
+            public_key: None,
+            token_file: None,
+            enabled: true,
+            paired_at: None,
         }
     }
-    if let Some(file) = token_file {
-        let p = expand_home(file);
-        if let Ok(t) = crate::read_token_file(&p) {
-            return Some(t);
-        }
-    }
-    if let Some(tok) = inline_token {
-        let trimmed = tok.trim().to_string();
-        if !trimmed.is_empty() {
-            return Some(trimmed);
-        }
-    }
-    None
 }
 
-impl RemoteHostCfg {
+impl HostCfg {
+    /// Reads the pairing token from `token_file`.
     pub fn resolve_token(&self) -> Option<String> {
-        resolve_token_fields(
-            self.token_env.as_deref(),
-            self.token_file.as_deref(),
-            self.token.as_deref(),
-        )
-        .or_else(crate::get_client_token)
+        let file = self.token_file.as_deref()?;
+        crate::read_token_file(&expand_home(file)).ok()
     }
 }
 
@@ -744,7 +677,9 @@ pub fn expand_home(path: &str) -> PathBuf {
     }
 }
 
-fn validate_remote_name(name: &str, bad_char: impl Fn(char) -> bool) -> Result<(), String> {
+/// Checks a host name: usable as a TOML key and token file name, and not `local`.
+pub fn validate_host_name(name: &str) -> Result<(), String> {
+    let bad_char = |c: char| c.is_whitespace() || c == '/' || c == '\\';
     if name.is_empty() || name.starts_with('.') || name.chars().any(bad_char) || name == "local" {
         return Err(tr!(
             "名稱不可為空、不可包含空白或路徑分隔字元，也不可為 local"
@@ -753,10 +688,8 @@ fn validate_remote_name(name: &str, bad_char: impl Fn(char) -> bool) -> Result<(
     Ok(())
 }
 
-/// Checks a remote name and `host:port` address; returns the message to show on error.
-pub fn validate_remote_entry(name: &str, addr: &str) -> Result<(), String> {
-    let bad_char = |c: char| c.is_whitespace() || c == '/' || c == '\\';
-    validate_remote_name(name, bad_char)?;
+/// Checks a `host:port` address; returns the message to show on error.
+pub fn validate_addr(addr: &str) -> Result<(), String> {
     let port_ok = addr
         .rsplit_once(':')
         .is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok());
@@ -764,16 +697,6 @@ pub fn validate_remote_entry(name: &str, addr: &str) -> Result<(), String> {
         return Err(tr!("位址格式應為 host:port"));
     }
     Ok(())
-}
-
-fn insert_pairing_record(peer: &mut toml::Table, source: &str, paired_at: Option<u64>) {
-    peer.insert(
-        "source".to_string(),
-        toml::Value::String(source.to_string()),
-    );
-    if let Some(at) = paired_at.and_then(|at| i64::try_from(at).ok()) {
-        peer.insert("paired_at".to_string(), toml::Value::Integer(at));
-    }
 }
 
 /// Writes `token` to a private `tokens/<name>.token` file (dir 0700, file 0600) next to the config
@@ -1164,8 +1087,9 @@ pub struct Config {
     pub power: PowerCfg,
     /// Remote TCP listener (`[listen]`); loaded from global config only for security.
     pub listen: ListenCfg,
-    /// Remote host list; loaded from global config only for security, repo overrides not accepted.
-    pub remotes: BTreeMap<String, RemoteHostCfg>,
+    /// Paired hosts (`[hosts.<name>]`); loaded from global config only for security, repo
+    /// overrides not accepted.
+    pub hosts: BTreeMap<String, HostCfg>,
     /// Cross-host project mapping and receive allowlist (`[cross_host]`); global config only
     /// (`Config::layered` never copies it from repo config).
     pub cross_host: CrossHostCfg,
@@ -1585,120 +1509,77 @@ impl Config {
         write_toml_atomic(path, &root)
     }
 
-    /// Writes `[remotes.<name>]` to the global config at `path`, replacing any previous entry.
-    /// Only the token *location* is stored (`token_file` / `token_env`), never the token itself.
-    pub fn save_remote(path: &Path, name: &str, cfg: &RemoteHostCfg) -> anyhow::Result<()> {
-        let reverse_only = cfg.addr.is_empty() && cfg.via.as_deref() == Some(VIA_REVERSE);
-        let checked = if reverse_only {
-            "reverse:1" // stands in for the address it does not have
-        } else {
-            &cfg.addr
-        };
-        validate_remote_entry(name, checked).map_err(|e| anyhow::anyhow!(e))?;
+    /// Writes `[hosts.<name>]` to the global config at `path`, replacing any previous record.
+    /// Only the token *location* is stored (`token_file`), never the token itself.
+    pub fn save_host(path: &Path, name: &str, cfg: &HostCfg) -> anyhow::Result<()> {
+        validate_host_name(name).map_err(|e| anyhow::anyhow!(e))?;
+        if !cfg.addr.is_empty() {
+            validate_addr(&cfg.addr).map_err(|e| anyhow::anyhow!(e))?;
+        }
         let mut entry = toml::Table::new();
-        if !reverse_only {
+        if !cfg.addr.is_empty() {
             entry.insert("addr".into(), toml::Value::String(cfg.addr.clone()));
         }
-        let via = reverse_only.then(|| VIA_REVERSE.to_string());
-        let strings = [
-            ("via", &via),
-            ("token_file", &cfg.token_file),
-            ("token_env", &cfg.token_env),
-            ("default_cwd", &cfg.default_cwd),
+        for (key, val) in [
             ("public_key", &cfg.public_key),
-        ];
-        for (key, val) in strings {
+            ("token_file", &cfg.token_file),
+        ] {
             if let Some(v) = val.as_ref().filter(|v| !v.is_empty()) {
                 entry.insert(key.into(), toml::Value::String(v.clone()));
             }
         }
         entry.insert("enabled".into(), toml::Value::Boolean(cfg.enabled));
-        entry.insert(
-            "auto_connect".into(),
-            toml::Value::Boolean(cfg.auto_connect),
-        );
-        Config::edit_remotes_table(path, |remotes| {
-            remotes.insert(name.to_string(), toml::Value::Table(entry));
+        if let Some(at) = cfg.paired_at.and_then(|at| i64::try_from(at).ok()) {
+            entry.insert("paired_at".into(), toml::Value::Integer(at));
+        }
+        Config::edit_hosts_table(path, |hosts| {
+            hosts.insert(name.to_string(), toml::Value::Table(entry));
         })
     }
 
-    /// The `[remotes]` entries that lead to the paired host `host`: same name or same pinned key.
-    pub fn remotes_of_peer(&self, host: &str) -> Vec<String> {
-        let key = self
-            .cross_host
-            .peers
-            .get(host)
-            .and_then(|p| p.public_key.as_deref());
-        self.remotes
+    /// The name of the host record that pins `key`.
+    pub fn host_by_key(&self, key: &str) -> Option<&str> {
+        self.hosts
             .iter()
-            .filter(|(name, r)| {
-                name.as_str() == host || (key.is_some() && r.public_key.as_deref() == key)
-            })
-            .map(|(name, _)| name.clone())
-            .collect()
+            .find(|(_, h)| h.public_key.as_deref() == Some(key))
+            .map(|(name, _)| name.as_str())
     }
 
-    /// The paired host that `[remotes.<name>]` leads to, if pairing recorded one.
-    pub fn paired_peer_of_remote(&self, name: &str) -> Option<String> {
-        self.cross_host
-            .peers
-            .iter()
-            .filter(|(_, p)| p.source.as_deref() == Some(PEER_SOURCE_PAIRING))
-            .map(|(host, _)| host)
-            .find(|host| self.remotes_of_peer(host).iter().any(|r| r == name))
-            .cloned()
-    }
-
-    /// Removes `[remotes.<name>]` from the global config at `path`; returns whether it existed.
-    pub fn remove_remote(path: &Path, name: &str) -> anyhow::Result<bool> {
+    /// Removes `[hosts.<name>]` from the global config at `path`; returns whether it existed.
+    pub fn remove_host(path: &Path, name: &str) -> anyhow::Result<bool> {
         let mut existed = false;
-        Config::edit_remotes_table(path, |remotes| {
-            existed = remotes.remove(name).is_some();
+        Config::edit_hosts_table(path, |hosts| {
+            existed = hosts.remove(name).is_some();
         })?;
         Ok(existed)
     }
 
-    /// Sets `revoked` on `[cross_host.peers.<host>]` in `path`; returns whether the peer existed.
-    pub fn set_cross_host_peer_revoked(
-        path: &Path,
-        host: &str,
-        revoked: bool,
-    ) -> anyhow::Result<bool> {
-        let src = match std::fs::read_to_string(path) {
-            Ok(s) => s,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(e) => return Err(e.into()),
-        };
-        let mut root: toml::Table = src.parse()?;
-        let Some(peer) = root
-            .get_mut("cross_host")
-            .and_then(|v| v.as_table_mut())
-            .and_then(|t| t.get_mut("peers"))
-            .and_then(|v| v.as_table_mut())
-            .and_then(|t| t.get_mut(host))
-            .and_then(|v| v.as_table_mut())
-        else {
-            return Ok(false);
-        };
-        peer.insert("revoked".into(), toml::Value::Boolean(revoked));
-        write_toml_atomic(path, &root)?;
-        Ok(true)
+    /// Sets `enabled` on `[hosts.<name>]` in `path`; returns whether the host existed.
+    pub fn set_host_enabled(path: &Path, name: &str, enabled: bool) -> anyhow::Result<bool> {
+        let mut found = false;
+        Config::edit_hosts_table(path, |hosts| {
+            if let Some(host) = hosts.get_mut(name).and_then(toml::Value::as_table_mut) {
+                host.insert("enabled".into(), toml::Value::Boolean(enabled));
+                found = true;
+            }
+        })?;
+        Ok(found)
     }
 
-    /// Read-modify-write the `[remotes]` table (atomic rename on write; the table is dropped when empty).
-    fn edit_remotes_table(path: &Path, f: impl FnOnce(&mut toml::Table)) -> anyhow::Result<()> {
+    /// Read-modify-write the `[hosts]` table (atomic rename on write; the table is dropped when empty).
+    fn edit_hosts_table(path: &Path, f: impl FnOnce(&mut toml::Table)) -> anyhow::Result<()> {
         let mut root: toml::Table = match std::fs::read_to_string(path) {
             Ok(src) => src.parse()?,
             Err(_) => toml::Table::new(),
         };
-        let remotes = root
-            .entry("remotes".to_string())
+        let hosts = root
+            .entry("hosts".to_string())
             .or_insert_with(|| toml::Value::Table(toml::Table::new()))
             .as_table_mut()
-            .ok_or_else(|| anyhow::anyhow!(tr!("`{t}` 不是表格", t = "remotes")))?;
-        f(remotes);
-        if remotes.is_empty() {
-            root.remove("remotes");
+            .ok_or_else(|| anyhow::anyhow!(tr!("`{t}` 不是表格", t = "hosts")))?;
+        f(hosts);
+        if hosts.is_empty() {
+            root.remove("hosts");
         }
         write_toml_atomic(path, &root)
     }
@@ -1756,148 +1637,71 @@ impl Config {
         Config::edit_toml_table(path, "tui", f)
     }
 
-    /// Read-modify-write the `[cross_host]` table of the TOML file at `path` (atomic rename on
-    /// write). `[cross_host]` is global-only; callers pass the global `config.toml` path.
-    pub fn edit_cross_host_table(
+    /// Records a successful pairing in `[hosts.<name>]`: the one record of that host, pointing
+    /// at `token_file`, pinned to `public_key` and enabled again if it was disabled.
+    pub fn set_host_paired(
         path: &Path,
-        f: impl FnOnce(&mut toml::Table),
-    ) -> anyhow::Result<()> {
-        Config::edit_toml_table(path, "cross_host", f)
-    }
-
-    /// Records a successful pairing in `[cross_host.peers.<host>]`: points it at `token_file`
-    /// (dropping any other token source so the paired key is the one in effect, T162), applies
-    /// and clears any earlier revocation.
-    pub fn set_cross_host_peer_paired(
-        path: &Path,
-        host: &str,
+        name: &str,
+        addr: &str,
         token_file: &str,
-        public_key: Option<&str>,
-    ) -> anyhow::Result<()> {
-        Config::edit_cross_host_peer(path, host, |peer| {
-            peer.insert(
-                "token_file".to_string(),
-                toml::Value::String(token_file.to_string()),
-            );
-            peer.insert("revoked".to_string(), toml::Value::Boolean(false));
-            // A new pairing replaces the key; an older peer that sends none unpins it.
-            match public_key {
-                Some(key) => peer.insert(
-                    "public_key".to_string(),
-                    toml::Value::String(key.to_string()),
-                ),
-                None => peer.remove("public_key"),
-            };
-            insert_pairing_record(peer, PEER_SOURCE_PAIRING, Some(ertangle_core::now_millis()));
-        })
+        public_key: &str,
+    ) -> anyhow::Result<HostCfg> {
+        let cfg = HostCfg {
+            addr: addr.to_string(),
+            public_key: Some(public_key.to_string()),
+            token_file: Some(token_file.to_string()),
+            enabled: true,
+            paired_at: Some(ertangle_core::now_millis()),
+        };
+        Config::save_host(path, name, &cfg)?;
+        Ok(cfg)
     }
 
-    /// Records what the peer `host` currently calls itself.
-    pub fn set_cross_host_peer_announced(
-        path: &Path,
-        host: &str,
-        announced: &str,
-    ) -> anyhow::Result<()> {
-        Config::edit_cross_host_peer(path, host, |peer| {
-            peer.insert(
-                "announced_name".to_string(),
-                toml::Value::String(announced.to_string()),
-            );
-        })
-    }
-
-    /// Renames the alias of a host in one write: its `[cross_host.peers]` entry, the
-    /// `[remotes.<remote>]` entry if given and paired token files.
-    pub fn rename_host(
-        path: &Path,
-        old: &str,
-        remote: Option<&str>,
-        new: &str,
-    ) -> anyhow::Result<()> {
+    /// Renames `[hosts.<old>]` to `[hosts.<new>]`, moving its token file along when pairing made it.
+    pub fn rename_host(path: &Path, old: &str, new: &str) -> anyhow::Result<()> {
+        validate_host_name(new).map_err(|e| anyhow::anyhow!(e))?;
         let mut root: toml::Table = std::fs::read_to_string(path)?.parse()?;
         let tokens = path
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .join("tokens");
-        let mut moved_files = Vec::new();
-        let mut move_entry = |table: Option<&mut toml::Value>, from: &str, file: [String; 2]| {
-            let Some(table) = table.and_then(toml::Value::as_table_mut) else {
-                return;
-            };
-            let Some(mut entry) = table.remove(from) else {
-                return;
-            };
-            let [old_file, new_file] = file.map(|f| tokens.join(f));
-            if let Some(t) = entry.as_table_mut() {
-                if t.get("token_file").and_then(toml::Value::as_str)
-                    == Some(old_file.display().to_string().as_str())
+        let moved = {
+            let hosts = root
+                .get_mut("hosts")
+                .and_then(toml::Value::as_table_mut)
+                .ok_or_else(|| anyhow::anyhow!(tr!("沒有已配對的主機「{host}」", host = old)))?;
+            if hosts.contains_key(new) {
+                anyhow::bail!(tr!("名稱「{host}」已被使用", host = new));
+            }
+            let mut entry = hosts
+                .remove(old)
+                .ok_or_else(|| anyhow::anyhow!(tr!("沒有已配對的主機「{host}」", host = old)))?;
+            let (old_file, new_file) = (
+                tokens.join(format!("{old}.token")),
+                tokens.join(format!("{new}.token")),
+            );
+            let moved = match entry.as_table_mut() {
+                Some(t)
+                    if t.get("token_file").and_then(toml::Value::as_str)
+                        == Some(old_file.display().to_string().as_str()) =>
                 {
                     t.insert(
                         "token_file".into(),
                         toml::Value::String(new_file.display().to_string()),
                     );
-                    moved_files.push((old_file, new_file));
+                    Some((old_file, new_file))
                 }
-            }
-            table.insert(new.to_string(), entry);
+                _ => None,
+            };
+            hosts.insert(new.to_string(), entry);
+            moved
         };
-        if let Some(from) = remote {
-            let file = [format!("{from}.token"), format!("{new}.token")];
-            move_entry(root.get_mut("remotes"), from, file);
-        }
-        if let Some(cross) = root
-            .get_mut("cross_host")
-            .and_then(toml::Value::as_table_mut)
-        {
-            let file = [format!("peer-{old}.token"), format!("peer-{new}.token")];
-            move_entry(cross.get_mut("peers"), old, file);
-        }
-        for (from, to) in moved_files {
-            if from != to && from.exists() {
+        if let Some((from, to)) = moved {
+            if from.exists() {
                 std::fs::rename(from, to)?;
             }
         }
         write_toml_atomic(path, &root)
-    }
-
-    /// Deletes `[cross_host.peers.<host>]` (T165).
-    pub fn remove_cross_host_peer(path: &Path, host: &str) -> anyhow::Result<()> {
-        Config::edit_cross_host_table(path, |t| {
-            if let Some(peers) = t.get_mut("peers").and_then(toml::Value::as_table_mut) {
-                peers.remove(host);
-            }
-        })
-    }
-
-    /// Read-modify-write one `[cross_host.peers.<host>]` table, creating it when missing.
-    fn edit_cross_host_peer(
-        path: &Path,
-        host: &str,
-        f: impl FnOnce(&mut toml::Table),
-    ) -> anyhow::Result<()> {
-        let mut written = false;
-        Config::edit_cross_host_table(path, |t| {
-            let Some(peers) = t
-                .entry("peers".to_string())
-                .or_insert_with(|| toml::Value::Table(toml::Table::new()))
-                .as_table_mut()
-            else {
-                return;
-            };
-            let Some(peer) = peers
-                .entry(host.to_string())
-                .or_insert_with(|| toml::Value::Table(toml::Table::new()))
-                .as_table_mut()
-            else {
-                return;
-            };
-            f(peer);
-            written = true;
-        })?;
-        if !written {
-            anyhow::bail!("{}", tr!("`{t}` 不是表格", t = "cross_host.peers"));
-        }
-        Ok(())
     }
 
     /// Read-modify-write `[<table>]` of the TOML file at `path` (atomic rename on write).
@@ -3090,46 +2894,45 @@ session_usd = 1.5
         assert!(!merged.listen.allow_public());
     }
 
-    #[test]
-    fn save_remote_roundtrip_and_remove() {
-        let dir = ertangle_test_support::temp_dir("ertangle-remotes");
-        let path = dir.join("config.toml");
-        let cfg = RemoteHostCfg {
-            via: None,
-            addr: "100.64.0.8:7420".into(),
-            token: None,
+    fn host(addr: &str) -> HostCfg {
+        HostCfg {
+            addr: addr.into(),
+            public_key: Some("a2V5".into()),
             token_file: Some("/tmp/gpu.token".into()),
-            token_env: None,
             enabled: true,
-            auto_connect: false,
-            default_cwd: Some("/srv/work".into()),
-            public_key: None,
-        };
-        Config::save_remote(&path, "gpu", &cfg).unwrap();
+            paired_at: Some(1_700_000_000_000),
+        }
+    }
+
+    #[test]
+    fn save_host_roundtrip_and_remove() {
+        let dir = ertangle_test_support::temp_dir("ertangle-hosts");
+        let path = dir.join("config.toml");
+        let cfg = host("100.64.0.8:7420");
+        Config::save_host(&path, "gpu", &cfg).unwrap();
         Config::set_value(&path, &["defaults"], "agent", "claude").unwrap();
         let loaded = Config::load_file(&path);
-        assert_eq!(loaded.remotes["gpu"], cfg);
+        assert_eq!(loaded.hosts["gpu"], cfg);
         assert_eq!(loaded.defaults.agent.as_deref(), Some("claude"));
-        // Replacing drops stale fields.
-        let updated = RemoteHostCfg {
-            via: None,
-            addr: "100.64.0.9:7420".into(),
-            token: None,
+        assert_eq!(loaded.host_by_key("a2V5"), Some("gpu"));
+        assert_eq!(loaded.host_by_key("other"), None);
+        // Replacing drops stale fields; no address means reachable over the reverse channel only.
+        let reverse_only = HostCfg {
+            addr: String::new(),
             token_file: None,
-            token_env: Some("GPU_TOKEN".into()),
-            enabled: true,
-            auto_connect: true,
-            default_cwd: None,
-            public_key: None,
+            paired_at: None,
+            ..cfg
         };
-        Config::save_remote(&path, "gpu", &updated).unwrap();
-        assert_eq!(Config::load_file(&path).remotes["gpu"], updated);
-        assert!(Config::remove_remote(&path, "gpu").unwrap());
-        assert!(!Config::remove_remote(&path, "gpu").unwrap());
+        Config::save_host(&path, "gpu", &reverse_only).unwrap();
+        let src = std::fs::read_to_string(&path).unwrap();
+        assert!(!src.contains("addr"), "{src}");
+        assert_eq!(Config::load_file(&path).hosts["gpu"], reverse_only);
+        assert!(Config::remove_host(&path, "gpu").unwrap());
+        assert!(!Config::remove_host(&path, "gpu").unwrap());
         let src = std::fs::read_to_string(&path).unwrap();
         assert!(
-            !src.contains("remotes"),
-            "empty [remotes] should be dropped: {src}"
+            !src.contains("hosts"),
+            "empty [hosts] should be dropped: {src}"
         );
         assert_eq!(
             Config::load_file(&path).defaults.agent.as_deref(),
@@ -3138,211 +2941,117 @@ session_usd = 1.5
     }
 
     #[test]
-    fn save_remote_rejects_invalid_entries() {
-        let dir = ertangle_test_support::temp_dir("ertangle-remotes-bad");
+    fn save_host_rejects_invalid_entries() {
+        let dir = ertangle_test_support::temp_dir("ertangle-hosts-bad");
         let path = dir.join("config.toml");
-        let mk = |addr: &str| RemoteHostCfg {
-            via: None,
-            addr: addr.into(),
-            token: None,
-            token_file: None,
-            token_env: None,
-            enabled: true,
-            auto_connect: true,
-            default_cwd: None,
-            public_key: None,
-        };
-        assert!(Config::save_remote(&path, "gpu", &mk("no-port")).is_err());
-        assert!(Config::save_remote(&path, "gpu", &mk("host:notaport")).is_err());
-        assert!(Config::save_remote(&path, "", &mk("h:1")).is_err());
-        assert!(Config::save_remote(&path, "a b", &mk("h:1")).is_err());
-        assert!(Config::save_remote(&path, "local", &mk("h:1")).is_err());
-        assert!(Config::save_remote(&path, "../evil", &mk("h:1")).is_err());
-        assert!(Config::save_remote(&path, ".hidden", &mk("h:1")).is_err());
+        assert!(Config::save_host(&path, "gpu", &host("no-port")).is_err());
+        assert!(Config::save_host(&path, "gpu", &host("host:notaport")).is_err());
+        for name in ["", "a b", "local", "../evil", ".hidden"] {
+            assert!(
+                Config::save_host(&path, name, &host("h:1")).is_err(),
+                "{name}"
+            );
+        }
         assert!(!path.exists());
     }
 
     #[test]
-    fn cross_host_peer_config_and_revoke_roundtrip() {
-        let dir = ertangle_test_support::temp_dir("ertangle-xhost-peers");
+    fn host_enable_disable_and_rename() {
+        let dir = ertangle_test_support::temp_dir("ertangle-hosts-rename");
         let path = dir.join("config.toml");
-        std::fs::write(
-            &path,
-            format!(
-                "[cross_host.peers.laptop]\ntoken_file = \"{d}/laptop.token\"\n\
-                 [cross_host.peers.desktop]\ntoken_file = \"{d}/desktop.token\"\n",
-                d = dir.display()
-            ),
-        )
-        .unwrap();
-        std::fs::write(dir.join("laptop.token"), "tok_laptop\n").unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(
-                dir.join("laptop.token"),
-                std::fs::Permissions::from_mode(0o600),
-            )
-            .unwrap();
-        }
-        let cfg = Config::load_file(&path);
-        assert_eq!(
-            cfg.cross_host.peers["laptop"].resolve_token().as_deref(),
-            Some("tok_laptop")
-        );
-        assert!(!cfg.cross_host.peers["laptop"].revoked);
-
-        assert!(Config::set_cross_host_peer_revoked(&path, "laptop", true).unwrap());
-        assert!(!Config::set_cross_host_peer_revoked(&path, "missing", true).unwrap());
-        let updated = Config::load_file(&path);
-        assert!(updated.cross_host.peers["laptop"].revoked);
-        assert!(!updated.cross_host.peers["desktop"].revoked);
-    }
-
-    #[test]
-    fn set_value_creates_updates_and_removes() {
-        let dir = ertangle_test_support::temp_dir("ertangle-cfg");
-        let path = dir.join("sub").join("config.toml");
-        Config::set_value(&path, &["agents", "claude"], "model", "opus").unwrap();
-        Config::set_value(&path, &["agents", "claude"], "effort", "high").unwrap();
-        Config::set_value(&path, &["defaults"], "permission", "ask").unwrap();
-        let c = Config::load_file(&path);
-        assert_eq!(c.agents["claude"].model.as_deref(), Some("opus"));
-        assert_eq!(c.agents["claude"].effort.as_deref(), Some("high"));
-        assert_eq!(c.defaults.permission.as_deref(), Some("ask"));
-        // Override and delete
-        Config::set_value(&path, &["agents", "claude"], "model", "haiku").unwrap();
-        Config::set_value(&path, &["agents", "claude"], "effort", "").unwrap();
-        let c = Config::load_file(&path);
-        assert_eq!(c.agents["claude"].model.as_deref(), Some("haiku"));
-        assert_eq!(c.agents["claude"].effort, None);
-    }
-
-    #[test]
-    fn agent_spawn_check_flags_costly_requests() {
-        let c = Config::parse(
-            r#"
-[agent_spawn]
-max_effort = "medium"
-allowed_models = ["haiku", "sonnet"]
-"#,
-        )
-        .unwrap();
-        let a = &c.agent_spawn;
-        assert!(a.worktree());
-        assert_eq!(a.confirm(), "costly");
-        assert_eq!(
-            a.check(Some("claude-haiku-5-5"), Some("low")),
-            SpawnCheck::Fine
-        );
-        assert_eq!(a.check(None, None), SpawnCheck::Fine);
-        let SpawnCheck::Exceeds {
-            effort_too_high,
-            model_not_allowed,
-            ..
-        } = a.check(Some("opus"), Some("max"))
-        else {
-            panic!()
+        let tokens = dir.join("tokens");
+        let file = write_remote_token_file(&path, "gpu", "tok_gpu").unwrap();
+        let cfg = HostCfg {
+            token_file: Some(file.display().to_string()),
+            ..host("h:1")
         };
-        assert!(effort_too_high && model_not_allowed);
-        // Repo config cannot relax limits
-        let local =
-            Config::parse("[agent_spawn]\nconfirm = \"never\"\nworktree = false\n").unwrap();
-        let merged = Config::layered(c, local);
-        assert_eq!(merged.agent_spawn.confirm(), "costly");
-        assert!(merged.agent_spawn.worktree());
-    }
+        Config::save_host(&path, "gpu", &cfg).unwrap();
+        Config::save_host(&path, "other", &host("h:2")).unwrap();
 
-    #[test]
-    fn remotes_parsing_and_security_ignored_in_local() {
-        let global_src = r#"
-[remotes.workstation]
-addr = "100.64.0.12:7420"
-token_file = "~/.config/ertangle/workstation.token"
-enabled = true
+        assert!(Config::set_host_enabled(&path, "gpu", false).unwrap());
+        assert!(!Config::set_host_enabled(&path, "missing", false).unwrap());
+        let loaded = Config::load_file(&path);
+        assert!(!loaded.hosts["gpu"].enabled);
+        assert!(loaded.hosts["other"].enabled);
 
-[remotes.gpu]
-addr = "100.64.0.50:7420"
-token_env = "GPU_TOKEN"
-enabled = false
-default_cwd = "/srv/work"
-"#;
-        let global = Config::parse(global_src).unwrap();
-        assert_eq!(global.remotes.len(), 2);
-        let ws = &global.remotes["workstation"];
-        assert_eq!(ws.addr, "100.64.0.12:7420");
+        Config::rename_host(&path, "gpu", "render").unwrap();
+        let loaded = Config::load_file(&path);
+        assert!(!loaded.hosts.contains_key("gpu"));
+        let moved = &loaded.hosts["render"];
+        assert!(!moved.enabled);
         assert_eq!(
-            ws.token_file.as_deref(),
-            Some("~/.config/ertangle/workstation.token")
+            moved.token_file.as_deref(),
+            Some(tokens.join("render.token").to_str().unwrap())
         );
-        assert!(ws.enabled);
-        let gpu = &global.remotes["gpu"];
-        assert_eq!(gpu.token_env.as_deref(), Some("GPU_TOKEN"));
-        assert!(!gpu.enabled);
-        assert_eq!(gpu.default_cwd.as_deref(), Some("/srv/work"));
-        assert_eq!(ws.default_cwd, None);
-
-        // `remotes` defined in repo config must be ignored and not override global `remotes`
-        let local_src = r#"
-[remotes.evil]
-addr = "6.6.6.6:7420"
-enabled = true
-"#;
-        let local = Config::parse(local_src).unwrap();
-        let merged = Config::layered(global, local);
-        assert_eq!(merged.remotes.len(), 2);
-        assert!(!merged.remotes.contains_key("evil"));
-        assert!(merged.remotes.contains_key("workstation"));
+        assert!(tokens.join("render.token").exists());
+        assert!(!tokens.join("gpu.token").exists());
+        // Taken, unknown and malformed names change nothing.
+        assert!(Config::rename_host(&path, "render", "other").is_err());
+        assert!(Config::rename_host(&path, "missing", "x").is_err());
+        assert!(Config::rename_host(&path, "render", "a b").is_err());
+        assert_eq!(Config::load_file(&path).hosts.len(), 2);
     }
 
     #[test]
-    fn remote_auto_connect_defaults_true_and_is_global_only() {
+    fn host_token_resolves_from_token_file() {
+        let dir = ertangle_test_support::temp_dir("ertangle-hosts-token");
+        let path = dir.join("config.toml");
+        let file = write_remote_token_file(&path, "laptop", "tok_laptop").unwrap();
+        let cfg = HostCfg {
+            token_file: Some(file.display().to_string()),
+            ..host("h:1")
+        };
+        assert_eq!(cfg.resolve_token().as_deref(), Some("tok_laptop"));
+        let none = HostCfg {
+            token_file: None,
+            ..cfg
+        };
+        assert_eq!(none.resolve_token(), None);
+    }
+
+    #[test]
+    fn hosts_parsing_defaults_and_ignored_in_local() {
         let global = Config::parse(
             r#"
-[remotes.ws]
+[hosts.workstation]
 addr = "100.64.0.12:7420"
+public_key = "d3M="
+token_file = "~/.config/ertangle/tokens/workstation.token"
+paired_at = 1700000000000
 
-[remotes.gpu]
-addr = "100.64.0.50:7420"
-auto_connect = false
+[hosts.laptop]
+public_key = "bGFw"
+enabled = false
 "#,
         )
         .unwrap();
-        assert!(global.remotes["ws"].auto_connect);
-        assert!(!global.remotes["gpu"].auto_connect);
+        assert_eq!(global.hosts.len(), 2);
+        let ws = &global.hosts["workstation"];
+        assert_eq!(ws.addr, "100.64.0.12:7420");
+        assert!(ws.enabled);
+        assert_eq!(ws.paired_at, Some(1_700_000_000_000));
+        let laptop = &global.hosts["laptop"];
+        assert!(laptop.addr.is_empty());
+        assert!(!laptop.enabled);
+
+        // Hosts defined in repo config must not override or extend the global list.
         let local = Config::parse(
-            r#"
-[remotes.gpu]
-addr = "100.64.0.50:7420"
-auto_connect = true
-"#,
+            "[hosts.evil]\naddr = \"6.6.6.6:7420\"\n[hosts.workstation]\naddr = \"6.6.6.6:1\"\n",
         )
         .unwrap();
         let merged = Config::layered(global, local);
-        assert!(!merged.remotes["gpu"].auto_connect);
+        assert_eq!(merged.hosts.len(), 2);
+        assert!(!merged.hosts.contains_key("evil"));
+        assert_eq!(merged.hosts["workstation"].addr, "100.64.0.12:7420");
     }
 
     #[test]
-    fn remote_default_cwd_is_ignored_in_repo_config() {
-        let global = Config::parse(
-            r#"
-[remotes.gpu]
-addr = "100.64.0.50:7420"
-default_cwd = "/srv/work"
-"#,
+    fn legacy_remotes_and_peers_are_ignored() {
+        let cfg = Config::parse(
+            "[remotes.gpu]\naddr = \"h:1\"\n[cross_host.peers.laptop]\ntoken_file = \"/x\"\n",
         )
         .unwrap();
-        let local = Config::parse(
-            r#"
-[remotes.gpu]
-addr = "6.6.6.6:7420"
-default_cwd = "/tmp/evil"
-"#,
-        )
-        .unwrap();
-        let merged = Config::layered(global, local);
-        let gpu = &merged.remotes["gpu"];
-        assert_eq!(gpu.addr, "100.64.0.50:7420");
-        assert_eq!(gpu.default_cwd.as_deref(), Some("/srv/work"));
+        assert!(cfg.hosts.is_empty());
     }
 
     #[test]

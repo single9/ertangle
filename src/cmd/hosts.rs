@@ -1,4 +1,4 @@
-//! `ertangle xhost`: cross-host pairing and paired-host management, all through the daemon.
+//! `ertangle hosts`: pairing and management of paired hosts, all through the daemon.
 
 use std::io::{BufRead, Write};
 
@@ -7,19 +7,18 @@ use ertangle_protocol::{Frame, PeerInfo, Request, XHostPeersOp, XHostStatus};
 use tr::tr;
 
 use super::{connect, roundtrip};
-use crate::XhostAction;
+use crate::HostsAction;
 
-pub(crate) fn cmd_xhost(action: XhostAction) -> Result<()> {
-    match action {
-        XhostAction::Status => print_config(),
-        XhostAction::Pair { host, addr } => cmd_pair(host, addr),
-        XhostAction::Hosts => print_peers(XHostPeersOp::List),
-        XhostAction::Revoke { host } => print_peers(XHostPeersOp::Revoke { host }),
-        XhostAction::Unrevoke { host } => print_peers(XHostPeersOp::Unrevoke { host }),
-        XhostAction::Forget { host } => print_peers(XHostPeersOp::Forget { host }),
-        XhostAction::Rename { host, new_name } => {
-            print_peers(XHostPeersOp::Rename { host, new_name })
-        }
+pub(crate) fn cmd_hosts(action: Option<HostsAction>, json: bool) -> Result<()> {
+    let print = |op| print_peers(op, json);
+    match action.unwrap_or(HostsAction::List) {
+        HostsAction::List => print(XHostPeersOp::List),
+        HostsAction::Status => print_config(),
+        HostsAction::Pair { host, addr } => cmd_pair(host, addr),
+        HostsAction::Disable { host } => print(XHostPeersOp::Disable { host }),
+        HostsAction::Enable { host } => print(XHostPeersOp::Enable { host }),
+        HostsAction::Forget { host } => print(XHostPeersOp::Forget { host }),
+        HostsAction::Rename { host, new_name } => print(XHostPeersOp::Rename { host, new_name }),
     }
 }
 
@@ -36,8 +35,12 @@ fn print_config() -> Result<()> {
     }
 }
 
-fn print_peers(peers_op: XHostPeersOp) -> Result<()> {
+fn print_peers(peers_op: XHostPeersOp, json: bool) -> Result<()> {
     match roundtrip(&Request::XHostPeers { peers_op })? {
+        Frame::XHostPeers { peers } if json => {
+            println!("{}", serde_json::to_string_pretty(&peers)?);
+            Ok(())
+        }
         Frame::XHostPeers { peers } => {
             print!("{}", format_peers(&peers, ertangle_core::now_millis()));
             Ok(())

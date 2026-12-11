@@ -715,16 +715,16 @@ pub struct RemoteInfo {
     pub token_file: Option<String>,
 }
 
-/// Paired-host operation requested by `Request::XHostPeers` (T165).
+/// Paired-host operation requested by `Request::XHostPeers`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum XHostPeersOp {
     /// Read the paired hosts without changing them.
     List,
-    /// Reject the host and drop its live connections.
-    Revoke { host: String },
-    /// Accept a revoked host again.
-    Unrevoke { host: String },
+    /// Keep the record but reject the host, stop dialing it and drop its live connections.
+    Disable { host: String },
+    /// Accept a disabled host again.
+    Enable { host: String },
     /// Delete the host's record and key; it has to pair again.
     Forget { host: String },
     /// Change the local alias of a paired host; its key, and so the pairing, stays.
@@ -736,7 +736,8 @@ pub enum XHostPeersOp {
 #[serde(default)]
 pub struct PeerInfo {
     pub host: String,
-    pub revoked: bool,
+    /// Host record disabled, or Web device revoked.
+    pub disabled: bool,
     /// Whether a live connection from this host exists right now.
     pub connected: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -744,15 +745,16 @@ pub struct PeerInfo {
     /// Pairing time in milliseconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paired_at: Option<u64>,
-    /// How the record was created (`pairing`); `None` for hand-written entries.
+    /// `host:port` of the host's listener; `None` when it is reachable only over the connection
+    /// it keeps open to this daemon.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub addr: Option<String>,
+    /// [`WEB_DEVICE_SOURCE`] for a Web device; `None` for a paired host.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// Display name of a Web device (`source = "web-device"`, `host = "web:<id>"`; T176).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// What the host currently calls itself (`host` is the local alias).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub announced_name: Option<String>,
     /// Short digest of the host's pinned public key, its actual identity.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
@@ -1797,8 +1799,8 @@ mod tests {
     fn xhost_peers_request_and_frame_roundtrip() {
         for peers_op in [
             XHostPeersOp::List,
-            XHostPeersOp::Revoke { host: "a".into() },
-            XHostPeersOp::Unrevoke { host: "a".into() },
+            XHostPeersOp::Disable { host: "a".into() },
+            XHostPeersOp::Enable { host: "a".into() },
             XHostPeersOp::Forget { host: "a".into() },
         ] {
             let req = Request::XHostPeers {

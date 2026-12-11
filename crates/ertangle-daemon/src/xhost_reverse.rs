@@ -9,7 +9,7 @@ use std::time::Duration;
 use ertangle_protocol::{Frame, Request};
 use tr::tr;
 
-use crate::config::{Config, RemoteHostCfg};
+use crate::config::{Config, HostCfg};
 use crate::noise::decode_public_key;
 use crate::xhost::audit_entry;
 use crate::xhost_mux::{Mux, Verdict};
@@ -25,7 +25,7 @@ const LINK_SYNC_INTERVAL: Duration = Duration::from_secs(5);
 
 /// One authenticated inbound peer connection, usable as a way back to that peer.
 pub(crate) struct ReverseRoute {
-    /// Name of the peer in `[cross_host.peers]`.
+    /// Name of the peer in `[hosts]`.
     peer: String,
     tx: ClientTx,
     mux: Mutex<Mux>,
@@ -125,14 +125,7 @@ impl Drop for RouteGuard {
             self.route.closed.store(true, Ordering::SeqCst);
             mux.fail_all(&reason);
         }
-        let cfg = self.shared.xhost_config();
-        let mut names = cfg.remotes_of_peer(&self.route.peer);
-        if !names.contains(&self.route.peer) {
-            names.push(self.route.peer.clone());
-        }
-        for name in names {
-            self.shared.fail_pending_asks(&name, &reason);
-        }
+        self.shared.fail_pending_asks(&self.route.peer, &reason);
     }
 }
 
@@ -184,10 +177,9 @@ impl HostLink {
     }
 }
 
-/// The paired host whose `[cross_host.peers]` record pins `key`.
+/// The paired host whose `[hosts]` record pins `key`.
 fn peer_with_key(cfg: &Config, key: &[u8; 32]) -> Option<String> {
-    cfg.cross_host
-        .peers
+    cfg.hosts
         .iter()
         .find(|(_, p)| p.public_key.as_deref().and_then(decode_public_key).as_ref() == Some(key))
         .map(|(name, _)| name.clone())
@@ -196,7 +188,7 @@ fn peer_with_key(cfg: &Config, key: &[u8; 32]) -> Option<String> {
 impl Shared {
     /// The link to use toward `host`: our established connection, else its connection to us,
     /// else a new connection to its address.
-    pub(crate) fn host_link(self: &Arc<Self>, host: &str, remote: &RemoteHostCfg) -> HostLink {
+    pub(crate) fn host_link(self: &Arc<Self>, host: &str, remote: &HostCfg) -> HostLink {
         let pooled = lock(&self.xhost).pool.get(host).cloned();
         let up =
             pooled.filter(|c| c.is_up() && c.same_target(&remote.addr, &self.link_auth(remote)));
@@ -212,14 +204,10 @@ impl Shared {
         HostLink::Pooled(self.host_conn(host, remote))
     }
 
-    /// The newest inbound connection of the peer that `[remotes.<host>]` leads to.
+    /// The newest inbound connection of the paired host `host`.
     fn reverse_route(&self, host: &str) -> Option<Arc<ReverseRoute>> {
-        let cfg = self.xhost_config();
         let routes = lock(&self.xhost).routes.clone();
-        routes
-            .into_iter()
-            .rev()
-            .find(|r| r.peer == host || cfg.remotes_of_peer(&r.peer).iter().any(|n| n == host))
+        routes.into_iter().rev().find(|r| r.peer == host)
     }
 
     /// What serves the requests the dialed host sends back; `key` is the one it must prove.
@@ -288,7 +276,7 @@ impl Shared {
         }
     }
 
-    /// Closes kept connections whose `[remotes]` entry was disabled or removed, so revoking or
+    /// Closes kept connections whose `[hosts]` record was disabled or removed, so disabling or
     /// forgetting a host ends both directions at once.
     pub(crate) fn retire_links(&self) {
         let cfg = self.xhost_config();
@@ -297,7 +285,7 @@ impl Shared {
             let gone: Vec<String> = rt
                 .pool
                 .keys()
-                .filter(|h| !cfg.remotes.get(*h).is_some_and(|r| r.enabled))
+                .filter(|h| !cfg.hosts.get(*h).is_some_and(|r| r.enabled))
                 .cloned()
                 .collect();
             gone.iter().filter_map(|h| rt.pool.remove(h)).collect()
@@ -312,11 +300,8 @@ impl Shared {
     pub(crate) fn sync_links(self: &Arc<Self>) {
         self.retire_links();
         let cfg = self.xhost_config();
-        for (name, remote) in &cfg.remotes {
-            let wanted = remote.enabled
-                && !remote.addr.is_empty()
-                && remote.public_key.is_some()
-                && cfg.paired_peer_of_remote(name).is_some();
+        for (name, remote) in &cfg.hosts {
+            let wanted = remote.enabled && !remote.addr.is_empty() && remote.public_key.is_some();
             if wanted {
                 // Creating (or keeping) the pooled connection is all that is needed.
                 self.host_conn(name, remote);

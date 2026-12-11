@@ -25,10 +25,7 @@ use sha2::Sha256;
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 use tr::tr;
 
-use crate::config::{
-    validate_remote_entry, write_remote_token_file, Config, CrossHostPeerCfg, RemoteHostCfg,
-    PEER_SOURCE_PAIRING, VIA_REVERSE,
-};
+use crate::config::{validate_addr, validate_host_name, write_remote_token_file, Config};
 use crate::noise::decode_public_key;
 use crate::xfer_codec::hex;
 use crate::xhost::{audit_entry, clip_reason};
@@ -64,10 +61,8 @@ fn unb64(text: &str) -> Option<Vec<u8>> {
 pub(crate) struct Keys {
     pub(crate) confirm_a: [u8; 32],
     pub(crate) confirm_b: [u8; 32],
-    /// Per-pair bearer token (hex), presented by A in later `Hello`s.
+    /// Per-pair token (hex): the PSK of the `IKpsk2` handshake in both directions.
     pub(crate) token: String,
-    /// The token B presents to A.
-    pub(crate) token_ba: String,
 }
 
 /// Expands `session_key` into both confirmation keys and the token, bound to both host names.
@@ -89,7 +84,6 @@ pub(crate) fn derive_keys(session_key: &[u8], host_a: &str, host_b: &str) -> Res
         confirm_a: expand("confirm-a")?,
         confirm_b: expand("confirm-b")?,
         token: hex(&expand("token")?),
-        token_ba: hex(&expand("token-b")?),
     })
 }
 
@@ -390,26 +384,16 @@ pub(crate) fn handle_pair_confirm(
     // The key is who this is; the announced name only suggests what to call it.
     let alias = alias_for(&shared.xhost_config(), &p.origin_host, Some(peer_key));
     // An empty address means A has none and is reached over the connection it dials.
-    if !reverse.is_empty() && validate_remote_entry(&alias, reverse).is_err() {
+    if !reverse.is_empty() && validate_addr(reverse).is_err() {
         return fail("bad_message", tr!("配對訊息格式不符"));
     }
     let Some(own_tag) = confirm_tag(&keys.confirm_b, transcript) else {
         return fail("kdf_failed", tr!("配對失敗"));
     };
-    if let Err(e) = persist_peer(shared, &alias, &keys.token, peer_key) {
+    if let Err(e) = persist_host(shared, &alias, reverse, &keys.token, peer_key) {
         return fail("persist_failed", tr!("儲存已配對主機失敗：{e}", e = e));
     }
-    if let Err(e) = persist_remote(
-        shared,
-        &alias,
-        reverse,
-        &keys.token_ba,
-        Some(peer_key.to_string()),
-    ) {
-        return fail("persist_failed", tr!("儲存已配對主機失敗：{e}", e = e));
-    }
-    shared.note_announced_name(&alias, &p.origin_host);
-    // Tells an attached TUI that `[remotes]` gained this host.
+    // Tells an attached TUI that `[hosts]` gained this host.
     audit(shared, "pair_saved", &alias, Some(pair_id), None);
     resolve_pair_question(shared, &p.question_id, vec![tr!("已配對")]);
     audit(shared, "pair_ok", &p.origin_host, Some(pair_id), None);
@@ -418,37 +402,6 @@ pub(crate) fn handle_pair_confirm(
         confirm_tag: Some(own_tag),
         message: Some(tr!("已與主機「{host}」完成配對", host = alias)),
     });
-}
-
-/// Writes B's side of a successful pairing: token file and the peer entry. Connections
-/// opened with an earlier key or grant are dropped.
-fn persist_peer(
-    shared: &Arc<Shared>,
-    host: &str,
-    token: &str,
-    public_key: &str,
-) -> Result<(), String> {
-    let path = shared.xhost_config_path();
-    // A distinct name: `tokens/<host>.token` is B's own outbound token for the same host.
-    let file = write_remote_token_file(&path, &format!("peer-{host}"), token)
-        .map_err(|e| tr!("寫入 token 檔失敗：{e}", e = e))?;
-    let file = file.display().to_string();
-    Config::set_cross_host_peer_paired(&path, host, &file, Some(public_key))
-        .map_err(|e| tr!("寫入設定失敗：{e}", e = e))?;
-    if let Some(cfg) = lock(&shared.xhost).cfg_override.as_mut() {
-        cfg.cross_host.peers.insert(
-            host.to_string(),
-            CrossHostPeerCfg {
-                token_file: Some(file),
-                paired_at: Some(ertangle_core::now_millis()),
-                source: Some(PEER_SOURCE_PAIRING.into()),
-                public_key: Some(public_key.to_string()),
-                ..Default::default()
-            },
-        );
-    }
-    shared.close_peer_conns(host);
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -524,7 +477,8 @@ pub(crate) fn begin_with_addr(
     name: &str,
     addr: &str,
 ) -> Result<(String, u64), String> {
-    validate_remote_entry(name, addr)?;
+    validate_host_name(name)?;
+    validate_addr(addr)?;
     let origin_host = shared.xhost_config().cross_host.local_host_name();
     let mut stream = connect(addr)?;
     let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
@@ -642,20 +596,9 @@ pub(crate) fn finish_with_code(
         }
     }
     let alias = alias_for(&shared.xhost_config(), &session.name, Some(&peer_key));
-    persist_peer(shared, &alias, &keys.token_ba, &peer_key)
-        .and_then(|()| {
-            shared.note_announced_name(&alias, &session.peer_host);
-            persist_remote(
-                shared,
-                &session.name,
-                &session.addr,
-                &keys.token,
-                Some(peer_key.clone()),
-            )
-        })
-        .map_err(|e| {
+    persist_host(shared, &alias, &session.addr, &keys.token, &peer_key).map_err(|e| {
         anyhow!(tr!(
-            "主機「{host}」已儲存配對金鑰，但本機儲存失敗：{e}。請於該主機撤銷此金鑰，或排除問題後重新配對",
+            "主機「{host}」已儲存配對金鑰，但本機儲存失敗：{e}。請在該主機執行 ertangle hosts forget 移除此配對，或排除問題後重新配對",
             host = session.name,
             e = e
         ))
@@ -697,38 +640,31 @@ fn advertised_addr(bound: SocketAddr, route_ip: IpAddr) -> Option<String> {
     Some(SocketAddr::new(ip, bound.port()).to_string())
 }
 
-/// Writes A's side: a 0600 token file and `[remotes.<name>]` pointing at it.
-fn persist_remote(
+/// Writes this side of a successful pairing: a 0600 token file and the one `[hosts.<name>]`
+/// record pointing at it. `addr` is empty when the host has no listener to dial. Connections
+/// opened with an earlier key or token are dropped.
+fn persist_host(
     shared: &Shared,
     name: &str,
     addr: &str,
     token: &str,
-    public_key: Option<String>,
+    public_key: &str,
 ) -> Result<(), String> {
     let path = shared.xhost_config_path();
-    let prior = Config::load_file(&path).remotes.get(name).cloned();
+    let existed = Config::load_file(&path).hosts.contains_key(name);
     let file = write_remote_token_file(&path, name, token)
         .map_err(|e| tr!("寫入 token 檔失敗：{e}", e = e))?;
-    let cfg = RemoteHostCfg {
-        via: addr.is_empty().then(|| VIA_REVERSE.to_string()),
-        addr: addr.to_string(),
-        token: None,
-        token_file: Some(file.display().to_string()),
-        token_env: None,
-        enabled: true,
-        auto_connect: true,
-        default_cwd: prior.as_ref().and_then(|p| p.default_cwd.clone()),
-        public_key,
-    };
-    if let Err(e) = Config::save_remote(&path, name, &cfg) {
-        if prior.is_none() {
+    let cfg = Config::set_host_paired(&path, name, addr, &file.display().to_string(), public_key)
+        .map_err(|e| {
+        if !existed {
             remove_orphan(&file);
         }
-        return Err(tr!("寫入設定失敗：{e}", e = e));
-    }
+        tr!("寫入設定失敗：{e}", e = e)
+    })?;
     if let Some(over) = lock(&shared.xhost).cfg_override.as_mut() {
-        over.remotes.insert(name.to_string(), cfg);
+        over.hosts.insert(name.to_string(), cfg);
     }
+    shared.close_peer_conns(name);
     Ok(())
 }
 

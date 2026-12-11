@@ -36,8 +36,8 @@ pub(crate) fn handle_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) 
             return Ok(());
         }
         Mode::Ps => return crate::ps::handle_key(app, Some(writer), key),
-        Mode::Remotes => {
-            crate::remotes::handle_key(app, key);
+        Mode::Hosts => {
+            crate::host_panel::handle_key(app, key);
             return Ok(());
         }
         Mode::Quota => {
@@ -809,7 +809,7 @@ pub(crate) fn handle_input_mode(
                 | Mode::Qr
                 | Mode::Quota
                 | Mode::Ps
-                | Mode::Remotes => {}
+                | Mode::Hosts => {}
             }
         }
         _ => {}
@@ -1107,8 +1107,8 @@ pub(crate) fn handle_paste_with(
     if app.mode == Mode::Pick && crate::menu::paste_custom(app, text) {
         return;
     }
-    if app.mode == Mode::Remotes {
-        crate::remotes::paste(app, text);
+    if app.mode == Mode::Hosts {
+        crate::host_panel::paste(app, text);
         return;
     }
     // Switch directly into input mode when pasting in `Normal` mode; otherwise text would go into the hidden

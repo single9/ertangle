@@ -14,45 +14,9 @@ use std::path::PathBuf;
 
 mod cmd;
 use cmd::{
-    bus::*, check::*, completions::*, cost::*, daemon::*, dev::*, export::*, outline::*,
-    remotes::*, session::*, skill::*, task::*, web::*, worktree::*, xhost::*,
+    bus::*, check::*, completions::*, cost::*, daemon::*, dev::*, export::*, hosts::*, outline::*,
+    session::*, skill::*, task::*, web::*, worktree::*,
 };
-
-#[derive(Subcommand)]
-enum RemotesAction {
-    /// 列出已儲存的遠端主機
-    List {
-        #[arg(long)]
-        json: bool,
-    },
-    /// 新增或更新遠端主機 (未指定的欄位沿用既有設定)
-    Add {
-        /// 主機名稱 (不可含空白或路徑分隔字元，也不可為 local)
-        name: String,
-        /// 位址，格式為 host:port
-        addr: String,
-        /// token 內容 (會寫入私有 token 檔；但會出現在 process list，建議改用 --token-file)
-        #[arg(long, conflicts_with_all = ["token_file", "token_env"])]
-        token: Option<String>,
-        /// 從既有檔案讀取 token (只記錄路徑)
-        #[arg(long, conflicts_with = "token_env")]
-        token_file: Option<std::path::PathBuf>,
-        /// 從環境變數讀取 token (只記錄變數名稱)
-        #[arg(long)]
-        token_env: Option<String>,
-        /// 啟動 TUI 時不自動連線 (之後可在 :remotes 面板手動連線)
-        #[arg(long)]
-        no_auto_connect: bool,
-        /// 在該主機建立新 session 時使用的工作目錄
-        #[arg(long)]
-        default_cwd: Option<String>,
-    },
-    /// 從設定檔移除遠端主機 (token 檔保留)
-    Remove {
-        /// 主機名稱
-        name: String,
-    },
-}
 
 #[derive(Parser)]
 #[command(
@@ -117,11 +81,6 @@ enum Cmd {
     RemoteInfo {
         #[arg(long)]
         json: bool,
-    },
-    /// 管理設定檔中儲存的遠端主機 ([remotes])
-    Remotes {
-        #[command(subcommand)]
-        action: RemotesAction,
     },
     /// stdio MCP server 模式 (供 agent 子處理程序設定為 MCP 工具)
     Mcp {
@@ -569,10 +528,13 @@ enum Cmd {
         #[command(subcommand)]
         action: WebAction,
     },
-    /// 跨主機配對與已配對主機管理
-    Xhost {
+    /// 配對與管理其他主機 (預設列出已配對的主機)
+    Hosts {
         #[command(subcommand)]
-        action: XhostAction,
+        action: Option<HostsAction>,
+        /// 以 JSON 輸出已配對的主機
+        #[arg(long)]
+        json: bool,
     },
     /// 執行跨語言低雜訊建置、型別與測試檢查 (Rust / Node / Vite / .NET Core / Python / Godot)
     Check {
@@ -637,25 +599,25 @@ pub(crate) enum WebAction {
 }
 
 #[derive(Subcommand)]
-pub(crate) enum XhostAction {
+pub(crate) enum HostsAction {
+    /// 列出已配對的主機
+    List,
     /// 顯示本機公鑰與已連線的 Web 裝置
     Status,
-    /// 與遠端主機配對 (在對端畫面讀取 6 位數配對碼)
+    /// 與另一台主機配對 (在對端畫面讀取 6 位數配對碼)
     Pair {
         /// 主機名稱
         host: String,
-        /// 對端位址 host:port (省略時使用 [remotes] 已儲存的位址)
+        /// 對端位址 host:port (重新配對已知主機時可省略)
         addr: Option<String>,
     },
-    /// 列出已配對的連入主機
-    Hosts,
-    /// 撤銷已配對主機並中斷其連線
-    Revoke {
+    /// 停用已配對主機：中斷連線並拒絕它，保留紀錄
+    Disable {
         /// 主機名稱
         host: String,
     },
-    /// 解除已配對主機的撤銷
-    Unrevoke {
+    /// 重新啟用已停用的主機
+    Enable {
         /// 主機名稱
         host: String,
     },
@@ -664,11 +626,11 @@ pub(crate) enum XhostAction {
         /// 主機名稱
         host: String,
     },
-    /// 變更已配對主機在本機的別名 (配對維持有效)
+    /// 變更已配對主機在本機的名稱 (配對維持有效)
     Rename {
-        /// 目前的別名
+        /// 目前的名稱
         host: String,
-        /// 新別名
+        /// 新名稱
         new_name: String,
     },
 }
@@ -802,27 +764,6 @@ fn main() -> Result<()> {
             keep_awake_flag(keep_awake, no_keep_awake),
         ),
         Cmd::RemoteInfo { json } => cmd_remote_info(json),
-        Cmd::Remotes { action } => match action {
-            RemotesAction::List { json } => cmd_remotes_list(json),
-            RemotesAction::Add {
-                name,
-                addr,
-                token,
-                token_file,
-                token_env,
-                no_auto_connect,
-                default_cwd,
-            } => cmd_remotes_add(AddArgs {
-                name,
-                addr,
-                token,
-                token_file,
-                token_env,
-                no_auto_connect,
-                default_cwd,
-            }),
-            RemotesAction::Remove { name } => cmd_remotes_remove(&name),
-        },
         Cmd::Mcp { session, socket } => ertangle_daemon::mcp::run_with_socket(session, socket),
         Cmd::Whoami { session, json } => cmd_whoami(session, json),
         Cmd::Sessions { json } => cmd_sessions(json),
@@ -997,7 +938,7 @@ fn main() -> Result<()> {
         } => cmd_export(session, tree, diff, output),
         Cmd::Skill { cmd } => cmd_skill(cmd),
         Cmd::Web { action } => cmd_web(action),
-        Cmd::Xhost { action } => cmd_xhost(action),
+        Cmd::Hosts { action, json } => cmd_hosts(action, json),
         Cmd::Check {
             cwd,
             stack,
@@ -1169,29 +1110,54 @@ mod keep_awake_cli_tests {
 }
 
 #[cfg(test)]
-mod xhost_cli_tests {
+mod hosts_cli_tests {
     use super::*;
 
-    fn parse(args: &[&str]) -> Result<XhostAction, clap::Error> {
-        let argv = ["ertangle", "xhost"].iter().chain(args);
+    fn parse(args: &[&str]) -> Result<Option<HostsAction>, clap::Error> {
+        let argv = ["ertangle", "hosts"].iter().chain(args);
         match Cli::try_parse_from(argv)?.cmd {
-            Some(Cmd::Xhost { action }) => Ok(action),
+            Some(Cmd::Hosts { action, .. }) => Ok(action),
             _ => Err(clap::Error::new(clap::error::ErrorKind::InvalidSubcommand)),
         }
     }
 
     #[test]
-    fn parses_xhost_subcommands() {
-        assert!(matches!(parse(&["status"]), Ok(XhostAction::Status)));
+    fn parses_hosts_subcommands() {
+        assert!(matches!(parse(&[]), Ok(None)));
+        assert!(matches!(parse(&["list"]), Ok(Some(HostsAction::List))));
+        assert!(matches!(parse(&["status"]), Ok(Some(HostsAction::Status))));
         assert!(matches!(
             parse(&["pair", "gpu"]),
-            Ok(XhostAction::Pair { host, addr: None }) if host == "gpu"
+            Ok(Some(HostsAction::Pair { host, addr: None })) if host == "gpu"
         ));
         assert!(matches!(
             parse(&["pair", "gpu", "10.0.0.9:7420"]),
-            Ok(XhostAction::Pair { addr: Some(a), .. }) if a == "10.0.0.9:7420"
+            Ok(Some(HostsAction::Pair { addr: Some(a), .. })) if a == "10.0.0.9:7420"
+        ));
+        assert!(matches!(
+            parse(&["disable", "gpu"]),
+            Ok(Some(HostsAction::Disable { host })) if host == "gpu"
+        ));
+        assert!(matches!(
+            parse(&["enable", "gpu"]),
+            Ok(Some(HostsAction::Enable { .. }))
+        ));
+        assert!(matches!(
+            parse(&["rename", "gpu", "render"]),
+            Ok(Some(HostsAction::Rename { new_name, .. })) if new_name == "render"
+        ));
+        assert!(matches!(
+            parse(&["forget", "gpu"]),
+            Ok(Some(HostsAction::Forget { .. }))
         ));
         assert!(parse(&["pair"]).is_err());
-        assert!(parse(&["trust"]).is_err());
+        assert!(parse(&["revoke", "gpu"]).is_err());
+    }
+
+    #[test]
+    fn legacy_commands_are_gone() {
+        for old in ["xhost", "remotes"] {
+            assert!(Cli::try_parse_from(["ertangle", old]).is_err(), "{old}");
+        }
     }
 }

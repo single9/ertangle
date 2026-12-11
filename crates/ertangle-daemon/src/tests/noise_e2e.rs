@@ -14,7 +14,7 @@ fn edit_cfg(sh: &Arc<Shared>, f: impl FnOnce(&mut Config)) {
 }
 
 fn receiver_addr(p: &XHostPair) -> String {
-    p.sender.xhost_config().remotes["gpu"].addr.clone()
+    p.sender.xhost_config().hosts["gpu"].addr.clone()
 }
 
 /// Asserts every accepted connection used `pattern` and was bound to `host`.
@@ -89,7 +89,7 @@ fn tap(upstream: String) -> (String, Arc<Mutex<Vec<u8>>>) {
 fn captured_traffic_holds_neither_the_token_nor_request_text() {
     let p = xhost_pair(None, None);
     let (addr, seen) = tap(receiver_addr(&p));
-    edit_cfg(&p.sender, |c| c.remotes.get_mut("gpu").unwrap().addr = addr);
+    edit_cfg(&p.sender, |c| c.hosts.get_mut("gpu").unwrap().addr = addr);
     send_ok(&p);
     let bytes = seen.lock().unwrap().clone();
     assert!(bytes.starts_with(b"ERTNOISE"));
@@ -111,7 +111,7 @@ fn bad_keys_and_tokens_are_refused_and_audited() {
             Box::new(|p| {
                 let wrong = secret_file("wrong.token", "wrong").display().to_string();
                 edit_cfg(&p.sender, |c| {
-                    c.remotes.get_mut("gpu").unwrap().token_file = Some(wrong)
+                    c.hosts.get_mut("gpu").unwrap().token_file = Some(wrong)
                 })
             }),
         ),
@@ -119,16 +119,15 @@ fn bad_keys_and_tokens_are_refused_and_audited() {
             "unknown_key",
             Box::new(move |p| {
                 edit_cfg(&p.receiver, |c| {
-                    c.cross_host.peers.get_mut("laptop").unwrap().public_key =
-                        Some(stranger.clone())
+                    c.hosts.get_mut("laptop").unwrap().public_key = Some(stranger.clone())
                 })
             }),
         ),
         (
-            "revoked",
+            "disabled",
             Box::new(|p| {
                 edit_cfg(&p.receiver, |c| {
-                    c.cross_host.peers.get_mut("laptop").unwrap().revoked = true
+                    c.hosts.get_mut("laptop").unwrap().enabled = false
                 })
             }),
         ),
@@ -138,7 +137,7 @@ fn bad_keys_and_tokens_are_refused_and_audited() {
             Box::new(|p| {
                 let other = public_key_of(&p.sender);
                 edit_cfg(&p.sender, |c| {
-                    c.remotes.get_mut("gpu").unwrap().public_key = Some(other)
+                    c.hosts.get_mut("gpu").unwrap().public_key = Some(other)
                 })
             }),
         ),
@@ -236,7 +235,7 @@ fn plaintext_is_always_refused() {
 fn a_host_without_a_pinned_key_is_not_paired() {
     let p = xhost_pair(None, None);
     edit_cfg(&p.sender, |c| {
-        c.remotes.get_mut("gpu").unwrap().public_key = None
+        c.hosts.get_mut("gpu").unwrap().public_key = None
     });
     let err = err_text(xsend(&p.sender, "api@gpu", "peer", None));
     assert!(err.contains("xhost pair"), "{err}");
@@ -251,11 +250,11 @@ fn pairing_pins_both_static_keys() {
     let (ok, message) = pake_submit(&env, &pair_id, &code);
     assert!(ok, "{message}");
     assert_eq!(
-        Config::load_file(&env.a_cfg).remotes["gpu"].public_key,
+        Config::load_file(&env.a_cfg).hosts["gpu"].public_key,
         Some(public_key_of(&env.b))
     );
     assert_eq!(
-        Config::load_file(&env.b_cfg).cross_host.peers["laptop"].public_key,
+        Config::load_file(&env.b_cfg).hosts["laptop"].public_key,
         Some(public_key_of(&env.a))
     );
 }
