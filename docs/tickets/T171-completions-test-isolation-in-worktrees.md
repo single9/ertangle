@@ -1,6 +1,6 @@
 # T171: tests/completions.rs fails inside agent worktrees
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: `tests/completions.rs` (and any shared test helper it uses), possibly config discovery in ertangle-daemon / Depends on: none
 

@@ -19,9 +19,16 @@ fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_ertangle")
 }
 
+/// 以乾淨環境執行受測二進位檔：不繼承 agent session 的 `ERTANGLE_*`
+/// (例如 `ERTANGLE_SESSION` 會讓 spawn 帶有 parent 而進入嚴格 agent 檢查)，
+/// cwd 也移到暫存目錄，避免讀到外層 repo 的專案設定。
 fn cmd_with_env(root: &Path, sock: &Path) -> Command {
     let mut cmd = Command::new(bin());
-    cmd.env("ERTANGLE_SOCKET", sock)
+    cmd.env_clear()
+        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
+        .current_dir(root)
+        .env("HOME", root.join("home"))
+        .env("ERTANGLE_SOCKET", sock)
         .env("XDG_RUNTIME_DIR", root.join("run"))
         .env("XDG_STATE_HOME", root.join("state"))
         .env("XDG_CONFIG_HOME", root.join("config"))
@@ -31,10 +38,27 @@ fn cmd_with_env(root: &Path, sock: &Path) -> Command {
                 "{}/crates/ertangle-adapter/tests/fake_claude.sh",
                 env!("CARGO_MANIFEST_DIR")
             ),
-        )
-        .env_remove("ERTANGLE_REMOTE")
-        .env_remove("ERTANGLE_TOKEN");
+        );
     cmd
+}
+
+/// 在帶有典型 agent session 環境變數的行程中重跑 e2e 測試，確認不會外洩到受測行程。
+#[test]
+fn e2e_ignores_inherited_agent_session_env() {
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "cli_completions_and_complete_sessions_e2e"])
+        .env("ERTANGLE_SESSION", "ses_leaked")
+        .env("ERTANGLE_SOCKET", "/nonexistent/ertangle.sock")
+        .env("ERTANGLE_BIN", "/nonexistent/ertangle")
+        .env("ERTANGLE_REMOTE", "nonexistent.invalid:1")
+        .env("ERTANGLE_TOKEN", "leaked")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{stdout}"
+    );
 }
 
 #[test]
@@ -48,7 +72,7 @@ fn cli_completions_and_complete_sessions_e2e() {
 
     // 1. `ertangle completions <zsh|bash|fish>` 輸出非空腳本並含主要子命令與旗標值。
     for shell in ["zsh", "bash", "fish"] {
-        let out = Command::new(bin())
+        let out = cmd_with_env(&root, &root.join("unused.sock"))
             .args(["completions", shell])
             .output()
             .unwrap();
