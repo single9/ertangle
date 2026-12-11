@@ -631,7 +631,6 @@ mod tests {
             req_id: id.into(),
             ok,
             message: (!ok).then(|| "nope".to_string()),
-            caps: Vec::new(),
         };
         encode_line(&f).unwrap()
     }

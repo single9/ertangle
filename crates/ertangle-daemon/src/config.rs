@@ -461,10 +461,10 @@ impl CrossHostPeerCfg {
     }
 }
 
-/// Cross-host collaboration settings (`[cross_host]`, T151). Global config only.
+/// Cross-host collaboration settings (`[cross_host]`). Global config only.
 ///
-/// Both tables default to empty, which means "deny": no project may be addressed on, or receive
-/// from, another host until the user lists it explicitly.
+/// Only hosts paired with this machine (`peers`) may send requests; the receiving user is asked
+/// when a project name is ambiguous.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct CrossHostCfg {
@@ -2584,18 +2584,6 @@ fn edit_string_array(table: &mut toml::Table, key: &str, f: impl FnOnce(&mut Vec
 #[cfg(test)]
 mod tests {
     #[test]
-    fn require_encryption_defaults_to_true() {
-        let parse = |text: &str| {
-            toml::from_str::<super::Config>(text)
-                .map(|c| c.remote.require_encryption)
-                .map_err(|e| e.to_string())
-        };
-        assert_eq!(parse(""), Ok(true));
-        assert_eq!(parse("[remote]\n"), Ok(true));
-        assert_eq!(parse("[remote]\nrequire_encryption = false\n"), Ok(false));
-    }
-
-    #[test]
     fn repo_local_file_prefers_new_then_legacy() {
         let d = ertangle_test_support::temp_dir("repocfg");
         std::fs::create_dir_all(d.join(".termade")).unwrap();
@@ -3195,19 +3183,20 @@ session_usd = 1.5
         let path = dir.join("config.toml");
         std::fs::write(
             &path,
-            "[cross_host.peers.laptop]\ntoken = \"tok_laptop\"\n\
-             [cross_host.peers.desktop]\ntoken = \"tok_desktop\"\n",
+            format!(
+                "[cross_host.peers.laptop]\ntoken_file = \"{d}/laptop.token\"\n\
+                 [cross_host.peers.desktop]\ntoken_file = \"{d}/desktop.token\"\n",
+                d = dir.display()
+            ),
         )
         .unwrap();
+        std::fs::write(dir.join("laptop.token"), "tok_laptop\n").unwrap();
         let cfg = Config::load_file(&path);
         assert_eq!(
             cfg.cross_host.peers["laptop"].resolve_token().as_deref(),
             Some("tok_laptop")
         );
         assert!(!cfg.cross_host.peers["laptop"].revoked);
-        // Peers saved before T164 stay relay-only, while new pairings default to full control.
-        assert!(!cfg.cross_host.peers["laptop"].full_control);
-        assert!(cfg.cross_host.pair_full_control());
 
         assert!(Config::set_cross_host_peer_revoked(&path, "laptop", true).unwrap());
         assert!(!Config::set_cross_host_peer_revoked(&path, "missing", true).unwrap());
@@ -4337,40 +4326,6 @@ rule = [true]
         let dir = Config::themes_dir().expect("config dir should be available");
         assert_eq!(dir.file_name().and_then(|s| s.to_str()), Some("themes"));
         assert_eq!(dir.parent(), Some(crate::config_dir().as_path()));
-    }
-
-    #[test]
-    fn cross_host_edits_persist_and_preserve_other_tables() {
-        let dir = ertangle_test_support::temp_dir("xhostcfg");
-        let path = dir.join("config.toml");
-        std::fs::write(
-            &path,
-            "[tui]\nlayout = \"tabs\"\n[cross_host]\nallow_spawn = false\nallow_projects = [\"/srv/api\"]\nmax_spawn_permission = \"auto\"\n[remotes.gpu]\naddr = \"gpu:7420\"\n",
-        )
-        .unwrap();
-
-        Config::set_cross_host_allow_spawn(&path, true).unwrap();
-        Config::cross_host_allow_project(&path, "/srv/web/").unwrap();
-        Config::cross_host_allow_project(&path, "/srv/web").unwrap();
-        Config::cross_host_deny_project(&path, "/srv/api").unwrap();
-        Config::set_cross_host_max_spawn_permission(&path, PermissionPolicy::Ask).unwrap();
-
-        let cfg = Config::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert!(cfg.cross_host.allow_spawn);
-        assert_eq!(cfg.cross_host.allow_projects, vec!["/srv/web/"]);
-        assert_eq!(
-            cfg.cross_host.max_spawn_permission,
-            Some(PermissionPolicy::Ask)
-        );
-        // Unrelated tables survive the read-modify-write.
-        assert_eq!(cfg.tui.layout.as_deref(), Some("tabs"));
-        assert!(cfg.remotes.contains_key("gpu"));
-
-        // `bypass` is never a valid cap.
-        assert!(
-            Config::set_cross_host_max_spawn_permission(&path, PermissionPolicy::Bypass).is_err()
-        );
-        assert!(Config::cross_host_allow_project(&path, "  ").is_err());
     }
 
     #[test]

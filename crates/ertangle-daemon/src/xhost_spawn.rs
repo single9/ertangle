@@ -1522,93 +1522,32 @@ mod tests {
 
     #[test]
     fn a_peer_cannot_pass_cli_args_or_borrow_a_local_directory() {
-        let request: SpawnRequest = serde_json::from_value(serde_json::json!({
+        let mut spawn: SpawnRequest = serde_json::from_value(serde_json::json!({
             "args": ["--dangerously-skip-permissions"],
             "inherit_from": "ses_local",
         }))
         .unwrap();
-        for full_control in [false, true] {
-            let mut spawn = request.clone();
-            sanitize_peer_spawn(&mut spawn, full_control);
-            assert_eq!(spawn.inherit_from, None);
-            assert_eq!(spawn.args.is_empty(), !full_control);
-        }
-    }
-    use ertangle_core::PermissionPolicy;
-
-    #[test]
-    fn reception_policy_needs_consent_and_caps_permission() {
-        let mut cfg = CrossHostCfg::default();
-        // Paired host, default deny: consent required, cap is the default (`auto`).
-        assert_eq!(
-            reception_policy(&cfg, "/srv/api", None, false),
-            Ok((PermissionPolicy::Auto, true))
-        );
-
-        cfg.allow_spawn = true;
-        // Allowlist still empty: consent required.
-        assert_eq!(
-            reception_policy(&cfg, "/srv/api", None, false),
-            Ok((PermissionPolicy::Auto, true))
-        );
-
-        cfg.allow_projects = vec!["/srv/api".into()];
-        // Paired + opted in + allowlisted: no prompt.
-        assert_eq!(
-            reception_policy(&cfg, "/srv/api", Some(PermissionPolicy::Auto), false),
-            Ok((PermissionPolicy::Auto, false))
-        );
-        assert_eq!(
-            reception_policy(&cfg, "/srv/api", Some(PermissionPolicy::Bypass), false)
-                .unwrap_err()
-                .0,
-            "bypass_forbidden"
-        );
-
-        cfg.max_spawn_permission = Some(PermissionPolicy::Ask);
-        assert_eq!(
-            reception_policy(&cfg, "/srv/api", Some(PermissionPolicy::Auto), false),
-            Ok((PermissionPolicy::Ask, false))
-        );
-        assert_eq!(
-            reception_policy(&cfg, "/srv/api", None, false),
-            Ok((PermissionPolicy::Ask, false))
-        );
-        // A non-allowlisted project always needs consent, even when spawning is enabled.
-        assert_eq!(
-            reception_policy(&cfg, "/srv/other", None, false),
-            Ok((PermissionPolicy::Ask, true))
-        );
+        sanitize_peer_spawn(&mut spawn);
+        assert_eq!(spawn.inherit_from, None);
+        assert!(spawn.args.is_empty());
     }
 
     #[test]
-    fn reception_policy_never_asks_a_full_control_peer_but_still_caps() {
-        let cfg = CrossHostCfg {
-            max_spawn_permission: Some(PermissionPolicy::Ask),
-            ..Default::default()
-        };
-        assert_eq!(
-            reception_policy(&cfg, "/srv/api", Some(PermissionPolicy::Auto), true),
-            Ok((PermissionPolicy::Ask, false))
-        );
-        assert_eq!(
-            reception_policy(&cfg, "/srv/api", Some(PermissionPolicy::Bypass), true)
-                .unwrap_err()
-                .0,
-            "bypass_forbidden"
-        );
+    fn remote_spawn_permission_is_capped_at_the_ceiling() {
+        let max = CrossHostCfg::MAX_SPAWN_PERMISSION;
+        assert_eq!(capped_permission(None), max);
+        assert_eq!(capped_permission(Some(PermissionPolicy::Ask)), PermissionPolicy::Ask);
+        assert_eq!(capped_permission(Some(PermissionPolicy::Auto)), PermissionPolicy::Auto);
+        // `bypass` never reaches the cap: the handler refuses it first.
+        assert_ne!(capped_permission(Some(PermissionPolicy::Bypass)), PermissionPolicy::Bypass);
     }
 
     #[test]
-    fn pair_codes_are_six_digits_and_compare_in_constant_time() {
+    fn pair_codes_are_six_digits() {
         for _ in 0..64 {
             let code = generate_pair_code();
             assert_eq!(code.len(), 6, "{code}");
             assert!(code.chars().all(|c| c.is_ascii_digit()), "{code}");
         }
-        assert!(ct_eq("123456", "123456"));
-        assert!(!ct_eq("123456", "123457"));
-        assert!(!ct_eq("123456", "12345"));
-        assert!(!ct_eq("", "0"));
     }
 }
