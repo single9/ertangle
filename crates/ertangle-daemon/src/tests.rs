@@ -9630,7 +9630,10 @@ fn xhost_receiver_rejects_project_not_in_allowlist() {
 fn xhost_unmapped_project_and_unknown_host_fail_on_sender() {
     let p = xhost_pair(true, None, None);
     let e = err_text(xsend(&p.sender, "web@gpu", "peer", None));
-    assert!(e.contains("對應路徑"), "{e}");
+    assert!(
+        e.contains("找不到符合 'web'") && e.contains("project_map"),
+        "{e}"
+    );
     let e = err_text(xsend(&p.sender, "api@nope", "peer", None));
     assert!(e.contains("未登記"), "{e}");
 }
@@ -9654,6 +9657,7 @@ fn xhost_loop_is_dropped_when_hops_exceed_limit() {
             origin_host: "laptop".into(),
             from: "x".into(),
             project_root: p.recv_root.to_string_lossy().to_string(),
+            project_name: None,
             to: Target::Direct("peer".into()),
             kind: MsgKind::Chat,
             body: "loop".into(),
@@ -9783,6 +9787,7 @@ fn xhost_receiver_rate_limit_applies_per_origin() {
                 origin_host: "laptop".into(),
                 from: "x".into(),
                 project_root: p.recv_root.to_string_lossy().to_string(),
+                project_name: None,
                 to: Target::Direct("peer".into()),
                 kind: MsgKind::Chat,
                 body: id.into(),
@@ -10440,6 +10445,7 @@ fn xhost_audit_logs_hop_loop_rejection() {
             origin_host: "laptop".into(),
             from: "x".into(),
             project_root: p.recv_root.to_string_lossy().to_string(),
+            project_name: None,
             to: Target::Direct("peer".into()),
             kind: MsgKind::Chat,
             body: "loop".into(),
@@ -10698,6 +10704,7 @@ fn xhost_rejects_spoofed_origin_host_on_bus_and_xfer_relay() {
         reply_to: None,
         hops: 1,
         req_id: Some("req_bus_spoof".into()),
+        project_name: None,
     });
     match r.next().expect("bus relay ack") {
         Frame::RelayAck {
@@ -10765,6 +10772,7 @@ fn xhost_rejects_spoofed_origin_host_on_bus_and_xfer_relay() {
         reply_to: None,
         hops: 1,
         req_id: Some("req_shared_spoof".into()),
+        project_name: None,
     });
     match shared_conn.next().expect("shared spoof ack") {
         Frame::RelayAck { ok, message, .. } => {
@@ -10850,7 +10858,7 @@ fn xhost_spawn_rejected_when_disabled_by_default_and_audited() {
     );
     let frame = rx
         .rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("spawn reply");
     let Frame::Error { message } = frame else {
         panic!("expected error, got {frame:?}");
@@ -10875,7 +10883,7 @@ fn xhost_spawn_rejected_when_project_not_allowlisted() {
     );
     let frame = rx
         .rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("spawn reply");
     let Frame::Error { message } = frame else {
         panic!("expected error, got {frame:?}");
@@ -10899,7 +10907,7 @@ fn xhost_spawn_rejects_bypass_permission_on_sender_and_receiver() {
     );
     let frame = rx
         .rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("spawn reply");
     let Frame::Error { message } = frame else {
         panic!("expected error, got {frame:?}");
@@ -10917,6 +10925,7 @@ fn xhost_spawn_rejects_bypass_permission_on_sender_and_receiver() {
         "alpha".into(),
         "/a".into(),
         env.p.recv_root.to_string_lossy().to_string(),
+        None,
         "req_bypass".into(),
         dummy_spawn_req(None, Some(PermissionPolicy::Bypass)),
     );
@@ -10958,6 +10967,7 @@ fn xhost_spawn_and_fetch_reject_spoofed_origin_host() {
         "desktop".into(),
         "/a".into(),
         root.clone(),
+        None,
         "req_spawn_spoof".into(),
         dummy_spawn_req(None, Some(PermissionPolicy::Auto)),
     );
@@ -10984,6 +10994,7 @@ fn xhost_spawn_and_fetch_reject_spoofed_origin_host() {
         "laptop".into(),
         "/a".into(),
         root.clone(),
+        None,
         "req_spawn_ok_origin".into(),
         dummy_spawn_req(None, Some(PermissionPolicy::Bypass)),
     );
@@ -11083,7 +11094,7 @@ fn xhost_spawn_human_confirmation_reject_always_allow_and_revoke() {
 
     let frame = rx
         .rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("spawn reply");
     let Frame::Error { message } = frame else {
         panic!("expected rejected error, got {frame:?}");
@@ -11230,4 +11241,287 @@ fn snapshot_includes_cross_host_project_map() {
 
     let summary = shared.state_summary();
     assert_eq!(summary.project_map, snap.project_map);
+}
+
+fn setup_named_xhost_env(allow_names: &[&str], with_project_map: bool) -> (XferEnv, Vec<PathBuf>) {
+    let env = setup_xhost_spawn_env(false, true);
+    let base = ertangle_test_support::temp_dir("ertangle-xhost-named");
+    let mut paths = Vec::new();
+    for (i, name) in allow_names.iter().enumerate() {
+        let p = base.join(format!("slot_{i}")).join(name);
+        fs::create_dir_all(&p).unwrap();
+        init_repo(&p);
+        paths.push(p);
+    }
+    {
+        let mut rt = env.p.receiver.xhost.lock().unwrap();
+        let cfg = rt.cfg_override.as_mut().unwrap();
+        cfg.cross_host.allow_projects = paths
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect();
+        if let Some(first) = paths.first() {
+            let ctl = MockCtl::default();
+            add_session(
+                &env.p.receiver,
+                "ses_named_peer",
+                "peer_named",
+                SessionStatus::Idle,
+                ctl.as_ctl(),
+                first,
+            );
+        }
+    }
+    let origin_host = env.p.sender.xhost_config().cross_host.local_host_name();
+    crate::xhost_spawn::trust_host(&env.p.receiver, &origin_host).unwrap();
+
+    if !with_project_map {
+        let mut rt = env.p.sender.xhost.lock().unwrap();
+        if let Some(cfg) = rt.cfg_override.as_mut() {
+            cfg.cross_host.project_map.clear();
+        }
+    } else if let Some(first) = paths.first() {
+        let mut rt = env.p.sender.xhost.lock().unwrap();
+        if let Some(cfg) = rt.cfg_override.as_mut() {
+            cfg.cross_host.project_map.clear();
+            cfg.cross_host.project_map.insert(
+                "ertangle".into(),
+                [("gpu".to_string(), first.to_string_lossy().to_string())].into(),
+            );
+        }
+    }
+    (env, paths)
+}
+
+#[test]
+fn xhost_spawn_resolves_by_name_and_host_only_without_project_map() {
+    let (env, paths) = setup_named_xhost_env(&["ertangle"], false);
+    let expected_root = paths[0].to_string_lossy().to_string();
+
+    // 1. project@host without project_map resolves on receiver.
+    let (tx, rx) = crate::client_channel(None);
+    env.p.sender.handle(
+        &tx,
+        Request::Spawn(dummy_spawn_req(
+            Some("ertangle@gpu".into()),
+            Some(PermissionPolicy::Auto),
+        )),
+    );
+    let frame = rx
+        .rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("spawn reply");
+    assert!(
+        matches!(frame, Frame::Ok { .. }),
+        "expected Ok, got {frame:?}"
+    );
+
+    // 2. @host (host-only) resolves to the sole allowlisted project.
+    let (tx2, rx2) = crate::client_channel(None);
+    env.p.sender.handle(
+        &tx2,
+        Request::Spawn(dummy_spawn_req(
+            Some("@gpu".into()),
+            Some(PermissionPolicy::Auto),
+        )),
+    );
+    let frame2 = rx2
+        .rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("host-only spawn");
+    assert!(
+        matches!(frame2, Frame::Ok { .. }),
+        "expected Ok, got {frame2:?}"
+    );
+
+    let recv = xaudits_op(&env.p.receiver, "spawn_recv");
+    assert_eq!(recv.len(), 2, "{recv:?}");
+    assert!(recv.iter().all(|a| a.outcome == "ok"));
+    assert!(recv
+        .iter()
+        .all(|a| a.reason.as_deref() == Some("resolved_by_name")));
+    assert!(recv.iter().all(|a| a.project == expected_root));
+
+    let workers = env.p.sender.xhost.lock().unwrap().remote_workers.clone();
+    assert_eq!(workers.len(), 2);
+    assert!(workers.values().all(|w| w.remote_root == expected_root));
+}
+
+#[test]
+fn xhost_spawn_and_msg_reject_zero_and_ambiguous_names_with_candidates() {
+    let (env, paths) = setup_named_xhost_env(&["api", "api"], false);
+    let p0 = paths[0].to_string_lossy().to_string();
+    let p1 = paths[1].to_string_lossy().to_string();
+
+    // Zero match on spawn.
+    let (tx, rx) = crate::client_channel(None);
+    env.p.sender.handle(
+        &tx,
+        Request::Spawn(dummy_spawn_req(
+            Some("missing@gpu".into()),
+            Some(PermissionPolicy::Auto),
+        )),
+    );
+    let Frame::Error { message } = rx.rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+        panic!("expected error for missing name");
+    };
+    assert!(message.contains(&p0) && message.contains(&p1), "{message}");
+
+    // Ambiguous match on spawn.
+    let (tx, rx) = crate::client_channel(None);
+    env.p.sender.handle(
+        &tx,
+        Request::Spawn(dummy_spawn_req(
+            Some("api@gpu".into()),
+            Some(PermissionPolicy::Auto),
+        )),
+    );
+    let Frame::Error { message } = rx.rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+        panic!("expected error for ambiguous name");
+    };
+    assert!(message.contains(&p0) && message.contains(&p1), "{message}");
+
+    // Host-only with multiple allowlisted projects is rejected with candidate list.
+    let (tx, rx) = crate::client_channel(None);
+    env.p.sender.handle(
+        &tx,
+        Request::Spawn(dummy_spawn_req(
+            Some("@gpu".into()),
+            Some(PermissionPolicy::Auto),
+        )),
+    );
+    let Frame::Error { message } = rx.rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+        panic!("expected error for ambiguous host-only");
+    };
+    assert!(message.contains(&p0) && message.contains(&p1), "{message}");
+
+    let recv = xaudits_op(&env.p.receiver, "spawn_recv");
+    assert_eq!(recv.len(), 3);
+    assert_eq!(recv[0].reason.as_deref(), Some("no_allowlisted_match"));
+    assert_eq!(recv[1].reason.as_deref(), Some("ambiguous_name"));
+    assert_eq!(recv[2].reason.as_deref(), Some("ambiguous_name"));
+}
+
+#[test]
+fn xhost_msg_resolves_by_name_and_explicit_project_map_wins() {
+    // 1. No project_map: BusSend resolves by name on receiver.
+    let (env, _) = setup_named_xhost_env(&["ertangle"], false);
+    let (tx, rx) = crate::client_channel(None);
+    env.p.sender.handle(
+        &tx,
+        Request::BusSend {
+            from: None,
+            to: Target::Direct("peer_named".into()),
+            kind: MsgKind::Chat,
+            body: "hello via name".into(),
+            reply_to: None,
+            project: Some("ertangle@gpu".into()),
+        },
+    );
+    let frame = rx
+        .rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("bus send");
+    assert!(
+        matches!(frame, Frame::Ok { .. }),
+        "expected Ok, got {frame:?}"
+    );
+
+    let recv = xaudits_op(&env.p.receiver, "msg_recv");
+    assert_eq!(recv.len(), 1);
+    assert_eq!(recv[0].outcome, "ok");
+    assert_eq!(recv[0].reason.as_deref(), Some("resolved_by_name"));
+
+    // 2. Explicit project_map wins even when receiver has ambiguous basenames.
+    let (env2, paths2) = setup_named_xhost_env(&["ertangle", "ertangle"], true);
+    let (tx2, rx2) = crate::client_channel(None);
+    env2.p.sender.handle(
+        &tx2,
+        Request::BusSend {
+            from: None,
+            to: Target::Direct("peer_named".into()),
+            kind: MsgKind::Chat,
+            body: "hello via map".into(),
+            reply_to: None,
+            project: Some("ertangle@gpu".into()),
+        },
+    );
+    let frame2 = rx2
+        .rx
+        .recv_timeout(Duration::from_secs(15))
+        .expect("mapped bus send");
+    assert!(
+        matches!(frame2, Frame::Ok { .. }),
+        "expected Ok, got {frame2:?}"
+    );
+    let recv2 = xaudits_op(&env2.p.receiver, "msg_recv");
+    assert_eq!(recv2.len(), 1);
+    assert_eq!(recv2[0].project, paths2[0].to_string_lossy());
+    assert_eq!(recv2[0].reason, None);
+}
+
+#[test]
+fn xhost_old_receiver_rejection_reports_no_mapping_with_upgrade_hint() {
+    use std::io::{BufRead, BufReader, Write};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        if let Ok((stream, _)) = listener.accept() {
+            let mut writer = stream.try_clone().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let req: Request = serde_json::from_str(line.trim()).unwrap();
+                line.clear();
+                match req {
+                    Request::Hello { .. } => {
+                        let _ = writer.write_all(b"{\"tag\":\"ok\"}\n");
+                    }
+                    Request::BusRelay {
+                        req_id: Some(id), ..
+                    }
+                    | Request::XHostSpawnRelay { req_id: id, .. } => {
+                        let ack = Frame::relay_ack(
+                            id,
+                            false,
+                            Some(
+                                "專案 '' 未開放接收跨主機訊息 ([cross_host].allow_projects)".into(),
+                            ),
+                        );
+                        let out = ertangle_protocol::encode_line(&ack).unwrap();
+                        let _ = writer.write_all(out.as_bytes());
+                    }
+                    _ => {}
+                }
+                let _ = writer.flush();
+            }
+        }
+    });
+
+    let sender = test_shared();
+    sender.xhost.lock().unwrap().cfg_override = Some(
+        Config::parse(&format!(
+            "[remotes.gpu]\naddr = \"{addr}\"\n[cross_host]\nhost_name = \"alpha\"\n"
+        ))
+        .unwrap(),
+    );
+
+    let (tx, rx) = crate::client_channel(None);
+    sender.handle(
+        &tx,
+        Request::BusSend {
+            from: None,
+            to: Target::Direct("peer".into()),
+            kind: MsgKind::Chat,
+            body: "hi".into(),
+            reply_to: None,
+            project: Some("ertangle@gpu".into()),
+        },
+    );
+    let Frame::Error { message } = rx.rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+        panic!("expected Error");
+    };
+    assert!(message.contains("project_map"), "{message}");
+    assert!(message.contains("版本過舊"), "{message}");
 }

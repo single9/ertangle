@@ -32,8 +32,27 @@ pub struct CrossAddr {
 pub enum XHostError {
     Malformed(String),
     UnknownHost(String),
-    NoMapping { project: String, host: String },
+    NoMapping {
+        project: String,
+        host: String,
+    },
     NotAllowlisted(String),
+    NoAllowlistedMatch {
+        name: String,
+        candidates: Vec<String>,
+    },
+    AmbiguousProjectName {
+        name: String,
+        candidates: Vec<String>,
+    },
+}
+
+fn format_allowlist_candidates(candidates: &[String]) -> String {
+    candidates
+        .iter()
+        .map(|p| format!("{} ({})", basename(p), norm(p)))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl std::fmt::Display for XHostError {
@@ -56,7 +75,7 @@ impl std::fmt::Display for XHostError {
                 f,
                 "{}",
                 tr!(
-                    "專案 '{p}' 未設定主機 '{h}' 的對應路徑 ([cross_host.project_map])",
+                    "專案 '{p}' 未設定主機 '{h}' 的對應路徑 (請於發送端 config.toml 設定 [cross_host.project_map]，或於接收端將專案加入 [cross_host].allow_projects)",
                     p = project,
                     h = host
                 )
@@ -65,10 +84,53 @@ impl std::fmt::Display for XHostError {
                 f,
                 "{}",
                 tr!(
-                    "專案 '{p}' 未開放接收跨主機訊息 ([cross_host].allow_projects)",
+                    "專案 '{p}' 未開放接收跨主機訊息 (請於接收端 config.toml 設定 [cross_host].allow_projects)",
                     p = p
                 )
             ),
+            Self::NoAllowlistedMatch { name, candidates } => {
+                if candidates.is_empty() {
+                    write!(
+                        f,
+                        "{}",
+                        tr!("接收端未開放任何專案，請於接收端 config.toml 設定 [cross_host].allow_projects")
+                    )
+                } else {
+                    let list = format_allowlist_candidates(candidates);
+                    write!(
+                        f,
+                        "{}",
+                        tr!(
+                            "接收端找不到符合 '{name}' 的開放專案；已開放專案：{list}。請指定上述專案名稱，或於發送端 config.toml 設定 [cross_host.project_map]",
+                            name = name,
+                            list = list
+                        )
+                    )
+                }
+            }
+            Self::AmbiguousProjectName { name, candidates } => {
+                let list = format_allowlist_candidates(candidates);
+                if name.is_empty() {
+                    write!(
+                        f,
+                        "{}",
+                        tr!(
+                            "未指定專案名稱，且接收端開放了多個專案：{list}。請改用 project@host 指定專案，或於發送端 config.toml 設定 [cross_host.project_map]",
+                            list = list
+                        )
+                    )
+                } else {
+                    write!(
+                        f,
+                        "{}",
+                        tr!(
+                            "專案名稱 '{name}' 在接收端對應到多個開放專案：{list}。請於發送端 config.toml 的 [cross_host.project_map] 設定明確路徑",
+                            name = name,
+                            list = list
+                        )
+                    )
+                }
+            }
         }
     }
 }
@@ -102,7 +164,7 @@ pub fn parse_cross_addr(
     }))
 }
 
-fn norm(p: &str) -> &str {
+pub(crate) fn norm(p: &str) -> &str {
     let t = p.trim_end_matches('/');
     if t.is_empty() {
         p
@@ -111,7 +173,7 @@ fn norm(p: &str) -> &str {
     }
 }
 
-fn basename(p: &str) -> &str {
+pub(crate) fn basename(p: &str) -> &str {
     norm(p).rsplit('/').next().unwrap_or(p)
 }
 
@@ -128,6 +190,47 @@ impl CrossHostCfg {
             Ok(())
         } else {
             Err(XHostError::NotAllowlisted(project_root.to_string()))
+        }
+    }
+
+    /// Receive side: resolves an unresolved project name (or empty string for `@host`) against
+    /// `allow_projects` by unique basename match. Never widens beyond `allow_projects`.
+    pub fn resolve_by_name(&self, name: &str) -> Result<String, XHostError> {
+        let candidates: Vec<String> = self
+            .allow_projects
+            .iter()
+            .map(|p| norm(p).to_string())
+            .collect();
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return match candidates.len() {
+                0 => Err(XHostError::NoAllowlistedMatch {
+                    name: String::new(),
+                    candidates,
+                }),
+                1 => Ok(candidates.into_iter().next().unwrap_or_default()),
+                _ => Err(XHostError::AmbiguousProjectName {
+                    name: String::new(),
+                    candidates,
+                }),
+            };
+        }
+        let target = basename(trimmed);
+        let matches: Vec<String> = candidates
+            .iter()
+            .filter(|p| basename(p) == target)
+            .cloned()
+            .collect();
+        match matches.len() {
+            1 => Ok(matches.into_iter().next().unwrap_or_default()),
+            0 => Err(XHostError::NoAllowlistedMatch {
+                name: target.to_string(),
+                candidates,
+            }),
+            _ => Err(XHostError::AmbiguousProjectName {
+                name: target.to_string(),
+                candidates: matches,
+            }),
         }
     }
 
@@ -328,6 +431,7 @@ pub(crate) struct RelayMsg {
     pub(crate) origin_host: String,
     pub(crate) from: String,
     pub(crate) project_root: String,
+    pub(crate) project_name: Option<String>,
     pub(crate) to: Target,
     pub(crate) kind: MsgKind,
     pub(crate) body: String,
@@ -336,6 +440,34 @@ pub(crate) struct RelayMsg {
     pub(crate) hops: u32,
     /// Present on multiplexed connections: answer with `Frame::RelayAck` carrying this id.
     pub(crate) req_id: Option<String>,
+}
+
+/// Detects an old receiver that rejected an empty `project_root` because it does not understand `project_name`.
+pub(crate) fn is_old_receiver_rejection(err: &str) -> bool {
+    err.contains("''") && err.contains("allow_projects")
+}
+
+/// Resolves the target project root on the receiver: explicit `project_root` passes through to
+/// `check_receive`; an empty `project_root` with `project_name` resolves against `allow_projects`.
+pub(crate) fn resolve_receive_project(
+    cfg: &CrossHostCfg,
+    project_root: &str,
+    project_name: Option<&str>,
+) -> std::result::Result<(String, Option<&'static str>), (&'static str, String)> {
+    if !project_root.is_empty() {
+        return Ok((project_root.to_string(), None));
+    }
+    let Some(name) = project_name else {
+        return Ok((String::new(), None));
+    };
+    match cfg.resolve_by_name(name) {
+        Ok(resolved) => Ok((resolved, Some("resolved_by_name"))),
+        Err(e @ XHostError::NoAllowlistedMatch { .. }) => {
+            Err(("no_allowlisted_match", e.to_string()))
+        }
+        Err(e @ XHostError::AmbiguousProjectName { .. }) => Err(("ambiguous_name", e.to_string())),
+        Err(e) => Err(("allowlist", e.to_string())),
+    }
 }
 
 /// Synthetic message delivered to a waiter whose cross-host ask was failed by a disconnect.
@@ -453,9 +585,13 @@ impl Shared {
                 tr!("跨主機不支援廣播，請指定收件者或頻道"),
             ));
         }
-        let remote_root = cfg
-            .resolve_cross_project(&addr)
-            .map_err(|e| reject("no_mapping", e.to_string()))?;
+        let (remote_root, project_name) = match cfg.resolve_cross_project(&addr) {
+            Ok(root) => (root, None),
+            Err(XHostError::NoMapping { .. }) => {
+                (String::new(), Some(basename(&addr.project).to_string()))
+            }
+            Err(e) => return Err(reject("unknown_host", e.to_string())),
+        };
         let remote = cfg
             .remotes
             .get(&addr.host)
@@ -524,6 +660,7 @@ impl Shared {
             body.len() as u64,
             crate::xfer_codec::sha256_hex(body.as_bytes()),
         );
+        let has_project_name = project_name.is_some();
         let sent = conn.request(move |req_id| Request::BusRelay {
             origin_host,
             from: from_label,
@@ -535,6 +672,7 @@ impl Shared {
             reply_to,
             hops,
             req_id: Some(req_id),
+            project_name,
         });
         let mut entry = audit_entry("msg_send", "ok", who.0, who.1, who.2);
         entry.size = Some(audit_body.0);
@@ -542,10 +680,22 @@ impl Shared {
         entry.id = Some(id.clone());
         if let Err(e) = sent {
             lock(&self.xhost).pending_asks.remove(&id);
+            let err_msg = if has_project_name && is_old_receiver_rejection(&e) {
+                let base = XHostError::NoMapping {
+                    project: addr.project.clone(),
+                    host: addr.host.clone(),
+                };
+                format!(
+                    "{base} ({})",
+                    tr!("遠端主機版本過舊，不支援自動解析專案名稱，請升級遠端 ertangle 或於發送端設定 [cross_host.project_map]")
+                )
+            } else {
+                e
+            };
             entry.outcome = "failed".into();
-            entry.reason = Some(clip_reason(&e));
+            entry.reason = Some(clip_reason(&err_msg));
             self.audit(entry);
-            return Err(e);
+            return Err(err_msg);
         }
         self.audit(entry);
         Ok((id, tr!("已轉送至主機 {h}", h = addr.host)))
@@ -641,10 +791,19 @@ impl Shared {
             m.body.len() as u64,
             crate::xfer_codec::sha256_hex(m.body.as_bytes()),
         );
+        let mut resolved_project = m.project_root.clone();
+        let mut resolve_reason: Option<&'static str> = None;
         let result = (|| -> std::result::Result<MsgId, (&'static str, String)> {
             verify_relay_origin(&cfg.cross_host, peer_host.as_deref(), &m.origin_host)?;
+            let (project_root, res_reason) = resolve_receive_project(
+                &cfg.cross_host,
+                &m.project_root,
+                m.project_name.as_deref(),
+            )?;
+            resolved_project = project_root.clone();
+            resolve_reason = res_reason;
             cfg.cross_host
-                .check_receive(&m.project_root)
+                .check_receive(&project_root)
                 .map_err(|e| ("allowlist", e.to_string()))?;
             if m.hops > cfg.cross_host.max_hops() {
                 return Err((
@@ -678,7 +837,7 @@ impl Shared {
                     m.kind,
                     m.body.clone(),
                     m.reply_to,
-                    Some(m.project_root.clone()),
+                    Some(project_root),
                     Some(m.id.clone()),
                 )
                 .map_err(|e| ("delivery", e))?;
@@ -691,10 +850,11 @@ impl Shared {
             }
             Ok(id)
         })();
-        let mut entry = audit_entry("msg_recv", "ok", &m.origin_host, &m.project_root, &target);
+        let mut entry = audit_entry("msg_recv", "ok", &m.origin_host, &resolved_project, &target);
         entry.size = Some(size);
         entry.sha256 = Some(hash);
         entry.id = Some(m.id.clone());
+        entry.reason = resolve_reason.map(str::to_string);
         let result = result.map_err(|(code, msg)| {
             entry.outcome = "rejected".into();
             entry.reason = Some(code.to_string());
@@ -883,5 +1043,81 @@ mod tests {
     fn root_commit_hash_none_outside_repo() {
         let d = ertangle_test_support::temp_dir("ertangle-xhost-norepo");
         assert_eq!(root_commit_hash(&d.join("missing")), None);
+    }
+
+    #[test]
+    fn resolve_by_name_matches_unique_basename_and_handles_host_only() {
+        let cfg = Config::parse("[cross_host]\nallow_projects = [\"/srv/work/ertangle/\"]\n")
+            .unwrap()
+            .cross_host;
+        assert_eq!(
+            cfg.resolve_by_name("ertangle").as_deref(),
+            Ok("/srv/work/ertangle")
+        );
+        assert_eq!(
+            cfg.resolve_by_name("/local/path/ertangle/").as_deref(),
+            Ok("/srv/work/ertangle")
+        );
+        assert_eq!(cfg.resolve_by_name("").as_deref(), Ok("/srv/work/ertangle"));
+
+        let err = cfg.resolve_by_name("other").unwrap_err();
+        assert!(
+            matches!(err, XHostError::NoAllowlistedMatch { .. }),
+            "{err:?}"
+        );
+        let msg = err.to_string();
+        assert!(msg.contains("ertangle (/srv/work/ertangle)"), "{msg}");
+    }
+
+    #[test]
+    fn resolve_by_name_rejects_empty_and_ambiguous_allowlist() {
+        let empty = CrossHostCfg::default();
+        assert!(matches!(
+            empty.resolve_by_name("ertangle"),
+            Err(XHostError::NoAllowlistedMatch { ref candidates, .. }) if candidates.is_empty()
+        ));
+        assert!(matches!(
+            empty.resolve_by_name(""),
+            Err(XHostError::NoAllowlistedMatch { ref candidates, .. }) if candidates.is_empty()
+        ));
+
+        let multi = Config::parse(
+            "[cross_host]\nallow_projects = [\"/srv/a/api\", \"/srv/b/api\", \"/srv/web\"]\n",
+        )
+        .unwrap()
+        .cross_host;
+        assert_eq!(multi.resolve_by_name("web").as_deref(), Ok("/srv/web"));
+
+        let ambig = multi.resolve_by_name("api").unwrap_err();
+        assert!(
+            matches!(ambig, XHostError::AmbiguousProjectName { .. }),
+            "{ambig:?}"
+        );
+        let ambig_msg = ambig.to_string();
+        assert!(
+            ambig_msg.contains("/srv/a/api") && ambig_msg.contains("/srv/b/api"),
+            "{ambig_msg}"
+        );
+
+        let host_only = multi.resolve_by_name("").unwrap_err();
+        assert!(
+            matches!(host_only, XHostError::AmbiguousProjectName { ref name, .. } if name.is_empty()),
+            "{host_only:?}"
+        );
+        let host_msg = host_only.to_string();
+        assert!(host_msg.contains("/srv/web"), "{host_msg}");
+    }
+
+    #[test]
+    fn old_receiver_rejection_helper_matches_only_empty_project_allowlist_error() {
+        assert!(is_old_receiver_rejection(
+            "主機 'gpu' 拒絕: 專案 '' 未開放接收跨主機訊息 ([cross_host].allow_projects)"
+        ));
+        assert!(is_old_receiver_rejection(
+            "Host 'gpu' rejected: Project '' is not allowlisted ([cross_host].allow_projects)"
+        ));
+        assert!(!is_old_receiver_rejection(
+            "專案 'ertangle' 未開放接收跨主機訊息 ([cross_host].allow_projects)"
+        ));
     }
 }

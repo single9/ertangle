@@ -274,7 +274,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "ertangle_send",
-            "description": "Send a message to another session (by id or label), a channel (#topic), or broadcast (*). By default, *, #topic, and labels are scoped to your current project; use `project:target` (e.g. `ertangle:*`, `ertangle:#topic`, `ertangle:coordinator`, `ertangle:worker/impl`) or `project` for cross-project delivery. For another host use `project@host:target`, or reply to a remote sender with its `from` value (`label@host`). Idle or sleeping recipients are woken automatically; status and artifact messages only land in the inbox without waking them.",
+            "description": "Send a message to another session (by id or label), a channel (#topic), or broadcast (*). By default, *, #topic, and labels are scoped to your current project; use `project:target` (e.g. `ertangle:*`, `ertangle:#topic`, `ertangle:coordinator`, `ertangle:worker/impl`) or `project` for cross-project delivery. For another host use `project@host:target` (falls back to matching the project name against the receiver's `[cross_host].allow_projects` when no sender `[cross_host.project_map]` entry exists), or reply to a remote sender with its `from` value (`label@host`). Idle or sleeping recipients are woken automatically; status and artifact messages only land in the inbox without waking them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -600,7 +600,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     },
                     "project": {
                         "type": "string",
-                        "description": "Optional target project or cross-host address `project@host` (e.g. `api@gpu`). When `project@host` is given, spawns the worker on the remote host using the mapped project path."
+                        "description": "Optional target project or cross-host address `project@host` (e.g. `api@gpu`) or `@host`. Uses `[cross_host.project_map]` when configured, or falls back to matching the project name (or the sole allowlisted project for `@host`) against the receiver's `[cross_host].allow_projects`."
                     }
                 },
                 "required": ["prompt"]

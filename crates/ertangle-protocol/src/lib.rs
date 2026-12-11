@@ -357,6 +357,10 @@ pub enum Request {
         /// replies can be multiplexed on one long-lived connection. Absent = legacy `Ok`/`Error`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req_id: Option<String>,
+        /// Unresolved project name (basename or logical name) for receiver-side resolution (T160).
+        /// Used when `project_root` is empty because the sender has no `[cross_host.project_map]`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_name: Option<String>,
     },
     /// Heartbeat on a relay connection (T152b); answered with `Frame::RelayAck { ok: true }`.
     RelayPing {
@@ -396,6 +400,9 @@ pub enum Request {
         project_root: String,
         req_id: String,
         spawn: Box<SpawnRequest>,
+        /// Unresolved project name (or empty string for `@host`) for receiver-side resolution (T160).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_name: Option<String>,
     },
     /// Cross-host branch fetch relay (T154), relay-connection only.
     XHostFetchRelay {
@@ -1307,6 +1314,56 @@ mod tests {
         match legacy {
             Request::BusInbox { channel, .. } => assert_eq!(channel, None),
             other => panic!("expected BusInbox, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn xhost_project_name_is_additive_and_backward_compatible() {
+        // Legacy BusRelay without `project_name` deserializes with `project_name: None`.
+        let legacy_bus: Request = decode_line(
+            r#"{"op":"bus_relay","origin_host":"a","from":"w","project_root":"/srv/api","to":{"direct":"p"},"body":"hi","id":"msg_1"}"#,
+        )
+        .unwrap();
+        match legacy_bus {
+            Request::BusRelay { project_name, .. } => assert_eq!(project_name, None),
+            other => panic!("expected BusRelay, got {other:?}"),
+        }
+
+        // New BusRelay with `project_name` roundtrips cleanly.
+        let bus = Request::BusRelay {
+            origin_host: "a".into(),
+            from: "w".into(),
+            project_root: String::new(),
+            to: Target::Direct("p".into()),
+            kind: MsgKind::Chat,
+            body: "hi".into(),
+            id: "msg_2".into(),
+            reply_to: None,
+            hops: 1,
+            req_id: Some("r1".into()),
+            project_name: Some("api".into()),
+        };
+        let back: Request = decode_line(encode_line(&bus).unwrap().trim()).unwrap();
+        match back {
+            Request::BusRelay {
+                project_root,
+                project_name,
+                ..
+            } => {
+                assert!(project_root.is_empty());
+                assert_eq!(project_name.as_deref(), Some("api"));
+            }
+            other => panic!("expected BusRelay, got {other:?}"),
+        }
+
+        // Legacy XHostSpawnRelay without `project_name` deserializes with `project_name: None`.
+        let legacy_spawn: Request = decode_line(
+            r#"{"op":"x_host_spawn_relay","origin_host":"a","origin_project":"/a","project_root":"/srv/api","req_id":"r1","spawn":{"prompt":"go"}}"#,
+        )
+        .unwrap();
+        match legacy_spawn {
+            Request::XHostSpawnRelay { project_name, .. } => assert_eq!(project_name, None),
+            other => panic!("expected XHostSpawnRelay, got {other:?}"),
         }
     }
 }

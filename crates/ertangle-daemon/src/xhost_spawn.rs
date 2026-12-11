@@ -16,7 +16,10 @@ use crate::git::{apply_diff_options, git_output, has_uncommitted, DiffOptions, M
 use crate::handlers::session::{ask_user_question, handle_spawn_with, SpawnOverrides};
 use crate::xfer::{build_bundle, hash_file, staging_root, valid_branch};
 use crate::xfer_codec::{sha256_hex, CHUNK_SIZE};
-use crate::xhost::{audit_entry, clip_reason};
+use crate::xhost::{
+    audit_entry, basename, clip_reason, is_old_receiver_rejection, resolve_receive_project,
+    XHostError,
+};
 use crate::{lock, ClientTx, Shared};
 use ertangle_core::{new_id, PermissionPolicy, Role, UserQuestion};
 use ertangle_protocol::{Frame, MergeStrategy, Request, SpawnRequest};
@@ -47,6 +50,8 @@ struct SpawnAckPayload {
     branch: Option<String>,
     label: String,
     cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project_root: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -210,10 +215,10 @@ pub(crate) fn send_cross_spawn(
     let Some((project, host)) = target
         .rsplit_once('@')
         .map(|(p, h)| (p.trim(), h.trim()))
-        .filter(|(p, h)| !p.is_empty() && !h.is_empty())
+        .filter(|(_, h)| !h.is_empty())
     else {
         let _ = reply.send(Frame::error(tr!(
-            "跨主機 spawn 目標格式應為 project@host: '{t}'",
+            "跨主機 spawn 目標格式應為 project@host 或 @host: '{t}'",
             t = target
         )));
         return;
@@ -233,34 +238,37 @@ pub(crate) fn send_cross_spawn(
         return;
     }
     let local_root = resolve_spawn_local_root(shared, &spawn, project);
-    let remote_root = match cfg
+    let (remote_root, project_name) = if project.is_empty() {
+        (String::new(), Some(String::new()))
+    } else if let Ok(mapped) = cfg
         .cross_host
         .remote_path(project, host)
         .or_else(|_| cfg.cross_host.remote_path(&local_root, host))
     {
-        Ok(p) => p.to_string(),
-        Err(e) => {
-            let mut entry = audit_entry("spawn_send", "rejected", host, &local_root, "");
-            entry.reason = Some(clip_reason(&e.to_string()));
-            shared.audit(entry);
-            let _ = reply.send(Frame::error(e.to_string()));
-            return;
-        }
+        (mapped.to_string(), None)
+    } else {
+        (String::new(), Some(basename(project).to_string()))
     };
     let origin_host = cfg.cross_host.local_host_name();
     let mut forwarded = spawn;
     forwarded.project = None;
     forwarded.parent = None;
-    forwarded.cwd = Some(remote_root.clone());
+    forwarded.cwd = if remote_root.is_empty() {
+        None
+    } else {
+        Some(remote_root.clone())
+    };
     forwarded.worktree = true;
 
     let conn = shared.host_conn(host, remote);
     let shared_bg = Arc::clone(shared);
     let reply_bg = reply.clone();
     let host_owned = host.to_string();
+    let project_owned = project.to_string();
     let local_owned = local_root.clone();
     let remote_owned = remote_root.clone();
     std::thread::spawn(move || {
+        let req_project_name = project_name.clone();
         let res =
             conn.request_ack_timeout(SPAWN_RELAY_TIMEOUT, |req_id| Request::XHostSpawnRelay {
                 origin_host,
@@ -268,6 +276,7 @@ pub(crate) fn send_cross_spawn(
                 project_root: remote_owned.clone(),
                 req_id,
                 spawn: Box::new(forwarded),
+                project_name: req_project_name,
             });
         match res {
             Ok(Some(msg)) => {
@@ -284,13 +293,14 @@ pub(crate) fn send_cross_spawn(
 
                     let branch_str = ack.branch.clone().unwrap_or_default();
                     let sid = ack.session_id.clone();
+                    let resolved_remote_root = ack.project_root.unwrap_or(remote_owned);
                     lock(&shared_bg.xhost).remote_workers.insert(
                         sid.clone(),
                         RemoteWorker {
                             session_id: sid.clone(),
                             host: host_owned.clone(),
                             local_root: local_owned,
-                            remote_root: remote_owned,
+                            remote_root: resolved_remote_root,
                             branch: ack.branch,
                             label: ack.label,
                         },
@@ -323,11 +333,28 @@ pub(crate) fn send_cross_spawn(
                 let _ = reply_bg.send(Frame::ok());
             }
             Err(e) => {
+                let err_msg = if project_name.is_some() && is_old_receiver_rejection(&e) {
+                    let missing = if project_owned.is_empty() {
+                        local_owned.clone()
+                    } else {
+                        project_owned
+                    };
+                    let base = XHostError::NoMapping {
+                        project: missing,
+                        host: host_owned.clone(),
+                    };
+                    format!(
+                        "{base} ({})",
+                        tr!("遠端主機版本過舊，不支援自動解析專案名稱，請升級遠端 ertangle 或於發送端設定 [cross_host.project_map]")
+                    )
+                } else {
+                    e
+                };
                 let mut entry =
                     audit_entry("spawn_send", "rejected", &host_owned, &local_owned, "");
-                entry.reason = Some(clip_reason(&e));
+                entry.reason = Some(clip_reason(&err_msg));
                 shared_bg.audit(entry);
-                let _ = reply_bg.send(Frame::error(e));
+                let _ = reply_bg.send(Frame::error(err_msg));
             }
         }
     });
@@ -342,7 +369,7 @@ pub(crate) fn validate_remote_spawn(
     if !cfg.allow_spawn {
         return Err((
             "allow_spawn_disabled",
-            tr!("接收端未開放跨主機 spawn ([cross_host].allow_spawn = false)"),
+            tr!("接收端未開放跨主機 spawn (請於接收端 config.toml 設定 [cross_host].allow_spawn = true)"),
         ));
     }
     cfg.check_receive(project_root)
@@ -356,12 +383,17 @@ pub(crate) fn validate_remote_spawn(
 
 /// Receiver side of [`Request::XHostSpawnRelay`]: checks opt-in, allowlist, permission cap,
 /// prompts TUI on first spawn from `origin_host`, spawns worker, and returns session metadata.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors Request::XHostSpawnRelay fields"
+)]
 pub(crate) fn handle_xhost_spawn_relay(
     shared: &Arc<Shared>,
     reply: &ClientTx,
     origin_host: String,
     origin_project: String,
     project_root: String,
+    project_name: Option<String>,
     req_id: String,
     spawn: SpawnRequest,
 ) {
@@ -377,6 +409,31 @@ pub(crate) fn handle_xhost_spawn_relay(
         let _ = reply.send(Frame::relay_ack(req_id, false, Some(msg)));
         return;
     }
+    if !cfg.cross_host.allow_spawn {
+        let mut entry = audit_entry("spawn_recv", "rejected", &origin_host, &project_root, "");
+        entry.reason = Some("allow_spawn_disabled".into());
+        shared.audit(entry);
+        let _ = reply.send(Frame::relay_ack(
+            req_id,
+            false,
+            Some(tr!(
+                "接收端未開放跨主機 spawn (請於接收端 config.toml 設定 [cross_host].allow_spawn = true)"
+            )),
+        ));
+        return;
+    }
+    let (project_root, resolve_reason) =
+        match resolve_receive_project(&cfg.cross_host, &project_root, project_name.as_deref()) {
+            Ok(res) => res,
+            Err((code, msg)) => {
+                let audit_proj = project_name.as_deref().unwrap_or(&project_root);
+                let mut entry = audit_entry("spawn_recv", "rejected", &origin_host, audit_proj, "");
+                entry.reason = Some(code.to_string());
+                shared.audit(entry);
+                let _ = reply.send(Frame::relay_ack(req_id, false, Some(msg)));
+                return;
+            }
+        };
     let capped_perm = match validate_remote_spawn(&cfg.cross_host, &project_root, spawn.permission)
     {
         Ok(p) => p,
@@ -482,6 +539,7 @@ pub(crate) fn handle_xhost_spawn_relay(
 
                 let mut entry = audit_entry("spawn_recv", "ok", &origin_host, &project_root, &sid);
                 entry.id = Some(sid.clone());
+                entry.reason = resolve_reason.map(str::to_string);
                 shared_bg.audit(entry);
 
                 let payload = serde_json::to_string(&SpawnAckPayload {
@@ -489,6 +547,7 @@ pub(crate) fn handle_xhost_spawn_relay(
                     branch,
                     label,
                     cwd,
+                    project_root: Some(project_root),
                 })
                 .unwrap_or_else(|_| note.unwrap_or_default());
                 let _ = reply_bg.send(Frame::relay_ack(req_id, true, Some(payload)));

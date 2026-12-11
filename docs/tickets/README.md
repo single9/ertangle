@@ -225,4 +225,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T157](T157-cross-host-per-host-keys.md) | 跨主機每台主機獨立金鑰與撤銷 (已完成) | P2 | T152b |
 | [T158](T158-tui-unified-scope-and-host-tree-sidebar.md) | 多連線左側版面重構：統一 Scope 模式 (A+C) 與 Host Tree 模式 (B) (已完成) | P2 | T149, T151 |
 | [T159](T159-tui-theme-system.md) | TUI Theme 系統與使用者自訂配色 (已完成) | P2 | — |
-| [T160](T160-cross-host-project-auto-resolution.md) | Resolve cross-host project paths on the receiver when no mapping exists | P2 | T151, T154 |
+| [T160](T160-cross-host-project-auto-resolution.md) | Resolve cross-host project paths on the receiver when no mapping exists (已完成) | P2 | T151, T154 |

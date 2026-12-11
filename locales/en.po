@@ -2739,12 +2739,28 @@ msgid "跨主機位址格式錯誤: '{a}' (應為 project@host:target)"
 msgstr "Malformed cross-host address: '{a}' (expected project@host:target)"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "專案 '{p}' 未設定主機 '{h}' 的對應路徑 ([cross_host.project_map])"
-msgstr "Project '{p}' has no path mapped for host '{h}' ([cross_host.project_map])"
+msgid "專案 '{p}' 未設定主機 '{h}' 的對應路徑 (請於發送端 config.toml 設定 [cross_host.project_map]，或於接收端將專案加入 [cross_host].allow_projects)"
+msgstr "Project '{p}' has no path mapped for host '{h}' (configure [cross_host.project_map] in sender config.toml, or add the project to [cross_host].allow_projects on the receiver)"
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "專案 '{p}' 未開放接收跨主機訊息 ([cross_host].allow_projects)"
-msgstr "Project '{p}' is not allowlisted for cross-host messages ([cross_host].allow_projects)"
+msgid "專案 '{p}' 未開放接收跨主機訊息 (請於接收端 config.toml 設定 [cross_host].allow_projects)"
+msgstr "Project '{p}' is not allowlisted for cross-host messages (configure [cross_host].allow_projects in receiver config.toml)"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "接收端未開放任何專案，請於接收端 config.toml 設定 [cross_host].allow_projects"
+msgstr "Receiver has no allowlisted projects; configure [cross_host].allow_projects in receiver config.toml"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "接收端找不到符合 '{name}' 的開放專案；已開放專案：{list}。請指定上述專案名稱，或於發送端 config.toml 設定 [cross_host.project_map]"
+msgstr "Receiver has no allowlisted project matching '{name}'; allowlisted projects: {list}. Specify one of those names, or configure [cross_host.project_map] in sender config.toml"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "未指定專案名稱，且接收端開放了多個專案：{list}。請改用 project@host 指定專案，或於發送端 config.toml 設定 [cross_host.project_map]"
+msgstr "No project name specified, and receiver allowlists multiple projects: {list}. Use project@host to specify one, or configure [cross_host.project_map] in sender config.toml"
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "專案名稱 '{name}' 在接收端對應到多個開放專案：{list}。請於發送端 config.toml 的 [cross_host.project_map] 設定明確路徑"
+msgstr "Project name '{name}' matches multiple allowlisted projects on receiver: {list}. Configure an explicit path in sender config.toml [cross_host.project_map]"
 
 #: crates/ertangle-daemon/src/xhost.rs
 msgid "跨主機不支援廣播，請指定收件者或頻道"
@@ -2757,6 +2773,11 @@ msgstr "Cross-host message loop detected (hops {hops} exceeds limit {max}); drop
 #: crates/ertangle-daemon/src/xhost.rs
 msgid "跨主機訊息速率超過上限 (主機 '{h}'，每分鐘 {n} 則)"
 msgstr "Cross-host rate limit exceeded (host '{h}', {n} per minute)"
+
+#: crates/ertangle-daemon/src/xhost.rs
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "遠端主機版本過舊，不支援自動解析專案名稱，請升級遠端 ertangle 或於發送端設定 [cross_host.project_map]"
+msgstr "Remote host version is too old to auto-resolve project names; upgrade remote ertangle or configure [cross_host.project_map] on the sender"
 
 #: crates/ertangle-daemon/src/xhost.rs
 msgid "已轉送至主機 {h}"
@@ -2835,8 +2856,8 @@ msgid "撤銷信任失敗：{e}"
 msgstr "Failed to revoke trust: {e}"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "跨主機 spawn 目標格式應為 project@host: '{t}'"
-msgstr "Cross-host spawn target must be project@host: '{t}'"
+msgid "跨主機 spawn 目標格式應為 project@host 或 @host: '{t}'"
+msgstr "Cross-host spawn target must be project@host or @host: '{t}'"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "跨主機 spawn 不允許要求 bypass 權限"
@@ -2851,8 +2872,8 @@ msgid "已於主機 '{host}' 建立遠端 session {id} (branch: {branch})"
 msgstr "Spawned remote session {id} on host '{host}' (branch: {branch})"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "接收端未開放跨主機 spawn ([cross_host].allow_spawn = false)"
-msgstr "Receiver has not enabled cross-host spawn ([cross_host].allow_spawn = false)"
+msgid "接收端未開放跨主機 spawn (請於接收端 config.toml 設定 [cross_host].allow_spawn = true)"
+msgstr "Receiver has not enabled cross-host spawn (set [cross_host].allow_spawn = true in receiver config.toml)"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "跨主機 spawn 不可要求 bypass 權限"
@@ -6654,6 +6675,18 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "專案 '{p}' 未設定主機 '{h}' 的對應路徑 ([cross_host.project_map])"
+#~ msgstr "Project '{p}' has no path mapped for host '{h}' ([cross_host.project_map])"
+
+#~ msgid "專案 '{p}' 未開放接收跨主機訊息 ([cross_host].allow_projects)"
+#~ msgstr "Project '{p}' is not allowlisted for cross-host messages ([cross_host].allow_projects)"
+
+#~ msgid "跨主機 spawn 目標格式應為 project@host: '{t}'"
+#~ msgstr "Cross-host spawn target must be project@host: '{t}'"
+
+#~ msgid "接收端未開放跨主機 spawn ([cross_host].allow_spawn = false)"
+#~ msgstr "Receiver has not enabled cross-host spawn ([cross_host].allow_spawn = false)"
 
 #~ msgid "{agent} 要建在哪台主機"
 #~ msgstr "Which host should run {agent}"

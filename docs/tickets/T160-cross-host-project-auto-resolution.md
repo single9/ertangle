@@ -1,7 +1,5 @@
 # T160: Resolve cross-host project paths on the receiver when no mapping exists
 
-Status: ready-for-agent
-
 Priority: P2 / Scope: ertangle-daemon (xhost, xhost_spawn), ertangle-protocol, ertangle-tui (error display only) / Depends on: T151, T154
 
 ## Problem

@@ -2720,11 +2720,27 @@ msgid "跨主機位址格式錯誤: '{a}' (應為 project@host:target)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "專案 '{p}' 未設定主機 '{h}' 的對應路徑 ([cross_host.project_map])"
+msgid "專案 '{p}' 未設定主機 '{h}' 的對應路徑 (請於發送端 config.toml 設定 [cross_host.project_map]，或於接收端將專案加入 [cross_host].allow_projects)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
-msgid "專案 '{p}' 未開放接收跨主機訊息 ([cross_host].allow_projects)"
+msgid "專案 '{p}' 未開放接收跨主機訊息 (請於接收端 config.toml 設定 [cross_host].allow_projects)"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "接收端未開放任何專案，請於接收端 config.toml 設定 [cross_host].allow_projects"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "接收端找不到符合 '{name}' 的開放專案；已開放專案：{list}。請指定上述專案名稱，或於發送端 config.toml 設定 [cross_host.project_map]"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "未指定專案名稱，且接收端開放了多個專案：{list}。請改用 project@host 指定專案，或於發送端 config.toml 設定 [cross_host.project_map]"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost.rs
+msgid "專案名稱 '{name}' 在接收端對應到多個開放專案：{list}。請於發送端 config.toml 的 [cross_host.project_map] 設定明確路徑"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
@@ -2737,6 +2753,10 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
 msgid "跨主機訊息速率超過上限 (主機 '{h}'，每分鐘 {n} 則)"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost.rs crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "遠端主機版本過舊，不支援自動解析專案名稱，請升級遠端 ertangle 或於發送端設定 [cross_host.project_map]"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost.rs
@@ -2816,7 +2836,7 @@ msgid "撤銷信任失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "跨主機 spawn 目標格式應為 project@host: '{t}'"
+msgid "跨主機 spawn 目標格式應為 project@host 或 @host: '{t}'"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -2831,8 +2851,8 @@ msgstr ""
 msgid "已於主機 '{host}' 建立遠端 session {id} (branch: {branch})"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "接收端未開放跨主機 spawn ([cross_host].allow_spawn = false)"
+#: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "接收端未開放跨主機 spawn (請於接收端 config.toml 設定 [cross_host].allow_spawn = true)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
