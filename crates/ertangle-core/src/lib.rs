@@ -2663,6 +2663,20 @@ pub fn tool_summary(input: &str) -> Option<String> {
     }
 }
 
+/// Extracts a prefix-matched token (`ses_...`, `task_...`, `msg_...`) from a daemon reply note,
+/// stripping any trailing parenthesized annotations like `ses_abc(quota ...)`.
+pub fn extract_prefixed_id<'a>(note: &'a str, prefix: &str) -> Option<&'a str> {
+    note.split_whitespace().find_map(|tok| {
+        let idx = tok.find(prefix)?;
+        let rest = tok.get(idx..)?;
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .unwrap_or(rest.len());
+        let candidate = rest.get(..end)?;
+        (candidate.len() > prefix.len()).then_some(candidate)
+    })
+}
+
 #[cfg(test)]
 mod tool_summary_tests {
     use super::tool_summary;

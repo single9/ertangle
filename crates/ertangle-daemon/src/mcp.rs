@@ -780,19 +780,7 @@ pub fn tool_definitions() -> Vec<Value> {
     ]
 }
 
-/// Extracts a prefix-matched token (`ses_...`, `task_...`, `msg_...`) from a daemon reply note,
-/// stripping any trailing parenthesized annotations like `ses_abc(quota ...)`.
-pub(crate) fn extract_prefixed_id<'a>(note: &'a str, prefix: &str) -> Option<&'a str> {
-    note.split_whitespace().find_map(|tok| {
-        let idx = tok.find(prefix)?;
-        let rest = &tok[idx..];
-        let end = rest
-            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .unwrap_or(rest.len());
-        let candidate = &rest[..end];
-        (candidate.len() > prefix.len()).then_some(candidate)
-    })
-}
+pub(crate) use ertangle_core::extract_prefixed_id;
 
 /// Injects `[Assigned task_id: <tid>]` at the beginning of an initial prompt if not already present.
 pub(crate) fn prepend_assigned_task_id(prompt: &str, task_id: Option<&str>) -> String {
