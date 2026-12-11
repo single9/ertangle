@@ -190,8 +190,12 @@ fn wrong_token_tcp_connection_is_closed() {
     assert_eq!(r.read_line(&mut line).unwrap_or(0), 0);
 }
 
+/// Serializes tests that read or temporarily override the process-wide `ERTANGLE_SOCKET`.
+static SOCKET_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn paths_are_under_expected_dirs() {
+    let _env = SOCKET_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     assert!(socket_path().ends_with("daemon.sock"));
     assert!(log_path().ends_with("events.jsonl"));
 }
@@ -425,6 +429,7 @@ fn mcp_peers_exposes_quota_and_unavailability() {
             .write_all(response.as_bytes())
             .expect("write snapshot");
     });
+    let _env = SOCKET_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let old_socket = std::env::var_os("ERTANGLE_SOCKET");
     std::env::set_var("ERTANGLE_SOCKET", &socket);
 
@@ -11126,6 +11131,32 @@ fn start_cross_spawn(env: &XferEnv, perm: Option<PermissionPolicy>) -> crate::Cl
     rx
 }
 
+/// Makes `prog` resolvable on `PATH` by appending a directory holding a stub that exits
+/// at once. Appended, not prepended, so a real install still wins locally; tests that need
+/// a launchable agent then pass on machines without it (CI).
+#[cfg(unix)]
+fn append_fake_agent_to_path(prog: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join("ertangle-fake-agents");
+    fs::create_dir_all(&dir).unwrap();
+    let stub = dir.join(prog);
+    if !stub.exists() {
+        fs::write(&stub, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    if !dirs.contains(&dir) {
+        dirs.push(dir);
+        std::env::set_var("PATH", std::env::join_paths(dirs).unwrap());
+    }
+}
+
+#[cfg(not(unix))]
+fn append_fake_agent_to_path(_prog: &str) {}
+
 /// Starts pairing from A and returns the pairing id.
 fn pair_begin(p: &XHostPair) -> String {
     let (tx, rx) = crate::client_channel(None);
@@ -12075,6 +12106,8 @@ fn setup_named_xhost_env(allow_names: &[&str], with_project_map: bool) -> (XferE
 
 #[test]
 fn xhost_spawn_resolves_by_name_and_host_only_without_project_map() {
+    // The receiver really starts the default agent; CI has none installed.
+    append_fake_agent_to_path("opencode");
     let (env, paths) = setup_named_xhost_env(&["ertangle"], false);
     let expected_root = paths[0].to_string_lossy().to_string();
 
@@ -13078,6 +13111,7 @@ fn xhost_full_control_switches_apply_without_restart() {
 
 #[test]
 fn xhost_full_control_peer_spawns_without_consent() {
+    append_fake_agent_to_path("opencode");
     let env = setup_xhost_spawn_env(false, false);
     env.p.receiver.trust_peer("laptop").expect("trust");
     if let Some(cfg) = env.p.receiver.xhost.lock().unwrap().cfg_override.as_mut() {
@@ -13911,6 +13945,9 @@ fn notices(shared: &Arc<Shared>, prefix: &str) -> Vec<ertangle_core::BusMessage>
 
 #[test]
 fn deferred_spawn_waits_then_fires_once_and_notifies_creator() {
+    // The deferred spawn really starts a worker; CI has no agent installed.
+    append_fake_agent_to_path("opencode");
+    append_fake_agent_to_path("claude");
     let shared = test_shared();
     deferred_fixture(&shared, "");
     shared.emit(claude_quota(80.0));
