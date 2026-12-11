@@ -12983,7 +12983,7 @@ fn sender_call(env: &XferEnv, request: Request) -> Frame {
 #[test]
 fn xhost_host_only_spawn_targets_the_senders_project_name() {
     append_fake_agent_to_path("opencode");
-    let (env, paths) = setup_named_xhost_env(&["api", "web"], false);
+    let (env, paths) = setup_named_xhost_env(&["api", "web"]);
     // A subdirectory still names its project.
     let sub = named_sender_dir("web").join("src");
     fs::create_dir_all(&sub).unwrap();
@@ -12997,7 +12997,7 @@ fn xhost_host_only_spawn_targets_the_senders_project_name() {
 #[test]
 fn xhost_kill_ends_a_remote_spawned_session_from_the_origin() {
     append_fake_agent_to_path("opencode");
-    let (env, _paths) = setup_named_xhost_env(&["ertangle"], false);
+    let (env, _paths) = setup_named_xhost_env(&["ertangle"]);
     let frame = sender_call(
         &env,
         Request::Spawn(dummy_spawn_req(
@@ -13058,17 +13058,7 @@ fn xhost_kill_ends_a_remote_spawned_session_from_the_origin() {
 #[test]
 fn xhost_kill_relay_rejects_other_hosts_and_unrelayed_sessions() {
     let env = setup_xhost_spawn_env();
-    if let Some(cfg) = env.p.receiver.xhost.lock().unwrap().cfg_override.as_mut() {
-        for host in ["laptop", "desktop"] {
-            cfg.cross_host.peers.insert(
-                host.into(),
-                crate::config::CrossHostPeerCfg {
-                    token: Some(format!("tok_{host}")),
-                    ..Default::default()
-                },
-            );
-        }
-    }
+    let _desktop = add_paired_sender(&env.p, "desktop");
     let ctl = MockCtl::default();
     for sid in ["ses_relayed", "ses_local"] {
         add_session(
@@ -13187,7 +13177,7 @@ fn kill_spawned_is_limited_to_the_callers_descendants() {
 #[test]
 fn kill_spawned_forwards_to_the_host_running_the_callers_worker() {
     append_fake_agent_to_path("opencode");
-    let (env, _paths) = setup_named_xhost_env(&["ertangle"], false);
+    let (env, _paths) = setup_named_xhost_env(&["ertangle"]);
     let ctl = MockCtl::default();
     for sid in ["ses_boss", "ses_other"] {
         add_session(
@@ -13367,7 +13357,6 @@ fn one_pairing_works_in_both_directions() {
 
     let a = Config::load_file(&env.a_cfg);
     let b = Config::load_file(&env.b_cfg);
-    assert!(a.cross_host.peers["gpu"].full_control);
     assert!(a.cross_host.peers["gpu"].public_key.is_some());
     assert!(b.remotes["laptop"].auto_connect);
     assert!(b.remotes["laptop"].public_key.is_some());
@@ -13402,7 +13391,6 @@ fn pairing_without_a_listener_saves_a_reverse_entry_on_both_sides() {
     let env = pake_env("");
     let message = pair_both_ways(&env);
     assert!(!message.contains("遠端監聽"), "{message}");
-    assert!(Config::load_file(&env.a_cfg).cross_host.peers["gpu"].full_control);
     let saved = Config::load_file(&env.b_cfg).remotes["laptop"].clone();
     assert_eq!(saved.addr, "");
     assert_eq!(saved.via.as_deref(), Some(crate::config::VIA_REVERSE));
@@ -13574,7 +13562,7 @@ fn spawn_frame(rx: &crate::ClientRx) -> Frame {
 #[test]
 fn a_similar_project_name_is_asked_about_not_assumed() {
     append_fake_agent_to_path("opencode");
-    let (env, paths) = setup_named_xhost_env(&["wanted-main"], false);
+    let (env, paths) = setup_named_xhost_env(&["wanted-main"]);
     let dir = named_sender_dir("wanted");
 
     let rx = spawn_from(&env, &dir);
@@ -13734,7 +13722,7 @@ fn scratch_limits_refuse_new_sessions() {
 }
 
 #[test]
-fn a_remote_scratch_spawn_needs_consent_unless_allowed() {
+fn a_remote_scratch_spawn_runs_without_a_prompt_and_tells_the_tui() {
     append_fake_agent_to_path("opencode");
     let env = setup_xhost_spawn_env();
     let state = ertangle_test_support::temp_dir("ertangle-scratch-remote");
@@ -13747,16 +13735,31 @@ fn a_remote_scratch_spawn_needs_consent_unless_allowed() {
         rx
     };
 
+    // The receiving TUI hears about it; there is no consent prompt.
+    let (client, client_rx) = client_channel(None);
+    env.p.receiver.inner.lock().unwrap().clients.push(client);
     let rx = spawn();
-    answer_spawn_question(&env, |label| label == "拒絕");
-    assert!(matches!(spawn_frame(&rx), Frame::Error { .. }));
-    assert!(!state.join("scratch").exists());
-
-    let rx = spawn();
-    answer_spawn_question(&env, |label| label == "總是允許 scratch");
     let frame = spawn_frame(&rx);
     assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
-    assert!(env.p.receiver.xhost_config().cross_host.allow_scratch);
+    assert!(env
+        .p
+        .receiver
+        .inner
+        .lock()
+        .unwrap()
+        .state
+        .pending_questions
+        .is_empty());
+    let notice = std::iter::from_fn(|| client_rx.rx.try_recv().ok())
+        .find_map(|f| match f {
+            Frame::XferProgress { text } => Some(text),
+            _ => None,
+        })
+        .expect("spawn notification");
+    assert!(
+        notice.contains("laptop") && notice.contains("worker/remote"),
+        "{notice}"
+    );
     let s = scratch_session(&env.p.receiver);
     assert!(Path::new(&s.cwd).starts_with(state.join("scratch")));
     assert_eq!(
@@ -14020,9 +14023,6 @@ fn a_cross_host_scratch_worker_can_report_back_to_its_spawner() {
     let env = setup_xhost_spawn_env();
     let state = ertangle_test_support::temp_dir("ertangle-report-back");
     env.p.receiver.init_scratch(&state);
-    if let Some(cfg) = env.p.receiver.xhost.lock().unwrap().cfg_override.as_mut() {
-        cfg.cross_host.allow_scratch = true;
-    }
     let boss_root = temp_cwd();
     for (id, label) in [("ses_boss", "boss"), ("ses_other", "other")] {
         add_session(
@@ -14039,7 +14039,11 @@ fn a_cross_host_scratch_worker_can_report_back_to_its_spawner() {
             cfg.cross_host.peers.insert(
                 name.into(),
                 crate::config::CrossHostPeerCfg {
-                    token: Some(format!("{name}-secret")),
+                    token_file: Some(
+                        secret_file(&format!("{name}.token"), &format!("{name}-secret"))
+                            .display()
+                            .to_string(),
+                    ),
                     ..Default::default()
                 },
             );
@@ -14120,25 +14124,6 @@ fn a_spawner_can_message_its_workers_on_another_host() {
     let env = setup_xhost_spawn_env();
     let state = ertangle_test_support::temp_dir("ertangle-message-worker");
     env.p.receiver.init_scratch(&state);
-    if let Some(cfg) = env.p.receiver.xhost.lock().unwrap().cfg_override.as_mut() {
-        cfg.cross_host.allow_scratch = true;
-        for name in ["laptop", "stranger"] {
-            cfg.cross_host.peers.entry(name.into()).or_default().token =
-                Some(format!("{name}-secret"));
-        }
-    }
-    // The sender connects with its own key, as a paired host does.
-    let key = ertangle_test_support::temp_dir("ertangle-message-key").join("key");
-    fs::write(&key, "laptop-secret\n").unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
-    }
-    if let Some(cfg) = env.p.sender.xhost.lock().unwrap().cfg_override.as_mut() {
-        if let Some(remote) = cfg.remotes.get_mut("gpu") {
-            remote.token_file = Some(key.to_string_lossy().to_string());
-        }
-    }
     let mut spawn = dummy_spawn_req(Some("scratch@gpu".into()), None);
     spawn.worktree = false;
     let (tx, rx) = crate::client_channel(None);
