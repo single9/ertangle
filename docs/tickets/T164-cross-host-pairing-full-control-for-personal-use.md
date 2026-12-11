@@ -1,6 +1,6 @@
 # T164: Paired hosts get full control by default (personal-use cross-host)
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: ertangle-daemon (auth, xhost_pake, xhost_spawn, config), ertangle-tui (`:remotes`, settings Cross-host section), CLI (`src/cmd/xhost.rs`), docs / Depends on: T161, T162
 
