@@ -7,6 +7,12 @@
 
 use std::path::PathBuf;
 
+/// Per-process temporary root for `#[cfg(test)]` path isolation.
+///
+/// This directory is shared across parallel tests in the same test binary: tests may read
+/// default config/state paths under it safely, but any test that *writes* config or state
+/// MUST use an isolated per-test directory (e.g. `ertangle_test_support::temp_dir(...)`
+/// assigned to `app.global_config_path`) so parallel tests never race on the same file.
 #[cfg(test)]
 pub(crate) fn test_root() -> PathBuf {
     std::env::temp_dir().join(format!("ertangle-tui-test-{}", std::process::id()))

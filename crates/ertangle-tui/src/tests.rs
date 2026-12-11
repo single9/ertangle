@@ -3090,7 +3090,6 @@ fn set_command_offers_argument_candidates() {
 fn settings_panel_cycles_values_and_writes_config() {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let dir = ertangle_test_support::temp_dir("ertangle-settings");
-    std::env::set_var("XDG_CONFIG_HOME", &dir);
     let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
 
     // Do not use sample_app: it selects opencode, which triggers background CLI queries and writes to the external config dir.
@@ -12348,7 +12347,7 @@ fn pending_spawn_focuses_new_session_and_switches_active_host() {
     .unwrap();
     let pending = app.pending_spawn.as_ref().expect("pending_spawn set");
     assert_eq!(pending.host, "local");
-    assert_eq!(pending.kind, AgentKind::ClaudeCode);
+    assert_eq!(pending.kind, Some(AgentKind::ClaudeCode));
 
     let mut new_session = make_scoped_session(
         "ses_new_local",
@@ -12508,11 +12507,10 @@ fn pending_spawn_incremental_render_updates_transcript_on_same_terminal() {
         Some("ses_remote_1")
     );
 
-    app.pending_spawn = Some(crate::app::PendingSpawn {
-        host: "local".into(),
-        kind: AgentKind::ClaudeCode,
-        since: std::time::Instant::now(),
-    });
+    app.pending_spawn = Some(crate::app::PendingSpawn::new(
+        "local",
+        Some(AgentKind::ClaudeCode),
+    ));
     let mut new_session = make_scoped_session(
         "ses_new_local",
         "new-local",
@@ -12561,4 +12559,471 @@ fn pending_spawn_incremental_render_updates_transcript_on_same_terminal() {
         after.contains("local incremental prompt"),
         "incremental render should show new local session transcript: {after}"
     );
+}
+
+#[test]
+fn pending_spawn_ok_note_with_annotation_focuses_exact_id() {
+    let mut app = test_app();
+    app.home_project = "/work/alpha".into();
+    app.scope_here = true;
+
+    let mut local_data = crate::app::HostData::new("local");
+    local_data.status = crate::hosts::HostStatus::Connected;
+    let mut remote_data = crate::app::HostData::new("remote_box");
+    remote_data.status = crate::hosts::HostStatus::Connected;
+    let s_remote = make_scoped_session(
+        "ses_remote_1",
+        "remote-w",
+        "/srv/alpha",
+        SessionStatus::Idle,
+        None,
+        20,
+    );
+    remote_data
+        .state
+        .sessions
+        .insert(s_remote.id.clone(), s_remote);
+
+    app.hosts.insert("local".into(), local_data);
+    app.hosts.insert("remote_box".into(), remote_data);
+    app.switch_active_host("remote_box");
+    app.select_or_pend("ses_remote_1");
+
+    app.pending_spawn = Some(crate::app::PendingSpawn::new(
+        "local",
+        Some(AgentKind::ClaudeCode),
+    ));
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Ok {
+            note: Some("已建立 session ses_exact_123(權限由 bypass 調降為 workspace-write)".into()),
+        },
+    );
+    assert!(app.pending_spawn.is_none());
+    assert_eq!(app.pending_select.as_deref(), Some("ses_exact_123"));
+
+    let mut spawned = make_scoped_session(
+        "ses_exact_123",
+        "exact",
+        "/work/alpha",
+        SessionStatus::Idle,
+        None,
+        30,
+    );
+    spawned.kind = AgentKind::Codex;
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 1,
+                ts: 30,
+                event: ertangle_core::Event::SessionStarted { session: spawned },
+            }),
+        },
+    );
+    assert_eq!(app.selected_id().as_deref(), Some("ses_exact_123"));
+    assert_eq!(app.active_host(), "local");
+}
+
+#[test]
+fn pending_spawn_cleared_by_matching_host_error_only() {
+    let mut app = test_app();
+    app.pending_spawn = Some(crate::app::PendingSpawn::new(
+        "local",
+        Some(AgentKind::ClaudeCode),
+    ));
+
+    app.apply_host_frame(
+        "remote_box",
+        ertangle_protocol::Frame::Error {
+            message: "unrelated".into(),
+        },
+    );
+    assert!(app.pending_spawn.is_some());
+
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Error {
+            message: "spawn failed".into(),
+        },
+    );
+    assert!(app.pending_spawn.is_none());
+}
+
+#[test]
+fn pending_spawn_expires_after_timeout() {
+    let mut app = test_app();
+    let mut pending = crate::app::PendingSpawn::new("local", Some(AgentKind::ClaudeCode));
+    pending.since = std::time::Instant::now()
+        - (crate::app::PENDING_SPAWN_TIMEOUT + std::time::Duration::from_secs(1));
+    app.pending_spawn = Some(pending);
+
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Ok {
+            note: Some("已建立 session ses_late_1".into()),
+        },
+    );
+    assert!(app.pending_spawn.is_none());
+    assert!(app.pending_select.is_none());
+}
+
+#[test]
+fn pending_spawn_fallback_ignores_mismatched_host_kind_and_child_sessions() {
+    let mut app = test_app();
+    app.home_project = "/work/alpha".into();
+    app.scope_here = false;
+    app.hosts
+        .insert("local".into(), crate::app::HostData::new("local"));
+    app.hosts
+        .insert("remote_box".into(), crate::app::HostData::new("remote_box"));
+    app.pending_spawn = Some(crate::app::PendingSpawn::new(
+        "local",
+        Some(AgentKind::ClaudeCode),
+    ));
+
+    // Wrong host.
+    let mut s1 = make_scoped_session(
+        "ses_wrong_host",
+        "w1",
+        "/work/alpha",
+        SessionStatus::Idle,
+        None,
+        10,
+    );
+    s1.kind = AgentKind::ClaudeCode;
+    app.apply_host_frame(
+        "remote_box",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 1,
+                ts: 10,
+                event: ertangle_core::Event::SessionStarted { session: s1 },
+            }),
+        },
+    );
+    assert!(app.pending_spawn.is_some());
+
+    // Wrong kind.
+    let mut s2 = make_scoped_session(
+        "ses_wrong_kind",
+        "w2",
+        "/work/alpha",
+        SessionStatus::Idle,
+        None,
+        11,
+    );
+    s2.kind = AgentKind::Codex;
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 2,
+                ts: 11,
+                event: ertangle_core::Event::SessionStarted { session: s2 },
+            }),
+        },
+    );
+    assert!(app.pending_spawn.is_some());
+
+    // Child session.
+    let mut s3 = make_scoped_session(
+        "ses_child",
+        "w3",
+        "/work/alpha",
+        SessionStatus::Idle,
+        None,
+        12,
+    );
+    s3.kind = AgentKind::ClaudeCode;
+    s3.parent = Some("ses_parent".into());
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 3,
+                ts: 12,
+                event: ertangle_core::Event::SessionStarted { session: s3 },
+            }),
+        },
+    );
+    assert!(app.pending_spawn.is_some());
+    assert!(app.pending_select.is_none());
+}
+
+#[test]
+fn pending_spawn_with_none_kind_focuses_playbook_main_member_via_ok_id() {
+    let mut app = test_app();
+    app.home_project = "/work/alpha".into();
+    app.hosts
+        .insert("local".into(), crate::app::HostData::new("local"));
+    app.pending_spawn = Some(crate::app::PendingSpawn::new("local", None));
+
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Ok {
+            note: Some("已建立 session ses_pb_lead (權限：workspace-write)".into()),
+        },
+    );
+    assert!(app.pending_spawn.is_none());
+    assert_eq!(app.pending_select.as_deref(), Some("ses_pb_lead"));
+
+    let lead = make_scoped_session(
+        "ses_pb_lead",
+        "lead",
+        "/work/alpha",
+        SessionStatus::Idle,
+        None,
+        20,
+    );
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 1,
+                ts: 20,
+                event: ertangle_core::Event::SessionStarted { session: lead },
+            }),
+        },
+    );
+    assert_eq!(app.selected_id().as_deref(), Some("ses_pb_lead"));
+}
+
+#[test]
+fn try_select_session_widens_host_filter_when_adjust_scope_is_true() {
+    let mut app = test_app();
+    app.home_project = "/work/alpha".into();
+    app.scope_here = false;
+    app.host_filter = Some("local".into());
+
+    let mut local_data = crate::app::HostData::new("local");
+    local_data.status = crate::hosts::HostStatus::Connected;
+    let s_local = make_scoped_session(
+        "ses_local_1",
+        "local-w",
+        "/work/alpha",
+        SessionStatus::Idle,
+        None,
+        10,
+    );
+    local_data
+        .state
+        .sessions
+        .insert(s_local.id.clone(), s_local);
+
+    let mut remote_data = crate::app::HostData::new("remote_box");
+    remote_data.status = crate::hosts::HostStatus::Connected;
+    let s_remote = make_scoped_session(
+        "ses_remote_1",
+        "remote-w",
+        "/srv/alpha",
+        SessionStatus::Idle,
+        None,
+        20,
+    );
+    remote_data
+        .state
+        .sessions
+        .insert(s_remote.id.clone(), s_remote);
+
+    app.hosts.insert("local".into(), local_data);
+    app.hosts.insert("remote_box".into(), remote_data);
+    app.switch_active_host("local");
+
+    app.pending_select = Some("ses_remote_1".into());
+    app.apply_host_frame(
+        "remote_box",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 1,
+                ts: 21,
+                event: ertangle_core::Event::SessionStatus {
+                    session: "ses_remote_1".into(),
+                    status: SessionStatus::Busy,
+                },
+            }),
+        },
+    );
+    assert!(app.host_filter.is_none());
+    assert_eq!(app.selected_id().as_deref(), Some("ses_remote_1"));
+    assert_eq!(app.active_host(), "remote_box");
+}
+
+#[test]
+fn single_host_resume_picker_disambiguates_basenames_and_uses_scope_here() {
+    let mut app = test_app();
+    app.home_project = "/work/a/app".into();
+    app.scope_here = true;
+
+    let mut s1 = make_scoped_session(
+        "ses_a",
+        "alpha",
+        "/work/a/app",
+        SessionStatus::Exited,
+        Some("nat_a"),
+        10,
+    );
+    s1.ended_ms = Some(100);
+    let mut s2 = make_scoped_session(
+        "ses_b",
+        "beta",
+        "/work/b/app",
+        SessionStatus::Exited,
+        Some("nat_b"),
+        20,
+    );
+    s2.ended_ms = Some(200);
+    app.state.sessions.insert(s1.id.clone(), s1);
+    app.state.sessions.insert(s2.id.clone(), s2);
+
+    crate::menu::start_resume_picker(&mut app);
+    let picker = app.picker.as_ref().expect("resume picker opened");
+    assert_eq!(picker.resume_scope, crate::menu::ResumeScope::Here);
+    assert_eq!(picker.items.len(), 1);
+    assert_eq!(picker.items[0].1, "ses_a");
+
+    let all_items = crate::menu::rebuild_resume_items(&app, crate::menu::ResumeScope::All);
+    assert_eq!(all_items.len(), 2);
+    assert_ne!(all_items[0].0, all_items[1].0);
+    assert!(all_items.iter().any(|(l, _)| l.contains("[a/app]")));
+    assert!(all_items.iter().any(|(l, _)| l.contains("[b/app]")));
+}
+
+#[test]
+fn snapshot_and_output_from_non_active_host_preserve_selection_and_host() {
+    let mut app = test_app();
+    app.home_project = "/work/alpha".into();
+    app.scope_here = false;
+    app.sidebar_mode = SidebarMode::HostTree;
+
+    let mut local_data = crate::app::HostData::new("local");
+    local_data.status = crate::hosts::HostStatus::Connected;
+    let s_local = make_scoped_session(
+        "ses_local_1",
+        "local-w",
+        "/work/alpha",
+        SessionStatus::Idle,
+        None,
+        10,
+    );
+    local_data
+        .state
+        .sessions
+        .insert(s_local.id.clone(), s_local);
+
+    let mut remote_data = crate::app::HostData::new("remote_box");
+    remote_data.status = crate::hosts::HostStatus::Connected;
+    let s_remote = make_scoped_session(
+        "ses_remote_1",
+        "remote-w",
+        "/srv/alpha",
+        SessionStatus::Idle,
+        None,
+        20,
+    );
+    remote_data
+        .state
+        .sessions
+        .insert(s_remote.id.clone(), s_remote);
+
+    app.hosts.insert("local".into(), local_data);
+    app.hosts.insert("remote_box".into(), remote_data);
+    app.switch_active_host("remote_box");
+    app.select_or_pend("ses_remote_1");
+    assert_eq!(app.selected_id().as_deref(), Some("ses_remote_1"));
+    assert_eq!(app.active_host(), "remote_box");
+
+    // Snapshot from non-active host adds another session before remote_box in HostTree.
+    let mut local_snap = ertangle_core::State::default();
+    let s_local_2 = make_scoped_session(
+        "ses_local_2",
+        "local-2",
+        "/work/alpha",
+        SessionStatus::Idle,
+        None,
+        15,
+    );
+    local_snap.sessions.insert(s_local_2.id.clone(), s_local_2);
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Snapshot {
+            state: Box::new(local_snap),
+        },
+    );
+    assert_eq!(app.selected_id().as_deref(), Some("ses_remote_1"));
+    assert_eq!(app.active_host(), "remote_box");
+
+    // Streaming Output from non-active host must not move selection or active_host.
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 2,
+                ts: 25,
+                event: ertangle_core::Event::Output {
+                    session: "ses_local_2".into(),
+                    text: "streaming chunk".into(),
+                },
+            }),
+        },
+    );
+    assert_eq!(app.selected_id().as_deref(), Some("ses_remote_1"));
+    assert_eq!(app.active_host(), "remote_box");
+}
+
+#[test]
+fn removing_session_while_sidebar_header_focused_does_not_switch_host() {
+    let mut app = test_app();
+    app.home_project = "/work/alpha".into();
+    app.scope_here = false;
+    app.sidebar_mode = SidebarMode::HostTree;
+
+    let mut local_data = crate::app::HostData::new("local");
+    local_data.status = crate::hosts::HostStatus::Connected;
+    let s_local = make_scoped_session(
+        "ses_local_1",
+        "local-w",
+        "/work/alpha",
+        SessionStatus::Idle,
+        None,
+        10,
+    );
+    local_data
+        .state
+        .sessions
+        .insert(s_local.id.clone(), s_local);
+
+    let mut remote_data = crate::app::HostData::new("remote_box");
+    remote_data.status = crate::hosts::HostStatus::Connected;
+    let s_remote = make_scoped_session(
+        "ses_remote_1",
+        "remote-w",
+        "/srv/alpha",
+        SessionStatus::Idle,
+        None,
+        20,
+    );
+    remote_data
+        .state
+        .sessions
+        .insert(s_remote.id.clone(), s_remote);
+
+    app.hosts.insert("local".into(), local_data);
+    app.hosts.insert("remote_box".into(), remote_data);
+    app.switch_active_host("remote_box");
+    app.sidebar_focus = Some(crate::app::SidebarFocus::HostHeader(0));
+
+    app.apply_host_frame(
+        "remote_box",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 1,
+                ts: 30,
+                event: ertangle_core::Event::SessionRemoved {
+                    session: "ses_remote_1".into(),
+                },
+            }),
+        },
+    );
+    assert_eq!(app.active_host(), "remote_box");
 }
