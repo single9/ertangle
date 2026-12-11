@@ -1,6 +1,6 @@
 # T168: Task amendments that a worker must acknowledge before finishing
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: ertangle-daemon (task board, MCP tools), ertangle-protocol, ertangle-tui (task panel display) / Depends on: none
 

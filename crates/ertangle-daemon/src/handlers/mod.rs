@@ -435,7 +435,22 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             status,
             assignee,
             detail,
-        } => task::handle_update(shared, reply, id, status, assignee, detail),
+            amend,
+            ack_amendments,
+            actor,
+        } => task::handle_update(
+            shared,
+            reply,
+            task::UpdateArgs {
+                id,
+                status,
+                assignee,
+                detail,
+                amend,
+                ack_amendments,
+                actor,
+            },
+        ),
         Request::TaskDelete { id } => task::handle_delete(shared, reply, id),
         Request::TaskSetSpawn { id, spawn } => deferred::handle_set_spawn(shared, reply, id, spawn),
         Request::SpawnDeferrable {

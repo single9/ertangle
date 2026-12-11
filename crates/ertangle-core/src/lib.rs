@@ -786,7 +786,37 @@ pub struct Task {
     /// Spawn waiting for quota; cleared once it ran, failed for good or was cancelled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spawn: Option<Box<PendingSpawn>>,
+    /// Mid-task spec changes the assignee must acknowledge before `review` / `done`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub amendments: Vec<Amendment>,
     pub updated_ms: u64,
+}
+
+/// A numbered mid-task change (`A1`, `A2`, ...) recorded on the task itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Amendment {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub author: Option<SessionId>,
+    pub created_ms: u64,
+    /// Set once the assignee (or the creator, on force-close) acknowledged it.
+    #[serde(default)]
+    pub acked_ms: Option<u64>,
+}
+
+impl Amendment {
+    /// Whether the amendment still awaits acknowledgement.
+    pub fn is_open(&self) -> bool {
+        self.acked_ms.is_none()
+    }
+}
+
+impl Task {
+    /// Amendments not yet acknowledged.
+    pub fn open_amendments(&self) -> Vec<&Amendment> {
+        self.amendments.iter().filter(|a| a.is_open()).collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -4270,6 +4300,7 @@ pub(crate) mod tests {
                     review_round: 0,
                     review_verdict: None,
                     pending_done_after_review: false,
+                    amendments: Vec::new(),
                     spawn: None,
                     updated_ms: 0,
                 },
@@ -4743,6 +4774,38 @@ mod attachment_tests {
         });
         assert!(!st.archived_sessions.contains_key("ses_arch"));
         assert!(st.sessions.contains_key("ses_arch"));
+    }
+
+    #[test]
+    fn task_without_amendments_deserializes_and_omits_the_field() {
+        let old = r#"{"id":"task_1","title":"t","status":"todo","assignee":null,"updated_ms":1}"#;
+        let task: Task = serde_json::from_str(old).unwrap();
+        assert!(task.amendments.is_empty() && task.open_amendments().is_empty());
+        let json = serde_json::to_string(&task).unwrap();
+        assert!(!json.contains("amendments"), "{json}");
+    }
+
+    #[test]
+    fn open_amendments_excludes_acknowledged() {
+        let mut task: Task = serde_json::from_str(
+            r#"{"id":"t","title":"t","status":"todo","assignee":null,"updated_ms":1}"#,
+        )
+        .unwrap();
+        for (id, acked) in [("A1", Some(5)), ("A2", None)] {
+            task.amendments.push(Amendment {
+                id: id.into(),
+                text: "x".into(),
+                author: None,
+                created_ms: 1,
+                acked_ms: acked,
+            });
+        }
+        let open: Vec<&str> = task
+            .open_amendments()
+            .iter()
+            .map(|a| a.id.as_str())
+            .collect();
+        assert_eq!(open, ["A2"]);
     }
 
     #[test]

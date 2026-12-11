@@ -863,6 +863,9 @@ fn set_task_status(shared: &Arc<Shared>, id: &str, status: TaskStatus) {
             status: Some(status),
             assignee: None,
             detail: None,
+            amend: None,
+            ack_amendments: Vec::new(),
+            actor: None,
         },
     );
 }
@@ -1043,6 +1046,9 @@ fn reassigning_task_waiting_on_dependency_stays_silent() {
             status: None,
             assignee: Some("worker/late".into()),
             detail: None,
+            amend: None,
+            ack_amendments: Vec::new(),
+            actor: None,
         },
     );
     assert!(worker.inputs().is_empty(), "還在等相依性，改派也先不通知");
@@ -1644,6 +1650,9 @@ fn task_review_status_notifies_and_wakes_reviewer() {
             status: Some(TaskStatus::Review),
             assignee: None,
             detail: None,
+            amend: None,
+            ack_amendments: Vec::new(),
+            actor: None,
         },
     );
     let _ = rx.rx.recv().unwrap();
@@ -5226,6 +5235,7 @@ fn t50_promotion_returns_tasks_to_todo_and_notifies_parent() {
             review_round: 0,
             review_verdict: None,
             pending_done_after_review: false,
+            amendments: Vec::new(),
             spawn: None,
             updated_ms: 1000,
             depends_on: vec![],
@@ -5316,6 +5326,7 @@ fn t50_handoff_without_role_change_keeps_tasks_and_permission() {
             review_round: 0,
             review_verdict: None,
             pending_done_after_review: false,
+            amendments: Vec::new(),
             spawn: None,
             updated_ms: 1000,
             depends_on: vec![],
@@ -5679,6 +5690,7 @@ fn add_task(shared: &Arc<Shared>, id: &str, assignee: &str, status: TaskStatus) 
             review_round: 0,
             review_verdict: None,
             pending_done_after_review: false,
+            amendments: Vec::new(),
             spawn: None,
             updated_ms: 0,
         },
@@ -7245,6 +7257,7 @@ fn t117_session_end_blocks_doing_tasks_and_notifies_creator_or_successor() {
                     review_round: 0,
                     review_verdict: None,
                     pending_done_after_review: false,
+                    amendments: Vec::new(),
                     spawn: None,
                     updated_ms: 100,
                     depends_on: vec![],
@@ -7308,6 +7321,7 @@ fn t117_same_role_handoff_transfers_open_assigned_and_created_tasks() {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                amendments: Vec::new(),
                 spawn: None,
                 updated_ms: 100,
                 depends_on: vec![],
@@ -7327,6 +7341,7 @@ fn t117_same_role_handoff_transfers_open_assigned_and_created_tasks() {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                amendments: Vec::new(),
                 spawn: None,
                 updated_ms: 100,
                 depends_on: vec![],
@@ -7346,6 +7361,7 @@ fn t117_same_role_handoff_transfers_open_assigned_and_created_tasks() {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                amendments: Vec::new(),
                 spawn: None,
                 updated_ms: 100,
                 depends_on: vec![],
@@ -7438,6 +7454,7 @@ fn t117_handoff_early_reject_clears_guard_and_blocks_doing_tasks() {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                amendments: Vec::new(),
                 spawn: None,
                 updated_ms: 100,
                 depends_on: vec![],
@@ -7536,6 +7553,7 @@ fn t117_cross_role_handoff_blocks_untransferred_doing_tasks() {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                amendments: Vec::new(),
                 spawn: None,
                 updated_ms: 100,
                 depends_on: vec![],
@@ -7666,6 +7684,7 @@ fn t117_clear_session_launch_failure_blocks_doing_tasks() {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                amendments: Vec::new(),
                 spawn: None,
                 updated_ms: 100,
                 depends_on: vec![],
@@ -7740,6 +7759,7 @@ fn t117_auto_resume_orphan_failure_blocks_doing_tasks() {
                 review_round: 0,
                 review_verdict: None,
                 pending_done_after_review: false,
+                amendments: Vec::new(),
                 spawn: None,
                 updated_ms: 100,
                 depends_on: vec![],
@@ -7838,6 +7858,9 @@ fn contract_enforces_done_transition_and_updates_last_check() {
             status: Some(TaskStatus::Done),
             assignee: None,
             detail: None,
+            amend: None,
+            ack_amendments: Vec::new(),
+            actor: None,
         },
     );
     let err_frame = rx.rx.recv().unwrap();
@@ -7877,6 +7900,9 @@ fn contract_enforces_done_transition_and_updates_last_check() {
             status: Some(TaskStatus::Done),
             assignee: None,
             detail: None,
+            amend: None,
+            ack_amendments: Vec::new(),
+            actor: None,
         },
     );
     let ok_frame = rx.rx.recv().unwrap();
@@ -8480,6 +8506,9 @@ mod auto_review {
                     status: None,
                     assignee: Some("ses_g".into()),
                     detail: None,
+                    amend: None,
+                    ack_amendments: Vec::new(),
+                    actor: None,
                 },
             );
         }
@@ -13327,6 +13356,7 @@ fn t167_task(shared: &Arc<Shared>, id: &str, assignee: &str, status: TaskStatus)
             review_round: 0,
             review_verdict: None,
             pending_done_after_review: false,
+            amendments: Vec::new(),
             spawn: None,
             updated_ms: 0,
         },
@@ -13775,6 +13805,9 @@ fn deferred_spawn_rejects_invalid_requests() {
             status: None,
             assignee: Some("ses_boss".into()),
             detail: None,
+            amend: None,
+            ack_amendments: Vec::new(),
+            actor: None,
         },
     )
     .expect("assign");
@@ -13848,4 +13881,183 @@ fn deferred_spawn_survives_daemon_restart() {
         (id, spec)
     };
     assert_eq!(task_of(&restore(), &id).spawn, spec);
+}
+
+// ---- T168: task amendments ----
+
+fn amend_update(
+    shared: &Arc<Shared>,
+    id: &str,
+    status: Option<TaskStatus>,
+    amend: Option<&str>,
+    acks: &[&str],
+    actor: Option<&str>,
+) -> Frame {
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::TaskUpdate {
+            id: id.into(),
+            status,
+            assignee: None,
+            detail: None,
+            amend: amend.map(str::to_string),
+            ack_amendments: acks.iter().map(|s| s.to_string()).collect(),
+            actor: actor.map(str::to_string),
+        },
+    );
+    rx.rx.recv().expect("reply frame")
+}
+
+/// A task assigned to a live worker and created by `ses_am_c`; returns (task id, worker ctl).
+fn amendment_fixture(shared: &Arc<Shared>) -> (String, MockCtl) {
+    let dir = temp_cwd();
+    let worker = MockCtl::default();
+    add_session(
+        shared,
+        "ses_am_w",
+        "worker/am",
+        SessionStatus::Idle,
+        worker.as_ctl(),
+        &dir,
+    );
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::TaskCreate {
+            title: "amend me".into(),
+            detail: String::new(),
+            assignee: Some("ses_am_w".into()),
+            created_by: Some("ses_am_c".into()),
+            depends_on: vec![],
+            project_root: None,
+            contract: None,
+        },
+    );
+    let Frame::Ok { note: Some(note) } = rx.rx.recv().expect("create reply") else {
+        panic!("expected Ok");
+    };
+    let id = note
+        .split_whitespace()
+        .find(|w| w.starts_with("task_"))
+        .expect("task id")
+        .to_string();
+    (id, worker)
+}
+
+fn open_amendment_count(shared: &Arc<Shared>, id: &str) -> usize {
+    lock(&shared.inner).state.tasks[id].open_amendments().len()
+}
+
+#[test]
+fn amend_appends_numbered_amendment_and_wakes_assignee() {
+    let shared = test_shared();
+    let (id, worker) = amendment_fixture(&shared);
+    let before = worker.inputs().len();
+    let f = amend_update(&shared, &id, None, Some("use X"), &[], Some("ses_am_c"));
+    assert!(matches!(f, Frame::Ok { .. }), "{f:?}");
+    amend_update(&shared, &id, None, Some("and Y"), &[], Some("ses_am_c"));
+    let task = lock(&shared.inner).state.tasks[&id].clone();
+    let ids: Vec<&str> = task.amendments.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["A1", "A2"]);
+    assert_eq!(task.amendments[0].author.as_deref(), Some("ses_am_c"));
+    let inputs = worker.inputs();
+    assert!(inputs.len() >= before + 2, "assignee must be woken");
+    assert!(
+        inputs
+            .iter()
+            .any(|i| i.contains(&format!("TASK_AMENDED {id} A1: use X"))),
+        "{inputs:?}"
+    );
+}
+
+#[test]
+fn done_and_review_rejected_while_amendments_open() {
+    let shared = test_shared();
+    let (id, _worker) = amendment_fixture(&shared);
+    amend_update(&shared, &id, None, Some("use X"), &[], Some("ses_am_c"));
+    for st in [TaskStatus::Done, TaskStatus::Review] {
+        let f = amend_update(&shared, &id, Some(st), None, &[], Some("ses_am_w"));
+        let Frame::Error { message, .. } = f else {
+            panic!("expected error for {st:?}, got {f:?}");
+        };
+        assert!(
+            message.contains("A1") && message.contains("use X"),
+            "{message}"
+        );
+        assert_ne!(task_status(&shared, &id), st);
+    }
+}
+
+#[test]
+fn ack_then_done_succeeds() {
+    let shared = test_shared();
+    let (id, _worker) = amendment_fixture(&shared);
+    amend_update(&shared, &id, None, Some("use X"), &[], Some("ses_am_c"));
+    amend_update(&shared, &id, None, Some("use Y"), &[], Some("ses_am_c"));
+    // Partial ack still blocks.
+    amend_update(&shared, &id, None, None, &["A1"], Some("ses_am_w"));
+    assert_eq!(open_amendment_count(&shared, &id), 1);
+    let f = amend_update(
+        &shared,
+        &id,
+        Some(TaskStatus::Done),
+        None,
+        &[],
+        Some("ses_am_w"),
+    );
+    assert!(matches!(f, Frame::Error { .. }));
+    // Ack and finish in a single call.
+    let f = amend_update(
+        &shared,
+        &id,
+        Some(TaskStatus::Done),
+        None,
+        &["all"],
+        Some("ses_am_w"),
+    );
+    assert!(matches!(f, Frame::Ok { .. }), "{f:?}");
+    assert_eq!(task_status(&shared, &id), TaskStatus::Done);
+    assert_eq!(open_amendment_count(&shared, &id), 0);
+}
+
+#[test]
+fn ack_unknown_amendment_is_an_error() {
+    let shared = test_shared();
+    let (id, _worker) = amendment_fixture(&shared);
+    let f = amend_update(&shared, &id, None, None, &["A9"], Some("ses_am_w"));
+    assert!(matches!(f, Frame::Error { .. }), "{f:?}");
+}
+
+#[test]
+fn creator_can_force_close_with_open_amendments() {
+    let shared = test_shared();
+    let (id, _worker) = amendment_fixture(&shared);
+    amend_update(&shared, &id, None, Some("use X"), &[], Some("ses_am_c"));
+    let f = amend_update(
+        &shared,
+        &id,
+        Some(TaskStatus::Done),
+        None,
+        &[],
+        Some("ses_am_c"),
+    );
+    assert!(matches!(f, Frame::Ok { .. }), "{f:?}");
+    assert_eq!(task_status(&shared, &id), TaskStatus::Done);
+    assert_eq!(open_amendment_count(&shared, &id), 0);
+}
+
+#[test]
+fn task_without_amendments_completes_normally() {
+    let shared = test_shared();
+    let (id, _worker) = amendment_fixture(&shared);
+    let f = amend_update(
+        &shared,
+        &id,
+        Some(TaskStatus::Done),
+        None,
+        &[],
+        Some("ses_am_w"),
+    );
+    assert!(matches!(f, Frame::Ok { .. }), "{f:?}");
 }

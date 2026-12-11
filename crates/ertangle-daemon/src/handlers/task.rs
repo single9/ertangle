@@ -3,7 +3,9 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use ertangle_core::{now_millis, Event, MsgKind, State, Target, Task, TaskContract, TaskStatus};
+use ertangle_core::{
+    now_millis, Amendment, Event, MsgKind, State, Target, Task, TaskContract, TaskStatus,
+};
 use ertangle_protocol::Frame;
 use tr::tr;
 
@@ -238,6 +240,7 @@ pub(crate) fn handle_create(shared: &Arc<Shared>, reply: &ClientTx, args: Create
         review_round: 0,
         review_verdict: None,
         pending_done_after_review: false,
+        amendments: Vec::new(),
         spawn: None,
         updated_ms: now_millis(),
     };
@@ -297,15 +300,102 @@ pub(crate) fn handle_create(shared: &Arc<Shared>, reply: &ClientTx, args: Create
     }
 }
 
-pub(crate) fn handle_update(
+/// Fields of a `Request::TaskUpdate`.
+pub(crate) struct UpdateArgs {
+    pub(crate) id: String,
+    pub(crate) status: Option<TaskStatus>,
+    pub(crate) assignee: Option<String>,
+    pub(crate) detail: Option<String>,
+    pub(crate) amend: Option<String>,
+    pub(crate) ack_amendments: Vec<String>,
+    pub(crate) actor: Option<String>,
+}
+
+/// Acknowledges the listed amendments (`all` = every open one). Errors on unknown ids.
+fn ack_amendments(task: &mut Task, ids: &[String], now: u64) -> Result<(), String> {
+    for id in ids {
+        if id.eq_ignore_ascii_case("all") {
+            continue;
+        }
+        if !task
+            .amendments
+            .iter()
+            .any(|a| a.id.eq_ignore_ascii_case(id))
+        {
+            return Err(tr!("任務 {task} 沒有修訂 {id}", task = task.id, id = id));
+        }
+    }
+    let all = ids.iter().any(|i| i.eq_ignore_ascii_case("all"));
+    for a in task.amendments.iter_mut().filter(|a| a.is_open()) {
+        if all || ids.iter().any(|i| i.eq_ignore_ascii_case(&a.id)) {
+            a.acked_ms = Some(now);
+        }
+    }
+    Ok(())
+}
+
+/// Appends amendment `A<n>` and returns its id.
+fn append_amendment(task: &mut Task, text: String, author: Option<String>, now: u64) -> String {
+    let id = format!("A{}", task.amendments.len().saturating_add(1));
+    task.amendments.push(Amendment {
+        id: id.clone(),
+        text,
+        author,
+        created_ms: now,
+        acked_ms: None,
+    });
+    id
+}
+
+/// Handoff telling the assignee about a new amendment (no-op without an assignee).
+fn notify_amendment(
     shared: &Arc<Shared>,
-    reply: &ClientTx,
-    id: String,
-    status: Option<TaskStatus>,
-    assignee: Option<String>,
-    detail: Option<String>,
+    task: &Task,
+    amendment: &Amendment,
+    from: Option<String>,
 ) {
+    let Some(target) = task.assignee.clone().filter(|a| !a.is_empty()) else {
+        return;
+    };
+    // Ignore delivery failure (e.g. the assignee no longer exists); the amendment stays on the task.
+    let _ = shared.deliver_message(
+        from,
+        Target::Direct(target),
+        MsgKind::Handoff,
+        format!(
+            "TASK_AMENDED {} {}: {}",
+            task.id, amendment.id, amendment.text
+        ),
+        None,
+    );
+}
+
+/// The error listing amendments the worker has not acknowledged yet.
+fn open_amendments_error(task: &Task) -> String {
+    let list: Vec<String> = task
+        .open_amendments()
+        .iter()
+        .map(|a| format!("{}: {}", a.id, a.text))
+        .collect();
+    tr!(
+        "任務 {id} 還有未確認的修訂，請實作後用 ack_amendments 確認：\n- {list}",
+        id = task.id,
+        list = list.join("\n- ")
+    )
+}
+
+pub(crate) fn handle_update(shared: &Arc<Shared>, reply: &ClientTx, args: UpdateArgs) {
+    let UpdateArgs {
+        id,
+        status,
+        assignee,
+        detail,
+        amend,
+        ack_amendments: acks,
+        actor,
+    } = args;
     let _serial = lock(&TASK_OPS);
+    let actor = actor.map(|a| shared.resolve_session(&a));
     let resolved_assignee = assignee.map(|a| shared.resolve_session(&a));
     let existing = lock(&shared.inner).state.tasks.get(&id).cloned();
     match existing {
@@ -313,6 +403,27 @@ pub(crate) fn handle_update(
             let previous_assignee = task.assignee.clone();
             let was_done = task.status == TaskStatus::Done;
             let was_review = task.status == TaskStatus::Review;
+            let now_ms = now_millis();
+            if let Err(e) = ack_amendments(&mut task, &acks, now_ms) {
+                let _ = reply.send(Frame::error(e));
+                return;
+            }
+            let new_amendment = amend
+                .filter(|t| !t.trim().is_empty())
+                .map(|text| append_amendment(&mut task, text, actor.clone(), now_ms));
+            if matches!(status, Some(TaskStatus::Review | TaskStatus::Done))
+                && !task.open_amendments().is_empty()
+            {
+                // The creator (or a human, who has no session) may force-close.
+                let force = actor.is_none() || actor == task.created_by;
+                if !force {
+                    let _ = reply.send(Frame::error(open_amendments_error(&task)));
+                    return;
+                }
+                for a in task.amendments.iter_mut().filter(|a| a.is_open()) {
+                    a.acked_ms = Some(now_ms);
+                }
+            }
             if let Some(st) = status {
                 super::review::reset_on_status_change(&mut task, st);
                 task.status = st;
@@ -386,6 +497,12 @@ pub(crate) fn handle_update(
             let now_review = now_review || intercepted;
 
             shared.emit(ertangle_core::Event::TaskChanged { task: task.clone() });
+            if let Some(a) = new_amendment
+                .as_ref()
+                .and_then(|id| task.amendments.iter().find(|a| &a.id == id))
+            {
+                notify_amendment(shared, &task, a, actor.clone().or(task.created_by.clone()));
+            }
 
             // Do not notify while still waiting on prerequisites: `unblock_dependents` will notify the assignee on unblock.
             let mut warning = None;
