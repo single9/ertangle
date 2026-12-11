@@ -55,6 +55,13 @@ pub(crate) enum Mode {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct PendingSpawn {
+    pub(crate) host: String,
+    pub(crate) kind: AgentKind,
+    pub(crate) since: std::time::Instant,
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct QrModal {
     pub(crate) title: String,
     pub(crate) url: String,
@@ -583,6 +590,8 @@ pub(crate) struct App {
     pub(crate) quota_area: Rect,
     /// Session id to auto-focus once resume completes.
     pub(crate) pending_select: Option<SessionId>,
+    /// Pending spawn to auto-focus when `SessionStarted` arrives.
+    pub(crate) pending_spawn: Option<PendingSpawn>,
     /// Cached git branches for non-worktree sessions, refreshed off the UI thread.
     pub(crate) branch_cache: BranchCache,
     pub(crate) should_quit: bool,
@@ -791,6 +800,7 @@ impl App {
             quota_tab: 0,
             quota_area: Rect::default(),
             pending_select: None,
+            pending_spawn: None,
             branch_cache: BranchCache::default(),
             should_quit: false,
         }
@@ -2183,8 +2193,8 @@ impl App {
                     );
                     entry.state.apply(&record);
                 }
-                let prev_id = if is_active && self.sidebar_focus.is_none() {
-                    self.selected_id()
+                let prev_id = if self.sidebar_focus.is_none() {
+                    selected
                 } else {
                     None
                 };
@@ -2196,6 +2206,19 @@ impl App {
                     if matches!(record.event, ertangle_core::Event::BusMessage { .. }) {
                         let dropped = (before + 1).saturating_sub(self.state.messages.len());
                         self.bus_seen = self.bus_seen.saturating_sub(dropped);
+                    }
+                }
+                if let ertangle_core::Event::SessionStarted { session } = &record.event {
+                    if let Some(pending) = &self.pending_spawn {
+                        if pending.since.elapsed() >= Duration::from_secs(60) {
+                            self.pending_spawn = None;
+                        } else if host == pending.host
+                            && session.parent.is_none()
+                            && session.kind == pending.kind
+                        {
+                            self.pending_select = Some(session.id.clone());
+                            self.pending_spawn = None;
+                        }
                     }
                 }
                 let mut resolved_pending = false;
@@ -2215,18 +2238,17 @@ impl App {
                         resolved_pending = true;
                     }
                 }
-                if is_active {
-                    if !resolved_pending && self.pending_select.is_none() {
-                        if let Some(id) = prev_id {
-                            let vis = self.visible_sessions();
-                            if let Some(idx) = vis.iter().position(|(_, vid)| vid == &id) {
-                                self.selected = idx;
-                            }
+                if !resolved_pending && self.pending_select.is_none() {
+                    if let Some(id) = prev_id {
+                        let vis = self.visible_sessions();
+                        if let Some(idx) = vis.iter().position(|(_, vid)| vid == &id) {
+                            self.selected = idx;
                         }
                     }
-                    self.clamp_selection();
-                } else if resolved_pending {
-                    self.clamp_selection();
+                }
+                self.clamp_selection();
+                if self.selected_host() != self.active_host {
+                    self.sync_active_host_from_selection();
                 }
             }
             Frame::Messages { .. } | Frame::RelayAck { .. } => {}

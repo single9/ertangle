@@ -12283,3 +12283,264 @@ fn resume_picker_here_respects_logical_project_switch_and_all_shows_host() {
         alpha_row.0
     );
 }
+
+#[test]
+fn pending_spawn_focuses_new_session_and_switches_active_host() {
+    let (local_w, _local_r) = std::os::unix::net::UnixStream::pair().unwrap();
+    let (remote_w, _remote_r) = std::os::unix::net::UnixStream::pair().unwrap();
+    let mut router = crate::hosts::HostRouter::single(ertangle_daemon::ConnStream::Unix(local_w));
+    router.set_writer("remote_box", ertangle_daemon::ConnStream::Unix(remote_w));
+
+    let mut app = test_app();
+    app.home_project = "/work/alpha".into();
+    app.project_scope = None;
+    app.scope_here = true;
+    app.sidebar_mode = SidebarMode::Scope;
+
+    let mut local_data = crate::app::HostData::new("local");
+    local_data.status = crate::hosts::HostStatus::Connected;
+    let mut remote_data = crate::app::HostData::new("remote_box");
+    remote_data.status = crate::hosts::HostStatus::Connected;
+    let s_remote = make_scoped_session(
+        "ses_remote_1",
+        "remote-w",
+        "/srv/alpha",
+        SessionStatus::Idle,
+        None,
+        20,
+    );
+    remote_data
+        .state
+        .sessions
+        .insert(s_remote.id.clone(), s_remote);
+
+    app.hosts.insert("local".into(), local_data);
+    app.hosts.insert("remote_box".into(), remote_data);
+    app.switch_active_host("remote_box");
+    app.select_or_pend("ses_remote_1");
+    router.update_from_app(&app);
+    assert_eq!(app.active_host(), "remote_box");
+    assert_eq!(app.selected_id().as_deref(), Some("ses_remote_1"));
+
+    crate::commands::submit_spawn(
+        &mut app,
+        &mut router,
+        "claude --host local hello from local spawn",
+    )
+    .unwrap();
+    let pending = app.pending_spawn.as_ref().expect("pending_spawn set");
+    assert_eq!(pending.host, "local");
+    assert_eq!(pending.kind, AgentKind::ClaudeCode);
+
+    let mut new_session = make_scoped_session(
+        "ses_new_local",
+        "new-local",
+        "/work/alpha",
+        SessionStatus::Idle,
+        None,
+        30,
+    );
+    new_session.kind = AgentKind::ClaudeCode;
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 1,
+                ts: 30,
+                event: ertangle_core::Event::SessionStarted {
+                    session: new_session,
+                },
+            }),
+        },
+    );
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 2,
+                ts: 31,
+                event: ertangle_core::Event::UserPrompt {
+                    session: "ses_new_local".into(),
+                    text: "hello from local spawn".into(),
+                    from: None,
+                },
+            }),
+        },
+    );
+
+    assert!(app.pending_spawn.is_none());
+    assert_eq!(app.pending_select, None);
+    assert_eq!(app.selected_id().as_deref(), Some("ses_new_local"));
+    assert_eq!(app.active_host(), "local");
+    let rendered = render(&mut app);
+    assert!(
+        rendered.contains("hello from local spawn"),
+        "transcript should reflect switched active host: {rendered}"
+    );
+}
+
+#[test]
+fn non_active_host_session_started_without_pending_spawn_preserves_selection() {
+    let mut app = test_app();
+    app.home_project = "/work/alpha".into();
+    app.project_scope = None;
+    app.scope_here = false;
+    app.sidebar_mode = SidebarMode::HostTree;
+
+    let mut local_data = crate::app::HostData::new("local");
+    local_data.status = crate::hosts::HostStatus::Connected;
+    let mut remote_data = crate::app::HostData::new("remote_box");
+    remote_data.status = crate::hosts::HostStatus::Connected;
+    let s_remote = make_scoped_session(
+        "ses_remote_1",
+        "remote-w",
+        "/srv/alpha",
+        SessionStatus::Idle,
+        None,
+        20,
+    );
+    remote_data
+        .state
+        .sessions
+        .insert(s_remote.id.clone(), s_remote);
+
+    app.hosts.insert("local".into(), local_data);
+    app.hosts.insert("remote_box".into(), remote_data);
+    app.switch_active_host("remote_box");
+    app.select_or_pend("ses_remote_1");
+    assert_eq!(app.selected, 0);
+    assert_eq!(app.selected_id().as_deref(), Some("ses_remote_1"));
+    assert_eq!(app.active_host(), "remote_box");
+    assert!(app.pending_spawn.is_none());
+
+    // Unrelated session starts on "local" (which sorts before "remote_box" in HostTree).
+    let other_local = make_scoped_session(
+        "ses_other_local",
+        "other-local",
+        "/work/alpha",
+        SessionStatus::Idle,
+        None,
+        30,
+    );
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 1,
+                ts: 30,
+                event: ertangle_core::Event::SessionStarted {
+                    session: other_local,
+                },
+            }),
+        },
+    );
+
+    assert_eq!(
+        app.selected, 1,
+        "selection index should follow ses_remote_1"
+    );
+    assert_eq!(app.selected_id().as_deref(), Some("ses_remote_1"));
+    assert_eq!(app.active_host(), "remote_box");
+}
+
+#[test]
+fn pending_spawn_incremental_render_updates_transcript_on_same_terminal() {
+    let mut app = test_app();
+    app.home_project = "/work/alpha".into();
+    app.project_scope = None;
+    app.scope_here = true;
+    app.sidebar_mode = SidebarMode::Scope;
+
+    let mut local_data = crate::app::HostData::new("local");
+    local_data.status = crate::hosts::HostStatus::Connected;
+    let mut remote_data = crate::app::HostData::new("remote_box");
+    remote_data.status = crate::hosts::HostStatus::Connected;
+    let s_remote = make_scoped_session(
+        "ses_remote_1",
+        "remote-w",
+        "/srv/alpha",
+        SessionStatus::Idle,
+        None,
+        20,
+    );
+    remote_data
+        .state
+        .sessions
+        .insert(s_remote.id.clone(), s_remote);
+    remote_data.state.apply(&ertangle_core::Record {
+        seq: 1,
+        ts: 21,
+        event: ertangle_core::Event::UserPrompt {
+            session: "ses_remote_1".into(),
+            text: "remote transcript line".into(),
+            from: None,
+        },
+    });
+
+    app.hosts.insert("local".into(), local_data);
+    app.hosts.insert("remote_box".into(), remote_data);
+    app.switch_active_host("remote_box");
+    app.select_or_pend("ses_remote_1");
+
+    let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    term.draw(|f| draw(f, &mut app)).unwrap();
+    assert!(buffer_text(&term).contains("remote transcript line"));
+    assert_eq!(
+        app.md_cache.as_ref().map(|c| c.session.as_str()),
+        Some("ses_remote_1")
+    );
+
+    app.pending_spawn = Some(crate::app::PendingSpawn {
+        host: "local".into(),
+        kind: AgentKind::ClaudeCode,
+        since: std::time::Instant::now(),
+    });
+    let mut new_session = make_scoped_session(
+        "ses_new_local",
+        "new-local",
+        "/work/alpha",
+        SessionStatus::Idle,
+        None,
+        30,
+    );
+    new_session.kind = AgentKind::ClaudeCode;
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 1,
+                ts: 30,
+                event: ertangle_core::Event::SessionStarted {
+                    session: new_session,
+                },
+            }),
+        },
+    );
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 2,
+                ts: 31,
+                event: ertangle_core::Event::UserPrompt {
+                    session: "ses_new_local".into(),
+                    text: "local incremental prompt".into(),
+                    from: None,
+                },
+            }),
+        },
+    );
+
+    term.draw(|f| draw(f, &mut app)).unwrap();
+    assert_eq!(app.selected_id().as_deref(), Some("ses_new_local"));
+    assert_eq!(app.active_host(), "local");
+    assert_eq!(
+        app.md_cache.as_ref().map(|c| c.session.as_str()),
+        Some("ses_new_local")
+    );
+    let after = buffer_text(&term);
+    assert!(
+        after.contains("local incremental prompt"),
+        "incremental render should show new local session transcript: {after}"
+    );
+}

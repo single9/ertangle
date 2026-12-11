@@ -1328,7 +1328,15 @@ pub(crate) fn launch_playbook(
         if i > 0 {
             req.parent = Some(main_label.clone());
         }
+        let main_kind = (i == 0).then(|| req.kind.clone()).flatten();
         send(writer, &Request::Spawn(req))?;
+        if let Some(kind) = main_kind {
+            app.pending_spawn = Some(crate::app::PendingSpawn {
+                host: writer.active_host.clone(),
+                kind,
+                since: std::time::Instant::now(),
+            });
+        }
     }
     app.status = tr!(
         "已從 playbook {name} 啟動 {count} 個 session",
@@ -1573,6 +1581,11 @@ pub(crate) fn submit_spawn(app: &mut App, writer: &mut HostRouter, text: &str) -
             project: None,
         }),
     )?;
+    app.pending_spawn = Some(crate::app::PendingSpawn {
+        host: target_host,
+        kind: kind.clone(),
+        since: std::time::Instant::now(),
+    });
     app.status = tr!("已要求啟動 {kind}", kind = kind);
     Ok(())
 }
