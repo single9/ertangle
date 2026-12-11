@@ -822,7 +822,7 @@ mod tests {
     fn heartbeat_timeout_drops_silent_connection() {
         let (addr, accepts) = serve_with(|_, _| None);
         let c = HostConn::spawn("gpu", &addr, auth(), fast(), noop());
-        wait_for(|| accepts.load(Ordering::SeqCst) >= 2);
+        wait_for(|| accepts.load(Ordering::SeqCst) >= 2 && c.connects() >= 2);
         assert!(c.connects() >= 2);
     }
 

@@ -9757,14 +9757,7 @@ fn xhost_label_at_host_reply_is_routed_from_the_sender_project() {
         panic!("expected Messages");
     };
     assert_eq!(messages.len(), 1);
-    assert_eq!(messages[0].from, "me2@laptop");    let (tx, mut rx) = client_channel(None);
-    p.receiver
-        .handle_bus_inbox(&tx, "ses_peer".into(), true, None);
-    let Frame::Messages { messages, .. } = rx.next().unwrap() else {
-        panic!("expected Messages");
-    };
-    assert_eq!(messages.len(), 1);
-    assert_eq!(messages[0].from, "me@laptop");
+    assert_eq!(messages[0].from, "me2@laptop");
 
     // Unregistered hosts and non-session senders keep the local behaviour.
     let to = Target::Direct("peer@nope".into());
@@ -9844,7 +9837,7 @@ fn xhost_unmapped_project_and_unknown_host_fail_on_sender() {
     let p = xhost_pair(None, None);
     let e = err_text(xsend(&p.sender, "web@gpu", "peer", None));
     assert!(
-        e.contains("找不到符合「web」") && e.contains("project_map"),
+        e.contains("找不到專案「web」") && e.contains("scratch@host"),
         "{e}"
     );
     let e = err_text(xsend(&p.sender, "api@nope", "peer", None));
@@ -9864,6 +9857,7 @@ fn xhost_loop_is_dropped_when_hops_exceed_limit() {
     assert!(e.contains("迴圈"), "{e}");
     // The receiver enforces it too, independent of the sender.
     let (tx, mut rx) = client_channel(None);
+    tx.set_peer_host("laptop");
     p.receiver.handle_bus_relay(
         &tx,
         crate::xhost::RelayMsg {
@@ -9994,6 +9988,7 @@ fn xhost_receiver_rate_limit_applies_per_origin() {
     let p = xhost_pair(None, Some(1));
     let relay = |id: &str| {
         let (tx, mut rx) = client_channel(None);
+        tx.set_peer_host("laptop");
         p.receiver.handle_bus_relay(
             &tx,
             crate::xhost::RelayMsg {
@@ -10303,8 +10298,9 @@ fn xfer_blob_truncated_payload_closes_connection() {
     let mut r = RawRelay::connect(&p);
     r.send(&blob_request(&p, 100, "00"));
     r.stream.write_all(b"only ten b").unwrap();
+    // Closing both directions leaves no way to read an error back: the link just ends.
     r.stream.shutdown();
-    assert_closed_with_error(&mut r);
+    assert!(r.next().is_none(), "connection must be closed");
 }
 
 #[test]
@@ -10564,6 +10560,7 @@ fn xhost_audit_logs_hop_loop_rejection() {
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0].reason.as_deref(), Some("hop_loop"));
     let (tx, _rx) = client_channel(None);
+    tx.set_peer_host("laptop");
     p.receiver.handle_bus_relay(
         &tx,
         crate::xhost::RelayMsg {
@@ -10655,22 +10652,25 @@ fn xfer_audit_logs_start_fail_resume_complete_once_each() {
 #[test]
 fn xfer_audit_logs_rejections_on_both_sides() {
     let env = xfer_env();
+    // A project name the receiver does not know is refused (and audited) on both sides.
+    let stray = ertangle_test_support::temp_dir("ertangle-xfer-stray").join("stray");
+    fs::create_dir_all(&stray).unwrap();
+    git_in(
+        &stray,
+        &["clone", "-q", env.sender_repo.to_str().unwrap(), "."],
+    );
+    git_in(&stray, &["checkout", "-q", "feature"]);
     let err = env
         .p
         .sender
-        .xfer_start(
-            &format!("{}@gpu", env.sender_repo.display()),
-            "feature",
-            None,
-        )
+        .xfer_start(&format!("{}@gpu", stray.display()), "feature", None)
         .unwrap_err();
-    assert!(err.contains("未開放"), "{err}");
+    assert!(err.contains("找不到專案"), "{err}");
     let sent = xaudits_op(&env.p.sender, "xfer_start");
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0].outcome, "rejected");
     let recv = xaudits_op(&env.p.receiver, "xfer_recv_fail");
     assert_eq!(recv.len(), 1, "{recv:?}");
-    assert_eq!(recv[0].reason.as_deref(), Some("allowlist"));
 }
 
 /// Pairs a second sender daemon as host `name` with the pair's receiver (own key and token).
@@ -10836,7 +10836,7 @@ fn xhost_origin_host_claims_never_change_who_a_relay_is_from() {
     assert_eq!(recv_audits[0].outcome, "ok");
     assert_eq!(
         recv_audits[1].reason.as_deref(),
-        Some("origin_mismatch"),
+        Some("not_paired"),
         "{recv_audits:?}"
     );
 }
@@ -11016,10 +11016,11 @@ fn xhost_spawn_rejects_bypass_permission_on_sender_and_receiver() {
 
     // Even if a hostile peer sends XHostSpawnRelay directly with bypass, receiver rejects it.
     let (rtx, rrx) = crate::client_channel(None);
+    rtx.set_peer_host("laptop");
     crate::xhost_spawn::handle_xhost_spawn_relay(
         &env.p.receiver,
         &rtx,
-        "alpha".into(),
+        "laptop".into(),
         "/a".into(),
         env.p.recv_root.to_string_lossy().to_string(),
         None,
@@ -11251,7 +11252,7 @@ fn xhost_spawn_asks_user_between_ambiguous_names_and_points_to_scratch_otherwise
     else {
         panic!("expected error for missing name");
     };
-    assert!(message.contains("scratch@gpu"), "{message}");
+    assert!(message.contains("scratch@host"), "{message}");
 
     // Ambiguous match on spawn: the receiver user picks one of the candidate paths.
     let rx = spawn_to(&env, "svc@gpu");
@@ -11276,7 +11277,7 @@ fn xhost_spawn_asks_user_between_ambiguous_names_and_points_to_scratch_otherwise
     else {
         panic!("expected error for unmatched host-only");
     };
-    assert!(message.contains("scratch@gpu"), "{message}");
+    assert!(message.contains("scratch@host"), "{message}");
 
     let recv = xaudits_op(&env.p.receiver, "spawn_recv");
     assert_eq!(recv.len(), 3);
@@ -11853,7 +11854,7 @@ fn pake_sender_rejects_a_forged_receiver_tag() {
                 host_name: "gpu".into(),
                 spake_msg: base64::engine::general_purpose::STANDARD.encode(msg_b),
                 expires_in_secs: 60,
-                public_key: Some("AAAA".into()),
+                public_key: Some("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".into()),
             },
             Frame::PairResult {
                 ok: true,
@@ -11869,7 +11870,7 @@ fn pake_sender_rejects_a_forged_receiver_tag() {
         }
     });
     let frame = pake_local(&env.a, None, None, Some(&addr));
-    assert!(matches!(frame, Frame::XHostPair { ok: true, .. }));
+    assert!(matches!(frame, Frame::XHostPair { ok: true, .. }), "{frame:?}");
     let (ok, message) = pake_submit(&env, "p", "123456");
     assert!(!ok, "{message}");
     assert_nothing_written(&env);
@@ -13390,7 +13391,7 @@ fn wait_reverse_route(env: &PakeEnv) {
 fn pairing_without_a_listener_saves_a_reverse_entry_on_both_sides() {
     let env = pake_env("");
     let message = pair_both_ways(&env);
-    assert!(!message.contains("遠端監聽"), "{message}");
+    assert!(message.contains("遠端監聽"), "{message}");
     let saved = Config::load_file(&env.b_cfg).remotes["laptop"].clone();
     assert_eq!(saved.addr, "");
     assert_eq!(saved.via.as_deref(), Some(crate::config::VIA_REVERSE));

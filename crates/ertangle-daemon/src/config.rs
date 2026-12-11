@@ -3191,6 +3191,14 @@ session_usd = 1.5
         )
         .unwrap();
         std::fs::write(dir.join("laptop.token"), "tok_laptop\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                dir.join("laptop.token"),
+                std::fs::Permissions::from_mode(0o600),
+            )
+            .unwrap();
+        }
         let cfg = Config::load_file(&path);
         assert_eq!(
             cfg.cross_host.peers["laptop"].resolve_token().as_deref(),
