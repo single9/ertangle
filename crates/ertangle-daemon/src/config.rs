@@ -552,17 +552,25 @@ impl CrossHostCfg {
     pub const DEFAULT_STAGING_CAP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
     pub const DEFAULT_XFER_RETRY_ATTEMPTS: u32 = 5;
     pub const DEFAULT_STAGING_TTL_HOURS: u64 = 24;
+    pub const DEFAULT_SCRATCH_MAX_SESSIONS: usize = 4;
+    pub const DEFAULT_SCRATCH_MAX_MB: u64 = 2048;
+    pub const DEFAULT_SCRATCH_TTL_HOURS: u64 = 24;
 
+    /// Most scratch sessions running at once.
     pub fn scratch_max_sessions(&self) -> usize {
-        self.scratch_max_sessions.unwrap_or(4)
+        self.scratch_max_sessions
+            .unwrap_or(Self::DEFAULT_SCRATCH_MAX_SESSIONS)
     }
 
+    /// Disk space all scratch directories may use, in MB.
     pub fn scratch_max_mb(&self) -> u64 {
-        self.scratch_max_mb.unwrap_or(2048)
+        self.scratch_max_mb.unwrap_or(Self::DEFAULT_SCRATCH_MAX_MB)
     }
 
+    /// Hours an ended scratch session is kept.
     pub fn scratch_ttl_hours(&self) -> u64 {
-        self.scratch_ttl_hours.unwrap_or(24)
+        self.scratch_ttl_hours
+            .unwrap_or(Self::DEFAULT_SCRATCH_TTL_HOURS)
     }
 
     pub fn max_transfer_bytes(&self) -> u64 {

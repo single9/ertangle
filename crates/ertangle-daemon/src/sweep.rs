@@ -88,6 +88,15 @@ impl Shared {
         gc_block_reason(&repo, s)
     }
 
+    /// Drops a session from the list, with its pending nudge and queued prompts.
+    pub(crate) fn remove_session_record(&self, sid: &SessionId) {
+        self.emit(Event::SessionRemoved {
+            session: sid.clone(),
+        });
+        lock(&self.inner).pending_nudge.remove(sid);
+        self.clear_queue_for_ended(sid, true);
+    }
+
     /// Stops the agent if alive, removes a merged worktree (when no other session shares
     /// it) and drops the session from the list (archiving it when resumable).
     pub(crate) fn retire_session(self: &Arc<Self>, s: &Session) -> Result<(), String> {
@@ -105,11 +114,7 @@ impl Shared {
                 remove_worktree(&repo, s, false).map_err(|e| tr!("移除失敗：{e}", e = e))?;
             }
         }
-        self.emit(Event::SessionRemoved {
-            session: s.id.clone(),
-        });
-        lock(&self.inner).pending_nudge.remove(&s.id);
-        self.clear_queue_for_ended(&s.id, true);
+        self.remove_session_record(&s.id);
         self.discard_scratch(s);
         Ok(())
     }

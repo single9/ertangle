@@ -359,11 +359,11 @@ ertangle spawn --scratch --project @gpu --prompt "摘要附件" -a notes.md   # 
 ertangle kill <id>                                                        # 結束並清除
 ```
 
-不指定主機的 `ertangle spawn --scratch` 在本機執行；agent 則使用 `ertangle_spawn` 的 `scratch: true`。附件會複製到該目錄，成果請用訊息或檔案傳輸帶回；`ertangle_diff` / `ertangle_merge` 不適用。
+不指定主機的 `ertangle spawn --scratch` 在本機執行；agent 則使用 `ertangle_spawn` 的 `scratch: true`。附件會複製到該目錄的 `attachments/`，成果請用訊息或檔案傳輸帶回；`ertangle_diff` / `ertangle_merge` 不適用。
 
-`rm` 或 `kill` 會刪除目錄與對話紀錄；自行結束的 session 在 `scratch_ttl_hours` 後清除。遠端 session 請用 `kill` (發送端的 `rm` 只停止追蹤)。事件紀錄檔與 agent 工具自己的對話紀錄不在清除範圍。
+`rm` 或 `kill` 會刪除目錄與對話紀錄 (遠端 session 亦同)；自行結束的 session 在 `scratch_ttl_hours` 後清除。在其中啟動的子 session 與接手的 session 共用目錄，最後一個結束後才刪除。對話內容不寫入事件紀錄檔，因此 daemon 重啟後不保留；匯流排訊息、任務與稽核紀錄照常保存，agent 工具自己的對話紀錄也不在清除範圍。
 
-接收端的 `allow_scratch` 關閉時會詢問使用者 (允許本次、總是允許 scratch，或拒絕)；完整控制權主機不詢問。權限上限與其他遠端 spawn 相同。
+接收端的 `allow_scratch` 關閉時會詢問使用者 (允許本次、總是允許 scratch，或拒絕)；完整控制權主機不詢問。權限上限與其他遠端 spawn 相同。未取得完整控制權的主機，其附加的 agent 命令列參數會被忽略。
 
 > [!NOTE]
 > Scratch 目錄不是沙箱：agent 仍能以你的使用者身分存取其他檔案。需要隔離時請啟用 [`[sandbox]`](#外層-os-沙箱-sandbox)。

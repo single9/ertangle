@@ -15115,12 +15115,111 @@ fn a_remote_scratch_spawn_needs_consent_unless_allowed() {
         matches!(&frame, Frame::Error { message } if message.contains("scratch")),
         "{frame:?}"
     );
-    let frame = request(
-        &env.p.sender,
-        Request::Kill {
-            session: s.id.clone(),
-        },
-    );
+    let remove = || {
+        request(
+            &env.p.sender,
+            Request::SessionRemove {
+                session: s.id.clone(),
+                force: false,
+            },
+        )
+    };
+    let frame = remove();
     assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
     assert!(!Path::new(&s.cwd).exists());
+    assert!(crate::xhost_spawn::lookup_remote_worker(&env.p.sender, &s.id).is_none());
+}
+
+#[test]
+fn scratch_places_are_claimed_before_the_session_exists() {
+    let (sh, _) = scratch_shared(|c| c.scratch_max_sessions = Some(1));
+    let slot = sh.reserve_scratch("ses_first").expect("first");
+    assert!(sh.reserve_scratch("ses_second").is_err());
+    drop(slot);
+    assert!(sh.reserve_scratch("ses_second").is_ok());
+}
+
+#[test]
+fn resuming_a_scratch_session_respects_the_limit() {
+    let (sh, _) = scratch_shared(|c| c.scratch_max_sessions = Some(1));
+    assert!(matches!(spawn_scratch(&sh), Frame::Ok { .. }));
+    let first = scratch_session(&sh);
+    crate::handlers::session::stop_session(&sh, &first.id);
+    sh.emit(Event::SessionNativeId {
+        session: first.id.clone(),
+        native_id: "native".into(),
+    });
+    let _slot = sh.reserve_scratch("ses_other").expect("place is free");
+    let err = crate::handlers::session::resume_session(&sh, &first.id, None, None)
+        .expect_err("limit reached");
+    assert!(err.to_string().contains("scratch_max_sessions"), "{err}");
+}
+
+#[test]
+fn a_scratch_directory_outlives_one_session_but_not_all_of_them() {
+    let (sh, _) = scratch_shared(|_| {});
+    assert!(matches!(spawn_scratch(&sh), Frame::Ok { .. }));
+    let parent = scratch_session(&sh);
+    // A session started inside it (a child or successor) is a scratch session too.
+    let mut spawn = dummy_spawn_req(None, None);
+    spawn.cwd = Some(parent.cwd.clone());
+    spawn.worktree = false;
+    let frame = request(&sh, Request::Spawn(spawn));
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    let child = sh
+        .inner
+        .lock()
+        .unwrap()
+        .state
+        .sessions
+        .values()
+        .find(|s| s.id != parent.id)
+        .cloned()
+        .expect("child");
+    assert!(child.scratch && child.cwd == parent.cwd, "{child:?}");
+
+    let kill = |id: &str| request(&sh, Request::Kill { session: id.into() });
+    crate::handlers::session::stop_session(&sh, &parent.id);
+    assert!(matches!(kill(&parent.id), Frame::Ok { .. }));
+    assert!(
+        Path::new(&child.cwd).is_dir(),
+        "the child still works there"
+    );
+    assert!(matches!(kill(&child.id), Frame::Ok { .. }));
+    assert!(!Path::new(&child.cwd).exists());
+    assert!(sh.inner.lock().unwrap().state.sessions.is_empty());
+}
+
+#[test]
+fn a_failed_scratch_setup_leaves_no_session_or_directory() {
+    let (sh, root) = scratch_shared(|_| {});
+    let mut spawn = dummy_spawn_req(None, None);
+    spawn.scratch = true;
+    spawn.attachments = vec![ertangle_core::Attachment {
+        name: "bad.bin".into(),
+        data: Some("***".into()),
+        ..Default::default()
+    }];
+    let frame = request(&sh, Request::Spawn(spawn));
+    assert!(matches!(frame, Frame::Error { .. }), "{frame:?}");
+    assert!(sh.inner.lock().unwrap().state.sessions.is_empty());
+    assert_eq!(fs::read_dir(&root).map(Iterator::count).unwrap_or(0), 0);
+}
+
+#[test]
+fn what_a_scratch_session_said_is_not_logged() {
+    let (sh, _) = scratch_shared(|_| {});
+    assert!(matches!(spawn_scratch(&sh), Frame::Ok { .. }));
+    let s = scratch_session(&sh);
+    let said = Event::Output {
+        session: s.id.clone(),
+        text: "secret".into(),
+    };
+    sh.emit(said.clone());
+    let inner = sh.inner.lock().unwrap();
+    assert!(inner.state.transcripts.contains_key(&s.id));
+    assert!(crate::scratch::is_scratch_content(&inner.state, &said));
+    let logged = crate::scratch::loggable(&inner.state);
+    assert!(!logged.transcripts.contains_key(&s.id));
+    assert!(logged.sessions.contains_key(&s.id));
 }

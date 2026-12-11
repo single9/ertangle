@@ -359,11 +359,11 @@ ertangle spawn --scratch --project @gpu --prompt "Summarize the attachment" -a n
 ertangle kill <id>                                                                        # end it and clean up
 ```
 
-`ertangle spawn --scratch` without a host runs locally; agents pass `scratch: true` to `ertangle_spawn`. Attachments are copied into the directory. Send results back with messages or file transfer; `ertangle_diff` / `ertangle_merge` do not apply.
+`ertangle spawn --scratch` without a host runs locally; agents pass `scratch: true` to `ertangle_spawn`. Attachments are copied into its `attachments/` folder. Send results back with messages or file transfer; `ertangle_diff` / `ertangle_merge` do not apply.
 
-`rm` or `kill` deletes the directory and the transcript; a session that ends on its own is purged after `scratch_ttl_hours`. Use `kill` for a remote session (`rm` on the sender only stops tracking it). The event log and the agent tool's own conversation history are not erased.
+`rm` or `kill` deletes the directory and the transcript (remote sessions too); a session that ends on its own is purged after `scratch_ttl_hours`. Child sessions and handoff successors share the directory, which goes when the last of them ends. The conversation is never written to the event log, so it does not survive a daemon restart; bus messages, tasks and audit records are kept as usual, and the agent tool's own conversation history is not erased.
 
-When `allow_scratch` is off, the receiving user is asked (allow once, always allow scratch, or reject); full-control hosts are not asked. The permission ceiling is the same as for other remote spawns.
+When `allow_scratch` is off, the receiving user is asked (allow once, always allow scratch, or reject); full-control hosts are not asked. The permission ceiling is the same as for other remote spawns. Extra agent CLI arguments from a host without full control are ignored.
 
 > [!NOTE]
 > A scratch directory is not a sandbox: the agent can still reach other files as your user. Enable [`[sandbox]`](#outer-os-sandbox-sandbox) if you need isolation.

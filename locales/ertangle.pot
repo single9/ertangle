@@ -1137,7 +1137,7 @@ msgstr ""
 msgid "已清空排隊"
 msgstr ""
 
-#: src/cmd/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/xhost_spawn.rs
+#: src/cmd/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "找不到 session {session}"
 msgstr ""
 
@@ -2714,15 +2714,19 @@ msgid "額度用完，但 [handoff] fallback 沒有可用的 agent；請手動 :
 msgstr ""
 
 #: crates/ertangle-daemon/src/scratch.rs
+msgid "scratch 目錄已超過 scratch_max_mb：使用 {used} MB (上限 {max} MB)"
+msgstr ""
+
+#: crates/ertangle-daemon/src/scratch.rs crates/ertangle-daemon/src/scratch.rs
 msgid "此 daemon 無法建立 scratch session"
 msgstr ""
 
 #: crates/ertangle-daemon/src/scratch.rs
-msgid "scratch session 已達上限 scratch_max_sessions：{live} 個執行中 (上限 {max})"
+msgid "無法檢查 scratch 目錄：{e}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/scratch.rs crates/ertangle-daemon/src/scratch.rs
-msgid "scratch 目錄已超過 scratch_max_mb：使用 {used} MB (上限 {max} MB)"
+#: crates/ertangle-daemon/src/scratch.rs
+msgid "scratch session 已達上限 scratch_max_sessions：{live} 個執行中 (上限 {max})"
 msgstr ""
 
 #: crates/ertangle-daemon/src/server.rs

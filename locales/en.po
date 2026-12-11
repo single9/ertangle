@@ -2739,16 +2739,20 @@ msgid "額度用完，但 [handoff] fallback 沒有可用的 agent；請手動 :
 msgstr "Quota exhausted, but the [handoff] fallback has no available agent; run :handoff manually"
 
 #: crates/ertangle-daemon/src/scratch.rs
+msgid "scratch 目錄已超過 scratch_max_mb：使用 {used} MB (上限 {max} MB)"
+msgstr "The scratch directory exceeds scratch_max_mb: {used} MB used (limit {max} MB)"
+
+#: crates/ertangle-daemon/src/scratch.rs
 msgid "此 daemon 無法建立 scratch session"
 msgstr "This daemon cannot create scratch sessions"
 
 #: crates/ertangle-daemon/src/scratch.rs
-msgid "scratch session 已達上限 scratch_max_sessions：{live} 個執行中 (上限 {max})"
-msgstr "Scratch session limit scratch_max_sessions reached: {live} running (limit {max})"
+msgid "無法檢查 scratch 目錄：{e}"
+msgstr "Cannot check the scratch directory: {e}"
 
 #: crates/ertangle-daemon/src/scratch.rs
-msgid "scratch 目錄已超過 scratch_max_mb：使用 {used} MB (上限 {max} MB)"
-msgstr "The scratch directory exceeds scratch_max_mb: {used} MB used (limit {max} MB)"
+msgid "scratch session 已達上限 scratch_max_sessions：{live} 個執行中 (上限 {max})"
+msgstr "Scratch session limit scratch_max_sessions reached: {live} running (limit {max})"
 
 #: crates/ertangle-daemon/src/server.rs
 msgid "本主機要求加密連線，請升級用戶端"

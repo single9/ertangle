@@ -102,7 +102,7 @@ pub(crate) fn handle_spawn(shared: &Arc<Shared>, reply: &ClientTx, spawn: SpawnR
 }
 
 /// `scratch@host` is shorthand for `scratch: true` with `@host`.
-fn scratch_sugar(mut spawn: SpawnRequest) -> SpawnRequest {
+fn expand_scratch_address(mut spawn: SpawnRequest) -> SpawnRequest {
     let host = spawn
         .project
         .as_deref()
@@ -151,7 +151,7 @@ pub(crate) fn handle_spawn_with(
     spawn: SpawnRequest,
     overrides: SpawnOverrides,
 ) {
-    let spawn = scratch_sugar(spawn);
+    let spawn = expand_scratch_address(spawn);
     if let Some(proj) = spawn.project.as_deref().filter(|s| s.contains('@')) {
         let target = proj.to_string();
         crate::xhost_spawn::send_cross_spawn(shared, reply, spawn, &target);
@@ -177,7 +177,7 @@ pub(crate) fn handle_spawn_with(
         })
         .unwrap_or_else(|| shared.default_cwd());
     if spawn.scratch {
-        match shared.reserve_scratch(&id) {
+        match shared.scratch_dir(&id) {
             Ok(dir) => cwd = dir,
             Err(e) => {
                 let _ = reply.send(Frame::error(e));
@@ -187,7 +187,6 @@ pub(crate) fn handle_spawn_with(
     }
     let mut branch = None;
     let mut repo_root = None;
-    let mut scratch = spawn.scratch;
     // Handoff: reuse the source session's working directory, branch, and repo (do not create a new worktree).
     if let Some(src) = &spawn.inherit_from {
         let sid = shared.resolve_session(src);
@@ -195,9 +194,22 @@ pub(crate) fn handle_spawn_with(
             cwd = PathBuf::from(&s.cwd);
             branch = s.branch.clone();
             repo_root = s.repo_root.clone();
-            scratch = s.scratch;
         }
     }
+
+    // A child or successor working in a scratch directory is a scratch session itself.
+    let is_scratch = spawn.scratch || shared.is_scratch_path(&cwd);
+    // A handoff replaces its source, so it needs no place of its own.
+    let _slot = match is_scratch && spawn.inherit_from.is_none() {
+        true => match shared.reserve_scratch(&id) {
+            Ok(slot) => Some(slot),
+            Err(e) => {
+                let _ = reply.send(Frame::error(e));
+                return;
+            }
+        },
+        false => None,
+    };
 
     let parent = spawn.parent.as_ref().map(|p| shared.resolve_session(p));
 
@@ -473,12 +485,12 @@ pub(crate) fn handle_spawn_with(
 
     // Agent-spawned sessions use a worktree by default (`[agent_spawn] worktree`); skip if not inside a git repo.
     let forced_worktree = !overrides.no_worktree
-        && !scratch
+        && !is_scratch
         && parent.is_some()
         && spawn.inherit_from.is_none()
         && cfg.agent_spawn.worktree()
         && git_toplevel(&cwd).is_some();
-    if (spawn.worktree && !scratch) || forced_worktree {
+    if (spawn.worktree && !is_scratch) || forced_worktree {
         let root = git_toplevel(&cwd).unwrap_or_else(|| cwd.clone());
         match make_worktree(&root, &id) {
             Ok((dir, br)) => {
@@ -550,7 +562,7 @@ pub(crate) fn handle_spawn_with(
         budget_usd,
         over_budget: false,
         handed_off_to: None,
-        scratch,
+        scratch: is_scratch,
         effort: resolved.effort.clone(),
         slash_commands: Vec::new(),
         active_tools: Vec::new(),
@@ -566,9 +578,11 @@ pub(crate) fn handle_spawn_with(
     shared.emit(Event::SessionStarted {
         session: session.clone(),
     });
-    // Created only now, so the orphan purge never sees it without a session. Handoffs reuse it.
-    if scratch && spawn.inherit_from.is_none() {
-        if let Err(e) = Shared::create_scratch(&cwd, &spawn.attachments) {
+    // Created only now, so the orphan purge never sees it without a session. Children and handoffs
+    // reuse an existing directory.
+    let owns_scratch_dir = spawn.scratch && spawn.inherit_from.is_none();
+    if owns_scratch_dir {
+        if let Err(e) = crate::scratch::create_scratch_dir(&cwd, &spawn.attachments) {
             shared.drop_scratch_session(&id);
             let _ = reply.send(Frame::error(tr!("建立 scratch 目錄失敗：{e}", e = e)));
             return;
@@ -665,7 +679,7 @@ pub(crate) fn handle_spawn_with(
             shared.emit(Event::SessionRemoved {
                 session: id.clone(),
             });
-            if spawn.inherit_from.is_none() {
+            if owns_scratch_dir {
                 shared.discard_scratch(&session);
             }
             let _ = reply.send(Frame::error(tr!("啟動 agent 失敗：{e}", e = e)));
@@ -917,6 +931,24 @@ pub(crate) fn resume_session(
     if s.status.is_live() && !is_archived {
         bail!("{}", tr!("{label} 仍在執行，不需要接續", label = s.label));
     }
+    let _slot = match s.scratch {
+        true => {
+            let slot = shared.reserve_scratch(&sid).map_err(anyhow::Error::msg)?;
+            // The sweep may have removed it before the place was claimed.
+            if lock(&shared.inner)
+                .state
+                .resolve_resumable_session(&sid)
+                .is_none()
+            {
+                bail!(
+                    "{}",
+                    tr!("找不到 session {session}", session = sid_or_label)
+                );
+            }
+            Some(slot)
+        }
+        false => None,
+    };
     let Some(native_id) = s.native_id.clone() else {
         bail!(
             "{}",
@@ -1977,6 +2009,11 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
     let sess = lock(&shared.inner).state.sessions.get(&sid).cloned();
     let Some(s) = sess else {
         if let Some(worker) = crate::xhost_spawn::lookup_remote_worker(shared, &session) {
+            if worker.scratch {
+                // Nothing is left to review, so removing means erasing it over there.
+                crate::xhost_spawn::send_cross_kill(shared, reply, worker, true);
+                return;
+            }
             lock(&shared.xhost).forget_remote_worker(&worker.session_id);
             let _ = reply.send(Frame::ok_note(tr!(
                 "已停止追蹤主機「{host}」上的遠端 session {id}",
@@ -2051,7 +2088,10 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
         session: sid.clone(),
     });
     lock(&shared.inner).pending_nudge.remove(&sid);
-    lock(&shared.xhost).forget_relay_origin(&sid);
+    // A peer's `rm` of a scratch session must still find it was its own.
+    if !s.scratch {
+        lock(&shared.xhost).forget_relay_origin(&sid);
+    }
     shared.clear_queue_for_ended(&sid, true);
     shared.discard_scratch(&s);
     let _ = reply.send(Frame::ok_note(tr!("已移除 {label}", label = s.label)));
@@ -2109,7 +2149,7 @@ pub(crate) fn handle_kill(shared: &Arc<Shared>, reply: &ClientTx, session: Strin
             let _ = reply.send(Frame::ok());
         }
         None => match crate::xhost_spawn::lookup_remote_worker(shared, &session) {
-            Some(worker) => crate::xhost_spawn::send_cross_kill(shared, reply, worker),
+            Some(worker) => crate::xhost_spawn::send_cross_kill(shared, reply, worker, false),
             None => {
                 let _ = reply.send(Frame::error(tr!(
                     "找不到 session {session}",
@@ -2181,7 +2221,7 @@ pub(crate) fn handle_kill_spawned(
         .as_deref()
         .is_some_and(|p| p == caller || spawned_by(shared, p, &caller));
     if owned {
-        crate::xhost_spawn::send_cross_kill(shared, reply, worker);
+        crate::xhost_spawn::send_cross_kill(shared, reply, worker, false);
     } else {
         let _ = reply.send(denied());
     }

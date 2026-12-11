@@ -496,6 +496,8 @@ pub(crate) struct Shared {
     pub(crate) xhost: Mutex<xhost::Runtime>,
     /// `<state dir>/scratch`; `None` until [`Shared::init_scratch`].
     pub(crate) scratch_root: Mutex<Option<std::path::PathBuf>>,
+    /// Scratch sessions being spawned or resumed, counted against `scratch_max_sessions`.
+    pub(crate) scratch_reserved: Mutex<std::collections::HashSet<SessionId>>,
 }
 
 impl Shared {
@@ -564,6 +566,7 @@ impl Shared {
             shell_history: Mutex::new(shell_history::ShellHistory::default()),
             xhost: Mutex::new(xhost::Runtime::default()),
             scratch_root: Mutex::new(None),
+            scratch_reserved: Mutex::default(),
         });
 
         let weak_shared = Arc::downgrade(&shared);
@@ -773,11 +776,15 @@ impl Shared {
         }
 
         // Serialization, masking, and file writes all happen in the log writer thread; send under lock so order matches `seq`.
-        let _ = lock(&self.log_tx).send(LogMsg::Rec(Box::new(rec.clone())));
+        // What a scratch session said and did stays in memory only.
+        if !scratch::is_scratch_content(&inner.state, &rec.event) {
+            let _ = lock(&self.log_tx).send(LogMsg::Rec(Box::new(rec.clone())));
+        }
         if self.log_rotation_due.swap(false, Ordering::AcqRel) {
             // Still under `inner`: the snapshot's seq equals the last queued record's seq.
             // Ignore send failure: writer thread is gone (shutdown), nothing to rotate.
-            let _ = lock(&self.log_tx).send(LogMsg::Rotate(Box::new(inner.state.clone())));
+            let _ =
+                lock(&self.log_tx).send(LogMsg::Rotate(Box::new(scratch::loggable(&inner.state))));
         }
 
         inner.backlog.push_back(rec.clone());
@@ -1140,7 +1147,8 @@ impl Shared {
             let inner = lock(&self.inner);
             // Send under `inner` so no `Rec` can be queued between the snapshot and the rotation.
             // Ignore send failure: writer thread is gone (shutdown), nothing to rotate.
-            let _ = lock(&self.log_tx).send(LogMsg::Rotate(Box::new(inner.state.clone())));
+            let _ =
+                lock(&self.log_tx).send(LogMsg::Rotate(Box::new(scratch::loggable(&inner.state))));
         }
         self.flush_log_once();
     }
