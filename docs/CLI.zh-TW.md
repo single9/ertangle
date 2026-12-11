@@ -136,6 +136,10 @@ ertangle xhost unrevoke <host>                     # 解除撤銷
 ertangle xhost forget <host>                       # 刪除主機與其金鑰 (之後需重新配對)
 ertangle xhost encryption <require|allow>          # 是否拒絕明文遠端連線 (預設 require)
 # `ertangle xhost trust [--revoke <host>]` 與 `ertangle xhost-trust` 仍可作為隱藏的相容別名使用。
+
+ertangle web qr                                    # 手機用的一次性配對連結與 QR Code (5 分鐘)
+ertangle web devices                               # 已配對的 Web 裝置
+ertangle web revoke <名稱|id>                      # 撤銷裝置並中斷其連線
 ```
 
 ---

@@ -136,6 +136,10 @@ ertangle xhost unrevoke <host>                     # Lift a revocation
 ertangle xhost forget <host>                       # Delete a host and its key (it must pair again)
 ertangle xhost encryption <require|allow>          # Refuse plaintext remote connections (default: require)
 # `ertangle xhost trust [--revoke <host>]` and `ertangle xhost-trust` still work as hidden compatibility aliases.
+
+ertangle web qr                                    # One-time pairing link and QR code for a phone (5 minutes)
+ertangle web devices                               # Paired Web devices
+ertangle web revoke <name|id>                      # Revoke a device and close its connections
 ```
 
 ---

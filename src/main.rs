@@ -15,7 +15,7 @@ use std::path::PathBuf;
 mod cmd;
 use cmd::{
     bus::*, check::*, completions::*, cost::*, daemon::*, dev::*, export::*, outline::*,
-    remotes::*, session::*, skill::*, task::*, worktree::*, xhost::*,
+    remotes::*, session::*, skill::*, task::*, web::*, worktree::*, xhost::*,
 };
 
 #[derive(Subcommand)]
@@ -557,6 +557,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: SkillCmd,
     },
+    /// Web／手機裝置的一次性配對與撤銷 (T176)
+    Web {
+        #[command(subcommand)]
+        action: WebAction,
+    },
     /// 跨主機配對與遠端 spawn 設定 (T161)
     Xhost {
         #[command(subcommand)]
@@ -615,6 +620,19 @@ enum Cmd {
     Complete {
         #[arg(value_parser = ["sessions"])]
         what: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum WebAction {
+    /// 產生一次性配對連結並顯示 QR Code (5 分鐘內有效)
+    Qr,
+    /// 列出已配對的 Web 裝置
+    Devices,
+    /// 撤銷 Web 裝置並立即中斷它的連線
+    Revoke {
+        /// 裝置名稱或 id
+        target: String,
     },
 }
 
@@ -1029,6 +1047,7 @@ fn main() -> Result<()> {
             output,
         } => cmd_export(session, tree, diff, output),
         Cmd::Skill { cmd } => cmd_skill(cmd),
+        Cmd::Web { action } => cmd_web(action),
         Cmd::Xhost { action } => cmd_xhost(action),
         Cmd::XhostTrust { revoke } => cmd_xhost_trust(revoke),
         Cmd::Check {

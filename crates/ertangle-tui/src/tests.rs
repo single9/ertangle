@@ -9947,22 +9947,52 @@ fn qr_modal_renders_copy_hints_and_web_copy_does_not_open_modal() {
     let mut app = sample_app(&["hi"]);
     let (mut w, mut peer) = pair_writer();
     let mut buf = [0u8; 256];
+    let host = app.active_host.clone();
 
-    // `:web copy` copies the URL without opening the QR modal or sending WebControl.
+    // `:web copy` asks the daemon for a one-time link and copies it without opening the modal.
     execute_command(&mut app, &mut w, "web copy").unwrap();
+    let n = peer.read(&mut buf).unwrap();
+    assert!(String::from_utf8_lossy(&buf[..n]).contains("web_pair_link"));
+    assert!(crate::clipboard::take_test_clipboard().is_empty());
+    app.apply_host_frame(
+        &host,
+        ertangle_protocol::Frame::WebPairLink {
+            url: "http://127.0.0.1:7421/#pair=fake-secret".into(),
+        },
+    );
     assert_eq!(app.mode, Mode::Normal);
     assert!(app.qr_modal.is_none());
-    assert!(peer.read(&mut buf).is_err());
-    assert!(app.status.contains("http://"), "status: {}", app.status);
-    // The copy went to the fake clipboard sink and carries the fake token, never a real one.
-    let copied_urls = crate::clipboard::take_test_clipboard();
-    assert_eq!(copied_urls.len(), 1);
     assert!(
-        copied_urls
-            .iter()
-            .all(|u| u.contains("?token=test-fake-token")),
-        "web URL must use the fake test token"
+        !app.status.contains("fake-secret"),
+        "status: {}",
+        app.status
     );
+    assert_eq!(
+        crate::clipboard::take_test_clipboard(),
+        ["http://127.0.0.1:7421/#pair=fake-secret"],
+        "no token may be embedded"
+    );
+
+    // An unrequested link is ignored.
+    app.apply_host_frame(
+        &host,
+        ertangle_protocol::Frame::WebPairLink {
+            url: "http://127.0.0.1:7421/#pair=other".into(),
+        },
+    );
+    assert!(crate::clipboard::take_test_clipboard().is_empty());
+
+    // `:web qr` also opens the QR modal.
+    execute_command(&mut app, &mut w, "web qr").unwrap();
+    app.apply_host_frame(
+        &host,
+        ertangle_protocol::Frame::WebPairLink {
+            url: "http://127.0.0.1:7421/#pair=fake-secret".into(),
+        },
+    );
+    assert_eq!(app.mode, Mode::Qr);
+    assert!(app.qr_modal.as_ref().is_some_and(|m| m.copied));
+    assert_eq!(crate::clipboard::take_test_clipboard().len(), 1);
 
     // QR modal shows distinct copy hints before and after copy.
     app.qr_modal = Some(crate::app::QrModal {

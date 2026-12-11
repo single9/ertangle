@@ -15,6 +15,7 @@ use tr::tr;
 use crate::config::{
     Config, CrossHostCfg, CrossHostPeerCfg, PEER_SOURCE_MIGRATED, PEER_SOURCE_PAIRING,
 };
+use crate::web_devices::WEB_DEVICE_PREFIX;
 use crate::xhost::audit_entry;
 use crate::{lock, ClientTx, Shared};
 
@@ -274,6 +275,7 @@ impl Shared {
     /// Every paired host with its runtime state.
     pub(crate) fn peer_infos(&self) -> Vec<PeerInfo> {
         let cfg = self.xhost_config();
+        let devices = self.web_device_infos();
         let rt = lock(&self.xhost);
         cfg.cross_host
             .peers
@@ -288,7 +290,9 @@ impl Shared {
                 last_seen_ms: rt.peers.seen.get(host).copied(),
                 paired_at: p.paired_at,
                 source: p.source.clone(),
+                name: None,
             })
+            .chain(devices)
             .collect()
     }
 
@@ -388,17 +392,33 @@ fn remove_paired_key(
 
 /// Local client handler for [`Request::XHostPeers`].
 pub(crate) fn handle_xhost_peers(shared: &Arc<Shared>, reply: &ClientTx, op: XHostPeersOp) {
+    let device = |host: &str| host.starts_with(WEB_DEVICE_PREFIX);
     let (audit, result) = match &op {
         XHostPeersOp::List => (None, Ok(())),
         XHostPeersOp::Revoke { host } => (
             Some(("peer_revoke", host)),
-            shared.set_peer_revoked(host, true),
+            if device(host) {
+                shared.set_web_device_revoked(host, true)
+            } else {
+                shared.set_peer_revoked(host, true)
+            },
         ),
         XHostPeersOp::Unrevoke { host } => (
             Some(("peer_unrevoke", host)),
-            shared.set_peer_revoked(host, false),
+            if device(host) {
+                shared.set_web_device_revoked(host, false)
+            } else {
+                shared.set_peer_revoked(host, false)
+            },
         ),
-        XHostPeersOp::Forget { host } => (Some(("peer_forget", host)), shared.forget_peer(host)),
+        XHostPeersOp::Forget { host } => (
+            Some(("peer_forget", host)),
+            if device(host) {
+                shared.forget_web_device(host)
+            } else {
+                shared.forget_peer(host)
+            },
+        ),
     };
     if let Some((name, host)) = audit {
         shared.audit_peer(name, host, result.as_ref().err());

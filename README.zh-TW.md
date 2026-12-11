@@ -95,7 +95,7 @@ ertangle   # 或短別名：ert
 | `c` / `M` / `G` | (Diff 視圖) 行內審查評論 / 安全合併回主分支 / 清理已合併 worktree |
 | `Space s m` | 開啟 Model 選擇器 (執行中切換模型) |
 | `w` / `:remotes` | 跨專案／跨主機跳轉至下一個待核准或提問 / 管理遠端主機連線 |
-| `Space w` / `Space ,` | 顯示手機 Web QR Code / 開啟設定面板 |
+| `Space w` / `Space ,` | 顯示手機 Web 一次性配對 QR Code / 開啟設定面板 |
 | `q` | 離開 TUI (Daemon 與 Agent 繼續在背景執行) |
 
 ---

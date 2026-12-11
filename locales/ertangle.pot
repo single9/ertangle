@@ -158,7 +158,7 @@ msgid "Web 版網址：{url}"
 msgstr ""
 
 #: src/cmd/daemon.rs
-msgid "掃描 QR Code 連線 Web 版："
+msgid "手機配對請執行：ertangle web qr"
 msgstr ""
 
 #: src/cmd/daemon.rs
@@ -227,6 +227,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "Web 版自訂連接埠 (預設 7421)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "Web／手機裝置的一次性配對與撤銷 (T176)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -315,6 +319,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "列出已儲存的遠端主機"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "列出已配對的 Web 裝置"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -646,6 +654,10 @@ msgid "推理強度：low / medium / high / xhigh / max (省略則依 config.tom
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "撤銷 Web 裝置並立即中斷它的連線"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "撤銷已配對主機並中斷其連線"
 msgstr ""
 
@@ -749,6 +761,10 @@ msgstr ""
 msgid "產生 shell 自動完成腳本並印到 stdout (bash / zsh / fish)"
 msgstr ""
 
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "產生一次性配對連結並顯示 QR Code (5 分鐘內有效)"
+msgstr ""
+
 #: src/cmd/helptext/help_strings.rs src/main.rs src/main.rs src/cmd/helptext/help_strings.rs
 msgid "目標 agent (可重複或逗號分隔)：claude、agents、codex、opencode，或 all"
 msgstr ""
@@ -827,6 +843,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "補充給接手者的說明"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "裝置名稱或 id"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -1207,6 +1227,18 @@ msgstr ""
 
 #: src/cmd/task.rs
 msgid "未知的狀態：{s} (todo/doing/done/blocked)"
+msgstr ""
+
+#: src/cmd/web.rs
+msgid "daemon 回應無法辨識 (請重啟 daemon 以更新版本)"
+msgstr ""
+
+#: src/cmd/web.rs
+msgid "此連結限用一次，5 分鐘內有效"
+msgstr ""
+
+#: src/cmd/web.rs
+msgid "尚無已配對的 Web 裝置"
 msgstr ""
 
 #: src/cmd/worktree.rs
@@ -2562,6 +2594,18 @@ msgid "Web 版未在執行"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
+msgid "建立 Web 配對連結失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/mod.rs
+msgid "已撤銷 Web 裝置 '{name}'"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/mod.rs
+msgid "撤銷 Web 裝置失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/mod.rs
 msgid "已停用防休眠"
 msgstr ""
 
@@ -2758,6 +2802,14 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/sweep.rs
 msgid "未自動封存：{reason}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/web_devices.rs
+msgid "有多個名為 '{name}' 的 Web 裝置，請改用 id"
+msgstr ""
+
+#: crates/ertangle-daemon/src/web_devices.rs
+msgid "沒有 Web 裝置 '{name}'"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xfer.rs
@@ -3422,6 +3474,10 @@ msgid "session 已結束，丟棄 {dropped} 則排隊 prompt"
 msgstr ""
 
 #: crates/ertangle-daemon/src/lib.rs
+msgid "Web 版未在執行，請先執行 :web on"
+msgstr ""
+
+#: crates/ertangle-daemon/src/lib.rs
 msgid "daemon 重啟後自動接續失敗：{e}"
 msgstr ""
 
@@ -3487,6 +3543,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/mouse.rs
 msgid "主機篩選：全部主機"
+msgstr ""
+
+#: crates/ertangle-tui/src/app.rs
+msgid "Web 裝置 '{name}' 已完成配對"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs
@@ -4090,18 +4150,6 @@ msgid "正在啟動 Web 版…"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "已複製 Web 版網址 ({backend})：{url}"
-msgstr ""
-
-#: crates/ertangle-tui/src/commands.rs
-msgid "Web 版網址：{url} (剪貼簿失敗：{e})"
-msgstr ""
-
-#: crates/ertangle-tui/src/commands.rs
-msgid "Web 版 QR Code"
-msgstr ""
-
-#: crates/ertangle-tui/src/commands.rs
 msgid "主機篩選：{target}"
 msgstr ""
 
@@ -4559,6 +4607,18 @@ msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "未知的主題：{name} (可用：{available})"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "已複製 Web 配對連結 ({backend})，5 分鐘內有效，限用一次"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "剪貼簿失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "Web 版配對 QR Code"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -6087,6 +6147,10 @@ msgstr ""
 msgid "遠端 daemon 連線不支援本機終端機互動 (:login / :shell)"
 msgstr ""
 
+#: crates/ertangle-tui/src/peers.rs
+msgid "Web 裝置固定擁有完整控制權，要收回請撤銷"
+msgstr ""
+
 #: crates/ertangle-tui/src/peers.rs crates/ertangle-tui/src/remotes.rs crates/ertangle-tui/src/remotes.rs
 msgid "名稱"
 msgstr ""
@@ -6105,6 +6169,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/peers.rs
 msgid "配對時間"
+msgstr ""
+
+#: crates/ertangle-tui/src/peers.rs
+msgid "Web 裝置"
 msgstr ""
 
 #: crates/ertangle-tui/src/peers.rs crates/ertangle-tui/src/peers.rs

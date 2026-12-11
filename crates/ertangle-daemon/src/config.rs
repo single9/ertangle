@@ -797,6 +797,8 @@ pub struct WebCfg {
     pub enabled: Option<bool>,
     pub addr: Option<String>,
     pub port: Option<u16>,
+    /// Whether the Web server still accepts the long-lived remote token (default `true`).
+    pub accept_master_token: Option<bool>,
 }
 
 impl WebCfg {

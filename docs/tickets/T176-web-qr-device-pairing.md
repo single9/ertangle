@@ -1,6 +1,6 @@
 # T176: Pair Web / phone devices with one-time QR codes instead of the master token
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: `crates/ertangle-daemon/src/web.rs`, `web/index.html`, `web/qr.rs`, `xhost_peers.rs` (or a new device store), TUI `:web qr|copy`, CLI `ertangle web`, docs / Depends on: T161, T165
 

@@ -914,49 +914,14 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                 return Ok(());
             }
 
-            let token_path = crate::paths::default_token_path();
-            let token = web_client_token(&token_path);
-            let tailscale_ip = ertangle_daemon::detect_tailscale_ip()
-                .ok()
-                .map(|ip| ip.to_string());
-            let token_hint = token.as_deref().unwrap_or("");
-            let web_port = cfg.web.resolved_port();
-            let host = tailscale_ip.as_deref().unwrap_or("127.0.0.1");
-            let mut url = format!("http://{host}:{web_port}/?token={token_hint}");
-            if app.scope_here && !app.home_project.is_empty() {
-                url.push_str("&project=");
-                url.push_str(&percent_encode(&app.home_project));
-            }
-
-            let copied = match crate::clipboard::write_clipboard(&url) {
-                Ok(backend) => {
-                    app.status = tr!(
-                        "已複製 Web 版網址 ({backend})：{url}",
-                        backend = backend,
-                        url = url
-                    );
-                    true
-                }
-                Err(e) => {
-                    app.status = tr!("Web 版網址：{url} (剪貼簿失敗：{e})", url = url, e = e);
-                    false
-                }
-            };
-            if matches!(cmd_arg, "copy" | "url") {
-                return Ok(());
-            }
-
-            // Status / QR always opens a popup displaying the URL and QR Code.
-            if let Some(qr) = ertangle_daemon::web::qr::QrCode::encode(&url) {
-                app.qr_modal = Some(crate::app::QrModal {
-                    title: tr!("Web 版 QR Code"),
-                    url,
-                    qr_lines: qr.render_lines(),
-                    copied,
-                });
-                app.mode = crate::app::Mode::Qr;
-                return Ok(());
-            }
+            // The daemon issues the one-time link; `on_web_pair_link` handles the answer.
+            let project =
+                (app.scope_here && !app.home_project.is_empty()).then(|| app.home_project.clone());
+            app.web_pair = Some(PendingWebPair {
+                copy_only: matches!(cmd_arg, "copy" | "url"),
+                project,
+            });
+            send(writer, &Request::WebPairLink)?;
         }
         "host" => {
             let target = rest.trim();
@@ -2244,6 +2209,50 @@ fn theme_command(app: &mut App, rest: &str) {
     app.set_theme(name);
 }
 
+/// What `:web qr|copy` does with the pairing link once the daemon sends it.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingWebPair {
+    copy_only: bool,
+    project: Option<String>,
+}
+
+/// Handle `Frame::WebPairLink`: copy the link and, unless only copying, show its QR code.
+/// The link carries a secret, so it never goes into the status line.
+pub(crate) fn on_web_pair_link(app: &mut App, mut url: String) {
+    let Some(pending) = app.web_pair.take() else {
+        return;
+    };
+    if let Some(project) = &pending.project {
+        url.push_str("&project=");
+        url.push_str(&percent_encode(project));
+    }
+    let copied = match crate::clipboard::write_clipboard(&url) {
+        Ok(backend) => {
+            app.status = tr!(
+                "已複製 Web 配對連結 ({backend})，5 分鐘內有效，限用一次",
+                backend = backend
+            );
+            true
+        }
+        Err(e) => {
+            app.status = tr!("剪貼簿失敗：{e}", e = e);
+            false
+        }
+    };
+    if pending.copy_only && copied {
+        return;
+    }
+    if let Some(qr) = ertangle_daemon::web::qr::QrCode::encode(&url) {
+        app.qr_modal = Some(crate::app::QrModal {
+            title: tr!("Web 版配對 QR Code"),
+            url,
+            qr_lines: qr.render_lines(),
+            copied,
+        });
+        app.mode = crate::app::Mode::Qr;
+    }
+}
+
 /// Percent-encode URL query values (keeps only unreserved characters).
 fn percent_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);
@@ -2503,22 +2512,6 @@ pub(crate) fn skill_action(
     target: &str,
 ) -> Result<String> {
     skill_actions(base, action, &[target.to_string()], false)
-}
-
-/// Token embedded in the Web URL: the token file when present, otherwise the daemon default.
-/// Tests never fall back to the real environment / `remote.token`; they get a fake token.
-fn web_client_token(token_path: &std::path::Path) -> Option<String> {
-    if token_path.exists() {
-        return ertangle_daemon::read_token_file(token_path).ok();
-    }
-    #[cfg(test)]
-    {
-        Some("test-fake-token".to_string())
-    }
-    #[cfg(not(test))]
-    {
-        ertangle_daemon::get_client_token()
-    }
 }
 
 #[cfg(test)]

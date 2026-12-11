@@ -477,9 +477,8 @@ fn test_web_companion_dynamic_control_and_config() {
         if let Frame::Ok { note } = frame {
             let note_str = note.unwrap();
             assert!(
-                note_str.contains(&format!("http://{addr}/?token="))
-                    || note_str.contains(&format!("http://{addr}/#token=")),
-                "note 應包含正確的 URL，實際為: {note_str}"
+                note_str.contains(&format!("http://{addr}/")) && !note_str.contains("token="),
+                "note 應包含網址且不含 token，實際為: {note_str}"
             );
         } else {
             panic!("預期 Frame::Ok，實際為 {:?}", frame);
@@ -587,4 +586,160 @@ fn test_web_transcript_marks_user_prompts() {
         HTML.contains("flushUser()"),
         "分組邏輯必須在 agent 回合前 flush 使用者訊息"
     );
+}
+
+/// One request over a fresh connection; returns the whole response.
+fn http(addr: &str, request: &str) -> String {
+    let mut stream = connect_with_retry(addr, Duration::from_secs(3));
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut resp = Vec::new();
+    // A rejected request may reset the connection after the response is written.
+    let mut chunk = [0u8; 4096];
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    loop {
+        let n = stream.read(&mut chunk).unwrap_or(0);
+        resp.extend_from_slice(&chunk[..n]);
+        let text = String::from_utf8_lossy(&resp);
+        let complete = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+            head.lines()
+                .find_map(|l| l.strip_prefix("Content-Length: "))
+                .and_then(|v| v.parse::<usize>().ok())
+                .is_none_or(|len| body.len() >= len)
+        });
+        if n == 0 || complete {
+            return text.into_owned();
+        }
+    }
+}
+
+fn post_pair(addr: &str, origin: &str, secret: &str) -> String {
+    let body = format!(r#"{{"secret":"{secret}","name":"test phone"}}"#);
+    http(
+        addr,
+        &format!(
+            "POST /api/pair HTTP/1.1\r\nHost: {addr}\r\nOrigin: {origin}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ),
+    )
+}
+
+/// Opens a WebSocket and sends `Hello` with `token`; returns it with the first reply.
+fn ws_hello(addr: &str, token: &str) -> (TcpStream, BufReader<TcpStream>, Frame) {
+    let mut stream = connect_with_retry(addr, Duration::from_secs(3));
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    stream
+        .write_all(
+            b"GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+              Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+        )
+        .unwrap();
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap() == 0 || line.trim().is_empty() {
+            break;
+        }
+    }
+    let hello = encode_line(&Request::Hello {
+        caps: Vec::new(),
+        client: "web".into(),
+        since: None,
+        token: Some(token.to_string()),
+        epoch: None,
+    })
+    .unwrap();
+    write_ws_client_text_frame(&mut stream, &hello);
+    let reply = read_ws_server_text_frame(&mut reader).unwrap();
+    (stream, reader, decode_line(&reply).unwrap())
+}
+
+#[test]
+fn test_web_companion_device_pairing_and_revoke() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let root = ertangle_test_support::temp_dir("ertangle-webpair");
+
+    let sock = root.join("daemon.sock");
+    std::env::set_var("ERTANGLE_SOCKET", &sock);
+    std::env::set_var("XDG_STATE_HOME", root.join("state"));
+    std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
+    std::env::remove_var("ERTANGLE_TOKEN");
+    std::env::remove_var("ERTANGLE_REMOTE");
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+    drop(listener);
+    let web = addr.clone();
+    std::thread::spawn(move || {
+        let _ = ertangle_daemon::run_remote(RemoteOptions {
+            web: Some(web),
+            ..Default::default()
+        });
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !is_running() {
+        assert!(Instant::now() < deadline, "daemon 未在時限內啟動");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let master = read_token_file(&default_token_path()).unwrap();
+
+    let mut client = Client::connect().unwrap();
+    client.send(&Request::WebPairLink).unwrap();
+    let Frame::WebPairLink { url } = client.recv().unwrap() else {
+        panic!("expected a pairing link");
+    };
+    assert!(!url.contains(&master) && !url.contains("token="));
+    let (_, secret) = url.split_once("#pair=").unwrap();
+
+    let origin = format!("http://{addr}");
+    assert!(post_pair(&addr, "http://evil.example", secret).starts_with("HTTP/1.1 403"));
+    let started = Instant::now();
+    assert!(post_pair(&addr, &origin, "wrong").starts_with("HTTP/1.1 401"));
+    assert!(started.elapsed() >= Duration::from_millis(500));
+    let resp = post_pair(&addr, &origin, secret);
+    assert!(resp.starts_with("HTTP/1.1 200"));
+    let body: serde_json::Value =
+        serde_json::from_str(resp.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let token = body["token"].as_str().unwrap().to_string();
+    let id = body["id"].as_str().unwrap().to_string();
+    assert!(post_pair(&addr, &origin, secret).starts_with("HTTP/1.1 401"));
+
+    // The device token authenticates HTTP and WebSocket; only its hash is stored.
+    let get = |token: &str| {
+        http(
+            &addr,
+            &format!("GET /file HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {token}\r\n\r\n"),
+        )
+    };
+    assert!(get(&token).starts_with("HTTP/1.1 400"), "missing path");
+    assert!(get("bogus").starts_with("HTTP/1.1 401"));
+    let (_stream, mut reader, reply) = ws_hello(&addr, &token);
+    assert!(matches!(reply, Frame::Ready { .. }), "{reply:?}");
+    let stored = std::fs::read_to_string(root.join("state/ertangle/web_devices.json")).unwrap();
+    assert!(!stored.contains(&token) && !stored.contains(secret));
+
+    // `accept_master_token` turns the long-lived token off without touching devices.
+    assert!(get(&master).starts_with("HTTP/1.1 400"));
+    let config = root.join("config/ertangle/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, "[web]\naccept_master_token = false\n").unwrap();
+    assert!(get(&master).starts_with("HTTP/1.1 401"));
+    let (_s, _r, reply) = ws_hello(&addr, &master);
+    assert!(matches!(reply, Frame::Error { .. }));
+    assert!(get(&token).starts_with("HTTP/1.1 400"));
+
+    // Revoking closes the open WebSocket and rejects the token.
+    client.send(&Request::WebRevoke { target: id }).unwrap();
+    loop {
+        match client.recv().unwrap() {
+            Frame::Ok { .. } => break,
+            Frame::Record { .. } => {}
+            other => panic!("expected Ok, got {other:?}"),
+        }
+    }
+    while read_ws_server_text_frame(&mut reader).is_ok() {}
+    assert!(get(&token).starts_with("HTTP/1.1 401"));
 }

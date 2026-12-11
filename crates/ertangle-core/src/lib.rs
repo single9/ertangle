@@ -1283,7 +1283,8 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XHostAudit {
     /// Operation: `msg_send`, `msg_recv`, `xfer_start`, `xfer_resume`, `xfer_complete`,
-    /// `xfer_fail`, `xfer_recv_start`, `xfer_recv_complete`, `xfer_recv_fail`, `relay_gate`.
+    /// `xfer_fail`, `xfer_recv_start`, `xfer_recv_complete`, `xfer_recv_fail`, `relay_gate`,
+    /// `web_pair`, `web_revoke` (their `host` is the Web device name or id).
     pub op: String,
     /// Remote (source or destination) host name; empty when unknown.
     pub host: String,

@@ -16,7 +16,8 @@ use ertangle_protocol::{decode_line, encode_line, Frame, Request};
 use tr::tr;
 
 use crate::client_channel;
-use crate::server::{read_line_capped, token_matches, AUTH_FAIL_DELAY};
+use crate::server::{read_line_capped, AUTH_FAIL_DELAY};
+use crate::web_devices::WebAuth;
 use crate::Shared;
 
 const INDEX_HTML: &str = include_str!("web/index.html");
@@ -164,6 +165,7 @@ fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
     let mut is_upgrade = false;
     let mut origin = None;
     let mut host = None;
+    let mut content_length = 0usize;
 
     loop {
         let mut line = String::new();
@@ -180,6 +182,9 @@ fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
             if let Some(val) = line.split(':').nth(1) {
                 ws_key = Some(val.trim().to_string());
             }
+        }
+        if let Some(val) = lower.strip_prefix("content-length:") {
+            content_length = val.trim().parse().unwrap_or(0);
         }
         if lower.starts_with("upgrade:") && lower.contains("websocket") {
             is_upgrade = true;
@@ -247,6 +252,24 @@ fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
         return handle_ws_session(shared, stream, reader);
     }
 
+    // Pairing link exchange (T176): the only unauthenticated endpoint with a body.
+    if method == "POST" && req_path == "/api/pair" {
+        if !is_allowed_ws_origin(origin.as_deref(), host.as_deref()) {
+            return write_response(&mut stream, "403 Forbidden", "text/plain", "forbidden");
+        }
+        if content_length > MAX_PAIR_BODY_LEN {
+            return write_response(
+                &mut stream,
+                "413 Payload Too Large",
+                "text/plain",
+                "too large",
+            );
+        }
+        let mut body = vec![0u8; content_length];
+        reader.read_exact(&mut body)?;
+        return handle_pair(&shared, &mut stream, &body);
+    }
+
     // 3. File content viewer endpoint (text, images, etc.)
     if method == "GET" && (req_path == "/file" || req_path == "/api/file") {
         return serve_file(&shared, &mut stream, query_str, &headers);
@@ -284,6 +307,59 @@ fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
     }
     stream.flush()?;
     Ok(())
+}
+
+const MAX_PAIR_BODY_LEN: usize = 4 * 1024;
+
+#[derive(serde::Deserialize)]
+struct PairRequest {
+    secret: String,
+    #[serde(default)]
+    name: String,
+}
+
+fn write_response<W: Write>(
+    stream: &mut W,
+    status: &str,
+    content_type: &str,
+    body: &str,
+) -> Result<()> {
+    let resp = format!(
+        "HTTP/1.1 {status}\r\n\
+         Content-Type: {content_type}; charset=utf-8\r\n\
+         Content-Length: {}\r\n\
+         Cache-Control: no-store\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         \r\n{body}",
+        body.len()
+    );
+    stream.write_all(resp.as_bytes())?;
+    stream.flush()?;
+    Ok(())
+}
+
+/// `POST /api/pair`: exchanges a one-time pairing secret for a device token.
+fn handle_pair<W: Write>(shared: &Shared, stream: &mut W, body: &[u8]) -> Result<()> {
+    let paired = match serde_json::from_slice::<PairRequest>(body) {
+        Ok(req) => shared.pair_web_device(&req.secret, &req.name)?,
+        Err(_) => None,
+    };
+    let Some(device) = paired else {
+        std::thread::sleep(AUTH_FAIL_DELAY);
+        return write_response(
+            stream,
+            "401 Unauthorized",
+            "text/plain",
+            "invalid pairing link",
+        );
+    };
+    let body = serde_json::json!({
+        "token": device.token,
+        "id": device.id,
+        "name": device.name,
+    })
+    .to_string();
+    write_response(stream, "200 OK", "application/json", &body)
 }
 
 fn percent_decode(s: &str) -> String {
@@ -519,16 +595,15 @@ pub(crate) fn serve_file_with_home<W: Write>(
         }
     }
 
-    let expected_token = shared.auth_token();
-    if let Some(expected) = expected_token.as_deref() {
-        if !token_matches(auth_token.as_deref(), expected) {
-            let resp = "HTTP/1.1 401 Unauthorized\r\n\
+    let require_auth = shared.auth_token().is_some() || !shared.accepts_master_token();
+    if require_auth && shared.authenticate_web(auth_token.as_deref()).is_none() {
+        std::thread::sleep(AUTH_FAIL_DELAY);
+        let resp = "HTTP/1.1 401 Unauthorized\r\n\
                         Content-Type: text/plain; charset=utf-8\r\n\
                         \r\n未認證或 Token 無效";
-            stream.write_all(resp.as_bytes())?;
-            stream.flush()?;
-            return Ok(());
-        }
+        stream.write_all(resp.as_bytes())?;
+        stream.flush()?;
+        return Ok(());
     }
 
     let Some(mut raw_path) = target_path else {
@@ -770,14 +845,22 @@ fn handle_ws_session(
 
     // Receive loop (WebSocket Client -> Server)
     // Remote connections require token authentication
-    let require_auth = shared.auth_token().is_some();
+    let require_auth = shared.auth_token().is_some() || !shared.accepts_master_token();
     let mut authenticated = !require_auth;
+    // The paired device behind this socket, tracked so revoking it closes the connection.
+    let mut device: Option<(u64, String)> = None;
 
     loop {
         let (opcode, payload) = match read_ws_frame(&mut reader) {
             Ok(res) => res,
             Err(_) => break,
         };
+        if device
+            .as_ref()
+            .is_some_and(|(_, id)| !shared.web_device_active(id))
+        {
+            break;
+        }
 
         match opcode {
             // Text frame
@@ -787,22 +870,29 @@ fn handle_ws_session(
                     Err(_) => continue,
                 };
                 match decode_line::<Request>(text.trim()) {
-                    Ok(req) => {
+                    Ok(mut req) => {
                         if !authenticated {
                             if let Request::Hello { ref token, .. } = req {
-                                let ok = shared
-                                    .auth_token()
-                                    .as_deref()
-                                    .is_some_and(|exp| token_matches(token.as_deref(), exp));
-                                if ok {
-                                    authenticated = true;
-                                } else {
-                                    std::thread::sleep(AUTH_FAIL_DELAY);
-                                    // Notify client of auth failure; ignore if WebSocket disconnected
-                                    let _ = tx.send(Frame::error(tr!(
-                                        "遠端認證失敗：請提供正確的 Token"
-                                    )));
-                                    break;
+                                match shared.authenticate_web(token.as_deref()) {
+                                    Some(WebAuth::Master) => authenticated = true,
+                                    Some(WebAuth::Device(id)) => {
+                                        let conn = shared.bind_web_conn(&id, &tx);
+                                        // A revoke that raced the bind has not seen this socket.
+                                        let active = shared.web_device_active(&id);
+                                        device = Some((conn, id));
+                                        if !active {
+                                            break;
+                                        }
+                                        authenticated = true;
+                                    }
+                                    None => {
+                                        std::thread::sleep(AUTH_FAIL_DELAY);
+                                        // Notify client of auth failure; ignore if WebSocket disconnected
+                                        let _ = tx.send(Frame::error(tr!(
+                                            "遠端認證失敗：請提供正確的 Token"
+                                        )));
+                                        break;
+                                    }
                                 }
                             } else {
                                 std::thread::sleep(AUTH_FAIL_DELAY);
@@ -812,6 +902,11 @@ fn handle_ws_session(
                                 )));
                                 break;
                             }
+                        }
+                        // The socket is authenticated here; `handle` only knows the
+                        // daemon's own token, so a device token is swapped for it.
+                        if let Request::Hello { ref mut token, .. } = req {
+                            *token = shared.auth_token();
                         }
                         shared.handle(&tx, req);
                     }
@@ -836,6 +931,9 @@ fn handle_ws_session(
         }
     }
 
+    if let Some((conn, _)) = device {
+        shared.unbind_web_conn(conn);
+    }
     Ok(())
 }
 

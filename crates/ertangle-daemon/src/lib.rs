@@ -28,6 +28,7 @@ mod session_end;
 pub(crate) mod shell_history;
 pub mod skill;
 mod sweep;
+mod web_devices;
 mod xfer;
 mod xfer_codec;
 pub mod xhost;
@@ -445,6 +446,21 @@ pub(crate) struct Inner {
 pub(crate) struct WebServerState {
     pub(crate) running: Arc<AtomicBool>,
     pub(crate) addr: String,
+}
+
+/// The address a phone can use for a Web server bound to `addr`: a wildcard host is replaced
+/// by the Tailscale address, or loopback without one.
+fn reachable_web_addr(addr: &str) -> String {
+    let Some((host, port)) = addr.rsplit_once(':') else {
+        return addr.to_string();
+    };
+    if !matches!(host, "0.0.0.0" | "[::]" | "::") {
+        return addr.to_string();
+    }
+    let host = detect_tailscale_ip()
+        .ok()
+        .map_or_else(|| "127.0.0.1".to_string(), |ip| ip.to_string());
+    format!("{host}:{port}")
 }
 
 pub(crate) struct Shared {
@@ -1211,12 +1227,27 @@ impl Shared {
         let web_lock = lock(&self.web_server);
         if let Some(state) = web_lock.as_ref() {
             if state.running.load(Ordering::Relaxed) {
-                let token = self.auth_token();
-                let token_hint = token.as_deref().unwrap_or("");
-                return format!("http://{}/?token={token_hint}", state.addr);
+                return format!("http://{}/", state.addr);
             }
         }
         "off".to_string()
+    }
+
+    /// A one-time pairing URL for the running Web server (T176). It carries a secret.
+    pub(crate) fn web_pair_link(&self) -> Result<String> {
+        let addr = {
+            let web_lock = lock(&self.web_server);
+            web_lock
+                .as_ref()
+                .filter(|s| s.running.load(Ordering::Relaxed))
+                .map(|s| s.addr.clone())
+        };
+        let Some(addr) = addr else {
+            anyhow::bail!(tr!("Web 版未在執行，請先執行 :web on"));
+        };
+        let addr = reachable_web_addr(&addr);
+        let secret = self.issue_web_pair_secret()?;
+        Ok(format!("http://{addr}/#pair={secret}"))
     }
 
     pub(crate) fn stop_web(&self) -> bool {
@@ -1241,8 +1272,7 @@ impl Shared {
         let mut web_lock = lock(&self.web_server);
         if let Some(state) = web_lock.as_ref() {
             if state.running.load(Ordering::Relaxed) && state.addr == resolved {
-                let token_hint = token.as_deref().unwrap_or("");
-                return Ok(format!("http://{resolved}/?token={token_hint}"));
+                return Ok(format!("http://{resolved}/"));
             }
             state.running.store(false, Ordering::Relaxed);
         }
@@ -1254,8 +1284,7 @@ impl Shared {
             addr: resolved.clone(),
         });
         tracing::info!("ertangle Web 版已啟動：http://{resolved}");
-        let token_hint = token.as_deref().unwrap_or("");
-        Ok(format!("http://{resolved}/?token={token_hint}"))
+        Ok(format!("http://{resolved}/"))
     }
 
     /// Shuts down: terminates all agent child processes, removes the socket, and exits.

@@ -538,6 +538,26 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
                 let _ = reply.send(Frame::ok_note(msg));
             }
         },
+        Request::WebPairLink => {
+            let frame = match shared.web_pair_link() {
+                Ok(url) => Frame::WebPairLink { url },
+                Err(e) => Frame::error(tr!("建立 Web 配對連結失敗：{e}", e = e)),
+            };
+            let _ = reply.send(frame);
+        }
+        Request::WebRevoke { target } => {
+            let result = shared.set_web_device_revoked(&target, true);
+            let mut entry = crate::xhost::audit_entry("web_revoke", "ok", &target, "", "");
+            if let Err(e) = &result {
+                entry.outcome = "rejected".into();
+                entry.reason = Some(crate::xhost::clip_reason(&e.to_string()));
+            }
+            shared.audit(entry);
+            let _ = reply.send(match result {
+                Ok(()) => Frame::ok_note(tr!("已撤銷 Web 裝置 '{name}'", name = target)),
+                Err(e) => Frame::error(tr!("撤銷 Web 裝置失敗：{e}", e = e)),
+            });
+        }
         Request::KeepAwake { enabled } => {
             let lock = crate::power::WakeLock::acquire(enabled);
             let active = lock.is_active();

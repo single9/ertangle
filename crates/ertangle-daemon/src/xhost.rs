@@ -380,6 +380,8 @@ pub(crate) struct Runtime {
     pub(crate) cfg_override: Option<Config>,
     /// Live connections and last-seen times of paired hosts (T165).
     pub(crate) peers: crate::xhost_peers::PeerRegistry,
+    /// Paired Web devices and unused pairing links (T176).
+    pub(crate) web: crate::web_devices::WebDevices,
     send_rl: RateLimiter,
     recv_rl: RateLimiter,
     hops: HashMap<String, u32>,

@@ -39,6 +39,7 @@ extra_rw_paths = []               # 額外掛載為可讀寫的本機目錄路�
 enabled = true                    # 啟用 Web 版
 port = 7421                       # 自訂連接埠：預設 7421 (或直接寫在 addr 中，例如 "127.0.0.1:8080")
 addr = "tailscale"                # 監聽位址："tailscale" (自動偵測 IP) | "127.0.0.1" | "0.0.0.0"
+accept_master_token = true        # false：Web 版只接受已配對的裝置
 
 [listen]
 # 遠端 TCP 監聽 (僅限全域設定；亦可在 TUI :settings 的「Web & 系統」分頁設定，重啟 daemon 後生效)
@@ -294,6 +295,9 @@ require_encryption = false  # 僅供與舊版 daemon 互連
 
 - 可在 TUI 透過 `:settings` (`Space ,`)、`:web on [addr]`，或 CLI 指令 `ertangle daemon --web tailscale` 啟用。
 - 使用 `Space w` 或 `:web qr` 可在終端機顯示可供掃描的 **Unicode QR Code**。
+- `:web qr`、`:web copy` 與 `ertangle web qr` 會產生一次性配對連結 (`…/#pair=<secret>`，5 分鐘內有效、限用一次)，不再內嵌遠端 token。頁面詢問裝置名稱後取得專屬 token，伺服端只儲存其雜湊值 (狀態目錄下的 `web_devices.json`)。Web 版必須正在執行。
+- 已配對的裝置擁有完整控制權。以 `ertangle web devices` (或 `:remotes` 的「連入」分頁) 列出，用 `ertangle web revoke <名稱|id>` 撤銷，該裝置開啟中的連線會立即中斷。
+- Web 介面仍接受遠端 token 供本機使用；設定 `[web].accept_master_token = false` 可拒絕。
 - 內建於單一執行檔中的純 Rust 零相依性 HTTP/WebSocket 伺服器——支援權限核准橫幅、互動式提問、斜線指令面板、`!` Shell 指令、Markdown 與行內圖片/檔案預覽，以及一鍵 Diff 審查與合併。
 
 ---

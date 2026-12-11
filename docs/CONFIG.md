@@ -39,6 +39,7 @@ extra_rw_paths = []               # Additional host paths mounted read-write ins
 enabled = true                    # Enable Web version
 port = 7421                       # Custom port: default 7421 (or include in addr, e.g. "127.0.0.1:8080")
 addr = "tailscale"                # Listen address: "tailscale" (auto-detect IP) | "127.0.0.1" | "0.0.0.0"
+accept_master_token = true        # false: only paired devices may use the Web server
 
 [listen]
 # Remote TCP listener (global-only; also in TUI :settings, "Web & system" tab; takes effect after a daemon restart)
@@ -248,6 +249,9 @@ Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and
 
 - Enable in TUI via `:settings` (`Space ,`), `:web on [addr]`, or CLI `ertangle daemon --web tailscale`.
 - Display a scannable terminal **Unicode QR Code** with `Space w` or `:web qr`.
+- `:web qr`, `:web copy` and `ertangle web qr` issue a one-time pairing link (`…/#pair=<secret>`, valid 5 minutes, single use) instead of embedding the remote token. The page asks for a device name and receives its own token; only its hash is stored (`web_devices.json` in the state directory). The Web server must be running.
+- Paired devices have full control. List them with `ertangle web devices` (or the `:remotes` "inbound" tab) and revoke one with `ertangle web revoke <name|id>`, which closes its open connections immediately.
+- The remote token still works in the Web UI for local use; set `[web].accept_master_token = false` to refuse it.
 - Pure Rust zero-dependency HTTP/WebSocket server embedded in the single binary—supports approval banners, interactive questions, slash command palette, `!` shell commands, Markdown + inline image/file previews, and one-tap Diff review & merge.
 
 ---

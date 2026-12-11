@@ -161,10 +161,7 @@ pub(crate) fn cmd_remote_info(json: bool) -> Result<()> {
         .ok()
         .map(|ip| ip.to_string());
     let token_hint = ep.token.as_deref().unwrap_or("<token>");
-    let web_url = ep
-        .web
-        .as_ref()
-        .map(|addr| format!("http://{addr}/?token={token_hint}"));
+    let web_url = ep.web.as_ref().map(|addr| format!("http://{addr}/"));
 
     if json {
         let val = serde_json::json!({
@@ -265,11 +262,7 @@ pub(crate) fn cmd_remote_info(json: bool) -> Result<()> {
     if let Some(url) = &web_url {
         println!();
         println!("  {}", tr!("Web 版網址：{url}", url = url));
-        if let Some(qr) = ertangle_daemon::web::qr::QrCode::encode(url) {
-            println!();
-            println!("{}", tr!("掃描 QR Code 連線 Web 版："));
-            print!("{}", qr.render_terminal());
-        }
+        println!("  {}", tr!("手機配對請執行：ertangle web qr"));
     } else {
         println!();
         println!("  {}", tr!("設定檔未啟用 Web 版 ([web])"));

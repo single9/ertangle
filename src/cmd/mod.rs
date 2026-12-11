@@ -13,6 +13,7 @@ pub(crate) mod remotes;
 pub(crate) mod session;
 pub(crate) mod skill;
 pub(crate) mod task;
+pub(crate) mod web;
 pub(crate) mod worktree;
 pub(crate) mod xhost;
 

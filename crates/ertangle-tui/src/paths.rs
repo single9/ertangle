@@ -47,18 +47,6 @@ pub(crate) fn themes_dir() -> Option<PathBuf> {
     Some(config_dir().join("themes"))
 }
 
-/// Default daemon authentication token file path.
-#[cfg(not(test))]
-pub(crate) fn default_token_path() -> PathBuf {
-    ertangle_daemon::default_token_path()
-}
-
-/// Default daemon authentication token file path under the test temp root.
-#[cfg(test)]
-pub(crate) fn default_token_path() -> PathBuf {
-    state_dir().join("daemon.token")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,7 +57,6 @@ mod tests {
         let root = test_root();
         assert!(config_dir().starts_with(&root));
         assert!(state_dir().starts_with(&root));
-        assert!(default_token_path().starts_with(&root));
         let themes = themes_dir().expect("themes_dir should be Some under test");
         assert!(themes.starts_with(&root));
         if let Some(home) = std::env::var_os("HOME") {

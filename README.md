@@ -95,7 +95,7 @@ The resident daemon starts automatically in the background. Inside the TUI:
 | `c` / `M` / `G` | (Diff) Inline review comment / Safe merge to main / GC merged worktrees |
 | `Space s m` | Fuzzy model switcher for the active session |
 | `w` / `:remotes` | Jump to next pending approval/question across projects & hosts / Manage remote hosts |
-| `Space w` / `Space ,` | Mobile Web QR code / Settings panel |
+| `Space w` / `Space ,` | One-time mobile pairing QR code / Settings panel |
 | `q` | Detach TUI (daemon and agents keep running) |
 
 ---

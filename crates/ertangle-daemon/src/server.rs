@@ -815,6 +815,7 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
 
     let shared = Shared::restore(&log_path(), policy, default_cwd, auth_token)?;
     shared.init_xhost_peers(&state_dir());
+    shared.init_web_devices(&state_dir());
     {
         let sh = shared.clone();
         std::thread::spawn(move || sh.refresh_auth_statuses());

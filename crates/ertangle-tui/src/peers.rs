@@ -92,6 +92,10 @@ pub(crate) fn handle_key(app: &mut App, key: KeyEvent) {
 }
 
 fn toggle_full_control(app: &mut App, peer: PeerInfo) {
+    if peer.name.is_some() {
+        app.status = tr!("Web 裝置固定擁有完整控制權，要收回請撤銷");
+        return;
+    }
     if !peer.has_token {
         app.status = tr!(
             "主機 '{host}' 使用共用 token，沒有可調整的控制權",
@@ -122,7 +126,9 @@ pub fn peer_header() -> [String; 6] {
 
 /// The cells shown for one paired host, shared by the TUI and `ertangle xhost hosts`.
 pub fn peer_row(peer: &PeerInfo, now_ms: u64) -> [String; 6] {
-    let access = if !peer.has_token {
+    let access = if peer.name.is_some() {
+        tr!("Web 裝置")
+    } else if !peer.has_token {
         tr!("共用 token")
     } else if peer.full_control {
         tr!("完整控制權")
@@ -137,7 +143,10 @@ pub fn peer_row(peer: &PeerInfo, now_ms: u64) -> [String; 6] {
         )
     };
     [
-        peer.host.clone(),
+        peer.name.as_ref().map_or_else(
+            || peer.host.clone(),
+            |name| format!("{name} ({})", peer.host),
+        ),
         access,
         yes_no(peer.revoked),
         yes_no(peer.connected),

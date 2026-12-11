@@ -655,6 +655,12 @@ pub enum Request {
         #[serde(default)]
         addr: Option<String>,
     },
+    /// Issue a one-time Web pairing link (T176). Answered with [`Frame::WebPairLink`].
+    WebPairLink,
+    /// Revoke a paired Web device by id or name (T176).
+    WebRevoke {
+        target: String,
+    },
     /// Toggle OS-level keep-awake at runtime (applied immediately by TUI settings).
     KeepAwake {
         enabled: bool,
@@ -777,6 +783,9 @@ pub struct PeerInfo {
     /// How the record was created (`pairing`, `migrated`); `None` for hand-written entries.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// Display name of a Web device (`source = "web-device"`, `host = "web:<id>"`; T176).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// One host in `[cross_host.peers]` (T164).
@@ -824,6 +833,10 @@ pub enum Frame {
         /// Daemon startup generation id; clients discard local state if the log was replaced or deleted.
         #[serde(default)]
         epoch: String,
+    },
+    /// Answer to `Request::WebPairLink`. `url` carries a single-use secret: never log it.
+    WebPairLink {
+        url: String,
     },
     /// Reply to `Request::RemoteInfo`.
     RemoteInfo {

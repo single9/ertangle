@@ -622,6 +622,8 @@ pub(crate) struct App {
     pub(crate) search: Option<crate::search::Search>,
     pub(crate) last_search: String,
     pub(crate) qr_modal: Option<QrModal>,
+    /// `:web qr|copy` waiting for the daemon's pairing link.
+    pub(crate) web_pair: Option<crate::commands::PendingWebPair>,
     pub(crate) ps_modal: Option<crate::ps::PsModal>,
     /// Agents to list in the `:quota` overlay (detected on open).
     pub(crate) quota_agents: Vec<String>,
@@ -837,6 +839,7 @@ impl App {
             search: None,
             last_search: String::new(),
             qr_modal: None,
+            web_pair: None,
             ps_modal: None,
             quota_agents: Vec::new(),
             quota_tab: 0,
@@ -2250,6 +2253,11 @@ impl App {
                     entry.state.apply(&record);
                 }
                 if is_active {
+                    if let ertangle_core::Event::XHostAudit { audit } = &record.event {
+                        if audit.op == "web_pair" {
+                            self.status = tr!("Web 裝置 '{name}' 已完成配對", name = audit.host);
+                        }
+                    }
                     let before = self.state.messages.len();
                     self.state.apply(&record);
                     // When bus messages hit the cap, older entries are dropped from the front; shift `bus_seen` forward
@@ -2337,6 +2345,7 @@ impl App {
             Frame::QuestionAnswer { .. } => {}
             // Only requested by the `remote-info` CLI; the TUI never asks for it.
             Frame::RemoteInfo { .. } => {}
+            Frame::WebPairLink { url } => crate::commands::on_web_pair_link(self, url),
             Frame::Ok { note } => {
                 if self
                     .pending_spawn

@@ -2421,7 +2421,7 @@
           </button>
         </div>
         <div style="color:var(--text-dim); font-size:12px; margin:8px 0 12px 0; line-height:1.5;">
-          請輸入 ertangle 遠端 Token (可在電腦端執行 <code style="font-family:var(--font-mono); color:var(--text); background:rgba(255,255,255,0.08); padding:2px 5px; border-radius:4px;">ertangle remote-info</code> 取得)。
+          請在電腦端執行 <code style="font-family:var(--font-mono); color:var(--text); background:rgba(255,255,255,0.08); padding:2px 5px; border-radius:4px;">ertangle web qr</code> 後掃描 QR Code 配對；也可手動貼上遠端 Token。
         </div>
         <div class="form-group">
           <label class="form-label">連線 Token</label>
@@ -2430,6 +2430,27 @@
         <div class="sheet-btn-row">
           <button class="btn-action btn-secondary" onclick="closeSheet('sheet-token-auth')">取消</button>
           <button class="btn-action" onclick="submitTokenAuth()">確認並連線</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 抽屜：一次性連結配對 -->
+    <div id="sheet-pair" class="sheet-backdrop">
+      <div class="sheet-container">
+        <div class="sheet-handle"></div>
+        <div class="sheet-title">📱 配對此裝置</div>
+        <div style="color:var(--text-dim); font-size:12px; margin:8px 0 12px 0; line-height:1.5;">
+          配對後這台裝置可完整控制 ertangle，可隨時在電腦端撤銷。
+        </div>
+        <div class="form-group">
+          <label class="form-label">裝置名稱</label>
+          <input id="sheet-pair-name" class="sheet-input" maxlength="60">
+        </div>
+        <div id="sheet-pair-error" style="display:none; color:var(--red); font-size:12px; margin-bottom:8px;">
+          配對連結無效或已過期，請在電腦端重新產生 QR Code。
+        </div>
+        <div class="sheet-btn-row">
+          <button id="sheet-pair-submit" class="btn-action" onclick="submitPairing()">配對</button>
         </div>
       </div>
     </div>
@@ -2461,6 +2482,18 @@
     document.addEventListener("dblclick", function(e) {
       e.preventDefault();
     }, { passive: false });
+
+    // 0.5 一次性配對連結 (#pair=...)：讀出後立刻從網址列移除。
+    let pairSecret = "";
+    try {
+      const pairParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+      pairSecret = pairParams.get("pair") || "";
+      if (pairSecret) {
+        pairParams.delete("pair");
+        const rest = pairParams.toString();
+        history.replaceState(null, "", window.location.pathname + window.location.search + (rest ? "#" + rest : ""));
+      }
+    } catch (_) {}
 
     // 1. 初始化 Token (優先讀取 ?token=... 與 #token=...，並保存至 localStorage)
     let token = "";
@@ -2813,6 +2846,45 @@
         stopped: "已停止"
       };
       return map[status] || status || "閒置";
+    }
+
+    function defaultDeviceName() {
+      const ua = navigator.userAgent || "";
+      const os = (ua.match(/iPhone|iPad|Android|Windows|Mac OS X|Linux/) || ["Web"])[0];
+      const browser = (ua.match(/Edg|Firefox|Chrome|Safari/) || [""])[0];
+      return `${os} ${browser === "Edg" ? "Edge" : browser}`.trim();
+    }
+
+    function openPairSheet() {
+      const input = document.getElementById("sheet-pair-name");
+      if (input) input.value = defaultDeviceName();
+      openSheet("sheet-pair");
+    }
+
+    async function submitPairing() {
+      const input = document.getElementById("sheet-pair-name");
+      const error = document.getElementById("sheet-pair-error");
+      const button = document.getElementById("sheet-pair-submit");
+      if (!pairSecret) return;
+      if (button) button.disabled = true;
+      try {
+        const resp = await fetch("/api/pair", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ secret: pairSecret, name: input ? input.value.trim() : "" })
+        });
+        if (!resp.ok) throw new Error(String(resp.status));
+        token = (await resp.json()).token;
+        try { localStorage.setItem("ertangle_token", token); } catch (_) {}
+        pairSecret = "";
+        closeSheet("sheet-pair");
+        showToast("配對完成，正在連線…");
+        connect();
+      } catch (_) {
+        if (error) error.style.display = "";
+      } finally {
+        if (button) button.disabled = false;
+      }
     }
 
     function openTokenAuthSheet() {
@@ -5020,15 +5092,16 @@
       if (!card || !list) return;
       card.style.display = peers.length ? "" : "none";
       list.innerHTML = peers.map(p => {
-        const access = !p.has_token ? "共用 token" : (p.full_control ? "完整控制權" : "僅限轉送");
+        const label = p.name ? p.name : p.host;
+        const access = p.source === "web-device" ? "Web 裝置" : !p.has_token ? "共用 token" : (p.full_control ? "完整控制權" : "僅限轉送");
         const seen = p.connected ? "連線中"
           : (p.last_seen_ms ? `最後出現 ${new Date(p.last_seen_ms).toLocaleString()}` : "未曾出現");
         const action = p.revoked
           ? `<span style="color:var(--text-dim);">已撤銷</span>`
-          : `<button class="btn-pill btn-deny" style="flex:none; padding:6px 12px; font-size:12px;" data-host="${escapeHtml(p.host)}" onclick="revokePeer(this.dataset.host)">撤銷</button>`;
+          : `<button class="btn-pill btn-deny" style="flex:none; padding:6px 12px; font-size:12px;" data-host="${escapeHtml(p.host)}" data-label="${escapeHtml(label)}" onclick="revokePeer(this.dataset.host, this.dataset.label)">撤銷</button>`;
         return `<div style="display:flex; align-items:center; gap:8px; padding:6px 0;">
           <div style="flex:1; min-width:0; overflow-wrap:anywhere;">
-            <div>${escapeHtml(p.host)}</div>
+            <div>${escapeHtml(label)}</div>
             <div style="color:var(--text-dim); font-size:12px;">${access} · ${escapeHtml(seen)}</div>
           </div>
           ${action}
@@ -5036,9 +5109,9 @@
       }).join("");
     }
 
-    function revokePeer(host) {
+    function revokePeer(host, label) {
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
-      if (!confirm(`撤銷主機 ${host}？它的連線會立即中斷。`)) return;
+      if (!confirm(`撤銷 ${label || host}？它的連線會立即中斷。`)) return;
       ws.send(JSON.stringify({ op: "x_host_peers", peers_op: { op: "revoke", host } }));
     }
 
@@ -6144,7 +6217,8 @@
       addImageFiles((e.dataTransfer && e.dataTransfer.files) || []);
     });
 
-    connect();
+    if (pairSecret) openPairSheet();
+    else connect();
   </script>
 </body>
 </html>
