@@ -34,7 +34,7 @@ Adding a remote host requires copying the receiver's `remote.token` (`<state>/re
 
 - **`spake2` check (2026-12-11):** use `0.4.0` (latest stable; `0.5.0-pre.0` is a prerelease on release-candidate dependencies). Maintained (RustCrypto/PAKEs, `spake2` commits through 2026-11); no RustSec advisory found (no `crates/spake2` entry in `advisory-db`; `cargo audit` not installed). Upstream states it has **never had an independent security audit**.
 - **Wire format as built:** the code is unknown to A when it sends `PairInit`, so A's SPAKE2 message travels in `PairConfirm`: `PairInit { origin_host }` -> `PairChallenge { pair_id, host_name, spake_msg, expires_in_secs }` -> `PairConfirm { pair_id, spake_msg, confirm_tag }` -> `PairResult`. The local request is `XHostPair { addr }` and reuses the T161 code entry.
-- **Per-pair tokens are relay-only (T157).** A paired `[remotes.<name>]` entry serves cross-host messaging, spawn and transfer; it cannot drive the host from the TUI, so it is saved with `auto_connect = false`. Full remote control still needs the shared token.
+- **Per-pair tokens are relay-only (T157).** A paired `[remotes.<name>]` entry serves cross-host messaging, spawn and transfer; whether it can also drive the host from the TUI is decided by `[cross_host].pair_full_control` (T164, default on), and `auto_connect` follows that grant.
 - **Other choices:** a revoked peer cannot re-pair until the user lifts the revocation; B persists before A has verified B's tag (two messages cannot make both writes atomic).
 
 ## Implementation

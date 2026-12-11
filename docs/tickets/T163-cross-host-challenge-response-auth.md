@@ -42,7 +42,7 @@ Remote and cross-host connections are plain TCP. `Hello { token }` carries the s
 - With IKpsk2 a wrong token cannot be detected before message 2 is sent (inherent in the pattern). The initiator rejects it and the responder audits `noise_failed` / `unconfirmed`; nothing is authenticated before the first transport record decrypts. Unknown, revoked or swapped keys and NNpsk0 token mismatches get no reply.
 - With `require_encryption = true`, `PairInit` / `PairConfirm` are still accepted in plaintext: pairing is a PAKE and neither side has a key yet.
 - A pinned peer key is never replaced by the NNpsk0 key exchange; re-pairing is required after a host changes its key.
-- NNpsk0 still accepts a per-host token after that peer's key is pinned, as specified above, so the token alone remains sufficient to connect.
+- A pinned peer's token is also refused on a plaintext `Hello` (when `require_encryption = false`), so the key requirement cannot be bypassed by downgrading.
 
 ## Implementation
 

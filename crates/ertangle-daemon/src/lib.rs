@@ -1183,10 +1183,19 @@ impl Shared {
             }
         }
         if let Some((host, revoked, full_control)) = matched_peer {
+            // A peer with a pinned static key must prove that key over IKpsk2; its token
+            // alone is not enough, even on a plaintext link when encryption is optional (T163).
+            let pinned = cfg
+                .cross_host
+                .peers
+                .get(&host)
+                .is_some_and(|p| p.public_key.is_some());
             return if revoked {
                 AuthResult::Rejected {
                     revoked_host: Some(host),
                 }
+            } else if pinned {
+                AuthResult::Rejected { revoked_host: None }
             } else {
                 AuthResult::PeerToken { host, full_control }
             };

@@ -5422,7 +5422,7 @@ fn t50_promotion_returns_tasks_to_todo_and_notifies_parent() {
     });
     assert!(
         blocked_msg.is_some(),
-        "p1 收件匣應收到 TASK_BLOCKED 通知: {inbox:?}"
+        "p1 收件匣應收到 TASK_BLOCKED 通知：{inbox:?}"
     );
     kill_all_sessions(&shared);
 }
@@ -9828,7 +9828,7 @@ fn xhost_unmapped_project_and_unknown_host_fail_on_sender() {
     let p = xhost_pair(true, None, None);
     let e = err_text(xsend(&p.sender, "web@gpu", "peer", None));
     assert!(
-        e.contains("找不到符合 'web'") && e.contains("project_map"),
+        e.contains("找不到符合「web」") && e.contains("project_map"),
         "{e}"
     );
     let e = err_text(xsend(&p.sender, "api@nope", "peer", None));
@@ -12671,7 +12671,7 @@ fn pake_pairing_persists_a_per_host_token_on_both_sides() {
 
     // The next connection authenticates through T157; the shared token still works.
     assert!(matches!(
-        env.b.authenticate_hello(Some(&token)),
+        peer_auth(&env, &token),
         crate::AuthResult::PeerToken { host, full_control: true } if host == "laptop"
     ));
     assert!(matches!(
@@ -12685,7 +12685,7 @@ fn pake_pairing_persists_a_per_host_token_on_both_sides() {
     assert!(ok, "{message}");
     assert_ne!(a_token(&env).unwrap(), token);
     assert!(matches!(
-        env.b.authenticate_hello(Some(&token)),
+        peer_auth(&env, &token),
         crate::AuthResult::Rejected { .. }
     ));
 }
@@ -12926,6 +12926,36 @@ fn pake_pair(env: &PakeEnv) -> String {
     question.question
 }
 
+/// How B authenticates A after PAKE pairing: the peer's key is pinned, so A proves it
+/// over IKpsk2 (its token alone is refused, T163); unknown tokens go through `Hello`.
+fn peer_auth(env: &PakeEnv, token: &str) -> crate::AuthResult {
+    let cfg = Config::load_file(&env.b_cfg);
+    let pinned_host = cfg
+        .cross_host
+        .peers
+        .iter()
+        .find(|(_, p)| p.public_key.is_some() && p.resolve_token().as_deref() == Some(token))
+        .map(|(host, _)| host.clone());
+    match pinned_host {
+        Some(host) => env
+            .b
+            .authenticate_noise(&crate::xhost_noise::Identity::Peer(host)),
+        None => env.b.authenticate_hello(Some(token)),
+    }
+}
+
+/// Drops B's pinned key for `laptop`, as for a peer paired before T163, so the
+/// plaintext `Hello` path can be exercised.
+fn unpin_laptop(env: &PakeEnv) {
+    Config::set_toml(
+        &env.b_cfg,
+        &["cross_host", "peers", "laptop"],
+        "public_key",
+        None,
+    )
+    .unwrap();
+}
+
 fn hello_tui(env: &PakeEnv, token: &str) -> Option<Frame> {
     RawPeer::connect(env).call(&Request::Hello {
         client: "tui".into(),
@@ -12944,6 +12974,10 @@ fn pake_full_control_peer_can_drive_the_receiver() {
     assert!(notice.contains("取得完整控制權"), "{notice}");
     assert!(Config::load_file(&env.b_cfg).cross_host.peers["laptop"].full_control);
     let token = a_token(&env).expect("A token");
+    // A pinned peer cannot log in with its token over plaintext...
+    assert!(matches!(hello_tui(&env, &token), Some(Frame::Error { .. })));
+    // ...an unpinned (pre-T163) one can.
+    unpin_laptop(&env);
     assert!(matches!(hello_tui(&env, &token), Some(Frame::Ready { .. })));
 }
 
@@ -12955,7 +12989,7 @@ fn pake_without_full_control_stays_relay_only() {
     assert!(!Config::load_file(&env.a_cfg).remotes["gpu"].auto_connect);
     let token = a_token(&env).expect("A token");
     assert!(matches!(
-        env.b.authenticate_hello(Some(&token)),
+        peer_auth(&env, &token),
         crate::AuthResult::PeerToken {
             full_control: false,
             ..
@@ -12975,6 +13009,10 @@ fn pake_repairing_a_revoked_host_clears_the_revocation() {
     pake_pair(&env);
     assert!(!Config::load_file(&env.b_cfg).cross_host.peers["laptop"].revoked);
     let token = a_token(&env).expect("A token");
+    // A pinned peer cannot log in with its token over plaintext...
+    assert!(matches!(hello_tui(&env, &token), Some(Frame::Error { .. })));
+    // ...an unpinned (pre-T163) one can.
+    unpin_laptop(&env);
     assert!(matches!(hello_tui(&env, &token), Some(Frame::Ready { .. })));
 }
 
@@ -12986,7 +13024,7 @@ fn xhost_full_control_switches_apply_without_restart() {
     let token = a_token(&env).expect("A token");
     let full = || {
         matches!(
-            env.b.authenticate_hello(Some(&token)),
+            peer_auth(&env, &token),
             crate::AuthResult::PeerToken {
                 full_control: true,
                 ..
@@ -13011,7 +13049,7 @@ fn xhost_full_control_switches_apply_without_restart() {
     pake_pair(&env);
     let token = a_token(&env).expect("A token");
     assert!(matches!(
-        env.b.authenticate_hello(Some(&token)),
+        peer_auth(&env, &token),
         crate::AuthResult::PeerToken {
             full_control: false,
             ..

@@ -279,10 +279,30 @@ fn pinned_peer_token_alone_is_refused_over_nn() {
         refused.is_err(),
         "a pinned peer must not authenticate by token alone"
     );
+    // The receiver audits the failed handshake on its own thread, possibly after
+    // the dialer has already given up.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let refused_audited = || {
+        xaudits_op(&p.receiver, "noise_failed")
+            .iter()
+            .any(|a| a.reason.as_deref() == Some("unknown_token"))
+    };
+    while !refused_audited() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(refused_audited());
     assert!(xaudits_op(&p.receiver, "noise_ok").is_empty());
-    assert!(xaudits_op(&p.receiver, "noise_failed")
-        .iter()
-        .any(|a| a.reason.as_deref() == Some("unknown_token")));
+}
+
+#[test]
+fn pinned_peer_token_alone_is_refused_over_plaintext_too() {
+    let p = xhost_pair(true, None, None);
+    pair_hosts(&p, true);
+    edit_cfg(&p.receiver, |c| c.remote.require_encryption = false);
+    assert!(matches!(
+        p.receiver.authenticate_hello(Some(PEER_TOKEN)),
+        crate::AuthResult::Rejected { revoked_host: None }
+    ));
 }
 
 #[test]
