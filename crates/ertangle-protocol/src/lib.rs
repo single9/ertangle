@@ -403,6 +403,10 @@ pub enum Request {
         /// Unresolved project name (or empty string for `@host`) for receiver-side resolution (T160).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project_name: Option<String>,
+        /// `origin` URL of the sender's project (no credentials), so a receiver without the
+        /// project can offer to clone it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        git_remote: Option<String>,
     },
     /// Cross-host branch fetch relay (T154), relay-connection only.
     XHostFetchRelay {

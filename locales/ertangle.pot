@@ -3104,6 +3104,18 @@ msgstr ""
 msgid "來源主機「{h}」已設定獨立金鑰，不允許使用共享 token 冒名轉送"
 msgstr ""
 
+#: crates/ertangle-daemon/src/xhost_clone.rs
+msgid "目標目錄已存在：{dir}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_clone.rs
+msgid "git clone 失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_clone.rs
+msgid "逾時"
+msgstr ""
+
 #: crates/ertangle-daemon/src/xhost_pake.rs
 msgid "對端已停用配對功能"
 msgstr ""
@@ -3395,20 +3407,37 @@ msgstr ""
 msgid "跨主機 spawn 不可要求 bypass 權限"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "clone 並啟動"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "拒絕"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "拒絕此次跨主機 spawn"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs
+#: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "跨主機 Spawn ({host})"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "主機「{host}」要求啟動 worker，但專案名稱「{name}」對應到多個候選專案。\n"
+msgid "主機「{host}」要求啟動 worker，但本機沒有專案「{name}」。\n"
+"要將 {url} clone 到 {dir} 嗎？"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "clone 後加入允許清單"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "拒絕此次跨主機 spawn"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "儲存設定失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "主機「{host}」要求啟動 worker，但專案名稱「{name}」無法確定是哪個專案。\n"
 "請選擇要使用的專案路徑："
 msgstr ""
 

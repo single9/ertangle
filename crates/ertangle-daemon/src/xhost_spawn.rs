@@ -24,6 +24,7 @@ use crate::xfer_codec::{sha256_hex, CHUNK_SIZE};
 use crate::xhost::{
     audit_entry, basename, clip_reason, is_old_receiver_rejection, norm, XHostError,
 };
+use crate::xhost_clone::{clone_target, git_clone, origin_url, strip_credentials, valid_clone_url};
 use crate::{lock, ClientTx, Shared};
 use ertangle_core::{
     new_id, now_millis, Event, PermissionPolicy, QuestionOption, Role, UserQuestion,
@@ -39,7 +40,8 @@ pub(crate) const XHOST_SPAWN_QUESTION_SESSION: &str = "xhost-spawn";
 pub(crate) const XHOST_PAIR_QUESTION_SESSION: &str = "xhost-pair";
 
 /// Timeout for cross-host spawn relay when waiting for human confirmation on the receiver TUI.
-const SPAWN_RELAY_TIMEOUT: Duration = Duration::from_secs(310);
+// Covers the receiver's human answering and, possibly, a clone.
+const SPAWN_RELAY_TIMEOUT: Duration = Duration::from_secs(900);
 
 /// Pairing code lifetime and how long the receiver keeps it valid (T161).
 pub(crate) const PAIR_TTL_MS: u64 = 60_000;
@@ -924,6 +926,11 @@ pub(crate) fn send_cross_spawn(
     let remote_owned = remote_root.clone();
     std::thread::spawn(move || {
         let req_project_name = project_name.clone();
+        // Only the caller's own repository may stand in for the requested name.
+        let git_remote = req_project_name
+            .as_deref()
+            .filter(|name| *name == own_project_name(&local_owned))
+            .and_then(|_| origin_url(&local_owned));
         let res =
             conn.request_ack_timeout(SPAWN_RELAY_TIMEOUT, |req_id| Request::XHostSpawnRelay {
                 origin_host,
@@ -932,6 +939,7 @@ pub(crate) fn send_cross_spawn(
                 req_id,
                 spawn: Box::new(forwarded),
                 project_name: req_project_name,
+                git_remote,
             });
         match res {
             Ok(Some(msg)) => {
@@ -1075,6 +1083,8 @@ pub(crate) enum SpawnProjectResolution {
     NeedChoice {
         name: String,
         candidates: Vec<String>,
+        /// The candidates only resemble the name; none matches it exactly.
+        similar: bool,
     },
 }
 
@@ -1163,42 +1173,89 @@ pub(crate) fn resolve_spawn_project(
             return Ok(SpawnProjectResolution::NeedChoice {
                 name: target,
                 candidates: exact,
+                similar: false,
             });
         }
     }
 
-    // No exact basename: fall back to similar names (the request is a substring of the basename).
+    // No exact basename: a similar name is only ever a suggestion for the receiving human.
     let similar: Vec<String> = all
         .iter()
         .filter(|root| basename(root).to_lowercase().contains(&target))
         .cloned()
         .collect();
-    match similar.len() {
-        1 => {
-            let root = similar.into_iter().next().unwrap_or_default();
-            let reason = if cfg.is_allowed(&root) {
-                "resolved_by_name"
-            } else {
-                "resolved_known_project"
-            };
-            Ok(SpawnProjectResolution::Resolved {
-                root,
-                reason: Some(reason),
-            })
-        }
-        0 => Err((
+    if similar.is_empty() {
+        return Err((
             "no_allowlisted_match",
             XHostError::NoAllowlistedMatch {
                 name: target,
                 candidates: allowlisted(),
             }
             .to_string(),
-        )),
-        _ => Ok(SpawnProjectResolution::NeedChoice {
-            name: target,
-            candidates: similar,
-        }),
+        ));
     }
+    Ok(SpawnProjectResolution::NeedChoice {
+        name: target,
+        candidates: similar,
+        similar: true,
+    })
+}
+
+/// Offers to clone a project this host lacks and allows it. `None` when there is nothing to
+/// offer or the human declined, so the original "no match" error stands.
+fn clone_for_spawn(
+    shared: &Arc<Shared>,
+    cfg: &CrossHostCfg,
+    origin_host: &str,
+    name: &str,
+    url: &str,
+) -> Option<Result<String, String>> {
+    let target = clone_target(cfg.clone_dir.as_deref(), basename(name.trim()))?;
+    if !valid_clone_url(url) {
+        return None;
+    }
+    let url = strip_credentials(url);
+    let dir = target.display().to_string();
+    let opt_clone = tr!("clone 並啟動");
+    let opt_deny = tr!("拒絕");
+    let question = UserQuestion {
+        id: new_id("qst"),
+        session: XHOST_SPAWN_QUESTION_SESSION.to_string(),
+        header: Some(tr!("跨主機 Spawn ({host})", host = origin_host)),
+        question: tr!(
+            "主機「{host}」要求啟動 worker，但本機沒有專案「{name}」。\n要將 {url} clone 到 {dir} 嗎？",
+            host = origin_host,
+            name = name,
+            url = url,
+            dir = dir
+        ),
+        options: vec![
+            QuestionOption::new(opt_clone.clone(), Some(&tr!("clone 後加入允許清單"))),
+            QuestionOption::new(opt_deny, Some(&tr!("拒絕此次跨主機 spawn"))),
+        ],
+        multi_select: false,
+        custom: false,
+        group: None,
+    };
+    let answers = ask_user_question(shared, XHOST_SPAWN_QUESTION_SESSION, question);
+    if answers.first() != Some(&opt_clone) {
+        return None;
+    }
+    Some(git_clone(&url, &target).and_then(|()| {
+        allow_cloned_project(shared, &dir)
+            .map(|()| dir.clone())
+            .map_err(|e| tr!("儲存設定失敗：{e}", e = e))
+    }))
+}
+
+fn allow_cloned_project(shared: &Shared, root: &str) -> anyhow::Result<()> {
+    Config::cross_host_allow_project(&shared.xhost_config_path(), root)?;
+    if let Some(cfg) = lock(&shared.xhost).cfg_override.as_mut() {
+        if !cfg.cross_host.is_allowed(root) {
+            cfg.cross_host.allow_projects.push(root.to_string());
+        }
+    }
+    Ok(())
 }
 
 /// Asks the receiving human which candidate project a name-only spawn refers to. Returns `None`
@@ -1223,7 +1280,7 @@ fn ask_project_choice(
         session: XHOST_SPAWN_QUESTION_SESSION.to_string(),
         header: Some(tr!("跨主機 Spawn ({host})", host = origin_host)),
         question: tr!(
-            "主機「{host}」要求啟動 worker，但專案名稱「{name}」對應到多個候選專案。\n請選擇要使用的專案路徑：",
+            "主機「{host}」要求啟動 worker，但專案名稱「{name}」無法確定是哪個專案。\n請選擇要使用的專案路徑：",
             host = origin_host,
             name = name
         ),
@@ -1325,6 +1382,7 @@ pub(crate) fn handle_xhost_spawn_relay(
     origin_project: String,
     project_root: String,
     project_name: Option<String>,
+    git_remote: Option<String>,
     req_id: String,
     spawn: SpawnRequest,
 ) {
@@ -1378,6 +1436,7 @@ pub(crate) fn handle_xhost_spawn_relay(
     // block the relay read/heartbeat loop.
     std::thread::spawn(move || {
         let audit_proj = project_name.clone().unwrap_or_else(|| project_root.clone());
+        let mut cloned = None;
         let (project_root, resolve_reason) = match resolve_spawn_project(
             &shared_bg,
             &cfg.cross_host,
@@ -1385,13 +1444,22 @@ pub(crate) fn handle_xhost_spawn_relay(
             project_name.as_deref(),
         ) {
             Ok(SpawnProjectResolution::Resolved { root, reason }) => (root, reason),
-            Ok(SpawnProjectResolution::NeedChoice { name, candidates }) => {
+            Ok(SpawnProjectResolution::NeedChoice {
+                name,
+                candidates,
+                similar,
+            }) => {
+                let reason = if similar {
+                    "asked_similar"
+                } else {
+                    "resolved_by_user_choice"
+                };
                 match ask_project_choice(&shared_bg, &origin_host, &name, &candidates) {
-                    Some(root) => (root, Some("resolved_by_user_choice")),
+                    Some(root) => (root, Some(reason)),
                     None => {
                         let mut entry =
                             audit_entry("spawn_recv", "rejected", &origin_host, &audit_proj, "");
-                        entry.reason = Some("resolved_by_user_choice".into());
+                        entry.reason = Some(reason.into());
                         shared_bg.audit(entry);
                         let _ = reply_bg.send(Frame::relay_ack(
                             req_id,
@@ -1403,12 +1471,33 @@ pub(crate) fn handle_xhost_spawn_relay(
                 }
             }
             Err((code, msg)) => {
-                let mut entry =
-                    audit_entry("spawn_recv", "rejected", &origin_host, &audit_proj, "");
-                entry.reason = Some(code.to_string());
-                shared_bg.audit(entry);
-                let _ = reply_bg.send(Frame::relay_ack(req_id, false, Some(msg)));
-                return;
+                let offer = project_name
+                    .as_deref()
+                    .zip(git_remote.as_deref())
+                    .filter(|_| code == "no_allowlisted_match")
+                    .and_then(|(name, url)| {
+                        clone_for_spawn(&shared_bg, &cfg.cross_host, &origin_host, name, url)
+                    });
+                let (code, msg) = match offer {
+                    Some(Ok(root)) => {
+                        // The human just approved this very spawn along with the clone.
+                        cloned = Some(root);
+                        (code, msg)
+                    }
+                    Some(Err(e)) => ("clone_failed", e),
+                    None => (code, msg),
+                };
+                match &cloned {
+                    Some(root) => (root.clone(), Some("cloned")),
+                    None => {
+                        let mut entry =
+                            audit_entry("spawn_recv", "rejected", &origin_host, &audit_proj, "");
+                        entry.reason = Some(code.to_string());
+                        shared_bg.audit(entry);
+                        let _ = reply_bg.send(Frame::relay_ack(req_id, false, Some(msg)));
+                        return;
+                    }
+                }
             }
         };
         let (capped_perm, needs_consent) = match reception_policy(
@@ -1427,7 +1516,7 @@ pub(crate) fn handle_xhost_spawn_relay(
                 return;
             }
         };
-        if needs_consent {
+        if needs_consent && cloned.is_none() {
             match ask_spawn_consent(
                 &shared_bg,
                 &origin_host,

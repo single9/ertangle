@@ -11464,6 +11464,7 @@ fn xhost_spawn_unpaired_rejected_with_pairing_hint_and_audited() {
         "/a".into(),
         env.p.recv_root.to_string_lossy().to_string(),
         None,
+        None,
         "req_unpaired".into(),
         dummy_spawn_req(None, Some(PermissionPolicy::Auto)),
     );
@@ -11616,6 +11617,7 @@ fn xhost_spawn_rejects_bypass_permission_on_sender_and_receiver() {
         "/a".into(),
         env.p.recv_root.to_string_lossy().to_string(),
         None,
+        None,
         "req_bypass".into(),
         dummy_spawn_req(None, Some(PermissionPolicy::Bypass)),
     );
@@ -11657,6 +11659,7 @@ fn xhost_spawn_and_fetch_attribute_to_the_authenticated_host() {
         "desktop".into(),
         "/a".into(),
         root.clone(),
+        None,
         None,
         "req_spawn_spoof".into(),
         dummy_spawn_req(None, Some(PermissionPolicy::Bypass)),
@@ -11826,6 +11829,7 @@ fn xhost_spawn_unlisted_git_project_asks_consent_and_non_git_is_rejected() {
         "laptop".into(),
         "/a".into(),
         nongit.to_string_lossy().to_string(),
+        None,
         None,
         "req_nongit".into(),
         dummy_spawn_req(None, Some(PermissionPolicy::Auto)),
@@ -12185,7 +12189,7 @@ fn xhost_spawn_similar_names_ask_user_and_deny_or_timeout_reject() {
     let recv = xaudits_op(&env.p.receiver, "spawn_recv");
     assert_eq!(
         recv.last().unwrap().reason.as_deref(),
-        Some("resolved_by_user_choice")
+        Some("asked_similar")
     );
     assert_eq!(recv.last().unwrap().project, p0);
 
@@ -12209,7 +12213,7 @@ fn xhost_spawn_similar_names_ask_user_and_deny_or_timeout_reject() {
     assert_eq!(recv.last().unwrap().outcome, "rejected");
     assert_eq!(
         recv.last().unwrap().reason.as_deref(),
-        Some("resolved_by_user_choice")
+        Some("asked_similar")
     );
 
     // An empty answer (timeout) also rejects.
@@ -12234,7 +12238,7 @@ fn xhost_spawn_similar_names_ask_user_and_deny_or_timeout_reject() {
             .unwrap()
             .reason
             .as_deref(),
-        Some("resolved_by_user_choice")
+        Some("asked_similar")
     );
 }
 
@@ -13076,6 +13080,7 @@ fn xhost_full_control_peer_spawns_without_consent() {
             "laptop".into(),
             "/a".into(),
             root.clone(),
+            None,
             None,
             "req_full".into(),
             dummy_spawn_req(None, Some(permission)),
@@ -14796,4 +14801,108 @@ fn a_renamed_peer_still_authenticates_and_its_alias_can_change() {
     assert_eq!(a.remotes.keys().collect::<Vec<_>>(), ["gpu"]);
     let b = Config::load_file(&env.b_cfg);
     assert_eq!(b.cross_host.peers.keys().collect::<Vec<_>>(), ["laptop"]);
+}
+
+// ---------------------------------------------------------------------------
+// A missing or only similarly named project is put to the receiving human
+// ---------------------------------------------------------------------------
+
+/// A sender project called `name` whose `origin` is a bare repository on this machine.
+fn sender_project_with_origin(name: &str) -> PathBuf {
+    let dir = named_sender_dir(name);
+    let bare = ertangle_test_support::temp_dir("ertangle-xhost-bare").join("origin.git");
+    git_in(
+        &dir,
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            dir.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+    );
+    git_in(&dir, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    dir
+}
+
+/// Starts a `@gpu` spawn from `dir` and returns where its reply will arrive.
+fn spawn_from(env: &XferEnv, dir: &Path) -> crate::ClientRx {
+    let (tx, rx) = crate::client_channel(None);
+    env.p
+        .sender
+        .handle(&tx, Request::Spawn(host_only_spawn_from(dir)));
+    rx
+}
+
+fn answer_spawn_question(env: &XferEnv, pick: impl Fn(&str) -> bool) -> String {
+    let (id, question) = wait_question_for(&env.p.receiver, "xhost-spawn");
+    let answer = question
+        .options
+        .iter()
+        .map(|o| o.label.clone())
+        .find(|label| pick(label))
+        .expect("option");
+    answer_question(&env.p.receiver, "xhost-spawn", &id, vec![answer]);
+    question.question
+}
+
+fn spawn_frame(rx: &crate::ClientRx) -> Frame {
+    rx.rx.recv_timeout(Duration::from_secs(60)).expect("reply")
+}
+
+#[test]
+fn a_similar_project_name_is_asked_about_not_assumed() {
+    append_fake_agent_to_path("opencode");
+    let (env, paths) = setup_named_xhost_env(&["wanted-main"], false);
+    let dir = named_sender_dir("wanted");
+
+    let rx = spawn_from(&env, &dir);
+    answer_spawn_question(&env, |label| label == "拒絕");
+    assert!(matches!(spawn_frame(&rx), Frame::Error { .. }));
+
+    let rx = spawn_from(&env, &dir);
+    let picked = paths[0].to_string_lossy().to_string();
+    answer_spawn_question(&env, |label| label == picked);
+    let frame = spawn_frame(&rx);
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    let recv = xaudits_op(&env.p.receiver, "spawn_recv");
+    assert!(recv
+        .iter()
+        .all(|a| a.reason.as_deref() == Some("asked_similar")));
+}
+
+#[test]
+fn a_missing_project_is_cloned_only_when_the_receiver_agrees() {
+    append_fake_agent_to_path("opencode");
+    let (env, _paths) = setup_named_xhost_env(&["unrelated"], false);
+    let dir = sender_project_with_origin("wanted");
+    let clones = ertangle_test_support::temp_dir("ertangle-xhost-clones");
+    if let Some(cfg) = env.p.receiver.xhost.lock().unwrap().cfg_override.as_mut() {
+        cfg.cross_host.clone_dir = Some(clones.to_string_lossy().to_string());
+    }
+    let target = clones.join("wanted");
+
+    let rx = spawn_from(&env, &dir);
+    let question = answer_spawn_question(&env, |label| label == "拒絕");
+    assert!(
+        question.contains(&target.display().to_string()),
+        "{question}"
+    );
+    assert!(matches!(spawn_frame(&rx), Frame::Error { .. }));
+    assert!(!target.exists());
+
+    let rx = spawn_from(&env, &dir);
+    answer_spawn_question(&env, |label| label == "clone 並啟動");
+    let frame = spawn_frame(&rx);
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    assert!(target.join(".git").exists());
+    assert!(env
+        .p
+        .receiver
+        .xhost_config()
+        .cross_host
+        .is_allowed(&target.to_string_lossy()));
+    let recv = xaudits_op(&env.p.receiver, "spawn_recv");
+    assert_eq!(recv[0].reason.as_deref(), Some("no_allowlisted_match"));
+    assert_eq!(recv.last().unwrap().reason.as_deref(), Some("cloned"));
 }

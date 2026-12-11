@@ -337,6 +337,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             req_id,
             spawn,
             project_name,
+            git_remote,
         } => crate::xhost_spawn::handle_xhost_spawn_relay(
             shared,
             reply,
@@ -344,6 +345,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             origin_project,
             project_root,
             project_name,
+            git_remote,
             req_id,
             *spawn,
         ),

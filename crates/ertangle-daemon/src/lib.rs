@@ -35,6 +35,7 @@ pub use web_devices::PAIR_TTL_MS as WEB_PAIR_TTL_MS;
 mod xfer;
 mod xfer_codec;
 pub mod xhost;
+mod xhost_clone;
 mod xhost_noise;
 pub(crate) mod xhost_pake;
 mod xhost_peers;

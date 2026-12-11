@@ -3131,6 +3131,18 @@ msgstr "Key for origin host '{h}' has been revoked"
 msgid "來源主機「{h}」已設定獨立金鑰，不允許使用共享 token 冒名轉送"
 msgstr "Origin host '{h}' requires its per-host key; shared token relay is not allowed"
 
+#: crates/ertangle-daemon/src/xhost_clone.rs
+msgid "目標目錄已存在：{dir}"
+msgstr "Target directory already exists: {dir}"
+
+#: crates/ertangle-daemon/src/xhost_clone.rs
+msgid "git clone 失敗：{e}"
+msgstr "git clone failed: {e}"
+
+#: crates/ertangle-daemon/src/xhost_clone.rs
+msgid "逾時"
+msgstr "timed out"
+
 #: crates/ertangle-daemon/src/xhost_pake.rs
 msgid "對端已停用配對功能"
 msgstr "Pairing is disabled on the peer"
@@ -3441,12 +3453,12 @@ msgid "跨主機 spawn 不可要求 bypass 權限"
 msgstr "Cross-host spawn may not request bypass permission"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "拒絕"
-msgstr "Reject"
+msgid "clone 並啟動"
+msgstr "Clone and start"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "拒絕此次跨主機 spawn"
-msgstr "Reject this cross-host spawn"
+msgid "拒絕"
+msgstr "Reject"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "跨主機 Spawn ({host})"
@@ -3454,10 +3466,30 @@ msgstr "Cross-Host Spawn ({host})"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
 msgid ""
-"主機「{host}」要求啟動 worker，但專案名稱「{name}」對應到多個候選專案。\n"
+"主機「{host}」要求啟動 worker，但本機沒有專案「{name}」。\n"
+"要將 {url} clone 到 {dir} 嗎？"
+msgstr ""
+"Host \"{host}\" asks to start a worker, but there is no project \"{name}\" here.\n"
+"Clone {url} into {dir}?"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "clone 後加入允許清單"
+msgstr "Clone, then add to the allowlist"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "拒絕此次跨主機 spawn"
+msgstr "Reject this cross-host spawn"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid "儲存設定失敗：{e}"
+msgstr "Failed to save settings: {e}"
+
+#: crates/ertangle-daemon/src/xhost_spawn.rs
+msgid ""
+"主機「{host}」要求啟動 worker，但專案名稱「{name}」無法確定是哪個專案。\n"
 "請選擇要使用的專案路徑："
 msgstr ""
-"Host '{host}' wants to spawn a worker, but the project name '{name}' matches several candidate projects.\n"
+"Host \"{host}\" asks to start a worker, but it is unclear which project \"{name}\" means.\n"
 "Choose the project path to use:"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
@@ -7481,6 +7513,13 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid ""
+#~ "主機「{host}」要求啟動 worker，但專案名稱「{name}」對應到多個候選專案。\n"
+#~ "請選擇要使用的專案路徑："
+#~ msgstr ""
+#~ "Host '{host}' wants to spawn a worker, but the project name '{name}' matches several candidate projects.\n"
+#~ "Choose the project path to use:"
 
 #~ msgid "來源主機不符：連線認證為「{auth}」，但請求宣稱來自「{origin}」"
 #~ msgstr "Origin host mismatch: connection authenticated as '{auth}', but request claims '{origin}'"

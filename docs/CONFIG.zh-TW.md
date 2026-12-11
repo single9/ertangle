@@ -329,12 +329,18 @@ TUI 對應指令為 `:xhost allow`、`:xhost spawn on|off` 與 `:xhost perm`。�
 
 僅限轉送的已配對主機若要 spawn 到未開放的專案 (或遠端 spawn 未開啟)，B 會詢問：允許本次、總是允許此專案，或拒絕；無人回應即拒絕。完整控制權主機不會詢問。
 
+B 無法確定發送端指的是哪個專案時，會詢問 B 的使用者 (完整控制權主機也一樣)：
+
+- **名稱不完全相符**：只找到名稱相近的專案時，列出候選與「拒絕」，不會自動套用。
+- **找不到專案**：若發送端要求的是自己目前的專案，且該專案有 git `origin` 遠端，B 會詢問是否 clone 到 `<clone_dir>/<專案名稱>`。同意後執行 `git clone`、將該目錄加入 `allow_projects`，再啟動 worker；這不會開啟 `allow_spawn`。網址中的帳號密碼與查詢參數不會傳送，B 需有自己的 git 存取權限 (不會跳出密碼提示)。目標目錄已存在時回報錯誤，不會覆寫。
+
 | 設定 (`[cross_host]`，僅限全域) | 預設值 | 說明 |
 | --- | --- | --- |
 | `allow_projects` | `[]` | 可接收跨主機訊息、傳輸與 spawn 的專案根目錄 |
 | `allow_spawn` | `false` | 是否允許遠端主機啟動 worker |
 | `max_spawn_permission` | `"auto"` | 遠端 worker 的權限上限 (`bypass` 一律拒絕) |
 | `project_map` | `{}` | 本機專案 (根目錄路徑或名稱) 在各主機上的路徑 |
+| `clone_dir` | `~/ertangle-projects` | 同意 clone 缺少的專案時，放置的上層目錄 |
 
 ```toml
 [cross_host]

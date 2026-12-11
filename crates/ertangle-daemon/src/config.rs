@@ -492,6 +492,9 @@ impl CrossHostPeerCfg {
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct CrossHostCfg {
+    /// Where a project requested by a cross-host spawn is cloned (default `~/ertangle-projects`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clone_dir: Option<String>,
     /// Receive side: project roots that remote daemons may address. Empty = deny all.
     pub allow_projects: Vec<String>,
     /// Send side: local project (root path or basename) -> `{ host name -> project path on that

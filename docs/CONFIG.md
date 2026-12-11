@@ -329,12 +329,18 @@ You can end a worker you spawned on another host with `ertangle kill <id>`; a ho
 
 When a relay-only paired host spawns into a project that is not allowed (or while remote spawn is off), B asks: allow once, always allow this project, or deny; no answer means refused. Full-control hosts are not asked.
 
+When B cannot tell which project the sender means, it asks B's user (full-control hosts included):
+
+- **Inexact name**: if only similarly named projects are found, B lists the candidates plus "reject" and never picks one on its own.
+- **Missing project**: if the sender asked for its own current project and that project has a git `origin` remote, B asks whether to clone it into `<clone_dir>/<project name>`. On approval B runs `git clone`, adds the directory to `allow_projects` and starts the worker; `allow_spawn` is not turned on. Credentials and query parameters in the URL are never sent, so B needs its own git access (no password prompt appears). An existing target directory is reported as an error and never overwritten.
+
 | Key (`[cross_host]`, global only) | Default | Meaning |
 | --- | --- | --- |
 | `allow_projects` | `[]` | Project roots that may receive cross-host messages, transfers and spawns |
 | `allow_spawn` | `false` | Whether remote hosts may start workers |
 | `max_spawn_permission` | `"auto"` | Highest permission for remote workers (`bypass` is always refused) |
 | `project_map` | `{}` | Where a local project (root path or name) lives on each host |
+| `clone_dir` | `~/ertangle-projects` | Parent directory for missing projects you agree to clone |
 
 ```toml
 [cross_host]
