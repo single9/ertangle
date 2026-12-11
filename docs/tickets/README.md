@@ -236,4 +236,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T168](T168-task-amendments.md) | Task amendments that a worker must acknowledge before finishing | P2 | - |
 | [T169](T169-deferred-spawn-when-quota-available.md) | Deferred spawn: start a task's worker automatically when quota is available | P2 | T166 |
 | [T170](T170-worktree-light-pre-commit-hook.md) | Light pre-commit checks on worker worktree branches | P2 | - |
-| [T171](T171-completions-test-isolation-in-worktrees.md) | tests/completions.rs fails inside agent worktrees | P2 | - |
+| [T171](T171-completions-test-isolation-in-worktrees.md) | tests/completions.rs fails inside agent worktrees (已完成) | P2 | - |
