@@ -227,5 +227,6 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T159](T159-tui-theme-system.md) | TUI Theme 系統與使用者自訂配色 (已完成) | P2 | — |
 | [T160](T160-cross-host-project-auto-resolution.md) | Resolve cross-host project paths on the receiver when no mapping exists (已完成) | P2 | T151, T154 |
 | [T161](T161-cross-host-pairing-and-spawn-consent.md) | Cross-host pairing code, spawn consent on demand, and xhost controls in CLI/TUI/Web (已完成) | P2 | T154, T157, T160 |
-| [T162](T162-cross-host-pake-pairing-replaces-token-copy.md) | Replace manual remote token copy with PAKE-based pairing | P3 | T157, T161 |
-| [T163](T163-cross-host-challenge-response-auth.md) | Stop sending remote tokens in clear text (challenge-response Hello) | P2 | T157, T162 |
+| [T162](T162-cross-host-pake-pairing-replaces-token-copy.md) | Replace manual remote token copy with PAKE-based pairing (已完成) | P3 | T157, T161 |
+| [T163](T163-cross-host-challenge-response-auth.md) | Stop sending remote tokens in clear text (challenge-response Hello) | P1 | T157, T162 |
+| [T164](T164-cross-host-pairing-full-control-for-personal-use.md) | Paired hosts get full control by default (personal-use cross-host) | P2 | T161, T162 |

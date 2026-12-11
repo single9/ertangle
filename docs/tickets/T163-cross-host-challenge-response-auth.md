@@ -2,7 +2,7 @@
 
 Status: needs-triage
 
-Priority: P2 / Scope: ertangle-daemon (server auth, xhost_pool, client), ertangle-protocol / Depends on: T157, T162
+Priority: P1 / Scope: ertangle-daemon (server auth, xhost_pool, client), ertangle-protocol / Depends on: T157, T162
 
 ## Problem
 
