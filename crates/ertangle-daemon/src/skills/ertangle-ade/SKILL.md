@@ -41,7 +41,7 @@ After sending `TASK_DONE`, stop your turn immediately.
 ## Worker workflow
 
 1. Set your task to `doing` with `ertangle_task_update`; keep a one-line `ertangle_status`.
-2. Stay inside the assigned scope; do not spawn sessions unless told to. Use `ertangle check` for low-token build/test verification (Rust, Node/Vite, .NET Core, Python, Godot) and `ertangle dev start|status|stop` for non-blocking dev servers.
+2. Stay inside the assigned scope; do not spawn sessions unless told to. Use `ertangle check` for low-token build/test verification (Rust, Node/Vite, .NET Core, Python, Godot) and `ertangle dev start|status|stop` for non-blocking dev servers. Prefer `ertangle check` over raw `cargo test`: concurrent Rust checks on a shared target dir are queued (a waiting check is not a failure), which avoids spurious doctest `E0463` errors.
 3. Commit on your worktree branch (do not merge into main yourself). Never use `git stash` in a worktree: the stash stack is shared across all worktrees; use a WIP commit (subject starting with `wip`) instead.
 4. Mark the task `done` and report to your parent in one call via `ertangle_task_update(id, status="done", report="<summary>")` (or send `TASK_DONE <task_id> <summary>`), then stop immediately.
 5. On `TASK_AMENDED <id> A<n>: ...` implement it, then `ertangle_task_update(id, ack_amendments=["A<n>"])` (or `["all"]`); `review`/`done` is rejected while amendments are open. Coordinators add one with `ertangle_task_update(id, amend="<text>")`.

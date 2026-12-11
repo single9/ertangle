@@ -56,6 +56,18 @@ msgstr ""
 msgid "未知的產出種類：{kind} (code/pr/doc/test/run)"
 msgstr ""
 
+#: src/cmd/check_lock.rs
+msgid "ERTANGLE_CHECK_LOCK_TIMEOUT 必須是秒數：{value}"
+msgstr ""
+
+#: src/cmd/check_lock.rs
+msgid "等待 {dir} 上的另一個 ertangle check 逾時 (pid {pid})"
+msgstr ""
+
+#: src/cmd/check_lock.rs
+msgid "正在等待 {dir} 上的另一個 ertangle check (pid {pid})…"
+msgstr ""
+
 #: src/cmd/completions.rs
 msgid "未知的 agent：{kind} (opencode/claude/codex/antigravity/copilot，可加 `:model`)\n"
 ""

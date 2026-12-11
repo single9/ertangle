@@ -50,6 +50,18 @@ msgstr "(timed out waiting for a reply)"
 msgid "未知的產出種類：{kind} (code/pr/doc/test/run)"
 msgstr "Unknown artifact kind: {kind} (code/pr/doc/test/run)"
 
+#: src/cmd/check_lock.rs
+msgid "ERTANGLE_CHECK_LOCK_TIMEOUT 必須是秒數：{value}"
+msgstr "ERTANGLE_CHECK_LOCK_TIMEOUT must be a number of seconds: {value}"
+
+#: src/cmd/check_lock.rs
+msgid "等待 {dir} 上的另一個 ertangle check 逾時 (pid {pid})"
+msgstr "timed out waiting for another ertangle check on {dir} (pid {pid})"
+
+#: src/cmd/check_lock.rs
+msgid "正在等待 {dir} 上的另一個 ertangle check (pid {pid})…"
+msgstr "waiting for another ertangle check on {dir} (pid {pid})…"
+
 #: src/cmd/completions.rs
 msgid "未知的 agent：{kind} (opencode/claude/codex/antigravity/copilot，可加 `:model`)\n"
 msgstr "Unknown agent: {kind} (opencode/claude/codex/antigravity/copilot, optional `:model`)\n"

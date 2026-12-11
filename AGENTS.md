@@ -45,6 +45,7 @@ Before committing changes or pushing to git, all agents and contributors **MUST*
    - On `main` and other regular branches it enforces formatting, clippy, and i18n checks on every `git commit`.
    - On worker worktree branches (`ertangle/ses_*` or under `.ertangle/wt/`) it only checks the formatting of staged Rust files, and skips even that when the subject starts with `wip` / `WIP`. Set `ERTANGLE_FULL_HOOK=1` to force the full checks.
    - Because the worker hook is light, the full gate is at merge time (the coordinator's `ertangle check` / task `verify_cmd`, and CI). Workers **MUST** still run `make pre-commit` before reporting a task done.
+   - Verify tests with `ertangle check` rather than raw `cargo test`: concurrent checks sharing one cargo target dir are queued, which avoids spurious doctest `E0463 can't find crate` failures.
 5. **One-command verification**:
    - Run `make pre-commit` to automatically format code, check clippy warnings, and verify i18n catalogs in a single step.
 

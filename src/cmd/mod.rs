@@ -2,6 +2,7 @@
 
 pub(crate) mod bus;
 pub(crate) mod check;
+mod check_lock;
 pub(crate) mod completions;
 pub(crate) mod cost;
 pub(crate) mod daemon;

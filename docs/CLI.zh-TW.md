@@ -142,7 +142,7 @@ ertangle xhost encryption <require|allow>          # 是否拒絕明文遠端連
 
 ## Token 經濟學與多語言 Agent 效率工具
 
-- **低 Token 驗證器 (`ertangle check`)**：自動偵測 Rust、Node/Vite、.NET Core、Python 與 Godot (`project.godot`)，剝除 ANSI 色碼、摺疊堆疊雜訊、去除重複診斷訊息，並限制輸出行數 (`--quick`、`--max-lines`、`--json`)。
+- **低 Token 驗證器 (`ertangle check`)**：自動偵測 Rust、Node/Vite、.NET Core、Python 與 Godot (`project.godot`)，剝除 ANSI 色碼、摺疊堆疊雜訊、去除重複診斷訊息，並限制輸出行數 (`--quick`、`--max-lines`、`--json`)。共用同一個 cargo target 目錄的 Rust 檢查會排隊執行；可用 `ERTANGLE_CHECK_LOCK_TIMEOUT` (秒，預設無限等待) 限制等待時間。
 - **程式碼骨架擷取 (`ertangle outline`)**：為 `.rs`、`.ts`/`.tsx`/`.js`/`.jsx`/`.vue`、`.cs`、`.py`、`.gd`、`.tscn` 與 `.gdshader` 檔案擷取帶有精確 `L<start>-L<end>` 行號範圍的符號大綱，無須傾印整份檔案。
 - **非阻塞開發伺服器 (`ertangle dev`)**：自動挑選空閒的本機連接埠，在獨立的處理程序群組中執行開發伺服器並擷取日誌 (`.ertangle/dev-<port>.log`)，就緒後立即回傳 URL 與 PID。
 - **範圍限定 Diff 與產生檔摺疊**：除非在 `paths` 中明確指定，否則會自動摺疊大型 Lock 檔與產生檔 (`Cargo.lock`、`package-lock.json`、`*.Designer.cs`、`*ModelSnapshot.cs`、Godot `*.import`/`*.uid` 以及過長的 `Packed*Array(...)` 行)。
