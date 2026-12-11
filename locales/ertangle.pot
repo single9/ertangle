@@ -56,6 +56,18 @@ msgstr ""
 msgid "未知的產出種類：{kind} (code/pr/doc/test/run)"
 msgstr ""
 
+#: src/cmd/check_lock.rs
+msgid "ERTANGLE_CHECK_LOCK_TIMEOUT 必須是秒數：{value}"
+msgstr ""
+
+#: src/cmd/check_lock.rs
+msgid "等待 {dir} 上的另一個 ertangle check 逾時 (pid {pid})"
+msgstr ""
+
+#: src/cmd/check_lock.rs
+msgid "正在等待 {dir} 上的另一個 ertangle check (pid {pid})…"
+msgstr ""
+
 #: src/cmd/completions.rs
 msgid "未知的 agent：{kind} (opencode/claude/codex/antigravity/copilot，可加 `:model`)\n"
 ""
@@ -2501,19 +2513,15 @@ msgid "退回變更失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs
-msgid "session {label} 已結束且無對話 id，無法自動接續解衝突"
+msgid "合併失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs
-msgid "已將衝突委派給 {label}，衝突檔案：{files}"
+msgid "{msg} (已自動解決衝突：{files})"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs
-msgid "委派解衝突失敗，已還原 worktree：{send_err}"
-msgstr ""
-
-#: crates/ertangle-daemon/src/handlers/worktree.rs
-msgid "在 worktree 建立衝突標記失敗：{prep_err}"
+msgid "合併衝突 ({files})；worktree：{path}。以 resolve=true (CLI：--resolve) 重試可交由 worker 解衝突"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs
@@ -2521,7 +2529,23 @@ msgid "合併衝突 ({files})；輸入 :merge --resolve 交由 Agent 自動解�
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs
-msgid "合併失敗：{e}"
+msgid "合併衝突 ({files})，無法交由 {label} 處理：{reason}。請在 worktree {path} 合併 {target}、解決衝突並 commit 後重新合併"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/worktree.rs
+msgid "session 已結束且無法接續"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/worktree.rs
+msgid "在 worktree 建立衝突標記失敗：{prep_err}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/worktree.rs
+msgid "已將衝突委派給 {label}，衝突檔案：{files}。請等它回報 TASK_DONE 後重新合併"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/worktree.rs
+msgid "已將衝突委派給 {label}，衝突檔案：{files}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs

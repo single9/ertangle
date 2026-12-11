@@ -324,6 +324,8 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
                         session: id,
                         dry_run: false,
                         resolve: false,
+                        auto_resolve: false,
+                        requester: None,
                         strategy: None,
                     },
                 )?;

@@ -493,8 +493,21 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             session,
             dry_run,
             resolve,
+            auto_resolve,
+            requester,
             strategy,
-        } => worktree::handle_merge(shared, reply, session, dry_run, resolve, strategy),
+        } => worktree::handle_merge(
+            shared,
+            reply,
+            session,
+            worktree::MergeOpts {
+                dry_run,
+                resolve,
+                auto_resolve,
+                requester,
+                strategy,
+            },
+        ),
         Request::WorktreePr {
             session,
             title,

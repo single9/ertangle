@@ -9,6 +9,7 @@
 //! * Provides the permission rule engine (`policy.toml`) and idle sleep/wake (M4);
 //! * Provides the built-in stdio MCP server ([`mcp`]).
 
+mod automerge;
 mod bus;
 mod compact;
 pub(crate) mod contract;

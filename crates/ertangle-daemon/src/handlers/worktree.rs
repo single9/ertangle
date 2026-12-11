@@ -242,178 +242,236 @@ pub(crate) fn run_auto_merge(
     }
 }
 
+/// Options of a [`ertangle_protocol::Request::WorktreeMerge`].
+pub(crate) struct MergeOpts {
+    pub dry_run: bool,
+    pub resolve: bool,
+    pub auto_resolve: bool,
+    pub requester: Option<String>,
+    pub strategy: Option<MergeStrategy>,
+}
+
 pub(crate) fn handle_merge(
     shared: &Arc<Shared>,
     reply: &ClientTx,
     session: String,
-    dry_run: bool,
-    resolve: bool,
-    strategy: Option<MergeStrategy>,
+    opts: MergeOpts,
 ) {
     let sid = shared.resolve_session(&session);
     let sess = lock(&shared.inner).state.sessions.get(&sid).cloned();
-    let default_cwd = shared.default_cwd();
-    match sess {
-        Some(s) => {
-            let repo = session_repo(&default_cwd, &s);
-            let strategy = crate::config::Config::load(&crate::paths::config_dir(), &repo)
-                .git
-                .merge_strategy(strategy);
-            match merge_worktree_strategy(&repo, &s, strategy, dry_run) {
-                Ok(msg) => {
-                    let _ = reply.send(Frame::ok_note(msg));
-                    if !dry_run {
-                        // A merged, finished worker can be archived right away.
-                        let sh = shared.clone();
-                        std::thread::spawn(move || {
-                            sh.sweep_workers();
-                        });
-                    }
-                }
-                Err(e) => {
-                    if let Some(conflict) = e.downcast_ref::<MergeConflict>() {
-                        if resolve {
-                            let wt_dir = Path::new(&s.cwd);
-                            let prep_res = if strategy == MergeStrategy::Rebase {
-                                // Trigger rebase conflict in worktree; ignore non-zero exit code
-                                let _ = git_output(wt_dir, &["rebase", &conflict.target]);
-                                let conflicts = if !conflict.files.is_empty() {
-                                    conflict.files.clone()
-                                } else {
-                                    git_output(wt_dir, &["diff", "--name-only", "--diff-filter=U"])
-                                        .map(|o| {
-                                            String::from_utf8_lossy(&o.stdout)
-                                                .lines()
-                                                .map(str::trim)
-                                                .filter(|s| !s.is_empty())
-                                                .map(str::to_string)
-                                                .collect::<Vec<_>>()
-                                        })
-                                        .unwrap_or_default()
-                                };
-                                Ok(conflicts)
-                            } else {
-                                prepare_conflict_in_worktree(wt_dir, &conflict.target)
-                            };
-
-                            match prep_res {
-                                Ok(conflicts) => {
-                                    let prompt = match strategy {
-                                    MergeStrategy::Rebase => format!(
-                                        "[ertangle 衝突解決通知]\n在嘗試將分支「{branch}」rebase 至主分支「{target}」時發生 Git 衝突。\n已在你的工作目錄保留合併衝突標記。\n\n衝突檔案：\n{conflict_list}\n\n請執行以下步驟解決衝突：\n1. 檢視衝突檔案中的衝突標記 (<<<<<<<, =======, >>>>>>>)，根據上下文保留正確修改。\n2. 解決衝突後，使用 git add 標記已解決，並執行專案測試確保功能正常。\n3. 確認完成後執行 git rebase --continue 完成 rebase，並透過 ertangle_status 回報進度。",
-                                        branch = conflict.branch,
-                                        target = conflict.target,
-                                        conflict_list = conflicts
-                                            .iter()
-                                            .map(|f| format!("- {f}"))
-                                            .collect::<Vec<_>>()
-                                            .join("\n"),
-                                    ),
-                                    _ => format!(
-                                        "[ertangle 衝突解決通知]\n在嘗試將分支「{branch}」合併至主分支「{target}」時發生 Git 合併衝突。\n已在你的工作目錄保留合併衝突標記。\n\n衝突檔案：\n{conflict_list}\n\n請執行以下步驟解決衝突：\n1. 檢視衝突檔案中的衝突標記 (<<<<<<<, =======, >>>>>>>)，根據上下文保留正確修改。\n2. 解決衝突後，執行專案的測試與檢查以確保功能正常。\n3. 確認完成後進行 commit，並透過 ertangle_status 回報進度。",
-                                        branch = conflict.branch,
-                                        target = conflict.target,
-                                        conflict_list = conflicts
-                                            .iter()
-                                            .map(|f| format!("- {f}"))
-                                            .collect::<Vec<_>>()
-                                            .join("\n"),
-                                    ),
-                                };
-
-                                    let send_res = if shared.control(&s.id).is_some() {
-                                        send_prompt(
-                                            shared,
-                                            &s.id,
-                                            &prompt,
-                                            &[],
-                                            Some(ertangle_core::PROMPT_FROM_ERTANGLE),
-                                        )
-                                    } else if s.native_id.is_some() {
-                                        resume_session(
-                                            shared,
-                                            &s.id,
-                                            Some(prompt),
-                                            Some(ertangle_core::PROMPT_FROM_ERTANGLE.to_string()),
-                                        )
-                                        .map(|_| ())
-                                    } else {
-                                        Err(anyhow::anyhow!(tr!(
-                                            "session {label} 已結束且無對話 id，無法自動接續解衝突",
-                                            label = s.label
-                                        )))
-                                    };
-
-                                    match send_res {
-                                        Ok(()) => {
-                                            let note = tr!(
-                                                "已將衝突委派給 {label}，衝突檔案：{files}",
-                                                label = s.label,
-                                                files = conflicts.join(", ")
-                                            );
-                                            let _ = reply.send(Frame::ok_note(note));
-                                        }
-                                        Err(send_err) => {
-                                            let abort_cmd = if strategy == MergeStrategy::Rebase {
-                                                "rebase"
-                                            } else {
-                                                "merge"
-                                            };
-                                            // Abort the failed command; ignore any error
-                                            let _ = Command::new("git")
-                                                .arg("-C")
-                                                .arg(wt_dir)
-                                                .args([abort_cmd, "--abort"])
-                                                .output();
-                                            let _ = reply.send(Frame::error(tr!(
-                                                "委派解衝突失敗，已還原 worktree：{send_err}",
-                                                send_err = send_err
-                                            )));
-                                        }
-                                    }
-                                }
-                                Err(prep_err) => {
-                                    let abort_cmd = if strategy == MergeStrategy::Rebase {
-                                        "rebase"
-                                    } else {
-                                        "merge"
-                                    };
-                                    // Abort the failed command; ignore any error
-                                    let _ = Command::new("git")
-                                        .arg("-C")
-                                        .arg(wt_dir)
-                                        .args([abort_cmd, "--abort"])
-                                        .output();
-                                    let _ = reply.send(Frame::error(tr!(
-                                        "在 worktree 建立衝突標記失敗：{prep_err}",
-                                        prep_err = prep_err
-                                    )));
-                                }
-                            }
-                        } else {
-                            let msg = tr!(
-                                "合併衝突 ({files})；輸入 :merge --resolve 交由 Agent 自動解衝突",
-                                files = conflict.files.join(", ")
-                            );
-                            let _ = reply.send(Frame::error(msg));
-                        }
-                    } else {
-                        let _ = reply.send(Frame::error(tr!("合併失敗：{e}", e = e)));
-                    }
-                }
-            }
+    let Some(s) = sess else {
+        if let Some(worker) = crate::xhost_spawn::lookup_remote_worker(shared, &session) {
+            crate::xhost_spawn::handle_remote_merge(
+                shared,
+                reply,
+                &worker,
+                opts.dry_run,
+                opts.strategy,
+            );
+            return;
         }
-        None => {
-            if let Some(worker) = crate::xhost_spawn::lookup_remote_worker(shared, &session) {
-                crate::xhost_spawn::handle_remote_merge(shared, reply, &worker, dry_run, strategy);
-                return;
+        let _ = reply.send(Frame::error(tr!(
+            "找不到 session {session}",
+            session = session
+        )));
+        return;
+    };
+    let frame = match merge_or_resolve(shared, &s, &opts) {
+        Ok(note) => Frame::ok_note(note),
+        Err(message) => Frame::error(message),
+    };
+    let _ = reply.send(frame);
+}
+
+/// Merges `s`; on conflict resolves it mechanically or hands it to the worker.
+fn merge_or_resolve(
+    shared: &Arc<Shared>,
+    s: &Session,
+    opts: &MergeOpts,
+) -> std::result::Result<String, String> {
+    let repo = session_repo(&shared.default_cwd(), s);
+    let git_cfg = crate::config::Config::load(&crate::paths::config_dir(), &repo).git;
+    let strategy = git_cfg.merge_strategy(opts.strategy);
+    let merge = || merge_worktree_strategy(&repo, s, strategy, opts.dry_run);
+    let merged = |msg: String| {
+        if !opts.dry_run {
+            // A merged, finished worker can be archived right away.
+            let sh = shared.clone();
+            std::thread::spawn(move || {
+                sh.sweep_workers();
+            });
+        }
+        msg
+    };
+    let failed = |e: anyhow::Error| tr!("合併失敗：{e}", e = e);
+    let mut err = match merge() {
+        Ok(msg) => return Ok(merged(msg)),
+        Err(e) => e,
+    };
+    let resolve = opts.resolve || (opts.auto_resolve && git_cfg.auto_resolve_conflicts());
+    let wt_dir = Path::new(&s.cwd);
+    // A rebase would replay the original commits and drop the resolving merge commit.
+    if resolve && strategy != MergeStrategy::Rebase {
+        if let Some(conflict) = err.downcast_ref::<MergeConflict>() {
+            match crate::automerge::try_auto_resolve(wt_dir, &conflict.target) {
+                Ok(Some(files)) => match merge() {
+                    Ok(msg) => {
+                        return Ok(merged(tr!(
+                            "{msg} (已自動解決衝突：{files})",
+                            msg = msg,
+                            files = files.join(", ")
+                        )))
+                    }
+                    Err(e) => err = e,
+                },
+                Ok(None) => {}
+                Err(e) => return Err(failed(e)),
             }
-            let _ = reply.send(Frame::error(tr!(
-                "找不到 session {session}",
-                session = session
-            )));
         }
     }
+    let Some(conflict) = err.downcast_ref::<MergeConflict>() else {
+        return Err(failed(err));
+    };
+    if resolve {
+        return delegate_conflict(shared, s, conflict, strategy, opts.requester.as_deref());
+    }
+    let files = conflict.files.join(", ");
+    Err(if opts.auto_resolve || opts.requester.is_some() {
+        tr!(
+            "合併衝突 ({files})；worktree：{path}。以 resolve=true (CLI：--resolve) 重試可交由 worker 解衝突",
+            files = files,
+            path = s.cwd
+        )
+    } else {
+        tr!(
+            "合併衝突 ({files})；輸入 :merge --resolve 交由 Agent 自動解衝突",
+            files = files
+        )
+    })
+}
+
+/// Leaves conflict markers in the worktree and wakes (or resumes) the worker to fix them.
+fn delegate_conflict(
+    shared: &Arc<Shared>,
+    s: &Session,
+    conflict: &MergeConflict,
+    strategy: MergeStrategy,
+    requester: Option<&str>,
+) -> std::result::Result<String, String> {
+    let wt_dir = Path::new(&s.cwd);
+    let unreachable_worker = |reason: String| {
+        tr!(
+            "合併衝突 ({files})，無法交由 {label} 處理：{reason}。請在 worktree {path} 合併 {target}、解決衝突並 commit 後重新合併",
+            files = conflict.files.join(", "),
+            label = s.label,
+            reason = reason,
+            path = s.cwd,
+            target = conflict.target
+        )
+    };
+    let alive = shared.control(&s.id).is_some();
+    if !alive && s.native_id.is_none() {
+        return Err(unreachable_worker(tr!("session 已結束且無法接續")));
+    }
+
+    let abort = || {
+        let cmd = if strategy == MergeStrategy::Rebase {
+            "rebase"
+        } else {
+            "merge"
+        };
+        // Abort the failed command; ignore any error
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(wt_dir)
+            .args([cmd, "--abort"])
+            .output();
+    };
+    let prepared = if strategy == MergeStrategy::Rebase {
+        // Trigger rebase conflict in worktree; ignore non-zero exit code
+        let _ = git_output(wt_dir, &["rebase", &conflict.target]);
+        Ok(conflict.files.clone())
+    } else {
+        prepare_conflict_in_worktree(wt_dir, &conflict.target)
+    };
+    let conflicts = match prepared {
+        Ok(conflicts) => conflicts,
+        Err(prep_err) => {
+            abort();
+            return Err(tr!(
+                "在 worktree 建立衝突標記失敗：{prep_err}",
+                prep_err = prep_err
+            ));
+        }
+    };
+
+    let conflict_list = conflicts
+        .iter()
+        .map(|f| format!("- {f}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut prompt = match strategy {
+        MergeStrategy::Rebase => format!(
+            "[ertangle 衝突解決通知]\n在嘗試將分支「{branch}」rebase 至主分支「{target}」時發生 Git 衝突。\n已在你的工作目錄保留合併衝突標記。\n\n衝突檔案：\n{conflict_list}\n\n請執行以下步驟解決衝突：\n1. 檢視衝突檔案中的衝突標記 (<<<<<<<, =======, >>>>>>>)，根據上下文保留正確修改。\n2. 解決衝突後，使用 git add 標記已解決，並執行專案測試確保功能正常。\n3. 確認完成後執行 git rebase --continue 完成 rebase，並透過 ertangle_status 回報進度。",
+            branch = conflict.branch,
+            target = conflict.target,
+        ),
+        _ => format!(
+            "[ertangle 衝突解決通知]\n在嘗試將分支「{branch}」合併至主分支「{target}」時發生 Git 合併衝突。\n已在你的工作目錄保留合併衝突標記。\n\n衝突檔案：\n{conflict_list}\n\n請執行以下步驟解決衝突：\n1. 檢視衝突檔案中的衝突標記 (<<<<<<<, =======, >>>>>>>)，根據上下文保留正確修改。\n2. 解決衝突後，執行專案的測試與檢查以確保功能正常。\n3. 確認完成後進行 commit，並透過 ertangle_status 回報進度。",
+            branch = conflict.branch,
+            target = conflict.target,
+        ),
+    };
+    let requester = requester
+        .map(|r| shared.resolve_session(r))
+        .or_else(|| s.parent.clone())
+        .filter(|r| *r != s.id);
+    if let Some(to) = &requester {
+        let task_id = conflict_task_id(shared, &s.id);
+        prompt.push_str(&format!(
+            "\n4. commit 完成後，用 ertangle_send (to=\"{to}\"，或 `ertangle send {to}`) 傳送 `TASK_DONE {task_id} conflicts resolved`，然後結束本回合。"
+        ));
+    }
+
+    let from = Some(ertangle_core::PROMPT_FROM_ERTANGLE);
+    let sent = if alive {
+        send_prompt(shared, &s.id, &prompt, &[], from)
+    } else {
+        resume_session(shared, &s.id, Some(prompt), from.map(str::to_string)).map(|_| ())
+    };
+    if let Err(send_err) = sent {
+        abort();
+        return Err(unreachable_worker(send_err.to_string()));
+    }
+    let files = conflicts.join(", ");
+    Ok(match requester {
+        Some(_) => tr!(
+            "已將衝突委派給 {label}，衝突檔案：{files}。請等它回報 TASK_DONE 後重新合併",
+            label = s.label,
+            files = files
+        ),
+        None => tr!(
+            "已將衝突委派給 {label}，衝突檔案：{files}",
+            label = s.label,
+            files = files
+        ),
+    })
+}
+
+/// The task the worker is on, preferring unfinished ones; falls back to its session id.
+fn conflict_task_id(shared: &Shared, sid: &str) -> String {
+    let inner = lock(&shared.inner);
+    let mine = || {
+        inner
+            .state
+            .tasks
+            .values()
+            .filter(|t| t.assignee.as_deref() == Some(sid))
+    };
+    mine()
+        .find(|t| t.status != ertangle_core::TaskStatus::Done)
+        .or_else(|| mine().next())
+        .map_or_else(|| sid.to_string(), |t| t.id.clone())
 }
 
 pub(crate) fn handle_pr(

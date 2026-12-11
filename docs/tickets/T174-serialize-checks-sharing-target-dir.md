@@ -1,6 +1,6 @@
 # T174: Queue `ertangle check` runs that share a cargo target directory
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: `src/cmd/check.rs` (Rust check path), docs / Depends on: none
 

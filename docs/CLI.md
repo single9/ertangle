@@ -77,7 +77,7 @@ ertangle queue <session-or-label> [--clear]        # View or clear prompt queue
 ertangle worktrees                                 # List all managed git worktrees
 ertangle diff <session-or-label> [--stat] [--max-lines <n>] [paths...] # View git diff for a session
 ertangle review <session-or-label> --location <file>:<line> "Review comment"
-ertangle merge <session-or-label> [--dry-run] [--resolve] # Merge session branch back to main
+ertangle merge <session-or-label> [--dry-run] [--resolve] # Merge session branch back to main (resolve conflicts, see [git].auto_resolve_conflicts)
 ertangle pr <session-or-label> --title "PR title"  # Create GitHub Pull Request via gh
 ertangle gc [--session <id>]                       # Clean up merged worktrees safely
 
@@ -146,7 +146,7 @@ ertangle web revoke <name|id>                      # Revoke a device and close i
 
 ## Token Economy & Polyglot Agent Efficiency
 
-- **Low-Token Verifier (`ertangle check`)**: Auto-detects Rust, Node/Vite, .NET Core, Python, and Godot (`project.godot`), strips ANSI codes, collapses stack noise, deduplicates diagnostics, and caps output lines (`--quick`, `--max-lines`, `--json`).
+- **Low-Token Verifier (`ertangle check`)**: Auto-detects Rust, Node/Vite, .NET Core, Python, and Godot (`project.godot`), strips ANSI codes, collapses stack noise, deduplicates diagnostics, and caps output lines (`--quick`, `--max-lines`, `--json`). Rust checks sharing a cargo target directory are queued; set `ERTANGLE_CHECK_LOCK_TIMEOUT` (seconds, default: wait forever) to limit the wait.
 - **Code Skeleton Extraction (`ertangle outline`)**: Extracts symbol outlines with exact `L<start>-L<end>` ranges for `.rs`, `.ts`/`.tsx`/`.js`/`.jsx`/`.vue`, `.cs`, `.py`, `.gd`, `.tscn`, and `.gdshader` files without dumping whole files.
 - **Non-Blocking Dev Server (`ertangle dev`)**: Picks a free local port, runs the dev server in its own process group with log capture (`.ertangle/dev-<port>.log`), and returns the URL/PID immediately once ready.
 - **Scoped Diff & Generated File Folding**: Automatically folds giant lock/generated files (`Cargo.lock`, `package-lock.json`, `*.Designer.cs`, `*ModelSnapshot.cs`, Godot `*.import`/`*.uid`, and long `Packed*Array(...)` lines) unless explicitly listed in `paths`.

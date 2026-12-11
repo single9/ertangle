@@ -978,6 +978,8 @@ pub struct GitCfg {
     pub merge_strategy: Option<MergeStrategy>,
     /// Automatically verify and merge worker worktree branches when their task completes (default false).
     pub auto_merge_queue: Option<bool>,
+    /// Whether a conflicting MCP/CLI merge resolves or hands off the conflict (default true).
+    pub auto_resolve_conflicts: Option<bool>,
 }
 
 impl GitCfg {
@@ -988,6 +990,10 @@ impl GitCfg {
 
     pub fn auto_merge_queue(&self) -> bool {
         self.auto_merge_queue.unwrap_or(false)
+    }
+
+    pub fn auto_resolve_conflicts(&self) -> bool {
+        self.auto_resolve_conflicts.unwrap_or(true)
     }
 }
 
@@ -1429,6 +1435,9 @@ impl Config {
         }
         if local.git.auto_merge_queue.is_some() {
             out.git.auto_merge_queue = local.git.auto_merge_queue;
+        }
+        if local.git.auto_resolve_conflicts.is_some() {
+            out.git.auto_resolve_conflicts = local.git.auto_resolve_conflicts;
         }
         out.review.merge_local(local.review);
         for (name, pb) in local.playbooks {

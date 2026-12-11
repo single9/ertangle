@@ -1,6 +1,6 @@
 # T175: Resolve worker merge conflicts automatically
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: `crates/ertangle-daemon/src/handlers/worktree.rs` (WorktreeMerge), `crates/ertangle-daemon/src/mcp.rs` (`ertangle_merge`), `src/` CLI merge, `.gitattributes`, docs / Depends on: none
 

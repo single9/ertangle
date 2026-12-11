@@ -35,13 +35,13 @@ After sending `TASK_DONE`, stop your turn immediately.
 1. Break the goal into tasks; `ertangle_task_create` with `depends_on` for ordering (or pass `task_title` / `task_id` directly to `ertangle_spawn`).
 2. `ertangle_spawn` workers (each gets its own git worktree/branch) with self-contained prompts.
 3. End your turn (`Idle`) to receive `TASK_DONE` / `TASK_BLOCKED` via daemon auto-wakeup (0 token cost); answer `QUERY` with `ANSWER`.
-4. Review with `ertangle_diff` (`stat_only: true` or `paths: [...]` to save tokens; lock/designer files are folded by default), then `ertangle_merge` each worker branch.
+4. Review with `ertangle_diff` (`stat_only: true` or `paths: [...]` to save tokens; lock/designer files are folded by default), then `ertangle_merge` each worker branch. On conflict it auto-resolves trivial hunks or hands the conflict to the worker: end your turn, wait for its `TASK_DONE <task_id> conflicts resolved`, then merge again.
 5. Update the task board (`ertangle_task_update`) and report to your own parent or the user.
 
 ## Worker workflow
 
 1. Set your task to `doing` with `ertangle_task_update`; keep a one-line `ertangle_status`.
-2. Stay inside the assigned scope; do not spawn sessions unless told to. Use `ertangle check` for low-token build/test verification (Rust, Node/Vite, .NET Core, Python, Godot) and `ertangle dev start|status|stop` for non-blocking dev servers.
+2. Stay inside the assigned scope; do not spawn sessions unless told to. Use `ertangle check` for low-token build/test verification (Rust, Node/Vite, .NET Core, Python, Godot) and `ertangle dev start|status|stop` for non-blocking dev servers. Prefer `ertangle check` over raw `cargo test`: concurrent Rust checks on a shared target dir are queued (a waiting check is not a failure), which avoids spurious doctest `E0463` errors.
 3. Commit on your worktree branch (do not merge into main yourself). Never use `git stash` in a worktree: the stash stack is shared across all worktrees; use a WIP commit (subject starting with `wip`) instead.
 4. Mark the task `done` and report to your parent in one call via `ertangle_task_update(id, status="done", report="<summary>")` (or send `TASK_DONE <task_id> <summary>`), then stop immediately.
 5. On `TASK_AMENDED <id> A<n>: ...` implement it, then `ertangle_task_update(id, ack_amendments=["A<n>"])` (or `["all"]`); `review`/`done` is rejected while amendments are open. Coordinators add one with `ertangle_task_update(id, amend="<text>")`.

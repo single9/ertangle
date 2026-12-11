@@ -1,0 +1,2 @@
+# Append-only files: concurrent additions merge cleanly (T175).
+CHANGELOG.md merge=union

@@ -7,6 +7,8 @@ All notable changes to this project will be documented in this file.
 ### 🚀 Features
 
 - *(daemon,tui,web)* Pair Web / phone devices with one-time QR links and revocable per-device tokens (`ertangle web qr|devices|revoke`, `[web].accept_master_token`); QR codes, copied links and Web status messages no longer contain the master remote token (T176)
+- *(daemon,mcp)* Resolve worker merge conflicts automatically: MCP/CLI merges auto-resolve trivial hunks or hand the conflict to the worker (`resolve`, `[git] auto_resolve_conflicts`, default on); `CHANGELOG.md` uses `merge=union` (T175)
+- *(cli)* Queue concurrent `ertangle check` Rust runs that share a cargo target directory behind an advisory lock (`<target_dir>/.ertangle-check.lock`, optional `ERTANGLE_CHECK_LOCK_TIMEOUT` seconds), avoiding spurious doctest `E0463` failures (T174)
 - *(daemon,tui)* Add task amendments: `ertangle_task_update(amend=...)` appends numbered `A<n>` changes and wakes the assignee with `TASK_AMENDED`; `review`/`done` is rejected until the assignee acknowledges them via `ack_amendments` (creator can force-close); TUI task panel shows an amended marker (T168)
 - *(adapter)* Accept `agy models` ids with an effort suffix (e.g. `claude-sonnet-5-5-high`) by splitting them into the ACP model option and its effort option; an explicit effort still wins
 - *(tui,config)* Add TUI Theme system with 6 built-in presets (`amber` warm default, `monochrome`, `tokyo-night`, `catppuccin-mocha`, `light`, `ansi`), global `[tui.theme_colors]` overrides, custom `~/.config/ertangle/themes/<name>.toml` themes (`base` inheritance + token overrides), live-preview theme picker in Settings (`Space ,` -> Interface -> Theme, `Esc` revert), and `:theme [name]` command with Tab completion (T159)
