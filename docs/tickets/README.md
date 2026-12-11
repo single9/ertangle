@@ -231,7 +231,7 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T163](T163-cross-host-challenge-response-auth.md) | Encrypt remote connections with Noise (IKpsk2 for paired hosts, NNpsk0 for shared token) | P1 | T157, T162, T164, T165 |
 | [T164](T164-cross-host-pairing-full-control-for-personal-use.md) | Paired hosts get full control by default (personal-use cross-host) (已完成) | P2 | T161, T162 |
 | [T165](T165-cross-host-host-management.md) | Unified host management for paired (inbound) hosts in TUI, CLI and Web (已完成) | P2 | T161, T162, T164 |
-| [T166](T166-antigravity-third-party-model-quota.md) | Antigravity quota checks should use the 3p windows for third-party models | P2 | - (已完成) |
+| [T166](T166-antigravity-third-party-model-quota.md) | Antigravity quota checks should use the 3p windows for third-party models (已完成) | P2 | - |
 | [T167](T167-unreachable-assignee-and-exit-reasons.md) | Warn on assigning tasks to unreachable sessions; explain why a worker ended | P1 | - |
 | [T168](T168-task-amendments.md) | Task amendments that a worker must acknowledge before finishing | P2 | - |
 | [T169](T169-deferred-spawn-when-quota-available.md) | Deferred spawn: start a task's worker automatically when quota is available | P2 | T166 |
