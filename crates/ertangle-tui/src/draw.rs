@@ -1139,6 +1139,10 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
 
 /// Centered list picker (agent / model), with a filter input on the first row.
 pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
+    // Resolved before borrowing the picker mutably; used by the empty Here-scope hint.
+    let scope_project = app
+        .effective_project_scope()
+        .unwrap_or_else(|| crate::app::project_name(&app.home_project, &[]));
     let Some(p) = app.picker.as_mut() else { return };
     p.poll_pending();
     let loading = p.loading;
@@ -1286,7 +1290,7 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
             {
                 tr!(
                     "{project} 沒有已結束的 session；按 Tab 切換至全部專案",
-                    project = crate::app::project_name(&app.home_project, &[])
+                    project = scope_project
                 )
             } else if p.filter.is_empty() {
                 tr!("(沒有選項)")

@@ -1996,6 +1996,9 @@ pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String
                     let pname = crate::app::project_name(s.project_root(), &all_roots);
                     format!("[{pname}] ")
                 }
+            } else if multi_host && host_name != "local" {
+                // Here scope already implies the project; only flag remote sessions.
+                format!("[@{host_name}] ")
             } else {
                 String::new()
             };

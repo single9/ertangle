@@ -12261,6 +12261,24 @@ fn resume_picker_here_respects_logical_project_switch_and_all_shows_host() {
         here_ids.contains(&"ses_local_beta") && here_ids.contains(&"ses_gpu_beta"),
         "Here should include same logical project across hosts: {here_ids:?}"
     );
+    let here_label = |id: &str| {
+        picker
+            .items
+            .iter()
+            .find(|(_, item_id)| item_id == id)
+            .map(|(label, _)| label.clone())
+            .expect("here row")
+    };
+    let gpu_here = here_label("ses_gpu_beta");
+    assert!(
+        gpu_here.starts_with("[@gpu] "),
+        "Here label should flag remote host: {gpu_here}"
+    );
+    let local_here = here_label("ses_local_beta");
+    assert!(
+        !local_here.starts_with('['),
+        "Here label should not tag local sessions: {local_here}"
+    );
 
     // All-scope labels include logical project name + @host in multi-host mode.
     let all_items = crate::menu::rebuild_resume_items(&app, crate::menu::ResumeScope::All);
