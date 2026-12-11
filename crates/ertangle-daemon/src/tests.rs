@@ -12638,6 +12638,8 @@ impl RawPeer {
                 msg_a: &msg_a,
                 msg_b: &msg_b,
                 static_keys: None,
+                reverse: None,
+                granted: None,
             },
         )
         .unwrap();
@@ -12647,6 +12649,8 @@ impl RawPeer {
             spake_msg: b64.encode(msg_a),
             confirm_tag: tag,
             public_key: None,
+            listen_addr: None,
+            allow_full_control: false,
         })
     }
 }
@@ -12856,6 +12860,8 @@ fn pake_unauthenticated_connections_can_do_nothing_else() {
         spake_msg: String::new(),
         confirm_tag: String::new(),
         public_key: None,
+        listen_addr: None,
+        allow_full_control: false,
     })));
     let code = pake_code(&env);
     assert!(matches!(
@@ -12896,6 +12902,7 @@ fn pake_sender_rejects_a_forged_receiver_tag() {
                 spake_msg: base64::engine::general_purpose::STANDARD.encode(msg_b),
                 expires_in_secs: 60,
                 public_key: None,
+                symmetric: false,
             },
             Frame::PairResult {
                 ok: true,
@@ -14644,4 +14651,141 @@ fn xhost_corrupt_worker_file_is_ignored_and_replaced() {
         .record_relay_origin("ses_1".into(), "laptop".into());
     let reloaded = restarted_daemon(&state);
     assert_eq!(reloaded.xhost.lock().unwrap().relay_origins.len(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Two-way pairing: one pairing serves both directions
+// ---------------------------------------------------------------------------
+
+/// Gives A a loopback remote listener too, as `ertangle daemon --listen` would.
+fn listen_on_a(env: &PakeEnv) {
+    *env.a.auth_token.lock().unwrap() = Some("tok-a".into());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    *env.a.remote_bound.lock().unwrap() = (Some(addr), None);
+    let sh = env.a.clone();
+    std::thread::spawn(move || {
+        for s in listener.incoming().flatten() {
+            let sh = sh.clone();
+            std::thread::spawn(move || {
+                let _ = handle_conn(sh, ConnStream::Tcp(s), true);
+            });
+        }
+    });
+}
+
+/// Pairs A with a listening B and returns A's result message.
+fn pair_both_ways(env: &PakeEnv) -> String {
+    let pair_id = pake_begin(env);
+    let code = pake_code(env);
+    let (ok, message) = pake_submit(env, &pair_id, &code);
+    assert!(ok, "{message}");
+    message
+}
+
+/// B sends to a session of A's project `proj`, which A never listed or mapped.
+fn send_from_b_to_a(env: &PakeEnv, label: &str) -> Frame {
+    let (tx, rx) = crate::client_channel(None);
+    env.b.handle(
+        &tx,
+        Request::BusSend {
+            from: None,
+            to: Target::Direct(label.into()),
+            kind: MsgKind::Chat,
+            body: "hi".into(),
+            reply_to: None,
+            project: Some("/srv/elsewhere/proj@laptop".into()),
+        },
+    );
+    rx.rx.recv_timeout(Duration::from_secs(15)).expect("reply")
+}
+
+fn add_project_session_on_a(env: &PakeEnv) {
+    let root = ertangle_test_support::temp_dir("ertangle-pake-proj").join("proj");
+    fs::create_dir_all(&root).unwrap();
+    let ctl = MockCtl::default();
+    add_session(
+        &env.a,
+        "ses_on_a",
+        "on_a",
+        SessionStatus::Idle,
+        ctl.as_ctl(),
+        &root,
+    );
+}
+
+#[test]
+fn one_pairing_works_in_both_directions() {
+    let env = pake_env("");
+    listen_on_a(&env);
+    pair_both_ways(&env);
+
+    let a = Config::load_file(&env.a_cfg);
+    let b = Config::load_file(&env.b_cfg);
+    assert!(a.cross_host.peers["gpu"].full_control);
+    assert!(a.cross_host.peers["gpu"].public_key.is_some());
+    assert!(b.remotes["laptop"].auto_connect);
+    assert!(b.remotes["laptop"].public_key.is_some());
+    // Each direction has its own token.
+    assert_ne!(
+        a.remotes["gpu"].resolve_token(),
+        b.remotes["laptop"].resolve_token()
+    );
+    assert_eq!(
+        b.remotes["laptop"].resolve_token(),
+        a.cross_host.peers["gpu"].resolve_token()
+    );
+
+    add_project_session_on_a(&env);
+    let frame = send_from_b_to_a(&env, "on_a");
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    let recv = xaudits_op(&env.a, "msg_recv");
+    assert_eq!(recv.last().unwrap().outcome, "ok");
+}
+
+#[test]
+fn pairing_without_a_listener_stays_one_way_and_says_so() {
+    let env = pake_env("");
+    let message = pair_both_ways(&env);
+    assert!(message.contains("遠端監聽"), "{message}");
+    assert!(Config::load_file(&env.a_cfg).cross_host.peers.is_empty());
+    assert!(Config::load_file(&env.b_cfg).remotes.is_empty());
+}
+
+#[test]
+fn relay_only_pairing_is_two_way_and_keeps_the_project_allowlist() {
+    let env = pake_env("pair_full_control = false\n");
+    listen_on_a(&env);
+    pair_both_ways(&env);
+
+    assert!(!Config::load_file(&env.a_cfg).cross_host.peers["gpu"].full_control);
+    assert!(!Config::load_file(&env.b_cfg).remotes["laptop"].auto_connect);
+    add_project_session_on_a(&env);
+    let frame = send_from_b_to_a(&env, "on_a");
+    assert!(matches!(frame, Frame::Error { .. }), "{frame:?}");
+}
+
+#[test]
+fn revoking_or_forgetting_a_paired_host_cuts_both_directions() {
+    let env = pake_env("");
+    listen_on_a(&env);
+    pair_both_ways(&env);
+    let peers = |op| {
+        let (tx, rx) = crate::client_channel(None);
+        env.a.handle(&tx, Request::XHostPeers { peers_op: op });
+        let frame = rx.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(frame, Frame::XHostPeers { .. }), "{frame:?}");
+    };
+    let remote = || Config::load_file(&env.a_cfg).remotes.get("gpu").cloned();
+    let token_dir = env.a_cfg.parent().unwrap().join("tokens");
+
+    peers(XHostPeersOp::Revoke { host: "gpu".into() });
+    assert!(!remote().unwrap().enabled);
+    peers(XHostPeersOp::Unrevoke { host: "gpu".into() });
+    assert!(remote().unwrap().enabled);
+    peers(XHostPeersOp::Forget { host: "gpu".into() });
+    assert!(remote().is_none());
+    assert!(Config::load_file(&env.a_cfg).cross_host.peers.is_empty());
+    assert!(!token_dir.join("gpu.token").exists());
+    assert!(!token_dir.join("peer-gpu.token").exists());
 }

@@ -324,7 +324,7 @@ impl Shared {
         if revoked {
             self.close_peer_conns(host);
         }
-        Ok(())
+        self.set_peer_remotes_enabled(host, !revoked)
     }
 
     /// Writes `[cross_host.peers.<host>].full_control` and audits it. The caller drops the
@@ -344,10 +344,55 @@ impl Shared {
         result
     }
 
+    /// Enables or disables the way back to `host`, so revoking cuts both directions.
+    fn set_peer_remotes_enabled(&self, host: &str, enabled: bool) -> anyhow::Result<()> {
+        let cfg = self.xhost_config();
+        let path = self.xhost_config_path();
+        for name in cfg.remotes_of_peer(host) {
+            let Some(mut remote) = cfg.remotes.get(&name).cloned() else {
+                continue;
+            };
+            remote.enabled = enabled;
+            Config::save_remote(&path, &name, &remote)?;
+            if let Some(over) = lock(&self.xhost).cfg_override.as_mut() {
+                over.remotes.insert(name, remote);
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes the `[remotes]` entries leading to `host`, with the token files made for them.
+    fn remove_peer_remotes(&self, host: &str) -> anyhow::Result<()> {
+        let cfg = self.xhost_config();
+        let path = self.xhost_config_path();
+        let tokens = path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("tokens");
+        for name in cfg.remotes_of_peer(host) {
+            Config::remove_remote(&path, &name)?;
+            if let Some(over) = lock(&self.xhost).cfg_override.as_mut() {
+                over.remotes.remove(&name);
+            }
+            let own = tokens.join(format!("{name}.token"));
+            let ours = cfg
+                .remotes
+                .get(&name)
+                .and_then(|r| r.token_file.as_deref())
+                .is_some_and(|f| Path::new(f) == own);
+            if ours {
+                remove_file_if_present(&own)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Removes the record, its paired key file and its live connections.
     fn forget_peer(&self, host: &str) -> anyhow::Result<()> {
         let peer = self.known_peer(host)?;
         let path = self.xhost_config_path();
+        // Looked up first: matching by pinned key needs the peer record.
+        self.remove_peer_remotes(host)?;
         Config::remove_cross_host_peer(&path, host)?;
         self.mirror_peers(|peers| {
             peers.remove(host);
@@ -383,6 +428,10 @@ fn remove_paired_key(
     if file != dir.join(format!("peer-{host}.token")) {
         return Ok(());
     }
+    remove_file_if_present(file)
+}
+
+fn remove_file_if_present(file: &Path) -> anyhow::Result<()> {
     match fs::remove_file(file) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             Err(anyhow::anyhow!(tr!("刪除 token 檔失敗：{e}", e = e)))

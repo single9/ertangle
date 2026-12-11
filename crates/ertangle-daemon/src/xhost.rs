@@ -490,6 +490,41 @@ pub(crate) fn resolve_receive_project(
     }
 }
 
+/// The `[remotes]` name under which `host` can be reached: its own name, or the entry pinned
+/// to the same key as the paired host calling itself `host`.
+fn remote_name_for(cfg: &Config, host: &str) -> Option<String> {
+    if cfg.remotes.contains_key(host) {
+        return Some(host.to_string());
+    }
+    let key = cfg.cross_host.peers.get(host)?.public_key.as_deref()?;
+    cfg.remotes
+        .iter()
+        .find(|(_, r)| r.public_key.as_deref() == Some(key))
+        .map(|(name, _)| name.clone())
+}
+
+/// [`resolve_receive_project`] for a full-control peer, which could reach any project here over
+/// remote control anyway: a name also matches a project this daemon merely knows about.
+fn resolve_full_control_project(
+    shared: &Shared,
+    cfg: &CrossHostCfg,
+    project_root: &str,
+    project_name: Option<&str>,
+) -> std::result::Result<(String, Option<&'static str>), (&'static str, String)> {
+    let err = match resolve_receive_project(cfg, project_root, project_name) {
+        Ok(found) => return Ok(found),
+        Err(err) => err,
+    };
+    let want = basename(project_name.unwrap_or_default()).to_lowercase();
+    let mut matches = crate::xhost_spawn::known_project_roots(shared)
+        .into_iter()
+        .filter(|root| basename(root).to_lowercase() == want);
+    match (matches.next(), matches.next()) {
+        (Some(root), None) => Ok((root, Some("resolved_known_project"))),
+        _ => Err(err),
+    }
+}
+
 /// Synthetic message delivered to a waiter whose cross-host ask was failed by a disconnect.
 fn ask_failure_message(session: &str, reply_to: &str, reason: &str) -> BusMessage {
     BusMessage {
@@ -562,9 +597,10 @@ impl Shared {
             return None;
         };
         let (label, host) = addr.rsplit_once('@')?;
-        if label.is_empty() || !self.xhost_config().remotes.contains_key(host) {
+        if label.is_empty() {
             return None;
         }
+        let host = remote_name_for(&self.xhost_config(), host)?;
         let inner = lock(&self.inner);
         if inner.state.resolve_session_id(addr).is_some() {
             return None;
@@ -823,16 +859,28 @@ impl Shared {
         let mut resolve_reason: Option<&'static str> = None;
         let result = (|| -> std::result::Result<MsgId, (&'static str, String)> {
             verify_relay_origin(&cfg.cross_host, peer_host.as_deref(), &m.origin_host)?;
-            let (project_root, res_reason) = resolve_receive_project(
-                &cfg.cross_host,
-                &m.project_root,
-                m.project_name.as_deref(),
-            )?;
+            // Only the connection authenticated with the peer's own key counts.
+            let full_control = peer_host.is_some()
+                && cfg
+                    .cross_host
+                    .peers
+                    .get(&m.origin_host)
+                    .is_some_and(|p| p.full_control);
+            let resolve = |root: &str, name: Option<&str>| {
+                if full_control {
+                    resolve_full_control_project(self, &cfg.cross_host, root, name)
+                } else {
+                    resolve_receive_project(&cfg.cross_host, root, name)
+                }
+            };
+            let (project_root, res_reason) = resolve(&m.project_root, m.project_name.as_deref())?;
             resolved_project = project_root.clone();
             resolve_reason = res_reason;
-            cfg.cross_host
-                .check_receive(&project_root)
-                .map_err(|e| ("allowlist", e.to_string()))?;
+            if !full_control {
+                cfg.cross_host
+                    .check_receive(&project_root)
+                    .map_err(|e| ("allowlist", e.to_string()))?;
+            }
             if m.hops > cfg.cross_host.max_hops() {
                 return Err((
                     "hop_loop",

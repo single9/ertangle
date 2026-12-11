@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### 🚀 Features
 
+- *(xhost)* One pairing now works in both directions: each side stores a `[remotes]` entry and a paired peer with its own token, replies and `project@host:target` work without `project_map`, and forgetting or revoking a host cuts both directions (T179)
+- *(xhost,mcp)* `@host` spawns the caller's own project on that host, `ertangle kill` / `ertangle_kill` end workers spawned elsewhere, and cross-host worker ownership survives daemon restarts
 - *(xhost)* Pairing no longer fails with "host name format" on macOS / Windows: without `/etc/hostname` the daemon announced the reserved name `local`; it now uses `gethostname(2)` (or `COMPUTERNAME` / `HOSTNAME`), sanitized to the pairing alphabet
 - *(tui,web)* Web pairing links scope the project by its directory name only, so QR codes and copied links no longer reveal the full local path; the page maps the name back to a known project (all projects if unknown or ambiguous)
 - *(tui)* Settings: cross-host rows show translated values (開/關, permission labels), "Paired hosts and devices" now lists paired Web / phone devices, and the public-address row no longer claims plaintext transport

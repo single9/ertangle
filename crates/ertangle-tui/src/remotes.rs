@@ -4,6 +4,7 @@
 //! `config.toml`; it goes to a private (0600) token file that the entry points at.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ertangle_protocol::{Request, XHostPeersOp};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -262,6 +263,8 @@ fn forget_selected(app: &mut App) {
     }
     let path = app.global_config_path.clone();
     let saved = is_saved(&path, &host);
+    // Looked up before the entry goes: unpairing also drops what the host may do here.
+    let paired = ertangle_daemon::config::Config::load_file(&path).paired_peer_of_remote(&host);
     if saved {
         if let Err(e) = ertangle_daemon::config::Config::remove_remote(&path, &host) {
             app.status = tr!("寫入設定失敗：{e}", e = e);
@@ -270,6 +273,11 @@ fn forget_selected(app: &mut App) {
     }
     app.host_requests
         .push(HostRequest::Remove { name: host.clone() });
+    if let Some(peer) = paired {
+        app.xhost.requests.push(Request::XHostPeers {
+            peers_op: XHostPeersOp::Forget { host: peer },
+        });
+    }
     app.status = if saved {
         tr!("已從設定檔與清單移除 {host} (token 檔保留)", host = host)
     } else {

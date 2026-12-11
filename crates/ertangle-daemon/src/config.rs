@@ -1640,6 +1640,33 @@ impl Config {
         })
     }
 
+    /// The `[remotes]` entries that lead to the paired host `host`: same name or same pinned key.
+    pub fn remotes_of_peer(&self, host: &str) -> Vec<String> {
+        let key = self
+            .cross_host
+            .peers
+            .get(host)
+            .and_then(|p| p.public_key.as_deref());
+        self.remotes
+            .iter()
+            .filter(|(name, r)| {
+                name.as_str() == host || (key.is_some() && r.public_key.as_deref() == key)
+            })
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    /// The paired host that `[remotes.<name>]` leads to, if pairing recorded one.
+    pub fn paired_peer_of_remote(&self, name: &str) -> Option<String> {
+        self.cross_host
+            .peers
+            .iter()
+            .filter(|(_, p)| p.source.as_deref() == Some(PEER_SOURCE_PAIRING))
+            .map(|(host, _)| host)
+            .find(|host| self.remotes_of_peer(host).iter().any(|r| r == name))
+            .cloned()
+    }
+
     /// Removes `[remotes.<name>]` from the global config at `path`; returns whether it existed.
     pub fn remove_remote(path: &Path, name: &str) -> anyhow::Result<bool> {
         let mut existed = false;

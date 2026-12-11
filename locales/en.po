@@ -3223,6 +3223,14 @@ msgstr "Paired with host '{host}' with full control"
 msgid "已與主機「{host}」完成配對，金鑰僅供跨主機轉送使用"
 msgstr "Paired with host '{host}'; the key is only valid for cross-host relay"
 
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "對方版本不支援雙向配對；若要讓對方連回本機，請由對方再配對一次"
+msgstr "The other host does not support two-way pairing; to let it connect back, pair again from that host"
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "本機未啟用對方可連線的遠端監聽，對方無法連回；啟用監聽後重新配對即可雙向使用"
+msgstr "This host has no remote listener the other side can reach, so it cannot connect back; enable listening and pair again for both directions"
+
 #: crates/ertangle-daemon/src/xhost_peers.rs
 msgid "沒有已配對的主機「{host}」"
 msgstr "No paired host named '{host}'"

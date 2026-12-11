@@ -461,6 +461,13 @@ pub enum Request {
         /// The sender's Noise static key (base64), covered by `confirm_tag` (T163).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         public_key: Option<String>,
+        /// Where the receiver can reach the sender, so one pairing works both ways. Covered by
+        /// `confirm_tag`; only sent to a receiver that advertised `symmetric`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        listen_addr: Option<String>,
+        /// Whether the sender lets the receiver have full control (with `listen_addr`).
+        #[serde(default)]
+        allow_full_control: bool,
     },
     /// Sent by a token-authenticated Noise connection whose side has no pinned key for the
     /// other (T163). Answered with [`Frame::XHostKeyExchange`].
@@ -944,6 +951,9 @@ pub enum Frame {
         /// The receiver's Noise static key (base64), covered by both confirmation tags (T163).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         public_key: Option<String>,
+        /// The receiver understands `PairConfirm.listen_addr`.
+        #[serde(default)]
+        symmetric: bool,
     },
     /// Answer to `Request::XHostKeyExchange`: the receiver's static key, or `None` when the
     /// connection is not a paired host or a different key is already pinned for it (T163).
@@ -1907,6 +1917,8 @@ mod tests {
             pair_id: "p".into(),
             spake_msg: "m".into(),
             confirm_tag: "t".into(),
+            listen_addr: None,
+            allow_full_control: false,
         };
         let line = encode_line(&confirm).unwrap();
         assert!(matches!(
@@ -1919,6 +1931,7 @@ mod tests {
             host_name: "gpu".into(),
             spake_msg: "m".into(),
             expires_in_secs: 60,
+            symmetric: false,
         };
         let line = encode_line(&challenge).unwrap();
         assert!(matches!(

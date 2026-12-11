@@ -251,11 +251,13 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 
 配對讓兩台機器取得彼此專屬的金鑰，不需複製 `remote.token`。
 
-1. 在對端 (B) 開啟遠端監聽：`ertangle daemon --listen tailscale`。
+1. 在兩台機器上開啟遠端監聽：`ertangle daemon --listen tailscale`。
 2. 在本機 (A) 執行 `ertangle xhost pair <名稱> <host:port>`，或在 TUI 執行 `:remotes <名稱> <host:port>`。
 3. 輸入 B 畫面顯示的 6 位數配對碼 (60 秒內有效，輸入錯誤即作廢，需重新開始)。
 
-完整控制權預設開啟：A 會儲存 B 並自動連線，可直接從 TUI 遙控，跨主機 spawn 也不再詢問同意 (`bypass` 仍一律拒絕，`max_spawn_permission` 仍生效)。關閉時，配對金鑰只能用來轉送訊息、傳輸分支與提出 spawn 要求。
+配對一次即雙向可用：兩台機器都會儲存對方，任一端都能傳送與回覆訊息、啟動與終止 worker、取回分支。若 A 未開啟監聽 (或僅監聽 loopback)，或對端版本不支援雙向配對，就只有 A 能連到 B，配對結果會註明。B 上已開啟的 TUI 需重新開啟才會顯示新主機。
+
+完整控制權預設開啟且雙向適用 (若不想讓對方取得，請在配對前於該機器上關閉)：可直接從 TUI 遙控對方，跨主機 spawn 也不再詢問同意 (`bypass` 仍一律拒絕，`max_spawn_permission` 仍生效)。關閉時，配對金鑰只能用來轉送訊息、傳輸分支與提出 spawn 要求。
 
 - 全部新配對：`ertangle xhost full-control on|off`、`:xhost full-control on|off`，或設定面板的「跨主機」區段。
 - 單一主機：`ertangle xhost peer <主機> full-control on|off`，或 `:remotes` 的「連入」分頁按 `f`。
@@ -344,7 +346,8 @@ gpu = "/srv/api"
 
 跨主機位址寫成 `project@host:target`，主機必須先登記在 `[remotes]`。`ertangle ask` / `ertangle_ask` 與 `send` 使用相同的位址。
 
-- **回覆**：遠端寄件者顯示為 `label@host`，直接傳給該值即可回覆。接收端也需要在 `[remotes]` 以對方的 `host_name` 登記它，並設定 `project_map`。
+- **回覆**：遠端寄件者顯示為 `label@host`，直接傳給該值即可回覆。配對後不需其他設定。
+- **對應的專案**：未設定 `project_map` 時，使用對方主機上的同名專案。取得完整控制權的主機可連到該主機已知的任何專案；其他主機僅限 `allow_projects` 內的專案。
 - **合併**：遠端 worker 提交後，用 `ertangle_diff` / `ertangle_merge` 取回其分支並檢視、合併。
 - **傳輸限制**：只傳送已提交的分支；與接收端沒有共同祖先會被拒絕。中斷的傳輸可續傳，接收端不會改動工作目錄。
 - 主機離線時訊息立即失敗，不排隊也不重試。不支援廣播，任務板也不跨主機同步 (僅能以 `task@host` 引用)。
@@ -369,7 +372,7 @@ gpu = "/srv/api"
 | 完整控制權 | `ertangle xhost peer <主機> full-control on\|off` | `f` |
 | 忘記 (須重新配對) | `ertangle xhost forget <主機>` | `x`，再按 `y` 確認 |
 
-撤銷與忘記會立即中斷該主機的連線。忘記只刪除配對時產生的 token 檔，手動指定的 `token_file` 會保留。Web 版的「審核」頁只提供撤銷。跨主機活動可用 `ertangle replay --xhost` 查詢。
+撤銷與忘記會在執行指令的機器上同時切斷雙向：撤銷也會停用已儲存的 `[remotes]` 項目 (解除撤銷時重新啟用)，忘記則會刪除它。若要清除對方的紀錄，請在對方機器上執行相同操作。撤銷與忘記會立即中斷該主機的連線。忘記只刪除配對時產生的 token 檔，手動指定的 `token_file` 會保留。Web 版的「審核」頁只提供撤銷。跨主機活動可用 `ertangle replay --xhost` 查詢。
 
 使用共用 `remote.token` 的主機沒有專屬金鑰，只能以它宣稱的名稱辨識；持有 token 的人可以改用其他名稱。要徹底阻擋，請更換 `remote.token`。
 

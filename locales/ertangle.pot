@@ -3116,7 +3116,7 @@ msgstr ""
 msgid "配對請求不存在或已失效，請重新發起配對"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_pake.rs
+#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_pake.rs
 msgid "配對訊息格式不符"
 msgstr ""
 
@@ -3124,7 +3124,7 @@ msgstr ""
 msgid "配對碼錯誤，配對碼已失效，請重新發起配對"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_spawn.rs
+#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "儲存已配對主機失敗：{e}"
 msgstr ""
 
@@ -3186,6 +3186,14 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_pake.rs
 msgid "已與主機「{host}」完成配對，金鑰僅供跨主機轉送使用"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "對方版本不支援雙向配對；若要讓對方連回本機，請由對方再配對一次"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_pake.rs
+msgid "本機未啟用對方可連線的遠端監聽，對方無法連回；啟用監聽後重新配對即可雙向使用"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_peers.rs

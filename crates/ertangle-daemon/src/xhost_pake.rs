@@ -11,7 +11,7 @@
 //! Every guess at the code costs one online run, and a single failure invalidates it.
 
 use std::io::{BufReader, Write};
-use std::net::{IpAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,7 +26,8 @@ use spake2::{Ed25519Group, Identity, Password, Spake2};
 use tr::tr;
 
 use crate::config::{
-    write_remote_token_file, Config, CrossHostPeerCfg, RemoteHostCfg, PEER_SOURCE_PAIRING,
+    validate_remote_entry, write_remote_token_file, Config, CrossHostPeerCfg, RemoteHostCfg,
+    PEER_SOURCE_PAIRING,
 };
 use crate::noise::decode_public_key;
 use crate::xfer_codec::hex;
@@ -62,6 +63,8 @@ pub(crate) struct Keys {
     pub(crate) confirm_b: [u8; 32],
     /// Per-pair bearer token (hex), presented by A in later `Hello`s.
     pub(crate) token: String,
+    /// The token B presents to A.
+    pub(crate) token_ba: String,
 }
 
 /// Expands `session_key` into both confirmation keys and the token, bound to both host names.
@@ -83,6 +86,7 @@ pub(crate) fn derive_keys(session_key: &[u8], host_a: &str, host_b: &str) -> Res
         confirm_a: expand("confirm-a")?,
         confirm_b: expand("confirm-b")?,
         token: hex(&expand("token")?),
+        token_ba: hex(&expand("token-b")?),
     })
 }
 
@@ -94,6 +98,10 @@ pub(crate) struct Transcript<'a> {
     pub(crate) msg_a: &'a [u8],
     pub(crate) msg_b: &'a [u8],
     pub(crate) static_keys: Option<(&'a str, &'a str)>,
+    /// A's listen address and whether it allows B full control, for a two-way pairing.
+    pub(crate) reverse: Option<(&'a str, bool)>,
+    /// The control B granted A; only in B's tag of a two-way pairing.
+    pub(crate) granted: Option<bool>,
 }
 
 fn tag_mac(key: &[u8], t: Transcript<'_>) -> Option<HmacSha256> {
@@ -103,6 +111,12 @@ fn tag_mac(key: &[u8], t: Transcript<'_>) -> Option<HmacSha256> {
     mac.update(t.msg_b);
     if let Some((a, b)) = t.static_keys {
         mac.update(format!("|keys|{}:{a}|{}:{b}", a.len(), b.len()).as_bytes());
+    }
+    if let Some((addr, full)) = t.reverse {
+        mac.update(format!("|reverse|{}:{addr}|{full}", addr.len()).as_bytes());
+    }
+    if let Some(granted) = t.granted {
+        mac.update(format!("|granted|{granted}").as_bytes());
     }
     Some(mac)
 }
@@ -307,12 +321,17 @@ pub(crate) fn handle_pair_init(
         spake_msg: b64(&msg_b),
         expires_in_secs: PAIR_TTL_SECS,
         public_key: own_key,
+        symmetric: true,
     });
     Some(pair_id)
 }
 
 /// Handles `PairConfirm` from the connection that started `own_pair`. The connection is closed by
 /// the caller afterwards, whatever the outcome.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors Request::PairConfirm fields"
+)]
 pub(crate) fn handle_pair_confirm(
     shared: &Arc<Shared>,
     reply: &ClientTx,
@@ -321,6 +340,7 @@ pub(crate) fn handle_pair_confirm(
     spake_msg: &str,
     tag: &str,
     peer_key: Option<&str>,
+    reverse: Option<(&str, bool)>,
 ) {
     prune_pending(shared);
     // Only the initiating connection may spend the code.
@@ -361,6 +381,8 @@ pub(crate) fn handle_pair_confirm(
         msg_a: &msg_a,
         msg_b: &p.msg_b,
         static_keys: peer_key.zip(p.own_key.as_deref()),
+        reverse,
+        granted: None,
     };
     if !verify_tag(&keys.confirm_a, transcript, tag) {
         return fail(
@@ -368,7 +390,14 @@ pub(crate) fn handle_pair_confirm(
             tr!("配對碼錯誤，配對碼已失效，請重新發起配對"),
         );
     }
-    let Some(own_tag) = confirm_tag(&keys.confirm_b, transcript) else {
+    if reverse.is_some_and(|(addr, _)| validate_remote_entry(&p.origin_host, addr).is_err()) {
+        return fail("bad_message", tr!("配對訊息格式不符"));
+    }
+    let own_transcript = Transcript {
+        granted: reverse.map(|_| p.full_control),
+        ..transcript
+    };
+    let Some(own_tag) = confirm_tag(&keys.confirm_b, own_transcript) else {
         return fail("kdf_failed", tr!("配對失敗"));
     };
     if let Err(e) = persist_peer(
@@ -379,6 +408,18 @@ pub(crate) fn handle_pair_confirm(
         peer_key,
     ) {
         return fail("persist_failed", tr!("儲存已配對主機失敗：{e}", e = e));
+    }
+    if let Some((addr, a_allows)) = reverse {
+        if let Err(e) = persist_remote(
+            shared,
+            &p.origin_host,
+            addr,
+            &keys.token_ba,
+            p.full_control && a_allows,
+            peer_key.map(str::to_string),
+        ) {
+            return fail("persist_failed", tr!("儲存已配對主機失敗：{e}", e = e));
+        }
     }
     resolve_pair_question(shared, &p.question_id, vec![tr!("已配對")]);
     audit(shared, "pair_ok", &p.origin_host, Some(pair_id), None);
@@ -438,6 +479,8 @@ pub(crate) struct ClientPake {
     msg_b: Vec<u8>,
     /// B's static key from the challenge.
     peer_key: Option<String>,
+    /// Whether B can store the reverse direction.
+    symmetric: bool,
     stream: TcpStream,
     reader: BufReader<TcpStream>,
     expires_at: u64,
@@ -497,7 +540,7 @@ pub(crate) fn begin_with_addr(
     name: &str,
     addr: &str,
 ) -> Result<(String, u64), String> {
-    crate::config::validate_remote_entry(name, addr)?;
+    validate_remote_entry(name, addr)?;
     let origin_host = shared.xhost_config().cross_host.local_host_name();
     let mut stream = connect(addr)?;
     let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
@@ -510,6 +553,7 @@ pub(crate) fn begin_with_addr(
         spake_msg,
         expires_in_secs,
         public_key,
+        symmetric,
     } = exchange(&mut stream, &mut reader, &init)?
     else {
         return Err(tr!("對端未回傳配對資訊"));
@@ -528,6 +572,7 @@ pub(crate) fn begin_with_addr(
         pair_id: pair_id.clone(),
         msg_b,
         peer_key: public_key,
+        symmetric,
         stream,
         reader,
         expires_at: now.saturating_add(ttl.saturating_mul(1000)),
@@ -580,11 +625,18 @@ pub(crate) fn finish_with_code(
     };
     let pair_id = session.pair_id.clone();
     let msg_b = session.msg_b.clone();
+    let listen_addr = session
+        .symmetric
+        .then(|| reachable_listen_addr(shared, &session.stream))
+        .flatten();
+    let allows = shared.xhost_config().cross_host.pair_full_control();
     let transcript = Transcript {
         pair_id: &pair_id,
         msg_a: &msg_a,
         msg_b: &msg_b,
         static_keys: own_key.as_deref().zip(peer_key.as_deref()),
+        reverse: listen_addr.as_deref().map(|addr| (addr, allows)),
+        granted: None,
     };
     let tag = confirm_tag(&keys.confirm_a, transcript).ok_or_else(|| anyhow!(tr!("配對失敗")))?;
     let confirm = Request::PairConfirm {
@@ -592,6 +644,8 @@ pub(crate) fn finish_with_code(
         spake_msg: b64(&msg_a),
         confirm_tag: tag,
         public_key: own_key.clone(),
+        listen_addr: listen_addr.clone(),
+        allow_full_control: listen_addr.is_some() && allows,
     };
     let Frame::PairResult {
         confirm_tag: Some(peer_tag),
@@ -601,19 +655,37 @@ pub(crate) fn finish_with_code(
     else {
         bail!(tr!("對端未回傳配對結果"));
     };
-    if !verify_tag(&keys.confirm_b, transcript, &peer_tag) {
+    let peer_transcript = Transcript {
+        granted: listen_addr.as_ref().map(|_| full_control),
+        ..transcript
+    };
+    if !verify_tag(&keys.confirm_b, peer_transcript, &peer_tag) {
         bail!(tr!("對端的配對確認碼不符，本機未儲存任何資料"));
     }
-    persist_remote(
-        shared,
-        &session.name,
-        &session.addr,
-        &keys.token,
-        full_control,
-        // Pinned only when it was part of the confirmed transcript.
-        peer_key.filter(|_| own_key.is_some()),
-    )
-    .map_err(|e| {
+    // Pinned only when it was part of the confirmed transcript.
+    let pinned = peer_key.filter(|_| own_key.is_some());
+    let reverse = match &listen_addr {
+        Some(_) => persist_peer(
+            shared,
+            &session.peer_host,
+            &keys.token_ba,
+            full_control && allows,
+            pinned.as_deref(),
+        ),
+        None => Ok(()),
+    };
+    reverse
+        .and_then(|()| {
+            persist_remote(
+                shared,
+                &session.name,
+                &session.addr,
+                &keys.token,
+                full_control,
+                pinned,
+            )
+        })
+        .map_err(|e| {
         anyhow!(tr!(
             "主機「{host}」已儲存配對金鑰，但本機儲存失敗：{e}。請於該主機撤銷此金鑰，或排除問題後重新配對",
             host = session.name,
@@ -631,7 +703,41 @@ pub(crate) fn finish_with_code(
             host = session.name
         )
     };
+    let message = match (&listen_addr, session.symmetric) {
+        (Some(_), _) => message,
+        (None, false) => format!(
+            "{message}\n{}",
+            tr!("對方版本不支援雙向配對；若要讓對方連回本機，請由對方再配對一次")
+        ),
+        (None, true) => format!(
+            "{message}\n{}",
+            tr!("本機未啟用對方可連線的遠端監聽，對方無法連回；啟用監聽後重新配對即可雙向使用")
+        ),
+    };
     Ok((message, full_control))
+}
+
+/// The address B can dial to reach this daemon: the bound remote listener, with a wildcard IP
+/// replaced by the one this machine used to reach B. `None` when not listening or loopback-only.
+fn reachable_listen_addr(shared: &Shared, stream: &TcpStream) -> Option<String> {
+    let bound: SocketAddr = lock(&shared.remote_bound).0.as_deref()?.parse().ok()?;
+    advertised_addr(bound, stream.local_addr().ok()?.ip())
+}
+
+fn advertised_addr(bound: SocketAddr, route_ip: IpAddr) -> Option<String> {
+    let ip = if bound.ip().is_unspecified() {
+        // An IPv4-only listener cannot be reached over IPv6.
+        if bound.is_ipv4() && route_ip.is_ipv6() {
+            return None;
+        }
+        route_ip
+    } else {
+        bound.ip()
+    };
+    if ip.is_loopback() && !route_ip.is_loopback() {
+        return None;
+    }
+    Some(SocketAddr::new(ip, bound.port()).to_string())
 }
 
 /// Writes A's side: a 0600 token file and `[remotes.<name>]` pointing at it.
@@ -701,11 +807,25 @@ mod tests {
             msg_a: b"a",
             msg_b: b"b",
             static_keys: Some(("ka", "kb")),
+            reverse: Some(("10.0.0.1:7420", true)),
+            granted: Some(true),
         };
         let tag = confirm_tag(b"key", base).unwrap_or_default();
         assert!(verify_tag(b"key", base, &tag));
         assert!(!verify_tag(b"yek", base, &tag));
         for other in [
+            Transcript {
+                reverse: Some(("10.0.0.2:7420", true)),
+                ..base
+            },
+            Transcript {
+                reverse: None,
+                ..base
+            },
+            Transcript {
+                granted: Some(false),
+                ..base
+            },
             Transcript {
                 pair_id: "q",
                 ..base
@@ -735,6 +855,22 @@ mod tests {
         }
         assert!(!verify_tag(b"key", base, "not base64!"));
         assert!(!verify_tag(b"key", base, tag.get(..8).unwrap_or_default()));
+    }
+
+    #[test]
+    fn advertised_addr_replaces_wildcards_and_hides_loopback() {
+        let advertised =
+            |bound: &str, route: &str| advertised_addr(bound.parse().ok()?, route.parse().ok()?);
+        assert_eq!(
+            advertised("0.0.0.0:7420", "10.0.0.5").as_deref(),
+            Some("10.0.0.5:7420")
+        );
+        assert_eq!(
+            advertised("100.64.0.1:7420", "10.0.0.5").as_deref(),
+            Some("100.64.0.1:7420")
+        );
+        assert_eq!(advertised("127.0.0.1:7420", "10.0.0.5"), None);
+        assert_eq!(advertised("0.0.0.0:7420", "fd00::1"), None);
     }
 
     #[test]

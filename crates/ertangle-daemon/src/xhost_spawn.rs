@@ -1053,7 +1053,7 @@ fn is_git_project_dir(path: &str) -> bool {
 }
 
 /// Project roots this daemon knows from its sessions, deduped and normalized.
-fn known_project_roots(shared: &Shared) -> Vec<String> {
+pub(crate) fn known_project_roots(shared: &Shared) -> Vec<String> {
     let inner = lock(&shared.inner);
     let mut roots: BTreeSet<String> = BTreeSet::new();
     for session in inner.state.sessions.values() {

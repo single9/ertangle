@@ -251,11 +251,13 @@ Configure `[remotes.<name>]` in the global `config.toml`, or run `ertangle --rem
 
 Pairing gives two machines their own keys, so you do not copy `remote.token`.
 
-1. On the other machine (B), listen for remote connections: `ertangle daemon --listen tailscale`.
+1. On both machines, listen for remote connections: `ertangle daemon --listen tailscale`.
 2. On this machine (A), run `ertangle xhost pair <name> <host:port>`, or `:remotes <name> <host:port>` in the TUI.
 3. Type the 6-digit code shown on B (valid for 60 seconds; a wrong entry voids it, so start again).
 
-Full control is on by default: A saves B and connects, you can drive it from the TUI, and cross-host spawns no longer ask for consent (`bypass` is still refused and `max_spawn_permission` still applies). With it off, the paired key can only relay messages, transfer branches and request spawns.
+One pairing works in both directions: each machine saves the other, so either side can send and answer messages, spawn and end workers, and fetch branches. If A is not listening (or only on loopback), or the other machine runs a version without two-way pairing, only A can reach B and the pairing result says so. A TUI already open on B shows the new host after you reopen it.
+
+Full control is on by default and applies both ways (turn it off on either machine before pairing to withhold it from the other): you can drive the other host from the TUI, and cross-host spawns no longer ask for consent (`bypass` is still refused and `max_spawn_permission` still applies). With it off, the paired key can only relay messages, transfer branches and request spawns.
 
 - All new pairings: `ertangle xhost full-control on|off`, `:xhost full-control on|off`, or the Cross-host section in Settings.
 - One host: `ertangle xhost peer <host> full-control on|off`, or `f` in the Inbound tab of `:remotes`.
@@ -344,7 +346,8 @@ gpu = "/srv/api"
 
 Cross-host addresses look like `project@host:target`, and the host must be registered in `[remotes]`. `ertangle ask` / `ertangle_ask` and `send` use the same addresses.
 
-- **Replying**: a remote sender appears as `label@host`; send to that value to reply. The receiver must also register that host in `[remotes]` under its `host_name` and set `project_map`.
+- **Replying**: a remote sender appears as `label@host`; send to that value to reply. After pairing nothing else needs to be set up.
+- **Which project**: without a `project_map` entry, the project of the same name on the other host is used. Full-control hosts can reach any project that host knows; other hosts only those in `allow_projects`.
 - **Merging**: after a remote worker commits, use `ertangle_diff` / `ertangle_merge` to fetch its branch, review and merge it.
 - **Transfer limits**: only committed branches are sent, and a branch with no common ancestor is refused. Interrupted transfers can be resumed; the receiver's working tree is not touched.
 - Messages to an offline host fail at once, with no queueing or retry. There is no broadcast, and task boards are not shared across hosts (refer to tasks as `task@host`).
@@ -369,7 +372,7 @@ Cross-host addresses look like `project@host:target`, and the host must be regis
 | Full control | `ertangle xhost peer <host> full-control on\|off` | `f` |
 | Forget (must pair again) | `ertangle xhost forget <host>` | `x`, then `y` to confirm |
 
-Revoking and forgetting drop the host's connections at once. Forgetting deletes only the token file created by pairing; a `token_file` you set yourself is kept. The Web Review page can only revoke. Query cross-host activity with `ertangle replay --xhost`.
+Revoking and forgetting cut both directions on the machine where you run them: revoking also disables the saved `[remotes]` entry (restoring enables it again), and forgetting deletes it. Do the same on the other machine to remove its records. Revoking and forgetting drop the host's connections at once. Forgetting deletes only the token file created by pairing; a `token_file` you set yourself is kept. The Web Review page can only revoke. Query cross-host activity with `ertangle replay --xhost`.
 
 A host using the shared `remote.token` has no key of its own and is known only by the name it claims, so a token holder can use another name. To shut it out for good, replace `remote.token`.
 

@@ -181,6 +181,8 @@ pub(crate) fn handle_conn(
                         ref spake_msg,
                         ref confirm_tag,
                         ref public_key,
+                        ref listen_addr,
+                        allow_full_control,
                     } = req
                     {
                         crate::xhost_pake::handle_pair_confirm(
@@ -191,6 +193,9 @@ pub(crate) fn handle_conn(
                             spake_msg,
                             confirm_tag,
                             public_key.as_deref(),
+                            listen_addr
+                                .as_deref()
+                                .map(|addr| (addr, allow_full_control)),
                         );
                         break;
                     } else {
