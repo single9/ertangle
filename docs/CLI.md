@@ -142,7 +142,7 @@ ertangle xhost encryption <require|allow>          # Refuse plaintext remote con
 
 ## Token Economy & Polyglot Agent Efficiency
 
-- **Low-Token Verifier (`ertangle check`)**: Auto-detects Rust, Node/Vite, .NET Core, Python, and Godot (`project.godot`), strips ANSI codes, collapses stack noise, deduplicates diagnostics, and caps output lines (`--quick`, `--max-lines`, `--json`).
+- **Low-Token Verifier (`ertangle check`)**: Auto-detects Rust, Node/Vite, .NET Core, Python, and Godot (`project.godot`), strips ANSI codes, collapses stack noise, deduplicates diagnostics, and caps output lines (`--quick`, `--max-lines`, `--json`). Rust checks sharing a cargo target directory are queued; set `ERTANGLE_CHECK_LOCK_TIMEOUT` (seconds, default: wait forever) to limit the wait.
 - **Code Skeleton Extraction (`ertangle outline`)**: Extracts symbol outlines with exact `L<start>-L<end>` ranges for `.rs`, `.ts`/`.tsx`/`.js`/`.jsx`/`.vue`, `.cs`, `.py`, `.gd`, `.tscn`, and `.gdshader` files without dumping whole files.
 - **Non-Blocking Dev Server (`ertangle dev`)**: Picks a free local port, runs the dev server in its own process group with log capture (`.ertangle/dev-<port>.log`), and returns the URL/PID immediately once ready.
 - **Scoped Diff & Generated File Folding**: Automatically folds giant lock/generated files (`Cargo.lock`, `package-lock.json`, `*.Designer.cs`, `*ModelSnapshot.cs`, Godot `*.import`/`*.uid`, and long `Packed*Array(...)` lines) unless explicitly listed in `paths`.

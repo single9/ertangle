@@ -662,6 +662,8 @@ fn run_stack(stack: ProjectStack, dir: &Path, quick: bool, max_lines: usize) -> 
     let mut success = true;
     match stack {
         ProjectStack::Rust => {
+            // Held until both cargo steps finish.
+            let _lock = super::check_lock::lock_project(dir)?;
             let clippy = execute(
                 dir,
                 "cargo",

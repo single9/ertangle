@@ -239,6 +239,6 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T171](T171-completions-test-isolation-in-worktrees.md) | tests/completions.rs fails inside agent worktrees (已完成) | P2 | - |
 | [T172](T172-tui-test-leaks-real-web-token-via-osc52.md) | A TUI test writes the real Web URL and token to the terminal clipboard (OSC 52) (已完成) | P1 | - |
 | [T173](T173-intermittent-workspace-test-failure.md) | Find and fix an intermittent failure in the workspace test suite (已完成) | P2 | - |
-| [T174](T174-serialize-checks-sharing-target-dir.md) | Queue `ertangle check` runs that share a cargo target directory | P2 | - |
+| [T174](T174-serialize-checks-sharing-target-dir.md) | Queue `ertangle check` runs that share a cargo target directory (已完成) | P2 | - |
 | [T175](T175-auto-resolve-merge-conflicts.md) | Resolve worker merge conflicts automatically (已完成) | P2 | - |
 | [T176](T176-web-qr-device-pairing.md) | Pair Web / phone devices with one-time QR codes instead of the master token | P2 | T161, T165 |
