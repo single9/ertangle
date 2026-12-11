@@ -12972,6 +12972,58 @@ fn snapshot_and_output_from_non_active_host_preserve_selection_and_host() {
 }
 
 #[test]
+fn session_exit_on_non_active_host_keeps_selected_session() {
+    let mut app = test_app();
+    app.home_project = "/work/alpha".into();
+    app.scope_here = false;
+    app.sidebar_mode = SidebarMode::HostTree;
+
+    let mut local_data = crate::app::HostData::new("local");
+    local_data.status = crate::hosts::HostStatus::Connected;
+    for (id, ts) in [("ses_local_a", 10), ("ses_local_b", 12)] {
+        let s = make_scoped_session(id, id, "/work/alpha", SessionStatus::Idle, None, ts);
+        local_data.state.sessions.insert(s.id.clone(), s);
+    }
+    let mut remote_data = crate::app::HostData::new("remote_box");
+    remote_data.status = crate::hosts::HostStatus::Connected;
+    let s_remote = make_scoped_session(
+        "ses_remote_1",
+        "remote-w",
+        "/srv/alpha",
+        SessionStatus::Idle,
+        None,
+        20,
+    );
+    remote_data
+        .state
+        .sessions
+        .insert(s_remote.id.clone(), s_remote);
+
+    app.hosts.insert("local".into(), local_data);
+    app.hosts.insert("remote_box".into(), remote_data);
+    app.switch_active_host("remote_box");
+    app.select_or_pend("ses_remote_1");
+    assert_eq!(app.selected_id().as_deref(), Some("ses_remote_1"));
+
+    // A local session exiting moves it out of the live list and shifts indexes.
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Record {
+            record: Box::new(ertangle_core::Record {
+                seq: 3,
+                ts: 30,
+                event: ertangle_core::Event::SessionExited {
+                    session: "ses_local_a".into(),
+                    code: Some(0),
+                },
+            }),
+        },
+    );
+    assert_eq!(app.selected_id().as_deref(), Some("ses_remote_1"));
+    assert_eq!(app.active_host(), "remote_box");
+}
+
+#[test]
 fn removing_session_while_sidebar_header_focused_does_not_switch_host() {
     let mut app = test_app();
     app.home_project = "/work/alpha".into();

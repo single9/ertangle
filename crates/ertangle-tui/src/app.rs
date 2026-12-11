@@ -147,6 +147,9 @@ fn event_changes_session_list(event: &ertangle_core::Event) -> bool {
             | ertangle_core::Event::SessionLimited { .. }
             | ertangle_core::Event::SessionRemoved { .. }
             | ertangle_core::Event::SessionLabel { .. }
+            | ertangle_core::Event::SessionExited { .. }
+            | ertangle_core::Event::SessionHandedOff { .. }
+            | ertangle_core::Event::ArchivePruned { .. }
     )
 }
 
