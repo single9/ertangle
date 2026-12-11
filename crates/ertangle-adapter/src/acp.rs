@@ -1050,11 +1050,16 @@ impl AgentControl for AcpControl {
         let mut jobs = Vec::new();
         {
             let opts = self.options.lock().unwrap_or_else(|e| e.into_inner());
+            let mut effort = effort.map(str::to_string);
             if let Some(m) = model {
-                jobs.push(("model", pick_model_option(&opts, m)?));
+                let (m, suffix_effort) = split_model_effort(&opts, m);
+                jobs.push(("model", pick_model_option(&opts, &m)?));
+                if effort.is_none() && has_effort_option(&opts) {
+                    effort = suffix_effort;
+                }
             }
             if let Some(e) = effort {
-                jobs.push(("effort", pick_effort_option(&opts, e)?));
+                jobs.push(("effort", pick_effort_option(&opts, &e)?));
             }
         }
         for (what, (config_id, value)) in jobs {
@@ -1227,6 +1232,51 @@ fn has_effort_option(new: &Value) -> bool {
     })
 }
 
+/// Values of a select option; options may be flat `[{value,name}]` or grouped `[{options:[...]}]`.
+fn option_values(opt: &Value) -> Vec<String> {
+    let mut values = Vec::new();
+    for o in opt["options"].as_array().into_iter().flatten() {
+        if let Some(v) = o["value"].as_str() {
+            values.push(v.to_string());
+        }
+        for g in o["options"].as_array().into_iter().flatten() {
+            if let Some(v) = g["value"].as_str() {
+                values.push(v.to_string());
+            }
+        }
+    }
+    values
+}
+
+/// Effort suffixes that `agy models` appends to model ids (`claude-sonnet-5-5-high`).
+const EFFORT_SUFFIXES: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+
+/// Splits a `<model>-<effort>` id into the bare model and its effort.
+///
+/// `agy models` lists combined ids, while ACP `configOptions` offers the bare model and a separate
+/// effort option, so a combined id copied from the CLI would otherwise be rejected as unknown.
+/// Returns `(wanted, None)` unchanged when `wanted` is itself offered or does not match.
+fn split_model_effort(new: &Value, wanted: &str) -> (String, Option<String>) {
+    let values = new["configOptions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|o| o["category"] == "model" || o["id"] == "model")
+        .map(option_values)
+        .unwrap_or_default();
+    if values.iter().any(|v| v == wanted) {
+        return (wanted.to_string(), None);
+    }
+    match wanted.rsplit_once('-') {
+        Some((base, suffix))
+            if EFFORT_SUFFIXES.contains(&suffix) && values.iter().any(|v| v == base) =>
+        {
+            (base.to_string(), Some(suffix.to_string()))
+        }
+        _ => (wanted.to_string(), None),
+    }
+}
+
 /// Finds model option from `session/new` response `configOptions` and validates `wanted`.
 /// Returns `(configId, value)`; returns a clear error if the agent reported no model options or the value is not in the list.
 fn pick_model_option(new: &Value, wanted: &str) -> Result<(String, String)> {
@@ -1240,18 +1290,7 @@ fn pick_model_option(new: &Value, wanted: &str) -> Result<(String, String)> {
             ))
         })?;
     let id = opt["id"].as_str().unwrap_or("model").to_string();
-    // Options may be flat [{value,name}] or grouped [{options:[...]}]
-    let mut values: Vec<String> = Vec::new();
-    for o in opt["options"].as_array().into_iter().flatten() {
-        if let Some(v) = o["value"].as_str() {
-            values.push(v.to_string());
-        }
-        for g in o["options"].as_array().into_iter().flatten() {
-            if let Some(v) = g["value"].as_str() {
-                values.push(v.to_string());
-            }
-        }
-    }
+    let values = option_values(opt);
     if !values.is_empty() && !values.iter().any(|v| v == wanted) {
         bail!(
             "{}",
@@ -1666,9 +1705,14 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
     let has_options =
         spec.resume.is_none() || new.get("configOptions").is_some_and(|co| co.is_array());
     let is_copilot = spec.kind == ertangle_core::AgentKind::Copilot;
+    let mut effort = spec.effort.clone();
     if let Some(wanted) = spec.model.as_ref().filter(|_| has_options) {
         if !is_copilot || has_model_option(&new) {
-            let (config_id, value) = pick_model_option(&new, wanted)?;
+            let (wanted, suffix_effort) = split_model_effort(&new, wanted);
+            if effort.is_none() && has_effort_option(&new) {
+                effort = suffix_effort;
+            }
+            let (config_id, value) = pick_model_option(&new, &wanted)?;
             conn.call(
                 "session/set_config_option",
                 json!({ "sessionId": sid, "configId": config_id, "value": value }),
@@ -1682,7 +1726,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
             let _ = tx.send(AgentEvent::Model(wanted.clone()));
         }
     }
-    if let Some(e) = spec.effort.as_ref().filter(|_| has_options) {
+    if let Some(e) = effort.as_ref().filter(|_| has_options) {
         if !is_copilot || has_effort_option(&new) {
             let (config_id, value) = pick_effort_option(&new, e)?;
             conn.call(
@@ -2098,6 +2142,44 @@ mod model_tests {
         );
         assert_eq!(extract_request_id(&json!(42)), Value::Null);
         assert_eq!(extract_request_id(&json!([])), Value::Null);
+    }
+
+    #[test]
+    fn splits_agy_model_effort_suffix_only_for_offered_bare_models() {
+        let new = json!({"sessionId":"x","configOptions":[
+            {"id":"model","category":"model","options":[
+                {"value":"claude-sonnet-5-5"},{"value":"gemini-4-neon"},{"value":"odd-high"}]},
+            {"id":"thought_level","category":"thought_level","options":[{"value":"high"}]}]});
+        assert_eq!(
+            split_model_effort(&new, "claude-sonnet-5-5-high"),
+            ("claude-sonnet-5-5".to_string(), Some("high".to_string()))
+        );
+        assert_eq!(
+            split_model_effort(&new, "gemini-4-neon-xhigh"),
+            ("gemini-4-neon".to_string(), Some("xhigh".to_string()))
+        );
+        // An offered id is kept even if it happens to end in an effort word.
+        assert_eq!(
+            split_model_effort(&new, "odd-high"),
+            ("odd-high".to_string(), None)
+        );
+        // Bare model, unknown suffix, or unknown base: unchanged (validation reports the error).
+        assert_eq!(
+            split_model_effort(&new, "claude-sonnet-5-5"),
+            ("claude-sonnet-5-5".to_string(), None)
+        );
+        assert_eq!(
+            split_model_effort(&new, "claude-sonnet-5-5-turbo"),
+            ("claude-sonnet-5-5-turbo".to_string(), None)
+        );
+        assert_eq!(
+            split_model_effort(&new, "nope-high"),
+            ("nope-high".to_string(), None)
+        );
+        assert_eq!(
+            split_model_effort(&json!({"sessionId":"x"}), "m-high"),
+            ("m-high".to_string(), None)
+        );
     }
 
     #[test]

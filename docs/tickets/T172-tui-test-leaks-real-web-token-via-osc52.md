@@ -1,6 +1,6 @@
 # T172: A TUI test writes the real Web URL and token to the terminal clipboard (OSC 52)
 
-Status: ready-for-agent
+Status: done
 
 Priority: P1 / Scope: ertangle-tui tests (clipboard / `:web copy` / web URL helpers), possibly config loading used by tests / Depends on: none
 

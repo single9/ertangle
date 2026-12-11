@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### 🚀 Features
 
 - *(daemon,tui)* Add task amendments: `ertangle_task_update(amend=...)` appends numbered `A<n>` changes and wakes the assignee with `TASK_AMENDED`; `review`/`done` is rejected until the assignee acknowledges them via `ack_amendments` (creator can force-close); TUI task panel shows an amended marker (T168)
+- *(adapter)* Accept `agy models` ids with an effort suffix (e.g. `claude-sonnet-5-5-high`) by splitting them into the ACP model option and its effort option; an explicit effort still wins
 - *(tui,config)* Add TUI Theme system with 6 built-in presets (`amber` warm default, `monochrome`, `tokyo-night`, `catppuccin-mocha`, `light`, `ansi`), global `[tui.theme_colors]` overrides, custom `~/.config/ertangle/themes/<name>.toml` themes (`base` inheritance + token overrides), live-preview theme picker in Settings (`Space ,` -> Interface -> Theme, `Esc` revert), and `:theme [name]` command with Tab completion (T159)
 - *(daemon)* Add CLI collaboration fallback rule (`ertangle sessions|send|task-update|status`) with `ERTANGLE_SESSION` / `ERTANGLE_SOCKET` for PTY and non-MCP sessions (T139)
 - *(tui,daemon)* Add `:login <agent>` and `:shell` / `:interactive [cmd]` suspend-TUI passthrough with `Request::RefreshAuth` and `--remote` guard (T141)
