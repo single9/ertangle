@@ -137,7 +137,7 @@ Scope 模式以頂部 `Scope` 方塊的正交 `(專案 × 主機)` 選擇器篩�
 | `Ctrl-K` | **任意跳轉 (Jump-Anywhere)**：模糊搜尋並跳至任意 Session |
 | `Space s m` (或 `:model`) | 開啟所選 Session 的**模型選擇器** (輸入任意子字串/子序列過濾，`Enter` 切換) |
 | `Space ,` (或 `:settings`) | 開啟**設定面板** (按 `s` 切換全域 / 專案 `.ertangle/config.toml`、按 `Del` 清除專案覆寫；調整預設 Agent、Worker 順序、模型、推理深度、自動壓縮、委派模式、防休眠、Web 版支援、`[review]` 自動程式碼審查等) |
-| `Space w` (或 `:web qr`) | 顯示 **Web 版一次性配對連結與 QR Code** 彈出視窗 (5 分鐘內有效、限用一次；`:web copy` 可複製) |
+| `Space w` (或 `:web qr`) | 顯示 **Web 版一次性配對連結與 QR Code** 彈出視窗 (5 分鐘內有效、限用一次；視窗顯示剩餘時間，按 `r` 換新的配對碼、`c` 複製；`:web copy` 只複製不開視窗) |
 | `q` / `Q` | `q` 離開 TUI (Daemon 與 Agent 會在背景持續執行)；`Q` 停止 Daemon (等同 `:shutdown`) |
 
 **自動程式碼審查設定** (`:settings` 的 `2: Spawn & Git` 分頁；詳見 [`[review]`](CONFIG.zh-TW.md#自動程式碼審查-review))：

@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🚀 Features
 
+- *(tui)* The Web pairing QR popup shows the remaining validity and `r` issues a fresh one-time code in place (without overwriting the clipboard)
 - *(daemon,tui,web)* Pair Web / phone devices with one-time QR links and revocable per-device tokens (`ertangle web qr|devices|revoke`, `[web].accept_master_token`); QR codes, copied links and Web status messages no longer contain the master remote token (T176)
 - *(daemon,mcp)* Resolve worker merge conflicts automatically: MCP/CLI merges auto-resolve trivial hunks or hand the conflict to the worker (`resolve`, `[git] auto_resolve_conflicts`, default on); `CHANGELOG.md` uses `merge=union` (T175)
 - *(cli)* Queue concurrent `ertangle check` Rust runs that share a cargo target directory behind an advisory lock (`<target_dir>/.ertangle-check.lock`, optional `ERTANGLE_CHECK_LOCK_TIMEOUT` seconds), avoiding spurious doctest `E0463` failures (T174)

@@ -88,6 +88,24 @@ pub(crate) struct QrModal {
     pub(crate) url: String,
     pub(crate) qr_lines: Vec<String>,
     pub(crate) copied: bool,
+    /// Set for one-time pairing links: when it was issued (for the countdown) and the
+    /// project scope to reuse when `r` issues a fresh link.
+    pub(crate) pairing: Option<QrPairing>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct QrPairing {
+    pub(crate) issued_at: std::time::Instant,
+    pub(crate) project: Option<String>,
+}
+
+impl QrPairing {
+    /// Remaining validity, or `None` once the link has expired.
+    pub(crate) fn remaining(&self) -> Option<std::time::Duration> {
+        std::time::Duration::from_millis(ertangle_daemon::WEB_PAIR_TTL_MS)
+            .checked_sub(self.issued_at.elapsed())
+            .filter(|d| !d.is_zero())
+    }
 }
 
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]

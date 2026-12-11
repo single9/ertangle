@@ -921,6 +921,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                 (app.scope_here && !app.home_project.is_empty()).then(|| app.home_project.clone());
             app.web_pair = Some(PendingWebPair {
                 copy_only: matches!(cmd_arg, "copy" | "url"),
+                refresh: false,
                 project,
             });
             send(writer, &Request::WebPairLink)?;
@@ -2215,7 +2216,23 @@ fn theme_command(app: &mut App, rest: &str) {
 #[derive(Debug, Clone)]
 pub(crate) struct PendingWebPair {
     copy_only: bool,
+    /// `r` in the QR modal: replace the code in place without touching the clipboard.
+    refresh: bool,
     project: Option<String>,
+}
+
+/// `r` in the QR modal: ask the daemon for a fresh one-time pairing link.
+pub(crate) fn refresh_web_pair(app: &mut App, writer: &mut HostRouter) -> Result<()> {
+    let Some(pairing) = app.qr_modal.as_ref().and_then(|m| m.pairing.as_ref()) else {
+        return Ok(());
+    };
+    app.web_pair = Some(PendingWebPair {
+        copy_only: false,
+        refresh: true,
+        project: pairing.project.clone(),
+    });
+    app.status = tr!("正在產生新的配對連結…");
+    send(writer, &Request::WebPairLink)
 }
 
 /// Handle `Frame::WebPairLink`: copy the link and, unless only copying, show its QR code.
@@ -2228,7 +2245,33 @@ pub(crate) fn on_web_pair_link(app: &mut App, mut url: String) {
         url.push_str("&project=");
         url.push_str(&percent_encode(project));
     }
-    let copied = match crate::clipboard::write_clipboard(&url) {
+    let copied = if pending.refresh {
+        app.status = tr!("已更新配對 QR Code，5 分鐘內有效，限用一次");
+        false
+    } else {
+        copy_pair_link(app, &url)
+    };
+    if pending.copy_only && copied {
+        return;
+    }
+    if let Some(qr) = ertangle_daemon::web::qr::QrCode::encode(&url) {
+        app.qr_modal = Some(crate::app::QrModal {
+            title: tr!("Web 版配對 QR Code"),
+            url,
+            qr_lines: qr.render_lines(),
+            copied,
+            pairing: Some(crate::app::QrPairing {
+                issued_at: std::time::Instant::now(),
+                project: pending.project,
+            }),
+        });
+        app.mode = crate::app::Mode::Qr;
+    }
+}
+
+/// Copies a pairing link, reporting the outcome in the status line (never the link itself).
+fn copy_pair_link(app: &mut App, url: &str) -> bool {
+    match crate::clipboard::write_clipboard(url) {
         Ok(backend) => {
             app.status = tr!(
                 "已複製 Web 配對連結 ({backend})，5 分鐘內有效，限用一次",
@@ -2240,18 +2283,6 @@ pub(crate) fn on_web_pair_link(app: &mut App, mut url: String) {
             app.status = tr!("剪貼簿失敗：{e}", e = e);
             false
         }
-    };
-    if pending.copy_only && copied {
-        return;
-    }
-    if let Some(qr) = ertangle_daemon::web::qr::QrCode::encode(&url) {
-        app.qr_modal = Some(crate::app::QrModal {
-            title: tr!("Web 版配對 QR Code"),
-            url,
-            qr_lines: qr.render_lines(),
-            copied,
-        });
-        app.mode = crate::app::Mode::Qr;
     }
 }
 

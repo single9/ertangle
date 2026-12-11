@@ -1065,7 +1065,31 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
     };
     let full = f.area();
     let url_label = tr!("連線網址：");
-    let (hint_text, hint_color) = if modal.copied {
+    let (hint_text, hint_color) = if let Some(pairing) = &modal.pairing {
+        let close = tr!("r 更新 · c 複製 · Esc / q 關閉");
+        match pairing.remaining() {
+            Some(left) => {
+                let secs = left.as_secs();
+                (
+                    tr!(
+                        "剩 {m}:{s} 有效，限用一次 · {close}",
+                        m = secs / 60,
+                        s = format!("{:02}", secs % 60),
+                        close = close
+                    ),
+                    if modal.copied {
+                        app.theme.success
+                    } else {
+                        app.theme.muted
+                    },
+                )
+            }
+            None => (
+                tr!("配對連結已過期，按 r 產生新的 · {close}", close = close),
+                app.theme.warn,
+            ),
+        }
+    } else if modal.copied {
         (
             tr!("已複製網址到剪貼簿 · 按 c 再次複製 · Esc / Enter / q 關閉"),
             app.theme.success,

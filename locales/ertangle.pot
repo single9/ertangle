@@ -4634,15 +4634,23 @@ msgid "未知的主題：{name} (可用：{available})"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
+msgid "正在產生新的配對連結…"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "已更新配對 QR Code，5 分鐘內有效，限用一次"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "Web 版配對 QR Code"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
 msgid "已複製 Web 配對連結 ({backend})，5 分鐘內有效，限用一次"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "剪貼簿失敗：{e}"
-msgstr ""
-
-#: crates/ertangle-tui/src/commands.rs
-msgid "Web 版配對 QR Code"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -4767,6 +4775,18 @@ msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "連線網址："
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "r 更新 · c 複製 · Esc / q 關閉"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "剩 {m}:{s} 有效，限用一次 · {close}"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "配對連結已過期，按 r 產生新的 · {close}"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs

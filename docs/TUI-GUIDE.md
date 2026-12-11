@@ -137,7 +137,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `Ctrl-K` | **Jump-Anywhere**: Fuzzy search and jump to any session |
 | `Space s m` (or `:model`) | Open the **Model Picker** for the selected session (type any substring/subsequence to filter, `Enter` to switch) |
 | `Space ,` (or `:settings`) | Open **Settings panel** (press `s` to toggle Global / Project `.ertangle/config.toml` scope, `Del` to clear project override; configure default Agent, Worker order, Model, Effort, Auto-compact, Delegation, Keep-Awake, Web support, `[review]` auto code review, etc.) |
-| `Space w` (or `:web qr`) | Display a **one-time Web pairing link & QR Code** popup (valid 5 minutes, single use; `:web copy` copies it) |
+| `Space w` (or `:web qr`) | Display a **one-time Web pairing link & QR Code** popup (valid 5 minutes, single use; the popup shows the time left, `r` issues a fresh code, `c` copies; `:web copy` copies without the popup) |
 | `q` / `Q` | `q` exit TUI (daemon and agents keep running); `Q` stop daemon (same as `:shutdown`) |
 
 **Auto code review settings** (`:settings`, tab `2: Spawn & Git`; see [`[review]`](CONFIG.md#automatic-code-review-review)):

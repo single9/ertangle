@@ -9942,6 +9942,64 @@ fn t116_delete_selected_task_via_command_and_x_key() {
 }
 
 #[test]
+fn qr_modal_r_refreshes_pairing_link_without_copying() {
+    use std::io::Read;
+    let mut app = sample_app(&["hi"]);
+    let (mut w, mut peer) = pair_writer();
+    let mut buf = [0u8; 256];
+    let host = app.active_host.clone();
+
+    execute_command(&mut app, &mut w, "web qr").unwrap();
+    let _ = peer.read(&mut buf).unwrap();
+    app.apply_host_frame(
+        &host,
+        ertangle_protocol::Frame::WebPairLink {
+            url: "http://127.0.0.1:7421/#pair=fake-one".into(),
+        },
+    );
+    assert_eq!(app.mode, Mode::Qr);
+    let _ = crate::clipboard::take_test_clipboard();
+
+    // Live link: the countdown and the refresh key are shown.
+    let (_, live) = render_size(&mut app, 100, 40);
+    let live: String = live.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(live.contains("有效") && live.contains("r更新"), "{live}");
+
+    // `r` asks the daemon for a new link; the answer replaces the code in place.
+    crate::input::handle_key(
+        &mut app,
+        &mut w,
+        crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('r')),
+    )
+    .unwrap();
+    let n = peer.read(&mut buf).unwrap();
+    assert!(String::from_utf8_lossy(&buf[..n]).contains("web_pair_link"));
+    app.apply_host_frame(
+        &host,
+        ertangle_protocol::Frame::WebPairLink {
+            url: "http://127.0.0.1:7421/#pair=fake-two".into(),
+        },
+    );
+    assert_eq!(app.mode, Mode::Qr);
+    let modal = app.qr_modal.as_ref().unwrap();
+    assert!(modal.url.ends_with("fake-two") && !modal.copied);
+    assert!(
+        crate::clipboard::take_test_clipboard().is_empty(),
+        "refresh must not overwrite the clipboard"
+    );
+
+    // An expired link says so.
+    if let Some(p) = app.qr_modal.as_mut().and_then(|m| m.pairing.as_mut()) {
+        p.issued_at = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(6 * 60))
+            .unwrap();
+    }
+    let (_, expired) = render_size(&mut app, 100, 40);
+    let expired: String = expired.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(expired.contains("已過期"), "{expired}");
+}
+
+#[test]
 fn qr_modal_renders_copy_hints_and_web_copy_does_not_open_modal() {
     use std::io::Read;
     let mut app = sample_app(&["hi"]);
@@ -10000,6 +10058,7 @@ fn qr_modal_renders_copy_hints_and_web_copy_does_not_open_modal() {
         url: "http://127.0.0.1:8787/?token=abc".into(),
         qr_lines: vec!["██".into()],
         copied: false,
+        pairing: None,
     });
     app.mode = Mode::Qr;
     let (_, uncopied) = render_size(&mut app, 100, 30);

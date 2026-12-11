@@ -60,6 +60,7 @@ pub(crate) fn handle_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) 
                         }
                     }
                 }
+                KeyCode::Char('r') => crate::commands::refresh_web_pair(app, writer)?,
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char(' ') => {
                     app.mode = Mode::Normal;
                     app.qr_modal = None;

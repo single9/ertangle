@@ -25,7 +25,7 @@ pub const WEB_DEVICE_KIND: &str = "web-device";
 /// Prefix that tells a device id apart from a paired host name.
 pub const WEB_DEVICE_PREFIX: &str = "web:";
 /// How long a pairing link stays valid.
-pub(crate) const PAIR_TTL_MS: u64 = 5 * 60 * 1000;
+pub const PAIR_TTL_MS: u64 = 5 * 60 * 1000;
 /// Unused pairing links kept at once; the oldest is dropped beyond this.
 const MAX_PENDING: usize = 16;
 const MAX_NAME_CHARS: usize = 60;
