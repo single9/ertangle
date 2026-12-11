@@ -3,7 +3,7 @@
 //! Pure resolution helpers only: nothing here is wired into bus routing yet, so single-daemon
 //! behavior is unchanged. Defaults deny everything; the root-commit hash is a hint, never applied.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
@@ -32,27 +32,10 @@ pub struct CrossAddr {
 pub enum XHostError {
     Malformed(String),
     UnknownHost(String),
-    NoMapping {
-        project: String,
-        host: String,
-    },
-    NotAllowlisted(String),
-    NoAllowlistedMatch {
-        name: String,
-        candidates: Vec<String>,
-    },
-    AmbiguousProjectName {
-        name: String,
-        candidates: Vec<String>,
-    },
-}
-
-fn format_allowlist_candidates(candidates: &[String]) -> String {
-    candidates
-        .iter()
-        .map(|p| format!("{} ({})", basename(p), norm(p)))
-        .collect::<Vec<_>>()
-        .join(", ")
+    /// The receiving host has no project that matches the name; `scratch@host` needs none.
+    NoProjectMatch(String),
+    /// An explicit project root that is neither a known project nor a git repository.
+    UnknownProject(String),
 }
 
 impl std::fmt::Display for XHostError {
@@ -71,66 +54,19 @@ impl std::fmt::Display for XHostError {
                 "{}",
                 tr!("未登記的主機：「{h}」 (請先於 :remotes 登記)", h = h)
             ),
-            Self::NoMapping { project, host } => write!(
+            Self::NoProjectMatch(name) => write!(
                 f,
                 "{}",
                 tr!(
-                    "專案「{p}」未設定主機「{h}」的對應路徑 (請於發送端 config.toml 設定 [cross_host.project_map]，或於接收端將專案加入 [cross_host].allow_projects)",
-                    p = project,
-                    h = host
+                    "接收端找不到專案「{name}」。若不需要專案，可改用 scratch@host 啟動拋棄式 session",
+                    name = name
                 )
             ),
-            Self::NotAllowlisted(p) => write!(
+            Self::UnknownProject(p) => write!(
                 f,
                 "{}",
-                tr!(
-                    "專案「{p}」未開放接收跨主機訊息 (請於接收端 config.toml 設定 [cross_host].allow_projects)",
-                    p = p
-                )
+                tr!("接收端沒有專案「{p}」(不是已知專案或 git 專案目錄)", p = p)
             ),
-            Self::NoAllowlistedMatch { name, candidates } => {
-                if candidates.is_empty() {
-                    write!(
-                        f,
-                        "{}",
-                        tr!("接收端未開放任何專案，請於接收端 config.toml 設定 [cross_host].allow_projects")
-                    )
-                } else {
-                    let list = format_allowlist_candidates(candidates);
-                    write!(
-                        f,
-                        "{}",
-                        tr!(
-                            "接收端找不到符合「{name}」的開放專案；已開放專案：{list}。請指定上述專案名稱，或於發送端 config.toml 設定 [cross_host.project_map]",
-                            name = name,
-                            list = list
-                        )
-                    )
-                }
-            }
-            Self::AmbiguousProjectName { name, candidates } => {
-                let list = format_allowlist_candidates(candidates);
-                if name.is_empty() {
-                    write!(
-                        f,
-                        "{}",
-                        tr!(
-                            "未指定專案名稱，且接收端開放了多個專案：{list}。請改用 project@host 指定專案，或於發送端 config.toml 設定 [cross_host.project_map]",
-                            list = list
-                        )
-                    )
-                } else {
-                    write!(
-                        f,
-                        "{}",
-                        tr!(
-                            "專案名稱「{name}」在接收端對應到多個開放專案：{list}。請於發送端 config.toml 的 [cross_host.project_map] 設定明確路徑",
-                            name = name,
-                            list = list
-                        )
-                    )
-                }
-            }
         }
     }
 }
@@ -175,91 +111,6 @@ pub(crate) fn norm(p: &str) -> &str {
 
 pub(crate) fn basename(p: &str) -> &str {
     norm(p).rsplit('/').next().unwrap_or(p)
-}
-
-impl CrossHostCfg {
-    /// Receive side: whether `project_root` is listed in `allow_projects` (default deny).
-    pub fn is_allowed(&self, project_root: &str) -> bool {
-        let want = norm(project_root);
-        self.allow_projects.iter().any(|p| norm(p) == want)
-    }
-
-    /// Receive side check returning a typed error.
-    pub fn check_receive(&self, project_root: &str) -> Result<(), XHostError> {
-        if self.is_allowed(project_root) {
-            Ok(())
-        } else {
-            Err(XHostError::NotAllowlisted(project_root.to_string()))
-        }
-    }
-
-    /// Receive side: resolves an unresolved project name (or empty string for `@host`) against
-    /// `allow_projects` by unique basename match. Never widens beyond `allow_projects`.
-    pub fn resolve_by_name(&self, name: &str) -> Result<String, XHostError> {
-        let candidates: Vec<String> = self
-            .allow_projects
-            .iter()
-            .map(|p| norm(p).to_string())
-            .collect();
-        let trimmed = name.trim();
-        if trimmed.is_empty() {
-            return match candidates.len() {
-                0 => Err(XHostError::NoAllowlistedMatch {
-                    name: String::new(),
-                    candidates,
-                }),
-                1 => Ok(candidates.into_iter().next().unwrap_or_default()),
-                _ => Err(XHostError::AmbiguousProjectName {
-                    name: String::new(),
-                    candidates,
-                }),
-            };
-        }
-        let target = basename(trimmed);
-        let matches: Vec<String> = candidates
-            .iter()
-            .filter(|p| basename(p) == target)
-            .cloned()
-            .collect();
-        match matches.len() {
-            1 => Ok(matches.into_iter().next().unwrap_or_default()),
-            0 => Err(XHostError::NoAllowlistedMatch {
-                name: target.to_string(),
-                candidates,
-            }),
-            _ => Err(XHostError::AmbiguousProjectName {
-                name: target.to_string(),
-                candidates: matches,
-            }),
-        }
-    }
-
-    /// Send side: the project path on `host` for a local project (matched by root path or
-    /// basename). Missing mapping is an error; nothing is guessed.
-    pub fn remote_path(&self, local_project: &str, host: &str) -> Result<&str, XHostError> {
-        let key_match = |k: &str| norm(k) == norm(local_project) || k == basename(local_project);
-        self.project_map
-            .iter()
-            .filter(|(k, _)| key_match(k))
-            .find_map(|(_, hosts)| hosts.get(host))
-            .map(String::as_str)
-            .ok_or_else(|| XHostError::NoMapping {
-                project: local_project.to_string(),
-                host: host.to_string(),
-            })
-    }
-}
-
-impl Config {
-    /// Maps a parsed address to the project path on the destination host using `[cross_host]`.
-    pub fn resolve_cross_project(&self, addr: &CrossAddr) -> Result<String, XHostError> {
-        if !self.remotes.contains_key(&addr.host) {
-            return Err(XHostError::UnknownHost(addr.host.clone()));
-        }
-        self.cross_host
-            .remote_path(&addr.project, &addr.host)
-            .map(str::to_string)
-    }
 }
 
 /// Hash of the repository's first root commit, used only as a "possibly the same project" hint.
@@ -416,8 +267,6 @@ pub(crate) struct Runtime {
     pub(crate) relay_origins: HashMap<String, String>,
     /// Where `remote_workers` and `relay_origins` are saved (`None`: memory only).
     pub(crate) workers_path: Option<std::path::PathBuf>,
-    /// Pending pairing requests on this (receiver) daemon: pair id -> state (T161).
-    pub(crate) pairs: HashMap<String, crate::xhost_spawn::PairState>,
     /// The one unauthenticated PAKE pairing awaiting confirmation on this daemon (T162).
     pub(crate) pending_pake: Option<crate::xhost_pake::PendingPake>,
     /// Recent `PairInit` times per source IP, for rate limiting (T162).
@@ -464,34 +313,6 @@ pub(crate) struct RelayMsg {
     pub(crate) req_id: Option<String>,
 }
 
-/// Detects an old receiver that rejected an empty `project_root` because it does not understand `project_name`.
-pub(crate) fn is_old_receiver_rejection(err: &str) -> bool {
-    err.contains("''") && err.contains("allow_projects")
-}
-
-/// Resolves the target project root on the receiver: explicit `project_root` passes through to
-/// `check_receive`; an empty `project_root` with `project_name` resolves against `allow_projects`.
-pub(crate) fn resolve_receive_project(
-    cfg: &CrossHostCfg,
-    project_root: &str,
-    project_name: Option<&str>,
-) -> std::result::Result<(String, Option<&'static str>), (&'static str, String)> {
-    if !project_root.is_empty() {
-        return Ok((project_root.to_string(), None));
-    }
-    let Some(name) = project_name else {
-        return Ok((String::new(), None));
-    };
-    match cfg.resolve_by_name(name) {
-        Ok(resolved) => Ok((resolved, Some("resolved_by_name"))),
-        Err(e @ XHostError::NoAllowlistedMatch { .. }) => {
-            Err(("no_allowlisted_match", e.to_string()))
-        }
-        Err(e @ XHostError::AmbiguousProjectName { .. }) => Err(("ambiguous_name", e.to_string())),
-        Err(e) => Err(("allowlist", e.to_string())),
-    }
-}
-
 /// The `[remotes]` name under which `host` can be reached: its own name, or the entry pinned
 /// to the same key as the paired host calling itself `host`.
 fn remote_name_for(cfg: &Config, host: &str) -> Option<String> {
@@ -505,25 +326,133 @@ fn remote_name_for(cfg: &Config, host: &str) -> Option<String> {
         .map(|(name, _)| name.clone())
 }
 
-/// [`resolve_receive_project`] for a full-control peer, which could reach any project here over
-/// remote control anyway: a name also matches a project this daemon merely knows about.
-fn resolve_full_control_project(
+/// Whether `path` is an existing directory containing a git repository (a `.git` dir or file).
+fn is_git_project_dir(path: &str) -> bool {
+    let p = Path::new(path);
+    p.is_dir() && p.join(".git").exists()
+}
+
+/// Project roots this daemon knows from its sessions, deduped and normalized.
+pub(crate) fn known_project_roots(shared: &Shared) -> Vec<String> {
+    let inner = lock(&shared.inner);
+    let mut roots: BTreeSet<String> = BTreeSet::new();
+    for session in inner.state.sessions.values() {
+        let root = norm(session.project_root());
+        if !root.is_empty() {
+            roots.insert(root.to_string());
+        }
+    }
+    roots.into_iter().collect()
+}
+
+/// Outcome of resolving the project a paired host addressed.
+pub(crate) enum ProjectResolution {
+    /// A single project root was resolved (`""` when the request names no project).
+    Resolved {
+        root: String,
+        reason: Option<&'static str>,
+    },
+    /// Several similar candidates exist; the receiving human must pick one.
+    NeedChoice {
+        name: String,
+        candidates: Vec<String>,
+        /// The candidates only resemble the name; none matches it exactly.
+        similar: bool,
+    },
+}
+
+/// Resolves the project a paired host addressed. A paired host has full control, so every
+/// project this daemon knows (or that is a git repository) is addressable: an explicit root must
+/// be one of those; a name must match a known project's basename exactly. Without an exact match,
+/// similar names are returned for the receiving human to choose from, and with none the error
+/// points the sender to `scratch@host`.
+pub(crate) fn resolve_peer_project(
     shared: &Shared,
-    cfg: &CrossHostCfg,
+    project_root: &str,
+    project_name: Option<&str>,
+) -> std::result::Result<ProjectResolution, (&'static str, String)> {
+    let known = known_project_roots(shared);
+    let explicit = project_root.trim();
+    if !explicit.is_empty() {
+        let root = norm(explicit).to_string();
+        if known.contains(&root) || is_git_project_dir(&root) {
+            return Ok(ProjectResolution::Resolved { root, reason: None });
+        }
+        return Err(("unknown_project", XHostError::UnknownProject(root).to_string()));
+    }
+    let Some(name) = project_name else {
+        return Ok(ProjectResolution::Resolved {
+            root: String::new(),
+            reason: None,
+        });
+    };
+    let target = basename(name.trim()).to_lowercase();
+    let no_match = |name: &str| {
+        (
+            "no_project_match",
+            XHostError::NoProjectMatch(name.to_string()).to_string(),
+        )
+    };
+    if target.is_empty() {
+        // `@host` without a project name: only an unambiguous receiver can answer it.
+        return match known.as_slice() {
+            [only] => Ok(ProjectResolution::Resolved {
+                root: only.clone(),
+                reason: Some("resolved_by_name"),
+            }),
+            _ => Err(no_match("")),
+        };
+    }
+    let exact: Vec<String> = known
+        .iter()
+        .filter(|root| basename(root).to_lowercase() == target)
+        .cloned()
+        .collect();
+    match exact.as_slice() {
+        [root] => {
+            return Ok(ProjectResolution::Resolved {
+                root: root.clone(),
+                reason: Some("resolved_by_name"),
+            })
+        }
+        [] => {}
+        _ => {
+            return Ok(ProjectResolution::NeedChoice {
+                name: target,
+                candidates: exact,
+                similar: false,
+            })
+        }
+    }
+    // No exact basename: a similar name is only ever a suggestion for the receiving human.
+    let similar: Vec<String> = known
+        .iter()
+        .filter(|root| basename(root).to_lowercase().contains(&target))
+        .cloned()
+        .collect();
+    if similar.is_empty() {
+        return Err(no_match(&target));
+    }
+    Ok(ProjectResolution::NeedChoice {
+        name: target,
+        candidates: similar,
+        similar: true,
+    })
+}
+
+/// [`resolve_peer_project`] for relays that cannot ask the human (bus messages): a name that
+/// needs a choice is an error.
+pub(crate) fn resolve_peer_project_no_ask(
+    shared: &Shared,
     project_root: &str,
     project_name: Option<&str>,
 ) -> std::result::Result<(String, Option<&'static str>), (&'static str, String)> {
-    let err = match resolve_receive_project(cfg, project_root, project_name) {
-        Ok(found) => return Ok(found),
-        Err(err) => err,
-    };
-    let want = basename(project_name.unwrap_or_default()).to_lowercase();
-    let mut matches = crate::xhost_spawn::known_project_roots(shared)
-        .into_iter()
-        .filter(|root| basename(root).to_lowercase() == want);
-    match (matches.next(), matches.next()) {
-        (Some(root), None) => Ok((root, Some("resolved_known_project"))),
-        _ => Err(err),
+    match resolve_peer_project(shared, project_root, project_name)? {
+        ProjectResolution::Resolved { root, reason } => Ok((root, reason)),
+        ProjectResolution::NeedChoice { name, .. } => Err((
+            "ambiguous_name",
+            XHostError::NoProjectMatch(name).to_string(),
+        )),
     }
 }
 
@@ -791,13 +720,9 @@ impl Shared {
                 tr!("跨主機不支援廣播，請指定收件者或頻道"),
             ));
         }
-        let (remote_root, project_name) = match cfg.resolve_cross_project(&addr) {
-            Ok(root) => (root, None),
-            Err(XHostError::NoMapping { .. }) => {
-                (String::new(), Some(basename(&addr.project).to_string()))
-            }
-            Err(e) => return Err(reject("unknown_host", e.to_string())),
-        };
+        // The receiving host resolves the project by name.
+        let (remote_root, project_name) =
+            (String::new(), Some(basename(&addr.project).to_string()));
         let remote = cfg
             .remotes
             .get(&addr.host)
@@ -866,7 +791,6 @@ impl Shared {
             body.len() as u64,
             crate::xfer_codec::sha256_hex(body.as_bytes()),
         );
-        let has_project_name = project_name.is_some();
         let sent = conn.request(move |req_id| Request::BusRelay {
             origin_host,
             from: from_label,
@@ -886,18 +810,7 @@ impl Shared {
         entry.id = Some(id.clone());
         if let Err(e) = sent {
             lock(&self.xhost).pending_asks.remove(&id);
-            let err_msg = if has_project_name && is_old_receiver_rejection(&e) {
-                let base = XHostError::NoMapping {
-                    project: addr.project.clone(),
-                    host: addr.host.clone(),
-                };
-                format!(
-                    "{base} ({})",
-                    tr!("遠端主機版本過舊，不支援自動解析專案名稱，請升級遠端 ertangle 或於發送端設定 [cross_host.project_map]")
-                )
-            } else {
-                e
-            };
+            let err_msg = e;
             entry.outcome = "failed".into();
             entry.reason = Some(clip_reason(&err_msg));
             self.audit(entry);
@@ -914,7 +827,7 @@ impl Shared {
 
     /// The pooled connection for `host`, (re)created when absent or when its address or token changed.
     pub(crate) fn host_conn(self: &Arc<Self>, host: &str, remote: &RemoteHostCfg) -> Arc<HostConn> {
-        let auth = self.link_auth(host, remote);
+        let auth = self.link_auth(remote);
         let mut rt = lock(&self.xhost);
         if let Some(c) = rt.pool.get(host) {
             if c.same_target(&remote.addr, &auth) {
@@ -1005,20 +918,6 @@ impl Shared {
         let mut resolve_reason: Option<&'static str> = None;
         let result = (|| -> std::result::Result<MsgId, (&'static str, String)> {
             origin?;
-            // Only the connection authenticated with the peer's own key counts.
-            let full_control = peer_host.is_some()
-                && cfg
-                    .cross_host
-                    .peers
-                    .get(&m.origin_host)
-                    .is_some_and(|p| p.full_control);
-            let resolve = |root: &str, name: Option<&str>| {
-                if full_control {
-                    resolve_full_control_project(self, &cfg.cross_host, root, name)
-                } else {
-                    resolve_receive_project(&cfg.cross_host, root, name)
-                }
-            };
             // A spawner and its worker may always talk, but only over a connection
             // authenticated with the peer's own key.
             let related = peer_host.as_deref().and_then(|_| {
@@ -1029,21 +928,15 @@ impl Shared {
                             .map(|found| (found, "worker"))
                     })
             });
-            let is_related = related.is_some();
             let (project_root, res_reason) = match related {
                 Some(((session, root), reason)) => {
                     m.to = Target::Direct(session);
                     (root, Some(reason))
                 }
-                None => resolve(&m.project_root, m.project_name.as_deref())?,
+                None => resolve_peer_project_no_ask(self, &m.project_root, m.project_name.as_deref())?,
             };
             resolved_project = project_root.clone();
             resolve_reason = res_reason;
-            if !full_control && !is_related {
-                cfg.cross_host
-                    .check_receive(&project_root)
-                    .map_err(|e| ("allowlist", e.to_string()))?;
-            }
             if m.hops > cfg.cross_host.max_hops() {
                 return Err((
                     "hop_loop",
@@ -1147,24 +1040,13 @@ pub(crate) fn verify_relay_origin(
         }
         return Ok(auth_host.to_string());
     }
-    if let Some(peer) = cfg.peers.get(origin_host) {
-        if peer.revoked {
-            return Err((
-                "revoked",
-                tr!("來源主機「{h}」的金鑰已撤銷", h = origin_host),
-            ));
-        }
-        if peer.resolve_token().is_some() {
-            return Err((
-                "origin_mismatch",
-                tr!(
-                    "來源主機「{h}」已設定獨立金鑰，不允許使用共享 token 冒名轉送",
-                    h = origin_host
-                ),
-            ));
-        }
-    }
-    Ok(origin_host.to_string())
+    Err((
+        "not_paired",
+        tr!(
+            "not_paired: 來源主機「{h}」尚未與本機配對，請先執行 ertangle xhost pair 完成配對",
+            h = origin_host
+        ),
+    ))
 }
 
 #[cfg(test)]

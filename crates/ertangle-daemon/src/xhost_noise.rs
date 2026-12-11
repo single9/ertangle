@@ -10,7 +10,7 @@ use crate::config::{Config, CrossHostCfg, RemoteHostCfg};
 use crate::noise::{self, decode_public_key, derive_psk, HandshakeError, Pattern, StaticKey};
 use crate::server::AUTH_FAIL_DELAY;
 use crate::xhost::{audit_entry, clip_reason};
-use crate::xhost_pool::{LinkAuth, LinkEvent, OnLinkEvent};
+use crate::xhost_pool::LinkAuth;
 use crate::{lock, AuthResult, ClientTx, ConnStream, Shared};
 
 /// Who the handshake showed the other side to be.
@@ -18,7 +18,7 @@ use crate::{lock, AuthResult, ClientTx, ConnStream, Shared};
 pub(crate) enum Identity {
     /// Holds the shared token.
     Shared,
-    /// Holds the per-host token (and, on IKpsk2, the pinned key) of this paired host.
+    /// Holds the pairing token and the pinned key of this paired host (IKpsk2).
     Peer(String),
 }
 
@@ -45,17 +45,12 @@ fn peer_by_key(cfg: &CrossHostCfg, key: &[u8; 32]) -> Lookup {
     Ok((psk, Identity::Peer(host.clone())))
 }
 
-/// Every token that may open an NNpsk0 connection; per-host ones first, as for `Hello`.
-///
-/// A peer whose static key is pinned must use IKpsk2: accepting its token alone over NNpsk0
-/// would let a stolen token bypass the key, defeating the second factor.
-fn nn_candidates(cfg: &CrossHostCfg, shared_token: Option<String>) -> Vec<(noise::Psk, Identity)> {
-    cfg.peers
-        .iter()
-        .filter(|(_, p)| !p.revoked && p.public_key.is_none())
-        .filter_map(|(host, p)| Some((p.resolve_token()?, Identity::Peer(host.clone()))))
-        .chain(shared_token.map(|t| (t, Identity::Shared)))
-        .filter_map(|(token, id)| Some((derive_psk(&token).ok()?, id)))
+/// The token that may open an NNpsk0 connection: the shared one, for TUI and Web clients. A
+/// paired host never uses it; it proves its pinned key over IKpsk2.
+fn nn_candidates(shared_token: Option<String>) -> Vec<(noise::Psk, Identity)> {
+    shared_token
+        .and_then(|t| Some((derive_psk(&t).ok()?, Identity::Shared)))
+        .into_iter()
         .collect()
 }
 
@@ -103,7 +98,7 @@ impl Shared {
             tcp,
             &key,
             |remote| peer_by_key(&cfg, remote),
-            || nn_candidates(&cfg, self.auth_token()),
+            || nn_candidates(self.auth_token()),
         );
         match accepted {
             Ok((stream, pattern, identity)) => Ok(Some((
@@ -132,10 +127,7 @@ impl Shared {
                 Some(p) if p.revoked => AuthResult::Rejected {
                     revoked_host: Some(host.clone()),
                 },
-                Some(p) if p.resolve_token().is_some() => AuthResult::PeerToken {
-                    host: host.clone(),
-                    full_control: p.full_control,
-                },
+                Some(p) if p.resolve_token().is_some() => AuthResult::Peer { host: host.clone() },
                 _ => rejected,
             },
         }
@@ -152,81 +144,15 @@ impl Shared {
     }
 
     /// Records how an authenticated remote connection is protected.
-    pub(crate) fn audit_transport(
-        &self,
-        reply: &ClientTx,
-        session: Option<&Session>,
-        plaintext: bool,
-    ) {
+    pub(crate) fn audit_transport(&self, reply: &ClientTx, session: Option<&Session>) {
         let host = reply.peer_host().unwrap_or_default();
-        match session {
-            Some(s) => self.audit_transport_op("noise_ok", "ok", &host, s.pattern.name()),
-            None if plaintext => {
-                self.audit_transport_op("plaintext_fallback", "ok", &host, "inbound");
-            }
-            None => {}
+        if let Some(s) = session {
+            self.audit_transport_op("noise_ok", "ok", &host, s.pattern.name());
         }
-    }
-
-    /// Pins the key a paired host offered on its authenticated connection and answers with ours.
-    /// A different key already pinned is never replaced: a stolen token must not repin.
-    pub(crate) fn handle_key_exchange(
-        &self,
-        reply: &ClientTx,
-        session: Option<&Session>,
-        offered: &str,
-    ) {
-        let answer = match session.map(|s| &s.identity) {
-            Some(Identity::Peer(host)) => self.pin_peer_key(host, offered),
-            _ => None,
-        };
-        let _ = reply.send(Frame::XHostKeyExchange { public_key: answer });
-    }
-
-    fn pin_peer_key(&self, host: &str, offered: &str) -> Option<String> {
-        let offered_key = decode_public_key(offered)?;
-        let own = self.noise_key().ok()?.public_base64();
-        let pinned = self
-            .xhost_config()
-            .cross_host
-            .peers
-            .get(host)
-            .and_then(|p| p.public_key.clone());
-        if let Some(pinned) = pinned {
-            if decode_public_key(&pinned) == Some(offered_key) {
-                return Some(own);
-            }
-            self.audit_noise_failure("key_mismatch");
-            return None;
-        }
-        if let Err(e) =
-            Config::set_cross_host_peer_public_key(&self.xhost_config_path(), host, offered)
-        {
-            tracing::warn!("無法釘選主機金鑰：{e}");
-            return None;
-        }
-        if let Some(cfg) = lock(&self.xhost).cfg_override.as_mut() {
-            if let Some(peer) = cfg.cross_host.peers.get_mut(host) {
-                peer.public_key = Some(offered.to_string());
-            }
-        }
-        self.audit_transport_op("key_pinned", "ok", host, "inbound");
-        Some(own)
     }
 
     /// Credentials for the pooled outbound link to `host`.
-    pub(crate) fn link_auth(self: &Arc<Self>, host: &str, remote: &RemoteHostCfg) -> LinkAuth {
-        let weak = Arc::downgrade(self);
-        let name = host.to_string();
-        let on_event: OnLinkEvent = Arc::new(move |event| {
-            let Some(shared) = weak.upgrade() else { return };
-            match event {
-                LinkEvent::PlaintextFallback => {
-                    shared.audit_transport_op("plaintext_fallback", "ok", &name, "outbound");
-                }
-                LinkEvent::KeyLearned(key) => shared.pin_remote_key(&name, &key),
-            }
-        });
+    pub(crate) fn link_auth(self: &Arc<Self>, remote: &RemoteHostCfg) -> LinkAuth {
         LinkAuth {
             token: remote.resolve_token(),
             remote_key: std::sync::Mutex::new(
@@ -236,29 +162,11 @@ impl Shared {
                 .noise_key()
                 .inspect_err(|e| tracing::warn!("無法讀取 Noise 金鑰：{e}"))
                 .ok(),
-            require_encryption: self.xhost_config().remote.require_encryption,
-            on_event: Some(on_event),
             on_request: remote
                 .public_key
                 .as_deref()
                 .and_then(decode_public_key)
                 .map(|key| self.reverse_handler(key)),
-        }
-    }
-
-    fn pin_remote_key(&self, host: &str, key: &str) {
-        match Config::set_remote_public_key(&self.xhost_config_path(), host, key) {
-            Ok(found) => {
-                if let Some(cfg) = lock(&self.xhost).cfg_override.as_mut() {
-                    if let Some(remote) = cfg.remotes.get_mut(host) {
-                        remote.public_key = Some(key.to_string());
-                    }
-                }
-                if found {
-                    self.audit_transport_op("key_pinned", "ok", host, "outbound");
-                }
-            }
-            Err(e) => tracing::warn!("無法釘選主機金鑰：{e}"),
         }
     }
 }

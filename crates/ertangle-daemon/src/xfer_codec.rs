@@ -1,9 +1,7 @@
 //! Wire format of resumable bundle transfers (T153).
 //!
-//! Everything the resume logic exchanges is a [`WireMsg`]; how a message becomes bytes on the
-//! relay connection is hidden behind [`ChunkCodec`]: JSON with base64 chunk data inside the
-//! existing line frames ([`JsonBase64`], the fallback for peers without `xfer-bin`) or a JSON
-//! header line followed by the chunk as raw bytes ([`BinaryChunk`], T156).
+//! Everything the resume logic exchanges is a [`WireMsg`], sent as a JSON line; a chunk's bytes
+//! follow the line as a raw blob (T156), so there is no base64 form.
 
 use std::io::{ErrorKind, Read};
 use std::time::{Duration, Instant};
@@ -35,8 +33,8 @@ pub(crate) enum WireMsg {
         xfer_id: String,
         seq: u32,
         sha256: String,
-        /// Empty (and omitted from JSON) in a binary frame header; the bytes travel as the blob.
-        #[serde(with = "b64", default, skip_serializing_if = "Vec::is_empty")]
+        /// Never in the JSON header; the bytes travel as the blob.
+        #[serde(skip)]
         data: Vec<u8>,
     },
     /// Sender -> receiver: all chunks sent, verify and import.
@@ -49,21 +47,6 @@ pub(crate) enum WireMsg {
     Done { refname: String },
     /// Receiver -> sender: refused; `retry` tells whether trying again can help.
     Rejected { reason: String, retry: bool },
-}
-
-mod b64 {
-    use super::STANDARD;
-    use base64::Engine;
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    pub(super) fn serialize<S: Serializer>(v: &[u8], s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&STANDARD.encode(v))
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
-        let text = String::deserialize(d)?;
-        STANDARD.decode(text).map_err(serde::de::Error::custom)
-    }
 }
 
 /// Largest blob a binary chunk frame may announce: one chunk plus slack for implementations
@@ -82,93 +65,39 @@ pub(crate) struct Encoded {
     pub(crate) blob: Option<Vec<u8>>,
 }
 
-/// Turns [`WireMsg`] into the opaque payload carried by `Request::XferRelay` / `RelayAck.message`
-/// (and, for binary frames, a raw trailing blob).
-pub(crate) trait ChunkCodec: Send + Sync {
-    fn encode(&self, msg: &WireMsg) -> Result<Encoded, String>;
-    fn decode(&self, payload: &str, blob: Option<Vec<u8>>) -> Result<WireMsg, String>;
+/// Turns a [`WireMsg`] into the opaque payload carried by `Request::XferRelay` /
+/// `RelayAck.message`; a chunk's bytes become the raw trailing blob.
+pub(crate) fn encode(msg: &WireMsg) -> Result<Encoded, String> {
+    let payload = serde_json::to_string(msg).map_err(|e| e.to_string())?;
+    let blob = match msg {
+        WireMsg::Chunk { data, .. } => Some(data.clone()),
+        _ => None,
+    };
+    Ok(Encoded { payload, blob })
 }
 
-/// JSON text with base64 chunk data; works inside the existing newline-delimited frames and
-/// with peers that do not advertise `xfer-bin`.
-pub(crate) struct JsonBase64;
-
-impl ChunkCodec for JsonBase64 {
-    fn encode(&self, msg: &WireMsg) -> Result<Encoded, String> {
-        let payload = serde_json::to_string(msg).map_err(|e| e.to_string())?;
-        Ok(Encoded {
-            payload,
-            blob: None,
-        })
-    }
-
-    fn decode(&self, payload: &str, blob: Option<Vec<u8>>) -> Result<WireMsg, String> {
-        if blob.is_some() {
-            return Err("unexpected binary blob".into());
-        }
-        serde_json::from_str(payload).map_err(|e| e.to_string())
-    }
-}
-
-/// JSON header (request id and transfer id travel in the frame, `seq`/hash in the header) plus
-/// the chunk as raw bytes: no base64, about 25% fewer bytes. Non-chunk messages are plain JSON,
-/// and decoding also accepts the base64 form, so one instance serves both directions.
-pub(crate) struct BinaryChunk;
-
-impl ChunkCodec for BinaryChunk {
-    fn encode(&self, msg: &WireMsg) -> Result<Encoded, String> {
-        let WireMsg::Chunk {
-            xfer_id,
-            seq,
-            sha256,
-            data,
-        } = msg
-        else {
-            return JsonBase64.encode(msg);
-        };
-        let header = WireMsg::Chunk {
-            xfer_id: xfer_id.clone(),
-            seq: *seq,
-            sha256: sha256.clone(),
-            data: Vec::new(),
-        };
-        let mut e = JsonBase64.encode(&header)?;
-        e.blob = Some(data.clone());
-        Ok(e)
-    }
-
-    fn decode(&self, payload: &str, blob: Option<Vec<u8>>) -> Result<WireMsg, String> {
-        let msg: WireMsg = serde_json::from_str(payload).map_err(|e| e.to_string())?;
-        let Some(blob) = blob else { return Ok(msg) };
-        match msg {
+/// The inverse of [`encode`]: a chunk needs its blob, anything else must not have one.
+pub(crate) fn decode(payload: &str, blob: Option<Vec<u8>>) -> Result<WireMsg, String> {
+    let msg: WireMsg = serde_json::from_str(payload).map_err(|e| e.to_string())?;
+    match (msg, blob) {
+        (
             WireMsg::Chunk {
                 xfer_id,
                 seq,
                 sha256,
-                data,
-            } if data.is_empty() => Ok(WireMsg::Chunk {
-                xfer_id,
-                seq,
-                sha256,
-                data: blob,
-            }),
-            _ => Err("binary blob without a chunk header".into()),
-        }
+                ..
+            },
+            Some(data),
+        ) => Ok(WireMsg::Chunk {
+            xfer_id,
+            seq,
+            sha256,
+            data,
+        }),
+        (WireMsg::Chunk { .. }, None) => Err("chunk without a binary blob".into()),
+        (msg, None) => Ok(msg),
+        (_, Some(_)) => Err("binary blob without a chunk header".into()),
     }
-}
-
-/// Codec for sending to a peer: binary only when it advertised `xfer-bin`.
-pub(crate) fn codec_for(peer_binary: bool) -> &'static dyn ChunkCodec {
-    if peer_binary {
-        &BinaryChunk
-    } else {
-        &JsonBase64
-    }
-}
-
-/// The codec for decoding requests and encoding replies (accepts both chunk forms).
-pub(crate) fn codec() -> &'static dyn ChunkCodec {
-    &BinaryChunk
 }
 
 /// Checks a received blob against the hash in its header; a mismatch means the stream is
@@ -274,63 +203,38 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip_and_hash() {
-        let m = chunk(b"abc");
-        let e = JsonBase64.encode(&m).unwrap();
-        assert!(e.payload.contains("YWJj") && e.blob.is_none());
-        assert_eq!(JsonBase64.decode(&e.payload, None).unwrap(), m);
+    fn chunk_bytes_travel_as_a_blob_outside_the_json() {
+        let m = chunk(&[0, 255, 7, 8]);
+        let e = encode(&m).unwrap();
+        assert_eq!(e.blob.as_deref(), Some(&[0u8, 255, 7, 8][..]));
+        assert!(!e.payload.contains("data"));
+        assert_eq!(decode(&e.payload, e.blob.clone()).unwrap(), m);
         assert_eq!(
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
-        assert!(JsonBase64.decode("{\"t\":\"nope\"}", None).is_err());
     }
 
     #[test]
-    fn binary_roundtrip_keeps_bytes_out_of_json() {
-        let m = chunk(&[0, 255, 7, 8]);
-        let e = BinaryChunk.encode(&m).unwrap();
-        assert_eq!(e.blob.as_deref(), Some(&[0u8, 255, 7, 8][..]));
-        assert!(!e.payload.contains("data"));
-        assert_eq!(BinaryChunk.decode(&e.payload, e.blob.clone()).unwrap(), m);
-        // the receiver still accepts the base64 form (mixed-version sender)
-        let j = JsonBase64.encode(&m).unwrap();
-        assert_eq!(codec().decode(&j.payload, None).unwrap(), m);
-        // non-chunk messages are identical in both codecs
-        let b = WireMsg::Bases;
-        assert_eq!(BinaryChunk.encode(&b), JsonBase64.encode(&b));
-        // a blob needs a chunk header
-        assert!(BinaryChunk
-            .decode("{\"t\":\"bases\"}", Some(vec![1]))
-            .is_err());
-        assert!(JsonBase64.decode(&e.payload, Some(vec![1])).is_err());
+    fn decode_pairs_blobs_with_chunks_only() {
+        let e = encode(&chunk(b"abc")).unwrap();
+        // no base64 form: a chunk without its blob is refused
+        assert!(decode(&e.payload, None).is_err());
+        assert!(decode("{\"t\":\"bases\"}", Some(vec![1])).is_err());
+        assert_eq!(decode("{\"t\":\"bases\"}", None).unwrap(), WireMsg::Bases);
+        assert!(decode("{\"t\":\"nope\"}", None).is_err());
     }
 
     #[test]
-    fn empty_chunk_survives_both_codecs() {
+    fn empty_chunk_survives() {
         let m = chunk(b"");
-        for c in [codec_for(false), codec_for(true)] {
-            let e = c.encode(&m).unwrap();
-            assert_eq!(c.decode(&e.payload, e.blob).unwrap(), m);
-        }
-    }
-
-    #[test]
-    fn binary_saves_a_quarter_of_the_bytes() {
-        let data: Vec<u8> = (0..CHUNK_SIZE).map(|i| (i * 31 % 251) as u8).collect();
-        let m = chunk(&data);
-        let json = JsonBase64.encode(&m).unwrap().payload.len();
-        let e = BinaryChunk.encode(&m).unwrap();
-        let bin = e.payload.len() + e.blob.map_or(0, |b| b.len());
-        // base64 inflates by 4/3; the binary header is a few dozen bytes
-        assert!(json * 3 > bin * 4 - 400, "json {json} bin {bin}");
-        assert!(bin < CHUNK_SIZE + 256, "binary overhead {bin}");
-        assert!((json - bin) * 100 / json >= 24, "saving {}", json - bin);
+        let e = encode(&m).unwrap();
+        assert_eq!(decode(&e.payload, e.blob).unwrap(), m);
     }
 
     #[test]
     fn verify_blob_detects_mismatch() {
-        let e = BinaryChunk.encode(&chunk(b"abc")).unwrap();
+        let e = encode(&chunk(b"abc")).unwrap();
         assert!(verify_blob(&e.payload, b"abc").is_ok());
         assert!(verify_blob(&e.payload, b"abd").is_err());
         assert!(verify_blob("{\"t\":\"bases\"}", b"abc").is_err());

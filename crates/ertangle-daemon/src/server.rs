@@ -72,9 +72,6 @@ pub(crate) fn handle_conn(
 
     // Remote connections always require authentication; fail closed when no token is configured (never allow silently).
     let mut authenticated = !require_auth;
-    // Relay-only connections (cross-host forwarding, T152) may send nothing but `BusRelay`:
-    // a remote daemon can never spawn sessions or answer approvals through them.
-    let mut relay_only = false;
     // The PAKE pairing this unauthenticated connection started, released when it goes away.
     let mut pairing = PairingGuard {
         shared: &shared,
@@ -82,8 +79,6 @@ pub(crate) fn handle_conn(
     };
     // The paired host behind this connection, so revoke / forget can drop it (T165).
     let mut peer_conn = crate::xhost_peers::PeerConn::new(&shared);
-    // Set when the peer's Hello advertised `xfer-bin`; only then are blob frames accepted (T156).
-    let mut peer_xfer_bin = false;
     // Set when the peer dialed with `reverse`: requests can be sent back to it (T181).
     let mut route: Option<crate::xhost_reverse::RouteGuard> = None;
 
@@ -115,7 +110,7 @@ pub(crate) fn handle_conn(
                 if !authenticated {
                     if let Request::Hello { ref token, .. } = req {
                         let plaintext = require_auth && noise.is_none();
-                        if plaintext && shared.xhost_config().remote.require_encryption {
+                        if plaintext {
                             shared.audit_noise_failure("plaintext_refused");
                             std::thread::sleep(AUTH_FAIL_DELAY);
                             let _ = tx.send(Frame::error(tr!("本主機要求加密連線，請升級用戶端")));
@@ -129,16 +124,13 @@ pub(crate) fn handle_conn(
                             AuthResult::SharedToken => {
                                 authenticated = true;
                             }
-                            AuthResult::PeerToken { host, full_control } => {
+                            AuthResult::Peer { host } => {
                                 authenticated = true;
-                                relay_only = !full_control;
                                 tx.set_peer_host(&host);
                                 peer_conn.bind(&host, &tx);
-                                // Rechecked after binding: a revoke or downgrade that raced this
-                                // `Hello` either sees the bound connection or is seen here.
-                                let current = authenticate();
-                                if !matches!(current, AuthResult::PeerToken { full_control: f, .. } if f == full_control)
-                                {
+                                // Rechecked after binding: a revoke that raced this `Hello`
+                                // either sees the bound connection or is seen here.
+                                if !matches!(authenticate(), AuthResult::Peer { .. }) {
                                     break;
                                 }
                             }
@@ -164,7 +156,7 @@ pub(crate) fn handle_conn(
                             }
                         }
                         if authenticated {
-                            shared.audit_transport(&tx, noise.as_ref(), plaintext);
+                            shared.audit_transport(&tx, noise.as_ref());
                         }
                     } else if let Request::PairInit { ref origin_host } = req {
                         // One pairing per connection, from a peer with a known address.
@@ -184,7 +176,6 @@ pub(crate) fn handle_conn(
                         ref confirm_tag,
                         ref public_key,
                         ref listen_addr,
-                        allow_full_control,
                         reverse_channel,
                     } = req
                     {
@@ -196,10 +187,7 @@ pub(crate) fn handle_conn(
                             spake_msg,
                             confirm_tag,
                             public_key.as_deref(),
-                            listen_addr
-                                .as_deref()
-                                .or(reverse_channel.then_some(""))
-                                .map(|addr| (addr, allow_full_control)),
+                            listen_addr.as_deref().or(reverse_channel.then_some("")),
                         );
                         break;
                     } else {
@@ -210,16 +198,10 @@ pub(crate) fn handle_conn(
                         break;
                     }
                 }
-                if let Request::XHostKeyExchange { public_key } = &req {
-                    shared.handle_key_exchange(&tx, noise.as_ref(), public_key);
-                    continue;
-                }
                 if require_auth {
-                    peer_conn.note_request(&tx, &req);
+                    peer_conn.note_request();
                 }
                 if let Request::Hello { client, caps, .. } = &req {
-                    relay_only |= client == crate::xhost::RELAY_CLIENT;
-                    peer_xfer_bin |= caps.iter().any(|c| c == ertangle_protocol::CAP_XFER_BIN);
                     // The route's name must come from the peer's own key, never from a claim.
                     let keyed = matches!(
                         noise.as_ref().map(|s| &s.identity),
@@ -251,6 +233,7 @@ pub(crate) fn handle_conn(
                 if let Request::XferRelay {
                     origin_host,
                     project_root,
+                    project_name,
                     req_id,
                     payload,
                     blob_len: Some(len),
@@ -258,7 +241,7 @@ pub(crate) fn handle_conn(
                 {
                     // Close on any violation: after a bad blob header the byte stream cannot be
                     // resynchronised, so continuing would misread the payload as requests.
-                    match read_xfer_blob(&mut reader, &blob_stream, peer_xfer_bin, len, &payload) {
+                    match read_xfer_blob(&mut reader, &blob_stream, len, &payload) {
                         Ok(blob) => {
                             // Reading the blob cleared the idle timeout.
                             if route.is_some() {
@@ -268,6 +251,7 @@ pub(crate) fn handle_conn(
                                 &tx,
                                 &origin_host,
                                 &project_root,
+                                project_name.as_deref(),
                                 req_id,
                                 &payload,
                                 Some(blob),
@@ -279,26 +263,6 @@ pub(crate) fn handle_conn(
                             break;
                         }
                     }
-                    continue;
-                }
-                if relay_only
-                    && !matches!(
-                        req,
-                        Request::Hello { .. }
-                            | Request::BusRelay { .. }
-                            | Request::RelayPing { .. }
-                            | Request::XferRelay { .. }
-                            | Request::XHostSpawnRelay { .. }
-                            | Request::XHostFetchRelay { .. }
-                            | Request::XHostKillRelay { .. }
-                            | Request::XHostPairRelay { .. }
-                    )
-                {
-                    // The peer's host name is unknown before a relay frame arrives.
-                    let mut entry = crate::xhost::audit_entry("relay_gate", "rejected", "", "", "");
-                    entry.reason = Some("relay_only".into());
-                    shared.audit(entry);
-                    let _ = tx.send(Frame::error(tr!("跨主機轉送連線僅允許轉送訊息")));
                     continue;
                 }
                 let _english =
@@ -348,14 +312,10 @@ impl Drop for PairingGuard<'_> {
 fn read_xfer_blob(
     reader: &mut BufReader<ConnStream>,
     stream: &ConnStream,
-    negotiated: bool,
     len: u32,
     payload: &str,
 ) -> Result<Vec<u8>, String> {
     use crate::xfer_codec::{read_blob, verify_blob, BLOB_READ_TIMEOUT, MAX_BLOB_LEN};
-    if !negotiated {
-        return Err("binary frames were not negotiated".into());
-    }
     let len = usize::try_from(len).map_err(|e| e.to_string())?;
     if len > MAX_BLOB_LEN {
         return Err(format!("blob length {len} exceeds limit {MAX_BLOB_LEN}"));

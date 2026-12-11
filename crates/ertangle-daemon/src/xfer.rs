@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{CrossHostCfg, RemoteHostCfg};
 use crate::xfer_codec::{
-    chunk_count, codec, codec_for, expected_chunk_len, sha256_hex, Encoded, StreamHash, WireMsg,
+    chunk_count, decode, encode, expected_chunk_len, sha256_hex, Encoded, StreamHash, WireMsg,
     CHUNK_SIZE,
 };
 use crate::xhost::{audit_entry, clip_reason};
@@ -166,9 +166,6 @@ pub(crate) fn recv_step(
         reply,
         progress: None,
     };
-    if let Err(e) = cfg.check_receive(project_root) {
-        return plain(rejected(e.to_string(), false));
-    }
     let root = staging_root(cfg);
     if let Err(e) = fs::create_dir_all(&root) {
         return plain(rejected(
@@ -256,11 +253,7 @@ fn recv_audit(
     match reply {
         WireMsg::Rejected { reason, .. } => {
             let mut e = mk("xfer_recv_fail", "rejected");
-            e.reason = Some(if cfg.check_receive(project_root).is_err() {
-                "allowlist".to_string()
-            } else {
-                clip_reason(reason)
-            });
+            e.reason = Some(clip_reason(reason));
             if let Some((id, size, sha, branch)) = info.begin {
                 e.id = Some(id);
                 e.size = Some(size);
@@ -472,7 +465,8 @@ pub(crate) enum SendStatus {
 #[derive(Debug, Clone)]
 pub(crate) struct SendState {
     pub(crate) host: String,
-    pub(crate) remote_root: String,
+    /// Name of the project on the receiving host, which resolves it.
+    pub(crate) project: String,
     pub(crate) branch: String,
     pub(crate) bundle: PathBuf,
     pub(crate) size: u64,
@@ -587,31 +581,28 @@ impl Shared {
         host: &str,
         remote: &RemoteHostCfg,
         origin_host: &str,
-        project_root: &str,
+        project: &str,
         msg: &WireMsg,
     ) -> Result<WireMsg, String> {
         let conn = self.host_link(host, remote);
-        #[cfg(test)]
-        let binary = conn.peer_binary() && !lock(&self.xhost).xfer_force_json;
-        #[cfg(not(test))]
-        let binary = conn.peer_binary();
-        let Encoded { payload, blob } = codec_for(binary).encode(msg)?;
+        let Encoded { payload, blob } = encode(msg)?;
         let blob_len = match &blob {
             Some(b) => Some(u32::try_from(b.len()).map_err(|_| tr!("區塊過大"))?),
             None => None,
         };
-        let (origin_host, project_root) = (origin_host.to_string(), project_root.to_string());
+        let (origin_host, project) = (origin_host.to_string(), project.to_string());
         let ack = conn.request_ack_blob(
             move |req_id| Request::XferRelay {
                 origin_host,
-                project_root,
+                project_root: String::new(),
+                project_name: Some(project),
                 req_id,
                 payload,
                 blob_len,
             },
             blob,
         )?;
-        codec().decode(&ack.ok_or_else(|| tr!("對端未回傳內容"))?, None)
+        decode(&ack.ok_or_else(|| tr!("對端未回傳內容"))?, None)
     }
 
     /// Local entry point: bundle `branch` of the local project and start sending it to
@@ -635,11 +626,8 @@ impl Shared {
         let local_root = self
             .local_project_root(project)
             .ok_or_else(|| tr!("找不到本機專案「{p}」", p = project))?;
-        let remote_root = cfg
-            .cross_host
-            .remote_path(&local_root, host)
-            .map_err(|e| e.to_string())?
-            .to_string();
+        // The receiving host resolves the project by name.
+        let remote_root = crate::xhost::basename(&local_root).to_string();
         let origin = cfg.cross_host.local_host_name();
         let refuse = |code: &str, msg: String| -> String {
             let mut e = audit_entry("xfer_start", "rejected", host, &local_root, branch);
@@ -696,7 +684,7 @@ impl Shared {
             id.clone(),
             SendState {
                 host: host.to_string(),
-                remote_root,
+                project: remote_root,
                 branch: branch.to_string(),
                 bundle,
                 size,
@@ -729,7 +717,7 @@ impl Shared {
             }
             st.status = SendStatus::Running;
             st.attempts = 0;
-            let mut e = audit_entry("xfer_resume", "ok", &st.host, &st.remote_root, &st.branch);
+            let mut e = audit_entry("xfer_resume", "ok", &st.host, &st.project, &st.branch);
             e.size = Some(st.size);
             e.sha256 = Some(st.sha256.clone());
             e.id = Some(id.to_string());
@@ -793,7 +781,7 @@ impl Shared {
             if outcome.is_ok() {
                 let _ = fs::remove_file(&st.bundle); // best-effort; the receiver has everything
             }
-            let mut e = audit_entry("xfer_complete", "ok", &st.host, &st.remote_root, &st.branch);
+            let mut e = audit_entry("xfer_complete", "ok", &st.host, &st.project, &st.branch);
             e.size = Some(st.size);
             e.sha256 = Some(st.sha256.clone());
             e.id = Some(id.to_string());
@@ -856,7 +844,7 @@ impl Shared {
             .ok_or_else(|| Attempt::Fatal(tr!("未登記的主機：「{h}」", h = st.host)))?;
         let origin = cfg.cross_host.local_host_name();
         let rq = |m: &WireMsg| {
-            self.xfer_request(&st.host, remote, &origin, &st.remote_root, m)
+            self.xfer_request(&st.host, remote, &origin, &st.project, m)
                 .map_err(Attempt::Retry)
         };
         let refused = |reason: String, retry: bool| {
@@ -953,6 +941,7 @@ impl Shared {
         reply: &ClientTx,
         origin_host: &str,
         project_root: &str,
+        project_name: Option<&str>,
         req_id: String,
         payload: &str,
         blob: Option<Vec<u8>>,
@@ -981,18 +970,33 @@ impl Shared {
                     progress: None,
                 }
             }
-            Ok(_) => match codec().decode(payload, blob) {
-                Ok(msg) => {
+            Ok(_) => match crate::xhost::resolve_peer_project_no_ask(
+                self,
+                project_root,
+                project_name,
+            )
+            .and_then(|(root, _)| {
+                decode(payload, blob)
+                    .map(|msg| (root, msg))
+                    .map_err(|e| ("bad_message", e))
+            }) {
+                Ok((project_root, msg)) => {
                     let pre = recv_audit_prefix(&msg);
                     let _serial = lock(&guard);
                     let out = recv_step(&cfg.cross_host, project_root, msg, SystemTime::now());
                     audit = recv_audit(&cfg.cross_host, origin_host, project_root, pre, &out.reply);
                     out
                 }
-                Err(e) => RecvOutcome {
-                    reply: rejected(e, false),
-                    progress: None,
-                },
+                Err((code, e)) => {
+                    let mut entry =
+                        audit_entry("xfer_recv_fail", "rejected", origin_host, project_root, "");
+                    entry.reason = Some(code.to_string());
+                    audit = Some(entry);
+                    RecvOutcome {
+                        reply: rejected(e, false),
+                        progress: None,
+                    }
+                }
             },
         };
         if let Some(e) = audit {
@@ -1001,7 +1005,7 @@ impl Shared {
         if let Some(text) = outcome.progress {
             self.xfer_broadcast(text);
         }
-        let ack = match codec().encode(&outcome.reply) {
+        let ack = match encode(&outcome.reply) {
             Ok(e) => Frame::relay_ack(req_id, true, Some(e.payload)),
             Err(e) => Frame::relay_ack(req_id, false, Some(e)),
         };

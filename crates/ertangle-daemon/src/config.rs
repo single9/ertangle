@@ -430,30 +430,17 @@ pub fn builtin_playbooks() -> BTreeMap<String, PlaybookConfig> {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct CrossHostPeerCfg {
-    /// Inline token presented by this peer when relaying to this daemon.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token: Option<String>,
-    /// Path to a file containing this peer's token (permissions 0600 or 0400).
+    /// Path to the file holding the pairing token (permissions 0600 or 0400); the PSK of this
+    /// peer's `Noise_IKpsk2` handshake.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_file: Option<String>,
-    /// Environment variable holding this peer's token.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token_env: Option<String>,
     /// When `true`, this peer is revoked and all connections/relays from it are rejected.
     #[serde(default)]
     pub revoked: bool,
-    /// When `true`, this peer's token grants the same access as the shared token instead of
-    /// relay-only access (T164). Peers saved before T164 stay relay-only.
-    #[serde(default)]
-    pub full_control: bool,
-    /// When `true`, this peer is paired and may spawn without the pairing prompt (T165).
-    #[serde(default)]
-    pub trusted: bool,
     /// Pairing time in milliseconds since the epoch (T165).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paired_at: Option<u64>,
-    /// How the entry was created ([`PEER_SOURCE_PAIRING`] / [`PEER_SOURCE_MIGRATED`]); `None`
-    /// for hand-written entries (T165).
+    /// How the entry was created ([`PEER_SOURCE_PAIRING`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// The peer's pinned Noise static key (base64), used to recognise it on IKpsk2 (T163).
@@ -466,22 +453,11 @@ pub struct CrossHostPeerCfg {
 
 /// [`CrossHostPeerCfg::source`] of an entry created by pairing.
 pub const PEER_SOURCE_PAIRING: &str = "pairing";
-/// [`CrossHostPeerCfg::source`] of an entry migrated from the trusted-hosts file.
-pub const PEER_SOURCE_MIGRATED: &str = "migrated";
 
 impl CrossHostPeerCfg {
-    /// Whether the entry names its own key, as opposed to relying on the shared token.
-    pub fn has_token(&self) -> bool {
-        self.token.is_some() || self.token_file.is_some() || self.token_env.is_some()
-    }
-
-    /// Resolves this peer's expected token: `token_env` > `token_file` > inline `token`.
+    /// Reads the pairing token from `token_file`.
     pub fn resolve_token(&self) -> Option<String> {
-        resolve_token_fields(
-            self.token_env.as_deref(),
-            self.token_file.as_deref(),
-            self.token.as_deref(),
-        )
+        resolve_token_fields(None, self.token_file.as_deref(), None)
     }
 }
 
@@ -492,22 +468,12 @@ impl CrossHostPeerCfg {
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct CrossHostCfg {
-    /// Where a project requested by a cross-host spawn is cloned (default `~/ertangle-projects`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clone_dir: Option<String>,
-    /// Whether paired hosts may start scratch sessions without asking (default false).
-    pub allow_scratch: bool,
     /// Most scratch sessions running at once (default 4).
     pub scratch_max_sessions: Option<usize>,
     /// Disk space all scratch directories may use, in MB (default 2048).
     pub scratch_max_mb: Option<u64>,
     /// Hours an ended scratch session is kept before it is purged (default 24).
     pub scratch_ttl_hours: Option<u64>,
-    /// Receive side: project roots that remote daemons may address. Empty = deny all.
-    pub allow_projects: Vec<String>,
-    /// Send side: local project (root path or basename) -> `{ host name -> project path on that
-    /// host }`. Host names must be registered in `[remotes]`. Never inferred automatically.
-    pub project_map: BTreeMap<String, BTreeMap<String, String>>,
     /// This daemon's own name as seen by peers (T152); falls back to the machine host name.
     pub host_name: Option<String>,
     /// Maximum hop count of a relayed message before it is dropped as a loop (default 4).
@@ -524,28 +490,16 @@ pub struct CrossHostCfg {
     pub xfer_retry_attempts: Option<u32>,
     /// Hours without progress before staged data is purged (default 24).
     pub staging_ttl_hours: Option<u64>,
-    /// Per-source-host relay tokens and revocation (`[cross_host.peers.<host>]`, T157).
-    /// When empty, all peers fall back to the daemon's shared auth token.
+    /// Paired hosts (`[cross_host.peers.<host>]`, T157).
     pub peers: BTreeMap<String, CrossHostPeerCfg>,
-    /// Receive side: whether remote hosts may spawn workers on allowlisted projects (default false, T154).
-    pub allow_spawn: bool,
-    /// Receive side: maximum permission policy for remotely spawned workers (default `auto`; `bypass` is never allowed, T154).
-    pub max_spawn_permission: Option<PermissionPolicy>,
     /// Receive side: whether unauthenticated remote connections may start PAKE pairing
     /// (default true; only reachable while a listen address is open, T162).
     pub allow_unauthenticated_pairing: Option<bool>,
-    /// Receive side: whether a successful pairing grants the peer full control (default true,
-    /// T164). Legacy plaintext connections expose the token; see `[remote].require_encryption`.
-    pub pair_full_control: Option<bool>,
 }
 
 impl CrossHostCfg {
     pub fn allow_unauthenticated_pairing(&self) -> bool {
         self.allow_unauthenticated_pairing.unwrap_or(true)
-    }
-
-    pub fn pair_full_control(&self) -> bool {
-        self.pair_full_control.unwrap_or(true)
     }
 
     pub const DEFAULT_MAX_TRANSFER_BYTES: u64 = 500 * 1024 * 1024;
@@ -594,12 +548,8 @@ impl CrossHostCfg {
             .unwrap_or(Self::DEFAULT_STAGING_TTL_HOURS)
     }
 
-    /// Maximum permission policy allowed for cross-host spawned workers (capped at `Auto`, never `Bypass`).
-    pub fn effective_max_spawn_permission(&self) -> PermissionPolicy {
-        self.max_spawn_permission
-            .unwrap_or(PermissionPolicy::Auto)
-            .min_policy(PermissionPolicy::Auto)
-    }
+    /// Permission policy ceiling of remotely spawned workers; `bypass` is never allowed.
+    pub const MAX_SPAWN_PERMISSION: PermissionPolicy = PermissionPolicy::Auto;
 
     pub const DEFAULT_MAX_HOPS: u32 = 4;
     pub const DEFAULT_RATE_LIMIT_PER_MIN: u32 = 30;
@@ -740,24 +690,6 @@ impl RemoteHostCfg {
     }
 }
 
-/// Transport security for remote connections (`[remote]`, T163). Global config only.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct RemoteSecurityCfg {
-    /// Refuse plaintext connections, both inbound and outbound. Pairing stays possible: it is a
-    /// PAKE and runs before either side holds a key. Default `true`; set `false` only to talk to
-    /// daemons older than T163, which then receive the token in plaintext.
-    pub require_encryption: bool,
-}
-
-impl Default for RemoteSecurityCfg {
-    fn default() -> Self {
-        Self {
-            require_encryption: true,
-        }
-    }
-}
-
 /// Remote TCP listener configuration (`[listen]`).
 /// Loaded from global config only for security; repo config overrides are not accepted.
 /// The `ertangle daemon --listen/--token-file/--insecure-listen-public` flags take precedence.
@@ -837,7 +769,6 @@ pub fn validate_remote_entry(name: &str, addr: &str) -> Result<(), String> {
 }
 
 fn insert_pairing_record(peer: &mut toml::Table, source: &str, paired_at: Option<u64>) {
-    peer.insert("trusted".to_string(), toml::Value::Boolean(true));
     peer.insert(
         "source".to_string(),
         toml::Value::String(source.to_string()),
@@ -1235,8 +1166,6 @@ pub struct Config {
     pub power: PowerCfg,
     /// Remote TCP listener (`[listen]`); loaded from global config only for security.
     pub listen: ListenCfg,
-    /// Transport security (`[remote]`); loaded from global config only.
-    pub remote: RemoteSecurityCfg,
     /// Remote host list; loaded from global config only for security, repo overrides not accepted.
     pub remotes: BTreeMap<String, RemoteHostCfg>,
     /// Cross-host project mapping and receive allowlist (`[cross_host]`); global config only
@@ -1853,26 +1782,19 @@ impl Config {
 
     /// Records a successful pairing in `[cross_host.peers.<host>]`: points it at `token_file`
     /// (dropping any other token source so the paired key is the one in effect, T162), applies
-    /// the `full_control` grant and clears any earlier revocation (T164).
+    /// and clears any earlier revocation.
     pub fn set_cross_host_peer_paired(
         path: &Path,
         host: &str,
         token_file: &str,
-        full_control: bool,
         public_key: Option<&str>,
     ) -> anyhow::Result<()> {
         Config::edit_cross_host_peer(path, host, |peer| {
-            peer.remove("token");
-            peer.remove("token_env");
             peer.insert(
                 "token_file".to_string(),
                 toml::Value::String(token_file.to_string()),
             );
             peer.insert("revoked".to_string(), toml::Value::Boolean(false));
-            peer.insert(
-                "full_control".to_string(),
-                toml::Value::Boolean(full_control),
-            );
             // A new pairing replaces the key; an older peer that sends none unpins it.
             match public_key {
                 Some(key) => peer.insert(
@@ -1900,7 +1822,7 @@ impl Config {
     }
 
     /// Renames the alias of a host in one write: its `[cross_host.peers]` entry, the
-    /// `[remotes.<remote>]` entry if given, `project_map` host keys and paired token files.
+    /// `[remotes.<remote>]` entry if given and paired token files.
     pub fn rename_host(
         path: &Path,
         old: &str,
@@ -1944,18 +1866,6 @@ impl Config {
         {
             let file = [format!("peer-{old}.token"), format!("peer-{new}.token")];
             move_entry(cross.get_mut("peers"), old, file);
-            if let Some(map) = cross
-                .get_mut("project_map")
-                .and_then(toml::Value::as_table_mut)
-            {
-                for (_, hosts) in map.iter_mut() {
-                    if let Some(hosts) = hosts.as_table_mut() {
-                        if let Some(path) = hosts.remove(old) {
-                            hosts.insert(new.to_string(), path);
-                        }
-                    }
-                }
-            }
         }
         for (from, to) in moved_files {
             if from != to && from.exists() {
@@ -1963,69 +1873,6 @@ impl Config {
             }
         }
         write_toml_atomic(path, &root)
-    }
-
-    /// Pins the static key of `[cross_host.peers.<host>]` (T163).
-    pub fn set_cross_host_peer_public_key(
-        path: &Path,
-        host: &str,
-        public_key: &str,
-    ) -> anyhow::Result<()> {
-        Config::edit_cross_host_peer(path, host, |peer| {
-            peer.insert(
-                "public_key".to_string(),
-                toml::Value::String(public_key.to_string()),
-            );
-        })
-    }
-
-    /// Pins the static key of an existing `[remotes.<name>]`; returns whether it existed (T163).
-    pub fn set_remote_public_key(
-        path: &Path,
-        name: &str,
-        public_key: &str,
-    ) -> anyhow::Result<bool> {
-        let mut found = false;
-        Config::edit_remotes_table(path, |remotes| {
-            if let Some(entry) = remotes.get_mut(name).and_then(toml::Value::as_table_mut) {
-                entry.insert(
-                    "public_key".to_string(),
-                    toml::Value::String(public_key.to_string()),
-                );
-                found = true;
-            }
-        })?;
-        Ok(found)
-    }
-
-    /// Writes `[remote].require_encryption` (T163).
-    pub fn set_require_encryption(path: &Path, enabled: bool) -> anyhow::Result<()> {
-        Config::edit_toml_table(path, "remote", |t| {
-            t.insert(
-                "require_encryption".to_string(),
-                toml::Value::Boolean(enabled),
-            );
-        })
-    }
-
-    /// Marks `[cross_host.peers.<host>]` as trusted, creating the entry when missing (T165).
-    /// `source` and `paired_at` describe how that happened; `None` keeps the recorded time.
-    pub fn set_cross_host_peer_trusted(
-        path: &Path,
-        host: &str,
-        source: &str,
-        paired_at: Option<u64>,
-    ) -> anyhow::Result<()> {
-        Config::edit_cross_host_peer(path, host, |peer| {
-            insert_pairing_record(peer, source, paired_at);
-        })
-    }
-
-    /// Clears the trusted mark of an existing peer (T165).
-    pub fn clear_cross_host_peer_trusted(path: &Path, host: &str) -> anyhow::Result<()> {
-        Config::edit_cross_host_peer(path, host, |peer| {
-            peer.insert("trusted".to_string(), toml::Value::Boolean(false));
-        })
     }
 
     /// Deletes `[cross_host.peers.<host>]` (T165).
@@ -2066,104 +1913,6 @@ impl Config {
             anyhow::bail!("{}", tr!("`{t}` 不是表格", t = "cross_host.peers"));
         }
         Ok(())
-    }
-
-    /// Sets `[cross_host].pair_full_control` in the config at `path`.
-    pub fn set_cross_host_pair_full_control(path: &Path, enabled: bool) -> anyhow::Result<()> {
-        Config::edit_cross_host_table(path, |t| {
-            t.insert(
-                "pair_full_control".to_string(),
-                toml::Value::Boolean(enabled),
-            );
-        })
-    }
-
-    /// Sets `full_control` on `[cross_host.peers.<host>]` in `path`; returns whether the peer
-    /// existed.
-    pub fn set_cross_host_peer_full_control(
-        path: &Path,
-        host: &str,
-        full_control: bool,
-    ) -> anyhow::Result<bool> {
-        let exists = Config::load_file(path).cross_host.peers.contains_key(host);
-        if !exists {
-            return Ok(false);
-        }
-        let mut written = false;
-        Config::edit_cross_host_table(path, |t| {
-            if let Some(peer) = t
-                .get_mut("peers")
-                .and_then(toml::Value::as_table_mut)
-                .and_then(|peers| peers.get_mut(host))
-                .and_then(toml::Value::as_table_mut)
-            {
-                peer.insert(
-                    "full_control".to_string(),
-                    toml::Value::Boolean(full_control),
-                );
-                written = true;
-            }
-        })?;
-        Ok(written)
-    }
-
-    /// Sets `[cross_host].allow_scratch` in the config at `path`.
-    pub fn set_cross_host_allow_scratch(path: &Path, enabled: bool) -> anyhow::Result<()> {
-        Config::edit_cross_host_table(path, |t| {
-            t.insert("allow_scratch".to_string(), toml::Value::Boolean(enabled));
-        })
-    }
-
-    /// Sets `[cross_host].allow_spawn` in the config at `path`.
-    pub fn set_cross_host_allow_spawn(path: &Path, enabled: bool) -> anyhow::Result<()> {
-        Config::edit_cross_host_table(path, |t| {
-            t.insert("allow_spawn".to_string(), toml::Value::Boolean(enabled));
-        })
-    }
-
-    /// Adds `project` to `[cross_host].allow_projects` in the config at `path` (no duplicates).
-    pub fn cross_host_allow_project(path: &Path, project: &str) -> anyhow::Result<()> {
-        let project = project.trim().to_string();
-        if project.is_empty() {
-            anyhow::bail!("{}", tr!("專案路徑不可為空"));
-        }
-        Config::edit_cross_host_table(path, |t| {
-            edit_string_array(t, "allow_projects", |v| {
-                if !v
-                    .iter()
-                    .any(|p| crate::xhost::norm(p) == crate::xhost::norm(&project))
-                {
-                    v.push(project);
-                }
-            });
-        })
-    }
-
-    /// Removes `project` from `[cross_host].allow_projects` in the config at `path`.
-    pub fn cross_host_deny_project(path: &Path, project: &str) -> anyhow::Result<()> {
-        let want = crate::xhost::norm(project).to_string();
-        Config::edit_cross_host_table(path, |t| {
-            edit_string_array(t, "allow_projects", |v| {
-                v.retain(|p| crate::xhost::norm(p) != want);
-            });
-        })
-    }
-
-    /// Sets `[cross_host].max_spawn_permission` in the config at `path`. `bypass` is rejected:
-    /// remote spawns may never bypass permissions.
-    pub fn set_cross_host_max_spawn_permission(
-        path: &Path,
-        permission: PermissionPolicy,
-    ) -> anyhow::Result<()> {
-        if permission == PermissionPolicy::Bypass {
-            anyhow::bail!("{}", tr!("跨主機 spawn 不可設定 bypass 權限"));
-        }
-        Config::edit_cross_host_table(path, |t| {
-            t.insert(
-                "max_spawn_permission".to_string(),
-                toml::Value::String(permission.id().to_string()),
-            );
-        })
     }
 
     /// Read-modify-write `[<table>]` of the TOML file at `path` (atomic rename on write).

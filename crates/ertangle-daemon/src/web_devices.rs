@@ -250,9 +250,7 @@ impl WebDevices {
             .map(|d| PeerInfo {
                 host: format!("{WEB_DEVICE_PREFIX}{}", d.id),
                 name: Some(d.name.clone()),
-                full_control: true,
                 revoked: d.revoked,
-                has_token: true,
                 connected: self.conns.values().any(|c| c.device == d.id),
                 last_seen_ms: d.last_seen_ms,
                 paired_at: Some(d.created_ms),

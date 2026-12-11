@@ -36,7 +36,6 @@ pub use web_devices::PAIR_TTL_MS as WEB_PAIR_TTL_MS;
 mod xfer;
 mod xfer_codec;
 pub mod xhost;
-mod xhost_clone;
 mod xhost_mux;
 mod xhost_noise;
 pub(crate) mod xhost_pake;
@@ -743,8 +742,7 @@ impl Shared {
             return;
         }
         inner.state.log_ok = ok;
-        let mut snap = inner.state.clone();
-        snap.project_map = self.xhost_config().cross_host.project_map;
+        let snap = inner.state.clone();
         let frame = Frame::Snapshot {
             state: Box::new(snap),
         };
@@ -1209,7 +1207,6 @@ impl Shared {
     pub(crate) fn snapshot(&self) -> State {
         let mut st = lock(&self.inner).state.clone();
         st.log_ok = self.log_ok.load(Ordering::SeqCst);
-        st.project_map = self.xhost_config().cross_host.project_map;
         st
     }
 
@@ -1217,7 +1214,6 @@ impl Shared {
     pub(crate) fn state_summary(&self) -> State {
         let mut st = lock(&self.inner).state.clone_without_transcripts();
         st.log_ok = self.log_ok.load(Ordering::SeqCst);
-        st.project_map = self.xhost_config().cross_host.project_map;
         st
     }
 
@@ -1229,36 +1225,9 @@ impl Shared {
         lock(&self.auth_token).clone()
     }
 
-    /// Authenticates a `Request::Hello` token against per-host peer keys (`[cross_host.peers]`)
-    /// first, then falls back to the daemon's shared `auth_token` (T157).
+    /// Authenticates a `Request::Hello` token against the daemon's shared `auth_token`. Paired
+    /// hosts never use it: they prove their pinned key over Noise (`authenticate_noise`).
     pub(crate) fn authenticate_hello(&self, given: Option<&str>) -> AuthResult {
-        let cfg = self.xhost_config();
-        let mut matched_peer = None;
-        for (host, peer) in &cfg.cross_host.peers {
-            if let Some(expected) = peer.resolve_token() {
-                if token_matches(given, &expected) && matched_peer.is_none() {
-                    matched_peer = Some((host.clone(), peer.revoked, peer.full_control));
-                }
-            }
-        }
-        if let Some((host, revoked, full_control)) = matched_peer {
-            // A peer with a pinned static key must prove that key over IKpsk2; its token
-            // alone is not enough, even on a plaintext link when encryption is optional (T163).
-            let pinned = cfg
-                .cross_host
-                .peers
-                .get(&host)
-                .is_some_and(|p| p.public_key.is_some());
-            return if revoked {
-                AuthResult::Rejected {
-                    revoked_host: Some(host),
-                }
-            } else if pinned {
-                AuthResult::Rejected { revoked_host: None }
-            } else {
-                AuthResult::PeerToken { host, full_control }
-            };
-        }
         let shared_ok = lock(&self.auth_token)
             .as_deref()
             .is_some_and(|expected| token_matches(given, expected));
@@ -1534,9 +1503,8 @@ impl Shared {
 pub(crate) enum AuthResult {
     /// Matched the daemon's shared auth token.
     SharedToken,
-    /// Matched a non-revoked per-host peer token in `[cross_host.peers]`. Without
-    /// `full_control` (T164) the connection may only relay (T157).
-    PeerToken { host: String, full_control: bool },
+    /// A paired, non-revoked host that proved its pinned key over `Noise_IKpsk2`.
+    Peer { host: String },
     /// Authentication failed; `revoked_host` is `Some` when the token belonged to a revoked peer.
     Rejected { revoked_host: Option<String> },
 }

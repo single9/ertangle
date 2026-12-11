@@ -171,11 +171,6 @@ impl HostLink {
         }
     }
 
-    /// The reverse direction carries lines only, so it never takes binary chunks.
-    pub(crate) fn peer_binary(&self) -> bool {
-        matches!(self, Self::Pooled(c) if c.peer_binary())
-    }
-
     pub(crate) fn request_ack_blob(
         &self,
         make: impl FnOnce(String) -> Request,
@@ -204,7 +199,7 @@ impl Shared {
     pub(crate) fn host_link(self: &Arc<Self>, host: &str, remote: &RemoteHostCfg) -> HostLink {
         let pooled = lock(&self.xhost).pool.get(host).cloned();
         let up = pooled
-            .filter(|c| c.is_up() && c.same_target(&remote.addr, &self.link_auth(host, remote)));
+            .filter(|c| c.is_up() && c.same_target(&remote.addr, &self.link_auth(remote)));
         if let Some(c) = up {
             return HostLink::Pooled(c);
         }
@@ -249,7 +244,6 @@ impl Shared {
             | Request::XHostSpawnRelay { req_id, .. }
             | Request::XHostFetchRelay { req_id, .. }
             | Request::XHostKillRelay { req_id, .. }
-            | Request::XHostPairRelay { req_id, .. }
             | Request::RelayPing { req_id } => Some(req_id.clone()),
             _ => None,
         };

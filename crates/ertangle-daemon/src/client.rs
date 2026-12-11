@@ -85,43 +85,20 @@ impl Write for ConnStream {
 // Dialing (T163)
 // ---------------------------------------------------------------------------
 
-/// How an outgoing connection ended up being protected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Transport {
-    Noise(Pattern),
-    /// No token to derive a key from.
-    Plaintext,
-    /// The remote does not speak Noise and `require_encryption` is off.
-    Fallback,
-}
-
 pub(crate) struct Dialed {
     pub(crate) stream: ConnStream,
-    pub(crate) transport: Transport,
+    pub(crate) pattern: Pattern,
 }
 
-/// Opens a connection to a remote daemon: IKpsk2 when its key and a token are known, otherwise
-/// NNpsk0 with the token. Plaintext is used only for a peer that answers like a daemon without
-/// Noise, never for one with a pinned key, and never when encryption is required.
+/// Opens an encrypted connection to a remote daemon: IKpsk2 when its key is pinned, otherwise
+/// NNpsk0 with the token. There is no plaintext fallback.
 pub(crate) fn dial(
     connect: impl Fn() -> std::result::Result<TcpStream, String>,
     token: Option<&str>,
     pinned: Option<&[u8; 32]>,
     local_key: Option<&StaticKey>,
-    require_encryption: bool,
 ) -> std::result::Result<Dialed, String> {
-    let plaintext = |transport| {
-        Ok(Dialed {
-            stream: ConnStream::Tcp(connect()?),
-            transport,
-        })
-    };
-    let Some(token) = token else {
-        if require_encryption || pinned.is_some() {
-            return Err(tr!("加密連線需要 token，請先設定或配對"));
-        }
-        return plaintext(Transport::Plaintext);
-    };
+    let token = token.ok_or_else(|| tr!("加密連線需要 token，請先設定或配對"))?;
     let psk = derive_psk(token).map_err(|e| e.to_string())?;
     let tcp = connect()?;
     let (handshake, pattern) = match pinned {
@@ -134,47 +111,12 @@ pub(crate) fn dial(
     match handshake {
         Ok(stream) => Ok(Dialed {
             stream: ConnStream::Noise(stream),
-            transport: Transport::Noise(pattern),
+            pattern,
         }),
-        Err(HandshakeError::Legacy) if !require_encryption && pinned.is_none() => {
-            plaintext(Transport::Fallback)
-        }
         Err(HandshakeError::Legacy) => Err(tr!("對端不支援加密連線，本機拒絕以明文傳送")),
         Err(e) => Err(tr!("加密交握失敗：{e}", e = e)),
     }
 }
-
-/// Offers this host's static key on a token-authenticated Noise connection and returns the
-/// peer's, or `None` when the peer does not treat us as a paired host (T163).
-pub(crate) fn exchange_keys(stream: &ConnStream, own: &str) -> Result<Option<String>> {
-    let mut writer = stream.try_clone()?;
-    send_request(
-        &mut writer,
-        &Request::XHostKeyExchange {
-            public_key: own.to_string(),
-        },
-    )?;
-    stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
-    let mut line = String::new();
-    // The daemon sends nothing else yet, so this reader cannot swallow a later frame.
-    let read = crate::server::read_line_capped(
-        &mut BufReader::new(stream.try_clone()?),
-        &mut line,
-        MAX_KEY_REPLY,
-    );
-    stream.set_read_timeout(None)?;
-    if read? == 0 {
-        bail!("{}", tr!("daemon 已關閉連線"));
-    }
-    Ok(match decode_line(line.trim())? {
-        Frame::XHostKeyExchange { public_key } => {
-            public_key.filter(|k| crate::noise::decode_public_key(k).is_some())
-        }
-        _ => None,
-    })
-}
-
-const MAX_KEY_REPLY: usize = 4096;
 
 /// Request field set by [`Client::send_for_agent`].
 const FOR_AGENT: &str = "for_agent";
@@ -235,8 +177,8 @@ impl Client {
         Self::connect_remote(None, addr.trim(), token)
     }
 
-    /// Connects to a remote daemon, encrypting when possible (T163). `name` is its
-    /// `[remotes.<name>]` entry, whose pinned key selects IKpsk2 and receives a learned key.
+    /// Connects to a remote daemon over Noise (T163). `name` is its `[remotes.<name>]` entry,
+    /// whose pinned key selects IKpsk2.
     pub fn connect_remote(name: Option<&str>, addr: &str, token: Option<String>) -> Result<Client> {
         let config_path = config_dir().join("config.toml");
         let config = crate::config::Config::load_file(&config_path);
@@ -245,44 +187,21 @@ impl Client {
             .and_then(|r| r.public_key.as_deref())
             .and_then(crate::noise::decode_public_key);
         // Only touched when needed, so a plain token connection creates no key file.
-        let load_key = || crate::noise::StaticKey::load_or_create(&noise_key_path());
-        let local_key = pinned.map(|_| load_key()).transpose()?;
+        let local_key = pinned
+            .map(|_| crate::noise::StaticKey::load_or_create(&noise_key_path()))
+            .transpose()?;
         let dialed = dial(
             || TcpStream::connect(addr).map_err(|e| e.to_string()),
             token.as_deref(),
             pinned.as_ref(),
             local_key.as_ref(),
-            config.remote.require_encryption,
         )
         .map_err(|e| {
             anyhow::anyhow!(tr!("無法連線遠端 daemon ({addr}): {e}", addr = addr, e = e))
         })?;
-        if dialed.transport == Transport::Fallback {
-            tracing::warn!(%addr, "remote does not speak Noise; using plaintext");
-        }
         let mut client = Self::over(dialed.stream)?;
-        match dialed.transport {
-            Transport::Noise(pattern) => {
-                client.send(&auth_hello(None))?;
-                if pattern == crate::noise::Pattern::NnPsk0 && pinned.is_none() {
-                    if let Some(name) = name.filter(|n| config.remotes.contains_key(*n)) {
-                        let key = load_key()?;
-                        if let Some(theirs) = exchange_keys(&client.stream, &key.public_base64())? {
-                            crate::config::Config::set_remote_public_key(
-                                &config_path,
-                                name,
-                                &theirs,
-                            )?;
-                        }
-                    }
-                }
-            }
-            Transport::Plaintext | Transport::Fallback => {
-                if let Some(token) = token {
-                    client.send(&auth_hello(Some(token)))?;
-                }
-            }
-        }
+        // The handshake already proved the token.
+        client.send(&auth_hello(None))?;
         Ok(client)
     }
 

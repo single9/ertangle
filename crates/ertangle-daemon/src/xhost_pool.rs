@@ -6,7 +6,7 @@
 //! messages, ask replies and later transfer chunks share the connection. An offline host fails
 //! immediately (no queue); a disconnect fails every in-flight request at once.
 
-use crate::client::{dial, exchange_keys, ConnStream, Transport};
+use crate::client::{dial, ConnStream};
 use crate::noise::{decode_public_key, Pattern, StaticKey};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -75,18 +75,7 @@ struct Link {
     connects: u64,
     /// Acks whose request id matched nothing in flight.
     mismatched: u64,
-    /// The peer's acks advertised `xfer-bin` on this connection (T156); reset on reconnect.
-    peer_binary: bool,
 }
-
-/// Something the link learned that the daemon should record.
-pub(crate) enum LinkEvent {
-    PlaintextFallback,
-    /// The remote's static key, to be pinned.
-    KeyLearned(String),
-}
-
-pub(crate) type OnLinkEvent = Arc<dyn Fn(LinkEvent) + Send + Sync>;
 
 /// Credentials of one host link. Not `Debug`: it holds the token.
 #[derive(Default)]
@@ -94,18 +83,8 @@ pub(crate) struct LinkAuth {
     pub(crate) token: Option<String>,
     pub(crate) remote_key: Mutex<Option<[u8; 32]>>,
     pub(crate) local_key: Option<Arc<StaticKey>>,
-    pub(crate) require_encryption: bool,
-    pub(crate) on_event: Option<OnLinkEvent>,
     /// Set when the host may send requests back over this connection (needs a pinned key).
     pub(crate) on_request: Option<ReverseHandler>,
-}
-
-impl LinkAuth {
-    fn notify(&self, event: LinkEvent) {
-        if let Some(f) = &self.on_event {
-            f(event);
-        }
-    }
 }
 
 impl From<Option<String>> for LinkAuth {
@@ -162,7 +141,6 @@ impl HostConn {
                 closed: false,
                 connects: 0,
                 mismatched: 0,
-                peer_binary: false,
             }),
             cv: Condvar::new(),
             writer: Mutex::new(None),
@@ -239,11 +217,6 @@ impl HostConn {
         make: impl FnOnce(String) -> Request,
     ) -> Verdict {
         self.request_ack_blob_timeout(timeout, make, None)
-    }
-
-    /// Whether the peer advertised binary chunk frames (known after its first ack).
-    pub(crate) fn peer_binary(&self) -> bool {
-        lock(&self.inner.link).peer_binary
     }
 
     /// Like [`Self::request_ack`], writing `blob` raw right after the request line (the request
@@ -415,19 +388,17 @@ impl Inner {
             auth.token.as_deref(),
             pinned.as_ref(),
             auth.local_key.as_deref(),
-            auth.require_encryption,
         )?;
         let mut writer = dialed.stream;
         // Best effort; a stuck write is caught by request timeouts.
         let _ = writer.set_write_timeout(Some(self.timing.io));
         let reader = writer.try_clone().map_err(|e| e.to_string())?;
-        let encrypted = matches!(dialed.transport, Transport::Noise(_));
         // Only a handshake that proved the host's own key says who its requests come from.
         let reverse = auth
             .on_request
             .clone()
-            .filter(|_| dialed.transport == Transport::Noise(Pattern::IkPsk2));
-        let mut caps = vec![ertangle_protocol::CAP_XFER_BIN.to_string()];
+            .filter(|_| dialed.pattern == Pattern::IkPsk2);
+        let mut caps = Vec::new();
         if reverse.is_some() {
             caps.push(ertangle_protocol::CAP_REVERSE.to_string());
         }
@@ -435,7 +406,7 @@ impl Inner {
             client: RELAY_CLIENT.into(),
             since: None,
             // The handshake already proved the token.
-            token: auth.token.clone().filter(|_| !encrypted),
+            token: None,
             epoch: None,
             caps,
         };
@@ -444,28 +415,12 @@ impl Inner {
             .write_all(line.as_bytes())
             .and_then(|()| writer.flush())
             .map_err(|e| e.to_string())?;
-        if dialed.transport == Transport::Fallback {
-            auth.notify(LinkEvent::PlaintextFallback);
-        }
-        if dialed.transport == Transport::Noise(Pattern::NnPsk0) && pinned.is_none() {
-            if let Some(key) = auth.local_key.as_deref() {
-                let theirs =
-                    exchange_keys(&writer, &key.public_base64()).map_err(|e| e.to_string())?;
-                if let Some((theirs, raw)) =
-                    theirs.and_then(|t| decode_public_key(&t).map(|raw| (t, raw)))
-                {
-                    *lock(&auth.remote_key) = Some(raw);
-                    auth.notify(LinkEvent::KeyLearned(theirs));
-                }
-            }
-        }
         let generation = {
             let mut link = lock(&self.link);
             if link.closed {
                 return Err("closed".into());
             }
             link.phase = Phase::Up;
-            link.peer_binary = false; // learned again from the first ack
             link.connects = link.connects.saturating_add(1);
             link.connects
         };
@@ -590,10 +545,7 @@ impl Inner {
                 req_id,
                 ok,
                 message,
-                caps,
             }) => {
-                lock(&self.link).peer_binary =
-                    caps.iter().any(|c| c == ertangle_protocol::CAP_XFER_BIN);
                 if req_id.starts_with("hb") {
                     return Ok(()); // heartbeat answer: receiving anything already reset the timer
                 }

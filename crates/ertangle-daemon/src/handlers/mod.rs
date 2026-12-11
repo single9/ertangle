@@ -30,12 +30,8 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
                     .unwrap_or_else(|| shared.authenticate_hello(token.as_deref()));
                 match auth {
                     AuthResult::SharedToken => {}
-                    AuthResult::PeerToken { host, full_control }
-                        if full_control || client == crate::xhost::RELAY_CLIENT =>
-                    {
-                        reply.set_peer_host(&host);
-                    }
-                    AuthResult::PeerToken { .. } | AuthResult::Rejected { .. } => {
+                    AuthResult::Peer { host } => reply.set_peer_host(&host),
+                    AuthResult::Rejected { .. } => {
                         let _ = reply.send(Frame::error(tr!("遠端認證失敗：token 不符")));
                         return;
                     }
@@ -68,8 +64,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
                     });
                 }
             } else {
-                let mut snap = inner.state.clone();
-                snap.project_map = shared.xhost_config().cross_host.project_map;
+                let snap = inner.state.clone();
                 let _ = reply.send(Frame::Snapshot {
                     state: Box::new(snap),
                 });
@@ -305,6 +300,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
         Request::XferRelay {
             origin_host,
             project_root,
+            project_name,
             req_id,
             payload,
             blob_len,
@@ -318,6 +314,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
                     reply,
                     &origin_host,
                     &project_root,
+                    project_name.as_deref(),
                     req_id,
                     &payload,
                     None,
@@ -376,16 +373,6 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             req_id,
             &session,
         ),
-        Request::XHostTrust { revoke } => {
-            crate::xhost_peers::handle_xhost_trust(shared, reply, revoke)
-        }
-        Request::XHostPairRelay {
-            origin_host,
-            req_id,
-            pair_op,
-        } => {
-            crate::xhost_spawn::handle_xhost_pair_relay(shared, reply, origin_host, req_id, pair_op)
-        }
         Request::XHostPair {
             host,
             pair_id,
@@ -393,16 +380,10 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             addr,
         } => crate::xhost_spawn::handle_xhost_pair(shared, reply, host, pair_id, code, addr),
         // `server.rs` serves these on unauthenticated remote connections only.
-        // Only meaningful on a remote Noise connection, where the server loop answers it.
-        Request::XHostKeyExchange { .. } => {
-            let _ = reply.send(Frame::XHostKeyExchange { public_key: None });
-        }
         Request::PairInit { .. } | Request::PairConfirm { .. } => {
             let _ = reply.send(Frame::error(tr!("配對訊息僅限尚未認證的遠端連線")));
         }
-        Request::XHostConfig { config_op } => {
-            crate::xhost_spawn::handle_xhost_config(shared, reply, config_op)
-        }
+        Request::XHostConfig => crate::xhost_spawn::handle_xhost_config(shared, reply),
         Request::XHostPeers { peers_op } => {
             crate::xhost_peers::handle_xhost_peers(shared, reply, peers_op)
         }
