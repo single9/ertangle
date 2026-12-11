@@ -11510,10 +11510,14 @@ fn assert_nothing_written(env: &PakeEnv) {
     assert!(Config::load_file(&env.b_cfg).cross_host.peers.is_empty());
     assert!(!env.a_cfg.parent().unwrap().join("tokens").exists());
     assert!(!env.b_cfg.parent().unwrap().join("tokens").exists());
-    assert!(!crate::xhost_peers::is_host_trusted(
-        &env.b.xhost_config().cross_host,
-        "laptop"
-    ));
+}
+
+fn wrong_code(actual: &str) -> String {
+    if actual == "000000" {
+        "000001".to_string()
+    } else {
+        "000000".to_string()
+    }
 }
 
 fn last_reason(sh: &Arc<Shared>, op: &str) -> String {
@@ -11568,11 +11572,13 @@ impl RawPeer {
             pair_id,
             host_name,
             spake_msg,
+            public_key: Some(b_key),
             ..
         } = challenge
         else {
             panic!("expected PairChallenge, got {challenge:?}");
         };
+        let a_key = crate::noise::StaticKey::generate().unwrap().public_base64();
         let msg_b = b64.decode(spake_msg).unwrap();
         let (spake, mut msg_a) = spake2::Spake2::<spake2::Ed25519Group>::start_a(
             &spake2::Password::new(code.as_bytes()),
@@ -11581,16 +11587,15 @@ impl RawPeer {
         );
         let key = spake.finish(&msg_b).unwrap();
         let keys = crate::xhost_pake::derive_keys(&key, "laptop", &host_name).unwrap();
-        // A pre-T163 sender: no static keys in the transcript or the request.
+        // No listener on this side: B reaches it over the connection it dials.
         let mut tag = crate::xhost_pake::confirm_tag(
             &keys.confirm_a,
             crate::xhost_pake::Transcript {
                 pair_id: &pair_id,
                 msg_a: &msg_a,
                 msg_b: &msg_b,
-                static_keys: None,
-                reverse: None,
-                granted: None,
+                static_keys: (&a_key, &b_key),
+                reverse: "",
             },
         )
         .unwrap();
@@ -11599,10 +11604,9 @@ impl RawPeer {
             pair_id,
             spake_msg: b64.encode(msg_a),
             confirm_tag: tag,
-            public_key: None,
+            public_key: Some(a_key),
             listen_addr: None,
-            allow_full_control: false,
-            reverse_channel: false,
+            reverse_channel: true,
         })
     }
 }
@@ -11648,10 +11652,6 @@ fn pake_pairing_persists_a_per_host_token_on_both_sides() {
     }
     assert!(!fs::read_to_string(&env.a_cfg).unwrap().contains(&token));
     assert!(!fs::read_to_string(&env.b_cfg).unwrap().contains(&token));
-    assert!(crate::xhost_peers::is_host_trusted(
-        &env.b.xhost_config().cross_host,
-        "laptop"
-    ));
     assert!(!env
         .b
         .inner
@@ -11664,10 +11664,10 @@ fn pake_pairing_persists_a_per_host_token_on_both_sides() {
         assert_eq!(xaudits_op(&env.b, op).len(), 1, "{op}");
     }
 
-    // The next connection authenticates through T157; the shared token still works.
+    // The next connection proves the host over Noise IK; the shared token still works for TUIs.
     assert!(matches!(
         peer_auth(&env, &token),
-        crate::AuthResult::PeerToken { host, full_control: true } if host == "laptop"
+        crate::AuthResult::Peer { host } if host == "laptop"
     ));
     assert!(matches!(
         env.b.authenticate_hello(Some("tok")),
@@ -11813,7 +11813,6 @@ fn pake_unauthenticated_connections_can_do_nothing_else() {
         confirm_tag: String::new(),
         public_key: None,
         listen_addr: None,
-        allow_full_control: false,
         reverse_channel: false,
     })));
     let code = pake_code(&env);
@@ -11854,15 +11853,12 @@ fn pake_sender_rejects_a_forged_receiver_tag() {
                 host_name: "gpu".into(),
                 spake_msg: base64::engine::general_purpose::STANDARD.encode(msg_b),
                 expires_in_secs: 60,
-                public_key: None,
-                symmetric: false,
-                reverse_channel: false,
+                public_key: Some("AAAA".into()),
             },
             Frame::PairResult {
                 ok: true,
                 confirm_tag: Some("AAAA".into()),
                 message: None,
-                full_control: true,
             },
         ];
         for reply in replies {
@@ -11926,8 +11922,8 @@ fn pake_pair(env: &PakeEnv) -> String {
     question.question
 }
 
-/// How B authenticates A after PAKE pairing: the peer's key is pinned, so A proves it
-/// over IKpsk2 (its token alone is refused, T163); unknown tokens go through `Hello`.
+/// How B authenticates A after PAKE pairing: its pinned key is proven over IKpsk2, and the
+/// token alone gets nothing.
 fn peer_auth(env: &PakeEnv, token: &str) -> crate::AuthResult {
     let cfg = Config::load_file(&env.b_cfg);
     let pinned_host = cfg
@@ -11944,44 +11940,20 @@ fn peer_auth(env: &PakeEnv, token: &str) -> crate::AuthResult {
     }
 }
 
-/// Drops B's pinned key for `laptop`, as for a peer paired before T163, so the
-/// plaintext `Hello` path can be exercised.
-fn unpin_laptop(env: &PakeEnv) {
-    Config::set_toml(
-        &env.b_cfg,
-        &["cross_host", "peers", "laptop"],
-        "public_key",
-        None,
-    )
-    .unwrap();
-}
-
-fn hello_tui(env: &PakeEnv, token: &str) -> Option<Frame> {
-    RawPeer::connect(env).call(&Request::Hello {
-        client: "tui".into(),
-        since: None,
-        token: Some(token.into()),
-        epoch: None,
-        caps: Vec::new(),
-    })
-}
-
 #[test]
 fn pake_repairing_a_revoked_host_clears_the_revocation() {
-    let env = pake_env("[cross_host.peers.laptop]\nrevoked = true\ntoken = \"old\"\n");
-    Config::set_require_encryption(&env.b_cfg, false).unwrap();
-    assert!(matches!(
-        env.b.authenticate_hello(Some("old")),
-        crate::AuthResult::Rejected { .. }
+    let old = secret_file("old.token", "old");
+    let env = pake_env(&format!(
+        "[cross_host.peers.laptop]\nrevoked = true\ntoken_file = \"{}\"\n",
+        old.display()
     ));
     pake_pair(&env);
     assert!(!Config::load_file(&env.b_cfg).cross_host.peers["laptop"].revoked);
     let token = a_token(&env).expect("A token");
-    // A pinned peer cannot log in with its token over plaintext...
-    assert!(matches!(hello_tui(&env, &token), Some(Frame::Error { .. })));
-    // ...an unpinned (pre-T163) one can.
-    unpin_laptop(&env);
-    assert!(matches!(hello_tui(&env, &token), Some(Frame::Ready { .. })));
+    assert!(matches!(
+        peer_auth(&env, &token),
+        crate::AuthResult::Peer { host } if host == "laptop"
+    ));
 }
 
 // ---------------------------------------------------------------------------
@@ -11990,20 +11962,23 @@ fn pake_repairing_a_revoked_host_clears_the_revocation() {
 
 use ertangle_protocol::{PeerInfo, XHostPeersOp};
 
-/// A relay pair whose receiver reads `[cross_host]` from a real temp file.
+/// A paired relay pair whose receiver reads `[cross_host]` from a real temp file.
 struct PeersEnv {
     p: XHostPair,
     cfg: PathBuf,
-    root: String,
 }
 
-fn peers_env(peers_toml: &str) -> PeersEnv {
+fn peers_env() -> PeersEnv {
     let p = xhost_pair(None, None);
-    let root = p.recv_root.to_string_lossy().to_string();
+    let laptop = p.receiver.xhost_config().cross_host.peers["laptop"].clone();
     let cfg = ertangle_test_support::temp_dir("ertangle-peers").join("config.toml");
     fs::write(
         &cfg,
-        format!("[cross_host]\nhost_name = \"gpu\"\nallow_projects = [\"{root}\"]\n{peers_toml}"),
+        format!(
+            "[cross_host]\nhost_name = \"gpu\"\n[cross_host.peers.laptop]\ntoken_file = \"{}\"\npublic_key = \"{}\"\n",
+            laptop.token_file.unwrap(),
+            laptop.public_key.unwrap()
+        ),
     )
     .unwrap();
     {
@@ -12011,40 +11986,13 @@ fn peers_env(peers_toml: &str) -> PeersEnv {
         rt.cfg_override = None;
         rt.config_path = Some(cfg.clone());
     }
-    PeersEnv { p, cfg, root }
+    PeersEnv { p, cfg }
 }
 
 impl PeersEnv {
-    /// Makes the sender relay as `laptop` with `token`.
-    fn send_with(&self, token: &str) {
-        let addr = self.p.sender.xhost_config().remotes["gpu"].addr.clone();
-        self.p.sender.xhost.lock().unwrap().cfg_override = Some(
-            Config::parse(&format!(
-                "[remotes.gpu]\naddr = \"{addr}\"\ntoken = \"{token}\"\n\
-                 [cross_host]\nhost_name = \"laptop\"\n\
-                 [cross_host.project_map.api]\ngpu = \"{}\"\n",
-                self.root
-            ))
-            .unwrap(),
-        );
-    }
-
-    /// A `Hello`-authenticated connection using `token`.
-    fn connect(&self, token: &str) -> RawRelay {
-        let addr = self.p.sender.xhost_config().remotes["gpu"].addr.clone();
-        let stream = std::net::TcpStream::connect(addr).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        let reader = BufReader::new(stream.try_clone().unwrap());
-        let mut conn = RawRelay { stream, reader };
-        conn.send(&Request::Hello {
-            client: "tui".into(),
-            since: None,
-            token: Some(token.into()),
-            epoch: None,
-            caps: vec![],
-        });
+    /// A Noise-authenticated connection as `laptop` that has completed one request.
+    fn connect(&self) -> RawRelay {
+        let mut conn = RawRelay::connect(&self.p);
         conn.send(&Request::RelayPing {
             req_id: "ping".into(),
         });
@@ -12090,17 +12038,14 @@ fn wait_disconnected(sh: &Arc<Shared>, host: &str) {
     panic!("{host} still connected");
 }
 
-const LAPTOP_KEY: &str = "[cross_host.peers.laptop]\ntoken = \"tok_laptop\"\n";
-
 #[test]
 fn xhost_peers_revoke_drops_live_connections_until_unrevoked() {
-    let env = peers_env(LAPTOP_KEY);
+    let env = peers_env();
     let sh = &env.p.receiver;
     let before = peer_info(sh, "laptop").unwrap();
-    assert!(before.has_token && !before.connected && !before.revoked);
+    assert!(!before.connected && !before.revoked);
     assert_eq!(before.last_seen_ms, None);
 
-    env.send_with("tok_laptop");
     assert!(matches!(
         xsend(&env.p.sender, "api@gpu", "peer", None),
         Frame::Ok { .. }
@@ -12155,17 +12100,24 @@ fn xhost_peers_revoke_drops_live_connections_until_unrevoked() {
 
 #[test]
 fn xhost_peers_forget_removes_record_key_file_and_connections() {
-    let env = peers_env("");
-    Config::set_require_encryption(&env.cfg, false).unwrap();
+    let env = peers_env();
     let sh = &env.p.receiver;
+    let key = Config::load_file(&env.cfg).cross_host.peers["laptop"]
+        .public_key
+        .clone();
     let file =
-        crate::config::write_remote_token_file(&env.cfg, "peer-laptop", "tok_laptop").unwrap();
-    Config::set_cross_host_peer_paired(&env.cfg, "laptop", &file.display().to_string(), true, None)
-        .unwrap();
+        crate::config::write_remote_token_file(&env.cfg, "peer-laptop", PEER_TOKEN).unwrap();
+    Config::set_cross_host_peer_paired(
+        &env.cfg,
+        "laptop",
+        &file.display().to_string(),
+        key.as_deref(),
+    )
+    .unwrap();
     let paired = peer_info(sh, "laptop").unwrap();
-    assert!(paired.trusted && paired.paired_at.is_some());
+    assert!(paired.paired_at.is_some());
     assert_eq!(paired.source.as_deref(), Some("pairing"));
-    let mut conn = env.connect("tok_laptop");
+    let mut conn = env.connect();
 
     let after = peers_op(
         sh,
@@ -12177,18 +12129,14 @@ fn xhost_peers_forget_removes_record_key_file_and_connections() {
     assert!(after.is_empty(), "{after:?}");
     assert!(is_closed(&mut conn), "forget must drop the connection");
     assert!(!file.exists(), "the paired key file must be deleted");
-    assert!(matches!(
-        sh.authenticate_hello(Some("tok_laptop")),
-        crate::AuthResult::Rejected { revoked_host: None }
-    ));
     assert!(xaudits_op(sh, "peer_forget")
         .iter()
         .any(|a| a.host == "laptop" && a.outcome == "ok"));
 }
 
 #[test]
-fn xhost_peers_operations_on_unknown_or_shared_token_hosts_fail_and_are_audited() {
-    let env = peers_env("[cross_host.peers.laptop]\ntrusted = true\n");
+fn xhost_peers_operations_on_unknown_hosts_fail_and_are_audited() {
+    let env = peers_env();
     let sh = &env.p.receiver;
     for (op, name) in [
         (
@@ -12215,27 +12163,14 @@ fn xhost_peers_operations_on_unknown_or_shared_token_hosts_fail_and_are_audited(
             .iter()
             .any(|a| a.host == "nobody" && a.outcome == "rejected"));
     }
-    let (tx, rx) = crate::client_channel(None);
-    sh.handle(
-        &tx,
-        Request::XHostConfig {
-            config_op: ertangle_protocol::XHostConfigOp::SetPeerFullControl {
-                host: "laptop".into(),
-                enabled: true,
-            },
-        },
-    );
-    assert!(matches!(rx.rx.try_recv(), Ok(Frame::Error { .. })));
-    assert!(!Config::load_file(&env.cfg).cross_host.peers["laptop"].full_control);
 }
 
 #[test]
 fn xhost_peers_last_seen_survives_a_restart() {
-    let env = peers_env(LAPTOP_KEY);
-    Config::set_require_encryption(&env.cfg, false).unwrap();
+    let env = peers_env();
     let state = ertangle_test_support::temp_dir("ertangle-peers-state");
     env.p.receiver.init_xhost_peers(&state);
-    let _conn = env.connect("tok_laptop");
+    let _conn = env.connect();
     let seen = peer_info(&env.p.receiver, "laptop").unwrap().last_seen_ms;
     assert!(seen.is_some());
 
@@ -12250,7 +12185,7 @@ fn xhost_peers_last_seen_survives_a_restart() {
 /// The exact JSON the Web UI sends, and the frame fields its list renders.
 #[test]
 fn xhost_peers_web_payload_lists_and_revokes() {
-    let env = peers_env(LAPTOP_KEY);
+    let env = peers_env();
     let send = |json: &str| {
         let (tx, rx) = crate::client_channel(None);
         env.p
@@ -12262,7 +12197,6 @@ fn xhost_peers_web_payload_lists_and_revokes() {
     let list = send(r#"{"op":"x_host_peers","peers_op":{"op":"list"}}"#);
     assert_eq!(list["ev"], "x_host_peers");
     assert_eq!(list["peers"][0]["host"], "laptop");
-    assert_eq!(list["peers"][0]["has_token"], true);
     assert_eq!(list["peers"][0]["revoked"], false);
     let revoked = send(r#"{"op":"x_host_peers","peers_op":{"op":"revoke","host":"laptop"}}"#);
     assert_eq!(revoked["peers"][0]["revoked"], true);
