@@ -6752,7 +6752,7 @@ msgid "遠端監聽位址 (Remote Listen)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "允許公開位址 (明文傳輸)"
+msgid "允許公開位址"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6780,7 +6780,7 @@ msgid "允許清單中的專案"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "已配對主機"
+msgid "已配對主機與裝置"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6815,11 +6815,11 @@ msgstr ""
 msgid "未設定 (auto)"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "ask：每個動作都問"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "auto：自動核准一般動作"
 msgstr ""
 
@@ -6839,11 +6839,11 @@ msgstr ""
 msgid "沿用 worker 設定 (請先指定 Reviewer agent)"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/xhost.rs
 msgid "開"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/xhost.rs
 msgid "關"
 msgstr ""
 
@@ -7056,7 +7056,7 @@ msgid "按 Enter 選取要從允許清單移除的專案。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "按 Enter 開啟 :remotes 的「連入」分頁管理已配對主機。"
+msgid "按 Enter 開啟 :remotes 的「連入」分頁，管理已配對的主機與 Web / 手機裝置。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7068,7 +7068,7 @@ msgid "拒絕未加密的遠端連線 (入站與出站)；舊版 ertangle 將無
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "允許綁定非 loopback、非 Tailscale 的位址。傳輸為明文，僅限專用私有網路。"
+msgid "允許綁定非 loopback、非 Tailscale 的位址。開啟「遠端連線要求加密」時連線以 Noise 加密，但連接埠會暴露在該網路上，建議只用於私有網路。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7089,6 +7089,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "切換 TUI 主題 (全域限定)；上下瀏覽即時預覽，Enter 儲存，Esc 還原。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "{device} (Web)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

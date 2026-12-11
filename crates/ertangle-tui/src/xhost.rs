@@ -191,6 +191,14 @@ pub(crate) fn run_command(
     Ok(())
 }
 
+fn on_off(on: bool) -> String {
+    if on {
+        tr!("開")
+    } else {
+        tr!("關")
+    }
+}
+
 /// One-line summary of the cross-host settings.
 fn summary(status: &XHostStatus) -> String {
     let list = |v: &[String]| {
@@ -208,9 +216,9 @@ fn summary(status: &XHostStatus) -> String {
         .collect();
     tr!(
         "跨主機：遠端 spawn {spawn} · 權限上限 {perm} · 允許專案 {projects} · 信任主機 {hosts} · 配對完整控制權 {pair} · 完整控制主機 {full}",
-        pair = if status.pair_full_control { "on" } else { "off" },
+        pair = on_off(status.pair_full_control),
         full = list(&full),
-        spawn = if status.allow_spawn { "on" } else { "off" },
+        spawn = on_off(status.allow_spawn),
         perm = status.max_spawn_permission.id(),
         projects = list(&status.allow_projects),
         hosts = list(&status.trusted_hosts)

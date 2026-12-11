@@ -747,6 +747,12 @@ fn current_xhost_status(shared: &Arc<Shared>) -> XHostStatus {
         trusted_hosts: crate::xhost_peers::trusted_hosts(&cfg.cross_host),
         require_encryption: cfg.remote.require_encryption,
         public_key: shared.noise_key().ok().map(|k| k.public_base64()),
+        web_devices: shared
+            .web_device_infos()
+            .into_iter()
+            .filter(|d| !d.revoked)
+            .map(|d| d.name.unwrap_or(d.host))
+            .collect(),
     }
 }
 

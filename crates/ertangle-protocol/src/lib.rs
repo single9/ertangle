@@ -826,6 +826,9 @@ pub struct XHostStatus {
     /// This daemon's Noise static key (base64); `None` from older daemons (T163).
     #[serde(default)]
     pub public_key: Option<String>,
+    /// Names of paired, non-revoked Web / phone devices (T176); empty from older daemons.
+    #[serde(default)]
+    pub web_devices: Vec<String>,
 }
 
 /// daemon -> client.
@@ -1816,6 +1819,7 @@ mod tests {
                     host: "laptop".into(),
                     full_control: true,
                 }],
+                web_devices: vec!["iPhone".into()],
             },
         };
         let back: Frame = decode_line(encode_line(&status).unwrap().trim()).unwrap();

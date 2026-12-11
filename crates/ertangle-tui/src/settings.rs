@@ -400,14 +400,14 @@ impl Item {
             Item::WebCompanion => tr!("Web 版支援 (Web UI)"),
             Item::WebPort => tr!("Web 版連接埠 (Web Port)"),
             Item::ListenAddr => tr!("遠端監聽位址 (Remote Listen)"),
-            Item::ListenAllowPublic => tr!("允許公開位址 (明文傳輸)"),
+            Item::ListenAllowPublic => tr!("允許公開位址"),
             Item::XHostAllowSpawn => tr!("允許遠端 spawn"),
             Item::XHostMaxPermission => tr!("遠端 spawn 權限上限"),
             Item::XHostPairFullControl => tr!("配對後授予完整控制權"),
             Item::XHostRequireEncryption => tr!("遠端連線要求加密"),
             Item::XHostCurrentProject => tr!("目前專案開放給遠端"),
             Item::XHostAllowedProjects => tr!("允許清單中的專案"),
-            Item::XHostPairedHosts => tr!("已配對主機"),
+            Item::XHostPairedHosts => tr!("已配對主機與裝置"),
             Item::KeepAwake => tr!("daemon 執行期間防止系統休眠"),
             Item::SandboxMode => tr!("外層沙箱模式 (OS Sandbox)"),
             Item::SandboxNetwork => tr!("沙箱內允許網路存取"),
@@ -762,10 +762,10 @@ impl Item {
             Item::XHostMaxPermission => tr!("遠端建立的 session 最高可用的權限；bypass 一律禁止。"),
             Item::XHostCurrentProject => tr!("將目前專案加入或移出跨主機允許清單。"),
             Item::XHostAllowedProjects => tr!("按 Enter 選取要從允許清單移除的專案。"),
-            Item::XHostPairedHosts => tr!("按 Enter 開啟 :remotes 的「連入」分頁管理已配對主機。"),
+            Item::XHostPairedHosts => tr!("按 Enter 開啟 :remotes 的「連入」分頁，管理已配對的主機與 Web / 手機裝置。"),
             Item::XHostPairFullControl => tr!("配對成功的主機可從 TUI 完整遙控本機。"),
             Item::XHostRequireEncryption => tr!("拒絕未加密的遠端連線 (入站與出站)；舊版 ertangle 將無法連線。"),
-            Item::ListenAllowPublic => tr!("允許綁定非 loopback、非 Tailscale 的位址。傳輸為明文，僅限專用私有網路。"),
+            Item::ListenAllowPublic => tr!("允許綁定非 loopback、非 Tailscale 的位址。開啟「遠端連線要求加密」時連線以 Noise 加密，但連接埠會暴露在該網路上，建議只用於私有網路。"),
             Item::KeepAwake => tr!("有執行中 session 時防止系統進入休眠，確保長任務不中斷。"),
             Item::SandboxMode => tr!(
                 "統一以 OS 沙箱 (Linux bwrap / macOS sandbox-exec) 包裝所有 agent，遮蔽 ~/.ssh 等敏感目錄；僅限全域設定，本機狀態：{status}。",
@@ -984,15 +984,25 @@ impl Item {
             Item::XHostCurrentProject => on_off(project_is_allowed(status, &s.xhost_project)),
             Item::XHostAllowedProjects => summary(&status.allow_projects),
             Item::XHostPairedHosts => {
-                let hosts: Vec<String> = status.peers.iter().map(|p| p.host.clone()).collect();
-                summary(&hosts)
+                let entries: Vec<String> = status
+                    .peers
+                    .iter()
+                    .map(|p| p.host.clone())
+                    .chain(
+                        status
+                            .web_devices
+                            .iter()
+                            .map(|d| tr!("{device} (Web)", device = d)),
+                    )
+                    .collect();
+                summary(&entries)
             }
             _ => String::new(),
         }
     }
 
     fn xhost_choices(self, s: &Settings) -> Vec<(String, String)> {
-        let same = |v: &str| (v.to_string(), v.to_string());
+        let pair = |v: &str, l: String| (v.to_string(), l);
         let removals = |v: &[String]| {
             v.iter()
                 .map(|e| (e.clone(), tr!("移除 {entry}", entry = e)))
@@ -1006,9 +1016,12 @@ impl Item {
             | Item::XHostPairFullControl
             | Item::XHostRequireEncryption
             | Item::XHostCurrentProject => {
-                vec![same("on"), same("off")]
+                vec![pair("on", tr!("開")), pair("off", tr!("關"))]
             }
-            Item::XHostMaxPermission => vec![same("ask"), same("auto")],
+            Item::XHostMaxPermission => vec![
+                pair("ask", tr!("ask：每個動作都問")),
+                pair("auto", tr!("auto：自動核准一般動作")),
+            ],
             Item::XHostAllowedProjects => removals(&status.allow_projects),
             _ => Vec::new(),
         }
@@ -2289,6 +2302,25 @@ mod tests {
         assert_eq!(Item::XHostAllowedProjects.current(&s), "1: /srv/api");
         assert!(Item::XHostPairedHosts.choices(&s).is_empty());
         assert_eq!(Item::XHostMaxPermission.choices(&s).len(), 2);
+        // Choice labels are translated, not raw config values.
+        assert!(Item::XHostAllowSpawn
+            .choices(&s)
+            .iter()
+            .all(|(v, l)| v != l));
+        assert!(Item::XHostMaxPermission
+            .choices(&s)
+            .iter()
+            .all(|(v, l)| v != l));
+        // Paired Web / phone devices are listed with the hosts.
+        let mut s = s;
+        if let Some(status) = s.xhost.as_mut() {
+            status.peers = vec![ertangle_protocol::XHostPeerStatus {
+                host: "gpu".into(),
+                full_control: true,
+            }];
+            status.web_devices = vec!["iPhone".into()];
+        }
+        assert_eq!(Item::XHostPairedHosts.current(&s), "2: gpu, iPhone (Web)");
         assert!(!Item::XHostAllowSpawn.is_project_overridable());
         assert_eq!(Item::XHostAllowSpawn.tab(), 3);
     }

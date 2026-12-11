@@ -6805,8 +6805,8 @@ msgid "遠端監聽位址 (Remote Listen)"
 msgstr "Remote listen address"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "允許公開位址 (明文傳輸)"
-msgstr "Allow public address (plaintext)"
+msgid "允許公開位址"
+msgstr "Allow public addresses"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "允許遠端 spawn"
@@ -6833,8 +6833,8 @@ msgid "允許清單中的專案"
 msgstr "Allowlisted projects"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "已配對主機"
-msgstr "Paired hosts"
+msgid "已配對主機與裝置"
+msgstr "Paired hosts and devices"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "daemon 執行期間防止系統休眠"
@@ -6892,11 +6892,11 @@ msgstr "Unset (follow worker config)"
 msgid "沿用 worker 設定 (請先指定 Reviewer agent)"
 msgstr "Follow worker config (set Reviewer agent first)"
 
-#: crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/xhost.rs
 msgid "開"
 msgstr "On"
 
-#: crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/xhost.rs
 msgid "關"
 msgstr "Off"
 
@@ -7109,8 +7109,8 @@ msgid "按 Enter 選取要從允許清單移除的專案。"
 msgstr "Press Enter to pick a project to remove from the allowlist."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "按 Enter 開啟 :remotes 的「連入」分頁管理已配對主機。"
-msgstr "Press Enter to open the Inbound tab of :remotes and manage paired hosts."
+msgid "按 Enter 開啟 :remotes 的「連入」分頁，管理已配對的主機與 Web / 手機裝置。"
+msgstr "Press Enter to open the Inbound tab of :remotes and manage paired hosts and Web / phone devices."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "配對成功的主機可從 TUI 完整遙控本機。"
@@ -7121,8 +7121,8 @@ msgid "拒絕未加密的遠端連線 (入站與出站)；舊版 ertangle 將無
 msgstr "Refuse unencrypted remote connections (inbound and outbound); older ertangle versions cannot connect."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "允許綁定非 loopback、非 Tailscale 的位址。傳輸為明文，僅限專用私有網路。"
-msgstr "Allow binding to non-loopback, non-Tailscale addresses. Transport is plaintext; use on dedicated private networks only."
+msgid "允許綁定非 loopback、非 Tailscale 的位址。開啟「遠端連線要求加密」時連線以 Noise 加密，但連接埠會暴露在該網路上，建議只用於私有網路。"
+msgstr "Allow binding non-loopback, non-Tailscale addresses. With \"Require encrypted remote connections\" on, connections are Noise-encrypted, but the port is exposed on that network; prefer private networks."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "有執行中 session 時防止系統進入休眠，確保長任務不中斷。"
@@ -7143,6 +7143,10 @@ msgstr "Switch TUI display language (Traditional Chinese / English / Auto); appl
 #: crates/ertangle-tui/src/settings.rs
 msgid "切換 TUI 主題 (全域限定)；上下瀏覽即時預覽，Enter 儲存，Esc 還原。"
 msgstr "Switch the TUI theme (global only); Up/Down previews live, Enter saves, Esc reverts."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "{device} (Web)"
+msgstr "{device} (Web)"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "移除 {entry}"
@@ -7403,6 +7407,18 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "允許公開位址 (明文傳輸)"
+#~ msgstr "Allow public address (plaintext)"
+
+#~ msgid "已配對主機"
+#~ msgstr "Paired hosts"
+
+#~ msgid "按 Enter 開啟 :remotes 的「連入」分頁管理已配對主機。"
+#~ msgstr "Press Enter to open the Inbound tab of :remotes and manage paired hosts."
+
+#~ msgid "允許綁定非 loopback、非 Tailscale 的位址。傳輸為明文，僅限專用私有網路。"
+#~ msgstr "Allow binding to non-loopback, non-Tailscale addresses. Transport is plaintext; use on dedicated private networks only."
 
 #~ msgid "掃描 QR Code 連線 Web 版："
 #~ msgstr "Scan QR Code to connect to Web version:"
