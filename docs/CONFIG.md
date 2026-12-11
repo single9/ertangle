@@ -255,6 +255,6 @@ Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and
 ## Development & Pre-commit Verification
 
 ```bash
-make setup-hooks   # Installs .git/hooks/pre-commit
+make setup-hooks   # Installs .git/hooks/commit-msg (light checks on worker worktrees)
 make pre-commit    # Runs cargo fmt, cargo clippy --all-targets -- -D warnings, and i18n-check
 ```

@@ -1,6 +1,6 @@
 # T166: Antigravity quota checks should use the 3p windows for third-party models
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: ertangle-core (`Quota` window selection), ertangle-daemon (`quota_watch.rs` spawn gate, fallback selection, QUOTA_WARN), ertangle-tui (quota display only if needed) / Depends on: none
 

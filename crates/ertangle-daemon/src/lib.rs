@@ -24,6 +24,7 @@ mod logwriter;
 pub mod noise;
 mod quota_watch;
 mod server;
+mod session_end;
 pub(crate) mod shell_history;
 pub mod skill;
 mod sweep;
@@ -420,6 +421,8 @@ pub(crate) struct Inner {
     pub(crate) resume_after_compact: HashSet<SessionId>,
     /// Sessions currently in the middle of a handoff; suppresses task-blocking on old session exit until transfer completes.
     pub(crate) handing_off: HashSet<SessionId>,
+    /// Sessions that finished at least one turn since the daemon started (a later limit is not a bad pick).
+    pub(crate) turn_completed: HashSet<SessionId>,
     /// Runtime state of automatic code review (T124).
     pub(crate) review: handlers::review::ReviewState,
     pub(crate) waiters: Vec<Waiter>,
@@ -508,6 +511,7 @@ impl Shared {
                 checkpoint_nudged: HashSet::new(),
                 resume_after_compact: HashSet::new(),
                 handing_off: HashSet::new(),
+                turn_completed: HashSet::new(),
                 review: Default::default(),
                 waiters: Vec::new(),
                 consecutive_wait_timeouts: HashMap::new(),
@@ -942,6 +946,21 @@ impl Shared {
             } => Some("failed"),
             _ => None,
         };
+        let limit_detail = match &event {
+            Event::SessionLimited { detail, .. } => Some(detail.clone()),
+            _ => None,
+        };
+        if became_idle {
+            let mut inner = lock(&self.inner);
+            if inner
+                .state
+                .sessions
+                .get(sid)
+                .is_some_and(|s| s.status == SessionStatus::Busy)
+            {
+                inner.turn_completed.insert(sid.clone());
+            }
+        }
         let watch = matches!(
             event,
             Event::QuotaUpdated { .. } | Event::SessionLimited { .. }
@@ -969,7 +988,10 @@ impl Shared {
                 inner.resume_after_compact.remove(sid);
             }
             self.clear_queue_for_ended(sid, false);
-            self.block_tasks_for_ended_session(sid, reason);
+            match &limit_detail {
+                Some(detail) => self.block_tasks_for_limited_session(sid, detail),
+                None => self.block_tasks_for_ended_session(sid, reason),
+            }
             handlers::review::on_reviewer_ended(self, sid, reason);
         } else if became_idle {
             self.scan_bg_procs_for_session(sid);
@@ -1043,64 +1065,6 @@ impl Shared {
                 });
                 false
             }
-        }
-    }
-
-    /// Flips open `Doing` tasks assigned to an ended session to `Blocked` and notifies each task's creator (or its handoff successor).
-    pub(crate) fn block_tasks_for_ended_session(self: &Arc<Self>, sid: &str, reason: &str) {
-        let (label, notifications) = {
-            let mut inner = lock(&self.inner);
-            if inner.handing_off.contains(sid)
-                || inner
-                    .state
-                    .sessions
-                    .get(sid)
-                    .is_some_and(|s| s.handed_off_to.is_some())
-            {
-                return;
-            }
-            let label = inner
-                .state
-                .sessions
-                .get(sid)
-                .map_or_else(|| sid.to_string(), |s| s.label.clone());
-            let doing_tasks: Vec<ertangle_core::Task> = inner
-                .state
-                .tasks
-                .values()
-                .filter(|t| {
-                    t.assignee.as_deref() == Some(sid)
-                        && t.status == ertangle_core::TaskStatus::Doing
-                })
-                .cloned()
-                .collect();
-            if doing_tasks.is_empty() {
-                return;
-            }
-            let now = now_millis();
-            let mut notifications = Vec::new();
-            for mut task in doing_tasks {
-                task.status = ertangle_core::TaskStatus::Blocked;
-                task.updated_ms = now;
-                if let Some(creator) = task.created_by.clone() {
-                    if creator != sid {
-                        notifications.push((task.id.clone(), creator));
-                    }
-                }
-                self.emit_locked(&mut inner, Event::TaskChanged { task });
-            }
-            (label, notifications)
-        };
-        for (task_id, creator) in notifications {
-            let body = format!("TASK_BLOCKED {task_id} assignee {label} ended ({reason})");
-            // Notify task creator (deliver_message follows handed_off_to chains); ignore delivery errors.
-            let _ = self.deliver_message(
-                Some(sid.to_string()),
-                Target::Direct(creator),
-                MsgKind::Chat,
-                body,
-                None,
-            );
         }
     }
 
@@ -1516,6 +1480,6 @@ pub(crate) fn auto_resume_eligible(
     ) && s.native_id.is_some()
         && !quotas
             .get(s.kind.id())
-            .is_some_and(|q| q.is_reached(now_ms))
+            .is_some_and(|q| q.is_reached_for(s.model.as_deref(), now_ms))
         && s.status_note.as_deref() != Some(auto_resumed_note().as_str())
 }

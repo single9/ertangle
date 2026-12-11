@@ -768,6 +768,7 @@ dependencies = [
  "ertangle-test-support",
  "ertangle-tui",
  "serde_json",
+ "tempfile",
  "tr",
  "tracing",
  "tracing-subscriber",

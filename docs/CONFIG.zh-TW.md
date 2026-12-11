@@ -301,6 +301,6 @@ require_encryption = true
 ## 開發與 Commit 前驗證
 
 ```bash
-make setup-hooks   # 安裝 .git/hooks/pre-commit
+make setup-hooks   # 安裝 .git/hooks/commit-msg (worker worktree 僅做輕量檢查)
 make pre-commit    # 執行 cargo fmt、cargo clippy --all-targets -- -D warnings 與 i18n-check
 ```

@@ -244,11 +244,14 @@ pub(crate) fn handle_spawn_with(
     if parent.is_some() && spawn.inherit_from.is_none() {
         // Tight quota or unavailable auth: switch to a fallback agent or reject directly.
         let quotas = spawn_quotas.unwrap_or_default();
+        let fallback =
+            cfg.fallback_with_models(&cfg.handoff.fallback, &role, spawn.model.as_deref());
         match crate::quota_watch::check_spawn_quota(
             &kind,
+            resolved.model.as_deref(),
             &quotas,
             &spawn_auth,
-            &cfg.handoff.fallback,
+            &fallback,
             warn,
             now_millis(),
         ) {
@@ -564,6 +567,11 @@ pub(crate) fn handle_spawn_with(
                     to = to.id()
                 ));
             }
+            note.push_str(&format!(
+                " kind={} model={}",
+                kind.id(),
+                session.model.as_deref().unwrap_or("default")
+            ));
             if let Some(n) = &spawn_note {
                 note.push_str(&tr!("({n})", n = n));
             }

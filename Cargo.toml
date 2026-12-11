@@ -32,6 +32,7 @@ tracing-subscriber = { workspace = true }
 [dev-dependencies]
 ertangle-adapter = { workspace = true }
 ertangle-test-support = { workspace = true }
+tempfile = "3"
 
 [workspace]
 resolver = "2"
