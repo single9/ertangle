@@ -104,6 +104,7 @@ fn add_remote_at(path: &std::path::Path, args: AddArgs) -> Result<bool> {
         enabled: true,
         auto_connect: true,
         default_cwd: None,
+        public_key: None,
     });
     cfg.addr = args.addr.clone();
     if let Some(t) = args

@@ -624,6 +624,12 @@ pub(crate) enum PeerAction {
     FullControl { state: OnOff },
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(crate) enum EncryptionArg {
+    Require,
+    Allow,
+}
+
 #[derive(Subcommand)]
 pub(crate) enum XhostAction {
     /// 設定配對時是否授予完整控制權 (預設 on；傳輸未加密，見 docs/CONFIG.zh-TW.md)
@@ -637,6 +643,8 @@ pub(crate) enum XhostAction {
     },
     /// 顯示跨主機設定與信任主機
     Status,
+    /// 要求遠端連線加密，或允許舊版明文連線 (預設 allow)
+    Encryption { mode: EncryptionArg },
     /// 與遠端主機配對 (在對端畫面讀取 6 位數配對碼)
     Pair {
         /// 主機名稱

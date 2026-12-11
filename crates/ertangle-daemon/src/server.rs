@@ -37,11 +37,23 @@ pub(crate) fn handle_conn(
     stream: ConnStream,
     require_auth: bool,
 ) -> Result<()> {
+    // Remote connections may arrive inside a Noise session, which then carries the identity.
+    let (stream, noise) = if require_auth {
+        match shared.accept_transport(stream)? {
+            Some(accepted) => accepted,
+            None => return Ok(()),
+        }
+    } else {
+        (stream, None)
+    };
     let mut reader = BufReader::new(stream.try_clone()?);
     let blob_stream = stream.try_clone()?;
     let stream_closer = stream.try_clone().ok();
     let mut writer = stream;
     let (tx, rx) = client_channel(stream_closer);
+    if let Some(session) = &noise {
+        tx.set_transport_identity(session.identity.clone());
+    }
 
     std::thread::spawn(move || {
         for frame in rx {
@@ -81,7 +93,12 @@ pub(crate) fn handle_conn(
         } else {
             MAX_UNAUTH_LINE_LEN
         };
-        if read_line_capped(&mut reader, &mut line, max_len)? == 0 {
+        let read = read_line_capped(&mut reader, &mut line, max_len);
+        // IKpsk2 proves the token only with the first record: a failure here is a wrong one.
+        if !authenticated && noise.is_some() && !matches!(read, Ok(n) if n > 0) {
+            shared.audit_noise_failure("unconfirmed");
+        }
+        if read? == 0 {
             break;
         }
         // Buffered lines of a dropped host must not be served after the socket was shut down.
@@ -95,7 +112,18 @@ pub(crate) fn handle_conn(
             Ok(req) => {
                 if !authenticated {
                     if let Request::Hello { ref token, .. } = req {
-                        match shared.authenticate_hello(token.as_deref()) {
+                        let plaintext = require_auth && noise.is_none();
+                        if plaintext && shared.xhost_config().remote.require_encryption {
+                            shared.audit_noise_failure("plaintext_refused");
+                            std::thread::sleep(AUTH_FAIL_DELAY);
+                            let _ = tx.send(Frame::error(tr!("本主機要求加密連線，請升級用戶端")));
+                            break;
+                        }
+                        let authenticate = || match &noise {
+                            Some(session) => shared.authenticate_noise(&session.identity),
+                            None => shared.authenticate_hello(token.as_deref()),
+                        };
+                        match authenticate() {
                             AuthResult::SharedToken => {
                                 authenticated = true;
                             }
@@ -106,7 +134,7 @@ pub(crate) fn handle_conn(
                                 peer_conn.bind(&host, &tx);
                                 // Rechecked after binding: a revoke or downgrade that raced this
                                 // `Hello` either sees the bound connection or is seen here.
-                                let current = shared.authenticate_hello(token.as_deref());
+                                let current = authenticate();
                                 if !matches!(current, AuthResult::PeerToken { full_control: f, .. } if f == full_control)
                                 {
                                     break;
@@ -133,9 +161,12 @@ pub(crate) fn handle_conn(
                                 break;
                             }
                         }
+                        if authenticated {
+                            shared.audit_transport(&tx, noise.as_ref(), plaintext);
+                        }
                     } else if let Request::PairInit { ref origin_host } = req {
                         // One pairing per connection, from a peer with a known address.
-                        let ip = peer_ip(&blob_stream);
+                        let ip = blob_stream.peer_ip();
                         let Some(ip) = ip.filter(|_| pairing.pair_id.is_none()) else {
                             break;
                         };
@@ -149,6 +180,7 @@ pub(crate) fn handle_conn(
                         ref pair_id,
                         ref spake_msg,
                         ref confirm_tag,
+                        ref public_key,
                     } = req
                     {
                         crate::xhost_pake::handle_pair_confirm(
@@ -158,6 +190,7 @@ pub(crate) fn handle_conn(
                             pair_id,
                             spake_msg,
                             confirm_tag,
+                            public_key.as_deref(),
                         );
                         break;
                     } else {
@@ -167,6 +200,10 @@ pub(crate) fn handle_conn(
                             tx.send(Frame::error(tr!("未認證的遠端連線：請先送 Hello 帶 token")));
                         break;
                     }
+                }
+                if let Request::XHostKeyExchange { public_key } = &req {
+                    shared.handle_key_exchange(&tx, noise.as_ref(), public_key);
+                    continue;
                 }
                 if require_auth {
                     peer_conn.note_request(&tx, &req);
@@ -255,13 +292,6 @@ impl Drop for PairingGuard<'_> {
     }
 }
 
-fn peer_ip(stream: &ConnStream) -> Option<std::net::IpAddr> {
-    match stream {
-        ConnStream::Tcp(t) => t.peer_addr().ok().map(|a| a.ip()),
-        ConnStream::Unix(_) => None,
-    }
-}
-
 /// Reads and validates the raw bytes behind a blob `XferRelay` line (T156). The announced length
 /// is checked against the limit before anything is allocated or read.
 fn read_xfer_blob(
@@ -279,13 +309,8 @@ fn read_xfer_blob(
     if len > MAX_BLOB_LEN {
         return Err(format!("blob length {len} exceeds limit {MAX_BLOB_LEN}"));
     }
-    let set_timeout = |left: Duration| match stream {
-        ConnStream::Tcp(t) => {
-            let _ = t.set_read_timeout(Some(left)); // a failure only loses the finer-grained timeout
-        }
-        ConnStream::Unix(u) => {
-            let _ = u.set_read_timeout(Some(left));
-        }
+    let set_timeout = |left: Duration| {
+        let _ = stream.set_read_timeout(Some(left)); // a failure only loses the finer-grained timeout
     };
     let result = read_blob(
         reader,
@@ -294,14 +319,7 @@ fn read_xfer_blob(
         set_timeout,
     );
     // Back to blocking reads for the control lines.
-    match stream {
-        ConnStream::Tcp(t) => {
-            let _ = t.set_read_timeout(None);
-        }
-        ConnStream::Unix(u) => {
-            let _ = u.set_read_timeout(None);
-        }
-    }
+    let _ = stream.set_read_timeout(None);
     let blob = result?;
     verify_blob(payload, &blob)?;
     Ok(blob)

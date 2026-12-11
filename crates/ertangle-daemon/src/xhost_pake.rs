@@ -27,6 +27,7 @@ use tr::tr;
 use crate::config::{
     write_remote_token_file, Config, CrossHostPeerCfg, RemoteHostCfg, PEER_SOURCE_PAIRING,
 };
+use crate::noise::decode_public_key;
 use crate::xhost::{audit_entry, clip_reason};
 use crate::xhost_spawn::{
     emit_pair_question, generate_pair_code, pair_now, resolve_pair_question, PAIR_TTL_MS,
@@ -85,21 +86,34 @@ pub(crate) fn derive_keys(session_key: &[u8], host_a: &str, host_b: &str) -> Res
     })
 }
 
-fn tag_mac(key: &[u8], pair_id: &str, msg_a: &[u8], msg_b: &[u8]) -> Option<HmacSha256> {
+/// What a confirmation tag covers. `static_keys` are A's and B's Noise keys (T163); `None`
+/// when either side predates them, which keeps the old transcript.
+#[derive(Clone, Copy)]
+pub(crate) struct Transcript<'a> {
+    pub(crate) pair_id: &'a str,
+    pub(crate) msg_a: &'a [u8],
+    pub(crate) msg_b: &'a [u8],
+    pub(crate) static_keys: Option<(&'a str, &'a str)>,
+}
+
+fn tag_mac(key: &[u8], t: Transcript<'_>) -> Option<HmacSha256> {
     let mut mac = HmacSha256::new_from_slice(key).ok()?;
-    mac.update(pair_id.as_bytes());
-    mac.update(msg_a);
-    mac.update(msg_b);
+    mac.update(t.pair_id.as_bytes());
+    mac.update(t.msg_a);
+    mac.update(t.msg_b);
+    if let Some((a, b)) = t.static_keys {
+        mac.update(format!("|keys|{}:{a}|{}:{b}", a.len(), b.len()).as_bytes());
+    }
     Some(mac)
 }
 
-pub(crate) fn confirm_tag(key: &[u8], pair_id: &str, msg_a: &[u8], msg_b: &[u8]) -> Option<String> {
-    tag_mac(key, pair_id, msg_a, msg_b).map(|m| b64(&m.finalize().into_bytes()))
+pub(crate) fn confirm_tag(key: &[u8], transcript: Transcript<'_>) -> Option<String> {
+    tag_mac(key, transcript).map(|m| b64(&m.finalize().into_bytes()))
 }
 
 /// Constant-time check of a peer's confirmation tag.
-pub(crate) fn verify_tag(key: &[u8], pair_id: &str, msg_a: &[u8], msg_b: &[u8], tag: &str) -> bool {
-    match (tag_mac(key, pair_id, msg_a, msg_b), unb64(tag)) {
+pub(crate) fn verify_tag(key: &[u8], transcript: Transcript<'_>, tag: &str) -> bool {
+    match (tag_mac(key, transcript), unb64(tag)) {
         (Some(mac), Some(tag)) => mac.verify_slice(&tag).is_ok(),
         _ => false,
     }
@@ -130,6 +144,8 @@ pub(crate) struct PendingPake {
     pub(crate) code: String,
     spake: Spake2<Ed25519Group>,
     msg_b: Vec<u8>,
+    /// B's static key as sent in the challenge.
+    own_key: Option<String>,
     /// Grant shown in B's notice, so a setting change mid-pairing cannot widen it (T164).
     full_control: bool,
     pub(crate) expires_at: u64,
@@ -247,6 +263,7 @@ pub(crate) fn handle_pair_init(
         &Identity::new(local_host.as_bytes()),
     );
     let expires_at = pair_now(shared).saturating_add(PAIR_TTL_MS);
+    let own_key = shared.noise_key().ok().map(|k| k.public_base64());
     {
         // Check and claim the slot under one lock so concurrent requests cannot both win.
         let mut rt = lock(&shared.xhost);
@@ -266,6 +283,7 @@ pub(crate) fn handle_pair_init(
             code: code.clone(),
             spake,
             msg_b: msg_b.clone(),
+            own_key: own_key.clone(),
             full_control: cfg.pair_full_control(),
             expires_at,
             question_id: String::new(),
@@ -286,6 +304,7 @@ pub(crate) fn handle_pair_init(
         host_name: local_host,
         spake_msg: b64(&msg_b),
         expires_in_secs: PAIR_TTL_SECS,
+        public_key: own_key,
     });
     Some(pair_id)
 }
@@ -299,6 +318,7 @@ pub(crate) fn handle_pair_confirm(
     pair_id: &str,
     spake_msg: &str,
     tag: &str,
+    peer_key: Option<&str>,
 ) {
     prune_pending(shared);
     // Only the initiating connection may spend the code.
@@ -331,16 +351,31 @@ pub(crate) fn handle_pair_confirm(
         Ok(k) => k,
         Err(e) => return fail("kdf_failed", e),
     };
-    if !verify_tag(&keys.confirm_a, pair_id, &msg_a, &p.msg_b, tag) {
+    if peer_key.is_some_and(|k| decode_public_key(k).is_none()) {
+        return fail("bad_message", tr!("配對訊息格式不符"));
+    }
+    let transcript = Transcript {
+        pair_id,
+        msg_a: &msg_a,
+        msg_b: &p.msg_b,
+        static_keys: peer_key.zip(p.own_key.as_deref()),
+    };
+    if !verify_tag(&keys.confirm_a, transcript, tag) {
         return fail(
             "invalid_code",
             tr!("配對碼錯誤，配對碼已失效，請重新發起配對"),
         );
     }
-    let Some(own_tag) = confirm_tag(&keys.confirm_b, pair_id, &msg_a, &p.msg_b) else {
+    let Some(own_tag) = confirm_tag(&keys.confirm_b, transcript) else {
         return fail("kdf_failed", tr!("配對失敗"));
     };
-    if let Err(e) = persist_peer(shared, &p.origin_host, &keys.token, p.full_control) {
+    if let Err(e) = persist_peer(
+        shared,
+        &p.origin_host,
+        &keys.token,
+        p.full_control,
+        peer_key,
+    ) {
         return fail("persist_failed", tr!("儲存已配對主機失敗：{e}", e = e));
     }
     resolve_pair_question(shared, &p.question_id, vec![tr!("已配對")]);
@@ -360,13 +395,14 @@ fn persist_peer(
     host: &str,
     token: &str,
     full_control: bool,
+    public_key: Option<&str>,
 ) -> Result<(), String> {
     let path = shared.xhost_config_path();
     // A distinct name: `tokens/<host>.token` is B's own outbound token for the same host.
     let file = write_remote_token_file(&path, &format!("peer-{host}"), token)
         .map_err(|e| tr!("寫入 token 檔失敗：{e}", e = e))?;
     let file = file.display().to_string();
-    Config::set_cross_host_peer_paired(&path, host, &file, full_control)
+    Config::set_cross_host_peer_paired(&path, host, &file, full_control, public_key)
         .map_err(|e| tr!("寫入設定失敗：{e}", e = e))?;
     if let Some(cfg) = lock(&shared.xhost).cfg_override.as_mut() {
         cfg.cross_host.peers.insert(
@@ -377,6 +413,7 @@ fn persist_peer(
                 trusted: true,
                 paired_at: Some(ertangle_core::now_millis()),
                 source: Some(PEER_SOURCE_PAIRING.into()),
+                public_key: public_key.map(str::to_string),
                 ..Default::default()
             },
         );
@@ -397,6 +434,8 @@ pub(crate) struct ClientPake {
     peer_host: String,
     pair_id: String,
     msg_b: Vec<u8>,
+    /// B's static key from the challenge.
+    peer_key: Option<String>,
     stream: TcpStream,
     reader: BufReader<TcpStream>,
     expires_at: u64,
@@ -468,6 +507,7 @@ pub(crate) fn begin_with_addr(
         host_name,
         spake_msg,
         expires_in_secs,
+        public_key,
     } = exchange(&mut stream, &mut reader, &init)?
     else {
         return Err(tr!("對端未回傳配對資訊"));
@@ -485,6 +525,7 @@ pub(crate) fn begin_with_addr(
         peer_host: host_name,
         pair_id: pair_id.clone(),
         msg_b,
+        peer_key: public_key,
         stream,
         reader,
         expires_at: now.saturating_add(ttl.saturating_mul(1000)),
@@ -523,12 +564,32 @@ pub(crate) fn finish_with_code(
         .finish(&session.msg_b)
         .map_err(|_| tr!("配對訊息格式不符"))?;
     let keys = derive_keys(&session_key, &session.origin_host, &session.peer_host)?;
-    let tag = confirm_tag(&keys.confirm_a, &session.pair_id, &msg_a, &session.msg_b)
-        .ok_or_else(|| tr!("配對失敗"))?;
+    // Keys are exchanged only when B sent one, so an older B sees the transcript it expects.
+    let peer_key = session.peer_key.clone();
+    if peer_key
+        .as_deref()
+        .is_some_and(|k| decode_public_key(k).is_none())
+    {
+        return Err(tr!("配對訊息格式不符"));
+    }
+    let own_key = match &peer_key {
+        Some(_) => shared.noise_key().ok().map(|k| k.public_base64()),
+        None => None,
+    };
+    let pair_id = session.pair_id.clone();
+    let msg_b = session.msg_b.clone();
+    let transcript = Transcript {
+        pair_id: &pair_id,
+        msg_a: &msg_a,
+        msg_b: &msg_b,
+        static_keys: own_key.as_deref().zip(peer_key.as_deref()),
+    };
+    let tag = confirm_tag(&keys.confirm_a, transcript).ok_or_else(|| tr!("配對失敗"))?;
     let confirm = Request::PairConfirm {
         pair_id: session.pair_id.clone(),
         spake_msg: b64(&msg_a),
         confirm_tag: tag,
+        public_key: own_key.clone(),
     };
     let Frame::PairResult {
         confirm_tag: Some(peer_tag),
@@ -538,13 +599,7 @@ pub(crate) fn finish_with_code(
     else {
         return Err(tr!("對端未回傳配對結果"));
     };
-    if !verify_tag(
-        &keys.confirm_b,
-        &session.pair_id,
-        &msg_a,
-        &session.msg_b,
-        &peer_tag,
-    ) {
+    if !verify_tag(&keys.confirm_b, transcript, &peer_tag) {
         return Err(tr!("對端的配對確認碼不符，本機未儲存任何資料"));
     }
     persist_remote(
@@ -553,6 +608,8 @@ pub(crate) fn finish_with_code(
         &session.addr,
         &keys.token,
         full_control,
+        // Pinned only when it was part of the confirmed transcript.
+        peer_key.filter(|_| own_key.is_some()),
     )
     .map_err(|e| {
         tr!(
@@ -582,6 +639,7 @@ fn persist_remote(
     addr: &str,
     token: &str,
     full_control: bool,
+    public_key: Option<String>,
 ) -> Result<(), String> {
     let path = shared.xhost_config_path();
     let prior = Config::load_file(&path).remotes.get(name).cloned();
@@ -596,6 +654,7 @@ fn persist_remote(
         // A relay-only key (T157) cannot drive this host, so only connect with full control.
         auto_connect: full_control,
         default_cwd: prior.as_ref().and_then(|p| p.default_cwd.clone()),
+        public_key,
     };
     if let Err(e) = Config::save_remote(&path, name, &cfg) {
         if prior.is_none() {
@@ -635,14 +694,45 @@ mod tests {
 
     #[test]
     fn tags_reject_any_tampering() {
-        let tag = confirm_tag(b"key", "p", b"a", b"b").unwrap();
-        assert!(verify_tag(b"key", "p", b"a", b"b", &tag));
-        assert!(!verify_tag(b"yek", "p", b"a", b"b", &tag));
-        assert!(!verify_tag(b"key", "q", b"a", b"b", &tag));
-        assert!(!verify_tag(b"key", "p", b"x", b"b", &tag));
-        assert!(!verify_tag(b"key", "p", b"a", b"x", &tag));
-        assert!(!verify_tag(b"key", "p", b"a", b"b", "not base64!"));
-        assert!(!verify_tag(b"key", "p", b"a", b"b", &tag[..8]));
+        let base = Transcript {
+            pair_id: "p",
+            msg_a: b"a",
+            msg_b: b"b",
+            static_keys: Some(("ka", "kb")),
+        };
+        let tag = confirm_tag(b"key", base).unwrap_or_default();
+        assert!(verify_tag(b"key", base, &tag));
+        assert!(!verify_tag(b"yek", base, &tag));
+        for other in [
+            Transcript {
+                pair_id: "q",
+                ..base
+            },
+            Transcript {
+                msg_a: b"x",
+                ..base
+            },
+            Transcript {
+                msg_b: b"x",
+                ..base
+            },
+            Transcript {
+                static_keys: Some(("kb", "ka")),
+                ..base
+            },
+            Transcript {
+                static_keys: Some(("ka", "evil")),
+                ..base
+            },
+            Transcript {
+                static_keys: None,
+                ..base
+            },
+        ] {
+            assert!(!verify_tag(b"key", other, &tag));
+        }
+        assert!(!verify_tag(b"key", base, "not base64!"));
+        assert!(!verify_tag(b"key", base, tag.get(..8).unwrap_or_default()));
     }
 
     #[test]

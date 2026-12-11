@@ -122,6 +122,7 @@ pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {
     let cfg = ertangle_daemon::config::Config::load(&global_dir, &cwd);
     for (name, r) in cfg.remotes.iter().filter(|(_, r)| r.enabled) {
         let spec = HostConnectSpec::Tcp {
+            name: name.clone(),
             addr: r.addr.clone(),
             token: r.resolve_token(),
         };
@@ -444,7 +445,12 @@ fn apply_host_requests(app: &mut App, router: &mut HostRouter, hosts: &mut HostM
                 if hosts.contains(&name) {
                     continue;
                 }
-                hosts.add(&name, HostConnectSpec::Tcp { addr, token }, None, true);
+                let spec = HostConnectSpec::Tcp {
+                    name: name.clone(),
+                    addr,
+                    token,
+                };
+                hosts.add(&name, spec, None, true);
             }
         }
     }

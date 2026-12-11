@@ -9,12 +9,15 @@ use ertangle_protocol::{Frame, PeerInfo, Request, XHostConfigOp, XHostPeersOp, X
 use tr::tr;
 
 use super::{connect, roundtrip, session::cmd_xhost_trust};
-use crate::{OnOff, PeerAction, PermArg, XhostAction};
+use crate::{EncryptionArg, OnOff, PeerAction, PermArg, XhostAction};
 
 pub(crate) fn cmd_xhost(action: XhostAction) -> Result<()> {
     match action {
         XhostAction::Status => print_config(XHostConfigOp::Status),
         XhostAction::Pair { host, addr } => cmd_pair(host, addr),
+        XhostAction::Encryption { mode } => print_config(XHostConfigOp::SetRequireEncryption {
+            enabled: matches!(mode, EncryptionArg::Require),
+        }),
         XhostAction::Allow { path, spawn } => {
             let path = project_path(path)?;
             let ops = allow_ops(path, spawn);
@@ -120,8 +123,20 @@ fn format_status(status: &XHostStatus) -> String {
             format!("{} ({access})", p.host)
         })
         .collect();
+    let encryption = tr!(
+        "要求加密連線：{v}",
+        v = if status.require_encryption {
+            "on"
+        } else {
+            "off"
+        }
+    );
+    let public_key = tr!(
+        "本機公鑰：{v}",
+        v = status.public_key.clone().unwrap_or_else(|| tr!("(無)"))
+    );
     format!(
-        "{}\n{}\n{}\n{}\n{}{}\n{}{}\n{}",
+        "{encryption}\n{public_key}\n{}\n{}\n{}\n{}\n{}{}\n{}{}\n{}",
         tr!(
             "配對授予完整控制權：{v}",
             v = if status.pair_full_control {

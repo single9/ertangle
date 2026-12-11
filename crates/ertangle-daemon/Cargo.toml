@@ -26,6 +26,7 @@ hkdf = "0.12"
 hmac = "0.12"
 spake2 = "0.4"
 base64 = "0.22"
+snow = "0.10.3"
 
 [dev-dependencies]
 ertangle-test-support = { workspace = true }

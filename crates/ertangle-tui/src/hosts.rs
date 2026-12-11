@@ -89,14 +89,21 @@ impl std::fmt::Debug for HostEvent {
 #[derive(Clone)]
 pub(crate) enum HostConnectSpec {
     Local,
-    Tcp { addr: String, token: Option<String> },
+    Tcp {
+        /// `[remotes.<name>]`, whose pinned key selects IKpsk2 (T163).
+        name: String,
+        addr: String,
+        token: Option<String>,
+    },
 }
 
 impl HostConnectSpec {
     pub fn connect(&self) -> Result<Client> {
         match self {
             HostConnectSpec::Local => Client::connect(),
-            HostConnectSpec::Tcp { addr, token } => Client::connect_tcp(addr, token.clone()),
+            HostConnectSpec::Tcp { name, addr, token } => {
+                Client::connect_remote(Some(name), addr, token.clone())
+            }
         }
     }
 }
@@ -280,11 +287,8 @@ pub(crate) fn reconnect_backoff(spec: &HostConnectSpec, failures: u32) -> Durati
 
 /// Shut down both directions of `stream` so a reader blocked on a clone of it wakes up.
 pub(crate) fn shutdown_stream(stream: &ConnStream) {
-    // Ignored: the peer may already have closed the socket, which is the state we want.
-    let _ = match stream {
-        ConnStream::Unix(u) => u.shutdown(std::net::Shutdown::Both),
-        ConnStream::Tcp(t) => t.shutdown(std::net::Shutdown::Both),
-    };
+    // The peer may already have closed the socket, which is the state we want.
+    stream.shutdown();
 }
 
 impl HostRouter {
@@ -581,6 +585,7 @@ mod tests {
 
     fn remote() -> HostConnectSpec {
         HostConnectSpec::Tcp {
+            name: "gpu".into(),
             addr: "127.0.0.1:1".into(),
             token: None,
         }

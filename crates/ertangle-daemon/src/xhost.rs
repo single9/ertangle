@@ -374,6 +374,8 @@ impl RateLimiter {
 /// Mutable cross-host state kept in `Shared`.
 #[derive(Default)]
 pub(crate) struct Runtime {
+    /// This daemon's Noise static key, once loaded (T163).
+    pub(crate) noise_key: Option<std::sync::Arc<crate::noise::StaticKey>>,
     /// Test hook: use this config instead of reading the global `config.toml`.
     pub(crate) cfg_override: Option<Config>,
     /// Live connections and last-seen times of paired hosts (T165).
@@ -383,7 +385,7 @@ pub(crate) struct Runtime {
     hops: HashMap<String, u32>,
     hop_order: VecDeque<String>,
     /// One managed long-lived connection per remote host (T152b).
-    pool: HashMap<String, Arc<HostConn>>,
+    pub(crate) pool: HashMap<String, Arc<HostConn>>,
     /// Test hook: connection timing override.
     pub(crate) timing: Option<Timing>,
     /// Asks sent to a host whose reply has not arrived: question id -> (host, sent at ms).
@@ -728,10 +730,10 @@ impl Shared {
 
     /// The pooled connection for `host`, (re)created when absent or when its address or token changed.
     pub(crate) fn host_conn(self: &Arc<Self>, host: &str, remote: &RemoteHostCfg) -> Arc<HostConn> {
-        let token = remote.resolve_token();
+        let auth = self.link_auth(host, remote);
         let mut rt = lock(&self.xhost);
         if let Some(c) = rt.pool.get(host) {
-            if c.same_target(&remote.addr, token.as_deref()) {
+            if c.same_target(&remote.addr, &auth) {
                 return c.clone();
             }
         }
@@ -743,7 +745,7 @@ impl Shared {
             }
         });
         let timing = rt.timing.unwrap_or_default();
-        let conn = Arc::new(HostConn::spawn(host, &remote.addr, token, timing, on_down));
+        let conn = Arc::new(HostConn::spawn(host, &remote.addr, auth, timing, on_down));
         rt.pool.insert(host.to_string(), conn.clone());
         conn
     }

@@ -1,6 +1,6 @@
 # T163: Encrypt remote connections with Noise (IKpsk2 for paired hosts, NNpsk0 for shared token)
 
-Status: ready-for-agent
+Status: done
 
 Priority: P1 / Scope: ertangle-daemon (server accept path, client/xhost_pool connect path, xhost_pake, config, paths), ertangle-protocol (pairing messages), ertangle-tui / CLI (remote connect path only), docs / Depends on: T157, T162, T164, T165
 
@@ -31,6 +31,17 @@ Remote and cross-host connections are plain TCP. `Hello { token }` carries the s
 - **`[remote].require_encryption`** (server and client): default `false` in this ticket so mixed versions keep working; when `true`, plaintext connections are refused on both sides. Changing the default to `true` is a later decision. Expose it in `ertangle xhost status`, the CLI (`xhost encryption require|allow`) and the settings Cross-host section.
 - **Unix socket** (local clients) stays unencrypted.
 - **Audits:** `noise_ok` (pattern, host), `noise_failed` (reason, no token detail), `plaintext_fallback`, `key_pinned`.
+
+- **Finding (2026-12-11): `snow` 0.10.3** is the latest release; the upstream repository is active (last push 2026-12-09, not archived). RustSec lists two advisories, both patched below this version: RUSTSEC-2024-0011 (`>= 0.9.5`) and RUSTSEC-2026-0626 (`>= 0.10.2`). No open advisory.
+- **Finding: late psk2 binding works.** The responder can call `HandshakeState::set_psk(2, ..)` after reading IKpsk2 message 1 and `get_remote_static()` (test `noise::tests::snow_allows_late_psk2_binding`), so IKpsk2 is used; no Noise_IK fallback.
+
+### Implementation notes
+
+- The preamble is `ERTNOISE`, the pattern byte and a newline. A daemon without Noise then answers with a plaintext JSON error, which is the only trigger for the plaintext fallback; a silent close (bad token) never falls back, so a token is not resent in plaintext. The initiator regenerates message 1 until it holds no newline byte so the legacy reply is not lost to a connection reset. A host with a pinned key never falls back.
+- With IKpsk2 a wrong token cannot be detected before message 2 is sent (inherent in the pattern). The initiator rejects it and the responder audits `noise_failed` / `unconfirmed`; nothing is authenticated before the first transport record decrypts. Unknown, revoked or swapped keys and NNpsk0 token mismatches get no reply.
+- With `require_encryption = true`, `PairInit` / `PairConfirm` are still accepted in plaintext: pairing is a PAKE and neither side has a key yet.
+- A pinned peer key is never replaced by the NNpsk0 key exchange; re-pairing is required after a host changes its key.
+- NNpsk0 still accepts a per-host token after that peer's key is pinned, as specified above, so the token alone remains sufficient to connect.
 
 ## Implementation
 

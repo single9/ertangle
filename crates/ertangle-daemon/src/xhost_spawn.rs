@@ -716,6 +716,9 @@ fn apply_xhost_config_op(cfg: &mut Config, op: &XHostConfigOp) {
         XHostConfigOp::SetPairFullControl { enabled } => {
             cfg.cross_host.pair_full_control = Some(*enabled);
         }
+        XHostConfigOp::SetRequireEncryption { enabled } => {
+            cfg.remote.require_encryption = *enabled;
+        }
         XHostConfigOp::SetPeerFullControl { host, enabled } => {
             if let Some(peer) = cfg.cross_host.peers.get_mut(host) {
                 peer.full_control = *enabled;
@@ -742,6 +745,8 @@ fn current_xhost_status(shared: &Arc<Shared>) -> XHostStatus {
         max_spawn_permission: cfg.cross_host.effective_max_spawn_permission(),
         allow_projects: cfg.cross_host.allow_projects.clone(),
         trusted_hosts: crate::xhost_peers::trusted_hosts(&cfg.cross_host),
+        require_encryption: cfg.remote.require_encryption,
+        public_key: shared.noise_key().ok().map(|k| k.public_base64()),
     }
 }
 
@@ -764,6 +769,9 @@ pub(crate) fn handle_xhost_config(shared: &Arc<Shared>, reply: &ClientTx, op: XH
         }
         XHostConfigOp::SetPairFullControl { enabled } => {
             Config::set_cross_host_pair_full_control(&path, *enabled)
+        }
+        XHostConfigOp::SetRequireEncryption { enabled } => {
+            Config::set_require_encryption(&path, *enabled)
         }
         XHostConfigOp::SetPeerFullControl { host, enabled } => {
             shared.set_peer_full_control(host, *enabled)

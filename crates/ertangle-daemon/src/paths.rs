@@ -81,6 +81,11 @@ pub fn config_dir() -> PathBuf {
     migrate_legacy_dir(new, legacy)
 }
 
+/// This daemon's Noise static private key (T163).
+pub fn noise_key_path() -> PathBuf {
+    state_dir().join("noise_static.key")
+}
+
 pub fn socket_path() -> PathBuf {
     if let Some(s) = ertangle_core::env_var_os("ERTANGLE_SOCKET") {
         return PathBuf::from(s);

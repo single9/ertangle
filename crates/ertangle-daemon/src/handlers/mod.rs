@@ -23,7 +23,11 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             ..
         } => {
             if shared.auth_token().is_some() {
-                match shared.authenticate_hello(token.as_deref()) {
+                let auth = reply
+                    .transport_identity()
+                    .map(|id| shared.authenticate_noise(&id))
+                    .unwrap_or_else(|| shared.authenticate_hello(token.as_deref()));
+                match auth {
                     AuthResult::SharedToken => {}
                     AuthResult::PeerToken { host, full_control }
                         if full_control || client == crate::xhost::RELAY_CLIENT =>
@@ -369,6 +373,10 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             addr,
         } => crate::xhost_spawn::handle_xhost_pair(shared, reply, host, pair_id, code, addr),
         // `server.rs` serves these on unauthenticated remote connections only.
+        // Only meaningful on a remote Noise connection, where the server loop answers it.
+        Request::XHostKeyExchange { .. } => {
+            let _ = reply.send(Frame::XHostKeyExchange { public_key: None });
+        }
         Request::PairInit { .. } | Request::PairConfirm { .. } => {
             let _ = reply.send(Frame::error(tr!("配對訊息僅限尚未認證的遠端連線")));
         }

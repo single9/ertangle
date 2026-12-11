@@ -447,6 +447,14 @@ pub enum Request {
         pair_id: String,
         spake_msg: String,
         confirm_tag: String,
+        /// The sender's Noise static key (base64), covered by `confirm_tag` (T163).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        public_key: Option<String>,
+    },
+    /// Sent by a token-authenticated Noise connection whose side has no pinned key for the
+    /// other (T163). Answered with [`Frame::XHostKeyExchange`].
+    XHostKeyExchange {
+        public_key: String,
     },
     /// Read or change the local `[cross_host]` settings (T161). Answered with [`Frame::XHostStatus`].
     XHostConfig {
@@ -706,6 +714,8 @@ pub enum XHostConfigOp {
     SetPairFullControl { enabled: bool },
     /// Set `[cross_host.peers.<host>].full_control` (T164); fails for an unknown host.
     SetPeerFullControl { host: String, enabled: bool },
+    /// Set `[remote].require_encryption` (T163).
+    SetRequireEncryption { enabled: bool },
 }
 
 /// Paired-host operation requested by `Request::XHostPeers` (T165). Full control is changed
@@ -773,6 +783,12 @@ pub struct XHostStatus {
     /// Hosts holding their own key, with the access it grants (T164).
     #[serde(default)]
     pub peers: Vec<XHostPeerStatus>,
+    /// Whether plaintext remote connections are refused (T163).
+    #[serde(default)]
+    pub require_encryption: bool,
+    /// This daemon's Noise static key (base64); `None` from older daemons (T163).
+    #[serde(default)]
+    pub public_key: Option<String>,
 }
 
 /// daemon -> client.
@@ -860,6 +876,15 @@ pub enum Frame {
         host_name: String,
         spake_msg: String,
         expires_in_secs: u64,
+        /// The receiver's Noise static key (base64), covered by both confirmation tags (T163).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        public_key: Option<String>,
+    },
+    /// Answer to `Request::XHostKeyExchange`: the receiver's static key, or `None` when the
+    /// connection is not a paired host or a different key is already pinned for it (T163).
+    XHostKeyExchange {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        public_key: Option<String>,
     },
     /// Answer to `Request::PairInit` (refusal) or `Request::PairConfirm` (T162).
     PairResult {
@@ -1649,6 +1674,41 @@ mod tests {
         }
     }
 
+    /// T163 fields are additive: older peers omit them and still parse.
+    #[test]
+    fn noise_fields_are_backward_compatible() -> Result<(), serde_json::Error> {
+        let confirm: Request = serde_json::from_str(
+            r#"{"op":"pair_confirm","pair_id":"p","spake_msg":"m","confirm_tag":"t"}"#,
+        )?;
+        assert!(matches!(
+            confirm,
+            Request::PairConfirm {
+                public_key: None,
+                ..
+            }
+        ));
+        let challenge: Frame = serde_json::from_str(
+            r#"{"ev":"pair_challenge","pair_id":"p","host_name":"h","spake_msg":"m","expires_in_secs":1}"#,
+        )?;
+        assert!(matches!(
+            challenge,
+            Frame::PairChallenge {
+                public_key: None,
+                ..
+            }
+        ));
+        let status: XHostStatus = serde_json::from_str(
+            r#"{"allow_spawn":false,"max_spawn_permission":"auto","allow_projects":[],"trusted_hosts":[]}"#,
+        )?;
+        assert!(!status.require_encryption && status.public_key.is_none());
+        let exchange = Request::XHostKeyExchange {
+            public_key: "k".into(),
+        };
+        let back: Request = serde_json::from_str(&serde_json::to_string(&exchange)?)?;
+        assert!(matches!(back, Request::XHostKeyExchange { public_key } if public_key == "k"));
+        Ok(())
+    }
+
     #[test]
     fn xhost_pair_and_status_frames_roundtrip() {
         let begin = Frame::XHostPair {
@@ -1668,6 +1728,8 @@ mod tests {
 
         let status = Frame::XHostStatus {
             status: XHostStatus {
+                require_encryption: true,
+                public_key: Some("k".into()),
                 allow_spawn: true,
                 max_spawn_permission: PermissionPolicy::Ask,
                 allow_projects: vec!["/srv/api".into()],
@@ -1716,6 +1778,7 @@ mod tests {
             Request::PairInit { origin_host } if origin_host == "laptop"
         ));
         let confirm = Request::PairConfirm {
+            public_key: None,
             pair_id: "p".into(),
             spake_msg: "m".into(),
             confirm_tag: "t".into(),
@@ -1726,6 +1789,7 @@ mod tests {
             Request::PairConfirm { confirm_tag, .. } if confirm_tag == "t"
         ));
         let challenge = Frame::PairChallenge {
+            public_key: None,
             pair_id: "p".into(),
             host_name: "gpu".into(),
             spake_msg: "m".into(),

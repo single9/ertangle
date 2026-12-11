@@ -46,7 +46,7 @@ addr = "tailscale"                # Listen address: "tailscale" (auto-detect IP)
 addr = "tailscale"                # "tailscale[:port]" (default port 7420) | "127.0.0.1:7420" | "0.0.0.0:7420"
 # enabled = false                 # false keeps addr but disables the listener
 # token_file = "~/.config/ertangle/remote.token"  # permissions must be 0600 or 0400; defaults to remote.token
-# allow_public = false            # required for non-loopback, non-Tailscale addresses (plaintext; private networks only)
+# allow_public = false            # required for non-loopback, non-Tailscale addresses (older clients are plaintext; private networks only)
 
 [remotes]
 # Multi-host aggregation (global only; fields: addr, token_file, token_env, enabled, default_cwd, auto_connect)
@@ -242,7 +242,7 @@ Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and
   - Switches: `ertangle xhost full-control on|off`, TUI `:xhost full-control on|off`, or the settings Cross-host section; per host `ertangle xhost peer <host> full-control on|off` or the Inbound tab of `:remotes` (`[cross_host.peers.<host>].full_control`; hosts paired before T164 stay relay-only). No daemon restart is needed; withdrawing full control drops that host's open connections.
   - Paired hosts (T165): `ertangle xhost hosts`, `xhost revoke|unrevoke|forget <host>`, or the Inbound tab of `:remotes` (`v`, `f`, `x`). Revoke and forget drop live connections at once. The old `xhost_trusted_hosts.json` is migrated into `[cross_host.peers]` on daemon start. A host using the shared token is only known by the name it claims, so replace `remote.token` to shut it out for good.
   - Pairing again clears that host's `revoked`.
-  - **Security warning:** daemon-to-daemon traffic is plain TCP (T163), so a sniffed full-control token gives full control of this machine. Until transport encryption lands, use a trusted network (LAN or VPN such as Tailscale) or set `pair_full_control = false`.
+  - **Security note:** remote connections are encrypted with Noise (T163): `IKpsk2` between paired hosts, `NNpsk0` for token-only clients. While `[remote].require_encryption` is `false` (the default), a peer that answers like an older daemon and has no pinned key is still sent the token in plaintext; set it to `true` (`ertangle xhost encryption require`) once every host is upgraded. The Unix socket and the web companion are not covered.
 
 ### Mobile Companion Web PWA
 

@@ -21,6 +21,7 @@ mod git;
 mod handlers;
 mod handoff;
 mod logwriter;
+pub mod noise;
 mod quota_watch;
 mod server;
 pub(crate) mod shell_history;
@@ -29,6 +30,7 @@ mod sweep;
 mod xfer;
 mod xfer_codec;
 pub mod xhost;
+mod xhost_noise;
 pub(crate) mod xhost_pake;
 mod xhost_peers;
 pub(crate) mod xhost_pool;
@@ -49,7 +51,9 @@ pub use git::{
     compute_worktree_diff, compute_worktree_diff_with_options, is_generated_or_lock_file,
     DiffOptions,
 };
-pub use paths::{config_dir, default_token_path, log_path, runtime_dir, socket_path, state_dir};
+pub use paths::{
+    config_dir, default_token_path, log_path, noise_key_path, runtime_dir, socket_path, state_dir,
+};
 pub mod mcp;
 pub mod web;
 
@@ -282,11 +286,12 @@ pub(crate) struct SessionEntry {
 
 impl ConnStream {
     /// Shuts down both directions of the connection (used to kick stuck clients).
-    pub(crate) fn shutdown(&self) {
+    pub fn shutdown(&self) {
         // Ignore error if connection is already closed or broken
         let _ = match self {
             ConnStream::Unix(u) => u.shutdown(std::net::Shutdown::Both),
             ConnStream::Tcp(t) => t.shutdown(std::net::Shutdown::Both),
+            ConnStream::Noise(n) => n.shutdown(std::net::Shutdown::Both),
         };
     }
 }
@@ -300,6 +305,8 @@ struct ClientTx {
     closer: Option<Arc<ConnStream>>,
     /// Authenticated source host name for cross-host relay connections (T157).
     peer_host: Arc<Mutex<Option<String>>>,
+    /// Who a Noise handshake showed this connection to be (T163).
+    transport_identity: Arc<Mutex<Option<xhost_noise::Identity>>>,
 }
 
 struct ClientRx {
@@ -316,6 +323,7 @@ pub(crate) fn client_channel(closer: Option<ConnStream>) -> (ClientTx, ClientRx)
             pending: pending.clone(),
             closer: closer.map(Arc::new),
             peer_host: Arc::new(Mutex::new(None)),
+            transport_identity: Arc::new(Mutex::new(None)),
         },
         ClientRx { rx, pending },
     )
@@ -332,6 +340,14 @@ impl ClientTx {
     /// Returns true when both handles point to the same underlying client connection channel.
     pub(crate) fn same_channel(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.pending, &other.pending)
+    }
+
+    pub(crate) fn set_transport_identity(&self, identity: xhost_noise::Identity) {
+        *lock(&self.transport_identity) = Some(identity);
+    }
+
+    pub(crate) fn transport_identity(&self) -> Option<xhost_noise::Identity> {
+        lock(&self.transport_identity).clone()
     }
 
     /// Binds this connection to the authenticated cross-host peer name (T157).

@@ -207,6 +207,7 @@ pub(crate) fn persist_remote_from(
         enabled: true,
         auto_connect: true,
         default_cwd: None,
+        public_key: None,
     });
     cfg.addr = addr.to_string();
     if let Some(p) = &token_path {

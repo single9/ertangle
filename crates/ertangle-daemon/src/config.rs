@@ -456,6 +456,9 @@ pub struct CrossHostPeerCfg {
     /// for hand-written entries (T165).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// The peer's pinned Noise static key (base64), used to recognise it on IKpsk2 (T163).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_key: Option<String>,
 }
 
 /// [`CrossHostPeerCfg::source`] of an entry created by pairing.
@@ -518,7 +521,7 @@ pub struct CrossHostCfg {
     /// (default true; only reachable while a listen address is open, T162).
     pub allow_unauthenticated_pairing: Option<bool>,
     /// Receive side: whether a successful pairing grants the peer full control (default true,
-    /// T164). The transport is plain TCP, so a sniffed token gives full control (T163).
+    /// T164). Legacy plaintext connections expose the token; see `[remote].require_encryption`.
     pub pair_full_control: Option<bool>,
 }
 
@@ -612,6 +615,9 @@ pub struct RemoteHostCfg {
     /// project path to a remote daemon.
     #[serde(default)]
     pub default_cwd: Option<String>,
+    /// The host's pinned Noise static key (base64); connections use IKpsk2 once set (T163).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_key: Option<String>,
 }
 
 fn resolve_token_fields(
@@ -651,6 +657,15 @@ impl RemoteHostCfg {
         )
         .or_else(crate::get_client_token)
     }
+}
+
+/// Transport security for remote connections (`[remote]`, T163). Global config only.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct RemoteSecurityCfg {
+    /// Refuse plaintext connections, both inbound and outbound. Pairing stays possible: it is a
+    /// PAKE and runs before either side holds a key.
+    pub require_encryption: bool,
 }
 
 /// Remote TCP listener configuration (`[listen]`).
@@ -1117,6 +1132,8 @@ pub struct Config {
     pub power: PowerCfg,
     /// Remote TCP listener (`[listen]`); loaded from global config only for security.
     pub listen: ListenCfg,
+    /// Transport security (`[remote]`); loaded from global config only.
+    pub remote: RemoteSecurityCfg,
     /// Remote host list; loaded from global config only for security, repo overrides not accepted.
     pub remotes: BTreeMap<String, RemoteHostCfg>,
     /// Cross-host project mapping and receive allowlist (`[cross_host]`); global config only
@@ -1547,6 +1564,7 @@ impl Config {
             ("token_file", &cfg.token_file),
             ("token_env", &cfg.token_env),
             ("default_cwd", &cfg.default_cwd),
+            ("public_key", &cfg.public_key),
         ];
         for (key, val) in strings {
             if let Some(v) = val.as_ref().filter(|v| !v.is_empty()) {
@@ -1697,6 +1715,7 @@ impl Config {
         host: &str,
         token_file: &str,
         full_control: bool,
+        public_key: Option<&str>,
     ) -> anyhow::Result<()> {
         Config::edit_cross_host_peer(path, host, |peer| {
             peer.remove("token");
@@ -1710,7 +1729,58 @@ impl Config {
                 "full_control".to_string(),
                 toml::Value::Boolean(full_control),
             );
+            // A new pairing replaces the key; an older peer that sends none unpins it.
+            match public_key {
+                Some(key) => peer.insert(
+                    "public_key".to_string(),
+                    toml::Value::String(key.to_string()),
+                ),
+                None => peer.remove("public_key"),
+            };
             insert_pairing_record(peer, PEER_SOURCE_PAIRING, Some(ertangle_core::now_millis()));
+        })
+    }
+
+    /// Pins the static key of `[cross_host.peers.<host>]` (T163).
+    pub fn set_cross_host_peer_public_key(
+        path: &Path,
+        host: &str,
+        public_key: &str,
+    ) -> anyhow::Result<()> {
+        Config::edit_cross_host_peer(path, host, |peer| {
+            peer.insert(
+                "public_key".to_string(),
+                toml::Value::String(public_key.to_string()),
+            );
+        })
+    }
+
+    /// Pins the static key of an existing `[remotes.<name>]`; returns whether it existed (T163).
+    pub fn set_remote_public_key(
+        path: &Path,
+        name: &str,
+        public_key: &str,
+    ) -> anyhow::Result<bool> {
+        let mut found = false;
+        Config::edit_remotes_table(path, |remotes| {
+            if let Some(entry) = remotes.get_mut(name).and_then(toml::Value::as_table_mut) {
+                entry.insert(
+                    "public_key".to_string(),
+                    toml::Value::String(public_key.to_string()),
+                );
+                found = true;
+            }
+        })?;
+        Ok(found)
+    }
+
+    /// Writes `[remote].require_encryption` (T163).
+    pub fn set_require_encryption(path: &Path, enabled: bool) -> anyhow::Result<()> {
+        Config::edit_toml_table(path, "remote", |t| {
+            t.insert(
+                "require_encryption".to_string(),
+                toml::Value::Boolean(enabled),
+            );
         })
     }
 
@@ -3034,6 +3104,7 @@ session_usd = 1.5
             enabled: true,
             auto_connect: false,
             default_cwd: Some("/srv/work".into()),
+            public_key: None,
         };
         Config::save_remote(&path, "gpu", &cfg).unwrap();
         Config::set_value(&path, &["defaults"], "agent", "claude").unwrap();
@@ -3049,6 +3120,7 @@ session_usd = 1.5
             enabled: true,
             auto_connect: true,
             default_cwd: None,
+            public_key: None,
         };
         Config::save_remote(&path, "gpu", &updated).unwrap();
         assert_eq!(Config::load_file(&path).remotes["gpu"], updated);
@@ -3077,6 +3149,7 @@ session_usd = 1.5
             enabled: true,
             auto_connect: true,
             default_cwd: None,
+            public_key: None,
         };
         assert!(Config::save_remote(&path, "gpu", &mk("no-port")).is_err());
         assert!(Config::save_remote(&path, "gpu", &mk("host:notaport")).is_err());

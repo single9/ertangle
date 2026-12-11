@@ -6,9 +6,11 @@
 //! messages, ask replies and later transfer chunks share the connection. An offline host fails
 //! immediately (no queue); a disconnect fails every in-flight request at once.
 
+use crate::client::{dial, exchange_keys, ConnStream, Transport};
+use crate::noise::{decode_public_key, Pattern, StaticKey};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
-use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -77,15 +79,51 @@ struct Link {
     peer_binary: bool,
 }
 
+/// Something the link learned that the daemon should record.
+pub(crate) enum LinkEvent {
+    PlaintextFallback,
+    /// The remote's static key, to be pinned.
+    KeyLearned(String),
+}
+
+pub(crate) type OnLinkEvent = Arc<dyn Fn(LinkEvent) + Send + Sync>;
+
+/// Credentials of one host link. Not `Debug`: it holds the token.
+#[derive(Default)]
+pub(crate) struct LinkAuth {
+    pub(crate) token: Option<String>,
+    pub(crate) remote_key: Mutex<Option<[u8; 32]>>,
+    pub(crate) local_key: Option<Arc<StaticKey>>,
+    pub(crate) require_encryption: bool,
+    pub(crate) on_event: Option<OnLinkEvent>,
+}
+
+impl LinkAuth {
+    fn notify(&self, event: LinkEvent) {
+        if let Some(f) = &self.on_event {
+            f(event);
+        }
+    }
+}
+
+impl From<Option<String>> for LinkAuth {
+    fn from(token: Option<String>) -> Self {
+        Self {
+            token,
+            ..Self::default()
+        }
+    }
+}
+
 struct Inner {
     host: String,
     addr: String,
-    token: Option<String>,
+    auth: LinkAuth,
     timing: Timing,
     link: Mutex<Link>,
     cv: Condvar,
     /// Write half; the mutex also serializes whole-line writes from concurrent senders.
-    writer: Mutex<Option<TcpStream>>,
+    writer: Mutex<Option<ConnStream>>,
     on_down: OnDown,
 }
 
@@ -107,14 +145,14 @@ impl HostConn {
     pub(crate) fn spawn(
         host: &str,
         addr: &str,
-        token: Option<String>,
+        auth: impl Into<LinkAuth>,
         timing: Timing,
         on_down: OnDown,
     ) -> Self {
         let inner = Arc::new(Inner {
             host: host.to_string(),
             addr: addr.trim().to_string(),
-            token,
+            auth: auth.into(),
             timing,
             link: Mutex::new(Link {
                 phase: Phase::Connecting,
@@ -144,8 +182,10 @@ impl HostConn {
     }
 
     /// Whether this handle was built for the same endpoint and credentials.
-    pub(crate) fn same_target(&self, addr: &str, token: Option<&str>) -> bool {
-        self.inner.addr == addr.trim() && self.inner.token.as_deref() == token
+    pub(crate) fn same_target(&self, addr: &str, auth: &LinkAuth) -> bool {
+        self.inner.addr == addr.trim()
+            && self.inner.auth.token == auth.token
+            && self.inner.auth.require_encryption == auth.require_encryption
     }
 
     /// Successful connections so far.
@@ -252,7 +292,7 @@ impl Inner {
     fn shutdown_socket(&self) {
         if let Some(s) = lock(&self.writer).as_ref() {
             // Wakes the blocked reader; the socket may already be closed.
-            let _ = s.shutdown(Shutdown::Both);
+            s.shutdown();
         }
     }
 
@@ -345,22 +385,38 @@ impl Inner {
         }
     }
 
-    fn connect(&self) -> Result<TcpStream, String> {
+    fn connect(&self) -> Result<ConnStream, String> {
         let sock = self
             .addr
             .to_socket_addrs()
             .map_err(|e| e.to_string())?
             .next()
             .ok_or_else(|| "no address".to_string())?;
-        let tcp = TcpStream::connect_timeout(&sock, self.timing.io).map_err(|e| e.to_string())?;
-        let _ = tcp.set_nodelay(true); // latency hint only
-        let _ = tcp.set_write_timeout(Some(self.timing.io)); // best effort; a stuck write is caught by request timeouts
-        let reader = tcp.try_clone().map_err(|e| e.to_string())?;
-        let mut writer = tcp;
+        let open = || {
+            let tcp =
+                TcpStream::connect_timeout(&sock, self.timing.io).map_err(|e| e.to_string())?;
+            let _ = tcp.set_nodelay(true); // latency hint only
+            Ok(tcp)
+        };
+        let auth = &self.auth;
+        let pinned = *lock(&auth.remote_key);
+        let dialed = dial(
+            open,
+            auth.token.as_deref(),
+            pinned.as_ref(),
+            auth.local_key.as_deref(),
+            auth.require_encryption,
+        )?;
+        let mut writer = dialed.stream;
+        // Best effort; a stuck write is caught by request timeouts.
+        let _ = writer.set_write_timeout(Some(self.timing.io));
+        let reader = writer.try_clone().map_err(|e| e.to_string())?;
+        let encrypted = matches!(dialed.transport, Transport::Noise(_));
         let hello = Request::Hello {
             client: RELAY_CLIENT.into(),
             since: None,
-            token: self.token.clone(),
+            // The handshake already proved the token.
+            token: auth.token.clone().filter(|_| !encrypted),
             epoch: None,
             caps: vec![ertangle_protocol::CAP_XFER_BIN.to_string()],
         };
@@ -369,6 +425,21 @@ impl Inner {
             .write_all(line.as_bytes())
             .and_then(|()| writer.flush())
             .map_err(|e| e.to_string())?;
+        if dialed.transport == Transport::Fallback {
+            auth.notify(LinkEvent::PlaintextFallback);
+        }
+        if dialed.transport == Transport::Noise(Pattern::NnPsk0) && pinned.is_none() {
+            if let Some(key) = auth.local_key.as_deref() {
+                let theirs =
+                    exchange_keys(&writer, &key.public_base64()).map_err(|e| e.to_string())?;
+                if let Some((theirs, raw)) =
+                    theirs.and_then(|t| decode_public_key(&t).map(|raw| (t, raw)))
+                {
+                    *lock(&auth.remote_key) = Some(raw);
+                    auth.notify(LinkEvent::KeyLearned(theirs));
+                }
+            }
+        }
         {
             let mut link = lock(&self.link);
             if link.closed {
@@ -384,7 +455,7 @@ impl Inner {
     }
 
     /// Reads acks and drives heartbeats until the link dies; returns the reason.
-    fn serve(&self, stream: TcpStream) -> String {
+    fn serve(&self, stream: ConnStream) -> String {
         let t = self.timing;
         let tick = t.heartbeat_interval.min(t.heartbeat_timeout);
         let _ = stream.set_read_timeout(Some(tick)); // without it only a closed socket is noticed

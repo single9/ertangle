@@ -1,6 +1,10 @@
 //! Connection transport (Unix socket / TCP) and client side.
 
 use super::*;
+use crate::noise::{
+    connect_ik, connect_nn, derive_psk, HandshakeError, NoiseStream, Pattern, StaticKey,
+    HANDSHAKE_TIMEOUT,
+};
 use tr::tr;
 
 // ---------------------------------------------------------------------------
@@ -10,6 +14,8 @@ use tr::tr;
 pub enum ConnStream {
     Unix(UnixStream),
     Tcp(TcpStream),
+    /// A TCP connection inside a Noise session (T163).
+    Noise(NoiseStream),
 }
 
 impl ConnStream {
@@ -17,6 +23,32 @@ impl ConnStream {
         match self {
             ConnStream::Unix(u) => Ok(ConnStream::Unix(u.try_clone()?)),
             ConnStream::Tcp(t) => Ok(ConnStream::Tcp(t.try_clone()?)),
+            ConnStream::Noise(n) => Ok(ConnStream::Noise(n.try_clone()?)),
+        }
+    }
+
+    pub(crate) fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        match self {
+            ConnStream::Unix(u) => u.set_read_timeout(timeout),
+            ConnStream::Tcp(t) => t.set_read_timeout(timeout),
+            ConnStream::Noise(n) => n.set_read_timeout(timeout),
+        }
+    }
+
+    pub(crate) fn set_write_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        match self {
+            ConnStream::Unix(u) => u.set_write_timeout(timeout),
+            ConnStream::Tcp(t) => t.set_write_timeout(timeout),
+            ConnStream::Noise(n) => n.set_write_timeout(timeout),
+        }
+    }
+
+    /// The remote address of a TCP connection; `None` for the Unix socket.
+    pub(crate) fn peer_ip(&self) -> Option<std::net::IpAddr> {
+        match self {
+            ConnStream::Unix(_) => None,
+            ConnStream::Tcp(t) => t.peer_addr().ok().map(|a| a.ip()),
+            ConnStream::Noise(n) => n.peer_addr().ok().map(|a| a.ip()),
         }
     }
 }
@@ -26,6 +58,7 @@ impl Read for ConnStream {
         match self {
             ConnStream::Unix(u) => u.read(buf),
             ConnStream::Tcp(t) => t.read(buf),
+            ConnStream::Noise(n) => n.read(buf),
         }
     }
 }
@@ -35,6 +68,7 @@ impl Write for ConnStream {
         match self {
             ConnStream::Unix(u) => u.write(buf),
             ConnStream::Tcp(t) => t.write(buf),
+            ConnStream::Noise(n) => n.write(buf),
         }
     }
 
@@ -42,7 +76,113 @@ impl Write for ConnStream {
         match self {
             ConnStream::Unix(u) => u.flush(),
             ConnStream::Tcp(t) => t.flush(),
+            ConnStream::Noise(n) => n.flush(),
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dialing (T163)
+// ---------------------------------------------------------------------------
+
+/// How an outgoing connection ended up being protected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Transport {
+    Noise(Pattern),
+    /// No token to derive a key from.
+    Plaintext,
+    /// The remote does not speak Noise and `require_encryption` is off.
+    Fallback,
+}
+
+pub(crate) struct Dialed {
+    pub(crate) stream: ConnStream,
+    pub(crate) transport: Transport,
+}
+
+/// Opens a connection to a remote daemon: IKpsk2 when its key and a token are known, otherwise
+/// NNpsk0 with the token. Plaintext is used only for a peer that answers like a daemon without
+/// Noise, never for one with a pinned key, and never when encryption is required.
+pub(crate) fn dial(
+    connect: impl Fn() -> std::result::Result<TcpStream, String>,
+    token: Option<&str>,
+    pinned: Option<&[u8; 32]>,
+    local_key: Option<&StaticKey>,
+    require_encryption: bool,
+) -> std::result::Result<Dialed, String> {
+    let plaintext = |transport| {
+        Ok(Dialed {
+            stream: ConnStream::Tcp(connect()?),
+            transport,
+        })
+    };
+    let Some(token) = token else {
+        if require_encryption || pinned.is_some() {
+            return Err(tr!("加密連線需要 token，請先設定或配對"));
+        }
+        return plaintext(Transport::Plaintext);
+    };
+    let psk = derive_psk(token).map_err(|e| e.to_string())?;
+    let tcp = connect()?;
+    let (handshake, pattern) = match pinned {
+        Some(remote) => {
+            let local = local_key.ok_or_else(|| tr!("無法讀取本機 Noise 金鑰"))?;
+            (connect_ik(tcp, local, remote, &psk), Pattern::IkPsk2)
+        }
+        None => (connect_nn(tcp, &psk), Pattern::NnPsk0),
+    };
+    match handshake {
+        Ok(stream) => Ok(Dialed {
+            stream: ConnStream::Noise(stream),
+            transport: Transport::Noise(pattern),
+        }),
+        Err(HandshakeError::Legacy) if !require_encryption && pinned.is_none() => {
+            plaintext(Transport::Fallback)
+        }
+        Err(HandshakeError::Legacy) => Err(tr!("對端不支援加密連線，本機拒絕以明文傳送")),
+        Err(e) => Err(tr!("加密交握失敗：{e}", e = e)),
+    }
+}
+
+/// Offers this host's static key on a token-authenticated Noise connection and returns the
+/// peer's, or `None` when the peer does not treat us as a paired host (T163).
+pub(crate) fn exchange_keys(stream: &ConnStream, own: &str) -> Result<Option<String>> {
+    let mut writer = stream.try_clone()?;
+    send_request(
+        &mut writer,
+        &Request::XHostKeyExchange {
+            public_key: own.to_string(),
+        },
+    )?;
+    stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
+    let mut line = String::new();
+    // The daemon sends nothing else yet, so this reader cannot swallow a later frame.
+    let read = crate::server::read_line_capped(
+        &mut BufReader::new(stream.try_clone()?),
+        &mut line,
+        MAX_KEY_REPLY,
+    );
+    stream.set_read_timeout(None)?;
+    if read? == 0 {
+        bail!("{}", tr!("daemon 已關閉連線"));
+    }
+    Ok(match decode_line(line.trim())? {
+        Frame::XHostKeyExchange { public_key } => {
+            public_key.filter(|k| crate::noise::decode_public_key(k).is_some())
+        }
+        _ => None,
+    })
+}
+
+const MAX_KEY_REPLY: usize = 4096;
+
+fn auth_hello(token: Option<String>) -> Request {
+    Request::Hello {
+        caps: Vec::new(),
+        epoch: None,
+        client: "auth".into(),
+        since: None,
+        token,
     }
 }
 
@@ -58,49 +198,80 @@ pub struct Client {
 impl Client {
     /// Connects to the daemon: uses TCP if `ERTANGLE_REMOTE=<host:port>` is set, otherwise uses the local Unix socket.
     pub fn connect() -> Result<Client> {
-        let stream = if let Some(remote) = ertangle_core::env_var("ERTANGLE_REMOTE") {
-            let tcp = TcpStream::connect(remote.trim())
-                .with_context(|| tr!("無法連線遠端 daemon ({remote})", remote = remote))?;
-            ConnStream::Tcp(tcp)
-        } else {
-            let unix = UnixStream::connect(socket_path()).with_context(|| {
-                tr!(
-                    "無法連線 daemon ({path})",
-                    path = format!("{:?}", socket_path())
-                )
-            })?;
-            ConnStream::Unix(unix)
-        };
-        let reader = BufReader::new(stream.try_clone()?);
-        let mut client = Client { stream, reader };
+        if let Some(remote) = ertangle_core::env_var("ERTANGLE_REMOTE") {
+            return Self::connect_remote(None, remote.trim(), get_client_token());
+        }
+        let unix = UnixStream::connect(socket_path()).with_context(|| {
+            tr!(
+                "無法連線 daemon ({path})",
+                path = format!("{:?}", socket_path())
+            )
+        })?;
+        let mut client = Self::over(ConnStream::Unix(unix))?;
         // If a remote token is available, automatically send Hello authentication before the first request.
         if let Some(token) = get_client_token() {
-            client.send(&Request::Hello {
-                caps: Vec::new(),
-                epoch: None,
-                client: "auth".into(),
-                since: None,
-                token: Some(token),
-            })?;
+            client.send(&auth_hello(Some(token)))?;
         }
         Ok(client)
     }
 
+    fn over(stream: ConnStream) -> Result<Client> {
+        let reader = BufReader::new(stream.try_clone()?);
+        Ok(Client { stream, reader })
+    }
+
     /// Connects to a remote daemon at the specified TCP address.
     pub fn connect_tcp(addr: &str, token: Option<String>) -> Result<Client> {
-        let tcp = TcpStream::connect(addr.trim())
-            .with_context(|| tr!("無法連線遠端 daemon ({addr})", addr = addr))?;
-        let stream = ConnStream::Tcp(tcp);
-        let reader = BufReader::new(stream.try_clone()?);
-        let mut client = Client { stream, reader };
-        if let Some(token) = token {
-            client.send(&Request::Hello {
-                caps: Vec::new(),
-                epoch: None,
-                client: "auth".into(),
-                since: None,
-                token: Some(token),
-            })?;
+        Self::connect_remote(None, addr.trim(), token)
+    }
+
+    /// Connects to a remote daemon, encrypting when possible (T163). `name` is its
+    /// `[remotes.<name>]` entry, whose pinned key selects IKpsk2 and receives a learned key.
+    pub fn connect_remote(name: Option<&str>, addr: &str, token: Option<String>) -> Result<Client> {
+        let config_path = config_dir().join("config.toml");
+        let config = crate::config::Config::load_file(&config_path);
+        let pinned = name
+            .and_then(|n| config.remotes.get(n))
+            .and_then(|r| r.public_key.as_deref())
+            .and_then(crate::noise::decode_public_key);
+        // Only touched when needed, so a plain token connection creates no key file.
+        let load_key = || crate::noise::StaticKey::load_or_create(&noise_key_path());
+        let local_key = pinned.map(|_| load_key()).transpose()?;
+        let dialed = dial(
+            || TcpStream::connect(addr).map_err(|e| e.to_string()),
+            token.as_deref(),
+            pinned.as_ref(),
+            local_key.as_ref(),
+            config.remote.require_encryption,
+        )
+        .map_err(|e| {
+            anyhow::anyhow!(tr!("無法連線遠端 daemon ({addr}): {e}", addr = addr, e = e))
+        })?;
+        if dialed.transport == Transport::Fallback {
+            tracing::warn!(%addr, "remote does not speak Noise; using plaintext");
+        }
+        let mut client = Self::over(dialed.stream)?;
+        match dialed.transport {
+            Transport::Noise(pattern) => {
+                client.send(&auth_hello(None))?;
+                if pattern == crate::noise::Pattern::NnPsk0 && pinned.is_none() {
+                    if let Some(name) = name.filter(|n| config.remotes.contains_key(*n)) {
+                        let key = load_key()?;
+                        if let Some(theirs) = exchange_keys(&client.stream, &key.public_base64())? {
+                            crate::config::Config::set_remote_public_key(
+                                &config_path,
+                                name,
+                                &theirs,
+                            )?;
+                        }
+                    }
+                }
+            }
+            Transport::Plaintext | Transport::Fallback => {
+                if let Some(token) = token {
+                    client.send(&auth_hello(Some(token)))?;
+                }
+            }
         }
         Ok(client)
     }

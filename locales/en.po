@@ -841,6 +841,10 @@ msgid "要撤銷永久信任的主機名稱"
 msgstr "Host name whose permanent trust should be revoked"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "要求遠端連線加密，或允許舊版明文連線 (預設 allow)"
+msgstr "Require encrypted remote connections, or allow legacy plaintext ones (default: allow)"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "要終止的背景處理程序 PID (未指定且有 --all 則終止全部)"
 msgstr "PID of the background process to terminate (terminates all if omitted and --all is set)"
 
@@ -1242,6 +1246,14 @@ msgstr "full control"
 #: src/cmd/xhost.rs crates/ertangle-tui/src/peers.rs
 msgid "僅限轉送"
 msgstr "relay only"
+
+#: src/cmd/xhost.rs
+msgid "要求加密連線：{v}"
+msgstr "Require encryption: {v}"
+
+#: src/cmd/xhost.rs
+msgid "本機公鑰：{v}"
+msgstr "Local public key: {v}"
 
 #: src/cmd/xhost.rs
 msgid "配對授予完整控制權：{v}"
@@ -1804,20 +1816,32 @@ msgid "目前訂閱頻道：{channels}"
 msgstr "Subscribed channels: {channels}"
 
 #: crates/ertangle-daemon/src/client.rs
-msgid "無法連線遠端 daemon ({remote})"
-msgstr "Cannot connect to remote daemon ({remote})"
+msgid "加密連線需要 token，請先設定或配對"
+msgstr "An encrypted connection needs a token; configure one or pair first"
+
+#: crates/ertangle-daemon/src/client.rs
+msgid "無法讀取本機 Noise 金鑰"
+msgstr "Cannot read the local Noise key"
+
+#: crates/ertangle-daemon/src/client.rs
+msgid "對端不支援加密連線，本機拒絕以明文傳送"
+msgstr "The remote does not support encryption; refusing to send in plaintext"
+
+#: crates/ertangle-daemon/src/client.rs
+msgid "加密交握失敗：{e}"
+msgstr "Encryption handshake failed: {e}"
+
+#: crates/ertangle-daemon/src/client.rs
+msgid "daemon 已關閉連線"
+msgstr "The daemon closed the connection"
 
 #: crates/ertangle-daemon/src/client.rs
 msgid "無法連線 daemon ({path})"
 msgstr "Cannot connect to daemon ({path})"
 
 #: crates/ertangle-daemon/src/client.rs
-msgid "無法連線遠端 daemon ({addr})"
-msgstr "Cannot connect to remote daemon ({addr})"
-
-#: crates/ertangle-daemon/src/client.rs
-msgid "daemon 已關閉連線"
-msgstr "The daemon closed the connection"
+msgid "無法連線遠端 daemon ({addr}): {e}"
+msgstr "Cannot connect to remote daemon ({addr}): {e}"
 
 #: crates/ertangle-daemon/src/client.rs
 msgid "無法連線至 ERTANGLE_REMOTE 指定的遠端 daemon (請確認對方 daemon 以 --listen 或 [listen] 開啟遠端監聽，且位址與 token 正確)"
@@ -2555,6 +2579,10 @@ msgstr "{agent} quota is {used}% used and nearly exhausted; use :handoff to hand
 #: crates/ertangle-daemon/src/quota_watch.rs
 msgid "額度用完，但 [handoff] fallback 沒有可用的 agent；請手動 :handoff"
 msgstr "Quota exhausted, but the [handoff] fallback has no available agent; run :handoff manually"
+
+#: crates/ertangle-daemon/src/server.rs
+msgid "本主機要求加密連線，請升級用戶端"
+msgstr "This host requires encrypted connections; please upgrade the client"
 
 #. Notify client of auth failure; ignore if connection closed
 #: crates/ertangle-daemon/src/server.rs
@@ -6640,6 +6668,10 @@ msgid "配對後授予完整控制權"
 msgstr "Full control after pairing"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "遠端連線要求加密"
+msgstr "Require encrypted remote connections"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "目前專案開放給遠端"
 msgstr "Current project allowed"
 
@@ -6928,8 +6960,12 @@ msgid "按 Enter 開啟 :remotes 的「連入」分頁管理已配對主機。"
 msgstr "Press Enter to open the Inbound tab of :remotes and manage paired hosts."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "配對成功的主機可從 TUI 完整遙控本機；傳輸為明文，請僅在 LAN 或 VPN 上使用。"
-msgstr "A paired host can fully control this machine from its TUI; traffic is unencrypted, so use only on a LAN or VPN."
+msgid "配對成功的主機可從 TUI 完整遙控本機。"
+msgstr "Paired hosts can fully control this machine from their TUI."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "拒絕未加密的遠端連線 (入站與出站)；舊版 ertangle 將無法連線。"
+msgstr "Refuse unencrypted remote connections (inbound and outbound); older ertangle versions cannot connect."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "允許綁定非 loopback、非 Tailscale 的位址。傳輸為明文，僅限專用私有網路。"
@@ -7202,6 +7238,15 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "無法連線遠端 daemon ({remote})"
+#~ msgstr "Cannot connect to remote daemon ({remote})"
+
+#~ msgid "無法連線遠端 daemon ({addr})"
+#~ msgstr "Cannot connect to remote daemon ({addr})"
+
+#~ msgid "配對成功的主機可從 TUI 完整遙控本機；傳輸為明文，請僅在 LAN 或 VPN 上使用。"
+#~ msgstr "A paired host can fully control this machine from its TUI; traffic is unencrypted, so use only on a LAN or VPN."
 
 #~ msgid " ↑↓/j/k 移動 · c 連線 · d 中斷 · r 重試 · a 新增 · e 編輯 · x 移除 · Esc/q 關閉"
 #~ msgstr " ↑↓/j/k move · c connect · d disconnect · r retry · a add · e edit · x remove · Esc/q close"

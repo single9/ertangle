@@ -164,6 +164,7 @@ pub(super) const HELP_STRINGS: &[&str] = &[
     ertangle_core::tr_noop!("要執行的命令 (可含空格，例如 `ertangle exec ses_x -- ls -la`)"),
     ertangle_core::tr_noop!("要接續的 session id、label 或原生對話 id；搭配 --list 可省略"),
     ertangle_core::tr_noop!("要撤銷永久信任的主機名稱"),
+    ertangle_core::tr_noop!("要求遠端連線加密，或允許舊版明文連線 (預設 allow)"),
     ertangle_core::tr_noop!("要終止的背景處理程序 PID (未指定且有 --all 則終止全部)"),
     ertangle_core::tr_noop!("角色：coordinator / worker / reviewer / tester (省略時無 parent 依 [defaults] role，有 parent 則 worker)"),
     ertangle_core::tr_noop!("解除已配對主機的撤銷"),

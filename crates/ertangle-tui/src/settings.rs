@@ -53,6 +53,7 @@ pub(crate) enum Item {
     XHostAllowSpawn,
     XHostMaxPermission,
     XHostPairFullControl,
+    XHostRequireEncryption,
     XHostCurrentProject,
     XHostAllowedProjects,
     XHostPairedHosts,
@@ -63,7 +64,7 @@ pub(crate) enum Item {
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 46] = [
+pub(crate) const ITEMS: [Item; 47] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -102,6 +103,7 @@ pub(crate) const ITEMS: [Item; 46] = [
     Item::XHostAllowSpawn,
     Item::XHostMaxPermission,
     Item::XHostPairFullControl,
+    Item::XHostRequireEncryption,
     Item::XHostCurrentProject,
     Item::XHostAllowedProjects,
     Item::XHostPairedHosts,
@@ -317,6 +319,7 @@ impl Item {
             | Item::XHostAllowSpawn
             | Item::XHostMaxPermission
             | Item::XHostPairFullControl
+            | Item::XHostRequireEncryption
             | Item::XHostCurrentProject
             | Item::XHostAllowedProjects
             | Item::XHostPairedHosts
@@ -401,6 +404,7 @@ impl Item {
             Item::XHostAllowSpawn => tr!("允許遠端 spawn"),
             Item::XHostMaxPermission => tr!("遠端 spawn 權限上限"),
             Item::XHostPairFullControl => tr!("配對後授予完整控制權"),
+            Item::XHostRequireEncryption => tr!("遠端連線要求加密"),
             Item::XHostCurrentProject => tr!("目前專案開放給遠端"),
             Item::XHostAllowedProjects => tr!("允許清單中的專案"),
             Item::XHostPairedHosts => tr!("已配對主機"),
@@ -493,6 +497,7 @@ impl Item {
             Item::XHostAllowSpawn
             | Item::XHostMaxPermission
             | Item::XHostPairFullControl
+            | Item::XHostRequireEncryption
             | Item::XHostCurrentProject
             | Item::XHostAllowedProjects
             | Item::XHostPairedHosts => self.xhost_current(s),
@@ -515,6 +520,7 @@ impl Item {
             Item::XHostAllowSpawn
             | Item::XHostMaxPermission
             | Item::XHostPairFullControl
+            | Item::XHostRequireEncryption
             | Item::XHostCurrentProject
             | Item::XHostAllowedProjects
             | Item::XHostPairedHosts => return self.xhost_choices(s),
@@ -757,7 +763,8 @@ impl Item {
             Item::XHostCurrentProject => tr!("將目前專案加入或移出跨主機允許清單。"),
             Item::XHostAllowedProjects => tr!("按 Enter 選取要從允許清單移除的專案。"),
             Item::XHostPairedHosts => tr!("按 Enter 開啟 :remotes 的「連入」分頁管理已配對主機。"),
-            Item::XHostPairFullControl => tr!("配對成功的主機可從 TUI 完整遙控本機；傳輸為明文，請僅在 LAN 或 VPN 上使用。"),
+            Item::XHostPairFullControl => tr!("配對成功的主機可從 TUI 完整遙控本機。"),
+            Item::XHostRequireEncryption => tr!("拒絕未加密的遠端連線 (入站與出站)；舊版 ertangle 將無法連線。"),
             Item::ListenAllowPublic => tr!("允許綁定非 loopback、非 Tailscale 的位址。傳輸為明文，僅限專用私有網路。"),
             Item::KeepAwake => tr!("有執行中 session 時防止系統進入休眠，確保長任務不中斷。"),
             Item::SandboxMode => tr!(
@@ -790,6 +797,7 @@ impl Item {
                 | Item::ListenAllowPublic
                 | Item::XHostAllowSpawn
                 | Item::XHostPairFullControl
+                | Item::XHostRequireEncryption
                 | Item::XHostCurrentProject
                 | Item::SandboxNetwork
         )
@@ -810,6 +818,7 @@ impl Item {
                 | Item::XHostAllowSpawn
                 | Item::XHostMaxPermission
                 | Item::XHostPairFullControl
+                | Item::XHostRequireEncryption
                 | Item::XHostCurrentProject
                 | Item::XHostAllowedProjects
                 | Item::XHostPairedHosts
@@ -873,6 +882,7 @@ impl Item {
             | Item::XHostAllowSpawn
             | Item::XHostMaxPermission
             | Item::XHostPairFullControl
+            | Item::XHostRequireEncryption
             | Item::XHostCurrentProject
             | Item::XHostAllowedProjects
             | Item::XHostPairedHosts
@@ -924,6 +934,7 @@ impl Item {
             | Item::XHostAllowSpawn
             | Item::XHostMaxPermission
             | Item::XHostPairFullControl
+            | Item::XHostRequireEncryption
             | Item::XHostCurrentProject
             | Item::XHostAllowedProjects
             | Item::XHostPairedHosts => {
@@ -942,6 +953,7 @@ impl Item {
             Item::XHostAllowSpawn
                 | Item::XHostMaxPermission
                 | Item::XHostPairFullControl
+                | Item::XHostRequireEncryption
                 | Item::XHostCurrentProject
                 | Item::XHostAllowedProjects
                 | Item::XHostPairedHosts
@@ -968,6 +980,7 @@ impl Item {
             Item::XHostAllowSpawn => on_off(status.allow_spawn),
             Item::XHostMaxPermission => status.max_spawn_permission.id().to_string(),
             Item::XHostPairFullControl => on_off(status.pair_full_control),
+            Item::XHostRequireEncryption => on_off(status.require_encryption),
             Item::XHostCurrentProject => on_off(project_is_allowed(status, &s.xhost_project)),
             Item::XHostAllowedProjects => summary(&status.allow_projects),
             Item::XHostPairedHosts => {
@@ -989,7 +1002,10 @@ impl Item {
             return Vec::new();
         };
         match self {
-            Item::XHostAllowSpawn | Item::XHostPairFullControl | Item::XHostCurrentProject => {
+            Item::XHostAllowSpawn
+            | Item::XHostPairFullControl
+            | Item::XHostRequireEncryption
+            | Item::XHostCurrentProject => {
                 vec![same("on"), same("off")]
             }
             Item::XHostMaxPermission => vec![same("ask"), same("auto")],
@@ -1031,6 +1047,9 @@ fn xhost_requests(item: Item, s: &Settings, value: &str) -> Vec<Request> {
             path: value.to_string(),
         })],
         Item::XHostPairFullControl => vec![config(XHostConfigOp::SetPairFullControl {
+            enabled: value == "on",
+        })],
+        Item::XHostRequireEncryption => vec![config(XHostConfigOp::SetRequireEncryption {
             enabled: value == "on",
         })],
         _ => Vec::new(),
@@ -1440,6 +1459,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::XHostAllowSpawn
         | Item::XHostMaxPermission
         | Item::XHostPairFullControl
+        | Item::XHostRequireEncryption
         | Item::XHostCurrentProject
         | Item::XHostAllowedProjects
         | Item::XHostPairedHosts => return,

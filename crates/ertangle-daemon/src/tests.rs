@@ -9587,7 +9587,11 @@ fn unauthenticated_connection_is_dropped_on_an_oversized_line() {
     let mut c = TcpStream::connect(addr).unwrap();
     c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     // The write may fail once the server closes, which is the expected outcome.
-    let _ = c.write_all(&vec![b'a'; 256 * 1024]);
+    let mut line = vec![b'a'; 256 * 1024];
+    if let Some(first) = line.first_mut() {
+        *first = b'{'; // anything else is closed before a line is read (T163)
+    }
+    let _ = c.write_all(&line);
     assert!(server.join().unwrap().is_err());
     let mut rest = Vec::new();
     // A reset is as good as EOF here.
@@ -9949,7 +9953,10 @@ fn wait_xfer(sh: &Arc<Shared>, id: &str) -> crate::xfer::SendState {
 }
 
 fn resume_roundtrip(force_json: bool) {
-    let env = xfer_env(true);
+    resume_roundtrip_in(&xfer_env(true), force_json);
+}
+
+fn resume_roundtrip_in(env: &XferEnv, force_json: bool) {
     env.p.sender.xhost.lock().unwrap().xfer_force_json = force_json;
     env.p.sender.xhost.lock().unwrap().xfer_interrupt_after = Some(1);
     let id = env
@@ -11703,7 +11710,10 @@ fn xhost_trust_list_and_revoke() {
 
 #[test]
 fn xhost_fetch_diff_and_merge_transfers_only_committed_content() {
-    let env = setup_xhost_spawn_env(true, true);
+    fetch_diff_and_merge_in(&setup_xhost_spawn_env(true, true));
+}
+
+fn fetch_diff_and_merge_in(env: &XferEnv) {
     let branch = "ertangle/ses_remote1";
 
     // Create a committed branch on receiver plus an uncommitted file that must NOT be transferred.
@@ -12374,13 +12384,23 @@ impl RawPeer {
         );
         let key = spake.finish(&msg_b).unwrap();
         let keys = crate::xhost_pake::derive_keys(&key, "laptop", &host_name).unwrap();
-        let mut tag =
-            crate::xhost_pake::confirm_tag(&keys.confirm_a, &pair_id, &msg_a, &msg_b).unwrap();
+        // A pre-T163 sender: no static keys in the transcript or the request.
+        let mut tag = crate::xhost_pake::confirm_tag(
+            &keys.confirm_a,
+            crate::xhost_pake::Transcript {
+                pair_id: &pair_id,
+                msg_a: &msg_a,
+                msg_b: &msg_b,
+                static_keys: None,
+            },
+        )
+        .unwrap();
         tamper(&mut msg_a, &mut tag);
         self.call(&Request::PairConfirm {
             pair_id,
             spake_msg: b64.encode(msg_a),
             confirm_tag: tag,
+            public_key: None,
         })
     }
 }
@@ -12589,6 +12609,7 @@ fn pake_unauthenticated_connections_can_do_nothing_else() {
         pair_id: pair_id.clone(),
         spake_msg: String::new(),
         confirm_tag: String::new(),
+        public_key: None,
     })));
     let code = pake_code(&env);
     assert!(matches!(
@@ -12628,6 +12649,7 @@ fn pake_sender_rejects_a_forged_receiver_tag() {
                 host_name: "gpu".into(),
                 spake_msg: base64::engine::general_purpose::STANDARD.encode(msg_b),
                 expires_in_secs: 60,
+                public_key: None,
             },
             Frame::PairResult {
                 ok: true,
@@ -13039,7 +13061,7 @@ fn xhost_peers_forget_removes_record_key_file_and_connections() {
     let sh = &env.p.receiver;
     let file =
         crate::config::write_remote_token_file(&env.cfg, "peer-laptop", "tok_laptop").unwrap();
-    Config::set_cross_host_peer_paired(&env.cfg, "laptop", &file.display().to_string(), true)
+    Config::set_cross_host_peer_paired(&env.cfg, "laptop", &file.display().to_string(), true, None)
         .unwrap();
     let paired = peer_info(sh, "laptop").unwrap();
     assert!(paired.trusted && paired.paired_at.is_some());
@@ -13229,3 +13251,6 @@ fn xhost_peers_web_payload_lists_and_revokes() {
     let revoked = send(r#"{"op":"x_host_peers","peers_op":{"op":"revoke","host":"laptop"}}"#);
     assert_eq!(revoked["peers"][0]["revoked"], true);
 }
+
+// Noise transport (T163)
+mod noise_e2e;
