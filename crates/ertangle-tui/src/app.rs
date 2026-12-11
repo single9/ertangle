@@ -52,6 +52,8 @@ pub(crate) enum Mode {
     Ps,
     /// Remote host connection manager (`:remotes`).
     Remotes,
+    /// Typing the pairing code shown on a remote host (`:xhost pair`).
+    PairCode,
 }
 
 /// Maximum time to wait for a newly spawned session before clearing `pending_spawn`.
@@ -462,6 +464,8 @@ pub(crate) struct App {
     pub(crate) picker: Option<crate::menu::Picker>,
     /// Question ids dismissed (Esc) or answered by the user; will not auto-reopen picker.
     pub(crate) dismissed_questions: std::collections::HashSet<String>,
+    /// Cross-host settings and pairing state (`:xhost`, T161).
+    pub(crate) xhost: crate::xhost::XHostUi,
     /// Delay after a question picker shows a question before answer keys are accepted.
     pub(crate) question_arm_delay: std::time::Duration,
     /// M3: currently displayed worktree diff content and cursor line.
@@ -739,6 +743,7 @@ impl App {
             menu_path: Vec::new(),
             picker: None,
             dismissed_questions: Default::default(),
+            xhost: Default::default(),
             question_arm_delay: QUESTION_ARM_DELAY,
             diff_session: None,
             diff_raw_lines: Vec::new(),
@@ -2268,7 +2273,12 @@ impl App {
                 }
             }
             Frame::Messages { .. } | Frame::RelayAck { .. } => {}
-            Frame::XHostPair { .. } | Frame::XHostStatus { .. } => {}
+            Frame::XHostPair {
+                ok,
+                pair_id,
+                message,
+            } => crate::xhost::on_pair(self, ok, pair_id, message),
+            Frame::XHostStatus { status } => crate::xhost::on_status(self, status),
             Frame::PermissionDecision { .. } | Frame::Models { .. } => {}
             Frame::XferProgress { text } => self.status = text,
             Frame::Diff { session, diff, .. } => {

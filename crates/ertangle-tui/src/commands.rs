@@ -360,6 +360,10 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
         ertangle_core::tr_noop!("[命令]  同 :shell：暫停 TUI 執行前景互動式命令 (僅限本機)"),
     ),
     ("remotes", ertangle_core::tr_noop!("[<名稱> <host:port> [token]] [--save]  開啟遠端主機面板；帶參數則直接新增並連線 (預設僅本次執行)")),
+    (
+        "xhost",
+        ertangle_core::tr_noop!("[status|pair|allow|deny|spawn|perm|trust]  跨主機配對與遠端 spawn 設定；不帶參數開設定面板"),
+    ),
     ("quota", ertangle_core::tr_noop!("開啟額度面板：已安裝 agent 的各視窗用量與重置時間")),
     (
         "budget",
@@ -678,6 +682,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
         }
         "ps" => crate::ps::open(app),
         "remotes" => crate::remotes::run_command(app, rest),
+        "xhost" => crate::xhost::run_command(app, writer, rest)?,
         "bg-kill" => {
             let Some(id) = app.selected_id() else {
                 app.status = tr!("沒有選取的 session");
@@ -1850,6 +1855,24 @@ fn set_default_command(app: &mut App, rest: &str) {
 /// descriptions are marked with `tr_noop!` so `make i18n-extract` can collect them.
 const SUBCOMMANDS: &[(&str, &[(&str, &str)])] = &[
     (
+        "xhost",
+        &[
+            ("status", ertangle_core::tr_noop!("顯示跨主機設定")),
+            ("pair", ertangle_core::tr_noop!("與遠端主機配對")),
+            (
+                "allow",
+                ertangle_core::tr_noop!("允許遠端主機存取專案 (--spawn 一併允許 spawn)"),
+            ),
+            ("deny", ertangle_core::tr_noop!("從允許清單移除專案")),
+            ("spawn", ertangle_core::tr_noop!("開關遠端 spawn (on|off)")),
+            (
+                "perm",
+                ertangle_core::tr_noop!("遠端 spawn 的權限上限 (ask|auto)"),
+            ),
+            ("trust", ertangle_core::tr_noop!("列出或撤銷信任主機")),
+        ],
+    ),
+    (
         "project",
         &[
             ("here", ertangle_core::tr_noop!("只看本專案")),
@@ -2167,6 +2190,19 @@ pub(crate) fn arg_candidates(app: &App, input: &str) -> Option<(String, Vec<(Str
             .collect(),
         "project" if words.len() == 1 => path_candidates(cur),
         "export" => path_candidates(cur),
+        "xhost" if words.len() == 1 => {
+            let values: &[&str] = match words.first().copied() {
+                Some("spawn") => &["on", "off"],
+                Some("perm") => &["ask", "auto"],
+                Some("allow") => &["--spawn"],
+                Some("trust") => &["--revoke"],
+                _ => &[],
+            };
+            values
+                .iter()
+                .map(|v| (v.to_string(), String::new()))
+                .collect()
+        }
         _ if words.is_empty() => subcommand_candidates(verb),
         _ => Vec::new(),
     };

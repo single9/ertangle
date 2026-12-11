@@ -795,6 +795,7 @@ pub(crate) fn handle_input_mode(
                         )?;
                     }
                 }
+                Mode::PairCode => crate::xhost::submit_code(app, writer, &text)?,
                 Mode::Command => {
                     app.command_history.push(&text);
                     execute_command(app, writer, &text)?;

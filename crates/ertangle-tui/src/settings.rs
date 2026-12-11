@@ -5,7 +5,9 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ertangle_core::AgentKind;
+use ertangle_core::PermissionPolicy;
 use ertangle_daemon::config::{Config, ReviewMode};
+use ertangle_protocol::{Request, XHostConfigOp, XHostStatus};
 use tr::tr;
 
 use crate::app::{App, Mode};
@@ -48,6 +50,11 @@ pub(crate) enum Item {
     WebPort,
     ListenAddr,
     ListenAllowPublic,
+    XHostAllowSpawn,
+    XHostMaxPermission,
+    XHostCurrentProject,
+    XHostAllowedProjects,
+    XHostTrustedHosts,
     KeepAwake,
     SandboxMode,
     SandboxNetwork,
@@ -55,7 +62,7 @@ pub(crate) enum Item {
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 40] = [
+pub(crate) const ITEMS: [Item; 45] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -91,6 +98,11 @@ pub(crate) const ITEMS: [Item; 40] = [
     Item::WebPort,
     Item::ListenAddr,
     Item::ListenAllowPublic,
+    Item::XHostAllowSpawn,
+    Item::XHostMaxPermission,
+    Item::XHostCurrentProject,
+    Item::XHostAllowedProjects,
+    Item::XHostTrustedHosts,
     Item::KeepAwake,
     Item::SandboxMode,
     Item::SandboxNetwork,
@@ -144,6 +156,10 @@ pub(crate) struct Settings {
     preview_theme: Option<String>,
     /// Global `config.toml` this panel reads and writes.
     global_path: std::path::PathBuf,
+    /// `[cross_host]` state from the daemon; `None` until the first `XHostStatus` frame (T161).
+    pub xhost: Option<XHostStatus>,
+    /// Project the "current project allowed" row refers to.
+    xhost_project: String,
 }
 
 #[cfg(test)]
@@ -178,6 +194,8 @@ pub(crate) fn open(app: &mut App) {
         saved_theme_name: app.theme_name.clone(),
         preview_theme: None,
         global_path: app.global_config_path.clone(),
+        xhost: app.xhost.status.clone(),
+        xhost_project: crate::xhost::current_project(app).display().to_string(),
     };
     let target_agent = s.agent.clone();
     s.fetch_models_for(&target_agent);
@@ -186,6 +204,18 @@ pub(crate) fn open(app: &mut App) {
     }
     app.settings = Some(s);
     app.mode = Mode::Settings;
+    app.xhost.refresh = true;
+}
+
+/// Open the panel with the cursor on the cross-host section.
+pub(crate) fn open_cross_host(app: &mut App) {
+    open(app);
+    if let (Some(s), Some(pos)) = (
+        app.settings.as_mut(),
+        ITEMS.iter().position(|i| *i == Item::XHostAllowSpawn),
+    ) {
+        s.cursor = pos;
+    }
 }
 
 impl Settings {
@@ -282,6 +312,11 @@ impl Item {
             | Item::SandboxMode
             | Item::SandboxNetwork
             | Item::Language
+            | Item::XHostAllowSpawn
+            | Item::XHostMaxPermission
+            | Item::XHostCurrentProject
+            | Item::XHostAllowedProjects
+            | Item::XHostTrustedHosts
             | Item::Theme => 3,
         }
     }
@@ -301,6 +336,7 @@ impl Item {
             Item::AutoCompact => tr!("上下文"),
             Item::WebCompanion => tr!("Web 版"),
             Item::ListenAddr => tr!("遠端連線"),
+            Item::XHostAllowSpawn => tr!("跨主機"),
             Item::KeepAwake => tr!("電源"),
             Item::SandboxMode => tr!("外層沙箱 (OS Sandbox)"),
             Item::Language => tr!("介面"),
@@ -359,6 +395,11 @@ impl Item {
             Item::WebPort => tr!("Web 版連接埠 (Web Port)"),
             Item::ListenAddr => tr!("遠端監聽位址 (Remote Listen)"),
             Item::ListenAllowPublic => tr!("允許公開位址 (明文傳輸)"),
+            Item::XHostAllowSpawn => tr!("允許遠端 spawn"),
+            Item::XHostMaxPermission => tr!("遠端 spawn 權限上限"),
+            Item::XHostCurrentProject => tr!("目前專案開放給遠端"),
+            Item::XHostAllowedProjects => tr!("允許清單中的專案"),
+            Item::XHostTrustedHosts => tr!("信任主機"),
             Item::KeepAwake => tr!("daemon 執行期間防止系統休眠"),
             Item::SandboxMode => tr!("外層沙箱模式 (OS Sandbox)"),
             Item::SandboxNetwork => tr!("沙箱內允許網路存取"),
@@ -445,6 +486,11 @@ impl Item {
                 }
             }
             Item::ListenAllowPublic => on_off(c.listen.allow_public()),
+            Item::XHostAllowSpawn
+            | Item::XHostMaxPermission
+            | Item::XHostCurrentProject
+            | Item::XHostAllowedProjects
+            | Item::XHostTrustedHosts => self.xhost_current(s),
             Item::KeepAwake => on_off(c.power.keep_awake()),
             Item::SandboxMode => c.sandbox.mode().id().to_string(),
             Item::SandboxNetwork => on_off(c.sandbox.allow_network()),
@@ -461,6 +507,11 @@ impl Item {
     fn choices(self, s: &Settings) -> Vec<(String, String)> {
         let pair = |v: &str, l: &str| (v.to_string(), l.to_string());
         let mut out = match self {
+            Item::XHostAllowSpawn
+            | Item::XHostMaxPermission
+            | Item::XHostCurrentProject
+            | Item::XHostAllowedProjects
+            | Item::XHostTrustedHosts => return self.xhost_choices(s),
             Item::WorkerOrder1 | Item::WorkerOrder2 | Item::WorkerOrder3 | Item::WorkerOrder4 => {
                 // List only installed agents; any stored uninstalled value is still preserved by the out-of-list logic below.
                 let mut v = vec![pair("", &tr!("未設定"))];
@@ -695,6 +746,11 @@ impl Item {
             Item::WebCompanion => tr!("啟用或切換 Web UI 監聽位址 (localhost / tailscale / 0.0.0.0)，可立即套用。"),
             Item::WebPort => tr!("Web UI HTTP/WebSocket 服務監聽的連接埠 (預設 7421)。"),
             Item::ListenAddr => tr!("daemon 開放遠端 TCP 連線的位址 (預設連接埠 7420，需 token)。重新啟動 daemon 後生效。"),
+            Item::XHostAllowSpawn => tr!("允許已配對主機在允許清單中的專案直接建立 session；關閉時每次詢問。"),
+            Item::XHostMaxPermission => tr!("遠端建立的 session 最高可用的權限；bypass 一律禁止。"),
+            Item::XHostCurrentProject => tr!("將目前專案加入或移出跨主機允許清單。"),
+            Item::XHostAllowedProjects => tr!("按 Enter 選取要從允許清單移除的專案。"),
+            Item::XHostTrustedHosts => tr!("按 Enter 選取要撤銷信任的主機；之後需重新配對。"),
             Item::ListenAllowPublic => tr!("允許綁定非 loopback、非 Tailscale 的位址。傳輸為明文，僅限專用私有網路。"),
             Item::KeepAwake => tr!("有執行中 session 時防止系統進入休眠，確保長任務不中斷。"),
             Item::SandboxMode => tr!(
@@ -725,6 +781,8 @@ impl Item {
                 | Item::SharedCargoTarget
                 | Item::KeepAwake
                 | Item::ListenAllowPublic
+                | Item::XHostAllowSpawn
+                | Item::XHostCurrentProject
                 | Item::SandboxNetwork
         )
     }
@@ -741,6 +799,11 @@ impl Item {
                 | Item::ListenAddr
                 | Item::ListenAllowPublic
                 | Item::KeepAwake
+                | Item::XHostAllowSpawn
+                | Item::XHostMaxPermission
+                | Item::XHostCurrentProject
+                | Item::XHostAllowedProjects
+                | Item::XHostTrustedHosts
                 | Item::SandboxMode
                 | Item::SandboxNetwork
                 | Item::Language
@@ -798,6 +861,11 @@ impl Item {
             | Item::SandboxMode
             | Item::SandboxNetwork
             | Item::Language
+            | Item::XHostAllowSpawn
+            | Item::XHostMaxPermission
+            | Item::XHostCurrentProject
+            | Item::XHostAllowedProjects
+            | Item::XHostTrustedHosts
             | Item::Theme => false,
         }
     }
@@ -842,11 +910,116 @@ impl Item {
             | Item::WebCompanion
             | Item::WebPort
             | Item::ListenAddr
-            | Item::KeepAwake => {
+            | Item::KeepAwake
+            | Item::XHostAllowSpawn
+            | Item::XHostMaxPermission
+            | Item::XHostCurrentProject
+            | Item::XHostAllowedProjects
+            | Item::XHostTrustedHosts => {
                 return None;
             }
         };
         Some((tbl.iter().map(|s| (*s).to_string()).collect(), key))
+    }
+}
+
+impl Item {
+    /// Rows whose values live in the daemon's `[cross_host]` state (T161).
+    fn is_xhost(self) -> bool {
+        matches!(
+            self,
+            Item::XHostAllowSpawn
+                | Item::XHostMaxPermission
+                | Item::XHostCurrentProject
+                | Item::XHostAllowedProjects
+                | Item::XHostTrustedHosts
+        )
+    }
+
+    /// Rows whose picker removes the chosen entry; never changed by Left/Right.
+    fn is_removal_list(self) -> bool {
+        matches!(self, Item::XHostAllowedProjects | Item::XHostTrustedHosts)
+    }
+
+    fn xhost_current(self, s: &Settings) -> String {
+        let Some(status) = s.xhost.as_ref() else {
+            return tr!("載入中…");
+        };
+        let summary = |v: &[String]| {
+            if v.is_empty() {
+                tr!("(無)")
+            } else {
+                format!("{}: {}", v.len(), v.join(", "))
+            }
+        };
+        match self {
+            Item::XHostAllowSpawn => on_off(status.allow_spawn),
+            Item::XHostMaxPermission => status.max_spawn_permission.id().to_string(),
+            Item::XHostCurrentProject => on_off(project_is_allowed(status, &s.xhost_project)),
+            Item::XHostAllowedProjects => summary(&status.allow_projects),
+            Item::XHostTrustedHosts => summary(&status.trusted_hosts),
+            _ => String::new(),
+        }
+    }
+
+    fn xhost_choices(self, s: &Settings) -> Vec<(String, String)> {
+        let same = |v: &str| (v.to_string(), v.to_string());
+        let removals = |v: &[String]| {
+            v.iter()
+                .map(|e| (e.clone(), tr!("移除 {entry}", entry = e)))
+                .collect()
+        };
+        let Some(status) = s.xhost.as_ref() else {
+            return Vec::new();
+        };
+        match self {
+            Item::XHostAllowSpawn | Item::XHostCurrentProject => vec![same("on"), same("off")],
+            Item::XHostMaxPermission => vec![same("ask"), same("auto")],
+            Item::XHostAllowedProjects => removals(&status.allow_projects),
+            Item::XHostTrustedHosts => removals(&status.trusted_hosts),
+            _ => Vec::new(),
+        }
+    }
+}
+
+fn project_is_allowed(status: &XHostStatus, project: &str) -> bool {
+    let norm = |p: &str| p.trim_end_matches('/').to_string();
+    let want = norm(project);
+    status.allow_projects.iter().any(|p| norm(p) == want)
+}
+
+/// Requests that apply `value` to a cross-host row.
+fn xhost_requests(item: Item, s: &Settings, value: &str) -> Vec<Request> {
+    let config = |config_op| Request::XHostConfig { config_op };
+    let project = || s.xhost_project.clone();
+    match item {
+        Item::XHostAllowSpawn => vec![config(XHostConfigOp::SetAllowSpawn {
+            enabled: value == "on",
+        })],
+        Item::XHostMaxPermission => {
+            let permission = if value == "ask" {
+                PermissionPolicy::Ask
+            } else {
+                PermissionPolicy::Auto
+            };
+            vec![config(XHostConfigOp::SetMaxSpawnPermission { permission })]
+        }
+        Item::XHostCurrentProject if value == "on" => {
+            vec![config(XHostConfigOp::AllowProject { path: project() })]
+        }
+        Item::XHostCurrentProject => {
+            vec![config(XHostConfigOp::DenyProject { path: project() })]
+        }
+        Item::XHostAllowedProjects => vec![config(XHostConfigOp::DenyProject {
+            path: value.to_string(),
+        })],
+        Item::XHostTrustedHosts => vec![
+            Request::XHostTrust {
+                revoke: Some(value.to_string()),
+            },
+            config(XHostConfigOp::Status),
+        ],
+        _ => Vec::new(),
     }
 }
 
@@ -946,7 +1119,7 @@ fn cycle(app: &mut App, writer: Option<&mut HostRouter>, dir: isize) {
             return;
         };
         let choices = item.choices(s);
-        if choices.is_empty() {
+        if choices.is_empty() || item.is_removal_list() {
             return;
         }
         let cur = item.current(s);
@@ -1024,6 +1197,25 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
     let Some(item) = item else {
         return;
     };
+    if item.is_xhost() {
+        let requests = app
+            .settings
+            .as_ref()
+            .map(|s| xhost_requests(item, s, &value))
+            .unwrap_or_default();
+        let Some(writer) = writer else {
+            app.status = tr!("尚未連線 daemon");
+            return;
+        };
+        for req in requests {
+            if let Err(e) = writer.send(&req) {
+                app.status = tr!("寫入設定失敗：{e}", e = e);
+                return;
+            }
+        }
+        app.status = tr!("已送出跨主機設定變更");
+        return;
+    }
     if item == Item::Theme {
         if theme_locked(app) {
             return;
@@ -1231,6 +1423,11 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::MergeStrategy => (&["git"], "merge_strategy"),
         Item::ListenAllowPublic => (&["listen"], "allow_public"),
         Item::WebCompanion | Item::WebPort | Item::ListenAddr | Item::KeepAwake => return,
+        Item::XHostAllowSpawn
+        | Item::XHostMaxPermission
+        | Item::XHostCurrentProject
+        | Item::XHostAllowedProjects
+        | Item::XHostTrustedHosts => return,
         Item::SandboxMode => (&["sandbox"], "mode"),
         Item::SandboxNetwork => (&["sandbox"], "allow_network"),
         Item::Language => (&["tui"], "language"),
@@ -1618,6 +1815,8 @@ mod tests {
             saved_theme_name: crate::theme::DEFAULT_THEME_NAME.to_string(),
             preview_theme: None,
             global_path: config_path(),
+            xhost: None,
+            xhost_project: "/tmp".into(),
         }
     }
 
@@ -2028,5 +2227,65 @@ mod tests {
         apply_value(&mut app, None, "-100".into());
         let loaded_after = Config::load_file(&proj_path);
         assert_eq!(loaded_after.auto_compact.max_tokens, Some(250_000));
+    }
+
+    fn xhost_settings() -> Settings {
+        let mut s = settings_with(None);
+        s.xhost_project = "/srv/api/".into();
+        s.xhost = Some(XHostStatus {
+            allow_spawn: true,
+            max_spawn_permission: PermissionPolicy::Ask,
+            allow_projects: vec!["/srv/api".into()],
+            trusted_hosts: vec!["gpu".into(), "nas".into()],
+        });
+        s
+    }
+
+    #[test]
+    fn cross_host_rows_reflect_daemon_status() {
+        let s = xhost_settings();
+        assert_eq!(Item::XHostAllowSpawn.current(&s), "on");
+        assert_eq!(Item::XHostMaxPermission.current(&s), "ask");
+        assert_eq!(Item::XHostCurrentProject.current(&s), "on");
+        assert_eq!(Item::XHostAllowedProjects.current(&s), "1: /srv/api");
+        assert_eq!(Item::XHostTrustedHosts.current(&s), "2: gpu, nas");
+        let values: Vec<_> = Item::XHostTrustedHosts
+            .choices(&s)
+            .into_iter()
+            .map(|(v, _)| v)
+            .collect();
+        assert_eq!(
+            values,
+            ["gpu", "nas"],
+            "the summary is not a removable entry"
+        );
+        assert_eq!(Item::XHostMaxPermission.choices(&s).len(), 2);
+        assert!(!Item::XHostAllowSpawn.is_project_overridable());
+        assert_eq!(Item::XHostAllowSpawn.tab(), 3);
+    }
+
+    #[test]
+    fn cross_host_rows_are_inert_before_status_arrives() {
+        let s = settings_with(None);
+        assert!(Item::XHostAllowSpawn.choices(&s).is_empty());
+        assert!(Item::XHostTrustedHosts.choices(&s).is_empty());
+    }
+
+    #[test]
+    fn cross_host_changes_become_daemon_requests() {
+        let s = xhost_settings();
+        let ops = |item, value| {
+            xhost_requests(item, &s, value)
+                .iter()
+                .map(|r| serde_json::to_string(r).unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert!(ops(Item::XHostAllowSpawn, "off").contains("set_allow_spawn"));
+        assert!(ops(Item::XHostCurrentProject, "off").contains("deny_project"));
+        assert!(ops(Item::XHostCurrentProject, "on").contains("allow_project"));
+        assert!(ops(Item::XHostAllowedProjects, "/srv/api").contains("deny_project"));
+        let revoke = ops(Item::XHostTrustedHosts, "gpu");
+        assert!(revoke.contains("\"revoke\":\"gpu\"") && revoke.contains("status"));
     }
 }

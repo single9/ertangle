@@ -1832,7 +1832,7 @@ pub(crate) fn banner_questions(app: &App) -> Vec<(&str, &ertangle_core::UserQues
 }
 
 fn format_banner_label(app: &App, host: &str, session: &str) -> String {
-    let label = if session == "xhost-spawn" {
+    let label = if session == "xhost-spawn" || session == "xhost-pair" {
         tr!("跨主機")
     } else {
         app.state_for_host(host)
@@ -4121,6 +4121,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         Mode::Quota => tr!(" 額度 "),
         Mode::Ps => tr!(" 處理程序 "),
         Mode::Remotes => tr!(" 遠端主機 "),
+        Mode::PairCode => crate::xhost::prompt_title(app),
         Mode::Prompt => match app
             .selected_id()
             .and_then(|id| app.state.queues.get(&id).map(Vec::len))

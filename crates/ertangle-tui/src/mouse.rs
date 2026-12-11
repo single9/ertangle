@@ -404,6 +404,7 @@ pub(crate) fn is_input_mode(mode: Mode) -> bool {
             | Mode::Command
             | Mode::Jump
             | Mode::Search
+            | Mode::PairCode
     )
 }
 

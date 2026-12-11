@@ -13079,3 +13079,40 @@ fn removing_session_while_sidebar_header_focused_does_not_switch_host() {
     );
     assert_eq!(app.active_host(), "remote_box");
 }
+
+#[test]
+fn session_less_pairing_questions_render() {
+    let notice = ertangle_core::UserQuestion {
+        id: "qst_a".into(),
+        session: "xhost-pair".into(),
+        header: Some("pairing".into()),
+        question: "code: 482913".into(),
+        options: vec![ertangle_core::QuestionOption::new("close", None)],
+        multi_select: false,
+        custom: false,
+        group: None,
+    };
+    let entry = ertangle_core::UserQuestion {
+        question: "type the code shown on gpu".into(),
+        options: Vec::new(),
+        custom: true,
+        ..notice.clone()
+    };
+    for q in [notice, entry] {
+        let mut app = App::new();
+        app.state.pending_questions.insert(q.id.clone(), q.clone());
+        app.auto_open_question();
+        assert_eq!(app.mode, crate::app::Mode::Pick);
+        let backend = ratatui::backend::TestBackend::new(100, 30);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|f| crate::draw::draw(f, &mut app)).unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(text.contains(&q.question), "{text}");
+    }
+}

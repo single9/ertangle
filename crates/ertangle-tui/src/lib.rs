@@ -37,6 +37,7 @@ mod settings;
 mod tasks;
 mod term_reply;
 mod theme;
+mod xhost;
 
 pub(crate) use app::*;
 pub(crate) use clipboard::*;
@@ -550,6 +551,10 @@ fn event_loop(
 
         let was_picking = app.picker.is_some();
         dirty |= crate::menu::reconcile_question_picker(&mut app);
+        xhost::flush_refresh(&mut app, writer);
+        let mode_before = app.mode;
+        xhost::auto_open_pair_prompt(&mut app);
+        dirty |= app.mode != mode_before;
         app.auto_open_question();
         dirty |= app.picker.is_some() != was_picking;
         dirty |= app.rebuild_pending;
