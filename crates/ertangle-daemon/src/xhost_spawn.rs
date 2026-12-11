@@ -244,6 +244,12 @@ pub(crate) fn handle_xhost_pair(
         let _ = reply.send(Frame::error(tr!("主機名稱不可為空")));
         return;
     }
+    // A saved remote's address is the default target when none is typed.
+    let addr = addr.or_else(|| {
+        let cfg = shared.xhost_config();
+        let saved = cfg.remotes.get(&host)?.addr.trim().to_string();
+        (!saved.is_empty()).then_some(saved)
+    });
     match (code, pair_id, addr) {
         (None, _, Some(addr)) => begin_pake_pairing(shared, reply, &host, addr.trim()),
         (Some(code), Some(pair_id), _) => {

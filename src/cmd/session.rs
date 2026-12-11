@@ -183,19 +183,6 @@ pub(crate) fn cmd_spawn(
     }
 }
 
-pub(crate) fn cmd_xhost_trust(revoke: Option<String>) -> Result<()> {
-    match roundtrip(&Request::XHostTrust { revoke })? {
-        Frame::Ok { note } => {
-            if let Some(n) = note {
-                println!("{n}");
-            }
-            Ok(())
-        }
-        Frame::Error { message } => bail!("{message}"),
-        _ => Ok(()),
-    }
-}
-
 pub(crate) fn load_attachments(paths: &[String]) -> Result<Vec<ertangle_core::Attachment>> {
     paths
         .iter()

@@ -569,17 +569,10 @@ enum Cmd {
         #[command(subcommand)]
         action: WebAction,
     },
-    /// 跨主機配對與遠端 spawn 設定 (T161)
+    /// 跨主機配對與已配對主機管理
     Xhost {
         #[command(subcommand)]
         action: XhostAction,
-    },
-    /// 列出或撤銷跨主機 spawn 的永久信任主機 (T154)
-    #[command(hide = true)]
-    XhostTrust {
-        /// 要撤銷永久信任的主機名稱
-        #[arg(long)]
-        revoke: Option<String>,
     },
     /// 執行跨語言低雜訊建置、型別與測試檢查 (Rust / Node / Vite / .NET Core / Python / Godot)
     Check {
@@ -644,56 +637,16 @@ pub(crate) enum WebAction {
 }
 
 #[derive(Subcommand)]
-pub(crate) enum PeerAction {
-    /// 授予或收回此主機的完整控制權
-    FullControl { state: OnOff },
-}
-
-#[derive(Clone, Copy, clap::ValueEnum)]
-pub(crate) enum EncryptionArg {
-    Require,
-    Allow,
-}
-
-#[derive(Subcommand)]
 pub(crate) enum XhostAction {
-    /// 設定配對時是否授予完整控制權 (預設 on；見 docs/CONFIG.zh-TW.md)
-    FullControl { state: OnOff },
-    /// 調整單一已配對主機
-    Peer {
-        /// 主機名稱
-        host: String,
-        #[command(subcommand)]
-        action: PeerAction,
-    },
-    /// 顯示跨主機設定與信任主機
+    /// 顯示本機公鑰與已連線的 Web 裝置
     Status,
-    /// 要求遠端連線加密，或允許舊版明文連線 (預設 require)
-    Encryption { mode: EncryptionArg },
     /// 與遠端主機配對 (在對端畫面讀取 6 位數配對碼)
     Pair {
         /// 主機名稱
         host: String,
-        /// 對端位址 host:port；提供時以配對碼建立金鑰，不需複製 token
+        /// 對端位址 host:port (省略時使用 [remotes] 已儲存的位址)
         addr: Option<String>,
     },
-    /// 允許遠端主機存取專案
-    Allow {
-        /// 專案路徑 (預設為目前目錄的 git 根目錄)
-        path: Option<String>,
-        /// 一併允許遠端 spawn
-        #[arg(long)]
-        spawn: bool,
-    },
-    /// 從允許清單移除專案
-    Deny {
-        /// 專案路徑 (預設為目前目錄的 git 根目錄)
-        path: Option<String>,
-    },
-    /// 開關遠端 spawn
-    Spawn { state: OnOff },
-    /// 設定遠端 spawn 的權限上限
-    Perm { permission: PermArg },
     /// 列出已配對的連入主機
     Hosts,
     /// 撤銷已配對主機並中斷其連線
@@ -718,25 +671,6 @@ pub(crate) enum XhostAction {
         /// 新別名
         new_name: String,
     },
-    /// 列出或撤銷信任主機
-    #[command(hide = true)]
-    Trust {
-        /// 要撤銷永久信任的主機名稱
-        #[arg(long)]
-        revoke: Option<String>,
-    },
-}
-
-#[derive(Clone, Copy, clap::ValueEnum)]
-pub(crate) enum OnOff {
-    On,
-    Off,
-}
-
-#[derive(Clone, Copy, clap::ValueEnum)]
-pub(crate) enum PermArg {
-    Ask,
-    Auto,
 }
 
 #[derive(Subcommand)]
@@ -1064,7 +998,6 @@ fn main() -> Result<()> {
         Cmd::Skill { cmd } => cmd_skill(cmd),
         Cmd::Web { action } => cmd_web(action),
         Cmd::Xhost { action } => cmd_xhost(action),
-        Cmd::XhostTrust { revoke } => cmd_xhost_trust(revoke),
         Cmd::Check {
             cwd,
             stack,
@@ -1248,22 +1181,6 @@ mod xhost_cli_tests {
     }
 
     #[test]
-    fn parses_full_control_switches() {
-        assert!(matches!(
-            parse(&["full-control", "off"]),
-            Ok(XhostAction::FullControl { state: OnOff::Off })
-        ));
-        assert!(matches!(
-            parse(&["peer", "gpu", "full-control", "on"]),
-            Ok(XhostAction::Peer { host, action: PeerAction::FullControl { state: OnOff::On } })
-                if host == "gpu"
-        ));
-        for bad in [&["full-control"][..], &["peer", "gpu"][..]] {
-            assert!(parse(bad).is_err(), "{bad:?}");
-        }
-    }
-
-    #[test]
     fn parses_xhost_subcommands() {
         assert!(matches!(parse(&["status"]), Ok(XhostAction::Status)));
         assert!(matches!(
@@ -1274,41 +1191,7 @@ mod xhost_cli_tests {
             parse(&["pair", "gpu", "10.0.0.9:7420"]),
             Ok(XhostAction::Pair { addr: Some(a), .. }) if a == "10.0.0.9:7420"
         ));
-        assert!(matches!(
-            parse(&["allow", "--spawn"]),
-            Ok(XhostAction::Allow {
-                path: None,
-                spawn: true
-            })
-        ));
-        assert!(matches!(
-            parse(&["deny", "/srv/api"]),
-            Ok(XhostAction::Deny { path: Some(p) }) if p == "/srv/api"
-        ));
-        assert!(matches!(
-            parse(&["spawn", "off"]),
-            Ok(XhostAction::Spawn { state: OnOff::Off })
-        ));
-        assert!(matches!(
-            parse(&["perm", "ask"]),
-            Ok(XhostAction::Perm {
-                permission: PermArg::Ask
-            })
-        ));
-        assert!(matches!(
-            parse(&["trust", "--revoke", "gpu"]),
-            Ok(XhostAction::Trust { revoke: Some(_) })
-        ));
-        assert!(parse(&["perm", "bypass"]).is_err());
         assert!(parse(&["pair"]).is_err());
-    }
-
-    #[test]
-    fn legacy_xhost_trust_still_parses() {
-        let cli = Cli::try_parse_from(["ertangle", "xhost-trust", "--revoke", "gpu"]);
-        assert!(matches!(
-            cli.map(|c| c.cmd),
-            Ok(Some(Cmd::XhostTrust { revoke: Some(_) }))
-        ));
+        assert!(parse(&["trust"]).is_err());
     }
 }

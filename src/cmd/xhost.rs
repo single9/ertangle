@@ -1,44 +1,18 @@
-//! `ertangle xhost` (T161): cross-host pairing and `[cross_host]` settings, all through the daemon.
+//! `ertangle xhost`: cross-host pairing and paired-host management, all through the daemon.
 
 use std::io::{BufRead, Write};
-use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
-use ertangle_core::PermissionPolicy;
-use ertangle_protocol::{Frame, PeerInfo, Request, XHostConfigOp, XHostPeersOp, XHostStatus};
+use anyhow::{bail, Result};
+use ertangle_protocol::{Frame, PeerInfo, Request, XHostPeersOp, XHostStatus};
 use tr::tr;
 
-use super::{connect, roundtrip, session::cmd_xhost_trust};
-use crate::{EncryptionArg, OnOff, PeerAction, PermArg, XhostAction};
+use super::{connect, roundtrip};
+use crate::XhostAction;
 
 pub(crate) fn cmd_xhost(action: XhostAction) -> Result<()> {
     match action {
-        XhostAction::Status => print_config(XHostConfigOp::Status),
+        XhostAction::Status => print_config(),
         XhostAction::Pair { host, addr } => cmd_pair(host, addr),
-        XhostAction::Encryption { mode } => print_config(XHostConfigOp::SetRequireEncryption {
-            enabled: matches!(mode, EncryptionArg::Require),
-        }),
-        XhostAction::Allow { path, spawn } => {
-            let path = project_path(path)?;
-            let ops = allow_ops(path, spawn);
-            for op in ops {
-                config(op)?;
-            }
-            print_config(XHostConfigOp::Status)
-        }
-        XhostAction::Deny { path } => print_config(XHostConfigOp::DenyProject {
-            path: project_path(path)?,
-        }),
-        XhostAction::Spawn { state } => print_config(XHostConfigOp::SetAllowSpawn {
-            enabled: matches!(state, OnOff::On),
-        }),
-        XhostAction::Perm { permission } => print_config(XHostConfigOp::SetMaxSpawnPermission {
-            permission: match permission {
-                PermArg::Ask => PermissionPolicy::Ask,
-                PermArg::Auto => PermissionPolicy::Auto,
-            },
-        }),
-        XhostAction::Trust { revoke } => cmd_xhost_trust(revoke),
         XhostAction::Hosts => print_peers(XHostPeersOp::List),
         XhostAction::Revoke { host } => print_peers(XHostPeersOp::Revoke { host }),
         XhostAction::Unrevoke { host } => print_peers(XHostPeersOp::Unrevoke { host }),
@@ -46,41 +20,20 @@ pub(crate) fn cmd_xhost(action: XhostAction) -> Result<()> {
         XhostAction::Rename { host, new_name } => {
             print_peers(XHostPeersOp::Rename { host, new_name })
         }
-        XhostAction::FullControl { state } => print_config(XHostConfigOp::SetPairFullControl {
-            enabled: matches!(state, OnOff::On),
-        }),
-        XhostAction::Peer { host, action } => {
-            let PeerAction::FullControl { state } = action;
-            print_config(XHostConfigOp::SetPeerFullControl {
-                host,
-                enabled: matches!(state, OnOff::On),
-            })
+    }
+}
+
+fn print_config() -> Result<()> {
+    match roundtrip(&Request::XHostConfig)? {
+        Frame::XHostStatus { status } => {
+            print!("{}", format_status(&status));
+            Ok(())
         }
-    }
-}
-
-fn allow_ops(path: String, spawn: bool) -> Vec<XHostConfigOp> {
-    let mut ops = vec![XHostConfigOp::AllowProject { path }];
-    if spawn {
-        ops.push(XHostConfigOp::SetAllowSpawn { enabled: true });
-    }
-    ops
-}
-
-fn config(config_op: XHostConfigOp) -> Result<XHostStatus> {
-    match roundtrip(&Request::XHostConfig { config_op })? {
-        Frame::XHostStatus { status } => Ok(status),
         _ => bail!(
             "{}",
             tr!("daemon 未回傳跨主機設定 (請重啟 daemon 以更新版本)")
         ),
     }
-}
-
-fn print_config(op: XHostConfigOp) -> Result<()> {
-    let status = config(op)?;
-    print!("{}", format_status(&status));
-    Ok(())
 }
 
 fn print_peers(peers_op: XHostPeersOp) -> Result<()> {
@@ -107,90 +60,20 @@ fn format_peers(peers: &[PeerInfo], now_ms: u64) -> String {
 }
 
 fn format_status(status: &XHostStatus) -> String {
-    let list = |items: &[String]| {
-        if items.is_empty() {
-            format!("  {}\n", tr!("(無)"))
-        } else {
-            items.iter().map(|i| format!("  {i}\n")).collect()
-        }
-    };
-    let peers: Vec<String> = status
-        .peers
-        .iter()
-        .map(|p| {
-            let access = if p.full_control {
-                tr!("完整控制權")
-            } else {
-                tr!("僅限轉送")
-            };
-            format!("{} ({access})", p.host)
-        })
-        .collect();
-    let encryption = tr!(
-        "要求加密連線：{v}",
-        v = if status.require_encryption {
-            "on"
-        } else {
-            "off"
-        }
-    );
     let public_key = tr!(
         "本機公鑰：{v}",
         v = status.public_key.clone().unwrap_or_else(|| tr!("(無)"))
     );
-    format!(
-        "{encryption}\n{public_key}\n{}\n{}\n{}\n{}\n{}{}\n{}{}\n{}",
-        tr!(
-            "配對授予完整控制權：{v}",
-            v = if status.pair_full_control {
-                "on"
-            } else {
-                "off"
-            }
-        ),
-        tr!(
-            "允許遠端 spawn：{v}",
-            v = if status.allow_spawn { "on" } else { "off" }
-        ),
-        tr!(
-            "遠端 spawn 權限上限：{v}",
-            v = status.max_spawn_permission.id()
-        ),
-        tr!("允許的專案："),
-        list(&status.allow_projects),
-        tr!("信任主機："),
-        list(&status.trusted_hosts),
-        tr!("已配對金鑰："),
-        list(&peers),
-    )
-}
-
-/// Absolute project path: `path` resolved against the cwd, or the git toplevel of the cwd.
-fn project_path(path: Option<String>) -> Result<String> {
-    let cwd = std::env::current_dir().context(tr!("無法取得目前目錄"))?;
-    let resolved = match path {
-        Some(p) => absolute(&cwd, &p),
-        None => git_toplevel(&cwd).unwrap_or(cwd),
+    let devices = if status.web_devices.is_empty() {
+        format!("  {}\n", tr!("(無)"))
+    } else {
+        status
+            .web_devices
+            .iter()
+            .map(|d| format!("  {d}\n"))
+            .collect()
     };
-    Ok(resolved.display().to_string())
-}
-
-fn absolute(cwd: &Path, path: &str) -> PathBuf {
-    let joined = cwd.join(path);
-    // A project being denied may no longer exist on disk.
-    std::fs::canonicalize(&joined).unwrap_or(joined)
-}
-
-fn git_toplevel(cwd: &Path) -> Option<PathBuf> {
-    let out = std::process::Command::new("git")
-        .args(["rev-parse", "--show-toplevel"])
-        .current_dir(cwd)
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    let top = String::from_utf8(out.stdout).ok()?;
-    let top = top.trim_end_matches(['\n', '\r']);
-    (!top.is_empty()).then(|| PathBuf::from(top))
+    format!("{public_key}\n{}\n{devices}", tr!("Web 裝置："))
 }
 
 fn pair_request(
@@ -260,7 +143,6 @@ fn read_code(mut input: impl BufRead) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ertangle_protocol::XHostPeerStatus;
 
     #[test]
     fn code_must_be_six_digits() {
@@ -271,48 +153,12 @@ mod tests {
     }
 
     #[test]
-    fn allow_with_spawn_also_enables_spawning() {
-        assert_eq!(allow_ops("/p".into(), false).len(), 1);
-        assert_eq!(
-            allow_ops("/p".into(), true).last(),
-            Some(&XHostConfigOp::SetAllowSpawn { enabled: true })
-        );
-    }
-
-    #[test]
-    fn relative_paths_become_absolute() {
-        let cwd = Path::new("/nonexistent/x");
-        assert_eq!(absolute(cwd, "y"), PathBuf::from("/nonexistent/x/y"));
-        assert_eq!(absolute(cwd, "/abs"), PathBuf::from("/abs"));
-    }
-
-    #[test]
-    fn status_lists_every_setting() {
+    fn status_shows_key_and_devices() {
         let out = format_status(&XHostStatus {
-            allow_spawn: true,
-            allow_projects: vec!["/srv/api".into()],
-            trusted_hosts: vec!["gpu".into()],
-            ..Default::default()
+            public_key: Some("KEY".into()),
+            web_devices: vec!["phone".into()],
         });
-        assert!(out.contains("on") && out.contains("/srv/api") && out.contains("gpu"));
-    }
-
-    #[test]
-    fn status_shows_the_access_of_each_peer() {
-        let peer = |host: &str, full_control| XHostPeerStatus {
-            host: host.into(),
-            full_control,
-        };
-        let out = format_status(&XHostStatus {
-            pair_full_control: true,
-            peers: vec![peer("desk", true), peer("lap", false)],
-            ..Default::default()
-        });
-        assert!(
-            out.contains(&format!("desk ({})", tr!("完整控制權"))),
-            "{out}"
-        );
-        assert!(out.contains(&format!("lap ({})", tr!("僅限轉送"))), "{out}");
+        assert!(out.contains("KEY") && out.contains("phone"), "{out}");
     }
 
     #[test]
@@ -321,15 +167,11 @@ mod tests {
         let out = format_peers(
             &[PeerInfo {
                 host: "laptop".into(),
-                has_token: true,
                 ..Default::default()
             }],
             0,
         );
         assert_eq!(out.lines().count(), 2, "{out}");
-        assert!(
-            out.contains("laptop") && out.contains(&tr!("僅限轉送")),
-            "{out}"
-        );
+        assert!(out.contains("laptop"), "{out}");
     }
 }
