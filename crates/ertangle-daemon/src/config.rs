@@ -660,12 +660,21 @@ impl RemoteHostCfg {
 }
 
 /// Transport security for remote connections (`[remote]`, T163). Global config only.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct RemoteSecurityCfg {
     /// Refuse plaintext connections, both inbound and outbound. Pairing stays possible: it is a
-    /// PAKE and runs before either side holds a key.
+    /// PAKE and runs before either side holds a key. Default `true`; set `false` only to talk to
+    /// daemons older than T163, which then receive the token in plaintext.
     pub require_encryption: bool,
+}
+
+impl Default for RemoteSecurityCfg {
+    fn default() -> Self {
+        Self {
+            require_encryption: true,
+        }
+    }
 }
 
 /// Remote TCP listener configuration (`[listen]`).
@@ -2603,6 +2612,18 @@ fn edit_string_array(table: &mut toml::Table, key: &str, f: impl FnOnce(&mut Vec
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn require_encryption_defaults_to_true() {
+        let parse = |text: &str| {
+            toml::from_str::<super::Config>(text)
+                .map(|c| c.remote.require_encryption)
+                .map_err(|e| e.to_string())
+        };
+        assert_eq!(parse(""), Ok(true));
+        assert_eq!(parse("[remote]\n"), Ok(true));
+        assert_eq!(parse("[remote]\nrequire_encryption = false\n"), Ok(false));
+    }
+
     #[test]
     fn repo_local_file_prefers_new_then_legacy() {
         let d = ertangle_test_support::temp_dir("repocfg");

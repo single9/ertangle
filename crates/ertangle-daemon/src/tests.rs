@@ -145,6 +145,13 @@ fn socket_dir_is_0700_and_loose_own_dir_is_tightened() {
     );
 }
 
+/// Opts a daemon into the plaintext wire protocol, for tests that speak it over raw TCP.
+fn allow_plaintext(sh: &Arc<Shared>) {
+    let mut rt = sh.xhost.lock().unwrap();
+    let cfg = rt.cfg_override.as_mut().expect("設定覆寫");
+    cfg.remote.require_encryption = false;
+}
+
 #[test]
 fn wrong_token_tcp_connection_is_closed() {
     use std::io::{BufRead, Write};
@@ -155,6 +162,8 @@ fn wrong_token_tcp_connection_is_closed() {
         Some("right".into()),
     )
     .unwrap();
+    shared.xhost.lock().unwrap().cfg_override = Some(Config::default());
+    allow_plaintext(&shared);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -9823,6 +9832,7 @@ fn xhost_receiver_rate_limit_applies_per_origin() {
 fn xhost_relay_connection_cannot_spawn_or_do_anything_else() {
     use std::io::{BufRead, Write};
     let p = xhost_pair(true, None, None);
+    allow_plaintext(&p.receiver);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let rs = p.receiver.clone();
@@ -10348,6 +10358,7 @@ fn xfer_staging_is_purged_after_ttl_without_progress() {
 fn xfer_requests_are_blocked_on_relay_connections_except_xfer_relay() {
     use std::io::{BufRead, Write};
     let p = xhost_pair(true, None, None);
+    allow_plaintext(&p.receiver);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let rs = p.receiver.clone();
@@ -10483,6 +10494,7 @@ fn xhost_audit_logs_hop_loop_rejection() {
 fn xhost_audit_logs_relay_only_gate_rejection() {
     use std::io::{BufRead, Write};
     let p = xhost_pair(true, None, None);
+    allow_plaintext(&p.receiver);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let rs = p.receiver.clone();
@@ -10604,6 +10616,7 @@ fn xhost_per_host_keys_allow_peers_and_reject_revoked_host() {
         ))
         .unwrap(),
     );
+    allow_plaintext(&p.receiver);
     // Sender uses laptop's own token.
     p.sender.xhost.lock().unwrap().cfg_override = Some(
         Config::parse(&format!(
@@ -10692,6 +10705,8 @@ fn xhost_rejects_spoofed_origin_host_on_bus_and_xfer_relay() {
         ))
         .unwrap(),
     );
+
+    allow_plaintext(&p.receiver);
 
     let connect_with = |tok: &str| {
         let stream = std::net::TcpStream::connect(&gpu_addr).unwrap();
@@ -12184,6 +12199,8 @@ fn xhost_old_receiver_rejection_reports_no_mapping_with_upgrade_hint() {
         .unwrap(),
     );
 
+    allow_plaintext(&sender);
+
     let (tx, rx) = crate::client_channel(None);
     sender.handle(
         &tx,
@@ -12743,6 +12760,7 @@ fn hello_tui(env: &PakeEnv, token: &str) -> Option<Frame> {
 #[test]
 fn pake_full_control_peer_can_drive_the_receiver() {
     let env = pake_env("");
+    Config::set_require_encryption(&env.b_cfg, false).unwrap();
     let notice = pake_pair(&env);
     assert!(notice.contains("取得完整控制權"), "{notice}");
     assert!(Config::load_file(&env.b_cfg).cross_host.peers["laptop"].full_control);
@@ -12770,6 +12788,7 @@ fn pake_without_full_control_stays_relay_only() {
 #[test]
 fn pake_repairing_a_revoked_host_clears_the_revocation() {
     let env = pake_env("[cross_host.peers.laptop]\nrevoked = true\ntoken = \"old\"\n");
+    Config::set_require_encryption(&env.b_cfg, false).unwrap();
     assert!(matches!(
         env.b.authenticate_hello(Some("old")),
         crate::AuthResult::Rejected { .. }
@@ -13048,6 +13067,7 @@ fn xhost_peers_revoke_drops_live_connections_until_unrevoked() {
 #[test]
 fn xhost_peers_downgrade_closes_open_full_control_connections() {
     let env = peers_env(&format!("{LAPTOP_KEY}full_control = true\n"));
+    Config::set_require_encryption(&env.cfg, false).unwrap();
     let sh = &env.p.receiver;
     let mut conn = env.connect("tok_laptop");
     assert!(peer_info(sh, "laptop").unwrap().connected);
@@ -13069,6 +13089,7 @@ fn xhost_peers_downgrade_closes_open_full_control_connections() {
 #[test]
 fn xhost_peers_forget_removes_record_key_file_and_connections() {
     let env = peers_env("");
+    Config::set_require_encryption(&env.cfg, false).unwrap();
     let sh = &env.p.receiver;
     let file =
         crate::config::write_remote_token_file(&env.cfg, "peer-laptop", "tok_laptop").unwrap();
@@ -13228,6 +13249,7 @@ fn xhost_peers_migration_leaves_an_unreadable_trust_file() {
 #[test]
 fn xhost_peers_last_seen_survives_a_restart() {
     let env = peers_env(LAPTOP_KEY);
+    Config::set_require_encryption(&env.cfg, false).unwrap();
     let state = ertangle_test_support::temp_dir("ertangle-peers-state");
     env.p.receiver.init_xhost_peers(&state);
     let _conn = env.connect("tok_laptop");

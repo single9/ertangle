@@ -240,18 +240,18 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 
 - 靜態金鑰在第一次使用時產生於 `<state dir>/noise_static.key` (權限 0600)；公鑰以 `ertangle xhost status` 查看。
 - 配對 (T162) 時雙方交換公鑰並納入確認碼驗證，儲存於 `[remotes.<主機>].public_key` 與 `[cross_host.peers.<主機>].public_key`。T163 之前配對的主機會在第一次加密連線後自動釘選公鑰，不需重新配對。已釘選的公鑰不會被覆寫；主機更換金鑰 (例如 state 目錄被清除) 後需重新配對。
-- `[remote].require_encryption` (僅限全域設定，預設 `false`)：設為 `true` 時入站與出站都拒絕明文連線。切換方式：`ertangle xhost encryption require|allow` 或設定面板的「跨主機」區段。
+- `[remote].require_encryption` (僅限全域設定，預設 `true`)：入站與出站都拒絕明文連線。只有需要與早於 T163 的 daemon 互連時才設為 `false`，此時 token 會以明文傳給對方。切換方式：`ertangle xhost encryption require|allow` 或設定面板的「跨主機」區段。
 
 ```toml
 [remote]
-require_encryption = true
+require_encryption = false  # 僅供與舊版 daemon 互連
 ```
 
 **有保護的部分：** 加密連線中的 token、請求與回應內容、bundle 二進位資料，無法被路徑上的人讀取或竄改。token 或金鑰錯誤時，daemon 不會回覆即中斷 (`Noise_IKpsk2` 的 token 錯誤例外：協定上須先回覆交握訊息，隨後由發起端中斷)。
 
 **沒有保護的部分：**
 
-- `require_encryption = false` 時，若對端像舊版一樣以明文回應，且本機沒有釘選其公鑰，會退回明文連線並送出 token。路徑上的攻擊者可以偽造這個回應，因此所有主機升級後請設為 `true`。
+- `require_encryption = false` 時，若對端像舊版一樣以明文回應，且本機沒有釘選其公鑰，會退回明文連線並送出 token。路徑上的攻擊者可以偽造這個回應，因此所有主機升級後請移除此設定 (回到預設的 `true`)。
 - 配對流程本身以明文進行 (由 SPAKE2 保護配對碼與金鑰)，`require_encryption = true` 時仍然可用。
 - 只要持有每主機 token，即可用 `Noise_NNpsk0` 以該主機身分連線，即使公鑰已釘選。
 - Web 版 (`[web]`) 不在此範圍，仍是 HTTP。
@@ -272,7 +272,7 @@ require_encryption = true
 - 配對即完整控制 (T164，僅限全域設定)：`[cross_host].pair_full_control` (預設 `true`) 讓配對成功的主機取得與 `remote.token` 相同的存取權。發起端會以 `auto_connect = true` 儲存該主機並直接連線，之後可從 TUI 遙控。這類主機的跨主機 spawn 不再詢問同意 (`bypass` 仍一律拒絕，`max_spawn_permission` 仍然生效)。設為 `false` 則配對金鑰僅供跨主機轉送。
   - 切換方式：`ertangle xhost full-control on|off`、TUI `:xhost full-control on|off` 或設定面板的「跨主機」區段；單一主機用 `ertangle xhost peer <主機> full-control on|off` 或 `:remotes` 的「連入」分頁 (對應 `[cross_host.peers.<主機>].full_control`，T164 之前配對的主機維持僅限轉送)。變更不需重啟 daemon；收回完整控制權會立即中斷該主機已建立的連線。
   - 重新配對會清除該主機的 `revoked`。
-  - **安全注意：** 若仍允許明文連線 (`[remote].require_encryption = false`，預設值) 且對端是舊版，token 會以明文傳送；完整控制金鑰一旦被竊聽，對方即可完全控制本機。詳見「傳輸加密」。
+  - **安全注意：** 若允許明文連線 (`[remote].require_encryption = false`，預設為 `true`) 且對端是舊版，token 會以明文傳送；完整控制金鑰一旦被竊聽，對方即可完全控制本機。詳見「傳輸加密」。
 - 多主機側邊欄提供兩種檢視，可按 `S` 或執行 `:sidebar [scope|hosts]` 切換並儲存於 `[tui].sidebar_mode`：**Scope** (預設) 套用正交的專案 × 主機篩選，並透過 `[cross_host].project_map` (找不到時改用目錄名稱) 跨主機聚合邏輯專案；**Host Tree** 則隱藏篩選，顯示完整的 `Host → Project → Session` 拓撲 (含離線主機)。提示詞、Diff 與核准請求皆會嚴格路由至所屬主機。可隨時透過 `:remotes` 管理連線，或以 `H` / `:host <target|all>` 縮小主機篩選。
 
 ### 已配對主機管理 (T165)

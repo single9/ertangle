@@ -288,6 +288,11 @@ fn pinned_peer_token_alone_is_refused_over_nn() {
 #[test]
 fn plaintext_is_accepted_only_while_encryption_is_optional() {
     let p = xhost_pair(true, None, None);
+    let mut by_default = RawRelay::connect(&p, &[]);
+    assert!(matches!(by_default.next(), Some(Frame::Error { .. })));
+    assert!(by_default.next().is_none());
+
+    edit_cfg(&p.receiver, |c| c.remote.require_encryption = false);
     let mut legacy = RawRelay::connect(&p, &[]);
     legacy.send(&Request::RelayPing { req_id: "a".into() });
     assert!(matches!(legacy.next(), Some(Frame::RelayAck { .. })));
