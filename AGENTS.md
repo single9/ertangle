@@ -40,8 +40,11 @@ Before committing changes or pushing to git, all agents and contributors **MUST*
      - Run `make i18n-extract` to update `locales/ertangle.pot` and `locales/en.po`.
      - Fill in the English translations in `locales/en.po` (no empty `msgstr` or fuzzy tags).
      - Verify with `make i18n-check`.
-4. **Automated pre-commit hook**:
-   - Developers can run `make setup-hooks` to automatically install `.git/hooks/pre-commit`, which enforces formatting, clippy, and i18n checks on every `git commit`.
+4. **Automated commit hook**:
+   - Run `make setup-hooks` to install a `commit-msg` hook (shared by all worktrees) from `scripts/pre-commit.sh`. Re-run it after the script changes.
+   - On `main` and other regular branches it enforces formatting, clippy, and i18n checks on every `git commit`.
+   - On worker worktree branches (`ertangle/ses_*` or under `.ertangle/wt/`) it only checks the formatting of staged Rust files, and skips even that when the subject starts with `wip` / `WIP`. Set `ERTANGLE_FULL_HOOK=1` to force the full checks.
+   - Because the worker hook is light, the full gate is at merge time (the coordinator's `ertangle check` / task `verify_cmd`, and CI). Workers **MUST** still run `make pre-commit` before reporting a task done.
 5. **One-command verification**:
    - Run `make pre-commit` to automatically format code, check clippy warnings, and verify i18n catalogs in a single step.
 

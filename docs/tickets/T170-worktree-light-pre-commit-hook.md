@@ -1,6 +1,6 @@
 # T170: Light pre-commit checks on worker worktree branches
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: scripts (`pre-commit.sh`, `setup-hooks.sh`), docs (AGENTS.md checklist, ertangle-ade skill text if it mentions WIP commits) / Depends on: none
 
