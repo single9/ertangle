@@ -9952,6 +9952,15 @@ fn qr_modal_renders_copy_hints_and_web_copy_does_not_open_modal() {
     assert!(app.qr_modal.is_none());
     assert!(peer.read(&mut buf).is_err());
     assert!(app.status.contains("http://"), "status: {}", app.status);
+    // The copy went to the fake clipboard sink and carries the fake token, never a real one.
+    let copied_urls = crate::clipboard::take_test_clipboard();
+    assert_eq!(copied_urls.len(), 1);
+    assert!(
+        copied_urls
+            .iter()
+            .all(|u| u.contains("?token=test-fake-token")),
+        "web URL must use the fake test token"
+    );
 
     // QR modal shows distinct copy hints before and after copy.
     app.qr_modal = Some(crate::app::QrModal {
