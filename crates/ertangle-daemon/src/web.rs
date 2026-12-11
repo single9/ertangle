@@ -1112,6 +1112,88 @@ mod tests {
         assert!(!INDEX_HTML.contains("attachments: [],\n        queue: queueMode"));
     }
 
+    /// T161: B's pairing code notice is delivered to the Web UI as a session-less `xhost-pair`
+    /// question whose text carries the 6-digit code, so the Review page can show it large.
+    #[test]
+    fn pairing_notice_payload_carries_code_for_web_ui() {
+        let question = crate::xhost_spawn::pair_notice_question("phone-host", "482913");
+        assert_eq!(question.session, "xhost-pair");
+        assert!(
+            !question.custom,
+            "B's notice is display-only, not a code-entry question"
+        );
+        let payload = serde_json::to_string(&ertangle_core::Event::QuestionRequested { question })
+            .expect("serialize question event for the Web UI");
+        assert!(payload.contains("482913"), "payload must carry the code");
+        assert!(
+            payload.contains("\"session\":\"xhost-pair\""),
+            "payload must carry the pairing marker session"
+        );
+        assert!(
+            payload.contains("關閉"),
+            "single dismiss option must be present"
+        );
+    }
+
+    /// T161: The Review page renders the pairing notice above the approval slot with a large
+    /// monospace code, a pulsing nav badge, and a numeric 6-digit code entry on the sender.
+    #[test]
+    fn web_ui_shows_cross_host_pairing_notice_and_code_entry() {
+        let pairing_slot = INDEX_HTML
+            .find("id=\"review-pairing-slot\"")
+            .expect("review pairing slot");
+        let approval_slot = INDEX_HTML
+            .find("id=\"review-approval-slot\"")
+            .expect("review approval slot");
+        assert!(
+            pairing_slot < approval_slot,
+            "pairing notice must sit at the top of the Review page"
+        );
+
+        assert!(INDEX_HTML.contains("const XHOST_PAIR_SESSION = \"xhost-pair\";"));
+        assert!(INDEX_HTML.contains("const XHOST_SPAWN_SESSION = \"xhost-spawn\";"));
+        assert!(INDEX_HTML.contains("function pairingNoticeOf("));
+        assert!(INDEX_HTML.contains("function pairingNoticeHtml("));
+        assert!(INDEX_HTML.contains("function dismissPairingNotice("));
+        assert!(INDEX_HTML.contains("setCardHtml(\n          reviewPairingSlot,"));
+
+        // Large monospace code, readable from a phone across the room.
+        let css_start = INDEX_HTML.find(".pair-code {").expect("pair-code CSS");
+        let css_end = INDEX_HTML[css_start..]
+            .find('}')
+            .expect("pair-code CSS end")
+            + css_start;
+        let css = &INDEX_HTML[css_start..css_end];
+        assert!(css.contains("font-family: var(--font-mono);"));
+        assert!(css.contains("font-size: 44px;"));
+
+        // A-side code entry: numeric keyboard, six digits, one-time-code autofill.
+        assert!(INDEX_HTML.contains("function questionCustomAttrs("));
+        assert!(INDEX_HTML.contains("inputmode=\"numeric\""));
+        assert!(INDEX_HTML.contains("maxlength=\"6\""));
+        assert!(INDEX_HTML.contains("autocomplete=\"one-time-code\""));
+        assert!(INDEX_HTML.contains("el.value.replace(/\\D/g, \"\").slice(0, 6)"));
+
+        // Notification badge (nav + title) while pairing or xhost-spawn questions are pending.
+        assert!(INDEX_HTML.contains(".nav-badge.attention {"));
+        assert!(INDEX_HTML.contains("navBadge.classList.toggle(\"attention\""));
+        assert!(INDEX_HTML.contains("● ertangle companion"));
+        assert!(INDEX_HTML.contains("const pendingXhostSpawn ="));
+    }
+
+    /// T161: Spawn-consent and ambiguous-project options are full paths, so the option label must
+    /// wrap instead of overflowing the question card on narrow screens.
+    #[test]
+    fn question_option_labels_wrap_long_full_paths() {
+        assert!(
+            INDEX_HTML.contains(
+                ".q-opt-label { font-weight:500; font-size:14px; overflow-wrap:anywhere; word-break:break-word; }"
+            ),
+            "long project full paths must wrap inside option labels"
+        );
+        assert!(INDEX_HTML.contains("escapeHtml(opt.label)"));
+    }
+
     /// Prompting a stopped session asks to resume first, like the TUI (T88).
     #[test]
     fn composer_confirms_resume_for_stopped_sessions() {

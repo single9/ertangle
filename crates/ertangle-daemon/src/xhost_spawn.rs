@@ -274,12 +274,11 @@ fn resolve_pair_question(shared: &Arc<Shared>, question_id: &str, answers: Vec<S
     });
 }
 
-/// Emits B's session-less pairing code notice. It is display-only: the daemon never blocks on it,
-/// but a client may answer the single "關閉" option to dismiss it.
-fn emit_pair_question(shared: &Arc<Shared>, origin_host: &str, code: &str) -> String {
-    let question_id = new_id("qst");
-    let question = UserQuestion {
-        id: question_id.clone(),
+/// Builds B's display-only pairing code notice (T161). The Web UI renders this session-less
+/// `xhost-pair` question as a large monospace code, so keep the 6-digit code in the question text.
+pub(crate) fn pair_notice_question(origin_host: &str, code: &str) -> UserQuestion {
+    UserQuestion {
+        id: new_id("qst"),
         session: XHOST_PAIR_QUESTION_SESSION.to_string(),
         header: Some(tr!("跨主機配對 ({host})", host = origin_host)),
         question: tr!(
@@ -295,7 +294,14 @@ fn emit_pair_question(shared: &Arc<Shared>, origin_host: &str, code: &str) -> St
         multi_select: false,
         custom: false,
         group: None,
-    };
+    }
+}
+
+/// Emits B's session-less pairing code notice. It is display-only: the daemon never blocks on it,
+/// but a client may answer the single "關閉" option to dismiss it.
+fn emit_pair_question(shared: &Arc<Shared>, origin_host: &str, code: &str) -> String {
+    let question = pair_notice_question(origin_host, code);
+    let question_id = question.id.clone();
     // Register a throwaway waiter so answering "關閉" resolves cleanly instead of failing with
     // "session not found"; the daemon never waits on it.
     let (tx, _rx) = std::sync::mpsc::channel();
