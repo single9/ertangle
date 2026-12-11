@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🚀 Features
 
+- *(tui,web)* Web pairing links scope the project by its directory name only, so QR codes and copied links no longer reveal the full local path; the page maps the name back to a known project (all projects if unknown or ambiguous)
 - *(tui)* Settings: cross-host rows show translated values (開/關, permission labels), "Paired hosts and devices" now lists paired Web / phone devices, and the public-address row no longer claims plaintext transport
 - *(tui)* The Web pairing QR popup shows the remaining validity and `r` issues a fresh one-time code in place (without overwriting the clipboard)
 - *(daemon,tui,web)* Pair Web / phone devices with one-time QR links and revocable per-device tokens (`ertangle web qr|devices|revoke`, `[web].accept_master_token`); QR codes, copied links and Web status messages no longer contain the master remote token (T176)

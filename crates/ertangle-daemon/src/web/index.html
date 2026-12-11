@@ -2746,6 +2746,16 @@
     // 專案識別 = 專案根目錄完整路徑 (repo_root ?? cwd)；顯示用 basename，重名時加上層目錄
     function projectRoot(s) { return (s && (s.repo_root || s.cwd)) || ""; }
     function pathParts(p) { return p.split("/").filter(Boolean); }
+    // Pairing links carry only the project's directory name (never the full path);
+    // map it back to a known root, or show all projects when it is unknown or ambiguous.
+    function resolveProjectParam(name) {
+      const roots = new Set();
+      for (const s of Object.values(state.sessions || {})) roots.add(projectRoot(s));
+      for (const s of Object.values(state.archived_sessions || {})) roots.add(projectRoot(s));
+      if (roots.has(name)) return name;
+      const hits = [...roots].filter((r) => pathParts(r).pop() === name);
+      return hits.length === 1 ? hits[0] : "all";
+    }
     function isLive(s) { return !["exited", "failed"].includes((s && s.status) || ""); }
 
     function getAllProjects() {
@@ -2986,7 +2996,7 @@
         if (!state.queues) state.queues = {};
         if (!state.messages) state.messages = [];
         if (pendingProjectParam && Object.keys(state.sessions).length) {
-          projectScope = pendingProjectParam;
+          projectScope = resolveProjectParam(pendingProjectParam);
           pendingProjectParam = null;
           try { localStorage.setItem("ertangle_project", projectScope); } catch (_) {}
           activeSession = pickSession(curScope());

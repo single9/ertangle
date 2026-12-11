@@ -2241,9 +2241,11 @@ pub(crate) fn on_web_pair_link(app: &mut App, mut url: String) {
     let Some(pending) = app.web_pair.take() else {
         return;
     };
-    if let Some(project) = &pending.project {
+    // Only the project's directory name: the link is shown on screen and may sit in
+    // clipboard history, so it must not reveal the full local path.
+    if let Some(name) = pending.project.as_deref().and_then(project_link_name) {
         url.push_str("&project=");
-        url.push_str(&percent_encode(project));
+        url.push_str(&percent_encode(name));
     }
     let copied = if pending.refresh {
         app.status = tr!("已更新配對 QR Code，5 分鐘內有效，限用一次");
@@ -2284,6 +2286,14 @@ fn copy_pair_link(app: &mut App, url: &str) -> bool {
             false
         }
     }
+}
+
+/// Last path component of a project root, used to scope a pairing link.
+fn project_link_name(root: &str) -> Option<&str> {
+    std::path::Path::new(root.trim_end_matches('/'))
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
 }
 
 /// Percent-encode URL query values (keeps only unreserved characters).
