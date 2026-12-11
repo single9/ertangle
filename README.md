@@ -23,7 +23,7 @@ https://github.com/user-attachments/assets/4e86a5cd-e9fb-48d6-a9c8-f78826417eab
 - **Zero-Conflict Worktrees + Inline Review & Safe Merge**: Every worker runs in its own `git worktree` (`ertangle/<session>`). Inspect colored diffs live in the TUI, press `c` on any line to send review feedback back to the agent, discard unwanted hunks with `X`, and merge safely with `M` (or delegate conflict resolution to the worker via `:merge --resolve`).
 - **Quota Awareness & Cross-Agent Handoff**: Track real-time `5h / 7d` quotas across accounts. When one provider nears its limit, hand off the exact same worktree, branch, and synthesized briefing to another agent (`:handoff`)—messages to the old session automatically forward to the successor.
 - **Detachable Daemon, Multi-Host Aggregation & Mobile Web PWA**: Built in Rust + Ratatui (`< 20 MB` RAM). Detach with `q` and agents keep running; aggregate multiple remote machines in a collapsible host-grouped sidebar with `:remotes` lifecycle control and cross-host `w` jump to pending prompts; press `Space w` to pop up a terminal QR code and approve permissions, answer agent questions, or merge diffs from your phone.
-- **Cross-Host Collaboration**: Pair two machines once with a 6-digit code, instead of copying tokens, and both directions work. Connections are encrypted with Noise, and you can revoke or forget hosts at any time. For work that needs no code, `ertangle spawn --scratch --project @host` runs an agent in a throwaway directory. See the [CLI](docs/CLI.md), [TUI guide](docs/TUI-GUIDE.md#cross-host-pairing) and [configuration](docs/CONFIG.md) docs.
+- **Cross-Host Collaboration**: Pair two machines once with a 6-digit code, instead of copying tokens, and both directions work. Connections are encrypted with Noise, and you can disable or forget hosts at any time. For work that needs no code, `ertangle spawn --scratch --project @host` runs an agent in a throwaway directory. See the [CLI](docs/CLI.md), [TUI guide](docs/TUI-GUIDE.md#cross-host-pairing) and [configuration](docs/CONFIG.md) docs.
 
 ```text
 You (TUI / CLI / Mobile PWA)
@@ -94,7 +94,7 @@ The resident daemon starts automatically in the background. Inside the TUI:
 | `Tab` / `F` | Cycle views (Overview / Diff / Worktrees / Tasks / Flow) |
 | `c` / `M` / `G` | (Diff) Inline review comment / Safe merge to main / GC merged worktrees |
 | `Space s m` | Fuzzy model switcher for the active session |
-| `w` / `:remotes` | Jump to next pending approval/question across projects & hosts / Manage remote hosts |
+| `w` / `:hosts` | Jump to next pending approval/question across projects & hosts / Manage paired hosts |
 | `Space w` / `Space ,` | One-time mobile pairing QR code / Settings panel |
 | `q` | Detach TUI (daemon and agents keep running) |
 

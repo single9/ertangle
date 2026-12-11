@@ -35,7 +35,7 @@
 - 選取全部專案時，session 會依邏輯專案分組並涵蓋相符的主機，遠端 session 右側會標註青色 `@host`。
 - 在其他主機建立的 worker (`專案@host`、`@host`、scratch) 會列在建立它的本機 session 底下，並沿用父 session 的專案範圍。該主機未連線時，改顯示一列淡色的 `標籤@host`：無法查看內容，但仍可終止。
 - 反向的情況 (其他主機在這台主機建立的 session)：執行中時不受專案範圍限制，一律列出，右側標註建立者的 `@host` (該列已有 `@host` 標籤時除外)。
-- 離線或沒有 session 的主機不會出現在左側清單，仍可在 Header 與 `:remotes` 中看到。
+- 離線或沒有 session 的主機不會出現在左側清單，仍可在 Header 與 `:hosts` 中看到。
 - `Ended (N)` 也套用相同的 `(專案 × 主機)` 範圍。
 
 Header 左側的專案徽章會反映目前 Scope。
@@ -225,9 +225,8 @@ Header 左側的專案徽章會反映目前 Scope。
 - `:rm` / `:clean` — 移除已結束的 Session / 清除所有已結束的 Session
 - `:prune` — 封存已合併且結束的 Worker Session 並移除其 Worktree
 - `:budget <amount>` — 檢視或提高 Session 的美元預算上限
-- `:remotes` — 遠端主機面板，分為兩個分頁 (`Tab` 切換)。「連出」：每台主機的位址、即時狀態、最近錯誤與 session 數；`c` 連線、`d` 中斷、`r` 立即重試、`a` 新增、`e` 編輯、`x` 移除。離線的遠端以 5 秒 → 15 秒 → 60 秒退避重試，連線前在側邊欄預設摺疊，手動摺疊／展開過的主機則維持你的選擇。「連入」(已與本機配對的主機)：`v` 撤銷／解除撤銷、`x` 忘記、`r` 重新整理
-- `:remotes <name> <host:port> [token] [--save]` — 新增主機；省略 token 時以 6 位數配對碼配對
-- `:xhost [status]` — 開啟設定面板的「跨主機」區段。另有 `:xhost pair <主機>`、`:xhost rename <主機> <新名稱>`
+- `:hosts` — 已配對主機面板，分為兩個分頁 (`Tab` 切換)：「主機」(位址、即時狀態、最近錯誤與 session 數) 與「Web 裝置」。`c` 連線、`d` 中斷、`r` 立即重試、`a` 配對新主機、`v` 停用／啟用、`n` 改名、`x` 忘記 (再按 `y` 確認)、`R` 重新整理。離線的主機以 5 秒 → 15 秒 → 60 秒退避重試，連線前在側邊欄預設摺疊，手動摺疊／展開過的主機則維持你的選擇
+- `:hosts pair <名稱> [host:port]` — 以 6 位數配對碼配對主機。另有 `:hosts status`、`:hosts rename <主機> <新名稱>`、`:hosts enable|disable|forget <主機>`
 - `:quota` — 顯示所有 Agent 帳號的速率限制視窗與重置倒數
 - `:task <title>` / `:tasks` — 建立任務 / 切換至任務看板視圖
 - `:task-status <todo|doing|blocked|review|done>` — 更新所選任務狀態
@@ -241,10 +240,10 @@ Header 左側的專案徽章會反映目前 Scope。
 
 兩台機器 (A 連到 B) 只需配對一次，不需複製 token。配對後雙向皆可使用，且連線一律以 Noise 加密。
 
-1. 在 A 執行 `:remotes <名稱> <host:port>` (或 `ertangle xhost pair <名稱> <host:port>`)。
+1. 在 A 執行 `:hosts pair <名稱> <host:port>` (或 `ertangle hosts pair <名稱> <host:port>`)。
 2. B 的 TUI 與 Web UI 顯示配對提示與 6 位數配對碼。
 3. 在 A 的輸入框輸入配對碼 (`Enter` 送出，`Esc` 取消)。配對碼 60 秒後失效；配對失敗時需重新發起。
 
-已配對的主機都可以傳訊息、傳送分支，以及在 B 上啟動 worker。B 不會被詢問是否同意 spawn：遠端 worker 啟動時會顯示通知，說明哪台主機在哪個專案啟動了哪個 session，稽核紀錄也會保留。發送端使用的專案名稱在 B 上符合多個相近專案時，B 會詢問要使用哪一個 (可在 TUI 或 Web UI 回答，沒有回應即拒絕 spawn)；完全沒有符合時，發送端會收到錯誤並建議改用 `scratch@host`。可隨時撤銷或忘記主機來切斷連線。
+已配對的主機都可以傳訊息、傳送分支，以及在 B 上啟動 worker。B 不會被詢問是否同意 spawn：遠端 worker 啟動時會顯示通知，說明哪台主機在哪個專案啟動了哪個 session，稽核紀錄也會保留。發送端使用的專案名稱在 B 上符合多個相近專案時，B 會詢問要使用哪一個 (可在 TUI 或 Web UI 回答，沒有回應即拒絕 spawn)；完全沒有符合時，發送端會收到錯誤並建議改用 `scratch@host`。可隨時停用或忘記主機來切斷連線。
 
-**設定 →「跨主機」** (`Space ,` 或 `:xhost`) 顯示本機公鑰與已配對的 Web 裝置；在主機列按 `Enter` 開啟「連入」分頁。
+**設定 →「跨主機」** (`Space ,`) 顯示本機公鑰與已配對的 Web 裝置；在主機列按 `Enter` 開啟 `:hosts`。

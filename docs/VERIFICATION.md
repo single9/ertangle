@@ -226,9 +226,9 @@ opencode (本機 gemma4)：`spawn nx --prompt "用 shell 執行 sleep 25…"`，
 
 - [ ] **T138 (OpenCode MCP 注入)**：啟動 OpenCode Session 並閒置超過位置服務驅逐時間後，確認 `ertangle_*` MCP 工具仍透過 `OPENCODE_CONFIG_CONTENT` 維持可用，且未重複啟動多餘的 `ertangle mcp` 子行程。
 - [ ] **T141 (`:login` / `:shell` / `:interactive` 暫停 TUI 直通)**：在本機 TUI 執行 `:login <agent>` 與 `:shell` / `:interactive`，確認終端機正確退出 alternate screen 與 raw mode；結束後 (含非零結束碼與 `Ctrl-C`) TUI 畫面完整重繪且驗證徽章透過 `Request::RefreshAuth` 更新；連線遠端 Daemon 時兩者應被拒絕。
-- [ ] **T142–T144 (多主機分組側邊欄、`:remotes` 與跨主機 `w` 跳轉)**：
-  - 設定多台 `[remotes.<name>]` (含 `default_cwd` 與 `auto_connect = false`)，確認側邊欄依主機標頭分組、離線遠端預設收合、在主機標頭按 `n` 使用該主機 `default_cwd` (絕不傳送本機路徑)，且 `P` (`scope_here`) 僅過濾本機 Session。
-  - 開啟 `:remotes` 面板測試 `c` (連線)、`d` (中斷)、`r` (重試) 與 `a` (新增暫時遠端)。
+- [ ] **T142–T144 (多主機分組側邊欄、`:hosts` 與跨主機 `w` 跳轉)**：
+  - 配對多台主機 (`[hosts.<name>]`，其中一台停用)，確認側邊欄依主機標頭分組、離線主機預設收合，且 `P` (`scope_here`) 僅過濾本機 Session。
+  - 開啟 `:hosts` 面板測試 `c` (連線)、`d` (中斷)、`r` (重試)、`a` (配對)、`v` (停用／啟用) 與 `x` (忘記)。
   - 在其他專案或遠端主機出現待核准／提問時，確認 `⏸N` 徽章顯示正常，按 `w` 可自動切換主機並放寬範圍跳轉至該 Session。
 - [ ] **T146–T147 (專案選擇器版面與移除、未知啟動目錄確認)**：
   - 開啟專案選擇器確認寬版欄位依顯示寬度對齊 (含 CJK 字元) 且活躍專案排於上方；對無活躍 Session 的專案按 `Ctrl-D` / `Delete` 可移至 `[tui].hidden_projects`，對有活躍 Session 的專案則拒絕移除。
@@ -241,7 +241,7 @@ opencode (本機 gemma4)：`spawn nx --prompt "用 shell 執行 sleep 25…"`，
 已驗證：
 
 - 傳訊、`ertangle_ask` 與 `ertangle ask` 往返、以 `label@host` 直接回覆。
-- 遠端 spawn 的人工確認 (允許本次、總是允許、拒絕) 與 `xhost-trust --revoke`。
+- 遠端 spawn 的人工確認 (允許本次、總是允許、拒絕) 與 `ertangle hosts disable`。
 - 遠端分支的 diff、dry-run、merge，以及 `xfer_start` 傳送分支。
 - 拒絕 `bypass`、未對應的專案與未登記的主機；撤銷金鑰後傳訊與 spawn 被拒，恢復後可用。
 - 主機離線時立即失敗；稽核紀錄包含傳訊、spawn、fetch 與 merge。

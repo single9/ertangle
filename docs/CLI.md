@@ -123,14 +123,14 @@ ertangle --remote workstation:7420 --remote gpu:7420 # Aggregate multiple remote
 ertangle completions <bash|zsh|fish>               # Generate shell completion script
 
 # Cross-Host Pairing & Hosts (settings are global-only, see docs/CONFIG.md)
-ertangle xhost status                              # This host's public key and connected Web devices
-ertangle xhost pair <name> <host:port>             # Pair by typing the 6-digit code shown on the peer; no token copying
-ertangle xhost pair <name>                         # Pair a host already listed in [remotes]
-ertangle xhost hosts                               # List paired inbound hosts (revoked, connected, last seen)
-ertangle xhost revoke <host>                       # Revoke a host and drop its live connections
-ertangle xhost unrevoke <host>                     # Lift a revocation
-ertangle xhost forget <host>                       # Delete a host and its key (it must pair again)
-ertangle xhost rename <old> <new>                   # Change a paired host's local alias (pairing stays)
+ertangle hosts [list] [--json]                     # Paired hosts: enabled, connected, last seen
+ertangle hosts status                              # This host's public key and connected Web devices
+ertangle hosts pair <name> <host:port>             # Pair by typing the 6-digit code shown on the peer; no token copying
+ertangle hosts pair <name>                         # Pair a host already known by name
+ertangle hosts disable <host>                      # Keep the record but drop its connections and refuse it
+ertangle hosts enable <host>                       # Undo disable
+ertangle hosts forget <host>                       # Delete the host and its key (it must pair again)
+ertangle hosts rename <old> <new>                  # Change a host's local alias (pairing stays)
 
 ertangle web qr                                    # One-time pairing link and QR code for a phone (5 minutes)
 ertangle web devices                               # Paired Web devices

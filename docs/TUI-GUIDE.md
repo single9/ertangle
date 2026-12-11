@@ -35,7 +35,7 @@ Logical projects are named after the session root's directory, so identically na
 - With all projects selected, sessions are grouped by logical project across the matching hosts, and remote sessions carry a right-aligned cyan `@host` tag.
 - A worker spawned on another host (`project@host`, `@host`, scratch) is listed under the local session that spawned it and follows that parent's project scope. While its host is not connected, a dimmed `label@host` row stands in: its contents cannot be viewed, but it can still be killed.
 - The other direction (a session another host spawned on this one): while live it is listed whatever the project scope is, tagged with the spawner's `@host` unless the row already carries an `@host` tag.
-- Offline or empty hosts are omitted from the left list; they remain visible in the Header and `:remotes`.
+- Offline or empty hosts are omitted from the left list; they remain visible in the Header and `:hosts`.
 - `Ended (N)` honours the same `(project × host)` scope.
 
 The Header's left project badge mirrors the active scope.
@@ -225,9 +225,8 @@ Press `:` to open the command line with `Tab` completion:
 - `:rm` / `:clean` — Remove an exited session / purge all finished sessions
 - `:prune` — Archive merged and ended worker sessions and remove their worktrees
 - `:budget <amount>` — View or increase session USD budget cap
-- `:remotes` — Remote host panel with two tabs (`Tab` switches). **Outbound**: address, live status, last error and session count per host; `c` connect, `d` disconnect, `r` retry now, `a` add, `e` edit, `x` remove. Offline remotes retry with 5s → 15s → 60s backoff and stay folded in the sidebar until they connect, unless you fold/unfold them by hand. **Inbound** (hosts paired to this machine): `v` revoke/unrevoke, `x` forget, `r` refresh
-- `:remotes <name> <host:port> [token] [--save]` — Add a host; without a token it starts 6-digit code pairing
-- `:xhost [status]` — Open the Cross-host section of the settings panel. Also: `:xhost pair <host>`, `:xhost rename <host> <new name>`
+- `:hosts` — Paired-host panel with two tabs (`Tab` switches): **Hosts** (address, live status, last error and session count) and **Web devices**. `c` connect, `d` disconnect, `r` retry now, `a` pair a new host, `v` disable/enable, `n` rename, `x` forget (then `y`), `R` refresh. Offline hosts retry with 5s → 15s → 60s backoff and stay folded in the sidebar until they connect, unless you fold/unfold them by hand
+- `:hosts pair <name> [host:port]` — Pair a host with a 6-digit code. Also: `:hosts status`, `:hosts rename <host> <new name>`, `:hosts enable|disable|forget <host>`
 - `:quota` — Display rate limit windows and reset countdowns for all agent accounts
 - `:task <title>` / `:tasks` — Create task / switch to Tasks board view
 - `:task-status <todo|doing|blocked|review|done>` — Update status of selected task
@@ -241,10 +240,10 @@ Press `:` to open the command line with `Tab` completion:
 
 Pair two machines (A connects to B) once; no token copying is needed. Both directions work afterwards, and traffic is always Noise-encrypted.
 
-1. On A, run `:remotes <name> <host:port>` (or `ertangle xhost pair <name> <host:port>`).
+1. On A, run `:hosts pair <name> <host:port>` (or `ertangle hosts pair <name> <host:port>`).
 2. B shows a pairing notice with a 6-digit code in its TUI and Web UI.
 3. Type the code into the prompt on A (`Enter` submits, `Esc` cancels). The code expires after 60s; if it fails, start pairing again.
 
-Every paired host may message, send branches and start workers on B. B is never asked to approve a spawn: when a remote worker starts, a notification shows which host started which session in which project, and the audit log keeps the entry. If the project name the sender used matches several similar projects on B, B asks which one to use (in the TUI or on the Web UI; no answer means the spawn is refused). If none matches, the sender gets an error suggesting `scratch@host`. Revoke or forget a host at any time to cut it off.
+Every paired host may message, send branches and start workers on B. B is never asked to approve a spawn: when a remote worker starts, a notification shows which host started which session in which project, and the audit log keeps the entry. If the project name the sender used matches several similar projects on B, B asks which one to use (in the TUI or on the Web UI; no answer means the spawn is refused). If none matches, the sender gets an error suggesting `scratch@host`. Disable or forget a host at any time to cut it off.
 
-**Settings → Cross-host** (`Space ,` or `:xhost`) shows the public key and paired Web devices; `Enter` on the hosts row opens the Inbound tab.
+**Settings → Cross-host** (`Space ,`) shows the public key and paired Web devices; `Enter` on the hosts row opens `:hosts`.

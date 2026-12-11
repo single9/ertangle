@@ -123,14 +123,14 @@ ertangle --remote workstation:7420 --remote gpu:7420 # 將多台遠端主機聚�
 ertangle completions <bash|zsh|fish>               # 產生 Shell 自動完成腳本
 
 # 跨主機配對與主機管理 (設定僅限全域，見 docs/CONFIG.zh-TW.md)
-ertangle xhost status                              # 跨主機設定、本機公鑰與已配對主機
-ertangle xhost pair <name> <host:port>             # 輸入對端顯示的 6 位數配對碼完成配對，不需複製 token
-ertangle xhost pair <name>                         # 與 [remotes] 中已登記的主機配對
-ertangle xhost hosts                               # 列出已配對的連入主機 (撤銷、連線狀態、最後上線)
-ertangle xhost revoke <host>                       # 撤銷主機並中斷其連線
-ertangle xhost unrevoke <host>                     # 解除撤銷
-ertangle xhost forget <host>                       # 刪除主機與其金鑰 (之後需重新配對)
-ertangle xhost rename <old> <new>                   # 變更已配對主機的本機別名 (配對維持有效)
+ertangle hosts [list] [--json]                     # 已配對主機：啟用、連線狀態、最後上線
+ertangle hosts status                              # 本機公鑰與已連線的 Web 裝置
+ertangle hosts pair <name> <host:port>             # 輸入對端顯示的 6 位數配對碼完成配對，不需複製 token
+ertangle hosts pair <name>                         # 與已知名稱的主機配對
+ertangle hosts disable <host>                      # 保留紀錄，但中斷連線並拒絕該主機
+ertangle hosts enable <host>                       # 取消停用
+ertangle hosts forget <host>                       # 刪除主機與其金鑰 (之後需重新配對)
+ertangle hosts rename <old> <new>                  # 變更主機的本機別名 (配對維持有效)
 
 ertangle web qr                                    # 手機用的一次性配對連結與 QR Code (5 分鐘)
 ertangle web devices                               # 已配對的 Web 裝置

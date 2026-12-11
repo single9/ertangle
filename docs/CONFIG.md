@@ -48,10 +48,13 @@ addr = "tailscale"                # "tailscale[:port]" (default port 7420) | "12
 # token_file = "~/.config/ertangle/remote.token"  # permissions must be 0600 or 0400; defaults to remote.token
 # allow_public = false            # required for non-loopback, non-Tailscale addresses (private networks only)
 
-[remotes]
-# Multi-host aggregation (global only; fields: addr, token_file, token_env, enabled, default_cwd, auto_connect)
-workstation = { addr = "100.64.0.5:7420", token_file = "~/.config/ertangle/workstation.token", default_cwd = "/srv/work" }
-gpu-box = { addr = "100.64.0.8:7420", token_env = "GPU_BOX_TOKEN", enabled = true, auto_connect = false }  # auto_connect (default true): false = stay disconnected until connected from :remotes
+[hosts.workstation]
+# Paired hosts (global only; written by `ertangle hosts pair`, normally not edited by hand)
+public_key = "..."                # The host's pinned public key; this is its identity
+token_file = "~/.config/ertangle/tokens/workstation.token"
+addr = "100.64.0.5:7420"          # Optional; absent means reachable only over the connection it keeps open to this machine
+enabled = true                    # false keeps the record but cuts its connections and refuses it
+paired_at = 1767225600
 
 [limits]
 session_usd = 5.0                 # Max USD budget per session
@@ -232,39 +235,40 @@ Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and
 
 ### Multi-Host Aggregation
 
-Configure `[remotes.<name>]` in the global `config.toml`, or run `ertangle --remote workstation:7420 --remote gpu-box:7420`.
+Pair each machine once (see "Pairing Hosts"); every paired host with an address is then connected automatically. You can also open a one-off connection with `ertangle --remote workstation:7420`.
 
-- In TUI `:remotes`, press `a` to add a remote: `Enter` keeps it for this run only, `Ctrl+S` writes it to the global `config.toml`. Press `x` to remove a saved remote.
-- A pasted token is stored in `~/.config/ertangle/tokens/<name>.token` (mode 0600); the config records only the `token_file` path.
+- In TUI `:hosts`, press `a` to pair a new host, `c` / `d` / `r` to connect, disconnect or retry.
 - The multi-host sidebar applies a project × host filter and groups the same logical project across hosts (by directory name). Filter hosts with `H` or `:host <target|all>`.
 
-| `[remotes.<name>]` key | Default | Meaning |
+Each paired host is one `[hosts.<name>]` record in the global `config.toml`. Pairing writes it; you rarely edit it by hand.
+
+| `[hosts.<name>]` key | Default | Meaning |
 | --- | --- | --- |
-| `addr` | (required unless `via = "reverse"`) | Remote address `host:port` |
-| `via` | — | `"reverse"`: the host has no listener; it is reached over the connection it keeps open to this machine (written by pairing) |
-| `token_file` / `token_env` | — | File path or environment variable holding the token |
-| `enabled` | `true` | Whether this remote is enabled |
-| `auto_connect` | `true` | `false` keeps it disconnected until you connect it in `:remotes` |
-| `default_cwd` | — | Working directory for new sessions on that host; the TUI never uses your local project path |
+| `public_key` | — | The host's pinned public key; it is the host's identity |
+| `token_file` | — | File holding the pairing token, `~/.config/ertangle/tokens/<name>.token` (mode 0600) |
+| `addr` | — | `host:port` to dial. Absent: the host has no listener and is reached over the connection it keeps open to this machine |
+| `enabled` | `true` | `false` keeps the record but closes its connections and refuses it |
+| `paired_at` | — | When pairing completed (Unix seconds) |
+
+Entries in an older `[remotes]` or `[cross_host.peers]` section are ignored; pair those hosts again.
 
 ### Pairing Hosts
 
 Pairing gives two machines their own keys, so you do not copy `remote.token`.
 
 1. On the machine you connect to (B), listen for remote connections: `ertangle daemon --listen tailscale`. This machine (A) needs a listener only if B should open connections to it.
-2. On this machine (A), run `ertangle xhost pair <name> <host:port>`, or `:remotes <name> <host:port>` in the TUI.
+2. On this machine (A), run `ertangle hosts pair <name> <host:port>`, or `:hosts pair <name> <host:port>` in the TUI.
 3. Type the 6-digit code shown on B (valid for 60 seconds; a wrong entry voids it, so start again).
 
-One pairing works in both directions: each machine saves the other, so either side can send and answer messages, spawn and end workers, and fetch branches. A TUI already open on B shows the new host right away.
+One pairing works in both directions: each machine saves exactly one record for the other, so either side can send and answer messages, spawn and end workers, and fetch branches. A TUI already open on B shows the new host right away.
 
-**A machine without a listener** (a laptop that only dials out): A keeps a connection open to every paired host, and B sends its requests back over that connection, so reports and messages from workers on B still arrive. B saves A with `via = "reverse"` and no address.
+**A machine without a listener** (a laptop that only dials out): A keeps a connection open to every paired host, and B sends its requests back over that connection, so reports and messages from workers on B still arrive. B saves A as a record with no `addr`.
 
 - It works only while A is online; otherwise sends from B fail immediately (nothing is queued).
 - B's TUI cannot open A as a remote host.
-- The access rules are the same as for a direct connection, and revoking or forgetting on either side closes the connection.
-- If either machine runs a version without this, only A can reach B and the pairing result says so.
+- The access rules are the same as for a direct connection, and disabling or forgetting on either side closes the connection.
 
-Every paired host may send messages, transfer branches and start workers here, and you can drive its sessions from the TUI. `bypass` is always refused, and remote workers never run above `auto` permission. Pair only with machines you trust, and revoke a host at any time (see below).
+Every paired host may send messages, transfer branches and start workers here, and you can drive its sessions from the TUI. `bypass` is always refused, and remote workers never run above `auto` permission. Pair only with machines you trust, and disable or forget a host at any time (see below).
 
 | Key (`[cross_host]`, global only) | Default | Meaning |
 | --- | --- | --- |
@@ -273,7 +277,7 @@ Every paired host may send messages, transfer branches and start workers here, a
 > [!WARNING]
 > A paired host has the same reach as `remote.token`. Pair only with machines you trust.
 
-Pairing a host again clears its revoked state.
+Pairing a host again replaces its record.
 
 ### Phone / Web Pairing
 
@@ -281,7 +285,7 @@ Pairing a host again clears its revoked state.
 2. Press `Space w`, run `:web qr` or `ertangle web qr` to show a QR code (`:web copy` copies the link). The link is valid for 5 minutes and works once; press `r` in the QR window for a new one.
 3. Open the link on your phone and enter a device name.
 
-- List devices: `ertangle web devices`, or the Inbound tab of `:remotes`.
+- List devices: `ertangle web devices`, or the Web devices tab of `:hosts`.
 - Revoke a device: `ertangle web revoke <name|id>`; its open connections close at once.
 
 | Key (`[web]`, global only) | Default | Meaning |
@@ -297,11 +301,11 @@ Paired devices have full control and the Web version speaks unencrypted HTTP, so
 
 Remote TCP connections are encrypted with the [Noise Protocol](https://noiseprotocol.org/) by default; you normally do nothing.
 
-- Show this host's public key: `ertangle xhost status`.
+- Show this host's public key: `ertangle hosts status`.
 
 Hosts always talk over Noise; a plaintext connection is refused, and the shared `remote.token` is only a login for your own TUI / Web clients, never a host identity.
 
-**Host names**: a paired host is identified by its key, so renaming a machine does not break the pairing. The name you see is a local alias chosen at pairing time (the name you typed, or the one the other host announced, with `-2` and so on added if another host already has it). The host list shows the announced name when it differs; rename the alias with `ertangle xhost rename <old> <new>`, `:xhost rename`, or `n` in the Inbound tab of `:remotes`.
+**Host names**: a paired host is identified by its key, so renaming a machine does not break the pairing. The name you see is a local alias chosen at pairing time (the name you typed, or the one the other host announced, with `-2` and so on added if another host already has it). Rename it with `ertangle hosts rename <old> <new>`, `:hosts rename`, or `n` in `:hosts`.
 
 **Pinned key**: pairing makes each side remember the other's public key, and afterwards only a host holding that key is accepted. A pinned key is never overwritten automatically; if the other host's key changes (for example its state directory was wiped), connections fail and you must pair again. A host can only connect with its pinned key; the token alone is not enough.
 
@@ -330,7 +334,7 @@ A worker started on another host (scratch included) remembers the session that s
 
 The other direction works the same way: the spawner sends to the worker's session id, label or `label@host` with `ertangle_send`, with no project to name.
 
-For a report to arrive, the worker's host needs a `[remotes]` entry for the spawner: an address it can dial, or `via = "reverse"` while the spawner is online. Messages between a spawner and its worker are delivered directly, without project name resolution.
+For a report to arrive, the worker's host needs a record for the spawner (they are paired): one with an address it can dial, or, with no address, the spawner must be online. Messages between a spawner and its worker are delivered directly, without project name resolution.
 
 ### Scratch Sessions (No Project Needed)
 
@@ -358,7 +362,7 @@ Scratch sessions start without a prompt, with the same permission ceiling as oth
 
 ### Messages, File Transfer & Merge
 
-Cross-host addresses look like `project@host:target`, and the host must be registered in `[remotes]`. `ertangle ask` / `ertangle_ask` and `send` use the same addresses.
+Cross-host addresses look like `project@host:target`, and the host must be paired (a `[hosts]` record). `ertangle ask` / `ertangle_ask` and `send` use the same addresses.
 
 - **Replying**: a remote sender appears as `label@host`; send to that value to reply. After pairing nothing else needs to be set up.
 - **Which project**: the project of the same name on the other host is used (see "Remote Spawn & Permissions" for similar or missing names).
@@ -377,15 +381,16 @@ Cross-host addresses look like `project@host:target`, and the host must be regis
 | `xfer_retry_attempts` | `5` | Automatic retries before a manual resume is needed |
 | `staging_ttl_hours` | `24` | How long a stalled transfer is kept |
 
-### Managing & Revoking
+### Managing Hosts
 
-| Action | CLI | TUI `:remotes` Inbound tab |
+| Action | CLI | TUI `:hosts` |
 | --- | --- | --- |
-| List | `ertangle xhost hosts` | `Tab` switches tabs, `r` refreshes |
-| Revoke / restore | `ertangle xhost revoke\|unrevoke <host>` | `v` |
-| Forget (must pair again) | `ertangle xhost forget <host>` | `x`, then `y` to confirm |
+| List | `ertangle hosts` | `r` / `R` refreshes, `Tab` switches tabs |
+| Disable / enable | `ertangle hosts disable\|enable <host>` | `v` |
+| Rename | `ertangle hosts rename <old> <new>` | `n` |
+| Forget (must pair again) | `ertangle hosts forget <host>` | `x`, then `y` to confirm |
 
-Revoking and forgetting cut both directions on the machine where you run them: revoking also disables the saved `[remotes]` entry (restoring enables it again), and forgetting deletes it. Do the same on the other machine to remove its records. Revoking and forgetting drop the host's connections at once. Forgetting deletes only the token file created by pairing; a `token_file` you set yourself is kept. The Web Review page can only revoke. Query cross-host activity with `ertangle replay --xhost`.
+Disabling and forgetting cut both directions on the machine where you run them and drop the host's connections at once. Disabling keeps the record (enabling restores it); forgetting deletes it and the token file pairing created, and the host must pair again. Do the same on the other machine to remove its record. The Web Review page can only disable. Query cross-host activity with `ertangle replay --xhost`.
 
 Replacing `remote.token` logs out every TUI / Web client that signed in with it; it does not affect paired hosts.
 

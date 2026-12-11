@@ -308,27 +308,80 @@ CLI 內部直接打 daemon 的 control socket，零額外成本。
 
 ---
 
-### 跨主機訊息轉送 (T152)
+### 跨主機協作
 
-位址 `project@host:target` 由發送方 daemon 當客戶端，沿用 `--remote` + token 連到遠端 daemon，以專用的 `BusRelay` 請求投遞進對應專案的收件匣；反方向可沿同一條連線傳回 (見下方「反向通道」)。安全邊界：
+跨主機功能讓多台自己的機器 (不含他人的機器) 彼此傳訊、spawn worker 與傳送分支。模型刻意簡單：**一台主機一筆紀錄，一條連線雙向使用，配對即完整控制，撤銷就是刪除紀錄。**
 
-- 只有已配對 (釘選公鑰) 的主機能送出轉送請求；未配對一律以 `not_paired` 拒絕，並提示先執行 `ertangle xhost pair`。專案由接收端依名稱解析：名稱完全相符才使用，只有相近名稱時詢問接收端使用者，都沒有則回報錯誤並建議 `scratch@host`。
-- 轉送來源一律取自認證到的對端主機 (`relay_origin`)，frame 內的 `origin_host` 只是顯示名稱。共用 token 連線 (TUI / Web 用戶端) 不是主機，不能送出轉送請求。
+#### 主機紀錄與身分
+
+- 每台已配對主機在 `config.toml` 只有一筆 `[hosts.<名稱>]`：`public_key` (釘選的 Noise 靜態公鑰)、`token_file` (配對 token，0600 檔案，不寫入設定檔)、`addr` (選填；省略代表對方沒有監聽，只能走反向通道)、`enabled`、`paired_at`。同一份紀錄同時決定「我能否撥給它」與「我是否接受它撥進來」。
+- **身分是公鑰**，表格鍵只是本機別名。別名於配對時由對方宣告的名稱淨化而來 (`[A-Za-z0-9._-]`)，與其他公鑰或保留字 `local` 衝突時加數字後綴；同一把公鑰再次配對沿用原別名。`ertangle hosts rename` 在同一次寫入移動紀錄與 token 檔，並更新 `xhost_workers.json`。對方改自己的名稱不影響配對。
+- 指紋是公鑰 SHA-256 的前 16 個十六進位字元。最後上線時間不寫入設定檔，另存 `xhost_peers_seen.json`。
+- **停用** (`enabled = false`) 保留紀錄，但雙向都不通：拒絕對方撥入、不再撥給它，並立即中斷既有連線。**忘記** (forget) 刪除紀錄與配對 token 檔並中斷連線，對方的紀錄不受影響，需重新配對。沒有「撤銷」旗標、`via`、`full_control` 或同步兩份紀錄的別名程式碼。
+- 舊的 `[remotes]` 與 `[cross_host.peers]` 設定不會遷移，載入時被忽略；測試機重新配對即可。
+
+#### 配對 (`xhost_pake.rs`)
+
+- 接收端 B 顯示 6 位數配對碼，由使用者在發起端 A 輸入，證明看得到 B 螢幕的人核准了配對 (A 上的 agent 無法自行核准)。
+- 6 位數碼本身不足以當共享金鑰，因此用 SPAKE2 (`spake2` crate，上游未經獨立安全稽核) 使每次猜測都必須是線上嘗試，再以 HMAC 確認，並以 HKDF 衍生配對 token。配對碼 60 秒失效、失敗一次即作廢，同時只允許一個待處理配對並限制每個來源 IP 的頻率；`[cross_host].allow_unauthenticated_pairing = false` 可停用接受配對。
+- 配對一律是對稱的：雙方交換並釘選靜態公鑰，確認 MAC 涵蓋雙方公鑰與 A 可被連回的位址 (`listen_addr`，萬用位址改用連往 B 的來源 IP；沒有監聽時為空)。成功後**每一端各寫入恰好一筆 `[hosts.<名稱>]`**，兩端持有同一個 token 檔內容；任何一步失敗都不留下半套紀錄。重新配對已知主機會覆寫同一筆並重新啟用。
+- 配對握手 (`PairInit` / `PairConfirm`) 是唯一允許未認證的明文往來，由 SPAKE2 保護；沒有舊版配對碼轉送、單向配對或明文退路。
+
+#### 認證與傳輸
+
+- 加密連線以 `ERTNOISE` 前導加模式位元組開頭，內層沿用原協定；明文 `Hello` 一律拒絕。
+- **主機對主機只用 `Noise_IKpsk2`**：以紀錄中釘選的公鑰識別對方，配對 token 當 PSK。沒有紀錄、紀錄停用、公鑰不符或 token 不符都在握手階段失敗 (daemon 不回覆即中斷；`IKpsk2` 的 token 錯誤例外：須先回覆交握訊息，由發起端中斷)，並寫入稽核事件 `noise_failed` (只記原因，如 `unknown_key`、`disabled`)。
+- **共用 token (`remote.token`) 只給本機 TUI / Web 客戶端**，使用 `Noise_NNpsk0`；它不是主機身分，不能送出轉送請求。TUI 連到已配對主機觀看時，改用該主機紀錄的釘選公鑰與 token (`IKpsk2`)。
+- 靜態金鑰首次使用時產生於 `<state dir>/noise_static.key` (0600)。稽核事件另有 `noise_ok`、`key_pinned`。
+- **限制**：Web companion 走明文 HTTP (QR 為一次性配對連結)，不受 Noise 保護；本機 Unix socket 不加密；Noise 不隱藏連線的存在、時間與流量大小。
+
+#### 連線與反向通道 (`xhost_pool.rs`、`xhost_reverse.rs`、`xhost_mux.rs`)
+
+- 每台有 `addr` 的已啟用主機，daemon 保持一條復用的長連線；請求以 `req_id` 區分，接收端以 `RelayAck` 回覆 (訊息、`ask` 回覆、spawn 與傳輸區塊共用同一條連線)。每 15 秒閒置送 `RelayPing`，10 秒無回應即判定斷線，並以 1 秒起、上限 30 秒的指數退避重連；退避期間的傳送立即失敗，進行中的請求與 `ask` 立即以 `timed_out` 失敗。
+- 沒有監聽的機器 (例如筆電) 只撥出，對方沿同一條連線送請求回來：A 僅在以 `IKpsk2` 連線時於 `Hello.caps` 帶 `reverse`；B 只在該連線以 A 的公鑰認證時登記為通往 A 的路由。B 以 `Frame::RelayRequest { request }` 送出請求，A 以 `Request::RelayReply` 回覆，請求與回覆的配對集中在不做 I/O 的 `Mux`，兩端共用。A 每個請求都以連線釘選的公鑰找出 `[hosts]` 紀錄並重新檢查 `enabled`，只接受轉送類請求，其他一律丟棄並記 `relay_gate` (`reverse_relay_only`)。B 端 60 秒沒收到任何資料 (A 閒置 15 秒即送心跳) 就丟棄路由。
+- 選路順序：已建立的自有連線 → 對方的反向路由 → 撥接 `addr`；沒有位址又沒有路由即立即失敗。雙方都有監聽時各自維持一條連線，不做去重。
+- 連線維持：daemon 每 5 秒比對設定，對每筆已啟用且有 `addr` 與公鑰的紀錄保持連線，並關閉已停用或刪除紀錄的連線 (停用、忘記時立即執行)。
+- 反向通道不傳二進位區塊，因此經反向通道不支援 bundle 傳輸。
+
+#### 訊息轉送
+
+位址 `project@host:target` 由發送方 daemon 以 `BusRelay` 請求投遞進對應專案的收件匣。
+
+- 只有已配對且啟用的主機能送出轉送請求；未配對一律以 `not_paired` 拒絕，並提示執行 `ertangle hosts pair`。轉送來源一律取自連線認證到的主機 (`relay_origin`)，frame 內的 `origin_host` 只是顯示名稱。
 - 離線立即失敗，不排隊、不自動重試；跨主機 `ertangle_ask` 沿用 60 秒逾時，投遞失敗回傳 `timed_out` 並附 `reason`。
-- 長連線與多工 (T152b)：每個已登記遠端主機由 daemon 管理一條復用的長連線 (`xhost_pool.rs`)，請求以 `req_id` 區分，接收端以 `RelayAck` 回覆 (訊息、`ask` 回覆與日後的傳輸區塊共用同一條連線)。每 15 秒閒置送 `RelayPing` 心跳，10 秒無回應即判定斷線並以 1 秒起、上限 30 秒的指數退避自動重連；退避期間的傳送立即失敗。斷線時進行中的請求與 `ask` 立即失敗 (`timed_out` 並註明原因)，不等 60 秒逾時；回覆中收到未知 `req_id` 會被忽略並記錄。位址或 token 變更時重建連線，daemon 結束時連線與管理執行緒一併關閉。速率限制與迴圈偵測仍在傳送前檢查，不因復用連線而繞過。
-- 迴圈與流量：訊息帶跳數 (回覆已轉送訊息時加一)，超過 `max_hops` 即丟棄並回報；每個遠端主機每分鐘 `rate_limit_per_min` 則，收發兩端各自限制。
+- 迴圈與流量：訊息帶跳數 (回覆已轉送訊息時加一)，超過 `CrossHostCfg::DEFAULT_MAX_HOPS` 即丟棄並回報；每個遠端主機每分鐘 `DEFAULT_RATE_LIMIT_PER_MIN` 則，收發兩端各自限制 (目前仍可由 `[cross_host]` 調整，預計改為常數)。
 - 任務以 `task@host` 引用，各 daemon 的任務板互不共用。
-- 稽核紀錄 (T155)：跨主機訊息送出與接收、傳輸 (`xfer_start`/`xfer_resume`/`xfer_complete`/`xfer_fail`，接收端 `xfer_recv_*`) 與每個被拒絕的請求 (`not_paired`/`rate_limit`/`hop_loop` 等) 都以 `Event::XHostAudit` 寫入既有 event log，欄位為操作、來源主機、專案、目標、結果、原因，另有大小、SHA-256 與 ID。絕不記錄訊息內文或 bundle 內容；寫入時沿用 `redact_secrets`。以 `ertangle replay --xhost [--host <name>] [--project <name>]` 查詢。
-- 可續傳的 bundle 傳輸 (T153，`xfer.rs`、`xfer_codec.rs`)：發送方以 `XferStart { target: "project@host", branch }` 啟動，先用 `Bases` 取得接收端已有的 commit，只打包缺少的部分 (`git bundle create <branch> --not <共同基底>`)；沒有共同祖先就拒絕並說明原因，只傳已提交的分支，不含未提交內容。檔案超過 `max_transfer_bytes` (預設 500 MB) 在傳送前即拒絕。內容切成 1 MiB 區塊，每塊帶序號與 SHA-256，另有整體 SHA-256；接收端把區塊暫存在 `staging_dir` (預設 `<state dir>/xfer`)，總預留量以 `staging_cap_bytes` (預設 2 GB) 限制，24 小時無進展即清除。斷線重連後發送方重新 `Begin`，接收端回報缺少的區塊，只補送缺少的部分，續傳不重複計入上限。`Finish` 時接收端驗證整體雜湊與 `git bundle verify`，成功後匯入 `refs/ertangle/xfer/<branch>` (不動工作目錄；合併由 T154 處理)。發送方失敗時以指數退避自動重試 `xfer_retry_attempts` 次 (預設 5)，之後標為失敗，可用 `XferResume` 手動接續。完成與失敗各發一則狀態訊息，進度只以 `XferProgress` 顯示在 TUI 狀態列。傳輸一律走轉送連線的 `XferRelay`。所有區塊與回覆經 `ChunkCodec` 介面編解碼，續傳邏輯不碰線路格式。二進位區塊訊框：區塊以一行 JSON 標頭 (`XferRelay`，含 `req_id`、`blob_len` 與 `payload` 內的傳輸 ID、`seq`、SHA-256) 加上剛好 `blob_len` 位元組的原始資料傳送，不做 base64，每 1 MiB 區塊約省 25%。沒有 JSON + base64 的退路；經反向通道的連線不傳輸區塊，因此不支援 bundle 傳輸。接收端在配置或讀取前先檢查 `blob_len` 不得超過上限 (區塊大小 1 MiB 加 4 KiB)，讀取有整體 30 秒期限且使用有界緩衝；超過上限、未協商、截斷、逾時或雜湊不符一律回報錯誤並關閉連線 (標頭之後的位元組流已無法重新同步)。
-- **反向通道 (T181，`xhost_reverse.rs`、`xhost_mux.rs`)**：讓沒有監聽的發起端 A 也能收到 B 的請求。
-  - 協商：A 僅在以 `Noise_IKpsk2` (釘選 B 的公鑰) 連線時，於 `Hello.caps` 帶 `reverse`。B 僅在該連線以 A 的公鑰認證 (`Identity::Peer`) 時登記為通往 A 的路由；共用 token 或自稱的主機名稱不會建立路由。
-  - 訊框：B 以 `Frame::RelayRequest { request }` 送出帶 `req_id` 的轉送請求，A 以 `Request::RelayReply` 回覆。包一層是因為兩個方向原本各自只解析 `Frame` 或 `Request`。請求與回覆的配對集中在不做 I/O 的 `Mux`，兩端共用。
-  - 授權：A 每個請求都以連線釘選的公鑰找出 `[cross_host.peers]` 紀錄，重新檢查撤銷；只接受轉送類請求，其他一律丟棄並記 `relay_gate` (`reverse_relay_only`)。反向不收二進位區塊，因此不支援 bundle 傳輸。
-  - 路由順序：已建立的自有連線 → 對方的反向路由 → 撥接 `[remotes].addr`；沒有位址又沒有路由即立即失敗。
-  - 維持連線：daemon 每 5 秒比對設定，對每個啟用中、已配對、有位址與公鑰的 `[remotes]` 項目保持連線，並關閉已停用或移除項目的連線 (撤銷、忘記時立即執行)。B 端 60 秒沒收到任何資料 (A 閒置 15 秒即送心跳) 就丟棄路由，進行中的請求與 `ask` 一併失敗。
-  - 配對：B 在 `PairChallenge.reverse_channel` 宣告支援；無監聽的 A 在 `PairConfirm` 帶 `reverse_channel`，確認 MAC 以空位址涵蓋它。B 寫入 `via = "reverse"`、無 `addr` 的 `[remotes]` 項目，並發出稽核事件 `pair_saved` 讓 TUI 立即載入。
-- 跨主機 spawn 與合併 (`xhost_spawn.rs`)：`ertangle_spawn` (`project = "project@host"`) 透過長連線送出 `XHostSpawnRelay`。接收端只接受已配對主機，禁止 `bypass` 權限，並以常數上限 `CrossHostCfg::MAX_SPAWN_PERMISSION` (`auto`) 封頂；對方帶來的 `args` 與 `inherit_from` 由 `sanitize_peer_spawn` 一律清除。不詢問同意：spawn 成功時以 `Frame::XferProgress` 通知 TUI「<主機> 已在「<專案>」啟動 <標籤>」，並記稽核。專案解析只在名稱只有相近相符時才詢問接收端使用者 (`UserQuestion`，`session = "xhost-spawn"`)。worker 在獨立 worktree 分支提交後，發送端執行 `ertangle_diff` / `ertangle_merge` 時透過 `XHostFetchRelay` 以分塊 bundle 拉取遠端分支 (僅含已提交內容) 至 `refs/ertangle/xfer/<host>/<branch>` 再檢視或合併，並以 `spawn_send`、`spawn_recv`、`xhost_fetch`、`xhost_merge` 記入稽核紀錄。
-- 專案解析 (`xhost.rs`，`resolve_peer_project`)：發送端只送專案名稱 (`project_root` 為空)，接收端以自己 session 的專案根目錄依名稱解析。完全相符即用；只有子字串相符時詢問接收端使用者 (稽核原因 `asked_similar`)；都沒有就回報 `NoProjectMatch`，建議改用 `scratch@host`。沒有 clone 缺少專案的流程。
+
+#### 專案解析
+
+發送端只送專案名稱 (`project_root` 為空)，接收端以自己 session 的專案根目錄依名稱解析 (`xhost.rs`，`resolve_peer_project`)：名稱完全相符才使用；只有子字串相近時詢問接收端使用者 (稽核原因 `asked_similar`)；都沒有就回報 `NoProjectMatch` 並建議改用 `scratch@host`。沒有 `project_map`，也不會 clone 缺少的專案。
+
+#### spawn、取回與合併 (`xhost_spawn.rs`)
+
+- `ertangle_spawn` (`project = "project@host"`) 送出 `XHostSpawnRelay`。已配對即完整控制，不詢問同意；遠端 worker 的權限以常數上限 `CrossHostCfg::MAX_SPAWN_PERMISSION` (`auto`) 封頂，**永不 `bypass`**，對方帶來的 `args` 與 `inherit_from` 由 `sanitize_peer_spawn` 一律清除。spawn 成功時以 `Frame::XferProgress` 通知接收端 TUI「<主機> 已在「<專案>」啟動 <標籤>」，並寫入稽核。
+- worker 在獨立 worktree 分支提交後，發送端執行 `ertangle_diff` / `ertangle_merge` 時透過 `XHostFetchRelay` 以分塊 bundle 拉取遠端分支 (僅含已提交內容) 至 `refs/ertangle/xfer/<host>/<branch>` 再檢視或合併；`XHostKillRelay` 沿 `handed_off_to` 結束遠端 worker。
+
+#### bundle 傳輸 (`xfer.rs`、`xfer_codec.rs`)
+
+- 發送方以 `XferStart { target: "project@host", branch }` 啟動，先用 `Bases` 取得接收端已有的 commit，只打包缺少的部分 (`git bundle create <branch> --not <共同基底>`)；沒有共同祖先就拒絕並說明原因，只傳已提交的分支。
+- 內容切成 1 MiB 區塊，每塊帶序號與 SHA-256，另有整體 SHA-256；接收端暫存於 `<state dir>/xfer`，有總量上限與 24 小時無進展清除。斷線重連後發送方重新 `Begin`，接收端回報缺少的區塊，只補送缺少的部分。`Finish` 時驗證整體雜湊與 `git bundle verify`，成功後匯入 `refs/ertangle/xfer/<branch>` (不動工作目錄)。失敗時以指數退避自動重試，之後標為失敗，可用 `XferResume` 手動接續。上限與重試次數為 `CrossHostCfg::DEFAULT_*` 常數。
+- 二進位區塊訊框：一行 JSON 標頭 (`XferRelay`，含 `req_id`、`blob_len` 與 `payload`) 加上剛好 `blob_len` 位元組的原始資料，不做 base64；沒有 JSON 退路。接收端在配置或讀取前先檢查 `blob_len` 不得超過上限 (區塊大小 1 MiB 加 4 KiB)，讀取有整體 30 秒期限且使用有界緩衝；超過上限、未協商、截斷、逾時或雜湊不符一律回報錯誤並關閉連線。
+
+#### scratch session (`scratch.rs`)
+
+`SpawnRequest.scratch` (`scratch@host` 為語法糖) 讓 session 在 `<state dir>/scratch/<session id>/` (權限 0700) 執行，不建 worktree，也不做專案解析 (稽核原因 `scratch`)。
+
+- scratch session 移除時不封存、丟棄對話紀錄，其內容事件 (prompt、輸出、工具呼叫、權限與提問、佇列、checkpoint) 不寫入 `events.jsonl`，rotation 快照亦剔除。`diff`／`merge` 一律回報沒有分支。
+- 刪除只接受正規化後直接位於 scratch 根目錄下的實體目錄 (不跟隨符號連結)。清除時機：`rm`、`kill` (含 `XHostKillRelay`)、sweeper 的 TTL 與孤立目錄清除、daemon 啟動時。目錄在 `SessionStarted` 之後才建立，清除不會誤刪進行中的 spawn。
+- 上限 (`scratch_max_sessions`、`scratch_max_mb`、`scratch_ttl_hours`，仍是設定) 在同一把鎖內計數並保留名額；子 session 與 handoff 接手者同樣標記為 scratch，目錄在最後一個執行中的 session 結束後才刪除。附件寫入 `attachments/` 子目錄，避免對端以檔名放入 agent 設定檔。
+
+#### 稽核
+
+跨主機訊息送出與接收、傳輸 (`xfer_start` / `xfer_resume` / `xfer_complete` / `xfer_fail`，接收端 `xfer_recv_*`)、spawn (`spawn_send` / `spawn_recv`)、取回與合併 (`xhost_fetch` / `xhost_merge`)、主機管理 (`host_disable` / `host_enable` / `host_rename` / `host_forget`)、配對 (`pair_ok` / `pair_failed` / `pair_saved`) 與每個被拒絕的請求 (`not_paired` / `rate_limit` / `hop_loop` 等) 都以 `Event::XHostAudit` 寫入既有 event log，欄位為操作、來源主機、專案、目標、結果、原因，另有大小、SHA-256 與 ID。絕不記錄訊息內文或 bundle 內容；寫入時沿用 `redact_secrets`。以 `ertangle replay --xhost [--host <名稱>] [--project <名稱>]` 查詢。
+
+#### 管理入口
+
+CLI `ertangle hosts` (列出、`pair`、`rename`、`forget`、`enable` / `disable`、`status`) 與 TUI `:hosts` 面板、設定頁「已配對主機與裝置」是同一批狀態的入口，一律透過本機 daemon (`Request::XHostPeers` / `XHostPair` / `XHostConfig`)，TUI 與 CLI 不直接改 `[hosts]`。TUI 另以 `[hosts]` 中已啟用且有位址的主機建立觀看連線。
 
 ## 6. Control API (daemon ↔ client)
 
@@ -437,16 +490,7 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 
 ---
 
-### 跨主機配對、傳輸加密與主機管理 (T161–T165)
-
-- **配對確認 (T161)**：接收端 B 顯示 6 位數配對碼，由使用者在發起端 A 輸入，證明看得到 B 螢幕的人核准了配對 (A 上的 agent 無法自行核准)。配對一次後持續有效直到撤銷。已配對主機 spawn 不再需要同意；`bypass` 一律禁止，權限上限為 `auto`。
-- **PAKE 配對 (T162，`xhost_pake.rs`)**：6 位數配對碼本身不足以當共享金鑰，因此用 SPAKE2 (`spake2` crate，上游未經獨立安全稽核) 使每次猜測都必須是線上嘗試，再以 HMAC 確認金鑰、HKDF 衍生每對主機專屬 token (0600 token 檔，不寫入設定檔)。配對碼 60 秒失效、失敗一次即作廢，同時只允許一個待處理配對並限制每個來源 IP 的頻率；`allow_unauthenticated_pairing = false` 可停用。
-- **身分即公鑰 (T179)**：`[cross_host.peers]` 與 `[remotes]` 的表格鍵只是本機別名。已認證連線的轉送一律以認證到的別名為來源，frame 的 `origin_host` 只記為 `announced_name`；未認證 (共用 token) 連線維持原檢查。別名於配對時由宣告名稱淨化而來，與其他公鑰或保留字 `local` 衝突時加後綴；同一公鑰沿用原項目。改名同步更新設定、token 檔與 `xhost_workers.json`。指紋為公鑰 SHA-256 前 16 個十六進位字元。
-- **雙向配對 (T179)**：KDF 另衍生 `token-b` 供 B 連回 A。A 在 `PairConfirm` 帶入可連回的 `listen_addr` (萬用位址改用連往 B 的來源 IP)，納入 A 的確認 MAC。A 沒有監聽時改走反向通道 (T181)，同樣雙向儲存。成功後雙方各寫入 `[remotes]` 與 `[cross_host.peers]`。撤銷停用、忘記刪除本機通往該主機的 `[remotes]` 項目 (以名稱或釘選公鑰比對)。
-- **Noise 傳輸 (T163)**：加密連線以 `ERTNOISE` 前導加模式位元組開頭，內層沿用原協定。雙方公鑰於配對時釘選，主機之間使用 `Noise_IKpsk2` (需要靜態私鑰與每主機 token)；只有 token 的用戶端 (TUI / Web) 使用 `Noise_NNpsk0`，不能當作主機身分。明文 `Hello` 一律拒絕，沒有明文退路；只有未認證的配對握手 (`PairInit` / `PairConfirm`) 為明文，由 SPAKE2 保護。沒有釘選公鑰就不能與對端建立主機連線 (`not_paired`)。靜態金鑰首次使用時產生於 `<state dir>/noise_static.key` (0600)。token 或金鑰錯誤時 daemon 不回覆即中斷 (`IKpsk2` 的 token 錯誤例外：須先回覆交握訊息，由發起端中斷)。稽核事件：`noise_ok`、`noise_failed` (只記原因)、`key_pinned`。
-- **Scratch session (T180，`scratch.rs`)**：`SpawnRequest.scratch` (隨 `XHostSpawnRelay.spawn` 轉送；`scratch@host` 為語法糖) 讓 session 在 `<state dir>/scratch/<session id>/` (權限 0700) 執行，不建 worktree。`Session.scratch` 標記的 session 移除時不封存、丟棄對話紀錄。刪除只接受正規化後直接位於 scratch 根目錄下的實體目錄 (不跟隨符號連結)。清除時機：`rm`、`kill` (含 `XHostKillRelay`)、sweeper 的 TTL 與孤立目錄清除、daemon 啟動時。目錄在 `SessionStarted` 之後才建立，使清除不會誤刪進行中的 spawn。接收端跳過專案解析，不詢問 (稽核原因 `scratch`)。`diff`／`merge` 一律回報沒有分支。附件寫入 `attachments/` 子目錄，避免對端以檔名放入 agent 設定檔；所有對端的 `args` 與 `inherit_from` 一律清除。scratch session 的內容事件 (prompt、輸出、工具呼叫、權限與提問、佇列、checkpoint) 不寫入 `events.jsonl`，rotation 快照亦剔除。上限在同一把鎖內計數並保留名額 (spawn 與 resume)；工作目錄位於 scratch 根目錄下的子 session 與 handoff 接手者同樣標記為 scratch，目錄在最後一個執行中的 session 結束後才刪除；`XHostKillRelay` 沿 `handed_off_to` 找到接手者，對已清除的 session 回覆成功。
-- **統一主機紀錄 (T165)**：已配對主機以 `[cross_host.peers.<host>]` 為唯一紀錄 (token 檔、`revoked`、`paired_at`、`source`、`public_key`、`announced_name`)。連線狀態與最後上線時間不寫入設定檔，另存 `xhost_peers_seen.json`。撤銷與忘記會立即中斷該主機的連線。
-- **安全限制**：Web companion 走明文 HTTP (QR 為一次性配對連結)，不受 Noise 保護；本機 Unix socket 不加密；Noise 不隱藏連線的存在、時間與流量大小。
+---
 
 ## 9. 權限、核准與安全
 

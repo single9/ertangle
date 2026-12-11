@@ -48,10 +48,13 @@ addr = "tailscale"                # "tailscale[:port]" (預設連接埠 7420) | 
 # token_file = "~/.config/ertangle/remote.token"  # 權限需為 0600 或 0400；未設定則使用預設 remote.token
 # allow_public = false            # 綁定非 loopback、非 Tailscale 位址時必須為 true (僅限專用私有網路)
 
-[remotes]
-# 多主機聚合 (僅限全域設定；欄位：addr、token_file、token_env、enabled、default_cwd、auto_connect)
-workstation = { addr = "100.64.0.5:7420", token_file = "~/.config/ertangle/workstation.token", default_cwd = "/srv/work" }
-gpu-box = { addr = "100.64.0.8:7420", token_env = "GPU_BOX_TOKEN", enabled = true, auto_connect = false }  # auto_connect (預設 true)：false 表示保持未連線，直到在 :remotes 手動連線
+[hosts.workstation]
+# 已配對的主機 (僅限全域設定；由 `ertangle hosts pair` 寫入，通常不需手動編輯)
+public_key = "..."                # 對方已釘選的公鑰，也就是這台主機的身分
+token_file = "~/.config/ertangle/tokens/workstation.token"
+addr = "100.64.0.5:7420"          # 選填；省略表示只能透過它主動與本機維持的連線到達
+enabled = true                    # false 會保留紀錄，但切斷連線並拒絕它
+paired_at = 1767225600
 
 [limits]
 session_usd = 5.0                 # 單一 Session 的最大 USD 預算
@@ -232,37 +235,38 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 
 ### 多主機聚合
 
-在全域 `config.toml` 設定 `[remotes.<name>]`，或直接執行 `ertangle --remote workstation:7420 --remote gpu-box:7420`。
+每台機器只需配對一次 (見「配對主機」)，之後有位址的已配對主機會自動連線。也可以用 `ertangle --remote workstation:7420` 開啟一次性連線。
 
-- 在 TUI 的 `:remotes` 按 `a` 新增遠端：`Enter` 只在本次執行有效，`Ctrl+S` 寫入全域 `config.toml`；按 `x` 移除已儲存的遠端。
-- 貼上的 token 會存成 `~/.config/ertangle/tokens/<name>.token` (權限 0600)，設定檔只記錄 `token_file` 路徑。
+- 在 TUI 的 `:hosts` 按 `a` 配對新主機，按 `c` / `d` / `r` 連線、中斷或重試。
 - 多主機側邊欄套用專案 × 主機篩選，跨主機聚合同一個邏輯專案 (依目錄名稱)。以 `H` 或 `:host <target|all>` 篩選主機。
 
-| `[remotes.<name>]` 欄位 | 預設值 | 說明 |
+每台已配對主機在全域 `config.toml` 中是一筆 `[hosts.<name>]` 紀錄，由配對寫入，很少需要手動編輯。
+
+| `[hosts.<name>]` 欄位 | 預設值 | 說明 |
 | --- | --- | --- |
-| `addr` | (必填，`via = "reverse"` 除外) | 遠端位址 `host:port` |
-| `via` | — | `"reverse"`：該主機沒有監聽，只能透過它主動與本機維持的連線到達 (由配對寫入) |
-| `token_file` / `token_env` | — | token 的檔案路徑或環境變數名稱 |
-| `enabled` | `true` | 是否啟用此遠端 |
-| `auto_connect` | `true` | `false` 表示保持未連線，直到在 `:remotes` 手動連線 |
-| `default_cwd` | — | 在該主機建立新 session 的工作目錄；TUI 不會改用本機專案路徑 |
+| `public_key` | — | 對方已釘選的公鑰，也就是這台主機的身分 |
+| `token_file` | — | 存放配對 token 的檔案，`~/.config/ertangle/tokens/<name>.token` (權限 0600) |
+| `addr` | — | 要撥接的 `host:port`。省略表示該主機沒有監聽，只能透過它主動與本機維持的連線到達 |
+| `enabled` | `true` | `false` 會保留紀錄，但關閉連線並拒絕該主機 |
+| `paired_at` | — | 配對完成時間 (Unix 秒數) |
+
+舊版 `[remotes]` 或 `[cross_host.peers]` 區段的項目會被忽略，請重新配對這些主機。
 
 ### 配對主機
 
 配對讓兩台機器取得彼此專屬的金鑰，不需複製 `remote.token`。
 
 1. 在要連過去的機器 (B) 開啟遠端監聽：`ertangle daemon --listen tailscale`。本機 (A) 只有在需要讓 B 主動連過來時才要監聽。
-2. 在本機 (A) 執行 `ertangle xhost pair <名稱> <host:port>`，或在 TUI 執行 `:remotes <名稱> <host:port>`。
+2. 在本機 (A) 執行 `ertangle hosts pair <名稱> <host:port>`，或在 TUI 執行 `:hosts pair <名稱> <host:port>`。
 3. 輸入 B 畫面顯示的 6 位數配對碼 (60 秒內有效，輸入錯誤即作廢，需重新開始)。
 
-配對一次即雙向可用：兩台機器都會儲存對方，任一端都能傳送與回覆訊息、啟動與終止 worker、取回分支。B 上已開啟的 TUI 會立即顯示新主機。
+配對一次即雙向可用：兩台機器各自只儲存一筆對方的紀錄，任一端都能傳送與回覆訊息、啟動與終止 worker、取回分支。B 上已開啟的 TUI 會立即顯示新主機。
 
-**沒有監聽的機器** (只對外撥接的筆電)：A 會與每台已配對主機維持一條連線，B 的請求沿這條連線送回，因此 B 上 worker 的回報與訊息仍能送達。B 儲存 A 時寫入 `via = "reverse"`，沒有位址。
+**沒有監聽的機器** (只對外撥接的筆電)：A 會與每台已配對主機維持一條連線，B 的請求沿這條連線送回，因此 B 上 worker 的回報與訊息仍能送達。B 儲存 A 的紀錄時沒有 `addr`。
 
 - 只在 A 上線時有效；否則 B 傳送會立即失敗 (不排隊)。
 - B 的 TUI 無法把 A 當成遠端主機開啟。
-- 存取規則與直接連線相同，任一端撤銷或忘記都會關閉連線。
-- 若任一端的版本不支援此功能，就只有 A 能連到 B，配對結果會註明。
+- 存取規則與直接連線相同，任一端停用或忘記都會關閉連線。
 
 每台已配對的主機都可以在本機傳訊息、傳輸分支與啟動 worker，你也可以從 TUI 操作對方的 session。`bypass` 一律拒絕，遠端 worker 的權限最高為 `auto`。請只與你信任的機器配對，並可隨時撤銷主機 (見下文)。
 
@@ -281,7 +285,7 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 2. 按 `Space w`、執行 `:web qr` 或 `ertangle web qr` 顯示 QR Code (`:web copy` 則複製連結)。連結 5 分鐘內有效、限用一次；在 QR 視窗按 `r` 重新產生。
 3. 手機開啟連結並輸入裝置名稱。
 
-- 列出裝置：`ertangle web devices`，或 `:remotes` 的「連入」分頁。
+- 列出裝置：`ertangle web devices`，或 `:hosts` 的「Web 裝置」分頁。
 - 撤銷裝置：`ertangle web revoke <名稱|id>`，該裝置開啟中的連線會立即中斷。
 
 | 設定 (`[web]`，僅限全域) | 預設值 | 說明 |
@@ -297,11 +301,11 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 
 遠端 TCP 連線預設以 [Noise Protocol](https://noiseprotocol.org/) 加密，一般不需要任何操作。
 
-- 查看本機公鑰：`ertangle xhost status`。
+- 查看本機公鑰：`ertangle hosts status`。
 
 主機之間一律使用 Noise，明文連線會被拒絕；共用的 `remote.token` 只是你自己的 TUI / Web 用戶端的登入憑證，不會成為主機身分。
 
-**主機名稱**：已配對主機以金鑰識別，機器改名不會讓配對失效。畫面上的名稱是配對時決定的本機別名 (你輸入的名稱，或對方宣告的名稱；若已被其他主機使用則加上 `-2` 等後綴)。對方宣告的名稱不同時，主機清單會一併顯示；可用 `ertangle xhost rename <舊名> <新名>`、`:xhost rename`，或在 `:remotes` 的「連入」分頁按 `n` 改名。
+**主機名稱**：已配對主機以金鑰識別，機器改名不會讓配對失效。畫面上的名稱是配對時決定的本機別名 (你輸入的名稱，或對方宣告的名稱；若已被其他主機使用則加上 `-2` 等後綴)。可用 `ertangle hosts rename <舊名> <新名>`、`:hosts rename`，或在 `:hosts` 按 `n` 改名。
 
 **釘選公鑰 (pinned key)**：配對時雙方會記住對方的公鑰，之後只接受持有相同金鑰的主機。已釘選的公鑰不會自動覆寫；若對方更換金鑰 (例如 state 目錄被清除)，連線會失敗，請重新配對。主機只能憑已釘選的金鑰連入，光有 token 不夠。
 
@@ -330,7 +334,7 @@ B 依發送端給的名稱尋找專案：
 
 反方向也一樣：發起端以 `ertangle_send` 傳給 worker 的 session id、標籤或 `標籤@主機` 即可，不需指定專案。
 
-回報要能送達，worker 所在主機必須有發起端的 `[remotes]` 項目：可撥接的位址，或發起端上線期間的 `via = "reverse"`。啟動者與 worker 之間的訊息直接送達，不需解析專案名稱。
+回報要能送達，worker 所在主機必須有發起端的紀錄 (雙方已配對)：有位址可撥接，或沒有位址時發起端必須在線上。啟動者與 worker 之間的訊息直接送達，不需解析專案名稱。
 
 ### Scratch session (不需要專案)
 
@@ -358,7 +362,7 @@ Scratch session 啟動時不會詢問，權限上限與其他遠端 spawn 相同
 
 ### 訊息、檔案傳輸與合併
 
-跨主機位址寫成 `project@host:target`，主機必須先登記在 `[remotes]`。`ertangle ask` / `ertangle_ask` 與 `send` 使用相同的位址。
+跨主機位址寫成 `project@host:target`，主機必須已完成配對 (有 `[hosts]` 紀錄)。`ertangle ask` / `ertangle_ask` 與 `send` 使用相同的位址。
 
 - **回覆**：遠端寄件者顯示為 `label@host`，直接傳給該值即可回覆。配對後不需其他設定。
 - **對應的專案**：使用對方主機上的同名專案 (名稱相近或找不到時的處理見「遠端 spawn 與權限」)。
@@ -377,15 +381,16 @@ Scratch session 啟動時不會詢問，權限上限與其他遠端 spawn 相同
 | `xfer_retry_attempts` | `5` | 自動重試次數，超過後需手動續傳 |
 | `staging_ttl_hours` | `24` | 傳輸停滯多久後清除暫存 |
 
-### 管理與撤銷
+### 管理主機
 
-| 操作 | CLI | TUI `:remotes`「連入」分頁 |
+| 操作 | CLI | TUI `:hosts` |
 | --- | --- | --- |
-| 清單 | `ertangle xhost hosts` | `Tab` 切換分頁，`r` 重新整理 |
-| 撤銷 / 解除 | `ertangle xhost revoke\|unrevoke <主機>` | `v` |
-| 忘記 (須重新配對) | `ertangle xhost forget <主機>` | `x`，再按 `y` 確認 |
+| 清單 | `ertangle hosts` | `r` / `R` 重新整理，`Tab` 切換分頁 |
+| 停用 / 啟用 | `ertangle hosts disable\|enable <主機>` | `v` |
+| 改名 | `ertangle hosts rename <舊名> <新名>` | `n` |
+| 忘記 (須重新配對) | `ertangle hosts forget <主機>` | `x`，再按 `y` 確認 |
 
-撤銷與忘記會在執行指令的機器上同時切斷雙向：撤銷也會停用已儲存的 `[remotes]` 項目 (解除撤銷時重新啟用)，忘記則會刪除它。若要清除對方的紀錄，請在對方機器上執行相同操作。撤銷與忘記會立即中斷該主機的連線。忘記只刪除配對時產生的 token 檔，手動指定的 `token_file` 會保留。Web 版的「審核」頁只提供撤銷。跨主機活動可用 `ertangle replay --xhost` 查詢。
+停用與忘記會在執行指令的機器上同時切斷雙向，並立即中斷該主機的連線。停用會保留紀錄 (啟用後恢復)；忘記則刪除紀錄與配對時產生的 token 檔，之後須重新配對。若要清除對方的紀錄，請在對方機器上執行相同操作。Web 版的「審核」頁只提供停用。跨主機活動可用 `ertangle replay --xhost` 查詢。
 
 更換 `remote.token` 會讓所有以它登入的 TUI / Web 用戶端登出，不影響已配對的主機。
 

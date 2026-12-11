@@ -1,6 +1,6 @@
 # T185: One host record and one `hosts` entry point
 
-Status: ready-for-agent
+Status: done
 
 Priority: P1 / Scope: `config.rs`, `xhost_peers.rs`, `xhost_pake.rs`, `xhost.rs`, `xhost_reverse.rs`, `src/cmd/{xhost,remotes}.rs`, TUI `remotes.rs` / `xhost.rs` / `hosts.rs` / settings, docs / Depends on: T184
 
