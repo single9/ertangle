@@ -241,7 +241,8 @@ Configure `[remotes.<name>]` in the global `config.toml`, or run `ertangle --rem
 
 | `[remotes.<name>]` key | Default | Meaning |
 | --- | --- | --- |
-| `addr` | (required) | Remote address `host:port` |
+| `addr` | (required unless `via = "reverse"`) | Remote address `host:port` |
+| `via` | — | `"reverse"`: the host has no listener; it is reached over the connection it keeps open to this machine (written by pairing) |
 | `token_file` / `token_env` | — | File path or environment variable holding the token |
 | `enabled` | `true` | Whether this remote is enabled |
 | `auto_connect` | `true` | `false` keeps it disconnected until you connect it in `:remotes` |
@@ -251,11 +252,18 @@ Configure `[remotes.<name>]` in the global `config.toml`, or run `ertangle --rem
 
 Pairing gives two machines their own keys, so you do not copy `remote.token`.
 
-1. On both machines, listen for remote connections: `ertangle daemon --listen tailscale`.
+1. On the machine you connect to (B), listen for remote connections: `ertangle daemon --listen tailscale`. This machine (A) needs a listener only if B should open connections to it.
 2. On this machine (A), run `ertangle xhost pair <name> <host:port>`, or `:remotes <name> <host:port>` in the TUI.
 3. Type the 6-digit code shown on B (valid for 60 seconds; a wrong entry voids it, so start again).
 
-One pairing works in both directions: each machine saves the other, so either side can send and answer messages, spawn and end workers, and fetch branches. If A is not listening (or only on loopback), or the other machine runs a version without two-way pairing, only A can reach B and the pairing result says so. A TUI already open on B shows the new host after you reopen it.
+One pairing works in both directions: each machine saves the other, so either side can send and answer messages, spawn and end workers, and fetch branches. A TUI already open on B shows the new host right away.
+
+**A machine without a listener** (a laptop that only dials out): A keeps a connection open to every paired host, and B sends its requests back over that connection, so reports and messages from workers on B still arrive. B saves A with `via = "reverse"` and no address.
+
+- It works only while A is online; otherwise sends from B fail immediately (nothing is queued).
+- B's TUI cannot open A as a remote host.
+- The access rules are the same as for a direct connection, and revoking or forgetting on either side closes the connection.
+- If either machine runs a version without this, only A can reach B and the pairing result says so.
 
 Full control is on by default and applies both ways (turn it off on either machine before pairing to withhold it from the other): you can drive the other host from the TUI, and cross-host spawns no longer ask for consent (`bypass` is still refused and `max_spawn_permission` still applies). With it off, the paired key can only relay messages, transfer branches and request spawns.
 
@@ -356,7 +364,7 @@ A worker started on another host (scratch included) remembers the session that s
 
 The other direction works the same way: the spawner sends to the worker's session id, label or `label@host` with `ertangle_send`, with no project to name.
 
-For a report to arrive, the worker's host must be able to connect back (`[remotes]`). When the hosts are paired with per-host keys, messages between a spawner and its worker are delivered directly regardless of `allow_projects`; with only a shared token they pass the usual project name resolution and `allow_projects` check.
+For a report to arrive, the worker's host needs a `[remotes]` entry for the spawner: an address it can dial, or `via = "reverse"` while the spawner is online. When the hosts are paired with per-host keys, messages between a spawner and its worker are delivered directly regardless of `allow_projects`; with only a shared token they pass the usual project name resolution and `allow_projects` check.
 
 ### Scratch Sessions (No Project Needed)
 

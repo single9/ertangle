@@ -1,6 +1,6 @@
 # T181: Reverse channel over the outbound cross-host connection
 
-Status: ready-for-agent
+Status: done
 
 Priority: P1 / Scope: `xhost_pool.rs`, `xhost.rs`, `xhost_pake.rs`, `xhost_spawn.rs`, inbound relay handling, protocol, config, TUI (`xhost.rs`, `remotes.rs`) / Depends on: T152b, T163, T179
 

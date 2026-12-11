@@ -241,7 +241,8 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 
 | `[remotes.<name>]` 欄位 | 預設值 | 說明 |
 | --- | --- | --- |
-| `addr` | (必填) | 遠端位址 `host:port` |
+| `addr` | (必填，`via = "reverse"` 除外) | 遠端位址 `host:port` |
+| `via` | — | `"reverse"`：該主機沒有監聽，只能透過它主動與本機維持的連線到達 (由配對寫入) |
 | `token_file` / `token_env` | — | token 的檔案路徑或環境變數名稱 |
 | `enabled` | `true` | 是否啟用此遠端 |
 | `auto_connect` | `true` | `false` 表示保持未連線，直到在 `:remotes` 手動連線 |
@@ -251,11 +252,18 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 
 配對讓兩台機器取得彼此專屬的金鑰，不需複製 `remote.token`。
 
-1. 在兩台機器上開啟遠端監聽：`ertangle daemon --listen tailscale`。
+1. 在要連過去的機器 (B) 開啟遠端監聽：`ertangle daemon --listen tailscale`。本機 (A) 只有在需要讓 B 主動連過來時才要監聽。
 2. 在本機 (A) 執行 `ertangle xhost pair <名稱> <host:port>`，或在 TUI 執行 `:remotes <名稱> <host:port>`。
 3. 輸入 B 畫面顯示的 6 位數配對碼 (60 秒內有效，輸入錯誤即作廢，需重新開始)。
 
-配對一次即雙向可用：兩台機器都會儲存對方，任一端都能傳送與回覆訊息、啟動與終止 worker、取回分支。若 A 未開啟監聽 (或僅監聽 loopback)，或對端版本不支援雙向配對，就只有 A 能連到 B，配對結果會註明。B 上已開啟的 TUI 需重新開啟才會顯示新主機。
+配對一次即雙向可用：兩台機器都會儲存對方，任一端都能傳送與回覆訊息、啟動與終止 worker、取回分支。B 上已開啟的 TUI 會立即顯示新主機。
+
+**沒有監聽的機器** (只對外撥接的筆電)：A 會與每台已配對主機維持一條連線，B 的請求沿這條連線送回，因此 B 上 worker 的回報與訊息仍能送達。B 儲存 A 時寫入 `via = "reverse"`，沒有位址。
+
+- 只在 A 上線時有效；否則 B 傳送會立即失敗 (不排隊)。
+- B 的 TUI 無法把 A 當成遠端主機開啟。
+- 存取規則與直接連線相同，任一端撤銷或忘記都會關閉連線。
+- 若任一端的版本不支援此功能，就只有 A 能連到 B，配對結果會註明。
 
 完整控制權預設開啟且雙向適用 (若不想讓對方取得，請在配對前於該機器上關閉)：可直接從 TUI 遙控對方，跨主機 spawn 也不再詢問同意 (`bypass` 仍一律拒絕，`max_spawn_permission` 仍生效)。關閉時，配對金鑰只能用來轉送訊息、傳輸分支與提出 spawn 要求。
 
@@ -356,7 +364,7 @@ gpu = "/srv/api"
 
 反方向也一樣：發起端以 `ertangle_send` 傳給 worker 的 session id、標籤或 `標籤@主機` 即可，不需指定專案。
 
-回報要能送達，worker 所在主機必須能連回發起端 (`[remotes]`)。雙方以各自的金鑰配對時，啟動者與 worker 之間的訊息直接送達，不受 `allow_projects` 限制；只用共享 token 時，仍須通過一般的專案名稱解析與 `allow_projects` 檢查。
+回報要能送達，worker 所在主機必須有發起端的 `[remotes]` 項目：可撥接的位址，或發起端上線期間的 `via = "reverse"`。雙方以各自的金鑰配對時，啟動者與 worker 之間的訊息直接送達，不受 `allow_projects` 限制；只用共享 token 時，仍須通過一般的專案名稱解析與 `allow_projects` 檢查。
 
 ### Scratch session (不需要專案)
 
