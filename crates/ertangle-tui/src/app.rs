@@ -1629,18 +1629,32 @@ impl App {
         (target_host, target_cwd)
     }
 
+    /// Connected hosts in spawn order: `"local"` first, then by name.
+    pub(crate) fn connected_hosts(&self) -> Vec<&String> {
+        self.multi_host_hosts_ordered_all()
+            .into_iter()
+            .filter(|(_, _, data)| data.status == crate::hosts::HostStatus::Connected)
+            .map(|(_, name, _)| name)
+            .collect()
+    }
+
+    /// Cwd for the pending spawn if it targets `host`: the pinned one when `host` is already
+    /// the target (e.g. a project header), otherwise the project mapping on that host.
+    pub(crate) fn pending_cwd_on_host(&self, host: &str) -> Option<String> {
+        if self.spawn_host.as_deref() == Some(host) {
+            return self.spawn_cwd.clone();
+        }
+        self.effective_project_scope()
+            .and_then(|logical| self.cwd_for_logical_on_host(&logical, host))
+    }
+
     /// Move the pending spawn to the next connected host (`"local"` first, then by name) and
     /// remap its cwd. Returns the new host, or `None` in single-host mode.
     pub(crate) fn cycle_spawn_host(&mut self) -> Option<String> {
         if !self.has_multiple_hosts() {
             return None;
         }
-        let connected: Vec<&String> = self
-            .multi_host_hosts_ordered_all()
-            .into_iter()
-            .filter(|(_, _, data)| data.status == crate::hosts::HostStatus::Connected)
-            .map(|(_, name, _)| name)
-            .collect();
+        let connected = self.connected_hosts();
         let current = self
             .spawn_host
             .clone()
@@ -1651,9 +1665,7 @@ impl App {
             .and_then(|i| connected.get(i + 1))
             .or_else(|| connected.first())
             .map(|name| (*name).clone())?;
-        self.spawn_cwd = self
-            .effective_project_scope()
-            .and_then(|logical| self.cwd_for_logical_on_host(&logical, &next));
+        self.spawn_cwd = self.pending_cwd_on_host(&next);
         self.spawn_host = Some(next.clone());
         Some(next)
     }

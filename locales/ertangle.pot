@@ -4459,7 +4459,7 @@ msgstr ""
 msgid " Bus / Tasks · +{n} "
 msgstr ""
 
-#: crates/ertangle-tui/src/draw.rs
+#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/menu.rs
 msgid "遠端預設目錄"
 msgstr ""
 
@@ -5441,6 +5441,10 @@ msgid "已切換至全部專案"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
+msgid "{agent} 要建在哪台主機"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
 msgid "已要求交接給 {target} (舊 session 會停止，新 agent 沿用同一個工作目錄)"
 msgstr ""
 
@@ -5466,6 +5470,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "交接後的角色 (Enter 確認 · Esc 取消)"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "沒有符合的主機"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs

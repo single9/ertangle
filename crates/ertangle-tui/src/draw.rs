@@ -4097,7 +4097,7 @@ pub(crate) fn spawn_title(app: &App, max_width: usize) -> String {
 }
 
 /// Last path component, or the whole string when there is none (e.g. `/`).
-fn last_component(path: &str) -> String {
+pub(crate) fn last_component(path: &str) -> String {
     std::path::Path::new(path)
         .file_name()
         .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())

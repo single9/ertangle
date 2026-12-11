@@ -338,6 +338,11 @@ pub(crate) enum ResumeScope {
 pub(crate) enum PickStage {
     Agent,
     Model(AgentKind),
+    /// Choose the host of a new session (multi-host only, after the model stage).
+    Host {
+        kind: AgentKind,
+        model: Option<String>,
+    },
     /// Switch the model of a running session (`Space s m` / `:model`).
     SwitchModel {
         session: SessionId,
@@ -2571,6 +2576,41 @@ pub(crate) fn confirm_picker_selection(app: &mut App, writer: &mut HostRouter) -
     handle_pick_key(app, writer, KeyEvent::new(code, KeyModifiers::NONE))
 }
 
+/// Turn the open picker into the host stage, preselecting the already pinned spawn host.
+fn show_host_stage(app: &mut App, kind: AgentKind, model: Option<String>) {
+    let items: Vec<(String, String)> = app
+        .connected_hosts()
+        .into_iter()
+        .map(|host| {
+            let cwd = app
+                .pending_cwd_on_host(host)
+                .or_else(|| app.spawn_cwd_for(host))
+                .map_or_else(
+                    || tr!("遠端預設目錄"),
+                    |path| crate::draw::last_component(&path),
+                );
+            (format!("{host} · {cwd}"), host.clone())
+        })
+        .collect();
+    let cursor = items
+        .iter()
+        .position(|(_, host)| app.spawn_host.as_ref() == Some(host))
+        .unwrap_or(0);
+    if let Some(p) = app.picker.as_mut() {
+        p.title = tr!("{agent} 要建在哪台主機", agent = kind.id());
+        p.items = items;
+        p.filter.clear();
+        p.filter_cursor = 0;
+        p.cursor = cursor;
+        // A late model query result must not be merged into the host list.
+        p.pending = None;
+        p.loading = false;
+        p.load_error = None;
+        p.group_effort = false;
+        p.stage = PickStage::Host { kind, model };
+    }
+}
+
 pub(crate) fn finish_picker(
     app: &mut App,
     writer: &mut HostRouter,
@@ -2941,6 +2981,20 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                         .as_deref()
                         .and_then(|m| p.variants.get(m).cloned())
                         .unwrap_or_default();
+                    if app.has_multiple_hosts() {
+                        show_host_stage(app, kind, model);
+                        return Ok(());
+                    }
+                    finish_picker(app, writer, kind, model, None)?;
+                }
+                PickStage::Host { kind, model } => {
+                    let Some(host) = chosen else {
+                        app.status = tr!("沒有符合的主機");
+                        return Ok(());
+                    };
+                    app.spawn_cwd = app.pending_cwd_on_host(&host);
+                    app.spawn_host = Some(host);
+                    app.spawn_bypass_armed = false;
                     finish_picker(app, writer, kind, model, None)?;
                 }
                 PickStage::HandoffRole { kind, model } => {
