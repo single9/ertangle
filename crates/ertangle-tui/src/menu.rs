@@ -984,7 +984,7 @@ pub(crate) fn model_choices(kind: &AgentKind) -> Vec<(String, String)> {
     }
     let mut values: Vec<String> = Vec::new();
     let cwd = std::env::current_dir().unwrap_or_default();
-    let cfg = ertangle_daemon::config::Config::load(&ertangle_daemon::config_dir(), &cwd);
+    let cfg = ertangle_daemon::config::Config::load(&crate::paths::config_dir(), &cwd);
     if let Some(a) = cfg.agents.get(kind.id()) {
         for m in a.model.iter().chain(a.models.iter()) {
             if !values.contains(m) && !out.iter().any(|(_, v)| v == m) {
@@ -1735,7 +1735,7 @@ fn open_spawn_picker(app: &mut App) {
 fn show_agent_stage(app: &mut App) {
     // User-configured worker order comes first; remaining keep built-in order.
     let order =
-        ertangle_daemon::config::Config::load(&ertangle_daemon::config_dir(), &app.active_project)
+        ertangle_daemon::config::Config::load(&crate::paths::config_dir(), &app.active_project)
             .defaults
             .worker_order;
     let rank = |id: &str| order.iter().position(|o| o == id).unwrap_or(usize::MAX);
@@ -1762,7 +1762,7 @@ fn show_agent_stage(app: &mut App) {
 /// `Space s b` / `:playbook`: list built-in and custom team playbooks; after selecting, prompt for goal.
 pub(crate) fn start_playbook_picker(app: &mut App) {
     let cwd = std::env::current_dir().unwrap_or_default();
-    let cfg = ertangle_daemon::config::Config::load(&ertangle_daemon::config_dir(), &cwd);
+    let cfg = ertangle_daemon::config::Config::load(&crate::paths::config_dir(), &cwd);
     let items: Vec<(String, String)> = cfg
         .playbooks()
         .into_iter()
@@ -2217,7 +2217,7 @@ pub(crate) const LOGICAL_PROJECT_PREFIX: &str = "__logical__:";
 /// `:project` / `:project open` / `p`: list "All Projects" plus every known project root
 /// (single-host) or aggregated logical project (multi-host), then switch to the chosen one.
 pub(crate) fn start_project_picker(app: &mut App) {
-    let global_dir = ertangle_daemon::config_dir();
+    let global_dir = crate::paths::config_dir();
     let cfg = ertangle_daemon::config::Config::load(&global_dir, &app.active_project);
 
     let multi_host = app.has_multiple_hosts();
@@ -2721,7 +2721,7 @@ pub(crate) fn finish_picker(
     }
     app.spawn_worktree = false;
     let cwd = std::env::current_dir().unwrap_or_default();
-    let cfg = ertangle_daemon::config::Config::load(&ertangle_daemon::config_dir(), &cwd);
+    let cfg = ertangle_daemon::config::Config::load(&crate::paths::config_dir(), &cwd);
     app.spawn_role = cfg
         .defaults
         .role

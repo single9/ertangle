@@ -148,7 +148,7 @@ pub(crate) struct Settings {
 
 #[cfg(test)]
 pub(crate) fn config_path() -> std::path::PathBuf {
-    ertangle_daemon::config_dir().join("config.toml")
+    crate::paths::config_dir().join("config.toml")
 }
 
 pub(crate) fn project_config_path(project_root: &std::path::Path) -> std::path::PathBuf {
@@ -157,7 +157,7 @@ pub(crate) fn project_config_path(project_root: &std::path::Path) -> std::path::
 
 pub(crate) fn open(app: &mut App) {
     let project_root = app.active_project.clone();
-    let global_dir = ertangle_daemon::config_dir();
+    let global_dir = crate::paths::config_dir();
     let local_cfg = Config::load_file(&project_config_path(&project_root));
     let cfg = Config::load(&global_dir, &project_root);
     let agent = app
@@ -617,12 +617,10 @@ impl Item {
                 );
                 v
             }
-            Item::Theme => crate::theme::available_themes(
-                ertangle_daemon::config::Config::themes_dir().as_deref(),
-            )
-            .into_iter()
-            .map(|name| pair(&name, &name))
-            .collect(),
+            Item::Theme => crate::theme::available_themes(crate::paths::themes_dir().as_deref())
+                .into_iter()
+                .map(|name| pair(&name, &name))
+                .collect(),
         };
         // Include values hand-written in config.toml that are not in the list so switching doesn't overwrite them irreversibly.
         let cur = self.current(s);
@@ -1318,7 +1316,7 @@ impl Settings {
         self.local_cfg = Config::load_file(&project_config_path(&self.project_root));
         self.cfg = match &self.scope {
             Scope::Global => Config::load_file(&self.global_path),
-            Scope::Project(root) => Config::load(&ertangle_daemon::config_dir(), root),
+            Scope::Project(root) => Config::load(&crate::paths::config_dir(), root),
         };
         if let Some(ra) = self.reviewer_agent() {
             self.fetch_models_for(&ra);
@@ -1915,17 +1913,16 @@ mod tests {
             None
         );
 
-        // Also verify Global scope target_path writes/clears [roles.reviewer] agent.
-        let prev_xdg = std::env::var_os("XDG_CONFIG_HOME");
-        std::env::set_var("XDG_CONFIG_HOME", &dir);
+        // Also verify Global scope target_path writes/clears [roles.reviewer] agent
+        // without mutating process-wide environment variables.
+        let global_path = dir.join("global").join("config.toml");
         if let Some(s) = app.settings.as_mut() {
             s.scope = Scope::Global;
-            s.global_path = config_path();
+            s.global_path = global_path.clone();
             s.reload_configs();
             s.cursor = item_idx(Item::ReviewerAgent);
         }
         apply_value(&mut app, None, "claude".into());
-        let global_path = config_path();
         let loaded_global = Config::load_file(&global_path);
         assert_eq!(
             loaded_global
@@ -1943,10 +1940,6 @@ mod tests {
                 .and_then(|r| r.agent.as_deref()),
             None
         );
-        match prev_xdg {
-            Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
-            None => std::env::remove_var("XDG_CONFIG_HOME"),
-        }
     }
 
     #[test]

@@ -832,7 +832,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
         "unqueue" => unqueue(app, writer)?,
         "remote" | "web" => {
             let cmd_arg = rest.trim();
-            let config_p = ertangle_daemon::config_dir().join("config.toml");
+            let config_p = crate::paths::config_dir().join("config.toml");
             let cfg = ertangle_daemon::config::Config::load_file(&config_p);
             if cmd_arg == "off" {
                 send(
@@ -909,7 +909,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                 return Ok(());
             }
 
-            let token_path = ertangle_daemon::default_token_path();
+            let token_path = crate::paths::default_token_path();
             let token = if token_path.exists() {
                 ertangle_daemon::read_token_file(&token_path).ok()
             } else {
@@ -1300,7 +1300,7 @@ pub(crate) fn launch_playbook(
     goal: &str,
 ) -> Result<()> {
     let cwd = std::env::current_dir().unwrap_or_default();
-    let cfg = ertangle_daemon::config::Config::load(&ertangle_daemon::config_dir(), &cwd);
+    let cfg = ertangle_daemon::config::Config::load(&crate::paths::config_dir(), &cwd);
     let Ok(mut spawns) = cfg.playbook_spawns(name, goal) else {
         app.status = tr!("未知的 playbook：{name}", name = name);
         return Ok(());
@@ -1714,10 +1714,10 @@ fn set_default_command(app: &mut App, rest: &str) {
     let path = if repo {
         cwd.join(".ertangle").join("config.toml")
     } else {
-        ertangle_daemon::config_dir().join("config.toml")
+        crate::paths::config_dir().join("config.toml")
     };
     let Some(key) = words.first().copied() else {
-        let cfg = ertangle_daemon::config::Config::load(&ertangle_daemon::config_dir(), &cwd);
+        let cfg = ertangle_daemon::config::Config::load(&crate::paths::config_dir(), &cwd);
         let agent = app.selected_kind_id();
         let a = agent.as_deref().and_then(|k| cfg.agents.get(k));
         app.status = tr!(
@@ -2148,12 +2148,10 @@ pub(crate) fn arg_candidates(app: &App, input: &str) -> Option<(String, Vec<(Str
         "remotes" if !words.iter().any(|w| matches!(*w, "--save" | "-s")) => {
             vec![("--save".into(), tr!("同時寫入設定檔 (否則僅本次執行)"))]
         }
-        "theme" => {
-            crate::theme::available_themes(ertangle_daemon::config::Config::themes_dir().as_deref())
-                .into_iter()
-                .map(|name| (name.clone(), tr!("主題 {name}", name = name)))
-                .collect()
-        }
+        "theme" => crate::theme::available_themes(crate::paths::themes_dir().as_deref())
+            .into_iter()
+            .map(|name| (name.clone(), tr!("主題 {name}", name = name)))
+            .collect(),
         "project" if words.len() == 1 => path_candidates(cur),
         "export" => path_candidates(cur),
         _ if words.is_empty() => subcommand_candidates(verb),
@@ -2181,8 +2179,7 @@ pub(crate) fn arg_candidates(app: &App, input: &str) -> Option<(String, Vec<(Str
 /// `:theme` — list available themes or apply/persist one by name.
 fn theme_command(app: &mut App, rest: &str) {
     let name = rest.trim();
-    let available =
-        crate::theme::available_themes(ertangle_daemon::config::Config::themes_dir().as_deref());
+    let available = crate::theme::available_themes(crate::paths::themes_dir().as_deref());
     if name.is_empty() {
         app.status = tr!(
             "目前主題：{current} · 可用：{available}",

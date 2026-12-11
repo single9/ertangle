@@ -26,6 +26,7 @@ mod menu;
 mod mouse;
 mod notify;
 mod passthrough;
+mod paths;
 mod preview;
 mod project;
 mod ps;
@@ -113,7 +114,7 @@ pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {
 
     // One connection thread per enabled remote; `auto_connect = false` ones stay idle until
     // connected from `:remotes`.
-    let global_dir = ertangle_daemon::config_dir();
+    let global_dir = crate::paths::config_dir();
     let cwd = std::env::current_dir().unwrap_or_default();
     let cfg = ertangle_daemon::config::Config::load(&global_dir, &cwd);
     for (name, r) in cfg.remotes.iter().filter(|(_, r)| r.enabled) {
@@ -455,7 +456,7 @@ fn apply_host_event(app: &mut App, router: &mut HostRouter, hosts: &HostManager,
             app.apply_host_frame(&host, frame);
             if local_snapshot && app.startup_project_check.is_some() {
                 let cfg = ertangle_daemon::config::Config::load(
-                    &ertangle_daemon::config_dir(),
+                    &crate::paths::config_dir(),
                     &app.active_project,
                 );
                 app.check_startup_project(&cfg.tui.projects);

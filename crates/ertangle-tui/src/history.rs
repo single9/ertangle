@@ -103,5 +103,5 @@ impl History {
 
 /// History file path.
 pub(crate) fn history_path(kind: &str) -> PathBuf {
-    ertangle_daemon::state_dir().join(format!("history-{kind}.jsonl"))
+    crate::paths::state_dir().join(format!("history-{kind}.jsonl"))
 }

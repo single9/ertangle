@@ -598,7 +598,7 @@ impl App {
     }
 
     pub(crate) fn with_project(initial_project: Option<std::path::PathBuf>) -> Self {
-        let global_dir = ertangle_daemon::config_dir();
+        let global_dir = crate::paths::config_dir();
         let cwd = std::env::current_dir().unwrap_or_default();
         let cfg = ertangle_daemon::config::Config::load(&global_dir, &cwd);
         let layout_pinned = cfg.tui.layout.is_some();
@@ -616,7 +616,7 @@ impl App {
             .unwrap_or(SidebarMode::Scope);
         let active_project = resolve_active_project(initial_project.as_deref(), &cwd);
         let home_proj = active_project.to_string_lossy().to_string();
-        let themes_dir = ertangle_daemon::config::Config::themes_dir();
+        let themes_dir = crate::paths::themes_dir();
         let theme = crate::theme::Theme::resolve(
             cfg.tui.theme.as_deref(),
             &cfg.tui.theme_colors,
@@ -799,7 +799,7 @@ impl App {
     /// Resolve `name` (built-in preset or `themes/<name>.toml`) and apply it visually without
     /// writing config. A broken or missing theme keeps the current one and returns `false`.
     pub(crate) fn preview_theme(&mut self, name: &str) -> bool {
-        let themes_dir = ertangle_daemon::config::Config::themes_dir();
+        let themes_dir = crate::paths::themes_dir();
         if !crate::theme::Theme::is_loadable(name, themes_dir.as_deref()) {
             self.status = tr!("無法載入主題 {name} (檔案不存在或格式錯誤)", name = name);
             return false;
