@@ -1,12 +1,9 @@
-//! End-to-end Noise transport tests (T163): two daemons over loopback TCP.
+//! End-to-end Noise transport tests: two paired daemons over loopback TCP.
 
 use super::*;
-use crate::client::{dial, Transport};
-use crate::config::CrossHostPeerCfg;
+use crate::client::dial;
 use crate::noise::{Pattern, StaticKey};
 use std::sync::Mutex;
-
-const PEER_TOKEN: &str = "peer-secret-token";
 
 fn public_key_of(sh: &Arc<Shared>) -> String {
     sh.noise_key().unwrap().public_base64()
@@ -14,36 +11,6 @@ fn public_key_of(sh: &Arc<Shared>) -> String {
 
 fn edit_cfg(sh: &Arc<Shared>, f: impl FnOnce(&mut Config)) {
     f(sh.xhost.lock().unwrap().cfg_override.as_mut().unwrap());
-}
-
-/// Gives the pair a per-host token as pairing would; with `keys`, both static keys are pinned.
-fn pair_hosts(p: &XHostPair, keys: bool) {
-    let (a, b) = (public_key_of(&p.sender), public_key_of(&p.receiver));
-    edit_cfg(&p.receiver, |c| {
-        c.cross_host.peers.insert(
-            "laptop".into(),
-            CrossHostPeerCfg {
-                token: Some(PEER_TOKEN.into()),
-                trusted: true,
-                public_key: keys.then_some(a),
-                ..Default::default()
-            },
-        );
-    });
-    edit_cfg(&p.sender, |c| {
-        let remote = c.remotes.get_mut("gpu").unwrap();
-        remote.token_file = None;
-        remote.token = Some(PEER_TOKEN.into());
-        remote.public_key = keys.then_some(b);
-    });
-    // Anything pinned or edited later goes to temp files.
-    for sh in [&p.sender, &p.receiver] {
-        let mut rt = sh.xhost.lock().unwrap();
-        if rt.config_path.is_none() {
-            rt.config_path =
-                Some(ertangle_test_support::temp_dir("ertangle-noise-cfg").join("config.toml"));
-        }
-    }
 }
 
 fn receiver_addr(p: &XHostPair) -> String {
@@ -60,7 +27,6 @@ fn assert_noise(sh: &Arc<Shared>, pattern: &str, host: &str) {
             (pattern, host)
         );
     }
-    assert!(xaudits_op(sh, "plaintext_fallback").is_empty());
 }
 
 fn send_ok(p: &XHostPair) {
@@ -71,22 +37,20 @@ fn send_ok(p: &XHostPair) {
 #[test]
 fn ik_carries_messages_spawn_fetch_and_binary_bundles() {
     append_fake_agent_to_path("opencode");
-    let env = setup_xhost_spawn_env(true, true);
-    pair_hosts(&env.p, true);
+    let env = setup_xhost_spawn_env();
     send_ok(&env.p);
 
     let rx = start_cross_spawn(&env, Some(PermissionPolicy::Auto));
     let frame = rx.rx.recv_timeout(Duration::from_secs(30)).unwrap();
     assert!(matches!(frame, Frame::Ok { .. }), "spawn: {frame:?}");
 
-    resume_roundtrip_in(&env, false);
+    resume_roundtrip_in(&env);
     assert_noise(&env.p.receiver, "IKpsk2", "laptop");
 }
 
 #[test]
 fn ik_fetch_and_merge() {
-    let env = setup_xhost_spawn_env(true, true);
-    pair_hosts(&env.p, true);
+    let env = setup_xhost_spawn_env();
     fetch_diff_and_merge_in(&env);
     assert_noise(&env.p.receiver, "IKpsk2", "laptop");
 }
@@ -123,20 +87,17 @@ fn tap(upstream: String) -> (String, Arc<Mutex<Vec<u8>>>) {
 
 #[test]
 fn captured_traffic_holds_neither_the_token_nor_request_text() {
-    for keys in [true, false] {
-        let p = xhost_pair(true, None, None);
-        pair_hosts(&p, keys);
-        let (addr, seen) = tap(receiver_addr(&p));
-        edit_cfg(&p.sender, |c| c.remotes.get_mut("gpu").unwrap().addr = addr);
-        send_ok(&p);
-        let bytes = seen.lock().unwrap().clone();
-        assert!(bytes.starts_with(b"ERTNOISE"));
-        for secret in [PEER_TOKEN, "bus_relay", "hello", "relay_ack", "\"op\""] {
-            assert!(
-                !bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
-                "{secret} visible on the wire"
-            );
-        }
+    let p = xhost_pair(None, None);
+    let (addr, seen) = tap(receiver_addr(&p));
+    edit_cfg(&p.sender, |c| c.remotes.get_mut("gpu").unwrap().addr = addr);
+    send_ok(&p);
+    let bytes = seen.lock().unwrap().clone();
+    assert!(bytes.starts_with(b"ERTNOISE"));
+    for secret in [PEER_TOKEN, "bus_relay", "hello", "relay_ack", "\"op\""] {
+        assert!(
+            !bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
+            "{secret} visible on the wire"
+        );
     }
 }
 
@@ -148,8 +109,9 @@ fn bad_keys_and_tokens_are_refused_and_audited() {
         (
             "unconfirmed",
             Box::new(|p| {
+                let wrong = secret_file("wrong.token", "wrong").display().to_string();
                 edit_cfg(&p.sender, |c| {
-                    c.remotes.get_mut("gpu").unwrap().token = Some("wrong".into())
+                    c.remotes.get_mut("gpu").unwrap().token_file = Some(wrong)
                 })
             }),
         ),
@@ -182,8 +144,7 @@ fn bad_keys_and_tokens_are_refused_and_audited() {
         ),
     ];
     for (reason, sabotage) in cases {
-        let p = xhost_pair(true, None, None);
-        pair_hosts(&p, true);
+        let p = xhost_pair(None, None);
         sabotage(&p);
         let frame = xsend(&p.sender, "api@gpu", "peer", None);
         assert!(matches!(frame, Frame::Error { .. }), "{reason}: {frame:?}");
@@ -193,18 +154,17 @@ fn bad_keys_and_tokens_are_refused_and_audited() {
     }
 }
 
-/// Dials the receiver with `token` and asks for a snapshot, which relay-only keys may not.
-fn snapshot_over_nn(p: &XHostPair, token: &str) -> Frame {
+/// Dials the receiver with `token` over NN (no pinned keys) and asks for a snapshot.
+fn snapshot_over_nn(p: &XHostPair, token: &str) -> Option<Frame> {
     let addr = receiver_addr(p);
     let dialed = dial(
         || std::net::TcpStream::connect(&addr).map_err(|e| e.to_string()),
         Some(token),
         None,
         None,
-        true,
     )
-    .unwrap();
-    assert_eq!(dialed.transport, Transport::Noise(Pattern::NnPsk0));
+    .ok()?;
+    assert_eq!(dialed.pattern, Pattern::NnPsk0);
     let mut writer = dialed.stream.try_clone().unwrap();
     let mut reader = BufReader::new(dialed.stream);
     let hello = Request::Hello {
@@ -219,91 +179,50 @@ fn snapshot_over_nn(p: &XHostPair, token: &str) -> Frame {
     }
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
-    decode_line(line.trim()).unwrap()
+    Some(decode_line(line.trim()).unwrap())
 }
 
 #[test]
-fn nn_token_decides_the_identity_and_access() {
-    let p = xhost_pair(true, None, None);
-    pair_hosts(&p, false);
+fn the_shared_token_is_a_client_login_never_a_host_identity() {
+    let p = xhost_pair(None, None);
+    // A TUI client logs in with the shared token and is nobody's host.
     assert!(matches!(
         snapshot_over_nn(&p, "tok"),
-        Frame::Snapshot { .. }
+        Some(Frame::Snapshot { .. })
     ));
     assert_eq!(xaudits_op(&p.receiver, "noise_ok")[0].host, "");
 
-    let relay_only = snapshot_over_nn(&p, PEER_TOKEN);
-    assert!(matches!(relay_only, Frame::Error { .. }), "{relay_only:?}");
-    assert_eq!(xaudits_op(&p.receiver, "noise_ok")[1].host, "laptop");
-
-    edit_cfg(&p.receiver, |c| {
-        c.cross_host.peers.get_mut("laptop").unwrap().full_control = true
-    });
-    assert!(matches!(
-        snapshot_over_nn(&p, PEER_TOKEN),
-        Frame::Snapshot { .. }
-    ));
-
-    let addr = receiver_addr(&p);
-    let refused = dial(
-        || std::net::TcpStream::connect(&addr).map_err(|e| e.to_string()),
-        Some("wrong"),
-        None,
-        None,
-        false,
-    );
-    assert!(refused.is_err(), "no plaintext fallback for a bad token");
+    // A paired host's own token opens nothing without its pinned key.
+    assert!(snapshot_over_nn(&p, PEER_TOKEN).is_none());
     assert!(noise_failure_audited(&p, "unknown_token"));
+    assert!(snapshot_over_nn(&p, "wrong").is_none());
 }
 
 #[test]
-fn pinned_peer_token_alone_is_refused_over_nn() {
-    let p = xhost_pair(true, None, None);
-    pair_hosts(&p, true);
-    let addr = receiver_addr(&p);
-    let refused = dial(
-        || std::net::TcpStream::connect(&addr).map_err(|e| e.to_string()),
-        Some(PEER_TOKEN),
-        None,
-        None,
-        false,
-    );
+fn plaintext_is_always_refused() {
+    let p = xhost_pair(None, None);
+    let mut plain = std::net::TcpStream::connect(receiver_addr(&p)).unwrap();
+    plain
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let hello = Request::Hello {
+        client: crate::xhost::RELAY_CLIENT.into(),
+        since: None,
+        token: Some("tok".into()),
+        epoch: None,
+        caps: Vec::new(),
+    };
+    plain
+        .write_all(encode_line(&hello).unwrap().as_bytes())
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(plain.try_clone().unwrap())
+        .read_line(&mut line)
+        .unwrap();
     assert!(
-        refused.is_err(),
-        "a pinned peer must not authenticate by token alone"
+        matches!(decode_line::<Frame>(line.trim()), Ok(Frame::Error { .. })),
+        "{line}"
     );
-    assert!(noise_failure_audited(&p, "unknown_token"));
-    assert!(xaudits_op(&p.receiver, "noise_ok").is_empty());
-}
-
-#[test]
-fn pinned_peer_token_alone_is_refused_over_plaintext_too() {
-    let p = xhost_pair(true, None, None);
-    pair_hosts(&p, true);
-    edit_cfg(&p.receiver, |c| c.remote.require_encryption = false);
-    assert!(matches!(
-        p.receiver.authenticate_hello(Some(PEER_TOKEN)),
-        crate::AuthResult::Rejected { revoked_host: None }
-    ));
-}
-
-#[test]
-fn plaintext_is_accepted_only_while_encryption_is_optional() {
-    let p = xhost_pair(true, None, None);
-    let mut by_default = RawRelay::connect(&p, &[]);
-    assert!(matches!(by_default.next(), Some(Frame::Error { .. })));
-    assert!(by_default.next().is_none());
-
-    edit_cfg(&p.receiver, |c| c.remote.require_encryption = false);
-    let mut legacy = RawRelay::connect(&p, &[]);
-    legacy.send(&Request::RelayPing { req_id: "a".into() });
-    assert!(matches!(legacy.next(), Some(Frame::RelayAck { .. })));
-    assert_eq!(xaudits_op(&p.receiver, "plaintext_fallback").len(), 1);
-
-    edit_cfg(&p.receiver, |c| c.remote.require_encryption = true);
-    let mut refused = RawRelay::connect(&p, &[]);
-    assert!(matches!(refused.next(), Some(Frame::Error { .. })));
-    assert!(refused.next().is_none());
     send_ok(&p);
 
     let mut junk = std::net::TcpStream::connect(receiver_addr(&p)).unwrap();
@@ -313,84 +232,15 @@ fn plaintext_is_accepted_only_while_encryption_is_optional() {
     assert!(matches!(junk.read(&mut [0u8; 16]), Ok(0) | Err(_)));
 }
 
-/// A daemon without Noise: every line it cannot parse gets a JSON error.
-fn legacy_daemon() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap().to_string();
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            std::thread::spawn(move || {
-                let mut writer = stream.try_clone().unwrap();
-                for line in BufReader::new(stream).split(b'\n') {
-                    let Ok(_) = line else { break };
-                    if writer.write_all(b"{\"ev\":\"error\"}\n").is_err() {
-                        break;
-                    }
-                }
-            });
-        }
+#[test]
+fn a_host_without_a_pinned_key_is_not_paired() {
+    let p = xhost_pair(None, None);
+    edit_cfg(&p.sender, |c| {
+        c.remotes.get_mut("gpu").unwrap().public_key = None
     });
-    addr
-}
-
-#[test]
-fn legacy_remote_gets_plaintext_only_when_allowed_and_unpinned() {
-    let addr = legacy_daemon();
-    let key = StaticKey::generate().unwrap();
-    let connect = || std::net::TcpStream::connect(&addr).map_err(|e| e.to_string());
-    let allowed = dial(connect, Some("t"), None, None, false).unwrap();
-    assert_eq!(allowed.transport, Transport::Fallback);
-    assert!(dial(connect, Some("t"), None, None, true).is_err());
-    assert!(dial(connect, Some("t"), Some(key.public()), Some(&key), false).is_err());
-    assert!(dial(connect, None, None, None, true).is_err());
-    let no_token = dial(connect, None, None, None, false).unwrap();
-    assert_eq!(no_token.transport, Transport::Plaintext);
-}
-
-#[test]
-fn pre_t163_peers_pin_keys_once_then_use_ik() {
-    let p = xhost_pair(true, None, None);
-    pair_hosts(&p, false);
-    let (a, b) = (public_key_of(&p.sender), public_key_of(&p.receiver));
-    send_ok(&p);
-    assert_noise(&p.receiver, "NNpsk0", "laptop");
-    assert_eq!(
-        p.receiver.xhost_config().cross_host.peers["laptop"]
-            .public_key
-            .as_deref(),
-        Some(a.as_str())
-    );
-    assert_eq!(
-        p.sender.xhost_config().remotes["gpu"].public_key.as_deref(),
-        Some(b.as_str())
-    );
-    assert_eq!(xaudits_op(&p.receiver, "key_pinned").len(), 1);
-
-    p.sender.xhost.lock().unwrap().pool.clear();
-    send_ok(&p);
-    let ok = xaudits_op(&p.receiver, "noise_ok");
-    assert_eq!(ok.last().unwrap().target, "IKpsk2");
-
-    // Once the key is pinned, the token alone no longer opens a connection at all,
-    // so whoever holds only the token cannot reach the key exchange to replace the key.
-    let addr = receiver_addr(&p);
-    let refused = dial(
-        || std::net::TcpStream::connect(&addr).map_err(|e| e.to_string()),
-        Some(PEER_TOKEN),
-        None,
-        None,
-        true,
-    );
-    assert!(
-        refused.is_err(),
-        "pinned peer token alone must be refused over NN"
-    );
-    assert_eq!(
-        p.receiver.xhost_config().cross_host.peers["laptop"]
-            .public_key
-            .as_deref(),
-        Some(a.as_str())
-    );
+    let err = err_text(xsend(&p.sender, "api@gpu", "peer", None));
+    assert!(err.contains("xhost pair"), "{err}");
+    assert!(xaudits_op(&p.receiver, "noise_ok").is_empty());
 }
 
 #[test]

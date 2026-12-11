@@ -13516,24 +13516,6 @@ fn a_renamed_peer_still_authenticates_and_its_alias_can_change() {
 // A missing or only similarly named project is put to the receiving human
 // ---------------------------------------------------------------------------
 
-/// A sender project called `name` whose `origin` is a bare repository on this machine.
-fn sender_project_with_origin(name: &str) -> PathBuf {
-    let dir = named_sender_dir(name);
-    let bare = ertangle_test_support::temp_dir("ertangle-xhost-bare").join("origin.git");
-    git_in(
-        &dir,
-        &[
-            "clone",
-            "-q",
-            "--bare",
-            dir.to_str().unwrap(),
-            bare.to_str().unwrap(),
-        ],
-    );
-    git_in(&dir, &["remote", "add", "origin", bare.to_str().unwrap()]);
-    dir
-}
-
 /// Starts a `@gpu` spawn from `dir` and returns where its reply will arrive.
 fn spawn_from(env: &XferEnv, dir: &Path) -> crate::ClientRx {
     let (tx, rx) = crate::client_channel(None);
