@@ -1,0 +1,213 @@
+//! `ertangle xhost` (T161): cross-host pairing and `[cross_host]` settings, all through the daemon.
+
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use ertangle_core::PermissionPolicy;
+use ertangle_protocol::{Frame, Request, XHostConfigOp, XHostStatus};
+use tr::tr;
+
+use super::{connect, roundtrip, session::cmd_xhost_trust};
+use crate::{OnOff, PermArg, XhostAction};
+
+pub(crate) fn cmd_xhost(action: XhostAction) -> Result<()> {
+    match action {
+        XhostAction::Status => print_config(XHostConfigOp::Status),
+        XhostAction::Pair { host } => cmd_pair(host),
+        XhostAction::Allow { path, spawn } => {
+            let path = project_path(path)?;
+            let ops = allow_ops(path, spawn);
+            for op in ops {
+                config(op)?;
+            }
+            print_config(XHostConfigOp::Status)
+        }
+        XhostAction::Deny { path } => print_config(XHostConfigOp::DenyProject {
+            path: project_path(path)?,
+        }),
+        XhostAction::Spawn { state } => print_config(XHostConfigOp::SetAllowSpawn {
+            enabled: matches!(state, OnOff::On),
+        }),
+        XhostAction::Perm { permission } => print_config(XHostConfigOp::SetMaxSpawnPermission {
+            permission: match permission {
+                PermArg::Ask => PermissionPolicy::Ask,
+                PermArg::Auto => PermissionPolicy::Auto,
+            },
+        }),
+        XhostAction::Trust { revoke } => cmd_xhost_trust(revoke),
+    }
+}
+
+fn allow_ops(path: String, spawn: bool) -> Vec<XHostConfigOp> {
+    let mut ops = vec![XHostConfigOp::AllowProject { path }];
+    if spawn {
+        ops.push(XHostConfigOp::SetAllowSpawn { enabled: true });
+    }
+    ops
+}
+
+fn config(config_op: XHostConfigOp) -> Result<XHostStatus> {
+    match roundtrip(&Request::XHostConfig { config_op })? {
+        Frame::XHostStatus { status } => Ok(status),
+        _ => bail!(
+            "{}",
+            tr!("daemon 未回傳跨主機設定 (請重啟 daemon 以更新版本)")
+        ),
+    }
+}
+
+fn print_config(op: XHostConfigOp) -> Result<()> {
+    let status = config(op)?;
+    print!("{}", format_status(&status));
+    Ok(())
+}
+
+fn format_status(status: &XHostStatus) -> String {
+    let list = |items: &[String]| {
+        if items.is_empty() {
+            format!("  {}\n", tr!("(無)"))
+        } else {
+            items.iter().map(|i| format!("  {i}\n")).collect()
+        }
+    };
+    format!(
+        "{}\n{}\n{}\n{}{}\n{}",
+        tr!(
+            "允許遠端 spawn：{v}",
+            v = if status.allow_spawn { "on" } else { "off" }
+        ),
+        tr!(
+            "遠端 spawn 權限上限：{v}",
+            v = status.max_spawn_permission.id()
+        ),
+        tr!("允許的專案："),
+        list(&status.allow_projects),
+        tr!("信任主機："),
+        list(&status.trusted_hosts),
+    )
+}
+
+/// Absolute project path: `path` resolved against the cwd, or the git toplevel of the cwd.
+fn project_path(path: Option<String>) -> Result<String> {
+    let cwd = std::env::current_dir().context(tr!("無法取得目前目錄"))?;
+    let resolved = match path {
+        Some(p) => absolute(&cwd, &p),
+        None => git_toplevel(&cwd).unwrap_or(cwd),
+    };
+    Ok(resolved.display().to_string())
+}
+
+fn absolute(cwd: &Path, path: &str) -> PathBuf {
+    let joined = cwd.join(path);
+    // A project being denied may no longer exist on disk.
+    std::fs::canonicalize(&joined).unwrap_or(joined)
+}
+
+fn git_toplevel(cwd: &Path) -> Option<PathBuf> {
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(cwd)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let top = String::from_utf8(out.stdout).ok()?;
+    let top = top.trim_end_matches(['\n', '\r']);
+    (!top.is_empty()).then(|| PathBuf::from(top))
+}
+
+fn pair_request(host: &str, pair_id: Option<String>, code: Option<String>) -> Result<Frame> {
+    let mut client = connect()?;
+    client.send(&Request::XHostPair {
+        host: host.to_string(),
+        pair_id,
+        code,
+    })?;
+    loop {
+        match client.recv()? {
+            Frame::Error { message } => bail!("{message}"),
+            frame @ Frame::XHostPair { .. } => return Ok(frame),
+            _ => continue,
+        }
+    }
+}
+
+fn cmd_pair(host: String) -> Result<()> {
+    let Frame::XHostPair {
+        ok,
+        pair_id: Some(pair_id),
+        message,
+    } = pair_request(&host, None, None)?
+    else {
+        bail!("{}", tr!("配對失敗"));
+    };
+    if let Some(message) = message {
+        println!("{message}");
+    }
+    if !ok {
+        bail!("{}", tr!("配對失敗"));
+    }
+    print!("{}", tr!("配對碼 (6 位數)："));
+    std::io::stdout().flush()?;
+    let code = read_code(std::io::stdin().lock())?;
+    let Frame::XHostPair { ok, message, .. } = pair_request(&host, Some(pair_id), Some(code))?
+    else {
+        bail!("{}", tr!("配對失敗"));
+    };
+    let message = message.unwrap_or_else(|| tr!("配對失敗"));
+    if !ok {
+        bail!("{message}");
+    }
+    println!("{message}");
+    Ok(())
+}
+
+fn read_code(mut input: impl BufRead) -> Result<String> {
+    let mut line = String::new();
+    input.read_line(&mut line)?;
+    let code = line.trim();
+    if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
+        bail!("{}", tr!("配對碼是 6 位數字"));
+    }
+    Ok(code.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_must_be_six_digits() {
+        assert_eq!(read_code(" 012345 \n".as_bytes()).unwrap(), "012345");
+        for bad in ["", "12345\n", "1234567\n", "12a456\n"] {
+            assert!(read_code(bad.as_bytes()).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn allow_with_spawn_also_enables_spawning() {
+        assert_eq!(allow_ops("/p".into(), false).len(), 1);
+        assert_eq!(
+            allow_ops("/p".into(), true).last(),
+            Some(&XHostConfigOp::SetAllowSpawn { enabled: true })
+        );
+    }
+
+    #[test]
+    fn relative_paths_become_absolute() {
+        let cwd = Path::new("/nonexistent/x");
+        assert_eq!(absolute(cwd, "y"), PathBuf::from("/nonexistent/x/y"));
+        assert_eq!(absolute(cwd, "/abs"), PathBuf::from("/abs"));
+    }
+
+    #[test]
+    fn status_lists_every_setting() {
+        let out = format_status(&XHostStatus {
+            allow_spawn: true,
+            allow_projects: vec!["/srv/api".into()],
+            trusted_hosts: vec!["gpu".into()],
+            ..Default::default()
+        });
+        assert!(out.contains("on") && out.contains("/srv/api") && out.contains("gpu"));
+    }
+}

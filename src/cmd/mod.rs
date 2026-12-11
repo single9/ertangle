@@ -14,6 +14,7 @@ pub(crate) mod session;
 pub(crate) mod skill;
 pub(crate) mod task;
 pub(crate) mod worktree;
+pub(crate) mod xhost;
 
 use anyhow::{bail, Context, Result};
 use ertangle_daemon::Client;

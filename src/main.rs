@@ -15,7 +15,7 @@ use std::path::PathBuf;
 mod cmd;
 use cmd::{
     bus::*, check::*, completions::*, cost::*, daemon::*, dev::*, export::*, outline::*,
-    remotes::*, session::*, skill::*, task::*, worktree::*,
+    remotes::*, session::*, skill::*, task::*, worktree::*, xhost::*,
 };
 
 #[derive(Subcommand)]
@@ -557,7 +557,13 @@ enum Cmd {
         #[command(subcommand)]
         cmd: SkillCmd,
     },
+    /// 跨主機配對與遠端 spawn 設定 (T161)
+    Xhost {
+        #[command(subcommand)]
+        action: XhostAction,
+    },
     /// 列出或撤銷跨主機 spawn 的永久信任主機 (T154)
+    #[command(hide = true)]
     XhostTrust {
         /// 要撤銷永久信任的主機名稱
         #[arg(long)]
@@ -610,6 +616,52 @@ enum Cmd {
         #[arg(value_parser = ["sessions"])]
         what: String,
     },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum XhostAction {
+    /// 顯示跨主機設定與信任主機
+    Status,
+    /// 與遠端主機配對 (在對端畫面讀取 6 位數配對碼)
+    Pair {
+        /// 主機名稱
+        host: String,
+    },
+    /// 允許遠端主機存取專案
+    Allow {
+        /// 專案路徑 (預設為目前目錄的 git 根目錄)
+        path: Option<String>,
+        /// 一併允許遠端 spawn
+        #[arg(long)]
+        spawn: bool,
+    },
+    /// 從允許清單移除專案
+    Deny {
+        /// 專案路徑 (預設為目前目錄的 git 根目錄)
+        path: Option<String>,
+    },
+    /// 開關遠端 spawn
+    Spawn { state: OnOff },
+    /// 設定遠端 spawn 的權限上限
+    Perm { permission: PermArg },
+    /// 列出或撤銷信任主機
+    Trust {
+        /// 要撤銷永久信任的主機名稱
+        #[arg(long)]
+        revoke: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(crate) enum OnOff {
+    On,
+    Off,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(crate) enum PermArg {
+    Ask,
+    Auto,
 }
 
 #[derive(Subcommand)]
@@ -934,6 +986,7 @@ fn main() -> Result<()> {
             output,
         } => cmd_export(session, tree, diff, output),
         Cmd::Skill { cmd } => cmd_skill(cmd),
+        Cmd::Xhost { action } => cmd_xhost(action),
         Cmd::XhostTrust { revoke } => cmd_xhost_trust(revoke),
         Cmd::Check {
             cwd,
@@ -1102,5 +1155,63 @@ mod keep_awake_cli_tests {
             Cli::try_parse_from(["ertangle", "skill", "install", "--all", "-t", "claude"]).is_err()
         );
         assert!(Cli::try_parse_from(["ertangle", "skill", "install", "-t", "bogus"]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod xhost_cli_tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<XhostAction, clap::Error> {
+        let argv = ["ertangle", "xhost"].iter().chain(args);
+        match Cli::try_parse_from(argv)?.cmd {
+            Some(Cmd::Xhost { action }) => Ok(action),
+            _ => Err(clap::Error::new(clap::error::ErrorKind::InvalidSubcommand)),
+        }
+    }
+
+    #[test]
+    fn parses_xhost_subcommands() {
+        assert!(matches!(parse(&["status"]), Ok(XhostAction::Status)));
+        assert!(matches!(
+            parse(&["pair", "gpu"]),
+            Ok(XhostAction::Pair { host }) if host == "gpu"
+        ));
+        assert!(matches!(
+            parse(&["allow", "--spawn"]),
+            Ok(XhostAction::Allow {
+                path: None,
+                spawn: true
+            })
+        ));
+        assert!(matches!(
+            parse(&["deny", "/srv/api"]),
+            Ok(XhostAction::Deny { path: Some(p) }) if p == "/srv/api"
+        ));
+        assert!(matches!(
+            parse(&["spawn", "off"]),
+            Ok(XhostAction::Spawn { state: OnOff::Off })
+        ));
+        assert!(matches!(
+            parse(&["perm", "ask"]),
+            Ok(XhostAction::Perm {
+                permission: PermArg::Ask
+            })
+        ));
+        assert!(matches!(
+            parse(&["trust", "--revoke", "gpu"]),
+            Ok(XhostAction::Trust { revoke: Some(_) })
+        ));
+        assert!(parse(&["perm", "bypass"]).is_err());
+        assert!(parse(&["pair"]).is_err());
+    }
+
+    #[test]
+    fn legacy_xhost_trust_still_parses() {
+        let cli = Cli::try_parse_from(["ertangle", "xhost-trust", "--revoke", "gpu"]);
+        assert!(matches!(
+            cli.map(|c| c.cmd),
+            Ok(Some(Cmd::XhostTrust { revoke: Some(_) }))
+        ));
     }
 }
