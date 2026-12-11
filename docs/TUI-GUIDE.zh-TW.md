@@ -232,7 +232,9 @@ Scope 模式以頂部 `Scope` 方塊的正交 `(專案 × 主機)` 選擇器篩�
 - `:rm` / `:clean` — 移除已結束的 Session / 清除所有已結束的 Session
 - `:prune` — 封存已合併且結束的 Worker Session 並移除其 Worktree
 - `:budget <amount>` — 檢視或提高 Session 的美元預算上限
-- `:remotes` — 遠端主機面板：列出每台主機的位址、即時狀態、最近錯誤與 session 數；`c` 連線、`d` 中斷、`r` 立即重試、`a` 新增暫時遠端 (只存在記憶體，不會寫入 `config.toml`)。離線的遠端以 5 秒 → 15 秒 → 60 秒退避重試，連線前在側邊欄預設摺疊，手動摺疊／展開過的主機則維持你的選擇
+- `:remotes` — 遠端主機面板，分為兩個分頁 (`Tab` 切換)。「連出」：每台主機的位址、即時狀態、最近錯誤與 session 數；`c` 連線、`d` 中斷、`r` 立即重試、`a` 新增、`e` 編輯、`x` 移除。離線的遠端以 5 秒 → 15 秒 → 60 秒退避重試，連線前在側邊欄預設摺疊，手動摺疊／展開過的主機則維持你的選擇。「連入」(已與本機配對的主機)：`v` 撤銷／解除撤銷、`f` 切換完整控制權、`x` 忘記、`r` 重新整理
+- `:remotes <name> <host:port> [token] [--save]` — 新增主機；省略 token 時以 6 位數配對碼配對
+- `:xhost [status]` — 開啟設定面板的「跨主機」區段。另有 `:xhost pair <主機>`、`allow [路徑] [--spawn]`、`deny [路徑]`、`spawn on|off`、`perm ask|auto`、`full-control on|off`、`trust [--revoke <主機>]`
 - `:quota` — 顯示所有 Agent 帳號的速率限制視窗與重置倒數
 - `:task <title>` / `:tasks` — 建立任務 / 切換至任務看板視圖
 - `:task-status <todo|doing|blocked|review|done>` — 更新所選任務狀態
@@ -242,3 +244,17 @@ Scope 模式以頂部 `Scope` 方塊的正交 `(專案 × 主機)` 選擇器篩�
 - `:notify on|off|test` — 切換桌面通知或發送測試通知
 - `:skill install|uninstall [targets...]` — 安裝或移除內嵌的 `ertangle-ade` 技能 (`claude`、`agents`、`codex`、`opencode`、`all`；省略目標時會開啟自動偵測選擇器)
 - `:shutdown` — 關閉 Daemon 與所有執行中的 Agent (需以 `:shutdown!` 確認)
+
+## 跨主機配對與同意
+
+兩台機器 (A 連到 B) 只需配對一次，不需複製 token。
+
+1. 在 A 執行 `:remotes <名稱> <host:port>` (或 `ertangle xhost pair <名稱> <host:port>`)。
+2. B 的 TUI 與 Web UI 顯示配對提示與 6 位數配對碼，並註明這組配對碼授予「完整控制權」或「僅限跨主機轉送」。
+3. 在 A 的輸入框輸入配對碼 (`Enter` 送出，`Esc` 取消)。配對碼 60 秒後失效；配對失敗時需重新發起。
+
+取得完整控制權時 (預設)，A 會儲存該主機並直接連線，之後可從 A 的 TUI 操作 B 的 session。連線以 Noise 加密；限制請見[設定文件](CONFIG.zh-TW.md)。
+
+**B 端的同意提問**：僅限轉送的已配對主機，若要在未列入允許清單的專案建立 session (或遠端 spawn 為關閉)，B 會詢問：允許本次、總是允許此專案或拒絕。擁有完整控制權的主機不會詢問。專案名稱在 B 上符合多個專案時，B 會詢問要使用哪一個。提問可在 TUI 或 Web UI 回答；沒有回應即拒絕。
+
+**設定 →「跨主機」** (`Space ,` 或 `:xhost`) 可調整：允許遠端 spawn、遠端 spawn 權限上限、配對後授予完整控制權、要求加密連線、目前專案是否開放、允許清單中的專案，以及已配對主機 (按 `Enter` 開啟「連入」分頁)。

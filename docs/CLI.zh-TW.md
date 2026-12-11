@@ -109,7 +109,6 @@ ertangle cost [--by-project] [--json]              # 統計 Token、上下文用
 ertangle budget <session-or-label> <amount>        # 設定或調高預算上限
 ertangle replay [--since <seq>] [--json]           # 稽核與重播 events.jsonl
 ertangle replay --xhost [--host <h>] [--project <p>]  # 跨主機稽核紀錄 (訊息、傳輸、被拒絕的請求；只含大小與雜湊)
-ertangle xhost-trust [--revoke <host>]             # 列出或撤銷跨主機 spawn 的永久信任主機
 
 # 遠端 Daemon、多主機聚合與 Web 版支援
 ertangle daemon --listen tailscale                 # 啟動 Daemon 並綁定至 Tailscale WireGuard IP
@@ -120,6 +119,23 @@ ertangle daemon info                               # 印出目前的 Tailscale I
 ertangle --remote tailscale                        # 連線至本機 Tailscale Daemon
 ertangle --remote workstation:7420 --remote gpu:7420 # 將多台遠端主機聚合至單一 TUI
 ertangle completions <bash|zsh|fish>               # 產生 Shell 自動完成腳本
+
+# 跨主機配對與主機管理 (設定僅限全域，見 docs/CONFIG.zh-TW.md)
+ertangle xhost status                              # 跨主機設定、本機公鑰與已配對主機
+ertangle xhost pair <name> <host:port>             # 輸入對端顯示的 6 位數配對碼完成配對，不需複製 token
+ertangle xhost pair <name>                         # 與 [remotes] 中已登記的主機配對
+ertangle xhost allow [path] [--spawn]              # 開放專案給遠端 (預設目前 git 根目錄)；--spawn 一併開啟遠端 spawn
+ertangle xhost deny [path]                         # 從允許清單移除專案
+ertangle xhost spawn <on|off>                      # 開啟或關閉遠端 spawn
+ertangle xhost perm <ask|auto>                     # 遠端 spawn 的權限上限 (bypass 一律拒絕)
+ertangle xhost full-control <on|off>               # 新配對的主機是否取得完整控制權 (預設 on)
+ertangle xhost peer <host> full-control <on|off>   # 授予或收回單一已配對主機的完整控制權
+ertangle xhost hosts                               # 列出已配對的連入主機 (權限、撤銷、連線狀態、最後上線)
+ertangle xhost revoke <host>                       # 撤銷主機並中斷其連線
+ertangle xhost unrevoke <host>                     # 解除撤銷
+ertangle xhost forget <host>                       # 刪除主機與其金鑰 (之後需重新配對)
+ertangle xhost encryption <require|allow>          # 是否拒絕明文遠端連線 (預設 require)
+# `ertangle xhost trust [--revoke <host>]` 與 `ertangle xhost-trust` 仍可作為隱藏的相容別名使用。
 ```
 
 ---

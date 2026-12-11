@@ -312,14 +312,14 @@ CLI 內部直接打 daemon 的 control socket，零額外成本。
 位址 `project@host:target` 由發送方 daemon 當客戶端，沿用 `--remote` + token 連到遠端 daemon，以專用的 `BusRelay` 請求投遞進對應專案的收件匣；不新增反向連線。安全邊界：
 
 - 接收端以 `[cross_host].allow_projects` 檢查，預設拒絕。
-- 轉送連線 (`Hello.client = "xhost-relay"`) 只接受 `BusRelay`，其他請求 (spawn、核准等) 一律拒絕，遠端來源無法建立 session 或核准權限。
+- 僅限轉送的連線 (`Hello.client = "xhost-relay"`；完整控制主機見 T164) 只接受 `BusRelay`，其他請求 (spawn、核准等) 一律拒絕，遠端來源無法建立 session 或核准權限。
 - 離線立即失敗，不排隊、不自動重試；跨主機 `ertangle_ask` 沿用 60 秒逾時，投遞失敗回傳 `timed_out` 並附 `reason`。
 - 長連線與多工 (T152b)：每個已登記遠端主機由 daemon 管理一條復用的長連線 (`xhost_pool.rs`)，請求以 `req_id` 區分，接收端以 `RelayAck` 回覆 (訊息、`ask` 回覆與日後的傳輸區塊共用同一條連線)。每 15 秒閒置送 `RelayPing` 心跳，10 秒無回應即判定斷線並以 1 秒起、上限 30 秒的指數退避自動重連；退避期間的傳送立即失敗。斷線時進行中的請求與 `ask` 立即失敗 (`timed_out` 並註明原因)，不等 60 秒逾時；回覆中收到未知 `req_id` 會被忽略並記錄。位址或 token 變更時重建連線，daemon 結束時連線與管理執行緒一併關閉。速率限制與迴圈偵測仍在傳送前檢查，不因復用連線而繞過。
 - 迴圈與流量：訊息帶跳數 (回覆已轉送訊息時加一)，超過 `max_hops` 即丟棄並回報；每個遠端主機每分鐘 `rate_limit_per_min` 則，收發兩端各自限制。
 - 任務以 `task@host` 引用，各 daemon 的任務板互不共用。
 - 稽核紀錄 (T155)：跨主機訊息送出與接收、傳輸 (`xfer_start`/`xfer_resume`/`xfer_complete`/`xfer_fail`，接收端 `xfer_recv_*`) 與每個被拒絕的請求 (`allowlist`/`rate_limit`/`hop_loop`/`relay_only` 等) 都以 `Event::XHostAudit` 寫入既有 event log，欄位為操作、來源主機、專案、目標、結果、原因，另有大小、SHA-256 與 ID。絕不記錄訊息內文或 bundle 內容；寫入時沿用 `redact_secrets`。以 `ertangle replay --xhost [--host <name>] [--project <name>]` 查詢。
 - 可續傳的 bundle 傳輸 (T153，`xfer.rs`、`xfer_codec.rs`)：發送方以 `XferStart { target: "project@host", branch }` 啟動，先用 `Bases` 取得接收端已有的 commit，只打包缺少的部分 (`git bundle create <branch> --not <共同基底>`)；沒有共同祖先就拒絕並說明原因，只傳已提交的分支，不含未提交內容。檔案超過 `max_transfer_bytes` (預設 500 MB) 在傳送前即拒絕。內容切成 1 MiB 區塊，每塊帶序號與 SHA-256，另有整體 SHA-256；接收端把區塊暫存在 `staging_dir` (預設 `<state dir>/xfer`)，總預留量以 `staging_cap_bytes` (預設 2 GB) 限制，24 小時無進展即清除。斷線重連後發送方重新 `Begin`，接收端回報缺少的區塊，只補送缺少的部分，續傳不重複計入上限。`Finish` 時接收端驗證整體雜湊與 `git bundle verify`，成功後匯入 `refs/ertangle/xfer/<branch>` (不動工作目錄；合併由 T154 處理)。發送方失敗時以指數退避自動重試 `xfer_retry_attempts` 次 (預設 5)，之後標為失敗，可用 `XferResume` 手動接續。完成與失敗各發一則狀態訊息，進度只以 `XferProgress` 顯示在 TUI 狀態列。傳輸一律走轉送連線的 `XferRelay` (受 `allow_projects` 檢查；轉送連線仍不能 spawn 或核准)。所有區塊與回覆經 `ChunkCodec` 介面編解碼，續傳邏輯不碰線路格式。二進位區塊訊框 (T156)：`Hello` 帶 `caps: ["xfer-bin"]`，對端的 `RelayAck` 回報 `caps`，雙方都具備才使用；區塊以一行 JSON 標頭 (`XferRelay`，含 `req_id`、`blob_len` 與 `payload` 內的傳輸 ID、`seq`、SHA-256) 加上剛好 `blob_len` 位元組的原始資料傳送，不再做 base64，每 1 MiB 區塊約省 25% (base64 為 1,398,101 位元組，二進位為 1,048,576 位元組加約 150 位元組標頭，由 `binary_saves_a_quarter_of_the_bytes` 測試量測)。對端缺少 `xfer-bin` 時自動退回 JSON + base64，混合版本可互通。接收端在配置或讀取前先檢查 `blob_len` 不得超過上限 (區塊大小 1 MiB 加 4 KiB)，讀取有整體 30 秒期限且使用有界緩衝；超過上限、未協商、截斷、逾時或雜湊不符一律回報錯誤並關閉連線 (標頭之後的位元組流已無法重新同步)。
-- 跨主機 spawn 與合併 (T154，`xhost_spawn.rs`)：`ertangle_spawn` (`project = "project@host"`) 透過長連線送出 `XHostSpawnRelay`。接收端依序檢查 `[cross_host].allow_spawn` (預設 `false`)、`allow_projects`、禁止 `bypass` 權限，並以 `max_spawn_permission` (預設 `auto`) 封頂。首次來自某來源主機的 spawn 透過 `UserQuestion` (`session = "xhost-spawn"`) 在接收端 TUI 要求人工確認 (允許本次／總是允許該主機／拒絕)；永久信任名單存於 `xhost_trusted_hosts.json` 並可透過 `ertangle xhost-trust --revoke <host>` 撤銷。worker 在獨立 worktree 分支提交後，發送端執行 `ertangle_diff` / `ertangle_merge` 時透過 `XHostFetchRelay` 以 T153 分塊 bundle 拉取遠端分支 (僅含已提交內容) 至 `refs/ertangle/xfer/<host>/<branch>` 再檢視或合併，並以 `spawn_send`、`spawn_recv`、`spawn_trust`、`xhost_fetch`、`xhost_merge` 記入 T155 稽核紀錄。
+- 跨主機 spawn 與合併 (T154，`xhost_spawn.rs`)：`ertangle_spawn` (`project = "project@host"`) 透過長連線送出 `XHostSpawnRelay`。接收端依序檢查 `[cross_host].allow_spawn` (預設 `false`)、`allow_projects`、禁止 `bypass` 權限，並以 `max_spawn_permission` (預設 `auto`) 封頂。未列入允許清單時以 `UserQuestion` (`session = "xhost-spawn"`) 在接收端要求人工確認 (見下方 T161／T164)。worker 在獨立 worktree 分支提交後，發送端執行 `ertangle_diff` / `ertangle_merge` 時透過 `XHostFetchRelay` 以 T153 分塊 bundle 拉取遠端分支 (僅含已提交內容) 至 `refs/ertangle/xfer/<host>/<branch>` 再檢視或合併，並以 `spawn_send`、`spawn_recv`、`spawn_trust`、`xhost_fetch`、`xhost_merge` 記入 T155 稽核紀錄。
 
 ## 6. Control API (daemon ↔ client)
 
@@ -427,6 +427,15 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 - 清理：session 結束後 worktree 預設保留 (供檢視)，可 `/gc` 清除。
 
 ---
+
+### 跨主機配對、傳輸加密與主機管理 (T161–T165)
+
+- **配對確認與 spawn 同意 (T161)**：接收端 B 顯示 6 位數配對碼，由使用者在發起端 A 輸入，證明看得到 B 螢幕的人核准了配對 (A 上的 agent 無法自行核准)。配對一次後持續信任直到撤銷。spawn 到未開放的專案時不直接失敗，改在 B 詢問：允許本次／總是允許此專案 (寫入 `allow_projects` 並開啟 `allow_spawn`)／拒絕；無人回應即拒絕。`bypass` 一律禁止，`max_spawn_permission` 封頂。
+- **PAKE 配對 (T162，`xhost_pake.rs`)**：6 位數配對碼本身不足以當共享金鑰，因此用 SPAKE2 (`spake2` crate，上游未經獨立安全稽核) 使每次猜測都必須是線上嘗試，再以 HMAC 確認金鑰、HKDF 衍生每對主機專屬 token (0600 token 檔，不寫入設定檔)。配對碼 60 秒失效、失敗一次即作廢，同時只允許一個待處理配對並限制每個來源 IP 的頻率；`allow_unauthenticated_pairing = false` 可停用。
+- **Noise 傳輸 (T163)**：加密連線以 `ERTNOISE` 前導加模式位元組開頭，內層沿用原協定。雙方公鑰於配對時釘選，使用 `Noise_IKpsk2` (需要靜態私鑰與每主機 token)；只有 token 的用戶端使用 `Noise_NNpsk0`。已釘選公鑰的主機不接受以其 token 走 NNpsk0。`[remote].require_encryption` 預設 `true`，拒絕明文連線；配對流程本身仍為明文，由 SPAKE2 保護。
+- **完整控制 (T164)**：`[cross_host].pair_full_control` (預設 `true`) 讓配對成功的主機取得與共享 token 相同的存取權 (仍記錄來源主機供稽核)，並略過 spawn 同意。可逐一主機收回。
+- **統一主機紀錄 (T165)**：已配對主機以 `[cross_host.peers.<host>]` 為唯一紀錄 (token 檔、`trusted`、`full_control`、`revoked`、`paired_at`)；舊的 `xhost_trusted_hosts.json` 於 daemon 啟動時遷移並改名為 `.migrated`。連線狀態與最後上線時間不寫入設定檔，另存 `xhost_peers_seen.json`。撤銷與忘記會立即中斷該主機的連線。
+- **安全限制**：Web companion 與 QR 登入仍以共享 token 走明文 HTTP，不受 Noise 保護；本機 Unix socket 不加密；Noise 不隱藏連線的存在、時間與流量大小。
 
 ## 9. 權限、核准與安全
 

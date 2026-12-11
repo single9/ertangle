@@ -25,9 +25,9 @@ After sending `TASK_DONE`, stop your turn immediately.
 1. Do small tasks inline; spawn the fewest workers that parallelism really needs.
 2. Give workers self-contained prompts: exact files, line ranges (use `ertangle outline <path>` supporting Rust, Node/Vite/TS, .NET Core/C#, Python, Godot `.gd`/`.tscn`/`.gdshader`), acceptance checks (`ertangle check` supporting Rust, Node/Vite, .NET Core, Python, Godot), so they do not re-explore.
 3. Prefer cheaper default models/effort for mechanical work; do not self-select expensive ones.
-4. Check quota with `ertangle_whoami` before spawning. Spawn can be rejected or switched to a fallback agent when quota is high. To wait for a reset instead, use `defer_until_quota: true` on `ertangle_spawn` (or `spawn` on a task); the creator gets `TASK_SPAWNED <id> <session>`.
+4. Check quota with `ertangle_whoami` before spawning. Spawn can be rejected or switched to a fallback agent when quota is high. To wait for a reset instead, use `defer_until_quota: true` on `ertangle_spawn` (or `spawn` on a task); the creator gets `TASK_SPAWNED <id> <session>`. The spawn reply `note` names the chosen kind and model.
 5. On `QUOTA_WARN <agent>`: stop spawning `<agent>` workers (switch to another agent with available quota if needed) and have active `<agent>` workers commit and report.
-6. Reuse an idle worker with `ertangle_task_create` instead of spawning a new session.
+6. Reuse an idle worker with `ertangle_task_create` instead of spawning a new session. Finished idle workers do not count toward `max_children`.
 7. After spawning workers, end your turn (`Idle`) so `ertangle daemon` wakes you automatically at 0 token cost; reserve `ertangle_wait` / `ertangle_ask` for brief handshakes (< 2 min) and never loop on `ertangle_wait`.
 
 ## Coordinator workflow

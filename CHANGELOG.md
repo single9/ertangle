@@ -21,6 +21,12 @@ All notable changes to this project will be documented in this file.
 - *(daemon,core)* Add cross-host audit trail (`Event::XHostAudit`) in the existing event log for message send/receive, transfer start/resume/complete/fail and rejected requests (allowlist, rate limit, hop loop, relay-only gate), recording only sizes and SHA-256 hashes (never bodies or bundle content); query with `ertangle replay --xhost [--host H] [--project P]` (T155)
 - *(daemon,protocol)* Add binary chunk frames for cross-host transfers: a JSON header line followed by exactly `blob_len` raw bytes (about 25% smaller than base64), negotiated through `Hello.caps` / `RelayAck.caps` (`xfer-bin`) with automatic JSON+base64 fallback for older peers; the length is validated against 1 MiB + 4 KiB before any allocation or read, reads have a 30 s deadline, and oversize, un-negotiated, truncated or hash-mismatched blobs close the connection (T156)
 - *(tui,daemon,core)* Unify the multi-host sidebar into orthogonal Scope (project × host filter, grouped or flat with right-aligned `@host` tags) and Host Tree (`Host → Project → Session`) modes, sync `State::project_map` for cross-host logical project resolution, and make the Header badge follow the active scope with clickable host pills (T158)
+- *(daemon,tui,cli,web)* Add cross-host pairing with a 6-digit code, on-demand spawn consent on the receiver (allow once / always allow project / deny), and `[cross_host]` controls via `ertangle xhost`, `:xhost`, the settings Cross-host section and the Web UI (T161)
+- *(daemon,protocol,cli)* Replace manual `remote.token` copying with SPAKE2 pairing that derives per-host tokens (`ertangle xhost pair <name> <host:port>`, `:remotes <name> <host:port>`) (T162)
+- *(daemon,protocol,cli,tui)* Encrypt remote connections with Noise (`IKpsk2` for paired hosts with pinned keys, `NNpsk0` for token-only clients); pinned peers are refused over `NNpsk0`, and `[remote].require_encryption` (default `true`) refuses plaintext (T163)
+- *(daemon,cli,tui)* Give paired hosts full control by default (`[cross_host].pair_full_control`, switchable per host); full-control hosts skip spawn consent (T164)
+- *(daemon,tui,cli,web)* Unify paired-host records with trust-file migration; add `ertangle xhost hosts|revoke|unrevoke|forget`, an Inbound tab in `:remotes`, and a Web UI revoke button (T165)
+- *(daemon)* Defer a task's worker spawn until quota is available (`defer_until_quota` / task `spawn` spec), persisted across restarts (T169)
 
 ### 🐛 Bug Fixes
 
@@ -28,6 +34,13 @@ All notable changes to this project will be documented in this file.
 - *(adapter)* Inject `ertangle` MCP server into OpenCode via `OPENCODE_CONFIG_CONTENT` to survive idle location-service eviction without duplicate child processes (T138)
 - *(tui)* Widen project picker modal and align styled columns by unicode display width with active projects first (T146)
 - *(tui)* Rebind spawn permission policy cycling from `Ctrl-E` to `Shift-Tab` (`BackTab`) so `Ctrl-E` works as Emacs end-of-line (T150)
+- *(core,daemon)* Check Antigravity `3p-*` quota windows for Claude/GPT models and Gemini windows for the rest, in the spawn gate, fallback and `QUOTA_WARN` (T166)
+- *(daemon)* Warn when a task is assigned to an unreachable session, report agent, model and limit when a worker ends, return early-limited tasks to `todo`, and stop counting finished idle workers toward `max_children` (T167)
+- *(test)* Isolate `tests/completions.rs` so it passes inside agent worktrees (T171)
+
+### ⚙️ Miscellaneous Tasks
+
+- *(hooks)* Run only light pre-commit checks on worker worktree branches (`ERTANGLE_FULL_HOOK=1` forces the full set) (T170)
 
 ## [1.11.1] - 2026-12-08
 
