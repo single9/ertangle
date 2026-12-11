@@ -160,6 +160,8 @@ struct IdleNudgeTarget {
 struct DeliveryTargets {
     mailbox_dirs: Vec<(PathBuf, String)>,
     idle_targets: Vec<IdleNudgeTarget>,
+    /// Recipients without a process, to be resumed before they can be told.
+    dormant: Vec<SessionId>,
 }
 
 fn cross_project_badge(sender_proj: Option<&str>, recipient_proj: Option<&str>) -> String {
@@ -375,6 +377,7 @@ impl Shared {
         }
 
         self.send_idle_nudges(&message, targets.idle_targets);
+        self.wake_recipients(targets.dormant);
 
         Ok((msg_id, route_notes))
     }
@@ -413,6 +416,7 @@ impl Shared {
         let mut mailbox_dirs = Vec::new();
         let mut idle_targets = Vec::new();
         let mut busy_nudge_sids = Vec::new();
+        let mut dormant = Vec::new();
         for s in inner.state.sessions.values() {
             if !inner.state.message_matches_session(message, s) {
                 continue;
@@ -443,6 +447,10 @@ impl Shared {
                     ctl: entry.ctl.clone(),
                     proj_tag,
                 });
+            } else if inner.is_dormant(s) {
+                dormant.push(s.id.clone());
+                // Delivered by the unread reminder once resumed.
+                busy_nudge_sids.push(s.id.clone());
             }
         }
         for sid in busy_nudge_sids {
@@ -455,6 +463,19 @@ impl Shared {
         DeliveryTargets {
             mailbox_dirs,
             idle_targets,
+            dormant,
+        }
+    }
+
+    /// Resumes dormant recipients in the background (starting an agent is slow), then reminds
+    /// them of what is unread.
+    fn wake_recipients(self: &Arc<Self>, dormant: Vec<SessionId>) {
+        for sid in dormant {
+            let shared = Arc::clone(self);
+            std::thread::spawn(move || match shared.wake_dormant(&sid) {
+                Ok(()) => shared.nudge_unread_if_idle(&sid),
+                Err(e) => tracing::warn!("無法喚醒 session {sid}：{e}"),
+            });
         }
     }
 
@@ -701,7 +722,7 @@ impl Shared {
                 })
                 .collect();
             let text = format!(
-                "[ertangle 未讀訊息提醒] 你忙碌時收到 {} 則訊息：{}。\n請呼叫 ertangle_inbox 查看 (僅在需要時以 ertangle_send 回覆；收到 ACK / ANSWER / TASK_DONE 不需回覆，亦不需向使用者重複說明規則)。",
+                "[ertangle 未讀訊息提醒] 你忙碌或休眠時收到 {} 則訊息：{}。\n請呼叫 ertangle_inbox 查看 (僅在需要時以 ertangle_send 回覆；收到 ACK / ANSWER / TASK_DONE 不需回覆，亦不需向使用者重複說明規則)。",
                 unread.len(),
                 list.join("；"),
             );

@@ -299,7 +299,7 @@ CLI 內部直接打 daemon 的 control socket，零額外成本。
 - spawn 與 resume 共用 `handlers/session.rs` 的 `launch_session`。每次啟動有一個 run id (`SessionEntry.run`)，ingest 執行緒發現自己不是目前的 run 就停手，舊處理程序遲到的 `Exited` 才不會把剛接回來的 session 標成結束。
 - 沒有 `native_id` 等於不能接續：PTY 不送；ACP 只有 agent 宣告 `loadSession` 時才送。
 - Claude 的成本是處理程序內累計，接續時以舊的 `Session.cost` 為基底相加 (在 `launch_session` 的 ingest 執行緒裡加，`Event::Cost` 仍是「目前累計值」)。
-- daemon 重啟不自動接續，只留 `SessionNote`。
+- daemon 重啟時，執行回合中的 session 自動接續 (`[agent_spawn] auto_resume`)；閒置且可接續者轉為 `Sleeping` (沒有處理程序)，收到匯流排訊息、prompt 或 `wake` 時才接續 (`Shared::wake_dormant`，以 `resume_lock` 保證只啟動一次)，任務不封鎖；其餘轉為 `Failed` 並留 `SessionNote`。
 
 ### 防呆 (避免 agent 無限互傳)
 - 每對 session 的訊息速率限制 + 迴圈偵測 (相同 body 連續出現 N 次即斷路)。

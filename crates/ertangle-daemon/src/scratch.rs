@@ -194,14 +194,19 @@ impl Shared {
         }
         // Counted and claimed under one lock, so concurrent spawns cannot all pass.
         let mut reserved = lock(&self.scratch_reserved);
-        let mut running: HashSet<String> = lock(&self.inner)
-            .state
-            .sessions
-            .values()
-            .filter(|s| s.scratch && s.status.is_live())
-            .map(|s| s.id.clone())
-            .collect();
+        let mut running: HashSet<String> = {
+            let inner = lock(&self.inner);
+            inner
+                .state
+                .sessions
+                .values()
+                .filter(|s| s.scratch && s.status.is_live() && !inner.is_dormant(s))
+                .map(|s| s.id.clone())
+                .collect()
+        };
         running.extend(reserved.iter().cloned());
+        // A session being resumed does not count against itself.
+        running.remove(id);
         let max_sessions = cfg.scratch_max_sessions();
         if running.len() >= max_sessions {
             return Err(tr!(

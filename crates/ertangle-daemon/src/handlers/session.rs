@@ -928,7 +928,7 @@ pub(crate) fn resume_session(
         );
     };
     let sid = s.id.clone();
-    if s.status.is_live() && !is_archived {
+    if s.status.is_live() && !is_archived && !shared.is_dormant(&sid) {
         bail!("{}", tr!("{label} 仍在執行，不需要接續", label = s.label));
     }
     let _slot = match s.scratch {
@@ -984,7 +984,7 @@ pub(crate) fn resume_session(
     if let Some(user) = s
         .branch
         .as_ref()
-        .and_then(|_| shared.cwd_in_use_by_other(&s))
+        .and_then(|_| shared.cwd_running_by_other(&s))
     {
         bail!(
             "{}",
@@ -1180,6 +1180,7 @@ pub(crate) fn send_prompt(
     attachments: &[ertangle_core::Attachment],
     from: Option<&str>,
 ) -> anyhow::Result<()> {
+    shared.wake_dormant(&shared.resolve_session(sid))?;
     let Some((sid, ctl)) = shared.control(sid) else {
         anyhow::bail!("{}", tr!("找不到 session {session}", session = sid));
     };
@@ -1225,6 +1226,10 @@ pub(crate) fn handle_prompt(
     attachments: Vec<ertangle_core::Attachment>,
     queue: bool,
 ) {
+    if let Err(e) = shared.wake_dormant(&shared.resolve_session(&session)) {
+        let _ = reply.send(Frame::error(tr!("喚醒失敗：{e}", e = e)));
+        return;
+    }
     let Some((sid, _)) = shared.control(&session) else {
         let sid = shared.resolve_session(&session);
         let resumable = lock(&shared.inner)
@@ -2358,6 +2363,14 @@ pub(crate) fn handle_sleep(shared: &Arc<Shared>, reply: &ClientTx, session: Stri
 }
 
 pub(crate) fn handle_wake(shared: &Arc<Shared>, reply: &ClientTx, session: String) {
+    let sid = shared.resolve_session(&session);
+    if shared.is_dormant(&sid) {
+        let _ = reply.send(match shared.wake_dormant(&sid) {
+            Ok(()) => Frame::ok_note(tr!("已喚醒 {sid}", sid = sid)),
+            Err(e) => Frame::error(tr!("喚醒失敗：{e}", e = e)),
+        });
+        return;
+    }
     match shared.control(&session) {
         Some((sid, ctl)) => match ctl.wake() {
             Ok(()) => {

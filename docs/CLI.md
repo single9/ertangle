@@ -59,7 +59,7 @@ ertangle whoami [--session <id>] [--json]          # Show current session metada
 ertangle spawn --kind <agent> [--label <label>] [--worktree] [--prompt <prompt>]
 ertangle spawn --scratch [--project @<host>] ...    # Run in a throwaway directory, without any project
 ertangle resume <session-or-label> ["prompt"]      # Resume an exited session
-ertangle restart                                   # Restart daemon and auto-resume in-flight sessions
+ertangle restart                                   # Restart daemon; in-flight sessions resume, idle ones sleep until messaged
 ertangle exec <session> <command...>               # Run shell command in session workspace (alias: ertangle sh)
 ertangle handoff <session-or-label> --to <agent> [--note "Handoff notes"]
 ertangle sleep <session> ; ertangle wake <session>  # Suspend / wake agent processes

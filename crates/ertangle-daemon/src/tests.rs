@@ -1977,20 +1977,14 @@ fn native_id_survives_flush_and_replay_and_restart_leaves_resume_hint() {
         Some("nat-1")
     );
 
-    // Daemon restart: orphan marked Failed; one with native id gets resume hint, not auto-resumed.
+    // Daemon restart: the idle one with a native id sleeps; the one that cannot resume fails.
     let second =
         Shared::restore(&log, PolicyEngine::default(), std::env::temp_dir(), None).unwrap();
     let inner = lock(&second.inner);
     let with = &inner.state.sessions["ses-with-id"];
-    assert_eq!(with.status, SessionStatus::Failed);
+    assert_eq!(with.status, SessionStatus::Sleeping);
     assert_eq!(with.native_id.as_deref(), Some("nat-1"));
-    assert!(
-        with.status_note
-            .as_deref()
-            .is_some_and(|n| n.contains(":resume")),
-        "{:?}",
-        with.status_note
-    );
+    assert_eq!(with.status_note, None);
     let without = &inner.state.sessions["ses-no-id"];
     assert_eq!(without.status, SessionStatus::Failed);
     assert_eq!(without.status_note, None);
@@ -15222,4 +15216,97 @@ fn what_a_scratch_session_said_is_not_logged() {
     let logged = crate::scratch::loggable(&inner.state);
     assert!(!logged.transcripts.contains_key(&s.id));
     assert!(logged.sessions.contains_key(&s.id));
+}
+
+// ---------------------------------------------------------------------------
+// Dormant sessions after a restart
+
+static RESUMES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+static WOKEN_INPUTS: std::sync::LazyLock<MockCtl> = std::sync::LazyLock::new(MockCtl::default);
+
+fn fake_resume(shared: &Arc<Shared>, sid: &str) -> anyhow::Result<()> {
+    RESUMES.lock().unwrap().push(sid.to_string());
+    std::thread::sleep(Duration::from_millis(50));
+    lock(&shared.inner).sessions.insert(
+        sid.to_string(),
+        SessionEntry {
+            ctl: WOKEN_INPUTS.as_ctl(),
+            run: "run".into(),
+        },
+    );
+    shared.emit(Event::SessionStatus {
+        session: sid.to_string(),
+        status: SessionStatus::Idle,
+    });
+    Ok(())
+}
+
+fn restart_with(log: &Path, sessions: &[(&str, SessionStatus, bool)]) -> Arc<Shared> {
+    let first = Shared::restore(log, PolicyEngine::default(), std::env::temp_dir(), None).unwrap();
+    for (id, status, resumable) in sessions {
+        let mut session = restart_session(id, *status);
+        session.native_id = resumable.then(|| format!("native-{id}"));
+        first.emit(Event::SessionStarted { session });
+    }
+    first.flush_log();
+    drop(first);
+    Shared::restore(log, PolicyEngine::default(), std::env::temp_dir(), None).unwrap()
+}
+
+#[test]
+fn an_idle_session_sleeps_over_a_restart_and_a_message_wakes_it_once() {
+    isolate_global_config();
+    let log = ertangle_test_support::temp_dir("ertangle-dormant").join("events.jsonl");
+    let shared = restart_with(
+        &log,
+        &[
+            ("ses-idle", SessionStatus::Idle, true),
+            ("ses-asleep", SessionStatus::Sleeping, true),
+            ("ses-gone", SessionStatus::Idle, false),
+        ],
+    );
+    let status = |id: &str| lock(&shared.inner).state.sessions[id].status;
+    assert_eq!(status("ses-idle"), SessionStatus::Sleeping);
+    assert_eq!(status("ses-asleep"), SessionStatus::Sleeping);
+    assert_eq!(status("ses-gone"), SessionStatus::Failed);
+
+    *lock(&shared.test_resumer) = Some(fake_resume);
+    for body in ["TASK_DONE task_a", "TASK_DONE task_b"] {
+        shared
+            .deliver_message(
+                None,
+                Target::Direct("ses-idle".into()),
+                MsgKind::Chat,
+                body.into(),
+                None,
+            )
+            .expect("deliver");
+    }
+    for _ in 0..500 {
+        if !WOKEN_INPUTS.inputs().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(*RESUMES.lock().unwrap(), ["ses-idle"]);
+    let inputs = WOKEN_INPUTS.inputs();
+    assert_eq!(inputs.len(), 1, "{inputs:?}");
+    assert!(inputs[0].contains("2 則訊息"), "{inputs:?}");
+}
+
+#[test]
+fn a_dormant_session_that_cannot_resume_fails_with_a_note() {
+    isolate_global_config();
+    let log = ertangle_test_support::temp_dir("ertangle-dormant-fail").join("events.jsonl");
+    let shared = restart_with(&log, &[("ses-broken", SessionStatus::Idle, true)]);
+    *lock(&shared.test_resumer) = Some(|_, _| anyhow::bail!("no agent"));
+    assert!(shared.wake_dormant("ses-broken").is_err());
+    let inner = lock(&shared.inner);
+    let s = &inner.state.sessions["ses-broken"];
+    assert_eq!(s.status, SessionStatus::Failed);
+    assert!(s
+        .status_note
+        .as_deref()
+        .is_some_and(|n| n.contains("no agent")));
 }

@@ -449,6 +449,13 @@ pub(crate) struct Inner {
     pub(crate) queues: HashMap<SessionId, VecDeque<QueuedPrompt>>,
 }
 
+impl Inner {
+    /// `Sleeping` without an agent process: it has to be resumed, not just signalled.
+    pub(crate) fn is_dormant(&self, s: &Session) -> bool {
+        s.status == SessionStatus::Sleeping && !self.sessions.contains_key(&s.id)
+    }
+}
+
 pub(crate) struct WebServerState {
     pub(crate) running: Arc<AtomicBool>,
     pub(crate) addr: String,
@@ -468,6 +475,9 @@ fn reachable_web_addr(addr: &str) -> String {
         .map_or_else(|| "127.0.0.1".to_string(), |ip| ip.to_string());
     format!("{host}:{port}")
 }
+
+#[cfg(test)]
+pub(crate) type TestResumer = fn(&Arc<Shared>, &str) -> anyhow::Result<()>;
 
 pub(crate) struct Shared {
     pub(crate) inner: Mutex<Inner>,
@@ -498,6 +508,11 @@ pub(crate) struct Shared {
     pub(crate) scratch_root: Mutex<Option<std::path::PathBuf>>,
     /// Scratch sessions being spawned or resumed, counted against `scratch_max_sessions`.
     pub(crate) scratch_reserved: Mutex<std::collections::HashSet<SessionId>>,
+    /// Held while a dormant session is resumed, so concurrent wakers start one process.
+    pub(crate) resume_lock: Mutex<()>,
+    /// Stands in for the real resume of a dormant session.
+    #[cfg(test)]
+    pub(crate) test_resumer: Mutex<Option<TestResumer>>,
 }
 
 impl Shared {
@@ -567,6 +582,9 @@ impl Shared {
             xhost: Mutex::new(xhost::Runtime::default()),
             scratch_root: Mutex::new(None),
             scratch_reserved: Mutex::default(),
+            resume_lock: Mutex::new(()),
+            #[cfg(test)]
+            test_resumer: Mutex::new(None),
         });
 
         let weak_shared = Arc::downgrade(&shared);
@@ -588,9 +606,10 @@ impl Shared {
             }
         });
 
-        // Child processes are no longer managed after restart: converge still-live sessions to `Failed` so state matches the log.
-        // Sessions actively running a turn at restart are auto-resumed (`[agent_spawn] auto_resume`); others only get a note.
-        let orphans: Vec<(SessionId, bool, bool)> = {
+        // Child processes are no longer managed after restart: converge still-live sessions so state matches the log.
+        // Sessions actively running a turn at restart are auto-resumed (`[agent_spawn] auto_resume`), idle
+        // resumable ones sleep, and others only get a note.
+        let orphans: Vec<(SessionId, bool, bool, bool)> = {
             // Load config before locking: `default_cwd()` also locks `inner`.
             let cfg = config::Config::load(&config_dir(), &shared.default_cwd());
             let restarted = std::env::var_os(RESTARTED_ENV).is_some();
@@ -604,14 +623,23 @@ impl Shared {
                 .map(|s| {
                     let auto = (restarted || cfg.agent_spawn.auto_resume())
                         && auto_resume_eligible(s, &inner.state.quotas, now);
-                    (s.id.clone(), s.native_id.is_some(), auto)
+                    let idle = matches!(s.status, SessionStatus::Idle | SessionStatus::Sleeping);
+                    (s.id.clone(), s.native_id.is_some(), idle, auto)
                 })
                 .collect()
         };
         let mut orphan_ids = HashSet::new();
         let mut to_resume = Vec::new();
-        for (sid, resumable, auto) in orphans {
+        for (sid, resumable, idle, auto) in orphans {
             orphan_ids.insert(sid.clone());
+            // An idle session lost nothing: it sleeps until a message or prompt resumes it.
+            if idle && resumable {
+                shared.emit(Event::SessionStatus {
+                    session: sid,
+                    status: SessionStatus::Sleeping,
+                });
+                continue;
+            }
             shared.emit(Event::SessionStatus {
                 session: sid.clone(),
                 status: SessionStatus::Failed,
@@ -690,6 +718,17 @@ impl Shared {
             .sessions
             .values()
             .find(|o| o.id != s.id && o.cwd == s.cwd && o.status.is_live())
+            .map(|o| o.label.clone())
+    }
+
+    /// Like [`Self::cwd_in_use_by_other`], ignoring dormant sessions, which have no process.
+    pub(crate) fn cwd_running_by_other(&self, s: &Session) -> Option<String> {
+        let inner = lock(&self.inner);
+        inner
+            .state
+            .sessions
+            .values()
+            .find(|o| o.id != s.id && o.cwd == s.cwd && o.status.is_live() && !inner.is_dormant(o))
             .map(|o| o.label.clone())
     }
 
@@ -1368,6 +1407,52 @@ impl Shared {
             .resolve_session_id(id_or_label)
             .unwrap_or_else(|| id_or_label.to_string());
         inner.sessions.get(&sid).map(|e| (sid, e.ctl.clone()))
+    }
+
+    /// Whether the session is `Sleeping` with no agent process, as a daemon restart leaves idle ones.
+    pub(crate) fn is_dormant(&self, sid: &str) -> bool {
+        let inner = lock(&self.inner);
+        inner
+            .state
+            .sessions
+            .get(sid)
+            .is_some_and(|s| inner.is_dormant(s))
+    }
+
+    /// Resumes a dormant session's native conversation; does nothing for any other session.
+    /// A failure ends the session, as a failed auto-resume does.
+    pub(crate) fn wake_dormant(self: &Arc<Self>, sid: &str) -> anyhow::Result<()> {
+        if !self.is_dormant(sid) {
+            return Ok(());
+        }
+        let _guard = lock(&self.resume_lock);
+        if !self.is_dormant(sid) {
+            return Ok(());
+        }
+        let result = self.resume_dormant(sid);
+        if let Err(e) = &result {
+            self.emit(Event::SessionStatus {
+                session: sid.to_string(),
+                status: SessionStatus::Failed,
+            });
+            self.block_tasks_for_ended_session(sid, "failed");
+            self.emit(Event::SessionNote {
+                session: sid.to_string(),
+                note: tr!("喚醒時接續失敗：{e}", e = e),
+            });
+        }
+        result
+    }
+
+    fn resume_dormant(self: &Arc<Self>, sid: &str) -> anyhow::Result<()> {
+        #[cfg(test)]
+        {
+            let hook = *lock(&self.test_resumer);
+            if let Some(hook) = hook {
+                return hook(self, sid);
+            }
+        }
+        handlers::session::resume_session(self, sid, None, None).map(|_| ())
     }
 
     /// If the session is `Sleeping`, wakes it automatically before sending input.

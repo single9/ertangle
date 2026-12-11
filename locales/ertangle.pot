@@ -2346,6 +2346,10 @@ msgstr ""
 msgid "重設 {session} 失敗：{e}"
 msgstr ""
 
+#: crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs
+msgid "喚醒失敗：{e}"
+msgstr ""
+
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid "{session} 已結束；可用 :resume (或 `ertangle resume`)接續原對話"
 msgstr ""
@@ -2486,12 +2490,8 @@ msgstr ""
 msgid "休眠失敗：{e}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/handlers/session.rs
+#: crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs
 msgid "已喚醒 {sid}"
-msgstr ""
-
-#: crates/ertangle-daemon/src/handlers/session.rs
-msgid "喚醒失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
@@ -3634,6 +3634,10 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/lib.rs
 msgid "Web 版未在執行，請先執行 :web on"
+msgstr ""
+
+#: crates/ertangle-daemon/src/lib.rs
+msgid "喚醒時接續失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/lib.rs

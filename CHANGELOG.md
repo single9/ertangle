@@ -44,6 +44,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Bug Fixes
 
+- *(daemon)* Idle sessions survive a daemon restart as sleeping instead of failed: a message, task handoff or prompt resumes them, so a coordinator waiting for `TASK_DONE` is woken
 - *(web)* The Web server answers `400 Bad Request` to a malformed `Content-Length` (previously read as an empty body) and to a `/api/pair` body that is not valid JSON (previously `401`) (T177)
 - *(adapter,collab)* Warn when a native ACP `ask_question` call dangles and steer Antigravity sessions to `ertangle_question`
 - *(adapter)* Inject `ertangle` MCP server into OpenCode via `OPENCODE_CONFIG_CONTENT` to survive idle location-service eviction without duplicate child processes (T138)
