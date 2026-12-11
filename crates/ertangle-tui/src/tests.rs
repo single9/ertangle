@@ -3585,15 +3585,14 @@ fn spawn_title_drops_hints_then_cwd_to_fit_width() {
     }
 }
 
-/// Open the spawn picker and confirm the agent and model stages.
+/// Confirm the agent and model stages of an open spawn picker.
 fn pick_agent_and_model(app: &mut App, w: &mut crate::hosts::HostRouter) {
-    crate::menu::start_spawn_picker(app);
     key(app, w, KeyCode::Enter);
     key(app, w, KeyCode::Enter);
 }
 
 #[test]
-fn spawn_picker_host_stage_preselects_target_and_spawns_on_choice() {
+fn spawn_picker_picks_host_before_agent_and_spawns_there() {
     let (local_w, _local_r) = std::os::unix::net::UnixStream::pair().unwrap();
     let (remote_w, remote_r) = std::os::unix::net::UnixStream::pair().unwrap();
     let mut router = crate::hosts::HostRouter::single(ertangle_daemon::ConnStream::Unix(local_w));
@@ -3602,9 +3601,9 @@ fn spawn_picker_host_stage_preselects_target_and_spawns_on_choice() {
     let mut app = two_host_app();
     router.update_from_app(&app);
 
-    pick_agent_and_model(&mut app, &mut router);
+    crate::menu::start_spawn_picker(&mut app);
     let p = app.picker.as_ref().unwrap();
-    assert!(matches!(p.stage, crate::menu::PickStage::Host { .. }));
+    assert!(matches!(p.stage, crate::menu::PickStage::Host));
     let hosts: Vec<&str> = p.items.iter().map(|(_, v)| v.as_str()).collect();
     assert_eq!(hosts, ["local", "remote_box"]);
     assert_eq!(p.cursor, 0, "local preselected");
@@ -3624,6 +3623,11 @@ fn spawn_picker_host_stage_preselects_target_and_spawns_on_choice() {
         key(&mut app, &mut router, KeyCode::Char(c));
     }
     key(&mut app, &mut router, KeyCode::Enter);
+    let p = app.picker.as_ref().unwrap();
+    assert!(matches!(p.stage, crate::menu::PickStage::Agent));
+    assert!(p.title.contains("@remote_box"), "{}", p.title);
+    assert!(p.filter.is_empty());
+    pick_agent_and_model(&mut app, &mut router);
     assert!(app.picker.is_none());
     assert_eq!(app.mode, Mode::Spawn);
     assert_eq!(app.spawn_host.as_deref(), Some("remote_box"));
@@ -3639,7 +3643,7 @@ fn spawn_picker_host_stage_keeps_project_header_target() {
     app.sidebar_mode = crate::app::SidebarMode::HostTree;
     app.move_selection(2);
     let (mut w, _peer) = pair_writer();
-    pick_agent_and_model(&mut app, &mut w);
+    crate::menu::start_spawn_picker(&mut app);
     assert_eq!(app.picker.as_ref().unwrap().cursor, 1);
     key(&mut app, &mut w, KeyCode::Enter);
     assert_eq!(app.spawn_host.as_deref(), Some("remote_box"));
@@ -3650,15 +3654,18 @@ fn spawn_picker_host_stage_keeps_project_header_target() {
 fn spawn_picker_skips_host_stage_for_single_host_and_handoff() {
     let mut app = sample_app(&["x"]);
     let (mut w, _peer) = pair_writer();
+    crate::menu::start_spawn_picker(&mut app);
     pick_agent_and_model(&mut app, &mut w);
     assert!(app.picker.is_none());
     assert_eq!(app.mode, Mode::Spawn);
 
     let mut app = two_host_app();
-    crate::menu::start_spawn_picker(&mut app);
-    app.handoff_from = Some("ses_local_1".into());
-    key(&mut app, &mut w, KeyCode::Enter);
-    key(&mut app, &mut w, KeyCode::Enter);
+    crate::menu::start_handoff_picker(&mut app);
+    assert!(matches!(
+        app.picker.as_ref().unwrap().stage,
+        crate::menu::PickStage::Agent
+    ));
+    pick_agent_and_model(&mut app, &mut w);
     assert!(matches!(
         app.picker.as_ref().unwrap().stage,
         crate::menu::PickStage::HandoffRole { .. }

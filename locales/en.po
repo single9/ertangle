@@ -5359,6 +5359,10 @@ msgid "問題已在其他地方回答"
 msgstr "Question was answered elsewhere"
 
 #: crates/ertangle-tui/src/menu.rs
+msgid "選擇 agent (@{host})"
+msgstr "Select agent (@{host})"
+
+#: crates/ertangle-tui/src/menu.rs
 msgid "選擇 agent"
 msgstr "Choose agent"
 
@@ -5467,8 +5471,8 @@ msgid "已切換至全部專案"
 msgstr "Switched to all projects"
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "{agent} 要建在哪台主機"
-msgstr "Which host should run {agent}"
+msgid "要建在哪台主機"
+msgstr "Which host to create on"
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "已要求交接給 {target} (舊 session 會停止，新 agent 沿用同一個工作目錄)"
@@ -6650,6 +6654,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "{agent} 要建在哪台主機"
+#~ msgstr "Which host should run {agent}"
 
 #~ msgid " @{host} · cwd={cwd} (--cwd 可改) ·"
 #~ msgstr " @{host} · cwd={cwd} (--cwd to change) ·"

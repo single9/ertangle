@@ -5333,6 +5333,10 @@ msgid "問題已在其他地方回答"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
+msgid "選擇 agent (@{host})"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
 msgid "選擇 agent"
 msgstr ""
 
@@ -5441,7 +5445,7 @@ msgid "已切換至全部專案"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
-msgid "{agent} 要建在哪台主機"
+msgid "要建在哪台主機"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs

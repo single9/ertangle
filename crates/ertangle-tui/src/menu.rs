@@ -338,11 +338,8 @@ pub(crate) enum ResumeScope {
 pub(crate) enum PickStage {
     Agent,
     Model(AgentKind),
-    /// Choose the host of a new session (multi-host only, after the model stage).
-    Host {
-        kind: AgentKind,
-        model: Option<String>,
-    },
+    /// Choose the host of a new session (multi-host only, before the agent stage).
+    Host,
     /// Switch the model of a running session (`Space s m` / `:model`).
     SwitchModel {
         session: SessionId,
@@ -1007,7 +1004,8 @@ pub(crate) fn start_handoff_picker(app: &mut App) {
         app.status = tr!("沒有選取的 session");
         return;
     };
-    start_spawn_picker(app);
+    // A handoff stays on the source session's host, so there is no host stage.
+    open_spawn_picker(app);
     app.handoff_from = Some(src);
     if let Some(p) = app.picker.as_mut() {
         p.title = tr!("交接給哪個 agent");
@@ -1698,29 +1696,25 @@ fn handle_custom_input(app: &mut App, writer: &mut HostRouter, key: KeyEvent) ->
 }
 
 pub(crate) fn start_spawn_picker(app: &mut App) {
+    open_spawn_picker(app);
+    if app.has_multiple_hosts() {
+        show_host_stage(app);
+    }
+}
+
+/// Pin the spawn target and open the picker at the agent stage.
+fn open_spawn_picker(app: &mut App) {
     app.handoff_from = None;
     // Pin the target host (and project cwd when on a project header) now so later
     // cursor/frame updates cannot redirect the spawn.
     let (target_host, target_cwd) = app.resolve_spawn_target();
     app.spawn_host = Some(target_host);
     app.spawn_cwd = target_cwd;
-    // User-configured worker order comes first; remaining keep built-in order.
-    let order =
-        ertangle_daemon::config::Config::load(&ertangle_daemon::config_dir(), &app.active_project)
-            .defaults
-            .worker_order;
-    let rank = |id: &str| order.iter().position(|o| o == id).unwrap_or(usize::MAX);
-    let mut kinds = AgentKind::builtins().to_vec();
-    kinds.sort_by_key(|k| rank(k.id()));
-    let items = kinds
-        .iter()
-        .map(|k| (k.id().to_string(), k.id().to_string()))
-        .collect();
     app.picker = Some(Picker {
         stage: PickStage::Agent,
         resume_scope: ResumeScope::default(),
-        title: tr!("選擇 agent"),
-        items,
+        title: String::new(),
+        items: Vec::new(),
         base_items: Vec::new(),
         search_root: PathBuf::new(),
         filter: String::new(),
@@ -1733,7 +1727,36 @@ pub(crate) fn start_spawn_picker(app: &mut App) {
         project_rows: Default::default(),
         load_error: None,
     });
+    show_agent_stage(app);
     app.mode = Mode::Pick;
+}
+
+/// Turn the open picker into the agent stage, naming the pinned host when there are several.
+fn show_agent_stage(app: &mut App) {
+    // User-configured worker order comes first; remaining keep built-in order.
+    let order =
+        ertangle_daemon::config::Config::load(&ertangle_daemon::config_dir(), &app.active_project)
+            .defaults
+            .worker_order;
+    let rank = |id: &str| order.iter().position(|o| o == id).unwrap_or(usize::MAX);
+    let mut kinds = AgentKind::builtins().to_vec();
+    kinds.sort_by_key(|k| rank(k.id()));
+    let items = kinds
+        .iter()
+        .map(|k| (k.id().to_string(), k.id().to_string()))
+        .collect();
+    let title = match &app.spawn_host {
+        Some(host) if app.has_multiple_hosts() => tr!("選擇 agent (@{host})", host = host),
+        _ => tr!("選擇 agent"),
+    };
+    if let Some(p) = app.picker.as_mut() {
+        p.title = title;
+        p.items = items;
+        p.filter.clear();
+        p.filter_cursor = 0;
+        p.cursor = 0;
+        p.stage = PickStage::Agent;
+    }
 }
 
 /// `Space s b` / `:playbook`: list built-in and custom team playbooks; after selecting, prompt for goal.
@@ -2577,7 +2600,7 @@ pub(crate) fn confirm_picker_selection(app: &mut App, writer: &mut HostRouter) -
 }
 
 /// Turn the open picker into the host stage, preselecting the already pinned spawn host.
-fn show_host_stage(app: &mut App, kind: AgentKind, model: Option<String>) {
+fn show_host_stage(app: &mut App) {
     let items: Vec<(String, String)> = app
         .connected_hosts()
         .into_iter()
@@ -2597,17 +2620,12 @@ fn show_host_stage(app: &mut App, kind: AgentKind, model: Option<String>) {
         .position(|(_, host)| app.spawn_host.as_ref() == Some(host))
         .unwrap_or(0);
     if let Some(p) = app.picker.as_mut() {
-        p.title = tr!("{agent} 要建在哪台主機", agent = kind.id());
+        p.title = tr!("要建在哪台主機");
         p.items = items;
         p.filter.clear();
         p.filter_cursor = 0;
         p.cursor = cursor;
-        // A late model query result must not be merged into the host list.
-        p.pending = None;
-        p.loading = false;
-        p.load_error = None;
-        p.group_effort = false;
-        p.stage = PickStage::Host { kind, model };
+        p.stage = PickStage::Host;
     }
 }
 
@@ -2981,13 +2999,9 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                         .as_deref()
                         .and_then(|m| p.variants.get(m).cloned())
                         .unwrap_or_default();
-                    if app.has_multiple_hosts() {
-                        show_host_stage(app, kind, model);
-                        return Ok(());
-                    }
                     finish_picker(app, writer, kind, model, None)?;
                 }
-                PickStage::Host { kind, model } => {
+                PickStage::Host => {
                     let Some(host) = chosen else {
                         app.status = tr!("沒有符合的主機");
                         return Ok(());
@@ -2995,7 +3009,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                     app.spawn_cwd = app.pending_cwd_on_host(&host);
                     app.spawn_host = Some(host);
                     app.spawn_bypass_armed = false;
-                    finish_picker(app, writer, kind, model, None)?;
+                    show_agent_stage(app);
                 }
                 PickStage::HandoffRole { kind, model } => {
                     let chosen_role_str = chosen.unwrap_or_else(|| {
