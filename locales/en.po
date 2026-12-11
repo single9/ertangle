@@ -841,8 +841,8 @@ msgid "要撤銷永久信任的主機名稱"
 msgstr "Host name whose permanent trust should be revoked"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "要求遠端連線加密，或允許舊版明文連線 (預設 allow)"
-msgstr "Require encrypted remote connections, or allow legacy plaintext ones (default: allow)"
+msgid "要求遠端連線加密，或允許舊版明文連線 (預設 require)"
+msgstr "Require encrypted remote connections, or allow legacy plaintext ones (default: require)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "要終止的背景處理程序 PID (未指定且有 --all 則終止全部)"
@@ -877,8 +877,8 @@ msgid "設定遠端 spawn 的權限上限"
 msgstr "Set the permission cap for remote spawns"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "設定配對時是否授予完整控制權 (預設 on；傳輸未加密，見 docs/CONFIG.zh-TW.md)"
-msgstr "Set whether pairing grants full control (default on; transport is unencrypted, see docs/CONFIG.md)"
+msgid "設定配對時是否授予完整控制權 (預設 on；見 docs/CONFIG.zh-TW.md)"
+msgstr "Set whether pairing grants full control (default on; see docs/CONFIG.md)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "說明備註"
@@ -7275,6 +7275,12 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "要求遠端連線加密，或允許舊版明文連線 (預設 allow)"
+#~ msgstr "Require encrypted remote connections, or allow legacy plaintext ones (default: allow)"
+
+#~ msgid "設定配對時是否授予完整控制權 (預設 on；傳輸未加密，見 docs/CONFIG.zh-TW.md)"
+#~ msgstr "Set whether pairing grants full control (default on; transport is unencrypted, see docs/CONFIG.md)"
 
 #~ msgid "無法連線遠端 daemon ({remote})"
 #~ msgstr "Cannot connect to remote daemon ({remote})"

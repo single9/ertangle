@@ -846,7 +846,7 @@ msgid "要撤銷永久信任的主機名稱"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
-msgid "要求遠端連線加密，或允許舊版明文連線 (預設 allow)"
+msgid "要求遠端連線加密，或允許舊版明文連線 (預設 require)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -882,7 +882,7 @@ msgid "設定遠端 spawn 的權限上限"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
-msgid "設定配對時是否授予完整控制權 (預設 on；傳輸未加密，見 docs/CONFIG.zh-TW.md)"
+msgid "設定配對時是否授予完整控制權 (預設 on；見 docs/CONFIG.zh-TW.md)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs

@@ -253,7 +253,7 @@ require_encryption = false  # 僅供與舊版 daemon 互連
 
 - `require_encryption = false` 時，若對端像舊版一樣以明文回應，且本機沒有釘選其公鑰，會退回明文連線並送出 token。路徑上的攻擊者可以偽造這個回應，因此所有主機升級後請移除此設定 (回到預設的 `true`)。
 - 配對流程本身以明文進行 (由 SPAKE2 保護配對碼與金鑰)，`require_encryption = true` 時仍然可用。
-- 只要持有每主機 token，即可用 `Noise_NNpsk0` 以該主機身分連線，即使公鑰已釘選。
+- 公鑰已釘選的主機只能用 `Noise_IKpsk2` 連線，僅持有其每主機 token 無法以 `Noise_NNpsk0` 連入；遺失金鑰時需重新配對。
 - Web 版 (`[web]`) 不在此範圍，仍是 HTTP。
 - 不隱藏連線的存在、時間與流量大小。
 
