@@ -2493,28 +2493,40 @@ msgid "退回變更失敗：{e}"
 msgstr "Failed to revert changes: {e}"
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs
-msgid "session {label} 已結束且無對話 id，無法自動接續解衝突"
-msgstr "Session {label} has ended without conversation ID, cannot auto-resume to resolve conflicts"
+msgid "合併失敗：{e}"
+msgstr "Merge failed: {e}"
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs
-msgid "已將衝突委派給 {label}，衝突檔案：{files}"
-msgstr "Delegated conflicts to {label}, conflicting files: {files}"
+msgid "{msg} (已自動解決衝突：{files})"
+msgstr "{msg} (auto-resolved conflicts: {files})"
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs
-msgid "委派解衝突失敗，已還原 worktree：{send_err}"
-msgstr "Failed to delegate conflict resolution, worktree rolled back: {send_err}"
-
-#: crates/ertangle-daemon/src/handlers/worktree.rs
-msgid "在 worktree 建立衝突標記失敗：{prep_err}"
-msgstr "Failed to prepare conflict markers in worktree: {prep_err}"
+msgid "合併衝突 ({files})；worktree：{path}。以 resolve=true (CLI：--resolve) 重試可交由 worker 解衝突"
+msgstr "Merge conflict ({files}); worktree: {path}. Retry with resolve=true (CLI: --resolve) to hand it to the worker"
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs
 msgid "合併衝突 ({files})；輸入 :merge --resolve 交由 Agent 自動解衝突"
 msgstr "Merge conflict ({files}); run :merge --resolve to delegate to agent"
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs
-msgid "合併失敗：{e}"
-msgstr "Merge failed: {e}"
+msgid "合併衝突 ({files})，無法交由 {label} 處理：{reason}。請在 worktree {path} 合併 {target}、解決衝突並 commit 後重新合併"
+msgstr "Merge conflict ({files}) cannot be handed to {label}: {reason}. In worktree {path}, merge {target}, resolve the conflicts, commit, then merge again"
+
+#: crates/ertangle-daemon/src/handlers/worktree.rs
+msgid "session 已結束且無法接續"
+msgstr "the session has ended and cannot be resumed"
+
+#: crates/ertangle-daemon/src/handlers/worktree.rs
+msgid "在 worktree 建立衝突標記失敗：{prep_err}"
+msgstr "Failed to prepare conflict markers in worktree: {prep_err}"
+
+#: crates/ertangle-daemon/src/handlers/worktree.rs
+msgid "已將衝突委派給 {label}，衝突檔案：{files}。請等它回報 TASK_DONE 後重新合併"
+msgstr "Conflict handed to {label}; conflicted files: {files}. Wait for its TASK_DONE, then merge again"
+
+#: crates/ertangle-daemon/src/handlers/worktree.rs
+msgid "已將衝突委派給 {label}，衝突檔案：{files}"
+msgstr "Delegated conflicts to {label}, conflicting files: {files}"
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs
 msgid "建立 PR 失敗：{e}"
@@ -7291,6 +7303,12 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "session {label} 已結束且無對話 id，無法自動接續解衝突"
+#~ msgstr "Session {label} has ended without conversation ID, cannot auto-resume to resolve conflicts"
+
+#~ msgid "委派解衝突失敗，已還原 worktree：{send_err}"
+#~ msgstr "Failed to delegate conflict resolution, worktree rolled back: {send_err}"
 
 #~ msgid "要求遠端連線加密，或允許舊版明文連線 (預設 allow)"
 #~ msgstr "Require encrypted remote connections, or allow legacy plaintext ones (default: allow)"

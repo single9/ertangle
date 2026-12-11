@@ -829,6 +829,10 @@ pub fn tool_definitions() -> Vec<Value> {
                         "type": "string",
                         "description": "Optional merge strategy override: merge | squash | rebase. Omit to use the configured git.merge_strategy default.",
                         "enum": ["merge", "squash", "rebase"]
+                    },
+                    "resolve": {
+                        "type": "boolean",
+                        "description": "On conflict, auto-resolve trivial hunks or hand the conflict to the worker (default: git.auto_resolve_conflicts, true). After a hand-off, wait for its TASK_DONE and merge again."
                     }
                 },
                 "required": ["session"]
@@ -2049,12 +2053,14 @@ where
                 .context("missing required parameter `session`")?
                 .to_string();
             let dry_run = args["dry_run"].as_bool().unwrap_or(false);
-            let resolve = args["resolve"].as_bool().unwrap_or(false);
+            let resolve = args["resolve"].as_bool();
             let strategy = parse_merge_strategy(args["strategy"].as_str());
             match roundtrip(&Request::WorktreeMerge {
                 session: target,
                 dry_run,
-                resolve,
+                resolve: resolve.unwrap_or(false),
+                auto_resolve: resolve.is_none(),
+                requester: Some(session.to_string()).filter(|s| !s.is_empty()),
                 strategy,
             })? {
                 Frame::Ok { note } => Ok(json!({ "ok": true, "note": note })),
@@ -2571,6 +2577,38 @@ mod merge_strategy_tests {
             props["strategy"]["enum"],
             json!(["merge", "squash", "rebase"])
         );
+    }
+
+    #[test]
+    fn ertangle_merge_exposes_resolve_and_forwards_requester() {
+        let tools = tool_definitions();
+        let resolve = tools
+            .iter()
+            .find(|t| t["name"] == "ertangle_merge")
+            .map(|t| t["inputSchema"]["properties"]["resolve"]["type"].clone());
+        assert_eq!(resolve, Some(json!("boolean")));
+
+        for (args, want) in [
+            (json!({ "session": "w" }), (false, true)),
+            (json!({ "session": "w", "resolve": false }), (false, false)),
+            (json!({ "session": "w", "resolve": true }), (true, false)),
+        ] {
+            let mut seen = None;
+            call_tool_with("ses_me", "ertangle_merge", &args, |req: &Request| {
+                if let Request::WorktreeMerge {
+                    resolve,
+                    auto_resolve,
+                    requester,
+                    ..
+                } = req
+                {
+                    seen = Some((*resolve, *auto_resolve, requester.clone()));
+                }
+                Ok(Frame::Ok { note: None })
+            })
+            .expect("merge call");
+            assert_eq!(seen, Some((want.0, want.1, Some("ses_me".to_string()))));
+        }
     }
 
     #[test]

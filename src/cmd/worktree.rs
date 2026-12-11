@@ -71,6 +71,10 @@ pub(crate) fn cmd_merge(
         session,
         dry_run,
         resolve,
+        auto_resolve: !resolve,
+        requester: std::env::var("ERTANGLE_SESSION")
+            .ok()
+            .filter(|s| !s.is_empty()),
         strategy,
     })?;
     if let Frame::Ok { note } = frame {

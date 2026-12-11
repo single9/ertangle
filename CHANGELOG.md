@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🚀 Features
 
+- *(daemon,mcp)* Resolve worker merge conflicts automatically: MCP/CLI merges auto-resolve trivial hunks or hand the conflict to the worker (`resolve`, `[git] auto_resolve_conflicts`, default on); `CHANGELOG.md` uses `merge=union` (T175)
 - *(daemon,tui)* Add task amendments: `ertangle_task_update(amend=...)` appends numbered `A<n>` changes and wakes the assignee with `TASK_AMENDED`; `review`/`done` is rejected until the assignee acknowledges them via `ack_amendments` (creator can force-close); TUI task panel shows an amended marker (T168)
 - *(adapter)* Accept `agy models` ids with an effort suffix (e.g. `claude-sonnet-5-5-high`) by splitting them into the ACP model option and its effort option; an explicit effort still wins
 - *(tui,config)* Add TUI Theme system with 6 built-in presets (`amber` warm default, `monochrome`, `tokyo-night`, `catppuccin-mocha`, `light`, `ansi`), global `[tui.theme_colors]` overrides, custom `~/.config/ertangle/themes/<name>.toml` themes (`base` inheritance + token overrides), live-preview theme picker in Settings (`Space ,` -> Interface -> Theme, `Esc` revert), and `:theme [name]` command with Tab completion (T159)

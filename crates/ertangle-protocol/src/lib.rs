@@ -616,6 +616,12 @@ pub enum Request {
         dry_run: bool,
         #[serde(default)]
         resolve: bool,
+        /// Set by agent-facing clients (MCP, CLI): resolve if `[git] auto_resolve_conflicts` is on.
+        #[serde(default)]
+        auto_resolve: bool,
+        /// Session that asked for the merge; the conflict resolver reports back to it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        requester: Option<SessionId>,
         /// Merge strategy; falls back to daemon's global `[git] merge_strategy` (default `merge`) if omitted.
         #[serde(default)]
         strategy: Option<MergeStrategy>,
@@ -1230,6 +1236,8 @@ mod tests {
             session: "s1".into(),
             dry_run: false,
             resolve: false,
+            auto_resolve: false,
+            requester: None,
             strategy: Some(MergeStrategy::Rebase),
         })
         .unwrap();

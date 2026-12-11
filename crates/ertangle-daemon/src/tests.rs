@@ -1306,6 +1306,8 @@ fn merge_resolve_loop_delegates_to_session() {
             session: sb.id.clone(),
             dry_run: false,
             resolve: true,
+            auto_resolve: false,
+            requester: None,
             strategy: Some(ertangle_protocol::MergeStrategy::Merge),
         },
     );
@@ -1337,6 +1339,143 @@ fn merge_resolve_loop_delegates_to_session() {
         "Prompt 應包含衝突檔案 conflict.txt：{:?}",
         inputs
     );
+}
+
+/// Two workers diverge from a base holding `file`; the first is merged into main.
+fn diverged(tag: &str, file: &str, base: &str, a: &str, b: &str) -> (PathBuf, Session) {
+    let repo = temp_repo(tag);
+    fs::write(repo.join(file), base).unwrap();
+    fs::write(
+        repo.join(".gitattributes"),
+        include_str!("../../../.gitattributes"),
+    )
+    .unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "add file"]);
+    let sa = wt_session(&repo, "s_first");
+    let mut sb = wt_session(&repo, "s_second");
+    sb.native_id = None;
+    fs::write(Path::new(&sa.cwd).join(file), a).unwrap();
+    fs::write(Path::new(&sb.cwd).join(file), b).unwrap();
+    merge_worktree(&repo, &sa, false).unwrap();
+    (repo, sb)
+}
+
+/// Sends an MCP-style merge of `s` on behalf of `ses_boss`.
+fn agent_merge(s: &Session, ctl: Option<&MockCtl>) -> Frame {
+    let shared = test_shared();
+    {
+        let mut inner = shared.inner.lock().unwrap();
+        inner.state.sessions.insert(s.id.clone(), s.clone());
+        if let Some(ctl) = ctl {
+            let entry = SessionEntry {
+                ctl: ctl.as_ctl(),
+                run: new_id("run"),
+            };
+            inner.sessions.insert(s.id.clone(), entry);
+        }
+    }
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::WorktreeMerge {
+            session: s.id.clone(),
+            dry_run: false,
+            resolve: false,
+            auto_resolve: true,
+            requester: Some("ses_boss".into()),
+            strategy: None,
+        },
+    );
+    rx.rx.recv().unwrap()
+}
+
+#[test]
+fn changelog_appends_union_merge_cleanly() {
+    let (repo, s) = diverged(
+        "union",
+        "CHANGELOG.md",
+        "# Log\n- old\n",
+        "# Log\n- old\n- a\n",
+        "# Log\n- old\n- b\n",
+    );
+    merge_worktree(&repo, &s, false).unwrap();
+    assert_eq!(
+        fs::read_to_string(repo.join("CHANGELOG.md")).unwrap(),
+        "# Log\n- old\n- a\n- b\n"
+    );
+}
+
+#[test]
+fn trivial_conflicts_auto_resolve_and_merge_completes() {
+    for (file, base, a, b, want) in [
+        ("list.txt", "x\n", "x\na\n", "x\nb\n", "x\nb\na\n"),
+        (
+            "table.md",
+            "| T1 | one |\n| T2 | two |\n",
+            "| T1 | one (已完成) |\n| T2 | two |\n",
+            "| T1 | one |\n| T2 | two (已完成) |\n",
+            "| T1 | one (已完成) |\n| T2 | two (已完成) |\n",
+        ),
+    ] {
+        let (repo, s) = diverged("trivial", file, base, a, b);
+        match agent_merge(&s, None) {
+            Frame::Ok { .. } => {}
+            other => panic!("expected Ok, got {other:?}"),
+        }
+        let got = fs::read_to_string(repo.join(file)).unwrap();
+        // The retried merge keeps the resolved order: the second worker's side first.
+        assert_eq!(got, want);
+        assert!(!has_uncommitted(&repo).unwrap());
+    }
+}
+
+#[test]
+fn real_conflict_is_handed_off_with_requester() {
+    let (repo, s) = diverged("handoff", "a.txt", "base\n", "first\n", "second\n");
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    let ctl = MockCtl::default();
+    match agent_merge(&s, Some(&ctl)) {
+        Frame::Ok { note: Some(n) } => assert!(n.contains("TASK_DONE"), "{n}"),
+        other => panic!("expected Ok, got {other:?}"),
+    }
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"]), head);
+    let content = fs::read_to_string(Path::new(&s.cwd).join("a.txt")).unwrap();
+    assert!(content.contains("<<<<<<<"), "{content}");
+    let inputs = ctl.inputs();
+    assert!(
+        inputs
+            .iter()
+            .any(|i| i.contains("ses_boss") && i.contains("conflicts resolved")),
+        "{inputs:?}"
+    );
+}
+
+#[test]
+fn exited_unresumable_worker_gets_agent_worded_error() {
+    let (_repo, s) = diverged("dead", "a.txt", "base\n", "first\n", "second\n");
+    match agent_merge(&s, None) {
+        Frame::Error { message } => {
+            assert!(
+                message.contains("a.txt") && message.contains(&s.cwd),
+                "{message}"
+            );
+            assert!(!message.contains(":merge"), "{message}");
+        }
+        other => panic!("expected Error, got {other:?}"),
+    }
+    // The worktree is left untouched.
+    assert!(!has_uncommitted(Path::new(&s.cwd)).unwrap());
+}
+
+#[test]
+fn auto_resolve_conflicts_defaults_to_true() {
+    assert!(crate::config::Config::default()
+        .git
+        .auto_resolve_conflicts());
+    let off: crate::config::Config =
+        toml::from_str("[git]\nauto_resolve_conflicts = false\n").unwrap();
+    assert!(!off.git.auto_resolve_conflicts());
 }
 
 #[test]
@@ -1493,6 +1632,8 @@ fn merge_rebase_resolve_loop_delegates_to_session() {
             session: sb.id.clone(),
             dry_run: false,
             resolve: true,
+            auto_resolve: false,
+            requester: None,
             strategy: Some(ertangle_protocol::MergeStrategy::Rebase),
         },
     );
@@ -1569,6 +1710,8 @@ fn worktree_merge_respects_project_config_rebase_strategy() {
             session: s.id.clone(),
             dry_run: false,
             resolve: false,
+            auto_resolve: false,
+            requester: None,
             strategy: None,
         },
     );
@@ -11833,6 +11976,8 @@ fn fetch_diff_and_merge_in(env: &XferEnv) {
             session: sid.clone(),
             dry_run: false,
             resolve: false,
+            auto_resolve: false,
+            requester: None,
             strategy: Some(ertangle_protocol::MergeStrategy::Merge),
         },
     );

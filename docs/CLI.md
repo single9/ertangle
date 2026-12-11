@@ -77,7 +77,7 @@ ertangle queue <session-or-label> [--clear]        # View or clear prompt queue
 ertangle worktrees                                 # List all managed git worktrees
 ertangle diff <session-or-label> [--stat] [--max-lines <n>] [paths...] # View git diff for a session
 ertangle review <session-or-label> --location <file>:<line> "Review comment"
-ertangle merge <session-or-label> [--dry-run] [--resolve] # Merge session branch back to main
+ertangle merge <session-or-label> [--dry-run] [--resolve] # Merge session branch back to main (resolve conflicts, see [git].auto_resolve_conflicts)
 ertangle pr <session-or-label> --title "PR title"  # Create GitHub Pull Request via gh
 ertangle gc [--session <id>]                       # Clean up merged worktrees safely
 

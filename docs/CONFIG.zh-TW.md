@@ -106,6 +106,7 @@ focus = []                        # 審查重點提示，例如 ["correctness", 
 [git]
 # Git 與 Worktree 設定 (基於安全性僅讀取全域設定檔)
 pre_merge_command = "cargo test"  # 合併前驗證指令；非零結束碼會中止合併
+auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，否則交由 worker 處理
 ```
 
 > [!TIP]

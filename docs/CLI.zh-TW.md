@@ -77,7 +77,7 @@ ertangle queue <session-or-label> [--clear]        # 檢視或清空提示詞佇
 ertangle worktrees                                 # 列出所有受管理的 Git Worktree
 ertangle diff <session-or-label> [--stat] [--max-lines <n>] [paths...] # 檢視 Session 的 Git Diff
 ertangle review <session-or-label> --location <file>:<line> "審查意見"
-ertangle merge <session-or-label> [--dry-run] [--resolve] # 將 Session 分支合併回主分支
+ertangle merge <session-or-label> [--dry-run] [--resolve] # 將 Session 分支合併回主分支 (衝突處理見 [git].auto_resolve_conflicts)
 ertangle pr <session-or-label> --title "PR 標題"   # 透過 gh 建立 GitHub Pull Request
 ertangle gc [--session <id>]                       # 安全清理已合併的 Worktree
 

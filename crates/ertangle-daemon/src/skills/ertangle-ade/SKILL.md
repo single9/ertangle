@@ -35,7 +35,7 @@ After sending `TASK_DONE`, stop your turn immediately.
 1. Break the goal into tasks; `ertangle_task_create` with `depends_on` for ordering (or pass `task_title` / `task_id` directly to `ertangle_spawn`).
 2. `ertangle_spawn` workers (each gets its own git worktree/branch) with self-contained prompts.
 3. End your turn (`Idle`) to receive `TASK_DONE` / `TASK_BLOCKED` via daemon auto-wakeup (0 token cost); answer `QUERY` with `ANSWER`.
-4. Review with `ertangle_diff` (`stat_only: true` or `paths: [...]` to save tokens; lock/designer files are folded by default), then `ertangle_merge` each worker branch.
+4. Review with `ertangle_diff` (`stat_only: true` or `paths: [...]` to save tokens; lock/designer files are folded by default), then `ertangle_merge` each worker branch. On conflict it auto-resolves trivial hunks or hands the conflict to the worker: end your turn, wait for its `TASK_DONE <task_id> conflicts resolved`, then merge again.
 5. Update the task board (`ertangle_task_update`) and report to your own parent or the user.
 
 ## Worker workflow

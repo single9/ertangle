@@ -766,6 +766,8 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                         session: s,
                         dry_run: parsed.dry_run,
                         resolve: parsed.resolve,
+                        auto_resolve: false,
+                        requester: None,
                         strategy: parsed.strategy,
                     },
                 )?;
