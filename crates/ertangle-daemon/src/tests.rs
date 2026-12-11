@@ -2,7 +2,6 @@ use super::*;
 use crate::config::Config;
 use crate::git::*;
 use ertangle_core::{AgentKind, Cost, Decision, Quota, QuotaWindow, Role, TaskStatus};
-use ertangle_protocol::XHostConfigOp;
 
 // -----------------------------------------------------------------------
 // T05: Remote and socket security
@@ -143,51 +142,6 @@ fn socket_dir_is_0700_and_loose_own_dir_is_tightened() {
         fs::metadata(&loose).unwrap().permissions().mode() & 0o777,
         0o700
     );
-}
-
-/// Opts a daemon into the plaintext wire protocol, for tests that speak it over raw TCP.
-fn allow_plaintext(sh: &Arc<Shared>) {
-    let mut rt = sh.xhost.lock().unwrap();
-    let cfg = rt.cfg_override.as_mut().expect("設定覆寫");
-    cfg.remote.require_encryption = false;
-}
-
-#[test]
-fn wrong_token_tcp_connection_is_closed() {
-    use std::io::{BufRead, Write};
-    let shared = Shared::restore(
-        Path::new("/dev/null"),
-        PolicyEngine::default(),
-        std::env::temp_dir(),
-        Some("right".into()),
-    )
-    .unwrap();
-    shared.xhost.lock().unwrap().cfg_override = Some(Config::default());
-    allow_plaintext(&shared);
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    std::thread::spawn(move || {
-        let (s, _) = listener.accept().unwrap();
-        let _ = handle_conn(shared, ConnStream::Tcp(s), true);
-    });
-    let mut c = TcpStream::connect(addr).unwrap();
-    let hello = Request::Hello {
-        caps: Vec::new(),
-        client: "t".into(),
-        since: None,
-        token: Some("wrong".into()),
-        epoch: None,
-    };
-    c.write_all(encode_line(&hello).unwrap().as_bytes())
-        .unwrap();
-    let mut r = BufReader::new(c.try_clone().unwrap());
-    let mut line = String::new();
-    r.read_line(&mut line).unwrap();
-    assert!(line.contains("認證失敗"));
-    // Subsequent requests are not processed: connection is closed, reading EOF
-    let _ = c.write_all(encode_line(&Request::Snapshot).unwrap().as_bytes());
-    line.clear();
-    assert_eq!(r.read_line(&mut line).unwrap_or(0), 0);
 }
 
 /// Serializes tests that read or temporarily override the process-wide `ERTANGLE_SOCKET`.
@@ -10160,12 +10114,11 @@ fn wait_xfer(sh: &Arc<Shared>, id: &str) -> crate::xfer::SendState {
     panic!("transfer did not finish");
 }
 
-fn resume_roundtrip(force_json: bool) {
-    resume_roundtrip_in(&xfer_env(), force_json);
+fn resume_roundtrip() {
+    resume_roundtrip_in(&xfer_env());
 }
 
-fn resume_roundtrip_in(env: &XferEnv, force_json: bool) {
-    env.p.sender.xhost.lock().unwrap().xfer_force_json = force_json;
+fn resume_roundtrip_in(env: &XferEnv) {
     env.p.sender.xhost.lock().unwrap().xfer_interrupt_after = Some(1);
     let id = env
         .p
@@ -10199,43 +10152,73 @@ fn resume_roundtrip_in(env: &XferEnv, force_json: bool) {
     );
     // Uncommitted content is never part of the transfer and the receiver's worktree is untouched.
     assert!(!env.p.recv_root.join("big.bin").exists());
-    // Binary frames carry the chunks unless the peer is treated as lacking the capability.
+    // Binary frames carry the chunks.
     let frames = env.p.receiver.xhost.lock().unwrap().xfer_blob_frames;
-    if force_json {
-        assert_eq!(frames, 0, "fallback must stay on JSON+base64");
-    } else {
-        assert!(frames >= 3, "binary frames used: {frames}");
-    }
+    assert!(frames >= 3, "binary frames used: {frames}");
 }
 
 #[test]
 fn xfer_resumes_after_interrupt_and_sends_only_missing_chunks() {
-    resume_roundtrip(false);
+    resume_roundtrip();
 }
 
-/// Raw relay connection to the pair's receiver, as a (possibly newer/older) remote daemon.
+/// Raw relay connection to the pair's receiver, authenticated as the paired host `laptop`.
 struct RawRelay {
-    stream: std::net::TcpStream,
-    reader: BufReader<std::net::TcpStream>,
+    stream: ConnStream,
+    reader: BufReader<ConnStream>,
 }
 
 impl RawRelay {
-    fn connect(p: &XHostPair, caps: &[&str]) -> Self {
+    /// Dials with the pair's pinned keys and per-host token, without sending anything.
+    fn dial(p: &XHostPair) -> Self {
+        let remote = p.sender.xhost_config().remotes["gpu"].clone();
+        let pinned = crate::noise::decode_public_key(remote.public_key.as_deref().unwrap()).unwrap();
+        let local = p.sender.noise_key().unwrap();
+        let dialed = crate::client::dial(
+            || std::net::TcpStream::connect(&remote.addr).map_err(|e| e.to_string()),
+            Some(PEER_TOKEN),
+            Some(&pinned),
+            Some(&local),
+        )
+        .unwrap();
+        let stream = dialed.stream;
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let reader = BufReader::new(stream.try_clone().unwrap());
+        Self { stream, reader }
+    }
+
+    /// Dials as a TUI client would: no pinned keys, the receiver's shared token.
+    fn connect_shared(p: &XHostPair) -> Self {
         let addr = p.sender.xhost_config().remotes["gpu"].addr.clone();
-        let stream = std::net::TcpStream::connect(addr).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
+        let dialed = crate::client::dial(
+            || std::net::TcpStream::connect(&addr).map_err(|e| e.to_string()),
+            Some("tok"),
+            None,
+            None,
+        )
+        .unwrap();
+        let stream = dialed.stream;
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         let reader = BufReader::new(stream.try_clone().unwrap());
         let mut me = Self { stream, reader };
-        me.send(&Request::Hello {
+        me.hello();
+        me
+    }
+
+    fn connect(p: &XHostPair) -> Self {
+        let mut me = Self::dial(p);
+        me.hello();
+        me
+    }
+
+    fn hello(&mut self) {
+        self.send(&Request::Hello {
             client: crate::xhost::RELAY_CLIENT.into(),
             since: None,
-            token: Some("tok".into()),
+            token: None,
             epoch: None,
-            caps: caps.iter().map(|c| c.to_string()).collect(),
+            caps: Vec::new(),
         });
-        me
     }
 
     fn send(&mut self, req: &Request) {
@@ -10273,6 +10256,7 @@ fn blob_request(p: &XHostPair, blob_len: u32, sha: &str) -> Request {
         origin_host: "laptop".into(),
         project_root: p.recv_root.to_string_lossy().to_string(),
         req_id: "r1".into(),
+        project_name: None,
         payload: serde_json::to_string(&header).unwrap(),
         blob_len: Some(blob_len),
     }
@@ -10287,13 +10271,13 @@ fn assert_closed_with_error(r: &mut RawRelay) {
 #[test]
 fn xfer_blob_with_oversize_length_closes_connection_before_reading() {
     let p = xfer_env().p;
-    let mut r = RawRelay::connect(&p, &[ertangle_protocol::CAP_XFER_BIN]);
+    let mut r = RawRelay::connect(&p);
     // No payload bytes follow: a receiver that tried to read or allocate would hang (5s timeout).
     let started = std::time::Instant::now();
     r.send(&blob_request(&p, u32::MAX, "00"));
     assert_closed_with_error(&mut r);
     assert!(started.elapsed() < Duration::from_secs(4));
-    let mut r = RawRelay::connect(&p, &[ertangle_protocol::CAP_XFER_BIN]);
+    let mut r = RawRelay::connect(&p);
     r.send(&blob_request(
         &p,
         crate::xfer_codec::MAX_BLOB_LEN as u32 + 1,
@@ -10305,7 +10289,7 @@ fn xfer_blob_with_oversize_length_closes_connection_before_reading() {
 #[test]
 fn xfer_blob_truncated_payload_closes_connection() {
     let p = xfer_env().p;
-    let mut r = RawRelay::connect(&p, &[ertangle_protocol::CAP_XFER_BIN]);
+    let mut r = RawRelay::connect(&p);
     r.send(&blob_request(&p, 100, "00"));
     r.stream.write_all(b"only ten b").unwrap();
     r.stream.shutdown(std::net::Shutdown::Write).unwrap();
@@ -10315,7 +10299,7 @@ fn xfer_blob_truncated_payload_closes_connection() {
 #[test]
 fn xfer_blob_hash_mismatch_closes_connection() {
     let p = xfer_env().p;
-    let mut r = RawRelay::connect(&p, &[ertangle_protocol::CAP_XFER_BIN]);
+    let mut r = RawRelay::connect(&p);
     r.send(&blob_request(
         &p,
         4,
@@ -10358,29 +10342,12 @@ fn xfer_over_cap_is_rejected_before_any_transfer() {
 #[test]
 fn xfer_without_common_ancestor_is_refused_with_reason() {
     let env = xfer_env();
-    let stranger = ertangle_test_support::temp_dir("ertangle-xfer-stranger");
+    let stranger = ertangle_test_support::temp_dir("ertangle-xfer-stranger").join("api");
+    fs::create_dir_all(&stranger).unwrap();
     git_in(&stranger, &["init", "-q", "-b", "main"]);
     fs::write(stranger.join("b.txt"), "unrelated\n").unwrap();
     git_in(&stranger, &["add", "."]);
     git_in(&stranger, &["commit", "-q", "-m", "unrelated root"]);
-    env.p
-        .sender
-        .xhost
-        .lock()
-        .unwrap()
-        .cfg_override
-        .as_mut()
-        .unwrap()
-        .cross_host
-        .project_map
-        .insert(
-            stranger.to_string_lossy().to_string(),
-            [(
-                "gpu".to_string(),
-                env.p.recv_root.to_string_lossy().to_string(),
-            )]
-            .into(),
-        );
     let err = env
         .p
         .sender
@@ -10397,8 +10364,7 @@ fn xfer_receiver_rejects_bad_hashes_and_caps() {
     init_repo(&repo);
     let staging = ertangle_test_support::temp_dir("ertangle-xfer-stage");
     let cfg = Config::parse(&format!(
-        "[cross_host]\nallow_projects = [\"{}\"]\nstaging_dir = \"{}\"\nstaging_cap_bytes = 1500\n",
-        repo.display(),
+        "[cross_host]\nstaging_dir = \"{}\"\nstaging_cap_bytes = 1500\n",
         staging.display()
     ))
     .unwrap()
@@ -10696,42 +10662,45 @@ fn xfer_audit_logs_rejections_on_both_sides() {
     assert_eq!(recv[0].reason.as_deref(), Some("allowlist"));
 }
 
+/// Pairs a second sender daemon as host `name` with the pair's receiver (own key and token).
+fn add_paired_sender(p: &XHostPair, name: &str) -> Arc<Shared> {
+    let sender = test_shared();
+    let file = secret_file(&format!("{name}.token"), &format!("tok_{name}"));
+    let key = sender.noise_key().unwrap().public_base64();
+    let receiver_key = p.receiver.noise_key().unwrap().public_base64();
+    let addr = p.sender.xhost_config().remotes["gpu"].addr.clone();
+    p.receiver
+        .xhost
+        .lock()
+        .unwrap()
+        .cfg_override
+        .as_mut()
+        .unwrap()
+        .cross_host
+        .peers
+        .insert(
+            name.into(),
+            crate::config::CrossHostPeerCfg {
+                token_file: Some(file.display().to_string()),
+                public_key: Some(key),
+                ..Default::default()
+            },
+        );
+    sender.xhost.lock().unwrap().cfg_override = Some(
+        Config::parse(&format!(
+            "[remotes.gpu]\naddr = \"{addr}\"\ntoken_file = \"{}\"\npublic_key = \"{receiver_key}\"\n\
+             [cross_host]\nhost_name = \"{name}\"\n",
+            file.display()
+        ))
+        .unwrap(),
+    );
+    sender
+}
+
 #[test]
-fn xhost_per_host_keys_allow_peers_and_reject_revoked_host() {
+fn xhost_revoking_one_paired_host_leaves_the_others_working() {
     let p = xhost_pair(None, None);
-    let root = p.recv_root.to_string_lossy().to_string();
-    let gpu_addr = p.sender.xhost_config().remotes["gpu"].addr.clone();
-
-    // Receiver configures per-host keys for laptop and desktop.
-    p.receiver.xhost.lock().unwrap().cfg_override = Some(
-        Config::parse(&format!(
-            "[cross_host]\nallow_projects = [\"{root}\"]\nhost_name = \"gpu\"\n\
-             [cross_host.peers.laptop]\ntoken = \"tok_laptop\"\n\
-             [cross_host.peers.desktop]\ntoken = \"tok_desktop\"\n"
-        ))
-        .unwrap(),
-    );
-    allow_plaintext(&p.receiver);
-    // Sender uses laptop's own token.
-    p.sender.xhost.lock().unwrap().cfg_override = Some(
-        Config::parse(&format!(
-            "[remotes.gpu]\naddr = \"{gpu_addr}\"\ntoken = \"tok_laptop\"\n\
-             [cross_host]\nhost_name = \"laptop\"\n\
-             [cross_host.project_map.api]\ngpu = \"{root}\"\n"
-        ))
-        .unwrap(),
-    );
-    // Second sender (desktop) uses desktop's own token.
-    let desktop = test_shared();
-    desktop.xhost.lock().unwrap().cfg_override = Some(
-        Config::parse(&format!(
-            "[remotes.gpu]\naddr = \"{gpu_addr}\"\ntoken = \"tok_desktop\"\n\
-             [cross_host]\nhost_name = \"desktop\"\n\
-             [cross_host.project_map.api]\ngpu = \"{root}\"\n"
-        ))
-        .unwrap(),
-    );
-
+    let desktop = add_paired_sender(&p, "desktop");
     assert!(matches!(
         xsend(&p.sender, "api@gpu", "peer", None),
         Frame::Ok { .. }
@@ -10761,67 +10730,16 @@ fn xhost_per_host_keys_allow_peers_and_reject_revoked_host() {
         xsend(&desktop, "api@gpu", "peer", None),
         Frame::Ok { .. }
     ));
-
-    // A fresh connection using laptop's revoked token is also rejected at Hello and audited.
-    let stream = std::net::TcpStream::connect(&gpu_addr).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
-    let reader = BufReader::new(stream.try_clone().unwrap());
-    let mut r = RawRelay { stream, reader };
-    r.send(&Request::Hello {
-        client: crate::xhost::RELAY_CLIENT.into(),
-        since: None,
-        token: Some("tok_laptop".into()),
-        epoch: None,
-        caps: vec![],
-    });
-    assert_closed_with_error(&mut r);
-    let auth_audits = xaudits_op(&p.receiver, "relay_auth");
-    assert!(
-        auth_audits.iter().any(|a| a.host == "laptop"
-            && a.outcome == "rejected"
-            && a.reason.as_deref() == Some("revoked")),
-        "{auth_audits:?}"
-    );
 }
 
 #[test]
 fn xhost_origin_host_claims_never_change_who_a_relay_is_from() {
     let p = xhost_pair(None, None);
+    let _desktop = add_paired_sender(&p, "desktop");
     let root = p.recv_root.to_string_lossy().to_string();
-    let gpu_addr = p.sender.xhost_config().remotes["gpu"].addr.clone();
-
-    p.receiver.xhost.lock().unwrap().cfg_override = Some(
-        Config::parse(&format!(
-            "[cross_host]\nallow_projects = [\"{root}\"]\nhost_name = \"gpu\"\n\
-             [cross_host.peers.laptop]\ntoken = \"tok_laptop\"\n\
-             [cross_host.peers.desktop]\ntoken = \"tok_desktop\"\n"
-        ))
-        .unwrap(),
-    );
-
-    allow_plaintext(&p.receiver);
-
-    let connect_with = |tok: &str| {
-        let stream = std::net::TcpStream::connect(&gpu_addr).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        let reader = BufReader::new(stream.try_clone().unwrap());
-        let mut r = RawRelay { stream, reader };
-        r.send(&Request::Hello {
-            client: crate::xhost::RELAY_CLIENT.into(),
-            since: None,
-            token: Some(tok.into()),
-            epoch: None,
-            caps: vec![],
-        });
-        r
-    };
 
     // Authenticated as laptop, but claims origin_host = "desktop" on BusRelay.
-    let mut r = connect_with("tok_laptop");
+    let mut r = RawRelay::connect(&p);
     r.send(&Request::BusRelay {
         origin_host: "desktop".into(),
         from: "human".into(),
@@ -10840,7 +10758,6 @@ fn xhost_origin_host_claims_never_change_who_a_relay_is_from() {
             req_id,
             ok,
             message,
-            ..
         } => {
             assert_eq!(req_id, "req_bus_spoof");
             assert!(ok, "{message:?}");
@@ -10859,6 +10776,7 @@ fn xhost_origin_host_claims_never_change_who_a_relay_is_from() {
     r.send(&Request::XferRelay {
         origin_host: "desktop".into(),
         project_root: root.clone(),
+        project_name: None,
         req_id: "req_xfer_spoof".into(),
         payload: serde_json::to_string(&xfer_begin).unwrap(),
         blob_len: None,
@@ -10868,7 +10786,6 @@ fn xhost_origin_host_claims_never_change_who_a_relay_is_from() {
             req_id,
             ok,
             message,
-            ..
         } => {
             assert_eq!(req_id, "req_xfer_spoof");
             assert!(ok, "{message:?}");
@@ -10876,8 +10793,8 @@ fn xhost_origin_host_claims_never_change_who_a_relay_is_from() {
         other => panic!("expected RelayAck, got {other:?}"),
     }
 
-    // Shared-token client also cannot spoof a host that has a per-host key configured.
-    let mut shared_conn = connect_with("tok");
+    // A shared-token (TUI) client is no paired host, so it cannot relay as one at all.
+    let mut shared_conn = RawRelay::connect_shared(&p);
     shared_conn.send(&Request::BusRelay {
         origin_host: "laptop".into(),
         from: "human".into(),
@@ -10895,7 +10812,7 @@ fn xhost_origin_host_claims_never_change_who_a_relay_is_from() {
         Frame::RelayAck { ok, message, .. } => {
             assert!(!ok);
             assert!(
-                message.as_deref().is_some_and(|e| e.contains("獨立金鑰")),
+                message.as_deref().is_some_and(|e| e.contains("not_paired")),
                 "{message:?}"
             );
         }

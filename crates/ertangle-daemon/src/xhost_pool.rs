@@ -381,11 +381,16 @@ impl Inner {
             Ok(tcp)
         };
         let auth = &self.auth;
-        let pinned = *lock(&auth.remote_key);
+        // Host links only ever run between paired hosts: the pinned key is the pairing.
+        let Some(pinned) = *lock(&auth.remote_key) else {
+            return Err(tr!(
+                "not_paired: 尚未與對端主機配對，請先執行 ertangle xhost pair 完成配對"
+            ));
+        };
         let dialed = dial(
             open,
             auth.token.as_deref(),
-            pinned.as_ref(),
+            Some(&pinned),
             auth.local_key.as_deref(),
         )?;
         let mut writer = dialed.stream;
