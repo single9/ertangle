@@ -158,34 +158,11 @@ pub(crate) struct LogicalProjectEntry {
     pub(crate) local_root: Option<String>,
 }
 
-/// Resolve `(host, root)` to a logical project name using `project_map` first,
-/// falling back to the directory basename (`project_name(root, &[])`).
-pub(crate) fn resolve_logical_project(
-    host: &str,
-    root: &str,
-    project_map: &BTreeMap<String, BTreeMap<String, String>>,
-) -> String {
+/// Logical project name of `root`: its directory basename, so the same project on different
+/// hosts groups together by name.
+pub(crate) fn resolve_logical_project(root: &str) -> String {
     if root.is_empty() {
         return String::new();
-    }
-    if host == "local" {
-        if let Some((logical, _)) = project_map
-            .iter()
-            .find(|(_, hosts)| hosts.get("local").is_some_and(|r| r == root))
-        {
-            return logical.clone();
-        }
-        let base = project_name(root, &[]);
-        if project_map.contains_key(&base) {
-            return base;
-        }
-        return base;
-    }
-    if let Some((logical, _)) = project_map
-        .iter()
-        .find(|(_, hosts)| hosts.get(host).is_some_and(|r| r == root))
-    {
-        return logical.clone();
     }
     project_name(root, &[])
 }
@@ -647,7 +624,7 @@ impl App {
             .to_string();
         let theme_overrides = cfg.tui.theme_colors.clone();
         let initial_scope = (!home_proj.is_empty())
-            .then(|| resolve_logical_project("local", &home_proj, &BTreeMap::new()));
+            .then(|| resolve_logical_project(&home_proj));
 
         let mut hosts = BTreeMap::new();
         hosts.insert("local".into(), HostData::new("local"));
@@ -965,19 +942,9 @@ impl App {
         &self.active_host
     }
 
-    /// Authoritative `project_map` (prefers `"local"` host state when non-empty so switching
-    /// `active_host` to a remote host does not lose the configured cross-host project map).
-    pub(crate) fn project_map(&self) -> &BTreeMap<String, BTreeMap<String, String>> {
-        self.hosts
-            .get("local")
-            .map(|h| &h.state.project_map)
-            .filter(|m| !m.is_empty())
-            .unwrap_or(&self.state.project_map)
-    }
-
-    /// Resolve `(host, root)` to a logical project name using `project_map` + basename fallback.
-    pub(crate) fn resolve_logical_project(&self, host: &str, root: &str) -> String {
-        resolve_logical_project(host, root, self.project_map())
+    /// Resolve `(host, root)` to a logical project name (directory basename).
+    pub(crate) fn resolve_logical_project(&self, _host: &str, root: &str) -> String {
+        resolve_logical_project(root)
     }
 
     /// Logical project name for `self.home_project` on `LOCAL_HOST`.
@@ -1465,11 +1432,6 @@ impl App {
         if self.cwd_for_logical_on_host(logical, "local").is_some() {
             return "local".to_string();
         }
-        if let Some(hosts) = self.project_map().get(logical) {
-            if let Some(h) = hosts.keys().find(|k| self.hosts.contains_key(*k)) {
-                return h.clone();
-            }
-        }
         for (hname, state) in self.host_states() {
             if state
                 .sessions
@@ -1483,9 +1445,6 @@ impl App {
     }
 
     pub(crate) fn cwd_for_logical_on_host(&self, logical: &str, host: &str) -> Option<String> {
-        if let Some(root) = self.project_map().get(logical).and_then(|m| m.get(host)) {
-            return Some(root.clone());
-        }
         if host == "local"
             && !self.home_project.is_empty()
             && self.resolve_logical_project("local", &self.home_project) == logical
@@ -2674,11 +2633,7 @@ impl App {
                     .any(|s| self.resolve_logical_project(hf, s.project_root()) == logical)
             }) || (*hf == "local"
                 && !self.home_project.is_empty()
-                && self.resolve_logical_project("local", &self.home_project) == logical)
-                || self
-                    .project_map()
-                    .get(logical)
-                    .is_some_and(|m| m.contains_key(hf));
+                && self.resolve_logical_project("local", &self.home_project) == logical);
             if !exists_on_host {
                 self.host_filter = None;
             }

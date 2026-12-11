@@ -1436,10 +1436,6 @@ pub struct State {
     /// Structured handoff checkpoints per session.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub checkpoints: BTreeMap<SessionId, SessionCheckpoint>,
-    /// Cross-host logical project mapping (`local_project -> { remote_host -> remote_path }`),
-    /// populated by the daemon from `[cross_host.project_map]` for TUI aggregation (T158).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub project_map: BTreeMap<String, BTreeMap<String, String>>,
     /// Workers this daemon spawned on other hosts, sorted by session ID.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote_workers: Vec<RemoteWorkerInfo>,
@@ -1464,7 +1460,6 @@ impl Default for State {
             queues: BTreeMap::new(),
             inbox_cursors: BTreeMap::new(),
             checkpoints: BTreeMap::new(),
-            project_map: BTreeMap::new(),
             remote_workers: Vec::new(),
         }
     }
@@ -1523,7 +1518,6 @@ impl State {
             queues,
             inbox_cursors,
             checkpoints,
-            project_map,
             remote_workers,
         } = self;
         State {
@@ -1543,7 +1537,6 @@ impl State {
             queues: queues.clone(),
             inbox_cursors: inbox_cursors.clone(),
             checkpoints: checkpoints.clone(),
-            project_map: project_map.clone(),
             remote_workers: remote_workers.clone(),
         }
     }
@@ -3366,10 +3359,6 @@ pub(crate) mod tests {
         st.tasks.insert("task_1".into(), task);
         st.queues.insert("s1".into(), vec!["queued".into()]);
         st.inbox_cursors.insert("s1".into(), "msg_1".into());
-        st.project_map.insert(
-            "ertangle".into(),
-            BTreeMap::from([("gpu".into(), "/srv/ertangle".into())]),
-        );
         st.transcripts.insert(
             "s1".into(),
             VecDeque::from(vec!["line 1".to_string(), "line 2".to_string()]),

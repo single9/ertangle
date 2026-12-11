@@ -2386,13 +2386,6 @@ fn start_multi_host_project_picker(app: &mut App, cfg: &ertangle_daemon::config:
             ensure_extra(host_name, s.1.project_root());
         }
     }
-    for hosts in app.project_map().values() {
-        for (h, r) in hosts {
-            if app.hosts.contains_key(h) {
-                ensure_extra(h, r);
-            }
-        }
-    }
 
     let (all_live, all_total) = entries.iter().fold((0usize, 0usize), |(l, t), e| {
         (l.saturating_add(e.live), t.saturating_add(e.total))
