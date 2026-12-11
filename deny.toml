@@ -14,7 +14,12 @@ db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "deny"
 # Only flag unmaintained direct workspace dependencies; transitive unmaintained crates do not break CI.
 unmaintained = "workspace"
-ignore = []
+ignore = [
+    # curve25519-dalek 4.1.3 (via spake2 0.4.0): the AVX-512 bug only affects 4.x builds made
+    # with a nightly compiler on AVX-512 CPUs. ertangle builds with stable only. spake2 has no
+    # stable release on dalek 5.1 yet; drop this once it does.
+    { id = "RUSTSEC-2026-0620", reason = "4.x is affected only on nightly; we build with stable" },
+]
 
 [sources]
 unknown-registry = "deny"
