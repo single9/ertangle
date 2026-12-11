@@ -596,6 +596,9 @@ impl Shared {
         let Target::Direct(addr) = to else {
             return None;
         };
+        if let Some(route) = self.remote_parent_route(from?, addr) {
+            return Some(route);
+        }
         let (label, host) = addr.rsplit_once('@')?;
         if label.is_empty() {
             return None;
@@ -608,6 +611,69 @@ impl Shared {
         let sender = inner.state.resolve_session_id(from?)?;
         let root = inner.state.sessions.get(&sender)?.project_root();
         Some((format!("{root}@{host}"), Target::Direct(label.to_string())))
+    }
+
+    /// The route to the spawner on another host, when `addr` names it: `parent`, its session id,
+    /// or `label@host`. The project is the spawner's own, as the sender's may not exist there.
+    fn remote_parent_route(&self, from: &str, addr: &str) -> Option<(String, Target)> {
+        let (sender, parent) = {
+            let inner = lock(&self.inner);
+            let sender = inner.state.resolve_session_id(from)?;
+            let parent = inner.state.sessions.get(&sender)?.remote_parent.clone()?;
+            if inner.state.resolve_session_id(addr).is_some() {
+                return None;
+            }
+            (sender, parent)
+        };
+        // Follows a renamed host, which the session's own record does not.
+        let origin = lock(&self.xhost)
+            .relay_origins
+            .get(&sender)
+            .cloned()
+            .unwrap_or_else(|| parent.host.clone());
+        let named = addr.rsplit_once('@').is_some_and(|(who, host)| {
+            (who == parent.label || who == parent.session)
+                && (host == parent.host || host == origin)
+        });
+        if !(named || addr == "parent" || addr == parent.session) {
+            return None;
+        }
+        let host = remote_name_for(&self.xhost_config(), &origin).unwrap_or(origin);
+        let project = Some(parent.project.as_str())
+            .filter(|p| !p.is_empty())
+            .unwrap_or("parent");
+        Some((format!("{project}@{host}"), Target::Direct(parent.session)))
+    }
+
+    /// The local session `to` names that spawned a worker on the peer `host`, with its project.
+    /// That relationship alone lets the peer's messages reach it.
+    fn spawner_for_peer(
+        &self,
+        cfg: &Config,
+        host: &str,
+        to: &Target,
+    ) -> Option<(SessionId, String)> {
+        let Target::Direct(wanted) = to else {
+            return None;
+        };
+        let alias = remote_name_for(cfg, host);
+        let spawners: Vec<String> = lock(&self.xhost)
+            .remote_workers
+            .values()
+            .filter(|w| w.host == host || alias.as_ref() == Some(&w.host))
+            .filter_map(|w| w.parent.clone())
+            .collect();
+        let inner = lock(&self.inner);
+        let mut found = inner
+            .state
+            .sessions
+            .values()
+            .filter(|s| spawners.contains(&s.id) && (s.id == *wanted || s.label == *wanted));
+        let first = found.next()?;
+        found
+            .next()
+            .is_none()
+            .then(|| (first.id.clone(), first.project_root().to_string()))
     }
 
     /// Sender side: forwards one message to the remote daemon and returns its id and a note.
@@ -877,10 +943,21 @@ impl Shared {
                     resolve_receive_project(&cfg.cross_host, root, name)
                 }
             };
-            let (project_root, res_reason) = resolve(&m.project_root, m.project_name.as_deref())?;
+            // Only the connection authenticated with the peer's own key counts here too.
+            let spawner = peer_host
+                .as_deref()
+                .and_then(|_| self.spawner_for_peer(&cfg, &m.origin_host, &m.to));
+            let to_spawner = spawner.is_some();
+            let (project_root, res_reason) = match spawner {
+                Some((session, root)) => {
+                    m.to = Target::Direct(session);
+                    (root, Some("spawner"))
+                }
+                None => resolve(&m.project_root, m.project_name.as_deref())?,
+            };
             resolved_project = project_root.clone();
             resolve_reason = res_reason;
-            if !full_control {
+            if !full_control && !to_spawner {
                 cfg.cross_host
                     .check_receive(&project_root)
                     .map_err(|e| ("allowlist", e.to_string()))?;

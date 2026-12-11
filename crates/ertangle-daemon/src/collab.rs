@@ -269,6 +269,7 @@ mod tests {
 
     fn sess(id: &str, label: &str, role: Role) -> Session {
         Session {
+            remote_parent: None,
             id: id.into(),
             kind: AgentKind::ClaudeCode,
             label: label.into(),

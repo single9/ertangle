@@ -932,6 +932,21 @@ pub(crate) fn format_task_parent_report(
     }
 }
 
+/// The `label@host` to report to when `task_id` is not on this board and `session` was spawned
+/// from another host.
+fn remote_parent_of_unknown_task(
+    state: &ertangle_core::State,
+    session: &str,
+    task_id: &str,
+) -> Option<String> {
+    if state.tasks.contains_key(task_id) {
+        return None;
+    }
+    let sid = state.resolve_session_id(session)?;
+    let parent = state.sessions.get(&sid)?.remote_parent.as_ref()?;
+    Some(parent.address())
+}
+
 /// Returns `true` when a `Done` transition was held for review, so the parent report must wait.
 pub(crate) fn should_defer_parent_report(
     state: &ertangle_core::State,
@@ -1086,7 +1101,7 @@ fn whoami_payload(
         "effort": s.effort,
         "cwd": s.cwd,
         "branch": s.branch,
-        "parent": s.parent,
+        "parent": s.parent.clone().or_else(|| s.remote_parent.as_ref().map(|p| p.address())),
         "status": s.status,
         "status_note": s.status_note,
         "context": s.context,
@@ -1595,6 +1610,23 @@ where
                 Some(v) => Some(Some(parse_pending_spawn(v, session)?)),
             };
 
+            // A worker spawned from another host reports on a task that only exists there.
+            if let Some(report_body) = format_task_parent_report(&id, status, report) {
+                if let Ok(Frame::Snapshot { state }) = roundtrip(&Request::StateSummary) {
+                    if let Some(parent) = remote_parent_of_unknown_task(&state, session, &id) {
+                        roundtrip(&Request::BusSend {
+                            from: Some(session.to_string()),
+                            to: Target::Direct(parent.clone()),
+                            kind: MsgKind::Chat,
+                            body: report_body,
+                            reply_to: None,
+                            project: None,
+                        })?;
+                        return Ok(json!({ "ok": true, "id": id, "reported_to": parent }));
+                    }
+                }
+            }
+
             let frame = roundtrip(&Request::TaskUpdate {
                 id: id.clone(),
                 status,
@@ -1631,7 +1663,11 @@ where
                         let parent_id = state
                             .resolve_session_id(session)
                             .and_then(|sid| state.sessions.get(&sid))
-                            .and_then(|s| s.parent.clone());
+                            .and_then(|s| {
+                                s.parent
+                                    .clone()
+                                    .or_else(|| s.remote_parent.as_ref().map(|p| p.address()))
+                            });
                         if let Some(pid) = parent_id {
                             if let Ok(send_frame) = roundtrip(&Request::BusSend {
                                 from: Some(session.to_string()),
@@ -2244,6 +2280,7 @@ mod tests {
         st.sessions.insert(
             "ses_42".into(),
             Session {
+                remote_parent: None,
                 scratch: false,
                 id: "ses_42".into(),
                 kind: AgentKind::ClaudeCode,
@@ -2480,6 +2517,7 @@ mod task_list_tests {
         use ertangle_core::SessionStatus;
         let mut state = State::default();
         let make_sess = |id: &str, status: SessionStatus| ertangle_core::Session {
+            remote_parent: None,
             scratch: false,
             id: id.into(),
             label: id.into(),
@@ -2647,6 +2685,35 @@ mod merge_strategy_tests {
             .expect("merge call");
             assert_eq!(seen, Some((want.0, want.1, Some("ses_me".to_string()))));
         }
+    }
+
+    #[test]
+    fn only_a_worker_from_another_host_reports_on_a_task_it_does_not_have() {
+        let mut state = ertangle_core::State::default();
+        let mut worker: ertangle_core::Session = serde_json::from_value(json!({
+            "id": "ses_1", "kind": "claude", "label": "w", "cwd": "/p", "branch": null,
+            "role": "worker", "status": "idle", "model": null,
+            "cost": ertangle_core::Cost::default(),
+            "parent": null, "created_ms": 1, "transport": ""
+        }))
+        .unwrap();
+        state.sessions.insert("ses_1".into(), worker.clone());
+        assert_eq!(
+            remote_parent_of_unknown_task(&state, "ses_1", "task_9"),
+            None
+        );
+
+        worker.remote_parent = Some(ertangle_core::RemoteParent {
+            host: "laptop".into(),
+            session: "ses_boss".into(),
+            label: "boss".into(),
+            project: "/p".into(),
+        });
+        state.sessions.insert("ses_1".into(), worker);
+        assert_eq!(
+            remote_parent_of_unknown_task(&state, "ses_1", "task_9").as_deref(),
+            Some("boss@laptop")
+        );
     }
 
     #[test]
@@ -2826,6 +2893,7 @@ mod merge_strategy_tests {
 
         let mut state = State::default();
         let make_session = |id: &str, cwd: &str| Session {
+            remote_parent: None,
             scratch: false,
             id: id.into(),
             label: id.into(),
@@ -3102,6 +3170,7 @@ mod merge_strategy_tests {
         st.sessions.insert(
             "ses_1".into(),
             ertangle_core::Session {
+                remote_parent: None,
                 scratch: false,
                 id: "ses_1".into(),
                 label: "coord".into(),
@@ -3443,6 +3512,7 @@ mod merge_strategy_tests {
         let mut st = ertangle_core::State::new();
         let mk = |id: &str, label: &str, root: &str, status: ertangle_core::SessionStatus| {
             ertangle_core::Session {
+                remote_parent: None,
                 scratch: false,
                 id: id.into(),
                 label: label.into(),
@@ -3605,6 +3675,7 @@ mod merge_strategy_tests {
     fn whoami_payload_is_compact_and_omits_bloated_fields() {
         let mut st = ertangle_core::State::new();
         let mut s = ertangle_core::Session {
+            remote_parent: None,
             scratch: false,
             id: "ses_1".into(),
             label: "coord".into(),
@@ -3741,6 +3812,7 @@ mod merge_strategy_tests {
         let mut st = ertangle_core::State::new();
         let mk = |id: &str, status: ertangle_core::SessionStatus, ended_ms: Option<u64>| {
             ertangle_core::Session {
+                remote_parent: None,
                 scratch: false,
                 id: id.into(),
                 label: id.into(),

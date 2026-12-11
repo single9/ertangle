@@ -399,6 +399,7 @@ mod tests {
         context: Option<ContextUsage>,
     ) -> Session {
         Session {
+            remote_parent: None,
             id: id.into(),
             kind,
             label: id.into(),

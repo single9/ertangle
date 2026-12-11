@@ -637,6 +637,7 @@ mod tests {
         native_id: Option<&str>,
     ) -> Session {
         Session {
+            remote_parent: None,
             id: id.into(),
             kind: AgentKind::OpenCode,
             label: id.into(),

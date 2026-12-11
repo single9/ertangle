@@ -293,6 +293,7 @@ fn add_session(
     inner.state.sessions.insert(
         id.to_string(),
         Session {
+            remote_parent: None,
             id: id.to_string(),
             kind: AgentKind::OpenCode,
             label: label.to_string(),
@@ -1136,6 +1137,7 @@ fn temp_repo(tag: &str) -> PathBuf {
 fn wt_session(repo: &Path, id: &str) -> Session {
     let (dir, branch) = make_worktree(repo, id).unwrap();
     Session {
+        remote_parent: None,
         id: id.into(),
         kind: AgentKind::ClaudeCode,
         label: format!("w/{id}"),
@@ -1880,6 +1882,7 @@ fn ertangle_status_line_matches_only_ertangle_dir() {
 
 pub(crate) fn restart_session(id: &str, status: SessionStatus) -> Session {
     Session {
+        remote_parent: None,
         id: id.into(),
         kind: AgentKind::ClaudeCode,
         label: id.into(),
@@ -7067,6 +7070,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
     let parent_id: SessionId = "ses_coord".into();
     shared.emit(Event::SessionStarted {
         session: Session {
+            remote_parent: None,
             id: parent_id.clone(),
             kind: AgentKind::ClaudeCode,
             label: "coord".into(),
@@ -7103,6 +7107,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
     std::fs::write(wt_dir.join("feature.txt"), "done\n").unwrap();
     shared.emit(Event::SessionStarted {
         session: Session {
+            remote_parent: None,
             id: wt_sid.clone(),
             kind: AgentKind::ClaudeCode,
             label: "worker/w1".into(),
@@ -8874,6 +8879,7 @@ mod t128_project_bus_tests {
         project_dir: &Path,
     ) {
         let s = Session {
+            remote_parent: None,
             id: id.into(),
             kind: AgentKind::ClaudeCode,
             label: label.into(),
@@ -11471,6 +11477,7 @@ fn xhost_spawn_unpaired_rejected_with_pairing_hint_and_audited() {
         env.p.recv_root.to_string_lossy().to_string(),
         None,
         None,
+        None,
         "req_unpaired".into(),
         dummy_spawn_req(None, Some(PermissionPolicy::Auto)),
     );
@@ -11624,6 +11631,7 @@ fn xhost_spawn_rejects_bypass_permission_on_sender_and_receiver() {
         env.p.recv_root.to_string_lossy().to_string(),
         None,
         None,
+        None,
         "req_bypass".into(),
         dummy_spawn_req(None, Some(PermissionPolicy::Bypass)),
     );
@@ -11665,6 +11673,7 @@ fn xhost_spawn_and_fetch_attribute_to_the_authenticated_host() {
         "desktop".into(),
         "/a".into(),
         root.clone(),
+        None,
         None,
         None,
         "req_spawn_spoof".into(),
@@ -11835,6 +11844,7 @@ fn xhost_spawn_unlisted_git_project_asks_consent_and_non_git_is_rejected() {
         "laptop".into(),
         "/a".into(),
         nongit.to_string_lossy().to_string(),
+        None,
         None,
         None,
         "req_nongit".into(),
@@ -13087,6 +13097,7 @@ fn xhost_full_control_peer_spawns_without_consent() {
             "laptop".into(),
             "/a".into(),
             root.clone(),
+            None,
             None,
             None,
             "req_full".into(),
@@ -15317,4 +15328,134 @@ fn a_dormant_session_that_cannot_resume_fails_with_a_note() {
         .status_note
         .as_deref()
         .is_some_and(|n| n.contains("no agent")));
+}
+
+/// Hands `sender` a relayed `TASK_DONE`, authenticated as the paired host `peer`.
+fn relay_report(sender: &Arc<Shared>, peer: Option<&str>, to: &str, id: &str) -> bool {
+    let (tx, rx) = crate::client_channel(None);
+    if let Some(peer) = peer {
+        tx.set_peer_host(peer);
+    }
+    sender.handle_bus_relay(
+        &tx,
+        crate::xhost::RelayMsg {
+            origin_host: peer.unwrap_or("gpu").into(),
+            from: "worker/remote".into(),
+            // The reporting side only knows the spawner's project by its own path there.
+            project_root: String::new(),
+            project_name: Some("no-such-project".into()),
+            to: Target::Direct(to.into()),
+            kind: MsgKind::Chat,
+            body: format!("TASK_DONE task_1 {id}"),
+            id: id.into(),
+            reply_to: None,
+            hops: 1,
+            req_id: Some(id.into()),
+        },
+    );
+    matches!(
+        rx.rx.recv_timeout(Duration::from_secs(5)).expect("ack"),
+        Frame::RelayAck { ok: true, .. }
+    )
+}
+
+#[test]
+fn a_cross_host_scratch_worker_can_report_back_to_its_spawner() {
+    append_fake_agent_to_path("opencode");
+    let env = setup_xhost_spawn_env(false, false);
+    let state = ertangle_test_support::temp_dir("ertangle-report-back");
+    env.p.receiver.init_scratch(&state);
+    pair_sender_with_receiver(&env);
+    if let Some(cfg) = env.p.receiver.xhost.lock().unwrap().cfg_override.as_mut() {
+        cfg.cross_host.allow_scratch = true;
+    }
+    let boss_root = temp_cwd();
+    for (id, label) in [("ses_boss", "boss"), ("ses_other", "other")] {
+        add_session(
+            &env.p.sender,
+            id,
+            label,
+            SessionStatus::Idle,
+            MockCtl::default().as_ctl(),
+            &boss_root,
+        );
+    }
+    if let Some(cfg) = env.p.sender.xhost.lock().unwrap().cfg_override.as_mut() {
+        for name in ["gpu", "stranger"] {
+            cfg.cross_host.peers.insert(
+                name.into(),
+                crate::config::CrossHostPeerCfg {
+                    token: Some(format!("{name}-secret")),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+
+    let mut spawn = dummy_spawn_req(Some("scratch@gpu".into()), None);
+    spawn.worktree = false;
+    spawn.parent = Some("ses_boss".into());
+    let (tx, rx) = crate::client_channel(None);
+    env.p.sender.handle(&tx, Request::Spawn(spawn));
+    let frame = spawn_frame(&rx);
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+
+    let worker = scratch_session(&env.p.receiver);
+    let parent = worker.remote_parent.clone().expect("remote parent");
+    assert_eq!(parent.address(), "boss@laptop");
+    assert_eq!(parent.session, "ses_boss");
+    assert_eq!(worker.parent, None);
+
+    // Every way the worker may name its spawner leads to that session on that host.
+    for to in ["parent", "boss@laptop", "ses_boss", "ses_boss@laptop"] {
+        let (project, target) = env
+            .p
+            .receiver
+            .reply_route(Some(&worker.id), &Target::Direct(to.into()))
+            .unwrap_or_else(|| panic!("no route for {to}"));
+        assert!(project.ends_with("@laptop"), "{project}");
+        assert_eq!(target, Target::Direct("ses_boss".into()));
+    }
+    let route = |to: &str| {
+        env.p
+            .receiver
+            .reply_route(Some(&worker.id), &Target::Direct(to.into()))
+    };
+    assert_eq!(route("someone"), None);
+
+    // The spawner is reached although no project matches; by id or label.
+    assert!(relay_report(
+        &env.p.sender,
+        Some("gpu"),
+        "ses_boss",
+        "msg_a"
+    ));
+    assert!(relay_report(&env.p.sender, Some("gpu"), "boss", "msg_b"));
+    let delivered = env
+        .p
+        .sender
+        .inner
+        .lock()
+        .unwrap()
+        .state
+        .messages
+        .iter()
+        .filter(|m| m.to == Target::Direct("ses_boss".into()))
+        .count();
+    assert_eq!(delivered, 2);
+
+    // Nobody else gets that shortcut.
+    assert!(!relay_report(
+        &env.p.sender,
+        Some("gpu"),
+        "ses_other",
+        "msg_c"
+    ));
+    assert!(!relay_report(
+        &env.p.sender,
+        Some("stranger"),
+        "ses_boss",
+        "msg_d"
+    ));
+    assert!(!relay_report(&env.p.sender, None, "ses_boss", "msg_e"));
 }

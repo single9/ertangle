@@ -27,7 +27,7 @@ use crate::xhost::{
 use crate::xhost_clone::{clone_target, git_clone, origin_url, strip_credentials, valid_clone_url};
 use crate::{lock, ClientTx, Shared};
 use ertangle_core::{
-    new_id, now_millis, Event, PermissionPolicy, QuestionOption, Role, UserQuestion,
+    new_id, now_millis, Event, PermissionPolicy, QuestionOption, RemoteParent, Role, UserQuestion,
 };
 use ertangle_protocol::{
     Frame, MergeStrategy, PairBeginReply, PairOp, PairSubmitReply, Request, SpawnRequest,
@@ -923,6 +923,13 @@ pub(crate) fn send_cross_spawn(
     };
     forwarded.worktree = !scratch;
 
+    let origin_label = parent.as_deref().and_then(|p| {
+        lock(&shared.inner)
+            .state
+            .sessions
+            .get(p)
+            .map(|s| s.label.clone())
+    });
     let conn = shared.host_conn(host, remote);
     let shared_bg = Arc::clone(shared);
     let reply_bg = reply.clone();
@@ -946,6 +953,8 @@ pub(crate) fn send_cross_spawn(
                 spawn: Box::new(forwarded),
                 project_name: req_project_name,
                 git_remote,
+                origin_session: parent.clone(),
+                origin_label,
             });
         match res {
             Ok(Some(msg)) => {
@@ -1438,6 +1447,7 @@ pub(crate) fn handle_xhost_spawn_relay(
     project_root: String,
     project_name: Option<String>,
     git_remote: Option<String>,
+    spawner: Option<(String, String)>,
     req_id: String,
     spawn: SpawnRequest,
 ) {
@@ -1487,6 +1497,7 @@ pub(crate) fn handle_xhost_spawn_relay(
             .is_some_and(|p| p.full_control);
     let mut spawn = spawn;
     sanitize_peer_spawn(&mut spawn, full_control);
+    let remote_parent = remote_parent(&origin_host, &origin_project, spawner);
     let shared_bg = Arc::clone(shared);
     let reply_bg = reply.clone();
     // Run resolution/consent/spawn on a background thread so a human choice or confirmation does not
@@ -1498,6 +1509,7 @@ pub(crate) fn handle_xhost_spawn_relay(
                 shared: &shared_bg,
                 reply: &reply_bg,
                 origin_host: &origin_host,
+                remote_parent,
                 req_id,
             };
             spawn_scratch_for_peer(
@@ -1626,10 +1638,36 @@ pub(crate) fn handle_xhost_spawn_relay(
             shared: &shared_bg,
             reply: &reply_bg,
             origin_host: &origin_host,
+            remote_parent,
             req_id,
         };
         spawn_and_ack(request, Some(project_root), resolve_reason, local_spawn);
     });
+}
+
+/// The peer's spawner as stored on the new session. Its names end up in a prompt, so anything
+/// that does not look like a session id and a one-line label is dropped.
+fn remote_parent(
+    origin_host: &str,
+    origin_project: &str,
+    spawner: Option<(String, String)>,
+) -> Option<RemoteParent> {
+    let (session, label) = spawner?;
+    let is_id = session.starts_with("ses_")
+        && session
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let label: String = label
+        .chars()
+        .filter(|c| !c.is_control() && *c != '`')
+        .take(64)
+        .collect();
+    (is_id && !label.trim().is_empty()).then(|| RemoteParent {
+        host: origin_host.to_string(),
+        session,
+        label,
+        project: origin_project.to_string(),
+    })
 }
 
 /// Strips what only this host's own user may set. A full-control peer can already do anything.
@@ -1647,6 +1685,7 @@ struct PeerRequest<'a> {
     shared: &'a Arc<Shared>,
     reply: &'a ClientTx,
     origin_host: &'a str,
+    remote_parent: Option<RemoteParent>,
     req_id: String,
 }
 
@@ -1722,8 +1761,19 @@ fn spawn_and_ack(
         .clone()
         .unwrap_or_else(|| "scratch".to_string());
 
+    if let (Some(parent), Some(prompt)) = (&request.remote_parent, spawn.prompt.as_mut()) {
+        let to = parent.address();
+        prompt.push_str(&format!(
+            "\n\nYou were started from {to}; report there with ertangle_send to `{to}` or ertangle_task_update report."
+        ));
+    }
+
     let (tx, rx) = crate::client_channel(None);
-    handle_spawn_with(request.shared, &tx, spawn, SpawnOverrides::default());
+    let overrides = SpawnOverrides {
+        remote_parent: request.remote_parent.clone(),
+        ..SpawnOverrides::default()
+    };
+    handle_spawn_with(request.shared, &tx, spawn, overrides);
     match rx.rx.recv() {
         Ok(Frame::Ok { note }) => request.accept(note, project_root, resolve_reason),
         Ok(Frame::Error { message }) => {

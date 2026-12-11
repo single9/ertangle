@@ -125,6 +125,8 @@ pub(crate) struct SpawnOverrides {
     pub(crate) permission_cap: Option<ertangle_core::PermissionPolicy>,
     /// Receives why the spawn was refused, when waiting could change the answer.
     pub(crate) refusal: Option<Arc<std::sync::Mutex<Option<Refusal>>>>,
+    /// The session on another host this one is spawned for.
+    pub(crate) remote_parent: Option<ertangle_core::RemoteParent>,
 }
 
 /// A spawn refusal that is expected to clear by itself.
@@ -187,6 +189,7 @@ pub(crate) fn handle_spawn_with(
     }
     let mut branch = None;
     let mut repo_root = None;
+    let mut remote_parent = overrides.remote_parent.clone();
     // Handoff: reuse the source session's working directory, branch, and repo (do not create a new worktree).
     if let Some(src) = &spawn.inherit_from {
         let sid = shared.resolve_session(src);
@@ -194,6 +197,7 @@ pub(crate) fn handle_spawn_with(
             cwd = PathBuf::from(&s.cwd);
             branch = s.branch.clone();
             repo_root = s.repo_root.clone();
+            remote_parent = s.remote_parent.clone();
         }
     }
 
@@ -563,6 +567,7 @@ pub(crate) fn handle_spawn_with(
         over_budget: false,
         handed_off_to: None,
         scratch: is_scratch,
+        remote_parent,
         effort: resolved.effort.clone(),
         slash_commands: Vec::new(),
         active_tools: Vec::new(),

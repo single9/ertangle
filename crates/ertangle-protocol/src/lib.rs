@@ -410,6 +410,11 @@ pub enum Request {
         /// project can offer to clone it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         git_remote: Option<String>,
+        /// The spawning session on the origin host, so the worker can report back to it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin_session: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin_label: Option<String>,
     },
     /// Cross-host branch fetch relay (T154), relay-connection only.
     XHostFetchRelay {

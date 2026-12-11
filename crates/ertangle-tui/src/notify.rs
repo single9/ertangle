@@ -394,6 +394,7 @@ mod tests {
             st.sessions.insert(
                 id.into(),
                 Session {
+                    remote_parent: None,
                     id: id.into(),
                     kind: AgentKind::ClaudeCode,
                     label: label.into(),

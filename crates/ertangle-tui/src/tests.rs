@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 fn sample_app(lines: &[&str]) -> App {
     let mut app = test_app();
     let s = Session {
+        remote_parent: None,
         id: "ses_test".into(),
         kind: AgentKind::OpenCode,
         label: "worker".into(),
@@ -1927,6 +1928,7 @@ fn scope_filters_sessions_by_project_and_names_disambiguate() {
     let mut app = test_app();
     app.home_project = "/work/alpha".into();
     let mk = |id: &str, cwd: &str, root: Option<&str>| ertangle_core::Session {
+        remote_parent: None,
         id: id.into(),
         kind: AgentKind::OpenCode,
         label: id.into(),
@@ -2772,6 +2774,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
 
     // 1. Live session: should not appear in the list.
     let s_live = Session {
+        remote_parent: None,
         id: "ses_live".into(),
         kind: AgentKind::OpenCode,
         label: "worker/live".into(),
@@ -2804,6 +2807,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
 
     // 2. Older ended session with native_id (resumable).
     let s_old = Session {
+        remote_parent: None,
         id: "ses_old".into(),
         kind: AgentKind::ClaudeCode,
         label: "worker/alpha".into(),
@@ -2836,6 +2840,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
 
     // 3. Newer failed session without native_id (not resumable).
     let s_new = Session {
+        remote_parent: None,
         id: "ses_new".into(),
         kind: AgentKind::Antigravity,
         label: "worker/beta".into(),
@@ -5297,6 +5302,7 @@ fn test_resume_picker_scope_filtering_and_parent_resolution() {
 
     // Live parent session in /work/alpha
     let s_parent_live = Session {
+        remote_parent: None,
         id: "ses_parent_live".into(),
         kind: AgentKind::OpenCode,
         label: "coord/alpha".into(),
@@ -5420,6 +5426,7 @@ fn test_resume_picker_tab_toggle_and_project_command() {
 
     let now = ertangle_core::now_millis();
     let s_ended = Session {
+        remote_parent: None,
         id: "ses_ended".into(),
         kind: AgentKind::OpenCode,
         label: "worker/alpha".into(),
@@ -5517,6 +5524,7 @@ fn test_question_picker_single_and_multi_select() {
     let mut app = test_app();
     let (mut w, _rx) = pair_writer();
     let s = Session {
+        remote_parent: None,
         id: "ses_q".into(),
         kind: AgentKind::OpenCode,
         label: "worker/q".into(),
@@ -5709,6 +5717,7 @@ fn test_multiple_questions_per_session_answered_sequentially() {
 
 fn make_test_session(id: &str) -> Session {
     Session {
+        remote_parent: None,
         id: id.into(),
         kind: AgentKind::OpenCode,
         label: format!("worker/{id}"),
@@ -8164,6 +8173,7 @@ fn resuming_ended_session_keeps_selection_and_shows_user_prompt() {
     app.show_ended = true;
     // Add an exited session ("ses_end_1") and another exited session ("ses_end_2") sorted before it.
     let mut s1 = ertangle_core::Session {
+        remote_parent: None,
         id: "ses_end_1".into(),
         label: "ended-one".into(),
         kind: AgentKind::ClaudeCode,

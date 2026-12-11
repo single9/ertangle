@@ -407,6 +407,28 @@ pub struct Session {
     /// Runs in a throwaway directory instead of a project; removed together with its transcript.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scratch: bool,
+    /// The session on another host that spawned this one. Not a local `parent`: no budget or
+    /// permission is inherited, it only says where reports go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_parent: Option<RemoteParent>,
+}
+
+/// A spawner on a paired host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteParent {
+    /// This daemon's alias for the spawner's host.
+    pub host: String,
+    pub session: SessionId,
+    pub label: String,
+    /// The spawner's project root, as its own daemon knows it.
+    pub project: String,
+}
+
+impl RemoteParent {
+    /// The `label@host` form agents use to reach it.
+    pub fn address(&self) -> String {
+        format!("{}@{}", self.label, self.host)
+    }
 }
 
 impl Session {
@@ -3296,6 +3318,7 @@ pub(crate) mod tests {
 
     pub(crate) fn sample_session(id: &str) -> Session {
         Session {
+            remote_parent: None,
             id: id.to_string(),
             kind: AgentKind::OpenCode,
             label: "worker".into(),

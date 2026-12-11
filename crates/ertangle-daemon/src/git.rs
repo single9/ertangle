@@ -1519,6 +1519,7 @@ mod tests {
         fs::write(wt.join("new.gd.uid"), "uid://new\n").expect("new uid");
 
         let session = Session {
+            remote_parent: None,
             scratch: false,
             id: "ses_test".into(),
             label: "worker/test".into(),
@@ -1565,6 +1566,7 @@ mod tests {
         git(&main_repo, &["commit", "-m", "init"]);
 
         let make_session = |id: &str, wt: &Path, branch: &str| Session {
+            remote_parent: None,
             scratch: false,
             id: id.into(),
             label: format!("worker/{id}"),
