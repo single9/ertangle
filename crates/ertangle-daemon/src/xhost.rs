@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use crate::config::{Config, HostCfg};
-use crate::xhost_pool::{HostConn, OnDown, Timing};
+use crate::xhost_link::{HostConn, OnDown, Timing};
 use crate::{lock, ClientTx, Shared};
 use ertangle_core::{new_id, now_millis, MsgId, MsgKind, SessionId, Target};
 use ertangle_core::{BusMessage, Event, XHostAudit};
@@ -242,7 +242,7 @@ pub(crate) struct Runtime {
     /// One managed long-lived connection per remote host (T152b).
     pub(crate) pool: HashMap<String, Arc<HostConn>>,
     /// Inbound peer connections requests can be sent back over, oldest first (T181).
-    pub(crate) routes: Vec<Arc<crate::xhost_reverse::ReverseRoute>>,
+    pub(crate) routes: Vec<Arc<crate::xhost_link::Requests>>,
     /// Test hook: connection timing override.
     pub(crate) timing: Option<Timing>,
     /// Asks sent to a host whose reply has not arrived: question id -> (host, sent at ms).

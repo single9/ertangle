@@ -233,6 +233,10 @@ impl Shared {
         for tx in closing {
             tx.disconnect();
         }
+        // The link it dialed to us goes too, or we could still send requests over it.
+        for route in lock(&self.xhost).routes.iter().filter(|r| r.host() == host) {
+            route.link().close();
+        }
     }
 
     /// Every paired host with its runtime state.

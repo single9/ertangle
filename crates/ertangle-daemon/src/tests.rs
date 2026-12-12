@@ -9879,7 +9879,7 @@ fn xhost_loop_is_dropped_when_hops_exceed_limit() {
     assert!(err_text(rx.next().unwrap()).contains("迴圈"));
 }
 
-fn xhost_conn(p: &XHostPair) -> Arc<crate::xhost_pool::HostConn> {
+fn xhost_conn(p: &XHostPair) -> Arc<crate::xhost_link::HostConn> {
     p.sender
         .xhost_conn_for_test("gpu")
         .expect("pooled connection")
@@ -9898,7 +9898,7 @@ fn xhost_many_messages_use_one_connection() {
 #[test]
 fn xhost_disconnect_fails_in_flight_ask_immediately_and_reconnect_works() {
     let p = xhost_pair(None, None);
-    p.sender.xhost.lock().unwrap().timing = Some(crate::xhost_pool::Timing {
+    p.sender.xhost.lock().unwrap().timing = Some(crate::xhost_link::Timing {
         backoff_base: Duration::from_millis(50),
         ..Default::default()
     });
@@ -10102,7 +10102,7 @@ fn xfer_env() -> XferEnv {
         );
         cfg.cross_host.limits.xfer_retry_attempts = Some(8);
     }
-    p.sender.xhost.lock().unwrap().timing = Some(crate::xhost_pool::Timing {
+    p.sender.xhost.lock().unwrap().timing = Some(crate::xhost_link::Timing {
         backoff_base: Duration::from_millis(40),
         backoff_max: Duration::from_millis(160),
         ..Default::default()
@@ -14174,4 +14174,65 @@ fn a_spawner_can_message_its_workers_on_another_host() {
     assert!(!to_worker(Some("stranger"), &scratch.id, "msg_c"));
     assert!(!to_worker(Some("stranger"), "ses_far", "msg_d"));
     assert!(!to_worker(None, "ses_far", "msg_e"));
+}
+
+/// Turns the pair round: the sender loses the receiver's address and listens, so everything it
+/// sends travels back over the link the receiver dialed.
+fn reverse_pair(p: &XHostPair) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let sender = p.sender.clone();
+    std::thread::spawn(move || {
+        for s in listener.incoming().flatten() {
+            let sh = sender.clone();
+            std::thread::spawn(move || {
+                let _ = handle_conn(sh, ConnStream::Tcp(s), true);
+            });
+        }
+    });
+    for (sh, host, addr) in [
+        (&p.sender, "gpu", String::new()),
+        (&p.receiver, "laptop", addr),
+    ] {
+        let mut rt = sh.xhost.lock().unwrap();
+        let cfg = rt.cfg_override.as_mut().unwrap();
+        cfg.hosts.get_mut(host).unwrap().addr = addr;
+    }
+    p.receiver.sync_links();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while p.sender.xhost.lock().unwrap().routes.is_empty() {
+        assert!(std::time::Instant::now() < deadline, "no reverse route");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_binary_bundle_transfers_over_a_reverse_link() {
+    let env = xfer_env();
+    reverse_pair(&env.p);
+    resume_roundtrip_in(&env);
+    assert!(env.p.sender.xhost_conn_for_test("gpu").is_none());
+    assert!(!xaudits_op(&env.p.sender, "xfer_complete").is_empty());
+}
+
+#[test]
+fn dropping_a_peer_closes_the_link_it_dialed_to_us() {
+    let p = xhost_pair(None, None);
+    reverse_pair(&p);
+    let first = p.sender.xhost.lock().unwrap().routes[0].clone();
+    p.sender.close_peer_conns("gpu");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while p
+        .sender
+        .xhost
+        .lock()
+        .unwrap()
+        .routes
+        .iter()
+        .any(|r| Arc::ptr_eq(r, &first))
+    {
+        assert!(std::time::Instant::now() < deadline, "link kept");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!first.is_up());
 }

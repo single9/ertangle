@@ -1716,12 +1716,12 @@ msgid "目前訂閱頻道：{channels}"
 msgstr "Subscribed channels: {channels}"
 
 #: crates/ertangle-daemon/src/client.rs
-#: crates/ertangle-daemon/src/xhost_pool.rs
+#: crates/ertangle-daemon/src/xhost_link.rs
 msgid "加密連線需要 token，請先設定或配對"
 msgstr "An encrypted connection needs a token; configure one or pair first"
 
 #: crates/ertangle-daemon/src/client.rs
-#: crates/ertangle-daemon/src/xhost_pool.rs
+#: crates/ertangle-daemon/src/xhost_link.rs
 msgid "無法讀取本機 Noise 金鑰"
 msgstr "Cannot read the local Noise key"
 
@@ -1730,7 +1730,7 @@ msgid "對端不支援加密連線，本機拒絕以明文傳送"
 msgstr "The remote does not support encryption; refusing to send in plaintext"
 
 #: crates/ertangle-daemon/src/client.rs
-#: crates/ertangle-daemon/src/xhost_pool.rs
+#: crates/ertangle-daemon/src/xhost_link.rs
 msgid "加密交握失敗：{e}"
 msgstr "Encryption handshake failed: {e}"
 
@@ -2492,18 +2492,12 @@ msgid "daemon 重啟中"
 msgstr "daemon restarting"
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
-#: crates/ertangle-daemon/src/xhost_reverse.rs
 msgid "此連線不支援二進位區塊"
 msgstr "This connection does not support binary chunks"
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
 msgid "配對訊息僅限尚未認證的遠端連線"
 msgstr "Pairing messages are only accepted from unauthenticated remote connections"
-
-#: crates/ertangle-daemon/src/handlers/mod.rs
-#: crates/ertangle-daemon/src/server.rs
-msgid "此連線沒有待回覆的反向請求"
-msgstr "This connection has no reverse request awaiting a reply"
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
 msgid "Web 版已啟動：{url}"
@@ -2599,6 +2593,7 @@ msgid "未認證的遠端連線：請先送 Hello 帶 token"
 msgstr "Unauthenticated remote connection: send Hello with a token first"
 
 #: crates/ertangle-daemon/src/server.rs
+#: crates/ertangle-daemon/src/xhost_reverse.rs
 msgid "二進位區塊被拒：{e}"
 msgstr "Binary chunk rejected: {e}"
 
@@ -2957,6 +2952,34 @@ msgstr "Source host \"{h}\" is disabled or has been removed"
 msgid "not_paired: 來源主機「{h}」尚未與本機配對，請先執行 ertangle hosts pair 完成配對"
 msgstr "not_paired: source host \"{h}\" is not paired with this machine; run ertangle hosts pair first"
 
+#: crates/ertangle-daemon/src/xhost_link.rs
+msgid "主機「{h}」已斷線 (timed_out，不自動重試): {r}"
+msgstr "Host '{h}' disconnected (timed_out, no automatic retry): {r}"
+
+#: crates/ertangle-daemon/src/xhost_link.rs
+msgid "主機「{h}」無法連線，訊息未送達 (不排隊、不重試): {e}"
+msgstr "Host '{h}' is unreachable; message not delivered (no queueing, no retry): {e}"
+
+#: crates/ertangle-daemon/src/xhost_link.rs
+msgid "主機「{h}」拒絕：{m}"
+msgstr "Host '{h}' rejected: {m}"
+
+#: crates/ertangle-daemon/src/xhost_link.rs
+msgid "主機「{h}」未在時限內回覆 (timed_out)"
+msgstr "Host '{h}' did not answer in time (timed_out)"
+
+#: crates/ertangle-daemon/src/xhost_link.rs
+msgid "對端關閉連線"
+msgstr "Peer closed the connection"
+
+#: crates/ertangle-daemon/src/xhost_link.rs
+msgid "{r}；約 {s} 秒後重試連線"
+msgstr "{r}; reconnecting in about {s} s"
+
+#: crates/ertangle-daemon/src/xhost_link.rs
+msgid "not_paired: 尚未與對端主機配對，請先執行 ertangle xhost pair 完成配對"
+msgstr "not_paired: not paired with the peer host; run ertangle xhost pair first"
+
 #: crates/ertangle-daemon/src/xhost_pake.rs
 msgid "對端已停用配對功能"
 msgstr "Pairing is disabled on the peer"
@@ -3066,41 +3089,6 @@ msgstr "Web devices cannot be renamed"
 #: crates/ertangle-daemon/src/xhost_peers.rs
 msgid "管理已配對主機失敗：{e}"
 msgstr "Failed to manage paired host: {e}"
-
-#: crates/ertangle-daemon/src/xhost_pool.rs
-#: crates/ertangle-daemon/src/xhost_reverse.rs
-msgid "主機「{h}」未在時限內回覆 (timed_out)"
-msgstr "Host '{h}' did not answer in time (timed_out)"
-
-#: crates/ertangle-daemon/src/xhost_pool.rs
-#: crates/ertangle-daemon/src/xhost_reverse.rs
-msgid "主機「{h}」無法連線，訊息未送達 (不排隊、不重試): {e}"
-msgstr "Host '{h}' is unreachable; message not delivered (no queueing, no retry): {e}"
-
-#: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "主機「{h}」已斷線 (timed_out，不自動重試): {r}"
-msgstr "Host '{h}' disconnected (timed_out, no automatic retry): {r}"
-
-#: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "{r}；約 {s} 秒後重試連線"
-msgstr "{r}; reconnecting in about {s} s"
-
-#: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "not_paired: 尚未與對端主機配對，請先執行 ertangle xhost pair 完成配對"
-msgstr "not_paired: not paired with the peer host; run ertangle xhost pair first"
-
-#: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "對端關閉連線"
-msgstr "Peer closed the connection"
-
-#: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "心跳逾時"
-msgstr "Heartbeat timed out"
-
-#: crates/ertangle-daemon/src/xhost_pool.rs
-#: crates/ertangle-daemon/src/xhost_reverse.rs
-msgid "主機「{h}」拒絕：{m}"
-msgstr "Host '{h}' rejected: {m}"
 
 #: crates/ertangle-daemon/src/xhost_reverse.rs
 msgid "對方目前未連線至本機"
@@ -7048,6 +7036,12 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "此連線沒有待回覆的反向請求"
+#~ msgstr "This connection has no reverse request awaiting a reply"
+
+#~ msgid "心跳逾時"
+#~ msgstr "Heartbeat timed out"
 
 #~ msgid "TUI 內新增：:remotes {name} {addr} {token} --save"
 #~ msgstr "Add in the TUI: :remotes {name} {addr} {token} --save"

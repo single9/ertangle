@@ -153,10 +153,6 @@ pub struct ShellHistoryQuery {
     pub tail_lines: Option<usize>,
 }
 
-/// `Hello` capability of a relay connection whose dialer also serves requests sent back to it
-/// ([`Frame::RelayRequest`]), so the receiver needs no listener to dial.
-pub const CAP_REVERSE: &str = "reverse";
-
 /// client -> daemon.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -171,7 +167,7 @@ pub enum Request {
         /// Daemon epoch reported on the client's previous connection; if mismatched, daemon ignores `since` and sends a full snapshot.
         #[serde(default)]
         epoch: Option<String>,
-        /// Optional capabilities the client supports (T156), e.g. [`CAP_REVERSE`].
+        /// Optional capabilities the client supports (T156).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         caps: Vec<String>,
     },
@@ -432,14 +428,6 @@ pub enum Request {
         origin_host: String,
         req_id: String,
         session: String,
-    },
-    /// Answer to a [`Frame::RelayRequest`], relay-connection only: what [`Frame::RelayAck`]
-    /// carries in the other direction.
-    RelayReply {
-        req_id: String,
-        ok: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        message: Option<String>,
     },
     /// Start pairing with a remote host (no `code`) or finish it (`pair_id` + `code`) (T161).
     /// Answered with [`Frame::XHostPair`].
@@ -842,12 +830,6 @@ pub enum Frame {
     },
     Error {
         message: String,
-    },
-    /// Answer to a `BusRelay` / `RelayPing` that carried a request id (T152b).
-    /// A request the receiver of a relay connection sends back to its dialer (which advertised
-    /// [`CAP_REVERSE`]); answered with [`Request::RelayReply`].
-    RelayRequest {
-        request: Box<Request>,
     },
     RelayAck {
         req_id: String,

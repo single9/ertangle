@@ -1,9 +1,11 @@
 //! Server: connection handling, remote mode authentication, and daemon main loop.
 
 use super::*;
+use crate::async_net::LinkHandle;
 use crate::config::Config;
 use crate::noise::Pattern;
-use crate::xhost_noise::{Accepted, InboundLink, Session};
+use crate::xhost_noise::{Accepted, Identity, InboundLink, Session};
+use crate::xhost_reverse::RouteGuard;
 use tr::tr;
 
 // ---------------------------------------------------------------------------
@@ -13,7 +15,7 @@ use tr::tr;
 /// Longest request line accepted before the peer has authenticated (a `Hello` is far smaller).
 const MAX_UNAUTH_LINE_LEN: usize = 64 * 1024;
 /// Longest request line accepted afterwards; leaves room for base64 image attachments.
-const MAX_LINE_LEN: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_LINE_LEN: usize = 64 * 1024 * 1024;
 
 /// `read_line` that fails with `InvalidData` once the line exceeds `max` bytes, so a peer that
 /// never sends a newline cannot make the daemon allocate without bound.
@@ -60,12 +62,20 @@ fn serve_link(shared: &Arc<Shared>, inbound: InboundLink) {
         incoming,
         identity,
     } = inbound;
+    let mut link = Some(link);
+    let mut route = None;
+    let mut confirmed = false;
     loop {
         let stream = match incoming.accept(LINK_TICK) {
             Ok(Some(stream)) => ConnStream::Mux(Arc::new(stream)),
             Ok(None) => continue,
             Err(_) => break,
         };
+        // A stream proves the token, so the link is now a way back to its host.
+        confirmed = true;
+        if let (Identity::Peer(host), Some(link)) = (&identity, link.take()) {
+            route = Some(RouteGuard::register(shared, host, link));
+        }
         let session = Session {
             identity: identity.clone(),
             pattern: Pattern::IkLink,
@@ -83,27 +93,14 @@ fn serve_link(shared: &Arc<Shared>, inbound: InboundLink) {
         }
     }
     // IKpsk2 proves the token only with the first record: none opened means a wrong one.
-    if !link.is_confirmed() {
+    if !confirmed && !link.as_ref().is_some_and(LinkHandle::is_confirmed) {
         shared.audit_noise_failure("unconfirmed");
     }
+    drop(route);
 }
 
-/// Serves one line-protocol connection: a socket or a stream of a host link.
-fn serve_conn(
-    shared: Arc<Shared>,
-    stream: ConnStream,
-    noise: Option<Session>,
-    require_auth: bool,
-) -> Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let blob_stream = stream.try_clone()?;
-    let stream_closer = stream.try_clone().ok();
-    let mut writer = stream;
-    let (tx, rx) = client_channel(stream_closer);
-    if let Some(session) = &noise {
-        tx.set_transport_identity(session.identity.clone());
-    }
-
+/// Writes a connection's outgoing frames on a thread of its own, until its senders are gone.
+pub(crate) fn spawn_writer(mut writer: ConnStream, rx: ClientRx) {
     std::thread::spawn(move || {
         for frame in rx {
             match encode_line(&frame) {
@@ -118,6 +115,25 @@ fn serve_conn(
             }
         }
     });
+}
+
+/// Serves one line-protocol connection: a socket or a stream of a host link.
+fn serve_conn(
+    shared: Arc<Shared>,
+    stream: ConnStream,
+    noise: Option<Session>,
+    require_auth: bool,
+) -> Result<()> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let blob_stream = stream.try_clone()?;
+    let stream_closer = stream.try_clone().ok();
+    let writer = stream;
+    let (tx, rx) = client_channel(stream_closer);
+    if let Some(session) = &noise {
+        tx.set_transport_identity(session.identity.clone());
+    }
+
+    spawn_writer(writer, rx);
 
     // Remote connections always require authentication; fail closed when no token is configured (never allow silently).
     let mut authenticated = !require_auth;
@@ -128,8 +144,6 @@ fn serve_conn(
     };
     // The paired host behind this connection, so revoke / forget can drop it (T165).
     let mut peer_conn = crate::xhost_peers::PeerConn::new(&shared);
-    // Set when the peer dialed with `reverse`: requests can be sent back to it (T181).
-    let mut route: Option<crate::xhost_reverse::RouteGuard> = None;
 
     let mut line = String::new();
     loop {
@@ -252,35 +266,6 @@ fn serve_conn(
                 if require_auth {
                     peer_conn.note_request();
                 }
-                if let Request::Hello { client, caps, .. } = &req {
-                    // The route's name must come from the peer's own key, never from a claim.
-                    let keyed = matches!(
-                        noise.as_ref().map(|s| &s.identity),
-                        Some(crate::xhost_noise::Identity::Peer(_))
-                    );
-                    let serves = caps.iter().any(|c| c == ertangle_protocol::CAP_REVERSE);
-                    if let Some(host) = tx.peer_host().filter(|_| {
-                        keyed && serves && route.is_none() && client == crate::xhost::RELAY_CLIENT
-                    }) {
-                        let guard = crate::xhost_reverse::RouteGuard::register(&shared, &host, &tx);
-                        route = Some(guard);
-                        set_idle_timeout(&blob_stream);
-                    }
-                }
-                if let Request::RelayReply {
-                    req_id,
-                    ok,
-                    message,
-                } = req
-                {
-                    match &route {
-                        Some(guard) => guard.route().resolve(&req_id, ok, message),
-                        None => {
-                            let _ = tx.send(Frame::error(tr!("此連線沒有待回覆的反向請求")));
-                        }
-                    }
-                    continue;
-                }
                 if let Request::XferRelay {
                     origin_host,
                     project_root,
@@ -294,10 +279,6 @@ fn serve_conn(
                     // resynchronised, so continuing would misread the payload as requests.
                     match read_xfer_blob(&mut reader, &blob_stream, len, &payload) {
                         Ok(blob) => {
-                            // Reading the blob cleared the idle timeout.
-                            if route.is_some() {
-                                set_idle_timeout(&blob_stream);
-                            }
                             shared.handle_xfer_relay(
                                 &tx,
                                 &origin_host,
@@ -340,12 +321,6 @@ fn serve_conn(
     Ok(())
 }
 
-/// Bounds how long a reverse-capable peer may stay silent before its route is dropped.
-fn set_idle_timeout(stream: &ConnStream) {
-    // Without it only a closed socket is noticed.
-    let _ = stream.set_read_timeout(Some(crate::xhost_reverse::REVERSE_IDLE));
-}
-
 struct PairingGuard<'a> {
     shared: &'a Arc<Shared>,
     pair_id: Option<String>,
@@ -362,7 +337,7 @@ impl Drop for PairingGuard<'_> {
 
 /// Reads and validates the raw bytes behind a blob `XferRelay` line (T156). The announced length
 /// is checked against the limit before anything is allocated or read.
-fn read_xfer_blob(
+pub(crate) fn read_xfer_blob(
     reader: &mut BufReader<ConnStream>,
     stream: &ConnStream,
     len: u32,

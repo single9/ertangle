@@ -387,10 +387,6 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
         Request::XHostPeers { peers_op } => {
             crate::xhost_peers::handle_xhost_peers(shared, reply, peers_op)
         }
-        // `server.rs` consumes it on a reverse-capable relay connection.
-        Request::RelayReply { .. } => {
-            let _ = reply.send(Frame::error(tr!("此連線沒有待回覆的反向請求")));
-        }
         Request::RelayPing { req_id } => {
             let _ = reply.send(Frame::relay_ack(req_id, true, None));
         }

@@ -28,7 +28,7 @@ pub mod wire;
 use std::io;
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -431,6 +431,16 @@ impl StreamHandle {
             }
         }
         Ok(())
+    }
+
+    /// Whether the peer has neither closed the stream nor left anything unread on it. A stream
+    /// that is not quiet must be discarded: the probe may have taken a chunk from it.
+    pub(crate) fn is_quiet(&self) -> bool {
+        let st = guard(&self.read);
+        !self.closed.load(Ordering::Acquire)
+            && !st.eof
+            && st.pos >= st.rest.len()
+            && matches!(st.rx.try_recv(), Err(TryRecvError::Empty))
     }
 
     /// Copies received bytes into `buf`; `Ok(0)` once the stream is closed.

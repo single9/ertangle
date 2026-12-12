@@ -1707,11 +1707,11 @@ msgstr ""
 msgid "目前訂閱頻道：{channels}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/client.rs crates/ertangle-daemon/src/xhost_pool.rs
+#: crates/ertangle-daemon/src/client.rs crates/ertangle-daemon/src/xhost_link.rs
 msgid "加密連線需要 token，請先設定或配對"
 msgstr ""
 
-#: crates/ertangle-daemon/src/client.rs crates/ertangle-daemon/src/xhost_pool.rs
+#: crates/ertangle-daemon/src/client.rs crates/ertangle-daemon/src/xhost_link.rs
 msgid "無法讀取本機 Noise 金鑰"
 msgstr ""
 
@@ -1719,7 +1719,7 @@ msgstr ""
 msgid "對端不支援加密連線，本機拒絕以明文傳送"
 msgstr ""
 
-#: crates/ertangle-daemon/src/client.rs crates/ertangle-daemon/src/xhost_pool.rs
+#: crates/ertangle-daemon/src/client.rs crates/ertangle-daemon/src/xhost_link.rs
 msgid "加密交握失敗：{e}"
 msgstr ""
 
@@ -2461,16 +2461,12 @@ msgstr ""
 msgid "daemon 重啟中"
 msgstr ""
 
-#: crates/ertangle-daemon/src/handlers/mod.rs crates/ertangle-daemon/src/xhost_reverse.rs
+#: crates/ertangle-daemon/src/handlers/mod.rs
 msgid "此連線不支援二進位區塊"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
 msgid "配對訊息僅限尚未認證的遠端連線"
-msgstr ""
-
-#: crates/ertangle-daemon/src/handlers/mod.rs crates/ertangle-daemon/src/server.rs
-msgid "此連線沒有待回覆的反向請求"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
@@ -2566,7 +2562,7 @@ msgstr ""
 msgid "未認證的遠端連線：請先送 Hello 帶 token"
 msgstr ""
 
-#: crates/ertangle-daemon/src/server.rs
+#: crates/ertangle-daemon/src/server.rs crates/ertangle-daemon/src/xhost_reverse.rs
 msgid "二進位區塊被拒：{e}"
 msgstr ""
 
@@ -2923,6 +2919,34 @@ msgstr ""
 msgid "not_paired: 來源主機「{h}」尚未與本機配對，請先執行 ertangle hosts pair 完成配對"
 msgstr ""
 
+#: crates/ertangle-daemon/src/xhost_link.rs
+msgid "主機「{h}」已斷線 (timed_out，不自動重試): {r}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_link.rs
+msgid "主機「{h}」無法連線，訊息未送達 (不排隊、不重試): {e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_link.rs
+msgid "主機「{h}」拒絕：{m}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_link.rs
+msgid "主機「{h}」未在時限內回覆 (timed_out)"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_link.rs crates/ertangle-daemon/src/xhost_link.rs
+msgid "對端關閉連線"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_link.rs
+msgid "{r}；約 {s} 秒後重試連線"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_link.rs
+msgid "not_paired: 尚未與對端主機配對，請先執行 ertangle xhost pair 完成配對"
+msgstr ""
+
 #: crates/ertangle-daemon/src/xhost_pake.rs
 msgid "對端已停用配對功能"
 msgstr ""
@@ -3029,38 +3053,6 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
 msgid "管理已配對主機失敗：{e}"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_pool.rs crates/ertangle-daemon/src/xhost_reverse.rs
-msgid "主機「{h}」未在時限內回覆 (timed_out)"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_pool.rs crates/ertangle-daemon/src/xhost_reverse.rs
-msgid "主機「{h}」無法連線，訊息未送達 (不排隊、不重試): {e}"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "主機「{h}」已斷線 (timed_out，不自動重試): {r}"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "{r}；約 {s} 秒後重試連線"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "not_paired: 尚未與對端主機配對，請先執行 ertangle xhost pair 完成配對"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "對端關閉連線"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_pool.rs
-msgid "心跳逾時"
-msgstr ""
-
-#: crates/ertangle-daemon/src/xhost_pool.rs crates/ertangle-daemon/src/xhost_pool.rs crates/ertangle-daemon/src/xhost_reverse.rs
-msgid "主機「{h}」拒絕：{m}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_reverse.rs

@@ -1,116 +1,46 @@
-//! The reverse direction of a relay connection (T181): the dialed daemon sends requests back over
-//! it, so the dialer needs no listener. This file holds the routes of both ends and the choice of
-//! link toward a host; framing and request matching live in [`crate::xhost_mux`].
+//! The reverse direction of a relay link (T181): the dialed daemon opens streams back over it,
+//! so the dialer needs no listener. This file holds the inbound links requests can be sent over,
+//! what serves them on the dialing side and the choice of link toward a host.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::io::BufReader;
+use std::sync::Arc;
 use std::time::Duration;
 
-use ertangle_protocol::{Frame, Request};
+use ertangle_protocol::{decode_line, Frame, Request};
 use tr::tr;
 
+use crate::async_net::LinkHandle;
 use crate::config::{Config, HostCfg};
 use crate::noise::decode_public_key;
+use crate::server::{read_line_capped, read_xfer_blob, spawn_writer, MAX_LINE_LEN};
 use crate::xhost::audit_entry;
-use crate::xhost_mux::{Mux, Verdict};
+use crate::xhost_link::{unreachable_host, HostConn, Requests, StreamHandler, Verdict};
 use crate::xhost_noise::Identity;
-use crate::xhost_pool::{HostConn, ReverseHandler};
-use crate::{lock, AuthResult, ClientTx, Shared};
+use crate::{client_channel, lock, AuthResult, ClientTx, ConnStream, Shared};
 
-/// How long a reverse-capable inbound connection may stay silent. The dialer pings whenever it
-/// has heard nothing for the heartbeat interval (15 s), so silence means it is gone.
-pub(crate) const REVERSE_IDLE: Duration = Duration::from_secs(60);
 /// How often the daemon reconciles its kept-open links with the configuration.
 const LINK_SYNC_INTERVAL: Duration = Duration::from_secs(5);
 
-/// One authenticated inbound peer connection, usable as a way back to that peer.
-pub(crate) struct ReverseRoute {
-    /// Name of the peer in `[hosts]`.
-    peer: String,
-    tx: ClientTx,
-    mux: Mutex<Mux>,
-    timeout: Duration,
-    closed: AtomicBool,
-}
-
-impl ReverseRoute {
-    fn offline(&self) -> String {
-        offline(&self.peer)
-    }
-
-    /// Sends the request built by `make` back to the dialer and waits for its reply.
-    fn request_ack(&self, timeout: Duration, make: impl FnOnce(String) -> Request) -> Verdict {
-        let (req_id, rx) = {
-            let mut mux = lock(&self.mux);
-            // Checked under the lock `close` drains with, so no slot is left behind.
-            if self.closed.load(Ordering::SeqCst) {
-                return Err(self.offline());
-            }
-            mux.register()
-        };
-        let frame = Frame::RelayRequest {
-            request: Box::new(make(req_id.clone())),
-        };
-        if !self.tx.send(frame) {
-            lock(&self.mux).forget(&req_id);
-            return Err(self.offline());
-        }
-        rx.recv_timeout(timeout).unwrap_or_else(|_| {
-            lock(&self.mux).forget(&req_id);
-            Err(tr!("主機「{h}」未在時限內回覆 (timed_out)", h = self.peer))
-        })
-    }
-
-    /// Delivers a [`Request::RelayReply`] to whoever sent the request.
-    pub(crate) fn resolve(&self, req_id: &str, ok: bool, message: Option<String>) {
-        let verdict = if ok {
-            Ok(message)
-        } else {
-            Err(tr!(
-                "主機「{h}」拒絕：{m}",
-                h = self.peer,
-                m = message.unwrap_or_default()
-            ))
-        };
-        if !lock(&self.mux).resolve(req_id, verdict) {
-            tracing::warn!(host = %self.peer, %req_id, "收到未知請求 ID 的回覆，已忽略");
-        }
-    }
-}
-
 fn offline(host: &str) -> String {
-    tr!(
-        "主機「{h}」無法連線，訊息未送達 (不排隊、不重試): {e}",
-        h = host,
-        e = tr!("對方目前未連線至本機")
-    )
+    unreachable_host(host, &tr!("對方目前未連線至本機"))
 }
 
-/// Keeps a [`ReverseRoute`] registered for as long as its connection is served.
+/// Keeps an inbound link registered as a way back to its host for as long as it is served.
 pub(crate) struct RouteGuard {
     shared: Arc<Shared>,
-    route: Arc<ReverseRoute>,
+    route: Arc<Requests>,
 }
 
 impl RouteGuard {
-    pub(crate) fn register(shared: &Arc<Shared>, peer: &str, tx: &ClientTx) -> Self {
+    pub(crate) fn register(shared: &Arc<Shared>, peer: &str, link: LinkHandle) -> Self {
         let mut rt = lock(&shared.xhost);
-        let route = Arc::new(ReverseRoute {
-            peer: peer.to_string(),
-            tx: tx.clone(),
-            mux: Mutex::default(),
-            timeout: rt.timing.unwrap_or_default().request,
-            closed: AtomicBool::new(false),
-        });
+        let timing = rt.timing.unwrap_or_default();
+        let route = Arc::new(Requests::new(peer, link, false, &timing));
         rt.routes.push(route.clone());
         Self {
             shared: shared.clone(),
             route,
         }
-    }
-
-    pub(crate) fn route(&self) -> &ReverseRoute {
-        &self.route
     }
 }
 
@@ -119,22 +49,19 @@ impl Drop for RouteGuard {
         lock(&self.shared.xhost)
             .routes
             .retain(|r| !Arc::ptr_eq(r, &self.route));
-        let reason = self.route.offline();
-        {
-            let mut mux = lock(&self.route.mux);
-            self.route.closed.store(true, Ordering::SeqCst);
-            mux.fail_all(&reason);
-        }
-        self.shared.fail_pending_asks(&self.route.peer, &reason);
+        // Requests still holding the route fail now rather than at their timeout.
+        self.route.link().close();
+        self.shared
+            .fail_pending_asks(self.route.host(), &offline(self.route.host()));
     }
 }
 
 /// The way chosen toward a host for one exchange.
 pub(crate) enum HostLink {
-    /// Our own connection to its listener.
+    /// Our own link to its listener.
     Pooled(Arc<HostConn>),
-    /// Its connection to ours.
-    Reverse(Arc<ReverseRoute>),
+    /// Its link to ours.
+    Reverse(Arc<Requests>),
     /// It has no address and is not connected to us.
     Offline(String),
 }
@@ -145,11 +72,7 @@ impl HostLink {
     }
 
     pub(crate) fn request_ack(&self, make: impl FnOnce(String) -> Request) -> Verdict {
-        match self {
-            Self::Pooled(c) => c.request_ack(make),
-            Self::Reverse(r) => r.request_ack(r.timeout, make),
-            Self::Offline(e) => Err(e.clone()),
-        }
+        self.request_ack_blob(make, None)
     }
 
     pub(crate) fn request_ack_timeout(
@@ -159,7 +82,7 @@ impl HostLink {
     ) -> Verdict {
         match self {
             Self::Pooled(c) => c.request_ack_timeout(timeout, make),
-            Self::Reverse(r) => r.request_ack(timeout, make),
+            Self::Reverse(r) => r.exchange(timeout, make, None),
             Self::Offline(e) => Err(e.clone()),
         }
     }
@@ -169,10 +92,10 @@ impl HostLink {
         make: impl FnOnce(String) -> Request,
         blob: Option<Vec<u8>>,
     ) -> Verdict {
-        match (self, blob) {
-            (Self::Pooled(c), blob) => c.request_ack_blob(make, blob),
-            (_, None) => self.request_ack(make),
-            (_, Some(_)) => Err(tr!("此連線不支援二進位區塊")),
+        match self {
+            Self::Pooled(c) => c.request_ack_blob(make, blob),
+            Self::Reverse(r) => r.exchange(r.timeout(), make, blob),
+            Self::Offline(e) => Err(e.clone()),
         }
     }
 }
@@ -204,31 +127,77 @@ impl Shared {
         HostLink::Pooled(self.host_conn(host, remote))
     }
 
-    /// The newest inbound connection of the paired host `host`.
-    fn reverse_route(&self, host: &str) -> Option<Arc<ReverseRoute>> {
+    /// The newest inbound link of the paired host `host`.
+    fn reverse_route(&self, host: &str) -> Option<Arc<Requests>> {
         let routes = lock(&self.xhost).routes.clone();
-        routes.into_iter().rev().find(|r| r.peer == host)
+        routes
+            .into_iter()
+            .rev()
+            .find(|r| r.host() == host && r.is_up())
     }
 
-    /// What serves the requests the dialed host sends back; `key` is the one it must prove.
-    pub(crate) fn reverse_handler(self: &Arc<Self>, key: [u8; 32]) -> ReverseHandler {
+    /// What serves the streams the dialed host opens back; `key` is the one it must prove.
+    pub(crate) fn reverse_handler(self: &Arc<Self>, key: [u8; 32]) -> StreamHandler {
         let weak = Arc::downgrade(self);
-        Arc::new(move |req, tx| {
+        Arc::new(move |stream| {
             if let Some(shared) = weak.upgrade() {
-                shared.serve_reverse(&key, req, tx);
+                if let Err(e) = shared.serve_reverse_stream(&key, stream) {
+                    tracing::debug!("反向串流結束：{e}");
+                }
             }
         })
     }
 
+    /// Reads the requests of one stream the dialed host opened, one at a time.
+    fn serve_reverse_stream(
+        self: &Arc<Self>,
+        key: &[u8; 32],
+        stream: ConnStream,
+    ) -> std::io::Result<()> {
+        let mut reader = BufReader::new(stream.try_clone()?);
+        let blob_stream = stream.try_clone()?;
+        let (tx, rx) = client_channel(stream.try_clone().ok());
+        spawn_writer(stream, rx);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if read_line_capped(&mut reader, &mut line, MAX_LINE_LEN)? == 0 {
+                return Ok(());
+            }
+            let Ok(req) = decode_line::<Request>(line.trim()) else {
+                continue;
+            };
+            let blob = match &req {
+                Request::XferRelay {
+                    blob_len: Some(len),
+                    payload,
+                    ..
+                } => match read_xfer_blob(&mut reader, &blob_stream, *len, payload) {
+                    Ok(blob) => Some(blob),
+                    // The byte stream cannot be resynchronised after a bad blob.
+                    Err(e) => {
+                        tracing::warn!("二進位區塊被拒：{e}");
+                        tx.send(Frame::error(tr!("二進位區塊被拒：{e}", e = e)));
+                        return Ok(());
+                    }
+                },
+                _ => None,
+            };
+            self.serve_reverse(key, req, blob, &tx);
+        }
+    }
+
     /// A request received over our own connection, authorized as if the host had dialed us.
-    fn serve_reverse(self: &Arc<Self>, key: &[u8; 32], req: Request, tx: &ClientTx) {
+    fn serve_reverse(
+        self: &Arc<Self>,
+        key: &[u8; 32],
+        req: Request,
+        blob: Option<Vec<u8>>,
+        tx: &ClientTx,
+    ) {
         let req_id = match &req {
             Request::BusRelay { req_id, .. } => req_id.clone(),
-            Request::XferRelay {
-                req_id,
-                blob_len: None,
-                ..
-            }
+            Request::XferRelay { req_id, .. }
             | Request::XHostSpawnRelay { req_id, .. }
             | Request::XHostFetchRelay { req_id, .. }
             | Request::XHostKillRelay { req_id, .. }
@@ -264,8 +233,27 @@ impl Shared {
         tx.set_peer_host(&host);
         let _english = ertangle_core::i18n::agent_scope();
         // As on the listener: a panicking request must not take the link down.
-        let handled =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.handle(tx, req)));
+        let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match req {
+            Request::XferRelay {
+                origin_host,
+                project_root,
+                project_name,
+                req_id,
+                payload,
+                blob_len: Some(_),
+            } => self.handle_xfer_relay(
+                tx,
+                &origin_host,
+                crate::xfer::ProjectRef {
+                    root: &project_root,
+                    name: project_name.as_deref(),
+                },
+                req_id,
+                &payload,
+                blob,
+            ),
+            req => self.handle(tx, req),
+        }));
         if handled.is_err() {
             tracing::error!("處理反向請求時 panic");
             tx.send(Frame::relay_ack(

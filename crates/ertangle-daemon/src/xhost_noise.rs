@@ -13,7 +13,7 @@ use crate::config::HostCfg;
 use crate::noise::{self, decode_public_key, derive_psk, HandshakeError, Pattern, StaticKey};
 use crate::server::AUTH_FAIL_DELAY;
 use crate::xhost::{audit_entry, clip_reason};
-use crate::xhost_pool::LinkAuth;
+use crate::xhost_link::LinkAuth;
 use crate::{lock, AuthResult, ClientTx, ConnStream, Shared};
 
 /// Who the handshake showed the other side to be.
@@ -219,9 +219,7 @@ impl Shared {
     pub(crate) fn link_auth(self: &Arc<Self>, remote: &HostCfg) -> LinkAuth {
         LinkAuth {
             token: remote.resolve_token(),
-            remote_key: std::sync::Mutex::new(
-                remote.public_key.as_deref().and_then(decode_public_key),
-            ),
+            remote_key: remote.public_key.as_deref().and_then(decode_public_key),
             net: self
                 .net_runtime()
                 .inspect_err(|e| tracing::warn!("無法啟動網路執行緒：{e}"))
@@ -230,7 +228,7 @@ impl Shared {
                 .noise_key()
                 .inspect_err(|e| tracing::warn!("無法讀取 Noise 金鑰：{e}"))
                 .ok(),
-            on_request: remote
+            on_stream: remote
                 .public_key
                 .as_deref()
                 .and_then(decode_public_key)
