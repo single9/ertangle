@@ -27,7 +27,7 @@ hmac = "0.12"
 spake2 = "0.4"
 base64 = "0.22"
 snow = "0.10.3"
-tokio = { version = "1", optional = true, default-features = false, features = ["rt", "net", "time", "sync", "io-util", "macros"] }
+tokio = { version = "1", optional = true, default-features = false, features = ["rt", "rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
 
 [features]
 # T188 spike: tokio current_thread network layer prototype (off by default).

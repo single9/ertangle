@@ -16,6 +16,8 @@ fn fast() -> Timing {
         heartbeat_timeout: Duration::from_millis(300),
         backoff_base: Duration::from_millis(50),
         backoff_max: Duration::from_millis(200),
+        window: 64 * 1024,
+        queue: 8,
     }
 }
 
@@ -120,7 +122,7 @@ fn write_to_a_peer_that_never_reads_times_out() -> TestResult {
     let mut c = dial.open_stream()?;
     let _s = server.accept_stream(Duration::from_secs(5))?;
     let start = Instant::now();
-    let res = c.write(&vec![7u8; 4 * wire::INITIAL_WINDOW as usize]);
+    let res = c.write(&vec![7u8; 4 * fast().window as usize]);
     assert_eq!(res, Err(NetError::Timeout));
     assert!(start.elapsed() < Duration::from_secs(3));
     assert_eq!(
@@ -145,10 +147,10 @@ fn dial_reconnects_after_the_peer_drops() -> TestResult {
         wait_for(|| dial.connects() >= 2 && dial.is_up()),
         "no reconnect"
     );
-    assert_eq!(
+    assert!(matches!(
         c.write(b"late"),
-        Err(NetError::LinkDown).or(Err(NetError::Closed))
-    );
+        Err(NetError::LinkDown | NetError::Closed)
+    ));
     let second = listener.accept(Duration::from_secs(5))?;
     let mut c2 = dial.open_stream()?;
     let mut s2 = second.accept_stream(Duration::from_secs(5))?;
@@ -250,5 +252,80 @@ fn dropping_the_runtime_stops_its_thread() -> TestResult {
     drop(rt);
     assert!(start.elapsed() < Duration::from_secs(2));
     assert_eq!(dial.open_stream().err(), Some(NetError::Offline));
+    Ok(())
+}
+
+#[test]
+fn write_owned_and_four_concurrent_streams_keep_their_bytes_apart() -> TestResult {
+    let pair = Pair::new()?;
+    let rt = NetRuntime::start()?;
+    let listener = rt.listen("127.0.0.1:0", pair.listen_auth(), fast())?;
+    let dial = rt.dial(listener.local_addr().to_string(), pair.dial_auth(), fast());
+    let server = listener.accept(Duration::from_secs(5))?;
+    let per_stream = 3 << 20;
+    let mut writers = Vec::new();
+    for tag in 0u8..4 {
+        let mut c = dial.open_stream()?;
+        writers.push(std::thread::spawn(move || -> Result<(), NetError> {
+            let mut left = per_stream;
+            while left > 0 {
+                let n = left.min(40_000);
+                c.write_owned(vec![tag; n])?;
+                left -= n;
+            }
+            c.close();
+            Ok(())
+        }));
+    }
+    let mut readers = Vec::new();
+    for _ in 0..4 {
+        let mut s = server.accept_stream(Duration::from_secs(5))?;
+        readers.push(std::thread::spawn(move || -> Result<Vec<u8>, NetError> {
+            read_all(&mut s, per_stream)
+        }));
+    }
+    for w in writers {
+        assert!(matches!(w.join(), Ok(Ok(()))));
+    }
+    let mut tags = Vec::new();
+    for r in readers {
+        let got = r.join().map_err(|_| "reader panicked")??;
+        assert_eq!(got.len(), per_stream);
+        let first = got.first().copied().unwrap_or(255);
+        assert!(got.iter().all(|b| *b == first), "streams interleaved");
+        tags.push(first);
+    }
+    tags.sort_unstable();
+    assert_eq!(tags, vec![0, 1, 2, 3]);
+    Ok(())
+}
+
+#[test]
+fn raw_link_moves_bytes_both_ways() -> TestResult {
+    let pair = Pair::new()?;
+    let port = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0")?;
+        l.local_addr()?.port()
+    };
+    let addr = format!("127.0.0.1:{port}");
+    let (a_rt, b_rt) = (NetRuntime::start()?, NetRuntime::start()?);
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (auth, t) = (pair.listen_auth(), fast());
+    let listen_addr = addr.clone();
+    let acceptor = std::thread::spawn(move || {
+        b_rt.raw_accept(&listen_addr, &auth, &t, || {
+            let _ = ready_tx.send(());
+        })
+        .map(|link| (b_rt, link))
+    });
+    ready_rx.recv_timeout(Duration::from_secs(5))?;
+    let dialer = a_rt.raw_connect(&addr, &pair.dial_auth(), &fast())?;
+    let (_b_rt, acceptor_link) = acceptor.join().map_err(|_| "acceptor panicked")??;
+    dialer.send(vec![1; 1000])?;
+    acceptor_link.send(vec![2; 500])?;
+    assert!(wait_for(
+        || acceptor_link.received() == 1000 && dialer.received() == 500
+    ));
+    assert!(acceptor_link.first_byte_at().is_some());
     Ok(())
 }

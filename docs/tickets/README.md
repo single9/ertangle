@@ -253,4 +253,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T185](T185-xhost-unified-host-record.md) | One host record and one `hosts` entry point (已完成) | P1 | T184 |
 | [T186](T186-xhost-tuning-keys-to-constants.md) | Cross-host tuning keys become constants (已完成) | P3 | T185 |
 | [T187](T187-tui-remove-hosttree-mode.md) | Remove the HostTree sidebar mode (已完成) | P2 | T183 |
-| [T188](T188-async-network-layer-spike.md) | Async network layer spike (已完成: no-go for replacing the transport) | P2 | T186 |
+| [T188](T188-async-network-layer-spike.md) | Async network layer spike (已完成: v2 at parity, no-go for replacing the transport) | P2 | T186 |

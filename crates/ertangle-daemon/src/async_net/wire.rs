@@ -4,12 +4,15 @@
 //! and a future blocking one, and so it can be unit tested without a network.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
-/// Bytes of per-stream credit granted to the peer up front.
-pub const INITIAL_WINDOW: u32 = 64 * 1024;
-/// Largest payload of one `Data` frame (fits one Noise record with the frame header).
-pub const MAX_CHUNK: usize = 16 * 1024;
+/// Default bytes of per-stream credit granted to the peer up front. Both ends of a link must
+/// use the same value (it is configuration, not negotiated).
+pub const DEFAULT_WINDOW: u32 = 4 << 20;
+/// Largest payload of one `Data` frame: with its 5-byte header it fits one Noise record.
+pub const MAX_CHUNK: usize = 60 * 1024;
 
 /// One multiplexed-link frame (the plaintext of one Noise record).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +48,25 @@ const T_PING: u8 = 5;
 const T_PONG: u8 = 6;
 
 impl Frame {
+    /// The encoded `Data` frame for `payload`, built in one allocation.
+    pub fn data_frame(id: u32, payload: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(payload.len().saturating_add(5));
+        out.push(T_DATA);
+        out.extend_from_slice(&id.to_be_bytes());
+        out.extend_from_slice(payload);
+        out
+    }
+
+    /// Turns `payload` into an encoded `Data` frame, reusing its allocation when it has room.
+    pub fn data_frame_owned(id: u32, mut payload: Vec<u8>) -> Vec<u8> {
+        let mut head = [T_DATA, 0, 0, 0, 0];
+        if let Some(slot) = head.get_mut(1..) {
+            slot.copy_from_slice(&id.to_be_bytes());
+        }
+        payload.splice(0..0, head);
+        payload
+    }
+
     /// Wire form: a type byte, then big-endian fields; `Data` carries its bytes to the end.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
@@ -142,28 +164,36 @@ pub fn encode_record(body: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Reassembles length-prefixed records from arbitrary chunks of bytes.
+/// Reassembles length-prefixed records from arbitrary chunks of bytes without moving the
+/// bytes of a record more than once.
 #[derive(Default)]
 pub struct RecordReader {
     buf: Vec<u8>,
+    start: usize,
 }
 
 impl RecordReader {
-    /// Appends received bytes.
+    /// Appends received bytes (compacting what was already consumed).
     pub fn push(&mut self, chunk: &[u8]) {
+        if self.start > 0 {
+            self.buf.drain(..self.start);
+            self.start = 0;
+        }
         self.buf.extend_from_slice(chunk);
     }
 
-    /// The next complete record, if any.
-    pub fn next_record(&mut self) -> Option<Vec<u8>> {
-        let len = usize::from(u16::from_be_bytes(*self.buf.first_chunk::<2>()?));
+    /// The next complete record, if any, borrowed from the internal buffer.
+    pub fn next_record(&mut self) -> Option<&[u8]> {
+        let pending = self.buf.get(self.start..)?;
+        let len = usize::from(u16::from_be_bytes(*pending.first_chunk::<2>()?));
         let end = len.checked_add(2)?;
-        if self.buf.len() < end {
+        if pending.len() < end {
             return None;
         }
-        let record = self.buf.get(2..end)?.to_vec();
-        self.buf.drain(..end);
-        Some(record)
+        let from = self.start.checked_add(2)?;
+        let to = self.start.checked_add(end)?;
+        self.start = to;
+        self.buf.get(from..to)
     }
 }
 
@@ -173,11 +203,16 @@ pub struct SendWindow(u32);
 
 impl Default for SendWindow {
     fn default() -> Self {
-        SendWindow(INITIAL_WINDOW)
+        SendWindow(DEFAULT_WINDOW)
     }
 }
 
 impl SendWindow {
+    /// A window of `bytes`.
+    pub fn new(bytes: u32) -> Self {
+        SendWindow(bytes)
+    }
+
     /// Spends up to `want` bytes (never more than [`MAX_CHUNK`]); the amount actually granted.
     pub fn take(&mut self, want: usize) -> usize {
         let n = want
@@ -200,19 +235,28 @@ impl SendWindow {
 }
 
 /// Tracks bytes the local application consumed, to decide when to return credit.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct RecvWindow {
     consumed: u32,
+    batch: u32,
 }
 
 impl RecvWindow {
-    /// The application consumed `n` bytes; `Some(credit)` once at least half the window is
-    /// worth returning (batching keeps credit frames rare).
+    /// Credit is returned once a quarter of `window` has been consumed (batching keeps credit
+    /// frames rare while the sender never starves).
+    pub fn new(window: u32) -> Self {
+        Self {
+            consumed: 0,
+            batch: (window / 4).max(1),
+        }
+    }
+
+    /// The application consumed `n` bytes; `Some(credit)` once a batch is worth returning.
     pub fn consumed(&mut self, n: usize) -> Option<u32> {
         self.consumed = self
             .consumed
             .saturating_add(u32::try_from(n).unwrap_or(u32::MAX));
-        if self.consumed >= INITIAL_WINDOW / 2 {
+        if self.consumed >= self.batch {
             return Some(std::mem::take(&mut self.consumed));
         }
         None
@@ -231,8 +275,8 @@ pub enum Action {
     Opened(u32),
     /// Deliver `bytes` to the application of stream `id`.
     Deliver { id: u32, bytes: Vec<u8> },
-    /// The peer granted credit; blocked senders of `id` may proceed.
-    Credited(u32),
+    /// The peer granted `n` bytes of credit on `id`; blocked senders may proceed.
+    Credited { id: u32, n: u32 },
     /// The peer closed `id`.
     Closed(u32),
     /// Answer a heartbeat.
@@ -243,11 +287,61 @@ pub enum Action {
     Violation(&'static str),
 }
 
-#[derive(Debug, Default)]
+/// Bytes the peer may still send on one stream. Shared between the driver (which spends it as
+/// data arrives) and the application thread (which restores it as data is consumed), so
+/// returning credit needs no round trip through the driver.
+#[derive(Debug)]
+pub struct RecvBudget(AtomicU32);
+
+impl RecvBudget {
+    /// A budget of `window` bytes.
+    pub fn new(window: u32) -> Self {
+        Self(AtomicU32::new(window))
+    }
+
+    /// Spends `len` bytes; `false` (nothing spent) when the peer overran its credit.
+    pub fn try_consume(&self, len: u32) -> bool {
+        let mut cur = self.0.load(Ordering::Acquire);
+        loop {
+            let Some(next) = cur.checked_sub(len) else {
+                return false;
+            };
+            match self
+                .0
+                .compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return true,
+                Err(seen) => cur = seen,
+            }
+        }
+    }
+
+    /// The application consumed `n` bytes; the peer may send that much more.
+    pub fn restore(&self, n: u32) {
+        let mut cur = self.0.load(Ordering::Acquire);
+        loop {
+            match self.0.compare_exchange_weak(
+                cur,
+                cur.saturating_add(n),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return,
+                Err(seen) => cur = seen,
+            }
+        }
+    }
+
+    /// Bytes the peer may still send.
+    pub fn left(&self) -> u32 {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+/// Receive-side accounting of one stream (send credit lives with the writers, see `mod.rs`).
+#[derive(Debug)]
 struct StreamState {
-    send: SendWindow,
-    /// Bytes the peer may still send to us before it needs more credit.
-    recv_credit: u32,
+    budget: Arc<RecvBudget>,
     peer_closed: bool,
 }
 
@@ -258,14 +352,24 @@ pub struct StreamTable {
     /// Next id for locally opened streams; the dialing side uses odd ids, the other even,
     /// so both may open streams without colliding.
     next_local: u32,
+    window: u32,
 }
 
 impl StreamTable {
-    /// `dialer` picks the id parity of locally opened streams.
-    pub fn new(dialer: bool) -> Self {
+    /// `dialer` picks the id parity of locally opened streams; `window` is the receive credit
+    /// of every stream.
+    pub fn new(dialer: bool, window: u32) -> Self {
         Self {
             streams: HashMap::new(),
             next_local: if dialer { 1 } else { 2 },
+            window,
+        }
+    }
+
+    fn fresh(&self) -> StreamState {
+        StreamState {
+            budget: Arc::new(RecvBudget::new(self.window)),
+            peer_closed: false,
         }
     }
 
@@ -273,34 +377,14 @@ impl StreamTable {
     pub fn open_local(&mut self) -> Option<u32> {
         let id = self.next_local;
         self.next_local = id.checked_add(2)?;
-        self.streams.insert(
-            id,
-            StreamState {
-                recv_credit: INITIAL_WINDOW,
-                ..StreamState::default()
-            },
-        );
+        let state = self.fresh();
+        self.streams.insert(id, state);
         Some(id)
-    }
-
-    /// Spends send credit of `id` (see [`SendWindow::take`]); `None` for an unknown stream.
-    pub fn take_credit(&mut self, id: u32, want: usize) -> Option<usize> {
-        self.streams.get_mut(&id).map(|s| s.send.take(want))
-    }
-
-    /// Whether `id` exists.
-    pub fn contains(&self, id: u32) -> bool {
-        self.streams.contains_key(&id)
     }
 
     /// Forgets `id` (both directions finished).
     pub fn remove(&mut self, id: u32) {
         self.streams.remove(&id);
-    }
-
-    /// Ids of all live streams.
-    pub fn ids(&self) -> Vec<u32> {
-        self.streams.keys().copied().collect()
     }
 
     /// Applies one inbound frame.
@@ -310,13 +394,8 @@ impl StreamTable {
                 if self.streams.contains_key(&id) {
                     return Action::Violation("duplicate stream id");
                 }
-                self.streams.insert(
-                    id,
-                    StreamState {
-                        recv_credit: INITIAL_WINDOW,
-                        ..StreamState::default()
-                    },
-                );
+                let state = self.fresh();
+                self.streams.insert(id, state);
                 Action::Opened(id)
             }
             Frame::Data { id, bytes } => {
@@ -324,20 +403,14 @@ impl StreamTable {
                     return Action::Violation("data on unknown stream");
                 };
                 let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
-                if s.peer_closed || len > s.recv_credit {
+                if s.peer_closed || !s.budget.try_consume(len) {
                     return Action::Violation("data beyond credit");
                 }
-                s.recv_credit = s.recv_credit.saturating_sub(len);
                 Action::Deliver { id, bytes }
             }
-            Frame::Credit { id, n } => match self.streams.get_mut(&id) {
-                Some(s) => {
-                    s.send.grant(n);
-                    Action::Credited(id)
-                }
-                // A late credit for a stream we already closed is harmless.
-                None => Action::None,
-            },
+            // A late credit for a stream we already closed is harmless.
+            Frame::Credit { id, n } if self.streams.contains_key(&id) => Action::Credited { id, n },
+            Frame::Credit { .. } => Action::None,
             Frame::Close { id } => match self.streams.get_mut(&id) {
                 Some(s) => {
                     s.peer_closed = true;
@@ -350,11 +423,9 @@ impl StreamTable {
         }
     }
 
-    /// The application consumed `n` bytes of `id`; the credit to send back, if due.
-    pub fn restore_credit(&mut self, id: u32, n: u32) -> Option<u32> {
-        let s = self.streams.get_mut(&id)?;
-        s.recv_credit = s.recv_credit.saturating_add(n);
-        Some(n)
+    /// The receive budget of `id`, to hand to the application side of the stream.
+    pub fn budget(&self, id: u32) -> Option<Arc<RecvBudget>> {
+        self.streams.get(&id).map(|s| Arc::clone(&s.budget))
     }
 }
 
@@ -384,6 +455,17 @@ mod tests {
     }
 
     #[test]
+    fn data_frame_helpers_match_the_encoder() {
+        let want = Frame::Data {
+            id: 9,
+            bytes: b"xyz".to_vec(),
+        }
+        .encode();
+        assert_eq!(Frame::data_frame(9, b"xyz"), want);
+        assert_eq!(Frame::data_frame_owned(9, b"xyz".to_vec()), want);
+    }
+
+    #[test]
     fn malformed_frames_are_rejected() {
         assert_eq!(Frame::decode(&[]), Err(WireError::Malformed));
         assert_eq!(Frame::decode(&[T_OPEN, 0, 0]), Err(WireError::Malformed));
@@ -406,9 +488,17 @@ mod tests {
         for byte in &wire {
             r.push(std::slice::from_ref(byte));
             while let Some(rec) = r.next_record() {
-                got.push(rec);
+                got.push(rec.to_vec());
             }
         }
+        // Several records arriving in one chunk.
+        let mut all = RecordReader::default();
+        all.push(&wire);
+        let mut together = Vec::new();
+        while let Some(rec) = all.next_record() {
+            together.push(rec.to_vec());
+        }
+        assert_eq!(together, got);
         assert_eq!(got, vec![b"abc".to_vec(), Vec::new(), b"defgh".to_vec()]);
         assert!(encode_record(&vec![0u8; 70_000]).is_none());
     }
@@ -421,7 +511,7 @@ mod tests {
         while w.available() > 0 {
             total += w.take(usize::MAX);
         }
-        assert_eq!(total, INITIAL_WINDOW as usize);
+        assert_eq!(total, DEFAULT_WINDOW as usize);
         assert_eq!(w.take(10), 0);
         w.grant(5);
         assert_eq!(w.take(10), 5);
@@ -429,19 +519,16 @@ mod tests {
 
     #[test]
     fn recv_window_batches_credit() {
-        let mut w = RecvWindow::default();
+        let mut w = RecvWindow::new(1000);
         assert_eq!(w.consumed(10), None);
-        assert_eq!(
-            w.consumed((INITIAL_WINDOW / 2) as usize),
-            Some(INITIAL_WINDOW / 2 + 10)
-        );
+        assert_eq!(w.consumed(240), Some(250));
         assert_eq!(w.consumed(1), None);
     }
 
     #[test]
     fn stream_table_enforces_credit_and_ids() {
-        let mut dialer = StreamTable::new(true);
-        let mut listener = StreamTable::new(false);
+        let mut dialer = StreamTable::new(true, DEFAULT_WINDOW);
+        let mut listener = StreamTable::new(false, DEFAULT_WINDOW);
         let a = dialer.open_local().unwrap_or(0);
         let b = listener.open_local().unwrap_or(0);
         assert_eq!((a % 2, b % 2), (1, 0));
@@ -457,9 +544,10 @@ mod tests {
         assert!(matches!(listener.on_frame(ok), Action::Deliver { .. }));
         let big = Frame::Data {
             id: a,
-            bytes: vec![0; INITIAL_WINDOW as usize],
+            bytes: vec![0; DEFAULT_WINDOW as usize],
         };
         assert!(matches!(listener.on_frame(big), Action::Violation(_)));
+        assert!(dialer.budget(a).is_some() && dialer.budget(777).is_none());
         assert!(matches!(
             listener.on_frame(Frame::Data {
                 id: 99,
@@ -467,11 +555,21 @@ mod tests {
             }),
             Action::Violation(_)
         ));
-        assert_eq!(listener.restore_credit(a, 10), Some(10));
+        let budget = listener
+            .budget(a)
+            .unwrap_or_else(|| Arc::new(RecvBudget::new(0)));
+        budget.restore(10);
+        assert_eq!(budget.left(), DEFAULT_WINDOW - MAX_CHUNK as u32 + 10);
+        assert!(budget.try_consume(DEFAULT_WINDOW - MAX_CHUNK as u32 + 10));
+        assert!(!budget.try_consume(1));
         assert_eq!(listener.on_frame(Frame::Ping(4)), Action::Pong(4));
         assert_eq!(
             listener.on_frame(Frame::Credit { id: 77, n: 1 }),
             Action::None
+        );
+        assert_eq!(
+            listener.on_frame(Frame::Credit { id: a, n: 5 }),
+            Action::Credited { id: a, n: 5 }
         );
         assert_eq!(listener.on_frame(Frame::Close { id: a }), Action::Closed(a));
         assert!(matches!(
