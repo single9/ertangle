@@ -329,19 +329,40 @@ CLI 內部直接打 daemon 的 control socket，零額外成本。
 
 #### 認證與傳輸
 
-- 加密連線以 `ERTNOISE` 前導加模式位元組開頭，內層沿用原協定；明文 `Hello` 一律拒絕。
-- **主機對主機只用 `Noise_IKpsk2`**：以紀錄中釘選的公鑰識別對方，配對 token 當 PSK。沒有紀錄、紀錄停用、公鑰不符或 token 不符都在握手階段失敗 (daemon 不回覆即中斷；`IKpsk2` 的 token 錯誤例外：須先回覆交握訊息，由發起端中斷)，並寫入稽核事件 `noise_failed` (只記原因，如 `unknown_key`、`disabled`)。
+- 加密連線以 `ERTNOISE` 前導加模式位元組開頭，內層沿用原協定；明文 `Hello` 一律拒絕。模式位元組 `1` 為客戶端的 `IKpsk2`、`2` 為 `NNpsk0`、`3` 為主機連結 (`IKpsk2` 加串流多工)。整段前導是 Noise prologue，連結與客戶端連線無法互相冒用。
+- **主機對主機只用 `Noise_IKpsk2`** (稽核事件記為 `IKpsk2-link`)：以紀錄中釘選的公鑰識別對方，配對 token 當 PSK。沒有紀錄、紀錄停用、公鑰不符或 token 不符都在握手階段失敗 (daemon 不回覆即中斷；`IKpsk2` 的 token 錯誤例外：須先回覆交握訊息，由發起端中斷)，並寫入稽核事件 `noise_failed` (只記原因，如 `unknown_key`、`disabled`)。
 - **共用 token (`remote.token`) 只給本機 TUI / Web 客戶端**，使用 `Noise_NNpsk0`；它不是主機身分，不能送出轉送請求。TUI 連到已配對主機觀看時，改用該主機紀錄的釘選公鑰與 token (`IKpsk2`)。
 - 靜態金鑰首次使用時產生於 `<state dir>/noise_static.key` (0600)。稽核事件另有 `noise_ok`、`key_pinned`。
 - **限制**：Web companion 走明文 HTTP (QR 為一次性配對連結)，不受 Noise 保護；本機 Unix socket 不加密；Noise 不隱藏連線的存在、時間與流量大小。
 
-#### 連線與反向通道 (`xhost_pool.rs`、`xhost_reverse.rs`、`xhost_mux.rs`)
+#### 主機連結 (`async_net/`、`xhost_link.rs`、`xhost_reverse.rs`)
 
-- 每台有 `addr` 的已啟用主機，daemon 保持一條復用的長連線；請求以 `req_id` 區分，接收端以 `RelayAck` 回覆 (訊息、`ask` 回覆、spawn 與傳輸區塊共用同一條連線)。每 15 秒閒置送 `RelayPing`，10 秒無回應即判定斷線，並以 1 秒起、上限 30 秒的指數退避重連；退避期間的傳送立即失敗，進行中的請求與 `ask` 立即以 `timed_out` 失敗。
-- 沒有監聽的機器 (例如筆電) 只撥出，對方沿同一條連線送請求回來：A 僅在以 `IKpsk2` 連線時於 `Hello.caps` 帶 `reverse`；B 只在該連線以 A 的公鑰認證時登記為通往 A 的路由。B 以 `Frame::RelayRequest { request }` 送出請求，A 以 `Request::RelayReply` 回覆，請求與回覆的配對集中在不做 I/O 的 `Mux`，兩端共用。A 每個請求都以連線釘選的公鑰找出 `[hosts]` 紀錄並重新檢查 `enabled`，只接受轉送類請求，其他一律丟棄並記 `relay_gate` (`reverse_relay_only`)。B 端 60 秒沒收到任何資料 (A 閒置 15 秒即送心跳) 就丟棄路由。
-- 選路順序：已建立的自有連線 → 對方的反向路由 → 撥接 `addr`；沒有位址又沒有路由即立即失敗。雙方都有監聽時各自維持一條連線，不做去重。
-- 連線維持：daemon 每 5 秒比對設定，對每筆已啟用且有 `addr` 與公鑰的紀錄保持連線，並關閉已停用或刪除紀錄的連線 (停用、忘記時立即執行)。
-- 反向通道不傳二進位區塊，因此經反向通道不支援 bundle 傳輸。
+- 主機之間是一條 `IKpsk2` 連線，兩端都可以在上面開串流。上層把串流當阻塞式 socket 使用 (`ConnStream::Mux`)：撥入的串流各由一條執行緒跑一般的連線處理 (認證、撤銷、稽核都在該處)，撥出的請求沿用原本的行協定。
+- 每台有 `addr` 的已啟用主機，daemon 保持一條連結。每個進行中的請求獨占一條串流，接收端以 `RelayAck` 回覆，用完的串流保留重用 (最多 4 條)，因此慢請求 (如等待 spawn) 不擋其他請求。斷線以 1 秒起、上限 30 秒的指數退避重連；退避期間的傳送立即失敗，進行中的請求與 `ask` 立即以 `timed_out` 失敗。
+- 沒有監聽的機器 (例如筆電) 只撥出：B 在 A 撥入的連結上收到第一條串流後，把該連結登記為通往 A 的路由，需要時自己開串流送請求；bundle 的二進位區塊也走同一路徑。A 對這些串流的每個請求，都以連線釘選的公鑰找出 `[hosts]` 紀錄並重新檢查 `enabled`，只接受轉送類請求，其他一律丟棄並記 `relay_gate` (`reverse_relay_only`)。
+- 選路順序：已建立的自有連結 → 對方撥入的連結 → 撥接 `addr`；沒有位址又沒有連結即立即失敗。雙方都有監聽時各自維持一條連結，不做去重。
+- 連結維持：daemon 每 5 秒比對設定，對每筆已啟用且有 `addr` 與公鑰的紀錄保持連結。停用、改名、忘記主機時，撥出與撥入的連結都立即關閉。
+
+##### 串流框架 (`async_net/wire.rs`)
+
+每個 Noise record 是一個 frame：1 位元組型別加大端序欄位。
+
+| frame | 內容 | 說明 |
+| --- | --- | --- |
+| `Open` | `id`、`window` | 開串流；`window` 為雙向的接收窗口。撥號端用奇數 `id`，接聽端用偶數 |
+| `Data` | `id`、位元組 | 消耗傳送端的 credit；單一 frame 最多 60 KiB |
+| `Credit` | `id`、`n` | 接收端取走資料後歸還 `n` 位元組 |
+| `Close` | `id` | 雙向關閉，對方回一個 `Close` |
+| `Ping` / `Pong` | 序號 | 心跳 |
+
+- 窗口：請求串流 64 KiB，傳輸 4 MiB；接收消耗達窗口四分之一即歸還。超出 credit、開錯奇偶或超過 256 條串流視為違反協定，中斷連結。
+- 心跳：兩端每 15 秒各送一次 `Ping`，超過間隔加 10 秒沒收到任何 frame 即中斷。即使正在收資料也照送，單向大量傳輸時，傳送端靠接收端的 `Ping` 得知連結仍在。
+- **順序規則**：
+  1. `Open` 先於該串流的資料 (走控制佇列，且在串流把手建立前就送出)。
+  2. `Close` 排在該串流資料之後 (走資料佇列)。
+  3. 控制 frame 超車資料 (寫入端先清空控制佇列)，停滯的串流不會擋住連結。
+  4. 先還原接收額度，再送出讓對方使用它的 `Credit`。
+- 執行緒模型：tokio runtime (1 個 worker) 在第一次需要連結時才啟動。等待 credit 或佇列空位都發生在呼叫端執行緒，每個等待都有逾時或由心跳中斷；runtime 執行緒上呼叫阻塞 API 由 debug assertion 抓出。
 
 #### 訊息轉送
 
@@ -538,7 +559,7 @@ daemon 可選擇性讓閒置 session 進入休眠 (保留狀態、暫停子處�
 | 用途 | crate / 做法 | 備註 |
 | --- | --- | --- |
 | TUI | `ratatui` + `crossterm`、`unicode-width` | Markdown 渲染器自寫 (`markdown.rs`) |
-| 並行模型 | `std::thread` + `std::sync::mpsc`，blocking IO | 不使用 `tokio`：連線數少、避免 async 傳染 adapter |
+| 並行模型 | `std::thread` + `std::sync::mpsc`，blocking IO | daemon 核心與客戶端路徑為同步；`tokio` 只用於主機連結 (`async_net`)，不傳染到核心與 adapter |
 | ACP client | 手寫 JSON-RPC (`acp.rs`) | 不用 `agent-client-protocol`：只需子集，且避免跟著 schema 升版 |
 | MCP server | 手寫 stdio JSON-RPC (`mcp.rs`) | 不用 `rmcp`：只需 `initialize`／`tools/list`／`tools/call` |
 | 序列化 | `serde` / `serde_json` | |
@@ -551,7 +572,7 @@ daemon 可選擇性讓閒置 session 進入休眠 (保留狀態、暫停子處�
 | 路徑 | 自行解析 `XDG_*` 環境變數 | 不用 `etcetera`／`directories` |
 | 錯誤 | `anyhow`／`thiserror` | |
 
-未採用且無對應程式碼：`notify` (見 5 的機制 C)、`tokio`、`rmcp`、`git2`、`jiff`、`etcetera`。
+未採用且無對應程式碼：`notify` (見 5 的機制 C)、`rmcp`、`git2`、`jiff`、`etcetera`。
 
 ---
 
