@@ -122,8 +122,16 @@ fn probe_claude(
     let creds_path = home.join(".claude").join(".credentials.json");
     if creds_path.is_file() {
         if let Some(json) = read_json(&creds_path) {
-            if let Some(exp) = json
-                .get("claudeAiOauth")
+            let oauth = json.get("claudeAiOauth");
+            // Claude renews the access token from the refresh token on its next start, so the
+            // access token's expiry says nothing about whether the login still works.
+            if non_empty_json_str(oauth.and_then(|o| o.get("refreshToken"))) {
+                return (
+                    AuthState::Ready,
+                    Some(".credentials.json refresh token".to_string()),
+                );
+            }
+            if let Some(exp) = oauth
                 .and_then(|o| o.get("expiresAt"))
                 .and_then(parse_epoch_ms)
             {
@@ -446,6 +454,20 @@ mod tests {
         assert_eq!(
             probe_auth_in(&AgentKind::ClaudeCode, &home, &empty_env, now, false).state,
             AuthState::Expired
+        );
+
+        // An expired access token is renewed from the refresh token, so the login still works.
+        std::fs::write(
+            claude_dir.join(".credentials.json"),
+            format!(
+                r#"{{"claudeAiOauth":{{"expiresAt":{},"refreshToken":"r"}}}}"#,
+                now - 1000
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            probe_auth_in(&AgentKind::ClaudeCode, &home, &empty_env, now, false).state,
+            AuthState::Ready
         );
 
         let _ = std::fs::remove_dir_all(&home);
