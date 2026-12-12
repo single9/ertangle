@@ -254,4 +254,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T186](T186-xhost-tuning-keys-to-constants.md) | Cross-host tuning keys become constants (已完成) | P3 | T185 |
 | [T187](T187-tui-remove-hosttree-mode.md) | Remove the HostTree sidebar mode (已完成) | P2 | T183 |
 | [T188](T188-async-network-layer-spike.md) | Async network layer spike (已完成: v2 at parity; followed by T189) | P2 | T186 |
-| [T189](T189-async-host-links.md) | Host links on the async transport | P1 | T188 |
+| [T189](T189-async-host-links.md) | Host links on the async transport (已完成) | P1 | T188 |

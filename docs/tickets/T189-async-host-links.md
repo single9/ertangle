@@ -1,6 +1,6 @@
 # T189: Host links on the async transport
 
-Status: ready-for-agent
+Status: done
 
 Priority: P1 / Scope: host-to-host links only (daemon) / Depends on: T188
 
