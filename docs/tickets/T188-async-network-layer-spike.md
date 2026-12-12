@@ -140,7 +140,7 @@ Per-link scaling, same method as v1 (`serve-async` / `dial-async`, N links held 
 | 10 | 4.16, 4.34 MB / 3 | 3.92, 3.90 MB / 12, 11 | 3.49, 3.57 MB / 2 |
 | 100 | 5.64, 5.67 MB / 3 | 6.36, 6.65 MB / 102, 101 | 5.37, 5.44 MB / 2 |
 
-v2 costs ~16 KB per link and no thread (blocking: ~30 KB and one thread; the daemon uses about four threads per link), but its fixed cost is higher (second worker, larger buffers: +0.8 MB over the default idle daemon). Break-even is at about 30 links; at 100 links v2 holds ~0.7–1.0 MB less than one-thread-per-link and 98 fewer threads. (An earlier v2 build that preallocated 64 KiB read, 64 KiB decrypt and 256 KiB write buffers per link measured 115 KB per link; they are now grown on demand.)
+v2 costs ~16 KB per link and no thread (blocking: ~30 KB and one thread; the daemon uses about four threads per link), but its fixed cost is higher (second worker, larger buffers: +0.8 MB over the default idle daemon). Break-even is at about 60 links; at 100 links v2 holds ~0.7–1.0 MB less than one-thread-per-link and 98 fewer threads. (An earlier v2 build that preallocated 64 KiB read, 64 KiB decrypt and 256 KiB write buffers per link measured 115 KB per link; they are now grown on demand.)
 
 ### Code size and complexity (v2)
 
@@ -156,7 +156,7 @@ v2 is bigger than v1 (about +260 lines) because the fast path needs more machine
 
 ### Revised recommendation
 
-Performance no longer argues against async: with a 4 MiB window the mux stream is within ~6% of the blocking transport (single stream) or at parity (four streams), at about +10–15% CPU. The memory, thread and binary numbers argue for it only weakly at the sizes ertangle runs: the runtime costs +0.8 MB RSS, +2 threads and +528 KB of binary on every daemon, and pays back its per-link saving (16 KB and ~4 threads per link) only beyond ~30 links. The design is not simpler. So:
+Performance no longer argues against async: with a 4 MiB window the mux stream is within ~6% of the blocking transport (single stream) or at parity (four streams), at about +10–15% CPU. The memory, thread and binary numbers argue for it only weakly at the sizes ertangle runs: the runtime costs +0.8 MB RSS, +2 threads and +528 KB of binary on every daemon, and pays back its per-link saving (16 KB and ~4 threads per link) only beyond ~60 links. The design is not simpler. So:
 
 - **No-go on replacing the working blocking transport for performance or footprint reasons.** There is nothing to gain at 1-10 hosts and the rewrite would touch `HostConn`, the relay serve loop, the reverse channel, auditing and revocation.
 - **Go is defensible only on design grounds**, i.e. if T182 and later features (several concurrent streams per link, many timers) will be written against a stream API: `async_net` v2 is now a viable base for that (parity throughput, tested reconnect, heartbeat, flow control and ordering). If so, do it for new code first and keep the old link alive: build T182's stream layer on `async_net` behind the feature, dial paired hosts with it only for the view stream, and migrate the request/ack link later or never.
