@@ -247,10 +247,11 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T179](T179-symmetric-pairing.md) | One pairing enables both directions (已完成) | P2 | T161, T162, T163 |
 | [T180](T180-scratch-projects.md) | Scratch projects for cross-host spawn (已完成) | P2 | T154, T179 |
 | [T181](T181-xhost-reverse-channel.md) | Reverse channel over the outbound cross-host connection (已完成) | P1 | T152b, T163, T179 |
-| [T182](T182-tui-view-over-reverse-channel.md) | View a listener-less host from the TUI over the reverse channel | P2 | T181, T188 |
+| [T182](T182-tui-view-over-reverse-channel.md) | View a listener-less host from the TUI over the reverse channel | P2 | T181, T189 |
 | [T183](T183-xhost-consolidation-inventory.md) | 跨主機 (xhost) 子系統收斂盤點 (已完成) | P2 | - |
 | [T184](T184-xhost-remove-legacy-and-restricted-paths.md) | Remove legacy and restricted cross-host paths (已完成) | P1 | T183 |
 | [T185](T185-xhost-unified-host-record.md) | One host record and one `hosts` entry point (已完成) | P1 | T184 |
 | [T186](T186-xhost-tuning-keys-to-constants.md) | Cross-host tuning keys become constants (已完成) | P3 | T185 |
 | [T187](T187-tui-remove-hosttree-mode.md) | Remove the HostTree sidebar mode (已完成) | P2 | T183 |
-| [T188](T188-async-network-layer-spike.md) | Async network layer spike (已完成: v2 at parity, no-go for replacing the transport) | P2 | T186 |
+| [T188](T188-async-network-layer-spike.md) | Async network layer spike (已完成: v2 at parity; followed by T189) | P2 | T186 |
+| [T189](T189-async-host-links.md) | Host links on the async transport | P1 | T188 |
