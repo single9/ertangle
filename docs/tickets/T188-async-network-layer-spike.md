@@ -42,7 +42,7 @@ Today one host link costs about +1.1 MB RSS and +5 threads per daemon (`xhost-<h
 | 10 | 3.49 / 2, 3.57 / 2 MB | 3.92 / 12, 3.90 / 11 MB |
 | 100 | 5.37 / 2, 5.44 / 2 MB | 6.01 / 102, 6.65 / 101 MB |
 
-Async per link: about 20 KB RSS and no thread. Blocking: about 33 KB RSS (thread stacks are mostly untouched) and 1 thread. The blocking probe models one thread per link; the real daemon uses about 4. With the paired-host counts this project targets (single digits, tens at most) the RSS difference is below 0.5 MB and below the noise of the daemon itself (a 0.3 MB spread between identical runs).
+Async per link: about 20 KB RSS and no thread. Blocking: about 30 KB RSS (thread stacks are mostly untouched) and 1 thread. The blocking probe models one thread per link; the real daemon uses about 4. With the paired-host counts this project targets (single digits, tens at most) the RSS difference is below 0.5 MB and below the noise of the daemon itself (a 0.3 MB spread between identical runs).
 
 ### Throughput (512 MiB over loopback, 16 KiB chunks, release)
 
@@ -58,7 +58,7 @@ Caveat: the in-process bulk test puts both ends on the one runtime thread, so th
 | | blocking (`xhost_pool.rs` + `xhost_mux.rs` + `xhost_reverse.rs`) | async prototype |
 | --- | --- | --- |
 | non-test lines | ~980 (606 + 49 + ~330) | ~1,310 (381 + 573 + 360 pure) |
-| scope | initiator link, request/ack mux, reverse requests; no streams, no flow control | initiator and responder, request-less stream mux with credit flow control |
+| scope | initiator link, request/ack mux, reverse requests; no streams, no flow control | initiator and responder, stream mux with credit flow control |
 | threads per link | ~4 | 0 (3 tasks per connection on one thread) |
 | `Mutex`/`Condvar` | 5 `Mutex`, 3 `Condvar`, 33 `lock()` calls | none (atomics only; no lock can be held across `.await`) |
 | channels | 2 (`sync_channel` per request) | 10 (tokio mpsc, `std::sync::mpsc` for the core side) |
@@ -80,4 +80,4 @@ Revisit (go) only if one of these becomes true: hundreds of simultaneous links (
 
 - Scope: replace `HostConn` (outbound link), the inbound relay serve loop and the reverse-channel threads with `LinkHandle`/`StreamHandle`; keep `Shared`, sessions, PTY and locks synchronous.
 - Phases: (1) wire `NetRuntime` into `Shared` behind the feature, listener side first (accept paired hosts, same `peer_by_key` and audit as `accept_transport`); (2) dial side with the pooled `request_ack` API on top of streams and the existing `Mux` ids; (3) reverse channel as a stream; (4) delete the thread-based path and the feature flag; (5) throughput pass (batch frames, reuse buffers, `Bytes`).
-- Risks: auditing and token revocation must be re-read on the network thread without blocking it (today they run on the connection thread); IKpsk2 only proves the PSK after the first record (the driver already fails on that record, keep a test); a stalled core consumer must not stall the shared network thread (credit protects streams, not the unbounded command queue); tokio and its dependencies enter the supply chain (+43 `Cargo.lock` entries); debugging tooling for a single shared thread is thinner than one thread per link.
+- Risks: auditing and token revocation must be re-read on the network thread without blocking it (today they run on the connection thread); IKpsk2 only proves the PSK after the first record (the driver already fails on that record, keep a test); a stalled core consumer must not stall the shared network thread (credit protects streams, not the unbounded command queue); tokio and its dependencies enter the supply chain (+43 lines in `Cargo.lock`); debugging tooling for a single shared thread is thinner than one thread per link.
