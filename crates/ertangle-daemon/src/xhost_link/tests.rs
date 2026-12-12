@@ -166,15 +166,24 @@ fn many_requests_share_one_link_and_reuse_a_stream() -> TestResult {
 
 #[test]
 fn a_waiting_request_does_not_hold_up_another() -> TestResult {
-    let (addr, _) = serve_with(|id, _| match id {
-        "r0" => Answer::Silent,
-        _ => Answer::Line(ack(id, true)),
+    // The host leaves its first request unanswered and says so. Request ids do not tell which
+    // thread sent it: both may be waiting for the link, which wakes them in no set order.
+    let (received, silent) = std::sync::mpsc::channel();
+    let first = std::sync::atomic::AtomicBool::new(true);
+    let (addr, _) = serve_with(move |id, _| {
+        if first.swap(false, Ordering::SeqCst) {
+            // The test is over if nobody is listening any more.
+            let _ = received.send(());
+            Answer::Silent
+        } else {
+            Answer::Line(ack(id, true))
+        }
     })?;
     let c = Arc::new(spawn(&addr, Timing::default())?);
     let c2 = c.clone();
     // Wide apart, so a loaded machine does not make the quick request look held up.
     let slow = std::thread::spawn(move || c2.request_ack_timeout(Duration::from_secs(4), ping));
-    std::thread::sleep(Duration::from_millis(100));
+    silent.recv_timeout(Duration::from_secs(10))?;
     let start = Instant::now();
     c.request(ping)?;
     assert!(start.elapsed() < Duration::from_secs(3));
