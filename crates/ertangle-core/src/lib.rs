@@ -1725,7 +1725,11 @@ impl State {
                 }
             }
             Event::QuotaUpdated { quota } => {
-                self.quotas.insert(quota.agent.clone(), quota.clone());
+                let mut quota = quota.clone();
+                if let Some(prev) = self.quotas.get(&quota.agent) {
+                    quota.keep_unreported_windows(prev, rec.ts);
+                }
+                self.quotas.insert(quota.agent.clone(), quota);
             }
             Event::AuthUpdated { auth } => {
                 self.auth_statuses.insert(auth.agent.clone(), auth.clone());
@@ -2916,7 +2920,32 @@ pub fn is_third_party_model(model: Option<&str>) -> bool {
     })
 }
 
+/// Name of Claude's weekly window for Fable models, which only turns on such a model report.
+pub const FABLE_WEEKLY_WINDOW: &str = "fable-7d";
+
+fn is_fable_model(model: Option<&str>) -> bool {
+    model.is_some_and(|m| m.to_ascii_lowercase().contains("fable"))
+}
+
 impl Quota {
+    /// Carries over the windows of `prev` that this update does not mention and that have not
+    /// reset at `now_ms`. An agent may report only the windows its last turn touched (Claude
+    /// reports the Fable window on Fable turns only), which must not erase the others.
+    pub fn keep_unreported_windows(&mut self, prev: &Quota, now_ms: u64) {
+        let kept: Vec<QuotaWindow> = prev
+            .windows
+            .iter()
+            .filter(|w| w.resets_at_ms.is_some_and(|r| r > now_ms))
+            .filter(|w| !self.windows.iter().any(|n| n.name == w.name))
+            .cloned()
+            .collect();
+        if kept.is_empty() {
+            return;
+        }
+        self.windows.extend(kept);
+        self.windows.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+
     /// Whether this quota meters third-party models separately (Antigravity reporting `3p-*` windows).
     pub fn splits_by_model_family(&self) -> bool {
         self.agent == "antigravity" && self.windows.iter().any(|w| w.name.starts_with("3p-"))
@@ -2929,6 +2958,9 @@ impl Quota {
     }
 
     fn is_inactive_window(&self, window: &QuotaWindow, model: Option<&str>) -> bool {
+        if window.name == FABLE_WEEKLY_WINDOW {
+            return !is_fable_model(model);
+        }
         self.agent == "antigravity"
             && window.name.starts_with("3p-") != self.uses_third_party_windows(model)
     }
@@ -4434,6 +4466,43 @@ mod attachment_tests {
         assert_eq!(format_remaining(30_000), "<1m");
         assert_eq!(format_remaining(90 * 60_000), "1h30m");
         assert_eq!(format_remaining(50 * 3_600_000), "2d2h");
+    }
+
+    #[test]
+    fn fable_window_survives_other_turns_and_governs_fable_models_only() {
+        let w = |name: &str, used_percent, resets| QuotaWindow {
+            name: name.into(),
+            used_percent,
+            resets_at_ms: Some(resets),
+        };
+        let quota = |windows| Quota {
+            agent: "claude".into(),
+            windows,
+            reached: false,
+            warning: false,
+            updated_ms: 0,
+        };
+        let fable_turn = quota(vec![
+            w("5h", 10.0, 500),
+            w("7d", 20.0, 900),
+            w(FABLE_WEEKLY_WINDOW, 100.0, 900),
+        ]);
+        let mut other_turn = quota(vec![w("5h", 12.0, 500), w("7d", 21.0, 900)]);
+        other_turn.keep_unreported_windows(&fable_turn, 100);
+        let names: Vec<&str> = other_turn.windows.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, ["5h", "7d", FABLE_WEEKLY_WINDOW]);
+        assert_eq!(other_turn.windows[0].used_percent, 12.0);
+
+        assert!(other_turn.is_reached_for(Some("claude-fable-5-2"), 100));
+        assert!(!other_turn.is_reached_for(Some("claude-sonnet-5-5"), 100));
+        assert!(!other_turn.is_reached_for(None, 100));
+        assert_eq!(other_turn.max_used(), 21.0);
+        assert_eq!(other_turn.max_used_live_for(Some("fable"), 100), 100.0);
+
+        // Once the window has reset, a turn that does not report it lets it go.
+        let mut later = quota(vec![w("5h", 1.0, 2000)]);
+        later.keep_unreported_windows(&other_turn, 900);
+        assert_eq!(later.windows.len(), 1);
     }
 
     #[test]

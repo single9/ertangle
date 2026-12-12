@@ -53,6 +53,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Bug Fixes
 
+- *(quota)* Claude's weekly Fable allowance is shown as the `fable-7d` window, stays visible after turns on other models (they do not report it), and only counts for sessions on a Fable model.
 - *(daemon,mcp)* Everything ertangle puts into an agent conversation (bus nudges, briefs, merge-conflict prompts, tool replies) is in English; the UI keeps its language
 - *(xhost,mcp)* Workers spawned on another host, scratch ones included, can report back to the session that spawned them, and be messaged by it without naming a project
 - *(daemon)* Idle sessions survive a daemon restart as sleeping instead of failed: a message, task handoff or prompt resumes them, so a coordinator waiting for `TASK_DONE` is woken

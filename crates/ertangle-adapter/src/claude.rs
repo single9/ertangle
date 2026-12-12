@@ -333,10 +333,14 @@ pub(crate) fn parse_rate_limit_event(msg: &Value) -> Option<ertangle_core::Quota
             let name = match key.as_str() {
                 "five_hour" => "5h".to_string(),
                 "seven_day" => "7d".to_string(),
+                // Only turns on a Fable model carry this window: its weekly allowance.
+                "seven_day_overage_included" => ertangle_core::FABLE_WEEKLY_WINDOW.to_string(),
                 other => other.to_string(),
             };
             let used = w["utilization"].as_f64()? as f32 * 100.0;
-            if blocked(&w["status"]) {
+            // An exhausted Fable allowance leaves the other models usable; `is_reached_for`
+            // judges it by its usage for Fable models.
+            if blocked(&w["status"]) && name != ertangle_core::FABLE_WEEKLY_WINDOW {
                 reached = true;
             }
             warning |= warns(&w["status"]);
@@ -825,6 +829,22 @@ mod tests {
         let wq = parse_rate_limit_event(&warning).unwrap();
         assert!(!wq.reached && wq.warning);
         assert!(!q.warning);
+    }
+
+    #[test]
+    fn fable_turns_report_their_weekly_window_under_a_readable_name() {
+        let msg = serde_json::json!({"rate_limit_info":{"status":"allowed","unifiedWindows":{
+            "five_hour":{"utilization":0.02,"resetsAt":1797114600,"status":"allowed"},
+            "seven_day":{"utilization":0.14,"resetsAt":1797462000,"status":"allowed"},
+            "seven_day_overage_included":{"utilization":0.03,"resetsAt":1797462000,"status":"allowed"}}}});
+        let q = parse_rate_limit_event(&msg).unwrap();
+        let fable = q
+            .windows
+            .iter()
+            .find(|w| w.name == ertangle_core::FABLE_WEEKLY_WINDOW)
+            .unwrap();
+        assert!((fable.used_percent - 3.0).abs() < 0.01);
+        assert_eq!(q.windows.len(), 3);
     }
 
     #[test]
