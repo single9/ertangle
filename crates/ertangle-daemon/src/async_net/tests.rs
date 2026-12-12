@@ -19,8 +19,17 @@ fn fast() -> Timing {
         write: Duration::from_millis(500),
         request: Duration::from_millis(800),
         heartbeat_interval: Duration::from_millis(150),
-        heartbeat_timeout: Duration::from_millis(300),
+        // Generous: unoptimized crypto under a loaded test run takes hundreds of ms.
+        heartbeat_timeout: Duration::from_secs(5),
         queue: 8,
+    }
+}
+
+/// For the tests that are about the heartbeat.
+fn jumpy() -> Timing {
+    Timing {
+        heartbeat_timeout: Duration::from_millis(600),
+        ..fast()
     }
 }
 
@@ -58,6 +67,14 @@ struct Linked {
 }
 
 fn link(rt: &NetRuntime, pair: &Pair) -> Result<Linked, Box<dyn std::error::Error>> {
+    link_with(rt, pair, fast())
+}
+
+fn link_with(
+    rt: &NetRuntime,
+    pair: &Pair,
+    timing: Timing,
+) -> Result<Linked, Box<dyn std::error::Error>> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let addr = listener.local_addr()?;
     let (a_pub, psk) = (*pair.a.public(), pair.psk.clone());
@@ -71,11 +88,11 @@ fn link(rt: &NetRuntime, pair: &Pair) -> Result<Linked, Box<dyn std::error::Erro
                     Err("unknown_key")
                 }
             };
-            rt.accept(tcp, &pair.b, peer, fast())
+            rt.accept(tcp, &pair.b, peer, timing)
                 .map(|(l, i, ())| (l, i))
                 .map_err(|e| e.to_string())
         });
-        let (dial, dial_in) = rt.connect(addr, &pair.dial_auth(), fast())?;
+        let (dial, dial_in) = rt.connect(addr, &pair.dial_auth(), timing)?;
         let (serve, serve_in) = server.join().map_err(|_| "server panicked")??;
         Ok(Linked {
             dial,
@@ -223,7 +240,7 @@ fn concurrent_streams_keep_their_bytes_apart() -> TestResult {
 #[test]
 fn a_stalled_consumer_times_out_its_writer_but_not_the_link() -> TestResult {
     let (pair, rt) = (Pair::new()?, NetRuntime::start(1)?);
-    let l = link(&rt, &pair)?;
+    let l = link_with(&rt, &pair, jumpy())?;
     let stuck = l.dial.open_stream(WINDOW_CONTROL)?;
     let _unread = next(&l.serve_in)?;
     let start = Instant::now();
@@ -236,7 +253,7 @@ fn a_stalled_consumer_times_out_its_writer_but_not_the_link() -> TestResult {
         "a timed-out stream is dead"
     );
     // Several heartbeat intervals later the link is still up and usable.
-    std::thread::sleep(Duration::from_millis(900));
+    std::thread::sleep(Duration::from_millis(1600));
     assert!(l.dial.is_up() && l.serve.is_up());
     let other = l.dial.open_stream(WINDOW_CONTROL)?;
     other.send(b"alive")?;
@@ -320,33 +337,36 @@ fn a_wrong_psk_fails_on_the_first_record() -> TestResult {
     Ok(())
 }
 
-/// The async initiator speaks the wire format of the blocking `noise::accept`, and a responder
-/// that goes silent is declared dead by the heartbeat.
+/// A responder that completes the handshake and then goes silent is declared dead by the
+/// heartbeat.
 #[test]
-fn a_silent_blocking_responder_is_dropped_by_the_heartbeat() -> TestResult {
+fn a_silent_responder_is_dropped_by_the_heartbeat() -> TestResult {
     let (pair, rt) = (Pair::new()?, NetRuntime::start(1)?);
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let addr = listener.local_addr()?;
-    let (b, a_pub, psk) = (Arc::clone(&pair.b), *pair.a.public(), pair.psk.clone());
-    let server = std::thread::spawn(move || -> Result<[u8; 1], String> {
-        let (tcp, _) = listener.accept().map_err(|e| e.to_string())?;
-        let peer = |remote: &[u8; 32]| {
-            if *remote == a_pub {
-                Ok((psk, ()))
-            } else {
-                Err("unknown_key")
-            }
-        };
-        let (mut stream, pattern, ()) =
-            noise::accept(tcp, &b, peer, Vec::new).map_err(|e| e.to_string())?;
-        assert_eq!(pattern, noise::Pattern::IkPsk2);
-        // The first record of a dialer is its confirming ping.
-        let mut first = [0u8; 1];
-        stream.read_exact(&mut first).map_err(|e| e.to_string())?;
-        std::thread::sleep(Duration::from_millis(1500));
-        Ok(first)
+    let (b, psk) = (Arc::clone(&pair.b), pair.psk.clone());
+    let server = std::thread::spawn(move || -> Result<(), Box<NetError>> {
+        let fail = |_| NetError::Handshake("test responder");
+        let (mut tcp, _) = listener.accept().map_err(NetError::from)?;
+        let mut preamble = noise::Pattern::IkLink.preamble();
+        tcp.read_exact(&mut preamble).map_err(NetError::from)?;
+        let mut len = [0; 2];
+        tcp.read_exact(&mut len).map_err(NetError::from)?;
+        let mut first = vec![0; usize::from(u16::from_be_bytes(len))];
+        tcp.read_exact(&mut first).map_err(NetError::from)?;
+        let mut hs = noise::builder(noise::Pattern::IkLink, &preamble)
+            .and_then(|h| Ok(h.local_private_key(&b.private)?.psk(2, &psk.0)?))
+            .and_then(|h| Ok(h.build_responder()?))
+            .map_err(fail)?;
+        noise::read_message(&mut hs, &first).map_err(fail)?;
+        let reply = noise::write_message(&mut hs)
+            .and_then(|m| noise::framed(&m))
+            .map_err(fail)?;
+        tcp.write_all(&reply).map_err(NetError::from)?;
+        std::thread::sleep(Duration::from_millis(2500));
+        Ok(())
     });
-    let (dial, _incoming) = rt.connect(addr, &pair.dial_auth(), fast())?;
+    let (dial, _incoming) = rt.connect(addr, &pair.dial_auth(), jumpy())?;
     assert!(dial.is_up());
     assert!(wait_for(|| !dial.is_up()), "a silent peer must be dropped");
     assert!(server.join().map_err(|_| "server panicked")?.is_ok());

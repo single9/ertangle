@@ -54,10 +54,10 @@ async fn read_frame(tcp: &mut TcpStream) -> io::Result<Vec<u8>> {
     Ok(body)
 }
 
-/// Initiator side of `IKpsk2`, byte-compatible with `noise::connect_ik`.
+/// Initiator side of a link handshake ([`Pattern::IkLink`]).
 async fn initiate(mut tcp: TcpStream, auth: &LinkAuth) -> Result<Conn, HandshakeError> {
-    let preamble = Pattern::IkPsk2.preamble();
-    let mut hs = builder(Pattern::IkPsk2, &preamble)?
+    let preamble = Pattern::IkLink.preamble();
+    let mut hs = builder(Pattern::IkLink, &preamble)?
         .local_private_key(&auth.local.private)?
         .remote_public_key(&auth.remote_public)?
         .psk(2, &auth.psk.0)?
@@ -87,7 +87,7 @@ pub(super) async fn dial(addr: SocketAddr, auth: &LinkAuth, t: &Timing) -> Resul
         })
 }
 
-/// Responder side of `IKpsk2`; the failure reasons match `noise::accept`.
+/// Responder side of a link handshake; the failure reasons match `noise::accept`.
 pub(super) async fn respond<T>(
     tcp: std::net::TcpStream,
     local: &StaticKey,
@@ -98,14 +98,14 @@ pub(super) async fn respond<T>(
     let mut tcp = TcpStream::from_std(tcp)?;
     tcp.set_nodelay(true)?;
     let run = async move {
-        let want = Pattern::IkPsk2.preamble();
+        let want = Pattern::IkLink.preamble();
         let mut preamble = vec![0u8; want.len()];
         tcp.read_exact(&mut preamble).await?;
         if preamble != want {
             return Err(HandshakeError::Failed("bad_preamble"));
         }
         let first = read_frame(&mut tcp).await?;
-        let mut hs = builder(Pattern::IkPsk2, &preamble)?
+        let mut hs = builder(Pattern::IkLink, &preamble)?
             .local_private_key(&local.private)?
             .build_responder()?;
         read_message(&mut hs, &first).map_err(|_| HandshakeError::Failed("bad_message"))?;
@@ -503,7 +503,7 @@ async fn run(
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let started = Instant::now();
     let mut last_rx = started;
-    let mut ping_sent: Option<Instant> = None;
+    let mut last_ping = started;
     let mut pings: u64 = 0;
     // The first record is what proves the PSK to the responder: send one at once.
     if dialer {
@@ -517,7 +517,6 @@ async fn run(
                 Some(Ok(frame)) => {
                     shared.confirmed.store(true, Ordering::Release);
                     last_rx = Instant::now();
-                    ping_sent = None;
                     if let Err(e) = d.inbound(frame) {
                         return e;
                     }
@@ -537,16 +536,18 @@ async fn run(
                 if !shared.confirmed.load(Ordering::Acquire) && started.elapsed() >= timing.handshake {
                     return NetError::Timeout;
                 }
-                if let Some(sent) = ping_sent {
-                    if sent.elapsed() >= timing.heartbeat_timeout {
-                        return NetError::Timeout;
-                    }
-                } else if last_rx.elapsed() >= timing.heartbeat_interval {
+                let silent_for = timing.heartbeat_interval.saturating_add(timing.heartbeat_timeout);
+                if last_rx.elapsed() >= silent_for {
+                    return NetError::Timeout;
+                }
+                // Sent even while frames arrive: during a one-way bulk transfer only the
+                // receiver's pings reach the sender in time, ours queue behind its data.
+                if last_ping.elapsed() >= timing.heartbeat_interval {
                     pings = pings.saturating_add(1);
                     if let Err(e) = d.send(&Frame::Ping(pings)) {
                         return e;
                     }
-                    ping_sent = Some(Instant::now());
+                    last_ping = Instant::now();
                 }
             }
         }

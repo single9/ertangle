@@ -2,9 +2,7 @@
 
 use super::*;
 use crate::async_net::StreamHandle;
-use crate::noise::{
-    connect_ik, connect_nn, derive_psk, HandshakeError, NoiseStream, Pattern, StaticKey,
-};
+use crate::noise::{connect_ik, connect_nn, derive_psk, HandshakeError, NoiseStream, StaticKey};
 use tr::tr;
 
 // ---------------------------------------------------------------------------
@@ -104,11 +102,6 @@ impl Write for ConnStream {
 // Dialing (T163)
 // ---------------------------------------------------------------------------
 
-pub(crate) struct Dialed {
-    pub(crate) stream: ConnStream,
-    pub(crate) pattern: Pattern,
-}
-
 /// Opens an encrypted connection to a remote daemon: IKpsk2 when its key is pinned, otherwise
 /// NNpsk0 with the token. There is no plaintext fallback.
 pub(crate) fn dial(
@@ -116,22 +109,19 @@ pub(crate) fn dial(
     token: Option<&str>,
     pinned: Option<&[u8; 32]>,
     local_key: Option<&StaticKey>,
-) -> std::result::Result<Dialed, String> {
+) -> std::result::Result<ConnStream, String> {
     let token = token.ok_or_else(|| tr!("加密連線需要 token，請先設定或配對"))?;
     let psk = derive_psk(token).map_err(|e| e.to_string())?;
     let tcp = connect()?;
-    let (handshake, pattern) = match pinned {
+    let handshake = match pinned {
         Some(remote) => {
             let local = local_key.ok_or_else(|| tr!("無法讀取本機 Noise 金鑰"))?;
-            (connect_ik(tcp, local, remote, &psk), Pattern::IkPsk2)
+            connect_ik(tcp, local, remote, &psk)
         }
-        None => (connect_nn(tcp, &psk), Pattern::NnPsk0),
+        None => connect_nn(tcp, &psk),
     };
     match handshake {
-        Ok(stream) => Ok(Dialed {
-            stream: ConnStream::Noise(stream),
-            pattern,
-        }),
+        Ok(stream) => Ok(ConnStream::Noise(stream)),
         Err(HandshakeError::Legacy) => Err(tr!("對端不支援加密連線，本機拒絕以明文傳送")),
         Err(e) => Err(tr!("加密交握失敗：{e}", e = e)),
     }
@@ -218,7 +208,7 @@ impl Client {
         .map_err(|e| {
             anyhow::anyhow!(tr!("無法連線遠端 daemon ({addr}): {e}", addr = addr, e = e))
         })?;
-        let mut client = Self::over(dialed.stream)?;
+        let mut client = Self::over(dialed)?;
         // The handshake already proved the token.
         client.send(&auth_hello(None))?;
         Ok(client)

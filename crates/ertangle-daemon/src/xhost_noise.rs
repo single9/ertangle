@@ -2,10 +2,13 @@
 //! key pinning and the matching audit records.
 
 use std::io;
+use std::net::TcpStream;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use std::collections::BTreeMap;
 
+use crate::async_net::{Incoming, LinkHandle, NetRuntime, Timing};
 use crate::config::HostCfg;
 use crate::noise::{self, decode_public_key, derive_psk, HandshakeError, Pattern, StaticKey};
 use crate::server::AUTH_FAIL_DELAY;
@@ -25,7 +28,48 @@ pub(crate) enum Identity {
 /// An inbound Noise connection.
 pub(crate) struct Session {
     pub(crate) identity: Identity,
-    pattern: Pattern,
+    pub(crate) pattern: Pattern,
+}
+
+/// What an accepted TCP or Unix connection turned out to be.
+pub(crate) enum Accepted {
+    /// One line-protocol connection.
+    Conn(ConnStream, Option<Session>),
+    /// A paired host's link; each of its streams is served like a connection.
+    Link(InboundLink),
+}
+
+/// A link a paired host opened to us. Dropping `link` closes it.
+pub(crate) struct InboundLink {
+    pub(crate) link: LinkHandle,
+    pub(crate) incoming: Incoming,
+    pub(crate) identity: Identity,
+}
+
+/// Whether the unread bytes of `tcp` start with a link preamble. Stops at the first byte that
+/// differs, so anything else is left to the blocking handshake.
+fn is_link_preamble(tcp: &TcpStream) -> io::Result<bool> {
+    let want = Pattern::IkLink.preamble();
+    let marker = want.get(..=noise::MAGIC.len()).unwrap_or_default();
+    let mut buf = vec![0u8; marker.len()];
+    let deadline = Instant::now() + noise::HANDSHAKE_TIMEOUT;
+    tcp.set_read_timeout(Some(noise::HANDSHAKE_TIMEOUT))?;
+    let found = loop {
+        let n = tcp.peek(&mut buf)?;
+        let seen = buf.get(..n).unwrap_or_default();
+        if n == 0 || !marker.starts_with(seen) {
+            break false;
+        }
+        if n == marker.len() {
+            break true;
+        }
+        if Instant::now() >= deadline {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    tcp.set_read_timeout(None)?;
+    Ok(found)
 }
 
 type Lookup = Result<(noise::Psk, Identity), &'static str>;
@@ -71,21 +115,30 @@ impl Shared {
         Ok(key)
     }
 
+    /// The runtime of the host links, started on first use.
+    pub(crate) fn net_runtime(&self) -> io::Result<Arc<NetRuntime>> {
+        let mut rt = lock(&self.xhost);
+        if let Some(net) = &rt.net {
+            return Ok(Arc::clone(net));
+        }
+        // One worker is as fast as two for a transfer (T189 phase 0).
+        let net = Arc::new(NetRuntime::start(1)?);
+        rt.net = Some(Arc::clone(&net));
+        Ok(net)
+    }
+
     /// Classifies an inbound TCP connection: Noise is handshaken and wrapped, `{` is passed
     /// through as legacy plaintext, and anything else is closed (`None`).
-    pub(crate) fn accept_transport(
-        &self,
-        stream: ConnStream,
-    ) -> io::Result<Option<(ConnStream, Option<Session>)>> {
+    pub(crate) fn accept_transport(&self, stream: ConnStream) -> io::Result<Option<Accepted>> {
         let ConnStream::Tcp(tcp) = stream else {
-            return Ok(Some((stream, None)));
+            return Ok(Some(Accepted::Conn(stream, None)));
         };
         let mut first = [0u8; 1];
         if tcp.peek(&mut first)? == 0 {
             return Ok(None);
         }
         if first == *b"{" {
-            return Ok(Some((ConnStream::Tcp(tcp), None)));
+            return Ok(Some(Accepted::Conn(ConnStream::Tcp(tcp), None)));
         }
         if Some(first[0]) != noise::MAGIC.first().copied() {
             self.audit_noise_failure("unknown_protocol");
@@ -93,17 +146,29 @@ impl Shared {
         }
         let key = self.noise_key()?;
         let hosts = self.xhost_config().hosts;
-        let accepted = noise::accept(
-            tcp,
-            &key,
-            |remote| peer_by_key(&hosts, remote),
-            || nn_candidates(self.auth_token()),
-        );
+        let lookup = |remote: &[u8; 32]| peer_by_key(&hosts, remote);
+        let accepted = if is_link_preamble(&tcp)? {
+            self.net_runtime()?
+                .accept(tcp, &key, lookup, Timing::default())
+                .map(|(link, incoming, identity)| {
+                    Accepted::Link(InboundLink {
+                        link,
+                        incoming,
+                        identity,
+                    })
+                })
+        } else {
+            noise::accept(tcp, &key, lookup, || nn_candidates(self.auth_token())).map(
+                |(stream, pattern, identity)| {
+                    Accepted::Conn(
+                        ConnStream::Noise(stream),
+                        Some(Session { identity, pattern }),
+                    )
+                },
+            )
+        };
         match accepted {
-            Ok((stream, pattern, identity)) => Ok(Some((
-                ConnStream::Noise(stream),
-                Some(Session { identity, pattern }),
-            ))),
+            Ok(accepted) => Ok(Some(accepted)),
             Err(e) => {
                 self.audit_noise_failure(match e {
                     HandshakeError::Failed(reason) => reason,
@@ -157,6 +222,10 @@ impl Shared {
             remote_key: std::sync::Mutex::new(
                 remote.public_key.as_deref().and_then(decode_public_key),
             ),
+            net: self
+                .net_runtime()
+                .inspect_err(|e| tracing::warn!("無法啟動網路執行緒：{e}"))
+                .ok(),
             local_key: self
                 .noise_key()
                 .inspect_err(|e| tracing::warn!("無法讀取 Noise 金鑰：{e}"))

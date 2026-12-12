@@ -10183,14 +10183,13 @@ impl RawRelay {
         let pinned =
             crate::noise::decode_public_key(remote.public_key.as_deref().unwrap()).unwrap();
         let local = p.sender.noise_key().unwrap();
-        let dialed = crate::client::dial(
+        let stream = crate::client::dial(
             || std::net::TcpStream::connect(&remote.addr).map_err(|e| e.to_string()),
             Some(PEER_TOKEN),
             Some(&pinned),
             Some(&local),
         )
         .unwrap();
-        let stream = dialed.stream;
         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         let reader = BufReader::new(stream.try_clone().unwrap());
         Self { stream, reader }
@@ -10199,14 +10198,13 @@ impl RawRelay {
     /// Dials as a TUI client would: no pinned keys, the receiver's shared token.
     fn connect_shared(p: &XHostPair) -> Self {
         let addr = p.sender.xhost_config().hosts["gpu"].addr.clone();
-        let dialed = crate::client::dial(
+        let stream = crate::client::dial(
             || std::net::TcpStream::connect(&addr).map_err(|e| e.to_string()),
             Some("tok"),
             None,
             None,
         )
         .unwrap();
-        let stream = dialed.stream;
         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         let reader = BufReader::new(stream.try_clone().unwrap());
         let mut me = Self { stream, reader };

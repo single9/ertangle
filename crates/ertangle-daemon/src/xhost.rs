@@ -225,6 +225,8 @@ impl RateLimiter {
 /// Mutable cross-host state kept in `Shared`.
 #[derive(Default)]
 pub(crate) struct Runtime {
+    /// The runtime of the host links, once one was needed (T189).
+    pub(crate) net: Option<std::sync::Arc<crate::async_net::NetRuntime>>,
     /// This daemon's Noise static key, once loaded (T163).
     pub(crate) noise_key: Option<std::sync::Arc<crate::noise::StaticKey>>,
     /// Test hook: use this config instead of reading the global `config.toml`.

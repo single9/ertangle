@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::client::dial;
-use crate::noise::{Pattern, StaticKey};
+use crate::noise::StaticKey;
 use std::sync::Mutex;
 
 fn public_key_of(sh: &Arc<Shared>) -> String {
@@ -45,14 +45,14 @@ fn ik_carries_messages_spawn_fetch_and_binary_bundles() {
     assert!(matches!(frame, Frame::Ok { .. }), "spawn: {frame:?}");
 
     resume_roundtrip_in(&env);
-    assert_noise(&env.p.receiver, "IKpsk2", "laptop");
+    assert_noise(&env.p.receiver, "IKpsk2-link", "laptop");
 }
 
 #[test]
 fn ik_fetch_and_merge() {
     let env = setup_xhost_spawn_env();
     fetch_diff_and_merge_in(&env);
-    assert_noise(&env.p.receiver, "IKpsk2", "laptop");
+    assert_noise(&env.p.receiver, "IKpsk2-link", "laptop");
 }
 
 /// Forwards one TCP hop, recording every byte in both directions.
@@ -163,9 +163,8 @@ fn snapshot_over_nn(p: &XHostPair, token: &str) -> Option<Frame> {
         None,
     )
     .ok()?;
-    assert_eq!(dialed.pattern, Pattern::NnPsk0);
-    let mut writer = dialed.stream.try_clone().unwrap();
-    let mut reader = BufReader::new(dialed.stream);
+    let mut writer = dialed.try_clone().unwrap();
+    let mut reader = BufReader::new(dialed);
     let hello = Request::Hello {
         client: "auth".into(),
         since: None,

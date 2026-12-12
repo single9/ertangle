@@ -101,9 +101,9 @@ pub struct Timing {
     pub write: Duration,
     /// Default limit of a core-side wait (open a stream, wait for credit or queue room).
     pub request: Duration,
-    /// Idle time before a heartbeat ping.
+    /// Time between heartbeat pings.
     pub heartbeat_interval: Duration,
-    /// Silence after a ping before the link is declared dead.
+    /// The link is dead when nothing arrived for `heartbeat_interval` plus this.
     pub heartbeat_timeout: Duration,
     /// Frames the writer queue of one connection holds before callers block.
     pub queue: usize,

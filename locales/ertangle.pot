@@ -1707,11 +1707,11 @@ msgstr ""
 msgid "目前訂閱頻道：{channels}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/client.rs
+#: crates/ertangle-daemon/src/client.rs crates/ertangle-daemon/src/xhost_pool.rs
 msgid "加密連線需要 token，請先設定或配對"
 msgstr ""
 
-#: crates/ertangle-daemon/src/client.rs
+#: crates/ertangle-daemon/src/client.rs crates/ertangle-daemon/src/xhost_pool.rs
 msgid "無法讀取本機 Noise 金鑰"
 msgstr ""
 
@@ -1719,7 +1719,7 @@ msgstr ""
 msgid "對端不支援加密連線，本機拒絕以明文傳送"
 msgstr ""
 
-#: crates/ertangle-daemon/src/client.rs
+#: crates/ertangle-daemon/src/client.rs crates/ertangle-daemon/src/xhost_pool.rs
 msgid "加密交握失敗：{e}"
 msgstr ""
 

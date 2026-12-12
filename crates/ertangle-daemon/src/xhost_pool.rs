@@ -6,10 +6,12 @@
 //! messages, ask replies and later transfer chunks share the connection. An offline host fails
 //! immediately (no queue); a disconnect fails every in-flight request at once.
 
-use crate::client::{dial, ConnStream};
-use crate::noise::{Pattern, StaticKey};
+use crate::async_net::wire::WINDOW_BULK;
+use crate::async_net::{self, LinkHandle, NetRuntime};
+use crate::client::ConnStream;
+use crate::noise::{derive_psk, StaticKey};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::ToSocketAddrs;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -83,6 +85,8 @@ pub(crate) struct LinkAuth {
     pub(crate) token: Option<String>,
     pub(crate) remote_key: Mutex<Option<[u8; 32]>>,
     pub(crate) local_key: Option<Arc<StaticKey>>,
+    /// The runtime the link runs on.
+    pub(crate) net: Option<Arc<NetRuntime>>,
     /// Set when the host may send requests back over this connection (needs a pinned key).
     pub(crate) on_request: Option<ReverseHandler>,
 }
@@ -103,7 +107,9 @@ struct Inner {
     timing: Timing,
     link: Mutex<Link>,
     cv: Condvar,
-    /// Write half; the mutex also serializes whole-line writes from concurrent senders.
+    /// The established link; dropping it closes it.
+    link_handle: Mutex<Option<LinkHandle>>,
+    /// Write half of the control stream; the mutex also serializes whole-line writes from concurrent senders.
     writer: Mutex<Option<ConnStream>>,
     /// Requests from the host, queued for the thread that serves them.
     inbound: Mutex<Option<Sender<Request>>>,
@@ -143,6 +149,7 @@ impl HostConn {
                 mismatched: 0,
             }),
             cv: Condvar::new(),
+            link_handle: Mutex::new(None),
             writer: Mutex::new(None),
             inbound: Mutex::new(None),
             on_down,
@@ -276,6 +283,10 @@ impl Inner {
     }
 
     fn shutdown_socket(&self) {
+        // Closing the link first releases a writer blocked on the stream.
+        if let Some(link) = lock(&self.link_handle).as_ref() {
+            link.close();
+        }
         if let Some(s) = lock(&self.writer).as_ref() {
             // Wakes the blocked reader; the socket may already be closed.
             s.shutdown();
@@ -373,12 +384,6 @@ impl Inner {
             .map_err(|e| e.to_string())?
             .next()
             .ok_or_else(|| "no address".to_string())?;
-        let open = || {
-            let tcp =
-                TcpStream::connect_timeout(&sock, self.timing.io).map_err(|e| e.to_string())?;
-            let _ = tcp.set_nodelay(true); // latency hint only
-            Ok(tcp)
-        };
         let auth = &self.auth;
         // Host links only ever run between paired hosts: the pinned key is the pairing.
         let Some(pinned) = *lock(&auth.remote_key) else {
@@ -386,21 +391,39 @@ impl Inner {
                 "not_paired: 尚未與對端主機配對，請先執行 ertangle xhost pair 完成配對"
             ));
         };
-        let dialed = dial(
-            open,
-            auth.token.as_deref(),
-            Some(&pinned),
-            auth.local_key.as_deref(),
-        )?;
-        let mut writer = dialed.stream;
+        let token = auth
+            .token
+            .as_deref()
+            .ok_or_else(|| tr!("加密連線需要 token，請先設定或配對"))?;
+        let link_auth = async_net::LinkAuth {
+            local: auth
+                .local_key
+                .clone()
+                .ok_or_else(|| tr!("無法讀取本機 Noise 金鑰"))?,
+            remote_public: pinned,
+            psk: derive_psk(token).map_err(|e| e.to_string())?,
+        };
+        let net = auth.net.as_ref().ok_or_else(|| "no runtime".to_string())?;
+        let t = self.timing;
+        let timing = async_net::Timing {
+            connect: t.io,
+            write: t.io,
+            request: t.request,
+            heartbeat_interval: t.heartbeat_interval,
+            heartbeat_timeout: t.heartbeat_timeout,
+            ..async_net::Timing::default()
+        };
+        let failed = |e| tr!("加密交握失敗：{e}", e = e);
+        // The peer's streams are not served yet: it sends requests over the control stream.
+        let (link, _incoming) = net.connect(sock, &link_auth, timing).map_err(failed)?;
+        let stream = link.open_stream(WINDOW_BULK).map_err(failed)?;
+        let mut writer = ConnStream::Mux(Arc::new(stream));
         // Best effort; a stuck write is caught by request timeouts.
-        let _ = writer.set_write_timeout(Some(self.timing.io));
+        let _ = writer.set_write_timeout(Some(t.io));
         let reader = writer.try_clone().map_err(|e| e.to_string())?;
-        // Only a handshake that proved the host's own key says who its requests come from.
-        let reverse = auth
-            .on_request
-            .clone()
-            .filter(|_| dialed.pattern == Pattern::IkPsk2);
+        *lock(&self.link_handle) = Some(link);
+        // The handshake proved the host's own key, so its requests are known to be its.
+        let reverse = auth.on_request.clone();
         let mut caps = Vec::new();
         if reverse.is_some() {
             caps.push(ertangle_protocol::CAP_REVERSE.to_string());
@@ -587,6 +610,7 @@ impl Inner {
     fn go_down(&self, reason: &str, delay: Duration, was_up: bool) {
         self.shutdown_socket();
         *lock(&self.writer) = None;
+        *lock(&self.link_handle) = None;
         *lock(&self.inbound) = None;
         let msg = self.dropped(reason);
         {
@@ -623,22 +647,36 @@ mod tests {
         })
     }
 
+    fn net() -> Arc<NetRuntime> {
+        static NET: OnceLock<Arc<NetRuntime>> = OnceLock::new();
+        NET.get_or_init(|| Arc::new(NetRuntime::start(1).unwrap()))
+            .clone()
+    }
+
     fn auth() -> LinkAuth {
         let (server, client) = keys();
         LinkAuth {
             token: Some(TOKEN.to_string()),
             remote_key: Mutex::new(Some(*server.public())),
             local_key: Some(Arc::clone(client)),
+            net: Some(net()),
             on_request: None,
         }
     }
 
-    /// Completes the Noise IK handshake as the remote daemon.
-    fn accept_link(tcp: std::net::TcpStream) -> Option<crate::noise::NoiseStream> {
-        let psk = crate::noise::derive_psk(TOKEN).ok()?;
-        crate::noise::accept(tcp, &keys().0, |_| Ok((psk, ())), Vec::new)
-            .ok()
-            .map(|(stream, _, ())| stream)
+    /// Accepts the link as the remote daemon and returns its control stream.
+    fn accept_link(tcp: std::net::TcpStream) -> Option<(LinkHandle, ConnStream)> {
+        let psk = derive_psk(TOKEN).ok()?;
+        let (link, incoming, ()) = net()
+            .accept(
+                tcp,
+                &keys().0,
+                |_| Ok((psk, ())),
+                async_net::Timing::default(),
+            )
+            .ok()?;
+        let stream = incoming.accept(Duration::from_secs(5)).ok()??;
+        Some((link, ConnStream::Mux(Arc::new(stream))))
     }
 
     fn fast() -> Timing {
@@ -693,7 +731,9 @@ mod tests {
                 acc.fetch_add(1, Ordering::SeqCst);
                 let answer = answer.clone();
                 std::thread::spawn(move || {
-                    let Some(s) = accept_link(s) else { return };
+                    let Some((_link, s)) = accept_link(s) else {
+                        return;
+                    };
                     let mut w = s.try_clone().unwrap();
                     let mut n = 0u64;
                     for l in BufReader::new(s).lines().map_while(Result::ok) {
@@ -798,7 +838,9 @@ mod tests {
         std::thread::spawn(move || {
             for (i, s) in listener.incoming().flatten().enumerate() {
                 std::thread::spawn(move || {
-                    let Some(s) = accept_link(s) else { return };
+                    let Some((_link, s)) = accept_link(s) else {
+                        return;
+                    };
                     let mut w = s.try_clone().unwrap();
                     for l in BufReader::new(s).lines().map_while(Result::ok) {
                         if let Ok(Request::RelayPing { req_id }) = decode_line::<Request>(&l) {

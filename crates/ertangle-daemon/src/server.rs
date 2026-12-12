@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::config::Config;
+use crate::noise::Pattern;
+use crate::xhost_noise::{Accepted, InboundLink, Session};
 use tr::tr;
 
 // ---------------------------------------------------------------------------
@@ -38,14 +40,61 @@ pub(crate) fn handle_conn(
     require_auth: bool,
 ) -> Result<()> {
     // Remote connections may arrive inside a Noise session, which then carries the identity.
-    let (stream, noise) = if require_auth {
-        match shared.accept_transport(stream)? {
-            Some(accepted) => accepted,
-            None => return Ok(()),
+    if !require_auth {
+        return serve_conn(shared, stream, None, false);
+    }
+    match shared.accept_transport(stream)? {
+        Some(Accepted::Conn(stream, noise)) => serve_conn(shared, stream, noise, true),
+        Some(Accepted::Link(link)) => {
+            serve_link(&shared, link);
+            Ok(())
         }
-    } else {
-        (stream, None)
-    };
+        None => Ok(()),
+    }
+}
+
+/// Serves each stream of a paired host's link on its own thread, until the link ends.
+fn serve_link(shared: &Arc<Shared>, inbound: InboundLink) {
+    let InboundLink {
+        link,
+        incoming,
+        identity,
+    } = inbound;
+    loop {
+        let stream = match incoming.accept(LINK_TICK) {
+            Ok(Some(stream)) => ConnStream::Mux(Arc::new(stream)),
+            Ok(None) => continue,
+            Err(_) => break,
+        };
+        let session = Session {
+            identity: identity.clone(),
+            pattern: Pattern::IkLink,
+        };
+        let shared = Arc::clone(shared);
+        let spawned = std::thread::Builder::new()
+            .name("xhost-stream".into())
+            .spawn(move || {
+                if let Err(e) = serve_conn(shared, stream, Some(session), true) {
+                    tracing::debug!("主機連結的串流結束：{e}");
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::warn!("無法建立串流執行緒：{e}");
+        }
+    }
+    // IKpsk2 proves the token only with the first record: none opened means a wrong one.
+    if !link.is_confirmed() {
+        shared.audit_noise_failure("unconfirmed");
+    }
+}
+
+/// Serves one line-protocol connection: a socket or a stream of a host link.
+fn serve_conn(
+    shared: Arc<Shared>,
+    stream: ConnStream,
+    noise: Option<Session>,
+    require_auth: bool,
+) -> Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let blob_stream = stream.try_clone()?;
     let stream_closer = stream.try_clone().ok();
@@ -92,7 +141,9 @@ pub(crate) fn handle_conn(
         };
         let read = read_line_capped(&mut reader, &mut line, max_len);
         // IKpsk2 proves the token only with the first record: a failure here is a wrong one.
-        if !authenticated && noise.is_some() && !matches!(read, Ok(n) if n > 0) {
+        // A link's stream only exists once the link proved the token.
+        let unproven = noise.as_ref().is_some_and(|s| s.pattern != Pattern::IkLink);
+        if !authenticated && unproven && !matches!(read, Ok(n) if n > 0) {
             shared.audit_noise_failure("unconfirmed");
         }
         if read? == 0 {
@@ -337,6 +388,9 @@ fn read_xfer_blob(
     verify_blob(payload, &blob)?;
     Ok(blob)
 }
+
+/// How often a link's accept loop wakes without a new stream.
+const LINK_TICK: Duration = Duration::from_secs(60);
 
 /// Delay before replying and closing the connection after an authentication failure.
 pub(crate) const AUTH_FAIL_DELAY: Duration = Duration::from_millis(500);

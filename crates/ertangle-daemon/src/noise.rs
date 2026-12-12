@@ -40,6 +40,9 @@ pub enum Pattern {
     IkPsk2,
     /// `Noise_NNpsk0`: token only.
     NnPsk0,
+    /// `Noise_IKpsk2` of a host-to-host link, whose records carry multiplexed streams (T189).
+    /// Its own preamble byte is part of the prologue, so it cannot be used as a client session.
+    IkLink,
 }
 
 impl Pattern {
@@ -47,6 +50,7 @@ impl Pattern {
         match self {
             Pattern::IkPsk2 => "IKpsk2",
             Pattern::NnPsk0 => "NNpsk0",
+            Pattern::IkLink => "IKpsk2-link",
         }
     }
 
@@ -54,9 +58,11 @@ impl Pattern {
         match self {
             Pattern::IkPsk2 => 1,
             Pattern::NnPsk0 => 2,
+            Pattern::IkLink => 3,
         }
     }
 
+    /// The patterns of a blocking connection; [`Pattern::IkLink`] is served by `async_net`.
     fn from_byte(b: u8) -> Option<Self> {
         match b {
             1 => Some(Pattern::IkPsk2),
@@ -67,7 +73,7 @@ impl Pattern {
 
     pub(crate) fn params(self) -> &'static str {
         match self {
-            Pattern::IkPsk2 => "Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s",
+            Pattern::IkPsk2 | Pattern::IkLink => "Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s",
             Pattern::NnPsk0 => "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s",
         }
     }
@@ -596,6 +602,7 @@ pub fn accept<T>(
             }
             matched.ok_or(HandshakeError::Failed("unknown_token"))?
         }
+        Pattern::IkLink => return Err(HandshakeError::Failed("bad_preamble")),
     };
     let reply = framed(&write_message(&mut hs)?)?;
     tcp.write_all(&reply)?;
@@ -715,6 +722,37 @@ mod tests {
         assert!(connect_ik(c, &a, b.public(), &bad).is_err());
         let (mut srv, _, _) = server.join().map_err(|_| "panicked")??;
         assert!(matches!(srv.read(&mut [0u8; 8]), Ok(0) | Err(_)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_link_handshake_cannot_be_used_as_a_client_session_or_back() -> TestResult {
+        let (a, b) = (StaticKey::generate()?, StaticKey::generate()?);
+        let psk = derive_psk("tok")?;
+        for (from, to) in [
+            (Pattern::IkLink, Pattern::IkPsk2),
+            (Pattern::IkPsk2, Pattern::IkLink),
+        ] {
+            let (sent, expected) = (from.preamble(), to.preamble());
+            let mut initiator = builder(from, &sent)?
+                .local_private_key(&a.private)?
+                .remote_public_key(b.public())?
+                .psk(2, &psk.0)?
+                .build_initiator()?;
+            let first = write_message(&mut initiator)?;
+            let mut responder = builder(to, &expected)?
+                .local_private_key(&b.private)?
+                .build_responder()?;
+            assert!(read_message(&mut responder, &first).is_err());
+        }
+        // The blocking responder does not even read a link's first message.
+        let (mut c, s) = pair()?;
+        let server = serve(s, b, *a.public(), "tok");
+        c.write_all(&Pattern::IkLink.preamble())?;
+        assert!(matches!(
+            server.join().map_err(|_| "panicked")?,
+            Err(HandshakeError::Failed("bad_preamble"))
+        ));
         Ok(())
     }
 
