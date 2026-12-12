@@ -361,6 +361,14 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project_name: Option<String>,
     },
+    /// First line of a host-link stream that carries a whole client protocol connection instead
+    /// of relay requests; refused anywhere else.
+    ClientStream,
+    /// Local clients only, before any other request: after `Frame::Ok` the connection is a byte
+    /// pipe to the paired host's daemon.
+    ProxyHost {
+        host: String,
+    },
     /// Heartbeat on a relay connection (T152b); answered with `Frame::RelayAck { ok: true }`.
     RelayPing {
         req_id: String,

@@ -325,10 +325,10 @@ impl HostData {
         }
     }
 
-    /// A remote host entry at `addr`, connecting or idle.
+    /// A remote host entry at `addr` (empty: viewed through the local daemon), connecting or idle.
     pub(crate) fn remote(name: &str, addr: &str, connecting: bool) -> Self {
         let mut h = Self::new(name);
-        h.addr = Some(addr.to_string());
+        h.addr = (!addr.is_empty()).then(|| addr.to_string());
         if connecting {
             h.status = crate::hosts::HostStatus::Reconnecting(tr!("連線中"));
         }
@@ -623,7 +623,7 @@ impl App {
         let mut hosts = BTreeMap::new();
         hosts.insert("local".into(), HostData::new("local"));
         for (name, r) in &cfg.hosts {
-            if r.enabled && !r.addr.is_empty() {
+            if crate::hosts::is_viewable(r) {
                 hosts.insert(name.clone(), HostData::remote(name, &r.addr, true));
             }
         }

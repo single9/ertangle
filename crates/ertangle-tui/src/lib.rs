@@ -116,21 +116,12 @@ pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {
     let mut hosts = HostManager::new(tx);
     hosts.add("local", HostConnectSpec::Local, Some(client), true);
 
-    // One connection thread per enabled host that has an address.
+    // One connection thread per viewable host.
     let global_dir = crate::paths::config_dir();
     let cwd = std::env::current_dir().unwrap_or_default();
     let cfg = ertangle_daemon::config::Config::load(&global_dir, &cwd);
-    // A host without an address is reachable only over the connection it keeps open to us.
-    for (name, r) in cfg
-        .hosts
-        .iter()
-        .filter(|(_, r)| r.enabled && !r.addr.is_empty())
-    {
-        let spec = HostConnectSpec::Tcp {
-            name: name.clone(),
-            addr: r.addr.clone(),
-            token: r.resolve_token(),
-        };
+    for (name, r) in cfg.hosts.iter().filter(|(_, r)| hosts::is_viewable(r)) {
+        let spec = HostConnectSpec::paired(name, &r.addr, r.resolve_token());
         hosts.add(name, spec, None, true);
     }
 
@@ -450,11 +441,7 @@ fn apply_host_requests(app: &mut App, router: &mut HostRouter, hosts: &mut HostM
                 if hosts.contains(&name) {
                     continue;
                 }
-                let spec = HostConnectSpec::Tcp {
-                    name: name.clone(),
-                    addr,
-                    token,
-                };
+                let spec = HostConnectSpec::paired(&name, &addr, token);
                 hosts.add(&name, spec, None, true);
             }
         }

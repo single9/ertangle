@@ -383,6 +383,15 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
         Request::PairInit { .. } | Request::PairConfirm { .. } => {
             let _ = reply.send(Frame::error(tr!("配對訊息僅限尚未認證的遠端連線")));
         }
+        // `server.rs` consumes these where they are allowed.
+        Request::ClientStream => {
+            let _ = reply.send(Frame::error(tr!("串流用途只能在主機連結串流的第一行宣告")));
+        }
+        Request::ProxyHost { .. } => {
+            let _ = reply.send(Frame::error(tr!(
+                "主機代理僅限本機連線，且必須是連線的第一個請求"
+            )));
+        }
         Request::XHostConfig => crate::xhost_spawn::handle_xhost_config(shared, reply),
         Request::XHostPeers { peers_op } => {
             crate::xhost_peers::handle_xhost_peers(shared, reply, peers_op)

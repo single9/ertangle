@@ -246,7 +246,7 @@ Each paired host is one `[hosts.<name>]` record in the global `config.toml`. Pai
 | --- | --- | --- |
 | `public_key` | — | The host's pinned public key; it is the host's identity |
 | `token_file` | — | File holding the pairing token, `~/.config/ertangle/tokens/<name>.token` (mode 0600) |
-| `addr` | — | `host:port` to dial. Absent: the host has no listener and is reached over the connection it keeps open to this machine |
+| `addr` | — | `host:port` to dial. Absent: the host has no listener and is reached over the connection it keeps open to this machine (the TUI goes through the local daemon) |
 | `enabled` | `true` | `false` keeps the record but closes its connections and refuses it |
 | `paired_at` | — | When pairing completed (Unix seconds) |
 
@@ -265,7 +265,7 @@ One pairing works in both directions: each machine saves exactly one record for 
 **A machine without a listener** (a laptop that only dials out): A keeps a connection open to every paired host, and B sends its requests back over that connection, so reports and messages from workers on B still arrive. B saves A as a record with no `addr`.
 
 - It works only while A is online; otherwise sends from B fail immediately (nothing is queued).
-- B's TUI cannot open A as a remote host.
+- B's TUI shows A as a remote host and can view and control its sessions. The TUI talks to B's own daemon, which forwards the traffic over A's connection; B's Web client does not show A.
 - The access rules are the same as for a direct connection, and disabling or forgetting on either side closes the connection.
 
 Every paired host may send messages, transfer branches and start workers here, and you can drive its sessions from the TUI. `bypass` is always refused, and remote workers never run above `auto` permission. Pair only with machines you trust, and disable or forget a host at any time (see below).

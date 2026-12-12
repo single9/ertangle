@@ -12199,6 +12199,7 @@ fn xhost_peers_web_payload_lists_and_disables() {
 
 // Noise transport (T163)
 mod noise_e2e;
+mod proxy;
 // ---- T167: unreachable assignees, end reasons, finished workers ----
 
 fn reply_text(frame: Frame) -> String {

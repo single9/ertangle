@@ -246,4 +246,6 @@ Pair two machines (A connects to B) once; no token copying is needed. Both direc
 
 Every paired host may message, send branches and start workers on B. B is never asked to approve a spawn: when a remote worker starts, a notification shows which host started which session in which project, and the audit log keeps the entry. If the project name the sender used matches several similar projects on B, B asks which one to use (in the TUI or on the Web UI; no answer means the spawn is refused). If none matches, the sender gets an error suggesting `scratch@host`. Disable or forget a host at any time to cut it off.
 
+A paired host that has no listener (a laptop that only dials out) appears like any other remote host while it is connected: the TUI reaches it through the local daemon.
+
 **Settings → Cross-host** (`Space ,`) shows the public key and paired Web devices; `Enter` on the hosts row opens `:hosts`.

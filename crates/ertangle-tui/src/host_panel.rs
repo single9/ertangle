@@ -183,7 +183,7 @@ pub(crate) fn connect_paired_host(app: &mut App, name: &str) {
         .hosts
         .get(name)
         .cloned();
-    let Some(cfg) = saved.filter(|c| c.enabled && !c.addr.is_empty()) else {
+    let Some(cfg) = saved.filter(crate::hosts::is_viewable) else {
         return;
     };
     let token = cfg.resolve_token();
@@ -213,7 +213,7 @@ fn toggle_selected(app: &mut App) {
             .hosts
             .get(&host)
             .cloned()
-            .filter(|c| !c.addr.is_empty())
+            .filter(|c| !c.addr.is_empty() || c.public_key.is_some())
         {
             let token = cfg.resolve_token();
             if !app.hosts.contains_key(&host) {

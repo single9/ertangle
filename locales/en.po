@@ -1739,6 +1739,10 @@ msgid "無法連線 daemon ({path})"
 msgstr "Cannot connect to daemon ({path})"
 
 #: crates/ertangle-daemon/src/client.rs
+msgid "daemon 回覆非預期的訊框"
+msgstr "Unexpected reply from the daemon"
+
+#: crates/ertangle-daemon/src/client.rs
 msgid "無法連線遠端 daemon ({addr}): {e}"
 msgstr "Cannot connect to remote daemon ({addr}): {e}"
 
@@ -2500,6 +2504,14 @@ msgid "配對訊息僅限尚未認證的遠端連線"
 msgstr "Pairing messages are only accepted from unauthenticated remote connections"
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
+msgid "串流用途只能在主機連結串流的第一行宣告"
+msgstr "A stream purpose can only be declared on the first line of a host-link stream"
+
+#: crates/ertangle-daemon/src/handlers/mod.rs
+msgid "主機代理僅限本機連線，且必須是連線的第一個請求"
+msgstr "Host proxying is only for local connections, as their first request"
+
+#: crates/ertangle-daemon/src/handlers/mod.rs
 msgid "Web 版已啟動：{url}"
 msgstr "Web version started: {url}"
 
@@ -3089,6 +3101,14 @@ msgstr "Web devices cannot be renamed"
 #: crates/ertangle-daemon/src/xhost_peers.rs
 msgid "管理已配對主機失敗：{e}"
 msgstr "Failed to manage paired host: {e}"
+
+#: crates/ertangle-daemon/src/xhost_proxy.rs
+msgid "沒有這台已啟用的主機"
+msgstr "No enabled host with this name"
+
+#: crates/ertangle-daemon/src/xhost_proxy.rs
+msgid "與主機「{h}」的連結已中斷"
+msgstr "The link to host \"{h}\" was lost"
 
 #: crates/ertangle-daemon/src/xhost_reverse.rs
 msgid "對方目前未連線至本機"

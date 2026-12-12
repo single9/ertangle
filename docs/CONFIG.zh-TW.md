@@ -246,7 +246,7 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 | --- | --- | --- |
 | `public_key` | — | 對方已釘選的公鑰，也就是這台主機的身分 |
 | `token_file` | — | 存放配對 token 的檔案，`~/.config/ertangle/tokens/<name>.token` (權限 0600) |
-| `addr` | — | 要撥接的 `host:port`。省略表示該主機沒有監聽，只能透過它主動與本機維持的連線到達 |
+| `addr` | — | 要撥接的 `host:port`。省略表示該主機沒有監聽，只能透過它主動與本機維持的連線到達 (TUI 經由本機 daemon) |
 | `enabled` | `true` | `false` 會保留紀錄，但關閉連線並拒絕該主機 |
 | `paired_at` | — | 配對完成時間 (Unix 秒數) |
 
@@ -265,7 +265,7 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 **沒有監聽的機器** (只對外撥接的筆電)：A 會與每台已配對主機維持一條連線，B 的請求沿這條連線送回，因此 B 上 worker 的回報與訊息仍能送達。B 儲存 A 的紀錄時沒有 `addr`。
 
 - 只在 A 上線時有效；否則 B 傳送會立即失敗 (不排隊)。
-- B 的 TUI 無法把 A 當成遠端主機開啟。
+- B 的 TUI 會把 A 列為遠端主機，可以檢視與控制 A 上的 session。TUI 連到 B 自己的 daemon，再由 daemon 沿 A 的連線轉送；B 的 Web 用戶端不會顯示 A。
 - 存取規則與直接連線相同，任一端停用或忘記都會關閉連線。
 
 每台已配對的主機都可以在本機傳訊息、傳輸分支與啟動 worker，你也可以從 TUI 操作對方的 session。`bypass` 一律拒絕，遠端 worker 的權限最高為 `auto`。請只與你信任的機器配對，並可隨時撤銷主機 (見下文)。

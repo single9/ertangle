@@ -382,3 +382,138 @@ fn host_without_listener_is_reached_over_its_own_connection() {
     });
     assert!(!a.received("gone"));
 }
+
+/// A client connection to a paired host, proxied by a local daemon.
+struct Proxied {
+    reader: BufReader<UnixStream>,
+}
+
+impl Proxied {
+    fn open(via: &Daemon, host: &str) -> Result<Self, String> {
+        let stream = UnixStream::connect(&via.sock).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let mut proxied = Self {
+            reader: BufReader::new(stream),
+        };
+        proxied.send(&Request::ProxyHost { host: host.into() });
+        match proxied.recv() {
+            Some(Frame::Ok { .. }) => {
+                proxied.send(&Request::Hello {
+                    client: "tui".into(),
+                    since: None,
+                    token: None,
+                    epoch: None,
+                    caps: vec![],
+                });
+                Ok(proxied)
+            }
+            Some(Frame::Error { message, .. }) => Err(message),
+            other => panic!("unexpected proxy reply: {other:?}"),
+        }
+    }
+
+    fn send(&mut self, req: &Request) {
+        let line = encode_line(req).unwrap();
+        self.reader.get_mut().write_all(line.as_bytes()).unwrap();
+    }
+
+    /// `None` once the connection is closed.
+    fn recv(&mut self) -> Option<Frame> {
+        let mut line = String::new();
+        let read = self.reader.read_line(&mut line).unwrap();
+        (read > 0).then(|| decode_line(line.trim()).unwrap())
+    }
+
+    fn snapshot(&mut self) -> State {
+        std::iter::from_fn(|| self.recv())
+            .find_map(|f| match f {
+                Frame::Snapshot { state } => Some(*state),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    /// Reads until the daemon ends the connection; returns the errors it reported.
+    fn errors_until_closed(mut self) -> Vec<String> {
+        std::iter::from_fn(|| self.recv())
+            .filter_map(|f| match f {
+                Frame::Error { message, .. } => Some(message),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn paired_hosts_are_viewed_through_the_local_daemon() {
+    let root = ertangle_test_support::temp_dir("ertangle-proxy");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let addr = format!("127.0.0.1:{port}");
+    let a = Daemon::start(&root, "a", "", "[cross_host]\nhost_name = \"alpha\"\n");
+    let b = Daemon::start(&root, "b", &addr, "[cross_host]\nhost_name = \"beta\"\n");
+    wait_for("listener", || std::net::TcpStream::connect(&addr).ok());
+    pair(&a, &b, &addr);
+    a.call(&Request::Spawn(spawn_request(&root, "coordinator")));
+    let session = wait_for("coordinator", || a.session_named("coordinator"));
+
+    let Err(unknown) = Proxied::open(&b, "nobody") else {
+        panic!("an unknown host was viewable");
+    };
+    assert!(unknown.contains("nobody"), "{unknown}");
+
+    // B to A, which has no listener: over A's own link.
+    let mut view = wait_for("A to be viewable", || Proxied::open(&b, "alpha").ok());
+    assert!(view.snapshot().sessions.contains_key(&session));
+    view.send(&Request::BusSend {
+        from: None,
+        to: Target::Direct(session.clone()),
+        kind: Default::default(),
+        body: "from the viewer".into(),
+        reply_to: None,
+        project: None,
+    });
+    wait_for("the message on A", || {
+        a.received("from the viewer").then_some(())
+    });
+
+    // A to B, which it dials.
+    let mut back = wait_for("B to be viewable", || Proxied::open(&a, "b").ok());
+    assert!(!back.snapshot().sessions.contains_key(&session));
+
+    // A viewer that stops reading fills its own window only.
+    a.send(&session, &session, &"x".repeat(200 * 1024));
+    let mut stalled = Proxied::open(&b, "alpha").unwrap();
+    for _ in 0..100 {
+        stalled.send(&Request::Snapshot);
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    let mut other = Proxied::open(&b, "alpha").unwrap();
+    assert!(other.snapshot().sessions.contains_key(&session));
+    view.send(&Request::Snapshot);
+    assert!(view.snapshot().sessions.contains_key(&session));
+
+    // Revoking closes the viewers, and new ones are refused.
+    a.peer_revoked("b", true);
+    view.errors_until_closed();
+    drop(stalled);
+    b.peer_revoked("alpha", true);
+    let Err(refused) = Proxied::open(&b, "alpha") else {
+        panic!("a disabled host was viewable");
+    };
+    assert!(refused.contains("alpha"), "{refused}");
+    a.peer_revoked("b", false);
+    b.peer_revoked("alpha", false);
+
+    // A vanishing host ends the view.
+    let mut view = wait_for("A to be viewable again", || Proxied::open(&b, "alpha").ok());
+    view.snapshot();
+    drop(a);
+    let errors = view.errors_until_closed();
+    assert!(errors.iter().any(|e| e.contains("alpha")), "{errors:?}");
+}

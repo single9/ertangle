@@ -181,6 +181,30 @@ impl Client {
         Ok(Client { stream, reader })
     }
 
+    /// Connects to the paired host `host` through the local daemon, over the host link between
+    /// the two daemons.
+    pub fn connect_proxy(host: &str) -> Result<Client> {
+        let unix = UnixStream::connect(socket_path()).with_context(|| {
+            tr!(
+                "無法連線 daemon ({path})",
+                path = format!("{:?}", socket_path())
+            )
+        })?;
+        let mut client = Self::over(ConnStream::Unix(unix))?;
+        if let Some(token) = get_client_token() {
+            client.send(&auth_hello(Some(token)))?;
+        }
+        client.send(&Request::ProxyHost { host: host.into() })?;
+        match client.recv()? {
+            Frame::Ok { .. } => {}
+            Frame::Error { message, .. } => anyhow::bail!(message),
+            _ => anyhow::bail!(tr!("daemon 回覆非預期的訊框")),
+        }
+        // Greets the host's daemon; the link already proved who we are.
+        client.send(&auth_hello(None))?;
+        Ok(client)
+    }
+
     /// Connects to a remote daemon at the specified TCP address.
     pub fn connect_tcp(addr: &str, token: Option<String>) -> Result<Client> {
         Self::connect_remote(None, addr.trim(), token)

@@ -24,6 +24,8 @@ use tr::tr;
 
 /// Idle streams kept for the next request.
 const IDLE_STREAMS: usize = 4;
+/// How long a write on either end of a client stream may stall before the viewer is dropped.
+pub(crate) const CLIENT_WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The outcome of one request: the acknowledgement's `message`, or why it failed.
 pub(crate) type Verdict = Result<Option<String>, String>;
@@ -187,6 +189,20 @@ impl Requests {
         if idle.len() < IDLE_STREAMS {
             idle.push(stream);
         }
+    }
+
+    /// A stream carrying a whole client connection to the peer's daemon. The transcript replay
+    /// can be large, hence the bulk window.
+    pub(crate) fn open_client(&self) -> Result<ConnStream, String> {
+        let offline = |e: &dyn std::fmt::Display| unreachable_host(&self.host, e);
+        let line = encode_line(&Request::ClientStream).map_err(|e| e.to_string())?;
+        let stream = self
+            .link
+            .open_stream(WINDOW_BULK)
+            .map_err(|e| offline(&e))?;
+        let mut stream = ConnStream::Mux(Arc::new(stream));
+        stream.write_all(line.as_bytes()).map_err(|e| offline(&e))?;
+        Ok(stream)
     }
 
     /// Opens a stream ahead of the first request, so the peer learns who the link is.
@@ -387,6 +403,11 @@ impl HostConn {
     #[cfg(test)]
     pub(crate) fn kill_for_test(&self) {
         self.inner.drop_link();
+    }
+
+    /// [`Requests::open_client`] on the established link.
+    pub(crate) fn open_client(&self) -> Result<ConnStream, String> {
+        self.inner.ready()?.open_client()
     }
 
     /// Sends the request built by `make` and waits for its ack. Fails immediately when the

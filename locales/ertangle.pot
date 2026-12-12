@@ -1723,8 +1723,12 @@ msgstr ""
 msgid "加密交握失敗：{e}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/client.rs
+#: crates/ertangle-daemon/src/client.rs crates/ertangle-daemon/src/client.rs
 msgid "無法連線 daemon ({path})"
+msgstr ""
+
+#: crates/ertangle-daemon/src/client.rs
+msgid "daemon 回覆非預期的訊框"
 msgstr ""
 
 #: crates/ertangle-daemon/src/client.rs
@@ -2470,6 +2474,14 @@ msgid "配對訊息僅限尚未認證的遠端連線"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/mod.rs
+msgid "串流用途只能在主機連結串流的第一行宣告"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/mod.rs
+msgid "主機代理僅限本機連線，且必須是連線的第一個請求"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/mod.rs
 msgid "Web 版已啟動：{url}"
 msgstr ""
 
@@ -3053,6 +3065,14 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_peers.rs
 msgid "管理已配對主機失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_proxy.rs
+msgid "沒有這台已啟用的主機"
+msgstr ""
+
+#: crates/ertangle-daemon/src/xhost_proxy.rs
+msgid "與主機「{h}」的連結已中斷"
 msgstr ""
 
 #: crates/ertangle-daemon/src/xhost_reverse.rs

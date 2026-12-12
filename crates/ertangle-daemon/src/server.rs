@@ -43,10 +43,14 @@ pub(crate) fn handle_conn(
 ) -> Result<()> {
     // Remote connections may arrive inside a Noise session, which then carries the identity.
     if !require_auth {
-        return serve_conn(shared, stream, None, false);
+        let reader = BufReader::new(stream.try_clone()?);
+        return serve_conn(shared, stream, reader, None, false);
     }
     match shared.accept_transport(stream)? {
-        Some(Accepted::Conn(stream, noise)) => serve_conn(shared, stream, noise, true),
+        Some(Accepted::Conn(stream, noise)) => {
+            let reader = BufReader::new(stream.try_clone()?);
+            serve_conn(shared, stream, reader, noise, true)
+        }
         Some(Accepted::Link(link)) => {
             serve_link(&shared, link);
             Ok(())
@@ -84,7 +88,11 @@ fn serve_link(shared: &Arc<Shared>, inbound: InboundLink) {
         let spawned = std::thread::Builder::new()
             .name("xhost-stream".into())
             .spawn(move || {
-                if let Err(e) = serve_conn(shared, stream, Some(session), true) {
+                let served = stream.try_clone().map_err(Into::into).and_then(|read| {
+                    let reader = BufReader::new(read);
+                    serve_conn(shared, stream, reader, Some(session), true)
+                });
+                if let Err(e) = served {
                     tracing::debug!("主機連結的串流結束：{e}");
                 }
             });
@@ -100,7 +108,7 @@ fn serve_link(shared: &Arc<Shared>, inbound: InboundLink) {
 }
 
 /// Writes a connection's outgoing frames on a thread of its own, until its senders are gone.
-pub(crate) fn spawn_writer(mut writer: ConnStream, rx: ClientRx) {
+pub(crate) fn spawn_writer(mut writer: ConnStream, rx: ClientRx) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         for frame in rx {
             match encode_line(&frame) {
@@ -114,17 +122,18 @@ pub(crate) fn spawn_writer(mut writer: ConnStream, rx: ClientRx) {
                 Err(_) => break,
             }
         }
-    });
+    })
 }
 
-/// Serves one line-protocol connection: a socket or a stream of a host link.
-fn serve_conn(
+/// Serves one line-protocol connection: a socket or a stream of a host link. `reader` reads
+/// from `stream` and may already hold bytes of it.
+pub(crate) fn serve_conn(
     shared: Arc<Shared>,
     stream: ConnStream,
+    mut reader: BufReader<ConnStream>,
     noise: Option<Session>,
     require_auth: bool,
 ) -> Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
     let blob_stream = stream.try_clone()?;
     let stream_closer = stream.try_clone().ok();
     let writer = stream;
@@ -133,7 +142,15 @@ fn serve_conn(
         tx.set_transport_identity(session.identity.clone());
     }
 
-    spawn_writer(writer, rx);
+    // A local client may ask to have this connection proxied to another host.
+    let proxy_writer = match &writer {
+        ConnStream::Unix(u) if !require_auth => Some(u.try_clone()?),
+        _ => None,
+    };
+    let writer_thread = spawn_writer(writer, rx);
+    // Until something but the authentication greeting arrives, nothing else holds `tx`.
+    let mut pristine = true;
+    let mut first_line = true;
 
     // Remote connections always require authentication; fail closed when no token is configured (never allow silently).
     let mut authenticated = !require_auth;
@@ -172,6 +189,37 @@ fn serve_conn(
         }
         match decode_line::<Request>(line.trim()) {
             Ok(req) => {
+                let first = std::mem::replace(&mut first_line, false);
+                if first
+                    && matches!(req, Request::ClientStream)
+                    && noise.as_ref().is_some_and(|s| s.pattern == Pattern::IkLink)
+                {
+                    shared.open_as_client_stream(&blob_stream, noise.as_ref(), "direct")?;
+                    continue;
+                }
+                if pristine {
+                    if let (Request::ProxyHost { host }, Some(local)) = (&req, &proxy_writer) {
+                        match shared.open_client_stream(host) {
+                            Ok(remote) => {
+                                tx.send(Frame::Ok { note: None });
+                                let local = ConnStream::Unix(local.try_clone()?);
+                                drop((tx, peer_conn));
+                                // Nothing else may be written until the reply is out.
+                                if writer_thread.join().is_err() {
+                                    return Ok(());
+                                }
+                                let pending = reader.buffer().to_vec();
+                                return crate::xhost_proxy::pipe(local, &pending, remote, host)
+                                    .map_err(Into::into);
+                            }
+                            Err(e) => {
+                                tx.send(Frame::error(e));
+                                continue;
+                            }
+                        }
+                    }
+                    pristine = matches!(&req, Request::Hello { client, .. } if client == "auth");
+                }
                 if !authenticated {
                     if let Request::Hello { ref token, .. } = req {
                         let plaintext = require_auth && noise.is_none();

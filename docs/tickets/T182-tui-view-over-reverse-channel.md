@@ -1,6 +1,6 @@
 # T182: View a listener-less host from the TUI over the reverse channel
 
-Status: needs-triage
+Status: done
 
 Priority: P2 / Scope: daemon client proxy, protocol, TUI remotes / Depends on: T181, T189 (builds on its stream layer)
 

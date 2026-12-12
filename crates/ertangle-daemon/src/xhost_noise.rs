@@ -197,7 +197,7 @@ impl Shared {
         }
     }
 
-    fn audit_transport_op(&self, op: &str, result: &str, host: &str, detail: &str) {
+    pub(crate) fn audit_transport_op(&self, op: &str, result: &str, host: &str, detail: &str) {
         self.audit(audit_entry(op, result, &clip_reason(host), "", detail));
     }
 

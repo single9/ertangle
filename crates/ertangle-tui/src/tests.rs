@@ -12878,7 +12878,7 @@ fn multi_host_scope_lists_sessions_spawned_from_another_host() {
 }
 
 #[test]
-fn a_pairing_saved_by_our_daemon_adds_the_host_unless_it_has_no_address() {
+fn a_pairing_saved_by_our_daemon_adds_the_host_with_or_without_an_address() {
     let dir = ertangle_test_support::temp_dir("ertangle-tui-pair-saved");
     let path = dir.join("config.toml");
     std::fs::write(
@@ -12909,7 +12909,12 @@ fn a_pairing_saved_by_our_daemon_adds_the_host_unless_it_has_no_address() {
         }),
     };
     app.apply_host_frame("local", saved("laptop"));
-    assert!(app.host_requests.is_empty() && !app.hosts.contains_key("laptop"));
+    assert!(matches!(
+        app.host_requests.as_slice(),
+        [crate::host_panel::HostRequest::Add { name, addr, .. }]
+            if name == "laptop" && addr.is_empty()
+    ));
+    app.host_requests.clear();
     app.apply_host_frame("local", saved("box"));
     assert!(app.hosts.contains_key("box"));
     assert!(matches!(

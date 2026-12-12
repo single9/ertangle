@@ -40,6 +40,7 @@ pub(crate) mod xhost_link;
 mod xhost_noise;
 pub(crate) mod xhost_pake;
 mod xhost_peers;
+mod xhost_proxy;
 mod xhost_reverse;
 pub(crate) mod xhost_spawn;
 mod xhost_workers;

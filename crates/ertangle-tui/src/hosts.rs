@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 use ertangle_core::SessionId;
+use ertangle_daemon::config::HostCfg;
 use ertangle_daemon::{Client, ConnStream};
 use ertangle_protocol::{Frame, Request};
 use tr::tr;
@@ -95,15 +96,38 @@ pub(crate) enum HostConnectSpec {
         addr: String,
         token: Option<String>,
     },
+    /// A paired host without an address, viewed through the local daemon.
+    Proxy {
+        host: String,
+    },
+}
+
+/// Whether a `[hosts]` record can be viewed: by dialing its address, or else over the host
+/// link of a paired host.
+pub(crate) fn is_viewable(cfg: &HostCfg) -> bool {
+    cfg.enabled && (!cfg.addr.is_empty() || cfg.public_key.is_some())
 }
 
 impl HostConnectSpec {
+    /// How to reach the paired host `name`; an empty `addr` goes through the local daemon.
+    pub fn paired(name: &str, addr: &str, token: Option<String>) -> Self {
+        if addr.is_empty() {
+            return Self::Proxy { host: name.into() };
+        }
+        Self::Tcp {
+            name: name.into(),
+            addr: addr.into(),
+            token,
+        }
+    }
+
     pub fn connect(&self) -> Result<Client> {
         match self {
             HostConnectSpec::Local => Client::connect(),
             HostConnectSpec::Tcp { name, addr, token } => {
                 Client::connect_remote(Some(name), addr, token.clone())
             }
+            HostConnectSpec::Proxy { host } => Client::connect_proxy(host),
         }
     }
 }
@@ -275,7 +299,7 @@ pub(crate) fn reconnect_backoff(spec: &HostConnectSpec, failures: u32) -> Durati
             4 => Duration::from_secs(2),
             _ => Duration::from_secs(5),
         },
-        HostConnectSpec::Tcp { .. } => match failures {
+        HostConnectSpec::Tcp { .. } | HostConnectSpec::Proxy { .. } => match failures {
             0 | 1 => Duration::from_secs(5),
             2 => Duration::from_secs(15),
             _ => Duration::from_secs(60),
@@ -348,6 +372,8 @@ impl HostWorker {
         let token = match &self.spec {
             HostConnectSpec::Local => ertangle_daemon::get_client_token(),
             HostConnectSpec::Tcp { token, .. } => token.clone(),
+            // The host link already proved who we are.
+            HostConnectSpec::Proxy { .. } => None,
         };
         client.send(&Request::Hello {
             caps: Vec::new(),
@@ -587,6 +613,34 @@ mod tests {
             addr: "127.0.0.1:1".into(),
             token: None,
         }
+    }
+
+    #[test]
+    fn a_host_without_an_address_is_viewed_through_the_local_daemon() {
+        let spec = HostConnectSpec::paired("laptop", "", Some("t".into()));
+        assert!(matches!(&spec, HostConnectSpec::Proxy { host } if host == "laptop"));
+        assert!(matches!(
+            HostConnectSpec::paired("gpu", "127.0.0.1:1", None),
+            HostConnectSpec::Tcp { .. }
+        ));
+        // Same schedule as a remote host, and the local daemon is not restarted for it.
+        assert_eq!(reconnect_backoff(&spec, 1), reconnect_backoff(&remote(), 1));
+        assert!(!should_restart_local_daemon(
+            &spec,
+            99,
+            None,
+            Instant::now()
+        ));
+
+        let mut cfg = HostCfg {
+            enabled: true,
+            ..Default::default()
+        };
+        assert!(!is_viewable(&cfg));
+        cfg.public_key = Some("key".into());
+        assert!(is_viewable(&cfg));
+        cfg.enabled = false;
+        assert!(!is_viewable(&cfg));
     }
 
     #[test]

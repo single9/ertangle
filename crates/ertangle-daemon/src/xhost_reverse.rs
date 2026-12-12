@@ -11,11 +11,11 @@ use tr::tr;
 
 use crate::async_net::LinkHandle;
 use crate::config::{Config, HostCfg};
-use crate::noise::decode_public_key;
-use crate::server::{read_line_capped, read_xfer_blob, spawn_writer, MAX_LINE_LEN};
+use crate::noise::{decode_public_key, Pattern};
+use crate::server::{read_line_capped, read_xfer_blob, serve_conn, spawn_writer, MAX_LINE_LEN};
 use crate::xhost::audit_entry;
 use crate::xhost_link::{unreachable_host, HostConn, Requests, StreamHandler, Verdict};
-use crate::xhost_noise::Identity;
+use crate::xhost_noise::{Identity, Session};
 use crate::{client_channel, lock, AuthResult, ClientTx, ConnStream, Shared};
 
 /// How often the daemon reconciles its kept-open links with the configuration.
@@ -67,6 +67,15 @@ pub(crate) enum HostLink {
 }
 
 impl HostLink {
+    /// Opens a stream to the host's daemon that behaves like a direct client connection.
+    pub(crate) fn open_client(&self) -> Result<ConnStream, String> {
+        match self {
+            Self::Pooled(c) => c.open_client(),
+            Self::Reverse(r) => r.open_client(),
+            Self::Offline(e) => Err(e.clone()),
+        }
+    }
+
     pub(crate) fn request(&self, make: impl FnOnce(String) -> Request) -> Result<(), String> {
         self.request_ack(make).map(|_| ())
     }
@@ -156,13 +165,25 @@ impl Shared {
     ) -> std::io::Result<()> {
         let mut reader = BufReader::new(stream.try_clone()?);
         let blob_stream = stream.try_clone()?;
+        let mut line = String::new();
+        if read_line_capped(&mut reader, &mut line, MAX_LINE_LEN)? == 0 {
+            return Ok(());
+        }
+        if matches!(
+            decode_line::<Request>(line.trim()),
+            Ok(Request::ClientStream)
+        ) {
+            return self.serve_reverse_client(key, stream, reader);
+        }
         let (tx, rx) = client_channel(stream.try_clone().ok());
         spawn_writer(stream, rx);
-        let mut line = String::new();
+        let mut first = true;
         loop {
-            line.clear();
-            if read_line_capped(&mut reader, &mut line, MAX_LINE_LEN)? == 0 {
-                return Ok(());
+            if !std::mem::replace(&mut first, false) {
+                line.clear();
+                if read_line_capped(&mut reader, &mut line, MAX_LINE_LEN)? == 0 {
+                    return Ok(());
+                }
             }
             let Ok(req) = decode_line::<Request>(line.trim()) else {
                 continue;
@@ -185,6 +206,29 @@ impl Shared {
             };
             self.serve_reverse(key, req, blob, &tx);
         }
+    }
+
+    /// Serves a stream of our own link as a client connection of the host at its other end,
+    /// exactly as if that host had dialed us.
+    fn serve_reverse_client(
+        self: &Arc<Self>,
+        key: &[u8; 32],
+        stream: ConnStream,
+        reader: BufReader<ConnStream>,
+    ) -> std::io::Result<()> {
+        let Some(host) = peer_with_key(&self.xhost_config(), key) else {
+            let mut entry = audit_entry("client_stream", "rejected", "", "", "reverse");
+            entry.reason = Some("revoked".into());
+            self.audit(entry);
+            return Ok(());
+        };
+        let session = Session {
+            identity: Identity::Peer(host),
+            pattern: Pattern::IkLink,
+        };
+        self.open_as_client_stream(&stream, Some(&session), "reverse")?;
+        serve_conn(Arc::clone(self), stream, reader, Some(session), true)
+            .map_err(|e| std::io::Error::other(e.to_string()))
     }
 
     /// A request received over our own connection, authorized as if the host had dialed us.
