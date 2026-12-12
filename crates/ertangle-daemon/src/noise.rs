@@ -25,11 +25,11 @@ use snow::{Builder, HandshakeState, StatelessTransportState};
 pub(crate) const MAGIC: &[u8; 8] = b"ERTNOISE";
 const PREAMBLE_LEN: usize = MAGIC.len() + 2;
 /// Noise caps a message at 65535 bytes, 16 of which are the authentication tag.
-const MAX_MESSAGE: usize = 65535;
-const MAX_PLAINTEXT: usize = MAX_MESSAGE - 16;
+pub(crate) const MAX_MESSAGE: usize = 65535;
+pub(crate) const MAX_PLAINTEXT: usize = MAX_MESSAGE - 16;
 /// How long either side waits for a handshake message.
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-const KEY_LEN: usize = 32;
+pub(crate) const KEY_LEN: usize = 32;
 /// Attempts at producing a first message without a newline byte (about 2 are needed on average).
 const MAX_INIT_ATTEMPTS: usize = 128;
 
@@ -50,7 +50,7 @@ impl Pattern {
         }
     }
 
-    fn byte(self) -> u8 {
+    pub(crate) fn byte(self) -> u8 {
         match self {
             Pattern::IkPsk2 => 1,
             Pattern::NnPsk0 => 2,
@@ -65,14 +65,14 @@ impl Pattern {
         }
     }
 
-    fn params(self) -> &'static str {
+    pub(crate) fn params(self) -> &'static str {
         match self {
             Pattern::IkPsk2 => "Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s",
             Pattern::NnPsk0 => "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s",
         }
     }
 
-    fn preamble(self) -> Vec<u8> {
+    pub(crate) fn preamble(self) -> Vec<u8> {
         let mut out = MAGIC.to_vec();
         out.push(self.byte());
         out.push(b'\n');
@@ -115,7 +115,7 @@ impl From<snow::Error> for HandshakeError {
 
 /// A 32-byte pre-shared key. `Debug` is redacted and equality is constant time.
 #[derive(Clone)]
-pub struct Psk([u8; KEY_LEN]);
+pub struct Psk(pub(crate) [u8; KEY_LEN]);
 
 impl std::fmt::Debug for Psk {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -161,7 +161,7 @@ pub fn decode_public_key(text: &str) -> Option<[u8; KEY_LEN]> {
 /// This host's long-term X25519 keypair.
 #[derive(Clone)]
 pub struct StaticKey {
-    private: [u8; KEY_LEN],
+    pub(crate) private: [u8; KEY_LEN],
     public: [u8; KEY_LEN],
 }
 
@@ -445,7 +445,7 @@ impl Write for NoiseStream {
 // Handshake
 // ---------------------------------------------------------------------------
 
-fn framed(msg: &[u8]) -> Result<Vec<u8>, HandshakeError> {
+pub(crate) fn framed(msg: &[u8]) -> Result<Vec<u8>, HandshakeError> {
     let len = u16::try_from(msg.len()).map_err(|_| HandshakeError::Failed("oversize"))?;
     let mut out = len.to_be_bytes().to_vec();
     out.extend_from_slice(msg);
@@ -472,20 +472,23 @@ fn read_reply(tcp: &mut TcpStream) -> Result<Vec<u8>, HandshakeError> {
     Ok(read_frame(tcp)?)
 }
 
-fn write_message(hs: &mut HandshakeState) -> Result<Vec<u8>, HandshakeError> {
+pub(crate) fn write_message(hs: &mut HandshakeState) -> Result<Vec<u8>, HandshakeError> {
     let mut buf = vec![0u8; MAX_MESSAGE];
     let n = hs.write_message(&[], &mut buf)?;
     buf.truncate(n);
     Ok(buf)
 }
 
-fn read_message(hs: &mut HandshakeState, msg: &[u8]) -> Result<(), HandshakeError> {
+pub(crate) fn read_message(hs: &mut HandshakeState, msg: &[u8]) -> Result<(), HandshakeError> {
     let mut buf = vec![0u8; MAX_MESSAGE];
     hs.read_message(msg, &mut buf)?;
     Ok(())
 }
 
-fn builder<'a>(pattern: Pattern, prologue: &'a [u8]) -> Result<Builder<'a>, HandshakeError> {
+pub(crate) fn builder<'a>(
+    pattern: Pattern,
+    prologue: &'a [u8],
+) -> Result<Builder<'a>, HandshakeError> {
     let params = pattern.params().parse()?;
     Ok(Builder::new(params).prologue(prologue)?)
 }

@@ -44,6 +44,9 @@ pub(crate) mod xhost_pool;
 mod xhost_reverse;
 pub(crate) mod xhost_spawn;
 mod xhost_workers;
+
+#[cfg(feature = "async-net")]
+pub mod async_net;
 use logwriter::*;
 pub use logwriter::{rotated_log_path, LogConfig};
 use server::*;
