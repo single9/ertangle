@@ -334,7 +334,9 @@ pub(crate) fn parse_rate_limit_event(msg: &Value) -> Option<ertangle_core::Quota
                 "five_hour" => "5h".to_string(),
                 "seven_day" => "7d".to_string(),
                 // Only turns on a Fable model carry this window: its weekly allowance.
-                "seven_day_overage_included" => ertangle_core::FABLE_WEEKLY_WINDOW.to_string(),
+                ertangle_core::FABLE_WEEKLY_WINDOW_RAW => {
+                    ertangle_core::FABLE_WEEKLY_WINDOW.to_string()
+                }
                 other => other.to_string(),
             };
             let used = w["utilization"].as_f64()? as f32 * 100.0;

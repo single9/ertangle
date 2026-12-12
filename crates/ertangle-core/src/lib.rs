@@ -1726,6 +1726,7 @@ impl State {
             }
             Event::QuotaUpdated { quota } => {
                 let mut quota = quota.clone();
+                quota.normalize_window_names();
                 if let Some(prev) = self.quotas.get(&quota.agent) {
                     quota.keep_unreported_windows(prev, rec.ts);
                 }
@@ -2927,7 +2928,31 @@ fn is_fable_model(model: Option<&str>) -> bool {
     model.is_some_and(|m| m.to_ascii_lowercase().contains("fable"))
 }
 
+/// The name Claude reports [`FABLE_WEEKLY_WINDOW`] under.
+pub const FABLE_WEEKLY_WINDOW_RAW: &str = "seven_day_overage_included";
+
 impl Quota {
+    /// Renames windows recorded under an agent's raw name. Event logs written before the
+    /// rename, and sessions still running an older adapter, carry the raw one.
+    pub fn normalize_window_names(&mut self) {
+        if !self
+            .windows
+            .iter()
+            .any(|w| w.name == FABLE_WEEKLY_WINDOW_RAW)
+        {
+            return;
+        }
+        let already_named = self.windows.iter().any(|w| w.name == FABLE_WEEKLY_WINDOW);
+        self.windows
+            .retain(|w| !(already_named && w.name == FABLE_WEEKLY_WINDOW_RAW));
+        for w in &mut self.windows {
+            if w.name == FABLE_WEEKLY_WINDOW_RAW {
+                w.name = FABLE_WEEKLY_WINDOW.to_string();
+            }
+        }
+        self.windows.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+
     /// Carries over the windows of `prev` that this update does not mention and that have not
     /// reset at `now_ms`. An agent may report only the windows its last turn touched (Claude
     /// reports the Fable window on Fable turns only), which must not erase the others.
@@ -4498,6 +4523,15 @@ mod attachment_tests {
         assert!(!other_turn.is_reached_for(None, 100));
         assert_eq!(other_turn.max_used(), 21.0);
         assert_eq!(other_turn.max_used_live_for(Some("fable"), 100), 100.0);
+
+        // A window logged under Claude's raw name is shown under the readable one.
+        let mut old_log = quota(vec![
+            w(FABLE_WEEKLY_WINDOW_RAW, 4.0, 900),
+            w("5h", 1.0, 500),
+        ]);
+        old_log.normalize_window_names();
+        let names: Vec<&str> = old_log.windows.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, ["5h", FABLE_WEEKLY_WINDOW]);
 
         // Once the window has reset, a turn that does not report it lets it go.
         let mut later = quota(vec![w("5h", 1.0, 2000)]);
