@@ -1,6 +1,7 @@
 //! Connection transport (Unix socket / TCP) and client side.
 
 use super::*;
+use crate::async_net::StreamHandle;
 use crate::noise::{
     connect_ik, connect_nn, derive_psk, HandshakeError, NoiseStream, Pattern, StaticKey,
 };
@@ -15,6 +16,8 @@ pub enum ConnStream {
     Tcp(TcpStream),
     /// A TCP connection inside a Noise session (T163).
     Noise(NoiseStream),
+    /// One multiplexed stream of a host-to-host link (T189).
+    Mux(Arc<StreamHandle>),
 }
 
 impl ConnStream {
@@ -23,6 +26,7 @@ impl ConnStream {
             ConnStream::Unix(u) => Ok(ConnStream::Unix(u.try_clone()?)),
             ConnStream::Tcp(t) => Ok(ConnStream::Tcp(t.try_clone()?)),
             ConnStream::Noise(n) => Ok(ConnStream::Noise(n.try_clone()?)),
+            ConnStream::Mux(s) => Ok(ConnStream::Mux(Arc::clone(s))),
         }
     }
 
@@ -31,6 +35,10 @@ impl ConnStream {
             ConnStream::Unix(u) => u.set_read_timeout(timeout),
             ConnStream::Tcp(t) => t.set_read_timeout(timeout),
             ConnStream::Noise(n) => n.set_read_timeout(timeout),
+            ConnStream::Mux(s) => {
+                s.set_read_timeout(timeout);
+                Ok(())
+            }
         }
     }
 
@@ -39,6 +47,10 @@ impl ConnStream {
             ConnStream::Unix(u) => u.set_write_timeout(timeout),
             ConnStream::Tcp(t) => t.set_write_timeout(timeout),
             ConnStream::Noise(n) => n.set_write_timeout(timeout),
+            ConnStream::Mux(s) => {
+                s.set_write_timeout(timeout);
+                Ok(())
+            }
         }
     }
 
@@ -48,6 +60,8 @@ impl ConnStream {
             ConnStream::Unix(_) => None,
             ConnStream::Tcp(t) => t.peer_addr().ok().map(|a| a.ip()),
             ConnStream::Noise(n) => n.peer_addr().ok().map(|a| a.ip()),
+            // Only unpaired peers need an address (pairing), and a link is paired.
+            ConnStream::Mux(_) => None,
         }
     }
 }
@@ -58,6 +72,7 @@ impl Read for ConnStream {
             ConnStream::Unix(u) => u.read(buf),
             ConnStream::Tcp(t) => t.read(buf),
             ConnStream::Noise(n) => n.read(buf),
+            ConnStream::Mux(s) => Ok(s.recv(buf)?),
         }
     }
 }
@@ -68,6 +83,10 @@ impl Write for ConnStream {
             ConnStream::Unix(u) => u.write(buf),
             ConnStream::Tcp(t) => t.write(buf),
             ConnStream::Noise(n) => n.write(buf),
+            ConnStream::Mux(s) => {
+                s.send(buf)?;
+                Ok(buf.len())
+            }
         }
     }
 
@@ -76,6 +95,7 @@ impl Write for ConnStream {
             ConnStream::Unix(u) => u.flush(),
             ConnStream::Tcp(t) => t.flush(),
             ConnStream::Noise(n) => n.flush(),
+            ConnStream::Mux(_) => Ok(()),
         }
     }
 }

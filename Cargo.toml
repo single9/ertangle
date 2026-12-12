@@ -29,10 +29,6 @@ tr = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
-[features]
-# T188 spike: tokio network-layer prototype in ertangle-daemon (off by default).
-async-net = ["ertangle-daemon/async-net"]
-
 [dev-dependencies]
 ertangle-adapter = { workspace = true }
 ertangle-test-support = { workspace = true }

@@ -1,54 +1,51 @@
-//! T188 spike (v2): the cross-host network layer on a small tokio runtime.
+//! Transport of host-to-host links: a `Noise_IKpsk2` connection carrying multiplexed streams
+//! with per-stream flow control, on a small tokio runtime.
 //!
-//! The daemon core stays synchronous. This module owns a `multi_thread` runtime of
-//! [`NET_WORKERS`] threads; the core talks to it only through channels and shared credit
-//! counters, and every blocking wait on the core side carries a timeout or is bounded by a
-//! timeout elsewhere (socket write timeout, credit wait, heartbeat).
+//! The daemon core stays synchronous. It reaches the runtime only through channels and shared
+//! credit counters, and sees every stream as a blocking byte stream ([`StreamHandle`]).
 //!
-//! Data path of a stream write (no round trip to the runtime):
-//! `StreamHandle::write` waits for flow-control credit on the caller thread (a `Condvar`, the
-//! only wait that can last), frames the chunk and hands it to the link's bounded writer queue;
-//! the single writer task of the connection seals a batch of queued frames and writes them
-//! with one `write_all`. Control frames (credit, heartbeat, open) use a separate unbounded
-//! queue that the writer drains first, so the driver never blocks on a full data queue.
+//! Data path of a write (no round trip to the runtime): the caller waits for flow-control
+//! credit on its own thread (a `Condvar` in [`CreditCell`]), frames the chunk and hands it to
+//! the connection's bounded writer queue; the single writer task seals a batch of queued frames
+//! and writes them at once. Control frames use a separate unbounded queue that the writer drains
+//! first, so the driver never blocks and a stalled stream cannot stall the link.
 //!
-//! Guard rails: no lock is held across an `.await` (the only locks are the short `Condvar`
-//! sections of [`CreditCell`], never touched while awaiting), exactly one writer task per
-//! connection, every network wait on the async side is wrapped in `tokio::time::timeout`.
+//! Ordering rules: a stream's `Open` goes out before its data; its `Close` goes out behind its
+//! data; control frames overtake data; receive credit is restored before the `Credit` frame that
+//! lets the peer use it.
+//!
+//! Guard rails: no lock is held across an `.await`, one writer task per connection, every wait
+//! has a timeout or is ended by the heartbeat closing the link, and blocking calls must not run
+//! on a runtime thread (checked by a debug assertion).
 //!
 //! Layers: [`wire`] (pure framing, credit windows, stream table) -> `conn` (Noise handshake,
 //! reader/writer tasks, link driver) -> this file (sync-facing handles).
 #![warn(clippy::await_holding_lock)]
 
-pub mod bench;
 mod conn;
 pub mod wire;
 
 use std::io;
-use std::net::SocketAddr;
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::sync::mpsc as tmpsc;
+use tokio::sync::mpsc::error::{SendTimeoutError, TrySendError};
 
+use crate::noise::HandshakeError;
 pub use crate::noise::{Psk, StaticKey};
 use wire::{Frame, RecvBudget, RecvWindow, SendWindow};
-
-/// Worker threads of the network runtime: enough that a connection's reader and writer (and
-/// both directions of a loopback test) run in parallel.
-pub const NET_WORKERS: usize = 2;
 
 /// Why a network operation failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NetError {
-    /// The link is not connected (a reconnect may be pending).
-    Offline,
     /// A wait on the network layer ran out of time.
     Timeout,
-    /// The link dropped while the operation was in flight.
+    /// The link dropped.
     LinkDown,
     /// The stream was closed.
     Closed,
@@ -63,7 +60,6 @@ pub enum NetError {
 impl std::fmt::Display for NetError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            NetError::Offline => f.write_str("link offline"),
             NetError::Timeout => f.write_str("timed out"),
             NetError::LinkDown => f.write_str("link dropped"),
             NetError::Closed => f.write_str("stream closed"),
@@ -82,27 +78,33 @@ impl From<io::Error> for NetError {
     }
 }
 
+impl From<NetError> for io::Error {
+    fn from(e: NetError) -> Self {
+        let kind = match e {
+            NetError::Timeout => io::ErrorKind::TimedOut,
+            NetError::Closed => io::ErrorKind::BrokenPipe,
+            NetError::LinkDown => io::ErrorKind::ConnectionReset,
+            _ => io::ErrorKind::Other,
+        };
+        io::Error::new(kind, e)
+    }
+}
+
 /// Timing and sizing knobs; tests shrink the timings.
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
     /// TCP connect.
     pub connect: Duration,
-    /// Whole Noise handshake.
+    /// Whole Noise handshake, and the wait for an initiator's first record.
     pub handshake: Duration,
     /// One socket write.
     pub write: Duration,
-    /// How long a core-side call (open a stream, wait for credit) may block.
+    /// Default limit of a core-side wait (open a stream, wait for credit or queue room).
     pub request: Duration,
     /// Idle time before a heartbeat ping.
     pub heartbeat_interval: Duration,
     /// Silence after a ping before the link is declared dead.
     pub heartbeat_timeout: Duration,
-    /// First reconnect delay.
-    pub backoff_base: Duration,
-    /// Reconnect delay ceiling.
-    pub backoff_max: Duration,
-    /// Per-stream flow-control window in bytes; must be equal on both ends of a link.
-    pub window: u32,
     /// Frames the writer queue of one connection holds before callers block.
     pub queue: usize,
 }
@@ -111,20 +113,17 @@ impl Default for Timing {
     fn default() -> Self {
         Self {
             connect: Duration::from_secs(5),
-            handshake: Duration::from_secs(10),
+            handshake: crate::noise::HANDSHAKE_TIMEOUT,
             write: Duration::from_secs(5),
             request: Duration::from_secs(5),
             heartbeat_interval: Duration::from_secs(15),
             heartbeat_timeout: Duration::from_secs(10),
-            backoff_base: Duration::from_secs(1),
-            backoff_max: Duration::from_secs(30),
-            window: wire::DEFAULT_WINDOW,
             queue: 64,
         }
     }
 }
 
-/// Credentials of one `Noise_IKpsk2` link.
+/// Credentials of an outbound `Noise_IKpsk2` link.
 #[derive(Clone)]
 pub struct LinkAuth {
     /// This host's static key.
@@ -137,9 +136,12 @@ pub struct LinkAuth {
 
 /// What a core-side caller asks the driver to do. Data never travels this way.
 pub(crate) enum Cmd {
-    Open(std::sync::mpsc::SyncSender<Result<StreamHandle, NetError>>),
-    /// The local side of `id` is finished. `frame_sent` is `false` when the `Close` frame
-    /// could not be queued behind the stream's data and the driver must send it.
+    Open {
+        window: u32,
+        reply: std::sync::mpsc::SyncSender<Result<StreamHandle, NetError>>,
+    },
+    /// The local side closed `id`. `frame_sent` is `false` when the `Close` frame could not be
+    /// queued behind the stream's data and the driver must send it.
     CloseStream {
         id: u32,
         frame_sent: bool,
@@ -155,6 +157,14 @@ pub(crate) type CtlTx = tmpsc::UnboundedSender<Vec<u8>>;
 
 fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Blocking calls on a runtime thread would stall every link sharing it.
+fn assert_off_runtime() {
+    debug_assert!(
+        Handle::try_current().is_err(),
+        "blocking transport call on a runtime thread"
+    );
 }
 
 /// Send credit of one stream, shared by the writing thread and the driver (which grants).
@@ -185,6 +195,7 @@ impl CreditCell {
 
     /// Spends up to `want` bytes of credit, waiting at most `timeout` for any.
     fn take(&self, want: usize, timeout: Duration) -> Result<usize, NetError> {
+        assert_off_runtime();
         let deadline = Instant::now() + timeout;
         let mut st = guard(&self.state);
         loop {
@@ -208,11 +219,12 @@ impl CreditCell {
     }
 }
 
-/// State shared between a [`LinkHandle`] and its tasks.
+/// State shared between a [`LinkHandle`] and its driver.
 #[derive(Default)]
 pub(crate) struct LinkShared {
     pub(crate) up: AtomicBool,
-    pub(crate) connects: AtomicU64,
+    /// A record of the peer was opened: with `IKpsk2` only then is the PSK proven.
+    pub(crate) confirmed: AtomicBool,
 }
 
 /// Messages from the driver to one stream's reader.
@@ -221,31 +233,31 @@ pub(crate) enum StreamMsg {
     Closed,
 }
 
-/// The core's handle to one host link. Dropping it closes the link.
+/// The core's handle to one connection. Dropping it closes the connection.
 pub struct LinkHandle {
-    pub(crate) cmd: CmdTx,
-    pub(crate) shared: Arc<LinkShared>,
-    pub(crate) incoming: Receiver<StreamHandle>,
-    pub(crate) timing: Timing,
+    cmd: CmdTx,
+    shared: Arc<LinkShared>,
+    timing: Timing,
 }
 
 impl LinkHandle {
-    /// Whether a connection is currently established.
+    /// Whether the connection is still established.
     pub fn is_up(&self) -> bool {
         self.shared.up.load(Ordering::Acquire)
     }
 
-    /// Successful connections so far.
-    pub fn connects(&self) -> u64 {
-        self.shared.connects.load(Ordering::Acquire)
+    /// Whether the peer has proven the PSK by sending a record that opened.
+    pub fn is_confirmed(&self) -> bool {
+        self.shared.confirmed.load(Ordering::Acquire)
     }
 
-    /// Opens a stream to the peer; fails fast while offline.
-    pub fn open_stream(&self) -> Result<StreamHandle, NetError> {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    /// Opens a stream with a receive window of `window` bytes in each direction.
+    pub fn open_stream(&self, window: u32) -> Result<StreamHandle, NetError> {
+        assert_off_runtime();
+        let (reply, rx) = std::sync::mpsc::sync_channel(1);
         self.cmd
-            .send(Cmd::Open(tx))
-            .map_err(|_| NetError::Offline)?;
+            .send(Cmd::Open { window, reply })
+            .map_err(|_| NetError::LinkDown)?;
         match rx.recv_timeout(self.timing.request) {
             Ok(r) => r,
             Err(RecvTimeoutError::Timeout) => Err(NetError::Timeout),
@@ -253,18 +265,9 @@ impl LinkHandle {
         }
     }
 
-    /// Waits up to `timeout` for a stream the peer opened.
-    pub fn accept_stream(&self, timeout: Duration) -> Result<StreamHandle, NetError> {
-        match self.incoming.recv_timeout(timeout) {
-            Ok(s) => Ok(s),
-            Err(RecvTimeoutError::Timeout) => Err(NetError::Timeout),
-            Err(RecvTimeoutError::Disconnected) => Err(NetError::LinkDown),
-        }
-    }
-
-    /// Closes the link and stops reconnecting.
+    /// Drops the connection; every stream on it fails.
     pub fn close(&self) {
-        // The network runtime may already be gone.
+        // The driver may already have ended.
         let _ = self.cmd.send(Cmd::Shutdown);
     }
 }
@@ -275,42 +278,94 @@ impl Drop for LinkHandle {
     }
 }
 
-/// One multiplexed stream, usable from synchronous code (never call it from async code:
-/// `write` blocks).
+/// Streams the peer opens on one link.
+pub struct Incoming(Receiver<StreamHandle>);
+
+impl Incoming {
+    /// Waits up to `timeout` for the next stream; `Ok(None)` when none came in time and
+    /// [`NetError::LinkDown`] once the link ended.
+    pub fn accept(&self, timeout: Duration) -> Result<Option<StreamHandle>, NetError> {
+        assert_off_runtime();
+        match self.0.recv_timeout(timeout) {
+            Ok(s) => Ok(Some(s)),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => Err(NetError::LinkDown),
+        }
+    }
+}
+
+/// Receive side of a stream; one reader at a time.
+struct ReadState {
+    rx: Receiver<StreamMsg>,
+    /// The part of the last chunk the caller has not taken yet.
+    rest: Vec<u8>,
+    pos: usize,
+    window: RecvWindow,
+    eof: bool,
+}
+
+/// Everything a new [`StreamHandle`] is wired to.
+pub(crate) struct StreamWiring {
+    pub(crate) id: u32,
+    pub(crate) cmd: CmdTx,
+    pub(crate) out: DataTx,
+    pub(crate) ctl: CtlTx,
+    pub(crate) rx: Receiver<StreamMsg>,
+    pub(crate) credit: Arc<CreditCell>,
+    pub(crate) budget: Arc<RecvBudget>,
+    pub(crate) window: u32,
+    pub(crate) timing: Timing,
+    pub(crate) handle: Handle,
+}
+
+/// One multiplexed stream, used like a blocking socket. All methods take `&self`, so clones of
+/// an `Arc` can read, write and shut down from different threads. Never call it from async code.
 pub struct StreamHandle {
     id: u32,
     cmd: CmdTx,
     out: DataTx,
     ctl: CtlTx,
-    rx: Receiver<StreamMsg>,
+    read: Mutex<ReadState>,
+    /// Keeps the chunks of concurrent writes from interleaving.
+    write: Mutex<()>,
     credit: Arc<CreditCell>,
     budget: Arc<RecvBudget>,
-    recv: RecvWindow,
-    timing: Timing,
     closed: AtomicBool,
+    /// Milliseconds; 0 means no limit.
+    read_timeout: AtomicU64,
+    write_timeout: AtomicU64,
+    default_timeout: Duration,
+    handle: Handle,
+}
+
+fn millis(t: Option<Duration>) -> u64 {
+    t.map_or(0, |d| {
+        u64::try_from(d.as_millis()).unwrap_or(u64::MAX).max(1)
+    })
 }
 
 impl StreamHandle {
-    pub(crate) fn new(
-        id: u32,
-        cmd: CmdTx,
-        queues: (DataTx, CtlTx),
-        rx: Receiver<StreamMsg>,
-        credit: Arc<CreditCell>,
-        budget: Arc<RecvBudget>,
-        timing: Timing,
-    ) -> Self {
+    pub(crate) fn new(w: StreamWiring) -> Self {
         Self {
-            id,
-            cmd,
-            out: queues.0,
-            ctl: queues.1,
-            rx,
-            credit,
-            budget,
-            recv: RecvWindow::new(timing.window),
-            timing,
+            id: w.id,
+            cmd: w.cmd,
+            out: w.out,
+            ctl: w.ctl,
+            read: Mutex::new(ReadState {
+                rx: w.rx,
+                rest: Vec::new(),
+                pos: 0,
+                window: RecvWindow::new(w.window),
+                eof: false,
+            }),
+            write: Mutex::new(()),
+            credit: w.credit,
+            budget: w.budget,
             closed: AtomicBool::new(false),
+            read_timeout: AtomicU64::new(0),
+            write_timeout: AtomicU64::new(0),
+            default_timeout: w.timing.request,
+            handle: w.handle,
         }
     }
 
@@ -319,87 +374,144 @@ impl StreamHandle {
         self.id
     }
 
-    fn queue(&self, frame: Vec<u8>) -> Result<(), NetError> {
-        self.out
-            .blocking_send(frame)
-            .map_err(|_| NetError::LinkDown)
+    /// Limits each [`StreamHandle::read`]; `None` waits until data, close or link loss (the
+    /// heartbeat ends a dead link).
+    pub fn set_read_timeout(&self, t: Option<Duration>) {
+        self.read_timeout.store(millis(t), Ordering::Release);
     }
 
-    /// Takes credit for up to `want` bytes; a timeout closes the stream (what was queued
-    /// before it cannot be retracted, so the stream would be corrupt for the peer anyway).
-    fn credit_for(&self, want: usize) -> Result<usize, NetError> {
-        let got = self.credit.take(want, self.timing.request);
-        if got == Err(NetError::Timeout) {
-            self.close();
+    /// Limits each wait of a write; `None` uses [`Timing::request`].
+    pub fn set_write_timeout(&self, t: Option<Duration>) {
+        self.write_timeout.store(millis(t), Ordering::Release);
+    }
+
+    fn write_limit(&self) -> Duration {
+        match self.write_timeout.load(Ordering::Acquire) {
+            0 => self.default_timeout,
+            ms => Duration::from_millis(ms),
         }
-        got
     }
 
-    /// Sends all of `data`, blocking only while the peer has granted no credit (at most
-    /// `Timing::request` per wait) or the writer queue is full.
-    pub fn write(&mut self, data: &[u8]) -> Result<(), NetError> {
+    /// Queues an encoded frame for the writer task, waiting at most `limit` for room.
+    fn queue(&self, frame: Vec<u8>, limit: Duration) -> Result<(), NetError> {
+        assert_off_runtime();
+        match self.out.try_send(frame) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Closed(_)) => Err(NetError::LinkDown),
+            Err(TrySendError::Full(frame)) => self
+                .handle
+                .block_on(self.out.send_timeout(frame, limit))
+                .map_err(|e| match e {
+                    SendTimeoutError::Timeout(_) => NetError::Timeout,
+                    SendTimeoutError::Closed(_) => NetError::LinkDown,
+                }),
+        }
+    }
+
+    /// Sends all of `data`, blocking while the peer has granted no credit or the writer queue
+    /// is full. After a timeout the stream is closed: part of `data` may already be out.
+    pub fn send(&self, data: &[u8]) -> Result<(), NetError> {
+        let _order = guard(&self.write);
+        let limit = self.write_limit();
         let mut rest = data;
         while !rest.is_empty() {
-            let n = self.credit_for(rest.len())?;
-            let (head, tail) = rest.split_at_checked(n).ok_or(NetError::Closed)?;
-            self.queue(Frame::data_frame(self.id, head))?;
-            rest = tail;
+            let sent = self.credit.take(rest.len(), limit).and_then(|n| {
+                let (head, tail) = rest.split_at_checked(n).ok_or(NetError::Closed)?;
+                self.queue(Frame::data_frame(self.id, head), limit)?;
+                Ok(tail)
+            });
+            match sent {
+                Ok(tail) => rest = tail,
+                Err(e) => {
+                    if e == NetError::Timeout {
+                        self.close();
+                    }
+                    return Err(e);
+                }
+            }
         }
         Ok(())
     }
 
-    /// Like [`StreamHandle::write`] but takes ownership: a chunk that fits one frame and the
-    /// available credit reuses the buffer's allocation instead of copying into a new one.
-    pub fn write_owned(&mut self, data: Vec<u8>) -> Result<(), NetError> {
-        if data.is_empty() {
-            return Ok(());
-        }
-        if data.len() > wire::MAX_CHUNK {
-            return self.write(&data);
-        }
-        let n = self.credit_for(data.len())?;
-        if n == data.len() {
-            return self.queue(Frame::data_frame_owned(self.id, data));
-        }
-        let (head, tail) = data.split_at_checked(n).ok_or(NetError::Closed)?;
-        self.queue(Frame::data_frame(self.id, head))?;
-        self.write(tail)
-    }
-
-    /// The next chunk of data; `Ok(None)` once the peer closed its side.
-    pub fn read(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, NetError> {
-        match self.rx.recv_timeout(timeout) {
-            Ok(StreamMsg::Data(bytes)) => {
-                if let Some(n) = self.recv.consumed(bytes.len()) {
-                    // Straight to the writer's control queue: no hop through the driver. The
-                    // budget is restored first so the peer's next data is never refused.
-                    self.budget.restore(n);
-                    // The link may be gone; the next read reports it.
-                    let _ = self.ctl.send(Frame::Credit { id: self.id, n }.encode());
+    /// Copies received bytes into `buf`; `Ok(0)` once the stream is closed.
+    pub fn recv(&self, buf: &mut [u8]) -> Result<usize, NetError> {
+        assert_off_runtime();
+        let mut st = guard(&self.read);
+        loop {
+            let pending = st.rest.get(st.pos..).unwrap_or_default();
+            if !pending.is_empty() {
+                let n = pending.len().min(buf.len());
+                if let (Some(dst), Some(src)) = (buf.get_mut(..n), pending.get(..n)) {
+                    dst.copy_from_slice(src);
                 }
-                Ok(Some(bytes))
+                st.pos = st.pos.saturating_add(n);
+                self.consumed(&mut st.window, n);
+                return Ok(n);
             }
-            Ok(StreamMsg::Closed) => Ok(None),
-            Err(RecvTimeoutError::Timeout) => Err(NetError::Timeout),
-            Err(RecvTimeoutError::Disconnected) => Err(NetError::LinkDown),
+            if st.eof || self.closed.load(Ordering::Acquire) {
+                return Ok(0);
+            }
+            let msg = match self.read_timeout.load(Ordering::Acquire) {
+                0 => st.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                ms => st.rx.recv_timeout(Duration::from_millis(ms)),
+            };
+            match msg {
+                Ok(StreamMsg::Data(bytes)) => {
+                    st.rest = bytes;
+                    st.pos = 0;
+                }
+                Ok(StreamMsg::Closed) => st.eof = true,
+                Err(RecvTimeoutError::Timeout) => return Err(NetError::Timeout),
+                // Our own close drops the sender too.
+                Err(RecvTimeoutError::Disconnected) if self.closed.load(Ordering::Acquire) => {
+                    return Ok(0)
+                }
+                Err(RecvTimeoutError::Disconnected) => return Err(NetError::LinkDown),
+            }
         }
     }
 
-    /// Ends the local side of the stream. The `Close` frame is queued behind the stream's own
-    /// data so the peer sees every byte before it.
+    /// Returns credit for `n` bytes the application took.
+    fn consumed(&self, window: &mut RecvWindow, n: usize) {
+        if let Some(credit) = window.consumed(n) {
+            // Restored before the frame is sent, so the peer's next data is never refused.
+            self.budget.restore(credit);
+            // The link may be gone; the next read reports it.
+            let _ = self.ctl.send(
+                Frame::Credit {
+                    id: self.id,
+                    n: credit,
+                }
+                .encode(),
+            );
+        }
+    }
+
+    /// Closes both directions and wakes a blocked reader or writer. The `Close` frame is queued
+    /// behind the stream's own data so the peer sees every byte before it.
     pub fn close(&self) {
+        // Inside the runtime (a handle dropped by the driver) blocking is forbidden.
+        self.finish(Handle::try_current().is_err());
+    }
+
+    /// Like [`StreamHandle::close`], but never blocks: with a full writer queue the `Close`
+    /// frame may overtake queued data. For kicking a stuck stream.
+    pub fn abort(&self) {
+        self.finish(false);
+    }
+
+    fn finish(&self, may_block: bool) {
         if self.closed.swap(true, Ordering::AcqRel) {
             return;
         }
         self.credit.kill(NetError::Closed);
         let frame = Frame::Close { id: self.id }.encode();
-        // Inside the runtime (a handle dropped by the driver) blocking is forbidden.
-        let queued = if Handle::try_current().is_ok() {
-            self.out.try_send(frame).is_ok()
+        let queued = if may_block {
+            self.queue(frame, self.write_limit()).is_ok()
         } else {
-            self.out.blocking_send(frame).is_ok()
+            self.out.try_send(frame).is_ok()
         };
-        // The runtime may already be gone.
+        // The driver may already have ended.
         let _ = self.cmd.send(Cmd::CloseStream {
             id: self.id,
             frame_sent: queued,
@@ -413,42 +525,15 @@ impl Drop for StreamHandle {
     }
 }
 
-/// Accepted links of one listener.
-pub struct Listener {
-    addr: SocketAddr,
-    links: Receiver<LinkHandle>,
-}
-
-impl Listener {
-    /// The bound address.
-    pub fn local_addr(&self) -> SocketAddr {
-        self.addr
-    }
-
-    /// Waits up to `timeout` for the next authenticated inbound link.
-    pub fn accept(&self, timeout: Duration) -> Result<LinkHandle, NetError> {
-        match self.links.recv_timeout(timeout) {
-            Ok(l) => Ok(l),
-            Err(RecvTimeoutError::Timeout) => Err(NetError::Timeout),
-            Err(RecvTimeoutError::Disconnected) => Err(NetError::LinkDown),
-        }
-    }
-}
-
-/// The network runtime: [`NET_WORKERS`] threads, shut down when dropped.
+/// The network runtime, shut down when dropped.
 pub struct NetRuntime {
     rt: Option<Runtime>,
     handle: Handle,
 }
 
 impl NetRuntime {
-    /// Starts the runtime with [`NET_WORKERS`] worker threads.
-    pub fn start() -> io::Result<Self> {
-        Self::start_with(NET_WORKERS)
-    }
-
     /// Starts the runtime with `workers` threads.
-    pub fn start_with(workers: usize) -> io::Result<Self> {
+    pub fn start(workers: usize) -> io::Result<Self> {
         let rt = Builder::new_multi_thread()
             .worker_threads(workers.max(1))
             .thread_name("net-rt")
@@ -461,44 +546,58 @@ impl NetRuntime {
         })
     }
 
-    pub(crate) fn handle(&self) -> &Handle {
-        &self.handle
+    /// Dials `addr` and completes the `IKpsk2` handshake.
+    pub fn connect(
+        &self,
+        addr: std::net::SocketAddr,
+        auth: &LinkAuth,
+        timing: Timing,
+    ) -> Result<(LinkHandle, Incoming), NetError> {
+        assert_off_runtime();
+        let conn = self.handle.block_on(conn::dial(addr, auth, &timing))?;
+        Ok(self.run(conn, true, timing))
     }
 
-    /// Keeps a link to `addr` up, reconnecting with backoff, until the handle is dropped.
-    pub fn dial(&self, addr: String, auth: LinkAuth, timing: Timing) -> LinkHandle {
+    /// Completes the responder side of `IKpsk2` on an accepted socket whose preamble is still
+    /// unread. `peer_by_key` maps the initiator's static key to its PSK.
+    ///
+    /// The PSK is only proven by the initiator's first record, so the caller must not treat the
+    /// link as authenticated before a stream arrives (see [`LinkHandle::is_confirmed`]).
+    pub fn accept<T: Send>(
+        &self,
+        tcp: TcpStream,
+        local: &StaticKey,
+        peer_by_key: impl FnOnce(&[u8; 32]) -> Result<(Psk, T), &'static str> + Send,
+        timing: Timing,
+    ) -> Result<(LinkHandle, Incoming, T), HandshakeError> {
+        assert_off_runtime();
+        let (conn, identity) =
+            self.handle
+                .block_on(conn::respond(tcp, local, peer_by_key, &timing))?;
+        let (link, incoming) = self.run(conn, false, timing);
+        Ok((link, incoming, identity))
+    }
+
+    fn run(&self, conn: conn::Conn, dialer: bool, timing: Timing) -> (LinkHandle, Incoming) {
         let (cmd, cmd_rx) = tmpsc::unbounded_channel();
-        let (inc_tx, incoming) = std::sync::mpsc::channel();
+        let (inc_tx, inc_rx): (Sender<StreamHandle>, _) = std::sync::mpsc::channel();
         let shared = Arc::new(LinkShared::default());
-        let task = conn::manage_dial(
-            addr,
-            auth,
+        shared.up.store(true, Ordering::Release);
+        self.handle.spawn(conn::drive(conn::DriveArgs {
+            conn,
+            dialer,
             timing,
-            Arc::clone(&shared),
-            cmd.clone(),
+            shared: Arc::clone(&shared),
+            cmd_tx: cmd.clone(),
             cmd_rx,
-            inc_tx,
-        );
-        self.handle.spawn(task);
-        LinkHandle {
+            incoming: inc_tx,
+        }));
+        let link = LinkHandle {
             cmd,
             shared,
-            incoming,
             timing,
-        }
-    }
-
-    /// Accepts authenticated links from the one paired host `auth` describes.
-    pub fn listen(&self, addr: &str, auth: LinkAuth, timing: Timing) -> io::Result<Listener> {
-        let std_listener = std::net::TcpListener::bind(addr)?;
-        std_listener.set_nonblocking(true)?;
-        let local = std_listener.local_addr()?;
-        let (tx, links) = std::sync::mpsc::channel();
-        let _guard = self.handle.enter();
-        let listener = tokio::net::TcpListener::from_std(std_listener)?;
-        self.handle
-            .spawn(conn::accept_loop(listener, auth, timing, tx));
-        Ok(Listener { addr: local, links })
+        };
+        (link, Incoming(inc_rx))
     }
 }
 

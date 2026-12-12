@@ -1,14 +1,14 @@
-//! Async side: Noise `IKpsk2` handshake, per-connection reader/writer tasks, the link driver
-//! and the reconnecting dial manager.
+//! Async side of a link: the `Noise_IKpsk2` handshake, the per-connection reader and writer
+//! tasks and the link driver.
 //!
-//! v2: stream data never passes through the driver on the way out. Callers queue encoded
-//! frames straight to the writer task, which seals and writes them in batches.
-//!
-//! One connection = three tasks: a reader (socket -> decrypted frames), a driver (owns all
-//! protocol state: stream table, pending writes, heartbeat) and a writer (the only task that
-//! touches the socket's write half and the send nonce).
+//! One connection = three tasks: a reader (socket -> decrypted frames), a driver (owns the
+//! protocol state: stream table, heartbeat) and a writer (the only task that touches the
+//! socket's write half and the send nonce). Stream data never passes through the driver on the
+//! way out: callers queue encoded frames straight to the writer.
 
 use std::collections::HashMap;
+use std::io;
+use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
@@ -17,38 +17,36 @@ use std::time::{Duration, Instant};
 use snow::StatelessTransportState;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::sync::mpsc as tmpsc;
-use tokio::time::{interval, sleep, timeout, MissedTickBehavior};
+use tokio::time::{interval, timeout, MissedTickBehavior};
 
-use super::wire::{next_backoff, Action, Frame, RecordReader, RecvBudget, StreamTable};
+use super::wire::{Action, Frame, RecordReader, RecvBudget, StreamTable};
 use super::{
-    Cmd, CmdTx, CreditCell, DataTx, LinkAuth, LinkHandle, LinkShared, NetError, StreamHandle,
-    StreamMsg, Timing,
+    Cmd, CmdTx, CreditCell, DataTx, LinkAuth, LinkShared, NetError, Psk, StaticKey, StreamHandle,
+    StreamMsg, StreamWiring, Timing,
 };
 use crate::noise::{
-    builder, framed, read_message, write_message, Pattern, MAX_MESSAGE, MAX_PLAINTEXT,
+    builder, framed, read_message, write_message, HandshakeError, Pattern, MAX_MESSAGE,
+    MAX_PLAINTEXT,
 };
 
 /// A handshaken connection.
 pub(crate) struct Conn {
-    pub(crate) tcp: TcpStream,
-    pub(crate) transport: Arc<StatelessTransportState>,
+    tcp: TcpStream,
+    transport: Arc<StatelessTransportState>,
 }
 
-fn crypto(_: snow::Error) -> NetError {
-    NetError::Handshake("crypto")
-}
-
-fn hs_err(e: crate::noise::HandshakeError) -> NetError {
-    match e {
-        crate::noise::HandshakeError::Failed(r) => NetError::Handshake(r),
-        crate::noise::HandshakeError::Legacy => NetError::Handshake("legacy"),
-        crate::noise::HandshakeError::Io(e) => NetError::Io(e.to_string()),
+impl Conn {
+    fn new(tcp: TcpStream, hs: snow::HandshakeState) -> Result<Self, HandshakeError> {
+        Ok(Self {
+            tcp,
+            transport: Arc::new(hs.into_stateless_transport_mode()?),
+        })
     }
 }
 
-async fn read_frame(tcp: &mut TcpStream) -> Result<Vec<u8>, NetError> {
+async fn read_frame(tcp: &mut TcpStream) -> io::Result<Vec<u8>> {
     let mut len = [0u8; 2];
     tcp.read_exact(&mut len).await?;
     let mut body = vec![0u8; usize::from(u16::from_be_bytes(len))];
@@ -57,84 +55,79 @@ async fn read_frame(tcp: &mut TcpStream) -> Result<Vec<u8>, NetError> {
 }
 
 /// Initiator side of `IKpsk2`, byte-compatible with `noise::connect_ik`.
-pub(crate) async fn handshake_initiator(
-    mut tcp: TcpStream,
-    auth: &LinkAuth,
-    t: &Timing,
-) -> Result<Conn, NetError> {
-    let run = async {
-        let preamble = Pattern::IkPsk2.preamble();
-        let mut hs = builder(Pattern::IkPsk2, &preamble)
-            .map_err(hs_err)?
-            .local_private_key(&auth.local.private)
-            .map_err(crypto)?
-            .remote_public_key(&auth.remote_public)
-            .map_err(crypto)?
-            .psk(2, &auth.psk.0)
-            .map_err(crypto)?
-            .build_initiator()
-            .map_err(crypto)?;
-        let first = framed(&write_message(&mut hs).map_err(hs_err)?).map_err(hs_err)?;
-        let mut wire = preamble;
-        wire.extend_from_slice(&first);
-        tcp.write_all(&wire).await?;
-        let reply = read_frame(&mut tcp).await?;
-        read_message(&mut hs, &reply).map_err(hs_err)?;
-        Ok::<_, NetError>(hs)
-    };
-    let hs = timeout(t.handshake, run)
-        .await
-        .map_err(|_| NetError::Timeout)??;
-    let transport = hs.into_stateless_transport_mode().map_err(crypto)?;
-    Ok(Conn {
-        tcp,
-        transport: Arc::new(transport),
-    })
+async fn initiate(mut tcp: TcpStream, auth: &LinkAuth) -> Result<Conn, HandshakeError> {
+    let preamble = Pattern::IkPsk2.preamble();
+    let mut hs = builder(Pattern::IkPsk2, &preamble)?
+        .local_private_key(&auth.local.private)?
+        .remote_public_key(&auth.remote_public)?
+        .psk(2, &auth.psk.0)?
+        .build_initiator()?;
+    let first = framed(&write_message(&mut hs)?)?;
+    let mut wire = preamble;
+    wire.extend_from_slice(&first);
+    tcp.write_all(&wire).await?;
+    let reply = read_frame(&mut tcp).await?;
+    read_message(&mut hs, &reply)?;
+    Conn::new(tcp, hs)
 }
 
-/// Responder side of `IKpsk2` for one expected paired host.
-pub(crate) async fn handshake_responder(
-    mut tcp: TcpStream,
-    auth: &LinkAuth,
+/// Connects to `addr` and runs the initiator handshake.
+pub(super) async fn dial(addr: SocketAddr, auth: &LinkAuth, t: &Timing) -> Result<Conn, NetError> {
+    let tcp = timeout(t.connect, TcpStream::connect(addr))
+        .await
+        .map_err(|_| NetError::Timeout)??;
+    tcp.set_nodelay(true)?;
+    timeout(t.handshake, initiate(tcp, auth))
+        .await
+        .map_err(|_| NetError::Timeout)?
+        .map_err(|e| match e {
+            HandshakeError::Failed(reason) => NetError::Handshake(reason),
+            HandshakeError::Legacy => NetError::Handshake("legacy"),
+            HandshakeError::Io(e) => NetError::Io(e.to_string()),
+        })
+}
+
+/// Responder side of `IKpsk2`; the failure reasons match `noise::accept`.
+pub(super) async fn respond<T>(
+    tcp: std::net::TcpStream,
+    local: &StaticKey,
+    peer_by_key: impl FnOnce(&[u8; 32]) -> Result<(Psk, T), &'static str>,
     t: &Timing,
-) -> Result<Conn, NetError> {
-    let run = async {
+) -> Result<(Conn, T), HandshakeError> {
+    tcp.set_nonblocking(true)?;
+    let mut tcp = TcpStream::from_std(tcp)?;
+    tcp.set_nodelay(true)?;
+    let run = async move {
         let want = Pattern::IkPsk2.preamble();
         let mut preamble = vec![0u8; want.len()];
         tcp.read_exact(&mut preamble).await?;
         if preamble != want {
-            return Err(NetError::Handshake("bad_preamble"));
+            return Err(HandshakeError::Failed("bad_preamble"));
         }
         let first = read_frame(&mut tcp).await?;
-        let mut hs = builder(Pattern::IkPsk2, &preamble)
-            .map_err(hs_err)?
-            .local_private_key(&auth.local.private)
-            .map_err(crypto)?
-            .build_responder()
-            .map_err(crypto)?;
-        read_message(&mut hs, &first).map_err(hs_err)?;
-        if hs.get_remote_static() != Some(auth.remote_public.as_slice()) {
-            return Err(NetError::Handshake("unknown_key"));
-        }
-        hs.set_psk(2, &auth.psk.0).map_err(crypto)?;
-        let reply = framed(&write_message(&mut hs).map_err(hs_err)?).map_err(hs_err)?;
+        let mut hs = builder(Pattern::IkPsk2, &preamble)?
+            .local_private_key(&local.private)?
+            .build_responder()?;
+        read_message(&mut hs, &first).map_err(|_| HandshakeError::Failed("bad_message"))?;
+        let remote: [u8; 32] = hs
+            .get_remote_static()
+            .and_then(|k| k.try_into().ok())
+            .ok_or(HandshakeError::Failed("no_static_key"))?;
+        let (psk, identity) = peer_by_key(&remote).map_err(HandshakeError::Failed)?;
+        hs.set_psk(2, &psk.0)?;
+        let reply = framed(&write_message(&mut hs)?)?;
         tcp.write_all(&reply).await?;
-        Ok::<_, NetError>(hs)
+        Ok((Conn::new(tcp, hs)?, identity))
     };
-    let hs = timeout(t.handshake, run)
+    timeout(t.handshake, run)
         .await
-        .map_err(|_| NetError::Timeout)??;
-    let transport = hs.into_stateless_transport_mode().map_err(crypto)?;
-    Ok(Conn {
-        tcp,
-        transport: Arc::new(transport),
-    })
+        .map_err(|_| HandshakeError::Io(io::ErrorKind::TimedOut.into()))?
 }
 
 const READ_BUF_MAX: usize = 64 * 1024;
 
 /// Reads length-prefixed Noise records off the socket and opens them into a reused buffer.
-pub(crate) struct RecordSource {
+struct RecordSource {
     rd: OwnedReadHalf,
     transport: Arc<StatelessTransportState>,
     records: RecordReader,
@@ -144,7 +137,7 @@ pub(crate) struct RecordSource {
 }
 
 impl RecordSource {
-    pub(crate) fn new(rd: OwnedReadHalf, transport: Arc<StatelessTransportState>) -> Self {
+    fn new(rd: OwnedReadHalf, transport: Arc<StatelessTransportState>) -> Self {
         Self {
             rd,
             transport,
@@ -157,7 +150,7 @@ impl RecordSource {
     }
 
     /// Waits for the next record and opens it; the plaintext length (see [`Self::plain`]).
-    pub(crate) async fn next(&mut self) -> Result<usize, NetError> {
+    async fn next(&mut self) -> Result<usize, NetError> {
         loop {
             if let Some(rec) = self.records.next_record() {
                 if self.plain.len() < rec.len() {
@@ -183,7 +176,7 @@ impl RecordSource {
     }
 
     /// The first `n` bytes of the last opened record.
-    pub(crate) fn plain(&self, n: usize) -> &[u8] {
+    fn plain(&self, n: usize) -> &[u8] {
         self.plain.get(..n).unwrap_or_default()
     }
 }
@@ -206,14 +199,14 @@ async fn reader_task(mut src: RecordSource, frames: tmpsc::Sender<Result<Frame, 
 }
 
 /// Seals plaintext frames into Noise records appended to one reusable wire buffer.
-pub(crate) struct Sealer {
+struct Sealer {
     transport: Arc<StatelessTransportState>,
     nonce: u64,
-    pub(crate) wire: Vec<u8>,
+    wire: Vec<u8>,
 }
 
 impl Sealer {
-    pub(crate) fn new(transport: Arc<StatelessTransportState>) -> Self {
+    fn new(transport: Arc<StatelessTransportState>) -> Self {
         Self {
             transport,
             nonce: 0,
@@ -253,7 +246,7 @@ const DATA_BATCH: usize = 16;
 /// The only writer of one connection. Control frames go first (so an `Open` precedes the
 /// data of its stream); everything pending is sealed into one buffer and written at once.
 /// Ends when the data queue closes or a write fails or times out.
-pub(crate) async fn writer_task(
+async fn writer_task(
     mut wr: OwnedWriteHalf,
     mut sealer: Sealer,
     mut ctl_rx: tmpsc::UnboundedReceiver<Vec<u8>>,
@@ -308,10 +301,9 @@ pub(crate) async fn writer_task(
 
 /// Per-stream state the driver keeps.
 struct StreamIo {
-    to_app: Sender<StreamMsg>,
+    /// `None` once either side closed: further data is dropped.
+    to_app: Option<Sender<StreamMsg>>,
     credit: Arc<CreditCell>,
-    local_closed: bool,
-    peer_closed: bool,
 }
 
 /// Everything the driver owns for one connection.
@@ -334,66 +326,65 @@ impl Driver {
             .map_err(|_| NetError::LinkDown)
     }
 
-    fn new_stream(&mut self, id: u32) -> StreamHandle {
+    fn new_stream(&mut self, id: u32, window: u32) -> StreamHandle {
         let (tx, rx) = std::sync::mpsc::channel();
-        let credit = Arc::new(CreditCell::new(self.timing.window));
+        let credit = Arc::new(CreditCell::new(window));
         self.streams.insert(
             id,
             StreamIo {
-                to_app: tx,
+                to_app: Some(tx),
                 credit: Arc::clone(&credit),
-                local_closed: false,
-                peer_closed: false,
             },
         );
+        // The table holds every stream just opened; the fallback only refuses data.
         let budget = self
             .table
             .budget(id)
             .unwrap_or_else(|| Arc::new(RecvBudget::new(0)));
-        StreamHandle::new(
+        StreamHandle::new(StreamWiring {
             id,
-            self.cmd_tx.clone(),
-            (self.data_tx.clone(), self.ctl.clone()),
+            cmd: self.cmd_tx.clone(),
+            out: self.data_tx.clone(),
+            ctl: self.ctl.clone(),
             rx,
             credit,
             budget,
-            self.timing,
-        )
+            window,
+            timing: self.timing,
+            handle: tokio::runtime::Handle::current(),
+        })
     }
 
-    fn finish_if_both_closed(&mut self, id: u32) {
-        let both = self
-            .streams
-            .get(&id)
-            .is_some_and(|s| s.local_closed && s.peer_closed);
-        if both {
+    /// Drops the stream's state once the table has forgotten it.
+    fn forget_if_done(&mut self, id: u32) {
+        if self.table.budget(id).is_none() {
             self.streams.remove(&id);
-            self.table.remove(id);
         }
     }
 
     /// `Ok(true)` asks to shut the link down.
     fn command(&mut self, cmd: Cmd) -> Result<bool, NetError> {
         match cmd {
-            Cmd::Open(reply) => {
-                let Some(id) = self.table.open_local() else {
+            Cmd::Open { window, reply } => {
+                let Some(id) = self.table.open_local(window) else {
                     // The caller may have timed out already.
-                    let _ = reply.send(Err(NetError::Protocol("stream ids exhausted")));
+                    let _ = reply.send(Err(NetError::Protocol("too many streams")));
                     return Ok(false);
                 };
-                let handle = self.new_stream(id);
-                self.send(&Frame::Open { id })?;
-                let _ = reply.send(Ok(handle));
+                // Queued before the handle exists, so it precedes the stream's data.
+                self.send(&Frame::Open { id, window })?;
+                let _ = reply.send(Ok(self.new_stream(id, window)));
             }
             Cmd::CloseStream { id, frame_sent } => {
                 if let Some(io) = self.streams.get_mut(&id) {
-                    io.local_closed = true;
+                    io.to_app = None;
                     io.credit.kill(NetError::Closed);
                     if !frame_sent {
                         self.send(&Frame::Close { id })?;
                     }
                 }
-                self.finish_if_both_closed(id);
+                self.table.close_local(id);
+                self.forget_if_done(id);
             }
             Cmd::Shutdown => return Ok(true),
         }
@@ -402,15 +393,15 @@ impl Driver {
 
     fn inbound(&mut self, frame: Frame) -> Result<(), NetError> {
         match self.table.on_frame(frame) {
-            Action::Opened(id) => {
-                let handle = self.new_stream(id);
-                // The core may have stopped accepting; the stream then just closes.
+            Action::Opened { id, window } => {
+                let handle = self.new_stream(id, window);
+                // Nobody accepting any more: dropping the handle closes the stream.
                 let _ = self.incoming.send(handle);
             }
             Action::Deliver { id, bytes } => {
-                if let Some(io) = self.streams.get(&id) {
+                if let Some(tx) = self.streams.get(&id).and_then(|io| io.to_app.as_ref()) {
                     // The app may have dropped its handle; its Drop closes the stream.
-                    let _ = io.to_app.send(StreamMsg::Data(bytes));
+                    let _ = tx.send(StreamMsg::Data(bytes));
                 }
             }
             Action::Credited { id, n } => {
@@ -420,10 +411,12 @@ impl Driver {
             }
             Action::Closed(id) => {
                 if let Some(io) = self.streams.get_mut(&id) {
-                    io.peer_closed = true;
-                    let _ = io.to_app.send(StreamMsg::Closed);
+                    if let Some(tx) = io.to_app.take() {
+                        let _ = tx.send(StreamMsg::Closed);
+                    }
+                    io.credit.kill(NetError::Closed);
                 }
-                self.finish_if_both_closed(id);
+                self.forget_if_done(id);
             }
             Action::Pong(n) => self.send(&Frame::Pong(n))?,
             Action::None => {}
@@ -440,196 +433,125 @@ impl Driver {
     }
 }
 
-/// Why a driven connection ended.
-enum Ended {
-    /// `Shutdown` was requested: do not reconnect.
-    Closed,
-    /// The link failed.
-    Down(NetError),
+pub(super) struct DriveArgs {
+    pub(super) conn: Conn,
+    pub(super) dialer: bool,
+    pub(super) timing: Timing,
+    pub(super) shared: Arc<LinkShared>,
+    pub(super) cmd_tx: CmdTx,
+    pub(super) cmd_rx: tmpsc::UnboundedReceiver<Cmd>,
+    pub(super) incoming: Sender<StreamHandle>,
 }
 
-/// Runs one handshaken connection until it fails or is shut down.
-async fn drive(
-    conn: Conn,
-    dialer: bool,
-    timing: Timing,
-    cmd_tx: CmdTx,
-    cmd_rx: &mut tmpsc::UnboundedReceiver<Cmd>,
-    incoming: Sender<StreamHandle>,
-) -> Ended {
-    let (rd, wr) = conn.tcp.into_split();
+/// Runs one connection until it fails or is shut down.
+pub(super) async fn drive(mut args: DriveArgs) {
+    let timing = args.timing;
+    let (rd, wr) = args.conn.tcp.into_split();
     let (frames_tx, mut frames_rx) = tmpsc::channel(64);
     let (ctl_tx, ctl_rx) = tmpsc::unbounded_channel();
     let (data_tx, data_rx) = tmpsc::channel(timing.queue.max(1));
     let reader = tokio::spawn(reader_task(
-        RecordSource::new(rd, Arc::clone(&conn.transport)),
+        RecordSource::new(rd, Arc::clone(&args.conn.transport)),
         frames_tx,
     ));
     let writer = tokio::spawn(writer_task(
         wr,
-        Sealer::new(conn.transport),
+        Sealer::new(args.conn.transport),
         ctl_rx,
         data_rx,
         timing.write,
     ));
     let mut d = Driver {
-        table: StreamTable::new(dialer, timing.window),
+        table: StreamTable::new(args.dialer),
         streams: HashMap::new(),
         ctl: ctl_tx,
         data_tx,
-        cmd_tx,
-        incoming,
+        cmd_tx: args.cmd_tx,
+        incoming: args.incoming,
         timing,
     };
-    let tick = timing.heartbeat_interval.min(timing.heartbeat_timeout) / 2;
+    let why = run(
+        &mut d,
+        &args.shared,
+        &mut frames_rx,
+        &mut args.cmd_rx,
+        args.dialer,
+    )
+    .await;
+    tracing::debug!("跨主機連線結束：{why}");
+    args.shared.up.store(false, Ordering::Release);
+    d.fail_all();
+    reader.abort();
+    writer.abort();
+}
+
+/// The driver loop; returns why the link ended.
+async fn run(
+    d: &mut Driver,
+    shared: &LinkShared,
+    frames_rx: &mut tmpsc::Receiver<Result<Frame, NetError>>,
+    cmd_rx: &mut tmpsc::UnboundedReceiver<Cmd>,
+    dialer: bool,
+) -> NetError {
+    let timing = d.timing;
+    let tick = timing
+        .heartbeat_interval
+        .min(timing.heartbeat_timeout)
+        .min(timing.handshake)
+        / 2;
     let mut ticker = interval(tick.max(Duration::from_millis(1)));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut last_rx = Instant::now();
+    let started = Instant::now();
+    let mut last_rx = started;
     let mut ping_sent: Option<Instant> = None;
     let mut pings: u64 = 0;
-    let ended = loop {
+    // The first record is what proves the PSK to the responder: send one at once.
+    if dialer {
+        if let Err(e) = d.send(&Frame::Ping(pings)) {
+            return e;
+        }
+    }
+    loop {
         tokio::select! {
             frame = frames_rx.recv() => match frame {
                 Some(Ok(frame)) => {
+                    shared.confirmed.store(true, Ordering::Release);
                     last_rx = Instant::now();
                     ping_sent = None;
                     if let Err(e) = d.inbound(frame) {
-                        break Ended::Down(e);
+                        return e;
                     }
                 }
-                Some(Err(e)) => break Ended::Down(e),
-                None => break Ended::Down(NetError::LinkDown),
+                Some(Err(e)) => return e,
+                None => return NetError::LinkDown,
             },
             cmd = cmd_rx.recv() => match cmd {
                 Some(cmd) => match d.command(cmd) {
                     Ok(false) => {}
-                    Ok(true) => break Ended::Closed,
-                    Err(e) => break Ended::Down(e),
+                    Ok(true) => return NetError::Closed,
+                    Err(e) => return e,
                 },
-                None => break Ended::Closed,
+                None => return NetError::Closed,
             },
             _ = ticker.tick() => {
+                if !shared.confirmed.load(Ordering::Acquire) && started.elapsed() >= timing.handshake {
+                    return NetError::Timeout;
+                }
                 if let Some(sent) = ping_sent {
                     if sent.elapsed() >= timing.heartbeat_timeout {
-                        break Ended::Down(NetError::Timeout);
+                        return NetError::Timeout;
                     }
                 } else if last_rx.elapsed() >= timing.heartbeat_interval {
                     pings = pings.saturating_add(1);
                     if let Err(e) = d.send(&Frame::Ping(pings)) {
-                        break Ended::Down(e);
+                        return e;
                     }
                     ping_sent = Some(Instant::now());
                 }
             }
         }
-    };
-    d.fail_all();
-    reader.abort();
-    writer.abort();
-    ended
-}
-
-/// Answers every command with `Offline` for `delay`; returns `true` if shut down meanwhile.
-async fn reject_for(delay: Duration, cmd_rx: &mut tmpsc::UnboundedReceiver<Cmd>) -> bool {
-    let wake = sleep(delay);
-    tokio::pin!(wake);
-    loop {
-        tokio::select! {
-            _ = &mut wake => return false,
-            cmd = cmd_rx.recv() => match cmd {
-                None | Some(Cmd::Shutdown) => return true,
-                Some(Cmd::Open(reply)) => {
-                    let _ = reply.send(Err(NetError::Offline));
-                }
-                Some(Cmd::CloseStream { .. }) => {}
-            },
-        }
     }
 }
 
-pub(crate) async fn dial_once(addr: &str, auth: &LinkAuth, t: &Timing) -> Result<Conn, NetError> {
-    let tcp = timeout(t.connect, TcpStream::connect(addr))
-        .await
-        .map_err(|_| NetError::Timeout)??;
-    tcp.set_nodelay(true)?;
-    handshake_initiator(tcp, auth, t).await
-}
-
-/// Keeps one link to `addr` up: connect, serve, back off, repeat, until shut down.
-pub(crate) async fn manage_dial(
-    addr: String,
-    auth: LinkAuth,
-    timing: Timing,
-    shared: Arc<LinkShared>,
-    cmd_tx: CmdTx,
-    mut cmd_rx: tmpsc::UnboundedReceiver<Cmd>,
-    incoming: Sender<StreamHandle>,
-) {
-    let mut delay = timing.backoff_base;
-    loop {
-        match dial_once(&addr, &auth, &timing).await {
-            Ok(conn) => {
-                shared.up.store(true, Ordering::Release);
-                shared.connects.fetch_add(1, Ordering::AcqRel);
-                let ended = drive(
-                    conn,
-                    true,
-                    timing,
-                    cmd_tx.clone(),
-                    &mut cmd_rx,
-                    incoming.clone(),
-                )
-                .await;
-                shared.up.store(false, Ordering::Release);
-                match ended {
-                    Ended::Closed => return,
-                    Ended::Down(why) => tracing::debug!("async link to {addr} down: {why}"),
-                }
-                delay = timing.backoff_base;
-            }
-            Err(_) => delay = next_backoff(delay, timing.backoff_max),
-        }
-        if reject_for(delay, &mut cmd_rx).await {
-            return;
-        }
-    }
-}
-
-/// Accepts connections and hands each authenticated one to the core as a [`LinkHandle`].
-pub(crate) async fn accept_loop(
-    listener: TcpListener,
-    auth: LinkAuth,
-    timing: Timing,
-    links: Sender<LinkHandle>,
-) {
-    loop {
-        let Ok((tcp, _)) = listener.accept().await else {
-            return;
-        };
-        let (auth, links) = (auth.clone(), links.clone());
-        tokio::spawn(async move {
-            if tcp.set_nodelay(true).is_err() {
-                return;
-            }
-            let Ok(conn) = handshake_responder(tcp, &auth, &timing).await else {
-                return;
-            };
-            let (cmd, mut cmd_rx) = tmpsc::unbounded_channel();
-            let (inc_tx, incoming) = std::sync::mpsc::channel();
-            let shared = Arc::new(LinkShared::default());
-            shared.up.store(true, Ordering::Release);
-            shared.connects.fetch_add(1, Ordering::AcqRel);
-            let handle = LinkHandle {
-                cmd: cmd.clone(),
-                shared: Arc::clone(&shared),
-                incoming,
-                timing,
-            };
-            if links.send(handle).is_err() {
-                return;
-            }
-            drive(conn, false, timing, cmd, &mut cmd_rx, inc_tx).await;
-            shared.up.store(false, Ordering::Release);
-        });
-    }
-}
+#[cfg(test)]
+mod tests;
