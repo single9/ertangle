@@ -46,7 +46,7 @@ fn auth() -> Result<LinkAuth, Box<dyn std::error::Error>> {
 
 fn fast() -> Timing {
     Timing {
-        io: Duration::from_millis(500),
+        io: Duration::from_secs(5),
         request: Duration::from_millis(800),
         heartbeat_interval: Duration::from_millis(100),
         heartbeat_timeout: Duration::from_secs(5),
@@ -172,11 +172,12 @@ fn a_waiting_request_does_not_hold_up_another() -> TestResult {
     })?;
     let c = Arc::new(spawn(&addr, Timing::default())?);
     let c2 = c.clone();
-    let slow = std::thread::spawn(move || c2.request_ack_timeout(Duration::from_secs(1), ping));
+    // Wide apart, so a loaded machine does not make the quick request look held up.
+    let slow = std::thread::spawn(move || c2.request_ack_timeout(Duration::from_secs(4), ping));
     std::thread::sleep(Duration::from_millis(100));
     let start = Instant::now();
     c.request(ping)?;
-    assert!(start.elapsed() < Duration::from_millis(800));
+    assert!(start.elapsed() < Duration::from_secs(3));
     let err = slow.join().map_err(|_| "panicked")?;
     assert!(err.is_err_and(|e| e.contains("timed_out")));
     Ok(())

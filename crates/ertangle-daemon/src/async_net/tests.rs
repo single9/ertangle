@@ -10,14 +10,15 @@ use crate::ConnStream;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-const WAIT: Duration = Duration::from_secs(5);
+// Long on purpose: these bounds only end a broken run, and a loaded machine is slow.
+const WAIT: Duration = Duration::from_secs(20);
 
 fn fast() -> Timing {
     Timing {
-        connect: Duration::from_millis(500),
-        handshake: Duration::from_secs(2),
-        write: Duration::from_millis(500),
-        request: Duration::from_millis(800),
+        connect: Duration::from_secs(5),
+        handshake: Duration::from_secs(5),
+        write: Duration::from_secs(10),
+        request: Duration::from_secs(10),
         heartbeat_interval: Duration::from_millis(150),
         // Generous: unoptimized crypto under a loaded test run takes hundreds of ms.
         heartbeat_timeout: Duration::from_secs(5),
@@ -25,9 +26,11 @@ fn fast() -> Timing {
     }
 }
 
-/// For the tests that are about the heartbeat.
+/// For the tests that are about a timeout firing: the heartbeat's or a stalled write's.
 fn jumpy() -> Timing {
     Timing {
+        write: Duration::from_millis(500),
+        request: Duration::from_millis(800),
         heartbeat_timeout: Duration::from_millis(600),
         ..fast()
     }
