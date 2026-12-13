@@ -7472,7 +7472,8 @@ fn project_strip_summarizes_every_project_state() {
         app.set_layout(layout);
         let (term, _) = render_size(&mut app, 100, 30);
         let row = row_text(&term, 2);
-        assert!(row.contains("[p01 ●1]"), "{layout:?}: {row}");
+        assert!(row.contains("p01 ●1"), "{layout:?}: {row}");
+        assert!(!row.contains('['), "{layout:?}: {row}");
         assert!(row.contains("p02 ⏸1"), "{layout:?}: {row}");
         assert!(row.contains("p03 ✗1"), "{layout:?}: {row}");
         let (area, _) = app
@@ -7483,6 +7484,20 @@ fn project_strip_summarizes_every_project_state() {
         assert_eq!(
             term.backend().buffer()[(area.x + 1, area.y)].bg,
             app.theme.warn
+        );
+        // The current project is a pill in the accent colour, set apart from its neighbour.
+        let (current, _) = app
+            .strip_areas
+            .iter()
+            .find(|(_, t)| *t == crate::strip::Target::Root("/work/p01".into()))
+            .unwrap();
+        let cell = |x| term.backend().buffer()[(x, current.y)].bg;
+        assert_eq!(cell(current.x), app.theme.accent);
+        assert_eq!(cell(current.right() - 1), app.theme.accent);
+        assert_ne!(
+            cell(current.right()),
+            app.theme.accent,
+            "gap after the pill"
         );
     }
 
@@ -7519,7 +7534,7 @@ fn project_strip_overflow_keeps_projects_needing_attention() {
     // Narrow: waiting and current stay, the rest are counted.
     let narrow = text(36);
     assert!(narrow.contains("p11-l… ⏸1"), "{narrow}");
-    assert!(narrow.contains("[p07-l…]"), "{narrow}");
+    assert!(narrow.contains(" p07-l… "), "{narrow}");
     assert!(narrow.contains('+'), "{narrow}");
     assert!(
         unicode_width::UnicodeWidthStr::width(narrow.as_str()) <= 36,
@@ -11320,7 +11335,10 @@ fn t158_scope_mode_flat_grouped_and_cursor_never_hijacks_scope_box() {
     key(&mut app, &mut w, KeyCode::Char('j'));
     assert_eq!(app.active_host, "remote_box");
     let (_, text) = render_size(&mut app, 140, 40);
-    assert!(text.contains("[common ●2]"), "{text}");
+    assert!(text.contains("common ●2"), "{text}");
+    assert!(crate::strip::entries(&app)
+        .iter()
+        .any(|e| e.name == "common" && e.current));
     assert!(text.contains("@remote_box"), "{text}");
     assert!(!text.contains("◌ gpu_off ("), "{text}");
     assert!(!text.contains("other_task"), "{text}");

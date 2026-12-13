@@ -129,14 +129,17 @@ pub(crate) fn entries(app: &App) -> Vec<Entry> {
     std::iter::once(all).chain(projects).collect()
 }
 
-/// One chip as drawn: `[name badges]` when current, else padded with spaces.
+/// One chip as drawn: the name and its badges, padded so a filled chip reads as a pill.
 fn chip_text(e: &Entry, cap: usize) -> String {
-    let body = format!("{}{}", truncate_width(&e.name, cap), e.counts.badges());
-    if e.current {
-        format!("[{body}]")
-    } else {
-        format!(" {body} ")
-    }
+    format!(" {}{} ", truncate_width(&e.name, cap), e.counts.badges())
+}
+
+/// Unfilled columns between two chips, so neighbouring pills do not run together.
+const GAP: usize = 1;
+
+/// Columns a chip takes on the line, gap included.
+fn chip_width(text: &str) -> usize {
+    text.width().saturating_add(GAP)
 }
 
 /// Lower ranks are kept first when not every chip fits.
@@ -156,20 +159,20 @@ fn keep_rank(e: &Entry) -> u8 {
 pub(crate) fn fit(entries: &[Entry], width: usize) -> Vec<(Target, String, Counts, bool)> {
     let chip = |e: &Entry, cap| (e.target.clone(), chip_text(e, cap), e.counts, e.current);
     for cap in [usize::MAX, 16, 12, 10, 8, 6] {
-        let total: usize = entries.iter().map(|e| chip_text(e, cap).width()).sum();
+        let total: usize = entries.iter().map(|e| chip_width(&chip_text(e, cap))).sum();
         if total <= width {
             return entries.iter().map(|e| chip(e, cap)).collect();
         }
     }
     // Room for the widest possible "+N ⏸" marker.
-    let budget = width.saturating_sub(format!(" +{} ⏸ ", entries.len()).width());
+    let budget = width.saturating_sub(chip_width(&format!(" +{} ⏸ ", entries.len())));
     let mut order: Vec<usize> = (0..entries.len()).collect();
     order.sort_by_key(|&i| entries.get(i).map(keep_rank));
     let mut used = 0usize;
     let mut kept = vec![false; entries.len()];
     for i in order {
         let Some(e) = entries.get(i) else { continue };
-        let w = chip_text(e, 6).width();
+        let w = chip_width(&chip_text(e, 6));
         if used.saturating_add(w) > budget {
             break;
         }
@@ -210,25 +213,26 @@ pub(crate) fn draw(f: &mut TuiFrame, area: Rect, app: &mut App, entries: &[Entry
         if visible > 0 {
             areas.push((Rect::new(x, area.y, visible, 1), target.clone()));
         }
-        x = x.saturating_add(w);
-        let mut style = match &target {
-            Target::Logical(key) | Target::Root(key) => {
-                Style::default().fg(theme.project_color(crate::app::project_color_index(key)))
-            }
-            _ => Style::default().fg(theme.muted),
+        x = x.saturating_add(w).saturating_add(GAP as u16);
+        // The current project and a project waiting for the user are pills: filled with the
+        // accent and the warning colour. Everything else is quiet text.
+        let fill = if current {
+            Some(theme.accent)
+        } else if counts.waiting > 0 {
+            Some(theme.warn)
+        } else {
+            None
         };
-        if current {
-            style = style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
-        }
-        if counts.waiting > 0 {
-            // Filled chip: the one thing that must be seen from across the room.
-            style = style
-                .fg(theme.badge_fg(theme.warn))
-                .bg(theme.warn)
+        if let Some(fill) = fill {
+            let style = Style::default()
+                .fg(theme.badge_fg(fill))
+                .bg(fill)
                 .add_modifier(Modifier::BOLD);
             spans.push(Span::styled(text, style));
+            spans.push(Span::raw(" ".repeat(GAP)));
             continue;
         }
+        let style = Style::default().fg(theme.muted);
         // Colour the failed and running badges on their own.
         let mut rest = text.as_str();
         for (glyph, count, color) in [
@@ -243,6 +247,7 @@ pub(crate) fn draw(f: &mut TuiFrame, area: Rect, app: &mut App, entries: &[Entry
             }
         }
         spans.push(Span::styled(rest.to_string(), style));
+        spans.push(Span::raw(" ".repeat(GAP)));
     }
     app.strip_areas = areas;
     f.render_widget(Paragraph::new(Line::from(spans)), area);

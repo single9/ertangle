@@ -60,6 +60,7 @@ All notable changes to this project will be documented in this file.
 - *(cli)* A failing `ertangle check` now lists every failing test first, as `binary::path::test` with the start of its panic or error message (6 lines each, 20 tests), instead of possibly ending on cargo's `test failed` line and unrelated output (T192)
 - *(daemon,mcp)* One wake per task completion: later `TASK_DONE` / `TASK_BLOCKED` copies stay in the inbox, a forwarded copy the new session already has is dropped, the unread reminder skips messages already injected or read, and workers are told to report only through `ertangle_task_update` (T191)
 - *(daemon)* A reused worker can be merged again: resuming a session whose worktree was swept after a merge recreates the worktree and branch instead of moving it to the main repo without a branch, and an idle worker with nothing unmerged is fast-forwarded before it gets a new task (T190)
+- *(tui)* Project strip: the current project and projects waiting for you are filled pills (accent and warning colour) instead of bracketed, underlined text.
 - *(auth)* Claude credentials with a refresh token are no longer reported as expired when only the access token has lapsed.
 - *(quota)* Claude's weekly Fable allowance is shown as the `fable-7d` window, stays visible after turns on other models (they do not report it), and only counts for sessions on a Fable model.
 - *(daemon,mcp)* Everything ertangle puts into an agent conversation (bus nudges, briefs, merge-conflict prompts, tool replies) is in English; the UI keeps its language

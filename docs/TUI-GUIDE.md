@@ -27,10 +27,10 @@ With two or more projects, one line under the Header lists `全部` (all project
 
 | Mark | Meaning |
 |---|---|
-| Filled chip, `⏸N` | N sessions are waiting for your answer or approval |
+| Chip filled with the warning colour, `⏸N` | N sessions are waiting for your answer or approval |
 | `✗N` | N sessions failed or ran out of quota |
 | `●N` | N sessions are running |
-| `[name]` | Current project scope |
+| Chip filled with the accent colour | Current project scope |
 | `+N` | N projects do not fit; `+N ⏸` means one of them is waiting |
 
 Click a project to switch to it, or press `,` / `.` for the previous / next one (`p`, `P` and `H` work as usual). Click `+N` to open the picker. When space is tight, names are shortened first, then idle projects are hidden before those that need attention.
