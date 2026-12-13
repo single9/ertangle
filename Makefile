@@ -16,7 +16,7 @@ BIN_MACOS_UNIVERSAL := target/universal2-apple-darwin/release/ertangle
 
 .PHONY: check-zigbuild all build dev run tui daemon shutdown test clippy lint fmt \
         macos macos-arm64 macos-x86_64 macos-universal dist install install-completions clean help \
-        i18n-extract i18n-check setup-hooks pre-commit screenshots \
+        i18n-extract i18n-check setup-hooks pre-commit screenshots demo-video \
         changelog changelog-unreleased release-bump
 
 all: build
@@ -87,6 +87,10 @@ pre-commit:
 ## 重新產生 README 截圖 (docs/images/*.png，需要 Chrome 或 Chromium)
 screenshots:
 	PATH="$(BUILD_PATH)" sh scripts/screenshots.sh
+
+## 產生 README 示範影片 (target/demo/ertangle-demo.mp4，需要 Chrome 與 ffmpeg，需手動上傳)
+demo-video:
+	PATH="$(BUILD_PATH)" sh scripts/demo-video.sh
 
 ## 使用 git-cliff 產生完整 CHANGELOG.md
 changelog:

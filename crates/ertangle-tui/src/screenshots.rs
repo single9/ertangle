@@ -30,9 +30,9 @@ const CELL_H: u32 = 22;
 pub(crate) const PAGE_W: u32 = COLS as u32 * CELL_W + 68;
 pub(crate) const PAGE_H: u32 = ROWS as u32 * CELL_H + 96;
 
-const ROOT: &str = "/home/demo/acme-api";
-const OTHER_ROOT: &str = "/home/demo/web-portal";
-const MIN: u64 = 60_000;
+pub(crate) const ROOT: &str = "/home/demo/acme-api";
+pub(crate) const OTHER_ROOT: &str = "/home/demo/web-portal";
+pub(crate) const MIN: u64 = 60_000;
 
 /// Terminal colours for `Reset` and the 16 named colours (a dark palette).
 const TERM_BG: &str = "#16161e";
@@ -42,7 +42,7 @@ const ANSI: [&str; 16] = [
     "#414868", "#ff899d", "#9fe044", "#faba4a", "#8db0ff", "#c7a9ff", "#a4daff", "#c0caf5",
 ];
 
-fn session(id: &str, label: &str, cwd: &str, kind: AgentKind, model: &str) -> Session {
+pub(crate) fn session(id: &str, label: &str, cwd: &str, kind: AgentKind, model: &str) -> Session {
     Session {
         remote_parent: None,
         id: id.into(),
@@ -76,7 +76,7 @@ fn session(id: &str, label: &str, cwd: &str, kind: AgentKind, model: &str) -> Se
     }
 }
 
-fn cost(usd: f64, input: u64, output: u64) -> Cost {
+pub(crate) fn cost(usd: f64, input: u64, output: u64) -> Cost {
     Cost {
         usd,
         input_tokens: input,
@@ -85,7 +85,14 @@ fn cost(usd: f64, input: u64, output: u64) -> Cost {
     }
 }
 
-fn task(id: &str, title: &str, status: TaskStatus, who: &str, deps: &[&str], ago: u64) -> Task {
+pub(crate) fn task(
+    id: &str,
+    title: &str,
+    status: TaskStatus,
+    who: &str,
+    deps: &[&str],
+    ago: u64,
+) -> Task {
     Task {
         id: id.into(),
         title: title.into(),
@@ -159,6 +166,13 @@ const DIFF: &[&str] = &[
 /// project strip shows.
 pub(crate) fn demo_app() -> App {
     let now = now_millis();
+    let mut app = base_app();
+    fill_demo(&mut app, now);
+    app
+}
+
+/// An app with no sessions, scoped to `acme-api`, in the `Three` layout.
+pub(crate) fn base_app() -> App {
     let mut app = App::new();
     app.hidden_projects.clear();
     app.global_config_path = std::env::temp_dir()
@@ -169,7 +183,12 @@ pub(crate) fn demo_app() -> App {
     app.scope_here = true;
     app.set_layout(LayoutMode::Three);
     app.right_bus = true;
+    app.status = format!("local · v{}", env!("CARGO_PKG_VERSION"));
+    app.bus_baselined = true;
+    app
+}
 
+fn fill_demo(app: &mut App, now: u64) {
     let mut coord = session(
         "ses_coord",
         "coord",
@@ -297,18 +316,20 @@ pub(crate) fn demo_app() -> App {
     );
     app.quota_agents = vec!["claude".into(), "codex".into()];
 
-    app.diff_raw_lines = DIFF.iter().map(|l| l.to_string()).collect();
-    crate::diff::rebuild_visible_diff(&mut app);
-    app.diff_cursor = 19;
+    set_diff(app);
 
-    select(&mut app, "ses_api");
-    app.status = format!("local · v{}", env!("CARGO_PKG_VERSION"));
-    app.bus_baselined = true;
+    select(app, "ses_api");
     app.bus_seen = app.state.messages.len();
-    app
 }
 
-fn select(app: &mut App, id: &str) {
+/// The `src/auth.rs` diff of worker-api, cursor on a line worth a comment.
+pub(crate) fn set_diff(app: &mut App) {
+    app.diff_raw_lines = DIFF.iter().map(|l| l.to_string()).collect();
+    crate::diff::rebuild_visible_diff(app);
+    app.diff_cursor = 19;
+}
+
+pub(crate) fn select(app: &mut App, id: &str) {
     if let Some(i) = app.session_ids().iter().position(|s| s == id) {
         app.selected = i;
     }
@@ -363,6 +384,11 @@ fn escape(s: &str) -> String {
 /// The buffer as HTML: one fixed-size box per cell (two for wide characters), so glyphs from
 /// fallback fonts cannot shift the columns.
 pub(crate) fn to_html(buf: &Buffer, title: &str) -> String {
+    page_html(&[buf], title)
+}
+
+/// Rows of one frame as HTML cells.
+fn rows_html(buf: &Buffer) -> String {
     use ratatui::style::Modifier;
     let mut rows = String::new();
     for y in 0..buf.area.height {
@@ -403,10 +429,26 @@ pub(crate) fn to_html(buf: &Buffer, title: &str) -> String {
         }
         rows.push_str("</div>\n");
     }
+    rows
+}
+
+/// Frames stacked top to bottom, each in its own window frame `PAGE_H` pixels apart, so one
+/// browser screenshot captures several frames (the video script crops them apart).
+pub(crate) fn page_html(frames: &[&Buffer], title: &str) -> String {
+    let mut wins = String::new();
+    for (k, buf) in frames.iter().enumerate() {
+        let top = 16 + PAGE_H * k as u32;
+        let _ = write!(
+            wins,
+            "<div class=win style=\"top:{top}px\"><div class=bar><span class=dot style=\"background:#ff5f57\"></span><span class=dot style=\"background:#febc2e\"></span><span class=dot style=\"background:#28c840\"></span><div class=title>{}</div></div><div class=term>\n{}</div></div>\n",
+            escape(title),
+            rows_html(buf)
+        );
+    }
     format!(
         r#"<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{{margin:0;background:#0d0e14;width:{pw}px;height:{ph}px;overflow:hidden}}
-.win{{position:absolute;left:16px;top:16px;width:{ww}px;height:{wh}px;background:{bg};border-radius:12px;box-shadow:0 0 0 1px #2a2c3a}}
+.win{{position:absolute;left:16px;width:{ww}px;height:{wh}px;background:{bg};border-radius:12px;box-shadow:0 0 0 1px #2a2c3a}}
 .bar{{height:36px;display:flex;align-items:center;border-bottom:1px solid #2a2c3a;position:relative}}
 .dot{{width:12px;height:12px;border-radius:6px;margin-left:8px}}
 .dot:first-child{{margin-left:14px}}
@@ -415,22 +457,21 @@ html,body{{margin:0;background:#0d0e14;width:{pw}px;height:{ph}px;overflow:hidde
 .r{{height:{ch}px;line-height:{ch}px;white-space:pre;display:flex}}
 .c{{display:inline-block;width:{cw}px;height:{ch}px;text-align:center;overflow:visible}}
 .w{{width:{cw2}px}}
-</style></head><body><div class=win><div class=bar><span class=dot style="background:#ff5f57"></span><span class=dot style="background:#febc2e"></span><span class=dot style="background:#28c840"></span><div class=title>{title}</div></div><div class=term>
-{rows}</div></div></body></html>
+</style></head><body>
+{wins}</body></html>
 "#,
         pw = PAGE_W,
-        ph = PAGE_H,
+        ph = PAGE_H * frames.len() as u32,
         ww = PAGE_W - 32,
         wh = PAGE_H - 32,
         bg = TERM_BG,
         ch = CELL_H,
         cw = CELL_W,
         cw2 = CELL_W * 2,
-        title = escape(title),
     )
 }
 
-fn render(app: &mut App) -> Buffer {
+pub(crate) fn render(app: &mut App) -> Buffer {
     let mut term = ratatui::Terminal::new(TestBackend::new(COLS, ROWS)).unwrap();
     // Draw twice: the first frame fills caches and mouse areas some views read back.
     term.draw(|f| crate::draw(f, app)).unwrap();
@@ -438,7 +479,7 @@ fn render(app: &mut App) -> Buffer {
     term.backend().buffer().clone()
 }
 
-const TITLE: &str = "ertangle — acme-api";
+pub(crate) const TITLE: &str = "ertangle — acme-api";
 
 /// The four README shots, as `(file stem, rendered frame)`.
 pub(crate) fn shots() -> Vec<(&'static str, Buffer)> {
