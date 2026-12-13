@@ -5098,6 +5098,10 @@ msgid "切換到上一個／下一個專案 (專案列；點擊亦可)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
+msgid "切換到專案列上該編號的專案 (0 為全部)"
+msgstr ""
+
+#: crates/ertangle-tui/src/help.rs
 msgid "(多主機)循環篩選主機"
 msgstr ""
 
@@ -5530,6 +5534,10 @@ msgid "預設(config)"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
+msgid "按 0-9 切換到專案列上該編號的專案"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
 msgid "設定 (預設 model／effort／權限…)"
 msgstr ""
 
@@ -5663,6 +5671,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "Shell 命令 (在 session 工作目錄執行)"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "專案列沒有編號 {c} 的專案"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs

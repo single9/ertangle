@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🚀 Features
 
+- *(tui)* Chips of the project strip are numbered: `Space 1`-`Space 9` switch straight to that project and `Space 0` to all projects
 - *(tui)* A project strip under the header shows every project's state (waiting for you, failed, running) whenever there are two or more projects; click a chip or press `,` / `.` to switch. It replaces the compact project switcher at the top of the sidebar (T194)
 - *(tui,web)* Agent slash commands read as the agent's own: hints name the agent, the status line no longer says they were forwarded, the transcript shows them as commands, and Claude's local command output (`/context`, `/usage`…) is shown as command output; it was previously dropped after a streamed turn (T193)
 - *(xhost,tui)* The TUI can view and control a paired host that has no listener: the local daemon proxies the client protocol over a stream of the host link (`ProxyHost`), and the other daemon serves a stream declaring `ClientStream` like a directly connected paired client

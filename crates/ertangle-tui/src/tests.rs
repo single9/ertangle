@@ -7564,6 +7564,51 @@ fn project_strip_keys_cycle_the_scope() {
 }
 
 #[test]
+fn project_strip_digit_keys_jump_to_the_numbered_project() {
+    let mut app = many_projects_app(11);
+    let (mut w, _peer) = pair_writer();
+    app.home_project = "/work/p01".into();
+    app.scope_here = false;
+    let keys: Vec<Option<char>> = crate::strip::entries(&app).iter().map(|e| e.key).collect();
+    assert_eq!(keys.first(), Some(&Some('0')), "all projects is 0");
+    assert_eq!(keys.get(9), Some(&Some('9')));
+    assert_eq!(
+        keys.get(10),
+        Some(&None),
+        "only the first nine are numbered"
+    );
+    let (term, _) = render_size(&mut app, 200, 30);
+    let row = row_text(&term, 2);
+    assert!(row.contains(" 2 p02 "), "{row}");
+
+    // Space then the digit, from the which-key menu.
+    fn press(app: &mut App, w: &mut HostRouter, c: char) {
+        for c in [' ', c] {
+            handle_key(app, w, kev(KeyCode::Char(c))).unwrap();
+        }
+        assert_eq!(app.mode, Mode::Normal, "the menu closes");
+    }
+    press(&mut app, &mut w, '2');
+    assert!(app.scope_here);
+    assert_eq!(app.home_project, "/work/p02");
+    press(&mut app, &mut w, '9');
+    assert_eq!(app.home_project, "/work/p09");
+    press(&mut app, &mut w, '0');
+    assert!(!app.scope_here, "0 is all projects");
+
+    // A bare digit is not a project key.
+    handle_key(&mut app, &mut w, kev(KeyCode::Char('3'))).unwrap();
+    assert!(!app.scope_here);
+
+    // A digit no chip carries only reports that nothing has that number.
+    let mut few = many_projects_app(2);
+    let before = (few.scope_here, few.home_project.clone());
+    press(&mut few, &mut w, '9');
+    assert_eq!((few.scope_here, few.home_project.clone()), before);
+    assert!(few.status.contains('9'), "{}", few.status);
+}
+
+#[test]
 fn project_strip_switches_logical_projects_across_hosts() {
     let mut app = two_host_app();
     let entries = crate::strip::entries(&app);

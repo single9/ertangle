@@ -5144,6 +5144,10 @@ msgid "切換到上一個／下一個專案 (專案列；點擊亦可)"
 msgstr "Previous / next project (project strip; clicking works too)"
 
 #: crates/ertangle-tui/src/help.rs
+msgid "切換到專案列上該編號的專案 (0 為全部)"
+msgstr "Switch to the project with that number on the project strip (0 is all projects)"
+
+#: crates/ertangle-tui/src/help.rs
 msgid "(多主機)循環篩選主機"
 msgstr "(Multi-host) Cycle the host filter"
 
@@ -5577,6 +5581,10 @@ msgid "預設(config)"
 msgstr "default (config)"
 
 #: crates/ertangle-tui/src/menu.rs
+msgid "按 0-9 切換到專案列上該編號的專案"
+msgstr "Press 0-9 to switch to the project with that number on the project strip"
+
+#: crates/ertangle-tui/src/menu.rs
 msgid "設定 (預設 model／effort／權限…)"
 msgstr "Settings (default model / effort / permission…)"
 
@@ -5711,6 +5719,10 @@ msgstr "Attach file / image… (@path, Tab to complete)"
 #: crates/ertangle-tui/src/menu.rs
 msgid "Shell 命令 (在 session 工作目錄執行)"
 msgstr "Shell command (run in the session working directory)"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "專案列沒有編號 {c} 的專案"
+msgstr "No project has number {c} on the project strip"
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "選單沒有 `{c}`(Backspace 返回、Esc 關閉)"

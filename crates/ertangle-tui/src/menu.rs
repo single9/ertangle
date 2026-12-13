@@ -23,6 +23,8 @@ pub(crate) enum Act {
     Handoff,
     /// Switch to input mode with pre-filled text.
     Prefill(Mode, &'static str),
+    /// A row that only documents keys handled elsewhere (the project digits).
+    Hint,
 }
 
 #[derive(Clone, Copy)]
@@ -46,6 +48,11 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
                 it('g', "git / worktree ▸", Act::Menu),
                 it('v', "view ▸", Act::Menu),
                 it('m', "message ▸", Act::Menu),
+                it(
+                    '#',
+                    ertangle_core::tr_noop!("按 0-9 切換到專案列上該編號的專案"),
+                    Act::Hint,
+                ),
                 it(
                     ',',
                     ertangle_core::tr_noop!("設定 (預設 model／effort／權限…)"),
@@ -287,6 +294,14 @@ pub(crate) fn handle_menu_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                 close(app);
             }
         }
+        KeyCode::Char(c @ '0'..='9') if app.menu_path.is_empty() => {
+            close(app);
+            if crate::strip::jump(app, c) {
+                writer.set_active(&app.active_host);
+            } else {
+                app.status = tr!("專案列沒有編號 {c} 的專案", c = c);
+            }
+        }
         KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
             let Some((_, items)) = menu_items(&app.menu_path) else {
                 close(app);
@@ -298,6 +313,7 @@ pub(crate) fn handle_menu_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
             };
             match item.act {
                 Act::Menu => app.menu_path.push(c),
+                Act::Hint => {}
                 Act::Cmd(cmd) => {
                     close(app);
                     execute_command(app, writer, cmd)?;

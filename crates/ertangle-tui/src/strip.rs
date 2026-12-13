@@ -75,6 +75,8 @@ pub(crate) struct Entry {
     pub(crate) name: String,
     pub(crate) counts: Counts,
     pub(crate) current: bool,
+    /// Digit key that jumps to this chip: `0` for all projects, `1`-`9` for the first nine.
+    pub(crate) key: Option<char>,
 }
 
 /// "All projects" followed by every project of the picker, in name order so chips stay put.
@@ -102,6 +104,7 @@ pub(crate) fn entries(app: &App) -> Vec<Entry> {
                 current: scope.as_deref() == Some(p.name.as_str()),
                 target: Target::Logical(p.name.clone()),
                 name: p.name,
+                key: None,
             })
             .collect()
     } else {
@@ -113,6 +116,7 @@ pub(crate) fn entries(app: &App) -> Vec<Entry> {
                 current: app.scope_here && key.root == app.home_project,
                 target: Target::Root(key.root),
                 name,
+                key: None,
             })
             .collect()
     };
@@ -125,13 +129,21 @@ pub(crate) fn entries(app: &App) -> Vec<Entry> {
         name: tr!("全部"),
         counts: Counts::default(),
         current: !projects.iter().any(|e| e.current),
+        key: None,
     };
-    std::iter::once(all).chain(projects).collect()
+    let mut entries: Vec<Entry> = std::iter::once(all).chain(projects).collect();
+    for (e, key) in entries.iter_mut().zip('0'..='9') {
+        e.key = Some(key);
+    }
+    entries
 }
 
-/// One chip as drawn: the name and its badges, padded so a filled chip reads as a pill.
+/// One chip as drawn: its digit key, the name and its badges, padded so a filled chip reads as a
+/// pill.
 fn chip_text(e: &Entry, cap: usize) -> String {
-    format!(" {}{} ", truncate_width(&e.name, cap), e.counts.badges())
+    let key = e.key.map(|k| format!("{k} ")).unwrap_or_default();
+    let name = truncate_width(&e.name, cap);
+    format!(" {key}{name}{} ", e.counts.badges())
 }
 
 /// Unfilled columns between two chips, so neighbouring pills do not run together.
@@ -292,5 +304,15 @@ pub(crate) fn cycle(app: &mut App, delta: isize) -> bool {
         return false;
     };
     switch(app, &next.target);
+    true
+}
+
+/// Switch to the chip whose digit key is `key`. Returns `false` when no chip has that key.
+pub(crate) fn jump(app: &mut App, key: char) -> bool {
+    let entries = entries(app);
+    let Some(entry) = entries.iter().find(|e| e.key == Some(key)) else {
+        return false;
+    };
+    switch(app, &entry.target);
     true
 }

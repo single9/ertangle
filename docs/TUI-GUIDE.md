@@ -33,7 +33,7 @@ With two or more projects, one line under the Header lists `全部` (all project
 | Chip filled with the accent colour | Current project scope |
 | `+N` | N projects do not fit; `+N ⏸` means one of them is waiting |
 
-Click a project to switch to it, or press `,` / `.` for the previous / next one (`p`, `P` and `H` work as usual). Click `+N` to open the picker. When space is tight, names are shortened first, then idle projects are hidden before those that need attention.
+The digit before each project is its key: press `Space 1`–`Space 9` to switch straight to that project and `Space 0` for `全部`; projects after the ninth have no number. You can also click a project, or press `,` / `.` for the previous / next one (`p`, `P` and `H` work as usual). Click `+N` to open the picker. When space is tight, names are shortened first, then idle projects are hidden before those that need attention.
 
 ---
 
@@ -141,6 +141,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `i` / `Enter` | Focus input box to send prompt (supports `@peer` and `#channel` routing) |
 | `j` / `k` or `↑` / `↓` | Select project headers, sessions (`Sessions`), and the ended fold (`Ended`) in the left sidebar; moving the cursor never changes the `Scope` filter; move line cursor in Diff; select task in Tasks view |
 | `,` / `.` | Switch to the previous / next project of the project strip |
+| `Space 0`–`Space 9` | Switch to the project with that number on the project strip (`0` is all projects) |
 | `p` (or click the strip's `+N`) | Open the wide mouse-enabled **Project Picker** overlay (All Projects + active-first, recency-sorted projects across all connected hosts with `@host` tags on remote entries, display-width-aligned styled rows, live/total counts, search filter, scrollbar, click to switch, wheel to scroll, `Ctrl-D` / `Delete` to remove inactive local projects into `[tui].hidden_projects`, click outside to close; `Ctrl-B` / `:project open` stay local-only). In multi-host Scope mode, selecting a logical project sets the `Scope` project across hosts. Launching without `--project` in an unknown directory prompts to confirm opening it or choosing another (with a warning for `$HOME` / system roots) |
 | `l` / `→` / `h` / `←` / `Space` | Expand (`l` / `→`) or collapse (`h` / `←`) project headers or the ended fold (`▸ Ended (N)`) in the sidebar (`Space` toggles) |
 | `w` | Jump to the next pending approval or question (`⏸N` badge) across all projects and connected hosts (auto-switches host and widens `here` scope to `all` if needed) |
