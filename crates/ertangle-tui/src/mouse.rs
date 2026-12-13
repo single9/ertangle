@@ -405,14 +405,11 @@ pub(crate) fn is_input_mode(mode: Mode) -> bool {
 
 /// Map mouse coordinates in the input box to a char index; `clamp` allows dragging outside the area.
 pub(crate) fn input_char_index(app: &App, column: u16, row: u16, clamp: bool) -> Option<usize> {
-    let area = app.input_area;
-    if area.width < 3 || area.height < 3 {
+    let text = crate::inputbox::text_area(app.input_area);
+    if text.width == 0 || text.height == 0 {
         return None;
     }
-    let x0 = area.x + 1;
-    let y0 = area.y + 1;
-    let w = area.width.saturating_sub(2);
-    let h = area.height.saturating_sub(2);
+    let (x0, y0, w, h) = (text.x, text.y, text.width, text.height);
     let inside = column >= x0 && column < x0 + w && row >= y0 && row < y0 + h;
     if !inside && !clamp {
         return None;

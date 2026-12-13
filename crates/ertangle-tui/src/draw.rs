@@ -36,7 +36,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
             f.area(),
         );
     }
-    app.input_inner_w = f.area().width.saturating_sub(2) as usize;
+    app.input_inner_w = crate::inputbox::text_width(f.area().width);
     let input_h = crate::inputbox::height_for(&app.input, f.area().width)
         .min(f.area().height.saturating_sub(10).max(3));
     let strip = crate::strip::entries(app);
@@ -3915,7 +3915,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
             0 => tr!(" prompt (@ 附檔 · Enter 送出 · Alt-Enter 排隊) "),
             n => tr!(" prompt (排隊 {n} 則 · Alt-Enter 再排) ", n = n),
         },
-        Mode::Spawn => spawn_title(app, usize::from(area.width.saturating_sub(2))),
+        Mode::Spawn => spawn_title(app, crate::inputbox::text_width(area.width)),
         Mode::Menu => tr!(" 選單 "),
         Mode::Pick => tr!(" 選擇 (Enter 確認 · Esc 取消) "),
         Mode::Message => tr!(" message → 選取的 session "),
@@ -3924,19 +3924,25 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         Mode::Jump => tr!(" 跳轉 session "),
         Mode::Search => tr!(" 搜尋 (Enter／↓ 下一個 · ↑ 上一個 · Esc 離開) "),
     };
-    let style = if nudging {
-        Style::default().fg(theme.warn)
+    // Nudges and input modes colour the separator and the prompt; plain Normal mode is quiet.
+    let state_color = if nudging {
+        Some(theme.warn)
     } else if app.mode == Mode::Normal {
-        Style::default()
+        None
     } else {
-        Style::default().fg(theme.accent)
+        Some(theme.accent)
     };
+    let style = match state_color {
+        Some(c) if !nudging => Style::default().fg(c),
+        _ => Style::default(),
+    };
+    let text_area = crate::inputbox::text_area(area);
 
     // Soft-wrap layout; when exceeding MAX_ROWS, show only the window around the cursor.
-    let inner_w = area.width.saturating_sub(2) as usize;
+    let inner_w = usize::from(text_area.width);
     let rows = crate::inputbox::rows(&app.input, inner_w);
     let (cur_row, cursor_col) = crate::inputbox::cursor_pos(&app.input, &rows, app.input_cursor);
-    let visible_rows = (area.height.saturating_sub(2) as usize).max(1);
+    let visible_rows = usize::from(text_area.height).max(1);
     let first = (cur_row + 1)
         .saturating_sub(visible_rows)
         .min(rows.len().saturating_sub(visible_rows));
@@ -3948,43 +3954,84 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         .map(|r| crate::inputbox::row_line(&app.input, *r, sel))
         .collect();
 
-    // In `Normal` mode when there is no typing cursor, show a one-line hint so the user doesn't think the app is unresponsive.
-    if app.input.is_empty() && app.mode == Mode::Normal {
-        let (hint, color) = if nudging {
-            (tr!("請先按 {keys} 才能輸入文字", keys = keys), theme.warn)
-        } else {
-            (
+    // The mode hint is the placeholder of an empty input, and sits on the separator once there
+    // is text, so it stays visible while typing.
+    let hint = title.trim().to_string();
+    let mut separator_hint = None;
+    if app.input.is_empty() {
+        let (placeholder, color) = match app.mode {
+            Mode::Normal if nudging => (tr!("請先按 {keys} 才能輸入文字", keys = keys), theme.warn),
+            Mode::Normal => (
                 tr!("按 {keys} 開始輸入，? 看說明", keys = keys),
                 theme.muted,
-            )
+            ),
+            _ => (hint, theme.muted),
         };
-        visible = vec![Line::styled(hint, Style::default().fg(color))];
+        visible = vec![Line::styled(placeholder, Style::default().fg(color))];
+    } else if app.mode != Mode::Normal {
+        separator_hint = Some(hint);
     }
 
-    let border = if nudging {
-        Style::default().fg(theme.warn)
-    } else {
-        Style::default()
+    draw_input_separator(f, area, app, state_color, separator_hint);
+    let prompt_area = Rect {
+        x: area.x,
+        width: area.width.min(crate::inputbox::PROMPT_W),
+        ..text_area
     };
-    let para = Paragraph::new(visible).style(style).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_style(border)
-            .title(title),
+    let prompt_color = state_color.unwrap_or(theme.muted);
+    f.render_widget(
+        Paragraph::new(Line::styled(
+            " › ",
+            Style::default()
+                .fg(prompt_color)
+                .add_modifier(Modifier::BOLD),
+        )),
+        prompt_area,
     );
-    f.render_widget(para, area);
+    f.render_widget(Paragraph::new(visible).style(style), text_area);
 
-    // Place the terminal cursor inside the input box so IME preedit anchors here.
+    // Place the terminal cursor at the text so IME preedit anchors here.
     // `Normal` mode has no cursor; pair with hint text so the user knows to press i or Enter first.
-    if app.mode != Mode::Normal && area.width > 2 && area.height > 2 {
-        let x = area
+    if app.mode != Mode::Normal && text_area.width > 0 && text_area.height > 0 {
+        let x = text_area
             .x
-            .saturating_add(1)
             .saturating_add(cursor_col as u16)
-            .min(area.x + area.width.saturating_sub(2));
-        let y = area.y + 1 + (cur_row - first) as u16;
+            .min(text_area.right().saturating_sub(1));
+        let y = text_area.y + (cur_row - first) as u16;
         f.set_cursor_position((x, y));
     }
+}
+
+/// The line above the input: plain border colour, or the state colour with the mode hint.
+fn draw_input_separator(
+    f: &mut TuiFrame,
+    area: Rect,
+    app: &App,
+    state_color: Option<Color>,
+    hint: Option<String>,
+) {
+    if area.height == 0 {
+        return;
+    }
+    let color = state_color.unwrap_or(app.theme.border);
+    let width = usize::from(area.width);
+    let mut spans = Vec::new();
+    let mut used = 0usize;
+    if let Some(hint) = hint.filter(|_| width > 6) {
+        let hint = truncate_width(&hint, width.saturating_sub(4));
+        push_span(&mut spans, &mut used, "─ ", Style::default().fg(color));
+        push_span(
+            &mut spans,
+            &mut used,
+            hint,
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        );
+        push_span(&mut spans, &mut used, " ", Style::default());
+    }
+    let rest = "─".repeat(width.saturating_sub(used));
+    push_span(&mut spans, &mut used, rest, Style::default().fg(color));
+    let line = Rect { height: 1, ..area };
+    f.render_widget(Paragraph::new(Line::from(spans)), line);
 }
 
 pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {

@@ -180,9 +180,26 @@ pub(crate) fn selected_text(text: &str, sel: Option<(usize, usize)>) -> String {
     text.chars().skip(lo).take(hi.saturating_sub(lo)).collect()
 }
 
-/// Required height of the input box (including borders).
+/// Columns before the text: a space, the `›` prompt and a space.
+pub(crate) const PROMPT_W: u16 = 3;
+
+/// Width available to the text of an input area `outer_width` columns wide.
+pub(crate) fn text_width(outer_width: u16) -> usize {
+    usize::from(outer_width.saturating_sub(PROMPT_W))
+}
+
+/// Where the text goes inside the input area: below the separator line, after the prompt.
+pub(crate) fn text_area(area: ratatui::layout::Rect) -> ratatui::layout::Rect {
+    ratatui::layout::Rect {
+        x: area.x.saturating_add(PROMPT_W),
+        y: area.y.saturating_add(1),
+        width: area.width.saturating_sub(PROMPT_W),
+        height: area.height.saturating_sub(1),
+    }
+}
+
+/// Required height of the input area: the separator line plus the text rows.
 pub(crate) fn height_for(text: &str, outer_width: u16) -> u16 {
-    let inner = (outer_width as usize).saturating_sub(2);
-    let n = rows(text, inner).len().clamp(1, MAX_ROWS);
-    n as u16 + 2
+    let n = rows(text, text_width(outer_width)).len().clamp(1, MAX_ROWS);
+    n as u16 + 1
 }

@@ -427,8 +427,9 @@ fn input_cursor_is_placed_inside_the_box() {
     let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
     term.draw(|f| draw(f, &mut app)).unwrap();
     let pos = term.get_cursor_position().unwrap();
-    // Input box is on the second-to-last row; inner origin is (1, 37), and cursor should land after the 2 CJK chars.
-    assert_eq!((pos.x, pos.y), (5, 37));
+    // The input text is on the second-to-last row, after the separator above it and the ` › `
+    // prompt: origin (3, 38), and the cursor lands after the 2 CJK chars.
+    assert_eq!((pos.x, pos.y), (7, 38));
 }
 
 #[test]
@@ -2050,14 +2051,24 @@ fn click_and_drag_in_input_box_selects_text() {
     app.input = "hello world".into();
     app.input_cursor = 11;
     let _ = render_size(&mut app, 120, 40);
-    let area = app.input_area;
+    let area = crate::inputbox::text_area(app.input_area);
     let (mut w, _peer) = pair_writer();
 
-    // Click at the start of the input box: move cursor there and start selection.
+    // A click on the prompt column is outside the text: nothing is selected.
+    let on_prompt = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: area.x - 1,
+        row: area.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    handle_mouse(&mut app, &mut w, on_prompt).unwrap();
+    assert_eq!(app.input_cursor, 11);
+
+    // Click at the start of the text: move cursor there and start selection.
     let down = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
-        column: area.x + 1,
-        row: area.y + 1,
+        column: area.x,
+        row: area.y,
         modifiers: KeyModifiers::NONE,
     };
     handle_mouse(&mut app, &mut w, down).unwrap();
@@ -2073,7 +2084,7 @@ fn click_and_drag_in_input_box_selects_text() {
         &mut app,
         &mut w,
         MouseEvent {
-            column: area.x + 5,
+            column: area.x + 4,
             ..drag
         },
     )
@@ -13212,4 +13223,48 @@ fn a_pairing_saved_by_our_daemon_adds_the_host_with_or_without_an_address() {
         app.host_requests.as_slice(),
         [crate::host_panel::HostRequest::Add { name, .. }] if name == "box"
     ));
+}
+
+#[test]
+fn input_is_a_separator_and_a_prompt_coloured_by_state() {
+    let mut app = sample_app(&[]);
+    app.home_project = "/work/alpha".into();
+    // Wide characters leave a blank continuation cell in `row_text`.
+    let squash = |row: String| row.split_whitespace().collect::<String>();
+    let cell =
+        |term: &Terminal<TestBackend>, x: u16, y: u16| term.backend().buffer()[(x, y)].clone();
+
+    // Normal mode: a plain separator in the border colour, the prompt and the placeholder.
+    let (term, _) = render_size(&mut app, 100, 24);
+    let area = app.input_area;
+    assert_eq!(area.height, 2, "separator plus one text row");
+    let sep = row_text(&term, area.y);
+    assert!(sep.chars().all(|c| c == '─'), "{sep}");
+    assert_eq!(cell(&term, 0, area.y).fg, app.theme.border);
+    let text = row_text(&term, area.y + 1);
+    assert!(text.starts_with(" › "), "{text}");
+    assert!(squash(text.clone()).starts_with("›按"), "{text}");
+    assert!(!text.contains('│'), "no box edges: {text}");
+
+    // A nudge colours the separator and the prompt with the warning colour.
+    app.input_nudge = Some(std::time::Instant::now());
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert_eq!(cell(&term, 0, area.y).fg, app.theme.warn);
+    assert_eq!(cell(&term, 1, area.y + 1).fg, app.theme.warn);
+    let nudge = row_text(&term, area.y + 1);
+    assert!(squash(nudge.clone()).contains("請先按"), "{nudge}");
+    app.input_nudge = None;
+
+    // An input mode: accent colour; the mode hint is the placeholder of an empty input...
+    app.mode = Mode::Command;
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert_eq!(cell(&term, 0, area.y).fg, app.theme.accent);
+    assert_eq!(cell(&term, 1, area.y + 1).fg, app.theme.accent);
+    assert!(squash(row_text(&term, area.y + 1)).contains("命令(Tab自動完成)"));
+    // ...and moves onto the separator once there is text.
+    app.input = "help".into();
+    app.input_cursor = 4;
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert!(squash(row_text(&term, area.y)).starts_with("─命令(Tab自動完成)─"));
+    assert!(row_text(&term, area.y + 1).starts_with(" › help"));
 }
