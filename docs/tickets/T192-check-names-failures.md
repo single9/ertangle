@@ -1,6 +1,6 @@
 # T192: `ertangle check` always names the failing tests
 
-Status: ready-for-agent
+Status: done
 
 Priority: P1 / Scope: cli check / Depends on: -
 

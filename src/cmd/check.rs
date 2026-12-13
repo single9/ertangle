@@ -2,8 +2,9 @@ use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, ExitStatus, Output};
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -165,11 +166,28 @@ pub(crate) fn dehydrate_cargo_json(jsonl: &str, workspace_root: &Path) -> (usize
     (lines.len(), lines)
 }
 
+/// Most failing tests listed per run; the rest are only counted.
+const MAX_FAILED_TESTS: usize = 20;
+/// Most message lines shown per failing test.
+const MAX_FAILURE_LINES: usize = 6;
+/// Longest message line shown, in characters (`assert_eq!` can dump whole structures).
+const MAX_FAILURE_LINE_CHARS: usize = 300;
+
+struct TestFailure {
+    name: String,
+    message: Vec<String>,
+}
+
+/// Returns the passed and failed counts of `cargo test` output, and a bounded report naming
+/// every failing test with the start of its message. `output` must have stdout and stderr in
+/// the order they were written, so that cargo's `Running` line precedes each binary's results.
 pub(crate) fn dehydrate_cargo_test_output(output: &str) -> (usize, usize, Vec<String>) {
     let mut passed = 0;
     let mut failed = 0;
-    let mut keep = Vec::new();
-    let mut in_failure = false;
+    let mut target = String::new();
+    let mut failures: Vec<TestFailure> = Vec::new();
+    // Index of the failure whose captured output is being read.
+    let mut block = None;
     for line in output.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with("test result:") {
@@ -185,28 +203,101 @@ pub(crate) fn dehydrate_cargo_test_output(output: &str) -> (usize, usize, Vec<St
                     }
                 }
             }
-            continue;
-        }
-        if trimmed.starts_with("---- ") && trimmed.ends_with(" stdout ----") {
-            in_failure = true;
-        }
-        if trimmed == "failures:" || trimmed.starts_with("failures:") {
-            in_failure = true;
-        }
-        if trimmed.starts_with("Compiling ")
-            || trimmed.starts_with("Finished ")
-            || trimmed.starts_with("Running unittests ")
+            block = None;
+        } else if let Some(name) = trimmed
+            .strip_prefix("---- ")
+            .and_then(|rest| rest.strip_suffix(" stdout ----"))
         {
-            continue;
-        }
-        if trimmed.starts_with("test ") && trimmed.ends_with(" ... ok") {
-            continue;
-        }
-        if in_failure && !trimmed.is_empty() {
-            keep.push(trimmed.to_owned());
+            block = Some(failure_index(&mut failures, &target, name));
+        } else if trimmed == "failures:" {
+            block = None;
+        } else if let Some(failure) = block.and_then(|i| failures.get_mut(i)) {
+            if !trimmed.is_empty() && !trimmed.starts_with("note: run with `RUST_BACKTRACE") {
+                failure.message.push(line.trim_end().to_owned());
+            }
+        } else if let Some(binary) = test_binary(trimmed) {
+            target = binary;
+        } else if let Some(name) = trimmed
+            .strip_prefix("test ")
+            .and_then(|rest| rest.strip_suffix(" ... FAILED"))
+        {
+            let name = name.strip_suffix(" - should panic").unwrap_or(name);
+            failure_index(&mut failures, &target, name);
         }
     }
-    (passed, failed, keep)
+    (passed, failed, render_failures(&failures))
+}
+
+/// The crate or test binary named by the line cargo prints before running it.
+fn test_binary(line: &str) -> Option<String> {
+    if let Some(name) = line.strip_prefix("Doc-tests ") {
+        return Some(name.to_owned());
+    }
+    let path = line.strip_prefix("Running ")?.strip_suffix(')')?;
+    let (_, path) = path.rsplit_once('(')?;
+    let file = path.rsplit(['/', '\\']).next()?;
+    Some(
+        file.rsplit_once('-')
+            .map_or(file, |(name, _)| name)
+            .to_owned(),
+    )
+}
+
+/// Finds the failure of `test` in `target`, adding it if new.
+fn failure_index(failures: &mut Vec<TestFailure>, target: &str, test: &str) -> usize {
+    let name = if target.is_empty() {
+        test.to_owned()
+    } else {
+        format!("{target}::{test}")
+    };
+    if let Some(i) = failures.iter().position(|f| f.name == name) {
+        return i;
+    }
+    failures.push(TestFailure {
+        name,
+        message: Vec::new(),
+    });
+    failures.len().saturating_sub(1)
+}
+
+fn render_failures(failures: &[TestFailure]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for failure in failures.iter().take(MAX_FAILED_TESTS) {
+        lines.push(format!("FAILED {}", failure.name));
+        // Skip what the test printed before it failed, when the failure itself is recognizable.
+        let start = failure
+            .message
+            .iter()
+            .position(|l| l.starts_with("Error: ") || l.contains("panicked at "))
+            .unwrap_or(0);
+        let message = failure.message.get(start..).unwrap_or_default();
+        for line in message.iter().take(MAX_FAILURE_LINES) {
+            let mut short: String = line.chars().take(MAX_FAILURE_LINE_CHARS).collect();
+            if short.len() < line.len() {
+                short.push('…');
+            }
+            lines.push(format!("  {short}"));
+        }
+        let omitted = message.len().saturating_sub(MAX_FAILURE_LINES);
+        if omitted > 0 {
+            lines.push(format!("  ({omitted} more lines)"));
+        }
+    }
+    let omitted = failures.len().saturating_sub(MAX_FAILED_TESTS);
+    if omitted > 0 {
+        lines.push(format!("({omitted} more failing tests omitted)"));
+    }
+    lines
+}
+
+/// Cargo's own `error:` lines, for a test run that failed without naming a test (a crash).
+fn cargo_error_lines(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("error") || line.starts_with("process didn't exit"))
+        .map(str::to_owned)
+        .collect()
 }
 
 pub(crate) fn dehydrate_node_output(raw: &str, workspace_root: &Path) -> Vec<String> {
@@ -658,6 +749,8 @@ struct Report {
 fn run_stack(stack: ProjectStack, dir: &Path, quick: bool, max_lines: usize) -> Result<Report> {
     let start = Instant::now();
     let mut outputs = Vec::new();
+    // Reported first and exempt from `max_lines`; bounded on their own.
+    let mut failures = Vec::new();
     let mut summary = Vec::new();
     let mut success = true;
     match stack {
@@ -681,11 +774,14 @@ fn run_stack(stack: ProjectStack, dir: &Path, quick: bool, max_lines: usize) -> 
             outputs.extend(messages);
             success &= clippy.status.success();
             if !quick {
-                let test = execute(dir, "cargo", &["test", "--no-fail-fast"])?;
-                let (passed, failed, messages) = dehydrate_cargo_test_output(&combined(&test));
+                let (status, log) = execute_merged(dir, "cargo", &["test", "--no-fail-fast"])?;
+                let (passed, failed, messages) = dehydrate_cargo_test_output(&log);
                 summary.push(format!("test ({passed} passed, {failed} failed)"));
-                outputs.extend(messages);
-                success &= test.status.success();
+                if !status.success() && messages.is_empty() {
+                    outputs.extend(cargo_error_lines(&log));
+                }
+                failures = messages;
+                success &= status.success();
             }
         }
         ProjectStack::Node => {
@@ -830,7 +926,9 @@ fn run_stack(stack: ProjectStack, dir: &Path, quick: bool, max_lines: usize) -> 
             start.elapsed().as_secs_f32()
         ));
     }
-    let (lines, omitted) = truncate_lines(&outputs, max_lines);
+    let (rest, omitted) = truncate_lines(&outputs, max_lines);
+    let mut lines = failures;
+    lines.extend(rest);
     let mut summary = summary.join(", ");
     if omitted > 0 {
         summary.push_str(&format!("; {omitted} lines omitted"));
@@ -853,6 +951,28 @@ fn execute_with_env(
     args: &[&str],
     envs: &[(&str, &str)],
 ) -> Result<Output> {
+    command(dir, program, args, envs)
+        .output()
+        .with_context(|| format!("failed to execute {program}"))
+}
+
+/// Like [`execute`], with stdout and stderr sharing one pipe to keep their relative order.
+fn execute_merged(dir: &Path, program: &str, args: &[&str]) -> Result<(ExitStatus, String)> {
+    let (mut reader, writer) = std::io::pipe()?;
+    let mut cmd = command(dir, program, args, &[]);
+    cmd.stdout(writer.try_clone()?).stderr(writer);
+    let mut child = cmd
+        .spawn()
+        .with_context(|| format!("failed to execute {program}"))?;
+    // The command still holds the write ends; reading would never see the end.
+    drop(cmd);
+    let mut log = Vec::new();
+    reader.read_to_end(&mut log)?;
+    let status = child.wait()?;
+    Ok((status, String::from_utf8_lossy(&log).into_owned()))
+}
+
+fn command(dir: &Path, program: &str, args: &[&str], envs: &[(&str, &str)]) -> Command {
     let mut cmd = Command::new(program);
     cmd.args(args)
         .current_dir(dir)
@@ -864,8 +984,7 @@ fn execute_with_env(
     for (k, v) in envs {
         cmd.env(k, v);
     }
-    cmd.output()
-        .with_context(|| format!("failed to execute {program}"))
+    cmd
 }
 
 fn combined(output: &Output) -> String {
@@ -948,12 +1067,115 @@ mod tests {
     }
 
     #[test]
-    fn dehydrates_cargo_test_failures() {
-        let raw = "test ok_case ... ok\ntest result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n---- broken stdout ----\npanicked at src/lib.rs:2\nfailures:\nbroken\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out";
+    fn names_a_failure_reported_as_an_error_line() {
+        let raw = r#"     Running unittests src/lib.rs (target/debug/deps/ertangle_daemon-0a1b2c)
+
+running 2 tests
+test xhost_link::tests::a_waiting_request ... FAILED
+
+failures:
+
+---- xhost_link::tests::a_waiting_request stdout ----
+some log line
+Error: "timed_out"
+
+
+failures:
+    xhost_link::tests::a_waiting_request
+
+test result: FAILED. 600 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+
+error: test failed, to rerun pass `-p ertangle-daemon --lib`
+     Running unittests src/lib.rs (target/debug/deps/ertangle_tui-0a1b2c)
+noise from a later binary
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"#;
         let (passed, failed, lines) = dehydrate_cargo_test_output(raw);
-        assert_eq!((passed, failed), (4, 1));
-        assert!(lines.iter().any(|line| line.contains("panicked")));
-        assert!(!lines.iter().any(|line| line.contains("ok_case")));
+        assert_eq!((passed, failed), (603, 1));
+        assert_eq!(
+            lines,
+            vec![
+                "FAILED ertangle_daemon::xhost_link::tests::a_waiting_request",
+                "  Error: \"timed_out\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn names_failures_across_crates() {
+        let raw = r"     Running unittests src/lib.rs (target/debug/deps/alpha-11)
+test a::one ... FAILED
+
+failures:
+
+---- a::one stdout ----
+
+thread 'a::one' (7) panicked at src/a.rs:3:5:
+assertion `left == right` failed
+  left: 1
+ right: 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+failures:
+    a::one
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+     Running tests/it.rs (target/debug/deps/it-22.exe)
+test two - should panic ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+   Doc-tests beta
+test src/lib.rs - f (line 3) ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out";
+        let (_, failed, lines) = dehydrate_cargo_test_output(raw);
+        assert_eq!(failed, 3);
+        assert_eq!(
+            lines,
+            vec![
+                "FAILED alpha::a::one",
+                "  thread 'a::one' (7) panicked at src/a.rs:3:5:",
+                "  assertion `left == right` failed",
+                "    left: 1",
+                "   right: 2",
+                "FAILED it::two",
+                "FAILED beta::src/lib.rs - f (line 3)",
+            ]
+        );
+    }
+
+    #[test]
+    fn bounds_failing_tests_and_their_messages() {
+        let mut raw = String::from("---- t0 stdout ----\n");
+        raw.push_str(&"x".repeat(MAX_FAILURE_LINE_CHARS + 1));
+        raw.push_str(&"\nmore".repeat(MAX_FAILURE_LINES + 1));
+        for i in 1..MAX_FAILED_TESTS + 3 {
+            raw.push_str(&format!("\n---- t{i} stdout ----\nboom"));
+        }
+        let (_, _, lines) = dehydrate_cargo_test_output(&raw);
+        assert!(lines.iter().any(|l| l.ends_with("x…")));
+        assert!(lines.contains(&"  (2 more lines)".to_owned()));
+        assert!(!lines.contains(&format!("FAILED t{MAX_FAILED_TESTS}")));
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("(3 more failing tests omitted)")
+        );
+    }
+
+    #[test]
+    fn keeps_cargo_errors_of_a_run_that_names_no_test() {
+        let raw = "running 1 test\nerror: test failed, to rerun pass `--lib`\nok";
+        assert!(dehydrate_cargo_test_output(raw).2.is_empty());
+        assert_eq!(
+            cargo_error_lines(raw),
+            vec!["error: test failed, to rerun pass `--lib`"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn merged_execution_keeps_stream_order() -> Result<()> {
+        let script = "echo a; echo b >&2; echo c; exit 3";
+        let (status, log) = execute_merged(Path::new("."), "sh", &["-c", script])?;
+        assert_eq!((status.code(), log.as_str()), (Some(3), "a\nb\nc\n"));
+        Ok(())
     }
 
     #[test]
