@@ -93,10 +93,17 @@ fn captured_traffic_holds_neither_the_token_nor_request_text() {
     send_ok(&p);
     let bytes = seen.lock().unwrap().clone();
     assert!(bytes.starts_with(b"ERTNOISE"));
-    for secret in [PEER_TOKEN, "bus_relay", "hello", "relay_ack", "\"op\""] {
+    // Named rather than printed: a failure message must not carry the token itself.
+    for (what, secret) in [
+        ("token", PEER_TOKEN),
+        ("request kind", "bus_relay"),
+        ("message text", "hello"),
+        ("reply kind", "relay_ack"),
+        ("field name", "\"op\""),
+    ] {
         assert!(
             !bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
-            "{secret} visible on the wire"
+            "{what} visible on the wire"
         );
     }
 }
