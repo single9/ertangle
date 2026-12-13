@@ -36,7 +36,7 @@ fn send_ok(p: &XHostPair) {
 
 #[test]
 fn ik_carries_messages_spawn_fetch_and_binary_bundles() {
-    append_fake_agent_to_path("opencode");
+    put_fake_agent_first_on_path("opencode");
     let env = setup_xhost_spawn_env();
     send_ok(&env.p);
 

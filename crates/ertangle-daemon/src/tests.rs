@@ -10994,11 +10994,11 @@ fn start_cross_spawn(env: &XferEnv, perm: Option<PermissionPolicy>) -> crate::Cl
     rx
 }
 
-/// Makes `prog` resolvable on `PATH` by appending a directory holding a stub that exits
-/// at once. Appended, not prepended, so a real install still wins locally; tests that need
-/// a launchable agent then pass on machines without it (CI).
+/// Makes `prog` resolve to a stub that exits at once, by putting its directory first on
+/// `PATH`. First, so a real install on this machine is never launched (it would be handed
+/// the test's prompt and spend quota); every machine then behaves like CI, which has none.
 #[cfg(unix)]
-fn append_fake_agent_to_path(prog: &str) {
+fn put_fake_agent_first_on_path(prog: &str) {
     use std::os::unix::fs::PermissionsExt;
     let mut env = EnvGuard::lock();
     let dir = std::env::temp_dir().join("ertangle-fake-agents");
@@ -11014,15 +11014,16 @@ fn append_fake_agent_to_path(prog: &str) {
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    if !dirs.contains(&dir) {
-        dirs.push(dir);
+    if dirs.first() != Some(&dir) {
+        dirs.retain(|d| d != &dir);
+        dirs.insert(0, dir);
         env.set("PATH", std::env::join_paths(dirs).unwrap());
     }
     env.persist();
 }
 
 #[cfg(not(unix))]
-fn append_fake_agent_to_path(_prog: &str) {}
+fn put_fake_agent_first_on_path(_prog: &str) {}
 
 fn dummy_spawn_req(
     project: Option<String>,
@@ -11295,7 +11296,7 @@ fn spawn_to(env: &XferEnv, project: &str) -> crate::ClientRx {
 #[test]
 fn xhost_spawn_resolves_by_name_and_host_only() {
     // The receiver really starts the default agent; CI has none installed.
-    append_fake_agent_to_path("opencode");
+    put_fake_agent_first_on_path("opencode");
     let (env, paths) = setup_named_xhost_env(&["ertangle"]);
     let expected_root = paths[0].to_string_lossy().to_string();
 
@@ -11339,7 +11340,7 @@ fn xhost_spawn_resolves_by_name_and_host_only() {
 
 #[test]
 fn xhost_spawn_asks_user_between_ambiguous_names_and_points_to_scratch_otherwise() {
-    append_fake_agent_to_path("opencode");
+    put_fake_agent_first_on_path("opencode");
     let (env, paths) = setup_named_xhost_env(&["svc", "svc"]);
     let p0 = paths[0].to_string_lossy().to_string();
     let p1 = paths[1].to_string_lossy().to_string();
@@ -11390,7 +11391,7 @@ fn xhost_spawn_asks_user_between_ambiguous_names_and_points_to_scratch_otherwise
 
 #[test]
 fn xhost_spawn_similar_names_ask_user_and_deny_or_timeout_reject() {
-    append_fake_agent_to_path("opencode");
+    put_fake_agent_first_on_path("opencode");
     let (env, paths) = setup_named_xhost_env(&["svc-server", "svc-client"]);
     let p0 = paths[0].to_string_lossy().to_string();
 
@@ -12712,8 +12713,8 @@ fn notices(shared: &Arc<Shared>, prefix: &str) -> Vec<ertangle_core::BusMessage>
 #[test]
 fn deferred_spawn_waits_then_fires_once_and_notifies_creator() {
     // The deferred spawn really starts a worker; CI has no agent installed.
-    append_fake_agent_to_path("opencode");
-    append_fake_agent_to_path("claude");
+    put_fake_agent_first_on_path("opencode");
+    put_fake_agent_first_on_path("claude");
     let shared = test_shared();
     deferred_fixture(&shared, "");
     shared.emit(claude_quota(80.0));
@@ -13084,7 +13085,7 @@ fn sender_call(env: &XferEnv, request: Request) -> Frame {
 
 #[test]
 fn xhost_host_only_spawn_targets_the_senders_project_name() {
-    append_fake_agent_to_path("opencode");
+    put_fake_agent_first_on_path("opencode");
     let (env, paths) = setup_named_xhost_env(&["api", "web"]);
     // A subdirectory still names its project.
     let sub = named_sender_dir("web").join("src");
@@ -13098,7 +13099,7 @@ fn xhost_host_only_spawn_targets_the_senders_project_name() {
 
 #[test]
 fn xhost_kill_ends_a_remote_spawned_session_from_the_origin() {
-    append_fake_agent_to_path("opencode");
+    put_fake_agent_first_on_path("opencode");
     let (env, _paths) = setup_named_xhost_env(&["ertangle"]);
     let frame = sender_call(
         &env,
@@ -13278,7 +13279,7 @@ fn kill_spawned_is_limited_to_the_callers_descendants() {
 
 #[test]
 fn kill_spawned_forwards_to_the_host_running_the_callers_worker() {
-    append_fake_agent_to_path("opencode");
+    put_fake_agent_first_on_path("opencode");
     let (env, _paths) = setup_named_xhost_env(&["ertangle"]);
     let ctl = MockCtl::default();
     for sid in ["ses_boss", "ses_other"] {
@@ -13640,7 +13641,7 @@ fn spawn_frame(rx: &crate::ClientRx) -> Frame {
 
 #[test]
 fn a_similar_project_name_is_asked_about_not_assumed() {
-    append_fake_agent_to_path("opencode");
+    put_fake_agent_first_on_path("opencode");
     let (env, paths) = setup_named_xhost_env(&["wanted-main"]);
     let dir = named_sender_dir("wanted");
 
@@ -13664,7 +13665,7 @@ fn a_similar_project_name_is_asked_about_not_assumed() {
 
 /// A daemon with scratch sessions enabled under a temporary state directory.
 fn scratch_shared(edit: impl FnOnce(&mut crate::config::CrossHostCfg)) -> (Arc<Shared>, PathBuf) {
-    append_fake_agent_to_path("opencode");
+    put_fake_agent_first_on_path("opencode");
     let sh = test_shared();
     let state = ertangle_test_support::temp_dir("ertangle-scratch-state");
     let mut cfg = Config::default();
@@ -13802,7 +13803,7 @@ fn scratch_limits_refuse_new_sessions() {
 
 #[test]
 fn a_remote_scratch_spawn_runs_without_a_prompt_and_tells_the_tui() {
-    append_fake_agent_to_path("opencode");
+    put_fake_agent_first_on_path("opencode");
     let env = setup_xhost_spawn_env();
     let state = ertangle_test_support::temp_dir("ertangle-scratch-remote");
     env.p.receiver.init_scratch(&state);
@@ -14120,7 +14121,7 @@ fn relay_report(sender: &Arc<Shared>, peer: Option<&str>, to: &str, id: &str) ->
 
 #[test]
 fn a_cross_host_scratch_worker_can_report_back_to_its_spawner() {
-    append_fake_agent_to_path("opencode");
+    put_fake_agent_first_on_path("opencode");
     let env = setup_xhost_spawn_env();
     let state = ertangle_test_support::temp_dir("ertangle-report-back");
     env.p.receiver.init_scratch(&state);
@@ -14220,7 +14221,7 @@ fn a_cross_host_scratch_worker_can_report_back_to_its_spawner() {
 
 #[test]
 fn a_spawner_can_message_its_workers_on_another_host() {
-    append_fake_agent_to_path("opencode");
+    put_fake_agent_first_on_path("opencode");
     let env = setup_xhost_spawn_env();
     let state = ertangle_test_support::temp_dir("ertangle-message-worker");
     env.p.receiver.init_scratch(&state);
