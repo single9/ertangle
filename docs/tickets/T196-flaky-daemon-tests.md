@@ -1,6 +1,6 @@
 # T196: Intermittent failures in three groups of daemon unit tests
 
-Status: ready-for-agent
+Status: done
 
 Priority: P1 / Scope: daemon tests (and the code under test if it is at fault) / Depends on: -
 
@@ -19,3 +19,8 @@ In 40 full runs of the `ertangle-daemon` unit tests (two at a time) on 2026-12-1
 - Scratch tests: check for shared directories, the shared scratch limit / counters, and time-based expiry racing the assertions.
 - Evidence: 40 consecutive full `cargo test -p ertangle-daemon --lib` runs, two at a time, with no failure in these tests.
 - Write the rule down in `docs/agents/rust-conventions.md` (tests must not use sleeps to decide ordering; environment changes only through the guard).
+
+## Resolution
+
+- `mcp_peers_*` / `paths_are_under_expected_dirs`: the MCP client read the developer's real `remote.token` and sent `Hello` first, while the one-line fake server answered and closed, so the request sometimes hit a closed socket. The panic left `ERTANGLE_SOCKET` pointing at the test socket, which failed the second test. Both now take injected values.
+- Scratch tests: a killed agent's adapter could still deliver a queued `Idle` / `Busy` status, reviving the stopped session (a daemon bug, fixed in `ingest`).

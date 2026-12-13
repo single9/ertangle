@@ -1294,7 +1294,12 @@ pub fn call_tool(session: &str, name: &str, args: &Value) -> Result<Value> {
     call_tool_with(session, name, args, roundtrip)
 }
 
-fn call_tool_with<F>(session: &str, name: &str, args: &Value, mut roundtrip: F) -> Result<Value>
+pub(crate) fn call_tool_with<F>(
+    session: &str,
+    name: &str,
+    args: &Value,
+    mut roundtrip: F,
+) -> Result<Value>
 where
     F: FnMut(&Request) -> Result<Frame>,
 {

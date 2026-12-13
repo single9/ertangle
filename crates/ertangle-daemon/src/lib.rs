@@ -468,6 +468,21 @@ impl Inner {
     pub(crate) fn is_dormant(&self, s: &Session) -> bool {
         s.status == SessionStatus::Sleeping && !self.sessions.contains_key(&s.id)
     }
+
+    /// Whether `event` is a live status for a session that was already stopped: the adapter
+    /// thread of a killed agent can still deliver one, which would bring the session back.
+    fn is_late_status(&self, event: &Event) -> bool {
+        let Event::SessionStatus { session, status } = event else {
+            return false;
+        };
+        status.is_live()
+            && !self.sessions.contains_key(session)
+            && self
+                .state
+                .sessions
+                .get(session)
+                .is_some_and(|s| !s.status.is_live())
+    }
 }
 
 pub(crate) struct WebServerState {
@@ -1065,7 +1080,14 @@ impl Shared {
             Event::QuotaUpdated { .. } | Event::SessionLimited { .. }
         )
         .then(|| event.clone());
-        self.emit(event);
+        {
+            let mut inner = lock(&self.inner);
+            // Checked under the lock that emits, so a kill cannot slip in between.
+            if inner.is_late_status(&event) {
+                return;
+            }
+            self.emit_locked(&mut inner, event);
+        }
         if is_cost {
             self.check_budget(sid);
         }

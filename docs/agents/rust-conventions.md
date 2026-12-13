@@ -40,6 +40,8 @@
 - 單元測試放在同一檔案的 `#[cfg(test)] mod tests`；跨 crate 行為放 `tests/` 整合測試。
 - 測試中的 `unwrap()` / `expect()` 是可接受的，但要用有意義的訊息，例如 `.expect("無效 JSON 應被拒絕")`。
 - 每個錯誤路徑至少一個測試：空值、格式錯誤、I/O 失敗、鎖中毒、權限不足。
+- 測試不得用 `sleep` 決定事件的先後順序；等待明確的訊號 (channel、狀態)，需要時間條件時把時間或 TTL 注入。
+- 測試只能透過單一 guard 修改行程的環境變數 (同一把鎖，drop 時還原；`ertangle-daemon` 為 `tests.rs` 的 `EnvGuard`)，只有整個測試行程共用的 fixture 可保留變更。只需要由環境推導出路徑或 token 的測試，改為注入該值，不要修改或讀取環境。
 - 提交前執行 `make pre-commit` 與受影響 crate 的 `cargo test -p <crate>`；兩者都要成功。
 
 ## 5. 提交前檢查與強制方式

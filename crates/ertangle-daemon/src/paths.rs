@@ -87,10 +87,18 @@ pub fn noise_key_path() -> PathBuf {
 }
 
 pub fn socket_path() -> PathBuf {
-    if let Some(s) = ertangle_core::env_var_os("ERTANGLE_SOCKET") {
-        return PathBuf::from(s);
+    socket_path_from(ertangle_core::env_var_os("ERTANGLE_SOCKET"), runtime_dir())
+}
+
+/// `ERTANGLE_SOCKET` when set, else `daemon.sock` in the runtime directory.
+pub(crate) fn socket_path_from(
+    override_path: Option<std::ffi::OsString>,
+    runtime_dir: PathBuf,
+) -> PathBuf {
+    match override_path {
+        Some(path) => PathBuf::from(path),
+        None => runtime_dir.join("daemon.sock"),
     }
-    runtime_dir().join("daemon.sock")
 }
 
 pub fn log_path() -> PathBuf {

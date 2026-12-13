@@ -71,7 +71,8 @@ fn listen_requires_token_and_loopback_or_tailscale() {
 
 #[test]
 fn resolve_listen_addr_tailscale_and_standard() {
-    std::env::set_var("ERTANGLE_TEST_TAILSCALE_IP", "100.88.99.100");
+    let mut env = EnvGuard::lock();
+    env.set("ERTANGLE_TEST_TAILSCALE_IP", "100.88.99.100");
     let (addr, is_ts) = resolve_listen_addr("tailscale").unwrap();
     assert_eq!(addr, "100.88.99.100:7420");
     assert!(is_ts);
@@ -93,17 +94,18 @@ fn resolve_listen_addr_tailscale_and_standard() {
 fn run_remote_auto_creates_token_and_persists() {
     use std::os::unix::fs::PermissionsExt;
     let dir = temp_cwd();
-    std::env::set_var("XDG_STATE_HOME", &dir);
-    std::env::remove_var("ERTANGLE_TOKEN");
+    let token_path = dir.join("ertangle").join("remote.token");
 
     let opts = RemoteOptions {
         listen: Some("127.0.0.1:0".into()),
         ..Default::default()
     };
-    let token = resolve_token(&opts, &crate::config::Config::default())
+    let token =
+        crate::server::resolve_token_from(&opts, &crate::config::Config::default(), None, || {
+            token_path.clone()
+        })
         .unwrap()
         .expect("應自動產生 token");
-    let token_path = dir.join("ertangle").join("remote.token");
     assert!(token_path.exists(), "應建立 remote.token 檔案");
     let meta = fs::metadata(&token_path).unwrap();
     assert_eq!(meta.permissions().mode() & 0o077, 0, "權限須為 0600");
@@ -144,13 +146,66 @@ fn socket_dir_is_0700_and_loose_own_dir_is_tightened() {
     );
 }
 
-/// Serializes tests that read or temporarily override the process-wide `ERTANGLE_SOCKET`.
-static SOCKET_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The only way tests change the process environment: one lock, restored on drop.
+/// Not reentrant. A test that only needs a path derived from the environment should have it
+/// injected instead.
+struct EnvGuard {
+    saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl EnvGuard {
+    fn lock() -> Self {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        Self {
+            saved: Vec::new(),
+            _lock: LOCK.lock().unwrap_or_else(|e| e.into_inner()),
+        }
+    }
+
+    fn set(&mut self, name: &'static str, value: impl AsRef<std::ffi::OsStr>) {
+        self.saved.push((name, std::env::var_os(name)));
+        std::env::set_var(name, value);
+    }
+
+    /// Keeps the changes for the rest of the test process, for fixtures every test agrees on.
+    fn persist(mut self) {
+        self.saved.clear();
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        while let Some((name, value)) = self.saved.pop() {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+    }
+}
+
+#[test]
+fn env_guard_restores_what_it_changed() {
+    const NAME: &str = "ERTANGLE_TEST_ENV_GUARD";
+    let mut env = EnvGuard::lock();
+    env.set(NAME, "first");
+    env.set(NAME, "second");
+    drop(env);
+    assert_eq!(std::env::var_os(NAME), None);
+}
 
 #[test]
 fn paths_are_under_expected_dirs() {
-    let _env = SOCKET_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    assert!(socket_path().ends_with("daemon.sock"));
+    let runtime = PathBuf::from("/run/ertangle");
+    assert_eq!(
+        crate::paths::socket_path_from(None, runtime.clone()),
+        runtime.join("daemon.sock")
+    );
+    assert_eq!(
+        crate::paths::socket_path_from(Some("/tmp/other.sock".into()), runtime),
+        PathBuf::from("/tmp/other.sock")
+    );
     assert!(log_path().ends_with("events.jsonl"));
 }
 
@@ -216,7 +271,9 @@ fn isolate_global_config() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let dir = ertangle_test_support::temp_dir("ertangle-test-xdg");
-        std::env::set_var("XDG_CONFIG_HOME", &dir);
+        let mut env = EnvGuard::lock();
+        env.set("XDG_CONFIG_HOME", &dir);
+        env.persist();
     });
 }
 
@@ -354,9 +411,6 @@ fn quota_exhausted_idle_peer_is_queued_without_wakeup_and_warns() {
 
 #[test]
 fn mcp_peers_exposes_quota_and_unavailability() {
-    use std::io::{BufRead, Write};
-    use std::os::unix::net::UnixListener;
-
     let shared = test_shared();
     let dir = temp_cwd();
     add_session(
@@ -369,35 +423,17 @@ fn mcp_peers_exposes_quota_and_unavailability() {
     );
     exhaust_session_quota(&shared, AgentKind::OpenCode.id());
     let state = lock(&shared.inner).state.clone();
-    let socket = dir.join("mcp.sock");
-    let listener = UnixListener::bind(&socket).expect("bind test socket");
-    let server = std::thread::spawn(move || {
-        let (stream, _) = listener.accept().expect("accept MCP request");
-        let mut reader = std::io::BufReader::new(stream.try_clone().expect("clone stream"));
-        let mut request = String::new();
-        reader.read_line(&mut request).expect("read MCP request");
-        let response = ertangle_protocol::encode_line(&Frame::Snapshot {
-            state: Box::new(state),
-        })
-        .expect("encode snapshot");
-        let mut stream = stream;
-        stream
-            .write_all(response.as_bytes())
-            .expect("write snapshot");
-    });
-    let _env = SOCKET_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let old_socket = std::env::var_os("ERTANGLE_SOCKET");
-    std::env::set_var("ERTANGLE_SOCKET", &socket);
-
-    let peers = crate::mcp::call_tool("ses_requester", "ertangle_peers", &serde_json::json!({}))
-        .expect("peers call");
-
-    if let Some(value) = old_socket {
-        std::env::set_var("ERTANGLE_SOCKET", value);
-    } else {
-        std::env::remove_var("ERTANGLE_SOCKET");
-    }
-    server.join().expect("test socket server");
+    let peers = crate::mcp::call_tool_with(
+        "ses_requester",
+        "ertangle_peers",
+        &serde_json::json!({}),
+        |_| {
+            Ok(Frame::Snapshot {
+                state: Box::new(state.clone()),
+            })
+        },
+    )
+    .expect("peers call");
     let peer = peers["peers"]
         .as_array()
         .and_then(|peers| peers.iter().find(|peer| peer["id"] == "ses_peerquota"))
@@ -2828,13 +2864,12 @@ fn restore_prunes_old_ended_sessions_but_keeps_branches_and_recent() {
 #[test]
 fn failed_spawn_leaves_no_session() {
     let shared = test_shared();
-    // Point to a non-existent binary so launch is guaranteed to fail (independent of whether agent is installed locally).
-    std::env::set_var("ERTANGLE_CLAUDE_BIN", "/nonexistent/claude-for-test");
+    // An agent with no such program, so launch is guaranteed to fail (independent of what is installed locally).
     let (tx, rx) = client_channel(None);
     shared.handle(
         &tx,
         Request::Spawn(ertangle_protocol::SpawnRequest {
-            kind: Some(AgentKind::ClaudeCode),
+            kind: Some(AgentKind::Custom("ertangle-no-such-agent".into())),
             cwd: Some(std::env::temp_dir().to_string_lossy().to_string()),
             label: None,
             role: Default::default(),
@@ -2856,7 +2891,6 @@ fn failed_spawn_leaves_no_session() {
     );
     let frames: Vec<Frame> = rx.try_iter().collect();
     assert!(frames.iter().any(|f| matches!(f, Frame::Error { .. })));
-    std::env::remove_var("ERTANGLE_CLAUDE_BIN");
     assert!(lock(&shared.inner).state.sessions.is_empty());
 }
 
@@ -5015,13 +5049,18 @@ fn restart_preserves_old_live_orphans_and_archives_stale_ended_sessions() {
 // ---------------------------------------------------------------------------
 
 fn setup_fake_claude() {
-    std::env::set_var(
-        "ERTANGLE_CLAUDE_BIN",
-        format!(
-            "{}/../ertangle-adapter/tests/fake_claude.sh",
-            env!("CARGO_MANIFEST_DIR")
-        ),
-    );
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let mut env = EnvGuard::lock();
+        env.set(
+            "ERTANGLE_CLAUDE_BIN",
+            format!(
+                "{}/../ertangle-adapter/tests/fake_claude.sh",
+                env!("CARGO_MANIFEST_DIR")
+            ),
+        );
+        env.persist();
+    });
 }
 
 fn kill_all_sessions(shared: &Arc<Shared>) {
@@ -10961,21 +11000,25 @@ fn start_cross_spawn(env: &XferEnv, perm: Option<PermissionPolicy>) -> crate::Cl
 #[cfg(unix)]
 fn append_fake_agent_to_path(prog: &str) {
     use std::os::unix::fs::PermissionsExt;
-    static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut env = EnvGuard::lock();
     let dir = std::env::temp_dir().join("ertangle-fake-agents");
     fs::create_dir_all(&dir).unwrap();
     let stub = dir.join(prog);
     if !stub.exists() {
-        fs::write(&stub, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        // Renamed into place: another test process shares the directory and must never see
+        // a stub that is not executable yet.
+        let partial = dir.join(format!("{prog}.{}", std::process::id()));
+        fs::write(&partial, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&partial, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::rename(&partial, &stub).unwrap();
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
     if !dirs.contains(&dir) {
         dirs.push(dir);
-        std::env::set_var("PATH", std::env::join_paths(dirs).unwrap());
+        env.set("PATH", std::env::join_paths(dirs).unwrap());
     }
+    env.persist();
 }
 
 #[cfg(not(unix))]
@@ -13929,6 +13972,28 @@ fn what_a_scratch_session_said_is_not_logged() {
     let logged = crate::scratch::loggable(&inner.state);
     assert!(!logged.transcripts.contains_key(&s.id));
     assert!(logged.sessions.contains_key(&s.id));
+}
+
+#[test]
+fn a_late_status_does_not_revive_a_stopped_session() {
+    let shared = test_shared();
+    let ctl = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_late",
+        "late",
+        SessionStatus::Busy,
+        ctl.as_ctl(),
+        &temp_cwd(),
+    );
+    let sid = "ses_late".to_string();
+    crate::handlers::session::stop_session(&shared, &sid).expect("stopped");
+    for status in [SessionStatus::Idle, SessionStatus::Busy] {
+        shared.ingest(&sid, AgentEvent::Status(status));
+        let inner = lock(&shared.inner);
+        assert_eq!(inner.state.sessions[&sid].status, SessionStatus::Exited);
+        assert!(inner.state.sessions[&sid].ended_ms.is_some());
+    }
 }
 
 // ---------------------------------------------------------------------------

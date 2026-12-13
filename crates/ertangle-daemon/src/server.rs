@@ -627,7 +627,10 @@ fn generate_secure_token() -> String {
 
 /// Gets or auto-creates the default remote token file (`~/.local/state/ertangle/remote.token`, mode 0600).
 pub fn get_or_create_default_token() -> Result<String> {
-    let path = default_token_path();
+    get_or_create_token(default_token_path())
+}
+
+fn get_or_create_token(path: std::path::PathBuf) -> Result<String> {
     if path.exists() {
         return read_token_file(&path);
     }
@@ -684,6 +687,17 @@ pub fn get_client_token() -> Option<String> {
 /// Resolves token source: `--token-file` > `--token` (deprecated) > `ERTANGLE_TOKEN`.
 /// If remote listening (`opts.listen.is_some()`) or Web companion is enabled and none of the above is set, reads or creates `remote.token`.
 pub(crate) fn resolve_token(opts: &RemoteOptions, cfg: &Config) -> Result<Option<String>> {
+    let env_token = ertangle_core::env_var("ERTANGLE_TOKEN");
+    resolve_token_from(opts, cfg, env_token, default_token_path)
+}
+
+/// [`resolve_token`] with the environment's token and default token file passed in.
+pub(crate) fn resolve_token_from(
+    opts: &RemoteOptions,
+    cfg: &Config,
+    env_token: Option<String>,
+    token_path: impl FnOnce() -> std::path::PathBuf,
+) -> Result<Option<String>> {
     if let Some(p) = &opts.token_file {
         return read_token_file(p).map(Some);
     }
@@ -695,13 +709,13 @@ pub(crate) fn resolve_token(opts: &RemoteOptions, cfg: &Config) -> Result<Option
         );
         return Ok(Some(t));
     }
-    if let Some(t) = ertangle_core::env_var("ERTANGLE_TOKEN").map(|s| s.trim().to_string()) {
+    if let Some(t) = env_token.map(|s| s.trim().to_string()) {
         if !t.is_empty() {
             return Ok(Some(t));
         }
     }
     if opts.listen.is_some() || opts.web.is_some() || cfg.web.is_enabled() {
-        let token = get_or_create_default_token()?;
+        let token = get_or_create_token(token_path())?;
         return Ok(Some(token));
     }
     Ok(None)
