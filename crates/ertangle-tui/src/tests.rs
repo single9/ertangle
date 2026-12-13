@@ -7533,6 +7533,8 @@ fn project_strip_overflow_keeps_projects_needing_attention() {
 fn project_strip_keys_cycle_the_scope() {
     let mut app = many_projects_app(2);
     let (mut w, _peer) = pair_writer();
+    // The sample app's home project is the directory the tests run in: pin it.
+    app.home_project = "/work/p01".into();
     app.scope_here = false;
     let mut press = |app: &mut App, c| handle_key(app, &mut w, kev(KeyCode::Char(c))).unwrap();
     press(&mut app, '.');

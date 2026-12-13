@@ -258,5 +258,5 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T190](T190-merge-reused-worker.md) | `ertangle_merge` fails for a worker that was merged before (已完成) | P1 | - |
 | [T191](T191-dedupe-task-done-wakes.md) | One wake per task completion (已完成) | P1 | - |
 | [T192](T192-check-names-failures.md) | `ertangle check` always names the failing tests (已完成) | P1 | - |
-| [T193](T193-tui-native-slash-presentation.md) | Agent slash commands look native in the TUI | P2 | - |
-| [T194](T194-tui-project-strip.md) | Project strip: see every project's state without opening the picker | P2 | T193 |
+| [T193](T193-tui-native-slash-presentation.md) | Agent slash commands look native in the TUI (已完成) | P2 | - |
+| [T194](T194-tui-project-strip.md) | Project strip: see every project's state without opening the picker (已完成) | P2 | T193 |
