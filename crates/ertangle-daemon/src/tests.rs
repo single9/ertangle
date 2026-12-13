@@ -10994,21 +10994,24 @@ fn start_cross_spawn(env: &XferEnv, perm: Option<PermissionPolicy>) -> crate::Cl
     rx
 }
 
-/// Makes `prog` resolve to a stub that exits at once, by putting its directory first on
+/// Makes `prog` resolve to a stub that stays up until its input closes or it is killed, like
+/// an agent waiting for work, by putting its directory first on
 /// `PATH`. First, so a real install on this machine is never launched (it would be handed
 /// the test's prompt and spend quota); every machine then behaves like CI, which has none.
+/// A stub that exited at once made its session end on its own, racing every test that
+/// expects the session to still be there.
 #[cfg(unix)]
 fn put_fake_agent_first_on_path(prog: &str) {
     use std::os::unix::fs::PermissionsExt;
     let mut env = EnvGuard::lock();
-    let dir = std::env::temp_dir().join("ertangle-fake-agents");
+    let dir = std::env::temp_dir().join("ertangle-fake-agents-v2");
     fs::create_dir_all(&dir).unwrap();
     let stub = dir.join(prog);
     if !stub.exists() {
         // Renamed into place: another test process shares the directory and must never see
         // a stub that is not executable yet.
         let partial = dir.join(format!("{prog}.{}", std::process::id()));
-        fs::write(&partial, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::write(&partial, "#!/bin/sh\nexec cat >/dev/null\n").unwrap();
         fs::set_permissions(&partial, fs::Permissions::from_mode(0o755)).unwrap();
         fs::rename(&partial, &stub).unwrap();
     }
