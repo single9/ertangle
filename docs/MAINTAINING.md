@@ -50,6 +50,18 @@
 | 手動實機驗證了什麼 | `docs/VERIFICATION.md` (記錄實際跑過的 agent 與版本，沒跑過的不要寫成已驗證) |
 | 完成 `docs/tickets/` 的票 | 票本身不會自動更新；`docs/tickets/README.md` 的清單要自己標記 |
 
+## 發行前檢查
+
+打 tag 之前逐項確認，全部通過才發行。README 會隨 crate 一起發佈到 crates.io，發佈後要等下一版才能更正。
+
+1. **README**：`README.md` 與 `README.zh-TW.md` 的核心特色、快速鍵表、支援的 Agent 表，要符合這一版的實際行為。把 `CHANGELOG.md` 這一版的每個項目對過一次：新增的功能有沒有提到、移除的功能和命令有沒有刪掉。
+2. **使用者文件**：`docs/CLI*`、`docs/TUI-GUIDE*`、`docs/CONFIG*` 不能留有已移除的命令、設定鍵或按鍵。用 `rg` 搜尋這一版移除的名稱來確認，中英兩份的標題與表格要一致。
+3. **文件裡的數字**：MCP 工具數量等寫死的數字要和程式碼一致。
+4. **截圖與示範影片**：版面有明顯變動時要重新擷取；來不及就在發行說明裡註明畫面是舊的。
+5. **版本號**：預設升次版號 (minor) 或修訂號 (patch)。要升主版號 (major) 必須先問過使用者，即使 `git cliff --bumped-version` 算出來是主版號。
+6. **CI**：要發行的 commit 在 `main` 上的 CI 必須是綠燈。
+7. **crates.io**：GitHub 的 release 流程通過後才執行 `publish-crates.yml`；發佈無法撤回，只能 yank。
+
 ## 測試與建置
 
 - 提交前跑：`cargo fmt`、`cargo clippy --all-targets -- -D warnings`、`cargo test` (CI 也跑這三項)。

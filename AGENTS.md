@@ -105,6 +105,15 @@ Whenever generating, modifying, or reviewing documentation, comments, or user-fa
 
 User-facing docs (`README*`, `docs/CLI*`, `docs/TUI-GUIDE*`, `docs/CONFIG*`) **MUST NOT** cite ticket ids (`Txxx`) or implementation history ("since T163", "older daemons…"); those belong in `CHANGELOG.md`, `docs/tickets/` and `docs/DESIGN.md`. Describe current behaviour, task-first (how to do it, then settings, then caveats), and keep the zh-TW and English versions' headings and tables in sync. Protocol internals belong in `docs/DESIGN.md`.
 
+## Release Checklist (發行前檢查)
+
+Before tagging a release, agents **MUST** walk through the checklist in [docs/MAINTAINING.md](docs/MAINTAINING.md#發行前檢查):
+
+1. Check `README.md` and `README.zh-TW.md` against every entry of this version in `CHANGELOG.md`: new features are described, removed features and commands are gone.
+2. Check the user docs (`docs/CLI*`, `docs/TUI-GUIDE*`, `docs/CONFIG*`) for removed commands, config keys and keys, and for hard-coded numbers such as the MCP tool count.
+3. Never bump the major version without asking the user, even when `git cliff --bumped-version` computes one.
+4. Publish to crates.io only after CI and the release workflow pass.
+
 ## Agent skills
 
 ### Issue tracker
