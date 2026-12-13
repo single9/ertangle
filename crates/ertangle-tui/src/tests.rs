@@ -93,10 +93,26 @@ fn transcript_footer_shows_model_and_effort() {
         s.effort = Some("high".into());
         s.permission = PermissionPolicy::Bypass;
     }
-    let text = render(&mut app);
-    assert!(text.contains("opencode:opus-4.5"), "model missing: {text}");
-    assert!(text.contains("effort high"), "effort missing");
-    assert!(text.contains("perm bypass"), "permission missing");
+    // The parameters that used to sit on the bottom border are on the title row.
+    app.layout = LayoutMode::Two;
+    app.layout_pinned = true;
+    let (term, _) = render_size(&mut app, 160, 40);
+    let title = row_text(&term, app.transcript_area.y);
+    assert!(title.contains("worker · "), "label first: {title}");
+    assert!(
+        title.contains("opencode:opus-4.5"),
+        "model missing: {title}"
+    );
+    assert!(title.contains("effort high"), "effort missing: {title}");
+    assert!(title.contains("perm bypass"), "permission missing: {title}");
+    assert!(title.contains("$0.0000"), "cost missing: {title}");
+
+    // Narrower: whole parts drop from the end, the label stays.
+    let (term, _) = render_size(&mut app, 100, 40);
+    let title = row_text(&term, app.transcript_area.y);
+    assert!(title.contains("worker · "), "{title}");
+    assert!(!title.contains("perm") && !title.contains('$'), "{title}");
+    assert!(!title.contains('…'), "no part is cut: {title}");
 }
 
 #[test]
@@ -715,16 +731,18 @@ fn clean_candidates_include_ended_sessions_with_worktrees() {
 fn transcript_pos_maps_rows_and_columns() {
     let mut app = sample_app(&[]);
     app.transcript_area = Rect::new(0, 0, 40, 10);
-    app.transcript_inner_w = 37;
+    app.transcript_inner_w = 38;
     app.transcript_total = 100;
     app.transcript_offset = 5;
 
-    // Inner origin is (1, 1), so (3, 2) -> row 6, col 2.
+    // Text starts below the title row, after the padding column: (1, 1), so (3, 2) -> row 6,
+    // col 2.
     assert_eq!(transcript_pos(&app, 3, 2, false), Some((6, 2)));
-    // Do not start selection outside the area.
+    // Neither the title row nor the scrollbar column starts a selection.
+    assert_eq!(transcript_pos(&app, 3, 0, false), None);
     assert_eq!(transcript_pos(&app, 39, 2, false), None);
-    // Clamp to visible bounds when dragging out of area.
-    assert_eq!(transcript_pos(&app, 3, 99, true), Some((12, 2)));
+    // Clamp to visible bounds (nine text rows) when dragging out of area.
+    assert_eq!(transcript_pos(&app, 3, 99, true), Some((13, 2)));
     assert_eq!(transcript_pos(&app, 0, 2, true), Some((6, 0)));
 }
 
@@ -4112,8 +4130,10 @@ fn mouse_click_on_footer_opens_ps_modal() {
     render_size(&mut app, 120, 40);
     assert_eq!(app.mode, Mode::Normal);
 
-    // Click the bottom border of the transcript (Footer).
-    let footer_row = app.transcript_area.bottom().saturating_sub(1);
+    // The title row lists the background processes; click it.
+    let (term, _) = render_size(&mut app, 120, 40);
+    assert!(row_text(&term, app.transcript_area.y).contains("bg:1 (node)"));
+    let footer_row = app.transcript_area.y;
     let footer_col = app.transcript_area.x + 5;
     let ev = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
@@ -13239,7 +13259,9 @@ fn input_is_a_separator_and_a_prompt_coloured_by_state() {
     let area = app.input_area;
     assert_eq!(area.height, 2, "separator plus one text row");
     let sep = row_text(&term, area.y);
-    assert!(sep.chars().all(|c| c == '─'), "{sep}");
+    // Plain line, joined to the column divider above it.
+    assert!(sep.chars().all(|c| c == '─' || c == '┴'), "{sep}");
+    assert_eq!(sep.matches('┴').count(), 1, "{sep}");
     assert_eq!(cell(&term, 0, area.y).fg, app.theme.border);
     let text = row_text(&term, area.y + 1);
     assert!(text.starts_with(" › "), "{text}");
@@ -13267,4 +13289,123 @@ fn input_is_a_separator_and_a_prompt_coloured_by_state() {
     let (term, _) = render_size(&mut app, 100, 24);
     assert!(squash(row_text(&term, area.y)).starts_with("─命令(Tab自動完成)─"));
     assert!(row_text(&term, area.y + 1).starts_with(" › help"));
+}
+
+/// Three projects in the `Two` layout, scope on p01, every session listed.
+fn borderless_app() -> App {
+    let mut app = many_projects_app(3);
+    app.home_project = "/work/p01".into();
+    app.scope_here = false;
+    app.set_layout(LayoutMode::Two);
+    app
+}
+
+#[test]
+fn borderless_panels_gain_rows_at_100x24() {
+    let mut app = borderless_app();
+    let (term, _) = render_size(&mut app, 100, 24);
+    // Boxes, the input box and the strip row under the header used to leave 15 rows of
+    // transcript at 100x24: 24 - 2 header - 1 strip - 3 input - 1 status - 2 borders.
+    assert_eq!(app.transcript_viewport, 18);
+    assert_eq!(app.transcript_area.y, 2);
+    // Sessions: a title row, then a row per session down to the separator above the input.
+    let list = crate::draw::sessions_list_area(app.sessions_area);
+    assert_eq!(list.bottom(), app.input_area.y);
+    assert!(row_text(&term, list.y).contains("worker-01"));
+    // One vertical line between the columns, joined to the input separator.
+    let x = app.sessions_area.right() - 1;
+    for y in app.sessions_area.y..app.sessions_area.bottom() {
+        assert_eq!(term.backend().buffer()[(x, y)].symbol(), "│", "row {y}");
+    }
+    assert_eq!(term.backend().buffer()[(x, app.input_area.y)].symbol(), "┴");
+    let main_rows: String = (2..app.input_area.y).map(|y| row_text(&term, y)).collect();
+    assert!(
+        !main_rows.contains(['┌', '┐', '└', '┘']),
+        "no boxes: {main_rows}"
+    );
+}
+
+#[test]
+fn borderless_panels_show_focus_on_the_title() {
+    let mut app = borderless_app();
+    let title_cell = |term: &Terminal<TestBackend>, text: &str, y: u16| {
+        let row = row_text(term, y);
+        let col = row.find(text).unwrap();
+        let x = row[..col].chars().count() as u16;
+        term.backend().buffer()[(x, y)].clone()
+    };
+    let (term, _) = render_size(&mut app, 100, 24);
+    let y = app.transcript_area.y;
+    let label = title_cell(&term, "worker-01 · ", y);
+    assert_eq!(label.fg, app.theme.accent, "the Transcript has the focus");
+    assert!(label.modifier.contains(Modifier::BOLD));
+    assert_ne!(title_cell(&term, "Sessions", y).fg, app.theme.accent);
+
+    // The cursor on a sidebar fold row moves the focus to Sessions.
+    app.state.sessions.get_mut("ses_p03").unwrap().status = SessionStatus::Exited;
+    app.sidebar_focus = Some(crate::app::SidebarFocus::EndedFold);
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert_eq!(title_cell(&term, "Sessions", y).fg, app.theme.accent);
+    assert_ne!(title_cell(&term, "worker-01 · ", y).fg, app.theme.accent);
+}
+
+#[test]
+fn borderless_sessions_clicks_skip_the_title_and_the_separator() {
+    let mut app = borderless_app();
+    let (mut w, _peer) = pair_writer();
+    let _ = render_size(&mut app, 100, 24);
+    let list = crate::draw::sessions_list_area(app.sessions_area);
+    let separator = app.sessions_area.right() - 1;
+    assert_eq!(list.right(), separator);
+
+    // The second row selects the second session.
+    handle_mouse(&mut app, &mut w, click_at(list.x + 2, list.y + 1)).unwrap();
+    assert_eq!(app.selected, 1);
+    // The title row and the separator column select nothing.
+    handle_mouse(&mut app, &mut w, click_at(list.x + 2, list.y - 1)).unwrap();
+    handle_mouse(&mut app, &mut w, click_at(separator, list.y)).unwrap();
+    assert_eq!(app.selected, 1);
+}
+
+#[test]
+fn borderless_transcript_selection_excludes_the_separator() {
+    let mut app = borderless_app();
+    let lines: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
+    for l in &lines {
+        app.state
+            .transcripts
+            .entry("ses_p01".into())
+            .or_default()
+            .push_back(l.clone());
+    }
+    let _ = render_size(&mut app, 100, 24);
+    let separator = app.sessions_area.right() - 1;
+    let area = app.transcript_area;
+    assert_eq!(
+        area.x,
+        separator + 1,
+        "the separator belongs to the Sessions column"
+    );
+    let y = area.y + 2;
+    // No selection starts on the separator or the title row; a drag past it clamps to col 0.
+    assert_eq!(transcript_pos(&app, separator, y, false), None);
+    assert_eq!(transcript_pos(&app, area.x + 3, area.y, false), None);
+    assert!(transcript_pos(&app, area.x + 1, y, false).is_some_and(|(_, c)| c == 0));
+    assert!(transcript_pos(&app, separator, y, true).is_some_and(|(_, c)| c == 0));
+}
+
+#[test]
+fn borderless_separator_never_cuts_wide_characters() {
+    let mut app = borderless_app();
+    app.state.sessions.get_mut("ses_p02").unwrap().label =
+        "中文標籤很長很長很長很長很長很長很長很長很長".into();
+    // Odd widths put the separator on either side of a wide character.
+    for width in [99u16, 100, 101] {
+        let (term, _) = render_size(&mut app, width, 24);
+        let x = app.sessions_area.right() - 1;
+        let buf = term.backend().buffer();
+        for y in app.sessions_area.y..app.sessions_area.bottom() {
+            assert_eq!(buf[(x, y)].symbol(), "│", "width {width} row {y}");
+        }
+    }
 }

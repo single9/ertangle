@@ -203,13 +203,11 @@ pub(crate) fn handle_mouse(
                 writer.set_active(&app.active_host);
                 return Ok(());
             }
-            if area.width > 0
-                && area.height > 2
-                && mouse.row < area.y + area.height - 1
-                && area.contains(pos)
-            {
+            // The list rows: below the title, left of the separator.
+            let list = crate::draw::sessions_list_area(area);
+            if list.width > 0 && list.height > 0 && list.contains(pos) {
                 // One session per row; `ListState.offset` is an item count (equal to row count here).
-                let rel_row = mouse.row.saturating_sub(area.y + 1);
+                let rel_row = mouse.row.saturating_sub(list.y);
                 let idx = app.sessions_offset + (rel_row / crate::SESSION_ITEM_ROWS) as usize;
                 if app.has_multiple_hosts() {
                     return click_grouped_row(app, writer, idx);
@@ -242,8 +240,9 @@ pub(crate) fn handle_mouse(
             if crate::tasks::click_task(app, mouse.column, mouse.row) {
                 return Ok(());
             }
+            // The Transcript title lists the background processes: a click opens `:ps`.
             if app.view == CenterView::Transcript
-                && mouse.row == app.transcript_area.bottom().saturating_sub(1)
+                && mouse.row == app.transcript_area.y
                 && mouse.column >= app.transcript_area.x
                 && mouse.column < app.transcript_area.right()
             {
@@ -437,10 +436,11 @@ pub(crate) fn transcript_pos(
     if area.width < 4 || area.height < 4 || app.transcript_total == 0 {
         return None;
     }
+    // Below the title row, after the padding column.
     let x0 = area.x + 1;
     let y0 = area.y + 1;
     let w = app.transcript_inner_w.max(1) as u16;
-    let h = area.height.saturating_sub(2);
+    let h = area.height.saturating_sub(1);
     let inside = column >= x0 && column < x0 + w && row >= y0 && row < y0 + h;
     if !inside && !clamp {
         return None;

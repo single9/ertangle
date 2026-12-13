@@ -534,6 +534,9 @@ pub(crate) struct App {
     pub(crate) bus_baselined: bool,
     /// Rect and session index for each tab in Tabs mode (for mouse clicks).
     pub(crate) tab_areas: Vec<(Rect, usize)>,
+    /// Columns of the vertical lines dividing the main panels, where the input separator draws a
+    /// junction.
+    pub(crate) panel_dividers: Vec<u16>,
     /// Rect and view of each view tab in the header (for mouse clicks).
     pub(crate) view_tab_areas: Vec<(Rect, CenterView)>,
     /// Rect and category tab index for the Help overlay (for mouse clicks).
@@ -743,6 +746,7 @@ impl App {
             bus_baselined: false,
             tab_areas: Vec::new(),
             view_tab_areas: Vec::new(),
+            panel_dividers: Vec::new(),
             help_tab_areas: Vec::new(),
             grid_areas: Vec::new(),
             grid_cache: std::collections::HashMap::new(),
@@ -1999,6 +2003,7 @@ impl App {
     }
 
     /// Number of distinct projects (including ended sessions).
+    #[cfg(test)]
     pub(crate) fn project_count(&self) -> usize {
         let mut roots: Vec<&str> = self
             .state

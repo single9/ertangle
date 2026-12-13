@@ -73,6 +73,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     app.picker_list_rows = 0;
     app.tab_areas.clear();
     app.view_tab_areas.clear();
+    app.panel_dividers.clear();
     app.help_tab_areas.clear();
     app.grid_areas.clear();
     app.tasks_area = Rect::default();
@@ -2524,7 +2525,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
     };
     let show_remote_host_badge = multi_host && app.host_filter.is_none();
     let show_project_guide = multi_host && app.effective_project_scope().is_none();
-    // Borders take 2 columns.
+    // The padding column and the separator take 2 columns.
     let inner_w = area.width.saturating_sub(2) as usize;
 
     // Single row per session: status + label + a few alert markers.
@@ -2705,9 +2706,46 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
     app.sessions_offset = list_state.offset();
 }
 
-/// Sidebar block with the title / fold hint shared by flat and grouped session lists.
-fn sessions_block(app: &App, ended: usize) -> Block<'static> {
+/// Title style of a main panel: the focused panel's title is in the accent colour and bold.
+pub(crate) fn panel_title_style(theme: &crate::theme::Theme, focused: bool) -> Style {
+    if focused {
+        Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(theme.label)
+    }
+}
+
+/// A main panel has no box: a one-row title, one column of padding on the left and, with
+/// `separator`, a vertical line on its right edge dividing it from the next column.
+pub(crate) fn panel_block(theme: &crate::theme::Theme, separator: bool) -> Block<'static> {
+    Block::default()
+        .borders(if separator {
+            Borders::RIGHT
+        } else {
+            Borders::NONE
+        })
+        .border_style(Style::default().fg(theme.border))
+        .padding(ratatui::widgets::Padding::left(1))
+}
+
+/// Rows of the Sessions list on screen: below the title, left of the separator.
+pub(crate) fn sessions_list_area(area: Rect) -> Rect {
+    Rect {
+        y: area.y.saturating_add(1),
+        width: area.width.saturating_sub(1),
+        height: area.height.saturating_sub(1),
+        ..area
+    }
+}
+
+/// Sidebar block with the title / fold hint shared by flat and grouped session lists. The
+/// title is focused while the cursor is on a sidebar header or fold row.
+fn sessions_block(app: &mut App, ended: usize) -> Block<'static> {
     let theme = app.theme.clone();
+    app.panel_dividers
+        .push(app.sessions_area.right().saturating_sub(1));
     let title = if app.has_multiple_hosts() {
         if app.effective_project_scope().is_none() {
             tr!(" Sessions · 全部 ")
@@ -2719,11 +2757,12 @@ fn sessions_block(app: &App, ended: usize) -> Block<'static> {
     } else {
         tr!(" Sessions ")
     };
-    let mut block = Block::default().borders(Borders::ALL).title(title);
+    let focused = app.sidebar_focus.is_some();
+    let mut block =
+        panel_block(&theme, true).title(Line::styled(title, panel_title_style(&theme, focused)));
     if ended > 0 {
-        block = block.title_bottom(
-            Line::styled(tr!(" E 摺疊 "), Style::default().fg(theme.muted)).right_aligned(),
-        );
+        block = block
+            .title(Line::styled(tr!(" E 摺疊 "), Style::default().fg(theme.muted)).right_aligned());
     }
     block
 }
@@ -2801,6 +2840,7 @@ fn draw_grouped_sessions(
     session_items: Vec<ListItem<'static>>,
 ) {
     let theme = app.theme.clone();
+    // The padding column and the separator take 2 columns.
     let inner_w = area.width.saturating_sub(2) as usize;
     let ended = app.ended_count();
     let rows = app.sidebar_rows();
@@ -3246,8 +3286,8 @@ pub(crate) fn update_transcript_cache(
 pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let theme = app.theme.clone();
     let selected = app.selected_id();
-    // Reserve one column on the right for the scrollbar.
-    let inner_w = area.width.saturating_sub(3).max(8) as usize;
+    // One column of padding on the left, one on the right for the scrollbar.
+    let inner_w = area.width.saturating_sub(2).max(8) as usize;
 
     let mut need_rebuild = match (&app.md_cache, &selected) {
         (Some(c), Some(id)) => {
@@ -3282,7 +3322,8 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
         crate::search::refresh(app);
     }
 
-    let viewport = area.height.saturating_sub(2) as usize;
+    // The title takes the first row.
+    let viewport = area.height.saturating_sub(1) as usize;
     let total = app.md_cache.as_ref().map_or(0, |c| c.lines.len());
     app.transcript_viewport = viewport;
     app.transcript_total = total;
@@ -3349,87 +3390,13 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let current_branch = selected_session
         .as_ref()
         .and_then(|s| app.session_branch(s));
-    let title = match selected_session.as_ref() {
-        Some(s) => {
-            let branch_part = current_branch
-                .as_deref()
-                .map(|b| format!(" @{b}"))
-                .unwrap_or_default();
-            format!(
-                " Transcript: {}{}{} · {} · {}% · {} ",
-                if multi_project_state(app) || !app.scope_here {
-                    format!("[{}] ", project_name(s.project_root(), &all_roots(app)))
-                } else {
-                    String::new()
-                },
-                s.label,
-                branch_part,
-                if s.transport.is_empty() {
-                    "-"
-                } else {
-                    &s.transport
-                },
-                pct,
-                if app.raw_md { "raw" } else { "md" },
-            )
-        }
-        None => tr!(" (尚無 session：按 n 建立，或直接輸入 prompt) "),
-    };
-
-    // Show this session's runtime parameters (model, effort, permission, context, cost) in the footer below,
-    // keeping only identifying info in the left sidebar to avoid crowding.
-    let footer = match selected_session.as_ref() {
-        Some(s) => {
-            let mut parts: Vec<String> = Vec::new();
-            let mut model = s.kind.id().to_string();
-            if let Some(m) = s.model.as_deref().filter(|m| !m.is_empty()) {
-                model.push(':');
-                model.push_str(m);
-            }
-            parts.push(model);
-            if let Some(e) = s.effort.as_deref().filter(|e| !e.is_empty()) {
-                parts.push(format!("effort {e}"));
-            }
-            if s.role != ertangle_core::Role::Worker || s.parent.is_some() {
-                parts.push(format!("role {}", s.role.id()));
-            }
-            if s.permission != PermissionPolicy::Auto {
-                parts.push(format!("perm {}", s.permission.id()));
-            }
-            if let Some(c) = s.context {
-                parts.push(format!("ctx {}", c.short()));
-            }
-            parts.push(
-                s.format_budget()
-                    .unwrap_or_else(|| format!("${:.4}", s.cost.usd)),
-            );
-            if let Some(branch) = current_branch.as_deref() {
-                parts.push(format!("@{branch}"));
-            }
-            let text = format!(" {} ", parts.join(" · "));
-            let mut spans = vec![Span::styled(
-                truncate(&text, inner_w.max(8)),
-                Style::default().fg(theme.muted),
-            )];
-            if !s.bg_procs.is_empty() {
-                let count = s.bg_procs.len();
-                let name = s.bg_procs.first().map_or("", |p| p.name.as_str());
-                let bg_label = if count > 1 {
-                    format!(" · bg:{count} ({name}…)")
-                } else {
-                    format!(" · bg:{count} ({name})")
-                };
-                let bg_color = if s.status == SessionStatus::Idle {
-                    theme.warn
-                } else {
-                    theme.muted
-                };
-                spans.push(Span::styled(bg_label, Style::default().fg(bg_color)));
-            }
-            Line::from(spans)
-        }
-        None => Line::default(),
-    };
+    let title = transcript_title(
+        app,
+        selected_session.as_ref(),
+        current_branch.as_deref(),
+        pct,
+        usize::from(area.width),
+    );
 
     let selection = app.selection;
     let mut visible: Vec<Line> = Vec::new();
@@ -3465,12 +3432,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
         }
     }
 
-    let para = Paragraph::new(visible).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title(title)
-            .title_bottom(footer),
-    );
+    let para = Paragraph::new(visible).block(panel_block(&theme, false).title(title));
     f.render_widget(para, area);
     app.transcript_offset = off;
 
@@ -3480,7 +3442,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
             x: area.x + area.width.saturating_sub(1),
             y: area.y + 1,
             width: 1,
-            height: area.height.saturating_sub(2),
+            height: area.height.saturating_sub(1),
         };
         f.render_stateful_widget(
             Scrollbar::new(ScrollbarOrientation::VerticalRight)
@@ -3490,6 +3452,109 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
             &mut sb_state,
         );
     }
+}
+
+/// Title row of the Transcript: who it is first (project when the scope spans several, label,
+/// branch, transport, scroll position, background processes), then the runtime parameters that
+/// used to sit on the bottom border (agent and model, effort, role, permission, context, cost).
+/// Parts that do not fit in `width` columns are dropped from the end.
+fn transcript_title(
+    app: &App,
+    session: Option<&ertangle_core::Session>,
+    branch: Option<&str>,
+    pct: usize,
+    width: usize,
+) -> Line<'static> {
+    let theme = &app.theme;
+    let Some(s) = session else {
+        return Line::styled(
+            tr!(" (尚無 session：按 n 建立，或直接輸入 prompt) "),
+            Style::default().fg(theme.muted),
+        );
+    };
+    let muted = Style::default().fg(theme.muted);
+    let mut parts: Vec<(String, Style)> = Vec::new();
+    if app.effective_project_scope().is_none() {
+        parts.push((
+            format!("[{}]", project_name(s.project_root(), &all_roots(app))),
+            muted,
+        ));
+    }
+    parts.push((
+        s.label.clone(),
+        panel_title_style(theme, app.sidebar_focus.is_none()),
+    ));
+    if let Some(b) = branch {
+        parts.push((format!("@{b}"), muted));
+    }
+    let transport = if s.transport.is_empty() {
+        "-"
+    } else {
+        &s.transport
+    };
+    parts.push((transport.to_string(), muted));
+    parts.push((format!("{pct}%"), muted));
+    if !s.bg_procs.is_empty() {
+        let count = s.bg_procs.len();
+        let name = s.bg_procs.first().map_or("", |p| p.name.as_str());
+        let more = if count > 1 { "…" } else { "" };
+        let color = if s.status == SessionStatus::Idle {
+            theme.warn
+        } else {
+            theme.muted
+        };
+        parts.push((
+            format!("bg:{count} ({name}{more})"),
+            Style::default().fg(color),
+        ));
+    }
+    let mut model = s.kind.id().to_string();
+    if let Some(m) = s.model.as_deref().filter(|m| !m.is_empty()) {
+        model.push(':');
+        model.push_str(m);
+    }
+    parts.push((model, muted));
+    if let Some(e) = s.effort.as_deref().filter(|e| !e.is_empty()) {
+        parts.push((format!("effort {e}"), muted));
+    }
+    if s.role != ertangle_core::Role::Worker || s.parent.is_some() {
+        parts.push((format!("role {}", s.role.id()), muted));
+    }
+    if s.permission != PermissionPolicy::Auto {
+        parts.push((format!("perm {}", s.permission.id()), muted));
+    }
+    if let Some(c) = s.context {
+        parts.push((format!("ctx {}", c.short()), muted));
+    }
+    parts.push((
+        s.format_budget()
+            .unwrap_or_else(|| format!("${:.4}", s.cost.usd)),
+        muted,
+    ));
+
+    // Leading space, the parts joined by " · ", one trailing space left free.
+    let budget = width.saturating_sub(2);
+    let mut spans = vec![Span::raw(" ")];
+    let mut used = 0usize;
+    for (i, (text, style)) in parts.into_iter().enumerate() {
+        let sep = if i == 0 { "" } else { " · " };
+        let w = sep.width().saturating_add(text.width());
+        if used.saturating_add(w) > budget {
+            // The label is always shown, shortened if needed.
+            if i <= 1 && used < budget {
+                let room = budget.saturating_sub(used).saturating_sub(sep.width());
+                spans.push(Span::styled(sep, muted));
+                spans.push(Span::styled(truncate_width(&text, room), style));
+            }
+            break;
+        }
+        used = used.saturating_add(w);
+        if !sep.is_empty() {
+            spans.push(Span::styled(sep, muted));
+        }
+        spans.push(Span::styled(text, style));
+    }
+    Line::from(spans)
 }
 
 pub(crate) fn diff_line_style(l: &str, theme: &crate::theme::Theme) -> Style {
@@ -4032,6 +4097,13 @@ fn draw_input_separator(
     push_span(&mut spans, &mut used, rest, Style::default().fg(color));
     let line = Rect { height: 1, ..area };
     f.render_widget(Paragraph::new(Line::from(spans)), line);
+    // Join the lines dividing the panels above, where the hint does not cover them.
+    let buf = f.buffer_mut();
+    for &x in &app.panel_dividers {
+        if let Some(cell) = buf.cell_mut((x, line.y)).filter(|c| c.symbol() == "─") {
+            cell.set_symbol("┴");
+        }
+    }
 }
 
 pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
@@ -4075,8 +4147,4 @@ fn all_roots(app: &App) -> Vec<&str> {
     r.sort_unstable();
     r.dedup();
     r
-}
-
-fn multi_project_state(app: &App) -> bool {
-    app.project_count() > 1
 }
