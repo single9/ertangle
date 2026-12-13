@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{CrossHostCfg, HostCfg};
 use crate::xfer_codec::{
-    chunk_count, decode, encode, expected_chunk_len, sha256_hex, Encoded, StreamHash, WireMsg,
-    CHUNK_SIZE,
+    chunk_count, chunk_offset, decode, encode, expected_chunk_len, sha256_hex, Encoded, StreamHash,
+    WireMsg, CHUNK_SIZE,
 };
 use crate::xhost::{audit_entry, clip_reason};
 use crate::{lock, ClientTx, Shared};
@@ -427,20 +427,61 @@ fn recv_finish(root: &Path, id: &str, project_root: &str) -> WireMsg {
     }
 }
 
+/// Chunks listed in a mismatch log line.
+const LOGGED_CHUNKS: u32 = 32;
+
+/// `seq@offset+len:hash` of one chunk, comparable between the two ends of a transfer.
+fn chunk_digest(seq: u32, data: &[u8]) -> String {
+    let mut sha = sha256_hex(data);
+    sha.truncate(12);
+    format!("{seq}@{}+{}:{sha}", chunk_offset(seq), data.len())
+}
+
+/// The sender's bundle as it is now, for a transfer the receiver refused at `Finish`: a hash
+/// that differs from the announced one means the file changed while it was being sent.
+fn describe_bundle(path: &Path, announced: &str) -> String {
+    let now = hash_file(path).unwrap_or_else(|e| e);
+    format!("sender bundle now sha256 {now}, announced {announced}")
+}
+
+/// The first chunks of the sender's bundle, comparable with the receiver's log line.
+fn bundle_digests(path: &Path, total_chunks: u32) -> String {
+    let chunks: Vec<String> = (0..total_chunks.min(LOGGED_CHUNKS))
+        .map(|seq| read_chunk(path, seq).map_or_else(|e| e, |d| chunk_digest(seq, &d)))
+        .collect();
+    chunks.join(" ")
+}
+
 /// Concatenates the chunks into `bundle` and verifies size and whole-content hash.
 fn assemble(dir: &Path, meta: &Meta, bundle: &Path) -> Result<(), String> {
     let mut out = File::create(bundle).map_err(|e| e.to_string())?;
     let mut hash = StreamHash::default();
     let mut size: u64 = 0;
+    let mut chunks = Vec::new();
     for seq in 0..meta.total_chunks {
         let data = fs::read(part_path(dir, seq)).map_err(|e| e.to_string())?;
         hash.update(&data);
+        if seq < LOGGED_CHUNKS {
+            chunks.push(chunk_digest(seq, &data));
+        }
         size = size.saturating_add(data.len() as u64);
         out.write_all(&data).map_err(|e| e.to_string())?;
     }
-    if size != meta.total_size || hash.finish_hex() != meta.sha256 {
+    let actual = hash.finish_hex();
+    if size != meta.total_size || actual != meta.sha256 {
         let _ = fs::remove_file(bundle); // best-effort; the bundle is invalid anyway
-        return Err(tr!("整體內容雜湊或大小不符，已拒絕"));
+        let detail = format!(
+            "size {size}/{}, sha256 {actual}, expected {}",
+            meta.total_size, meta.sha256
+        );
+        tracing::warn!(
+            "assembled transfer does not match: {detail}, chunks {}",
+            chunks.join(" ")
+        );
+        return Err(format!(
+            "{} [{detail}]",
+            tr!("整體內容雜湊或大小不符，已拒絕")
+        ));
     }
     Ok(())
 }
@@ -898,7 +939,14 @@ impl Shared {
         })? {
             WireMsg::Done { refname } => Ok(refname),
             WireMsg::Missing { .. } => Err(Attempt::Retry(tr!("接收端仍有缺漏的區塊"))),
-            WireMsg::Rejected { reason, retry } => Err(refused(reason, retry)),
+            WireMsg::Rejected { reason, retry } => {
+                let local = describe_bundle(&st.bundle, &st.sha256);
+                tracing::warn!(
+                    "transfer {id} refused at finish: {local}, chunks {}",
+                    bundle_digests(&st.bundle, st.total_chunks)
+                );
+                Err(refused(format!("{reason} [{local}]"), retry))
+            }
             _ => Err(Attempt::Fatal(tr!("對端回覆格式不符"))),
         }
     }
@@ -1053,5 +1101,39 @@ impl Shared {
     #[cfg(test)]
     pub(crate) fn xfer_state_for_test(&self, id: &str) -> Option<SendState> {
         lock(&self.xhost).xfers.get(id).cloned()
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+
+    #[test]
+    fn a_mismatched_assembly_names_both_hashes_and_sizes() {
+        let dir = ertangle_test_support::temp_dir("ertangle-xfer-assemble");
+        fs::write(part_path(&dir, 0), b"abc").unwrap();
+        let meta = Meta {
+            total_size: 3,
+            total_chunks: 1,
+            sha256: sha256_hex(b"abd"),
+            branch: "b".into(),
+        };
+        let bundle = dir.join("bundle");
+        let err = assemble(&dir, &meta, &bundle).unwrap_err();
+        for part in ["size 3/3", &sha256_hex(b"abc"), &meta.sha256] {
+            assert!(err.contains(part), "{err} lacks {part}");
+        }
+        assert!(!bundle.exists());
+    }
+
+    #[test]
+    fn a_refused_bundle_is_rehashed_on_the_sender() {
+        let path = ertangle_test_support::temp_dir("ertangle-xfer-describe").join("bundle");
+        fs::write(&path, b"changed").unwrap();
+        let text = describe_bundle(&path, "announced");
+        for part in [&sha256_hex(b"changed"), "announced"] {
+            assert!(text.contains(part), "{text} lacks {part}");
+        }
+        assert_eq!(bundle_digests(&path, 1), chunk_digest(0, b"changed"));
     }
 }

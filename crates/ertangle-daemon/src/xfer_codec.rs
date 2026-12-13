@@ -104,7 +104,12 @@ pub(crate) fn decode(payload: &str, blob: Option<Vec<u8>>) -> Result<WireMsg, St
 pub(crate) fn verify_blob(payload: &str, blob: &[u8]) -> Result<(), String> {
     match serde_json::from_str::<WireMsg>(payload) {
         Ok(WireMsg::Chunk { sha256, .. }) if sha256_hex(blob) == sha256 => Ok(()),
-        Ok(WireMsg::Chunk { .. }) => Err("chunk hash mismatch".into()),
+        Ok(WireMsg::Chunk { seq, sha256, .. }) => Err(format!(
+            "chunk hash mismatch: seq {seq}, offset {}, len {}, expected {sha256}, got {}",
+            chunk_offset(seq),
+            blob.len(),
+            sha256_hex(blob)
+        )),
         Ok(_) => Err("binary blob without a chunk header".into()),
         Err(e) => Err(e.to_string()),
     }
@@ -182,6 +187,11 @@ pub(crate) fn chunk_count(size: u64) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
+/// Byte offset of chunk `seq` in the transferred content.
+pub(crate) fn chunk_offset(seq: u32) -> u64 {
+    u64::from(seq).saturating_mul(CHUNK_SIZE as u64)
+}
+
 /// Expected byte length of chunk `seq` in a transfer of `size` bytes.
 pub(crate) fn expected_chunk_len(size: u64, seq: u32) -> u64 {
     let start = u64::from(seq).saturating_mul(CHUNK_SIZE as u64);
@@ -235,7 +245,10 @@ mod tests {
     fn verify_blob_detects_mismatch() {
         let e = encode(&chunk(b"abc")).unwrap();
         assert!(verify_blob(&e.payload, b"abc").is_ok());
-        assert!(verify_blob(&e.payload, b"abd").is_err());
+        let err = verify_blob(&e.payload, b"abd").unwrap_err();
+        for part in ["seq 3", "len 3", &sha256_hex(b"abc"), &sha256_hex(b"abd")] {
+            assert!(err.contains(part), "{err} lacks {part}");
+        }
         assert!(verify_blob("{\"t\":\"bases\"}", b"abc").is_err());
     }
 

@@ -56,6 +56,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Bug Fixes
 
+- *(xhost)* A transfer refused for a hash mismatch now says which hashes and sizes differ (and the stream of a bad chunk); the daemon log lists the first 32 chunk hashes on both ends
 - *(cli)* A failing `ertangle check` now lists every failing test first, as `binary::path::test` with the start of its panic or error message (6 lines each, 20 tests), instead of possibly ending on cargo's `test failed` line and unrelated output (T192)
 - *(daemon,mcp)* One wake per task completion: later `TASK_DONE` / `TASK_BLOCKED` copies stay in the inbox, a forwarded copy the new session already has is dropped, the unread reminder skips messages already injected or read, and workers are told to report only through `ertangle_task_update` (T191)
 - *(daemon)* A reused worker can be merged again: resuming a session whose worktree was swept after a merge recreates the worktree and branch instead of moving it to the main repo without a branch, and an idle worker with nothing unmerged is fast-forwarded before it gets a new task (T190)

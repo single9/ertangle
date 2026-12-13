@@ -10170,6 +10170,69 @@ fn xfer_resumes_after_interrupt_and_sends_only_missing_chunks() {
     resume_roundtrip();
 }
 
+/// Several transfers share one host link while it keeps dropping: every chunk must still land
+/// in its own transfer, and every assembled bundle must match what was announced.
+#[test]
+fn concurrent_xfers_survive_repeated_link_drops_intact() {
+    let env = xfer_env();
+    let branches = ["feature", "feature-b", "feature-c", "feature-d"];
+    for (salt, branch) in branches.iter().enumerate().skip(1) {
+        git_in(&env.sender_repo, &["checkout", "-q", "-b", branch, "main"]);
+        let mut data = noise(2 * 1024 * 1024 + salt);
+        data.iter_mut().for_each(|b| *b ^= salt as u8);
+        fs::write(env.sender_repo.join("big.bin"), data).unwrap();
+        git_in(&env.sender_repo, &["add", "."]);
+        git_in(&env.sender_repo, &["commit", "-q", "-m", branch]);
+    }
+    let sender = &env.p.sender;
+    let target = format!("{}@gpu", env.sender_repo.display());
+    let ids: Vec<String> = branches
+        .iter()
+        .map(|b| sender.xfer_start(&target, b, None).unwrap())
+        .collect();
+    let states = || -> Vec<crate::xfer::SendState> {
+        ids.iter()
+            .map(|id| sender.xfer_state_for_test(id).unwrap())
+            .collect()
+    };
+    // Each drop waits for further progress, so the drops are spread over the transfers. They
+    // stay below the retry limit: one transfer spends at most one attempt per drop.
+    let mut drops = 0;
+    for _ in 0..1000 {
+        let now = states();
+        let sent: u32 = now.iter().map(|s| s.sent_chunks).sum();
+        let running = now
+            .iter()
+            .any(|s| matches!(s.status, crate::xfer::SendStatus::Running));
+        if !running || drops == 5 {
+            break;
+        }
+        if sent > drops * 2 {
+            if let Some(conn) = sender.xhost_conn_for_test("gpu") {
+                conn.kill_for_test();
+                drops += 1;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(drops > 0, "no drop happened mid-transfer");
+    for (id, branch) in ids.iter().zip(branches) {
+        let st = wait_xfer(sender, id);
+        assert!(
+            matches!(st.status, crate::xfer::SendStatus::Done(_)),
+            "{branch}: {:?}",
+            st.status
+        );
+        assert_eq!(
+            git_in(
+                &env.p.recv_root,
+                &["rev-parse", &format!("refs/ertangle/xfer/{branch}")]
+            ),
+            git_in(&env.sender_repo, &["rev-parse", branch])
+        );
+    }
+}
+
 /// Raw relay connection to the pair's receiver, authenticated as the paired host `laptop`.
 struct RawRelay {
     stream: ConnStream,

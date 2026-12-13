@@ -408,7 +408,10 @@ pub(crate) fn read_xfer_blob(
     // Back to blocking reads for the control lines.
     let _ = stream.set_read_timeout(None);
     let blob = result?;
-    verify_blob(payload, &blob)?;
+    verify_blob(payload, &blob).map_err(|e| match stream {
+        ConnStream::Mux(s) => format!("{e} (stream {})", s.id()),
+        _ => e,
+    })?;
     Ok(blob)
 }
 
