@@ -158,9 +158,10 @@ pub(crate) fn draw_flow_graph(
     area: Rect,
     model: &FlowModel,
     cursor: usize,
+    focused: bool,
     theme: &crate::theme::Theme,
 ) -> bool {
-    draw_flow_graph_titled(f, area, model, cursor, "Flow", theme)
+    draw_flow_graph_titled(f, area, model, cursor, " Flow ", focused, theme)
 }
 
 pub(crate) fn draw_flow_graph_titled(
@@ -169,9 +170,13 @@ pub(crate) fn draw_flow_graph_titled(
     model: &FlowModel,
     cursor: usize,
     title: &str,
+    focused: bool,
     theme: &crate::theme::Theme,
 ) -> bool {
-    let block = Block::default().borders(Borders::ALL).title(title);
+    let block = crate::draw::panel_block(theme, false).title(Line::styled(
+        title.to_string(),
+        crate::draw::panel_title_style(theme, focused),
+    ));
     let inner = block.inner(area);
     if inner.height < 2 || inner.width == 0 {
         return false;
@@ -648,8 +653,10 @@ mod tests {
     fn render(m: &FlowModel, w: u16, h: u16) -> (bool, String) {
         let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
         let mut drawn = false;
-        term.draw(|f| drawn = draw_flow_graph(f, f.area(), m, 0, &crate::theme::Theme::default()))
-            .unwrap();
+        term.draw(|f| {
+            drawn = draw_flow_graph(f, f.area(), m, 0, true, &crate::theme::Theme::default())
+        })
+        .unwrap();
         let text = term
             .backend()
             .buffer()

@@ -256,8 +256,12 @@ pub(crate) fn draw_project(f: &mut TuiFrame, area: Rect, app: &App) {
     } else {
         tr!(" Project · 全部專案 ")
     };
+    let block = crate::draw::panel_block(&app.theme, false).title(Line::styled(
+        title,
+        crate::draw::panel_title_style(&app.theme, false),
+    ));
     let para = Paragraph::new(lines)
-        .block(Block::default().borders(Borders::ALL).title(title))
+        .block(block)
         .wrap(Wrap { trim: false });
     f.render_widget(para, area);
 }
@@ -432,8 +436,12 @@ pub(crate) fn draw_grid(f: &mut TuiFrame, area: Rect, app: &mut App) {
     if ids.is_empty() {
         app.grid_cache.clear();
         f.render_widget(
-            Paragraph::new(tr!("尚無 session：按 n 建立，或直接輸入 prompt"))
-                .block(Block::default().borders(Borders::ALL).title(" Grid ")),
+            Paragraph::new(tr!("尚無 session：按 n 建立，或直接輸入 prompt")).block(
+                crate::draw::panel_block(&app.theme, false).title(Line::styled(
+                    " Grid ",
+                    crate::draw::panel_title_style(&app.theme, true),
+                )),
+            ),
             area,
         );
         return;
@@ -454,20 +462,27 @@ pub(crate) fn draw_grid(f: &mut TuiFrame, area: Rect, app: &mut App) {
         let Some(s) = app.state.sessions.get(&id).cloned() else {
             continue;
         };
-        app.grid_areas.push((*rect, id.clone()));
+        // Cells left of another get the dividing line on their right edge.
+        let separator = rect.right() < area.right();
+        let block = crate::draw::panel_block(&app.theme, separator);
+        let inner = block.inner(*rect);
+        let hit = Rect {
+            width: rect.width.saturating_sub(u16::from(separator)),
+            ..*rect
+        };
+        app.grid_areas.push((hit, id.clone()));
         let selected = start + k == sel;
-        let inner_w = rect.width.saturating_sub(2).max(8) as usize;
+        let inner_w = usize::from(inner.width).max(8);
         let all = grid_cell_lines(app, &id, inner_w);
-        let h = rect.height.saturating_sub(2) as usize;
+        let h = usize::from(inner.height);
         let tail_slice = all.get(all.len().saturating_sub(h)..).unwrap_or(&[]);
         let tail: Vec<Line<'static>> = tail_slice.to_vec();
         let page_info = (k == 0 && pages > 1).then_some((start / GRID_PAGE + 1, pages));
         let title = grid_cell_title(app, &s, k, page_info);
         let has_question = has_pending_question(app, &id);
-        let border = if selected {
-            Style::default()
-                .fg(app.theme.border_focused)
-                .add_modifier(Modifier::BOLD)
+        // The title carries what the box colour used to: selection, waiting, status.
+        let title_style = if selected {
+            crate::draw::panel_title_style(&app.theme, true)
         } else if has_question || s.status == SessionStatus::WaitingApproval {
             Style::default()
                 .fg(app.theme.warn)
@@ -475,10 +490,7 @@ pub(crate) fn draw_grid(f: &mut TuiFrame, area: Rect, app: &mut App) {
         } else {
             Style::default().fg(status_color(s.status, &app.theme))
         };
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_style(border)
-            .title(title);
+        let block = block.title(Line::styled(title, title_style));
         f.render_widget(Paragraph::new(tail).block(block), *rect);
     }
 }

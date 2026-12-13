@@ -157,13 +157,16 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         CenterView::Flow => {
             let model = crate::flow::build_flow_model(app, ertangle_core::now_millis());
             let cursor = app.flow_cursor.min(model.nodes.len().saturating_sub(1));
-            if app.flow_list || !crate::flow::draw_flow_graph(f, center, &model, cursor, &app.theme)
+            let focused = app.sidebar_focus.is_none();
+            if app.flow_list
+                || !crate::flow::draw_flow_graph(f, center, &model, cursor, focused, &app.theme)
             {
-                crate::flow::draw_flow(f, center, &model, cursor, &app.theme);
+                crate::flow::draw_flow(f, center, &model, cursor, focused, &app.theme);
             }
         }
     }
     if let Some(a) = bus_area {
+        let a = right_column(f, a, app);
         if right_bus {
             draw_right_flow_and_bus(f, a, app);
         } else {
@@ -173,6 +176,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         let ow = (main.width * 2 / 5).max(30).min(main.width);
         let r = Rect::new(main.x + main.width - ow, main.y, ow, main.height);
         clear_overlay(f, r, &app.theme);
+        let r = right_column(f, r, app);
         draw_right_flow_and_bus(f, r, app);
     }
     let input_chunk = chunks.get(2).copied().unwrap_or(f.area());
@@ -3703,8 +3707,9 @@ pub(crate) fn draw_worktrees(f: &mut TuiFrame, area: Rect, app: &App) {
 
 pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
     let theme = app.theme.clone();
-    let inner_w = area.width.saturating_sub(2) as usize;
-    let inner_h = area.height.saturating_sub(2) as usize;
+    // A line on top carrying the title, one column of padding on the left.
+    let inner_w = area.width.saturating_sub(1) as usize;
+    let inner_h = area.height.saturating_sub(1) as usize;
     let mut lines: Vec<Line> = Vec::new();
 
     for q in app.state.pending_questions.values() {
@@ -3850,10 +3855,33 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
     } else {
         " Bus / Tasks ".to_string()
     };
+    // Below the Flow pane: the line dividing the two panels carries the title.
+    let block = Block::default()
+        .borders(Borders::TOP)
+        .border_style(Style::default().fg(theme.border))
+        .padding(ratatui::widgets::Padding::left(1))
+        .title(Line::styled(title, panel_title_style(&theme, false)));
     let para = Paragraph::new(lines)
-        .block(Block::default().borders(Borders::ALL).title(title))
+        .block(block)
         .wrap(Wrap { trim: false });
     f.render_widget(para, area);
+}
+
+/// Draw the vertical line on the left edge of a right-hand column and return the area right of
+/// it.
+fn right_column(f: &mut TuiFrame, area: Rect, app: &mut App) -> Rect {
+    if area.width == 0 {
+        return area;
+    }
+    app.panel_dividers.push(area.x);
+    let style = Style::default().fg(app.theme.border);
+    let line: Vec<Line> = (0..area.height).map(|_| Line::styled("│", style)).collect();
+    f.render_widget(Paragraph::new(line), Rect { width: 1, ..area });
+    Rect {
+        x: area.x.saturating_add(1),
+        width: area.width.saturating_sub(1),
+        ..area
+    }
 }
 
 fn draw_right_flow_and_bus(f: &mut TuiFrame, area: Rect, app: &App) {
@@ -3867,6 +3895,15 @@ fn draw_right_flow_and_bus(f: &mut TuiFrame, area: Rect, app: &App) {
         }
         if let Some(&bottom) = chunks.get(1) {
             draw_bus(f, bottom, app);
+            // Join the dividing line to the column's vertical line.
+            let x = bottom.x.saturating_sub(1);
+            if let Some(cell) = f
+                .buffer_mut()
+                .cell_mut((x, bottom.y))
+                .filter(|c| c.symbol() == "│")
+            {
+                cell.set_symbol("├");
+            }
         }
     } else {
         crate::flow::draw_flow_pane(f, area, app);

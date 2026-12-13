@@ -28,9 +28,10 @@ pub(crate) fn draw_flow_pane(f: &mut TuiFrame, area: Rect, app: &crate::app::App
     } else {
         " Flow ".to_string()
     };
-    if app.flow_list || !graph::draw_flow_graph_titled(f, area, &model, cursor, &title, &app.theme)
+    if app.flow_list
+        || !graph::draw_flow_graph_titled(f, area, &model, cursor, &title, false, &app.theme)
     {
-        draw::draw_flow_titled(f, area, &model, cursor, &title, &app.theme);
+        draw::draw_flow_titled(f, area, &model, cursor, &title, false, &app.theme);
     }
 }
 

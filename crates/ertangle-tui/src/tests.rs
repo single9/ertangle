@@ -6448,8 +6448,10 @@ fn flow_model() -> crate::flow::FlowModel {
 
 fn render_flow(model: &crate::flow::FlowModel, w: u16, h: u16) -> String {
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
-    term.draw(|f| crate::flow::draw_flow(f, f.area(), model, 1, &crate::theme::Theme::default()))
-        .unwrap();
+    term.draw(|f| {
+        crate::flow::draw_flow(f, f.area(), model, 1, true, &crate::theme::Theme::default())
+    })
+    .unwrap();
     buffer_text(&term)
 }
 
@@ -13408,4 +13410,98 @@ fn borderless_separator_never_cuts_wide_characters() {
             assert_eq!(buf[(x, y)].symbol(), "│", "width {width} row {y}");
         }
     }
+}
+
+#[test]
+fn borderless_three_layout_divides_the_right_column_with_lines() {
+    let mut app = borderless_app();
+    app.set_layout(LayoutMode::Three);
+    app.right_bus = true;
+    let (term, _) = render_size(&mut app, 140, 40);
+    let buf = term.backend().buffer();
+    let input_y = app.input_area.y;
+    assert_eq!(app.panel_dividers.len(), 2, "{:?}", app.panel_dividers);
+    for &x in &app.panel_dividers {
+        assert_eq!(buf[(x, input_y)].symbol(), "┴", "x {x}");
+    }
+    // The right column: one vertical line, joined to the line above the Bus.
+    let right = app.panel_dividers[1];
+    let column: String = (2..input_y).map(|y| buf[(right, y)].symbol()).collect();
+    assert_eq!(column.matches('├').count(), 1, "{column}");
+    assert_eq!(
+        column.matches('│').count(),
+        usize::from(input_y - 3),
+        "{column}"
+    );
+    let bus_y = (2..input_y)
+        .find(|&y| buf[(right, y)].symbol() == "├")
+        .unwrap();
+    assert!(row_text(&term, bus_y).contains("├ Bus / Tasks ─"));
+    assert!(
+        row_text(&term, 2).contains("│ Flow"),
+        "{}",
+        row_text(&term, 2)
+    );
+    let main_rows: String = (2..input_y).map(|y| row_text(&term, y)).collect();
+    assert!(!main_rows.contains(['┌', '┐', '└', '┘']), "{main_rows}");
+
+    // Clicks in the Sessions column still select.
+    let (mut w, _peer) = pair_writer();
+    let list = crate::draw::sessions_list_area(app.sessions_area);
+    handle_mouse(&mut app, &mut w, click_at(list.x + 1, list.y + 2)).unwrap();
+    assert_eq!(app.selected, 2);
+}
+
+#[test]
+fn borderless_tabs_layout_has_no_dividers() {
+    let mut app = borderless_app();
+    app.set_layout(LayoutMode::Tabs);
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert!(app.panel_dividers.is_empty());
+    assert!(!row_text(&term, app.input_area.y).contains('┴'));
+    // Session tabs on the first main row, the Transcript title under them.
+    assert!(row_text(&term, 2).contains("worker-01"));
+    assert_eq!(app.transcript_area.y, 3);
+    assert_eq!(app.transcript_viewport, 17);
+    let (mut w, _peer) = pair_writer();
+    let (tab, _) = *app.tab_areas.iter().find(|(_, i)| *i == 1).unwrap();
+    handle_mouse(&mut app, &mut w, click_at(tab.x, tab.y)).unwrap();
+    assert_eq!(app.selected, 1);
+}
+
+#[test]
+fn borderless_grid_cells_divide_with_lines_and_show_state_on_the_title() {
+    let mut app = borderless_app();
+    app.view = CenterView::Grid;
+    app.selected = 0;
+    app.state.sessions.get_mut("ses_p02").unwrap().status = SessionStatus::WaitingApproval;
+    let (term, _) = render_size(&mut app, 120, 30);
+    let buf = term.backend().buffer();
+    assert_eq!(app.grid_areas.len(), 3);
+    let (first, first_id) = app.grid_areas[0].clone();
+    // A cell left of another ends at the dividing line, which no cell claims.
+    let line_x = first.right();
+    assert_eq!(buf[(line_x, first.y + 1)].symbol(), "│");
+    assert!(app
+        .grid_areas
+        .iter()
+        .all(|(r, _)| !r.contains((line_x, first.y + 1).into())));
+    // Selected cell: accent title; a waiting one: warning title.
+    let title_fg = |r: &Rect| buf[(r.x + 1, r.y)].fg;
+    assert_eq!(title_fg(&first), app.theme.accent);
+    let (waiting, _) = app
+        .grid_areas
+        .iter()
+        .find(|(_, id)| id == "ses_p02")
+        .unwrap();
+    assert_eq!(title_fg(waiting), app.theme.warn);
+
+    // Clicks select a cell; the line selects nothing.
+    let (mut w, _peer) = pair_writer();
+    let (second, second_id) = app.grid_areas[1].clone();
+    handle_mouse(&mut app, &mut w, click_at(second.x + 2, second.y + 2)).unwrap();
+    assert_eq!(app.selected_id(), Some(second_id.clone()));
+    handle_mouse(&mut app, &mut w, click_at(line_x, first.y + 2)).unwrap();
+    assert_eq!(app.selected_id(), Some(second_id));
+    assert_ne!(first_id, "ses_p02");
 }

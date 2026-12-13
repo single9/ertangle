@@ -25,9 +25,10 @@ pub(crate) fn draw_flow(
     area: Rect,
     model: &FlowModel,
     cursor: usize,
+    focused: bool,
     theme: &crate::theme::Theme,
 ) {
-    draw_flow_titled(f, area, model, cursor, "Flow", theme);
+    draw_flow_titled(f, area, model, cursor, " Flow ", focused, theme);
 }
 
 pub(crate) fn draw_flow_titled(
@@ -36,9 +37,13 @@ pub(crate) fn draw_flow_titled(
     model: &FlowModel,
     cursor: usize,
     title: &str,
+    focused: bool,
     theme: &crate::theme::Theme,
 ) {
-    let block = Block::default().borders(Borders::ALL).title(title);
+    let block = crate::draw::panel_block(theme, false).title(Line::styled(
+        title.to_string(),
+        crate::draw::panel_title_style(theme, focused),
+    ));
     let inner = block.inner(area);
     f.render_widget(block, area);
     if inner.width == 0 || inner.height == 0 {
