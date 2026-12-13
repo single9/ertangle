@@ -194,9 +194,10 @@ pub(crate) fn handle_mouse(
                 }
                 return Ok(());
             }
-            let p_area = app.projects_area;
-            if p_area.width > 0 && p_area.height > 0 && p_area.contains(pos) {
-                crate::menu::start_project_picker(app);
+            if let Some((_, target)) = app.strip_areas.iter().find(|(r, _)| r.contains(pos)) {
+                let target = target.clone();
+                crate::strip::switch(app, &target);
+                writer.set_active(&app.active_host);
                 return Ok(());
             }
             if area.width > 0

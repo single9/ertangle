@@ -4553,7 +4553,7 @@ msgstr ""
 msgid "本專案"
 msgstr ""
 
-#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs
+#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs
 msgid "全部專案"
 msgstr ""
 
@@ -4667,22 +4667,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "⏸暫停跟隨"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " p 專案 · H 主機 "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " · 他案 {n} live"
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " Project "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " Project ({n}) "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs
@@ -5110,6 +5094,10 @@ msgid "只看本專案／顯示全部專案 (session、Bus、任務)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
+msgid "切換到上一個／下一個專案 (專案列；點擊亦可)"
+msgstr ""
+
+#: crates/ertangle-tui/src/help.rs
 msgid "(多主機)循環篩選主機"
 msgstr ""
 
@@ -5293,7 +5281,7 @@ msgstr ""
 msgid "(Tasks 視圖) 需等待的前置任務；黃色 = 尚未完成、灰色 = 已完成"
 msgstr ""
 
-#: crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/quota.rs
+#: crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/quota.rs crates/ertangle-tui/src/strip.rs
 msgid "全部"
 msgstr ""
 

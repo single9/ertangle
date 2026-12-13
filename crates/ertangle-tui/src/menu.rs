@@ -2599,7 +2599,7 @@ fn project_row_label(row: &ProjectRow) -> String {
 }
 
 /// Switch the view to "All Projects" scope and reset per-project view state.
-fn switch_to_all_projects(app: &mut App) {
+pub(crate) fn switch_to_all_projects(app: &mut App) {
     app.scope_here = false;
     app.project_scope = None;
     app.sidebar_focus = None;

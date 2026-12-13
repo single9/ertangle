@@ -36,6 +36,7 @@ mod quota;
 mod remote_tree;
 mod search;
 mod settings;
+mod strip;
 mod tasks;
 mod term_reply;
 mod theme;

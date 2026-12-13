@@ -1,6 +1,6 @@
 # T194: Project strip: see every project's state without opening the picker
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: tui / Depends on: T193
 

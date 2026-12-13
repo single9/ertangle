@@ -4716,22 +4716,6 @@ msgid "⏸暫停跟隨"
 msgstr "⏸not following"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " p 專案 · H 主機 "
-msgstr " p Project · H Host "
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " · 他案 {n} live"
-msgstr " · +{n} live elsewhere"
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " Project "
-msgstr " Project "
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " Project ({n}) "
-msgstr " Project ({n}) "
-
-#: crates/ertangle-tui/src/draw.rs
 msgid "已結束 ({n})"
 msgstr "Ended ({n})"
 
@@ -5156,6 +5140,10 @@ msgid "只看本專案／顯示全部專案 (session、Bus、任務)"
 msgstr "Show this project only / all projects (sessions, Bus, tasks)"
 
 #: crates/ertangle-tui/src/help.rs
+msgid "切換到上一個／下一個專案 (專案列；點擊亦可)"
+msgstr "Previous / next project (project strip; clicking works too)"
+
+#: crates/ertangle-tui/src/help.rs
 msgid "(多主機)循環篩選主機"
 msgstr "(Multi-host) Cycle the host filter"
 
@@ -5340,6 +5328,7 @@ msgid "(Tasks 視圖) 需等待的前置任務；黃色 = 尚未完成、灰色 
 msgstr "(Tasks view) prerequisite task to wait for; yellow = pending, gray = done"
 
 #: crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/quota.rs
+#: crates/ertangle-tui/src/strip.rs
 msgid "全部"
 msgstr "All"
 
@@ -7064,6 +7053,18 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid " p 專案 · H 主機 "
+#~ msgstr " p Project · H Host "
+
+#~ msgid " · 他案 {n} live"
+#~ msgstr " · +{n} live elsewhere"
+
+#~ msgid " Project "
+#~ msgstr " Project "
+
+#~ msgid " Project ({n}) "
+#~ msgstr " Project ({n}) "
 
 #~ msgid "未知的命令：/{verb} (沒有選取的 session 可轉發)"
 #~ msgstr "Unknown command: /{verb} (no selected session to forward it to)"

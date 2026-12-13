@@ -457,6 +457,11 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
         }
         KeyCode::Char('T') => toggle_thoughts(app),
         KeyCode::Char('p') => app.toggle_projects_focus(),
+        KeyCode::Char(c @ (',' | '.')) => {
+            if crate::strip::cycle(app, if c == ',' { -1 } else { 1 }) {
+                writer.set_active(&app.active_host);
+            }
+        }
         KeyCode::Char('P') => {
             crate::app::toggle_scope(app, None);
             writer.set_active(&app.active_host);

@@ -1,0 +1,291 @@
+//! Project strip: one line under the header showing every project's state, so a project waiting
+//! for the user is noticed without opening the picker. It only renders and drives the existing
+//! project scope; it is not a mode of its own.
+
+use std::collections::BTreeMap;
+
+use ertangle_core::{Session, SessionStatus, State};
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+use ratatui::Frame as TuiFrame;
+use tr::tr;
+use unicode_width::UnicodeWidthStr;
+
+use crate::app::{truncate_width, App};
+
+/// Whether the session is blocked on the user (question or permission prompt).
+pub(crate) fn is_waiting(state: &State, s: &Session) -> bool {
+    s.status == SessionStatus::WaitingApproval
+        || state
+            .pending_permissions
+            .values()
+            .any(|p| p.session == s.id)
+        || state.pending_questions.values().any(|q| q.session == s.id)
+}
+
+/// Session counts of one project, by the states the strip reports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Counts {
+    pub(crate) waiting: usize,
+    /// Failed, including agents that ran out of quota.
+    pub(crate) failed: usize,
+    pub(crate) running: usize,
+}
+
+impl Counts {
+    fn add(&mut self, state: &State, s: &Session) {
+        let n = if s.status.is_live() && is_waiting(state, s) {
+            &mut self.waiting
+        } else if s.status == SessionStatus::Failed {
+            &mut self.failed
+        } else if matches!(s.status, SessionStatus::Busy | SessionStatus::Starting) {
+            &mut self.running
+        } else {
+            return;
+        };
+        *n = n.saturating_add(1);
+    }
+
+    fn badges(&self) -> String {
+        [("⏸", self.waiting), ("✗", self.failed), ("●", self.running)]
+            .iter()
+            .filter(|(_, n)| *n > 0)
+            .map(|(glyph, n)| format!(" {glyph}{n}"))
+            .collect()
+    }
+}
+
+/// The scope a chip switches to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    All,
+    /// Project root (single host).
+    Root(String),
+    /// Cross-host logical project (multiple hosts).
+    Logical(String),
+    /// The "+N" overflow marker: opens the project picker.
+    Picker,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Entry {
+    pub(crate) target: Target,
+    pub(crate) name: String,
+    pub(crate) counts: Counts,
+    pub(crate) current: bool,
+}
+
+/// "All projects" followed by every project of the picker, in name order so chips stay put.
+/// Empty when there are fewer than two projects.
+pub(crate) fn entries(app: &App) -> Vec<Entry> {
+    let multi = app.has_multiple_hosts();
+    let mut counts: BTreeMap<String, Counts> = BTreeMap::new();
+    for (host, state) in app.host_states() {
+        for s in state.sessions.values() {
+            let root = s.project_root();
+            let key = if multi {
+                app.resolve_logical_project(host, root)
+            } else {
+                root.to_string()
+            };
+            counts.entry(key).or_default().add(state, s);
+        }
+    }
+    let mut projects: Vec<Entry> = if multi {
+        let scope = app.effective_project_scope();
+        app.all_logical_project_entries()
+            .into_iter()
+            .map(|p| Entry {
+                counts: counts.get(&p.name).copied().unwrap_or_default(),
+                current: scope.as_deref() == Some(p.name.as_str()),
+                target: Target::Logical(p.name.clone()),
+                name: p.name,
+            })
+            .collect()
+    } else {
+        app.all_project_entries()
+            .into_iter()
+            .filter(|(key, ..)| !key.root.trim().is_empty())
+            .map(|(key, name, ..)| Entry {
+                counts: counts.get(&key.root).copied().unwrap_or_default(),
+                current: app.scope_here && key.root == app.home_project,
+                target: Target::Root(key.root),
+                name,
+            })
+            .collect()
+    };
+    if projects.len() < 2 {
+        return Vec::new();
+    }
+    projects.sort_by_cached_key(|e| (e.name.to_lowercase(), e.name.clone()));
+    let all = Entry {
+        target: Target::All,
+        name: tr!("全部"),
+        counts: Counts::default(),
+        current: !projects.iter().any(|e| e.current),
+    };
+    std::iter::once(all).chain(projects).collect()
+}
+
+/// One chip as drawn: `[name badges]` when current, else padded with spaces.
+fn chip_text(e: &Entry, cap: usize) -> String {
+    let body = format!("{}{}", truncate_width(&e.name, cap), e.counts.badges());
+    if e.current {
+        format!("[{body}]")
+    } else {
+        format!(" {body} ")
+    }
+}
+
+/// Lower ranks are kept first when not every chip fits.
+fn keep_rank(e: &Entry) -> u8 {
+    match (e.current, e.counts) {
+        (_, c) if c.waiting > 0 => 0,
+        (true, _) => 1,
+        (_, c) if c.failed > 0 => 2,
+        (_, c) if c.running > 0 => 3,
+        _ if e.target != Target::All => 4,
+        _ => 5,
+    }
+}
+
+/// Chips to draw for `width` columns: names are shortened first, then whole chips are hidden
+/// (those needing attention last) and counted in a trailing "+N".
+pub(crate) fn fit(entries: &[Entry], width: usize) -> Vec<(Target, String, Counts, bool)> {
+    let chip = |e: &Entry, cap| (e.target.clone(), chip_text(e, cap), e.counts, e.current);
+    for cap in [usize::MAX, 16, 12, 10, 8, 6] {
+        let total: usize = entries.iter().map(|e| chip_text(e, cap).width()).sum();
+        if total <= width {
+            return entries.iter().map(|e| chip(e, cap)).collect();
+        }
+    }
+    // Room for the widest possible "+N ⏸" marker.
+    let budget = width.saturating_sub(format!(" +{} ⏸ ", entries.len()).width());
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    order.sort_by_key(|&i| entries.get(i).map(keep_rank));
+    let mut used = 0usize;
+    let mut kept = vec![false; entries.len()];
+    for i in order {
+        let Some(e) = entries.get(i) else { continue };
+        let w = chip_text(e, 6).width();
+        if used.saturating_add(w) > budget {
+            break;
+        }
+        used = used.saturating_add(w);
+        if let Some(k) = kept.get_mut(i) {
+            *k = true;
+        }
+    }
+    let mut out = Vec::new();
+    let mut hidden = Counts::default();
+    let mut hidden_n = 0usize;
+    for (e, keep) in entries.iter().zip(kept) {
+        if keep {
+            out.push(chip(e, 6));
+        } else {
+            hidden_n = hidden_n.saturating_add(1);
+            hidden.waiting = hidden.waiting.saturating_add(e.counts.waiting);
+        }
+    }
+    let mark = if hidden.waiting > 0 { " ⏸" } else { "" };
+    out.push((
+        Target::Picker,
+        format!(" +{hidden_n}{mark} "),
+        hidden,
+        false,
+    ));
+    out
+}
+
+pub(crate) fn draw(f: &mut TuiFrame, area: Rect, app: &mut App, entries: &[Entry]) {
+    let theme = &app.theme;
+    let mut spans = Vec::new();
+    let mut areas = Vec::new();
+    let mut x = area.x;
+    for (target, text, counts, current) in fit(entries, area.width as usize) {
+        let w = u16::try_from(text.width()).unwrap_or(u16::MAX);
+        let visible = w.min(area.right().saturating_sub(x));
+        if visible > 0 {
+            areas.push((Rect::new(x, area.y, visible, 1), target.clone()));
+        }
+        x = x.saturating_add(w);
+        let mut style = match &target {
+            Target::Logical(key) | Target::Root(key) => {
+                Style::default().fg(theme.project_color(crate::app::project_color_index(key)))
+            }
+            _ => Style::default().fg(theme.muted),
+        };
+        if current {
+            style = style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+        }
+        if counts.waiting > 0 {
+            // Filled chip: the one thing that must be seen from across the room.
+            style = style
+                .fg(theme.badge_fg(theme.warn))
+                .bg(theme.warn)
+                .add_modifier(Modifier::BOLD);
+            spans.push(Span::styled(text, style));
+            continue;
+        }
+        // Colour the failed and running badges on their own.
+        let mut rest = text.as_str();
+        for (glyph, count, color) in [
+            ("✗", counts.failed, theme.error),
+            ("●", counts.running, theme.success),
+        ] {
+            let badge = format!("{glyph}{count}");
+            if let Some((before, after)) = rest.rsplit_once(&badge).filter(|_| count > 0) {
+                spans.push(Span::styled(before.to_string(), style));
+                spans.push(Span::styled(badge, style.fg(color)));
+                rest = after;
+            }
+        }
+        spans.push(Span::styled(rest.to_string(), style));
+    }
+    app.strip_areas = areas;
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// Switch the project scope to `target`.
+pub(crate) fn switch(app: &mut App, target: &Target) {
+    match target {
+        Target::All => crate::menu::switch_to_all_projects(app),
+        Target::Logical(name) => app.switch_to_logical_project(name),
+        Target::Root(root) => {
+            // Roots listed from sessions need not exist on disk any more.
+            if app.set_active_project(std::path::Path::new(root)).is_ok() {
+                app.sidebar_focus = None;
+                app.clamp_selection();
+            } else {
+                let name = crate::app::project_name(root, &[]);
+                app.switch_to_project_root(root, &name);
+            }
+        }
+        Target::Picker => crate::menu::start_project_picker(app),
+    }
+}
+
+/// Move the scope `delta` chips along the strip, wrapping. Returns `false` when there is no strip.
+pub(crate) fn cycle(app: &mut App, delta: isize) -> bool {
+    let entries = entries(app);
+    let Ok(len) = isize::try_from(entries.len()) else {
+        return false;
+    };
+    let pos = entries
+        .iter()
+        .position(|e| e.current)
+        .and_then(|i| isize::try_from(i).ok())
+        .unwrap_or(0);
+    let Some(next) = pos
+        .saturating_add(delta)
+        .checked_rem_euclid(len)
+        .and_then(|i| usize::try_from(i).ok())
+        .and_then(|i| entries.get(i))
+    else {
+        return false;
+    };
+    switch(app, &next.target);
+    true
+}

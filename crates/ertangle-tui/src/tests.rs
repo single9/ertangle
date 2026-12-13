@@ -792,6 +792,7 @@ fn layout_modes_render_expected_panes() {
     assert!(two.contains("Sessions") && !two.contains("Project ·"));
 
     app.layout = LayoutMode::Tabs;
+    app.home_project = "/tmp".into(); // one project: no strip above the tabs
     let (term, tabs) = render_size(&mut app, 120, 40);
     assert!(!tabs.contains("Sessions") && !tabs.contains("Project ·"));
     assert!(row_text(&term, 2).contains("worker"));
@@ -812,6 +813,7 @@ fn tabs_keep_selected_visible_when_overflowing() {
         );
     }
     app.layout = LayoutMode::Tabs;
+    app.home_project = "/tmp".into(); // one project: no strip above the tabs
     for (sel, expected_label) in [(0, "worker"), (5, "label-04"), (12, "label-11")] {
         app.selected = sel;
         let (term, _) = render_size(&mut app, 50, 20);
@@ -5962,6 +5964,7 @@ fn question_answered_does_not_reopen_before_daemon_clears_it() {
 fn question_docked_above_input_hides_selected_banner() {
     use ratatui::{backend::TestBackend, Terminal};
     let (mut app, _q) = auto_open_app();
+    app.home_project = app.state.sessions["ses_q"].project_root().to_string(); // no strip mark
     app.auto_open_question();
     let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
     term.draw(|f| crate::draw::draw(f, &mut app)).unwrap();
@@ -7434,41 +7437,128 @@ fn adaptive_three_column_expansion() {
 }
 
 #[test]
-fn other_project_summary_rows_in_sidebar() {
-    let mut app = sample_app(&["echo 1"]);
-    app.home_project = "/work/alpha".into();
-    if let Some(s) = app.state.sessions.get_mut("ses_test") {
-        s.cwd = "/work/alpha".into();
-    }
-    // Add a session in another project.
-    let mut s_other = app.state.sessions.get("ses_test").unwrap().clone();
-    s_other.id = "ses_other".into();
-    s_other.cwd = "/work/beta".into();
-    s_other.label = "other-worker".into();
-    s_other.status = SessionStatus::Busy;
-    app.state.sessions.insert("ses_other".into(), s_other);
-
+fn project_strip_summarizes_every_project_state() {
+    let mut app = many_projects_app(3);
     app.scope_here = true;
-    let summaries = app.other_project_summaries();
-    assert_eq!(summaries, vec![("beta".to_string(), 1, 1)]);
+    app.home_project = "/work/p01".into();
+    // p02 waits on a question, p03 failed; p01 is running and in scope.
+    app.state.sessions.get_mut("ses_p02").unwrap().status = SessionStatus::Idle;
+    let mut q = qpick_q("qst_strip", false, true, None);
+    q.session = "ses_p02".into();
+    app.state.pending_questions.insert(q.id.clone(), q);
+    app.state.sessions.get_mut("ses_p03").unwrap().status = SessionStatus::Failed;
 
-    let (_, text) = render_size(&mut app, 160, 40);
-    assert!(text.contains("Project (2)"), "switcher title: {text}");
-    assert!(text.contains("p · [▾]"), "switcher affordance: {text}");
-    assert!(text.contains("Sessions"), "sessions panel title: {text}");
-    assert!(
-        squash(&text).contains(&squash("● alpha (1 live / 1) · 他案 1 live")),
-        "active project + other-project badge: {text}"
+    let entries = crate::strip::entries(&app);
+    let got: Vec<(&str, usize, usize, usize, bool)> = entries
+        .iter()
+        .skip(1)
+        .map(|e| {
+            let c = e.counts;
+            (e.name.as_str(), c.waiting, c.failed, c.running, e.current)
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("p01", 0, 0, 1, true),
+            ("p02", 1, 0, 0, false),
+            ("p03", 0, 1, 0, false),
+        ]
     );
-    // The compact switcher no longer lists other projects as rows.
-    assert!(!text.contains("○ beta"), "no per-project rows: {text}");
-    assert_eq!(app.projects_area.height, 3, "switcher is 3 rows tall");
-    // Selection stays on the first session in the current project.
-    assert_eq!(app.selected, 0);
+    assert!(!entries[0].current, "\"all\" is not the scope here");
 
-    // When scope_here is false, other_project_summaries is empty.
+    // Every layout shows the line under the header, waiting filled with the warning colour.
+    for layout in [LayoutMode::Two, LayoutMode::Tabs, LayoutMode::Three] {
+        app.set_layout(layout);
+        let (term, _) = render_size(&mut app, 100, 30);
+        let row = row_text(&term, 2);
+        assert!(row.contains("[p01 ●1]"), "{layout:?}: {row}");
+        assert!(row.contains("p02 ⏸1"), "{layout:?}: {row}");
+        assert!(row.contains("p03 ✗1"), "{layout:?}: {row}");
+        let (area, _) = app
+            .strip_areas
+            .iter()
+            .find(|(_, t)| *t == crate::strip::Target::Root("/work/p02".into()))
+            .unwrap();
+        assert_eq!(
+            term.backend().buffer()[(area.x + 1, area.y)].bg,
+            app.theme.warn
+        );
+    }
+
+    // A single project has no strip.
+    app.state.sessions.retain(|id, _| id == "ses_p01");
+    app.state.pending_questions.clear();
+    assert!(crate::strip::entries(&app).is_empty());
+    let _ = render_size(&mut app, 100, 30);
+    assert!(app.strip_areas.is_empty());
+}
+
+#[test]
+fn project_strip_overflow_keeps_projects_needing_attention() {
+    let mut app = many_projects_app(12);
+    for s in app.state.sessions.values_mut() {
+        s.cwd = format!("{}-long-project-name", s.cwd);
+        s.status = SessionStatus::Idle;
+    }
+    app.state.sessions.get_mut("ses_p11").unwrap().status = SessionStatus::WaitingApproval;
+    app.scope_here = true;
+    app.home_project = "/work/p07-long-project-name".into();
+    let entries = crate::strip::entries(&app);
+
+    let text = |width| {
+        crate::strip::fit(&entries, width)
+            .into_iter()
+            .map(|(_, t, ..)| t)
+            .collect::<String>()
+    };
+    // Wide: full names. Narrower: shortened, nothing hidden.
+    assert!(text(400).contains("p11-long-project-name ⏸1"));
+    let short = text(140);
+    assert!(short.contains('…') && !short.contains('+'), "{short}");
+    // Narrow: waiting and current stay, the rest are counted.
+    let narrow = text(36);
+    assert!(narrow.contains("p11-l… ⏸1"), "{narrow}");
+    assert!(narrow.contains("[p07-l…]"), "{narrow}");
+    assert!(narrow.contains('+'), "{narrow}");
+    assert!(
+        unicode_width::UnicodeWidthStr::width(narrow.as_str()) <= 36,
+        "{narrow}"
+    );
+    // Too narrow even for the waiting one: the marker still says something waits.
+    assert!(text(14).contains('⏸'), "{}", text(14));
+}
+
+#[test]
+fn project_strip_keys_cycle_the_scope() {
+    let mut app = many_projects_app(2);
+    let (mut w, _peer) = pair_writer();
     app.scope_here = false;
-    assert!(app.other_project_summaries().is_empty());
+    let mut press = |app: &mut App, c| handle_key(app, &mut w, kev(KeyCode::Char(c))).unwrap();
+    press(&mut app, '.');
+    assert!(app.scope_here);
+    assert_eq!(app.home_project, "/work/p01");
+    press(&mut app, '.');
+    assert_eq!(app.home_project, "/work/p02");
+    press(&mut app, '.');
+    assert!(!app.scope_here, "wraps to all projects");
+    press(&mut app, ',');
+    assert_eq!(app.home_project, "/work/p02");
+}
+
+#[test]
+fn project_strip_switches_logical_projects_across_hosts() {
+    let mut app = two_host_app();
+    let entries = crate::strip::entries(&app);
+    let target = crate::strip::Target::Logical("proj".into());
+    assert!(entries.iter().any(|e| e.target == target), "{entries:?}");
+    crate::strip::switch(&mut app, &target);
+    assert_eq!(app.effective_project_scope().as_deref(), Some("proj"));
+    assert!(crate::strip::entries(&app)
+        .iter()
+        .any(|e| e.target == target && e.current));
+    crate::strip::switch(&mut app, &crate::strip::Target::All);
+    assert_eq!(app.effective_project_scope(), None);
 }
 
 fn click_at(column: u16, row: u16) -> MouseEvent {
@@ -7510,7 +7600,7 @@ fn picker_row(app: &App, idx: usize) -> u16 {
 }
 
 #[test]
-fn t110_clicking_projects_panel_switches_project_and_toggles_scope() {
+fn t110_clicking_project_strip_switches_project_and_scope() {
     let mut app = sample_app(&["echo 1"]);
     app.home_project = "/work/alpha".into();
     if let Some(s) = app.state.sessions.get_mut("ses_test") {
@@ -7528,40 +7618,24 @@ fn t110_clicking_projects_panel_switches_project_and_toggles_scope() {
     let _ = render_size(&mut app, 120, 40);
     let (mut w, _peer) = pair_writer();
 
-    // Clicking anywhere on the compact switcher opens the project picker.
-    let (px, py) = (app.projects_area.x + 2, app.projects_area.y + 1);
-    handle_mouse(&mut app, &mut w, click_at(px, py)).unwrap();
-    assert_eq!(app.mode, Mode::Pick);
-    assert!(matches!(
-        app.picker.as_ref().map(|p| &p.stage),
-        Some(crate::menu::PickStage::Project)
-    ));
-
-    // Clicking the beta row in the picker confirms it (root missing locally -> listed fallback).
-    let _ = render_size(&mut app, 120, 40);
-    let beta = picker_index(&app, "/work/beta");
-    let row = picker_row(&app, beta);
-    let ev = click_at(app.picker_area.x + 4, row);
+    let chip = |app: &App, target: crate::strip::Target| {
+        let (area, _) = app.strip_areas.iter().find(|(_, t)| *t == target).unwrap();
+        click_at(area.x + 1, area.y)
+    };
+    let ev = chip(&app, crate::strip::Target::Root("/work/beta".into()));
     handle_mouse(&mut app, &mut w, ev).unwrap();
     assert_eq!(app.mode, Mode::Normal);
-    assert!(app.picker.is_none());
     assert_eq!(app.home_project, "/work/beta");
     assert!(app.scope_here);
 
-    // Reopen and click "All Projects" (row 0) -> switches to All Projects mode.
     let _ = render_size(&mut app, 120, 40);
-    handle_mouse(&mut app, &mut w, click_at(px, py)).unwrap();
-    let _ = render_size(&mut app, 120, 40);
-    let all = picker_index(&app, crate::menu::ALL_PROJECTS_VALUE);
-    assert_eq!(all, 0);
-    let row = picker_row(&app, all);
-    let ev = click_at(app.picker_area.x + 4, row);
+    let ev = chip(&app, crate::strip::Target::All);
     handle_mouse(&mut app, &mut w, ev).unwrap();
     assert!(!app.scope_here);
     assert_eq!(app.mode, Mode::Normal);
 
     // Picking "All Projects" again keeps All Projects (no toggling back).
-    handle_mouse(&mut app, &mut w, click_at(px, py)).unwrap();
+    handle_key(&mut app, &mut w, kev(KeyCode::Char('p'))).unwrap();
     let _ = render_size(&mut app, 120, 40);
     assert_eq!(app.picker.as_ref().unwrap().cursor, 0);
     let row = picker_row(&app, 0);
@@ -7915,20 +7989,13 @@ fn t87_sidebar_keyboard_navigation_and_focus() {
     app.show_ended = false;
     assert_eq!(app.visible_sessions().len(), 1);
     assert_eq!(app.ended_count(), 1);
-    assert_eq!(app.other_project_roots().len(), 1);
 
     // Initially at session 0, sidebar_focus is None.
     assert_eq!(app.selected, 0);
     assert_eq!(app.sidebar_focus, None);
 
-    // Moving up at session 0 focuses the compact project switcher; further up stays there.
+    // Moving up at session 0 stays there.
     handle_key(&mut app, &mut w, kev(KeyCode::Char('k'))).unwrap();
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::ProjectSwitcher));
-    handle_key(&mut app, &mut w, kev(KeyCode::Char('k'))).unwrap();
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::ProjectSwitcher));
-
-    // Moving down from the switcher returns to session 0.
-    handle_key(&mut app, &mut w, kev(KeyCode::Char('j'))).unwrap();
     assert_eq!(app.sidebar_focus, None);
     assert_eq!(app.selected, 0);
 
@@ -8012,12 +8079,8 @@ fn t87_sidebar_activation_and_project_switch() {
     handle_key(&mut app, &mut w, kev(KeyCode::Char('h'))).unwrap();
     assert!(!app.show_ended);
 
-    // Navigate up from EndedFold -> session 0 -> ProjectSwitcher and open the picker with Enter.
-    handle_key(&mut app, &mut w, kev(KeyCode::Char('k'))).unwrap();
-    assert_eq!(app.sidebar_focus, None);
-    handle_key(&mut app, &mut w, kev(KeyCode::Char('k'))).unwrap();
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::ProjectSwitcher));
-    handle_key(&mut app, &mut w, kev(KeyCode::Enter)).unwrap();
+    // Open the picker with `p`.
+    handle_key(&mut app, &mut w, kev(KeyCode::Char('p'))).unwrap();
     assert_eq!(app.mode, Mode::Pick);
     assert_eq!(app.sidebar_focus, None);
 
@@ -8057,12 +8120,8 @@ fn t87_sidebar_zero_live_sessions_navigation() {
     handle_key(&mut app, &mut w, kev(KeyCode::Down)).unwrap();
     assert_eq!(app.sidebar_focus, Some(SidebarFocus::EndedFold));
 
-    // Up from EndedFold when live sessions is 0 focuses the project switcher.
-    handle_key(&mut app, &mut w, kev(KeyCode::Up)).unwrap();
-    assert_eq!(app.sidebar_focus, Some(SidebarFocus::ProjectSwitcher));
-
-    // Activating opens the project picker; choosing beta switches project.
-    handle_key(&mut app, &mut w, kev(KeyCode::Enter)).unwrap();
+    // The picker still switches projects from here.
+    handle_key(&mut app, &mut w, kev(KeyCode::Char('p'))).unwrap();
     assert_eq!(app.mode, Mode::Pick);
     let beta = picker_index(&app, "/work/beta");
     app.picker.as_mut().unwrap().cursor = beta;
@@ -9223,52 +9282,6 @@ fn many_projects_app(n: usize) -> App {
         app.state.sessions.insert(s.id.clone(), s);
     }
     app
-}
-
-#[test]
-fn t111_projects_panel_scrolls_to_keep_active_project_visible() {
-    let mut app = many_projects_app(8);
-    // The compact switcher always shows the active project, however many projects exist.
-    app.scope_here = true;
-    app.home_project = "/work/p08".into();
-    app.sidebar_focus = None;
-    let (_, text) = render_size(&mut app, 160, 40);
-    assert!(text.contains("Project (8)"), "total count: {text}");
-    assert!(
-        squash(&text).contains(&squash("● p08 (1 live / 1) · 他案 7 live")),
-        "active project with other-live badge: {text}"
-    );
-
-    // All Projects mode shows the aggregate counts.
-    app.scope_here = false;
-    let (_, text) = render_size(&mut app, 160, 40);
-    assert!(
-        squash(&text).contains(&squash("● 全部專案 (8 live / 8)")),
-        "All Projects row: {text}"
-    );
-}
-
-#[test]
-fn t112_switcher_focus_highlights_row_and_badge_truncates() {
-    let mut app = many_projects_app(3);
-    app.scope_here = true;
-    app.home_project = "/work/p01".into();
-    app.sidebar_focus = Some(SidebarFocus::ProjectSwitcher);
-    let (term, _) = render_size(&mut app, 160, 40);
-    let area = app.projects_area;
-    let buf = term.backend().buffer();
-    assert!(buf[(area.x + 2, area.y + 1)]
-        .modifier
-        .contains(Modifier::REVERSED));
-
-    // A very narrow switcher drops the badge instead of overflowing the border.
-    let mut term = Terminal::new(TestBackend::new(16, 3)).unwrap();
-    term.draw(|f| {
-        crate::draw::draw_sessions(f, Rect::new(0, 0, 16, 8), &mut app);
-    })
-    .unwrap();
-    let row = row_text(&term, 1);
-    assert!(!row.contains("他案"), "badge dropped when narrow: {row}");
 }
 
 #[test]
@@ -11300,13 +11313,12 @@ fn t158_scope_mode_flat_grouped_and_cursor_never_hijacks_scope_box() {
         vec![SidebarRow::Session(0), SidebarRow::Session(1)]
     );
 
-    // Move cursor onto remote session: active_host switches, but Scope box stays "common (2 live · 2 hosts)".
+    // Move cursor onto remote session: active_host switches, but the strip keeps "common" current.
     let (mut w, _peer) = pair_writer();
     key(&mut app, &mut w, KeyCode::Char('j'));
     assert_eq!(app.active_host, "remote_box");
     let (_, text) = render_size(&mut app, 140, 40);
-    assert!(text.contains("common"), "{text}");
-    assert!(text.contains("(2 live · 2 hosts)"), "{text}");
+    assert!(text.contains("[common ●2]"), "{text}");
     assert!(text.contains("@remote_box"), "{text}");
     assert!(!text.contains("◌ gpu_off ("), "{text}");
     assert!(!text.contains("other_task"), "{text}");
@@ -11424,7 +11436,6 @@ fn t158_logical_project_picker_and_spawn_target_resolution() {
 
     // 2) host_filter = None, no selected session in "shared" -> defaults to "local" with "/work/shared"
     app.host_filter = None;
-    app.sidebar_focus = Some(crate::app::SidebarFocus::ProjectSwitcher);
     assert_eq!(
         app.resolve_spawn_target(),
         ("local".to_string(), Some("/work/shared".to_string()))

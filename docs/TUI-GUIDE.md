@@ -8,7 +8,7 @@ Complete keyboard, mouse, command-line, and multi-agent workflow guide for the `
 
 ## Layouts and Views
 
-- **Layout Modes**: On wide terminals (`>= 130` cols), `ertangle` automatically expands to a **Three-pane** layout (compact `Project (N)` switcher + `Sessions` on the left, main view in the center, and right split with `Flow` graph on top and `Bus / Tasks` below). Press `L` to pin and cycle through **Two-pane**, **Tabs** (top session tabs + center), and **Three-pane**; run `:layout auto` to restore adaptive sizing, and press `b` to toggle the right pane between `Flow + Bus` and `Project`.
+- **Layout Modes**: On wide terminals (`>= 130` cols), `ertangle` automatically expands to a **Three-pane** layout (`Sessions` on the left, main view in the center, and right split with `Flow` graph on top and `Bus / Tasks` below). Press `L` to pin and cycle through **Two-pane**, **Tabs** (top session tabs + center), and **Three-pane**; run `:layout auto` to restore adaptive sizing, and press `b` to toggle the right pane between `Flow + Bus` and `Project`.
 - **Center Views**: Press `Tab` (or `F` for Flow) to cycle across the main views:
   1. **Overview**: Real-time streaming transcript with Markdown rendering (headers, lists, tables, code blocks).
   2. **Diff**: Real-time colored Git Diff view with inline review comments and hunk discard.
@@ -21,9 +21,25 @@ Complete keyboard, mouse, command-line, and multi-agent workflow guide for the `
 
 ---
 
+## Project Strip
+
+With two or more projects, one line under the Header lists `全部` (all projects) and every project, in every layout, so you can see which one needs you without opening the picker.
+
+| Mark | Meaning |
+|---|---|
+| Filled chip, `⏸N` | N sessions are waiting for your answer or approval |
+| `✗N` | N sessions failed or ran out of quota |
+| `●N` | N sessions are running |
+| `[name]` | Current project scope |
+| `+N` | N projects do not fit; `+N ⏸` means one of them is waiting |
+
+Click a project to switch to it, or press `,` / `.` for the previous / next one (`p`, `P` and `H` work as usual). Click `+N` to open the picker. When space is tight, names are shortened first, then idle projects are hidden before those that need attention.
+
+---
+
 ## Multi-Host Sidebar
 
-When two or more hosts are connected, the left sidebar is filtered with an orthogonal `(Project × Host)` selector shown in the top `Scope` box:
+When two or more hosts are connected, the left sidebar is filtered with an orthogonal `(Project × Host)` selector, shown by the project strip and the Header:
 
 - **`p`** opens the logical project picker (`全部專案` plus aggregated logical projects); selecting one narrows the sidebar to that project across hosts.
 - **`P`** toggles between the current project and all projects, preserving the host filter.
@@ -123,8 +139,9 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `!` | Enter **Shell Command mode** (run shell commands directly in the selected session's workspace `!<cmd>`) |
 | `n` | Create new session (select Agent, Model, input Prompt; supports `Ctrl-R` for Role, `Ctrl-T` for Worktree, `Ctrl-F` for Effort; pressing `n` on a project header spawns on that host with `cwd` set to the project root, or on a host stub using `[remotes.<name>].default_cwd` / known remote cwd) |
 | `i` / `Enter` | Focus input box to send prompt (supports `@peer` and `#channel` routing) |
-| `j` / `k` or `↑` / `↓` | Select the project switcher (`Project`), project headers, sessions (`Sessions`), and the ended fold (`Ended`) in the left sidebar; moving the cursor never changes the `Scope` filter; move line cursor in Diff; select task in Tasks view |
-| `p` (or click `Project (N)`) | Open the wide mouse-enabled **Project Picker** overlay (All Projects + active-first, recency-sorted projects across all connected hosts with `@host` tags on remote entries, display-width-aligned styled rows, live/total counts, search filter, scrollbar, click to switch, wheel to scroll, `Ctrl-D` / `Delete` to remove inactive local projects into `[tui].hidden_projects`, click outside to close; `Ctrl-B` / `:project open` stay local-only). In multi-host Scope mode, selecting a logical project sets the `Scope` project across hosts. Launching without `--project` in an unknown directory prompts to confirm opening it or choosing another (with a warning for `$HOME` / system roots) |
+| `j` / `k` or `↑` / `↓` | Select project headers, sessions (`Sessions`), and the ended fold (`Ended`) in the left sidebar; moving the cursor never changes the `Scope` filter; move line cursor in Diff; select task in Tasks view |
+| `,` / `.` | Switch to the previous / next project of the project strip |
+| `p` (or click the strip's `+N`) | Open the wide mouse-enabled **Project Picker** overlay (All Projects + active-first, recency-sorted projects across all connected hosts with `@host` tags on remote entries, display-width-aligned styled rows, live/total counts, search filter, scrollbar, click to switch, wheel to scroll, `Ctrl-D` / `Delete` to remove inactive local projects into `[tui].hidden_projects`, click outside to close; `Ctrl-B` / `:project open` stay local-only). In multi-host Scope mode, selecting a logical project sets the `Scope` project across hosts. Launching without `--project` in an unknown directory prompts to confirm opening it or choosing another (with a warning for `$HOME` / system roots) |
 | `l` / `→` / `h` / `←` / `Space` | Expand (`l` / `→`) or collapse (`h` / `←`) project headers or the ended fold (`▸ Ended (N)`) in the sidebar (`Space` toggles) |
 | `w` | Jump to the next pending approval or question (`⏸N` badge) across all projects and connected hosts (auto-switches host and widens `here` scope to `all` if needed) |
 | `[` / `]` | Jump to previous / next session |

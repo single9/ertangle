@@ -39,13 +39,15 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     app.input_inner_w = f.area().width.saturating_sub(2) as usize;
     let input_h = crate::inputbox::height_for(&app.input, f.area().width)
         .min(f.area().height.saturating_sub(10).max(3));
+    let strip = crate::strip::entries(app);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(2),       // title, tabs, and cost
-            Constraint::Min(6),          // main area
-            Constraint::Length(input_h), // input
-            Constraint::Length(1),       // status
+            Constraint::Length(2),                            // title, tabs, and cost
+            Constraint::Length(u16::from(!strip.is_empty())), // project strip
+            Constraint::Min(6),                               // main area
+            Constraint::Length(input_h),                      // input
+            Constraint::Length(1),                            // status
         ])
         .split(f.area());
 
@@ -64,7 +66,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         app.bus_seen = app.state.messages.len();
     }
     // Clear rects for hidden columns so mouse hits don't match stale positions.
-    app.projects_area = Rect::default();
+    app.strip_areas.clear();
     app.sessions_area = Rect::default();
     app.picker_area = Rect::default();
     app.picker_list_y = 0;
@@ -78,6 +80,9 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
 
     let header_chunk = chunks.first().copied().unwrap_or(f.area());
     draw_header(f, header_chunk, app);
+    if let Some(&strip_chunk) = chunks.get(1).filter(|_| !strip.is_empty()) {
+        crate::strip::draw(f, strip_chunk, app, &strip);
+    }
 
     let (side_l, side_r) = if w >= 140 {
         (36, 46)
@@ -88,7 +93,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     } else {
         (22, 24)
     };
-    let main = chunks.get(1).copied().unwrap_or(f.area());
+    let main = chunks.get(2).copied().unwrap_or(f.area());
     let mut bus_area = None;
     let center = match layout {
         LayoutMode::Three => {
@@ -172,8 +177,8 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         clear_overlay(f, r, &app.theme);
         draw_right_flow_and_bus(f, r, app);
     }
-    let input_chunk = chunks.get(2).copied().unwrap_or(f.area());
-    let status_chunk = chunks.get(3).copied().unwrap_or(f.area());
+    let input_chunk = chunks.get(3).copied().unwrap_or(f.area());
+    let status_chunk = chunks.get(4).copied().unwrap_or(f.area());
     draw_input(f, input_chunk, app);
     draw_status(f, status_chunk, app);
     match app.mode {
@@ -2018,15 +2023,7 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
             items.push((String::new(), Style::default()));
             continue;
         };
-        let is_waiting = s.status == SessionStatus::WaitingApproval
-            || host_state
-                .pending_permissions
-                .values()
-                .any(|p| p.session == *id)
-            || host_state
-                .pending_questions
-                .values()
-                .any(|q| q.session == *id);
+        let is_waiting = crate::strip::is_waiting(host_state, &s);
         let mut style = Style::default().fg(match s.status {
             SessionStatus::Failed => app.theme.error,
             SessionStatus::Busy => app.theme.success,
@@ -2359,216 +2356,9 @@ fn push_span(
     spans.push(Span::styled(text, style));
 }
 
-fn format_project_counts(live: usize, total: usize) -> String {
-    if live > 0 {
-        format!("({live} live / {total})")
-    } else {
-        format!("({total})")
-    }
-}
-
-fn host_status_color(app: &App, host: &str) -> Color {
-    match app.hosts.get(host).map(|h| &h.status) {
-        Some(crate::hosts::HostStatus::Connected) | None => app.theme.success,
-        Some(crate::hosts::HostStatus::Reconnecting(_)) => app.theme.warn,
-        Some(crate::hosts::HostStatus::Disconnected) => app.theme.muted,
-    }
-}
-
-fn draw_projects(f: &mut TuiFrame, area: Rect, app: &mut App) {
-    app.projects_area = area;
-    let inner_w = area.width.saturating_sub(2) as usize;
-    if app.has_multiple_hosts() {
-        let scope = app.effective_project_scope();
-        let mut live = 0usize;
-        let mut host_set: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
-        for (_, hname, hdata) in app.multi_host_hosts_ordered() {
-            let mut host_live = 0usize;
-            for s in hdata.state.sessions.values() {
-                if !s.status.is_live() {
-                    continue;
-                }
-                if scope
-                    .as_ref()
-                    .is_none_or(|p| app.resolve_logical_project(hname, s.project_root()) == *p)
-                {
-                    host_live += 1;
-                }
-            }
-            if host_live > 0 {
-                live += host_live;
-                host_set.insert(hname.as_str());
-            }
-        }
-        let host_count = host_set.len();
-        let (dot, name, counts) = match (scope.as_deref(), app.host_filter.as_deref()) {
-            (Some(p), None) => {
-                let c = if host_count > 1 {
-                    format!(" ({live} live · {host_count} hosts)")
-                } else {
-                    format!(" ({live} live)")
-                };
-                (
-                    Span::styled(
-                        "■ ",
-                        Style::default()
-                            .fg(app.theme.project_color(crate::app::project_color_index(p))),
-                    ),
-                    p.to_string(),
-                    c,
-                )
-            }
-            (None, None) => {
-                let c = if host_count > 1 {
-                    format!(" ({live} live · {host_count} hosts)")
-                } else {
-                    format!(" ({live} live)")
-                };
-                (
-                    Span::styled("● ", Style::default().fg(app.theme.accent)),
-                    tr!("全部專案"),
-                    c,
-                )
-            }
-            (None, Some(h)) => (
-                Span::styled("● ", Style::default().fg(host_status_color(app, h))),
-                format!("@{h} · {}", tr!("全部專案")),
-                format!(" ({live} live)"),
-            ),
-            (Some(p), Some(h)) => (
-                Span::styled(
-                    "■ ",
-                    Style::default()
-                        .fg(app.theme.project_color(crate::app::project_color_index(p))),
-                ),
-                format!("{p} @{h}"),
-                format!(" ({live} live)"),
-            ),
-        };
-        let spans = switcher_spans(dot, &name, &counts, None, inner_w, &app.theme);
-        let mut row = Line::from(spans);
-        if app.sidebar_focus == Some(SidebarFocus::ProjectSwitcher) {
-            row = row.patch_style(Style::default().add_modifier(Modifier::REVERSED));
-        }
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .title(" Scope ")
-            .title(
-                Line::styled(
-                    tr!(" p 專案 · H 主機 "),
-                    Style::default().fg(app.theme.muted),
-                )
-                .right_aligned(),
-            );
-        f.render_widget(Paragraph::new(row).block(block), area);
-        return;
-    }
-
-    let entries = app.all_project_entries();
-    let (mut all_live, mut all_total) = (0usize, 0usize);
-    for &(_, _, live, total) in &entries {
-        all_live += live;
-        all_total += total;
-    }
-
-    let spans = if app.scope_here {
-        let (live, total) = entries
-            .iter()
-            .find(|(k, ..)| k.host == "local" && k.root == app.home_project)
-            .map_or((0, 0), |&(_, _, live, total)| (live, total));
-        let other_live: usize = entries
-            .iter()
-            .filter(|(k, ..)| k.host == "local" && k.root != app.home_project)
-            .map(|&(_, _, live, _)| live)
-            .sum();
-        let name = crate::app::project_name(&app.home_project, &[]);
-        switcher_spans(
-            Span::styled(
-                "● ",
-                Style::default().fg(app
-                    .theme
-                    .project_color(crate::app::project_color_index(&app.home_project))),
-            ),
-            &name,
-            &format_project_counts(live, total),
-            (other_live > 0).then(|| tr!(" · 他案 {n} live", n = other_live)),
-            inner_w,
-            &app.theme,
-        )
-    } else {
-        switcher_spans(
-            Span::styled("● ", Style::default().fg(app.theme.accent)),
-            &tr!("全部專案"),
-            &format_project_counts(all_live, all_total),
-            None,
-            inner_w,
-            &app.theme,
-        )
-    };
-    let mut row = Line::from(spans);
-    if app.sidebar_focus == Some(SidebarFocus::ProjectSwitcher) {
-        row = row.patch_style(Style::default().add_modifier(Modifier::REVERSED));
-    }
-
-    let title = if entries.is_empty() {
-        tr!(" Project ")
-    } else {
-        tr!(" Project ({n}) ", n = entries.len())
-    };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(title)
-        .title(Line::styled(" p · [▾] ", Style::default().fg(app.theme.muted)).right_aligned());
-    f.render_widget(Paragraph::new(row).block(block), area);
-}
-
-/// Build the single switcher row: dot, bold name, counts, and an optional badge,
-/// truncating the name first and dropping the badge when the row is too narrow.
-fn switcher_spans(
-    dot: Span<'static>,
-    name: &str,
-    counts: &str,
-    badge: Option<String>,
-    inner_w: usize,
-    theme: &crate::theme::Theme,
-) -> Vec<Span<'static>> {
-    use unicode_width::UnicodeWidthStr;
-    let counts = format!(" {counts}");
-    let fixed = 2 + counts.width();
-    let badge = badge.filter(|b| fixed + b.width() + 4 <= inner_w);
-    let badge_w = badge.as_deref().map_or(0, UnicodeWidthStr::width);
-    let max_name = inner_w.saturating_sub(fixed + badge_w).max(1);
-    let mut spans = vec![
-        dot,
-        Span::styled(
-            truncate_width(name, max_name),
-            Style::default().add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(counts, Style::default().fg(theme.muted)),
-    ];
-    if let Some(b) = badge {
-        spans.push(Span::styled(b, Style::default().fg(theme.warn)));
-    }
-    spans
-}
-
 pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let theme = app.theme.clone();
     let multi_host = app.has_multiple_hosts();
-    let area = if area.height >= 7 {
-        let chunks = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Length(3), Constraint::Min(4)])
-            .split(area);
-        if let Some(&p_area) = chunks.first() {
-            draw_projects(f, p_area, app);
-        }
-        chunks.get(1).copied().unwrap_or(area)
-    } else {
-        app.projects_area = Rect::default();
-        area
-    };
-
     app.sessions_area = area;
     let vis = app.visible_sessions();
     let sessions: Vec<(String, std::borrow::Cow<'_, ertangle_core::Session>)> = vis
@@ -2757,7 +2547,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                     list_state.select(Some(fold_row));
                 }
             }
-            SidebarFocus::ProjectSwitcher | SidebarFocus::LogicalProjectHeader(_) => {}
+            SidebarFocus::LogicalProjectHeader(_) => {}
         }
     } else if !sessions.is_empty() {
         let selected = app.selected.min(sessions.len() - 1);

@@ -172,8 +172,6 @@ pub(crate) fn resolve_logical_project(root: &str) -> String {
 pub(crate) enum SidebarFocus {
     /// "▸ Ended (N)" fold row.
     EndedFold,
-    /// Compact project/scope switcher at the top of the sidebar (Enter opens project picker).
-    ProjectSwitcher,
     /// Logical project group header in the multi-host Scope sidebar.
     LogicalProjectHeader(String),
 }
@@ -476,7 +474,8 @@ pub(crate) struct App {
     /// Timestamp recorded when typing in `Normal` mode; used to hint entering input mode.
     pub(crate) input_nudge: Option<std::time::Instant>,
     /// Projects list rect from the last draw (for mouse clicks).
-    pub(crate) projects_area: Rect,
+    /// Clickable chips of the project strip from the last frame.
+    pub(crate) strip_areas: Vec<(Rect, crate::strip::Target)>,
     /// Picker (`Mode::Pick`) popup rect from the last draw (for mouse hit testing).
     pub(crate) picker_area: Rect,
     /// Screen y-coordinate of the first visible row in the picker list.
@@ -704,7 +703,7 @@ impl App {
             input_area: Rect::default(),
             input_sel: None,
             input_nudge: None,
-            projects_area: Rect::default(),
+            strip_areas: Vec::new(),
             picker_area: Rect::default(),
             picker_list_y: 0,
             picker_list_start: 0,
@@ -1151,7 +1150,6 @@ impl App {
                 Some(SidebarRow::LogicalProject(name.clone()))
             }
             Some(SidebarFocus::EndedFold) => Some(SidebarRow::EndedFold),
-            Some(SidebarFocus::ProjectSwitcher) => None,
             None if self.visible_sessions().is_empty() => None,
             None => Some(SidebarRow::Session(self.selected)),
         }
@@ -1241,31 +1239,6 @@ impl App {
                     .count()
             })
             .sum()
-    }
-
-    /// Summary of other projects on the active host with exact roots:
-    /// `(project_root, project_name, live_count, total_count)`.
-    /// Returns empty when `!self.scope_here`.
-    #[cfg(test)]
-    pub(crate) fn other_project_roots(&self) -> Vec<(String, String, usize, usize)> {
-        if !self.scope_here {
-            return Vec::new();
-        }
-        let mut map: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
-        for s in self.state.sessions.values() {
-            let root = s.project_root();
-            if root == self.home_project {
-                continue;
-            }
-            let entry = map.entry(root).or_default();
-            if s.status.is_live() {
-                entry.0 += 1;
-            }
-            entry.1 += 1;
-        }
-        map.into_iter()
-            .map(|(root, (live, total))| (root.to_string(), project_name(root, &[]), live, total))
-            .collect()
     }
 
     /// Aggregated logical projects across all hosts (for multi-host `p` picker and Scope box).
@@ -1534,16 +1507,6 @@ impl App {
             .into_iter()
             .filter(|(k, ..)| !self.has_multiple_hosts() || k.host == self.active_host)
             .map(|(k, name, live, total)| (k.root, name, live, total))
-            .collect()
-    }
-
-    /// Summary of other projects on the active host: `(project_name, live_count, total_count)`.
-    /// Returns empty when `!self.scope_here`.
-    #[cfg(test)]
-    pub(crate) fn other_project_summaries(&self) -> Vec<(String, usize, usize)> {
-        self.other_project_roots()
-            .into_iter()
-            .map(|(_, name, live, total)| (name, live, total))
             .collect()
     }
 
@@ -2408,7 +2371,6 @@ impl App {
                         self.sidebar_focus = None;
                     }
                 }
-                SidebarFocus::ProjectSwitcher => {}
                 SidebarFocus::LogicalProjectHeader(name) => {
                     if !self.has_multiple_hosts()
                         || !self
@@ -2423,7 +2385,7 @@ impl App {
         }
     }
 
-    /// Move sidebar selection from top to bottom: `ProjectSwitcher`, `Sessions` list, and `EndedFold`.
+    /// Move sidebar selection from top to bottom: `Sessions` list and `EndedFold`.
     pub(crate) fn move_selection(&mut self, delta: isize) {
         if delta == 0 {
             return;
@@ -2439,14 +2401,6 @@ impl App {
 
             if delta > 0 {
                 match self.sidebar_focus {
-                    Some(SidebarFocus::ProjectSwitcher) => {
-                        if n > 0 {
-                            self.sidebar_focus = None;
-                            self.selected = 0;
-                        } else if ended > 0 {
-                            self.sidebar_focus = Some(SidebarFocus::EndedFold);
-                        }
-                    }
                     None => {
                         let live = self.live_visible_count();
                         let at_live_end = self.show_ended && ended > 0 && self.selected + 1 == live;
@@ -2470,15 +2424,12 @@ impl App {
                 }
             } else {
                 match self.sidebar_focus {
-                    Some(SidebarFocus::ProjectSwitcher) => {}
                     None => {
                         let live = self.live_visible_count();
                         if self.show_ended && ended > 0 && self.selected == live && live > 0 {
                             self.sidebar_focus = Some(SidebarFocus::EndedFold);
                         } else if self.selected > 0 {
                             self.selected = self.selected.saturating_sub(1);
-                        } else {
-                            self.sidebar_focus = Some(SidebarFocus::ProjectSwitcher);
                         }
                     }
                     Some(SidebarFocus::LogicalProjectHeader(_)) => self.sidebar_focus = None,
@@ -2488,8 +2439,6 @@ impl App {
                         if last > 0 {
                             self.sidebar_focus = None;
                             self.selected = last - 1;
-                        } else {
-                            self.sidebar_focus = Some(SidebarFocus::ProjectSwitcher);
                         }
                     }
                 }
@@ -2498,7 +2447,7 @@ impl App {
     }
 
     /// `move_selection` for the host-grouped sidebar: walks `sidebar_rows()`, landing on
-    /// host headers too; moving up from the first row focuses the project switcher.
+    /// host headers too.
     fn move_selection_grouped(&mut self, delta: isize) {
         for _ in 0..delta.unsigned_abs() {
             let rows = self.sidebar_rows();
@@ -2512,10 +2461,7 @@ impl App {
                 (None, true) => Some(first),
                 (None, false) => None,
                 (Some(p), true) => rows.get(p + 1).cloned(),
-                (Some(0), false) => {
-                    self.sidebar_focus = Some(SidebarFocus::ProjectSwitcher);
-                    None
-                }
+                (Some(0), false) => None,
                 (Some(p), false) => rows.get(p - 1).cloned(),
             };
             if let Some(row) = target {
@@ -2524,7 +2470,7 @@ impl App {
         }
     }
 
-    /// Open the project picker overlay (`p`); the compact switcher has no list to focus.
+    /// Open the project picker overlay (`p`).
     pub(crate) fn toggle_projects_focus(&mut self) {
         self.sidebar_focus = None;
         crate::menu::start_project_picker(self);
@@ -2532,7 +2478,6 @@ impl App {
 
     /// Activate the currently focused sidebar item:
     /// - `EndedFold`: toggle `show_ended`; if expanded, move focus to the first ended session.
-    /// - `ProjectSwitcher`: open the project picker.
     pub(crate) fn activate_sidebar_focus(&mut self) {
         let Some(focus) = self.sidebar_focus.clone() else {
             return;
@@ -2557,10 +2502,6 @@ impl App {
                         n = self.ended_count()
                     );
                 }
-            }
-            SidebarFocus::ProjectSwitcher => {
-                self.sidebar_focus = None;
-                crate::menu::start_project_picker(self);
             }
             SidebarFocus::LogicalProjectHeader(name) => {
                 self.toggle_logical_project_collapsed(&name);
