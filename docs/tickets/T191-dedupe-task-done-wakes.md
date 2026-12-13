@@ -1,6 +1,6 @@
 # T191: One wake per task completion
 
-Status: ready-for-agent
+Status: done
 
 Priority: P1 / Scope: daemon bus, MCP / Depends on: -
 

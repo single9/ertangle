@@ -1676,6 +1676,14 @@ msgid "{prefix}target quota is exhausted; message queued but the peer will not b
 msgstr "{prefix}target quota is exhausted; message queued but the peer will not be woken"
 
 #: crates/ertangle-daemon/src/bus.rs
+msgid "收件者已收到相同訊息，不重複投遞"
+msgstr "The recipient already received this message; not delivered again"
+
+#: crates/ertangle-daemon/src/bus.rs
+msgid "重複的任務回報，僅存入 inbox，不喚醒收件者"
+msgstr "Duplicate task report: kept in the inbox without waking the recipient"
+
+#: crates/ertangle-daemon/src/bus.rs
 msgid "全域廣播 *:* 僅限人類使用；跨專案廣播請使用 <project>:*"
 msgstr "Global broadcast *:* is human-only; use <project>:* for cross-project broadcast"
 

@@ -93,7 +93,11 @@ impl Shared {
         self.emit(Event::SessionRemoved {
             session: sid.clone(),
         });
-        lock(&self.inner).pending_nudge.remove(sid);
+        {
+            let mut inner = lock(&self.inner);
+            inner.pending_nudge.remove(sid);
+            inner.delivered.remove(sid);
+        }
         self.clear_queue_for_ended(sid, true);
     }
 

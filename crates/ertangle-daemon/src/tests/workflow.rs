@@ -1,4 +1,4 @@
-//! T190: merge for reused workers.
+//! T190 (merge for reused workers) and T191 (one wake per task completion).
 
 use super::*;
 use ertangle_protocol::MergeStrategy;
@@ -103,4 +103,137 @@ fn fast_forward_is_refused_for_unmerged_commits_and_dirty_trees() {
     let base = head(&wt);
     create_task(&shared, "next", Some("ses_ff"), &[]);
     assert_eq!(head(&wt), base, "dirty tree");
+}
+
+/// An idle boss and a board task, for report delivery.
+fn boss_with_task() -> (Arc<Shared>, MockCtl) {
+    let shared = test_shared();
+    let boss = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_boss",
+        "boss",
+        SessionStatus::Idle,
+        boss.as_ctl(),
+        &temp_cwd(),
+    );
+    add_task(&shared, "task_1", "ses_w", TaskStatus::Done);
+    (shared, boss)
+}
+
+fn send(shared: &Arc<Shared>, to: &str, body: &str) -> String {
+    shared
+        .deliver_message(
+            Some("ses_w".into()),
+            Target::Direct(to.into()),
+            MsgKind::Chat,
+            body.into(),
+            None,
+        )
+        .unwrap()
+}
+
+fn inbox_len(shared: &Arc<Shared>, sid: &str) -> usize {
+    lock(&shared.inner).state.inbox_for(sid, None).len()
+}
+
+#[test]
+fn only_the_first_report_of_a_task_wakes() {
+    let (shared, boss) = boss_with_task();
+    send(&shared, "ses_boss", "TASK_DONE task_1 abc");
+    send(&shared, "ses_boss", "TASK_DONE task_1 finished, see abc");
+    assert_eq!(boss.inputs().len(), 1);
+    assert_eq!(inbox_len(&shared, "ses_boss"), 2, "the copy stays readable");
+
+    // A different verb is a different report.
+    set_task_status(&shared, "task_1", TaskStatus::Blocked);
+    send(&shared, "ses_boss", "TASK_BLOCKED task_1 why");
+    assert_eq!(boss.inputs().len(), 2);
+}
+
+#[test]
+fn a_reopened_or_amended_task_wakes_again() {
+    let (shared, boss) = boss_with_task();
+    send(&shared, "ses_boss", "TASK_DONE task_1 abc");
+    set_task_status(&shared, "task_1", TaskStatus::Doing);
+    set_task_status(&shared, "task_1", TaskStatus::Done);
+    send(&shared, "ses_boss", "TASK_DONE task_1 abc");
+    assert_eq!(boss.inputs().len(), 2);
+
+    let mut task = lock(&shared.inner).state.tasks["task_1"].clone();
+    task.amendments.push(ertangle_core::Amendment {
+        id: "A1".into(),
+        text: "more".into(),
+        author: None,
+        acked_ms: None,
+        created_ms: 0,
+    });
+    shared.emit(Event::TaskChanged { task });
+    send(&shared, "ses_boss", "TASK_DONE task_1 amended");
+    assert_eq!(boss.inputs().len(), 3);
+}
+
+#[test]
+fn a_report_sent_before_the_status_change_is_not_repeated() {
+    let (shared, boss) = boss_with_task();
+    set_task_status(&shared, "task_1", TaskStatus::Doing);
+    send(&shared, "ses_boss", "TASK_DONE task_1 manual");
+    set_task_status(&shared, "task_1", TaskStatus::Done);
+    send(&shared, "ses_boss", "TASK_DONE task_1 report");
+    assert_eq!(boss.inputs().len(), 1);
+}
+
+#[test]
+fn a_forwarded_copy_already_received_is_not_delivered_again() {
+    let (shared, _boss) = boss_with_task();
+    add_session(
+        &shared,
+        "ses_old",
+        "old",
+        SessionStatus::Exited,
+        MockCtl::default().as_ctl(),
+        &temp_cwd(),
+    );
+    lock(&shared.inner)
+        .state
+        .sessions
+        .get_mut("ses_old")
+        .unwrap()
+        .handed_off_to = Some("ses_boss".into());
+
+    let first = send(&shared, "ses_boss", "TASK_DONE task_1 abc");
+    let again = send(&shared, "ses_old", "TASK_DONE task_1 abc");
+    assert_eq!(first, again);
+    assert_eq!(inbox_len(&shared, "ses_boss"), 1);
+    // A different text to the old session still arrives, without waking.
+    send(&shared, "ses_old", "TASK_DONE task_1 other");
+    assert_eq!(inbox_len(&shared, "ses_boss"), 2);
+}
+
+#[test]
+fn unread_reminder_skips_messages_already_read() {
+    let (shared, boss) = boss_with_task();
+    let set_status = |status| {
+        lock(&shared.inner)
+            .state
+            .sessions
+            .get_mut("ses_boss")
+            .unwrap()
+            .status = status;
+    };
+    set_status(SessionStatus::Busy);
+    send(&shared, "ses_boss", "hello");
+    // Reading the whole inbox does not move the cursor.
+    let (tx, _rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::BusInbox {
+            session: "ses_boss".into(),
+            unread_only: false,
+            channel: None,
+        },
+    );
+    set_status(SessionStatus::Idle);
+    shared.nudge_unread_if_idle(&"ses_boss".to_string());
+    assert!(boss.inputs().is_empty(), "{:?}", boss.inputs());
 }

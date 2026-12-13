@@ -24,6 +24,7 @@ mod handoff;
 mod logwriter;
 pub mod noise;
 mod quota_watch;
+mod report_dedupe;
 mod scratch;
 mod server;
 mod session_end;
@@ -427,6 +428,12 @@ pub(crate) struct Inner {
     pub(crate) sessions: HashMap<SessionId, SessionEntry>,
     /// Messages delivered while recipient was busy and thus not nudged (T25); merged into one reminder on `Idle`.
     pub(crate) pending_nudge: HashMap<SessionId, Vec<MsgId>>,
+    /// Messages already injected into or read by a session; the unread reminder skips them (T191).
+    pub(crate) delivered: HashMap<SessionId, HashSet<MsgId>>,
+    /// Task reports that already woke their recipient (T191).
+    pub(crate) report_wakes: report_dedupe::ReportWakes,
+    /// Duplicate reports kept in the inbox only; `ertangle_wait` does not return them.
+    pub(crate) quiet_messages: HashSet<MsgId>,
     /// Sessions where daemon sent auto `/compact` and the turn has not finished yet; removed on turn end to avoid retriggering.
     pub(crate) auto_compacting: HashSet<SessionId>,
     /// Sessions that already received the mid-turn checkpoint prompt this turn; cleared on `Idle`.
@@ -559,6 +566,9 @@ impl Shared {
                 backlog,
                 sessions: HashMap::new(),
                 pending_nudge: HashMap::new(),
+                delivered: HashMap::new(),
+                report_wakes: HashMap::new(),
+                quiet_messages: HashSet::new(),
                 auto_compacting: HashSet::new(),
                 checkpoint_nudged: HashSet::new(),
                 resume_after_compact: HashSet::new(),
@@ -801,6 +811,11 @@ impl Shared {
             ts: now_millis(),
             event,
         };
+        if let Event::TaskChanged { task } = &rec.event {
+            if let Some(prev) = inner.state.tasks.get(&task.id) {
+                report_dedupe::on_task_changed(&mut inner.report_wakes, prev, task);
+            }
+        }
         inner.state.apply(&rec);
 
         match &rec.event {

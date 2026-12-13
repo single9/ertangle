@@ -548,7 +548,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     },
                     "report": {
                         "type": "string",
-                        "description": "Optional concise summary: when status is `done` or `blocked`, automatically sends `TASK_DONE <id> <report>` or `TASK_BLOCKED <id> <report>` to your parent session"
+                        "description": "Optional concise summary: when status is `done` or `blocked`, automatically sends `TASK_DONE <id> <report>` or `TASK_BLOCKED <id> <report>` to your parent session; do not send it again with ertangle_send"
                     }
                 },
                 "required": ["id"]

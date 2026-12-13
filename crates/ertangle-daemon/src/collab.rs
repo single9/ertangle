@@ -100,7 +100,7 @@ fn collab_instructions_inner(
     ));
     match parent.map(|p| p.id.as_str()).or(me.parent.as_deref()) {
         Some(pid) => out.push_str(&format!(
-            "- Reporting: When finished or blocked, pass `report` to ertangle_task_update (status=\"done\" or \"blocked\") or use ertangle_send (to=\"{pid}\") with concise English protocol (`TASK_DONE <task_id> <summary>` or `TASK_BLOCKED <task_id> <reason>`) to report results back to parent session, then stop your turn immediately; do not stop silently without reporting.\n"
+            "- Reporting: When finished or blocked, pass `report` to ertangle_task_update (status=\"done\" or \"blocked\") and do not also send `TASK_DONE` / `TASK_BLOCKED` yourself; only without a task id, use ertangle_send (to=\"{pid}\") with concise English protocol (`TASK_DONE <task_id> <summary>` or `TASK_BLOCKED <task_id> <reason>`). Then stop your turn immediately; do not stop silently without reporting.\n"
         )),
         None => out.push_str(
             "- Reporting: You were directly spawned by the user; answer directly in your response.\n",

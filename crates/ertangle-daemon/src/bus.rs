@@ -1,6 +1,7 @@
 //! Message bus: circuit breaker, waiters, message delivery, and mailbox fallback.
 
 use super::*;
+use crate::report_dedupe::{strip_reroute_note, ReportKey};
 use tr::tr;
 
 pub(crate) fn quota_exhausted(state: &ertangle_core::State, sid: &str) -> bool {
@@ -331,7 +332,8 @@ impl Shared {
     ) -> std::result::Result<(MsgId, Vec<String>), String> {
         let now = now_millis();
         let mut route_notes: Vec<String> = Vec::new();
-        let (from_sid, resolved_to, stamped_project_root) = {
+        let (from_sid, resolved_to, stamped_project_root, quiet) = {
+            let original = body.clone();
             let mut inner = lock(&self.inner);
             let from_sid = from
                 .map(|f| inner.state.resolve_session_id(&f).unwrap_or(f))
@@ -344,11 +346,34 @@ impl Shared {
                 project.as_deref(),
                 &mut route_notes,
             )?;
+            let mut quiet = false;
+            let report = ReportKey::parse(&from_sid, &original);
+            if let Target::Direct(to_sid) = &resolved_to {
+                quiet = report
+                    .as_ref()
+                    .is_some_and(|key| key.is_duplicate(&inner.report_wakes, &inner.state, to_sid));
+                // A rerouted copy of what the successor already has; a new report is not one.
+                if body != original && (report.is_none() || quiet) {
+                    if let Some(id) =
+                        already_received(&inner.state, &from_sid, to_sid, &original, now)
+                    {
+                        route_notes.push(tr!("收件者已收到相同訊息，不重複投遞"));
+                        return Ok((id, route_notes));
+                    }
+                }
+            }
             inner
                 .bus_guard
                 .check(&from_sid, &resolved_to, &body, now)
                 .map_err(|e| e.to_string())?;
-            (from_sid, resolved_to, stamped_project_root)
+            if quiet {
+                route_notes.push(tr!("重複的任務回報，僅存入 inbox，不喚醒收件者"));
+            } else if let (Some(key), Target::Direct(to_sid)) = (report, &resolved_to) {
+                if kind_wakes_recipient(kind) {
+                    inner.report_wakes.insert(key, to_sid.clone());
+                }
+            }
+            (from_sid, resolved_to, stamped_project_root, quiet)
         };
 
         let msg_id = fixed_id.unwrap_or_else(|| new_id("msg"));
@@ -362,13 +387,18 @@ impl Shared {
             ts: now,
             project_root: stamped_project_root,
         };
+        if quiet {
+            lock(&self.inner).quiet_messages.insert(msg_id.clone());
+        }
         self.emit(Event::BusMessage {
             message: message.clone(),
         });
 
+        // A duplicate report is delivered like passive info: inbox and mailbox only.
+        let wake_kind = if quiet { MsgKind::Status } else { kind };
         let targets = {
             let mut inner = lock(&self.inner);
-            self.collect_delivery_targets(&mut inner, &message, &from_sid, kind)
+            self.collect_delivery_targets(&mut inner, &message, &from_sid, wake_kind)
         };
 
         for (cwd, sid) in targets.mailbox_dirs {
@@ -392,8 +422,9 @@ impl Shared {
         let mut woken_by_waiter: HashSet<SessionId> = HashSet::new();
         let waiters = std::mem::take(&mut inner.waiters);
         let mut remaining = Vec::with_capacity(waiters.len());
+        let quiet = inner.quiet_messages.contains(&message.id);
         for w in waiters {
-            if w.matches(&inner.state, message) && w.tx.send(message.clone()).is_ok() {
+            if !quiet && w.matches(&inner.state, message) && w.tx.send(message.clone()).is_ok() {
                 woken_by_waiter.insert(w.session.clone());
             } else {
                 remaining.push(w);
@@ -401,6 +432,7 @@ impl Shared {
         }
         inner.waiters = remaining;
         for sid in &woken_by_waiter {
+            mark_delivered(inner, sid, &message.id);
             self.advance_inbox_cursor_if_oldest(inner, sid, &message.id);
         }
 
@@ -498,7 +530,9 @@ impl Shared {
                 message.body,
             );
             // Ignore nudge send failure (e.g. process has already exited)
-            let _ = ctl.send_input(&nudge);
+            if ctl.send_input(&nudge).is_ok() {
+                mark_delivered(&mut lock(&self.inner), &sid, &message.id);
+            }
         }
     }
 }
@@ -571,6 +605,39 @@ fn resolve_direct_recipient(
 
 fn session_unusable(state: &ertangle_core::State, id: &str) -> bool {
     state.sessions.get(id).is_some_and(|s| !s.status.is_live()) || quota_exhausted(state, id)
+}
+
+/// How long an identical rerouted message counts as the same one.
+const FORWARD_DEDUPE_MS: u64 = 10 * 60 * 1000;
+
+fn mark_delivered(inner: &mut Inner, session: &str, msg: &str) {
+    inner
+        .delivered
+        .entry(session.to_string())
+        .or_default()
+        .insert(msg.to_string());
+}
+
+/// The id of a recent identical message from `from` to `successor` or one of its predecessors.
+fn already_received(
+    state: &ertangle_core::State,
+    from: &str,
+    successor: &str,
+    body: &str,
+    now: u64,
+) -> Option<MsgId> {
+    state
+        .messages
+        .iter()
+        .rev()
+        .find(|m| {
+            m.from == from
+                && now.saturating_sub(m.ts) <= FORWARD_DEDUPE_MS
+                && strip_reroute_note(&m.body) == body
+                && matches!(&m.to, Target::Direct(r)
+                    if r == successor || state.successor_of(r) == successor)
+        })
+        .map(|m| m.id.clone())
 }
 
 fn resolve_direct_delivery(
@@ -694,8 +761,10 @@ impl Shared {
             };
             let pos = |id: &str| inner.state.messages.iter().position(|m| m.id == id);
             let cursor = inner.state.inbox_cursors.get(sid).and_then(|c| pos(c));
+            let delivered = inner.delivered.get(sid);
             let unread: Vec<&BusMessage> = ids
                 .iter()
+                .filter(|id| !delivered.is_some_and(|d| d.contains(*id)))
                 .filter(|id| match (pos(id), cursor) {
                     (Some(i), Some(c)) => i > c,
                     (Some(_), None) => true,
@@ -782,7 +851,11 @@ impl Shared {
                 after.as_deref(),
                 normalized_channel.as_deref(),
             );
-            if let Some(found) = unread.into_iter().find(|m| waiter.matches(&inner.state, m)) {
+            let found = unread
+                .into_iter()
+                .find(|m| !inner.quiet_messages.contains(&m.id) && waiter.matches(&inner.state, m));
+            if let Some(found) = found {
+                mark_delivered(&mut inner, &sid, &found.id);
                 inner.consecutive_wait_timeouts.remove(&sid);
                 self.advance_inbox_cursor_if_oldest(&mut inner, &sid, &found.id);
                 // Client may have disconnected before reading the reply.
@@ -881,6 +954,9 @@ impl Shared {
             inner
                 .state
                 .inbox_for_filtered(&sid, after.as_deref(), normalized_channel.as_deref());
+        for m in &messages {
+            mark_delivered(&mut inner, &sid, &m.id);
+        }
         if unread_only {
             if normalized_channel.is_none() {
                 if let Some(last) = messages.last() {

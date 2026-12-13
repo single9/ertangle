@@ -460,6 +460,8 @@ fn delegate_conflict(
         .filter(|r| *r != s.id);
     if let Some(to) = &requester {
         let task_id = conflict_task_id(shared, &s.id);
+        // This asks for a second `TASK_DONE`, which has to wake the requester again.
+        crate::report_dedupe::forget(&mut lock(&shared.inner).report_wakes, &task_id);
         prompt.push_str(&format!(
             "\n4. After committing, send `TASK_DONE {task_id} conflicts resolved` with ertangle_send (to=\"{to}\", or `ertangle send {to}`), then end your turn."
         ));

@@ -1668,6 +1668,14 @@ msgid "{prefix}target quota is exhausted; message queued but the peer will not b
 msgstr ""
 
 #: crates/ertangle-daemon/src/bus.rs
+msgid "收件者已收到相同訊息，不重複投遞"
+msgstr ""
+
+#: crates/ertangle-daemon/src/bus.rs
+msgid "重複的任務回報，僅存入 inbox，不喚醒收件者"
+msgstr ""
+
+#: crates/ertangle-daemon/src/bus.rs
 msgid "全域廣播 *:* 僅限人類使用；跨專案廣播請使用 <project>:*"
 msgstr ""
 
@@ -2098,7 +2106,7 @@ msgstr ""
 msgid "effort 已調降為 {max}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/handlers/session.rs
+#: crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs
 msgid "建立 worktree 失敗：{e}"
 msgstr ""
 

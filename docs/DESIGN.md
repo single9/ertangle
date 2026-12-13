@@ -306,6 +306,16 @@ CLI 內部直接打 daemon 的 control socket，零額外成本。
 - 每個 task 的訊息預算 (token/回合上限)：**未實作**。
 - `ertangle_wait` 有 timeout，預設不會永久阻塞。
 
+### 任務回報去重
+
+每次喚醒都是一整個回合，所以同一個任務完成只喚醒一次。回報指以 `TASK_DONE <task_id>` / `TASK_BLOCKED <task_id>` 開頭的直接訊息，以「寄件者 + 狀態 + 任務」為鍵：
+
+- 第一則照常喚醒。之後的副本在任務仍處於該狀態時只進 inbox 與 mailbox：不喚醒、不交給 `ertangle_wait`、不列入未讀提醒。不丟棄，因為內文可能不同。
+- 任務離開該狀態 (重開) 或新增 amendment 後，下一則回報重新喚醒。委派合併衝突時也會重置，讓 `TASK_DONE <task_id> conflicts resolved` 能喚醒要求合併者。
+- 交接後改投給接手者的訊息，若 10 分鐘內接手者 (或其前任) 已收過同一寄件者的相同內文，直接丟棄。
+- 未讀提醒略過已注入對話的訊息 (喚醒提示、`ertangle_wait`、`ertangle_inbox`)。
+- 去重記錄只存在記憶體，daemon 重啟後最多多喚醒一次。
+
 ---
 
 ### 跨主機協作
