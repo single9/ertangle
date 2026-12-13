@@ -260,4 +260,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T192](T192-check-names-failures.md) | `ertangle check` always names the failing tests (已完成) | P1 | - |
 | [T193](T193-tui-native-slash-presentation.md) | Agent slash commands look native in the TUI (已完成) | P2 | - |
 | [T194](T194-tui-project-strip.md) | Project strip: see every project's state without opening the picker (已完成) | P2 | T193 |
-| [T195](T195-xfer-hash-mismatch-flake.md) | Intermittent bundle hash mismatch in the IK end-to-end transfer test | P1 | T189 |
+| [T195](T195-xfer-hash-mismatch-flake.md) | Intermittent bundle hash mismatch in the IK end-to-end transfer test (needs-info: not reproduced, diagnostics added) | P1 | T189 |
