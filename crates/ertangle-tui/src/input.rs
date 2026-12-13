@@ -306,13 +306,7 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
                 request_selected_diff(app, writer)?;
             }
         }
-        KeyCode::Char('c') if app.view == CenterView::Diff => {
-            app.mode = Mode::Review;
-            app.input.clear();
-            app.input_cursor = 0;
-            let loc = app.current_diff_location();
-            app.status = tr!("對 `{loc}` 留下審查註解 (Enter 送回 agent)", loc = loc);
-        }
+        KeyCode::Char('c') if app.view == CenterView::Diff => start_review_comment(app),
         KeyCode::Char('M') => {
             if let Some(id) = app.selected_id() {
                 send(
@@ -1201,4 +1195,13 @@ fn cycle_spawn_permission(app: &mut App) {
             .spawn_permission
             .map_or_else(|| tr!("預設(config)"), |p| p.id().to_string())
     );
+}
+
+/// Open the review comment input for the diff line under the cursor (`c` in the Diff view).
+pub(crate) fn start_review_comment(app: &mut App) {
+    app.mode = Mode::Review;
+    app.input.clear();
+    app.input_cursor = 0;
+    let loc = app.current_diff_location();
+    app.status = tr!("對 `{loc}` 留下審查註解 (Enter 送回 agent)", loc = loc);
 }

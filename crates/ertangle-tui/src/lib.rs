@@ -747,4 +747,6 @@ pub(crate) fn request_selected_diff(app: &mut App, writer: &mut HostRouter) -> R
 }
 
 #[cfg(test)]
+mod screenshots;
+#[cfg(test)]
 mod tests;

@@ -5497,10 +5497,6 @@ msgid "已貼上剪貼簿圖片"
 msgstr "Pasted image from clipboard"
 
 #: crates/ertangle-tui/src/input.rs
-msgid "對 `{loc}` 留下審查註解 (Enter 送回 agent)"
-msgstr "Leave a review comment on `{loc}` (Enter sends it to the agent)"
-
-#: crates/ertangle-tui/src/input.rs
 msgid "命令 (Tab 自動完成)：spawn rm clean kill merge diff gc task …"
 msgstr "Command (Tab to complete): spawn rm clean kill merge diff gc task …"
 
@@ -5579,6 +5575,10 @@ msgstr "Permission = {permission}"
 #: crates/ertangle-tui/src/input.rs
 msgid "預設(config)"
 msgstr "default (config)"
+
+#: crates/ertangle-tui/src/input.rs
+msgid "對 `{loc}` 留下審查註解 (Enter 送回 agent)"
+msgstr "Leave a review comment on `{loc}` (Enter sends it to the agent)"
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "按 0-9 切換到專案列上該編號的專案"

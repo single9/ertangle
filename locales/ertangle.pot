@@ -5450,10 +5450,6 @@ msgid "已貼上剪貼簿圖片"
 msgstr ""
 
 #: crates/ertangle-tui/src/input.rs
-msgid "對 `{loc}` 留下審查註解 (Enter 送回 agent)"
-msgstr ""
-
-#: crates/ertangle-tui/src/input.rs
 msgid "命令 (Tab 自動完成)：spawn rm clean kill merge diff gc task …"
 msgstr ""
 
@@ -5531,6 +5527,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/input.rs
 msgid "預設(config)"
+msgstr ""
+
+#: crates/ertangle-tui/src/input.rs
+msgid "對 `{loc}` 留下審查註解 (Enter 送回 agent)"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs

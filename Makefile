@@ -16,7 +16,7 @@ BIN_MACOS_UNIVERSAL := target/universal2-apple-darwin/release/ertangle
 
 .PHONY: check-zigbuild all build dev run tui daemon shutdown test clippy lint fmt \
         macos macos-arm64 macos-x86_64 macos-universal dist install install-completions clean help \
-        i18n-extract i18n-check setup-hooks pre-commit \
+        i18n-extract i18n-check setup-hooks pre-commit screenshots \
         changelog changelog-unreleased release-bump
 
 all: build
@@ -83,6 +83,10 @@ pre-commit:
 	@echo "--> 檢查多國語系目錄 (i18n-check)..."
 	@PATH="$(BUILD_PATH)" sh scripts/i18n-check.sh
 	@echo "✅ 所有 commit 前檢查順利通過！"
+
+## 重新產生 README 截圖 (docs/images/*.png，需要 Chrome 或 Chromium)
+screenshots:
+	PATH="$(BUILD_PATH)" sh scripts/screenshots.sh
 
 ## 使用 git-cliff 產生完整 CHANGELOG.md
 changelog:
