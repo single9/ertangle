@@ -11,7 +11,7 @@
 
 在同一個專案裡混編 **Claude Code**、**Antigravity (Gemini)**、**OpenCode** 與 **Codex**，互不衝突、不綁定單一廠商，也不用開肥重的 Electron IDE (純 Rust 常駐 Daemon，記憶體 `< 20 MB`)。
 
-https://github.com/user-attachments/assets/4e86a5cd-e9fb-48d6-a9c8-f78826417eab
+https://github.com/user-attachments/assets/162f22bb-80cf-4e82-8fbd-1142cbe48dd2
 
 ![ertangle TUI 總覽：多 Agent Session 階層、即時串流與 Flow 拓撲圖](docs/images/tui-overview.png)
 

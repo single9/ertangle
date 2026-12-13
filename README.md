@@ -11,7 +11,7 @@
 
 Run **Claude Code**, **Antigravity (Gemini)**, **OpenCode**, and **Codex** side by side on the same repository without file conflicts, vendor lock-in, or heavy Electron IDEs (`< 20 MB` Rust daemon).
 
-https://github.com/user-attachments/assets/4e86a5cd-e9fb-48d6-a9c8-f78826417eab
+https://github.com/user-attachments/assets/162f22bb-80cf-4e82-8fbd-1142cbe48dd2
 
 ![ertangle TUI Overview: Multi-Agent Session Tree, Live Streaming, and Flow Topology](docs/images/tui-overview.png)
 
