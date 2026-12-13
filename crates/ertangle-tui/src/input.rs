@@ -92,6 +92,7 @@ fn handle_ctrl_key(app: &mut App, key: KeyEvent) -> Result<bool> {
         }
         KeyCode::Char('p') => {
             app.mode = Mode::Command;
+            app.command_slash = false;
             app.input.clear();
             app.input_cursor = 0;
             app.status =
@@ -347,11 +348,20 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
         }
         KeyCode::Char(' ') => crate::menu::open_menu(app),
         KeyCode::Char('?') => crate::help::open_help(app),
-        KeyCode::Char('/') | KeyCode::Char(':') => {
+        KeyCode::Char(':') => {
             app.mode = Mode::Command;
+            app.command_slash = false;
             app.input.clear();
             app.input_cursor = 0;
-            app.status = tr!("命令 (Tab 自動完成)：spawn rm clean kill merge diff gc task …");
+            app.status =
+                tr!("ertangle 命令 (Tab 自動完成)：spawn rm clean kill merge diff gc task …");
+        }
+        KeyCode::Char('/') => {
+            app.mode = Mode::Command;
+            app.command_slash = true;
+            app.input.clear();
+            app.input_cursor = 0;
+            app.status = crate::commands::slash_line_status(app);
         }
         KeyCode::Char('!') => {
             app.mode = Mode::Prompt;
@@ -634,7 +644,7 @@ pub(crate) fn handle_input_mode(
             app.status = tr!("角色 = {role}", role = app.spawn_role.id());
         }
         KeyCode::Tab if app.mode == Mode::Command => complete_command(app),
-        // When input starts with `/`, submitting treats it as a command (`submit_prompt_or_route`), so Tab also completes commands.
+        // When input starts with `/`, submitting sends it as an agent slash command (`submit_prompt_or_route`), so Tab completes those.
         KeyCode::Tab if app.mode == Mode::Prompt && app.input.trim_start().starts_with('/') => {
             complete_command(app)
         }
@@ -796,7 +806,11 @@ pub(crate) fn handle_input_mode(
                 Mode::PairCode => crate::xhost::submit_code(app, writer, &text)?,
                 Mode::Command => {
                     app.command_history.push(&text);
-                    execute_command(app, writer, &text)?;
+                    if app.command_slash {
+                        crate::commands::execute_slash(app, writer, &text)?;
+                    } else {
+                        execute_command(app, writer, &text)?;
+                    }
                 }
                 Mode::Jump => execute_jump(app, writer, &text)?,
                 Mode::Normal
@@ -909,18 +923,20 @@ pub(crate) fn complete_command_for_test(app: &mut App) {
 }
 
 fn complete_command(app: &mut App) {
-    // Matches the hint overlay (`hints_with_native`): ignore leading whitespace and `/` or `:` prefixes,
-    // and include the selected session's native agent commands. Keep the original prefix intact.
+    // Matches the hint overlay (`line_hints`): ignore leading whitespace and `/` or `:` prefixes,
+    // and offer only the active side's commands (ertangle for `:`, the agent's for `/`). Keep the original prefix intact.
     let body = app.input.trim_start().trim_start_matches(['/', ':']);
     if body.contains(char::is_whitespace) {
-        complete_arg(app);
+        if !app.on_slash_side() {
+            complete_arg(app);
+        }
         return;
     }
     let lead = app.input[..app.input.len() - body.len()].to_string();
-    let cands: Vec<String> = crate::commands::hints_with_native(app)
+    let cands: Vec<String> = crate::commands::line_hints(app)
         .into_iter()
         .map(|(n, _)| n)
-        .filter(|n| n.starts_with(body))
+        .filter(|n| !n.is_empty() && n.starts_with(body))
         .collect();
     match cands.len() {
         0 => {}

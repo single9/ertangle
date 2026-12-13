@@ -17,7 +17,7 @@ Complete keyboard, mouse, command-line, and multi-agent workflow guide for the `
   5. **Flow**: Orthogonal 90-degree node graph with packet animation showing real-time Coordinator/Worker topology and message flow.
 - **Theme & Appearance**: Press `Space ,` to open Settings, then go to `Interface -> Theme` to switch themes (global-only). Browsing the Theme submenu previews live; `Enter` saves to global `config.toml`, and `Esc` restores the previous theme. You can also run `:theme` to show the current theme and available names, or `:theme <name>` to apply one directly (with Tab completion). Built-in presets: `amber` (default), `monochrome`, `tokyo-night`, `catppuccin-mocha`, `light`, `ansi`; custom themes can be loaded from `~/.config/ertangle/themes/<name>.toml` (see [CONFIG.md](CONFIG.md#tui-theme-tui-global-only)).
 - **Panels**: The main panels have no boxes. Each has a one-row title, columns are divided by one vertical line, and the right column's Flow and Bus panels by one horizontal line that carries the Bus title. The focused panel's title is in the accent colour. The Transcript title lists the session (label, branch, transport, scroll position, background processes; click it to open `:ps`), then its agent and model, effort, role, permission, context and cost; parts that do not fit are dropped from the end, and the project is named only when all projects are shown. In Grid, a cell's title colour shows selection (accent), waiting (warning) or the session status.
-- **Input**: One line separates the input from the panels; the text follows a `›` prompt and grows with the text up to 8 rows. A nudge colours the line and the prompt with the warning colour, an input mode (prompt, `:`, `!`, spawn, search…) with the accent colour. The mode's hint is shown in an empty input and moves onto the line once you type.
+- **Input**: One line separates the input from the panels; the text follows a `›` prompt (`:` on the ertangle command line, `/` on the agent command line) and grows with the text up to 8 rows. A nudge colours the line and the prompt with the warning colour, an input mode (prompt, `:`, `!`, spawn, search…) with the accent colour. The mode's hint is shown in an empty input and moves onto the line once you type.
 - **Help & Overlays**: Overlays (help, settings, pickers, questions, the `Space` menu, QR code, previews) keep their boxes. The Help overlay (`?` / `:help` / `Space ?`) is organized by category tabs and supports live `/` search; long overlay content (including the Help overlay) uses a subtle monochrome scrollbar.
 - **Version Identification**: Both `ert --version` and the TUI status bar display `v<semver>+<short_hash>` for easy build identification.
 
@@ -152,7 +152,8 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | Key | Action |
 | --- | --- |
 | `Space` | Open **Which-key menu** (`s` session, `g` git, `v` view, `m` message, `?` help) |
-| `:` or `/` | Open **Command-line** (supports `Tab` completion) |
+| `:` | Open the **command line** for ertangle commands (supports `Tab` completion) |
+| `/` | Open the **agent command line** for the selected session's own slash commands (supports `Tab` completion) |
 | `!` | Enter **Shell Command mode** (run shell commands directly in the selected session's workspace `!<cmd>`) |
 | `n` | Create new session (select Agent, Model, input Prompt; supports `Ctrl-R` for Role, `Ctrl-T` for Worktree, `Ctrl-F` for Effort; pressing `n` on a project header spawns on that host with `cwd` set to the project root, or on a host stub using a known remote cwd) |
 | `i` / `Enter` | Focus input box to send prompt (supports `@peer` and `#channel` routing) |
@@ -271,7 +272,16 @@ Press `:` to open the command line with `Tab` completion:
 - `:skill install|uninstall [targets...]` — Install or uninstall the built-in `ertangle-ade` skill across agent directories (`claude`, `agents`, `codex`, `opencode`, `all`; omits target to open auto-detect picker)
 - `:shutdown` — Shut down daemon and all running agents (requires `:shutdown!` to confirm)
 
-**Agent commands**: a `/name` the TUI does not own goes to the selected session unchanged, and the input hints label it with the agent (for example `claude command`). The transcript shows it as a command (`⌘ /name args`) and, for Claude, shows what the command prints behind a `⎿` gutter. A TUI command of the same name wins; type `//name` to reach the agent. A name the agent did not report may be read as plain text, and the status line says so.
+**Agent commands**: `/` opens the agent command line, which lists only the slash commands the selected session's agent reported; its hint box is titled with the agent (for example `claude command`). Typing `/name` at the start of the prompt input (`i`) works the same way, with the same hints and `Tab` completion. `/name` goes to the selected session unchanged, also when ertangle has a command of the same name (`/model` reaches the agent, `:model` stays ertangle's); `//name` still works. The transcript shows it as a command (`⌘ /name args`) and, for Claude, shows what the command prints behind a `⎿` gutter.
+
+| You type | Result |
+| --- | --- |
+| `/name` the agent reported | Sent to the agent |
+| `/name` the agent did not report | Sent to the agent; the status line warns it may be read as plain text |
+| `/name` that only ertangle has | Nothing is sent; the status line says to use `:name` |
+| `:name` that only the agent has | Unknown command; the status line says to use `/name` |
+
+With no selected session, or an agent that reported no commands, the hint box says so in one line.
 
 ## Cross-Host Pairing
 

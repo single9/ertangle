@@ -13,7 +13,7 @@ use crate::clipboard::copy_main_pane;
 use crate::hosts::HostRouter;
 use crate::{request_selected_diff, send};
 
-/// In the input box, support `@session msg`, `#channel msg`, `/command`, or sending a prompt directly to the current session.
+/// In the input box, support `@session msg`, `#channel msg`, `/agent-command`, or sending a prompt directly to the current session.
 pub(crate) fn submit_prompt_or_route(
     app: &mut App,
     writer: &mut HostRouter,
@@ -23,8 +23,8 @@ pub(crate) fn submit_prompt_or_route(
     if trimmed.is_empty() {
         return Ok(());
     }
-    if let Some(cmd) = trimmed.strip_prefix('/') {
-        return execute_command(app, writer, cmd);
+    if trimmed.starts_with('/') {
+        return execute_slash(app, writer, trimmed);
     }
     if let Some(result) = route_shell(app, writer, trimmed) {
         return result;
@@ -630,6 +630,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                 app.input = format!("playbook {name} ");
                 app.input_cursor = app.input.chars().count();
                 app.mode = Mode::Command;
+                app.command_slash = false;
                 app.status = tr!("輸入目標需求後按 Enter 啟動 playbook {name}", name = name);
             } else {
                 launch_playbook(app, writer, &name, &goal)?;
@@ -1086,9 +1087,80 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
         "q" | "quit" => {
             app.should_quit = true;
         }
-        other => forward_native(app, writer, other, rest)?,
+        other => unknown_command(app, other),
     }
     Ok(())
+}
+
+/// `:name` that ertangle does not know: nothing is sent; point to `/name` when the agent reported it.
+fn unknown_command(app: &mut App, verb: &str) {
+    if verb.is_empty() {
+        return;
+    }
+    app.status =
+        if selected_agent_commands(app).is_some_and(|(_, cmds)| cmds.iter().any(|c| c == verb)) {
+            tr!(
+                "未知的命令：{verb} (這是 agent 的指令，請用 /{verb})",
+                verb = verb
+            )
+        } else {
+            tr!("未知的命令：{verb}", verb = verb)
+        };
+}
+
+/// Whether `verb` names an ertangle command (the `:` side).
+fn is_ertangle_command(verb: &str) -> bool {
+    COMMANDS.iter().any(|(n, _)| *n == verb)
+}
+
+/// The selected session's agent name and its reported slash commands (without `/`).
+fn selected_agent_commands(app: &App) -> Option<(&str, &[String])> {
+    let id = app.selected_id()?;
+    let s = app.state.sessions.get(&id)?;
+    Some((s.kind.id(), s.slash_commands.as_slice()))
+}
+
+/// Run the `/` side: the text is an agent slash command for the selected session.
+/// A name the agent reported goes to the agent even when ertangle has the same command;
+/// a name that only ertangle knows sends nothing and points to `:name`. `//name` forwards unconditionally.
+pub(crate) fn execute_slash(app: &mut App, writer: &mut HostRouter, raw: &str) -> Result<()> {
+    let raw = raw.trim();
+    let forced = raw.starts_with("//");
+    let body = raw.trim_start_matches('/');
+    let mut parts = body.splitn(2, char::is_whitespace);
+    let verb = parts.next().unwrap_or("").to_string();
+    let rest = parts.next().unwrap_or("").trim().to_string();
+    if verb.is_empty() {
+        return Ok(());
+    }
+    let reported = selected_agent_commands(app).is_some_and(|(_, cmds)| cmds.contains(&verb));
+    if !forced && !reported && is_ertangle_command(&verb) {
+        app.status = tr!(
+            "/{verb} 是 ertangle 命令，沒有送給 agent；請用 :{verb}",
+            verb = verb
+        );
+        return Ok(());
+    }
+    forward_native(app, writer, &verb, &rest)
+}
+
+/// Status text when the `/` command line opens.
+pub(crate) fn slash_line_status(app: &App) -> String {
+    match selected_agent_commands(app) {
+        None => tr!("沒有選取的 session，/ 指令會送給選取的 session"),
+        Some((agent, _)) => tr!(
+            "{agent} 指令 (Tab 自動完成)，送給選取的 session；ertangle 命令請用 :",
+            agent = agent
+        ),
+    }
+}
+
+/// Title of the hint box and the input separator on the `/` side, naming the agent.
+pub(crate) fn slash_line_title(app: &App) -> String {
+    match selected_agent_commands(app) {
+        Some((agent, _)) => tr!(" {agent} 指令 (Tab 自動完成) ", agent = agent),
+        None => tr!(" agent 指令 (Tab 自動完成) "),
+    }
 }
 
 fn project_command(app: &mut App, rest: &str) -> Result<()> {
@@ -1172,8 +1244,7 @@ fn resume_command(app: &mut App, writer: &mut HostRouter, rest: &str) -> Result<
     Ok(())
 }
 
-/// `/command` unrecognized by the TUI is an agent-native slash command: send it verbatim to the selected session.
-/// If a `/name` matches a TUI command (e.g. `/model`), the TUI command wins; use `//name` to send to the agent.
+/// Send an agent-native slash command verbatim to the selected session, warning when the agent did not report it.
 fn forward_native(app: &mut App, writer: &mut HostRouter, verb: &str, rest: &str) -> Result<()> {
     let Some(id) = app.selected_id() else {
         app.status = tr!("未知的命令：/{verb} (沒有選取的 session)", verb = verb);
@@ -1208,31 +1279,45 @@ fn forward_native(app: &mut App, writer: &mut HostRouter, verb: &str, rest: &str
     Ok(())
 }
 
-/// Input box hints: TUI commands plus the selected session's native slash commands.
-pub(crate) fn hints_with_native(app: &App) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = command_hints(&app.input)
-        .into_iter()
-        .map(|(n, d)| (n.to_string(), ertangle_core::tr_dyn!(d)))
-        .collect();
+/// Command-line hints for the active side: ertangle commands (and argument candidates) on `:`,
+/// the selected agent's slash commands on `/` and in prompt input starting with `/`.
+pub(crate) fn line_hints(app: &App) -> Vec<(String, String)> {
+    if app.on_slash_side() {
+        return agent_hints(app);
+    }
     // Command name complete: replace usage line with argument candidates (usage remains in `:help`).
     if let Some((_, cands)) = arg_candidates(app, &app.input) {
         if !cands.is_empty() {
             return cands;
         }
     }
-    let input = app.input.trim_start().trim_start_matches(['/', ':']);
+    command_hints(&app.input)
+        .into_iter()
+        .map(|(n, d)| (n.to_string(), ertangle_core::tr_dyn!(d)))
+        .collect()
+}
+
+/// `/` side hints: the selected agent's reported commands matching the typed name.
+/// With no session or no reported commands, one line with an empty name says so.
+fn agent_hints(app: &App) -> Vec<(String, String)> {
+    let input = app.input.trim_start().trim_start_matches('/');
     if input.contains(char::is_whitespace) {
-        return out;
+        return Vec::new();
     }
-    let Some(session) = app.selected_id().and_then(|id| app.state.sessions.get(&id)) else {
-        return out;
+    let Some((agent, cmds)) = selected_agent_commands(app) else {
+        return vec![(String::new(), tr!("沒有選取的 session"))];
     };
-    for c in &session.slash_commands {
-        if c.starts_with(input) && !out.iter().any(|(n, _)| n == c) {
-            out.push((c.clone(), tr!("{agent} 指令", agent = session.kind.id())));
-        }
+    if cmds.is_empty() {
+        return vec![(
+            String::new(),
+            tr!("{agent} 沒有回報任何指令", agent = agent),
+        )];
     }
-    out
+    let desc = tr!("{agent} 指令", agent = agent);
+    cmds.iter()
+        .filter(|c| c.starts_with(input))
+        .map(|c| (c.clone(), desc.clone()))
+        .collect()
 }
 
 /// Check whether the agent executable exists in PATH (pre-spawn check to avoid leaving a half-created team).

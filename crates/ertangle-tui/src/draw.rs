@@ -186,6 +186,10 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     match app.mode {
         Mode::Menu => draw_menu(f, input_chunk, app),
         Mode::Command => draw_command_hints(f, input_chunk, app),
+        // Prompt input starting with `/` is an agent slash command: list the agent's commands while the name is typed.
+        Mode::Prompt if app.on_slash_side() && !app.input.trim().contains(char::is_whitespace) => {
+            draw_command_hints(f, input_chunk, app)
+        }
         Mode::Prompt | Mode::Spawn | Mode::Message => draw_file_suggestions(f, input_chunk, app),
         Mode::Pick
             if matches!(
@@ -266,9 +270,10 @@ pub(crate) fn draw_menu(f: &mut TuiFrame, input_area: Rect, app: &App) {
     );
 }
 
-/// `:` command-line hint overlay: anchored above-left of the input box, listing matching commands and usage.
+/// Command-line hint overlay: anchored above-left of the input box, listing the active side's matching commands
+/// (ertangle commands and usage on `:`, the agent's slash commands on `/`).
 pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) {
-    let hints = crate::commands::hints_with_native(app);
+    let hints = crate::commands::line_hints(app);
     if hints.is_empty() {
         return;
     }
@@ -282,7 +287,15 @@ pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) 
         .map(|(_, d)| name_w + 2 + UnicodeWidthStr::width(d.as_str()))
         .max()
         .unwrap_or(20);
-    let w = (text_w + 4).min(f.area().width as usize) as u16;
+    let title = if app.on_slash_side() {
+        crate::commands::slash_line_title(app)
+    } else {
+        tr!(" ertangle 命令 (Tab 自動完成) ")
+    };
+    // Wide enough for the title so the agent name is never cut.
+    let w = (text_w + 4)
+        .max(UnicodeWidthStr::width(title.as_str()) + 2)
+        .min(f.area().width as usize) as u16;
     let h = shown as u16 + 2;
     let area = Rect::new(f.area().x, input_area.y.saturating_sub(h), w, h);
     let lines: Vec<Line> = hints
@@ -306,7 +319,7 @@ pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) 
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(app.theme.border_focused))
-                .title(tr!(" 命令 (Tab 自動完成) ")),
+                .title(title),
         ),
         area,
     );
@@ -4034,7 +4047,8 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         Mode::Pick => tr!(" 選擇 (Enter 確認 · Esc 取消) "),
         Mode::Message => tr!(" message → 選取的 session "),
         Mode::Review => tr!(" review 註解 → 選取的 session "),
-        Mode::Command => tr!(" 命令 (Tab 自動完成) "),
+        Mode::Command if app.command_slash => crate::commands::slash_line_title(app),
+        Mode::Command => tr!(" ertangle 命令 (Tab 自動完成) "),
         Mode::Jump => tr!(" 跳轉 session "),
         Mode::Search => tr!(" 搜尋 (Enter／↓ 下一個 · ↑ 上一個 · Esc 離開) "),
     };
@@ -4095,7 +4109,11 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let prompt_color = state_color.unwrap_or(theme.muted);
     f.render_widget(
         Paragraph::new(Line::styled(
-            " › ",
+            match app.mode {
+                Mode::Command if app.command_slash => " / ",
+                Mode::Command => " : ",
+                _ => " › ",
+            },
             Style::default()
                 .fg(prompt_color)
                 .add_modifier(Modifier::BOLD),

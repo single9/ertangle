@@ -3105,8 +3105,10 @@ fn native_commands_read_as_commands_with_their_output() {
     assert!(!text.contains("|---|"), "table rendered: {text}");
 
     // The hint names the agent the command belongs to.
+    app.mode = Mode::Command;
+    app.command_slash = true;
     app.input = "conte".into();
-    let hints = crate::commands::hints_with_native(&app);
+    let hints = crate::commands::line_hints(&app);
     let kind = app.state.sessions["ses_test"].kind.id();
     assert!(
         hints
@@ -3116,8 +3118,8 @@ fn native_commands_read_as_commands_with_their_output() {
     );
 }
 
-#[test]
-fn hints_include_selected_sessions_native_commands() {
+/// Sample app whose selected session reported `compact`, `context` and `model` (shared with ertangle's `:model`).
+fn app_with_agent_commands() -> App {
     let mut app = sample_app(&[]);
     app.state.apply(&ertangle_core::Record {
         seq: 1,
@@ -3128,34 +3130,247 @@ fn hints_include_selected_sessions_native_commands() {
         },
     });
     app.selected = 0;
+    app
+}
+
+/// Requests the TUI wrote so far, without blocking when there are none.
+fn sent_requests(peer: &std::os::unix::net::UnixStream) -> Vec<Request> {
+    use std::io::Read;
+    peer.set_nonblocking(true).unwrap();
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 4096];
+    let mut reader = peer;
+    while let Ok(n) = reader.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        raw.extend_from_slice(&buf[..n]);
+    }
+    String::from_utf8(raw)
+        .unwrap()
+        .lines()
+        .map(|l| ertangle_protocol::decode_line(l).unwrap())
+        .collect()
+}
+
+fn sent_prompt_texts(peer: &std::os::unix::net::UnixStream) -> Vec<String> {
+    sent_requests(peer)
+        .into_iter()
+        .filter_map(|r| match r {
+            Request::Prompt { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+fn press(app: &mut App, w: &mut HostRouter, c: char) {
+    handle_key(app, w, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)).unwrap();
+}
+
+#[test]
+fn colon_lists_only_ertangle_commands() {
+    let mut app = app_with_agent_commands();
+    let (mut w, _peer) = pair_writer();
+    press(&mut app, &mut w, ':');
+    assert_eq!(app.mode, Mode::Command);
+    assert!(!app.command_slash);
+    assert!(app.status.contains("spawn"), "{}", app.status);
     app.input = "co".into();
-    let h = crate::commands::hints_with_native(&app);
-    let names: Vec<&str> = h.iter().map(|(n, _)| n.as_str()).collect();
+    let names: Vec<String> = crate::commands::line_hints(&app)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    assert!(names.iter().any(|n| n == "copy"), "{names:?}");
     assert!(
-        names.contains(&"compact") && names.contains(&"context"),
+        !names.iter().any(|n| n == "compact" || n == "context"),
         "{names:?}"
     );
-    // Do not duplicate entries with the same name as TUI commands.
     app.input = "mod".into();
-    let h = crate::commands::hints_with_native(&app);
-    assert_eq!(h.iter().filter(|(n, _)| n == "model").count(), 1);
+    let h = crate::commands::line_hints(&app);
+    assert_eq!(h.len(), 1, "{h:?}");
+    assert!(!h[0].1.contains("claude"), "ertangle's own model: {h:?}");
+    // Tab completes only ertangle commands; the agent's `compact` is not offered.
+    app.input = "compa".into();
+    crate::input::complete_command_for_test(&mut app);
+    assert_eq!(app.input, "compa");
+    app.input = " :cop".into();
+    crate::input::complete_command_for_test(&mut app);
+    assert_eq!(app.input, " :copy ");
+    let text = render(&mut app);
+    assert!(text.contains(" :  :copy"), "colon prompt: {text}");
+    assert!(text.replace(' ', "").contains("ertangle命令"), "{text}");
+}
 
-    // Tab completion and hint overlay share the same candidates: agent-native commands also complete.
+#[test]
+fn slash_lists_only_the_agents_commands() {
+    let mut app = app_with_agent_commands();
+    let (mut w, _peer) = pair_writer();
+    press(&mut app, &mut w, '/');
+    assert_eq!(app.mode, Mode::Command);
+    assert!(app.command_slash);
+    let kind = app.state.sessions["ses_test"].kind.id().to_string();
+    assert!(app.status.contains(&kind), "{}", app.status);
+    app.input = "co".into();
+    let h = crate::commands::line_hints(&app);
+    let names: Vec<&str> = h.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["compact", "context"]);
+    assert!(h.iter().all(|(_, d)| d.contains(&kind)), "{h:?}");
+    app.input = "".into();
+    assert_eq!(crate::commands::line_hints(&app).len(), 3);
+    // Tab: unique completion, common prefix with candidates, and ertangle names are not offered.
     app.input = "compa".into();
     crate::input::complete_command_for_test(&mut app);
     assert_eq!(app.input, "compact ");
-    // `/` / `:` prefixes and leading whitespace are preserved during completion.
-    app.input = "/compa".into();
+    app.input = "co".into();
     crate::input::complete_command_for_test(&mut app);
-    assert_eq!(app.input, "/compact ");
-    app.input = " :conte".into();
+    assert_eq!(app.input, "co");
+    assert!(
+        app.status.contains("compact") && app.status.contains("context"),
+        "{}",
+        app.status
+    );
+    app.input = "cop".into();
     crate::input::complete_command_for_test(&mut app);
-    assert_eq!(app.input, " :context ");
-    // Multiple candidates: complete to common prefix.
+    assert_eq!(app.input, "cop", "ertangle's copy is not an agent command");
+    // The prompt and the hint box title name the side and the agent.
+    app.input = "co".into();
+    let text = render(&mut app);
+    assert!(text.contains(" / co"), "slash prompt: {text}");
+    let squashed = text.replace(' ', "");
+    assert!(
+        squashed.contains(&format!("┌{kind}指令(Tab自動完成)┐")),
+        "{text}"
+    );
+    assert!(!squashed.contains("ertangle命令"), "{text}");
+}
+
+#[test]
+fn slash_hints_say_when_there_is_nothing_to_list() {
+    let mut app = sample_app(&[]);
+    app.mode = Mode::Command;
+    app.command_slash = true;
+    let h = crate::commands::line_hints(&app);
+    assert_eq!(h.len(), 1, "{h:?}");
+    assert!(
+        h[0].0.is_empty() && h[0].1.contains("沒有回報任何指令"),
+        "{h:?}"
+    );
+    let text = render(&mut app);
+    assert!(text.replace(' ', "").contains("沒有回報任何指令"), "{text}");
+
+    app.state.sessions.clear();
+    let h = crate::commands::line_hints(&app);
+    assert_eq!(h.len(), 1, "{h:?}");
+    assert!(h[0].1.contains("沒有選取的 session"), "{h:?}");
+    // Enter with no session reports the error and sends nothing.
+    let (mut w, peer) = pair_writer();
+    crate::commands::execute_slash(&mut app, &mut w, "compact").unwrap();
+    assert!(app.status.contains("沒有選取的 session"), "{}", app.status);
+    assert!(sent_requests(&peer).is_empty());
+}
+
+#[test]
+fn shared_name_goes_to_the_side_of_the_key() {
+    let mut app = app_with_agent_commands();
+    let (mut w, peer) = pair_writer();
+    // `/model` goes to the agent even though ertangle has `:model`.
+    crate::commands::execute_slash(&mut app, &mut w, "model opus").unwrap();
+    assert_eq!(sent_prompt_texts(&peer), ["/model opus"]);
+    // `:model` stays ertangle's: nothing is sent to the agent as a prompt.
+    crate::commands::execute_command(&mut app, &mut w, "model").unwrap();
+    assert!(sent_prompt_texts(&peer).is_empty());
+    // `//name` keeps forwarding from both lines.
+    crate::commands::execute_slash(&mut app, &mut w, "//compact").unwrap();
+    crate::commands::execute_command(&mut app, &mut w, "//compact").unwrap();
+    assert_eq!(sent_prompt_texts(&peer), ["/compact", "/compact"]);
+}
+
+#[test]
+fn slash_with_an_ertangle_only_name_points_to_colon() {
+    let mut app = app_with_agent_commands();
+    let (mut w, peer) = pair_writer();
+    crate::commands::execute_slash(&mut app, &mut w, "merge").unwrap();
+    assert!(sent_requests(&peer).is_empty());
+    assert!(app.status.contains(":merge"), "{}", app.status);
+    // The same from prompt input starting with `/`.
+    crate::commands::submit_prompt_or_route(&mut app, &mut w, "/merge").unwrap();
+    assert!(sent_requests(&peer).is_empty());
+    assert!(app.status.contains(":merge"), "{}", app.status);
+    // `//merge` forces it to the agent.
+    crate::commands::execute_slash(&mut app, &mut w, "//merge").unwrap();
+    assert_eq!(sent_prompt_texts(&peer), ["/merge"]);
+}
+
+#[test]
+fn slash_with_an_unreported_name_is_sent_with_a_warning() {
+    let mut app = app_with_agent_commands();
+    let (mut w, peer) = pair_writer();
+    crate::commands::execute_slash(&mut app, &mut w, "nope x").unwrap();
+    assert_eq!(sent_prompt_texts(&peer), ["/nope x"]);
+    assert!(app.status.contains("一般文字"), "{}", app.status);
+    crate::commands::execute_slash(&mut app, &mut w, "/compact").unwrap();
+    assert_eq!(sent_prompt_texts(&peer), ["/compact"]);
+    assert!(app.status.contains("已送出 /compact"), "{}", app.status);
+}
+
+#[test]
+fn colon_with_an_agent_only_name_points_to_slash() {
+    let mut app = app_with_agent_commands();
+    let (mut w, peer) = pair_writer();
+    crate::commands::execute_command(&mut app, &mut w, "compact").unwrap();
+    assert!(sent_requests(&peer).is_empty());
+    assert!(app.status.contains("/compact"), "{}", app.status);
+    crate::commands::execute_command(&mut app, &mut w, "zzz").unwrap();
+    assert!(sent_requests(&peer).is_empty());
+    assert!(
+        app.status.contains("zzz") && !app.status.contains("/zzz"),
+        "{}",
+        app.status
+    );
+}
+
+#[test]
+fn prompt_input_with_a_leading_slash_offers_the_agents_commands() {
+    let mut app = app_with_agent_commands();
+    app.mode = Mode::Prompt;
     app.input = "/co".into();
+    let names: Vec<String> = crate::commands::line_hints(&app)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    assert_eq!(names, ["compact", "context"]);
+    let text = render(&mut app);
+    assert!(text.contains("compact"), "hint box drawn: {text}");
+    app.input = "/compa".into();
+    app.input_cursor = app.input.chars().count();
+    let (mut w, _peer) = pair_writer();
+    handle_key(
+        &mut app,
+        &mut w,
+        KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+    )
+    .unwrap();
+    assert_eq!(app.input, "/compact ");
+    app.input = "/cop".into();
     crate::input::complete_command_for_test(&mut app);
-    assert!(app.input.starts_with("/co"), "{}", app.input);
-    assert!(app.status.contains("compact"), "{}", app.status);
+    assert_eq!(app.input, "/cop");
+}
+
+#[test]
+fn every_other_entry_to_the_command_line_is_the_colon_side() {
+    let mut app = app_with_agent_commands();
+    let (mut w, _peer) = pair_writer();
+    press(&mut app, &mut w, '/');
+    assert!(app.command_slash);
+    app.mode = Mode::Normal;
+    handle_key(
+        &mut app,
+        &mut w,
+        KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL),
+    )
+    .unwrap();
+    assert_eq!(app.mode, Mode::Command);
+    assert!(!app.on_slash_side());
 }
 
 #[test]
@@ -6757,7 +6972,7 @@ fn subcommand_candidates_complete_via_tab_and_hints() {
         );
         app.input = input.to_string();
         app.input_cursor = app.input.chars().count();
-        let hints = crate::commands::hints_with_native(&app);
+        let hints = crate::commands::line_hints(&app);
         assert!(
             hints.iter().any(|(v, _)| v == expected),
             "hints for {input} should contain {expected}"
@@ -13289,8 +13504,8 @@ fn input_is_a_separator_and_a_prompt_coloured_by_state() {
     app.input = "help".into();
     app.input_cursor = 4;
     let (term, _) = render_size(&mut app, 100, 24);
-    assert!(squash(row_text(&term, area.y)).starts_with("─命令(Tab自動完成)─"));
-    assert!(row_text(&term, area.y + 1).starts_with(" › help"));
+    assert!(squash(row_text(&term, area.y)).starts_with("─ertangle命令(Tab自動完成)─"));
+    assert!(row_text(&term, area.y + 1).starts_with(" : help"));
 }
 
 /// Three projects in the `Two` layout, scope on p01, every session listed.

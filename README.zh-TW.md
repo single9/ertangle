@@ -85,7 +85,7 @@ ertangle   # 或短別名：ert
 常駐 Daemon 會自動在背景啟動。進入 TUI 後：
 - 按 **`n`** 建立新 Agent (或執行 **`:playbook coord-review <目標>`** 直接啟動多 Agent 團隊)。
 - 按 **`Tab`** 切換 **Overview**、**Diff**、**Worktrees**、**Tasks** 與 **Flow** (`F`) 視圖。
-- 按 **`Space`** 開啟 Helix 風格快捷選單，或按 **`:`** 開啟命令列 (支援 `Tab` 自動完成)。
+- 按 **`Space`** 開啟 Helix 風格快捷選單，按 **`:`** 開啟 ertangle 命令列，或按 **`/`** 執行所選 Agent 自己的斜線指令 (兩者都支援 `Tab` 自動完成)。
 
 | 快速鍵 | 功能 |
 | --- | --- |

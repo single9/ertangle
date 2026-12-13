@@ -85,7 +85,7 @@ ertangle   # or short alias: ert
 The resident daemon starts automatically in the background. Inside the TUI:
 - Press **`n`** to spawn an agent (or run **`:playbook coord-review <goal>`** to launch a multi-agent team).
 - Press **`Tab`** to switch between **Overview**, **Diff**, **Worktrees**, **Tasks**, and **Flow** (`F`).
-- Press **`Space`** for the Helix-style which-key menu, or **`:`** for commands (`Tab` completion).
+- Press **`Space`** for the Helix-style which-key menu, **`:`** for ertangle commands, or **`/`** for the selected agent's own slash commands (`Tab` completion on both).
 
 | Key | Action |
 | --- | --- |

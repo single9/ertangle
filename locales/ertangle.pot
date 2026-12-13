@@ -3545,7 +3545,7 @@ msgstr ""
 msgid "已送出 prompt"
 msgstr ""
 
-#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/ps.rs
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/menu.rs crates/ertangle-tui/src/ps.rs
 msgid "沒有選取的 session"
 msgstr ""
 
@@ -3965,6 +3965,34 @@ msgstr ""
 msgid "已要求結束本專案 {n} 個執行中的 session"
 msgstr ""
 
+#: crates/ertangle-tui/src/commands.rs
+msgid "未知的命令：{verb} (這是 agent 的指令，請用 /{verb})"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "未知的命令：{verb}"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "/{verb} 是 ertangle 命令，沒有送給 agent；請用 :{verb}"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "沒有選取的 session，/ 指令會送給選取的 session"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "{agent} 指令 (Tab 自動完成)，送給選取的 session；ertangle 命令請用 :"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid " {agent} 指令 (Tab 自動完成) "
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid " agent 指令 (Tab 自動完成) "
+msgstr ""
+
 #: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs
 msgid "開啟資料夾路徑僅支援本機主機"
 msgstr ""
@@ -3991,6 +4019,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "已送出 /{verb}"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "{agent} 沒有回報任何指令"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -4458,7 +4490,7 @@ msgid "沒有更多 hunk"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs
-msgid " 命令 (Tab 自動完成) "
+msgid " ertangle 命令 (Tab 自動完成) "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -4910,7 +4942,11 @@ msgid "選單 (s session、g git、v 檢視、m 訊息、P 專案)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "命令列 (輸入時會提示，Tab 自動完成子命令)；也可用 /"
+msgid "ertangle 命令列 (輸入時會提示，Tab 自動完成子命令)"
+msgstr ""
+
+#: crates/ertangle-tui/src/help.rs
+msgid "所選 session 的 agent 指令 (同名時送給 agent，Tab 自動完成)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/input.rs
@@ -5450,7 +5486,7 @@ msgid "已貼上剪貼簿圖片"
 msgstr ""
 
 #: crates/ertangle-tui/src/input.rs
-msgid "命令 (Tab 自動完成)：spawn rm clean kill merge diff gc task …"
+msgid "ertangle 命令 (Tab 自動完成)：spawn rm clean kill merge diff gc task …"
 msgstr ""
 
 #: crates/ertangle-tui/src/input.rs

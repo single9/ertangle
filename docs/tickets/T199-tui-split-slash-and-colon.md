@@ -1,6 +1,6 @@
 # T199: `:` for ertangle commands, `/` for the agent's own
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: tui / Depends on: T193
 

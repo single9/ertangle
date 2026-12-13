@@ -329,6 +329,7 @@ pub(crate) fn handle_menu_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                 Act::Prefill(mode, text) => {
                     close(app);
                     app.mode = mode;
+                    app.command_slash = false;
                     app.input = text.to_string();
                     app.input_cursor = text.chars().count();
                 }
@@ -3138,6 +3139,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                     };
                     app.picker = None;
                     app.mode = Mode::Command;
+                    app.command_slash = false;
                     app.input = format!("playbook {name} ");
                     app.input_cursor = app.input.chars().count();
                     app.status = tr!("輸入目標需求後按 Enter 啟動 playbook {name}", name = name);

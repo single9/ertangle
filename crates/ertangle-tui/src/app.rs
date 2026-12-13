@@ -462,6 +462,9 @@ pub(crate) struct App {
     pub(crate) input_inner_w: usize,
     pub(crate) prompt_history: crate::history::History,
     pub(crate) command_history: crate::history::History,
+    /// The command line was opened with `/`: it lists and runs the selected agent's own slash commands
+    /// instead of ertangle commands. Only meaningful in `Mode::Command`; every other entry resets it.
+    pub(crate) command_slash: bool,
     pub(crate) md_cache: Option<MdCache>,
     /// Last transcript rebuild timestamp; used for throttling during streaming (see `MD_REBUILD_INTERVAL`).
     pub(crate) last_rebuild: std::time::Instant,
@@ -702,6 +705,7 @@ impl App {
             input_inner_w: 80,
             prompt_history: crate::history::History::default(),
             command_history: crate::history::History::default(),
+            command_slash: false,
             md_cache: None,
             last_rebuild: std::time::Instant::now(),
             rebuild_pending: false,
@@ -2042,6 +2046,16 @@ impl App {
             .sessions
             .get(&id)
             .map(|s| s.kind.id().to_string())
+    }
+
+    /// Whether the input is on the agent side of the command split: the `/` command line,
+    /// or prompt input whose text starts with `/`.
+    pub(crate) fn on_slash_side(&self) -> bool {
+        match self.mode {
+            Mode::Command => self.command_slash,
+            Mode::Prompt => self.input.trim_start().starts_with('/'),
+            _ => false,
+        }
     }
 
     pub(crate) fn selected_id(&self) -> Option<SessionId> {

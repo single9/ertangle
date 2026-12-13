@@ -251,6 +251,7 @@ fn forget(app: &mut App, host: String) {
 fn prefill_rename(app: &mut App, host: &str) {
     app.hosts_panel = None;
     app.mode = Mode::Command;
+    app.command_slash = false;
     app.input = format!("hosts rename {host} ");
     app.input_cursor = app.input.chars().count();
 }

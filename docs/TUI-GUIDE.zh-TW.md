@@ -17,7 +17,7 @@
   5. **Flow**：直角 90 度節點拓撲圖搭配封包動畫，即時呈現 Coordinator / Worker 階層與訊息流向。
 - **主題與外觀**：按 `Space ,` 開啟設定面板後，進入 `介面 -> 主題` 即可切換主題 (僅限全域設定)。在主題子選單上下瀏覽時會即時預覽；按 `Enter` 會寫入全域 `config.toml`，按 `Esc` 則會還原原本的主題。也可以執行 `:theme` 顯示目前主題與可用名稱，或執行 `:theme <name>` 直接套用 (支援 Tab 自動完成)。內建預設主題：`amber` (預設)、`monochrome`、`tokyo-night`、`catppuccin-mocha`、`light`、`ansi`；自訂主題可放在 `~/.config/ertangle/themes/<name>.toml` (詳見 [CONFIG.zh-TW.md](CONFIG.zh-TW.md#tui-主題-tui僅限全域設定))。
 - **面板**：主畫面的面板沒有外框。每個面板有一列標題，欄與欄之間以一條直線分隔，右欄的 Flow 與 Bus 之間以一條帶 Bus 標題的橫線分隔。目前聚焦的面板標題以強調色顯示。Transcript 標題先列出 Session (標籤、分支、傳輸方式、捲動位置、背景處理程序；點擊可開啟 `:ps`)，再列出 agent 與模型、effort、角色、權限、context 與費用；放不下的部分從尾端省略，且只有顯示全部專案時才會標出專案。Grid 中每格標題的顏色代表選取 (強調色)、等待中 (警示色) 或 Session 狀態。
-- **輸入列**：輸入列與面板之間以一條線分隔，文字接在 `›` 提示符號後面，隨內容增高，最多 8 列。提醒先按鍵時，分隔線與提示符號會變成警示色；進入輸入模式 (prompt、`:`、`!`、spawn、搜尋等) 時則為強調色。輸入列為空時顯示該模式的提示，開始輸入後提示會移到分隔線上。
+- **輸入列**：輸入列與面板之間以一條線分隔，文字接在 `›` 提示符號後面 (ertangle 命令列為 `:`，agent 指令列為 `/`)，隨內容增高，最多 8 列。提醒先按鍵時，分隔線與提示符號會變成警示色；進入輸入模式 (prompt、`:`、`!`、spawn、搜尋等) 時則為強調色。輸入列為空時顯示該模式的提示，開始輸入後提示會移到分隔線上。
 - **說明與覆蓋層**：覆蓋層 (說明、設定、選擇器、提問、`Space` 選單、QR Code、預覽) 保留外框。說明面板 (`?` / `:help` / `Space ?`) 以分類分頁整理，並支援即時 `/` 搜尋；較長的覆蓋層內容 (包含說明面板) 會顯示低調的單色捲軸。
 - **版本識別**：`ert --version` 與 TUI 狀態列皆會顯示 `v<semver>+<short_hash>`，方便辨識建置版本。
 
@@ -152,7 +152,8 @@
 | 快速鍵 | 功能說明 |
 | --- | --- |
 | `Space` | 開啟 **Which-key 選單** (`s` Session、`g` Git、`v` 視圖、`m` 訊息、`?` 說明) |
-| `:` 或 `/` | 開啟**命令列** (支援 `Tab` 自動完成) |
+| `:` | 開啟 ertangle **命令列** (支援 `Tab` 自動完成) |
+| `/` | 開啟 **agent 指令列**，執行所選 Session 的 Agent 自己的斜線指令 (支援 `Tab` 自動完成) |
 | `!` | 進入 **Shell 指令模式** (直接在所選 Session 的工作區執行 Shell 指令 `!<cmd>`) |
 | `n` | 建立新 Session (選擇 Agent、模型、輸入提示詞；支援 `Ctrl-R` 角色、`Ctrl-T` Worktree、`Ctrl-F` 推理深度；在專案標頭上按 `n` 可直接在該主機以專案根目錄為 `cwd` 建立，或在主機存根上使用已知的遠端工作目錄) |
 | `i` / `Enter` | 聚焦輸入框以送出提示詞 (支援 `@peer` 與 `#channel` 路由) |
@@ -271,7 +272,16 @@
 - `:skill install|uninstall [targets...]` — 安裝或移除內嵌的 `ertangle-ade` 技能 (`claude`、`agents`、`codex`、`opencode`、`all`；省略目標時會開啟自動偵測選擇器)
 - `:shutdown` — 關閉 Daemon 與所有執行中的 Agent (需以 `:shutdown!` 確認)
 
-**Agent 指令**：TUI 本身沒有的 `/name` 會原樣送給所選 Session，輸入提示會標示所屬的 Agent (例如 `claude 指令`)。對話紀錄以指令樣式顯示 (`⌘ /name args`)；Claude 指令印出的內容會顯示在 `⎿` 之後。同名時以 TUI 指令優先，輸入 `//name` 可送給 Agent。Agent 未回報的名稱可能被當成一般文字，狀態列會提示。
+**Agent 指令**：按 `/` 開啟 agent 指令列，只列出所選 Session 的 Agent 回報的斜線指令，提示框標題會標示所屬的 Agent (例如 `claude 指令`)。在 prompt 輸入 (`i`) 開頭輸入 `/name` 也一樣，提示與 `Tab` 自動完成相同。`/name` 會原樣送給所選 Session，即使 ertangle 有同名命令也一樣 (`/model` 送給 Agent，`:model` 仍是 ertangle 的)；`//name` 仍可使用。對話紀錄以指令樣式顯示 (`⌘ /name args`)；Claude 指令印出的內容會顯示在 `⎿` 之後。
+
+| 輸入 | 結果 |
+| --- | --- |
+| Agent 回報過的 `/name` | 送給 Agent |
+| Agent 沒有回報的 `/name` | 送給 Agent；狀態列提示可能被當成一般文字 |
+| 只有 ertangle 有的 `/name` | 不送出；狀態列提示改用 `:name` |
+| 只有 Agent 有的 `:name` | 未知的命令；狀態列提示改用 `/name` |
+
+沒有選取 Session，或 Agent 沒有回報任何指令時，提示框會以一行說明。
 
 ## 跨主機配對
 

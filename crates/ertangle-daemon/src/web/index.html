@@ -5251,8 +5251,10 @@
 
     function combinedWebCommands(prefix) {
       const p = (prefix || "").toLowerCase();
+      // A name the agent reported belongs to the agent (same rule as the TUI's `/` line), so hide the built-in.
+      const reported = new Set(activeSlashCommands().map(c => "/" + String(c).replace(/^\//, "")));
       const builtins = WEB_COMMANDS
-        .filter(c => c.name.toLowerCase().startsWith("/" + p))
+        .filter(c => c.name.toLowerCase().startsWith("/" + p) && !reported.has(c.name))
         .map(c => ({ name: c.name, desc: c.desc, badge: "ertangle", action: c.action, needsArg: !!c.needsArg }));
       const natives = activeSlashCommands()
         .map(c => String(c))
@@ -5446,7 +5448,8 @@
           showToast("已送出 Shell 命令");
           return;
         }
-        if (webCommandByVerb(verb)) {
+        const agentReported = activeSlashCommands().some(c => String(c).replace(/^\//, "") === verb);
+        if (webCommandByVerb(verb) && !agentReported) {
           runWebCommand(verb, rest);
           clearPromptComposer();
           return;

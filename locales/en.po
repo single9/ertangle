@@ -4011,6 +4011,34 @@ msgstr "Daemon restart requested, waiting to reconnect…"
 msgid "已要求結束本專案 {n} 個執行中的 session"
 msgstr "Requested stop of {n} running sessions in this project"
 
+#: crates/ertangle-tui/src/commands.rs
+msgid "未知的命令：{verb} (這是 agent 的指令，請用 /{verb})"
+msgstr "Unknown command: {verb} (an agent command; use /{verb})"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "未知的命令：{verb}"
+msgstr "Unknown command: {verb}"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "/{verb} 是 ertangle 命令，沒有送給 agent；請用 :{verb}"
+msgstr "/{verb} is an ertangle command and was not sent to the agent; use :{verb}"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "沒有選取的 session，/ 指令會送給選取的 session"
+msgstr "No session selected; / commands go to the selected session"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "{agent} 指令 (Tab 自動完成)，送給選取的 session；ertangle 命令請用 :"
+msgstr "{agent} commands (Tab to complete), sent to the selected session; use : for ertangle commands"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid " {agent} 指令 (Tab 自動完成) "
+msgstr " {agent} commands (Tab to complete) "
+
+#: crates/ertangle-tui/src/commands.rs
+msgid " agent 指令 (Tab 自動完成) "
+msgstr " Agent commands (Tab to complete) "
+
 #: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/menu.rs
 msgid "開啟資料夾路徑僅支援本機主機"
 msgstr "Opening a folder path is only supported on the local host"
@@ -4038,6 +4066,10 @@ msgstr "The agent did not report /{verb}; it may be read as plain text"
 #: crates/ertangle-tui/src/commands.rs
 msgid "已送出 /{verb}"
 msgstr "Sent /{verb}"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "{agent} 沒有回報任何指令"
+msgstr "{agent} reported no commands"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "{agent} 指令"
@@ -4504,8 +4536,8 @@ msgid "沒有更多 hunk"
 msgstr "No more hunks"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " 命令 (Tab 自動完成) "
-msgstr " Commands (Tab to complete) "
+msgid " ertangle 命令 (Tab 自動完成) "
+msgstr " ertangle commands (Tab to complete) "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " 檔案瀏覽 ({pos}/{total} · Enter/Tab 進入/採用) "
@@ -4956,8 +4988,12 @@ msgid "選單 (s session、g git、v 檢視、m 訊息、P 專案)"
 msgstr "Menu (s session, g git, v view, m message, P project)"
 
 #: crates/ertangle-tui/src/help.rs
-msgid "命令列 (輸入時會提示，Tab 自動完成子命令)；也可用 /"
-msgstr "Command line (hints and Tab subcommand completion); / works too"
+msgid "ertangle 命令列 (輸入時會提示，Tab 自動完成子命令)"
+msgstr "ertangle command line (hints and Tab subcommand completion)"
+
+#: crates/ertangle-tui/src/help.rs
+msgid "所選 session 的 agent 指令 (同名時送給 agent，Tab 自動完成)"
+msgstr "The selected session's agent commands (shared names go to the agent; Tab to complete)"
 
 #: crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/input.rs
 msgid "在選取 session 的工作目錄執行 shell 命令 (!<命令>)"
@@ -5497,8 +5533,8 @@ msgid "已貼上剪貼簿圖片"
 msgstr "Pasted image from clipboard"
 
 #: crates/ertangle-tui/src/input.rs
-msgid "命令 (Tab 自動完成)：spawn rm clean kill merge diff gc task …"
-msgstr "Command (Tab to complete): spawn rm clean kill merge diff gc task …"
+msgid "ertangle 命令 (Tab 自動完成)：spawn rm clean kill merge diff gc task …"
+msgstr "ertangle command (Tab to complete): spawn rm clean kill merge diff gc task …"
 
 #: crates/ertangle-tui/src/input.rs
 msgid "找不到檔案：{path}"
@@ -7069,6 +7105,15 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid " 命令 (Tab 自動完成) "
+#~ msgstr " Commands (Tab to complete) "
+
+#~ msgid "命令列 (輸入時會提示，Tab 自動完成子命令)；也可用 /"
+#~ msgstr "Command line (hints and Tab subcommand completion); / works too"
+
+#~ msgid "命令 (Tab 自動完成)：spawn rm clean kill merge diff gc task …"
+#~ msgstr "Command (Tab to complete): spawn rm clean kill merge diff gc task …"
 
 #~ msgid " p 專案 · H 主機 "
 #~ msgstr " p Project · H Host "

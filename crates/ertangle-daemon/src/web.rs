@@ -1413,6 +1413,9 @@ mod tests {
         assert!(INDEX_HTML.contains("已送出 Shell 命令"));
         assert!(INDEX_HTML.contains("text.startsWith(\"//\")"));
         assert!(INDEX_HTML.contains("webCommandByVerb(verb)"));
+        // A name the agent reported goes to the agent and hides the built-in, as on the TUI's `/` line.
+        assert!(INDEX_HTML.contains("webCommandByVerb(verb) && !agentReported"));
+        assert!(INDEX_HTML.contains("!reported.has(c.name)"));
     }
 
     /// T119: long user/peer messages and shell output fold into a per-message `<details>`.
