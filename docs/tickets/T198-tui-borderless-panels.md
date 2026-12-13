@@ -1,6 +1,6 @@
 # T198: Replace panel boxes with separators and a borderless input
 
-Status: ready-for-agent
+Status: done
 
 Priority: P3 / Scope: tui / Depends on: T197
 
@@ -69,3 +69,13 @@ Each step is one commit that passes `ertangle check`, so the work can stop after
 - Tests for: content rows gained at 100x24 (at least 3 more rows of transcript than before), focus shown on the title, input states, mouse hits in every layout, selection excluding the separator.
 - `docs/TUI-GUIDE.md` and `docs/TUI-GUIDE.zh-TW.md` updated; `CHANGELOG.md` entry; screenshots listed as out of date.
 - `ertangle check` passes.
+
+## Outcome
+
+- The input's mode hint is the placeholder of an empty input and moves onto the separator line once there is text, so long hints (spawn target, pairing host) stay visible while typing.
+- Focus: the center panel's title is focused unless the sidebar cursor is on a header or fold row (`sidebar_focus`), which focuses the Sessions title. Right-column panels are never focused.
+- The Transcript title puts identity first and drops whole parts from the end when narrow; at 100 columns in the `Two` layout, permission, context and cost no longer fit. A click on the title row opens `:ps` when background processes run (the bottom border did this before).
+- The Bus and the task detail use a top line carrying their title instead of a title row, so the horizontal divider and the title share one row.
+- Grid cells keep a title coloured by selection / waiting / status, replacing the box colour.
+- The bus overlay (narrow `Two` layout) draws the same left line as the right column.
+- Out-of-date screenshots: `docs/images/tui-overview.png`, `tui-diff-review.png`, `tui-tasks.png`, `tui-quota.png`.

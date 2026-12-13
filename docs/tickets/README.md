@@ -263,4 +263,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T195](T195-xfer-hash-mismatch-flake.md) | Intermittent bundle hash mismatch in the IK end-to-end transfer test (needs-info: not reproduced, diagnostics added) | P1 | T189 |
 | [T196](T196-flaky-daemon-tests.md) | Intermittent failures in three groups of daemon unit tests (已完成) | P1 | - |
 | [T197](T197-tui-merged-header.md) | Merge the header and the project strip into two rows (已完成) | P2 | T194 |
-| [T198](T198-tui-borderless-panels.md) | Replace panel boxes with separators and a borderless input | P3 | T197 |
+| [T198](T198-tui-borderless-panels.md) | Replace panel boxes with separators and a borderless input (已完成) | P3 | T197 |

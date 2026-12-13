@@ -16,7 +16,9 @@ Complete keyboard, mouse, command-line, and multi-agent workflow guide for the `
   4. **Tasks**: Collaborative task board grouped by status (`doing`, `review`, `todo`, `blocked`, `done`) with dependency markers (`⧗`). Press `Enter` to jump to the assignee's session.
   5. **Flow**: Orthogonal 90-degree node graph with packet animation showing real-time Coordinator/Worker topology and message flow.
 - **Theme & Appearance**: Press `Space ,` to open Settings, then go to `Interface -> Theme` to switch themes (global-only). Browsing the Theme submenu previews live; `Enter` saves to global `config.toml`, and `Esc` restores the previous theme. You can also run `:theme` to show the current theme and available names, or `:theme <name>` to apply one directly (with Tab completion). Built-in presets: `amber` (default), `monochrome`, `tokyo-night`, `catppuccin-mocha`, `light`, `ansi`; custom themes can be loaded from `~/.config/ertangle/themes/<name>.toml` (see [CONFIG.md](CONFIG.md#tui-theme-tui-global-only)).
-- **Help & Overlays**: The Help overlay (`?` / `:help` / `Space ?`) is organized by category tabs and supports live `/` search; long overlay content (including the Help overlay) uses a subtle monochrome scrollbar.
+- **Panels**: The main panels have no boxes. Each has a one-row title, columns are divided by one vertical line, and the right column's Flow and Bus panels by one horizontal line that carries the Bus title. The focused panel's title is in the accent colour. The Transcript title lists the session (label, branch, transport, scroll position, background processes; click it to open `:ps`), then its agent and model, effort, role, permission, context and cost; parts that do not fit are dropped from the end, and the project is named only when all projects are shown. In Grid, a cell's title colour shows selection (accent), waiting (warning) or the session status.
+- **Input**: One line separates the input from the panels; the text follows a `›` prompt and grows with the text up to 8 rows. A nudge colours the line and the prompt with the warning colour, an input mode (prompt, `:`, `!`, spawn, search…) with the accent colour. The mode's hint is shown in an empty input and moves onto the line once you type.
+- **Help & Overlays**: Overlays (help, settings, pickers, questions, the `Space` menu, QR code, previews) keep their boxes. The Help overlay (`?` / `:help` / `Space ?`) is organized by category tabs and supports live `/` search; long overlay content (including the Help overlay) uses a subtle monochrome scrollbar.
 - **Version Identification**: Both `ert --version` and the TUI status bar display `v<semver>+<short_hash>` for easy build identification.
 
 ---
@@ -187,7 +189,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | Mouse Drag | Select text in center pane; release to copy via **OSC 52** |
 | Click File Link / Path | Open the centered **File Preview** overlay for `file://` links, schemeless Markdown links, and plain/backticked paths (supports `#L<start>-L<end>` and `:line` suffixes; Markdown files default to Rendered view and toggle Rendered/Raw with `r`/`m`; `j`/`k`/`Ctrl+d`/`Ctrl+u`/`PgUp`/`PgDn`/`g`/`G` scroll, `y` copy path, `o` open externally, `Esc`/`q` or click outside to close) |
 | Mouse Wheel | Scroll `Sessions` when over the left sidebar, scroll picker lists when a picker overlay is open, or scroll the center pane |
-| `Y` (or `/copy`) | Copy current center pane content (excluding borders and sidebars) |
+| `Y` (or `/copy`) | Copy current center pane content (excluding the title, separators and sidebars) |
 | `F2` | Toggle mouse capture mode (disable to use native terminal selection, or use `Shift`+Drag) |
 | `PgUp` / `PgDn` | Scroll transcript up / down (pauses auto-scroll) |
 | `Home` / `End` | Jump to top / jump to bottom and resume auto-following (`▼ follow`) |
