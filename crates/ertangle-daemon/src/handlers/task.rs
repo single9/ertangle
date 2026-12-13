@@ -109,6 +109,7 @@ fn notify_assignee(shared: &Arc<Shared>, task: &Task) -> Option<Unreachable> {
     if task.created_by.as_ref() == Some(&target) {
         return None;
     }
+    super::worktree::refresh_idle_worktree(shared, &target);
     let (body, label, live, blocker) = {
         let inner = lock(&shared.inner);
         let state = &inner.state;

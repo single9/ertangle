@@ -14237,3 +14237,5 @@ fn dropping_a_peer_closes_the_link_it_dialed_to_us() {
     }
     assert!(!first.is_up());
 }
+
+mod workflow;

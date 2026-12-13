@@ -522,6 +522,8 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 - daemon 提供：列出 worktree、取 diff、合併回主分支、開 PR (呼叫 `gh` 或 `git`)。
 - 衝突處理：以「一個 worktree 一個 branch」為原則，避免同時改同一檔；需要整合時由 coordinator/人類決定。
 - 清理：session 結束後 worktree 預設保留 (供檢視)，可 `/gc` 清除。
+- 接續時補回 worktree：已移除 worktree (例如合併後自動封存) 的 session 被接續時，在原路徑重建 worktree；分支已刪除就從主工作區 `HEAD` 重新建立，使該 worker 之後仍可合併。
+- 指派任務給閒置 worker 時，若其 worktree 乾淨、位於自己的分支且沒有主工作區缺少的 commit，先快轉 (`--ff-only`) 到主工作區 `HEAD`；squash 合併後分支不是 `HEAD` 的祖先，維持原狀。
 
 ---
 

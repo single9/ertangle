@@ -1,6 +1,6 @@
 # T190: `ertangle_merge` fails for a worker that was merged before
 
-Status: ready-for-agent
+Status: done
 
 Priority: P1 / Scope: daemon merge / Depends on: -
 

@@ -32,6 +32,62 @@ pub(crate) fn make_worktree(repo: &Path, id: &str) -> Result<(PathBuf, String)> 
     Ok((dir, branch))
 }
 
+/// Recreates a removed worktree at `dir` for `branch`. A branch that no longer exists (the
+/// sweep deletes merged ones) is created again from the main workspace HEAD.
+pub(crate) fn restore_worktree(repo: &Path, dir: &Path, branch: &str) -> Result<()> {
+    if let Some(parent) = dir.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    // Forget registrations whose directory is gone; `worktree add` rejects them otherwise.
+    git_output(repo, &["worktree", "prune"])?;
+    let path = dir.to_string_lossy();
+    let out = if branch_exists(repo, branch) {
+        git_output(repo, &["worktree", "add", &path, branch])?
+    } else {
+        git_output(repo, &["worktree", "add", "-b", branch, &path])?
+    };
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    let cfg = crate::config::Config::load(&crate::paths::config_dir(), repo);
+    if cfg.agent_spawn.shared_worktree_deps() {
+        provision_worktree_deps_with_paths(repo, dir, &cfg.agent_spawn.symlink_paths);
+    }
+    Ok(())
+}
+
+/// Fast-forwards the session's worktree to the main workspace HEAD, only when it is clean, on
+/// its own branch and has no commit the main workspace lacks. Returns whether it moved.
+pub(crate) fn fast_forward_worktree(main_repo: &Path, session: &Session) -> Result<bool> {
+    let wt_dir = Path::new(&session.cwd);
+    let Some(branch) = session.branch.as_deref() else {
+        return Ok(false);
+    };
+    if !wt_dir.is_dir() {
+        return Ok(false);
+    }
+    let read = |dir: &Path, args: &[&str]| -> Result<String> {
+        let out = git_output(dir, args)?;
+        if !out.status.success() {
+            bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    if read(wt_dir, &["rev-parse", "--abbrev-ref", "HEAD"])? != branch || has_uncommitted(wt_dir)? {
+        return Ok(false);
+    }
+    let target = read(main_repo, &["rev-parse", "HEAD"])?;
+    if read(wt_dir, &["rev-parse", "HEAD"])? == target
+        || !git_output(wt_dir, &["merge-base", "--is-ancestor", "HEAD", &target])?
+            .status
+            .success()
+    {
+        return Ok(false);
+    }
+    read(wt_dir, &["merge", "--ff-only", &target])?;
+    Ok(true)
+}
+
 /// Checks whether `rel` is tracked by git in `repo`.
 fn is_git_tracked(repo: &Path, rel: &str) -> bool {
     git_output(repo, &["ls-files", "--error-unmatch", "--", rel]).is_ok_and(|o| o.status.success())

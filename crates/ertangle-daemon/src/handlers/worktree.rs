@@ -5,7 +5,8 @@ use std::process::Command;
 use std::sync::Arc;
 
 use ertangle_core::{
-    now_millis, BusMessage, Event, MsgKind, ReviewComment, Session, Target, WorktreeInfo,
+    now_millis, BusMessage, Event, MsgKind, ReviewComment, Session, SessionStatus, Target,
+    WorktreeInfo,
 };
 use ertangle_protocol::{Frame, MergeStrategy};
 use tr::tr;
@@ -245,6 +246,27 @@ pub(crate) fn run_auto_merge(
             );
             Err(e)
         }
+    }
+}
+
+/// Before an idle worker gets a new task, brings its clean, fully merged worktree up to the
+/// main workspace so it does not start from a stale base. Best-effort.
+pub(crate) fn refresh_idle_worktree(shared: &Arc<Shared>, sid: &str) {
+    let session = {
+        let inner = lock(&shared.inner);
+        let target = inner.state.successor_of(sid);
+        inner.state.sessions.get(&target).cloned()
+    };
+    let Some(s) = session else {
+        return;
+    };
+    let idle = matches!(s.status, SessionStatus::Idle | SessionStatus::Sleeping);
+    if (!idle && s.status.is_live()) || shared.cwd_running_by_other(&s).is_some() {
+        return;
+    }
+    let repo = session_repo(&shared.default_cwd(), &s);
+    if let Err(e) = crate::git::fast_forward_worktree(&repo, &s) {
+        tracing::warn!(session = %s.id, error = %e, "worktree fast-forward failed");
     }
 }
 

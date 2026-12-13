@@ -55,6 +55,7 @@ All notable changes to this project will be documented in this file.
 ### 🐛 Bug Fixes
 
 - *(cli)* A failing `ertangle check` now lists every failing test first, as `binary::path::test` with the start of its panic or error message (6 lines each, 20 tests), instead of possibly ending on cargo's `test failed` line and unrelated output (T192)
+- *(daemon)* A reused worker can be merged again: resuming a session whose worktree was swept after a merge recreates the worktree and branch instead of moving it to the main repo without a branch, and an idle worker with nothing unmerged is fast-forwarded before it gets a new task (T190)
 - *(auth)* Claude credentials with a refresh token are no longer reported as expired when only the access token has lapsed.
 - *(quota)* Claude's weekly Fable allowance is shown as the `fable-7d` window, stays visible after turns on other models (they do not report it), and only counts for sessions on a Fable model.
 - *(daemon,mcp)* Everything ertangle puts into an agent conversation (bus nudges, briefs, merge-conflict prompts, tool replies) is in English; the UI keeps its language

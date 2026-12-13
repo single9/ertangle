@@ -974,9 +974,15 @@ pub(crate) fn resume_session(
             .map(PathBuf::from)
             .filter(|p| p.is_dir())
         {
-            cwd = root;
-            s.cwd = cwd.to_string_lossy().to_string();
-            s.branch = None;
+            if let Some(branch) = &s.branch {
+                // Running in the main repo instead would lose the branch record, so the
+                // worker could never be merged again.
+                crate::git::restore_worktree(&root, &cwd, branch)
+                    .map_err(|e| anyhow::anyhow!(tr!("建立 worktree 失敗：{e}", e = e)))?;
+            } else {
+                cwd = root;
+                s.cwd = cwd.to_string_lossy().to_string();
+            }
         } else {
             bail!(
                 "{}",
