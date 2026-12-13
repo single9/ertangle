@@ -137,7 +137,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `Space` | Open **Which-key menu** (`s` session, `g` git, `v` view, `m` message, `?` help) |
 | `:` or `/` | Open **Command-line** (supports `Tab` completion) |
 | `!` | Enter **Shell Command mode** (run shell commands directly in the selected session's workspace `!<cmd>`) |
-| `n` | Create new session (select Agent, Model, input Prompt; supports `Ctrl-R` for Role, `Ctrl-T` for Worktree, `Ctrl-F` for Effort; pressing `n` on a project header spawns on that host with `cwd` set to the project root, or on a host stub using `[remotes.<name>].default_cwd` / known remote cwd) |
+| `n` | Create new session (select Agent, Model, input Prompt; supports `Ctrl-R` for Role, `Ctrl-T` for Worktree, `Ctrl-F` for Effort; pressing `n` on a project header spawns on that host with `cwd` set to the project root, or on a host stub using a known remote cwd) |
 | `i` / `Enter` | Focus input box to send prompt (supports `@peer` and `#channel` routing) |
 | `j` / `k` or `↑` / `↓` | Select project headers, sessions (`Sessions`), and the ended fold (`Ended`) in the left sidebar; moving the cursor never changes the `Scope` filter; move line cursor in Diff; select task in Tasks view |
 | `,` / `.` | Switch to the previous / next project of the project strip |

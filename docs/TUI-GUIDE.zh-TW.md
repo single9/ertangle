@@ -137,7 +137,7 @@ Header 左側的專案徽章會反映目前 Scope。
 | `Space` | 開啟 **Which-key 選單** (`s` Session、`g` Git、`v` 視圖、`m` 訊息、`?` 說明) |
 | `:` 或 `/` | 開啟**命令列** (支援 `Tab` 自動完成) |
 | `!` | 進入 **Shell 指令模式** (直接在所選 Session 的工作區執行 Shell 指令 `!<cmd>`) |
-| `n` | 建立新 Session (選擇 Agent、模型、輸入提示詞；支援 `Ctrl-R` 角色、`Ctrl-T` Worktree、`Ctrl-F` 推理深度；在專案標頭上按 `n` 可直接在該主機以專案根目錄為 `cwd` 建立，或在主機存根上使用 `[remotes.<name>].default_cwd` 或已知遠端工作目錄) |
+| `n` | 建立新 Session (選擇 Agent、模型、輸入提示詞；支援 `Ctrl-R` 角色、`Ctrl-T` Worktree、`Ctrl-F` 推理深度；在專案標頭上按 `n` 可直接在該主機以專案根目錄為 `cwd` 建立，或在主機存根上使用已知的遠端工作目錄) |
 | `i` / `Enter` | 聚焦輸入框以送出提示詞 (支援 `@peer` 與 `#channel` 路由) |
 | `j` / `k` 或 `↑` / `↓` | 在左側欄選取專案標頭、Session (`Sessions`) 與已結束摺疊區 (`Ended`)；移動游標不會改變 `Scope` 篩選；在 Diff 移動游標列；在 Tasks 視圖選取任務 |
 | `,` / `.` | 切換到專案列的上一個／下一個專案 |
