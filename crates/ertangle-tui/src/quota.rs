@@ -245,6 +245,18 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
             ));
         }
     }
+    // The header shows only the total cost; the token counts live here.
+    let cost = app.state.total_cost();
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        tr!(
+            "全部 session 合計：${usd} · {input} in / {output} out",
+            usd = format!("{:.4}", cost.usd),
+            input = cost.input_tokens,
+            output = cost.output_tokens
+        ),
+        Style::default().fg(app.theme.label),
+    )));
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         tr!("Tab / ← → 切換 agent · Esc / q 關閉"),

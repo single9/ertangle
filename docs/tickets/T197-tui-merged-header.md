@@ -1,6 +1,6 @@
 # T197: Merge the header and the project strip into two rows
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: tui / Depends on: T194
 
@@ -52,3 +52,11 @@ Two rows, projects first because they are the outer scope:
 - Tests: header is two rows with and without a strip; the project name appears once in the header; summary parts drop in the stated order at narrow widths; clicks on pills and view tabs still switch; multi-host scope still shows the host.
 - `docs/TUI-GUIDE.md` and `docs/TUI-GUIDE.zh-TW.md` describe the new header; `CHANGELOG.md` entry; screenshots in `docs/images/` are out of date after this, list them in the report.
 - `ertangle check` passes.
+
+## Outcome
+
+- Token counts (`in / out`) moved to the `:quota` panel as an all-sessions total line, next to the full-precision cost.
+- The host filter shows as `@host` text after the strip (or after the project name when there is no strip); the current pill is unchanged.
+- The strip may claim up to two thirds of the first row before the summary drops parts; past that it hides chips by its own rules.
+- View tabs became clickable (`view_tab_areas`); there were no view-tab clicks before.
+- Out-of-date screenshots: `docs/images/tui-overview.png`, `tui-diff-review.png`, `tui-tasks.png`, `tui-quota.png`.

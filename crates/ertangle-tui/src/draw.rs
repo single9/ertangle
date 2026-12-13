@@ -43,11 +43,10 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(2),                            // title, tabs, and cost
-            Constraint::Length(u16::from(!strip.is_empty())), // project strip
-            Constraint::Min(6),                               // main area
-            Constraint::Length(input_h),                      // input
-            Constraint::Length(1),                            // status
+            Constraint::Length(2),       // projects and summary, then view tabs
+            Constraint::Min(6),          // main area
+            Constraint::Length(input_h), // input
+            Constraint::Length(1),       // status
         ])
         .split(f.area());
 
@@ -73,16 +72,14 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     app.picker_list_start = 0;
     app.picker_list_rows = 0;
     app.tab_areas.clear();
+    app.view_tab_areas.clear();
     app.help_tab_areas.clear();
     app.grid_areas.clear();
     app.tasks_area = Rect::default();
     app.task_rows.clear();
 
     let header_chunk = chunks.first().copied().unwrap_or(f.area());
-    draw_header(f, header_chunk, app);
-    if let Some(&strip_chunk) = chunks.get(1).filter(|_| !strip.is_empty()) {
-        crate::strip::draw(f, strip_chunk, app, &strip);
-    }
+    draw_header(f, header_chunk, app, &strip);
 
     let (side_l, side_r) = if w >= 140 {
         (36, 46)
@@ -93,7 +90,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     } else {
         (22, 24)
     };
-    let main = chunks.get(2).copied().unwrap_or(f.area());
+    let main = chunks.get(1).copied().unwrap_or(f.area());
     let mut bus_area = None;
     let center = match layout {
         LayoutMode::Three => {
@@ -177,8 +174,8 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         clear_overlay(f, r, &app.theme);
         draw_right_flow_and_bus(f, r, app);
     }
-    let input_chunk = chunks.get(3).copied().unwrap_or(f.area());
-    let status_chunk = chunks.get(4).copied().unwrap_or(f.area());
+    let input_chunk = chunks.get(2).copied().unwrap_or(f.area());
+    let status_chunk = chunks.get(3).copied().unwrap_or(f.area());
     draw_input(f, input_chunk, app);
     draw_status(f, status_chunk, app);
     match app.mode {
@@ -2106,20 +2103,6 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-pub(crate) fn tab(label: &str, active: bool, theme: &crate::theme::Theme) -> Span<'static> {
-    if active {
-        Span::styled(
-            format!(" [{label}] "),
-            Style::default()
-                .fg(theme.badge_fg(theme.accent))
-                .bg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        )
-    } else {
-        Span::styled(format!("  {label}  "), Style::default().fg(theme.muted))
-    }
-}
-
 /// Quota summary in the title bar: color each agent by remaining quota (<=30% yellow, <=10% or reached red).
 pub(crate) fn quota_spans(app: &App) -> Vec<Span<'static>> {
     let now = ertangle_core::now_millis();
@@ -2162,68 +2145,207 @@ pub(crate) fn quota_spans(app: &App) -> Vec<Span<'static>> {
     spans
 }
 
-pub(crate) fn draw_header(f: &mut TuiFrame, area: Rect, app: &mut App) {
-    let live = app.state.live_sessions().count();
-    let cost = app.state.total_cost();
+/// Columns kept free between the left of the scope row and its summary.
+const HEADER_GAP: usize = 2;
+
+/// Header, two rows. The first is the scope: the project strip (or, with fewer than two
+/// projects, the project name) with the session / task / cost summary on the right. The second
+/// holds the view tabs, then the host pills, quota, unread bus messages and non-default toggles.
+pub(crate) fn draw_header(
+    f: &mut TuiFrame,
+    area: Rect,
+    app: &mut App,
+    strip: &[crate::strip::Entry],
+) {
     app.header_host_areas.clear();
-
-    let (left_badge, left_badge_bg) = if !app.has_multiple_hosts() {
-        (
-            format!(" {} ", project_name(&app.home_project, &[])),
-            app.theme
-                .project_color(crate::app::project_color_index(&app.home_project)),
-        )
-    } else {
-        match (app.effective_project_scope(), &app.host_filter) {
-            (Some(p), None) => (
-                format!(" {p} "),
-                app.theme.project_color(crate::app::project_color_index(&p)),
-            ),
-            (Some(p), Some(h)) => (
-                format!(" {p} @{h} "),
-                app.theme.project_color(crate::app::project_color_index(&p)),
-            ),
-            (None, Some(h)) => (format!(" @{h} "), app.theme.accent),
-            (None, None) => (format!(" {} ", tr!("全部專案")), app.theme.accent),
-        }
+    app.view_tab_areas.clear();
+    app.quota_area = Rect::default();
+    let scope_row = Rect {
+        height: area.height.min(1),
+        ..area
     };
+    let view_row = Rect {
+        y: area.y.saturating_add(1),
+        height: area.height.saturating_sub(1).min(1),
+        ..area
+    };
+    draw_scope_row(f, scope_row, app, strip);
+    draw_view_row(f, view_row, app);
+}
 
-    let mut tab_spans = vec![
-        Span::styled(
-            " ertangle ",
-            Style::default()
-                .fg(app.theme.badge_fg(app.theme.accent))
-                .bg(app.theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            left_badge,
-            Style::default()
-                .fg(app.theme.badge_fg(left_badge_bg))
-                .bg(left_badge_bg),
-        ),
-        tab("Overview", app.view == CenterView::Transcript, &app.theme),
-        tab("Diff (g)", app.view == CenterView::Diff, &app.theme),
-        tab("Worktrees", app.view == CenterView::Worktrees, &app.theme),
-        tab("Tasks", app.view == CenterView::Tasks, &app.theme),
-        tab("Flow (F)", app.view == CenterView::Flow, &app.theme),
-        Span::raw("   "),
-        Span::styled(
+/// The scope as text, for when there is no strip to show it.
+fn header_scope_label(app: &App) -> String {
+    if !app.has_multiple_hosts() {
+        return project_name(&app.home_project, &[]);
+    }
+    app.effective_project_scope()
+        .unwrap_or_else(|| tr!("全部專案"))
+}
+
+/// ` @host` after the scope while a host filter narrows a multi-host view.
+fn header_host_label(app: &App) -> Option<String> {
+    if !app.has_multiple_hosts() {
+        return None;
+    }
+    app.host_filter.as_deref().map(|h| format!(" @{h}"))
+}
+
+/// The scope row's right-hand summary. It drops the cost, then the open tasks, then the session
+/// count until it fits in `room` columns.
+fn header_summary(app: &App, room: usize) -> Vec<Span<'static>> {
+    const SEP: &str = " · ";
+    let live = app.state.live_sessions().count();
+    let parts = [
+        (
             format!("{live}/{} live", app.state.sessions.len()),
-            Style::default().fg(app.theme.success),
+            app.theme.success,
         ),
-        Span::styled(
-            format!("  · {} tasks", crate::tasks::open_task_count(app)),
-            Style::default().fg(app.theme.label),
+        (
+            format!("{} tasks", crate::tasks::open_task_count(app)),
+            app.theme.label,
+        ),
+        (
+            format!("${:.2}", app.state.total_cost().usd),
+            app.theme.warn,
         ),
     ];
-
-    if app.view == CenterView::Grid {
-        tab_spans.insert(7, tab("Grid", true, &app.theme));
+    for n in (1..=parts.len()).rev() {
+        let kept = parts.get(..n).unwrap_or(&[]);
+        let width = kept
+            .iter()
+            .map(|(t, _)| t.width())
+            .sum::<usize>()
+            .saturating_add(SEP.width().saturating_mul(n.saturating_sub(1)))
+            .saturating_add(1); // trailing space
+        if width > room {
+            continue;
+        }
+        let mut spans = Vec::new();
+        for (i, (text, color)) in kept.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::styled(SEP, Style::default().fg(app.theme.muted)));
+            }
+            spans.push(Span::styled(text.clone(), Style::default().fg(*color)));
+        }
+        spans.push(Span::raw(" "));
+        return spans;
     }
+    Vec::new()
+}
 
+/// First header row: projects on the left, summary on the right.
+fn draw_scope_row(f: &mut TuiFrame, area: Rect, app: &mut App, strip: &[crate::strip::Entry]) {
+    if area.height == 0 {
+        return;
+    }
+    let width = usize::from(area.width);
+    let host = header_host_label(app);
+    let host_w = host.as_deref().map_or(0, UnicodeWidthStr::width);
+    let label = strip
+        .is_empty()
+        .then(|| format!(" {}", header_scope_label(app)));
+    let left_need = match &label {
+        Some(l) => l.width(),
+        // The strip shortens names on its own; it claims at most two thirds of the row before the
+        // summary gives way, past that it hides chips by its own rules.
+        None => crate::strip::min_width(strip).min(width.saturating_mul(2) / 3),
+    }
+    .saturating_add(host_w);
+    let summary = header_summary(
+        app,
+        width.saturating_sub(left_need).saturating_sub(HEADER_GAP),
+    );
+    let summary_w: usize = summary.iter().map(Span::width).sum();
+    let left_w = if summary_w > 0 {
+        width.saturating_sub(summary_w).saturating_sub(HEADER_GAP)
+    } else {
+        width
+    };
+    let left = Rect {
+        width: u16::try_from(left_w).unwrap_or(area.width),
+        ..area
+    };
+
+    let mut text = Vec::new();
+    let text_x = match label {
+        Some(l) => {
+            text.push(Span::styled(
+                l,
+                Style::default()
+                    .fg(app.theme.title)
+                    .add_modifier(Modifier::BOLD),
+            ));
+            left.x
+        }
+        None => {
+            let strip_area = Rect {
+                width: left
+                    .width
+                    .saturating_sub(u16::try_from(host_w).unwrap_or(u16::MAX)),
+                ..left
+            };
+            let used = crate::strip::draw(f, strip_area, app, strip);
+            left.x.saturating_add(used)
+        }
+    };
+    if let Some(h) = host {
+        text.push(Span::styled(h, Style::default().fg(app.theme.accent)));
+    }
+    let text_area = Rect {
+        x: text_x,
+        width: left.right().saturating_sub(text_x),
+        ..left
+    };
+    f.render_widget(Paragraph::new(Line::from(text)), text_area);
+
+    let summary_w = u16::try_from(summary_w).unwrap_or(0).min(area.width);
+    let summary_area = Rect {
+        x: area.right().saturating_sub(summary_w),
+        width: summary_w,
+        ..area
+    };
+    f.render_widget(Paragraph::new(Line::from(summary)), summary_area);
+}
+
+/// Views listed in the header, in tab order. Grid is listed only while it is shown.
+fn header_views(current: CenterView) -> Vec<(CenterView, &'static str)> {
+    let mut views = vec![
+        (CenterView::Transcript, "Overview"),
+        (CenterView::Diff, "Diff"),
+        (CenterView::Worktrees, "Worktrees"),
+        (CenterView::Tasks, "Tasks"),
+        (CenterView::Flow, "Flow"),
+    ];
+    if current == CenterView::Grid {
+        views.push((CenterView::Grid, "Grid"));
+    }
+    views
+}
+
+/// One view tab as drawn: padded like a strip chip, or only its first letter when `short`.
+fn view_tab_text(label: &str, short: bool) -> String {
+    let label: String = if short {
+        label.chars().take(1).collect()
+    } else {
+        label.to_string()
+    };
+    format!(" {label} ")
+}
+
+/// What a click on a span of the view row does.
+#[derive(Clone, PartialEq)]
+enum HeaderHit {
+    None,
+    View(CenterView),
+    Host(String),
+    Quota,
+}
+
+/// Everything right of the view tabs: host pills, quota, unread bus messages, toggles, log state.
+fn header_extras(app: &App) -> Vec<(Span<'static>, HeaderHit)> {
+    let mut out = Vec::new();
     if app.has_multiple_hosts() {
-        tab_spans.push(Span::raw("  "));
+        out.push((Span::raw(" "), HeaderHit::None));
         for (hname, hdata) in &app.hosts {
             let (sym, color) = match hdata.status {
                 crate::hosts::HostStatus::Connected => ("●", app.theme.success),
@@ -2231,110 +2353,132 @@ pub(crate) fn draw_header(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 crate::hosts::HostStatus::Disconnected => ("◌", app.theme.muted),
             };
             let is_filtered = app.host_filter.as_deref() == Some(hname.as_str());
-            let name_str = if is_filtered {
-                format!(" [{hname}]")
+            let (name, name_color) = if is_filtered {
+                (format!(" [{hname}]"), app.theme.accent)
             } else {
-                format!(" {hname}")
+                (format!(" {hname}"), app.theme.title)
             };
-            let pill_start: usize = tab_spans.iter().map(Span::width).sum();
-            tab_spans.push(Span::styled(format!(" {sym}"), Style::default().fg(color)));
-            tab_spans.push(Span::styled(
-                name_str,
-                Style::default().fg(if is_filtered {
-                    app.theme.accent
-                } else {
-                    app.theme.title
-                }),
+            let hit = HeaderHit::Host(hname.clone());
+            out.push((
+                Span::styled(format!(" {sym}"), Style::default().fg(color)),
+                hit.clone(),
             ));
-            let pill_end: usize = tab_spans.iter().map(Span::width).sum();
-            let pill_w = pill_end.saturating_sub(pill_start);
-            if area.height > 0 && pill_start < area.width as usize && pill_w > 0 {
-                let w = (pill_w as u16).min(area.width.saturating_sub(pill_start as u16));
-                app.header_host_areas.push((
-                    Rect::new(area.x + pill_start as u16, area.y, w, 1),
-                    hname.clone(),
-                ));
-            }
+            out.push((Span::styled(name, Style::default().fg(name_color)), hit));
         }
     }
+    out.extend(quota_spans(app).into_iter().map(|s| (s, HeaderHit::Quota)));
+    let unread = app.unread_bus();
+    if unread > 0 {
+        out.push((
+            Span::styled(
+                tr!("  bus:{n} 未讀", n = unread),
+                Style::default().fg(app.theme.accent_secondary),
+            ),
+            HeaderHit::None,
+        ));
+    }
+    // Only show non-default states; default values take no space.
+    let flags: String = [
+        app.raw_md.then(|| "raw".to_string()),
+        app.show_thoughts.then(|| tr!("思考")),
+        app.show_tools.then(|| tr!("工具展開")),
+        app.show_long.then(|| tr!("長訊息展開")),
+        (!app.mouse_capture).then(|| tr!("滑鼠關")),
+        (app.view == CenterView::Transcript && app.transcript_scroll.is_some())
+            .then(|| tr!("⏸暫停跟隨")),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|t| format!("  [{t}]"))
+    .collect();
+    if !flags.is_empty() {
+        out.push((
+            Span::styled(flags, Style::default().fg(app.theme.warn)),
+            HeaderHit::None,
+        ));
+    }
+    if !app.state.log_ok {
+        out.push((
+            Span::styled(
+                "   log ✗",
+                Style::default()
+                    .fg(app.theme.error)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            HeaderHit::None,
+        ));
+    }
+    out
+}
 
-    let tabs = Line::from(tab_spans);
+/// A one-row hit rect `start..start + w` columns into `area`, clipped to it.
+fn header_hit_rect(area: Rect, start: usize, w: usize) -> Option<Rect> {
+    let start = u16::try_from(start).ok().filter(|s| *s < area.width)?;
+    let w = u16::try_from(w)
+        .unwrap_or(u16::MAX)
+        .min(area.width.saturating_sub(start));
+    (w > 0 && area.height > 0).then(|| Rect::new(area.x.saturating_add(start), area.y, w, 1))
+}
 
-    let mut stat_spans = vec![
-        Span::styled("  cost ", Style::default().fg(app.theme.muted)),
-        Span::styled(
-            format!("${:.4}", cost.usd),
-            Style::default().fg(app.theme.warn),
-        ),
-        Span::styled(
-            format!("  ({} in / {} out)", cost.input_tokens, cost.output_tokens),
-            Style::default().fg(app.theme.muted),
-        ),
-    ];
-    let q_start = stat_spans.len();
-    stat_spans.extend(quota_spans(app));
-    let q_end = stat_spans.len();
-    stat_spans.extend([
-        Span::styled(
-            if app.unread_bus() > 0 {
-                tr!("  bus:{n} 未讀", n = app.unread_bus())
-            } else {
-                String::new()
-            },
-            Style::default().fg(app.theme.accent_secondary),
-        ),
-        // Only show non-default states; default values take no space.
-        Span::styled(
-            [
-                app.raw_md.then(|| "raw".to_string()),
-                app.show_thoughts.then(|| tr!("思考")),
-                app.show_tools.then(|| tr!("工具展開")),
-                app.show_long.then(|| tr!("長訊息展開")),
-                (!app.mouse_capture).then(|| tr!("滑鼠關")),
-                (app.view == CenterView::Transcript && app.transcript_scroll.is_some())
-                    .then(|| tr!("⏸暫停跟隨")),
-            ]
-            .into_iter()
-            .flatten()
-            .map(|t| format!("  [{t}]"))
-            .collect::<String>(),
-            Style::default().fg(app.theme.warn),
-        ),
-        Span::styled(
-            if app.state.log_ok { "" } else { "   log ✗" },
-            Style::default()
-                .fg(app.theme.error)
-                .add_modifier(Modifier::BOLD),
-        ),
-    ]);
-    let stats = Line::from(stat_spans);
-
-    // Position of quota summary, for mouse clicks to open the `:quota` overlay.
-    let before: usize = stats
-        .spans
-        .get(..q_start)
-        .unwrap_or(&[])
-        .iter()
-        .map(|s| s.width())
-        .sum();
-    let qw: usize = stats
-        .spans
-        .get(q_start..q_end)
-        .unwrap_or(&[])
-        .iter()
-        .map(|s| s.width())
-        .sum();
-    app.quota_area = if qw > 0 && area.height > 1 {
-        Rect::new(
-            area.x + before as u16,
-            area.y + 1,
-            (qw as u16).min(area.width.saturating_sub(before as u16)),
-            1,
-        )
-    } else {
-        Rect::default()
+/// Second header row: the view tabs, drawn like the strip (current view filled with the accent),
+/// then the extras. The tabs shorten to their first letters before the extras are cut off.
+fn draw_view_row(f: &mut TuiFrame, area: Rect, app: &mut App) {
+    if area.height == 0 {
+        return;
+    }
+    let views = header_views(app.view);
+    let extras = header_extras(app);
+    let extras_w: usize = extras.iter().map(|(s, _)| s.width()).sum();
+    let tabs_w = |short: bool| -> usize {
+        views
+            .iter()
+            .map(|(_, l)| view_tab_text(l, short).width().saturating_add(1))
+            .sum()
     };
-    f.render_widget(Paragraph::new(vec![tabs, stats]), area);
+    let short = tabs_w(false).saturating_add(extras_w) > usize::from(area.width);
+
+    let mut row: Vec<(Span<'static>, HeaderHit)> = Vec::new();
+    for (view, label) in views {
+        let style = if view == app.view {
+            Style::default()
+                .fg(app.theme.badge_fg(app.theme.accent))
+                .bg(app.theme.accent)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(app.theme.muted)
+        };
+        row.push((
+            Span::styled(view_tab_text(label, short), style),
+            HeaderHit::View(view),
+        ));
+        row.push((Span::raw(" "), HeaderHit::None));
+    }
+    row.extend(extras);
+
+    // Merge neighbouring spans with the same target into one hit rect (a host pill is two spans).
+    let mut hits: Vec<(usize, usize, HeaderHit)> = Vec::new();
+    let mut x = 0usize;
+    for (span, hit) in &row {
+        let end = x.saturating_add(span.width());
+        match hits.last_mut() {
+            Some(last) if last.2 == *hit && last.1 == x => last.1 = end,
+            _ => hits.push((x, end, hit.clone())),
+        }
+        x = end;
+    }
+    for (start, end, hit) in hits {
+        let Some(rect) = header_hit_rect(area, start, end.saturating_sub(start)) else {
+            continue;
+        };
+        match hit {
+            HeaderHit::None => {}
+            HeaderHit::View(view) => app.view_tab_areas.push((rect, view)),
+            HeaderHit::Host(name) => app.header_host_areas.push((rect, name)),
+            HeaderHit::Quota => app.quota_area = rect,
+        }
+    }
+    let spans: Vec<Span<'static>> = row.into_iter().map(|(s, _)| s).collect();
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 /// Fixed number of rows per item in the Sessions list (single row: status + label).

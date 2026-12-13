@@ -6220,6 +6220,10 @@ msgid "找不到已安裝的 agent"
 msgstr ""
 
 #: crates/ertangle-tui/src/quota.rs
+msgid "全部 session 合計：${usd} · {input} in / {output} out"
+msgstr ""
+
+#: crates/ertangle-tui/src/quota.rs
 msgid "Tab / ← → 切換 agent · Esc / q 關閉"
 msgstr ""
 

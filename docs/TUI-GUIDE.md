@@ -21,9 +21,24 @@ Complete keyboard, mouse, command-line, and multi-agent workflow guide for the `
 
 ---
 
+## Header
+
+The top two rows show where you are and what you are looking at:
+
+```
+ 0 全部   1 p01 ●1   2 p02 ●1   3 p03 ●1                   3/3 live · 0 tasks · $0.00
+ Overview   Diff   Worktrees   Tasks   Flow
+```
+
+- **First row**: the project strip on the left (see below); with fewer than two projects, the project name instead. When several hosts are connected and a host filter is set, `@host` follows. On the right: live / total sessions, open tasks and the total cost. Token counts are in `:quota`.
+- **Second row**: the view tabs, the current view filled with the accent colour; click a tab to switch to that view. After the tabs come the host pills (several hosts; click to filter), the quota summary (click to open `:quota`), unread Bus messages and toggles that differ from their default.
+- On narrow terminals the summary drops the cost first, then the open tasks, then the session count, and the view tabs shorten to their first letters.
+
+---
+
 ## Project Strip
 
-With two or more projects, one line under the Header lists `全部` (all projects) and every project, in every layout, so you can see which one needs you without opening the picker.
+With two or more projects, the first row of the Header lists `全部` (all projects) and every project, in every layout, so you can see which one needs you without opening the picker.
 
 | Mark | Meaning |
 |---|---|
@@ -54,7 +69,7 @@ Logical projects are named after the session root's directory, so identically na
 - Offline or empty hosts are omitted from the left list; they remain visible in the Header and `:hosts`.
 - `Ended (N)` honours the same `(project × host)` scope.
 
-The Header's left project badge mirrors the active scope.
+The current chip of the project strip (or the project name, with a single project) and the `@host` after it mirror the active scope.
 
 ---
 
@@ -245,7 +260,7 @@ Press `:` to open the command line with `Tab` completion:
 - `:budget <amount>` — View or increase session USD budget cap
 - `:hosts` — Paired-host panel with two tabs (`Tab` switches): **Hosts** (address, live status, last error and session count) and **Web devices**. `c` connect, `d` disconnect, `r` retry now, `a` pair a new host, `v` disable/enable, `n` rename, `x` forget (then `y`), `R` refresh. Offline hosts retry with 5s → 15s → 60s backoff and stay folded in the sidebar until they connect, unless you fold/unfold them by hand
 - `:hosts pair <name> [host:port]` — Pair a host with a 6-digit code. Also: `:hosts status`, `:hosts rename <host> <new name>`, `:hosts enable|disable|forget <host>`
-- `:quota` — Display rate limit windows and reset countdowns for all agent accounts
+- `:quota` — Display rate limit windows and reset countdowns for all agent accounts, and the cost and token totals of all sessions
 - `:task <title>` / `:tasks` — Create task / switch to Tasks board view
 - `:task-status <todo|doing|blocked|review|done>` — Update status of selected task
 - `:host <target|all>` — Filter sessions by host in multi-host mode

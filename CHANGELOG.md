@@ -1,6 +1,12 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [Unreleased]
+
+### 🚀 Features
+
+- *(tui)* The header and the project strip merge into two rows: projects with the session count, open tasks and total cost on the first, view tabs drawn like the strip (no brackets or key hints) on the second. The `ertangle` and project badges are gone, the main area gains a row, view tabs can be clicked, and `in / out` token counts move to `:quota`. Narrow terminals drop the cost, then the tasks, then the session count, and shorten the view tabs to their first letters (T197)
+
 ## [1.12.0] - 2026-12-13
 
 ### 🚀 Features

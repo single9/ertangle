@@ -182,6 +182,9 @@ pub(crate) fn handle_mouse(
                 };
                 return Ok(());
             }
+            if let Some(&(_, view)) = app.view_tab_areas.iter().find(|(r, _)| r.contains(pos)) {
+                return click_view_tab(app, writer, view);
+            }
             if let Some(&(_, idx)) = app.tab_areas.iter().find(|(r, _)| r.contains(pos)) {
                 if idx < app.session_ids().len() {
                     app.selected = idx;
@@ -338,6 +341,24 @@ pub(crate) fn handle_mouse(
 /// Modes that edit text in the input box (clicking moves the cursor, dragging selects for copy).
 /// Click on row `idx` of the grouped sidebar: a project header gets the cursor (a second
 /// click folds/unfolds it), a session is selected, the ended fold header toggles.
+/// Switch to the view of a clicked header tab, through the same command its key runs. Clicking
+/// the current view does nothing (so Flow does not toggle back).
+fn click_view_tab(app: &mut App, writer: &mut HostRouter, view: CenterView) -> Result<()> {
+    if view == app.view {
+        return Ok(());
+    }
+    let command = match view {
+        CenterView::Transcript => "overview",
+        CenterView::Diff => "diff",
+        CenterView::Worktrees => "worktrees",
+        CenterView::Tasks => "tasks",
+        CenterView::Flow => "flow",
+        // Grid is only listed while it is the current view.
+        CenterView::Grid => return Ok(()),
+    };
+    crate::commands::execute_command(app, writer, command)
+}
+
 fn click_grouped_row(app: &mut App, writer: &mut HostRouter, idx: usize) -> Result<()> {
     let Some(row) = app.sidebar_rows().get(idx).cloned() else {
         return Ok(());

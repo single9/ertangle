@@ -1,6 +1,6 @@
-//! Project strip: one line under the header showing every project's state, so a project waiting
-//! for the user is noticed without opening the picker. It only renders and drives the existing
-//! project scope; it is not a mode of its own.
+//! Project strip: the left of the header's first row, showing every project's state, so a
+//! project waiting for the user is noticed without opening the picker. It only renders and drives
+//! the existing project scope; it is not a mode of its own.
 
 use std::collections::BTreeMap;
 
@@ -166,6 +166,11 @@ fn keep_rank(e: &Entry) -> u8 {
     }
 }
 
+/// Narrowest width that still shows every chip (names shortened as far as `fit` goes).
+pub(crate) fn min_width(entries: &[Entry]) -> usize {
+    entries.iter().map(|e| chip_width(&chip_text(e, 6))).sum()
+}
+
 /// Chips to draw for `width` columns: names are shortened first, then whole chips are hidden
 /// (those needing attention last) and counted in a trailing "+N".
 pub(crate) fn fit(entries: &[Entry], width: usize) -> Vec<(Target, String, Counts, bool)> {
@@ -214,7 +219,8 @@ pub(crate) fn fit(entries: &[Entry], width: usize) -> Vec<(Target, String, Count
     out
 }
 
-pub(crate) fn draw(f: &mut TuiFrame, area: Rect, app: &mut App, entries: &[Entry]) {
+/// Draw the chips into `area` and return the columns they take, the trailing gap excluded.
+pub(crate) fn draw(f: &mut TuiFrame, area: Rect, app: &mut App, entries: &[Entry]) -> u16 {
     let theme = &app.theme;
     let mut spans = Vec::new();
     let mut areas = Vec::new();
@@ -261,8 +267,12 @@ pub(crate) fn draw(f: &mut TuiFrame, area: Rect, app: &mut App, entries: &[Entry
         spans.push(Span::styled(rest.to_string(), style));
         spans.push(Span::raw(" ".repeat(GAP)));
     }
+    let used = areas
+        .last()
+        .map_or(0, |(r, _)| r.right().saturating_sub(area.x));
     app.strip_areas = areas;
     f.render_widget(Paragraph::new(Line::from(spans)), area);
+    used
 }
 
 /// Switch the project scope to `target`.

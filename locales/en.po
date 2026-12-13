@@ -6267,6 +6267,10 @@ msgid "找不到已安裝的 agent"
 msgstr "No installed agents found"
 
 #: crates/ertangle-tui/src/quota.rs
+msgid "全部 session 合計：${usd} · {input} in / {output} out"
+msgstr "All sessions: ${usd} · {input} in / {output} out"
+
+#: crates/ertangle-tui/src/quota.rs
 msgid "Tab / ← → 切換 agent · Esc / q 關閉"
 msgstr "Tab / ← → switch agent · Esc / q close"
 

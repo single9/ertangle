@@ -910,8 +910,10 @@ fn three_degrades_on_narrow_terminal() {
     assert_eq!(effective_layout(LayoutMode::Three, 60), LayoutMode::Tabs);
     assert_eq!(effective_layout(LayoutMode::Tabs, 200), LayoutMode::Tabs);
     let mut app = sample_app(&["hi"]);
-    let (_, text) = render_size(&mut app, 60, 30);
-    assert!(!text.contains("Flow"));
+    let (term, _) = render_size(&mut app, 60, 30);
+    // The header lists a Flow view tab; below it there is no Flow column.
+    let body: String = (2..30).map(|y| row_text(&term, y)).collect();
+    assert!(!body.contains("Flow"), "{body}");
     assert!(app.transcript_area.width >= 40);
 }
 
@@ -4720,6 +4722,10 @@ fn quota_popup_renders_and_header_click_area_is_set() {
         "{out}"
     );
     assert!(app.quota_area.width > 0, "標題列額度摘要應可點擊");
+    assert!(
+        out.contains("$0.0000 · 0 in / 0 out"),
+        "token totals live in the quota panel: {out}"
+    );
 
     // Switch to agent tab 1 (claude): shows only claude.
     crate::quota::handle_key(&mut app, KeyEvent::from(KeyCode::Tab));
@@ -7373,15 +7379,167 @@ fn quota_spans_ignores_3p_windows() {
 #[test]
 fn header_shows_flow_tab_and_highlights_when_active() {
     let mut app = sample_app(&[]);
-    let text = render(&mut app);
-    assert!(text.contains("Flow (F)"), "header shows Flow (F): {text}");
+    let (term, _) = render_size(&mut app, 120, 40);
+    let tabs = row_text(&term, 1);
+    assert!(tabs.contains(" Flow "), "header shows Flow: {tabs}");
+    assert!(
+        !tabs.contains("(F)") && !tabs.contains("(g)") && !tabs.contains('['),
+        "no key hints or brackets on the view tabs: {tabs}"
+    );
 
     app.view = CenterView::Flow;
-    let text_active = render(&mut app);
+    let (term, _) = render_size(&mut app, 120, 40);
+    let (flow, _) = app
+        .view_tab_areas
+        .iter()
+        .find(|(_, v)| *v == CenterView::Flow)
+        .unwrap();
+    let (overview, _) = app
+        .view_tab_areas
+        .iter()
+        .find(|(_, v)| *v == CenterView::Transcript)
+        .unwrap();
+    let bg = |r: &Rect| term.backend().buffer()[(r.x + 1, r.y)].bg;
+    assert_eq!(bg(flow), app.theme.accent, "the current view is a pill");
+    assert_ne!(bg(overview), app.theme.accent);
+}
+
+/// Text of the two header rows.
+fn header_rows(term: &Terminal<TestBackend>) -> String {
+    format!("{}\n{}", row_text(term, 0), row_text(term, 1))
+}
+
+#[test]
+fn header_is_two_rows_with_and_without_the_strip() {
+    let mut app = many_projects_app(3);
+    app.home_project = "/work/p01".into();
+    app.scope_here = true;
+    app.set_layout(LayoutMode::Two);
+    let (term, _) = render_size(&mut app, 120, 30);
+    let scope = row_text(&term, 0);
+    assert!(scope.contains(" 1 p01 ●1 "), "{scope}");
     assert!(
-        text_active.contains("[Flow (F)]"),
-        "Flow (F) highlighted when active: {text_active}"
+        scope.trim_end().ends_with("3/3 live · 0 tasks · $0.00"),
+        "{scope}"
     );
+    let views = row_text(&term, 1);
+    assert!(
+        views.starts_with(" Overview   Diff   Worktrees   Tasks   Flow "),
+        "{views}"
+    );
+    let header = header_rows(&term);
+    assert!(!header.contains("ertangle"), "no product badge: {header}");
+    assert_eq!(header.matches("p01").count(), 1, "{header}");
+    assert_eq!(app.sessions_area.y, 2, "the main area starts on row 2");
+    assert!(app.strip_areas.iter().all(|(r, _)| r.y == 0));
+    assert!(app.view_tab_areas.iter().all(|(r, _)| r.y == 1));
+
+    // One project: no strip, the name as plain text, still two rows.
+    app.state.sessions.retain(|id, _| id == "ses_p01");
+    let (term, _) = render_size(&mut app, 120, 30);
+    assert!(app.strip_areas.is_empty());
+    let scope = row_text(&term, 0);
+    assert!(scope.starts_with(" p01 "), "{scope}");
+    assert!(
+        scope.trim_end().ends_with("1/1 live · 0 tasks · $0.00"),
+        "{scope}"
+    );
+    let header = header_rows(&term);
+    assert_eq!(header.matches("p01").count(), 1, "{header}");
+    assert!(row_text(&term, 1).starts_with(" Overview "));
+    assert_eq!(app.sessions_area.y, 2);
+}
+
+#[test]
+fn header_summary_drops_cost_then_tasks_then_sessions() {
+    let mut app = many_projects_app(1);
+    app.home_project = "/work/p01".into();
+    app.scope_here = true;
+    // " p01", a two-column gap, then the summary and its trailing space.
+    for (width, want) in [
+        (33, Some("1/1 live · 0 tasks · $0.00")),
+        (32, Some("1/1 live · 0 tasks")),
+        (24, Some("1/1 live")),
+        (14, None),
+    ] {
+        let (term, _) = render_size(&mut app, width, 30);
+        let scope = row_text(&term, 0);
+        match want {
+            Some(want) => assert!(scope.trim_end().ends_with(want), "{width}: {scope}"),
+            None => assert_eq!(scope.trim(), "p01", "{width}"),
+        }
+    }
+
+    // With a strip the summary gives way before the strip hides chips.
+    let mut app = many_projects_app(3);
+    app.home_project = "/work/p01".into();
+    app.scope_here = true;
+    let entries = crate::strip::entries(&app);
+    let strip_w = crate::strip::min_width(&entries) as u16;
+    let (term, _) = render_size(&mut app, strip_w + 2 + 19, 30);
+    let scope = row_text(&term, 0);
+    assert!(scope.trim_end().ends_with("3/3 live · 0 tasks"), "{scope}");
+    assert!(!scope.contains('$') && !scope.contains('+'), "{scope}");
+}
+
+#[test]
+fn header_view_tabs_shorten_before_extras_are_cut() {
+    let mut app = sample_app(&[]);
+    app.raw_md = true;
+    let (term, _) = render_size(&mut app, 120, 30);
+    let views = row_text(&term, 1);
+    assert!(
+        views.contains(" Worktrees ") && views.contains("[raw]"),
+        "{views}"
+    );
+
+    let (term, _) = render_size(&mut app, 50, 30);
+    let views = row_text(&term, 1);
+    assert!(views.starts_with(" O   D   W   T   F "), "{views}");
+    assert!(views.contains("[raw]"), "{views}");
+    assert_eq!(app.view_tab_areas.len(), 5);
+}
+
+#[test]
+fn header_view_tab_clicks_switch_the_view() {
+    let mut app = sample_app(&[]);
+    let (mut w, _peer) = pair_writer();
+    for view in [
+        CenterView::Diff,
+        CenterView::Tasks,
+        CenterView::Flow,
+        CenterView::Worktrees,
+        CenterView::Transcript,
+    ] {
+        let _ = render_size(&mut app, 120, 30);
+        let (area, _) = *app.view_tab_areas.iter().find(|(_, v)| *v == view).unwrap();
+        handle_mouse(&mut app, &mut w, click_at(area.x + 1, area.y)).unwrap();
+        assert_eq!(app.view, view);
+    }
+    // Clicking the current view keeps it (Flow does not toggle back).
+    app.view = CenterView::Flow;
+    let _ = render_size(&mut app, 120, 30);
+    let (area, _) = *app
+        .view_tab_areas
+        .iter()
+        .find(|(_, v)| *v == CenterView::Flow)
+        .unwrap();
+    handle_mouse(&mut app, &mut w, click_at(area.x, area.y)).unwrap();
+    assert_eq!(app.view, CenterView::Flow);
+}
+
+#[test]
+fn header_keeps_the_host_filter_visible() {
+    let mut app = two_host_app();
+    app.host_filter = Some("remote_box".into());
+    let (term, _) = render_size(&mut app, 140, 40);
+    let scope = row_text(&term, 0);
+    assert!(scope.contains("@remote_box"), "{scope}");
+    assert!(app.header_host_areas.iter().all(|(r, _)| r.y == 1));
+
+    app.host_filter = None;
+    let (term, _) = render_size(&mut app, 140, 40);
+    assert!(!row_text(&term, 0).contains('@'));
 }
 
 #[test]
@@ -7467,11 +7625,12 @@ fn project_strip_summarizes_every_project_state() {
     );
     assert!(!entries[0].current, "\"all\" is not the scope here");
 
-    // Every layout shows the line under the header, waiting filled with the warning colour.
+    // Every layout shows the strip on the header's first row, waiting filled with the warning
+    // colour.
     for layout in [LayoutMode::Two, LayoutMode::Tabs, LayoutMode::Three] {
         app.set_layout(layout);
         let (term, _) = render_size(&mut app, 100, 30);
-        let row = row_text(&term, 2);
+        let row = row_text(&term, 0);
         assert!(row.contains("p01 ●1"), "{layout:?}: {row}");
         assert!(!row.contains('['), "{layout:?}: {row}");
         assert!(row.contains("p02 ⏸1"), "{layout:?}: {row}");
@@ -7578,7 +7737,7 @@ fn project_strip_digit_keys_jump_to_the_numbered_project() {
         "only the first nine are numbered"
     );
     let (term, _) = render_size(&mut app, 200, 30);
-    let row = row_text(&term, 2);
+    let row = row_text(&term, 0);
     assert!(row.contains(" 2 p02 "), "{row}");
 
     // Space then the digit, from the which-key menu.
