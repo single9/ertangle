@@ -13505,3 +13505,59 @@ fn borderless_grid_cells_divide_with_lines_and_show_state_on_the_title() {
     assert_eq!(app.selected_id(), Some(second_id));
     assert_ne!(first_id, "ses_p02");
 }
+
+#[test]
+fn borderless_center_views_keep_a_title_row_and_no_box() {
+    use ertangle_core::TaskStatus::*;
+    let mut app = borderless_app();
+    app.diff_lines = (0..60)
+        .map(|i| format!("+{}", "x".repeat(150 + i)))
+        .collect();
+    add_task(&mut app, "tsk_a1", "first-task", Doing, None, &[]);
+    add_task(&mut app, "tsk_b2", "second-task", Todo, None, &[]);
+    for (view, title) in [
+        (CenterView::Diff, "Diff"),
+        (CenterView::Worktrees, "Worktrees"),
+        (CenterView::Tasks, "Tasks (2)"),
+        (CenterView::Flow, "Flow"),
+    ] {
+        app.view = view;
+        let (term, _) = render_size(&mut app, 100, 30);
+        let buf = term.backend().buffer();
+        let center_x = app.sessions_area.right();
+        let row = row_text(&term, 2);
+        let at = row.find(title).unwrap_or_else(|| panic!("{view:?}: {row}"));
+        let x = row[..at].chars().count() as u16;
+        assert!(x > center_x, "{view:?}: title in the center: {row}");
+        assert_eq!(buf[(x, 2)].fg, app.theme.accent, "{view:?}: focused title");
+        let main_rows: String = (2..app.input_area.y).map(|y| row_text(&term, y)).collect();
+        assert!(
+            !main_rows.contains(['┌', '┐', '└', '┘']),
+            "{view:?}: {main_rows}"
+        );
+    }
+
+    // Diff: the right column is the scrollbar's, text never reaches it.
+    app.view = CenterView::Diff;
+    let (term, _) = render_size(&mut app, 100, 30);
+    let buf = term.backend().buffer();
+    for y in 3..app.input_area.y {
+        assert_ne!(buf[(99, y)].symbol(), "x", "row {y}");
+        assert_eq!(buf[(98, y)].symbol(), "x", "row {y}");
+    }
+
+    // Tasks: rows under the title are clickable; the detail sits under a titled line.
+    app.view = CenterView::Tasks;
+    let (term, text) = render_size(&mut app, 100, 30);
+    assert!(
+        squash(&text).contains("任務說明(Enter跳到負責人·:task-status<狀態>)──"),
+        "{text}"
+    );
+    let (mut w, _peer) = pair_writer();
+    let target = app.task_rows.iter().position(|r| *r == Some(1)).unwrap() as u16;
+    let y = app.tasks_area.y + 1 + target;
+    assert!(row_text(&term, y).contains("second-task"));
+    let x = app.tasks_area.x + 4;
+    handle_mouse(&mut app, &mut w, click_at(x, y)).unwrap();
+    assert_eq!(app.task_cursor, 1);
+}

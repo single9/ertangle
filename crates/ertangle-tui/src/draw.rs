@@ -3647,13 +3647,21 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
     if !app.diff_lines.is_empty() {
         list_state.select(Some(app.diff_cursor.min(app.diff_lines.len() - 1)));
     }
+    // The right padding column is the scrollbar's.
+    let block = panel_block(&theme, false)
+        .padding(ratatui::widgets::Padding::horizontal(1))
+        .title(Line::styled(
+            title,
+            panel_title_style(&theme, app.sidebar_focus.is_none()),
+        ));
     let list = List::new(items)
-        .block(Block::default().borders(Borders::ALL).title(title))
+        .block(block)
         .highlight_style(Style::default().add_modifier(Modifier::REVERSED))
         .highlight_symbol("▸ ");
     f.render_stateful_widget(list, area, &mut list_state);
 
-    let viewport = area.height.saturating_sub(2) as usize;
+    // The title takes the first row.
+    let viewport = area.height.saturating_sub(1) as usize;
     let total = app.diff_lines.len();
     if total > viewport {
         let max_off = total - viewport;
@@ -3663,7 +3671,7 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
             x: area.x + area.width.saturating_sub(1),
             y: area.y + 1,
             width: 1,
-            height: area.height.saturating_sub(2),
+            height: area.height.saturating_sub(1),
         };
         f.render_stateful_widget(
             Scrollbar::new(ScrollbarOrientation::VerticalRight)
@@ -3699,8 +3707,12 @@ pub(crate) fn draw_worktrees(f: &mut TuiFrame, area: Rect, app: &App) {
             ]));
         }
     }
+    let block = panel_block(&theme, false).title(Line::styled(
+        " Worktrees ",
+        panel_title_style(&theme, app.sidebar_focus.is_none()),
+    ));
     let para = Paragraph::new(lines)
-        .block(Block::default().borders(Borders::ALL).title(" Worktrees "))
+        .block(block)
         .wrap(Wrap { trim: false });
     f.render_widget(para, area);
 }

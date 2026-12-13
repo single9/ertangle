@@ -299,7 +299,7 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
             tr!("還沒有任務。用 :task <標題> 建立，或讓 agent 呼叫 ertangle_task_create。"),
             Style::default().fg(app.theme.muted),
         ))
-        .block(Block::default().borders(Borders::ALL).title(title))
+        .block(tasks_block(app, title))
         .wrap(Wrap { trim: false });
         f.render_widget(para, area);
         return;
@@ -391,7 +391,8 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
     }
 
     // Scroll so the cursor is visible; when on the first row of a group, also keep the group header visible.
-    let viewport = list_area.height.saturating_sub(2) as usize;
+    // The title takes the first row.
+    let viewport = list_area.height.saturating_sub(1) as usize;
     let cursor_row = rows
         .iter()
         .position(|r| *r == Some(app.task_cursor))
@@ -407,7 +408,7 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
     app.task_rows = rows.into_iter().skip(offset).take(viewport).collect();
 
     let para = Paragraph::new(lines.into_iter().skip(offset).collect::<Vec<_>>())
-        .block(Block::default().borders(Borders::ALL).title(title));
+        .block(tasks_block(app, title));
     f.render_widget(para, list_area);
 
     if detail_h > 0 {
@@ -415,6 +416,14 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
             draw_task_detail(f, detail_area, app, task_id);
         }
     }
+}
+
+/// The task list panel: no box, its title focused like the other center views.
+fn tasks_block(app: &App, title: String) -> Block<'static> {
+    crate::draw::panel_block(&app.theme, false).title(Line::styled(
+        title,
+        crate::draw::panel_title_style(&app.theme, app.sidebar_focus.is_none()),
+    ))
 }
 
 fn draw_task_detail(f: &mut TuiFrame, area: Rect, app: &App, id: &str) {
@@ -498,10 +507,16 @@ fn draw_task_detail(f: &mut TuiFrame, area: Rect, app: &App, id: &str) {
         lines.extend(t.detail.lines().map(|l| Line::raw(l.to_string())));
     }
     let para = Paragraph::new(lines)
+        // Under the list: the dividing line carries the title.
         .block(
             Block::default()
-                .borders(Borders::ALL)
-                .title(tr!(" 任務說明 (Enter 跳到負責人 · :task-status <狀態>) ")),
+                .borders(Borders::TOP)
+                .border_style(Style::default().fg(app.theme.border))
+                .padding(ratatui::widgets::Padding::left(1))
+                .title(Line::styled(
+                    tr!(" 任務說明 (Enter 跳到負責人 · :task-status <狀態>) "),
+                    crate::draw::panel_title_style(&app.theme, false),
+                )),
         )
         .wrap(Wrap { trim: false });
     f.render_widget(para, area);
