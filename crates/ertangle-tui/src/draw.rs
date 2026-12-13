@@ -4183,7 +4183,10 @@ pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
         ),
         Span::raw(hints),
     ]);
-    f.render_widget(Paragraph::new(text), area);
+    // The whole row is tinted: with a borderless input right above, the two lines would read as one
+    // block otherwise.
+    let row = Style::default().fg(theme.label).bg(theme.surface);
+    f.render_widget(Paragraph::new(text).style(row), area);
 }
 
 fn all_roots(app: &App) -> Vec<&str> {

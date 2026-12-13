@@ -13561,3 +13561,28 @@ fn borderless_center_views_keep_a_title_row_and_no_box() {
     handle_mouse(&mut app, &mut w, click_at(x, y)).unwrap();
     assert_eq!(app.task_cursor, 1);
 }
+
+#[test]
+fn status_row_is_tinted_across_its_whole_width() {
+    let mut app = many_projects_app(2);
+    app.home_project = "/work/p01".into();
+    let (term, _) = render_size(&mut app, 100, 24);
+    let buf = term.backend().buffer();
+    // Status is the last row; the input row above keeps the plain background.
+    assert_eq!(
+        buf[(99, 23)].bg,
+        app.theme.surface,
+        "tint reaches the right edge"
+    );
+    assert_eq!(buf[(60, 23)].bg, app.theme.surface);
+    assert_ne!(
+        buf[(60, 22)].bg,
+        app.theme.surface,
+        "input row is not tinted"
+    );
+    assert_eq!(
+        buf[(1, 23)].bg,
+        app.theme.muted,
+        "the status badge keeps its own fill"
+    );
+}
