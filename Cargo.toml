@@ -40,17 +40,17 @@ members = ["crates/*"]
 default-members = [".", "crates/*"]
 
 [workspace.package]
-version = "1.11.1"
+version = "2.0.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/single9/ertangle"
 
 [workspace.dependencies]
-ertangle-core = { path = "crates/ertangle-core", version = "1.11.1" }
-ertangle-protocol = { path = "crates/ertangle-protocol", version = "1.11.1" }
-ertangle-adapter = { path = "crates/ertangle-adapter", version = "1.11.1" }
-ertangle-daemon = { path = "crates/ertangle-daemon", version = "1.11.1" }
-ertangle-tui = { path = "crates/ertangle-tui", version = "1.11.1" }
+ertangle-core = { path = "crates/ertangle-core", version = "2.0.0" }
+ertangle-protocol = { path = "crates/ertangle-protocol", version = "2.0.0" }
+ertangle-adapter = { path = "crates/ertangle-adapter", version = "2.0.0" }
+ertangle-daemon = { path = "crates/ertangle-daemon", version = "2.0.0" }
+ertangle-tui = { path = "crates/ertangle-tui", version = "2.0.0" }
 ertangle-test-support = { path = "crates/ertangle-test-support" }
 
 serde = { version = "1", features = ["derive"] }
