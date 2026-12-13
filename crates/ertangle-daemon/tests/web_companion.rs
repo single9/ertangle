@@ -568,7 +568,7 @@ fn test_web_transcript_marks_user_prompts() {
     const HTML: &str = include_str!("../src/web/index.html");
 
     assert!(
-        HTML.contains("if (line.startsWith(\"❯ \") || peer)"),
+        HTML.contains("if (line.startsWith(\"❯ \") || line.startsWith(\"⌘ \") || peer)"),
         "分組邏輯必須辨識 ❯ 與 » [來源] 標記"
     );
     assert!(

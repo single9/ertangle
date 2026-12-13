@@ -1374,9 +1374,26 @@ pub const USER_PROMPT_MARK: &str = "❯ ";
 /// Prefix for the first line of non-user prompts (other agents or ertangle) in transcript, followed by `[source] `.
 pub const OTHER_PROMPT_MARK: &str = "» ";
 
+/// Prefix for the first line of a user prompt that is one of the agent's own slash commands.
+pub const COMMAND_PROMPT_MARK: &str = "⌘ ";
+/// Prefix for every transcript line an agent printed as the output of one of its slash commands.
+pub const COMMAND_OUTPUT_MARK: &str = "⎿ ";
+
+/// Whether `text` starts with `/name` where `name` is one of the agent's reported `commands`.
+pub fn is_reported_command(text: &str, commands: &[String]) -> bool {
+    let Some(rest) = text.strip_prefix('/') else {
+        return false;
+    };
+    let name = rest.split(char::is_whitespace).next().unwrap_or("");
+    commands.iter().any(|c| c == name)
+}
+
 /// If a transcript line is the first line of a prompt, returns (source name, `None` = user; prompt text).
 pub fn parse_prompt_line(line: &str) -> Option<(Option<&str>, &str)> {
-    if let Some(rest) = line.strip_prefix(USER_PROMPT_MARK) {
+    if let Some(rest) = line
+        .strip_prefix(USER_PROMPT_MARK)
+        .or_else(|| line.strip_prefix(COMMAND_PROMPT_MARK))
+    {
         return Some((None, rest));
     }
     let rest = line.strip_prefix(OTHER_PROMPT_MARK)?.strip_prefix('[')?;
@@ -1762,6 +1779,16 @@ impl State {
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.slash_commands = commands.clone();
                 }
+                // Claude reports its commands only after the first prompt, so re-mark what is already echoed.
+                if let Some(buf) = self.transcripts.get_mut(session) {
+                    for line in buf.iter_mut() {
+                        if let Some(text) = line.strip_prefix(USER_PROMPT_MARK) {
+                            if is_reported_command(text, commands) {
+                                *line = format!("{COMMAND_PROMPT_MARK}{text}");
+                            }
+                        }
+                    }
+                }
             }
             Event::SessionEffort { session, effort } => {
                 if let Some(s) = self.sessions.get_mut(session) {
@@ -1826,7 +1853,12 @@ impl State {
                 }
                 // Prefix first line: `❯ ` for user, `» [source] ` for other sources (agent shown by label);
                 // indent subsequent lines of multi-line prompts.
+                let is_command = self
+                    .sessions
+                    .get(session)
+                    .is_some_and(|s| is_reported_command(text, &s.slash_commands));
                 let head = match from {
+                    None if is_command => COMMAND_PROMPT_MARK.to_string(),
                     None => USER_PROMPT_MARK.to_string(),
                     Some(f) => {
                         let name = self
@@ -4086,6 +4118,7 @@ pub(crate) mod tests {
         assert_eq!(parse_prompt_line(t[3]), Some((None, "mine")));
         assert_eq!(parse_prompt_line("» quote"), None);
         assert_eq!(parse_prompt_line("plain"), None);
+        assert_eq!(parse_prompt_line("⌘ /context"), Some((None, "/context")));
         // Older events do not have `from`: treat as user.
         let old: Event =
             serde_json::from_str(r#"{"kind":"user_prompt","session":"w","text":"x"}"#).unwrap();

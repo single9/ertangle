@@ -35,6 +35,8 @@ struct Conn {
     saw_delta: AtomicBool,
     /// Set by `cancel()`: the next `error_during_execution` result is the user's interrupt, not a failure.
     interrupted: AtomicBool,
+    /// Whether the turn in progress was started by a `/command`, so a synthetic reply is its output.
+    command_turn: AtomicBool,
     /// Input tokens (including cache reads and writes) summed over every `result` of this process.
     input_total: AtomicU64,
     /// Output tokens summed over every `result` of this process.
@@ -81,7 +83,7 @@ impl Conn {
             "system" => self.on_system(&msg),
             "stream_event" => self.on_stream_event(&msg),
             "assistant" => self.on_assistant(&msg),
-            "user" => self.on_tool_results(&msg),
+            "user" => self.on_user(&msg),
             "result" => self.on_result(&msg),
             "rate_limit_event" => {
                 if let Some(q) = parse_rate_limit_event(&msg) {
@@ -170,6 +172,15 @@ impl Conn {
 
     /// Full assistant message: attaches tool calls and text (when partial messages are disabled).
     fn on_assistant(&self, msg: &Value) {
+        // Local commands (`/context`, `/usage`…) reply with a synthetic message and no deltas, so
+        // `saw_delta` from an earlier turn must not suppress it.
+        if self.command_turn.load(Ordering::SeqCst) {
+            if let Some(text) = synthetic_text(msg) {
+                self.flush_stream();
+                self.emit_command_output(&text);
+                return;
+            }
+        }
         let content = msg
             .get("message")
             .and_then(|m| m.get("content"))
@@ -231,6 +242,27 @@ impl Conn {
         // cumulative totals with smaller numbers causing costs and tokens to jump backward mid-turn. Cumulative values rely on `result`.
     }
 
+    fn emit_command_output(&self, text: &str) {
+        let out = command_output(text);
+        if !out.is_empty() {
+            self.emit(AgentEvent::Output(out));
+        }
+    }
+
+    /// `user` messages carry tool results, and the output of local commands as tagged text.
+    fn on_user(&self, msg: &Value) {
+        let content = msg.pointer("/message/content");
+        match content.and_then(Value::as_str) {
+            Some(text) => {
+                if let Some(out) = local_command_output(text) {
+                    self.flush_stream();
+                    self.emit_command_output(&out);
+                }
+            }
+            None => self.on_tool_results(msg),
+        }
+    }
+
     /// Tool result (Claude reports this via a `user` message).
     fn on_tool_results(&self, msg: &Value) {
         let content = msg
@@ -265,6 +297,7 @@ impl Conn {
 
     fn on_result(&self, msg: &Value) {
         self.flush_stream();
+        self.command_turn.store(false, Ordering::SeqCst);
         if let Some(window) = msg["modelUsage"]
             .as_object()
             .and_then(|m| m.values().filter_map(|v| v["contextWindow"].as_u64()).max())
@@ -310,6 +343,57 @@ impl Conn {
             self.emit(AgentEvent::Status(SessionStatus::Idle));
         }
     }
+}
+
+/// Whether `text` starts with a `/name` token (a path such as `/tmp/x` is not one).
+fn is_slash_command(text: &str) -> bool {
+    text.strip_prefix('/')
+        .and_then(|rest| rest.split_whitespace().next())
+        .is_some_and(|name| !name.contains('/'))
+}
+
+/// Text of an assistant message Claude Code wrote itself (no model call).
+fn synthetic_text(msg: &Value) -> Option<String> {
+    if msg.pointer("/message/model").and_then(Value::as_str) != Some("<synthetic>") {
+        return None;
+    }
+    let parts: Vec<&str> = msg
+        .pointer("/message/content")?
+        .as_array()?
+        .iter()
+        .filter_map(|b| b.get("text").and_then(Value::as_str))
+        .collect();
+    Some(parts.join("\n"))
+}
+
+/// Contents of the `<local-command-stdout>` / `<local-command-stderr>` blocks in `text`, if any.
+fn local_command_output(text: &str) -> Option<String> {
+    let mut out = Vec::new();
+    for tag in ["local-command-stdout", "local-command-stderr"] {
+        let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+        let mut rest = text;
+        while let Some((_, after)) = rest.split_once(&open) {
+            let Some((body, tail)) = after.split_once(&close) else {
+                break;
+            };
+            if !body.trim().is_empty() {
+                out.push(body.trim_matches('\n').to_string());
+            }
+            rest = tail;
+        }
+    }
+    (!out.is_empty()).then(|| out.join("\n"))
+}
+
+/// Marks every line as command output so clients can tell it from the agent's reply.
+fn command_output(text: &str) -> String {
+    let text = text.trim_end();
+    if text.is_empty() {
+        return String::new();
+    }
+    text.split('\n')
+        .map(|line| format!("{}{line}\n", ertangle_core::COMMAND_OUTPUT_MARK))
+        .collect()
 }
 
 /// Whether `msg` is the errored `result` Claude emits after an interrupt we requested.
@@ -423,6 +507,9 @@ impl AgentControl for ClaudeControl {
 
     fn send_input_with(&self, text: &str, atts: &[ertangle_core::Attachment]) -> Result<()> {
         self.conn.emit(AgentEvent::Status(SessionStatus::Busy));
+        self.conn
+            .command_turn
+            .store(is_slash_command(text), Ordering::SeqCst);
         self.conn.send_raw(&json!({
             "type": "user",
             "message": { "role": "user", "content": user_content(text, atts) }
@@ -639,6 +726,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         stdin: Mutex::new(stdin),
         stream: Mutex::new(StreamBuf::default()),
         interrupted: AtomicBool::new(false),
+        command_turn: AtomicBool::new(false),
         input_total: AtomicU64::new(0),
         output_total: AtomicU64::new(0),
         cache_write_total: AtomicU64::new(0),
@@ -695,6 +783,36 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_output_comes_from_synthetic_and_tagged_messages() {
+        assert!(is_slash_command("/context"));
+        assert!(!is_slash_command("/tmp/x is broken"));
+        assert!(!is_slash_command("hello"));
+        let synthetic = json!({"message":{"model":"<synthetic>",
+            "content":[{"type":"text","text":"## Context\n| a |"}]}});
+        let text = synthetic_text(&synthetic).unwrap();
+        assert_eq!(command_output(&text), "⎿ ## Context\n⎿ | a |\n");
+        assert_eq!(
+            synthetic_text(&json!({"message":{"model":"claude-x","content":[]}})),
+            None
+        );
+        let tagged = "<local-command-stdout>Compacted\n</local-command-stdout>\
+                      <local-command-stderr>oops</local-command-stderr>";
+        assert_eq!(
+            local_command_output(tagged).as_deref(),
+            Some("Compacted\noops")
+        );
+        assert_eq!(
+            local_command_output("<command-name>/x</command-name>"),
+            None
+        );
+        assert_eq!(
+            local_command_output("<local-command-stdout></local-command-stdout>"),
+            None
+        );
+        assert_eq!(command_output("\n"), "");
+    }
 
     #[test]
     fn parses_result_cost() {

@@ -1399,7 +1399,8 @@ mod tests {
         assert!(INDEX_HTML.contains("function combinedWebCommands("));
         assert!(INDEX_HTML.contains("ArrowDown"));
         assert!(INDEX_HTML.contains("ArrowUp"));
-        assert!(INDEX_HTML.contains("Agent 原生指令"));
+        assert!(INDEX_HTML.contains("|| \"agent\"} 指令`"));
+        assert!(INDEX_HTML.contains("line.startsWith(\"⌘ \")"));
         assert!(INDEX_HTML.contains("kind === \"session_commands\""));
         assert!(INDEX_HTML.contains("slash_commands = event.commands || []"));
         assert!(INDEX_HTML.contains("placeholder=\"輸入 Prompt、/命令 或 !Shell 指令…\""));
@@ -1421,9 +1422,7 @@ mod tests {
         assert!(INDEX_HTML.contains("const LONG_MSG_CHARS = 800;"));
         assert!(INDEX_HTML.contains("<details class=\"turn-collapse long-collapse\">"));
         assert_eq!(
-            INDEX_HTML
-                .matches("${renderUserContent(turn.text)}")
-                .count(),
+            INDEX_HTML.matches("renderUserContent(turn.text)").count(),
             2
         );
         assert!(INDEX_HTML.contains("html += renderAgentContent(joinedText);"));

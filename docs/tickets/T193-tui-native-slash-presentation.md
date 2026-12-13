@@ -1,6 +1,6 @@
 # T193: Agent slash commands look native in the TUI
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: tui / Depends on: -
 

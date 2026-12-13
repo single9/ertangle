@@ -236,6 +236,8 @@ Header 左側的專案徽章會反映目前 Scope。
 - `:skill install|uninstall [targets...]` — 安裝或移除內嵌的 `ertangle-ade` 技能 (`claude`、`agents`、`codex`、`opencode`、`all`；省略目標時會開啟自動偵測選擇器)
 - `:shutdown` — 關閉 Daemon 與所有執行中的 Agent (需以 `:shutdown!` 確認)
 
+**Agent 指令**：TUI 本身沒有的 `/name` 會原樣送給所選 Session，輸入提示會標示所屬的 Agent (例如 `claude 指令`)。對話紀錄以指令樣式顯示 (`⌘ /name args`)；Claude 指令印出的內容會顯示在 `⎿` 之後。同名時以 TUI 指令優先，輸入 `//name` 可送給 Agent。Agent 未回報的名稱可能被當成一般文字，狀態列會提示。
+
 ## 跨主機配對
 
 兩台機器 (A 連到 B) 只需配對一次，不需複製 token。配對後雙向皆可使用，且連線一律以 Noise 加密。

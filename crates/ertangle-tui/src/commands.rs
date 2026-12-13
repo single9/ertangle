@@ -1172,14 +1172,11 @@ fn resume_command(app: &mut App, writer: &mut HostRouter, rest: &str) -> Result<
     Ok(())
 }
 
-/// `/command` unrecognized by the TUI is an agent-native slash command: forward verbatim to the selected session.
+/// `/command` unrecognized by the TUI is an agent-native slash command: send it verbatim to the selected session.
 /// If a `/name` matches a TUI command (e.g. `/model`), the TUI command wins; use `//name` to send to the agent.
 fn forward_native(app: &mut App, writer: &mut HostRouter, verb: &str, rest: &str) -> Result<()> {
     let Some(id) = app.selected_id() else {
-        app.status = tr!(
-            "未知的命令：/{verb} (沒有選取的 session 可轉發)",
-            verb = verb
-        );
+        app.status = tr!("未知的命令：/{verb} (沒有選取的 session)", verb = verb);
         return Ok(());
     };
     let known = app
@@ -1203,10 +1200,10 @@ fn forward_native(app: &mut App, writer: &mut HostRouter, verb: &str, rest: &str
     )?;
     app.status = match known {
         Some(false) => tr!(
-            "已轉發 /{verb} 給 agent (它沒有回報這個指令，可能被當成一般文字)",
+            "agent 沒有回報 /{verb} 這個指令，可能被當成一般文字",
             verb = verb
         ),
-        _ => tr!("已轉發原生指令 /{verb} 給 agent", verb = verb),
+        _ => tr!("已送出 /{verb}", verb = verb),
     };
     Ok(())
 }
@@ -1227,14 +1224,12 @@ pub(crate) fn hints_with_native(app: &App) -> Vec<(String, String)> {
     if input.contains(char::is_whitespace) {
         return out;
     }
-    let native = app
-        .selected_id()
-        .and_then(|id| app.state.sessions.get(&id))
-        .map(|s| s.slash_commands.as_slice())
-        .unwrap_or(&[]);
-    for c in native {
+    let Some(session) = app.selected_id().and_then(|id| app.state.sessions.get(&id)) else {
+        return out;
+    };
+    for c in &session.slash_commands {
         if c.starts_with(input) && !out.iter().any(|(n, _)| n == c) {
-            out.push((c.clone(), tr!("(agent 原生指令，原樣轉發)")));
+            out.push((c.clone(), tr!("{agent} 指令", agent = session.kind.id())));
         }
     }
     out

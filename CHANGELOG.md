@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🚀 Features
 
+- *(tui,web)* Agent slash commands read as the agent's own: hints name the agent, the status line no longer says they were forwarded, the transcript shows them as commands, and Claude's local command output (`/context`, `/usage`…) is shown as command output; it was previously dropped after a streamed turn (T193)
 - *(xhost,tui)* The TUI can view and control a paired host that has no listener: the local daemon proxies the client protocol over a stream of the host link (`ProxyHost`), and the other daemon serves a stream declaring `ClientStream` like a directly connected paired client
 - *(xhost)* Host-to-host links are now one multiplexed `IKpsk2` connection on a small tokio runtime (preamble byte 3; remote TUI and Web clients are unchanged): each relay request has its own stream, requests to a machine without a listener use streams over the link it dialed, and bundle transfers work over that reverse direction too. The feature was never released, so there is no wire compatibility: update both hosts together (T189)
 - *(xhost)* Cross-host tuning keys become constants (the feature was never released, so there is no migration): `max_hops`, `rate_limit_per_min`, `max_transfer_bytes`, `staging_cap_bytes`, `staging_dir`, `xfer_retry_attempts` and `staging_ttl_hours` are no longer read from `[cross_host]`; `scratch_max_sessions`, `scratch_max_mb` and `scratch_ttl_hours` stay configurable (T186)

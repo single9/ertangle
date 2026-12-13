@@ -236,6 +236,8 @@ Press `:` to open the command line with `Tab` completion:
 - `:skill install|uninstall [targets...]` — Install or uninstall the built-in `ertangle-ade` skill across agent directories (`claude`, `agents`, `codex`, `opencode`, `all`; omits target to open auto-detect picker)
 - `:shutdown` — Shut down daemon and all running agents (requires `:shutdown!` to confirm)
 
+**Agent commands**: a `/name` the TUI does not own goes to the selected session unchanged, and the input hints label it with the agent (for example `claude command`). The transcript shows it as a command (`⌘ /name args`) and, for Claude, shows what the command prints behind a `⎿` gutter. A TUI command of the same name wins; type `//name` to reach the agent. A name the agent did not report may be read as plain text, and the status line says so.
+
 ## Cross-Host Pairing
 
 Pair two machines (A connects to B) once; no token copying is needed. Both directions work afterwards, and traffic is always Noise-encrypted.

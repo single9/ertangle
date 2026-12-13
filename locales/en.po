@@ -4028,20 +4028,20 @@ msgid "已要求接續"
 msgstr "Resume requested"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "未知的命令：/{verb} (沒有選取的 session 可轉發)"
-msgstr "Unknown command: /{verb} (no selected session to forward it to)"
+msgid "未知的命令：/{verb} (沒有選取的 session)"
+msgstr "Unknown command: /{verb} (no session selected)"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "已轉發 /{verb} 給 agent (它沒有回報這個指令，可能被當成一般文字)"
-msgstr "Forwarded /{verb} to the agent (it did not report this command; it may be treated as plain text)"
+msgid "agent 沒有回報 /{verb} 這個指令，可能被當成一般文字"
+msgstr "The agent did not report /{verb}; it may be read as plain text"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "已轉發原生指令 /{verb} 給 agent"
-msgstr "Forwarded native command /{verb} to the agent"
+msgid "已送出 /{verb}"
+msgstr "Sent /{verb}"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "(agent 原生指令，原樣轉發)"
-msgstr "(agent native command, forwarded as is)"
+msgid "{agent} 指令"
+msgstr "{agent} command"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "未知的 playbook：{name}"
@@ -7064,6 +7064,18 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "未知的命令：/{verb} (沒有選取的 session 可轉發)"
+#~ msgstr "Unknown command: /{verb} (no selected session to forward it to)"
+
+#~ msgid "已轉發 /{verb} 給 agent (它沒有回報這個指令，可能被當成一般文字)"
+#~ msgstr "Forwarded /{verb} to the agent (it did not report this command; it may be treated as plain text)"
+
+#~ msgid "已轉發原生指令 /{verb} 給 agent"
+#~ msgstr "Forwarded native command /{verb} to the agent"
+
+#~ msgid "(agent 原生指令，原樣轉發)"
+#~ msgstr "(agent native command, forwarded as is)"
 
 #~ msgid "此連線沒有待回覆的反向請求"
 #~ msgstr "This connection has no reverse request awaiting a reply"

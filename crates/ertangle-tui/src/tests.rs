@@ -3028,6 +3028,62 @@ fn budget_command_and_session_list_budget_display() {
 }
 
 #[test]
+fn native_commands_read_as_commands_with_their_output() {
+    let mut app = sample_app(&[]);
+    let apply = |app: &mut App, event| {
+        app.state.apply(&ertangle_core::Record {
+            seq: 1,
+            ts: 1,
+            event,
+        })
+    };
+    let prompt = |text: &str| ertangle_core::Event::UserPrompt {
+        session: "ses_test".into(),
+        text: text.into(),
+        from: None,
+    };
+    // Echoed before the agent reported its commands: re-marked once it does.
+    apply(&mut app, prompt("/context"));
+    apply(
+        &mut app,
+        ertangle_core::Event::SessionCommands {
+            session: "ses_test".into(),
+            commands: vec!["context".into()],
+        },
+    );
+    apply(
+        &mut app,
+        ertangle_core::Event::Output {
+            session: "ses_test".into(),
+            text: "⎿ | Category | Tokens |\n⎿ |---|---|\n⎿ | tools | 4k |\n".into(),
+        },
+    );
+    apply(&mut app, prompt("/context all"));
+    apply(&mut app, prompt("/nope"));
+    let buf = &app.state.transcripts["ses_test"];
+    assert_eq!(buf[0], "⌘ /context");
+    assert_eq!(buf[4], "⌘ /context all");
+    assert_eq!(buf[5], "❯ /nope", "unreported stays a typed prompt");
+
+    let text = render(&mut app);
+    assert!(text.contains("⌘ /context"), "{text}");
+    assert!(text.contains("⎿ "), "output gutter: {text}");
+    assert!(text.contains("Category"), "{text}");
+    assert!(!text.contains("|---|"), "table rendered: {text}");
+
+    // The hint names the agent the command belongs to.
+    app.input = "conte".into();
+    let hints = crate::commands::hints_with_native(&app);
+    let kind = app.state.sessions["ses_test"].kind.id();
+    assert!(
+        hints
+            .iter()
+            .any(|(n, d)| n == "context" && d.contains(kind)),
+        "{hints:?}"
+    );
+}
+
+#[test]
 fn hints_include_selected_sessions_native_commands() {
     let mut app = sample_app(&[]);
     app.state.apply(&ertangle_core::Record {

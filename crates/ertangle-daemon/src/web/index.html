@@ -3240,7 +3240,10 @@
         const parts = String(event.text).split("\n");
         if (parts[parts.length - 1] === "") parts.pop();
         // 非使用者 (其他 agent 或 ertangle) 送的 prompt 以 `» [來源] ` 標示，與 core 的 fold 一致。
-        let head = "❯ ";
+        const first = String(parts[0] || "");
+        const isCommand = first.startsWith("/") &&
+          ((target && target.slash_commands) || []).includes(first.slice(1).split(/\s/)[0]);
+        let head = isCommand ? "⌘ " : "❯ ";
         if (event.from) {
           const src = getOwn(state.sessions, event.from);
           head = `» [${src ? src.label : event.from}] `;
@@ -3315,7 +3318,7 @@
             const text = currentUserTurn.parts.join("\n");
             turns.push(currentUserTurn.from
               ? { type: "peer", from: currentUserTurn.from, text }
-              : { type: "user", text });
+              : { type: "user", command: currentUserTurn.command, text });
           }
           currentUserTurn = null;
         }
@@ -3329,15 +3332,22 @@
         // core/TUI 以 `❯ ` 標記使用者 prompt、`» [來源] ` 標記其他 agent 或 ertangle 送的 prompt。
         // `> ` 是 agent 回覆中的 Markdown 引言，不是使用者訊息。
         const peer = line.match(/^» \[([^\]]*)\] (.*)$/);
-        if (line.startsWith("❯ ") || peer) {
+        if (line.startsWith("❯ ") || line.startsWith("⌘ ") || peer) {
           flushAgent();
           flushUser();
           currentUserTurn = peer
             ? { from: peer[1], parts: [peer[2]] }
-            : { from: null, parts: [line.substring(2)] };
+            : { from: null, command: line.startsWith("⌘ "), parts: [line.substring(2)] };
         } else if (currentUserTurn && line.startsWith("  ") && !line.startsWith("  ✓") && !line.startsWith("  ✗")) {
           // 多行 prompt 的後續行：core 以兩個空格縮排對齊。
           currentUserTurn.parts.push(line.substring(2));
+        } else if (line.startsWith("⎿ ")) {
+          // 指令輸出：去掉行首標記後照一般 agent 文字渲染 Markdown。
+          flushUser();
+          if (!currentAgentTurn) {
+            currentAgentTurn = { type: "agent", textParts: [], thoughts: [], tools: [] };
+          }
+          currentAgentTurn.textParts.push(line.substring(2));
         } else if (line.startsWith("⋯ ") || line.startsWith("💭 ")) {
           flushUser();
           if (!currentAgentTurn) {
@@ -3498,7 +3508,7 @@
               <span class="user-tag">你</span>
             </div>
             <div class="turn-bubble bubble-user">
-              ${renderUserContent(turn.text)}
+              ${turn.command ? `<code>${escapeHtml(turn.text)}</code>` : renderUserContent(turn.text)}
             </div>
           `;
           rows.push(row);
@@ -5249,7 +5259,8 @@
         .filter(c => c && (c.startsWith("/") ? c : "/" + c).toLowerCase().startsWith("/" + p))
         .map(c => {
           const name = c.startsWith("/") ? c : "/" + c;
-          return { name, desc: "Agent 原生指令", badge: "Agent 原生指令", action: "native", needsArg: true };
+          const label = `${(state.sessions[activeSession] || {}).kind || "agent"} 指令`;
+          return { name, desc: label, badge: label, action: "native", needsArg: true };
         });
       return builtins.concat(natives);
     }

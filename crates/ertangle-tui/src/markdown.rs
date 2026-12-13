@@ -104,9 +104,22 @@ impl Renderer {
                 prompt_color = None;
             }
 
+            if line.starts_with(ertangle_core::COMMAND_OUTPUT_MARK) {
+                let block: Vec<&str> = sanitized
+                    .iter()
+                    .skip(i)
+                    .map_while(|l| l.strip_prefix(ertangle_core::COMMAND_OUTPUT_MARK))
+                    .collect();
+                i += block.len();
+                out.extend(command_output_lines(&block, width, theme));
+                continue;
+            }
+
             if self.fence.is_none() {
                 if let Some((from, _)) = ertangle_core::parse_prompt_line(line) {
-                    prompt_color = Some(if from.is_none() {
+                    prompt_color = Some(if line.starts_with(ertangle_core::COMMAND_PROMPT_MARK) {
+                        theme.accent
+                    } else if from.is_none() {
                         theme.user_prompt_color()
                     } else {
                         theme.peer_prompt_color()
@@ -194,6 +207,32 @@ impl Renderer {
 // Line rendering
 // ---------------------------------------------------------------------------
 
+/// A block of command output: rendered as markdown on its own (its fences do not leak into the reply),
+/// behind a muted gutter.
+fn command_output_lines(block: &[&str], width: usize, theme: &Theme) -> Vec<LineWithLinks> {
+    let gutter = ertangle_core::COMMAND_OUTPUT_MARK;
+    let indent = gutter.chars().count();
+    Renderer::with_theme(theme)
+        .render_with_links(block, width.saturating_sub(indent))
+        .into_iter()
+        .enumerate()
+        .map(|(i, (mut line, links))| {
+            let prefix = if i == 0 {
+                gutter.to_string()
+            } else {
+                " ".repeat(indent)
+            };
+            line.spans
+                .insert(0, Span::styled(prefix, Style::default().fg(theme.muted)));
+            let links = links
+                .into_iter()
+                .map(|(a, b, url)| (a.saturating_add(indent), b.saturating_add(indent), url))
+                .collect();
+            (line, links)
+        })
+        .collect()
+}
+
 fn render_line_with_links(
     line: &str,
     width: usize,
@@ -201,6 +240,15 @@ fn render_line_with_links(
 ) -> (Line<'static>, Vec<(usize, usize, String)>) {
     if line.trim().is_empty() {
         return (Line::raw(String::new()), Vec::new());
+    }
+    if let Some(rest) = line.strip_prefix(ertangle_core::COMMAND_PROMPT_MARK) {
+        return prefixed_with_links(
+            ertangle_core::COMMAND_PROMPT_MARK,
+            rest,
+            theme.accent,
+            false,
+            theme,
+        );
     }
     if let Some((from, rest)) = ertangle_core::parse_prompt_line(line) {
         return match from {

@@ -3982,19 +3982,19 @@ msgid "已要求接續"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "未知的命令：/{verb} (沒有選取的 session 可轉發)"
+msgid "未知的命令：/{verb} (沒有選取的 session)"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "已轉發 /{verb} 給 agent (它沒有回報這個指令，可能被當成一般文字)"
+msgid "agent 沒有回報 /{verb} 這個指令，可能被當成一般文字"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "已轉發原生指令 /{verb} 給 agent"
+msgid "已送出 /{verb}"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "(agent 原生指令，原樣轉發)"
+msgid "{agent} 指令"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
