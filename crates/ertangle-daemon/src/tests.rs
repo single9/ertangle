@@ -10599,6 +10599,19 @@ fn xaudits(sh: &Arc<Shared>) -> Vec<ertangle_core::XHostAudit> {
         .collect()
 }
 
+/// Audit entries of `op`, once at least one exists: a transfer's state changes before its audit
+/// entry is written, so reading right after `wait_xfer` can find none yet.
+fn wait_xaudits_op(sh: &Arc<Shared>, op: &str) -> Vec<ertangle_core::XHostAudit> {
+    for _ in 0..400 {
+        let found = xaudits_op(sh, op);
+        if !found.is_empty() {
+            return found;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    Vec::new()
+}
+
 fn xaudits_op(sh: &Arc<Shared>, op: &str) -> Vec<ertangle_core::XHostAudit> {
     xaudits(sh).into_iter().filter(|a| a.op == op).collect()
 }
@@ -10705,7 +10718,7 @@ fn xfer_audit_logs_start_fail_resume_complete_once_each() {
     let st = wait_xfer(&env.p.sender, &id);
     assert!(matches!(st.status, crate::xfer::SendStatus::Failed(_)));
     assert_eq!(xaudits_op(&env.p.sender, "xfer_start").len(), 1);
-    let failed = xaudits_op(&env.p.sender, "xfer_fail");
+    let failed = wait_xaudits_op(&env.p.sender, "xfer_fail");
     assert_eq!(failed.len(), 1, "{failed:?}");
     assert_eq!(failed[0].outcome, "failed");
     assert_eq!(failed[0].id.as_deref(), Some(id.as_str()));
@@ -10729,7 +10742,7 @@ fn xfer_audit_logs_start_fail_resume_complete_once_each() {
         st.status
     );
     assert_eq!(xaudits_op(&env.p.sender, "xfer_resume").len(), 1);
-    let done = xaudits_op(&env.p.sender, "xfer_complete");
+    let done = wait_xaudits_op(&env.p.sender, "xfer_complete");
     assert_eq!(done.len(), 1, "{done:?}");
     assert_eq!(done[0].sha256.as_deref(), Some(st.sha256.as_str()));
     assert_eq!(done[0].size, Some(st.size));
@@ -14345,7 +14358,7 @@ fn a_binary_bundle_transfers_over_a_reverse_link() {
     reverse_pair(&env.p);
     resume_roundtrip_in(&env);
     assert!(env.p.sender.xhost_conn_for_test("gpu").is_none());
-    assert!(!xaudits_op(&env.p.sender, "xfer_complete").is_empty());
+    assert!(!wait_xaudits_op(&env.p.sender, "xfer_complete").is_empty());
 }
 
 #[test]
