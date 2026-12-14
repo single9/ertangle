@@ -410,8 +410,9 @@ pub fn spawn(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         }
     }
     let (prog, _) = spec.kind.pty_command();
-    if which(prog).is_none() {
-        bail!("{}", tr!("找不到 `{prog}`，請先安裝", prog = prog));
+    let target = spec.bin.as_deref().unwrap_or(prog);
+    if which(target).is_none() {
+        bail!("{}", tr!("找不到 `{prog}`，請先安裝", prog = target));
     }
     pty::start(spec, tx)
 }
