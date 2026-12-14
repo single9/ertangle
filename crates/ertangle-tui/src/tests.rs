@@ -85,34 +85,68 @@ fn transcript_renders_markdown_and_toggles_raw() {
 }
 
 #[test]
-fn transcript_footer_shows_model_and_effort() {
+fn transcript_title_keeps_the_most_useful_parts_first() {
     let mut app = sample_app(&["hi"]);
     {
         let s = app.state.sessions.get_mut("ses_test").unwrap();
         s.model = Some("opus-4.5".into());
         s.effort = Some("high".into());
         s.permission = PermissionPolicy::Bypass;
+        s.role = Role::Reviewer;
+        s.context = Some(ertangle_core::ContextUsage {
+            used: 36_000,
+            window: Some(1_000_000),
+        });
     }
-    // The parameters that used to sit on the bottom border are on the title row.
     app.layout = LayoutMode::Two;
     app.layout_pinned = true;
-    let (term, _) = render_size(&mut app, 160, 40);
+    // Identity, context, agent:model, cost, effort, role, perm, scroll position, transport.
+    let order = [
+        "[tmp]",
+        "worker",
+        "@ertangle/x",
+        "ctx 36k/1M 4%",
+        "opencode:opus-4.5",
+        "$0.0000",
+        "effort high",
+        "role reviewer",
+        "perm bypass",
+        "100%",
+        "acp",
+    ];
+    let (term, _) = render_size(&mut app, 200, 40);
     let title = row_text(&term, app.transcript_area.y);
-    assert!(title.contains("worker · "), "label first: {title}");
-    assert!(
-        title.contains("opencode:opus-4.5"),
-        "model missing: {title}"
-    );
-    assert!(title.contains("effort high"), "effort missing: {title}");
-    assert!(title.contains("perm bypass"), "permission missing: {title}");
-    assert!(title.contains("$0.0000"), "cost missing: {title}");
+    let mut at = 0;
+    for part in order {
+        let pos = title[at..].find(part).map(|p| p + at);
+        assert!(pos.is_some(), "{part} missing or out of order: {title}");
+        at = pos.unwrap() + part.len();
+    }
 
-    // Narrower: whole parts drop from the end, the label stays.
+    // At 100 columns the transport goes before context, model and cost.
     let (term, _) = render_size(&mut app, 100, 40);
     let title = row_text(&term, app.transcript_area.y);
-    assert!(title.contains("worker · "), "{title}");
-    assert!(!title.contains("perm") && !title.contains('$'), "{title}");
-    assert!(!title.contains('…'), "no part is cut: {title}");
+    for part in ["worker · ", "ctx 36k/1M 4%", "opencode:opus-4.5"] {
+        assert!(title.contains(part), "{part}: {title}");
+    }
+    assert!(!title.contains("acp") && !title.contains("perm"), "{title}");
+
+    // Narrower and narrower: what is left is always a prefix of the order, parts drop whole.
+    for width in (40..200).step_by(7) {
+        let (term, _) = render_size(&mut app, width, 40);
+        let title = row_text(&term, app.transcript_area.y);
+        let shown: Vec<&str> = order
+            .iter()
+            .copied()
+            .filter(|p| title.contains(p))
+            .collect();
+        assert_eq!(shown, order[..shown.len()], "{width}: {title}");
+        assert!(
+            title.contains("worker"),
+            "{width}: the label stays: {title}"
+        );
+        assert!(!title.contains('…'), "{width}: no part is cut: {title}");
+    }
 }
 
 #[test]

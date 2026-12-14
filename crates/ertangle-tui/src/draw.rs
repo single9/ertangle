@@ -3503,10 +3503,10 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     }
 }
 
-/// Title row of the Transcript: who it is first (project when the scope spans several, label,
-/// branch, transport, scroll position, background processes), then the runtime parameters that
-/// used to sit on the bottom border (agent and model, effort, role, permission, context, cost).
-/// Parts that do not fit in `width` columns are dropped from the end.
+/// Title row of the Transcript, most important first: who it is (project when the scope spans
+/// several, label, branch), then context usage, agent and model, cost, background processes,
+/// effort, role, permission, scroll position, and the transport last.
+/// Parts that do not fit in `width` columns are dropped whole from the end.
 fn transcript_title(
     app: &App,
     session: Option<&ertangle_core::Session>,
@@ -3536,13 +3536,20 @@ fn transcript_title(
     if let Some(b) = branch {
         parts.push((format!("@{b}"), muted));
     }
-    let transport = if s.transport.is_empty() {
-        "-"
-    } else {
-        &s.transport
-    };
-    parts.push((transport.to_string(), muted));
-    parts.push((format!("{pct}%"), muted));
+    if let Some(c) = s.context {
+        parts.push((format!("ctx {}", c.short()), muted));
+    }
+    let mut model = s.kind.id().to_string();
+    if let Some(m) = s.model.as_deref().filter(|m| !m.is_empty()) {
+        model.push(':');
+        model.push_str(m);
+    }
+    parts.push((model, muted));
+    parts.push((
+        s.format_budget()
+            .unwrap_or_else(|| format!("${:.4}", s.cost.usd)),
+        muted,
+    ));
     if !s.bg_procs.is_empty() {
         let count = s.bg_procs.len();
         let name = s.bg_procs.first().map_or("", |p| p.name.as_str());
@@ -3557,12 +3564,6 @@ fn transcript_title(
             Style::default().fg(color),
         ));
     }
-    let mut model = s.kind.id().to_string();
-    if let Some(m) = s.model.as_deref().filter(|m| !m.is_empty()) {
-        model.push(':');
-        model.push_str(m);
-    }
-    parts.push((model, muted));
     if let Some(e) = s.effort.as_deref().filter(|e| !e.is_empty()) {
         parts.push((format!("effort {e}"), muted));
     }
@@ -3572,14 +3573,13 @@ fn transcript_title(
     if s.permission != PermissionPolicy::Auto {
         parts.push((format!("perm {}", s.permission.id()), muted));
     }
-    if let Some(c) = s.context {
-        parts.push((format!("ctx {}", c.short()), muted));
-    }
-    parts.push((
-        s.format_budget()
-            .unwrap_or_else(|| format!("${:.4}", s.cost.usd)),
-        muted,
-    ));
+    parts.push((format!("{pct}%"), muted));
+    let transport = if s.transport.is_empty() {
+        "-"
+    } else {
+        &s.transport
+    };
+    parts.push((transport.to_string(), muted));
 
     // Leading space, the parts joined by " · ", one trailing space left free.
     let budget = width.saturating_sub(2);
