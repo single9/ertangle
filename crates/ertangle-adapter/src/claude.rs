@@ -251,6 +251,10 @@ impl Conn {
 
     /// `user` messages carry tool results, and the output of local commands as tagged text.
     fn on_user(&self, msg: &Value) {
+        if msg["isReplay"].as_bool() == Some(true) {
+            self.emit(AgentEvent::PromptTaken(replayed_text(msg)));
+            return;
+        }
         let content = msg.pointer("/message/content");
         match content.and_then(Value::as_str) {
             Some(text) => {
@@ -589,6 +593,19 @@ impl AgentControl for ClaudeControl {
 // ---------------------------------------------------------------------------
 
 /// Claude's user content: text (including inlined text files) plus base64 image blocks.
+/// Text of a replayed user message (`--replay-user-messages`): a plain string or its text blocks.
+fn replayed_text(msg: &Value) -> String {
+    match msg.pointer("/message/content") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(blocks)) => blocks
+            .iter()
+            .filter_map(|b| b["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
 fn user_content(text: &str, atts: &[ertangle_core::Attachment]) -> Value {
     let mut blocks =
         vec![json!({ "type": "text", "text": ertangle_core::compose_text(text, atts, false) })];
@@ -652,6 +669,8 @@ fn base_args(spec: &SessionSpec) -> Vec<String> {
         "stream-json",
         "--verbose",
         "--include-partial-messages",
+        // Echoes each stdin user message once Claude takes it (`isReplay`), mid-turn included.
+        "--replay-user-messages",
     ]
     .into_iter()
     .map(String::from)
@@ -965,6 +984,20 @@ mod tests {
             .unwrap();
         assert!((fable.used_percent - 3.0).abs() < 0.01);
         assert_eq!(q.windows.len(), 3);
+    }
+
+    #[test]
+    fn replayed_user_messages_are_requested_and_read() {
+        assert!(base_args(&spec_for_args())
+            .iter()
+            .any(|a| a == "--replay-user-messages"));
+        // As echoed by Claude Code 2.1 once it takes a message sent mid-turn.
+        let blocks = json!({"type":"user","isReplay":true,"message":{"role":"user",
+            "content":[{"type":"text","text":"SECOND"},{"type":"image","source":{}}]}});
+        assert_eq!(replayed_text(&blocks), "SECOND");
+        let plain = json!({"type":"user","isReplay":true,"message":{"content":"/context"}});
+        assert_eq!(replayed_text(&plain), "/context");
+        assert_eq!(replayed_text(&json!({"type":"user"})), "");
     }
 
     #[test]

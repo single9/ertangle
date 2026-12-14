@@ -1440,6 +1440,64 @@ mod tests {
         js
     }
 
+    /// A prompt sent while the agent is busy stays dimmed until the agent takes it.
+    #[test]
+    fn web_shows_pending_prompts_until_delivered() {
+        assert!(INDEX_HTML.contains("if (event.pending) {"));
+        assert!(INDEX_HTML.contains("kind === \"prompt_delivered\""));
+        assert!(INDEX_HTML.contains("rows.push(...pendingPromptRows(activeSession));"));
+        assert!(INDEX_HTML.contains("等待送達"));
+        let mut js = String::new();
+        for name in [
+            "function getOwn(",
+            "function setOwn(",
+            "function delOwn(",
+            "function pushPromptLines(",
+            "function pendingMatches(",
+            "function flushPendingPrompts(",
+            "function getOrCreateTranscript(",
+        ] {
+            let at = INDEX_HTML.find(name).expect(name);
+            let end = INDEX_HTML[at..].find("\n    }\n").expect("function end") + at + 7;
+            js.push_str(&INDEX_HTML[at..end]);
+        }
+        let script = format!(
+            "{js}\n{}",
+            r#"
+const isSafeKey = k => typeof k === "string";
+let state = { sessions: { s1: { label: "w", slash_commands: [] } },
+  transcripts: { s1: ["❯ first"] },
+  pending_prompts: { s1: [{ text: "a", from: null }, { text: "b\nmore", from: null }] } };
+const assert = require("assert");
+assert.ok(!pendingMatches({ text: "a" }, "zzz"));
+assert.ok(pendingMatches({ text: "b\nmore" }, "[ctx]\nb\nmore"));
+flushPendingPrompts("s1", 2);
+assert.deepStrictEqual(state.transcripts.s1, ["❯ first", "❯ a", "❯ b", "  more"]);
+assert.ok(!("s1" in state.pending_prompts));
+"#
+        );
+        let Ok(mut child) = std::process::Command::new("node")
+            .arg("-")
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+        else {
+            eprintln!("node not found; skipping the pending prompt run");
+            return;
+        };
+        {
+            use std::io::Write;
+            let mut stdin = child.stdin.take().expect("stdin");
+            stdin.write_all(script.as_bytes()).expect("write script");
+        }
+        let out = child.wait_with_output().expect("node output");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     /// T200: `:` lists and runs built-ins only, `/` the agent's reported commands only.
     #[test]
     fn web_colon_and_slash_split_the_command_palette() {

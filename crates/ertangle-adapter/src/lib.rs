@@ -67,6 +67,9 @@ pub enum AgentEvent {
     },
     /// Account quota status update.
     Quota(ertangle_core::Quota),
+    /// The agent took a user message it was sent (its own echo of the text). Lets a prompt sent
+    /// while the agent was busy stop showing as pending exactly when the agent reads it.
+    PromptTaken(String),
     /// Process exited.
     Exited(Option<i32>),
 }

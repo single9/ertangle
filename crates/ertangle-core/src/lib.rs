@@ -1200,6 +1200,16 @@ pub enum Event {
         /// (daemon-generated reminders, notifications, and handoff briefs).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<String>,
+        /// Sent while the agent was busy: held in [`State::pending_prompts`] (not the transcript)
+        /// until the agent takes it ([`Event::PromptDelivered`]) or its turn ends.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pending: bool,
+    },
+    /// The agent took a pending prompt (its own echo of the message; `text` is what it echoed).
+    /// Moves the pending prompts up to the first one matching `text` into the transcript.
+    PromptDelivered {
+        session: SessionId,
+        text: String,
     },
     /// Text output from agent (streaming chunk or complete line).
     Output {
@@ -1456,6 +1466,32 @@ pub struct State {
     /// Workers this daemon spawned on other hosts, sorted by session ID.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote_workers: Vec<RemoteWorkerInfo>,
+    /// Prompts sent while the agent was busy and not yet taken by it, oldest first.
+    /// They reach the transcript once taken (see [`Event::PromptDelivered`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pending_prompts: BTreeMap<SessionId, Vec<PendingPrompt>>,
+}
+
+/// A prompt the agent has not taken yet ([`Event::UserPrompt`] with `pending`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingPrompt {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+}
+
+impl PendingPrompt {
+    /// Whether the agent's echo `delivered` is this prompt: the echo contains its first line
+    /// (agents may wrap the text with attachments or instructions).
+    pub fn matches(&self, delivered: &str) -> bool {
+        let key = self
+            .text
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("");
+        !key.is_empty() && delivered.contains(key)
+    }
 }
 
 impl Default for State {
@@ -1478,6 +1514,7 @@ impl Default for State {
             inbox_cursors: BTreeMap::new(),
             checkpoints: BTreeMap::new(),
             remote_workers: Vec::new(),
+            pending_prompts: BTreeMap::new(),
         }
     }
 }
@@ -1536,6 +1573,7 @@ impl State {
             inbox_cursors,
             checkpoints,
             remote_workers,
+            pending_prompts,
         } = self;
         State {
             seq: *seq,
@@ -1555,6 +1593,7 @@ impl State {
             inbox_cursors: inbox_cursors.clone(),
             checkpoints: checkpoints.clone(),
             remote_workers: remote_workers.clone(),
+            pending_prompts: pending_prompts.clone(),
         }
     }
 
@@ -1590,6 +1629,84 @@ impl State {
                 s.status = SessionStatus::Busy;
             }
         }
+    }
+
+    /// Transcript lines of a prompt to `session`: first line `❯ ` (user), `⌘ ` (reported agent
+    /// command) or `» [source] ` (agent or ertangle), later lines indented by two spaces.
+    fn prompt_lines(&self, session: &str, text: &str, from: Option<&str>) -> Vec<String> {
+        let is_command = self
+            .sessions
+            .get(session)
+            .is_some_and(|s| is_reported_command(text, &s.slash_commands));
+        let head = match from {
+            None if is_command => COMMAND_PROMPT_MARK.to_string(),
+            None => USER_PROMPT_MARK.to_string(),
+            Some(f) => {
+                let name = self
+                    .sessions
+                    .get(f)
+                    .map(|s| s.label.clone())
+                    .unwrap_or_else(|| f.to_string());
+                format!("{OTHER_PROMPT_MARK}[{name}] ")
+            }
+        };
+        let text = text.trim_end_matches('\n');
+        if text.is_empty() {
+            return Vec::new();
+        }
+        text.split('\n')
+            .enumerate()
+            .map(|(i, line)| {
+                if i == 0 {
+                    format!("{head}{line}")
+                } else {
+                    format!("  {line}")
+                }
+            })
+            .collect()
+    }
+
+    /// The pending prompts of `session` as transcript lines, oldest first (see [`Self::pending_prompts`]).
+    pub fn pending_prompt_lines(&self, session: &str) -> Vec<String> {
+        self.pending_prompts
+            .get(session)
+            .into_iter()
+            .flatten()
+            .flat_map(|p| self.prompt_lines(session, &p.text, p.from.as_deref()))
+            .collect()
+    }
+
+    /// Appends a prompt to the transcript (see [`Self::prompt_lines`]).
+    fn push_user_prompt(&mut self, session: &str, text: &str, from: Option<&str>) {
+        if let Some(s) = self.sessions.get_mut(session) {
+            s.active_tools.retain(|t| !t.launched);
+        }
+        let lines = self.prompt_lines(session, text, from);
+        let buf = self.transcripts.entry(session.to_string()).or_default();
+        buf.extend(lines);
+        while buf.len() > TRANSCRIPT_CAP {
+            buf.pop_front();
+        }
+    }
+
+    /// Moves the oldest `n` pending prompts of `session` into the transcript, in order.
+    fn flush_pending_prompts(&mut self, session: &str, n: usize) {
+        let Some(list) = self.pending_prompts.get_mut(session) else {
+            return;
+        };
+        let taken: Vec<PendingPrompt> = list.drain(..n.min(list.len())).collect();
+        if list.is_empty() {
+            self.pending_prompts.remove(session);
+        }
+        for p in taken {
+            self.push_user_prompt(session, &p.text, p.from.as_deref());
+        }
+    }
+
+    /// The agent's turn is over (or it stopped): whatever it was sent has been taken or never will be,
+    /// so every pending prompt goes to the transcript rather than being lost.
+    fn flush_all_pending_prompts(&mut self, session: &str) {
+        self.flush_pending_prompts(session, usize::MAX);
     }
 
     fn push_transcript_line(&mut self, session: &str, line: String) {
@@ -1704,6 +1821,9 @@ impl State {
                 self.sessions.insert(session.id.clone(), session);
             }
             Event::SessionStatus { session, status } => {
+                if !matches!(status, SessionStatus::Busy | SessionStatus::WaitingApproval) {
+                    self.flush_all_pending_prompts(session);
+                }
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.status = *status;
                     s.ended_ms = if status.is_live() {
@@ -1753,6 +1873,7 @@ impl State {
                 self.auth_statuses.insert(auth.agent.clone(), auth.clone());
             }
             Event::SessionLimited { session, detail } => {
+                self.flush_all_pending_prompts(session);
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.status = SessionStatus::Failed;
                     s.active_tools.clear();
@@ -1762,6 +1883,7 @@ impl State {
                 }
             }
             Event::SessionRemoved { session } => {
+                self.flush_all_pending_prompts(session);
                 self.archive_session(session);
             }
             Event::ArchivePruned { sessions } => {
@@ -1801,6 +1923,8 @@ impl State {
                 }
             }
             Event::SessionCleared { session } => {
+                // A new conversation: prompts the old one never took go away with its transcript.
+                self.pending_prompts.remove(session);
                 self.remove_session_questions(session);
                 self.pending_permissions
                     .retain(|_, p| p.session != *session);
@@ -1847,41 +1971,27 @@ impl State {
                 session,
                 text,
                 from,
+                pending,
             } => {
-                if let Some(s) = self.sessions.get_mut(session) {
-                    s.active_tools.retain(|t| !t.launched);
+                if *pending {
+                    self.pending_prompts
+                        .entry(session.clone())
+                        .or_default()
+                        .push(PendingPrompt {
+                            text: text.clone(),
+                            from: from.clone(),
+                        });
+                } else {
+                    self.push_user_prompt(session, text, from.as_deref());
                 }
-                // Prefix first line: `❯ ` for user, `» [source] ` for other sources (agent shown by label);
-                // indent subsequent lines of multi-line prompts.
-                let is_command = self
-                    .sessions
+            }
+            Event::PromptDelivered { session, text } => {
+                let upto = self
+                    .pending_prompts
                     .get(session)
-                    .is_some_and(|s| is_reported_command(text, &s.slash_commands));
-                let head = match from {
-                    None if is_command => COMMAND_PROMPT_MARK.to_string(),
-                    None => USER_PROMPT_MARK.to_string(),
-                    Some(f) => {
-                        let name = self
-                            .sessions
-                            .get(f)
-                            .map(|s| s.label.clone())
-                            .unwrap_or_else(|| f.clone());
-                        format!("{OTHER_PROMPT_MARK}[{name}] ")
-                    }
-                };
-                let buf = self.transcripts.entry(session.clone()).or_default();
-                let text = text.trim_end_matches('\n');
-                if !text.is_empty() {
-                    for (i, line) in text.split('\n').enumerate() {
-                        if i == 0 {
-                            buf.push_back(format!("{head}{line}"));
-                        } else {
-                            buf.push_back(format!("  {line}"));
-                        }
-                    }
-                }
-                while buf.len() > TRANSCRIPT_CAP {
-                    buf.pop_front();
+                    .and_then(|list| list.iter().position(|p| p.matches(text)));
+                if let Some(n) = upto {
+                    self.flush_pending_prompts(session, n.saturating_add(1));
                 }
             }
             Event::Output { session, text } => {
@@ -2024,6 +2134,7 @@ impl State {
                 }
             }
             Event::SessionExited { session, .. } => {
+                self.flush_all_pending_prompts(session);
                 self.remove_session_questions(session);
                 if let Some(s) = self.sessions.get_mut(session) {
                     if s.status.is_live() {
@@ -3399,6 +3510,193 @@ pub(crate) mod tests {
         Record { seq, ts: 0, event }
     }
 
+    fn prompt(text: &str, pending: bool) -> Event {
+        Event::UserPrompt {
+            session: "s1".into(),
+            text: text.into(),
+            from: None,
+            pending,
+        }
+    }
+
+    fn output(text: &str) -> Event {
+        Event::Output {
+            session: "s1".into(),
+            text: text.into(),
+        }
+    }
+
+    fn status(status: SessionStatus) -> Event {
+        Event::SessionStatus {
+            session: "s1".into(),
+            status,
+        }
+    }
+
+    fn delivered(text: &str) -> Event {
+        Event::PromptDelivered {
+            session: "s1".into(),
+            text: text.into(),
+        }
+    }
+
+    /// A busy session `s1` with one idle-sent prompt in its transcript.
+    fn busy_session() -> State {
+        let mut st = State::new();
+        for (i, ev) in [
+            Event::SessionStarted {
+                session: crate::tests::sample_session("s1"),
+            },
+            prompt("first", false),
+            status(SessionStatus::Busy),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            st.apply(&rec(i as u64 + 1, ev));
+        }
+        st
+    }
+
+    fn transcript(st: &State) -> Vec<String> {
+        st.transcripts["s1"].iter().cloned().collect()
+    }
+
+    fn pending_texts(st: &State) -> Vec<String> {
+        st.pending_prompts
+            .get("s1")
+            .into_iter()
+            .flatten()
+            .map(|p| p.text.clone())
+            .collect()
+    }
+
+    #[test]
+    fn idle_prompt_goes_straight_to_the_transcript() {
+        let st = busy_session();
+        assert_eq!(transcript(&st), ["❯ first"]);
+        assert!(st.pending_prompts.is_empty());
+    }
+
+    #[test]
+    fn busy_prompt_waits_until_the_agent_echoes_it() {
+        let mut st = busy_session();
+        st.apply(&rec(10, prompt("second", true)));
+        st.apply(&rec(11, prompt("third\nmore", true)));
+        assert_eq!(transcript(&st), ["❯ first"], "pending prompts stay out");
+        assert_eq!(
+            st.pending_prompt_lines("s1"),
+            ["❯ second", "❯ third", "  more"]
+        );
+        st.apply(&rec(12, output("tool output")));
+        // An echo that matches no pending prompt changes nothing.
+        st.apply(&rec(13, delivered("first")));
+        assert_eq!(pending_texts(&st), ["second", "third\nmore"]);
+        // The agent took `second`: it lands after the output it read it behind.
+        st.apply(&rec(14, delivered("second")));
+        assert_eq!(transcript(&st), ["❯ first", "tool output", "❯ second"]);
+        assert_eq!(pending_texts(&st), ["third\nmore"]);
+        // Echoes may wrap the text (attachments, instructions): the first line is enough.
+        st.apply(&rec(15, delivered("[context]\nthird\nmore\n<file>")));
+        assert_eq!(
+            transcript(&st),
+            ["❯ first", "tool output", "❯ second", "❯ third", "  more"]
+        );
+        assert!(st.pending_prompts.is_empty());
+    }
+
+    #[test]
+    fn a_later_echo_flushes_the_earlier_pending_prompts_in_order() {
+        let mut st = busy_session();
+        st.apply(&rec(10, prompt("a", true)));
+        st.apply(&rec(11, prompt("b", true)));
+        st.apply(&rec(12, delivered("b")));
+        assert_eq!(transcript(&st), ["❯ first", "❯ a", "❯ b"]);
+    }
+
+    #[test]
+    fn turn_end_or_stop_flushes_pending_prompts() {
+        for end in [
+            status(SessionStatus::Idle),
+            status(SessionStatus::Failed),
+            status(SessionStatus::Sleeping),
+            Event::SessionExited {
+                session: "s1".into(),
+                code: Some(1),
+            },
+            Event::SessionLimited {
+                session: "s1".into(),
+                detail: "limit".into(),
+            },
+        ] {
+            let mut st = busy_session();
+            st.apply(&rec(10, prompt("second", true)));
+            // Waiting for an approval is still the same turn.
+            st.apply(&rec(11, status(SessionStatus::WaitingApproval)));
+            assert_eq!(pending_texts(&st), ["second"]);
+            st.apply(&rec(12, end.clone()));
+            assert_eq!(transcript(&st), ["❯ first", "❯ second"], "{end:?}");
+            assert!(st.pending_prompts.is_empty(), "{end:?}");
+        }
+    }
+
+    #[test]
+    fn removed_session_keeps_its_pending_prompt_and_clear_drops_it() {
+        let mut st = busy_session();
+        st.sessions.get_mut("s1").unwrap().native_id = Some("n1".into());
+        st.apply(&rec(10, prompt("second", true)));
+        st.apply(&rec(
+            11,
+            Event::SessionRemoved {
+                session: "s1".into(),
+            },
+        ));
+        assert_eq!(transcript(&st), ["❯ first", "❯ second"]);
+        assert!(st.pending_prompts.is_empty());
+
+        let mut st = busy_session();
+        st.apply(&rec(10, prompt("second", true)));
+        st.apply(&rec(
+            11,
+            Event::SessionCleared {
+                session: "s1".into(),
+            },
+        ));
+        assert!(st.pending_prompts.is_empty());
+        assert!(!st.transcripts.contains_key("s1"));
+    }
+
+    #[test]
+    fn pending_prompts_survive_a_snapshot_and_old_logs_read_as_sent() {
+        let mut st = busy_session();
+        st.apply(&rec(10, prompt("second", true)));
+        let snap: State = serde_json::from_str(&serde_json::to_string(&st).unwrap()).unwrap();
+        assert_eq!(pending_texts(&snap), ["second"]);
+        let mut resumed = snap;
+        resumed.apply(&rec(11, delivered("second")));
+        assert_eq!(transcript(&resumed), ["❯ first", "❯ second"]);
+
+        // Replaying the same events from scratch gives the same state.
+        let mut replay = busy_session();
+        replay.apply(&rec(10, prompt("second", true)));
+        replay.apply(&rec(11, delivered("second")));
+        assert_eq!(transcript(&replay), transcript(&resumed));
+
+        // Lines written before the field existed are not pending; `false` is not written.
+        let old: Event =
+            serde_json::from_str(r#"{"kind":"user_prompt","session":"s1","text":"hi"}"#).unwrap();
+        assert!(matches!(old, Event::UserPrompt { pending: false, .. }));
+        let json = serde_json::to_string(&prompt("hi", false)).unwrap();
+        assert!(!json.contains("pending"), "{json}");
+        let json = serde_json::to_string(&prompt("hi", true)).unwrap();
+        assert!(json.contains(r#""pending":true"#), "{json}");
+        // A state written before the field existed has no pending prompts.
+        let mut v = serde_json::to_value(State::new()).unwrap();
+        v.as_object_mut().unwrap().remove("pending_prompts");
+        let old_state: State = serde_json::from_value(v).unwrap();
+        assert!(old_state.pending_prompts.is_empty());
+    }
+
     pub(crate) fn sample_session(id: &str) -> Session {
         Session {
             remote_parent: None,
@@ -4091,6 +4389,7 @@ pub(crate) mod tests {
                 session: "w".into(),
                 text: "do it".into(),
                 from: Some("ghost".into()),
+                pending: false,
             },
         ));
         st.apply(&rec(
@@ -4099,6 +4398,7 @@ pub(crate) mod tests {
                 session: "w".into(),
                 text: "提醒\n第二行".into(),
                 from: Some(PROMPT_FROM_ERTANGLE.into()),
+                pending: false,
             },
         ));
         st.apply(&rec(
@@ -4107,6 +4407,7 @@ pub(crate) mod tests {
                 session: "w".into(),
                 text: "mine".into(),
                 from: None,
+                pending: false,
             },
         ));
         let t: Vec<&str> = st.transcripts["w"].iter().map(String::as_str).collect();
@@ -4258,6 +4559,7 @@ pub(crate) mod tests {
                 session: "s1".into(),
                 text: "next".into(),
                 from: None,
+                pending: false,
             },
         ] {
             let mut st = launched_subagent_state();
@@ -4445,6 +4747,7 @@ pub(crate) mod tests {
                 session: "root".into(),
                 text: "API key: sk-1234567890abcdefghijklmnop".into(),
                 from: None,
+                pending: false,
             },
         ));
         st.apply(&rec(
@@ -4914,6 +5217,7 @@ mod attachment_tests {
                 session: "ses_arch".into(),
                 text: "請幫我檢查這份報表".into(),
                 from: None,
+                pending: false,
             },
         });
         st.apply(&Record {

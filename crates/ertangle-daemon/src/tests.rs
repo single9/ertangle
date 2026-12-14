@@ -6140,7 +6140,7 @@ fn exec_runs_in_session_cwd_and_records_transcript() {
     let recs: Vec<ertangle_core::Record> = lock(&shared.inner).backlog.iter().cloned().collect();
     assert!(recs.iter().any(|r| matches!(
         &r.event,
-        Event::UserPrompt { session, text, from: None }
+        Event::UserPrompt { session, text, from: None, pending: false }
             if session == "ses_exec" && text == "! pwd; cat marker.txt"
     )));
     assert!(recs.iter().any(|r| matches!(
@@ -14386,3 +14386,79 @@ fn dropping_a_peer_closes_the_link_it_dialed_to_us() {
 }
 
 mod workflow;
+
+#[test]
+fn prompt_sent_while_busy_is_pending_until_the_agent_echoes_it() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    let idle = MockCtl::default();
+    let busy = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_idle",
+        "idle",
+        SessionStatus::Idle,
+        idle.as_ctl(),
+        &dir,
+    );
+    add_session(
+        &shared,
+        "ses_busy",
+        "busy",
+        SessionStatus::Busy,
+        busy.as_ctl(),
+        &dir,
+    );
+
+    crate::handlers::session::send_prompt(&shared, "ses_idle", "hello", &[], None).unwrap();
+    crate::handlers::session::send_prompt(&shared, "ses_busy", "steer this", &[], None).unwrap();
+    // Enter still hands the text to the agent at once, busy or not.
+    assert_eq!(idle.inputs(), ["hello"]);
+    assert_eq!(busy.inputs(), ["steer this"]);
+    let pending_of = |sid: &str| {
+        lock(&shared.inner)
+            .backlog
+            .iter()
+            .find_map(|r| match &r.event {
+                Event::UserPrompt {
+                    session, pending, ..
+                } if session == sid => Some(*pending),
+                _ => None,
+            })
+    };
+    assert_eq!(pending_of("ses_idle"), Some(false));
+    assert_eq!(pending_of("ses_busy"), Some(true));
+    {
+        let inner = lock(&shared.inner);
+        assert!(inner.state.pending_prompts.contains_key("ses_busy"));
+        assert!(!inner.state.transcripts.contains_key("ses_busy"));
+    }
+
+    let delivered_count = || {
+        lock(&shared.inner)
+            .backlog
+            .iter()
+            .filter(|r| matches!(r.event, Event::PromptDelivered { .. }))
+            .count()
+    };
+    // Echoes of prompts that are not pending (idle sends, unknown text) are not logged.
+    shared.ingest(
+        &"ses_idle".to_string(),
+        AgentEvent::PromptTaken("hello".into()),
+    );
+    shared.ingest(
+        &"ses_busy".to_string(),
+        AgentEvent::PromptTaken("other".into()),
+    );
+    assert_eq!(delivered_count(), 0);
+    // The agent took the busy prompt: logged once and moved into the transcript.
+    shared.ingest(
+        &"ses_busy".to_string(),
+        AgentEvent::PromptTaken("steer this".into()),
+    );
+    assert_eq!(delivered_count(), 1);
+    let inner = lock(&shared.inner);
+    assert!(inner.state.pending_prompts.is_empty());
+    let lines: Vec<&String> = inner.state.transcripts["ses_busy"].iter().collect();
+    assert_eq!(lines, ["❯ steer this"]);
+}

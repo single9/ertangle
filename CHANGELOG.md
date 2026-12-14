@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🚀 Features
 
+- *(tui)* A prompt sent with Enter while the agent is busy shows dimmed with `[等待送達]` until the agent takes it, then becomes a normal prompt line where the agent read it. Claude (`--replay-user-messages`) and Codex (`userMessage` items) report when they take it; other agents count as taking it when the turn ends. The Web UI shows it the same way (T201)
 - *(web)* `:` and `/` split the Web command palette like the TUI's command lines: `:` lists and runs the Web version's own commands (`:merge`, `:diff`, `:exec`…), `/` only the selected agent's slash commands, titled with the agent and sent to it even when a built-in shares the name; `//name` still forwards. `/name` that only exists as a built-in and `:name` that only the agent has send nothing and point to the other prefix. Two buttons above the input open either side on a phone (T200)
 - *(tui)* Queued prompts appear dimmed at the end of the transcript (and in Grid panes) with a pending tag until delivered
 
@@ -21,6 +22,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Bug Fixes
 
+- *(adapter)* ACP sessions no longer lose a prompt sent while a turn runs: agents such as OpenCode reject a second `session/prompt` ("Session already has an active ACP prompt"), so prompts now wait in the adapter and go out when the turn ends (T201)
 - *(tui)* A review comment names the line by its number in the file (as the Diff gutter shows it), not by its row in the diff, so the agent is pointed at the right line
 - *(tui)* The selected line of the Diff view is tinted instead of drawn in reverse video, which turned its line-number columns into red and green blocks
 - *(tui)* Flow follows the project scope for tasks: "blocked by" edges and the task counts in its summary showed tasks of other projects. With several hosts, the Tasks view, the `Bus / Tasks` pane, the header task count and the Bus now follow a project switched from the strip instead of the home project

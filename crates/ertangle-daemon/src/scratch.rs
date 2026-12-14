@@ -124,6 +124,7 @@ pub(crate) fn create_scratch_dir(dir: &Path, attachments: &[Attachment]) -> io::
 pub(crate) fn is_scratch_content(state: &State, event: &Event) -> bool {
     let session = match event {
         Event::UserPrompt { session, .. }
+        | Event::PromptDelivered { session, .. }
         | Event::Output { session, .. }
         | Event::OutputAppend { session, .. }
         | Event::ToolCall { session, .. }
@@ -151,6 +152,7 @@ pub(crate) fn loggable(state: &State) -> State {
         state.transcripts.remove(sid);
         state.checkpoints.remove(sid);
         state.queues.remove(sid);
+        state.pending_prompts.remove(sid);
         state.pending_permissions.retain(|_, p| &p.session != sid);
         state.pending_questions.retain(|_, q| &q.session != sid);
     }

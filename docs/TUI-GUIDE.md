@@ -209,6 +209,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `Option` / `Cmd` editing shortcuts | Supports macOS / readline cursor & delete shortcuts (`Option+Left/Right`, `Option+Backspace` / `Ctrl-W`, `Option+Delete`, `Cmd+Left/Right/Backspace`, `Ctrl-K`) |
 | Stopped-session send prompt | Confirms before sending a prompt to an exited, failed, or sleeping session, automatically resuming/waking it (preserving draft on cancel) |
 | `Alt-Enter` | **Queue prompt**: If session is busy, queues in daemon to send automatically when idle; pending prompts appear dimmed at the end of the transcript until delivered |
+| `Enter` while the agent is busy | Sends the prompt to the agent at once; it shows dimmed and marked `[pending]` until the agent takes it (Claude and Codex between steps, other agents when the turn ends), then becomes a normal prompt line where the agent read it |
 | `↑` / `↓` | Cycle command and prompt input history (persisted across restarts) |
 
 ### Spawn Mode Shortcuts (Creating Sessions)

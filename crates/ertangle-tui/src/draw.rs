@@ -3342,22 +3342,52 @@ pub(crate) fn update_transcript_cache(
     app.rebuild_pending = false;
 }
 
-/// Build dimmed, wrapped lines for prompts waiting in the daemon queue for `id`.
-/// Kept outside `MdCache` so queue changes render on the next frame and search /
+/// Build dimmed, wrapped lines for prompts not yet in the transcript of `id`: first those sent
+/// while the agent was busy and not taken yet (`等待送達`), then those waiting in the daemon queue
+/// (`排隊中`). Kept outside `MdCache` so changes render on the next frame and search /
 /// selection indices over delivered transcript lines remain unchanged.
 pub(crate) fn queued_prompt_lines(app: &App, id: &SessionId, width: usize) -> Vec<Line<'static>> {
-    let Some(items) = app.state.queues.get(id) else {
-        return Vec::new();
-    };
-    if items.is_empty() {
-        return Vec::new();
-    }
+    let pending = app
+        .state
+        .pending_prompts
+        .get(id)
+        .into_iter()
+        .flatten()
+        .map(|p| {
+            let head = match p.from.as_deref() {
+                None => ertangle_core::USER_PROMPT_MARK.to_string(),
+                Some(f) => {
+                    let name = app.state.sessions.get(f).map_or(f, |s| s.label.as_str());
+                    format!("{}[{name}] ", ertangle_core::OTHER_PROMPT_MARK)
+                }
+            };
+            (head, p.text.as_str())
+        });
+    let queued = app
+        .state
+        .queues
+        .get(id)
+        .into_iter()
+        .flatten()
+        .map(|item| (ertangle_core::USER_PROMPT_MARK.to_string(), item.as_str()));
+    let mut out = dim_prompt_rows(app, pending, &tr!("等待送達"), width);
+    out.extend(dim_prompt_rows(app, queued, &tr!("排隊中"), width));
+    out
+}
+
+/// One dimmed row per prompt (`head`, first line, `…` when it has more, `[tag]`), wrapped to `width`.
+fn dim_prompt_rows<'a>(
+    app: &App,
+    items: impl Iterator<Item = (String, &'a str)>,
+    tag: &str,
+    width: usize,
+) -> Vec<Line<'static>> {
     let dim = Style::default()
         .fg(app.theme.muted)
         .add_modifier(Modifier::DIM);
-    let tag = format!(" [{}]", tr!("排隊中"));
-    let mut out = Vec::with_capacity(items.len());
-    for item in items {
+    let tag = format!(" [{tag}]");
+    let mut out = Vec::new();
+    for (head, item) in items {
         let mut lines = item.split('\n');
         let first = lines.next().unwrap_or("").trim_end_matches('\r');
         let multiline = lines.next().is_some();
@@ -3368,7 +3398,7 @@ pub(crate) fn queued_prompt_lines(app: &App, id: &SessionId, width: usize) -> Ve
             sanitized.into_owned()
         };
         let line = Line::from(vec![
-            Span::styled(ertangle_core::USER_PROMPT_MARK.to_string(), dim),
+            Span::styled(head, dim),
             Span::styled(preview, dim),
             Span::styled(tag.clone(), dim),
         ]);

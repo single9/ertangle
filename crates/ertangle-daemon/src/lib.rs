@@ -1036,6 +1036,21 @@ impl Shared {
                 session: sid.clone(),
                 code,
             },
+            // Agents echo every message they take; only one that ends a pending prompt is logged.
+            AgentEvent::PromptTaken(text) => {
+                let ends_pending = lock(&self.inner)
+                    .state
+                    .pending_prompts
+                    .get(sid)
+                    .is_some_and(|list| list.iter().any(|p| p.matches(&text)));
+                if !ends_pending {
+                    return;
+                }
+                Event::PromptDelivered {
+                    session: sid.clone(),
+                    text,
+                }
+            }
         };
         let exited = matches!(event, Event::SessionExited { .. });
         let is_cost = matches!(event, Event::Cost { .. });

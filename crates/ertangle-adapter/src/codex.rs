@@ -451,6 +451,8 @@ impl Conn {
 
     fn on_item_completed(&self, item: &Value) {
         match item["type"].as_str().unwrap_or("") {
+            // Input recorded in the thread, also when it steers a running turn: the agent took it.
+            "userMessage" => self.emit(AgentEvent::PromptTaken(user_message_text(item))),
             "commandExecution" => {
                 self.flush_stream();
                 self.emit(AgentEvent::ToolCall {
@@ -1057,6 +1059,20 @@ pub(crate) fn parse_rate_limits(snap: &Value) -> Option<ertangle_core::Quota> {
 
 /// `thread/start` parameters: cwd, approvalPolicy, plus optional model and sandbox (official doc examples:
 /// `"model"`, `"sandbox": "workspace-write"`; `read_only` maps to `read-only`).
+/// Text inputs of a `userMessage` thread item, one per line (images have none).
+fn user_message_text(item: &Value) -> String {
+    item["content"]
+        .as_array()
+        .map(|parts| {
+            parts
+                .iter()
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
 /// Codex `turn/start` input: text (including inlined text files) plus data URL images.
 fn turn_input(text: &str, atts: &[ertangle_core::Attachment]) -> Value {
     let mut items =
@@ -1147,6 +1163,16 @@ mod tests {
     fn auto_approve_override_targets_mcp_server_with_valid_mode() {
         assert!(AUTO_APPROVE_ERTANGLE_MCP.starts_with("mcp_servers.ertangle."));
         assert!(AUTO_APPROVE_ERTANGLE_MCP.ends_with("=\"approve\""));
+    }
+
+    #[test]
+    fn user_message_item_text_is_what_the_agent_took() {
+        // As recorded by codex 0.170 when `turn/start` steers a running turn.
+        let item = json!({"type":"userMessage","id":"u1","clientId":"c2","content":[
+            {"type":"text","text":"SECOND: reply banana","text_elements":[]},
+            {"type":"image","url":"data:image/png;base64,QUJD"}]});
+        assert_eq!(user_message_text(&item), "SECOND: reply banana");
+        assert_eq!(user_message_text(&json!({"type":"userMessage"})), "");
     }
 
     #[test]

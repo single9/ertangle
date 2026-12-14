@@ -215,6 +215,7 @@ fn user_prompt_is_echoed_in_transcript() {
             session: "ses_test".into(),
             text: "fix the tests\nsecond line 中文".into(),
             from: None,
+            pending: false,
         },
     });
 
@@ -3109,6 +3110,7 @@ fn native_commands_read_as_commands_with_their_output() {
         session: "ses_test".into(),
         text: text.into(),
         from: None,
+        pending: false,
     };
     // Echoed before the agent reported its commands: re-marked once it does.
     apply(&mut app, prompt("/context"));
@@ -8825,6 +8827,7 @@ fn resuming_ended_session_keeps_selection_and_shows_user_prompt() {
                     session: "ses_end_1".into(),
                     text: "resumed prompt text".into(),
                     from: None,
+                    pending: false,
                 },
             }),
         },
@@ -12379,6 +12382,7 @@ fn pending_select_resolves_from_non_active_host_and_switches_active_host() {
                     session: "ses_new_local".into(),
                     text: "hello from local spawn".into(),
                     from: None,
+                    pending: false,
                 },
             }),
         },
@@ -12658,6 +12662,7 @@ fn pending_spawn_focuses_new_session_and_switches_active_host() {
                     session: "ses_new_local".into(),
                     text: "hello from local spawn".into(),
                     from: None,
+                    pending: false,
                 },
             }),
         },
@@ -12767,6 +12772,7 @@ fn pending_spawn_incremental_render_updates_transcript_on_same_terminal() {
             session: "ses_remote_1".into(),
             text: "remote transcript line".into(),
             from: None,
+            pending: false,
         },
     });
 
@@ -12818,6 +12824,7 @@ fn pending_spawn_incremental_render_updates_transcript_on_same_terminal() {
                     session: "ses_new_local".into(),
                     text: "local incremental prompt".into(),
                     from: None,
+                    pending: false,
                 },
             }),
         },
@@ -14246,4 +14253,90 @@ fn queued_prompts_follow_mode_and_selection() {
     // Dragging selection past the transcript into queued lines ignores queued lines.
     app.selection = Some(((39, 0), (41, 5)));
     assert_eq!(crate::mouse::selection_text(&app), "transcript line 39");
+}
+
+#[test]
+fn pending_prompt_is_dim_until_the_agent_takes_it() {
+    let mut app = sample_app(&["❯ first prompt", "agent reply"]);
+    let apply = |app: &mut App, seq, event| {
+        app.state
+            .apply(&ertangle_core::Record { seq, ts: 1, event });
+    };
+    apply(
+        &mut app,
+        10,
+        ertangle_core::Event::SessionStatus {
+            session: "ses_test".into(),
+            status: SessionStatus::Busy,
+        },
+    );
+    apply(
+        &mut app,
+        11,
+        ertangle_core::Event::UserPrompt {
+            session: "ses_test".into(),
+            text: "steer this".into(),
+            from: None,
+            pending: true,
+        },
+    );
+    app.state
+        .queues
+        .insert("ses_test".into(), vec!["queued later".into()]);
+    let (term, _) = render_size(&mut app, 120, 24);
+    let area = app.transcript_area;
+    let find = |term: &ratatui::Terminal<TestBackend>, needle: &str| {
+        (area.y + 1..area.y + area.height).find(|&y| row_text(term, y).contains(needle))
+    };
+    let reply_y = find(&term, "agent reply").expect("reply row");
+    let pending_y = find(&term, "❯ steer this").expect("pending row");
+    let queued_y = find(&term, "❯ queued later").expect("queued row");
+    assert!(
+        reply_y < pending_y && pending_y < queued_y,
+        "pending before queued"
+    );
+    let pending_row = row_text(&term, pending_y);
+    assert!(
+        pending_row.replace(' ', "").contains("[等待送達]"),
+        "{pending_row}"
+    );
+    let buf = term.backend().buffer();
+    let mark_x = (area.x..area.x + area.width)
+        .find(|&x| buf[(x, pending_y)].symbol() == "❯")
+        .expect("prompt mark cell");
+    assert!(buf[(mark_x, pending_y)].modifier.contains(Modifier::DIM));
+    // Not part of the transcript: search does not find it.
+    assert!(!app.state.transcripts["ses_test"]
+        .iter()
+        .any(|l| l.contains("steer this")));
+
+    // The agent took it after a tool ran: a normal prompt line after the tool output.
+    apply(
+        &mut app,
+        12,
+        ertangle_core::Event::Output {
+            session: "ses_test".into(),
+            text: "tool output\n".into(),
+        },
+    );
+    apply(
+        &mut app,
+        13,
+        ertangle_core::Event::PromptDelivered {
+            session: "ses_test".into(),
+            text: "steer this".into(),
+        },
+    );
+    app.md_cache = None;
+    let (term, _) = render_size(&mut app, 120, 24);
+    let text = buffer_text(&term).replace(' ', "");
+    assert!(!text.contains("[等待送達]"), "{text}");
+    let tool_y = find(&term, "tool output").expect("tool output row");
+    let line_y = find(&term, "steer this").expect("delivered prompt row");
+    assert!(tool_y < line_y);
+    let buf = term.backend().buffer();
+    let mark_x = (area.x..area.x + area.width)
+        .find(|&x| buf[(x, line_y)].symbol() == "❯")
+        .expect("prompt mark cell");
+    assert!(!buf[(mark_x, line_y)].modifier.contains(Modifier::DIM));
 }

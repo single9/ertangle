@@ -168,7 +168,8 @@ enum Event {
     SessionStatus { session, status },
     SessionLabel { session, label },
     SessionNote { session, note },
-    UserPrompt { session, text },
+    UserPrompt { session, text, from, pending }, // pending: 送出時 agent 忙碌，先進 State.pending_prompts
+    PromptDelivered { session, text },         // agent 讀取了 pending prompt (Claude 回放、Codex userMessage)
     Output { session, text },                  // 串流輸出
     ToolCall { session, name, input, ok, output },
     PermissionRequested { request },
@@ -182,6 +183,8 @@ enum Event {
 }
 ```
 所有狀態都是 fold(Event) 的結果 (`State`) → TUI 重連時能重建畫面。
+
+`pending` 的 `UserPrompt` 不寫入逐字稿，而是放進 `State.pending_prompts`；收到內容相符的 `PromptDelivered` (agent 的回顯包含該 prompt 的第一行) 時，連同更早的 pending prompt 依序移入逐字稿；Session 狀態離開 `Busy` / `WaitingApproval`、結束、額度用完或被移除時全部移入，`SessionCleared` 則直接丟棄。只有能結束某個 pending prompt 的回顯才會寫成 `PromptDelivered`。各 adapter 的訊號：Claude 加 `--replay-user-messages`，以 `isReplay` 的 user 訊息回顯；Codex 以 `userMessage` thread item 回顯 (turn 進行中的 `turn/start` 會併入同一輪)；ACP 同一時間只送一個 `session/prompt`，其餘在 adapter 內排隊，這一輪結束時才送出，因此以狀態轉為 `Idle` 作為訊號；PTY 不產生 `UserPrompt`。
 
 ### 4.4 Adapter 與 `AgentControl` (現況：同步、std thread)
 `crates/ertangle-adapter/src/lib.rs` 以**同步 trait** 實作，沒有 async runtime：

@@ -412,6 +412,8 @@
       from { opacity: 0; transform: translateY(4px); }
       to { opacity: 1; transform: translateY(0); }
     }
+    .turn-pending { opacity: 0.5; }
+    .pending-tag { color: var(--text-dim); font-size: 11px; margin-left: 6px; }
     .turn-user {
       align-items: flex-end;
       gap: 6px;
@@ -3004,6 +3006,7 @@
         if (!state.archived_sessions) state.archived_sessions = {};
         if (!state.transcripts) state.transcripts = {};
         if (!state.queues) state.queues = {};
+        if (!state.pending_prompts) state.pending_prompts = {};
         if (!state.messages) state.messages = [];
         if (pendingProjectParam && Object.keys(state.sessions).length) {
           projectScope = resolveProjectParam(pendingProjectParam);
@@ -3045,6 +3048,53 @@
 
     function delOwn(map, key) {
       if (map && isSafeKey(key)) delete map[key];
+    }
+
+    // Same as core: first line `❯ ` / `⌘ ` / `» [source] `, later lines indented by two spaces.
+    function pushPromptLines(sessionId, text, from) {
+      const target = getOwn(state.sessions, sessionId);
+      if (target) target.active_tools = (target.active_tools || []).filter(t => !t.launched);
+      const buf = getOrCreateTranscript(sessionId);
+      if (!buf) return;
+      const parts = String(text).split("\n");
+      if (parts[parts.length - 1] === "") parts.pop();
+      const first = String(parts[0] || "");
+      const isCommand = first.startsWith("/") &&
+        ((target && target.slash_commands) || []).includes(first.slice(1).split(/\s/)[0]);
+      let head = isCommand ? "⌘ " : "❯ ";
+      if (from) {
+        const src = getOwn(state.sessions, from);
+        head = `» [${src ? src.label : from}] `;
+      }
+      parts.forEach((l, i) => buf.push(i === 0 ? `${head}${l}` : `  ${l}`));
+    }
+
+    // Same rule as core `PendingPrompt::matches`: the agent's echo contains the prompt's first line.
+    function pendingMatches(p, delivered) {
+      const key = String(p.text || "").split("\n").map(l => l.trim()).find(l => l) || "";
+      return key !== "" && String(delivered || "").includes(key);
+    }
+
+    // Moves the oldest `n` pending prompts of a session into its transcript, in order.
+    function flushPendingPrompts(sessionId, n) {
+      const list = state.pending_prompts && getOwn(state.pending_prompts, sessionId);
+      if (!list || !list.length) return;
+      const taken = list.splice(0, Math.min(n, list.length));
+      if (!list.length) delOwn(state.pending_prompts, sessionId);
+      taken.forEach(p => pushPromptLines(sessionId, p.text, p.from));
+    }
+
+    function pendingPromptRows(sessionId) {
+      const list = (state.pending_prompts && getOwn(state.pending_prompts, sessionId)) || [];
+      return list.map(p => ({
+        className: "chat-turn turn-user turn-pending",
+        html: `
+            <div class="turn-header">
+              <span class="user-tag">${p.from ? escapeHtml((getOwn(state.sessions, p.from) || {}).label || p.from) : "你"}</span><span class="pending-tag">等待送達</span>
+            </div>
+            <div class="turn-bubble bubble-user">${renderUserContent(String(p.text))}</div>
+          `
+      }));
     }
 
     function getOrCreateTranscript(sessionId) {
@@ -3135,6 +3185,7 @@
           }
           if (event.status !== "busy" && event.status !== "waiting_approval") x.active_tools = [];
         }
+        if (event.status !== "busy" && event.status !== "waiting_approval") flushPendingPrompts(event.session, Infinity);
       } else if (kind === "session_bg_procs") {
         const x = getOwn(state.sessions, event.session);
         if (x) x.bg_procs = event.procs || [];
@@ -3145,6 +3196,7 @@
           x.context = { used: event.used === 0 ? (old.used || 0) : event.used, window: event.window != null ? event.window : old.window };
         }
       } else if (kind === "session_limited") {
+        flushPendingPrompts(event.session, Infinity);
         const x = getOwn(state.sessions, event.session);
         if (x) {
           x.status = "failed";
@@ -3153,6 +3205,7 @@
           x.ended_ms = x.ended_ms || record.ts || Date.now();
         }
       } else if (kind === "session_exited") {
+        flushPendingPrompts(event.session, Infinity);
         const x = getOwn(state.sessions, event.session);
         if (x) {
           if (isLive(x)) x.status = "exited";
@@ -3193,7 +3246,10 @@
       } else if (kind === "session_note") {
         const x = getOwn(state.sessions, event.session);
         if (x) x.status_note = event.note;
+      } else if (kind === "session_cleared") {
+        if (state.pending_prompts) delOwn(state.pending_prompts, event.session);
       } else if (kind === "session_removed") {
+        flushPendingPrompts(event.session, Infinity);
         const removed = getOwn(state.sessions, event.session);
         if (removed && removed.native_id) {
           if (!state.archived_sessions) state.archived_sessions = {};
@@ -3241,23 +3297,20 @@
         const x = getOwn(state.sessions, event.session);
         if (x) x.cost = event.cost;
       } else if (kind === "user_prompt") {
-        const target = getOwn(state.sessions, event.session);
-        if (target) target.active_tools = (target.active_tools || []).filter(t => !t.launched);
-        const buf = getOrCreateTranscript(event.session);
-        if (!buf) return;
-        // 與 core/TUI 一致：第一行 `❯ `，後續行兩個空格縮排，讓分組邏輯可正確辨識多行 prompt。
-        const parts = String(event.text).split("\n");
-        if (parts[parts.length - 1] === "") parts.pop();
-        // 非使用者 (其他 agent 或 ertangle) 送的 prompt 以 `» [來源] ` 標示，與 core 的 fold 一致。
-        const first = String(parts[0] || "");
-        const isCommand = first.startsWith("/") &&
-          ((target && target.slash_commands) || []).includes(first.slice(1).split(/\s/)[0]);
-        let head = isCommand ? "⌘ " : "❯ ";
-        if (event.from) {
-          const src = getOwn(state.sessions, event.from);
-          head = `» [${src ? src.label : event.from}] `;
+        // Sent while the agent was busy: shown dimmed until the agent takes it (same as core's pending_prompts).
+        if (event.pending) {
+          if (!state.pending_prompts) state.pending_prompts = {};
+          const list = getOwn(state.pending_prompts, event.session) || [];
+          list.push({ text: event.text, from: event.from || null });
+          setOwn(state.pending_prompts, event.session, list);
+        } else {
+          pushPromptLines(event.session, event.text, event.from);
         }
-        parts.forEach((l, i) => buf.push(i === 0 ? `${head}${l}` : `  ${l}`));
+        if (event.session === activeSession) renderCurrentChatTranscript();
+      } else if (kind === "prompt_delivered") {
+        const list = (state.pending_prompts && getOwn(state.pending_prompts, event.session)) || [];
+        const n = list.findIndex(p => pendingMatches(p, event.text));
+        if (n >= 0) flushPendingPrompts(event.session, n + 1);
         if (event.session === activeSession) renderCurrentChatTranscript();
       } else if (kind === "output") {
         const buf = getOrCreateTranscript(event.session);
@@ -3500,6 +3553,7 @@
       const lines = state.transcripts[activeSession] || [];
       if (lines.length === 0) {
         const emptyRows = [{ className: "chat-empty", html: `<div style="text-align:center; color:var(--text-dim); margin-top:30px;">尚無對話紀錄，請在下方輸入 Prompt 開始互動</div>` }];
+        emptyRows.push(...pendingPromptRows(activeSession));
         if (showThinkingLive) emptyRows.push(thinkingLiveRow());
         reconcileChatRows(box, emptyRows);
         return;
@@ -3574,6 +3628,7 @@
           rows.push({ className: "chat-turn turn-system", html: `<span class="system-pill">${escapeHtml(turn.text)}</span>` });
         }
       });
+      rows.push(...pendingPromptRows(activeSession));
       if (showThinkingLive) rows.push(thinkingLiveRow());
       reconcileChatRows(box, rows);
 

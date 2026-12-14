@@ -894,6 +894,7 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
                 session: id.clone(),
                 text: with_attachment_summary(prompt, &attachments),
                 from: prompt_from.clone(),
+                pending: false,
             });
         }
     }
@@ -1208,10 +1209,13 @@ pub(crate) fn send_prompt(
         )
     };
     if !is_pty {
+        // Sent while a turn runs: the agent takes it later (Claude between tool calls, ACP after
+        // the turn), so it stays pending until the agent echoes it or the turn ends.
         shared.emit(Event::UserPrompt {
             session: sid.clone(),
             text: with_attachment_summary(text, attachments),
             from: from.map(str::to_string),
+            pending: !was_idle,
         });
         if was_idle {
             shared.emit(Event::SessionStatus {
@@ -1592,6 +1596,7 @@ pub(crate) fn handle_exec(
         session: sid.clone(),
         text: format!("{prefix} {command}"),
         from: None,
+        pending: false,
     });
 
     let (exec_id, live_buf) =

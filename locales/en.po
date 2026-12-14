@@ -1236,14 +1236,14 @@ msgstr "Unknown approval request: {req}"
 msgid "未知的問題請求：{id}"
 msgstr "Unknown question request: {id}"
 
+#: crates/ertangle-adapter/src/acp.rs
+msgid "設定 {what} `{value}` 失敗"
+msgstr "Failed to set {what} `{value}`"
+
 #. Otherwise the failure is only in the daemon log and the turn looks silently dropped.
 #: crates/ertangle-adapter/src/acp.rs
 msgid "ACP prompt 失敗：{err}"
 msgstr "ACP prompt failed: {err}"
-
-#: crates/ertangle-adapter/src/acp.rs
-msgid "設定 {what} `{value}` 失敗"
-msgstr "Failed to set {what} `{value}`"
 
 #: crates/ertangle-adapter/src/acp.rs
 msgid "此 agent 沒有回報可選的 model (configOptions 無 model 項)"
@@ -4762,6 +4762,10 @@ msgstr " Sessions "
 #: crates/ertangle-tui/src/draw.rs
 msgid " E 摺疊 "
 msgstr " E fold "
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "等待送達"
+msgstr "pending"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "排隊中"

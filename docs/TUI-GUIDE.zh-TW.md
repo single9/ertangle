@@ -209,6 +209,7 @@
 | `Option` / `Cmd` 編輯快速鍵 | 支援 macOS / readline 游標移動與刪除快速鍵 (`Option+Left/Right`、`Option+Backspace` / `Ctrl-W`、`Option+Delete`、`Cmd+Left/Right/Backspace`、`Ctrl-K`) |
 | 已停止 Session 送出確認 | 對已結束、失敗或休眠中的 Session 送出訊息前會彈出確認提示，同意後自動恢復或喚醒 (取消時保留草稿) |
 | `Alt-Enter` | **加入提示詞佇列**：若 Session 正忙碌，先排入 Daemon 佇列，待閒置時自動送出；等待中的提示詞會以較暗樣式顯示於逐字稿尾端，送出後即轉為一般提示詞列 |
+| Agent 忙碌時按 `Enter` | 提示詞立即送給 Agent，在 Agent 讀取前以較暗樣式加上 `[等待送達]` 顯示 (Claude 與 Codex 在步驟之間讀取，其他 Agent 在這一輪結束時讀取)，讀取後在對應位置轉為一般提示詞列 |
 | `↑` / `↓` | 瀏覽指令與提示詞歷史紀錄 (重啟後仍會保留) |
 
 ### 建立 Session 模式快速鍵 (Spawn Mode)

@@ -77,11 +77,15 @@ pub(crate) fn build_handoff_brief(
     new_parent: Option<&str>,
     live_children: &[Session],
 ) -> String {
-    let lines: Vec<&String> = state
+    // Prompts the agent had not taken yet count too: the successor should pick them up.
+    let lines: Vec<String> = state
         .transcripts
         .get(&s.id)
-        .map(|t| t.iter().collect())
-        .unwrap_or_default();
+        .into_iter()
+        .flatten()
+        .cloned()
+        .chain(state.pending_prompt_lines(&s.id))
+        .collect();
 
     // Prompts in the transcript start with `❯ ` (user) or `» [source] ` (other agent / ertangle),
     // with continuation lines indented by two spaces. Agent-spawned sessions have their original task from the parent session, which also counts.
