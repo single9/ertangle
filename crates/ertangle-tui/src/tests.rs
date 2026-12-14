@@ -7732,6 +7732,63 @@ fn header_summary_drops_cost_then_tasks_then_sessions() {
 }
 
 #[test]
+fn header_quota_sits_in_the_summary_and_drops_first() {
+    use ertangle_core::{Quota, QuotaWindow};
+    let mut app = many_projects_app(1);
+    app.home_project = "/work/p01".into();
+    app.scope_here = true;
+    let now = ertangle_core::now_millis();
+    for (agent, used) in [("claude", 42.0), ("codex", 95.0)] {
+        app.state.quotas.insert(
+            agent.into(),
+            Quota {
+                agent: agent.into(),
+                windows: vec![QuotaWindow {
+                    name: "5h".into(),
+                    used_percent: used,
+                    resets_at_ms: Some(now + 3_600_000),
+                }],
+                reached: false,
+                warning: false,
+                updated_ms: now,
+            },
+        );
+    }
+    let quota = "claude:5h 剩58% · codex:5h 剩5%";
+    let full = format!("{quota} · 1/1 live · 0 tasks · $0.00");
+    // " p01", a two-column gap, then the summary and its trailing space.
+    let full_w = 4 + 2 + unicode_width::UnicodeWidthStr::width(full.as_str()) as u16 + 1;
+    for (width, want) in [
+        (full_w, full.as_str()),
+        (full_w - 1, "1/1 live · 0 tasks · $0.00"),
+        (32, "1/1 live · 0 tasks"),
+        (24, "1/1 live"),
+    ] {
+        let (term, _) = render_size(&mut app, width, 30);
+        let scope = squash(&row_text(&term, 0));
+        assert!(scope.ends_with(&squash(want)), "{width}: {scope}");
+        assert!(
+            !row_text(&term, 1).contains("5h"),
+            "{width}: quota left row 2"
+        );
+    }
+    let (term, _) = render_size(&mut app, full_w, 30);
+    let cell = |x: u16, y: u16| term.backend().buffer()[(x, y)].clone();
+    // The quota is the click target for the panel and keeps its warning colour when low.
+    let q = app.quota_area;
+    assert!(q.width > 0 && q.y == 0, "{q:?}");
+    assert_eq!(cell(q.x, 0).symbol(), "c");
+    let low_x = (q.x..q.right())
+        .find(|x| cell(*x, 0).symbol() == "5" && cell(x + 1, 0).symbol() == "%")
+        .unwrap();
+    assert_eq!(cell(low_x, 0).fg, app.theme.error);
+    assert_eq!(cell(q.x, 0).fg, app.theme.label);
+    // Dropped: nothing to click.
+    let (_term, _) = render_size(&mut app, full_w - 1, 30);
+    assert_eq!(app.quota_area.width, 0);
+}
+
+#[test]
 fn header_view_tabs_shorten_before_extras_are_cut() {
     let mut app = sample_app(&[]);
     app.raw_md = true;

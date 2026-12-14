@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 ### 🚀 Features
 
 - *(tui)* The project strip is quieter: a failure is reported only until you look at its project or session, also after the TUI restarts (it was reported until `:clean`), and failed and running are marks without a count; waiting keeps its count
+- *(tui)* The agent quota summary moves from after the view tabs to the start of the header's right-hand summary, so it no longer reads like another tab; it is the first part dropped on narrow terminals
+- *(tui)* The project strip is quieter: a failure is reported only until you look at its project or session (it was reported until `:clean`), and failed and running are marks without a count; waiting keeps its count
 - *(tui)* `:` and `/` open separate command lines: `:` lists and runs ertangle commands only, `/` (and a leading `/` in prompt input) only the selected agent's slash commands, with the agent named in the hint box and `/` or `:` as the prompt. A name on both sides goes to the side of the key (`/model` reaches the agent); `//name` still forwards. `/name` that only ertangle has sends nothing and points to `:name`, `:name` that only the agent has points to `/name`. The Web UI's `/` gives a name the agent reported to the agent too (T199)
 - *(tui)* A line under the input sets it apart from the status line and takes the accent colour with the separator above while typing
 - *(tui)* Code blocks no longer draw their ``` fences: a block with a language gets a header row with its name, a block without one starts directly with the code

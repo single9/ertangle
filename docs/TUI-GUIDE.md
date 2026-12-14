@@ -28,13 +28,13 @@ Complete keyboard, mouse, command-line, and multi-agent workflow guide for the `
 The top two rows show where you are and what you are looking at:
 
 ```
- 0 全部   1 p01 ●1   2 p02 ●1   3 p03 ●1                   3/3 live · 0 tasks · $0.00
+ 0 全部   1 p01 ●1   2 p02 ●1   3 p03 ●1                   claude:5h 58% left · 3/3 live · 0 tasks · $0.00
  Overview   Diff   Worktrees   Tasks   Flow
 ```
 
-- **First row**: the project strip on the left (see below); with fewer than two projects, the project name instead. When several hosts are connected and a host filter is set, `@host` follows. On the right: live / total sessions, open tasks and the total cost. Token counts are in `:quota`.
-- **Second row**: the view tabs, the current view filled with the accent colour; click a tab to switch to that view. After the tabs come the host pills (several hosts; click to filter), the quota summary (click to open `:quota`), unread Bus messages and toggles that differ from their default.
-- On narrow terminals the summary drops the cost first, then the open tasks, then the session count, and the view tabs shorten to their first letters.
+- **First row**: the project strip on the left (see below); with fewer than two projects, the project name instead. When several hosts are connected and a host filter is set, `@host` follows. On the right: the agent quota summary (in the warning colour when low; click to open `:quota`), live / total sessions, open tasks and the total cost. Token counts are in `:quota`.
+- **Second row**: the view tabs, the current view filled with the accent colour; click a tab to switch to that view. After the tabs come the host pills (several hosts; click to filter), unread Bus messages and toggles that differ from their default.
+- On narrow terminals the summary drops the quota first, then the cost, then the open tasks, then the session count, and the view tabs shorten to their first letters.
 
 ---
 

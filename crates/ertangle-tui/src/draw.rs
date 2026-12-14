@@ -2217,47 +2217,70 @@ fn header_host_label(app: &App) -> Option<String> {
     app.host_filter.as_deref().map(|h| format!(" @{h}"))
 }
 
-/// The scope row's right-hand summary. It drops the cost, then the open tasks, then the session
-/// count until it fits in `room` columns.
-fn header_summary(app: &App, room: usize) -> Vec<Span<'static>> {
+/// The scope row's right-hand summary: agent quotas, session count, open tasks and cost, joined
+/// by ` · `. It drops the quotas, then the cost, then the open tasks, then the session count until
+/// it fits in `room` columns. Also returns the width of the leading quota text (0 when dropped),
+/// which is the click target for the quota panel.
+fn header_summary(app: &App, room: usize) -> (Vec<Span<'static>>, usize) {
     const SEP: &str = " · ";
+    let sep = || Span::styled(SEP, Style::default().fg(app.theme.muted));
     let live = app.state.live_sessions().count();
-    let parts = [
-        (
+    let base: [Vec<Span<'static>>; 3] = [
+        vec![Span::styled(
             format!("{live}/{} live", app.state.sessions.len()),
-            app.theme.success,
-        ),
-        (
+            Style::default().fg(app.theme.success),
+        )],
+        vec![Span::styled(
             format!("{} tasks", crate::tasks::open_task_count(app)),
-            app.theme.label,
-        ),
-        (
+            Style::default().fg(app.theme.label),
+        )],
+        vec![Span::styled(
             format!("${:.2}", app.state.total_cost().usd),
-            app.theme.warn,
-        ),
+            Style::default().fg(app.theme.warn),
+        )],
     ];
-    for n in (1..=parts.len()).rev() {
-        let kept = parts.get(..n).unwrap_or(&[]);
+    // Each agent keeps its own colour (warning or error when low); agents are separated like parts.
+    let mut quota: Vec<Span<'static>> = Vec::new();
+    for q in quota_spans(app) {
+        if !quota.is_empty() {
+            quota.push(sep());
+        }
+        quota.push(Span::styled(q.content.trim_start().to_string(), q.style));
+    }
+    let mut candidates: Vec<Vec<&Vec<Span<'static>>>> = Vec::new();
+    if !quota.is_empty() {
+        candidates.push(std::iter::once(&quota).chain(base.iter()).collect());
+    }
+    for n in (1..=base.len()).rev() {
+        candidates.push(base.iter().take(n).collect());
+    }
+    for kept in candidates {
         let width = kept
             .iter()
-            .map(|(t, _)| t.width())
+            .flat_map(|p| p.iter())
+            .map(Span::width)
             .sum::<usize>()
-            .saturating_add(SEP.width().saturating_mul(n.saturating_sub(1)))
+            .saturating_add(SEP.width().saturating_mul(kept.len().saturating_sub(1)))
             .saturating_add(1); // trailing space
         if width > room {
             continue;
         }
+        let quota_w = if kept.len() > base.len() {
+            quota.iter().map(Span::width).sum()
+        } else {
+            0
+        };
         let mut spans = Vec::new();
-        for (i, (text, color)) in kept.iter().enumerate() {
+        for (i, part) in kept.into_iter().enumerate() {
             if i > 0 {
-                spans.push(Span::styled(SEP, Style::default().fg(app.theme.muted)));
+                spans.push(sep());
             }
-            spans.push(Span::styled(text.clone(), Style::default().fg(*color)));
+            spans.extend(part.iter().cloned());
         }
         spans.push(Span::raw(" "));
-        return spans;
+        return (spans, quota_w);
     }
-    Vec::new()
+    (Vec::new(), 0)
 }
 
 /// First header row: projects on the left, summary on the right.
@@ -2278,7 +2301,7 @@ fn draw_scope_row(f: &mut TuiFrame, area: Rect, app: &mut App, strip: &[crate::s
         None => crate::strip::min_width(strip).min(width.saturating_mul(2) / 3),
     }
     .saturating_add(host_w);
-    let summary = header_summary(
+    let (summary, quota_w) = header_summary(
         app,
         width.saturating_sub(left_need).saturating_sub(HEADER_GAP),
     );
@@ -2332,6 +2355,9 @@ fn draw_scope_row(f: &mut TuiFrame, area: Rect, app: &mut App, strip: &[crate::s
         ..area
     };
     f.render_widget(Paragraph::new(Line::from(summary)), summary_area);
+    if let Some(rect) = header_hit_rect(summary_area, 0, quota_w) {
+        app.quota_area = rect;
+    }
 }
 
 /// Views listed in the header, in tab order. Grid is listed only while it is shown.
@@ -2365,10 +2391,9 @@ enum HeaderHit {
     None,
     View(CenterView),
     Host(String),
-    Quota,
 }
 
-/// Everything right of the view tabs: host pills, quota, unread bus messages, toggles, log state.
+/// Everything right of the view tabs: host pills, unread bus messages, toggles, log state.
 fn header_extras(app: &App) -> Vec<(Span<'static>, HeaderHit)> {
     let mut out = Vec::new();
     if app.has_multiple_hosts() {
@@ -2393,7 +2418,6 @@ fn header_extras(app: &App) -> Vec<(Span<'static>, HeaderHit)> {
             out.push((Span::styled(name, Style::default().fg(name_color)), hit));
         }
     }
-    out.extend(quota_spans(app).into_iter().map(|s| (s, HeaderHit::Quota)));
     let unread = app.unread_bus();
     if unread > 0 {
         out.push((
@@ -2501,7 +2525,6 @@ fn draw_view_row(f: &mut TuiFrame, area: Rect, app: &mut App) {
             HeaderHit::None => {}
             HeaderHit::View(view) => app.view_tab_areas.push((rect, view)),
             HeaderHit::Host(name) => app.header_host_areas.push((rect, name)),
-            HeaderHit::Quota => app.quota_area = rect,
         }
     }
     let spans: Vec<Span<'static>> = row.into_iter().map(|(s, _)| s).collect();
