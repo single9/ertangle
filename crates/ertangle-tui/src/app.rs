@@ -2285,6 +2285,19 @@ impl App {
             .count()
     }
 
+    /// Whether project `root` (on the active host) is inside the current project scope, by the same
+    /// rule the session list uses: the home project with one host, the logical project with several.
+    pub(crate) fn root_in_scope(&self, root: &str) -> bool {
+        if !self.scope_here {
+            return true;
+        }
+        if !self.has_multiple_hosts() {
+            return root == self.home_project;
+        }
+        self.effective_project_scope()
+            .is_none_or(|scope| self.resolve_logical_project(&self.active_host, root) == scope)
+    }
+
     /// Whether a bus message belongs to the currently viewed project. Shows all when `scope_here` is off.
     ///
     /// Rules:
@@ -2299,7 +2312,7 @@ impl App {
             self.state
                 .sessions
                 .get(sid)
-                .is_some_and(|s| s.project_root() == self.home_project)
+                .is_some_and(|s| self.root_in_scope(s.project_root()))
         };
         if here(&m.from) {
             return true;
@@ -2311,7 +2324,7 @@ impl App {
                     .resolve_session_id(t)
                     .unwrap_or_else(|| t.clone());
                 match self.state.sessions.get(&sid) {
-                    Some(s) => s.project_root() == self.home_project,
+                    Some(s) => self.root_in_scope(s.project_root()),
                     // Session not found (removed): cannot determine, keep it.
                     None => true,
                 }

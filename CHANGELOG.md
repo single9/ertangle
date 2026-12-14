@@ -15,6 +15,10 @@ All notable changes to this project will be documented in this file.
 - *(tui)* The header and the project strip merge into two rows: projects with the session count, open tasks and total cost on the first, view tabs drawn like the strip (no brackets or key hints) on the second. The `ertangle` and project badges are gone, the main area gains a row, view tabs can be clicked, and `in / out` token counts move to `:quota`. Narrow terminals drop the cost, then the tasks, then the session count, and shorten the view tabs to their first letters (T197)
 - *(tui)* Main panels lose their boxes: each keeps a one-row title, columns are divided by one vertical line and the right column's panels by one horizontal line; the focused panel shows in its title. The Transcript's bottom border (agent, model, cost, background processes) moves into its title, which names the project only when all projects are shown. The input becomes a separator line and a `›` prompt coloured by its state, with the mode hint as placeholder. Overlays keep their boxes. A 100x24 terminal shows three more rows of transcript (T198)
 
+### 🐛 Bug Fixes
+
+- *(tui)* Flow follows the project scope for tasks: "blocked by" edges and the task counts in its summary showed tasks of other projects. With several hosts, the Tasks view, the `Bus / Tasks` pane, the header task count and the Bus now follow a project switched from the strip instead of the home project
+
 ## [1.12.0] - 2026-12-13
 
 ### 🚀 Features

@@ -36,18 +36,19 @@ pub(crate) fn status_color(s: TaskStatus, theme: &crate::theme::Theme) -> Color 
 /// Prefers explicit `project_root`; for legacy tasks without `project_root`,
 /// infers from live `assignee` / `created_by` sessions and only falls back to
 /// visible when both are `None` (so tasks from archived sessions of other projects do not leak).
-fn in_scope(app: &App, t: &Task) -> bool {
+/// Shared by the Tasks view, the `Bus / Tasks` pane, the header count and Flow.
+pub(crate) fn in_scope(app: &App, t: &Task) -> bool {
     if !app.scope_here {
         return true;
     }
     if let Some(pr) = t.project_root.as_deref() {
-        return pr == app.home_project;
+        return app.root_in_scope(pr);
     }
     let mut found_session = false;
     for id in [&t.assignee, &t.created_by].into_iter().flatten() {
         if let Some(s) = app.state.sessions.get(id) {
             found_session = true;
-            if s.project_root() == app.home_project {
+            if app.root_in_scope(s.project_root()) {
                 return true;
             }
         }

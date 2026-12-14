@@ -110,7 +110,13 @@ fn unread_for(app: &App, id: &str) -> usize {
 
 fn build_summary(app: &App, nodes: &[FlowNode], messages_in_window: usize) -> FlowSummary {
     let count_status = |s: SessionStatus| nodes.iter().filter(|n| n.status == s).count();
-    let count_task = |s: TaskStatus| app.state.tasks.values().filter(|t| t.status == s).count();
+    let count_task = |s: TaskStatus| {
+        app.state
+            .tasks
+            .values()
+            .filter(|t| t.status == s && crate::tasks::in_scope(app, t))
+            .count()
+    };
     FlowSummary {
         live: nodes.iter().filter(|n| n.status.is_live()).count(),
         busy: count_status(SessionStatus::Busy),
@@ -127,12 +133,16 @@ fn build_summary(app: &App, nodes: &[FlowNode], messages_in_window: usize) -> Fl
     }
 }
 
-/// One edge per (non-done task with assignee, unfinished dependency), ordered by (task, dep).
+/// One edge per (in-scope non-done task with assignee, unfinished dependency), ordered by (task, dep).
 fn dependency_edges(app: &App) -> Vec<FlowEdge> {
     let state = &app.state;
     let mut out = Vec::new();
     // `tasks` is a BTreeMap, so iteration is already ordered by task id.
-    for task in state.tasks.values() {
+    for task in state
+        .tasks
+        .values()
+        .filter(|t| crate::tasks::in_scope(app, t))
+    {
         let Some(from) = task.assignee.clone() else {
             continue;
         };
@@ -534,6 +544,64 @@ mod tests {
         assert_eq!((m.edges[0].count, m.edges[0].last_ts), (1, 0));
         assert!(m.edges[0].preview.is_empty());
         assert_eq!(m.summary.tasks_blocked, 1);
+    }
+
+    #[test]
+    fn tasks_follow_the_project_scope() {
+        let mut app = app_with(&[
+            session("a", None, SessionStatus::Idle, "/work/acme"),
+            session("b", None, SessionStatus::Idle, "/work/acme"),
+            session("c", None, SessionStatus::Idle, "/work/web"),
+        ]);
+        // acme: b works on T1, a is blocked by it (scope inferred from the assignee).
+        app.state
+            .tasks
+            .insert("T1".into(), task("T1", TaskStatus::Doing, Some("b"), &[]));
+        app.state.tasks.insert(
+            "T2".into(),
+            task("T2", TaskStatus::Blocked, Some("a"), &["T1"]),
+        );
+        // web: c is blocked by an unassigned todo (scope from `project_root`).
+        let mut t3 = task("T3", TaskStatus::Todo, None, &[]);
+        t3.project_root = Some("/work/web".into());
+        app.state.tasks.insert("T3".into(), t3);
+        app.state.tasks.insert(
+            "T4".into(),
+            task("T4", TaskStatus::Blocked, Some("c"), &["T3"]),
+        );
+
+        app.scope_here = true;
+        app.home_project = "/work/web".into();
+        let m = build_flow_model(&app, NOW);
+        let ids: Vec<&str> = m.nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, ["c"]);
+        assert_eq!(m.edges.len(), 1, "{:?}", m.edges);
+        assert_eq!(m.edges[0].from, "c");
+        assert_eq!(m.edges[0].to, FlowEndpoint::Unassigned);
+        let s = &m.summary;
+        assert_eq!(
+            (s.tasks_todo, s.tasks_doing, s.tasks_blocked, s.tasks_review),
+            (1, 0, 1, 0)
+        );
+
+        app.home_project = "/work/acme".into();
+        let m = build_flow_model(&app, NOW);
+        assert_eq!(m.edges.len(), 1, "{:?}", m.edges);
+        assert_eq!(
+            m.edges[0].kind,
+            FlowEdgeKind::BlockedBy {
+                task: "T2".into(),
+                dep: "T1".into()
+            }
+        );
+        let s = &m.summary;
+        assert_eq!((s.tasks_todo, s.tasks_doing, s.tasks_blocked), (0, 1, 1));
+
+        // All projects: every task counts.
+        app.scope_here = false;
+        let m = build_flow_model(&app, NOW);
+        assert_eq!(m.edges.len(), 2);
+        assert_eq!(m.summary.tasks_blocked, 2);
     }
 
     #[test]

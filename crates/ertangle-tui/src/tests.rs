@@ -3746,6 +3746,66 @@ fn two_host_app() -> App {
     app
 }
 
+#[test]
+fn multi_host_logical_scope_filters_tasks_and_bus() {
+    let mut app = two_host_app();
+    let mut web = app.state.sessions["ses_local_1"].clone();
+    web.id = "ses_web".into();
+    web.label = "web_worker".into();
+    web.cwd = "/work/web".into();
+    app.state.sessions.insert("ses_web".into(), web.clone());
+    if let Some(h) = app.hosts.get_mut("local") {
+        h.state.sessions.insert("ses_web".into(), web);
+    }
+    let mut t_app = task(
+        "t_app",
+        "App work",
+        ertangle_core::TaskStatus::Doing,
+        "ses_local_1",
+    );
+    t_app.project_root = Some("/work/app".into());
+    let mut t_web = task(
+        "t_web",
+        "Web work",
+        ertangle_core::TaskStatus::Blocked,
+        "ses_web",
+    );
+    t_web.project_root = Some("/work/web".into());
+    app.state.tasks.insert(t_app.id.clone(), t_app);
+    app.state.tasks.insert(t_web.id.clone(), t_web);
+    let msg = |id: &str, from: &str| ertangle_core::BusMessage {
+        id: id.into(),
+        from: from.into(),
+        to: Target::Broadcast,
+        kind: MsgKind::Chat,
+        body: id.into(),
+        reply_to: None,
+        ts: 1,
+        project_root: None,
+    };
+    app.state.messages.push(msg("m_app", "ses_local_1"));
+    app.state.messages.push(msg("m_web", "ses_web"));
+    let bus = |app: &App| -> Vec<String> {
+        app.visible_messages()
+            .iter()
+            .map(|m| m.id.clone())
+            .collect()
+    };
+
+    assert_eq!(crate::tasks::visible_task_ids(&app), ["t_app"]);
+    assert_eq!(bus(&app), ["m_app"]);
+
+    // The strip switches a multi-host view by logical project; the home project stays put.
+    app.switch_to_logical_project("web");
+    assert_eq!(app.home_project, "/work/app");
+    assert_eq!(crate::tasks::visible_task_ids(&app), ["t_web"]);
+    assert_eq!(crate::tasks::active_bus_task_ids(&app), ["t_web"]);
+    assert_eq!(crate::tasks::open_task_count(&app), 1);
+    assert_eq!(bus(&app), ["m_web"]);
+    let m = crate::flow::build_flow_model(&app, ertangle_core::now_millis());
+    assert_eq!((m.summary.tasks_doing, m.summary.tasks_blocked), (0, 1));
+}
+
 /// Adds a session rooted at `root` to `host` of a [`two_host_app`].
 fn add_session_at(app: &mut App, host: &str, id: &str, root: &str, created_ms: u64) {
     let mut sess = sample_app(&[]).state.sessions["ses_test"].clone();
