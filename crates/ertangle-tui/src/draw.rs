@@ -46,6 +46,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
             Constraint::Length(2),       // projects and summary, then view tabs
             Constraint::Min(6),          // main area
             Constraint::Length(input_h), // input
+            Constraint::Length(1),       // line between the input and the status
             Constraint::Length(1),       // status
         ])
         .split(f.area());
@@ -180,7 +181,15 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         draw_right_flow_and_bus(f, r, app);
     }
     let input_chunk = chunks.get(2).copied().unwrap_or(f.area());
-    let status_chunk = chunks.get(3).copied().unwrap_or(f.area());
+    // One quiet line under the input, so the prompt and the status do not read as one block.
+    if let Some(&rule) = chunks.get(3) {
+        let line = "─".repeat(rule.width as usize);
+        f.render_widget(
+            Paragraph::new(line).style(Style::default().fg(app.theme.border)),
+            rule,
+        );
+    }
+    let status_chunk = chunks.get(4).copied().unwrap_or(f.area());
     draw_input(f, input_chunk, app);
     draw_status(f, status_chunk, app);
     match app.mode {
@@ -4201,10 +4210,7 @@ pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
         ),
         Span::raw(hints),
     ]);
-    // The whole row is tinted: with a borderless input right above, the two lines would read as one
-    // block otherwise.
-    let row = Style::default().fg(theme.label).bg(theme.surface);
-    f.render_widget(Paragraph::new(text).style(row), area);
+    f.render_widget(Paragraph::new(text), area);
 }
 
 fn all_roots(app: &App) -> Vec<&str> {

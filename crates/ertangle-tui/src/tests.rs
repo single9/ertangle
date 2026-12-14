@@ -443,9 +443,10 @@ fn input_cursor_is_placed_inside_the_box() {
     let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
     term.draw(|f| draw(f, &mut app)).unwrap();
     let pos = term.get_cursor_position().unwrap();
-    // The input text is on the second-to-last row, after the separator above it and the ` › `
-    // prompt: origin (3, 38), and the cursor lands after the 2 CJK chars.
-    assert_eq!((pos.x, pos.y), (7, 38));
+    // The input text is on the third-to-last row, between the separator above it and the line
+    // over the status, after the ` › ` prompt: origin (3, 37), and the cursor lands after the 2
+    // CJK chars.
+    assert_eq!((pos.x, pos.y), (7, 37));
 }
 
 #[test]
@@ -13522,8 +13523,9 @@ fn borderless_panels_gain_rows_at_100x24() {
     let mut app = borderless_app();
     let (term, _) = render_size(&mut app, 100, 24);
     // Boxes, the input box and the strip row under the header used to leave 15 rows of
-    // transcript at 100x24: 24 - 2 header - 1 strip - 3 input - 1 status - 2 borders.
-    assert_eq!(app.transcript_viewport, 18);
+    // transcript at 100x24: 24 - 2 header - 1 strip - 3 input - 1 status - 2 borders. Now two
+    // more: the line under the input takes one of the three gained rows back.
+    assert_eq!(app.transcript_viewport, 17);
     assert_eq!(app.transcript_area.y, 2);
     // Sessions: a title row, then a row per session down to the separator above the input.
     let list = crate::draw::sessions_list_area(app.sessions_area);
@@ -13677,7 +13679,7 @@ fn borderless_tabs_layout_has_no_dividers() {
     // Session tabs on the first main row, the Transcript title under them.
     assert!(row_text(&term, 2).contains("worker-01"));
     assert_eq!(app.transcript_area.y, 3);
-    assert_eq!(app.transcript_viewport, 17);
+    assert_eq!(app.transcript_viewport, 16);
     let (mut w, _peer) = pair_writer();
     let (tab, _) = *app.tab_areas.iter().find(|(_, i)| *i == 1).unwrap();
     handle_mouse(&mut app, &mut w, click_at(tab.x, tab.y)).unwrap();
@@ -13778,26 +13780,20 @@ fn borderless_center_views_keep_a_title_row_and_no_box() {
 }
 
 #[test]
-fn status_row_is_tinted_across_its_whole_width() {
+fn a_line_separates_the_input_from_the_status() {
     let mut app = many_projects_app(2);
     app.home_project = "/work/p01".into();
     let (term, _) = render_size(&mut app, 100, 24);
+    // Bottom up: status, the line, the input row, the separator above the input.
+    assert!(row_text(&term, 23).contains("daemon") || !row_text(&term, 23).trim().is_empty());
+    let rule = row_text(&term, 22);
+    assert!(rule.chars().all(|c| c == '─'), "{rule}");
+    assert!(row_text(&term, 21).contains('›'), "{}", row_text(&term, 21));
     let buf = term.backend().buffer();
-    // Status is the last row; the input row above keeps the plain background.
-    assert_eq!(
-        buf[(99, 23)].bg,
-        app.theme.surface,
-        "tint reaches the right edge"
-    );
-    assert_eq!(buf[(60, 23)].bg, app.theme.surface);
+    assert_eq!(buf[(50, 22)].fg, app.theme.border);
     assert_ne!(
-        buf[(60, 22)].bg,
+        buf[(60, 23)].bg,
         app.theme.surface,
-        "input row is not tinted"
-    );
-    assert_eq!(
-        buf[(1, 23)].bg,
-        app.theme.muted,
-        "the status badge keeps its own fill"
+        "the status row is not tinted"
     );
 }
