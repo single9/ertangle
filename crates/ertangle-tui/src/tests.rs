@@ -13894,6 +13894,23 @@ fn looked_at_failures_survive_a_restart_of_the_tui() {
     render_size(&mut app, 100, 24);
     assert_eq!(failed(&app), Some(0));
 
+    // Nothing changes while the TUI just redraws: the file is not written again.
+    std::fs::remove_file(&path).unwrap();
+    for _ in 0..3 {
+        render_size(&mut app, 100, 24);
+    }
+    assert!(!path.exists(), "an unchanged set must not be written");
+
+    // Ids another TUI wrote meanwhile are kept when this one writes.
+    std::fs::write(&path, r#"["ses_other"]"#).unwrap();
+    let mut app = fresh();
+    crate::strip::load_seen_failures(&mut app, path.clone());
+    std::fs::write(&path, r#"["ses_other","ses_late"]"#).unwrap();
+    crate::strip::switch(&mut app, &crate::strip::Target::Root("/work/p03".into()));
+    render_size(&mut app, 100, 24);
+    let kept: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(kept, ["ses_late", "ses_other", "ses_p03"]);
+
     // An unreadable file is ignored.
     std::fs::write(&path, "not json").unwrap();
     let mut app = fresh();

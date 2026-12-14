@@ -110,33 +110,38 @@ pub(crate) fn mark_seen_failures(app: &mut App) {
         None
     };
     let selected = app.selected_id();
-    let mut failed = std::collections::HashSet::new();
-    let mut known = std::collections::HashSet::new();
+    // Runs on every frame: allocate only when something actually changes.
     let mut looked_at = Vec::new();
+    let mut recovered = Vec::new();
     for (host, state) in app.host_states() {
         for s in state.sessions.values() {
-            known.insert(s.id.clone());
+            let seen = app.seen_failures.contains(&s.id);
             if s.status != SessionStatus::Failed {
+                // Forget only sessions known to have left the failed state: a host that has not
+                // connected yet, or a state that has not arrived, must not wipe what was kept
+                // from the last run.
+                if seen {
+                    recovered.push(s.id.clone());
+                }
                 continue;
             }
-            failed.insert(s.id.clone());
+            if seen {
+                continue;
+            }
             let in_scope = scope.as_deref() == Some(project_key(app, multi, host, s).as_str());
             if in_scope || selected.as_deref() == Some(s.id.as_str()) {
                 looked_at.push(s.id.clone());
             }
         }
     }
-    let before = app.seen_failures.len();
-    // Forget only sessions known to have left the failed state: a host that has not connected
-    // yet, or a state that has not arrived, must not wipe what was kept from the last run.
-    app.seen_failures
-        .retain(|id| failed.contains(id) || !known.contains(id));
-    let forgot = app.seen_failures.len() != before;
-    let before = app.seen_failures.len();
-    app.seen_failures.extend(looked_at);
-    if forgot || app.seen_failures.len() != before {
-        save_seen_failures(app);
+    if looked_at.is_empty() && recovered.is_empty() {
+        return;
     }
+    for id in &recovered {
+        app.seen_failures.remove(id);
+    }
+    app.seen_failures.extend(looked_at);
+    save_seen_failures(app, &recovered);
 }
 
 /// Most ids kept between runs; sessions removed for good leave their id behind.
@@ -152,13 +157,19 @@ pub(crate) fn load_seen_failures(app: &mut App, path: std::path::PathBuf) {
     app.seen_failures_path = Some(path);
 }
 
-fn save_seen_failures(app: &App) {
+/// Write the set to its file. Called only when the set changed. Another TUI may have written
+/// since this one read the file, so its ids are merged in, except those this TUI just saw recover.
+fn save_seen_failures(app: &App, recovered: &[String]) {
     let Some(path) = &app.seen_failures_path else {
         return;
     };
-    let mut ids: Vec<&String> = app.seen_failures.iter().collect();
-    ids.sort();
-    ids.truncate(SEEN_FAILURES_KEPT);
+    let on_disk: Vec<String> = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let mut ids: std::collections::BTreeSet<&String> = app.seen_failures.iter().collect();
+    ids.extend(on_disk.iter().filter(|id| !recovered.contains(id)));
+    let ids: Vec<&String> = ids.into_iter().take(SEEN_FAILURES_KEPT).collect();
     let Ok(text) = serde_json::to_string(&ids) else {
         return;
     };
@@ -166,7 +177,11 @@ fn save_seen_failures(app: &App) {
         // Best effort: without the file the marks come back on the next start, nothing more.
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::write(path, text); // best effort, see above
+    // Write beside the file and rename, so a reader never sees half a file.
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp); // best effort clean-up of the temporary file
+    }
 }
 
 /// "All projects" followed by every project of the picker, in name order so chips stay put.
