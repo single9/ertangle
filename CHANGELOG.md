@@ -1,114 +1,353 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
-## [Unreleased]
+## [1.13.0] - 2026-12-14
 
 ### 🚀 Features
 
-- *(tui)* A prompt sent with Enter while the agent is busy shows dimmed with `[等待送達]` until the agent takes it, then becomes a normal prompt line where the agent read it. Claude (`--replay-user-messages`) and Codex (`userMessage` items) report when they take it; other agents count as taking it when the turn ends. The Web UI shows it the same way (T201)
-- *(web)* `:` and `/` split the Web command palette like the TUI's command lines: `:` lists and runs the Web version's own commands (`:merge`, `:diff`, `:exec`…), `/` only the selected agent's slash commands, titled with the agent and sent to it even when a built-in shares the name; `//name` still forwards. `/name` that only exists as a built-in and `:name` that only the agent has send nothing and point to the other prefix. Two buttons above the input open either side on a phone (T200)
-- *(tui)* Queued prompts appear dimmed at the end of the transcript (and in Grid panes) with a `[queued]` tag until delivered
-
-- *(tui)* The header's session count and cost follow the project scope, like the task count next to them
-- *(tui)* The project strip is quieter: a failure is reported only until you look at its project or session, also after the TUI restarts (it was reported until `:clean`), and failed and running are marks without a count; waiting keeps its count
-- *(tui)* The Transcript title keeps what matters when it is narrow: after the session's identity come context usage, agent and model, cost, background processes, effort, role and permission, with the scroll position and the transport last
-- *(tui)* The agent quota summary moves from after the view tabs to the start of the header's right-hand summary, so it no longer reads like another tab; it is the first part dropped on narrow terminals
-- *(tui)* The project strip is quieter: a failure is reported only until you look at its project or session (it was reported until `:clean`), and failed and running are marks without a count; waiting keeps its count
-- *(tui)* `:` and `/` open separate command lines: `:` lists and runs ertangle commands only, `/` (and a leading `/` in prompt input) only the selected agent's slash commands, with the agent named in the hint box and `/` or `:` as the prompt. A name on both sides goes to the side of the key (`/model` reaches the agent); `//name` still forwards. `/name` that only ertangle has sends nothing and points to `:name`, `:name` that only the agent has points to `/name`. The Web UI's `/` gives a name the agent reported to the agent too (T199)
-- *(tui)* A line under the input sets it apart from the status line and takes the accent colour with the separator above while typing
-- *(tui)* Code blocks no longer draw their ``` fences: a block with a language gets a header row with its name, a block without one starts directly with the code
-- *(tui)* The header and the project strip merge into two rows: projects with the session count, open tasks and total cost on the first, view tabs drawn like the strip (no brackets or key hints) on the second. The `ertangle` and project badges are gone, the main area gains a row, view tabs can be clicked, and `in / out` token counts move to `:quota`. Narrow terminals drop the cost, then the tasks, then the session count, and shorten the view tabs to their first letters (T197)
-- *(tui)* Main panels lose their boxes: each keeps a one-row title, columns are divided by one vertical line and the right column's panels by one horizontal line; the focused panel shows in its title. The Transcript's bottom border (agent, model, cost, background processes) moves into its title, which names the project only when all projects are shown. The input becomes a separator line and a `›` prompt coloured by its state, with the mode hint as placeholder. Overlays keep their boxes. A 100x24 terminal shows three more rows of transcript (T198)
+- *(tui)* Merge the header and the project strip into two rows
+- *(tui)* Replace the input box with a separator and a prompt
+- *(tui)* Draw Sessions and Transcript without boxes
+- *(tui)* Draw the right column, Flow and Grid without boxes
+- *(tui)* Draw Diff, Worktrees and Tasks without boxes
+- *(tui)* Generate the README demo video from a scripted timeline
+- *(tui)* Tint the status line so it stands apart from the input
+- *(tui)* Split the : and / command lines (T199)
+- *(tui)* Draw a line between the input and the status line
+- *(tui)* Colour the line under the input while typing and stop drawing code fences
+- *(tui)* Report a failure on the project strip only until it is looked at
+- *(tui)* Remember looked-at failures across TUI restarts
+- *(tui)* Move the quota summary into the header's first row
+- *(tui)* Order the Transcript title by importance
+- *(tui)* Scope the header session count and cost to the project in view
+- *(web)* Split the command palette into : and / like the TUI (T200)
+- *(tui)* Show queued prompts dimmed at end of transcript
+- *(tui)* Dim prompts sent while the agent is busy until it takes them (T201)
 
 ### 🐛 Bug Fixes
 
-- *(adapter)* ACP sessions no longer lose a prompt sent while a turn runs: agents such as OpenCode reject a second `session/prompt` ("Session already has an active ACP prompt"), so prompts now wait in the adapter and go out when the turn ends (T201)
-- *(adapter)* Queued ACP prompts: the session no longer turns Idle between them (bus messages and turn-end work waited for the real end), each one stops showing as pending when it is sent, and an interrupt or a usage limit drops the waiting ones with one note saying how many were not sent instead of sending them anyway
-- *(adapter)* Claude's `/compact` output reaches the transcript again: with `--replay-user-messages` it arrives marked as a replay and was dropped
-- *(tui)* A pending prompt is matched to the agent's echo by its whole text or its first line as a line of its own, so a short prompt such as "ok" no longer settles on any echo that contains it; the Web UI uses the same rule
-- *(daemon)* A prompt whose send fails no longer stays pending and then looks delivered: it is shown at once with a note that it was not sent. Prompts sent to a session that is starting, failed or just woken are shown at once instead of waiting for an echo
-- *(tui)* The record of failures already looked at keeps the ids of sessions that still exist when it is full
-- *(tui)* A review comment names the line by its number in the file (as the Diff gutter shows it), not by its row in the diff, so the agent is pointed at the right line
-- *(tui)* The selected line of the Diff view is tinted instead of drawn in reverse video, which turned its line-number columns into red and green blocks
-- *(tui)* Flow follows the project scope for tasks: "blocked by" edges and the task counts in its summary showed tasks of other projects. With several hosts, the Tasks view, the `Bus / Tasks` pane, the header task count and the Bus now follow a project switched from the strip instead of the home project
+- *(tui)* Write the looked-at failures only on change and merge with other TUIs
+- *(tui)* Keep Flow tasks and multi-host task and bus lists inside the scope
+- *(tui)* Tint the selected Diff line instead of reversing its colours
+- *(tui)* Name the file line, not the diff row, in review comments
+- *(adapter)* Send one ACP prompt at a time so busy sends are not lost
+- *(adapter)* Settle queued ACP prompts honestly and keep /compact output
+- *(adapter)* Isolate structured startup channel before PTY fallback
+- *(adapter)* Honor spec.bin in PTY fallback availability check
+
+### 📚 Documentation
+
+- *(readme)* Describe the project strip, host control and auto review
+- Add a release checklist covering README, user docs and version bumps
+- *(tickets)* Plan the merged header and borderless panels (T197, T198)
+- *(tui)* Describe borderless panels and the input prompt (T198)
+- *(readme)* Regenerate the TUI screenshots with a repeatable generator
+- *(tickets)* Add T199 for splitting the slash and colon command lines
+- *(readme)* Point to the new demo video
+- *(readme)* Regenerate the TUI screenshots with the quota in the header summary
+- *(readme)* Regenerate the TUI screenshots
+- *(tickets)* Add T200 for the Web UI command prefixes
+- Match the guides to the split command lines and the queued tag
+- *(tui)* Update demo video timeline for pending prompts and refresh screenshots
+- *(tui)* Restore demo video opening beats while keeping pending-prompt beat
+- *(readme)* Point to the demo video with the pending-prompt beat
+- *(cli)* Update MCP tool count from 21 to 22
+- *(readme)* Replace hard-coded memory figure with lightweight wording
+
+### 🧪 Testing
+
+- *(daemon)* Wait for the pairing audit entry before asserting on it
 
 ## [1.12.0] - 2026-12-13
 
 ### 🚀 Features
 
-- *(tui)* Chips of the project strip are numbered: `Space 1`-`Space 9` switch straight to that project and `Space 0` to all projects
-- *(tui)* A project strip under the header shows every project's state (waiting for you, failed, running) whenever there are two or more projects; click a chip or press `,` / `.` to switch. It replaces the compact project switcher at the top of the sidebar (T194)
-- *(tui,web)* Agent slash commands read as the agent's own: hints name the agent, the status line no longer says they were forwarded, the transcript shows them as commands, and Claude's local command output (`/context`, `/usage`…) is shown as command output; it was previously dropped after a streamed turn (T193)
-- *(xhost,tui)* The TUI can view and control a paired host that has no listener: the local daemon proxies the client protocol over a stream of the host link (`ProxyHost`), and the other daemon serves a stream declaring `ClientStream` like a directly connected paired client
-- *(xhost)* Host-to-host links are now one multiplexed `IKpsk2` connection on a small tokio runtime (preamble byte 3; remote TUI and Web clients are unchanged): each relay request has its own stream, requests to a machine without a listener use streams over the link it dialed, and bundle transfers work over that reverse direction too. The feature was never released, so there is no wire compatibility: update both hosts together (T189)
-- *(xhost)* Cross-host tuning keys become constants (the feature was never released, so there is no migration): `max_hops`, `rate_limit_per_min`, `max_transfer_bytes`, `staging_cap_bytes`, `staging_dir`, `xfer_retry_attempts` and `staging_ttl_hours` are no longer read from `[cross_host]`; `scratch_max_sessions`, `scratch_max_mb` and `scratch_ttl_hours` stay configurable (T186)
-- *(xhost,cli,tui)* One host record: `[hosts.<name>]` (`public_key`, `token_file`, optional `addr`, `enabled`, `paired_at`) replaces `[remotes]` and `[cross_host.peers]`, so pairing writes exactly one record per side and the two tables can no longer drift apart. `ertangle xhost` and `ertangle remotes` merge into `ertangle hosts` (list, status, pair, enable, disable, forget, rename) and TUI `:xhost` / `:remotes` into `:hosts`; `revoked` becomes `enabled = false`, and `via`, `full_control`, `auto_connect` and `default_cwd` are gone. Forgetting or disabling a host closes its links in both directions. The feature was never released, so there is no migration: old entries are ignored and hosts must pair again
-
-- *(xhost)* Removed the legacy and restricted cross-host paths (the feature was never released, so there is no migration): the pair-code relay flow and one-way pairing, plaintext host links and the JSON transfer fallback (`require_encryption`), the `trusted` flag and `xhost trust`, host-to-host use of the shared token or hand-written per-host tokens, restricted peers (`full_control`, `pair_full_control`, `allow_spawn`, `allow_projects`, `allow_scratch`, `reception_policy`, consent questions) and `project_map` / `clone_dir`. Every paired host may message, transfer and spawn; remote workers are capped at `auto` permission and the peer's `args` / `inherit_from` are ignored. Projects resolve by name on the receiving host (exact name, else ask the receiving user between similar names, else an error pointing to `scratch@host`), and a remote spawn shows a TUI notification instead of asking for consent (T184)
-- *(tui)* Removed the Host Tree sidebar mode, its `S` key, `:sidebar` command and per-host fold state; the sidebar always uses the project × host Scope view (`H` still filters by host). `[tui].sidebar_mode` is now ignored (T187)
-- *(xhost,cli,tui)* A machine without a remote listener can pair and receive reports and messages from its workers: paired hosts send requests back over the connection it keeps open (`[remotes]` entry with `via = "reverse"`), and the paired host appears in the other side's TUI without a restart. Pairs made earlier without a listener must be paired again
-- *(tui)* Live sessions that another host spawned here are always listed, whatever the project scope, and tagged with the spawner's `@host`
-- *(tui)* Workers spawned on another host are nested under the session that spawned them, with a dimmed read-only row while that host is not connected
-- *(xhost,cli,mcp)* Scratch sessions: `--scratch` / `scratch@host` runs an agent in a throwaway directory without a project and removes it on kill, rm or after `scratch_ttl_hours` (T180)
-- *(xhost)* Remote spawn no longer assumes a similarly named project: the receiving user is asked, and a missing project can be cloned from the sender's git remote after approval (`[cross_host].clone_dir`) (T179)
-- *(xhost,cli,tui)* Paired hosts are identified by their key: renaming a machine no longer breaks the pairing, awkward or duplicate names get a usable alias, and `ertangle xhost rename` changes it (T179)
-- *(xhost)* One pairing now works in both directions: each side stores a `[remotes]` entry and a paired peer with its own token, replies and `project@host:target` work without `project_map`, and forgetting or revoking a host cuts both directions (T179)
-- *(xhost,mcp)* `@host` spawns the caller's own project on that host, `ertangle kill` / `ertangle_kill` end workers spawned elsewhere, and cross-host worker ownership survives daemon restarts
-- *(xhost)* Pairing no longer fails with "host name format" on macOS / Windows: without `/etc/hostname` the daemon announced the reserved name `local`; it now uses `gethostname(2)` (or `COMPUTERNAME` / `HOSTNAME`), sanitized to the pairing alphabet
-- *(tui,web)* Web pairing links scope the project by its directory name only, so QR codes and copied links no longer reveal the full local path; the page maps the name back to a known project (all projects if unknown or ambiguous)
-- *(tui)* Settings: cross-host rows show translated values (開/關, permission labels), "Paired hosts and devices" now lists paired Web / phone devices, and the public-address row no longer claims plaintext transport
-- *(tui)* The Web pairing QR popup shows the remaining validity and `r` issues a fresh one-time code in place (without overwriting the clipboard)
-- *(daemon,tui,web)* Pair Web / phone devices with one-time QR links and revocable per-device tokens (`ertangle web qr|devices|revoke`, `[web].accept_master_token`); QR codes, copied links and Web status messages no longer contain the master remote token (T176)
-- *(daemon,mcp)* Resolve worker merge conflicts automatically: MCP/CLI merges auto-resolve trivial hunks or hand the conflict to the worker (`resolve`, `[git] auto_resolve_conflicts`, default on); `CHANGELOG.md` uses `merge=union` (T175)
-- *(cli)* Queue concurrent `ertangle check` Rust runs that share a cargo target directory behind an advisory lock (`<target_dir>/.ertangle-check.lock`, optional `ERTANGLE_CHECK_LOCK_TIMEOUT` seconds), avoiding spurious doctest `E0463` failures (T174)
-- *(daemon,tui)* Add task amendments: `ertangle_task_update(amend=...)` appends numbered `A<n>` changes and wakes the assignee with `TASK_AMENDED`; `review`/`done` is rejected until the assignee acknowledges them via `ack_amendments` (creator can force-close); TUI task panel shows an amended marker (T168)
-- *(adapter)* Accept `agy models` ids with an effort suffix (e.g. `claude-sonnet-5-5-high`) by splitting them into the ACP model option and its effort option; an explicit effort still wins
-- *(tui,config)* Add TUI Theme system with 6 built-in presets (`amber` warm default, `monochrome`, `tokyo-night`, `catppuccin-mocha`, `light`, `ansi`), global `[tui.theme_colors]` overrides, custom `~/.config/ertangle/themes/<name>.toml` themes (`base` inheritance + token overrides), live-preview theme picker in Settings (`Space ,` -> Interface -> Theme, `Esc` revert), and `:theme [name]` command with Tab completion (T159)
-- *(daemon)* Add CLI collaboration fallback rule (`ertangle sessions|send|task-update|status`) with `ERTANGLE_SESSION` / `ERTANGLE_SOCKET` for PTY and non-MCP sessions (T139)
-- *(tui,daemon)* Add `:login <agent>` and `:shell` / `:interactive [cmd]` suspend-TUI passthrough with `Request::RefreshAuth` and `--remote` guard (T141)
-- *(tui,daemon)* Group multi-host sidebar under selectable collapsible host headers, keep `scope_here` local-only, enforce strict `HostRouter` routing, and add `[remotes.<name>].default_cwd` (T142)
-- *(tui,daemon)* Add `:remotes` management panel (`c`/`d`/`r`/`a`), per-host control channels, backoff reconnect, and `[remotes.<name>].auto_connect` (T143)
-- *(tui)* Aggregate cross-host and cross-project pending approvals/questions with `⏸N` badges and `w` jump (T140, T144)
-- *(tui,daemon)* Support removing inactive projects from the project picker (`Ctrl-D` / `Delete` into `[tui].hidden_projects`) and prompt on unknown startup directories (T147)
-- *(tui)* Group multi-host sidebar by project (`@host` on remote headers, one-line stubs for offline/empty hosts), split Ended into per-host sub-folds, list all hosts' projects in the project picker, and spawn with project root `cwd` from project headers (T149)
-- *(daemon)* Add `[cross_host]` project map and receive allowlist (default deny), `project@host:target` parsing limited to registered `[remotes]` hosts, and a root-commit hint that is never auto-applied; routing unchanged (T151)
-- *(daemon)* Forward `project@host:target` messages and `ertangle_ask` to remote daemons over the `--remote` + token channel with receiver allowlist, relay-only connections (no spawn/approve), hop-count loop detection, per-remote rate limiting, and fail-fast offline handling (T152)
-- *(daemon)* Replace per-message cross-host connections with one pooled long-lived relay connection per remote host, multiplexed by request id (`RelayAck`), with heartbeat, exponential-backoff reconnect, and immediate `timed_out` + reason for in-flight asks on disconnect (T152b)
-- *(daemon,tui,protocol)* Add resumable cross-host `git bundle` transfer: 1 MiB hashed chunks over the relay connection behind a swappable `ChunkCodec`, whole-content hash verification, sender-side size cap (500 MB) and receiver staging cap (2 GB) configurable under `[cross_host]`, resume by receiver-reported missing chunks, 24 h staging purge, exponential-backoff auto retry then manual `XferResume`, no-common-ancestor refusal, and TUI progress line (T153)
-- *(daemon,core)* Add cross-host audit trail (`Event::XHostAudit`) in the existing event log for message send/receive, transfer start/resume/complete/fail and rejected requests (allowlist, rate limit, hop loop, relay-only gate), recording only sizes and SHA-256 hashes (never bodies or bundle content); query with `ertangle replay --xhost [--host H] [--project P]` (T155)
-- *(daemon,protocol)* Add binary chunk frames for cross-host transfers: a JSON header line followed by exactly `blob_len` raw bytes (about 25% smaller than base64), negotiated through `Hello.caps` / `RelayAck.caps` (`xfer-bin`) with automatic JSON+base64 fallback for older peers; the length is validated against 1 MiB + 4 KiB before any allocation or read, reads have a 30 s deadline, and oversize, un-negotiated, truncated or hash-mismatched blobs close the connection (T156)
-- *(tui,daemon,core)* Unify the multi-host sidebar into orthogonal Scope (project × host filter, grouped or flat with right-aligned `@host` tags) and Host Tree (`Host → Project → Session`) modes, sync `State::project_map` for cross-host logical project resolution, and make the Header badge follow the active scope with clickable host pills (T158)
-- *(daemon,tui,cli,web)* Add cross-host pairing with a 6-digit code, on-demand spawn consent on the receiver (allow once / always allow project / deny), and `[cross_host]` controls via `ertangle xhost`, `:xhost`, the settings Cross-host section and the Web UI (T161)
-- *(daemon,protocol,cli)* Replace manual `remote.token` copying with SPAKE2 pairing that derives per-host tokens (`ertangle xhost pair <name> <host:port>`, `:remotes <name> <host:port>`) (T162)
-- *(daemon,protocol,cli,tui)* Encrypt remote connections with Noise (`IKpsk2` for paired hosts with pinned keys, `NNpsk0` for token-only clients); pinned peers are refused over `NNpsk0`, and `[remote].require_encryption` (default `true`) refuses plaintext (T163)
-- *(daemon,cli,tui)* Give paired hosts full control by default (`[cross_host].pair_full_control`, switchable per host); full-control hosts skip spawn consent (T164)
-- *(daemon,tui,cli,web)* Unify paired-host records with trust-file migration; add `ertangle xhost hosts|revoke|unrevoke|forget`, an Inbound tab in `:remotes`, and a Web UI revoke button (T165)
-- *(daemon)* Defer a task's worker spawn until quota is available (`defer_until_quota` / task `spawn` spec), persisted across restarts (T169)
+- *(compact,tui)* Add auto_compact max_tokens cap for 1M-context models (T131)
+- *(acp,cli)* Accumulate ACP token usage and add cost --by-project (T134)
+- *(tui)* Add 400k/500k presets and freeform numeric input for auto_compact.max_tokens
+- *(tui)* Resolve plain local file paths and schemeless links in file preview
+- *(tui)* Add Rendered/Raw toggle for Markdown files in file preview
+- *(tui)* Streamline project and directory picker search and direct open
+- *(daemon)* Add per-role session_tokens with 12M default for workers
+- *(daemon)* Checkpoint, compact and resume sessions whose context fills mid-turn
+- *(daemon)* Add ertangle CLI fallback rule for PTY and non-MCP sessions
+- *(tui)* Group multi-host sidebar by host and route remote spawns safely
+- *(tui)* Add :login and :shell/:interactive suspend passthrough with RefreshAuth
+- *(tui)* Merge T141 suspend-TUI interactive passthrough and RefreshAuth
+- *(tui)* Remove projects from picker and prompt on unknown startup directory
+- *(tui)* Add :remotes panel with per-host connection control and auto_connect
+- *(tui)* Merge T143 :remotes management panel and auto_connect lifecycle
+- *(tui)* Aggregate cross-host pending items and w jump (T144)
+- *(remote)* Configure remote listener and saved remotes from config and TUI
+- *(tui)* Mouse support and non-black background for :remotes panel
+- *(tui)* Edit (e) and remove temporary hosts in :remotes panel
+- *(tui)* Add direct connect arguments to :remotes command
+- *(cli)* Add remotes list/add/remove subcommands and :remotes --save completion
+- *(cli)* Show copy-paste remote add commands in remote-info
+- *(daemon)* Report actually bound remote endpoints via RemoteInfo request
+- *(tui)* Add project-first multi-host sidebar data model (T149)
+- *(tui)* Render project-first multi-host sidebar, per-host ended folds, and remote project picker (T149)
+- *(daemon)* Add cross-host project map, allowlist and project@host:target parsing (T151)
+- *(daemon)* Forward cross-host messages and ask with allowlist, relay-only connections, hop loop detection and rate limiting (T152)
+- *(daemon)* Pool one long-lived multiplexed relay connection per remote host with heartbeat and backoff reconnect (T152b)
+- *(daemon)* Add resumable cross-host git bundle transfer with chunk hashing, size caps, staging purge and retry (T153)
+- *(daemon)* Add cross-host audit log events with replay --xhost query (T155)
+- *(daemon)* Add binary chunk frames for cross-host transfers with capability negotiation and JSON fallback (T156)
+- *(cost)* Track prompt-cache write/read tokens (T137 step 1)
+- *(daemon)* Add per-host cross-host keys and revocation (T157)
+- *(xhost)* Implement cross-host spawn, human confirmation, trust revocation, and branch fetch/merge (T154)
+- *(core,daemon)* Sync cross-host project_map in State snapshots (T158)
+- *(tui)* Implement unified Scope and HostTree multi-host sidebar (T158)
+- *(tui)* Add category tabs and live search to help overlay
+- *(config,tui)* Add TUI theme core, 6 presets, and custom TOML loader (T159)
+- *(tui)* Migrate all views to Theme, add live preview picker and :theme command (T159)
+- *(tui)* Add dedicated user_prompt and peer_prompt theme tokens
+- *(tui)* Add host picker stage after model in spawn picker
+- *(tui)* Pick host before agent and model in spawn picker
+- *(tui)* Flag remote sessions in resume picker Here scope
+- *(xhost)* Resolve cross-host project paths on receiver by name
+- *(xhost)* Add pairing protocol, daemon pairing state, and spawn consent
+- *(xhost)* Ask receiver to choose between ambiguous project names
+- *(web)* Show cross-host pairing code notice and spawn consent
+- *(tui)* Add :xhost commands, pairing prompt, and cross-host settings (T161)
+- *(cli)* Add ertangle xhost subcommands (T161)
+- *(daemon)* Add PAKE cross-host pairing (T162)
+- *(xhost)* Wire PAKE pairing into CLI and TUI with tests, docs and i18n (T162)
+- *(xhost)* Grant paired hosts full control by default (T164)
+- *(web)* List and revoke paired hosts; docs and i18n for T165
+- *(xhost)* Encrypt remote connections with Noise (T163)
+- *(daemon)* Judge antigravity third-party models by their 3p quota windows
+- *(scripts)* Light commit checks on worker worktree branches (T170)
+- *(daemon)* Warn on unreachable assignees and explain why a worker ended (T167)
+- *(daemon)* Defer a task's spawn until quota is available (T169)
+- *(daemon)* [**breaking**] Require encrypted remote connections by default
+- *(daemon)* Add task amendments that workers must acknowledge before review/done (T168)
+- *(web)* Pair devices with one-time links instead of the master token (T176)
+- *(daemon)* Resolve worker merge conflicts automatically (T175)
+- *(cli)* Queue ertangle check runs sharing a cargo target directory (T174)
+- *(tui)* Refresh the Web pairing QR code with r and show its remaining validity
+- *(mcp)* Add ertangle_kill for sessions the caller spawned
+- *(xhost)* Make one pairing work in both directions
+- *(xhost)* Identify paired hosts by their key instead of their name
+- *(xhost)* Ask about similar project names and offer to clone missing ones
+- *(xhost)* Scratch sessions that need no project checkout
+- *(tui)* Nest cross-host workers under the session that spawned them
+- *(xhost)* Let workers on other hosts report back to their spawner
+- *(xhost)* Let a spawner message its workers on other hosts
+- *(xhost)* Send relay requests back over the dialer's connection
+- *(daemon)* Async-net spike for the cross-host network layer (T188)
+- *(daemon)* Async-net v2 with multi-thread runtime, batching writer and caller-side credit
+- *(daemon)* Prepare the async transport for host links (T189 phase 0)
+- *(daemon)* Run host-to-host links over the async transport (T189 phases 1+2)
+- *(daemon)* Send requests back over streams of the host link (T189 phase 3)
+- *(xhost,tui)* View a listener-less paired host through the local daemon
+- *(tui,web)* Present agent slash commands and their output natively
+- *(tui)* Show every project's state in a project strip
+- *(tui)* Draw the project strip as filled pills
+- *(tui)* Number the project strip chips and jump with Space plus the digit
 
 ### 🐛 Bug Fixes
 
-- *(xhost)* A transfer refused for a hash mismatch now says which hashes and sizes differ (and the stream of a bad chunk); the daemon log lists the first 32 chunk hashes on both ends
-- *(cli)* A failing `ertangle check` now lists every failing test first, as `binary::path::test` with the start of its panic or error message (6 lines each, 20 tests), instead of possibly ending on cargo's `test failed` line and unrelated output (T192)
-- *(daemon,mcp)* One wake per task completion: later `TASK_DONE` / `TASK_BLOCKED` copies stay in the inbox, a forwarded copy the new session already has is dropped, the unread reminder skips messages already injected or read, and workers are told to report only through `ertangle_task_update` (T191)
-- *(daemon)* A reused worker can be merged again: resuming a session whose worktree was swept after a merge recreates the worktree and branch instead of moving it to the main repo without a branch, and an idle worker with nothing unmerged is fast-forwarded before it gets a new task (T190)
-- *(tui)* Project strip: the current project and projects waiting for you are filled pills (accent and warning colour) instead of bracketed, underlined text.
-- *(auth)* Claude credentials with a refresh token are no longer reported as expired when only the access token has lapsed.
-- *(quota)* Claude's weekly Fable allowance is shown as the `fable-7d` window, stays visible after turns on other models (they do not report it), and only counts for sessions on a Fable model.
-- *(daemon,mcp)* Everything ertangle puts into an agent conversation (bus nudges, briefs, merge-conflict prompts, tool replies) is in English; the UI keeps its language
-- *(xhost,mcp)* Workers spawned on another host, scratch ones included, can report back to the session that spawned them, and be messaged by it without naming a project
-- *(daemon)* Idle sessions survive a daemon restart as sleeping instead of failed: a message, task handoff or prompt resumes them, so a coordinator waiting for `TASK_DONE` is woken
-- *(web)* The Web server answers `400 Bad Request` to a malformed `Content-Length` (previously read as an empty body) and to a `/api/pair` body that is not valid JSON (previously `401`) (T177)
-- *(adapter,collab)* Warn when a native ACP `ask_question` call dangles and steer Antigravity sessions to `ertangle_question`
-- *(adapter)* Inject `ertangle` MCP server into OpenCode via `OPENCODE_CONFIG_CONTENT` to survive idle location-service eviction without duplicate child processes (T138)
-- *(tui)* Widen project picker modal and align styled columns by unicode display width with active projects first (T146)
-- *(tui)* Rebind spawn permission policy cycling from `Ctrl-E` to `Shift-Tab` (`BackTab`) so `Ctrl-E` works as Emacs end-of-line (T150)
-- *(core,daemon)* Check Antigravity `3p-*` quota windows for Claude/GPT models and Gemini windows for the rest, in the spawn gate, fallback and `QUOTA_WARN` (T166)
-- *(daemon)* Warn when a task is assigned to an unreachable session, report agent, model and limit when a worker ends, return early-limited tasks to `todo`, and stop counting finished idle workers toward `max_children` (T167)
-- *(test)* Isolate `tests/completions.rs` so it passes inside agent worktrees (T171)
+- *(handoff)* Cap briefing sections and fold/bound handoff.diff (T132)
+- *(acp)* Reconcile context fallback tokens when prompt returns explicit usage (T134)
+- *(daemon)* Drop timed-out bus waiter receiver under lock to prevent message loss race
+- Address code-review findings in ACP usage accounting, MCP preview, and TUI file links
+- *(tui)* Prioritize exact path matches in project picker and update help docs
+- *(tui)* Clear screen on view switches and sanitize display text
+- *(tui)* Force full repaint without cursor-position query on view switches
+- *(tui)* Skip full-screen clear on session selection changes
+- *(daemon)* Limit mid-turn checkpoint to Claude stream-json sessions
+- *(tui)* Look up session git branch off the UI thread
+- *(adapter)* Accumulate Claude token totals across turns and include cache writes
+- *(tui)* Widen project scope when w jumps to pending session in another project
+- *(adapter)* Inject ertangle MCP into OpenCode via OPENCODE_CONFIG_CONTENT
+- *(tui)* Align project picker columns by display width with styled rows
+- *(adapter)* Detect antigravity-cli GCP project auth before legacy oauth_creds.json
+- *(daemon)* Reject unconfigured agents on child session spawn
+- *(daemon)* Configure default agent in e2e test
+- *(tui)* Support paste and real cursor in :remotes add form
+- *(cli)* Derive remote-info endpoints and token from config instead of hardcoded ports
+- *(tui)* Show remote host totals in project switcher instead of local home project
+- *(tui)* Rebind spawn permission cycling from Ctrl-E to Shift-Tab (T150)
+- *(daemon)* Verify relay origin on cross-host spawn and fetch (T154)
+- *(acp,collab)* Warn on dangling native ask_question and steer Antigravity to ertangle_question
+- *(tui)* Apply explicit base foreground and overlay clear colors for light theme
+- *(config,tui)* Address T159 code review findings (contrast, lenient config, border_focused, settings preview)
+- *(xhost)* Route label@host replies and cross-host CLI ask
+- *(web)* Answer and count session-less questions such as cross-host spawn
+- *(daemon)* Cap request line length on socket and HTTP reads
+- *(tui)* Default spawn to local, add Ctrl-O host switch, fit spawn title
+- *(tui)* Focus new sessions across hosts and scope resume picker by logical project
+- *(tui)* Focus spawned sessions and sync active host across record frames
+- *(tui)* Focus exact spawned session id and preserve selection/host on frames
+- *(tui)* Treat session exit, handoff, and archive prune as list-changing events
+- *(xhost)* Refuse NNpsk0 by token alone for peers with a pinned key
+- *(adapter)* Split agy model-effort ids into model and effort options
+- *(tui)* Route test clipboard to fake sink and use fake web token (T172)
+- *(tui)* Translate cross-host settings values and list paired web devices
+- *(tui,web)* Keep the full project path out of web pairing links
+- *(xhost)* Refuse a pinned peer's token on plaintext Hello too
+- *(web)* Declare pendingProjectParam before the URL parsing assigns it
+- *(xhost)* Announce the real host name on macOS and Windows instead of the reserved local
+- *(xhost)* Target the sender's project for `@host` spawns and allow killing remote workers
+- *(xhost)* Keep remote workers after kill and persist ownership across restarts
+- *(xhost)* Close scratch session escapes found in review
+- *(daemon)* Let idle sessions sleep over a restart and wake on messages
+- *(daemon,mcp)* Put only English text into agent conversations
+- *(tui)* Always list sessions another host spawned here
+- *(quota)* Show Claude's Fable weekly window and keep it across turns
+- *(auth)* Treat Claude credentials with a refresh token as ready
+- *(quota)* Rename Claude's raw Fable window when quota events are applied
+- *(check)* Always name the failing tests
+- *(daemon)* Keep a reused worker's branch so it can be merged again
+- *(daemon)* Wake the recipient once per task completion
+- *(xhost)* Report the differing hashes of a refused transfer (T195)
+
+### 🚜 Refactor
+
+- *(core,daemon)* Share extract_prefixed_id helper in ertangle-core
+- Use 「」 and full-width colons in zh-TW messages, log detached auto-merge errors, identify web devices by source
+- Clean up pairing, web and automerge review findings (T177)
+- *(tui)* Drop the HostTree sidebar mode
+- *(config)* Remove unused tui sidebar_mode
+- *(xhost)* Unify host records into [hosts] and merge xhost/remotes into hosts
+- *(xhost)* Make transfer and rate-limit tuning constants
+
+### 📚 Documentation
+
+- *(tickets)* Mark completed early tickets T55-T79 as done
+- *(tickets)* Close T47 as done (step 2 superseded by auto_compact)
+- *(tickets)* Add T131-T134 token optimization and observability specs
+- *(tickets)* Mark T131-T134 as done
+- Document [auto_compact] settings, cost --by-project, and T131 follow-ups
+- Backfill T122-T133 MCP tools, project-scoped bus, and skill commands
+- *(tickets)* Plan T137 wakeup coalescing and cache-expiry cost; index T135-T136
+- *(tickets)* Mark T135 and T136 done
+- *(tickets)* Add T138-T141 for OpenCode MCP recovery, CLI fallback, blocked visibility, and TUI passthrough
+- *(tickets)* Add T142-T144 for multi-remote sidebar, management panel, and cross-host pending jump
+- *(tickets)* Finalize T138-T141 design decisions after grilling
+- *(tickets)* Add T145 for bilingual documentation and changelog sync
+- *(tickets)* Add T146 for project picker layout and CJK column alignment
+- *(tickets)* Add T147 for project list removal and unknown startup directory prompt
+- *(tickets)* Mark T140 done
+- *(tickets)* Mark T138 done
+- *(tickets)* Mark T146 done
+- *(tickets)* Mark T147 done
+- *(tickets)* Mark T144 done
+- Synchronize bilingual docs and changelog for T138-T147
+- *(tickets)* Mark T145 done
+- *(tickets)* Add T148 remote listener and remotes settings
+- *(tickets)* Add T149 project-first multi-host sidebar spec
+- *(research)* Add cross-host collaboration design and tickets T151-T153
+- *(tickets)* Add T154 cross-host spawn and merge
+- *(tickets)* Add T152b cross-host persistent connections
+- *(tickets)* Add T155-T157 and require confirmation for first cross-host spawn in T154
+- *(tickets)* Mark T138-T149 status as done to match index
+- *(tickets)* Mark T158 done
+- Document T158 multi-host Scope/HostTree sidebar and config
+- *(tickets)* Add T159 TUI theme system specification
+- Document T159 TUI theme system, presets, and custom theme config
+- *(tickets)* Mark T159 done
+- *(config)* List TUI theme semantic tokens in a reference table
+- *(tickets)* Add T160 cross-host project auto-resolution
+- *(tickets)* Add T161 cross-host pairing and spawn consent, T162 PAKE pairing
+- *(tickets)* Mark T161 cross-host pairing and spawn consent as done
+- *(tickets)* Specify T162 PAKE pairing and add T163 clear-text token auth
+- *(tickets)* Add T164 full-control pairing and raise T163 priority
+- *(tickets)* Add T165 unified cross-host host management
+- *(tickets)* Mark T164 as done
+- *(tickets)* Specify T163 Noise-encrypted remote connections
+- *(tickets)* Add T166 model-aware antigravity 3p quota
+- *(tickets)* Add T167-T171 workflow improvements
+- *(tickets)* Mark T171 as done
+- *(tickets)* T167 finished workers free their max_children slot
+- *(tickets)* Mark T166 as done
+- *(tickets)* Mark T169 as done
+- Document cross-host pairing, encryption, host management and T166-T171 changes
+- *(xhost)* Fix outdated encryption defaults in help and CONFIG.zh-TW
+- *(tickets)* Add T172 test token leak and T173 flaky test
+- *(tickets)* Add T174-T176 for check queueing, merge auto-resolve and web device pairing
+- *(tickets)* Add T177 review cleanup
+- *(tickets)* Add T178 readable user docs
+- Make cross-host docs task-first and drop ticket ids (T178)
+- *(tickets)* Add T181 xhost reverse channel and T182 TUI view over it
+- *(xhost)* Describe the reverse channel and close T181
+- *(tickets)* Mark T181 done
+- *(tickets)* Add T183 cross-host consolidation inventory
+- *(tickets)* Record T183 decisions and plan T184-T188
+- *(tickets)* Mark T184 and T187 done
+- *(xhost)* Rewrite cross-host docs for the [hosts] model
+- *(tickets)* Mark T185 done
+- *(tickets)* Mark T186 done
+- *(tickets)* Correct T188 result figures
+- *(tickets)* Correct T188 v2 break-even
+- Describe the multiplexed host links (T189 phase 4)
+- *(tickets)* Add T189 host links on the async transport
+- *(tickets)* Mark T189 done
+- *(tickets)* Add T190-T194 (workflow fixes, native slash presentation, project strip)
+- *(tickets)* Mark T192 done
+- *(tickets)* Mark T190 and T191 done
+- *(tickets)* Add T195 intermittent transfer hash mismatch
+- *(tickets)* T195 needs info
+- *(tickets)* Mark T196 done
+
+### ⚡ Performance
+
+- *(mcp,collab)* Filter MCP tools by role, compact payloads, and dedup collab prompt (T133)
+
+### 🎨 Styling
+
+- *(tui)* Use host section rules and project-colored guide bar in grouped sidebar
+- *(tui)* Adopt monochrome underline tabs for help and settings panels
+- *(tui)* Clean up help overlay spacing, remove key bg block, clarify task dep glyph
+- *(tui)* Add monochrome scrollbars and settings panel spacing
+
+### 🧪 Testing
+
+- *(tui)* Update Antigravity model assertion to gemini-4-hydrogen and mark T142 done
+- *(completions)* Guard spawned test daemon with Drop cleanup
+- *(tui)* Isolate config, state, themes, and token paths in tests
+- *(tui)* Remove env mutation and add spawn focus and host sync tests
+- *(completions)* Isolate spawned binary from agent session environment (T171)
+- *(daemon)* Tolerate retried Begin in xfer audit test (T173)
+- *(daemon)* Stub missing agents on PATH and serialize ERTANGLE_SOCKET users so tests pass without installed agents (CI)
+- *(daemon)* Wait for asynchronous noise_failed audits instead of asserting immediately
+- *(daemon)* Stop the kill_bg_proc stand-ins from expiring under load
+- *(daemon)* Widen timing margins in load-sensitive host link tests
+- *(daemon)* Stop request order deciding the silent request in host link test
+- *(tui)* Pin the home project in the project strip key test
+- *(daemon)* Name the leaked secret instead of printing it; add T196
+- *(daemon)* Fix flaky tests and keep stopped sessions ended (T196)
+- *(daemon)* Never launch a real agent from tests that need a fake one
+- *(daemon)* Keep the fake agent running so its session does not end by itself
+- *(daemon)* Wait for the transfer audit entry before asserting on it
 
 ### ⚙️ Miscellaneous Tasks
 
-- *(hooks)* Run only light pre-commit checks on worker worktree branches (`ERTANGLE_FULL_HOOK=1` forces the full set) (T170)
+- *(auto-compact)* Default max_tokens to 0 (percentage-only)
+- *(adapter)* Update Antigravity fallback model list and mark T139 done
+- *(i18n)* Add cross-host CLI and TUI translations (T161)
+- *(deny)* Ignore RUSTSEC-2026-0620 for curve25519-dalek 4.x via spake2 (nightly-only)
+
+### Wip
+
+- *(xhost)* Remove legacy pairing, restricted peers, plaintext and JSON xfer paths (does not build yet)
+- *(xhost)* Daemon lib builds
+- *(tui)* Drop cross-host restricted-peer settings
+- *(cli)* Drop restricted-peer xhost subcommands
+- Drop project_map, update mcp text
+- Fix unit tests
+- Tests harness paired, drop obsolete tests
+- Tests
+- Tests named env
+- Tests pake peers
+- Tests.rs compiles
+- Noise e2e tests
+- *(xhost)* Pool tests use Noise IK
+- *(xhost)* Daemon lib tests green
+- *(xhost)* Tui tests, clippy
+- I18n
+- Docs, changelog
 
 ## [1.11.1] - 2026-12-08
 
