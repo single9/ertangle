@@ -368,17 +368,32 @@ pub fn spawn(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         Transport::Auto => supports_structured(&spec.kind),
     };
 
+    let can_fallback_to_pty =
+        spec.transport == Transport::Auto && spec.model.is_none() && spec.resume.is_none();
+
     if want_structured {
-        match structured_start(spec.clone(), tx.clone()) {
-            Ok(ctl) => return Ok(ctl),
-            Err(e)
-                if spec.transport == Transport::Auto
-                    && spec.model.is_none()
-                    && spec.resume.is_none() =>
-            {
-                tracing::warn!("{} 原生協定啟動失敗，退回 PTY：{e}", spec.kind);
+        if can_fallback_to_pty {
+            // Isolate structured startup on a private channel when PTY fallback is possible:
+            // if structured startup fails, dropping `srx` prevents any late events (especially a
+            // stale `AgentEvent::Exited` from its reaper thread) from killing the fallback PTY session.
+            let (stx, srx) = std::sync::mpsc::channel();
+            match structured_start(spec.clone(), stx) {
+                Ok(ctl) => {
+                    std::thread::spawn(move || {
+                        for ev in srx {
+                            if tx.send(ev).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                    return Ok(ctl);
+                }
+                Err(e) => {
+                    tracing::warn!("{} 原生協定啟動失敗，退回 PTY：{e}", spec.kind);
+                }
             }
-            Err(e) => return Err(e),
+        } else {
+            return structured_start(spec, tx);
         }
     }
 
@@ -490,6 +505,86 @@ fn structured_start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn auto_fallback_to_pty_does_not_receive_stale_exit_from_failed_acp() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        let dir =
+            std::env::temp_dir().join(format!("ertangle-adapter-fallback-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let stub = dir.join("fake-opencode");
+        std::fs::write(&stub, "#!/bin/sh\nexec cat >/dev/null\n").expect("write stub");
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod stub");
+
+        let (tx, rx) = mpsc::channel();
+        let spec = SessionSpec {
+            id: "ses_fallback_test".into(),
+            kind: AgentKind::OpenCode,
+            cwd: dir.clone(),
+            transport: Transport::Auto,
+            bin: Some(stub.to_string_lossy().to_string()),
+            args: vec![],
+            model: None,
+            effort: None,
+            env: vec![],
+            permission: PermissionPolicy::Auto,
+            allowed_tools: vec![],
+            disallowed_tools: vec![],
+            read_only: false,
+            sandbox: None,
+            outer_sandbox: None,
+            mcp_exe: None,
+            system_append: None,
+            initial_prompt: None,
+            initial_attachments: vec![],
+            resume: None,
+            cols: 80,
+            rows: 24,
+        };
+
+        let ctl = spawn(spec, tx).expect("fallback to PTY must succeed");
+        assert_eq!(ctl.transport(), "pty");
+
+        // Wait longer than the 100ms reaper poll interval: no stale Exited from the aborted ACP
+        // attempt may arrive on the live PTY session's channel.
+        let deadline = Instant::now() + Duration::from_millis(250);
+        while let Some(rem) = deadline.checked_duration_since(Instant::now()) {
+            match rx.recv_timeout(rem) {
+                Ok(AgentEvent::Exited(code)) => {
+                    panic!("received stale Exited({code:?}) while fallback PTY session is live");
+                }
+                Ok(_) => continue,
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!("event channel disconnected while fallback PTY session is live");
+                }
+            }
+        }
+
+        ctl.kill().expect("kill fallback PTY session");
+        let kill_deadline = Instant::now() + Duration::from_secs(5);
+        let mut saw_exit = false;
+        while let Some(rem) = kill_deadline.checked_duration_since(Instant::now()) {
+            match rx.recv_timeout(rem) {
+                Ok(AgentEvent::Exited(_)) => {
+                    saw_exit = true;
+                    break;
+                }
+                Ok(_) => continue,
+                Err(_) => break,
+            }
+        }
+        assert!(
+            saw_exit,
+            "expected Exited after killing fallback PTY session"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn which_finds_sh_and_misses_nonsense() {
