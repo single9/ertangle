@@ -190,7 +190,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | Mouse Drag | Select text in center pane; release to copy via **OSC 52** |
 | Click File Link / Path | Open the centered **File Preview** overlay for `file://` links, schemeless Markdown links, and plain/backticked paths (supports `#L<start>-L<end>` and `:line` suffixes; Markdown files default to Rendered view and toggle Rendered/Raw with `r`/`m`; `j`/`k`/`Ctrl+d`/`Ctrl+u`/`PgUp`/`PgDn`/`g`/`G` scroll, `y` copy path, `o` open externally, `Esc`/`q` or click outside to close) |
 | Mouse Wheel | Scroll `Sessions` when over the left sidebar, scroll picker lists when a picker overlay is open, or scroll the center pane |
-| `Y` (or `/copy`) | Copy current center pane content (excluding the title, separators and sidebars) |
+| `Y` (or `:copy`) | Copy current center pane content (excluding the title, separators and sidebars) |
 | `F2` | Toggle mouse capture mode (disable to use native terminal selection, or use `Shift`+Drag) |
 | `PgUp` / `PgDn` | Scroll transcript up / down (pauses auto-scroll) |
 | `Home` / `End` | Jump to top / jump to bottom and resume auto-following (`▼ follow`) |
@@ -208,7 +208,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `Shift-Enter` / `Ctrl-Enter` / `Ctrl-J` | Native newline in prompt input (via Kitty keyboard enhancement with `Ctrl-J` fallback; expands up to 8 lines) |
 | `Option` / `Cmd` editing shortcuts | Supports macOS / readline cursor & delete shortcuts (`Option+Left/Right`, `Option+Backspace` / `Ctrl-W`, `Option+Delete`, `Cmd+Left/Right/Backspace`, `Ctrl-K`) |
 | Stopped-session send prompt | Confirms before sending a prompt to an exited, failed, or sleeping session, automatically resuming/waking it (preserving draft on cancel) |
-| `Alt-Enter` | **Queue prompt**: If session is busy, queues in daemon to send automatically when idle; pending prompts appear dimmed at the end of the transcript until delivered |
+| `Alt-Enter` | **Queue prompt**: If session is busy, queues in daemon to send automatically when idle; queued prompts appear dimmed and marked `[queued]` at the end of the transcript until delivered |
 | `Enter` while the agent is busy | Sends the prompt to the agent at once; it shows dimmed and marked `[pending]` until the agent takes it (Claude and Codex between steps, other agents when the turn ends), then becomes a normal prompt line where the agent read it |
 | `↑` / `↓` | Cycle command and prompt input history (persisted across restarts) |
 

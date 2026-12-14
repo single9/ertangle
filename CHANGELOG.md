@@ -7,7 +7,7 @@ All notable changes to this project will be documented in this file.
 
 - *(tui)* A prompt sent with Enter while the agent is busy shows dimmed with `[等待送達]` until the agent takes it, then becomes a normal prompt line where the agent read it. Claude (`--replay-user-messages`) and Codex (`userMessage` items) report when they take it; other agents count as taking it when the turn ends. The Web UI shows it the same way (T201)
 - *(web)* `:` and `/` split the Web command palette like the TUI's command lines: `:` lists and runs the Web version's own commands (`:merge`, `:diff`, `:exec`…), `/` only the selected agent's slash commands, titled with the agent and sent to it even when a built-in shares the name; `//name` still forwards. `/name` that only exists as a built-in and `:name` that only the agent has send nothing and point to the other prefix. Two buttons above the input open either side on a phone (T200)
-- *(tui)* Queued prompts appear dimmed at the end of the transcript (and in Grid panes) with a pending tag until delivered
+- *(tui)* Queued prompts appear dimmed at the end of the transcript (and in Grid panes) with a `[queued]` tag until delivered
 
 - *(tui)* The header's session count and cost follow the project scope, like the task count next to them
 - *(tui)* The project strip is quieter: a failure is reported only until you look at its project or session, also after the TUI restarts (it was reported until `:clean`), and failed and running are marks without a count; waiting keeps its count

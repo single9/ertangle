@@ -22,7 +22,7 @@ https://github.com/user-attachments/assets/162f22bb-80cf-4e82-8fbd-1142cbe48dd2
 - **跨廠商多 Agent 協同開發**：同時混合 Claude Code、Antigravity、OpenCode 與 Codex。每個結構化 session 都會自動注入 **22 個 MCP 協作工具**，讓 Coordinator 拆解相依任務、平行啟動 Worker、互傳訊息並自動等待回報。
 - **Worktree 隔離 + TUI 行內審查與安全合併**：每個 Worker 在獨立的 `git worktree` (`ertangle/<session>`) 開發不打架。直接在 TUI 看彩色 Diff、按 `c` 逐行留審查意見打回修正、按 `X` 退回單一區塊，確認無誤後按 `M` 安全合併 (遇衝突可用 `:merge --resolve` 委派 Worker 解衝突)。啟用 `[review]` 後，Worker 完成任務時會自動交給 Reviewer 審查 (優先挑另一家 Agent)，通過才放行合併。
 - **額度感知與跨 Agent 無縫交接**：即時監控各家帳號的 `5h / 7d` 額度。當某家快達上限時，可透過 `:handoff` 把同一個 worktree、分支與自動整理的交接摘要無縫交給另一家 Agent 接棒，發給舊 session 的訊息也會自動轉寄。
-- **常駐 Daemon、多主機聚合與手機 Web PWA**：Rust + Ratatui 原生打造 (`< 20 MB` 記憶體)。按 `q` 離開 TUI 後 Agent 繼續在背景執行；標頭下方的專案列會顯示每個專案有幾個 Session 在等你、失敗或執行中，按 `Space 1`–`Space 9` 或 `,` / `.` 切換專案，按 `w` 跨專案／跨主機跳轉至待處理請求；按 `Space w` 顯示終端機 QR Code，出門用手機就能看進度、核准權限、回答 Agent 問題與一鍵合併。
+- **常駐 Daemon、多主機聚合與手機 Web PWA**：Rust + Ratatui 原生打造 (`< 20 MB` 記憶體)。按 `q` 離開 TUI 後 Agent 繼續在背景執行；標頭第一列的專案列會顯示每個專案有幾個 Session 在等你、失敗或執行中，按 `Space 1`–`Space 9` 或 `,` / `.` 切換專案，按 `w` 跨專案／跨主機跳轉至待處理請求；按 `Space w` 顯示終端機 QR Code，出門用手機就能看進度、核准權限、回答 Agent 問題與一鍵合併。
 - **跨主機協作**：用 6 位數配對碼連接兩台機器一次即雙向可用，不需複製 token。配對後可在同一個 TUI 檢視並操作另一台主機的 Session (`:hosts` 管理已配對主機)，也能把 Worker 派到另一台主機執行。連線一律以 Noise 加密，並可隨時停用或忘記主機。詳見 [CLI](docs/CLI.zh-TW.md)、[TUI 指南](docs/TUI-GUIDE.zh-TW.md#跨主機配對) 與[設定文件](docs/CONFIG.zh-TW.md)。不需要程式碼的工作可用 `ertangle spawn --scratch --project @host` 在拋棄式目錄執行 agent。
 
 ```text
