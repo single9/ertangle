@@ -9,7 +9,8 @@ use std::collections::VecDeque;
 use std::fmt::Write as _;
 
 use ertangle_core::{
-    now_millis, AgentKind, BusMessage, MsgKind, Role, SessionStatus, Target, TaskStatus,
+    now_millis, AgentKind, BusMessage, Event, MsgKind, Record, Role, SessionStatus, Target,
+    TaskStatus,
 };
 use ratatui::buffer::Buffer;
 
@@ -105,7 +106,17 @@ fn set_task(app: &mut App, id: &str, status: TaskStatus) {
     }
 }
 
+fn apply(app: &mut App, event: Event) {
+    let seq = app.state.seq.saturating_add(1);
+    app.state.apply(&Record {
+        seq,
+        ts: now_millis(),
+        event,
+    });
+}
+
 const PROMPT: &str = "Add JWT login to acme-api: split the API and UI work between two workers";
+const FOLLOWUP: &str = "Also add an expiry check to verify_bearer";
 const COMMENT: &str = "Read the JWT secret from config instead of a hard-coded fallback";
 
 /// The whole story, beat by beat.
@@ -113,6 +124,9 @@ fn reel() -> Reel {
     let _en = ertangle_core::i18n::agent_scope();
     let mut r = Reel::default();
     let mut app = base_app();
+
+    // 1. Start from the full active workspace: coordinator, two workers, two running tasks,
+    //    and a second project in the strip.
     let mut docs = session("ses_docs", "docs", OTHER_ROOT, AgentKind::Codex, "gpt-5");
     docs.cost = cost(0.0153, 940, 210);
     app.state.sessions.insert(docs.id.clone(), docs);
@@ -121,19 +135,6 @@ fn reel() -> Reel {
         "Drafting the login section of README.md.".to_string(),
     ]);
 
-    // 1. An empty project.
-    r.shot(&mut app, 1500);
-
-    // 2. Spawn the coordinator and type its prompt.
-    app.mode = Mode::Spawn;
-    app.spawn_target = Some((AgentKind::ClaudeCode, Some("claude-sonnet-4-5".into())));
-    app.spawn_role = Role::Coordinator;
-    r.shot(&mut app, 700);
-    r.type_text(&mut app, PROMPT);
-    r.shot(&mut app, 900);
-    app.mode = Mode::Normal;
-    app.input.clear();
-    app.input_cursor = 0;
     let mut coord = session(
         "ses_coord",
         "coord",
@@ -145,18 +146,12 @@ fn reel() -> Reel {
     coord.status = SessionStatus::Busy;
     coord.cost = cost(0.0124, 820, 140);
     app.state.sessions.insert(coord.id.clone(), coord);
-    select(&mut app, "ses_coord");
-    transcript(&mut app, "ses_coord").push_back(format!("» {PROMPT}"));
-    r.shot(&mut app, 900);
-    stream(
-        &mut r,
-        &mut app,
-        "ses_coord",
-        "Plan: worker-api builds /api/login and the JWT middleware, worker-ui builds the login form.",
-    );
-    r.shot(&mut app, 1200);
+    transcript(&mut app, "ses_coord").extend([
+        format!("❯ {PROMPT}"),
+        "Plan: worker-api builds /api/login and the JWT middleware, worker-ui builds the login form."
+            .to_string(),
+    ]);
 
-    // 3. Two workers appear under it, in Sessions and in Flow.
     for (id, label, task_id, title, created) in [
         (
             "ses_api",
@@ -188,12 +183,12 @@ fn reel() -> Reel {
             MsgKind::Handoff,
             &format!("[ertangle task assigned id={task_id}] {title}"),
         );
-        select(&mut app, "ses_coord");
-        r.shot(&mut app, 1500);
     }
-    r.shot(&mut app, 1300);
+    select(&mut app, "ses_coord");
+    r.shot(&mut app, 2200);
 
-    // 4. worker-api's transcript streams in, with tool lines.
+    // 2. worker-api's transcript streams in; while it is busy editing, the user sends a
+    //    follow-up prompt that shows dimmed with `[pending]` until the agent takes it.
     select(&mut app, "ses_api");
     transcript(&mut app, "ses_api").push_back(
         "» [coord] Implement /api/login and JWT bearer verification middleware in src/auth.rs."
@@ -206,23 +201,55 @@ fn reel() -> Reel {
         "ses_api",
         "I'll implement `/api/login` and the JWT verification middleware in `src/auth.rs`.",
     );
-    for (call, result) in [
-        ("▸ Read: src/auth.rs", "  ✓ 42 lines"),
-        ("▸ Edit: src/auth.rs", "  ✓ +38 -2"),
-        ("▸ Bash: cargo test --lib auth", "  ✓ 8 passed"),
-    ] {
-        transcript(&mut app, "ses_api").push_back(call.into());
-        r.shot(&mut app, 450);
-        transcript(&mut app, "ses_api").push_back(result.into());
-        r.shot(&mut app, 300);
-    }
+    transcript(&mut app, "ses_api").push_back("▸ Read: src/auth.rs".into());
+    r.shot(&mut app, 450);
+    transcript(&mut app, "ses_api").push_back("  ✓ 42 lines".into());
+    r.shot(&mut app, 300);
+    transcript(&mut app, "ses_api").push_back("▸ Edit: src/auth.rs".into());
+    r.shot(&mut app, 450);
+
+    // User types and sends a follow-up while worker-api is busy.
+    app.mode = Mode::Prompt;
+    r.shot(&mut app, 300);
+    r.type_text(&mut app, FOLLOWUP);
+    r.shot(&mut app, 350);
+    app.mode = Mode::Normal;
+    app.input.clear();
+    app.input_cursor = 0;
+    apply(
+        &mut app,
+        Event::UserPrompt {
+            session: "ses_api".into(),
+            text: FOLLOWUP.into(),
+            from: None,
+            pending: true,
+        },
+    );
+    r.shot(&mut app, 1200);
+
+    // Tool result lands above the dimmed pending prompt, then the agent takes it.
+    transcript(&mut app, "ses_api").push_back("  ✓ +38 -2".into());
+    r.shot(&mut app, 700);
+    apply(
+        &mut app,
+        Event::PromptDelivered {
+            session: "ses_api".into(),
+            text: FOLLOWUP.into(),
+        },
+    );
+    r.shot(&mut app, 900);
+
+    transcript(&mut app, "ses_api").push_back("▸ Bash: cargo test --lib auth".into());
+    r.shot(&mut app, 450);
+    transcript(&mut app, "ses_api").push_back("  ✓ 8 passed".into());
+    r.shot(&mut app, 300);
     transcript(&mut app, "ses_api").push_back(String::new());
     transcript(&mut app, "ses_api").push_back("## Summary".into());
     stream(
         &mut r,
         &mut app,
         "ses_api",
-        "- Added `issue_token` and `verify_bearer`; all 8 unit tests pass",
+        "- Added `issue_token` and `verify_bearer` with expiry check; all 8 unit tests pass",
     );
     if let Some(s) = app.state.sessions.get_mut("ses_api") {
         s.cost = cost(0.0845, 2810, 760);
@@ -361,7 +388,7 @@ fn export() {
 fn demo_reel_tells_the_story_in_order() {
     let reel = reel();
     let total = reel.total_ms();
-    assert!((30_000..=45_000).contains(&total), "{total} ms");
+    assert!((30_000..=55_000).contains(&total), "{total} ms");
     let text = |b: &Buffer| b.content.iter().map(|c| c.symbol()).collect::<String>();
     let first = |needle: &str| {
         reel.frames
@@ -369,10 +396,28 @@ fn demo_reel_tells_the_story_in_order() {
             .position(|(b, _)| text(b).contains(needle))
             .unwrap_or_else(|| panic!("no frame shows {needle}"))
     };
+    let opening = text(&reel.frames[0].0);
+    assert!(
+        opening.contains("3/3 live") && opening.contains("2 tasks"),
+        "first frame should show the full active state: {opening}"
+    );
+    let pending_frame = first("[pending]");
+    let delivered_frame = reel
+        .frames
+        .iter()
+        .enumerate()
+        .skip(pending_frame + 1)
+        .find(|(_, (b, _))| {
+            let t = text(b);
+            t.contains(FOLLOWUP) && !t.contains("[pending]")
+        })
+        .map(|(i, _)| i)
+        .expect("pending prompt should become a normal delivered prompt");
     let beats = [
-        first("coord"),
         first("worker-ui"),
-        first("verify_bearer"),
+        pending_frame,
+        delivered_frame,
+        first("issue_token"),
         first("TASK_DONE task_21f41b"),
         first("Drafting the login section"),
         first("hard-coded fallback"),
