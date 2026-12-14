@@ -295,7 +295,18 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 | `port` | `7421` | 連接埠 |
 | `accept_master_token` | `true` | `false` 表示只接受已配對的裝置，拒絕遠端 token |
 
-已配對的裝置擁有完整控制權，且 Web 版使用未加密的 HTTP，建議只在 Tailscale 等私有網路上使用。Web 版內建於執行檔，支援權限核准、互動式提問、斜線指令面板、`!` shell 指令、檔案與圖片預覽，以及 Diff 審查與合併。
+已配對的裝置擁有完整控制權，且 Web 版使用未加密的 HTTP，建議只在 Tailscale 等私有網路上使用。Web 版內建於執行檔，支援權限核准、互動式提問、命令面板、`!` shell 指令、檔案與圖片預覽，以及 Diff 審查與合併。
+
+Web 版的命令與 TUI 的命令列相同：在輸入框開頭輸入，或點輸入框上方的 `: 命令` 與 `/ 指令` 按鈕 (適合手機使用)：
+
+| 輸入 | 結果 |
+| --- | --- |
+| `:name` | 列出並執行 Web 版自己的命令 (`:merge`、`:diff`、`:model`、`:exec <cmd>` 等) |
+| `/name` | 列出並送出所選 Session 的 Agent 指令，即使有同名的 `:` 命令也一樣；`//name` 仍可使用 |
+| 只有 `:` 有的 `/name` | 不送出；提示改用 `:name` |
+| 只有 Agent 有的 `:name` | 不執行；提示改用 `/name` |
+
+沒有選取 Session，或 Agent 沒有回報任何指令時，`/` 面板會以一行說明。
 
 ### 傳輸加密
 

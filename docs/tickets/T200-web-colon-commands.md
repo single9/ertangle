@@ -1,6 +1,6 @@
 # T200: Web UI: `:` for ertangle commands, `/` for the agent's own
 
-Status: ready-for-agent
+Status: done
 
 Priority: P3 / Scope: web / Depends on: T199
 

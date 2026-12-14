@@ -295,7 +295,18 @@ Pairing a host again replaces its record.
 | `port` | `7421` | Port |
 | `accept_master_token` | `true` | `false` accepts paired devices only and refuses the remote token |
 
-Paired devices have full control and the Web version speaks unencrypted HTTP, so use it only on a private network such as Tailscale. It is built into the binary and supports permission approvals, interactive questions, the slash command palette, `!` shell commands, file and image previews, and Diff review and merge.
+Paired devices have full control and the Web version speaks unencrypted HTTP, so use it only on a private network such as Tailscale. It is built into the binary and supports permission approvals, interactive questions, command palettes, `!` shell commands, file and image previews, and Diff review and merge.
+
+Commands in the Web version work like the TUI's command lines. Type them at the start of the input, or tap the `: 命令` and `/ 指令` buttons above it (handy on a phone):
+
+| You type | Result |
+| --- | --- |
+| `:name` | Lists and runs the Web version's own commands (`:merge`, `:diff`, `:model`, `:exec <cmd>`, …) |
+| `/name` | Lists and sends the selected session's agent commands, also when a `:` command has the same name; `//name` works too |
+| `/name` that only `:` has | Nothing is sent; a hint says to use `:name` |
+| `:name` that only the agent has | Nothing is run; a hint says to use `/name` |
+
+With no selected session, or an agent that reported no commands, the `/` palette says so in one line.
 
 ### Transport Encryption
 

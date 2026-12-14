@@ -1391,19 +1391,17 @@ mod tests {
         assert!(INDEX_HTML.contains("id=\"btn-cmd-palette\""));
         assert!(INDEX_HTML.contains("id=\"btn-shell-prefix\""));
         assert!(INDEX_HTML.contains("const WEB_COMMANDS = ["));
-        assert!(INDEX_HTML.contains("function toggleCmdPalette()"));
+        assert!(INDEX_HTML.contains("function toggleCmdPalette(side)"));
         assert!(INDEX_HTML.contains("function prefillShellCmd()"));
         assert!(INDEX_HTML.contains("function syncCmdPalette("));
         assert!(INDEX_HTML.contains("function selectCmdPaletteItem("));
         assert!(INDEX_HTML.contains("function handlePromptKey("));
-        assert!(INDEX_HTML.contains("function combinedWebCommands("));
         assert!(INDEX_HTML.contains("ArrowDown"));
         assert!(INDEX_HTML.contains("ArrowUp"));
-        assert!(INDEX_HTML.contains("|| \"agent\"} 指令`"));
         assert!(INDEX_HTML.contains("line.startsWith(\"⌘ \")"));
         assert!(INDEX_HTML.contains("kind === \"session_commands\""));
         assert!(INDEX_HTML.contains("slash_commands = event.commands || []"));
-        assert!(INDEX_HTML.contains("placeholder=\"輸入 Prompt、/命令 或 !Shell 指令…\""));
+        assert!(INDEX_HTML.contains("placeholder=\"輸入 Prompt、:命令、/指令 或 !Shell 指令…\""));
         assert!(INDEX_HTML.contains("text.startsWith(\"!!\")"));
         assert!(INDEX_HTML.contains("const command = text.slice(2).trim()"));
         assert!(INDEX_HTML.contains("attach_to_prompt: true"));
@@ -1413,9 +1411,105 @@ mod tests {
         assert!(INDEX_HTML.contains("已送出 Shell 命令"));
         assert!(INDEX_HTML.contains("text.startsWith(\"//\")"));
         assert!(INDEX_HTML.contains("webCommandByVerb(verb)"));
-        // A name the agent reported goes to the agent and hides the built-in, as on the TUI's `/` line.
-        assert!(INDEX_HTML.contains("webCommandByVerb(verb) && !agentReported"));
-        assert!(INDEX_HTML.contains("!reported.has(c.name)"));
+    }
+
+    /// The JavaScript of the command palette and routing, cut out of the page for a Node run.
+    fn command_palette_js() -> String {
+        let start = INDEX_HTML
+            .find("    const WEB_COMMANDS = [")
+            .expect("WEB_COMMANDS");
+        let end = INDEX_HTML[start..]
+            .find("    let cmdPaletteItems")
+            .expect("palette state")
+            + start;
+        let mut js = INDEX_HTML[start..end].to_string();
+        for name in [
+            "function activeSlashCommands()",
+            "function activeAgentName()",
+            "function isBuiltinVerb(",
+            "function builtinPaletteItems(",
+            "function agentPaletteItems(",
+            "function webCommandByVerb(",
+            "function routeCommand(",
+        ] {
+            let at = INDEX_HTML.find(name).expect(name);
+            let body_end = INDEX_HTML[at..].find("\n    }\n").expect("function end") + at + 7;
+            js.push_str("    ");
+            js.push_str(&INDEX_HTML[at..body_end]);
+        }
+        js
+    }
+
+    /// T200: `:` lists and runs built-ins only, `/` the agent's reported commands only.
+    #[test]
+    fn web_colon_and_slash_split_the_command_palette() {
+        // Both sides are reachable without a keyboard (phones).
+        assert!(INDEX_HTML.contains("onclick=\"toggleCmdPalette(':')\""));
+        assert!(INDEX_HTML.contains("onclick=\"toggleCmdPalette('/')\""));
+        assert!(INDEX_HTML.contains("cmdPaletteTitle = \"ertangle 命令\""));
+        assert!(INDEX_HTML.contains("cmdPaletteTitle = `${activeAgentName()} 指令`"));
+        assert!(INDEX_HTML.contains("/^([:\\/])([^\\s]*)$/"));
+        // Built-ins are typed after `:`; none is listed under `/`.
+        assert!(INDEX_HTML.contains("{ name: \":merge\""));
+        assert!(!INDEX_HTML.contains("{ name: \"/merge\""));
+
+        // Run the routing for real when Node is available.
+        let script = format!(
+            "{}\n{}",
+            command_palette_js(),
+            r#"
+let state = { sessions: {
+  s1: { kind: "claude", slash_commands: ["compact", "model", "/context"] },
+  s2: { kind: "codex", slash_commands: [] } } };
+let activeSession = "s1";
+const assert = require("assert");
+const R = t => routeCommand(t, activeSlashCommands());
+// Each prefix lists only its side.
+assert.deepStrictEqual(builtinPaletteItems("m").map(c => c.name), [":merge", ":model"]);
+assert.deepStrictEqual(agentPaletteItems("co").map(c => c.name), ["/compact", "/context"]);
+assert.strictEqual(agentPaletteItems("")[0].desc, "claude 指令");
+// A shared name goes to the side of the prefix.
+assert.deepStrictEqual(R("/model opus"), { kind: "forward", text: "/model opus" });
+assert.deepStrictEqual(R(":model"), { kind: "web", verb: "model", rest: "" });
+// The two "use the other prefix" hints; nothing is sent.
+assert.strictEqual(R("/merge").kind, "hint");
+assert.ok(R("/merge").message.includes(":merge"));
+assert.strictEqual(R(":compact").kind, "hint");
+assert.ok(R(":compact").message.includes("/compact"));
+assert.strictEqual(R(":zzz").message, "未知的命令：zzz");
+// `//name` keeps forwarding; unreported names go with a warning; `:exec` runs a shell command.
+assert.deepStrictEqual(R("//merge"), { kind: "forward", text: "/merge" });
+assert.deepStrictEqual(R("/nope x"), { kind: "forward", text: "/nope x", warn: true });
+assert.deepStrictEqual(R(":exec ls -la"), { kind: "exec", command: "ls -la" });
+// Empty `/` list: one info line.
+activeSession = "s2";
+assert.ok(agentPaletteItems("")[0].info);
+assert.strictEqual(agentPaletteItems("")[0].desc, "codex 沒有回報任何指令");
+activeSession = null;
+assert.strictEqual(agentPaletteItems("")[0].desc, "沒有選取的 session");
+"#
+        );
+        let Ok(mut child) = std::process::Command::new("node")
+            .arg("-")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+        else {
+            eprintln!("node not found; skipping the routing run");
+            return;
+        };
+        {
+            use std::io::Write;
+            let mut stdin = child.stdin.take().expect("stdin");
+            stdin.write_all(script.as_bytes()).expect("write script");
+        }
+        let out = child.wait_with_output().expect("node output");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     /// T119: long user/peer messages and shell output fold into a per-message `<details>`.
