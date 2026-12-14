@@ -14067,7 +14067,8 @@ fn looked_at_failures_survive_a_restart_of_the_tui() {
     crate::strip::switch(&mut app, &crate::strip::Target::Root("/work/p03".into()));
     render_size(&mut app, 100, 24);
     let kept: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(kept, ["ses_late", "ses_other", "ses_p03"]);
+    // Ids of sessions that still exist come first (the cap drops the others first).
+    assert_eq!(kept, ["ses_p03", "ses_late", "ses_other"]);
 
     // An unreadable file is ignored.
     std::fs::write(&path, "not json").unwrap();

@@ -1247,6 +1247,10 @@ msgid "ACP prompt 失敗：{err}"
 msgstr ""
 
 #: crates/ertangle-adapter/src/acp.rs
+msgid "{n} 則排隊中的訊息未送出 (已中斷或達到用量上限)，需要的話請重新送出"
+msgstr ""
+
+#: crates/ertangle-adapter/src/acp.rs
 msgid "此 agent 沒有回報可選的 model (configOptions 無 model 項)"
 msgstr ""
 
@@ -2180,6 +2184,10 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid "重設 {session} 失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "上面這則訊息未送出：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs

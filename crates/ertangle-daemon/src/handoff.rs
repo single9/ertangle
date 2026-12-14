@@ -411,6 +411,27 @@ mod tests {
     }
 
     #[test]
+    fn brief_includes_prompts_the_agent_had_not_taken_yet() {
+        let mut st = State::new();
+        let t = st.transcripts.entry("s1".into()).or_default();
+        t.push_back("❯ build the parser".into());
+        st.pending_prompts
+            .entry("s1".into())
+            .or_default()
+            .push(ertangle_core::PendingPrompt {
+                text: "also add tests".into(),
+                from: None,
+            });
+        let s = sess();
+        let b = build_handoff_brief(&st, &s, "", None, &[], &s.role, s.parent.as_deref(), &[]);
+        let task = b.find("build the parser").expect("first prompt");
+        let pending = b
+            .find("also add tests")
+            .expect("pending prompt in the brief");
+        assert!(task < pending, "{b}");
+    }
+
+    #[test]
     fn brief_tail_is_capped() {
         let mut st = State::new();
         let t = st.transcripts.entry("s1".into()).or_default();

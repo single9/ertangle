@@ -14462,3 +14462,43 @@ fn prompt_sent_while_busy_is_pending_until_the_agent_echoes_it() {
     let lines: Vec<&String> = inner.state.transcripts["ses_busy"].iter().collect();
     assert_eq!(lines, ["❯ steer this"]);
 }
+
+#[test]
+fn a_failed_send_while_busy_does_not_look_delivered() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    let busy = MockCtl::default();
+    busy.fail_send
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    add_session(
+        &shared,
+        "ses_busy",
+        "busy",
+        SessionStatus::Busy,
+        busy.as_ctl(),
+        &dir,
+    );
+    let failed = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_failed",
+        "failed",
+        SessionStatus::Failed,
+        failed.as_ctl(),
+        &dir,
+    );
+
+    assert!(
+        crate::handlers::session::send_prompt(&shared, "ses_busy", "go on", &[], None).is_err()
+    );
+    crate::handlers::session::send_prompt(&shared, "ses_failed", "retry", &[], None).unwrap();
+    let inner = lock(&shared.inner);
+    assert!(inner.state.pending_prompts.is_empty(), "nothing left dim");
+    let lines: Vec<&String> = inner.state.transcripts["ses_busy"].iter().collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0], "❯ go on");
+    assert!(lines[1].starts_with("⚠ "), "{lines:?}");
+    // No turn to wait for: the prompt is shown at once, not held until a later echo.
+    let lines: Vec<&String> = inner.state.transcripts["ses_failed"].iter().collect();
+    assert_eq!(lines, ["❯ retry"]);
+}

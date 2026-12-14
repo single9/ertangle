@@ -1470,6 +1470,8 @@ let state = { sessions: { s1: { label: "w", slash_commands: [] } },
   pending_prompts: { s1: [{ text: "a", from: null }, { text: "b\nmore", from: null }] } };
 const assert = require("assert");
 assert.ok(!pendingMatches({ text: "a" }, "zzz"));
+assert.ok(!pendingMatches({ text: "ok" }, "looks ok"));
+assert.ok(pendingMatches({ text: " ok\n" }, "ok"));
 assert.ok(pendingMatches({ text: "b\nmore" }, "[ctx]\nb\nmore"));
 flushPendingPrompts("s1", 2);
 assert.deepStrictEqual(state.transcripts.s1, ["❯ first", "❯ a", "❯ b", "  more"]);

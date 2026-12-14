@@ -1481,16 +1481,20 @@ pub struct PendingPrompt {
 }
 
 impl PendingPrompt {
-    /// Whether the agent's echo `delivered` is this prompt: the echo contains its first line
-    /// (agents may wrap the text with attachments or instructions).
+    /// Whether the agent's echo `delivered` is this prompt: the same text, or an echo with the
+    /// prompt's first line as one of its own lines (agents may wrap the text with attachments
+    /// or instructions). A substring of a longer line does not count, so a short prompt such
+    /// as "ok" is not taken by any echo that happens to contain it.
     pub fn matches(&self, delivered: &str) -> bool {
-        let key = self
-            .text
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .unwrap_or("");
-        !key.is_empty() && delivered.contains(key)
+        let text = self.text.trim();
+        if text.is_empty() {
+            return false;
+        }
+        if delivered.trim() == text {
+            return true;
+        }
+        let key = text.lines().next().map(str::trim).unwrap_or("");
+        delivered.lines().any(|l| l.trim() == key)
     }
 }
 
@@ -3603,6 +3607,23 @@ pub(crate) mod tests {
             ["❯ first", "tool output", "❯ second", "❯ third", "  more"]
         );
         assert!(st.pending_prompts.is_empty());
+    }
+
+    #[test]
+    fn a_pending_prompt_matches_its_own_echo_only() {
+        let p = |t: &str| PendingPrompt {
+            text: t.into(),
+            from: None,
+        };
+        assert!(p("ok").matches("ok"));
+        assert!(p("  ok\n").matches("ok "));
+        // Part of a longer line is someone else's prompt.
+        assert!(!p("ok").matches("looks ok to me"));
+        assert!(!p("ok").matches("[ctx]\nis it ok?"));
+        // Wrapped echoes keep the first line as a line of its own.
+        assert!(p("fix it\nplease").matches("[context]\nfix it\nplease\n<file>"));
+        assert!(p("fix it").matches("prefix\n\nfix it\n\n[檔案：a.txt]"));
+        assert!(!p("").matches(""));
     }
 
     #[test]

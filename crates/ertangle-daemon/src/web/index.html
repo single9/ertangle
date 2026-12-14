@@ -3070,9 +3070,14 @@
     }
 
     // Same rule as core `PendingPrompt::matches`: the agent's echo contains the prompt's first line.
+    // Same rule as `PendingPrompt::matches`: equal text, or the first line as a whole line.
     function pendingMatches(p, delivered) {
-      const key = String(p.text || "").split("\n").map(l => l.trim()).find(l => l) || "";
-      return key !== "" && String(delivered || "").includes(key);
+      const text = String(p.text || "").trim();
+      if (!text) return false;
+      const echo = String(delivered || "");
+      if (echo.trim() === text) return true;
+      const key = text.split("\n")[0].trim();
+      return echo.split("\n").some(l => l.trim() === key);
     }
 
     // Moves the oldest `n` pending prompts of a session into its transcript, in order.

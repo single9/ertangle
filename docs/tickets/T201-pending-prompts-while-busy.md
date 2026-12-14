@@ -34,3 +34,13 @@ Enter 的行為不變 (文字立即交給 agent)，只改顯示方式；送達�
 - Core、daemon `send_prompt` (忙碌與閒置)、adapter、TUI 畫面與 Web 的單元測試。
 - `docs/TUI-GUIDE*`、`docs/DESIGN.md`、`CHANGELOG.md`、i18n。
 - `make pre-commit` 與 `ertangle check` 通過。
+
+## Review follow-up
+
+v1.12.0..HEAD 審查後的修正：
+
+- ACP：排隊的 prompt 之間不再回報 `Idle` (daemon 原本會在下一則開始時跑一輪結束的工作)；每則送出 `session/prompt` 時回報 `PromptTaken`，pending 列不再依賴 `Idle`。中斷或用量上限會丟棄等待中的 prompt，`Idle` (或 `Limited`) 之後留一則「N 則未送出」的說明；它們的 pending 列在 `Idle` 時移入逐字稿，說明緊接在後。
+- Claude：`/compact` 的 `<local-command-stdout>` 在 `--replay-user-messages` 下也帶 `isReplay: true` (Claude Code 2.1.346 實測；`/cost`、`/context` 的輸出是 assistant 訊息，不受影響)，改為先判斷指令輸出再判斷回放。
+- `PendingPrompt::matches`：全文 (去頭尾空白) 相同，或回顯中有一整行等於第一行；不再接受較長一行中的子字串。Web 端相同。
+- `send_prompt`：送出失敗時先以 `PromptDelivered` 移入逐字稿，再加一則未送出的說明。只有 `Busy` / `WaitingApproval` 時才標為 pending；`Starting`、`Failed`、剛喚醒的 session 沒有進行中的一輪可等，直接顯示。
+- TUI 已看過的失敗清單超過上限時，優先保留仍存在的 session id。

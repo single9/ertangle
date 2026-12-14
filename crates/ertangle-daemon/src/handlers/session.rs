@@ -1200,22 +1200,29 @@ pub(crate) fn send_prompt(
         anyhow::bail!("{}", tr!("找不到 session {session}", session = sid));
     };
     shared.wake_if_sleeping(&sid, &ctl);
-    let (is_pty, was_idle) = {
+    let (is_pty, was_idle, turn_running) = {
         let inner = lock(&shared.inner);
         let sess = inner.state.sessions.get(&sid);
+        let status = sess.map(|s| s.status);
         (
             sess.is_some_and(|s| s.transport == "pty"),
-            sess.is_some_and(|s| s.status == SessionStatus::Idle),
+            status == Some(SessionStatus::Idle),
+            matches!(
+                status,
+                Some(SessionStatus::Busy | SessionStatus::WaitingApproval)
+            ),
         )
     };
+    let shown = with_attachment_summary(text, attachments);
     if !is_pty {
         // Sent while a turn runs: the agent takes it later (Claude between tool calls, ACP after
-        // the turn), so it stays pending until the agent echoes it or the turn ends.
+        // the turn), so it stays pending until the agent echoes it or the turn ends. Any other
+        // status (Starting, Failed, just woken) has no turn to wait for: shown at once.
         shared.emit(Event::UserPrompt {
             session: sid.clone(),
-            text: with_attachment_summary(text, attachments),
+            text: shown.clone(),
             from: from.map(str::to_string),
-            pending: !was_idle,
+            pending: turn_running,
         });
         if was_idle {
             shared.emit(Event::SessionStatus {
@@ -1225,6 +1232,19 @@ pub(crate) fn send_prompt(
         }
     }
     if let Err(e) = ctl.send_input_with(text, attachments) {
+        if !is_pty {
+            if turn_running {
+                // Settle the pending row now so the note below follows it.
+                shared.emit(Event::PromptDelivered {
+                    session: sid.clone(),
+                    text: shown,
+                });
+            }
+            shared.emit(Event::Output {
+                session: sid.clone(),
+                text: format!("⚠ {}\n", tr!("上面這則訊息未送出：{e}", e = e)),
+            });
+        }
         if !is_pty && was_idle {
             shared.emit(Event::SessionStatus {
                 session: sid,

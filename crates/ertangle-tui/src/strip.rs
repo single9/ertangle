@@ -157,6 +157,20 @@ pub(crate) fn load_seen_failures(app: &mut App, path: std::path::PathBuf) {
     app.seen_failures_path = Some(path);
 }
 
+/// At most `keep` ids, those of sessions that still exist first: session ids are random, so
+/// the set has no age order, and an id whose session is gone for good is the one to lose.
+fn cap_seen_failures(
+    ids: std::collections::BTreeSet<&String>,
+    live: impl Fn(&str) -> bool,
+    keep: usize,
+) -> Vec<&String> {
+    let (mut kept, gone): (Vec<&String>, Vec<&String>) =
+        ids.into_iter().partition(|id| live(id.as_str()));
+    kept.extend(gone);
+    kept.truncate(keep);
+    kept
+}
+
 /// Write the set to its file. Called only when the set changed. Another TUI may have written
 /// since this one read the file, so its ids are merged in, except those this TUI just saw recover.
 fn save_seen_failures(app: &App, recovered: &[String]) {
@@ -169,7 +183,9 @@ fn save_seen_failures(app: &App, recovered: &[String]) {
         .unwrap_or_default();
     let mut ids: std::collections::BTreeSet<&String> = app.seen_failures.iter().collect();
     ids.extend(on_disk.iter().filter(|id| !recovered.contains(id)));
-    let ids: Vec<&String> = ids.into_iter().take(SEEN_FAILURES_KEPT).collect();
+    let states = app.host_states();
+    let live = |id: &str| states.iter().any(|(_, st)| st.sessions.contains_key(id));
+    let ids = cap_seen_failures(ids, live, SEEN_FAILURES_KEPT);
     let Ok(text) = serde_json::to_string(&ids) else {
         return;
     };
@@ -427,4 +443,17 @@ pub(crate) fn jump(app: &mut App, key: char) -> bool {
     };
     switch(app, &entry.target);
     true
+}
+
+#[cfg(test)]
+mod seen_failures_tests {
+    use super::*;
+
+    #[test]
+    fn the_cap_keeps_ids_of_sessions_that_still_exist() {
+        let ids = ["ses_a", "ses_b", "ses_c", "ses_d"].map(String::from);
+        let set = ids.iter().collect();
+        let live = |id: &str| matches!(id, "ses_c" | "ses_d");
+        assert_eq!(cap_seen_failures(set, live, 3), ["ses_c", "ses_d", "ses_a"]);
+    }
 }

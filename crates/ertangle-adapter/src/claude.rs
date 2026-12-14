@@ -251,19 +251,14 @@ impl Conn {
 
     /// `user` messages carry tool results, and the output of local commands as tagged text.
     fn on_user(&self, msg: &Value) {
-        if msg["isReplay"].as_bool() == Some(true) {
-            self.emit(AgentEvent::PromptTaken(replayed_text(msg)));
-            return;
-        }
-        let content = msg.pointer("/message/content");
-        match content.and_then(Value::as_str) {
-            Some(text) => {
-                if let Some(out) = local_command_output(text) {
-                    self.flush_stream();
-                    self.emit_command_output(&out);
-                }
+        match user_line(msg) {
+            UserLine::CommandOutput(out) => {
+                self.flush_stream();
+                self.emit_command_output(&out);
             }
-            None => self.on_tool_results(msg),
+            UserLine::Taken(text) => self.emit(AgentEvent::PromptTaken(text)),
+            UserLine::ToolResults => self.on_tool_results(msg),
+            UserLine::Ignore => {}
         }
     }
 
@@ -368,6 +363,33 @@ fn synthetic_text(msg: &Value) -> Option<String> {
         .filter_map(|b| b.get("text").and_then(Value::as_str))
         .collect();
     Some(parts.join("\n"))
+}
+
+/// What a stream-json `user` message carries for the transcript.
+#[derive(Debug, PartialEq)]
+enum UserLine {
+    /// Output of a local slash command (`/compact`, `/context`…).
+    CommandOutput(String),
+    /// `--replay-user-messages` echo: Claude took this prompt.
+    Taken(String),
+    ToolResults,
+    Ignore,
+}
+
+fn user_line(msg: &Value) -> UserLine {
+    let text = msg.pointer("/message/content").and_then(Value::as_str);
+    // Checked before `isReplay`: Claude Code 2.1 marks `/compact`'s `<local-command-stdout>`
+    // as a replay too, and it must still reach the transcript.
+    if let Some(out) = text.and_then(local_command_output) {
+        return UserLine::CommandOutput(out);
+    }
+    if msg["isReplay"].as_bool() == Some(true) {
+        return UserLine::Taken(replayed_text(msg));
+    }
+    match text {
+        Some(_) => UserLine::Ignore,
+        None => UserLine::ToolResults,
+    }
 }
 
 /// Contents of the `<local-command-stdout>` / `<local-command-stderr>` blocks in `text`, if any.
@@ -998,6 +1020,24 @@ mod tests {
         let plain = json!({"type":"user","isReplay":true,"message":{"content":"/context"}});
         assert_eq!(replayed_text(&plain), "/context");
         assert_eq!(replayed_text(&json!({"type":"user"})), "");
+    }
+
+    #[test]
+    fn replayed_local_command_output_still_reaches_the_transcript() {
+        // Shape seen live from Claude Code 2.1.346 after `/compact` with --replay-user-messages.
+        let compact = json!({"type":"user","isReplay":true,"message":{"role":"user",
+            "content":"<local-command-stdout>Compacted </local-command-stdout>"}});
+        assert_eq!(
+            user_line(&compact),
+            UserLine::CommandOutput("Compacted ".into())
+        );
+        let prompt = json!({"type":"user","isReplay":true,"message":{"role":"user",
+            "content":[{"type":"text","text":"reply with hi"}]}});
+        assert_eq!(user_line(&prompt), UserLine::Taken("reply with hi".into()));
+        let tools = json!({"type":"user","message":{"content":[{"type":"tool_result"}]}});
+        assert_eq!(user_line(&tools), UserLine::ToolResults);
+        let plain = json!({"type":"user","message":{"content":"summary"}});
+        assert_eq!(user_line(&plain), UserLine::Ignore);
     }
 
     #[test]

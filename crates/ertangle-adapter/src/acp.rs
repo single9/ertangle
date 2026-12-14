@@ -78,7 +78,43 @@ type QueuedPrompt = (String, Vec<ertangle_core::Attachment>);
 #[derive(Default)]
 struct PromptLine {
     running: bool,
+    /// The user interrupted the running turn: the waiting prompts are dropped when it ends.
+    cancelled: bool,
     waiting: std::collections::VecDeque<QueuedPrompt>,
+}
+
+/// How one `session/prompt` turn ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TurnEnd {
+    Done,
+    /// Failed for another reason (already reported on the transcript); the line goes on.
+    Failed,
+    /// Failed on a usage limit; carries the error text.
+    Limited(String),
+    /// The agent process is gone.
+    Closed,
+}
+
+/// What [`PromptLine::finish`] decided after a turn.
+#[derive(Debug, PartialEq)]
+enum AfterTurn {
+    /// Send this prompt next; the line stays busy.
+    Next(QueuedPrompt),
+    /// The line is free; `dropped` waiting prompts were discarded without being sent.
+    Free { dropped: usize },
+}
+
+/// What the send loop reports to the session, in order.
+#[derive(Debug, PartialEq)]
+enum LineStep {
+    /// This prompt's `session/prompt` is going out now.
+    Taken(String),
+    /// Every prompt has finished: the session is idle.
+    Idle,
+    /// The last turn hit a usage limit.
+    Limited(String),
+    /// This many waiting prompts were never sent (interrupt or usage limit).
+    Dropped(usize),
 }
 
 impl PromptLine {
@@ -89,19 +125,82 @@ impl PromptLine {
             return None;
         }
         self.running = true;
+        self.cancelled = false;
         Some(prompt)
     }
 
-    /// The running prompt finished: the next one to send, or `None` (the line is free again).
-    fn next(&mut self) -> Option<QueuedPrompt> {
-        let next = self.waiting.pop_front();
-        self.running = next.is_some();
-        next
+    /// The user interrupted: once the running turn ends, the waiting prompts are not sent.
+    fn cancel(&mut self) {
+        if self.running {
+            self.cancelled = true;
+        }
+    }
+
+    /// The running prompt ended with `end`: what to send next. An interrupt, a usage limit or
+    /// a closed agent drops the waiting prompts instead of sending them into a stopped turn.
+    fn finish(&mut self, end: &TurnEnd) -> AfterTurn {
+        let stop = self.cancelled || matches!(end, TurnEnd::Limited(_) | TurnEnd::Closed);
+        self.cancelled = false;
+        if stop {
+            let dropped = self.waiting.len();
+            self.clear();
+            return AfterTurn::Free { dropped };
+        }
+        match self.waiting.pop_front() {
+            Some(next) => AfterTurn::Next(next),
+            None => {
+                self.running = false;
+                AfterTurn::Free { dropped: 0 }
+            }
+        }
     }
 
     fn clear(&mut self) {
         self.waiting.clear();
         self.running = false;
+        self.cancelled = false;
+    }
+}
+
+/// Sends `first` and then every prompt that queued up behind it, one turn at a time.
+///
+/// Reports [`LineStep::Taken`] as each prompt goes out (its pending row becomes a normal line)
+/// and [`LineStep::Idle`] only once the line is drained, so the session does not look idle
+/// (and the daemon does not run its turn-end work) between queued prompts. Steps after the
+/// last turn are reported under the line lock, so a prompt submitted meanwhile starts after
+/// the Idle instead of racing it.
+fn drive_prompt_line(
+    line: &Mutex<PromptLine>,
+    first: QueuedPrompt,
+    mut run_turn: impl FnMut(&QueuedPrompt) -> TurnEnd,
+    mut out: impl FnMut(LineStep),
+) {
+    out(LineStep::Taken(first.0.clone()));
+    let mut current = first;
+    loop {
+        let end = run_turn(&current);
+        let mut guard = line.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.finish(&end) {
+            AfterTurn::Next(next) => {
+                out(LineStep::Taken(next.0.clone()));
+                drop(guard);
+                current = next;
+            }
+            AfterTurn::Free { dropped } => {
+                match end {
+                    TurnEnd::Closed => return,
+                    TurnEnd::Limited(detail) => {
+                        out(LineStep::Idle);
+                        out(LineStep::Limited(detail));
+                    }
+                    TurnEnd::Done | TurnEnd::Failed => out(LineStep::Idle),
+                }
+                if dropped > 0 {
+                    out(LineStep::Dropped(dropped));
+                }
+                return;
+            }
+        }
     }
 }
 
@@ -355,7 +454,7 @@ impl Conn {
                 if warned {
                     self.emit(AgentEvent::Note(String::new()));
                 }
-                self.emit(AgentEvent::Status(SessionStatus::Idle));
+                // Idle comes from `drive_prompt_line` once no prompt is waiting.
             }
         }
         if let Ok(ref val) = res {
@@ -1063,16 +1162,12 @@ impl AgentControl for AcpControl {
         };
         let conn = self.conn.clone();
         std::thread::spawn(move || {
-            let mut next = Some(first);
-            while let Some((text, atts)) = next {
-                run_prompt(&conn, &text, &atts);
-                let mut line = conn.prompt_line.lock().unwrap_or_else(|e| e.into_inner());
-                if conn.closed.load(Ordering::SeqCst) {
-                    line.clear();
-                    break;
-                }
-                next = line.next();
-            }
+            drive_prompt_line(
+                &conn.prompt_line,
+                first,
+                |(text, atts)| run_prompt(&conn, text, atts),
+                |step| line_step(&conn, step),
+            );
         });
         Ok(())
     }
@@ -1122,6 +1217,11 @@ impl AgentControl for AcpControl {
     }
 
     fn cancel(&self) -> Result<()> {
+        self.conn
+            .prompt_line
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cancel();
         let sid = self
             .conn
             .acp_session
@@ -1235,28 +1335,55 @@ fn extract_acp_usage(val: &Value) -> Option<(u64, u64, f64)> {
     Some((total_input, output, usd))
 }
 
-/// ACP prompt blocks: text (including inlined text files); adds image blocks if agent supports images, otherwise describes images as a text line.
-/// Runs one prompt turn, reporting a failure on the transcript instead of dropping it silently.
-fn run_prompt(conn: &Arc<Conn>, text: &str, atts: &[ertangle_core::Attachment]) {
-    if let Err(e) = conn.prompt(text, atts) {
-        if conn.closed.load(Ordering::SeqCst) {
+/// Runs one prompt turn, reporting a non-limit failure on the transcript instead of dropping
+/// it silently. A usage limit is returned for [`drive_prompt_line`] to report after the Idle.
+fn run_prompt(conn: &Arc<Conn>, text: &str, atts: &[ertangle_core::Attachment]) -> TurnEnd {
+    let res = conn.prompt(text, atts);
+    if conn.closed.load(Ordering::SeqCst) {
+        if let Err(e) = &res {
             tracing::debug!("ACP prompt 中斷 (處理程序已結束)：{e}");
-            return;
         }
-        tracing::warn!("ACP prompt 失敗：{e}");
-        if ertangle_core::looks_like_limit(&e.to_string()) {
-            conn.emit(AgentEvent::Limited(e.to_string()));
-        } else {
-            // Otherwise the failure is only in the daemon log and the turn looks silently dropped.
-            let note = tr!("ACP prompt 失敗：{err}", err = e);
+        return TurnEnd::Closed;
+    }
+    let end = match res {
+        Ok(()) => TurnEnd::Done,
+        Err(e) => {
+            tracing::warn!("ACP prompt 失敗：{e}");
+            let err = e.to_string();
+            conn.report_rate_limit(&err);
+            if ertangle_core::looks_like_limit(&err) {
+                TurnEnd::Limited(err)
+            } else {
+                // Otherwise the failure is only in the daemon log and the turn looks silently dropped.
+                let note = tr!("ACP prompt 失敗：{err}", err = err);
+                conn.emit(AgentEvent::Output(format!("⚠ {note}\n")));
+                conn.emit(AgentEvent::Note(note));
+                TurnEnd::Failed
+            }
+        }
+    };
+    conn.refresh_quota_async();
+    end
+}
+
+/// Turns a send-loop step into session events.
+fn line_step(conn: &Conn, step: LineStep) {
+    match step {
+        LineStep::Taken(text) => conn.emit(AgentEvent::PromptTaken(text)),
+        LineStep::Idle => conn.emit(AgentEvent::Status(SessionStatus::Idle)),
+        LineStep::Limited(detail) => conn.emit(AgentEvent::Limited(detail)),
+        LineStep::Dropped(n) => {
+            let note = tr!(
+                "{n} 則排隊中的訊息未送出 (已中斷或達到用量上限)，需要的話請重新送出",
+                n = n
+            );
             conn.emit(AgentEvent::Output(format!("⚠ {note}\n")));
             conn.emit(AgentEvent::Note(note));
         }
-        conn.report_rate_limit(&e.to_string());
     }
-    conn.refresh_quota_async();
 }
 
+/// ACP prompt blocks: text (including inlined text files); adds image blocks if agent supports images, otherwise describes images as a text line.
 fn prompt_blocks(text: &str, atts: &[ertangle_core::Attachment], image_ok: bool) -> Value {
     let mut blocks =
         vec![json!({ "type": "text", "text": ertangle_core::compose_text(text, atts, !image_ok) })];
@@ -3184,13 +3311,103 @@ mod prompt_line_tests {
         // While `a` runs, `b` and `c` wait instead of being rejected by the agent.
         assert!(line.submit(p("b")).is_none());
         assert!(line.submit(p("c")).is_none());
-        assert_eq!(line.next().map(|x| x.0), Some("b".into()));
-        assert_eq!(line.next().map(|x| x.0), Some("c".into()));
-        assert!(line.next().is_none());
+        assert_eq!(line.finish(&TurnEnd::Done), AfterTurn::Next(p("b")));
+        assert_eq!(line.finish(&TurnEnd::Failed), AfterTurn::Next(p("c")));
+        assert_eq!(line.finish(&TurnEnd::Done), AfterTurn::Free { dropped: 0 });
         // Free again: the next prompt goes out at once.
         assert_eq!(line.submit(p("d")).map(|x| x.0), Some("d".into()));
         assert!(line.submit(p("e")).is_none());
         line.clear();
         assert_eq!(line.submit(p("f")).map(|x| x.0), Some("f".into()));
+    }
+
+    #[test]
+    fn a_cancel_on_a_free_line_does_not_drop_the_next_prompts() {
+        let mut line = PromptLine::default();
+        line.cancel();
+        assert!(line.submit(p("a")).is_some());
+        assert!(line.submit(p("b")).is_none());
+        assert_eq!(line.finish(&TurnEnd::Done), AfterTurn::Next(p("b")));
+    }
+
+    /// Runs the send loop with scripted turn results; prompts listed in `queued_during_first`
+    /// are submitted while the first turn runs, and `cancel_during` cancels during that turn.
+    fn drive(
+        results: &[TurnEnd],
+        queued_during_first: &[&str],
+        cancel_during: Option<&str>,
+    ) -> (Vec<String>, Vec<LineStep>) {
+        let line = Mutex::new(PromptLine::default());
+        let first = line.lock().unwrap().submit(p("a")).unwrap();
+        let mut results = results.iter().cloned();
+        let mut sent = Vec::new();
+        let mut steps = Vec::new();
+        drive_prompt_line(
+            &line,
+            first,
+            |(text, _)| {
+                sent.push(text.clone());
+                if text == "a" {
+                    for q in queued_during_first {
+                        assert!(line.lock().unwrap().submit(p(q)).is_none());
+                    }
+                }
+                if cancel_during == Some(text.as_str()) {
+                    line.lock().unwrap().cancel();
+                }
+                results.next().unwrap_or(TurnEnd::Done)
+            },
+            |step| steps.push(step),
+        );
+        assert!(!line.lock().unwrap().running, "the line is free afterwards");
+        (sent, steps)
+    }
+
+    fn taken(t: &str) -> LineStep {
+        LineStep::Taken(t.into())
+    }
+
+    #[test]
+    fn queued_prompts_drain_with_one_idle_at_the_end() {
+        let (sent, steps) = drive(&[], &["b", "c"], None);
+        assert_eq!(sent, ["a", "b", "c"]);
+        // No Idle between the turns; each prompt is reported as taken when it goes out.
+        assert_eq!(steps, [taken("a"), taken("b"), taken("c"), LineStep::Idle]);
+    }
+
+    #[test]
+    fn an_interrupt_drops_the_waiting_prompts_and_says_how_many() {
+        let (sent, steps) = drive(&[], &["b", "c"], Some("a"));
+        assert_eq!(sent, ["a"]);
+        assert_eq!(steps, [taken("a"), LineStep::Idle, LineStep::Dropped(2)]);
+    }
+
+    #[test]
+    fn a_plain_failure_goes_on_with_the_next_prompt() {
+        let (sent, steps) = drive(&[TurnEnd::Failed], &["b"], None);
+        assert_eq!(sent, ["a", "b"]);
+        assert_eq!(steps, [taken("a"), taken("b"), LineStep::Idle]);
+    }
+
+    #[test]
+    fn a_usage_limit_reports_once_and_drops_the_rest() {
+        let (sent, steps) = drive(&[TurnEnd::Limited("429".into())], &["b", "c"], None);
+        assert_eq!(sent, ["a"]);
+        assert_eq!(
+            steps,
+            [
+                taken("a"),
+                LineStep::Idle,
+                LineStep::Limited("429".into()),
+                LineStep::Dropped(2)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_closed_agent_stops_quietly() {
+        let (sent, steps) = drive(&[TurnEnd::Closed], &["b"], None);
+        assert_eq!(sent, ["a"]);
+        assert_eq!(steps, [taken("a")]);
     }
 }

@@ -23,6 +23,11 @@ All notable changes to this project will be documented in this file.
 ### 🐛 Bug Fixes
 
 - *(adapter)* ACP sessions no longer lose a prompt sent while a turn runs: agents such as OpenCode reject a second `session/prompt` ("Session already has an active ACP prompt"), so prompts now wait in the adapter and go out when the turn ends (T201)
+- *(adapter)* Queued ACP prompts: the session no longer turns Idle between them (bus messages and turn-end work waited for the real end), each one stops showing as pending when it is sent, and an interrupt or a usage limit drops the waiting ones with one note saying how many were not sent instead of sending them anyway
+- *(adapter)* Claude's `/compact` output reaches the transcript again: with `--replay-user-messages` it arrives marked as a replay and was dropped
+- *(tui)* A pending prompt is matched to the agent's echo by its whole text or its first line as a line of its own, so a short prompt such as "ok" no longer settles on any echo that contains it; the Web UI uses the same rule
+- *(daemon)* A prompt whose send fails no longer stays pending and then looks delivered: it is shown at once with a note that it was not sent. Prompts sent to a session that is starting, failed or just woken are shown at once instead of waiting for an echo
+- *(tui)* The record of failures already looked at keeps the ids of sessions that still exist when it is full
 - *(tui)* A review comment names the line by its number in the file (as the Diff gutter shows it), not by its row in the diff, so the agent is pointed at the right line
 - *(tui)* The selected line of the Diff view is tinted instead of drawn in reverse video, which turned its line-number columns into red and green blocks
 - *(tui)* Flow follows the project scope for tasks: "blocked by" edges and the task counts in its summary showed tasks of other projects. With several hosts, the Tasks view, the `Bus / Tasks` pane, the header task count and the Bus now follow a project switched from the strip instead of the home project
