@@ -2831,7 +2831,15 @@ impl App {
             file.to_string()
         };
         let line_text = self.diff_lines.get(idx).map_or("", |l| l.as_str()).trim();
-        format!("{current_file} (L{}: {})", idx + 1, truncate(line_text, 48))
+        // The line number is the file's, as shown in the gutter: the agent looks it up in the
+        // file, where the row's position in the diff means nothing. A removed line has only its
+        // old number; headers have none.
+        let line_no = match self.diff_gutter.get(idx).copied().unwrap_or((None, None)) {
+            (_, Some(new)) => format!("L{new}: "),
+            (Some(old), None) => format!("old L{old}: "),
+            (None, None) => String::new(),
+        };
+        format!("{current_file} ({line_no}{})", truncate(line_text, 48))
     }
 
     /// Switch the active project, refresh related state, and persist it to the global config.

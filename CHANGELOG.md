@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Bug Fixes
 
+- *(tui)* A review comment names the line by its number in the file (as the Diff gutter shows it), not by its row in the diff, so the agent is pointed at the right line
 - *(tui)* The selected line of the Diff view is tinted instead of drawn in reverse video, which turned its line-number columns into red and green blocks
 - *(tui)* Flow follows the project scope for tasks: "blocked by" edges and the task counts in its summary showed tasks of other projects. With several hosts, the Tasks view, the `Bus / Tasks` pane, the header task count and the Bus now follow a project switched from the strip instead of the home project
 

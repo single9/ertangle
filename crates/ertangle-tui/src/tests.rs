@@ -14123,3 +14123,21 @@ fn diff_cursor_row_is_tinted_without_reversing_its_colours() {
         "the old line number is not a red block"
     );
 }
+
+#[test]
+fn review_comment_location_uses_the_file_line_number() {
+    let mut app = sample_app(&[]);
+    app.diff_lines = vec![
+        "+++ b/src/auth.rs".into(),
+        "@@ -1,2 +1,2 @@".into(),
+        "-old".into(),
+        "+new".into(),
+    ];
+    app.diff_gutter = vec![(None, None), (None, None), (Some(7), None), (None, Some(9))];
+    app.diff_cursor = 3;
+    assert_eq!(app.current_diff_location(), "src/auth.rs (L9: +new)");
+    app.diff_cursor = 2;
+    assert_eq!(app.current_diff_location(), "src/auth.rs (old L7: -old)");
+    app.diff_cursor = 1;
+    assert_eq!(app.current_diff_location(), "src/auth.rs (@@ -1,2 +1,2 @@)");
+}
