@@ -125,8 +125,6 @@ fn reel() -> Reel {
     let mut r = Reel::default();
     let mut app = base_app();
 
-    // 1. Start from the full active workspace: coordinator, two workers, two running tasks,
-    //    and a second project in the strip.
     let mut docs = session("ses_docs", "docs", OTHER_ROOT, AgentKind::Codex, "gpt-5");
     docs.cost = cost(0.0153, 940, 210);
     app.state.sessions.insert(docs.id.clone(), docs);
@@ -135,6 +133,19 @@ fn reel() -> Reel {
         "Drafting the login section of README.md.".to_string(),
     ]);
 
+    // 1. An empty project.
+    r.shot(&mut app, 1500);
+
+    // 2. Spawn the coordinator and type its prompt.
+    app.mode = Mode::Spawn;
+    app.spawn_target = Some((AgentKind::ClaudeCode, Some("claude-sonnet-4-5".into())));
+    app.spawn_role = Role::Coordinator;
+    r.shot(&mut app, 700);
+    r.type_text(&mut app, PROMPT);
+    r.shot(&mut app, 900);
+    app.mode = Mode::Normal;
+    app.input.clear();
+    app.input_cursor = 0;
     let mut coord = session(
         "ses_coord",
         "coord",
@@ -146,12 +157,18 @@ fn reel() -> Reel {
     coord.status = SessionStatus::Busy;
     coord.cost = cost(0.0124, 820, 140);
     app.state.sessions.insert(coord.id.clone(), coord);
-    transcript(&mut app, "ses_coord").extend([
-        format!("❯ {PROMPT}"),
-        "Plan: worker-api builds /api/login and the JWT middleware, worker-ui builds the login form."
-            .to_string(),
-    ]);
+    select(&mut app, "ses_coord");
+    transcript(&mut app, "ses_coord").push_back(format!("❯ {PROMPT}"));
+    r.shot(&mut app, 900);
+    stream(
+        &mut r,
+        &mut app,
+        "ses_coord",
+        "Plan: worker-api builds /api/login and the JWT middleware, worker-ui builds the login form.",
+    );
+    r.shot(&mut app, 1200);
 
+    // 3. Two workers appear under it, in Sessions and in Flow.
     for (id, label, task_id, title, created) in [
         (
             "ses_api",
@@ -183,11 +200,12 @@ fn reel() -> Reel {
             MsgKind::Handoff,
             &format!("[ertangle task assigned id={task_id}] {title}"),
         );
+        select(&mut app, "ses_coord");
+        r.shot(&mut app, 1500);
     }
-    select(&mut app, "ses_coord");
-    r.shot(&mut app, 2200);
+    r.shot(&mut app, 1300);
 
-    // 2. worker-api's transcript streams in; while it is busy editing, the user sends a
+    // 4. worker-api's transcript streams in; while it is busy editing, the user sends a
     //    follow-up prompt that shows dimmed with `[pending]` until the agent takes it.
     select(&mut app, "ses_api");
     transcript(&mut app, "ses_api").push_back(
@@ -388,7 +406,7 @@ fn export() {
 fn demo_reel_tells_the_story_in_order() {
     let reel = reel();
     let total = reel.total_ms();
-    assert!((30_000..=55_000).contains(&total), "{total} ms");
+    assert!((40_000..=55_000).contains(&total), "{total} ms");
     let text = |b: &Buffer| b.content.iter().map(|c| c.symbol()).collect::<String>();
     let first = |needle: &str| {
         reel.frames
@@ -396,11 +414,6 @@ fn demo_reel_tells_the_story_in_order() {
             .position(|(b, _)| text(b).contains(needle))
             .unwrap_or_else(|| panic!("no frame shows {needle}"))
     };
-    let opening = text(&reel.frames[0].0);
-    assert!(
-        opening.contains("3/3 live") && opening.contains("2 tasks"),
-        "first frame should show the full active state: {opening}"
-    );
     let pending_frame = first("[pending]");
     let delivered_frame = reel
         .frames
@@ -414,6 +427,7 @@ fn demo_reel_tells_the_story_in_order() {
         .map(|(i, _)| i)
         .expect("pending prompt should become a normal delivered prompt");
     let beats = [
+        first("coord"),
         first("worker-ui"),
         pending_frame,
         delivered_frame,
