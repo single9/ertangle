@@ -181,13 +181,12 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         draw_right_flow_and_bus(f, r, app);
     }
     let input_chunk = chunks.get(2).copied().unwrap_or(f.area());
-    // One quiet line under the input, so the prompt and the status do not read as one block.
+    // A line under the input, so the prompt and the status do not read as one block. It takes
+    // the colour of the separator above the input, so the two frame the input together.
     if let Some(&rule) = chunks.get(3) {
+        let color = input_state_color(app).unwrap_or(app.theme.border);
         let line = "─".repeat(rule.width as usize);
-        f.render_widget(
-            Paragraph::new(line).style(Style::default().fg(app.theme.border)),
-            rule,
-        );
+        f.render_widget(Paragraph::new(line).style(Style::default().fg(color)), rule);
     }
     let status_chunk = chunks.get(4).copied().unwrap_or(f.area());
     draw_input(f, input_chunk, app);
@@ -4028,6 +4027,18 @@ pub(crate) fn last_component(path: &str) -> String {
         .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
+/// Colour of the lines around the input and of its prompt: nudges and input modes colour them,
+/// plain Normal mode is quiet (`None`).
+fn input_state_color(app: &App) -> Option<Color> {
+    if app.mode != Mode::Normal {
+        Some(app.theme.accent)
+    } else if app.input_nudging() {
+        Some(app.theme.warn)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let theme = app.theme.clone();
     app.input_area = area;
@@ -4061,14 +4072,7 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         Mode::Jump => tr!(" 跳轉 session "),
         Mode::Search => tr!(" 搜尋 (Enter／↓ 下一個 · ↑ 上一個 · Esc 離開) "),
     };
-    // Nudges and input modes colour the separator and the prompt; plain Normal mode is quiet.
-    let state_color = if nudging {
-        Some(theme.warn)
-    } else if app.mode == Mode::Normal {
-        None
-    } else {
-        Some(theme.accent)
-    };
+    let state_color = input_state_color(app);
     let style = match state_color {
         Some(c) if !nudging => Style::default().fg(c),
         _ => Style::default(),

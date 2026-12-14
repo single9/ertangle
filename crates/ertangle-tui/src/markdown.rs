@@ -131,12 +131,9 @@ impl Renderer {
             }
 
             if let Some(open) = self.fence {
+                // The bar and the tint already mark the block: the closing fence draws nothing.
                 if is_closing_fence(line, open) {
                     self.fence = None;
-                    out.push((
-                        Line::styled("  ▌ ```", Style::default().fg(theme.accent)),
-                        Vec::new(),
-                    ));
                 } else {
                     for cl in code_line(line, width, theme) {
                         out.push((cl, Vec::new()));
@@ -148,23 +145,21 @@ impl Renderer {
 
             if let Some((open, lang)) = open_fence(line) {
                 self.fence = Some(open);
-                let label = if lang.is_empty() {
-                    "code"
-                } else {
-                    lang.as_str()
-                };
-                out.push((
-                    Line::from(vec![
-                        Span::styled("  ▌ ", Style::default().fg(theme.accent)),
-                        Span::styled(
-                            format!("``` {label}"),
-                            Style::default()
-                                .fg(theme.accent)
-                                .add_modifier(Modifier::BOLD),
-                        ),
-                    ]),
-                    Vec::new(),
-                ));
+                // Only a named language gets a header row; the fence itself is never drawn.
+                if !lang.is_empty() {
+                    out.push((
+                        Line::from(vec![
+                            Span::styled("  ▌ ", Style::default().fg(theme.accent)),
+                            Span::styled(
+                                lang,
+                                Style::default()
+                                    .fg(theme.accent)
+                                    .add_modifier(Modifier::BOLD),
+                            ),
+                        ]),
+                        Vec::new(),
+                    ));
+                }
                 i += 1;
                 continue;
             }
@@ -1458,16 +1453,36 @@ mod tests {
         let mut r = Renderer::new();
         let src = plain("before\n```rust\nlet x = 1;\n```\nafter");
         let out = r.render(&src, 80);
-        // before / open / code / close / after
-        assert_eq!(out.len(), 5);
+        // before / language header / code / after: the fences themselves draw nothing.
+        assert_eq!(out.len(), 4);
         assert!(contents(&out[0]).join("").contains("before"));
-        assert!(contents(&out[1]).join("").contains("rust"));
+        assert_eq!(contents(&out[1]).join("").trim(), "▌ rust");
+        let all: String = out.iter().map(|l| contents(l).join("")).collect();
+        assert!(!all.contains("```"), "{all}");
         assert!(contents(&out[2]).join("").contains("let x = 1;"));
         assert_eq!(
             out[2].spans.last().unwrap().style.bg,
             Some(Theme::default().surface)
         );
-        assert!(contents(&out[4]).join("").contains("after"));
+        assert!(contents(&out[3]).join("").contains("after"));
+    }
+
+    #[test]
+    fn fence_without_a_language_has_no_header_row() {
+        let mut r = Renderer::new();
+        let out = r.render(
+            &plain(
+                "```
+let x = 1;
+```
+after",
+            ),
+            80,
+        );
+        assert_eq!(out.len(), 2, "code / after: {out:?}");
+        assert!(contents(&out[0]).join("").contains("let x = 1;"));
+        assert_eq!(contents(&out[1]).join(""), "after");
+        assert!(r.fence.is_none());
     }
 
     #[test]
@@ -1668,7 +1683,7 @@ mod tests {
         let mut r = Renderer::new();
         let src = plain("```\n| a | b |\n|---|---|\n```");
         let out = r.render(&src, 80);
-        assert_eq!(out.len(), 4, "fence open + 2 code lines + close");
+        assert_eq!(out.len(), 2, "2 code lines; the fences draw nothing");
         let all: String = out.iter().map(|l| contents(l).join("")).collect();
         assert!(!all.contains('┼'), "table should not be parsed in a fence");
     }
@@ -1765,8 +1780,8 @@ mod tests {
         let mut r = Renderer::new();
         let src = plain("````markdown\n```rust\nlet x = 1;\n```\n~~~\n````\nafter");
         let out = r.render(&src, 80);
-        // open(````) + 4 code lines + close(````) + after = 7 lines
-        assert_eq!(out.len(), 7, "lines: {out:?}");
+        // header (markdown) + 4 code lines + after = 6 lines; the closing fence draws nothing.
+        assert_eq!(out.len(), 6, "lines: {out:?}");
         assert_eq!(
             out[1].spans.last().unwrap().style.bg,
             Some(Theme::default().surface)
@@ -1775,7 +1790,7 @@ mod tests {
             out[4].spans.last().unwrap().style.bg,
             Some(Theme::default().surface)
         );
-        assert_eq!(contents(&out[6]).join(""), "after");
+        assert_eq!(contents(&out[5]).join(""), "after");
     }
 
     #[test]

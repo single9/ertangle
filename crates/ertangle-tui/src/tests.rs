@@ -13796,4 +13796,9 @@ fn a_line_separates_the_input_from_the_status() {
         app.theme.surface,
         "the status row is not tinted"
     );
+
+    // While typing, the line takes the accent like the separator above the input.
+    app.mode = Mode::Prompt;
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert_eq!(term.backend().buffer()[(50, 22)].fg, app.theme.accent);
 }
