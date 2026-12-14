@@ -99,7 +99,7 @@ fn project_key(app: &App, multi: bool, host: &str, s: &Session) -> String {
 
 /// Record the failures the user is looking at, so the strip stops reporting them: those of the
 /// project in scope and the selected session. A session that is no longer failed is forgotten,
-/// so a later failure shows again. Kept for this run of the TUI only.
+/// so a later failure shows again. Written to `seen_failures_path` when it changes.
 pub(crate) fn mark_seen_failures(app: &mut App) {
     let multi = app.has_multiple_hosts();
     let scope = if multi {
@@ -111,9 +111,11 @@ pub(crate) fn mark_seen_failures(app: &mut App) {
     };
     let selected = app.selected_id();
     let mut failed = std::collections::HashSet::new();
+    let mut known = std::collections::HashSet::new();
     let mut looked_at = Vec::new();
     for (host, state) in app.host_states() {
         for s in state.sessions.values() {
+            known.insert(s.id.clone());
             if s.status != SessionStatus::Failed {
                 continue;
             }
@@ -124,8 +126,47 @@ pub(crate) fn mark_seen_failures(app: &mut App) {
             }
         }
     }
-    app.seen_failures.retain(|id| failed.contains(id));
+    let before = app.seen_failures.len();
+    // Forget only sessions known to have left the failed state: a host that has not connected
+    // yet, or a state that has not arrived, must not wipe what was kept from the last run.
+    app.seen_failures
+        .retain(|id| failed.contains(id) || !known.contains(id));
+    let forgot = app.seen_failures.len() != before;
+    let before = app.seen_failures.len();
     app.seen_failures.extend(looked_at);
+    if forgot || app.seen_failures.len() != before {
+        save_seen_failures(app);
+    }
+}
+
+/// Most ids kept between runs; sessions removed for good leave their id behind.
+const SEEN_FAILURES_KEPT: usize = 2000;
+
+/// Read the failures looked at in earlier runs from `path` and keep writing changes there.
+pub(crate) fn load_seen_failures(app: &mut App, path: std::path::PathBuf) {
+    let ids: Vec<String> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    app.seen_failures.extend(ids);
+    app.seen_failures_path = Some(path);
+}
+
+fn save_seen_failures(app: &App) {
+    let Some(path) = &app.seen_failures_path else {
+        return;
+    };
+    let mut ids: Vec<&String> = app.seen_failures.iter().collect();
+    ids.sort();
+    ids.truncate(SEEN_FAILURES_KEPT);
+    let Ok(text) = serde_json::to_string(&ids) else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        // Best effort: without the file the marks come back on the next start, nothing more.
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, text); // best effort, see above
 }
 
 /// "All projects" followed by every project of the picker, in name order so chips stay put.

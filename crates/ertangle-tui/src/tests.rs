@@ -13853,3 +13853,52 @@ fn project_strip_counts_only_what_waits() {
         "running is a mark without a number: {row}"
     );
 }
+
+#[test]
+fn looked_at_failures_survive_a_restart_of_the_tui() {
+    let dir = std::env::temp_dir().join(format!("ertangle-seen-{}", std::process::id()));
+    let path = dir.join("tui-seen-failures.json");
+    let _ = std::fs::remove_dir_all(&dir);
+    let failed = |app: &App| {
+        crate::strip::entries(app)
+            .iter()
+            .find(|e| e.name == "p03")
+            .map(|e| e.counts.failed)
+    };
+    let fresh = || {
+        let mut app = many_projects_app(3);
+        app.home_project = "/work/p01".into();
+        app.scope_here = true;
+        app.state.sessions.get_mut("ses_p03").unwrap().status = SessionStatus::Failed;
+        app
+    };
+
+    let mut app = fresh();
+    crate::strip::load_seen_failures(&mut app, path.clone());
+    render_size(&mut app, 100, 24);
+    assert_eq!(
+        failed(&app),
+        Some(1),
+        "a missing file means nothing was seen"
+    );
+    crate::strip::switch(&mut app, &crate::strip::Target::Root("/work/p03".into()));
+    render_size(&mut app, 100, 24);
+    assert_eq!(failed(&app), Some(0));
+
+    // A new TUI reads the file: the failure stays quiet, also before the state has arrived.
+    let mut app = fresh();
+    let sessions = std::mem::take(&mut app.state.sessions);
+    crate::strip::load_seen_failures(&mut app, path.clone());
+    render_size(&mut app, 100, 24);
+    app.state.sessions = sessions;
+    render_size(&mut app, 100, 24);
+    assert_eq!(failed(&app), Some(0));
+
+    // An unreadable file is ignored.
+    std::fs::write(&path, "not json").unwrap();
+    let mut app = fresh();
+    crate::strip::load_seen_failures(&mut app, path.clone());
+    render_size(&mut app, 100, 24);
+    assert_eq!(failed(&app), Some(1));
+    let _ = std::fs::remove_dir_all(&dir);
+}

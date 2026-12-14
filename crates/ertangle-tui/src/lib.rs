@@ -510,6 +510,7 @@ fn event_loop(
     let mut app = App::with_project(initial_project);
     app.prompt_history = history::History::load(Some(history::history_path("prompt")));
     app.command_history = history::History::load(Some(history::history_path("command")));
+    strip::load_seen_failures(&mut app, paths::state_dir().join("tui-seen-failures.json"));
     let mut dirty = true;
     let mut last_draw = std::time::Instant::now();
     let mut last_title = String::new();
