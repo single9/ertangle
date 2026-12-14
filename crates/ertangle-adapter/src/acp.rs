@@ -69,6 +69,42 @@ struct TurnTracker {
     warned_at: Option<Instant>,
 }
 
+/// A prompt waiting for its `session/prompt`: text and attachments.
+type QueuedPrompt = (String, Vec<ertangle_core::Attachment>);
+
+/// One `session/prompt` at a time per session. ACP allows a single active prompt, and agents
+/// reject a second one (opencode: "Session already has an active ACP prompt"), which lost
+/// messages sent while a turn ran. Later prompts wait here and go out when the turn ends.
+#[derive(Default)]
+struct PromptLine {
+    running: bool,
+    waiting: std::collections::VecDeque<QueuedPrompt>,
+}
+
+impl PromptLine {
+    /// Returns the prompt to send now, or `None` when it was queued behind the running one.
+    fn submit(&mut self, prompt: QueuedPrompt) -> Option<QueuedPrompt> {
+        if self.running {
+            self.waiting.push_back(prompt);
+            return None;
+        }
+        self.running = true;
+        Some(prompt)
+    }
+
+    /// The running prompt finished: the next one to send, or `None` (the line is free again).
+    fn next(&mut self) -> Option<QueuedPrompt> {
+        let next = self.waiting.pop_front();
+        self.running = next.is_some();
+        next
+    }
+
+    fn clear(&mut self) {
+        self.waiting.clear();
+        self.running = false;
+    }
+}
+
 impl TurnTracker {
     fn begin(&mut self, now: Instant) {
         if self.inflight == 0 {
@@ -206,6 +242,8 @@ struct Conn {
     last_update: Mutex<std::time::Instant>,
     /// In-flight prompt turns (see [`TurnTracker`]).
     turns: Mutex<TurnTracker>,
+    /// Prompts waiting for the running turn to end (see [`PromptLine`]).
+    prompt_line: Mutex<PromptLine>,
     /// Set once stdout reaches EOF so in-flight callers unblock and the stall watchdog stops.
     closed: std::sync::atomic::AtomicBool,
     /// Cumulative token/USD cost for this adapter instance.
@@ -1013,27 +1051,28 @@ impl AgentControl for AcpControl {
     }
 
     fn send_input_with(&self, text: &str, atts: &[ertangle_core::Attachment]) -> Result<()> {
+        let first = self
+            .conn
+            .prompt_line
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .submit((text.to_string(), atts.to_vec()));
+        // Queued behind the running turn; the thread below sends it when that turn ends.
+        let Some(first) = first else {
+            return Ok(());
+        };
         let conn = self.conn.clone();
-        let text = text.to_string();
-        let atts = atts.to_vec();
         std::thread::spawn(move || {
-            if let Err(e) = conn.prompt(&text, &atts) {
+            let mut next = Some(first);
+            while let Some((text, atts)) = next {
+                run_prompt(&conn, &text, &atts);
+                let mut line = conn.prompt_line.lock().unwrap_or_else(|e| e.into_inner());
                 if conn.closed.load(Ordering::SeqCst) {
-                    tracing::debug!("ACP prompt 中斷 (處理程序已結束)：{e}");
-                    return;
+                    line.clear();
+                    break;
                 }
-                tracing::warn!("ACP prompt 失敗：{e}");
-                if ertangle_core::looks_like_limit(&e.to_string()) {
-                    conn.emit(AgentEvent::Limited(e.to_string()));
-                } else {
-                    // Otherwise the failure is only in the daemon log and the turn looks silently dropped.
-                    let note = tr!("ACP prompt 失敗：{err}", err = e);
-                    conn.emit(AgentEvent::Output(format!("⚠ {note}\n")));
-                    conn.emit(AgentEvent::Note(note));
-                }
-                conn.report_rate_limit(&e.to_string());
+                next = line.next();
             }
-            conn.refresh_quota_async();
         });
         Ok(())
     }
@@ -1197,6 +1236,27 @@ fn extract_acp_usage(val: &Value) -> Option<(u64, u64, f64)> {
 }
 
 /// ACP prompt blocks: text (including inlined text files); adds image blocks if agent supports images, otherwise describes images as a text line.
+/// Runs one prompt turn, reporting a failure on the transcript instead of dropping it silently.
+fn run_prompt(conn: &Arc<Conn>, text: &str, atts: &[ertangle_core::Attachment]) {
+    if let Err(e) = conn.prompt(text, atts) {
+        if conn.closed.load(Ordering::SeqCst) {
+            tracing::debug!("ACP prompt 中斷 (處理程序已結束)：{e}");
+            return;
+        }
+        tracing::warn!("ACP prompt 失敗：{e}");
+        if ertangle_core::looks_like_limit(&e.to_string()) {
+            conn.emit(AgentEvent::Limited(e.to_string()));
+        } else {
+            // Otherwise the failure is only in the daemon log and the turn looks silently dropped.
+            let note = tr!("ACP prompt 失敗：{err}", err = e);
+            conn.emit(AgentEvent::Output(format!("⚠ {note}\n")));
+            conn.emit(AgentEvent::Note(note));
+        }
+        conn.report_rate_limit(&e.to_string());
+    }
+    conn.refresh_quota_async();
+}
+
 fn prompt_blocks(text: &str, atts: &[ertangle_core::Attachment], image_ok: bool) -> Value {
     let mut blocks =
         vec![json!({ "type": "text", "text": ertangle_core::compose_text(text, atts, !image_ok) })];
@@ -1542,6 +1602,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         loading: std::sync::atomic::AtomicBool::new(false),
         last_update: Mutex::new(std::time::Instant::now()),
         turns: Mutex::new(TurnTracker::default()),
+        prompt_line: Mutex::new(PromptLine::default()),
         closed: std::sync::atomic::AtomicBool::new(false),
         cost: Mutex::new(ertangle_core::Cost::default()),
         last_ctx_used: Mutex::new(None),
@@ -1957,6 +2018,7 @@ mod model_tests {
             loading: std::sync::atomic::AtomicBool::new(false),
             last_update: Mutex::new(Instant::now()),
             turns: Mutex::new(TurnTracker::default()),
+            prompt_line: Mutex::new(PromptLine::default()),
             closed: std::sync::atomic::AtomicBool::new(false),
             cost: Mutex::new(ertangle_core::Cost::default()),
             last_ctx_used: Mutex::new(None),
@@ -3104,5 +3166,31 @@ mod rate_limit_tests {
         assert_eq!(last.input_tokens, 2800);
         assert_eq!(last.output_tokens, 150);
         assert!((last.usd - 0.02).abs() < 1e-9);
+    }
+}
+
+#[cfg(test)]
+mod prompt_line_tests {
+    use super::*;
+
+    fn p(text: &str) -> QueuedPrompt {
+        (text.to_string(), Vec::new())
+    }
+
+    #[test]
+    fn prompts_sent_during_a_turn_wait_for_it_in_order() {
+        let mut line = PromptLine::default();
+        assert_eq!(line.submit(p("a")).map(|x| x.0), Some("a".into()));
+        // While `a` runs, `b` and `c` wait instead of being rejected by the agent.
+        assert!(line.submit(p("b")).is_none());
+        assert!(line.submit(p("c")).is_none());
+        assert_eq!(line.next().map(|x| x.0), Some("b".into()));
+        assert_eq!(line.next().map(|x| x.0), Some("c".into()));
+        assert!(line.next().is_none());
+        // Free again: the next prompt goes out at once.
+        assert_eq!(line.submit(p("d")).map(|x| x.0), Some("d".into()));
+        assert!(line.submit(p("e")).is_none());
+        line.clear();
+        assert_eq!(line.submit(p("f")).map(|x| x.0), Some("f".into()));
     }
 }
