@@ -3709,9 +3709,15 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
             title,
             panel_title_style(&theme, app.sidebar_focus.is_none()),
         ));
+    // A tint, not reverse video: reversing would turn each coloured column (old line number,
+    // new line number, text) into a block of its own colour.
     let list = List::new(items)
         .block(block)
-        .highlight_style(Style::default().add_modifier(Modifier::REVERSED))
+        .highlight_style(
+            Style::default()
+                .bg(theme.surface)
+                .add_modifier(Modifier::BOLD),
+        )
         .highlight_symbol("▸ ");
     f.render_stateful_widget(list, area, &mut list_state);
 

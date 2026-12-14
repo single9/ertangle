@@ -14090,3 +14090,36 @@ fn header_summary_counts_only_the_project_in_scope() {
     assert!(row.contains("1/1 live"), "{row}");
     assert!(row.contains("$0.25"), "{row}");
 }
+
+#[test]
+fn diff_cursor_row_is_tinted_without_reversing_its_colours() {
+    let mut app = sample_app(&[]);
+    app.view = CenterView::Diff;
+    app.diff_lines = vec!["-old".into(), "+new".into()];
+    app.diff_gutter = vec![(Some(1), None), (None, Some(1))];
+    app.diff_cursor = 0;
+    let (term, _) = render_size(&mut app, 100, 24);
+    let buf = term.backend().buffer();
+    let y = (0..24)
+        .find(|&y| row_text(&term, y).contains("-old"))
+        .expect("diff row");
+    // Only the Diff panel's part of the row: from its cursor mark to the right edge.
+    let from = (0..100u16)
+        .find(|&x| buf[(x, y)].symbol() == "▸")
+        .expect("cursor mark");
+    let cells: Vec<_> = (from..100u16).map(|x| &buf[(x, y)]).collect();
+    assert!(
+        cells.iter().any(|c| c.bg == app.theme.surface),
+        "the cursor row is tinted"
+    );
+    assert!(
+        cells
+            .iter()
+            .all(|c| !c.modifier.contains(Modifier::REVERSED)),
+        "no reverse video on the cursor row"
+    );
+    assert!(
+        cells.iter().all(|c| c.bg != app.theme.diff_del),
+        "the old line number is not a red block"
+    );
+}
