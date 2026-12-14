@@ -11868,6 +11868,8 @@ fn pake_allows_one_pending_pairing_and_frees_it_on_disconnect() {
 
     drop(first);
     wait_slot_free(&env);
+    // The slot is released before its audit entry is written: wait for the entry.
+    wait_xaudits_op(&env.b, "pair_failed");
     assert_eq!(last_reason(&env.b, "pair_failed"), "aborted");
 }
 
