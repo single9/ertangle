@@ -7762,7 +7762,7 @@ fn header_is_two_rows_with_and_without_the_strip() {
     let scope = row_text(&term, 0);
     assert!(scope.contains(" 1 p01 ● "), "{scope}");
     assert!(
-        scope.trim_end().ends_with("3/3 live · 0 tasks · $0.00"),
+        scope.trim_end().ends_with("1/1 live · 0 tasks · $0.00"),
         "{scope}"
     );
     let views = row_text(&term, 1);
@@ -7821,7 +7821,7 @@ fn header_summary_drops_cost_then_tasks_then_sessions() {
     let strip_w = crate::strip::min_width(&entries) as u16;
     let (term, _) = render_size(&mut app, strip_w + 2 + 19, 30);
     let scope = row_text(&term, 0);
-    assert!(scope.trim_end().ends_with("3/3 live · 0 tasks"), "{scope}");
+    assert!(scope.trim_end().ends_with("1/1 live · 0 tasks"), "{scope}");
     assert!(!scope.contains('$') && !scope.contains('+'), "{scope}");
 }
 
@@ -14069,4 +14069,24 @@ fn looked_at_failures_survive_a_restart_of_the_tui() {
     render_size(&mut app, 100, 24);
     assert_eq!(failed(&app), Some(1));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn header_summary_counts_only_the_project_in_scope() {
+    let mut app = many_projects_app(3);
+    app.home_project = "/work/p01".into();
+    app.state.sessions.get_mut("ses_p01").unwrap().cost.usd = 0.25;
+    app.state.sessions.get_mut("ses_p02").unwrap().cost.usd = 1.0;
+
+    app.scope_here = false;
+    let (term, _) = render_size(&mut app, 120, 24);
+    let row = row_text(&term, 0);
+    assert!(row.contains("3/3 live"), "{row}");
+    assert!(row.contains("$1.25"), "{row}");
+
+    app.scope_here = true;
+    let (term, _) = render_size(&mut app, 120, 24);
+    let row = row_text(&term, 0);
+    assert!(row.contains("1/1 live"), "{row}");
+    assert!(row.contains("$0.25"), "{row}");
 }

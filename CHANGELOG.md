@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🚀 Features
 
+- *(tui)* The header's session count and cost follow the project scope, like the task count next to them
 - *(tui)* The project strip is quieter: a failure is reported only until you look at its project or session, also after the TUI restarts (it was reported until `:clean`), and failed and running are marks without a count; waiting keeps its count
 - *(tui)* The Transcript title keeps what matters when it is narrow: after the session's identity come context usage, agent and model, cost, background processes, effort, role and permission, with the scroll position and the transport last
 - *(tui)* The agent quota summary moves from after the view tabs to the start of the header's right-hand summary, so it no longer reads like another tab; it is the first part dropped on narrow terminals

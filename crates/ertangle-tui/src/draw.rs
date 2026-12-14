@@ -2224,10 +2224,20 @@ fn header_host_label(app: &App) -> Option<String> {
 fn header_summary(app: &App, room: usize) -> (Vec<Span<'static>>, usize) {
     const SEP: &str = " · ";
     let sep = || Span::styled(SEP, Style::default().fg(app.theme.muted));
-    let live = app.state.live_sessions().count();
+    // Sessions and cost follow the project scope like the task count next to them and the lists
+    // below, so the summary describes what is on screen.
+    let (mut live, mut total, mut cost) = (0usize, 0usize, ertangle_core::Cost::default());
+    for s in app.state.sessions.values() {
+        if !app.root_in_scope(s.project_root()) {
+            continue;
+        }
+        total = total.saturating_add(1);
+        live = live.saturating_add(usize::from(s.status.is_live()));
+        cost.accumulate(s.cost);
+    }
     let base: [Vec<Span<'static>>; 3] = [
         vec![Span::styled(
-            format!("{live}/{} live", app.state.sessions.len()),
+            format!("{live}/{total} live"),
             Style::default().fg(app.theme.success),
         )],
         vec![Span::styled(
@@ -2235,7 +2245,7 @@ fn header_summary(app: &App, room: usize) -> (Vec<Span<'static>>, usize) {
             Style::default().fg(app.theme.label),
         )],
         vec![Span::styled(
-            format!("${:.2}", app.state.total_cost().usd),
+            format!("${:.2}", cost.usd),
             Style::default().fg(app.theme.warn),
         )],
     ];
