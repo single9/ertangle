@@ -14141,3 +14141,109 @@ fn review_comment_location_uses_the_file_line_number() {
     app.diff_cursor = 1;
     assert_eq!(app.current_diff_location(), "src/auth.rs (@@ -1,2 +1,2 @@)");
 }
+
+#[test]
+fn queued_prompts_render_dimmed_after_transcript_and_clear() {
+    let mut app = sample_app(&["❯ first prompt", "agent reply"]);
+    let (term_empty, _) = render_size(&mut app, 120, 24);
+    let empty_text = buffer_text(&term_empty).replace(' ', "");
+    assert!(!empty_text.contains("[排隊中]"));
+
+    app.state.queues.insert(
+        "ses_test".into(),
+        vec!["second prompt".into(), "third line 1\nthird line 2".into()],
+    );
+    let (term, _) = render_size(&mut app, 120, 24);
+    let area = app.transcript_area;
+    let reply_y = (area.y + 1..area.y + area.height)
+        .find(|&y| row_text(&term, y).contains("agent reply"))
+        .expect("reply row");
+    let q1_y = (area.y + 1..area.y + area.height)
+        .find(|&y| row_text(&term, y).contains("second prompt"))
+        .expect("first queued prompt row");
+    let q2_y = (area.y + 1..area.y + area.height)
+        .find(|&y| row_text(&term, y).contains("third line 1…"))
+        .expect("second queued prompt row");
+    assert!(
+        reply_y < q1_y && q1_y < q2_y,
+        "queued prompts appear in order after transcript"
+    );
+
+    let q1_row = row_text(&term, q1_y);
+    assert!(q1_row.contains("❯ second prompt"), "{q1_row}");
+    assert!(q1_row.replace(' ', "").contains("[排隊中]"), "{q1_row}");
+    let q2_row = row_text(&term, q2_y);
+    assert!(q2_row.contains("❯ third line 1…"), "{q2_row}");
+    assert!(q2_row.replace(' ', "").contains("[排隊中]"), "{q2_row}");
+    assert!(
+        !q2_row.contains("third line 2"),
+        "multiline queued prompt shows only first line"
+    );
+
+    let buf = term.backend().buffer();
+    let mark_x = (area.x..area.x + area.width)
+        .find(|&x| buf[(x, q1_y)].symbol() == "❯")
+        .expect("prompt mark cell");
+    let cell = &buf[(mark_x, q1_y)];
+    assert_eq!(cell.fg, app.theme.muted);
+    assert!(cell.modifier.contains(Modifier::DIM));
+
+    // Raw mode shows queued prompts too.
+    app.raw_md = true;
+    let (term_raw, _) = render_size(&mut app, 120, 24);
+    let raw_text = buffer_text(&term_raw);
+    assert!(raw_text.contains("❯ second prompt"));
+    assert!(raw_text.replace(' ', "").contains("[排隊中]"));
+    app.raw_md = false;
+
+    // Grid view shows queued prompts too.
+    app.view = CenterView::Grid;
+    let (term_grid, _) = render_size(&mut app, 120, 24);
+    let grid_text = buffer_text(&term_grid);
+    assert!(grid_text.contains("❯ second prompt"));
+    assert!(grid_text.replace(' ', "").contains("[排隊中]"));
+    app.view = CenterView::Transcript;
+
+    // Clearing the queue removes the dim lines on the next frame without stale cache.
+    app.state.queues.remove("ses_test");
+    let (term_cleared, _) = render_size(&mut app, 120, 24);
+    let cleared_text = buffer_text(&term_cleared);
+    assert!(!cleared_text.contains("second prompt"));
+    assert!(!cleared_text.replace(' ', "").contains("[排隊中]"));
+}
+
+#[test]
+fn queued_prompts_follow_mode_and_selection() {
+    let lines: Vec<String> = (0..40).map(|i| format!("transcript line {i:02}")).collect();
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let mut app = sample_app(&refs);
+    app.state.queues.insert(
+        "ses_test".into(),
+        vec!["queued alpha".into(), "queued omega".into()],
+    );
+
+    // Follow mode keeps the last queued prompt visible even when transcript exceeds viewport.
+    app.transcript_scroll = None;
+    let (term, _) = render_size(&mut app, 120, 24);
+    let area = app.transcript_area;
+    let visible_rows: Vec<String> = (area.y + 1..area.y + area.height)
+        .map(|y| row_text(&term, y))
+        .collect();
+    assert!(
+        visible_rows
+            .iter()
+            .any(|r| r.contains("❯ queued omega") && r.replace(' ', "").contains("[排隊中]")),
+        "last queued prompt must be visible in follow mode: {visible_rows:?}"
+    );
+    assert_eq!(app.transcript_total, 42);
+
+    // Selecting earlier transcript text still copies the exact transcript line.
+    app.transcript_scroll = Some(0);
+    let _ = render_size(&mut app, 120, 24);
+    app.selection = Some(((3, 0), (3, 17)));
+    assert_eq!(crate::mouse::selection_text(&app), "transcript line 03");
+
+    // Dragging selection past the transcript into queued lines ignores queued lines.
+    app.selection = Some(((39, 0), (41, 5)));
+    assert_eq!(crate::mouse::selection_text(&app), "transcript line 39");
+}

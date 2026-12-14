@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 ### 🚀 Features
 
 - *(web)* `:` and `/` split the Web command palette like the TUI's command lines: `:` lists and runs the Web version's own commands (`:merge`, `:diff`, `:exec`…), `/` only the selected agent's slash commands, titled with the agent and sent to it even when a built-in shares the name; `//name` still forwards. `/name` that only exists as a built-in and `:name` that only the agent has send nothing and point to the other prefix. Two buttons above the input open either side on a phone (T200)
+- *(tui)* Queued prompts appear dimmed at the end of the transcript (and in Grid panes) with a pending tag until delivered
+
 - *(tui)* The header's session count and cost follow the project scope, like the task count next to them
 - *(tui)* The project strip is quieter: a failure is reported only until you look at its project or session, also after the TUI restarts (it was reported until `:clean`), and failed and running are marks without a count; waiting keeps its count
 - *(tui)* The Transcript title keeps what matters when it is narrow: after the session's identity come context usage, agent and model, cost, background processes, effort, role and permission, with the scroll position and the transport last

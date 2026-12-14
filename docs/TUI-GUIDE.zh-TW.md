@@ -208,7 +208,7 @@
 | `Shift-Enter` / `Ctrl-Enter` / `Ctrl-J` | 在輸入框內原生換行 (透過 Kitty 鍵盤增強協定，附 `Ctrl-J` 後備；最高展開至 8 列) |
 | `Option` / `Cmd` 編輯快速鍵 | 支援 macOS / readline 游標移動與刪除快速鍵 (`Option+Left/Right`、`Option+Backspace` / `Ctrl-W`、`Option+Delete`、`Cmd+Left/Right/Backspace`、`Ctrl-K`) |
 | 已停止 Session 送出確認 | 對已結束、失敗或休眠中的 Session 送出訊息前會彈出確認提示，同意後自動恢復或喚醒 (取消時保留草稿) |
-| `Alt-Enter` | **加入提示詞佇列**：若 Session 正忙碌，先排入 Daemon 佇列，待閒置時自動送出 |
+| `Alt-Enter` | **加入提示詞佇列**：若 Session 正忙碌，先排入 Daemon 佇列，待閒置時自動送出；等待中的提示詞會以較暗樣式顯示於逐字稿尾端，送出後即轉為一般提示詞列 |
 | `↑` / `↓` | 瀏覽指令與提示詞歷史紀錄 (重啟後仍會保留) |
 
 ### 建立 Session 模式快速鍵 (Spawn Mode)

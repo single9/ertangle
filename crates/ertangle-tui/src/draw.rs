@@ -3342,6 +3342,41 @@ pub(crate) fn update_transcript_cache(
     app.rebuild_pending = false;
 }
 
+/// Build dimmed, wrapped lines for prompts waiting in the daemon queue for `id`.
+/// Kept outside `MdCache` so queue changes render on the next frame and search /
+/// selection indices over delivered transcript lines remain unchanged.
+pub(crate) fn queued_prompt_lines(app: &App, id: &SessionId, width: usize) -> Vec<Line<'static>> {
+    let Some(items) = app.state.queues.get(id) else {
+        return Vec::new();
+    };
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let dim = Style::default()
+        .fg(app.theme.muted)
+        .add_modifier(Modifier::DIM);
+    let tag = format!(" [{}]", tr!("排隊中"));
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let mut lines = item.split('\n');
+        let first = lines.next().unwrap_or("").trim_end_matches('\r');
+        let multiline = lines.next().is_some();
+        let sanitized = crate::sanitize_display_text(first);
+        let preview = if multiline {
+            format!("{sanitized}…")
+        } else {
+            sanitized.into_owned()
+        };
+        let line = Line::from(vec![
+            Span::styled(ertangle_core::USER_PROMPT_MARK.to_string(), dim),
+            Span::styled(preview, dim),
+            Span::styled(tag.clone(), dim),
+        ]);
+        out.extend(markdown::wrap_line(line, width));
+    }
+    out
+}
+
 pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let theme = app.theme.clone();
     let selected = app.selected_id();
@@ -3381,9 +3416,15 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
         crate::search::refresh(app);
     }
 
+    let queued_lines = selected
+        .as_ref()
+        .map(|id| queued_prompt_lines(app, id, inner_w))
+        .unwrap_or_default();
+    let md_len = app.md_cache.as_ref().map_or(0, |c| c.lines.len());
+
     // The title takes the first row.
     let viewport = area.height.saturating_sub(1) as usize;
-    let total = app.md_cache.as_ref().map_or(0, |c| c.lines.len());
+    let total = md_len.saturating_add(queued_lines.len());
     app.transcript_viewport = viewport;
     app.transcript_total = total;
     app.transcript_area = area;
@@ -3471,6 +3512,11 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
             };
             visible.push(line);
         }
+    }
+    let rem = content_viewport.saturating_sub(visible.len());
+    if rem > 0 && !queued_lines.is_empty() {
+        let q_skip = off.saturating_sub(md_len);
+        visible.extend(queued_lines.into_iter().skip(q_skip).take(rem));
     }
     if visible.is_empty() {
         visible.push(Line::styled(

@@ -4764,6 +4764,10 @@ msgid " E 摺疊 "
 msgstr " E fold "
 
 #: crates/ertangle-tui/src/draw.rs
+msgid "排隊中"
+msgstr "queued"
+
+#: crates/ertangle-tui/src/draw.rs
 msgid "思考中"
 msgstr "Thinking"
 

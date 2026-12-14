@@ -208,7 +208,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `Shift-Enter` / `Ctrl-Enter` / `Ctrl-J` | Native newline in prompt input (via Kitty keyboard enhancement with `Ctrl-J` fallback; expands up to 8 lines) |
 | `Option` / `Cmd` editing shortcuts | Supports macOS / readline cursor & delete shortcuts (`Option+Left/Right`, `Option+Backspace` / `Ctrl-W`, `Option+Delete`, `Cmd+Left/Right/Backspace`, `Ctrl-K`) |
 | Stopped-session send prompt | Confirms before sending a prompt to an exited, failed, or sleeping session, automatically resuming/waking it (preserving draft on cancel) |
-| `Alt-Enter` | **Queue prompt**: If session is busy, queues in daemon to send automatically when idle |
+| `Alt-Enter` | **Queue prompt**: If session is busy, queues in daemon to send automatically when idle; pending prompts appear dimmed at the end of the transcript until delivered |
 | `↑` / `↓` | Cycle command and prompt input history (persisted across restarts) |
 
 ### Spawn Mode Shortcuts (Creating Sessions)

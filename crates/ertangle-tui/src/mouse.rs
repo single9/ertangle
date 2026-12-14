@@ -559,7 +559,7 @@ pub(crate) fn selection_text(app: &App) -> String {
     for (i, line) in cache.lines.iter().enumerate().take(last + 1).skip(l0) {
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
         let from = if i == l0 { c0 } else { 0 };
-        let to = if i == last { c1 + 1 } else { usize::MAX };
+        let to = if i == l1 { c1 + 1 } else { usize::MAX };
         out.push(slice_display(&text, from, to).trim_end().to_string());
     }
     while out.last().is_some_and(|l| l.is_empty()) {

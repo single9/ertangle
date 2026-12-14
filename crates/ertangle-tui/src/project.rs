@@ -473,7 +473,8 @@ pub(crate) fn draw_grid(f: &mut TuiFrame, area: Rect, app: &mut App) {
         app.grid_areas.push((hit, id.clone()));
         let selected = start + k == sel;
         let inner_w = usize::from(inner.width).max(8);
-        let all = grid_cell_lines(app, &id, inner_w);
+        let mut all = grid_cell_lines(app, &id, inner_w);
+        all.extend(crate::draw::queued_prompt_lines(app, &id, inner_w));
         let h = usize::from(inner.height);
         let tail_slice = all.get(all.len().saturating_sub(h)..).unwrap_or(&[]);
         let tail: Vec<Line<'static>> = tail_slice.to_vec();
