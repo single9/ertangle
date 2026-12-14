@@ -26,9 +26,9 @@
 
 ---
 
-## MCP 協作工具 (共 21 項工具，依角色過濾)
+## MCP 協作工具 (共 22 項工具，依角色過濾)
 
-每個結構化 Agent Session 都會自動注入一個 stdio MCP 伺服器，提供最多 **21 項協作工具** (依 Session 角色與 Agent 類型自動過濾，讓 Worker 與非 Claude Agent 只看到所需工具以節省 Token)：
+每個結構化 Agent Session 都會自動注入一個 stdio MCP 伺服器，提供最多 **22 項協作工具** (依 Session 角色與 Agent 類型自動過濾，讓 Worker 與非 Claude Agent 只看到所需工具以節省 Token)：
 
 | 分類 | 工具名稱 | 說明 |
 | --- | --- | --- |

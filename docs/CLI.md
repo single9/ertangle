@@ -26,9 +26,9 @@ Each agent communicates via its official, native structured interface without ex
 
 ---
 
-## MCP Collaboration Tools (21 Tools, Role-Filtered)
+## MCP Collaboration Tools (22 Tools, Role-Filtered)
 
-Every structured agent session is automatically injected with a stdio MCP server exposing up to **21 collaboration tools** (filtered by session role and agent kind so workers and non-Claude agents only receive the tools they need):
+Every structured agent session is automatically injected with a stdio MCP server exposing up to **22 collaboration tools** (filtered by session role and agent kind so workers and non-Claude agents only receive the tools they need):
 
 | Category | Tool Name | Description |
 | --- | --- | --- |
