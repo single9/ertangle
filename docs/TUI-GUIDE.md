@@ -45,8 +45,8 @@ With two or more projects, the first row of the Header lists `全部` (all proje
 | Mark | Meaning |
 |---|---|
 | Chip filled with the warning colour, `⏸N` | N sessions are waiting for your answer or approval |
-| `✗N` | N sessions failed or ran out of quota |
-| `●N` | N sessions are running |
+| `✗` | A session failed or ran out of quota and you have not looked at it yet; it goes away once you switch to that project or select that session |
+| `●` | Sessions are running |
 | Chip filled with the accent colour | Current project scope |
 | `+N` | N projects do not fit; `+N ⏸` means one of them is waiting |
 

@@ -39,6 +39,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     app.input_inner_w = crate::inputbox::text_width(f.area().width);
     let input_h = crate::inputbox::height_for(&app.input, f.area().width)
         .min(f.area().height.saturating_sub(10).max(3));
+    crate::strip::mark_seen_failures(app);
     let strip = crate::strip::entries(app);
     let chunks = Layout::default()
         .direction(Direction::Vertical)

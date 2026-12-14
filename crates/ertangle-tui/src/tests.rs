@@ -7666,7 +7666,7 @@ fn header_is_two_rows_with_and_without_the_strip() {
     app.set_layout(LayoutMode::Two);
     let (term, _) = render_size(&mut app, 120, 30);
     let scope = row_text(&term, 0);
-    assert!(scope.contains(" 1 p01 ●1 "), "{scope}");
+    assert!(scope.contains(" 1 p01 ● "), "{scope}");
     assert!(
         scope.trim_end().ends_with("3/3 live · 0 tasks · $0.00"),
         "{scope}"
@@ -7880,10 +7880,10 @@ fn project_strip_summarizes_every_project_state() {
         app.set_layout(layout);
         let (term, _) = render_size(&mut app, 100, 30);
         let row = row_text(&term, 0);
-        assert!(row.contains("p01 ●1"), "{layout:?}: {row}");
+        assert!(row.contains("p01 ● "), "{layout:?}: {row}");
         assert!(!row.contains('['), "{layout:?}: {row}");
         assert!(row.contains("p02 ⏸1"), "{layout:?}: {row}");
-        assert!(row.contains("p03 ✗1"), "{layout:?}: {row}");
+        assert!(row.contains("p03 ✗ "), "{layout:?}: {row}");
         let (area, _) = app
             .strip_areas
             .iter()
@@ -11788,7 +11788,7 @@ fn t158_scope_mode_flat_grouped_and_cursor_never_hijacks_scope_box() {
     key(&mut app, &mut w, KeyCode::Char('j'));
     assert_eq!(app.active_host, "remote_box");
     let (_, text) = render_size(&mut app, 140, 40);
-    assert!(text.contains("common ●2"), "{text}");
+    assert!(text.contains("common ● "), "{text}");
     assert!(crate::strip::entries(&app)
         .iter()
         .any(|e| e.name == "common" && e.current));
@@ -13801,4 +13801,55 @@ fn a_line_separates_the_input_from_the_status() {
     app.mode = Mode::Prompt;
     let (term, _) = render_size(&mut app, 100, 24);
     assert_eq!(term.backend().buffer()[(50, 22)].fg, app.theme.accent);
+}
+
+#[test]
+fn project_strip_stops_reporting_a_failure_once_it_was_looked_at() {
+    let mut app = many_projects_app(3);
+    app.home_project = "/work/p01".into();
+    app.scope_here = true;
+    app.state.sessions.get_mut("ses_p03").unwrap().status = SessionStatus::Failed;
+    let failed = |app: &App| {
+        crate::strip::entries(app)
+            .iter()
+            .find(|e| e.name == "p03")
+            .map(|e| e.counts.failed)
+    };
+
+    // Out of scope: reported, and drawing does not clear it.
+    render_size(&mut app, 100, 24);
+    assert_eq!(failed(&app), Some(1));
+
+    // Looking at the project clears it, and it stays cleared after leaving.
+    crate::strip::switch(&mut app, &crate::strip::Target::Root("/work/p03".into()));
+    render_size(&mut app, 100, 24);
+    assert_eq!(failed(&app), Some(0));
+    crate::strip::switch(&mut app, &crate::strip::Target::Root("/work/p01".into()));
+    let (term, _) = render_size(&mut app, 100, 24);
+    assert_eq!(failed(&app), Some(0));
+    assert!(!row_text(&term, 0).contains('✗'), "{}", row_text(&term, 0));
+
+    // A session that ran again and failed again is a new failure.
+    app.state.sessions.get_mut("ses_p03").unwrap().status = SessionStatus::Busy;
+    render_size(&mut app, 100, 24);
+    app.state.sessions.get_mut("ses_p03").unwrap().status = SessionStatus::Failed;
+    render_size(&mut app, 100, 24);
+    assert_eq!(failed(&app), Some(1));
+}
+
+#[test]
+fn project_strip_counts_only_what_waits() {
+    let mut app = many_projects_app(3);
+    app.home_project = "/work/p01".into();
+    app.scope_here = true;
+    let mut q = qpick_q("qst_count", false, true, None);
+    q.session = "ses_p02".into();
+    app.state.pending_questions.insert(q.id.clone(), q);
+    let (term, _) = render_size(&mut app, 100, 24);
+    let row = row_text(&term, 0);
+    assert!(row.contains("p02 ⏸1"), "waiting keeps its count: {row}");
+    assert!(
+        row.contains("p01 ● "),
+        "running is a mark without a number: {row}"
+    );
 }

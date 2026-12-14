@@ -29,16 +29,16 @@ pub(crate) fn is_waiting(state: &State, s: &Session) -> bool {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counts {
     pub(crate) waiting: usize,
-    /// Failed, including agents that ran out of quota.
+    /// Failed (including agents that ran out of quota) and not looked at yet.
     pub(crate) failed: usize,
     pub(crate) running: usize,
 }
 
 impl Counts {
-    fn add(&mut self, state: &State, s: &Session) {
+    fn add(&mut self, state: &State, s: &Session, seen: bool) {
         let n = if s.status.is_live() && is_waiting(state, s) {
             &mut self.waiting
-        } else if s.status == SessionStatus::Failed {
+        } else if s.status == SessionStatus::Failed && !seen {
             &mut self.failed
         } else if matches!(s.status, SessionStatus::Busy | SessionStatus::Starting) {
             &mut self.running
@@ -48,12 +48,20 @@ impl Counts {
         *n = n.saturating_add(1);
     }
 
+    /// Waiting carries its count, the number of things to answer. Failed and running are marks
+    /// only: that something failed or runs matters, how many does not.
     fn badges(&self) -> String {
-        [("⏸", self.waiting), ("✗", self.failed), ("●", self.running)]
-            .iter()
-            .filter(|(_, n)| *n > 0)
-            .map(|(glyph, n)| format!(" {glyph}{n}"))
-            .collect()
+        let mut out = String::new();
+        if self.waiting > 0 {
+            out.push_str(&format!(" ⏸{}", self.waiting));
+        }
+        if self.failed > 0 {
+            out.push_str(" ✗");
+        }
+        if self.running > 0 {
+            out.push_str(" ●");
+        }
+        out
     }
 }
 
@@ -79,6 +87,47 @@ pub(crate) struct Entry {
     pub(crate) key: Option<char>,
 }
 
+/// The key a session's project has in the strip: the logical project across hosts, else its root.
+fn project_key(app: &App, multi: bool, host: &str, s: &Session) -> String {
+    let root = s.project_root();
+    if multi {
+        app.resolve_logical_project(host, root)
+    } else {
+        root.to_string()
+    }
+}
+
+/// Record the failures the user is looking at, so the strip stops reporting them: those of the
+/// project in scope and the selected session. A session that is no longer failed is forgotten,
+/// so a later failure shows again. Kept for this run of the TUI only.
+pub(crate) fn mark_seen_failures(app: &mut App) {
+    let multi = app.has_multiple_hosts();
+    let scope = if multi {
+        app.effective_project_scope()
+    } else if app.scope_here {
+        Some(app.home_project.clone())
+    } else {
+        None
+    };
+    let selected = app.selected_id();
+    let mut failed = std::collections::HashSet::new();
+    let mut looked_at = Vec::new();
+    for (host, state) in app.host_states() {
+        for s in state.sessions.values() {
+            if s.status != SessionStatus::Failed {
+                continue;
+            }
+            failed.insert(s.id.clone());
+            let in_scope = scope.as_deref() == Some(project_key(app, multi, host, s).as_str());
+            if in_scope || selected.as_deref() == Some(s.id.as_str()) {
+                looked_at.push(s.id.clone());
+            }
+        }
+    }
+    app.seen_failures.retain(|id| failed.contains(id));
+    app.seen_failures.extend(looked_at);
+}
+
 /// "All projects" followed by every project of the picker, in name order so chips stay put.
 /// Empty when there are fewer than two projects.
 pub(crate) fn entries(app: &App) -> Vec<Entry> {
@@ -86,13 +135,11 @@ pub(crate) fn entries(app: &App) -> Vec<Entry> {
     let mut counts: BTreeMap<String, Counts> = BTreeMap::new();
     for (host, state) in app.host_states() {
         for s in state.sessions.values() {
-            let root = s.project_root();
-            let key = if multi {
-                app.resolve_logical_project(host, root)
-            } else {
-                root.to_string()
-            };
-            counts.entry(key).or_default().add(state, s);
+            let seen = app.seen_failures.contains(&s.id);
+            counts
+                .entry(project_key(app, multi, host, s))
+                .or_default()
+                .add(state, s, seen);
         }
     }
     let mut projects: Vec<Entry> = if multi {
@@ -257,10 +304,9 @@ pub(crate) fn draw(f: &mut TuiFrame, area: Rect, app: &mut App, entries: &[Entry
             ("✗", counts.failed, theme.error),
             ("●", counts.running, theme.success),
         ] {
-            let badge = format!("{glyph}{count}");
-            if let Some((before, after)) = rest.rsplit_once(&badge).filter(|_| count > 0) {
+            if let Some((before, after)) = rest.rsplit_once(glyph).filter(|_| count > 0) {
                 spans.push(Span::styled(before.to_string(), style));
-                spans.push(Span::styled(badge, style.fg(color)));
+                spans.push(Span::styled(glyph, style.fg(color)));
                 rest = after;
             }
         }

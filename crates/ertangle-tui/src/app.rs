@@ -479,6 +479,8 @@ pub(crate) struct App {
     /// Projects list rect from the last draw (for mouse clicks).
     /// Clickable chips of the project strip from the last frame.
     pub(crate) strip_areas: Vec<(Rect, crate::strip::Target)>,
+    /// Failed sessions the user has looked at; the project strip no longer reports them.
+    pub(crate) seen_failures: std::collections::HashSet<String>,
     /// Picker (`Mode::Pick`) popup rect from the last draw (for mouse hit testing).
     pub(crate) picker_area: Rect,
     /// Screen y-coordinate of the first visible row in the picker list.
@@ -713,6 +715,7 @@ impl App {
             input_sel: None,
             input_nudge: None,
             strip_areas: Vec::new(),
+            seen_failures: std::collections::HashSet::new(),
             picker_area: Rect::default(),
             picker_list_y: 0,
             picker_list_start: 0,
