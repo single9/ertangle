@@ -1455,24 +1455,26 @@ impl Settings {
                 f.is_empty() || v.to_lowercase().contains(&f) || l.to_lowercase().contains(&f)
             })
             .collect();
-        if matches!(
-            item,
-            Some(Item::AutoCompactMaxTokens | Item::ReviewSuggestMinLines)
-        ) {
-            let digits = raw_filter.trim().replace([',', '_'], "");
-            if !digits.is_empty()
-                && digits.parse::<u64>().is_ok()
-                && !visible.iter().any(|(v, _)| v == &digits)
-            {
-                let label = tr!("自訂：{value}", value = digits);
-                visible.push((digits, label));
+        let exact_match: Option<String> = match item {
+            Some(Item::AutoCompactMaxTokens | Item::ReviewSuggestMinLines) => {
+                let digits = raw_filter.trim().replace([',', '_'], "");
+                (!digits.is_empty() && digits.parse::<u64>().is_ok()).then_some(digits)
             }
-        }
-        if item == Some(Item::ReviewSuggestPaths) {
-            let trimmed = raw_filter.trim();
-            if !trimmed.is_empty() && !visible.iter().any(|(v, _)| v == trimmed) {
-                let label = tr!("自訂：{value}", value = trimmed);
-                visible.push((trimmed.to_string(), label));
+            Some(Item::ReviewSuggestPaths) => {
+                let trimmed = raw_filter.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_string())
+            }
+            _ => None,
+        };
+        if let Some(exact) = exact_match {
+            if let Some(pos) = visible.iter().position(|(v, _)| v == &exact) {
+                if pos > 0 {
+                    let row = visible.remove(pos);
+                    visible.insert(0, row);
+                }
+            } else {
+                let label = tr!("自訂：{value}", value = exact);
+                visible.insert(0, (exact, label));
             }
         }
         visible
@@ -2189,7 +2191,19 @@ mod tests {
         s.scope = Scope::Project(dir.clone());
         s.project_root = dir.clone();
 
-        // 1. ReviewSuggestMinLines: custom numeric input + project override
+        let type_and_enter = |app: &mut App, text: &str| {
+            open_sub(app);
+            for ch in text.chars() {
+                handle_sub_key(
+                    app,
+                    None,
+                    KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+                );
+            }
+            handle_sub_key(app, None, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        };
+
+        // 1. ReviewSuggestMinLines: "50" must not pick "500", "0" must not pick "100", "100" picks "100".
         let min_idx = ITEMS
             .iter()
             .position(|i| *i == Item::ReviewSuggestMinLines)
@@ -2197,52 +2211,41 @@ mod tests {
         s.cursor = min_idx;
         let mut app = App::new();
         app.settings = Some(s);
+        let proj_path = project_config_path(&dir);
 
-        open_sub(&mut app);
-        for ch in "350".chars() {
-            handle_sub_key(
-                &mut app,
-                None,
-                KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+        for (input, expected) in [("50", 50), ("0", 0), ("100", 100)] {
+            type_and_enter(&mut app, input);
+            let loaded = Config::load_file(&proj_path);
+            assert_eq!(
+                loaded.review.suggest.min_lines,
+                Some(expected),
+                "input={input}"
+            );
+            assert!(
+                Item::ReviewSuggestMinLines.is_project_overridden(app.settings.as_ref().unwrap())
             );
         }
-        handle_sub_key(
-            &mut app,
-            None,
-            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-        );
-        let proj_path = project_config_path(&dir);
-        let loaded = Config::load_file(&proj_path);
-        assert_eq!(loaded.review.suggest.min_lines, Some(350));
-        assert!(Item::ReviewSuggestMinLines.is_project_overridden(app.settings.as_ref().unwrap()));
 
-        // 2. ReviewSuggestPaths: comma-separated custom input + project override
+        // 2. ReviewSuggestPaths: set a two-glob list, then shorten it to "crates/a/**".
         let paths_idx = ITEMS
             .iter()
             .position(|i| *i == Item::ReviewSuggestPaths)
             .unwrap();
         app.settings.as_mut().unwrap().cursor = paths_idx;
-        open_sub(&mut app);
-        for ch in "crates/ertangle-daemon/**, Cargo.toml".chars() {
-            handle_sub_key(
-                &mut app,
-                None,
-                KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
-            );
-        }
-        handle_sub_key(
-            &mut app,
-            None,
-            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-        );
-        let loaded2 = Config::load_file(&proj_path);
+
+        type_and_enter(&mut app, "crates/a/**, docs/**");
+        let loaded_two = Config::load_file(&proj_path);
         assert_eq!(
-            loaded2.review.suggest.paths,
-            Some(vec![
-                "crates/ertangle-daemon/**".to_string(),
-                "Cargo.toml".to_string()
-            ])
+            loaded_two.review.suggest.paths,
+            Some(vec!["crates/a/**".to_string(), "docs/**".to_string()])
         );
         assert!(Item::ReviewSuggestPaths.is_project_overridden(app.settings.as_ref().unwrap()));
+
+        type_and_enter(&mut app, "crates/a/**");
+        let loaded_one = Config::load_file(&proj_path);
+        assert_eq!(
+            loaded_one.review.suggest.paths,
+            Some(vec!["crates/a/**".to_string()])
+        );
     }
 }

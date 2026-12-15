@@ -42,6 +42,19 @@ pub(crate) fn suggest_review(
     }
 }
 
+#[derive(Debug, Default)]
+struct DiffStats {
+    total_lines: usize,
+    changed_files: Vec<String>,
+}
+
+impl DiffStats {
+    fn merge(&mut self, other: Self) {
+        self.total_lines = self.total_lines.saturating_add(other.total_lines);
+        self.changed_files.extend(other.changed_files);
+    }
+}
+
 fn evaluate_diff(
     repo: &Path,
     session: &Session,
@@ -58,13 +71,24 @@ fn evaluate_diff(
 
     let head = git_stdout(repo, &["rev-parse", "HEAD"])?;
     let base = git_stdout(cwd, &["merge-base", head.trim(), "HEAD"])?;
-    let base = base.trim();
 
-    let mut total_lines: usize = 0;
-    let mut changed_files: Vec<String> = Vec::new();
+    let mut stats = collect_numstat(cwd, base.trim())?;
+    stats.merge(collect_untracked(cwd, min_lines > 0)?);
 
-    // Compare worktree (including staged and unstaged changes) against merge-base.
-    let numstat_bytes = git_stdout_bytes(
+    let mut reasons = Vec::new();
+    if min_lines > 0 && stats.total_lines >= min_lines {
+        reasons.push(format!("{} lines changed", stats.total_lines));
+    }
+    let matched_globs = matching_globs(&stats.changed_files, globs);
+    if !matched_globs.is_empty() {
+        reasons.push(format!("touches {}", matched_globs.join(", ")));
+    }
+
+    Ok((!reasons.is_empty()).then_some(reasons))
+}
+
+fn collect_numstat(cwd: &Path, base: &str) -> Result<DiffStats> {
+    let bytes = git_stdout_bytes(
         cwd,
         &[
             "diff",
@@ -76,10 +100,11 @@ fn evaluate_diff(
             ":(exclude).ertangle",
         ],
     )?;
-    parse_numstat_z(&numstat_bytes, &mut total_lines, &mut changed_files);
+    Ok(parse_numstat_z(&bytes))
+}
 
-    // Include untracked files, excluding `.ertangle`.
-    let untracked_bytes = git_stdout_bytes(
+fn collect_untracked(cwd: &Path, count_lines: bool) -> Result<DiffStats> {
+    let bytes = git_stdout_bytes(
         cwd,
         &[
             "ls-files",
@@ -91,44 +116,44 @@ fn evaluate_diff(
             ":(exclude).ertangle",
         ],
     )?;
-    for rel in split_z(&untracked_bytes) {
+    let mut stats = DiffStats::default();
+    for rel in split_z(&bytes) {
         if rel == ".ertangle" || rel.starts_with(".ertangle/") {
             continue;
         }
-        changed_files.push(rel.clone());
-        if min_lines > 0 && !is_generated_or_lock_file(&rel) {
-            if let Ok(bytes) = std::fs::read(cwd.join(&rel)) {
-                total_lines = total_lines.saturating_add(count_text_lines(&bytes));
+        if count_lines && !is_generated_or_lock_file(&rel) {
+            match std::fs::read(cwd.join(&rel)) {
+                Ok(file_bytes) => {
+                    stats.total_lines = stats
+                        .total_lines
+                        .saturating_add(count_text_lines(&file_bytes));
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        path = %rel,
+                        error = %err,
+                        "failed to read untracked file for review suggestion"
+                    );
+                }
             }
         }
+        stats.changed_files.push(rel);
     }
+    Ok(stats)
+}
 
-    let mut reasons = Vec::new();
-    if min_lines > 0 && total_lines >= min_lines {
-        reasons.push(format!("{total_lines} lines changed"));
-    }
-
-    if !globs.is_empty() {
-        let mut matched_globs = Vec::new();
-        for glob in globs {
-            if changed_files
-                .iter()
-                .any(|file| TaskContract::glob_match(glob, file))
-                && !matched_globs.iter().any(|g| g == glob)
-            {
-                matched_globs.push(glob.clone());
-            }
-        }
-        if !matched_globs.is_empty() {
-            reasons.push(format!("touches {}", matched_globs.join(", ")));
+fn matching_globs(changed_files: &[String], globs: &[String]) -> Vec<String> {
+    let mut matched = Vec::new();
+    for glob in globs {
+        if changed_files
+            .iter()
+            .any(|file| TaskContract::glob_match(glob, file))
+            && !matched.iter().any(|g| g == glob)
+        {
+            matched.push(glob.clone());
         }
     }
-
-    if reasons.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(reasons))
-    }
+    matched
 }
 
 fn git_stdout(dir: &Path, args: &[&str]) -> Result<String> {
@@ -159,11 +184,10 @@ fn split_z(bytes: &[u8]) -> Vec<String> {
 }
 
 /// Parses `git diff --numstat -z` output, handling renames (`\0old\0new\0`) and binary files (`-\t-\t`).
-fn parse_numstat_z(bytes: &[u8], total_lines: &mut usize, changed_files: &mut Vec<String>) {
-    let tokens: Vec<&[u8]> = bytes.split(|&b| b == 0).collect();
-    let mut i = 0usize;
-    while let Some(&tok) = tokens.get(i) {
-        i += 1;
+fn parse_numstat_z(bytes: &[u8]) -> DiffStats {
+    let mut stats = DiffStats::default();
+    let mut tokens = bytes.split(|&b| b == 0);
+    while let Some(tok) = tokens.next() {
         if tok.is_empty() {
             continue;
         }
@@ -180,35 +204,32 @@ fn parse_numstat_z(bytes: &[u8], total_lines: &mut usize, changed_files: &mut Ve
         if rest.is_empty() {
             // Rename or copy: followed by old_path\0new_path\0.
             let old_path = tokens
-                .get(i)
-                .map(|b| String::from_utf8_lossy(b).into_owned());
+                .next()
+                .map(|b| String::from_utf8_lossy(b).into_owned())
+                .filter(|s| !s.is_empty());
             let new_path = tokens
-                .get(i + 1)
-                .map(|b| String::from_utf8_lossy(b).into_owned());
-            i += 2;
-            let mut is_generated = false;
-            if let Some(old) = old_path.filter(|s| !s.is_empty()) {
-                if is_generated_or_lock_file(&old) {
-                    is_generated = true;
-                }
-                changed_files.push(old);
+                .next()
+                .map(|b| String::from_utf8_lossy(b).into_owned())
+                .filter(|s| !s.is_empty());
+            let is_generated = old_path.as_deref().is_some_and(is_generated_or_lock_file)
+                || new_path.as_deref().is_some_and(is_generated_or_lock_file);
+            if let Some(old) = old_path {
+                stats.changed_files.push(old);
             }
-            if let Some(new) = new_path.filter(|s| !s.is_empty()) {
-                if is_generated_or_lock_file(&new) {
-                    is_generated = true;
-                }
-                changed_files.push(new);
+            if let Some(new) = new_path {
+                stats.changed_files.push(new);
             }
             if !is_generated {
-                *total_lines = total_lines.saturating_add(line_delta);
+                stats.total_lines = stats.total_lines.saturating_add(line_delta);
             }
         } else {
             if !is_generated_or_lock_file(rest) {
-                *total_lines = total_lines.saturating_add(line_delta);
+                stats.total_lines = stats.total_lines.saturating_add(line_delta);
             }
-            changed_files.push(rest.to_string());
+            stats.changed_files.push(rest.to_string());
         }
     }
+    stats
 }
 
 /// Counts lines in an untracked file; returns `0` for empty or binary (NUL-containing) files.

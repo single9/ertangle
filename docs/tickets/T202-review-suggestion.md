@@ -1,27 +1,37 @@
-# T202: Worker 回報完成時依 diff 大小或路徑附帶建議審查提示
+# T202: Suggest a code review in `TASK_DONE` for large or sensitive diffs
 
 Status: done
 
 Priority: P2 / Scope: daemon, tui / Depends on: -
 
-## 問題
+## Problem
 
-當自動審查未觸發時 (例如 `[review] mode = "off"`，或 `mode = "on_review"` 下 worker 直接將任務標為 `done`)，worker 完成大量修改或觸及關鍵路徑後直接回報 `TASK_DONE`，coordinator 往往直接合併而未先詢問使用者是否需要審查。
+When automatic review does not trigger (for example `[review] mode = "off"`, or `mode = "on_review"` when a worker transitions a task directly to `done`), workers report `TASK_DONE` after large changes or edits to sensitive paths and coordinators often merge without asking the user whether to review first.
 
-## 決定
+## Evidence
 
-在 `[review.suggest]` 新增獨立於 `[review] mode` 的門檻設定 (`min_lines` 與 `paths`)，僅在透過 `ertangle_task_update` 回報 `done` 且符合條件時，於 `TASK_DONE` 訊息末行附帶 `REVIEW_SUGGESTED` 提示，由 coordinator 詢問使用者後再決定是否審查與合併。
+- `crates/ertangle-daemon/src/config.rs:1009-1095`: `ReviewCfg` and `ReviewSuggestCfg` (`min_lines`, `paths`, `merge_local`), plus `config_set` validation at `crates/ertangle-daemon/src/config.rs:1770-1810`.
+- `crates/ertangle-daemon/src/review_suggest.rs`: `suggest_review` evaluating worktree diff against merge-base with main `HEAD`, excluding `.ertangle` and lock/generated files from line counts.
+- `crates/ertangle-daemon/src/mcp.rs:1683-1755`: `ertangle_task_update` appends `REVIEW_SUGGESTED` via `append_review_suggestion` for both local and remote parent reports.
+- `crates/ertangle-daemon/src/collab.rs:145` and `crates/ertangle-daemon/src/skills/ertangle-ade/SKILL.md:38`: coordinator rule for `REVIEW_SUGGESTED`.
+- `crates/ertangle-tui/src/settings.rs`: `ReviewSuggestMinLines` and `ReviewSuggestPaths` in `:settings`, with exact-match ordering in `sub_visible`.
 
-## 做法
+## Analysis / decisions
 
-- **設定 (`config.rs`)**：在 `ReviewCfg` 下新增 `ReviewSuggestCfg` (`min_lines`、`paths`)，支援全域與專案設定逐欄覆寫 (`0` 或 `[]` 可停用全域值)，並支援 `config_set` 設定與空值刪除。
-- **Diff 評估 (`review_suggest.rs`)**：對有 worktree 分支的 session，比對工作樹 (含未提交與未追蹤檔案，排除 `.ertangle`) 與主儲存庫 `HEAD` 的 merge-base。`min_lines` 排除鎖定檔與自動產生檔，`paths` 以 `glob_match` 比對所有變更檔案 (含重新命名與二進位檔)；任一條件符合即產生提示，git/diff 失敗時只記錄警告而不影響回報。
-- **MCP 回報 (`mcp.rs`)**：`ertangle_task_update` 標為 `done` 且任務尚未取得 `Approve` 時，將 `REVIEW_SUGGESTED <task_id>: ...` 附在 `TASK_DONE` 回報後一併送出；`report_dedupe.rs` 仍可正常辨識去重。
-- **Coordinator 引導 (`collab.rs`、`skills/ertangle-ade/SKILL.md`)**：收到 `REVIEW_SUGGESTED` 時先詢問使用者是否審查該分支，未獲回覆前不合併。
-- **TUI 設定 (`settings.rs`)**：在 `:settings` 的審查群組加入 `review.suggest.min_lines` 與 `review.suggest.paths` (支援專案覆寫與自訂輸入)。
+- `[review.suggest]` is independent of `[review].mode` and uses OR semantics (`min_lines > 0` reached OR any changed file matches `paths`).
+- Project config overrides global per field (`min_lines = 0` or `paths = []` disables the corresponding global threshold).
+- Only sessions with a worktree branch are evaluated; git/diff failures log a warning and send the plain `TASK_DONE` report without failing the task update.
+- **Not confirmed / cross-host limitation**: A cross-host worker reporting via `remote_parent_of_unknown_task` cannot see the origin board's `review_verdict`, so a re-report after approval still carries the `REVIEW_SUGGESTED` hint.
 
-## 驗收
+## Implementation
 
-- `config.rs`、`review_suggest.rs`、`mcp.rs`、`report_dedupe.rs`、`settings.rs` 單元測試涵蓋各條件組合、鎖定檔、重新命名、二進位檔、已核准任務、git 失敗降級、設定分層與 TUI 編輯。
-- 更新 `docs/CONFIG*`、`docs/TUI-GUIDE*`、`docs/tickets/*` 與 i18n。
-- `make pre-commit` 與 `ertangle check` 通過。
+- Added `ReviewSuggestCfg` (`min_lines`, `paths`) to `ReviewCfg` and `config_set` support in `crates/ertangle-daemon/src/config.rs`.
+- Added `crates/ertangle-daemon/src/review_suggest.rs` to compute non-generated diff line counts and glob matches across committed, uncommitted, and untracked changes (handling renames and binary files).
+- Wired `append_review_suggestion` into both local and remote parent report paths in `crates/ertangle-daemon/src/mcp.rs` for `status = "done"` when not already `Approve`.
+- Added coordinator guidance in `crates/ertangle-daemon/src/collab.rs` and `crates/ertangle-daemon/src/skills/ertangle-ade/SKILL.md`.
+- Added `ReviewSuggestMinLines` and `ReviewSuggestPaths` to `:settings` in `crates/ertangle-tui/src/settings.rs` and fixed `sub_visible` exact-match ordering.
+
+## Acceptance criteria
+
+- Unit tests cover config layering/`config_set`, `review_suggest` matrix (unset, lines, paths, both, neither, lockfiles, renames, binary, untracked, no-branch, diff failure), `mcp.rs` handler (`local`, `remote`, `diff failure`, `held_for_review`, `Approve`, `Blocked`), `report_dedupe`, and TUI settings editing (`50`, `0`, `100`, shortening `paths`).
+- `docs/CONFIG*` and `docs/TUI-GUIDE*` updated and kept in sync; `make pre-commit` and `ertangle check` pass.

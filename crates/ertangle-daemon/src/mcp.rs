@@ -2846,37 +2846,6 @@ mod merge_strategy_tests {
             None
         );
 
-        // Already approved or non-Done status never triggers review suggestion.
-        let mut st = ertangle_core::State::default();
-        st.tasks.insert(
-            "task_ok".to_string(),
-            ertangle_core::Task {
-                id: "task_ok".to_string(),
-                title: "ok".to_string(),
-                detail: String::new(),
-                status: TaskStatus::Done,
-                assignee: Some("ses_w".to_string()),
-                created_by: Some("ses_c".to_string()),
-                updated_ms: 0,
-                depends_on: Vec::new(),
-                project_root: None,
-                contract: None,
-                review_round: 1,
-                review_verdict: Some(ReviewVerdict::Approve),
-                pending_done_after_review: false,
-                spawn: None,
-                amendments: Vec::new(),
-            },
-        );
-        assert_eq!(
-            review_suggestion_for_task(&st, "ses_w", "task_ok", Some(TaskStatus::Done)),
-            None
-        );
-        assert_eq!(
-            review_suggestion_for_task(&st, "ses_w", "task_ok", Some(TaskStatus::Blocked)),
-            None
-        );
-
         let mut state = ertangle_core::State::default();
         state.tasks.insert(
             "task_held".to_string(),
@@ -3014,28 +2983,30 @@ mod merge_strategy_tests {
             s
         };
 
-        let drive =
-            |state: &ertangle_core::State, task_id: &str| -> (Value, Vec<(Target, String)>) {
-                let mut sent = Vec::new();
-                let res = call_tool_with(
-                    "ses_w",
-                    "ertangle_task_update",
-                    &json!({ "id": task_id, "status": "done", "report": "finished" }),
-                    |req: &Request| match req {
-                        Request::StateSummary => Ok(Frame::Snapshot {
-                            state: Box::new(state.clone()),
-                        }),
-                        Request::TaskUpdate { .. } => Ok(Frame::Ok { note: None }),
-                        Request::BusSend { to, body, .. } => {
-                            sent.push((to.clone(), body.clone()));
-                            Ok(Frame::Ok { note: None })
-                        }
-                        other => bail!("unexpected request: {other:?}"),
-                    },
-                )
-                .expect("ertangle_task_update");
-                (res, sent)
-            };
+        let drive = |state: &ertangle_core::State,
+                     task_id: &str,
+                     status: &str|
+         -> (Value, Vec<(Target, String)>) {
+            let mut sent = Vec::new();
+            let res = call_tool_with(
+                "ses_w",
+                "ertangle_task_update",
+                &json!({ "id": task_id, "status": status, "report": "finished" }),
+                |req: &Request| match req {
+                    Request::StateSummary => Ok(Frame::Snapshot {
+                        state: Box::new(state.clone()),
+                    }),
+                    Request::TaskUpdate { .. } => Ok(Frame::Ok { note: None }),
+                    Request::BusSend { to, body, .. } => {
+                        sent.push((to.clone(), body.clone()));
+                        Ok(Frame::Ok { note: None })
+                    }
+                    other => bail!("unexpected request: {other:?}"),
+                },
+            )
+            .expect("ertangle_task_update");
+            (res, sent)
+        };
 
         // 1. Local parent path: hint appended and exactly one BusSend.
         let mut st_local = ertangle_core::State::default();
@@ -3062,7 +3033,7 @@ mod merge_strategy_tests {
                 amendments: Vec::new(),
             },
         );
-        let (_, sent_local) = drive(&st_local, "task_local");
+        let (_, sent_local) = drive(&st_local, "task_local", "done");
         assert_eq!(sent_local.len(), 1);
         assert_eq!(sent_local[0].0, Target::Direct("ses_c".into()));
         assert_eq!(
@@ -3075,7 +3046,7 @@ mod merge_strategy_tests {
         st_remote
             .sessions
             .insert("ses_w".into(), mk_worker(&wt, None, true));
-        let (res_remote, sent_remote) = drive(&st_remote, "task_remote");
+        let (res_remote, sent_remote) = drive(&st_remote, "task_remote", "done");
         assert_eq!(res_remote["reported_to"], json!("boss@laptop"));
         assert_eq!(sent_remote.len(), 1);
         assert_eq!(sent_remote[0].0, Target::Direct("boss@laptop".into()));
@@ -3090,27 +3061,39 @@ mod merge_strategy_tests {
             "ses_w".into(),
             mk_worker(&root.join("missing-wt"), Some("ses_c"), false),
         );
-        // Put config in repo root? No, missing-wt has no .ertangle/config.toml, so even with global/repo
-        // config or if config were loaded from repo, let's ensure config is found via repo_root or cwd:
         std::fs::create_dir_all(repo.join(".ertangle")).unwrap();
         std::fs::write(
             repo.join(".ertangle/config.toml"),
             "[review.suggest]\nmin_lines = 5\n",
         )
         .unwrap();
-        let (_, sent_err) = drive(&st_err, "task_local");
+        let (_, sent_err) = drive(&st_err, "task_local", "done");
         assert_eq!(sent_err.len(), 1);
         assert_eq!(sent_err[0].1, "TASK_DONE task_local finished");
 
         // 4. Held for review: no BusSend sent.
-        let mut st_held = st_local;
+        let mut st_held = st_local.clone();
         if let Some(t) = st_held.tasks.get_mut("task_local") {
             t.status = TaskStatus::Review;
             t.pending_done_after_review = true;
         }
-        let (res_held, sent_held) = drive(&st_held, "task_local");
+        let (res_held, sent_held) = drive(&st_held, "task_local", "done");
         assert_eq!(res_held["held_for_review"], json!(true));
         assert!(sent_held.is_empty());
+
+        // 5. Already approved: same worktree diff, but no REVIEW_SUGGESTED hint.
+        let mut st_approved = st_local.clone();
+        if let Some(t) = st_approved.tasks.get_mut("task_local") {
+            t.review_verdict = Some(ReviewVerdict::Approve);
+        }
+        let (_, sent_approved) = drive(&st_approved, "task_local", "done");
+        assert_eq!(sent_approved.len(), 1);
+        assert_eq!(sent_approved[0].1, "TASK_DONE task_local finished");
+
+        // 6. Non-Done status ("blocked"): same worktree diff, but no REVIEW_SUGGESTED hint.
+        let (_, sent_blocked) = drive(&st_local, "task_local", "blocked");
+        assert_eq!(sent_blocked.len(), 1);
+        assert_eq!(sent_blocked[0].1, "TASK_BLOCKED task_local finished");
 
         let _ = std::fs::remove_dir_all(&root);
     }

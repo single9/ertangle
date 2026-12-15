@@ -6923,7 +6923,7 @@ msgstr ""
 msgid "載入翻譯失敗：{e}"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs
 msgid "自訂：{value}"
 msgstr ""
 

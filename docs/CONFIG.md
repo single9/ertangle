@@ -186,7 +186,7 @@ Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and
 
 **Layering**: `<repo>/.ertangle/config.toml` can override every `[review]` key, except that `read_only_sandbox` can only be tightened (a project cannot set a global `true` back to `false`). `mode`, `spawn_if_missing`, `gate_merge`, `max_rounds`, `prefer_different_agent`, `suggest.min_lines`, `suggest.paths`, and `[roles.reviewer]` `agent` / `model` are also editable in TUI `:settings` (and project-overridable).
 
-**Advisory review suggestions (`[review.suggest]`)**: Independent of `[review].mode`. When `min_lines > 0` (excluding generated/lock files) or any changed file matches a `paths` glob (OR semantics), reports sent through `ertangle_task_update` with `status = "done"` (unless already approved) append a `REVIEW_SUGGESTED` hint so the coordinator asks the user before merging. Setting `min_lines = 0` or `paths = []` in project config disables the corresponding global value. Note: if `[git] auto_merge_queue = true` is enabled, the branch may merge automatically before the user answers.
+**Advisory review suggestions (`[review.suggest]`)**: Independent of `[review].mode`. When added + removed lines reach `min_lines` (when `> 0`, excluding generated/lock files) or any changed file matches a `paths` glob (OR semantics), reports sent through `ertangle_task_update` with `status = "done"` (unless already approved) append a `REVIEW_SUGGESTED` hint so the coordinator asks the user before merging. Setting `min_lines = 0` or `paths = []` in project config disables the corresponding global value. Note: if `[git] auto_merge_queue = true` is enabled, the branch may merge automatically before the user answers.
 
 ---
 
