@@ -981,6 +981,20 @@ pub(crate) fn review_suggestion_for_task(
     crate::review_suggest::suggest_review(&repo, s, &cfg, task_id)
 }
 
+/// Appends the advisory `REVIEW_SUGGESTED` line to `report_body` when applicable (T202).
+fn append_review_suggestion(
+    state: &ertangle_core::State,
+    session: &str,
+    task_id: &str,
+    status: Option<TaskStatus>,
+    report_body: &mut String,
+) {
+    if let Some(hint) = review_suggestion_for_task(state, session, task_id, status) {
+        report_body.push('\n');
+        report_body.push_str(&hint);
+    }
+}
+
 /// Returns `true` when a `Done` transition was held for review, so the parent report must wait.
 pub(crate) fn should_defer_parent_report(
     state: &ertangle_core::State,
@@ -1681,9 +1695,10 @@ where
             };
 
             // A worker spawned from another host reports on a task that only exists there.
-            if let Some(report_body) = format_task_parent_report(&id, status, report) {
+            if let Some(mut report_body) = format_task_parent_report(&id, status, report) {
                 if let Ok(Frame::Snapshot { state }) = roundtrip(&Request::StateSummary) {
                     if let Some(parent) = remote_parent_of_unknown_task(&state, session, &id) {
+                        append_review_suggestion(&state, session, &id, status, &mut report_body);
                         roundtrip(&Request::BusSend {
                             from: Some(session.to_string()),
                             to: Target::Direct(parent.clone()),
@@ -1730,11 +1745,7 @@ where
                             obj.insert("held_for_review".to_string(), json!(true));
                         }
                     } else {
-                        if let Some(hint) = review_suggestion_for_task(&state, session, &id, status)
-                        {
-                            report_body.push('\n');
-                            report_body.push_str(&hint);
-                        }
+                        append_review_suggestion(&state, session, &id, status, &mut report_body);
                         let parent_id = state
                             .resolve_session_id(session)
                             .and_then(|sid| state.sessions.get(&sid))
@@ -2927,6 +2938,181 @@ mod merge_strategy_tests {
             "task_missing",
             Some(TaskStatus::Done)
         ));
+    }
+
+    #[test]
+    fn ertangle_task_update_appends_review_suggestion_for_local_and_remote_parents() {
+        let root = std::env::temp_dir().join(format!(
+            "ertangle-mcp-rs-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let repo = root.join("repo");
+        let wt = root.join("wt");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        let run_git = |dir: &std::path::Path, args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {:?} failed", args);
+        };
+        run_git(&repo, &["init", "-q"]);
+        run_git(&repo, &["config", "user.email", "test@example.com"]);
+        run_git(&repo, &["config", "user.name", "Test"]);
+        std::fs::write(repo.join("src/lib.rs"), "pub fn a() {}\n").unwrap();
+        run_git(&repo, &["add", "."]);
+        run_git(&repo, &["commit", "-q", "-m", "init"]);
+        run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "ertangle/ses_w",
+                wt.to_str().unwrap(),
+            ],
+        );
+        std::fs::create_dir_all(wt.join(".ertangle")).unwrap();
+        std::fs::write(
+            wt.join(".ertangle/config.toml"),
+            "[review.suggest]\nmin_lines = 5\npaths = [\"src/**\"]\n",
+        )
+        .unwrap();
+        std::fs::write(wt.join("src/extra.rs"), "let a = 1;\n".repeat(6)).unwrap();
+
+        let mk_worker = |cwd: &std::path::Path, parent: Option<&str>, remote: bool| {
+            let mut s: ertangle_core::Session = serde_json::from_value(json!({
+                "id": "ses_w",
+                "kind": "claude",
+                "label": "w",
+                "cwd": cwd.to_string_lossy(),
+                "repo_root": repo.to_string_lossy(),
+                "branch": "ertangle/ses_w",
+                "role": "worker",
+                "status": "busy",
+                "model": null,
+                "cost": ertangle_core::Cost::default(),
+                "parent": parent,
+                "created_ms": 1,
+                "transport": ""
+            }))
+            .unwrap();
+            if remote {
+                s.remote_parent = Some(ertangle_core::RemoteParent {
+                    host: "laptop".into(),
+                    session: "ses_boss".into(),
+                    label: "boss".into(),
+                    project: "/p".into(),
+                });
+            }
+            s
+        };
+
+        let drive =
+            |state: &ertangle_core::State, task_id: &str| -> (Value, Vec<(Target, String)>) {
+                let mut sent = Vec::new();
+                let res = call_tool_with(
+                    "ses_w",
+                    "ertangle_task_update",
+                    &json!({ "id": task_id, "status": "done", "report": "finished" }),
+                    |req: &Request| match req {
+                        Request::StateSummary => Ok(Frame::Snapshot {
+                            state: Box::new(state.clone()),
+                        }),
+                        Request::TaskUpdate { .. } => Ok(Frame::Ok { note: None }),
+                        Request::BusSend { to, body, .. } => {
+                            sent.push((to.clone(), body.clone()));
+                            Ok(Frame::Ok { note: None })
+                        }
+                        other => bail!("unexpected request: {other:?}"),
+                    },
+                )
+                .expect("ertangle_task_update");
+                (res, sent)
+            };
+
+        // 1. Local parent path: hint appended and exactly one BusSend.
+        let mut st_local = ertangle_core::State::default();
+        st_local
+            .sessions
+            .insert("ses_w".into(), mk_worker(&wt, Some("ses_c"), false));
+        st_local.tasks.insert(
+            "task_local".into(),
+            ertangle_core::Task {
+                id: "task_local".into(),
+                title: "t".into(),
+                detail: String::new(),
+                status: TaskStatus::Done,
+                assignee: Some("ses_w".into()),
+                created_by: Some("ses_c".into()),
+                updated_ms: 0,
+                depends_on: Vec::new(),
+                project_root: None,
+                contract: None,
+                review_round: 0,
+                review_verdict: None,
+                pending_done_after_review: false,
+                spawn: None,
+                amendments: Vec::new(),
+            },
+        );
+        let (_, sent_local) = drive(&st_local, "task_local");
+        assert_eq!(sent_local.len(), 1);
+        assert_eq!(sent_local[0].0, Target::Direct("ses_c".into()));
+        assert_eq!(
+            sent_local[0].1,
+            "TASK_DONE task_local finished\nREVIEW_SUGGESTED task_local: 6 lines changed; touches src/**. Ask the user before merging."
+        );
+
+        // 2. Remote parent path (task unknown locally): hint appended and exactly one BusSend.
+        let mut st_remote = ertangle_core::State::default();
+        st_remote
+            .sessions
+            .insert("ses_w".into(), mk_worker(&wt, None, true));
+        let (res_remote, sent_remote) = drive(&st_remote, "task_remote");
+        assert_eq!(res_remote["reported_to"], json!("boss@laptop"));
+        assert_eq!(sent_remote.len(), 1);
+        assert_eq!(sent_remote[0].0, Target::Direct("boss@laptop".into()));
+        assert_eq!(
+            sent_remote[0].1,
+            "TASK_DONE task_remote finished\nREVIEW_SUGGESTED task_remote: 6 lines changed; touches src/**. Ask the user before merging."
+        );
+
+        // 3. Diff check fails (non-existent cwd): plain report sent, no hint.
+        let mut st_err = st_local.clone();
+        st_err.sessions.insert(
+            "ses_w".into(),
+            mk_worker(&root.join("missing-wt"), Some("ses_c"), false),
+        );
+        // Put config in repo root? No, missing-wt has no .ertangle/config.toml, so even with global/repo
+        // config or if config were loaded from repo, let's ensure config is found via repo_root or cwd:
+        std::fs::create_dir_all(repo.join(".ertangle")).unwrap();
+        std::fs::write(
+            repo.join(".ertangle/config.toml"),
+            "[review.suggest]\nmin_lines = 5\n",
+        )
+        .unwrap();
+        let (_, sent_err) = drive(&st_err, "task_local");
+        assert_eq!(sent_err.len(), 1);
+        assert_eq!(sent_err[0].1, "TASK_DONE task_local finished");
+
+        // 4. Held for review: no BusSend sent.
+        let mut st_held = st_local;
+        if let Some(t) = st_held.tasks.get_mut("task_local") {
+            t.status = TaskStatus::Review;
+            t.pending_done_after_review = true;
+        }
+        let (res_held, sent_held) = drive(&st_held, "task_local");
+        assert_eq!(res_held["held_for_review"], json!(true));
+        assert!(sent_held.is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

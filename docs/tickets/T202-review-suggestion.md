@@ -6,7 +6,7 @@ Priority: P2 / Scope: daemon, tui / Depends on: -
 
 ## 問題
 
-當 `[review] mode = "off"` 時，worker 完成大量修改或觸及關鍵路徑後直接回報 `TASK_DONE`，coordinator 往往直接合併而未先詢問使用者是否需要審查。
+當自動審查未觸發時 (例如 `[review] mode = "off"`，或 `mode = "on_review"` 下 worker 直接將任務標為 `done`)，worker 完成大量修改或觸及關鍵路徑後直接回報 `TASK_DONE`，coordinator 往往直接合併而未先詢問使用者是否需要審查。
 
 ## 決定
 
