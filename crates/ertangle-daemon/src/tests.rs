@@ -10149,8 +10149,9 @@ fn xfer_env() -> XferEnv {
     XferEnv { p, sender_repo }
 }
 
+/// Generous deadline: a loaded CI machine can need several seconds per chunk.
 fn wait_xfer(sh: &Arc<Shared>, id: &str) -> crate::xfer::SendState {
-    for _ in 0..400 {
+    for _ in 0..1800 {
         if let Some(st) = sh.xfer_state_for_test(id) {
             if !matches!(st.status, crate::xfer::SendStatus::Running) {
                 return st;
@@ -10158,7 +10159,10 @@ fn wait_xfer(sh: &Arc<Shared>, id: &str) -> crate::xfer::SendState {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    panic!("transfer did not finish");
+    let progress = sh
+        .xfer_state_for_test(id)
+        .map(|st| (st.attempts, st.have_chunks, st.sent_chunks, st.total_chunks));
+    panic!("transfer did not finish; (attempts, have, sent, total) = {progress:?}");
 }
 
 fn resume_roundtrip() {
@@ -10207,6 +10211,38 @@ fn resume_roundtrip_in(env: &XferEnv) {
 #[test]
 fn xfer_resumes_after_interrupt_and_sends_only_missing_chunks() {
     resume_roundtrip();
+}
+
+/// A receiver that needs longer than an ordinary request allows must be waited for: giving up
+/// would resend chunks it is still working on.
+#[test]
+fn slow_receiver_does_not_restart_the_transfer() {
+    let env = xfer_env();
+    let receiving = env.p.receiver.xhost.lock().unwrap().xfer_lock.clone();
+    let id = env
+        .p
+        .sender
+        .xfer_start(
+            &format!("{}@gpu", env.sender_repo.display()),
+            "feature",
+            None,
+        )
+        .unwrap();
+    {
+        let _busy = receiving.lock().unwrap();
+        let st = env.p.sender.xfer_state_for_test(&id).unwrap();
+        assert!(matches!(st.status, crate::xfer::SendStatus::Running));
+        let ordinary = crate::xhost_link::Timing::default().request;
+        std::thread::sleep(ordinary + Duration::from_secs(1));
+    }
+    let st = wait_xfer(&env.p.sender, &id);
+    assert!(
+        matches!(st.status, crate::xfer::SendStatus::Done(_)),
+        "{:?}",
+        st.status
+    );
+    assert_eq!(st.attempts, 1, "the transfer was restarted");
+    assert_eq!(st.sent_chunks, st.total_chunks, "no chunk sent twice");
 }
 
 /// Several transfers share one host link while it keeps dropping: every chunk must still land

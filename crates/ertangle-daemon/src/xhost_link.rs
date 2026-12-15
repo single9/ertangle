@@ -414,28 +414,33 @@ impl HostConn {
     /// host is down; fails as soon as the link drops mid-flight.
     #[cfg(test)]
     pub(crate) fn request(&self, make: impl FnOnce(String) -> Request) -> Result<(), String> {
-        self.request_ack_blob(make, None).map(|_| ())
+        self.request_ack(make).map(|_| ())
     }
 
-    /// Like [`Self::request_ack_blob`] without a blob and with a custom timeout (e.g. remote spawn awaiting human confirm).
+    /// Sends the request and returns the acknowledgement's `message`, within the link's usual
+    /// request timeout.
+    pub(crate) fn request_ack(&self, make: impl FnOnce(String) -> Request) -> Verdict {
+        self.request_ack_timeout(self.inner.timing.request, make)
+    }
+
+    /// Like [`Self::request_ack`] with a custom timeout (e.g. remote spawn awaiting human confirm).
     pub(crate) fn request_ack_timeout(
         &self,
         timeout: Duration,
         make: impl FnOnce(String) -> Request,
     ) -> Verdict {
-        self.inner.ready()?.exchange(timeout, make, None)
+        self.request_ack_blob(timeout, make, None)
     }
 
-    /// Sends the request, with `blob` raw after its line, and returns the acknowledgement's
-    /// `message` (used by transfers).
+    /// Like [`Self::request_ack_timeout`], with `blob` raw after the request line (used by
+    /// transfers).
     pub(crate) fn request_ack_blob(
         &self,
+        timeout: Duration,
         make: impl FnOnce(String) -> Request,
         blob: Option<Vec<u8>>,
     ) -> Verdict {
-        self.inner
-            .ready()?
-            .exchange(self.inner.timing.request, make, blob)
+        self.inner.ready()?.exchange(timeout, make, blob)
     }
 }
 

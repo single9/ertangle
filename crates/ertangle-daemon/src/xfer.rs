@@ -31,6 +31,13 @@ use tr::tr;
 const MAX_BASES: usize = 200;
 /// Sub-directory of the staging root holding outgoing bundles (never treated as a transfer).
 const OUT_DIR: &str = "out";
+/// How long the query made before a transfer starts may take; a caller is waiting for it.
+const START_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long one request of a running transfer may take. Moving a 1 MiB chunk, or verifying and
+/// importing the bundle, can outlast an ordinary request on a busy host or a slow network, and
+/// giving up early only resends data the receiver is still working on. A dead link does not have
+/// to wait this long: its heartbeat closes it, which fails the request at once.
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(60);
 
 // ---------------------------------------------------------------------------
 // Receiver side: staging on disk
@@ -627,6 +634,7 @@ impl Shared {
         origin_host: &str,
         project: &str,
         msg: &WireMsg,
+        timeout: Duration,
     ) -> Result<WireMsg, String> {
         let conn = self.host_link(host, remote);
         let Encoded { payload, blob } = encode(msg)?;
@@ -636,6 +644,7 @@ impl Shared {
         };
         let (origin_host, project) = (origin_host.to_string(), project.to_string());
         let ack = conn.request_ack_blob(
+            timeout,
             move |req_id| Request::XferRelay {
                 origin_host,
                 project_root: String::new(),
@@ -681,7 +690,14 @@ impl Shared {
             msg
         };
         let bases = match self
-            .xfer_request(host, remote, &origin, &remote_root, &WireMsg::Bases)
+            .xfer_request(
+                host,
+                remote,
+                &origin,
+                &remote_root,
+                &WireMsg::Bases,
+                START_TIMEOUT,
+            )
             .map_err(|e| refuse(&e, e.clone()))?
         {
             WireMsg::BaseList { shas } => shas,
@@ -889,7 +905,7 @@ impl Shared {
             .ok_or_else(|| Attempt::Fatal(tr!("未登記的主機：「{h}」", h = st.host)))?;
         let origin = cfg.cross_host.local_host_name();
         let rq = |m: &WireMsg| {
-            self.xfer_request(&st.host, remote, &origin, &st.project, m)
+            self.xfer_request(&st.host, remote, &origin, &st.project, m, TRANSFER_TIMEOUT)
                 .map_err(Attempt::Retry)
         };
         let refused = |reason: String, retry: bool| {

@@ -81,7 +81,11 @@ impl HostLink {
     }
 
     pub(crate) fn request_ack(&self, make: impl FnOnce(String) -> Request) -> Verdict {
-        self.request_ack_blob(make, None)
+        match self {
+            Self::Pooled(c) => c.request_ack(make),
+            Self::Reverse(r) => r.exchange(r.timeout(), make, None),
+            Self::Offline(e) => Err(e.clone()),
+        }
     }
 
     pub(crate) fn request_ack_timeout(
@@ -89,21 +93,18 @@ impl HostLink {
         timeout: Duration,
         make: impl FnOnce(String) -> Request,
     ) -> Verdict {
-        match self {
-            Self::Pooled(c) => c.request_ack_timeout(timeout, make),
-            Self::Reverse(r) => r.exchange(timeout, make, None),
-            Self::Offline(e) => Err(e.clone()),
-        }
+        self.request_ack_blob(timeout, make, None)
     }
 
     pub(crate) fn request_ack_blob(
         &self,
+        timeout: Duration,
         make: impl FnOnce(String) -> Request,
         blob: Option<Vec<u8>>,
     ) -> Verdict {
         match self {
-            Self::Pooled(c) => c.request_ack_blob(make, blob),
-            Self::Reverse(r) => r.exchange(r.timeout(), make, blob),
+            Self::Pooled(c) => c.request_ack_blob(timeout, make, blob),
+            Self::Reverse(r) => r.exchange(timeout, make, blob),
             Self::Offline(e) => Err(e.clone()),
         }
     }
