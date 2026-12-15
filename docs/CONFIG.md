@@ -106,6 +106,10 @@ max_rounds = 2                    # Max request_changes rework cycles (clamped t
 prefer_different_agent = true     # Prefer a different AgentKind than the diff author for cross-agent review
 focus = []                        # Review focus hints, e.g. ["correctness", "security"]
 
+[review.suggest]
+min_lines = 0                     # Added + removed lines threshold to suggest review (0 = off)
+paths = []                        # Repo-relative globs that trigger a review suggestion, e.g. ["crates/ertangle-daemon/**"]
+
 [git]
 # Git & worktree settings (read only from global config for security)
 pre_merge_command = "cargo test"  # Pre-merge validation command; non-zero exits abort merge
@@ -180,7 +184,9 @@ Disabled by default, so no extra tokens are spent unless you opt in.
 
 Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and the merge gate), `request_changes` sends it back to the worker until `max_rounds` is exceeded (then the task becomes `blocked` and is escalated), and `comment` is advisory only. `[roles.reviewer]` `agent` and `model` configure the preferred Reviewer agent and model; when unset, or when the configured agent is unavailable (not installed, unschedulable auth, or at or above the quota warning threshold), Reviewer selection falls back to the worker configuration (`[defaults].worker_order` and that agent's `[agents.<name>].model`). With `prefer_different_agent = true` (default), auto-review prioritizes selecting or reusing a Reviewer with a different `AgentKind` than the diff author, falling back to the author's agent only when no other healthy agent is available in the configured pool. Auto-spawned Reviewers also follow the usual `[limits]` and quota checks; if blocked, `REVIEW_SKIPPED` is reported.
 
-**Layering**: `<repo>/.ertangle/config.toml` can override every `[review]` key, except that `read_only_sandbox` can only be tightened (a project cannot set a global `true` back to `false`). `mode`, `spawn_if_missing`, `gate_merge`, `max_rounds`, `prefer_different_agent`, and `[roles.reviewer]` `agent` / `model` are also editable in TUI `:settings` (and project-overridable).
+**Layering**: `<repo>/.ertangle/config.toml` can override every `[review]` key, except that `read_only_sandbox` can only be tightened (a project cannot set a global `true` back to `false`). `mode`, `spawn_if_missing`, `gate_merge`, `max_rounds`, `prefer_different_agent`, `suggest.min_lines`, `suggest.paths`, and `[roles.reviewer]` `agent` / `model` are also editable in TUI `:settings` (and project-overridable).
+
+**Advisory review suggestions (`[review.suggest]`)**: Independent of `[review].mode`. When `min_lines > 0` (excluding generated/lock files) or any changed file matches a `paths` glob (OR semantics), reports sent through `ertangle_task_update` with `status = "done"` (unless already approved) append a `REVIEW_SUGGESTED` hint so the coordinator asks the user before merging. Setting `min_lines = 0` or `paths = []` in project config disables the corresponding global value. Note: if `[git] auto_merge_queue = true` is enabled, the branch may merge automatically before the user answers.
 
 ---
 

@@ -25,6 +25,7 @@ mod logwriter;
 pub mod noise;
 mod quota_watch;
 mod report_dedupe;
+mod review_suggest;
 mod scratch;
 mod server;
 mod session_end;

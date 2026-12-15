@@ -142,6 +142,7 @@ fn collab_instructions_inner(
                  {delegation_line} Give self-contained prompts with exact files/line ranges so workers do not re-explore. Prefer cheaper default models for mechanical work. Check quota via ertangle_whoami before spawning; when `QUOTA_WARN <agent>` arrives, stop spawning `<agent>` workers (other agents with available quota can still be used) and have active `<agent>` sessions commit and report. Reuse an idle worker via ertangle_task_create instead of spawning a new one.\n",
             ));
         }
+        out.push_str("- Review Suggestions: On `REVIEW_SUGGESTED`, ask the user whether to review that branch and do not merge it until they answer; if they want it, review the branch (with a code-review skill if available).\n");
     } else {
         let report_target = if has_parent {
             "via ertangle_send"

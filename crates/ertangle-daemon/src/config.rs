@@ -1006,6 +1006,36 @@ impl ReviewMode {
 /// Default cap of `request_changes` rework cycles.
 pub const REVIEW_DEFAULT_MAX_ROUNDS: u32 = 2;
 
+/// Advisory review suggestion thresholds (`[review.suggest]`).
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ReviewSuggestCfg {
+    /// Minimum added + removed lines across non-generated files to suggest a review (`0` or unset = off).
+    pub min_lines: Option<usize>,
+    /// Repo-relative globs that suggest a review when any changed file matches.
+    pub paths: Option<Vec<String>>,
+}
+
+impl ReviewSuggestCfg {
+    /// Minimum changed lines threshold (`0` = disabled).
+    pub fn min_lines(&self) -> usize {
+        self.min_lines.unwrap_or(0)
+    }
+
+    /// Configured repo-relative glob patterns.
+    pub fn paths(&self) -> &[String] {
+        self.paths.as_deref().unwrap_or_default()
+    }
+
+    /// Overrides fields set by repo config.
+    fn merge_local(&mut self, local: ReviewSuggestCfg) {
+        self.min_lines = local.min_lines.or(self.min_lines);
+        if local.paths.is_some() {
+            self.paths = local.paths;
+        }
+    }
+}
+
 /// Automatic code review (`[review]`).
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -1025,6 +1055,8 @@ pub struct ReviewCfg {
     pub prefer_different_agent: Option<bool>,
     /// Review focus hints passed to the Reviewer.
     pub focus: Option<Vec<String>>,
+    /// Advisory review suggestion thresholds (`[review.suggest]`).
+    pub suggest: ReviewSuggestCfg,
 }
 
 impl ReviewCfg {
@@ -1076,6 +1108,7 @@ impl ReviewCfg {
         if local.focus.is_some() {
             self.focus = local.focus;
         }
+        self.suggest.merge_local(local.suggest);
     }
 }
 
@@ -1782,6 +1815,45 @@ impl Config {
                 return Err(invalid());
             }
             return Config::set_toml(path, &["roles", "reviewer"], key, parsed);
+        }
+        if let Some(key) = dotted_key.strip_prefix("review.suggest.") {
+            let parsed = if value.is_empty() {
+                None
+            } else {
+                Some(match key {
+                    "min_lines" => {
+                        let n: usize = value.parse().map_err(|_| invalid())?;
+                        let n_i64 = i64::try_from(n).map_err(|_| invalid())?;
+                        toml::Value::Integer(n_i64)
+                    }
+                    "paths" => {
+                        if value == "[]" {
+                            toml::Value::Array(Vec::new())
+                        } else {
+                            let items: Vec<toml::Value> = value
+                                .split(',')
+                                .map(|s| s.trim())
+                                .map(|s| {
+                                    if s.is_empty() {
+                                        Err(invalid())
+                                    } else {
+                                        Ok(toml::Value::String(s.to_string()))
+                                    }
+                                })
+                                .collect::<anyhow::Result<Vec<_>>>()?;
+                            if items.is_empty() {
+                                return Err(invalid());
+                            }
+                            toml::Value::Array(items)
+                        }
+                    }
+                    _ => return Err(invalid()),
+                })
+            };
+            if !matches!(key, "min_lines" | "paths") {
+                return Err(invalid());
+            }
+            return Config::set_toml(path, &["review", "suggest"], key, parsed);
         }
         let key = dotted_key.strip_prefix("review.").ok_or_else(invalid)?;
         let parsed = if value.is_empty() {
@@ -3756,6 +3828,87 @@ worker_order = ["codex", "claude"]
         Config::config_set(&path, "review.prefer_different_agent", "").unwrap();
         assert!(Config::load_file(&path).review.prefer_different_agent());
         assert!(Config::config_set(&path, "review.prefer_different_agent", "bogus").is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn review_suggest_layering_and_config_set() {
+        let global = Config::parse(
+            r#"
+[review.suggest]
+min_lines = 200
+paths = ["crates/ertangle-daemon/**"]
+"#,
+        )
+        .unwrap();
+        // Project disables min_lines (= 0) while inheriting global paths.
+        let proj_disable_lines = Config::parse("[review.suggest]\nmin_lines = 0\n").unwrap();
+        let merged = Config::layered(global.clone(), proj_disable_lines);
+        assert_eq!(merged.review.suggest.min_lines(), 0);
+        assert_eq!(
+            merged.review.suggest.paths(),
+            ["crates/ertangle-daemon/**".to_string()]
+        );
+
+        // Project disables paths (= []) while inheriting global min_lines.
+        let proj_disable_paths = Config::parse("[review.suggest]\npaths = []\n").unwrap();
+        let merged2 = Config::layered(global, proj_disable_paths);
+        assert_eq!(merged2.review.suggest.min_lines(), 200);
+        assert!(merged2.review.suggest.paths().is_empty());
+
+        let dir = std::env::temp_dir().join(format!(
+            "ertangle-review-suggest-cfg-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+
+        Config::config_set(&path, "review.suggest.min_lines", "350").unwrap();
+        Config::config_set(
+            &path,
+            "review.suggest.paths",
+            "crates/ertangle-daemon/**, Cargo.toml",
+        )
+        .unwrap();
+        let loaded = Config::load_file(&path);
+        assert_eq!(loaded.review.suggest.min_lines(), 350);
+        assert_eq!(
+            loaded.review.suggest.paths(),
+            [
+                "crates/ertangle-daemon/**".to_string(),
+                "Cargo.toml".to_string()
+            ]
+        );
+
+        // Empty array syntax disables paths.
+        Config::config_set(&path, "review.suggest.paths", "[]").unwrap();
+        assert_eq!(
+            Config::load_file(&path).review.suggest.paths,
+            Some(Vec::new())
+        );
+
+        // Empty value deletes keys.
+        Config::config_set(&path, "review.suggest.min_lines", "").unwrap();
+        Config::config_set(&path, "review.suggest.paths", "").unwrap();
+        let cleared = Config::load_file(&path);
+        assert_eq!(cleared.review.suggest.min_lines, None);
+        assert_eq!(cleared.review.suggest.paths, None);
+
+        // Invalid values are rejected.
+        for (k, v) in [
+            ("review.suggest.min_lines", "-5"),
+            ("review.suggest.min_lines", "abc"),
+            ("review.suggest.paths", ","),
+            ("review.suggest.paths", "a, , b"),
+            ("review.suggest.unknown", "1"),
+        ] {
+            assert!(Config::config_set(&path, k, v).is_err(), "{k}={v}");
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

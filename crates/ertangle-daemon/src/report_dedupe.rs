@@ -89,6 +89,13 @@ mod tests {
             key,
             ReportKey::parse(
                 "ses_w",
+                "TASK_DONE task_1 ok\nREVIEW_SUGGESTED task_1: 620 lines changed. Ask the user before merging."
+            )
+        );
+        assert_eq!(
+            key,
+            ReportKey::parse(
+                "ses_w",
                 "(originally to ses_a, handed off)\nTASK_DONE task_1 more"
             )
         );

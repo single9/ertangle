@@ -178,6 +178,8 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | Spawn a Reviewer if none is live | `review.spawn_if_missing` | `on` / `off` |
 | Require approval before auto-merge | `review.gate_merge` | `on` / `off` |
 | Max rework rounds | `review.max_rounds` | `1`–`5` |
+| Review suggestion line threshold | `review.suggest.min_lines` | `0` (off), presets, or custom integer |
+| Review suggestion path globs | `review.suggest.paths` | comma-separated globs, `[]` (off) |
 
 ### Transcript, Search & Clipboard
 

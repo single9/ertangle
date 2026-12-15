@@ -6523,6 +6523,14 @@ msgid "優先避開與 worker 相同的 agent"
 msgstr "Prefer different agent from worker"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "建議審查行數門檻"
+msgstr "Review suggestion line threshold"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "建議審查路徑條件"
+msgstr "Review suggestion path globs"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "把協作說明注入每個 agent"
 msgstr "Inject collab instructions"
 
@@ -6671,6 +6679,18 @@ msgid "不問 (effort 調降、model 拒絕)"
 msgstr "Never ask, auto-downgrade"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "未設定 (停用)"
+msgstr "Unset (disabled)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "停用 (0)"
+msgstr "Disabled (0)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "停用 ([])"
+msgstr "Disabled ([])"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "Tailscale (自動 IP:{port})"
 msgstr "Tailscale (auto IP:{port})"
 
@@ -6785,6 +6805,14 @@ msgstr "Preferred model for Reviewer sessions (requires Reviewer agent to be set
 #: crates/ertangle-tui/src/settings.rs
 msgid "自動審查時優先挑選與寫碼 worker 不同的 agent 進行異質審查；無其他可用 agent 時才退回同家。"
 msgstr "Prefer a different agent from the coding worker for cross-agent auto-review; falls back to the same agent only when no other agent is available."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "當 worker 的 diff 新增與刪除行數合計達到此門檻時，於 TASK_DONE 附帶建議審查提示 (0 或未設定為停用)。"
+msgstr "Append a review suggestion to TASK_DONE when the worker's added + removed diff lines reach this threshold (0 or unset disables)."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "以逗號分隔的 repo 相對路徑 glob (例如 crates/ertangle-daemon/**)，符合時於 TASK_DONE 附帶建議審查提示。"
+msgstr "Comma-separated repo-relative path globs (e.g. crates/ertangle-daemon/**) that trigger a review suggestion on TASK_DONE."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "啟動或連線時自動注入 [ertangle collaboration instructions] 協作規範。"

@@ -178,6 +178,8 @@
 | 沒有 Reviewer 時自動建立 | `review.spawn_if_missing` | `on` / `off` |
 | 自動合併前須通過審查 | `review.gate_merge` | `on` / `off` |
 | 退回修改的輪數上限 | `review.max_rounds` | `1`–`5` |
+| 建議審查行數門檻 | `review.suggest.min_lines` | `0` (停用)、預設值或自訂整數 |
+| 建議審查路徑條件 | `review.suggest.paths` | 逗號分隔的 glob、`[]` (停用) |
 
 ### 對話紀錄、搜尋與剪貼簿
 

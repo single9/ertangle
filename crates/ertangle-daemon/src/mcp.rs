@@ -9,8 +9,8 @@
 use crate::Client;
 use anyhow::{bail, Context, Result};
 use ertangle_core::{
-    AgentKind, ArtifactKind, Decision, MsgKind, PermissionPolicy, Role, SessionId, Target,
-    TaskStatus,
+    AgentKind, ArtifactKind, Decision, MsgKind, PermissionPolicy, ReviewVerdict, Role, SessionId,
+    Target, TaskStatus,
 };
 use ertangle_protocol::{
     Frame, MergeStrategy, Request, ShellHistoryQuery, SpawnRequest, Transport,
@@ -949,6 +949,38 @@ fn remote_parent_of_unknown_task(
     Some(parent.address())
 }
 
+/// Returns an advisory `REVIEW_SUGGESTED` line for a `Done` report when the task is not yet
+/// approved and the worker's diff meets `[review.suggest]` thresholds (T202).
+pub(crate) fn review_suggestion_for_task(
+    state: &ertangle_core::State,
+    session: &str,
+    task_id: &str,
+    status: Option<TaskStatus>,
+) -> Option<String> {
+    if status != Some(TaskStatus::Done) {
+        return None;
+    }
+    if state
+        .tasks
+        .get(task_id)
+        .is_some_and(|t| t.review_verdict == Some(ReviewVerdict::Approve))
+    {
+        return None;
+    }
+    let sid = state.resolve_session_id(session)?;
+    let s = state.sessions.get(&sid)?;
+    let cwd = std::path::Path::new(&s.cwd);
+    let root = std::path::Path::new(s.project_root());
+    let config_dir = if cwd.join(".ertangle").join("config.toml").is_file() {
+        cwd
+    } else {
+        root
+    };
+    let cfg = crate::config::Config::load(&crate::paths::config_dir(), config_dir);
+    let repo = crate::git::session_repo(root, s);
+    crate::review_suggest::suggest_review(&repo, s, &cfg, task_id)
+}
+
 /// Returns `true` when a `Done` transition was held for review, so the parent report must wait.
 pub(crate) fn should_defer_parent_report(
     state: &ertangle_core::State,
@@ -1691,13 +1723,18 @@ where
                     }
                 }
             }
-            if let Some(report_body) = format_task_parent_report(&id, status, report) {
+            if let Some(mut report_body) = format_task_parent_report(&id, status, report) {
                 if let Ok(Frame::Snapshot { state }) = roundtrip(&Request::StateSummary) {
                     if should_defer_parent_report(&state, &id, status) {
                         if let Some(obj) = out.as_object_mut() {
                             obj.insert("held_for_review".to_string(), json!(true));
                         }
                     } else {
+                        if let Some(hint) = review_suggestion_for_task(&state, session, &id, status)
+                        {
+                            report_body.push('\n');
+                            report_body.push_str(&hint);
+                        }
                         let parent_id = state
                             .resolve_session_id(session)
                             .and_then(|sid| state.sessions.get(&sid))
@@ -2795,6 +2832,37 @@ mod merge_strategy_tests {
         );
         assert_eq!(
             format_task_parent_report("task_1", Some(TaskStatus::Done), Some("   ")),
+            None
+        );
+
+        // Already approved or non-Done status never triggers review suggestion.
+        let mut st = ertangle_core::State::default();
+        st.tasks.insert(
+            "task_ok".to_string(),
+            ertangle_core::Task {
+                id: "task_ok".to_string(),
+                title: "ok".to_string(),
+                detail: String::new(),
+                status: TaskStatus::Done,
+                assignee: Some("ses_w".to_string()),
+                created_by: Some("ses_c".to_string()),
+                updated_ms: 0,
+                depends_on: Vec::new(),
+                project_root: None,
+                contract: None,
+                review_round: 1,
+                review_verdict: Some(ReviewVerdict::Approve),
+                pending_done_after_review: false,
+                spawn: None,
+                amendments: Vec::new(),
+            },
+        );
+        assert_eq!(
+            review_suggestion_for_task(&st, "ses_w", "task_ok", Some(TaskStatus::Done)),
+            None
+        );
+        assert_eq!(
+            review_suggestion_for_task(&st, "ses_w", "task_ok", Some(TaskStatus::Blocked)),
             None
         );
 

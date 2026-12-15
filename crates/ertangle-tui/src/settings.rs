@@ -38,6 +38,8 @@ pub(crate) enum Item {
     ReviewerAgent,
     ReviewerModel,
     ReviewPreferDifferentAgent,
+    ReviewSuggestMinLines,
+    ReviewSuggestPaths,
     CollabInstructions,
     CollabDelegation,
     InjectSkill,
@@ -58,7 +60,7 @@ pub(crate) enum Item {
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 41] = [
+pub(crate) const ITEMS: [Item; 43] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -82,6 +84,8 @@ pub(crate) const ITEMS: [Item; 41] = [
     Item::ReviewerAgent,
     Item::ReviewerModel,
     Item::ReviewPreferDifferentAgent,
+    Item::ReviewSuggestMinLines,
+    Item::ReviewSuggestPaths,
     Item::CollabInstructions,
     Item::CollabDelegation,
     Item::InjectSkill,
@@ -284,7 +288,9 @@ impl Item {
             | Item::ReviewMaxRounds
             | Item::ReviewerAgent
             | Item::ReviewerModel
-            | Item::ReviewPreferDifferentAgent => 1,
+            | Item::ReviewPreferDifferentAgent
+            | Item::ReviewSuggestMinLines
+            | Item::ReviewSuggestPaths => 1,
             Item::CollabInstructions
             | Item::CollabDelegation
             | Item::InjectSkill
@@ -368,6 +374,8 @@ impl Item {
                 None => tr!("Reviewer model"),
             },
             Item::ReviewPreferDifferentAgent => tr!("優先避開與 worker 相同的 agent"),
+            Item::ReviewSuggestMinLines => tr!("建議審查行數門檻"),
+            Item::ReviewSuggestPaths => tr!("建議審查路徑條件"),
             Item::CollabInstructions => tr!("把協作說明注入每個 agent"),
             Item::CollabDelegation => tr!("Coordinator 主動分派 worker 策略"),
             Item::InjectSkill => tr!("把 ertangle-ade skill 注入協作說明"),
@@ -437,6 +445,17 @@ impl Item {
                 .and_then(|r| r.model.clone())
                 .unwrap_or_default(),
             Item::ReviewPreferDifferentAgent => on_off(c.review.prefer_different_agent()),
+            Item::ReviewSuggestMinLines => c
+                .review
+                .suggest
+                .min_lines
+                .map(|n| n.to_string())
+                .unwrap_or_default(),
+            Item::ReviewSuggestPaths => match c.review.suggest.paths.as_deref() {
+                None => String::new(),
+                Some([]) => "[]".to_string(),
+                Some(paths) => paths.join(", "),
+            },
             Item::CollabInstructions => on_off(c.collab.instructions != Some(false)),
             Item::CollabDelegation => c
                 .collab
@@ -597,6 +616,23 @@ impl Item {
                 .iter()
                 .map(|n| pair(n, n))
                 .collect(),
+            Item::ReviewSuggestMinLines => vec![
+                pair("", &tr!("未設定 (停用)")),
+                pair("100", "100"),
+                pair("200", "200"),
+                pair("300", "300"),
+                pair("500", "500"),
+                pair("1000", "1000"),
+                pair("0", &tr!("停用 (0)")),
+            ],
+            Item::ReviewSuggestPaths => {
+                let mut out = vec![pair("", &tr!("未設定")), pair("[]", &tr!("停用 ([])"))];
+                let cur = self.current(s);
+                if !cur.is_empty() && cur != "[]" {
+                    out.push(pair(&cur, &cur));
+                }
+                out
+            }
             Item::WebCompanion => {
                 let port = s.cfg.web.resolved_port();
                 vec![
@@ -702,6 +738,8 @@ impl Item {
             Item::ReviewerAgent => tr!("指定自動審查與 Reviewer 使用的 agent；未設定或額度已滿時沿用 worker 設定。"),
             Item::ReviewerModel => tr!("指定 Reviewer 使用的 model (須先指定 Reviewer agent)；未設定時沿用該 agent 的預設 model。"),
             Item::ReviewPreferDifferentAgent => tr!("自動審查時優先挑選與寫碼 worker 不同的 agent 進行異質審查；無其他可用 agent 時才退回同家。"),
+            Item::ReviewSuggestMinLines => tr!("當 worker 的 diff 新增與刪除行數合計達到此門檻時，於 TASK_DONE 附帶建議審查提示 (0 或未設定為停用)。"),
+            Item::ReviewSuggestPaths => tr!("以逗號分隔的 repo 相對路徑 glob (例如 crates/ertangle-daemon/**)，符合時於 TASK_DONE 附帶建議審查提示。"),
             Item::CollabInstructions => tr!("啟動或連線時自動注入 [ertangle collaboration instructions] 協作規範。"),
             Item::CollabDelegation => tr!(
                 "proactive：實作優先派給 worker；balanced：小改 inline、多檔或測試迴圈派給 worker；manual：除非明確要求否則不主動派工。"
@@ -804,6 +842,8 @@ impl Item {
                 .and_then(|r| r.model.as_ref())
                 .is_some(),
             Item::ReviewPreferDifferentAgent => l.review.prefer_different_agent.is_some(),
+            Item::ReviewSuggestMinLines => l.review.suggest.min_lines.is_some(),
+            Item::ReviewSuggestPaths => l.review.suggest.paths.is_some(),
             Item::CollabInstructions => l.collab.instructions.is_some(),
             Item::CollabDelegation => l.collab.delegation.is_some(),
             Item::InjectSkill => l.collab.inject_skill.is_some(),
@@ -852,6 +892,8 @@ impl Item {
             Item::ReviewerAgent => (&["roles", "reviewer"], "agent"),
             Item::ReviewerModel => (&["roles", "reviewer"], "model"),
             Item::ReviewPreferDifferentAgent => (&["review"], "prefer_different_agent"),
+            Item::ReviewSuggestMinLines => (&["review", "suggest"], "min_lines"),
+            Item::ReviewSuggestPaths => (&["review", "suggest"], "paths"),
             Item::CollabInstructions => (&["collab"], "instructions"),
             Item::CollabDelegation => (&["collab"], "delegation"),
             Item::InjectSkill => (&["collab"], "inject_skill"),
@@ -1181,6 +1223,21 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         }
         return;
     }
+    if item == Item::ReviewSuggestMinLines || item == Item::ReviewSuggestPaths {
+        let dotted_key = if item == Item::ReviewSuggestMinLines {
+            "review.suggest.min_lines"
+        } else {
+            "review.suggest.paths"
+        };
+        app.status = match Config::config_set(&path, dotted_key, &value) {
+            Ok(()) => {
+                s.reload_configs();
+                tr!("已儲存到 {path}", path = path.display())
+            }
+            Err(e) => tr!("寫入設定失敗：{e}", e = e),
+        };
+        return;
+    }
     if item == Item::AutoCompactThreshold || item == Item::AutoCompactMaxTokens {
         let key = if item == Item::AutoCompactThreshold {
             "threshold_percent"
@@ -1272,6 +1329,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::ReviewerAgent => (&["roles", "reviewer"], "agent"),
         Item::ReviewerModel => (&["roles", "reviewer"], "model"),
         Item::ReviewPreferDifferentAgent => (&["review"], "prefer_different_agent"),
+        Item::ReviewSuggestMinLines | Item::ReviewSuggestPaths => return,
         Item::CollabInstructions => (&["collab"], "instructions"),
         Item::CollabDelegation => (&["collab"], "delegation"),
         Item::InjectSkill => (&["collab"], "inject_skill"),
@@ -1397,7 +1455,10 @@ impl Settings {
                 f.is_empty() || v.to_lowercase().contains(&f) || l.to_lowercase().contains(&f)
             })
             .collect();
-        if item == Some(Item::AutoCompactMaxTokens) {
+        if matches!(
+            item,
+            Some(Item::AutoCompactMaxTokens | Item::ReviewSuggestMinLines)
+        ) {
             let digits = raw_filter.trim().replace([',', '_'], "");
             if !digits.is_empty()
                 && digits.parse::<u64>().is_ok()
@@ -1405,6 +1466,13 @@ impl Settings {
             {
                 let label = tr!("自訂：{value}", value = digits);
                 visible.push((digits, label));
+            }
+        }
+        if item == Some(Item::ReviewSuggestPaths) {
+            let trimmed = raw_filter.trim();
+            if !trimmed.is_empty() && !visible.iter().any(|(v, _)| v == trimmed) {
+                let label = tr!("自訂：{value}", value = trimmed);
+                visible.push((trimmed.to_string(), label));
             }
         }
         visible
@@ -2110,5 +2178,71 @@ mod tests {
     fn cross_host_header_is_inert_before_status_arrives() {
         let s = settings_with(None);
         assert!(Item::XHostPairedHosts.choices(&s).is_empty());
+    }
+
+    #[test]
+    fn review_suggest_settings_edit_and_project_override() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let dir = ertangle_test_support::temp_dir("ertangle-review-suggest-tui");
+        let mut s = settings_with(None);
+        s.scope = Scope::Project(dir.clone());
+        s.project_root = dir.clone();
+
+        // 1. ReviewSuggestMinLines: custom numeric input + project override
+        let min_idx = ITEMS
+            .iter()
+            .position(|i| *i == Item::ReviewSuggestMinLines)
+            .unwrap();
+        s.cursor = min_idx;
+        let mut app = App::new();
+        app.settings = Some(s);
+
+        open_sub(&mut app);
+        for ch in "350".chars() {
+            handle_sub_key(
+                &mut app,
+                None,
+                KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            );
+        }
+        handle_sub_key(
+            &mut app,
+            None,
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        );
+        let proj_path = project_config_path(&dir);
+        let loaded = Config::load_file(&proj_path);
+        assert_eq!(loaded.review.suggest.min_lines, Some(350));
+        assert!(Item::ReviewSuggestMinLines.is_project_overridden(app.settings.as_ref().unwrap()));
+
+        // 2. ReviewSuggestPaths: comma-separated custom input + project override
+        let paths_idx = ITEMS
+            .iter()
+            .position(|i| *i == Item::ReviewSuggestPaths)
+            .unwrap();
+        app.settings.as_mut().unwrap().cursor = paths_idx;
+        open_sub(&mut app);
+        for ch in "crates/ertangle-daemon/**, Cargo.toml".chars() {
+            handle_sub_key(
+                &mut app,
+                None,
+                KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            );
+        }
+        handle_sub_key(
+            &mut app,
+            None,
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        );
+        let loaded2 = Config::load_file(&proj_path);
+        assert_eq!(
+            loaded2.review.suggest.paths,
+            Some(vec![
+                "crates/ertangle-daemon/**".to_string(),
+                "Cargo.toml".to_string()
+            ])
+        );
+        assert!(Item::ReviewSuggestPaths.is_project_overridden(app.settings.as_ref().unwrap()));
     }
 }
