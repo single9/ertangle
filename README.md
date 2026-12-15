@@ -1,3 +1,5 @@
+<img src="docs/images/logo.svg" alt="ertangle logo" width="96" height="96">
+
 # ertangle
 
 [![Crates.io](https://img.shields.io/crates/v/ertangle.svg)](https://crates.io/crates/ertangle)
