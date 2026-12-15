@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 205 200" role="img" aria-label="ertangle">
+  <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="205" height="200">
+    <rect width="205" height="200" fill="#fff"/>
+    <path d="M30 160 122 68 92 38" fill="none" stroke="#000" stroke-width="32" stroke-linejoin="round"/>
+  </mask>
+  <g fill="none" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M30 40 122 132 92 162" stroke="#7FE3D4" mask="url(#gap)"/>
+    <path d="M30 160 122 68 92 38" stroke="#EAF4F3"/>
+  </g>
+  <rect x="13" y="23" width="34" height="34" rx="5" fill="#7FE3D4"/>
+  <rect x="13" y="143" width="34" height="34" rx="5" fill="#EAF4F3"/>
+  <rect x="142" y="155" width="50" height="22" rx="4" fill="#7FE3D4"/>
+</svg>

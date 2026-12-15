@@ -1,4 +1,8 @@
-<img src="docs/images/logo.svg" alt="ertangle logo" width="96" height="96">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/logo-light.svg">
+  <img src="docs/images/logo.svg" alt="ertangle logo" width="96">
+</picture>
 
 # ertangle
 
