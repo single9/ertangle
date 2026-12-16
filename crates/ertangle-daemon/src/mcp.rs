@@ -1065,11 +1065,11 @@ fn relayed_peer_in(state: &ertangle_core::State, session: &str, peer: &str) -> b
 }
 
 /// Response format required by Claude `--permission-prompt-tool` (returned as a JSON string).
-fn approval_response(allowed: bool, input: &Value) -> Value {
+fn approval_response(allowed: bool, input: &Value, reason: Option<&str>) -> Value {
     let v = if allowed {
         json!({ "behavior": "allow", "updatedInput": input })
     } else {
-        json!({ "behavior": "deny", "message": "Denied by ertangle policy or user" })
+        json!({ "behavior": "deny", "message": reason.unwrap_or("Denied by ertangle") })
     };
     Value::String(v.to_string())
 }
@@ -1092,7 +1092,11 @@ fn question_permission_response(session: &str, tool: &str, input: &Value) -> Res
             bail!("failed to collect answer for {}", question.question);
         };
         if selected.is_empty() {
-            return Ok(approval_response(false, input));
+            return Ok(approval_response(
+                false,
+                input,
+                Some("The user did not answer the question."),
+            ));
         }
         let value = if question.multi_select {
             json!(selected)
@@ -1105,6 +1109,7 @@ fn question_permission_response(session: &str, tool: &str, input: &Value) -> Res
     Ok(approval_response(
         true,
         &apply_question_answers(input, answers),
+        None,
     ))
 }
 
@@ -2060,12 +2065,14 @@ where
                 title: tool,
                 detail: input.to_string(),
             })?;
-            let allowed = match frame {
-                Frame::PermissionDecision { decision } => decision != Decision::Deny,
-                Frame::Ok { note: Some(n) } => n == "allow",
-                _ => false,
+            let (allowed, reason) = match frame {
+                Frame::PermissionDecision { decision, reason } => {
+                    (decision != Decision::Deny, reason)
+                }
+                Frame::Ok { note: Some(n) } => (n == "allow", None),
+                _ => (false, None),
             };
-            Ok(approval_response(allowed, &input))
+            Ok(approval_response(allowed, &input, reason.as_deref()))
         }
 
         "ertangle_status" => {
@@ -2694,13 +2701,17 @@ mod approval_tests {
     fn approval_response_matches_claude_format() {
         let input = json!({"command": "ls"});
         let allow: Value =
-            serde_json::from_str(approval_response(true, &input).as_str().unwrap()).unwrap();
+            serde_json::from_str(approval_response(true, &input, None).as_str().unwrap()).unwrap();
         assert_eq!(allow["behavior"], "allow");
         assert_eq!(allow["updatedInput"], input);
-        let deny: Value =
-            serde_json::from_str(approval_response(false, &input).as_str().unwrap()).unwrap();
+        let deny: Value = serde_json::from_str(
+            approval_response(false, &input, Some("why"))
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(deny["behavior"], "deny");
-        assert!(deny["message"].is_string());
+        assert_eq!(deny["message"], "why");
     }
 }
 

@@ -4,7 +4,7 @@
 //! Each change is written immediately to global `config.toml` (applies only to newly spawned sessions).
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ertangle_core::{human_tokens, AgentKind, PermissionPolicy, Role};
+use ertangle_core::{human_tokens, AgentKind, PermissionPolicy, PolicyEngine, Role};
 use ertangle_daemon::config::{Config, ReviewMode, DEFAULT_BUDGET_WARN_PERCENT};
 use ertangle_protocol::{Request, XHostStatus};
 use tr::tr;
@@ -60,11 +60,14 @@ pub(crate) enum Item {
     KeepAwake,
     SandboxMode,
     SandboxNetwork,
+    PolicyBuiltin,
+    PolicyDeny,
+    PolicyAllow,
     Language,
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 48] = [
+pub(crate) const ITEMS: [Item; 51] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -111,6 +114,9 @@ pub(crate) const ITEMS: [Item; 48] = [
     Item::KeepAwake,
     Item::SandboxMode,
     Item::SandboxNetwork,
+    Item::PolicyBuiltin,
+    Item::PolicyDeny,
+    Item::PolicyAllow,
     Item::Language,
     Item::Theme,
 ];
@@ -163,6 +169,10 @@ pub(crate) struct Settings {
     global_path: std::path::PathBuf,
     /// `[cross_host]` state from the daemon; `None` until the first `XHostStatus` frame (T161).
     pub xhost: Option<XHostStatus>,
+    /// Approval rules from the global `policy.toml`, or why they cannot be read.
+    policy: Result<PolicyEngine, String>,
+    /// The project's own rules.
+    local_policy: Result<PolicyEngine, String>,
 }
 
 #[cfg(test)]
@@ -183,7 +193,10 @@ pub(crate) fn open(app: &mut App) {
         .selected_kind_id()
         .or_else(|| cfg.defaults.agent.clone())
         .unwrap_or_else(|| "claude".into());
+    let policy_dir = app.global_config_path.parent().unwrap_or(&global_dir);
     let mut s = Settings {
+        policy: ertangle_daemon::load_policy(policy_dir),
+        local_policy: ertangle_daemon::load_local_policy(&project_root),
         sub: None,
         live: Default::default(),
         requested: Default::default(),
@@ -322,6 +335,9 @@ impl Item {
             | Item::KeepAwake
             | Item::SandboxMode
             | Item::SandboxNetwork
+            | Item::PolicyBuiltin
+            | Item::PolicyDeny
+            | Item::PolicyAllow
             | Item::Language
             | Item::XHostPairedHosts
             | Item::Theme => 3,
@@ -347,6 +363,7 @@ impl Item {
             Item::XHostPairedHosts => tr!("跨主機"),
             Item::KeepAwake => tr!("電源"),
             Item::SandboxMode => tr!("外層沙箱 (OS Sandbox)"),
+            Item::PolicyBuiltin => tr!("核准規則 (policy.toml)"),
             Item::Language => tr!("介面"),
             _ => return None,
         })
@@ -414,6 +431,9 @@ impl Item {
             Item::KeepAwake => tr!("daemon 執行期間防止系統休眠"),
             Item::SandboxMode => tr!("外層沙箱模式 (OS Sandbox)"),
             Item::SandboxNetwork => tr!("沙箱內允許網路存取"),
+            Item::PolicyBuiltin => tr!("內建保護"),
+            Item::PolicyDeny => tr!("一律拒絕 (deny)"),
+            Item::PolicyAllow => tr!("自動允許 (allow)"),
             Item::Language => tr!("介面語言"),
             Item::Theme => tr!("主題 (Theme)"),
         }
@@ -522,6 +542,7 @@ impl Item {
             Item::KeepAwake => on_off(c.power.keep_awake()),
             Item::SandboxMode => c.sandbox.mode().id().to_string(),
             Item::SandboxNetwork => on_off(c.sandbox.allow_network()),
+            Item::PolicyBuiltin | Item::PolicyDeny | Item::PolicyAllow => self.rules_summary(s),
             Item::Language => c.tui.language.clone().unwrap_or_default(),
             Item::Theme => c
                 .tui
@@ -536,6 +557,8 @@ impl Item {
         let pair = |v: &str, l: &str| (v.to_string(), l.to_string());
         let mut out = match self {
             Item::XHostPairedHosts => return Vec::new(),
+            // Listed for reading only.
+            Item::PolicyBuiltin | Item::PolicyDeny | Item::PolicyAllow => return self.rules(s),
             Item::WorkerOrder1 | Item::WorkerOrder2 | Item::WorkerOrder3 | Item::WorkerOrder4 => {
                 // List only installed agents; any stored uninstalled value is still preserved by the out-of-list logic below.
                 let mut v = vec![pair("", &tr!("未設定"))];
@@ -843,6 +866,9 @@ impl Item {
                 status = sandbox_host_status()
             ),
             Item::SandboxNetwork => tr!("控制外層沙箱內是否允許連網 (預設開啟，雲端模型 API 需要網路；關閉會停用網路存取)。"),
+            Item::PolicyBuiltin => tr!("ertangle 內建的高風險操作保護；按 Enter 查看。bypass 會跳過詢問。"),
+            Item::PolicyDeny => tr!("指令或路徑含有這些文字就拒絕。編輯全域或專案的 policy.toml 修改，存檔後立即生效；按 Enter 查看清單。"),
+            Item::PolicyAllow => tr!("符合的工具或指令不再詢問，只採用全域 policy.toml；存檔後立即生效，按 Enter 查看清單。"),
             Item::Language => tr!("切換 TUI 顯示語言 (繁體中文 / English / 自動偵測)，變更立即生效。"),
             Item::Theme => tr!(
                 "切換 TUI 主題 (全域限定)；上下瀏覽即時預覽，Enter 儲存，Esc 還原。"
@@ -890,6 +916,9 @@ impl Item {
                 | Item::XHostPairedHosts
                 | Item::SandboxMode
                 | Item::SandboxNetwork
+                | Item::PolicyBuiltin
+                | Item::PolicyDeny
+                | Item::PolicyAllow
                 | Item::Language
                 | Item::Theme
         )
@@ -951,6 +980,9 @@ impl Item {
             | Item::KeepAwake
             | Item::SandboxMode
             | Item::SandboxNetwork
+            | Item::PolicyBuiltin
+            | Item::PolicyDeny
+            | Item::PolicyAllow
             | Item::Language
             | Item::XHostPairedHosts
             | Item::Theme => false,
@@ -1005,6 +1037,9 @@ impl Item {
             | Item::WebPort
             | Item::ListenAddr
             | Item::KeepAwake
+            | Item::PolicyBuiltin
+            | Item::PolicyDeny
+            | Item::PolicyAllow
             | Item::XHostPairedHosts => {
                 return None;
             }
@@ -1182,6 +1217,58 @@ fn theme_locked(app: &mut App) -> bool {
 }
 
 /// Cycle the current row to the next (`dir = 1`) or previous (`-1`) value and write to config.
+impl Item {
+    /// Rows listing the approval rules, which are edited in `policy.toml`.
+    pub(crate) fn is_rules(self) -> bool {
+        matches!(
+            self,
+            Item::PolicyBuiltin | Item::PolicyDeny | Item::PolicyAllow
+        )
+    }
+
+    /// The rules of this row, for reading.
+    fn rules(self, s: &Settings) -> Vec<(String, String)> {
+        let same = |rule: &String| (rule.clone(), rule.clone());
+        let broken = |e: &String| (e.clone(), tr!("無法讀取：{e}", e = e));
+        let mut out = match (self, &s.policy) {
+            (Item::PolicyBuiltin, _) => {
+                return [
+                    tr!("禁止：刪除根目錄、家目錄或系統目錄"),
+                    tr!("禁止：格式化磁碟"),
+                    tr!("先詢問：強制 push"),
+                    tr!("先詢問：存取 SSH 金鑰"),
+                    tr!("先詢問：刪除專案與暫存目錄以外的目錄"),
+                ]
+                .iter()
+                .map(same)
+                .collect()
+            }
+            (_, Err(e)) => vec![broken(e)],
+            (Item::PolicyDeny, Ok(p)) => p.deny.iter().map(same).collect(),
+            (_, Ok(p)) => p.allow.iter().map(same).collect(),
+        };
+        if self == Item::PolicyDeny {
+            match &s.local_policy {
+                Ok(p) => out.extend(
+                    p.deny
+                        .iter()
+                        .map(|rule| (rule.clone(), tr!("{rule} (專案)", rule = rule))),
+                ),
+                Err(e) => out.push(broken(e)),
+            }
+        }
+        out
+    }
+
+    fn rules_summary(self, s: &Settings) -> String {
+        let rules: Vec<String> = self.rules(s).into_iter().map(|(_, label)| label).collect();
+        if rules.is_empty() {
+            return tr!("(無)");
+        }
+        format!("{}: {}", rules.len(), rules.join(", "))
+    }
+}
+
 fn cycle(app: &mut App, writer: Option<&mut HostRouter>, dir: isize) {
     let (item, value) = {
         let Some(s) = app.settings.as_ref() else {
@@ -1306,6 +1393,13 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         return;
     };
     if item.is_xhost() {
+        return;
+    }
+    if item.is_rules() {
+        app.status = tr!(
+            "這裡只供查看；規則請編輯 {path}",
+            path = crate::paths::config_dir().join("policy.toml").display()
+        );
         return;
     }
     if item == Item::Theme {
@@ -1540,7 +1634,9 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::MergeStrategy => (&["git"], "merge_strategy"),
         Item::ListenAllowPublic => (&["listen"], "allow_public"),
         Item::WebCompanion | Item::WebPort | Item::ListenAddr | Item::KeepAwake => return,
-        Item::XHostPairedHosts => return,
+        Item::XHostPairedHosts | Item::PolicyBuiltin | Item::PolicyDeny | Item::PolicyAllow => {
+            return
+        }
         Item::SandboxMode => (&["sandbox"], "mode"),
         Item::SandboxNetwork => (&["sandbox"], "allow_network"),
         Item::Language => (&["tui"], "language"),
@@ -1948,6 +2044,11 @@ mod tests {
             preview_theme: None,
             global_path: config_path(),
             xhost: None,
+            policy: Ok(PolicyEngine::default()),
+            local_policy: Ok(PolicyEngine {
+                allow: vec![],
+                deny: vec![],
+            }),
         }
     }
 
@@ -2358,6 +2459,25 @@ mod tests {
         apply_value(&mut app, None, "-100".into());
         let loaded_after = Config::load_file(&proj_path);
         assert_eq!(loaded_after.auto_compact.max_tokens, Some(250_000));
+    }
+
+    #[test]
+    fn rules_are_listed_with_their_origin_and_errors() {
+        let mut s = settings_with(None);
+        assert_eq!(Item::PolicyDeny.current(&s), "(無)");
+        assert!(Item::PolicyAllow.current(&s).contains("git status"));
+        assert_eq!(Item::PolicyBuiltin.choices(&s).len(), 5);
+
+        s.policy = PolicyEngine::parse_toml("deny = [\"npm publish\"]");
+        s.local_policy = PolicyEngine::parse_toml("deny = [\"curl\"]");
+        assert_eq!(Item::PolicyDeny.display(&s), "2: npm publish, curl (專案)");
+
+        s.policy = Err("line 3".into());
+        assert!(Item::PolicyAllow.display(&s).contains("line 3"));
+        for item in [Item::PolicyBuiltin, Item::PolicyDeny, Item::PolicyAllow] {
+            assert!(!item.is_project_overridable());
+            assert_eq!(item.tab(), 3);
+        }
     }
 
     fn xhost_settings() -> Settings {

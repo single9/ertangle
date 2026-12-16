@@ -70,7 +70,7 @@ pub use paths::{
     config_dir, default_token_path, log_path, noise_key_path, runtime_dir, socket_path, state_dir,
 };
 pub mod mcp;
-pub use permission::load_policy;
+pub use permission::{load_local_policy, load_policy};
 pub mod web;
 
 use anyhow::{bail, Context, Result};
@@ -420,6 +420,8 @@ pub(crate) struct Inner {
     pub(crate) question_timers: HashMap<String, Sender<()>>,
     pub(crate) bus_guard: BusGuard,
     pub(crate) policy: PolicyEngine,
+    /// Where to reread `policy` from; `None` keeps it as given.
+    pub(crate) policy_dir: Option<PathBuf>,
     /// What a person approved with "always", per session (see `ertangle_core::grant_keys`).
     pub(crate) grants: HashMap<SessionId, HashSet<String>>,
     pub(crate) default_cwd: PathBuf,
@@ -562,6 +564,7 @@ impl Shared {
                 question_timers: HashMap::new(),
                 bus_guard: BusGuard::default(),
                 policy,
+                policy_dir: None,
                 grants: HashMap::new(),
                 default_cwd,
                 clients: Vec::new(),
@@ -857,15 +860,11 @@ impl Shared {
     /// Translates adapter events into core events, settling approval requests by rule first.
     pub(crate) fn ingest(self: &Arc<Self>, sid: &SessionId, ev: AgentEvent) {
         if let AgentEvent::Permission(ref p) = ev {
-            let decision = self.auto_decision(sid, p);
+            let ruling = self.auto_decision(sid, p);
             let ctl = lock(&self.inner).sessions.get(sid).map(|e| e.ctl.clone());
-            if let Some((decision, ctl)) = decision.zip(ctl) {
-                if ctl.resolve_permission(&p.req, decision).is_ok() {
-                    self.emit(Event::PermissionResolved {
-                        session: sid.clone(),
-                        req: p.req.clone(),
-                        decision,
-                    });
+            if let Some((ruling, ctl)) = ruling.zip(ctl) {
+                if ctl.resolve_permission(&p.req, ruling.decision).is_ok() {
+                    self.emit_ruling(sid, &p.req, &ruling);
                     return;
                 }
             }
@@ -896,7 +895,7 @@ impl Shared {
                 ok,
                 output,
             },
-            AgentEvent::Permission(p) => Event::PermissionRequested { request: p },
+            AgentEvent::Permission(p) => return self.request_approval(p),
             AgentEvent::Question(q) => {
                 let sh = self.clone();
                 let q_id = q.id.clone();

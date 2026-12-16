@@ -270,4 +270,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T202](T202-review-suggestion.md) | Suggest a code review on `TASK_DONE` when diff size or paths match `[review.suggest]` (已完成) | P2 | - |
 | [T203](T203-send-pending-now.md) | 中斷目前回合併立即送出等待中的提示詞 (已完成) | P2 | T201 |
 | [T204](T204-session-limits-visible.md) | 達到用量上限時看得到、有人知道、能接續 (已完成) | P1 | T203 |
-| [T205](T205-policy-rules.md) | 權限規則：修補白名單、減少黑名單誤擋、拒絕時說明原因 (第一、二步已完成) | P1 | T04 |
+| [T205](T205-policy-rules.md) | 權限規則：修補白名單、減少黑名單誤擋、拒絕時說明原因 (已完成) | P1 | T04 |

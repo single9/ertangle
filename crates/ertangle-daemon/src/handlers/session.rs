@@ -20,6 +20,7 @@ use tr::tr;
 use crate::config;
 use crate::git::{git_toplevel, make_worktree};
 use crate::paths::{config_dir, socket_path};
+use crate::permission::{denial_for_agent, DENIED_BY_USER, DENIED_UNANSWERED};
 use crate::shell_history::LiveOutputBuffer;
 use crate::{lock, new_id, ClientTx, QueuedPrompt, SessionEntry, Shared, MAX_QUEUE_LEN};
 
@@ -457,7 +458,7 @@ pub(crate) fn handle_spawn_with(
                 );
                 let d = ask_user(shared, pid, tr!("建立子 agent"), detail, false);
                 drop(ui);
-                if d == Decision::Deny {
+                if d.decision == Decision::Deny {
                     let _ = reply.send(Frame::error(tr!(
                         "使用者拒絕 (或逾時未回應)建立這個 session；請改用較便宜的 model／較低的 effort，或請使用者自己建立"
                     )));
@@ -2571,6 +2572,7 @@ pub(crate) fn handle_permission(
             session: shared.resolve_session(&session),
             req,
             decision,
+            reason: None,
         });
         let _ = reply.send(Frame::ok());
         return;
@@ -2582,6 +2584,7 @@ pub(crate) fn handle_permission(
                     session: sid,
                     req,
                     decision,
+                    reason: None,
                 });
                 let _ = reply.send(Frame::ok());
             }
@@ -2607,8 +2610,11 @@ pub(crate) fn handle_mcp_permission(
     detail: String,
 ) {
     let sid = shared.resolve_session(&session);
-    let decision = ask_user(shared, &sid, title, detail, true);
-    let _ = reply.send(Frame::PermissionDecision { decision });
+    let answer = ask_user(shared, &sid, title, detail, true);
+    let _ = reply.send(Frame::PermissionDecision {
+        decision: answer.decision,
+        reason: answer.reason,
+    });
 }
 
 /// Legacy MCP approval call compatibility (replies `Ok` with string).
@@ -2621,11 +2627,17 @@ pub(crate) fn handle_approval_ask(
 ) {
     let sid = shared.resolve_session(&session);
     let d = ask_user(shared, &sid, tool, input, true);
-    let word = match d {
+    let word = match d.decision {
         Decision::Deny => "deny",
         _ => "allow",
     };
     let _ = reply.send(Frame::ok_note(word));
+}
+
+/// How an approval request ended, with what to tell the agent about a denial.
+pub(crate) struct Answer {
+    pub(crate) decision: Decision,
+    pub(crate) reason: Option<String>,
 }
 
 /// Requests approval from the user and blocks until answered (up to 5 minutes; timeout denies).
@@ -2637,7 +2649,7 @@ pub(crate) fn ask_user(
     title: String,
     detail: String,
     use_policy: bool,
-) -> Decision {
+) -> Answer {
     const APPROVAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
     let sid = sid.to_string();
     let p = ertangle_core::PermissionRequest {
@@ -2647,13 +2659,12 @@ pub(crate) fn ask_user(
         detail,
     };
     if use_policy {
-        if let Some(d) = shared.auto_decision(&sid, &p) {
-            shared.emit(Event::PermissionResolved {
-                session: sid,
-                req: p.req,
-                decision: d,
-            });
-            return d;
+        if let Some(ruling) = shared.auto_decision(&sid, &p) {
+            shared.emit_ruling(&sid, &p.req, &ruling);
+            return Answer {
+                decision: ruling.decision,
+                reason: ruling.denial.as_ref().map(denial_for_agent),
+            };
         }
     }
     let (tx, rx) = std::sync::mpsc::channel();
@@ -2661,17 +2672,24 @@ pub(crate) fn ask_user(
         .approval_waiters
         .insert(p.req.clone(), tx);
     let req = p.req.clone();
-    shared.emit(Event::PermissionRequested { request: p });
+    shared.request_approval(p);
     match rx.recv_timeout(APPROVAL_TIMEOUT) {
-        Ok(d) => d,
+        Ok(decision) => Answer {
+            decision,
+            reason: (decision == Decision::Deny).then(|| DENIED_BY_USER.to_string()),
+        },
         Err(_) => {
             lock(&shared.inner).approval_waiters.remove(&req);
             shared.emit(Event::PermissionResolved {
                 session: sid,
                 req,
                 decision: Decision::Deny,
+                reason: Some(tr!("已拒絕：5 分鐘內沒有人回覆核准請求")),
             });
-            Decision::Deny
+            Answer {
+                decision: Decision::Deny,
+                reason: Some(DENIED_UNANSWERED.to_string()),
+            }
         }
     }
 }

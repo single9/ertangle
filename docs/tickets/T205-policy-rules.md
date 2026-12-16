@@ -1,6 +1,6 @@
 # T205: 權限規則修補白名單、減少誤擋、拒絕時說明原因
 
-Status: in-progress
+Status: done
 
 Priority: P1 / Scope: core, daemon, adapter, tui, web / Depends on: T04
 
@@ -28,11 +28,12 @@ Priority: P1 / Scope: core, daemon, adapter, tui, web / Depends on: T04
 - 實作：`core/src/risk.rs` 讀懂指令並找出風險，`core/src/policy.rs` 判斷，`daemon/src/permission.rs` 套用並記住 `A` 的核准。agent 只會收到「允許」，不會自己記住較寬的範圍。
 - 一併修正 `git diff --output=<檔案>` 可藉白名單寫檔的漏洞。
 
-## 第三步 (待辦)：讓人與 agent 知道原因
+## 第三步 (已完成)：讓人與 agent 知道原因
 
-- 拒絕訊息寫明規則與調整方式，並區分規則拒絕與使用者拒絕。
-- 核准久候未回覆時通知 coordinator (Claude 的核准 5 分鐘後自動拒絕，其他 agent 會一直等)。
-- 設定面板列出規則；自訂 `deny` 改為追加，不取代內建清單。
+- 拒絕訊息區分內建規則、自訂規則、使用者拒絕與逾時未回覆，並寫明如何調整。Claude 由核准回覆得知原因；其他 agent 的協定無法附帶原因，只顯示在 session 的對話紀錄。
+- 核准等待 2 分鐘未回覆時，以 `APPROVAL_WAITING` 通知父 session。
+- `:settings` 列出內建保護、`deny` 與 `allow` (唯讀)。高風險操作改為內建，自訂 `deny` 不會取代它們。
+- `policy.toml` 改用正式的 TOML 解析 (支援多行陣列)，每次判斷前重新讀取；格式錯誤時沿用上一次有效的規則。
 
 ## 不做
 

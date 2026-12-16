@@ -2118,23 +2118,127 @@ fn hello_with_wrong_epoch_gets_snapshot() {
 
 #[test]
 fn permission_decision_order() {
-    use ertangle_core::Verdict;
-    use permission::decide;
+    use ertangle_core::{Denial, Verdict};
     use PermissionPolicy::{Ask, Auto, Bypass};
 
+    let decide = |v: Verdict, mode| permission::decide(v, mode).map(|r| r.decision);
+    let denial = Denial::Rule("curl".into());
     for mode in [Ask, Auto, Bypass] {
-        assert_eq!(decide(&Verdict::Deny, mode), Some(Decision::Deny));
+        let ruling = permission::decide(Verdict::Deny(denial.clone()), mode).unwrap();
+        assert_eq!(ruling.decision, Decision::Deny);
+        assert_eq!(ruling.denial, Some(denial.clone()));
     }
-    assert_eq!(decide(&Verdict::Allow, Ask), Some(Decision::Allow));
-    assert_eq!(decide(&Verdict::Pass, Ask), None);
-    assert_eq!(decide(&Verdict::Pass, Auto), Some(Decision::Allow));
+    assert_eq!(decide(Verdict::Allow, Ask), Some(Decision::Allow));
+    assert_eq!(decide(Verdict::Pass, Ask), None);
+    assert_eq!(decide(Verdict::Pass, Auto), Some(Decision::Allow));
     // `auto` does not settle a risky operation, `bypass` skips the question.
-    assert_eq!(decide(&Verdict::Confirm, Ask), None);
-    assert_eq!(decide(&Verdict::Confirm, Auto), None);
+    assert_eq!(decide(Verdict::Confirm, Ask), None);
+    assert_eq!(decide(Verdict::Confirm, Auto), None);
     assert_eq!(
-        decide(&Verdict::Confirm, Bypass),
+        decide(Verdict::Confirm, Bypass),
         Some(Decision::AllowAlways)
     );
+}
+
+#[test]
+fn rules_are_reread_and_a_broken_file_keeps_the_last_ones() {
+    let shared = test_shared();
+    shared.emit(Event::SessionStarted {
+        session: ask_sess("ses-a", PermissionPolicy::Auto),
+    });
+    let dir = temp_cwd();
+    lock(&shared.inner).policy_dir = Some(dir.clone());
+    let decide = || {
+        let p = bash_request("ses-a", "p", "curl example.org");
+        shared
+            .auto_decision(&"ses-a".to_string(), &p)
+            .map(|r| r.decision)
+    };
+    assert_eq!(decide(), Some(Decision::Allow));
+    fs::write(dir.join("policy.toml"), "deny = [\n  \"curl\",\n]\n").unwrap();
+    assert_eq!(decide(), Some(Decision::Deny));
+    fs::write(dir.join("policy.toml"), "deny = [").unwrap();
+    assert_eq!(decide(), Some(Decision::Deny));
+    fs::write(dir.join("policy.toml"), "").unwrap();
+    assert_eq!(decide(), Some(Decision::Allow));
+}
+
+#[test]
+fn denials_say_who_refused_and_why() {
+    let shared = test_shared();
+    shared.emit(Event::SessionStarted {
+        session: ask_sess("ses-a", PermissionPolicy::Ask),
+    });
+    lock(&shared.inner).policy.deny.push("curl".into());
+    let ask = |command: &str| {
+        let shared = shared.clone();
+        let detail = serde_json::json!({ "command": command }).to_string();
+        std::thread::spawn(move || {
+            let (tx, rx) = client_channel(None);
+            let request = Request::McpPermission {
+                session: "ses-a".into(),
+                title: "Bash".into(),
+                detail,
+            };
+            shared.handle(&tx, request);
+            let frame = rx.try_iter().next();
+            match frame {
+                Some(Frame::PermissionDecision {
+                    decision: Decision::Deny,
+                    reason: Some(reason),
+                }) => reason,
+                other => panic!("expected a denial with a reason: {other:?}"),
+            }
+        })
+    };
+    let by_rule = ask("curl example.org").join().unwrap();
+    assert!(by_rule.contains("deny rule `curl`"), "{by_rule}");
+    let forbidden = ask("rm -r /usr").join().unwrap();
+    assert!(forbidden.contains("/usr"), "{forbidden}");
+    assert!(forbidden.contains("No setting"), "{forbidden}");
+    // People see the rule in the session too.
+    let transcript = lock(&shared.inner).state.transcripts["ses-a"].clone();
+    assert!(
+        transcript.iter().any(|l| l.contains("「curl」")),
+        "{transcript:?}"
+    );
+
+    let pending = ask("make");
+    let req = loop {
+        if let Some(r) = lock(&shared.inner).state.pending_permissions.keys().next() {
+            break r.clone();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    answer_permission(&shared, "ses-a", &req, Decision::Deny);
+    assert!(pending.join().unwrap().contains("Denied by the user"));
+}
+
+#[test]
+fn the_parent_hears_about_a_request_nobody_answers() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    for id in ["ses-boss", "ses-a"] {
+        let ctl = MockCtl::default().as_ctl();
+        add_session(&shared, id, id, SessionStatus::Idle, ctl, &dir);
+    }
+    if let Some(s) = lock(&shared.inner).state.sessions.get_mut("ses-a") {
+        s.parent = Some("ses-boss".into());
+    }
+    shared.ingest(
+        &"ses-a".to_string(),
+        AgentEvent::Permission(bash_request("ses-a", "p1", "rm -r /srv/other")),
+    );
+    shared.report_waiting_approval("p1");
+    let sent = bodies_to(&shared, "ses-boss");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].starts_with("APPROVAL_WAITING ses-a"), "{}", sent[0]);
+    assert!(sent[0].contains("/srv/other"), "{}", sent[0]);
+
+    // Nothing is sent once it is answered.
+    answer_permission(&shared, "ses-a", "p1", Decision::Allow);
+    shared.report_waiting_approval("p1");
+    assert_eq!(bodies_to(&shared, "ses-boss").len(), 1);
 }
 
 fn bash_request(session: &str, req: &str, command: &str) -> ertangle_core::PermissionRequest {
@@ -2237,7 +2341,8 @@ fn approving_always_covers_claude_tool_requests() {
         assert!(matches!(
             reply,
             Some(Frame::PermissionDecision {
-                decision: Decision::Allow
+                decision: Decision::Allow,
+                ..
             })
         ));
     }
@@ -2255,7 +2360,9 @@ fn deleting_is_judged_by_the_directories_of_the_session() {
     shared.emit(Event::SessionStarted { session });
     let decide = |path: &str| {
         let p = bash_request("ses-a", "p", &format!("rm -r {path}"));
-        shared.auto_decision(&"ses-a".to_string(), &p)
+        shared
+            .auto_decision(&"ses-a".to_string(), &p)
+            .map(|r| r.decision)
     };
     let allow = Some(Decision::Allow);
     assert_eq!(decide("target"), allow);
@@ -2269,9 +2376,9 @@ fn deleting_is_judged_by_the_directories_of_the_session() {
 #[test]
 fn global_policy_is_read_from_the_config_directory() {
     let dir = temp_cwd();
-    assert!(!load_policy(&dir).allow.iter().any(|a| a == "make"));
+    assert!(!load_policy(&dir).unwrap().allow.iter().any(|a| a == "make"));
     fs::write(dir.join("policy.toml"), "allow = [\"make\"]\n").unwrap();
-    assert_eq!(load_policy(&dir).allow, ["make"]);
+    assert_eq!(load_policy(&dir).unwrap().allow, ["make"]);
 }
 
 #[test]
@@ -2285,7 +2392,7 @@ fn repo_policy_adds_deny_but_cannot_remove() {
     .unwrap();
     let mut global = PolicyEngine::default();
     global.deny.push("npm publish".into());
-    let merged = global.merged_with(&permission::load_local_policy(&dir));
+    let merged = global.merged_with(&load_local_policy(&dir).unwrap());
     assert!(!merged.allow.iter().any(|a| a == "make"));
     assert_eq!(merged.deny, ["npm publish", "curl"]);
 }
@@ -2878,7 +2985,8 @@ fn mcp_permission_auto_policy_answers_immediately_and_deny_wins() {
         matches!(
             &frames[0],
             Frame::PermissionDecision {
-                decision: Decision::Allow
+                decision: Decision::Allow,
+                ..
             }
         ),
         "Auto 政策一般指令應自動允許：{frames:?}"
@@ -2897,7 +3005,8 @@ fn mcp_permission_auto_policy_answers_immediately_and_deny_wins() {
         matches!(
             &frames[0],
             Frame::PermissionDecision {
-                decision: Decision::Deny
+                decision: Decision::Deny,
+                ..
             }
         ),
         "命中 deny 規則應立即拒絕：{frames:?}"
@@ -2967,7 +3076,8 @@ fn mcp_permission_ask_waits_for_human_decision_allow_and_deny() {
         matches!(
             reply,
             Some(Frame::PermissionDecision {
-                decision: Decision::Allow
+                decision: Decision::Allow,
+                ..
             })
         ),
         "應收到 Decision::Allow 回覆：{reply:?}"
@@ -2981,7 +3091,7 @@ fn mcp_permission_ask_waits_for_human_decision_allow_and_deny() {
             Event::PermissionResolved {
                 ref session,
                 ref req,
-                decision: Decision::Allow,
+                decision: Decision::Allow, ..
             } if session == "ses-ask-mcp"
         )),
         "應發出 PermissionResolved 允許事件"

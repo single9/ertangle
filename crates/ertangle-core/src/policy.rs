@@ -11,12 +11,21 @@ use crate::risk::{argv_risks, command_risks, path_risks, Risk, RiskContext};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     /// Refused without asking.
-    Deny,
+    Deny(Denial),
     /// A person has to confirm, even where the session approves by itself.
     Confirm,
     Allow,
     /// No rule applies: up to the session's `PermissionPolicy`.
     Pass,
+}
+
+/// Why the rules refuse a request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Denial {
+    /// A built-in protection that nothing lifts.
+    Forbidden(Risk),
+    /// This entry of a `deny` list.
+    Rule(String),
 }
 
 /// Permission rule engine: settles clearly safe and high-risk requests before `PermissionPolicy`.
@@ -50,25 +59,19 @@ impl Default for PolicyEngine {
 }
 
 impl PolicyEngine {
-    /// Parses rules from simple TOML text (unspecified sections retain default values).
-    pub fn parse_toml(src: &str) -> Self {
-        let mut engine = Self::default();
-        for raw_line in src.lines() {
-            let line = raw_line.split('#').next().unwrap_or("").trim();
-            if line.is_empty() {
-                continue;
-            }
-            if let Some((k, v)) = line.split_once('=') {
-                let key = k.trim();
-                let list = parse_string_array(v.trim());
-                if key == "allow" && !list.is_empty() {
-                    engine.allow = list;
-                } else if key == "deny" && !list.is_empty() {
-                    engine.deny = list;
-                }
-            }
+    /// Parses rules from TOML; a list that is not given keeps its default.
+    pub fn parse_toml(src: &str) -> Result<Self, String> {
+        #[derive(Deserialize)]
+        struct Rules {
+            allow: Option<Vec<String>>,
+            deny: Option<Vec<String>>,
         }
-        engine
+        let rules: Rules = toml::from_str(src).map_err(|e| e.to_string())?;
+        let default = Self::default();
+        Ok(Self {
+            allow: rules.allow.unwrap_or(default.allow),
+            deny: rules.deny.unwrap_or(default.deny),
+        })
     }
 
     /// Judges a request. `granted` holds the keys (see [`grant_keys`]) a person approved for the
@@ -82,8 +85,11 @@ impl PolicyEngine {
     ) -> Verdict {
         let request = Request::read(title, detail);
         let risks = request.risks(title, ctx);
-        if risks.iter().any(Risk::is_forbidden) || self.denies(title, detail, &request) {
-            return Verdict::Deny;
+        if let Some(risk) = risks.iter().find(|r| r.is_forbidden()) {
+            return Verdict::Deny(Denial::Forbidden(risk.clone()));
+        }
+        if let Some(rule) = self.denied_by(title, detail, &request) {
+            return Verdict::Deny(Denial::Rule(rule.clone()));
         }
         let settled = |r: &Risk| (r.exact && granted.contains(&r.key())) || self.permits(r, ctx);
         if !risks.iter().all(settled) {
@@ -97,7 +103,7 @@ impl PolicyEngine {
 
     /// deny uses substring matching and prefers false positives, but looks only at what is run or
     /// touched, not at the text written to a file.
-    fn denies(&self, title: &str, detail: &str, request: &Request) -> bool {
+    fn denied_by(&self, title: &str, detail: &str, request: &Request) -> Option<&String> {
         let acts_on = match request {
             Request::Command(text) | Request::Path(text) => text.clone(),
             Request::Argv(argv) => argv.join(" "),
@@ -106,7 +112,7 @@ impl PolicyEngine {
         let text = format!("{title} {acts_on}");
         self.deny
             .iter()
-            .any(|p| !p.is_empty() && text.contains(p.as_str()))
+            .find(|p| !p.is_empty() && text.contains(p.as_str()))
     }
 
     /// Whether an allow rule spells out this risk itself. `git push` does not cover a force push.
@@ -320,14 +326,6 @@ fn split_commands(line: &str) -> Option<Vec<String>> {
     Some(commands)
 }
 
-fn parse_string_array(s: &str) -> Vec<String> {
-    let s = s.trim().trim_start_matches('[').trim_end_matches(']');
-    s.split(',')
-        .map(|item| item.trim().trim_matches('"').trim_matches('\'').to_string())
-        .filter(|item| !item.is_empty())
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,6 +350,10 @@ mod tests {
         )
     }
 
+    fn denied(v: &Verdict) -> bool {
+        matches!(v, Verdict::Deny(_))
+    }
+
     #[test]
     fn rules_come_from_toml() {
         let p = PolicyEngine::parse_toml(
@@ -359,12 +361,30 @@ mod tests {
             allow = ["cargo test", "Read"]
             deny = ["curl http"]
             "#,
-        );
+        )
+        .unwrap();
         assert_eq!(bash(&p, "cargo test"), Verdict::Allow);
         assert_eq!(bash(&p, "git status"), Verdict::Pass);
-        assert_eq!(bash(&p, "curl http://evil"), Verdict::Deny);
+        assert!(denied(&bash(&p, "curl http://evil")));
+        assert_eq!(
+            bash(&p, "curl http://evil"),
+            Verdict::Deny(Denial::Rule("curl http".into()))
+        );
         // Own deny rules do not replace the built-in protection.
-        assert_eq!(bash(&p, "rm -fr ~"), Verdict::Deny);
+        assert!(denied(&bash(&p, "rm -fr ~")));
+    }
+
+    #[test]
+    fn rules_may_span_lines_and_contain_hashes() {
+        let p = PolicyEngine::parse_toml("deny = [\n  \"a#b\", # note\n  \"c\",\n]\n").unwrap();
+        assert_eq!(p.deny, ["a#b", "c"]);
+        assert_eq!(p.allow, PolicyEngine::default().allow);
+        assert!(PolicyEngine::parse_toml("allow = []")
+            .unwrap()
+            .allow
+            .is_empty());
+        assert!(PolicyEngine::parse_toml("deny = [").is_err());
+        assert!(PolicyEngine::parse_toml("deny = \"curl\"").is_err());
     }
 
     #[test]
@@ -464,7 +484,7 @@ mod tests {
         // The stated reason for an edit is not a command.
         assert_eq!(review(&p, "Edit", "git status needs this"), Verdict::Pass);
         // A rule may still allow a whole tool.
-        let all = PolicyEngine::parse_toml(r#"allow = ["Bash"]"#);
+        let all = PolicyEngine::parse_toml(r#"allow = ["Bash"]"#).unwrap();
         assert_eq!(bash(&all, "a && b"), Verdict::Allow);
         assert_eq!(bash(&all, "git push -f origin dev"), Verdict::Confirm);
     }
@@ -479,7 +499,7 @@ mod tests {
             ("Bash", "rm -fr ~\n(/work/app)"),
             ("shell", r#"{"command":["bash","-lc","rm -fr ~"]}"#),
         ] {
-            assert_eq!(review(&p, title, detail), Verdict::Deny, "{detail}");
+            assert!(denied(&review(&p, title, detail)), "{detail}");
         }
         assert_eq!(
             review(&p, "Read", r#"{"file_path":"/home/u/.ssh/work"}"#),
@@ -489,12 +509,12 @@ mod tests {
 
     #[test]
     fn text_written_to_a_file_is_not_judged() {
-        let p = PolicyEngine::parse_toml(r#"deny = ["npm publish"]"#);
+        let p = PolicyEngine::parse_toml(r#"deny = ["npm publish"]"#).unwrap();
         let write = |path: &str| {
             serde_json::json!({ "file_path": path, "content": "npm publish; rm -fr ~" }).to_string()
         };
         assert_eq!(review(&p, "Write", &write("a.md")), Verdict::Pass);
-        assert_eq!(bash(&p, "npm publish"), Verdict::Deny);
+        assert!(denied(&bash(&p, "npm publish")));
     }
 
     #[test]
@@ -504,7 +524,7 @@ mod tests {
             deny: vec!["curl".into()],
         };
         let m = PolicyEngine::default().merged_with(&local);
-        assert_eq!(bash(&m, "git status && curl x"), Verdict::Deny);
+        assert!(denied(&bash(&m, "git status && curl x")));
         // A repo cannot approve its own commands.
         assert_eq!(bash(&m, "make"), Verdict::Pass);
     }
@@ -512,17 +532,17 @@ mod tests {
     #[test]
     fn only_a_rule_naming_the_risk_settles_it() {
         let force = "git push -f origin dev";
-        let p = PolicyEngine::parse_toml(r#"allow = ["git push"]"#);
+        let p = PolicyEngine::parse_toml(r#"allow = ["git push"]"#).unwrap();
         assert_eq!(bash(&p, "git push origin dev"), Verdict::Allow);
         assert_eq!(bash(&p, force), Verdict::Confirm);
-        let p = PolicyEngine::parse_toml(r#"allow = ["git push -f origin dev"]"#);
+        let p = PolicyEngine::parse_toml(r#"allow = ["git push -f origin dev"]"#).unwrap();
         assert_eq!(bash(&p, force), Verdict::Allow);
         assert_eq!(bash(&p, "git push -f origin main"), Verdict::Confirm);
-        let p = PolicyEngine::parse_toml(r#"allow = ["git push -f"]"#);
+        let p = PolicyEngine::parse_toml(r#"allow = ["git push -f"]"#).unwrap();
         assert_eq!(bash(&p, "git push -f origin main"), Verdict::Allow);
         // Nothing lifts the forbidden ones.
-        let p = PolicyEngine::parse_toml(r#"allow = ["rm -fr ~"]"#);
-        assert_eq!(bash(&p, "rm -fr ~"), Verdict::Deny);
+        let p = PolicyEngine::parse_toml(r#"allow = ["rm -fr ~"]"#).unwrap();
+        assert!(denied(&bash(&p, "rm -fr ~")));
     }
 
     #[test]
@@ -553,6 +573,6 @@ mod tests {
         let g = grant("git push -f");
         assert_eq!(with(&g, "git push -f"), Verdict::Confirm);
         let g = grant("rm -fr ~");
-        assert_eq!(with(&g, "rm -fr ~"), Verdict::Deny);
+        assert!(denied(&with(&g, "rm -fr ~")));
     }
 }

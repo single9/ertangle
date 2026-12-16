@@ -3327,6 +3327,7 @@
         if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
       } else if (kind === "permission_resolved") {
         delOwn(state.pending_permissions, event.req);
+        if (event.reason) getOrCreateTranscript(event.session)?.push(`⛔ ${event.reason}`);
         resumeIfNoPendingPrompts(event.session);
       } else if (kind === "question_requested") {
         if (!state.pending_questions) state.pending_questions = {};

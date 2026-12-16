@@ -2424,6 +2424,10 @@ msgid "核准回覆失敗：{e}"
 msgstr "Failed to reply to approval: {e}"
 
 #: crates/ertangle-daemon/src/handlers/session.rs
+msgid "已拒絕：5 分鐘內沒有人回覆核准請求"
+msgstr "Denied: nobody answered the approval request within 5 minutes"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
 msgid "問題回覆失敗：{e}"
 msgstr "Failed to reply to question: {e}"
 
@@ -2651,6 +2655,22 @@ msgstr "Token usage at {usage} ({pct}%), close to the limit"
 msgid "成本已達 {usage} ({pct}%)，接近上限"
 msgstr "Cost at {usage} ({pct}%), close to the limit"
 
+#: crates/ertangle-daemon/src/permission.rs
+msgid "已拒絕：內建規則禁止刪除系統或家目錄以及格式化磁碟 ({target})，無法放行"
+msgstr "Denied: a built-in rule forbids deleting system or home directories and formatting disks ({target}); it cannot be allowed"
+
+#: crates/ertangle-daemon/src/permission.rs
+msgid "已拒絕：符合 policy.toml 的 deny 規則「{rule}」，可修改該規則放行"
+msgstr "Denied by the deny rule \"{rule}\" in policy.toml; change the rule to allow it"
+
+#: crates/ertangle-daemon/src/permission.rs
+msgid "無法讀取權限規則，沿用先前的規則：{e}"
+msgstr "Cannot read the permission rules, keeping the previous ones: {e}"
+
+#: crates/ertangle-daemon/src/permission.rs
+msgid "略過專案的權限規則：{e}"
+msgstr "Skipping the project's permission rules: {e}"
+
 #: crates/ertangle-daemon/src/quota_watch.rs
 msgid "{agent} 額度已用 {used}%，快用完了；需要時用 :handoff 交接給其他 agent"
 msgstr "{agent} quota is {used}% used and nearly exhausted; use :handoff to hand off to another agent if needed"
@@ -2790,6 +2810,10 @@ msgstr "Cannot change {dir} to 0700; run chmod 700 manually"
 #: crates/ertangle-daemon/src/server.rs
 msgid "建立 {dir} 失敗"
 msgstr "Failed to create {dir}"
+
+#: crates/ertangle-daemon/src/server.rs
+msgid "無法讀取權限規則，改用預設規則：{e}"
+msgstr "Cannot read the permission rules, using the defaults: {e}"
 
 #: crates/ertangle-daemon/src/server.rs
 msgid "已有 daemon 在執行 ({sock})；請直接連線，或先 `ertangle shutdown`"
@@ -6560,6 +6584,10 @@ msgid "外層沙箱 (OS Sandbox)"
 msgstr "Outer OS Sandbox"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "核准規則 (policy.toml)"
+msgstr "Approval rules (policy.toml)"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "介面"
 msgstr "Interface"
 
@@ -6750,6 +6778,18 @@ msgstr "Outer OS sandbox mode"
 #: crates/ertangle-tui/src/settings.rs
 msgid "沙箱內允許網路存取"
 msgstr "Allow network inside sandbox"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "內建保護"
+msgstr "Built-in protection"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "一律拒絕 (deny)"
+msgstr "Always deny (deny)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "自動允許 (allow)"
+msgstr "Auto-allow (allow)"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "介面語言"
@@ -7064,6 +7104,18 @@ msgid "控制外層沙箱內是否允許連網 (預設開啟，雲端模型 API 
 msgstr "Control network access inside the outer sandbox (on by default for cloud model APIs; off disables network access)."
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "ertangle 內建的高風險操作保護；按 Enter 查看。bypass 會跳過詢問。"
+msgstr "ertangle's built-in protection against risky operations; press Enter to view. bypass skips the questions."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "指令或路徑含有這些文字就拒絕。編輯全域或專案的 policy.toml 修改，存檔後立即生效；按 Enter 查看清單。"
+msgstr "Denies commands and paths containing these texts. Edit the global or project policy.toml to change them, effective once saved; press Enter to view the list."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "符合的工具或指令不再詢問，只採用全域 policy.toml；存檔後立即生效，按 Enter 查看清單。"
+msgstr "Matching tools and commands are not asked about; only the global policy.toml counts. Effective once saved; press Enter to view the list."
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "切換 TUI 顯示語言 (繁體中文 / English / 自動偵測)，變更立即生效。"
 msgstr "Switch TUI display language (Traditional Chinese / English / Auto); applies immediately."
 
@@ -7104,6 +7156,34 @@ msgid "此設定僅限全域 config.toml (請按 s 切換回全域)"
 msgstr "Global config.toml only (press s to switch to global)"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "無法讀取：{e}"
+msgstr "Cannot read: {e}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "禁止：刪除根目錄、家目錄或系統目錄"
+msgstr "Forbidden: deleting the root, home or a system directory"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "禁止：格式化磁碟"
+msgstr "Forbidden: formatting a disk"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "先詢問：強制 push"
+msgstr "Ask first: force pushes"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "先詢問：存取 SSH 金鑰"
+msgstr "Ask first: accessing SSH keys"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "先詢問：刪除專案與暫存目錄以外的目錄"
+msgstr "Ask first: deleting directories outside the project and the temp directories"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "{rule} (專案)"
+msgstr "{rule} (project)"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "已關閉遠端監聽並儲存至 {path} (重啟 daemon 後生效)"
 msgstr "Remote listening disabled and saved to {path} (takes effect after restarting the daemon)"
 
@@ -7126,6 +7206,10 @@ msgstr "Saved to {path} (applies to new sessions)"
 #: crates/ertangle-tui/src/settings.rs
 msgid "已儲存到 {path}"
 msgstr "Saved to {path}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "這裡只供查看；規則請編輯 {path}"
+msgstr "This list is read-only; edit the rules in {path}"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "請先設定 Reviewer agent，再指定 Reviewer model"

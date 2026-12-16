@@ -834,7 +834,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
             let label = truncate_width(&item.label(s), label_w);
             let pad = label_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
             let raw_val = item.display(s);
-            let value = if is_project && !overridable {
+            let value = if is_project && !overridable && !item.is_rules() {
                 tr!("{val} (全域限定)", val = raw_val)
             } else if item.is_toggle() {
                 format!("[{raw_val}]")

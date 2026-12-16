@@ -4,32 +4,82 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
 
 use ertangle_core::{
-    grant_keys, Decision, PermissionPolicy, PermissionRequest, PolicyEngine, RiskContext, Session,
-    SessionId, Verdict,
+    grant_keys, redact_secrets, Decision, Denial, Event, MsgKind, PermissionPolicy,
+    PermissionRequest, PolicyEngine, RiskContext, Session, SessionId, Target, Verdict,
 };
+use tr::tr;
 
 use crate::{config, lock, Shared};
 
+/// How long a request may wait before the parent session hears about it.
+const WAITING_NOTICE_DELAY: Duration = Duration::from_secs(120);
+/// How much of a request the notice quotes.
+const WAITING_NOTICE_DETAIL: usize = 160;
+
+/// Told to an agent whose request a person refused.
+pub(crate) const DENIED_BY_USER: &str =
+    "Denied by the user. Do not retry it or work around it; ask what they want instead.";
+/// Told to an agent whose request nobody answered in time.
+pub(crate) const DENIED_UNANSWERED: &str = "Nobody answered the approval request within 5 minutes, so it was denied. The user has not refused it: tell them what needs approval, and try again when they are back.";
+
+/// A settled request, and why when it was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ruling {
+    pub(crate) decision: Decision,
+    pub(crate) denial: Option<Denial>,
+}
+
+/// Explains a refusal to the agent, so that it neither retries nor works around it.
+pub(crate) fn denial_for_agent(denial: &Denial) -> String {
+    match denial {
+        Denial::Forbidden(risk) => format!(
+            "Denied by a built-in ertangle rule: deleting the root, home or a system directory and formatting a disk are never allowed (here: {}). No setting or approval changes that. Do not look for another way; if it is really needed, ask the user to do it themselves.",
+            risk.target
+        ),
+        Denial::Rule(rule) => format!(
+            "Denied by the ertangle deny rule `{rule}` in policy.toml. Do not work around it; if the task needs this, tell the user, who can change the rule."
+        ),
+    }
+}
+
+/// Explains a refusal to people reading the session.
+fn denial_for_people(denial: &Denial) -> String {
+    match denial {
+        Denial::Forbidden(risk) => tr!(
+            "已拒絕：內建規則禁止刪除系統或家目錄以及格式化磁碟 ({target})，無法放行",
+            target = risk.target
+        ),
+        Denial::Rule(rule) => tr!(
+            "已拒絕：符合 policy.toml 的 deny 規則「{rule}」，可修改該規則放行",
+            rule = rule
+        ),
+    }
+}
+
+/// Reads a rules file; `None` when there is none.
+fn read_rules(path: &Path) -> Option<Result<PolicyEngine, String>> {
+    let src = fs::read_to_string(path).ok()?;
+    Some(PolicyEngine::parse_toml(&src).map_err(|e| format!("{}: {e}", path.display())))
+}
+
 /// Loads the permission rules from `policy.toml` in the config directory. Repo rules are layered
 /// per session and never loaded here, where they would apply to every project.
-pub fn load_policy(config_dir: &Path) -> PolicyEngine {
-    fs::read_to_string(config_dir.join("policy.toml")).map_or_else(
-        |_| PolicyEngine::default(),
-        |src| PolicyEngine::parse_toml(&src),
-    )
+pub fn load_policy(config_dir: &Path) -> Result<PolicyEngine, String> {
+    read_rules(&config_dir.join("policy.toml")).unwrap_or_else(|| Ok(PolicyEngine::default()))
 }
 
 /// Repo-level `.ertangle/policy.toml`; returns empty rules if absent.
-pub(crate) fn load_local_policy(dir: &Path) -> PolicyEngine {
-    match fs::read_to_string(config::repo_local_file(dir, "policy.toml")) {
-        Ok(src) => PolicyEngine::parse_toml(&src),
-        Err(_) => PolicyEngine {
+pub fn load_local_policy(dir: &Path) -> Result<PolicyEngine, String> {
+    read_rules(&config::repo_local_file(dir, "policy.toml")).unwrap_or_else(|| {
+        Ok(PolicyEngine {
             allow: vec![],
             deny: vec![],
-        },
-    }
+        })
+    })
 }
 
 /// Where the session's commands run, to tell its own files from everything else.
@@ -55,34 +105,126 @@ fn risk_context(session: Option<&Session>) -> RiskContext {
 }
 
 /// Turns what the rules say into a decision; `None` means a person has to answer.
-pub(crate) fn decide(verdict: &Verdict, session_policy: PermissionPolicy) -> Option<Decision> {
-    match (verdict, session_policy) {
-        (Verdict::Deny, _) => Some(Decision::Deny),
-        (_, PermissionPolicy::Bypass) => Some(Decision::AllowAlways),
-        (Verdict::Allow, _) | (Verdict::Pass, PermissionPolicy::Auto) => Some(Decision::Allow),
-        (Verdict::Confirm, _) | (Verdict::Pass, PermissionPolicy::Ask) => None,
-    }
+pub(crate) fn decide(verdict: Verdict, session_policy: PermissionPolicy) -> Option<Ruling> {
+    let decision = match (verdict, session_policy) {
+        (Verdict::Deny(denial), _) => {
+            return Some(Ruling {
+                decision: Decision::Deny,
+                denial: Some(denial),
+            })
+        }
+        (_, PermissionPolicy::Bypass) => Decision::AllowAlways,
+        (Verdict::Allow, _) | (Verdict::Pass, PermissionPolicy::Auto) => Decision::Allow,
+        (Verdict::Confirm, _) | (Verdict::Pass, PermissionPolicy::Ask) => return None,
+    };
+    Some(Ruling {
+        decision,
+        denial: None,
+    })
 }
 
 impl Shared {
+    /// The global rules as they are in the file now, so that edits apply without a restart. A
+    /// broken file leaves the last good rules in place.
+    fn global_policy(&self) -> PolicyEngine {
+        let (dir, current) = {
+            let inner = lock(&self.inner);
+            (inner.policy_dir.clone(), inner.policy.clone())
+        };
+        let Some(dir) = dir else {
+            return current;
+        };
+        match load_policy(&dir) {
+            Ok(policy) => {
+                lock(&self.inner).policy = policy.clone();
+                policy
+            }
+            Err(e) => {
+                tracing::warn!("{}", tr!("無法讀取權限規則，沿用先前的規則：{e}", e = e));
+                current
+            }
+        }
+    }
+
     /// Settles a request by the rules, earlier approvals and the session policy; `None` means
     /// ask a person.
-    pub(crate) fn auto_decision(&self, sid: &SessionId, p: &PermissionRequest) -> Option<Decision> {
-        let (session, policy, granted) = {
+    pub(crate) fn auto_decision(&self, sid: &SessionId, p: &PermissionRequest) -> Option<Ruling> {
+        let mut policy = self.global_policy();
+        let (session, granted) = {
             let inner = lock(&self.inner);
             let granted: HashSet<String> = inner.grants.get(sid).cloned().unwrap_or_default();
-            let session = inner.state.sessions.get(sid).cloned();
-            (session, inner.policy.clone(), granted)
+            (inner.state.sessions.get(sid).cloned(), granted)
         };
-        let policy = match &session {
-            Some(s) => policy.merged_with(&load_local_policy(Path::new(
-                s.repo_root.as_deref().unwrap_or(&s.cwd),
-            ))),
-            None => policy,
-        };
+        if let Some(s) = &session {
+            match load_local_policy(Path::new(s.repo_root.as_deref().unwrap_or(&s.cwd))) {
+                Ok(local) => policy = policy.merged_with(&local),
+                Err(e) => tracing::warn!("{}", tr!("略過專案的權限規則：{e}", e = e)),
+            }
+        }
         let ctx = risk_context(session.as_ref());
         let verdict = policy.review(&p.title, &p.detail, &ctx, &granted);
-        decide(&verdict, session.map(|s| s.permission).unwrap_or_default())
+        decide(verdict, session.map(|s| s.permission).unwrap_or_default())
+    }
+
+    /// Emits that a rule settled the request.
+    pub(crate) fn emit_ruling(self: &Arc<Self>, sid: &SessionId, req: &str, ruling: &Ruling) {
+        self.emit(Event::PermissionResolved {
+            session: sid.clone(),
+            req: req.to_string(),
+            decision: ruling.decision,
+            reason: ruling.denial.as_ref().map(denial_for_people),
+        });
+    }
+
+    /// Puts a request to the user, and tells the parent session if it stays unanswered.
+    pub(crate) fn request_approval(self: &Arc<Self>, request: PermissionRequest) {
+        let req = request.req.clone();
+        self.emit(Event::PermissionRequested { request });
+        let weak = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            std::thread::sleep(WAITING_NOTICE_DELAY);
+            if let Some(shared) = weak.upgrade() {
+                shared.report_waiting_approval(&req);
+            }
+        });
+    }
+
+    /// Tells the parent of a session that its request still waits for the user.
+    pub(crate) fn report_waiting_approval(self: &Arc<Self>, req: &str) {
+        let (request, session, expires) = {
+            let inner = lock(&self.inner);
+            let Some(request) = inner.state.pending_permissions.get(req).cloned() else {
+                return;
+            };
+            let Some(session) = inner.state.sessions.get(&request.session).cloned() else {
+                return;
+            };
+            (request, session, inner.approval_waiters.contains_key(req))
+        };
+        let Some(parent) = session.parent else {
+            return;
+        };
+        let what = redact_secrets(&format!("{}: {}", request.title, request.detail));
+        let mut quoted: String = what.chars().take(WAITING_NOTICE_DETAIL).collect();
+        if quoted.len() < what.len() {
+            quoted.push('…');
+        }
+        let then = if expires {
+            "; denied automatically after 5 minutes"
+        } else {
+            ""
+        };
+        // The parent may be gone; the request stays visible to the user either way.
+        let _ = self.deliver_message(
+            Some(session.id.clone()),
+            Target::Direct(parent),
+            MsgKind::Chat,
+            format!(
+                "APPROVAL_WAITING {} {} has waited 2 minutes for the user to approve {quoted}{then}. Only the user can answer it: tell them, and do not have it done another way",
+                session.id, session.label
+            ),
+            None,
+        );
     }
 
     /// Remembers a request approved with "always" until its session ends.

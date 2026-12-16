@@ -19,8 +19,8 @@ pub use contract::{CheckSnapshot, SessionCheckpoint, TaskContract};
 /// Package version with short git commit hash when available.
 pub const VERSION_WITH_HASH: &str = env!("ERTANGLE_VERSION_WITH_HASH");
 
-pub use policy::{grant_keys, PolicyEngine, Verdict};
-pub use risk::RiskContext;
+pub use policy::{grant_keys, Denial, PolicyEngine, Verdict};
+pub use risk::{Risk, RiskContext, RiskKind};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -1366,6 +1366,9 @@ pub enum Event {
         session: SessionId,
         req: String,
         decision: Decision,
+        /// Why a rule refused it, for people; absent when a person answered.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
     QuestionRequested {
         question: UserQuestion,
@@ -2227,8 +2230,16 @@ impl State {
                     s.status = SessionStatus::WaitingApproval;
                 }
             }
-            Event::PermissionResolved { session, req, .. } => {
+            Event::PermissionResolved {
+                session,
+                req,
+                reason,
+                ..
+            } => {
                 self.pending_permissions.remove(req);
+                if let Some(reason) = reason {
+                    self.push_transcript_line(session, format!("⛔ {reason}"));
+                }
                 self.resume_if_no_pending_prompts(session);
             }
             Event::QuestionRequested { question } => {
@@ -3919,6 +3930,7 @@ pub(crate) mod tests {
                 session: "s1".into(),
                 req: "r1".into(),
                 decision: Decision::Allow,
+                reason: None,
             },
         ));
         assert!(st.pending_permissions.is_empty());

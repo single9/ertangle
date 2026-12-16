@@ -835,6 +835,9 @@ pub enum Frame {
     /// Approval decision reply (for MCP `ertangle_approve` or client).
     PermissionDecision {
         decision: Decision,
+        /// What to tell the agent about a denial.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
     /// Interactive question answer (for MCP `ertangle_question` or a client).
     QuestionAnswer {
