@@ -961,7 +961,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
     if desc_area.height >= 2 {
         let desc = crate::settings::ITEMS
             .get(s.cursor)
-            .map(|item| item.description())
+            .map(|item| item.description(s))
             .unwrap_or_default();
         let desc_chunks = Layout::default()
             .direction(Direction::Vertical)

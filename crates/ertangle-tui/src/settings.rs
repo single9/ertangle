@@ -349,15 +349,15 @@ impl Item {
         Some(match self {
             Item::DefaultAgent => tr!("新 session 預設值"),
             Item::WorkerOrder1 => {
-                tr!("Worker 啟動順序 (agent 建立子 session 時依序挑第一個已安裝的)")
+                tr!("Worker 啟動順序")
             }
             Item::TargetAgent => tr!("各 agent 的預設值"),
-            Item::SpawnWorktree => tr!("agent 自行建立 session 的防呆"),
+            Item::SpawnWorktree => tr!("子 session"),
             Item::MergeStrategy => tr!("Git 與 worktree"),
             Item::ReviewMode => tr!("自動程式碼審查"),
             Item::CollabInstructions => tr!("協作說明"),
             Item::AutoCompact => tr!("上下文"),
-            Item::LimitWorkerTokens => tr!("用量上限 (達到時停止 session)"),
+            Item::LimitWorkerTokens => tr!("用量上限"),
             Item::WebCompanion => tr!("Web 版"),
             Item::ListenAddr => tr!("遠端連線"),
             Item::XHostPairedHosts => tr!("跨主機"),
@@ -389,14 +389,14 @@ impl Item {
             Item::WorkerOrder2 => tr!("第 2 順位"),
             Item::WorkerOrder3 => tr!("第 3 順位"),
             Item::WorkerOrder4 => tr!("第 4 順位"),
-            Item::TargetAgent => tr!("下面兩項設定的對象 agent"),
+            Item::TargetAgent => tr!("設定對象"),
             Item::Model => tr!("{agent} 的預設 model", agent = s.agent),
             Item::Effort => tr!("{agent} 的預設 effort", agent = s.agent),
-            Item::SpawnWorktree => tr!("agent 自己建立的 session 用獨立 worktree"),
-            Item::SpawnConfirm => tr!("agent 建立高消耗 session 時"),
-            Item::SpawnMaxEffort => tr!("agent 建立 session 免確認的 effort 上限"),
-            Item::AutoResume => tr!("daemon 重啟時自動接續執行中的 session"),
-            Item::SharedCargoTarget => tr!("worktree 共用 cargo target (編譯排隊、不重複)"),
+            Item::SpawnWorktree => tr!("使用獨立 worktree"),
+            Item::SpawnConfirm => tr!("高消耗時的確認"),
+            Item::SpawnMaxEffort => tr!("免確認的 effort 上限"),
+            Item::AutoResume => tr!("daemon 重啟後自動接續"),
+            Item::SharedCargoTarget => tr!("共用 cargo target"),
             Item::MergeStrategy => tr!("worktree 合併策略"),
             Item::ReviewMode => tr!("自動審查觸發時機"),
             Item::ReviewSpawnIfMissing => tr!("沒有 Reviewer 時自動建立"),
@@ -410,32 +410,32 @@ impl Item {
             Item::ReviewPreferDifferentAgent => tr!("優先避開與 worker 相同的 agent"),
             Item::ReviewSuggestMinLines => tr!("建議審查行數門檻"),
             Item::ReviewSuggestPaths => tr!("建議審查路徑條件"),
-            Item::CollabInstructions => tr!("把協作說明注入每個 agent"),
-            Item::CollabDelegation => tr!("Coordinator 主動分派 worker 策略"),
-            Item::InjectSkill => tr!("把 ertangle-ade skill 注入協作說明"),
-            Item::TokenHints => tr!("把省 token 提示注入協作說明"),
+            Item::CollabInstructions => tr!("注入協作說明"),
+            Item::CollabDelegation => tr!("分派 worker 策略"),
+            Item::InjectSkill => tr!("附上 ertangle-ade skill"),
+            Item::TokenHints => tr!("附上省 token 提示"),
             Item::AutoCompact => tr!("上下文快滿時自動 compact"),
-            Item::AutoCompactMidTurn => tr!("長回合中途 checkpoint 後 compact"),
-            Item::AutoCompactThreshold => tr!("自動 compact 的觸發門檻 (上下文用量 %)"),
-            Item::AutoCompactMaxTokens => tr!("自動 compact 的絕對 token 上限"),
+            Item::AutoCompactMidTurn => tr!("長回合中途 compact"),
+            Item::AutoCompactThreshold => tr!("自動 compact 門檻"),
+            Item::AutoCompactMaxTokens => tr!("自動 compact token 上限"),
             Item::LimitWorkerTokens => tr!("每個 worker 的 token 上限"),
             Item::LimitSessionUsd => tr!("每個 session 的成本上限 (美元)"),
-            Item::LimitTreeUsd => tr!("含子 agent 的總成本上限 (美元)"),
+            Item::LimitTreeUsd => tr!("含子 agent 的成本上限 (美元)"),
             Item::LimitWarnPercent => tr!("接近上限時提醒的門檻"),
             Item::LimitMaxChildren => tr!("同時執行的子 agent 數"),
-            Item::WebCompanion => tr!("Web 版支援 (Web UI)"),
-            Item::WebPort => tr!("Web 版連接埠 (Web Port)"),
-            Item::ListenAddr => tr!("遠端監聽位址 (Remote Listen)"),
+            Item::WebCompanion => tr!("監聽位址"),
+            Item::WebPort => tr!("連接埠"),
+            Item::ListenAddr => tr!("監聽位址"),
             Item::ListenAllowPublic => tr!("允許公開位址"),
             Item::XHostPairedHosts => tr!("已配對主機與裝置"),
-            Item::KeepAwake => tr!("daemon 執行期間防止系統休眠"),
-            Item::SandboxMode => tr!("外層沙箱模式 (OS Sandbox)"),
-            Item::SandboxNetwork => tr!("沙箱內允許網路存取"),
+            Item::KeepAwake => tr!("防止系統休眠"),
+            Item::SandboxMode => tr!("沙箱模式"),
+            Item::SandboxNetwork => tr!("允許網路存取"),
             Item::PolicyBuiltin => tr!("內建保護"),
-            Item::PolicyDeny => tr!("一律拒絕 (deny)"),
-            Item::PolicyAllow => tr!("自動允許 (allow)"),
+            Item::PolicyDeny => tr!("拒絕 (deny)"),
+            Item::PolicyAllow => tr!("允許 (allow)"),
             Item::Language => tr!("介面語言"),
-            Item::Theme => tr!("主題 (Theme)"),
+            Item::Theme => tr!("主題"),
         }
     }
 
@@ -578,9 +578,9 @@ impl Item {
             ],
             Item::DefaultPermission => vec![
                 pair("", &tr!("未設定 (auto)")),
-                pair("ask", &tr!("ask：每個動作都問")),
-                pair("auto", &tr!("auto：自動核准一般動作")),
-                pair("bypass", &tr!("bypass：完全不問")),
+                pair("ask", "ask"),
+                pair("auto", "auto"),
+                pair("bypass", "bypass"),
             ],
             Item::CollabDelegation => vec![
                 pair("", &tr!("未設定 (balanced)")),
@@ -591,13 +591,13 @@ impl Item {
             Item::TargetAgent => installed_agents().into_iter().map(|a| pair(a, a)).collect(),
             Item::Model => model_choices_for(s, &s.agent),
             Item::ReviewerAgent => {
-                let mut v = vec![pair("", &tr!("未設定 (沿用 worker 設定)"))];
+                let mut v = vec![pair("", &tr!("沿用 worker"))];
                 v.extend(installed_agents().into_iter().map(|a| pair(a, a)));
                 v
             }
             Item::ReviewerModel => match s.reviewer_agent() {
                 Some(a) => model_choices_for(s, &a),
-                None => vec![pair("", &tr!("沿用 worker 設定 (請先指定 Reviewer agent)"))],
+                None => vec![pair("", &tr!("沿用 worker"))],
             },
             Item::Effort => {
                 let mut v = vec![pair("", &tr!("未設定"))];
@@ -621,19 +621,16 @@ impl Item {
                 vec![pair("on", &tr!("開")), pair("off", &tr!("關"))]
             }
             Item::SandboxMode => vec![
-                pair("off", &tr!("關閉 (off)")),
-                pair(
-                    "workspace_write",
-                    &tr!("僅允許寫入 worktree (workspace_write)"),
-                ),
-                pair("read_only", &tr!("唯讀 (read_only)")),
+                pair("off", &tr!("關閉")),
+                pair("workspace_write", "workspace_write"),
+                pair("read_only", "read_only"),
             ],
             Item::AutoCompactThreshold => ["50", "60", "70", "80", "90"]
                 .iter()
                 .map(|p| pair(p, &format!("{p}%")))
                 .collect(),
             Item::AutoCompactMaxTokens => vec![
-                pair("", &tr!("預設 (0，僅依百分比)")),
+                pair("", &tr!("預設 (停用)")),
                 pair("100000", "100,000"),
                 pair("120000", "120,000"),
                 pair("150000", "150,000"),
@@ -641,7 +638,7 @@ impl Item {
                 pair("300000", "300,000"),
                 pair("400000", "400,000"),
                 pair("500000", "500,000"),
-                pair("0", &tr!("停用 (0，僅依百分比)")),
+                pair("0", &tr!("停用 (0)")),
             ],
             Item::LimitWorkerTokens => {
                 // What applies without a value of its own: `[limits] session_tokens` or the built-in one.
@@ -678,9 +675,9 @@ impl Item {
                 v
             }
             Item::SpawnConfirm => vec![
-                pair("costly", &tr!("超出範圍才問使用者")),
-                pair("always", &tr!("每次都問使用者")),
-                pair("never", &tr!("不問 (effort 調降、model 拒絕)")),
+                pair("costly", &tr!("超出上限才問")),
+                pair("always", &tr!("每次都問")),
+                pair("never", &tr!("不問")),
             ],
             Item::SpawnMaxEffort => ertangle_adapter::EFFORT_LEVELS
                 .iter()
@@ -726,28 +723,16 @@ impl Item {
                 let port = s.cfg.web.resolved_port();
                 vec![
                     pair("", &tr!("關閉")),
-                    pair("tailscale", &tr!("Tailscale (自動 IP:{port})", port = port)),
-                    pair(
-                        &format!("127.0.0.1:{port}"),
-                        &tr!("本機 (127.0.0.1:{port})", port = port),
-                    ),
-                    pair(
-                        &format!("0.0.0.0:{port}"),
-                        &tr!("全網 (0.0.0.0:{port})", port = port),
-                    ),
+                    pair("tailscale", "Tailscale"),
+                    pair(&format!("127.0.0.1:{port}"), &tr!("本機 (127.0.0.1)")),
+                    pair(&format!("0.0.0.0:{port}"), &tr!("全網 (0.0.0.0)")),
                 ]
             }
             Item::ListenAddr => vec![
-                pair("", &tr!("關閉 (僅本機 socket)")),
-                pair("tailscale", &tr!("Tailscale (自動 IP:7420)")),
-                pair(
-                    "127.0.0.1:7420",
-                    &tr!("本機 (127.0.0.1:7420，搭配 SSH 轉發)"),
-                ),
-                pair(
-                    "0.0.0.0:7420",
-                    &tr!("全網 (0.0.0.0:7420，需開啟「允許公開位址」)"),
-                ),
+                pair("", &tr!("關閉")),
+                pair("tailscale", "Tailscale"),
+                pair("127.0.0.1:7420", &tr!("本機 (127.0.0.1)")),
+                pair("0.0.0.0:7420", &tr!("全網 (0.0.0.0)")),
             ],
             Item::WebPort => vec![
                 pair("", &tr!("預設 (7421)")),
@@ -758,7 +743,7 @@ impl Item {
                 pair("9090", "9090"),
             ],
             Item::Language => {
-                let mut v = vec![pair("", &tr!("自動 (依 LANG 環境變數)"))];
+                let mut v = vec![pair("", &tr!("自動"))];
                 v.extend(
                     ertangle_core::i18n::LANGUAGES
                         .iter()
@@ -802,22 +787,25 @@ impl Item {
     }
 
     /// Short explanation shown in the description area below the settings panel.
-    pub(crate) fn description(self) -> String {
+    pub(crate) fn description(self, s: &Settings) -> String {
+        if let Some(error) = self.is_rules().then(|| self.rules_error(s)).flatten() {
+            return tr!("規則檔格式錯誤，其中的修改尚未生效：{error}", error = error);
+        }
         match self {
             Item::DefaultAgent => tr!("新建立 session 時預設使用的 agent CLI (未設定時依環境偵測)。"),
             Item::DefaultRole => tr!("人工直接開啟新 session 的預設角色 (coordinator / worker / reviewer)。"),
-            Item::DefaultPermission => tr!("工具執行權限：ask 每次詢問、auto 自動核准一般操作、bypass 全免問。"),
+            Item::DefaultPermission => tr!("ask：每次都問；auto：自動核准，高風險操作仍會問；bypass：完全不問。"),
             Item::WorkerOrder1 | Item::WorkerOrder2 | Item::WorkerOrder3 | Item::WorkerOrder4 => {
                 tr!("Coordinator 呼叫 ertangle_spawn 未指定 agent 時，依此順序挑第一個已安裝且額度充足的 agent。")
             }
             Item::TargetAgent => tr!("切換下方兩列「預設 model / effort」所設定的目標 agent。"),
-            Item::Model => tr!("該 agent 未指定模型時的預設 model；Enter 可搜尋即時清單。"),
+            Item::Model => tr!("新 session 未指定 model 時使用；未設定時由 agent 自己決定。按 Enter 可搜尋清單。"),
             Item::Effort => tr!("該 agent 的預設推理深度 (僅 claude / codex 等支援 effort 的 agent 生效)。"),
             Item::SpawnWorktree => tr!("開啟時，agent 透過 ertangle_spawn 建立的子 session 會自動取得獨立 git worktree。"),
-            Item::SpawnConfirm => tr!("當子 session 使用高階模型或超過 effort 上限時的確認策略。"),
+            Item::SpawnConfirm => tr!("agent 要用高階 model 或超過 effort 上限建立子 session 時是否問你。不問時，過高的 effort 會調降，不允許的 model 會被拒絕。"),
             Item::SpawnMaxEffort => tr!("超過此 effort 等級的 spawn 請求會依上方策略要求確認。"),
             Item::AutoResume => tr!("daemon 重啟或斷線重連後，自動接續先前執行中的 session。"),
-            Item::SharedCargoTarget => tr!("多個 worktree 共用同一個 CARGO_TARGET_DIR，省空間並避免重複編譯。"),
+            Item::SharedCargoTarget => tr!("多個 worktree 共用同一個 CARGO_TARGET_DIR，省空間並避免重複編譯；同時編譯時會排隊。"),
             Item::MergeStrategy => tr!("Coordinator 執行 ertangle_merge 時預設使用的 git 合併策略 (merge / squash / rebase)。"),
             Item::ReviewMode => tr!(
                 "off：僅手動；on_review：任務轉為 review 時審查；on_task_done：有 diff 的任務須審查通過才算 done；on_turn_with_diff：回合結束且有新變更時給建議。"
@@ -826,7 +814,7 @@ impl Item {
             Item::ReviewGateMerge => tr!("啟用自動審查時，自動合併佇列只合併已核准的 worker 分支。"),
             Item::ReviewMaxRounds => tr!("審查要求修改的最多輪數 (1–5)，超過後任務標為 blocked 並往上回報。"),
             Item::ReviewerAgent => tr!("指定自動審查與 Reviewer 使用的 agent；未設定或額度已滿時沿用 worker 設定。"),
-            Item::ReviewerModel => tr!("指定 Reviewer 使用的 model (須先指定 Reviewer agent)；未設定時沿用該 agent 的預設 model。"),
+            Item::ReviewerModel => tr!("指定 Reviewer 使用的 model。須先指定 Reviewer agent，否則沿用 worker 的設定。"),
             Item::ReviewPreferDifferentAgent => tr!("自動審查時優先挑選與寫碼 worker 不同的 agent 進行異質審查；無其他可用 agent 時才退回同家。"),
             Item::ReviewSuggestMinLines => tr!("當 worker 的 diff 新增與刪除行數合計達到此門檻時，於 TASK_DONE 附帶建議審查提示 (0 或未設定為停用)。"),
             Item::ReviewSuggestPaths => tr!("以逗號分隔的 repo 相對路徑 glob (例如 crates/ertangle-daemon/**)，符合時於 TASK_DONE 附帶建議審查提示。"),
@@ -840,7 +828,7 @@ impl Item {
             Item::AutoCompactMidTurn => tr!(
                 "單一回合中上下文就超過門檻時，請 Claude session 先 commit 並結束回合，閒置後自動 compact 再接續任務 (ACP agent 已有原生 compact，不受影響)。"
             ),
-            Item::AutoCompactThreshold => tr!("觸發自動 compact 的上下文使用率百分比 (預設 85%)。"),
+            Item::AutoCompactThreshold => tr!("觸發自動 compact 的上下文使用率百分比 (預設 80%)。"),
             Item::AutoCompactMaxTokens => tr!(
                 "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比；開啟選單可直接輸入數字)。"
             ),
@@ -855,21 +843,21 @@ impl Item {
                 "用量達到上限的這個百分比時在 session 留下提醒，並請執行中的 worker 先 commit；立即生效。"
             ),
             Item::LimitMaxChildren => tr!("每個 session 最多同時執行幾個直接子 agent，超過時拒絕再建立。"),
-            Item::WebCompanion => tr!("啟用或切換 Web UI 監聽位址 (localhost / tailscale / 0.0.0.0)，可立即套用。"),
+            Item::WebCompanion => tr!("Web UI 的監聽位址；Tailscale 會自動使用本機的 Tailscale IP。立即套用。"),
             Item::WebPort => tr!("Web UI HTTP/WebSocket 服務監聽的連接埠 (預設 7421)。"),
-            Item::ListenAddr => tr!("daemon 開放遠端 TCP 連線的位址 (預設連接埠 7420，需 token)。重新啟動 daemon 後生效。"),
+            Item::ListenAddr => tr!("daemon 接受遠端連線的位址 (連接埠 7420，需 token)；關閉時只能從本機使用。「本機」可搭配 SSH 轉發，「全網」須開啟「允許公開位址」。重新啟動 daemon 後生效。"),
             Item::XHostPairedHosts => tr!("按 Enter 開啟 :hosts 面板，管理已配對的主機與 Web / 手機裝置。"),
             Item::ListenAllowPublic => tr!("允許綁定非 loopback、非 Tailscale 的位址。連線以 Noise 加密，但連接埠會暴露在該網路上，建議只用於私有網路。"),
             Item::KeepAwake => tr!("有執行中 session 時防止系統進入休眠，確保長任務不中斷。"),
             Item::SandboxMode => tr!(
-                "統一以 OS 沙箱 (Linux bwrap / macOS sandbox-exec) 包裝所有 agent，遮蔽 ~/.ssh 等敏感目錄；僅限全域設定，本機狀態：{status}。",
+                "統一以 OS 沙箱 (Linux bwrap / macOS sandbox-exec) 包裝所有 agent，遮蔽 ~/.ssh 等敏感目錄。workspace_write 只能寫入 worktree，read_only 完全唯讀。本機狀態：{status}。",
                 status = sandbox_host_status()
             ),
             Item::SandboxNetwork => tr!("控制外層沙箱內是否允許連網 (預設開啟，雲端模型 API 需要網路；關閉會停用網路存取)。"),
-            Item::PolicyBuiltin => tr!("ertangle 內建的高風險操作保護；按 Enter 查看。bypass 會跳過詢問。"),
+            Item::PolicyBuiltin => tr!("內建的高風險操作保護，無法修改。「禁止」直接拒絕，「詢問」在 auto 也會問你，bypass 則不問。按 Enter 查看。"),
             Item::PolicyDeny => tr!("指令或路徑含有這些文字就拒絕。編輯全域或專案的 policy.toml 修改，存檔後立即生效；按 Enter 查看清單。"),
             Item::PolicyAllow => tr!("符合的工具或指令不再詢問，只採用全域 policy.toml；存檔後立即生效，按 Enter 查看清單。"),
-            Item::Language => tr!("切換 TUI 顯示語言 (繁體中文 / English / 自動偵測)，變更立即生效。"),
+            Item::Language => tr!("TUI 的顯示語言；自動時依 LANG 環境變數決定。立即生效。"),
             Item::Theme => tr!(
                 "切換 TUI 主題 (全域限定)；上下瀏覽即時預覽，Enter 儲存，Esc 還原。"
             ),
@@ -1061,17 +1049,12 @@ impl Item {
         if status.web_devices.is_empty() {
             return tr!("(無)");
         }
-        let devices: Vec<String> = status
-            .web_devices
-            .iter()
-            .map(|d| tr!("{device} (Web)", device = d))
-            .collect();
-        format!("{}: {}", devices.len(), devices.join(", "))
+        tr!("{n} 台", n = status.web_devices.len())
     }
 }
 
 fn model_choices_for(s: &Settings, agent_name: &str) -> Vec<(String, String)> {
-    let mut v = vec![(String::new(), tr!("未設定 (agent 自己的預設)"))];
+    let mut v = vec![(String::new(), tr!("agent 預設"))];
     if let Some(k) = AgentKind::parse(agent_name) {
         v.extend(
             crate::menu::model_choices(&k)
@@ -1229,43 +1212,51 @@ impl Item {
     /// The rules of this row, for reading.
     fn rules(self, s: &Settings) -> Vec<(String, String)> {
         let same = |rule: &String| (rule.clone(), rule.clone());
-        let broken = |e: &String| (e.clone(), tr!("無法讀取：{e}", e = e));
-        let mut out = match (self, &s.policy) {
-            (Item::PolicyBuiltin, _) => {
-                return [
-                    tr!("禁止：刪除根目錄、家目錄或系統目錄"),
-                    tr!("禁止：格式化磁碟"),
-                    tr!("先詢問：強制 push"),
-                    tr!("先詢問：存取 SSH 金鑰"),
-                    tr!("先詢問：刪除專案與暫存目錄以外的目錄"),
-                ]
-                .iter()
-                .map(same)
-                .collect()
-            }
-            (_, Err(e)) => vec![broken(e)],
-            (Item::PolicyDeny, Ok(p)) => p.deny.iter().map(same).collect(),
-            (_, Ok(p)) => p.allow.iter().map(same).collect(),
-        };
-        if self == Item::PolicyDeny {
-            match &s.local_policy {
-                Ok(p) => out.extend(
-                    p.deny
-                        .iter()
-                        .map(|rule| (rule.clone(), tr!("{rule} (專案)", rule = rule))),
-                ),
-                Err(e) => out.push(broken(e)),
-            }
+        if self == Item::PolicyBuiltin {
+            return [
+                tr!("禁止 · 刪除系統或家目錄"),
+                tr!("禁止 · 格式化磁碟"),
+                tr!("詢問 · 強制 push"),
+                tr!("詢問 · 存取 SSH 金鑰"),
+                tr!("詢問 · 刪除專案外的目錄"),
+            ]
+            .iter()
+            .map(same)
+            .collect();
         }
-        out
+        let global = s.policy.as_ref().ok();
+        if self == Item::PolicyAllow {
+            return global.map_or_else(Vec::new, |p| p.allow.iter().map(same).collect());
+        }
+        let global = global.into_iter().flat_map(|p| p.deny.iter().map(same));
+        let local = s.local_policy.as_ref().ok().into_iter().flat_map(|p| {
+            p.deny
+                .iter()
+                .map(|rule| (rule.clone(), tr!("{rule} (專案)", rule = rule)))
+        });
+        global.chain(local).collect()
+    }
+
+    /// Why the rules of this row cannot be read.
+    fn rules_error(self, s: &Settings) -> Option<String> {
+        let local = (self == Item::PolicyDeny).then_some(&s.local_policy);
+        let mut sources = [Some(&s.policy), local].into_iter().flatten();
+        if self == Item::PolicyBuiltin {
+            return None;
+        }
+        let error = sources.find_map(|p| p.as_ref().err())?;
+        // The lines after the first quote the file.
+        error.lines().next().map(str::to_string)
     }
 
     fn rules_summary(self, s: &Settings) -> String {
-        let rules: Vec<String> = self.rules(s).into_iter().map(|(_, label)| label).collect();
-        if rules.is_empty() {
-            return tr!("(無)");
+        if self.rules_error(s).is_some() {
+            return tr!("無法讀取");
         }
-        format!("{}: {}", rules.len(), rules.join(", "))
+        match self.rules(s).len() {
+            0 => tr!("無"),
+            n => tr!("{n} 條", n = n),
+        }
     }
 }
 
@@ -2461,19 +2452,46 @@ mod tests {
         assert_eq!(loaded_after.auto_compact.max_tokens, Some(250_000));
     }
 
+    /// Explanations belong in the description, not in labels and options.
+    #[test]
+    fn labels_and_options_stay_short() {
+        use unicode_width::UnicodeWidthStr;
+        let s = settings_with(None);
+        for item in ITEMS {
+            let label = item.label(&s);
+            assert!(label.width() <= 32, "{label}");
+            // Model and theme names are not ours to shorten.
+            if matches!(item, Item::Model | Item::ReviewerModel | Item::Theme) {
+                continue;
+            }
+            for (_, option) in item.choices(&s) {
+                assert!(option.width() <= 28, "{label}: {option}");
+                assert!(!option.contains(['：', '，', '；']), "{label}: {option}");
+            }
+        }
+    }
+
     #[test]
     fn rules_are_listed_with_their_origin_and_errors() {
         let mut s = settings_with(None);
-        assert_eq!(Item::PolicyDeny.current(&s), "(無)");
-        assert!(Item::PolicyAllow.current(&s).contains("git status"));
+        assert_eq!(Item::PolicyDeny.display(&s), "無");
+        assert_eq!(Item::PolicyAllow.display(&s), "6 條");
         assert_eq!(Item::PolicyBuiltin.choices(&s).len(), 5);
 
         s.policy = PolicyEngine::parse_toml("deny = [\"npm publish\"]");
         s.local_policy = PolicyEngine::parse_toml("deny = [\"curl\"]");
-        assert_eq!(Item::PolicyDeny.display(&s), "2: npm publish, curl (專案)");
+        assert_eq!(Item::PolicyDeny.display(&s), "2 條");
+        let listed: Vec<String> = Item::PolicyDeny
+            .rules(&s)
+            .into_iter()
+            .map(|r| r.1)
+            .collect();
+        assert_eq!(listed, ["npm publish", "curl (專案)"]);
 
-        s.policy = Err("line 3".into());
-        assert!(Item::PolicyAllow.display(&s).contains("line 3"));
+        s.policy = Err("line 3\n | quoted".into());
+        assert_eq!(Item::PolicyAllow.display(&s), "無法讀取");
+        let why = Item::PolicyAllow.description(&s);
+        assert!(why.ends_with("line 3"), "{why}");
         for item in [Item::PolicyBuiltin, Item::PolicyDeny, Item::PolicyAllow] {
             assert!(!item.is_project_overridable());
             assert_eq!(item.tab(), 3);
@@ -2492,7 +2510,7 @@ mod tests {
     #[test]
     fn cross_host_header_reflects_daemon_status() {
         let s = xhost_settings();
-        assert_eq!(Item::XHostPairedHosts.current(&s), "1: iPhone (Web)");
+        assert_eq!(Item::XHostPairedHosts.current(&s), "1 台");
         assert!(Item::XHostPairedHosts.choices(&s).is_empty());
         assert_eq!(Item::XHostPairedHosts.tab(), 3);
         assert!(!Item::XHostPairedHosts.is_project_overridable());

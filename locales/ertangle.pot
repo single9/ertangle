@@ -985,7 +985,7 @@ msgstr ""
 msgid "本機公鑰：{v}"
 msgstr ""
 
-#: src/cmd/hosts.rs src/cmd/hosts.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: src/cmd/hosts.rs src/cmd/hosts.rs crates/ertangle-tui/src/settings.rs
 msgid "(無)"
 msgstr ""
 
@@ -3197,7 +3197,7 @@ msgstr ""
 msgid "跨主機配對 ({host})"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "關閉"
 msgstr ""
 
@@ -6488,7 +6488,7 @@ msgid "新 session 預設值"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "Worker 啟動順序 (agent 建立子 session 時依序挑第一個已安裝的)"
+msgid "Worker 啟動順序"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6496,7 +6496,7 @@ msgid "各 agent 的預設值"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "agent 自行建立 session 的防呆"
+msgid "子 session"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6516,7 +6516,7 @@ msgid "上下文"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "用量上限 (達到時停止 session)"
+msgid "用量上限"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6572,7 +6572,7 @@ msgid "第 4 順位"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "下面兩項設定的對象 agent"
+msgid "設定對象"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6584,23 +6584,23 @@ msgid "{agent} 的預設 effort"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "agent 自己建立的 session 用獨立 worktree"
+msgid "使用獨立 worktree"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "agent 建立高消耗 session 時"
+msgid "高消耗時的確認"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "agent 建立 session 免確認的 effort 上限"
+msgid "免確認的 effort 上限"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "daemon 重啟時自動接續執行中的 session"
+msgid "daemon 重啟後自動接續"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "worktree 共用 cargo target (編譯排隊、不重複)"
+msgid "共用 cargo target"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6648,19 +6648,19 @@ msgid "建議審查路徑條件"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "把協作說明注入每個 agent"
+msgid "注入協作說明"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "Coordinator 主動分派 worker 策略"
+msgid "分派 worker 策略"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "把 ertangle-ade skill 注入協作說明"
+msgid "附上 ertangle-ade skill"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "把省 token 提示注入協作說明"
+msgid "附上省 token 提示"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6668,15 +6668,15 @@ msgid "上下文快滿時自動 compact"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "長回合中途 checkpoint 後 compact"
+msgid "長回合中途 compact"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "自動 compact 的觸發門檻 (上下文用量 %)"
+msgid "自動 compact 門檻"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "自動 compact 的絕對 token 上限"
+msgid "自動 compact token 上限"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6688,7 +6688,7 @@ msgid "每個 session 的成本上限 (美元)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "含子 agent 的總成本上限 (美元)"
+msgid "含子 agent 的成本上限 (美元)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6699,16 +6699,12 @@ msgstr ""
 msgid "同時執行的子 agent 數"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs
-msgid "Web 版支援 (Web UI)"
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+msgid "監聽位址"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "Web 版連接埠 (Web Port)"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "遠端監聽位址 (Remote Listen)"
+msgid "連接埠"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6720,15 +6716,15 @@ msgid "已配對主機與裝置"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "daemon 執行期間防止系統休眠"
+msgid "防止系統休眠"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "外層沙箱模式 (OS Sandbox)"
+msgid "沙箱模式"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "沙箱內允許網路存取"
+msgid "允許網路存取"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6736,11 +6732,11 @@ msgid "內建保護"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "一律拒絕 (deny)"
+msgid "拒絕 (deny)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "自動允許 (allow)"
+msgid "允許 (allow)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6748,7 +6744,7 @@ msgid "介面語言"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "主題 (Theme)"
+msgid "主題"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
@@ -6764,27 +6760,11 @@ msgid "未設定 (auto)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "ask：每個動作都問"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "auto：自動核准一般動作"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "bypass：完全不問"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
 msgid "未設定 (balanced)"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs
-msgid "未設定 (沿用 worker 設定)"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "沿用 worker 設定 (請先指定 Reviewer agent)"
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+msgid "沿用 worker"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6796,23 +6776,11 @@ msgid "關"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "關閉 (off)"
+msgid "預設 (停用)"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs
-msgid "僅允許寫入 worktree (workspace_write)"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "唯讀 (read_only)"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "預設 (0，僅依百分比)"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "停用 (0，僅依百分比)"
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+msgid "停用 (0)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
@@ -6824,15 +6792,15 @@ msgid "預設 ({value})"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "超出範圍才問使用者"
+msgid "超出上限才問"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "每次都問使用者"
+msgid "每次都問"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "不問 (effort 調降、model 拒絕)"
+msgid "不問"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6840,39 +6808,15 @@ msgid "未設定 (停用)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "停用 (0)"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
 msgid "停用 ([])"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs
-msgid "Tailscale (自動 IP:{port})"
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+msgid "本機 (127.0.0.1)"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs
-msgid "本機 (127.0.0.1:{port})"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "全網 (0.0.0.0:{port})"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "關閉 (僅本機 socket)"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "Tailscale (自動 IP:7420)"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "本機 (127.0.0.1:7420，搭配 SSH 轉發)"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "全網 (0.0.0.0:7420，需開啟「允許公開位址」)"
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+msgid "全網 (0.0.0.0)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6880,7 +6824,11 @@ msgid "預設 (7421)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "自動 (依 LANG 環境變數)"
+msgid "自動"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "規則檔格式錯誤，其中的修改尚未生效：{error}"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6892,7 +6840,7 @@ msgid "人工直接開啟新 session 的預設角色 (coordinator / worker / rev
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "工具執行權限：ask 每次詢問、auto 自動核准一般操作、bypass 全免問。"
+msgid "ask：每次都問；auto：自動核准，高風險操作仍會問；bypass：完全不問。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6904,7 +6852,7 @@ msgid "切換下方兩列「預設 model / effort」所設定的目標 agent。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "該 agent 未指定模型時的預設 model；Enter 可搜尋即時清單。"
+msgid "新 session 未指定 model 時使用；未設定時由 agent 自己決定。按 Enter 可搜尋清單。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6916,7 +6864,7 @@ msgid "開啟時，agent 透過 ertangle_spawn 建立的子 session 會自動取
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "當子 session 使用高階模型或超過 effort 上限時的確認策略。"
+msgid "agent 要用高階 model 或超過 effort 上限建立子 session 時是否問你。不問時，過高的 effort 會調降，不允許的 model 會被拒絕。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6928,7 +6876,7 @@ msgid "daemon 重啟或斷線重連後，自動接續先前執行中的 session�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "多個 worktree 共用同一個 CARGO_TARGET_DIR，省空間並避免重複編譯。"
+msgid "多個 worktree 共用同一個 CARGO_TARGET_DIR，省空間並避免重複編譯；同時編譯時會排隊。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6956,7 +6904,7 @@ msgid "指定自動審查與 Reviewer 使用的 agent；未設定或額度已滿
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "指定 Reviewer 使用的 model (須先指定 Reviewer agent)；未設定時沿用該 agent 的預設 model。"
+msgid "指定 Reviewer 使用的 model。須先指定 Reviewer agent，否則沿用 worker 的設定。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6996,7 +6944,7 @@ msgid "單一回合中上下文就超過門檻時，請 Claude session 先 commi
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "觸發自動 compact 的上下文使用率百分比 (預設 85%)。"
+msgid "觸發自動 compact 的上下文使用率百分比 (預設 80%)。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7024,7 +6972,7 @@ msgid "每個 session 最多同時執行幾個直接子 agent，超過時拒絕�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "啟用或切換 Web UI 監聽位址 (localhost / tailscale / 0.0.0.0)，可立即套用。"
+msgid "Web UI 的監聽位址；Tailscale 會自動使用本機的 Tailscale IP。立即套用。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7032,7 +6980,7 @@ msgid "Web UI HTTP/WebSocket 服務監聽的連接埠 (預設 7421)。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "daemon 開放遠端 TCP 連線的位址 (預設連接埠 7420，需 token)。重新啟動 daemon 後生效。"
+msgid "daemon 接受遠端連線的位址 (連接埠 7420，需 token)；關閉時只能從本機使用。「本機」可搭配 SSH 轉發，「全網」須開啟「允許公開位址」。重新啟動 daemon 後生效。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7048,7 +6996,7 @@ msgid "有執行中 session 時防止系統進入休眠，確保長任務不中�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "統一以 OS 沙箱 (Linux bwrap / macOS sandbox-exec) 包裝所有 agent，遮蔽 ~/.ssh 等敏感目錄；僅限全域設定，本機狀態：{status}。"
+msgid "統一以 OS 沙箱 (Linux bwrap / macOS sandbox-exec) 包裝所有 agent，遮蔽 ~/.ssh 等敏感目錄。workspace_write 只能寫入 worktree，read_only 完全唯讀。本機狀態：{status}。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7056,7 +7004,7 @@ msgid "控制外層沙箱內是否允許連網 (預設開啟，雲端模型 API 
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "ertangle 內建的高風險操作保護；按 Enter 查看。bypass 會跳過詢問。"
+msgid "內建的高風險操作保護，無法修改。「禁止」直接拒絕，「詢問」在 auto 也會問你，bypass 則不問。按 Enter 查看。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7068,7 +7016,7 @@ msgid "符合的工具或指令不再詢問，只採用全域 policy.toml；存�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "切換 TUI 顯示語言 (繁體中文 / English / 自動偵測)，變更立即生效。"
+msgid "TUI 的顯示語言；自動時依 LANG 環境變數決定。立即生效。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7076,11 +7024,11 @@ msgid "切換 TUI 主題 (全域限定)；上下瀏覽即時預覽，Enter 儲�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "{device} (Web)"
+msgid "{n} 台"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "未設定 (agent 自己的預設)"
+msgid "agent 預設"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7108,31 +7056,39 @@ msgid "此設定僅限全域 config.toml (請按 s 切換回全域)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "無法讀取：{e}"
+msgid "禁止 · 刪除系統或家目錄"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "禁止：刪除根目錄、家目錄或系統目錄"
+msgid "禁止 · 格式化磁碟"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "禁止：格式化磁碟"
+msgid "詢問 · 強制 push"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "先詢問：強制 push"
+msgid "詢問 · 存取 SSH 金鑰"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "先詢問：存取 SSH 金鑰"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "先詢問：刪除專案與暫存目錄以外的目錄"
+msgid "詢問 · 刪除專案外的目錄"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "{rule} (專案)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "無法讀取"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "無"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "{n} 條"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
