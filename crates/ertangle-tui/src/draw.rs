@@ -836,6 +836,8 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
             let raw_val = item.display(s);
             let value = if is_project && !overridable && !item.is_rules() {
                 tr!("{val} (全域限定)", val = raw_val)
+            } else if item == crate::settings::Item::PolicyBuiltin {
+                raw_val
             } else if item.is_toggle() {
                 format!("[{raw_val}]")
             } else {

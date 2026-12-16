@@ -4518,7 +4518,7 @@ msgid "本機位址"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "全網位址"
+msgid "所有網路介面"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -6747,7 +6747,7 @@ msgstr ""
 msgid "主題"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "未設定"
 msgstr ""
 
@@ -6816,7 +6816,7 @@ msgid "本機 (127.0.0.1)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
-msgid "全網 (0.0.0.0)"
+msgid "所有網路介面 (0.0.0.0)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -6980,7 +6980,7 @@ msgid "Web UI HTTP/WebSocket 服務監聽的連接埠 (預設 7421)。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "daemon 接受遠端連線的位址 (連接埠 7420，需 token)；關閉時只能從本機使用。「本機」可搭配 SSH 轉發，「全網」須開啟「允許公開位址」。重新啟動 daemon 後生效。"
+msgid "daemon 接受遠端連線的位址 (連接埠 7420，需 token)；關閉時只能從本機使用。「本機」可搭配 SSH 轉發，「所有網路介面」須開啟「允許公開位址」。重新啟動 daemon 後生效。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7004,7 +7004,7 @@ msgid "控制外層沙箱內是否允許連網 (預設開啟，雲端模型 API 
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "內建的高風險操作保護，無法修改。「禁止」直接拒絕，「詢問」在 auto 也會問你，bypass 則不問。按 Enter 查看。"
+msgid "禁止：刪除系統或家目錄、格式化磁碟。先詢問 (auto 也會問)：強制 push、存取 SSH 金鑰、刪除專案外的目錄。內建規則無法修改；bypass 不詢問。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7056,26 +7056,6 @@ msgid "此設定僅限全域 config.toml (請按 s 切換回全域)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "禁止 · 刪除系統或家目錄"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "禁止 · 格式化磁碟"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "詢問 · 強制 push"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "詢問 · 存取 SSH 金鑰"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "詢問 · 刪除專案外的目錄"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
 msgid "{rule} (專案)"
 msgstr ""
 
@@ -7084,11 +7064,11 @@ msgid "無法讀取"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "無"
+msgid "固定啟用"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "{n} 條"
+msgid "{first} 等 {n} 項"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

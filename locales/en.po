@@ -4565,8 +4565,8 @@ msgid "本機位址"
 msgstr "Local address"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "全網位址"
-msgstr "Public address"
+msgid "所有網路介面"
+msgstr "All interfaces"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "預設連接埠"
@@ -6864,8 +6864,8 @@ msgid "本機 (127.0.0.1)"
 msgstr "Local (127.0.0.1)"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "全網 (0.0.0.0)"
-msgstr "Public (0.0.0.0)"
+msgid "所有網路介面 (0.0.0.0)"
+msgstr "All interfaces (0.0.0.0)"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "預設 (7421)"
@@ -7028,8 +7028,8 @@ msgid "Web UI HTTP/WebSocket 服務監聽的連接埠 (預設 7421)。"
 msgstr "Port for the Web UI HTTP/WebSocket server (default 7421)."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "daemon 接受遠端連線的位址 (連接埠 7420，需 token)；關閉時只能從本機使用。「本機」可搭配 SSH 轉發，「全網」須開啟「允許公開位址」。重新啟動 daemon 後生效。"
-msgstr "Where the daemon accepts remote connections (port 7420, token required); when off, it is reachable from this machine only. Local works with SSH forwarding; Public needs \"Allow public addresses\". Takes effect after a daemon restart."
+msgid "daemon 接受遠端連線的位址 (連接埠 7420，需 token)；關閉時只能從本機使用。「本機」可搭配 SSH 轉發，「所有網路介面」須開啟「允許公開位址」。重新啟動 daemon 後生效。"
+msgstr "Where the daemon accepts remote connections (port 7420, token required); when off, it is reachable from this machine only. Local works with SSH forwarding; All interfaces needs \"Allow public addresses\". Takes effect after a daemon restart."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "按 Enter 開啟 :hosts 面板，管理已配對的主機與 Web / 手機裝置。"
@@ -7052,8 +7052,8 @@ msgid "控制外層沙箱內是否允許連網 (預設開啟，雲端模型 API 
 msgstr "Control network access inside the outer sandbox (on by default for cloud model APIs; off disables network access)."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "內建的高風險操作保護，無法修改。「禁止」直接拒絕，「詢問」在 auto 也會問你，bypass 則不問。按 Enter 查看。"
-msgstr "Built-in protection against risky operations, not editable. Forbidden ones are denied; the others ask you even in auto, but not in bypass. Press Enter to view."
+msgid "禁止：刪除系統或家目錄、格式化磁碟。先詢問 (auto 也會問)：強制 push、存取 SSH 金鑰、刪除專案外的目錄。內建規則無法修改；bypass 不詢問。"
+msgstr "Forbidden: deleting system or home directories, formatting a disk. Asks first (in auto too): force pushes, accessing SSH keys, deleting directories outside the project. Built in and not editable; bypass does not ask."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "指令或路徑含有這些文字就拒絕。編輯全域或專案的 policy.toml 修改，存檔後立即生效；按 Enter 查看清單。"
@@ -7104,26 +7104,6 @@ msgid "此設定僅限全域 config.toml (請按 s 切換回全域)"
 msgstr "Global config.toml only (press s to switch to global)"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "禁止 · 刪除系統或家目錄"
-msgstr "Forbidden · delete system or home directories"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "禁止 · 格式化磁碟"
-msgstr "Forbidden · format a disk"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "詢問 · 強制 push"
-msgstr "Ask · force push"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "詢問 · 存取 SSH 金鑰"
-msgstr "Ask · access SSH keys"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "詢問 · 刪除專案外的目錄"
-msgstr "Ask · delete directories outside the project"
-
-#: crates/ertangle-tui/src/settings.rs
 msgid "{rule} (專案)"
 msgstr "{rule} (project)"
 
@@ -7132,12 +7112,12 @@ msgid "無法讀取"
 msgstr "Unreadable"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "無"
-msgstr "none"
+msgid "固定啟用"
+msgstr "Always on"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "{n} 條"
-msgstr "{n} rules"
+msgid "{first} 等 {n} 項"
+msgstr "{first} and others ({n} in total)"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已關閉遠端監聽並儲存至 {path} (重啟 daemon 後生效)"
@@ -7374,6 +7354,39 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "內建的高風險操作保護，無法修改。「禁止」直接拒絕，「詢問」在 auto 也會問你，bypass 則不問。按 Enter 查看。"
+#~ msgstr "Built-in protection against risky operations, not editable. Forbidden ones are denied; the others ask you even in auto, but not in bypass. Press Enter to view."
+
+#~ msgid "禁止 · 刪除系統或家目錄"
+#~ msgstr "Forbidden · delete system or home directories"
+
+#~ msgid "禁止 · 格式化磁碟"
+#~ msgstr "Forbidden · format a disk"
+
+#~ msgid "詢問 · 強制 push"
+#~ msgstr "Ask · force push"
+
+#~ msgid "詢問 · 存取 SSH 金鑰"
+#~ msgstr "Ask · access SSH keys"
+
+#~ msgid "詢問 · 刪除專案外的目錄"
+#~ msgstr "Ask · delete directories outside the project"
+
+#~ msgid "全網位址"
+#~ msgstr "Public address"
+
+#~ msgid "全網 (0.0.0.0)"
+#~ msgstr "Public (0.0.0.0)"
+
+#~ msgid "daemon 接受遠端連線的位址 (連接埠 7420，需 token)；關閉時只能從本機使用。「本機」可搭配 SSH 轉發，「全網」須開啟「允許公開位址」。重新啟動 daemon 後生效。"
+#~ msgstr "Where the daemon accepts remote connections (port 7420, token required); when off, it is reachable from this machine only. Local works with SSH forwarding; Public needs \"Allow public addresses\". Takes effect after a daemon restart."
+
+#~ msgid "無"
+#~ msgstr "none"
+
+#~ msgid "{n} 條"
+#~ msgstr "{n} rules"
 
 #~ msgid "Worker 啟動順序 (agent 建立子 session 時依序挑第一個已安裝的)"
 #~ msgstr "Worker launch order (first installed agent is used when an agent spawns a sub-session)"

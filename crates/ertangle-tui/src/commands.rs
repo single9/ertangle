@@ -2222,7 +2222,7 @@ pub(crate) fn arg_candidates(app: &App, input: &str) -> Option<(String, Vec<(Str
                     ("off", tr!("關閉")),
                     ("tailscale", tr!("Tailscale 自動偵測")),
                     ("127.0.0.1:7421", tr!("本機位址")),
-                    ("0.0.0.0:7421", tr!("全網位址")),
+                    ("0.0.0.0:7421", tr!("所有網路介面")),
                 ]
                 .into_iter()
                 .map(|(a, d)| (a.to_string(), d))

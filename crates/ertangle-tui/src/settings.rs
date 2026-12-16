@@ -725,14 +725,14 @@ impl Item {
                     pair("", &tr!("關閉")),
                     pair("tailscale", "Tailscale"),
                     pair(&format!("127.0.0.1:{port}"), &tr!("本機 (127.0.0.1)")),
-                    pair(&format!("0.0.0.0:{port}"), &tr!("全網 (0.0.0.0)")),
+                    pair(&format!("0.0.0.0:{port}"), &tr!("所有網路介面 (0.0.0.0)")),
                 ]
             }
             Item::ListenAddr => vec![
                 pair("", &tr!("關閉")),
                 pair("tailscale", "Tailscale"),
                 pair("127.0.0.1:7420", &tr!("本機 (127.0.0.1)")),
-                pair("0.0.0.0:7420", &tr!("全網 (0.0.0.0)")),
+                pair("0.0.0.0:7420", &tr!("所有網路介面 (0.0.0.0)")),
             ],
             Item::WebPort => vec![
                 pair("", &tr!("預設 (7421)")),
@@ -845,7 +845,7 @@ impl Item {
             Item::LimitMaxChildren => tr!("每個 session 最多同時執行幾個直接子 agent，超過時拒絕再建立。"),
             Item::WebCompanion => tr!("Web UI 的監聽位址；Tailscale 會自動使用本機的 Tailscale IP。立即套用。"),
             Item::WebPort => tr!("Web UI HTTP/WebSocket 服務監聽的連接埠 (預設 7421)。"),
-            Item::ListenAddr => tr!("daemon 接受遠端連線的位址 (連接埠 7420，需 token)；關閉時只能從本機使用。「本機」可搭配 SSH 轉發，「全網」須開啟「允許公開位址」。重新啟動 daemon 後生效。"),
+            Item::ListenAddr => tr!("daemon 接受遠端連線的位址 (連接埠 7420，需 token)；關閉時只能從本機使用。「本機」可搭配 SSH 轉發，「所有網路介面」須開啟「允許公開位址」。重新啟動 daemon 後生效。"),
             Item::XHostPairedHosts => tr!("按 Enter 開啟 :hosts 面板，管理已配對的主機與 Web / 手機裝置。"),
             Item::ListenAllowPublic => tr!("允許綁定非 loopback、非 Tailscale 的位址。連線以 Noise 加密，但連接埠會暴露在該網路上，建議只用於私有網路。"),
             Item::KeepAwake => tr!("有執行中 session 時防止系統進入休眠，確保長任務不中斷。"),
@@ -854,7 +854,7 @@ impl Item {
                 status = sandbox_host_status()
             ),
             Item::SandboxNetwork => tr!("控制外層沙箱內是否允許連網 (預設開啟，雲端模型 API 需要網路；關閉會停用網路存取)。"),
-            Item::PolicyBuiltin => tr!("內建的高風險操作保護，無法修改。「禁止」直接拒絕，「詢問」在 auto 也會問你，bypass 則不問。按 Enter 查看。"),
+            Item::PolicyBuiltin => tr!("禁止：刪除系統或家目錄、格式化磁碟。先詢問 (auto 也會問)：強制 push、存取 SSH 金鑰、刪除專案外的目錄。內建規則無法修改；bypass 不詢問。"),
             Item::PolicyDeny => tr!("指令或路徑含有這些文字就拒絕。編輯全域或專案的 policy.toml 修改，存檔後立即生效；按 Enter 查看清單。"),
             Item::PolicyAllow => tr!("符合的工具或指令不再詢問，只採用全域 policy.toml；存檔後立即生效，按 Enter 查看清單。"),
             Item::Language => tr!("TUI 的顯示語言；自動時依 LANG 環境變數決定。立即生效。"),
@@ -1212,17 +1212,9 @@ impl Item {
     /// The rules of this row, for reading.
     fn rules(self, s: &Settings) -> Vec<(String, String)> {
         let same = |rule: &String| (rule.clone(), rule.clone());
+        // Fixed, so the description spells it out instead of a list.
         if self == Item::PolicyBuiltin {
-            return [
-                tr!("禁止 · 刪除系統或家目錄"),
-                tr!("禁止 · 格式化磁碟"),
-                tr!("詢問 · 強制 push"),
-                tr!("詢問 · 存取 SSH 金鑰"),
-                tr!("詢問 · 刪除專案外的目錄"),
-            ]
-            .iter()
-            .map(same)
-            .collect();
+            return Vec::new();
         }
         let global = s.policy.as_ref().ok();
         if self == Item::PolicyAllow {
@@ -1253,9 +1245,14 @@ impl Item {
         if self.rules_error(s).is_some() {
             return tr!("無法讀取");
         }
-        match self.rules(s).len() {
-            0 => tr!("無"),
-            n => tr!("{n} 條", n = n),
+        if self == Item::PolicyBuiltin {
+            return tr!("固定啟用");
+        }
+        let rules = self.rules(s);
+        match rules.as_slice() {
+            [] => tr!("未設定"),
+            [(_, only)] => only.clone(),
+            [(_, first), ..] => tr!("{first} 等 {n} 項", first = first, n = rules.len()),
         }
     }
 }
@@ -1933,6 +1930,8 @@ pub(crate) fn handle_key(app: &mut App, writer: Option<&mut HostRouter>, key: Ke
             if item == Some(Item::XHostPairedHosts) {
                 app.settings = None;
                 crate::host_panel::open(app);
+            } else if item == Some(Item::PolicyBuiltin) {
+                // Nothing to pick; the description says it all.
             } else if toggle {
                 cycle(app, writer, 1)
             } else if item == Some(Item::Theme) {
@@ -2474,13 +2473,15 @@ mod tests {
     #[test]
     fn rules_are_listed_with_their_origin_and_errors() {
         let mut s = settings_with(None);
-        assert_eq!(Item::PolicyDeny.display(&s), "無");
-        assert_eq!(Item::PolicyAllow.display(&s), "6 條");
-        assert_eq!(Item::PolicyBuiltin.choices(&s).len(), 5);
+        assert_eq!(Item::PolicyDeny.display(&s), "未設定");
+        assert_eq!(Item::PolicyBuiltin.display(&s), "固定啟用");
+        assert_eq!(Item::PolicyAllow.display(&s), "Read 等 6 項");
+        assert!(Item::PolicyBuiltin.choices(&s).is_empty());
+        assert!(Item::PolicyBuiltin.description(&s).contains("強制 push"));
 
         s.policy = PolicyEngine::parse_toml("deny = [\"npm publish\"]");
         s.local_policy = PolicyEngine::parse_toml("deny = [\"curl\"]");
-        assert_eq!(Item::PolicyDeny.display(&s), "2 條");
+        assert_eq!(Item::PolicyDeny.display(&s), "npm publish 等 2 項");
         let listed: Vec<String> = Item::PolicyDeny
             .rules(&s)
             .into_iter()
