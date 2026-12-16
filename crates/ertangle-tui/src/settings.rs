@@ -4,7 +4,9 @@
 //! Each change is written immediately to global `config.toml` (applies only to newly spawned sessions).
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ertangle_core::{human_tokens, AgentKind, PermissionPolicy, PolicyEngine, Role};
+use ertangle_core::{
+    human_tokens, AgentKind, PermissionPolicy, PolicyEngine, RiskAction, RiskKind, Role,
+};
 use ertangle_daemon::config::{Config, ReviewMode, DEFAULT_BUDGET_WARN_PERCENT};
 use ertangle_protocol::{Request, XHostStatus};
 use tr::tr;
@@ -60,14 +62,16 @@ pub(crate) enum Item {
     KeepAwake,
     SandboxMode,
     SandboxNetwork,
-    PolicyBuiltin,
+    RiskForcePush,
+    RiskSshKey,
+    RiskDelete,
     PolicyDeny,
     PolicyAllow,
     Language,
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 51] = [
+pub(crate) const ITEMS: [Item; 53] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -114,7 +118,9 @@ pub(crate) const ITEMS: [Item; 51] = [
     Item::KeepAwake,
     Item::SandboxMode,
     Item::SandboxNetwork,
-    Item::PolicyBuiltin,
+    Item::RiskForcePush,
+    Item::RiskSshKey,
+    Item::RiskDelete,
     Item::PolicyDeny,
     Item::PolicyAllow,
     Item::Language,
@@ -335,7 +341,9 @@ impl Item {
             | Item::KeepAwake
             | Item::SandboxMode
             | Item::SandboxNetwork
-            | Item::PolicyBuiltin
+            | Item::RiskForcePush
+            | Item::RiskSshKey
+            | Item::RiskDelete
             | Item::PolicyDeny
             | Item::PolicyAllow
             | Item::Language
@@ -363,7 +371,7 @@ impl Item {
             Item::XHostPairedHosts => tr!("跨主機"),
             Item::KeepAwake => tr!("電源"),
             Item::SandboxMode => tr!("外層沙箱 (OS Sandbox)"),
-            Item::PolicyBuiltin => tr!("核准規則 (policy.toml)"),
+            Item::RiskForcePush => tr!("核准規則 (policy.toml)"),
             Item::Language => tr!("介面"),
             _ => return None,
         })
@@ -431,7 +439,9 @@ impl Item {
             Item::KeepAwake => tr!("防止系統休眠"),
             Item::SandboxMode => tr!("沙箱模式"),
             Item::SandboxNetwork => tr!("允許網路存取"),
-            Item::PolicyBuiltin => tr!("內建保護"),
+            Item::RiskForcePush => tr!("強制 push"),
+            Item::RiskSshKey => tr!("存取 SSH 金鑰"),
+            Item::RiskDelete => tr!("刪除專案外的目錄"),
             Item::PolicyDeny => tr!("拒絕 (deny)"),
             Item::PolicyAllow => tr!("允許 (allow)"),
             Item::Language => tr!("介面語言"),
@@ -542,7 +552,8 @@ impl Item {
             Item::KeepAwake => on_off(c.power.keep_awake()),
             Item::SandboxMode => c.sandbox.mode().id().to_string(),
             Item::SandboxNetwork => on_off(c.sandbox.allow_network()),
-            Item::PolicyBuiltin | Item::PolicyDeny | Item::PolicyAllow => self.rules_summary(s),
+            Item::RiskForcePush | Item::RiskSshKey | Item::RiskDelete => self.risk_current(s),
+            Item::PolicyDeny | Item::PolicyAllow => self.rules_summary(s),
             Item::Language => c.tui.language.clone().unwrap_or_default(),
             Item::Theme => c
                 .tui
@@ -557,8 +568,18 @@ impl Item {
         let pair = |v: &str, l: &str| (v.to_string(), l.to_string());
         let mut out = match self {
             Item::XHostPairedHosts => return Vec::new(),
-            // Listed for reading only.
-            Item::PolicyBuiltin | Item::PolicyDeny | Item::PolicyAllow => return self.rules(s),
+            Item::PolicyDeny | Item::PolicyAllow => return self.rules(s),
+            Item::RiskForcePush | Item::RiskSshKey | Item::RiskDelete => {
+                // Nothing can be changed until the file is readable again.
+                if self.rules_error(s).is_some() {
+                    return Vec::new();
+                }
+                vec![
+                    pair(RiskAction::Ask.id(), &tr!("先詢問")),
+                    pair(RiskAction::Allow.id(), &tr!("允許")),
+                    pair(RiskAction::Deny.id(), &tr!("拒絕")),
+                ]
+            }
             Item::WorkerOrder1 | Item::WorkerOrder2 | Item::WorkerOrder3 | Item::WorkerOrder4 => {
                 // List only installed agents; any stored uninstalled value is still preserved by the out-of-list logic below.
                 let mut v = vec![pair("", &tr!("未設定"))];
@@ -788,7 +809,7 @@ impl Item {
 
     /// Short explanation shown in the description area below the settings panel.
     pub(crate) fn description(self, s: &Settings) -> String {
-        if let Some(error) = self.is_rules().then(|| self.rules_error(s)).flatten() {
+        if let Some(error) = self.is_policy().then(|| self.rules_error(s)).flatten() {
             return tr!("規則檔格式錯誤，其中的修改尚未生效：{error}", error = error);
         }
         match self {
@@ -854,9 +875,11 @@ impl Item {
                 status = sandbox_host_status()
             ),
             Item::SandboxNetwork => tr!("控制外層沙箱內是否允許連網 (預設開啟，雲端模型 API 需要網路；關閉會停用網路存取)。"),
-            Item::PolicyBuiltin => tr!("禁止：刪除系統或家目錄、格式化磁碟。先詢問 (auto 也會問)：強制 push、存取 SSH 金鑰、刪除專案外的目錄。內建規則無法修改；bypass 不詢問。"),
-            Item::PolicyDeny => tr!("指令或路徑含有這些文字就拒絕。編輯全域或專案的 policy.toml 修改，存檔後立即生效；按 Enter 查看清單。"),
-            Item::PolicyAllow => tr!("符合的工具或指令不再詢問，只採用全域 policy.toml；存檔後立即生效，按 Enter 查看清單。"),
+            Item::RiskForcePush => tr!("強制 push 會覆寫遠端分支。先詢問：auto 也會問你；允許：依權限模式處理。bypass 不詢問。"),
+            Item::RiskSshKey => tr!("讀寫 SSH 金鑰檔；用 ssh 連線不受影響。先詢問：auto 也會問你；允許：依權限模式處理。bypass 不詢問。"),
+            Item::RiskDelete => tr!("刪除專案與暫存目錄以外的目錄。先詢問：auto 也會問你；允許：依權限模式處理。刪除系統或家目錄、格式化磁碟永遠禁止，無法調整。"),
+            Item::PolicyDeny => tr!("指令或路徑含有這些文字就拒絕。按 Enter 開啟清單：輸入文字後按 Enter 新增，按 Del 刪除。"),
+            Item::PolicyAllow => tr!("符合的工具名稱或指令開頭不再詢問。按 Enter 開啟清單：輸入文字後按 Enter 新增，按 Del 刪除。"),
             Item::Language => tr!("TUI 的顯示語言；自動時依 LANG 環境變數決定。立即生效。"),
             Item::Theme => tr!(
                 "切換 TUI 主題 (全域限定)；上下瀏覽即時預覽，Enter 儲存，Esc 還原。"
@@ -904,7 +927,9 @@ impl Item {
                 | Item::XHostPairedHosts
                 | Item::SandboxMode
                 | Item::SandboxNetwork
-                | Item::PolicyBuiltin
+                | Item::RiskForcePush
+                | Item::RiskSshKey
+                | Item::RiskDelete
                 | Item::PolicyDeny
                 | Item::PolicyAllow
                 | Item::Language
@@ -968,7 +993,9 @@ impl Item {
             | Item::KeepAwake
             | Item::SandboxMode
             | Item::SandboxNetwork
-            | Item::PolicyBuiltin
+            | Item::RiskForcePush
+            | Item::RiskSshKey
+            | Item::RiskDelete
             | Item::PolicyDeny
             | Item::PolicyAllow
             | Item::Language
@@ -1025,7 +1052,9 @@ impl Item {
             | Item::WebPort
             | Item::ListenAddr
             | Item::KeepAwake
-            | Item::PolicyBuiltin
+            | Item::RiskForcePush
+            | Item::RiskSshKey
+            | Item::RiskDelete
             | Item::PolicyDeny
             | Item::PolicyAllow
             | Item::XHostPairedHosts => {
@@ -1201,21 +1230,35 @@ fn theme_locked(app: &mut App) -> bool {
 
 /// Cycle the current row to the next (`dir = 1`) or previous (`-1`) value and write to config.
 impl Item {
-    /// Rows listing the approval rules, which are edited in `policy.toml`.
-    pub(crate) fn is_rules(self) -> bool {
-        matches!(
-            self,
-            Item::PolicyBuiltin | Item::PolicyDeny | Item::PolicyAllow
-        )
+    /// Rows backed by `policy.toml` instead of `config.toml`.
+    fn is_policy(self) -> bool {
+        self.is_rule_list() || self.risk_kind().is_some()
     }
 
-    /// The rules of this row, for reading.
+    /// Rows holding a list of rules, edited entry by entry.
+    pub(crate) fn is_rule_list(self) -> bool {
+        matches!(self, Item::PolicyDeny | Item::PolicyAllow)
+    }
+
+    fn risk_kind(self) -> Option<RiskKind> {
+        match self {
+            Item::RiskForcePush => Some(RiskKind::ForcePush),
+            Item::RiskSshKey => Some(RiskKind::SshKey),
+            Item::RiskDelete => Some(RiskKind::Delete),
+            _ => None,
+        }
+    }
+
+    fn risk_current(self, s: &Settings) -> String {
+        match (self.risk_kind(), &s.policy) {
+            (Some(kind), Ok(p)) => p.risks.action(kind).id().to_string(),
+            _ => tr!("無法讀取"),
+        }
+    }
+
+    /// The rules of this row, with those of the project marked.
     fn rules(self, s: &Settings) -> Vec<(String, String)> {
         let same = |rule: &String| (rule.clone(), rule.clone());
-        // Fixed, so the description spells it out instead of a list.
-        if self == Item::PolicyBuiltin {
-            return Vec::new();
-        }
         let global = s.policy.as_ref().ok();
         if self == Item::PolicyAllow {
             return global.map_or_else(Vec::new, |p| p.allow.iter().map(same).collect());
@@ -1233,9 +1276,6 @@ impl Item {
     fn rules_error(self, s: &Settings) -> Option<String> {
         let local = (self == Item::PolicyDeny).then_some(&s.local_policy);
         let mut sources = [Some(&s.policy), local].into_iter().flatten();
-        if self == Item::PolicyBuiltin {
-            return None;
-        }
         let error = sources.find_map(|p| p.as_ref().err())?;
         // The lines after the first quote the file.
         error.lines().next().map(str::to_string)
@@ -1245,15 +1285,78 @@ impl Item {
         if self.rules_error(s).is_some() {
             return tr!("無法讀取");
         }
-        if self == Item::PolicyBuiltin {
-            return tr!("固定啟用");
-        }
         let rules = self.rules(s);
         match rules.as_slice() {
             [] => tr!("未設定"),
             [(_, only)] => only.clone(),
             [(_, first), ..] => tr!("{first} 等 {n} 項", first = first, n = rules.len()),
         }
+    }
+}
+
+/// A change to `policy.toml`.
+enum PolicyEdit<'a> {
+    Risk(RiskKind, &'a str),
+    Add(Item, &'a str),
+    Remove(Item, &'a str),
+}
+
+/// Applies an edit to the global `policy.toml` and returns the status line.
+fn edit_policy(s: &mut Settings, edit: &PolicyEdit) -> String {
+    use ertangle_daemon::config::TomlValue;
+
+    let path = s.policy_path();
+    // Read again: the file may have been edited since the panel opened, and a broken one must
+    // not be overwritten.
+    s.reload_policy();
+    let policy = match &s.policy {
+        Ok(policy) => policy,
+        Err(e) => {
+            let first = e.lines().next().unwrap_or_default();
+            return tr!("規則檔格式錯誤，請先修正：{e}", e = first);
+        }
+    };
+    let list = |item: Item| match item {
+        Item::PolicyAllow => ("allow", policy.allow.clone()),
+        _ => ("deny", policy.deny.clone()),
+    };
+    let texts =
+        |rules: Vec<String>| TomlValue::Array(rules.into_iter().map(TomlValue::String).collect());
+    let (table, key, value): (&[&str], &str, TomlValue) = match *edit {
+        PolicyEdit::Risk(kind, action) => {
+            let key = match kind {
+                RiskKind::ForcePush => "force_push",
+                RiskKind::SshKey => "ssh_key",
+                RiskKind::Delete => "delete_outside",
+                RiskKind::Destroy => return String::new(),
+            };
+            (&["risks"], key, TomlValue::String(action.to_string()))
+        }
+        PolicyEdit::Add(item, rule) => {
+            let (key, mut rules) = list(item);
+            if rules.iter().any(|r| r == rule) {
+                return tr!("已經有這條規則：{rule}", rule = rule);
+            }
+            rules.push(rule.to_string());
+            (&[], key, texts(rules))
+        }
+        PolicyEdit::Remove(item, rule) => {
+            let (key, mut rules) = list(item);
+            let before = rules.len();
+            rules.retain(|r| r != rule);
+            if rules.len() == before {
+                return tr!("這是專案的規則，請編輯專案的 .ertangle/policy.toml");
+            }
+            (&[], key, texts(rules))
+        }
+    };
+    let saved = Config::set_toml(&path, table, key, Some(value));
+    s.reload_policy();
+    match (saved, edit) {
+        (Err(e), _) => tr!("寫入設定失敗：{e}", e = e),
+        (Ok(()), PolicyEdit::Risk(..)) => tr!("已儲存到 {path}", path = path.display()),
+        (Ok(()), PolicyEdit::Add(_, rule)) => tr!("已新增規則：{rule}", rule = rule),
+        (Ok(()), PolicyEdit::Remove(_, rule)) => tr!("已刪除規則：{rule}", rule = rule),
     }
 }
 
@@ -1266,7 +1369,7 @@ fn cycle(app: &mut App, writer: Option<&mut HostRouter>, dir: isize) {
             return;
         };
         let choices = item.choices(s);
-        if choices.is_empty() {
+        if choices.is_empty() || item.is_rule_list() {
             return;
         }
         let cur = item.current(s);
@@ -1383,11 +1486,14 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
     if item.is_xhost() {
         return;
     }
-    if item.is_rules() {
-        app.status = tr!(
-            "這裡只供查看；規則請編輯 {path}",
-            path = crate::paths::config_dir().join("policy.toml").display()
-        );
+    if item.is_policy() {
+        let edit = match item.risk_kind() {
+            Some(kind) => PolicyEdit::Risk(kind, &value),
+            None => PolicyEdit::Add(item, &value),
+        };
+        if let Some(s) = app.settings.as_mut() {
+            app.status = edit_policy(s, &edit);
+        }
         return;
     }
     if item == Item::Theme {
@@ -1622,9 +1728,12 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::MergeStrategy => (&["git"], "merge_strategy"),
         Item::ListenAllowPublic => (&["listen"], "allow_public"),
         Item::WebCompanion | Item::WebPort | Item::ListenAddr | Item::KeepAwake => return,
-        Item::XHostPairedHosts | Item::PolicyBuiltin | Item::PolicyDeny | Item::PolicyAllow => {
-            return
-        }
+        Item::XHostPairedHosts
+        | Item::RiskForcePush
+        | Item::RiskSshKey
+        | Item::RiskDelete
+        | Item::PolicyDeny
+        | Item::PolicyAllow => return,
         Item::SandboxMode => (&["sandbox"], "mode"),
         Item::SandboxNetwork => (&["sandbox"], "allow_network"),
         Item::Language => (&["tui"], "language"),
@@ -1706,6 +1815,16 @@ impl Settings {
         }
     }
 
+    fn policy_path(&self) -> std::path::PathBuf {
+        self.global_path.with_file_name("policy.toml")
+    }
+
+    fn reload_policy(&mut self) {
+        let dir = self.global_path.parent().map(std::path::Path::to_path_buf);
+        self.policy = ertangle_daemon::load_policy(&dir.unwrap_or_default());
+        self.local_policy = ertangle_daemon::load_local_policy(&self.project_root);
+    }
+
     pub(crate) fn reload_configs(&mut self) {
         self.local_cfg = Config::load_file(&project_config_path(&self.project_root));
         self.cfg = match &self.scope {
@@ -1743,7 +1862,7 @@ impl Settings {
                 (!digits.is_empty() && digits.parse::<u64>().is_ok()).then_some(digits)
             }
             Some(i) if i.is_limit() => i.parse_limit(raw_filter),
-            Some(Item::ReviewSuggestPaths) => {
+            Some(Item::ReviewSuggestPaths | Item::PolicyDeny | Item::PolicyAllow) => {
                 let trimmed = raw_filter.trim();
                 (!trimmed.is_empty()).then(|| trimmed.to_string())
             }
@@ -1759,7 +1878,11 @@ impl Settings {
                 let shown = item
                     .and_then(|i| i.limit_label(&exact))
                     .unwrap_or_else(|| exact.clone());
-                let label = tr!("自訂：{value}", value = shown);
+                let label = if item.is_some_and(Item::is_rule_list) {
+                    tr!("新增：{value}", value = shown)
+                } else {
+                    tr!("自訂：{value}", value = shown)
+                };
                 visible.insert(0, (exact, label));
             }
         }
@@ -1802,6 +1925,32 @@ fn handle_sub_key(app: &mut App, writer: Option<&mut HostRouter>, key: KeyEvent)
             KeyCode::Char(c) => {
                 sub.filter.push(c);
                 sub.cursor = 0;
+            }
+            KeyCode::Enter | KeyCode::Delete if item.is_rule_list() => {
+                let (cursor, adding) = (sub.cursor, !sub.filter.trim().is_empty());
+                let Some((rule, _)) = s.sub_visible().get(cursor).cloned() else {
+                    return;
+                };
+                app.status = if key.code == KeyCode::Delete {
+                    edit_policy(s, &PolicyEdit::Remove(item, &rule))
+                } else if adding {
+                    edit_policy(s, &PolicyEdit::Add(item, &rule))
+                } else {
+                    tr!("輸入文字可新增規則，按 Del 刪除選取的規則")
+                };
+                // Stays open to edit several; the rest of the list is shown again.
+                let rules = item.rules(s);
+                let cursor = if adding {
+                    // On the added rule, so that Del undoes it and not another one.
+                    rules.iter().position(|(r, _)| *r == rule).unwrap_or(0)
+                } else {
+                    cursor.min(rules.len().saturating_sub(1))
+                };
+                s.sub = Some(Sub {
+                    filter: String::new(),
+                    cursor,
+                });
+                return;
             }
             KeyCode::Enter => {
                 let cursor = sub.cursor;
@@ -1930,8 +2079,6 @@ pub(crate) fn handle_key(app: &mut App, writer: Option<&mut HostRouter>, key: Ke
             if item == Some(Item::XHostPairedHosts) {
                 app.settings = None;
                 crate::host_panel::open(app);
-            } else if item == Some(Item::PolicyBuiltin) {
-                // Nothing to pick; the description says it all.
             } else if toggle {
                 cycle(app, writer, 1)
             } else if item == Some(Item::Theme) {
@@ -2035,10 +2182,7 @@ mod tests {
             global_path: config_path(),
             xhost: None,
             policy: Ok(PolicyEngine::default()),
-            local_policy: Ok(PolicyEngine {
-                allow: vec![],
-                deny: vec![],
-            }),
+            local_policy: Ok(PolicyEngine::empty()),
         }
     }
 
@@ -2474,10 +2618,8 @@ mod tests {
     fn rules_are_listed_with_their_origin_and_errors() {
         let mut s = settings_with(None);
         assert_eq!(Item::PolicyDeny.display(&s), "未設定");
-        assert_eq!(Item::PolicyBuiltin.display(&s), "固定啟用");
+        assert_eq!(Item::RiskSshKey.display(&s), "先詢問");
         assert_eq!(Item::PolicyAllow.display(&s), "Read 等 6 項");
-        assert!(Item::PolicyBuiltin.choices(&s).is_empty());
-        assert!(Item::PolicyBuiltin.description(&s).contains("強制 push"));
 
         s.policy = PolicyEngine::parse_toml("deny = [\"npm publish\"]");
         s.local_policy = PolicyEngine::parse_toml("deny = [\"curl\"]");
@@ -2491,12 +2633,48 @@ mod tests {
 
         s.policy = Err("line 3\n | quoted".into());
         assert_eq!(Item::PolicyAllow.display(&s), "無法讀取");
+        assert_eq!(Item::RiskSshKey.display(&s), "無法讀取");
+        assert!(Item::RiskSshKey.choices(&s).is_empty());
         let why = Item::PolicyAllow.description(&s);
         assert!(why.ends_with("line 3"), "{why}");
-        for item in [Item::PolicyBuiltin, Item::PolicyDeny, Item::PolicyAllow] {
+        for item in [Item::RiskDelete, Item::PolicyDeny, Item::PolicyAllow] {
             assert!(!item.is_project_overridable());
             assert_eq!(item.tab(), 3);
         }
+    }
+
+    #[test]
+    fn rules_are_edited_in_the_global_policy_file() {
+        let dir = ertangle_test_support::temp_dir("ertangle-policy-edit");
+        let mut s = settings_with(None);
+        s.global_path = dir.join("config.toml");
+        s.project_root = dir.join("project");
+        let path = dir.join("policy.toml");
+        s.reload_policy();
+
+        edit_policy(&mut s, &PolicyEdit::Risk(RiskKind::ForcePush, "deny"));
+        assert_eq!(Item::RiskForcePush.display(&s), "拒絕");
+        assert_eq!(Item::RiskSshKey.display(&s), "先詢問");
+
+        // The default allow list is kept when a rule is added to it.
+        edit_policy(&mut s, &PolicyEdit::Add(Item::PolicyAllow, "cargo test"));
+        edit_policy(&mut s, &PolicyEdit::Add(Item::PolicyDeny, "curl"));
+        edit_policy(&mut s, &PolicyEdit::Add(Item::PolicyDeny, "curl"));
+        let saved = ertangle_daemon::load_policy(&dir).unwrap();
+        assert!(saved.allow.contains(&"git status".to_string()));
+        assert!(saved.allow.contains(&"cargo test".to_string()));
+        assert_eq!(saved.deny, ["curl"]);
+        assert_eq!(saved.risks.force_push, Some(RiskAction::Deny));
+
+        edit_policy(&mut s, &PolicyEdit::Remove(Item::PolicyDeny, "curl"));
+        assert_eq!(Item::PolicyDeny.display(&s), "未設定");
+        let status = edit_policy(&mut s, &PolicyEdit::Remove(Item::PolicyDeny, "other"));
+        assert!(status.contains("專案"), "{status}");
+
+        // A broken file is left alone.
+        std::fs::write(&path, "deny = [").unwrap();
+        edit_policy(&mut s, &PolicyEdit::Add(Item::PolicyDeny, "curl"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "deny = [");
     }
 
     fn xhost_settings() -> Settings {

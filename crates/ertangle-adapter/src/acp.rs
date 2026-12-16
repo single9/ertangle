@@ -807,6 +807,8 @@ impl Conn {
             session: self.session_id.clone(),
             title,
             detail,
+            risks: Vec::new(),
+            once_only: false,
         }));
     }
 

@@ -7,6 +7,8 @@
 
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
+
 /// Where a request runs.
 #[derive(Debug, Clone, Default)]
 pub struct RiskContext {
@@ -17,7 +19,8 @@ pub struct RiskContext {
     pub roots: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum RiskKind {
     /// Deletes the root, home or a system directory, or formats a disk.
     Destroy,
@@ -39,7 +42,7 @@ impl RiskKind {
 }
 
 /// A risky operation and what it acts on.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Risk {
     pub kind: RiskKind,
     /// Path, or remote and refs. May be empty when the command does not say.

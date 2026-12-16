@@ -173,6 +173,9 @@ fn handle_flow_key(app: &mut App, key: KeyEvent) -> bool {
 }
 
 fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> Result<()> {
+    if crate::approval::handle_key(app, key) {
+        return Ok(());
+    }
     if app.view == CenterView::Flow && handle_flow_key(app, key) {
         return Ok(());
     }

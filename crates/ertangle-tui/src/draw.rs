@@ -137,15 +137,33 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
 
     // Pending approvals and questions must remain visible.
     let has_pending = !banner_permissions(app).is_empty() || !banner_questions(app).is_empty();
+    let approval = selected_question_banner(app)
+        .is_none()
+        .then(|| crate::approval::current(app))
+        .flatten();
+    let pane = center;
+    app.approval.area = Rect::default();
     let center = if has_pending {
+        let height = match &approval {
+            Some(p) => crate::approval::prepare(app, p, pane),
+            None => 1,
+        };
+        // An expanded prompt covers the pane instead of squeezing it away.
+        let expanded = approval.is_some() && app.approval.expanded;
         let rows = Layout::default()
             .direction(Direction::Vertical)
-            .constraints([Constraint::Length(1), Constraint::Min(1)])
-            .split(center);
-        if let Some(&r0) = rows.first() {
-            draw_pending_banner(f, r0, app);
+            .constraints([Constraint::Length(height), Constraint::Min(0)])
+            .split(pane);
+        if let (Some(&r0), false) = (rows.first(), expanded) {
+            match &approval {
+                Some(p) => crate::approval::draw(f, app, p, r0),
+                None => draw_pending_banner(f, r0, app),
+            }
         }
-        rows.get(1).copied().unwrap_or(center)
+        match rows.get(1) {
+            Some(&rest) if !expanded => rest,
+            _ => pane,
+        }
     } else {
         center
     };
@@ -166,6 +184,9 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
                 crate::flow::draw_flow(f, center, &model, cursor, focused, &app.theme);
             }
         }
+    }
+    if let Some(p) = approval.filter(|_| app.approval.expanded) {
+        crate::approval::draw(f, app, &p, pane);
     }
     if let Some(a) = bus_area {
         let a = right_column(f, a, app);
@@ -554,7 +575,7 @@ fn underline_tab_rows(
 
 /// Help panel: category tabs, live search, and scrollable filtered content.
 /// Render a subtle monochrome scrollbar along the right border of an overlay body area.
-fn render_overlay_scrollbar(
+pub(crate) fn render_overlay_scrollbar(
     f: &mut TuiFrame,
     overlay_area: Rect,
     body_y: u16,
@@ -834,10 +855,8 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
             let label = truncate_width(&item.label(s), label_w);
             let pad = label_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
             let raw_val = item.display(s);
-            let value = if is_project && !overridable && !item.is_rules() {
+            let value = if is_project && !overridable && !item.is_rule_list() {
                 tr!("{val} (全域限定)", val = raw_val)
-            } else if item == crate::settings::Item::PolicyBuiltin {
-                raw_val
             } else if item.is_toggle() {
                 format!("[{raw_val}]")
             } else {
@@ -1027,7 +1046,14 @@ fn draw_settings_sub(
     let saved_theme = (item == crate::settings::Item::Theme).then(|| s.saved_theme_name());
     let mut lines: Vec<Line> = vec![
         Line::from(vec![
-            Span::styled(tr!(" 過濾："), Style::default().fg(theme.muted)),
+            Span::styled(
+                if item.is_rule_list() {
+                    tr!(" 新增或過濾：")
+                } else {
+                    tr!(" 過濾：")
+                },
+                Style::default().fg(theme.muted),
+            ),
             Span::styled(sub.filter.clone(), Style::default().fg(theme.text)),
             Span::styled("▏", Style::default().fg(theme.text)),
         ]),
@@ -1038,7 +1064,11 @@ fn draw_settings_sub(
     ];
     if all.is_empty() {
         lines.push(Line::from(Span::styled(
-            tr!(" (沒有符合的項目)"),
+            if item.is_rule_list() {
+                tr!(" (沒有規則，輸入文字後按 Enter 新增)")
+            } else {
+                tr!(" (沒有符合的項目)")
+            },
             Style::default().fg(theme.muted),
         )));
     }
@@ -1053,15 +1083,22 @@ fn draw_settings_sub(
         lines.push(Line::from(Span::styled(format!(" {mark} {label}"), style)));
     }
     let loading = item == crate::settings::Item::Model && s.loading_models_pub();
-    let title = tr!(
-        " {item}{loading} · Enter 選定 · Esc 返回 ",
-        item = item.label(s),
-        loading = if loading {
-            tr!("(載入中…)")
-        } else {
-            String::new()
-        }
-    );
+    let title = if item.is_rule_list() {
+        tr!(
+            " {item} · Enter 新增 · Del 刪除 · Esc 返回 ",
+            item = item.label(s)
+        )
+    } else {
+        tr!(
+            " {item}{loading} · Enter 選定 · Esc 返回 ",
+            item = item.label(s),
+            loading = if loading {
+                tr!("(載入中…)")
+            } else {
+                String::new()
+            }
+        )
+    };
     clear_overlay(f, area, theme);
     f.render_widget(
         Paragraph::new(lines).block(
@@ -1887,7 +1924,25 @@ pub(crate) fn banner_questions(app: &App) -> Vec<(&str, &ertangle_core::UserQues
         .collect()
 }
 
-fn format_banner_label(app: &App, host: &str, session: &str) -> String {
+/// The question of the selected session that the banner shows instead of an approval.
+fn selected_question_banner(app: &App) -> Option<&ertangle_core::UserQuestion> {
+    let id = app.selected_id()?;
+    let host = app.selected_host();
+    banner_questions(app)
+        .into_iter()
+        .find(|(h, q)| *h == host && q.session == id)
+        .map(|(_, q)| q)
+}
+
+/// Approvals and questions waiting on every host.
+pub(crate) fn pending_count(app: &App) -> usize {
+    app.host_states()
+        .into_iter()
+        .map(|(_, s)| s.pending_permissions.len() + s.pending_questions.len())
+        .sum()
+}
+
+pub(crate) fn format_banner_label(app: &App, host: &str, session: &str) -> String {
     let label = if session == "xhost-spawn" || session == "xhost-pair" {
         tr!("跨主機")
     } else {
@@ -1986,31 +2041,20 @@ pub(crate) fn draw_pending_banner(f: &mut TuiFrame, area: Rect, app: &App) {
         .or_else(|| permissions.first().copied());
     let Some((p_host, p)) = perm else { return };
     let label = format_banner_label(app, p_host, &p.session);
-    let mine = is_selected(p_host, &p.session);
-    let total_questions: usize = app
-        .host_states()
-        .into_iter()
-        .map(|(_, s)| s.pending_questions.len())
-        .sum();
-    let total = permissions.len() + total_questions;
+    let total = pending_count(app);
     let more = if total > 1 {
         format!(" (+{})", total - 1)
     } else {
         String::new()
     };
-    let keys = if mine {
-        tr!("[a]llow [A]lways [d]eny")
-    } else {
-        tr!("(按 w 跳到該 session 後 a/d)")
-    };
-    let text = tr!(
-        "⏸ {label} 要求 {title}：{detail}{more} {keys}",
-        label = label,
-        title = p.title,
-        detail = truncate(&p.detail, 40),
-        more = more,
-        keys = keys
-    );
+    let keys = tr!("[w] 查看並回答");
+    let head = tr!("⏸ {label} 等待核准：", label = label);
+    let width = |s: &str| UnicodeWidthStr::width(s);
+    let room = usize::from(area.width)
+        .saturating_sub(width(&head) + width(&more) + width(&keys) + 2)
+        .max(12);
+    let what = truncate_width(&crate::approval::summary(p), room);
+    let text = format!("{head}{what}{more} {keys}");
     f.render_widget(
         Paragraph::new(Line::styled(
             text,
@@ -3896,10 +3940,7 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
                 tr!("⏸ 核准 "),
                 Style::default().fg(theme.warn).add_modifier(Modifier::BOLD),
             ),
-            Span::raw(truncate_width(
-                &tr!("{title}：{detail}", title = p.title, detail = p.detail),
-                p_budget,
-            )),
+            Span::raw(truncate_width(&crate::approval::summary(p), p_budget)),
         ]));
     }
     if !app.state.pending_permissions.is_empty() {

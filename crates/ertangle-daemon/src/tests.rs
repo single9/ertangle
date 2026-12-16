@@ -2247,6 +2247,8 @@ fn bash_request(session: &str, req: &str, command: &str) -> ertangle_core::Permi
         session: session.into(),
         title: "Bash".into(),
         detail: serde_json::json!({ "command": command }).to_string(),
+        risks: Vec::new(),
+        once_only: false,
     }
 }
 
@@ -2346,6 +2348,45 @@ fn approving_always_covers_claude_tool_requests() {
             })
         ));
     }
+}
+
+#[test]
+fn risky_operations_follow_the_settings_and_say_why_they_are_asked() {
+    use ertangle_core::{Denial, RiskKind};
+    let shared = test_shared();
+    let dir = temp_cwd();
+    lock(&shared.inner).policy_dir = Some(dir.clone());
+    shared.emit(Event::SessionStarted {
+        session: ask_sess("ses-a", PermissionPolicy::Auto),
+    });
+    let sid = "ses-a".to_string();
+    let push = |req: &str| bash_request("ses-a", req, "git push --force origin topic");
+
+    // Asked by default, with the operation and its target for the prompt.
+    assert_eq!(shared.auto_decision(&sid, &push("p1")), None);
+    shared.request_approval(push("p1"));
+    let risks = lock(&shared.inner).state.pending_permissions["p1"]
+        .risks
+        .clone();
+    assert_eq!(risks.len(), 1);
+    assert_eq!(risks[0].kind, RiskKind::ForcePush);
+    assert!(risks[0].exact && risks[0].target.contains("topic"));
+
+    // The setting applies to the next request and explains itself to the agent.
+    fs::write(dir.join("policy.toml"), "[risks]\nforce_push = \"deny\"\n").unwrap();
+    let ruling = shared.auto_decision(&sid, &push("p2")).unwrap();
+    assert_eq!(ruling.decision, Decision::Deny);
+    let denial = ruling.denial.unwrap();
+    assert!(matches!(denial, Denial::Risk(_)));
+    let told = crate::permission::denial_for_agent(&denial);
+    assert!(
+        told.contains("force pushes") && told.contains("[risks]"),
+        "{told}"
+    );
+
+    fs::write(dir.join("policy.toml"), "[risks]\nforce_push = \"allow\"\n").unwrap();
+    let ruling = shared.auto_decision(&sid, &push("p3")).unwrap();
+    assert_eq!(ruling.decision, Decision::Allow);
 }
 
 #[test]

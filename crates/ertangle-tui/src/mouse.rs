@@ -111,6 +111,8 @@ pub(crate) fn handle_mouse(
                 request_selected_diff(app, writer)?;
             }
         }
+        MouseEventKind::ScrollUp if app.approval.area.contains(pos) => app.approval.scroll_by(-3),
+        MouseEventKind::ScrollDown if app.approval.area.contains(pos) => app.approval.scroll_by(3),
         MouseEventKind::ScrollUp => {
             if app.view == CenterView::Diff {
                 app.diff_cursor = app.diff_cursor.saturating_sub(3);

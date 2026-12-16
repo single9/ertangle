@@ -10,6 +10,7 @@
 //! and can toggle between rendered and raw text with `t`.
 
 mod app;
+mod approval;
 mod attach;
 mod clipboard;
 mod clipboard_image;

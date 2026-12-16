@@ -2656,8 +2656,28 @@ msgid "成本已達 {usage} ({pct}%)，接近上限"
 msgstr "Cost at {usage} ({pct}%), close to the limit"
 
 #: crates/ertangle-daemon/src/permission.rs
+msgid "刪除系統或家目錄、格式化磁碟"
+msgstr "Delete a system or home directory, format a disk"
+
+#: crates/ertangle-daemon/src/permission.rs crates/ertangle-tui/src/settings.rs
+msgid "刪除專案外的目錄"
+msgstr "Delete outside the project"
+
+#: crates/ertangle-daemon/src/permission.rs crates/ertangle-tui/src/settings.rs
+msgid "強制 push"
+msgstr "Force push"
+
+#: crates/ertangle-daemon/src/permission.rs crates/ertangle-tui/src/settings.rs
+msgid "存取 SSH 金鑰"
+msgstr "Access SSH keys"
+
+#: crates/ertangle-daemon/src/permission.rs
 msgid "已拒絕：內建規則禁止刪除系統或家目錄以及格式化磁碟 ({target})，無法放行"
 msgstr "Denied: a built-in rule forbids deleting system or home directories and formatting disks ({target}); it cannot be allowed"
+
+#: crates/ertangle-daemon/src/permission.rs
+msgid "已拒絕：核准規則不允許{what} ({target})，可在 :settings 調整"
+msgstr "Denied: the approval rules do not allow this: {what} ({target}). Change it in :settings"
 
 #: crates/ertangle-daemon/src/permission.rs
 msgid "已拒絕：符合 policy.toml 的 deny 規則「{rule}」，可修改該規則放行"
@@ -3290,6 +3310,7 @@ msgid "已於主機「{host}」建立遠端 session {id} (branch: {branch})"
 msgstr "Spawned remote session {id} on host '{host}' (branch: {branch})"
 
 #: crates/ertangle-daemon/src/xhost_spawn.rs
+#: crates/ertangle-tui/src/settings.rs
 msgid "拒絕"
 msgstr "Reject"
 
@@ -3637,6 +3658,110 @@ msgstr "Showing sessions, Bus messages, and tasks of this project only ({project
 #: crates/ertangle-tui/src/app.rs
 msgid "顯示全部專案的 session、Bus 訊息與任務，P 只看本專案"
 msgstr "Showing sessions, Bus messages, and tasks of all projects, P for this project only"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "{title}：{detail}"
+msgstr "{title}: {detail}"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "執行指令"
+msgstr "Run a command"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "{tool} 檔案"
+msgstr "{tool} a file"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "agent 的說明"
+msgstr "Agent's description"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "原本的內容"
+msgstr "Old content"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "新的內容"
+msgstr "New content"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "寫入的內容"
+msgstr "Content to write"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "{label}："
+msgstr "{label}:"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "{label}：{value}"
+msgstr "{label}: {value}"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "需要核准的原因：{what}"
+msgstr "Why it needs approval: {what}"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "需要核准的原因：{what} ({target})"
+msgstr "Why it needs approval: {what} ({target})"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "需要核准的原因：這個 session 的權限模式是 ask"
+msgstr "Why it needs approval: this session's permission mode is ask"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "目錄：{dir}"
+msgstr "Directory: {dir}"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "[A] 與 [a] 相同，這種請求每次都會詢問"
+msgstr "[A] Same as [a]; this kind of request is asked every time"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "[A] 與 [a] 相同，目標不明確，下次仍會詢問"
+msgstr "[A] Same as [a]; the target is unclear, so it will be asked again"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "[A] 這個 session 內不再詢問：{what}"
+msgstr "[A] Don't ask again in this session: {what}"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "[A] 這個 session 內不再詢問完全相同的指令"
+msgstr "[A] Don't ask again in this session for this exact command"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "[A] 這個 session 內不再詢問用 {tool} 處理這個檔案"
+msgstr "[A] Don't ask again in this session for {tool} on this file"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "[A] 這個 session 內不再詢問完全相同的請求"
+msgstr "[A] Don't ask again in this session for this exact request"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "[a] 允許這一次  [d] 拒絕"
+msgstr "[a] Allow once  [d] Deny"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "[↑↓] 捲動  [v] 收合"
+msgstr "[↑↓] Scroll  [v] Collapse"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "[v] 看完整內容 (還有 {n} 行)"
+msgstr "[v] Show all ({n} more lines)"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "滾輪捲動 (還有 {n} 行)"
+msgstr "Wheel to scroll ({n} more lines)"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "先按 Esc 離開輸入，再按：{keys}"
+msgstr "Press Esc to leave the input, then: {keys}"
+
+#: crates/ertangle-tui/src/approval.rs
+msgid " ⏸ {label} 等待核准：{what} "
+msgstr " ⏸ {label} waits for approval: {what} "
+
+#: crates/ertangle-tui/src/approval.rs
+msgid "(另有 {n} 項待處理) "
+msgstr "({n} more waiting) "
 
 #: crates/ertangle-tui/src/clipboard.rs
 msgid "沒有可複製的內容"
@@ -4713,12 +4838,24 @@ msgid " ↑↓ 選 · Tab/1-4 切頁 · s 切全域 · Del 清除覆寫 · Enter
 msgstr " ↑↓ select · Tab/1-4 tab · s global scope · Del clear override · Enter/←→ edit · Esc close "
 
 #: crates/ertangle-tui/src/draw.rs
+msgid " 新增或過濾："
+msgstr " Add or filter: "
+
+#: crates/ertangle-tui/src/draw.rs
 msgid " 過濾："
 msgstr " Filter: "
 
 #: crates/ertangle-tui/src/draw.rs
+msgid " (沒有規則，輸入文字後按 Enter 新增)"
+msgstr " (no rules; type and press Enter to add one)"
+
+#: crates/ertangle-tui/src/draw.rs
 msgid " (沒有符合的項目)"
 msgstr " (no matches)"
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " {item} · Enter 新增 · Del 刪除 · Esc 返回 "
+msgstr " {item} · Enter add · Del delete · Esc back "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " {item}{loading} · Enter 選定 · Esc 返回 "
@@ -4829,16 +4966,12 @@ msgid "⏸ {label} 提問 {header}：{question}{more} {keys}"
 msgstr "⏸ {label} asks {header}: {question}{more} {keys}"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "[a]llow [A]lways [d]eny"
-msgstr "[a]llow [A]lways [d]eny"
+msgid "[w] 查看並回答"
+msgstr "[w] View and answer"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "(按 w 跳到該 session 後 a/d)"
-msgstr "(press w to jump to that session, then a/d)"
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "⏸ {label} 要求 {title}：{detail}{more} {keys}"
-msgstr "⏸ {label} requests {title}: {detail}{more} {keys}"
+msgid "⏸ {label} 等待核准："
+msgstr "⏸ {label} waits for approval: "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " (尚無 session，按 n 建立或輸入 prompt)"
@@ -4939,10 +5072,6 @@ msgstr "  [Enter] answer  [w] jump to next pending"
 #: crates/ertangle-tui/src/draw.rs
 msgid "⏸ 核准 "
 msgstr "⏸ Approval "
-
-#: crates/ertangle-tui/src/draw.rs
-msgid "{title}：{detail}"
-msgstr "{title}: {detail}"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "  [a] 允許一次  [A] 相同操作都允許  [d] 拒絕"
@@ -5251,6 +5380,10 @@ msgstr "Jump to the next session with a pending question or approval"
 #: crates/ertangle-tui/src/help.rs
 msgid "核准：允許一次／這個 session 內的相同操作都允許／拒絕"
 msgstr "Approval: allow once / allow the same operation for this session / deny"
+
+#: crates/ertangle-tui/src/help.rs
+msgid "展開或收合核准提示，查看完整內容"
+msgstr "Expand or collapse the approval prompt to read all of it"
 
 #: crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/menu.rs
 msgid "交接給其他 agent (額度用完時)"
@@ -6776,10 +6909,6 @@ msgid "允許網路存取"
 msgstr "Allow network access"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "內建保護"
-msgstr "Built-in protection"
-
-#: crates/ertangle-tui/src/settings.rs
 msgid "拒絕 (deny)"
 msgstr "Deny"
 
@@ -6794,6 +6923,14 @@ msgstr "Language"
 #: crates/ertangle-tui/src/settings.rs
 msgid "主題"
 msgstr "Theme"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "先詢問"
+msgstr "Ask first"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "允許"
+msgstr "Allow"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "未設定"
@@ -7052,16 +7189,24 @@ msgid "控制外層沙箱內是否允許連網 (預設開啟，雲端模型 API 
 msgstr "Control network access inside the outer sandbox (on by default for cloud model APIs; off disables network access)."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "禁止：刪除系統或家目錄、格式化磁碟。先詢問 (auto 也會問)：強制 push、存取 SSH 金鑰、刪除專案外的目錄。內建規則無法修改；bypass 不詢問。"
-msgstr "Forbidden: deleting system or home directories, formatting a disk. Asks first (in auto too): force pushes, accessing SSH keys, deleting directories outside the project. Built in and not editable; bypass does not ask."
+msgid "強制 push 會覆寫遠端分支。先詢問：auto 也會問你；允許：依權限模式處理。bypass 不詢問。"
+msgstr "A force push overwrites the remote branch. Ask first: auto asks you too; Allow: follows the permission mode. bypass never asks."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "指令或路徑含有這些文字就拒絕。編輯全域或專案的 policy.toml 修改，存檔後立即生效；按 Enter 查看清單。"
-msgstr "Denies commands and paths containing these texts. Edit the global or project policy.toml to change them, effective once saved; press Enter to view the list."
+msgid "讀寫 SSH 金鑰檔；用 ssh 連線不受影響。先詢問：auto 也會問你；允許：依權限模式處理。bypass 不詢問。"
+msgstr "Reading or writing SSH key files; connecting with ssh is not affected. Ask first: auto asks you too; Allow: follows the permission mode. bypass never asks."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "符合的工具或指令不再詢問，只採用全域 policy.toml；存檔後立即生效，按 Enter 查看清單。"
-msgstr "Matching tools and commands are not asked about; only the global policy.toml counts. Effective once saved; press Enter to view the list."
+msgid "刪除專案與暫存目錄以外的目錄。先詢問：auto 也會問你；允許：依權限模式處理。刪除系統或家目錄、格式化磁碟永遠禁止，無法調整。"
+msgstr "Deleting directories outside the project and the temp directories. Ask first: auto asks you too; Allow: follows the permission mode. Deleting a system or home directory and formatting a disk are always forbidden and cannot be changed."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "指令或路徑含有這些文字就拒絕。按 Enter 開啟清單：輸入文字後按 Enter 新增，按 Del 刪除。"
+msgstr "Denies commands and paths containing any of these texts. Enter opens the list: type and press Enter to add, Del to delete."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "符合的工具名稱或指令開頭不再詢問。按 Enter 開啟清單：輸入文字後按 Enter 新增，按 Del 刪除。"
+msgstr "Tool names and command beginnings listed here are not asked about. Enter opens the list: type and press Enter to add, Del to delete."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "TUI 的顯示語言；自動時依 LANG 環境變數決定。立即生效。"
@@ -7104,20 +7249,40 @@ msgid "此設定僅限全域 config.toml (請按 s 切換回全域)"
 msgstr "Global config.toml only (press s to switch to global)"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "{rule} (專案)"
-msgstr "{rule} (project)"
-
-#: crates/ertangle-tui/src/settings.rs
 msgid "無法讀取"
 msgstr "Unreadable"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "固定啟用"
-msgstr "Always on"
+msgid "{rule} (專案)"
+msgstr "{rule} (project)"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "{first} 等 {n} 項"
 msgstr "{first} and others ({n} in total)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "規則檔格式錯誤，請先修正：{e}"
+msgstr "The rules file has a syntax error, fix it first: {e}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已經有這條規則：{rule}"
+msgstr "This rule already exists: {rule}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "這是專案的規則，請編輯專案的 .ertangle/policy.toml"
+msgstr "This rule belongs to the project; edit its .ertangle/policy.toml"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已儲存到 {path}"
+msgstr "Saved to {path}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已新增規則：{rule}"
+msgstr "Rule added: {rule}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已刪除規則：{rule}"
+msgstr "Rule deleted: {rule}"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已關閉遠端監聽並儲存至 {path} (重啟 daemon 後生效)"
@@ -7138,14 +7303,6 @@ msgstr "Invalid number: {value}"
 #: crates/ertangle-tui/src/settings.rs
 msgid "已儲存到 {path} (新建立的 session 起生效)"
 msgstr "Saved to {path} (applies to new sessions)"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "已儲存到 {path}"
-msgstr "Saved to {path}"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "這裡只供查看；規則請編輯 {path}"
-msgstr "This list is read-only; edit the rules in {path}"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "請先設定 Reviewer agent，再指定 Reviewer model"
@@ -7176,12 +7333,20 @@ msgid "載入翻譯失敗：{e}"
 msgstr "Failed to load translation: {e}"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "新增：{value}"
+msgstr "Add: {value}"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "自訂：{value}"
 msgstr "Custom: {value}"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已還原原本的主題"
 msgstr "Restored the previous theme"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "輸入文字可新增規則，按 Del 刪除選取的規則"
+msgstr "Type to add a rule, press Del to delete the selected one"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已切換至全域設定 (config.toml)"
@@ -7354,6 +7519,33 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "[a]llow [A]lways [d]eny"
+#~ msgstr "[a]llow [A]lways [d]eny"
+
+#~ msgid "(按 w 跳到該 session 後 a/d)"
+#~ msgstr "(press w to jump to that session, then a/d)"
+
+#~ msgid "⏸ {label} 要求 {title}：{detail}{more} {keys}"
+#~ msgstr "⏸ {label} requests {title}: {detail}{more} {keys}"
+
+#~ msgid "內建保護"
+#~ msgstr "Built-in protection"
+
+#~ msgid "禁止：刪除系統或家目錄、格式化磁碟。先詢問 (auto 也會問)：強制 push、存取 SSH 金鑰、刪除專案外的目錄。內建規則無法修改；bypass 不詢問。"
+#~ msgstr "Forbidden: deleting system or home directories, formatting a disk. Asks first (in auto too): force pushes, accessing SSH keys, deleting directories outside the project. Built in and not editable; bypass does not ask."
+
+#~ msgid "指令或路徑含有這些文字就拒絕。編輯全域或專案的 policy.toml 修改，存檔後立即生效；按 Enter 查看清單。"
+#~ msgstr "Denies commands and paths containing these texts. Edit the global or project policy.toml to change them, effective once saved; press Enter to view the list."
+
+#~ msgid "符合的工具或指令不再詢問，只採用全域 policy.toml；存檔後立即生效，按 Enter 查看清單。"
+#~ msgstr "Matching tools and commands are not asked about; only the global policy.toml counts. Effective once saved; press Enter to view the list."
+
+#~ msgid "固定啟用"
+#~ msgstr "Always on"
+
+#~ msgid "這裡只供查看；規則請編輯 {path}"
+#~ msgstr "This list is read-only; edit the rules in {path}"
 
 #~ msgid "內建的高風險操作保護，無法修改。「禁止」直接拒絕，「詢問」在 auto 也會問你，bypass 則不問。按 Enter 查看。"
 #~ msgstr "Built-in protection against risky operations, not editable. Forbidden ones are denied; the others ask you even in auto, but not in bypass. Press Enter to view."

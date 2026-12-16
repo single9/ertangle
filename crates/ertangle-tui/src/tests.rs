@@ -828,6 +828,8 @@ fn add_pending(app: &mut App) {
             session: "ses_test".into(),
             title: "Bash".into(),
             detail: "rm -rf x".into(),
+            risks: Vec::new(),
+            once_only: false,
         },
     );
 }
@@ -889,7 +891,9 @@ fn hidden_bus_shows_pending_banner_and_allows() {
     add_pending(&mut app);
     app.layout = LayoutMode::Two;
     let (_, text) = render_size(&mut app, 120, 40);
-    assert!(squash(&text).contains("要求Bash"), "banner missing");
+    let text = squash(&text);
+    assert!(text.contains("等待核准：執行指令"), "{text}");
+    assert!(text.contains("rm-rfx"), "{text}");
 
     let (mut w, mut peer) = pair_writer();
     handle_key(
@@ -905,6 +909,143 @@ fn hidden_bus_shows_pending_banner_and_allows() {
         buf.contains("\"permission\"") && buf.contains("r1"),
         "got {buf}"
     );
+}
+
+fn add_request(app: &mut App, req: &str, title: &str, input: serde_json::Value) {
+    app.state.pending_permissions.insert(
+        req.into(),
+        ertangle_core::PermissionRequest {
+            req: req.into(),
+            session: "ses_test".into(),
+            title: title.into(),
+            detail: input.to_string(),
+            risks: Vec::new(),
+            once_only: false,
+        },
+    );
+}
+
+#[test]
+fn approval_prompt_shows_the_whole_request_and_why() {
+    let mut app = sample_app(&["hi"]);
+    let command = format!(
+        "git commit -m '{}' && git push -f origin topic",
+        "x".repeat(150)
+    );
+    add_request(
+        &mut app,
+        "r1",
+        "Bash",
+        serde_json::json!({ "command": command, "description": "Publish the branch" }),
+    );
+    let risk = ertangle_core::Risk {
+        kind: ertangle_core::RiskKind::ForcePush,
+        target: "origin topic".into(),
+        exact: true,
+    };
+    let request = app.state.pending_permissions.get_mut("r1").unwrap();
+    request.risks = vec![risk];
+    let (_, text) = render_size(&mut app, 120, 40);
+    let text = squash(&text);
+    assert!(text.contains("gitpush-forigintopic"), "{text}");
+    assert!(text.contains("agent的說明：Publishthebranch"), "{text}");
+    assert!(
+        text.contains("需要核准的原因：強制push(origintopic)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[A]這個session內不再詢問：強制push(origintopic)"),
+        "{text}"
+    );
+    assert!(!text.contains("\"command\""), "{text}");
+
+    // An unknown target cannot be remembered, and the prompt says so.
+    let request = app.state.pending_permissions.get_mut("r1").unwrap();
+    request.risks[0].exact = false;
+    let (_, text) = render_size(&mut app, 120, 40);
+    assert!(squash(&text).contains("下次仍會詢問"), "{text}");
+
+    // Typing a prompt takes the keys, so the hint says how to get them back.
+    app.mode = Mode::Prompt;
+    let (_, text) = render_size(&mut app, 120, 40);
+    assert!(squash(&text).contains("先按Esc離開輸入"), "{text}");
+}
+
+#[test]
+fn approval_prompt_scrolls_a_long_request() {
+    let mut app = sample_app(&["hi"]);
+    let content: Vec<String> = (1..=80).map(|n| format!("row-{n:03}")).collect();
+    add_request(
+        &mut app,
+        "r1",
+        "Write",
+        serde_json::json!({ "file_path": "/tmp/a.txt", "content": content.join("\n") }),
+    );
+    let (_, text) = render_size(&mut app, 100, 40);
+    assert!(text.contains("/tmp/a.txt") && text.contains("row-001"));
+    assert!(squash(&text).contains("[v]看完整內容"), "{text}");
+    assert!(!text.contains("row-080"));
+
+    let (mut w, _peer) = pair_writer();
+    key(&mut app, &mut w, KeyCode::Char('v'));
+    let (_, _) = render_size(&mut app, 100, 40);
+    key(&mut app, &mut w, KeyCode::End);
+    let (_, text) = render_size(&mut app, 100, 40);
+    assert!(text.contains("row-080"), "{text}");
+    assert!(squash(&text).contains("[a]允許這一次"), "{text}");
+
+    key(&mut app, &mut w, KeyCode::Esc);
+    let (_, text) = render_size(&mut app, 100, 40);
+    assert!(text.contains("row-001") && !text.contains("row-080"));
+}
+
+#[test]
+fn approval_keys_answer_the_request_on_screen() {
+    let mut app = sample_app(&["hi"]);
+    add_request(
+        &mut app,
+        "r5",
+        "Bash",
+        serde_json::json!({ "command": "make" }),
+    );
+    let _ = render_size(&mut app, 100, 40);
+    // Sorts before the one the user is reading.
+    add_request(
+        &mut app,
+        "r1",
+        "Bash",
+        serde_json::json!({ "command": "other" }),
+    );
+    assert_eq!(app.selected_permission().as_deref(), Some("r5"));
+    app.state.pending_permissions.remove("r5");
+    assert_eq!(app.selected_permission().as_deref(), Some("r1"));
+}
+
+#[test]
+fn approval_prompt_spells_out_hidden_characters() {
+    let mut app = sample_app(&["hi"]);
+    add_request(
+        &mut app,
+        "r1",
+        "Bash",
+        serde_json::json!({ "command": "echo \u{202e}safe\u{1b}[2K" }),
+    );
+    let (_, text) = render_size(&mut app, 100, 40);
+    assert!(text.contains("echo \\u{202e}safe\\u{1b}[2K"), "{text}");
+}
+
+#[test]
+fn approval_prompt_fits_small_terminals() {
+    let mut app = sample_app(&["hi"]);
+    add_request(
+        &mut app,
+        "r1",
+        "Bash",
+        serde_json::json!({ "command": "make" }),
+    );
+    for (w, h) in [(20, 6), (40, 10), (60, 16)] {
+        let _ = render_size(&mut app, w, h);
+    }
 }
 
 #[test]
@@ -6988,6 +7129,8 @@ fn w_jumps_to_next_pending_session_and_cycles() {
             session: "ses_b".into(),
             title: "Bash".into(),
             detail: "x".into(),
+            risks: Vec::new(),
+            once_only: false,
         },
     );
     app.mode = Mode::Command; // Prevent auto-opening picker from affecting order checks.
@@ -7026,6 +7169,8 @@ fn w_unlocks_scope_for_permission_in_other_project() {
             session: "ses_beta".into(),
             title: "Bash".into(),
             detail: "x".into(),
+            risks: Vec::new(),
+            once_only: false,
         },
     );
     let banner = render(&mut app);
@@ -7676,6 +7821,8 @@ fn bus_overlay_and_pending_banner_with_flow_pane() {
             session: "ses_test".into(),
             title: "Exec".into(),
             detail: "cargo test".into(),
+            risks: Vec::new(),
+            once_only: false,
         },
     );
     let (_, text_with_perm) = render_size(&mut app, 140, 40);
@@ -11744,6 +11891,8 @@ fn multi_host_pending_banner_badge_and_status_prefix() {
                 session: "ses_remote_1".into(),
                 title: "Bash".into(),
                 detail: "ls -la".into(),
+                risks: Vec::new(),
+                once_only: false,
             },
         );
         remote
@@ -11776,6 +11925,8 @@ fn w_cycles_across_hosts_and_clears_filter() {
             session: "ses_local_1".into(),
             title: "Bash".into(),
             detail: "pwd".into(),
+            risks: Vec::new(),
+            once_only: false,
         },
     );
     app.hosts

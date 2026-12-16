@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::risk::{argv_risks, command_risks, path_risks, Risk, RiskContext};
+use crate::risk::{argv_risks, command_risks, path_risks, Risk, RiskContext, RiskKind};
 
 /// What the rules say about a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,8 +24,71 @@ pub enum Verdict {
 pub enum Denial {
     /// A built-in protection that nothing lifts.
     Forbidden(Risk),
+    /// A risky operation the user chose to refuse.
+    Risk(Risk),
     /// This entry of a `deny` list.
     Rule(String),
+}
+
+/// What to do about a risky operation, from lax to strict.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RiskAction {
+    /// Nothing special: up to the rules and the session's `PermissionPolicy`.
+    Allow,
+    #[default]
+    Ask,
+    Deny,
+}
+
+impl RiskAction {
+    pub fn id(self) -> &'static str {
+        match self {
+            RiskAction::Allow => "allow",
+            RiskAction::Ask => "ask",
+            RiskAction::Deny => "deny",
+        }
+    }
+
+    pub fn parse(id: &str) -> Option<Self> {
+        [RiskAction::Allow, RiskAction::Ask, RiskAction::Deny]
+            .into_iter()
+            .find(|a| a.id() == id)
+    }
+}
+
+/// The `[risks]` table; an operation that is not named asks.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RiskRules {
+    pub force_push: Option<RiskAction>,
+    pub ssh_key: Option<RiskAction>,
+    pub delete_outside: Option<RiskAction>,
+}
+
+impl RiskRules {
+    pub fn action(&self, kind: RiskKind) -> RiskAction {
+        let set = match kind {
+            RiskKind::Destroy => Some(RiskAction::Deny),
+            RiskKind::ForcePush => self.force_push,
+            RiskKind::SshKey => self.ssh_key,
+            RiskKind::Delete => self.delete_outside,
+        };
+        set.unwrap_or_default()
+    }
+
+    /// Takes what `local` names when it is stricter.
+    fn tightened_by(&self, local: &RiskRules) -> RiskRules {
+        let stricter = |kind, named: Option<RiskAction>| {
+            let own = self.action(kind);
+            Some(named.map_or(own, |n| n.max(own)))
+        };
+        RiskRules {
+            force_push: stricter(RiskKind::ForcePush, local.force_push),
+            ssh_key: stricter(RiskKind::SshKey, local.ssh_key),
+            delete_outside: stricter(RiskKind::Delete, local.delete_outside),
+        }
+    }
 }
 
 /// Permission rule engine: settles clearly safe and high-risk requests before `PermissionPolicy`.
@@ -35,11 +98,16 @@ pub enum Denial {
 /// ```toml
 /// allow = ["Read", "Grep", "Glob", "git status"]
 /// deny = ["curl", "npm publish"]
+///
+/// [risks]
+/// force_push = "deny"
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PolicyEngine {
     pub allow: Vec<String>,
     pub deny: Vec<String>,
+    #[serde(default)]
+    pub risks: RiskRules,
 }
 
 impl Default for PolicyEngine {
@@ -54,23 +122,35 @@ impl Default for PolicyEngine {
                 "git log".into(),
             ],
             deny: Vec::new(),
+            risks: RiskRules::default(),
         }
     }
 }
 
 impl PolicyEngine {
+    /// Rules that change nothing when layered on others.
+    pub fn empty() -> Self {
+        Self {
+            allow: Vec::new(),
+            ..Self::default()
+        }
+    }
+
     /// Parses rules from TOML; a list that is not given keeps its default.
     pub fn parse_toml(src: &str) -> Result<Self, String> {
         #[derive(Deserialize)]
         struct Rules {
             allow: Option<Vec<String>>,
             deny: Option<Vec<String>>,
+            #[serde(default)]
+            risks: RiskRules,
         }
         let rules: Rules = toml::from_str(src).map_err(|e| e.to_string())?;
         let default = Self::default();
         Ok(Self {
             allow: rules.allow.unwrap_or(default.allow),
             deny: rules.deny.unwrap_or(default.deny),
+            risks: rules.risks,
         })
     }
 
@@ -91,14 +171,37 @@ impl PolicyEngine {
         if let Some(rule) = self.denied_by(title, detail, &request) {
             return Verdict::Deny(Denial::Rule(rule.clone()));
         }
-        let settled = |r: &Risk| (r.exact && granted.contains(&r.key())) || self.permits(r, ctx);
-        if !risks.iter().all(settled) {
+        let refused = |r: &&Risk| self.risks.action(r.kind) == RiskAction::Deny;
+        if let Some(risk) = risks.iter().find(refused) {
+            return Verdict::Deny(Denial::Risk(risk.clone()));
+        }
+        if !risks.iter().all(|r| self.settles(r, ctx, granted)) {
             return Verdict::Confirm;
         }
         if self.allows(title, &request) || granted.contains(&request.key(title, detail)) {
             return Verdict::Allow;
         }
         Verdict::Pass
+    }
+
+    /// Whether a risky operation needs no further approval.
+    fn settles(&self, risk: &Risk, ctx: &RiskContext, granted: &HashSet<String>) -> bool {
+        self.risks.action(risk.kind) == RiskAction::Allow
+            || (risk.exact && granted.contains(&risk.key()))
+            || self.permits(risk, ctx)
+    }
+
+    /// The risky operations in a request that a person has to approve.
+    pub fn risks_to_confirm(
+        &self,
+        title: &str,
+        detail: &str,
+        ctx: &RiskContext,
+        granted: &HashSet<String>,
+    ) -> Vec<Risk> {
+        let mut risks = Request::read(title, detail).risks(title, ctx);
+        risks.retain(|r| !self.settles(r, ctx, granted));
+        risks
     }
 
     /// deny uses substring matching and prefers false positives, but looks only at what is run or
@@ -168,6 +271,7 @@ impl PolicyEngine {
                 out.deny.push(d.clone());
             }
         }
+        out.risks = self.risks.tightened_by(&local.risks);
         out
     }
 }
@@ -184,6 +288,105 @@ pub fn grant_keys(title: &str, detail: &str, ctx: &RiskContext) -> Vec<String> {
         .collect();
     keys.push(request.key(title, detail));
     keys
+}
+
+/// A permission request in a form people can read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestView {
+    pub kind: RequestKind,
+    /// The whole command, the file, or the request as the agent worded it.
+    pub subject: String,
+    /// The other fields of the request, such as the new content of a file.
+    pub fields: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestKind {
+    Command,
+    File,
+    Other,
+}
+
+/// Fields holding the command or the file itself.
+const COMMAND_FIELDS: [&str; 3] = ["command", "cmd", "CommandLine"];
+const PATH_FIELDS: [&str; 7] = [
+    "file_path",
+    "filePath",
+    "path",
+    "Path",
+    "AbsolutePath",
+    "TargetFile",
+    "notebook_path",
+];
+
+/// Spells out a request, leaving nothing of it out.
+pub fn view_request(title: &str, detail: &str) -> RequestView {
+    let (kind, subject) = match Request::read(title, detail) {
+        Request::Command(line) => (RequestKind::Command, line),
+        Request::Argv(argv) => (RequestKind::Command, join_argv(&argv)),
+        Request::Path(path) => (RequestKind::File, path),
+        Request::Other => (RequestKind::Other, String::new()),
+    };
+    let used: &[&str] = match kind {
+        RequestKind::Command => &COMMAND_FIELDS,
+        RequestKind::File => &PATH_FIELDS,
+        RequestKind::Other => &[],
+    };
+    let mut fields = Vec::new();
+    let mut rest = String::new();
+    match serde_json::from_str::<Value>(detail) {
+        Ok(Value::Object(m)) => {
+            // The same lookup order as `Request::read`, so a second spelling still shows.
+            let shown = used.iter().find(|k| m.contains_key(**k));
+            for (name, value) in m.iter().filter(|(k, _)| shown != Some(&k.as_str())) {
+                let text = match value {
+                    Value::String(s) => s.clone(),
+                    Value::Null => continue,
+                    other => other.to_string(),
+                };
+                fields.push((name.clone(), text));
+            }
+        }
+        Ok(Value::String(_)) => {}
+        _ if kind == RequestKind::Command => {
+            // Codex puts the working directory below the command.
+            let cwd = detail.strip_prefix(&subject).unwrap_or("").trim();
+            if !cwd.is_empty() {
+                let cwd = cwd.trim_start_matches('(').trim_end_matches(')');
+                fields.push(("cwd".to_string(), cwd.to_string()));
+            }
+        }
+        _ => rest = detail.to_string(),
+    }
+    // What the agent says it is for comes first, and the old text before the new one.
+    fields.sort_by_key(|(name, _)| match name.as_str() {
+        "description" => 0,
+        "old_string" => 1,
+        _ => 2,
+    });
+    let subject = match kind {
+        RequestKind::Other => rest,
+        RequestKind::Command | RequestKind::File => subject,
+    };
+    RequestView {
+        kind,
+        subject,
+        fields,
+    }
+}
+
+/// Joins arguments so that their boundaries stay visible.
+fn join_argv(argv: &[String]) -> String {
+    let quoted = argv.iter().map(|a| {
+        let plain = !a.is_empty()
+            && !a.contains(|c: char| c.is_whitespace() || "'\"\\$`;&|<>()*?#".contains(c));
+        if plain {
+            a.clone()
+        } else {
+            format!("'{}'", a.replace('\'', "'\\''"))
+        }
+    });
+    quoted.collect::<Vec<_>>().join(" ")
 }
 
 /// What a permission request is about.
@@ -217,7 +420,7 @@ impl Request {
             _ => return Request::Other,
         };
         let field = |names: &[&str]| names.iter().find_map(|k| m.get(*k));
-        match field(&["command", "cmd", "CommandLine"]) {
+        match field(&COMMAND_FIELDS) {
             Some(Value::String(s)) => return Request::Command(s.clone()),
             Some(Value::Array(argv)) => {
                 let argv = argv.iter().filter_map(Value::as_str).map(str::to_string);
@@ -226,16 +429,7 @@ impl Request {
             Some(_) => return Request::Argv(Vec::new()),
             None => {}
         }
-        let path = field(&[
-            "file_path",
-            "filePath",
-            "path",
-            "Path",
-            "AbsolutePath",
-            "TargetFile",
-            "notebook_path",
-        ]);
-        match path.and_then(Value::as_str) {
+        match field(&PATH_FIELDS).and_then(Value::as_str) {
             Some(p) => Request::Path(p.to_string()),
             None => Request::Other,
         }
@@ -372,6 +566,53 @@ mod tests {
         );
         // Own deny rules do not replace the built-in protection.
         assert!(denied(&bash(&p, "rm -fr ~")));
+    }
+
+    #[test]
+    fn risky_operations_follow_their_setting() {
+        let rules = |action: &str| {
+            let src = format!("[risks]\ndelete_outside = \"{action}\"\n");
+            PolicyEngine::parse_toml(&src).unwrap()
+        };
+        let outside = "rm -r /srv/x";
+        assert_eq!(bash(&PolicyEngine::default(), outside), Verdict::Confirm);
+        assert_eq!(bash(&rules("ask"), outside), Verdict::Confirm);
+        assert_eq!(bash(&rules("allow"), outside), Verdict::Pass);
+        assert!(matches!(
+            bash(&rules("deny"), outside),
+            Verdict::Deny(Denial::Risk(_))
+        ));
+        // Forbidden operations have no setting.
+        assert!(matches!(
+            bash(&rules("allow"), "rm -r /usr"),
+            Verdict::Deny(Denial::Forbidden(_))
+        ));
+        assert!(PolicyEngine::parse_toml("[risks]\ndestroy = \"allow\"").is_err());
+        assert!(PolicyEngine::parse_toml("[risks]\nssh_key = \"yes\"").is_err());
+        for action in [RiskAction::Allow, RiskAction::Ask, RiskAction::Deny] {
+            assert_eq!(RiskAction::parse(action.id()), Some(action));
+        }
+    }
+
+    #[test]
+    fn a_project_can_only_tighten_risky_operations() {
+        use RiskAction::{Allow, Ask, Deny};
+        let with = |delete_outside| PolicyEngine {
+            risks: RiskRules {
+                delete_outside,
+                ..RiskRules::default()
+            },
+            ..PolicyEngine::empty()
+        };
+        let merged = |global, local| {
+            let risks = with(global).merged_with(&with(local)).risks;
+            risks.action(RiskKind::Delete)
+        };
+        assert_eq!(merged(Some(Allow), None), Allow);
+        assert_eq!(merged(Some(Allow), Some(Ask)), Ask);
+        assert_eq!(merged(None, Some(Allow)), Ask);
+        assert_eq!(merged(Some(Deny), Some(Allow)), Deny);
+        assert_eq!(merged(None, Some(Deny)), Deny);
     }
 
     #[test]
@@ -518,10 +759,54 @@ mod tests {
     }
 
     #[test]
+    fn requests_are_spelled_out_in_full() {
+        let bash = view_request(
+            "Bash",
+            r#"{"command":"make\ntest","timeout":5,"description":"Run"}"#,
+        );
+        assert_eq!(bash.kind, RequestKind::Command);
+        assert_eq!(bash.subject, "make\ntest");
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(
+            bash.fields,
+            [pair("description", "Run"), pair("timeout", "5")]
+        );
+
+        let edit = view_request(
+            "Edit",
+            r#"{"file_path":"/a","new_string":"n","old_string":"o"}"#,
+        );
+        assert_eq!(
+            (edit.kind, edit.subject.as_str()),
+            (RequestKind::File, "/a")
+        );
+        assert_eq!(
+            edit.fields,
+            [pair("old_string", "o"), pair("new_string", "n")]
+        );
+
+        let codex = view_request("Bash", "cargo test\n(/work)");
+        assert_eq!(codex.subject, "cargo test");
+        assert_eq!(codex.fields, [pair("cwd", "/work")]);
+
+        let argv = view_request("shell", r#"{"cmd":["rm","a b","c"]}"#);
+        assert_eq!(argv.subject, "rm 'a b' c");
+
+        // A second field that also looks like the command is not dropped.
+        let two = view_request("Bash", r#"{"command":"ls","cmd":"other"}"#);
+        assert_eq!(two.fields, [pair("cmd", "other")]);
+
+        let text = view_request("Permissions", "needs network");
+        assert_eq!(text.kind, RequestKind::Other);
+        assert_eq!(text.subject, "needs network");
+    }
+
+    #[test]
     fn repo_rules_only_tighten() {
         let local = PolicyEngine {
             allow: vec!["make".into()],
             deny: vec!["curl".into()],
+            ..PolicyEngine::empty()
         };
         let m = PolicyEngine::default().merged_with(&local);
         assert!(denied(&bash(&m, "git status && curl x")));

@@ -478,6 +478,8 @@ mod tests {
                 session: session.into(),
                 title: title.into(),
                 detail: "rm -rf x".into(),
+                risks: Vec::new(),
+                once_only: false,
             },
         })
     }

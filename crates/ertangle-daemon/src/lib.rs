@@ -70,7 +70,7 @@ pub use paths::{
     config_dir, default_token_path, log_path, noise_key_path, runtime_dir, socket_path, state_dir,
 };
 pub mod mcp;
-pub use permission::{load_local_policy, load_policy};
+pub use permission::{load_local_policy, load_policy, risk_for_people};
 pub mod web;
 
 use anyhow::{bail, Context, Result};

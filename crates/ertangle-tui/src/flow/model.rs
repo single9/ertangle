@@ -473,6 +473,8 @@ mod tests {
                 session: "a".into(),
                 title: "Bash".into(),
                 detail: String::new(),
+                risks: Vec::new(),
+                once_only: false,
             },
         );
         app.state

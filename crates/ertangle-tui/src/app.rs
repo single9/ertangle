@@ -540,6 +540,8 @@ pub(crate) struct App {
     pub(crate) sessions_offset: usize,
     /// Transcript rect, scroll offset, and inner width from the last draw (for mouse selection).
     pub(crate) transcript_area: Rect,
+    /// The approval prompt of the selected session.
+    pub(crate) approval: crate::approval::ApprovalView,
     pub(crate) transcript_offset: usize,
     pub(crate) transcript_inner_w: usize,
     /// Mouse drag selection range: `((start_row, start_col), (cur_row, cur_col))`,
@@ -770,6 +772,7 @@ impl App {
             sessions_area: Rect::default(),
             sessions_offset: 0,
             transcript_area: Rect::default(),
+            approval: crate::approval::ApprovalView::default(),
             transcript_offset: 0,
             transcript_inner_w: 0,
             selection: None,
@@ -2256,10 +2259,12 @@ impl App {
     /// Return the unanswered approval request id for the currently selected session.
     pub(crate) fn selected_permission(&self) -> Option<String> {
         let id = self.selected_id()?;
-        self.state
-            .pending_permissions
-            .values()
-            .find(|p| p.session == id)
+        let pending = &self.state.pending_permissions;
+        // Request ids are random, so a new one may sort first: stay with the one on screen.
+        pending
+            .get(&self.approval.req)
+            .filter(|p| p.session == id)
+            .or_else(|| pending.values().find(|p| p.session == id))
             .map(|p| p.req.clone())
     }
 
@@ -3616,6 +3621,7 @@ pub(crate) struct RenderSnapshot {
     is_scope_here: bool,
     show_ended: bool,
     has_pending_banner: bool,
+    approval: (String, bool),
 }
 
 impl App {
@@ -3639,6 +3645,10 @@ impl App {
             show_ended: self.show_ended,
             has_pending_banner: !crate::draw::banner_permissions(self).is_empty()
                 || !crate::draw::banner_questions(self).is_empty(),
+            approval: (
+                self.selected_permission().unwrap_or_default(),
+                self.approval.expanded,
+            ),
         }
     }
 }

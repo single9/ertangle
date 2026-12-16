@@ -303,6 +303,16 @@
       margin-bottom: 10px;
       word-break: break-all;
     }
+    /* 核准請求：完整顯示內容，過長時在區塊內捲動。 */
+    .ap-why { color: var(--yellow); margin-bottom: 6px; font-family: var(--font-sans, inherit); }
+    .ap-body { max-height: 38vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
+    .ap-subject { font-weight: 700; }
+    .ap-field { margin-top: 6px; }
+    .ap-label { color: var(--text-dim); }
+    .ap-where { margin-top: 8px; }
+    .ap-old { color: var(--red); }
+    .ap-new { color: var(--green); }
+    .ap-scope { color: var(--text-dim); margin-top: 8px; font-family: var(--font-sans, inherit); }
     /* 跨主機配對碼提示 (T161)：大字等寬數字，讓另一支手機可直接讀取。 */
     .pair-notice { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
     .pair-notice-head { color: var(--yellow); font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
@@ -1859,9 +1869,6 @@
         </div>
         <div id="urgent-detail" class="urgent-desc"></div>
         <div id="urgent-action-row" class="btn-row">
-          <button class="btn-pill btn-allow" onclick="submitPermission('Allow')">Allow 放行</button>
-          <button class="btn-pill btn-always" onclick="submitPermission('Always')">Always 總是</button>
-          <button class="btn-pill btn-deny" onclick="submitPermission('Deny')">Deny 拒絕</button>
         </div>
       </div>
 
@@ -3218,6 +3225,7 @@
           x.status = event.status;
           if (["exited", "failed"].includes(event.status)) {
             x.ended_ms = x.ended_ms || record.ts || Date.now();
+            dropSessionRequests(event.session);
           } else {
             x.ended_ms = null;
           }
@@ -3244,6 +3252,7 @@
         }
       } else if (kind === "session_exited") {
         flushPendingPrompts(event.session, Infinity);
+        dropSessionRequests(event.session);
         const x = getOwn(state.sessions, event.session);
         if (x) {
           if (isLive(x)) x.status = "exited";
@@ -4446,9 +4455,9 @@
       const urgentActionRow = document.getElementById("urgent-action-row");
       const chatQuestionSlot = document.getElementById("chat-question-slot");
       const permissionActions = `
-            <button class="btn-pill btn-allow" onclick="submitPermission('allow')">Allow 放行</button>
-            <button class="btn-pill btn-always" title="這個 session 內的相同操作不再詢問" onclick="submitPermission('allow_always')">Always 總是</button>
-            <button class="btn-pill btn-deny" onclick="submitPermission('deny')">Deny 拒絕</button>`;
+            <button class="btn-pill btn-allow" onclick="submitPermission('allow')">允許這一次</button>
+            <button class="btn-pill btn-always" onclick="submitPermission('allow_always')">總是允許</button>
+            <button class="btn-pill btn-deny" onclick="submitPermission('deny')">拒絕</button>`;
       const inlineQuestion = !!activeQuestion && currentTab === "chat" && activeQuestion.session === activeSession;
       const pendingXhostSpawn = answerableKeys.some(k => state.pending_questions[k].session === XHOST_SPAWN_SESSION);
       chatQuestionSlot.style.display = inlineQuestion ? "block" : "none";
@@ -4507,29 +4516,26 @@
         }
         setCardHtml(reviewSlot, questionCardsHtml(questionGroup, "review", total), `review:${questionSig(questionGroup)}:${total}`);
       } else if (pendingKeys.length > 0) {
-        const req = state.pending_permissions[pendingKeys[0]];
+        // 請求的 id 是隨機的，新請求可能排在前面；畫面與按鈕維持在正在看的那一個。
+        const shownReq = pendingApprovalReq && pendingKeys.includes(pendingApprovalReq.req) ? pendingApprovalReq.req : pendingKeys[0];
+        const req = state.pending_permissions[shownReq];
+        const reqSig = `perm:${req.req}:${pendingKeys.length}`;
         pendingApprovalReq = req;
         if (!pairingNotice) {
           urgentBanner.style.display = "block";
           urgentTitle.innerText = "待核准操作 (Waiting Approval)";
-          document.getElementById("urgent-session-id").innerText = req.session;
+          const more = pendingKeys.length > 1 ? ` (另有 ${pendingKeys.length - 1} 項)` : "";
+          document.getElementById("urgent-session-id").innerText = (state.sessions[req.session]?.label || req.session) + more;
           document.getElementById("urgent-detail").style.display = "";
-          document.getElementById("urgent-detail").innerText = `${req.title}：${req.detail}`;
+          setCardHtml(document.getElementById("urgent-detail"), approvalHtml(req), reqSig);
           setCardHtml(urgentActionRow, permissionActions, "perm");
         }
 
-        reviewSlot.dataset.sig = "perm";
-        reviewSlot.innerHTML = `
+        setCardHtml(reviewSlot, `
           <div style="background:#221804; border:1px solid var(--yellow); padding:10px 12px; border-radius:8px;">
-            <div style="color:var(--yellow); font-weight:600; margin-bottom:4px;">${escapeHtml(req.title)}</div>
-            <div style="font-family:var(--font-mono); font-size:12px; margin-bottom:8px;">${escapeHtml(req.detail)}</div>
-            <div class="btn-row">
-              <button class="btn-pill btn-allow" onclick="submitPermission('allow')">Allow 放行</button>
-              <button class="btn-pill btn-always" title="這個 session 內的相同操作不再詢問" onclick="submitPermission('allow_always')">Always 總是</button>
-              <button class="btn-pill btn-deny" onclick="submitPermission('deny')">Deny 拒絕</button>
-            </div>
-          </div>
-        `;
+            <div style="font-family:var(--font-mono); font-size:12px; margin-bottom:8px;">${approvalHtml(req)}</div>
+            <div class="btn-row">${permissionActions}</div>
+          </div>`, reqSig);
       } else {
         if (!pairingNotice) {
           urgentBanner.style.display = "none";
@@ -5774,6 +5780,89 @@
       if (!el || el.dataset.sig === sig) return;
       el.dataset.sig = sig;
       el.innerHTML = html;
+    }
+
+    // 已結束的 session 不會再收到答案。
+    function dropSessionRequests(session) {
+      for (const pending of [state.pending_permissions, state.pending_questions]) {
+        for (const id of Object.keys(pending || {})) {
+          if (pending[id].session === session) delOwn(pending, id);
+        }
+      }
+    }
+
+    const RISK_LABELS = {
+      "destroy": "刪除系統或家目錄、格式化磁碟",
+      "delete": "刪除專案外的目錄",
+      "force-push": "強制 push",
+      "ssh-key": "存取 SSH 金鑰"
+    };
+    const COMMAND_FIELDS = ["command", "cmd", "CommandLine"];
+    const PATH_FIELDS = ["file_path", "filePath", "path", "Path", "AbsolutePath", "TargetFile", "notebook_path"];
+    const APPROVAL_FIELDS = {
+      description: ["agent 的說明", ""],
+      old_string: ["原本的內容", "ap-old"],
+      new_string: ["新的內容", "ap-new"],
+      content: ["寫入的內容", "ap-new"]
+    };
+
+    // 把會隱藏或重排文字的字元顯示成跳脫字元，避免看到的內容與實際執行的不同。
+    function visibleText(str) {
+      return String(str ?? "").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g,
+        c => `\\u{${c.codePointAt(0).toString(16)}}`);
+    }
+
+    // 與 core 的 `view_request` 相同：指令或檔案，加上請求中其餘的欄位。
+    function viewRequest(req) {
+      let input = null;
+      try { input = JSON.parse(req.detail); } catch (_) { /* 純文字的請求 */ }
+      if (typeof input === "string") return { kind: "command", subject: input, fields: [] };
+      if (!input || typeof input !== "object" || Array.isArray(input)) {
+        const isCommand = (req.title || "").toLowerCase() === "bash";
+        return { kind: isCommand ? "command" : "other", subject: req.detail || "", fields: [] };
+      }
+      const commandKey = COMMAND_FIELDS.find(k => k in input);
+      const pathKey = commandKey ? null : PATH_FIELDS.find(k => typeof input[k] === "string");
+      const key = commandKey || pathKey;
+      const text = v => typeof v === "string" ? v : JSON.stringify(v);
+      const order = ["description", "old_string"];
+      const rank = k => order.includes(k) ? order.indexOf(k) : order.length;
+      const fields = Object.keys(input)
+        .filter(k => k !== key && input[k] !== null)
+        .sort((a, b) => rank(a) - rank(b))
+        .map(k => [k, text(input[k])]);
+      return { kind: commandKey ? "command" : (pathKey ? "file" : "other"), subject: key ? text(input[key]) : "", fields };
+    }
+
+    function approvalHtml(req) {
+      const view = viewRequest(req);
+      const sess = state.sessions[req.session];
+      const risks = req.risks || [];
+      const asksAlways = sess?.permission === "ask";
+      const riskText = r => `${RISK_LABELS[r.kind] || r.kind}${r.target ? ` (${r.target})` : ""}`;
+      const esc = v => escapeHtml(visibleText(v));
+      const tool = (req.title || "").split(/\s+/)[0];
+      const what = { command: "執行指令", file: `${tool} 檔案` }[view.kind] || req.title;
+      let why = risks.map(riskText).join("、");
+      if (!why && asksAlways && !req.once_only) why = "這個 session 的權限模式是 ask";
+      let scope;
+      if (req.once_only) scope = "這種請求每次都會詢問，與「允許這一次」相同";
+      else if (risks.some(r => !r.exact)) scope = "目標不明確，下次仍會詢問，與「允許這一次」相同";
+      else if (risks.length && !asksAlways) scope = `這個 session 內不再詢問：${risks.map(riskText).join("、")}`;
+      else if (view.kind === "command") scope = "這個 session 內不再詢問完全相同的指令";
+      else if (view.kind === "file") scope = `這個 session 內不再詢問用 ${tool} 處理這個檔案`;
+      else scope = "這個 session 內不再詢問完全相同的請求";
+      const fields = view.fields.map(([name, value]) => {
+        const [label, cls] = Object.hasOwn(APPROVAL_FIELDS, name) ? APPROVAL_FIELDS[name] : [name, ""];
+        const sep = value.includes("\n") ? "\n" : "";
+        return `<div class="ap-field"><span class="ap-label">${esc(label)}：</span>${sep}<span class="${cls}">${esc(value)}</span></div>`;
+      }).join("");
+      const where = sess?.cwd && !req.once_only ? `<div class="ap-label ap-where">目錄：${esc(sess.cwd)}</div>` : "";
+      return `
+        <div class="ap-why">${esc(what)}${why ? `<br>需要核准的原因：${esc(why)}` : ""}</div>
+        <div class="ap-body"><div class="ap-subject">${esc(view.subject)}</div>${fields}</div>
+        ${where}
+        <div class="ap-scope">「總是允許」：${esc(scope)}</div>`;
     }
 
     function questionCardsHtml(qs, scope, total) {

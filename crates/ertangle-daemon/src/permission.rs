@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use ertangle_core::{
     grant_keys, redact_secrets, Decision, Denial, Event, MsgKind, PermissionPolicy,
-    PermissionRequest, PolicyEngine, RiskContext, Session, SessionId, Target, Verdict,
+    PermissionRequest, PolicyEngine, RiskContext, RiskKind, Session, SessionId, Target, Verdict,
 };
 use tr::tr;
 
@@ -40,9 +40,33 @@ pub(crate) fn denial_for_agent(denial: &Denial) -> String {
             "Denied by a built-in ertangle rule: deleting the root, home or a system directory and formatting a disk are never allowed (here: {}). No setting or approval changes that. Do not look for another way; if it is really needed, ask the user to do it themselves.",
             risk.target
         ),
+        Denial::Risk(risk) => format!(
+            "Denied by an ertangle setting ([risks] in policy.toml): the user does not allow {} (here: {}). Do not work around it; if the task needs this, tell the user, who can change it in :settings.",
+            risk_for_agent(risk.kind),
+            risk.target
+        ),
         Denial::Rule(rule) => format!(
             "Denied by the ertangle deny rule `{rule}` in policy.toml. Do not work around it; if the task needs this, tell the user, who can change the rule."
         ),
+    }
+}
+
+fn risk_for_agent(kind: RiskKind) -> &'static str {
+    match kind {
+        RiskKind::Destroy => "deleting a system or home directory or formatting a disk",
+        RiskKind::Delete => "deleting directories outside the project",
+        RiskKind::ForcePush => "force pushes",
+        RiskKind::SshKey => "access to SSH keys",
+    }
+}
+
+/// Names a risky operation the way the settings panel does.
+pub fn risk_for_people(kind: RiskKind) -> String {
+    match kind {
+        RiskKind::Destroy => tr!("刪除系統或家目錄、格式化磁碟"),
+        RiskKind::Delete => tr!("刪除專案外的目錄"),
+        RiskKind::ForcePush => tr!("強制 push"),
+        RiskKind::SshKey => tr!("存取 SSH 金鑰"),
     }
 }
 
@@ -51,6 +75,11 @@ fn denial_for_people(denial: &Denial) -> String {
     match denial {
         Denial::Forbidden(risk) => tr!(
             "已拒絕：內建規則禁止刪除系統或家目錄以及格式化磁碟 ({target})，無法放行",
+            target = risk.target
+        ),
+        Denial::Risk(risk) => tr!(
+            "已拒絕：核准規則不允許{what} ({target})，可在 :settings 調整",
+            what = risk_for_people(risk.kind),
             target = risk.target
         ),
         Denial::Rule(rule) => tr!(
@@ -74,12 +103,8 @@ pub fn load_policy(config_dir: &Path) -> Result<PolicyEngine, String> {
 
 /// Repo-level `.ertangle/policy.toml`; returns empty rules if absent.
 pub fn load_local_policy(dir: &Path) -> Result<PolicyEngine, String> {
-    read_rules(&config::repo_local_file(dir, "policy.toml")).unwrap_or_else(|| {
-        Ok(PolicyEngine {
-            allow: vec![],
-            deny: vec![],
-        })
-    })
+    read_rules(&config::repo_local_file(dir, "policy.toml"))
+        .unwrap_or_else(|| Ok(PolicyEngine::empty()))
 }
 
 /// Where the session's commands run, to tell its own files from everything else.
@@ -146,9 +171,12 @@ impl Shared {
         }
     }
 
-    /// Settles a request by the rules, earlier approvals and the session policy; `None` means
-    /// ask a person.
-    pub(crate) fn auto_decision(&self, sid: &SessionId, p: &PermissionRequest) -> Option<Ruling> {
+    /// The rules for a session with those of its project on top, what was already approved, and
+    /// where its commands run.
+    fn session_rules(
+        &self,
+        sid: &SessionId,
+    ) -> (PolicyEngine, HashSet<String>, RiskContext, PermissionPolicy) {
         let mut policy = self.global_policy();
         let (session, granted) = {
             let inner = lock(&self.inner);
@@ -162,8 +190,18 @@ impl Shared {
             }
         }
         let ctx = risk_context(session.as_ref());
-        let verdict = policy.review(&p.title, &p.detail, &ctx, &granted);
-        decide(verdict, session.map(|s| s.permission).unwrap_or_default())
+        let permission = session.map(|s| s.permission).unwrap_or_default();
+        (policy, granted, ctx, permission)
+    }
+
+    /// Settles a request by the rules, earlier approvals and the session policy; `None` means
+    /// ask a person.
+    pub(crate) fn auto_decision(&self, sid: &SessionId, p: &PermissionRequest) -> Option<Ruling> {
+        let (policy, granted, ctx, permission) = self.session_rules(sid);
+        decide(
+            policy.review(&p.title, &p.detail, &ctx, &granted),
+            permission,
+        )
     }
 
     /// Emits that a rule settled the request.
@@ -177,8 +215,13 @@ impl Shared {
     }
 
     /// Puts a request to the user, and tells the parent session if it stays unanswered.
-    pub(crate) fn request_approval(self: &Arc<Self>, request: PermissionRequest) {
+    pub(crate) fn request_approval(self: &Arc<Self>, mut request: PermissionRequest) {
         let req = request.req.clone();
+        if !request.once_only {
+            let (policy, granted, ctx, _) = self.session_rules(&request.session);
+            request.risks =
+                policy.risks_to_confirm(&request.title, &request.detail, &ctx, &granted);
+        }
         self.emit(Event::PermissionRequested { request });
         let weak = Arc::downgrade(self);
         std::thread::spawn(move || {

@@ -2657,6 +2657,8 @@ pub(crate) fn ask_user(
         session: sid.clone(),
         title,
         detail,
+        risks: Vec::new(),
+        once_only: !use_policy,
     };
     if use_policy {
         if let Some(ruling) = shared.auto_decision(&sid, &p) {

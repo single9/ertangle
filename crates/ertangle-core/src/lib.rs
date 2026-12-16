@@ -19,7 +19,10 @@ pub use contract::{CheckSnapshot, SessionCheckpoint, TaskContract};
 /// Package version with short git commit hash when available.
 pub const VERSION_WITH_HASH: &str = env!("ERTANGLE_VERSION_WITH_HASH");
 
-pub use policy::{grant_keys, Denial, PolicyEngine, Verdict};
+pub use policy::{
+    grant_keys, view_request, Denial, PolicyEngine, RequestKind, RequestView, RiskAction,
+    RiskRules, Verdict,
+};
 pub use risk::{Risk, RiskContext, RiskKind};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -1213,6 +1216,12 @@ pub struct PermissionRequest {
     pub title: String,
     /// Details (command, path, diff summary).
     pub detail: String,
+    /// The risky operations it is asked for; empty when the session asks about everything.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub risks: Vec<Risk>,
+    /// Asked every time: approving it "always" is not remembered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub once_only: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -1747,6 +1756,12 @@ impl State {
         }
     }
 
+    /// Drops what an ended session still asked: nobody is left to take the answer.
+    fn remove_session_requests(&mut self, session: &str) {
+        self.remove_session_questions(session);
+        self.pending_permissions.retain(|_, p| p.session != session);
+    }
+
     /// Restores a session from `WaitingApproval` back to `Busy` once it has no
     /// remaining pending permission requests or interactive questions.
     fn resume_if_no_pending_prompts(&mut self, session: &str) {
@@ -1960,6 +1975,9 @@ impl State {
             Event::SessionStatus { session, status } => {
                 if !matches!(status, SessionStatus::Busy | SessionStatus::WaitingApproval) {
                     self.flush_all_pending_prompts(session);
+                }
+                if !status.is_live() {
+                    self.remove_session_requests(session);
                 }
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.status = *status;
@@ -2281,7 +2299,7 @@ impl State {
             }
             Event::SessionExited { session, .. } => {
                 self.flush_all_pending_prompts(session);
-                self.remove_session_questions(session);
+                self.remove_session_requests(session);
                 if let Some(s) = self.sessions.get_mut(session) {
                     if s.status.is_live() {
                         s.status = SessionStatus::Exited;
@@ -3918,6 +3936,8 @@ pub(crate) mod tests {
                     session: "s1".into(),
                     title: "Bash".into(),
                     detail: "rm -rf /".into(),
+                    risks: Vec::new(),
+                    once_only: false,
                 },
             },
         ));
@@ -3935,6 +3955,42 @@ pub(crate) mod tests {
         ));
         assert!(st.pending_permissions.is_empty());
         assert_eq!(st.sessions["s1"].status, SessionStatus::Busy);
+    }
+
+    #[test]
+    fn an_ended_session_takes_its_requests_along() {
+        let exited = Event::SessionExited {
+            session: "s1".into(),
+            code: Some(0),
+        };
+        // A daemon restart marks the session as failed without an exit.
+        let failed = Event::SessionStatus {
+            session: "s1".into(),
+            status: SessionStatus::Failed,
+        };
+        for end in [exited, failed] {
+            let mut st = State::new();
+            for id in ["s1", "s2"] {
+                st.apply(&rec(
+                    1,
+                    Event::SessionStarted {
+                        session: crate::tests::sample_session(id),
+                    },
+                ));
+                let request = PermissionRequest {
+                    req: format!("r-{id}"),
+                    session: id.into(),
+                    title: "Bash".into(),
+                    detail: "make".into(),
+                    risks: Vec::new(),
+                    once_only: false,
+                };
+                st.apply(&rec(2, Event::PermissionRequested { request }));
+            }
+            st.apply(&rec(3, end));
+            let left: Vec<_> = st.pending_permissions.keys().collect();
+            assert_eq!(left, ["r-s2"]);
+        }
     }
 
     #[test]
