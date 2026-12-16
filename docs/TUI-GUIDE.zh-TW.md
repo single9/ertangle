@@ -211,7 +211,7 @@
 | `Option` / `Cmd` 編輯快速鍵 | 支援 macOS / readline 游標移動與刪除快速鍵 (`Option+Left/Right`、`Option+Backspace` / `Ctrl-W`、`Option+Delete`、`Cmd+Left/Right/Backspace`、`Ctrl-K`) |
 | 已停止 Session 送出確認 | 對已結束、失敗或休眠中的 Session 送出訊息前會彈出確認提示，同意後自動恢復或喚醒 (取消時保留草稿) |
 | `Alt-Enter` | **加入提示詞佇列**：若 Session 正忙碌，先排入 Daemon 佇列，待閒置時自動送出；排隊中的提示詞會以較暗樣式加上 `[排隊中]` 顯示於對話紀錄尾端，送出後即轉為一般提示詞列 |
-| Agent 忙碌時按 `Enter` | 提示詞立即送給 Agent，在 Agent 讀取前以較暗樣式加上 `[等待送達]` 顯示 (Claude 與 Codex 在步驟之間讀取，ACP Agent 在前一輪結束後逐則讀取；中斷或達到用量上限時，尚未讀取的提示詞不會送出，逐字稿會註明幾則未送出)，讀取後在對應位置轉為一般提示詞列 |
+| Agent 忙碌時按 `Enter` | 提示詞立即送給 Agent，在 Agent 讀取前以較暗樣式加上 `[等待送達 · S 立即送出]` 顯示 (Claude 與 Codex 在步驟之間讀取，ACP Agent 在前一輪結束後逐則讀取；按 `S` 或 `:sendnow` 可中斷目前回合併立即送出等待中的提示詞；按 `x` 中斷或達到用量上限時，ACP Agent 尚未讀取的提示詞不會送出，逐字稿會註明幾則未送出；Claude 則會在按 `x` 後接著處理已收到的提示詞)，讀取後在對應位置轉為一般提示詞列 |
 | `↑` / `↓` | 瀏覽指令與提示詞歷史紀錄 (重啟後仍會保留) |
 
 ### 建立 Session 模式快速鍵 (Spawn Mode)
@@ -237,6 +237,7 @@
 | `G` | 清理 (GC) 已完成且已合併的 Worktree |
 | `z` | 切換 Session 暫停 (`SIGSTOP`) 與恢復 (`SIGCONT`) |
 | `x` | 中斷目前的 Agent 回合 (Cancel) |
+| `S` | 中斷目前回合併立即送出等待中的提示詞 (`:sendnow`) |
 | `K` | 強制終止所選 Agent 子處理程序 (Kill) |
 | `a` / `A` / `d` | 權限核准請求：允許一次 / 本回合一律允許 / 拒絕 |
 

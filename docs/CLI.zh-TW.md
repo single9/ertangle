@@ -72,7 +72,7 @@ ertangle playbook <name> "<goal>"                  # 透過內建或自訂劇本
 ertangle export <session> [--tree] [--diff] [-o <path>] # 匯出 Markdown 報告 (省略 -o 時輸出至 stdout)
 
 # 提示詞與佇列
-ertangle prompt [--queue] <session-or-label> "prompt text"
+ertangle prompt [--queue | --now] <session-or-label> "prompt text"
 ertangle queue <session-or-label> [--clear]        # 檢視或清空提示詞佇列
 
 # Worktree 與程式碼審查

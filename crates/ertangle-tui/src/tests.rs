@@ -14298,7 +14298,9 @@ fn pending_prompt_is_dim_until_the_agent_takes_it() {
     );
     let pending_row = row_text(&term, pending_y);
     assert!(
-        pending_row.replace(' ', "").contains("[等待送達]"),
+        pending_row
+            .replace(' ', "")
+            .contains("[等待送達·S立即送出]"),
         "{pending_row}"
     );
     let buf = term.backend().buffer();
@@ -14331,7 +14333,7 @@ fn pending_prompt_is_dim_until_the_agent_takes_it() {
     app.md_cache = None;
     let (term, _) = render_size(&mut app, 120, 24);
     let text = buffer_text(&term).replace(' ', "");
-    assert!(!text.contains("[等待送達]"), "{text}");
+    assert!(!text.contains("[等待送達·S立即送出]"), "{text}");
     let tool_y = find(&term, "tool output").expect("tool output row");
     let line_y = find(&term, "steer this").expect("delivered prompt row");
     assert!(tool_y < line_y);
@@ -14340,4 +14342,50 @@ fn pending_prompt_is_dim_until_the_agent_takes_it() {
         .find(|&x| buf[(x, line_y)].symbol() == "❯")
         .expect("prompt mark cell");
     assert!(!buf[(mark_x, line_y)].modifier.contains(Modifier::DIM));
+}
+
+#[test]
+fn send_now_key_command_and_pending_tag() {
+    let mut app = sample_app(&[]);
+    let (mut w, peer) = pair_writer();
+
+    // Normal-mode `S` sends Request::SendNow for the selected session.
+    key(&mut app, &mut w, KeyCode::Char('S'));
+    // `:sendnow` command sends Request::SendNow.
+    crate::commands::execute_command(&mut app, &mut w, "sendnow").unwrap();
+
+    let mut reader = std::io::BufReader::new(peer);
+    let mut line1 = String::new();
+    let mut line2 = String::new();
+    std::io::BufRead::read_line(&mut reader, &mut line1).unwrap();
+    std::io::BufRead::read_line(&mut reader, &mut line2).unwrap();
+    let req: Request = ertangle_protocol::decode_line(&line1).unwrap();
+    let req2: Request = ertangle_protocol::decode_line(&line2).unwrap();
+    assert!(matches!(req, Request::SendNow { ref session } if session == "ses_test"));
+    assert!(matches!(req2, Request::SendNow { ref session } if session == "ses_test"));
+
+    // Pending tag shows `等待送達 · S 立即送出`, while queued tag remains `排隊中`.
+    app.state.pending_prompts.insert(
+        "ses_test".into(),
+        vec![ertangle_core::PendingPrompt {
+            text: "wait".into(),
+            from: None,
+        }],
+    );
+    app.state
+        .queues
+        .insert("ses_test".into(), vec!["queued".into()]);
+    let lines = crate::draw::queued_prompt_lines(&app, &"ses_test".into(), 80);
+    let joined: String = lines
+        .iter()
+        .map(|l| {
+            l.spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(joined.contains("等待送達 · S 立即送出"), "{joined}");
+    assert!(joined.contains("[排隊中]"), "{joined}");
 }

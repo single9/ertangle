@@ -797,6 +797,10 @@ msgid "與另一台主機配對 (在對端畫面讀取 6 位數配對碼)"
 msgstr "Pair with another host (read the 6-digit code on the other side)"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "若 session 忙碌，中斷目前回合併立即送出等待中的提示詞"
+msgstr "If the session is busy, interrupt the current turn and deliver pending prompts now"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "若 session 忙碌，先排入待送佇列，等閒下來再自動送出"
 msgstr "If the session is busy, queue the prompt and send it automatically once it is idle"
 
@@ -1443,6 +1447,10 @@ msgid ""
 msgstr ""
 "⚠ Process exited with code {code}; last {count} line(s) of stderr:\n"
 "{lines}\n"
+
+#: crates/ertangle-adapter/src/lib.rs
+msgid "{transport} 不支援立即送出等待中的提示詞"
+msgstr "{transport} does not support delivering pending prompts now"
 
 #: crates/ertangle-adapter/src/lib.rs
 msgid "{transport} 不支援回答問題"
@@ -2290,6 +2298,18 @@ msgstr "The new limit (${budget}) must be higher than the amount spent so far ($
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid "已將 {label} 的預算上限設為 ${budget}"
 msgstr "Set the budget limit of {label} to ${budget}"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "PTY session 不支援立即送出等待中的提示詞"
+msgstr "PTY sessions do not support delivering pending prompts now"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "沒有等待送達的提示詞"
+msgstr "No pending prompts"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "已中斷目前回合，正在送出等待中的提示詞"
+msgstr "Interrupted current turn; delivering pending prompts"
 
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid "已停止追蹤主機「{host}」上的遠端 session {id}"
@@ -3831,6 +3851,10 @@ msgstr "[text|clear]  Queue a prompt, sent when the session is idle; without arg
 msgid "取消最後一則排隊並放回輸入框"
 msgstr "Remove the last queued prompt and put it back in the input box"
 
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/help.rs
+msgid "中斷目前回合併立即送出等待中的提示詞"
+msgstr "Interrupt current turn and deliver pending prompts now"
+
 #: crates/ertangle-tui/src/commands.rs
 msgid "[on|off|status|qr|copy|<addr>]  設定與啟動 Web 版"
 msgstr "[on|off|status|qr|copy|<addr>]  Configure and start the Web version"
@@ -3974,6 +3998,14 @@ msgstr "Test notification sent; {state}"
 #: crates/ertangle-tui/src/commands.rs
 msgid "用法：:notify [on|off|test]"
 msgstr "Usage: :notify [on|off|test]"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "請先選取一個 session"
+msgstr "Select a session first"
+
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/input.rs
+msgid "已要求立即送出等待中的提示詞"
+msgstr "Requested immediate delivery of pending prompts"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "已關閉 Web 版並儲存至設定檔"
@@ -4772,8 +4804,8 @@ msgid " E 摺疊 "
 msgstr " E fold "
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "等待送達"
-msgstr "pending"
+msgid "等待送達 · S 立即送出"
+msgstr "pending · S send now"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "排隊中"
@@ -7149,6 +7181,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "等待送達"
+#~ msgstr "pending"
 
 #~ msgid " 命令 (Tab 自動完成) "
 #~ msgstr " Commands (Tab to complete) "

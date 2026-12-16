@@ -169,8 +169,11 @@ enum Cmd {
         #[arg(short = 'a', long = "attach")]
         attach: Vec<String>,
         /// 若 session 忙碌，先排入待送佇列，等閒下來再自動送出
-        #[arg(short = 'q', long = "queue")]
+        #[arg(short = 'q', long = "queue", conflicts_with = "now")]
         queue: bool,
+        /// 若 session 忙碌，中斷目前回合併立即送出等待中的提示詞
+        #[arg(long = "now", conflicts_with = "queue")]
+        now: bool,
         #[arg(required = true)]
         text: Vec<String>,
     },
@@ -793,8 +796,9 @@ fn main() -> Result<()> {
             session,
             attach,
             queue,
+            now,
             text,
-        } => cmd_prompt(session, text, attach, queue),
+        } => cmd_prompt(session, text, attach, queue, now),
         Cmd::Exec { session, command } => cmd_exec(session, command),
         Cmd::Queue { session, clear } => cmd_queue(session, clear),
         Cmd::Cancel { session } => cmd_cancel(session),
@@ -1159,5 +1163,24 @@ mod hosts_cli_tests {
         for old in ["xhost", "remotes"] {
             assert!(Cli::try_parse_from(["ertangle", old]).is_err(), "{old}");
         }
+    }
+
+    #[test]
+    fn prompt_now_flag_parses_and_conflicts_with_queue() {
+        let ok = Cli::try_parse_from(["ertangle", "prompt", "--now", "s1", "hello"]);
+        assert!(matches!(
+            ok,
+            Ok(Cli {
+                cmd: Some(Cmd::Prompt {
+                    now: true,
+                    queue: false,
+                    ..
+                }),
+                ..
+            })
+        ));
+        assert!(
+            Cli::try_parse_from(["ertangle", "prompt", "--now", "--queue", "s1", "hello"]).is_err()
+        );
     }
 }

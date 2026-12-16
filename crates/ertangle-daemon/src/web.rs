@@ -1500,6 +1500,14 @@ assert.ok(!("s1" in state.pending_prompts));
         );
     }
 
+    #[test]
+    fn web_has_send_now_button_and_command() {
+        assert!(INDEX_HTML.contains("立即送出"));
+        assert!(INDEX_HTML.contains("onclick=\"sendNow()\""));
+        assert!(INDEX_HTML.contains(":sendnow"));
+        assert!(INDEX_HTML.contains("op: \"send_now\""));
+    }
+
     /// T200: `:` lists and runs built-ins only, `/` the agent's reported commands only.
     #[test]
     fn web_colon_and_slash_split_the_command_palette() {

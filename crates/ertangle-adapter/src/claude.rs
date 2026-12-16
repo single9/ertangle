@@ -19,6 +19,7 @@ use crate::{AgentControl, AgentEvent, SessionSpec};
 use anyhow::{bail, Context, Result};
 use ertangle_core::{Cost, Decision, SessionStatus};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -27,14 +28,111 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tr::tr;
 
+/// Messages written to Claude's stdin that it has not read yet, oldest first.
+///
+/// Claude answers them by itself after an interrupt, so `send_now` never resends them; this only
+/// decides when the session is really idle. Observed with Claude Code 2.1.347:
+/// * prompts waiting together are replayed as one message, joined by newlines;
+/// * local slash commands (`/context`, `/cost`, `/compact`) are not replayed, they only end in
+///   their own `result`.
+#[derive(Default)]
+struct TurnQueueState {
+    unread: VecDeque<String>,
+    /// `send_now` interrupted a turn: hold back `Idle` until `unread` is empty.
+    send_now_active: bool,
+    /// An interrupt was requested and the turn it ends has not reported its `result` yet.
+    interrupting: bool,
+}
+
+impl TurnQueueState {
+    fn on_send(&mut self, text: &str) {
+        self.unread.push_back(text.trim().to_string());
+    }
+
+    /// The last message could not be written to stdin.
+    fn on_send_failed(&mut self) {
+        self.unread.pop_back();
+    }
+
+    /// Claude replayed `replayed`: removes and returns the messages it covers.
+    fn on_taken(&mut self, replayed: &str) -> Vec<String> {
+        let replayed = replayed.trim();
+        // Commands ahead of the prompt were handled without a replay, so start at the match.
+        let start = self
+            .unread
+            .iter()
+            .position(|t| !t.is_empty() && starts_with_message(replayed, t));
+        let Some(start) = start else {
+            // Unknown wording: assume the oldest, so `Idle` can never be held back forever.
+            return self.unread.pop_front().into_iter().collect();
+        };
+        let mut rest = replayed;
+        let mut end = start;
+        for text in self.unread.iter().skip(start) {
+            if !starts_with_message(rest, text) {
+                break;
+            }
+            rest = rest
+                .strip_prefix(text.as_str())
+                .unwrap_or(rest)
+                .trim_start();
+            end = end.saturating_add(1);
+        }
+        self.unread.drain(..end).collect()
+    }
+
+    fn on_cancel(&mut self) {
+        self.unread.clear();
+        self.send_now_active = false;
+        self.interrupting = true;
+    }
+
+    /// Whether to interrupt now. Not when everything was read (the running turn is already the
+    /// answer), nor while an earlier interrupt is still ending its turn.
+    fn on_send_now(&mut self) -> bool {
+        if self.unread.is_empty() || self.interrupting {
+            return false;
+        }
+        self.send_now_active = true;
+        self.interrupting = true;
+        true
+    }
+
+    /// A turn ended. Returns whether the session is idle now.
+    fn on_result(&mut self, is_interrupt: bool, is_error: bool) -> bool {
+        self.interrupting = false;
+        if is_error && !is_interrupt {
+            self.unread.clear();
+            self.send_now_active = false;
+            return false;
+        }
+        if !is_interrupt && self.unread.front().is_some_and(|t| is_slash_command(t)) {
+            self.unread.pop_front();
+        }
+        if self.send_now_active && !self.unread.is_empty() {
+            return false;
+        }
+        self.send_now_active = false;
+        true
+    }
+}
+
+/// Whether `text` is `message`, or starts with it followed by another line.
+fn starts_with_message(text: &str, message: &str) -> bool {
+    text.strip_prefix(message)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['\n', '\r']))
+}
+
 /// Reads the running Claude event stream.
 struct Conn {
     stdin: Mutex<ChildStdin>,
     stream: Mutex<StreamBuf>,
     /// Whether this message has already streamed via deltas (avoids duplicate output with the full assistant message).
     saw_delta: AtomicBool,
-    /// Set by `cancel()`: the next `error_during_execution` result is the user's interrupt, not a failure.
+    /// Set by `cancel()` / `send_now()`: the next `error_during_execution` result is the user's interrupt, not a failure.
     interrupted: AtomicBool,
+    /// Tracks unread prompts and `send_now` state across turns.
+    turn_queue: Mutex<TurnQueueState>,
     /// Whether the turn in progress was started by a `/command`, so a synthetic reply is its output.
     command_turn: AtomicBool,
     /// Input tokens (including cache reads and writes) summed over every `result` of this process.
@@ -256,7 +354,22 @@ impl Conn {
                 self.flush_stream();
                 self.emit_command_output(&out);
             }
-            UserLine::Taken(text) => self.emit(AgentEvent::PromptTaken(text)),
+            UserLine::Taken(text) => {
+                let taken = self
+                    .turn_queue
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .on_taken(&text);
+                // One event per prompt: a replay that joins several must settle every pending row.
+                if taken.len() > 1 {
+                    for t in taken {
+                        self.emit(AgentEvent::PromptTaken(t));
+                    }
+                } else {
+                    self.emit(AgentEvent::PromptTaken(text));
+                }
+                self.emit(AgentEvent::Status(SessionStatus::Busy));
+            }
             UserLine::ToolResults => self.on_tool_results(msg),
             UserLine::Ignore => {}
         }
@@ -325,10 +438,19 @@ impl Conn {
             self.emit(AgentEvent::Cost(cost));
         }
         let was_interrupted = self.interrupted.swap(false, Ordering::SeqCst);
-        if is_interrupt_result(msg, was_interrupted) {
+        let is_interrupt = is_interrupt_result(msg, was_interrupted);
+        let is_error = msg["is_error"].as_bool().unwrap_or(false);
+        let emit_idle = self
+            .turn_queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .on_result(is_interrupt, is_error);
+        if is_interrupt {
             // A user interrupt makes Claude report an errored result; the session itself is still healthy.
-            self.emit(AgentEvent::Status(SessionStatus::Idle));
-        } else if msg["is_error"].as_bool().unwrap_or(false) {
+            if emit_idle {
+                self.emit(AgentEvent::Status(SessionStatus::Idle));
+            }
+        } else if is_error {
             let detail = msg["result"].as_str().unwrap_or("").to_string();
             if ertangle_core::looks_like_limit(&detail) {
                 self.emit(AgentEvent::Limited(detail));
@@ -338,7 +460,7 @@ impl Conn {
                 self.emit(AgentEvent::Note(note));
             }
             self.emit(AgentEvent::Status(SessionStatus::Failed));
-        } else {
+        } else if emit_idle {
             self.emit(AgentEvent::Status(SessionStatus::Idle));
         }
     }
@@ -526,6 +648,18 @@ struct ClaudeControl {
     child: Arc<Mutex<Child>>,
 }
 
+impl ClaudeControl {
+    fn send_interrupt(&self) -> Result<()> {
+        self.conn.flush_stream();
+        self.conn.interrupted.store(true, Ordering::SeqCst);
+        self.conn.send_raw(&json!({
+            "type": "control_request",
+            "request_id": format!("ertangle-cancel-{}", std::process::id()),
+            "request": { "subtype": "interrupt" }
+        }))
+    }
+}
+
 impl AgentControl for ClaudeControl {
     fn send_input(&self, text: &str) -> Result<()> {
         self.send_input_with(text, &[])
@@ -536,21 +670,48 @@ impl AgentControl for ClaudeControl {
         self.conn
             .command_turn
             .store(is_slash_command(text), Ordering::SeqCst);
-        self.conn.send_raw(&json!({
+        self.conn
+            .turn_queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .on_send(&ertangle_core::compose_text(text, atts, false));
+        let res = self.conn.send_raw(&json!({
             "type": "user",
             "message": { "role": "user", "content": user_content(text, atts) }
-        }))
+        }));
+        if res.is_err() {
+            self.conn
+                .turn_queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .on_send_failed();
+        }
+        res
     }
 
     /// Sends an interrupt control message (best-effort; Claude has no public cancellation API).
     fn cancel(&self) -> Result<()> {
-        self.conn.flush_stream();
-        self.conn.interrupted.store(true, Ordering::SeqCst);
-        self.conn.send_raw(&json!({
-            "type": "control_request",
-            "request_id": format!("ertangle-cancel-{}", std::process::id()),
-            "request": { "subtype": "interrupt" }
-        }))
+        self.conn
+            .turn_queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .on_cancel();
+        self.send_interrupt()
+    }
+
+    /// Claude Code (`--input-format stream-json`) processes buffered stdin user messages by itself
+    /// after `interrupt` without needing a resend; keep status `Busy` until they replay and finish.
+    fn send_now(&self) -> Result<()> {
+        let interrupt = self
+            .conn
+            .turn_queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .on_send_now();
+        if interrupt {
+            self.send_interrupt()?;
+        }
+        Ok(())
     }
 
     fn pid(&self) -> Option<u32> {
@@ -767,6 +928,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         stdin: Mutex::new(stdin),
         stream: Mutex::new(StreamBuf::default()),
         interrupted: AtomicBool::new(false),
+        turn_queue: Mutex::new(TurnQueueState::default()),
         command_turn: AtomicBool::new(false),
         input_total: AtomicU64::new(0),
         output_total: AtomicU64::new(0),
@@ -1105,5 +1267,89 @@ mod tests {
         assert_eq!(v["type"], "control_request");
         assert_eq!(v["request"]["subtype"], "set_model");
         assert_eq!(v["request"]["model"], "opus");
+    }
+
+    fn busy_queue(unread: &[&str]) -> TurnQueueState {
+        let mut q = TurnQueueState::default();
+        q.on_send("first");
+        assert_eq!(q.on_taken("first"), ["first"]);
+        for t in unread {
+            q.on_send(t);
+        }
+        q
+    }
+
+    #[test]
+    fn send_now_holds_idle_until_a_joined_replay_is_answered() {
+        let mut q = busy_queue(&["a\nsecond line", "b"]);
+        assert!(q.on_send_now());
+        assert!(
+            !q.on_result(true, true),
+            "no Idle after the interrupted turn"
+        );
+        // Claude 2.1.347 replays prompts that waited together as one message.
+        assert_eq!(q.on_taken("a\nsecond line\nb"), ["a\nsecond line", "b"]);
+        assert!(q.on_result(false, false));
+    }
+
+    #[test]
+    fn send_now_holds_idle_across_separate_replays() {
+        let mut q = busy_queue(&["a", "ab"]);
+        assert!(q.on_send_now());
+        assert!(!q.on_result(true, true));
+        assert_eq!(q.on_taken("a"), ["a"]);
+        assert!(!q.on_result(false, false), "the second is still unread");
+        assert_eq!(q.on_taken("ab"), ["ab"]);
+        assert!(q.on_result(false, false));
+    }
+
+    #[test]
+    fn slash_commands_without_a_replay_do_not_hold_idle_forever() {
+        let mut q = TurnQueueState::default();
+        q.on_send("/context");
+        assert!(q.on_result(false, false));
+        assert!(q.unread.is_empty());
+
+        let mut q = busy_queue(&["/context", "c"]);
+        assert!(q.on_send_now());
+        assert!(!q.on_result(true, true));
+        assert!(!q.on_result(false, false), "/context ended, c is unread");
+        assert_eq!(q.on_taken("c"), ["c"]);
+        assert!(q.on_result(false, false));
+    }
+
+    #[test]
+    fn an_unrecognised_replay_still_lets_the_session_go_idle() {
+        let mut q = busy_queue(&["a"]);
+        assert!(q.on_send_now());
+        assert!(!q.on_result(true, true));
+        assert_eq!(q.on_taken("reworded"), ["a"]);
+        assert!(q.on_result(false, false));
+    }
+
+    #[test]
+    fn send_now_interrupts_only_once_and_only_for_unread_prompts() {
+        let mut q = busy_queue(&[]);
+        assert!(!q.on_send_now(), "nothing is waiting");
+        q.on_send("a");
+        q.on_send("b");
+        assert!(q.on_send_now());
+        assert!(!q.on_send_now(), "the first interrupt is still running");
+        assert!(!q.on_result(true, true));
+        q.on_taken("a");
+        assert!(q.on_send_now(), "b can still be hurried later");
+    }
+
+    #[test]
+    fn cancel_after_send_now_and_failures_do_not_hold_idle() {
+        let mut q = busy_queue(&["a"]);
+        assert!(q.on_send_now());
+        q.on_cancel();
+        assert!(q.on_result(true, true));
+
+        let mut q = busy_queue(&["a"]);
+        assert!(q.on_send_now());
+        assert!(!q.on_result(false, true), "reported as Failed, not Idle");
+        assert!(q.unread.is_empty() && !q.send_now_active);
     }
 }

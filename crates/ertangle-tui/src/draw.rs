@@ -3370,7 +3370,7 @@ pub(crate) fn queued_prompt_lines(app: &App, id: &SessionId, width: usize) -> Ve
         .into_iter()
         .flatten()
         .map(|item| (ertangle_core::USER_PROMPT_MARK.to_string(), item.as_str()));
-    let mut out = dim_prompt_rows(app, pending, &tr!("等待送達"), width);
+    let mut out = dim_prompt_rows(app, pending, &tr!("等待送達 · S 立即送出"), width);
     out.extend(dim_prompt_rows(app, queued, &tr!("排隊中"), width));
     out
 }

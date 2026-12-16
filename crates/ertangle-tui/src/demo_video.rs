@@ -116,7 +116,7 @@ fn apply(app: &mut App, event: Event) {
 }
 
 const PROMPT: &str = "Add JWT login to acme-api: split the API and UI work between two workers";
-const FOLLOWUP: &str = "Also add an expiry check to verify_bearer";
+const FOLLOWUP: &str = "Also add a token expiry check";
 const COMMENT: &str = "Read the JWT secret from config instead of a hard-coded fallback";
 
 /// The whole story, beat by beat.
@@ -414,7 +414,7 @@ fn demo_reel_tells_the_story_in_order() {
             .position(|(b, _)| text(b).contains(needle))
             .unwrap_or_else(|| panic!("no frame shows {needle}"))
     };
-    let pending_frame = first("[pending]");
+    let pending_frame = first("[pending · S send now]");
     let delivered_frame = reel
         .frames
         .iter()
@@ -422,7 +422,7 @@ fn demo_reel_tells_the_story_in_order() {
         .skip(pending_frame + 1)
         .find(|(_, (b, _))| {
             let t = text(b);
-            t.contains(FOLLOWUP) && !t.contains("[pending]")
+            t.contains(FOLLOWUP) && !t.contains("[pending · S send now]")
         })
         .map(|(i, _)| i)
         .expect("pending prompt should become a normal delivered prompt");

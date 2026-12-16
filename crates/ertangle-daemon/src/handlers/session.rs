@@ -2050,6 +2050,51 @@ pub(crate) fn handle_cancel(shared: &Arc<Shared>, reply: &ClientTx, session: Str
     }
 }
 
+pub(crate) fn handle_send_now(shared: &Arc<Shared>, reply: &ClientTx, session: String) {
+    let Some((sid, ctl)) = shared.control(&session) else {
+        let _ = reply.send(Frame::error(tr!(
+            "找不到 session {session}",
+            session = session
+        )));
+        return;
+    };
+    let (is_pty, has_pending) = {
+        let inner = lock(&shared.inner);
+        let is_pty = inner
+            .state
+            .sessions
+            .get(&sid)
+            .is_some_and(|s| s.transport == "pty")
+            || ctl.transport() == "pty";
+        let has_pending = inner
+            .state
+            .pending_prompts
+            .get(&sid)
+            .is_some_and(|list| !list.is_empty());
+        (is_pty, has_pending)
+    };
+    if is_pty {
+        let _ = reply.send(Frame::error(tr!(
+            "PTY session 不支援立即送出等待中的提示詞"
+        )));
+        return;
+    }
+    if !has_pending {
+        let _ = reply.send(Frame::ok_note(tr!("沒有等待送達的提示詞")));
+        return;
+    }
+    match ctl.send_now() {
+        Ok(()) => {
+            let _ = reply.send(Frame::ok_note(tr!(
+                "已中斷目前回合，正在送出等待中的提示詞"
+            )));
+        }
+        Err(e) => {
+            let _ = reply.send(Frame::error(e.to_string()));
+        }
+    }
+}
+
 pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: String, force: bool) {
     let sid = shared.resolve_session(&session);
     let sess = lock(&shared.inner).state.sessions.get(&sid).cloned();

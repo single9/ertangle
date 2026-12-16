@@ -450,6 +450,7 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
         ertangle_core::tr_noop!("[文字|clear]  排隊 prompt，session 閒下來自動送；不帶參數列出"),
     ),
     ("unqueue", ertangle_core::tr_noop!("取消最後一則排隊並放回輸入框")),
+    ("sendnow", ertangle_core::tr_noop!("中斷目前回合併立即送出等待中的提示詞")),
     ("web", ertangle_core::tr_noop!("[on|off|status|qr|copy|<addr>]  設定與啟動 Web 版")),
     ("remote", ertangle_core::tr_noop!("顯示 Web 版網址與連線資訊")),
     ("bus", ertangle_core::tr_noop!("顯示／隱藏 Bus 浮層")),
@@ -828,6 +829,14 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
         },
         "queue" => queue_command(app, writer, rest)?,
         "unqueue" => unqueue(app, writer)?,
+        "sendnow" => {
+            let Some(id) = app.selected_id() else {
+                app.status = tr!("請先選取一個 session");
+                return Ok(());
+            };
+            send(writer, &Request::SendNow { session: id })?;
+            app.status = tr!("已要求立即送出等待中的提示詞");
+        }
         "remote" | "web" => {
             let cmd_arg = rest.trim();
             let config_p = crate::paths::config_dir().join("config.toml");

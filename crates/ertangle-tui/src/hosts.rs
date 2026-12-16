@@ -195,6 +195,7 @@ impl HostRouter {
             Request::XHostPair { .. } | Request::XHostConfig => LOCAL_HOST,
             Request::Prompt { session, .. }
             | Request::Cancel { session }
+            | Request::SendNow { session }
             | Request::Kill { session }
             | Request::KillBgProc { session, .. }
             | Request::Resume { session, .. }

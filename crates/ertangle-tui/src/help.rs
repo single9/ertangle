@@ -58,6 +58,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
         "Session",
         &[
             ("x", tr_noop!("中斷目前回合")),
+            ("S", tr_noop!("中斷目前回合併立即送出等待中的提示詞")),
             ("K", tr_noop!("結束 session")),
             ("z", tr_noop!("休眠／喚醒")),
             ("w", tr_noop!("跳到下一個有提問或核准待處理的 session")),
@@ -168,6 +169,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
             (":rm :clean", tr_noop!("移除選取的 session／清除所有已結束的 session (含 worktree)")),
             (":copy [N]", tr_noop!("複製內容；Transcript 可指定第 N 則訊息 (預設最新)")),
             (":kill :cancel", tr_noop!("結束／中斷選取的 session")),
+            (":sendnow", tr_noop!("中斷目前回合併立即送出等待中的提示詞")),
             (
                 ":queue :unqueue",
                 tr_noop!("排隊 prompt (查看／clear)／取消最後一則放回輸入框"),

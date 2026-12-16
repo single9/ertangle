@@ -425,6 +425,12 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
                 app.status = tr!("已送出中斷");
             }
         }
+        KeyCode::Char('S') => {
+            if let Some(id) = app.selected_id() {
+                send(writer, &Request::SendNow { session: id })?;
+                app.status = tr!("已要求立即送出等待中的提示詞");
+            }
+        }
         KeyCode::Char('K') => {
             if let Some(id) = app.selected_id() {
                 send(writer, &Request::Kill { session: id })?;

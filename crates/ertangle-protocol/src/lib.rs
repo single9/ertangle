@@ -209,6 +209,10 @@ pub enum Request {
     Cancel {
         session: SessionId,
     },
+    /// Interrupt the current turn and deliver any pending prompts now.
+    SendNow {
+        session: SessionId,
+    },
     /// Remove an ended session from the list; for worktree branches behaves like gc (unmerged or uncommitted changes require `force`).
     SessionRemove {
         session: SessionId,

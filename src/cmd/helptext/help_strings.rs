@@ -147,6 +147,7 @@ pub(super) const HELP_STRINGS: &[&str] = &[
     ertangle_core::tr_noop!("自動完成腳本用的查詢 (不會啟動 daemon)"),
     ertangle_core::tr_noop!("自訂啟動命令 (省略時依專案自動偵測 vite / dotnet / cargo)"),
     ertangle_core::tr_noop!("與另一台主機配對 (在對端畫面讀取 6 位數配對碼)"),
+    ertangle_core::tr_noop!("若 session 忙碌，中斷目前回合併立即送出等待中的提示詞"),
     ertangle_core::tr_noop!("若 session 忙碌，先排入待送佇列，等閒下來再自動送出"),
     ertangle_core::tr_noop!("若發生衝突，自動保留標記於 worktree 並委派 agent 解衝突"),
     ertangle_core::tr_noop!("補充給接手者的說明"),

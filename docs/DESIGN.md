@@ -184,7 +184,7 @@ enum Event {
 ```
 所有狀態都是 fold(Event) 的結果 (`State`) → TUI 重連時能重建畫面。
 
-`pending` 的 `UserPrompt` 不寫入逐字稿，而是放進 `State.pending_prompts`；收到內容相符的 `PromptDelivered` (回顯與 prompt 相同，或回顯的某一整行等於 prompt 的第一行；只是較長一行的一部分不算) 時，連同更早的 pending prompt 依序移入逐字稿；Session 狀態離開 `Busy` / `WaitingApproval`、結束、額度用完或被移除時全部移入，`SessionCleared` 則直接丟棄。只有能結束某個 pending prompt 的回顯才會寫成 `PromptDelivered`。各 adapter 的訊號：Claude 加 `--replay-user-messages`，以 `isReplay` 的 user 訊息回顯；Codex 以 `userMessage` thread item 回顯 (turn 進行中的 `turn/start` 會併入同一輪)；ACP 同一時間只送一個 `session/prompt`，其餘在 adapter 內排隊，前一輪結束時才送出，送出時回報 `PromptTaken`，佇列清空後才回報 `Idle` (排隊的 prompt 之間不會短暫轉為 `Idle`)；使用者中斷或遇到用量上限時，等待中的 prompt 不再送出，逐字稿上留一則「N 則未送出」的說明。只有 session 處於 `Busy` / `WaitingApproval` 時送出的 prompt 才標為 pending；送出失敗時立即移入逐字稿，後面接一則未送出的說明。PTY 不產生 `UserPrompt`。
+`pending` 的 `UserPrompt` 不寫入逐字稿，而是放進 `State.pending_prompts`；收到內容相符的 `PromptDelivered` (回顯與 prompt 相同，或回顯的某一整行等於 prompt 的第一行；只是較長一行的一部分不算) 時，連同更早的 pending prompt 依序移入逐字稿；Session 狀態離開 `Busy` / `WaitingApproval`、結束、額度用完或被移除時全部移入，`SessionCleared` 則直接丟棄。只有能結束某個 pending prompt 的回顯才會寫成 `PromptDelivered`。各 adapter 的訊號：Claude 加 `--replay-user-messages`，以 `isReplay` 的 user 訊息回顯；Codex 以 `userMessage` thread item 回顯 (turn 進行中的 `turn/start` 會併入同一輪)；ACP 同一時間只送一個 `session/prompt`，其餘在 adapter 內排隊，前一輪結束時才送出，送出時回報 `PromptTaken`，佇列清空後才回報 `Idle` (排隊的 prompt 之間不會短暫轉為 `Idle`)；使用者中斷 (`Cancel`) 或遇到用量上限時，等待中的 prompt 不再送出，逐字稿上留一則「N 則未送出」的說明；若改用 `SendNow` (`S` / `:sendnow` / `--now`)，則會中斷目前回合並在不發出 `Idle` 與不丟棄等待清單的情況下依序送出等待中的 prompt (Claude 會自行處理 stdin 中已緩衝的訊息，只需抑制中間 `Idle`；Codex 則在 `turn/completed` 後重送未回顯的輸入；ACP 則不標記 `PromptLine::cancelled`)。只有 session 處於 `Busy` / `WaitingApproval` 時送出的 prompt 才標為 pending；送出失敗時立即移入逐字稿，後面接一則未送出的說明。PTY 不產生 `UserPrompt` 且不支援 `SendNow`。
 
 ### 4.4 Adapter 與 `AgentControl` (現況：同步、std thread)
 `crates/ertangle-adapter/src/lib.rs` 以**同步 trait** 實作，沒有 async runtime：
@@ -193,6 +193,7 @@ enum Event {
 trait AgentControl: Send + Sync {
     fn send_input(&self, text: &str) -> Result<()>;
     fn cancel(&self) -> Result<()>;
+    fn send_now(&self) -> Result<()>;
     fn kill(&self) -> Result<()>;
     fn sleep(&self) -> Result<()>;   // SIGSTOP，預設空實作
     fn wake(&self) -> Result<()>;    // SIGCONT，預設空實作

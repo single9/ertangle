@@ -802,6 +802,10 @@ msgid "與另一台主機配對 (在對端畫面讀取 6 位數配對碼)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "若 session 忙碌，中斷目前回合併立即送出等待中的提示詞"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "若 session 忙碌，先排入待送佇列，等閒下來再自動送出"
 msgstr ""
 
@@ -1029,7 +1033,7 @@ msgstr ""
 msgid "已清空排隊"
 msgstr ""
 
-#: src/cmd/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/xhost_spawn.rs
+#: src/cmd/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/handlers/worktree.rs crates/ertangle-daemon/src/xhost_spawn.rs
 msgid "找不到 session {session}"
 msgstr ""
 
@@ -1334,7 +1338,7 @@ msgstr ""
 msgid "(請執行 `codex login`)"
 msgstr ""
 
-#: crates/ertangle-adapter/src/codex.rs
+#: crates/ertangle-adapter/src/codex.rs crates/ertangle-adapter/src/codex.rs
 msgid "codex thread 尚未就緒"
 msgstr ""
 
@@ -1439,6 +1443,10 @@ msgstr ""
 msgid "⚠ 處理程序以結束碼 {code} 結束，stderr 最後 {count} 行：\n"
 "{lines}\n"
 ""
+msgstr ""
+
+#: crates/ertangle-adapter/src/lib.rs
+msgid "{transport} 不支援立即送出等待中的提示詞"
 msgstr ""
 
 #: crates/ertangle-adapter/src/lib.rs
@@ -2264,6 +2272,18 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid "已將 {label} 的預算上限設為 ${budget}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "PTY session 不支援立即送出等待中的提示詞"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "沒有等待送達的提示詞"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "已中斷目前回合，正在送出等待中的提示詞"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
@@ -3785,6 +3805,10 @@ msgstr ""
 msgid "取消最後一則排隊並放回輸入框"
 msgstr ""
 
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/help.rs
+msgid "中斷目前回合併立即送出等待中的提示詞"
+msgstr ""
+
 #: crates/ertangle-tui/src/commands.rs
 msgid "[on|off|status|qr|copy|<addr>]  設定與啟動 Web 版"
 msgstr ""
@@ -3927,6 +3951,14 @@ msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "用法：:notify [on|off|test]"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "請先選取一個 session"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/input.rs
+msgid "已要求立即送出等待中的提示詞"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -4726,7 +4758,7 @@ msgid " E 摺疊 "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "等待送達"
+msgid "等待送達 · S 立即送出"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs

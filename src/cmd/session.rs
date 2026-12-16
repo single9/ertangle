@@ -197,14 +197,20 @@ pub(crate) fn cmd_prompt(
     text: Vec<String>,
     attach: Vec<String>,
     queue: bool,
+    now: bool,
 ) -> Result<()> {
     if let Frame::Ok { note: Some(n) } = roundtrip(&Request::Prompt {
-        session,
+        session: session.clone(),
         text: join(text),
         attachments: load_attachments(&attach)?,
         queue,
     })? {
         println!("{n}");
+    }
+    if now {
+        if let Frame::Ok { note: Some(n) } = roundtrip(&Request::SendNow { session })? {
+            println!("{n}");
+        }
     }
     Ok(())
 }

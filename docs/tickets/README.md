@@ -268,3 +268,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T200](T200-web-colon-commands.md) | Web UI: `:` for ertangle commands, `/` for the agent's own (已完成) | P3 | T199 |
 | [T201](T201-pending-prompts-while-busy.md) | Dim prompts sent while the agent is busy until it takes them (已完成) | P2 | - |
 | [T202](T202-review-suggestion.md) | Suggest a code review on `TASK_DONE` when diff size or paths match `[review.suggest]` (已完成) | P2 | - |
+| [T203](T203-send-pending-now.md) | 中斷目前回合併立即送出等待中的提示詞 (已完成) | P2 | T201 |

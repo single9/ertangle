@@ -414,6 +414,8 @@
     }
     .turn-pending { opacity: 0.5; }
     .pending-tag { color: var(--text-dim); font-size: 11px; margin-left: 6px; }
+    .btn-send-now { background: transparent; color: var(--accent, #7aa2f7); border: 1px solid var(--border, #3b4261); border-radius: 4px; font-size: 11px; padding: 1px 6px; margin-left: 8px; cursor: pointer; }
+    .btn-send-now:hover { background: rgba(122, 162, 247, 0.12); }
     .turn-user {
       align-items: flex-end;
       gap: 6px;
@@ -3095,7 +3097,7 @@
         className: "chat-turn turn-user turn-pending",
         html: `
             <div class="turn-header">
-              <span class="user-tag">${p.from ? escapeHtml((getOwn(state.sessions, p.from) || {}).label || p.from) : "你"}</span><span class="pending-tag">等待送達</span>
+              <span class="user-tag">${p.from ? escapeHtml((getOwn(state.sessions, p.from) || {}).label || p.from) : "你"}</span><span class="pending-tag">等待送達</span><button type="button" class="btn-send-now" onclick="sendNow()" title="中斷目前回合併立即送出">立即送出</button>
             </div>
             <div class="turn-bubble bubble-user">${renderUserContent(String(p.text))}</div>
           `
@@ -5299,6 +5301,7 @@
       { name: ":merge", desc: "合併 worktree 回主工作區", action: "merge" },
       { name: ":diff", desc: "切到審查分頁查看 diff", action: "diff" },
       { name: ":cancel", desc: "中斷目前回合", action: "cancel" },
+      { name: ":sendnow", desc: "中斷目前回合併立即送出等待中的提示詞", action: "sendnow" },
       { name: ":resume", desc: "接續目前 session 的對話", action: "resume" },
       { name: ":sleep", desc: "休眠目前 session", action: "sleep" },
       { name: ":wake", desc: "喚醒目前 session", action: "wake" },
@@ -5499,6 +5502,7 @@
         case "merge": confirmMerge(); return true;
         case "diff": switchNavTab("review"); return true;
         case "cancel": cancelTurn(); return true;
+        case "sendnow": sendNow(); return true;
         case "resume": resumeCurrentSession(); return true;
         case "sleep":
         case "wake":
@@ -5655,6 +5659,12 @@
       if (!activeSession || !ws) return;
       ws.send(JSON.stringify({ op: "cancel", session: activeSession }));
       showToast("已發送中斷請求…");
+    }
+
+    function sendNow() {
+      if (!activeSession || !ws) return;
+      ws.send(JSON.stringify({ op: "send_now", session: activeSession }));
+      showToast("已要求立即送出等待中的提示詞…");
     }
 
     function resumeCurrentSession() {

@@ -1144,6 +1144,23 @@ struct AcpControl {
     options: Mutex<Value>,
 }
 
+impl AcpControl {
+    fn send_cancel_rpc(&self) -> Result<()> {
+        let sid = self
+            .conn
+            .acp_session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if sid.is_empty() {
+            return Ok(());
+        }
+        self.conn.write(&json!({
+            "jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}
+        }))
+    }
+}
+
 impl AgentControl for AcpControl {
     fn send_input(&self, text: &str) -> Result<()> {
         self.send_input_with(text, &[])
@@ -1222,18 +1239,22 @@ impl AgentControl for AcpControl {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .cancel();
-        let sid = self
-            .conn
-            .acp_session
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        if sid.is_empty() {
+        self.send_cancel_rpc()
+    }
+
+    fn send_now(&self) -> Result<()> {
+        let has_waiting = {
+            let line = self
+                .conn
+                .prompt_line
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            line.running && !line.waiting.is_empty()
+        };
+        if !has_waiting {
             return Ok(());
         }
-        self.conn.write(&json!({
-            "jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}
-        }))
+        self.send_cancel_rpc()
     }
 
     fn pid(&self) -> Option<u32> {
@@ -3409,5 +3430,36 @@ mod prompt_line_tests {
         let (sent, steps) = drive(&[TurnEnd::Closed], &["b"], None);
         assert_eq!(sent, ["a"]);
         assert_eq!(steps, [taken("a")]);
+    }
+
+    #[test]
+    fn send_now_keeps_order_with_no_dropped_and_no_idle_between() {
+        // Interrupting without `PromptLine::cancel()` (i.e. `send_now`) lets waiting prompts run in order.
+        let (sent, steps) = drive(&[TurnEnd::Done], &["b", "c"], None);
+        assert_eq!(sent, ["a", "b", "c"]);
+        assert_eq!(steps, [taken("a"), taken("b"), taken("c"), LineStep::Idle]);
+    }
+
+    #[test]
+    fn cancel_after_send_now_drops_waiting_prompts() {
+        let line = Mutex::new(PromptLine::default());
+        let first = line.lock().unwrap().submit(p("a")).unwrap();
+        assert!(line.lock().unwrap().submit(p("b")).is_none());
+        assert!(line.lock().unwrap().submit(p("c")).is_none());
+        let mut sent = Vec::new();
+        let mut steps = Vec::new();
+        drive_prompt_line(
+            &line,
+            first,
+            |q| {
+                sent.push(q.0.clone());
+                // Simulate `send_now` (no `cancel()`), then `x` (`cancel()`) before turn ends.
+                line.lock().unwrap().cancel();
+                TurnEnd::Done
+            },
+            |s| steps.push(s),
+        );
+        assert_eq!(sent, ["a"]);
+        assert_eq!(steps, [taken("a"), LineStep::Idle, LineStep::Dropped(2)]);
     }
 }

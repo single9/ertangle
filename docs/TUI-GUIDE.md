@@ -211,7 +211,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `Option` / `Cmd` editing shortcuts | Supports macOS / readline cursor & delete shortcuts (`Option+Left/Right`, `Option+Backspace` / `Ctrl-W`, `Option+Delete`, `Cmd+Left/Right/Backspace`, `Ctrl-K`) |
 | Stopped-session send prompt | Confirms before sending a prompt to an exited, failed, or sleeping session, automatically resuming/waking it (preserving draft on cancel) |
 | `Alt-Enter` | **Queue prompt**: If session is busy, queues in daemon to send automatically when idle; queued prompts appear dimmed and marked `[queued]` at the end of the transcript until delivered |
-| `Enter` while the agent is busy | Sends the prompt to the agent at once; it shows dimmed and marked `[pending]` until the agent takes it (Claude and Codex between steps, ACP agents one at a time after the previous turn; after an interrupt or a usage limit the ones not taken yet are not sent, and the transcript says how many), then becomes a normal prompt line where the agent read it |
+| `Enter` while the agent is busy | Sends the prompt to the agent at once; it shows dimmed and marked `[pending · S send now]` until the agent takes it (Claude and Codex between steps, ACP agents one at a time after the previous turn; press `S` or `:sendnow` to interrupt the current turn and deliver pending prompts immediately; after `x` or a usage limit, prompts an ACP agent has not taken yet are not sent, and the transcript says how many; Claude goes on to answer the prompts it already received after `x`), then becomes a normal prompt line where the agent read it |
 | `↑` / `↓` | Cycle command and prompt input history (persisted across restarts) |
 
 ### Spawn Mode Shortcuts (Creating Sessions)
@@ -237,6 +237,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `G` | Clean up (GC) completed and merged worktrees |
 | `z` | Toggle session pause (`SIGSTOP`) and wake (`SIGCONT`) |
 | `x` | Interrupt current agent turn (Cancel) |
+| `S` | Interrupt current turn and deliver pending prompts immediately (`:sendnow`) |
 | `K` | Force kill selected agent child process (Kill) |
 | `a` / `A` / `d` | Permission request: Allow once / Always allow for this turn / Deny |
 

@@ -218,6 +218,7 @@ struct MockCtl {
     inputs: Arc<Mutex<Vec<String>>>,
     wakes: Arc<Mutex<usize>>,
     cancels: Arc<Mutex<usize>>,
+    send_nows: Arc<Mutex<usize>>,
     fail_send: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -234,6 +235,9 @@ impl MockCtl {
     fn cancel_count(&self) -> usize {
         *self.cancels.lock().unwrap()
     }
+    fn send_now_count(&self) -> usize {
+        *self.send_nows.lock().unwrap()
+    }
 }
 
 impl AgentControl for MockCtl {
@@ -246,6 +250,10 @@ impl AgentControl for MockCtl {
     }
     fn cancel(&self) -> Result<()> {
         *self.cancels.lock().unwrap() += 1;
+        Ok(())
+    }
+    fn send_now(&self) -> Result<()> {
+        *self.send_nows.lock().unwrap() += 1;
         Ok(())
     }
     fn kill(&self) -> Result<()> {
@@ -4699,6 +4707,7 @@ fn kill_bg_proc_refuses_non_descendant_and_terminates_real_child() {
         inputs: Arc::new(Mutex::new(Vec::new())),
         wakes: Arc::new(Mutex::new(0)),
         cancels: Arc::new(Mutex::new(0)),
+        send_nows: Default::default(),
         fail_send: Default::default(),
     };
     add_session(&shared, "s1", "w1", SessionStatus::Idle, ctl.as_ctl(), &cwd);
@@ -14537,4 +14546,90 @@ fn a_failed_send_while_busy_does_not_look_delivered() {
     // No turn to wait for: the prompt is shown at once, not held until a later echo.
     let lines: Vec<&String> = inner.state.transcripts["ses_failed"].iter().collect();
     assert_eq!(lines, ["❯ retry"]);
+}
+
+#[test]
+fn handle_send_now_pending_none_pty_and_unknown() {
+    let dir = temp_cwd();
+    let shared = test_shared();
+    let (tx, rx) = client_channel(None);
+
+    let busy = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_busy",
+        "busy",
+        SessionStatus::Busy,
+        busy.as_ctl(),
+        &dir,
+    );
+    let idle = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_idle",
+        "idle",
+        SessionStatus::Idle,
+        idle.as_ctl(),
+        &dir,
+    );
+    let pty = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_pty",
+        "pty",
+        SessionStatus::Busy,
+        pty.as_ctl(),
+        &dir,
+    );
+    if let Some(s) = lock(&shared.inner).state.sessions.get_mut("ses_pty") {
+        s.transport = "pty".into();
+    }
+
+    // 1. Unknown session -> error
+    shared.handle(
+        &tx,
+        Request::SendNow {
+            session: "ses_missing".into(),
+        },
+    );
+    assert!(matches!(rx.try_iter().next(), Some(Frame::Error { .. })));
+
+    // 2. PTY session -> error, no interrupt
+    shared.handle(
+        &tx,
+        Request::SendNow {
+            session: "ses_pty".into(),
+        },
+    );
+    assert!(matches!(rx.try_iter().next(), Some(Frame::Error { .. })));
+    assert_eq!(pty.send_now_count(), 0);
+    assert_eq!(pty.cancel_count(), 0);
+
+    // 3. No pending prompt -> ok hint, no interrupt
+    shared.handle(
+        &tx,
+        Request::SendNow {
+            session: "ses_idle".into(),
+        },
+    );
+    assert!(matches!(
+        rx.try_iter().next(),
+        Some(Frame::Ok { note: Some(_) })
+    ));
+    assert_eq!(idle.send_now_count(), 0);
+    assert_eq!(idle.cancel_count(), 0);
+
+    // 4. Busy session with pending prompt -> calls send_now()
+    crate::handlers::session::send_prompt(&shared, "ses_busy", "follow up", &[], None).unwrap();
+    shared.handle(
+        &tx,
+        Request::SendNow {
+            session: "ses_busy".into(),
+        },
+    );
+    assert!(matches!(
+        rx.try_iter().next(),
+        Some(Frame::Ok { note: Some(_) })
+    ));
+    assert_eq!(busy.send_now_count(), 1);
 }

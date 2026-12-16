@@ -20,7 +20,7 @@ use ertangle_core::{
     new_id, Cost, Decision, PermissionRequest, QuestionOption, SessionStatus, UserQuestion,
 };
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -97,6 +97,62 @@ fn user_input_answer_result(answers: &[String], key: &str) -> Value {
     json!({ "answers": answers_by_id })
 }
 
+/// Tracks prompts sent to Codex that have not yet been echoed as `userMessage` items,
+/// so `send_now` can resend any that were dropped by `turn/interrupt`.
+#[derive(Default)]
+struct PendingInputs {
+    unread: VecDeque<(String, Vec<ertangle_core::Attachment>)>,
+    send_now_active: bool,
+}
+
+impl PendingInputs {
+    fn push(&mut self, text: &str, atts: &[ertangle_core::Attachment]) {
+        self.unread.push_back((text.to_string(), atts.to_vec()));
+    }
+
+    fn on_echo(&mut self, echoed: &str) {
+        let echoed = echoed.trim();
+        if let Some(pos) = self.unread.iter().position(|(t, atts)| {
+            // Compared as sent, so an image-only prompt (empty text) is recognised too.
+            ertangle_core::compose_text(t, atts, false).trim() == echoed
+                || ertangle_core::PendingPrompt {
+                    text: t.clone(),
+                    from: None,
+                }
+                .matches(echoed)
+        }) {
+            self.unread.drain(..=pos);
+        }
+    }
+
+    fn on_cancel(&mut self) {
+        self.unread.clear();
+        self.send_now_active = false;
+    }
+
+    /// Whether to interrupt now: something is unread and no earlier `send_now` is still ending
+    /// its turn.
+    fn on_send_now(&mut self) -> bool {
+        if self.unread.is_empty() || self.send_now_active {
+            return false;
+        }
+        self.send_now_active = true;
+        true
+    }
+
+    fn on_turn_completed(&mut self, failed: bool) -> Vec<(String, Vec<ertangle_core::Attachment>)> {
+        let resend = std::mem::take(&mut self.send_now_active) && !failed;
+        // Without `send_now`, Codex runs what is left by itself; keeping it here would let a
+        // later `send_now` send it twice.
+        let unread = std::mem::take(&mut self.unread);
+        if resend {
+            unread.into()
+        } else {
+            Vec::new()
+        }
+    }
+}
+
 struct Conn {
     session_id: String,
     stdin: Mutex<ChildStdin>,
@@ -112,6 +168,10 @@ struct Conn {
     stream: Mutex<StreamBuf>,
     /// Error text already reported in this turn (avoid duplicate reporting between `error` notifications and `turn/completed`).
     last_error: Mutex<Option<String>>,
+    /// Unread prompts and `send_now` state across `turn/interrupt`.
+    pending_inputs: Mutex<PendingInputs>,
+    /// Runtime switched model/effort; included in every `turn/start`.
+    overrides: Mutex<(Option<String>, Option<String>)>,
     tx: Sender<AgentEvent>,
 }
 
@@ -163,7 +223,7 @@ impl Conn {
     }
 
     /// Processes a single stdout line.
-    fn on_line(&self, line: &str) {
+    fn on_line(self: &Arc<Self>, line: &str) {
         let Ok(msg) = serde_json::from_str::<Value>(line) else {
             return;
         };
@@ -311,7 +371,7 @@ impl Conn {
         }));
     }
 
-    fn on_notification(&self, method: &str, p: &Value) {
+    fn on_notification(self: &Arc<Self>, method: &str, p: &Value) {
         match method {
             "item/agentMessage/delta" => {
                 if let Some(d) = p["delta"].as_str() {
@@ -360,11 +420,29 @@ impl Conn {
                 if let Some(e) = err.filter(|e| !e.is_null()) {
                     self.report_error(e);
                 }
-                self.emit(AgentEvent::Status(if failed {
-                    SessionStatus::Failed
+                let to_resend = self
+                    .pending_inputs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .on_turn_completed(failed);
+                if !to_resend.is_empty() {
+                    let conn = Arc::clone(self);
+                    std::thread::spawn(move || {
+                        for (text, atts) in to_resend {
+                            if let Err(e) = send_turn_start(&conn, &text, &atts) {
+                                tracing::warn!("codex send_now 重送失敗：{e}");
+                                conn.emit(AgentEvent::Status(SessionStatus::Idle));
+                                break;
+                            }
+                        }
+                    });
                 } else {
-                    SessionStatus::Idle
-                }));
+                    self.emit(AgentEvent::Status(if failed {
+                        SessionStatus::Failed
+                    } else {
+                        SessionStatus::Idle
+                    }));
+                }
             }
             "item/completed" => {
                 if let Some(it) = p.get("item") {
@@ -452,7 +530,14 @@ impl Conn {
     fn on_item_completed(&self, item: &Value) {
         match item["type"].as_str().unwrap_or("") {
             // Input recorded in the thread, also when it steers a running turn: the agent took it.
-            "userMessage" => self.emit(AgentEvent::PromptTaken(user_message_text(item))),
+            "userMessage" => {
+                let text = user_message_text(item);
+                self.pending_inputs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .on_echo(&text);
+                self.emit(AgentEvent::PromptTaken(text));
+            }
             "commandExecution" => {
                 self.flush_stream();
                 self.emit(AgentEvent::ToolCall {
@@ -552,8 +637,50 @@ impl ApprovalKind {
 struct CodexControl {
     conn: Arc<Conn>,
     child: Arc<Mutex<Child>>,
-    /// Runtime switched model/effort; included in every `turn/start`.
-    overrides: Mutex<(Option<String>, Option<String>)>,
+}
+
+fn send_turn_start(conn: &Conn, text: &str, atts: &[ertangle_core::Attachment]) -> Result<()> {
+    let thread_id = {
+        let t = conn
+            .thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if t.is_empty() {
+            bail!("{}", tr!("codex thread 尚未就緒"));
+        }
+        t
+    };
+    conn.emit(AgentEvent::Status(SessionStatus::Busy));
+    let mut params = json!({
+        "threadId": thread_id,
+        "input": turn_input(text, atts)
+    });
+    let (m, e) = conn
+        .overrides
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(map) = params.as_object_mut() {
+        if let Some(m) = m {
+            map.insert("model".to_string(), json!(m));
+        }
+        if let Some(e) = e {
+            map.insert("effort".to_string(), json!(e));
+        }
+    }
+    conn.pending_inputs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(text, atts);
+    if let Err(err) = conn.call("turn/start", params, CALL_TIMEOUT) {
+        conn.pending_inputs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .on_echo(text);
+        return Err(err);
+    }
+    Ok(())
 }
 
 impl CodexControl {
@@ -569,53 +696,8 @@ impl CodexControl {
         }
         Ok(t)
     }
-}
 
-impl AgentControl for CodexControl {
-    fn send_input(&self, text: &str) -> Result<()> {
-        self.send_input_with(text, &[])
-    }
-
-    fn send_input_with(&self, text: &str, atts: &[ertangle_core::Attachment]) -> Result<()> {
-        let thread_id = self.thread_id()?;
-        self.conn.emit(AgentEvent::Status(SessionStatus::Busy));
-        let mut params = json!({
-            "threadId": thread_id,
-            "input": turn_input(text, atts)
-        });
-        let (m, e) = self
-            .overrides
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        if let Some(map) = params.as_object_mut() {
-            if let Some(m) = m {
-                map.insert("model".to_string(), json!(m));
-            }
-            if let Some(e) = e {
-                map.insert("effort".to_string(), json!(e));
-            }
-        }
-        self.conn.call("turn/start", params, CALL_TIMEOUT)?;
-        Ok(())
-    }
-
-    /// Saved to pass `model`/`effort` in the next `turn/start` (schema confirms both are `TurnStartParams` fields).
-    fn set_config(&self, model: Option<&str>, effort: Option<&str>) -> Result<Option<String>> {
-        if let Some(e) = effort {
-            crate::check_effort(e)?;
-        }
-        let mut o = self.overrides.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(m) = model {
-            o.0 = Some(m.to_string());
-        }
-        if let Some(e) = effort {
-            o.1 = Some(e.to_string());
-        }
-        Ok(model.map(str::to_string))
-    }
-
-    fn cancel(&self) -> Result<()> {
+    fn interrupt_turn(&self) -> Result<()> {
         let thread_id = self.thread_id()?;
         let turn_id = self
             .conn
@@ -632,6 +714,73 @@ impl AgentControl for CodexControl {
             CALL_TIMEOUT,
         )?;
         Ok(())
+    }
+}
+
+impl AgentControl for CodexControl {
+    fn send_input(&self, text: &str) -> Result<()> {
+        self.send_input_with(text, &[])
+    }
+
+    fn send_input_with(&self, text: &str, atts: &[ertangle_core::Attachment]) -> Result<()> {
+        send_turn_start(&self.conn, text, atts)
+    }
+
+    /// Saved to pass `model`/`effort` in the next `turn/start` (schema confirms both are `TurnStartParams` fields).
+    fn set_config(&self, model: Option<&str>, effort: Option<&str>) -> Result<Option<String>> {
+        if let Some(e) = effort {
+            crate::check_effort(e)?;
+        }
+        let mut o = self
+            .conn
+            .overrides
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(m) = model {
+            o.0 = Some(m.to_string());
+        }
+        if let Some(e) = effort {
+            o.1 = Some(e.to_string());
+        }
+        Ok(model.map(str::to_string))
+    }
+
+    fn cancel(&self) -> Result<()> {
+        self.conn
+            .pending_inputs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .on_cancel();
+        self.interrupt_turn()
+    }
+
+    fn send_now(&self) -> Result<()> {
+        // No turn to interrupt yet: its `turn/completed` would never come to trigger the resend.
+        if self
+            .conn
+            .turn
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+        {
+            return Ok(());
+        }
+        let interrupt = self
+            .conn
+            .pending_inputs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .on_send_now();
+        if !interrupt {
+            return Ok(());
+        }
+        self.interrupt_turn().inspect_err(|_| {
+            self.conn
+                .pending_inputs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .send_now_active = false;
+        })
     }
 
     fn pid(&self) -> Option<u32> {
@@ -930,6 +1079,8 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         turn: Mutex::new(String::new()),
         stream: Mutex::new(StreamBuf::default()),
         last_error: Mutex::new(None),
+        pending_inputs: Mutex::new(PendingInputs::default()),
+        overrides: Mutex::new((None, None)),
         tx: tx.clone(),
     });
 
@@ -1015,11 +1166,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
     // Ignore if the receiver is already closed.
     let _ = tx.send(AgentEvent::Status(SessionStatus::Idle));
 
-    let control = CodexControl {
-        conn,
-        child,
-        overrides: Mutex::new((None, None)),
-    };
+    let control = CodexControl { conn, child };
     if let Some(p) = &spec.initial_prompt {
         control.send_input_with(p, &spec.initial_attachments)?;
     }
@@ -1433,5 +1580,53 @@ mod tests {
         let hit = json!({"primary":{"usedPercent":100,"windowDurationMins":300},"rateLimitReachedType":"rate_limit_reached"});
         assert!(parse_rate_limits(&hit).unwrap().reached);
         assert!(parse_rate_limits(&json!({})).is_none());
+    }
+
+    #[test]
+    fn pending_inputs_send_now_resends_unread_and_cancel_clears() {
+        let mut p = PendingInputs::default();
+        p.push("first", &[]);
+        p.on_echo("first");
+        p.push("second", &[]);
+        p.push("third", &[]);
+        p.on_echo("second");
+        assert!(p.on_send_now());
+        assert!(!p.on_send_now(), "the first interrupt is still running");
+        let resend = p.on_turn_completed(false);
+        assert_eq!(resend.len(), 1);
+        assert_eq!(resend[0].0, "third");
+
+        // Cancel (`x`) after `send_now` (`S`) clears unread prompts.
+        p.push("fourth", &[]);
+        assert!(p.on_send_now());
+        p.on_cancel();
+        assert!(p.on_turn_completed(false).is_empty());
+        assert!(!p.on_send_now(), "nothing is unread");
+    }
+
+    #[test]
+    fn pending_inputs_never_resend_what_codex_already_has() {
+        let image = ertangle_core::Attachment {
+            name: "p.png".into(),
+            mime: "image/png".into(),
+            data: Some("AAAA".into()),
+            ..Default::default()
+        };
+        // An image-only prompt is echoed with empty text.
+        let mut p = PendingInputs::default();
+        p.push("", &[image]);
+        p.on_echo("");
+        assert!(!p.on_send_now());
+
+        // Left over when a turn ends normally: not resent by a later `send_now`.
+        p.push("late", &[]);
+        assert!(p.on_turn_completed(false).is_empty());
+        assert!(!p.on_send_now());
+
+        // A failed turn resends nothing.
+        p.push("x", &[]);
+        assert!(p.on_send_now());
+        assert!(p.on_turn_completed(true).is_empty());
+        assert!(!p.send_now_active);
     }
 }

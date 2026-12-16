@@ -127,6 +127,16 @@ pub trait AgentControl: Send + Sync {
     }
     /// Interrupts the current turn (without killing the process).
     fn cancel(&self) -> Result<()>;
+    /// Interrupts the current turn and delivers any unread pending prompts now.
+    fn send_now(&self) -> Result<()> {
+        bail!(
+            "{}",
+            tr!(
+                "{transport} 不支援立即送出等待中的提示詞",
+                transport = self.transport()
+            )
+        )
+    }
     /// Terminates and kills the process.
     fn kill(&self) -> Result<()>;
     /// Pauses child processes (SIGSTOP, used for idle sleep).

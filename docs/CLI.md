@@ -72,7 +72,7 @@ ertangle playbook <name> "<goal>"                  # Launch a whole team from a 
 ertangle export <session> [--tree] [--diff] [-o <path>] # Export a Markdown report (-o omitted prints to stdout)
 
 # Prompts & Queue
-ertangle prompt [--queue] <session-or-label> "prompt text"
+ertangle prompt [--queue | --now] <session-or-label> "prompt text"
 ertangle queue <session-or-label> [--clear]        # View or clear prompt queue
 
 # Worktree & Code Review
