@@ -82,6 +82,8 @@ pub(crate) struct FlowSummary {
 /// One session row on the node board.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FlowNode {
+    /// Stopped at its cost / token limit.
+    pub(crate) at_limit: bool,
     pub id: SessionId,
     pub label: String,
     pub status: SessionStatus,

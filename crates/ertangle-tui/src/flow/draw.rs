@@ -158,6 +158,9 @@ fn status_name(status: SessionStatus) -> &'static str {
 /// Badge parts for one node, without the status name; `narrow` keeps only unread.
 fn badge_parts(node: &FlowNode, narrow: bool) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
+    if node.at_limit {
+        parts.push(tr!("已達上限"));
+    }
     if node.unread > 0 {
         parts.push(format!("✉{}", node.unread));
     }

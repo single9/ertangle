@@ -249,7 +249,7 @@ impl Shared {
             Ok((msg_id, route_notes)) => {
                 let mut note = if over_budget_target && kind_wakes_recipient(kind) {
                     tr!(
-                        "已送出訊息 {msg_id} (收件者已超過成本上限 over_budget，拒絕自動喚醒)",
+                        "已送出訊息 {msg_id} (收件者已達用量上限 over_budget，調高上限前不會被喚醒)",
                         msg_id = msg_id
                     )
                 } else {

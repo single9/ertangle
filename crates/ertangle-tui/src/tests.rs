@@ -26,6 +26,9 @@ fn sample_app(lines: &[&str]) -> App {
         permission: Default::default(),
         budget_usd: None,
         over_budget: false,
+        limit_hit: None,
+        token_limit: None,
+        token_limit_manual: false,
         handed_off_to: None,
         scratch: false,
         effort: None,
@@ -2007,6 +2010,9 @@ fn scope_filters_sessions_by_project_and_names_disambiguate() {
         permission: Default::default(),
         budget_usd: None,
         over_budget: false,
+        limit_hit: None,
+        token_limit: None,
+        token_limit_manual: false,
         handed_off_to: None,
         scratch: false,
         effort: None,
@@ -2863,6 +2869,9 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         permission: Default::default(),
         budget_usd: None,
         over_budget: false,
+        limit_hit: None,
+        token_limit: None,
+        token_limit_manual: false,
         handed_off_to: None,
         scratch: false,
         effort: None,
@@ -2896,6 +2905,9 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         permission: Default::default(),
         budget_usd: None,
         over_budget: false,
+        limit_hit: None,
+        token_limit: None,
+        token_limit_manual: false,
         handed_off_to: None,
         scratch: false,
         effort: None,
@@ -2929,6 +2941,9 @@ fn resume_picker_lists_ended_filters_and_resumes() {
         permission: Default::default(),
         budget_usd: None,
         over_budget: false,
+        limit_hit: None,
+        token_limit: None,
+        token_limit_manual: false,
         handed_off_to: None,
         scratch: false,
         effort: None,
@@ -5577,6 +5592,9 @@ fn test_resume_picker_scope_filtering_and_parent_resolution() {
         permission: Default::default(),
         budget_usd: None,
         over_budget: false,
+        limit_hit: None,
+        token_limit: None,
+        token_limit_manual: false,
         handed_off_to: None,
         scratch: false,
         effort: None,
@@ -5701,6 +5719,9 @@ fn test_resume_picker_tab_toggle_and_project_command() {
         permission: Default::default(),
         budget_usd: None,
         over_budget: false,
+        limit_hit: None,
+        token_limit: None,
+        token_limit_manual: false,
         handed_off_to: None,
         scratch: false,
         effort: None,
@@ -5799,6 +5820,9 @@ fn test_question_picker_single_and_multi_select() {
         permission: Default::default(),
         budget_usd: None,
         over_budget: false,
+        limit_hit: None,
+        token_limit: None,
+        token_limit_manual: false,
         handed_off_to: None,
         scratch: false,
         effort: None,
@@ -5992,6 +6016,9 @@ fn make_test_session(id: &str) -> Session {
         permission: Default::default(),
         budget_usd: None,
         over_budget: false,
+        limit_hit: None,
+        token_limit: None,
+        token_limit_manual: false,
         handed_off_to: None,
         scratch: false,
         effort: None,
@@ -6554,7 +6581,7 @@ fn tui_bang_prompt_sends_exec_request() {
     let (mut w, peer) = pair_writer();
     crate::commands::submit_prompt_or_route(&mut app, &mut w, "!  echo hello ").unwrap();
     let mut line = String::new();
-    BufReader::new(peer).read_line(&mut line).unwrap();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(peer), &mut line).unwrap();
     match ertangle_protocol::decode_line(&line).unwrap() {
         Request::Exec {
             session,
@@ -6577,7 +6604,7 @@ fn tui_double_bang_prompt_and_command_set_attach_to_prompt() {
     let (mut w, peer) = pair_writer();
     crate::commands::submit_prompt_or_route(&mut app, &mut w, "!!  cargo test ").unwrap();
     let mut line = String::new();
-    BufReader::new(peer).read_line(&mut line).unwrap();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(peer), &mut line).unwrap();
     match ertangle_protocol::decode_line(&line).unwrap() {
         Request::Exec {
             session,
@@ -6597,7 +6624,7 @@ fn tui_double_bang_prompt_and_command_set_attach_to_prompt() {
         let (mut w, peer) = pair_writer();
         crate::commands::execute_command(&mut app, &mut w, input).unwrap();
         let mut line = String::new();
-        BufReader::new(peer).read_line(&mut line).unwrap();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(peer), &mut line).unwrap();
         match ertangle_protocol::decode_line(&line).unwrap() {
             Request::Exec {
                 session,
@@ -6650,7 +6677,7 @@ fn tui_exec_and_bang_command_aliases_send_exec_request() {
         let (mut w, peer) = pair_writer();
         crate::commands::execute_command(&mut app, &mut w, input).unwrap();
         let mut line = String::new();
-        BufReader::new(peer).read_line(&mut line).unwrap();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(peer), &mut line).unwrap();
         match ertangle_protocol::decode_line(&line).unwrap() {
             Request::Exec {
                 session,
@@ -6695,6 +6722,7 @@ fn tui_bang_key_prefills_prompt_shell_mode() {
 
 fn flow_node(id: &str, label: &str, depth: usize, status: SessionStatus) -> crate::flow::FlowNode {
     crate::flow::FlowNode {
+        at_limit: false,
         id: id.into(),
         label: label.into(),
         status,
@@ -8779,6 +8807,9 @@ fn resuming_ended_session_keeps_selection_and_shows_user_prompt() {
         context: None,
         budget_usd: None,
         over_budget: false,
+        limit_hit: None,
+        token_limit: None,
+        token_limit_manual: false,
         native_id: Some("nat_1".into()),
         handed_off_to: None,
         scratch: false,
@@ -9367,7 +9398,7 @@ fn bare_at_or_hash_prompt_is_not_routed_to_bus() {
         let (mut w, peer) = pair_writer();
         crate::commands::submit_prompt_or_route(&mut app, &mut w, input).unwrap();
         let mut line = String::new();
-        BufReader::new(peer).read_line(&mut line).unwrap();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(peer), &mut line).unwrap();
         match ertangle_protocol::decode_line(&line).unwrap() {
             Request::Prompt { session, text, .. } => {
                 assert_eq!(session, "ses_test");
@@ -14388,4 +14419,117 @@ fn send_now_key_command_and_pending_tag() {
         .join("\n");
     assert!(joined.contains("等待送達 · S 立即送出"), "{joined}");
     assert!(joined.contains("[排隊中]"), "{joined}");
+}
+
+/// Marks the sample session as stopped at `kind` after using `spent` of `limit`.
+fn stop_sample_at_limit(app: &mut App, kind: ertangle_core::LimitKind, spent: f64, limit: f64) {
+    let s = app.state.sessions.get_mut("ses_test").unwrap();
+    s.status = SessionStatus::Idle;
+    s.over_budget = true;
+    s.limit_hit = Some(ertangle_core::LimitHit {
+        kind,
+        spent,
+        limit,
+        interrupted: true,
+    });
+}
+
+#[test]
+fn enter_on_a_session_stopped_at_its_token_limit_raises_it() {
+    let mut app = sample_app(&[]);
+    let (mut w, peer) = pair_writer();
+    stop_sample_at_limit(
+        &mut app,
+        ertangle_core::LimitKind::Tokens,
+        12_100_000.0,
+        12_000_000.0,
+    );
+    let screen = render_size(&mut app, 120, 40).1;
+    assert!(screen.replace(' ', "").contains("12.1M/12M，按Enter處理"));
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    handle_key(&mut app, &mut w, enter).unwrap();
+    assert_eq!(app.mode, Mode::Pick);
+    let screen = render_size(&mut app, 120, 40).1;
+    assert!(screen.replace(' ', "").contains("已達token上限12.1M/12M"));
+    let choices: Vec<&str> = app
+        .picker
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .map(|(_, v)| v.as_str())
+        .collect();
+    assert_eq!(
+        choices,
+        ["tokens:24000000", "tokens:0", "prompt", "handoff", "kill"]
+    );
+
+    handle_key(&mut app, &mut w, enter).unwrap();
+    assert_eq!(app.mode, Mode::Normal);
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(peer), &mut line).unwrap();
+    assert!(matches!(
+        ertangle_protocol::decode_line::<Request>(&line).unwrap(),
+        Request::SessionTokenLimit { ref session, tokens: 24_000_000 } if session == "ses_test"
+    ));
+}
+
+#[test]
+fn budget_without_arguments_opens_the_limit_menu_only_at_a_limit() {
+    let mut app = sample_app(&[]);
+    let (mut w, peer) = pair_writer();
+    execute_command(&mut app, &mut w, "budget").unwrap();
+    assert!(app.picker.is_none());
+    assert!(app.status.contains(":budget"));
+
+    stop_sample_at_limit(&mut app, ertangle_core::LimitKind::Usd, 5.05, 5.0);
+    execute_command(&mut app, &mut w, "budget").unwrap();
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    handle_key(&mut app, &mut w, enter).unwrap();
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(peer), &mut line).unwrap();
+    assert!(matches!(
+        ertangle_protocol::decode_line::<Request>(&line).unwrap(),
+        Request::SessionBudget { budget_usd, .. } if budget_usd == 10.0
+    ));
+}
+
+#[test]
+fn a_tree_limit_leads_to_the_settings_panel() {
+    let mut app = sample_app(&[]);
+    let (mut w, _peer) = pair_writer();
+    stop_sample_at_limit(&mut app, ertangle_core::LimitKind::TreeUsd, 15.2, 15.0);
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    handle_key(&mut app, &mut w, enter).unwrap();
+    handle_key(&mut app, &mut w, enter).unwrap();
+    assert_eq!(app.mode, Mode::Settings);
+    let cursor = app.settings.as_ref().unwrap().cursor;
+    assert_eq!(
+        crate::settings::ITEMS[cursor],
+        crate::settings::Item::LimitTreeUsd
+    );
+}
+
+#[test]
+fn reaching_a_limit_is_announced_in_the_status_line() {
+    let mut app = sample_app(&[]);
+    let over = |ts| ertangle_protocol::Frame::Record {
+        record: Box::new(ertangle_core::Record {
+            seq: 1,
+            ts,
+            event: ertangle_core::Event::SessionOverBudget {
+                session: "ses_test".into(),
+                spent: 30_100_000.0,
+                limit: 30_000_000.0,
+                limit_kind: ertangle_core::LimitKind::Tokens,
+                interrupted: true,
+            },
+        }),
+    };
+    app.hosts.get_mut("local").expect("local").state = app.state.clone();
+    app.status.clear();
+    app.apply_host_frame("local", over(1));
+    assert_eq!(app.status, "", "history is not announced");
+    app.apply_host_frame("local", over(ertangle_core::now_millis()));
+    assert!(app.status.contains("已達 token 上限 30.1M/30M"));
 }

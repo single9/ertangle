@@ -400,7 +400,7 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
         KeyCode::Enter | KeyCode::Char('i') => {
             if let Some(q) = app.selected_question() {
                 crate::menu::start_question_picker(app, &q);
-            } else {
+            } else if !crate::menu::start_limit_picker(app) {
                 app.start_prompt();
             }
         }

@@ -156,7 +156,7 @@
 | `/` | 開啟 **agent 指令列**，執行所選 Session 的 Agent 自己的斜線指令 (支援 `Tab` 自動完成) |
 | `!` | 進入 **Shell 指令模式** (直接在所選 Session 的工作區執行 Shell 指令 `!<cmd>`) |
 | `n` | 建立新 Session (選擇 Agent、模型、輸入提示詞；支援 `Ctrl-R` 角色、`Ctrl-T` Worktree、`Ctrl-F` 推理深度；在專案標頭上按 `n` 可直接在該主機以專案根目錄為 `cwd` 建立，或在主機存根上使用已知的遠端工作目錄) |
-| `i` / `Enter` | 聚焦輸入框以送出提示詞 (支援 `@peer` 與 `#channel` 路由) |
+| `i` / `Enter` | 聚焦輸入框以送出提示詞 (支援 `@peer` 與 `#channel` 路由)。在已達用量上限的 Session (`⊘`) 上會開啟選單，可調高上限並繼續、交接或結束 |
 | `j` / `k` 或 `↑` / `↓` | 在左側欄選取專案標頭、Session (`Sessions`) 與已結束摺疊區 (`Ended`)；移動游標不會改變 `Scope` 篩選；在 Diff 移動游標列；在 Tasks 視圖選取任務 |
 | `,` / `.` | 切換到專案列的上一個／下一個專案 |
 | `Space 0`–`Space 9` | 切換到專案列上該編號的專案 (`0` 為全部) |
@@ -166,7 +166,7 @@
 | `[` / `]` | 跳至上一個 / 下一個 Session |
 | `Ctrl-K` | **任意跳轉 (Jump-Anywhere)**：模糊搜尋並跳至任意 Session |
 | `Space s m` (或 `:model`) | 開啟所選 Session 的**模型選擇器** (輸入任意子字串/子序列過濾，`Enter` 切換) |
-| `Space ,` (或 `:settings`) | 開啟**設定面板** (按 `s` 切換全域 / 專案 `.ertangle/config.toml`、按 `Del` 清除專案覆寫；調整預設 Agent、Worker 順序、模型、推理深度、自動壓縮、委派模式、防休眠、Web 版支援、`[review]` 自動程式碼審查等) |
+| `Space ,` (或 `:settings`) | 開啟**設定面板** (按 `s` 切換全域 / 專案 `.ertangle/config.toml`、按 `Del` 清除專案覆寫；調整預設 Agent、Worker 順序、模型、推理深度、自動壓縮、用量上限、委派模式、防休眠、Web 版支援、`[review]` 自動程式碼審查等) |
 | `Space w` (或 `:web qr`) | 顯示 **Web 版一次性配對連結與 QR Code** 彈出視窗 (5 分鐘內有效、限用一次；視窗顯示剩餘時間，按 `r` 換新的配對碼、`c` 複製；`:web copy` 只複製不開視窗) |
 | `q` / `Q` | `q` 離開 TUI (Daemon 與 Agent 會在背景持續執行)；`Q` 停止 Daemon (等同 `:shutdown`) |
 
@@ -264,7 +264,7 @@
 - `:queue` / `:unqueue` / `:queue clear` — 檢視、移出或清空提示詞佇列
 - `:rm` / `:clean` — 移除已結束的 Session / 清除所有已結束的 Session
 - `:prune` — 封存已合併且結束的 Worker Session 並移除其 Worktree
-- `:budget <amount>` — 檢視或提高 Session 的美元預算上限
+- `:budget [session] <amount>` — 調高 Session 的用量上限：純數字為美元，`30M` / `500k` 為 token。不帶參數時，開啟已達上限的 Session 的處理選單
 - `:hosts` — 已配對主機面板，分為兩個分頁 (`Tab` 切換)：「主機」(位址、即時狀態、最近錯誤與 session 數) 與「Web 裝置」。`c` 連線、`d` 中斷、`r` 立即重試、`a` 配對新主機、`v` 停用／啟用、`n` 改名、`x` 忘記 (再按 `y` 確認)、`R` 重新整理。離線的主機以 5 秒 → 15 秒 → 60 秒退避重試，連線前在側邊欄預設摺疊，手動摺疊／展開過的主機則維持你的選擇
 - `:hosts pair <名稱> [host:port]` — 以 6 位數配對碼配對主機。另有 `:hosts status`、`:hosts rename <主機> <新名稱>`、`:hosts enable|disable|forget <主機>`
 - `:quota` — 顯示所有 Agent 帳號的速率限制視窗與重置倒數，以及所有 Session 的費用與 Token 合計

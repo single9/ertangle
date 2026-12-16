@@ -59,6 +59,7 @@ fn build_nodes(app: &App) -> Vec<FlowNode> {
                 .map(|t| (t.id.clone(), t.status))
                 .collect();
             Some(FlowNode {
+                at_limit: session.is_stopped_at_limit(),
                 label: session.label.clone(),
                 status: session.status,
                 depth: app.session_tree_depth(&host, &id),
@@ -251,6 +252,9 @@ mod tests {
             permission: Default::default(),
             budget_usd: None,
             over_budget: false,
+            limit_hit: None,
+            token_limit: None,
+            token_limit_manual: false,
             handed_off_to: None,
             scratch: false,
             effort: None,

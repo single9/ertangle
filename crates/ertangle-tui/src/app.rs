@@ -121,6 +121,39 @@ pub(crate) enum CenterView {
     Flow,
 }
 
+/// Status line for a session that was just stopped at a usage limit (`before` = state without it).
+fn limit_hint(
+    before: &ertangle_core::State,
+    record: &ertangle_core::Record,
+    now_ms: u64,
+) -> Option<String> {
+    let ertangle_core::Event::SessionOverBudget {
+        session,
+        spent,
+        limit,
+        limit_kind,
+        interrupted,
+    } = &record.event
+    else {
+        return None;
+    };
+    if record.ts.saturating_add(crate::notify::STALE_MS) < now_ms {
+        return None;
+    }
+    let hit = ertangle_core::LimitHit {
+        kind: *limit_kind,
+        spent: *spent,
+        limit: *limit,
+        interrupted: *interrupted,
+    };
+    let label = &before.sessions.get(session)?.label;
+    Some(tr!(
+        "{label} {what}，已停止；選取後按 Enter 處理",
+        label = label,
+        what = hit.describe()
+    ))
+}
+
 /// Whether `event` can add, remove, rename, or change the live/ended status of a session
 /// in the sidebar list. Streaming `Output` / `ToolCall` / `Cost` events return `false` so
 /// they never trigger `visible_sessions()` rebuilds or selection/host resyncs.
@@ -1798,6 +1831,9 @@ impl App {
                     crate::host_panel::connect_paired_host(self, &name);
                 }
                 if let Some(entry) = self.hosts.get_mut(host) {
+                    if let Some(hint) = limit_hint(&entry.state, &record, now) {
+                        self.status = hint;
+                    }
                     self.notify.observe(
                         &entry.state,
                         &record,

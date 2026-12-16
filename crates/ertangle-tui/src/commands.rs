@@ -220,8 +220,13 @@ pub(crate) fn queue_prompt(app: &mut App, writer: &mut HostRouter, text: &str) -
     if routed {
         return submit_prompt_or_route(app, writer, text);
     }
-    if app.state.sessions.get(&id).is_some_and(|s| s.over_budget) {
-        app.status = tr!("已超過成本上限，先用 :budget <金額> 調高");
+    if let Some(s) = app.state.sessions.get(&id).filter(|s| s.over_budget) {
+        app.status = match s.limit_hit {
+            Some(hit) if hit.kind == ertangle_core::LimitKind::Tokens => {
+                tr!("{what}，先用 :budget <數量>M 調高", what = hit.describe())
+            }
+            _ => tr!("已超過成本上限，先用 :budget <金額> 調高"),
+        };
         return Ok(());
     }
     let (body, attachments) = match crate::attach::extract_attachments(trimmed, &app.search_root())
@@ -366,7 +371,7 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
     ("quota", ertangle_core::tr_noop!("開啟額度面板：已安裝 agent 的各視窗用量與重置時間")),
     (
         "budget",
-        ertangle_core::tr_noop!("<金額>  設定或調高選取 session 的成本上限 (美元)"),
+        ertangle_core::tr_noop!("[session] <金額|token 數>  調高用量上限，例如 10 (美元) 或 30M (token)；不帶參數時處理已達上限的 session"),
     ),
     (
         "handoff",
@@ -548,10 +553,11 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
         "budget" => {
             let tokens: Vec<&str> = rest.split_whitespace().collect();
             let (target, amount_str) = match tokens.as_slice() {
+                [] if crate::menu::start_limit_picker(app) => return Ok(()),
                 [amt] => (app.selected_id(), *amt),
                 [ses, amt] => (Some((*ses).to_string()), *amt),
                 _ => {
-                    app.status = tr!("用法：:budget <金額> (或 :budget <session> <金額>)");
+                    app.status = tr!("用法：:budget [session] <金額，或 token 數如 30M>");
                     return Ok(());
                 }
             };
@@ -559,6 +565,19 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                 app.status = tr!("沒有選取的 session");
                 return Ok(());
             };
+            // `30M` / `500k` are tokens, a plain number is USD.
+            if amount_str.ends_with(['m', 'M', 'k', 'K']) {
+                let Some(tokens) = ertangle_core::parse_tokens(amount_str) else {
+                    app.status = tr!("無效的 token 數量：{text}", text = amount_str);
+                    return Ok(());
+                };
+                send(writer, &Request::SessionTokenLimit { session, tokens })?;
+                app.status = tr!(
+                    "已要求將 token 上限設為 {limit}",
+                    limit = ertangle_core::human_tokens(tokens)
+                );
+                return Ok(());
+            }
             let clean = amount_str.trim_start_matches('$');
             let Ok(budget_usd) = clean.parse::<f64>() else {
                 app.status = tr!("無效的金額：{amount_str}", amount_str = amount_str);

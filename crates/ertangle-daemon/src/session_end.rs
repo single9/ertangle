@@ -88,7 +88,7 @@ impl Shared {
                 _ => reason.to_string(),
             }
         };
-        self.end_session_tasks(sid, &reason, false);
+        self.end_session_tasks(sid, &format!("ended ({reason})"), false);
     }
 
     /// Like [`Self::block_tasks_for_ended_session`] for a session that hit a limit; `detail` is the
@@ -107,10 +107,17 @@ impl Shared {
         };
         // Runs git, so the state lock must not be held.
         let early = self.stopped_early(&session);
-        self.end_session_tasks(sid, &reason, early);
+        self.end_session_tasks(sid, &format!("ended ({reason})"), early);
     }
 
-    fn end_session_tasks(self: &Arc<Self>, sid: &str, reason: &str, release: bool) {
+    /// Flips `Doing` tasks of a session that was stopped at its limit (but still lives) to `Blocked`.
+    /// Returns whether another session was told.
+    pub(crate) fn block_tasks_stopped_at_limit(self: &Arc<Self>, sid: &str, what: &str) -> bool {
+        self.end_session_tasks(sid, what, false)
+    }
+
+    /// `what` completes "assignee <label> …" in the notice. Returns whether a creator was told.
+    fn end_session_tasks(self: &Arc<Self>, sid: &str, what: &str, release: bool) -> bool {
         let (label, notifications) = {
             let mut inner = lock(&self.inner);
             if inner.handing_off.contains(sid)
@@ -120,7 +127,7 @@ impl Shared {
                     .get(sid)
                     .is_some_and(|s| s.handed_off_to.is_some())
             {
-                return;
+                return false;
             }
             let label = inner
                 .state
@@ -139,7 +146,7 @@ impl Shared {
                 .cloned()
                 .collect();
             if open.is_empty() {
-                return;
+                return false;
             }
             let now = now_millis();
             let mut notifications = Vec::new();
@@ -165,9 +172,9 @@ impl Shared {
         } else {
             ""
         };
+        let told = !notifications.is_empty();
         for (task_id, creator) in notifications {
-            let body =
-                format!("TASK_BLOCKED {task_id} assignee {label} ended ({reason}){released}");
+            let body = format!("TASK_BLOCKED {task_id} assignee {label} {what}{released}");
             // Notify task creator (deliver_message follows handed_off_to chains); ignore delivery errors.
             let _ = self.deliver_message(
                 Some(sid.to_string()),
@@ -177,6 +184,7 @@ impl Shared {
                 None,
             );
         }
+        told
     }
 }
 

@@ -284,6 +284,11 @@ pub enum Request {
         session: SessionId,
         budget_usd: f64,
     },
+    /// Set or raise a session's token limit (`0` = none) and clear `over_budget`.
+    SessionTokenLimit {
+        session: SessionId,
+        tokens: u64,
+    },
     /// Agent (via MCP `ertangle_approve`) requests approval and waits for the decision.
     McpPermission {
         session: SessionId,

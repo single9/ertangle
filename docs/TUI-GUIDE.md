@@ -156,7 +156,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `/` | Open the **agent command line** for the selected session's own slash commands (supports `Tab` completion) |
 | `!` | Enter **Shell Command mode** (run shell commands directly in the selected session's workspace `!<cmd>`) |
 | `n` | Create new session (select Agent, Model, input Prompt; supports `Ctrl-R` for Role, `Ctrl-T` for Worktree, `Ctrl-F` for Effort; pressing `n` on a project header spawns on that host with `cwd` set to the project root, or on a host stub using a known remote cwd) |
-| `i` / `Enter` | Focus input box to send prompt (supports `@peer` and `#channel` routing) |
+| `i` / `Enter` | Focus input box to send prompt (supports `@peer` and `#channel` routing). On a session stopped at a usage limit (`⊘`), opens a menu to raise the limit and continue, hand off, or end it |
 | `j` / `k` or `↑` / `↓` | Select project headers, sessions (`Sessions`), and the ended fold (`Ended`) in the left sidebar; moving the cursor never changes the `Scope` filter; move line cursor in Diff; select task in Tasks view |
 | `,` / `.` | Switch to the previous / next project of the project strip |
 | `Space 0`–`Space 9` | Switch to the project with that number on the project strip (`0` is all projects) |
@@ -166,7 +166,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `[` / `]` | Jump to previous / next session |
 | `Ctrl-K` | **Jump-Anywhere**: Fuzzy search and jump to any session |
 | `Space s m` (or `:model`) | Open the **Model Picker** for the selected session (type any substring/subsequence to filter, `Enter` to switch) |
-| `Space ,` (or `:settings`) | Open **Settings panel** (press `s` to toggle Global / Project `.ertangle/config.toml` scope, `Del` to clear project override; configure default Agent, Worker order, Model, Effort, Auto-compact, Delegation, Keep-Awake, Web support, `[review]` auto code review, etc.) |
+| `Space ,` (or `:settings`) | Open **Settings panel** (press `s` to toggle Global / Project `.ertangle/config.toml` scope, `Del` to clear project override; configure default Agent, Worker order, Model, Effort, Auto-compact, Usage limits, Delegation, Keep-Awake, Web support, `[review]` auto code review, etc.) |
 | `Space w` (or `:web qr`) | Display a **one-time Web pairing link & QR Code** popup (valid 5 minutes, single use; the popup shows the time left, `r` issues a fresh code, `c` copies; `:web copy` copies without the popup) |
 | `q` / `Q` | `q` exit TUI (daemon and agents keep running); `Q` stop daemon (same as `:shutdown`) |
 
@@ -264,7 +264,7 @@ Press `:` to open the command line with `Tab` completion:
 - `:queue` / `:unqueue` / `:queue clear` — View, pop, or clear prompt queue
 - `:rm` / `:clean` — Remove an exited session / purge all finished sessions
 - `:prune` — Archive merged and ended worker sessions and remove their worktrees
-- `:budget <amount>` — View or increase session USD budget cap
+- `:budget [session] <amount>` — Raise a session's usage limit: a plain number is USD, `30M` / `500k` are tokens. Without arguments, opens the limit menu of a session stopped at its limit
 - `:hosts` — Paired-host panel with two tabs (`Tab` switches): **Hosts** (address, live status, last error and session count) and **Web devices**. `c` connect, `d` disconnect, `r` retry now, `a` pair a new host, `v` disable/enable, `n` rename, `x` forget (then `y`), `R` refresh. Offline hosts retry with 5s → 15s → 60s backoff and stay folded in the sidebar until they connect, unless you fold/unfold them by hand
 - `:hosts pair <name> [host:port]` — Pair a host with a 6-digit code. Also: `:hosts status`, `:hosts rename <host> <new name>`, `:hosts enable|disable|forget <host>`
 - `:quota` — Display rate limit windows and reset countdowns for all agent accounts, and the cost and token totals of all sessions

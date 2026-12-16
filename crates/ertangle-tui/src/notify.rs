@@ -109,14 +109,20 @@ pub(crate) fn notices_for(before: &State, record: &Record, ctx: &NotifyCtx) -> V
     }
     let (session, kind, extra) = match &record.event {
         Event::SessionStatus { session, status } => {
-            let Some(prev) = before.sessions.get(session).map(|s| s.status) else {
+            let Some((prev, stopped)) = before
+                .sessions
+                .get(session)
+                .map(|s| (s.status, s.over_budget))
+            else {
                 return Vec::new();
             };
             match status {
-                SessionStatus::Idle if is_busy(prev) => (session, NoticeKind::Done, None),
+                // Cut off at its limit, which was notified already: not "done".
+                SessionStatus::Idle if stopped => return Vec::new(),
+                SessionStatus::Idle if is_busy(prev) => (session, NoticeKind::Done, String::new()),
                 // `SessionLimited` already set status to Failed; don't double-notify on the immediately following Failed.
                 SessionStatus::Failed if prev != SessionStatus::Failed => {
-                    (session, NoticeKind::Failed, None)
+                    (session, NoticeKind::Failed, String::new())
                 }
                 _ => return Vec::new(),
             }
@@ -124,9 +130,24 @@ pub(crate) fn notices_for(before: &State, record: &Record, ctx: &NotifyCtx) -> V
         Event::PermissionRequested { request } => (
             &request.session,
             NoticeKind::Approval,
-            Some(request.title.as_str()),
+            request.title.clone(),
         ),
-        Event::SessionLimited { session, .. } => (session, NoticeKind::Limited, None),
+        Event::SessionLimited { session, .. } => (session, NoticeKind::Limited, String::new()),
+        Event::SessionOverBudget {
+            session,
+            spent,
+            limit,
+            limit_kind,
+            interrupted,
+        } => {
+            let hit = ertangle_core::LimitHit {
+                kind: *limit_kind,
+                spent: *spent,
+                limit: *limit,
+                interrupted: *interrupted,
+            };
+            (session, NoticeKind::Limited, hit.describe())
+        }
         _ => return Vec::new(),
     };
     let Some(s) = before.sessions.get(session) else {
@@ -158,14 +179,14 @@ pub(crate) fn notices_for(before: &State, record: &Record, ctx: &NotifyCtx) -> V
         return Vec::new();
     }
     let label = sanitize(&s.label);
+    let extra = extra.trim();
     let what = match (kind, extra) {
         (NoticeKind::Done, _) => tr!("做完了"),
         (NoticeKind::Failed, _) => tr!("失敗"),
-        (NoticeKind::Approval, Some(tool)) if !tool.trim().is_empty() => {
-            tr!("等待核准 {tool}", tool = tool)
-        }
-        (NoticeKind::Approval, _) => tr!("等待核准"),
-        (NoticeKind::Limited, _) => tr!("額度用完"),
+        (NoticeKind::Approval, "") => tr!("等待核准"),
+        (NoticeKind::Approval, tool) => tr!("等待核准 {tool}", tool = tool),
+        (NoticeKind::Limited, "") => tr!("額度用完"),
+        (NoticeKind::Limited, what) => tr!("{what}，已停止", what = what),
     };
     vec![Notice {
         kind,
@@ -417,6 +438,9 @@ mod tests {
                     native_id: None,
                     budget_usd: None,
                     over_budget: false,
+                    limit_hit: None,
+                    token_limit: None,
+                    token_limit_manual: false,
                     handed_off_to: None,
                     scratch: false,
                     effort: None,
@@ -557,6 +581,25 @@ mod tests {
         after.apply(&limited);
         let got = notices_for(&after, &status("s1", SessionStatus::Failed), &env.ctx());
         assert!(got.is_empty());
+    }
+
+    #[test]
+    fn reaching_a_limit_notifies_once_and_not_as_done() {
+        let env = Env::new();
+        let busy = state_with(SessionStatus::Busy);
+        let over = rec(Event::SessionOverBudget {
+            session: "s1".into(),
+            spent: 30_100_000.0,
+            limit: 30_000_000.0,
+            limit_kind: ertangle_core::LimitKind::Tokens,
+            interrupted: true,
+        });
+        let got = notices_for(&busy, &over, &env.ctx());
+        assert_eq!(got[0].kind, NoticeKind::Limited);
+        assert_eq!(got[0].text, "worker/a：已達 token 上限 30.1M/30M，已停止");
+        let mut after = busy;
+        after.apply(&over);
+        assert!(notices_for(&after, &status("s1", SessionStatus::Idle), &env.ctx()).is_empty());
     }
 
     #[test]

@@ -21,6 +21,7 @@ pub mod config;
 mod git;
 mod handlers;
 mod handoff;
+mod limits;
 mod logwriter;
 pub mod noise;
 mod quota_watch;

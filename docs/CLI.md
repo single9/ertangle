@@ -108,7 +108,8 @@ ertangle skill show                                # Print embedded SKILL.md
 # Cost, Quota & Event Replay
 ertangle quota [--json]                            # Query account quotas and reset times
 ertangle cost [--by-project] [--json]              # Breakdown token, context, and USD spend (per session or per project)
-ertangle budget <session-or-label> <amount>        # Set or raise budget cap
+ertangle budget <session-or-label> <amount>        # Set or raise the cost limit (USD) and resume a stopped session
+ertangle budget <session-or-label> --tokens 30M    # Same for the token limit of agents without USD reporting (0 = unlimited)
 ertangle replay [--since <seq>] [--json]           # Audit and replay events.jsonl
 ertangle replay --xhost [--host <h>] [--project <p>]  # Cross-host audit trail (messages, transfers, rejections; sizes and hashes only)
 

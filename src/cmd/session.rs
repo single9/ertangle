@@ -40,6 +40,17 @@ pub(crate) fn cmd_whoami(session: Option<String>, json: bool) -> Result<()> {
     Ok(())
 }
 
+/// Status column and note of a session; one stopped at its limit must not read as idle.
+fn status_and_note(s: &ertangle_core::Session) -> (String, Option<String>) {
+    match s.limit_hit.filter(|_| s.is_stopped_at_limit()) {
+        Some(hit) => ("limit".to_string(), Some(hit.describe())),
+        None => (
+            format!("{:?}", s.status).to_lowercase(),
+            s.status_note.clone(),
+        ),
+    }
+}
+
 pub(crate) fn cmd_sessions(json: bool) -> Result<()> {
     let frame = roundtrip(&Request::StateSummary)?;
     let Frame::Snapshot { state } = frame else {
@@ -55,17 +66,13 @@ pub(crate) fn cmd_sessions(json: bool) -> Result<()> {
     }
     for s in state.sessions_sorted() {
         let branch = s.branch.as_deref().unwrap_or("-");
-        let status = format!("{:?}", s.status).to_lowercase();
+        let (status, note) = status_and_note(s);
         let transport = if s.transport.is_empty() {
             "-"
         } else {
             s.transport.as_str()
         };
-        let note = s
-            .status_note
-            .as_deref()
-            .map(|n| format!("  ({n})"))
-            .unwrap_or_default();
+        let note = note.map(|n| format!("  ({n})")).unwrap_or_default();
         println!(
             "{}  {:<22} {:<11} {:<9} {:<6} {:<14} {:<7} {} @{}{}",
             s.id,
@@ -486,12 +493,26 @@ pub(crate) fn cmd_status(session: Option<String>, text: Vec<String>) -> Result<(
     Ok(())
 }
 
-pub(crate) fn cmd_budget(session: String, budget_usd: f64) -> Result<()> {
-    if let Frame::Ok { note } = roundtrip(&Request::SessionBudget {
-        session,
-        budget_usd,
-    })? {
-        println!("{}", note.unwrap_or_else(|| tr!("已更新成本上限")));
+pub(crate) fn cmd_budget(
+    session: String,
+    amount: Option<f64>,
+    tokens: Option<String>,
+) -> Result<()> {
+    let request = match (tokens, amount) {
+        (Some(text), _) => {
+            let Some(tokens) = ertangle_core::parse_tokens(&text) else {
+                bail!("{}", tr!("無效的 token 數量：{text}", text = text));
+            };
+            Request::SessionTokenLimit { session, tokens }
+        }
+        (None, Some(budget_usd)) => Request::SessionBudget {
+            session,
+            budget_usd,
+        },
+        (None, None) => bail!("{}", tr!("請指定金額或 --tokens")),
+    };
+    if let Frame::Ok { note } = roundtrip(&request)? {
+        println!("{}", note.unwrap_or_else(|| tr!("已更新上限")));
     }
     Ok(())
 }
@@ -650,6 +671,9 @@ mod tests {
             permission: Default::default(),
             budget_usd: None,
             over_budget: false,
+            limit_hit: None,
+            token_limit: None,
+            token_limit_manual: false,
             handed_off_to: None,
             scratch: false,
             effort: None,
@@ -767,5 +791,29 @@ mod tests {
             !row3.contains("↳"),
             "Row should not contain parent symbol: {row3}"
         );
+    }
+
+    #[test]
+    fn a_session_stopped_at_its_limit_is_not_listed_as_idle() {
+        let mut s: ertangle_core::Session = serde_json::from_value(serde_json::json!({
+            "id": "ses_1", "kind": "antigravity", "label": "w1", "cwd": "/tmp", "branch": null,
+            "role": "worker", "status": "idle", "model": null, "parent": null, "created_ms": 1,
+            "cost": ertangle_core::Cost::default(), "transport": "acp", "status_note": "note",
+        }))
+        .unwrap();
+        assert_eq!(
+            super::status_and_note(&s),
+            ("idle".to_string(), Some("note".to_string()))
+        );
+        s.over_budget = true;
+        s.limit_hit = Some(ertangle_core::LimitHit {
+            kind: ertangle_core::LimitKind::Tokens,
+            spent: 30_100_000.0,
+            limit: 30_000_000.0,
+            interrupted: true,
+        });
+        let (status, note) = super::status_and_note(&s);
+        assert_eq!(status, "limit");
+        assert!(note.unwrap().contains("30.1M/30M"));
     }
 }

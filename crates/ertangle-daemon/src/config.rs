@@ -287,7 +287,7 @@ pub struct LimitsCfg {
 pub const DEFAULT_BUDGET_WARN_PERCENT: f64 = 80.0;
 
 /// Built-in per-session token limit for workers whose agent reports no USD cost.
-pub const DEFAULT_WORKER_SESSION_TOKENS: u64 = 12_000_000;
+pub const DEFAULT_WORKER_SESSION_TOKENS: u64 = 30_000_000;
 
 /// Built-in per-session token limit for a role id (only workers have one).
 fn default_session_tokens(role_id: &str) -> Option<u64> {

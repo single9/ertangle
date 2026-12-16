@@ -205,6 +205,7 @@ impl HostRouter {
             | Request::SessionRemove { session, .. }
             | Request::SessionConfig { session, .. }
             | Request::SessionBudget { session, .. }
+            | Request::SessionTokenLimit { session, .. }
             | Request::WorktreeDiff { session, .. }
             | Request::WorktreeDiscard { session, .. }
             | Request::WorktreeMerge { session, .. }

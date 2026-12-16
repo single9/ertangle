@@ -641,6 +641,10 @@ msgid "新的 model；省略則不變"
 msgstr "New model; unchanged if omitted"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "新的 token 上限 (例如 30M；0 表示不限制)，用於不回報成本的 agent"
+msgstr "New token limit (e.g. 30M; 0 = unlimited), for agents that report no cost"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "新的成本上限 (美元，例如 10)"
 msgstr "New cost limit (USD, e.g. 10)"
 
@@ -849,8 +853,8 @@ msgid "訊息種類：chat (預設)/ handoff / question / answer / status / arti
 msgstr "Message kind: chat (default) / handoff / question / answer / status / artifact"
 
 #: src/cmd/helptext/help_strings.rs
-msgid "設定或調高指定 session 的成本上限 (美元)"
-msgstr "Set or raise the given session's cost limit (USD)"
+msgid "設定或調高指定 session 的用量上限 (美元，或以 --tokens 指定 token 數)"
+msgstr "Set or raise a session's usage limit (USD, or tokens with --tokens)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "說明備註"
@@ -1076,9 +1080,17 @@ msgstr "Switched"
 msgid "已喚醒"
 msgstr "Woken"
 
+#: src/cmd/session.rs crates/ertangle-tui/src/commands.rs
+msgid "無效的 token 數量：{text}"
+msgstr "Invalid token amount: {text}"
+
 #: src/cmd/session.rs
-msgid "已更新成本上限"
-msgstr "Cost limit updated"
+msgid "請指定金額或 --tokens"
+msgstr "Give an amount or --tokens"
+
+#: src/cmd/session.rs
+msgid "已更新上限"
+msgstr "Limit updated"
 
 #: src/cmd/session.rs
 msgid "找不到 session {target}"
@@ -1521,6 +1533,18 @@ msgid "已建立任務 {id}"
 msgstr "Created task {id}"
 
 #: crates/ertangle-core/src/lib.rs
+msgid "已達 token 上限 {usage}"
+msgstr "Token limit reached {usage}"
+
+#: crates/ertangle-core/src/lib.rs
+msgid "已達成本上限 {usage}"
+msgstr "Cost limit reached {usage}"
+
+#: crates/ertangle-core/src/lib.rs
+msgid "已達整棵樹成本上限 {usage}"
+msgstr "Session tree cost limit reached {usage}"
+
+#: crates/ertangle-core/src/lib.rs
 msgid "額度用完：{d} (可用 handoff 交接)"
 msgstr "Quota exhausted: {d} (use handoff to hand off)"
 
@@ -1675,8 +1699,8 @@ msgid "已送出訊息 {msg_id}"
 msgstr "Message {msg_id} sent"
 
 #: crates/ertangle-daemon/src/bus.rs
-msgid "已送出訊息 {msg_id} (收件者已超過成本上限 over_budget，拒絕自動喚醒)"
-msgstr "Message {msg_id} sent (recipient is over_budget, so it will not be woken automatically)"
+msgid "已送出訊息 {msg_id} (收件者已達用量上限 over_budget，調高上限前不會被喚醒)"
+msgstr "Message {msg_id} sent (the recipient reached its usage limit, over_budget, and will not be woken until it is raised)"
 
 #: crates/ertangle-daemon/src/bus.rs
 #: crates/ertangle-daemon/src/handlers/session.rs
@@ -2234,10 +2258,6 @@ msgid "{session} 已結束，且沒有可接續的對話 id"
 msgstr "{session} has ended and has no conversation id to resume"
 
 #: crates/ertangle-daemon/src/handlers/session.rs
-msgid "session {label} 已超過成本上限 (over_budget)；請先用 `ertangle budget {label} <金額>` 或 TUI `:budget <金額>` 調高上限"
-msgstr "session {label} is over its cost limit (over_budget); raise the limit first with `ertangle budget {label} <amount>` or TUI `:budget <amount>`"
-
-#: crates/ertangle-daemon/src/handlers/session.rs
 msgid "排隊已滿 (上限 {max} 則)"
 msgstr "Queue is full (limit {max})"
 
@@ -2298,6 +2318,22 @@ msgstr "The new limit (${budget}) must be higher than the amount spent so far ($
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid "已將 {label} 的預算上限設為 ${budget}"
 msgstr "Set the budget limit of {label} to ${budget}"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "{label} 會回報成本，請改用美元上限：`ertangle budget {label} <金額>`"
+msgstr "{label} reports its cost, use a USD limit instead: `ertangle budget {label} <amount>`"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "新的上限 ({limit}) 必須高於目前用量 ({used})"
+msgstr "The new limit ({limit}) must be above the current usage ({used})"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "已取消 {label} 的 token 上限"
+msgstr "Removed the token limit of {label}"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "已將 {label} 的 token 上限設為 {limit}"
+msgstr "Set the token limit of {label} to {limit}"
 
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid "PTY session 不支援立即送出等待中的提示詞"
@@ -2595,13 +2631,25 @@ msgstr "Unknown agent: {kind}"
 msgid "預設 (依 config.toml)"
 msgstr "Default (from config.toml)"
 
-#: crates/ertangle-daemon/src/quota_watch.rs
-msgid "token 用量已達 {used}/{limit} ({pct}%)，接近上限"
-msgstr "token usage reached {used}/{limit} ({pct}%), nearing the limit"
+#: crates/ertangle-daemon/src/limits.rs
+msgid "session {label} {what} (over_budget)；請用 `ertangle budget {label} --tokens <數量>` 或 TUI `:budget <數量>M` 調高後繼續"
+msgstr "session {label}: {what} (over_budget); raise it with `ertangle budget {label} --tokens <amount>` or TUI `:budget <amount>M` to continue"
 
-#: crates/ertangle-daemon/src/quota_watch.rs
-msgid "成本已達 ${spent}/{limit} ({pct}%)，接近上限"
-msgstr "Cost reached ${spent}/{limit} ({pct}%), nearing the limit"
+#: crates/ertangle-daemon/src/limits.rs
+msgid "session {label} {what} (over_budget)；請在設定面板或 config.toml 調高 `[limits] tree_usd` 後再試一次"
+msgstr "session {label}: {what} (over_budget); raise `[limits] tree_usd` in the settings panel or config.toml, then try again"
+
+#: crates/ertangle-daemon/src/limits.rs
+msgid "session {label} 已超過成本上限 (over_budget)；請先用 `ertangle budget {label} <金額>` 或 TUI `:budget <金額>` 調高上限"
+msgstr "session {label} is over its cost limit (over_budget); raise the limit first with `ertangle budget {label} <amount>` or TUI `:budget <amount>`"
+
+#: crates/ertangle-daemon/src/limits.rs
+msgid "token 用量已達 {usage} ({pct}%)，接近上限"
+msgstr "Token usage at {usage} ({pct}%), close to the limit"
+
+#: crates/ertangle-daemon/src/limits.rs
+msgid "成本已達 {usage} ({pct}%)，接近上限"
+msgstr "Cost at {usage} ({pct}%), close to the limit"
 
 #: crates/ertangle-daemon/src/quota_watch.rs
 msgid "{agent} 額度已用 {used}%，快用完了；需要時用 :handoff 交接給其他 agent"
@@ -3376,6 +3424,10 @@ msgstr "Auto-resume after daemon restart failed: {e}"
 msgid "daemon 重啟，已自動接續"
 msgstr "daemon restarted; resumed automatically"
 
+#: crates/ertangle-tui/src/app.rs
+msgid "{label} {what}，已停止；選取後按 Enter 處理"
+msgstr "{label}: {what}, stopped; select it and press Enter"
+
 #: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/host_panel.rs
 #: crates/ertangle-tui/src/host_table.rs crates/ertangle-tui/src/lib.rs
 msgid "連線中"
@@ -3636,6 +3688,10 @@ msgid "已傳送訊息至 {target_str}"
 msgstr "Message sent to {target_str}"
 
 #: crates/ertangle-tui/src/commands.rs
+msgid "{what}，先用 :budget <數量>M 調高"
+msgstr "{what}, raise it with :budget <amount>M first"
+
+#: crates/ertangle-tui/src/commands.rs
 msgid "已超過成本上限，先用 :budget <金額> 調高"
 msgstr "Cost limit exceeded; raise it with :budget <amount> first"
 
@@ -3708,8 +3764,8 @@ msgid "開啟額度面板：已安裝 agent 的各視窗用量與重置時間"
 msgstr "Open the quota panel: usage and reset time per window for installed agents"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "<金額>  設定或調高選取 session 的成本上限 (美元)"
-msgstr "<amount>  Set or raise the cost limit of the selected session (USD)"
+msgid "[session] <金額|token 數>  調高用量上限，例如 10 (美元) 或 30M (token)；不帶參數時處理已達上限的 session"
+msgstr "[session] <amount|tokens>  Raise the usage limit, e.g. 10 (USD) or 30M (tokens); without arguments, handle a session stopped at its limit"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "[agent[:model]] [說明]  把選取 session 的工作交接給另一個 agent"
@@ -3912,8 +3968,12 @@ msgid "重啟共用 daemon (換上新執行檔)；執行中的 session 自動接
 msgstr "Restart the shared daemon (new binary); running sessions auto-resume and the TUI reconnects; needs :restart! while sessions are live"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "用法：:budget <金額> (或 :budget <session> <金額>)"
-msgstr "Usage: :budget <amount> (or :budget <session> <amount>)"
+msgid "用法：:budget [session] <金額，或 token 數如 30M>"
+msgstr "Usage: :budget [session] <amount, or tokens such as 30M>"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "已要求將 token 上限設為 {limit}"
+msgstr "Requested a token limit of {limit}"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "無效的金額：{amount_str}"
@@ -3936,6 +3996,7 @@ msgid "輸入目標需求後按 Enter 啟動 playbook {name}"
 msgstr "Enter the goal and press Enter to start playbook {name}"
 
 #: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/input.rs
+#: crates/ertangle-tui/src/menu.rs
 msgid "已送出結束"
 msgstr "Kill sent"
 
@@ -4956,6 +5017,10 @@ msgid " 搜尋 (Enter／↓ 下一個 · ↑ 上一個 · Esc 離開) "
 msgstr " Search (Enter/↓ next · ↑ previous · Esc exit) "
 
 #: crates/ertangle-tui/src/draw.rs
+msgid "{what}，按 Enter 處理"
+msgstr "{what}, press Enter to handle it"
+
+#: crates/ertangle-tui/src/draw.rs
 msgid "請先按 {keys} 才能輸入文字"
 msgstr "Press {keys} to type"
 
@@ -5010,6 +5075,10 @@ msgstr "{n} msgs/10m"
 #: crates/ertangle-tui/src/flow/draw.rs
 msgid "任務 {list}"
 msgstr "tasks {list}"
+
+#: crates/ertangle-tui/src/flow/draw.rs
+msgid "已達上限"
+msgstr "limit reached"
 
 #: crates/ertangle-tui/src/flow/draw.rs crates/ertangle-tui/src/flow/graph.rs
 msgid "… {n} 個已結束 (E 顯示)"
@@ -5962,6 +6031,34 @@ msgid "Session \"{label}\" 已停止 ({status})，是否接續並送出 prompt�
 msgstr "Session \"{label}\" is stopped ({status}), resume and send prompt?"
 
 #: crates/ertangle-tui/src/menu.rs
+msgid "調高到 {limit} 並繼續"
+msgstr "Raise to {limit} and continue"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "這個 session 不再限制並繼續"
+msgstr "Remove the limit for this session and continue"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "開啟設定面板調高總成本上限"
+msgstr "Open settings to raise the tree cost limit"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "輸入提示詞 (已在設定調高上限時)"
+msgstr "Type a prompt (if the limit was raised in settings)"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "交接給其他 agent"
+msgstr "Hand off to another agent"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "結束這個 session"
+msgstr "End this session"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "已要求調高上限並繼續"
+msgstr "Requested to raise the limit and continue"
+
+#: crates/ertangle-tui/src/menu.rs
 msgid "已保留草稿並取消"
 msgstr "Draft kept and cancelled"
 
@@ -6148,6 +6245,10 @@ msgstr "awaiting approval for {tool}"
 #: crates/ertangle-tui/src/notify.rs
 msgid "額度用完"
 msgstr "quota exhausted"
+
+#: crates/ertangle-tui/src/notify.rs
+msgid "{what}，已停止"
+msgstr "{what}, stopped"
 
 #: crates/ertangle-tui/src/notify.rs
 msgid "{label}：{what}"
@@ -6399,8 +6500,8 @@ msgid "2: Spawn & Git"
 msgstr "2: Spawn & Git"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "3: 協作 & 壓縮"
-msgstr "3: Collab & Context"
+msgid "3: 協作 & 用量"
+msgstr "3: Collab & Usage"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "4: Web & 系統"
@@ -6437,6 +6538,10 @@ msgstr "Collaboration instructions"
 #: crates/ertangle-tui/src/settings.rs
 msgid "上下文"
 msgstr "Context"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "用量上限 (達到時停止 session)"
+msgstr "Usage limits (stop the session when reached)"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "Web 版"
@@ -6595,6 +6700,26 @@ msgid "自動 compact 的絕對 token 上限"
 msgstr "Auto-compact absolute token cap"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "每個 worker 的 token 上限"
+msgstr "Token limit per worker"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "每個 session 的成本上限 (美元)"
+msgstr "Cost limit per session (USD)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "含子 agent 的總成本上限 (美元)"
+msgstr "Total cost limit incl. child agents (USD)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "接近上限時提醒的門檻"
+msgstr "Warning threshold near the limit"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "同時執行的子 agent 數"
+msgstr "Concurrent child agents"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "Web 版支援 (Web UI)"
 msgstr "Web UI"
 
@@ -6697,6 +6822,14 @@ msgstr "Default (0, percentage only)"
 #: crates/ertangle-tui/src/settings.rs
 msgid "停用 (0，僅依百分比)"
 msgstr "Disabled (0, percentage only)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "不限制"
+msgstr "unlimited"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "預設 ({value})"
+msgstr "Default ({value})"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "超出範圍才問使用者"
@@ -6879,6 +7012,26 @@ msgid "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視
 msgstr "Trigger auto-compact once context reaches this token count, avoiding late compaction on 1M-window models (default 0, percentage only; type any number in the picker)."
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "只用於不回報成本的 agent (例如 antigravity)，計算輸入加輸出 token。達到時停止回合並通知你與 coordinator，調高後可接續；立即生效，可直接輸入 25M。"
+msgstr "Only for agents that report no cost (e.g. antigravity); counts input plus output tokens. At the limit the turn stops and you and the coordinator are told; raise it to resume. Takes effect at once; you can type 25M."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "單一 session 的花費達到此金額時停止；新建立的 session 起生效，既有 session 用 :budget 調整。"
+msgstr "Stops a session when it has spent this much. Applies to new sessions; use :budget for existing ones."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "session 與所有子 agent 的花費合計達到此金額時全部停止；立即生效。"
+msgstr "Stops a session and all its child agents when together they have spent this much. Takes effect at once."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "用量達到上限的這個百分比時在 session 留下提醒，並請執行中的 worker 先 commit；立即生效。"
+msgstr "At this percentage of the limit, leaves a note on the session and tells a running worker to commit first. Takes effect at once."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "每個 session 最多同時執行幾個直接子 agent，超過時拒絕再建立。"
+msgstr "How many direct child agents a session may run at once; more are refused."
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "啟用或切換 Web UI 監聽位址 (localhost / tailscale / 0.0.0.0)，可立即套用。"
 msgstr "Enable or switch Web UI bind address (localhost / tailscale / 0.0.0.0); applies immediately."
 
@@ -6963,12 +7116,20 @@ msgid "已儲存至 {path} (重啟 daemon 後生效)"
 msgstr "Saved to {path} (takes effect after restarting the daemon)"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "請先設定 Reviewer agent，再指定 Reviewer model"
-msgstr "Set Reviewer agent before choosing Reviewer model"
+msgid "無效的數字：{value}"
+msgstr "Invalid number: {value}"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已儲存到 {path} (新建立的 session 起生效)"
 msgstr "Saved to {path} (applies to new sessions)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已儲存到 {path}"
+msgstr "Saved to {path}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "請先設定 Reviewer agent，再指定 Reviewer model"
+msgstr "Set Reviewer agent before choosing Reviewer model"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已關閉 Web 版並儲存至 {path}"
@@ -6977,14 +7138,6 @@ msgstr "Web version disabled and saved to {path}"
 #: crates/ertangle-tui/src/settings.rs
 msgid "已啟動 Web 版並儲存至 {path}"
 msgstr "Web version started and saved to {path}"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "已儲存到 {path}"
-msgstr "Saved to {path}"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "無效的數字：{value}"
-msgstr "Invalid number: {value}"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已更新 Web 版連接埠並儲存至 {path}"
@@ -7181,6 +7334,30 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "設定或調高指定 session 的成本上限 (美元)"
+#~ msgstr "Set or raise the given session's cost limit (USD)"
+
+#~ msgid "已更新成本上限"
+#~ msgstr "Cost limit updated"
+
+#~ msgid "已送出訊息 {msg_id} (收件者已超過成本上限 over_budget，拒絕自動喚醒)"
+#~ msgstr "Message {msg_id} sent (recipient is over_budget, so it will not be woken automatically)"
+
+#~ msgid "token 用量已達 {used}/{limit} ({pct}%)，接近上限"
+#~ msgstr "token usage reached {used}/{limit} ({pct}%), nearing the limit"
+
+#~ msgid "成本已達 ${spent}/{limit} ({pct}%)，接近上限"
+#~ msgstr "Cost reached ${spent}/{limit} ({pct}%), nearing the limit"
+
+#~ msgid "<金額>  設定或調高選取 session 的成本上限 (美元)"
+#~ msgstr "<amount>  Set or raise the cost limit of the selected session (USD)"
+
+#~ msgid "用法：:budget <金額> (或 :budget <session> <金額>)"
+#~ msgstr "Usage: :budget <amount> (or :budget <session> <amount>)"
+
+#~ msgid "3: 協作 & 壓縮"
+#~ msgstr "3: Collab & Context"
 
 #~ msgid "等待送達"
 #~ msgstr "pending"

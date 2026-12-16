@@ -11,8 +11,8 @@ use anyhow::bail;
 
 use ertangle_adapter::{spawn as spawn_adapter, AgentEvent, SessionSpec};
 use ertangle_core::{
-    now_millis, redact_secrets, Artifact, BusMessage, Cost, Decision, Event, MsgKind, Role,
-    Session, SessionStatus, Target, Task, TaskStatus,
+    now_millis, redact_secrets, Artifact, BusMessage, Cost, Decision, Event, LimitKind, MsgKind,
+    Role, Session, SessionStatus, Target, Task, TaskStatus,
 };
 use ertangle_protocol::{Frame, ParentChange, ShellExecStatus, ShellHistoryQuery, SpawnRequest};
 use tr::tr;
@@ -568,6 +568,9 @@ pub(crate) fn handle_spawn_with(
         permission,
         budget_usd,
         over_budget: false,
+        limit_hit: None,
+        token_limit: None,
+        token_limit_manual: false,
         handed_off_to: None,
         scratch: is_scratch,
         remote_parent,
@@ -1289,16 +1292,14 @@ pub(crate) fn handle_prompt(
         return;
     };
     // Over budget (T17): reject both immediate sends and queuing; already-queued items stay until the limit is raised.
-    if let Some(s) = lock(&shared.inner)
-        .state
-        .sessions
-        .get(&sid)
-        .filter(|s| s.over_budget)
-    {
-        let _ = reply.send(Frame::error(tr!(
-            "session {label} 已超過成本上限 (over_budget)；請先用 `ertangle budget {label} <金額>` 或 TUI `:budget <金額>` 調高上限",
-            label = s.label
-        )));
+    if shared.still_over_limit(&sid) {
+        let help = lock(&shared.inner)
+            .state
+            .sessions
+            .get(&sid)
+            .map(crate::limits::limit_help)
+            .unwrap_or_default();
+        let _ = reply.send(Frame::error(help));
         return;
     }
     let mut clean_attachments = attachments;
@@ -2007,6 +2008,16 @@ pub(crate) fn handle_budget(
         )));
         return;
     };
+    // A cost limit does not lift these, the session would be stopped again at once.
+    let lifts = match s.limit_hit.map(|h| h.kind) {
+        Some(LimitKind::Tokens) => false,
+        Some(LimitKind::TreeUsd) => shared.tree_limit_lifted(&s),
+        Some(LimitKind::Usd) | None => true,
+    };
+    if !lifts {
+        let _ = reply.send(Frame::error(crate::limits::limit_help(&s)));
+        return;
+    }
     if budget_usd <= s.cost.usd {
         let _ = reply.send(Frame::error(tr!(
             "新的上限 (${budget})必須高於目前已花費金額 (${spent})",
@@ -2022,16 +2033,70 @@ pub(crate) fn handle_budget(
         session: sid.clone(),
         budget_usd: Some(budget_usd),
     });
-    // Resume sending queued prompts held while over budget (T19).
-    // If the queue sent nothing, nudge unread messages accumulated while over budget (T25).
-    if !shared.flush_queue_if_idle(&sid) {
-        shared.nudge_unread_if_idle(&sid);
-    }
+    // Resume the cut-off turn, or send queued prompts (T19) and unread messages (T25) held meanwhile.
+    shared.resume_after_limit(&sid, s.limit_hit);
     let _ = reply.send(Frame::ok_note(tr!(
         "已將 {label} 的預算上限設為 ${budget}",
         label = s.label,
         budget = format!("{budget_usd:.2}")
     )));
+}
+
+/// Sets a session's token limit (`0` = none) and resumes it when the limit had stopped it.
+pub(crate) fn handle_token_limit(
+    shared: &Arc<Shared>,
+    reply: &ClientTx,
+    session: String,
+    tokens: u64,
+) {
+    let sid = shared.resolve_session(&session);
+    let sess = lock(&shared.inner).state.sessions.get(&sid).cloned();
+    let Some(s) = sess else {
+        let _ = reply.send(Frame::error(tr!(
+            "找不到 session {session}",
+            session = session
+        )));
+        return;
+    };
+    if s.cost.usd > 0.0 {
+        let _ = reply.send(Frame::error(tr!(
+            "{label} 會回報成本，請改用美元上限：`ertangle budget {label} <金額>`",
+            label = s.label
+        )));
+        return;
+    }
+    if s.limit_hit.is_some_and(|h| h.kind != LimitKind::Tokens) {
+        let _ = reply.send(Frame::error(crate::limits::limit_help(&s)));
+        return;
+    }
+    let used = s.total_tokens();
+    if tokens > 0 && tokens <= used {
+        let _ = reply.send(Frame::error(tr!(
+            "新的上限 ({limit}) 必須高於目前用量 ({used})",
+            limit = ertangle_core::human_tokens(tokens),
+            used = ertangle_core::human_tokens(used)
+        )));
+        return;
+    }
+    if let Ok(mut warned) = shared.budget_warned.lock() {
+        warned.remove(&sid);
+    }
+    shared.emit(Event::SessionTokenLimit {
+        session: sid.clone(),
+        tokens,
+        manual: true,
+    });
+    shared.resume_after_limit(&sid, s.limit_hit);
+    let note = if tokens == 0 {
+        tr!("已取消 {label} 的 token 上限", label = s.label)
+    } else {
+        tr!(
+            "已將 {label} 的 token 上限設為 {limit}",
+            label = s.label,
+            limit = ertangle_core::human_tokens(tokens)
+        )
+    };
+    let _ = reply.send(Frame::ok_note(note));
 }
 
 pub(crate) fn handle_cancel(shared: &Arc<Shared>, reply: &ClientTx, session: String) {

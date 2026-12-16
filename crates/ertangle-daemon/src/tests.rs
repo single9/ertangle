@@ -1,7 +1,7 @@
 use super::*;
 use crate::config::Config;
 use crate::git::*;
-use ertangle_core::{AgentKind, Cost, Decision, Quota, QuotaWindow, Role, TaskStatus};
+use ertangle_core::{AgentKind, Cost, Decision, LimitKind, Quota, QuotaWindow, Role, TaskStatus};
 
 // -----------------------------------------------------------------------
 // T05: Remote and socket security
@@ -332,6 +332,9 @@ fn add_session(
             permission: Default::default(),
             budget_usd: None,
             over_budget: false,
+            limit_hit: None,
+            token_limit: None,
+            token_limit_manual: false,
             handed_off_to: None,
             scratch: false,
             effort: None,
@@ -1155,6 +1158,9 @@ fn wt_session(repo: &Path, id: &str) -> Session {
         permission: Default::default(),
         budget_usd: None,
         over_budget: false,
+        limit_hit: None,
+        token_limit: None,
+        token_limit_manual: false,
         handed_off_to: None,
         scratch: false,
         effort: None,
@@ -1900,6 +1906,9 @@ pub(crate) fn restart_session(id: &str, status: SessionStatus) -> Session {
         permission: Default::default(),
         budget_usd: None,
         over_budget: false,
+        limit_hit: None,
+        token_limit: None,
+        token_limit_manual: false,
         handed_off_to: None,
         scratch: false,
         effort: None,
@@ -3154,13 +3163,200 @@ fn worker_without_usd_is_capped_by_default_session_tokens() {
 
 #[test]
 fn worker_without_usd_warns_near_default_session_tokens() {
-    // 10M / 12M ≈ 83%: past warn_percent (80%), below the limit.
-    let (shared, ctl) = ingest_cost_for_role(Role::Worker, 0.0, 10_000_000);
+    // 25M / 30M ≈ 83%: past warn_percent (80%), below the limit.
+    let (shared, ctl) = ingest_cost_for_role(Role::Worker, 0.0, 25_000_000);
     assert_eq!(ctl.cancel_count(), 0);
     let inner = lock(&shared.inner);
     let s = &inner.state.sessions["s1"];
     assert!(!s.over_budget);
     assert!(s.status_note.as_deref().is_some_and(|n| n.contains("83%")));
+}
+
+/// A worker in a git worktree with a running task, its coordinator, and no USD reporting.
+fn worker_with_task(transport: &str) -> (Arc<Shared>, MockCtl, MockCtl) {
+    let shared = test_shared();
+    let cwd = temp_cwd();
+    assert!(git_output(&cwd, &["init", "-q"]).unwrap().status.success());
+    std::fs::write(cwd.join("half-done.rs"), "fn").unwrap();
+    let (lead, worker) = (MockCtl::default(), MockCtl::default());
+    add_session(
+        &shared,
+        "lead",
+        "lead",
+        SessionStatus::Idle,
+        lead.as_ctl(),
+        &cwd,
+    );
+    add_session(
+        &shared,
+        "w1",
+        "w/a",
+        SessionStatus::Busy,
+        worker.as_ctl(),
+        &cwd,
+    );
+    {
+        let mut inner = lock(&shared.inner);
+        let w = inner.state.sessions.get_mut("w1").unwrap();
+        w.role = Role::Worker;
+        w.parent = Some("lead".into());
+        w.branch = Some("b".into());
+        w.transport = transport.into();
+    }
+    (shared, lead, worker)
+}
+
+fn use_tokens(shared: &Arc<Shared>, input_tokens: u64) {
+    Shared::ingest(
+        shared,
+        &"w1".into(),
+        ertangle_adapter::AgentEvent::Cost(Cost {
+            input_tokens,
+            ..Cost::default()
+        }),
+    );
+}
+
+fn set_status(shared: &Arc<Shared>, status: SessionStatus) {
+    shared.emit(Event::SessionStatus {
+        session: "w1".into(),
+        status,
+    });
+}
+
+fn bodies_to(shared: &Arc<Shared>, to: &str) -> Vec<String> {
+    lock(&shared.inner)
+        .state
+        .messages
+        .iter()
+        .filter(|m| matches!(&m.to, Target::Direct(t) if t == to))
+        .map(|m| m.body.clone())
+        .collect()
+}
+
+fn reply_to(shared: &Arc<Shared>, req: Request) -> String {
+    let (tx, rx) = client_channel(None);
+    shared.handle(&tx, req);
+    format!("{:?}", rx.try_iter().collect::<Vec<_>>())
+}
+
+#[test]
+fn reaching_the_token_limit_blocks_the_task_and_wakes_its_creator() {
+    let (shared, lead, worker) = worker_with_task("mock");
+    let task: ertangle_core::Task = serde_json::from_value(serde_json::json!({
+        "id": "t1", "title": "t", "detail": "", "status": "doing",
+        "assignee": "w1", "created_by": "lead", "updated_ms": 1
+    }))
+    .unwrap();
+    shared.emit(Event::TaskChanged { task });
+
+    use_tokens(&shared, 31_000_000);
+    use_tokens(&shared, 31_500_000);
+
+    let s = lock(&shared.inner).state.sessions["w1"].clone();
+    let hit = s.limit_hit.unwrap();
+    assert_eq!((hit.kind, hit.interrupted), (LimitKind::Tokens, true));
+    assert_eq!(
+        lock(&shared.inner).state.tasks["t1"].status,
+        TaskStatus::Blocked
+    );
+    // Told once, with the reason and the unsaved work.
+    let told = bodies_to(&shared, "lead");
+    assert_eq!(told.len(), 1, "{told:?}");
+    for part in [
+        "TASK_BLOCKED t1",
+        "token limit (31M/30M)",
+        "1 uncommitted file(s)",
+    ] {
+        assert!(told[0].contains(part), "{part}: {}", told[0]);
+    }
+    assert_eq!(lead.inputs().len(), 1, "the creator is woken");
+    assert!(worker.cancel_count() >= 1);
+}
+
+#[test]
+fn reaching_a_limit_without_a_task_tells_the_parent() {
+    let (shared, _lead, _worker) = worker_with_task("mock");
+    use_tokens(&shared, 31_000_000);
+    let told = bodies_to(&shared, "lead");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].starts_with("SESSION_STOPPED w1 w/a"), "{}", told[0]);
+}
+
+#[test]
+fn raising_the_token_limit_resumes_the_interrupted_turn() {
+    let (shared, _lead, worker) = worker_with_task("mock");
+    use_tokens(&shared, 31_000_000);
+    set_status(&shared, SessionStatus::Idle);
+
+    // A cost limit does not lift it, and neither does a limit below the usage.
+    let r = reply_to(
+        &shared,
+        Request::SessionBudget {
+            session: "w1".into(),
+            budget_usd: 50.0,
+        },
+    );
+    assert!(r.contains("Error") && r.contains("--tokens"), "{r}");
+    let r = reply_to(
+        &shared,
+        Request::SessionTokenLimit {
+            session: "w1".into(),
+            tokens: 20_000_000,
+        },
+    );
+    assert!(r.contains("Error"), "{r}");
+    assert!(lock(&shared.inner).state.sessions["w1"].over_budget);
+    assert!(worker.inputs().is_empty());
+
+    let r = reply_to(
+        &shared,
+        Request::SessionTokenLimit {
+            session: "w1".into(),
+            tokens: 60_000_000,
+        },
+    );
+    assert!(r.contains("60M"), "{r}");
+    assert_eq!(worker.inputs(), [crate::limits::LIMIT_RAISED_PROMPT]);
+    // The next usage report keeps the raised limit instead of stopping the session again.
+    use_tokens(&shared, 32_000_000);
+    let s = lock(&shared.inner).state.sessions["w1"].clone();
+    assert!(!s.over_budget && s.limit_hit.is_none());
+    assert_eq!(s.token_usage(), Some((32_000_000, 60_000_000)));
+
+    // 0 turns the limit off.
+    reply_to(
+        &shared,
+        Request::SessionTokenLimit {
+            session: "w1".into(),
+            tokens: 0,
+        },
+    );
+    use_tokens(&shared, 900_000_000);
+    assert!(!lock(&shared.inner).state.sessions["w1"].over_budget);
+}
+
+#[test]
+fn a_worker_near_its_limit_is_told_to_save_its_work_once() {
+    // ACP agents read prompts only after the turn, so there the turn is interrupted for it.
+    for (transport, send_nows) in [("stream-json", 0), ("acp", 1)] {
+        let (shared, _lead, worker) = worker_with_task(transport);
+        use_tokens(&shared, 25_000_000);
+        use_tokens(&shared, 26_000_000);
+        let inputs = worker.inputs();
+        assert_eq!(inputs.len(), 1, "{inputs:?}");
+        assert!(inputs[0].contains("LIMIT_WARN 83%") && inputs[0].contains("25M/30M"));
+        assert_eq!(worker.send_now_count(), send_nows, "{transport}");
+        assert_eq!(worker.cancel_count(), 0);
+    }
+}
+
+#[test]
+fn an_idle_worker_near_its_limit_is_not_woken() {
+    let (shared, _lead, worker) = worker_with_task("acp");
+    set_status(&shared, SessionStatus::Idle);
+    use_tokens(&shared, 25_000_000);
+    assert!(worker.inputs().is_empty());
 }
 
 #[test]
@@ -3260,7 +3456,9 @@ fn budget_warn_once_and_exceed_cancels_blocks_prompt_and_raises() {
         Frame::Error { message } => assert!(message.contains("超過成本上限"), "{message}"),
         other => panic!("預期錯誤，得到 {other:?}"),
     }
-    assert!(ctl.inputs().is_empty());
+    // Only the warning sent at 82%, once.
+    assert_eq!(ctl.inputs().len(), 1);
+    assert!(ctl.inputs()[0].contains("LIMIT_WARN 82%"));
 
     // Receiving a direct message while over_budget does not auto-wake
     shared.handle(
@@ -3274,7 +3472,7 @@ fn budget_warn_once_and_exceed_cancels_blocks_prompt_and_raises() {
             project: None,
         },
     );
-    assert!(ctl.inputs().is_empty());
+    assert_eq!(ctl.inputs().len(), 1);
 
     // `over_budget` is preserved after replaying the event log
     shared.flush_log();
@@ -3307,7 +3505,11 @@ fn budget_warn_once_and_exceed_cancels_blocks_prompt_and_raises() {
             queue: false,
         },
     );
-    assert_eq!(ctl.inputs().len(), 1);
+    // The cut-off turn was resumed, then the prompt went out.
+    assert_eq!(
+        ctl.inputs()[1..],
+        [crate::limits::LIMIT_RAISED_PROMPT, "繼續做"]
+    );
 }
 
 #[test]
@@ -3372,6 +3574,16 @@ fn child_cost_counts_toward_parent_tree_usd_and_stops_tree() {
     assert!(lock(&shared.inner).state.sessions["child"].over_budget);
     assert_eq!(parent_ctl.cancel_count(), 1);
     assert_eq!(child_ctl.cancel_count(), 1);
+
+    // Stopped until the configured limit is raised.
+    assert!(shared.still_over_limit(&"child".into()));
+    fs::write(
+        cwd.join(".ertangle").join("config.toml"),
+        "[limits]\ntree_usd = 30.0\n",
+    )
+    .unwrap();
+    assert!(!shared.still_over_limit(&"child".into()));
+    assert_eq!(lock(&shared.inner).state.sessions["child"].limit_hit, None);
 }
 
 #[test]
@@ -4039,6 +4251,8 @@ fn over_budget_holds_queue_rejects_new_prompts_and_resumes_after_raise() {
         session: "ses_ob".into(),
         spent: 1.0,
         limit: 1.0,
+        limit_kind: LimitKind::Usd,
+        interrupted: false,
     });
     shared.ingest(
         &"ses_ob".to_string(),
@@ -4557,6 +4771,8 @@ fn raising_budget_sends_nudge_held_while_over_budget() {
         session: "ses_n".into(),
         spent: 1.0,
         limit: 1.0,
+        limit_kind: LimitKind::Usd,
+        interrupted: false,
     });
     go_idle(&shared);
     assert!(ctl.inputs().is_empty(), "超限時不提醒");
@@ -7117,6 +7333,9 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
             native_id: None,
             budget_usd: None,
             over_budget: false,
+            limit_hit: None,
+            token_limit: None,
+            token_limit_manual: false,
             handed_off_to: None,
             scratch: false,
             effort: None,
@@ -7154,6 +7373,9 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
             native_id: None,
             budget_usd: None,
             over_budget: false,
+            limit_hit: None,
+            token_limit: None,
+            token_limit_manual: false,
             handed_off_to: None,
             scratch: false,
             effort: None,
@@ -8926,6 +9148,9 @@ mod t128_project_bus_tests {
             permission: PermissionPolicy::Auto,
             budget_usd: None,
             over_budget: false,
+            limit_hit: None,
+            token_limit: None,
+            token_limit_manual: false,
             handed_off_to: None,
             scratch: false,
             effort: None,

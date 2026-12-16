@@ -40,8 +40,12 @@ fn section(title: String, theme: &crate::theme::Theme) -> Line<'static> {
     )
 }
 
-fn status_color(s: SessionStatus, theme: &crate::theme::Theme) -> Color {
-    match s {
+/// Colour of a session's status; one stopped at its limit needs attention.
+pub(crate) fn session_color(s: &ertangle_core::Session, theme: &crate::theme::Theme) -> Color {
+    if s.is_stopped_at_limit() {
+        return theme.warn;
+    }
+    match s.status {
         SessionStatus::Failed => theme.error,
         SessionStatus::Busy => theme.success,
         SessionStatus::Sleeping => theme.info,
@@ -108,9 +112,9 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
                 format!(
                     "{indent}{}{} ",
                     if depth > 0 { "↳ " } else { "" },
-                    s.status.glyph()
+                    s.glyph()
                 ),
-                Style::default().fg(status_color(s.status, &app.theme)),
+                Style::default().fg(session_color(s, &app.theme)),
             ),
             Span::raw(truncate(&s.label, 22)),
         ];
@@ -364,7 +368,7 @@ fn grid_cell_title(
     slot: usize,
     page_info: Option<(usize, usize)>,
 ) -> String {
-    let mut title = format!(" [{}] {} {}", slot + 1, s.status.glyph(), s.label);
+    let mut title = format!(" [{}] {} {}", slot + 1, s.glyph(), s.label);
     if has_pending_question(app, &s.id) {
         title.push_str(" [?]");
     } else if s.status == SessionStatus::WaitingApproval {
@@ -489,7 +493,7 @@ pub(crate) fn draw_grid(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 .fg(app.theme.warn)
                 .add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(status_color(s.status, &app.theme))
+            Style::default().fg(session_color(&s, &app.theme))
         };
         let block = block.title(Line::styled(title, title_style));
         f.render_widget(Paragraph::new(tail).block(block), *rect);

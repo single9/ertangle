@@ -2207,10 +2207,10 @@
 
         <!-- 調高成本預算 -->
         <div class="form-group">
-          <label class="form-label">調高成本預算上限 (USD)</label>
+          <label class="form-label">用量上限 (美元，或 token 數如 30M) <span id="manage-limit-usage"></span></label>
           <div style="display:flex; gap:8px;">
-            <input id="manage-budget" class="sheet-input" type="number" step="0.5" placeholder="例如 5.00">
-            <button class="btn-pill btn-secondary" style="flex:none; padding:0 12px;" onclick="submitSetBudget()">設定預算</button>
+            <input id="manage-budget" class="sheet-input" type="text" placeholder="例如 5.00 或 30M">
+            <button class="btn-pill btn-secondary" style="flex:none; padding:0 12px;" onclick="submitSetBudget()">設定上限</button>
           </div>
         </div>
 
@@ -2853,6 +2853,37 @@
       return m.replace(/-\d{8}$/, "").replace(/-\d{4}-\d{2}-\d{2}$/, "");
     }
 
+    function totalTokens(s) {
+      return s.cost ? (s.cost.input_tokens || 0) + (s.cost.output_tokens || 0) : 0;
+    }
+    // Same as core's `human_tokens`.
+    function humanTokens(n) {
+      if (n < 1000) return String(n);
+      if (n < 1000000) return `${Math.round(n / 1000)}k`;
+      const m = n / 1000000;
+      return Math.abs(m - Math.round(m)) < 0.05 ? `${Math.round(m)}M` : `${m.toFixed(1)}M`;
+    }
+    // "30M" / "500k" / "0" -> token count, NaN when it is not one.
+    function parseTokens(text) {
+      const m = /^([\d.,_]+)\s*([kKmM]?)$/.exec(String(text).trim());
+      if (!m) return NaN;
+      const unit = { k: 1e3, m: 1e6 }[m[2].toLowerCase()] || 1;
+      return Math.round(Number(m[1].replace(/[,_]/g, "")) * unit);
+    }
+    // Usage against the limit that applies, or "" without one.
+    function limitUsage(s) {
+      const used = totalTokens(s);
+      if (s.token_limit && !(s.cost && s.cost.usd) && used) return `${humanTokens(used)}/${humanTokens(s.token_limit)} tok (${Math.round(used * 100 / s.token_limit)}%)`;
+      return s.budget_usd ? `$${((s.cost && s.cost.usd) || 0).toFixed(2)}/$${s.budget_usd}` : "";
+    }
+    // A session stopped at its limit must not read as idle.
+    function sessionStatusText(s) {
+      const st = s.status || "idle";
+      const hit = s.limit_hit;
+      if (!s.over_budget || !hit || ["busy", "exited", "failed"].includes(st)) return formatStatus(st);
+      if (hit.kind === "tokens") return `已達 token 上限 ${humanTokens(hit.spent)}/${humanTokens(hit.limit)}`;
+      return `${hit.kind === "tree_usd" ? "已達整棵樹成本上限" : "已達成本上限"} $${hit.spent.toFixed(2)}/$${hit.limit}`;
+    }
     function formatStatus(status) {
       const map = {
         starting: "啟動中",
@@ -3221,10 +3252,21 @@
         }
       } else if (kind === "session_over_budget") {
         const x = getOwn(state.sessions, event.session);
-        if (x) x.over_budget = true;
+        if (x) {
+          x.over_budget = true;
+          x.limit_hit = { kind: event.limit_kind || "usd", spent: event.spent, limit: event.limit, interrupted: !!event.interrupted };
+        }
+      } else if (kind === "session_token_limit") {
+        const x = getOwn(state.sessions, event.session);
+        if (x) {
+          x.token_limit = event.tokens;
+          x.token_limit_manual = !!event.manual;
+          const lifted = event.tokens === 0 || totalTokens(x) < event.tokens;
+          if (event.manual || (lifted && x.limit_hit && x.limit_hit.kind === "tokens")) { x.over_budget = false; x.limit_hit = null; }
+        }
       } else if (kind === "session_budget") {
         const x = getOwn(state.sessions, event.session);
-        if (x) { x.budget_usd = event.budget_usd; x.over_budget = false; }
+        if (x) { x.budget_usd = event.budget_usd; x.over_budget = false; x.limit_hit = null; }
       } else if (kind === "session_label") {
         const x = getOwn(state.sessions, event.session);
         if (x) x.label = event.label;
@@ -4677,12 +4719,12 @@
         const isActive = (id === activeSession);
         const shortModel = shortenModelName(s.model) || s.kind || "agent";
         const st = s.status || "idle";
-        const statusText = formatStatus(st);
+        const statusText = sessionStatusText(s);
         let statusClass = "header-status-tag";
         if (st === "busy" || st === "running" || st === "working") statusClass = "header-status-tag running";
-        else if (st === "waiting_approval" || st === "waiting") statusClass = "header-status-tag waiting";
+        else if (st === "waiting_approval" || st === "waiting" || s.over_budget) statusClass = "header-status-tag waiting";
 
-        const costStr = s.cost && s.cost.usd ? `$${s.cost.usd.toFixed(2)}` : "$0.00";
+        const costStr = limitUsage(s) || (s.cost && s.cost.usd ? `$${s.cost.usd.toFixed(2)}` : "$0.00");
 
         const item = document.createElement("div");
         item.className = `session-card ${isActive ? "active" : ""}`;
@@ -4984,10 +5026,10 @@
           const isActive = (id === activeSession);
           const shortModel = shortenModelName(s.model) || s.kind || "agent";
           const st = s.status || "idle";
-          const statusText = formatStatus(st);
+          const statusText = sessionStatusText(s);
           let statusClass = "header-status-tag";
           if (st === "busy" || st === "running" || st === "working") statusClass = "header-status-tag running";
-          else if (st === "waiting_approval" || st === "waiting") statusClass = "header-status-tag waiting";
+          else if (st === "waiting_approval" || st === "waiting" || s.over_budget) statusClass = "header-status-tag waiting";
 
           const card = document.createElement("div");
           card.className = `session-card ${isActive ? "active" : ""}`;
@@ -5063,9 +5105,9 @@
       const s = state.sessions[id];
       const st = s.status || "idle";
       const role = typeof s.role === "string" ? s.role : (s.role ? Object.keys(s.role)[0] : "worker");
-      const stCls = (st === "busy") ? " running" : (st === "waiting_approval" ? " waiting" : "");
+      const stCls = (st === "busy") ? " running" : (st === "waiting_approval" || s.over_budget ? " waiting" : "");
       let h = `<div class="ov-card ${id === activeSession ? "active" : ""}" data-sid="${escapeHtml(id)}">
-        <div class="ov-head"><span class="ov-title">${escapeHtml(s.label || id)}</span><span class="ov-role">${escapeHtml(role)}</span><span class="header-status-tag${stCls}">${escapeHtml(formatStatus(st))}</span></div>`;
+        <div class="ov-head"><span class="ov-title">${escapeHtml(s.label || id)}</span><span class="ov-role">${escapeHtml(role)}</span><span class="header-status-tag${stCls}">${escapeHtml(sessionStatusText(s))}</span></div>`;
       if (s.status_note) h += `<div class="ov-dim">${escapeHtml(s.status_note)}</div>`;
       (s.active_tools || []).forEach(t => {
         h += `<div class="ov-tool">${t.is_subagent ? (t.launched ? "🤖 子代理 (已啟動)" : "🤖 子代理") : "⚙"} ${escapeHtml(t.name)} • ${fmtElapsed(t.started_ms)}${t.summary ? ` <span class="ov-dim">${escapeHtml(t.summary)}</span>` : ""}</div>`;
@@ -6162,7 +6204,9 @@
       const s = state.sessions[sessionId] || {};
       const pName = getProjectName(s);
       document.getElementById("manage-session-title").innerText = `[${pName}] ${s.label || sessionId} 控制面板`;
-      document.getElementById("manage-budget").value = s.budget_usd || "";
+      const usesTokens = !!s.token_limit && !(s.cost && s.cost.usd);
+      document.getElementById("manage-budget").value = usesTokens ? humanTokens(s.token_limit) : (s.budget_usd || "");
+      document.getElementById("manage-limit-usage").innerText = limitUsage(s);
       manageSessionState.model = s.model || "";
       manageSessionState.effort = s.effort || "";
       manageSessionState.handoffKind = "claude";
@@ -6207,7 +6251,16 @@
 
     function submitSetBudget() {
       if (!targetManageSessionId || !ws) return;
-      const val = parseFloat(document.getElementById("manage-budget").value);
+      const text = document.getElementById("manage-budget").value.trim();
+      if (/[kKmM]$/.test(text)) {
+        const tokens = parseTokens(text);
+        if (isNaN(tokens)) { showToast("無效的 token 數量", true); return; }
+        ws.send(JSON.stringify({ op: "session_token_limit", session: targetManageSessionId, tokens }));
+        closeSheet("sheet-session-manage");
+        showToast(`已要求將 token 上限設為 ${humanTokens(tokens)}`);
+        return;
+      }
+      const val = parseFloat(text.replace(/^\$/, ""));
       if (isNaN(val) || val <= 0) return;
       ws.send(JSON.stringify({
         op: "session_budget",

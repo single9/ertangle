@@ -108,7 +108,8 @@ ertangle skill show                                # 印出內嵌的 SKILL.md �
 # 成本、額度與事件重播
 ertangle quota [--json]                            # 查詢帳號額度與重置時間
 ertangle cost [--by-project] [--json]              # 統計 Token、上下文用量與 USD 花費明細 (可依專案彙整)
-ertangle budget <session-or-label> <amount>        # 設定或調高預算上限
+ertangle budget <session-or-label> <amount>        # 設定或調高成本上限 (美元)，並接續已停止的 Session
+ertangle budget <session-or-label> --tokens 30M    # 調整不回報美元成本的 Agent 的 token 上限 (0 表示不限制)
 ertangle replay [--since <seq>] [--json]           # 稽核與重播 events.jsonl
 ertangle replay --xhost [--host <h>] [--project <p>]  # 跨主機稽核紀錄 (訊息、傳輸、被拒絕的請求；只含大小與雜湊)
 

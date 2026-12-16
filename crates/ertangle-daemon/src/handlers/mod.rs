@@ -175,6 +175,9 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             session,
             budget_usd,
         } => session::handle_budget(shared, reply, session, budget_usd),
+        Request::SessionTokenLimit { session, tokens } => {
+            session::handle_token_limit(shared, reply, session, tokens)
+        }
         Request::McpPermission {
             session,
             title,

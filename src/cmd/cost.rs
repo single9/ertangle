@@ -199,6 +199,8 @@ pub(crate) fn cmd_cost(json: bool, by_project: bool) -> Result<()> {
                     "usd": s.cost.usd,
                     "budget_usd": s.budget_usd,
                     "over_budget": s.over_budget,
+                    "limit_hit": s.limit_hit,
+                    "token_limit": s.token_usage().map(|(_, limit)| limit),
                     "input_tokens": s.cost.input_tokens,
                     "output_tokens": s.cost.output_tokens,
                     "cache_write_tokens": s.cost.cache_write_tokens,
@@ -229,6 +231,14 @@ pub(crate) fn cmd_cost(json: bool, by_project: bool) -> Result<()> {
                 }
             }
             _ => format!("${:.4}", s.cost.usd),
+        };
+        let cost_col = match (s.token_usage(), s.limit_usage()) {
+            (Some(_), Some((usage, _))) if s.over_budget => {
+                format!("\x1b[31m{usage} {}\x1b[0m", tr!("[超過上限]"))
+            }
+            (Some(_), Some((usage, pct))) if pct >= 80.0 => format!("\x1b[33m{usage}\x1b[0m"),
+            (Some(_), Some((usage, _))) => usage,
+            _ => cost_col,
         };
         let cw_col = if s.cost.cache_write_tokens > 0 && s.cost.input_tokens > 0 {
             format!(
@@ -419,6 +429,9 @@ mod tests {
             permission: Default::default(),
             budget_usd: None,
             over_budget: false,
+            limit_hit: None,
+            token_limit: None,
+            token_limit_manual: false,
             handed_off_to: None,
             scratch: false,
             effort: None,

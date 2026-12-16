@@ -4,9 +4,8 @@
 //! Each change is written immediately to global `config.toml` (applies only to newly spawned sessions).
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ertangle_core::AgentKind;
-use ertangle_core::PermissionPolicy;
-use ertangle_daemon::config::{Config, ReviewMode};
+use ertangle_core::{human_tokens, AgentKind, PermissionPolicy, Role};
+use ertangle_daemon::config::{Config, ReviewMode, DEFAULT_BUDGET_WARN_PERCENT};
 use ertangle_protocol::{Request, XHostStatus};
 use tr::tr;
 
@@ -48,6 +47,11 @@ pub(crate) enum Item {
     AutoCompactMidTurn,
     AutoCompactThreshold,
     AutoCompactMaxTokens,
+    LimitWorkerTokens,
+    LimitSessionUsd,
+    LimitTreeUsd,
+    LimitWarnPercent,
+    LimitMaxChildren,
     WebCompanion,
     WebPort,
     ListenAddr,
@@ -60,7 +64,7 @@ pub(crate) enum Item {
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 43] = [
+pub(crate) const ITEMS: [Item; 48] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -94,6 +98,11 @@ pub(crate) const ITEMS: [Item; 43] = [
     Item::AutoCompactMidTurn,
     Item::AutoCompactThreshold,
     Item::AutoCompactMaxTokens,
+    Item::LimitWorkerTokens,
+    Item::LimitSessionUsd,
+    Item::LimitTreeUsd,
+    Item::LimitWarnPercent,
+    Item::LimitMaxChildren,
     Item::WebCompanion,
     Item::WebPort,
     Item::ListenAddr,
@@ -202,11 +211,13 @@ pub(crate) fn open(app: &mut App) {
 
 /// Open the panel with the cursor on the cross-host section.
 pub(crate) fn open_cross_host(app: &mut App) {
+    open_at(app, Item::XHostPairedHosts);
+}
+
+/// Open the panel with the cursor on `item`.
+pub(crate) fn open_at(app: &mut App, item: Item) {
     open(app);
-    if let (Some(s), Some(pos)) = (
-        app.settings.as_mut(),
-        ITEMS.iter().position(|i| *i == Item::XHostPairedHosts),
-    ) {
+    if let (Some(s), Some(pos)) = (app.settings.as_mut(), ITEMS.iter().position(|i| *i == item)) {
         s.cursor = pos;
     }
 }
@@ -257,7 +268,7 @@ pub(crate) fn tab_title(tab: usize) -> String {
     match tab {
         0 => tr!("1: Agent"),
         1 => tr!("2: Spawn & Git"),
-        2 => tr!("3: 協作 & 壓縮"),
+        2 => tr!("3: 協作 & 用量"),
         _ => tr!("4: Web & 系統"),
     }
 }
@@ -298,7 +309,12 @@ impl Item {
             | Item::AutoCompact
             | Item::AutoCompactMidTurn
             | Item::AutoCompactThreshold
-            | Item::AutoCompactMaxTokens => 2,
+            | Item::AutoCompactMaxTokens
+            | Item::LimitWorkerTokens
+            | Item::LimitSessionUsd
+            | Item::LimitTreeUsd
+            | Item::LimitWarnPercent
+            | Item::LimitMaxChildren => 2,
             Item::WebCompanion
             | Item::WebPort
             | Item::ListenAddr
@@ -325,6 +341,7 @@ impl Item {
             Item::ReviewMode => tr!("自動程式碼審查"),
             Item::CollabInstructions => tr!("協作說明"),
             Item::AutoCompact => tr!("上下文"),
+            Item::LimitWorkerTokens => tr!("用量上限 (達到時停止 session)"),
             Item::WebCompanion => tr!("Web 版"),
             Item::ListenAddr => tr!("遠端連線"),
             Item::XHostPairedHosts => tr!("跨主機"),
@@ -384,6 +401,11 @@ impl Item {
             Item::AutoCompactMidTurn => tr!("長回合中途 checkpoint 後 compact"),
             Item::AutoCompactThreshold => tr!("自動 compact 的觸發門檻 (上下文用量 %)"),
             Item::AutoCompactMaxTokens => tr!("自動 compact 的絕對 token 上限"),
+            Item::LimitWorkerTokens => tr!("每個 worker 的 token 上限"),
+            Item::LimitSessionUsd => tr!("每個 session 的成本上限 (美元)"),
+            Item::LimitTreeUsd => tr!("含子 agent 的總成本上限 (美元)"),
+            Item::LimitWarnPercent => tr!("接近上限時提醒的門檻"),
+            Item::LimitMaxChildren => tr!("同時執行的子 agent 數"),
             Item::WebCompanion => tr!("Web 版支援 (Web UI)"),
             Item::WebPort => tr!("Web 版連接埠 (Web Port)"),
             Item::ListenAddr => tr!("遠端監聽位址 (Remote Listen)"),
@@ -424,6 +446,16 @@ impl Item {
                 .max_tokens
                 .map(|n| n.to_string())
                 .unwrap_or_default(),
+            Item::LimitWorkerTokens => c
+                .roles
+                .get(Role::Worker.id())
+                .and_then(|r| r.session_tokens)
+                .map(|n| n.to_string())
+                .unwrap_or_default(),
+            Item::LimitSessionUsd => number_or_unset(c.limits.session_usd),
+            Item::LimitTreeUsd => number_or_unset(c.limits.tree_usd),
+            Item::LimitWarnPercent => number_or_unset(c.limits.warn_percent),
+            Item::LimitMaxChildren => number_or_unset(c.limits.max_children),
             Item::SharedCargoTarget => on_off(c.agent_spawn.shared_cargo_target()),
             Item::MergeStrategy => c
                 .git
@@ -588,6 +620,40 @@ impl Item {
                 pair("500000", "500,000"),
                 pair("0", &tr!("停用 (0，僅依百分比)")),
             ],
+            Item::LimitWorkerTokens => {
+                // What applies without a value of its own: `[limits] session_tokens` or the built-in one.
+                let mut cfg = s.cfg.clone();
+                if let Some(r) = cfg.roles.get_mut(Role::Worker.id()) {
+                    r.session_tokens = None;
+                }
+                let default = cfg
+                    .resolve_session_tokens(&Role::Worker)
+                    .map_or_else(|| tr!("不限制"), human_tokens);
+                let mut v = vec![pair("", &tr!("預設 ({value})", value = default))];
+                v.extend(
+                    [10_000_000, 20_000_000, 30_000_000, 50_000_000, 100_000_000]
+                        .map(|n: u64| (n.to_string(), human_tokens(n))),
+                );
+                v.push(pair("0", &tr!("不限制")));
+                v
+            }
+            Item::LimitSessionUsd | Item::LimitTreeUsd => {
+                let mut v = vec![pair("", &tr!("預設 ({value})", value = tr!("不限制")))];
+                v.extend(["5", "10", "20", "50", "100"].map(|n| pair(n, &format!("${n}"))));
+                v
+            }
+            Item::LimitWarnPercent => {
+                let default = format!("{DEFAULT_BUDGET_WARN_PERCENT}%");
+                let mut v = vec![pair("", &tr!("預設 ({value})", value = default))];
+                v.extend(["50", "60", "70", "80", "90"].map(|n| pair(n, &format!("{n}%"))));
+                v
+            }
+            Item::LimitMaxChildren => {
+                let default = s.cfg.agent_spawn.max_live_children();
+                let mut v = vec![pair("", &tr!("預設 ({value})", value = default))];
+                v.extend(["1", "2", "3", "5", "8", "10"].map(|n| pair(n, n)));
+                v
+            }
             Item::SpawnConfirm => vec![
                 pair("costly", &tr!("超出範圍才問使用者")),
                 pair("always", &tr!("每次都問使用者")),
@@ -685,7 +751,8 @@ impl Item {
         // Include values hand-written in config.toml that are not in the list so switching doesn't overwrite them irreversibly.
         let cur = self.current(s);
         if !out.iter().any(|(v, _)| *v == cur) {
-            out.push((cur.clone(), cur));
+            let label = self.limit_label(&cur).unwrap_or_else(|| cur.clone());
+            out.push((cur, label));
         }
         out
     }
@@ -754,6 +821,17 @@ impl Item {
             Item::AutoCompactMaxTokens => tr!(
                 "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比；開啟選單可直接輸入數字)。"
             ),
+            Item::LimitWorkerTokens => tr!(
+                "只用於不回報成本的 agent (例如 antigravity)，計算輸入加輸出 token。達到時停止回合並通知你與 coordinator，調高後可接續；立即生效，可直接輸入 25M。"
+            ),
+            Item::LimitSessionUsd => tr!(
+                "單一 session 的花費達到此金額時停止；新建立的 session 起生效，既有 session 用 :budget 調整。"
+            ),
+            Item::LimitTreeUsd => tr!("session 與所有子 agent 的花費合計達到此金額時全部停止；立即生效。"),
+            Item::LimitWarnPercent => tr!(
+                "用量達到上限的這個百分比時在 session 留下提醒，並請執行中的 worker 先 commit；立即生效。"
+            ),
+            Item::LimitMaxChildren => tr!("每個 session 最多同時執行幾個直接子 agent，超過時拒絕再建立。"),
             Item::WebCompanion => tr!("啟用或切換 Web UI 監聽位址 (localhost / tailscale / 0.0.0.0)，可立即套用。"),
             Item::WebPort => tr!("Web UI HTTP/WebSocket 服務監聽的連接埠 (預設 7421)。"),
             Item::ListenAddr => tr!("daemon 開放遠端 TCP 連線的位址 (預設連接埠 7420，需 token)。重新啟動 daemon 後生效。"),
@@ -799,6 +877,11 @@ impl Item {
                 | Item::SpawnConfirm
                 | Item::SpawnMaxEffort
                 | Item::AutoResume
+                | Item::LimitWorkerTokens
+                | Item::LimitSessionUsd
+                | Item::LimitTreeUsd
+                | Item::LimitWarnPercent
+                | Item::LimitMaxChildren
                 | Item::WebCompanion
                 | Item::WebPort
                 | Item::ListenAddr
@@ -856,6 +939,11 @@ impl Item {
             | Item::SpawnConfirm
             | Item::SpawnMaxEffort
             | Item::AutoResume
+            | Item::LimitWorkerTokens
+            | Item::LimitSessionUsd
+            | Item::LimitTreeUsd
+            | Item::LimitWarnPercent
+            | Item::LimitMaxChildren
             | Item::WebCompanion
             | Item::WebPort
             | Item::ListenAddr
@@ -902,6 +990,11 @@ impl Item {
             Item::AutoCompactMidTurn => (&["auto_compact"], "mid_turn"),
             Item::AutoCompactThreshold => (&["auto_compact"], "threshold_percent"),
             Item::AutoCompactMaxTokens => (&["auto_compact"], "max_tokens"),
+            Item::LimitWorkerTokens => (&["roles", "worker"], "session_tokens"),
+            Item::LimitSessionUsd => (&["limits"], "session_usd"),
+            Item::LimitTreeUsd => (&["limits"], "tree_usd"),
+            Item::LimitWarnPercent => (&["limits"], "warn_percent"),
+            Item::LimitMaxChildren => (&["limits"], "max_children"),
             Item::SandboxMode => (&["sandbox"], "mode"),
             Item::SandboxNetwork => (&["sandbox"], "allow_network"),
             Item::Language => (&["tui"], "language"),
@@ -964,6 +1057,66 @@ fn model_choices_for(s: &Settings, agent_name: &str) -> Vec<(String, String)> {
         }
     }
     v
+}
+
+/// Config value as text, empty when unset.
+fn number_or_unset<T: ToString>(n: Option<T>) -> String {
+    n.map(|n| n.to_string()).unwrap_or_default()
+}
+
+impl Item {
+    /// Items of the usage limit section.
+    fn is_limit(self) -> bool {
+        matches!(
+            self,
+            Item::LimitWorkerTokens
+                | Item::LimitSessionUsd
+                | Item::LimitTreeUsd
+                | Item::LimitWarnPercent
+                | Item::LimitMaxChildren
+        )
+    }
+
+    /// Typed limit as stored in the config (`25M` → `25000000`); `None` when it is not valid.
+    fn parse_limit(self, text: &str) -> Option<String> {
+        let t = text.trim();
+        match self {
+            Item::LimitWorkerTokens => ertangle_core::parse_tokens(t)
+                .filter(|&n| i64::try_from(n).is_ok())
+                .map(|n| n.to_string()),
+            Item::LimitSessionUsd | Item::LimitTreeUsd => t
+                .trim_start_matches('$')
+                .replace(',', "")
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite() && *n > 0.0)
+                .map(|n| n.to_string()),
+            Item::LimitWarnPercent => t
+                .trim_end_matches('%')
+                .parse::<u32>()
+                .ok()
+                .filter(|n| (1..=100).contains(n))
+                .map(|n| n.to_string()),
+            Item::LimitMaxChildren => t
+                .parse::<u32>()
+                .ok()
+                .filter(|&n| n > 0)
+                .map(|n| n.to_string()),
+            _ => None,
+        }
+    }
+
+    /// A stored limit for people (`25000000` → `25M`); `None` for other items.
+    fn limit_label(self, value: &str) -> Option<String> {
+        match self {
+            Item::LimitWorkerTokens => value.parse().ok().map(human_tokens),
+            Item::LimitSessionUsd | Item::LimitTreeUsd => {
+                value.parse().ok().map(ertangle_core::format_usd_limit)
+            }
+            Item::LimitWarnPercent => Some(format!("{value}%")),
+            _ => None,
+        }
+    }
 }
 
 fn on_off(b: bool) -> String {
@@ -1108,6 +1261,42 @@ fn listen_needs_allow_public(addr: &str) -> bool {
 }
 
 /// Set the currently selected item to `value` and write to config.
+/// Writes a usage limit (empty = back to the default) and returns the status text.
+fn apply_limit(s: &mut Settings, path: &std::path::Path, item: Item, value: &str) -> String {
+    use ertangle_daemon::config::TomlValue;
+
+    let Some((table, key)) = item.table_and_key(&s.agent) else {
+        return String::new();
+    };
+    let table: Vec<&str> = table.iter().map(String::as_str).collect();
+    let toml_value = if value.trim().is_empty() {
+        None
+    } else {
+        let parsed = item.parse_limit(value).and_then(|v| match item {
+            Item::LimitSessionUsd | Item::LimitTreeUsd => v.parse().ok().map(TomlValue::Float),
+            _ => v.parse().ok().map(TomlValue::Integer),
+        });
+        if parsed.is_none() {
+            return tr!("無效的數字：{value}", value = value);
+        }
+        parsed
+    };
+    match Config::set_toml(path, &table, key, toml_value) {
+        Ok(()) => {
+            s.reload_configs();
+            if item == Item::LimitSessionUsd {
+                tr!(
+                    "已儲存到 {path} (新建立的 session 起生效)",
+                    path = path.display()
+                )
+            } else {
+                tr!("已儲存到 {path}", path = path.display())
+            }
+        }
+        Err(e) => tr!("寫入設定失敗：{e}", e = e),
+    }
+}
+
 fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
     let item = app
         .settings
@@ -1267,6 +1456,10 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         };
         return;
     }
+    if item.is_limit() {
+        app.status = apply_limit(s, &path, item, &value);
+        return;
+    }
     if item == Item::ListenAddr {
         app.status = apply_listen_addr(s, &path, &value);
         return;
@@ -1338,6 +1531,11 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::AutoCompact => (&["auto_compact"], "enabled"),
         Item::AutoCompactMidTurn => (&["auto_compact"], "mid_turn"),
         Item::AutoCompactThreshold | Item::AutoCompactMaxTokens => return,
+        Item::LimitWorkerTokens
+        | Item::LimitSessionUsd
+        | Item::LimitTreeUsd
+        | Item::LimitWarnPercent
+        | Item::LimitMaxChildren => return,
         Item::SharedCargoTarget => (&["agent_spawn"], "shared_cargo_target"),
         Item::MergeStrategy => (&["git"], "merge_strategy"),
         Item::ListenAllowPublic => (&["listen"], "allow_public"),
@@ -1460,6 +1658,7 @@ impl Settings {
                 let digits = raw_filter.trim().replace([',', '_'], "");
                 (!digits.is_empty() && digits.parse::<u64>().is_ok()).then_some(digits)
             }
+            Some(i) if i.is_limit() => i.parse_limit(raw_filter),
             Some(Item::ReviewSuggestPaths) => {
                 let trimmed = raw_filter.trim();
                 (!trimmed.is_empty()).then(|| trimmed.to_string())
@@ -1473,7 +1672,10 @@ impl Settings {
                     visible.insert(0, row);
                 }
             } else {
-                let label = tr!("自訂：{value}", value = exact);
+                let shown = item
+                    .and_then(|i| i.limit_label(&exact))
+                    .unwrap_or_else(|| exact.clone());
+                let label = tr!("自訂：{value}", value = shown);
                 visible.insert(0, (exact, label));
             }
         }
@@ -2246,6 +2448,86 @@ mod tests {
         assert_eq!(
             loaded_one.review.suggest.paths,
             Some(vec!["crates/a/**".to_string()])
+        );
+    }
+
+    #[test]
+    fn limit_settings_show_the_effective_defaults() {
+        let s = settings_with(None);
+        for (item, shown) in [
+            (Item::LimitWorkerTokens, "預設 (30M)"),
+            (Item::LimitSessionUsd, "預設 (不限制)"),
+            (Item::LimitTreeUsd, "預設 (不限制)"),
+            (Item::LimitWarnPercent, "預設 (80%)"),
+            (Item::LimitMaxChildren, "預設 (3)"),
+        ] {
+            assert_eq!(item.display(&s), shown, "{item:?}");
+            assert_eq!(item.tab(), 2);
+            assert!(!item.is_project_overridable());
+        }
+        // `[limits] session_tokens` applies to workers as well.
+        let mut s = settings_with(None);
+        s.cfg.limits.session_tokens = Some(5_000_000);
+        assert_eq!(Item::LimitWorkerTokens.display(&s), "預設 (5M)");
+    }
+
+    #[test]
+    fn limit_settings_write_typed_values_and_reject_bad_ones() {
+        let dir = ertangle_test_support::temp_dir("ertangle-limit-settings");
+        let path = dir.join("config.toml");
+        let mut s = settings_with(None);
+        s.global_path = path.clone();
+        s.project_root = dir;
+        for (item, typed, shown) in [
+            (Item::LimitWorkerTokens, "25M", "25M"),
+            (Item::LimitSessionUsd, "$7.5", "$7.50"),
+            (Item::LimitTreeUsd, "40", "$40"),
+            (Item::LimitWarnPercent, "75%", "75%"),
+            (Item::LimitMaxChildren, "4", "4"),
+        ] {
+            apply_limit(&mut s, &path, item, typed);
+            assert_eq!(item.display(&s), shown, "{item:?}");
+        }
+        let cfg = Config::load_file(&path);
+        assert_eq!(cfg.resolve_session_tokens(&Role::Worker), Some(25_000_000));
+        assert_eq!(cfg.limits.session_usd, Some(7.5));
+        assert_eq!(cfg.limits.tree_usd, Some(40.0));
+        assert_eq!(cfg.limits.warn_percent, Some(75.0));
+        assert_eq!(cfg.limits.max_children, Some(4));
+
+        for (item, typed) in [
+            (Item::LimitWorkerTokens, "many"),
+            (Item::LimitSessionUsd, "-1"),
+            (Item::LimitTreeUsd, "0"),
+            (Item::LimitWarnPercent, "120"),
+            (Item::LimitMaxChildren, "0"),
+        ] {
+            let status = apply_limit(&mut s, &path, item, typed);
+            assert!(status.contains("無效的數字"), "{item:?}: {status}");
+        }
+        assert_eq!(Config::load_file(&path).limits, cfg.limits);
+
+        // `0` turns the token limit off, empty goes back to the default.
+        apply_limit(&mut s, &path, Item::LimitWorkerTokens, "0");
+        assert_eq!(Item::LimitWorkerTokens.display(&s), "不限制");
+        apply_limit(&mut s, &path, Item::LimitWorkerTokens, "");
+        assert_eq!(Item::LimitWorkerTokens.display(&s), "預設 (30M)");
+    }
+
+    #[test]
+    fn typed_limit_is_offered_as_a_custom_value() {
+        let mut s = settings_with(None);
+        s.cursor = ITEMS
+            .iter()
+            .position(|i| *i == Item::LimitWorkerTokens)
+            .unwrap_or(0);
+        s.sub = Some(Sub {
+            filter: "25m".into(),
+            cursor: 0,
+        });
+        assert_eq!(
+            s.sub_visible().first(),
+            Some(&("25000000".to_string(), "自訂：25M".to_string()))
         );
     }
 }

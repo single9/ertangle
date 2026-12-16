@@ -4,7 +4,9 @@
 use std::sync::Arc;
 use tr::tr;
 
-use ertangle_core::{is_third_party_model, now_millis, AgentKind, Event, Quota, SessionId};
+use ertangle_core::{
+    is_third_party_model, now_millis, AgentKind, Event, LimitHit, LimitKind, Quota, SessionId,
+};
 
 use crate::config::Config;
 use crate::paths::config_dir;
@@ -237,100 +239,68 @@ impl Shared {
             .warn_percent
             .unwrap_or(crate::config::DEFAULT_BUDGET_WARN_PERCENT);
 
-        // 1) Per-session limit: if no USD figure (usd == 0 with tokens present), check the role's
+        // 1) Per-session limit: if no USD figure (usd == 0 with tokens present), check the
         //    token limit (built-in default for workers); otherwise check USD.
-        let total_tokens = s.cost.input_tokens.saturating_add(s.cost.output_tokens);
+        let total_tokens = s.total_tokens();
+        let counts_tokens = s.cost.usd == 0.0 && total_tokens > 0;
+        let token_limit = counts_tokens
+            .then(|| self.effective_token_limit(&s, &cfg))
+            .flatten();
         let usd_limit = s
             .budget_usd
-            .or_else(|| cfg.resolve_budget_usd(&s.role, None));
-        let tok_limit = cfg
-            .resolve_session_tokens(&s.role)
-            .filter(|_| s.cost.usd == 0.0 && total_tokens > 0);
-        if let Some(tok_limit) = tok_limit {
-            let pct = total_tokens as f64 * 100.0 / tok_limit as f64;
-            if pct < warn_pct {
-                lock_set(&self.budget_warned).remove(sid);
-            } else if lock_set(&self.budget_warned).insert(sid.clone()) {
-                self.emit(Event::SessionNote {
-                    session: sid.clone(),
-                    note: tr!(
-                        "token 用量已達 {used}/{limit} ({pct}%)，接近上限",
-                        used = ertangle_core::human_tokens(total_tokens),
-                        limit = ertangle_core::human_tokens(tok_limit),
-                        pct = format!("{pct:.0}")
-                    ),
-                });
-            }
-            if total_tokens >= tok_limit {
-                if let Some((_, ctl)) = self.control(sid) {
-                    // Cancel over-budget session; ignore if process has already exited
-                    let _ = ctl.cancel();
-                }
-                self.emit(Event::SessionOverBudget {
-                    session: sid.clone(),
-                    spent: total_tokens as f64,
-                    limit: tok_limit as f64,
-                });
-            }
-        } else if let Some(limit) = usd_limit.filter(|&l| l > 0.0) {
-            let spent = s.cost.usd;
+            .or_else(|| cfg.resolve_budget_usd(&s.role, None))
+            .filter(|&l| l > 0.0);
+        let usage = match (token_limit, usd_limit) {
+            (Some(limit), _) => Some((LimitKind::Tokens, total_tokens as f64, limit as f64)),
+            (None, Some(limit)) => Some((LimitKind::Usd, s.cost.usd, limit)),
+            (None, None) => None,
+        };
+        if let Some((kind, spent, limit)) = usage {
+            let hit = LimitHit {
+                kind,
+                spent,
+                limit,
+                interrupted: false,
+            };
             let pct = spent * 100.0 / limit;
             if pct < warn_pct {
                 lock_set(&self.budget_warned).remove(sid);
             } else if lock_set(&self.budget_warned).insert(sid.clone()) {
-                self.emit(Event::SessionNote {
-                    session: sid.clone(),
-                    note: tr!(
-                        "成本已達 ${spent}/{limit} ({pct}%)，接近上限",
-                        spent = format!("{spent:.2}"),
-                        limit = ertangle_core::format_usd_limit(limit),
-                        pct = format!("{pct:.0}")
-                    ),
-                });
+                self.warn_near_limit(&s, &hit, pct);
             }
             if spent >= limit {
-                if let Some((_, ctl)) = self.control(sid) {
-                    // Cancel over-budget session; ignore if process has already exited
-                    let _ = ctl.cancel();
-                }
-                self.emit(Event::SessionOverBudget {
-                    session: sid.clone(),
-                    spent,
-                    limit,
-                });
+                self.stop_at_limit(sid, hit);
             }
         }
 
         // 2) Tree-wide limit (`tree_usd`): walk up from this session to the root, sum the entire tree, and cancel all live sessions in the tree if exceeded.
         if let Some(tree_limit) = cfg.limits.tree_usd.filter(|&l| l > 0.0) {
-            let (tree_spent, to_stop) = {
+            let (spent, to_stop) = {
                 let inner = lock(&self.inner);
                 let spent = inner.state.tree_cost_usd(sid);
                 let mut targets = Vec::new();
                 if spent >= tree_limit {
-                    for tid in inner.state.tree_sessions(sid) {
-                        if let Some(ts) = inner.state.sessions.get(&tid) {
-                            if ts.status.is_live() {
-                                let ctl = inner.sessions.get(&tid).map(|e| e.ctl.clone());
-                                targets.push((tid, ts.over_budget, ctl));
-                            }
-                        }
-                    }
+                    targets = inner.state.tree_sessions(sid);
+                    targets.retain(|id| {
+                        inner
+                            .state
+                            .sessions
+                            .get(id)
+                            .is_some_and(|s| s.status.is_live())
+                    });
                 }
                 (spent, targets)
             };
-            for (tid, already_over, ctl) in to_stop {
-                if let Some(ctl) = ctl {
-                    // Cancel over-budget session; ignore if process has already exited
-                    let _ = ctl.cancel();
-                }
-                if !already_over {
-                    self.emit(Event::SessionOverBudget {
-                        session: tid,
-                        spent: tree_spent,
+            for tid in to_stop {
+                self.stop_at_limit(
+                    &tid,
+                    LimitHit {
+                        kind: LimitKind::TreeUsd,
+                        spent,
                         limit: tree_limit,
-                    });
-                }
+                        interrupted: false,
+                    },
+                );
             }
         }
     }
@@ -815,6 +785,9 @@ mod tests {
             native_id: None,
             budget_usd: None,
             over_budget: false,
+            limit_hit: None,
+            token_limit: None,
+            token_limit_manual: false,
             handed_off_to: None,
             scratch: false,
             effort: None,

@@ -1208,6 +1208,7 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
         || matches!(
             p.stage,
             crate::menu::PickStage::ConfirmResumePrompt { .. }
+                | crate::menu::PickStage::LimitReached { .. }
                 | crate::menu::PickStage::NoSessionPrompt { .. }
                 | crate::menu::PickStage::ConfirmStartupProject { .. }
         );
@@ -2048,13 +2049,7 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
             continue;
         };
         let is_waiting = crate::strip::is_waiting(host_state, &s);
-        let mut style = Style::default().fg(match s.status {
-            SessionStatus::Failed => app.theme.error,
-            SessionStatus::Busy => app.theme.success,
-            SessionStatus::Sleeping => app.theme.info,
-            SessionStatus::Idle => app.theme.label,
-            _ => app.theme.muted,
-        });
+        let mut style = Style::default().fg(crate::project::session_color(&s, &app.theme));
         if is_waiting {
             style = Style::default()
                 .fg(app.theme.badge_fg(app.theme.warn))
@@ -2066,9 +2061,9 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
         }
         let label = if multi_host {
             let hname = vis.get(i).map(|(h, _)| h.as_str()).unwrap_or("");
-            format!(" {} [{hname}] {} ", s.status.glyph(), s.label)
+            format!(" {} [{hname}] {} ", s.glyph(), s.label)
         } else {
-            format!(" {} {} ", s.status.glyph(), s.label)
+            format!(" {} {} ", s.glyph(), s.label)
         };
         items.push((label, style));
     }
@@ -2596,14 +2591,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
         .iter()
         .enumerate()
         .map(|(row_idx, (host_name, s))| {
-            let color = match s.status {
-                SessionStatus::Failed => theme.error,
-                SessionStatus::WaitingApproval => theme.warn,
-                SessionStatus::Busy => theme.success,
-                SessionStatus::Sleeping => theme.info,
-                SessionStatus::Idle => theme.label,
-                _ => theme.muted,
-            };
+            let color = crate::project::session_color(s, &theme);
             let dim = Style::default().fg(theme.muted);
             let is_ended = !s.status.is_live();
             let depth = app.session_tree_depth(host_name, &s.id);
@@ -2647,7 +2635,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
             let glyph = if s.status == SessionStatus::Busy {
                 spinner_frame()
             } else {
-                s.status.glyph()
+                s.glyph()
             };
             push_span(&mut spans, &mut used, glyph, Style::default().fg(color));
 
@@ -3631,11 +3619,21 @@ fn transcript_title(
         model.push_str(m);
     }
     parts.push((model, muted));
-    parts.push((
-        s.format_budget()
-            .unwrap_or_else(|| format!("${:.4}", s.cost.usd)),
-        muted,
-    ));
+    if let Some(hit) = s.limit_hit.filter(|_| s.is_stopped_at_limit()) {
+        parts.push((hit.describe(), Style::default().fg(theme.error)));
+    } else {
+        match s.limit_usage() {
+            Some((usage, pct)) => {
+                let color = if pct >= ertangle_daemon::config::DEFAULT_BUDGET_WARN_PERCENT {
+                    theme.warn
+                } else {
+                    theme.muted
+                };
+                parts.push((usage, Style::default().fg(color)));
+            }
+            None => parts.push((format!("${:.4}", s.cost.usd), muted)),
+        }
+    }
     if !s.bg_procs.is_empty() {
         let count = s.bg_procs.len();
         let name = s.bg_procs.first().map_or("", |p| p.name.as_str());
@@ -4216,7 +4214,19 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let hint = title.trim().to_string();
     let mut separator_hint = None;
     if app.input.is_empty() {
+        let at_limit = app
+            .selected_id()
+            .and_then(|id| app.state.sessions.get(&id))
+            .filter(|s| s.is_stopped_at_limit())
+            .and_then(|s| s.limit_hit);
         let (placeholder, color) = match app.mode {
+            Mode::Normal if at_limit.is_some() => (
+                tr!(
+                    "{what}，按 Enter 處理",
+                    what = at_limit.map(|h| h.describe()).unwrap_or_default()
+                ),
+                theme.warn,
+            ),
             Mode::Normal if nudging => (tr!("請先按 {keys} 才能輸入文字", keys = keys), theme.warn),
             Mode::Normal => (
                 tr!("按 {keys} 開始輸入，? 看說明", keys = keys),

@@ -471,11 +471,15 @@ enum Cmd {
         #[arg(long)]
         by_project: bool,
     },
-    /// 設定或調高指定 session 的成本上限 (美元)
+    /// 設定或調高指定 session 的用量上限 (美元，或以 --tokens 指定 token 數)
     Budget {
         session: String,
         /// 新的成本上限 (美元，例如 10)
-        amount: f64,
+        #[arg(required_unless_present = "tokens", conflicts_with = "tokens")]
+        amount: Option<f64>,
+        /// 新的 token 上限 (例如 30M；0 表示不限制)，用於不回報成本的 agent
+        #[arg(long)]
+        tokens: Option<String>,
     },
     /// 重播 event log 並印出歷史事件
     Replay {
@@ -916,7 +920,11 @@ fn main() -> Result<()> {
         Cmd::Gc { session, force } => cmd_gc(session, force),
         Cmd::Prune { project } => cmd_prune(project),
         Cmd::Cost { json, by_project } => cmd_cost(json, by_project),
-        Cmd::Budget { session, amount } => cmd_budget(session, amount),
+        Cmd::Budget {
+            session,
+            amount,
+            tokens,
+        } => cmd_budget(session, amount, tokens),
         Cmd::Quota { json } => cmd_quota(json),
         Cmd::Replay {
             since,

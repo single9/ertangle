@@ -1508,6 +1508,55 @@ assert.ok(!("s1" in state.pending_prompts));
         assert!(INDEX_HTML.contains("op: \"send_now\""));
     }
 
+    /// Usage against the limit and the typed token amounts, run for real when Node is available.
+    #[test]
+    fn web_token_amounts_are_parsed_and_shown() {
+        let start = INDEX_HTML
+            .find("    function totalTokens(s) {")
+            .expect("totalTokens");
+        let end = INDEX_HTML[start..]
+            .find("    // A session stopped at its limit must not read as idle.")
+            .expect("end of the token helpers")
+            + start;
+        let script = format!(
+            "{}\n{}",
+            &INDEX_HTML[start..end],
+            r#"
+const assert = require("assert");
+assert.strictEqual(parseTokens("30M"), 30000000);
+assert.strictEqual(parseTokens(" 1.5m "), 1500000);
+assert.strictEqual(parseTokens("500k"), 500000);
+assert.strictEqual(parseTokens("12,000,000"), 12000000);
+assert.strictEqual(parseTokens("0"), 0);
+for (const bad of ["", "M", "lots", "-5M", "3G"]) assert.ok(isNaN(parseTokens(bad)), bad);
+const cost = { input_tokens: 10000000, output_tokens: 500000 };
+assert.strictEqual(limitUsage({ cost, token_limit: 12000000 }), "10.5M/12M tok (88%)");
+assert.strictEqual(limitUsage({ cost, token_limit: 0 }), "");
+assert.strictEqual(limitUsage({ cost: { ...cost, usd: 2 }, token_limit: 12000000, budget_usd: 5 }), "$2.00/$5");
+"#
+        );
+        let Ok(mut child) = std::process::Command::new("node")
+            .arg("-")
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+        else {
+            eprintln!("node not found; skipping the token amount run");
+            return;
+        };
+        {
+            use std::io::Write;
+            let mut stdin = child.stdin.take().expect("stdin");
+            stdin.write_all(script.as_bytes()).expect("write script");
+        }
+        let out = child.wait_with_output().expect("node output");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     /// T200: `:` lists and runs built-ins only, `/` the agent's reported commands only.
     #[test]
     fn web_colon_and_slash_split_the_command_palette() {

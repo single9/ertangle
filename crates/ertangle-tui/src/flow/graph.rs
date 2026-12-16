@@ -612,6 +612,7 @@ mod tests {
 
     fn node(id: &str, depth: usize) -> FlowNode {
         FlowNode {
+            at_limit: false,
             id: id.into(),
             label: id.into(),
             status: SessionStatus::Idle,

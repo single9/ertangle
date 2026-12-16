@@ -337,6 +337,68 @@ pub fn format_usd_limit(limit: f64) -> String {
     }
 }
 
+/// Which limit a session ran into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LimitKind {
+    /// Per-session cost limit (USD).
+    #[default]
+    Usd,
+    /// Per-session token limit, for agents that report no USD cost.
+    Tokens,
+    /// Cost limit of the session together with all its relatives (USD).
+    TreeUsd,
+}
+
+/// A limit that was reached, with the usage at that moment.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LimitHit {
+    pub kind: LimitKind,
+    pub spent: f64,
+    pub limit: f64,
+    /// A turn was cut off, so raising the limit resumes it.
+    #[serde(default)]
+    pub interrupted: bool,
+}
+
+impl LimitHit {
+    /// Usage against the limit, e.g. `12.1M/12M` or `$5.05/$5`.
+    pub fn usage(&self) -> String {
+        match self.kind {
+            LimitKind::Tokens => format!(
+                "{}/{}",
+                human_tokens(self.spent as u64),
+                human_tokens(self.limit as u64)
+            ),
+            LimitKind::Usd | LimitKind::TreeUsd => {
+                format!("${:.2}/{}", self.spent, format_usd_limit(self.limit))
+            }
+        }
+    }
+
+    /// Short description for people, e.g. `已達 token 上限 12.1M/12M`.
+    pub fn describe(&self) -> String {
+        let usage = self.usage();
+        match self.kind {
+            LimitKind::Tokens => tr!("已達 token 上限 {usage}", usage = usage),
+            LimitKind::Usd => tr!("已達成本上限 {usage}", usage = usage),
+            LimitKind::TreeUsd => tr!("已達整棵樹成本上限 {usage}", usage = usage),
+        }
+    }
+}
+
+/// Parses a token amount such as `30M`, `500k` or `12000000`.
+pub fn parse_tokens(text: &str) -> Option<u64> {
+    let t = text.trim().replace([',', '_'], "");
+    let (num, unit) = match t.chars().last()? {
+        'm' | 'M' => (t.get(..t.len().saturating_sub(1))?, 1_000_000.0),
+        'k' | 'K' => (t.get(..t.len().saturating_sub(1))?, 1_000.0),
+        _ => return t.parse().ok(),
+    };
+    let n: f64 = num.trim().parse().ok()?;
+    (n.is_finite() && n >= 0.0).then_some((n * unit).round() as u64)
+}
+
 /// A running instance of an agent.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
@@ -379,6 +441,15 @@ pub struct Session {
     /// Whether the cost limit has been reached (interrupts turn and rejects new prompts until manually raised).
     #[serde(default)]
     pub over_budget: bool,
+    /// The limit that stopped the session, kept until it is raised (absent in older logs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_hit: Option<LimitHit>,
+    /// Token limit in effect for an agent that reports no USD cost; `Some(0)` means none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_limit: Option<u64>,
+    /// `token_limit` was set by hand for this session, so the configuration no longer applies.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub token_limit_manual: bool,
     /// Successor session (set by `Event::SessionHandedOff` after handoff; absent in older logs).
     #[serde(default)]
     pub handed_off_to: Option<SessionId>,
@@ -446,6 +517,48 @@ impl Session {
     pub fn format_budget(&self) -> Option<String> {
         self.budget_usd
             .map(|limit| format!("${:.2}/{}", self.cost.usd, format_usd_limit(limit)))
+    }
+
+    /// Input plus output tokens, the figure token limits apply to.
+    pub fn total_tokens(&self) -> u64 {
+        self.cost
+            .input_tokens
+            .saturating_add(self.cost.output_tokens)
+    }
+
+    /// Tokens used and the token limit, when one applies (the agent reports no USD cost).
+    pub fn token_usage(&self) -> Option<(u64, u64)> {
+        let limit = self.token_limit.filter(|&l| l > 0)?;
+        (self.cost.usd == 0.0).then(|| (self.total_tokens(), limit))
+    }
+
+    /// Usage against the limit that applies to this session, with the percentage used.
+    pub fn limit_usage(&self) -> Option<(String, f64)> {
+        if let Some((used, limit)) = self.token_usage() {
+            let pct = used as f64 * 100.0 / limit as f64;
+            let text = format!(
+                "{}/{} tok ({pct:.0}%)",
+                human_tokens(used),
+                human_tokens(limit)
+            );
+            return Some((text, pct));
+        }
+        let limit = self.budget_usd.filter(|&l| l > 0.0)?;
+        Some((self.format_budget()?, self.cost.usd * 100.0 / limit))
+    }
+
+    /// Stopped by a limit and waiting for someone to raise it.
+    pub fn is_stopped_at_limit(&self) -> bool {
+        self.over_budget && self.status.is_live() && self.status != SessionStatus::Busy
+    }
+
+    /// Status indicator; a session stopped at its limit must not look idle.
+    pub fn glyph(&self) -> &'static str {
+        if self.is_stopped_at_limit() {
+            "⊘"
+        } else {
+            self.status.glyph()
+        }
     }
 }
 
@@ -1282,11 +1395,24 @@ pub enum Event {
         session: SessionId,
         cost: Cost,
     },
-    /// Session reached cost limit (interrupted current turn and set `over_budget` to `true`).
+    /// Session reached a cost or token limit (interrupted current turn and set `over_budget` to `true`).
     SessionOverBudget {
         session: SessionId,
         spent: f64,
         limit: f64,
+        #[serde(default)]
+        limit_kind: LimitKind,
+        /// A turn was running and has been cut off.
+        #[serde(default)]
+        interrupted: bool,
+    },
+    /// Token limit in effect for a session (`0` = none). `manual` ones were set by hand and
+    /// also clear `over_budget`; the others only report the configured value.
+    SessionTokenLimit {
+        session: SessionId,
+        tokens: u64,
+        #[serde(default)]
+        manual: bool,
     },
     /// Manually adjusted session cost limit (also clears `over_budget`).
     SessionBudget {
@@ -1943,6 +2069,7 @@ impl State {
                     s.bg_procs.clear();
                     s.tool_calls = 0;
                     s.over_budget = false;
+                    s.limit_hit = None;
                 }
             }
             Event::SessionLabel { session, label } => {
@@ -2153,9 +2280,39 @@ impl State {
                     s.cost = *cost;
                 }
             }
-            Event::SessionOverBudget { session, .. } => {
+            Event::SessionOverBudget {
+                session,
+                spent,
+                limit,
+                limit_kind,
+                interrupted,
+            } => {
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.over_budget = true;
+                    s.limit_hit = Some(LimitHit {
+                        kind: *limit_kind,
+                        spent: *spent,
+                        limit: *limit,
+                        interrupted: *interrupted,
+                    });
+                }
+            }
+            Event::SessionTokenLimit {
+                session,
+                tokens,
+                manual,
+            } => {
+                if let Some(s) = self.sessions.get_mut(session) {
+                    s.token_limit = Some(*tokens);
+                    s.token_limit_manual = *manual;
+                    // A configured limit raised past the usage lets the session go on as well.
+                    let lifted = *tokens == 0 || s.total_tokens() < *tokens;
+                    let stopped_by_tokens =
+                        s.limit_hit.is_some_and(|h| h.kind == LimitKind::Tokens);
+                    if *manual || (lifted && stopped_by_tokens) {
+                        s.over_budget = false;
+                        s.limit_hit = None;
+                    }
                 }
             }
             Event::SessionBudget {
@@ -2165,6 +2322,7 @@ impl State {
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.budget_usd = *budget_usd;
                     s.over_budget = false;
+                    s.limit_hit = None;
                 }
             }
             Event::LogHealth { ok } => {
@@ -2675,8 +2833,8 @@ impl State {
             tr!("狀態"),
             format!(
                 "{} {}",
-                root_session.status.glyph(),
-                status_text(root_session.status)
+                root_session.glyph(),
+                session_status_text(root_session)
             ),
         ));
         out.push_str(&row(
@@ -2710,8 +2868,8 @@ impl State {
                         .as_deref()
                         .map(|m| format!(" / {m}"))
                         .unwrap_or_default(),
-                    s.status.glyph(),
-                    status_text(s.status),
+                    s.glyph(),
+                    session_status_text(s),
                     s.cost.usd,
                 ));
             }
@@ -2781,6 +2939,14 @@ impl State {
         }
 
         Ok(redact_secrets(&out))
+    }
+}
+
+/// Like [`status_text`], but a session stopped at its limit says so instead of "idle".
+fn session_status_text(s: &Session) -> String {
+    match s.limit_hit.filter(|_| s.is_stopped_at_limit()) {
+        Some(hit) => hit.describe(),
+        None => status_text(s.status),
     }
 }
 
@@ -3740,6 +3906,9 @@ pub(crate) mod tests {
             permission: Default::default(),
             budget_usd: None,
             over_budget: false,
+            limit_hit: None,
+            token_limit: None,
+            token_limit_manual: false,
             handed_off_to: None,
             scratch: false,
             effort: None,
@@ -5182,6 +5351,34 @@ mod attachment_tests {
     }
 
     #[test]
+    fn parse_tokens_accepts_units_and_rejects_the_rest() {
+        assert_eq!(parse_tokens("30M"), Some(30_000_000));
+        assert_eq!(parse_tokens(" 1.5m "), Some(1_500_000));
+        assert_eq!(parse_tokens("500k"), Some(500_000));
+        assert_eq!(parse_tokens("12,000_000"), Some(12_000_000));
+        assert_eq!(parse_tokens("0"), Some(0));
+        for bad in ["", "M", "-5M", "abc", "1.5", "-1"] {
+            assert_eq!(parse_tokens(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn older_over_budget_events_read_as_a_cost_limit() {
+        let ev: Event = serde_json::from_str(
+            r#"{"kind":"session_over_budget","session":"s1","spent":5.0,"limit":4.0}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            ev,
+            Event::SessionOverBudget {
+                limit_kind: LimitKind::Usd,
+                interrupted: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn session_budget_formatting_and_state_events() {
         let mut s = crate::tests::sample_session("s1");
         s.cost.usd = 1.2;
@@ -5204,6 +5401,8 @@ mod attachment_tests {
                 session: "s1".into(),
                 spent: 2.5,
                 limit: 2.5,
+                limit_kind: LimitKind::Usd,
+                interrupted: false,
             },
         });
         assert!(st.sessions["s1"].over_budget);

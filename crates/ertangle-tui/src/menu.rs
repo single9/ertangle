@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ertangle_core::{AgentKind, Attachment, Role, SessionId, SessionStatus};
+use ertangle_core::{AgentKind, Attachment, LimitKind, Role, SessionId, SessionStatus};
 use std::path::{Path, PathBuf};
 use tr::tr;
 
@@ -419,6 +419,10 @@ pub(crate) enum PickStage {
         text: String,
         attachments: Vec<Attachment>,
     },
+    /// The session was stopped at a usage limit: raise it and go on, hand off, or end it.
+    LimitReached {
+        session: SessionId,
+    },
     /// Offer to create a new session or resume a previous one when no session is selected (T96).
     #[cfg_attr(
         not(test),
@@ -707,6 +711,7 @@ impl Picker {
             PickStage::Project => tr!("輸入過濾專案，或直接輸入路徑"),
             PickStage::SwitchModel { .. } => tr!("輸入過濾 model，或直接輸入名稱"),
             PickStage::ConfirmResumePrompt { .. }
+            | PickStage::LimitReached { .. }
             | PickStage::NoSessionPrompt { .. }
             | PickStage::ConfirmStartupProject { .. } => tr!("選擇以確認或取消"),
             _ => tr!("輸入以過濾"),
@@ -725,9 +730,9 @@ impl Picker {
             PickStage::SkillTarget { action, .. } => {
                 Some(tr!("Enter {action} · Esc 取消", action = action))
             }
-            PickStage::ConfirmResumePrompt { .. } | PickStage::NoSessionPrompt { .. } => {
-                Some(tr!("Enter 選擇 · Esc 取消"))
-            }
+            PickStage::ConfirmResumePrompt { .. }
+            | PickStage::LimitReached { .. }
+            | PickStage::NoSessionPrompt { .. } => Some(tr!("Enter 選擇 · Esc 取消")),
             _ => None,
         }
     }
@@ -2039,7 +2044,7 @@ pub(crate) fn rebuild_resume_items(app: &App, scope: ResumeScope) -> Vec<(String
             };
             let label = format!(
                 "{proj_prefix}{} {}{tag_part}  {}  {}  {}{parent_suffix}{summary_suffix}",
-                s.status.glyph(),
+                s.glyph(),
                 s.label,
                 kind_model,
                 age,
@@ -2157,6 +2162,112 @@ pub(crate) fn start_confirm_resume_prompt(
         load_error: None,
     });
     app.mode = Mode::Pick;
+}
+
+/// Doubles `limit` until it leaves clear room above `spent`, so the session does not stop again soon.
+fn raised_limit(spent: f64, limit: f64) -> f64 {
+    let mut raised = limit.max(1.0) * 2.0;
+    while raised.is_finite() && raised < spent * 1.5 {
+        raised *= 2.0;
+    }
+    raised
+}
+
+/// Opens the limit menu when the selected session is stopped at a usage limit.
+pub(crate) fn start_limit_picker(app: &mut App) -> bool {
+    let Some((session, label, hit)) = app
+        .selected_id()
+        .and_then(|id| app.state.sessions.get(&id))
+        .filter(|s| s.is_stopped_at_limit())
+        .and_then(|s| s.limit_hit.map(|hit| (s.id.clone(), s.label.clone(), hit)))
+    else {
+        return false;
+    };
+    let raised = raised_limit(hit.spent, hit.limit);
+    let mut items = match hit.kind {
+        LimitKind::Tokens => vec![
+            (
+                tr!(
+                    "調高到 {limit} 並繼續",
+                    limit = ertangle_core::human_tokens(raised as u64)
+                ),
+                format!("tokens:{}", raised as u64),
+            ),
+            (tr!("這個 session 不再限制並繼續"), "tokens:0".to_string()),
+        ],
+        LimitKind::Usd => vec![(
+            tr!(
+                "調高到 {limit} 並繼續",
+                limit = ertangle_core::format_usd_limit(raised)
+            ),
+            format!("usd:{raised}"),
+        )],
+        LimitKind::TreeUsd => vec![(tr!("開啟設定面板調高總成本上限"), "settings".to_string())],
+    };
+    items.extend([
+        (tr!("輸入提示詞 (已在設定調高上限時)"), "prompt".to_string()),
+        (tr!("交接給其他 agent"), "handoff".to_string()),
+        (tr!("結束這個 session"), "kill".to_string()),
+    ]);
+    app.picker = Some(Picker {
+        stage: PickStage::LimitReached { session },
+        resume_scope: ResumeScope::Here,
+        title: format!("{label}：{}", hit.describe()),
+        items,
+        base_items: Vec::new(),
+        search_root: PathBuf::new(),
+        filter: String::new(),
+        filter_cursor: 0,
+        cursor: 0,
+        pending: None,
+        loading: false,
+        group_effort: false,
+        variants: Default::default(),
+        project_rows: Default::default(),
+        load_error: None,
+    });
+    app.mode = Mode::Pick;
+    true
+}
+
+/// Carries out the choice made in the limit menu.
+fn apply_limit_choice(
+    app: &mut App,
+    writer: &mut HostRouter,
+    session: SessionId,
+    choice: &str,
+) -> Result<()> {
+    use ertangle_protocol::Request;
+
+    app.picker = None;
+    app.mode = Mode::Normal;
+    if let Some(tokens) = choice.strip_prefix("tokens:").and_then(|n| n.parse().ok()) {
+        crate::send(writer, &Request::SessionTokenLimit { session, tokens })?;
+        app.status = tr!("已要求調高上限並繼續");
+        return Ok(());
+    }
+    if let Some(budget_usd) = choice.strip_prefix("usd:").and_then(|n| n.parse().ok()) {
+        crate::send(
+            writer,
+            &Request::SessionBudget {
+                session,
+                budget_usd,
+            },
+        )?;
+        app.status = tr!("已要求調高上限並繼續");
+        return Ok(());
+    }
+    match choice {
+        "settings" => crate::settings::open_at(app, crate::settings::Item::LimitTreeUsd),
+        "prompt" => app.start_prompt(),
+        "handoff" => start_handoff_picker(app),
+        "kill" => {
+            crate::send(writer, &Request::Kill { session })?;
+            app.status = tr!("已送出結束");
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Restore a cancelled prompt draft back into the input box.
@@ -3260,6 +3371,12 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                         }
                     } else {
                         restore_prompt_draft(app, text);
+                    }
+                }
+                PickStage::LimitReached { session } => {
+                    // Nothing matches the filter: keep the menu open.
+                    if let Some(choice) = chosen {
+                        apply_limit_choice(app, writer, session, &choice)?;
                     }
                 }
                 PickStage::NoSessionPrompt {
