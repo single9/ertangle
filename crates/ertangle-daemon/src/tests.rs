@@ -2136,6 +2136,14 @@ fn permission_decision_order() {
 }
 
 #[test]
+fn global_policy_is_read_from_the_config_directory() {
+    let dir = temp_cwd();
+    assert!(!load_policy(&dir).allow.iter().any(|a| a == "make"));
+    fs::write(dir.join("policy.toml"), "allow = [\"make\"]\n").unwrap();
+    assert_eq!(load_policy(&dir).allow, ["make"]);
+}
+
+#[test]
 fn repo_policy_adds_deny_but_cannot_remove() {
     let dir = temp_cwd();
     fs::create_dir_all(dir.join(".ertangle")).unwrap();
@@ -2145,6 +2153,7 @@ fn repo_policy_adds_deny_but_cannot_remove() {
     )
     .unwrap();
     let merged = PolicyEngine::default().merged_with(&load_local_policy(&dir));
+    assert!(!merged.allow.iter().any(|a| a == "make"));
     assert!(merged.deny.iter().any(|d| d == "curl"));
     assert!(merged.deny.iter().any(|d| d == "git push --force"));
 }

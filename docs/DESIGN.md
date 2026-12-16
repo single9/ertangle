@@ -555,7 +555,7 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
   | `Ask` | 轉發 `session/request_permission` | `--permission-mode manual` | `approvalPolicy: untrusted` |
   | `Auto` (預設) | adapter 代核准 (`allow_once`) | `--permission-mode acceptEdits` | `approvalPolicy: on-request` |
   | `Bypass` | adapter 代核准 (`allow_always`) | `--dangerously-skip-permissions` | `approvalPolicy: never` |
-- **Policy engine** (`.ertangle/policy.toml` 或 `~/.config/ertangle/policy.toml`；生效範圍與缺口見 T04)：
+- **Policy engine** (`~/.config/ertangle/policy.toml`；專案的 `.ertangle/policy.toml` 只能增加 `deny`；生效範圍與缺口見 T04、T205)：
   - 允許：`Read`、`Grep`、`Glob`、`git status`
   - 詢問：檔案寫入、`Bash`、網路
   - 拒絕：`rm -rf`、`git push --force`、讀取 `~/.ssh`、外洩風險樣式

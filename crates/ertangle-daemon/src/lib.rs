@@ -147,17 +147,13 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
         })
 }
 
-/// Loads the permission rule engine: prefers workspace `.ertangle/policy.toml`, then `~/.config/ertangle/policy.toml`.
-pub fn load_policy(cwd: &Path) -> PolicyEngine {
-    let local = config::repo_local_file(cwd, "policy.toml");
-    if let Ok(src) = fs::read_to_string(&local) {
-        return PolicyEngine::parse_toml(&src);
-    }
-    let global = config_dir().join("policy.toml");
-    if let Ok(src) = fs::read_to_string(&global) {
-        return PolicyEngine::parse_toml(&src);
-    }
-    PolicyEngine::default()
+/// Loads the permission rules from `policy.toml` in the config directory. Repo rules are layered
+/// per session and never loaded here, where they would apply to every project.
+pub fn load_policy(config_dir: &Path) -> PolicyEngine {
+    fs::read_to_string(config_dir.join("policy.toml")).map_or_else(
+        |_| PolicyEngine::default(),
+        |src| PolicyEngine::parse_toml(&src),
+    )
 }
 
 /// Repo-level `.ertangle/policy.toml`; returns empty rules if absent.

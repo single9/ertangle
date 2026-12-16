@@ -210,7 +210,7 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
   - `ask`：工具呼叫須在 TUI 中手動核准 (`a` 允許一次 / `A` 永遠允許 / `d` 拒絕)。
   - `auto` (預設)：安全的操作會自動核准。
   - `bypass`：跳過權限確認。
-- **政策引擎**：透過 `~/.config/ertangle/policy.toml` 與 `.ertangle/policy.toml` 設定，依序套用 `deny` (黑名單) → `allow` (白名單) → Session 政策。
+- **政策引擎**：透過 `~/.config/ertangle/policy.toml` 設定，依序套用 `deny` (黑名單) → `allow` (白名單) → Session 政策。專案的 `.ertangle/policy.toml` 只能增加 `deny` 規則，其中的 `allow` 會被忽略。`allow` 規則比對完整的工具名稱或指令開頭。以 `&&`、`;`、`|` 串接多個指令時，每一個都必須符合規則。含有重新導向、變數或指令替換的指令，不會因指令規則而自動核准。
 - **Claude 逐項權限核准轉發**：在非 `bypass` 模式下掛載 `--permission-prompt-tool mcp__ertangle__ertangle_approve --permission-prompts host`，讓 Claude 的工具呼叫經由 `policy.toml` 與 TUI `ask` 提示進行審核。
 - **全面機密遮罩**：所有 MCP 工具輸出 (`ertangle_inbox`、`ertangle_wait`、`ertangle_ask`、`ertangle_diff` 等) 與事件日誌皆會將敏感憑證 (`sk-...`、`ghp_...`、`AKIA...` 等) 遮罩為 `<REDACTED>`。
 

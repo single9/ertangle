@@ -845,7 +845,7 @@ pub(crate) fn apply_listen_config(mut opts: RemoteOptions, cfg: &Config) -> Remo
 /// Runs the daemon in the foreground, optionally opening a TCP remote listener (M5, with security checks).
 pub fn run_remote(opts: RemoteOptions) -> Result<()> {
     let default_cwd = std::env::current_dir()?;
-    let policy = load_policy(&default_cwd);
+    let policy = load_policy(&config_dir());
     let cfg = Config::load(&config_dir(), &default_cwd);
     let opts = apply_listen_config(opts, &cfg);
 

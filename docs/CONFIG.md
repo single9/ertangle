@@ -210,7 +210,7 @@ Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and
   - `ask`: Tool calls require manual approval in the TUI (`a` allow once / `A` always allow / `d` deny).
   - `auto` (default): Safe operations are approved automatically.
   - `bypass`: Skips permission confirmation.
-- **Policy Engine**: Configured via `~/.config/ertangle/policy.toml` and `.ertangle/policy.toml` using `deny` (blacklist) → `allow` (whitelist) → session policy order.
+- **Policy Engine**: Configured via `~/.config/ertangle/policy.toml`, applied in the order `deny` (blacklist) → `allow` (whitelist) → session policy. A project's `.ertangle/policy.toml` can only add `deny` rules; its `allow` is ignored. An `allow` rule matches a whole tool name or the start of a command. When a line chains commands (`&&`, `;`, `|`), each one must match a rule. Lines with redirections, variables or command substitution are never approved by a command rule.
 - **Claude Granular Approval Forwarding**: Mounts `--permission-prompt-tool mcp__ertangle__ertangle_approve --permission-prompts host` in non-`bypass` mode so Claude's tool calls flow through `policy.toml` and TUI `ask` prompts.
 - **Comprehensive Secret Redaction**: All MCP tool outputs (`ertangle_inbox`, `ertangle_wait`, `ertangle_ask`, `ertangle_diff`, etc.) and event logs sanitize sensitive credentials (`sk-...`, `ghp_...`, `AKIA...`, etc.) into `<REDACTED>`.
 
