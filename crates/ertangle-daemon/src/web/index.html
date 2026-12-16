@@ -4744,7 +4744,7 @@
           <div class="session-card-footer">
             <div class="session-card-stats">
               <span class="session-kind-badge">${escapeHtml(s.kind || "agent")}</span>
-              ${costStr !== "$0.00" ? `<span class="session-cost-badge">${costStr}</span>` : ""}
+              ${costStr !== "$0.00" ? `<span class="session-cost-badge">${escapeHtml(costStr)}</span>` : ""}
               ${isActive ? `<span class="session-active-indicator">● 目前使用中</span>` : ""}
             </div>
             <div class="session-card-actions" onclick="event.stopPropagation()">
