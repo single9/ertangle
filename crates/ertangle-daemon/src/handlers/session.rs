@@ -2553,11 +2553,20 @@ pub(crate) fn handle_permission(
     req: String,
     decision: Decision,
 ) {
+    // The daemon remembers the approval itself. The agent only hears a plain "allow": what it
+    // would remember on its own may be broader, and it would no longer ask here.
+    let answer = match decision {
+        Decision::AllowAlways => {
+            shared.remember_approval(&req);
+            Decision::Allow
+        }
+        other => other,
+    };
     // MCP approval request: forward the decision to the waiting `handle_approval_ask`.
     let waiter = lock(&shared.inner).approval_waiters.remove(&req);
     if let Some(tx) = waiter {
         // Deliver approval decision to waiter; ignore if waiter timed out and exited
-        let _ = tx.send(decision);
+        let _ = tx.send(answer);
         shared.emit(Event::PermissionResolved {
             session: shared.resolve_session(&session),
             req,
@@ -2567,7 +2576,7 @@ pub(crate) fn handle_permission(
         return;
     }
     match shared.control(&session) {
-        Some((sid, ctl)) => match ctl.resolve_permission(&req, decision) {
+        Some((sid, ctl)) => match ctl.resolve_permission(&req, answer) {
             Ok(()) => {
                 shared.emit(Event::PermissionResolved {
                     session: sid,

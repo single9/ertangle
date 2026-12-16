@@ -62,7 +62,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
             ("K", tr_noop!("結束 session")),
             ("z", tr_noop!("休眠／喚醒")),
             ("w", tr_noop!("跳到下一個有提問或核准待處理的 session")),
-            ("a / A / d", tr_noop!("核准：允許／一律允許／拒絕")),
+            ("a / A / d", tr_noop!("核准：允許一次／這個 session 內的相同操作都允許／拒絕")),
             ("Space s h", tr_noop!("交接給其他 agent (額度用完時)")),
             ("Space s r", tr_noop!("接續已結束的 session：同一個 agent 接回原對話")),
             ("Space s x", tr_noop!("移除已結束的 session；Space s X 全部清除")),

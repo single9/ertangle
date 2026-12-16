@@ -3902,7 +3902,10 @@ pub(crate) fn draw_bus(f: &mut TuiFrame, area: Rect, app: &App) {
     }
     if !app.state.pending_permissions.is_empty() {
         lines.push(Line::styled(
-            truncate_width(&tr!("  [a] 允許  [A] 一律允許  [d] 拒絕"), inner_w),
+            truncate_width(
+                &tr!("  [a] 允許一次  [A] 相同操作都允許  [d] 拒絕"),
+                inner_w,
+            ),
             Style::default().fg(theme.muted),
         ));
     }

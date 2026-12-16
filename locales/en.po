@@ -4241,8 +4241,8 @@ msgid "已允許"
 msgstr "Allowed"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "已一律允許"
-msgstr "Always allowed"
+msgid "已允許，這個 session 內的相同操作不再詢問"
+msgstr "Allowed; the same operation will not be asked again in this session"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "已拒絕"
@@ -4921,8 +4921,8 @@ msgid "{title}：{detail}"
 msgstr "{title}: {detail}"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "  [a] 允許  [A] 一律允許  [d] 拒絕"
-msgstr "  [a] allow  [A] always allow  [d] deny"
+msgid "  [a] 允許一次  [A] 相同操作都允許  [d] 拒絕"
+msgstr "  [a] allow once  [A] allow same operation  [d] deny"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "agent 之間的訊息與任務看板會出現在這裡。"
@@ -5225,8 +5225,8 @@ msgid "跳到下一個有提問或核准待處理的 session"
 msgstr "Jump to the next session with a pending question or approval"
 
 #: crates/ertangle-tui/src/help.rs
-msgid "核准：允許／一律允許／拒絕"
-msgstr "Approval: allow / always allow / deny"
+msgid "核准：允許一次／這個 session 內的相同操作都允許／拒絕"
+msgstr "Approval: allow once / allow the same operation for this session / deny"
 
 #: crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/menu.rs
 msgid "交接給其他 agent (額度用完時)"
@@ -7334,6 +7334,15 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "已一律允許"
+#~ msgstr "Always allowed"
+
+#~ msgid "  [a] 允許  [A] 一律允許  [d] 拒絕"
+#~ msgstr "  [a] allow  [A] always allow  [d] deny"
+
+#~ msgid "核准：允許／一律允許／拒絕"
+#~ msgstr "Approval: allow / always allow / deny"
 
 #~ msgid "設定或調高指定 session 的成本上限 (美元)"
 #~ msgstr "Set or raise the given session's cost limit (USD)"

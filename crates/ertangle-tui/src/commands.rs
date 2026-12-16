@@ -1722,7 +1722,7 @@ pub(crate) fn respond_permission(
     )?;
     app.status = match decision {
         Decision::Allow => tr!("已允許"),
-        Decision::AllowAlways => tr!("已一律允許"),
+        Decision::AllowAlways => tr!("已允許，這個 session 內的相同操作不再詢問"),
         Decision::Deny => tr!("已拒絕"),
     };
     Ok(())

@@ -1,7 +1,9 @@
 use super::*;
 use crate::config::Config;
 use crate::git::*;
-use ertangle_core::{AgentKind, Cost, Decision, LimitKind, Quota, QuotaWindow, Role, TaskStatus};
+use ertangle_core::{
+    AgentKind, Cost, Decision, LimitKind, PermissionPolicy, Quota, QuotaWindow, Role, TaskStatus,
+};
 
 // -----------------------------------------------------------------------
 // T05: Remote and socket security
@@ -219,6 +221,7 @@ struct MockCtl {
     wakes: Arc<Mutex<usize>>,
     cancels: Arc<Mutex<usize>>,
     send_nows: Arc<Mutex<usize>>,
+    permissions: Arc<Mutex<Vec<(String, Decision)>>>,
     fail_send: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -263,7 +266,11 @@ impl AgentControl for MockCtl {
         *self.wakes.lock().unwrap() += 1;
         Ok(())
     }
-    fn resolve_permission(&self, _req: &str, _decision: Decision) -> Result<()> {
+    fn resolve_permission(&self, req: &str, decision: Decision) -> Result<()> {
+        self.permissions
+            .lock()
+            .unwrap()
+            .push((req.to_string(), decision));
         Ok(())
     }
     fn transport(&self) -> &'static str {
@@ -2111,28 +2118,152 @@ fn hello_with_wrong_epoch_gets_snapshot() {
 
 #[test]
 fn permission_decision_order() {
-    let p = PolicyEngine::default();
-    let deny = r#"{"command":"git push --force origin x"}"#;
-    // `auto` is still blocked by `deny`
+    use ertangle_core::Verdict;
+    use permission::decide;
+    use PermissionPolicy::{Ask, Auto, Bypass};
+
+    for mode in [Ask, Auto, Bypass] {
+        assert_eq!(decide(&Verdict::Deny, mode), Some(Decision::Deny));
+    }
+    assert_eq!(decide(&Verdict::Allow, Ask), Some(Decision::Allow));
+    assert_eq!(decide(&Verdict::Pass, Ask), None);
+    assert_eq!(decide(&Verdict::Pass, Auto), Some(Decision::Allow));
+    // `auto` does not settle a risky operation, `bypass` skips the question.
+    assert_eq!(decide(&Verdict::Confirm, Ask), None);
+    assert_eq!(decide(&Verdict::Confirm, Auto), None);
     assert_eq!(
-        decide_permission(&p, PermissionPolicy::Auto, "bash", deny),
-        Some(Decision::Deny)
+        decide(&Verdict::Confirm, Bypass),
+        Some(Decision::AllowAlways)
     );
-    // `auto` matching no rules -> auto-allow
-    assert_eq!(
-        decide_permission(&p, PermissionPolicy::Auto, "bash", r#"{"command":"make"}"#),
-        Some(Decision::Allow)
+}
+
+fn bash_request(session: &str, req: &str, command: &str) -> ertangle_core::PermissionRequest {
+    ertangle_core::PermissionRequest {
+        req: req.into(),
+        session: session.into(),
+        title: "Bash".into(),
+        detail: serde_json::json!({ "command": command }).to_string(),
+    }
+}
+
+fn answer_permission(shared: &Arc<Shared>, session: &str, req: &str, decision: Decision) {
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::Permission {
+            session: session.into(),
+            req: req.into(),
+            decision,
+        },
     );
-    // `ask` and `cat README.md` is not allowed by `Read` -> ask human
-    assert_eq!(
-        decide_permission(
-            &p,
-            PermissionPolicy::Ask,
-            "cat README.md",
-            r#"{"command":"cat README.md"}"#
-        ),
-        None
+    assert!(matches!(rx.try_iter().next(), Some(Frame::Ok { .. })));
+}
+
+#[test]
+fn approving_always_covers_the_same_operation_until_the_session_ends() {
+    let shared = test_shared();
+    let ctl = MockCtl::default();
+    add_session(
+        &shared,
+        "ses-a",
+        "a",
+        SessionStatus::Idle,
+        ctl.as_ctl(),
+        &temp_cwd(),
     );
+    let ask = |req: &str, command: &str| {
+        shared.ingest(
+            &"ses-a".to_string(),
+            AgentEvent::Permission(bash_request("ses-a", req, command)),
+        );
+        lock(&shared.inner)
+            .state
+            .pending_permissions
+            .contains_key(req)
+    };
+
+    // `auto` still asks, and approving once is not remembered.
+    assert!(ask("p1", "git push --force origin topic"));
+    answer_permission(&shared, "ses-a", "p1", Decision::Allow);
+    assert!(ask("p2", "git push --force origin topic"));
+
+    answer_permission(&shared, "ses-a", "p2", Decision::AllowAlways);
+    assert!(!ask("p3", "cargo test && git push -f origin topic"));
+    assert!(ask("p4", "git push --force origin main"));
+
+    // The agent is never told to remember anything itself.
+    let answers = ctl.permissions.lock().unwrap().clone();
+    assert_eq!(answers.len(), 3);
+    assert!(answers.iter().all(|(_, d)| *d == Decision::Allow));
+
+    shared.emit(Event::SessionExited {
+        session: "ses-a".into(),
+        code: Some(0),
+    });
+    assert!(lock(&shared.inner).grants.is_empty());
+}
+
+#[test]
+fn approving_always_covers_claude_tool_requests() {
+    let shared = test_shared();
+    shared.emit(Event::SessionStarted {
+        session: ask_sess("ses-ask", PermissionPolicy::Ask),
+    });
+    let ask = |command: &'static str| {
+        let shared = shared.clone();
+        std::thread::spawn(move || {
+            let (tx, rx) = client_channel(None);
+            shared.handle(
+                &tx,
+                Request::McpPermission {
+                    session: "ses-ask".into(),
+                    title: "Bash".into(),
+                    detail: serde_json::json!({ "command": command }).to_string(),
+                },
+            );
+            let frame = rx.try_iter().next();
+            frame
+        })
+    };
+    let first = ask("make");
+    let req = loop {
+        if let Some(r) = lock(&shared.inner).state.pending_permissions.keys().next() {
+            break r.clone();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    answer_permission(&shared, "ses-ask", &req, Decision::AllowAlways);
+    for reply in [first.join().unwrap(), ask("make").join().unwrap()] {
+        assert!(matches!(
+            reply,
+            Some(Frame::PermissionDecision {
+                decision: Decision::Allow
+            })
+        ));
+    }
+}
+
+#[test]
+fn deleting_is_judged_by_the_directories_of_the_session() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    let link = dir.with_extension("link");
+    std::os::unix::fs::symlink(&dir, &link).unwrap();
+    let mut session = ask_sess("ses-a", PermissionPolicy::Auto);
+    session.cwd = link.to_string_lossy().into_owned();
+    session.repo_root = Some("/srv/project".into());
+    shared.emit(Event::SessionStarted { session });
+    let decide = |path: &str| {
+        let p = bash_request("ses-a", "p", &format!("rm -r {path}"));
+        shared.auto_decision(&"ses-a".to_string(), &p)
+    };
+    let allow = Some(Decision::Allow);
+    assert_eq!(decide("target"), allow);
+    assert_eq!(decide("/srv/project/.ertangle/wt/x"), allow);
+    assert_eq!(decide(&format!("{}/target", dir.display())), allow);
+    assert_eq!(decide("/srv/other"), None);
+    assert_eq!(decide("/usr"), Some(Decision::Deny));
+    fs::remove_file(link).unwrap();
 }
 
 #[test]
@@ -2152,10 +2283,11 @@ fn repo_policy_adds_deny_but_cannot_remove() {
         "deny = [\"curl\"]\nallow = [\"make\"]\n",
     )
     .unwrap();
-    let merged = PolicyEngine::default().merged_with(&load_local_policy(&dir));
+    let mut global = PolicyEngine::default();
+    global.deny.push("npm publish".into());
+    let merged = global.merged_with(&permission::load_local_policy(&dir));
     assert!(!merged.allow.iter().any(|a| a == "make"));
-    assert!(merged.deny.iter().any(|d| d == "curl"));
-    assert!(merged.deny.iter().any(|d| d == "git push --force"));
+    assert_eq!(merged.deny, ["npm publish", "curl"]);
 }
 
 // ---- Concurrency and log rotation (T07 / T08) ----
@@ -2549,7 +2681,7 @@ fn approval_ask_auto_policy_answers_immediately_and_deny_wins() {
         Request::ApprovalAsk {
             session: "ses-auto".into(),
             tool: "Bash".into(),
-            input: r#"{"command":"git push --force"}"#.into(),
+            input: r#"{"command":"mkfs.ext4 /dev/sda1"}"#.into(),
         },
     );
     assert!(matches!(rx.try_iter().next(), Some(Frame::Ok { note: Some(n) }) if n == "deny"));
@@ -2757,7 +2889,7 @@ fn mcp_permission_auto_policy_answers_immediately_and_deny_wins() {
         Request::McpPermission {
             session: "ses-auto-mcp".into(),
             title: "Bash".into(),
-            detail: r#"{"command":"git push --force"}"#.into(),
+            detail: r#"{"command":"mkfs.ext4 /dev/sda1"}"#.into(),
         },
     );
     let frames: Vec<Frame> = rx.try_iter().collect();
@@ -4929,6 +5061,7 @@ fn kill_bg_proc_refuses_non_descendant_and_terminates_real_child() {
     let shared = test_shared();
     let cwd = temp_cwd();
     let ctl = MockCtl {
+        permissions: Arc::default(),
         inputs: Arc::new(Mutex::new(Vec::new())),
         wakes: Arc::new(Mutex::new(0)),
         cancels: Arc::new(Mutex::new(0)),

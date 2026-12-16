@@ -10,6 +10,8 @@
 pub mod auth;
 pub mod contract;
 pub mod i18n;
+pub mod policy;
+pub mod risk;
 
 pub use auth::{AuthState, AuthStatus};
 pub use contract::{CheckSnapshot, SessionCheckpoint, TaskContract};
@@ -17,6 +19,8 @@ pub use contract::{CheckSnapshot, SessionCheckpoint, TaskContract};
 /// Package version with short git commit hash when available.
 pub const VERSION_WITH_HASH: &str = env!("ERTANGLE_VERSION_WITH_HASH");
 
+pub use policy::{grant_keys, PolicyEngine, Verdict};
+pub use risk::RiskContext;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -2967,224 +2971,6 @@ fn status_text(status: SessionStatus) -> String {
 // Policy Engine & Secret Protection (M4)
 // ---------------------------------------------------------------------------
 
-/// Permission rule engine: filters unambiguously safe and high-risk operations before `PermissionPolicy`.
-///
-/// Overridable via `~/.config/ertangle/policy.toml`; a project's `.ertangle/policy.toml` can only
-/// add `deny` rules:
-/// ```toml
-/// allow = ["Read", "Grep", "Glob", "git status"]
-/// deny = ["rm -rf /", "git push --force", "/.ssh/"]
-/// ```
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PolicyEngine {
-    pub allow: Vec<String>,
-    pub deny: Vec<String>,
-}
-
-impl Default for PolicyEngine {
-    fn default() -> Self {
-        Self {
-            allow: vec![
-                "Read".into(),
-                "Grep".into(),
-                "Glob".into(),
-                "git status".into(),
-                "git diff".into(),
-                "git log".into(),
-            ],
-            deny: vec![
-                "rm -rf /".into(),
-                "rm -rf ~".into(),
-                "git push --force".into(),
-                "git push -f".into(),
-                "/.ssh/".into(),
-                "id_rsa".into(),
-                "mkfs.".into(),
-            ],
-        }
-    }
-}
-
-impl PolicyEngine {
-    /// Parses rules from simple TOML text (unspecified sections retain default values).
-    pub fn parse_toml(src: &str) -> Self {
-        let mut engine = Self::default();
-        for raw_line in src.lines() {
-            let line = raw_line.split('#').next().unwrap_or("").trim();
-            if line.is_empty() {
-                continue;
-            }
-            if let Some((k, v)) = line.split_once('=') {
-                let key = k.trim();
-                let list = parse_string_array(v.trim());
-                if key == "allow" && !list.is_empty() {
-                    engine.allow = list;
-                } else if key == "deny" && !list.is_empty() {
-                    engine.deny = list;
-                }
-            }
-        }
-        engine
-    }
-
-    /// Evaluates a permission request:
-    /// * Matches `deny` -> `Some(Decision::Deny)`
-    /// * Matches `allow` -> `Some(Decision::Allow)`
-    /// * Otherwise -> `None` (deferred to session `PermissionPolicy` or human)
-    pub fn evaluate(&self, title: &str, detail: &str) -> Option<Decision> {
-        let combined = format!("{title} {detail}");
-        // deny maintains conservative substring matching: prefer false positives.
-        for pat in &self.deny {
-            if !pat.is_empty() && combined.contains(pat.as_str()) {
-                return Some(Decision::Deny);
-            }
-        }
-        self.allows(title, detail).then_some(Decision::Allow)
-    }
-
-    /// allow must be strict: the exact tool name, or every command in the request starts with a
-    /// rule as full words (`Read` does not match `README`). Anything unclear is not allowed.
-    fn allows(&self, title: &str, detail: &str) -> bool {
-        // Only a tool name settles it; a title like `git status` may come with another command.
-        let is_tool = |p: &String| !p.is_empty() && !p.contains(char::is_whitespace) && title == p;
-        if self.allow.iter().any(is_tool) {
-            return true;
-        }
-        match request_command(title, detail) {
-            RequestCommand::Text(command) => self.allows_commands(&command),
-            RequestCommand::Unclear => false,
-            // Some agents title a tool call `Read src/main.rs`, others use the command itself.
-            RequestCommand::None => {
-                let tool = title.split_whitespace().next().unwrap_or("");
-                let names_tool = !has_shell_syntax(title)
-                    && self.allow.iter().any(|p| !p.is_empty() && tool == p);
-                names_tool || self.allows_commands(title)
-            }
-        }
-    }
-
-    /// Whether each command of a shell line starts with an allow rule.
-    fn allows_commands(&self, line: &str) -> bool {
-        split_commands(line).is_some_and(|commands| {
-            !commands.is_empty()
-                && commands.iter().all(|c| {
-                    self.allow
-                        .iter()
-                        .any(|p| !p.is_empty() && word_prefix(c, p))
-                })
-        })
-    }
-
-    /// Layers repo-level rules, which can only tighten: `deny` is added, `allow` is ignored,
-    /// otherwise a cloned repo could approve its own commands.
-    pub fn merged_with(&self, local: &PolicyEngine) -> PolicyEngine {
-        let mut out = self.clone();
-        for d in &local.deny {
-            if !out.deny.contains(d) {
-                out.deny.push(d.clone());
-            }
-        }
-        out
-    }
-}
-
-/// Whether `text` starts with `pat` and ends at a word boundary (whitespace or end of string).
-fn word_prefix(text: &str, pat: &str) -> bool {
-    let t = text.trim_start();
-    t.starts_with(pat)
-        && t[pat.len()..]
-            .chars()
-            .next()
-            .is_none_or(char::is_whitespace)
-}
-
-/// The shell command a permission request asks to run.
-enum RequestCommand {
-    /// Not a command, as far as we can tell.
-    None,
-    /// A command in a form we do not read.
-    Unclear,
-    Text(String),
-}
-
-/// Extracts the command from a permission request (`detail` is usually the JSON tool input).
-fn request_command(title: &str, detail: &str) -> RequestCommand {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(detail) else {
-        if !title.eq_ignore_ascii_case("bash") {
-            // Free text such as the reason for a file change; the agent words it as it likes.
-            return RequestCommand::None;
-        }
-        // Codex: the command, then its working directory in parentheses on the last line.
-        let command = match detail.rsplit_once('\n') {
-            Some((command, cwd)) if cwd.starts_with('(') && cwd.ends_with(')') => command,
-            _ => detail,
-        };
-        return RequestCommand::Text(command.to_string());
-    };
-    let command = match &v {
-        serde_json::Value::String(_) => Some(&v),
-        serde_json::Value::Object(m) => ["command", "cmd", "CommandLine"]
-            .iter()
-            .find_map(|k| m.get(*k)),
-        _ => None,
-    };
-    match command {
-        Some(serde_json::Value::String(s)) => RequestCommand::Text(s.clone()),
-        Some(_) => RequestCommand::Unclear,
-        None => RequestCommand::None,
-    }
-}
-
-/// Whether `text` has characters that could chain, redirect or substitute shell commands.
-fn has_shell_syntax(text: &str) -> bool {
-    text.contains(['&', ';', '|', '<', '>', '`', '\n', '\r']) || text.contains("$(")
-}
-
-/// Splits a shell line at `&&`, `||`, `;`, `|`, `&` and newlines outside quotes. Returns `None`
-/// for anything whose effect is not plain from the text: expansions, redirections, subshells,
-/// comments and unbalanced quotes.
-fn split_commands(line: &str) -> Option<Vec<String>> {
-    let mut commands = Vec::new();
-    let mut current = String::new();
-    let mut quote: Option<char> = None;
-    let mut chars = line.chars();
-    while let Some(c) = chars.next() {
-        match (quote, c) {
-            (Some('\''), '\'') | (Some('"'), '"') => quote = None,
-            (Some('\''), _) => {}
-            (_, '$' | '`') => return None,
-            (_, '\\') => {
-                current.push(c);
-                current.push(chars.next()?);
-                continue;
-            }
-            (Some(_), _) => {}
-            (None, '\'' | '"') => quote = Some(c),
-            (None, '<' | '>' | '(' | ')' | '{' | '}' | '#') => return None,
-            (None, '&' | '|' | ';' | '\n' | '\r') => {
-                commands.push(std::mem::take(&mut current));
-                continue;
-            }
-            (None, _) => {}
-        }
-        current.push(c);
-    }
-    if quote.is_some() {
-        return None;
-    }
-    commands.push(current);
-    commands.retain(|c| !c.trim().is_empty());
-    Some(commands)
-}
-
-fn parse_string_array(s: &str) -> Vec<String> {
-    let s = s.trim().trim_start_matches('[').trim_end_matches(']');
-    s.split(',')
-        .map(|item| item.trim().trim_matches('"').trim_matches('\'').to_string())
-        .filter(|item| !item.is_empty())
-        .collect()
-}
-
 /// Summarizes tool input (JSON string) into a human-readable one-line summary: prefers command/file_path/pattern fields.
 pub fn tool_summary(input: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(input).ok()?;
@@ -4449,30 +4235,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn policy_engine_and_secret_redaction() {
-        let policy = PolicyEngine::default();
-        assert_eq!(
-            policy.evaluate("Bash", "rm -rf / --no-preserve-root"),
-            Some(Decision::Deny)
-        );
-        assert_eq!(
-            policy.evaluate("Read", "src/main.rs"),
-            Some(Decision::Allow)
-        );
-        assert_eq!(policy.evaluate("Bash", "cargo test"), None);
-
-        let custom = PolicyEngine::parse_toml(
-            r#"
-            allow = ["cargo test", "Read"]
-            deny = ["curl http"]
-            "#,
-        );
-        assert_eq!(custom.evaluate("Bash", "cargo test"), Some(Decision::Allow));
-        assert_eq!(
-            custom.evaluate("Bash", "curl http://evil"),
-            Some(Decision::Deny)
-        );
-
+    fn secrets_are_redacted() {
         let raw = "key is sk-1234567890abcdefghij and ghp_abcdefghijklmnopqrst1234";
         let scrubbed = redact_secrets(raw);
         assert!(scrubbed.contains("sk-<REDACTED>"));
@@ -4580,117 +4343,6 @@ pub(crate) mod tests {
         v.as_object_mut().unwrap().remove("permission");
         let s: Session = serde_json::from_value(v).unwrap();
         assert_eq!(s.permission, PermissionPolicy::Auto);
-    }
-
-    #[test]
-    fn allow_rules_match_whole_words_only() {
-        let p = PolicyEngine::default();
-        // `cat README.md` must not be allowed because of `Read`
-        assert_eq!(
-            p.evaluate("cat README.md", r#"{"command":"cat README.md"}"#),
-            None
-        );
-        assert_eq!(p.evaluate("Read", "{}"), Some(Decision::Allow));
-        assert_eq!(
-            p.evaluate("bash", r#"{"command":"git status -s"}"#),
-            Some(Decision::Allow)
-        );
-        assert_eq!(p.evaluate("bash", r#"{"command":"git statusx"}"#), None);
-    }
-
-    #[test]
-    fn allow_rules_cover_every_command_in_the_line() {
-        let p = PolicyEngine::default();
-        let eval =
-            |cmd: &str| p.evaluate("Bash", &serde_json::json!({ "command": cmd }).to_string());
-        for ok in [
-            "git status",
-            "git status && git diff --stat",
-            "git log --oneline | git diff ; git status",
-            "git log --grep 'a && b; $(c)'",
-            "git log --grep \"a | b\"",
-            "git status;",
-        ] {
-            assert_eq!(eval(ok), Some(Decision::Allow), "{ok}");
-        }
-        for asks in [
-            "",
-            ";",
-            "git status && make",
-            "git status || make",
-            "git status; make",
-            "git status | sh",
-            "git status & make",
-            "git status \nmake",
-            "git log $(make)",
-            "git log `make`",
-            "git log \"$(make)\"",
-            "git log \"`make`\"",
-            "git log ${x@P}",
-            "git diff > out.txt",
-            "git diff <(make)",
-            // The shell ends the comment at the newline, whatever quote it contains.
-            "git status # it's\nmake # '",
-            "git log 'open",
-            "git log \\",
-            "git log \\\" && make \\\"",
-        ] {
-            assert_eq!(eval(asks), None, "{asks}");
-        }
-    }
-
-    #[test]
-    fn allow_rules_read_each_agents_request_format() {
-        let p = PolicyEngine::default();
-        // Codex: command and working directory as text.
-        assert_eq!(
-            p.evaluate("Bash", "git status\n(/work/app)"),
-            Some(Decision::Allow)
-        );
-        assert_eq!(p.evaluate("Bash", "git status\nmake\n(/work/app)"), None);
-        // ACP agents title the request with the command or with tool and path.
-        assert_eq!(
-            p.evaluate("Read src/(app)/$id.tsx", r#"{"path":"src/(app)/$id.tsx"}"#),
-            Some(Decision::Allow)
-        );
-        assert_eq!(p.evaluate("git status && make", "{}"), None);
-        assert_eq!(p.evaluate("Read x && make", "{}"), None);
-        assert_eq!(
-            p.evaluate("git status", r#"{"CommandLine":"git status && make"}"#),
-            None
-        );
-        // The title does not vouch for a different or unreadable command.
-        assert_eq!(p.evaluate("git status", r#"{"command":"make"}"#), None);
-        assert_eq!(
-            p.evaluate("Read x", r#"{"command":["sh","-c","make"]}"#),
-            None
-        );
-        // The stated reason for an edit is not a command.
-        assert_eq!(p.evaluate("Edit", "git status needs this"), None);
-        // A rule may still allow a whole tool.
-        let all = PolicyEngine::parse_toml(r#"allow = ["Bash"]"#);
-        assert_eq!(
-            all.evaluate("Bash", r#"{"command":"a && b"}"#),
-            Some(Decision::Allow)
-        );
-    }
-
-    #[test]
-    fn deny_beats_allow_and_repo_cannot_remove_deny() {
-        let p = PolicyEngine::default();
-        assert_eq!(
-            p.evaluate("bash", r#"{"command":"git status && git push --force"}"#),
-            Some(Decision::Deny)
-        );
-        let local = PolicyEngine {
-            allow: vec!["make".into()],
-            deny: vec!["curl".into()],
-        };
-        let m = p.merged_with(&local);
-        // A repo cannot approve its own commands.
-        assert_eq!(m.evaluate("Bash", r#"{"command":"make"}"#), None);
-        assert!(m.deny.contains(&"git push --force".to_string()));
-        assert!(m.deny.contains(&"curl".to_string()));
     }
 
     #[test]

@@ -4446,7 +4446,7 @@
       const chatQuestionSlot = document.getElementById("chat-question-slot");
       const permissionActions = `
             <button class="btn-pill btn-allow" onclick="submitPermission('allow')">Allow 放行</button>
-            <button class="btn-pill btn-always" onclick="submitPermission('allow_always')">Always 總是</button>
+            <button class="btn-pill btn-always" title="這個 session 內的相同操作不再詢問" onclick="submitPermission('allow_always')">Always 總是</button>
             <button class="btn-pill btn-deny" onclick="submitPermission('deny')">Deny 拒絕</button>`;
       const inlineQuestion = !!activeQuestion && currentTab === "chat" && activeQuestion.session === activeSession;
       const pendingXhostSpawn = answerableKeys.some(k => state.pending_questions[k].session === XHOST_SPAWN_SESSION);
@@ -4524,7 +4524,7 @@
             <div style="font-family:var(--font-mono); font-size:12px; margin-bottom:8px;">${escapeHtml(req.detail)}</div>
             <div class="btn-row">
               <button class="btn-pill btn-allow" onclick="submitPermission('allow')">Allow 放行</button>
-              <button class="btn-pill btn-always" onclick="submitPermission('allow_always')">Always 總是</button>
+              <button class="btn-pill btn-always" title="這個 session 內的相同操作不再詢問" onclick="submitPermission('allow_always')">Always 總是</button>
               <button class="btn-pill btn-deny" onclick="submitPermission('deny')">Deny 拒絕</button>
             </div>
           </div>

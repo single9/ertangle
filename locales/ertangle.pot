@@ -4194,7 +4194,7 @@ msgid "已允許"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "已一律允許"
+msgid "已允許，這個 session 內的相同操作不再詢問"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -4874,7 +4874,7 @@ msgid "{title}：{detail}"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "  [a] 允許  [A] 一律允許  [d] 拒絕"
+msgid "  [a] 允許一次  [A] 相同操作都允許  [d] 拒絕"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5178,7 +5178,7 @@ msgid "跳到下一個有提問或核准待處理的 session"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "核准：允許／一律允許／拒絕"
+msgid "核准：允許一次／這個 session 內的相同操作都允許／拒絕"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/menu.rs

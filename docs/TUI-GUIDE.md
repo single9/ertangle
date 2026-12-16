@@ -239,7 +239,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `x` | Interrupt current agent turn (Cancel) |
 | `S` | Interrupt current turn and deliver pending prompts immediately (`:sendnow`) |
 | `K` | Force kill selected agent child process (Kill) |
-| `a` / `A` / `d` | Permission request: Allow once / Always allow for this turn / Deny |
+| `a` / `A` / `d` | Permission request: Allow once / Allow the same operation for the rest of this session / Deny |
 
 ---
 

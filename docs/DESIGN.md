@@ -511,7 +511,7 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
 | `z` | 切換選取 session 的休眠 (`SIGSTOP`) / 喚醒 (`SIGCONT`) |
 | `/` 或 `Ctrl-P` | 開啟命令面板 (`spawn` / `merge` / `diff` / `gc` / `sleep` / `wake` / `task` / `copy` / `shutdown`) |
 | `Ctrl-K` | Jump-Anywhere：關鍵字快速跳轉至任何 session |
-| `a` / `A` / `d` | 允許 / 一律允許 / 拒絕待核准請求 |
+| `a` / `A` / `d` | 允許一次 / 這個 session 內的相同操作都允許 / 拒絕待核准請求 |
 | `x` / `K` | 中斷當前回合 / 結束 session |
 | `r` | 向 daemon 重新要求快照與重整目前視圖 |
 | `q` | 離開 TUI (daemon 與 agent 續跑) |
@@ -556,9 +556,13 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
   | `Auto` (預設) | adapter 代核准 (`allow_once`) | `--permission-mode acceptEdits` | `approvalPolicy: on-request` |
   | `Bypass` | adapter 代核准 (`allow_always`) | `--dangerously-skip-permissions` | `approvalPolicy: never` |
 - **Policy engine** (`~/.config/ertangle/policy.toml`；專案的 `.ertangle/policy.toml` 只能增加 `deny`；生效範圍與缺口見 T04、T205)：
-  - 允許：`Read`、`Grep`、`Glob`、`git status`
-  - 詢問：檔案寫入、`Bash`、網路
-  - 拒絕：`rm -rf`、`git push --force`、讀取 `~/.ssh`、外洩風險樣式
+  - `core::risk` 以類似 shell 的方式解析指令並找出高風險操作；`PolicyEngine::review` 得出 `Deny` / `Confirm` / `Allow` / `Pass`，
+    再由 daemon 的 `permission::decide` 搭配 session 政策決定。
+  - 禁止 (`Deny`)：刪除根目錄、家目錄或系統目錄、格式化磁碟，以及自訂的 `deny`
+  - 先詢問 (`Confirm`，`Auto` 也問)：強制 push、存取 SSH 金鑰、刪除專案與暫存目錄以外的目錄
+  - 允許 (`Allow`)：`Read`、`Grep`、`Glob`、`git status`、`git diff`、`git log`
+  - `AllowAlways` 由 daemon 依「操作 + 目標」記住 (`Inner::grants`，只在記憶體中，session 結束時清除)；
+    adapter 只會收到 `Allow`，避免 agent 自行記住較寬的範圍而不再詢問。
 - **預設最小權限**：Claude 用 `--permission-mode` + `--allowedTools`；Codex 用 sandbox + approval policy；
   對「不受信任的 repo」走 `--bare` (不載入 hooks/plugins/CLAUDE.md)。
 - **秘密保護**：`redact_secrets` 套用在寫入事件 log 以及所有 MCP 工具回傳 (在 `tools/call` 統一出口進行敏感金鑰樣式過濾)。

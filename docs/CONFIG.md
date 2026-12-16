@@ -207,10 +207,18 @@ Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and
 ## Permission Policy & Security
 
 - Cross-agent unified flag `--permission <ask|auto|bypass>`:
-  - `ask`: Tool calls require manual approval in the TUI (`a` allow once / `A` always allow / `d` deny).
-  - `auto` (default): Safe operations are approved automatically.
+  - `ask`: Tool calls require manual approval in the TUI (`a` allow once / `A` allow the same operation for the rest of this session / `d` deny).
+  - `auto` (default): Operations are approved automatically, except the risky ones below.
   - `bypass`: Skips permission confirmation.
-- **Policy Engine**: Configured via `~/.config/ertangle/policy.toml`, applied in the order `deny` (blacklist) → `allow` (whitelist) → session policy. A project's `.ertangle/policy.toml` can only add `deny` rules; its `allow` is ignored. An `allow` rule matches a whole tool name or the start of a command. When a line chains commands (`&&`, `;`, `|`), each one must match a rule. Lines with redirections, variables or command substitution are never approved by a command rule.
+- **Risky operations**: Built in, and judged by the commands an agent runs and the files it touches, not by text that merely mentions them.
+
+  | Level | Operations | What happens |
+  | --- | --- | --- |
+  | Forbidden | Deleting the root, home or a system directory; formatting a disk | Denied; cannot be allowed |
+  | Ask first | Force pushes; accessing SSH keys; deleting directories outside the project and the temp directories | Asks you in `auto` too |
+
+  After `A`, the same operation on the same target (for example a force push to the same branch) is not asked again in this session; another target still is. To allow one permanently, write that command as an `allow` rule in `~/.config/ertangle/policy.toml`, for example `allow = ["git push --force origin my-branch"]`. These checks catch mistakes, not deliberate attacks; use the sandbox for that. With `bypass`, Claude Code and Codex do not send requests to ertangle, so these checks do not apply.
+- **Policy Engine**: Configured via `~/.config/ertangle/policy.toml`, applied in the order `deny` (blacklist) → risky operations → `allow` (whitelist) → session policy. Setting `allow` replaces the default list (`Read`, `Grep`, `Glob`, `git status`, `git diff`, `git log`). A project's `.ertangle/policy.toml` can only add `deny` rules; its `allow` is ignored. An `allow` rule matches a whole tool name or the start of a command. When a line chains commands (`&&`, `;`, `|`), each one must match a rule. Lines with redirections, variables or command substitution are never approved by a command rule.
 - **Claude Granular Approval Forwarding**: Mounts `--permission-prompt-tool mcp__ertangle__ertangle_approve --permission-prompts host` in non-`bypass` mode so Claude's tool calls flow through `policy.toml` and TUI `ask` prompts.
 - **Comprehensive Secret Redaction**: All MCP tool outputs (`ertangle_inbox`, `ertangle_wait`, `ertangle_ask`, `ertangle_diff`, etc.) and event logs sanitize sensitive credentials (`sk-...`, `ghp_...`, `AKIA...`, etc.) into `<REDACTED>`.
 

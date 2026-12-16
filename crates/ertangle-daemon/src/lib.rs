@@ -24,6 +24,7 @@ mod handoff;
 mod limits;
 mod logwriter;
 pub mod noise;
+mod permission;
 mod quota_watch;
 mod report_dedupe;
 mod review_suggest;
@@ -69,14 +70,15 @@ pub use paths::{
     config_dir, default_token_path, log_path, noise_key_path, runtime_dir, socket_path, state_dir,
 };
 pub mod mcp;
+pub use permission::load_policy;
 pub mod web;
 
 use anyhow::{bail, Context, Result};
 use ertangle_adapter::{AgentControl, AgentEvent};
 pub(crate) use ertangle_core::{new_id, now_millis};
 use ertangle_core::{
-    redact_secrets, BusMessage, Decision, Event, MsgId, MsgKind, PermissionPolicy, PolicyEngine,
-    Record, Seq, Session, SessionId, SessionStatus, State, Target,
+    redact_secrets, BusMessage, Decision, Event, MsgId, MsgKind, PolicyEngine, Record, Seq,
+    Session, SessionId, SessionStatus, State, Target,
 };
 use ertangle_protocol::{decode_line, encode_line, Frame, Request};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -145,43 +147,6 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
             tracing::error!("鎖已中毒 (某執行緒 panic)，取回內部資料繼續");
             e.into_inner()
         })
-}
-
-/// Loads the permission rules from `policy.toml` in the config directory. Repo rules are layered
-/// per session and never loaded here, where they would apply to every project.
-pub fn load_policy(config_dir: &Path) -> PolicyEngine {
-    fs::read_to_string(config_dir.join("policy.toml")).map_or_else(
-        |_| PolicyEngine::default(),
-        |src| PolicyEngine::parse_toml(&src),
-    )
-}
-
-/// Repo-level `.ertangle/policy.toml`; returns empty rules if absent.
-fn load_local_policy(dir: &Path) -> PolicyEngine {
-    match fs::read_to_string(config::repo_local_file(dir, "policy.toml")) {
-        Ok(src) => PolicyEngine::parse_toml(&src),
-        Err(_) => PolicyEngine {
-            allow: vec![],
-            deny: vec![],
-        },
-    }
-}
-
-/// Approval decision order: deny -> allow -> session policy (`auto`/`bypass` auto-allows) -> ask human (`None`).
-fn decide_permission(
-    policy: &PolicyEngine,
-    session_policy: PermissionPolicy,
-    title: &str,
-    detail: &str,
-) -> Option<Decision> {
-    if let Some(d) = policy.evaluate(title, detail) {
-        return Some(d);
-    }
-    match session_policy {
-        PermissionPolicy::Bypass => Some(Decision::AllowAlways),
-        PermissionPolicy::Auto => Some(Decision::Allow),
-        PermissionPolicy::Ask => None,
-    }
 }
 
 /// Replays historical events from `events.jsonl` and returns the reconstructed `(State, Vec<Record>)`.
@@ -455,6 +420,8 @@ pub(crate) struct Inner {
     pub(crate) question_timers: HashMap<String, Sender<()>>,
     pub(crate) bus_guard: BusGuard,
     pub(crate) policy: PolicyEngine,
+    /// What a person approved with "always", per session (see `ertangle_core::grant_keys`).
+    pub(crate) grants: HashMap<SessionId, HashSet<String>>,
     pub(crate) default_cwd: PathBuf,
     pub(crate) clients: Vec<ClientTx>,
     /// Per-session pending prompt queue (including attachment payloads; kept in memory only).
@@ -595,6 +562,7 @@ impl Shared {
                 question_timers: HashMap::new(),
                 bus_guard: BusGuard::default(),
                 policy,
+                grants: HashMap::new(),
                 default_cwd,
                 clients: Vec::new(),
                 queues: HashMap::new(),
@@ -837,6 +805,7 @@ impl Shared {
             }
             Event::SessionExited { session, .. } | Event::SessionRemoved { session } => {
                 inner.consecutive_wait_timeouts.remove(session);
+                inner.grants.remove(session);
                 let q_ids: Vec<String> = inner
                     .state
                     .pending_questions
@@ -885,50 +854,12 @@ impl Shared {
         }
     }
 
-    /// Translates adapter events into core events (and filters approval events through `PolicyEngine`).
-    /// Auto-decides approval based on the rule engine and session policy; `None` means ask human.
-    pub(crate) fn auto_decision(
-        &self,
-        sid: &SessionId,
-        p: &ertangle_core::PermissionRequest,
-    ) -> Option<Decision> {
-        let inner = lock(&self.inner);
-        let sess = inner.state.sessions.get(sid);
-        let policy = match sess {
-            Some(s) => inner.policy.merged_with(&load_local_policy(Path::new(
-                s.repo_root.as_deref().unwrap_or(&s.cwd),
-            ))),
-            None => inner.policy.clone(),
-        };
-        decide_permission(
-            &policy,
-            sess.map(|s| s.permission).unwrap_or_default(),
-            &p.title,
-            &p.detail,
-        )
-    }
-
+    /// Translates adapter events into core events, settling approval requests by rule first.
     pub(crate) fn ingest(self: &Arc<Self>, sid: &SessionId, ev: AgentEvent) {
         if let AgentEvent::Permission(ref p) = ev {
-            let decision_and_ctl = {
-                let inner = lock(&self.inner);
-                let sess = inner.state.sessions.get(sid);
-                let policy = match sess {
-                    Some(s) => inner.policy.merged_with(&load_local_policy(Path::new(
-                        s.repo_root.as_deref().unwrap_or(&s.cwd),
-                    ))),
-                    None => inner.policy.clone(),
-                };
-                let d = decide_permission(
-                    &policy,
-                    sess.map(|s| s.permission).unwrap_or_default(),
-                    &p.title,
-                    &p.detail,
-                );
-                let ctl = inner.sessions.get(sid).map(|e| e.ctl.clone());
-                d.zip(ctl)
-            };
-            if let Some((decision, ctl)) = decision_and_ctl {
+            let decision = self.auto_decision(sid, p);
+            let ctl = lock(&self.inner).sessions.get(sid).map(|e| e.ctl.clone());
+            if let Some((decision, ctl)) = decision.zip(ctl) {
                 if ctl.resolve_permission(&p.req, decision).is_ok() {
                     self.emit(Event::PermissionResolved {
                         session: sid.clone(),

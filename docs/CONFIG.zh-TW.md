@@ -207,10 +207,18 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 ## 權限政策與安全性
 
 - 跨 Agent 統一旗標 `--permission <ask|auto|bypass>`：
-  - `ask`：工具呼叫須在 TUI 中手動核准 (`a` 允許一次 / `A` 永遠允許 / `d` 拒絕)。
-  - `auto` (預設)：安全的操作會自動核准。
+  - `ask`：工具呼叫須在 TUI 中手動核准 (`a` 允許一次 / `A` 這個 Session 內的相同操作都允許 / `d` 拒絕)。
+  - `auto` (預設)：自動核准操作，但下列高風險操作除外。
   - `bypass`：跳過權限確認。
-- **政策引擎**：透過 `~/.config/ertangle/policy.toml` 設定，依序套用 `deny` (黑名單) → `allow` (白名單) → Session 政策。專案的 `.ertangle/policy.toml` 只能增加 `deny` 規則，其中的 `allow` 會被忽略。`allow` 規則比對完整的工具名稱或指令開頭。以 `&&`、`;`、`|` 串接多個指令時，每一個都必須符合規則。含有重新導向、變數或指令替換的指令，不會因指令規則而自動核准。
+- **高風險操作**：內建規則，依 Agent 要執行的指令與要存取的檔案判斷，只是提到這些文字不會觸發。
+
+  | 等級 | 操作 | 處理方式 |
+  | --- | --- | --- |
+  | 禁止 | 刪除根目錄、家目錄或系統目錄；格式化磁碟 | 直接拒絕，無法放行 |
+  | 先詢問 | 強制 push；存取 SSH 金鑰；刪除專案與暫存目錄以外的目錄 | `auto` 也會詢問你 |
+
+  按 `A` 之後，這個 Session 內對同一目標的同一種操作 (例如強制 push 到同一個分支) 不再詢問，換了目標仍會詢問。若要永久放行，請在 `~/.config/ertangle/policy.toml` 將該指令寫成 `allow` 規則，例如 `allow = ["git push --force origin my-branch"]`。這些檢查用來防止失誤，無法阻止蓄意攻擊，後者請使用沙箱。使用 `bypass` 時，Claude Code 與 Codex 不會向 ertangle 送出核准請求，因此不受這些檢查保護。
+- **政策引擎**：透過 `~/.config/ertangle/policy.toml` 設定，依序套用 `deny` (黑名單) → 高風險操作 → `allow` (白名單) → Session 政策。設定 `allow` 會取代預設清單 (`Read`、`Grep`、`Glob`、`git status`、`git diff`、`git log`)。專案的 `.ertangle/policy.toml` 只能增加 `deny` 規則，其中的 `allow` 會被忽略。`allow` 規則比對完整的工具名稱或指令開頭。以 `&&`、`;`、`|` 串接多個指令時，每一個都必須符合規則。含有重新導向、變數或指令替換的指令，不會因指令規則而自動核准。
 - **Claude 逐項權限核准轉發**：在非 `bypass` 模式下掛載 `--permission-prompt-tool mcp__ertangle__ertangle_approve --permission-prompts host`，讓 Claude 的工具呼叫經由 `policy.toml` 與 TUI `ask` 提示進行審核。
 - **全面機密遮罩**：所有 MCP 工具輸出 (`ertangle_inbox`、`ertangle_wait`、`ertangle_ask`、`ertangle_diff` 等) 與事件日誌皆會將敏感憑證 (`sk-...`、`ghp_...`、`AKIA...` 等) 遮罩為 `<REDACTED>`。
 
