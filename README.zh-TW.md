@@ -27,7 +27,8 @@ https://github.com/user-attachments/assets/ead0f695-d0aa-42f3-a4aa-cbc8509b4913
 
 - **跨廠商多 Agent 協同開發**：同時混合 Claude Code、Antigravity、OpenCode 與 Codex。每個結構化 session 都會自動注入 **22 個 MCP 協作工具**，讓 Coordinator 拆解相依任務、平行啟動 Worker、互傳訊息並自動等待回報。
 - **Worktree 隔離 + TUI 行內審查與安全合併**：每個 Worker 在獨立的 `git worktree` (`ertangle/<session>`) 開發不打架。直接在 TUI 看彩色 Diff、按 `c` 逐行留審查意見打回修正、按 `X` 退回單一區塊，確認無誤後按 `M` 安全合併 (遇衝突可用 `:merge --resolve` 委派 Worker 解衝突)。啟用 `[review]` 後，Worker 完成任務時會自動交給 Reviewer 審查 (優先挑另一家 Agent)，通過才放行合併。
-- **額度感知與跨 Agent 無縫交接**：即時監控各家帳號的 `5h / 7d` 額度。當某家快達上限時，可透過 `:handoff` 把同一個 worktree、分支與自動整理的交接摘要無縫交給另一家 Agent 接棒，發給舊 session 的訊息也會自動轉寄。
+- **看得懂的核准提示**：預設的 `auto` 模式會自動核准一般操作，難以復原的操作則會先問你：強制 push、存取 SSH 金鑰，以及刪除專案外的目錄。提示會顯示完整的指令或檔案修改內容，以及需要核准的原因。每一項都可以在 `:settings` 設為先詢問、允許或拒絕。
+- **額度感知與跨 Agent 無縫交接**：即時監控各家帳號的 `5h / 7d` 額度。當某家快達上限時，可透過 `:handoff` 把同一個 worktree、分支與自動整理的交接摘要無縫交給另一家 Agent 接棒，發給舊 session 的訊息也會自動轉寄。Session 達到用量上限時會停下並通知 Coordinator，調高上限 (`:budget`) 即可繼續。
 - **常駐 Daemon、多主機聚合與手機 Web PWA**：輕量原生 Rust + Ratatui 打造。按 `q` 離開 TUI 後 Agent 繼續在背景執行；標頭第一列的專案列會顯示每個專案有幾個 Session 在等你、失敗或執行中，按 `Space 1`–`Space 9` 或 `,` / `.` 切換專案，按 `w` 跨專案／跨主機跳轉至待處理請求；按 `Space w` 顯示終端機 QR Code，出門用手機就能看進度、核准權限、回答 Agent 問題與一鍵合併。
 - **跨主機協作**：用 6 位數配對碼連接兩台機器一次即雙向可用，不需複製 token。配對後可在同一個 TUI 檢視並操作另一台主機的 Session (`:hosts` 管理已配對主機)，也能把 Worker 派到另一台主機執行。連線一律以 Noise 加密，並可隨時停用或忘記主機。詳見 [CLI](docs/CLI.zh-TW.md)、[TUI 指南](docs/TUI-GUIDE.zh-TW.md#跨主機配對) 與[設定文件](docs/CONFIG.zh-TW.md)。不需要程式碼的工作可用 `ertangle spawn --scratch --project @host` 在拋棄式目錄執行 agent。
 
@@ -97,6 +98,8 @@ ertangle   # 或短別名：ert
 | --- | --- |
 | `n` | 建立新 session (選擇 Agent、Model、角色、Worktree、推理強度) |
 | `i` / `Enter` | 送出 prompt (支援 `@檔名` 附加檔案、`!<指令>` 執行 shell、`Alt-Enter` 排隊) |
+| `S` | 中斷目前回合並立即送出等待中的 prompt |
+| `a` / `A` / `d` | 核准請求：允許這一次 / 這個 session 內不再詢問 / 拒絕 (內容過長時按 `v` 展開) |
 | `Tab` / `F` | 切換視圖 (Overview / Diff / Worktrees / Tasks / Flow) |
 | `c` / `M` / `G` | (Diff 視圖) 行內審查評論 / 安全合併回主分支 / 清理已合併 worktree |
 | `Space s m` | 開啟 Model 選擇器 (執行中切換模型) |
