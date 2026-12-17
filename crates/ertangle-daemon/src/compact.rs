@@ -69,12 +69,7 @@ pub(crate) fn should_idle_compact(
     let Some(mins) = cfg.idle_minutes() else {
         return false;
     };
-    let min_idle_ms = mins.saturating_mul(60_000);
-    let idle_elapsed = s
-        .last_turn_ms
-        .is_some_and(|t| now_ms.saturating_sub(t) >= min_idle_ms);
-    let tokens_ok = s.context.is_some_and(|c| c.used >= cfg.idle_min_tokens());
-    idle_elapsed && tokens_ok
+    s.is_cache_cold(now_ms, mins.saturating_mul(60_000), cfg.idle_min_tokens())
 }
 
 /// Determines whether a busy session should receive the mid-turn checkpoint prompt (pure function).

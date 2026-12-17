@@ -13419,6 +13419,65 @@ fn spawn_reply_names_the_chosen_agent_and_model() {
     kill_all_sessions(&shared);
 }
 
+#[test]
+fn worker_disallowed_model_is_rejected_when_confirm_never() {
+    let shared = test_shared();
+    let _env = {
+        let mut env = EnvGuard::lock();
+        let xdg = ertangle_test_support::temp_dir("ertangle-model-guard-xdg");
+        let cfg_dir = xdg.join("ertangle");
+        fs::create_dir_all(&cfg_dir).unwrap();
+        fs::write(
+            cfg_dir.join("config.toml"),
+            "[agent_spawn]\nconfirm = \"never\"\n[roles.worker]\nagent = \"claude\"\nallowed_models = [\"haiku\", \"sonnet\"]\n",
+        )
+        .unwrap();
+        env.set("XDG_CONFIG_HOME", &xdg);
+        env
+    };
+    let cwd = temp_cwd();
+    add_session(
+        &shared,
+        "ses_boss",
+        "boss",
+        SessionStatus::Idle,
+        Arc::new(MockCtl::default()),
+        &cwd,
+    );
+    let err = request_note(
+        &shared,
+        Request::Spawn(ertangle_protocol::SpawnRequest {
+            kind: Some(AgentKind::ClaudeCode),
+            cwd: Some(cwd.to_string_lossy().to_string()),
+            label: Some("worker/opus".into()),
+            role: Some(ertangle_core::Role::Worker),
+            prompt: Some("do it".into()),
+            worktree: false,
+            transport: ertangle_protocol::Transport::Structured,
+            permission: None,
+            parent: Some("ses_boss".into()),
+            model: Some("claude-opus-5-5".into()),
+            effort: None,
+            attachments: vec![],
+            inherit_from: None,
+            scratch: false,
+            args: vec![],
+            budget_usd: None,
+            channels: Default::default(),
+            project: None,
+        }),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("agent_spawn.confirm = never"),
+        "expected confirm=never rejection, got: {err}"
+    );
+    assert!(
+        err.contains("opus") || err.contains("allowed_models"),
+        "expected model guard reason, got: {err}"
+    );
+}
+
 // --- T169: deferred spawn ---
 
 fn claude_quota(used: f32) -> Event {

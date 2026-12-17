@@ -1924,6 +1924,7 @@
             </div>
             <span id="composer-status" style="color:var(--text-dim); font-size:11px; font-family:var(--font-mono);"></span>
           </div>
+          <div id="cold-cache-hint" style="display:none; color:var(--amber, #f59e0b); font-size:11px; padding:4px 10px 0;">快取已冷，建議新開 session 或 handoff</div>
           <div id="attach-chips"></div>
           <input id="attach-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple style="display:none;" onchange="addImageFiles(this.files); this.value='';">
           <div id="cmd-palette" class="cmd-palette" style="display:none;"></div>
@@ -2872,6 +2873,14 @@
       const c = s && s.cost;
       if (!c || !c.input_tokens || (!c.cache_read_tokens && !c.cache_write_tokens)) return null;
       return Math.min(100, Math.floor((c.cache_read_tokens || 0) * 100 / c.input_tokens));
+    }
+    // Keep thresholds in sync with `ertangle_core::CACHE_COLD_TTL_MS` (3_600_000) and `CACHE_COLD_MIN_TOKENS` (150_000).
+    function isSessionCacheCold(s) {
+      if (!s || (s.status || "").toLowerCase() !== "idle") return false;
+      if (typeof s.last_turn_ms !== "number" || Date.now() - s.last_turn_ms < 3600000) return false;
+      if (!s.context || s.context.used < 150000) return false;
+      return s.kind === "claude_code" ||
+        (s.cost && (s.cost.cache_read_tokens > 0 || s.cost.cache_write_tokens > 0));
     }
     // Same as core's `human_tokens`.
     function humanTokens(n) {
@@ -4568,6 +4577,7 @@
       const resumeStrip = document.getElementById("resume-strip");
       const cancelBtn = document.getElementById("btn-cancel");
       const queuePill = document.getElementById("queue-count-pill");
+      const coldCacheHint = document.getElementById("cold-cache-hint");
 
       if (current) {
         const st = (current.status || "").toLowerCase();
@@ -4577,6 +4587,9 @@
         } else {
           resumeStrip.style.display = "none";
           cancelBtn.style.display = (st === "busy") ? "flex" : "none";
+        }
+        if (coldCacheHint) {
+          coldCacheHint.style.display = isSessionCacheCold(current) ? "block" : "none";
         }
 
         const qItems = (state.queues && state.queues[activeSession]) ? state.queues[activeSession] : [];
@@ -4590,6 +4603,7 @@
         resumeStrip.style.display = "none";
         cancelBtn.style.display = "none";
         queuePill.style.display = "none";
+        if (coldCacheHint) coldCacheHint.style.display = "none";
       }
 
       // 5. 任務板渲染
@@ -4745,14 +4759,8 @@
         const cachePct = cacheHitPercent(s);
         // Keep threshold in sync with `ertangle_core::Cost::is_cache_hit_low` (< 70 && >= 50_000).
         const cacheWarn = cachePct !== null && cachePct < 70 && s.cost && s.cost.input_tokens >= 50000;
-        const isColdCache =
-          st === "idle" &&
-          typeof s.last_turn_ms === "number" &&
-          Date.now() - s.last_turn_ms >= 3600000 &&
-          s.context &&
-          s.context.used >= 150000 &&
-          (s.kind === "claude_code" ||
-            (s.cost && (s.cost.cache_read_tokens > 0 || s.cost.cache_write_tokens > 0)));
+        // Keep thresholds in sync with `ertangle_core::CACHE_COLD_TTL_MS` (3_600_000) and `CACHE_COLD_MIN_TOKENS` (150_000).
+        const isColdCache = isSessionCacheCold(s);
 
         const item = document.createElement("div");
         item.className = `session-card ${isActive ? "active" : ""}`;

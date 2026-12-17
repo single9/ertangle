@@ -1,14 +1,13 @@
 //! Usage statistics CLI subcommand (`ertangle stats`): aggregates token, cache, and USD
-//! metrics from `events.jsonl` by agent, role, or session.
+//! metrics from `events.jsonl` by agent, role, model, or session.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
-use ertangle_core::{human_tokens, Cost, Event, Record};
+use ertangle_core::{human_tokens, now_millis, Cost, Event, Record, Session};
 use tr::tr;
 
 /// Grouping dimension for `ertangle stats`.
@@ -16,6 +15,7 @@ use tr::tr;
 pub(crate) enum StatsGroupBy {
     Agent,
     Role,
+    Model,
     Session,
 }
 
@@ -24,6 +24,7 @@ impl StatsGroupBy {
         match self {
             Self::Agent => "agent",
             Self::Role => "role",
+            Self::Model => "model",
             Self::Session => "session",
         }
     }
@@ -142,13 +143,18 @@ impl StatsReport {
 /// Parses a human duration string such as `24h`, `7d`, `30d`, `60m`, `300s`, or `1w` into milliseconds.
 pub(crate) fn parse_duration_ms(raw: &str) -> Result<u64> {
     let s = raw.trim();
-    if s.len() < 2 {
+    let Some((split_idx, _)) = s.char_indices().next_back() else {
+        bail!(
+            "{}",
+            tr!("無效的時間區間格式：{raw} (範例：24h、7d、30d)", raw = raw)
+        );
+    };
+    if split_idx == 0 {
         bail!(
             "{}",
             tr!("無效的時間區間格式：{raw} (範例：24h、7d、30d)", raw = raw)
         );
     }
-    let split_idx = s.len() - 1;
     let (num_str, unit) = s.split_at(split_idx);
     let value: u64 = num_str
         .parse()
@@ -172,11 +178,42 @@ pub(crate) fn parse_duration_ms(raw: &str) -> Result<u64> {
         .with_context(|| tr!("時間區間數值過大：{raw}", raw = raw))
 }
 
-fn now_ms() -> u64 {
-    let dur = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    u64::try_from(dur.as_millis()).unwrap_or(u64::MAX)
+impl SessionStats {
+    fn from_session(s: &Session, last_ts: u64) -> Self {
+        Self {
+            id: s.id.clone(),
+            label: s.label.clone(),
+            agent: s.kind.id().to_string(),
+            role: s.role.id().to_string(),
+            model: s.model.clone(),
+            cost: s.cost,
+            last_ts,
+        }
+    }
+
+    fn placeholder(id: &str, last_ts: u64) -> Self {
+        Self {
+            id: id.to_string(),
+            label: id.to_string(),
+            agent: "unknown".to_string(),
+            role: "unknown".to_string(),
+            model: None,
+            cost: Cost::default(),
+            last_ts,
+        }
+    }
+}
+
+fn entry_or_placeholder<'a>(
+    sessions: &'a mut HashMap<String, SessionStats>,
+    session: &str,
+    ts: u64,
+) -> &'a mut SessionStats {
+    let entry = sessions
+        .entry(session.to_string())
+        .or_insert_with(|| SessionStats::placeholder(session, ts));
+    entry.last_ts = entry.last_ts.max(ts);
+    entry
 }
 
 fn apply_record(sessions: &mut HashMap<String, SessionStats>, rec: &Record) {
@@ -184,68 +221,25 @@ fn apply_record(sessions: &mut HashMap<String, SessionStats>, rec: &Record) {
         Event::Snapshot { state } => {
             for (sid, s) in &state.sessions {
                 let last_ts = if s.status.is_live() {
-                    rec.ts.max(s.created_ms)
+                    s.last_turn_ms.unwrap_or(s.created_ms)
                 } else {
                     s.ended_or_created_ms()
                 };
-                sessions.insert(
-                    sid.clone(),
-                    SessionStats {
-                        id: sid.clone(),
-                        label: s.label.clone(),
-                        agent: s.kind.id().to_string(),
-                        role: s.role.id().to_string(),
-                        model: s.model.clone(),
-                        cost: s.cost,
-                        last_ts,
-                    },
-                );
+                sessions.insert(sid.clone(), SessionStats::from_session(s, last_ts));
             }
         }
         Event::SessionStarted { session } => {
             let last_ts = rec.ts.max(session.created_ms);
             sessions.insert(
                 session.id.clone(),
-                SessionStats {
-                    id: session.id.clone(),
-                    label: session.label.clone(),
-                    agent: session.kind.id().to_string(),
-                    role: session.role.id().to_string(),
-                    model: session.model.clone(),
-                    cost: session.cost,
-                    last_ts,
-                },
+                SessionStats::from_session(session, last_ts),
             );
         }
         Event::SessionModel { session, model } => {
-            let entry = sessions
-                .entry(session.clone())
-                .or_insert_with(|| SessionStats {
-                    id: session.clone(),
-                    label: session.clone(),
-                    agent: "unknown".to_string(),
-                    role: "unknown".to_string(),
-                    model: None,
-                    cost: Cost::default(),
-                    last_ts: rec.ts,
-                });
-            entry.model = Some(model.clone());
-            entry.last_ts = entry.last_ts.max(rec.ts);
+            entry_or_placeholder(sessions, session, rec.ts).model = Some(model.clone());
         }
         Event::Cost { session, cost } => {
-            let entry = sessions
-                .entry(session.clone())
-                .or_insert_with(|| SessionStats {
-                    id: session.clone(),
-                    label: session.clone(),
-                    agent: "unknown".to_string(),
-                    role: "unknown".to_string(),
-                    model: None,
-                    cost: Cost::default(),
-                    last_ts: rec.ts,
-                });
-            entry.cost = *cost;
-            entry.last_ts = entry.last_ts.max(rec.ts);
+            entry_or_placeholder(sessions, session, rec.ts).cost = *cost;
         }
         _ => {}
     }
@@ -294,6 +288,12 @@ fn group_key(s: &SessionStats, by: StatsGroupBy) -> String {
     match by {
         StatsGroupBy::Agent => s.agent.clone(),
         StatsGroupBy::Role => s.role.clone(),
+        StatsGroupBy::Model => s
+            .model
+            .as_deref()
+            .filter(|m| !m.is_empty())
+            .unwrap_or("unknown")
+            .to_string(),
         StatsGroupBy::Session => {
             if s.label == s.id || s.label.is_empty() {
                 s.id.clone()
@@ -353,7 +353,7 @@ pub(crate) fn build_stats_report(
 
     let effective_limit = match by {
         StatsGroupBy::Session => Some(limit.unwrap_or(20)),
-        StatsGroupBy::Agent | StatsGroupBy::Role => limit,
+        StatsGroupBy::Agent | StatsGroupBy::Role | StatsGroupBy::Model => limit,
     };
     if let Some(max_rows) = effective_limit {
         rows.truncate(max_rows);
@@ -374,6 +374,21 @@ fn format_cache_pct(pct: Option<f64>) -> String {
         Some(p) => format!("{p:.1}%"),
         None => "-".to_string(),
     }
+}
+
+fn print_stats_row(row: &StatsRow, group_width: usize) {
+    println!(
+        "{:<width$}  {:>8}  {:>8}  {:>8}  {:>8}  {:>6}  {:>8}  {:>10}",
+        row.group,
+        row.sessions,
+        human_tokens(row.input_tokens),
+        human_tokens(row.cache_read_tokens),
+        human_tokens(row.cache_write_tokens),
+        format_cache_pct(row.cache_hit_percent),
+        human_tokens(row.output_tokens),
+        format!("${:.4}", row.usd),
+        width = group_width
+    );
 }
 
 fn print_stats_table(report: &StatsReport) {
@@ -407,34 +422,12 @@ fn print_stats_table(report: &StatsReport) {
     println!("{}", "-".repeat(group_width + 68));
 
     for row in &report.rows {
-        println!(
-            "{:<width$}  {:>8}  {:>8}  {:>8}  {:>8}  {:>6}  {:>8}  {:>10}",
-            row.group,
-            row.sessions,
-            human_tokens(row.input_tokens),
-            human_tokens(row.cache_read_tokens),
-            human_tokens(row.cache_write_tokens),
-            format_cache_pct(row.cache_hit_percent),
-            human_tokens(row.output_tokens),
-            format!("${:.4}", row.usd),
-            width = group_width
-        );
+        print_stats_row(row, group_width);
     }
 
     if report.rows.len() > 1 {
         println!("{}", "-".repeat(group_width + 68));
-        println!(
-            "{:<width$}  {:>8}  {:>8}  {:>8}  {:>8}  {:>6}  {:>8}  {:>10}",
-            report.totals.group,
-            report.totals.sessions,
-            human_tokens(report.totals.input_tokens),
-            human_tokens(report.totals.cache_read_tokens),
-            human_tokens(report.totals.cache_write_tokens),
-            format_cache_pct(report.totals.cache_hit_percent),
-            human_tokens(report.totals.output_tokens),
-            format!("${:.4}", report.totals.usd),
-            width = group_width
-        );
+        print_stats_row(&report.totals, group_width);
     }
 }
 
@@ -446,7 +439,7 @@ pub(crate) fn cmd_stats(
     log: Option<PathBuf>,
 ) -> Result<()> {
     let path = log.unwrap_or_else(|| ertangle_daemon::state_dir().join("events.jsonl"));
-    let report = build_stats_report(&path, since.as_deref(), by, limit, now_ms())?;
+    let report = build_stats_report(&path, since.as_deref(), by, limit, now_millis())?;
 
     if json {
         println!("{}", serde_json::to_string_pretty(&report.to_json())?);
@@ -527,6 +520,8 @@ mod tests {
         assert!(parse_duration_ms("0h").is_err());
         assert!(parse_duration_ms("10x").is_err());
         assert!(parse_duration_ms("abch").is_err());
+        assert!(parse_duration_ms("2小時").is_err());
+        assert!(parse_duration_ms(&format!("{}w", u64::MAX)).is_err());
     }
 
     #[test]
@@ -635,12 +630,70 @@ mod tests {
         assert_eq!(by_session.rows.len(), 1);
         assert_eq!(by_session.rows[0].group, "ses_2 (w1)");
 
+        // --by model: groups by SessionStats.model, falling back to "unknown" when unset.
+        let by_model = build_stats_report(&path, None, StatsGroupBy::Model, None, now).unwrap();
+        assert_eq!(by_model.rows.len(), 2);
+        assert_eq!(by_model.rows[0].group, "gemini-4-hydrogen");
+        assert_eq!(by_model.rows[0].sessions, 1);
+        assert_eq!(by_model.rows[1].group, "unknown");
+        assert_eq!(by_model.rows[1].sessions, 2);
+
         // JSON serialization works and includes expected fields.
         let json_str = serde_json::to_string(&by_agent.to_json()).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
         assert_eq!(parsed["group_by"], "agent");
         assert_eq!(parsed["skipped_lines"], 1);
         assert_eq!(parsed["rows"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn stats_snapshot_excludes_old_idle_session_with_since() {
+        let now = 1_000_000_000u64;
+        let old = now - 10 * 86_400_000;
+        let recent = now - 60_000;
+
+        let mut old_idle = make_session(
+            "ses_old_idle",
+            "old-idle",
+            AgentKind::ClaudeCode,
+            Role::Coordinator,
+            old,
+        );
+        old_idle.status = SessionStatus::Idle;
+        old_idle.ended_ms = None;
+        old_idle.last_turn_ms = Some(old + 1_000);
+        old_idle.cost.input_tokens = 1_000;
+
+        let mut fresh_idle = make_session(
+            "ses_fresh",
+            "fresh",
+            AgentKind::ClaudeCode,
+            Role::Worker,
+            recent,
+        );
+        fresh_idle.status = SessionStatus::Idle;
+        fresh_idle.ended_ms = None;
+        fresh_idle.last_turn_ms = Some(recent + 500);
+        fresh_idle.cost.input_tokens = 2_000;
+
+        let mut state = ertangle_core::State::default();
+        state.sessions.insert(old_idle.id.clone(), old_idle);
+        state.sessions.insert(fresh_idle.id.clone(), fresh_idle);
+
+        let lines = vec![rec_line(
+            1,
+            now,
+            Event::Snapshot {
+                state: Box::new(state),
+            },
+        )];
+        let path = write_fixture("ertangle-stats-snapshot-since", &lines);
+
+        let report =
+            build_stats_report(&path, Some("24h"), StatsGroupBy::Session, None, now).unwrap();
+        assert_eq!(report.rows.len(), 1);
+        assert_eq!(report.rows[0].group, "ses_fresh (fresh)");
+        assert_eq!(report.totals.sessions, 1);
     }
 
     #[test]

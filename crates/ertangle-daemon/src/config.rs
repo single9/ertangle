@@ -1886,26 +1886,20 @@ impl Config {
                         }
                         toml::Value::Integer(i64::try_from(n).map_err(|_| invalid())?)
                     }
-                    "idle_roles" => {
-                        if value == "[]" {
-                            toml::Value::Array(Vec::new())
-                        } else {
-                            let items: Vec<toml::Value> = value
-                                .split(',')
-                                .map(str::trim)
-                                .map(|s| {
-                                    if s.is_empty() {
-                                        Err(invalid())
-                                    } else {
-                                        Ok(toml::Value::String(
-                                            ertangle_core::Role::parse(s).id().to_string(),
-                                        ))
-                                    }
+                    "idle_roles" => match parse_string_list(value, &invalid)? {
+                        toml::Value::Array(items) => toml::Value::Array(
+                            items
+                                .into_iter()
+                                .map(|v| match v {
+                                    toml::Value::String(s) => toml::Value::String(
+                                        ertangle_core::Role::parse(&s).id().to_string(),
+                                    ),
+                                    other => other,
                                 })
-                                .collect::<anyhow::Result<Vec<_>>>()?;
-                            toml::Value::Array(items)
-                        }
-                    }
+                                .collect(),
+                        ),
+                        other => other,
+                    },
                     _ => return Err(invalid()),
                 })
             };
@@ -3842,6 +3836,31 @@ max_tokens = 120000
         assert_eq!(loaded.auto_compact.idle_minutes(), Some(45));
         assert_eq!(loaded.auto_compact.idle_min_tokens(), 120_000);
         assert!(loaded
+            .auto_compact
+            .idle_applies_to(&ertangle_core::Role::Worker));
+
+        let global = Config::parse(
+            r#"
+[auto_compact]
+idle_minutes = 45
+idle_min_tokens = 150000
+idle_roles = ["coordinator"]
+"#,
+        )
+        .unwrap();
+        let local = Config::parse(
+            r#"
+[auto_compact]
+idle_minutes = 30
+idle_min_tokens = 90000
+idle_roles = ["coordinator", "worker"]
+"#,
+        )
+        .unwrap();
+        let layered = Config::layered(global, local);
+        assert_eq!(layered.auto_compact.idle_minutes(), Some(30));
+        assert_eq!(layered.auto_compact.idle_min_tokens(), 90_000);
+        assert!(layered
             .auto_compact
             .idle_applies_to(&ertangle_core::Role::Worker));
     }

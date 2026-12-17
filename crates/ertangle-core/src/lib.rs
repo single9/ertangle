@@ -29,6 +29,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tr::tr;
 
+/// Default idle TTL (1 hour in ms) before prompt cache is considered cold.
+pub const CACHE_COLD_TTL_MS: u64 = 3_600_000;
+/// Default minimum context tokens before showing a cold-cache hint.
+pub const CACHE_COLD_MIN_TOKENS: u64 = 150_000;
+
 /// Environment variable prefix for the legacy name (termade); compatibility layer retained until v1.0.
 const LEGACY_ENV_PREFIX: &str = "TERMADE_";
 const ENV_PREFIX: &str = "ERTANGLE_";
@@ -563,6 +568,13 @@ impl Session {
             && self
                 .last_turn_ms
                 .is_some_and(|t| now_ms.saturating_sub(t) >= ttl_ms)
+    }
+
+    /// Default cold-cache check using [`CACHE_COLD_TTL_MS`] and [`CACHE_COLD_MIN_TOKENS`]
+    /// for Claude Code or sessions that report cache metrics.
+    pub fn is_cache_cold_default(&self, now_ms: u64) -> bool {
+        (self.kind == AgentKind::ClaudeCode || self.cost.has_cache_metrics())
+            && self.is_cache_cold(now_ms, CACHE_COLD_TTL_MS, CACHE_COLD_MIN_TOKENS)
     }
 
     /// Which project this session belongs to: main repo for worktrees, otherwise working directory.

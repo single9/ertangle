@@ -476,7 +476,7 @@ enum Cmd {
         /// 只統計最近這段時間內的活動 (例如 24h、7d、30d)
         #[arg(long)]
         since: Option<String>,
-        /// 分組方式：agent、role 或 session
+        /// 分組方式：agent、role、model 或 session
         #[arg(long, value_enum, default_value_t = StatsGroupBy::Agent)]
         by: StatsGroupBy,
         /// 最多顯示幾筆資料 (依 --by session 時預設為 20)

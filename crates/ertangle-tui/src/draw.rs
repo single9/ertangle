@@ -3694,9 +3694,7 @@ pub(crate) fn transcript_title_at(
         };
         parts.push((format!("CR {cache_pct}%"), Style::default().fg(color)));
     }
-    if s.is_cache_cold(now_ms, 3_600_000, 150_000)
-        && (s.kind == AgentKind::ClaudeCode || s.cost.has_cache_metrics())
-    {
+    if s.is_cache_cold_default(now_ms) {
         parts.push(("cold".to_string(), Style::default().fg(theme.warn)));
     }
     if !s.bg_procs.is_empty() {
@@ -4279,11 +4277,12 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let hint = title.trim().to_string();
     let mut separator_hint = None;
     if app.input.is_empty() {
-        let at_limit = app
-            .selected_id()
-            .and_then(|id| app.state.sessions.get(&id))
+        let selected = app.selected_id().and_then(|id| app.state.sessions.get(&id));
+        let at_limit = selected
             .filter(|s| s.is_stopped_at_limit())
             .and_then(|s| s.limit_hit);
+        let is_cold =
+            selected.is_some_and(|s| s.is_cache_cold_default(ertangle_core::now_millis()));
         let (placeholder, color) = match app.mode {
             Mode::Normal if at_limit.is_some() => (
                 tr!(
@@ -4293,10 +4292,20 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 theme.warn,
             ),
             Mode::Normal if nudging => (tr!("請先按 {keys} 才能輸入文字", keys = keys), theme.warn),
+            Mode::Normal if is_cold => (
+                tr!(
+                    "快取已冷，建議新開 session 或 handoff (按 {keys} 輸入)",
+                    keys = keys
+                ),
+                theme.warn,
+            ),
             Mode::Normal => (
                 tr!("按 {keys} 開始輸入，? 看說明", keys = keys),
                 theme.muted,
             ),
+            _ if is_cold && app.mode == Mode::Prompt => {
+                (tr!("快取已冷，建議新開 session 或 handoff"), theme.warn)
+            }
             _ => (hint, theme.muted),
         };
         visible = vec![Line::styled(placeholder, Style::default().fg(color))];

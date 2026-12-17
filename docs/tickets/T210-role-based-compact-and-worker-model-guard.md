@@ -18,8 +18,7 @@ Priority: P2 / Scope: daemon, tui / Depends on: -
 ## Analysis / decisions
 
 - **Per-role compact cap**: Allow `[roles.<role>]` to specify `auto_compact_max_tokens` (falling back to `[auto_compact].max_tokens` when unset). Recommended defaults / user guidance: lower cap for `coordinator` (e.g. 120K–150K), higher cap for `worker` (e.g. 200K–250K).
-- **Worker model guardrail**: Support an optional `[roles.worker]` `allowed_models` (or `blocked_models`) list enforced in `ertangle_spawn`. When a coordinator requests a disallowed model for a worker, either reject with a clear error listing allowed models or downgrade to the configured default worker model with an explicit `note` in the spawn reply.
-- **Not confirmed**: Whether disallowed worker models should hard-reject the spawn or auto-downgrade with a warning note (prefer configurable or hard-reject when explicitly configured, so silent surprises are avoided).
+- **Worker model guardrail**: Support an optional `[roles.worker]` `allowed_models` (or `blocked_models`) list enforced in `ertangle_spawn`. Reuses `[agent_spawn].confirm`: default `"costly"` prompts the user for confirmation, while `"never"` hard-rejects disallowed models with a clear error.
 
 ## Implementation
 

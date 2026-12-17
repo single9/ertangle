@@ -326,7 +326,7 @@ msgid "分享重要產出物 (檔案、PR 連結、測試報告等)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
-msgid "分組方式：agent、role 或 session"
+msgid "分組方式：agent、role、model 或 session"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -1185,7 +1185,7 @@ msgstr ""
 msgid "沒有安裝 skill (target {target})"
 msgstr ""
 
-#: src/cmd/stats.rs src/cmd/stats.rs
+#: src/cmd/stats.rs src/cmd/stats.rs src/cmd/stats.rs
 msgid "無效的時間區間格式：{raw} (範例：24h、7d、30d)"
 msgstr ""
 
@@ -5206,7 +5206,15 @@ msgid "請先按 {keys} 才能輸入文字"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
+msgid "快取已冷，建議新開 session 或 handoff (按 {keys} 輸入)"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
 msgid "按 {keys} 開始輸入，? 看說明"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid "快取已冷，建議新開 session 或 handoff"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs

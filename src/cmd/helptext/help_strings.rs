@@ -28,7 +28,7 @@ pub(super) const HELP_STRINGS: &[&str] = &[
     ertangle_core::tr_noop!("僅乾跑：不改動 repo，回報會 commit 的檔案與是否可快轉"),
     ertangle_core::tr_noop!("允許在未走 SSH 轉發下綁定非 loopback 位址 (危險：傳輸為明文，僅供專用私有網路)"),
     ertangle_core::tr_noop!("分享重要產出物 (檔案、PR 連結、測試報告等)"),
-    ertangle_core::tr_noop!("分組方式：agent、role 或 session"),
+    ertangle_core::tr_noop!("分組方式：agent、role、model 或 session"),
     ertangle_core::tr_noop!("列出原始碼檔案或目錄的符號骨架與起訖行號 (Rust / TS / JS / Vue / C# / Python / Godot)"),
     ertangle_core::tr_noop!("列出已配對的 Web 裝置"),
     ertangle_core::tr_noop!("列出已配對的主機"),

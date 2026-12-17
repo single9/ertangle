@@ -58,7 +58,7 @@ paired_at = 1767225600
 
 [limits]
 session_usd = 5.0                 # 單一 Session 的最大 USD 預算
-session_tokens = 30000000         # 不回報 USD 的 Agent 的 token 上限 (輸入 + 輸出)；0 表示停用
+session_tokens = 30000000         # 不回報 USD 的 Agent 的快取加權有效 token 上限 (uncached + cache_write + cache_read/10 + output)；0 表示停用
 tree_usd = 15.0                   # 父子 Session 樹狀結構的最大 USD 預算
 warn_percent = 80                 # 警告門檻百分比
 max_children = 5                  # 每個父 Session 的最大並行子 Session 數量
@@ -131,7 +131,7 @@ auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，
 > [!TIP]
 > 若 `<repo>/.ertangle/instructions.md` 存在 (上限 8 KB)，其內容會在初始化時附加至 Agent 的系統提示詞中。
 >
-> **Session token 上限**：回報不出 USD 成本的 Agent (例如 antigravity) 改以 token 用量 (輸入 + 輸出) 計算單一 Session 上限，優先順序為 `[roles.<role>] session_tokens` > `[limits] session_tokens` > 內建預設值。Worker 的內建預設值為 30,000,000 tokens，其他角色預設不限制；設為 `0` 表示停用。專案設定只能調低此上限，不能調高或停用。
+> **Session token 上限**：回報不出 USD 成本的 Agent (例如 antigravity) 改以快取加權有效 token (`uncached + cache_write + cache_read / 10 + output`) 計算單一 Session 上限，優先順序為 `[roles.<role>] session_tokens` > `[limits] session_tokens` > 內建預設值。Worker 的內建預設值為 30,000,000 tokens，其他角色預設不限制；設為 `0` 表示停用。專案設定只能調低此上限，不能調高或停用。
 >
 > **達到上限時**：用量達 `warn_percent` 時，會先請執行中的 Worker commit 目前的工作。達到上限後 ertangle 會停止該回合，Session 以 `⊘` 顯示，其任務轉為 `blocked`，並把用量與未提交的檔案數通知建立任務的 Coordinator。在 TUI 選取該 Session 按 `Enter`，或執行 `ertangle budget` 調高上限後，被中斷的回合會自動接續。這些上限也可以在 TUI 的 `Space ,` → 第 3 分頁 →「用量上限」調整。
 >
