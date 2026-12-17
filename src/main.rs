@@ -14,8 +14,8 @@ use std::path::PathBuf;
 
 mod cmd;
 use cmd::{
-    bus::*, check::*, completions::*, cost::*, daemon::*, dev::*, export::*, hosts::*, outline::*,
-    session::*, skill::*, stats::*, task::*, web::*, worktree::*,
+    bus::*, check::*, clean::*, completions::*, cost::*, daemon::*, dev::*, export::*, hosts::*,
+    outline::*, session::*, skill::*, stats::*, task::*, web::*, worktree::*,
 };
 
 #[derive(Parser)]
@@ -451,6 +451,15 @@ enum Cmd {
         /// Only sessions of this project root (default: all projects)
         #[arg(long)]
         project: Option<String>,
+    },
+    /// 清理目前專案共用的 cargo target 目錄 (.ertangle/target)
+    Clean {
+        /// 專案目錄 (預設為目前目錄)
+        #[arg(long)]
+        project: Option<std::path::PathBuf>,
+        /// 不詢問確認直接刪除
+        #[arg(long)]
+        yes: bool,
     },
     /// 清理已結束或指定的 worktree (M3)
     Gc {
@@ -943,6 +952,7 @@ fn main() -> Result<()> {
         } => cmd_pr(session, title, body),
         Cmd::Gc { session, force } => cmd_gc(session, force),
         Cmd::Prune { project } => cmd_prune(project),
+        Cmd::Clean { project, yes } => cmd_clean(project, yes),
         Cmd::Cost { json, by_project } => cmd_cost(json, by_project),
         Cmd::Stats {
             since,
@@ -1089,6 +1099,12 @@ mod keep_awake_cli_tests {
         assert!(matches!(
             prune.cmd,
             Some(Cmd::Prune { project: Some(ref p) }) if p == "/tmp/c"
+        ));
+        let clean =
+            Cli::try_parse_from(["ertangle", "clean", "--project", "/tmp/d", "--yes"]).unwrap();
+        assert!(matches!(
+            clean.cmd,
+            Some(Cmd::Clean { project: Some(ref p), yes: true }) if p == std::path::Path::new("/tmp/d")
         ));
     }
 

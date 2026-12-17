@@ -66,6 +66,7 @@ ertangle sleep <session> ; ertangle wake <session>  # Suspend / wake agent proce
 ertangle cancel <session> ; ertangle kill <session> # Interrupt turn / kill process
 ertangle rm <session> [--force]                    # Remove exited session record
 ertangle prune [--project <path>]                  # Archive merged & ended workers and clean worktrees
+ertangle clean [--project <path>] [--yes]          # Remove the shared cargo target (.ertangle/target)
 
 # Multi-Agent Playbooks & Collaboration Reports
 ertangle playbook <name> "<goal>"                  # Launch a whole team from a built-in or custom playbook

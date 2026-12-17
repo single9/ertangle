@@ -66,6 +66,7 @@ ertangle sleep <session> ; ertangle wake <session>  # 暫停 / 喚醒 Agent 處�
 ertangle cancel <session> ; ertangle kill <session> # 中斷目前回合 / 終止處理程序
 ertangle rm <session> [--force]                    # 移除已結束的 Session 紀錄
 ertangle prune [--project <path>]                  # 封存已合併且結束的 Worker 並清理 Worktree
+ertangle clean [--project <path>] [--yes]          # 清理共用的 cargo target 目錄 (.ertangle/target)
 
 # 多 Agent 劇本 (Playbook) 與協作報告
 ertangle playbook <name> "<goal>"                  # 透過內建或自訂劇本啟動整個團隊

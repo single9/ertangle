@@ -78,13 +78,78 @@ msgstr "waiting for another ertangle check on {dir} (pid {pid})…"
 msgid "無法寫入 {path}"
 msgstr "cannot write {path}"
 
+#: src/cmd/clean.rs src/cmd/cost.rs src/cmd/export.rs src/cmd/session.rs
+#: src/cmd/task.rs
+msgid "未取得快照"
+msgstr "Failed to get snapshot"
+
+#: src/cmd/clean.rs
+msgid "拒絕清理：.ertangle 是符號連結 ({path})"
+msgstr "Refused to clean: .ertangle is a symlink ({path})"
+
+#: src/cmd/clean.rs
+msgid "無法讀取 {path}"
+msgstr "Failed to read {path}"
+
+#: src/cmd/clean.rs
+msgid "拒絕清理：{path} 是符號連結"
+msgstr "Refused to clean: {path} is a symlink"
+
+#: src/cmd/clean.rs
+msgid "拒絕清理：{path} 不是目錄"
+msgstr "Refused to clean: {path} is not a directory"
+
+#: src/cmd/clean.rs
+msgid "無法取得 session 清單，拒絕清理"
+msgstr "Failed to read session list; refusing to clean"
+
+#: src/cmd/clean.rs
+msgid "尚有 worktree session 執行中，無法清理：{sessions}"
+msgstr "Refused to clean while live worktree sessions are running: {sessions}"
+
+#: src/cmd/clean.rs
+msgid "無法讀取目錄 {path}"
+msgstr "Failed to read directory {path}"
+
+#: src/cmd/clean.rs
+msgid "無法讀取目錄項目 {path}"
+msgstr "Failed to read directory entry in {path}"
+
+#: src/cmd/clean.rs
+msgid "無法刪除 {path}"
+msgstr "Failed to delete {path}"
+
+#: src/cmd/clean.rs
+msgid "無法刪除目錄 {path}"
+msgstr "Failed to remove directory {path}"
+
+#: src/cmd/clean.rs
+msgid "沒有可清理的共用 cargo target"
+msgstr "Nothing to clean (no shared cargo target)"
+
+#: src/cmd/clean.rs
+msgid "共用 cargo target：{path} ({size})"
+msgstr "Shared cargo target: {path} ({size})"
+
+#: src/cmd/clean.rs
+msgid "非互動模式請加上 --yes 以確認刪除"
+msgstr "Not a terminal; pass --yes to confirm deletion"
+
+#: src/cmd/clean.rs
+msgid "確定要刪除嗎？[y/N]"
+msgstr "Delete this directory? [y/N]"
+
+#: src/cmd/clean.rs
+msgid "已取消"
+msgstr "Cancelled"
+
+#: src/cmd/clean.rs
+msgid "已刪除 {path}，釋放 {size}"
+msgstr "Deleted {path}, freed {size}"
+
 #: src/cmd/completions.rs
 msgid "未知的 agent：{kind} (opencode/claude/codex/antigravity/copilot，可加 `:model`)\n"
 msgstr "Unknown agent: {kind} (opencode/claude/codex/antigravity/copilot, optional `:model`)\n"
-
-#: src/cmd/cost.rs src/cmd/export.rs src/cmd/session.rs src/cmd/task.rs
-msgid "未取得快照"
-msgstr "Failed to get snapshot"
 
 #: src/cmd/cost.rs
 msgid "(尚無額度資料：agent 執行過一個回合後才會回報)"
@@ -266,6 +331,10 @@ msgstr "ertangle — a terminal-native multi-agent development environment"
 #: src/cmd/helptext/help_strings.rs
 msgid "stdio MCP server 模式 (供 agent 子處理程序設定為 MCP 工具)"
 msgstr "Run as a stdio MCP server (for agent child processes to use as an MCP tool)"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "不詢問確認直接刪除"
+msgstr "Delete without asking for confirmation"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "不阻止系統休眠 (覆寫設定檔 [power] keep_awake)"
@@ -513,6 +582,10 @@ msgid "將指定 session 的 worktree 合併回主分支 (M3)"
 msgstr "Merge the given session's worktree back into the main branch (M3)"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "專案目錄 (預設為目前目錄)"
+msgstr "Project directory (default: current directory)"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "對指定 session 的程式碼留下審查註解並送回該 agent (M3)"
 msgstr "Leave a review comment on the given session's code and send it back to that agent (M3)"
 
@@ -727,6 +800,10 @@ msgstr "Cost limit for this session (USD, e.g. 2.50)"
 #: src/cmd/helptext/help_strings.rs
 msgid "清理已結束或指定的 worktree (M3)"
 msgstr "Clean up finished or specified worktrees (M3)"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "清理目前專案共用的 cargo target 目錄 (.ertangle/target)"
+msgstr "Clean the shared cargo target directory (.ertangle/target) of the current project"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "清空待送佇列"

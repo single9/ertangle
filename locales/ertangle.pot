@@ -84,13 +84,77 @@ msgstr ""
 msgid "無法寫入 {path}"
 msgstr ""
 
+#: src/cmd/clean.rs src/cmd/cost.rs src/cmd/cost.rs src/cmd/export.rs src/cmd/export.rs src/cmd/export.rs src/cmd/session.rs src/cmd/session.rs src/cmd/session.rs src/cmd/session.rs src/cmd/session.rs src/cmd/task.rs
+msgid "未取得快照"
+msgstr ""
+
+#: src/cmd/clean.rs
+msgid "拒絕清理：.ertangle 是符號連結 ({path})"
+msgstr ""
+
+#: src/cmd/clean.rs src/cmd/clean.rs src/cmd/clean.rs src/cmd/clean.rs src/cmd/clean.rs
+msgid "無法讀取 {path}"
+msgstr ""
+
+#: src/cmd/clean.rs src/cmd/clean.rs
+msgid "拒絕清理：{path} 是符號連結"
+msgstr ""
+
+#: src/cmd/clean.rs src/cmd/clean.rs
+msgid "拒絕清理：{path} 不是目錄"
+msgstr ""
+
+#: src/cmd/clean.rs
+msgid "無法取得 session 清單，拒絕清理"
+msgstr ""
+
+#: src/cmd/clean.rs
+msgid "尚有 worktree session 執行中，無法清理：{sessions}"
+msgstr ""
+
+#: src/cmd/clean.rs src/cmd/clean.rs
+msgid "無法讀取目錄 {path}"
+msgstr ""
+
+#: src/cmd/clean.rs src/cmd/clean.rs
+msgid "無法讀取目錄項目 {path}"
+msgstr ""
+
+#: src/cmd/clean.rs
+msgid "無法刪除 {path}"
+msgstr ""
+
+#: src/cmd/clean.rs
+msgid "無法刪除目錄 {path}"
+msgstr ""
+
+#: src/cmd/clean.rs src/cmd/clean.rs
+msgid "沒有可清理的共用 cargo target"
+msgstr ""
+
+#: src/cmd/clean.rs
+msgid "共用 cargo target：{path} ({size})"
+msgstr ""
+
+#: src/cmd/clean.rs
+msgid "非互動模式請加上 --yes 以確認刪除"
+msgstr ""
+
+#: src/cmd/clean.rs
+msgid "確定要刪除嗎？[y/N]"
+msgstr ""
+
+#: src/cmd/clean.rs
+msgid "已取消"
+msgstr ""
+
+#: src/cmd/clean.rs
+msgid "已刪除 {path}，釋放 {size}"
+msgstr ""
+
 #: src/cmd/completions.rs
 msgid "未知的 agent：{kind} (opencode/claude/codex/antigravity/copilot，可加 `:model`)\n"
 ""
-msgstr ""
-
-#: src/cmd/cost.rs src/cmd/cost.rs src/cmd/export.rs src/cmd/export.rs src/cmd/export.rs src/cmd/session.rs src/cmd/session.rs src/cmd/session.rs src/cmd/session.rs src/cmd/session.rs src/cmd/task.rs
-msgid "未取得快照"
 msgstr ""
 
 #: src/cmd/cost.rs
@@ -271,6 +335,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "stdio MCP server 模式 (供 agent 子處理程序設定為 MCP 工具)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "不詢問確認直接刪除"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -518,6 +586,10 @@ msgid "將指定 session 的 worktree 合併回主分支 (M3)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "專案目錄 (預設為目前目錄)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "對指定 session 的程式碼留下審查註解並送回該 agent (M3)"
 msgstr ""
 
@@ -731,6 +803,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "清理已結束或指定的 worktree (M3)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "清理目前專案共用的 cargo target 目錄 (.ertangle/target)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
