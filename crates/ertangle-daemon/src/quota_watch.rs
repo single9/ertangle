@@ -240,9 +240,9 @@ impl Shared {
             .unwrap_or(crate::config::DEFAULT_BUDGET_WARN_PERCENT);
 
         // 1) Per-session limit: if no USD figure (usd == 0 with tokens present), check the
-        //    token limit (built-in default for workers); otherwise check USD.
-        let total_tokens = s.total_tokens();
-        let counts_tokens = s.cost.usd == 0.0 && total_tokens > 0;
+        //    effective token limit (built-in default for workers); otherwise check USD.
+        let effective_tokens = s.effective_tokens();
+        let counts_tokens = s.cost.usd == 0.0 && effective_tokens > 0;
         let token_limit = counts_tokens
             .then(|| self.effective_token_limit(&s, &cfg))
             .flatten();
@@ -251,7 +251,7 @@ impl Shared {
             .or_else(|| cfg.resolve_budget_usd(&s.role, None))
             .filter(|&l| l > 0.0);
         let usage = match (token_limit, usd_limit) {
-            (Some(limit), _) => Some((LimitKind::Tokens, total_tokens as f64, limit as f64)),
+            (Some(limit), _) => Some((LimitKind::Tokens, effective_tokens as f64, limit as f64)),
             (None, Some(limit)) => Some((LimitKind::Usd, s.cost.usd, limit)),
             (None, None) => None,
         };

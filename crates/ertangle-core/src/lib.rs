@@ -311,6 +311,23 @@ impl Cost {
     pub fn is_cache_hit_low(&self) -> bool {
         self.input_tokens >= 50_000 && self.cache_hit_percent().is_some_and(|p| p < 70)
     }
+
+    /// Computes cache-weighted effective tokens for `session_tokens` budget checks:
+    /// `uncached_input + cache_write_tokens + (cache_read_tokens / 10) + output_tokens`,
+    /// where `uncached_input = input_tokens.saturating_sub(cache_read_tokens.saturating_add(cache_write_tokens))`.
+    ///
+    /// When `cache_read_tokens == 0 && cache_write_tokens == 0`, this equals
+    /// `input_tokens.saturating_add(output_tokens)`.
+    pub fn effective_tokens(&self) -> u64 {
+        let cached = self
+            .cache_read_tokens
+            .saturating_add(self.cache_write_tokens);
+        let uncached_input = self.input_tokens.saturating_sub(cached);
+        uncached_input
+            .saturating_add(self.cache_write_tokens)
+            .saturating_add(self.cache_read_tokens / 10)
+            .saturating_add(self.output_tokens)
+    }
 }
 
 /// Current context usage of a session (tokens used by conversation and the model context window).
@@ -559,17 +576,22 @@ impl Session {
             .map(|limit| format!("${:.2}/{}", self.cost.usd, format_usd_limit(limit)))
     }
 
-    /// Input plus output tokens, the figure token limits apply to.
+    /// Raw input plus output tokens.
     pub fn total_tokens(&self) -> u64 {
         self.cost
             .input_tokens
             .saturating_add(self.cost.output_tokens)
     }
 
+    /// Cache-weighted effective tokens, the figure `session_tokens` budget limits apply to.
+    pub fn effective_tokens(&self) -> u64 {
+        self.cost.effective_tokens()
+    }
+
     /// Tokens used and the token limit, when one applies (the agent reports no USD cost).
     pub fn token_usage(&self) -> Option<(u64, u64)> {
         let limit = self.token_limit.filter(|&l| l > 0)?;
-        (self.cost.usd == 0.0).then(|| (self.total_tokens(), limit))
+        (self.cost.usd == 0.0).then(|| (self.effective_tokens(), limit))
     }
 
     /// Usage against the limit that applies to this session, with the percentage used.
@@ -2380,7 +2402,7 @@ impl State {
                     s.token_limit = Some(*tokens);
                     s.token_limit_manual = *manual;
                     // A configured limit raised past the usage lets the session go on as well.
-                    let lifted = *tokens == 0 || s.total_tokens() < *tokens;
+                    let lifted = *tokens == 0 || s.effective_tokens() < *tokens;
                     let stopped_by_tokens =
                         s.limit_hit.is_some_and(|h| h.kind == LimitKind::Tokens);
                     if *manual || (lifted && stopped_by_tokens) {
@@ -3687,6 +3709,60 @@ pub(crate) mod tests {
             ..Cost::default()
         }
         .is_cache_hit_low());
+    }
+
+    #[test]
+    fn cost_effective_tokens_weights_cache_reads_and_avoids_overflow() {
+        // Zero cache: equals input + output.
+        assert_eq!(
+            Cost {
+                input_tokens: 100_000,
+                output_tokens: 25_000,
+                ..Cost::default()
+            }
+            .effective_tokens(),
+            125_000
+        );
+
+        // 95% cache hit: 20M input with 19M cache_read, 1M output -> 1M uncached + 1.9M + 1M = 3.9M.
+        assert_eq!(
+            Cost {
+                input_tokens: 20_000_000,
+                output_tokens: 1_000_000,
+                cache_read_tokens: 19_000_000,
+                cache_write_tokens: 0,
+                ..Cost::default()
+            }
+            .effective_tokens(),
+            3_900_000
+        );
+
+        // Cache write + read: 100k input (70k read, 20k write, 10k uncached), 5k output
+        // -> 10k + 20k + 7k + 5k = 42k.
+        assert_eq!(
+            Cost {
+                input_tokens: 100_000,
+                output_tokens: 5_000,
+                cache_read_tokens: 70_000,
+                cache_write_tokens: 20_000,
+                ..Cost::default()
+            }
+            .effective_tokens(),
+            42_000
+        );
+
+        // Overflow safety with u64::MAX.
+        assert_eq!(
+            Cost {
+                input_tokens: u64::MAX,
+                output_tokens: u64::MAX,
+                cache_read_tokens: u64::MAX,
+                cache_write_tokens: u64::MAX,
+                ..Cost::default()
+            }
+            .effective_tokens(),
+            u64::MAX
+        );
     }
 
     #[test]

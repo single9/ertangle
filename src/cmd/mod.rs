@@ -13,6 +13,7 @@ pub(crate) mod hosts;
 pub(crate) mod outline;
 pub(crate) mod session;
 pub(crate) mod skill;
+pub(crate) mod stats;
 pub(crate) mod task;
 pub(crate) mod web;
 pub(crate) mod worktree;

@@ -2070,7 +2070,7 @@ pub(crate) fn handle_token_limit(
         let _ = reply.send(Frame::error(crate::limits::limit_help(&s)));
         return;
     }
-    let used = s.total_tokens();
+    let used = s.effective_tokens();
     if tokens > 0 && tokens <= used {
         let _ = reply.send(Frame::error(tr!(
             "新的上限 ({limit}) 必須高於目前用量 ({used})",

@@ -320,6 +320,10 @@ msgid "分享重要產出物 (檔案、PR 連結、測試報告等)"
 msgstr "Share an important artifact (a file, PR link, test report, etc.)"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "分組方式：agent、role 或 session"
+msgstr "Grouping mode: agent, role, or session"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "列出原始碼檔案或目錄的符號骨架與起訖行號 (Rust / TS / JS / Vue / C# / Python / Godot)"
 msgstr "List symbol outlines and line ranges for source files or directories (Rust / TS / JS / Vue / C# / Python / Godot)"
 
@@ -402,6 +406,10 @@ msgstr "Wait only for messages from a specific sender"
 #: src/cmd/helptext/help_strings.rs
 msgid "只等待特定頻道的訊息"
 msgstr "Wait only for messages from a specific channel"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "只統計最近這段時間內的活動 (例如 24h、7d、30d)"
+msgstr "Only include activity within the recent duration (e.g. 24h, 7d, 30d)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "只重播序號大於此值的事件"
@@ -552,6 +560,10 @@ msgstr "Force kill (SIGKILL)"
 msgid "強制結束 agent 子處理程序"
 msgstr "Forcibly end the agent child process"
 
+#: src/cmd/helptext/help_strings.rs
+msgid "從事件紀錄檔統計 token、快取命中率與 USD 使用量摘要"
+msgstr "Summarize token, cache hit rate, and USD usage from the event log"
+
 #: src/cmd/helptext/help_strings.rs src/main.rs
 msgid "從家目錄移除"
 msgstr "Remove from the home directory"
@@ -663,6 +675,10 @@ msgstr "Human-readable label (e.g. worker/backend; generated automatically if om
 #: src/cmd/helptext/help_strings.rs
 msgid "更新任務狀態或指派對象"
 msgstr "Update a task's status or assignee"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "最多顯示幾筆資料 (依 --by session 時預設為 20)"
+msgstr "Maximum number of rows to display (defaults to 20 with --by session)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "最多顯示幾行 diff (0 代表不限制)"
@@ -1167,6 +1183,30 @@ msgstr "Removed skill (target {target}): {path}"
 #: src/cmd/skill.rs
 msgid "沒有安裝 skill (target {target})"
 msgstr "No skill installed (target {target})"
+
+#: src/cmd/stats.rs
+msgid "無效的時間區間格式：{raw} (範例：24h、7d、30d)"
+msgstr "Invalid duration format: {raw} (examples: 24h, 7d, 30d)"
+
+#: src/cmd/stats.rs
+msgid "時間區間必須大於 0：{raw}"
+msgstr "Duration must be greater than 0: {raw}"
+
+#: src/cmd/stats.rs
+msgid "不支援的時間單位 `{unit}` (支援 s/m/h/d/w)"
+msgstr "Unsupported duration unit `{unit}` (supported: s/m/h/d/w)"
+
+#: src/cmd/stats.rs
+msgid "時間區間數值過大：{raw}"
+msgstr "Duration value is too large: {raw}"
+
+#: src/cmd/stats.rs
+msgid "無法開啟事件紀錄檔：{path}"
+msgstr "Failed to open event log: {path}"
+
+#: src/cmd/stats.rs
+msgid "找不到符合條件的使用量紀錄"
+msgstr "No matching usage records found"
 
 #: src/cmd/task.rs
 msgid "(沒有任務)"

@@ -326,6 +326,10 @@ msgid "分享重要產出物 (檔案、PR 連結、測試報告等)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "分組方式：agent、role 或 session"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "列出原始碼檔案或目錄的符號骨架與起訖行號 (Rust / TS / JS / Vue / C# / Python / Godot)"
 msgstr ""
 
@@ -407,6 +411,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "只等待特定頻道的訊息"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "只統計最近這段時間內的活動 (例如 24h、7d、30d)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -557,6 +565,10 @@ msgstr ""
 msgid "強制結束 agent 子處理程序"
 msgstr ""
 
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "從事件紀錄檔統計 token、快取命中率與 USD 使用量摘要"
+msgstr ""
+
 #: src/cmd/helptext/help_strings.rs src/main.rs src/cmd/helptext/help_strings.rs
 msgid "從家目錄移除"
 msgstr ""
@@ -667,6 +679,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "更新任務狀態或指派對象"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "最多顯示幾筆資料 (依 --by session 時預設為 20)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -1167,6 +1183,30 @@ msgstr ""
 
 #: src/cmd/skill.rs
 msgid "沒有安裝 skill (target {target})"
+msgstr ""
+
+#: src/cmd/stats.rs src/cmd/stats.rs
+msgid "無效的時間區間格式：{raw} (範例：24h、7d、30d)"
+msgstr ""
+
+#: src/cmd/stats.rs
+msgid "時間區間必須大於 0：{raw}"
+msgstr ""
+
+#: src/cmd/stats.rs
+msgid "不支援的時間單位 `{unit}` (支援 s/m/h/d/w)"
+msgstr ""
+
+#: src/cmd/stats.rs
+msgid "時間區間數值過大：{raw}"
+msgstr ""
+
+#: src/cmd/stats.rs
+msgid "無法開啟事件紀錄檔：{path}"
+msgstr ""
+
+#: src/cmd/stats.rs
+msgid "找不到符合條件的使用量紀錄"
 msgstr ""
 
 #: src/cmd/task.rs

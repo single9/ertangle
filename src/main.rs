@@ -15,7 +15,7 @@ use std::path::PathBuf;
 mod cmd;
 use cmd::{
     bus::*, check::*, completions::*, cost::*, daemon::*, dev::*, export::*, hosts::*, outline::*,
-    session::*, skill::*, task::*, web::*, worktree::*,
+    session::*, skill::*, stats::*, task::*, web::*, worktree::*,
 };
 
 #[derive(Parser)]
@@ -471,6 +471,23 @@ enum Cmd {
         #[arg(long)]
         by_project: bool,
     },
+    /// 從事件紀錄檔統計 token、快取命中率與 USD 使用量摘要
+    Stats {
+        /// 只統計最近這段時間內的活動 (例如 24h、7d、30d)
+        #[arg(long)]
+        since: Option<String>,
+        /// 分組方式：agent、role 或 session
+        #[arg(long, value_enum, default_value_t = StatsGroupBy::Agent)]
+        by: StatsGroupBy,
+        /// 最多顯示幾筆資料 (依 --by session 時預設為 20)
+        #[arg(long)]
+        limit: Option<usize>,
+        #[arg(long)]
+        json: bool,
+        /// 指定 events.jsonl 路徑 (預設為 ertangle 自己的 log)
+        #[arg(long)]
+        log: Option<PathBuf>,
+    },
     /// 設定或調高指定 session 的用量上限 (美元，或以 --tokens 指定 token 數)
     Budget {
         session: String,
@@ -920,6 +937,13 @@ fn main() -> Result<()> {
         Cmd::Gc { session, force } => cmd_gc(session, force),
         Cmd::Prune { project } => cmd_prune(project),
         Cmd::Cost { json, by_project } => cmd_cost(json, by_project),
+        Cmd::Stats {
+            since,
+            by,
+            limit,
+            json,
+            log,
+        } => cmd_stats(since, by, limit, json, log),
         Cmd::Budget {
             session,
             amount,

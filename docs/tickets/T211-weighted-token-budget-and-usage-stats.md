@@ -1,6 +1,6 @@
 # T211: Cache-aware token budget (`session_tokens`) and `ertangle stats` usage summary
 
-Status: needs-triage
+Status: done
 
 Priority: P3 / Scope: daemon, cli, tui / Depends on: T208
 

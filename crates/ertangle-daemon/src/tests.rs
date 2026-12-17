@@ -3664,6 +3664,57 @@ fn worker_without_usd_warns_near_default_session_tokens() {
     assert!(s.status_note.as_deref().is_some_and(|n| n.contains("83%")));
 }
 
+#[test]
+fn worker_cache_hit_uses_effective_tokens_for_session_tokens_limit() {
+    let run = |cost: Cost| -> (Arc<Shared>, MockCtl) {
+        let shared = test_shared();
+        let cwd = temp_cwd();
+        std::fs::create_dir_all(cwd.join(".ertangle")).unwrap();
+        std::fs::write(
+            cwd.join(".ertangle/config.toml"),
+            "[roles.worker]\nsession_tokens = 12000000\n",
+        )
+        .unwrap();
+        let ctl = MockCtl::default();
+        add_session(&shared, "s1", "s1", SessionStatus::Busy, ctl.as_ctl(), &cwd);
+        let s1 = {
+            let mut inner = lock(&shared.inner);
+            let s = inner.state.sessions.get_mut("s1").unwrap();
+            s.role = Role::Worker;
+            s.clone()
+        };
+        shared.emit(Event::SessionStarted { session: s1 });
+        Shared::ingest(
+            &shared,
+            &"s1".into(),
+            ertangle_adapter::AgentEvent::Cost(cost),
+        );
+        (shared, ctl)
+    };
+
+    // High cache hit: 20M input with 19M cache_read, 0 output -> 2.9M effective < 12M limit.
+    let (shared, ctl) = run(Cost {
+        usd: 0.0,
+        input_tokens: 20_000_000,
+        output_tokens: 0,
+        cache_read_tokens: 19_000_000,
+        cache_write_tokens: 0,
+    });
+    assert_eq!(ctl.cancel_count(), 0);
+    assert!(!lock(&shared.inner).state.sessions["s1"].over_budget);
+
+    // Uncached: 12.1M input, 0 cache_read -> 12.1M effective >= 12M limit -> over_budget.
+    let (shared, ctl) = run(Cost {
+        usd: 0.0,
+        input_tokens: 12_100_000,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+    });
+    assert_eq!(ctl.cancel_count(), 1);
+    assert!(lock(&shared.inner).state.sessions["s1"].over_budget);
+}
+
 /// A worker in a git worktree with a running task, its coordinator, and no USD reporting.
 fn worker_with_task(transport: &str) -> (Arc<Shared>, MockCtl, MockCtl) {
     let shared = test_shared();
