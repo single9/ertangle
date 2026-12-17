@@ -4220,7 +4220,7 @@ done
     fs::write(
         dir.join(".ertangle/config.toml"),
         format!(
-            "[collab]\ninstructions = true\n[agents.opencode]\nbin = {:?}\n",
+            "[collab]\ninstructions = true\n[agents.antigravity]\nbin = {:?}\n",
             script.to_string_lossy()
         ),
     )
@@ -4230,7 +4230,7 @@ done
     shared.handle(
         &tx,
         Request::Spawn(ertangle_protocol::SpawnRequest {
-            kind: Some(AgentKind::OpenCode),
+            kind: Some(AgentKind::Antigravity),
             cwd: Some(dir.to_string_lossy().to_string()),
             label: Some("worker/acp-t20".into()),
             role: Some(Role::Worker),

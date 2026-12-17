@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use ertangle_core::Role;
+
 /// Full embedded `SKILL.md` content.
 pub const SKILL_MD: &str = include_str!("skills/ertangle-ade/SKILL.md");
 pub const SKILL_NAME: &str = "ertangle-ade";
@@ -13,6 +15,35 @@ pub fn skill_body() -> &'static str {
         Some((_, body)) => body.trim(),
         None => SKILL_MD.trim(),
     }
+}
+
+const COORDINATOR_SECTION: &str = "## Coordinator workflow";
+const WORKER_SECTION: &str = "## Worker workflow";
+
+/// [`skill_body`] without the workflow the session has no use for.
+///
+/// A coordinator that was itself spawned by another session also works on assigned tasks, so it keeps both.
+pub fn skill_body_for(role: &Role, has_parent: bool) -> String {
+    match (role, has_parent) {
+        (Role::Coordinator, true) => skill_body().to_string(),
+        (Role::Coordinator, false) => without_section(skill_body(), WORKER_SECTION),
+        _ => without_section(skill_body(), COORDINATOR_SECTION),
+    }
+}
+
+/// Removes the section starting at the `heading` line, up to the next `## ` heading.
+fn without_section(body: &str, heading: &str) -> String {
+    let mut skipping = false;
+    let kept: Vec<&str> = body
+        .lines()
+        .filter(|line| {
+            if line.starts_with("## ") {
+                skipping = *line == heading;
+            }
+            !skipping
+        })
+        .collect();
+    kept.join("\n").trim_end().to_string()
 }
 
 /// All supported install targets, in deterministic display order.
@@ -223,6 +254,24 @@ mod tests {
         assert!(SKILL_MD.starts_with("---\nname: ertangle-ade\n"));
         assert!(SKILL_MD.lines().count() < 120);
         assert!(skill_body().starts_with("# ertangle ADE"));
+    }
+
+    #[test]
+    fn skill_body_for_keeps_only_the_workflow_of_the_role() {
+        let sections = |role, has_parent| {
+            let body = skill_body_for(&role, has_parent);
+            assert!(body.contains("## Message protocol"), "{body}");
+            assert!(body.contains("## Token and quota economy"), "{body}");
+            (
+                body.contains(COORDINATOR_SECTION),
+                body.contains(WORKER_SECTION),
+            )
+        };
+        assert_eq!(sections(Role::Coordinator, false), (true, false));
+        assert_eq!(sections(Role::Coordinator, true), (true, true));
+        assert_eq!(sections(Role::Worker, true), (false, true));
+        assert_eq!(sections(Role::Worker, false), (false, true));
+        assert_eq!(sections(Role::Reviewer, true), (false, true));
     }
 
     #[test]

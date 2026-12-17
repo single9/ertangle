@@ -23,13 +23,15 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Starts the stdio MCP server.
 pub fn run(session_override: Option<String>) -> Result<()> {
-    run_with_socket(session_override, None)
+    run_with_socket(session_override, None, true)
 }
 
-/// Starts the stdio MCP server (with a custom socket path).
+/// Starts the stdio MCP server (with a custom socket path). `with_instructions` is false when the
+/// adapter already gave the agent its collaboration instructions, so they are not sent twice.
 pub fn run_with_socket(
     session_override: Option<String>,
     socket_override: Option<std::path::PathBuf>,
+    with_instructions: bool,
 ) -> Result<()> {
     if let Some(sock) = socket_override {
         std::env::set_var("ERTANGLE_SOCKET", sock);
@@ -55,7 +57,7 @@ pub fn run_with_socket(
         let Ok(msg) = serde_json::from_str::<Value>(trimmed) else {
             continue;
         };
-        if let Some(resp) = handle_rpc(&session, &msg) {
+        if let Some(resp) = handle_rpc_with(&session, &msg, with_instructions) {
             let mut out = serde_json::to_string(&resp)?;
             out.push('\n');
             stdout.write_all(out.as_bytes())?;
@@ -67,6 +69,11 @@ pub fn run_with_socket(
 
 /// Handles a single JSON-RPC message; returns `None` for notifications (no `id`).
 pub fn handle_rpc(session: &str, msg: &Value) -> Option<Value> {
+    handle_rpc_with(session, msg, true)
+}
+
+/// Like [`handle_rpc`]; `with_instructions` controls whether `initialize` carries the collaboration instructions.
+fn handle_rpc_with(session: &str, msg: &Value, with_instructions: bool) -> Option<Value> {
     let id = msg.get("id").cloned();
     let method = msg["method"].as_str().unwrap_or("");
     let params = &msg["params"];
@@ -79,7 +86,10 @@ pub fn handle_rpc(session: &str, msg: &Value) -> Option<Value> {
             let client_ver = params["protocolVersion"]
                 .as_str()
                 .unwrap_or(MCP_PROTOCOL_VERSION);
-            Ok(initialize_result(client_ver, session_instructions(session)))
+            let instructions = with_instructions
+                .then(|| session_instructions(session))
+                .flatten();
+            Ok(initialize_result(client_ver, instructions))
         }
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": session_tool_definitions(session) })),
@@ -2303,6 +2313,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(init["result"]["serverInfo"]["name"], "ertangle");
+        assert!(init["result"]["instructions"].is_string());
+
+        let quiet = handle_rpc_with(
+            "ses_1",
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+            false,
+        )
+        .unwrap();
+        assert_eq!(quiet["result"]["serverInfo"]["name"], "ertangle");
+        assert!(quiet["result"].get("instructions").is_none(), "{quiet}");
 
         // Notifications must not produce a response.
         let notif = handle_rpc(

@@ -1,8 +1,9 @@
 //! Collaboration instructions: tells each agent who it is, whom to report to, and how to use `ertangle_*` tools.
 //!
 //! Two injection channels (see "Collaboration Instructions" in `docs/DESIGN.md`):
-//! 1. `ertangle mcp` returns them in `instructions` of the MCP `initialize` response (`mcp.rs`).
-//! 2. Passed to the adapter via `SessionSpec::system_append` when spawning the agent (`handlers/session.rs`).
+//! 1. Passed to the adapter via `SessionSpec::system_append` when spawning the agent (`handlers/session.rs`).
+//! 2. `ertangle mcp` returns them in `instructions` of the MCP `initialize` response (`mcp.rs`), unless the
+//!    adapter already delivers them (`--no-instructions`). OpenCode, PTY sessions and a manual `ertangle mcp` rely on this.
 //!
 //! Not written as `AGENTS.md` in the worktree: pre-merge auto-commit would commit it onto the user's branch
 //! and interfere with the repo's own `AGENTS.md`.
@@ -252,7 +253,10 @@ pub fn for_session(
         if !extra.is_empty() {
             extra.push_str("\n\n");
         }
-        extra.push_str(crate::skill::skill_body());
+        match me {
+            Some(s) => extra.push_str(&crate::skill::skill_body_for(&s.role, s.parent.is_some())),
+            None => extra.push_str(crate::skill::skill_body()),
+        }
     }
     Some(match me {
         Some(s) => {
@@ -624,6 +628,8 @@ mod tests {
         assert!(with_skill.contains("Bus Scope & Channels:"));
         assert!(with_skill.contains("Delegation (balanced):"));
         assert!(with_skill.contains("# ertangle ADE collaboration"));
+        assert!(with_skill.contains("## Coordinator workflow"));
+        assert!(!with_skill.contains("## Worker workflow"));
         assert!(!with_skill.contains("Zero Pleasantries Policy:"));
         assert!(!with_skill.contains("- Coordination:"));
         assert!(!with_skill.contains("- Budget & Models:"));

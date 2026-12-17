@@ -878,16 +878,11 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
     let mut raw_args = base_args(&spec);
     raw_args.extend(permission_args(&spec));
     if let Some(exe) = &spec.mcp_exe {
-        let mut args = vec!["mcp".to_string(), "--session".to_string(), spec.id.clone()];
-        if let Some((_, sock)) = spec.env.iter().find(|(k, _)| k == "ERTANGLE_SOCKET") {
-            args.push("--socket".to_string());
-            args.push(sock.clone());
-        }
         let mcp_cfg = json!({
             "mcpServers": {
                 "ertangle": {
                     "command": exe.to_string_lossy(),
-                    "args": args
+                    "args": spec.mcp_args()
                 }
             }
         });

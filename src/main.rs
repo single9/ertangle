@@ -90,6 +90,9 @@ enum Cmd {
         /// daemon socket 路徑 (預設讀取 ERTANGLE_SOCKET 環境變數或標準 runtime 路徑)
         #[arg(long)]
         socket: Option<PathBuf>,
+        // Set by adapters that already deliver the collaboration instructions themselves.
+        #[arg(long, hide = true)]
+        no_instructions: bool,
     },
     /// 顯示目前環境變數指定的 session 資訊
     Whoami {
@@ -788,7 +791,11 @@ fn main() -> Result<()> {
             keep_awake_flag(keep_awake, no_keep_awake),
         ),
         Cmd::RemoteInfo { json } => cmd_remote_info(json),
-        Cmd::Mcp { session, socket } => ertangle_daemon::mcp::run_with_socket(session, socket),
+        Cmd::Mcp {
+            session,
+            socket,
+            no_instructions,
+        } => ertangle_daemon::mcp::run_with_socket(session, socket, !no_instructions),
         Cmd::Whoami { session, json } => cmd_whoami(session, json),
         Cmd::Sessions { json } => cmd_sessions(json),
         Cmd::Spawn {

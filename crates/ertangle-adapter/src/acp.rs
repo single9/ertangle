@@ -329,8 +329,8 @@ struct Conn {
     stream: Mutex<StreamBuf>,
     /// Notifies the idle-flush thread whenever a streaming chunk is buffered.
     stream_poke: Sender<()>,
-    /// Collaboration instructions prepended to the first prompt (cleared once taken).
-    prepend_once: Mutex<Option<String>>,
+    /// Collaboration instructions prepended to the first prompt, and again after a compaction.
+    collab: Mutex<CollabPrefix>,
     /// Agent declared image block support during initialize (`promptCapabilities.image`).
     image_ok: std::sync::atomic::AtomicBool,
     /// `session/load` in progress: the agent replays history via `session/update`; updates during this period are discarded,
@@ -435,7 +435,11 @@ impl Conn {
         if sid.is_empty() {
             bail!("{}", tr!("session 尚未就緒"));
         }
-        let effective = take_effective_prompt(&self.prepend_once, text);
+        let effective = self
+            .collab
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .apply(text);
         // Any session/update arriving before the first session/prompt on a resumed session is
         // asynchronous history replay from session/load; stop discarding only once we prompt.
         self.loading.store(false, Ordering::SeqCst);
@@ -698,6 +702,10 @@ impl Conn {
                 // ACP: `used` (current context tokens) and `size` (window size).
                 let used = update["used"].as_u64();
                 if let Some(u) = used {
+                    self.collab
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .note_context(u);
                     self.emit(AgentEvent::Context {
                         used: u,
                         window: update["size"].as_u64(),
@@ -1375,17 +1383,54 @@ impl AgentControl for AcpControl {
     }
 }
 
-/// Takes the one-time collaboration prefix to prepend before the first prompt.
-fn take_effective_prompt(prepend_once: &Mutex<Option<String>>, text: &str) -> String {
-    match prepend_once
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-    {
-        Some(prefix) if !prefix.trim().is_empty() => {
-            format!("{}\n\n{}", prefix.trim_end(), text)
+/// Smallest context size whose sudden drop counts as a compaction.
+const COMPACTION_MIN_TOKENS: u64 = 20_000;
+
+/// Collaboration instructions placed in front of a prompt, for agents without a system prompt channel.
+#[derive(Default)]
+struct CollabPrefix {
+    text: String,
+    /// The next prompt should carry the instructions.
+    due: bool,
+    sent: bool,
+    /// Largest context seen since the last compaction.
+    peak_ctx: u64,
+}
+
+impl CollabPrefix {
+    fn new(text: Option<&str>) -> Self {
+        let text = text.unwrap_or_default().trim_end().to_string();
+        Self {
+            due: !text.is_empty(),
+            text,
+            ..Self::default()
         }
-        _ => text.to_string(),
+    }
+
+    /// Returns the prompt to send, with the instructions in front when they are due.
+    fn apply(&mut self, prompt: &str) -> String {
+        // A repeat waits for the next ordinary prompt: a slash command only works at the start.
+        let wait = self.sent && prompt.trim_start().starts_with('/');
+        if !self.due || wait {
+            return prompt.to_string();
+        }
+        self.due = false;
+        self.sent = true;
+        format!("{}\n\n{prompt}", self.text)
+    }
+
+    /// Context that shrinks to less than half means the agent compacted the conversation, which may
+    /// have dropped the instructions.
+    fn note_context(&mut self, used: u64) {
+        if used == 0 {
+            return;
+        }
+        if self.peak_ctx >= COMPACTION_MIN_TOKENS && used < self.peak_ctx / 2 {
+            self.due = !self.text.is_empty();
+            self.peak_ctx = used;
+        } else {
+            self.peak_ctx = self.peak_ctx.max(used);
+        }
     }
 }
 
@@ -1667,16 +1712,6 @@ fn copilot_cli_args(spec: &SessionSpec) -> Vec<String> {
 /// Env var OpenCode reads as an inline JSON config layer on top of its config files.
 const OPENCODE_CONFIG_ENV: &str = "OPENCODE_CONFIG_CONTENT";
 
-/// Arguments for the `ertangle mcp` child process bound to this session.
-fn ertangle_mcp_args(spec: &SessionSpec) -> Vec<String> {
-    let mut args = vec!["mcp".to_string(), "--session".to_string(), spec.id.clone()];
-    if let Some((_, sock)) = spec.env.iter().find(|(k, _)| k == "ERTANGLE_SOCKET") {
-        args.push("--socket".to_string());
-        args.push(sock.clone());
-    }
-    args
-}
-
 /// `mcpServers` sent in ACP `session/new` / `session/load`.
 ///
 /// OpenCode gets an empty list: dynamically registered ACP MCP servers are dropped when
@@ -1691,7 +1726,7 @@ fn acp_mcp_servers(spec: &SessionSpec) -> Value {
         Some(exe) => json!([{
             "name": "ertangle",
             "command": exe.to_string_lossy(),
-            "args": ertangle_mcp_args(spec),
+            "args": spec.mcp_args(),
             "env": []
         }]),
         None => json!([]),
@@ -1716,7 +1751,7 @@ fn opencode_env_config(spec: &SessionSpec) -> Option<String> {
         .map(|(_, v)| v.clone())
         .or_else(|| std::env::var(OPENCODE_CONFIG_ENV).ok());
     let mut command = vec![exe.to_string_lossy().into_owned()];
-    command.extend(ertangle_mcp_args(spec));
+    command.extend(spec.mcp_args());
     Some(opencode_config_content(existing.as_deref(), command))
 }
 
@@ -1836,7 +1871,11 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         dangling_question: Mutex::new(None),
         stream: Mutex::new(StreamBuf::default()),
         stream_poke,
-        prepend_once: Mutex::new(spec.system_append.clone().filter(|s| !s.trim().is_empty())),
+        collab: Mutex::new(CollabPrefix::new(
+            spec.system_append
+                .as_deref()
+                .filter(|_| !spec.instructions_via_mcp()),
+        )),
         image_ok: std::sync::atomic::AtomicBool::new(false),
         loading: std::sync::atomic::AtomicBool::new(false),
         last_update: Mutex::new(std::time::Instant::now()),
@@ -2253,7 +2292,7 @@ mod model_tests {
             dangling_question: Mutex::new(None),
             stream: Mutex::new(StreamBuf::default()),
             stream_poke: poke_tx,
-            prepend_once: Mutex::new(None),
+            collab: Mutex::new(CollabPrefix::default()),
             image_ok: std::sync::atomic::AtomicBool::new(false),
             loading: std::sync::atomic::AtomicBool::new(false),
             last_update: Mutex::new(Instant::now()),
@@ -2646,6 +2685,24 @@ mod model_tests {
     }
 
     #[test]
+    fn mcp_server_skips_instructions_the_adapter_already_sends() {
+        let mut spec = mcp_spec(ertangle_core::AgentKind::Antigravity, vec![]);
+        let flag = "--no-instructions".to_string();
+        assert!(!spec.mcp_args().contains(&flag));
+        spec.system_append = Some("  ".into());
+        assert!(!spec.mcp_args().contains(&flag));
+        spec.system_append = Some("rules".into());
+        assert_eq!(spec.mcp_args().last(), Some(&flag));
+
+        // OpenCode reads them from the MCP server, so they must stay there.
+        spec.kind = ertangle_core::AgentKind::OpenCode;
+        assert!(spec.instructions_via_mcp());
+        assert!(!spec.mcp_args().contains(&flag));
+        spec.mcp_exe = None;
+        assert!(!spec.instructions_via_mcp());
+    }
+
+    #[test]
     fn opencode_env_config_requires_mcp_exe() {
         let spec = SessionSpec {
             mcp_exe: None,
@@ -2697,12 +2754,30 @@ mod model_tests {
     }
 
     #[test]
-    fn prepend_once_applies_only_to_first_prompt() {
-        let p = Mutex::new(Some("[ertangle 協作說明]\n規則\n".to_string()));
-        let first = take_effective_prompt(&p, "做任務 A");
-        assert!(first.starts_with("[ertangle 協作說明]\n規則\n\n做任務 A"));
-        let second = take_effective_prompt(&p, "做任務 B");
-        assert_eq!(second, "做任務 B");
+    fn collab_prefix_applies_only_to_first_prompt() {
+        let mut p = CollabPrefix::new(Some("[rules]\nbody\n"));
+        assert_eq!(p.apply("task A"), "[rules]\nbody\n\ntask A");
+        assert_eq!(p.apply("task B"), "task B");
+        for empty in [None, Some(" \n")] {
+            assert_eq!(CollabPrefix::new(empty).apply("task"), "task");
+        }
+    }
+
+    #[test]
+    fn collab_prefix_returns_after_a_compaction() {
+        let mut p = CollabPrefix::new(Some("rules"));
+        p.apply("first");
+        // Growth and small drops are not compactions.
+        for used in [5_000, 1_000, 90_000, 60_000, 0] {
+            p.note_context(used);
+            assert_eq!(p.apply("go on"), "go on", "{used}");
+        }
+        p.note_context(12_000);
+        // A slash command keeps its leading slash, the next prompt gets the instructions once.
+        assert_eq!(p.apply("/help"), "/help");
+        assert_eq!(p.apply("next"), "rules\n\nnext");
+        p.note_context(14_000);
+        assert_eq!(p.apply("more"), "more");
     }
 
     #[test]

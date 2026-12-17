@@ -105,7 +105,7 @@ pub struct SessionSpec {
     /// If the `ertangle` executable path is provided, the adapter injects `ertangle mcp` into the agent at startup.
     pub mcp_exe: Option<PathBuf>,
     /// Collaboration instructions appended to the system prompt (Claude `--append-system-prompt`, Codex `developerInstructions`)
-    /// or prepended to the first prompt in ACP; not injected for PTY.
+    /// or prepended to a prompt in ACP (first one and after a compaction). OpenCode and PTY get them through MCP instead.
     pub system_append: Option<String>,
     /// First prompt sent immediately after startup.
     pub initial_prompt: Option<String>,
@@ -115,6 +115,37 @@ pub struct SessionSpec {
     pub resume: Option<String>,
     pub cols: u16,
     pub rows: u16,
+}
+
+impl SessionSpec {
+    /// Arguments for the `ertangle mcp` child process bound to this session.
+    ///
+    /// When the adapter delivers `system_append` itself, the MCP server is told not to send the
+    /// same collaboration instructions again.
+    pub(crate) fn mcp_args(&self) -> Vec<String> {
+        let mut args = vec!["mcp".to_string(), "--session".to_string(), self.id.clone()];
+        if let Some((_, sock)) = self.env.iter().find(|(k, _)| k == "ERTANGLE_SOCKET") {
+            args.push("--socket".to_string());
+            args.push(sock.clone());
+        }
+        let adapter_delivers = !self.instructions_via_mcp()
+            && self
+                .system_append
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty());
+        if adapter_delivers {
+            args.push("--no-instructions".to_string());
+        }
+        args
+    }
+
+    /// Whether the agent gets its collaboration instructions from the MCP server only.
+    ///
+    /// OpenCode puts MCP `instructions` in its system prompt, where they survive compaction. Text
+    /// in front of the first prompt would be summarized away with the rest of the conversation.
+    pub(crate) fn instructions_via_mcp(&self) -> bool {
+        self.kind == AgentKind::OpenCode && self.mcp_exe.is_some()
+    }
 }
 
 /// Control handle for a running session.

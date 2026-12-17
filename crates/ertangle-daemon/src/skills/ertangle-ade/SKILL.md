@@ -36,7 +36,7 @@ After sending `TASK_DONE`, stop your turn immediately.
 2. `ertangle_spawn` workers (each gets its own git worktree/branch) with self-contained prompts.
 3. End your turn (`Idle`) to receive `TASK_DONE` / `TASK_BLOCKED` via daemon auto-wakeup (0 token cost); answer `QUERY` with `ANSWER`.
 4. Review with `ertangle_diff` (`stat_only: true` or `paths: [...]` to save tokens; lock/designer files are folded by default), then `ertangle_merge` each worker branch. On `REVIEW_SUGGESTED`, ask the user whether to review that branch and do not merge it until they answer; if they want it, review the branch (with a code-review skill if available). On conflict it auto-resolves trivial hunks or hands the conflict to the worker: end your turn, wait for its `TASK_DONE <task_id> conflicts resolved`, then merge again.
-5. Update the task board (`ertangle_task_update`) and report to your own parent or the user.
+5. Update the task board (`ertangle_task_update`) and report to your own parent or the user. To change a running task, use `ertangle_task_update(id, amend="<text>")`.
 
 ## Worker workflow
 
@@ -44,4 +44,4 @@ After sending `TASK_DONE`, stop your turn immediately.
 2. Stay inside the assigned scope; do not spawn sessions unless told to. Use `ertangle check` for low-token build/test verification (Rust, Node/Vite, .NET Core, Python, Godot) and `ertangle dev start|status|stop` for non-blocking dev servers. Prefer `ertangle check` over raw `cargo test`: concurrent Rust checks on a shared target dir are queued (a waiting check is not a failure), which avoids spurious doctest `E0463` errors.
 3. Commit on your worktree branch (do not merge into main yourself). Never use `git stash` in a worktree: the stash stack is shared across all worktrees; use a WIP commit (subject starting with `wip`) instead.
 4. Mark the task `done` and report to your parent in one call via `ertangle_task_update(id, status="done", report="<summary>")` and do not also send `TASK_DONE` yourself (send it only when you have no task id), then stop immediately.
-5. On `TASK_AMENDED <id> A<n>: ...` implement it, then `ertangle_task_update(id, ack_amendments=["A<n>"])` (or `["all"]`); `review`/`done` is rejected while amendments are open. Coordinators add one with `ertangle_task_update(id, amend="<text>")`.
+5. On `TASK_AMENDED <id> A<n>: ...` implement it, then `ertangle_task_update(id, ack_amendments=["A<n>"])` (or `["all"]`); `review`/`done` is rejected while amendments are open.

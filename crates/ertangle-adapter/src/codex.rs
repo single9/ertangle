@@ -1108,24 +1108,13 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
             .find(|(k, _)| k == "ERTANGLE_SOCKET")
             .map(|(_, v)| v.as_str());
 
-        let mut mcp_args = vec![
-            "\"mcp\"".to_string(),
-            format!("\"--session\",{:?}", spec.id),
-        ];
-        if let Some(sock) = sock_opt {
-            mcp_args.push(format!("\"--socket\",{:?}", sock));
-        }
-
         raw_args.push("-c".to_string());
         raw_args.push(format!(
             "mcp_servers.ertangle.command={:?}",
             exe.to_string_lossy()
         ));
         raw_args.push("-c".to_string());
-        raw_args.push(format!(
-            "mcp_servers.ertangle.args=[{}]",
-            mcp_args.join(",")
-        ));
+        raw_args.push(format!("mcp_servers.ertangle.args={:?}", spec.mcp_args()));
         if let Some(sock) = sock_opt {
             raw_args.push("-c".to_string());
             raw_args.push(format!(
