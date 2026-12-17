@@ -49,6 +49,7 @@ pub(crate) struct StatsRow {
     pub input_tokens: u64,
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
+    cache_reported_input_tokens: u64,
     pub cache_hit_percent: Option<f64>,
     pub output_tokens: u64,
     pub effective_tokens: u64,
@@ -63,6 +64,7 @@ impl StatsRow {
             input_tokens: 0,
             cache_read_tokens: 0,
             cache_write_tokens: 0,
+            cache_reported_input_tokens: 0,
             cache_hit_percent: None,
             output_tokens: 0,
             effective_tokens: 0,
@@ -79,6 +81,11 @@ impl StatsRow {
         self.cache_write_tokens = self
             .cache_write_tokens
             .saturating_add(cost.cache_write_tokens);
+        if cost.has_cache_metrics() {
+            self.cache_reported_input_tokens = self
+                .cache_reported_input_tokens
+                .saturating_add(cost.input_tokens);
+        }
         self.output_tokens = self.output_tokens.saturating_add(cost.output_tokens);
         self.effective_tokens = self
             .effective_tokens
@@ -87,10 +94,13 @@ impl StatsRow {
     }
 
     fn finalize(&mut self) {
-        self.cache_hit_percent = if self.input_tokens > 0
+        self.cache_hit_percent = if self.cache_reported_input_tokens > 0
             && (self.cache_read_tokens > 0 || self.cache_write_tokens > 0)
         {
-            Some(self.cache_read_tokens as f64 * 100.0 / self.input_tokens as f64)
+            Some(
+                (self.cache_read_tokens as f64 * 100.0 / self.cache_reported_input_tokens as f64)
+                    .min(100.0),
+            )
         } else {
             None
         };
@@ -609,7 +619,14 @@ mod tests {
         assert_eq!(by_agent.rows[1].group, "claude");
         assert_eq!(by_agent.rows[1].sessions, 2);
         assert_eq!(by_agent.rows[1].input_tokens, 150_000);
+        // Non-reporting session s3 (50k input, no cache metrics) must not dilute claude or totals CR%.
+        assert_eq!(by_agent.rows[1].cache_hit_percent, Some(80.0));
         assert!((by_agent.rows[1].usd - 3.25).abs() < 1e-9);
+        let expected_total_cr = 19_080_000.0 * 100.0 / 20_100_000.0;
+        assert!(by_agent
+            .totals
+            .cache_hit_percent
+            .is_some_and(|p| (p - expected_total_cr).abs() < 1e-9));
 
         // --by role --since 24h: excludes s3 (10d ago).
         let by_role =

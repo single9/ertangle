@@ -351,9 +351,16 @@ struct Conn {
     last_ctx_used: Mutex<Option<u64>>,
     /// Whether explicit token usage was already recorded in the current `session/prompt` turn.
     has_explicit_usage: AtomicBool,
+    /// Whether this ACP connection has ever reported explicit token usage in any turn.
+    /// Once set, mid-turn `usage_update` context-only fallback is deferred until turn end so
+    /// `CR%` does not dip before `cachedReadTokens` arrives on `session/prompt` completion.
+    ever_reported_explicit_usage: AtomicBool,
     /// Input tokens accumulated via `usage_update` context fallback in the current turn
     /// (reconciled if the turn's `session/prompt` result later returns explicit `usage`).
     turn_ctx_fallback_tokens: AtomicU64,
+    /// Context-only fallback input tokens held back mid-turn (not yet added to `cost`) when
+    /// `ever_reported_explicit_usage` is set; flushed only if the turn ends without explicit usage.
+    deferred_ctx_fallback_tokens: AtomicU64,
     /// Permission policy: directly auto-approved by adapter when `Auto` / `Bypass`.
     tx: Sender<AgentEvent>,
 }
@@ -441,6 +448,7 @@ impl Conn {
             .begin(Instant::now());
         self.has_explicit_usage.store(false, Ordering::SeqCst);
         self.turn_ctx_fallback_tokens.store(0, Ordering::SeqCst);
+        self.deferred_ctx_fallback_tokens.store(0, Ordering::SeqCst);
         self.emit(AgentEvent::Status(SessionStatus::Busy));
         let res = self.call(
             "session/prompt",
@@ -462,6 +470,8 @@ impl Conn {
             if let Some(q) = recovered_quota(&self.agent, &self.limited) {
                 self.emit(AgentEvent::Quota(q));
             }
+        } else {
+            self.flush_deferred_fallback();
         }
         res.map(|_| ())
     }
@@ -610,7 +620,10 @@ impl Conn {
     fn record_explicit_usage(&self, usage: AcpUsage) {
         if usage.input_tokens > 0 || usage.output_tokens > 0 {
             self.has_explicit_usage.store(true, Ordering::SeqCst);
+            self.ever_reported_explicit_usage
+                .store(true, Ordering::SeqCst);
             let fallback = self.turn_ctx_fallback_tokens.swap(0, Ordering::SeqCst);
+            self.deferred_ctx_fallback_tokens.store(0, Ordering::SeqCst);
             self.apply_cost_delta(fallback, usage);
         } else {
             // Cost-only update (no token fields): record USD without suppressing token fallback.
@@ -624,12 +637,28 @@ impl Conn {
         }
     }
 
+    fn flush_deferred_fallback(&self) {
+        if !self.has_explicit_usage.load(Ordering::SeqCst) {
+            let deferred = self.deferred_ctx_fallback_tokens.swap(0, Ordering::SeqCst);
+            if deferred > 0 {
+                self.apply_cost_delta(
+                    0,
+                    AcpUsage {
+                        input_tokens: deferred,
+                        ..AcpUsage::default()
+                    },
+                );
+            }
+        }
+    }
+
     fn record_prompt_usage(&self, val: &Value) {
         if !self.has_explicit_usage.load(Ordering::SeqCst) {
             if let Some(usage) = extract_acp_usage(val) {
                 self.record_explicit_usage(usage);
             }
         }
+        self.flush_deferred_fallback();
     }
 
     fn on_update(&self, msg: &Value) {
@@ -679,15 +708,22 @@ impl Conn {
                                 }
                             };
                             if should_add {
-                                // Accumulate context step as input tokens while keeping usd = 0.0 when unreported.
-                                self.turn_ctx_fallback_tokens.fetch_add(u, Ordering::SeqCst);
-                                self.apply_cost_delta(
-                                    0,
-                                    AcpUsage {
-                                        input_tokens: u,
-                                        ..AcpUsage::default()
-                                    },
-                                );
+                                if self.ever_reported_explicit_usage.load(Ordering::SeqCst) {
+                                    // Hold back fallback until turn end so CR% stays settled while
+                                    // waiting for explicit usage (including cachedReadTokens).
+                                    self.deferred_ctx_fallback_tokens
+                                        .fetch_add(u, Ordering::SeqCst);
+                                } else {
+                                    // Accumulate context step as input tokens while keeping usd = 0.0 when unreported.
+                                    self.turn_ctx_fallback_tokens.fetch_add(u, Ordering::SeqCst);
+                                    self.apply_cost_delta(
+                                        0,
+                                        AcpUsage {
+                                            input_tokens: u,
+                                            ..AcpUsage::default()
+                                        },
+                                    );
+                                }
                             }
                         }
                     }
@@ -1795,7 +1831,9 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         cost: Mutex::new(ertangle_core::Cost::default()),
         last_ctx_used: Mutex::new(None),
         has_explicit_usage: AtomicBool::new(false),
+        ever_reported_explicit_usage: AtomicBool::new(false),
         turn_ctx_fallback_tokens: AtomicU64::new(0),
+        deferred_ctx_fallback_tokens: AtomicU64::new(0),
         tx: tx.clone(),
     });
 
@@ -2211,7 +2249,9 @@ mod model_tests {
             cost: Mutex::new(ertangle_core::Cost::default()),
             last_ctx_used: Mutex::new(None),
             has_explicit_usage: AtomicBool::new(false),
+            ever_reported_explicit_usage: AtomicBool::new(false),
             turn_ctx_fallback_tokens: AtomicU64::new(0),
+            deferred_ctx_fallback_tokens: AtomicU64::new(0),
             tx,
         };
         (conn, rx, child)
@@ -3361,6 +3401,84 @@ mod rate_limit_tests {
         assert_eq!(costs[0].input_tokens, 5000);
         assert_eq!(costs[1].input_tokens, 4800);
         assert_eq!(costs[1].output_tokens, 250);
+    }
+
+    #[test]
+    fn subsequent_turn_defers_context_fallback_until_turn_end() {
+        let (conn, rx, mut child) = super::model_tests::test_conn();
+
+        // Turn 1 settles with explicit usage including cache_read_tokens (500 uncached + 9,500 cached = 10,000, 95% CR%).
+        conn.record_prompt_usage(&json!({
+            "usage": { "inputTokens": 500, "outputTokens": 200, "cachedReadTokens": 9_500 }
+        }));
+        let _ = rx.try_iter().count();
+
+        // Turn 2 starts: per-turn flags reset, ever_reported_explicit_usage stays true.
+        conn.has_explicit_usage
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        conn.turn_ctx_fallback_tokens
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+        conn.deferred_ctx_fallback_tokens
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+
+        // Mid-turn context-only updates emit Context but do not emit Cost or dip CR%.
+        for used in [12_000_u64, 15_000] {
+            conn.on_update(&json!({
+                "params": {
+                    "update": { "sessionUpdate": "usage_update", "used": used, "size": 200_000 }
+                }
+            }));
+        }
+        let mid_events: Vec<_> = rx.try_iter().collect();
+        assert_eq!(
+            mid_events
+                .iter()
+                .filter(|e| matches!(e, AgentEvent::Context { .. }))
+                .count(),
+            2
+        );
+        assert!(mid_events.iter().all(|e| !matches!(e, AgentEvent::Cost(_))));
+        assert_eq!(conn.cost.lock().unwrap().cache_hit_percent(), Some(95));
+
+        // Turn 2 ends with explicit usage (1,000 uncached + 25,000 cached = 26,000) -> deferred fallback discarded.
+        conn.record_prompt_usage(&json!({
+            "usage": { "inputTokens": 1_000, "outputTokens": 500, "cachedReadTokens": 25_000 }
+        }));
+        let end_costs: Vec<_> = rx
+            .try_iter()
+            .filter_map(|e| match e {
+                AgentEvent::Cost(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(end_costs.len(), 1);
+        assert_eq!(end_costs[0].input_tokens, 36_000);
+        assert_eq!(end_costs[0].cache_read_tokens, 34_500);
+        assert_eq!(end_costs[0].output_tokens, 700);
+
+        // Turn 3 ends without explicit usage -> deferred fallback flushes once.
+        conn.has_explicit_usage
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        conn.on_update(&json!({
+            "params": {
+                "update": { "sessionUpdate": "usage_update", "used": 18_000, "size": 200_000 }
+            }
+        }));
+        assert!(rx.try_iter().all(|e| !matches!(e, AgentEvent::Cost(_))));
+        conn.record_prompt_usage(&json!({}));
+        conn.flush_deferred_fallback();
+        let fallback_costs: Vec<_> = rx
+            .try_iter()
+            .filter_map(|e| match e {
+                AgentEvent::Cost(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fallback_costs.len(), 1);
+        assert_eq!(fallback_costs[0].input_tokens, 54_000);
+
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]
