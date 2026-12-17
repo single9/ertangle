@@ -277,3 +277,9 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T209](T209-cold-cache-hint-and-idle-compact.md) | Cold-cache wakeup hint and optional warm idle auto-compact (已完成) | P2 | T208 |
 | [T210](T210-role-based-compact-and-worker-model-guard.md) | Per-role `auto_compact` thresholds and worker model guardrails (已完成) | P2 | - |
 | [T211](T211-weighted-token-budget-and-usage-stats.md) | Cache-aware token budget (`session_tokens`) and `ertangle stats` usage summary (已完成) | P3 | T208 |
+| [T212](T212-idle-compact-upper-bound.md) | Idle auto-compact must not run after the prompt cache has expired | P2 | T209 |
+| [T213](T213-stats-accuracy.md) | `ertangle stats` reports wrong totals for a time range and after log rotation | P2 | T211 |
+| [T214](T214-web-usage-and-cold-state.md) | Web UI shows raw tokens against the limit and a stale `cold` badge | P2 | T209, T211 |
+| [T215](T215-model-guard-gaps.md) | Remaining gaps in the model limits for spawned agents | P2 | T210 |
+| [T216](T216-reload-own-hidden-projects.md) | A TUI reads its own host's hidden projects only at startup | P3 | - |
+| [T217](T217-split-long-functions.md) | Split long functions and remove duplication found in the v1.14.0 review | P3 | - |

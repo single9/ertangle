@@ -83,8 +83,8 @@ auto_compact_max_tokens = 120000  # Per-role override for [auto_compact].max_tok
 
 [roles.worker]
 auto_compact_max_tokens = 250000  # Per-role override for [auto_compact].max_tokens (also editable in TUI :settings)
-# allowed_models = ["haiku", "sonnet"]  # Global only: substring allowlist for child spawns (empty = unrestricted)
-# blocked_models = ["opus"]             # Global only: substring blocklist for child spawns
+# allowed_models = ["haiku", "sonnet"]  # Global only: substring allowlist for child spawns (empty = unrestricted; a spawn without a model counts as not allowed)
+# blocked_models = ["opus"]             # Global only: substring blocklist for child spawns (a spawn without a model counts as blocked)
 
 [collab]
 instructions = true               # Inject ertangle collaboration rules into agent system prompt

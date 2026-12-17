@@ -11,6 +11,10 @@ All notable changes to this project will be documented in this file.
 - *(policy)* Grade risky operations and remember approvals (T205)
 - *(policy)* Explain denials and report waiting approvals (T205)
 - *(policy)* Edit approval rules in settings and show requests in full (T206)
+- *(cache)* Report ACP and Codex cache tokens and show the cache hit rate (T208)
+- *(compact)* Hint at a cold prompt cache and optionally compact idle sessions while it is warm (T209)
+- *(stats)* Weight cached tokens in the session token limit and add `ertangle stats` (T211)
+- *(config)* Set the auto-compact cap and allowed or blocked models per role (T210)
 
 ### 🐛 Bug Fixes
 
@@ -22,6 +26,14 @@ All notable changes to this project will be documented in this file.
 - *(tui)* Keep settings labels and options short
 - *(tui)* Show approval rules instead of a count and reword 0.0.0.0
 - *(policy)* Judge risky commands reliably and keep rules on errors (T207)
+- *(cache)* Keep the cache hit rate accurate in stats and during ACP turns
+- *(tui)* List the same projects on every connected host
+- *(policy)* Recognise risky commands behind wrappers, `find -exec`, brace expansion and here-strings
+- *(policy)* Ask again for remembered approvals while the rules file cannot be read
+- *(limits)* Apply the session token limit during a turn, not only at its end
+- *(config)* Apply the model limits of a role when a spawn gives no model
+- *(daemon)* Keep the last project lists when the config file is broken
+- *(daemon)* Leave out events that older clients cannot read instead of disconnecting them
 
 ### 📚 Documentation
 

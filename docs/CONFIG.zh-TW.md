@@ -83,8 +83,8 @@ auto_compact_max_tokens = 120000  # 依角色覆寫 [auto_compact].max_tokens (0
 
 [roles.worker]
 auto_compact_max_tokens = 250000  # 依角色覆寫 [auto_compact].max_tokens (亦可在 TUI :settings 調整)
-# allowed_models = ["haiku", "sonnet"]  # 僅限全域設定：子 agent 建立的模型允許子字串清單 (空白 = 不限制)
-# blocked_models = ["opus"]             # 僅限全域設定：子 agent 建立的模型封鎖子字串清單
+# allowed_models = ["haiku", "sonnet"]  # 僅限全域設定：子 agent 建立的模型允許子字串清單 (空白 = 不限制；未指定模型視為不允許)
+# blocked_models = ["opus"]             # 僅限全域設定：子 agent 建立的模型封鎖子字串清單 (未指定模型視為封鎖)
 
 [collab]
 instructions = true               # 將 ertangle 協作規範注入 Agent 系統提示詞
