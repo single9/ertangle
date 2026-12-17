@@ -443,10 +443,7 @@ impl Conn {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .begin(Instant::now());
-        // An update that came after the last turn still counts.
-        self.flush_deferred_fallback();
-        self.has_explicit_usage.store(false, Ordering::SeqCst);
-        self.turn_ctx_fallback_tokens.store(0, Ordering::SeqCst);
+        self.begin_turn_usage();
         self.emit(AgentEvent::Status(SessionStatus::Busy));
         let res = self.call(
             "session/prompt",
@@ -647,6 +644,13 @@ impl Conn {
             *cost
         };
         self.emit(AgentEvent::Cost(updated));
+    }
+
+    /// Resets the usage records of the last turn. An update that came after its end still counts.
+    fn begin_turn_usage(&self) {
+        self.flush_deferred_fallback();
+        self.has_explicit_usage.store(false, Ordering::SeqCst);
+        self.turn_ctx_fallback_tokens.store(0, Ordering::SeqCst);
     }
 
     fn flush_deferred_fallback(&self) {
@@ -3492,6 +3496,44 @@ mod rate_limit_tests {
         assert_eq!(fallback_costs.len(), 1);
         assert_eq!(fallback_costs[0].input_tokens, 54_000);
         assert_eq!(fallback_costs[0].pending_tokens, 0);
+
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn usage_after_the_end_of_a_turn_is_counted_once_by_the_next_turn() {
+        let (conn, _rx, mut child) = super::model_tests::test_conn();
+        let context_only = |used: u64| {
+            json!({ "params": { "update": {
+                "sessionUpdate": "usage_update", "used": used, "size": 200_000
+            } } })
+        };
+        let totals = || {
+            let cost = conn.cost.lock().unwrap();
+            (cost.input_tokens, cost.pending_tokens)
+        };
+
+        conn.begin_turn_usage();
+        conn.record_prompt_usage(&json!({
+            "usage": { "inputTokens": 500, "outputTokens": 200, "cachedReadTokens": 9_500 }
+        }));
+
+        // The figures of the finished turn already cover a late update.
+        conn.on_update(&context_only(11_000));
+        assert_eq!(totals(), (10_000, 0));
+
+        // A turn without figures settles at its end; a late update waits for the next turn.
+        conn.begin_turn_usage();
+        conn.on_update(&context_only(12_000));
+        conn.record_prompt_usage(&json!({}));
+        assert_eq!(totals(), (22_000, 0));
+        conn.on_update(&context_only(13_000));
+        assert_eq!(totals(), (22_000, 13_000));
+        conn.begin_turn_usage();
+        assert_eq!(totals(), (35_000, 0));
+        conn.begin_turn_usage();
+        assert_eq!(totals(), (35_000, 0));
 
         let _ = child.kill();
         let _ = child.wait();
