@@ -6,6 +6,7 @@
 //! can always write a script and run that, which only a sandbox contains.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
@@ -149,6 +150,8 @@ struct Simple {
     /// Reads what the command before it prints. For [`Scope::Open`]: the whole subshell does.
     piped: bool,
     scope: Option<Scope>,
+    /// Follows the end of the subshell at this place in the list of commands, to redirect it.
+    after: Option<usize>,
     /// The line goes on with something too convoluted to read.
     unreadable: bool,
 }
@@ -156,7 +159,7 @@ struct Simple {
 impl Simple {
     /// Ends a group such as `{ …; }` or a subshell, whose input its redirections set.
     fn closes_group(&self) -> bool {
-        self.scope.is_none() && self.words.first().is_none_or(|w| closes_group(w))
+        self.after.is_some() || self.words.first().is_some_and(|w| closes_group(w))
     }
 }
 
@@ -278,9 +281,13 @@ impl Parser {
         self.end_word();
         self.redirect = None;
         let mut command = std::mem::take(&mut self.current);
-        if command.words.first().is_some_and(|w| w == "function") {
+        let start = command.words.iter().position(|w| !is_keyword(w));
+        if let Some(start) =
+            start.filter(|at| command.words.get(*at).is_some_and(|w| w == "function"))
+        {
             // `function name { …`
-            command.words.drain(..command.words.len().min(2));
+            let end = command.words.len().min(start + 2);
+            command.words.drain(start..end);
         }
         if command.words.is_empty()
             && command.reads.is_empty()
@@ -317,11 +324,13 @@ impl Parser {
 
     /// Puts commands that run in their own shell before the current one.
     fn in_subshell(&mut self, mut commands: Vec<Simple>) {
+        self.scope(Scope::Open);
+        let start = self.out.len();
         for command in &mut commands {
             // Positions in another text.
             command.awaits.clear();
+            command.after = command.after.map(|at| at + start);
         }
-        self.scope(Scope::Open);
         self.out.append(&mut commands);
         self.scope(Scope::Close);
     }
@@ -624,7 +633,7 @@ impl Parser {
             Some('(') => {
                 self.pos += 1;
                 let text = self.parenthesized();
-                if text.starts_with('(') {
+                if is_arithmetic(&text) {
                     self.substitutions_in(&text);
                     self.push_var(UNKNOWN);
                 } else {
@@ -753,16 +762,14 @@ impl Parser {
                 continue;
             };
             let line = self.out.get_mut(line_start..).unwrap_or_default();
-            if let Some(owner) = line.iter().position(|c| c.awaits.contains(&at)) {
-                if take_heredoc(line, owner, &body) {
-                    continue;
-                }
-            }
-            let runs = self
-                .out
-                .iter()
-                .skip(line_start)
-                .any(|c| c.words.iter().any(|w| is_shell(base_name(w))));
+            let owner = line.iter().position(|c| c.awaits.contains(&at));
+            let is_taken = owner.is_some_and(|owner| take_heredoc(line, owner, &body));
+            let runs = !is_taken
+                && self
+                    .out
+                    .iter()
+                    .skip(line_start)
+                    .any(|c| c.words.iter().any(|w| is_shell(base_name(w))));
             if runs {
                 self.nested(&body);
             } else if !quoted {
@@ -870,6 +877,7 @@ impl Parser {
                 }
                 ')' => {
                     self.end_command();
+                    self.current.after = Some(self.out.len());
                     self.scope(Scope::Close);
                 }
                 '<' | '>' => self.redirection(c, &mut heredocs),
@@ -888,8 +896,25 @@ impl Parser {
     }
 }
 
+/// Whether the text of a `$(…)` is the inside of `$((…))`, and not a command that starts with a
+/// subshell.
+fn is_arithmetic(text: &str) -> bool {
+    let mut open = 0usize;
+    for (at, c) in text.char_indices() {
+        match c {
+            '(' => open += 1,
+            ')' => open = open.saturating_sub(1),
+            _ => {}
+        }
+        if open == 0 {
+            return at > 0 && at + c.len_utf8() == text.len();
+        }
+    }
+    false
+}
+
 /// Hands a here-document to the command at `owner` when its text may become a script. `true` when
-/// that is all it is for.
+/// it is judged there.
 fn take_heredoc(line: &mut [Simple], owner: usize, body: &str) -> bool {
     let reads = |c: &Simple| reads_script(&c.words).is_some();
     let Some(command) = line.get(owner) else {
@@ -1006,8 +1031,10 @@ struct Input<'c> {
     before: Option<&'c Simple>,
     /// The groups and subshells around the current command.
     groups: Vec<Group>,
-    /// A shell reads its script from an input that is not known yet.
-    waiting: bool,
+    /// Where subshells ended in which a shell reads its script from their input.
+    waited: HashSet<usize>,
+    /// The current command ends a group in which a shell does.
+    closes_waiting: bool,
 }
 
 /// A group of commands that share their input.
@@ -1015,29 +1042,54 @@ struct Input<'c> {
 struct Group {
     subshell: bool,
     piped: bool,
+    /// A shell in it reads its script from the input of the group.
+    waiting: bool,
 }
 
 impl Input<'_> {
-    /// Whether the input of `command` comes from a pipe, possibly one around its group.
-    fn is_piped(&mut self, command: &Simple) -> bool {
+    /// A shell reads its script from the input of the group it is in.
+    fn wait(&mut self) {
+        if let Some(group) = self.groups.last_mut() {
+            group.waiting = true;
+        }
+    }
+
+    /// Whether the input of `command`, the one at `at`, comes from a pipe, possibly one around its
+    /// group.
+    fn is_piped(&mut self, command: &Simple, at: usize) -> bool {
         let piped = command.piped || self.groups.last().is_some_and(|g| g.piped);
+        self.closes_waiting = command.after.is_some_and(|end| self.waited.contains(&end));
         match command.scope {
             Some(Scope::Open) => self.groups.push(Group {
                 subshell: true,
                 piped,
+                waiting: false,
             }),
             // The pattern of a `case` closes without opening.
             Some(Scope::Close) => {
-                self.groups.pop_if(|g| g.subshell);
+                let group = self.groups.pop_if(|g| g.subshell);
+                if group.is_some_and(|g| g.waiting) {
+                    self.waited.insert(at);
+                    self.wait();
+                }
             }
             None => {
+                let has_input =
+                    command.heredoc || !command.texts.is_empty() || !command.reads.is_empty();
                 for word in &command.words {
                     if closes_group(word) {
-                        self.groups.pop_if(|g| !g.subshell);
+                        let group = self.groups.pop_if(|g| !g.subshell);
+                        if group.is_some_and(|g| g.waiting) {
+                            self.closes_waiting = true;
+                            if !has_input {
+                                self.wait();
+                            }
+                        }
                     } else if opens_group(word) {
                         self.groups.push(Group {
                             subshell: false,
                             piped,
+                            waiting: false,
                         });
                     } else if !is_keyword(word) {
                         break;
@@ -1055,9 +1107,15 @@ struct Shell {
     /// `None` after a `cd` to somewhere unknown.
     cwd: Option<String>,
     /// Variables set on the same line; `None` when the value is unknown.
-    vars: HashMap<String, Option<String>>,
+    vars: Rc<HashMap<String, Option<String>>>,
     /// Directories `pushd` left, for `popd`.
     left: Vec<Option<String>>,
+}
+
+impl Shell {
+    fn set(&mut self, name: String, value: Option<String>) {
+        Rc::make_mut(&mut self.vars).insert(name, value);
+    }
 }
 
 impl<'a> Analysis<'a> {
@@ -1066,7 +1124,7 @@ impl<'a> Analysis<'a> {
             ctx,
             shell: Shell {
                 cwd: Some(ctx.start_dir()),
-                vars: HashMap::new(),
+                vars: Rc::default(),
                 left: Vec::new(),
             },
             in_find: false,
@@ -1083,7 +1141,11 @@ impl<'a> Analysis<'a> {
         let mut outer: Vec<Shell> = Vec::new();
         let mut input = Input::default();
         let commands = Parser::new(line, depth).run();
-        for command in &commands {
+        for (at, command) in commands.iter().enumerate() {
+            if outer.len() >= MAX_OPEN {
+                risks.push(unclear());
+                break;
+            }
             match command.scope {
                 Some(Scope::Open) => outer.push(self.shell.clone()),
                 // The pattern of a `case` closes without opening.
@@ -1095,7 +1157,7 @@ impl<'a> Analysis<'a> {
                 None => {}
             }
             let mut found = self.words(&command.words, depth, false);
-            found.extend(self.script_from_input(command, &mut input, depth));
+            found.extend(self.script_from_input(command, at, &mut input, depth));
             let files = command.reads.iter().chain(&command.writes);
             found.extend(files.filter_map(|r| self.key_in(r)));
             found.extend(command.writes.iter().filter_map(|r| self.disk(r)));
@@ -1111,36 +1173,34 @@ impl<'a> Analysis<'a> {
     fn script_from_input<'c>(
         &mut self,
         command: &'c Simple,
+        at: usize,
         input: &mut Input<'c>,
         depth: usize,
     ) -> Vec<Risk> {
-        let piped = input.is_piped(command);
+        let piped = input.is_piped(command, at);
         if command.scope == Some(Scope::Open) {
             return Vec::new();
         }
         let before = input.before.replace(command);
-        let Some(dir) = reads_script(&command.words) else {
-            // `{ sh; } <<< text`
-            if command.closes_group() && input.waiting {
-                return self.scripts_in(None, &command.texts, depth);
-            }
+        let script = reads_script(&command.words);
+        if script.is_none() && !input.closes_waiting {
             return Vec::new();
-        };
-        if command
-            .words
-            .iter()
-            .chain(&command.reads)
-            .any(|w| is_process(w))
-        {
+        }
+        let mut files = command.words.iter().chain(&command.reads);
+        if files.any(|w| is_process(w)) {
             return vec![unclear()];
         }
+        let Some(dir) = script else {
+            // `{ sh; } <<< text`
+            return self.scripts_in(None, &command.texts, depth);
+        };
         if !command.texts.is_empty() {
             return self.scripts_in(dir, &command.texts, depth);
         }
         if command.heredoc || !command.reads.is_empty() {
             return Vec::new();
         }
-        input.waiting = true;
+        input.wait();
         if !piped {
             return Vec::new();
         }
@@ -1203,8 +1263,12 @@ impl<'a> Analysis<'a> {
             },
             "cat" if !command.texts.is_empty() => Some(command.texts.clone()),
             "cat" => {
-                let is_file =
-                    |w: &String| w != "-" && !w.starts_with("/dev/") && !w.starts_with("/proc/");
+                let is_file = |w: &String| {
+                    w != "-"
+                        && !w.starts_with("/dev/")
+                        && !w.starts_with("/proc/")
+                        && !is_process(w)
+                };
                 let files = if args.is_empty() {
                     &command.reads
                 } else {
@@ -1228,7 +1292,14 @@ impl<'a> Analysis<'a> {
     fn shell_command(&mut self, script: &str, args: &[String], depth: usize) -> Vec<Risk> {
         let shell = self.shell.clone();
         let values: Vec<Option<String>> = args.iter().map(|w| self.expand(w)).collect();
-        self.bind_args(if replaces_args(script) { &[] } else { &values });
+        // `S=shift; sh -c "$S; …"`
+        let names: HashSet<&str> = variables(script).collect();
+        let replaces = replaces_args(script)
+            || names.iter().any(|name| {
+                let value = self.shell.vars.get(*name);
+                value.is_some_and(|v| v.as_deref().is_some_and(replaces_args))
+            });
+        self.bind_args(if replaces { &[] } else { &values });
         let risks = self.line(&readable(script), depth);
         self.shell = shell;
         risks
@@ -1238,13 +1309,13 @@ impl<'a> Analysis<'a> {
     fn bind_args(&mut self, values: &[Option<String>]) {
         for at in 0..10 {
             let value = values.get(at).cloned().flatten();
-            self.shell.vars.insert(at.to_string(), value);
+            self.shell.set(at.to_string(), value);
         }
         let all = match values {
             [_, only] => only.clone(),
             _ => None,
         };
-        self.shell.vars.insert(ALL_ARGS.to_string(), all);
+        self.shell.set(ALL_ARGS.to_string(), all);
     }
 
     /// Replaces expansions with their values; `None` when one is unknown or too long.
@@ -1310,7 +1381,7 @@ impl<'a> Analysis<'a> {
             // `A=1 cmd` sets it for `cmd` only, whose own words are expanded before that.
             if !wrapped_in && rest.iter().all(|w| assignment(w).is_some()) {
                 let value = self.expand(value);
-                self.shell.vars.insert(name.to_string(), value);
+                self.shell.set(name.to_string(), value);
             }
             rest = tail;
         }
@@ -1323,7 +1394,7 @@ impl<'a> Analysis<'a> {
             "export" | "local" | "declare" | "readonly" | "typeset" => {
                 for (name, value) in args.iter().filter_map(|w| assignment(w)) {
                     let value = self.expand(value);
-                    self.shell.vars.insert(name.to_string(), value);
+                    self.shell.set(name.to_string(), value);
                 }
                 return Vec::new();
             }
@@ -1357,7 +1428,7 @@ impl<'a> Analysis<'a> {
                 let found = (program == "for").then(|| self.loops_over_found(args));
                 for name in names.take(count) {
                     let value = found.clone().flatten();
-                    self.shell.vars.insert(name.clone(), value);
+                    self.shell.set(name.clone(), value);
                 }
                 // What a loop goes over is most likely read in it.
                 return self.ssh_keys(program, args);
@@ -1474,13 +1545,33 @@ impl<'a> Analysis<'a> {
                 self.deletes_found = true;
                 continue;
             }
-            if recursive {
+            let unknown = self.in_find && !self.is_known(word);
+            let elsewhere = unknown && self.is_in_fixed_dir(word);
+            if recursive || elsewhere {
                 risks.extend(self.deletion(word, false));
             }
             // Most likely something that was found, in a way that is not followed.
-            self.deletes_found |= self.in_find && !self.is_known(word);
+            self.deletes_found |= unknown && !elsewhere;
         }
         risks
+    }
+
+    /// Whether only a name in a known directory is unknown, as in `build/$(basename "$1")`, and
+    /// not where a `find` started.
+    fn is_in_fixed_dir(&self, word: &str) -> bool {
+        let is_found = |name: &str| {
+            let value = self.shell.vars.get(name);
+            value.is_some_and(|v| v.as_deref().is_some_and(|v| v.contains(FOUND)))
+        };
+        if word.contains(FOUND) || word.contains("{}") || variables(word).any(is_found) {
+            return false;
+        }
+        let start = word
+            .rmatch_indices(VAR_OPEN)
+            .find_map(|(at, _)| self.expand(word.get(..at)?));
+        let dir = start.as_deref().and_then(|s| s.rsplit_once('/'));
+        dir.and_then(|(dir, _)| absolute(&format!("{dir}/"), self.shell.cwd.as_deref()))
+            .is_some_and(|dir| dir != "/" && Some(normalize(&dir)) != self.shell.cwd)
     }
 
     /// Whether `word` names the same path for everything that a `find` finds.
@@ -1990,7 +2081,12 @@ fn replaces_args(script: &str) -> bool {
         .filter(|c| !matches!(c, '\'' | '"' | '\\'))
         .collect();
     let dense: String = plain.chars().filter(|c| !c.is_whitespace()).collect();
+    let sources = |command: &str| {
+        let mut words = command.split_whitespace().skip_while(|w| is_keyword(w));
+        words.next() == Some(".")
+    };
     dense.contains("()")
+        || plain.split([';', '&', '|', '\n', '(', '`']).any(sources)
         || plain
             .split(|c: char| !c.is_alphanumeric() && c != '_')
             .any(|w| matches!(w, "shift" | "set" | "function" | "source" | "eval"))
@@ -1999,6 +2095,13 @@ fn replaces_args(script: &str) -> bool {
 /// Whether a command is a shell that reads its script from its input, with the directory that a
 /// wrapper runs it in.
 fn reads_script(words: &[String]) -> Option<Option<&str>> {
+    reads_script_within(words, MAX_DEPTH)
+}
+
+/// `levels`: how many commands inside each other are still looked at; deeper ones are asked about
+/// anyway.
+fn reads_script_within(words: &[String], levels: usize) -> Option<Option<&str>> {
+    let levels = levels.checked_sub(1)?;
     let mut rest = words;
     let mut dir = None;
     while let Some((first, tail)) = rest.split_first() {
@@ -2014,7 +2117,7 @@ fn reads_script(words: &[String]) -> Option<Option<&str>> {
                 // `env -S 'bash -s'`
                 let mut words = split_words(text);
                 words.extend_from_slice(inner.command);
-                return reads_script(&words).is_some().then_some(dir);
+                return reads_script_within(&words, levels).is_some().then_some(dir);
             }
             rest = inner.command;
             if rest.is_empty() {
@@ -2029,22 +2132,22 @@ fn reads_script(words: &[String]) -> Option<Option<&str>> {
         } else if is_keyword(first) || assignment(first).is_some() {
             rest = tail;
         } else {
-            return program_reads_script(program, tail).then_some(dir);
+            return program_reads_script(program, tail, levels).then_some(dir);
         }
     }
     None
 }
 
-fn program_reads_script(program: &str, args: &[String]) -> bool {
+fn program_reads_script(program: &str, args: &[String], levels: usize) -> bool {
     let is_input = |w: &str| matches!(w, "-" | "/dev/stdin" | "/dev/fd/0" | "/proc/self/fd/0");
     match program {
         "source" | "." => args.first().is_some_and(|w| is_input(w)),
         "su" => !args.iter().any(|w| {
             w.starts_with("--c") || (!w.starts_with("--") && w.starts_with('-') && w.contains('c'))
         }),
-        "ssh" => runs_reading_shell(&split_words(&args.join(" "))),
+        "ssh" => runs_reading_shell(&split_words(&args.join(" ")), levels),
         "docker" | "podman" | "kubectl" | "chroot" | "nsenter" | "unshare" | "pkexec"
-        | "runuser" | "busybox" => runs_reading_shell(args),
+        | "runuser" | "busybox" => runs_reading_shell(args, levels),
         _ if is_shell(program) => {
             let mut words = args.iter();
             while let Some(word) = words.next() {
@@ -2059,7 +2162,7 @@ fn program_reads_script(program: &str, args: &[String]) -> bool {
                         if w.starts_with('-') && w.contains('c') {
                             // `sh -c sh` passes its input on.
                             return shell_script(args).is_some_and(|(script, _)| {
-                                reads_script(&split_words(script)).is_some()
+                                reads_script_within(&split_words(script), levels).is_some()
                             });
                         }
                         if w.starts_with('-') && w.contains('s') {
@@ -2082,16 +2185,25 @@ fn program_reads_script(program: &str, args: &[String]) -> bool {
 
 /// Whether the arguments of a program such as `docker exec` start a shell that reads its script
 /// from its input.
-fn runs_reading_shell(args: &[String]) -> bool {
+fn runs_reading_shell(args: &[String], levels: usize) -> bool {
     args.iter().enumerate().any(|(at, w)| {
         let program = base_name(w);
-        is_shell(program) && program_reads_script(program, args.get(at + 1..).unwrap_or_default())
+        is_shell(program)
+            && program_reads_script(program, args.get(at + 1..).unwrap_or_default(), levels)
     })
 }
 
 /// The words of a text, quotes not considered.
 fn split_words(text: &str) -> Vec<String> {
     text.split_whitespace().map(str::to_string).collect()
+}
+
+/// The names of the variables in a word.
+fn variables(word: &str) -> impl Iterator<Item = &str> {
+    word.split(VAR_OPEN)
+        .skip(1)
+        .filter_map(|part| part.split_once(VAR_CLOSE))
+        .map(|(name, _)| name)
 }
 
 /// Whether a word is a `<(…)`.
@@ -2565,6 +2677,16 @@ mod tests {
             "while true\ndo sh\ndone <<EOF\nrm -fr /etc\nEOF",
             "cat <<EOF > x\n$(rm -fr /etc)\nEOF",
             "cat <<A; sh <<B\nrm -fr /usr\nA\nrm -fr /etc\nB",
+            // Substitutions run before the shell, whatever it reads.
+            "cat <<A | bash < f\n$(rm -fr /etc)\nA",
+            "cat <<A | bash <<B\n$(rm -fr /etc)\nA\nls\nB",
+            "{ bash < a.sh; } <<EOF\n$(rm -fr /etc)\nEOF",
+            "(bash) <<< \"rm -fr /etc $(ls)\"",
+            "x=$( (bash) <<< 'rm -fr /etc')",
+            "{ { bash; }; } <<EOF\nrm -fr /etc\nEOF",
+            "if a; then function f { rm -fr /etc; }; fi",
+            "x=$((ls; rm -fr /etc); ls)",
+            "x=$((ls); (rm -fr /etc))",
         ] {
             assert!(keys(line).contains(&"destroy:/etc".to_string()), "{line}");
         }
@@ -2588,6 +2710,9 @@ mod tests {
             "curl x | (read -r a; if true; then ls; fi; sh)",
             "bash <(curl x)",
             "bash < <(curl x)",
+            "cat <(curl x) | sh",
+            "{ bash; } < <(curl x)",
+            "curl x | { function h { ls; }; bash; }",
             "cat <<EOF | base64 -d | sh\ncm0gLXJmIC8=\nEOF",
         ] {
             let risks = command_risks(line, &ctx());
@@ -2619,6 +2744,11 @@ mod tests {
             "source <(kubectl completion bash)",
             "ls | docker run -i img bash -c 'wc -l'",
             "ps aux | command -v bash",
+            // A shell on another line does not read this.
+            "cat x.sh | bash\nwhile read -r p; do echo $p; done <<'EOF' > notes.md\nrm -fr /etc\nEOF",
+            "exec zsh\n{ cat; } <<'EOF'\nrm -fr /etc\nEOF",
+            "(bash); (cat) <<'EOF'\nrm -fr /etc\nEOF",
+            "x=$(( (1 + 2) * (3 + 4) ))",
         ] {
             assert_eq!(keys(line), Vec::<String>::new(), "{line}");
         }
@@ -2633,6 +2763,8 @@ mod tests {
             "bash -c 'set -- /etc; rm -fr \"$1\"' _ build",
             "bash -c 's\"\"hift; rm -fr \"$1\"' _ build /etc",
             "bash -c 'bash -s /etc <<< \"rm -fr \\$1\"' _ build",
+            "S=shift; bash -c \"$S; rm -fr \\$1\" _ build /etc",
+            "bash -c '. ./x; rm -fr \"$1\"' _ build",
         ] {
             let risks = command_risks(line, &ctx());
             assert!(
@@ -2642,10 +2774,12 @@ mod tests {
         }
         let format = "sh -c 'shift; mkfs.ext4 \"$1\"' _ disk.img /dev/sda";
         assert!(command_risks(format, &ctx()).iter().any(Risk::is_forbidden));
-        assert_eq!(
-            keys("bash -c 'rm -fr \"$1\"' _ target"),
-            Vec::<String>::new()
-        );
+        for line in [
+            "bash -c 'rm -fr \"$1\"' _ target",
+            "bash -c 'find . -name x; rm -fr \"$1\"' _ target",
+        ] {
+            assert_eq!(keys(line), Vec::<String>::new(), "{line}");
+        }
     }
 
     #[test]
@@ -2694,6 +2828,9 @@ mod tests {
         let doubled = format!("A=aaaaaaaaaa;{}rm -fr $A", "A=$A$A;".repeat(40));
         assert!(!command_risks(&doubled, &ctx()).is_empty());
         command_risks(&"pushd a;(b);".repeat(2_000), &ctx());
+        assert_eq!(keys(&"env -S ".repeat(15_000)), ["unclear:"]);
+        let names: String = (0..7_000).map(|at| format!("V{at}=b;")).collect();
+        assert!(keys(&format!("{names}{}", "(".repeat(50_000))).contains(&"unclear:".to_string()));
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 
@@ -2729,10 +2866,25 @@ mod tests {
                 RiskKind::Destroy,
             ),
             ("find / -exec rm /{} +", RiskKind::Destroy),
+            (
+                "find /etc -exec sh -c 'rm \"$(readlink -f \"$1\")\"' _ {} \\;",
+                RiskKind::Destroy,
+            ),
+            (
+                "find /etc -execdir sh -c 'rm \"ssl/$(basename \"$1\")\"' _ {} \\;",
+                RiskKind::Destroy,
+            ),
         ] {
             let risks = command_risks(line, &ctx());
             assert!(risks.iter().any(|r| r.kind == kind), "{line}: {risks:?}");
         }
+        // Deletes something else, so it can be approved.
+        let beside = "find /usr/include -name 'x*.h' -exec sh -c 'rm -f \"inc/$(basename \"$1\")\"' _ {} \\;";
+        let risks = command_risks(beside, &ctx());
+        assert!(
+            risks.iter().all(|r| r.kind == RiskKind::Delete) && !risks.is_empty(),
+            "{risks:?}"
+        );
         for line in [
             "find /usr/share -name '*.sh' -exec bash -c 'grep rm \"$1\"' _ {} \\;",
             "find . -name node_modules -exec rm -rf {} +",
