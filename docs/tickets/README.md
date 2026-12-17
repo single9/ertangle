@@ -284,3 +284,7 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T216](T216-reload-own-hidden-projects.md) | A TUI reads its own host's hidden projects only at startup | P3 | - |
 | [T217](T217-split-long-functions.md) | Split long functions and remove duplication found in the v1.14.0 review | P3 | - |
 | [T218](T218-scripts-only-known-at-run-time.md) | Risk checks miss scripts that are only known at run time | P2 | T207 |
+| [T219](T219-merge-with-unrelated-local-changes.md) | Merge a worker while the main workspace has unrelated local changes (已完成) | P2 | - |
+| [T220](T220-say-what-kill-does-to-the-worktree.md) | `ertangle_kill` says what happens to the worktree (已完成) | P3 | - |
+| [T221](T221-spawn-reply-names-shared-worktree-files.md) | The spawn reply names what the worktree shares with the main workspace (已完成) | P3 | - |
+| [T222](T222-size-of-the-shared-cargo-target.md) | Show and clean the shared cargo target | P3 | - |

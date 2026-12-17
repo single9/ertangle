@@ -4,6 +4,7 @@ use crate::git::*;
 use ertangle_core::{
     AgentKind, Cost, Decision, LimitKind, PermissionPolicy, Quota, QuotaWindow, Role, TaskStatus,
 };
+use ertangle_protocol::MergeStrategy;
 
 // -----------------------------------------------------------------------
 // T05: Remote and socket security
@@ -1230,15 +1231,191 @@ fn merge_conflict_is_aborted() {
     assert!(!has_uncommitted(&repo).unwrap());
 }
 
+/// Commits `content` to `file` in the worktree of a new worker.
+fn worker_with_file(repo: &Path, id: &str, file: &str, content: &str) -> Session {
+    let s = wt_session(repo, id);
+    let wt = Path::new(&s.cwd);
+    fs::write(wt.join(file), content).unwrap();
+    git(wt, &["add", "-f", file]);
+    git(wt, &["commit", "-qm", "worker change"]);
+    s
+}
+
+/// Moves main forward so that a worker branch can no longer be fast-forwarded.
+fn diverge(repo: &Path) {
+    fs::write(repo.join("main.txt"), "main\n").unwrap();
+    git(repo, &["add", "main.txt"]);
+    git(repo, &["commit", "-qm", "main change"]);
+}
+
+fn merge_with(repo: &Path, s: &Session, strategy: MergeStrategy) -> anyhow::Result<String> {
+    crate::git::merge_worktree_strategy(repo, s, strategy, false)
+}
+
 #[test]
-fn merge_refuses_dirty_main() {
-    let repo = temp_repo("m3");
-    let s = wt_session(&repo, "s3");
-    fs::write(Path::new(&s.cwd).join("n.txt"), "n").unwrap();
-    fs::write(repo.join("a.txt"), "dirty\n").unwrap();
-    assert!(merge_worktree(&repo, &s, false).is_err());
-    assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "dirty\n");
-    assert!(!repo.join("n.txt").exists());
+fn merge_keeps_unrelated_local_changes() {
+    use MergeStrategy::{Merge, Rebase, Squash};
+    for (i, (strategy, diverged)) in [
+        (Merge, false),
+        (Merge, true),
+        (Squash, false),
+        (Squash, true),
+        (Rebase, false),
+        (Rebase, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let repo = temp_repo(&format!("m3-{i}"));
+        let s = worker_with_file(&repo, &format!("s3-{i}"), "n.txt", "n\n");
+        if diverged {
+            diverge(&repo);
+        }
+        fs::write(repo.join("a.txt"), "dirty\n").unwrap();
+        fs::write(repo.join("notes.txt"), "notes\n").unwrap();
+
+        merge_with(&repo, &s, strategy).unwrap();
+
+        assert_eq!(git(&repo, &["show", "HEAD:n.txt"]), "n", "case {i}");
+        assert_eq!(git(&repo, &["show", "HEAD:a.txt"]), "base", "case {i}");
+        assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "dirty\n");
+        assert_eq!(
+            fs::read_to_string(repo.join("notes.txt")).unwrap(),
+            "notes\n"
+        );
+        let status = git(&repo, &["status", "--porcelain", "a.txt", "notes.txt"]);
+        assert_eq!(status, "M a.txt\n?? notes.txt", "case {i}");
+        assert_eq!(git(&repo, &["stash", "list"]), "");
+    }
+}
+
+#[test]
+fn merge_refuses_overlapping_local_changes_by_name() {
+    use MergeStrategy::{Merge, Rebase, Squash};
+    for (i, strategy) in [Merge, Squash, Rebase].into_iter().enumerate() {
+        // Modified, untracked and ignored: git itself would overwrite the last one silently.
+        for (file, ignored) in [("a.txt", false), ("new.txt", false), ("local.env", true)] {
+            let repo = temp_repo(&format!("m3o-{i}-{ignored}"));
+            fs::write(repo.join(".gitignore"), "*.env\n").unwrap();
+            git(&repo, &["add", "."]);
+            git(&repo, &["commit", "-qm", "ignore"]);
+            let s = worker_with_file(&repo, "s3o", file, "worker\n");
+            fs::write(repo.join(file), "mine\n").unwrap();
+            let head = git(&repo, &["rev-parse", "HEAD"]);
+            let branch_head = git(Path::new(&s.cwd), &["rev-parse", "HEAD"]);
+
+            let err = merge_with(&repo, &s, strategy).unwrap_err().to_string();
+
+            assert!(err.contains(file), "{err}");
+            assert_eq!(fs::read_to_string(repo.join(file)).unwrap(), "mine\n");
+            assert_eq!(git(&repo, &["rev-parse", "HEAD"]), head);
+            assert_eq!(git(Path::new(&s.cwd), &["rev-parse", "HEAD"]), branch_head);
+        }
+    }
+}
+
+#[test]
+fn merge_checks_worker_changes_that_are_not_committed_yet() {
+    let repo = temp_repo("m3p");
+    let s = wt_session(&repo, "s3p");
+    let wt = Path::new(&s.cwd);
+    fs::write(wt.join("a.txt"), "worker\n").unwrap();
+    fs::write(repo.join("a.txt"), "mine\n").unwrap();
+    let err = merge_worktree(&repo, &s, false).unwrap_err().to_string();
+    assert!(err.contains("a.txt"), "{err}");
+    assert!(has_uncommitted(wt).unwrap(), "nothing is committed yet");
+    assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "mine\n");
+}
+
+#[test]
+fn merge_conflict_keeps_unrelated_local_changes() {
+    use MergeStrategy::{Merge, Rebase, Squash};
+    for (i, strategy) in [Merge, Squash, Rebase].into_iter().enumerate() {
+        let repo = temp_repo(&format!("m3c-{i}"));
+        fs::write(repo.join("b.txt"), "b\n").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-qm", "b"]);
+        let s = worker_with_file(&repo, "s3c", "a.txt", "worker\n");
+        fs::write(repo.join("a.txt"), "main\n").unwrap();
+        git(&repo, &["commit", "-qam", "main change"]);
+        fs::write(repo.join("b.txt"), "dirty\n").unwrap();
+        let head = git(&repo, &["rev-parse", "HEAD"]);
+
+        let err = merge_with(&repo, &s, strategy).unwrap_err().to_string();
+
+        assert!(err.contains("a.txt"), "{err}");
+        assert_eq!(git(&repo, &["rev-parse", "HEAD"]), head);
+        assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "main\n");
+        assert_eq!(fs::read_to_string(repo.join("b.txt")).unwrap(), "dirty\n");
+        assert_eq!(git(&repo, &["diff", "--name-only"]), "b.txt", "case {i}");
+        assert_eq!(git(&repo, &["diff", "--cached", "--name-only"]), "");
+    }
+}
+
+#[test]
+fn staged_local_changes_never_end_up_in_a_merge_commit() {
+    let staged_repo = |tag: &str, diverged: bool| {
+        let repo = temp_repo(tag);
+        let s = worker_with_file(&repo, "s3s", "n.txt", "n\n");
+        if diverged {
+            diverge(&repo);
+        }
+        fs::write(repo.join("a.txt"), "staged\n").unwrap();
+        git(&repo, &["add", "a.txt"]);
+        (repo, s)
+    };
+    for (tag, strategy, diverged) in [
+        ("m3s-a", MergeStrategy::Squash, false),
+        ("m3s-b", MergeStrategy::Merge, true),
+    ] {
+        let (repo, s) = staged_repo(tag, diverged);
+        let err = merge_with(&repo, &s, strategy).unwrap_err().to_string();
+        assert!(err.contains("a.txt"), "{err}");
+        assert!(!repo.join("n.txt").exists());
+    }
+    for (tag, strategy, diverged) in [
+        ("m3s-c", MergeStrategy::Merge, false),
+        ("m3s-d", MergeStrategy::Rebase, true),
+    ] {
+        let (repo, s) = staged_repo(tag, diverged);
+        merge_with(&repo, &s, strategy).unwrap();
+        assert!(repo.join("n.txt").exists());
+        assert_eq!(git(&repo, &["show", "HEAD:a.txt"]), "base");
+        assert_eq!(git(&repo, &["diff", "--cached", "--name-only"]), "a.txt");
+    }
+}
+
+#[test]
+fn merge_of_a_fetched_branch_follows_the_same_rules() {
+    use MergeStrategy::{Merge, Rebase, Squash};
+    let merge = |repo: &Path, s: &Session, strategy| {
+        let branch = s.branch.as_deref().unwrap();
+        crate::xhost_spawn::merge_fetched_ref(repo, branch, "w", strategy, false)
+    };
+    for (i, strategy) in [Merge, Squash, Rebase].into_iter().enumerate() {
+        let repo = temp_repo(&format!("m3f-{i}"));
+        let s = worker_with_file(&repo, "s3f", "n.txt", "n\n");
+        diverge(&repo);
+        let head = git(&repo, &["rev-parse", "HEAD"]);
+
+        fs::write(repo.join("n.txt"), "mine\n").unwrap();
+        let err = merge(&repo, &s, strategy).unwrap_err().to_string();
+        assert!(err.contains("n.txt"), "{err}");
+        assert_eq!(fs::read_to_string(repo.join("n.txt")).unwrap(), "mine\n");
+        fs::remove_file(repo.join("n.txt")).unwrap();
+
+        fs::write(repo.join("a.txt"), "dirty\n").unwrap();
+        git(&repo, &["add", "a.txt"]);
+        let err = merge(&repo, &s, strategy).unwrap_err().to_string();
+        assert!(err.contains("a.txt"), "{err}");
+        assert_eq!(git(&repo, &["rev-parse", "HEAD"]), head);
+
+        git(&repo, &["reset", "-q"]);
+        merge(&repo, &s, strategy).unwrap();
+        assert_eq!(git(&repo, &["show", "HEAD:n.txt"]), "n");
+        assert_eq!(git(&repo, &["show", "HEAD:a.txt"]), "base");
+        assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "dirty\n");
+    }
 }
 
 #[test]
@@ -14226,6 +14403,84 @@ fn kill_spawned_is_limited_to_the_callers_descendants() {
         .unwrap()
         .sessions
         .contains_key("ses_other"));
+}
+
+#[test]
+fn kill_spawned_removes_a_worktree_nobody_needs_and_says_so() {
+    let (shared, repo) = sweep_shared("t220a");
+    let s = start_worker(&shared, &repo, "ses_w", SessionStatus::Idle);
+    add_task(&shared, "task_1", "ses_w", TaskStatus::Done);
+    let Frame::Ok { note: Some(note) } = kill_as(&shared, "ses_boss", "ses_w") else {
+        panic!("expected a note");
+    };
+    assert!(note.contains("已移除"), "{note}");
+    assert!(note.contains(s.branch.as_deref().unwrap()), "{note}");
+    assert!(!Path::new(&s.cwd).exists());
+    assert!(is_archived(&shared, "ses_w"));
+}
+
+#[test]
+fn kill_spawned_keeps_a_needed_worktree_and_names_the_reason() {
+    let (shared, repo) = sweep_shared("t220b");
+    let unmerged = start_worker(&shared, &repo, "ses_unmerged", SessionStatus::Idle);
+    commit_in(Path::new(&unmerged.cwd));
+    let dirty = start_worker(&shared, &repo, "ses_dirty", SessionStatus::Idle);
+    fs::write(Path::new(&dirty.cwd).join("a.txt"), "wip\n").unwrap();
+    let open = start_worker(&shared, &repo, "ses_open", SessionStatus::Idle);
+    add_task(&shared, "task_open", "ses_open", TaskStatus::Doing);
+
+    for (s, reason) in [
+        (&unmerged, "合併"),
+        (&dirty, "未 commit"),
+        (&open, "task_open"),
+    ] {
+        let Frame::Ok { note: Some(note) } = kill_as(&shared, "ses_boss", &s.id) else {
+            panic!("expected a note for {}", s.id);
+        };
+        assert!(note.contains("保留 worktree"), "{note}");
+        assert!(note.contains(&s.cwd), "{note}");
+        let (_, why) = note.split_once('：').unwrap();
+        assert!(why.contains(reason), "{note}");
+        assert!(Path::new(&s.cwd).exists(), "{}", s.id);
+        assert!(is_active(&shared, &s.id));
+    }
+}
+
+#[test]
+fn kill_by_the_user_keeps_the_worktree_for_resuming() {
+    let (shared, repo) = sweep_shared("t220c");
+    let s = start_worker(&shared, &repo, "ses_w", SessionStatus::Idle);
+    let (tx, rx) = crate::client_channel(None);
+    shared.handle(
+        &tx,
+        Request::Kill {
+            session: "ses_w".into(),
+        },
+    );
+    let frame = rx.rx.recv_timeout(Duration::from_secs(30)).expect("reply");
+    assert!(matches!(frame, Frame::Ok { note: None }), "{frame:?}");
+    assert!(Path::new(&s.cwd).exists());
+}
+
+#[test]
+fn spawn_note_names_what_the_worktree_shares() {
+    use crate::handlers::session::{linked_paths_note, shared_worktree_note};
+    let repo = temp_repo("t221");
+    let s = wt_session(&repo, "ses_n");
+    let env = |dir: &str| vec![("CARGO_TARGET_DIR".to_string(), dir.to_string())];
+    assert_eq!(shared_worktree_note(&s, &[]), "");
+
+    fs::write(repo.join(".gitignore"), ".env\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "ignore"]);
+    fs::write(repo.join(".env"), "SECRET=1\n").unwrap();
+    let s = wt_session(&repo, "ses_env");
+    let note = shared_worktree_note(&s, &env("/tmp/configured"));
+    assert_eq!(note, " linked=.env CARGO_TARGET_DIR=/tmp/configured");
+
+    let many: Vec<String> = (0..14).map(|i| format!("f{i}")).collect();
+    let note = linked_paths_note(&many);
+    assert!(note.ends_with("f11,+2"), "{note}");
 }
 
 #[test]

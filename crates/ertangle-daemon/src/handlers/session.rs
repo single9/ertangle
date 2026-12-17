@@ -603,6 +603,8 @@ pub(crate) fn handle_spawn_with(
             return;
         }
     }
+    let worktree_note = (session.branch.is_some() && spawn.inherit_from.is_none())
+        .then(|| shared_worktree_note(&session, &resolved.env));
     let launch = Launch {
         id: id.clone(),
         kind: kind.clone(),
@@ -667,6 +669,9 @@ pub(crate) fn handle_spawn_with(
                 kind.id(),
                 session.model.as_deref().unwrap_or("default")
             ));
+            if let Some(n) = &worktree_note {
+                note.push_str(n);
+            }
             if let Some(n) = &spawn_note {
                 note.push_str(&tr!("({n})", n = n));
             }
@@ -795,17 +800,13 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
     // Agents in worktrees share a single cargo target: avoids redundant builds, and cargo's directory lock
     // serializes builds/tests across workers without saturating CPU. Placed before `resolved.env` so config can override it.
     let loaded_cfg = config::Config::load(&config_dir(), &cwd);
-    if loaded_cfg.agent_spawn.shared_cargo_target()
-        && std::env::var_os("CARGO_TARGET_DIR").is_none()
-    {
-        let target = lock(&shared.inner)
-            .state
-            .sessions
-            .get(&id)
-            .and_then(shared_cargo_target_dir);
-        if let Some(t) = target {
-            env.push(("CARGO_TARGET_DIR".to_string(), t));
-        }
+    let shared_target = lock(&shared.inner)
+        .state
+        .sessions
+        .get(&id)
+        .and_then(|s| shared_cargo_target(&loaded_cfg, s));
+    if let Some(t) = shared_target {
+        env.push((CARGO_TARGET_ENV.to_string(), t));
     }
     env.extend(resolved.env.iter().cloned());
     let outer_sandbox = {
@@ -825,7 +826,7 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
                 ertangle_adapter::sandbox::default_agent_rw_paths(&kind, &home, Some(&runtime_dir));
             if let Some(cargo_target) = env
                 .iter()
-                .find(|(k, _)| k == "CARGO_TARGET_DIR")
+                .find(|(k, _)| k == CARGO_TARGET_ENV)
                 .map(|(_, v)| PathBuf::from(v))
             {
                 extra_rw_paths.push(cargo_target);
@@ -2296,11 +2297,22 @@ pub(crate) fn stop_session(
 }
 
 pub(crate) fn handle_kill(shared: &Arc<Shared>, reply: &ClientTx, session: String) {
+    kill_session(shared, reply, session, false);
+}
+
+/// Kills a local or remote session. `settle` also removes the worktree when nothing in it is
+/// needed any more, and tells the caller what happened to it.
+fn kill_session(shared: &Arc<Shared>, reply: &ClientTx, session: String, settle: bool) {
     match stop_session(shared, &session) {
         Some(sid) => {
             // A killed scratch session leaves nothing behind.
             shared.drop_scratch_session(&sid);
-            let _ = reply.send(Frame::ok());
+            let note = if settle {
+                shared.settle_killed_worker(&sid)
+            } else {
+                None
+            };
+            let _ = reply.send(Frame::Ok { note });
         }
         None if shared.drop_ended_scratch(&session) => {
             let _ = reply.send(Frame::ok());
@@ -2360,7 +2372,7 @@ pub(crate) fn handle_kill_spawned(
     };
     if lock(&shared.inner).state.sessions.contains_key(&sid) {
         if spawned_by(shared, &sid, &caller) {
-            handle_kill(shared, reply, sid);
+            kill_session(shared, reply, sid, true);
         } else {
             let _ = reply.send(denied());
         }
@@ -2889,6 +2901,54 @@ pub(crate) fn handle_artifact(
     };
     shared.emit(Event::BusMessage { message });
     let _ = reply.send(Frame::ok_note(tr!("已分享產出 {id}", id = id)));
+}
+
+const CARGO_TARGET_ENV: &str = "CARGO_TARGET_DIR";
+/// Linked paths named in a spawn reply before the rest is only counted.
+const MAX_LINKS_IN_NOTE: usize = 12;
+
+/// Shared cargo target a session gets from ertangle, unless disabled or already set for the daemon.
+fn shared_cargo_target(cfg: &config::Config, s: &ertangle_core::Session) -> Option<String> {
+    if !cfg.agent_spawn.shared_cargo_target() || std::env::var_os(CARGO_TARGET_ENV).is_some() {
+        return None;
+    }
+    shared_cargo_target_dir(s)
+}
+
+/// What a new worktree shares with the main workspace, as ` linked=… CARGO_TARGET_DIR=…`.
+/// `agent_env` is the configured environment, which overrides the shared directory.
+pub(crate) fn shared_worktree_note(
+    s: &ertangle_core::Session,
+    agent_env: &[(String, String)],
+) -> String {
+    let cwd = Path::new(&s.cwd);
+    let mut note = linked_paths_note(&crate::git::read_provisioned_links(cwd));
+    let target = agent_env
+        .iter()
+        .rev()
+        .find(|(k, _)| k == CARGO_TARGET_ENV)
+        .map(|(_, v)| v.clone())
+        .or_else(|| shared_cargo_target(&config::Config::load(&config_dir(), cwd), s));
+    if let Some(dir) = target {
+        note.push_str(&format!(" {CARGO_TARGET_ENV}={dir}"));
+    }
+    note
+}
+
+pub(crate) fn linked_paths_note(links: &[String]) -> String {
+    if links.is_empty() {
+        return String::new();
+    }
+    let named: Vec<&str> = links
+        .iter()
+        .take(MAX_LINKS_IN_NOTE)
+        .map(String::as_str)
+        .collect();
+    let more = match links.len().saturating_sub(MAX_LINKS_IN_NOTE) {
+        0 => String::new(),
+        n => format!(",+{n}"),
+    };
+    format!(" linked={}{more}", named.join(","))
 }
 
 /// Shared cargo target directory for worktree sessions (`<repo>/.ertangle/target`); `None` if not in a worktree or not a Cargo project.

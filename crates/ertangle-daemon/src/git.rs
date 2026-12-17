@@ -772,12 +772,27 @@ fn is_godot_import_noise(dir: &Path, status: &str, path: &str) -> bool {
     false
 }
 
-/// Lists genuinely uncommitted file paths in the workspace (uses `-z` with `core.quotePath=false`, ignoring `.ertangle/`, provisioned links, and Godot import/UID noise).
-fn pending_uncommitted_paths(dir: &Path) -> Result<Vec<String>> {
-    let out = git_output(
-        dir,
-        &["-c", "core.quotePath=false", "status", "--porcelain", "-z"],
-    )?;
+/// One entry of `git status --porcelain -z`.
+struct StatusEntry {
+    /// Two-letter status code (`XY`: index, worktree).
+    code: String,
+    path: String,
+    /// Original path of a rename or copy.
+    from: Option<String>,
+}
+
+impl StatusEntry {
+    fn is_staged(&self) -> bool {
+        !self.code.starts_with([' ', '?', '!'])
+    }
+}
+
+/// Genuinely uncommitted entries of the workspace (uses `-z` with `core.quotePath=false`, ignoring
+/// `.ertangle/`, provisioned links, and Godot import/UID noise). `extra_args` go to `git status`.
+fn uncommitted_entries(dir: &Path, extra_args: &[&str]) -> Result<Vec<StatusEntry>> {
+    let mut args = vec!["-c", "core.quotePath=false", "status", "--porcelain", "-z"];
+    args.extend(extra_args);
+    let out = git_output(dir, &args)?;
     if !out.status.success() {
         bail!(
             "{}",
@@ -787,7 +802,7 @@ fn pending_uncommitted_paths(dir: &Path) -> Result<Vec<String>> {
             )
         );
     }
-    let mut paths = Vec::new();
+    let mut found = Vec::new();
     let mut entries = out.stdout.split(|&b| b == 0);
     while let Some(raw) = entries.next() {
         if raw.is_empty() {
@@ -797,9 +812,13 @@ fn pending_uncommitted_paths(dir: &Path) -> Result<Vec<String>> {
         let status = entry.get(..2).unwrap_or("");
         let path = entry.get(3..).unwrap_or(&entry);
         // In `-z` mode, rename/copy (R/C) appends the original path as the next NUL-delimited entry; consume it.
-        if status.contains('R') || status.contains('C') {
-            let _ = entries.next();
-        }
+        let from = if status.contains('R') || status.contains('C') {
+            entries
+                .next()
+                .map(|raw| String::from_utf8_lossy(raw).into_owned())
+        } else {
+            None
+        };
         if path == ".ertangle"
             || path.starts_with(".ertangle/")
             || is_provisioned_path(dir, path)
@@ -807,9 +826,21 @@ fn pending_uncommitted_paths(dir: &Path) -> Result<Vec<String>> {
         {
             continue;
         }
-        paths.push(path.to_owned());
+        found.push(StatusEntry {
+            code: status.to_owned(),
+            path: path.to_owned(),
+            from,
+        });
     }
-    Ok(paths)
+    Ok(found)
+}
+
+/// Paths of [`uncommitted_entries`].
+fn pending_uncommitted_paths(dir: &Path) -> Result<Vec<String>> {
+    Ok(uncommitted_entries(dir, &[])?
+        .into_iter()
+        .map(|e| e.path)
+        .collect())
 }
 
 /// Whether the directory has uncommitted changes (ignoring `.ertangle/`, provisioned links, and Godot import noise).
@@ -1004,6 +1035,160 @@ pub(crate) fn auto_commit_worktree(wt_dir: &Path, label: &str) -> Result<()> {
     Ok(())
 }
 
+/// Git options for merges into the main workspace: local changes stay in place instead of being stashed.
+pub(crate) const NO_AUTOSTASH: &[&str] = &["-c", "merge.autoStash=false"];
+
+/// Files whose presence in the git directory means an unfinished operation.
+const IN_PROGRESS_MARKERS: [&str; 5] = [
+    "MERGE_HEAD",
+    "rebase-merge",
+    "rebase-apply",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+];
+
+/// Fails when `main_repo` is not a git repo or is in the middle of a merge, rebase, cherry-pick or revert.
+pub(crate) fn ensure_no_operation_in_progress(main_repo: &Path) -> Result<()> {
+    let git_dir_out = git_output(main_repo, &["rev-parse", "--git-dir"])?;
+    if !git_dir_out.status.success() {
+        bail!(
+            "{}",
+            tr!("{repo} 不是 git repo", repo = format!("{main_repo:?}"))
+        );
+    }
+    // `join` keeps an absolute git dir as it is.
+    let git_dir = main_repo.join(String::from_utf8_lossy(&git_dir_out.stdout).trim());
+    for marker in IN_PROGRESS_MARKERS {
+        if git_dir.join(marker).exists() {
+            bail!(
+                "{}",
+                tr!(
+                    "主工作區正在合併、rebase 中 ({marker})，請先處理完畢",
+                    marker = marker
+                )
+            );
+        }
+    }
+    Ok(())
+}
+
+/// How a merge writes to the main workspace, which decides whether staged changes are safe.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IndexUse {
+    /// Fast-forward: staged changes of other files stay staged.
+    Keeps,
+    /// Creates a commit from the index: staged changes would end up in it.
+    Commits,
+}
+
+/// Whether two repo-relative paths are the same or one contains the other.
+fn paths_overlap(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim_end_matches('/'), b.trim_end_matches('/'));
+    let inside = |outer: &str, inner: &str| {
+        inner
+            .strip_prefix(outer)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    inside(a, b) || inside(b, a)
+}
+
+/// Paths that `git diff <args> HEAD...<branch>` reports as changed.
+fn changed_since_fork(main_repo: &Path, branch: &str, filter: &str) -> Result<Vec<String>> {
+    let range = format!("HEAD...{branch}");
+    let out = git_output(
+        main_repo,
+        &["diff", "--name-only", "-z", "--no-renames", filter, &range],
+    )?;
+    if !out.status.success() {
+        bail!(
+            "{}",
+            tr!(
+                "無法取得 {branch} 變更的檔案：{detail}",
+                branch = branch,
+                detail = String::from_utf8_lossy(&out.stderr).trim()
+            )
+        );
+    }
+    Ok(out
+        .stdout
+        .split(|&b| b == 0)
+        .filter(|raw| !raw.is_empty())
+        .map(|raw| String::from_utf8_lossy(raw).into_owned())
+        .collect())
+}
+
+/// The untracked or ignored file at `path`, or at the place of one of its directories, in `repo`.
+fn untracked_occupant(repo: &Path, path: &str) -> Option<String> {
+    Path::new(path)
+        .ancestors()
+        .filter(|p| !p.as_os_str().is_empty())
+        .find(|p| fs::symlink_metadata(repo.join(p)).is_ok_and(|m| !m.is_dir()))
+        .map(|p| p.to_string_lossy().into_owned())
+        .filter(|p| !is_git_tracked(repo, p))
+}
+
+/// Refuses a merge that could touch local changes of the main workspace; unrelated ones are fine.
+///
+/// `pending` are paths the worker changed but has not committed yet.
+pub(crate) fn ensure_local_changes_untouched(
+    main_repo: &Path,
+    branch: &str,
+    pending: &[String],
+    index: IndexUse,
+) -> Result<()> {
+    let mut changed = changed_since_fork(main_repo, branch, "--diff-filter=ACDMRTUXB")?;
+    changed.extend_from_slice(pending);
+    let mut added = changed_since_fork(main_repo, branch, "--diff-filter=A")?;
+    added.extend_from_slice(pending);
+
+    let local = uncommitted_entries(main_repo, &["--untracked-files=all"])?;
+    let mut overlap: std::collections::BTreeSet<String> = local
+        .iter()
+        .flat_map(|e| std::iter::once(&e.path).chain(e.from.as_ref()))
+        .filter(|path| changed.iter().any(|c| paths_overlap(c, path)))
+        .cloned()
+        .collect();
+    // Git overwrites ignored files silently, and `git status` does not list them.
+    overlap.extend(
+        added
+            .iter()
+            .filter_map(|path| untracked_occupant(main_repo, path)),
+    );
+    if !overlap.is_empty() {
+        let files: Vec<String> = overlap.into_iter().collect();
+        bail!(
+            "{}",
+            tr!(
+                "主工作區未 commit 的變更與此分支修改了相同的檔案，請先 commit 或 stash 後再合併：{files}",
+                files = files.join(", ")
+            )
+        );
+    }
+    let staged: Vec<&str> = local
+        .iter()
+        .filter(|e| e.is_staged())
+        .map(|e| e.path.as_str())
+        .collect();
+    if index == IndexUse::Commits && !staged.is_empty() {
+        bail!(
+            "{}",
+            tr!(
+                "主工作區有已暫存 (staged) 的變更，這次合併會把它們一起 commit，請先 commit 或取消暫存：{files}",
+                files = staged.join(", ")
+            )
+        );
+    }
+    Ok(())
+}
+
+/// Undoes a failed squash, keeping unrelated local changes (unlike `--hard`).
+pub(crate) fn undo_squash(main_repo: &Path) {
+    // A failed reset leaves the conflict visible in `git status`; the merge error is reported either way.
+    if let Err(e) = git_output(main_repo, &["reset", "--merge", "HEAD"]) {
+        tracing::warn!(error = %e, "failed to undo a squash merge");
+    }
+}
+
 /// Merges the session's worktree branch back into the main workspace (defaults to regular merge).
 #[cfg_attr(
     not(test),
@@ -1052,56 +1237,32 @@ pub(crate) fn merge_worktree_strategy_with(
         .as_deref()
         .with_context(|| tr!("此 session 沒有獨立的 worktree 分支"))?;
     // Precondition checks: do not touch the repo if any check fails.
-    let git_dir_out = git_output(main_repo, &["rev-parse", "--git-dir"])?;
-    if !git_dir_out.status.success() {
-        bail!(
-            "{}",
-            tr!("{repo} 不是 git repo", repo = format!("{main_repo:?}"))
-        );
-    }
-    let git_dir = {
-        let p = String::from_utf8_lossy(&git_dir_out.stdout)
-            .trim()
-            .to_string();
-        let p = PathBuf::from(p);
-        if p.is_absolute() {
-            p
-        } else {
-            main_repo.join(p)
-        }
+    ensure_no_operation_in_progress(main_repo)?;
+    let wt_dir = Path::new(&session.cwd);
+    let can_fast_forward = || {
+        git_output(main_repo, &["merge-base", "--is-ancestor", "HEAD", branch])
+            .is_ok_and(|o| o.status.success())
     };
-    for marker in ["MERGE_HEAD", "rebase-merge", "rebase-apply"] {
-        if git_dir.join(marker).exists() {
-            bail!(
-                "{}",
-                tr!(
-                    "主工作區正在合併、rebase 中 ({marker})，請先處理完畢",
-                    marker = marker
-                )
-            );
-        }
-    }
-    if has_uncommitted(main_repo)? {
-        bail!(
-            "{}",
-            tr!("主工作區有未 commit 的變更，請先 commit 或 stash 後再合併")
-        );
-    }
+    let check_local_changes = |pending: &[String]| {
+        let index = match strategy {
+            MergeStrategy::Rebase => IndexUse::Keeps,
+            MergeStrategy::Merge if can_fast_forward() => IndexUse::Keeps,
+            MergeStrategy::Merge | MergeStrategy::Squash => IndexUse::Commits,
+        };
+        ensure_local_changes_untouched(main_repo, branch, pending, index)
+    };
+    let pending_files = if wt_dir.is_dir() {
+        pending_uncommitted_paths(wt_dir).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    check_local_changes(&pending_files)?;
     let target = git_output(main_repo, &["rev-parse", "--abbrev-ref", "HEAD"])?;
     let target = String::from_utf8_lossy(&target.stdout).trim().to_string();
 
-    let wt_dir = Path::new(&session.cwd);
     if dry_run {
         // Dry run: do not modify repo; report files that would be committed and fast-forwardability.
-        let pending_files = if wt_dir.is_dir() {
-            pending_uncommitted_paths(wt_dir).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        let can_ff = git_output(main_repo, &["merge-base", "--is-ancestor", "HEAD", branch])
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        let ff_desc = if can_ff {
+        let ff_desc = if can_fast_forward() {
             tr!("可快轉 (fast-forward)")
         } else {
             tr!("需三方合併 (three-way merge)")
@@ -1140,11 +1301,16 @@ pub(crate) fn merge_worktree_strategy_with(
         {
             run_pre_merge_command(wt_dir, cmd)?;
         }
+        // Minutes may have passed, and the worker's last changes are committed only now.
+        check_local_changes(&[])?;
     }
 
     match strategy {
         MergeStrategy::Merge => {
-            let out = git_output(main_repo, &["merge", "--no-edit", branch])?;
+            let out = git_output(
+                main_repo,
+                &[NO_AUTOSTASH, &["merge", "--no-edit", branch]].concat(),
+            )?;
             if !out.status.success() {
                 let conflicts = collect_conflicts(main_repo);
                 // Attempt to abort failed merge to restore state; ignore abort result
@@ -1175,11 +1341,13 @@ pub(crate) fn merge_worktree_strategy_with(
             ))
         }
         MergeStrategy::Squash => {
-            let out = git_output(main_repo, &["merge", "--squash", "--no-edit", branch])?;
+            let out = git_output(
+                main_repo,
+                &[NO_AUTOSTASH, &["merge", "--squash", "--no-edit", branch]].concat(),
+            )?;
             if !out.status.success() {
                 let conflicts = collect_conflicts(main_repo);
-                // Restore working tree on failed squash merge; ignore reset result
-                let _ = git_output(main_repo, &["reset", "--hard", "HEAD"]);
+                undo_squash(main_repo);
                 let detail = String::from_utf8_lossy(&out.stderr).trim().to_string();
                 if conflicts.is_empty() {
                     bail!(
@@ -1212,6 +1380,8 @@ pub(crate) fn merge_worktree_strategy_with(
                 let detail = String::from_utf8_lossy(&commit_out.stderr)
                     .trim()
                     .to_string();
+                // Do not leave the worker's changes staged among the user's own.
+                undo_squash(main_repo);
                 bail!("{}", tr!("squash commit 失敗：{detail}", detail = detail));
             }
             Ok(tr!(
@@ -1250,7 +1420,10 @@ pub(crate) fn merge_worktree_strategy_with(
                     files: conflicts,
                 }));
             }
-            let ff_out = git_output(main_repo, &["merge", "--ff-only", branch])?;
+            let ff_out = git_output(
+                main_repo,
+                &[NO_AUTOSTASH, &["merge", "--ff-only", branch]].concat(),
+            )?;
             if !ff_out.status.success() {
                 let detail = String::from_utf8_lossy(&ff_out.stderr).trim().to_string();
                 bail!(

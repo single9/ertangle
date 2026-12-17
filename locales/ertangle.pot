@@ -1982,10 +1982,6 @@ msgid "commit worktree 失敗：{detail}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/git.rs
-msgid "此 session 沒有獨立的 worktree 分支"
-msgstr ""
-
-#: crates/ertangle-daemon/src/git.rs
 msgid "{repo} 不是 git repo"
 msgstr ""
 
@@ -1993,8 +1989,20 @@ msgstr ""
 msgid "主工作區正在合併、rebase 中 ({marker})，請先處理完畢"
 msgstr ""
 
-#: crates/ertangle-daemon/src/git.rs crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "主工作區有未 commit 的變更，請先 commit 或 stash 後再合併"
+#: crates/ertangle-daemon/src/git.rs
+msgid "無法取得 {branch} 變更的檔案：{detail}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/git.rs
+msgid "主工作區未 commit 的變更與此分支修改了相同的檔案，請先 commit 或 stash 後再合併：{files}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/git.rs
+msgid "主工作區有已暫存 (staged) 的變更，這次合併會把它們一起 commit，請先 commit 或取消暫存：{files}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/git.rs
+msgid "此 session 沒有獨立的 worktree 分支"
 msgstr ""
 
 #: crates/ertangle-daemon/src/git.rs
@@ -2918,6 +2926,18 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/sweep.rs
 msgid "未自動封存：{reason}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/sweep.rs
+msgid "任務尚未完成 ({tasks})"
+msgstr ""
+
+#: crates/ertangle-daemon/src/sweep.rs
+msgid "已移除 worktree 與分支 {branch} (沒有未合併或未 commit 的變更)"
+msgstr ""
+
+#: crates/ertangle-daemon/src/sweep.rs
+msgid "保留 worktree {path} 與分支 {branch}：{reason}。處理完後會自動清除，不需手動刪除"
 msgstr ""
 
 #: crates/ertangle-daemon/src/web_devices.rs

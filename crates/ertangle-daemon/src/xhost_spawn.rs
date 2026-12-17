@@ -12,7 +12,8 @@ use tr::tr;
 
 use crate::config::CrossHostCfg;
 use crate::git::{
-    apply_diff_options, git_output, git_toplevel, has_uncommitted, DiffOptions, MergeConflict,
+    apply_diff_options, ensure_local_changes_untouched, ensure_no_operation_in_progress,
+    git_output, git_toplevel, undo_squash, DiffOptions, IndexUse, MergeConflict, NO_AUTOSTASH,
 };
 use crate::handlers::session::{
     ask_user_question, handle_spawn_with, stop_session, SpawnOverrides,
@@ -1448,19 +1449,14 @@ pub(crate) fn handle_remote_merge(
     }
 }
 
-fn merge_fetched_ref(
+pub(crate) fn merge_fetched_ref(
     main_repo: &Path,
     refname: &str,
     label: &str,
     strategy: MergeStrategy,
     dry_run: bool,
 ) -> anyhow::Result<String> {
-    if has_uncommitted(main_repo)? {
-        anyhow::bail!(
-            "{}",
-            tr!("主工作區有未 commit 的變更，請先 commit 或 stash 後再合併")
-        );
-    }
+    ensure_no_operation_in_progress(main_repo)?;
     let count_out = git_output(
         main_repo,
         &["rev-list", "--count", &format!("HEAD..{refname}")],
@@ -1472,6 +1468,8 @@ fn merge_fetched_ref(
     if ahead == 0 {
         return Ok(tr!("遠端分支沒有新 commit，無需合併"));
     }
+    // Every strategy below creates commits from the index.
+    ensure_local_changes_untouched(main_repo, refname, &[], IndexUse::Commits)?;
     if dry_run {
         return Ok(tr!(
             "dry-run：可合併遠端 {label} 的 {ahead} 筆 commit (策略：{s})",
@@ -1482,9 +1480,15 @@ fn merge_fetched_ref(
     }
     let msg = format!("Merge remote worker {label} ({refname})");
     let out = match strategy {
-        MergeStrategy::Merge => git_output(main_repo, &["merge", "--no-ff", "-m", &msg, refname])?,
+        MergeStrategy::Merge => git_output(
+            main_repo,
+            &[NO_AUTOSTASH, &["merge", "--no-ff", "-m", &msg, refname]].concat(),
+        )?,
         MergeStrategy::Squash => {
-            let sq = git_output(main_repo, &["merge", "--squash", refname])?;
+            let sq = git_output(
+                main_repo,
+                &[NO_AUTOSTASH, &["merge", "--squash", refname]].concat(),
+            )?;
             if sq.status.success() {
                 git_output(main_repo, &["commit", "-m", &msg])?
             } else {
@@ -1497,8 +1501,11 @@ fn merge_fetched_ref(
         }
     };
     if !out.status.success() {
-        let _ = git_output(main_repo, &["merge", "--abort"]);
-        let _ = git_output(main_repo, &["cherry-pick", "--abort"]);
+        match strategy {
+            MergeStrategy::Merge => drop(git_output(main_repo, &["merge", "--abort"])),
+            MergeStrategy::Squash => undo_squash(main_repo),
+            MergeStrategy::Rebase => drop(git_output(main_repo, &["cherry-pick", "--abort"])),
+        }
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(anyhow::Error::new(MergeConflict {
             branch: refname.to_string(),

@@ -1998,10 +1998,6 @@ msgid "commit worktree 失敗：{detail}"
 msgstr "Failed to commit worktree: {detail}"
 
 #: crates/ertangle-daemon/src/git.rs
-msgid "此 session 沒有獨立的 worktree 分支"
-msgstr "This session has no dedicated worktree branch"
-
-#: crates/ertangle-daemon/src/git.rs
 msgid "{repo} 不是 git repo"
 msgstr "{repo} is not a git repo"
 
@@ -2009,9 +2005,21 @@ msgstr "{repo} is not a git repo"
 msgid "主工作區正在合併、rebase 中 ({marker})，請先處理完畢"
 msgstr "The main worktree is in the middle of a merge or rebase ({marker}); finish it first"
 
-#: crates/ertangle-daemon/src/git.rs crates/ertangle-daemon/src/xhost_spawn.rs
-msgid "主工作區有未 commit 的變更，請先 commit 或 stash 後再合併"
-msgstr "The main worktree has uncommitted changes; commit or stash them before merging"
+#: crates/ertangle-daemon/src/git.rs
+msgid "無法取得 {branch} 變更的檔案：{detail}"
+msgstr "Cannot list the files changed by {branch}: {detail}"
+
+#: crates/ertangle-daemon/src/git.rs
+msgid "主工作區未 commit 的變更與此分支修改了相同的檔案，請先 commit 或 stash 後再合併：{files}"
+msgstr "Uncommitted changes in the main worktree overlap files this branch changes. Commit or stash them before merging: {files}"
+
+#: crates/ertangle-daemon/src/git.rs
+msgid "主工作區有已暫存 (staged) 的變更，這次合併會把它們一起 commit，請先 commit 或取消暫存：{files}"
+msgstr "The main worktree has staged changes that this merge would commit too. Commit or unstage them first: {files}"
+
+#: crates/ertangle-daemon/src/git.rs
+msgid "此 session 沒有獨立的 worktree 分支"
+msgstr "This session has no dedicated worktree branch"
 
 #: crates/ertangle-daemon/src/git.rs
 msgid "可快轉 (fast-forward)"
@@ -2951,6 +2959,18 @@ msgstr "removal failed: {e}"
 #: crates/ertangle-daemon/src/sweep.rs
 msgid "未自動封存：{reason}"
 msgstr "not auto-archived: {reason}"
+
+#: crates/ertangle-daemon/src/sweep.rs
+msgid "任務尚未完成 ({tasks})"
+msgstr "unfinished tasks ({tasks})"
+
+#: crates/ertangle-daemon/src/sweep.rs
+msgid "已移除 worktree 與分支 {branch} (沒有未合併或未 commit 的變更)"
+msgstr "Removed the worktree and branch {branch} (nothing unmerged or uncommitted)"
+
+#: crates/ertangle-daemon/src/sweep.rs
+msgid "保留 worktree {path} 與分支 {branch}：{reason}。處理完後會自動清除，不需手動刪除"
+msgstr "Kept worktree {path} and branch {branch}: {reason}. They are removed automatically once that is settled, do not delete them by hand"
 
 #: crates/ertangle-daemon/src/web_devices.rs
 msgid "有多個名為「{name}」的 Web 裝置，請改用 id"
@@ -7628,6 +7648,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "主工作區有未 commit 的變更，請先 commit 或 stash 後再合併"
+#~ msgstr "The main worktree has uncommitted changes; commit or stash them before merging"
 
 #~ msgid "快取已冷，建議新開 session 或 handoff (按 {keys} 輸入)"
 #~ msgstr "Cache is cold; consider a fresh session or handoff (press {keys} to type)"

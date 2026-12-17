@@ -830,7 +830,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "ertangle_kill",
-            "description": "Terminate a session you spawned (directly or through its descendants), including a worker on another host.",
+            "description": "Terminate a session you spawned (directly or through its descendants), including a worker on another host. Its worktree is removed when nothing in it is needed any more; otherwise the note says why it is kept.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -844,7 +844,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "ertangle_merge",
-            "description": "Merge a worker session's worktree branch back into the main workspace.",
+            "description": "Merge a worker session's worktree branch back into the main workspace. Uncommitted changes there are fine unless they touch the same files; those are named in the error.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

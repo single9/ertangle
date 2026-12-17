@@ -135,6 +135,49 @@ impl Shared {
         });
     }
 
+    /// After an agent killed its worker: removes the worktree right away when the sweep would, and
+    /// returns what happened to it. `None` when the session has no worktree.
+    pub(crate) fn settle_killed_worker(self: &Arc<Self>, sid: &SessionId) -> Option<String> {
+        let (s, tasks) = {
+            let inner = lock(&self.inner);
+            (
+                inner.state.sessions.get(sid)?.clone(),
+                inner.state.tasks.clone(),
+            )
+        };
+        let branch = s.branch.as_deref()?;
+        let outcome = match worker_check(&s, &tasks) {
+            WorkerCheck::Ready { .. } => match self.merge_block(&s) {
+                Some(reason) => Err(reason),
+                None => self.retire_session(&s),
+            },
+            WorkerCheck::Never => return None,
+            WorkerCheck::Wait => {
+                let open: Vec<&str> = tasks
+                    .values()
+                    .filter(|t| {
+                        t.assignee.as_ref() == Some(sid)
+                            && t.status != ertangle_core::TaskStatus::Done
+                    })
+                    .map(|t| t.id.as_str())
+                    .collect();
+                Err(tr!("任務尚未完成 ({tasks})", tasks = open.join(", ")))
+            }
+        };
+        Some(match outcome {
+            Ok(()) => tr!(
+                "已移除 worktree 與分支 {branch} (沒有未合併或未 commit 的變更)",
+                branch = branch
+            ),
+            Err(reason) => tr!(
+                "保留 worktree {path} 與分支 {branch}：{reason}。處理完後會自動清除，不需手動刪除",
+                path = s.cwd,
+                branch = branch,
+                reason = reason
+            ),
+        })
+    }
+
     /// Archives merged, finished agent-spawned workers (never human-spawned sessions).
     pub(crate) fn sweep_workers(self: &Arc<Self>) -> SweepReport {
         let (sessions, tasks) = {
