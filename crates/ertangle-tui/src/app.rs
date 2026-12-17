@@ -1332,7 +1332,7 @@ impl App {
                 if root.trim().is_empty() {
                     continue;
                 }
-                if host == "local" && !s.status.is_live() && self.is_project_hidden(root) {
+                if !s.status.is_live() && self.is_project_hidden_on(host, root) {
                     continue;
                 }
                 let logical = self.resolve_logical_project(host, root);
@@ -1344,6 +1344,14 @@ impl App {
                     entry.total += 1;
                     entry.latest_ms = entry.latest_ms.max(s.created_ms);
                 }
+            }
+            // Registered projects count even without sessions, as they do on their own host.
+            for root in &state.registered_projects {
+                if root.trim().is_empty() || self.is_project_hidden_on(host, root) {
+                    continue;
+                }
+                let logical = self.resolve_logical_project(host, root);
+                insert_entry(&mut map, &logical, host, (host == "local").then_some(root));
             }
         }
 
@@ -1522,7 +1530,7 @@ impl App {
         let mut out: Vec<(ProjectKey, String, usize, usize, u64)> = map
             .into_iter()
             .filter(|(key, (live, _, _))| {
-                *live > 0 || key.host != "local" || !self.is_project_hidden(&key.root)
+                *live > 0 || !self.is_project_hidden_on(&key.host, &key.root)
             })
             .map(|(key, (live, total, latest_ms))| {
                 let name = project_name(&key.root, &[]);
@@ -2653,6 +2661,18 @@ impl App {
     pub(crate) fn is_project_hidden(&self, root: &str) -> bool {
         !(self.scope_here && root == self.home_project)
             && self.hidden_projects.iter().any(|h| h == root)
+    }
+
+    /// Whether `root` was removed from the project list on `host`, the host it belongs to.
+    /// The project in scope is never hidden so the current view stays visible.
+    pub(crate) fn is_project_hidden_on(&self, host: &str, root: &str) -> bool {
+        if host == crate::hosts::LOCAL_HOST {
+            return self.is_project_hidden(root);
+        }
+        self.state_for_host(host)
+            .is_some_and(|st| st.hidden_projects.iter().any(|h| h == root))
+            && self.effective_project_scope().as_deref()
+                != Some(self.resolve_logical_project(host, root).as_str())
     }
 
     /// Number of live local sessions whose project root is `root`.

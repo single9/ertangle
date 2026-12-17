@@ -14909,3 +14909,69 @@ fn transcript_title_displays_cold_badge_when_cache_expired() {
         .expect("expected cold badge");
     assert_eq!(cold_span.style.fg, Some(app.theme.warn));
 }
+
+/// Two paired hosts show the same projects: one removed from the list on its own host does not
+/// stay listed on the other.
+#[test]
+fn both_hosts_list_the_same_projects_after_one_is_removed() {
+    let ended = |root: &str| {
+        let mut s = sample_app(&[]).state.sessions["ses_test"].clone();
+        s.id = "ses_old".into();
+        s.cwd = root.into();
+        s.repo_root = None;
+        s.status = SessionStatus::Exited;
+        s
+    };
+    let names = |app: &App| -> Vec<String> {
+        let mut v: Vec<String> = app
+            .all_logical_project_entries()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        v.sort();
+        v
+    };
+    let mut owner = two_host_app();
+    owner.home_project = "/work/app".into();
+    owner
+        .state
+        .sessions
+        .insert("ses_old".into(), ended("/work/old"));
+    owner.global_config_path = std::env::temp_dir().join(format!(
+        "ertangle-project-lists-{}.toml",
+        std::process::id()
+    ));
+    owner.remove_project("/work/old").unwrap();
+    // Registered without any session, and what the owner's daemon publishes from its config.
+    let cfg = ertangle_daemon::config::Config::load_file(&owner.global_config_path);
+    let _ = std::fs::remove_file(&owner.global_config_path); // best effort clean-up
+    owner.state.apply(&ertangle_core::Record {
+        seq: 1,
+        ts: 1,
+        event: ertangle_core::Event::ProjectLists {
+            registered: vec!["/work/empty".into()],
+            hidden: cfg.tui.hidden_projects,
+        },
+    });
+
+    // The other end: its own project is `proj`, and `remote_box` is the owner above.
+    let mut viewer = two_host_app();
+    viewer.home_project = "/remote/proj".into();
+    viewer.state = owner.hosts["remote_box"].state.clone();
+    viewer.hosts.get_mut("local").unwrap().state = viewer.state.clone();
+    viewer.hosts.get_mut("remote_box").unwrap().state = owner.state.clone();
+
+    assert_eq!(names(&owner), ["app", "empty", "proj"]);
+    assert_eq!(names(&viewer), names(&owner));
+
+    // The picker, which adds registered and archived projects, agrees too.
+    let remote = &mut viewer.hosts.get_mut("remote_box").unwrap().state;
+    let old = remote.sessions.remove("ses_old").unwrap();
+    remote.archived_sessions.insert("ses_old".into(), old);
+    crate::menu::start_project_picker(&mut viewer);
+    assert!(!project_values(&viewer).iter().any(|v| v.ends_with("old")));
+
+    // Viewing the project keeps it listed.
+    viewer.switch_to_logical_project("old");
+    assert!(!viewer.is_project_hidden_on("remote_box", "/work/old"));
+}

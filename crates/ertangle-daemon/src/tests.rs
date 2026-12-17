@@ -15467,3 +15467,32 @@ fn handle_send_now_pending_none_pty_and_unknown() {
     ));
     assert_eq!(busy.send_now_count(), 1);
 }
+
+/// Clients get the config's project lists, and an event only when the lists change.
+#[test]
+fn project_lists_are_published_from_the_config_when_they_change() {
+    let shared = test_shared();
+    let path = temp_cwd().join("config.toml");
+    std::fs::write(
+        &path,
+        "[tui]\nprojects = [\"/w/a\"]\nhidden_projects = [\"/w/b\"]\n",
+    )
+    .unwrap();
+    shared.publish_project_lists(&path);
+    let state = shared.snapshot();
+    assert_eq!(state.registered_projects, ["/w/a"]);
+    assert_eq!(state.hidden_projects, ["/w/b"]);
+
+    shared.publish_project_lists(&path);
+    assert_eq!(shared.snapshot().seq, state.seq);
+
+    config::Config::remember_tui_project(&path, "/w/b", true).unwrap();
+    shared.publish_project_lists(&path);
+    let state = shared.snapshot();
+    assert_eq!(state.registered_projects, ["/w/a", "/w/b"]);
+    assert!(state.hidden_projects.is_empty());
+
+    // A missing config has no lists.
+    shared.publish_project_lists(Path::new("/nonexistent/config.toml"));
+    assert!(shared.snapshot().registered_projects.is_empty());
+}

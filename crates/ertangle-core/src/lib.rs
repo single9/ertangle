@@ -1528,6 +1528,12 @@ pub enum Event {
     RemoteWorkers {
         workers: Vec<RemoteWorkerInfo>,
     },
+    /// The project roots this host registers and hides (replaces the old lists), so clients on
+    /// other hosts list the same projects as its own TUI.
+    ProjectLists {
+        registered: Vec<String>,
+        hidden: Vec<String>,
+    },
 }
 
 /// A worker this daemon spawned on another host, as shown to clients.
@@ -1679,6 +1685,12 @@ pub struct State {
     /// Workers this daemon spawned on other hosts, sorted by session ID.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote_workers: Vec<RemoteWorkerInfo>,
+    /// Project roots registered on this host (`[tui].projects`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registered_projects: Vec<String>,
+    /// Project roots removed from this host's project list (`[tui].hidden_projects`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_projects: Vec<String>,
     /// Prompts sent while the agent was busy and not yet taken by it, oldest first.
     /// They reach the transcript once taken (see [`Event::PromptDelivered`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1731,6 +1743,8 @@ impl Default for State {
             inbox_cursors: BTreeMap::new(),
             checkpoints: BTreeMap::new(),
             remote_workers: Vec::new(),
+            registered_projects: Vec::new(),
+            hidden_projects: Vec::new(),
             pending_prompts: BTreeMap::new(),
         }
     }
@@ -1790,6 +1804,8 @@ impl State {
             inbox_cursors,
             checkpoints,
             remote_workers,
+            registered_projects,
+            hidden_projects,
             pending_prompts,
         } = self;
         State {
@@ -1810,6 +1826,8 @@ impl State {
             inbox_cursors: inbox_cursors.clone(),
             checkpoints: checkpoints.clone(),
             remote_workers: remote_workers.clone(),
+            registered_projects: registered_projects.clone(),
+            hidden_projects: hidden_projects.clone(),
             pending_prompts: pending_prompts.clone(),
         }
     }
@@ -2456,6 +2474,10 @@ impl State {
             // Audit entries only live in the log; they do not change state.
             Event::XHostAudit { .. } => {}
             Event::RemoteWorkers { workers } => self.remote_workers = workers.clone(),
+            Event::ProjectLists { registered, hidden } => {
+                self.registered_projects = registered.clone();
+                self.hidden_projects = hidden.clone();
+            }
         }
     }
 

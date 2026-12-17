@@ -922,6 +922,7 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
     shared.start_link_keeper();
     shared.init_web_devices(&state_dir());
     shared.init_xhost_workers(&state_dir());
+    shared.watch_project_lists();
     shared.init_scratch(&state_dir());
     {
         let sh = shared.clone();

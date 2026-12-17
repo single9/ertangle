@@ -25,6 +25,7 @@ mod limits;
 mod logwriter;
 pub mod noise;
 mod permission;
+mod project_lists;
 mod quota_watch;
 mod report_dedupe;
 mod review_suggest;

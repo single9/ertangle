@@ -2391,7 +2391,7 @@ pub(crate) fn start_project_picker(app: &mut App) {
     for (host_name, r) in extra {
         let trimmed = r.trim();
         if !trimmed.is_empty()
-            && (host_name != "local" || !app.is_project_hidden(trimmed))
+            && !app.is_project_hidden_on(&host_name, trimmed)
             && !rows
                 .iter()
                 .any(|(k, _, _)| k.host == host_name && k.root == trimmed)
@@ -2483,7 +2483,7 @@ fn start_multi_host_project_picker(app: &mut App, cfg: &ertangle_daemon::config:
     let mut entries = app.all_logical_project_entries();
     let mut ensure_extra = |host: &str, root: &str| {
         let trimmed = root.trim();
-        if trimmed.is_empty() || (host == "local" && app.is_project_hidden(trimmed)) {
+        if trimmed.is_empty() || app.is_project_hidden_on(host, trimmed) {
             return;
         }
         let logical = app.resolve_logical_project(host, trimmed);
