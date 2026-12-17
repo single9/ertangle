@@ -109,10 +109,11 @@ User-facing docs (`README*`, `docs/CLI*`, `docs/TUI-GUIDE*`, `docs/CONFIG*`) **M
 
 Before tagging a release, agents **MUST** walk through the checklist in [docs/MAINTAINING.md](docs/MAINTAINING.md#發行前檢查):
 
-1. Check `README.md` and `README.zh-TW.md` against every entry of this version in `CHANGELOG.md`: new features are described, removed features and commands are gone.
-2. Check the user docs (`docs/CLI*`, `docs/TUI-GUIDE*`, `docs/CONFIG*`) for removed commands, config keys and keys, and for hard-coded numbers such as the MCP tool count.
-3. Never bump the major version without asking the user, even when `git cliff --bumped-version` computes one.
-4. Publish to crates.io only after CI and the release workflow pass.
+1. Code review everything since the previous tag (`git diff <previous tag>...HEAD`) against the tickets and the coding standards, with a code-review skill if available. Report the findings and let the user decide what to fix first; do not tag while a finding that wrongly approves operations, loses data or disables user settings is open.
+2. Check `README.md` and `README.zh-TW.md` against every entry of this version in `CHANGELOG.md`: new features are described, removed features and commands are gone.
+3. Check the user docs (`docs/CLI*`, `docs/TUI-GUIDE*`, `docs/CONFIG*`) for removed commands, config keys and keys, and for hard-coded numbers such as the MCP tool count.
+4. Never bump the major version without asking the user, even when `git cliff --bumped-version` computes one.
+5. Publish to crates.io only after CI and the release workflow pass.
 
 ## Agent skills
 
