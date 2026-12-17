@@ -1310,6 +1310,11 @@
       font-size: 11px;
       color: var(--cyan);
     }
+    .session-cost-badge.warn {
+      background: rgba(245, 158, 11, 0.12);
+      border-color: rgba(245, 158, 11, 0.3);
+      color: var(--yellow);
+    }
     .session-active-indicator {
       color: var(--cyan);
       font-size: 11px;
@@ -2862,6 +2867,11 @@
 
     function totalTokens(s) {
       return s.cost ? (s.cost.input_tokens || 0) + (s.cost.output_tokens || 0) : 0;
+    }
+    function cacheHitPercent(s) {
+      const c = s && s.cost;
+      if (!c || !c.input_tokens || (!c.cache_read_tokens && !c.cache_write_tokens)) return null;
+      return Math.min(100, Math.floor((c.cache_read_tokens || 0) * 100 / c.input_tokens));
     }
     // Same as core's `human_tokens`.
     function humanTokens(n) {
@@ -4732,6 +4742,8 @@
         else if (st === "waiting_approval" || st === "waiting" || s.over_budget) statusClass = "header-status-tag waiting";
 
         const costStr = limitUsage(s) || (s.cost && s.cost.usd ? `$${s.cost.usd.toFixed(2)}` : "$0.00");
+        const cachePct = cacheHitPercent(s);
+        const cacheWarn = cachePct !== null && cachePct < 70 && s.cost && s.cost.input_tokens >= 50000;
 
         const item = document.createElement("div");
         item.className = `session-card ${isActive ? "active" : ""}`;
@@ -4752,6 +4764,7 @@
             <div class="session-card-stats">
               <span class="session-kind-badge">${escapeHtml(s.kind || "agent")}</span>
               ${costStr !== "$0.00" ? `<span class="session-cost-badge">${escapeHtml(costStr)}</span>` : ""}
+              ${cachePct !== null ? `<span class="session-cost-badge${cacheWarn ? " warn" : ""}">${escapeHtml(`CR ${cachePct}%`)}</span>` : ""}
               ${isActive ? `<span class="session-active-indicator">● 目前使用中</span>` : ""}
             </div>
             <div class="session-card-actions" onclick="event.stopPropagation()">

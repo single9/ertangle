@@ -589,19 +589,7 @@ impl Conn {
                             .and_then(|w| w.as_u64()),
                     });
                 }
-                let total = tu.and_then(|t| t.get("total"));
-                let cost = Cost {
-                    usd: 0.0,
-                    input_tokens: total
-                        .and_then(|t| t.get("inputTokens"))
-                        .and_then(|i| i.as_u64())
-                        .unwrap_or(0),
-                    output_tokens: total
-                        .and_then(|t| t.get("outputTokens"))
-                        .and_then(|o| o.as_u64())
-                        .unwrap_or(0),
-                    ..Cost::default()
-                };
+                let cost = parse_token_usage_cost(tu.and_then(|t| t.get("total")));
                 self.emit(AgentEvent::Cost(cost));
             }
             "account/rateLimits/updated" => {
@@ -1430,6 +1418,25 @@ fn thread_start_params(spec: &SessionSpec) -> Value {
     Value::Object(map)
 }
 
+fn parse_token_usage_cost(total: Option<&Value>) -> Cost {
+    let field = |keys: &[&str]| -> u64 {
+        total
+            .and_then(|t| keys.iter().find_map(|k| t.get(*k).and_then(|v| v.as_u64())))
+            .unwrap_or(0)
+    };
+    let input_tokens = field(&["inputTokens", "input_tokens"]);
+    let output_tokens = field(&["outputTokens", "output_tokens"]);
+    // In Codex/OpenAI `tokenUsage.total`, `cachedInputTokens` is a subset of `inputTokens`.
+    let cache_read_tokens = field(&["cachedInputTokens", "cached_input_tokens"]).min(input_tokens);
+    Cost {
+        usd: 0.0,
+        input_tokens,
+        output_tokens,
+        cache_read_tokens,
+        ..Cost::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -1821,5 +1828,40 @@ mod tests {
         assert!(p.on_send_now());
         assert!(p.on_turn_completed(true).is_empty());
         assert!(!p.send_now_active);
+    }
+
+    #[test]
+    fn parse_token_usage_cost_reads_cached_input_tokens_as_subset() {
+        let camel = json!({
+            "inputTokens": 10_000,
+            "cachedInputTokens": 8_500,
+            "outputTokens": 420
+        });
+        assert_eq!(
+            parse_token_usage_cost(Some(&camel)),
+            Cost {
+                usd: 0.0,
+                input_tokens: 10_000,
+                output_tokens: 420,
+                cache_read_tokens: 8_500,
+                cache_write_tokens: 0,
+            }
+        );
+
+        let snake_clamped = json!({
+            "input_tokens": 500,
+            "cached_input_tokens": 900,
+            "output_tokens": 25
+        });
+        assert_eq!(
+            parse_token_usage_cost(Some(&snake_clamped)),
+            Cost {
+                usd: 0.0,
+                input_tokens: 500,
+                output_tokens: 25,
+                cache_read_tokens: 500,
+                cache_write_tokens: 0,
+            }
+        );
     }
 }

@@ -3615,7 +3615,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
 /// several, label, branch), then context usage, agent and model, cost, background processes,
 /// effort, role, permission, scroll position, and the transport last.
 /// Parts that do not fit in `width` columns are dropped whole from the end.
-fn transcript_title(
+pub(crate) fn transcript_title(
     app: &App,
     session: Option<&ertangle_core::Session>,
     branch: Option<&str>,
@@ -3667,6 +3667,14 @@ fn transcript_title(
             }
             None => parts.push((format!("${:.4}", s.cost.usd), muted)),
         }
+    }
+    if let Some(cache_pct) = s.cost.cache_hit_percent() {
+        let color = if cache_pct < 70 && s.cost.input_tokens >= 50_000 {
+            theme.warn
+        } else {
+            theme.muted
+        };
+        parts.push((format!("CR {cache_pct}%"), Style::default().fg(color)));
     }
     if !s.bg_procs.is_empty() {
         let count = s.bg_procs.len();

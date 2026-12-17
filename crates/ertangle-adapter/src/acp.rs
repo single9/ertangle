@@ -575,9 +575,23 @@ impl Conn {
         });
     }
 
-    fn apply_cost_delta(&self, subtract_input: u64, add_input: u64, add_output: u64, add_usd: f64) {
+    fn apply_cost_delta(
+        &self,
+        subtract_input: u64,
+        add_input: u64,
+        add_output: u64,
+        add_cache_read: u64,
+        add_cache_write: u64,
+        add_usd: f64,
+    ) {
         let valid_usd = add_usd.is_finite() && add_usd > 0.0;
-        if subtract_input == 0 && add_input == 0 && add_output == 0 && !valid_usd {
+        if subtract_input == 0
+            && add_input == 0
+            && add_output == 0
+            && add_cache_read == 0
+            && add_cache_write == 0
+            && !valid_usd
+        {
             return;
         }
         let updated = {
@@ -587,6 +601,8 @@ impl Conn {
                 .saturating_sub(subtract_input)
                 .saturating_add(add_input);
             cost.output_tokens = cost.output_tokens.saturating_add(add_output);
+            cost.cache_read_tokens = cost.cache_read_tokens.saturating_add(add_cache_read);
+            cost.cache_write_tokens = cost.cache_write_tokens.saturating_add(add_cache_write);
             if valid_usd {
                 cost.usd += add_usd;
             }
@@ -595,21 +611,28 @@ impl Conn {
         self.emit(AgentEvent::Cost(updated));
     }
 
-    fn record_explicit_usage(&self, in_tok: u64, out_tok: u64, usd: f64) {
-        if in_tok > 0 || out_tok > 0 {
+    fn record_explicit_usage(&self, u: AcpUsage) {
+        if u.input_tokens > 0 || u.output_tokens > 0 {
             self.has_explicit_usage.store(true, Ordering::SeqCst);
             let fallback = self.turn_ctx_fallback_tokens.swap(0, Ordering::SeqCst);
-            self.apply_cost_delta(fallback, in_tok, out_tok, usd);
+            self.apply_cost_delta(
+                fallback,
+                u.input_tokens,
+                u.output_tokens,
+                u.cache_read_tokens,
+                u.cache_write_tokens,
+                u.usd,
+            );
         } else {
             // Cost-only update (no token fields): record USD without suppressing token fallback.
-            self.apply_cost_delta(0, 0, 0, usd);
+            self.apply_cost_delta(0, 0, 0, 0, 0, u.usd);
         }
     }
 
     fn record_prompt_usage(&self, val: &Value) {
         if !self.has_explicit_usage.load(Ordering::SeqCst) {
-            if let Some((in_tok, out_tok, usd)) = extract_acp_usage(val) {
-                self.record_explicit_usage(in_tok, out_tok, usd);
+            if let Some(u) = extract_acp_usage(val) {
+                self.record_explicit_usage(u);
             }
         }
     }
@@ -642,9 +665,9 @@ impl Conn {
                 }
                 if !self.loading.load(Ordering::SeqCst) {
                     let mut recorded_explicit_tokens = false;
-                    if let Some((in_tok, out_tok, usd)) = extract_acp_usage(update) {
-                        recorded_explicit_tokens = in_tok > 0 || out_tok > 0;
-                        self.record_explicit_usage(in_tok, out_tok, usd);
+                    if let Some(u) = extract_acp_usage(update) {
+                        recorded_explicit_tokens = u.input_tokens > 0 || u.output_tokens > 0;
+                        self.record_explicit_usage(u);
                     }
                     if !recorded_explicit_tokens && !self.has_explicit_usage.load(Ordering::SeqCst)
                     {
@@ -662,7 +685,7 @@ impl Conn {
                             if should_add {
                                 // Accumulate context step as input tokens while keeping usd = 0.0 when unreported.
                                 self.turn_ctx_fallback_tokens.fetch_add(u, Ordering::SeqCst);
-                                self.apply_cost_delta(0, u, 0, 0.0);
+                                self.apply_cost_delta(0, u, 0, 0, 0, 0.0);
                             }
                         }
                     }
@@ -1313,25 +1336,37 @@ fn take_effective_prompt(prepend_once: &Mutex<Option<String>>, text: &str) -> St
     }
 }
 
-/// Extracts explicit `(input_tokens, output_tokens, usd)` from an ACP `usage_update` or
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct AcpUsage {
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_read_tokens: u64,
+    cache_write_tokens: u64,
+    usd: f64,
+}
+
+/// Extracts explicit token and cost usage from an ACP `usage_update` or
 /// `session/prompt` result object, if any usage or cost fields are present.
-fn extract_acp_usage(val: &Value) -> Option<(u64, u64, f64)> {
+fn extract_acp_usage(val: &Value) -> Option<AcpUsage> {
     let usage = val.get("usage").unwrap_or(val);
-    let input = usage
-        .get("inputTokens")
-        .or_else(|| usage.get("input_tokens"))
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-    let cached = usage
-        .get("cachedReadTokens")
-        .or_else(|| usage.get("cached_read_tokens"))
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-    let output = usage
-        .get("outputTokens")
-        .or_else(|| usage.get("output_tokens"))
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
+    let first_u64 = |keys: &[&str]| -> Option<u64> {
+        keys.iter()
+            .find_map(|k| usage.get(*k).and_then(|v| v.as_u64()))
+    };
+    let input = first_u64(&["inputTokens", "input_tokens"]).unwrap_or(0);
+    let cache_read = first_u64(&[
+        "cachedReadTokens",
+        "cached_read_tokens",
+        "cache_read_input_tokens",
+    ])
+    .unwrap_or(0);
+    let cache_write = first_u64(&[
+        "cachedWriteTokens",
+        "cached_write_tokens",
+        "cache_creation_input_tokens",
+    ])
+    .unwrap_or(0);
+    let output = first_u64(&["outputTokens", "output_tokens"]).unwrap_or(0);
 
     let cost_obj = val.get("cost");
     let usd = cost_obj
@@ -1341,22 +1376,36 @@ fn extract_acp_usage(val: &Value) -> Option<(u64, u64, f64)> {
         .unwrap_or(0.0);
 
     let has_usage = val.get("usage").is_some()
-        || usage.get("inputTokens").is_some()
-        || usage.get("input_tokens").is_some()
-        || usage.get("outputTokens").is_some()
-        || usage.get("output_tokens").is_some()
-        || usage.get("cachedReadTokens").is_some()
-        || usage.get("cached_read_tokens").is_some();
+        || [
+            "inputTokens",
+            "input_tokens",
+            "outputTokens",
+            "output_tokens",
+            "cachedReadTokens",
+            "cached_read_tokens",
+            "cache_read_input_tokens",
+            "cachedWriteTokens",
+            "cached_write_tokens",
+            "cache_creation_input_tokens",
+        ]
+        .iter()
+        .any(|k| usage.get(*k).is_some());
     let has_cost = cost_obj.is_some();
 
     if !has_usage && !has_cost {
         return None;
     }
-    let total_input = input.saturating_add(cached);
+    let total_input = input.saturating_add(cache_read).saturating_add(cache_write);
     if total_input == 0 && output == 0 && usd == 0.0 {
         return None;
     }
-    Some((total_input, output, usd))
+    Some(AcpUsage {
+        input_tokens: total_input,
+        output_tokens: output,
+        cache_read_tokens: cache_read,
+        cache_write_tokens: cache_write,
+        usd,
+    })
 }
 
 /// Runs one prompt turn, reporting a non-limit failure on the transcript instead of dropping
@@ -3119,20 +3168,60 @@ mod rate_limit_tests {
             "usage": {
                 "inputTokens": 1200,
                 "cachedReadTokens": 800,
+                "cachedWriteTokens": 200,
                 "outputTokens": 350
             },
             "cost": { "amount": 0.0125 }
         });
-        assert_eq!(extract_acp_usage(&camel), Some((2000, 350, 0.0125)));
+        assert_eq!(
+            extract_acp_usage(&camel),
+            Some(AcpUsage {
+                input_tokens: 2200,
+                output_tokens: 350,
+                cache_read_tokens: 800,
+                cache_write_tokens: 200,
+                usd: 0.0125,
+            })
+        );
 
         let snake = json!({
             "usage": {
                 "input_tokens": 500,
+                "cached_read_tokens": 300,
+                "cached_write_tokens": 50,
                 "output_tokens": 100
             },
             "cost": { "usd": 0.005 }
         });
-        assert_eq!(extract_acp_usage(&snake), Some((500, 100, 0.005)));
+        assert_eq!(
+            extract_acp_usage(&snake),
+            Some(AcpUsage {
+                input_tokens: 850,
+                output_tokens: 100,
+                cache_read_tokens: 300,
+                cache_write_tokens: 50,
+                usd: 0.005,
+            })
+        );
+
+        let anthropic_names = json!({
+            "usage": {
+                "input_tokens": 100,
+                "cache_read_input_tokens": 900,
+                "cache_creation_input_tokens": 400,
+                "output_tokens": 50
+            }
+        });
+        assert_eq!(
+            extract_acp_usage(&anthropic_names),
+            Some(AcpUsage {
+                input_tokens: 1400,
+                output_tokens: 50,
+                cache_read_tokens: 900,
+                cache_write_tokens: 400,
+                usd: 0.0,
+            })
+        );
 
         let context_only = json!({
             "sessionUpdate": "usage_update",
@@ -3140,6 +3229,48 @@ mod rate_limit_tests {
             "size": 1048576
         });
         assert_eq!(extract_acp_usage(&context_only), None);
+    }
+
+    #[test]
+    fn usage_update_fallback_reconciles_with_cache_tokens() {
+        let (conn, rx, mut child) = super::model_tests::test_conn();
+
+        // Context-only update records 4000 fallback input tokens.
+        conn.on_update(&json!({
+            "params": {
+                "update": {
+                    "sessionUpdate": "usage_update",
+                    "used": 4000,
+                    "size": 100000
+                }
+            }
+        }));
+        // Explicit prompt usage reconciles fallback and preserves cache read/write counts.
+        conn.record_prompt_usage(&json!({
+            "usage": {
+                "inputTokens": 1000,
+                "cachedReadTokens": 8000,
+                "cachedWriteTokens": 500,
+                "outputTokens": 250
+            },
+            "cost": { "amount": 0.02 }
+        }));
+
+        let _ = child.kill();
+        drop(conn);
+        let costs: Vec<_> = rx
+            .try_iter()
+            .filter_map(|e| match e {
+                AgentEvent::Cost(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        let last = costs.last().expect("expected final cost event");
+        assert_eq!(last.input_tokens, 9500);
+        assert_eq!(last.output_tokens, 250);
+        assert_eq!(last.cache_read_tokens, 8000);
+        assert_eq!(last.cache_write_tokens, 500);
+        assert!((last.usd - 0.02).abs() < 1e-9);
     }
 
     #[test]

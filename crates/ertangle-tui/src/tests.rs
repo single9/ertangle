@@ -14757,3 +14757,57 @@ fn reaching_a_limit_is_announced_in_the_status_line() {
     app.apply_host_frame("local", over(ertangle_core::now_millis()));
     assert!(app.status.contains("已達 token 上限 30.1M/30M"));
 }
+
+#[test]
+fn transcript_title_displays_cache_hit_badge_and_warns_when_low() {
+    let mut app = sample_app(&[]);
+    let session = app.state.sessions.get_mut("ses_test").expect("session");
+    session.cost = Cost {
+        usd: 0.1,
+        input_tokens: 1_000,
+        output_tokens: 50,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+    };
+    let s = app.state.sessions.get("ses_test").expect("session");
+    let no_cache: String = draw::transcript_title(&app, Some(s), None, 100, 200)
+        .spans
+        .iter()
+        .map(|sp| sp.content.as_ref())
+        .collect();
+    assert!(!no_cache.contains("CR "));
+
+    let session = app.state.sessions.get_mut("ses_test").expect("session");
+    session.cost = Cost {
+        usd: 0.5,
+        input_tokens: 100_000,
+        output_tokens: 500,
+        cache_read_tokens: 95_000,
+        cache_write_tokens: 5_000,
+    };
+    let s = app.state.sessions.get("ses_test").expect("session");
+    let high_line = draw::transcript_title(&app, Some(s), None, 100, 200);
+    let high_span = high_line
+        .spans
+        .iter()
+        .find(|sp| sp.content.contains("CR 95%"))
+        .expect("expected CR 95% badge");
+    assert_eq!(high_span.style.fg, Some(app.theme.muted));
+
+    let session = app.state.sessions.get_mut("ses_test").expect("session");
+    session.cost = Cost {
+        usd: 0.5,
+        input_tokens: 60_000,
+        output_tokens: 500,
+        cache_read_tokens: 18_000,
+        cache_write_tokens: 0,
+    };
+    let s = app.state.sessions.get("ses_test").expect("session");
+    let low_line = draw::transcript_title(&app, Some(s), None, 100, 200);
+    let low_span = low_line
+        .spans
+        .iter()
+        .find(|sp| sp.content.contains("CR 30%"))
+        .expect("expected CR 30% badge");
+    assert_eq!(low_span.style.fg, Some(app.theme.warn));
+}

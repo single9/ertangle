@@ -291,6 +291,16 @@ impl Cost {
             .cache_read_tokens
             .saturating_add(other.cache_read_tokens);
     }
+
+    /// Returns the prompt cache hit rate percentage (`0..=100`), or `None` when no input
+    /// tokens or cache metrics have been recorded.
+    pub fn cache_hit_percent(&self) -> Option<u8> {
+        if self.input_tokens == 0 || (self.cache_read_tokens == 0 && self.cache_write_tokens == 0) {
+            return None;
+        }
+        let pct = self.cache_read_tokens.saturating_mul(100) / self.input_tokens;
+        Some(u8::try_from(pct.min(100)).unwrap_or(100))
+    }
 }
 
 /// Current context usage of a session (tokens used by conversation and the model context window).
@@ -3540,6 +3550,58 @@ pub fn redact_secrets(input: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn cost_cache_hit_percent_handles_zero_and_normal_cases() {
+        assert_eq!(Cost::default().cache_hit_percent(), None);
+        assert_eq!(
+            Cost {
+                input_tokens: 1000,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                ..Cost::default()
+            }
+            .cache_hit_percent(),
+            None
+        );
+        assert_eq!(
+            Cost {
+                input_tokens: 0,
+                cache_read_tokens: 500,
+                ..Cost::default()
+            }
+            .cache_hit_percent(),
+            None
+        );
+        assert_eq!(
+            Cost {
+                input_tokens: 1000,
+                cache_write_tokens: 1000,
+                ..Cost::default()
+            }
+            .cache_hit_percent(),
+            Some(0)
+        );
+        assert_eq!(
+            Cost {
+                input_tokens: 1000,
+                cache_read_tokens: 970,
+                cache_write_tokens: 30,
+                ..Cost::default()
+            }
+            .cache_hit_percent(),
+            Some(97)
+        );
+        assert_eq!(
+            Cost {
+                input_tokens: 100,
+                cache_read_tokens: 150,
+                ..Cost::default()
+            }
+            .cache_hit_percent(),
+            Some(100)
+        );
+    }
 
     #[test]
     fn review_verdict_serde_and_parse_agree() {

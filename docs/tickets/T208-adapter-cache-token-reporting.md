@@ -1,6 +1,6 @@
 # T208: Report cache read/write tokens in ACP and Codex adapters and display cache hit rate
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: adapter, tui, web / Depends on: -
 
