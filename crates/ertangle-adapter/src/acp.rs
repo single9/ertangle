@@ -443,9 +443,10 @@ impl Conn {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .begin(Instant::now());
+        // An update that came after the last turn still counts.
+        self.flush_deferred_fallback();
         self.has_explicit_usage.store(false, Ordering::SeqCst);
         self.turn_ctx_fallback_tokens.store(0, Ordering::SeqCst);
-        self.take_pending_tokens();
         self.emit(AgentEvent::Status(SessionStatus::Busy));
         let res = self.call(
             "session/prompt",
@@ -649,18 +650,18 @@ impl Conn {
     }
 
     fn flush_deferred_fallback(&self) {
-        if !self.has_explicit_usage.load(Ordering::SeqCst) {
-            let deferred = self.take_pending_tokens();
-            if deferred > 0 {
-                self.apply_cost_delta(
-                    0,
-                    AcpUsage {
-                        input_tokens: deferred,
-                        ..AcpUsage::default()
-                    },
-                );
-            }
+        if self.has_explicit_usage.load(Ordering::SeqCst) {
+            return;
         }
+        let updated = {
+            let mut cost = self.cost.lock().unwrap_or_else(|e| e.into_inner());
+            if cost.pending_tokens == 0 {
+                return;
+            }
+            cost.settle_pending();
+            *cost
+        };
+        self.emit(AgentEvent::Cost(updated));
     }
 
     fn record_prompt_usage(&self, val: &Value) {

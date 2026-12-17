@@ -326,6 +326,27 @@ impl Cost {
         self.input_tokens >= 50_000 && self.cache_hit_percent().is_some_and(|p| p < 70)
     }
 
+    /// Turns `pending_tokens` into input, for a turn that ended without the agent's own figures.
+    /// They are split like the input so far, so neither the hit rate nor the weighted total jumps.
+    pub fn settle_pending(&mut self) {
+        let pending = std::mem::take(&mut self.pending_tokens);
+        if pending == 0 {
+            return;
+        }
+        let input = u128::from(self.input_tokens);
+        let share = |part: u64| {
+            let part = u128::from(pending) * u128::from(part.min(self.input_tokens));
+            u64::try_from(part.checked_div(input).unwrap_or(0)).unwrap_or(u64::MAX)
+        };
+        let (read, write) = (
+            share(self.cache_read_tokens),
+            share(self.cache_write_tokens),
+        );
+        self.cache_read_tokens = self.cache_read_tokens.saturating_add(read);
+        self.cache_write_tokens = self.cache_write_tokens.saturating_add(write);
+        self.input_tokens = self.input_tokens.saturating_add(pending);
+    }
+
     /// Computes cache-weighted effective tokens for `session_tokens` budget checks:
     /// `uncached_input + cache_write_tokens + (cache_read_tokens / 10) + output_tokens`,
     /// where `uncached_input = input_tokens.saturating_sub(cache_read_tokens.saturating_add(cache_write_tokens))`.
@@ -3775,6 +3796,28 @@ pub(crate) mod tests {
             ..Cost::default()
         }
         .is_cache_hit_low());
+    }
+
+    #[test]
+    fn settled_pending_tokens_do_not_raise_the_weighted_total() {
+        let mut cost = Cost {
+            input_tokens: 1_000_000,
+            cache_read_tokens: 950_000,
+            pending_tokens: 2_000_000,
+            ..Cost::default()
+        };
+        let before = cost.effective_tokens();
+        cost.settle_pending();
+        assert_eq!(cost.effective_tokens(), before);
+        assert_eq!(cost.cache_hit_percent(), Some(95));
+        assert_eq!((cost.input_tokens, cost.pending_tokens), (3_000_000, 0));
+
+        let mut first = Cost {
+            pending_tokens: 5_000,
+            ..Cost::default()
+        };
+        first.settle_pending();
+        assert_eq!((first.input_tokens, first.cache_read_tokens), (5_000, 0));
     }
 
     #[test]
