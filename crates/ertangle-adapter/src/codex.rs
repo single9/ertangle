@@ -153,6 +153,134 @@ impl PendingInputs {
     }
 }
 
+/// An approval request in the form the daemon judges.
+#[derive(Debug, PartialEq)]
+struct Approval {
+    title: String,
+    detail: String,
+    kind: ApprovalKind,
+    /// It does not say what exactly is approved, so approving it must not cover later requests.
+    once_only: bool,
+}
+
+/// Reads an approval request; `None` when the method is unknown. `changes`: the files of the item
+/// it is about, if Codex announced them.
+fn read_approval(method: &str, params: &Value, changes: Option<&Value>) -> Option<Approval> {
+    let text = |key: &str| params[key].as_str().filter(|t| !t.is_empty());
+    let approval = match method {
+        "item/commandExecution/requestApproval" | "execCommandApproval" => {
+            let command = Some(&params["command"]).filter(|c| c.is_string() || c.is_array());
+            // Not the command itself but its network access, or input for one that is running.
+            let network = Some(&params["networkApprovalContext"]).filter(|n| !n.is_null());
+            let other_kind = text("kind").filter(|k| *k != "command");
+            Approval {
+                title: "Bash".to_string(),
+                detail: detail_json([
+                    ("command", command.cloned()),
+                    ("cwd", text("cwd").map(Value::from)),
+                    ("reason", text("reason").map(Value::from)),
+                    ("kind", other_kind.map(Value::from)),
+                    ("network", network.cloned()),
+                ]),
+                kind: ApprovalKind::Command,
+                once_only: command.is_none() || network.is_some() || other_kind.is_some(),
+            }
+        }
+        "item/fileChange/requestApproval" | "applyPatchApproval" => {
+            let (paths, diff) = changed_files(changes.unwrap_or(&params["fileChanges"]));
+            // Asks for more than these files.
+            let grants_dir = text("grantRoot");
+            let once_only = paths.is_empty() || grants_dir.is_some();
+            Approval {
+                title: "Edit".to_string(),
+                detail: detail_json([
+                    ("paths", (!paths.is_empty()).then(|| json!(paths))),
+                    ("cwd", text("cwd").map(Value::from)),
+                    ("reason", text("reason").map(Value::from)),
+                    ("grantRoot", grants_dir.map(Value::from)),
+                    ("diff", (!diff.is_empty()).then(|| Value::from(diff))),
+                ]),
+                kind: ApprovalKind::File,
+                once_only,
+            }
+        }
+        "mcpServer/elicitation/request" => {
+            let tool_name = params
+                .get("_meta")
+                .and_then(|m| m.get("tool_name"))
+                .and_then(|t| t.as_str())
+                .or_else(|| params.get("serverName").and_then(|s| s.as_str()))
+                .unwrap_or("tool");
+            let message = params
+                .get("message")
+                .and_then(|m| m.as_str())
+                .unwrap_or("MCP tool call approval");
+            Approval {
+                title: format!("MCP ({tool_name})"),
+                detail: message.to_string(),
+                kind: ApprovalKind::McpElicitation,
+                once_only: false,
+            }
+        }
+        "item/permissions/requestApproval" => Approval {
+            title: "Permissions".to_string(),
+            detail: detail_json([
+                ("reason", text("reason").map(Value::from)),
+                ("cwd", text("cwd").map(Value::from)),
+                (
+                    "permissions",
+                    params.get("permissions").filter(|p| !p.is_null()).cloned(),
+                ),
+            ]),
+            kind: ApprovalKind::Permissions,
+            once_only: true,
+        },
+        _ => return None,
+    };
+    Some(approval)
+}
+
+fn detail_json<const N: usize>(fields: [(&str, Option<Value>); N]) -> String {
+    let fields: serde_json::Map<String, Value> = fields
+        .into_iter()
+        .filter_map(|(name, value)| Some((name.to_string(), value?)))
+        .collect();
+    Value::Object(fields).to_string()
+}
+
+/// The files of a change and its diff: a list of `{path, kind, diff}`, or in the older protocol a
+/// map from path to change.
+fn changed_files(changes: &Value) -> (Vec<String>, String) {
+    let entries: Vec<(&str, &Value)> = match changes {
+        Value::Array(list) => list
+            .iter()
+            .filter_map(|c| Some((c["path"].as_str()?, c)))
+            .collect(),
+        Value::Object(map) => map.iter().map(|(path, c)| (path.as_str(), c)).collect(),
+        _ => Vec::new(),
+    };
+    let mut paths = Vec::new();
+    let mut diff = String::new();
+    for (path, change) in entries {
+        paths.push(path.to_string());
+        let moved_to = ["/kind/move_path", "/move_path"]
+            .iter()
+            .find_map(|at| change.pointer(at)?.as_str());
+        paths.extend(moved_to.map(str::to_string));
+        let text = ["diff", "unified_diff", "content"]
+            .iter()
+            .find_map(|key| change[*key].as_str())
+            .unwrap_or_default();
+        let kind = ["/kind/type", "/kind", "/type"]
+            .iter()
+            .find_map(|at| change.pointer(at)?.as_str())
+            .unwrap_or("change");
+        let target = moved_to.map(|to| format!(" -> {to}")).unwrap_or_default();
+        diff.push_str(&format!("{kind} {path}{target}\n{}\n", text.trim_end()));
+    }
+    (paths, diff)
+}
+
 struct Conn {
     session_id: String,
     stdin: Mutex<ChildStdin>,
@@ -160,6 +288,8 @@ struct Conn {
     pending: Mutex<HashMap<i64, Sender<Value>>>,
     /// Approvals: internal req id -> JSON-RPC id.
     perms: Mutex<HashMap<String, Value>>,
+    /// File changes in progress: item id -> `changes`. An approval request names only the item.
+    file_changes: Mutex<HashMap<String, Value>>,
     /// Interactive questions: internal qst id -> pending question info.
     questions: Mutex<HashMap<String, PendingQuestion>>,
     /// Current thread / turn id.
@@ -307,55 +437,28 @@ impl Conn {
                 return;
             }
         }
-        let (title, detail, kind) = match method {
-            "item/commandExecution/requestApproval" | "execCommandApproval" => {
-                let cmd = params["command"].as_str().unwrap_or("(command)");
-                let cwd = params["cwd"].as_str().unwrap_or("");
-                (
-                    "Bash".to_string(),
-                    format!("{cmd}\n({cwd})"),
-                    ApprovalKind::Command,
-                )
-            }
-            "item/fileChange/requestApproval" | "applyPatchApproval" => {
-                let reason = params["reason"].as_str().unwrap_or("file change");
-                ("Edit".to_string(), reason.to_string(), ApprovalKind::File)
-            }
-            "mcpServer/elicitation/request" => {
-                let tool_name = params
-                    .get("_meta")
-                    .and_then(|m| m.get("tool_name"))
-                    .and_then(|t| t.as_str())
-                    .or_else(|| params.get("serverName").and_then(|s| s.as_str()))
-                    .unwrap_or("tool");
-                let msg_text = params
-                    .get("message")
-                    .and_then(|m| m.as_str())
-                    .unwrap_or("MCP tool call approval");
-                (
-                    format!("MCP ({tool_name})"),
-                    msg_text.to_string(),
-                    ApprovalKind::McpElicitation,
-                )
-            }
-            "item/permissions/requestApproval" => {
-                let reason = params["reason"].as_str().unwrap_or("permissions request");
-                (
-                    "Permissions".to_string(),
-                    reason.to_string(),
-                    ApprovalKind::Permissions,
-                )
-            }
-            other => {
-                // Always return an error for unrecognized requests to prevent Codex from hanging.
-                let id = msg.get("id").cloned().unwrap_or(Value::Null);
-                // Ignore response write errors if agent stdin is already closed.
-                let _ = self.write(&json!({
-                    "jsonrpc":"2.0","id":id,
-                    "error":{"code":-32601,"message":format!("ertangle 不支援 {other}")}
-                }));
-                return;
-            }
+        let changes = params["itemId"].as_str().and_then(|item| {
+            self.file_changes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(item)
+                .cloned()
+        });
+        let Some(Approval {
+            title,
+            detail,
+            kind,
+            once_only,
+        }) = read_approval(method, params, changes.as_ref())
+        else {
+            // Always return an error for unrecognized requests to prevent Codex from hanging.
+            let id = msg.get("id").cloned().unwrap_or(Value::Null);
+            // Ignore response write errors if agent stdin is already closed.
+            let _ = self.write(&json!({
+                "jsonrpc":"2.0","id":id,
+                "error":{"code":-32601,"message":format!("ertangle 不支援 {method}")}
+            }));
+            return;
         };
         let req = new_id("perm");
         let id = msg.get("id").cloned().unwrap_or(Value::Null);
@@ -369,7 +472,8 @@ impl Conn {
             title,
             detail,
             risks: Vec::new(),
-            once_only: false,
+            note: None,
+            once_only,
         }));
     }
 
@@ -417,6 +521,10 @@ impl Conn {
             }
             "turn/completed" => {
                 self.flush_stream();
+                self.file_changes
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clear();
                 let err = p.get("turn").and_then(|t| t.get("error"));
                 let failed = err.is_some_and(|e| !e.is_null());
                 if let Some(e) = err.filter(|e| !e.is_null()) {
@@ -446,8 +554,24 @@ impl Conn {
                     }));
                 }
             }
+            "item/started" => {
+                let item = &p["item"];
+                if let (Some("fileChange"), Some(id)) = (item["type"].as_str(), item["id"].as_str())
+                {
+                    self.file_changes
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(id.to_string(), item["changes"].clone());
+                }
+            }
             "item/completed" => {
                 if let Some(it) = p.get("item") {
+                    if let Some(id) = it["id"].as_str() {
+                        self.file_changes
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(id);
+                    }
                     self.on_item_completed(it);
                 }
             }
@@ -1076,6 +1200,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         next_id: AtomicI64::new(1),
         pending: Mutex::new(HashMap::new()),
         perms: Mutex::new(HashMap::new()),
+        file_changes: Mutex::new(HashMap::new()),
         questions: Mutex::new(HashMap::new()),
         thread: Mutex::new(String::new()),
         turn: Mutex::new(String::new()),
@@ -1493,6 +1618,72 @@ mod tests {
         let p_ro = thread_start_params(&ro);
         assert_eq!(p_ro["sandbox"], "read-only");
         assert_eq!(p_ro["developerInstructions"], "collab");
+    }
+
+    #[test]
+    fn a_file_change_approval_names_its_files() {
+        let method = "item/fileChange/requestApproval";
+        let changes = json!([
+            {"path": "/w/a.rs", "kind": {"type": "update", "move_path": "/w/b.rs"}, "diff": "-x\n+y\n"},
+            {"path": "/w/c.rs", "kind": {"type": "add"}, "diff": "new"},
+        ]);
+        let params = json!({"itemId": "i1", "reason": "needs it"});
+        let a = read_approval(method, &params, Some(&changes)).unwrap();
+        assert!(!a.once_only);
+        let detail: Value = serde_json::from_str(&a.detail).unwrap();
+        assert_eq!(detail["paths"], json!(["/w/a.rs", "/w/b.rs", "/w/c.rs"]));
+        assert_eq!(detail["reason"], "needs it");
+        assert_eq!(
+            detail["diff"],
+            "update /w/a.rs -> /w/b.rs\n-x\n+y\nadd /w/c.rs\nnew\n"
+        );
+
+        // The older protocol carries the files itself.
+        let params = json!({"fileChanges": {"/w/a.rs": {"type": "add", "content": "hi"}}});
+        let a = read_approval("applyPatchApproval", &params, None).unwrap();
+        let detail: Value = serde_json::from_str(&a.detail).unwrap();
+        assert_eq!(detail["paths"], json!(["/w/a.rs"]));
+        assert_eq!(detail["diff"], "add /w/a.rs\nhi\n");
+        assert!(!a.once_only);
+
+        // Unknown files, or a whole directory: never remembered.
+        let a = read_approval(method, &json!({"itemId": "i1"}), None).unwrap();
+        assert!(a.once_only);
+        assert_eq!(a.detail, "{}");
+        let params = json!({"itemId": "i1", "grantRoot": "/w"});
+        let a = read_approval(method, &params, Some(&changes)).unwrap();
+        assert!(a.once_only && a.detail.contains("grantRoot"));
+    }
+
+    #[test]
+    fn a_command_approval_carries_its_directory() {
+        let method = "item/commandExecution/requestApproval";
+        let params = json!({"command": "make", "cwd": "/data", "reason": "build"});
+        let a = read_approval(method, &params, None).unwrap();
+        let detail: Value = serde_json::from_str(&a.detail).unwrap();
+        assert_eq!(detail, params);
+        assert_eq!((a.title.as_str(), a.once_only), ("Bash", false));
+
+        let params = json!({"command": ["make", "a b"], "cwd": "/data"});
+        let a = read_approval("execCommandApproval", &params, None).unwrap();
+        assert!(a.detail.contains(r#"["make","a b"]"#));
+
+        for more in [
+            json!({"networkApprovalContext": {"host": "example.org", "protocol": "https"}}),
+            json!({"kind": "writeStdin"}),
+        ] {
+            let mut params = json!({"command": "make"});
+            let fields = params.as_object_mut().unwrap();
+            fields.extend(more.as_object().unwrap().clone());
+            let a = read_approval(method, &params, None).unwrap();
+            assert!(a.once_only, "{more}");
+            assert!(a.detail.contains("example.org") || a.detail.contains("writeStdin"));
+        }
+        let a = read_approval(method, &json!({"command": null}), None).unwrap();
+        assert!(a.once_only, "the command is unknown");
+        let a = read_approval("item/permissions/requestApproval", &json!({}), None).unwrap();
+        assert!(a.once_only);
+        assert_eq!(read_approval("other", &json!({}), None), None);
     }
 
     #[test]

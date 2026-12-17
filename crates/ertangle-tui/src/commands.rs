@@ -1712,6 +1712,16 @@ pub(crate) fn respond_permission(
         app.status = tr!("此 session 沒有待核准請求");
         return Ok(());
     };
+    // A request that just arrived is drawn first: nobody meant to answer it yet.
+    if app.approval.req != req {
+        app.status = tr!("有新的核准請求，請先確認內容再回覆");
+        return Ok(());
+    }
+    let remembered = app
+        .state
+        .pending_permissions
+        .get(&req)
+        .is_some_and(|p| !p.once_only && p.risks.iter().all(|r| r.exact));
     send(
         writer,
         &Request::Permission {
@@ -1721,8 +1731,8 @@ pub(crate) fn respond_permission(
         },
     )?;
     app.status = match decision {
-        Decision::Allow => tr!("已允許"),
-        Decision::AllowAlways => tr!("已允許，這個 session 內的相同操作不再詢問"),
+        Decision::AllowAlways if remembered => tr!("已允許，這個 session 內的相同操作不再詢問"),
+        Decision::Allow | Decision::AllowAlways => tr!("已允許"),
         Decision::Deny => tr!("已拒絕"),
     };
     Ok(())

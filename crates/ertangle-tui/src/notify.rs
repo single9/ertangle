@@ -479,6 +479,7 @@ mod tests {
                 title: title.into(),
                 detail: "rm -rf x".into(),
                 risks: Vec::new(),
+                note: None,
                 once_only: false,
             },
         })

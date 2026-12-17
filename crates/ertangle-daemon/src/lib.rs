@@ -419,9 +419,14 @@ pub(crate) struct Inner {
     /// Cancellable timeouts for pending questions: question id -> cancellation sender.
     pub(crate) question_timers: HashMap<String, Sender<()>>,
     pub(crate) bus_guard: BusGuard,
-    pub(crate) policy: PolicyEngine,
+    /// The last rules that could be read; `None` when there never were any.
+    pub(crate) policy: Option<PolicyEngine>,
     /// Where to reread `policy` from; `None` keeps it as given.
     pub(crate) policy_dir: Option<PathBuf>,
+    /// Keeps `policy` across restarts, for a start with a broken file.
+    pub(crate) policy_backup: Option<PathBuf>,
+    /// How long a request waits for a person before it is denied.
+    pub(crate) approval_timeout: Duration,
     /// What a person approved with "always", per session (see `ertangle_core::grant_keys`).
     pub(crate) grants: HashMap<SessionId, HashSet<String>>,
     pub(crate) default_cwd: PathBuf,
@@ -517,7 +522,7 @@ impl Shared {
     /// Restores state by replaying existing log and constructs `Shared`; sessions still live in the log are marked lost.
     fn restore(
         log_file: &Path,
-        policy: PolicyEngine,
+        policy: impl Into<Option<PolicyEngine>>,
         default_cwd: PathBuf,
         auth_token: Option<String>,
     ) -> Result<Arc<Shared>> {
@@ -532,7 +537,7 @@ impl Shared {
 
     fn restore_with(
         log_file: &Path,
-        policy: PolicyEngine,
+        policy: impl Into<Option<PolicyEngine>>,
         default_cwd: PathBuf,
         auth_token: Option<String>,
         log_cfg: LogConfig,
@@ -563,8 +568,10 @@ impl Shared {
                 question_waiters: HashMap::new(),
                 question_timers: HashMap::new(),
                 bus_guard: BusGuard::default(),
-                policy,
+                policy: policy.into(),
                 policy_dir: None,
+                policy_backup: None,
+                approval_timeout: handlers::session::APPROVAL_TIMEOUT,
                 grants: HashMap::new(),
                 default_cwd,
                 clients: Vec::new(),

@@ -829,6 +829,7 @@ fn add_pending(app: &mut App) {
             title: "Bash".into(),
             detail: "rm -rf x".into(),
             risks: Vec::new(),
+            note: None,
             once_only: false,
         },
     );
@@ -920,6 +921,7 @@ fn add_request(app: &mut App, req: &str, title: &str, input: serde_json::Value) 
             title: title.into(),
             detail: input.to_string(),
             risks: Vec::new(),
+            note: None,
             once_only: false,
         },
     );
@@ -1022,6 +1024,61 @@ fn approval_keys_answer_the_request_on_screen() {
 }
 
 #[test]
+fn approval_keys_wait_until_the_request_was_drawn() {
+    use std::io::Read;
+    let mut app = sample_app(&["hi"]);
+    let (mut w, mut peer) = pair_writer();
+    let mut sent = move || {
+        let mut bytes = [0u8; 1024];
+        let n = peer.read(&mut bytes).unwrap_or(0);
+        String::from_utf8_lossy(&bytes[..n]).to_string()
+    };
+    add_request(
+        &mut app,
+        "r1",
+        "Bash",
+        serde_json::json!({ "command": "make" }),
+    );
+    key(&mut app, &mut w, KeyCode::Char('a'));
+    assert_eq!(sent(), "", "{}", app.status);
+
+    // A question of the same session does not push the approval off the screen.
+    app.state
+        .pending_questions
+        .insert("q1".into(), question_for("ses_test", "q1"));
+    app.dismissed_questions.insert("q1".into());
+    let (_, text) = render_size(&mut app, 120, 40);
+    assert!(squash(&text).contains("等待核准：執行指令"), "{text}");
+    key(&mut app, &mut w, KeyCode::Char('a'));
+    assert!(sent().contains("r1"));
+}
+
+#[test]
+fn approval_prompt_lists_every_file_and_the_broken_rules() {
+    let mut app = sample_app(&["hi"]);
+    add_request(
+        &mut app,
+        "r1",
+        "Edit",
+        serde_json::json!({ "paths": ["/w/a.rs", "/w/b.rs"], "diff": "+new line" }),
+    );
+    let request = app.state.pending_permissions.get_mut("r1").unwrap();
+    request.note = Some("policy.toml: bad".into());
+    let (_, text) = render_size(&mut app, 120, 40);
+    for part in ["/w/a.rs", "/w/b.rs", "+new line", "policy.toml: bad"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(squash(&text).contains("用Edit處理這些檔案"), "{text}");
+
+    // Asked every time: `A` does not claim otherwise.
+    let request = app.state.pending_permissions.get_mut("r1").unwrap();
+    request.once_only = true;
+    let (mut w, _peer) = pair_writer();
+    key(&mut app, &mut w, KeyCode::Char('A'));
+    assert_eq!(app.status, "已允許");
+}
+
+#[test]
 fn approval_prompt_spells_out_hidden_characters() {
     let mut app = sample_app(&["hi"]);
     add_request(
@@ -1032,6 +1089,17 @@ fn approval_prompt_spells_out_hidden_characters() {
     );
     let (_, text) = render_size(&mut app, 100, 40);
     assert!(text.contains("echo \\u{202e}safe\\u{1b}[2K"), "{text}");
+
+    for c in [
+        0xad_u32, 0x61c, 0x115f, 0x180e, 0x2028, 0x3164, 0xffa0, 0xe0041,
+    ] {
+        let hidden = char::from_u32(c).unwrap();
+        let request = app.state.pending_permissions.get_mut("r1").unwrap();
+        request.req = format!("r{c}");
+        request.detail = serde_json::json!({ "command": format!("a{hidden}b") }).to_string();
+        let (_, text) = render_size(&mut app, 100, 40);
+        assert!(text.contains(&format!("a\\u{{{c:x}}}b")), "{c:x}: {text}");
+    }
 }
 
 #[test]
@@ -7130,6 +7198,7 @@ fn w_jumps_to_next_pending_session_and_cycles() {
             title: "Bash".into(),
             detail: "x".into(),
             risks: Vec::new(),
+            note: None,
             once_only: false,
         },
     );
@@ -7170,6 +7239,7 @@ fn w_unlocks_scope_for_permission_in_other_project() {
             title: "Bash".into(),
             detail: "x".into(),
             risks: Vec::new(),
+            note: None,
             once_only: false,
         },
     );
@@ -7822,6 +7892,7 @@ fn bus_overlay_and_pending_banner_with_flow_pane() {
             title: "Exec".into(),
             detail: "cargo test".into(),
             risks: Vec::new(),
+            note: None,
             once_only: false,
         },
     );
@@ -11892,6 +11963,7 @@ fn multi_host_pending_banner_badge_and_status_prefix() {
                 title: "Bash".into(),
                 detail: "ls -la".into(),
                 risks: Vec::new(),
+                note: None,
                 once_only: false,
             },
         );
@@ -11926,6 +11998,7 @@ fn w_cycles_across_hosts_and_clears_filter() {
             title: "Bash".into(),
             detail: "pwd".into(),
             risks: Vec::new(),
+            note: None,
             once_only: false,
         },
     );

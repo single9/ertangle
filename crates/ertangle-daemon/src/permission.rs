@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,6 +58,7 @@ fn risk_for_agent(kind: RiskKind) -> &'static str {
         RiskKind::Delete => "deleting directories outside the project",
         RiskKind::ForcePush => "force pushes",
         RiskKind::SshKey => "access to SSH keys",
+        RiskKind::Unclear => "commands it cannot read",
     }
 }
 
@@ -67,6 +69,7 @@ pub fn risk_for_people(kind: RiskKind) -> String {
         RiskKind::Delete => tr!("刪除專案外的目錄"),
         RiskKind::ForcePush => tr!("強制 push"),
         RiskKind::SshKey => tr!("存取 SSH 金鑰"),
+        RiskKind::Unclear => tr!("指令過於複雜或不完整，無法判斷會做什麼"),
     }
 }
 
@@ -89,10 +92,17 @@ fn denial_for_people(denial: &Denial) -> String {
     }
 }
 
-/// Reads a rules file; `None` when there is none.
+/// Reads a rules file; `None` when there is none. One that exists but cannot be read is an error:
+/// its `deny` rules must not be dropped in silence.
 fn read_rules(path: &Path) -> Option<Result<PolicyEngine, String>> {
-    let src = fs::read_to_string(path).ok()?;
-    Some(PolicyEngine::parse_toml(&src).map_err(|e| format!("{}: {e}", path.display())))
+    let rules = match fs::read_to_string(path) {
+        Ok(src) => PolicyEngine::parse_toml(&src),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return None;
+        }
+        Err(e) => Err(e.to_string()),
+    };
+    Some(rules.map_err(|e| format!("{}: {e}", path.display())))
 }
 
 /// Loads the permission rules from `policy.toml` in the config directory. Repo rules are layered
@@ -126,7 +136,18 @@ fn risk_context(session: Option<&Session>) -> RiskContext {
         home: std::env::var("HOME").unwrap_or_default(),
         cwd: session.map(|s| s.cwd.clone()).unwrap_or_default(),
         roots,
+        run_in: None,
     }
+}
+
+/// What a session's requests are judged by.
+struct SessionRules {
+    policy: PolicyEngine,
+    granted: HashSet<String>,
+    ctx: RiskContext,
+    permission: PermissionPolicy,
+    /// A rules file is broken and what it said is unknown, so a person answers everything.
+    unreadable: Option<String>,
 }
 
 /// Turns what the rules say into a decision; `None` means a person has to answer.
@@ -149,35 +170,78 @@ pub(crate) fn decide(verdict: Verdict, session_policy: PermissionPolicy) -> Opti
 }
 
 impl Shared {
+    /// Sets where the rules are read from, and takes those that held before the restart, in case
+    /// the file is broken now.
+    pub(crate) fn init_policy(&self, config_dir: &Path, state_dir: &Path) {
+        let backup = state_dir.join("policy-last.toml");
+        let last = read_rules(&backup).and_then(|rules| {
+            rules
+                .inspect_err(|e| tracing::warn!("{}", tr!("略過備份的權限規則：{e}", e = e)))
+                .ok()
+        });
+        {
+            let mut inner = lock(&self.inner);
+            inner.policy = last;
+            inner.policy_dir = Some(config_dir.to_path_buf());
+            inner.policy_backup = Some(backup);
+        }
+        // Reports a broken file now rather than at the first request.
+        if let Err(e) = self.global_policy() {
+            tracing::warn!("{}", tr!("無法讀取權限規則，所有請求都會詢問：{e}", e = e));
+        }
+    }
+
     /// The global rules as they are in the file now, so that edits apply without a restart. A
-    /// broken file leaves the last good rules in place.
-    fn global_policy(&self) -> PolicyEngine {
+    /// broken file leaves the last good rules in place; without any, the error is returned.
+    fn global_policy(&self) -> Result<PolicyEngine, String> {
         let (dir, current) = {
             let inner = lock(&self.inner);
             (inner.policy_dir.clone(), inner.policy.clone())
         };
-        let Some(dir) = dir else {
-            return current;
+        let read = match dir {
+            Some(dir) => load_policy(&dir),
+            None => return Ok(current.unwrap_or_default()),
         };
-        match load_policy(&dir) {
-            Ok(policy) => {
-                lock(&self.inner).policy = policy.clone();
-                policy
+        match (read, current) {
+            (Ok(policy), current) => {
+                if current.as_ref() != Some(&policy) {
+                    self.keep_policy(&policy);
+                }
+                Ok(policy)
             }
-            Err(e) => {
+            (Err(e), Some(current)) => {
                 tracing::warn!("{}", tr!("無法讀取權限規則，沿用先前的規則：{e}", e = e));
-                current
+                Ok(current)
             }
+            (Err(e), None) => Err(e),
+        }
+    }
+
+    /// Remembers rules that could be read, also for the next start.
+    fn keep_policy(&self, policy: &PolicyEngine) {
+        let backup = {
+            let mut inner = lock(&self.inner);
+            inner.policy = Some(policy.clone());
+            inner.policy_backup.clone()
+        };
+        let Some(backup) = backup else {
+            return;
+        };
+        let saved = toml::Table::try_from(policy)
+            .map_err(anyhow::Error::from)
+            .and_then(|table| config::write_toml_atomic(&backup, &table));
+        if let Err(e) = saved {
+            tracing::warn!("{}", tr!("無法備份權限規則：{e}", e = e));
         }
     }
 
     /// The rules for a session with those of its project on top, what was already approved, and
     /// where its commands run.
-    fn session_rules(
-        &self,
-        sid: &SessionId,
-    ) -> (PolicyEngine, HashSet<String>, RiskContext, PermissionPolicy) {
-        let mut policy = self.global_policy();
+    fn session_rules(&self, sid: &SessionId) -> SessionRules {
+        let (mut policy, mut unreadable) = match self.global_policy() {
+            Ok(policy) => (policy, None),
+            Err(e) => (PolicyEngine::empty(), Some(e)),
+        };
         let (session, granted) = {
             let inner = lock(&self.inner);
             let granted: HashSet<String> = inner.grants.get(sid).cloned().unwrap_or_default();
@@ -186,22 +250,37 @@ impl Shared {
         if let Some(s) = &session {
             match load_local_policy(Path::new(s.repo_root.as_deref().unwrap_or(&s.cwd))) {
                 Ok(local) => policy = policy.merged_with(&local),
-                Err(e) => tracing::warn!("{}", tr!("略過專案的權限規則：{e}", e = e)),
+                Err(e) => {
+                    tracing::warn!("{}", tr!("無法讀取專案的權限規則：{e}", e = e));
+                    unreadable = Some(e);
+                }
             }
         }
-        let ctx = risk_context(session.as_ref());
-        let permission = session.map(|s| s.permission).unwrap_or_default();
-        (policy, granted, ctx, permission)
+        let mut permission = session.as_ref().map(|s| s.permission).unwrap_or_default();
+        if unreadable.is_some() {
+            policy.allow.clear();
+            permission = PermissionPolicy::Ask;
+        }
+        SessionRules {
+            policy,
+            granted,
+            ctx: risk_context(session.as_ref()),
+            permission,
+            unreadable,
+        }
     }
 
     /// Settles a request by the rules, earlier approvals and the session policy; `None` means
     /// ask a person.
     pub(crate) fn auto_decision(&self, sid: &SessionId, p: &PermissionRequest) -> Option<Ruling> {
-        let (policy, granted, ctx, permission) = self.session_rules(sid);
-        decide(
-            policy.review(&p.title, &p.detail, &ctx, &granted),
-            permission,
-        )
+        let mut rules = self.session_rules(sid);
+        if p.once_only {
+            rules.granted.clear();
+        }
+        let verdict = rules
+            .policy
+            .review(&p.title, &p.detail, &rules.ctx, &rules.granted);
+        decide(verdict, rules.permission)
     }
 
     /// Emits that a rule settled the request.
@@ -217,10 +296,19 @@ impl Shared {
     /// Puts a request to the user, and tells the parent session if it stays unanswered.
     pub(crate) fn request_approval(self: &Arc<Self>, mut request: PermissionRequest) {
         let req = request.req.clone();
+        let rules = self.session_rules(&request.session);
+        request.risks = rules.policy.risks_to_confirm(
+            &request.title,
+            &request.detail,
+            &rules.ctx,
+            &rules.granted,
+        );
         if !request.once_only {
-            let (policy, granted, ctx, _) = self.session_rules(&request.session);
-            request.risks =
-                policy.risks_to_confirm(&request.title, &request.detail, &ctx, &granted);
+            request.note = rules.unreadable.map(|e| {
+                // The lines after the first quote the file.
+                let e = e.lines().next().unwrap_or_default();
+                tr!("核准規則無法讀取，修正前都會詢問 ({e})", e = e)
+            });
         }
         self.emit(Event::PermissionRequested { request });
         let weak = Arc::downgrade(self);
@@ -244,9 +332,9 @@ impl Shared {
             };
             (request, session, inner.approval_waiters.contains_key(req))
         };
-        let Some(parent) = session.parent else {
+        if session.parent.is_none() && session.remote_parent.is_none() {
             return;
-        };
+        }
         let what = redact_secrets(&format!("{}: {}", request.title, request.detail));
         let mut quoted: String = what.chars().take(WAITING_NOTICE_DETAIL).collect();
         if quoted.len() < what.len() {
@@ -257,17 +345,32 @@ impl Shared {
         } else {
             ""
         };
-        // The parent may be gone; the request stays visible to the user either way.
-        let _ = self.deliver_message(
-            Some(session.id.clone()),
-            Target::Direct(parent),
-            MsgKind::Chat,
-            format!(
-                "APPROVAL_WAITING {} {} has waited 2 minutes for the user to approve {quoted}{then}. Only the user can answer it: tell them, and do not have it done another way",
-                session.id, session.label
-            ),
-            None,
+        let body = format!(
+            "APPROVAL_WAITING {} {} has waited 2 minutes for the user to approve {quoted}{then}. Only the user can answer it: tell them, and do not have it done another way",
+            session.id, session.label
         );
+        self.tell_parent(&session, body);
+    }
+
+    /// Sends a message to the session that spawned this one, here or on another host. The parent
+    /// may be gone; what happened stays visible on the session either way.
+    pub(crate) fn tell_parent(self: &Arc<Self>, session: &Session, body: String) {
+        let from = Some(session.id.clone());
+        if let Some(parent) = session.parent.clone() {
+            let _ = self.deliver_message(from, Target::Direct(parent), MsgKind::Chat, body, None);
+            return;
+        }
+        let parent = Target::Direct("parent".into());
+        let Some((project, to)) = self.reply_route(Some(&session.id), &parent) else {
+            return;
+        };
+        let shared = Arc::clone(self);
+        // Waits for the other host, which the caller must not.
+        std::thread::spawn(move || {
+            if let Err(e) = shared.send_cross(from, &to, MsgKind::Chat, body, None, &project) {
+                tracing::warn!("{}", tr!("無法通知另一台主機上的父 session：{e}", e = e));
+            }
+        });
     }
 
     /// Remembers a request approved with "always" until its session ends.
@@ -280,6 +383,10 @@ impl Shared {
             let session = inner.state.sessions.get(&request.session).cloned();
             (request, session)
         };
+        // With an unknown target "always" means no more than "once", as the prompt says.
+        if request.once_only || request.risks.iter().any(|r| !r.exact) {
+            return;
+        }
         let keys = grant_keys(
             &request.title,
             &request.detail,

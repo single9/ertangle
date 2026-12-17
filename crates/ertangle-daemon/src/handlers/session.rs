@@ -21,6 +21,7 @@ use crate::config;
 use crate::git::{git_toplevel, make_worktree};
 use crate::paths::{config_dir, socket_path};
 use crate::permission::{denial_for_agent, DENIED_BY_USER, DENIED_UNANSWERED};
+use crate::quota_watch::lock_set;
 use crate::shell_history::LiveOutputBuffer;
 use crate::{lock, new_id, ClientTx, QueuedPrompt, SessionEntry, Shared, MAX_QUEUE_LEN};
 
@@ -2027,9 +2028,7 @@ pub(crate) fn handle_budget(
         )));
         return;
     }
-    if let Ok(mut warned) = shared.budget_warned.lock() {
-        warned.remove(&sid);
-    }
+    lock_set(&shared.budget_warned).remove(&sid);
     shared.emit(Event::SessionBudget {
         session: sid.clone(),
         budget_usd: Some(budget_usd),
@@ -2079,9 +2078,7 @@ pub(crate) fn handle_token_limit(
         )));
         return;
     }
-    if let Ok(mut warned) = shared.budget_warned.lock() {
-        warned.remove(&sid);
-    }
+    lock_set(&shared.budget_warned).remove(&sid);
     shared.emit(Event::SessionTokenLimit {
         session: sid.clone(),
         tokens,
@@ -2640,7 +2637,10 @@ pub(crate) struct Answer {
     pub(crate) reason: Option<String>,
 }
 
-/// Requests approval from the user and blocks until answered (up to 5 minutes; timeout denies).
+/// How long a request waits for a person; [`DENIED_UNANSWERED`] names it too.
+pub(crate) const APPROVAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Requests approval from the user and blocks until answered ([`APPROVAL_TIMEOUT`] denies).
 /// When `use_policy` is true, lets the policy engine auto-decide first (used for agent tool approvals);
 /// pass `false` for confirmations that must always ask a human (e.g. spawn).
 pub(crate) fn ask_user(
@@ -2650,7 +2650,6 @@ pub(crate) fn ask_user(
     detail: String,
     use_policy: bool,
 ) -> Answer {
-    const APPROVAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
     let sid = sid.to_string();
     let p = ertangle_core::PermissionRequest {
         req: ertangle_core::new_id("perm"),
@@ -2658,6 +2657,7 @@ pub(crate) fn ask_user(
         title,
         detail,
         risks: Vec::new(),
+        note: None,
         once_only: !use_policy,
     };
     if use_policy {
@@ -2670,12 +2670,14 @@ pub(crate) fn ask_user(
         }
     }
     let (tx, rx) = std::sync::mpsc::channel();
-    lock(&shared.inner)
-        .approval_waiters
-        .insert(p.req.clone(), tx);
+    let timeout = {
+        let mut inner = lock(&shared.inner);
+        inner.approval_waiters.insert(p.req.clone(), tx);
+        inner.approval_timeout
+    };
     let req = p.req.clone();
     shared.request_approval(p);
-    match rx.recv_timeout(APPROVAL_TIMEOUT) {
+    match rx.recv_timeout(timeout) {
         Ok(decision) => Answer {
             decision,
             reason: (decision == Decision::Deny).then(|| DENIED_BY_USER.to_string()),

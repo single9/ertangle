@@ -2212,7 +2212,7 @@ pub(crate) fn start_limit_picker(app: &mut App) -> bool {
     app.picker = Some(Picker {
         stage: PickStage::LimitReached { session },
         resume_scope: ResumeScope::Here,
-        title: format!("{label}：{}", hit.describe()),
+        title: tr!("{label}：{value}", label = label, value = hit.describe()),
         items,
         base_items: Vec::new(),
         search_root: PathBuf::new(),

@@ -4,9 +4,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use ertangle_core::{
-    Event, LimitHit, LimitKind, MsgKind, Role, Session, SessionId, SessionStatus, Target,
-};
+use ertangle_core::{Event, LimitHit, LimitKind, Role, Session, SessionId, SessionStatus};
 use tr::tr;
 
 use crate::config::Config;
@@ -182,17 +180,7 @@ impl Shared {
         if self.block_tasks_stopped_at_limit(sid, &what) {
             return;
         }
-        let Some(parent) = s.parent.clone() else {
-            return;
-        };
-        // The parent may be gone; the session itself still shows the limit.
-        let _ = self.deliver_message(
-            Some(sid.clone()),
-            Target::Direct(parent),
-            MsgKind::Chat,
-            format!("SESSION_STOPPED {sid} {} {what}", s.label),
-            None,
-        );
+        self.tell_parent(&s, format!("SESSION_STOPPED {sid} {} {what}", s.label));
     }
 
     /// Clears a hit of a limit that was raised in the config since. Returns whether the session is

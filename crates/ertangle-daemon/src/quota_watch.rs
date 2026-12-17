@@ -498,7 +498,7 @@ impl Shared {
     }
 }
 
-fn lock_set(
+pub(crate) fn lock_set(
     m: &std::sync::Mutex<std::collections::HashSet<String>>,
 ) -> std::sync::MutexGuard<'_, std::collections::HashSet<String>> {
     m.lock().unwrap_or_else(|e| e.into_inner())

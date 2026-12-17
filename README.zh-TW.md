@@ -26,7 +26,7 @@ https://github.com/user-attachments/assets/ead0f695-d0aa-42f3-a4aa-cbc8509b4913
 ## 核心特色
 
 - **跨廠商多 Agent 協同開發**：同時混合 Claude Code、Antigravity、OpenCode 與 Codex。每個結構化 session 都會自動注入 **22 個 MCP 協作工具**，讓 Coordinator 拆解相依任務、平行啟動 Worker、互傳訊息並自動等待回報。
-- **Worktree 隔離 + TUI 行內審查與安全合併**：每個 Worker 在獨立的 `git worktree` (`ertangle/<session>`) 開發不打架。直接在 TUI 看彩色 Diff、按 `c` 逐行留審查意見打回修正、按 `X` 退回單一區塊，確認無誤後按 `M` 安全合併 (遇衝突可用 `:merge --resolve` 委派 Worker 解衝突)。啟用 `[review]` 後，Worker 完成任務時會自動交給 Reviewer 審查 (優先挑另一家 Agent)，通過才放行合併。
+- **Worktree 隔離 + TUI 行內審查與安全合併**：每個 Worker 在獨立的 `git worktree` (`ertangle/<session>`) 開發不打架。直接在 TUI 看彩色 Diff、按 `c` 逐行留審查意見打回修正、按 `X` 退回單一區塊，確認無誤後按 `M` 安全合併 (遇衝突可用 `:merge --resolve` 委派 Worker 解衝突)。啟用 `[review]` 後，Worker 完成任務時會自動交給 Reviewer 審查 (優先挑另一家 Agent)，通過才放行合併。也可以用 `[review.suggest]` 設定變更行數或路徑，符合時 Coordinator 會在合併前先問你要不要審查。
 - **看得懂的核准提示**：預設的 `auto` 模式會自動核准一般操作，難以復原的操作則會先問你：強制 push、存取 SSH 金鑰，以及刪除專案外的目錄。提示會顯示完整的指令或檔案修改內容，以及需要核准的原因。每一項都可以在 `:settings` 設為先詢問、允許或拒絕。
 - **額度感知與跨 Agent 無縫交接**：即時監控各家帳號的 `5h / 7d` 額度。當某家快達上限時，可透過 `:handoff` 把同一個 worktree、分支與自動整理的交接摘要無縫交給另一家 Agent 接棒，發給舊 session 的訊息也會自動轉寄。Session 達到用量上限時會停下並通知 Coordinator，調高上限 (`:budget`) 即可繼續。
 - **常駐 Daemon、多主機聚合與手機 Web PWA**：輕量原生 Rust + Ratatui 打造。按 `q` 離開 TUI 後 Agent 繼續在背景執行；標頭第一列的專案列會顯示每個專案有幾個 Session 在等你、失敗或執行中，按 `Space 1`–`Space 9` 或 `,` / `.` 切換專案，按 `w` 跨專案／跨主機跳轉至待處理請求；按 `Space w` 顯示終端機 QR Code，出門用手機就能看進度、核准權限、回答 Agent 問題與一鍵合併。

@@ -562,7 +562,10 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
   - 先詢問 (`Confirm`，`Auto` 也問)：強制 push、存取 SSH 金鑰、刪除專案與暫存目錄以外的目錄。
     `[risks]` 可將各項改為 `allow` (回到 session 政策) 或 `deny`，設定面板直接寫入全域 `policy.toml`
   - `PermissionRequest.risks` 帶出需要核准的操作與目標，`once_only` 表示 `AllowAlways` 不會被記住；
-    TUI 以 `core::view_request` 還原完整請求 (`tui::approval`)，Web 版有對應的 JS 實作
+    TUI 以 `core::view_request` 還原完整請求 (`tui::approval`)，Web 版有對應的 JS 實作 (測試以 node 執行並與 core 比對)
+  - 請求自己指明的執行目錄 (`cwd` / `Cwd` / `workdir` / `working_directory`) 優先於 session 的目錄 (`RiskContext::run_in`)，但不會被當成專案目錄；子 shell、`$(…)` 與 `sh -c` 內的 `cd` 只在其中有效
+  - Codex 的改檔核准只帶 `itemId`，adapter 以 `item/started` 記下的 `changes` 補上檔案 (`paths`)；檔案不明、要求整個目錄 (`grantRoot`) 或 `Permissions` 類請求設為 `once_only`
+  - 規則檔無法讀取時沿用 `Inner::policy`，並在 state 目錄的 `policy-last.toml` 保留一份供重新啟動使用；沒有可用的規則，或專案的規則檔有錯時，該 session 的 `allow` 清空並以 `Ask` 處理，原因放在 `PermissionRequest.note`
   - 允許 (`Allow`)：`Read`、`Grep`、`Glob`、`git status`、`git diff`、`git log`
   - `AllowAlways` 由 daemon 依「操作 + 目標」記住 (`Inner::grants`，只在記憶體中，session 結束時清除)；
     adapter 只會收到 `Allow`，避免 agent 自行記住較寬的範圍而不再詢問。

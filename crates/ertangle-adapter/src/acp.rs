@@ -808,6 +808,7 @@ impl Conn {
             title,
             detail,
             risks: Vec::new(),
+            note: None,
             once_only: false,
         }));
     }

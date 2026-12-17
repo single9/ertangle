@@ -2163,13 +2163,121 @@ fn rules_are_reread_and_a_broken_file_keeps_the_last_ones() {
     assert_eq!(decide(), Some(Decision::Allow));
 }
 
+/// A daemon that reads its rules from `config` and keeps its state in `state`.
+fn started_with_rules(config: &Path, state: &Path, permission: PermissionPolicy) -> Arc<Shared> {
+    let shared = test_shared();
+    shared.emit(Event::SessionStarted {
+        session: ask_sess("ses-a", permission),
+    });
+    shared.init_policy(config, state);
+    shared
+}
+
+#[test]
+fn rules_survive_a_restart_with_a_broken_file() {
+    let (config, state) = (temp_cwd(), temp_cwd());
+    let decide = |shared: &Arc<Shared>, command: &str| {
+        shared
+            .auto_decision(&"ses-a".to_string(), &bash_request("ses-a", "p", command))
+            .map(|r| r.decision)
+    };
+    let file = config.join("policy.toml");
+    fs::write(&file, "deny = [\"curl\"]\n[risks]\nforce_push = \"deny\"\n").unwrap();
+    started_with_rules(&config, &state, PermissionPolicy::Auto);
+
+    fs::write(&file, "deny = [").unwrap();
+    let shared = started_with_rules(&config, &state, PermissionPolicy::Auto);
+    assert_eq!(decide(&shared, "curl example.org"), Some(Decision::Deny));
+    let push = "git push --force origin topic";
+    assert_eq!(decide(&shared, push), Some(Decision::Deny));
+    assert_eq!(decide(&shared, "make"), Some(Decision::Allow));
+
+    // Removing the file on purpose also removes what was kept.
+    fs::remove_file(&file).unwrap();
+    assert_eq!(decide(&shared, "curl example.org"), Some(Decision::Allow));
+    fs::write(&file, "deny = [").unwrap();
+    let shared = started_with_rules(&config, &state, PermissionPolicy::Auto);
+    assert_eq!(decide(&shared, "curl example.org"), Some(Decision::Allow));
+}
+
+#[test]
+fn everything_is_asked_while_the_rules_are_unknown() {
+    let sid = "ses-a".to_string();
+    let asks = |shared: &Arc<Shared>| {
+        let p = bash_request("ses-a", "p", "git status");
+        let asks = shared.auto_decision(&sid, &p).is_none();
+        shared.request_approval(p);
+        let note = lock(&shared.inner).state.pending_permissions["p"]
+            .note
+            .clone();
+        assert_eq!(note.is_some_and(|n| n.contains("policy.toml")), asks);
+        asks
+    };
+    for permission in [PermissionPolicy::Auto, PermissionPolicy::Bypass] {
+        // No earlier rules to fall back to.
+        let config = temp_cwd();
+        fs::write(config.join("policy.toml"), "deny = [").unwrap();
+        let shared = started_with_rules(&config, &temp_cwd(), permission);
+        assert!(asks(&shared));
+        // The built-in protection still holds, and a repaired file applies at once.
+        let destroy = bash_request("ses-a", "p", "rm -r /usr");
+        let ruling = shared.auto_decision(&sid, &destroy).unwrap();
+        assert_eq!(ruling.decision, Decision::Deny);
+        fs::write(config.join("policy.toml"), "").unwrap();
+        assert!(!asks(&shared));
+    }
+
+    // A file that exists but cannot be read is broken too.
+    let config = temp_cwd();
+    fs::create_dir(config.join("policy.toml")).unwrap();
+    assert!(load_policy(&config).is_err());
+
+    // So is the file of the project.
+    let shared = started_with_rules(&temp_cwd(), &temp_cwd(), PermissionPolicy::Auto);
+    assert!(!asks(&shared));
+    let project = temp_cwd();
+    fs::create_dir_all(project.join(".ertangle")).unwrap();
+    fs::write(project.join(".ertangle/policy.toml"), "deny = 1").unwrap();
+    if let Some(s) = lock(&shared.inner).state.sessions.get_mut("ses-a") {
+        s.repo_root = Some(project.to_string_lossy().into_owned());
+    }
+    assert!(asks(&shared));
+}
+
+#[test]
+fn an_unanswered_request_is_denied_and_says_so() {
+    let shared = test_shared();
+    shared.emit(Event::SessionStarted {
+        session: ask_sess("ses-a", PermissionPolicy::Ask),
+    });
+    lock(&shared.inner).approval_timeout = Duration::from_millis(50);
+    let (tx, rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::McpPermission {
+            session: "ses-a".into(),
+            title: "Bash".into(),
+            detail: r#"{"command":"make"}"#.into(),
+        },
+    );
+    let Some(Frame::PermissionDecision { decision, reason }) = rx.try_iter().next() else {
+        panic!("expected a decision");
+    };
+    assert_eq!(decision, Decision::Deny);
+    assert!(reason.unwrap().contains("Nobody answered"));
+    let inner = lock(&shared.inner);
+    assert!(inner.state.pending_permissions.is_empty());
+    assert!(inner.approval_waiters.is_empty());
+}
+
 #[test]
 fn denials_say_who_refused_and_why() {
     let shared = test_shared();
     shared.emit(Event::SessionStarted {
         session: ask_sess("ses-a", PermissionPolicy::Ask),
     });
-    lock(&shared.inner).policy.deny.push("curl".into());
+    let rules = PolicyEngine::parse_toml("deny = [\"curl\"]").unwrap();
+    lock(&shared.inner).policy = Some(rules);
     let ask = |command: &str| {
         let shared = shared.clone();
         let detail = serde_json::json!({ "command": command }).to_string();
@@ -2241,6 +2349,55 @@ fn the_parent_hears_about_a_request_nobody_answers() {
     assert_eq!(bodies_to(&shared, "ses-boss").len(), 1);
 }
 
+#[test]
+fn a_parent_on_another_host_hears_why_its_worker_waits_or_stopped() {
+    let p = xhost_pair(None, None);
+    let dir = temp_cwd();
+    add_session(
+        &p.sender,
+        "ses-far",
+        "far",
+        SessionStatus::Idle,
+        MockCtl::default().as_ctl(),
+        &dir,
+    );
+    if let Some(s) = lock(&p.sender.inner).state.sessions.get_mut("ses-far") {
+        s.remote_parent = Some(ertangle_core::RemoteParent {
+            host: "gpu".into(),
+            session: "ses_peer".into(),
+            label: "peer".into(),
+            project: p.recv_root.to_string_lossy().into_owned(),
+        });
+    }
+    let heard = |what: &str| {
+        for _ in 0..500 {
+            if bodies_to(&p.receiver, "ses_peer")
+                .iter()
+                .any(|b| b.contains(what))
+            {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    };
+    p.sender.ingest(
+        &"ses-far".to_string(),
+        AgentEvent::Permission(bash_request("ses-far", "p1", "rm -r /srv/other")),
+    );
+    p.sender.report_waiting_approval("p1");
+    assert!(heard("APPROVAL_WAITING ses-far"));
+
+    let hit = ertangle_core::LimitHit {
+        kind: LimitKind::Tokens,
+        spent: 2.0,
+        limit: 1.0,
+        interrupted: false,
+    };
+    p.sender.stop_at_limit(&"ses-far".to_string(), hit);
+    assert!(heard("SESSION_STOPPED ses-far"));
+}
+
 fn bash_request(session: &str, req: &str, command: &str) -> ertangle_core::PermissionRequest {
     ertangle_core::PermissionRequest {
         req: req.into(),
@@ -2248,6 +2405,7 @@ fn bash_request(session: &str, req: &str, command: &str) -> ertangle_core::Permi
         title: "Bash".into(),
         detail: serde_json::json!({ "command": command }).to_string(),
         risks: Vec::new(),
+        note: None,
         once_only: false,
     }
 }
@@ -2297,15 +2455,54 @@ fn approving_always_covers_the_same_operation_until_the_session_ends() {
     assert!(!ask("p3", "cargo test && git push -f origin topic"));
     assert!(ask("p4", "git push --force origin main"));
 
+    // One unknown target leaves the others out too, as the prompt says.
+    assert!(ask("p5", "rm -r /data/x $DIR"));
+    answer_permission(&shared, "ses-a", "p5", Decision::AllowAlways);
+    assert!(ask("p6", "rm -r /data/x"));
+
     // The agent is never told to remember anything itself.
     let answers = ctl.permissions.lock().unwrap().clone();
-    assert_eq!(answers.len(), 3);
+    assert_eq!(answers.len(), 4);
     assert!(answers.iter().all(|(_, d)| *d == Decision::Allow));
 
     shared.emit(Event::SessionExited {
         session: "ses-a".into(),
         code: Some(0),
     });
+    assert!(lock(&shared.inner).grants.is_empty());
+}
+
+#[test]
+fn a_request_that_is_asked_every_time_is_never_remembered() {
+    let shared = test_shared();
+    let ctl = MockCtl::default().as_ctl();
+    add_session(&shared, "ses-a", "a", SessionStatus::Idle, ctl, &temp_cwd());
+    if let Some(s) = lock(&shared.inner).state.sessions.get_mut("ses-a") {
+        s.permission = PermissionPolicy::Ask;
+    }
+    // Approving the same file before does not answer it either.
+    let detail = r#"{"paths":["a.rs"]}"#;
+    let mut p = bash_request("ses-a", "p0", "");
+    (p.title, p.detail) = ("Edit".into(), detail.into());
+    shared.ingest(&"ses-a".to_string(), AgentEvent::Permission(p.clone()));
+    answer_permission(&shared, "ses-a", "p0", Decision::AllowAlways);
+    assert!(shared.auto_decision(&"ses-a".to_string(), &p).is_some());
+    p.once_only = true;
+    assert_eq!(shared.auto_decision(&"ses-a".to_string(), &p), None);
+    lock(&shared.inner).grants.clear();
+
+    // A file change whose files the agent did not name.
+    for req in ["p1", "p2"] {
+        let mut p = bash_request("ses-a", req, "");
+        (p.title, p.detail, p.once_only) = ("Edit".into(), "{}".into(), true);
+        shared.ingest(&"ses-a".to_string(), AgentEvent::Permission(p));
+        let asked = lock(&shared.inner)
+            .state
+            .pending_permissions
+            .contains_key(req);
+        assert!(asked, "{req}");
+        answer_permission(&shared, "ses-a", req, Decision::AllowAlways);
+    }
     assert!(lock(&shared.inner).grants.is_empty());
 }
 
@@ -10745,6 +10942,10 @@ fn xfer_resumes_after_interrupt_and_sends_only_missing_chunks() {
 #[test]
 fn slow_receiver_does_not_restart_the_transfer() {
     let env = xfer_env();
+    let ordinary = Duration::from_secs(1);
+    if let Some(timing) = env.p.sender.xhost.lock().unwrap().timing.as_mut() {
+        timing.request = ordinary;
+    }
     let receiving = env.p.receiver.xhost.lock().unwrap().xfer_lock.clone();
     let id = env
         .p
@@ -10759,8 +10960,7 @@ fn slow_receiver_does_not_restart_the_transfer() {
         let _busy = receiving.lock().unwrap();
         let st = env.p.sender.xfer_state_for_test(&id).unwrap();
         assert!(matches!(st.status, crate::xfer::SendStatus::Running));
-        let ordinary = crate::xhost_link::Timing::default().request;
-        std::thread::sleep(ordinary + Duration::from_secs(1));
+        std::thread::sleep(ordinary + Duration::from_millis(500));
     }
     let st = wait_xfer(&env.p.sender, &id);
     assert!(

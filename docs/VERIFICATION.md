@@ -253,3 +253,16 @@ opencode (本機 gemma4)：`spawn nx --prompt "用 shell 執行 sleep 25…"`，
 - TUI 確認對話框的目視檢查 (本次以 protocol 直接回答)。
 - 端對端的 `origin_host` 冒名 (僅有單元測試)。
 
+## 立即送出、用量上限與核准提示 (T203、T204、T206、T207，2026-12)
+
+環境：同一台機器上隔離的 daemon (各自的 XDG 目錄與 socket)、真實的 agent CLI，TUI 在 tmux 中操作，Web 版以 headless Chrome 操作。
+
+| 驗證項 | 做法 | 結果 |
+| --- | --- | --- |
+| T203：立即送出 | `sleep 45` 執行中送出兩則提示詞，再以 `prompt --now` 立即送出 (Claude、Codex、Antigravity、OpenCode) | 都立即中斷，每則只送一次，全部回答完才轉為 `Idle` |
+| T204：用量上限 | 以真實的 Antigravity worker 用到 token 上限 | 80% 時提醒先提交；達到上限時停止並顯示 `⊘`；從選單調高後自動接續 |
+| T206：核准提示 | 在 TUI (中、英文) 與 Web 開啟長指令與改檔的核准 | 顯示完整內容、原因、目錄與 `A` 的範圍；`v` 展開後可捲動 |
+| T207：Codex 改檔 | 要求以一個 patch 修改 `a.txt` 並新增 `b.txt`，按 `A`，再改一次 `a.txt`，然後新增 `c.txt` | 提示列出兩個檔案與 diff；再改 `a.txt` 不詢問；新增 `c.txt` 會再詢問，拒絕後檔案沒有建立 |
+| T207：規則檔損壞 | `policy.toml` 設定 `deny` 後改成錯誤的內容並重新啟動 daemon；再刪除備份並重新啟動 | 有備份時 `deny` 仍然生效；沒有備份時 `git status` 也會詢問，提示顯示檔案與錯誤位置 |
+
+未驗證：父 session 在另一台實體主機時的 `APPROVAL_WAITING` 與 `SESSION_STOPPED` (只有兩個 daemon 的整合測試)。

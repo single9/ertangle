@@ -2672,6 +2672,10 @@ msgid "存取 SSH 金鑰"
 msgstr "Access SSH keys"
 
 #: crates/ertangle-daemon/src/permission.rs
+msgid "指令過於複雜或不完整，無法判斷會做什麼"
+msgstr "the command is too complex or incomplete to tell what it does"
+
+#: crates/ertangle-daemon/src/permission.rs
 msgid "已拒絕：內建規則禁止刪除系統或家目錄以及格式化磁碟 ({target})，無法放行"
 msgstr "Denied: a built-in rule forbids deleting system or home directories and formatting disks ({target}); it cannot be allowed"
 
@@ -2684,12 +2688,32 @@ msgid "已拒絕：符合 policy.toml 的 deny 規則「{rule}」，可修改該
 msgstr "Denied by the deny rule \"{rule}\" in policy.toml; change the rule to allow it"
 
 #: crates/ertangle-daemon/src/permission.rs
+msgid "略過備份的權限規則：{e}"
+msgstr "Ignoring the backup of the permission rules: {e}"
+
+#: crates/ertangle-daemon/src/permission.rs
+msgid "無法讀取權限規則，所有請求都會詢問：{e}"
+msgstr "Cannot read the permission rules, so every request will ask: {e}"
+
+#: crates/ertangle-daemon/src/permission.rs
 msgid "無法讀取權限規則，沿用先前的規則：{e}"
 msgstr "Cannot read the permission rules, keeping the previous ones: {e}"
 
 #: crates/ertangle-daemon/src/permission.rs
-msgid "略過專案的權限規則：{e}"
-msgstr "Skipping the project's permission rules: {e}"
+msgid "無法備份權限規則：{e}"
+msgstr "Cannot back up the permission rules: {e}"
+
+#: crates/ertangle-daemon/src/permission.rs
+msgid "無法讀取專案的權限規則：{e}"
+msgstr "Cannot read the project's permission rules: {e}"
+
+#: crates/ertangle-daemon/src/permission.rs
+msgid "核准規則無法讀取，修正前都會詢問 ({e})"
+msgstr "the approval rules cannot be read, so everything asks until they are fixed ({e})"
+
+#: crates/ertangle-daemon/src/permission.rs
+msgid "無法通知另一台主機上的父 session：{e}"
+msgstr "Cannot notify the parent session on another host: {e}"
 
 #: crates/ertangle-daemon/src/quota_watch.rs
 msgid "{agent} 額度已用 {used}%，快用完了；需要時用 :handoff 交接給其他 agent"
@@ -2830,10 +2854,6 @@ msgstr "Cannot change {dir} to 0700; run chmod 700 manually"
 #: crates/ertangle-daemon/src/server.rs
 msgid "建立 {dir} 失敗"
 msgstr "Failed to create {dir}"
-
-#: crates/ertangle-daemon/src/server.rs
-msgid "無法讀取權限規則，改用預設規則：{e}"
-msgstr "Cannot read the permission rules, using the defaults: {e}"
 
 #: crates/ertangle-daemon/src/server.rs
 msgid "已有 daemon 在執行 ({sock})；請直接連線，或先 `ertangle shutdown`"
@@ -3691,7 +3711,7 @@ msgstr "Content to write"
 msgid "{label}："
 msgstr "{label}:"
 
-#: crates/ertangle-tui/src/approval.rs
+#: crates/ertangle-tui/src/approval.rs crates/ertangle-tui/src/menu.rs
 msgid "{label}：{value}"
 msgstr "{label}: {value}"
 
@@ -3724,16 +3744,20 @@ msgid "[A] 這個 session 內不再詢問：{what}"
 msgstr "[A] Don't ask again in this session: {what}"
 
 #: crates/ertangle-tui/src/approval.rs
+msgid "[A] 這個 session 內不再詢問完全相同的請求"
+msgstr "[A] Don't ask again in this session for this exact request"
+
+#: crates/ertangle-tui/src/approval.rs
 msgid "[A] 這個 session 內不再詢問完全相同的指令"
 msgstr "[A] Don't ask again in this session for this exact command"
 
 #: crates/ertangle-tui/src/approval.rs
-msgid "[A] 這個 session 內不再詢問用 {tool} 處理這個檔案"
-msgstr "[A] Don't ask again in this session for {tool} on this file"
+msgid "[A] 這個 session 內不再詢問用 {tool} 處理這些檔案"
+msgstr "[A] Don't ask again in this session for {tool} on these files"
 
 #: crates/ertangle-tui/src/approval.rs
-msgid "[A] 這個 session 內不再詢問完全相同的請求"
-msgstr "[A] Don't ask again in this session for this exact request"
+msgid "[A] 這個 session 內不再詢問用 {tool} 處理這個檔案"
+msgstr "[A] Don't ask again in this session for {tool} on this file"
 
 #: crates/ertangle-tui/src/approval.rs
 msgid "[a] 允許這一次  [d] 拒絕"
@@ -4386,12 +4410,16 @@ msgid "此 session 沒有待核准請求"
 msgstr "This session has no pending approval"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "已允許"
-msgstr "Allowed"
+msgid "有新的核准請求，請先確認內容再回覆"
+msgstr "A new approval request arrived; check it before answering"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "已允許，這個 session 內的相同操作不再詢問"
 msgstr "Allowed; the same operation will not be asked again in this session"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "已允許"
+msgstr "Allowed"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "已拒絕"
@@ -5586,8 +5614,8 @@ msgid "各 agent 帳號額度與重置時間"
 msgstr "Quota and reset time for each agent account"
 
 #: crates/ertangle-tui/src/help.rs
-msgid "設定或調高選取 session 的成本上限，如 :budget 10"
-msgstr "Set or raise the selected session's cost limit, e.g. :budget 10"
+msgid "設定用量上限：:budget [session] <金額，或 token 數如 30M>；不帶參數開啟已達上限 session 的選單"
+msgstr "Set a usage limit: :budget [session] <amount, or tokens like 30M>; without arguments opens the menu of a session stopped at its limit"
 
 #: crates/ertangle-tui/src/help.rs
 msgid "切換版面；:raw、:thoughts、:bus、:grid 切換顯示"
@@ -5636,6 +5664,10 @@ msgstr "agent:model; !bypass means all permission checks are skipped"
 #: crates/ertangle-tui/src/help.rs
 msgid "忙碌／閒置／失敗／結束"
 msgstr "busy / idle / failed / ended"
+
+#: crates/ertangle-tui/src/help.rs
+msgid "已達用量上限而停止；Enter 可調高上限並繼續"
+msgstr "Stopped at a usage limit; Enter raises the limit and continues"
 
 #: crates/ertangle-tui/src/help.rs
 msgid "(Tasks 視圖) 需等待的前置任務；黃色 = 尚未完成、灰色 = 已完成"
@@ -7519,6 +7551,15 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "略過專案的權限規則：{e}"
+#~ msgstr "Skipping the project's permission rules: {e}"
+
+#~ msgid "無法讀取權限規則，改用預設規則：{e}"
+#~ msgstr "Cannot read the permission rules, using the defaults: {e}"
+
+#~ msgid "設定或調高選取 session 的成本上限，如 :budget 10"
+#~ msgstr "Set or raise the selected session's cost limit, e.g. :budget 10"
 
 #~ msgid "[a]llow [A]lways [d]eny"
 #~ msgstr "[a]llow [A]lways [d]eny"

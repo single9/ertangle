@@ -20,8 +20,8 @@ pub use contract::{CheckSnapshot, SessionCheckpoint, TaskContract};
 pub const VERSION_WITH_HASH: &str = env!("ERTANGLE_VERSION_WITH_HASH");
 
 pub use policy::{
-    grant_keys, view_request, Denial, PolicyEngine, RequestKind, RequestView, RiskAction,
-    RiskRules, Verdict,
+    grant_keys, is_mcp_tool, view_request, Denial, PolicyEngine, RequestKind, RequestView,
+    RiskAction, RiskRules, Verdict,
 };
 pub use risk::{Risk, RiskContext, RiskKind};
 use serde::{Deserialize, Serialize};
@@ -1219,6 +1219,10 @@ pub struct PermissionRequest {
     /// The risky operations it is asked for; empty when the session asks about everything.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub risks: Vec<Risk>,
+    /// Why a person has to answer when it is neither a risky operation nor the session's
+    /// permission mode (shown to people).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Asked every time: approving it "always" is not remembered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub once_only: bool,
@@ -3937,6 +3941,7 @@ pub(crate) mod tests {
                     title: "Bash".into(),
                     detail: "rm -rf /".into(),
                     risks: Vec::new(),
+                    note: None,
                     once_only: false,
                 },
             },
@@ -3983,6 +3988,7 @@ pub(crate) mod tests {
                     title: "Bash".into(),
                     detail: "make".into(),
                     risks: Vec::new(),
+                    note: None,
                     once_only: false,
                 };
                 st.apply(&rec(2, Event::PermissionRequested { request }));

@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::risk::{argv_risks, command_risks, path_risks, Risk, RiskContext, RiskKind};
 
@@ -70,6 +70,7 @@ impl RiskRules {
     pub fn action(&self, kind: RiskKind) -> RiskAction {
         let set = match kind {
             RiskKind::Destroy => Some(RiskAction::Deny),
+            RiskKind::Unclear => Some(RiskAction::Ask),
             RiskKind::ForcePush => self.force_push,
             RiskKind::SshKey => self.ssh_key,
             RiskKind::Delete => self.delete_outside,
@@ -102,7 +103,7 @@ impl RiskRules {
 /// [risks]
 /// force_push = "deny"
 /// ```
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyEngine {
     pub allow: Vec<String>,
     pub deny: Vec<String>,
@@ -138,7 +139,9 @@ impl PolicyEngine {
 
     /// Parses rules from TOML; a list that is not given keeps its default.
     pub fn parse_toml(src: &str) -> Result<Self, String> {
+        // A misspelled name must not leave its rules without effect in silence.
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct Rules {
             allow: Option<Vec<String>>,
             deny: Option<Vec<String>>,
@@ -164,6 +167,7 @@ impl PolicyEngine {
         granted: &HashSet<String>,
     ) -> Verdict {
         let request = Request::read(title, detail);
+        let ctx = &request.context(ctx);
         let risks = request.risks(title, ctx);
         if let Some(risk) = risks.iter().find(|r| r.is_forbidden()) {
             return Verdict::Deny(Denial::Forbidden(risk.clone()));
@@ -178,7 +182,13 @@ impl PolicyEngine {
         if !risks.iter().all(|r| self.settles(r, ctx, granted)) {
             return Verdict::Confirm;
         }
-        if self.allows(title, &request) || granted.contains(&request.key(title, detail)) {
+        let approved = || {
+            request
+                .keys(title, detail)
+                .iter()
+                .all(|k| granted.contains(k))
+        };
+        if self.allows(title, &request) || approved() {
             return Verdict::Allow;
         }
         Verdict::Pass
@@ -199,7 +209,9 @@ impl PolicyEngine {
         ctx: &RiskContext,
         granted: &HashSet<String>,
     ) -> Vec<Risk> {
-        let mut risks = Request::read(title, detail).risks(title, ctx);
+        let request = Request::read(title, detail);
+        let ctx = &request.context(ctx);
+        let mut risks = request.risks(title, ctx);
         risks.retain(|r| !self.settles(r, ctx, granted));
         risks
     }
@@ -207,10 +219,10 @@ impl PolicyEngine {
     /// deny uses substring matching and prefers false positives, but looks only at what is run or
     /// touched, not at the text written to a file.
     fn denied_by(&self, title: &str, detail: &str, request: &Request) -> Option<&String> {
-        let acts_on = match request {
-            Request::Command(text) | Request::Path(text) => text.clone(),
-            Request::Argv(argv) => argv.join(" "),
-            Request::Other => detail.to_string(),
+        let acts_on = match &request.acts {
+            Acts::Command(text) => text.clone(),
+            Acts::Argv(words) | Acts::Files(words) => words.join(" "),
+            Acts::Other => detail.to_string(),
         };
         let text = format!("{title} {acts_on}");
         self.deny
@@ -220,6 +232,11 @@ impl PolicyEngine {
 
     /// Whether an allow rule spells out this risk itself. `git push` does not cover a force push.
     fn permits(&self, risk: &Risk, ctx: &RiskContext) -> bool {
+        // A rule means the same wherever the request runs.
+        let ctx = &RiskContext {
+            run_in: None,
+            ..ctx.clone()
+        };
         self.allow.iter().any(|rule| {
             command_risks(rule, ctx)
                 .iter()
@@ -235,11 +252,11 @@ impl PolicyEngine {
         if self.allow.iter().any(is_tool) {
             return true;
         }
-        match request {
-            Request::Command(command) => self.allows_commands(command),
-            Request::Argv(_) => false,
+        match &request.acts {
+            Acts::Command(command) => self.allows_commands(command),
+            Acts::Argv(_) => false,
             // Some agents title a tool call `Read src/main.rs`, others use the command itself.
-            Request::Path(_) | Request::Other => {
+            Acts::Files(_) | Acts::Other => {
                 let tool = title.split_whitespace().next().unwrap_or("");
                 let names_tool = !has_shell_syntax(title)
                     && self.allow.iter().any(|p| !p.is_empty() && tool == p);
@@ -281,12 +298,12 @@ impl PolicyEngine {
 pub fn grant_keys(title: &str, detail: &str, ctx: &RiskContext) -> Vec<String> {
     let request = Request::read(title, detail);
     let mut keys: Vec<String> = request
-        .risks(title, ctx)
+        .risks(title, &request.context(ctx))
         .iter()
         .filter(|r| r.exact && !r.is_forbidden())
         .map(Risk::key)
         .collect();
-    keys.push(request.key(title, detail));
+    keys.extend(request.keys(title, detail));
     keys
 }
 
@@ -294,7 +311,7 @@ pub fn grant_keys(title: &str, detail: &str, ctx: &RiskContext) -> Vec<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestView {
     pub kind: RequestKind,
-    /// The whole command, the file, or the request as the agent worded it.
+    /// The whole command, the files (one per line), or the request as the agent worded it.
     pub subject: String,
     /// The other fields of the request, such as the new content of a file.
     pub fields: Vec<(String, String)>,
@@ -318,14 +335,23 @@ const PATH_FIELDS: [&str; 7] = [
     "TargetFile",
     "notebook_path",
 ];
+/// Field holding several files.
+const FILES_FIELD: &str = "paths";
+/// Fields holding the directory a request runs in.
+const DIR_FIELDS: [&str; 4] = ["cwd", "Cwd", "workdir", "working_directory"];
+
+/// Whether the title names an MCP tool, whose approval covers the identical request only.
+pub fn is_mcp_tool(title: &str) -> bool {
+    title.starts_with("mcp__")
+}
 
 /// Spells out a request, leaving nothing of it out.
 pub fn view_request(title: &str, detail: &str) -> RequestView {
-    let (kind, subject) = match Request::read(title, detail) {
-        Request::Command(line) => (RequestKind::Command, line),
-        Request::Argv(argv) => (RequestKind::Command, join_argv(&argv)),
-        Request::Path(path) => (RequestKind::File, path),
-        Request::Other => (RequestKind::Other, String::new()),
+    let (kind, subject) = match Request::read(title, detail).acts {
+        Acts::Command(line) => (RequestKind::Command, line),
+        Acts::Argv(argv) => (RequestKind::Command, join_argv(&argv)),
+        Acts::Files(paths) => (RequestKind::File, paths.join("\n")),
+        Acts::Other => (RequestKind::Other, String::new()),
     };
     let used: &[&str] = match kind {
         RequestKind::Command => &COMMAND_FIELDS,
@@ -338,7 +364,9 @@ pub fn view_request(title: &str, detail: &str) -> RequestView {
         Ok(Value::Object(m)) => {
             // The same lookup order as `Request::read`, so a second spelling still shows.
             let shown = used.iter().find(|k| m.contains_key(**k));
-            for (name, value) in m.iter().filter(|(k, _)| shown != Some(&k.as_str())) {
+            let is_shown =
+                |k: &str| shown == Some(&k) || (kind == RequestKind::File && k == FILES_FIELD);
+            for (name, value) in m.iter().filter(|(k, _)| !is_shown(k)) {
                 let text = match value {
                     Value::String(s) => s.clone(),
                     Value::Null => continue,
@@ -348,14 +376,7 @@ pub fn view_request(title: &str, detail: &str) -> RequestView {
             }
         }
         Ok(Value::String(_)) => {}
-        _ if kind == RequestKind::Command => {
-            // Codex puts the working directory below the command.
-            let cwd = detail.strip_prefix(&subject).unwrap_or("").trim();
-            if !cwd.is_empty() {
-                let cwd = cwd.trim_start_matches('(').trim_end_matches(')');
-                fields.push(("cwd".to_string(), cwd.to_string()));
-            }
-        }
+        _ if kind == RequestKind::Command => {}
         _ => rest = detail.to_string(),
     }
     // What the agent says it is for comes first, and the old text before the new one.
@@ -390,71 +411,126 @@ fn join_argv(argv: &[String]) -> String {
 }
 
 /// What a permission request is about.
-enum Request {
+struct Request {
+    acts: Acts,
+    /// The directory it runs in, when the request names one.
+    run_in: Option<String>,
+}
+
+enum Acts {
     Command(String),
     /// A command as separate arguments.
     Argv(Vec<String>),
-    /// A tool working on a file.
-    Path(String),
+    /// A tool working on these files.
+    Files(Vec<String>),
     Other,
 }
 
 impl Request {
     /// Reads a request (`detail` is usually the JSON tool input).
     fn read(title: &str, detail: &str) -> Self {
+        let plain = |acts| Request { acts, run_in: None };
         let Ok(v) = serde_json::from_str::<Value>(detail) else {
-            if !title.eq_ignore_ascii_case("bash") {
-                // Free text such as the reason for a file change; the agent words it as it likes.
-                return Request::Other;
+            return plain(if title.eq_ignore_ascii_case("bash") {
+                Acts::Command(detail.to_string())
+            } else {
+                // Free text such as a reason; the agent words it as it likes.
+                Acts::Other
+            });
+        };
+        match &v {
+            Value::String(s) => plain(Acts::Command(s.clone())),
+            Value::Object(m) => Request {
+                acts: Acts::read(m),
+                run_in: DIR_FIELDS
+                    .iter()
+                    .find_map(|k| m.get(*k)?.as_str())
+                    .filter(|dir| !dir.is_empty())
+                    .map(str::to_string),
+            },
+            _ => plain(Acts::Other),
+        }
+    }
+
+    /// Where this request runs: its own directory if it names one, else the session's.
+    fn context(&self, ctx: &RiskContext) -> RiskContext {
+        RiskContext {
+            run_in: self.run_in.clone().or_else(|| ctx.run_in.clone()),
+            ..ctx.clone()
+        }
+    }
+
+    /// `ctx` is the one [`Self::context`] returns.
+    fn risks(&self, title: &str, ctx: &RiskContext) -> Vec<Risk> {
+        match &self.acts {
+            Acts::Command(line) => command_risks(line, ctx),
+            Acts::Argv(argv) => argv_risks(argv, ctx),
+            Acts::Files(paths) => paths.iter().flat_map(|p| path_risks(p, ctx)).collect(),
+            // Some agents give the command only as the title.
+            Acts::Other => {
+                let mut risks = command_risks(title, ctx);
+                // A title in plain words is not a broken command.
+                risks.retain(|r| r.kind != RiskKind::Unclear);
+                risks
             }
-            // Codex: the command, then its working directory in parentheses on the last line.
-            let command = match detail.rsplit_once('\n') {
-                Some((command, cwd)) if cwd.starts_with('(') && cwd.ends_with(')') => command,
-                _ => detail,
-            };
-            return Request::Command(command.to_string());
+        }
+    }
+
+    /// Identify this very request; never empty. One per file, so that an approval covers the
+    /// files it was given for in any combination.
+    fn keys(&self, title: &str, detail: &str) -> Vec<String> {
+        let keys = match &self.acts {
+            Acts::Command(line) => vec![format!("run:{line}")],
+            Acts::Argv(argv) => vec![format!("run:{}", argv.join("\u{0}"))],
+            // The path of an MCP tool may lie in something else, such as a repository it names.
+            Acts::Files(_) if is_mcp_tool(title) => {
+                return vec![format!("tool:{title}:{detail}")];
+            }
+            Acts::Files(paths) => {
+                let tool = title.split_whitespace().next().unwrap_or("");
+                paths.iter().map(|p| format!("tool:{tool}:{p}")).collect()
+            }
+            // The whole request, with its directory.
+            Acts::Other => return vec![format!("tool:{title}:{detail}")],
         };
-        let m = match &v {
-            Value::String(s) => return Request::Command(s.clone()),
-            Value::Object(m) => m,
-            _ => return Request::Other,
-        };
+        match &self.run_in {
+            Some(dir) => keys.iter().map(|k| format!("{k}\u{0}@{dir}")).collect(),
+            None => keys,
+        }
+    }
+}
+
+impl Acts {
+    fn read(m: &Map<String, Value>) -> Self {
         let field = |names: &[&str]| names.iter().find_map(|k| m.get(*k));
         match field(&COMMAND_FIELDS) {
-            Some(Value::String(s)) => return Request::Command(s.clone()),
+            Some(Value::String(s)) => return Acts::Command(s.clone()),
             Some(Value::Array(argv)) => {
                 let argv = argv.iter().filter_map(Value::as_str).map(str::to_string);
-                return Request::Argv(argv.collect());
+                return Acts::Argv(argv.collect());
             }
-            Some(_) => return Request::Argv(Vec::new()),
+            Some(_) => return Acts::Argv(Vec::new()),
             None => {}
         }
-        match field(&PATH_FIELDS).and_then(Value::as_str) {
-            Some(p) => Request::Path(p.to_string()),
-            None => Request::Other,
+        let mut paths: Vec<String> = field(&PATH_FIELDS)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .into_iter()
+            .collect();
+        if let Some(several) = m.get(FILES_FIELD) {
+            let several: Option<Vec<&str>> = several
+                .as_array()
+                .and_then(|list| list.iter().map(Value::as_str).collect());
+            // A list that cannot be read may hold anything.
+            let Some(several) = several else {
+                return Acts::Other;
+            };
+            paths.extend(several.into_iter().map(str::to_string));
         }
-    }
-
-    fn risks(&self, title: &str, ctx: &RiskContext) -> Vec<Risk> {
-        match self {
-            Request::Command(line) => command_risks(line, ctx),
-            Request::Argv(argv) => argv_risks(argv, ctx),
-            Request::Path(path) => path_risks(path, ctx),
-            // Some agents give the command only as the title.
-            Request::Other => command_risks(title, ctx),
-        }
-    }
-
-    /// Identifies this very request.
-    fn key(&self, title: &str, detail: &str) -> String {
-        match self {
-            Request::Command(line) => format!("run:{line}"),
-            Request::Argv(argv) => format!("run:{}", argv.join("\u{0}")),
-            Request::Path(path) => {
-                let tool = title.split_whitespace().next().unwrap_or("");
-                format!("tool:{tool}:{path}")
-            }
-            Request::Other => format!("tool:{title}:{detail}"),
+        if paths.is_empty() {
+            Acts::Other
+        } else {
+            Acts::Files(paths)
         }
     }
 }
@@ -529,6 +605,7 @@ mod tests {
             home: "/home/u".into(),
             cwd: "/work/app".into(),
             roots: vec!["/work/app".into()],
+            run_in: None,
         }
     }
 
@@ -626,6 +703,8 @@ mod tests {
             .is_empty());
         assert!(PolicyEngine::parse_toml("deny = [").is_err());
         assert!(PolicyEngine::parse_toml("deny = \"curl\"").is_err());
+        assert!(PolicyEngine::parse_toml("denny = [\"curl\"]").is_err());
+        assert!(PolicyEngine::parse_toml("[risk]\nforce_push = \"deny\"").is_err());
     }
 
     #[test]
@@ -689,15 +768,8 @@ mod tests {
     #[test]
     fn allow_rules_read_each_agents_request_format() {
         let p = PolicyEngine::default();
-        // Codex: command and working directory as text.
-        assert_eq!(
-            review(&p, "Bash", "git status\n(/work/app)"),
-            Verdict::Allow
-        );
-        assert_eq!(
-            review(&p, "Bash", "git status\nmake\n(/work/app)"),
-            Verdict::Pass
-        );
+        assert_eq!(review(&p, "Bash", "git status"), Verdict::Allow);
+        assert_eq!(review(&p, "Bash", "git status\nmake"), Verdict::Pass);
         // ACP agents title the request with the command or with tool and path.
         assert_eq!(
             review(
@@ -722,6 +794,7 @@ mod tests {
             review(&p, "Read x", r#"{"command":["sh","-c","make"]}"#),
             Verdict::Pass
         );
+        assert_eq!(review(&p, "Say \"hi", "{}"), Verdict::Pass);
         // The stated reason for an edit is not a command.
         assert_eq!(review(&p, "Edit", "git status needs this"), Verdict::Pass);
         // A rule may still allow a whole tool.
@@ -737,14 +810,81 @@ mod tests {
             ("Bash", r#"{"command":"rm -fr ~"}"#),
             ("rm -fr ~", r#"{"CommandLine":"rm -fr ~"}"#),
             ("rm -fr ~", "{}"),
-            ("Bash", "rm -fr ~\n(/work/app)"),
+            ("Bash", "rm -fr ~"),
+            ("Bash", r#"{"command":"rm -fr *","cwd":"/home/u"}"#),
+            (
+                "Bash",
+                r#"{"command":["rm","-fr","."],"workdir":"/home/u"}"#,
+            ),
+            ("Bash", r#"{"CommandLine":"rm -fr .","Cwd":"/home/u"}"#),
             ("shell", r#"{"command":["bash","-lc","rm -fr ~"]}"#),
         ] {
             assert!(denied(&review(&p, title, detail)), "{detail}");
         }
+        for detail in [
+            r#"{"file_path":"/home/u/.ssh/work"}"#,
+            r#"{"paths":["a.md","/home/u/.ssh/work"]}"#,
+            r#"{"path":"a.md","paths":["/home/u/.ssh/work"]}"#,
+            r#"{"path":"work","cwd":"/home/u/.ssh"}"#,
+        ] {
+            assert_eq!(review(&p, "Read", detail), Verdict::Confirm, "{detail}");
+        }
+    }
+
+    #[test]
+    fn a_request_is_judged_where_it_runs() {
+        let p = PolicyEngine::default();
+        let run =
+            |cmd: &str, cwd: &str| serde_json::json!({ "command": cmd, "cwd": cwd }).to_string();
+        assert_eq!(review(&p, "Bash", &run("rm -fr x", "sub")), Verdict::Pass);
+        let outside = run("rm -fr x", "/data");
+        assert_eq!(review(&p, "Bash", &outside), Verdict::Confirm);
+        let risks = p.risks_to_confirm("Bash", &outside, &ctx(), &HashSet::new());
+        assert!(matches!(risks.as_slice(), [r] if r.target == "/data/x"));
+
+        // An approval holds for that directory only.
+        let granted: HashSet<String> = grant_keys("Bash", &run("make", "/data"), &ctx())
+            .into_iter()
+            .collect();
+        let again = |cwd: &str| p.review("Bash", &run("make", cwd), &ctx(), &granted);
+        assert_eq!(again("/data"), Verdict::Allow);
+        assert_eq!(again("/srv"), Verdict::Pass);
+
+        // An allow rule does not move with the request.
+        let push = run("git push -f origin dev", "/data/lib");
+        let with = |rule: &str| {
+            let p = PolicyEngine::parse_toml(&format!("allow = [\"{rule}\"]")).unwrap();
+            review(&p, "Bash", &push)
+        };
+        assert_eq!(with("git push -f"), Verdict::Allow);
+        assert_eq!(with("git push -f origin dev"), Verdict::Confirm);
+    }
+
+    #[test]
+    fn approving_files_covers_those_files_only() {
+        let p = PolicyEngine::default();
+        let mcp = |repo: &str| format!(r#"{{"repo":"{repo}","path":"README.md"}}"#);
+        let granted: HashSet<String> = grant_keys("mcp__git__write", &mcp("a"), &ctx())
+            .into_iter()
+            .collect();
+        let again = |repo: &str| p.review("mcp__git__write", &mcp(repo), &ctx(), &granted);
+        assert_eq!(again("a"), Verdict::Allow);
+        assert_eq!(again("b"), Verdict::Pass);
+
+        let edit =
+            |paths: &[&str]| serde_json::json!({ "paths": paths, "diff": paths.len() }).to_string();
+        let granted: HashSet<String> = grant_keys("Edit", &edit(&["a", "b"]), &ctx())
+            .into_iter()
+            .collect();
+        let again = |paths: &[&str]| p.review("Edit", &edit(paths), &ctx(), &granted);
+        assert_eq!(again(&["a", "b"]), Verdict::Allow);
+        assert_eq!(again(&["b"]), Verdict::Allow);
+        assert_eq!(again(&["a", "c"]), Verdict::Pass);
+        // Nothing known about the files: only the very same request.
+        assert_eq!(again(&[]), Verdict::Pass);
         assert_eq!(
-            review(&p, "Read", r#"{"file_path":"/home/u/.ssh/work"}"#),
-            Verdict::Confirm
+            p.review("Edit", r#"{"paths":["a",1]}"#, &ctx(), &granted),
+            Verdict::Pass
         );
     }
 
@@ -785,9 +925,16 @@ mod tests {
             [pair("old_string", "o"), pair("new_string", "n")]
         );
 
-        let codex = view_request("Bash", "cargo test\n(/work)");
+        let codex = view_request("Bash", r#"{"command":"cargo test","cwd":"/work"}"#);
         assert_eq!(codex.subject, "cargo test");
         assert_eq!(codex.fields, [pair("cwd", "/work")]);
+
+        let files = view_request("Edit", r#"{"paths":["a","b"],"diff":"+x"}"#);
+        assert_eq!(
+            (files.kind, files.subject.as_str()),
+            (RequestKind::File, "a\nb")
+        );
+        assert_eq!(files.fields, [pair("diff", "+x")]);
 
         let argv = view_request("shell", r#"{"cmd":["rm","a b","c"]}"#);
         assert_eq!(argv.subject, "rm 'a b' c");

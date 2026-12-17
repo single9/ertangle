@@ -1328,7 +1328,7 @@ fn edit_policy(s: &mut Settings, edit: &PolicyEdit) -> String {
                 RiskKind::ForcePush => "force_push",
                 RiskKind::SshKey => "ssh_key",
                 RiskKind::Delete => "delete_outside",
-                RiskKind::Destroy => return String::new(),
+                RiskKind::Destroy | RiskKind::Unclear => return String::new(),
             };
             (&["risks"], key, TomlValue::String(action.to_string()))
         }

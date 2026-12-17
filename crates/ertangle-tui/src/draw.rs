@@ -137,10 +137,8 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
 
     // Pending approvals and questions must remain visible.
     let has_pending = !banner_permissions(app).is_empty() || !banner_questions(app).is_empty();
-    let approval = selected_question_banner(app)
-        .is_none()
-        .then(|| crate::approval::current(app))
-        .flatten();
+    // Before a question: the keys answer an approval, so it has to be the one on screen.
+    let approval = crate::approval::current(app);
     let pane = center;
     app.approval.area = Rect::default();
     let center = if has_pending {
@@ -1922,16 +1920,6 @@ pub(crate) fn banner_questions(app: &App) -> Vec<(&str, &ertangle_core::UserQues
                 .map(move |q| (host, q))
         })
         .collect()
-}
-
-/// The question of the selected session that the banner shows instead of an approval.
-fn selected_question_banner(app: &App) -> Option<&ertangle_core::UserQuestion> {
-    let id = app.selected_id()?;
-    let host = app.selected_host();
-    banner_questions(app)
-        .into_iter()
-        .find(|(h, q)| *h == host && q.session == id)
-        .map(|(_, q)| q)
 }
 
 /// Approvals and questions waiting on every host.

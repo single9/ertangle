@@ -845,10 +845,6 @@ pub(crate) fn apply_listen_config(mut opts: RemoteOptions, cfg: &Config) -> Remo
 /// Runs the daemon in the foreground, optionally opening a TCP remote listener (M5, with security checks).
 pub fn run_remote(opts: RemoteOptions) -> Result<()> {
     let default_cwd = std::env::current_dir()?;
-    let policy = load_policy(&config_dir()).unwrap_or_else(|e| {
-        tracing::warn!("{}", tr!("無法讀取權限規則，改用預設規則：{e}", e = e));
-        PolicyEngine::default()
-    });
     let cfg = Config::load(&config_dir(), &default_cwd);
     let opts = apply_listen_config(opts, &cfg);
 
@@ -920,8 +916,8 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
 
     fs::create_dir_all(state_dir())?;
 
-    let shared = Shared::restore(&log_path(), policy, default_cwd, auth_token)?;
-    lock(&shared.inner).policy_dir = Some(config_dir());
+    let shared = Shared::restore(&log_path(), None, default_cwd, auth_token)?;
+    shared.init_policy(&config_dir(), &state_dir());
     shared.init_xhost_peers(&state_dir());
     shared.start_link_keeper();
     shared.init_web_devices(&state_dir());

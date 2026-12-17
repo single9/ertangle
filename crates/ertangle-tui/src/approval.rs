@@ -2,7 +2,7 @@
 //! does. Nothing of the request is cut; what does not fit can be scrolled.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ertangle_core::{view_request, PermissionPolicy, PermissionRequest, RequestKind};
+use ertangle_core::{is_mcp_tool, view_request, PermissionPolicy, PermissionRequest, RequestKind};
 use ertangle_daemon::risk_for_people;
 use ratatui::{
     layout::Rect,
@@ -57,10 +57,18 @@ fn visible(text: &str) -> String {
     for c in text.chars() {
         match c {
             '\t' => out.push_str("    "),
-            '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{2069}'
-            | '\u{feff}' => out.extend(c.escape_unicode()),
+            '\u{ad}'
+            | '\u{61c}'
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{e0000}'..='\u{e007f}' => out.extend(c.escape_unicode()),
             c if c.is_control() => out.extend(c.escape_default()),
             c => out.push(c),
         }
@@ -78,7 +86,7 @@ pub(crate) fn summary(p: &PermissionRequest) -> String {
     let view = view_request(&p.title, &p.detail);
     let text = match view.kind {
         RequestKind::Command => view.subject,
-        RequestKind::File => format!("{} {}", tool(p), view.subject),
+        RequestKind::File => format!("{} {}", tool(p), view.subject.replace('\n', ", ")),
         RequestKind::Other if p.detail.trim().is_empty() => p.title.clone(),
         RequestKind::Other => tr!("{title}：{detail}", title = p.title, detail = p.detail),
     };
@@ -152,6 +160,10 @@ fn reason_lines(app: &App, p: &PermissionRequest, theme: &Theme) -> Vec<Line<'st
             Line::styled(text, warn)
         })
         .collect();
+    if let Some(note) = &p.note {
+        let text = tr!("需要核准的原因：{what}", what = visible(note));
+        lines.push(Line::styled(text, warn));
+    }
     let asks_always = session.is_some_and(|s| s.permission == PermissionPolicy::Ask);
     if lines.is_empty() && !p.once_only && asks_always {
         lines.push(Line::styled(
@@ -189,8 +201,16 @@ fn always_covers(app: &App, p: &PermissionRequest) -> String {
             what = covered.join(" · ")
         );
     }
-    match view_request(&p.title, &p.detail).kind {
+    let view = view_request(&p.title, &p.detail);
+    match view.kind {
+        RequestKind::File if is_mcp_tool(&p.title) => {
+            tr!("[A] 這個 session 內不再詢問完全相同的請求")
+        }
         RequestKind::Command => tr!("[A] 這個 session 內不再詢問完全相同的指令"),
+        RequestKind::File if view.subject.contains('\n') => tr!(
+            "[A] 這個 session 內不再詢問用 {tool} 處理這些檔案",
+            tool = visible(tool(p))
+        ),
         RequestKind::File => tr!(
             "[A] 這個 session 內不再詢問用 {tool} 處理這個檔案",
             tool = visible(tool(p))

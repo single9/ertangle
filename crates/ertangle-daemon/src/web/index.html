@@ -5795,7 +5795,8 @@
       "destroy": "刪除系統或家目錄、格式化磁碟",
       "delete": "刪除專案外的目錄",
       "force-push": "強制 push",
-      "ssh-key": "存取 SSH 金鑰"
+      "ssh-key": "存取 SSH 金鑰",
+      "unclear": "指令過於複雜或不完整，無法判斷會做什麼"
     };
     const COMMAND_FIELDS = ["command", "cmd", "CommandLine"];
     const PATH_FIELDS = ["file_path", "filePath", "path", "Path", "AbsolutePath", "TargetFile", "notebook_path"];
@@ -5808,7 +5809,7 @@
 
     // 把會隱藏或重排文字的字元顯示成跳脫字元，避免看到的內容與實際執行的不同。
     function visibleText(str) {
-      return String(str ?? "").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g,
+      return String(str ?? "").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/gu,
         c => `\\u{${c.codePointAt(0).toString(16)}}`);
     }
 
@@ -5818,20 +5819,25 @@
       try { input = JSON.parse(req.detail); } catch (_) { /* 純文字的請求 */ }
       if (typeof input === "string") return { kind: "command", subject: input, fields: [] };
       if (!input || typeof input !== "object" || Array.isArray(input)) {
-        const isCommand = (req.title || "").toLowerCase() === "bash";
+        const isCommand = input === null && (req.title || "").toLowerCase() === "bash";
         return { kind: isCommand ? "command" : "other", subject: req.detail || "", fields: [] };
       }
       const commandKey = COMMAND_FIELDS.find(k => k in input);
-      const pathKey = commandKey ? null : PATH_FIELDS.find(k => typeof input[k] === "string");
-      const key = commandKey || pathKey;
+      const pathKey = commandKey ? undefined : PATH_FIELDS.find(k => k in input);
       const text = v => typeof v === "string" ? v : JSON.stringify(v);
+      const several = input.paths;
+      const readable = several === undefined || (Array.isArray(several) && several.every(p => typeof p === "string"));
+      const files = commandKey || !readable ? []
+        : [input[pathKey]].filter(p => typeof p === "string").concat(several || []);
+      const shown = commandKey ? [commandKey] : (files.length ? [pathKey, "paths"] : []);
       const order = ["description", "old_string"];
       const rank = k => order.includes(k) ? order.indexOf(k) : order.length;
       const fields = Object.keys(input)
-        .filter(k => k !== key && input[k] !== null)
+        .filter(k => !shown.includes(k) && input[k] !== null)
         .sort((a, b) => rank(a) - rank(b))
         .map(k => [k, text(input[k])]);
-      return { kind: commandKey ? "command" : (pathKey ? "file" : "other"), subject: key ? text(input[key]) : "", fields };
+      if (commandKey) return { kind: "command", subject: text(input[commandKey]), fields };
+      return { kind: files.length ? "file" : "other", subject: files.join("\n"), fields };
     }
 
     function approvalHtml(req) {
@@ -5843,14 +5849,14 @@
       const esc = v => escapeHtml(visibleText(v));
       const tool = (req.title || "").split(/\s+/)[0];
       const what = { command: "執行指令", file: `${tool} 檔案` }[view.kind] || req.title;
-      let why = risks.map(riskText).join("、");
+      let why = risks.map(riskText).concat(req.note || []).join("、");
       if (!why && asksAlways && !req.once_only) why = "這個 session 的權限模式是 ask";
       let scope;
       if (req.once_only) scope = "這種請求每次都會詢問，與「允許這一次」相同";
       else if (risks.some(r => !r.exact)) scope = "目標不明確，下次仍會詢問，與「允許這一次」相同";
       else if (risks.length && !asksAlways) scope = `這個 session 內不再詢問：${risks.map(riskText).join("、")}`;
       else if (view.kind === "command") scope = "這個 session 內不再詢問完全相同的指令";
-      else if (view.kind === "file") scope = `這個 session 內不再詢問用 ${tool} 處理這個檔案`;
+      else if (view.kind === "file" && !tool.startsWith("mcp__")) scope = `這個 session 內不再詢問用 ${tool} 處理${view.subject.includes("\n") ? "這些" : "這個"}檔案`;
       else scope = "這個 session 內不再詢問完全相同的請求";
       const fields = view.fields.map(([name, value]) => {
         const [label, cls] = Object.hasOwn(APPROVAL_FIELDS, name) ? APPROVAL_FIELDS[name] : [name, ""];
@@ -6350,8 +6356,14 @@
         showToast(`已要求將 token 上限設為 ${humanTokens(tokens)}`);
         return;
       }
-      const val = parseFloat(text.replace(/^\$/, ""));
-      if (isNaN(val) || val <= 0) return;
+      const val = Number(text.replace(/^\$/, "") || NaN);
+      if (val === 0 && state.sessions[targetManageSessionId]?.token_limit) {
+        ws.send(JSON.stringify({ op: "session_token_limit", session: targetManageSessionId, tokens: 0 }));
+        closeSheet("sheet-session-manage");
+        showToast("已要求取消 token 上限");
+        return;
+      }
+      if (!(val > 0)) { showToast("請輸入大於 0 的金額，或 token 數如 30M", true); return; }
       ws.send(JSON.stringify({
         op: "session_budget",
         session: targetManageSessionId,

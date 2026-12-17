@@ -2642,6 +2642,10 @@ msgid "存取 SSH 金鑰"
 msgstr ""
 
 #: crates/ertangle-daemon/src/permission.rs
+msgid "指令過於複雜或不完整，無法判斷會做什麼"
+msgstr ""
+
+#: crates/ertangle-daemon/src/permission.rs
 msgid "已拒絕：內建規則禁止刪除系統或家目錄以及格式化磁碟 ({target})，無法放行"
 msgstr ""
 
@@ -2654,11 +2658,31 @@ msgid "已拒絕：符合 policy.toml 的 deny 規則「{rule}」，可修改該
 msgstr ""
 
 #: crates/ertangle-daemon/src/permission.rs
+msgid "略過備份的權限規則：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/permission.rs
+msgid "無法讀取權限規則，所有請求都會詢問：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/permission.rs
 msgid "無法讀取權限規則，沿用先前的規則：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/permission.rs
-msgid "略過專案的權限規則：{e}"
+msgid "無法備份權限規則：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/permission.rs
+msgid "無法讀取專案的權限規則：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/permission.rs
+msgid "核准規則無法讀取，修正前都會詢問 ({e})"
+msgstr ""
+
+#: crates/ertangle-daemon/src/permission.rs
+msgid "無法通知另一台主機上的父 session：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/quota_watch.rs
@@ -2797,10 +2821,6 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/server.rs crates/ertangle-daemon/src/server.rs
 msgid "建立 {dir} 失敗"
-msgstr ""
-
-#: crates/ertangle-daemon/src/server.rs
-msgid "無法讀取權限規則，改用預設規則：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/server.rs
@@ -3645,11 +3665,11 @@ msgstr ""
 msgid "{label}："
 msgstr ""
 
-#: crates/ertangle-tui/src/approval.rs
+#: crates/ertangle-tui/src/approval.rs crates/ertangle-tui/src/menu.rs
 msgid "{label}：{value}"
 msgstr ""
 
-#: crates/ertangle-tui/src/approval.rs
+#: crates/ertangle-tui/src/approval.rs crates/ertangle-tui/src/approval.rs
 msgid "需要核准的原因：{what}"
 msgstr ""
 
@@ -3677,16 +3697,20 @@ msgstr ""
 msgid "[A] 這個 session 內不再詢問：{what}"
 msgstr ""
 
+#: crates/ertangle-tui/src/approval.rs crates/ertangle-tui/src/approval.rs
+msgid "[A] 這個 session 內不再詢問完全相同的請求"
+msgstr ""
+
 #: crates/ertangle-tui/src/approval.rs
 msgid "[A] 這個 session 內不再詢問完全相同的指令"
 msgstr ""
 
 #: crates/ertangle-tui/src/approval.rs
-msgid "[A] 這個 session 內不再詢問用 {tool} 處理這個檔案"
+msgid "[A] 這個 session 內不再詢問用 {tool} 處理這些檔案"
 msgstr ""
 
 #: crates/ertangle-tui/src/approval.rs
-msgid "[A] 這個 session 內不再詢問完全相同的請求"
+msgid "[A] 這個 session 內不再詢問用 {tool} 處理這個檔案"
 msgstr ""
 
 #: crates/ertangle-tui/src/approval.rs
@@ -4338,11 +4362,15 @@ msgid "此 session 沒有待核准請求"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "已允許"
+msgid "有新的核准請求，請先確認內容再回覆"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "已允許，這個 session 內的相同操作不再詢問"
+msgstr ""
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "已允許"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -5538,7 +5566,7 @@ msgid "各 agent 帳號額度與重置時間"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
-msgid "設定或調高選取 session 的成本上限，如 :budget 10"
+msgid "設定用量上限：:budget [session] <金額，或 token 數如 30M>；不帶參數開啟已達上限 session 的選單"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -5587,6 +5615,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
 msgid "忙碌／閒置／失敗／結束"
+msgstr ""
+
+#: crates/ertangle-tui/src/help.rs
+msgid "已達用量上限而停止；Enter 可調高上限並繼續"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs

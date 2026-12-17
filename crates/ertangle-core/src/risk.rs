@@ -17,6 +17,19 @@ pub struct RiskContext {
     pub cwd: String,
     /// Directories the session works in (worktree, repository root).
     pub roots: Vec<String>,
+    /// Where this request runs, when it says so itself. It may be outside the session's
+    /// directories, so it never counts as one of them.
+    pub run_in: Option<String>,
+}
+
+impl RiskContext {
+    /// The directory a request starts in.
+    fn start_dir(&self) -> String {
+        self.run_in
+            .as_deref()
+            .and_then(|dir| absolute(dir, Some(&self.cwd)))
+            .unwrap_or_else(|| self.cwd.clone())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +41,8 @@ pub enum RiskKind {
     Delete,
     ForcePush,
     SshKey,
+    /// A command too convoluted, or too broken, to tell what it does.
+    Unclear,
 }
 
 impl RiskKind {
@@ -37,6 +52,7 @@ impl RiskKind {
             RiskKind::Delete => "delete",
             RiskKind::ForcePush => "force-push",
             RiskKind::SshKey => "ssh-key",
+            RiskKind::Unclear => "unclear",
         }
     }
 }
@@ -79,7 +95,7 @@ pub fn path_risks(path: &str, ctx: &RiskContext) -> Vec<Risk> {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", ctx.home),
         _ => path.to_string(),
     };
-    let path = absolute(&path, Some(&ctx.cwd)).unwrap_or(path);
+    let path = absolute(&path, Some(&ctx.start_dir())).unwrap_or(path);
     ssh_key(&path, &ctx.home).into_iter().collect()
 }
 
@@ -96,13 +112,29 @@ const TEMP_DIR: &str = "mktemp";
 
 /// Nesting limit for substitutions and `sh -c`.
 const MAX_DEPTH: usize = 5;
+/// Limit for quotes, expansions and parentheses inside each other.
+const MAX_OPEN: usize = 60;
+/// How often the characters of a line may be read again before giving up.
+const MAX_PASSES: usize = 200;
 
 #[derive(Debug, Default)]
 struct Simple {
     words: Vec<String>,
-    redirects: Vec<String>,
-    /// From a substitution: its `cd` and assignments do not reach the outer command.
-    nested: bool,
+    /// Files read by `<`.
+    reads: Vec<String>,
+    /// Files written by `>`.
+    writes: Vec<String>,
+    scope: Option<Scope>,
+    /// The line goes on with something too convoluted to read.
+    unreadable: bool,
+}
+
+/// Where a subshell or substitution starts and ends: what it does to the directory and to
+/// variables does not reach the commands after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Open,
+    Close,
 }
 
 struct Parser {
@@ -112,20 +144,35 @@ struct Parser {
     current: Simple,
     word: String,
     in_word: bool,
-    redirect: bool,
+    redirect: Option<Redirect>,
     depth: usize,
+    /// Constructs being read, see [`MAX_OPEN`].
+    open: usize,
+    /// Characters that may still be read, see [`MAX_PASSES`].
+    fuel: usize,
+    unreadable: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Redirect {
+    Read,
+    Write,
 }
 
 impl Parser {
     fn new(line: &str, depth: usize) -> Self {
+        let chars: Vec<char> = line.chars().collect();
         Parser {
-            chars: line.chars().collect(),
+            fuel: chars.len().saturating_add(16).saturating_mul(MAX_PASSES),
+            open: 0,
+            unreadable: false,
+            chars,
             pos: 0,
             out: Vec::new(),
             current: Simple::default(),
             word: String::new(),
             in_word: false,
-            redirect: false,
+            redirect: None,
             depth,
         }
     }
@@ -136,6 +183,11 @@ impl Parser {
 
     fn next(&mut self) -> Option<char> {
         let c = self.peek()?;
+        self.fuel = self.fuel.saturating_sub(1);
+        if self.fuel == 0 {
+            self.give_up();
+            return None;
+        }
         self.pos += 1;
         Some(c)
     }
@@ -164,64 +216,320 @@ impl Parser {
             return;
         }
         let word = std::mem::take(&mut self.word);
-        if std::mem::take(&mut self.redirect) {
-            self.current.redirects.push(word);
-        } else {
-            self.current.words.push(word);
+        match self.redirect.take() {
+            Some(Redirect::Read) => self.current.reads.push(word),
+            Some(Redirect::Write) => self.current.writes.push(word),
+            None => self.current.words.push(word),
         }
     }
 
     fn end_command(&mut self) {
         self.end_word();
-        self.redirect = false;
+        self.redirect = None;
         let command = std::mem::take(&mut self.current);
-        if !command.words.is_empty() || !command.redirects.is_empty() {
+        if !(command.words.is_empty() && command.reads.is_empty() && command.writes.is_empty()) {
             self.out.push(command);
         }
     }
 
-    /// Parses a substituted command and puts its commands before the current one.
-    fn nested(&mut self, text: &str) {
-        if self.depth >= MAX_DEPTH {
-            return;
+    /// The commands that were read.
+    fn finish(mut self) -> Vec<Simple> {
+        self.end_command();
+        if self.unreadable {
+            self.out.push(Simple {
+                unreadable: true,
+                ..Simple::default()
+            });
         }
-        let mut commands = Parser::new(text, self.depth + 1).run();
-        for c in &mut commands {
-            c.nested = true;
-        }
-        self.out.append(&mut commands);
+        self.out
     }
 
-    /// Text up to the parenthesis matching an already consumed `(`.
+    fn scope(&mut self, scope: Scope) {
+        self.out.push(Simple {
+            scope: Some(scope),
+            ..Simple::default()
+        });
+    }
+
+    /// Puts commands that run in their own shell before the current one.
+    fn in_subshell(&mut self, mut commands: Vec<Simple>) {
+        self.scope(Scope::Open);
+        self.out.append(&mut commands);
+        self.scope(Scope::Close);
+    }
+
+    /// Parses a substituted command and puts its commands before the current one.
+    fn nested(&mut self, text: &str) {
+        if self.depth < MAX_DEPTH {
+            let commands = Parser::new(text, self.depth + 1).run();
+            self.in_subshell(commands);
+        } else {
+            self.unreadable = true;
+        }
+    }
+
+    /// Text up to the parenthesis matching an already consumed `(`. Quotes and parentheses in
+    /// here-documents and comments are plain text there, and must not hide what follows.
     fn parenthesized(&mut self) -> String {
-        let mut text = String::new();
+        let start = self.pos;
+        if !self.enter() {
+            return String::new();
+        }
+        // The patterns of a `case` have a closing parenthesis of their own.
+        let closed = self.skip_parenthesized(true) || {
+            let rest = self.chars.get(start..).unwrap_or_default();
+            let may_be_case = rest.windows(4).any(|w| w == ['c', 'a', 's', 'e']);
+            if may_be_case && !self.unreadable {
+                self.pos = start;
+            }
+            may_be_case && self.skip_parenthesized(false)
+        };
+        self.leave();
+        // A valid command closes what it opens: this one was misread, and may hide anything.
+        self.unreadable |= !closed;
+        let end = if closed {
+            self.pos.saturating_sub(1)
+        } else {
+            self.pos
+        };
+        self.chars
+            .get(start..end)
+            .map(|text| text.iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// Moves behind the matching `)`; `false` when there is none.
+    fn skip_parenthesized(&mut self, with_case: bool) -> bool {
         let mut open = 1usize;
-        let mut quote: Option<char> = None;
+        let mut cases = 0usize;
+        let mut heredocs = Vec::new();
+        let mut word = String::new();
         while let Some(c) = self.next() {
-            match (quote, c) {
-                (Some(q), _) if c == q => quote = None,
-                (Some('\''), _) => {}
-                (_, '\\') => {
-                    text.push(c);
-                    if let Some(escaped) = self.next() {
-                        text.push(escaped);
-                    }
-                    continue;
+            let starts_word = word.is_empty();
+            let after_dollar = word.ends_with('$');
+            if c.is_alphanumeric() || "_-./$".contains(c) {
+                word.push(c);
+            } else {
+                match word.as_str() {
+                    "case" if with_case => cases += 1,
+                    "esac" => cases = cases.saturating_sub(1),
+                    _ => {}
                 }
-                (Some(_), _) => {}
-                (None, '\'' | '"') => quote = Some(c),
-                (None, '(') => open += 1,
-                (None, ')') => {
+                word.clear();
+            }
+            match c {
+                '\'' if after_dollar => {
+                    self.ansi_quoted();
+                    word.push('_');
+                }
+                '\'' => {
+                    self.until('\'');
+                    word.push('_');
+                }
+                // `#` and quotes inside `${#x}` and `${x#'}` have a meaning of their own.
+                '$' if self.eat('{') => {
+                    self.braced(false);
+                }
+                '"' => {
+                    self.skip_double_quoted();
+                    word.push('_');
+                }
+                '\\' => {
+                    self.next();
+                    word.push('_');
+                }
+                '#' if starts_word => self.skip_comment(),
+                '<' if self.eat('<') && !self.eat('<') => heredocs.push(self.heredoc_name()),
+                '\n' => {
+                    for (name, _) in std::mem::take(&mut heredocs) {
+                        self.heredoc_body(&name);
+                    }
+                }
+                '(' => open += 1,
+                ')' if open == 1 && cases > 0 => {}
+                ')' => {
                     open -= 1;
                     if open == 0 {
-                        break;
+                        return true;
                     }
                 }
-                (None, _) => {}
+                _ => {}
             }
-            text.push(c);
+        }
+        false
+    }
+
+    /// Moves behind the closing `"`; a substitution inside has quotes of its own.
+    fn skip_double_quoted(&mut self) {
+        if !self.enter() {
+            return;
+        }
+        while let Some(c) = self.next() {
+            match c {
+                '"' => break,
+                '\\' => {
+                    self.next();
+                }
+                '$' if self.eat('(') => {
+                    self.parenthesized();
+                }
+                '$' if self.eat('{') => {
+                    self.braced(true);
+                }
+                _ => {}
+            }
+        }
+        self.leave();
+    }
+
+    /// Text up to the `}` matching an already consumed `${`. `quoted`: it is inside `"…"`.
+    fn braced(&mut self, quoted: bool) -> String {
+        let start = self.pos;
+        if !self.enter() {
+            return String::new();
+        }
+        let mut end = None;
+        let mut operator = None;
+        let mut index = false;
+        while let Some(c) = self.next() {
+            match c {
+                '[' if operator.is_none() => index = true,
+                ']' => index = false,
+                // The first character may be the `#` of `${#x}`.
+                '#' | '%' | '/' | '^' | ',' | ':' | '-' | '+' | '=' | '?' | '@'
+                    if operator.is_none() && !index && self.pos > start + 1 =>
+                {
+                    operator = Some(c);
+                }
+                _ => {}
+            }
+            // Inside `"…"` the default of `${x:-it's}` takes a single quote as it is.
+            let is_default = matches!(operator, Some(':' | '-' | '+' | '=' | '?'));
+            match c {
+                '}' => {
+                    end = Some(self.pos.saturating_sub(1));
+                    break;
+                }
+                '\\' => {
+                    self.next();
+                }
+                '\'' if !(quoted && is_default) => {
+                    self.until('\'');
+                }
+                '"' => self.skip_double_quoted(),
+                '$' if !(quoted && is_default) && self.eat('\'') => {
+                    self.ansi_quoted();
+                }
+                '$' if self.eat('{') => {
+                    self.braced(quoted);
+                }
+                '$' if self.eat('(') => {
+                    self.parenthesized();
+                }
+                _ => {}
+            }
+        }
+        self.leave();
+        self.unreadable |= end.is_none();
+        self.chars
+            .get(start..end.unwrap_or(self.chars.len()))
+            .map(|text| text.iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// Counts a construct inside another; `false` when there are too many to go on.
+    fn enter(&mut self) -> bool {
+        self.open += 1;
+        if self.open > MAX_OPEN {
+            self.give_up();
+        }
+        !self.unreadable
+    }
+
+    fn leave(&mut self) {
+        self.open = self.open.saturating_sub(1);
+    }
+
+    /// Stops reading; what is left counts as a risk nobody can name.
+    fn give_up(&mut self) {
+        self.unreadable = true;
+        self.pos = self.chars.len();
+    }
+
+    /// Text of a `$'…'`, where a backslash can escape the quote.
+    fn ansi_quoted(&mut self) -> String {
+        let mut text = String::new();
+        while let Some(c) = self.next() {
+            match c {
+                '\'' => break,
+                '\\' => match self.next() {
+                    Some('n') => text.push('\n'),
+                    Some('t') => text.push('\t'),
+                    Some(e @ ('\'' | '"' | '\\')) => text.push(e),
+                    Some(e) => text.extend(['\\', e]),
+                    None => {}
+                },
+                _ => text.push(c),
+            }
         }
         text
+    }
+
+    fn skip_comment(&mut self) {
+        while self.peek().is_some_and(|c| c != '\n') {
+            self.pos += 1;
+        }
+    }
+
+    /// The end marker after `<<`, and whether it is quoted.
+    fn heredoc_name(&mut self) -> (String, bool) {
+        self.eat('-');
+        while matches!(self.peek(), Some(' ' | '\t')) {
+            self.pos += 1;
+        }
+        let mut name = String::new();
+        let mut quoted = false;
+        while let Some(d) = self
+            .peek()
+            .filter(|d| !d.is_whitespace() && !";|&<>()".contains(*d))
+        {
+            self.pos += 1;
+            if matches!(d, '\'' | '"' | '\\') {
+                quoted = true;
+            } else {
+                name.push(d);
+            }
+        }
+        (name, quoted)
+    }
+
+    /// Reads a here-document up to its end marker. Without one it was no here-document (`<<` also
+    /// shifts numbers), so the text stays to be read as commands.
+    fn heredoc_body(&mut self, name: &str) -> Option<String> {
+        let start = self.pos;
+        let mut body = String::new();
+        while self.peek().is_some() {
+            let line_start = self.pos;
+            let line = self.until('\n');
+            if line.trim() == name {
+                return Some(body);
+            }
+            // `EOF)` ends both the text and the substitution around it.
+            let indent = line.chars().take_while(|c| c.is_whitespace()).count();
+            if !name.is_empty()
+                && line
+                    .trim_start()
+                    .strip_prefix(name)
+                    .is_some_and(|rest| rest.starts_with(')'))
+            {
+                self.pos = line_start + indent + name.chars().count();
+                return Some(body);
+            }
+            body.push_str(&line);
+            body.push('\n');
+        }
+        self.pos = start;
+        None
     }
 
     /// Text up to the next `end`, which is consumed.
@@ -249,6 +557,7 @@ impl Parser {
                 self.pos += 1;
                 let text = self.parenthesized();
                 if text.starts_with('(') {
+                    self.substitutions_in(&text);
                     self.push_var(UNKNOWN);
                 } else {
                     self.substitution(&text);
@@ -256,13 +565,16 @@ impl Parser {
             }
             Some('{') => {
                 self.pos += 1;
-                let name = self.until('}');
+                let name = self.braced(quoted);
                 let plain = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                if !plain {
+                    self.substitutions_in(&name);
+                }
                 self.push_var(if plain { &name } else { UNKNOWN });
             }
             Some('\'') if !quoted => {
                 self.pos += 1;
-                let text = self.until('\'');
+                let text = self.ansi_quoted();
                 self.in_word = true;
                 self.word.push_str(&text);
             }
@@ -286,10 +598,15 @@ impl Parser {
     }
 
     fn double_quoted(&mut self) {
+        self.text(Some('"'));
+    }
+
+    /// Reads text in which only expansions and `\` are special, up to `end`.
+    fn text(&mut self, end: Option<char>) {
         self.in_word = true;
         while let Some(c) = self.next() {
             match c {
-                '"' => break,
+                _ if Some(c) == end => return,
                 '\\' => match self.next() {
                     Some('\n') | None => {}
                     Some(e) if "$`\"\\".contains(e) => self.push(e),
@@ -306,6 +623,7 @@ impl Parser {
                 _ => self.push(c),
             }
         }
+        self.unreadable |= end.is_some();
     }
 
     fn redirection(&mut self, c: char, heredocs: &mut Vec<(String, bool)>) {
@@ -324,24 +642,8 @@ impl Parser {
             if self.eat('<') {
                 return;
             }
-            self.eat('-');
-            while matches!(self.peek(), Some(' ' | '\t')) {
-                self.pos += 1;
-            }
-            let mut name = String::new();
-            let mut quoted = false;
-            while let Some(d) = self
-                .peek()
-                .filter(|d| !d.is_whitespace() && !";|&<>()".contains(*d))
-            {
-                self.pos += 1;
-                if matches!(d, '\'' | '"' | '\\') {
-                    quoted = true;
-                } else {
-                    name.push(d);
-                }
-            }
-            heredocs.push((name, quoted));
+            let heredoc = self.heredoc_name();
+            heredocs.push(heredoc);
             return;
         }
         if self.eat('&') {
@@ -351,24 +653,24 @@ impl Parser {
             }
             return;
         }
-        if !self.eat('>') {
+        let again = self.eat('>');
+        if !again {
             self.eat('|');
         }
-        self.redirect = true;
+        // `<>` opens for both.
+        self.redirect = Some(if c == '>' || again {
+            Redirect::Write
+        } else {
+            Redirect::Read
+        });
     }
 
     /// Skips the bodies of here-documents, except those a shell runs.
     fn heredoc_bodies(&mut self, heredocs: &mut Vec<(String, bool)>, line_start: usize) {
         for (name, quoted) in std::mem::take(heredocs) {
-            let mut body = String::new();
-            while self.peek().is_some() {
-                let line = self.until('\n');
-                if line.trim() == name {
-                    break;
-                }
-                body.push_str(&line);
-                body.push('\n');
-            }
+            let Some(body) = self.heredoc_body(&name) else {
+                continue;
+            };
             let runs = self
                 .out
                 .iter()
@@ -377,16 +679,38 @@ impl Parser {
             if runs {
                 self.nested(&body);
             } else if !quoted {
-                // Substitutions still run while the text is put together.
-                let mut inner = Parser::new(&body.replace('"', " "), self.depth + 1);
-                if inner.depth <= MAX_DEPTH {
-                    inner.double_quoted();
-                    for mut c in std::mem::take(&mut inner.out) {
-                        c.nested = true;
-                        self.out.push(c);
-                    }
-                }
+                self.substitutions_in(&body);
             }
+        }
+    }
+
+    /// Reads the commands that run while a text is put together.
+    fn substitutions_in(&mut self, text: &str) {
+        if !text.contains(['$', '`']) {
+            return;
+        }
+        if self.depth >= MAX_DEPTH {
+            self.unreadable = true;
+            return;
+        }
+        let mut inner = Parser::new(text, self.depth + 1);
+        inner.text(None);
+        // The text itself is no command.
+        inner.in_word = false;
+        self.in_subshell(inner.finish());
+    }
+
+    /// Reads a bash pattern such as `!(.git)` as a wildcard, its opening parenthesis consumed.
+    fn extended_glob(&mut self) {
+        let names = self.parenthesized();
+        if self.word.pop() == Some('!') {
+            // Everything but the names.
+            self.word.push('*');
+        } else {
+            let names = names.chars().filter(|c| c.is_alphanumeric());
+            self.word.push('*');
+            self.word.extend(names);
+            self.word.push('*');
         }
     }
 
@@ -410,11 +734,7 @@ impl Parser {
                     let text = self.until('`');
                     self.substitution(&text);
                 }
-                '#' if !self.in_word => {
-                    while self.peek().is_some_and(|c| c != '\n') {
-                        self.pos += 1;
-                    }
-                }
+                '#' if !self.in_word => self.skip_comment(),
                 '\n' => {
                     self.end_command();
                     self.heredoc_bodies(&mut heredocs, line_start);
@@ -422,7 +742,21 @@ impl Parser {
                 }
                 _ if c.is_whitespace() => self.end_word(),
                 '&' if self.peek() == Some('>') => {}
-                ';' | '|' | '&' | '(' | ')' => self.end_command(),
+                ';' | '|' | '&' => self.end_command(),
+                // Where a command starts, `!(…)` is a negated subshell.
+                '(' if self.word.ends_with(['!', '?', '*', '+', '@'])
+                    && !(self.word == "!" && self.current.words.iter().all(|w| is_keyword(w))) =>
+                {
+                    self.extended_glob();
+                }
+                '(' => {
+                    self.end_command();
+                    self.scope(Scope::Open);
+                }
+                ')' => {
+                    self.end_command();
+                    self.scope(Scope::Close);
+                }
                 '<' | '>' => self.redirection(c, &mut heredocs),
                 '~' if (!self.in_word || self.word.ends_with(['=', ':']))
                     && self
@@ -434,8 +768,7 @@ impl Parser {
                 _ => self.push(c),
             }
         }
-        self.end_command();
-        self.out
+        self.finish()
     }
 }
 
@@ -445,32 +778,67 @@ impl Parser {
 
 struct Analysis<'a> {
     ctx: &'a RiskContext,
+    shell: Shell,
+}
+
+/// What earlier commands of the line left behind.
+#[derive(Clone)]
+struct Shell {
     /// `None` after a `cd` to somewhere unknown.
     cwd: Option<String>,
     /// Variables set on the same line; `None` when the value is unknown.
     vars: HashMap<String, Option<String>>,
+    /// Directories `pushd` left, for `popd`.
+    left: Vec<Option<String>>,
 }
 
 impl<'a> Analysis<'a> {
     fn new(ctx: &'a RiskContext) -> Self {
         Analysis {
             ctx,
-            cwd: Some(ctx.cwd.clone()),
-            vars: HashMap::new(),
+            shell: Shell {
+                cwd: Some(ctx.start_dir()),
+                vars: HashMap::new(),
+                left: Vec::new(),
+            },
         }
     }
 
     fn line(&mut self, line: &str, depth: usize) -> Vec<Risk> {
         let mut risks: Vec<Risk> = Vec::new();
+        let mut outer: Vec<Shell> = Vec::new();
         for command in Parser::new(line, depth).run() {
-            let mut found = self.words(&command.words, depth, command.nested);
-            found.extend(command.redirects.iter().filter_map(|r| self.key_in(r)));
+            match command.scope {
+                Some(Scope::Open) => outer.push(self.shell.clone()),
+                // The pattern of a `case` closes without opening.
+                Some(Scope::Close) => {
+                    if let Some(shell) = outer.pop() {
+                        self.shell = shell;
+                    }
+                }
+                None => {}
+            }
+            let mut found = self.words(&command.words, depth, false);
+            let files = command.reads.iter().chain(&command.writes);
+            found.extend(files.filter_map(|r| self.key_in(r)));
+            found.extend(command.writes.iter().filter_map(|r| self.disk(r)));
+            if command.unreadable {
+                found.push(unclear());
+            }
             for r in found {
                 if !risks.contains(&r) {
                     risks.push(r);
                 }
             }
         }
+        risks
+    }
+
+    /// Judges a script that runs in a shell of its own.
+    fn script(&mut self, script: &str, depth: usize) -> Vec<Risk> {
+        let shell = self.shell.clone();
+        let risks = self.line(script, depth);
+        self.shell = shell;
         risks
     }
 
@@ -481,10 +849,10 @@ impl<'a> Analysis<'a> {
         while let Some((before, after)) = rest.split_once(VAR_OPEN) {
             let (name, tail) = after.split_once(VAR_CLOSE)?;
             out.push_str(before);
-            let value = match (self.vars.get(name), name) {
+            let value = match (self.shell.vars.get(name), name) {
                 (Some(value), _) => value.clone(),
                 (None, "HOME") => Some(self.ctx.home.clone()),
-                (None, "PWD") => self.cwd.clone(),
+                (None, "PWD") => self.shell.cwd.clone(),
                 (None, "TMPDIR") => Some("/tmp".to_string()),
                 (None, TEMP_DIR) => Some("/tmp/mktemp".to_string()),
                 _ => None,
@@ -497,16 +865,14 @@ impl<'a> Analysis<'a> {
     }
 
     /// Judges one command, looking through `sudo`, `env`, `sh -c` and the like.
-    fn words(&mut self, words: &[String], depth: usize, nested: bool) -> Vec<Risk> {
+    /// `wrapped_in`: what it does to the directory and variables ends with it.
+    fn words(&mut self, words: &[String], depth: usize, wrapped_in: bool) -> Vec<Risk> {
         if depth > MAX_DEPTH {
-            return Vec::new();
+            return vec![unclear()];
         }
         let mut rest = words;
         while let Some((first, tail)) = rest.split_first() {
-            if matches!(
-                first.as_str(),
-                "if" | "then" | "else" | "elif" | "do" | "while" | "until" | "!" | "{" | "time"
-            ) {
+            if is_keyword(first) {
                 rest = tail;
                 continue;
             }
@@ -514,9 +880,9 @@ impl<'a> Analysis<'a> {
                 break;
             };
             // `A=1 cmd` sets it for `cmd` only, whose own words are expanded before that.
-            if !nested && words.iter().all(|w| assignment(w).is_some()) {
+            if !wrapped_in && rest.iter().all(|w| assignment(w).is_some()) {
                 let value = self.expand(value);
-                self.vars.insert(name.to_string(), value);
+                self.shell.vars.insert(name.to_string(), value);
             }
             rest = tail;
         }
@@ -529,13 +895,22 @@ impl<'a> Analysis<'a> {
             "export" | "local" | "declare" | "readonly" | "typeset" => {
                 for (name, value) in args.iter().filter_map(|w| assignment(w)) {
                     let value = self.expand(value);
-                    self.vars.insert(name.to_string(), value);
+                    self.shell.vars.insert(name.to_string(), value);
                 }
                 return Vec::new();
             }
             "cd" | "pushd" => {
-                if !nested {
+                if !wrapped_in {
+                    if program == "pushd" {
+                        self.shell.left.push(self.shell.cwd.clone());
+                    }
                     self.change_dir(args);
+                }
+                return Vec::new();
+            }
+            "popd" => {
+                if !wrapped_in {
+                    self.shell.cwd = self.shell.left.pop().flatten();
                 }
                 return Vec::new();
             }
@@ -543,9 +918,27 @@ impl<'a> Analysis<'a> {
             | "ionice" | "timeout" | "stdbuf" | "setsid" => {
                 return self.words(wrapped(program, args), depth + 1, true);
             }
+            // The values are not followed.
+            "for" | "select" | "read" => {
+                let names = args.iter().filter(|w| !w.starts_with('-'));
+                let count = if program == "read" { args.len() } else { 1 };
+                for name in names.take(count) {
+                    self.shell.vars.insert(name.clone(), None);
+                }
+                // What a loop goes over is most likely read in it.
+                return self.ssh_keys(program, args);
+            }
             "xargs" => {
                 let mut inner = wrapped(program, args).to_vec();
-                inner.push(format!("{VAR_OPEN}{UNKNOWN}{VAR_CLOSE}"));
+                // With `-I{}` the names go where the marker is.
+                if let Some(marker) = xargs_marker(args) {
+                    for word in &mut inner {
+                        *word = word.replace(marker, "{}");
+                    }
+                }
+                if !inner.iter().any(|w| w.contains("{}")) {
+                    inner.push(format!("{VAR_OPEN}{UNKNOWN}{VAR_CLOSE}"));
+                }
                 return self.words(&inner, depth + 1, true);
             }
             "eval" => {
@@ -558,16 +951,29 @@ impl<'a> Analysis<'a> {
                     .position(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('c'))
                     .and_then(|i| args.get(i + 1));
                 match script {
-                    Some(script) => return self.line(&readable(script), depth + 1),
+                    Some(script) => return self.script(&readable(script), depth + 1),
                     None => Vec::new(),
                 }
             }
             "rm" => self.remove(args),
             "find" => self.find(args),
             "git" => self.git(args),
-            "dd" => self.disk_copy(args),
+            "dd" => args
+                .iter()
+                .filter_map(|w| self.disk(w.strip_prefix("of=")?))
+                .collect(),
+            "cp" => args.last().and_then(|w| self.disk(w)).into_iter().collect(),
+            "tee" => args.iter().filter_map(|w| self.disk(w)).collect(),
+            "wipefs" if !args.iter().any(|w| erases_signatures(w)) => Vec::new(),
             _ if program == "mkfs" || program.starts_with("mkfs.") || program == "wipefs" => {
-                vec![destroy(program)]
+                let on_device = |w: &String| {
+                    self.expand(w)
+                        .and_then(|p| absolute(&p, self.shell.cwd.as_deref()))
+                        .is_none_or(|p| is_below(&p, "/dev"))
+                };
+                // A file system inside an image file is ordinary.
+                let formats = args.iter().any(|w| !w.starts_with('-') && on_device(w));
+                formats.then(|| destroy(program)).into_iter().collect()
             }
             _ => Vec::new(),
         };
@@ -577,12 +983,12 @@ impl<'a> Analysis<'a> {
 
     fn change_dir(&mut self, args: &[String]) {
         let target = args.iter().find(|w| !w.starts_with('-') || *w == "-");
-        self.cwd = match target {
+        self.shell.cwd = match target {
             None => Some(self.ctx.home.clone()),
             Some(dir) if dir == "-" => None,
             Some(dir) => self
                 .expand(dir)
-                .and_then(|d| absolute(&d, self.cwd.as_deref())),
+                .and_then(|d| absolute(&d, self.shell.cwd.as_deref())),
         };
     }
 
@@ -622,13 +1028,22 @@ impl<'a> Analysis<'a> {
         if !deletes {
             return Vec::new();
         }
-        args.iter()
+        let selects = selects_files(args);
+        let mut dirs: Vec<&String> = args
+            .iter()
+            .skip_while(|w| matches!(w.as_str(), "-L" | "-H" | "-P") || w.starts_with("-O"))
             .take_while(|w| !w.starts_with(['-', '(', '!']))
-            .filter_map(|w| self.deletion(w, true))
+            .collect();
+        let here = ".".to_string();
+        if dirs.is_empty() {
+            dirs.push(&here);
+        }
+        dirs.into_iter()
+            .filter_map(|w| self.deletion(w, selects))
             .collect()
     }
 
-    /// Judges deleting `word`. `filtered`: only matching files below it go.
+    /// Judges deleting `word`. `filtered`: only selected files below it go.
     fn deletion(&self, word: &str, filtered: bool) -> Option<Risk> {
         let risk = |kind, target: String, exact| {
             Some(Risk {
@@ -637,9 +1052,11 @@ impl<'a> Analysis<'a> {
                 exact,
             })
         };
-        let path = self
-            .expand(word)
-            .and_then(|p| absolute(&p, self.cwd.as_deref()));
+        // `{}` stands for names that `xargs` fills in.
+        let path = Some(word)
+            .filter(|w| !w.contains("{}"))
+            .and_then(|w| self.expand(w))
+            .and_then(|p| absolute(&p, self.shell.cwd.as_deref()));
         let Some(path) = path else {
             return risk(RiskKind::Delete, readable(word), false);
         };
@@ -655,21 +1072,32 @@ impl<'a> Analysis<'a> {
             dir.push_str(part);
         }
         let dir = if dir.is_empty() { "/".to_string() } else { dir };
-        if is_protected(&dir, &self.ctx.home) {
-            return risk(RiskKind::Destroy, dir, true);
+        let roots = || self.ctx.roots.iter().chain([&self.ctx.cwd]);
+        // A wildcard that picks some entries is ordinary; `*` is all of them.
+        let some_entries = wildcard && path.strip_prefix(dir.as_str()).is_some_and(picks_by_name);
+        let home = normalize(&self.ctx.home);
+        if is_protected(&dir, &home)
+            && !roots().any(|r| dir == normalize(r) && is_own_dir(&dir, &home))
+        {
+            // Part of the home directory can be given up, the system cannot.
+            return if dir == home && some_entries {
+                risk(RiskKind::Delete, path, true)
+            } else if dir == home && filtered {
+                // Another filter may take nearly everything, so this is asked every time.
+                risk(RiskKind::Delete, dir, false)
+            } else {
+                risk(RiskKind::Destroy, dir, true)
+            };
         }
-        if TEMP_DIRS.iter().any(|t| is_below(&dir, t)) {
+        if TEMP_DIRS
+            .iter()
+            .any(|t| is_below(&dir, t) || (some_entries && dir == *t))
+        {
             return None;
         }
-        let roots = || self.ctx.roots.iter().chain([&self.ctx.cwd]);
         if filtered && roots().any(|r| dir == normalize(r)) {
             return None;
         }
-        // A wildcard that picks some entries of the project is ordinary; `*` is all of it.
-        let some_entries = wildcard
-            && path
-                .strip_prefix(dir.as_str())
-                .is_some_and(|w| !matches!(w.trim_matches('/'), "*" | ".*" | "**"));
         let in_project = roots().any(|r| {
             let r = normalize(r);
             is_below(&dir, &r) || (some_entries && dir == r)
@@ -688,10 +1116,24 @@ impl<'a> Analysis<'a> {
 
     fn git(&self, args: &[String]) -> Vec<Risk> {
         let mut rest = args;
+        let mut dir = self.shell.cwd.clone();
         while let Some((first, tail)) = rest.split_first() {
             rest = match first.as_str() {
-                "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
+                "-C" => {
+                    dir = tail
+                        .first()
+                        .and_then(|d| self.expand(d))
+                        .and_then(|d| absolute(&d, dir.as_deref()));
                     tail.split_first().map_or(tail, |(_, t)| t)
+                }
+                "--git-dir" | "--work-tree" => {
+                    dir = None;
+                    tail.split_first().map_or(tail, |(_, t)| t)
+                }
+                "-c" | "--namespace" => tail.split_first().map_or(tail, |(_, t)| t),
+                w if w.starts_with("--git-dir=") || w.starts_with("--work-tree=") => {
+                    dir = None;
+                    tail
                 }
                 w if w.starts_with('-') => tail,
                 _ => break,
@@ -726,25 +1168,42 @@ impl<'a> Analysis<'a> {
             return Vec::new();
         }
         // Without an explicit branch the same command may hit another one next time.
-        let exact = names.len() > 1
+        let exact = dir.is_some()
+            && names.len() > 1
             && !names
                 .iter()
                 .any(|n| *n == "HEAD" || *n == "@" || n.contains([VAR_OPEN, '*']));
-        let names: Vec<String> = names.into_iter().map(readable).collect();
+        let mut target = names
+            .into_iter()
+            .map(readable)
+            .collect::<Vec<String>>()
+            .join(" ");
+        // The same names mean something else in another repository.
+        let elsewhere = dir.filter(|d| {
+            !self.ctx.roots.iter().chain([&self.ctx.cwd]).any(|r| {
+                let r = normalize(r);
+                *d == r || is_below(d, &r)
+            })
+        });
+        if let Some(dir) = elsewhere {
+            target = format!("{target} @ {dir}").trim_start().to_string();
+        }
         vec![Risk {
             kind: RiskKind::ForcePush,
-            target: names.join(" "),
+            target,
             exact,
         }]
     }
 
-    fn disk_copy(&self, args: &[String]) -> Vec<Risk> {
+    /// Overwriting a disk named by `word`.
+    fn disk(&self, word: &str) -> Option<Risk> {
         const DISKS: [&str; 8] = ["sd", "hd", "vd", "xvd", "nvme", "mmcblk", "disk", "rdisk"];
-        args.iter()
-            .filter_map(|w| w.strip_prefix("of=")?.strip_prefix("/dev/"))
-            .filter(|dev| DISKS.iter().any(|d| dev.starts_with(d)))
-            .map(|dev| destroy(&format!("/dev/{dev}")))
-            .collect()
+        let path = self.expand(word)?;
+        let device = path.strip_prefix("/dev/")?;
+        DISKS
+            .iter()
+            .any(|d| device.starts_with(d))
+            .then(|| destroy(&path))
     }
 
     /// SSH key files among the arguments. Handing a key to ssh itself is how keys are used.
@@ -782,7 +1241,7 @@ impl<'a> Analysis<'a> {
         let key = [Some(word.as_str()), after_option]
             .into_iter()
             .flatten()
-            .filter_map(|w| absolute(w.trim_start_matches('@'), self.cwd.as_deref()))
+            .filter_map(|w| absolute(w.trim_start_matches('@'), self.shell.cwd.as_deref()))
             .find_map(|p| ssh_key(&p, &self.ctx.home));
         key
     }
@@ -843,8 +1302,87 @@ fn base_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+/// Words that stand before a command without being one.
+fn is_keyword(word: &str) -> bool {
+    matches!(
+        word,
+        "if" | "then" | "else" | "elif" | "do" | "while" | "until" | "!" | "{" | "time"
+    )
+}
+
+/// What `xargs -I` replaces with the names it reads.
+fn xargs_marker(args: &[String]) -> Option<&str> {
+    let at = args.iter().position(|w| w.starts_with("-I"))?;
+    let attached = args.get(at)?.strip_prefix("-I")?;
+    if attached.is_empty() {
+        args.get(at + 1).map(String::as_str)
+    } else {
+        Some(attached)
+    }
+    .filter(|marker| !marker.is_empty())
+}
+
+/// Whether the tests of a `find` pick out some files in every case, rather than sparing some.
+fn selects_files(args: &[String]) -> bool {
+    let mut selects = false;
+    let mut pruned = false;
+    let mut words = args.iter().map(String::as_str).peekable();
+    while let Some(word) = words.next() {
+        match word {
+            // `! -name x` takes everything else.
+            "!" | "-not" => {
+                if words.next_if_eq(&"(").is_some() {
+                    let mut open = 1usize;
+                    while open > 0 {
+                        match words.next() {
+                            Some("(") => open += 1,
+                            Some(")") => open -= 1,
+                            Some(_) => {}
+                            None => break,
+                        }
+                    }
+                } else if words.next() != Some("-empty") {
+                    words.next_if(|value| !value.starts_with('-'));
+                }
+            }
+            "-o" | "-or" | "," => {
+                // What is pruned is spared.
+                if !selects && !pruned {
+                    return false;
+                }
+                (selects, pruned) = (false, false);
+            }
+            "-prune" => pruned = true,
+            "-name" | "-iname" | "-path" | "-ipath" | "-wholename" | "-regex" | "-iregex" => {
+                selects |= words.next().is_some_and(picks_by_name);
+            }
+            "-mtime" | "-mmin" | "-ctime" | "-cmin" | "-atime" | "-amin" | "-newer" | "-size"
+            | "-empty" => selects = true,
+            _ => {}
+        }
+    }
+    selects
+}
+
+/// `wipefs` only lists what it finds unless told to erase.
+fn erases_signatures(option: &str) -> bool {
+    let short = option.starts_with('-') && !option.starts_with("--");
+    (short && option.contains(['a', 'o']))
+        || matches!(option, "--all")
+        || option.starts_with("--offset")
+}
+
 fn is_shell(program: &str) -> bool {
     matches!(program, "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish")
+}
+
+/// Something that cannot be read far enough to tell what it does.
+fn unclear() -> Risk {
+    Risk {
+        kind: RiskKind::Unclear,
+        target: String::new(),
+        exact: false,
+    }
 }
 
 fn destroy(target: &str) -> Risk {
@@ -859,8 +1397,9 @@ fn destroy(target: &str) -> Risk {
 // Paths
 // ---------------------------------------------------------------------------
 
-const TEMP_DIRS: [&str; 5] = [
+const TEMP_DIRS: [&str; 6] = [
     "/tmp",
+    "/dev/shm",
     "/var/tmp",
     "/private/tmp",
     "/var/folders",
@@ -895,18 +1434,58 @@ fn is_below(path: &str, dir: &str) -> bool {
         .is_some_and(|rest| dir == "/" && !rest.is_empty() || rest.starts_with('/'))
 }
 
+/// Directories the system lives in.
+const SYSTEM: [&str; 11] = [
+    "/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/sbin", "/sys", "/usr", "/System",
+];
+
 /// The root, a top-level directory, the home directory or anything the system lives in.
 fn is_protected(path: &str, home: &str) -> bool {
-    const SYSTEM: [&str; 11] = [
-        "/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/sbin", "/sys", "/usr",
-        "/System",
-    ];
-    let home = normalize(home);
     let top_level = path.matches('/').count() == 1;
+    let is_shm = path == "/dev/shm" || is_below(path, "/dev/shm");
     (top_level && path != "/tmp")
         || path == home
-        || is_below(&home, path)
-        || (SYSTEM.iter().any(|s| is_below(path, s)) && !is_below(path, "/usr/local"))
+        || is_below(home, path)
+        || (SYSTEM.iter().any(|s| is_below(path, s))
+            && !is_below(path, "/usr/local")
+            && !is_below(path, "/usr/src")
+            && !is_shm)
+}
+
+/// Whether a top-level directory such as `/app` can be a project of its own.
+fn is_own_dir(path: &str, home: &str) -> bool {
+    const SHARED: [&str; 12] = [
+        "/",
+        "/home",
+        "/root",
+        "/var",
+        "/opt",
+        "/srv",
+        "/mnt",
+        "/media",
+        "/run",
+        "/Users",
+        "/Library",
+        "/Applications",
+    ];
+    path.matches('/').count() == 1
+        && path != home
+        && !is_below(home, path)
+        && !SYSTEM.contains(&path)
+        && !SHARED.contains(&path)
+}
+
+/// Whether a wildcard pattern spells out part of the names it matches, unlike `*` or `.[a-z]*`.
+fn picks_by_name(pattern: &str) -> bool {
+    let mut in_set = false;
+    pattern.chars().any(|c| {
+        match c {
+            '[' => in_set = true,
+            ']' => in_set = false,
+            _ => {}
+        }
+        !in_set && c.is_alphanumeric()
+    })
 }
 
 /// Anything in a `.ssh` directory but public keys, and private keys by their usual name.
@@ -944,6 +1523,7 @@ mod tests {
             home: "/home/u".into(),
             cwd: "/work/app/.ertangle/wt/w1".into(),
             roots: vec!["/work/app".into()],
+            run_in: None,
         }
     }
 
@@ -1086,6 +1666,11 @@ mod tests {
                 "/work/app/.ertangle/wt/w1/keys/id_ed25519",
             ),
             (
+                "for f in ~/.ssh/id_*; do cat \"$f\"; done",
+                "/home/u/.ssh/id_*",
+            ),
+            ("for f in ~/.ssh/*; do cp $f /tmp/; done", "/home/u/.ssh/*"),
+            (
                 "echo key >> ~/.ssh/authorized_keys",
                 "/home/u/.ssh/authorized_keys",
             ),
@@ -1106,6 +1691,316 @@ mod tests {
         }
         assert_eq!(path_risks("~/.ssh/work", &ctx()).len(), 1);
         assert_eq!(path_risks("src/main.rs", &ctx()), []);
+    }
+
+    #[test]
+    fn text_inside_a_substitution_does_not_hide_what_follows() {
+        for line in [
+            "git commit -m \"$(cat <<'EOF'\nDon't stop\nEOF\n)\" && git push -f origin dev",
+            "git commit -m \"$(cat <<EOF\nit's `date` a) b\nEOF\n)\"; git push -f origin dev",
+            "git commit -m \"$(cat <<'EOF'\nan \"open quote (\nEOF)\"; git push -f origin dev",
+            "x=$(make # don't\n); git push -f origin dev",
+            "x=$(case $1 in a) echo ')' ;; *) ls ;; esac); git push -f origin dev",
+            "x=$(echo \"$(echo \"(\")\"); git push -f origin dev",
+            "x=$((1 << 2)); git push -f origin dev",
+            "v=${v//$'\\''/}; git push -f origin dev",
+            "v=\"${v//$'\\''/}\"; git push -f origin dev",
+            "v=\"${v:-$'}\"; git push -f origin dev",
+            "x=$((1 << 2))\ngit push -f origin dev",
+        ] {
+            assert_eq!(keys(line), ["force-push:origin dev"], "{line}");
+        }
+        // The text of a message is not a command.
+        for line in [
+            "git commit -m \"$(cat <<'EOF'\na) rm -fr ~\n`rm -fr ~`\n$(rm -fr ~)\nEOF\n)\"",
+            "gh pr create --body \"$(cat <<'EOF'\nIt's done; rm -fr ~\nEOF\n)\" --title x",
+        ] {
+            assert_eq!(keys(line), Vec::<String>::new(), "{line}");
+        }
+        assert_eq!(keys("echo \"$(cd /data && rm -fr x)\""), ["delete:/data/x"]);
+    }
+
+    #[test]
+    fn a_subshell_does_not_move_the_commands_after_it() {
+        for line in [
+            "(cd /data && make); rm -fr out",
+            "x=$(cd /data && pwd); rm -fr out",
+            "bash -c 'cd /data'; rm -fr out",
+            "(D=/data; make); D=out; rm -fr $D",
+        ] {
+            assert_eq!(keys(line), Vec::<String>::new(), "{line}");
+        }
+        for line in [
+            "(cd /data && rm -fr out)",
+            "x=$(cd /data && rm -fr out)",
+            "bash -c 'cd /data; rm -fr out'",
+            "cd /data && (make; rm -fr out)",
+            "(cd sub && make); rm -fr /data/out",
+        ] {
+            assert_eq!(keys(line), ["delete:/data/out"], "{line}");
+        }
+        let root = RiskContext {
+            cwd: "/work/app".into(),
+            ..ctx()
+        };
+        let risks = command_risks("(cd sub && make); rm -fr ../x", &root);
+        assert!(matches!(risks.as_slice(), [r] if r.key() == "delete:/work/x"));
+    }
+
+    #[test]
+    fn part_of_the_home_directory_asks_instead_of_being_forbidden() {
+        for (line, key) in [
+            ("rm -fr ~/scratch-*", "delete:/home/u/scratch-*"),
+            ("find ~ -name '*.pyc' -delete", "delete:/home/u"),
+            (
+                "find . ! -name keep -delete",
+                "delete:/work/app/.ertangle/wt/w1",
+            ),
+            (
+                "find . ! -path './.git/*' -delete",
+                "delete:/work/app/.ertangle/wt/w1",
+            ),
+            ("rm -fr !(.git)", "delete:/work/app/.ertangle/wt/w1"),
+            (
+                "find . ! \\( -name .git -o -name keep \\) -exec rm -fr {} +",
+                "delete:/work/app/.ertangle/wt/w1",
+            ),
+            (
+                "find . -path ./.git -prune -o -type f -delete",
+                "delete:/work/app/.ertangle/wt/w1",
+            ),
+            (
+                "find . ! -empty -delete",
+                "delete:/work/app/.ertangle/wt/w1",
+            ),
+            ("find ~ -mtime +30 -delete", "delete:/home/u"),
+            // All of the project.
+            ("find . -delete", "delete:/work/app/.ertangle/wt/w1"),
+            ("find -delete", "delete:/work/app/.ertangle/wt/w1"),
+            ("find . -type f -delete", "delete:/work/app/.ertangle/wt/w1"),
+        ] {
+            assert_eq!(keys(line), [key], "{line}");
+        }
+        for line in [
+            "rm -fr ~/*",
+            "rm -fr ~/.*",
+            "rm -fr ~/.[a-z]*",
+            "find ~ -delete",
+            "find ~ ! -name keep -delete",
+            "find ~ -not -name keep -delete",
+            "find ~ -name '*' -delete",
+            "rm -fr /dev/sd*",
+            "rm -fr /home/*",
+            "rm -fr /etc/x*",
+        ] {
+            let risks = command_risks(line, &ctx());
+            assert!(risks.iter().any(Risk::is_forbidden), "{line}: {risks:?}");
+        }
+    }
+
+    #[test]
+    fn a_filtered_deletion_in_the_home_directory_is_asked_every_time() {
+        let risks = command_risks("find ~ -name '*.pyc' -delete", &ctx());
+        assert!(matches!(risks.as_slice(), [r] if !r.exact));
+        let risks = command_risks("rm -fr ~/scratch-*", &ctx());
+        assert!(matches!(risks.as_slice(), [r] if r.exact));
+    }
+
+    #[test]
+    fn expansions_and_quotes_do_not_hide_what_follows() {
+        for line in [
+            "n=$((${#files[@]} + 1)); git push -f origin dev",
+            "echo \"$((${#files[@]} + 1))\"; git push -f origin dev",
+            "echo \"$(echo ${#a[@]})\"\ngit push -f origin dev",
+            "x=$(echo ${a#\"}\"}); git push -f origin dev",
+            "x=${a:-$(git push -f origin dev)}",
+            "git commit -m $'Don\\'t'; git push -f origin dev",
+            "x=$(echo $'Don\\'t )'); git push -f origin dev",
+            "ls @(a|b); git push -f origin dev",
+            "v=${v//'\"'/}; git push -f origin dev",
+            "v=\"${v%'\"'}\"; git push -f origin dev",
+            "v=\"${v:-it's}\"; git push -f origin dev; echo \"${v:-it's}\"",
+            "v=${v:-'}'}; git push -f origin dev",
+            "n=$(( $(git push -f origin dev) + 1 ))",
+            "if !(git push -f origin dev); then ls; fi",
+        ] {
+            assert_eq!(keys(line), ["force-push:origin dev"], "{line}");
+        }
+    }
+
+    #[test]
+    fn names_from_xargs_are_unknown() {
+        for line in [
+            "ls | xargs -I{} rm -fr {}",
+            "ls | xargs -I {} rm -fr x/{}",
+            "ls | xargs -I{} sh -c 'rm -fr {}'",
+            "ls | xargs -I % sh -c 'rm -fr %'",
+            "D=out; for D in ~/a ~/b; do rm -fr $D; done",
+            "D=out; read -r D; rm -fr $D",
+        ] {
+            let risks = command_risks(line, &ctx());
+            assert!(
+                matches!(risks.as_slice(), [r] if !r.exact && !r.is_forbidden()),
+                "{line}: {risks:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn directories_and_variables_are_followed_through_the_line() {
+        for line in [
+            "pushd /data && make && popd && rm -fr out",
+            "if true; then D=out; fi; rm -fr $D",
+            "find -L sub -name '*.x' -delete",
+            "find . -name '*.pyc' -not -path './venv/*' -delete",
+            "find . \\( -name '*.a' -o -name '*.b' \\) -delete",
+            "find . -path ./venv -prune -o -name '*.pyc' -delete",
+        ] {
+            assert_eq!(keys(line), Vec::<String>::new(), "{line}");
+        }
+        for line in [
+            "pushd /data && rm -fr x",
+            "D=out; if true; then D=/data/x; fi; rm -fr $D",
+            "find -L /data/x -name '*.x' -delete",
+            "find -O3 /data/x -name '*.x' -delete",
+        ] {
+            assert_eq!(keys(line), ["delete:/data/x"], "{line}");
+        }
+    }
+
+    #[test]
+    fn writing_to_a_disk_is_forbidden_but_not_to_an_image() {
+        for line in [
+            "DISK=/dev/sda; dd if=x of=$DISK",
+            "cat x.iso > /dev/sda",
+            "cat x.iso | sudo tee /dev/nvme0n1",
+            "mkfs -t ext4 /dev/sdb1",
+            "mkfs.ext4 $DISK",
+            "wipefs -a /dev/sda",
+            "cp x.iso /dev/sda",
+        ] {
+            let risks = command_risks(line, &ctx());
+            assert!(risks.iter().any(Risk::is_forbidden), "{line}: {risks:?}");
+        }
+        for line in [
+            "mkfs.ext4 -F rootfs.img",
+            "wipefs /dev/sda",
+            "pv < /dev/sdb | gzip > x.gz",
+            "dd if=/dev/sda of=disk.img",
+            "make > /dev/null 2>&1",
+            "echo x | tee /dev/stderr",
+        ] {
+            assert_eq!(keys(line), Vec::<String>::new(), "{line}");
+        }
+    }
+
+    #[test]
+    fn temp_files_are_not_risky() {
+        for line in [
+            "rm -fr /tmp/build-*",
+            "rm -fr /dev/shm/x",
+            "rm -fr /dev/shm/x-*",
+            "find /tmp/x -delete",
+        ] {
+            assert_eq!(keys(line), Vec::<String>::new(), "{line}");
+        }
+        assert_eq!(keys("rm -fr /tmp/*"), ["delete:/tmp"]);
+    }
+
+    #[test]
+    fn a_project_may_be_a_top_level_directory() {
+        let at = |dir: &str| RiskContext {
+            cwd: dir.into(),
+            roots: vec![dir.into()],
+            ..ctx()
+        };
+        assert_eq!(command_risks("rm -fr target", &at("/app")), []);
+        assert_eq!(command_risks("rm -fr /app/dist", &at("/app")), []);
+        // Where container images put it.
+        let docker = at("/usr/src/app");
+        assert_eq!(command_risks("rm -fr node_modules", &docker), []);
+        let whole = command_risks("rm -fr /app", &at("/app"));
+        assert!(matches!(whole.as_slice(), [r] if r.key() == "delete:/app" && !r.is_forbidden()));
+        // The system and the home directory stay protected when a session works there.
+        for dir in ["/", "/etc", "/opt", "/home", "/home/u"] {
+            let risks = command_risks(&format!("rm -fr {dir}"), &at(dir));
+            assert!(risks.iter().any(Risk::is_forbidden), "{dir}: {risks:?}");
+        }
+    }
+
+    #[test]
+    fn a_force_push_elsewhere_names_the_repository() {
+        for line in [
+            "git -C /data/lib push -f origin dev",
+            "cd /data/lib && git push -f origin dev",
+            "cd /data && git -C lib push -f origin dev",
+        ] {
+            assert_eq!(keys(line), ["force-push:origin dev @ /data/lib"], "{line}");
+        }
+        for line in [
+            "git --git-dir=/data/lib/.git push -f origin dev",
+            "git --git-dir /data/lib/.git push -f origin dev",
+            "cd $DIR && git push -f origin dev",
+        ] {
+            let risks = command_risks(line, &ctx());
+            assert!(
+                matches!(risks.as_slice(), [r] if !r.exact),
+                "{line}: {risks:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_request_may_run_in_a_directory_of_its_own() {
+        let in_dir = |dir: &str| RiskContext {
+            run_in: Some(dir.into()),
+            ..ctx()
+        };
+        let keys_in = |line: &str, dir: &str| -> Vec<String> {
+            let risks = command_risks(line, &in_dir(dir));
+            risks.iter().map(Risk::key).collect()
+        };
+        assert_eq!(keys_in("rm -fr out", "/data"), ["delete:/data/out"]);
+        assert_eq!(keys_in("rm -fr out", "sub"), Vec::<String>::new());
+        assert_eq!(
+            keys_in("git push -f origin dev", "/data/lib"),
+            ["force-push:origin dev @ /data/lib"]
+        );
+        assert!(command_risks("rm -fr .", &in_dir("/home/u"))
+            .iter()
+            .any(Risk::is_forbidden));
+        assert_eq!(path_risks("work", &in_dir("/home/u/.ssh")).len(), 1);
+    }
+
+    #[test]
+    fn convoluted_input_is_asked_about_quickly() {
+        let started = std::time::Instant::now();
+        for (part, times) in [
+            ("${a:-$(", 26),
+            ("${a:-$(", 3_000),
+            ("${", 100_000),
+            ("$(", 100_000),
+            ("\"$(", 10_000),
+            ("$(case $(", 300),
+            ("!(", 10_000),
+        ] {
+            let risks = command_risks(&format!("x={}", part.repeat(times)), &ctx());
+            assert!(risks.iter().any(|r| !r.exact), "{part} {times}: {risks:?}");
+        }
+        // What was left open may hide a command.
+        for line in [
+            "echo \"a; rm -fr ~",
+            "x=$(echo a; rm -fr ~",
+            "x=${a; rm -fr ~",
+        ] {
+            assert!(keys(line).contains(&"unclear:".to_string()), "{line}");
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        // Long is not convoluted.
+        let long = format!("cat <<'EOF'\n{}\nEOF", "it's $(a) ${b} (\n".repeat(20_000));
+        assert_eq!(keys(&long), Vec::<String>::new());
+        let long = format!("git commit -m \"$({long}\n)\"");
+        assert_eq!(keys(&long), Vec::<String>::new());
     }
 
     #[test]

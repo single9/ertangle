@@ -1339,6 +1339,106 @@ mod tests {
         assert!(decl < first_use, "pendingKeys must be declared before use");
     }
 
+    /// Runs the approval functions of the page with `script` after them; `None` without node.
+    fn run_approval_script(script: &str) -> Option<String> {
+        use std::io::Write;
+        let start = INDEX_HTML.find("const RISK_LABELS = {").expect("start");
+        let end = INDEX_HTML.find("function questionCardsHtml(").expect("end");
+        let code = format!(
+            "const state = {{ sessions: {{ s: {{ permission: 'auto', cwd: '/w' }} }} }};\n\
+             const escapeHtml = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');\n\
+             {}\n{script}",
+            &INDEX_HTML[start..end]
+        );
+        let mut node = std::process::Command::new("node")
+            .arg("-")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .ok()?;
+        let mut stdin = node.stdin.take().expect("stdin");
+        stdin.write_all(code.as_bytes()).expect("write script");
+        drop(stdin);
+        let out = node.wait_with_output().expect("node");
+        assert!(out.status.success(), "the page's script failed");
+        Some(String::from_utf8(out.stdout).expect("utf-8"))
+    }
+
+    /// The page must read a request the way core does, or people approve something else than
+    /// what is remembered.
+    #[test]
+    fn the_page_reads_requests_like_core() {
+        use ertangle_core::{view_request, RequestKind};
+        let requests = [
+            ("Bash", r#"{"command":"make","cwd":"/x","description":"d"}"#),
+            ("Bash", r#"{"command":"ls","cmd":"other"}"#),
+            ("Bash", "make\n(/x)"),
+            ("Bash", "[1]"),
+            ("shell", r#""ls -l""#),
+            (
+                "Edit",
+                r#"{"file_path":"/a","new_string":"n","old_string":"o"}"#,
+            ),
+            ("Edit", r#"{"paths":["/a","/b"],"diff":"+x"}"#),
+            ("Edit", r#"{"path":"/a","paths":["/b"]}"#),
+            ("Edit", r#"{"path":"/a","paths":["/b",1]}"#),
+            ("Edit", r#"{"paths":[]}"#),
+            ("Edit", r#"{"path":1,"x":null}"#),
+            ("Edit", "{}"),
+            ("Permissions", "needs network"),
+        ];
+        let input: Vec<_> = requests
+            .iter()
+            .map(|(title, detail)| serde_json::json!({ "title": title, "detail": detail }))
+            .collect();
+        let script = format!(
+            "console.log(JSON.stringify({}.map(viewRequest)));",
+            serde_json::Value::from(input)
+        );
+        let Some(out) = run_approval_script(&script) else {
+            return;
+        };
+        let views: Vec<serde_json::Value> = serde_json::from_str(&out).expect("views");
+        for ((title, detail), page) in requests.iter().zip(views) {
+            let core = view_request(title, detail);
+            let kind = match core.kind {
+                RequestKind::Command => "command",
+                RequestKind::File => "file",
+                RequestKind::Other => "other",
+            };
+            let core = serde_json::json!({
+                "kind": kind, "subject": core.subject, "fields": core.fields,
+            });
+            assert_eq!(page, core, "{detail}");
+        }
+    }
+
+    #[test]
+    fn the_page_says_why_it_asks_and_what_always_covers() {
+        let script = r#"
+            const show = r => console.log(approvalHtml({ session: "s", risks: [], ...r }).replace(/\s+/g, " "));
+            show({ title: "Bash", detail: '{"command":"a\\u202eb<i>"}', risks: [{ kind: "force-push", target: "origin dev", exact: true }] });
+            show({ title: "Edit", detail: '{"paths":["/a","/b"]}', note: "broken rules" });
+            show({ title: "Edit", detail: "{}", once_only: true });
+        "#;
+        let Some(out) = run_approval_script(script) else {
+            return;
+        };
+        let lines: Vec<&str> = out.lines().collect();
+        let [push, files, unknown] = lines.as_slice() else {
+            panic!("{out}");
+        };
+        assert!(
+            push.contains("需要核准的原因：強制 push (origin dev)"),
+            "{push}"
+        );
+        assert!(push.contains("不再詢問：強制 push (origin dev)"), "{push}");
+        assert!(push.contains(r"a\u{202e}b&lt;i>"), "{push}");
+        assert!(files.contains("需要核准的原因：broken rules"), "{files}");
+        assert!(files.contains("處理這些檔案"), "{files}");
+        assert!(unknown.contains("這種請求每次都會詢問"), "{unknown}");
+    }
+
     /// T73c: Ended sessions are folded into a collapsed group across session lists.
     #[test]
     fn ended_sessions_folded_into_collapsed_group() {

@@ -2439,7 +2439,7 @@ impl Config {
 }
 
 /// Write `root` to `path` via a temp file and rename, so readers never see a partial file.
-fn write_toml_atomic(path: &Path, root: &toml::Table) -> anyhow::Result<()> {
+pub(crate) fn write_toml_atomic(path: &Path, root: &toml::Table) -> anyhow::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

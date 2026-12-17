@@ -178,7 +178,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
             (":quota", tr_noop!("各 agent 帳號額度與重置時間")),
             (
                 ":budget",
-                tr_noop!("設定或調高選取 session 的成本上限，如 :budget 10"),
+                tr_noop!("設定用量上限：:budget [session] <金額，或 token 數如 30M>；不帶參數開啟已達上限 session 的選單"),
             ),
             (":layout", tr_noop!("切換版面；:raw、:thoughts、:bus、:grid 切換顯示")),
             (
@@ -211,6 +211,7 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
                 tr_noop!("agent:model；!bypass 表示跳過所有權限檢查"),
             ),
             ("● ○ ✗ ✓", tr_noop!("忙碌／閒置／失敗／結束")),
+            ("⊘", tr_noop!("已達用量上限而停止；Enter 可調高上限並繼續")),
             (
                 "⧗<ID>",
                 tr_noop!("(Tasks 視圖) 需等待的前置任務；黃色 = 尚未完成、灰色 = 已完成"),

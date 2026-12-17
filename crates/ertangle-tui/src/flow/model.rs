@@ -474,6 +474,7 @@ mod tests {
                 title: "Bash".into(),
                 detail: String::new(),
                 risks: Vec::new(),
+                note: None,
                 once_only: false,
             },
         );
