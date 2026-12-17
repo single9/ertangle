@@ -576,20 +576,10 @@ impl Conn {
                 }
             }
             "thread/tokenUsage/updated" => {
-                let tu = p.get("tokenUsage");
-                let last = tu.and_then(|t| t.get("last"));
-                if let Some(used) = last
-                    .and_then(|l| l.get("totalTokens"))
-                    .and_then(|t| t.as_u64())
-                {
-                    self.emit(AgentEvent::Context {
-                        used,
-                        window: tu
-                            .and_then(|t| t.get("modelContextWindow"))
-                            .and_then(|w| w.as_u64()),
-                    });
+                let (ctx, cost) = parse_token_usage_notification(p);
+                if let Some((used, window)) = ctx {
+                    self.emit(AgentEvent::Context { used, window });
                 }
-                let cost = parse_token_usage_cost(tu.and_then(|t| t.get("total")));
                 self.emit(AgentEvent::Cost(cost));
             }
             "account/rateLimits/updated" => {
@@ -1418,6 +1408,22 @@ fn thread_start_params(spec: &SessionSpec) -> Value {
     Value::Object(map)
 }
 
+fn parse_token_usage_notification(p: &Value) -> (Option<(u64, Option<u64>)>, Cost) {
+    let tu = p.get("tokenUsage");
+    let ctx = tu
+        .and_then(|t| t.get("last"))
+        .and_then(|l| l.get("totalTokens"))
+        .and_then(|t| t.as_u64())
+        .map(|used| {
+            let window = tu
+                .and_then(|t| t.get("modelContextWindow"))
+                .and_then(|w| w.as_u64());
+            (used, window)
+        });
+    let cost = parse_token_usage_cost(tu.and_then(|t| t.get("total")));
+    (ctx, cost)
+}
+
 fn parse_token_usage_cost(total: Option<&Value>) -> Cost {
     let field = |keys: &[&str]| -> u64 {
         total
@@ -1860,6 +1866,33 @@ mod tests {
                 input_tokens: 500,
                 output_tokens: 25,
                 cache_read_tokens: 500,
+                cache_write_tokens: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn parse_token_usage_notification_extracts_context_and_cached_tokens() {
+        let params = json!({
+            "tokenUsage": {
+                "modelContextWindow": 258_400,
+                "last": { "totalTokens": 12_500 },
+                "total": {
+                    "inputTokens": 40_000,
+                    "cachedInputTokens": 32_000,
+                    "outputTokens": 1_200
+                }
+            }
+        });
+        let (ctx, cost) = parse_token_usage_notification(&params);
+        assert_eq!(ctx, Some((12_500, Some(258_400))));
+        assert_eq!(
+            cost,
+            Cost {
+                usd: 0.0,
+                input_tokens: 40_000,
+                output_tokens: 1_200,
+                cache_read_tokens: 32_000,
                 cache_write_tokens: 0,
             }
         );

@@ -6641,16 +6641,16 @@ msgid "找不到已安裝的 agent"
 msgstr "No installed agents found"
 
 #: crates/ertangle-tui/src/quota.rs
-msgid "全部 session 合計：${usd} · {input} in / {output} out"
-msgstr "All sessions: ${usd} · {input} in / {output} out"
-
-#: crates/ertangle-tui/src/quota.rs
 msgid "Tab / ← → 切換 agent · Esc / q 關閉"
 msgstr "Tab / ← → switch agent · Esc / q close"
 
 #: crates/ertangle-tui/src/quota.rs
 msgid "Agent 額度 (剩餘)"
 msgstr "Agent Quotas (Remaining)"
+
+#: crates/ertangle-tui/src/quota.rs
+msgid "全部 session 合計：${usd} · {input} in / {output} out"
+msgstr "All sessions: ${usd} · {input} in / {output} out"
 
 #: crates/ertangle-tui/src/search.rs
 msgid "這個視圖不支援搜尋 (逐字稿與 Diff 才有)"

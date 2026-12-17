@@ -292,14 +292,24 @@ impl Cost {
             .saturating_add(other.cache_read_tokens);
     }
 
+    /// Returns `true` when either cache read or cache write tokens have been recorded.
+    pub fn has_cache_metrics(&self) -> bool {
+        self.cache_read_tokens > 0 || self.cache_write_tokens > 0
+    }
+
     /// Returns the prompt cache hit rate percentage (`0..=100`), or `None` when no input
     /// tokens or cache metrics have been recorded.
     pub fn cache_hit_percent(&self) -> Option<u8> {
-        if self.input_tokens == 0 || (self.cache_read_tokens == 0 && self.cache_write_tokens == 0) {
+        if self.input_tokens == 0 || !self.has_cache_metrics() {
             return None;
         }
         let pct = self.cache_read_tokens.saturating_mul(100) / self.input_tokens;
         Some(u8::try_from(pct.min(100)).unwrap_or(100))
+    }
+
+    /// Returns `true` when input volume has warmed up (`>= 50,000` tokens) and cache hit rate is below `70%`.
+    pub fn is_cache_hit_low(&self) -> bool {
+        self.input_tokens >= 50_000 && self.cache_hit_percent().is_some_and(|p| p < 70)
     }
 }
 
@@ -3601,6 +3611,40 @@ pub(crate) mod tests {
             .cache_hit_percent(),
             Some(100)
         );
+    }
+
+    #[test]
+    fn cost_has_cache_metrics_and_is_cache_hit_low() {
+        assert!(!Cost::default().has_cache_metrics());
+        assert!(Cost {
+            cache_write_tokens: 1,
+            ..Cost::default()
+        }
+        .has_cache_metrics());
+
+        // Below 50k warm-up threshold: never flagged low even at 10% hit rate.
+        assert!(!Cost {
+            input_tokens: 49_999,
+            cache_read_tokens: 4_999,
+            ..Cost::default()
+        }
+        .is_cache_hit_low());
+
+        // At/above 50k with < 70% hit rate: flagged low.
+        assert!(Cost {
+            input_tokens: 50_000,
+            cache_read_tokens: 34_500,
+            ..Cost::default()
+        }
+        .is_cache_hit_low());
+
+        // At/above 50k with >= 70% hit rate: not flagged low.
+        assert!(!Cost {
+            input_tokens: 50_000,
+            cache_read_tokens: 35_000,
+            ..Cost::default()
+        }
+        .is_cache_hit_low());
     }
 
     #[test]

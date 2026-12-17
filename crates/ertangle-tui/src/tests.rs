@@ -14811,3 +14811,60 @@ fn transcript_title_displays_cache_hit_badge_and_warns_when_low() {
         .expect("expected CR 30% badge");
     assert_eq!(low_span.style.fg, Some(app.theme.warn));
 }
+
+#[test]
+fn quota_total_cost_line_avoids_dilution_and_warns_when_low() {
+    let mut app = sample_app(&[]);
+    app.state
+        .sessions
+        .get_mut("ses_test")
+        .expect("session")
+        .cost = Cost {
+        usd: 0.5,
+        input_tokens: 100_000,
+        output_tokens: 1_000,
+        cache_read_tokens: 90_000,
+        cache_write_tokens: 0,
+    };
+    let mut non_reporting = app.state.sessions.get("ses_test").expect("session").clone();
+    non_reporting.id = "ses_no_cache".into();
+    non_reporting.cost = Cost {
+        usd: 0.5,
+        input_tokens: 900_000,
+        output_tokens: 2_000,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+    };
+    app.state
+        .sessions
+        .insert(non_reporting.id.clone(), non_reporting);
+
+    // Non-reporting session (900k input, 0 cache) must not dilute 90% down to 9%.
+    let line = quota::total_cost_line(&app);
+    let cr_span = line
+        .spans
+        .iter()
+        .find(|sp| sp.content.contains("CR 90%"))
+        .expect("expected undiluted CR 90%");
+    assert_eq!(cr_span.style.fg, Some(app.theme.label));
+
+    // Low cache hit rate on reporting sessions triggers warn color.
+    app.state
+        .sessions
+        .get_mut("ses_test")
+        .expect("session")
+        .cost = Cost {
+        usd: 0.5,
+        input_tokens: 100_000,
+        output_tokens: 1_000,
+        cache_read_tokens: 40_000,
+        cache_write_tokens: 0,
+    };
+    let warn_line = quota::total_cost_line(&app);
+    let warn_span = warn_line
+        .spans
+        .iter()
+        .find(|sp| sp.content.contains("CR 40%"))
+        .expect("expected CR 40%");
+    assert_eq!(warn_span.style.fg, Some(app.theme.warn));
+}

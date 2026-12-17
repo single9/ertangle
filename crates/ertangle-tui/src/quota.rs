@@ -246,21 +246,8 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
         }
     }
     // The header shows only the total cost; the token counts live here.
-    let cost = app.state.total_cost();
-    let mut total_line = tr!(
-        "全部 session 合計：${usd} · {input} in / {output} out",
-        usd = format!("{:.4}", cost.usd),
-        input = cost.input_tokens,
-        output = cost.output_tokens
-    );
-    if let Some(pct) = cost.cache_hit_percent() {
-        total_line.push_str(&format!(" · CR {pct}%"));
-    }
     lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        total_line,
-        Style::default().fg(app.theme.label),
-    )));
+    lines.push(total_cost_line(app));
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         tr!("Tab / ← → 切換 agent · Esc / q 關閉"),
@@ -288,4 +275,43 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &App) {
                 .add_modifier(Modifier::BOLD),
         ));
     f.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+/// Aggregates cost across sessions that report prompt cache metrics so non-reporting
+/// sessions do not dilute the aggregate cache hit rate.
+fn cache_reporting_cost(app: &App) -> ertangle_core::Cost {
+    let mut agg = ertangle_core::Cost::default();
+    for s in app.state.sessions.values() {
+        if s.cost.has_cache_metrics() {
+            agg.accumulate(s.cost);
+        }
+    }
+    agg
+}
+
+/// Builds the quota popup's total cost and cache hit rate summary line.
+pub(crate) fn total_cost_line(app: &App) -> Line<'static> {
+    let cost = app.state.total_cost();
+    let mut spans = vec![Span::styled(
+        tr!(
+            "全部 session 合計：${usd} · {input} in / {output} out",
+            usd = format!("{:.4}", cost.usd),
+            input = cost.input_tokens,
+            output = cost.output_tokens
+        ),
+        Style::default().fg(app.theme.label),
+    )];
+    let cache_cost = cache_reporting_cost(app);
+    if let Some(pct) = cache_cost.cache_hit_percent() {
+        let color = if cache_cost.is_cache_hit_low() {
+            app.theme.warn
+        } else {
+            app.theme.label
+        };
+        spans.push(Span::styled(
+            format!(" · CR {pct}%"),
+            Style::default().fg(color),
+        ));
+    }
+    Line::from(spans)
 }

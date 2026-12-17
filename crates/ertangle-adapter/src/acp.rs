@@ -575,21 +575,13 @@ impl Conn {
         });
     }
 
-    fn apply_cost_delta(
-        &self,
-        subtract_input: u64,
-        add_input: u64,
-        add_output: u64,
-        add_cache_read: u64,
-        add_cache_write: u64,
-        add_usd: f64,
-    ) {
-        let valid_usd = add_usd.is_finite() && add_usd > 0.0;
+    fn apply_cost_delta(&self, subtract_input: u64, delta: AcpUsage) {
+        let valid_usd = delta.usd.is_finite() && delta.usd > 0.0;
         if subtract_input == 0
-            && add_input == 0
-            && add_output == 0
-            && add_cache_read == 0
-            && add_cache_write == 0
+            && delta.input_tokens == 0
+            && delta.output_tokens == 0
+            && delta.cache_read_tokens == 0
+            && delta.cache_write_tokens == 0
             && !valid_usd
         {
             return;
@@ -599,40 +591,43 @@ impl Conn {
             cost.input_tokens = cost
                 .input_tokens
                 .saturating_sub(subtract_input)
-                .saturating_add(add_input);
-            cost.output_tokens = cost.output_tokens.saturating_add(add_output);
-            cost.cache_read_tokens = cost.cache_read_tokens.saturating_add(add_cache_read);
-            cost.cache_write_tokens = cost.cache_write_tokens.saturating_add(add_cache_write);
+                .saturating_add(delta.input_tokens);
+            cost.output_tokens = cost.output_tokens.saturating_add(delta.output_tokens);
+            cost.cache_read_tokens = cost
+                .cache_read_tokens
+                .saturating_add(delta.cache_read_tokens);
+            cost.cache_write_tokens = cost
+                .cache_write_tokens
+                .saturating_add(delta.cache_write_tokens);
             if valid_usd {
-                cost.usd += add_usd;
+                cost.usd += delta.usd;
             }
             *cost
         };
         self.emit(AgentEvent::Cost(updated));
     }
 
-    fn record_explicit_usage(&self, u: AcpUsage) {
-        if u.input_tokens > 0 || u.output_tokens > 0 {
+    fn record_explicit_usage(&self, usage: AcpUsage) {
+        if usage.input_tokens > 0 || usage.output_tokens > 0 {
             self.has_explicit_usage.store(true, Ordering::SeqCst);
             let fallback = self.turn_ctx_fallback_tokens.swap(0, Ordering::SeqCst);
-            self.apply_cost_delta(
-                fallback,
-                u.input_tokens,
-                u.output_tokens,
-                u.cache_read_tokens,
-                u.cache_write_tokens,
-                u.usd,
-            );
+            self.apply_cost_delta(fallback, usage);
         } else {
             // Cost-only update (no token fields): record USD without suppressing token fallback.
-            self.apply_cost_delta(0, 0, 0, 0, 0, u.usd);
+            self.apply_cost_delta(
+                0,
+                AcpUsage {
+                    usd: usage.usd,
+                    ..AcpUsage::default()
+                },
+            );
         }
     }
 
     fn record_prompt_usage(&self, val: &Value) {
         if !self.has_explicit_usage.load(Ordering::SeqCst) {
-            if let Some(u) = extract_acp_usage(val) {
-                self.record_explicit_usage(u);
+            if let Some(usage) = extract_acp_usage(val) {
+                self.record_explicit_usage(usage);
             }
         }
     }
@@ -665,9 +660,10 @@ impl Conn {
                 }
                 if !self.loading.load(Ordering::SeqCst) {
                     let mut recorded_explicit_tokens = false;
-                    if let Some(u) = extract_acp_usage(update) {
-                        recorded_explicit_tokens = u.input_tokens > 0 || u.output_tokens > 0;
-                        self.record_explicit_usage(u);
+                    if let Some(usage) = extract_acp_usage(update) {
+                        recorded_explicit_tokens =
+                            usage.input_tokens > 0 || usage.output_tokens > 0;
+                        self.record_explicit_usage(usage);
                     }
                     if !recorded_explicit_tokens && !self.has_explicit_usage.load(Ordering::SeqCst)
                     {
@@ -685,7 +681,13 @@ impl Conn {
                             if should_add {
                                 // Accumulate context step as input tokens while keeping usd = 0.0 when unreported.
                                 self.turn_ctx_fallback_tokens.fetch_add(u, Ordering::SeqCst);
-                                self.apply_cost_delta(0, u, 0, 0, 0, 0.0);
+                                self.apply_cost_delta(
+                                    0,
+                                    AcpUsage {
+                                        input_tokens: u,
+                                        ..AcpUsage::default()
+                                    },
+                                );
                             }
                         }
                     }
@@ -1336,7 +1338,7 @@ fn take_effective_prompt(prepend_once: &Mutex<Option<String>>, text: &str) -> St
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct AcpUsage {
     input_tokens: u64,
     output_tokens: u64,
@@ -1349,53 +1351,39 @@ struct AcpUsage {
 /// `session/prompt` result object, if any usage or cost fields are present.
 fn extract_acp_usage(val: &Value) -> Option<AcpUsage> {
     let usage = val.get("usage").unwrap_or(val);
-    let first_u64 = |keys: &[&str]| -> Option<u64> {
-        keys.iter()
-            .find_map(|k| usage.get(*k).and_then(|v| v.as_u64()))
-    };
-    let input = first_u64(&["inputTokens", "input_tokens"]).unwrap_or(0);
-    let cache_read = first_u64(&[
+    let first_u64 = |keys: &[&str]| keys.iter().find_map(|k| usage.get(*k)?.as_u64());
+    let input_opt = first_u64(&["inputTokens", "input_tokens"]);
+    let cache_read_opt = first_u64(&[
         "cachedReadTokens",
         "cached_read_tokens",
         "cache_read_input_tokens",
-    ])
-    .unwrap_or(0);
-    let cache_write = first_u64(&[
+    ]);
+    let cache_write_opt = first_u64(&[
         "cachedWriteTokens",
         "cached_write_tokens",
         "cache_creation_input_tokens",
-    ])
-    .unwrap_or(0);
-    let output = first_u64(&["outputTokens", "output_tokens"]).unwrap_or(0);
-
+    ]);
+    let output_opt = first_u64(&["outputTokens", "output_tokens"]);
     let cost_obj = val.get("cost");
     let usd = cost_obj
         .and_then(|c| c.get("amount").or_else(|| c.get("usd")))
-        .and_then(|v| v.as_f64())
+        .and_then(Value::as_f64)
         .filter(|v| v.is_finite() && *v >= 0.0)
         .unwrap_or(0.0);
 
     let has_usage = val.get("usage").is_some()
-        || [
-            "inputTokens",
-            "input_tokens",
-            "outputTokens",
-            "output_tokens",
-            "cachedReadTokens",
-            "cached_read_tokens",
-            "cache_read_input_tokens",
-            "cachedWriteTokens",
-            "cached_write_tokens",
-            "cache_creation_input_tokens",
-        ]
-        .iter()
-        .any(|k| usage.get(*k).is_some());
-    let has_cost = cost_obj.is_some();
-
-    if !has_usage && !has_cost {
+        || [input_opt, cache_read_opt, cache_write_opt, output_opt]
+            .into_iter()
+            .any(|opt| opt.is_some());
+    if !has_usage && cost_obj.is_none() {
         return None;
     }
-    let total_input = input.saturating_add(cache_read).saturating_add(cache_write);
+    let (cache_read, cache_write) = (cache_read_opt.unwrap_or(0), cache_write_opt.unwrap_or(0));
+    let total_input = input_opt
+        .unwrap_or(0)
+        .saturating_add(cache_read)
+        .saturating_add(cache_write);
+    let output = output_opt.unwrap_or(0);
     if total_input == 0 && output == 0 && usd == 0.0 {
         return None;
     }

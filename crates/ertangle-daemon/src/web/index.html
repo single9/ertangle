@@ -4743,6 +4743,7 @@
 
         const costStr = limitUsage(s) || (s.cost && s.cost.usd ? `$${s.cost.usd.toFixed(2)}` : "$0.00");
         const cachePct = cacheHitPercent(s);
+        // Keep threshold in sync with `ertangle_core::Cost::is_cache_hit_low` (< 70 && >= 50_000).
         const cacheWarn = cachePct !== null && cachePct < 70 && s.cost && s.cost.input_tokens >= 50000;
 
         const item = document.createElement("div");

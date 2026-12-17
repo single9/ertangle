@@ -3669,7 +3669,7 @@ pub(crate) fn transcript_title(
         }
     }
     if let Some(cache_pct) = s.cost.cache_hit_percent() {
-        let color = if cache_pct < 70 && s.cost.input_tokens >= 50_000 {
+        let color = if s.cost.is_cache_hit_low() {
             theme.warn
         } else {
             theme.muted
