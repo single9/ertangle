@@ -434,7 +434,8 @@ pub(crate) fn handle_spawn_with(
             let pol = &cfg.agent_spawn;
             // The confirmation is read by a human even when an agent asked for the spawn.
             let ui = ertangle_core::i18n::ui_scope();
-            let check = pol.check(resolved.model.as_deref(), resolved.effort.as_deref());
+            let check =
+                cfg.check_spawn(&role, resolved.model.as_deref(), resolved.effort.as_deref());
             let exceeds = !matches!(check, config::SpawnCheck::Fine);
             let must_ask = pol.confirm() == "always" || (pol.confirm() == "costly" && exceeds);
             if must_ask {

@@ -275,5 +275,5 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T207](T207-release-review-fixes.md) | 修正 v1.14.0 發行前審查找到的問題 (已完成) | P1 | T203–T206 |
 | [T208](T208-adapter-cache-token-reporting.md) | Report cache read/write tokens in ACP and Codex adapters and display cache hit rate (已完成) | P2 | - |
 | [T209](T209-cold-cache-hint-and-idle-compact.md) | Cold-cache wakeup hint and optional warm idle auto-compact (已完成) | P2 | T208 |
-| [T210](T210-role-based-compact-and-worker-model-guard.md) | Per-role `auto_compact` thresholds and worker model guardrails | P2 | - |
+| [T210](T210-role-based-compact-and-worker-model-guard.md) | Per-role `auto_compact` thresholds and worker model guardrails (已完成) | P2 | - |
 | [T211](T211-weighted-token-budget-and-usage-stats.md) | Cache-aware token budget (`session_tokens`) and `ertangle stats` usage summary (已完成) | P3 | T208 |

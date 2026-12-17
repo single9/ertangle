@@ -1916,6 +1916,14 @@ msgstr "The name \"{host}\" is already in use"
 msgid "無效的設定值：{key} = {value}"
 msgstr "Invalid config value: {key} = {value}"
 
+#: crates/ertangle-daemon/src/config.rs
+msgid "model {m} 不在 {role} 的允許清單 ({list})"
+msgstr "model {m} is not in {role}'s allowlist ({list})"
+
+#: crates/ertangle-daemon/src/config.rs
+msgid "model {m} 符合 {role} 的封鎖清單 ({pattern})"
+msgstr "model {m} matches {role}'s blocklist ({pattern})"
+
 #: crates/ertangle-daemon/src/git.rs
 msgid "執行 git worktree 失敗"
 msgstr "Failed to run git worktree"
@@ -5834,7 +5842,7 @@ msgstr "Forget \"{host}\"? Its key is deleted and it must be paired again. Press
 msgid "類型"
 msgstr "Type"
 
-#: crates/ertangle-tui/src/host_table.rs
+#: crates/ertangle-tui/src/host_table.rs crates/ertangle-tui/src/settings.rs
 msgid "停用"
 msgstr "Disabled"
 
@@ -6933,6 +6941,14 @@ msgid "自動 compact token 上限"
 msgstr "Auto-compact token cap"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "Coordinator compact 上限"
+msgstr "Coordinator compact cap"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Worker compact 上限"
+msgstr "Worker compact cap"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "每個 worker 的 token 上限"
 msgstr "Token limit per worker"
 
@@ -7207,6 +7223,14 @@ msgstr "Context usage percentage threshold that triggers auto-compact (default 8
 #: crates/ertangle-tui/src/settings.rs
 msgid "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比；開啟選單可直接輸入數字)。"
 msgstr "Trigger auto-compact once context reaches this token count, avoiding late compaction on 1M-window models (default 0, percentage only; type any number in the picker)."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "覆寫 Coordinator 角色的自動 compact token 上限 (留空沿用全域；設為 0 停用上限；開啟選單可直接輸入數字)。"
+msgstr "Override auto-compact token cap for Coordinator role (empty inherits global; 0 disables cap; type any number in the picker)."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "覆寫 Worker 角色的自動 compact token 上限 (留空沿用全域；設為 0 停用上限；開啟選單可直接輸入數字)。"
+msgstr "Override auto-compact token cap for Worker role (empty inherits global; 0 disables cap; type any number in the picker)."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "只用於不回報成本的 agent (例如 antigravity)，計算輸入加輸出 token。達到時停止回合並通知你與 coordinator，調高後可接續；立即生效，可直接輸入 25M。"

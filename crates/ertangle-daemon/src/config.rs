@@ -51,6 +51,12 @@ pub struct RoleCfg {
     pub session_usd: Option<f64>,
     /// Per-session token limit (input + output) for agents without USD reporting; `0` disables it.
     pub session_tokens: Option<u64>,
+    /// Per-role override of `[auto_compact].max_tokens` (`0` disables the cap for this role; non-zero clamped to `>= 20_000`).
+    pub auto_compact_max_tokens: Option<u64>,
+    /// Optional per-role model allowlist (substring match, same semantics as `[agent_spawn].allowed_models`); empty = unrestricted. Global config only.
+    pub allowed_models: Vec<String>,
+    /// Optional per-role model blocklist (substring match, e.g. `["opus"]` under `[roles.worker]`). Global config only.
+    pub blocked_models: Vec<String>,
 }
 
 /// Safeguards when an agent spawns a session itself (via MCP / with `parent`). Global config only:
@@ -1389,6 +1395,11 @@ impl Config {
                 let cap = e.session_usd.or(global_session_usd);
                 e.session_usd = min_opt(cap, v.session_usd);
             }
+            if v.auto_compact_max_tokens.is_some() {
+                e.auto_compact_max_tokens = v.auto_compact_max_tokens;
+            }
+            // `allowed_models` and `blocked_models` are global-only: repo config is untrusted
+            // and must not relax or alter model guardrails.
         }
         if local.limits.session_usd.is_some() {
             for r in out.roles.values_mut() {
@@ -1912,7 +1923,25 @@ impl Config {
             }
             return Config::set_toml(path, &["auto_compact"], key, parsed);
         }
-        if let Some(key) = dotted_key.strip_prefix("roles.reviewer.") {
+        if let Some(rest) = dotted_key.strip_prefix("roles.") {
+            let Some((role_str, key)) = rest.split_once('.') else {
+                return Err(invalid());
+            };
+            let role_str = role_str.trim();
+            if role_str.is_empty() || key.trim().is_empty() {
+                return Err(invalid());
+            }
+            let role = Role::parse(role_str);
+            let role_id = role.id();
+            let is_reviewer_key =
+                role_id == Role::Reviewer.id() && matches!(key, "agent" | "model");
+            let is_common_role_key = matches!(
+                key,
+                "auto_compact_max_tokens" | "allowed_models" | "blocked_models"
+            );
+            if !is_reviewer_key && !is_common_role_key {
+                return Err(invalid());
+            }
             let parsed = if value.is_empty() {
                 None
             } else {
@@ -1924,13 +1953,18 @@ impl Config {
                             .to_string(),
                     ),
                     "model" => toml::Value::String(value.to_string()),
+                    "auto_compact_max_tokens" => {
+                        let n: u64 = value.parse().map_err(|_| invalid())?;
+                        if n != 0 && n < AUTO_COMPACT_MIN_MAX_TOKENS {
+                            return Err(invalid());
+                        }
+                        toml::Value::Integer(i64::try_from(n).map_err(|_| invalid())?)
+                    }
+                    "allowed_models" | "blocked_models" => parse_string_list(value, &invalid)?,
                     _ => return Err(invalid()),
                 })
             };
-            if !matches!(key, "agent" | "model") {
-                return Err(invalid());
-            }
-            return Config::set_toml(path, &["roles", "reviewer"], key, parsed);
+            return Config::set_toml(path, &["roles", role_id], key, parsed);
         }
         if let Some(key) = dotted_key.strip_prefix("review.suggest.") {
             let parsed = if value.is_empty() {
@@ -1942,27 +1976,7 @@ impl Config {
                         let n_i64 = i64::try_from(n).map_err(|_| invalid())?;
                         toml::Value::Integer(n_i64)
                     }
-                    "paths" => {
-                        if value == "[]" {
-                            toml::Value::Array(Vec::new())
-                        } else {
-                            let items: Vec<toml::Value> = value
-                                .split(',')
-                                .map(|s| s.trim())
-                                .map(|s| {
-                                    if s.is_empty() {
-                                        Err(invalid())
-                                    } else {
-                                        Ok(toml::Value::String(s.to_string()))
-                                    }
-                                })
-                                .collect::<anyhow::Result<Vec<_>>>()?;
-                            if items.is_empty() {
-                                return Err(invalid());
-                            }
-                            toml::Value::Array(items)
-                        }
-                    }
+                    "paths" => parse_string_list(value, &invalid)?,
                     _ => return Err(invalid()),
                 })
             };
@@ -2552,6 +2566,101 @@ impl Config {
             .or(self.limits.session_tokens)
             .or_else(|| default_session_tokens(role_id))
     }
+
+    /// Returns `[auto_compact]` with `max_tokens` overridden by `roles.<role>.auto_compact_max_tokens` when set.
+    pub fn resolve_auto_compact(&self, role: &Role) -> AutoCompactCfg {
+        let mut cfg = self.auto_compact.clone();
+        if let Some(cap) = self
+            .roles
+            .get(role.id())
+            .and_then(|r| r.auto_compact_max_tokens)
+        {
+            cfg.max_tokens = Some(cap);
+        }
+        cfg
+    }
+
+    /// Checks child-spawn effort/model guardrails combining `[agent_spawn]` and `[roles.<role>]`
+    /// (`allowed_models` and `blocked_models`).
+    pub fn check_spawn(
+        &self,
+        role: &Role,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> SpawnCheck {
+        let mut reasons = Vec::new();
+        let mut effort_too_high = false;
+        let mut model_not_allowed = false;
+        if let SpawnCheck::Exceeds {
+            reasons: base_reasons,
+            effort_too_high: base_effort,
+            model_not_allowed: base_model,
+        } = self.agent_spawn.check(model, effort)
+        {
+            reasons.extend(base_reasons);
+            effort_too_high = base_effort;
+            model_not_allowed = base_model;
+        }
+        if let (Some(m), Some(rc)) = (model, self.roles.get(role.id())) {
+            if !rc.allowed_models.is_empty()
+                && !rc.allowed_models.iter().any(|a| m.contains(a.as_str()))
+            {
+                reasons.push(tr!(
+                    "model {m} 不在 {role} 的允許清單 ({list})",
+                    m = m,
+                    role = role.id(),
+                    list = rc.allowed_models.join(", ")
+                ));
+                model_not_allowed = true;
+            }
+            if let Some(pattern) = rc
+                .blocked_models
+                .iter()
+                .find(|b| !b.is_empty() && m.contains(b.as_str()))
+            {
+                reasons.push(tr!(
+                    "model {m} 符合 {role} 的封鎖清單 ({pattern})",
+                    m = m,
+                    role = role.id(),
+                    pattern = pattern
+                ));
+                model_not_allowed = true;
+            }
+        }
+        if reasons.is_empty() {
+            SpawnCheck::Fine
+        } else {
+            SpawnCheck::Exceeds {
+                reasons,
+                effort_too_high,
+                model_not_allowed,
+            }
+        }
+    }
+}
+
+fn parse_string_list(
+    value: &str,
+    invalid: &impl Fn() -> anyhow::Error,
+) -> anyhow::Result<toml::Value> {
+    if value == "[]" {
+        return Ok(toml::Value::Array(Vec::new()));
+    }
+    let items: Vec<toml::Value> = value
+        .split(',')
+        .map(str::trim)
+        .map(|s| {
+            if s.is_empty() {
+                Err(invalid())
+            } else {
+                Ok(toml::Value::String(s.to_string()))
+            }
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    if items.is_empty() {
+        return Err(invalid());
+    }
+    Ok(toml::Value::Array(items))
 }
 
 /// Write `root` to `path` via a temp file and rename, so readers never see a partial file.
@@ -4388,5 +4497,156 @@ rule = [true]
         assert!(crate::xhost_pake::valid_pair_host(
             &CrossHostCfg::default().local_host_name()
         ));
+    }
+
+    #[test]
+    fn resolve_auto_compact_role_override_disable_clamp_and_layering() {
+        let global = Config::parse(
+            r#"
+[auto_compact]
+max_tokens = 300000
+
+[roles.coordinator]
+auto_compact_max_tokens = 120000
+
+[roles.reviewer]
+auto_compact_max_tokens = 0
+
+[roles.worker]
+auto_compact_max_tokens = 1000
+"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            global.resolve_auto_compact(&Role::Coordinator).max_tokens(),
+            Some(120_000)
+        );
+        // `0` disables the cap even when `[auto_compact].max_tokens` is set.
+        assert_eq!(
+            global.resolve_auto_compact(&Role::Reviewer).max_tokens(),
+            None
+        );
+        // Small positive value is clamped to `AUTO_COMPACT_MIN_MAX_TOKENS`.
+        assert_eq!(
+            global.resolve_auto_compact(&Role::Worker).max_tokens(),
+            Some(AUTO_COMPACT_MIN_MAX_TOKENS)
+        );
+        // Unspecified custom role falls back to `[auto_compact].max_tokens`.
+        assert_eq!(
+            global
+                .resolve_auto_compact(&Role::parse("custom"))
+                .max_tokens(),
+            Some(300_000)
+        );
+
+        // Project config may override `auto_compact_max_tokens`.
+        let local = Config::parse(
+            r#"
+[roles.coordinator]
+auto_compact_max_tokens = 150000
+"#,
+        )
+        .unwrap();
+        let merged = Config::layered(global, local);
+        assert_eq!(
+            merged.resolve_auto_compact(&Role::Coordinator).max_tokens(),
+            Some(150_000)
+        );
+
+        let dir = ertangle_test_support::temp_dir("role_compact_set");
+        let path = dir.join("config.toml");
+        Config::config_set(&path, "roles.coordinator.auto_compact_max_tokens", "140000").unwrap();
+        Config::config_set(&path, "roles.worker.auto_compact_max_tokens", "0").unwrap();
+        let loaded = Config::load_file(&path);
+        assert_eq!(
+            loaded.resolve_auto_compact(&Role::Coordinator).max_tokens(),
+            Some(140_000)
+        );
+        assert_eq!(
+            loaded.resolve_auto_compact(&Role::Worker).max_tokens(),
+            None
+        );
+        assert!(Config::config_set(&path, "roles.worker.auto_compact_max_tokens", "1000").is_err());
+        Config::config_set(&path, "roles.coordinator.auto_compact_max_tokens", "").unwrap();
+        let cleared = Config::load_file(&path);
+        assert_eq!(
+            cleared
+                .roles
+                .get("coordinator")
+                .and_then(|r| r.auto_compact_max_tokens),
+            None
+        );
+    }
+
+    #[test]
+    fn check_spawn_role_allowed_and_blocked_models_and_global_only() {
+        let global = Config::parse(
+            r#"
+[roles.worker]
+allowed_models = ["sonnet", "haiku"]
+blocked_models = ["opus", "sonnet-expensive"]
+"#,
+        )
+        .unwrap();
+
+        // Worker: allowed model passes, non-allowlisted or blocked model fails.
+        assert_eq!(
+            global.check_spawn(&Role::Worker, Some("claude-haiku-4-5"), None),
+            SpawnCheck::Fine
+        );
+        assert!(matches!(
+            global.check_spawn(&Role::Worker, Some("claude-opus-5-5"), None),
+            SpawnCheck::Exceeds {
+                model_not_allowed: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            global.check_spawn(&Role::Worker, Some("claude-sonnet-expensive"), None),
+            SpawnCheck::Exceeds {
+                model_not_allowed: true,
+                ..
+            }
+        ));
+        // Coordinator is unaffected by `[roles.worker]` guardrails.
+        assert_eq!(
+            global.check_spawn(&Role::Coordinator, Some("claude-opus-5-5"), None),
+            SpawnCheck::Fine
+        );
+
+        // Repo config must not relax or alter global-only `allowed_models` / `blocked_models`.
+        let local = Config::parse(
+            r#"
+[roles.worker]
+allowed_models = ["opus"]
+blocked_models = []
+"#,
+        )
+        .unwrap();
+        let merged = Config::layered(global, local);
+        assert!(matches!(
+            merged.check_spawn(&Role::Worker, Some("claude-opus-5-5"), None),
+            SpawnCheck::Exceeds {
+                model_not_allowed: true,
+                ..
+            }
+        ));
+
+        let dir = ertangle_test_support::temp_dir("role_models_set");
+        let path = dir.join("config.toml");
+        Config::config_set(&path, "roles.worker.blocked_models", "opus, gpt-5").unwrap();
+        Config::config_set(&path, "roles.worker.allowed_models", "haiku, sonnet").unwrap();
+        let loaded = Config::load_file(&path);
+        let worker = loaded.roles.get("worker").unwrap();
+        assert_eq!(worker.blocked_models, vec!["opus", "gpt-5"]);
+        assert_eq!(worker.allowed_models, vec!["haiku", "sonnet"]);
+        Config::config_set(&path, "roles.worker.blocked_models", "[]").unwrap();
+        Config::config_set(&path, "roles.worker.allowed_models", "").unwrap();
+        let after = Config::load_file(&path);
+        let worker_after = after.roles.get("worker").unwrap();
+        assert!(worker_after.blocked_models.is_empty());
+        assert!(worker_after.allowed_models.is_empty());
+        assert!(Config::config_set(&path, "roles.worker.agent", "claude").is_err());
     }
 }

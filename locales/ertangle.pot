@@ -1903,6 +1903,14 @@ msgstr ""
 msgid "無效的設定值：{key} = {value}"
 msgstr ""
 
+#: crates/ertangle-daemon/src/config.rs
+msgid "model {m} 不在 {role} 的允許清單 ({list})"
+msgstr ""
+
+#: crates/ertangle-daemon/src/config.rs
+msgid "model {m} 符合 {role} 的封鎖清單 ({pattern})"
+msgstr ""
+
 #: crates/ertangle-daemon/src/git.rs
 msgid "執行 git worktree 失敗"
 msgstr ""
@@ -5785,7 +5793,7 @@ msgstr ""
 msgid "類型"
 msgstr ""
 
-#: crates/ertangle-tui/src/host_table.rs
+#: crates/ertangle-tui/src/host_table.rs crates/ertangle-tui/src/settings.rs
 msgid "停用"
 msgstr ""
 
@@ -6884,6 +6892,14 @@ msgid "自動 compact token 上限"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "Coordinator compact 上限"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Worker compact 上限"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "每個 worker 的 token 上限"
 msgstr ""
 
@@ -6987,7 +7003,7 @@ msgstr ""
 msgid "預設 (停用)"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "停用 (0)"
 msgstr ""
 
@@ -6995,7 +7011,7 @@ msgstr ""
 msgid "不限制"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "預設 ({value})"
 msgstr ""
 
@@ -7160,6 +7176,14 @@ msgid "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "覆寫 Coordinator 角色的自動 compact token 上限 (留空沿用全域；設為 0 停用上限；開啟選單可直接輸入數字)。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "覆寫 Worker 角色的自動 compact token 上限 (留空沿用全域；設為 0 停用上限；開啟選單可直接輸入數字)。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "只用於不回報成本的 agent (例如 antigravity)，計算輸入加輸出 token。達到時停止回合並通知你與 coordinator，調高後可接續；立即生效，可直接輸入 25M。"
 msgstr ""
 
@@ -7319,7 +7343,7 @@ msgstr ""
 msgid "已儲存至 {path} (重啟 daemon 後生效)"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs
 msgid "無效的數字：{value}"
 msgstr ""
 

@@ -49,6 +49,8 @@ pub(crate) enum Item {
     AutoCompactMidTurn,
     AutoCompactThreshold,
     AutoCompactMaxTokens,
+    CoordinatorAutoCompactMaxTokens,
+    WorkerAutoCompactMaxTokens,
     LimitWorkerTokens,
     LimitSessionUsd,
     LimitTreeUsd,
@@ -71,7 +73,7 @@ pub(crate) enum Item {
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 53] = [
+pub(crate) const ITEMS: [Item; 55] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -105,6 +107,8 @@ pub(crate) const ITEMS: [Item; 53] = [
     Item::AutoCompactMidTurn,
     Item::AutoCompactThreshold,
     Item::AutoCompactMaxTokens,
+    Item::CoordinatorAutoCompactMaxTokens,
+    Item::WorkerAutoCompactMaxTokens,
     Item::LimitWorkerTokens,
     Item::LimitSessionUsd,
     Item::LimitTreeUsd,
@@ -329,6 +333,8 @@ impl Item {
             | Item::AutoCompactMidTurn
             | Item::AutoCompactThreshold
             | Item::AutoCompactMaxTokens
+            | Item::CoordinatorAutoCompactMaxTokens
+            | Item::WorkerAutoCompactMaxTokens
             | Item::LimitWorkerTokens
             | Item::LimitSessionUsd
             | Item::LimitTreeUsd
@@ -426,6 +432,8 @@ impl Item {
             Item::AutoCompactMidTurn => tr!("長回合中途 compact"),
             Item::AutoCompactThreshold => tr!("自動 compact 門檻"),
             Item::AutoCompactMaxTokens => tr!("自動 compact token 上限"),
+            Item::CoordinatorAutoCompactMaxTokens => tr!("Coordinator compact 上限"),
+            Item::WorkerAutoCompactMaxTokens => tr!("Worker compact 上限"),
             Item::LimitWorkerTokens => tr!("每個 worker 的 token 上限"),
             Item::LimitSessionUsd => tr!("每個 session 的成本上限 (美元)"),
             Item::LimitTreeUsd => tr!("含子 agent 的成本上限 (美元)"),
@@ -474,6 +482,18 @@ impl Item {
             Item::AutoCompactMaxTokens => c
                 .auto_compact
                 .max_tokens
+                .map(|n| n.to_string())
+                .unwrap_or_default(),
+            Item::CoordinatorAutoCompactMaxTokens => c
+                .roles
+                .get(Role::Coordinator.id())
+                .and_then(|r| r.auto_compact_max_tokens)
+                .map(|n| n.to_string())
+                .unwrap_or_default(),
+            Item::WorkerAutoCompactMaxTokens => c
+                .roles
+                .get(Role::Worker.id())
+                .and_then(|r| r.auto_compact_max_tokens)
                 .map(|n| n.to_string())
                 .unwrap_or_default(),
             Item::LimitWorkerTokens => c
@@ -661,6 +681,9 @@ impl Item {
                 pair("500000", "500,000"),
                 pair("0", &tr!("停用 (0)")),
             ],
+            Item::CoordinatorAutoCompactMaxTokens | Item::WorkerAutoCompactMaxTokens => {
+                role_compact_choices(s)
+            }
             Item::LimitWorkerTokens => {
                 // What applies without a value of its own: `[limits] session_tokens` or the built-in one.
                 let mut cfg = s.cfg.clone();
@@ -853,6 +876,12 @@ impl Item {
             Item::AutoCompactMaxTokens => tr!(
                 "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比；開啟選單可直接輸入數字)。"
             ),
+            Item::CoordinatorAutoCompactMaxTokens => tr!(
+                "覆寫 Coordinator 角色的自動 compact token 上限 (留空沿用全域；設為 0 停用上限；開啟選單可直接輸入數字)。"
+            ),
+            Item::WorkerAutoCompactMaxTokens => tr!(
+                "覆寫 Worker 角色的自動 compact token 上限 (留空沿用全域；設為 0 停用上限；開啟選單可直接輸入數字)。"
+            ),
             Item::LimitWorkerTokens => tr!(
                 "只用於不回報成本的 agent (例如 antigravity)，計算輸入加輸出 token。達到時停止回合並通知你與 coordinator，調高後可接續；立即生效，可直接輸入 25M。"
             ),
@@ -977,6 +1006,16 @@ impl Item {
             Item::AutoCompactMidTurn => l.auto_compact.mid_turn.is_some(),
             Item::AutoCompactThreshold => l.auto_compact.threshold_percent.is_some(),
             Item::AutoCompactMaxTokens => l.auto_compact.max_tokens.is_some(),
+            Item::CoordinatorAutoCompactMaxTokens => l
+                .roles
+                .get(Role::Coordinator.id())
+                .and_then(|r| r.auto_compact_max_tokens)
+                .is_some(),
+            Item::WorkerAutoCompactMaxTokens => l
+                .roles
+                .get(Role::Worker.id())
+                .and_then(|r| r.auto_compact_max_tokens)
+                .is_some(),
             Item::SpawnWorktree
             | Item::SpawnConfirm
             | Item::SpawnMaxEffort
@@ -1037,6 +1076,10 @@ impl Item {
             Item::AutoCompactMidTurn => (&["auto_compact"], "mid_turn"),
             Item::AutoCompactThreshold => (&["auto_compact"], "threshold_percent"),
             Item::AutoCompactMaxTokens => (&["auto_compact"], "max_tokens"),
+            Item::CoordinatorAutoCompactMaxTokens => {
+                (&["roles", "coordinator"], "auto_compact_max_tokens")
+            }
+            Item::WorkerAutoCompactMaxTokens => (&["roles", "worker"], "auto_compact_max_tokens"),
             Item::LimitWorkerTokens => (&["roles", "worker"], "session_tokens"),
             Item::LimitSessionUsd => (&["limits"], "session_usd"),
             Item::LimitTreeUsd => (&["limits"], "tree_usd"),
@@ -1109,6 +1152,27 @@ fn model_choices_for(s: &Settings, agent_name: &str) -> Vec<(String, String)> {
 /// Config value as text, empty when unset.
 fn number_or_unset<T: ToString>(n: Option<T>) -> String {
     n.map(|n| n.to_string()).unwrap_or_default()
+}
+
+fn role_compact_choices(s: &Settings) -> Vec<(String, String)> {
+    let default = s
+        .cfg
+        .auto_compact
+        .max_tokens()
+        .map_or_else(|| tr!("停用"), |n| n.to_string());
+    let row = |k: &str, l: &str| (k.to_string(), l.to_string());
+    vec![
+        row("", &tr!("預設 ({value})", value = default)),
+        row("100000", "100,000"),
+        row("120000", "120,000"),
+        row("150000", "150,000"),
+        row("200000", "200,000"),
+        row("250000", "250,000"),
+        row("300000", "300,000"),
+        row("400000", "400,000"),
+        row("500000", "500,000"),
+        row("0", &tr!("停用 (0)")),
+    ]
 }
 
 impl Item {
@@ -1615,27 +1679,22 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         };
         return;
     }
-    if item == Item::AutoCompactThreshold || item == Item::AutoCompactMaxTokens {
-        let key = if item == Item::AutoCompactThreshold {
-            "threshold_percent"
-        } else {
-            "max_tokens"
+    if matches!(
+        item,
+        Item::AutoCompactThreshold
+            | Item::AutoCompactMaxTokens
+            | Item::CoordinatorAutoCompactMaxTokens
+            | Item::WorkerAutoCompactMaxTokens
+    ) {
+        let dotted_key = match item {
+            Item::AutoCompactThreshold => "auto_compact.threshold_percent",
+            Item::AutoCompactMaxTokens => "auto_compact.max_tokens",
+            Item::CoordinatorAutoCompactMaxTokens => "roles.coordinator.auto_compact_max_tokens",
+            Item::WorkerAutoCompactMaxTokens => "roles.worker.auto_compact_max_tokens",
+            _ => return,
         };
         let cleaned = value.trim().replace([',', '_'], "");
-        let val = if cleaned.is_empty() {
-            None
-        } else {
-            let Ok(n) = cleaned.parse::<i64>() else {
-                app.status = tr!("無效的數字：{value}", value = value);
-                return;
-            };
-            if n < 0 {
-                app.status = tr!("無效的數字：{value}", value = value);
-                return;
-            }
-            Some(ertangle_daemon::config::TomlValue::Integer(n))
-        };
-        app.status = match Config::set_toml(&path, &["auto_compact"], key, val) {
+        app.status = match Config::config_set(&path, dotted_key, &cleaned) {
             Ok(()) => {
                 s.reload_configs();
                 tr!("已儲存到 {path}", path = path.display())
@@ -1718,7 +1777,10 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::AutoResume => (&["agent_spawn"], "auto_resume"),
         Item::AutoCompact => (&["auto_compact"], "enabled"),
         Item::AutoCompactMidTurn => (&["auto_compact"], "mid_turn"),
-        Item::AutoCompactThreshold | Item::AutoCompactMaxTokens => return,
+        Item::AutoCompactThreshold
+        | Item::AutoCompactMaxTokens
+        | Item::CoordinatorAutoCompactMaxTokens
+        | Item::WorkerAutoCompactMaxTokens => return,
         Item::LimitWorkerTokens
         | Item::LimitSessionUsd
         | Item::LimitTreeUsd
@@ -1857,7 +1919,12 @@ impl Settings {
             })
             .collect();
         let exact_match: Option<String> = match item {
-            Some(Item::AutoCompactMaxTokens | Item::ReviewSuggestMinLines) => {
+            Some(
+                Item::AutoCompactMaxTokens
+                | Item::CoordinatorAutoCompactMaxTokens
+                | Item::WorkerAutoCompactMaxTokens
+                | Item::ReviewSuggestMinLines,
+            ) => {
                 let digits = raw_filter.trim().replace([',', '_'], "");
                 (!digits.is_empty() && digits.parse::<u64>().is_ok()).then_some(digits)
             }

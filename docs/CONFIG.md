@@ -78,6 +78,14 @@ idle_minutes = 0                  # Optional warm idle auto-compact delay in min
 idle_min_tokens = 150000          # Minimum context tokens for warm idle auto-compact (clamped to >= 20000)
 idle_roles = ["coordinator"]      # Roles eligible for warm idle auto-compact (default: coordinator only)
 
+[roles.coordinator]
+auto_compact_max_tokens = 120000  # Per-role override for [auto_compact].max_tokens (0 disables cap for this role)
+
+[roles.worker]
+auto_compact_max_tokens = 250000  # Per-role override for [auto_compact].max_tokens (also editable in TUI :settings)
+# allowed_models = ["haiku", "sonnet"]  # Global only: substring allowlist for child spawns (empty = unrestricted)
+# blocked_models = ["opus"]             # Global only: substring blocklist for child spawns
+
 [collab]
 instructions = true               # Inject ertangle collaboration rules into agent system prompt
 delegation = "balanced"           # Coordinator delegation policy: "conservative" | "balanced" | "proactive"
@@ -127,7 +135,7 @@ auto_resolve_conflicts = true     # MCP/CLI merges: auto-resolve trivial conflic
 >
 > **When a limit is reached**: at `warn_percent` a running worker is told to commit its work first. At the limit ertangle stops the turn, shows the session as `⊘`, marks its tasks `blocked`, and tells the coordinator that created them the usage and the number of uncommitted files. Press `Enter` on the session in the TUI, or run `ertangle budget`, to raise the limit; the interrupted turn then resumes. The limits can also be changed in the TUI under `Space ,` → tab 3 → **Usage limits**.
 >
-> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]`, `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`, `auto_resolve_conflicts`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `confirm`, `notify_command`, `pre_merge_command`, `[tui].theme`, `[tui].theme_colors`, `[tui].hidden_projects`, `[web]`, `[listen]`, `[power]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
+> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]` (including `auto_compact_max_tokens`), `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`, `auto_resolve_conflicts`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `roles.<role>.allowed_models`, `roles.<role>.blocked_models`, `confirm`, `notify_command`, `pre_merge_command`, `[tui].theme`, `[tui].theme_colors`, `[tui].hidden_projects`, `[web]`, `[listen]`, `[power]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
 
 ### TUI Theme (`[tui]`, global only)
 

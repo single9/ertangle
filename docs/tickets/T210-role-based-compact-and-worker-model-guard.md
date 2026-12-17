@@ -1,6 +1,6 @@
 # T210: Per-role auto-compact thresholds and worker model guardrails
 
-Status: needs-triage
+Status: done
 
 Priority: P2 / Scope: daemon, tui / Depends on: -
 

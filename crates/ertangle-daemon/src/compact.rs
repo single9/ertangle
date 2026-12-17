@@ -259,14 +259,14 @@ impl Shared {
         }
     }
 
-    /// Loads the effective `[auto_compact]` config for the session's cwd; `None` when the session is unknown.
+    /// Loads the effective `[auto_compact]` config for the session's cwd and role; `None` when the session is unknown.
     fn auto_compact_cfg(&self, sid: &SessionId) -> Option<config::AutoCompactCfg> {
-        let cwd = lock(&self.inner)
+        let (cwd, role) = lock(&self.inner)
             .state
             .sessions
             .get(sid)
-            .map(|s| PathBuf::from(&s.cwd))?;
-        Some(config::Config::load(&config_dir(), &cwd).auto_compact)
+            .map(|s| (PathBuf::from(&s.cwd), s.role.clone()))?;
+        Some(config::Config::load(&config_dir(), &cwd).resolve_auto_compact(&role))
     }
 }
 
@@ -568,5 +568,38 @@ mod tests {
         s.over_budget = false;
         s.slash_commands.clear();
         assert!(!should_idle_compact(&s, &cfg, after_45m, false, false));
+    }
+
+    #[test]
+    fn resolve_auto_compact_triggers_differently_by_role() {
+        let cfg = config::Config::parse(
+            r#"
+[auto_compact]
+max_tokens = 300000
+
+[roles.coordinator]
+auto_compact_max_tokens = 120000
+
+[roles.worker]
+auto_compact_max_tokens = 250000
+"#,
+        )
+        .unwrap();
+
+        let mut coord = session(150_000, Some(1_000_000), &["compact"], SessionStatus::Idle);
+        coord.role = ertangle_core::Role::Coordinator;
+        let mut worker = session(150_000, Some(1_000_000), &["compact"], SessionStatus::Idle);
+        worker.role = ertangle_core::Role::Worker;
+
+        assert!(should_compact(
+            &coord,
+            &cfg.resolve_auto_compact(&coord.role),
+            false,
+        ));
+        assert!(!should_compact(
+            &worker,
+            &cfg.resolve_auto_compact(&worker.role),
+            false,
+        ));
     }
 }

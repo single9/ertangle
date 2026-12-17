@@ -78,6 +78,14 @@ idle_minutes = 0                  # 選用的暖快取閒置自動壓縮延遲�
 idle_min_tokens = 150000          # 觸發閒置自動壓縮的最低 context token 數 (最低限制為 20000)
 idle_roles = ["coordinator"]      # 適用閒置自動壓縮的角色清單 (預設僅限 coordinator)
 
+[roles.coordinator]
+auto_compact_max_tokens = 120000  # 依角色覆寫 [auto_compact].max_tokens (0 表示停用此角色的上限)
+
+[roles.worker]
+auto_compact_max_tokens = 250000  # 依角色覆寫 [auto_compact].max_tokens (亦可在 TUI :settings 調整)
+# allowed_models = ["haiku", "sonnet"]  # 僅限全域設定：子 agent 建立的模型允許子字串清單 (空白 = 不限制)
+# blocked_models = ["opus"]             # 僅限全域設定：子 agent 建立的模型封鎖子字串清單
+
 [collab]
 instructions = true               # 將 ertangle 協作規範注入 Agent 系統提示詞
 delegation = "balanced"           # Coordinator 委派策略："conservative" | "balanced" | "proactive"
@@ -127,7 +135,7 @@ auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，
 >
 > **達到上限時**：用量達 `warn_percent` 時，會先請執行中的 Worker commit 目前的工作。達到上限後 ertangle 會停止該回合，Session 以 `⊘` 顯示，其任務轉為 `blocked`，並把用量與未提交的檔案數通知建立任務的 Coordinator。在 TUI 選取該 Session 按 `Enter`，或執行 `ertangle budget` 調高上限後，被中斷的回合會自動接續。這些上限也可以在 TUI 的 `Space ,` → 第 3 分頁 →「用量上限」調整。
 >
-> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]`、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`confirm`、`notify_command`、`pre_merge_command`、`[tui].theme`、`[tui].theme_colors`、`[tui].hidden_projects`、`[web]`、`[listen]`、`[power]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
+> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]` (含 `auto_compact_max_tokens`)、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`roles.<role>.allowed_models`、`roles.<role>.blocked_models`、`confirm`、`notify_command`、`pre_merge_command`、`[tui].theme`、`[tui].theme_colors`、`[tui].hidden_projects`、`[web]`、`[listen]`、`[power]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
 
 ### TUI 主題 (`[tui]`，僅限全域設定)
 

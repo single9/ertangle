@@ -500,6 +500,7 @@ mod tests {
             bg_procs: Vec::new(),
             tool_calls: 0,
             ended_ms: Some(created_ms + 1_000),
+            last_turn_ms: None,
             channels: Default::default(),
         }
     }
