@@ -1576,6 +1576,7 @@ mod tests {
 
         let session = Session {
             remote_parent: None,
+            last_turn_ms: None,
             scratch: false,
             id: "ses_test".into(),
             label: "worker/test".into(),
@@ -1626,6 +1627,7 @@ mod tests {
 
         let make_session = |id: &str, wt: &Path, branch: &str| Session {
             remote_parent: None,
+            last_turn_ms: None,
             scratch: false,
             id: id.into(),
             label: format!("worker/{id}"),

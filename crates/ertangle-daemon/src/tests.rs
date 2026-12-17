@@ -320,6 +320,7 @@ fn add_session(
         id.to_string(),
         Session {
             remote_parent: None,
+            last_turn_ms: None,
             id: id.to_string(),
             kind: AgentKind::OpenCode,
             label: label.to_string(),
@@ -1146,6 +1147,7 @@ fn wt_session(repo: &Path, id: &str) -> Session {
     let (dir, branch) = make_worktree(repo, id).unwrap();
     Session {
         remote_parent: None,
+        last_turn_ms: None,
         id: id.into(),
         kind: AgentKind::ClaudeCode,
         label: format!("w/{id}"),
@@ -1894,6 +1896,7 @@ fn ertangle_status_line_matches_only_ertangle_dir() {
 pub(crate) fn restart_session(id: &str, status: SessionStatus) -> Session {
     Session {
         remote_parent: None,
+        last_turn_ms: None,
         id: id.into(),
         kind: AgentKind::ClaudeCode,
         label: id.into(),
@@ -7804,6 +7807,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
     shared.emit(Event::SessionStarted {
         session: Session {
             remote_parent: None,
+            last_turn_ms: None,
             id: parent_id.clone(),
             kind: AgentKind::ClaudeCode,
             label: "coord".into(),
@@ -7844,6 +7848,7 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
     shared.emit(Event::SessionStarted {
         session: Session {
             remote_parent: None,
+            last_turn_ms: None,
             id: wt_sid.clone(),
             kind: AgentKind::ClaudeCode,
             label: "worker/w1".into(),
@@ -9619,6 +9624,7 @@ mod t128_project_bus_tests {
     ) {
         let s = Session {
             remote_parent: None,
+            last_turn_ms: None,
             id: id.into(),
             kind: AgentKind::ClaudeCode,
             label: label.into(),

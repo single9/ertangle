@@ -576,6 +576,7 @@ pub(crate) fn handle_spawn_with(
         handed_off_to: None,
         scratch: is_scratch,
         remote_parent,
+        last_turn_ms: None,
         effort: resolved.effort.clone(),
         slash_commands: Vec::new(),
         active_tools: Vec::new(),

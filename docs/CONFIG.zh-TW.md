@@ -73,6 +73,10 @@ fallback = ["codex", "claude:sonnet"]
 enabled = true                    # Session 閒置且上下文用量達門檻時自動送出 /compact
 threshold_percent = 80            # 觸發門檻百分比 (限制在 10..=95)
 max_tokens = 0                    # 選用的絕對 token 上限 (預設 0 = 停用，僅依百分比；非零值最低限制為 20000)
+mid_turn = true                   # 執行中 Session 超過門檻時先要求檢查點，閒置後自動壓縮並恢復
+idle_minutes = 0                  # 選用的暖快取閒置自動壓縮延遲分鐘數 (0 = 停用；非零值最低限制為 5，建議設 45-50)
+idle_min_tokens = 150000          # 觸發閒置自動壓縮的最低 context token 數 (最低限制為 20000)
+idle_roles = ["coordinator"]      # 適用閒置自動壓縮的角色清單 (預設僅限 coordinator)
 
 [collab]
 instructions = true               # 將 ertangle 協作規範注入 Agent 系統提示詞

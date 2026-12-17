@@ -419,6 +419,7 @@ mod tests {
                 id.into(),
                 Session {
                     remote_parent: None,
+                    last_turn_ms: None,
                     id: id.into(),
                     kind: AgentKind::ClaudeCode,
                     label: label.into(),

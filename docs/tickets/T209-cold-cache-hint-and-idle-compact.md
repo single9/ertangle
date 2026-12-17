@@ -1,6 +1,6 @@
 # T209: Cold-cache wakeup hint and optional warm idle auto-compact
 
-Status: needs-triage
+Status: done
 
 Priority: P2 / Scope: daemon, tui, web / Depends on: T208
 

@@ -4745,6 +4745,14 @@
         const cachePct = cacheHitPercent(s);
         // Keep threshold in sync with `ertangle_core::Cost::is_cache_hit_low` (< 70 && >= 50_000).
         const cacheWarn = cachePct !== null && cachePct < 70 && s.cost && s.cost.input_tokens >= 50000;
+        const isColdCache =
+          st === "idle" &&
+          typeof s.last_turn_ms === "number" &&
+          Date.now() - s.last_turn_ms >= 3600000 &&
+          s.context &&
+          s.context.used >= 150000 &&
+          (s.kind === "claude_code" ||
+            (s.cost && (s.cost.cache_read_tokens > 0 || s.cost.cache_write_tokens > 0)));
 
         const item = document.createElement("div");
         item.className = `session-card ${isActive ? "active" : ""}`;
@@ -4766,6 +4774,7 @@
               <span class="session-kind-badge">${escapeHtml(s.kind || "agent")}</span>
               ${costStr !== "$0.00" ? `<span class="session-cost-badge">${escapeHtml(costStr)}</span>` : ""}
               ${cachePct !== null ? `<span class="session-cost-badge${cacheWarn ? " warn" : ""}">${escapeHtml(`CR ${cachePct}%`)}</span>` : ""}
+              ${isColdCache ? `<span class="session-cost-badge warn" title="Prompt cache 已過期，繼續對話將重新寫入快取；若開始新任務建議開新 session 或交接">cold</span>` : ""}
               ${isActive ? `<span class="session-active-indicator">● 目前使用中</span>` : ""}
             </div>
             <div class="session-card-actions" onclick="event.stopPropagation()">

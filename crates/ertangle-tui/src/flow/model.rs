@@ -233,6 +233,7 @@ mod tests {
     fn session(id: &str, parent: Option<&str>, status: SessionStatus, cwd: &str) -> Session {
         Session {
             remote_parent: None,
+            last_turn_ms: None,
             id: id.into(),
             kind: AgentKind::OpenCode,
             label: format!("lbl-{id}"),

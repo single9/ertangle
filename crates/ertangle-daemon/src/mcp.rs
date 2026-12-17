@@ -2376,6 +2376,7 @@ mod tests {
             "ses_42".into(),
             Session {
                 remote_parent: None,
+                last_turn_ms: None,
                 scratch: false,
                 id: "ses_42".into(),
                 kind: AgentKind::ClaudeCode,
@@ -2616,6 +2617,7 @@ mod task_list_tests {
         let mut state = State::default();
         let make_sess = |id: &str, status: SessionStatus| ertangle_core::Session {
             remote_parent: None,
+            last_turn_ms: None,
             scratch: false,
             id: id.into(),
             label: id.into(),
@@ -3200,6 +3202,7 @@ mod merge_strategy_tests {
         let mut state = State::default();
         let make_session = |id: &str, cwd: &str| Session {
             remote_parent: None,
+            last_turn_ms: None,
             scratch: false,
             id: id.into(),
             label: id.into(),
@@ -3480,6 +3483,7 @@ mod merge_strategy_tests {
             "ses_1".into(),
             ertangle_core::Session {
                 remote_parent: None,
+                last_turn_ms: None,
                 scratch: false,
                 id: "ses_1".into(),
                 label: "coord".into(),
@@ -3825,6 +3829,7 @@ mod merge_strategy_tests {
         let mk = |id: &str, label: &str, root: &str, status: ertangle_core::SessionStatus| {
             ertangle_core::Session {
                 remote_parent: None,
+                last_turn_ms: None,
                 scratch: false,
                 id: id.into(),
                 label: label.into(),
@@ -3991,6 +3996,7 @@ mod merge_strategy_tests {
         let mut st = ertangle_core::State::new();
         let mut s = ertangle_core::Session {
             remote_parent: None,
+            last_turn_ms: None,
             scratch: false,
             id: "ses_1".into(),
             label: "coord".into(),
@@ -4131,6 +4137,7 @@ mod merge_strategy_tests {
         let mk = |id: &str, status: ertangle_core::SessionStatus, ended_ms: Option<u64>| {
             ertangle_core::Session {
                 remote_parent: None,
+                last_turn_ms: None,
                 scratch: false,
                 id: id.into(),
                 label: id.into(),

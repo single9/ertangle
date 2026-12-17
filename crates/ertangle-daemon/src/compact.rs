@@ -48,6 +48,35 @@ pub(crate) fn should_compact(
         .is_some_and(|ctx| context_over_threshold(&ctx, cfg))
 }
 
+/// Determines whether an idle session should receive a warm `/compact` before its
+/// prompt cache expires (pure function for easy testing).
+pub(crate) fn should_idle_compact(
+    s: &ertangle_core::Session,
+    cfg: &config::AutoCompactCfg,
+    now_ms: u64,
+    already_compacting: bool,
+    already_idle_compacted: bool,
+) -> bool {
+    if !cfg.enabled() || already_compacting || already_idle_compacted {
+        return false;
+    }
+    if s.status != SessionStatus::Idle || s.over_budget || !supports_compact(s) {
+        return false;
+    }
+    if !cfg.idle_applies_to(&s.role) {
+        return false;
+    }
+    let Some(mins) = cfg.idle_minutes() else {
+        return false;
+    };
+    let min_idle_ms = mins.saturating_mul(60_000);
+    let idle_elapsed = s
+        .last_turn_ms
+        .is_some_and(|t| now_ms.saturating_sub(t) >= min_idle_ms);
+    let tokens_ok = s.context.is_some_and(|c| c.used >= cfg.idle_min_tokens());
+    idle_elapsed && tokens_ok
+}
+
 /// Determines whether a busy session should receive the mid-turn checkpoint prompt (pure function).
 /// `already_handled` is true when the session is already compacting or was nudged this turn.
 /// Limited to Claude stream-json sessions: ACP agents compact natively and may reject prompts mid-turn,
@@ -110,6 +139,65 @@ impl Shared {
                 false
             }
         }
+    }
+
+    /// Triggers warm `/compact` for idle sessions eligible under `[auto_compact] idle_minutes`.
+    pub(crate) fn idle_compact_sweep(self: &Arc<Self>) {
+        let now_ms = ertangle_core::now_millis();
+        let candidate_ids: Vec<SessionId> = lock(&self.inner)
+            .state
+            .sessions
+            .values()
+            .filter(|s| s.status == SessionStatus::Idle && !s.over_budget)
+            .map(|s| s.id.clone())
+            .collect();
+        for sid in candidate_ids {
+            let Some(cfg) = self.auto_compact_cfg(&sid) else {
+                continue;
+            };
+            let due = {
+                let mut inner = lock(&self.inner);
+                let compacting = inner.auto_compacting.contains(&sid);
+                let idle_done = inner.idle_compacted.contains(&sid);
+                let eligible =
+                    inner.state.sessions.get(&sid).is_some_and(|s| {
+                        should_idle_compact(s, &cfg, now_ms, compacting, idle_done)
+                    });
+                if eligible {
+                    inner.auto_compacting.insert(sid.clone());
+                    inner.idle_compacted.insert(sid.clone());
+                }
+                eligible
+            };
+            if !due {
+                continue;
+            }
+            if let Err(e) = handlers::session::send_prompt(
+                self,
+                &sid,
+                "/compact",
+                &[],
+                Some(ertangle_core::PROMPT_FROM_ERTANGLE),
+            ) {
+                tracing::warn!("閒置自動 compact {sid} 失敗：{e}");
+                let mut inner = lock(&self.inner);
+                inner.auto_compacting.remove(&sid);
+                inner.idle_compacted.remove(&sid);
+            }
+        }
+    }
+
+    /// Periodically sweeps idle sessions for warm idle auto-compact (every 60s).
+    pub(crate) fn spawn_idle_compact_sweeper(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            while let Some(sh) = weak.upgrade() {
+                sh.idle_compact_sweep();
+                drop(sh);
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            }
+        });
     }
 
     /// Called after each `SessionContext` event: while a session is busy and its context crosses the threshold,
@@ -432,5 +520,53 @@ mod tests {
         assert_eq!(c.auto_compact.threshold_percent(), 65);
         assert_eq!(c.auto_compact.max_tokens(), Some(120_000));
         assert!(!c.auto_compact.mid_turn());
+    }
+
+    #[test]
+    fn should_idle_compact_matrix() {
+        let mut s = session(160_000, Some(1_000_000), &["compact"], SessionStatus::Idle);
+        s.role = ertangle_core::Role::Coordinator;
+        s.last_turn_ms = Some(1_000_000);
+        let cfg = config::AutoCompactCfg {
+            idle_minutes: Some(45),
+            ..Default::default()
+        };
+        let after_45m = 1_000_000 + 45 * 60_000;
+        let before_45m = 1_000_000 + 45 * 60_000 - 1;
+
+        assert!(should_idle_compact(&s, &cfg, after_45m, false, false));
+        // Below idle_minutes.
+        assert!(!should_idle_compact(&s, &cfg, before_45m, false, false));
+        // Already compacted this idle stretch or currently compacting.
+        assert!(!should_idle_compact(&s, &cfg, after_45m, true, false));
+        assert!(!should_idle_compact(&s, &cfg, after_45m, false, true));
+        // Disabled when idle_minutes is None/0.
+        assert!(!should_idle_compact(
+            &s,
+            &config::AutoCompactCfg::default(),
+            after_45m,
+            false,
+            false
+        ));
+        // Below idle_min_tokens.
+        s.context = Some(ContextUsage {
+            used: 149_999,
+            window: Some(1_000_000),
+        });
+        assert!(!should_idle_compact(&s, &cfg, after_45m, false, false));
+        s.context = Some(ContextUsage {
+            used: 160_000,
+            window: Some(1_000_000),
+        });
+        // Non-matching role (worker excluded by default).
+        s.role = ertangle_core::Role::Worker;
+        assert!(!should_idle_compact(&s, &cfg, after_45m, false, false));
+        s.role = ertangle_core::Role::Coordinator;
+        // Over budget or missing compact command.
+        s.over_budget = true;
+        assert!(!should_idle_compact(&s, &cfg, after_45m, false, false));
+        s.over_budget = false;
+        s.slash_commands.clear();
+        assert!(!should_idle_compact(&s, &cfg, after_45m, false, false));
     }
 }

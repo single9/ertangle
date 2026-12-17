@@ -7,6 +7,7 @@ fn sample_app(lines: &[&str]) -> App {
     let mut app = test_app();
     let s = Session {
         remote_parent: None,
+        last_turn_ms: None,
         id: "ses_test".into(),
         kind: AgentKind::OpenCode,
         label: "worker".into(),
@@ -2200,6 +2201,7 @@ fn scope_filters_sessions_by_project_and_names_disambiguate() {
     app.home_project = "/work/alpha".into();
     let mk = |id: &str, cwd: &str, root: Option<&str>| ertangle_core::Session {
         remote_parent: None,
+        last_turn_ms: None,
         id: id.into(),
         kind: AgentKind::OpenCode,
         label: id.into(),
@@ -3059,6 +3061,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
     // 1. Live session: should not appear in the list.
     let s_live = Session {
         remote_parent: None,
+        last_turn_ms: None,
         id: "ses_live".into(),
         kind: AgentKind::OpenCode,
         label: "worker/live".into(),
@@ -3095,6 +3098,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
     // 2. Older ended session with native_id (resumable).
     let s_old = Session {
         remote_parent: None,
+        last_turn_ms: None,
         id: "ses_old".into(),
         kind: AgentKind::ClaudeCode,
         label: "worker/alpha".into(),
@@ -3131,6 +3135,7 @@ fn resume_picker_lists_ended_filters_and_resumes() {
     // 3. Newer failed session without native_id (not resumable).
     let s_new = Session {
         remote_parent: None,
+        last_turn_ms: None,
         id: "ses_new".into(),
         kind: AgentKind::Antigravity,
         label: "worker/beta".into(),
@@ -5782,6 +5787,7 @@ fn test_resume_picker_scope_filtering_and_parent_resolution() {
     // Live parent session in /work/alpha
     let s_parent_live = Session {
         remote_parent: None,
+        last_turn_ms: None,
         id: "ses_parent_live".into(),
         kind: AgentKind::OpenCode,
         label: "coord/alpha".into(),
@@ -5909,6 +5915,7 @@ fn test_resume_picker_tab_toggle_and_project_command() {
     let now = ertangle_core::now_millis();
     let s_ended = Session {
         remote_parent: None,
+        last_turn_ms: None,
         id: "ses_ended".into(),
         kind: AgentKind::OpenCode,
         label: "worker/alpha".into(),
@@ -6010,6 +6017,7 @@ fn test_question_picker_single_and_multi_select() {
     let (mut w, _rx) = pair_writer();
     let s = Session {
         remote_parent: None,
+        last_turn_ms: None,
         id: "ses_q".into(),
         kind: AgentKind::OpenCode,
         label: "worker/q".into(),
@@ -6206,6 +6214,7 @@ fn test_multiple_questions_per_session_answered_sequentially() {
 fn make_test_session(id: &str) -> Session {
     Session {
         remote_parent: None,
+        last_turn_ms: None,
         id: id.into(),
         kind: AgentKind::OpenCode,
         label: format!("worker/{id}"),
@@ -9007,6 +9016,7 @@ fn resuming_ended_session_keeps_selection_and_shows_user_prompt() {
     // Add an exited session ("ses_end_1") and another exited session ("ses_end_2") sorted before it.
     let mut s1 = ertangle_core::Session {
         remote_parent: None,
+        last_turn_ms: None,
         id: "ses_end_1".into(),
         label: "ended-one".into(),
         kind: AgentKind::ClaudeCode,
@@ -14867,4 +14877,35 @@ fn quota_total_cost_line_avoids_dilution_and_warns_when_low() {
         .find(|sp| sp.content.contains("CR 40%"))
         .expect("expected CR 40%");
     assert_eq!(warn_span.style.fg, Some(app.theme.warn));
+}
+
+#[test]
+fn transcript_title_displays_cold_badge_when_cache_expired() {
+    let mut app = sample_app(&[]);
+    let s = app.state.sessions.get_mut("ses_test").expect("session");
+    s.kind = AgentKind::ClaudeCode;
+    s.status = SessionStatus::Idle;
+    s.context = Some(ertangle_core::ContextUsage {
+        used: 160_000,
+        window: Some(1_000_000),
+    });
+    s.last_turn_ms = Some(1_000_000);
+
+    let session = app.state.sessions.get("ses_test").expect("session");
+    let warm_text: String =
+        draw::transcript_title_at(&app, Some(session), None, 100, 200, 1_000_000 + 3_599_999)
+            .spans
+            .iter()
+            .map(|sp| sp.content.as_ref())
+            .collect();
+    assert!(!warm_text.contains("cold"));
+
+    let cold_line =
+        draw::transcript_title_at(&app, Some(session), None, 100, 200, 1_000_000 + 3_600_000);
+    let cold_span = cold_line
+        .spans
+        .iter()
+        .find(|sp| sp.content.as_ref() == "cold")
+        .expect("expected cold badge");
+    assert_eq!(cold_span.style.fg, Some(app.theme.warn));
 }

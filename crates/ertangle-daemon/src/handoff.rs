@@ -328,6 +328,7 @@ mod tests {
     fn sess() -> Session {
         Session {
             remote_parent: None,
+            last_turn_ms: None,
             id: "s1".into(),
             kind: AgentKind::ClaudeCode,
             label: "worker/a".into(),

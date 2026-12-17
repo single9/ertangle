@@ -73,6 +73,10 @@ fallback = ["codex", "claude:sonnet"]
 enabled = true                    # Automatically send /compact to idle sessions over threshold
 threshold_percent = 80            # Context usage percentage threshold (clamped to 10..=95)
 max_tokens = 0                    # Optional absolute token cap (default 0 = disabled, percentage-only; non-zero clamped to >= 20000)
+mid_turn = true                   # Checkpoint busy sessions over threshold, compact at idle, then resume
+idle_minutes = 0                  # Optional warm idle auto-compact delay in minutes (0 = disabled; non-zero clamped to >= 5, e.g. 45-50)
+idle_min_tokens = 150000          # Minimum context tokens for warm idle auto-compact (clamped to >= 20000)
+idle_roles = ["coordinator"]      # Roles eligible for warm idle auto-compact (default: coordinator only)
 
 [collab]
 instructions = true               # Inject ertangle collaboration rules into agent system prompt

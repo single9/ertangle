@@ -509,6 +509,9 @@ pub struct Session {
     /// permission is inherited, it only says where reports go.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_parent: Option<RemoteParent>,
+    /// Timestamp (ms since epoch) of the most recent completed turn or cost update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_turn_ms: Option<u64>,
 }
 
 /// A spawner on a paired host.
@@ -533,6 +536,16 @@ impl Session {
     /// Time the session ended, falling back to creation time for older logs.
     pub fn ended_or_created_ms(&self) -> u64 {
         self.ended_ms.unwrap_or(self.created_ms)
+    }
+
+    /// Returns `true` when the session is idle with at least `min_tokens` of context and
+    /// `last_turn_ms` is at least `ttl_ms` old.
+    pub fn is_cache_cold(&self, now_ms: u64, ttl_ms: u64, min_tokens: u64) -> bool {
+        self.status == SessionStatus::Idle
+            && self.context.is_some_and(|c| c.used >= min_tokens)
+            && self
+                .last_turn_ms
+                .is_some_and(|t| now_ms.saturating_sub(t) >= ttl_ms)
     }
 
     /// Which project this session belongs to: main repo for worktrees, otherwise working directory.
@@ -2004,6 +2017,9 @@ impl State {
                     self.remove_session_requests(session);
                 }
                 if let Some(s) = self.sessions.get_mut(session) {
+                    if s.status == SessionStatus::Busy && *status == SessionStatus::Idle {
+                        s.last_turn_ms = Some(rec.ts);
+                    }
                     s.status = *status;
                     s.ended_ms = if status.is_live() {
                         None
@@ -2335,6 +2351,7 @@ impl State {
             Event::Cost { session, cost } => {
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.cost = *cost;
+                    s.last_turn_ms = Some(rec.ts);
                 }
             }
             Event::SessionOverBudget {
@@ -3562,6 +3579,31 @@ pub(crate) mod tests {
     use super::*;
 
     #[test]
+    fn session_is_cache_cold_checks_status_tokens_and_ttl() {
+        let mut s = sample_session("s1");
+        s.status = SessionStatus::Idle;
+        s.context = Some(ContextUsage {
+            used: 150_000,
+            window: Some(1_000_000),
+        });
+        s.last_turn_ms = Some(1_000_000);
+
+        // Below TTL (60m = 3_600_000ms).
+        assert!(!s.is_cache_cold(1_000_000 + 3_599_999, 3_600_000, 150_000));
+        // At TTL.
+        assert!(s.is_cache_cold(1_000_000 + 3_600_000, 3_600_000, 150_000));
+        // Below min_tokens.
+        assert!(!s.is_cache_cold(1_000_000 + 3_600_000, 3_600_000, 150_001));
+        // Not idle.
+        s.status = SessionStatus::Busy;
+        assert!(!s.is_cache_cold(1_000_000 + 3_600_000, 3_600_000, 150_000));
+        // Missing last_turn_ms.
+        s.status = SessionStatus::Idle;
+        s.last_turn_ms = None;
+        assert!(!s.is_cache_cold(1_000_000 + 3_600_000, 3_600_000, 150_000));
+    }
+
+    #[test]
     fn cost_cache_hit_percent_handles_zero_and_normal_cases() {
         assert_eq!(Cost::default().cache_hit_percent(), None);
         assert_eq!(
@@ -3890,6 +3932,7 @@ pub(crate) mod tests {
     pub(crate) fn sample_session(id: &str) -> Session {
         Session {
             remote_parent: None,
+            last_turn_ms: None,
             id: id.to_string(),
             kind: AgentKind::OpenCode,
             label: "worker".into(),

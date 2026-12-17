@@ -652,6 +652,7 @@ mod tests {
     ) -> Session {
         Session {
             remote_parent: None,
+            last_turn_ms: None,
             id: id.into(),
             kind: AgentKind::OpenCode,
             label: id.into(),

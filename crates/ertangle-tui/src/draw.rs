@@ -3622,6 +3622,24 @@ pub(crate) fn transcript_title(
     pct: usize,
     width: usize,
 ) -> Line<'static> {
+    transcript_title_at(
+        app,
+        session,
+        branch,
+        pct,
+        width,
+        ertangle_core::now_millis(),
+    )
+}
+
+pub(crate) fn transcript_title_at(
+    app: &App,
+    session: Option<&ertangle_core::Session>,
+    branch: Option<&str>,
+    pct: usize,
+    width: usize,
+    now_ms: u64,
+) -> Line<'static> {
     let theme = &app.theme;
     let Some(s) = session else {
         return Line::styled(
@@ -3675,6 +3693,11 @@ pub(crate) fn transcript_title(
             theme.muted
         };
         parts.push((format!("CR {cache_pct}%"), Style::default().fg(color)));
+    }
+    if s.is_cache_cold(now_ms, 3_600_000, 150_000)
+        && (s.kind == AgentKind::ClaudeCode || s.cost.has_cache_metrics())
+    {
+        parts.push(("cold".to_string(), Style::default().fg(theme.warn)));
     }
     if !s.bg_procs.is_empty() {
         let count = s.bg_procs.len();

@@ -900,6 +900,12 @@ pub struct AutoCompactCfg {
     /// Whether to also act mid-turn (default `true`): when a busy session crosses the threshold, ertangle asks the agent
     /// to checkpoint and end its turn, then compacts at idle and resumes it automatically.
     pub mid_turn: Option<bool>,
+    /// Optional warm idle auto-compact delay in minutes (`0` = disabled; non-zero clamped to `>= 5`).
+    pub idle_minutes: Option<u64>,
+    /// Minimum context tokens required before warm idle auto-compact triggers (default `150_000`, clamped to `>= 20_000`).
+    pub idle_min_tokens: Option<u64>,
+    /// Roles eligible for warm idle auto-compact (default `[Role::Coordinator]`).
+    pub idle_roles: Option<Vec<ertangle_core::Role>>,
 }
 
 /// Default auto-compact threshold (percentage).
@@ -908,6 +914,10 @@ pub const AUTO_COMPACT_DEFAULT_PERCENT: u8 = 80;
 pub const AUTO_COMPACT_DEFAULT_MAX_TOKENS: u64 = 0;
 /// Minimum auto-compact absolute token cap (prevents compacting every turn).
 pub const AUTO_COMPACT_MIN_MAX_TOKENS: u64 = 20_000;
+/// Minimum warm idle auto-compact delay in minutes when enabled.
+pub const AUTO_COMPACT_MIN_IDLE_MINUTES: u64 = 5;
+/// Default minimum context tokens for warm idle auto-compact.
+pub const AUTO_COMPACT_DEFAULT_IDLE_MIN_TOKENS: u64 = 150_000;
 
 impl AutoCompactCfg {
     pub fn enabled(&self) -> bool {
@@ -932,6 +942,29 @@ impl AutoCompactCfg {
     /// Whether the mid-turn checkpoint → compact → resume flow is enabled (default `true`).
     pub fn mid_turn(&self) -> bool {
         self.mid_turn.unwrap_or(true)
+    }
+
+    /// Warm idle auto-compact delay in minutes (`None` when disabled, otherwise clamped to `>= 5`).
+    pub fn idle_minutes(&self) -> Option<u64> {
+        match self.idle_minutes.unwrap_or(0) {
+            0 => None,
+            m => Some(m.max(AUTO_COMPACT_MIN_IDLE_MINUTES)),
+        }
+    }
+
+    /// Minimum context tokens required for warm idle auto-compact (default `150_000`, clamped to `>= 20_000`).
+    pub fn idle_min_tokens(&self) -> u64 {
+        self.idle_min_tokens
+            .unwrap_or(AUTO_COMPACT_DEFAULT_IDLE_MIN_TOKENS)
+            .max(AUTO_COMPACT_MIN_MAX_TOKENS)
+    }
+
+    /// Whether warm idle auto-compact applies to `role` (defaults to `Coordinator` only).
+    pub fn idle_applies_to(&self, role: &ertangle_core::Role) -> bool {
+        match &self.idle_roles {
+            Some(roles) => roles.contains(role),
+            None => *role == ertangle_core::Role::Coordinator,
+        }
     }
 }
 
@@ -1426,6 +1459,15 @@ impl Config {
         if local.auto_compact.mid_turn.is_some() {
             out.auto_compact.mid_turn = local.auto_compact.mid_turn;
         }
+        if local.auto_compact.idle_minutes.is_some() {
+            out.auto_compact.idle_minutes = local.auto_compact.idle_minutes;
+        }
+        if local.auto_compact.idle_min_tokens.is_some() {
+            out.auto_compact.idle_min_tokens = local.auto_compact.idle_min_tokens;
+        }
+        if local.auto_compact.idle_roles.is_some() {
+            out.auto_compact.idle_roles = local.auto_compact.idle_roles.clone();
+        }
         // `pre_merge_command` is global-only: repo config is untrusted and must not choose shell commands to execute.
         if local.git.merge_strategy.is_some() {
             out.git.merge_strategy = local.git.merge_strategy;
@@ -1796,6 +1838,80 @@ impl Config {
             ))
         };
         let value = value.trim();
+        if let Some(key) = dotted_key.strip_prefix("auto_compact.") {
+            let parsed = if value.is_empty() {
+                None
+            } else {
+                Some(match key {
+                    "enabled" | "mid_turn" => {
+                        let b: bool = value.parse().map_err(|_| invalid())?;
+                        toml::Value::Boolean(b)
+                    }
+                    "threshold_percent" => {
+                        let n: u8 = value.parse().map_err(|_| invalid())?;
+                        if !(10..=95).contains(&n) {
+                            return Err(invalid());
+                        }
+                        toml::Value::Integer(i64::from(n))
+                    }
+                    "max_tokens" => {
+                        let n: u64 = value.parse().map_err(|_| invalid())?;
+                        if n != 0 && n < AUTO_COMPACT_MIN_MAX_TOKENS {
+                            return Err(invalid());
+                        }
+                        toml::Value::Integer(i64::try_from(n).map_err(|_| invalid())?)
+                    }
+                    "idle_minutes" => {
+                        let n: u64 = value.parse().map_err(|_| invalid())?;
+                        if n != 0 && n < AUTO_COMPACT_MIN_IDLE_MINUTES {
+                            return Err(invalid());
+                        }
+                        toml::Value::Integer(i64::try_from(n).map_err(|_| invalid())?)
+                    }
+                    "idle_min_tokens" => {
+                        let n: u64 = value.parse().map_err(|_| invalid())?;
+                        if n < AUTO_COMPACT_MIN_MAX_TOKENS {
+                            return Err(invalid());
+                        }
+                        toml::Value::Integer(i64::try_from(n).map_err(|_| invalid())?)
+                    }
+                    "idle_roles" => {
+                        if value == "[]" {
+                            toml::Value::Array(Vec::new())
+                        } else {
+                            let items: Vec<toml::Value> = value
+                                .split(',')
+                                .map(str::trim)
+                                .map(|s| {
+                                    if s.is_empty() {
+                                        Err(invalid())
+                                    } else {
+                                        Ok(toml::Value::String(
+                                            ertangle_core::Role::parse(s).id().to_string(),
+                                        ))
+                                    }
+                                })
+                                .collect::<anyhow::Result<Vec<_>>>()?;
+                            toml::Value::Array(items)
+                        }
+                    }
+                    _ => return Err(invalid()),
+                })
+            };
+            if !matches!(
+                key,
+                "enabled"
+                    | "mid_turn"
+                    | "threshold_percent"
+                    | "max_tokens"
+                    | "idle_minutes"
+                    | "idle_min_tokens"
+                    | "idle_roles"
+            ) {
+                return Err(invalid());
+            }
+            return Config::set_toml(path, &["auto_compact"], key, parsed);
+        }
         if let Some(key) = dotted_key.strip_prefix("roles.reviewer.") {
             let parsed = if value.is_empty() {
                 None
@@ -3574,6 +3690,51 @@ max_tokens = 120000
         assert_eq!(layered.auto_compact.enabled, Some(true));
         assert_eq!(layered.auto_compact.threshold_percent, Some(70));
         assert_eq!(layered.auto_compact.max_tokens, Some(120_000));
+    }
+
+    #[test]
+    fn auto_compact_idle_defaults_layering_and_config_set() {
+        let cfg = AutoCompactCfg::default();
+        assert_eq!(cfg.idle_minutes(), None);
+        assert_eq!(cfg.idle_min_tokens(), 150_000);
+        assert!(cfg.idle_applies_to(&ertangle_core::Role::Coordinator));
+        assert!(!cfg.idle_applies_to(&ertangle_core::Role::Worker));
+
+        let clamped = AutoCompactCfg {
+            idle_minutes: Some(2),
+            idle_min_tokens: Some(1_000),
+            idle_roles: Some(vec![
+                ertangle_core::Role::Coordinator,
+                ertangle_core::Role::Worker,
+            ]),
+            ..AutoCompactCfg::default()
+        };
+        assert_eq!(clamped.idle_minutes(), Some(5));
+        assert_eq!(clamped.idle_min_tokens(), 20_000);
+        assert!(clamped.idle_applies_to(&ertangle_core::Role::Worker));
+
+        let dir = std::env::temp_dir().join(format!(
+            "ertangle-idle-cfg-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        Config::config_set(&path, "auto_compact.idle_minutes", "45").unwrap();
+        Config::config_set(&path, "auto_compact.idle_min_tokens", "120000").unwrap();
+        Config::config_set(&path, "auto_compact.idle_roles", "coordinator, worker").unwrap();
+        assert!(Config::config_set(&path, "auto_compact.idle_minutes", "3").is_err());
+        assert!(Config::config_set(&path, "auto_compact.idle_min_tokens", "1000").is_err());
+
+        let loaded = Config::load_file(&path);
+        assert_eq!(loaded.auto_compact.idle_minutes(), Some(45));
+        assert_eq!(loaded.auto_compact.idle_min_tokens(), 120_000);
+        assert!(loaded
+            .auto_compact
+            .idle_applies_to(&ertangle_core::Role::Worker));
     }
 
     #[test]

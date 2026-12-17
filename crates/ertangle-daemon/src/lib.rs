@@ -399,6 +399,8 @@ pub(crate) struct Inner {
     pub(crate) quiet_messages: HashSet<MsgId>,
     /// Sessions where daemon sent auto `/compact` and the turn has not finished yet; removed on turn end to avoid retriggering.
     pub(crate) auto_compacting: HashSet<SessionId>,
+    /// Sessions already compacted during their current idle stretch; cleared when a new non-compact turn starts.
+    pub(crate) idle_compacted: HashSet<SessionId>,
     /// Sessions that already received the mid-turn checkpoint prompt this turn; cleared on `Idle`.
     pub(crate) checkpoint_nudged: HashSet<SessionId>,
     /// Sessions checkpointed mid-turn that should get a resume prompt once auto-compact finishes.
@@ -557,6 +559,7 @@ impl Shared {
                 report_wakes: HashMap::new(),
                 quiet_messages: HashSet::new(),
                 auto_compacting: HashSet::new(),
+                idle_compacted: HashSet::new(),
                 checkpoint_nudged: HashSet::new(),
                 resume_after_compact: HashSet::new(),
                 handing_off: HashSet::new(),
@@ -690,6 +693,7 @@ impl Shared {
         }
         shared.prune_ended_sessions(now_millis(), &orphan_ids);
         shared.spawn_sweeper();
+        shared.spawn_idle_compact_sweeper();
         shared.spawn_deferred_runner();
         Ok(shared)
     }
@@ -990,6 +994,13 @@ impl Shared {
         let exited = matches!(event, Event::SessionExited { .. });
         let is_cost = matches!(event, Event::Cost { .. });
         let is_context = matches!(event, Event::SessionContext { .. });
+        let became_busy = matches!(
+            event,
+            Event::SessionStatus {
+                status: SessionStatus::Busy,
+                ..
+            }
+        );
         let became_idle = matches!(
             event,
             Event::SessionStatus {
@@ -1014,6 +1025,12 @@ impl Shared {
             Event::SessionLimited { detail, .. } => Some(detail.clone()),
             _ => None,
         };
+        if became_busy {
+            let mut inner = lock(&self.inner);
+            if !inner.auto_compacting.contains(sid) {
+                inner.idle_compacted.remove(sid);
+            }
+        }
         if became_idle {
             let mut inner = lock(&self.inner);
             if inner
@@ -1055,6 +1072,7 @@ impl Shared {
                 let mut inner = lock(&self.inner);
                 inner.pending_nudge.remove(sid);
                 inner.auto_compacting.remove(sid);
+                inner.idle_compacted.remove(sid);
                 inner.checkpoint_nudged.remove(sid);
                 inner.resume_after_compact.remove(sid);
             }
