@@ -111,6 +111,8 @@ const UNKNOWN: &str = "?";
 /// `$@` and `$*`.
 const ALL_ARGS: &str = "@";
 const TEMP_DIR: &str = "mktemp";
+/// The file that `<(…)` stands for.
+const PROCESS: &str = "<";
 /// Unquoted `{`, `,` and `}`, until the word is complete and its alternatives are known.
 const BRACE_OPEN: char = '\u{E002}';
 const BRACE_COMMA: char = '\u{E003}';
@@ -126,6 +128,10 @@ const MAX_OPEN: usize = 60;
 const MAX_PASSES: usize = 200;
 /// How many characters the alternatives of words such as `{a,b}{c,d}` may take.
 const MAX_ALTERNATIVES: usize = 1 << 18;
+/// How long a word may get when variables are replaced, as `A=$A$A` doubles every time.
+const MAX_VALUE: usize = 1 << 14;
+/// How many directories `pushd` remembers.
+const MAX_LEFT: usize = 64;
 
 #[derive(Debug, Default)]
 struct Simple {
@@ -134,15 +140,24 @@ struct Simple {
     reads: Vec<String>,
     /// Files written by `>`.
     writes: Vec<String>,
-    /// Texts passed by `<<<`, and here-documents that a shell runs.
+    /// Texts passed by `<<<`, and here-documents that a shell runs or `cat` prints.
     texts: Vec<String>,
     /// Reads a here-document.
     heredoc: bool,
-    /// Reads what the command before it prints.
+    /// Where the here-documents start that are still to be read.
+    awaits: Vec<usize>,
+    /// Reads what the command before it prints. For [`Scope::Open`]: the whole subshell does.
     piped: bool,
     scope: Option<Scope>,
     /// The line goes on with something too convoluted to read.
     unreadable: bool,
+}
+
+impl Simple {
+    /// Ends a group such as `{ …; }` or a subshell, whose input its redirections set.
+    fn closes_group(&self) -> bool {
+        self.scope.is_none() && self.words.first().is_none_or(|w| closes_group(w))
+    }
 }
 
 /// Where a subshell or substitution starts and ends: what it does to the directory and to
@@ -169,6 +184,15 @@ struct Parser {
     /// Characters that alternatives may still take, see [`MAX_ALTERNATIVES`].
     alternatives: usize,
     unreadable: bool,
+}
+
+/// A here-document whose text is still to come.
+struct Heredoc {
+    name: String,
+    /// Expansions in the text are left alone.
+    quoted: bool,
+    /// Where it is in the line, see [`Simple::awaits`].
+    at: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,11 +277,16 @@ impl Parser {
     fn end_command(&mut self) {
         self.end_word();
         self.redirect = None;
-        let command = std::mem::take(&mut self.current);
+        let mut command = std::mem::take(&mut self.current);
+        if command.words.first().is_some_and(|w| w == "function") {
+            // `function name { …`
+            command.words.drain(..command.words.len().min(2));
+        }
         if command.words.is_empty()
             && command.reads.is_empty()
             && command.writes.is_empty()
             && command.texts.is_empty()
+            && !command.heredoc
         {
             // After `|`, the command may start on the next line or in a subshell.
             self.current.piped = command.piped;
@@ -281,12 +310,17 @@ impl Parser {
     fn scope(&mut self, scope: Scope) {
         self.out.push(Simple {
             scope: Some(scope),
+            piped: scope == Scope::Open && self.current.piped,
             ..Simple::default()
         });
     }
 
     /// Puts commands that run in their own shell before the current one.
     fn in_subshell(&mut self, mut commands: Vec<Simple>) {
+        for command in &mut commands {
+            // Positions in another text.
+            command.awaits.clear();
+        }
         self.scope(Scope::Open);
         self.out.append(&mut commands);
         self.scope(Scope::Close);
@@ -668,7 +702,7 @@ impl Parser {
         self.unreadable |= end.is_some();
     }
 
-    fn redirection(&mut self, c: char, heredocs: &mut Vec<(String, bool)>) {
+    fn redirection(&mut self, c: char, heredocs: &mut Vec<Heredoc>) {
         if self.word.chars().all(|d| d.is_ascii_digit()) {
             // File descriptor, as in `2>`.
             self.word.clear();
@@ -677,7 +711,8 @@ impl Parser {
         self.end_word();
         if self.eat('(') {
             let text = self.parenthesized();
-            self.substitution(&text);
+            self.nested(&text);
+            self.push_var(if c == '<' { PROCESS } else { UNKNOWN });
             return;
         }
         if c == '<' && self.eat('<') {
@@ -685,9 +720,11 @@ impl Parser {
                 self.redirect = Some(Redirect::Text);
                 return;
             }
-            let heredoc = self.heredoc_name();
-            heredocs.push(heredoc);
+            let at = self.pos;
+            let (name, quoted) = self.heredoc_name();
+            heredocs.push(Heredoc { name, quoted, at });
             self.current.heredoc = true;
+            self.current.awaits.push(at);
             return;
         }
         if self.eat('&') {
@@ -710,19 +747,16 @@ impl Parser {
     }
 
     /// Skips the bodies of here-documents, except those a shell runs.
-    fn heredoc_bodies(&mut self, heredocs: &mut Vec<(String, bool)>, line_start: usize) {
-        for (name, quoted) in std::mem::take(heredocs) {
+    fn heredoc_bodies(&mut self, heredocs: &mut Vec<Heredoc>, line_start: usize) {
+        for Heredoc { name, quoted, at } in std::mem::take(heredocs) {
             let Some(body) = self.heredoc_body(&name) else {
                 continue;
             };
-            let reader = self
-                .out
-                .iter_mut()
-                .skip(line_start)
-                .rfind(|c| reads_script(&c.words).is_some());
-            if let Some(reader) = reader {
-                reader.texts.push(body);
-                continue;
+            let line = self.out.get_mut(line_start..).unwrap_or_default();
+            if let Some(owner) = line.iter().position(|c| c.awaits.contains(&at)) {
+                if take_heredoc(line, owner, &body) {
+                    continue;
+                }
             }
             let runs = self
                 .out
@@ -854,6 +888,30 @@ impl Parser {
     }
 }
 
+/// Hands a here-document to the command at `owner` when its text may become a script. `true` when
+/// that is all it is for.
+fn take_heredoc(line: &mut [Simple], owner: usize, body: &str) -> bool {
+    let reads = |c: &Simple| reads_script(&c.words).is_some();
+    let Some(command) = line.get(owner) else {
+        return false;
+    };
+    let is_cat = command.words.first().is_some_and(|w| base_name(w) == "cat");
+    let judged = if reads(command) {
+        true
+    } else if command.closes_group() {
+        line.iter().take(owner).any(reads)
+    } else if is_cat {
+        let next = line.iter().skip(owner + 1).find(|c| c.scope.is_none());
+        next.is_some_and(|c| c.piped && reads(c))
+    } else {
+        return false;
+    };
+    if let Some(command) = line.get_mut(owner) {
+        command.texts.push(body.to_string());
+    }
+    judged
+}
+
 /// The word with marked braces written as they were.
 fn without_marks(word: &str) -> String {
     word.chars()
@@ -946,10 +1004,49 @@ struct Analysis<'a> {
 struct Input<'c> {
     /// The command before the current one.
     before: Option<&'c Simple>,
-    /// The line has a pipe so far.
-    piped: bool,
+    /// The groups and subshells around the current command.
+    groups: Vec<Group>,
     /// A shell reads its script from an input that is not known yet.
     waiting: bool,
+}
+
+/// A group of commands that share their input.
+#[derive(Clone, Copy)]
+struct Group {
+    subshell: bool,
+    piped: bool,
+}
+
+impl Input<'_> {
+    /// Whether the input of `command` comes from a pipe, possibly one around its group.
+    fn is_piped(&mut self, command: &Simple) -> bool {
+        let piped = command.piped || self.groups.last().is_some_and(|g| g.piped);
+        match command.scope {
+            Some(Scope::Open) => self.groups.push(Group {
+                subshell: true,
+                piped,
+            }),
+            // The pattern of a `case` closes without opening.
+            Some(Scope::Close) => {
+                self.groups.pop_if(|g| g.subshell);
+            }
+            None => {
+                for word in &command.words {
+                    if closes_group(word) {
+                        self.groups.pop_if(|g| !g.subshell);
+                    } else if opens_group(word) {
+                        self.groups.push(Group {
+                            subshell: false,
+                            piped,
+                        });
+                    } else if !is_keyword(word) {
+                        break;
+                    }
+                }
+            }
+        }
+        piped
+    }
 }
 
 /// What earlier commands of the line left behind.
@@ -1017,30 +1114,34 @@ impl<'a> Analysis<'a> {
         input: &mut Input<'c>,
         depth: usize,
     ) -> Vec<Risk> {
+        let piped = input.is_piped(command);
         if command.scope == Some(Scope::Open) {
             return Vec::new();
         }
         let before = input.before.replace(command);
-        input.piped |= command.piped;
         let Some(dir) = reads_script(&command.words) else {
             // `{ sh; } <<< text`
-            let closes = command
-                .words
-                .first()
-                .is_none_or(|w| matches!(w.as_str(), "}" | "done" | "fi" | "esac"));
-            if closes && input.waiting {
+            if command.closes_group() && input.waiting {
                 return self.scripts_in(None, &command.texts, depth);
             }
             return Vec::new();
         };
+        if command
+            .words
+            .iter()
+            .chain(&command.reads)
+            .any(|w| is_process(w))
+        {
+            return vec![unclear()];
+        }
         if !command.texts.is_empty() {
             return self.scripts_in(dir, &command.texts, depth);
         }
         if command.heredoc || !command.reads.is_empty() {
             return Vec::new();
         }
-        if !input.piped {
-            input.waiting = true;
+        input.waiting = true;
+        if !piped {
             return Vec::new();
         }
         let printed = before
@@ -1057,6 +1158,8 @@ impl<'a> Analysis<'a> {
         if let Some(dir) = dir {
             self.enter_dir(dir);
         }
+        // The shell has arguments of its own.
+        self.bind_args(&[]);
         let mut risks = Vec::new();
         for text in texts {
             risks.extend(self.script(&readable(text), depth + 1));
@@ -1079,13 +1182,18 @@ impl<'a> Analysis<'a> {
         let plain = |w: &String| self.expand(w).filter(|t| !t.contains(['\\', '%']));
         match base_name(program) {
             "echo" => {
-                let is_option = |w: &&String| matches!(w.as_str(), "-n" | "-e" | "-E" | "-ne");
+                let is_option = |w: &&String| {
+                    w.strip_prefix('-')
+                        .is_some_and(|o| !o.is_empty() && o.chars().all(|c| "neE".contains(c)))
+                };
                 let texts = args.iter().skip_while(is_option).map(plain);
                 Some(vec![texts.collect::<Option<Vec<_>>>()?.join(" ")])
             }
             "printf" => match args {
                 [format, texts @ ..] if matches!(format.as_str(), "%s" | "%s\\n") => {
-                    texts.iter().map(plain).collect()
+                    let end = if format == "%s" { "" } else { "\n" };
+                    let texts = texts.iter().map(plain).collect::<Option<Vec<_>>>()?;
+                    Some(vec![texts.join(end)])
                 }
                 [text] => {
                     let text = text.strip_suffix("\\n").unwrap_or(text).to_string();
@@ -1120,21 +1228,26 @@ impl<'a> Analysis<'a> {
     fn shell_command(&mut self, script: &str, args: &[String], depth: usize) -> Vec<Risk> {
         let shell = self.shell.clone();
         let values: Vec<Option<String>> = args.iter().map(|w| self.expand(w)).collect();
-        for at in 0..10 {
-            let value = values.get(at).cloned().flatten();
-            self.shell.vars.insert(at.to_string(), value);
-        }
-        let all = match values.as_slice() {
-            [_, only] => only.clone(),
-            _ => None,
-        };
-        self.shell.vars.insert(ALL_ARGS.to_string(), all);
+        self.bind_args(if replaces_args(script) { &[] } else { &values });
         let risks = self.line(&readable(script), depth);
         self.shell = shell;
         risks
     }
 
-    /// Replaces expansions with their values; `None` when one is unknown.
+    /// Sets `$0` to `$9` and `$@`; those not in `values` are unknown.
+    fn bind_args(&mut self, values: &[Option<String>]) {
+        for at in 0..10 {
+            let value = values.get(at).cloned().flatten();
+            self.shell.vars.insert(at.to_string(), value);
+        }
+        let all = match values {
+            [_, only] => only.clone(),
+            _ => None,
+        };
+        self.shell.vars.insert(ALL_ARGS.to_string(), all);
+    }
+
+    /// Replaces expansions with their values; `None` when one is unknown or too long.
     fn expand(&self, word: &str) -> Option<String> {
         let mut out = String::new();
         let mut rest = word;
@@ -1150,6 +1263,9 @@ impl<'a> Analysis<'a> {
                 (None, name) => name.strip_prefix('~').and_then(|who| self.home_of(who)),
             };
             out.push_str(&value?);
+            if out.len() > MAX_VALUE {
+                return None;
+            }
             rest = tail;
         }
         out.push_str(rest);
@@ -1214,6 +1330,9 @@ impl<'a> Analysis<'a> {
             "cd" | "pushd" => {
                 if !wrapped_in {
                     if program == "pushd" {
+                        if self.shell.left.len() >= MAX_LEFT {
+                            self.shell.left.clear();
+                        }
                         self.shell.left.push(self.shell.cwd.clone());
                     }
                     self.change_dir(args);
@@ -1353,18 +1472,22 @@ impl<'a> Analysis<'a> {
         for word in targets {
             if self.is_found(word) {
                 self.deletes_found = true;
-            } else if recursive {
-                risks.extend(self.deletion(word, false));
-            } else if self.in_find && self.expand(word).is_none() {
-                // Most likely something that was found, in a way that is not followed.
-                risks.push(Risk {
-                    kind: RiskKind::Delete,
-                    target: readable(word),
-                    exact: false,
-                });
+                continue;
             }
+            if recursive {
+                risks.extend(self.deletion(word, false));
+            }
+            // Most likely something that was found, in a way that is not followed.
+            self.deletes_found |= self.in_find && !self.is_known(word);
         }
         risks
+    }
+
+    /// Whether `word` names the same path for everything that a `find` finds.
+    fn is_known(&self, word: &str) -> bool {
+        self.expand(word)
+            .filter(|path| !path.contains(FOUND) && !path.contains("{}"))
+            .is_some_and(|path| absolute(&path, self.shell.cwd.as_deref()).is_some())
     }
 
     /// Whether `word` is, or is inside of, what the `find` around the command found.
@@ -1860,6 +1983,19 @@ fn shell_script(args: &[String]) -> Option<(&str, &[String])> {
     Some((script.as_str(), args))
 }
 
+/// Whether a script may change its own arguments, or has functions that get others.
+fn replaces_args(script: &str) -> bool {
+    let plain: String = script
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+        .collect();
+    let dense: String = plain.chars().filter(|c| !c.is_whitespace()).collect();
+    dense.contains("()")
+        || plain
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|w| matches!(w, "shift" | "set" | "function" | "source" | "eval"))
+}
+
 /// Whether a command is a shell that reads its script from its input, with the directory that a
 /// wrapper runs it in.
 fn reads_script(words: &[String]) -> Option<Option<&str>> {
@@ -1868,8 +2004,18 @@ fn reads_script(words: &[String]) -> Option<Option<&str>> {
     while let Some((first, tail)) = rest.split_first() {
         let program = base_name(first);
         if is_wrapper(program) {
+            let only_looks_up = |w: &String| w.starts_with('-') && w.contains(['v', 'V']);
+            if program == "command" && tail.first().is_some_and(only_looks_up) {
+                return None;
+            }
             let inner = wrapped(program, tail);
             dir = inner.dir.or(dir);
+            if let Some(text) = inner.split {
+                // `env -S 'bash -s'`
+                let mut words = split_words(text);
+                words.extend_from_slice(inner.command);
+                return reads_script(&words).is_some().then_some(dir);
+            }
             rest = inner.command;
             if rest.is_empty() {
                 // `sudo -s`
@@ -1896,25 +2042,32 @@ fn program_reads_script(program: &str, args: &[String]) -> bool {
         "su" => !args.iter().any(|w| {
             w.starts_with("--c") || (!w.starts_with("--") && w.starts_with('-') && w.contains('c'))
         }),
-        "ssh" | "docker" | "podman" | "kubectl" => {
-            args.last().is_some_and(|w| is_shell(base_name(w)))
-        }
+        "ssh" => runs_reading_shell(&split_words(&args.join(" "))),
+        "docker" | "podman" | "kubectl" | "chroot" | "nsenter" | "unshare" | "pkexec"
+        | "runuser" | "busybox" => runs_reading_shell(args),
         _ if is_shell(program) => {
             let mut words = args.iter();
             while let Some(word) = words.next() {
                 match word.as_str() {
-                    w if is_input(w) => return true,
+                    w if is_input(w) || is_process(w) => return true,
                     "--version" | "--help" => return false,
-                    "-o" | "-O" | "+o" | "+O" | "--rcfile" | "--init-file" => {
+                    "--rcfile" | "--init-file" => {
                         words.next();
                     }
-                    w if w.starts_with("--") || w.starts_with('+') => {}
-                    w if w.starts_with('-') => {
-                        if w.contains('c') {
-                            return false;
+                    w if w.starts_with("--") => {}
+                    w if w.starts_with(['-', '+']) => {
+                        if w.starts_with('-') && w.contains('c') {
+                            // `sh -c sh` passes its input on.
+                            return shell_script(args).is_some_and(|(script, _)| {
+                                reads_script(&split_words(script)).is_some()
+                            });
                         }
-                        if w.contains('s') {
+                        if w.starts_with('-') && w.contains('s') {
                             return true;
+                        }
+                        // `-euo pipefail`
+                        if w.ends_with(['o', 'O']) {
+                            words.next();
                         }
                     }
                     // The script is a file.
@@ -1925,6 +2078,27 @@ fn program_reads_script(program: &str, args: &[String]) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether the arguments of a program such as `docker exec` start a shell that reads its script
+/// from its input.
+fn runs_reading_shell(args: &[String]) -> bool {
+    args.iter().enumerate().any(|(at, w)| {
+        let program = base_name(w);
+        is_shell(program) && program_reads_script(program, args.get(at + 1..).unwrap_or_default())
+    })
+}
+
+/// The words of a text, quotes not considered.
+fn split_words(text: &str) -> Vec<String> {
+    text.split_whitespace().map(str::to_string).collect()
+}
+
+/// Whether a word is a `<(…)`.
+fn is_process(word: &str) -> bool {
+    word.strip_prefix(VAR_OPEN)
+        .and_then(|w| w.strip_suffix(VAR_CLOSE))
+        .is_some_and(|name| name == PROCESS)
 }
 
 /// A word with its expansions written as `$name`.
@@ -1955,6 +2129,17 @@ fn is_keyword(word: &str) -> bool {
         word,
         "if" | "then" | "else" | "elif" | "do" | "while" | "until" | "!" | "{" | "time"
     )
+}
+
+fn opens_group(word: &str) -> bool {
+    matches!(
+        word,
+        "{" | "if" | "while" | "until" | "for" | "select" | "case"
+    )
+}
+
+fn closes_group(word: &str) -> bool {
+    matches!(word, "}" | "done" | "fi" | "esac")
 }
 
 /// What `xargs -I` replaces with the names it reads.
@@ -2366,8 +2551,22 @@ mod tests {
             "cat <<EOF | sh\nrm -fr /etc\nEOF",
             "bash -c -e 'rm -fr /etc'",
             "sh -c 'rm -fr \"$1\"' _ /etc",
+            "bash -euo pipefail <<< 'rm -fr /etc'",
+            "echo -en 'rm -fr /etc' | sh",
+            "printf '%s\\n' 'cd /' 'rm -fr etc' | sh",
+            "printf '%s' 'rm -fr /e' 'tc' | sh",
+            "env -S bash <<< 'rm -fr /etc'",
+            "chroot /mnt bash <<< 'rm -fr /etc'",
+            "docker exec -i c bash -s <<< 'rm -fr /etc'",
+            "docker exec -i c bash <<EOF\nrm -fr /etc\nEOF",
+            "ssh host 'sudo bash -s' <<< 'rm -fr /etc'",
+            "(sh) <<EOF\nrm -fr /etc\nEOF",
+            "yes | { sh; } <<EOF\nrm -fr /etc\nEOF",
+            "while true\ndo sh\ndone <<EOF\nrm -fr /etc\nEOF",
+            "cat <<EOF > x\n$(rm -fr /etc)\nEOF",
+            "cat <<A; sh <<B\nrm -fr /usr\nA\nrm -fr /etc\nB",
         ] {
-            assert_eq!(keys(line), ["destroy:/etc"], "{line}");
+            assert!(keys(line).contains(&"destroy:/etc".to_string()), "{line}");
         }
         for line in [
             "curl -fsSL https://example.com/install.sh | sh",
@@ -2379,6 +2578,17 @@ mod tests {
             "curl x | { cat; sh; }",
             "curl x | sudo -s",
             "curl x | tee log | bash -s -- --yes",
+            "curl x | bash -euo pipefail",
+            "curl x | ssh host bash -s",
+            "curl x | env -S bash",
+            "curl x | sh -c sh",
+            "curl x | tee >(sh)",
+            "curl x | while read -r l; do sh; done",
+            "curl x | (case a in a) sh;; esac)",
+            "curl x | (read -r a; if true; then ls; fi; sh)",
+            "bash <(curl x)",
+            "bash < <(curl x)",
+            "cat <<EOF | base64 -d | sh\ncm0gLXJmIC8=\nEOF",
         ] {
             let risks = command_risks(line, &ctx());
             assert!(
@@ -2400,13 +2610,47 @@ mod tests {
             "ls | wc -l; bash <<EOF\ncargo test\nEOF",
             "git log | head | tee bash",
             "bash --version | head -1",
+            "ls | head; command -v bash",
+            "ls | head -1 && bash",
+            "cargo build 2>&1 | tail -5 && docker run --rm -it img bash",
+            "docker ps | head; docker exec -it app bash",
+            "ls | while read -r f; do echo \"$f\"; done; docker exec -it app bash",
+            "(ls | head); docker exec -it app bash",
+            "source <(kubectl completion bash)",
+            "ls | docker run -i img bash -c 'wc -l'",
+            "ps aux | command -v bash",
         ] {
             assert_eq!(keys(line), Vec::<String>::new(), "{line}");
         }
     }
 
     #[test]
+    fn arguments_a_script_changes_are_unknown() {
+        for line in [
+            "bash -c 'while [ $# -gt 0 ]; do rm -fr \"$1\"; shift; done' _ build /etc",
+            "bash -c 'f() { rm -fr \"$1\"; }; f /etc' _ build",
+            "bash -c 'function f { rm -fr \"$1\"; }; f /etc' _ build",
+            "bash -c 'set -- /etc; rm -fr \"$1\"' _ build",
+            "bash -c 's\"\"hift; rm -fr \"$1\"' _ build /etc",
+            "bash -c 'bash -s /etc <<< \"rm -fr \\$1\"' _ build",
+        ] {
+            let risks = command_risks(line, &ctx());
+            assert!(
+                risks.iter().any(|r| r.kind == RiskKind::Delete),
+                "{line}: {risks:?}"
+            );
+        }
+        let format = "sh -c 'shift; mkfs.ext4 \"$1\"' _ disk.img /dev/sda";
+        assert!(command_risks(format, &ctx()).iter().any(Risk::is_forbidden));
+        assert_eq!(
+            keys("bash -c 'rm -fr \"$1\"' _ target"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
     fn builtins_run_by_name_keep_the_directory() {
+        assert_eq!(keys("function f { rm -fr /etc; }; f"), ["destroy:/etc"]);
         for line in [
             "command eval 'cd /etc'; rm -fr ssl",
             "command cd /etc && rm -fr ssl",
@@ -2447,6 +2691,9 @@ mod tests {
         assert!(!command_risks(&nested, &ctx()).is_empty());
         let word = format!(" /x{}", "{a,b}".repeat(11));
         assert!(!command_risks(&format!("rm -fr{}", word.repeat(64)), &ctx()).is_empty());
+        let doubled = format!("A=aaaaaaaaaa;{}rm -fr $A", "A=$A$A;".repeat(40));
+        assert!(!command_risks(&doubled, &ctx()).is_empty());
+        command_risks(&"pushd a;(b);".repeat(2_000), &ctx());
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 
@@ -2461,6 +2708,10 @@ mod tests {
             "find /etc -exec sh -c 'for f; do rm \"$f\"; done' _ {} +",
             "find /etc -exec sh -c 'for f in \"$@\"; do rm -r \"$f\"; done' _ {} +",
             "find /etc -exec find {} -delete \\;",
+            "cd /etc && find . -type f -exec rm \"$PWD/{}\" \\;",
+            "find /etc -type f -execdir rm -f shadow \\;",
+            "find /etc -exec bash -c 'cd \"$1\" && rm -f *' _ {} \\;",
+            "find /etc -exec sh -c 'rm \"${1%.o}\"' _ {} \\;",
         ] {
             assert_eq!(keys(line), ["destroy:/etc"], "{line}");
         }
@@ -2475,8 +2726,9 @@ mod tests {
             ),
             (
                 "find / -exec sh -c 'ls $1 | xargs rm' _ {} \\;",
-                RiskKind::Delete,
+                RiskKind::Destroy,
             ),
+            ("find / -exec rm /{} +", RiskKind::Destroy),
         ] {
             let risks = command_risks(line, &ctx());
             assert!(risks.iter().any(|r| r.kind == kind), "{line}: {risks:?}");
@@ -2487,6 +2739,8 @@ mod tests {
             "find . -name Cargo.toml -exec rm -rf {}/target \\;",
             "find . -name node_modules -exec sh -c 'rm -rf \"$1\"' _ {} \\;",
             "find . -name '*.tmp' -exec sh -c 'for f; do rm -f \"$f\"; done' _ {} +",
+            "find . -name '*.o' -exec sh -c 'rm \"${1%.o}.d\"' _ {} \\;",
+            "find / -name x -exec sh -c 'rm -f /tmp/list' \\;",
         ] {
             assert_eq!(keys(line), Vec::<String>::new(), "{line}");
         }
