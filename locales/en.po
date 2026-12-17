@@ -78,6 +78,10 @@ msgstr "waiting for another ertangle check on {dir} (pid {pid})…"
 msgid "無法寫入 {path}"
 msgstr "cannot write {path}"
 
+#: src/cmd/clean.rs
+msgid "專案路徑不存在：{path}"
+msgstr "Project path does not exist: {path}"
+
 #: src/cmd/clean.rs src/cmd/cost.rs src/cmd/export.rs src/cmd/session.rs
 #: src/cmd/task.rs
 msgid "未取得快照"
@@ -116,12 +120,8 @@ msgid "無法讀取目錄項目 {path}"
 msgstr "Failed to read directory entry in {path}"
 
 #: src/cmd/clean.rs
-msgid "無法刪除 {path}"
-msgstr "Failed to delete {path}"
-
-#: src/cmd/clean.rs
-msgid "無法刪除目錄 {path}"
-msgstr "Failed to remove directory {path}"
+msgid "clean 僅支援本機環境，無法搭配 --remote 或 ERTANGLE_REMOTE 使用"
+msgstr "clean only works on the local machine and cannot be used with --remote or ERTANGLE_REMOTE"
 
 #: src/cmd/clean.rs
 msgid "沒有可清理的共用 cargo target"
@@ -142,6 +142,10 @@ msgstr "Delete this directory? [y/N]"
 #: src/cmd/clean.rs
 msgid "已取消"
 msgstr "Cancelled"
+
+#: src/cmd/clean.rs
+msgid "無法刪除 {path}"
+msgstr "Failed to delete {path}"
 
 #: src/cmd/clean.rs
 msgid "已刪除 {path}，釋放 {size}"
@@ -7725,6 +7729,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "無法刪除目錄 {path}"
+#~ msgstr "Failed to remove directory {path}"
 
 #~ msgid "主工作區有未 commit 的變更，請先 commit 或 stash 後再合併"
 #~ msgstr "The main worktree has uncommitted changes; commit or stash them before merging"

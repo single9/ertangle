@@ -84,6 +84,10 @@ msgstr ""
 msgid "無法寫入 {path}"
 msgstr ""
 
+#: src/cmd/clean.rs
+msgid "專案路徑不存在：{path}"
+msgstr ""
+
 #: src/cmd/clean.rs src/cmd/cost.rs src/cmd/cost.rs src/cmd/export.rs src/cmd/export.rs src/cmd/export.rs src/cmd/session.rs src/cmd/session.rs src/cmd/session.rs src/cmd/session.rs src/cmd/session.rs src/cmd/task.rs
 msgid "未取得快照"
 msgstr ""
@@ -92,15 +96,15 @@ msgstr ""
 msgid "拒絕清理：.ertangle 是符號連結 ({path})"
 msgstr ""
 
-#: src/cmd/clean.rs src/cmd/clean.rs src/cmd/clean.rs src/cmd/clean.rs src/cmd/clean.rs
+#: src/cmd/clean.rs src/cmd/clean.rs src/cmd/clean.rs
 msgid "無法讀取 {path}"
 msgstr ""
 
-#: src/cmd/clean.rs src/cmd/clean.rs
+#: src/cmd/clean.rs
 msgid "拒絕清理：{path} 是符號連結"
 msgstr ""
 
-#: src/cmd/clean.rs src/cmd/clean.rs
+#: src/cmd/clean.rs
 msgid "拒絕清理：{path} 不是目錄"
 msgstr ""
 
@@ -112,20 +116,16 @@ msgstr ""
 msgid "尚有 worktree session 執行中，無法清理：{sessions}"
 msgstr ""
 
-#: src/cmd/clean.rs src/cmd/clean.rs
+#: src/cmd/clean.rs
 msgid "無法讀取目錄 {path}"
 msgstr ""
 
-#: src/cmd/clean.rs src/cmd/clean.rs
+#: src/cmd/clean.rs
 msgid "無法讀取目錄項目 {path}"
 msgstr ""
 
 #: src/cmd/clean.rs
-msgid "無法刪除 {path}"
-msgstr ""
-
-#: src/cmd/clean.rs
-msgid "無法刪除目錄 {path}"
+msgid "clean 僅支援本機環境，無法搭配 --remote 或 ERTANGLE_REMOTE 使用"
 msgstr ""
 
 #: src/cmd/clean.rs src/cmd/clean.rs
@@ -146,6 +146,10 @@ msgstr ""
 
 #: src/cmd/clean.rs
 msgid "已取消"
+msgstr ""
+
+#: src/cmd/clean.rs
+msgid "無法刪除 {path}"
 msgstr ""
 
 #: src/cmd/clean.rs

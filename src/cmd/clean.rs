@@ -1,8 +1,11 @@
 //! `ertangle clean`: remove `<main repo root>/.ertangle/target` after confirmation.
 
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, ErrorKind, IsTerminal, Write};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -12,11 +15,8 @@ use ertangle_protocol::{Frame, Request};
 use tr::tr;
 
 pub(crate) fn cmd_clean(project: Option<PathBuf>, yes: bool) -> Result<()> {
-    let start_dir = match project {
-        Some(p) => p,
-        None => std::env::current_dir()?,
-    };
-    let main_root = resolve_main_repo_root(&start_dir);
+    let remote = ertangle_core::env_var_os("ERTANGLE_REMOTE").is_some_and(|v| !v.is_empty());
+    let main_root = resolve_project_root(project.as_deref())?;
     let interactive = std::io::stdin().is_terminal();
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
@@ -26,10 +26,24 @@ pub(crate) fn cmd_clean(project: Option<PathBuf>, yes: bool) -> Result<()> {
         &main_root,
         yes,
         interactive,
+        remote,
         &mut input,
         &mut out,
         fetch_sessions,
     )
+}
+
+fn resolve_project_root(project: Option<&Path>) -> Result<PathBuf> {
+    let dir = match project {
+        Some(p) => {
+            if !p.exists() {
+                bail!("{}", tr!("專案路徑不存在：{path}", path = p.display()));
+            }
+            p.to_path_buf()
+        }
+        None => std::env::current_dir()?,
+    };
+    Ok(resolve_main_repo_root(&dir))
 }
 
 fn fetch_sessions() -> Result<Vec<Session>> {
@@ -168,6 +182,11 @@ fn ensure_no_live_worktree_sessions(
 }
 
 pub(crate) fn dir_size_no_follow(dir: &Path) -> Result<u64> {
+    let mut seen_inodes = HashSet::new();
+    dir_size_no_follow_inner(dir, &mut seen_inodes)
+}
+
+fn dir_size_no_follow_inner(dir: &Path, seen_inodes: &mut HashSet<(u64, u64)>) -> Result<u64> {
     let mut total: u64 = 0;
     let entries =
         fs::read_dir(dir).with_context(|| tr!("無法讀取目錄 {path}", path = dir.display()))?;
@@ -180,8 +199,12 @@ pub(crate) fn dir_size_no_follow(dir: &Path) -> Result<u64> {
             continue;
         }
         if meta.is_dir() {
-            total = total.saturating_add(dir_size_no_follow(&path)?);
+            total = total.saturating_add(dir_size_no_follow_inner(&path, seen_inodes)?);
         } else if meta.is_file() {
+            #[cfg(unix)]
+            if meta.nlink() > 1 && !seen_inodes.insert((meta.dev(), meta.ino())) {
+                continue;
+            }
             total = total.saturating_add(meta.len());
         }
     }
@@ -203,44 +226,22 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
     }
 }
 
-fn remove_dir_no_follow(dir: &Path) -> Result<()> {
-    let meta =
-        fs::symlink_metadata(dir).with_context(|| tr!("無法讀取 {path}", path = dir.display()))?;
-    if meta.file_type().is_symlink() {
-        bail!(
-            "{}",
-            tr!("拒絕清理：{path} 是符號連結", path = dir.display())
-        );
-    }
-    if !meta.is_dir() {
-        bail!("{}", tr!("拒絕清理：{path} 不是目錄", path = dir.display()));
-    }
-    let entries =
-        fs::read_dir(dir).with_context(|| tr!("無法讀取目錄 {path}", path = dir.display()))?;
-    for entry in entries {
-        let entry = entry.with_context(|| tr!("無法讀取目錄項目 {path}", path = dir.display()))?;
-        let path = entry.path();
-        let entry_meta = fs::symlink_metadata(&path)
-            .with_context(|| tr!("無法讀取 {path}", path = path.display()))?;
-        if entry_meta.file_type().is_symlink() || !entry_meta.is_dir() {
-            fs::remove_file(&path)
-                .with_context(|| tr!("無法刪除 {path}", path = path.display()))?;
-        } else {
-            remove_dir_no_follow(&path)?;
-        }
-    }
-    fs::remove_dir(dir).with_context(|| tr!("無法刪除目錄 {path}", path = dir.display()))?;
-    Ok(())
-}
-
 pub(crate) fn clean_with<R: BufRead, W: Write>(
     main_root: &Path,
     yes: bool,
     interactive: bool,
+    remote: bool,
     input: &mut R,
     out: &mut W,
     mut fetch: impl FnMut() -> Result<Vec<Session>>,
 ) -> Result<()> {
+    if remote {
+        bail!(
+            "{}",
+            tr!("clean 僅支援本機環境，無法搭配 --remote 或 ERTANGLE_REMOTE 使用")
+        );
+    }
+
     let Some(target) = check_target_dir(main_root)? else {
         writeln!(out, "{}", tr!("沒有可清理的共用 cargo target"))?;
         return Ok(());
@@ -273,14 +274,15 @@ pub(crate) fn clean_with<R: BufRead, W: Write>(
             writeln!(out, "{}", tr!("已取消"))?;
             return Ok(());
         }
-        ensure_no_live_worktree_sessions(main_root, &mut fetch)?;
     }
+
+    ensure_no_live_worktree_sessions(main_root, &mut fetch)?;
 
     let Some(target) = check_target_dir(main_root)? else {
         writeln!(out, "{}", tr!("沒有可清理的共用 cargo target"))?;
         return Ok(());
     };
-    remove_dir_no_follow(&target)?;
+    fs::remove_dir_all(&target).with_context(|| tr!("無法刪除 {path}", path = target.display()))?;
     writeln!(
         out,
         "{}",
@@ -365,6 +367,7 @@ mod tests {
                 &root,
                 false,
                 true,
+                false,
                 &mut Cursor::new(answer.as_bytes()),
                 &mut out,
                 || Ok(vec![]),
@@ -376,6 +379,7 @@ mod tests {
         let mut out = Vec::new();
         let err = clean_with(
             &root,
+            false,
             false,
             false,
             &mut Cursor::new(Vec::new()),
@@ -396,6 +400,7 @@ mod tests {
             &root,
             false,
             true,
+            false,
             &mut Cursor::new(b"y\n".to_vec()),
             &mut out,
             || Ok(vec![]),
@@ -414,6 +419,7 @@ mod tests {
         clean_with(
             &root2,
             true,
+            false,
             false,
             &mut Cursor::new(Vec::new()),
             &mut out2,
@@ -447,6 +453,7 @@ mod tests {
             &root,
             true,
             false,
+            false,
             &mut Cursor::new(Vec::new()),
             &mut Vec::new(),
             || Ok(vec![live.clone()]),
@@ -464,6 +471,7 @@ mod tests {
             &root,
             true,
             false,
+            false,
             &mut Cursor::new(Vec::new()),
             &mut Vec::new(),
             || bail!("daemon down"),
@@ -477,7 +485,30 @@ mod tests {
             &root,
             false,
             true,
+            false,
             &mut Cursor::new(b"yes\n".to_vec()),
+            &mut Vec::new(),
+            || {
+                calls += 1;
+                if calls == 1 {
+                    Ok(vec![])
+                } else {
+                    Ok(vec![live.clone()])
+                }
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("ses_live"));
+        assert!(target.exists());
+
+        // Re-check also runs with --yes (measuring a huge target takes a while).
+        let mut calls = 0;
+        let err = clean_with(
+            &root,
+            true,
+            false,
+            false,
+            &mut Cursor::new(Vec::new()),
             &mut Vec::new(),
             || {
                 calls += 1;
@@ -547,6 +578,7 @@ mod tests {
             &root,
             true,
             false,
+            false,
             &mut Cursor::new(Vec::new()),
             &mut Vec::new(),
             || Ok(sessions.clone()),
@@ -561,6 +593,7 @@ mod tests {
         let mut out = Vec::new();
         clean_with(
             &root,
+            false,
             false,
             false,
             &mut Cursor::new(Vec::new()),
@@ -583,6 +616,7 @@ mod tests {
             &root,
             true,
             false,
+            false,
             &mut Cursor::new(Vec::new()),
             &mut Vec::new(),
             || Ok(vec![]),
@@ -600,6 +634,7 @@ mod tests {
         let err2 = clean_with(
             &root2,
             true,
+            false,
             false,
             &mut Cursor::new(Vec::new()),
             &mut Vec::new(),
@@ -628,6 +663,7 @@ mod tests {
             &root,
             true,
             false,
+            false,
             &mut Cursor::new(Vec::new()),
             &mut Vec::new(),
             || Ok(vec![]),
@@ -637,6 +673,52 @@ mod tests {
         assert_eq!(
             fs::read(outside.join("secret.txt")).unwrap(),
             vec![1u8; 4096]
+        );
+    }
+
+    #[test]
+    fn refused_when_remote_is_set_even_with_yes() {
+        let root = ertangle_test_support::temp_dir("clean-remote");
+        let target = setup_target(&root);
+        let err = clean_with(
+            &root,
+            true,
+            false,
+            true,
+            &mut Cursor::new(Vec::new()),
+            &mut Vec::new(),
+            || bail!("must not fetch remote sessions"),
+        )
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("--remote") || msg.contains("ERTANGLE_REMOTE"),
+            "{msg}"
+        );
+        assert!(target.exists());
+    }
+
+    #[test]
+    fn hard_linked_files_are_counted_once() {
+        let root = ertangle_test_support::temp_dir("clean-hardlink");
+        let target = root.join(".ertangle/target");
+        fs::create_dir_all(target.join("a")).unwrap();
+        fs::create_dir_all(target.join("b")).unwrap();
+        let orig = target.join("a/artifact.rlib");
+        fs::write(&orig, vec![42u8; 3000]).unwrap();
+        fs::hard_link(&orig, target.join("b/artifact.rlib")).unwrap();
+
+        assert_eq!(dir_size_no_follow(&target).unwrap(), 3000);
+    }
+
+    #[test]
+    fn nonexistent_project_path_returns_error() {
+        let base = ertangle_test_support::temp_dir("clean-nonexistent");
+        let missing = base.join("does-not-exist");
+        let err = resolve_project_root(Some(&missing)).unwrap_err();
+        assert!(
+            err.to_string().contains("does-not-exist"),
+            "unexpected error: {err}"
         );
     }
 
