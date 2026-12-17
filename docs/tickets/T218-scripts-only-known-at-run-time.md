@@ -1,8 +1,12 @@
 # T218: Risk checks miss scripts that are only known at run time
 
-Status: ready-for-agent
+Status: wontfix
 
 Priority: P2 / Scope: core (policy) / Depends on: T207
+
+## Decision (2026-12-17)
+
+Not done. ertangle connects agents of different vendors; it only stops obvious mistakes and leaves the rest to the agents' own protections and to the user. Replaying 13,425 recorded commands, following pipes, here-documents and changed arguments flagged the same 19 as the simple rules, at 1,000 more lines and several new bugs. Those additions were removed before v1.14.0, and commands too complex to judge no longer ask in `auto` mode.
 
 ## Problem
 
@@ -14,11 +18,11 @@ In `auto` mode, commands whose text only exists at run time can be approved with
 
 4. `source <(curl …)`. Completion scripts are loaded the same way (`source <(kubectl completion bash)`).
 
-`curl … | sh` and `bash <(curl …)` already ask.
+`curl … | sh` and `bash <(curl …)` are approved too.
 
 ## Evidence
 
-- `crates/ertangle-core/src/risk.rs`: `script_from_input` judges piped scripts; `eval` and `sh -c` have no such check for substituted text.
+- `crates/ertangle-core/src/risk.rs` only judges text that is written in the command itself.
 
 ## Analysis / decisions
 

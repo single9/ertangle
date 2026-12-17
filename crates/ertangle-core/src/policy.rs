@@ -70,7 +70,8 @@ impl RiskRules {
     pub fn action(&self, kind: RiskKind) -> RiskAction {
         let set = match kind {
             RiskKind::Destroy => Some(RiskAction::Deny),
-            RiskKind::Unclear => Some(RiskAction::Ask),
+            // Left to the agent and the session's `PermissionPolicy`.
+            RiskKind::Unclear => Some(RiskAction::Allow),
             RiskKind::ForcePush => self.force_push,
             RiskKind::SshKey => self.ssh_key,
             RiskKind::Delete => self.delete_outside,
@@ -740,7 +741,7 @@ mod tests {
             "git status && make",
             "git status || make",
             "git status; make",
-            "git status | tee x",
+            "git status | sh",
             "git status & make",
             "git status \nmake",
             "git log $(make)",
@@ -763,8 +764,6 @@ mod tests {
         ] {
             assert_eq!(bash(&p, asks), Verdict::Pass, "{asks}");
         }
-        // What the shell runs cannot be read.
-        assert_eq!(bash(&p, "git status | sh"), Verdict::Confirm);
     }
 
     #[test]

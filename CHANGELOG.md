@@ -29,7 +29,8 @@ All notable changes to this project will be documented in this file.
 - *(cache)* Keep the cache hit rate accurate in stats and during ACP turns
 - *(tui)* List the same projects on every connected host
 - *(policy)* Recognise risky commands behind wrappers, `find -exec`, brace expansion and here-strings
-- *(policy)* Judge scripts given to a shell through pipes and here-documents, and ask when they cannot be read (such as `curl … | sh`)
+- *(policy)* Follow the session's permission mode for commands too complex to judge, instead of asking in `auto` mode
+- *(policy)* Bound the memory and time that judging a command may take
 - *(policy)* Ask again for remembered approvals while the rules file cannot be read
 - *(limits)* Apply the session token limit during a turn, not only at its end
 - *(limits)* Count tokens of a cancelled turn at the cache rate seen so far
