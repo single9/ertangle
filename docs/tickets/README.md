@@ -283,3 +283,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T215](T215-model-guard-gaps.md) | Remaining gaps in the model limits for spawned agents | P2 | T210 |
 | [T216](T216-reload-own-hidden-projects.md) | A TUI reads its own host's hidden projects only at startup | P3 | - |
 | [T217](T217-split-long-functions.md) | Split long functions and remove duplication found in the v1.14.0 review | P3 | - |
+| [T218](T218-scripts-only-known-at-run-time.md) | Risk checks miss scripts that are only known at run time | P2 | T207 |
