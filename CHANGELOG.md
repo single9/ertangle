@@ -1,6 +1,36 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [1.14.0] - 2026-12-17
+
+### 🚀 Features
+
+- *(review)* Suggest code review on TASK_DONE via [review.suggest]
+- Interrupt the turn and send pending prompts now (T203)
+- Show, report and resume sessions stopped at a usage limit (T204)
+- *(policy)* Grade risky operations and remember approvals (T205)
+- *(policy)* Explain denials and report waiting approvals (T205)
+- *(policy)* Edit approval rules in settings and show requests in full (T206)
+
+### 🐛 Bug Fixes
+
+- *(mcp)* Include review suggestion for remote parent reports and add handler tests
+- *(review)* Address A2 review findings in settings, review_suggest, mcp tests, and docs
+- *(xfer)* Give transfer requests 60 s instead of the 5 s request timeout
+- *(web)* Escape the usage text on session cards
+- *(policy)* Check every command of a line against allow rules (T205)
+- *(tui)* Keep settings labels and options short
+- *(tui)* Show approval rules instead of a count and reword 0.0.0.0
+- *(policy)* Judge risky commands reliably and keep rules on errors (T207)
+
+### 📚 Documentation
+
+- *(readme)* Add project logo
+- *(readme)* Switch logo with the GitHub color theme
+- *(readme)* Describe approval prompts, usage limits and sending now
+- Require a code review before every release
+- Translate the maintaining guide into English
+
 ## [1.13.0] - 2026-12-14
 
 ### 🚀 Features
