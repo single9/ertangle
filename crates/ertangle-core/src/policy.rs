@@ -740,7 +740,7 @@ mod tests {
             "git status && make",
             "git status || make",
             "git status; make",
-            "git status | sh",
+            "git status | tee x",
             "git status & make",
             "git status \nmake",
             "git log $(make)",
@@ -763,6 +763,8 @@ mod tests {
         ] {
             assert_eq!(bash(&p, asks), Verdict::Pass, "{asks}");
         }
+        // What the shell runs cannot be read.
+        assert_eq!(bash(&p, "git status | sh"), Verdict::Confirm);
     }
 
     #[test]
