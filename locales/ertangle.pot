@@ -5211,7 +5211,7 @@ msgid "請先按 {keys} 才能輸入文字"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "快取已冷，建議新開 session 或 handoff (按 {keys} 輸入)"
+msgid "閒置已久，下一則訊息會較耗額度，建議開新 Session (按 {keys} 輸入)"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5219,7 +5219,7 @@ msgid "按 {keys} 開始輸入，? 看說明"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "快取已冷，建議新開 session 或 handoff"
+msgid "閒置已久，下一則訊息會較耗額度，建議開新 Session"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs

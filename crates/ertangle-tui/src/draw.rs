@@ -4294,18 +4294,19 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
             Mode::Normal if nudging => (tr!("請先按 {keys} 才能輸入文字", keys = keys), theme.warn),
             Mode::Normal if is_cold => (
                 tr!(
-                    "快取已冷，建議新開 session 或 handoff (按 {keys} 輸入)",
+                    "閒置已久，下一則訊息會較耗額度，建議開新 Session (按 {keys} 輸入)",
                     keys = keys
                 ),
-                theme.warn,
+                theme.muted,
             ),
             Mode::Normal => (
                 tr!("按 {keys} 開始輸入，? 看說明", keys = keys),
                 theme.muted,
             ),
-            _ if is_cold && app.mode == Mode::Prompt => {
-                (tr!("快取已冷，建議新開 session 或 handoff"), theme.warn)
-            }
+            _ if is_cold && app.mode == Mode::Prompt => (
+                tr!("閒置已久，下一則訊息會較耗額度，建議開新 Session"),
+                theme.muted,
+            ),
             _ => (hint, theme.muted),
         };
         visible = vec![Line::styled(placeholder, Style::default().fg(color))];

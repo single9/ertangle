@@ -5259,16 +5259,16 @@ msgid "請先按 {keys} 才能輸入文字"
 msgstr "Press {keys} to type"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "快取已冷，建議新開 session 或 handoff (按 {keys} 輸入)"
-msgstr "Cache is cold; consider a fresh session or handoff (press {keys} to type)"
+msgid "閒置已久，下一則訊息會較耗額度，建議開新 Session (按 {keys} 輸入)"
+msgstr "Idle for a while, the next message uses more quota. Consider a new session (press {keys} to type)"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "按 {keys} 開始輸入，? 看說明"
 msgstr "Press {keys} to type, ? for help"
 
 #: crates/ertangle-tui/src/draw.rs
-msgid "快取已冷，建議新開 session 或 handoff"
-msgstr "Cache is cold; consider a fresh session or handoff"
+msgid "閒置已久，下一則訊息會較耗額度，建議開新 Session"
+msgstr "Idle for a while, the next message uses more quota. Consider a new session"
 
 #: crates/ertangle-tui/src/draw.rs
 msgid "  i 輸入  ? 說明  Space 選單  : 命令  q 離開"
@@ -7628,6 +7628,12 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "快取已冷，建議新開 session 或 handoff (按 {keys} 輸入)"
+#~ msgstr "Cache is cold; consider a fresh session or handoff (press {keys} to type)"
+
+#~ msgid "快取已冷，建議新開 session 或 handoff"
+#~ msgstr "Cache is cold; consider a fresh session or handoff"
 
 #~ msgid "分組方式：agent、role 或 session"
 #~ msgstr "Grouping mode: agent, role, or session"
