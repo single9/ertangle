@@ -474,6 +474,7 @@ mod tests {
                 output_tokens: 5_000,
                 cache_write_tokens: 50_000,
                 cache_read_tokens: 140_000,
+                pending_tokens: 0,
             },
             Some(ContextUsage {
                 used: 90_000,

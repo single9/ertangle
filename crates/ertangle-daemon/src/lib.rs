@@ -287,6 +287,8 @@ struct ClientTx {
     peer_host: Arc<Mutex<Option<String>>>,
     /// Who a Noise handshake showed this connection to be (T163).
     transport_identity: Arc<Mutex<Option<xhost_noise::Identity>>>,
+    /// Whether the client can read the events added in v1.14.
+    reads_v1_14_events: Arc<AtomicBool>,
 }
 
 struct ClientRx {
@@ -304,6 +306,7 @@ pub(crate) fn client_channel(closer: Option<ConnStream>) -> (ClientTx, ClientRx)
             closer: closer.map(Arc::new),
             peer_host: Arc::new(Mutex::new(None)),
             transport_identity: Arc::new(Mutex::new(None)),
+            reads_v1_14_events: Arc::new(AtomicBool::new(false)),
         },
         ClientRx { rx, pending },
     )
@@ -340,8 +343,26 @@ impl ClientTx {
         lock(&self.peer_host).clone()
     }
 
-    /// Sends a frame to the client; returns `false` if the receiver has disconnected.
+    /// Notes what the client said in its `Hello` that it supports.
+    pub(crate) fn set_caps(&self, caps: &[String]) {
+        let reads = caps
+            .iter()
+            .any(|c| c == ertangle_protocol::CAP_EVENTS_V1_14);
+        self.reads_v1_14_events.store(reads, Ordering::SeqCst);
+    }
+
+    /// Whether the frame would make the client take the connection for broken.
+    fn is_unreadable(&self, frame: &Frame) -> bool {
+        matches!(frame, Frame::Record { record } if record.event.is_unknown_to_v1_13())
+            && !self.reads_v1_14_events.load(Ordering::SeqCst)
+    }
+
+    /// Sends a frame to the client, leaving out events it cannot read; returns `false` if the
+    /// receiver has disconnected.
     fn send(&self, frame: Frame) -> bool {
+        if self.is_unreadable(&frame) {
+            return true;
+        }
         self.pending.fetch_add(1, Ordering::SeqCst);
         if self.tx.send(frame).is_err() {
             // Write failure means the client channel is closed; just decrement the counter

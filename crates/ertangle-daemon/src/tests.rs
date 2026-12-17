@@ -2117,6 +2117,51 @@ fn hello_with_wrong_epoch_gets_snapshot() {
     assert!(!rx2.try_iter().any(|f| matches!(f, Frame::Snapshot { .. })));
 }
 
+#[test]
+fn events_a_client_cannot_read_are_left_out() {
+    let shared = test_shared();
+    let lists = |dir: &str| Event::ProjectLists {
+        registered: vec![dir.into()],
+        hidden: Vec::new(),
+    };
+    shared.emit(Event::SessionStarted {
+        session: restart_session("ses-a", SessionStatus::Idle),
+    });
+    shared.emit(lists("/w/a"));
+    let received = |caps: Vec<String>| {
+        let (tx, rx) = client_channel(None);
+        let hello = Request::Hello {
+            caps,
+            client: "tui".into(),
+            since: Some(1),
+            token: None,
+            epoch: Some(shared.epoch.clone()),
+        };
+        shared.handle(&tx, hello);
+        // One event is replayed, the others are broadcast.
+        shared.emit(lists("/w/b"));
+        shared.emit(Event::SessionTokenLimit {
+            session: "ses-a".into(),
+            tokens: 5,
+            manual: true,
+        });
+        shared.emit(Event::SessionStatus {
+            session: "ses-a".into(),
+            status: SessionStatus::Idle,
+        });
+        let records = rx.try_iter().filter_map(|f| match f {
+            Frame::Record { record } => Some(record.event.is_unknown_to_v1_13()),
+            _ => None,
+        });
+        records.collect::<Vec<bool>>()
+    };
+    assert_eq!(received(Vec::new()), [false]);
+    let caps = vec![ertangle_protocol::CAP_EVENTS_V1_14.to_string()];
+    let all = received(caps);
+    assert_eq!(all.last(), Some(&false));
+    assert!(all.iter().filter(|new| **new).count() >= 3, "{all:?}");
+}
+
 // ---- Approval decisions (T04) ----
 
 #[test]
@@ -2241,10 +2286,17 @@ fn everything_is_asked_while_the_rules_are_unknown() {
     let project = temp_cwd();
     fs::create_dir_all(project.join(".ertangle")).unwrap();
     fs::write(project.join(".ertangle/policy.toml"), "deny = 1").unwrap();
+    // What was approved earlier is asked about again as well.
+    let push = bash_request("ses-a", "p", "git push --force origin topic");
+    let approved = HashSet::from(["force-push:origin topic".to_string()]);
+    lock(&shared.inner).grants.insert(sid.clone(), approved);
+    let ruling = shared.auto_decision(&sid, &push).unwrap();
+    assert_eq!(ruling.decision, Decision::Allow);
     if let Some(s) = lock(&shared.inner).state.sessions.get_mut("ses-a") {
         s.repo_root = Some(project.to_string_lossy().into_owned());
     }
     assert!(asks(&shared));
+    assert!(shared.auto_decision(&sid, &push).is_none());
 }
 
 #[test]
@@ -3699,6 +3751,7 @@ fn worker_cache_hit_uses_effective_tokens_for_session_tokens_limit() {
         output_tokens: 0,
         cache_read_tokens: 19_000_000,
         cache_write_tokens: 0,
+        pending_tokens: 0,
     });
     assert_eq!(ctl.cancel_count(), 0);
     assert!(!lock(&shared.inner).state.sessions["s1"].over_budget);
@@ -3710,6 +3763,7 @@ fn worker_cache_hit_uses_effective_tokens_for_session_tokens_limit() {
         output_tokens: 0,
         cache_read_tokens: 0,
         cache_write_tokens: 0,
+        pending_tokens: 0,
     });
     assert_eq!(ctl.cancel_count(), 1);
     assert!(lock(&shared.inner).state.sessions["s1"].over_budget);
@@ -15491,6 +15545,15 @@ fn project_lists_are_published_from_the_config_when_they_change() {
     let state = shared.snapshot();
     assert_eq!(state.registered_projects, ["/w/a", "/w/b"]);
     assert!(state.hidden_projects.is_empty());
+
+    // While the config is broken the last lists stay.
+    for broken in ["[tui]\nprojects = [", "[tui]\nprojects = 1\n"] {
+        std::fs::write(&path, broken).unwrap();
+        shared.publish_project_lists(&path);
+        assert_eq!(shared.snapshot().seq, state.seq);
+    }
+    shared.publish_project_lists(&temp_cwd());
+    assert_eq!(shared.snapshot().seq, state.seq);
 
     // A missing config has no lists.
     shared.publish_project_lists(Path::new("/nonexistent/config.toml"));

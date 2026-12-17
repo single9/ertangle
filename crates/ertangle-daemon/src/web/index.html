@@ -3027,6 +3027,7 @@
         ws.send(JSON.stringify({
           op: "hello",
           client: "web",
+          caps: ["events-1.14"],
           since: state.seq > 0 ? state.seq : null,
           token: token || null,
           epoch: daemonEpoch
@@ -3202,6 +3203,7 @@
       ws.send(JSON.stringify({
         op: "hello",
         client: "web",
+        caps: ["events-1.14"],
         since: state.seq > 0 ? state.seq : null,
         token: token || null,
         epoch: daemonEpoch

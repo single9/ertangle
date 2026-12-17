@@ -1903,6 +1903,11 @@ msgstr ""
 msgid "無效的設定值：{key} = {value}"
 msgstr ""
 
+#. The agent would pick a model of its own, possibly one that is not allowed.
+#: crates/ertangle-daemon/src/config.rs
+msgid "沒有指定 model，無法確認是否符合 {role} 的模型限制"
+msgstr ""
+
 #: crates/ertangle-daemon/src/config.rs
 msgid "model {m} 不在 {role} 的允許清單 ({list})"
 msgstr ""

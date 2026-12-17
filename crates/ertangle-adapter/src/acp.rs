@@ -352,15 +352,12 @@ struct Conn {
     /// Whether explicit token usage was already recorded in the current `session/prompt` turn.
     has_explicit_usage: AtomicBool,
     /// Whether this ACP connection has ever reported explicit token usage in any turn.
-    /// Once set, mid-turn `usage_update` context-only fallback is deferred until turn end so
-    /// `CR%` does not dip before `cachedReadTokens` arrives on `session/prompt` completion.
+    /// Once set, the mid-turn `usage_update` context-only fallback goes to `Cost::pending_tokens`
+    /// until turn end: token limits still see it, but `CR%` does not dip before `cachedReadTokens` arrives on `session/prompt` completion.
     ever_reported_explicit_usage: AtomicBool,
     /// Input tokens accumulated via `usage_update` context fallback in the current turn
     /// (reconciled if the turn's `session/prompt` result later returns explicit `usage`).
     turn_ctx_fallback_tokens: AtomicU64,
-    /// Context-only fallback input tokens held back mid-turn (not yet added to `cost`) when
-    /// `ever_reported_explicit_usage` is set; flushed only if the turn ends without explicit usage.
-    deferred_ctx_fallback_tokens: AtomicU64,
     /// Permission policy: directly auto-approved by adapter when `Auto` / `Bypass`.
     tx: Sender<AgentEvent>,
 }
@@ -448,7 +445,7 @@ impl Conn {
             .begin(Instant::now());
         self.has_explicit_usage.store(false, Ordering::SeqCst);
         self.turn_ctx_fallback_tokens.store(0, Ordering::SeqCst);
-        self.deferred_ctx_fallback_tokens.store(0, Ordering::SeqCst);
+        self.take_pending_tokens();
         self.emit(AgentEvent::Status(SessionStatus::Busy));
         let res = self.call(
             "session/prompt",
@@ -623,7 +620,7 @@ impl Conn {
             self.ever_reported_explicit_usage
                 .store(true, Ordering::SeqCst);
             let fallback = self.turn_ctx_fallback_tokens.swap(0, Ordering::SeqCst);
-            self.deferred_ctx_fallback_tokens.store(0, Ordering::SeqCst);
+            self.take_pending_tokens();
             self.apply_cost_delta(fallback, usage);
         } else {
             // Cost-only update (no token fields): record USD without suppressing token fallback.
@@ -637,9 +634,23 @@ impl Conn {
         }
     }
 
+    fn take_pending_tokens(&self) -> u64 {
+        let mut cost = self.cost.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut cost.pending_tokens)
+    }
+
+    fn add_pending_tokens(&self, tokens: u64) {
+        let updated = {
+            let mut cost = self.cost.lock().unwrap_or_else(|e| e.into_inner());
+            cost.pending_tokens = cost.pending_tokens.saturating_add(tokens);
+            *cost
+        };
+        self.emit(AgentEvent::Cost(updated));
+    }
+
     fn flush_deferred_fallback(&self) {
         if !self.has_explicit_usage.load(Ordering::SeqCst) {
-            let deferred = self.deferred_ctx_fallback_tokens.swap(0, Ordering::SeqCst);
+            let deferred = self.take_pending_tokens();
             if deferred > 0 {
                 self.apply_cost_delta(
                     0,
@@ -709,10 +720,9 @@ impl Conn {
                             };
                             if should_add {
                                 if self.ever_reported_explicit_usage.load(Ordering::SeqCst) {
-                                    // Hold back fallback until turn end so CR% stays settled while
-                                    // waiting for explicit usage (including cachedReadTokens).
-                                    self.deferred_ctx_fallback_tokens
-                                        .fetch_add(u, Ordering::SeqCst);
+                                    // Keeps CR% settled until explicit usage (including
+                                    // cachedReadTokens) arrives, while token limits still apply.
+                                    self.add_pending_tokens(u);
                                 } else {
                                     // Accumulate context step as input tokens while keeping usd = 0.0 when unreported.
                                     self.turn_ctx_fallback_tokens.fetch_add(u, Ordering::SeqCst);
@@ -1833,7 +1843,6 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         has_explicit_usage: AtomicBool::new(false),
         ever_reported_explicit_usage: AtomicBool::new(false),
         turn_ctx_fallback_tokens: AtomicU64::new(0),
-        deferred_ctx_fallback_tokens: AtomicU64::new(0),
         tx: tx.clone(),
     });
 
@@ -2251,7 +2260,6 @@ mod model_tests {
             has_explicit_usage: AtomicBool::new(false),
             ever_reported_explicit_usage: AtomicBool::new(false),
             turn_ctx_fallback_tokens: AtomicU64::new(0),
-            deferred_ctx_fallback_tokens: AtomicU64::new(0),
             tx,
         };
         (conn, rx, child)
@@ -3404,7 +3412,7 @@ mod rate_limit_tests {
     }
 
     #[test]
-    fn subsequent_turn_defers_context_fallback_until_turn_end() {
+    fn subsequent_turn_keeps_context_fallback_pending_until_turn_end() {
         let (conn, rx, mut child) = super::model_tests::test_conn();
 
         // Turn 1 settles with explicit usage including cache_read_tokens (500 uncached + 9,500 cached = 10,000, 95% CR%).
@@ -3418,10 +3426,8 @@ mod rate_limit_tests {
             .store(false, std::sync::atomic::Ordering::SeqCst);
         conn.turn_ctx_fallback_tokens
             .store(0, std::sync::atomic::Ordering::SeqCst);
-        conn.deferred_ctx_fallback_tokens
-            .store(0, std::sync::atomic::Ordering::SeqCst);
 
-        // Mid-turn context-only updates emit Context but do not emit Cost or dip CR%.
+        // Mid-turn context-only updates count against token limits but do not dip CR%.
         for used in [12_000_u64, 15_000] {
             conn.on_update(&json!({
                 "params": {
@@ -3437,7 +3443,14 @@ mod rate_limit_tests {
                 .count(),
             2
         );
-        assert!(mid_events.iter().all(|e| !matches!(e, AgentEvent::Cost(_))));
+        let pending: Vec<_> = mid_events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Cost(c) => Some((c.input_tokens, c.pending_tokens)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pending, [(10_000, 12_000), (10_000, 27_000)]);
         assert_eq!(conn.cost.lock().unwrap().cache_hit_percent(), Some(95));
 
         // Turn 2 ends with explicit usage (1,000 uncached + 25,000 cached = 26,000) -> deferred fallback discarded.
@@ -3453,6 +3466,7 @@ mod rate_limit_tests {
             .collect();
         assert_eq!(end_costs.len(), 1);
         assert_eq!(end_costs[0].input_tokens, 36_000);
+        assert_eq!(end_costs[0].pending_tokens, 0);
         assert_eq!(end_costs[0].cache_read_tokens, 34_500);
         assert_eq!(end_costs[0].output_tokens, 700);
 
@@ -3464,7 +3478,7 @@ mod rate_limit_tests {
                 "update": { "sessionUpdate": "usage_update", "used": 18_000, "size": 200_000 }
             }
         }));
-        assert!(rx.try_iter().all(|e| !matches!(e, AgentEvent::Cost(_))));
+        let _ = rx.try_iter().count();
         conn.record_prompt_usage(&json!({}));
         conn.flush_deferred_fallback();
         let fallback_costs: Vec<_> = rx
@@ -3476,6 +3490,7 @@ mod rate_limit_tests {
             .collect();
         assert_eq!(fallback_costs.len(), 1);
         assert_eq!(fallback_costs[0].input_tokens, 54_000);
+        assert_eq!(fallback_costs[0].pending_tokens, 0);
 
         let _ = child.kill();
         let _ = child.wait();

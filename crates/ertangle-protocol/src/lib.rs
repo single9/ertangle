@@ -154,6 +154,10 @@ pub struct ShellHistoryQuery {
 }
 
 /// client -> daemon.
+/// Capability in `Request::Hello` of clients that can read the events added in v1.14. Others are
+/// not sent them, see [`ertangle_core::Event::is_unknown_to_v1_13`].
+pub const CAP_EVENTS_V1_14: &str = "events-1.14";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {

@@ -378,7 +378,7 @@ impl HostWorker {
             HostConnectSpec::Proxy { .. } => None,
         };
         client.send(&Request::Hello {
-            caps: Vec::new(),
+            caps: vec![ertangle_protocol::CAP_EVENTS_V1_14.into()],
             client: "tui".into(),
             since: if seq > 0 { Some(seq) } else { None },
             token,

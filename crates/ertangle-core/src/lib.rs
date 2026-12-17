@@ -281,6 +281,14 @@ pub struct Cost {
     pub cache_write_tokens: u64,
     #[serde(default)]
     pub cache_read_tokens: u64,
+    /// Estimated input of the running turn that the agent has not broken down yet. It counts
+    /// against token limits only; the agent's own figures replace it when the turn ends.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pending_tokens: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Cost {
@@ -295,6 +303,7 @@ impl Cost {
         self.cache_read_tokens = self
             .cache_read_tokens
             .saturating_add(other.cache_read_tokens);
+        self.pending_tokens = self.pending_tokens.saturating_add(other.pending_tokens);
     }
 
     /// Returns `true` when either cache read or cache write tokens have been recorded.
@@ -323,14 +332,26 @@ impl Cost {
     ///
     /// When `cache_read_tokens == 0 && cache_write_tokens == 0`, this equals
     /// `input_tokens.saturating_add(output_tokens)`.
+    ///
+    /// `pending_tokens` are taken to be cached as well as the input so far.
     pub fn effective_tokens(&self) -> u64 {
         let cached = self
             .cache_read_tokens
             .saturating_add(self.cache_write_tokens);
         let uncached_input = self.input_tokens.saturating_sub(cached);
-        uncached_input
+        let input = uncached_input
             .saturating_add(self.cache_write_tokens)
-            .saturating_add(self.cache_read_tokens / 10)
+            .saturating_add(self.cache_read_tokens / 10);
+        let pending = if self.input_tokens == 0 {
+            self.pending_tokens
+        } else {
+            let weighted = u128::from(self.pending_tokens)
+                * u128::from(input.min(self.input_tokens))
+                / u128::from(self.input_tokens);
+            u64::try_from(weighted).unwrap_or(u64::MAX)
+        };
+        input
+            .saturating_add(pending)
             .saturating_add(self.output_tokens)
     }
 }
@@ -1534,6 +1555,17 @@ pub enum Event {
         registered: Vec<String>,
         hidden: Vec<String>,
     },
+}
+
+impl Event {
+    /// Whether v1.13.0 cannot read this event: it takes it for a broken connection, reconnects and
+    /// is sent the event again.
+    pub fn is_unknown_to_v1_13(&self) -> bool {
+        matches!(
+            self,
+            Event::SessionTokenLimit { .. } | Event::ProjectLists { .. }
+        )
+    }
 }
 
 /// A worker this daemon spawned on another host, as shown to clients.
@@ -3746,6 +3778,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn pending_tokens_count_at_the_cache_rate_so_far() {
+        let mut cost = Cost {
+            input_tokens: 1_000,
+            cache_read_tokens: 1_000,
+            pending_tokens: 5_000,
+            ..Cost::default()
+        };
+        assert_eq!(cost.effective_tokens(), 100 + 500);
+        assert_eq!(cost.cache_hit_percent(), Some(100));
+        cost.cache_read_tokens = 0;
+        assert_eq!(cost.effective_tokens(), 6_000);
+        cost.input_tokens = 0;
+        assert_eq!(cost.effective_tokens(), 5_000);
+        // Figures of earlier versions have no such field.
+        let old: Cost =
+            serde_json::from_str(r#"{"usd":0.0,"input_tokens":1,"output_tokens":2}"#).unwrap();
+        assert_eq!(old.pending_tokens, 0);
+    }
+
+    #[test]
     fn cost_effective_tokens_weights_cache_reads_and_avoids_overflow() {
         // Zero cache: equals input + output.
         assert_eq!(
@@ -5674,6 +5726,7 @@ mod attachment_tests {
             output_tokens: 100,
             cache_write_tokens: 300,
             cache_read_tokens: 600,
+            pending_tokens: 0,
         };
         let mut s2 = crate::tests::sample_session("s2");
         s2.cost = Cost {
@@ -5682,6 +5735,7 @@ mod attachment_tests {
             output_tokens: 50,
             cache_write_tokens: 100,
             cache_read_tokens: 250,
+            pending_tokens: 0,
         };
         st.apply(&Record {
             seq: 1,

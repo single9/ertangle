@@ -242,7 +242,7 @@ impl Shared {
             Ok(policy) => (policy, None),
             Err(e) => (PolicyEngine::empty(), Some(e)),
         };
-        let (session, granted) = {
+        let (session, mut granted) = {
             let inner = lock(&self.inner);
             let granted: HashSet<String> = inner.grants.get(sid).cloned().unwrap_or_default();
             (inner.state.sessions.get(sid).cloned(), granted)
@@ -259,6 +259,8 @@ impl Shared {
         let mut permission = session.as_ref().map(|s| s.permission).unwrap_or_default();
         if unreadable.is_some() {
             policy.allow.clear();
+            // The rules may forbid what was approved earlier.
+            granted.clear();
             permission = PermissionPolicy::Ask;
         }
         SessionRules {

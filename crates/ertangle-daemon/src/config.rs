@@ -2595,7 +2595,19 @@ impl Config {
             effort_too_high = base_effort;
             model_not_allowed = base_model;
         }
-        if let (Some(m), Some(rc)) = (model, self.roles.get(role.id())) {
+        let role_cfg = self.roles.get(role.id());
+        let limits_models = role_cfg.is_some_and(|rc| {
+            !rc.allowed_models.is_empty() || rc.blocked_models.iter().any(|b| !b.is_empty())
+        });
+        if model.is_none() && limits_models {
+            // The agent would pick a model of its own, possibly one that is not allowed.
+            reasons.push(tr!(
+                "沒有指定 model，無法確認是否符合 {role} 的模型限制",
+                role = role.id()
+            ));
+            model_not_allowed = true;
+        }
+        if let (Some(m), Some(rc)) = (model, role_cfg) {
             if !rc.allowed_models.is_empty()
                 && !rc.allowed_models.iter().any(|a| m.contains(a.as_str()))
             {
@@ -4628,7 +4640,30 @@ blocked_models = ["opus", "sonnet-expensive"]
                 ..
             }
         ));
+        // The agent's own default may be a model that is not allowed.
+        for lists in [
+            "allowed_models = [\"haiku\"]",
+            "blocked_models = [\"opus\"]",
+        ] {
+            let cfg = Config::parse(&format!("[roles.worker]\n{lists}\n")).unwrap();
+            assert!(matches!(
+                cfg.check_spawn(&Role::Worker, None, None),
+                SpawnCheck::Exceeds {
+                    model_not_allowed: true,
+                    ..
+                }
+            ));
+        }
+        let unlimited = Config::parse("[roles.worker]\nblocked_models = [\"\"]\n").unwrap();
+        assert_eq!(
+            unlimited.check_spawn(&Role::Worker, None, None),
+            SpawnCheck::Fine
+        );
         // Coordinator is unaffected by `[roles.worker]` guardrails.
+        assert_eq!(
+            global.check_spawn(&Role::Coordinator, None, None),
+            SpawnCheck::Fine
+        );
         assert_eq!(
             global.check_spawn(&Role::Coordinator, Some("claude-opus-5-5"), None),
             SpawnCheck::Fine

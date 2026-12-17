@@ -109,6 +109,10 @@ const VAR_CLOSE: char = '\u{E001}';
 /// Expansion names for values that are not a plain variable.
 const UNKNOWN: &str = "?";
 const TEMP_DIR: &str = "mktemp";
+/// Unquoted `{`, `,` and `}`, until the word is complete and its alternatives are known.
+const BRACE_OPEN: char = '\u{E002}';
+const BRACE_COMMA: char = '\u{E003}';
+const BRACE_CLOSE: char = '\u{E004}';
 
 /// Nesting limit for substitutions and `sh -c`.
 const MAX_DEPTH: usize = 5;
@@ -116,6 +120,8 @@ const MAX_DEPTH: usize = 5;
 const MAX_OPEN: usize = 60;
 /// How often the characters of a line may be read again before giving up.
 const MAX_PASSES: usize = 200;
+/// How many characters the alternatives of one word such as `{a,b}{c,d}` may take.
+const MAX_ALTERNATIVES: usize = 1 << 18;
 
 #[derive(Debug, Default)]
 struct Simple {
@@ -124,6 +130,8 @@ struct Simple {
     reads: Vec<String>,
     /// Files written by `>`.
     writes: Vec<String>,
+    /// Texts passed by `<<<`.
+    texts: Vec<String>,
     scope: Option<Scope>,
     /// The line goes on with something too convoluted to read.
     unreadable: bool,
@@ -157,6 +165,7 @@ struct Parser {
 enum Redirect {
     Read,
     Write,
+    Text,
 }
 
 impl Parser {
@@ -217,9 +226,16 @@ impl Parser {
         }
         let word = std::mem::take(&mut self.word);
         match self.redirect.take() {
-            Some(Redirect::Read) => self.current.reads.push(word),
-            Some(Redirect::Write) => self.current.writes.push(word),
-            None => self.current.words.push(word),
+            Some(Redirect::Read) => self.current.reads.push(without_marks(&word)),
+            Some(Redirect::Write) => self.current.writes.push(without_marks(&word)),
+            Some(Redirect::Text) => self.current.texts.push(without_marks(&word)),
+            None => match alternatives(&word) {
+                Some(mut words) => self.current.words.append(&mut words),
+                None => {
+                    self.unreadable = true;
+                    self.current.words.push(without_marks(&word));
+                }
+            },
         }
     }
 
@@ -640,6 +656,7 @@ impl Parser {
         }
         if c == '<' && self.eat('<') {
             if self.eat('<') {
+                self.redirect = Some(Redirect::Text);
                 return;
             }
             let heredoc = self.heredoc_name();
@@ -700,6 +717,27 @@ impl Parser {
         self.in_subshell(inner.finish());
     }
 
+    /// Reads `~` or `~name` where a path starts, the `~` consumed.
+    fn tilde(&mut self) {
+        let rest = self.chars.get(self.pos..).unwrap_or_default();
+        let name: String = rest
+            .iter()
+            .take_while(|c| c.is_alphanumeric() || "_.+-".contains(**c))
+            .collect();
+        let len = name.chars().count();
+        let ends = rest
+            .get(len)
+            .is_none_or(|c| c.is_whitespace() || "/;|&()<>:,}".contains(*c));
+        if !ends {
+            self.push('~');
+        } else if name.is_empty() {
+            self.push_var("HOME");
+        } else {
+            self.pos += len;
+            self.push_var(&format!("~{name}"));
+        }
+    }
+
     /// Reads a bash pattern such as `!(.git)` as a wildcard, its opening parenthesis consumed.
     fn extended_glob(&mut self) {
         let names = self.parenthesized();
@@ -758,18 +796,94 @@ impl Parser {
                     self.scope(Scope::Close);
                 }
                 '<' | '>' => self.redirection(c, &mut heredocs),
-                '~' if (!self.in_word || self.word.ends_with(['=', ':']))
-                    && self
-                        .peek()
-                        .is_none_or(|n| n == '/' || n.is_whitespace() || ";|&()".contains(n)) =>
+                '~' if !self.in_word
+                    || self.word.ends_with(['=', ':', BRACE_OPEN, BRACE_COMMA]) =>
                 {
-                    self.push_var("HOME");
+                    self.tilde();
                 }
+                '{' => self.push(BRACE_OPEN),
+                ',' => self.push(BRACE_COMMA),
+                '}' => self.push(BRACE_CLOSE),
                 _ => self.push(c),
             }
         }
         self.finish()
     }
+}
+
+/// The word with marked braces written as they were.
+fn without_marks(word: &str) -> String {
+    word.chars()
+        .map(|c| match c {
+            BRACE_OPEN => '{',
+            BRACE_COMMA => ',',
+            BRACE_CLOSE => '}',
+            c => c,
+        })
+        .collect()
+}
+
+/// The words that bash makes of one like `{a,b}/c`; `None` when there are too many.
+fn alternatives(word: &str) -> Option<Vec<String>> {
+    let mut todo = vec![word.to_string()];
+    let mut words = Vec::new();
+    let mut left = MAX_ALTERNATIVES;
+    let mut expanded = false;
+    while let Some(word) = todo.pop() {
+        let Some((before, choices, after)) = brace_choices(&word) else {
+            let plain = without_marks(&word);
+            if !(expanded && plain.is_empty()) {
+                words.push(plain);
+            }
+            continue;
+        };
+        expanded = true;
+        for choice in choices.iter().rev() {
+            let len = before.len() + choice.len() + after.len();
+            left = left.checked_sub(len + 1)?;
+            todo.push(format!("{before}{choice}{after}"));
+        }
+    }
+    Some(words)
+}
+
+/// Splits a word at its first outermost `{a,b}`.
+fn brace_choices(word: &str) -> Option<(&str, Vec<&str>, &str)> {
+    // Where each open brace and the commas directly in it are.
+    let mut open: Vec<Vec<usize>> = Vec::new();
+    let mut found: Option<(Vec<usize>, usize)> = None;
+    for (at, c) in word.char_indices() {
+        match c {
+            BRACE_OPEN => open.push(vec![at]),
+            BRACE_COMMA => {
+                if let Some(marks) = open.last_mut() {
+                    marks.push(at);
+                }
+            }
+            BRACE_CLOSE => {
+                let marks = open.pop().filter(|marks| marks.len() > 1);
+                if let Some(marks) = marks {
+                    if found
+                        .as_ref()
+                        .is_none_or(|(f, _)| marks.first() < f.first())
+                    {
+                        found = Some((marks, at));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let (marks, close) = found?;
+    let mark = BRACE_OPEN.len_utf8();
+    let ends = marks.iter().skip(1).chain([&close]);
+    let choices = marks
+        .iter()
+        .zip(ends)
+        .filter_map(|(start, end)| word.get(start + mark..*end))
+        .collect();
+    let before = word.get(..*marks.first()?)?;
+    Some((before, choices, word.get(close + mark..)?))
 }
 
 // ---------------------------------------------------------------------------
@@ -805,6 +919,9 @@ impl<'a> Analysis<'a> {
     }
 
     fn line(&mut self, line: &str, depth: usize) -> Vec<Risk> {
+        if depth > MAX_DEPTH {
+            return vec![unclear()];
+        }
         let mut risks: Vec<Risk> = Vec::new();
         let mut outer: Vec<Shell> = Vec::new();
         for command in Parser::new(line, depth).run() {
@@ -819,6 +936,11 @@ impl<'a> Analysis<'a> {
                 None => {}
             }
             let mut found = self.words(&command.words, depth, false);
+            if command.words.iter().any(|w| is_shell(base_name(w))) {
+                for text in &command.texts {
+                    found.extend(self.script(&readable(text), depth + 1));
+                }
+            }
             let files = command.reads.iter().chain(&command.writes);
             found.extend(files.filter_map(|r| self.key_in(r)));
             found.extend(command.writes.iter().filter_map(|r| self.disk(r)));
@@ -855,13 +977,29 @@ impl<'a> Analysis<'a> {
                 (None, "PWD") => self.shell.cwd.clone(),
                 (None, "TMPDIR") => Some("/tmp".to_string()),
                 (None, TEMP_DIR) => Some("/tmp/mktemp".to_string()),
-                _ => None,
+                (None, name) => name.strip_prefix('~').and_then(|who| self.home_of(who)),
             };
             out.push_str(&value?);
             rest = tail;
         }
         out.push_str(rest);
         Some(out)
+    }
+
+    /// What `~who` stands for, taking other home directories to be next to the user's own.
+    fn home_of(&self, who: &str) -> Option<String> {
+        let home = normalize(&self.ctx.home);
+        match who {
+            "+" => self.shell.cwd.clone(),
+            "root" => Some("/root".to_string()),
+            _ if who.starts_with(['+', '-']) || who.chars().all(|c| c.is_ascii_digit()) => None,
+            _ if who == base_name(&home) => Some(home),
+            _ => {
+                let homes = home.rsplit_once('/').map_or("", |(dir, _)| dir);
+                let homes = if homes.is_empty() { "/home" } else { homes };
+                Some(format!("{homes}/{who}"))
+            }
+        }
     }
 
     /// Judges one command, looking through `sudo`, `env`, `sh -c` and the like.
@@ -872,6 +1010,10 @@ impl<'a> Analysis<'a> {
         }
         let mut rest = words;
         while let Some((first, tail)) = rest.split_first() {
+            if first == "time" {
+                rest = wrapped(first, tail).command;
+                continue;
+            }
             if is_keyword(first) {
                 rest = tail;
                 continue;
@@ -914,10 +1056,7 @@ impl<'a> Analysis<'a> {
                 }
                 return Vec::new();
             }
-            "sudo" | "doas" | "env" | "nohup" | "command" | "exec" | "builtin" | "nice"
-            | "ionice" | "timeout" | "stdbuf" | "setsid" => {
-                return self.words(wrapped(program, args), depth + 1, true);
-            }
+            _ if is_wrapper(program) => return self.wrapper(wrapped(program, args), depth),
             // The values are not followed.
             "for" | "select" | "read" => {
                 let names = args.iter().filter(|w| !w.starts_with('-'));
@@ -929,7 +1068,7 @@ impl<'a> Analysis<'a> {
                 return self.ssh_keys(program, args);
             }
             "xargs" => {
-                let mut inner = wrapped(program, args).to_vec();
+                let mut inner = wrapped(program, args).command.to_vec();
                 // With `-I{}` the names go where the marker is.
                 if let Some(marker) = xargs_marker(args) {
                     for word in &mut inner {
@@ -956,7 +1095,7 @@ impl<'a> Analysis<'a> {
                 }
             }
             "rm" => self.remove(args),
-            "find" => self.find(args),
+            "find" => self.find(args, depth),
             "git" => self.git(args),
             "dd" => args
                 .iter()
@@ -978,6 +1117,20 @@ impl<'a> Analysis<'a> {
             _ => Vec::new(),
         };
         risks.extend(self.ssh_keys(program, args));
+        risks
+    }
+
+    /// Judges the command that a wrapper runs, in the directory it runs it in.
+    fn wrapper(&mut self, wrapped: Wrapped, depth: usize) -> Vec<Risk> {
+        if wrapped.splits_text {
+            return vec![unclear()];
+        }
+        let cwd = self.shell.cwd.clone();
+        if let Some(dir) = wrapped.dir {
+            self.shell.cwd = self.expand(dir).and_then(|d| absolute(&d, cwd.as_deref()));
+        }
+        let risks = self.words(wrapped.command, depth + 1, true);
+        self.shell.cwd = cwd;
         risks
     }
 
@@ -1016,18 +1169,33 @@ impl<'a> Analysis<'a> {
             .collect()
     }
 
-    fn find(&self, args: &[String]) -> Vec<Risk> {
-        let deletes = args.iter().any(|w| w == "-delete")
-            || args.windows(2).any(|pair| match pair {
-                [flag, program] => {
-                    matches!(flag.as_str(), "-exec" | "-execdir" | "-ok")
-                        && base_name(program) == "rm"
-                }
-                _ => false,
-            });
-        if !deletes {
-            return Vec::new();
+    fn find(&mut self, args: &[String], depth: usize) -> Vec<Risk> {
+        let mut deletes = args.iter().any(|w| w == "-delete");
+        let mut risks = Vec::new();
+        for (at, flag) in args.iter().enumerate() {
+            if !matches!(flag.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir") {
+                continue;
+            }
+            let command: Vec<String> = args
+                .iter()
+                .skip(at + 1)
+                .take_while(|w| *w != ";")
+                .cloned()
+                .collect();
+            if runs_rm(&command) {
+                deletes = true;
+            } else {
+                risks.extend(self.words(&command, depth + 1, true));
+            }
         }
+        if deletes {
+            risks.extend(self.found_files(args));
+        }
+        risks
+    }
+
+    /// Deleting what a `find` finds.
+    fn found_files(&self, args: &[String]) -> Vec<Risk> {
         let selects = selects_files(args);
         let mut dirs: Vec<&String> = args
             .iter()
@@ -1258,39 +1426,157 @@ fn assignment(word: &str) -> Option<(&str, &str)> {
     valid.then_some((name, value))
 }
 
-/// The command that a wrapper such as `sudo -u x` or `timeout 5` runs.
-fn wrapped<'w>(wrapper: &str, args: &'w [String]) -> &'w [String] {
-    let takes_value = |option: &str| match wrapper {
-        "sudo" | "doas" => matches!(
-            option,
-            "-u" | "-g" | "-h" | "-p" | "-C" | "-D" | "-R" | "-T"
+fn is_wrapper(program: &str) -> bool {
+    matches!(
+        program,
+        "sudo"
+            | "doas"
+            | "env"
+            | "nohup"
+            | "command"
+            | "exec"
+            | "builtin"
+            | "nice"
+            | "ionice"
+            | "timeout"
+            | "stdbuf"
+            | "setsid"
+            | "time"
+    )
+}
+
+/// What a wrapper such as `sudo -u x` or `timeout 5` runs.
+struct Wrapped<'w> {
+    command: &'w [String],
+    /// The directory it changes to first.
+    dir: Option<&'w str>,
+    /// The command is inside an option, as in `env -S 'rm x'`.
+    splits_text: bool,
+}
+
+/// Options of a wrapper that take a value: the short ones, and the long ones that may have it in
+/// the next word.
+fn value_options(wrapper: &str) -> (&'static str, &'static [&'static str]) {
+    match wrapper {
+        "sudo" => (
+            "ughpCDRTrtU",
+            &[
+                "--user",
+                "--group",
+                "--host",
+                "--prompt",
+                "--close-from",
+                "--chdir",
+                "--chroot",
+                "--command-timeout",
+                "--role",
+                "--type",
+                "--other-user",
+            ],
         ),
-        "env" => matches!(option, "-u" | "-C"),
-        "nice" => option == "-n",
-        "ionice" => matches!(option, "-c" | "-n"),
-        "timeout" => matches!(option, "-s" | "-k"),
-        "stdbuf" => matches!(option, "-i" | "-o" | "-e"),
-        "xargs" => matches!(
-            option,
-            "-n" | "-P" | "-I" | "-L" | "-d" | "-a" | "-s" | "-E"
+        "doas" => ("uC", &[]),
+        "env" => ("uCSa", &["--unset", "--chdir", "--split-string", "--argv0"]),
+        "exec" => ("a", &[]),
+        "nice" => ("n", &["--adjustment"]),
+        "ionice" => ("cnpPu", &["--class", "--classdata"]),
+        "timeout" => ("sk", &["--signal", "--kill-after"]),
+        "time" => ("fo", &["--format", "--output"]),
+        "stdbuf" => ("ioe", &["--input", "--output", "--error"]),
+        "xargs" => (
+            "nPILdasE",
+            &[
+                "--max-args",
+                "--max-procs",
+                "--delimiter",
+                "--arg-file",
+                "--max-chars",
+                "--process-slot-var",
+            ],
         ),
-        _ => false,
-    };
+        _ => ("", &[]),
+    }
+}
+
+/// Reads the options of a wrapper up to the command it runs.
+fn wrapped<'w>(wrapper: &str, args: &'w [String]) -> Wrapped<'w> {
+    let (short, long) = value_options(wrapper);
+    let mut dir = None;
+    let mut splits_text = false;
     let mut rest = args;
     while let Some((first, tail)) = rest.split_first() {
         if !first.starts_with('-') {
             break;
         }
-        rest = if takes_value(first) {
-            tail.split_first().map_or(tail, |(_, t)| t)
+        rest = tail;
+        if first == "--" {
+            break;
+        }
+        // The option that takes a value, and the value if it is in the same word.
+        let option = if first.starts_with("--") {
+            let (name, value) = match first.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (first.as_str(), None),
+            };
+            // Long options may be shortened.
+            long.iter()
+                .find(|l| l.starts_with(name))
+                .map(|l| (*l, value))
         } else {
-            tail
+            first
+                .char_indices()
+                .find(|(_, c)| short.contains(*c))
+                .and_then(|(at, c)| {
+                    Some((
+                        first.get(at..at + c.len_utf8())?,
+                        first.get(at + c.len_utf8()..)?,
+                    ))
+                })
+                .map(|(name, value)| (name, Some(value).filter(|v| !v.is_empty())))
         };
+        let Some((name, attached)) = option else {
+            continue;
+        };
+        let value = attached.or_else(|| {
+            let (value, tail) = rest.split_first()?;
+            rest = tail;
+            Some(value.as_str())
+        });
+        match (wrapper, name) {
+            ("sudo", "D" | "--chdir") | ("env", "C" | "--chdir") => dir = value,
+            ("env", "S" | "--split-string") => splits_text = true,
+            _ => {}
+        }
     }
-    match (wrapper, rest.split_first()) {
+    let command = match (wrapper, rest.split_first()) {
         ("timeout", Some((_duration, tail))) => tail,
         _ => rest,
+    };
+    Wrapped {
+        command,
+        dir,
+        splits_text,
     }
+}
+
+/// Whether a command is `rm`, also behind `sudo` and the like or in the script of a shell.
+fn runs_rm(command: &[String]) -> bool {
+    let mut rest = command;
+    while let Some((first, tail)) = rest.split_first() {
+        let program = base_name(first);
+        if is_wrapper(program) {
+            rest = wrapped(program, tail).command;
+        } else if assignment(first).is_some() {
+            rest = tail;
+        } else {
+            let mentions_rm = |script: &String| {
+                script
+                    .split(|c: char| !c.is_alphanumeric() && !"_-.".contains(c))
+                    .any(|w| w == "rm")
+            };
+            return program == "rm" || (is_shell(program) && tail.iter().any(mentions_rm));
+        }
+    }
+    false
 }
 
 /// A word with its expansions written as `$name`.
@@ -1609,6 +1895,113 @@ mod tests {
             ("find ~/old -exec rm {} +", "delete:/home/u/old"),
         ] {
             assert_eq!(keys(line), [key], "{line}");
+        }
+    }
+
+    #[test]
+    fn options_of_wrappers_do_not_hide_the_command() {
+        for wrapper in [
+            "sudo --user root",
+            "sudo --user=root",
+            "sudo --us root",
+            "sudo -nu root",
+            "sudo -uroot",
+            "sudo -u root --",
+            "sudo -D /tmp",
+            "timeout --signal KILL 5",
+            "timeout -k 3 --foreground 5",
+            "time -p",
+            "time",
+            "/usr/bin/time -f %e",
+            "env --unset A B=1",
+            "nice --adjustment 5",
+            "exec -a name",
+        ] {
+            let line = format!("{wrapper} rm -fr /etc");
+            assert_eq!(keys(&line), ["destroy:/etc"], "{line}");
+        }
+        // Relative names are below the directory the wrapper changes to, only for its command.
+        for line in ["sudo -D /etc rm -fr x", "env --chdir=/etc rm -fr x"] {
+            assert_eq!(keys(line), ["destroy:/etc/x"], "{line}");
+            assert_eq!(keys(&format!("{line}; rm -fr y")), ["destroy:/etc/x"]);
+        }
+        assert_eq!(keys("env -S 'rm -fr /etc'"), ["unclear:"]);
+        assert_eq!(keys("sudo --user root rm -fr target"), Vec::<String>::new());
+        assert_eq!(keys("time -p make"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn braces_are_expanded() {
+        for line in [
+            "rm -fr {/etc,/work/app/target}",
+            "rm -fr target{,/../../../../../../etc}",
+            "rm -fr {a,{b,/etc}}",
+            "{rm,-fr,/etc}",
+            "rm {-f,-r} /etc",
+        ] {
+            assert_eq!(keys(line), ["destroy:/etc"], "{line}");
+        }
+        assert_eq!(keys("rm -fr {~/a,b}"), ["delete:/home/u/a"]);
+        for line in [
+            "rm -fr {target,dist}/{a,b}",
+            "rm -fr target/{a..c}",
+            "{ ls; }",
+            "awk '{print $1, $2}' f",
+            "echo \"{/etc,/usr}\"",
+            "echo {} a,b }, {x}",
+        ] {
+            assert_eq!(keys(line), Vec::<String>::new(), "{line}");
+        }
+        let many = format!("rm -fr {}", "{a,b}".repeat(60));
+        assert!(keys(&many).contains(&"unclear:".to_string()));
+    }
+
+    #[test]
+    fn other_home_directories_are_known() {
+        for (line, key) in [
+            ("rm -fr ~bob", "delete:/home/bob"),
+            ("rm -fr ~bob/x", "delete:/home/bob/x"),
+            ("rm -fr ~u", "destroy:/home/u"),
+            ("rm -fr ~root", "destroy:/root"),
+            ("cat ~bob/.ssh/id_rsa", "ssh-key:/home/bob/.ssh/id_rsa"),
+        ] {
+            assert_eq!(keys(line), [key], "{line}");
+        }
+        let risks = command_risks("rm -fr ~-", &ctx());
+        assert!(matches!(risks.as_slice(), [r] if !r.exact), "{risks:?}");
+        assert_eq!(keys("rm -fr ~+/target a~ '~bob'"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_text_for_a_shell_is_a_script() {
+        for line in [
+            "bash <<< 'rm -fr /etc'",
+            "sudo bash -s <<<\"rm -fr /etc\"",
+            "<<< 'rm -fr /etc' sh",
+        ] {
+            assert_eq!(keys(line), ["destroy:/etc"], "{line}");
+        }
+        assert_eq!(keys("cat <<< 'rm -fr /etc'"), Vec::<String>::new());
+        assert_eq!(keys("bash <<< 'rm -fr target'"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn find_runs_commands_of_any_kind() {
+        for line in [
+            "find / -okdir rm {} \\;",
+            "find / -exec sudo -u root rm {} +",
+            "find / -exec env A=1 /bin/rm -f {} \\;",
+            "find / -exec sh -c 'rm \"$1\"' _ {} \\;",
+            "find . -exec ls {} \\; -exec sh -c 'mkfs /dev/sda' \\;",
+        ] {
+            let risks = command_risks(line, &ctx());
+            assert!(risks.iter().any(Risk::is_forbidden), "{line}: {risks:?}");
+        }
+        for line in [
+            "find . -name '*.o' -exec sudo rm {} +",
+            "find / -name '*.o' -exec grep -l rm {} +",
+        ] {
+            assert_eq!(keys(line), Vec::<String>::new(), "{line}");
         }
     }
 
@@ -1983,6 +2376,7 @@ mod tests {
             ("\"$(", 10_000),
             ("$(case $(", 300),
             ("!(", 10_000),
+            ("{a,b}", 10_000),
         ] {
             let risks = command_risks(&format!("x={}", part.repeat(times)), &ctx());
             assert!(risks.iter().any(|r| !r.exact), "{part} {times}: {risks:?}");

@@ -21,7 +21,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             since,
             token,
             epoch,
-            ..
+            caps,
         } => {
             if shared.auth_token().is_some() {
                 let auth = reply
@@ -40,6 +40,7 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
             if client == "auth" || client == crate::xhost::RELAY_CLIENT {
                 return;
             }
+            reply.set_caps(&caps);
             let _ = reply.send(Frame::Ready {
                 pid: std::process::id(),
                 version: VERSION.to_string(),

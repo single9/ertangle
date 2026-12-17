@@ -1916,6 +1916,11 @@ msgstr "The name \"{host}\" is already in use"
 msgid "無效的設定值：{key} = {value}"
 msgstr "Invalid config value: {key} = {value}"
 
+#. The agent would pick a model of its own, possibly one that is not allowed.
+#: crates/ertangle-daemon/src/config.rs
+msgid "沒有指定 model，無法確認是否符合 {role} 的模型限制"
+msgstr "no model was given, so it cannot be checked against the model limits of {role}"
+
 #: crates/ertangle-daemon/src/config.rs
 msgid "model {m} 不在 {role} 的允許清單 ({list})"
 msgstr "model {m} is not in {role}'s allowlist ({list})"

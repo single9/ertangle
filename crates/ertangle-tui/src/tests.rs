@@ -14778,6 +14778,7 @@ fn transcript_title_displays_cache_hit_badge_and_warns_when_low() {
         output_tokens: 50,
         cache_read_tokens: 0,
         cache_write_tokens: 0,
+        pending_tokens: 0,
     };
     let s = app.state.sessions.get("ses_test").expect("session");
     let no_cache: String = draw::transcript_title(&app, Some(s), None, 100, 200)
@@ -14794,6 +14795,7 @@ fn transcript_title_displays_cache_hit_badge_and_warns_when_low() {
         output_tokens: 500,
         cache_read_tokens: 95_000,
         cache_write_tokens: 5_000,
+        pending_tokens: 0,
     };
     let s = app.state.sessions.get("ses_test").expect("session");
     let high_line = draw::transcript_title(&app, Some(s), None, 100, 200);
@@ -14811,6 +14813,7 @@ fn transcript_title_displays_cache_hit_badge_and_warns_when_low() {
         output_tokens: 500,
         cache_read_tokens: 18_000,
         cache_write_tokens: 0,
+        pending_tokens: 0,
     };
     let s = app.state.sessions.get("ses_test").expect("session");
     let low_line = draw::transcript_title(&app, Some(s), None, 100, 200);
@@ -14835,6 +14838,7 @@ fn quota_total_cost_line_avoids_dilution_and_warns_when_low() {
         output_tokens: 1_000,
         cache_read_tokens: 90_000,
         cache_write_tokens: 0,
+        pending_tokens: 0,
     };
     let mut non_reporting = app.state.sessions.get("ses_test").expect("session").clone();
     non_reporting.id = "ses_no_cache".into();
@@ -14844,6 +14848,7 @@ fn quota_total_cost_line_avoids_dilution_and_warns_when_low() {
         output_tokens: 2_000,
         cache_read_tokens: 0,
         cache_write_tokens: 0,
+        pending_tokens: 0,
     };
     app.state
         .sessions
@@ -14869,6 +14874,7 @@ fn quota_total_cost_line_avoids_dilution_and_warns_when_low() {
         output_tokens: 1_000,
         cache_read_tokens: 40_000,
         cache_write_tokens: 0,
+        pending_tokens: 0,
     };
     let warn_line = quota::total_cost_line(&app);
     let warn_span = warn_line
