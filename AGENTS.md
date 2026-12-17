@@ -107,7 +107,7 @@ User-facing docs (`README*`, `docs/CLI*`, `docs/TUI-GUIDE*`, `docs/CONFIG*`) **M
 
 ## Release Checklist (發行前檢查)
 
-Before tagging a release, agents **MUST** walk through the checklist in [docs/MAINTAINING.md](docs/MAINTAINING.md#發行前檢查):
+Before tagging a release, agents **MUST** walk through the checklist in [docs/MAINTAINING.md](docs/MAINTAINING.md#release-checklist):
 
 1. Code review everything since the previous tag (`git diff <previous tag>...HEAD`) against the tickets and the coding standards, with a code-review skill if available. Report the findings and let the user decide what to fix first; do not tag while a finding that wrongly approves operations, loses data or disables user settings is open.
 2. Check `README.md` and `README.zh-TW.md` against every entry of this version in `CHANGELOG.md`: new features are described, removed features and commands are gone.
