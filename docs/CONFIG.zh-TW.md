@@ -24,41 +24,41 @@ hidden_projects = []              # 僅限全域設定：從 TUI 專案選擇器
 # muted = "dark_gray"
 
 [power]
-# 僅限全域設定 (專案層級設定檔無法啟用)；亦可在 TUI :settings 中切換
+# 僅限全域設定 (專案層級設定檔無法啟用)，亦可在 TUI :settings 中切換
 keep_awake = false                # Daemon 執行期間保持系統喚醒 (macOS 使用 caffeinate，Linux 使用 systemd-inhibit)
 
 [sandbox]
-# 僅限全域設定 (專案層級設定檔無法覆寫或弱化)；亦可在 TUI :settings 中切換
+# 僅限全域設定 (專案層級設定檔無法覆寫或弱化)，亦可在 TUI :settings 中切換
 mode = "off"                      # 外層 OS 沙箱："off" | "workspace_write" | "read_only" (Linux bwrap / macOS sandbox-exec)
 allow_network = true              # 沙箱內是否允許網路存取 (預設 true)
 extra_rw_paths = []               # 額外掛載為可讀寫的本機目錄路徑
 
 [web]
-# Web 版設定 (僅限全域設定；亦可在 TUI :settings 中切換)
+# Web 版設定 (僅限全域設定，亦可在 TUI :settings 中切換)
 enabled = true                    # 啟用 Web 版
 port = 7421                       # 自訂連接埠：預設 7421 (或直接寫在 addr 中，例如 "127.0.0.1:8080")
 addr = "tailscale"                # 監聽位址："tailscale" (自動偵測 IP) | "127.0.0.1" | "0.0.0.0"
 accept_master_token = true        # false：Web 版只接受已配對的裝置
 
 [listen]
-# 遠端 TCP 監聽 (僅限全域設定；亦可在 TUI :settings 的「Web & 系統」分頁設定，重啟 daemon 後生效)
+# 遠端 TCP 監聽 (僅限全域設定，亦可在 TUI :settings 的「Web & 系統」分頁設定，重啟 daemon 後生效)
 # `ertangle daemon --listen / --token-file / --insecure-listen-public` 旗標優先於此區段
 addr = "tailscale"                # "tailscale[:port]" (預設連接埠 7420) | "127.0.0.1:7420" | "0.0.0.0:7420"
 # enabled = false                 # 設為 false 可保留 addr 但停用監聽
-# token_file = "~/.config/ertangle/remote.token"  # 權限需為 0600 或 0400；未設定則使用預設 remote.token
+# token_file = "~/.config/ertangle/remote.token"  # 權限需為 0600 或 0400，未設定則使用預設 remote.token
 # allow_public = false            # 綁定非 loopback、非 Tailscale 位址時必須為 true (僅限專用私有網路)
 
 [hosts.workstation]
-# 已配對的主機 (僅限全域設定；由 `ertangle hosts pair` 寫入，通常不需手動編輯)
+# 已配對的主機 (僅限全域設定，由 `ertangle hosts pair` 寫入，通常不需手動編輯)
 public_key = "..."                # 對方已釘選的公鑰，也就是這台主機的身分
 token_file = "~/.config/ertangle/tokens/workstation.token"
-addr = "100.64.0.5:7420"          # 選填；省略表示只能透過它主動與本機維持的連線到達
+addr = "100.64.0.5:7420"          # 選填，省略表示只能透過它主動與本機維持的連線到達
 enabled = true                    # false 會保留紀錄，但切斷連線並拒絕它
 paired_at = 1767225600
 
 [limits]
 session_usd = 5.0                 # 單一 Session 的最大 USD 預算
-session_tokens = 30000000         # 不回報 USD 的 Agent 的快取加權有效 token 上限 (uncached + cache_write + cache_read/10 + output)；0 表示停用
+session_tokens = 30000000         # 不回報 USD 的 Agent 的快取加權有效 token 上限 (uncached + cache_write + cache_read/10 + output)，0 表示停用
 tree_usd = 15.0                   # 父子 Session 樹狀結構的最大 USD 預算
 warn_percent = 80                 # 警告門檻百分比
 max_children = 5                  # 每個父 Session 的最大並行子 Session 數量
@@ -72,9 +72,9 @@ fallback = ["codex", "claude:sonnet"]
 [auto_compact]
 enabled = true                    # Session 閒置且上下文用量達門檻時自動送出 /compact
 threshold_percent = 80            # 觸發門檻百分比 (限制在 10..=95)
-max_tokens = 0                    # 選用的絕對 token 上限 (預設 0 = 停用，僅依百分比；非零值最低限制為 20000)
+max_tokens = 0                    # 選用的絕對 token 上限 (預設 0 = 停用，僅依百分比，非零值最低限制為 20000)
 mid_turn = true                   # 執行中 Session 超過門檻時先要求檢查點，閒置後自動壓縮並恢復
-idle_minutes = 0                  # 選用的暖快取閒置自動壓縮延遲分鐘數 (0 = 停用；非零值最低限制為 5，建議設 45-50，也可在 TUI :settings 調整)
+idle_minutes = 0                  # 選用的暖快取閒置自動壓縮延遲分鐘數 (0 = 停用，非零值最低限制為 5，建議設 45-50，也可在 TUI :settings 調整)
 idle_min_tokens = 150000          # 觸發閒置自動壓縮的最低 context token 數 (最低限制為 20000)
 idle_roles = ["coordinator"]      # 適用閒置自動壓縮的角色清單 (預設僅限 coordinator)
 
@@ -83,7 +83,7 @@ auto_compact_max_tokens = 120000  # 依角色覆寫 [auto_compact].max_tokens (0
 
 [roles.worker]
 auto_compact_max_tokens = 250000  # 依角色覆寫 [auto_compact].max_tokens (亦可在 TUI :settings 調整)
-# allowed_models = ["haiku", "sonnet"]  # 僅限全域設定：子 agent 建立的模型允許子字串清單 (空白 = 不限制；未指定模型視為不允許)
+# allowed_models = ["haiku", "sonnet"]  # 僅限全域設定：子 agent 建立的模型允許子字串清單 (空白 = 不限制，未指定模型視為不允許)
 # blocked_models = ["opus"]             # 僅限全域設定：子 agent 建立的模型封鎖子字串清單 (未指定模型視為封鎖)
 
 [collab]
@@ -124,14 +124,14 @@ paths = []                        # 觸發建議審查的 repo 相對路徑 glob
 
 [git]
 # Git 與 Worktree 設定 (基於安全性僅讀取全域設定檔)
-pre_merge_command = "cargo test"  # 合併前驗證指令；非零結束碼會中止合併
+pre_merge_command = "cargo test"  # 合併前驗證指令，非零結束碼會中止合併
 auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，否則交由 worker 處理
 ```
 
 > [!TIP]
 > 若 `<repo>/.ertangle/instructions.md` 存在 (上限 8 KB)，其內容會在初始化時附加至 Agent 的系統提示詞中。
 >
-> **Session token 上限**：回報不出 USD 成本的 Agent (例如 antigravity) 改以快取加權有效 token (`uncached + cache_write + cache_read / 10 + output`) 計算單一 Session 上限，優先順序為 `[roles.<role>] session_tokens` > `[limits] session_tokens` > 內建預設值。Worker 的內建預設值為 30,000,000 tokens，其他角色預設不限制；設為 `0` 表示停用。專案設定只能調低此上限，不能調高或停用。
+> **Session token 上限**：回報不出 USD 成本的 Agent (例如 antigravity) 改以快取加權有效 token (`uncached + cache_write + cache_read / 10 + output`) 計算單一 Session 上限，優先順序為 `[roles.<role>] session_tokens` > `[limits] session_tokens` > 內建預設值。Worker 的內建預設值為 30,000,000 tokens，其他角色預設不限制。設為 `0` 表示停用。專案設定只能調低此上限，不能調高或停用。
 >
 > **達到上限時**：用量達 `warn_percent` 時，會先請執行中的 Worker commit 目前的工作。達到上限後 ertangle 會停止該回合，Session 以 `⊘` 顯示，其任務轉為 `blocked`，並把用量與未提交的檔案數通知建立任務的 Coordinator。在 TUI 選取該 Session 按 `Enter`，或執行 `ertangle budget` 調高上限後，被中斷的回合會自動接續。這些上限也可以在 TUI 的 `Space ,` → 第 3 分頁 →「用量上限」調整。
 >
@@ -147,9 +147,9 @@ auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，
 
 | 色票名稱 | 用途說明 |
 | --- | --- |
-| `bg` | 整體背景色 (`"reset"` 會繼承終端機透明度；`light` 等淺色主題會填滿明確底色) |
+| `bg` | 整體背景色 (`"reset"` 會繼承終端機透明度，`light` 等淺色主題會填滿明確底色) |
 | `surface` | 浮層背景、搜尋非目前符合項底色，以及強調徽章的反差前景色 |
-| `border` | 一般視窗與彈窗的外框顏色 |
+| `border` | 一般視窗與彈出視窗的外框顏色 |
 | `border_focused` | 目前焦點視窗的外框顏色 |
 | `rule` | 區塊之間的水平分隔線 (`─`) |
 | `underline` | 分頁列底下的非作用中底線 |
@@ -158,7 +158,7 @@ auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，
 | `body` | 說明面板內文、設定說明與次要段落文字 |
 | `label` | 區塊小標 (`▎…`)、次標題、捲軸滑塊 (`┃`) |
 | `muted` | 輔助提示、底部快速鍵列、思考過程 (`· …`)、非作用中分頁 |
-| `dim` | 折疊項目、停用狀態與低權重輔助符號 |
+| `dim` | 摺疊項目、停用狀態與低權重輔助符號 |
 | `accent` | 主強調色 (active tab 底線、說明左欄快速鍵、作用中頁籤與重要強調標籤) |
 | `accent_secondary` | 次強調色 (匯流排訊息 `💬`、遠端主機與輔助標籤) |
 | `success` | 成功 / 完成 / 連線中狀態指示 |
@@ -169,11 +169,11 @@ auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，
 | `diff_del` | Diff 刪除行 (`-`) |
 | `diff_hunk` | Diff 區塊標頭 (`@@ ... @@`) |
 | `code` | 行內程式碼與程式碼區塊內容 |
-| `user_prompt` | 逐字稿中你輸入的訊息 (`❯ ...`)；未指定時自動沿用 `success` |
-| `peer_prompt` | 逐字稿中其他 agent 傳來的訊息 (`❯[name] ...`)；未指定時自動沿用 `warn` |
-| `project_palette` | 多專案區分色組 (側邊欄專案標籤與色條)；在 `[tui.theme_colors]` 中以逗號分隔 |
+| `user_prompt` | 逐字稿中你輸入的訊息 (`❯ ...`)，未指定時自動沿用 `success` |
+| `peer_prompt` | 逐字稿中其他 agent 傳來的訊息 (`❯[name] ...`)，未指定時自動沿用 `warn` |
+| `project_palette` | 多專案區分色組 (側邊欄專案標籤與色條)，在 `[tui.theme_colors]` 中以逗號分隔 |
 
-若要建立可重複使用的自訂主題，請建立 `~/.config/ertangle/themes/<name>.toml` (檔名主幹即為 `:theme` 與設定面板使用的主題名稱)。可選的 `base = "<preset>"` 會繼承指定的內建預設主題；色票欄位可放在頂層或 `[colors]` 區段中 (`[colors]` 衝突時優先)。未知欄位、無效顏色或找不到檔案時，都會安全退回預設值。
+若要建立可重複使用的自訂主題，請建立 `~/.config/ertangle/themes/<name>.toml` (檔名主幹即為 `:theme` 與設定面板使用的主題名稱)。可選的 `base = "<preset>"` 會繼承指定的內建預設主題。色票欄位可放在頂層或 `[colors]` 區段中 (`[colors]` 衝突時優先)。未知欄位、無效顏色或找不到檔案時，都會安全退回預設值。
 
 ```toml
 # ~/.config/ertangle/themes/my-amber.toml
@@ -192,11 +192,11 @@ project_palette = "#ffb86c, #8be9fd, #50fa7b, #f1fa8c, #bd93f9, #ff79c6"
 | `mode` | 行為 |
 | --- | --- |
 | `off` | 任務轉為 `review` 時，只通知已在執行中的 Reviewer。 |
-| `on_review` | 任務進入 `review` 時交給執行中的 Reviewer；若沒有且啟用 `spawn_if_missing`，則建立臨時的 Reviewer。 |
+| `on_review` | 任務進入 `review` 時交給執行中的 Reviewer。若沒有且啟用 `spawn_if_missing`，則建立臨時的 Reviewer。 |
 | `on_task_done` | 任務標為 `done` 且 worker 有非空的 diff 時，會停在 `review` 直到核准。 |
 | `on_turn_with_diff` | 非 Reviewer 的 session 閒置且有新的 git 變更時，請求建議性質的審查。 |
 
-Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合併關卡)；`request_changes` 將任務退回給 worker，超過 `max_rounds` 後任務標為 `blocked` 並往上回報；`comment` 僅供參考。`[roles.reviewer]` 的 `agent` 與 `model` 用來指定偏好的 Reviewer Agent 與模型；若未設定，或指定的 Agent 無法使用 (未安裝、驗證狀態無法排程，或額度已達或超過警告門檻)，會自動回退至 worker 設定 (`[defaults].worker_order` 與該 Agent 的 `[agents.<name>].model`)。啟用 `prefer_different_agent = true` (預設值) 時，自動審查會優先挑選或沿用與產出 diff 的 worker 不同的 Agent 進行異質審查，僅在已設定的候選池中沒有其他可用 Agent 時才退回同家 Agent。自動建立的 Reviewer 亦受一般的 `[limits]` 與額度檢查限制；若受阻會回報 `REVIEW_SKIPPED`。
+Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合併關卡)。`request_changes` 將任務退回給 worker，超過 `max_rounds` 後任務標為 `blocked` 並往上回報。`comment` 僅供參考。`[roles.reviewer]` 的 `agent` 與 `model` 用來指定偏好的 Reviewer Agent 與模型。若未設定，或指定的 Agent 無法使用 (未安裝、驗證狀態無法排程，或額度已達或超過警告門檻)，會自動回退至 worker 設定 (`[defaults].worker_order` 與該 Agent 的 `[agents.<name>].model`)。啟用 `prefer_different_agent = true` (預設值) 時，自動審查會優先挑選或沿用與產出 diff 的 worker 不同的 Agent 進行異質審查，僅在已設定的候選池中沒有其他可用 Agent 時才退回同家 Agent。自動建立的 Reviewer 亦受一般的 `[limits]` 與額度檢查限制，若受阻會回報 `REVIEW_SKIPPED`。
 
 **設定分層**：`<repo>/.ertangle/config.toml` 可覆寫所有 `[review]` 項目，但 `read_only_sandbox` 只能收緊 (專案設定無法將全域的 `true` 改回 `false`)。`mode`、`spawn_if_missing`、`gate_merge`、`max_rounds`、`prefer_different_agent`、`suggest.min_lines`、`suggest.paths` 與 `[roles.reviewer]` 的 `agent` / `model` 也可在 TUI 的 `:settings` 中修改 (並支援專案層級覆寫)。
 
@@ -226,10 +226,10 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 
   | 等級 | 操作 | 處理方式 |
   | --- | --- | --- |
-  | 禁止 | 刪除根目錄、家目錄或系統目錄；格式化磁碟 | 直接拒絕，無法放行 |
-  | 先詢問 | 強制 push；存取 SSH 金鑰；刪除專案與暫存目錄以外的目錄 | `auto` 也會詢問你 (可調整) |
+  | 禁止 | 刪除根目錄、家目錄或系統目錄，以及格式化磁碟 | 直接拒絕，無法放行 |
+  | 先詢問 | 強制 push、存取 SSH 金鑰，以及刪除專案與暫存目錄以外的目錄 | `auto` 也會詢問你 (可調整) |
 
-  指令依實際的執行目錄判斷。只刪除家目錄中的部分項目 (例如 `~/scratch-*`) 時會詢問，不會直接禁止；刪除整個專案目錄時也會詢問。這裡只認得寫法單純的指令；複雜到無法判斷的指令，依 Session 的權限模式處理。
+  指令依實際的執行目錄判斷。只刪除家目錄中的部分項目 (例如 `~/scratch-*`) 時會詢問，不會直接禁止，刪除整個專案目錄時也會詢問。這裡只認得寫法單純的指令，複雜到無法判斷的指令，依 Session 的權限模式處理。
 
   按 `A` 之後，這個 Session 內對同一目標的同一種操作 (例如強制 push 到同一個 repo 的同一個分支) 不再詢問，換了目標仍會詢問。
 
@@ -242,12 +242,12 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
   delete_outside = "ask"  # 刪除專案與暫存目錄以外的目錄
   ```
 
-  `allow` 表示不再視為高風險操作，依 Session 的權限模式處理；`deny` 表示直接拒絕。若只要放行特定目標，請將該指令寫成 `allow` 規則，例如 `allow = ["git push --force origin my-branch"]`。
+  `allow` 表示不再視為高風險操作，依 Session 的權限模式處理，`deny` 表示直接拒絕。若只要放行特定目標，請將該指令寫成 `allow` 規則，例如 `allow = ["git push --force origin my-branch"]`。
 
-  這些檢查只用來攔下明顯的失誤，其餘交由 Agent 自身的保護機制與你判斷；需要真正隔離時，請使用沙箱。使用 `bypass` 時，Claude Code 與 Codex 不會向 ertangle 送出核准請求，因此不受這些檢查保護。
-- **政策引擎**：透過 `~/.config/ertangle/policy.toml` 設定，依序套用 `deny` (黑名單) → 高風險操作 → `allow` (白名單) → Session 政策。設定 `allow` 會取代預設清單 (`Read`、`Grep`、`Glob`、`git status`、`git diff`、`git log`)。專案的 `.ertangle/policy.toml` 只能加嚴：可以增加 `deny` 規則、把 `[risks]` 調得更嚴格，其中的 `allow` 會被忽略。`allow` 規則比對完整的工具名稱或指令開頭。以 `&&`、`;`、`|` 串接多個指令時，每一個都必須符合規則。含有重新導向、變數或指令替換的指令，不會因指令規則而自動核准。修改 `policy.toml` 後，下一個請求就會套用，不必重新啟動；全域檔案無法讀取或有語法錯誤時，沿用上一次有效的規則，重新啟動後也一樣。沒有任何有效的規則，或專案的檔案有錯時，修正前每個請求都會詢問你 (包含 `bypass`，按 `A` 核准過的除外)，核准提示會說明原因。不認得的設定名稱也算錯誤。`deny` 與 `allow` 可在 `:settings` 的「Web & 系統」分頁直接編輯：按 Enter 開啟清單，輸入文字後按 Enter 新增，按 Del 刪除。從設定面板儲存時，不會保留 `policy.toml` 中的註解。
-- **核准提示**：選取等待核准的 Session 時，畫面上方會顯示完整的指令或檔案內容、需要核准的原因、執行目錄，以及 `A` 涵蓋的範圍。Codex 修改檔案時會列出每個檔案，`A` 只涵蓋這些檔案；不知道是哪些檔案時，每次都會詢問。內容過長時，按 `v` 展開後以方向鍵捲動，或直接使用滾輪。其他 Session 的請求會顯示摘要，按 `w` 查看。
-- **拒絕與等待中的請求**：規則拒絕請求時，Session 會顯示是哪一條規則；Claude Code 也會收到原因，避免重試。請求等待 2 分鐘仍未回覆時，父 Session (在另一台主機上也一樣) 會收到 `APPROVAL_WAITING` 訊息。Claude Code 的請求會在 5 分鐘後自動拒絕，其他 Agent 則會繼續等待。
+  這些檢查只用來攔下明顯的失誤，其餘交由 Agent 自身的保護機制與你判斷。需要真正隔離時，請使用沙箱。使用 `bypass` 時，Claude Code 與 Codex 不會向 ertangle 送出核准請求，因此不受這些檢查保護。
+- **政策引擎**：透過 `~/.config/ertangle/policy.toml` 設定，依序套用 `deny` (黑名單) → 高風險操作 → `allow` (白名單) → Session 政策。設定 `allow` 會取代預設清單 (`Read`、`Grep`、`Glob`、`git status`、`git diff`、`git log`)。專案的 `.ertangle/policy.toml` 只能加嚴：可以增加 `deny` 規則、把 `[risks]` 調得更嚴格，其中的 `allow` 會被忽略。`allow` 規則比對完整的工具名稱或指令開頭。以 `&&`、`;`、`|` 串接多個指令時，每一個都必須符合規則。含有重新導向、變數或指令替換的指令，不會因指令規則而自動核准。修改 `policy.toml` 後，下一個請求就會套用，不必重新啟動。全域檔案無法讀取或有語法錯誤時，沿用上一次有效的規則，重新啟動後也一樣。沒有任何有效的規則，或專案的檔案有錯時，修正前每個請求都會詢問你 (包含 `bypass`，按 `A` 核准過的除外)，核准提示會說明原因。不認得的設定名稱也算錯誤。`deny` 與 `allow` 可在 `:settings` 的「Web & 系統」分頁直接編輯：按 Enter 開啟清單，輸入文字後按 Enter 新增，按 Del 刪除。從設定面板儲存時，不會保留 `policy.toml` 中的註解。
+- **核准提示**：選取等待核准的 Session 時，畫面上方會顯示完整的指令或檔案內容、需要核准的原因、執行目錄，以及 `A` 涵蓋的範圍。Codex 修改檔案時會列出每個檔案，`A` 只涵蓋這些檔案，不知道是哪些檔案時，每次都會詢問。內容過長時，按 `v` 展開後以方向鍵捲動，或直接使用滾輪。其他 Session 的請求會顯示摘要，按 `w` 查看。
+- **拒絕與等待中的請求**：規則拒絕請求時，Session 會顯示是哪一條規則，Claude Code 也會收到原因，避免重試。請求等待 2 分鐘仍未回覆時，父 Session (在另一台主機上也一樣) 會收到 `APPROVAL_WAITING` 訊息。Claude Code 的請求會在 5 分鐘後自動拒絕，其他 Agent 則會繼續等待。
 - **Claude 逐項權限核准轉發**：在非 `bypass` 模式下掛載 `--permission-prompt-tool mcp__ertangle__ertangle_approve --permission-prompts host`，讓 Claude 的工具呼叫經由 `policy.toml` 與 TUI `ask` 提示進行審核。
 - **全面機密遮罩**：所有 MCP 工具輸出 (`ertangle_inbox`、`ertangle_wait`、`ertangle_ask`、`ertangle_diff` 等) 與事件日誌皆會將敏感憑證 (`sk-...`、`ghp_...`、`AKIA...` 等) 遮罩為 `<REDACTED>`。
 
@@ -260,13 +260,13 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
   - `workspace_write` (日常開發推薦)：整個檔案系統 `/` 以唯讀掛載，僅允許寫入該 Session 所屬的 **Git worktree**、Agent 自身的狀態目錄 (如 `~/.claude`、`~/.codex`、`~/.gemini` 等)、`CARGO_TARGET_DIR`、`ertangle` 的 `runtime_dir` (Daemon Socket)、`tmpfs` `/tmp`，以及 `extra_rw_paths` 指定的路徑。
   - `read_only`：連 worktree 也設為唯讀，僅允許寫入 Agent 狀態目錄與 `/tmp`，適合純程式碼審查、安全稽核或唯讀研究任務。
 - **敏感目錄遮蔽與網路控制**：
-  - 啟用 `workspace_write` 或 `read_only` 時，系統會預設將 `$HOME` 下的 `.ssh`、`.aws`、`.gnupg`、`.kube` 以空的 `tmpfs` (Linux) 或 `deny file-read*` (macOS) 遮蔽，避免誤讀私鑰或雲端憑證；若確實需要存取 (例如在沙箱內以 SSH 推送程式碼)，可將該路徑加入 `extra_rw_paths`。
+  - 啟用 `workspace_write` 或 `read_only` 時，系統會預設將 `$HOME` 下的 `.ssh`、`.aws`、`.gnupg`、`.kube` 以空的 `tmpfs` (Linux) 或 `deny file-read*` (macOS) 遮蔽，避免誤讀私鑰或雲端憑證。若確實需要存取 (例如在沙箱內以 SSH 推送程式碼)，可將該路徑加入 `extra_rw_paths`。
   - 設定 `allow_network = false` 可切斷沙箱內的網路存取 (Linux 使用 `bwrap --unshare-net`)。
 - **跨專案協作與多 Agent 運作**：
   - 因為 Daemon 的 `runtime_dir` Socket 在白名單內，沙箱內的 Agent 仍可透過 `ertangle_send`、`ertangle_ask`、`ertangle_peers` 與其他專案的 Coordinator / Worker 正常溝通。
   - 每個專案的 Session 只對自己所屬的 `worktree` 有寫入權限，因此 A 專案的 Agent 無法直接改寫 B 專案的檔案，跨專案修改應透過 B 專案自己的 Coordinator / Worker 協調執行。
 - **Linux 巢狀沙箱注意事項**：
-  - 在外層 `bwrap` 沙箱內無法再建立巢狀 user namespace。`codex` adapter 會在偵測到外層沙箱啟用時自動將內部設為 `danger-full-access` 以避免雙重 `bwrap` 衝突；使用 `antigravity` (`agy`) 時，其內建終端機沙箱無法在 `bwrap` 內巢狀啟動，需以不套用內層沙箱的方式執行指令 (仍受外層 `ertangle` 沙箱保護)。
+  - 在外層 `bwrap` 沙箱內無法再建立巢狀 user namespace。`codex` adapter 會在偵測到外層沙箱啟用時自動將內部設為 `danger-full-access` 以避免雙重 `bwrap` 衝突。使用 `antigravity` (`agy`) 時，其內建終端機沙箱無法在 `bwrap` 內巢狀啟動，需以不套用內層沙箱的方式執行指令 (仍受外層 `ertangle` 沙箱保護)。
 
 ---
 
@@ -276,7 +276,7 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 
 - 使用 `ertangle daemon --listen tailscale` 啟動，會自動綁定 Tailscale IPv4 位址 (`tailscale ip -4`) 並於 `~/.local/state/ertangle/remote.token` (`0600`) 產生驗證 Token。
 - 執行 `ertangle daemon info` 可印出本機 / Tailscale 位址、Token 路徑，以及可直接複製貼上的連線指令。
-- 筆電休眠或網路切換後，TUI 會以指數退避 (Exponential Backoff) 自動重新連線，並無縫補齊遺漏的事件。
+- 筆電休眠或網路切換後，TUI 會以指數退避 (Exponential Backoff) 自動重新連線，並無縫補上遺漏的事件。
 
 ### 多主機聚合
 
@@ -309,8 +309,8 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 
 **沒有監聽的機器** (只對外撥接的筆電)：A 會與每台已配對主機維持一條連線，B 的請求沿這條連線送回，因此 B 上 worker 的回報與訊息仍能送達。B 儲存 A 的紀錄時沒有 `addr`。
 
-- 只在 A 上線時有效；否則 B 傳送會立即失敗 (不排隊)。
-- B 的 TUI 會把 A 列為遠端主機，可以檢視與控制 A 上的 session。TUI 連到 B 自己的 daemon，再由 daemon 沿 A 的連線轉送；B 的 Web 用戶端不會顯示 A。
+- 只在 A 上線時有效，否則 B 傳送會立即失敗 (不排隊)。
+- B 的 TUI 會把 A 列為遠端主機，可以檢視與控制 A 上的 session。TUI 連到 B 自己的 daemon，再由 daemon 沿 A 的連線轉送。B 的 Web 用戶端不會顯示 A。
 - 存取規則與直接連線相同，任一端停用或忘記都會關閉連線。
 
 每台已配對的主機都可以在本機傳訊息、傳輸分支與啟動 worker，你也可以從 TUI 操作對方的 session。`bypass` 一律拒絕，遠端 worker 的權限最高為 `auto`。請只與你信任的機器配對，並可隨時撤銷主機 (見下文)。
@@ -327,7 +327,7 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 ### 手機 / Web 配對
 
 1. 啟用 Web 版：`:web on [addr]`、設定面板 (`Space ,`)，或 `ertangle daemon --web tailscale`。
-2. 按 `Space w`、執行 `:web qr` 或 `ertangle web qr` 顯示 QR Code (`:web copy` 則複製連結)。連結 5 分鐘內有效、限用一次；在 QR 視窗按 `r` 重新產生。
+2. 按 `Space w`、執行 `:web qr` 或 `ertangle web qr` 顯示 QR Code (`:web copy` 則複製連結)。連結 5 分鐘內有效、限用一次。在 QR 視窗按 `r` 重新產生。
 3. 手機開啟連結並輸入裝置名稱。
 
 - 列出裝置：`ertangle web devices`，或 `:hosts` 的「Web 裝置」分頁。
@@ -347,9 +347,9 @@ Web 版的命令與 TUI 的命令列相同：在輸入框開頭輸入，或點�
 | 輸入 | 結果 |
 | --- | --- |
 | `:name` | 列出並執行 Web 版自己的命令 (`:merge`、`:diff`、`:model`、`:exec <cmd>` 等) |
-| `/name` | 列出並送出所選 Session 的 Agent 指令，即使有同名的 `:` 命令也一樣；`//name` 仍可使用 |
-| 只有 `:` 有的 `/name` | 不送出；提示改用 `:name` |
-| 只有 Agent 有的 `:name` | 不執行；提示改用 `/name` |
+| `/name` | 列出並送出所選 Session 的 Agent 指令，即使有同名的 `:` 命令也一樣，`//name` 仍可使用 |
+| 只有 `:` 有的 `/name` | 不送出，提示改用 `:name` |
+| 只有 Agent 有的 `:name` | 不執行，提示改用 `/name` |
 
 沒有選取 Session，或 Agent 沒有回報任何指令時，`/` 面板會以一行說明。
 
@@ -359,11 +359,11 @@ Web 版的命令與 TUI 的命令列相同：在輸入框開頭輸入，或點�
 
 - 查看本機公鑰：`ertangle hosts status`。
 
-主機之間一律使用 Noise，明文連線會被拒絕；共用的 `remote.token` 只是你自己的 TUI / Web 用戶端的登入憑證，不會成為主機身分。
+主機之間一律使用 Noise，明文連線會被拒絕。共用的 `remote.token` 只是你自己的 TUI / Web 用戶端的登入憑證，不會成為主機身分。
 
-**主機名稱**：已配對主機以金鑰識別，機器改名不會讓配對失效。畫面上的名稱是配對時決定的本機別名 (你輸入的名稱，或對方宣告的名稱；若已被其他主機使用則加上 `-2` 等後綴)。可用 `ertangle hosts rename <舊名> <新名>`、`:hosts rename`，或在 `:hosts` 按 `n` 改名。
+**主機名稱**：已配對主機以金鑰識別，機器改名不會讓配對失效。畫面上的名稱是配對時決定的本機別名 (你輸入的名稱，或對方宣告的名稱，若已被其他主機使用則加上 `-2` 等後綴)。可用 `ertangle hosts rename <舊名> <新名>`、`:hosts rename`，或在 `:hosts` 按 `n` 改名。
 
-**釘選公鑰 (pinned key)**：配對時雙方會記住對方的公鑰，之後只接受持有相同金鑰的主機。已釘選的公鑰不會自動覆寫；若對方更換金鑰 (例如 state 目錄被清除)，連線會失敗，請重新配對。主機只能憑已釘選的金鑰連入，光有 token 不夠。
+**釘選公鑰 (pinned key)**：配對時雙方會記住對方的公鑰，之後只接受持有相同金鑰的主機。已釘選的公鑰不會自動覆寫。若對方更換金鑰 (例如 state 目錄被清除)，連線會失敗，請重新配對。主機只能憑已釘選的金鑰連入，光有 token 不夠。
 
 注意事項：
 
@@ -376,12 +376,12 @@ Web 版的命令與 TUI 的命令列相同：在輸入框開頭輸入，或點�
 
 B 不會被詢問是否同意 spawn。遠端 worker 啟動時，B 的 TUI 會顯示「<主機> 已在「<專案>」啟動 <標籤>」，稽核紀錄也會保留。worker 的權限最高為 `auto` (`bypass` 一律拒絕)，對方帶來的 agent 命令列參數與 `inherit_from` 會被忽略。
 
-在其他主機啟動的 worker 可以用 `ertangle kill <id>` 終止；各主機只能終止自己啟動的 worker。終止後仍可用 `ertangle_diff` / `ertangle_merge` 檢視與合併；`ertangle rm <id>` 會停止追蹤。
+在其他主機啟動的 worker 可以用 `ertangle kill <id>` 終止，各主機只能終止自己啟動的 worker。終止後仍可用 `ertangle_diff` / `ertangle_merge` 檢視與合併，`ertangle rm <id>` 會停止追蹤。
 
 B 依發送端給的名稱尋找專案：
 
 - **名稱完全相符**：使用該專案。
-- **只有相近的名稱**：B 會詢問使用者要用哪一個 (或拒絕)，不會自行挑選；沒有回應即拒絕。
+- **只有相近的名稱**：B 會詢問使用者要用哪一個 (或拒絕)，不會自行挑選，沒有回應即拒絕。
 - **完全沒有符合**：發送端收到錯誤，並建議改用不需要專案的 `scratch@host`。
 
 ### 與遠端 worker 互傳訊息
@@ -401,9 +401,9 @@ ertangle spawn --scratch --project @gpu --prompt "摘要附件" -a notes.md   # 
 ertangle kill <id>                                                        # 結束並清除
 ```
 
-不指定主機的 `ertangle spawn --scratch` 在本機執行；agent 則使用 `ertangle_spawn` 的 `scratch: true`。附件會複製到該目錄的 `attachments/`，成果請用訊息或檔案傳輸帶回；`ertangle_diff` / `ertangle_merge` 不適用。
+不指定主機的 `ertangle spawn --scratch` 在本機執行，agent 則使用 `ertangle_spawn` 的 `scratch: true`。附件會複製到該目錄的 `attachments/`，成果請用訊息或檔案傳輸帶回。`ertangle_diff` / `ertangle_merge` 不適用。
 
-`rm` 或 `kill` 會刪除目錄與對話紀錄 (遠端 session 亦同)；自行結束的 session 在 `scratch_ttl_hours` 後清除。在其中啟動的子 session 與接手的 session 共用目錄，最後一個結束後才刪除。對話內容不寫入事件紀錄檔，因此 daemon 重啟後不保留；匯流排訊息、任務與稽核紀錄照常保存，agent 工具自己的對話紀錄也不在清除範圍。
+`rm` 或 `kill` 會刪除目錄與對話紀錄 (遠端 session 亦同)。自行結束的 session 在 `scratch_ttl_hours` 後清除。在其中啟動的子 session 與接手的 session 共用目錄，最後一個結束後才刪除。對話內容不寫入事件紀錄檔，因此 daemon 重啟後不保留。匯流排訊息、任務與稽核紀錄照常保留，agent 工具自己的對話紀錄也不在清除範圍。
 
 Scratch session 啟動時不會詢問，權限上限與其他遠端 spawn 相同。
 
@@ -413,7 +413,7 @@ Scratch session 啟動時不會詢問，權限上限與其他遠端 spawn 相同
 | 設定 (`[cross_host]`，僅限全域) | 預設值 | 說明 |
 | --- | --- | --- |
 | `scratch_max_sessions` | `4` | 同時執行的 scratch session 上限 |
-| `scratch_max_mb` | `2048` | 所有 scratch 目錄的容量上限；超過時拒絕新的 session 並提醒執行中的 session |
+| `scratch_max_mb` | `2048` | 所有 scratch 目錄的容量上限，超過時拒絕新的 session 並提醒執行中的 session |
 | `scratch_ttl_hours` | `24` | 已結束的 scratch session 保留時數 |
 
 ### 訊息、檔案傳輸與合併
@@ -423,7 +423,7 @@ Scratch session 啟動時不會詢問，權限上限與其他遠端 spawn 相同
 - **回覆**：遠端寄件者顯示為 `label@host`，直接傳給該值即可回覆。配對後不需其他設定。
 - **對應的專案**：使用對方主機上的同名專案 (名稱相近或找不到時的處理見「遠端 spawn 與權限」)。
 - **合併**：遠端 worker 提交後，用 `ertangle_diff` / `ertangle_merge` 取回其分支並檢視、合併。
-- **傳輸限制**：只傳送已提交的分支；與接收端沒有共同祖先會被拒絕。中斷的傳輸可續傳，接收端不會改動工作目錄。
+- **傳輸限制**：只傳送已提交的分支，與接收端沒有共同祖先會被拒絕。中斷的傳輸可續傳，接收端不會改動工作目錄。
 - 主機離線時訊息立即失敗，不排隊也不重試。不支援廣播，任務板也不跨主機同步 (僅能以 `task@host` 引用)。
 
 | 設定 (`[cross_host]`，僅限全域) | 預設值 | 說明 |
@@ -439,7 +439,7 @@ Scratch session 啟動時不會詢問，權限上限與其他遠端 spawn 相同
 | 改名 | `ertangle hosts rename <舊名> <新名>` | `n` |
 | 忘記 (須重新配對) | `ertangle hosts forget <主機>` | `x`，再按 `y` 確認 |
 
-停用與忘記會在執行指令的機器上同時切斷雙向，並立即中斷該主機的連線。停用會保留紀錄 (啟用後恢復)；忘記則刪除紀錄與配對時產生的 token 檔，之後須重新配對。若要清除對方的紀錄，請在對方機器上執行相同操作。Web 版的「審核」頁只提供停用。跨主機活動可用 `ertangle replay --xhost` 查詢。
+停用與忘記會在執行指令的機器上同時切斷雙向，並立即中斷該主機的連線。停用會保留紀錄 (啟用後恢復)，忘記則刪除紀錄與配對時產生的 token 檔，之後須重新配對。若要清除對方的紀錄，請在對方機器上執行相同操作。Web 版的「審核」頁只提供停用。跨主機活動可用 `ertangle replay --xhost` 查詢。
 
 更換 `remote.token` 會讓所有以它登入的 TUI / Web 用戶端登出，不影響已配對的主機。
 

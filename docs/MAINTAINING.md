@@ -25,6 +25,15 @@ The help panel is a hard-coded list in `help.rs`. **No test compares it with the
 | Added an `AgentEvent` variant | Whether each of the four adapters should send it; the `match` in `ingest` (`crates/ertangle-daemon/src/lib.rs`) |
 | Added a field to `SessionSpec` | Every literal: `handlers/session.rs`, the `claude.rs` and `codex.rs` tests, `tests/claude_fake.rs` |
 
+## Website
+
+The site lives in its own repository, [ertangle-web](https://github.com/single9/ertangle-web). It generates its docs pages from `README*.md` and `docs/{CLI,CONFIG,TUI-GUIDE}*.md` here.
+
+| You changed | Also update in ertangle-web |
+| --- | --- |
+| Features, supported agents, install commands or keys described in the READMEs | The landing page copy in both languages (`src/i18n/landing.ts`) and the commands in `src/components/Install.astro` |
+| The "Quick Start" or "Supported Agents" headings of either README, or the title / language links / introduction layout at the top of a user doc | `scripts/sync-docs.mjs`, which looks for them and fails the build when they are missing |
+
 ## Configuration
 
 | You changed | Also update |

@@ -14,9 +14,9 @@
 | --- | --- | --- | --- | --- |
 | **OpenCode** | ACP | `opencode acp` | `acp` | ✅ 完整雙向結構化模式 (串流輸出、工具呼叫、權限轉發、MCP 注入) |
 | **Antigravity** | ACP | `agy acp` | `acp` | ✅ 完整雙向結構化模式 (相容 ACP 方言、MCP 注入、額度追蹤) |
-| **GitHub Copilot** | ACP | `copilot --acp` | `acp` | ✅ 完整雙向結構化模式 (串流輸出、提問表單、`session/load` 對話接續、MCP 注入；需先執行 `copilot login`) |
+| **GitHub Copilot** | ACP | `copilot --acp` | `acp` | ✅ 完整雙向結構化模式 (串流輸出、提問表單、`session/load` 對話接續、MCP 注入，需先執行 `copilot login`) |
 | **Claude Code** | stream-json | `claude -p --input-format stream-json --output-format stream-json --verbose` | `stream-json` | ✅ Token 串流、工具呼叫、成本統計、5h/7d 額度追蹤、MCP 注入、逐項權限轉發 |
-| **Codex** | app-server | `codex app-server` | `app-server` | ⚠️ 已驗證交握與執行緒建立；發送對話回合需先在本機執行 `codex login` |
+| **Codex** | app-server | `codex app-server` | `app-server` | ⚠️ 已驗證交握與執行緒建立，發送對話回合需先在本機執行 `codex login` |
 | **通用後備模式** | PTY | 互動式 Agent CLI | `pty` | ✅ 當原生協定缺失或未安裝時，自動退回 PTY 直通模式 |
 
 > [!NOTE]
@@ -32,16 +32,16 @@
 
 | 分類 | 工具名稱 | 說明 |
 | --- | --- | --- |
-| **自身與同儕** | `ertangle_whoami`、`ertangle_peers` | 查詢自身 Session ID、分支、Worktree 路徑、額度，以及同儕 Session 資訊 (預設限目前專案；支援 `all_projects`、`project` 與 `limit`) |
+| **自身與同儕** | `ertangle_whoami`、`ertangle_peers` | 查詢自身 Session ID、分支、Worktree 路徑、額度，以及同儕 Session 資訊 (預設限目前專案，支援 `all_projects`、`project` 與 `limit`) |
 | **訊息傳遞與頻道** | `ertangle_send`、`ertangle_inbox`、`ertangle_wait`、`ertangle_ask`、`ertangle_subscribe`、`ertangle_unsubscribe` | 發送專案內或跨專案 (`project:target`) 的點對點／頻道／廣播訊息、訂閱 `#topic` 頻道、非同步讀取收件匣、阻塞等待訊息、同步問答 |
-| **任務看板** | `ertangle_task_list`、`ertangle_task_create`、`ertangle_task_update`、`ertangle_task_delete` | 列出 (預設回傳精簡 `detail_preview`，傳入 `include_detail: true` 取完整內容)、建立、指派、刪除任務，設定 `depends_on` 前置相依性；在 `ertangle_task_update` (`done`/`blocked`) 傳入 `report` 可原子化回報 `TASK_DONE` / `TASK_BLOCKED` 給父 Session |
+| **任務看板** | `ertangle_task_list`、`ertangle_task_create`、`ertangle_task_update`、`ertangle_task_delete` | 列出 (預設回傳精簡 `detail_preview`，傳入 `include_detail: true` 取完整內容)、建立、指派、刪除任務，設定 `depends_on` 前置相依性。在 `ertangle_task_update` (`done`/`blocked`) 傳入 `report` 可原子化回報 `TASK_DONE` / `TASK_BLOCKED` 給父 Session |
 | **衍生與輸出** | `ertangle_spawn`、`ertangle_artifact_share`、`ertangle_status`、`ertangle_shell_history` | 衍生子 Agent (支援 `task_title` / `task_id` 與 `channels`)、分享產出物 (檔案、分支、Diff)、廣播狀態摘要、查詢近期使用者 `!` / `!!` Shell 執行紀錄 |
 | **互動、審查與核准** | `ertangle_question`、`ertangle_review_submit`、`ertangle_approve` | 發起互動式單選/多選提問、提交結構化程式碼審查結果 (`approve` / `request_changes` / `comment`，限 Reviewer 角色)、轉發工具權限核准請求 (限 Claude Code) |
 | **Session 控制** | `ertangle_kill` | 終止自己啟動的 session (含其後代)，也包含其他主機上的 worker。worktree 沒有需要保留的內容時會一併移除，否則回覆會說明保留原因 |
 | **Git 操作** | `ertangle_diff`、`ertangle_merge` | 查詢分支相對於 main 的 Diff (支援 `stat_only`、`paths`、`max_lines`，並自動摺疊大型 Lock 檔與產生檔)、請求合併 Worktree。主工作區未 commit 的變更會保留，若與分支修改了相同的檔案則拒絕合併並列出檔名 |
 
-- **專案隔離匯流排與頻道訂閱**：`*`、`#topic` 與標籤預設僅作用於目前專案；跨專案傳訊請使用 `project:target` (例如 `other-repo:coordinator`、`other-repo:#topic`、`other-repo:*`)。`#topic` 僅投遞給透過建立時 `channels` 或 `ertangle_subscribe` 訂閱的 Session。
-- **閒置時合併提醒 (Unread Nudge on Idle)**：傳送給忙碌中 Agent 的訊息會先暫存緩衝，不會中斷進行中的回合；待其閒置時，未讀訊息會整併為單一提醒。
+- **專案隔離匯流排與頻道訂閱**：`*`、`#topic` 與標籤預設僅作用於目前專案。跨專案傳訊請使用 `project:target` (例如 `other-repo:coordinator`、`other-repo:#topic`、`other-repo:*`)。`#topic` 僅投遞給透過建立時 `channels` 或 `ertangle_subscribe` 訂閱的 Session。
+- **閒置時合併提醒 (Unread Nudge on Idle)**：傳送給忙碌中 Agent 的訊息會先暫存緩衝，不會中斷進行中的回合，待其閒置時，未讀訊息會整併為單一提醒。
 - **任務相依性**：帶有 `depends_on` 建立的任務會維持 `blocked` 狀態，直到所有前置任務皆為 `done`，隨後自動轉為 `todo` 並喚醒受指派者。
 - **信箱後備機制**：所有訊息皆會同步複寫儲存至 `<repo>/.ertangle/mailbox/<session>.jsonl`。
 - **CLI 協作後備模式 (PTY / 非 MCP Session)**：所有啟動的 Session (含 PTY 後備模式) 皆會自動繼承 `ERTANGLE_SESSION` 與 `ERTANGLE_SOCKET` 環境變數。當 `ertangle_*` MCP 工具無法使用或失敗時，Agent 可直接於 Shell 執行 `ertangle sessions`、`ertangle send`、`ertangle task-update` 與 `ertangle status`，無須額外指定參數。
@@ -59,7 +59,7 @@ ertangle whoami [--session <id>] [--json]          # 顯示目前 Session 中繼
 ertangle spawn --kind <agent> [--label <label>] [--worktree] [--prompt <prompt>]
 ertangle spawn --scratch [--project @<host>] ...    # 在拋棄式目錄執行，不使用任何專案
 ertangle resume <session-or-label> ["prompt"]      # 接續已結束的 Session
-ertangle restart                                   # 重新啟動 Daemon；執行中的 Session 自動接續，閒置的休眠至收到訊息
+ertangle restart                                   # 重新啟動 Daemon，執行中的 Session 自動接續，閒置的休眠至收到訊息
 ertangle exec <session> <command...>               # 在 Session 工作區執行 Shell 指令 (別名：ertangle sh)
 ertangle handoff <session-or-label> --to <agent> [--note "交接備註"]
 ertangle sleep <session> ; ertangle wake <session>  # 暫停 / 喚醒 Agent 處理程序
@@ -113,7 +113,7 @@ ertangle stats [--since 24h] [--by agent|role|model|session] [--limit <n>] [--lo
 ertangle budget <session-or-label> <amount>        # 設定或調高成本上限 (美元)，並接續已停止的 Session
 ertangle budget <session-or-label> --tokens 30M    # 調整不回報美元成本的 Agent 的 token 上限 (0 表示不限制)
 ertangle replay [--since <seq>] [--json]           # 稽核與重播 events.jsonl
-ertangle replay --xhost [--host <h>] [--project <p>]  # 跨主機稽核紀錄 (訊息、傳輸、被拒絕的請求；只含大小與雜湊)
+ertangle replay --xhost [--host <h>] [--project <p>]  # 跨主機稽核紀錄 (訊息、傳輸、被拒絕的請求，只含大小與雜湊)
 
 # 遠端 Daemon、多主機聚合與 Web 版支援
 ertangle daemon --listen tailscale                 # 啟動 Daemon 並綁定至 Tailscale WireGuard IP
@@ -144,7 +144,7 @@ ertangle web revoke <名稱|id>                      # 撤銷裝置並中斷其�
 
 ## Token 經濟學與多語言 Agent 效率工具
 
-- **低 Token 驗證器 (`ertangle check`)**：自動偵測 Rust、Node/Vite、.NET Core、Python 與 Godot (`project.godot`)，剝除 ANSI 色碼、摺疊堆疊雜訊、去除重複診斷訊息，並限制輸出行數 (`--quick`、`--max-lines`、`--json`)。共用同一個 cargo target 目錄的 Rust 檢查會排隊執行；可用 `ERTANGLE_CHECK_LOCK_TIMEOUT` (秒，預設無限等待) 限制等待時間。
+- **低 Token 驗證器 (`ertangle check`)**：自動偵測 Rust、Node/Vite、.NET Core、Python 與 Godot (`project.godot`)，剝除 ANSI 色碼、摺疊堆疊雜訊、去除重複診斷訊息，並限制輸出行數 (`--quick`、`--max-lines`、`--json`)。共用同一個 cargo target 目錄的 Rust 檢查會排隊執行，可用 `ERTANGLE_CHECK_LOCK_TIMEOUT` (秒，預設無限等待) 限制等待時間。
 - **程式碼骨架擷取 (`ertangle outline`)**：為 `.rs`、`.ts`/`.tsx`/`.js`/`.jsx`/`.vue`、`.cs`、`.py`、`.gd`、`.tscn` 與 `.gdshader` 檔案擷取帶有精確 `L<start>-L<end>` 行號範圍的符號大綱，無須傾印整份檔案。
 - **非阻塞開發伺服器 (`ertangle dev`)**：自動挑選空閒的本機連接埠，在獨立的處理程序群組中執行開發伺服器並擷取日誌 (`.ertangle/dev-<port>.log`)，就緒後立即回傳 URL 與 PID。
 - **範圍限定 Diff 與產生檔摺疊**：除非在 `paths` 中明確指定，否則會自動摺疊大型 Lock 檔與產生檔 (`Cargo.lock`、`package-lock.json`、`*.Designer.cs`、`*ModelSnapshot.cs`、Godot `*.import`/`*.uid` 以及過長的 `Packed*Array(...)` 行)。

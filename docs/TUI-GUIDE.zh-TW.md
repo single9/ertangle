@@ -8,17 +8,17 @@
 
 ## 版面配置與視圖
 
-- **版面模式 (Layout Modes)**：在寬終端機 (`>= 130` 欄) 上，`ertangle` 會自動展開為**三欄 (Three-pane)** 版面 (左側為 `Sessions`，中央為主視圖，右側上下分割為 `Flow` 拓撲圖與 `Bus / Tasks`)。按 `L` 可固定並循環切換**雙欄 (Two-pane)**、**分頁 (Tabs)** (頂部 Session 分頁 + 中央視圖) 與**三欄 (Three-pane)**；執行 `:layout auto` 可恢復自適應配置，按 `b` 可在 `Flow + Bus` 與 `Project` 之間切換右側面板。
+- **版面模式 (Layout Modes)**：在寬終端機 (`>= 130` 欄) 上，`ertangle` 會自動展開為**三欄 (Three-pane)** 版面 (左側為 `Sessions`，中央為主視圖，右側上下分割為 `Flow` 拓撲圖與 `Bus / Tasks`)。按 `L` 可固定並循環切換**雙欄 (Two-pane)**、**分頁 (Tabs)** (頂部 Session 分頁 + 中央視圖) 與**三欄 (Three-pane)**。執行 `:layout auto` 可恢復自適應配置，按 `b` 可在 `Flow + Bus` 與 `Project` 之間切換右側面板。
 - **中央主視圖 (Center Views)**：按 `Tab` (或按 `F` 直接切到 Flow) 循環切換以下視圖：
   1. **Overview**：即時串流對話紀錄，支援 Markdown 渲染 (標題、清單、表格、程式碼區塊)。
   2. **Diff**：即時彩色 Git Diff 檢視，支援行內審查留言與捨棄變更區塊 (hunk)。
   3. **Worktrees**：列出所有受管理的 Git Worktree 路徑與磁碟狀態。
   4. **Tasks**：依狀態 (`doing`、`review`、`todo`、`blocked`、`done`) 分組的協作任務看板，附相依性標記 (`⧗`)。按 `Enter` 可直接跳至負責人的 Session。
   5. **Flow**：直角 90 度節點拓撲圖搭配封包動畫，即時呈現 Coordinator / Worker 階層與訊息流向。
-- **主題與外觀**：按 `Space ,` 開啟設定面板後，進入 `介面 -> 主題` 即可切換主題 (僅限全域設定)。在主題子選單上下瀏覽時會即時預覽；按 `Enter` 會寫入全域 `config.toml`，按 `Esc` 則會還原原本的主題。也可以執行 `:theme` 顯示目前主題與可用名稱，或執行 `:theme <name>` 直接套用 (支援 Tab 自動完成)。內建預設主題：`amber` (預設)、`monochrome`、`tokyo-night`、`catppuccin-mocha`、`light`、`ansi`；自訂主題可放在 `~/.config/ertangle/themes/<name>.toml` (詳見 [CONFIG.zh-TW.md](CONFIG.zh-TW.md#tui-主題-tui僅限全域設定))。
-- **面板**：主畫面的面板沒有外框。每個面板有一列標題，欄與欄之間以一條直線分隔，右欄的 Flow 與 Bus 之間以一條帶 Bus 標題的橫線分隔。目前聚焦的面板標題以強調色顯示。Transcript 標題依重要性依序列出 Session (標籤與分支)、context 用量、agent 與模型、費用 (包含 `CR <pct>%` prompt 快取命中率，以及閒置或休眠達 60 分鐘且 context >= 150k 時顯示警示色的 `cold` 標記，表示 prompt 快取可能已過期，下一則訊息會以原價重新處理整段對話)、背景處理程序 (點擊標題可開啟 `:ps`)、effort、角色、權限、捲動位置與傳輸方式；放不下的部分從尾端整段省略，且只有顯示全部專案時才會標出專案。Grid 中每格標題的顏色代表選取 (強調色)、等待中 (警示色) 或 Session 狀態。
-- **輸入列**：輸入列與面板之間以一條線分隔，文字接在 `›` 提示符號後面 (ertangle 命令列為 `:`，agent 指令列為 `/`)，隨內容增高，最多 8 列。提醒先按鍵時，分隔線與提示符號會變成警示色；進入輸入模式 (prompt、`:`、`!`、spawn、搜尋等) 時則為強調色。輸入列為空時顯示該模式的提示，開始輸入後提示會移到分隔線上。
-- **說明與覆蓋層**：覆蓋層 (說明、設定、選擇器、提問、`Space` 選單、QR Code、預覽) 保留外框。說明面板 (`?` / `:help` / `Space ?`) 以分類分頁整理，並支援即時 `/` 搜尋；較長的覆蓋層內容 (包含說明面板) 會顯示低調的單色捲軸。
+- **主題與外觀**：按 `Space ,` 開啟設定面板後，進入 `介面 -> 主題` 即可切換主題 (僅限全域設定)。在主題子選單上下瀏覽時會即時預覽，按 `Enter` 會寫入全域 `config.toml`，按 `Esc` 則會還原原本的主題。也可以執行 `:theme` 顯示目前主題與可用名稱，或執行 `:theme <name>` 直接套用 (支援 Tab 自動完成)。內建預設主題：`amber` (預設)、`monochrome`、`tokyo-night`、`catppuccin-mocha`、`light`、`ansi`。自訂主題可放在 `~/.config/ertangle/themes/<name>.toml` (詳見 [CONFIG.zh-TW.md](CONFIG.zh-TW.md#tui-主題-tui僅限全域設定))。
+- **面板**：主畫面的面板沒有外框。每個面板有一列標題，欄與欄之間以一條直線分隔，右欄的 Flow 與 Bus 之間以一條帶 Bus 標題的橫線分隔。目前聚焦的面板標題以強調色顯示。Transcript 標題依重要性依序列出 Session (標籤與分支)、context 用量、agent 與模型、費用 (包含 `CR <pct>%` prompt 快取命中率，以及閒置或休眠達 60 分鐘且 context >= 150k 時顯示警示色的 `cold` 標記，表示 prompt 快取可能已過期，下一則訊息會以原價重新處理整段對話)、背景處理程序 (點擊標題可開啟 `:ps`)、effort、角色、權限、捲動位置與傳輸方式。放不下的部分從尾端整段省略，且只有顯示全部專案時才會標出專案。Grid 中每格標題的顏色代表選取 (強調色)、等待中 (警示色) 或 Session 狀態。
+- **輸入列**：輸入列與面板之間以一條線分隔，文字接在 `›` 提示符號後面 (ertangle 命令列為 `:`，agent 指令列為 `/`)，隨內容增高，最多 8 列。提醒先按鍵時，分隔線與提示符號會變成警示色，進入輸入模式 (prompt、`:`、`!`、spawn、搜尋等) 時則為強調色。輸入列為空時顯示該模式的提示，開始輸入後提示會移到分隔線上。
+- **說明與覆蓋層**：覆蓋層 (說明、設定、選擇器、提問、`Space` 選單、QR Code、預覽) 保留外框。說明面板 (`?` / `:help` / `Space ?`) 以分類分頁整理，並支援即時 `/` 搜尋。較長的覆蓋層內容 (包含說明面板) 會顯示低調的單色捲軸。
 - **版本識別**：`ert --version` 與 TUI 狀態列皆會顯示 `v<semver>+<short_hash>`，方便辨識建置版本。
 
 ---
@@ -32,9 +32,9 @@
  Overview   Diff   Worktrees   Tasks   Flow
 ```
 
-- **第一列**：左側是專案列 (見下節)；專案少於兩個時改為顯示專案名稱。連線多台主機且設定主機篩選時，後面會接 `@host`。右側依序是 Agent 額度摘要 (額度偏低時以警示色顯示；點擊開啟 `:quota`)、執行中／全部 Session 數、未完成任務數與總費用。Token 數量改在 `:quota` 中查看。
-- **第二列**：視圖分頁，目前的視圖以強調色色塊標示；點擊分頁即可切換視圖。分頁後方依序是主機標籤 (多台主機時；點擊可篩選)、Bus 未讀訊息，以及與預設值不同的切換狀態。
-- 終端機較窄時，右側摘要會先省略額度，再省略費用、任務數，最後省略 Session 數；視圖分頁則縮短為第一個字母。
+- **第一列**：左側是專案列 (見下節)。專案少於兩個時改為顯示專案名稱。連線多台主機且設定主機篩選時，後面會接 `@host`。右側依序是 Agent 額度摘要 (額度偏低時以警示色顯示，點擊開啟 `:quota`)、執行中／全部 Session 數、未完成任務數與總費用。Token 數量改在 `:quota` 中查看。
+- **第二列**：視圖分頁，目前的視圖以強調色色塊標示，點擊分頁即可切換視圖。分頁後方依序是主機標籤 (連線多台主機時顯示，點擊可篩選)、Bus 未讀訊息，以及與預設值不同的切換狀態。
+- 終端機較窄時，右側摘要會先省略額度，再省略費用、任務數，最後省略 Session 數。視圖分頁則縮短為第一個字母。
 
 ---
 
@@ -45,14 +45,14 @@
 | 標示 | 意義 |
 |---|---|
 | 警示色色塊、`⏸N` | N 個 Session 正在等待你回答或核准 |
-| `✗` | 有 Session 失敗或額度用盡，而且你還沒看過；切到該專案或選取該 Session 後就會消失 |
+| `✗` | 有 Session 失敗或額度用盡，而且你還沒看過，切到該專案或選取該 Session 後就會消失 |
 | `●` | 有 Session 執行中 |
 | 強調色色塊 | 目前的專案範圍 |
-| `+N` | 有 N 個專案放不下；`+N ⏸` 表示其中有專案正在等待 |
+| `+N` | 有 N 個專案放不下，`+N ⏸` 表示其中有專案正在等待 |
 
-每個專案前面的數字是它的快速鍵：按 `Space 1`–`Space 9` 直接切換到該專案，按 `Space 0` 切換到 `全部`；第 10 個以後的專案沒有編號。也可以點擊專案，或按 `,` / `.` 切換到上一個／下一個專案 (`p`、`P`、`H` 用法不變)。點擊 `+N` 會開啟選擇器。空間不足時會先縮短名稱，再優先隱藏閒置的專案。
+每個專案前面的數字是它的快速鍵：按 `Space 1`–`Space 9` 直接切換到該專案，按 `Space 0` 切換到 `全部`。第 10 個以後的專案沒有編號。也可以點擊專案，或按 `,` / `.` 切換到上一個／下一個專案 (`p`、`P`、`H` 用法不變)。點擊 `+N` 會開啟選擇器。空間不足時會先縮短名稱，再優先隱藏閒置的專案。
 
-連線多台主機時，各主機登錄的專案 (`[tui].projects`) 都會列出；在某台主機上從清單移除的專案，其他主機也不會再列出，除非它還有執行中的 Session，或同名專案仍在另一台主機的清單中。變更約在 2 秒內同步。
+連線多台主機時，各主機登記的專案 (`[tui].projects`) 都會列出。在某台主機上從清單移除的專案，其他主機也不會再列出，除非它還有執行中的 Session，或同名專案仍在另一台主機的清單中。變更約在 2 秒內同步。
 
 ---
 
@@ -60,7 +60,7 @@
 
 連線兩台以上主機時，左側側邊欄以正交的 `(專案 × 主機)` 選擇器篩選，目前範圍顯示在專案列與標頭：
 
-- **`p`**：開啟邏輯專案選擇器 (`全部專案` 加上跨主機聚合的邏輯專案)；選取後會將側邊欄縮小至該專案 (跨主機)。
+- **`p`**：開啟邏輯專案選擇器 (`全部專案` 加上跨主機聚合的邏輯專案)，選取後會將側邊欄縮小至該專案 (跨主機)。
 - **`P`**：在目前專案與全部專案之間切換，並保留主機篩選條件。
 - **`H`**：循環切換主機篩選 (全部主機 → 本機 → 各遠端 → 全部主機)。也可直接點擊頂部 Header 的主機標籤來切換 `host_filter`。
 
@@ -79,7 +79,7 @@
 
 ## 協作實戰：Coordinator + Worker 多 Agent 開發流程
 
-針對跨多個模組的中大型功能，你可以啟動一個 **Coordinator** Session 負責拆解需求、在共享看板建立具相依性的任務，並同步在獨立 Git Worktree 中啟動多個 **Worker** Session 並行實作；你只需在同一個 TUI 內審查 Diff 並安全合併。
+針對跨多個模組的中大型功能，你可以啟動一個 **Coordinator** Session 負責拆解需求、在共享看板建立具相依性的任務，並同步在獨立 Git Worktree 中啟動多個 **Worker** Session 並行實作，你只需在同一個 TUI 內審查 Diff 並安全合併。
 
 ### 步驟 1：啟動 Coordinator (任選一種方式)
 
@@ -130,7 +130,7 @@
 
 - **左側 Sessions 面板**：顯示父子階層 (`↳ worker-backend [worker]`)、Worktree 分支名稱與正在執行的工具指標。
 - **中央 Tasks 視圖 (`Tab`)**：即時顯示 T1 與 T2 處於 `doing` 狀態。當 T1 與 T2 皆完成為 `done` 時，Daemon 會自動將 T3 從 `blocked` (`⧗`) 解鎖為 `todo`，並喚醒其負責人。
-- **省 Token 通訊協定**：Agent 間的訊息嚴格遵循精簡英文格式 (`TASK_DONE`、`TASK_BLOCKED`、`QUERY:`、`ANSWER:`) 且零寒暄；Worker 送出 `TASK_DONE` 後會立即結束回合。
+- **省 Token 通訊協定**：Agent 間的訊息嚴格遵循精簡英文格式 (`TASK_DONE`、`TASK_BLOCKED`、`QUERY:`、`ANSWER:`) 且零寒暄。Worker 送出 `TASK_DONE` 後會立即結束回合。
 
 ### 步驟 3：審查 Diff、處理衝突與安全合併
 
@@ -157,22 +157,22 @@
 | `:` | 開啟 ertangle **命令列** (支援 `Tab` 自動完成) |
 | `/` | 開啟 **agent 指令列**，執行所選 Session 的 Agent 自己的斜線指令 (支援 `Tab` 自動完成) |
 | `!` | 進入 **Shell 指令模式** (直接在所選 Session 的工作區執行 Shell 指令 `!<cmd>`) |
-| `n` | 建立新 Session (選擇 Agent、模型、輸入提示詞；支援 `Ctrl-R` 角色、`Ctrl-T` Worktree、`Ctrl-F` 推理深度；在專案標頭上按 `n` 可直接在該主機以專案根目錄為 `cwd` 建立，或在主機存根上使用已知的遠端工作目錄) |
+| `n` | 建立新 Session (選擇 Agent、模型、輸入提示詞，支援 `Ctrl-R` 角色、`Ctrl-T` Worktree、`Ctrl-F` 推理深度，在專案標頭上按 `n` 可直接在該主機以專案根目錄為 `cwd` 建立，或在主機存根上使用已知的遠端工作目錄) |
 | `i` / `Enter` | 聚焦輸入框以送出提示詞 (支援 `@peer` 與 `#channel` 路由)。在已達用量上限的 Session (`⊘`) 上會開啟選單，可調高上限並繼續、交接或結束 |
-| `j` / `k` 或 `↑` / `↓` | 在左側欄選取專案標頭、Session (`Sessions`) 與已結束摺疊區 (`Ended`)；移動游標不會改變 `Scope` 篩選；在 Diff 移動游標列；在 Tasks 視圖選取任務 |
+| `j` / `k` 或 `↑` / `↓` | 在左側欄選取專案標頭、Session (`Sessions`) 與已結束摺疊區 (`Ended`)。移動游標不會改變 `Scope` 篩選。在 Diff 移動游標列，在 Tasks 視圖選取任務 |
 | `,` / `.` | 切換到專案列的上一個／下一個專案 |
 | `Space 0`–`Space 9` | 切換到專案列上該編號的專案 (`0` 為全部) |
-| `p` (或點擊專案列的 `+N`) | 開啟寬版支援滑鼠的**專案選擇器 (Project Picker)** 浮層 (含全部專案與跨所有已連線主機的活躍優先、依最近使用排序專案清單，遠端專案標註 `@host`，採顯示寬度對齊與樣式標記列、活躍/總數計數、搜尋過濾、捲軸、點擊切換、滾輪捲動、按 `Ctrl-D` / `Delete` 移除無活躍 Session 的本機專案至 `[tui].hidden_projects`、點擊外部關閉；`Ctrl-B` 與 `:project open` 僅支援本機)。多主機 Scope 模式下選取邏輯專案會設定 `Scope` 的專案範圍 (跨主機)。若未帶 `--project` 從未知目錄啟動，會先彈出確認提示詢問是否開啟該目錄或改選其他專案 (若為 `$HOME` 或系統根目錄會顯示警告) |
+| `p` (或點擊專案列的 `+N`) | 開啟寬版支援滑鼠的**專案選擇器 (Project Picker)** 浮層 (含全部專案與跨所有已連線主機的活躍優先、依最近使用排序專案清單，遠端專案標註 `@host`，採顯示寬度對齊與樣式標記列、活躍/總數計數、搜尋過濾、捲軸、點擊切換、滾輪捲動、按 `Ctrl-D` / `Delete` 移除無活躍 Session 的本機專案至 `[tui].hidden_projects`、點擊外部關閉，`Ctrl-B` 與 `:project open` 僅支援本機)。多主機 Scope 模式下選取邏輯專案會設定 `Scope` 的專案範圍 (跨主機)。若未帶 `--project` 從未知目錄啟動，會先彈出確認提示詢問是否開啟該目錄或改選其他專案 (若為 `$HOME` 或系統根目錄會顯示警告) |
 | `l` / `→` / `h` / `←` / `Space` | 在側邊欄展開 (`l` / `→`) 或收合 (`h` / `←`) 專案群組標頭或已結束摺疊區 (`▸ Ended (N)`) (`Space` 為切換) |
-| `w` | 跨專案與跨已連線主機跳轉至下一個待處理的核准請求或提問 (`⏸N` 徽章；若目標位於其他專案或主機，會自動切換主機並將 `here` 範圍放寬為 `all`) |
+| `w` | 跨專案與跨已連線主機跳轉至下一個待處理的核准請求或提問 (`⏸N` 徽章，若目標位於其他專案或主機，會自動切換主機並將 `here` 範圍放寬為 `all`) |
 | `[` / `]` | 跳至上一個 / 下一個 Session |
 | `Ctrl-K` | **任意跳轉 (Jump-Anywhere)**：模糊搜尋並跳至任意 Session |
 | `Space s m` (或 `:model`) | 開啟所選 Session 的**模型選擇器** (輸入任意子字串/子序列過濾，`Enter` 切換) |
-| `Space ,` (或 `:settings`) | 開啟**設定面板** (按 `s` 切換全域 / 專案 `.ertangle/config.toml`、按 `Del` 清除專案覆寫；調整預設 Agent、Worker 順序、模型、推理深度、自動壓縮與各角色的 `auto_compact_max_tokens`、用量上限、委派模式、防休眠、Web 版支援、`[review]` 自動程式碼審查等；模型限制 `allowed_models` / `blocked_models` 則在全域 `config.toml` 的 `[roles.<role>]` 設定) |
-| `Space w` (或 `:web qr`) | 顯示 **Web 版一次性配對連結與 QR Code** 彈出視窗 (5 分鐘內有效、限用一次；視窗顯示剩餘時間，按 `r` 換新的配對碼、`c` 複製；`:web copy` 只複製不開視窗) |
-| `q` / `Q` | `q` 離開 TUI (Daemon 與 Agent 會在背景持續執行)；`Q` 停止 Daemon (等同 `:shutdown`) |
+| `Space ,` (或 `:settings`) | 開啟**設定面板** (按 `s` 切換全域 / 專案 `.ertangle/config.toml`、按 `Del` 清除專案覆寫，可調整預設 Agent、Worker 順序、模型、推理深度、自動壓縮與各角色的 `auto_compact_max_tokens`、用量上限、委派模式、防休眠、Web 版支援、`[review]` 自動程式碼審查等，模型限制 `allowed_models` / `blocked_models` 則在全域 `config.toml` 的 `[roles.<role>]` 設定) |
+| `Space w` (或 `:web qr`) | 顯示 **Web 版一次性配對連結與 QR Code** 彈出視窗 (5 分鐘內有效、限用一次，視窗顯示剩餘時間，按 `r` 換新的配對碼、`c` 複製，`:web copy` 只複製不開視窗) |
+| `q` / `Q` | `q` 離開 TUI (Daemon 與 Agent 會在背景持續執行)，`Q` 停止 Daemon (等同 `:shutdown`) |
 
-**自動程式碼審查設定** (`:settings` 的 `2: Spawn & Git` 分頁；詳見 [`[review]`](CONFIG.zh-TW.md#自動程式碼審查-review))：
+**自動程式碼審查設定** (`:settings` 的 `2: Spawn & Git` 分頁，詳見 [`[review]`](CONFIG.zh-TW.md#自動程式碼審查-review))：
 
 | 項目 | 設定鍵 | 可選值 |
 | --- | --- | --- |
@@ -191,29 +191,29 @@
 | `T` (或 `:thoughts`) | 展開 / 收合 Agent 思考過程 (`⋯`，預設收合並附動態進度動畫) |
 | `O` (或 `:tools`) | 摺疊 / 展開工具呼叫 (連續成功的工具呼叫預設摺疊) |
 | `f` (或 `:find <text>`) | 在對話紀錄或 Diff 中**即時搜尋** (`Enter`/`↓` 下一筆、`↑` 上一筆、`Esc` 離開) |
-| 滑鼠拖曳 | 在中央面板選取文字；放開即透過 **OSC 52** 複製到剪貼簿 |
-| 點擊檔案連結 / 路徑 | 開啟置中的**檔案預覽浮層**，支援 `file://`、無 scheme 的 Markdown 連結與純文字／反引號路徑 (支援 `#L<start>-L<end>` 與 `:line` 行號；Markdown 檔預設以渲染檢視開啟，按 `r`/`m` 切換 Rendered / Raw；`j`/`k`/`Ctrl+d`/`Ctrl+u`/`PgUp`/`PgDn`/`g`/`G` 捲動、`y` 複製路徑、`o` 外部開啟、`Esc`/`q` 或點擊外部關閉) |
+| 滑鼠拖曳 | 在中央面板選取文字，放開即透過 **OSC 52** 複製到剪貼簿 |
+| 點擊檔案連結 / 路徑 | 開啟置中的**檔案預覽浮層**，支援 `file://`、無 scheme 的 Markdown 連結與純文字／反引號路徑 (支援 `#L<start>-L<end>` 與 `:line` 行號，Markdown 檔預設以渲染檢視開啟，按 `r`/`m` 切換 Rendered / Raw，`j`/`k`/`Ctrl+d`/`Ctrl+u`/`PgUp`/`PgDn`/`g`/`G` 捲動、`y` 複製路徑、`o` 外部開啟、`Esc`/`q` 或點擊外部關閉) |
 | 滑鼠滾輪 | 游標位於左側欄時捲動 `Sessions`，開啟選擇器浮層時捲動清單，其餘情況捲動中央面板 |
 | `Y` (或 `:copy`) | 複製目前中央面板完整內容 (自動排除標題、分隔線與側邊欄) |
 | `F2` | 切換滑鼠擷取模式 (關閉後可使用終端機原生選取，或直接用 `Shift`+拖曳) |
 | `PgUp` / `PgDn` | 向上 / 向下捲動對話紀錄 (會暫停自動捲動) |
 | `Home` / `End` | 跳至頂端 / 跳至底端並恢復自動追蹤 (`▼ follow`) |
-| `P` | 切換專案檢視範圍：僅目前專案 (`here`) ↔ 全部專案 (`all`)。多主機 Scope 模式會切換 `Scope` 的專案範圍並保留主機篩選條件；其他專案或主機有待處理項目時會顯示 `⏸N` 徽章 |
+| `P` | 切換專案檢視範圍：僅目前專案 (`here`) ↔ 全部專案 (`all`)。多主機 Scope 模式會切換 `Scope` 的專案範圍並保留主機篩選條件。其他專案或主機有待處理項目時會顯示 `⏸N` 徽章 |
 | `H` | (多主機) 循環切換主機篩選：全部主機 → 本機 → 各遠端 → 全部主機 |
 
 ### 提示詞輸入與佇列
 
 | 快速鍵 / 語法 | 功能說明 |
 | --- | --- |
-| `!<cmd>` | **在 Session 工作區直接執行 Shell 指令** (不經過 Agent，例如 `!cargo test`；或在 Normal 模式按 `!`) |
-| `@filename` | **模糊檔案附加**：輸入 `@` 模糊搜尋專案檔案；自動附加純文字檔 (上限 256 KB) 或圖片 (上限 5 MB) |
-| `Ctrl-V` | 從系統剪貼簿貼上圖片，Normal 模式亦可使用 (Linux 需安裝 `wl-paste` 或 `xclip`；macOS 使用 `pngpaste` 或內建的 `osascript`) |
+| `!<cmd>` | **在 Session 工作區直接執行 Shell 指令** (不經過 Agent，例如 `!cargo test`，或在 Normal 模式按 `!`) |
+| `@filename` | **模糊檔案附加**：輸入 `@` 模糊搜尋專案檔案，自動附加純文字檔 (上限 256 KB) 或圖片 (上限 5 MB) |
+| `Ctrl-V` | 從系統剪貼簿貼上圖片，Normal 模式亦可使用 (Linux 需安裝 `wl-paste` 或 `xclip`，macOS 使用 `pngpaste` 或內建的 `osascript`) |
 | 拖曳檔案 (Drag & Drop) | 從檔案管理員拖曳檔案至終端機即可自動插入 `@path` |
-| `Shift-Enter` / `Ctrl-Enter` / `Ctrl-J` | 在輸入框內原生換行 (透過 Kitty 鍵盤增強協定，附 `Ctrl-J` 後備；最高展開至 8 列) |
+| `Shift-Enter` / `Ctrl-Enter` / `Ctrl-J` | 在輸入框內原生換行 (透過 Kitty 鍵盤增強協定，附 `Ctrl-J` 後備，最高展開至 8 列) |
 | `Option` / `Cmd` 編輯快速鍵 | 支援 macOS / readline 游標移動與刪除快速鍵 (`Option+Left/Right`、`Option+Backspace` / `Ctrl-W`、`Option+Delete`、`Cmd+Left/Right/Backspace`、`Ctrl-K`) |
 | 已停止 Session 送出確認 | 對已結束、失敗或休眠中的 Session 送出訊息前會彈出確認提示，同意後自動恢復或喚醒 (取消時保留草稿) |
-| `Alt-Enter` | **加入提示詞佇列**：若 Session 正忙碌，先排入 Daemon 佇列，待閒置時自動送出；排隊中的提示詞會以較暗樣式加上 `[排隊中]` 顯示於對話紀錄尾端，送出後即轉為一般提示詞列 |
-| Agent 忙碌時按 `Enter` | 提示詞立即送給 Agent，在 Agent 讀取前以較暗樣式加上 `[等待送達 · S 立即送出]` 顯示 (Claude 與 Codex 在步驟之間讀取，ACP Agent 在前一輪結束後逐則讀取；按 `S` 或 `:sendnow` 可中斷目前回合併立即送出等待中的提示詞；按 `x` 中斷或達到用量上限時，ACP Agent 尚未讀取的提示詞不會送出，逐字稿會註明幾則未送出；Claude 則會在按 `x` 後接著處理已收到的提示詞)，讀取後在對應位置轉為一般提示詞列 |
+| `Alt-Enter` | **加入提示詞佇列**：若 Session 正忙碌，先排入 Daemon 佇列，待閒置時自動送出。排隊中的提示詞會以較暗樣式加上 `[排隊中]` 顯示於對話紀錄尾端，送出後即轉為一般提示詞列 |
+| Agent 忙碌時按 `Enter` | 提示詞立即送給 Agent，在 Agent 讀取前以較暗樣式加上 `[等待送達 · S 立即送出]` 顯示 (Claude 與 Codex 在步驟之間讀取，ACP Agent 在前一輪結束後逐則讀取。按 `S` 或 `:sendnow` 可中斷目前回合併立即送出等待中的提示詞。按 `x` 中斷或達到用量上限時，ACP Agent 尚未讀取的提示詞不會送出，逐字稿會註明幾則未送出，Claude 則會在按 `x` 後接著處理已收到的提示詞)，讀取後在對應位置轉為一般提示詞列 |
 | `↑` / `↓` | 瀏覽指令與提示詞歷史紀錄 (重啟後仍會保留) |
 
 ### 建立 Session 模式快速鍵 (Spawn Mode)
@@ -242,7 +242,7 @@
 | `S` | 中斷目前回合併立即送出等待中的提示詞 (`:sendnow`) |
 | `K` | 強制終止所選 Agent 子處理程序 (Kill) |
 | `a` / `A` / `d` | 權限核准請求：允許一次 / 這個 Session 內的相同操作都允許 / 拒絕 |
-| `v` | 展開或收合核准提示，查看完整的請求內容 (內容超出畫面時；Diff 檢視除外) |
+| `v` | 展開或收合核准提示，查看完整的請求內容 (僅在內容超出畫面時可用，Diff 檢視除外) |
 
 ---
 
@@ -251,12 +251,12 @@
 按 `:` 開啟命令列，支援 `Tab` 自動完成：
 
 - `:spawn [--role <role>] <agent>[:model] <prompt>` — 建立新 Agent Session (例如 `:spawn --role coordinator claude:opus "plan architecture"`)
-- `:model [name]` — 從下一回合起切換所選 Session 的模型 (不帶參數會開啟選擇器；亦可按 `Space s m`)
+- `:model [name]` — 從下一回合起切換所選 Session 的模型 (不帶參數會開啟選擇器，亦可按 `Space s m`)
 - `:effort [low|medium|high|xhigh|max]` — 切換或檢視推理深度
 - `:rename <label>` — 重新命名所選 Session
-- `:playbook [<name> <goal>]` — 啟動多 Agent 團隊劇本；不帶參數會開啟選擇器 (亦可按 `Space s b`)
+- `:playbook [<name> <goal>]` — 啟動多 Agent 團隊劇本，不帶參數會開啟選擇器 (亦可按 `Space s b`)
 - `:export [path]` — 將所選 Session (含其子 Session 樹) 匯出為 Markdown 至 `.ertangle/exports/<label>-<timestamp>.md` 並透過 OSC 52 複製
-- `:exec <cmd>` (或 `:sh`) — 直接在 Session 工作區執行 Shell 指令 (繞過 Agent；亦可直接輸入 `!<cmd>`)
+- `:exec <cmd>` (或 `:sh`) — 直接在 Session 工作區執行 Shell 指令 (繞過 Agent，亦可直接輸入 `!<cmd>`)
 - `:login <agent>` — 暫停 TUI 並執行該 Agent 的原生登入流程 (`claude /login`、`codex login`、`opencode auth login`、`copilot`、`agy`)，結束後立即更新登入狀態 (`Request::RefreshAuth`)。僅限本機，連線遠端 Daemon 時會拒絕。
 - `:shell [cmd]` / `:interactive [cmd]` — 暫停 TUI 並開啟 `$SHELL` (或透過 `$SHELL -c` 執行 `cmd`)，結束後回到 TUI (含非零結束碼或 Ctrl-C)。僅限本機，連線遠端 daemon 時會拒絕。
 - `:handoff <agent> [note]` — 將目前 Session 交接給其他 Agent
@@ -276,17 +276,17 @@
 - `:host <target|all>` — 在多主機模式下依主機過濾 Session
 - `:remote` — 顯示遠端連線資訊、Tailscale IP 與 Web 版網址
 - `:notify on|off|test` — 切換桌面通知或發送測試通知
-- `:skill install|uninstall [targets...]` — 安裝或移除內嵌的 `ertangle-ade` 技能 (`claude`、`agents`、`codex`、`opencode`、`all`；省略目標時會開啟自動偵測選擇器)
+- `:skill install|uninstall [targets...]` — 安裝或移除內嵌的 `ertangle-ade` 技能 (`claude`、`agents`、`codex`、`opencode`、`all`，省略目標時會開啟自動偵測選擇器)
 - `:shutdown` — 關閉 Daemon 與所有執行中的 Agent (需以 `:shutdown!` 確認)
 
-**Agent 指令**：按 `/` 開啟 agent 指令列，只列出所選 Session 的 Agent 回報的斜線指令，提示框標題會標示所屬的 Agent (例如 `claude 指令`)。在 prompt 輸入 (`i`) 開頭輸入 `/name` 也一樣，提示與 `Tab` 自動完成相同。`/name` 會原樣送給所選 Session，即使 ertangle 有同名命令也一樣 (`/model` 送給 Agent，`:model` 仍是 ertangle 的)；`//name` 仍可使用。對話紀錄以指令樣式顯示 (`⌘ /name args`)；Claude 指令印出的內容會顯示在 `⎿` 之後。
+**Agent 指令**：按 `/` 開啟 agent 指令列，只列出所選 Session 的 Agent 回報的斜線指令，提示框標題會標示所屬的 Agent (例如 `claude 指令`)。在 prompt 輸入 (`i`) 開頭輸入 `/name` 也一樣，提示與 `Tab` 自動完成相同。`/name` 會原樣送給所選 Session，即使 ertangle 有同名命令也一樣 (`/model` 送給 Agent，`:model` 仍是 ertangle 的)。`//name` 仍可使用。對話紀錄以指令樣式顯示 (`⌘ /name args`)。Claude 指令印出的內容會顯示在 `⎿` 之後。
 
 | 輸入 | 結果 |
 | --- | --- |
 | Agent 回報過的 `/name` | 送給 Agent |
-| Agent 沒有回報的 `/name` | 送給 Agent；狀態列提示可能被當成一般文字 |
-| 只有 ertangle 有的 `/name` | 不送出；狀態列提示改用 `:name` |
-| 只有 Agent 有的 `:name` | 未知的命令；狀態列提示改用 `/name` |
+| Agent 沒有回報的 `/name` | 送給 Agent，狀態列提示可能被當成一般文字 |
+| 只有 ertangle 有的 `/name` | 不送出，狀態列提示改用 `:name` |
+| 只有 Agent 有的 `:name` | 未知的命令，狀態列提示改用 `/name` |
 
 沒有選取 Session，或 Agent 沒有回報任何指令時，提示框會以一行說明。
 
@@ -296,10 +296,10 @@
 
 1. 在 A 執行 `:hosts pair <名稱> <host:port>` (或 `ertangle hosts pair <名稱> <host:port>`)。
 2. B 的 TUI 與 Web UI 顯示配對提示與 6 位數配對碼。
-3. 在 A 的輸入框輸入配對碼 (`Enter` 送出，`Esc` 取消)。配對碼 60 秒後失效；配對失敗時需重新發起。
+3. 在 A 的輸入框輸入配對碼 (`Enter` 送出，`Esc` 取消)。配對碼 60 秒後失效。配對失敗時需重新發起。
 
-已配對的主機都可以傳訊息、傳送分支，以及在 B 上啟動 worker。B 不會被詢問是否同意 spawn：遠端 worker 啟動時會顯示通知，說明哪台主機在哪個專案啟動了哪個 session，稽核紀錄也會保留。發送端使用的專案名稱在 B 上符合多個相近專案時，B 會詢問要使用哪一個 (可在 TUI 或 Web UI 回答，沒有回應即拒絕 spawn)；完全沒有符合時，發送端會收到錯誤並建議改用 `scratch@host`。可隨時停用或忘記主機來切斷連線。
+已配對的主機都可以傳訊息、傳送分支，以及在 B 上啟動 worker。B 不會被詢問是否同意 spawn：遠端 worker 啟動時會顯示通知，說明哪台主機在哪個專案啟動了哪個 session，稽核紀錄也會保留。發送端使用的專案名稱在 B 上符合多個相近專案時，B 會詢問要使用哪一個 (可在 TUI 或 Web UI 回答，沒有回應即拒絕 spawn)。完全沒有符合時，發送端會收到錯誤並建議改用 `scratch@host`。可隨時停用或忘記主機來切斷連線。
 
 沒有監聽的已配對主機 (只對外撥接的筆電) 在連線期間與其他遠端主機一樣顯示：TUI 透過本機 daemon 連到它。
 
-**設定 →「跨主機」** (`Space ,`) 顯示本機公鑰與已配對的 Web 裝置；在主機列按 `Enter` 開啟 `:hosts`。
+**設定 →「跨主機」** (`Space ,`) 顯示本機公鑰與已配對的 Web 裝置。在主機列按 `Enter` 開啟 `:hosts`。
