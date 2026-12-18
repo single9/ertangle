@@ -1,6 +1,28 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [1.15.0] - 2026-12-18
+
+### 🚀 Features
+
+- *(worktree)* Merge a worker while the main workspace has unrelated local changes, and name the files when they overlap (T219)
+- *(worktree)* Remove the worktree at once when an agent kills a worker that left nothing unmerged, or say why it is kept (T220)
+- *(worktree)* Name the linked files and the shared cargo target in the spawn reply (T221)
+- *(cli)* Add `ertangle clean` to remove the shared cargo target (T222)
+- *(tui)* Set idle auto-compact in settings
+- *(tui)* Hint at an expired prompt cache for sleeping sessions too
+
+### 🐛 Bug Fixes
+
+- *(collab)* Send collaboration instructions once, and keep them after a compaction
+- *(worktree)* Keep local changes when a squash merge fails
+- *(ui)* Reword the cold cache hint in plain language
+
+### 📚 Documentation
+
+- Link the website, https://ertangle.single9.net/, from the READMEs
+- Tidy the zh-TW wording of the user docs
+
 ## [1.14.0] - 2026-12-17
 
 ### 🚀 Features
