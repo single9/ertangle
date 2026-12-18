@@ -47,6 +47,7 @@ pub(crate) enum Item {
     TokenHints,
     AutoCompact,
     AutoCompactMidTurn,
+    AutoCompactIdle,
     AutoCompactThreshold,
     AutoCompactMaxTokens,
     CoordinatorAutoCompactMaxTokens,
@@ -73,7 +74,7 @@ pub(crate) enum Item {
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 55] = [
+pub(crate) const ITEMS: [Item; 56] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -105,6 +106,7 @@ pub(crate) const ITEMS: [Item; 55] = [
     Item::TokenHints,
     Item::AutoCompact,
     Item::AutoCompactMidTurn,
+    Item::AutoCompactIdle,
     Item::AutoCompactThreshold,
     Item::AutoCompactMaxTokens,
     Item::CoordinatorAutoCompactMaxTokens,
@@ -331,6 +333,7 @@ impl Item {
             | Item::TokenHints
             | Item::AutoCompact
             | Item::AutoCompactMidTurn
+            | Item::AutoCompactIdle
             | Item::AutoCompactThreshold
             | Item::AutoCompactMaxTokens
             | Item::CoordinatorAutoCompactMaxTokens
@@ -430,6 +433,7 @@ impl Item {
             Item::TokenHints => tr!("附上省 token 提示"),
             Item::AutoCompact => tr!("上下文快滿時自動 compact"),
             Item::AutoCompactMidTurn => tr!("長回合中途 compact"),
+            Item::AutoCompactIdle => tr!("閒置自動 compact"),
             Item::AutoCompactThreshold => tr!("自動 compact 門檻"),
             Item::AutoCompactMaxTokens => tr!("自動 compact token 上限"),
             Item::CoordinatorAutoCompactMaxTokens => tr!("Coordinator compact 上限"),
@@ -478,6 +482,7 @@ impl Item {
             Item::AutoResume => on_off(c.agent_spawn.auto_resume()),
             Item::AutoCompact => on_off(c.auto_compact.enabled()),
             Item::AutoCompactMidTurn => on_off(c.auto_compact.mid_turn()),
+            Item::AutoCompactIdle => c.auto_compact.idle_minutes().unwrap_or(0).to_string(),
             Item::AutoCompactThreshold => c.auto_compact.threshold_percent().to_string(),
             Item::AutoCompactMaxTokens => c
                 .auto_compact
@@ -666,6 +671,15 @@ impl Item {
                 pair("workspace_write", "workspace_write"),
                 pair("read_only", "read_only"),
             ],
+            Item::AutoCompactIdle => {
+                let mut v = vec![pair("0", &tr!("關閉"))];
+                v.extend(
+                    ["45", "50", "55"]
+                        .iter()
+                        .map(|m| pair(m, &tr!("{m} 分鐘", m = m))),
+                );
+                v
+            }
             Item::AutoCompactThreshold => ["50", "60", "70", "80", "90"]
                 .iter()
                 .map(|p| pair(p, &format!("{p}%")))
@@ -872,6 +886,9 @@ impl Item {
             Item::AutoCompactMidTurn => tr!(
                 "單一回合中上下文就超過門檻時，請 Claude session 先 commit 並結束回合，閒置後自動 compact 再接續任務 (ACP agent 已有原生 compact，不受影響)。"
             ),
+            Item::AutoCompactIdle => tr!(
+                "coordinator 閒置這麼久後，趁 prompt 快取還有效時先 compact，下一則訊息就不必以原價重讀整段對話 (預設關閉)。Claude 的快取約 1 小時後失效。"
+            ),
             Item::AutoCompactThreshold => tr!("觸發自動 compact 的上下文使用率百分比 (預設 80%)。"),
             Item::AutoCompactMaxTokens => tr!(
                 "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比；開啟選單可直接輸入數字)。"
@@ -1004,6 +1021,7 @@ impl Item {
             Item::TokenHints => l.collab.token_hints.is_some(),
             Item::AutoCompact => l.auto_compact.enabled.is_some(),
             Item::AutoCompactMidTurn => l.auto_compact.mid_turn.is_some(),
+            Item::AutoCompactIdle => l.auto_compact.idle_minutes.is_some(),
             Item::AutoCompactThreshold => l.auto_compact.threshold_percent.is_some(),
             Item::AutoCompactMaxTokens => l.auto_compact.max_tokens.is_some(),
             Item::CoordinatorAutoCompactMaxTokens => l
@@ -1074,6 +1092,7 @@ impl Item {
             Item::TokenHints => (&["collab"], "token_hints"),
             Item::AutoCompact => (&["auto_compact"], "enabled"),
             Item::AutoCompactMidTurn => (&["auto_compact"], "mid_turn"),
+            Item::AutoCompactIdle => (&["auto_compact"], "idle_minutes"),
             Item::AutoCompactThreshold => (&["auto_compact"], "threshold_percent"),
             Item::AutoCompactMaxTokens => (&["auto_compact"], "max_tokens"),
             Item::CoordinatorAutoCompactMaxTokens => {
@@ -1681,12 +1700,14 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
     }
     if matches!(
         item,
-        Item::AutoCompactThreshold
+        Item::AutoCompactIdle
+            | Item::AutoCompactThreshold
             | Item::AutoCompactMaxTokens
             | Item::CoordinatorAutoCompactMaxTokens
             | Item::WorkerAutoCompactMaxTokens
     ) {
         let dotted_key = match item {
+            Item::AutoCompactIdle => "auto_compact.idle_minutes",
             Item::AutoCompactThreshold => "auto_compact.threshold_percent",
             Item::AutoCompactMaxTokens => "auto_compact.max_tokens",
             Item::CoordinatorAutoCompactMaxTokens => "roles.coordinator.auto_compact_max_tokens",
@@ -1777,7 +1798,8 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::AutoResume => (&["agent_spawn"], "auto_resume"),
         Item::AutoCompact => (&["auto_compact"], "enabled"),
         Item::AutoCompactMidTurn => (&["auto_compact"], "mid_turn"),
-        Item::AutoCompactThreshold
+        Item::AutoCompactIdle
+        | Item::AutoCompactThreshold
         | Item::AutoCompactMaxTokens
         | Item::CoordinatorAutoCompactMaxTokens
         | Item::WorkerAutoCompactMaxTokens => return,

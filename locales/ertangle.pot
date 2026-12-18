@@ -3390,7 +3390,7 @@ msgstr ""
 msgid "跨主機配對 ({host})"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-daemon/src/xhost_spawn.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "關閉"
 msgstr ""
 
@@ -6997,6 +6997,10 @@ msgid "長回合中途 compact"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "閒置自動 compact"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "自動 compact 門檻"
 msgstr ""
 
@@ -7110,6 +7114,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "關"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "{m} 分鐘"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7278,6 +7286,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "單一回合中上下文就超過門檻時，請 Claude session 先 commit 並結束回合，閒置後自動 compact 再接續任務 (ACP agent 已有原生 compact，不受影響)。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "coordinator 閒置這麼久後，趁 prompt 快取還有效時先 compact，下一則訊息就不必以原價重讀整段對話 (預設關閉)。Claude 的快取約 1 小時後失效。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

@@ -605,18 +605,25 @@ impl Session {
     /// Returns `true` when the session is idle with at least `min_tokens` of context and
     /// `last_turn_ms` is at least `ttl_ms` old.
     pub fn is_cache_cold(&self, now_ms: u64, ttl_ms: u64, min_tokens: u64) -> bool {
-        self.status == SessionStatus::Idle
-            && self.context.is_some_and(|c| c.used >= min_tokens)
+        self.status == SessionStatus::Idle && self.cache_expired(now_ms, ttl_ms, min_tokens)
+    }
+
+    /// Whether the context holds at least `min_tokens` and the last turn is at least `ttl_ms` old.
+    fn cache_expired(&self, now_ms: u64, ttl_ms: u64, min_tokens: u64) -> bool {
+        self.context.is_some_and(|c| c.used >= min_tokens)
             && self
                 .last_turn_ms
                 .is_some_and(|t| now_ms.saturating_sub(t) >= ttl_ms)
     }
 
     /// Default cold-cache check using [`CACHE_COLD_TTL_MS`] and [`CACHE_COLD_MIN_TOKENS`]
-    /// for Claude Code or sessions that report cache metrics.
+    /// for Claude Code or sessions that report cache metrics. Unlike [`Self::is_cache_cold`] it
+    /// also covers sleeping sessions, as a daemon restart leaves idle ones: waking them re-reads
+    /// the whole context too.
     pub fn is_cache_cold_default(&self, now_ms: u64) -> bool {
-        (self.kind == AgentKind::ClaudeCode || self.cost.has_cache_metrics())
-            && self.is_cache_cold(now_ms, CACHE_COLD_TTL_MS, CACHE_COLD_MIN_TOKENS)
+        matches!(self.status, SessionStatus::Idle | SessionStatus::Sleeping)
+            && (self.kind == AgentKind::ClaudeCode || self.cost.has_cache_metrics())
+            && self.cache_expired(now_ms, CACHE_COLD_TTL_MS, CACHE_COLD_MIN_TOKENS)
     }
 
     /// Which project this session belongs to: main repo for worktrees, otherwise working directory.
@@ -3710,6 +3717,30 @@ pub(crate) mod tests {
         s.status = SessionStatus::Idle;
         s.last_turn_ms = None;
         assert!(!s.is_cache_cold(1_000_000 + 3_600_000, 3_600_000, 150_000));
+    }
+
+    #[test]
+    fn cold_cache_hint_covers_sleeping_sessions_but_idle_compaction_does_not() {
+        let mut s = sample_session("s1");
+        s.kind = AgentKind::ClaudeCode;
+        s.context = Some(ContextUsage {
+            used: CACHE_COLD_MIN_TOKENS,
+            window: Some(1_000_000),
+        });
+        s.last_turn_ms = Some(1_000_000);
+        let later = 1_000_000 + CACHE_COLD_TTL_MS;
+        for (status, hint) in [
+            (SessionStatus::Idle, true),
+            (SessionStatus::Sleeping, true),
+            (SessionStatus::Busy, false),
+            (SessionStatus::Exited, false),
+        ] {
+            s.status = status;
+            assert_eq!(s.is_cache_cold_default(later), hint, "{status:?}");
+        }
+        s.status = SessionStatus::Sleeping;
+        assert!(!s.is_cache_cold_default(later - 1));
+        assert!(!s.is_cache_cold(later, CACHE_COLD_TTL_MS, CACHE_COLD_MIN_TOKENS));
     }
 
     #[test]

@@ -3793,6 +3793,15 @@ fn settings_panel_cycles_values_and_writes_config() {
     let cfg = ertangle_daemon::config::Config::load_file(&cfg_path);
     assert_eq!(cfg.auto_compact.threshold_percent(), 90);
 
+    // Idle auto-compact: off by default -> Right picks 45 minutes -> Left turns it off again.
+    app.settings.as_mut().unwrap().cursor = idx(crate::settings::Item::AutoCompactIdle);
+    crate::settings::handle_key(&mut app, None, key(KeyCode::Right));
+    let cfg = ertangle_daemon::config::Config::load_file(&cfg_path);
+    assert_eq!(cfg.auto_compact.idle_minutes(), Some(45));
+    crate::settings::handle_key(&mut app, None, key(KeyCode::Left));
+    let cfg = ertangle_daemon::config::Config::load_file(&cfg_path);
+    assert_eq!(cfg.auto_compact.idle_minutes(), None);
+
     // Auto-compact max_tokens: default unset (0 / percentage-only) -> Right sets 100,000 -> Left clears -> Left sets 0 (disabled).
     app.settings.as_mut().unwrap().cursor = idx(crate::settings::Item::AutoCompactMaxTokens);
     crate::settings::handle_key(&mut app, None, key(KeyCode::Right));
