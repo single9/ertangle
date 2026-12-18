@@ -13,6 +13,8 @@
 
 [English](README.md) | [繁體中文](README.zh-TW.md)
 
+[Website](https://ertangle.single9.net/) | [Docs](https://ertangle.single9.net/docs/getting-started/)
+
 **Orchestrate multiple coding agents concurrently in your terminal—each in its own Git worktree, collaborating over MCP, reviewed and merged from one keyboard-driven TUI.**
 
 Run **Claude Code**, **Antigravity (Gemini)**, **OpenCode**, and **Codex** side by side on the same repository without file conflicts, vendor lock-in, or heavy Electron IDEs (lightweight native Rust daemon).

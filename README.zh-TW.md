@@ -13,6 +13,8 @@
 
 [English](README.md) | [繁體中文](README.zh-TW.md)
 
+[官方網站](https://ertangle.single9.net/zh-tw/) | [線上文件](https://ertangle.single9.net/zh-tw/docs/getting-started/)
+
 **在終端機裡同時指揮多家 Coding Agent 平行開發——每個 Agent 擁有獨立的 Git Worktree、透過 MCP 自主協作，並從單一鍵盤驅動的 TUI 完成即時審查與安全合併。**
 
 在同一個專案裡混編 **Claude Code**、**Antigravity (Gemini)**、**OpenCode** 與 **Codex**，互不衝突、不綁定單一廠商，也不用開笨重的 Electron IDE (輕量原生 Rust 常駐 Daemon)。
