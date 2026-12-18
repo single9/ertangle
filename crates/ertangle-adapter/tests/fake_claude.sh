@@ -12,6 +12,12 @@ while [ $# -gt 0 ]; do
   shift
 done
 while IFS= read -r line; do
+  case "$line" in
+    *'"subtype":"initialize"'*)
+      printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"ertangle-init","response":{"commands":[{"name":"compact"},{"name":"context"}]}}}'
+      continue
+      ;;
+  esac
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"'"$sid"'","model":"fake-model","tools":[]}'
   printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"'"$resumed"'pong from fake\n"}}}'
   printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.25,"usage":{"input_tokens":3,"output_tokens":4}}'

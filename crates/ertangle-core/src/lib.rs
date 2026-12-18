@@ -2208,7 +2208,7 @@ impl State {
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.slash_commands = commands.clone();
                 }
-                // Claude reports its commands only after the first prompt, so re-mark what is already echoed.
+                // The command list can arrive after a prompt was echoed, so re-mark what is already there.
                 if let Some(buf) = self.transcripts.get_mut(session) {
                     for line in buf.iter_mut() {
                         if let Some(text) = line.strip_prefix(USER_PROMPT_MARK) {

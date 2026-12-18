@@ -179,6 +179,7 @@ impl Conn {
         };
         match msg.get("type").and_then(|v| v.as_str()).unwrap_or("") {
             "system" => self.on_system(&msg),
+            "control_response" => self.on_control_response(&msg),
             "stream_event" => self.on_stream_event(&msg),
             "assistant" => self.on_assistant(&msg),
             "user" => self.on_user(&msg),
@@ -199,13 +200,7 @@ impl Conn {
                 self.emit(AgentEvent::Model(model.to_string()));
             }
             if let Some(cmds) = msg["slash_commands"].as_array() {
-                let names: Vec<String> = cmds
-                    .iter()
-                    .filter_map(|c| c.as_str().map(str::to_string))
-                    .collect();
-                if !names.is_empty() {
-                    self.emit(AgentEvent::Commands(names));
-                }
+                self.emit_commands(cmds.iter().filter_map(Value::as_str));
             }
             // Send every time: after resuming the ID may change; the latest takes precedence.
             if let Some(id) = msg["session_id"].as_str().filter(|s| !s.is_empty()) {
@@ -213,6 +208,24 @@ impl Conn {
             }
             // Status is set to Idle by the daemon upon startup completion and restored to Idle by `result` at turn end;
             // do not emit Idle here, otherwise the UI would appear idle while the initial prompt is still being processed.
+        }
+    }
+
+    /// Replies to our control requests; only `initialize` carries something we use.
+    fn on_control_response(&self, msg: &Value) {
+        if msg.pointer("/response/request_id").and_then(Value::as_str) != Some(INIT_REQUEST_ID) {
+            return;
+        }
+        let commands = msg.pointer("/response/response/commands");
+        if let Some(cmds) = commands.and_then(Value::as_array) {
+            self.emit_commands(cmds.iter().filter_map(|c| c.get("name")?.as_str()));
+        }
+    }
+
+    fn emit_commands<'a>(&self, names: impl Iterator<Item = &'a str>) {
+        let names: Vec<String> = names.map(str::to_string).collect();
+        if !names.is_empty() {
+            self.emit(AgentEvent::Commands(names));
         }
     }
 
@@ -636,6 +649,18 @@ fn truncate(s: &str, max: usize) -> String {
 // Control handle
 // ---------------------------------------------------------------------------
 
+const INIT_REQUEST_ID: &str = "ertangle-init";
+
+/// Control message whose reply lists the slash commands. `system/init` lists them too, but only
+/// arrives after the first prompt.
+fn initialize_request() -> Value {
+    json!({
+        "type": "control_request",
+        "request_id": INIT_REQUEST_ID,
+        "request": { "subtype": "initialize" }
+    })
+}
+
 /// Control message for switching models.
 fn set_model_request(model: &str) -> Value {
     json!({
@@ -974,6 +999,10 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
     }
 
     let control = ClaudeControl { conn, child };
+    // Best-effort: without it the commands still arrive after the first prompt.
+    if let Err(e) = control.conn.send_raw(&initialize_request()) {
+        tracing::debug!("claude initialize: {e:#}");
+    }
     if let Some(p) = &spec.initial_prompt {
         control.send_input_with(p, &spec.initial_attachments)?;
     }

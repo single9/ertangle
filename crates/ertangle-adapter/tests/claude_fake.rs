@@ -95,6 +95,24 @@ fn claude_roundtrip_output_cost_and_exit() {
 }
 
 #[test]
+fn claude_reports_commands_before_the_first_prompt() {
+    std::env::set_var("ERTANGLE_CLAUDE_BIN", fake_bin());
+    let (tx, rx) = mpsc::channel();
+    let mut spec = fake_spec(None);
+    spec.initial_prompt = None;
+    let ctl = spawn(spec, tx).expect("啟動假 claude");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut commands = None;
+    while Instant::now() < deadline && commands.is_none() {
+        if let Ok(AgentEvent::Commands(c)) = rx.recv_timeout(Duration::from_millis(200)) {
+            commands = Some(c);
+        }
+    }
+    ctl.kill().unwrap();
+    assert_eq!(commands.expect("應收到指令清單"), ["compact", "context"]);
+}
+
+#[test]
 fn resume_is_rejected_for_pty_and_custom_agents() {
     let (tx, _rx) = mpsc::channel();
     let mut spec = fake_spec(Some("x"));
