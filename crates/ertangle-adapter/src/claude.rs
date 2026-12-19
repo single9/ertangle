@@ -174,10 +174,22 @@ impl Conn {
 
     /// Processes a single stdout line.
     fn on_line(&self, line: &str) {
-        let Ok(msg) = serde_json::from_str::<Value>(line) else {
+        // Log only the size, never the line itself: it may hold conversation content.
+        let msg = match serde_json::from_str::<Value>(line) {
+            Ok(msg) => msg,
+            Err(e) => {
+                tracing::debug!("claude: ignored non-JSON line ({} bytes): {e}", line.len());
+                return;
+            }
+        };
+        let Some(kind) = msg.get("type").and_then(Value::as_str) else {
+            tracing::debug!(
+                "claude: ignored message without type ({} bytes)",
+                line.len()
+            );
             return;
         };
-        match msg.get("type").and_then(|v| v.as_str()).unwrap_or("") {
+        match kind {
             "system" => self.on_system(&msg),
             "control_response" => self.on_control_response(&msg),
             "stream_event" => self.on_stream_event(&msg),
