@@ -3413,6 +3413,7 @@ mod merge_strategy_tests {
                         pid: 1,
                         version: "1".into(),
                         epoch: String::new(),
+                        cold_hint_min_tokens: ertangle_core::CACHE_COLD_MIN_TOKENS,
                     })
                 }
                 Request::TaskDelete { id } => {

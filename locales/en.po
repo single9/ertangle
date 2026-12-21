@@ -7055,6 +7055,10 @@ msgid "閒置自動 compact"
 msgstr "Idle auto-compact"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "冷快取提示 token 門檻"
+msgstr "Cold-cache hint token threshold"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "自動 compact 門檻"
 msgstr "Auto-compact threshold"
 
@@ -7345,6 +7349,10 @@ msgstr "When context crosses the threshold within a single turn, ask the Claude 
 #: crates/ertangle-tui/src/settings.rs
 msgid "coordinator 閒置這麼久後，趁 prompt 快取還有效時先 compact，下一則訊息就不必以原價重讀整段對話 (預設關閉)。Claude 的快取約 1 小時後失效。"
 msgstr "After a coordinator has been idle this long, compact while the prompt cache is still warm, so the next message does not re-read the whole conversation at full price (default: off). Claude's cache expires after about an hour."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "session 閒置超過快取 TTL 且上下文達此 token 數時，顯示冷快取提示 (預設 150000，最低 20000；開啟選單可直接輸入數字)。"
+msgstr "Show a cold-cache hint when a session has been idle past the cache TTL with at least this many context tokens (default 150000, minimum 20000; type a number directly when the menu is open)."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "觸發自動 compact 的上下文使用率百分比 (預設 80%)。"

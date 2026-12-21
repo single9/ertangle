@@ -423,6 +423,8 @@ pub(crate) struct Inner {
     pub(crate) auto_compacting: HashSet<SessionId>,
     /// Sessions already compacted during their current idle stretch; cleared when a new non-compact turn starts.
     pub(crate) idle_compacted: HashSet<SessionId>,
+    /// Earliest `now_ms` at which a failed idle `/compact` send may be retried for a session; cleared on new turn or exit.
+    pub(crate) idle_compact_backoff_until: HashMap<SessionId, u64>,
     /// Sessions that already received the mid-turn checkpoint prompt this turn; cleared on `Idle`.
     pub(crate) checkpoint_nudged: HashSet<SessionId>,
     /// Sessions checkpointed mid-turn that should get a resume prompt once auto-compact finishes.
@@ -582,6 +584,7 @@ impl Shared {
                 quiet_messages: HashSet::new(),
                 auto_compacting: HashSet::new(),
                 idle_compacted: HashSet::new(),
+                idle_compact_backoff_until: HashMap::new(),
                 checkpoint_nudged: HashSet::new(),
                 resume_after_compact: HashSet::new(),
                 handing_off: HashSet::new(),
@@ -1051,6 +1054,7 @@ impl Shared {
             let mut inner = lock(&self.inner);
             if !inner.auto_compacting.contains(sid) {
                 inner.idle_compacted.remove(sid);
+                inner.idle_compact_backoff_until.remove(sid);
             }
         }
         if became_idle {
@@ -1095,6 +1099,7 @@ impl Shared {
                 inner.pending_nudge.remove(sid);
                 inner.auto_compacting.remove(sid);
                 inner.idle_compacted.remove(sid);
+                inner.idle_compact_backoff_until.remove(sid);
                 inner.checkpoint_nudged.remove(sid);
                 inner.resume_after_compact.remove(sid);
             }

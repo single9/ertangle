@@ -1,6 +1,6 @@
 # T212: Idle auto-compact must not run after the prompt cache has expired
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: daemon, core / Depends on: T209
 
@@ -17,12 +17,14 @@ Priority: P2 / Scope: daemon, core / Depends on: T209
 
 ## Analysis / decisions
 
-- A failed send clears `idle_compacted`, so it is retried every 60 s without a limit. Decide whether to back off.
-- Not confirmed: the cache TTL of agents other than Claude Code.
+- **Failed send backoff**: After a failed `/compact` send, `auto_compacting` and `idle_compacted` are cleared and the session backs off for a fixed 10-minute delay (or until a new turn starts), rather than retrying every 60 s. No new config key.
+- **Per-agent cache TTL**: Cache TTL of agents other than Claude Code is unconfirmed; use the same `CACHE_COLD_TTL_MS` (60 min) constant for all agents without adding per-agent TTL configuration.
+- **`idle_minutes` vs. TTL**: Turns more than 1 hour after the previous one rewrite ~150k-175k tokens of cache on average vs. ~14k within 5 minutes, so idle compact is only worthwhile while warm (`< CACHE_COLD_TTL_MS`). `idle_minutes` is clamped to `5..=59` (`AUTO_COMPACT_MAX_IDLE_MINUTES`) so values at or above the 60-minute TTL still have a warm window to fire.
+- **`[auto_compact].cold_hint_min_tokens`**: Added (default `150_000`, clamped to `>= 20_000`, per-project overridable, editable in TUI `:settings`) and wired to both TUI and web UI cold-cache hints.
 
 ## Implementation
 
-- Skip idle compact when the idle time is at least the cache TTL.
+- Skip idle compact when the idle time is at least `CACHE_COLD_TTL_MS`, clamp `idle_minutes` below the TTL, and back off 10 minutes on failed sends until a new turn starts.
 - Add `[auto_compact].cold_hint_min_tokens` and use it in the TUI and the web UI.
 
 ## Acceptance criteria

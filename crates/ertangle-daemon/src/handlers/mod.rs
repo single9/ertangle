@@ -41,10 +41,15 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
                 return;
             }
             reply.set_caps(&caps);
+            let cold_hint_min_tokens =
+                crate::config::Config::load(&crate::config_dir(), &shared.default_cwd())
+                    .auto_compact
+                    .cold_hint_min_tokens();
             let _ = reply.send(Frame::Ready {
                 pid: std::process::id(),
                 version: VERSION.to_string(),
                 epoch: shared.epoch.clone(),
+                cold_hint_min_tokens,
             });
             // Mismatched (or missing) epoch means the client's seq belongs to a different log, so incremental sync is disallowed.
             let since = since.filter(|_| epoch.as_deref() == Some(shared.epoch.as_str()));

@@ -74,9 +74,10 @@ enabled = true                    # Session 閒置且上下文用量達門檻時
 threshold_percent = 80            # 觸發門檻百分比 (限制在 10..=95)
 max_tokens = 0                    # 選用的絕對 token 上限 (預設 0 = 停用，僅依百分比，非零值最低限制為 20000)
 mid_turn = true                   # 執行中 Session 超過門檻時先要求檢查點，閒置後自動壓縮並恢復
-idle_minutes = 0                  # 選用的暖快取閒置自動壓縮延遲分鐘數 (0 = 停用，非零值最低限制為 5，建議設 45-50，也可在 TUI :settings 調整)
+idle_minutes = 0                  # 選用的暖快取閒置自動壓縮延遲分鐘數 (0 = 停用，非零值限制在 5..=59，超過 60 分鐘快取 TTL 後即略過，也可在 TUI :settings 調整)
 idle_min_tokens = 150000          # 觸發閒置自動壓縮的最低 context token 數 (最低限制為 20000)
 idle_roles = ["coordinator"]      # 適用閒置自動壓縮的角色清單 (預設僅限 coordinator)
+cold_hint_min_tokens = 150000     # 在 TUI 與 Web UI 顯示冷快取提示的最低 context token 數 (最低限制為 20000，也可在 TUI :settings 調整)
 
 [roles.coordinator]
 auto_compact_max_tokens = 120000  # 依角色覆寫 [auto_compact].max_tokens (0 表示停用此角色的上限)

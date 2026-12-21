@@ -892,7 +892,7 @@ impl SessionsCfg {
     }
 }
 
-/// Auto-compact configuration (`[auto_compact]`); loaded from global config only.
+/// Auto-compact configuration (`[auto_compact]`); loaded from global config and overridable per project.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct AutoCompactCfg {
@@ -906,12 +906,15 @@ pub struct AutoCompactCfg {
     /// Whether to also act mid-turn (default `true`): when a busy session crosses the threshold, ertangle asks the agent
     /// to checkpoint and end its turn, then compacts at idle and resumes it automatically.
     pub mid_turn: Option<bool>,
-    /// Optional warm idle auto-compact delay in minutes (`0` = disabled; non-zero clamped to `>= 5`).
+    /// Optional warm idle auto-compact delay in minutes (`0` = disabled; non-zero clamped to `5..=59`, below the 60-minute cache TTL).
     pub idle_minutes: Option<u64>,
     /// Minimum context tokens required before warm idle auto-compact triggers (default `150_000`, clamped to `>= 20_000`).
     pub idle_min_tokens: Option<u64>,
     /// Roles eligible for warm idle auto-compact (default `[Role::Coordinator]`).
     pub idle_roles: Option<Vec<ertangle_core::Role>>,
+    /// Minimum context tokens before showing the cold-cache hint in TUI and web UI
+    /// (default `150_000`, clamped to `>= 20_000`).
+    pub cold_hint_min_tokens: Option<u64>,
 }
 
 /// Default auto-compact threshold (percentage).
@@ -922,6 +925,9 @@ pub const AUTO_COMPACT_DEFAULT_MAX_TOKENS: u64 = 0;
 pub const AUTO_COMPACT_MIN_MAX_TOKENS: u64 = 20_000;
 /// Minimum warm idle auto-compact delay in minutes when enabled.
 pub const AUTO_COMPACT_MIN_IDLE_MINUTES: u64 = 5;
+/// Maximum warm idle auto-compact delay in minutes (`59`, strictly below the 60-minute `CACHE_COLD_TTL_MS` so a warm window remains).
+pub const AUTO_COMPACT_MAX_IDLE_MINUTES: u64 =
+    (ertangle_core::CACHE_COLD_TTL_MS / 60_000).saturating_sub(1);
 /// Default minimum context tokens for warm idle auto-compact.
 pub const AUTO_COMPACT_DEFAULT_IDLE_MIN_TOKENS: u64 = 150_000;
 
@@ -950,11 +956,12 @@ impl AutoCompactCfg {
         self.mid_turn.unwrap_or(true)
     }
 
-    /// Warm idle auto-compact delay in minutes (`None` when disabled, otherwise clamped to `>= 5`).
+    /// Warm idle auto-compact delay in minutes (`None` when disabled, otherwise clamped to `5..=59`
+    /// so values at or above `CACHE_COLD_TTL_MS` still leave a warm window to fire).
     pub fn idle_minutes(&self) -> Option<u64> {
         match self.idle_minutes.unwrap_or(0) {
             0 => None,
-            m => Some(m.max(AUTO_COMPACT_MIN_IDLE_MINUTES)),
+            m => Some(m.clamp(AUTO_COMPACT_MIN_IDLE_MINUTES, AUTO_COMPACT_MAX_IDLE_MINUTES)),
         }
     }
 
@@ -962,6 +969,13 @@ impl AutoCompactCfg {
     pub fn idle_min_tokens(&self) -> u64 {
         self.idle_min_tokens
             .unwrap_or(AUTO_COMPACT_DEFAULT_IDLE_MIN_TOKENS)
+            .max(AUTO_COMPACT_MIN_MAX_TOKENS)
+    }
+
+    /// Minimum context tokens before showing the cold-cache hint (default `150_000`, clamped to `>= 20_000`).
+    pub fn cold_hint_min_tokens(&self) -> u64 {
+        self.cold_hint_min_tokens
+            .unwrap_or(ertangle_core::CACHE_COLD_MIN_TOKENS)
             .max(AUTO_COMPACT_MIN_MAX_TOKENS)
     }
 
@@ -1479,6 +1493,9 @@ impl Config {
         if local.auto_compact.idle_roles.is_some() {
             out.auto_compact.idle_roles = local.auto_compact.idle_roles.clone();
         }
+        if local.auto_compact.cold_hint_min_tokens.is_some() {
+            out.auto_compact.cold_hint_min_tokens = local.auto_compact.cold_hint_min_tokens;
+        }
         // `pre_merge_command` is global-only: repo config is untrusted and must not choose shell commands to execute.
         if local.git.merge_strategy.is_some() {
             out.git.merge_strategy = local.git.merge_strategy;
@@ -1874,12 +1891,15 @@ impl Config {
                     }
                     "idle_minutes" => {
                         let n: u64 = value.parse().map_err(|_| invalid())?;
-                        if n != 0 && n < AUTO_COMPACT_MIN_IDLE_MINUTES {
+                        if n != 0
+                            && !(AUTO_COMPACT_MIN_IDLE_MINUTES..=AUTO_COMPACT_MAX_IDLE_MINUTES)
+                                .contains(&n)
+                        {
                             return Err(invalid());
                         }
                         toml::Value::Integer(i64::try_from(n).map_err(|_| invalid())?)
                     }
-                    "idle_min_tokens" => {
+                    "idle_min_tokens" | "cold_hint_min_tokens" => {
                         let n: u64 = value.parse().map_err(|_| invalid())?;
                         if n < AUTO_COMPACT_MIN_MAX_TOKENS {
                             return Err(invalid());
@@ -1912,6 +1932,7 @@ impl Config {
                     | "idle_minutes"
                     | "idle_min_tokens"
                     | "idle_roles"
+                    | "cold_hint_min_tokens"
             ) {
                 return Err(invalid());
             }
@@ -3812,12 +3833,14 @@ max_tokens = 120000
         let cfg = AutoCompactCfg::default();
         assert_eq!(cfg.idle_minutes(), None);
         assert_eq!(cfg.idle_min_tokens(), 150_000);
+        assert_eq!(cfg.cold_hint_min_tokens(), 150_000);
         assert!(cfg.idle_applies_to(&ertangle_core::Role::Coordinator));
         assert!(!cfg.idle_applies_to(&ertangle_core::Role::Worker));
 
         let clamped = AutoCompactCfg {
             idle_minutes: Some(2),
             idle_min_tokens: Some(1_000),
+            cold_hint_min_tokens: Some(1_000),
             idle_roles: Some(vec![
                 ertangle_core::Role::Coordinator,
                 ertangle_core::Role::Worker,
@@ -3826,7 +3849,17 @@ max_tokens = 120000
         };
         assert_eq!(clamped.idle_minutes(), Some(5));
         assert_eq!(clamped.idle_min_tokens(), 20_000);
+        assert_eq!(clamped.cold_hint_min_tokens(), 20_000);
         assert!(clamped.idle_applies_to(&ertangle_core::Role::Worker));
+
+        let clamped_hi = AutoCompactCfg {
+            idle_minutes: Some(90),
+            ..AutoCompactCfg::default()
+        };
+        assert_eq!(
+            clamped_hi.idle_minutes(),
+            Some(AUTO_COMPACT_MAX_IDLE_MINUTES)
+        );
 
         let dir = std::env::temp_dir().join(format!(
             "ertangle-idle-cfg-test-{}-{}",
@@ -3840,13 +3873,17 @@ max_tokens = 120000
         let path = dir.join("config.toml");
         Config::config_set(&path, "auto_compact.idle_minutes", "45").unwrap();
         Config::config_set(&path, "auto_compact.idle_min_tokens", "120000").unwrap();
+        Config::config_set(&path, "auto_compact.cold_hint_min_tokens", "200000").unwrap();
         Config::config_set(&path, "auto_compact.idle_roles", "coordinator, worker").unwrap();
         assert!(Config::config_set(&path, "auto_compact.idle_minutes", "3").is_err());
+        assert!(Config::config_set(&path, "auto_compact.idle_minutes", "60").is_err());
         assert!(Config::config_set(&path, "auto_compact.idle_min_tokens", "1000").is_err());
+        assert!(Config::config_set(&path, "auto_compact.cold_hint_min_tokens", "1000").is_err());
 
         let loaded = Config::load_file(&path);
         assert_eq!(loaded.auto_compact.idle_minutes(), Some(45));
         assert_eq!(loaded.auto_compact.idle_min_tokens(), 120_000);
+        assert_eq!(loaded.auto_compact.cold_hint_min_tokens(), 200_000);
         assert!(loaded
             .auto_compact
             .idle_applies_to(&ertangle_core::Role::Worker));
@@ -3856,6 +3893,7 @@ max_tokens = 120000
 [auto_compact]
 idle_minutes = 45
 idle_min_tokens = 150000
+cold_hint_min_tokens = 150000
 idle_roles = ["coordinator"]
 "#,
         )
@@ -3865,6 +3903,7 @@ idle_roles = ["coordinator"]
 [auto_compact]
 idle_minutes = 30
 idle_min_tokens = 90000
+cold_hint_min_tokens = 80000
 idle_roles = ["coordinator", "worker"]
 "#,
         )
@@ -3872,6 +3911,7 @@ idle_roles = ["coordinator", "worker"]
         let layered = Config::layered(global, local);
         assert_eq!(layered.auto_compact.idle_minutes(), Some(30));
         assert_eq!(layered.auto_compact.idle_min_tokens(), 90_000);
+        assert_eq!(layered.auto_compact.cold_hint_min_tokens(), 80_000);
         assert!(layered
             .auto_compact
             .idle_applies_to(&ertangle_core::Role::Worker));

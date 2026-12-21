@@ -7005,6 +7005,10 @@ msgid "閒置自動 compact"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "冷快取提示 token 門檻"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "自動 compact 門檻"
 msgstr ""
 
@@ -7294,6 +7298,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "coordinator 閒置這麼久後，趁 prompt 快取還有效時先 compact，下一則訊息就不必以原價重讀整段對話 (預設關閉)。Claude 的快取約 1 小時後失效。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "session 閒置超過快取 TTL 且上下文達此 token 數時，顯示冷快取提示 (預設 150000，最低 20000；開啟選單可直接輸入數字)。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

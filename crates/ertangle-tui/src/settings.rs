@@ -48,6 +48,7 @@ pub(crate) enum Item {
     AutoCompact,
     AutoCompactMidTurn,
     AutoCompactIdle,
+    AutoCompactColdHintMinTokens,
     AutoCompactThreshold,
     AutoCompactMaxTokens,
     CoordinatorAutoCompactMaxTokens,
@@ -74,7 +75,7 @@ pub(crate) enum Item {
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 56] = [
+pub(crate) const ITEMS: [Item; 57] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -107,6 +108,7 @@ pub(crate) const ITEMS: [Item; 56] = [
     Item::AutoCompact,
     Item::AutoCompactMidTurn,
     Item::AutoCompactIdle,
+    Item::AutoCompactColdHintMinTokens,
     Item::AutoCompactThreshold,
     Item::AutoCompactMaxTokens,
     Item::CoordinatorAutoCompactMaxTokens,
@@ -334,6 +336,7 @@ impl Item {
             | Item::AutoCompact
             | Item::AutoCompactMidTurn
             | Item::AutoCompactIdle
+            | Item::AutoCompactColdHintMinTokens
             | Item::AutoCompactThreshold
             | Item::AutoCompactMaxTokens
             | Item::CoordinatorAutoCompactMaxTokens
@@ -434,6 +437,7 @@ impl Item {
             Item::AutoCompact => tr!("上下文快滿時自動 compact"),
             Item::AutoCompactMidTurn => tr!("長回合中途 compact"),
             Item::AutoCompactIdle => tr!("閒置自動 compact"),
+            Item::AutoCompactColdHintMinTokens => tr!("冷快取提示 token 門檻"),
             Item::AutoCompactThreshold => tr!("自動 compact 門檻"),
             Item::AutoCompactMaxTokens => tr!("自動 compact token 上限"),
             Item::CoordinatorAutoCompactMaxTokens => tr!("Coordinator compact 上限"),
@@ -483,6 +487,7 @@ impl Item {
             Item::AutoCompact => on_off(c.auto_compact.enabled()),
             Item::AutoCompactMidTurn => on_off(c.auto_compact.mid_turn()),
             Item::AutoCompactIdle => c.auto_compact.idle_minutes().unwrap_or(0).to_string(),
+            Item::AutoCompactColdHintMinTokens => c.auto_compact.cold_hint_min_tokens().to_string(),
             Item::AutoCompactThreshold => c.auto_compact.threshold_percent().to_string(),
             Item::AutoCompactMaxTokens => c
                 .auto_compact
@@ -680,6 +685,13 @@ impl Item {
                 );
                 v
             }
+            Item::AutoCompactColdHintMinTokens => vec![
+                pair("100000", "100,000"),
+                pair("150000", "150,000"),
+                pair("200000", "200,000"),
+                pair("300000", "300,000"),
+                pair("500000", "500,000"),
+            ],
             Item::AutoCompactThreshold => ["50", "60", "70", "80", "90"]
                 .iter()
                 .map(|p| pair(p, &format!("{p}%")))
@@ -889,6 +901,9 @@ impl Item {
             Item::AutoCompactIdle => tr!(
                 "coordinator 閒置這麼久後，趁 prompt 快取還有效時先 compact，下一則訊息就不必以原價重讀整段對話 (預設關閉)。Claude 的快取約 1 小時後失效。"
             ),
+            Item::AutoCompactColdHintMinTokens => tr!(
+                "session 閒置超過快取 TTL 且上下文達此 token 數時，顯示冷快取提示 (預設 150000，最低 20000；開啟選單可直接輸入數字)。"
+            ),
             Item::AutoCompactThreshold => tr!("觸發自動 compact 的上下文使用率百分比 (預設 80%)。"),
             Item::AutoCompactMaxTokens => tr!(
                 "上下文用量達到此 token 數即觸發自動 compact，避免 1M 視窗模型過晚壓縮 (預設 0，僅依百分比；開啟選單可直接輸入數字)。"
@@ -1022,6 +1037,7 @@ impl Item {
             Item::AutoCompact => l.auto_compact.enabled.is_some(),
             Item::AutoCompactMidTurn => l.auto_compact.mid_turn.is_some(),
             Item::AutoCompactIdle => l.auto_compact.idle_minutes.is_some(),
+            Item::AutoCompactColdHintMinTokens => l.auto_compact.cold_hint_min_tokens.is_some(),
             Item::AutoCompactThreshold => l.auto_compact.threshold_percent.is_some(),
             Item::AutoCompactMaxTokens => l.auto_compact.max_tokens.is_some(),
             Item::CoordinatorAutoCompactMaxTokens => l
@@ -1093,6 +1109,7 @@ impl Item {
             Item::AutoCompact => (&["auto_compact"], "enabled"),
             Item::AutoCompactMidTurn => (&["auto_compact"], "mid_turn"),
             Item::AutoCompactIdle => (&["auto_compact"], "idle_minutes"),
+            Item::AutoCompactColdHintMinTokens => (&["auto_compact"], "cold_hint_min_tokens"),
             Item::AutoCompactThreshold => (&["auto_compact"], "threshold_percent"),
             Item::AutoCompactMaxTokens => (&["auto_compact"], "max_tokens"),
             Item::CoordinatorAutoCompactMaxTokens => {
@@ -1701,6 +1718,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
     if matches!(
         item,
         Item::AutoCompactIdle
+            | Item::AutoCompactColdHintMinTokens
             | Item::AutoCompactThreshold
             | Item::AutoCompactMaxTokens
             | Item::CoordinatorAutoCompactMaxTokens
@@ -1708,6 +1726,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
     ) {
         let dotted_key = match item {
             Item::AutoCompactIdle => "auto_compact.idle_minutes",
+            Item::AutoCompactColdHintMinTokens => "auto_compact.cold_hint_min_tokens",
             Item::AutoCompactThreshold => "auto_compact.threshold_percent",
             Item::AutoCompactMaxTokens => "auto_compact.max_tokens",
             Item::CoordinatorAutoCompactMaxTokens => "roles.coordinator.auto_compact_max_tokens",
@@ -1718,6 +1737,12 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         app.status = match Config::config_set(&path, dotted_key, &cleaned) {
             Ok(()) => {
                 s.reload_configs();
+                if item == Item::AutoCompactColdHintMinTokens {
+                    app.cold_hint_min_tokens =
+                        Config::layered(Config::load_file(&s.global_path), s.local_cfg.clone())
+                            .auto_compact
+                            .cold_hint_min_tokens();
+                }
                 tr!("已儲存到 {path}", path = path.display())
             }
             Err(e) => tr!("寫入設定失敗：{e}", e = e),
@@ -1799,6 +1824,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::AutoCompact => (&["auto_compact"], "enabled"),
         Item::AutoCompactMidTurn => (&["auto_compact"], "mid_turn"),
         Item::AutoCompactIdle
+        | Item::AutoCompactColdHintMinTokens
         | Item::AutoCompactThreshold
         | Item::AutoCompactMaxTokens
         | Item::CoordinatorAutoCompactMaxTokens
@@ -1942,7 +1968,8 @@ impl Settings {
             .collect();
         let exact_match: Option<String> = match item {
             Some(
-                Item::AutoCompactMaxTokens
+                Item::AutoCompactColdHintMinTokens
+                | Item::AutoCompactMaxTokens
                 | Item::CoordinatorAutoCompactMaxTokens
                 | Item::WorkerAutoCompactMaxTokens
                 | Item::ReviewSuggestMinLines,
@@ -2241,6 +2268,12 @@ fn clear_project_override(app: &mut App) {
     app.status = match Config::set_toml(&path, &tbl_refs, key, None) {
         Ok(()) => {
             s.reload_configs();
+            if item == Item::AutoCompactColdHintMinTokens {
+                app.cold_hint_min_tokens =
+                    Config::layered(Config::load_file(&s.global_path), s.local_cfg.clone())
+                        .auto_compact
+                        .cold_hint_min_tokens();
+            }
             tr!("已清除專案覆寫，改為繼承全域設定")
         }
         Err(e) => tr!("清除專案覆寫失敗：{e}", e = e),

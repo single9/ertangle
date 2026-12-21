@@ -616,14 +616,19 @@ impl Session {
                 .is_some_and(|t| now_ms.saturating_sub(t) >= ttl_ms)
     }
 
-    /// Default cold-cache check using [`CACHE_COLD_TTL_MS`] and [`CACHE_COLD_MIN_TOKENS`]
-    /// for Claude Code or sessions that report cache metrics. Unlike [`Self::is_cache_cold`] it
-    /// also covers sleeping sessions, as a daemon restart leaves idle ones: waking them re-reads
+    /// Cold-cache hint check using [`CACHE_COLD_TTL_MS`] and a caller-supplied `min_tokens`
+    /// threshold for Claude Code or sessions that report cache metrics. Unlike [`Self::is_cache_cold`]
+    /// it also covers sleeping sessions, as a daemon restart leaves idle ones: waking them re-reads
     /// the whole context too.
-    pub fn is_cache_cold_default(&self, now_ms: u64) -> bool {
+    pub fn is_cache_cold_hint(&self, now_ms: u64, min_tokens: u64) -> bool {
         matches!(self.status, SessionStatus::Idle | SessionStatus::Sleeping)
             && (self.kind == AgentKind::ClaudeCode || self.cost.has_cache_metrics())
-            && self.cache_expired(now_ms, CACHE_COLD_TTL_MS, CACHE_COLD_MIN_TOKENS)
+            && self.cache_expired(now_ms, CACHE_COLD_TTL_MS, min_tokens)
+    }
+
+    /// Default cold-cache check using [`CACHE_COLD_TTL_MS`] and [`CACHE_COLD_MIN_TOKENS`].
+    pub fn is_cache_cold_default(&self, now_ms: u64) -> bool {
+        self.is_cache_cold_hint(now_ms, CACHE_COLD_MIN_TOKENS)
     }
 
     /// Which project this session belongs to: main repo for worktrees, otherwise working directory.
@@ -3741,6 +3746,22 @@ pub(crate) mod tests {
         s.status = SessionStatus::Sleeping;
         assert!(!s.is_cache_cold_default(later - 1));
         assert!(!s.is_cache_cold(later, CACHE_COLD_TTL_MS, CACHE_COLD_MIN_TOKENS));
+    }
+
+    #[test]
+    fn is_cache_cold_hint_respects_custom_min_tokens() {
+        let mut s = sample_session("s2");
+        s.kind = AgentKind::ClaudeCode;
+        s.status = SessionStatus::Idle;
+        s.context = Some(ContextUsage {
+            used: 80_000,
+            window: Some(1_000_000),
+        });
+        s.last_turn_ms = Some(1_000_000);
+        let later = 1_000_000 + CACHE_COLD_TTL_MS;
+        assert!(!s.is_cache_cold_default(later));
+        assert!(s.is_cache_cold_hint(later, 80_000));
+        assert!(!s.is_cache_cold_hint(later, 80_001));
     }
 
     #[test]

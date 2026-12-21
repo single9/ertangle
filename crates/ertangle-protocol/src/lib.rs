@@ -790,6 +790,10 @@ pub struct XHostStatus {
     pub web_devices: Vec<String>,
 }
 
+fn default_cold_hint_min_tokens() -> u64 {
+    ertangle_core::CACHE_COLD_MIN_TOKENS
+}
+
 /// daemon -> client.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "ev", rename_all = "snake_case")]
@@ -801,6 +805,9 @@ pub enum Frame {
         /// Daemon startup generation id; clients discard local state if the log was replaced or deleted.
         #[serde(default)]
         epoch: String,
+        /// Configured `[auto_compact].cold_hint_min_tokens` threshold.
+        #[serde(default = "default_cold_hint_min_tokens")]
+        cold_hint_min_tokens: u64,
     },
     /// Answer to `Request::WebPairLink`. `url` carries a single-use secret: never log it.
     WebPairLink {

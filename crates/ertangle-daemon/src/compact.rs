@@ -48,6 +48,9 @@ pub(crate) fn should_compact(
         .is_some_and(|ctx| context_over_threshold(&ctx, cfg))
 }
 
+/// Backoff after a failed idle `/compact` send (10 minutes) instead of retrying every 60 s.
+pub(crate) const IDLE_COMPACT_RETRY_DELAY_MS: u64 = 10 * 60_000;
+
 /// Determines whether an idle session should receive a warm `/compact` before its
 /// prompt cache expires (pure function for easy testing).
 pub(crate) fn should_idle_compact(
@@ -69,7 +72,12 @@ pub(crate) fn should_idle_compact(
     let Some(mins) = cfg.idle_minutes() else {
         return false;
     };
-    s.is_cache_cold(now_ms, mins.saturating_mul(60_000), cfg.idle_min_tokens())
+    if !s.is_cache_cold(now_ms, mins.saturating_mul(60_000), cfg.idle_min_tokens()) {
+        return false;
+    }
+    // Cache TTL for agents other than Claude Code is unconfirmed; use the same constant for all agents.
+    s.last_turn_ms
+        .is_some_and(|t| now_ms.saturating_sub(t) < ertangle_core::CACHE_COLD_TTL_MS)
 }
 
 /// Determines whether a busy session should receive the mid-turn checkpoint prompt (pure function).
@@ -138,7 +146,10 @@ impl Shared {
 
     /// Triggers warm `/compact` for idle sessions eligible under `[auto_compact] idle_minutes`.
     pub(crate) fn idle_compact_sweep(self: &Arc<Self>) {
-        let now_ms = ertangle_core::now_millis();
+        self.idle_compact_sweep_at(ertangle_core::now_millis());
+    }
+
+    pub(crate) fn idle_compact_sweep_at(self: &Arc<Self>, now_ms: u64) {
         let candidate_ids: Vec<SessionId> = lock(&self.inner)
             .state
             .sessions
@@ -152,17 +163,25 @@ impl Shared {
             };
             let due = {
                 let mut inner = lock(&self.inner);
-                let compacting = inner.auto_compacting.contains(&sid);
-                let idle_done = inner.idle_compacted.contains(&sid);
-                let eligible =
-                    inner.state.sessions.get(&sid).is_some_and(|s| {
+                let in_backoff = inner
+                    .idle_compact_backoff_until
+                    .get(&sid)
+                    .is_some_and(|&until| now_ms < until);
+                if in_backoff {
+                    false
+                } else {
+                    let compacting = inner.auto_compacting.contains(&sid);
+                    let idle_done = inner.idle_compacted.contains(&sid);
+                    let eligible = inner.state.sessions.get(&sid).is_some_and(|s| {
                         should_idle_compact(s, &cfg, now_ms, compacting, idle_done)
                     });
-                if eligible {
-                    inner.auto_compacting.insert(sid.clone());
-                    inner.idle_compacted.insert(sid.clone());
+                    if eligible {
+                        inner.auto_compacting.insert(sid.clone());
+                        inner.idle_compacted.insert(sid.clone());
+                        inner.idle_compact_backoff_until.remove(&sid);
+                    }
+                    eligible
                 }
-                eligible
             };
             if !due {
                 continue;
@@ -178,6 +197,9 @@ impl Shared {
                 let mut inner = lock(&self.inner);
                 inner.auto_compacting.remove(&sid);
                 inner.idle_compacted.remove(&sid);
+                inner
+                    .idle_compact_backoff_until
+                    .insert(sid, now_ms.saturating_add(IDLE_COMPACT_RETRY_DELAY_MS));
             }
         }
     }
@@ -532,6 +554,31 @@ mod tests {
         assert!(should_idle_compact(&s, &cfg, after_45m, false, false));
         // Below idle_minutes.
         assert!(!should_idle_compact(&s, &cfg, before_45m, false, false));
+        // Upper bound: still due just before TTL, not due at or after TTL.
+        let just_before_ttl = 1_000_000 + ertangle_core::CACHE_COLD_TTL_MS - 1;
+        let at_ttl = 1_000_000 + ertangle_core::CACHE_COLD_TTL_MS;
+        assert!(should_idle_compact(&s, &cfg, just_before_ttl, false, false));
+        assert!(!should_idle_compact(&s, &cfg, at_ttl, false, false));
+        assert!(!should_idle_compact(
+            &s,
+            &cfg,
+            at_ttl + 60_000,
+            false,
+            false
+        ));
+        // Configured idle_minutes at or above TTL is clamped to 59m so a warm window still exists.
+        let clamped_cfg = config::AutoCompactCfg {
+            idle_minutes: Some(90),
+            ..Default::default()
+        };
+        assert!(should_idle_compact(
+            &s,
+            &clamped_cfg,
+            just_before_ttl,
+            false,
+            false
+        ));
+        assert!(!should_idle_compact(&s, &clamped_cfg, at_ttl, false, false));
         // Already compacted this idle stretch or currently compacting.
         assert!(!should_idle_compact(&s, &cfg, after_45m, true, false));
         assert!(!should_idle_compact(&s, &cfg, after_45m, false, true));

@@ -71,6 +71,7 @@ fn test_remote_auto_token_and_incremental_reconnect() {
             pid,
             version,
             epoch,
+            ..
         } = c1.recv().unwrap()
         {
             break (pid, version, epoch);

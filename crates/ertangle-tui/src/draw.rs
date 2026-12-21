@@ -3694,7 +3694,7 @@ pub(crate) fn transcript_title_at(
         };
         parts.push((format!("CR {cache_pct}%"), Style::default().fg(color)));
     }
-    if s.is_cache_cold_default(now_ms) {
+    if s.is_cache_cold_hint(now_ms, app.cold_hint_min_tokens) {
         parts.push(("cold".to_string(), Style::default().fg(theme.warn)));
     }
     if !s.bg_procs.is_empty() {
@@ -4281,8 +4281,9 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         let at_limit = selected
             .filter(|s| s.is_stopped_at_limit())
             .and_then(|s| s.limit_hit);
-        let is_cold =
-            selected.is_some_and(|s| s.is_cache_cold_default(ertangle_core::now_millis()));
+        let is_cold = selected.is_some_and(|s| {
+            s.is_cache_cold_hint(ertangle_core::now_millis(), app.cold_hint_min_tokens)
+        });
         let (placeholder, color) = match app.mode {
             Mode::Normal if at_limit.is_some() => (
                 tr!(

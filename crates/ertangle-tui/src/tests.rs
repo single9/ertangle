@@ -14923,6 +14923,17 @@ fn transcript_title_displays_cold_badge_when_cache_expired() {
         .find(|sp| sp.content.as_ref() == "cold")
         .expect("expected cold badge");
     assert_eq!(cold_span.style.fg, Some(app.theme.warn));
+
+    // Raising cold_hint_min_tokens hides the badge below the new threshold.
+    app.cold_hint_min_tokens = 200_000;
+    let session = app.state.sessions.get("ses_test").expect("session");
+    let hidden_text: String =
+        draw::transcript_title_at(&app, Some(session), None, 100, 200, 1_000_000 + 3_600_000)
+            .spans
+            .iter()
+            .map(|sp| sp.content.as_ref())
+            .collect();
+    assert!(!hidden_text.contains("cold"));
 }
 
 /// Two paired hosts show the same projects: one removed from the list on its own host does not

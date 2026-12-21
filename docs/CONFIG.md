@@ -74,9 +74,10 @@ enabled = true                    # Automatically send /compact to idle sessions
 threshold_percent = 80            # Context usage percentage threshold (clamped to 10..=95)
 max_tokens = 0                    # Optional absolute token cap (default 0 = disabled, percentage-only; non-zero clamped to >= 20000)
 mid_turn = true                   # Checkpoint busy sessions over threshold, compact at idle, then resume
-idle_minutes = 0                  # Optional warm idle auto-compact delay in minutes (0 = disabled; non-zero clamped to >= 5, e.g. 45-50, also editable in TUI :settings)
+idle_minutes = 0                  # Optional warm idle auto-compact delay in minutes (0 = disabled; non-zero clamped to 5..=59, skipped once the 60-minute cache TTL passes, also editable in TUI :settings)
 idle_min_tokens = 150000          # Minimum context tokens for warm idle auto-compact (clamped to >= 20000)
 idle_roles = ["coordinator"]      # Roles eligible for warm idle auto-compact (default: coordinator only)
+cold_hint_min_tokens = 150000     # Minimum context tokens before showing the cold-cache hint in TUI/web UI (clamped to >= 20000, also editable in TUI :settings)
 
 [roles.coordinator]
 auto_compact_max_tokens = 120000  # Per-role override for [auto_compact].max_tokens (0 disables cap for this role)

@@ -4572,6 +4572,110 @@ fn auto_compact_sends_once_when_idle_over_threshold_then_skips_its_own_turn() {
     assert_eq!(ctl.inputs().len(), 1);
 }
 
+#[test]
+fn idle_compact_sweep_runs_once_per_idle_backs_off_on_failure_and_resets_on_new_turn() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    std::fs::create_dir_all(dir.join(".ertangle")).unwrap();
+    std::fs::write(
+        dir.join(".ertangle/config.toml"),
+        "[auto_compact]\nidle_minutes = 45\nidle_min_tokens = 150000\n",
+    )
+    .unwrap();
+
+    let ctl = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_ic",
+        "coord/ic",
+        SessionStatus::Idle,
+        ctl.as_ctl(),
+        &dir,
+    );
+    if let Some(s) = lock(&shared.inner).state.sessions.get_mut("ses_ic") {
+        s.role = ertangle_core::Role::Coordinator;
+    }
+    shared.emit(Event::SessionStatus {
+        session: "ses_ic".into(),
+        status: SessionStatus::Busy,
+    });
+    shared.emit(Event::SessionStatus {
+        session: "ses_ic".into(),
+        status: SessionStatus::Idle,
+    });
+    shared.emit(Event::SessionCommands {
+        session: "ses_ic".into(),
+        commands: vec!["compact".into()],
+    });
+    shared.emit(Event::SessionContext {
+        session: "ses_ic".into(),
+        used: 160_000,
+        window: Some(1_000_000),
+    });
+
+    let last_turn = lock(&shared.inner)
+        .state
+        .sessions
+        .get("ses_ic")
+        .and_then(|s| s.last_turn_ms)
+        .unwrap();
+    let at_46m = last_turn + 46 * 60_000;
+
+    // 1. Failed send clears flags and backs off for 10 minutes.
+    ctl.fail_send
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    shared.idle_compact_sweep_at(at_46m);
+    assert!(ctl.inputs().is_empty());
+    {
+        let inner = lock(&shared.inner);
+        assert!(!inner.auto_compacting.contains("ses_ic"));
+        assert!(!inner.idle_compacted.contains("ses_ic"));
+        assert!(inner.idle_compact_backoff_until.contains_key("ses_ic"));
+    }
+
+    // Retrying 1 minute later still backs off even when send would succeed.
+    ctl.fail_send
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    shared.idle_compact_sweep_at(at_46m + 60_000);
+    assert!(ctl.inputs().is_empty());
+
+    // 2. After the 10-minute backoff expires (still before 60m TTL), sweep sends once.
+    let at_56m = at_46m + crate::compact::IDLE_COMPACT_RETRY_DELAY_MS;
+    shared.idle_compact_sweep_at(at_56m);
+    assert_eq!(ctl.inputs(), vec!["/compact".to_string()]);
+
+    // Compact turn finishes (Busy -> Idle); same idle period must not re-compact.
+    let sid = "ses_ic".to_string();
+    shared.ingest(
+        &sid,
+        ertangle_adapter::AgentEvent::Status(SessionStatus::Busy),
+    );
+    shared.ingest(
+        &sid,
+        ertangle_adapter::AgentEvent::Status(SessionStatus::Idle),
+    );
+    shared.idle_compact_sweep_at(at_56m + 60_000);
+    assert_eq!(ctl.inputs().len(), 1);
+
+    // 3. A new user turn clears idle_compacted (and backoff) so the next idle stretch is eligible.
+    shared.ingest(
+        &sid,
+        ertangle_adapter::AgentEvent::Status(SessionStatus::Busy),
+    );
+    shared.ingest(
+        &sid,
+        ertangle_adapter::AgentEvent::Status(SessionStatus::Idle),
+    );
+    let new_turn_ms = lock(&shared.inner)
+        .state
+        .sessions
+        .get("ses_ic")
+        .and_then(|s| s.last_turn_ms)
+        .unwrap();
+    shared.idle_compact_sweep_at(new_turn_ms + 46 * 60_000);
+    assert_eq!(ctl.inputs().len(), 2);
+}
+
 fn checkpoint_session(shared: &Arc<Shared>, ctl: &MockCtl, dir: &std::path::Path, cmds: &[&str]) {
     checkpoint_session_of(shared, ctl, dir, cmds, ertangle_core::AgentKind::ClaudeCode);
 }

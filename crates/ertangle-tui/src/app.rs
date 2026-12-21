@@ -531,6 +531,8 @@ pub(crate) struct App {
     pub(crate) hidden_projects: Vec<String>,
     /// Global config file that project removal / registration is persisted to.
     pub(crate) global_config_path: std::path::PathBuf,
+    /// Minimum context tokens before showing the cold-cache hint (`[auto_compact].cold_hint_min_tokens`).
+    pub(crate) cold_hint_min_tokens: u64,
     /// Startup project root awaiting the "unknown directory" check after the first local
     /// snapshot; `None` when `--project` was passed or the check already ran.
     pub(crate) startup_project_check: Option<String>,
@@ -765,6 +767,7 @@ impl App {
             },
             hidden_projects: cfg.tui.hidden_projects.clone(),
             global_config_path: global_dir.join("config.toml"),
+            cold_hint_min_tokens: cfg.auto_compact.cold_hint_min_tokens(),
             startup_project_check: initial_project
                 .is_none()
                 .then(|| home_proj.clone())
@@ -1794,6 +1797,7 @@ impl App {
                 pid,
                 version,
                 epoch,
+                ..
             } => {
                 if let Some(entry) = self.hosts.get_mut(host) {
                     entry.daemon_epoch = Some(epoch.clone());
