@@ -15877,3 +15877,147 @@ fn t223_relaunch_cost_base_preserves_acp_and_claude_skips_codex() {
     assert_eq!(codex_resumed.input_tokens, 8_566_000);
     assert_eq!(codex_resumed.output_tokens, 123_000);
 }
+
+#[test]
+fn task_assignment_warns_only_when_assignee_context_reaches_threshold() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    let coord = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_coord",
+        "coord",
+        SessionStatus::Busy,
+        coord.as_ctl(),
+        &dir,
+    );
+
+    let set_context = |sid: &str, used: Option<u64>| {
+        let mut inner = lock(&shared.inner);
+        if let Some(s) = inner.state.sessions.get_mut(sid) {
+            s.context = used.map(|u| ertangle_core::ContextUsage {
+                used: u,
+                window: Some(1_000_000),
+            });
+        }
+    };
+
+    let w_large = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_large",
+        "w-large",
+        SessionStatus::Idle,
+        w_large.as_ctl(),
+        &dir,
+    );
+    set_context("ses_large", Some(212_000));
+
+    let w_edge = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_edge",
+        "w-edge",
+        SessionStatus::Idle,
+        w_edge.as_ctl(),
+        &dir,
+    );
+    set_context(
+        "ses_edge",
+        Some(crate::handlers::task::LARGE_CONTEXT_ASSIGN_THRESHOLD),
+    );
+
+    let w_small = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_small",
+        "w-small",
+        SessionStatus::Idle,
+        w_small.as_ctl(),
+        &dir,
+    );
+    set_context("ses_small", Some(99_999));
+
+    let w_unknown = MockCtl::default();
+    add_session(
+        &shared,
+        "ses_unknown",
+        "w-unknown",
+        SessionStatus::Idle,
+        w_unknown.as_ctl(),
+        &dir,
+    );
+
+    let create_for = |assignee: &str| -> String {
+        let (tx, mut rx) = client_channel(None);
+        shared.handle(
+            &tx,
+            Request::TaskCreate {
+                title: format!("task for {assignee}"),
+                detail: String::new(),
+                assignee: Some(assignee.to_string()),
+                created_by: Some("ses_coord".to_string()),
+                depends_on: vec![],
+                project_root: None,
+                contract: None,
+            },
+        );
+        let Frame::Ok { note: Some(note) } = rx.next().expect("TaskCreate reply") else {
+            panic!("expected Ok note");
+        };
+        note
+    };
+
+    let large_note = create_for("ses_large");
+    assert!(
+        large_note.contains("assignee context is 212k tokens"),
+        "{large_note}"
+    );
+    assert_eq!(w_large.inputs().len(), 1, "task must still be assigned");
+
+    let edge_note = create_for("ses_edge");
+    assert!(
+        edge_note.contains("assignee context is 100k tokens"),
+        "{edge_note}"
+    );
+    assert_eq!(w_edge.inputs().len(), 1, "task must still be assigned");
+
+    let small_note = create_for("ses_small");
+    assert!(!small_note.contains("assignee context"), "{small_note}");
+    assert_eq!(w_small.inputs().len(), 1);
+
+    let unknown_note = create_for("ses_unknown");
+    assert!(!unknown_note.contains("assignee context"), "{unknown_note}");
+    assert_eq!(w_unknown.inputs().len(), 1);
+
+    // TaskUpdate reassignment checks the same threshold and omits below/unknown.
+    let (_frame, tid) = create_task(&shared, "reassignable", None, &[]);
+    let tid = tid.expect("task id");
+    let update_assignee = |assignee: &str| -> String {
+        let (tx, mut rx) = client_channel(None);
+        shared.handle(
+            &tx,
+            Request::TaskUpdate {
+                id: tid.clone(),
+                status: None,
+                assignee: Some(assignee.to_string()),
+                detail: None,
+                amend: None,
+                ack_amendments: Vec::new(),
+                actor: Some("ses_coord".to_string()),
+            },
+        );
+        let Frame::Ok { note: Some(note) } = rx.next().expect("TaskUpdate reply") else {
+            panic!("expected Ok note");
+        };
+        note
+    };
+
+    let note = update_assignee("ses_small");
+    assert!(!note.contains("assignee context"), "{note}");
+    assert_eq!(w_small.inputs().len(), 2);
+
+    let note = update_assignee("ses_large");
+    assert!(note.contains("assignee context is 212k tokens"), "{note}");
+    assert_eq!(w_large.inputs().len(), 2);
+}

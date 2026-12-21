@@ -1749,6 +1749,9 @@ where
             }
             let mut out = json!({ "ok": true, "id": id });
             if let Frame::Ok { note: Some(note) } = &frame {
+                if let Some(obj) = out.as_object_mut() {
+                    obj.insert("note".to_string(), json!(note));
+                }
                 if let Some(w) = note_warning(note) {
                     if let Some(obj) = out.as_object_mut() {
                         obj.insert("warning".to_string(), json!(w));
@@ -4298,5 +4301,23 @@ mod merge_strategy_tests {
         ] {
             assert!(parse_pending_spawn(&bad, "ses_a").is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn ertangle_task_update_forwards_daemon_note() {
+        let out = call_tool_with(
+            "ses_coord",
+            "ertangle_task_update",
+            &json!({ "id": "task_1", "assignee": "ses_large" }),
+            |req| match req {
+                Request::TaskUpdate { .. } => Ok(Frame::ok_note(
+                    "已更新任務 task_1\nassignee context is 212k tokens: every call of this task re-reads it. For unrelated work a new worker is cheaper.",
+                )),
+                other => bail!("unexpected request: {other:?}"),
+            },
+        )
+        .unwrap();
+        let note = out["note"].as_str().expect("note in mcp response");
+        assert!(note.contains("assignee context is 212k tokens"), "{note}");
     }
 }

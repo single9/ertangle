@@ -186,10 +186,27 @@ fn waiting_on_deps(state: &State, task: &Task) -> bool {
     task.status == TaskStatus::Blocked && !state.unfinished_deps(task).is_empty()
 }
 
-/// Appends the optional warning as its own line of the reply note.
-fn with_warning(note: String, warning: Option<String>) -> String {
-    match warning {
-        Some(w) => format!("{note}\n{w}"),
+/// Context usage (in tokens) at or above which assigning a task to an existing session warns the caller.
+pub(crate) const LARGE_CONTEXT_ASSIGN_THRESHOLD: u64 = 100_000;
+
+/// Returns a short English note when `assignee` already holds a large context, so the caller
+/// knows every turn of the new task will re-read it. Returns `None` when context is unknown
+/// or below [`LARGE_CONTEXT_ASSIGN_THRESHOLD`].
+fn large_context_note(state: &State, assignee: &str) -> Option<String> {
+    let used = state.sessions.get(assignee)?.context?.used;
+    if used < LARGE_CONTEXT_ASSIGN_THRESHOLD {
+        return None;
+    }
+    Some(format!(
+        "assignee context is {} tokens: every call of this task re-reads it. For unrelated work a new worker is cheaper.",
+        ertangle_core::human_tokens(used)
+    ))
+}
+
+/// Appends an optional line to the reply note.
+fn append_note(note: String, extra: Option<String>) -> String {
+    match extra {
+        Some(line) => format!("{note}\n{line}"),
         None => note,
     }
 }
@@ -245,7 +262,7 @@ pub(crate) fn handle_create(shared: &Arc<Shared>, reply: &ClientTx, args: Create
         spawn: None,
         updated_ms: now_millis(),
     };
-    let waiting: Vec<String> = {
+    let (waiting, context_note): (Vec<String>, Option<String>) = {
         let inner = lock(&shared.inner);
         if task.project_root.is_none() {
             task.project_root = task
@@ -272,12 +289,23 @@ pub(crate) fn handle_create(shared: &Arc<Shared>, reply: &ClientTx, args: Create
             )));
             return;
         }
-        inner
+        let waiting = inner
             .state
             .unfinished_deps(&task)
             .iter()
             .map(|t| t.id.clone())
-            .collect()
+            .collect();
+        let context_note = task
+            .created_by
+            .as_deref()
+            .filter(|caller| *caller != "human")
+            .and_then(|caller| {
+                task.assignee
+                    .as_deref()
+                    .filter(|assignee| *assignee != caller)
+            })
+            .and_then(|assignee| large_context_note(&inner.state, assignee));
+        (waiting, context_note)
     };
     if !waiting.is_empty() {
         task.status = TaskStatus::Blocked;
@@ -287,17 +315,19 @@ pub(crate) fn handle_create(shared: &Arc<Shared>, reply: &ClientTx, args: Create
     if waiting.is_empty() {
         // Deliver a handoff message on assignment so an idle assignee is woken up.
         let warning = notify_assignee(shared, &task).map(|u| u.warning());
-        let _ = reply.send(Frame::ok_note(with_warning(
-            tr!("已建立任務 {id}", id = id),
-            warning,
-        )));
+        let note = append_note(
+            append_note(tr!("已建立任務 {id}", id = id), warning),
+            context_note,
+        );
+        let _ = reply.send(Frame::ok_note(note));
     } else {
         // Still waiting on prerequisites: skip notifying assignee now; `unblock_dependents` will notify once dependencies finish.
-        let _ = reply.send(Frame::ok_note(tr!(
+        let note = tr!(
             "已建立任務 {id} (blocked：等待 {waiting} 完成後自動解鎖並通知負責人)",
             id = id,
             waiting = waiting.join("、")
-        )));
+        );
+        let _ = reply.send(Frame::ok_note(append_note(note, context_note)));
     }
 }
 
@@ -510,6 +540,22 @@ pub(crate) fn handle_update(shared: &Arc<Shared>, reply: &ClientTx, args: Update
             if newly_assigned && !waiting_on_deps(&lock(&shared.inner).state, &task) {
                 warning = notify_assignee(shared, &task).map(|u| u.warning());
             }
+            let context_note = if newly_assigned {
+                actor
+                    .as_deref()
+                    .filter(|caller| *caller != "human")
+                    .and_then(|caller| {
+                        task.assignee
+                            .as_deref()
+                            .filter(|assignee| *assignee != caller)
+                    })
+                    .and_then(|assignee| {
+                        let inner = lock(&shared.inner);
+                        large_context_note(&inner.state, assignee)
+                    })
+            } else {
+                None
+            };
             if now_done && !was_done {
                 unblock_dependents(shared, &task_id);
                 if let Some(assignee) = task.assignee.as_ref() {
@@ -524,7 +570,8 @@ pub(crate) fn handle_update(shared: &Arc<Shared>, reply: &ClientTx, args: Update
             if intercepted {
                 note.push_str(&tr!(" (等待程式碼審查，核准後才會標記為 done)"));
             }
-            let _ = reply.send(Frame::ok_note(with_warning(note, warning)));
+            let note = append_note(append_note(note, warning), context_note);
+            let _ = reply.send(Frame::ok_note(note));
         }
         None => {
             let _ = reply.send(Frame::error(tr!("找不到任務 {id}", id = id)));
