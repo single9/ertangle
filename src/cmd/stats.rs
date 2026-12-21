@@ -7,7 +7,9 @@ use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use ertangle_core::{human_tokens, now_millis, Cost, Event, Record, Session};
+use ertangle_core::{
+    human_tokens, now_millis, Cost, Event, Record, Session, SessionStatus, CACHE_COLD_TTL_MS,
+};
 use tr::tr;
 
 /// Grouping dimension for `ertangle stats`.
@@ -37,8 +39,16 @@ struct SessionStats {
     agent: String,
     role: String,
     model: Option<String>,
-    cost: Cost,
+    created_ms: u64,
     last_ts: u64,
+    prev_cost: Cost,
+    range_cost: Cost,
+    idle_cache_write_tokens: u64,
+    has_pre_range_baseline: bool,
+    active_in_range: bool,
+    partial: bool,
+    last_turn_or_cost_ts: Option<u64>,
+    in_cold_turn: bool,
 }
 
 /// Aggregated usage row for a single group (agent, role, or session).
@@ -49,6 +59,7 @@ pub(crate) struct StatsRow {
     pub input_tokens: u64,
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
+    pub idle_cache_write_tokens: u64,
     cache_reported_input_tokens: u64,
     pub cache_hit_percent: Option<f64>,
     pub output_tokens: u64,
@@ -64,6 +75,7 @@ impl StatsRow {
             input_tokens: 0,
             cache_read_tokens: 0,
             cache_write_tokens: 0,
+            idle_cache_write_tokens: 0,
             cache_reported_input_tokens: 0,
             cache_hit_percent: None,
             output_tokens: 0,
@@ -72,7 +84,7 @@ impl StatsRow {
         }
     }
 
-    fn add_cost(&mut self, cost: &Cost) {
+    fn add_cost(&mut self, cost: &Cost, idle_cache_write_tokens: u64) {
         self.sessions += 1;
         self.input_tokens = self.input_tokens.saturating_add(cost.input_tokens);
         self.cache_read_tokens = self
@@ -81,6 +93,9 @@ impl StatsRow {
         self.cache_write_tokens = self
             .cache_write_tokens
             .saturating_add(cost.cache_write_tokens);
+        self.idle_cache_write_tokens = self
+            .idle_cache_write_tokens
+            .saturating_add(idle_cache_write_tokens);
         if cost.has_cache_metrics() {
             self.cache_reported_input_tokens = self
                 .cache_reported_input_tokens
@@ -117,6 +132,7 @@ impl StatsRow {
             "input_tokens": self.input_tokens,
             "cache_read_tokens": self.cache_read_tokens,
             "cache_write_tokens": self.cache_write_tokens,
+            "idle_cache_write_tokens": self.idle_cache_write_tokens,
             "cache_hit_percent": self.cache_hit_percent,
             "output_tokens": self.output_tokens,
             "effective_tokens": self.effective_tokens,
@@ -134,6 +150,7 @@ pub(crate) struct StatsReport {
     pub rows: Vec<StatsRow>,
     pub totals: StatsRow,
     pub skipped_lines: usize,
+    pub partial: bool,
 }
 
 impl StatsReport {
@@ -146,6 +163,7 @@ impl StatsReport {
             "rows": rows,
             "totals": self.totals.to_json(),
             "skipped_lines": self.skipped_lines,
+            "partial": self.partial,
         })
     }
 }
@@ -196,8 +214,16 @@ impl SessionStats {
             agent: s.kind.id().to_string(),
             role: s.role.id().to_string(),
             model: s.model.clone(),
-            cost: s.cost,
+            created_ms: s.created_ms,
             last_ts,
+            prev_cost: Cost::default(),
+            range_cost: Cost::default(),
+            idle_cache_write_tokens: 0,
+            has_pre_range_baseline: false,
+            active_in_range: false,
+            partial: false,
+            last_turn_or_cost_ts: None,
+            in_cold_turn: false,
         }
     }
 
@@ -208,8 +234,96 @@ impl SessionStats {
             agent: "unknown".to_string(),
             role: "unknown".to_string(),
             model: None,
-            cost: Cost::default(),
+            created_ms: 0,
             last_ts,
+            prev_cost: Cost::default(),
+            range_cost: Cost::default(),
+            idle_cache_write_tokens: 0,
+            has_pre_range_baseline: false,
+            active_in_range: false,
+            partial: false,
+            last_turn_or_cost_ts: None,
+            in_cold_turn: false,
+        }
+    }
+
+    fn update_metadata(&mut self, s: &Session, last_ts: u64) {
+        self.label = s.label.clone();
+        self.agent = s.kind.id().to_string();
+        self.role = s.role.id().to_string();
+        if s.model.is_some() {
+            self.model = s.model.clone();
+        }
+        self.created_ms = s.created_ms;
+        self.last_ts = self.last_ts.max(last_ts);
+    }
+
+    fn has_prior_usage(&self) -> bool {
+        self.prev_cost.input_tokens > 0
+            || self.prev_cost.cache_read_tokens > 0
+            || self.prev_cost.cache_write_tokens > 0
+    }
+
+    fn note_turn_start(&mut self, ts: u64) {
+        if self.has_prior_usage()
+            && self
+                .last_turn_or_cost_ts
+                .is_some_and(|prev| ts.saturating_sub(prev) >= CACHE_COLD_TTL_MS)
+        {
+            self.in_cold_turn = true;
+        }
+    }
+
+    fn add_cost_delta(&mut self, new_cost: Cost, ts: u64, cutoff_ms: Option<u64>) {
+        let reset = new_cost.input_tokens < self.prev_cost.input_tokens
+            || new_cost.output_tokens < self.prev_cost.output_tokens
+            || new_cost.usd < self.prev_cost.usd;
+
+        let delta = if reset {
+            new_cost
+        } else {
+            Cost {
+                usd: (new_cost.usd - self.prev_cost.usd).max(0.0),
+                input_tokens: new_cost
+                    .input_tokens
+                    .saturating_sub(self.prev_cost.input_tokens),
+                output_tokens: new_cost
+                    .output_tokens
+                    .saturating_sub(self.prev_cost.output_tokens),
+                cache_write_tokens: new_cost
+                    .cache_write_tokens
+                    .saturating_sub(self.prev_cost.cache_write_tokens),
+                cache_read_tokens: new_cost
+                    .cache_read_tokens
+                    .saturating_sub(self.prev_cost.cache_read_tokens),
+                pending_tokens: 0,
+            }
+        };
+
+        let cold_gap = self.has_prior_usage()
+            && (self.in_cold_turn
+                || self
+                    .last_turn_or_cost_ts
+                    .is_some_and(|prev| ts.saturating_sub(prev) >= CACHE_COLD_TTL_MS));
+
+        self.prev_cost = new_cost;
+        self.last_turn_or_cost_ts = Some(self.last_turn_or_cost_ts.map_or(ts, |t| t.max(ts)));
+
+        if cutoff_ms.is_none_or(|c| ts >= c) {
+            if let Some(c) = cutoff_ms {
+                if !self.has_pre_range_baseline && self.created_ms < c {
+                    self.partial = true;
+                }
+            }
+            self.active_in_range = true;
+            self.range_cost.accumulate(delta);
+            if cold_gap && delta.cache_write_tokens > 0 {
+                self.idle_cache_write_tokens = self
+                    .idle_cache_write_tokens
+                    .saturating_add(delta.cache_write_tokens);
+            }
+        } else {
+            self.has_pre_range_baseline = true;
         }
     }
 }
@@ -226,42 +340,102 @@ fn entry_or_placeholder<'a>(
     entry
 }
 
-fn apply_record(sessions: &mut HashMap<String, SessionStats>, rec: &Record) {
+fn snapshot_session_ts(s: &Session) -> u64 {
+    if s.status.is_live() {
+        s.last_turn_ms.unwrap_or(s.created_ms)
+    } else {
+        s.ended_or_created_ms()
+    }
+}
+
+fn apply_record(
+    sessions: &mut HashMap<String, SessionStats>,
+    rec: &Record,
+    cutoff_ms: Option<u64>,
+) {
     match &rec.event {
         Event::Snapshot { state } => {
-            for (sid, s) in &state.sessions {
-                let last_ts = if s.status.is_live() {
-                    s.last_turn_ms.unwrap_or(s.created_ms)
+            for (sid, s) in state.archived_sessions.iter().chain(state.sessions.iter()) {
+                let s_last_ts = snapshot_session_ts(s);
+                if let Some(existing) = sessions.get_mut(sid) {
+                    existing.update_metadata(s, s_last_ts);
+                    if s.cost != existing.prev_cost {
+                        existing.add_cost_delta(s.cost, s_last_ts, cutoff_ms);
+                    }
                 } else {
-                    s.ended_or_created_ms()
-                };
-                sessions.insert(sid.clone(), SessionStats::from_session(s, last_ts));
+                    let mut entry = SessionStats::from_session(s, s_last_ts);
+                    entry.prev_cost = s.cost;
+                    entry.last_turn_or_cost_ts = Some(s_last_ts);
+                    if cutoff_ms.is_some_and(|c| s_last_ts < c) {
+                        entry.has_pre_range_baseline = true;
+                    } else {
+                        entry.active_in_range = true;
+                        entry.range_cost = s.cost;
+                        if cutoff_ms.is_some_and(|c| s.created_ms < c) {
+                            entry.partial = true;
+                        }
+                    }
+                    sessions.insert(sid.clone(), entry);
+                }
             }
         }
         Event::SessionStarted { session } => {
             let last_ts = rec.ts.max(session.created_ms);
-            sessions.insert(
-                session.id.clone(),
-                SessionStats::from_session(session, last_ts),
-            );
+            let mut entry = SessionStats::from_session(session, last_ts);
+            entry.prev_cost = session.cost;
+            entry.last_turn_or_cost_ts = Some(last_ts);
+            if cutoff_ms.is_none_or(|c| last_ts >= c) {
+                entry.active_in_range = session.cost != Cost::default();
+                entry.range_cost = session.cost;
+            } else {
+                entry.has_pre_range_baseline = true;
+            }
+            sessions.insert(session.id.clone(), entry);
         }
         Event::SessionModel { session, model } => {
             entry_or_placeholder(sessions, session, rec.ts).model = Some(model.clone());
         }
+        Event::SessionLabel { session, label } => {
+            entry_or_placeholder(sessions, session, rec.ts).label = label.clone();
+        }
+        Event::SessionCleared { session } => {
+            let entry = entry_or_placeholder(sessions, session, rec.ts);
+            entry.prev_cost = Cost::default();
+            entry.in_cold_turn = false;
+            if cutoff_ms.is_some_and(|c| rec.ts < c) {
+                entry.has_pre_range_baseline = true;
+            }
+        }
+        Event::SessionStatus { session, status } => {
+            let entry = entry_or_placeholder(sessions, session, rec.ts);
+            if *status == SessionStatus::Busy {
+                entry.note_turn_start(rec.ts);
+            } else if matches!(status, SessionStatus::Idle | SessionStatus::Sleeping) {
+                entry.in_cold_turn = false;
+                entry.last_turn_or_cost_ts =
+                    Some(entry.last_turn_or_cost_ts.map_or(rec.ts, |t| t.max(rec.ts)));
+            }
+        }
+        Event::UserPrompt { session, .. } | Event::PromptDelivered { session, .. } => {
+            entry_or_placeholder(sessions, session, rec.ts).note_turn_start(rec.ts);
+        }
         Event::Cost { session, cost } => {
-            entry_or_placeholder(sessions, session, rec.ts).cost = *cost;
+            entry_or_placeholder(sessions, session, rec.ts)
+                .add_cost_delta(*cost, rec.ts, cutoff_ms);
         }
         _ => {}
     }
 }
 
-fn read_sessions_from_log(path: &Path) -> Result<(HashMap<String, SessionStats>, usize)> {
-    let mut sessions = HashMap::new();
-    let mut skipped_lines = 0usize;
-
+fn read_log_file(
+    path: &Path,
+    sessions: &mut HashMap<String, SessionStats>,
+    skipped_lines: &mut usize,
+    cutoff_ms: Option<u64>,
+) -> Result<()> {
     let file = match File::open(path) {
         Ok(f) => f,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok((sessions, 0)),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
         Err(e) => {
             return Err(e).with_context(|| {
                 tr!(
@@ -277,7 +451,7 @@ fn read_sessions_from_log(path: &Path) -> Result<(HashMap<String, SessionStats>,
         let line = match line {
             Ok(l) => l,
             Err(_) => {
-                skipped_lines += 1;
+                *skipped_lines += 1;
                 continue;
             }
         };
@@ -286,10 +460,24 @@ fn read_sessions_from_log(path: &Path) -> Result<(HashMap<String, SessionStats>,
             continue;
         }
         match serde_json::from_str::<Record>(trimmed) {
-            Ok(rec) => apply_record(&mut sessions, &rec),
-            Err(_) => skipped_lines += 1,
+            Ok(rec) => apply_record(sessions, &rec, cutoff_ms),
+            Err(_) => *skipped_lines += 1,
         }
     }
+    Ok(())
+}
+
+fn read_sessions_from_log(
+    path: &Path,
+    cutoff_ms: Option<u64>,
+) -> Result<(HashMap<String, SessionStats>, usize)> {
+    let mut sessions = HashMap::new();
+    let mut skipped_lines = 0usize;
+
+    for rotated in ertangle_daemon::rotated_logs(path) {
+        read_log_file(&rotated, &mut sessions, &mut skipped_lines, cutoff_ms)?;
+    }
+    read_log_file(path, &mut sessions, &mut skipped_lines, cutoff_ms)?;
 
     Ok((sessions, skipped_lines))
 }
@@ -327,22 +515,24 @@ pub(crate) fn build_stats_report(
         None => None,
     };
 
-    let (sessions, skipped_lines) = read_sessions_from_log(log_path)?;
+    let (sessions, skipped_lines) = read_sessions_from_log(log_path, cutoff_ms)?;
     let mut grouped: BTreeMap<String, StatsRow> = BTreeMap::new();
     let mut totals = StatsRow::empty("Total".to_string());
+    let mut partial = false;
 
     for s in sessions.values() {
-        if let Some(cutoff) = cutoff_ms {
-            if s.last_ts < cutoff {
-                continue;
-            }
+        if cutoff_ms.is_some() && !s.active_in_range {
+            continue;
+        }
+        if s.partial {
+            partial = true;
         }
         let key = group_key(s, by);
         let row = grouped
             .entry(key.clone())
             .or_insert_with(|| StatsRow::empty(key));
-        row.add_cost(&s.cost);
-        totals.add_cost(&s.cost);
+        row.add_cost(&s.range_cost, s.idle_cache_write_tokens);
+        totals.add_cost(&s.range_cost, s.idle_cache_write_tokens);
     }
 
     totals.finalize();
@@ -376,6 +566,7 @@ pub(crate) fn build_stats_report(
         rows,
         totals,
         skipped_lines,
+        partial,
     })
 }
 
@@ -388,12 +579,13 @@ fn format_cache_pct(pct: Option<f64>) -> String {
 
 fn print_stats_row(row: &StatsRow, group_width: usize) {
     println!(
-        "{:<width$}  {:>8}  {:>8}  {:>8}  {:>8}  {:>6}  {:>8}  {:>10}",
+        "{:<width$}  {:>8}  {:>8}  {:>8}  {:>8}  {:>8}  {:>6}  {:>8}  {:>10}",
         row.group,
         row.sessions,
         human_tokens(row.input_tokens),
         human_tokens(row.cache_read_tokens),
         human_tokens(row.cache_write_tokens),
+        human_tokens(row.idle_cache_write_tokens),
         format_cache_pct(row.cache_hit_percent),
         human_tokens(row.output_tokens),
         format!("${:.4}", row.usd),
@@ -418,26 +610,36 @@ fn print_stats_table(report: &StatsReport) {
         .min(40);
 
     println!(
-        "{:<width$}  {:>8}  {:>8}  {:>8}  {:>8}  {:>6}  {:>8}  {:>10}",
+        "{:<width$}  {:>8}  {:>8}  {:>8}  {:>8}  {:>8}  {:>6}  {:>8}  {:>10}",
         "Group",
         "Sessions",
         "Input",
         "CacheR",
         "CacheW",
+        "IdleCW",
         "CR%",
         "Output",
         "USD",
         width = group_width
     );
-    println!("{}", "-".repeat(group_width + 68));
+    println!("{}", "-".repeat(group_width + 78));
 
     for row in &report.rows {
         print_stats_row(row, group_width);
     }
 
     if report.rows.len() > 1 {
-        println!("{}", "-".repeat(group_width + 68));
+        println!("{}", "-".repeat(group_width + 78));
         print_stats_row(&report.totals, group_width);
+    }
+
+    if report.partial {
+        println!(
+            "{}",
+            tr!(
+                "注意：部分總計為不完整數值，因紀錄輪替後缺少部分 session 在時間範圍前的起始基準。"
+            )
+        );
     }
 }
 
@@ -723,5 +925,313 @@ mod tests {
         assert!(report.rows.is_empty());
         assert_eq!(report.totals.sessions, 0);
         assert_eq!(report.skipped_lines, 0);
+        assert!(!report.partial);
+    }
+
+    #[test]
+    fn stats_since_7d_subtracts_pre_range_cost_reproducing_41_8m_vs_82_6m() {
+        let day = 86_400_000u64;
+        let now = 20 * day;
+        let t_start = now - 10 * day;
+        let t_before_cutoff = now - 8 * day;
+        let t_in_range = now - 2 * day;
+
+        let s = make_session(
+            "ses_long",
+            "long-worker",
+            AgentKind::Antigravity,
+            Role::Worker,
+            t_start,
+        );
+
+        let lines = vec![
+            rec_line(1, t_start, Event::SessionStarted { session: s }),
+            rec_line(
+                2,
+                t_before_cutoff,
+                Event::Cost {
+                    session: "ses_long".into(),
+                    cost: Cost {
+                        usd: 4.0,
+                        input_tokens: 40_800_000,
+                        output_tokens: 400_000,
+                        cache_read_tokens: 35_000_000,
+                        cache_write_tokens: 1_000_000,
+                        pending_tokens: 0,
+                    },
+                },
+            ),
+            rec_line(
+                3,
+                t_in_range,
+                Event::Cost {
+                    session: "ses_long".into(),
+                    cost: Cost {
+                        usd: 9.0,
+                        input_tokens: 82_600_000,
+                        output_tokens: 900_000,
+                        cache_read_tokens: 75_000_000,
+                        cache_write_tokens: 2_500_000,
+                        pending_tokens: 0,
+                    },
+                },
+            ),
+        ];
+
+        let path = write_fixture("ertangle-stats-since-7d", &lines);
+        let report =
+            build_stats_report(&path, Some("7d"), StatsGroupBy::Session, None, now).unwrap();
+        assert!(!report.partial);
+        assert_eq!(report.rows.len(), 1);
+        assert_eq!(report.rows[0].input_tokens, 41_800_000);
+        assert_eq!(report.rows[0].output_tokens, 500_000);
+        assert_eq!(report.rows[0].cache_read_tokens, 40_000_000);
+        assert_eq!(report.rows[0].cache_write_tokens, 1_500_000);
+        assert!((report.rows[0].usd - 5.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn stats_handles_counter_resets_and_session_cleared() {
+        let hour = 3_600_000u64;
+        let now = 100 * hour;
+        let t0 = now - 30 * hour;
+
+        let s = make_session(
+            "ses_reset",
+            "acp-reset",
+            AgentKind::Antigravity,
+            Role::Worker,
+            t0,
+        );
+
+        let lines = vec![
+            rec_line(1, t0, Event::SessionStarted { session: s }),
+            // Before 24h cutoff: 8.4M input
+            rec_line(
+                2,
+                now - 26 * hour,
+                Event::Cost {
+                    session: "ses_reset".into(),
+                    cost: Cost {
+                        usd: 5.0,
+                        input_tokens: 8_400_000,
+                        output_tokens: 100_000,
+                        cache_read_tokens: 7_000_000,
+                        cache_write_tokens: 0,
+                        pending_tokens: 0,
+                    },
+                },
+            ),
+            // Inside 24h window: pre-T223 ACP process restart dropped counter to 166k
+            rec_line(
+                3,
+                now - 12 * hour,
+                Event::Cost {
+                    session: "ses_reset".into(),
+                    cost: Cost {
+                        usd: 0.1,
+                        input_tokens: 166_000,
+                        output_tokens: 2_000,
+                        cache_read_tokens: 100_000,
+                        cache_write_tokens: 0,
+                        pending_tokens: 0,
+                    },
+                },
+            ),
+            // Cumulative growth in new segment: 166k -> 500k (+334k)
+            rec_line(
+                4,
+                now - 6 * hour,
+                Event::Cost {
+                    session: "ses_reset".into(),
+                    cost: Cost {
+                        usd: 0.5,
+                        input_tokens: 500_000,
+                        output_tokens: 10_000,
+                        cache_read_tokens: 400_000,
+                        cache_write_tokens: 0,
+                        pending_tokens: 0,
+                    },
+                },
+            ),
+            // Explicit context clear resets counter
+            rec_line(
+                5,
+                now - 3 * hour,
+                Event::SessionCleared {
+                    session: "ses_reset".into(),
+                },
+            ),
+            // New segment after clear: +200k
+            rec_line(
+                6,
+                now - hour,
+                Event::Cost {
+                    session: "ses_reset".into(),
+                    cost: Cost {
+                        usd: 0.2,
+                        input_tokens: 200_000,
+                        output_tokens: 5_000,
+                        cache_read_tokens: 150_000,
+                        cache_write_tokens: 0,
+                        pending_tokens: 0,
+                    },
+                },
+            ),
+        ];
+
+        let path = write_fixture("ertangle-stats-resets", &lines);
+
+        // Lifetime: 8.4M + 500k + 200k = 9.1M; USD: 5.0 + 0.5 + 0.2 = 5.7
+        let all = build_stats_report(&path, None, StatsGroupBy::Session, None, now).unwrap();
+        assert_eq!(all.rows[0].input_tokens, 9_100_000);
+        assert_eq!(all.rows[0].output_tokens, 115_000);
+        assert!((all.rows[0].usd - 5.7).abs() < 1e-9);
+
+        // Since 24h: 166k + 334k + 200k = 700k; USD: 0.1 + 0.4 + 0.2 = 0.7
+        let since_24h =
+            build_stats_report(&path, Some("24h"), StatsGroupBy::Session, None, now).unwrap();
+        assert!(!since_24h.partial);
+        assert_eq!(since_24h.rows[0].input_tokens, 700_000);
+        assert_eq!(since_24h.rows[0].output_tokens, 15_000);
+        assert!((since_24h.rows[0].usd - 0.7).abs() < 1e-9);
+    }
+
+    #[test]
+    fn stats_rotated_log_includes_archived_sessions_and_flags_partial() {
+        let day = 86_400_000u64;
+        let now = 20 * day;
+        let old = now - 5 * day;
+        let recent = now - 3_600_000;
+
+        // Archived session active in the 24h window.
+        let mut arch = make_session(
+            "ses_arch",
+            "archived",
+            AgentKind::ClaudeCode,
+            Role::Worker,
+            recent,
+        );
+        arch.ended_ms = Some(recent + 10_000);
+        arch.cost = Cost {
+            usd: 1.5,
+            input_tokens: 300_000,
+            output_tokens: 20_000,
+            cache_read_tokens: 250_000,
+            cache_write_tokens: 30_000,
+            pending_tokens: 0,
+        };
+
+        // Session that existed before cutoff (5d ago) and was active recently, with no pre-range
+        // baseline in the log -> report must be flagged partial.
+        let mut spanning = make_session(
+            "ses_span",
+            "spanning",
+            AgentKind::ClaudeCode,
+            Role::Worker,
+            old,
+        );
+        spanning.status = SessionStatus::Idle;
+        spanning.ended_ms = None;
+        spanning.last_turn_ms = Some(recent);
+        spanning.cost.input_tokens = 500_000;
+
+        let mut state = ertangle_core::State::default();
+        state.archived_sessions.insert(arch.id.clone(), arch);
+        state.sessions.insert(spanning.id.clone(), spanning);
+
+        let lines = vec![rec_line(
+            10,
+            now,
+            Event::Snapshot {
+                state: Box::new(state),
+            },
+        )];
+        let path = write_fixture("ertangle-stats-rotated-partial", &lines);
+
+        let report =
+            build_stats_report(&path, Some("24h"), StatsGroupBy::Session, None, now).unwrap();
+        assert!(report.partial);
+        assert_eq!(report.rows.len(), 2);
+        assert!(report
+            .rows
+            .iter()
+            .any(|r| r.group == "ses_arch (archived)" && r.input_tokens == 300_000));
+    }
+
+    #[test]
+    fn stats_tracks_idle_gap_cache_writes() {
+        let now = 10_000_000_000u64;
+        let t0 = now - 5 * CACHE_COLD_TTL_MS;
+        let s = make_session("ses_idle_cw", "cw", AgentKind::ClaudeCode, Role::Worker, t0);
+
+        let lines = vec![
+            rec_line(1, t0, Event::SessionStarted { session: s }),
+            // Turn 1: initial cache write (10k)
+            rec_line(
+                2,
+                t0 + 10_000,
+                Event::Cost {
+                    session: "ses_idle_cw".into(),
+                    cost: Cost {
+                        usd: 0.5,
+                        input_tokens: 20_000,
+                        output_tokens: 1_000,
+                        cache_read_tokens: 0,
+                        cache_write_tokens: 10_000,
+                        pending_tokens: 0,
+                    },
+                },
+            ),
+            // Turn 2 after 10m (< CACHE_COLD_TTL_MS): warm cache write (5k)
+            rec_line(
+                3,
+                t0 + 610_000,
+                Event::Cost {
+                    session: "ses_idle_cw".into(),
+                    cost: Cost {
+                        usd: 0.7,
+                        input_tokens: 40_000,
+                        output_tokens: 2_000,
+                        cache_read_tokens: 15_000,
+                        cache_write_tokens: 15_000,
+                        pending_tokens: 0,
+                    },
+                },
+            ),
+            // Turn 3 after idle gap > CACHE_COLD_TTL_MS: cold cache write (+30k)
+            rec_line(
+                4,
+                t0 + 610_000 + CACHE_COLD_TTL_MS + 60_000,
+                Event::UserPrompt {
+                    session: "ses_idle_cw".into(),
+                    text: "resume".into(),
+                    from: None,
+                    pending: false,
+                },
+            ),
+            rec_line(
+                5,
+                t0 + 610_000 + CACHE_COLD_TTL_MS + 70_000,
+                Event::Cost {
+                    session: "ses_idle_cw".into(),
+                    cost: Cost {
+                        usd: 1.2,
+                        input_tokens: 80_000,
+                        output_tokens: 3_000,
+                        cache_read_tokens: 20_000,
+                        cache_write_tokens: 45_000,
+                        pending_tokens: 0,
+                    },
+                },
+            ),
+        ];
+
+        let path = write_fixture("ertangle-stats-idle-cw", &lines);
+        let report = build_stats_report(&path, None, StatsGroupBy::Session, None, now).unwrap();
+        assert_eq!(report.rows.len(), 1);
+        assert_eq!(report.rows[0].cache_write_tokens, 45_000);
+        assert_eq!(report.rows[0].idle_cache_write_tokens, 30_000);
+        assert_eq!(report.totals.idle_cache_write_tokens, 30_000);
     }
 }

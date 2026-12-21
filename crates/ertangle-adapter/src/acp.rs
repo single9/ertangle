@@ -661,14 +661,18 @@ impl Conn {
         if self.has_explicit_usage.load(Ordering::SeqCst) {
             return;
         }
-        let updated = {
+        let (settled, updated) = {
             let mut cost = self.cost.lock().unwrap_or_else(|e| e.into_inner());
             if cost.pending_tokens == 0 {
                 return;
             }
+            let settled = cost.pending_tokens;
             cost.settle_pending();
-            *cost
+            (settled, *cost)
         };
+        // Keep what was settled so a late explicit usage update can take it back.
+        self.turn_ctx_fallback_tokens
+            .fetch_add(settled, Ordering::SeqCst);
         self.emit(AgentEvent::Cost(updated));
     }
 
@@ -3609,6 +3613,44 @@ mod rate_limit_tests {
         assert_eq!(totals(), (35_000, 0));
         conn.begin_turn_usage();
         assert_eq!(totals(), (35_000, 0));
+
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn late_explicit_usage_after_flush_deferred_fallback_does_not_double_count() {
+        let (conn, _rx, mut child) = super::model_tests::test_conn();
+        let totals = || {
+            let cost = conn.cost.lock().unwrap();
+            (cost.input_tokens, cost.output_tokens, cost.pending_tokens)
+        };
+
+        // Turn 1 establishes explicit usage so subsequent turns defer fallback into pending_tokens.
+        conn.begin_turn_usage();
+        conn.record_prompt_usage(&json!({
+            "usage": { "inputTokens": 500, "outputTokens": 200, "cachedReadTokens": 9_500 }
+        }));
+        assert_eq!(totals(), (10_000, 200, 0));
+
+        // Turn 2 gets a mid-turn context-only update, then ends without explicit usage.
+        conn.begin_turn_usage();
+        conn.on_update(&json!({
+            "params": {
+                "update": { "sessionUpdate": "usage_update", "used": 18_000, "size": 200_000 }
+            }
+        }));
+        conn.record_prompt_usage(&json!({}));
+        assert_eq!(totals(), (28_000, 200, 0));
+
+        // Explicit usage for turn 2 arrives late: the 18,000 settled fallback must be replaced,
+        // not added on top of 28,000.
+        conn.record_explicit_usage(super::AcpUsage {
+            input_tokens: 18_500,
+            output_tokens: 400,
+            ..super::AcpUsage::default()
+        });
+        assert_eq!(totals(), (28_500, 600, 0));
 
         let _ = child.kill();
         let _ = child.wait();

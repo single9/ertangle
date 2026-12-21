@@ -1289,6 +1289,10 @@ msgstr ""
 msgid "找不到符合條件的使用量紀錄"
 msgstr ""
 
+#: src/cmd/stats.rs
+msgid "注意：部分總計為不完整數值，因紀錄輪替後缺少部分 session 在時間範圍前的起始基準。"
+msgstr ""
+
 #: src/cmd/task.rs
 msgid "(沒有任務)"
 msgstr ""

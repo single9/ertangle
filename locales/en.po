@@ -1289,6 +1289,10 @@ msgstr "Failed to open event log: {path}"
 msgid "找不到符合條件的使用量紀錄"
 msgstr "No matching usage records found"
 
+#: src/cmd/stats.rs
+msgid "注意：部分總計為不完整數值，因紀錄輪替後缺少部分 session 在時間範圍前的起始基準。"
+msgstr "Note: total is partial; after log rotation, some sessions lack a pre-range baseline."
+
 #: src/cmd/task.rs
 msgid "(沒有任務)"
 msgstr "(no tasks)"
