@@ -42,6 +42,8 @@ struct SessionStats {
     created_ms: u64,
     last_ts: u64,
     prev_cost: Cost,
+    seg_start_in_range: Cost,
+    seg_last_in_range: Option<Cost>,
     range_cost: Cost,
     idle_cache_write_tokens: u64,
     has_pre_range_baseline: bool,
@@ -217,6 +219,8 @@ impl SessionStats {
             created_ms: s.created_ms,
             last_ts,
             prev_cost: Cost::default(),
+            seg_start_in_range: Cost::default(),
+            seg_last_in_range: None,
             range_cost: Cost::default(),
             idle_cache_write_tokens: 0,
             has_pre_range_baseline: false,
@@ -237,6 +241,8 @@ impl SessionStats {
             created_ms: 0,
             last_ts,
             prev_cost: Cost::default(),
+            seg_start_in_range: Cost::default(),
+            seg_last_in_range: None,
             range_cost: Cost::default(),
             idle_cache_write_tokens: 0,
             has_pre_range_baseline: false,
@@ -274,30 +280,57 @@ impl SessionStats {
         }
     }
 
-    fn add_cost_delta(&mut self, new_cost: Cost, ts: u64, cutoff_ms: Option<u64>) {
-        let reset = new_cost.input_tokens < self.prev_cost.input_tokens
-            || new_cost.output_tokens < self.prev_cost.output_tokens
-            || new_cost.usd < self.prev_cost.usd;
-
-        let delta = if reset {
-            new_cost
-        } else {
-            Cost {
-                usd: (new_cost.usd - self.prev_cost.usd).max(0.0),
-                input_tokens: new_cost
+    fn flush_segment(&mut self) {
+        if let Some(last) = self.seg_last_in_range.take() {
+            let seg_delta = Cost {
+                usd: (last.usd - self.seg_start_in_range.usd).max(0.0),
+                input_tokens: last
                     .input_tokens
-                    .saturating_sub(self.prev_cost.input_tokens),
-                output_tokens: new_cost
+                    .saturating_sub(self.seg_start_in_range.input_tokens),
+                output_tokens: last
                     .output_tokens
-                    .saturating_sub(self.prev_cost.output_tokens),
-                cache_write_tokens: new_cost
+                    .saturating_sub(self.seg_start_in_range.output_tokens),
+                cache_write_tokens: last
                     .cache_write_tokens
-                    .saturating_sub(self.prev_cost.cache_write_tokens),
-                cache_read_tokens: new_cost
+                    .saturating_sub(self.seg_start_in_range.cache_write_tokens),
+                cache_read_tokens: last
                     .cache_read_tokens
-                    .saturating_sub(self.prev_cost.cache_read_tokens),
+                    .saturating_sub(self.seg_start_in_range.cache_read_tokens),
                 pending_tokens: 0,
-            }
+            };
+            self.range_cost.accumulate(seg_delta);
+        }
+        self.seg_start_in_range = Cost::default();
+    }
+
+    fn reset_segment(&mut self, ts: u64, cutoff_ms: Option<u64>) {
+        if cutoff_ms.is_none_or(|c| ts >= c) {
+            self.flush_segment();
+        } else {
+            self.seg_start_in_range = Cost::default();
+            self.seg_last_in_range = None;
+            self.has_pre_range_baseline = true;
+        }
+        self.prev_cost = Cost::default();
+        self.in_cold_turn = false;
+    }
+
+    fn add_cost_delta(&mut self, new_cost: Cost, ts: u64, cutoff_ms: Option<u64>) {
+        let prev_total = self
+            .prev_cost
+            .input_tokens
+            .saturating_add(self.prev_cost.output_tokens);
+        let new_total = new_cost.input_tokens.saturating_add(new_cost.output_tokens);
+        // Reconciling context fallback shifts tokens between input and output while keeping
+        // their sum monotonic; a real counter reset drops (input + output) or usd.
+        let reset = new_total < prev_total || new_cost.usd < self.prev_cost.usd;
+
+        let cw_delta = if reset {
+            new_cost.cache_write_tokens
+        } else {
+            new_cost
+                .cache_write_tokens
+                .saturating_sub(self.prev_cost.cache_write_tokens)
         };
 
         let cold_gap = self.has_prior_usage()
@@ -316,15 +349,26 @@ impl SessionStats {
                 }
             }
             self.active_in_range = true;
-            self.range_cost.accumulate(delta);
-            if cold_gap && delta.cache_write_tokens > 0 {
-                self.idle_cache_write_tokens = self
-                    .idle_cache_write_tokens
-                    .saturating_add(delta.cache_write_tokens);
+            if reset {
+                self.flush_segment();
+            }
+            self.seg_last_in_range = Some(new_cost);
+            if cold_gap && cw_delta > 0 {
+                self.idle_cache_write_tokens =
+                    self.idle_cache_write_tokens.saturating_add(cw_delta);
             }
         } else {
             self.has_pre_range_baseline = true;
+            if reset {
+                self.seg_last_in_range = None;
+            }
+            self.seg_start_in_range = new_cost;
         }
+    }
+
+    fn finish_range_cost(&mut self) -> Cost {
+        self.flush_segment();
+        self.range_cost
     }
 }
 
@@ -368,9 +412,10 @@ fn apply_record(
                     entry.last_turn_or_cost_ts = Some(s_last_ts);
                     if cutoff_ms.is_some_and(|c| s_last_ts < c) {
                         entry.has_pre_range_baseline = true;
+                        entry.seg_start_in_range = s.cost;
                     } else {
                         entry.active_in_range = true;
-                        entry.range_cost = s.cost;
+                        entry.seg_last_in_range = Some(s.cost);
                         if cutoff_ms.is_some_and(|c| s.created_ms < c) {
                             entry.partial = true;
                         }
@@ -386,9 +431,12 @@ fn apply_record(
             entry.last_turn_or_cost_ts = Some(last_ts);
             if cutoff_ms.is_none_or(|c| last_ts >= c) {
                 entry.active_in_range = session.cost != Cost::default();
-                entry.range_cost = session.cost;
+                if entry.active_in_range {
+                    entry.seg_last_in_range = Some(session.cost);
+                }
             } else {
                 entry.has_pre_range_baseline = true;
+                entry.seg_start_in_range = session.cost;
             }
             sessions.insert(session.id.clone(), entry);
         }
@@ -399,12 +447,7 @@ fn apply_record(
             entry_or_placeholder(sessions, session, rec.ts).label = label.clone();
         }
         Event::SessionCleared { session } => {
-            let entry = entry_or_placeholder(sessions, session, rec.ts);
-            entry.prev_cost = Cost::default();
-            entry.in_cold_turn = false;
-            if cutoff_ms.is_some_and(|c| rec.ts < c) {
-                entry.has_pre_range_baseline = true;
-            }
+            entry_or_placeholder(sessions, session, rec.ts).reset_segment(rec.ts, cutoff_ms);
         }
         Event::SessionStatus { session, status } => {
             let entry = entry_or_placeholder(sessions, session, rec.ts);
@@ -515,24 +558,25 @@ pub(crate) fn build_stats_report(
         None => None,
     };
 
-    let (sessions, skipped_lines) = read_sessions_from_log(log_path, cutoff_ms)?;
+    let (mut sessions, skipped_lines) = read_sessions_from_log(log_path, cutoff_ms)?;
     let mut grouped: BTreeMap<String, StatsRow> = BTreeMap::new();
     let mut totals = StatsRow::empty("Total".to_string());
     let mut partial = false;
 
-    for s in sessions.values() {
+    for s in sessions.values_mut() {
         if cutoff_ms.is_some() && !s.active_in_range {
             continue;
         }
         if s.partial {
             partial = true;
         }
+        let range_cost = s.finish_range_cost();
         let key = group_key(s, by);
         let row = grouped
             .entry(key.clone())
             .or_insert_with(|| StatsRow::empty(key));
-        row.add_cost(&s.range_cost, s.idle_cache_write_tokens);
-        totals.add_cost(&s.range_cost, s.idle_cache_write_tokens);
+        row.add_cost(&range_cost, s.idle_cache_write_tokens);
+        totals.add_cost(&range_cost, s.idle_cache_write_tokens);
     }
 
     totals.finalize();
@@ -1233,5 +1277,109 @@ mod tests {
         assert_eq!(report.rows[0].cache_write_tokens, 45_000);
         assert_eq!(report.rows[0].idle_cache_write_tokens, 30_000);
         assert_eq!(report.totals.idle_cache_write_tokens, 30_000);
+    }
+
+    #[test]
+    fn stats_reconciliation_does_not_trigger_reset_and_real_reset_sums_segments() {
+        let now = 100_000_000u64;
+        let t0 = now - 3_600_000;
+        let s = make_session(
+            "ses_reconcile",
+            "reconcile",
+            AgentKind::Antigravity,
+            Role::Worker,
+            t0,
+        );
+
+        let lines = vec![
+            rec_line(1, t0, Event::SessionStarted { session: s }),
+            // Context fallback: 33815 input, 0 output
+            rec_line(
+                2,
+                t0 + 1_000,
+                Event::Cost {
+                    session: "ses_reconcile".into(),
+                    cost: Cost {
+                        usd: 0.1,
+                        input_tokens: 33_815,
+                        output_tokens: 0,
+                        cache_read_tokens: 0,
+                        cache_write_tokens: 0,
+                        pending_tokens: 0,
+                    },
+                },
+            ),
+            // Reconciliation: input drops by 422, output rises by 422 (sum stays 33815) -> same segment
+            rec_line(
+                3,
+                t0 + 2_000,
+                Event::Cost {
+                    session: "ses_reconcile".into(),
+                    cost: Cost {
+                        usd: 0.1,
+                        input_tokens: 33_393,
+                        output_tokens: 422,
+                        cache_read_tokens: 0,
+                        cache_write_tokens: 0,
+                        pending_tokens: 0,
+                    },
+                },
+            ),
+            // Next turn fallback
+            rec_line(
+                4,
+                t0 + 3_000,
+                Event::Cost {
+                    session: "ses_reconcile".into(),
+                    cost: Cost {
+                        usd: 0.5,
+                        input_tokens: 160_781,
+                        output_tokens: 422,
+                        cache_read_tokens: 0,
+                        cache_write_tokens: 0,
+                        pending_tokens: 0,
+                    },
+                },
+            ),
+            // Reconciliation: input drops by 3353, output rises by 3353 -> same segment
+            rec_line(
+                5,
+                t0 + 4_000,
+                Event::Cost {
+                    session: "ses_reconcile".into(),
+                    cost: Cost {
+                        usd: 0.5,
+                        input_tokens: 157_428,
+                        output_tokens: 3_775,
+                        cache_read_tokens: 0,
+                        cache_write_tokens: 0,
+                        pending_tokens: 0,
+                    },
+                },
+            ),
+            // Real reset (e.g. process restart, usd drops 0.5 -> 0.05): new segment starts at 166000/0
+            rec_line(
+                6,
+                t0 + 5_000,
+                Event::Cost {
+                    session: "ses_reconcile".into(),
+                    cost: Cost {
+                        usd: 0.05,
+                        input_tokens: 166_000,
+                        output_tokens: 0,
+                        cache_read_tokens: 0,
+                        cache_write_tokens: 0,
+                        pending_tokens: 0,
+                    },
+                },
+            ),
+        ];
+
+        let path = write_fixture("ertangle-stats-reconcile", &lines);
+        let report = build_stats_report(&path, None, StatsGroupBy::Session, None, now).unwrap();
+        assert_eq!(report.rows.len(), 1);
+        assert_eq!(report.rows[0].input_tokens, 157_428 + 166_000);
+        assert_eq!(report.rows[0].output_tokens, 3_775);
+        assert!((report.rows[0].usd - 0.55).abs() < 1e-9);
     }
 }
