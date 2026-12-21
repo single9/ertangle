@@ -725,6 +725,25 @@ struct Launch {
     cost_base: Cost,
 }
 
+/// Returns the cost base to carry over when relaunching an existing session's agent process.
+///
+/// Codex reports thread-cumulative totals across `thread/resume`, so adding a base would double
+/// count. Claude Code and ACP-based adapters (Antigravity, Copilot, OpenCode, Custom) report
+/// per-process cumulative totals starting at 0, so they carry forward the prior settled cost.
+pub(crate) fn relaunch_cost_base(kind: &ertangle_core::AgentKind, cost: Cost) -> Cost {
+    match kind {
+        ertangle_core::AgentKind::Codex => Cost::default(),
+        ertangle_core::AgentKind::ClaudeCode
+        | ertangle_core::AgentKind::Antigravity
+        | ertangle_core::AgentKind::Copilot
+        | ertangle_core::AgentKind::OpenCode
+        | ertangle_core::AgentKind::Custom(_) => Cost {
+            pending_tokens: 0,
+            ..cost
+        },
+    }
+}
+
 /// Shared by spawn and resume: builds `SessionSpec` -> starts adapter -> registers `SessionEntry` -> spawns ingest thread.
 /// Emits `Idle` (and initial prompt echo) on success; leaves state untouched on failure so the caller decides how to clean up.
 fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
@@ -1028,12 +1047,9 @@ pub(crate) fn resume_session(
         Some(s.permission),
     );
     resolved.permission = s.permission;
-    // Only Claude reports cost per-process cumulatively (new process starts at 0); Codex reports thread-cumulative tokens.
-    let cost_base = if matches!(s.kind, ertangle_core::AgentKind::ClaudeCode) {
-        s.cost
-    } else {
-        Default::default()
-    };
+    // Only Codex reports thread-cumulative tokens across `thread/resume`; Claude and ACP adapters
+    // report per-process cumulative totals starting at 0, so they carry forward `s.cost`.
+    let cost_base = relaunch_cost_base(&s.kind, s.cost);
     if is_archived {
         s.status = SessionStatus::Starting;
         shared.emit(Event::SessionStarted { session: s.clone() });

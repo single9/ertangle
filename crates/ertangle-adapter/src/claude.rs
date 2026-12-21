@@ -626,11 +626,38 @@ pub(crate) fn parse_rate_limit_event(msg: &Value) -> Option<ertangle_core::Quota
 
 /// Builds the cumulative cost of this process from a `result` message.
 ///
-/// `total_cost_usd` is already cumulative for the process, but `usage` only covers the turn that
-/// just ended, so its tokens are added to `prev` (the cumulative token totals so far). Input
-/// tokens count uncached input, cache reads and cache writes, since all of them are billed input.
+/// `total_cost_usd` is cumulative for the process (including in-process subagents and `/compact`
+/// calls). When `modelUsage` is present and non-empty, its per-model entries are likewise
+/// process-cumulative and include subagent/compaction usage, so we sum across models and clamp
+/// with `prev` for monotonicity. Otherwise we fall back to adding the per-turn `usage` onto `prev`.
+/// Input tokens count uncached input, cache reads, and cache writes, since all are billed input.
 fn result_cost(msg: &Value, prev: Cost) -> Option<Cost> {
     let usd = msg["total_cost_usd"].as_f64()?;
+    if let Some(models) = msg["modelUsage"].as_object().filter(|m| !m.is_empty()) {
+        let mut uncached = 0_u64;
+        let mut output = 0_u64;
+        let mut cache_read = 0_u64;
+        let mut cache_write = 0_u64;
+        for entry in models.values() {
+            uncached = uncached.saturating_add(entry["inputTokens"].as_u64().unwrap_or(0));
+            output = output.saturating_add(entry["outputTokens"].as_u64().unwrap_or(0));
+            cache_read =
+                cache_read.saturating_add(entry["cacheReadInputTokens"].as_u64().unwrap_or(0));
+            cache_write =
+                cache_write.saturating_add(entry["cacheCreationInputTokens"].as_u64().unwrap_or(0));
+        }
+        let input = uncached
+            .saturating_add(cache_read)
+            .saturating_add(cache_write);
+        return Some(Cost {
+            usd,
+            input_tokens: prev.input_tokens.max(input),
+            output_tokens: prev.output_tokens.max(output),
+            cache_write_tokens: prev.cache_write_tokens.max(cache_write),
+            cache_read_tokens: prev.cache_read_tokens.max(cache_read),
+            pending_tokens: 0,
+        });
+    }
     let usage = &msg["usage"];
     let field = |k: &str| usage[k].as_u64().unwrap_or(0);
     let cache_read = field("cache_read_input_tokens");
@@ -1093,6 +1120,93 @@ mod tests {
         assert_eq!(c.cache_read_tokens, 800);
         assert!((c.usd - 1.25).abs() < 1e-9);
         assert!(result_cost(&json!({"type":"result"}), prev).is_none());
+    }
+
+    #[test]
+    fn result_cost_uses_model_usage_across_models() {
+        let msg = json!({
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "total_cost_usd": 2.5,
+            "usage": {
+                "input_tokens": 5,
+                "cache_read_input_tokens": 100,
+                "cache_creation_input_tokens": 20,
+                "output_tokens": 10
+            },
+            "modelUsage": {
+                "claude-sonnet-4-6": {
+                    "inputTokens": 10,
+                    "outputTokens": 200,
+                    "cacheReadInputTokens": 1000,
+                    "cacheCreationInputTokens": 300,
+                    "costUSD": 2.0,
+                    "contextWindow": 200000
+                },
+                "claude-haiku-4-5": {
+                    "inputTokens": 40,
+                    "outputTokens": 50,
+                    "cacheReadInputTokens": 500,
+                    "cacheCreationInputTokens": 100,
+                    "costUSD": 0.5,
+                    "contextWindow": 200000
+                }
+            }
+        });
+        let c = result_cost(&msg, Cost::default()).unwrap();
+        // input_tokens = (10 + 40) + (1000 + 500) + (300 + 100) = 1950
+        assert_eq!(c.input_tokens, 1950);
+        assert_eq!(c.output_tokens, 250);
+        assert_eq!(c.cache_read_tokens, 1500);
+        assert_eq!(c.cache_write_tokens, 400);
+        assert!((c.usd - 2.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn result_cost_model_usage_is_monotonic_and_empty_falls_back() {
+        let prev = Cost {
+            usd: 1.0,
+            input_tokens: 5000,
+            output_tokens: 500,
+            cache_write_tokens: 1000,
+            cache_read_tokens: 3000,
+            pending_tokens: 0,
+        };
+        let smaller = json!({
+            "type": "result",
+            "total_cost_usd": 1.1,
+            "modelUsage": {
+                "claude-haiku-4-5": {
+                    "inputTokens": 10,
+                    "outputTokens": 20,
+                    "cacheReadInputTokens": 100,
+                    "cacheCreationInputTokens": 50
+                }
+            }
+        });
+        let c = result_cost(&smaller, prev).unwrap();
+        assert_eq!(c.input_tokens, 5000);
+        assert_eq!(c.output_tokens, 500);
+        assert_eq!(c.cache_write_tokens, 1000);
+        assert_eq!(c.cache_read_tokens, 3000);
+
+        let empty_mu = json!({
+            "type": "result",
+            "total_cost_usd": 1.2,
+            "usage": {
+                "input_tokens": 3,
+                "cache_read_input_tokens": 10,
+                "cache_creation_input_tokens": 2,
+                "output_tokens": 4
+            },
+            "modelUsage": {}
+        });
+        let c2 = result_cost(&empty_mu, prev).unwrap();
+        assert_eq!(c2.input_tokens, 5015);
+        assert_eq!(c2.output_tokens, 504);
+        assert_eq!(c2.cache_write_tokens, 1002);
+        assert_eq!(c2.cache_read_tokens, 3010);
     }
 
     #[test]

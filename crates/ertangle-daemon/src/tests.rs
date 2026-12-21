@@ -15814,3 +15814,66 @@ fn project_lists_are_published_from_the_config_when_they_change() {
     shared.publish_project_lists(Path::new("/nonexistent/config.toml"));
     assert!(shared.snapshot().registered_projects.is_empty());
 }
+
+#[test]
+fn t223_relaunch_cost_base_preserves_acp_and_claude_skips_codex() {
+    let prior = Cost {
+        usd: 1.5,
+        input_tokens: 8_400_000,
+        output_tokens: 120_000,
+        cache_write_tokens: 50_000,
+        cache_read_tokens: 7_000_000,
+        pending_tokens: 999,
+    };
+
+    for kind in [
+        ertangle_core::AgentKind::ClaudeCode,
+        ertangle_core::AgentKind::Antigravity,
+        ertangle_core::AgentKind::Copilot,
+        ertangle_core::AgentKind::OpenCode,
+        ertangle_core::AgentKind::Custom("aider".into()),
+    ] {
+        let base = handlers::session::relaunch_cost_base(&kind, prior);
+        assert_eq!(base.input_tokens, prior.input_tokens, "{kind:?}");
+        assert_eq!(base.output_tokens, prior.output_tokens, "{kind:?}");
+        assert_eq!(
+            base.cache_write_tokens, prior.cache_write_tokens,
+            "{kind:?}"
+        );
+        assert_eq!(base.cache_read_tokens, prior.cache_read_tokens, "{kind:?}");
+        assert!((base.usd - prior.usd).abs() < 1e-9, "{kind:?}");
+        assert_eq!(
+            base.pending_tokens, 0,
+            "stale pending_tokens must be cleared"
+        );
+
+        // New process starts at 0 and reports 166k input on its first turn.
+        let mut new_proc = Cost {
+            usd: 0.25,
+            input_tokens: 166_000,
+            output_tokens: 3_000,
+            cache_write_tokens: 10_000,
+            cache_read_tokens: 100_000,
+            pending_tokens: 0,
+        };
+        new_proc.accumulate(base);
+        assert_eq!(new_proc.input_tokens, 8_566_000, "{kind:?}");
+        assert_eq!(new_proc.output_tokens, 123_000, "{kind:?}");
+        assert!((new_proc.usd - 1.75).abs() < 1e-9, "{kind:?}");
+    }
+
+    // Codex reports thread-cumulative totals across resume, so base must be 0 to avoid double counting.
+    let codex_base = handlers::session::relaunch_cost_base(&ertangle_core::AgentKind::Codex, prior);
+    assert_eq!(codex_base, Cost::default());
+    let mut codex_resumed = Cost {
+        usd: 0.0,
+        input_tokens: 8_566_000,
+        output_tokens: 123_000,
+        cache_write_tokens: 0,
+        cache_read_tokens: 7_100_000,
+        pending_tokens: 0,
+    };
+    codex_resumed.accumulate(codex_base);
+    assert_eq!(codex_resumed.input_tokens, 8_566_000);
+    assert_eq!(codex_resumed.output_tokens, 123_000);
+}
