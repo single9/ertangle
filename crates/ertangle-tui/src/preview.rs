@@ -1104,11 +1104,11 @@ fn draw_header(f: &mut TuiFrame, preview: &FilePreview, area: Rect, theme: &crat
         Some((width, height)) => format!("({size}, {width}×{height})"),
         None => format!("({size})  {pct}%"),
     };
+    // The path gives way, so a long one never pushes the size and dimensions off the row.
+    let path_width = usize::from(area.width).saturating_sub(Span::raw(meta.as_str()).width() + 2);
+    let path = crate::app::truncate_width(&preview.path.display().to_string(), path_width);
     let line = Line::from(vec![
-        Span::styled(
-            format!(" {} ", preview.path.display()),
-            Style::default().fg(theme.muted),
-        ),
+        Span::styled(format!(" {path} "), Style::default().fg(theme.muted)),
         Span::styled(meta, Style::default().fg(theme.label)),
     ]);
     f.render_widget(Paragraph::new(line), area);
@@ -1913,6 +1913,23 @@ mod tests {
         assert!(app.status.contains("top"));
         assert!(crate::mouse::take_test_opened().is_empty());
         assert!(crate::clipboard::take_test_clipboard().is_empty());
+    }
+
+    #[test]
+    fn a_long_path_leaves_room_for_the_image_size() {
+        let dir = ertangle_test_support::temp_dir("ertangle-long-path").join("d".repeat(120));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sample.png");
+        image::DynamicImage::new_rgba8(2, 3).save(&path).unwrap();
+
+        let mut app = App::new();
+        app.file_preview = Some(FilePreview::open(path.to_str().unwrap(), None).unwrap());
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        let frame = terminal.draw(|f| draw_preview(f, &mut app)).unwrap();
+        let screen: String = frame.buffer.content.iter().map(|c| c.symbol()).collect();
+        assert!(screen.contains("… ("), "{screen}");
+        assert!(screen.contains("2×3)"), "{screen}");
     }
 
     #[test]
