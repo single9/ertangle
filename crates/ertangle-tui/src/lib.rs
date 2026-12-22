@@ -22,6 +22,7 @@ mod help;
 mod history;
 mod host_panel;
 mod host_table;
+mod hyperlink;
 mod input;
 mod inputbox;
 mod markdown;
@@ -509,6 +510,7 @@ fn event_loop(
     initial_project: Option<std::path::PathBuf>,
 ) -> Result<()> {
     let mut app = App::with_project(initial_project);
+    app.osc8 = crate::hyperlink::Osc8::detect();
     app.prompt_history = history::History::load(Some(history::history_path("prompt")));
     app.command_history = history::History::load(Some(history::history_path("command")));
     strip::load_seen_failures(&mut app, paths::state_dir().join("tui-seen-failures.json"));

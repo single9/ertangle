@@ -922,6 +922,7 @@ dependencies = [
  "ertangle-protocol",
  "ertangle-test-support",
  "image",
+ "nix 0.28.0",
  "ratatui",
  "ratatui-image",
  "serde_json",

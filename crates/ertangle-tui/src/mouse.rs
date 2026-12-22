@@ -735,7 +735,7 @@ fn line_plain_text(line: &Line<'static>) -> String {
     line.spans.iter().map(|s| s.content.as_ref()).collect()
 }
 
-fn slice_display_range(s: &str, from: usize, to: usize) -> String {
+pub(crate) fn slice_display_range(s: &str, from: usize, to: usize) -> String {
     let mut out = String::new();
     let mut col = 0usize;
     for ch in s.chars() {
@@ -956,8 +956,9 @@ pub(crate) fn open_link_or_copy(app: &mut App, url: &str) -> bool {
     }
 }
 
-/// Find an http(s) or file URL covering `col` (display column).
-fn url_at_display_col(text: &str, col: usize) -> Option<String> {
+/// Every `http(s)://` and `file://` URL in `text` as `(start column, end column, URL)`.
+pub(crate) fn url_spans(text: &str) -> Vec<(usize, usize, String)> {
+    let mut spans = Vec::new();
     let chars: Vec<char> = text.chars().collect();
     let mut starts = Vec::new();
     let mut i = 0usize;
@@ -1045,11 +1046,18 @@ fn url_at_display_col(text: &str, col: usize) -> Option<String> {
             }
             to = dc;
         }
-        if col >= from && col < to {
-            return Some(chars.get(start..end).unwrap_or(&[]).iter().collect());
-        }
+        let url = chars.get(start..end).unwrap_or(&[]).iter().collect();
+        spans.push((from, to, url));
     }
-    None
+    spans
+}
+
+/// Find an http(s) or file URL covering `col` (display column).
+fn url_at_display_col(text: &str, col: usize) -> Option<String> {
+    url_spans(text)
+        .into_iter()
+        .find(|(from, to, _)| col >= *from && col < *to)
+        .map(|(_, _, url)| url)
 }
 
 fn is_path_delimiter(c: char) -> bool {

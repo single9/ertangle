@@ -435,6 +435,8 @@ pub(crate) struct App {
     /// Whether the help search input is focused.
     pub(crate) help_searching: bool,
     pub(crate) file_preview: Option<crate::preview::FilePreview>,
+    /// `None` when the terminal gets no OSC 8 hyperlinks.
+    pub(crate) osc8: Option<crate::hyperlink::Osc8>,
     pub(crate) settings: Option<crate::settings::Settings>,
     /// Source session when picker is used for handoff.
     pub(crate) handoff_from: Option<SessionId>,
@@ -744,6 +746,7 @@ impl App {
             help_search: String::new(),
             help_searching: false,
             file_preview: None,
+            osc8: None,
             settings: None,
             handoff_from: None,
             at_sel: (String::new(), 0),
@@ -1702,7 +1705,6 @@ impl App {
             .unwrap_or_else(|| self.active_host.clone())
     }
 
-    #[expect(dead_code, reason = "供多主機查詢 session 所屬主機使用之輔助方法")]
     pub(crate) fn session_host(&self, session_id: &str) -> Option<String> {
         for (name, host) in &self.hosts {
             if host.state.sessions.contains_key(session_id) {

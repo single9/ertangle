@@ -18,6 +18,7 @@ pub(crate) fn spinner_frame() -> &'static str {
 /// when the theme uses an explicit background (such as `light`), so `Clear` never leaves
 /// terminal-default white-on-white or dark holes on top of light themes.
 pub(crate) fn clear_overlay(f: &mut TuiFrame, area: Rect, theme: &crate::theme::Theme) {
+    crate::hyperlink::occlude(area);
     f.render_widget(ratatui::widgets::Clear, area);
     if theme.bg != Color::Reset {
         f.render_widget(
@@ -28,6 +29,7 @@ pub(crate) fn clear_overlay(f: &mut TuiFrame, area: Rect, theme: &crate::theme::
 }
 
 pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
+    crate::hyperlink::reset();
     // Paint the whole screen (both bg and base fg) for themes with an explicit background
     // (e.g. `light`); dark presets keep `bg = Reset` so terminal transparency shows through.
     if app.theme.bg != Color::Reset {
@@ -250,6 +252,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
             }
         }
     }
+    crate::hyperlink::flush(f.buffer_mut());
 }
 
 /// Helix-style which-key overlay: anchored above-right of the input box, listing next available keys.
@@ -3470,6 +3473,18 @@ fn dim_prompt_rows<'a>(
     out
 }
 
+/// The hyperlink settings for a session's text. Files of a session on another host get no links.
+fn transcript_osc8(app: &App, session: Option<&str>) -> Option<crate::hyperlink::Osc8> {
+    let mut osc8 = app.osc8.clone()?;
+    if session
+        .and_then(|id| app.session_host(id))
+        .is_some_and(|host| host != "local")
+    {
+        osc8.file_host = None;
+    }
+    Some(osc8)
+}
+
 pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let theme = app.theme.clone();
     let selected = app.selected_id();
@@ -3633,6 +3648,29 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let para = Paragraph::new(visible).block(panel_block(&theme, false).title(title));
     f.render_widget(para, area);
     app.transcript_offset = off;
+    if let (Some(osc8), Some(c)) = (transcript_osc8(app, selected.as_deref()), &app.md_cache) {
+        // Below the title row, after the padding column and before the scrollbar.
+        let body = Rect::new(
+            area.x.saturating_add(1),
+            area.y.saturating_add(1),
+            area.width.saturating_sub(2),
+            u16::try_from(content_viewport).unwrap_or(u16::MAX),
+        )
+        .intersection(area);
+        let cwd = selected_session
+            .as_ref()
+            .filter(|s| !s.cwd.is_empty())
+            .map(|s| std::path::Path::new(&s.cwd));
+        let links = crate::hyperlink::row_links(
+            &c.lines,
+            &c.row_meta,
+            &c.links,
+            off..off.saturating_add(content_viewport),
+            cwd,
+            &osc8,
+        );
+        crate::hyperlink::record(f.buffer_mut(), body, off, &links);
+    }
 
     if total > content_viewport {
         let mut sb_state = ScrollbarState::new(max_off).position(off);

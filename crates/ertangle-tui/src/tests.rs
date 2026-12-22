@@ -15084,3 +15084,37 @@ fn both_hosts_list_the_same_projects_after_one_is_removed() {
     viewer.switch_to_logical_project("old");
     assert!(!viewer.is_project_hidden_on("remote_box", "/work/old"));
 }
+
+#[test]
+fn osc8_links_are_added_to_the_transcript_and_not_over_the_preview() {
+    let linked = |buf: &ratatui::buffer::Buffer| {
+        buf.content
+            .iter()
+            .filter(|c| c.symbol().contains("\x1b]8;id="))
+            .count()
+    };
+    let mut app = sample_app(&["go https://example.com/a now"]);
+    app.osc8 = Some(crate::hyperlink::Osc8 {
+        file_host: Some("box".into()),
+    });
+    let area = ratatui::layout::Rect::new(0, 0, 60, 10);
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 10)).unwrap();
+    let frame = terminal
+        .draw(|f| {
+            crate::hyperlink::reset();
+            crate::draw::draw_transcript(f, area, &mut app);
+            crate::hyperlink::flush(f.buffer_mut());
+        })
+        .unwrap();
+    assert_eq!(linked(frame.buffer), "https://example.com/a".len());
+
+    let frame = terminal
+        .draw(|f| {
+            crate::hyperlink::reset();
+            crate::draw::draw_transcript(f, area, &mut app);
+            crate::draw::clear_overlay(f, area, &crate::theme::Theme::default());
+            crate::hyperlink::flush(f.buffer_mut());
+        })
+        .unwrap();
+    assert_eq!(linked(frame.buffer), 0);
+}

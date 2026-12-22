@@ -854,6 +854,10 @@ fn format_size(bytes: u64) -> String {
 
 /// Render the centered file preview modal overlay on top of the main UI.
 pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
+    let mut osc8 = app.osc8.clone();
+    if let Some(cfg) = osc8.as_mut().filter(|_| app.active_host != "local") {
+        cfg.file_host = None;
+    }
     let Some(preview) = app.file_preview.as_mut() else {
         return;
     };
@@ -1025,6 +1029,24 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
             })
             .collect();
         f.render_widget(Paragraph::new(rendered), body_area);
+        if let (Some(cfg), Some((_, lines, links, meta))) = (&osc8, &preview.rendered_cache) {
+            let found = crate::hyperlink::row_links(
+                lines,
+                meta,
+                links,
+                scroll..scroll.saturating_add(visible_h),
+                preview.path.parent(),
+                cfg,
+            );
+            // One column of padding on the left, the scrollbar on the right.
+            let text_area = Rect::new(
+                body_area.x.saturating_add(1),
+                body_area.y,
+                body_area.width.saturating_sub(2),
+                body_area.height,
+            );
+            crate::hyperlink::record(f.buffer_mut(), text_area, scroll, &found);
+        }
 
         if total_lines > visible_h {
             let mut sb =
@@ -1071,6 +1093,24 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
             ]));
         }
         f.render_widget(Paragraph::new(rendered), body_area);
+        if let Some(cfg) = &osc8 {
+            let shown: Vec<Line<'static>> = preview
+                .lines
+                .iter()
+                .skip(preview.scroll)
+                .take(visible_h)
+                .map(|l| Line::raw(crate::sanitize_display_text(l).into_owned()))
+                .collect();
+            let found = crate::hyperlink::row_links(&shown, &[], &[], 0..shown.len(), None, cfg);
+            let prefix = u16::try_from(gutter_w + 4).unwrap_or(u16::MAX);
+            let text_area = Rect::new(
+                body_area.x.saturating_add(prefix),
+                body_area.y,
+                body_area.width.saturating_sub(prefix.saturating_add(1)),
+                body_area.height,
+            );
+            crate::hyperlink::record(f.buffer_mut(), text_area, 0, &found);
+        }
 
         if preview.lines.len() > visible_h {
             let mut sb = ScrollbarState::new(preview.lines.len().saturating_sub(visible_h))
