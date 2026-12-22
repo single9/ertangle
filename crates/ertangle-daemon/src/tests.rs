@@ -3929,6 +3929,7 @@ fn worker_cache_hit_uses_effective_tokens_for_session_tokens_limit() {
         cache_read_tokens: 19_000_000,
         cache_write_tokens: 0,
         pending_tokens: 0,
+        ..Default::default()
     });
     assert_eq!(ctl.cancel_count(), 0);
     assert!(!lock(&shared.inner).state.sessions["s1"].over_budget);
@@ -3941,6 +3942,7 @@ fn worker_cache_hit_uses_effective_tokens_for_session_tokens_limit() {
         cache_read_tokens: 0,
         cache_write_tokens: 0,
         pending_tokens: 0,
+        ..Default::default()
     });
     assert_eq!(ctl.cancel_count(), 1);
     assert!(lock(&shared.inner).state.sessions["s1"].over_budget);
@@ -15993,6 +15995,7 @@ fn t223_relaunch_cost_base_preserves_acp_and_claude_skips_codex() {
         cache_write_tokens: 50_000,
         cache_read_tokens: 7_000_000,
         pending_tokens: 999,
+        ..Default::default()
     };
 
     for kind in [
@@ -16024,6 +16027,7 @@ fn t223_relaunch_cost_base_preserves_acp_and_claude_skips_codex() {
             cache_write_tokens: 10_000,
             cache_read_tokens: 100_000,
             pending_tokens: 0,
+            ..Default::default()
         };
         new_proc.accumulate(base);
         assert_eq!(new_proc.input_tokens, 8_566_000, "{kind:?}");
@@ -16041,6 +16045,7 @@ fn t223_relaunch_cost_base_preserves_acp_and_claude_skips_codex() {
         cache_write_tokens: 0,
         cache_read_tokens: 7_100_000,
         pending_tokens: 0,
+        ..Default::default()
     };
     codex_resumed.accumulate(codex_base);
     assert_eq!(codex_resumed.input_tokens, 8_566_000);

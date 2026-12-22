@@ -312,7 +312,7 @@ impl SessionStats {
                 cache_read_tokens: last
                     .cache_read_tokens
                     .saturating_sub(self.seg_start_in_range.cache_read_tokens),
-                pending_tokens: 0,
+                ..Cost::default()
             };
             self.range_cost.accumulate(seg_delta);
         }
@@ -337,10 +337,13 @@ impl SessionStats {
             .input_tokens
             .saturating_add(self.prev_cost.output_tokens);
         let new_total = new_cost.input_tokens.saturating_add(new_cost.output_tokens);
-        // Reconciling context fallback shifts tokens between input and output while keeping
-        // their sum monotonic; a real counter reset drops (input + output) or usd.
+        // The agent's own figures may replace a larger context estimate, which lowers the total.
+        // `corrected_tokens` holds what was taken back, so only a restarted counter drops both.
+        let tokens_reset = new_total < prev_total
+            && new_total.saturating_add(new_cost.corrected_tokens)
+                < prev_total.saturating_add(self.prev_cost.corrected_tokens);
         let usd_reset = new_cost.usd + USD_EPSILON < self.prev_cost.usd;
-        let reset = new_total < prev_total || usd_reset;
+        let reset = tokens_reset || usd_reset;
         // Older logs hold token counters that restarted while the USD total went on.
         let segment_start = Cost {
             usd: if usd_reset { 0.0 } else { self.prev_cost.usd },
@@ -834,6 +837,7 @@ mod tests {
                         cache_read_tokens: 80_000,
                         cache_write_tokens: 10_000,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -858,6 +862,7 @@ mod tests {
                         cache_read_tokens: 19_000_000,
                         cache_write_tokens: 0,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -874,6 +879,7 @@ mod tests {
                         cache_read_tokens: 0,
                         cache_write_tokens: 0,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -1025,6 +1031,7 @@ mod tests {
                         cache_read_tokens: 35_000_000,
                         cache_write_tokens: 1_000_000,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -1040,6 +1047,7 @@ mod tests {
                         cache_read_tokens: 75_000_000,
                         cache_write_tokens: 2_500_000,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -1086,6 +1094,7 @@ mod tests {
                         cache_read_tokens: 7_000_000,
                         cache_write_tokens: 0,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -1102,6 +1111,7 @@ mod tests {
                         cache_read_tokens: 100_000,
                         cache_write_tokens: 0,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -1118,6 +1128,7 @@ mod tests {
                         cache_read_tokens: 400_000,
                         cache_write_tokens: 0,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -1142,6 +1153,7 @@ mod tests {
                         cache_read_tokens: 150_000,
                         cache_write_tokens: 0,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -1187,6 +1199,7 @@ mod tests {
             cache_read_tokens: 250_000,
             cache_write_tokens: 30_000,
             pending_tokens: 0,
+            ..Default::default()
         };
 
         // Session that existed before cutoff (5d ago) and was active recently, with no pre-range
@@ -1247,6 +1260,7 @@ mod tests {
                         cache_read_tokens: 0,
                         cache_write_tokens: 10_000,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -1263,6 +1277,7 @@ mod tests {
                         cache_read_tokens: 15_000,
                         cache_write_tokens: 15_000,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -1289,6 +1304,7 @@ mod tests {
                         cache_read_tokens: 20_000,
                         cache_write_tokens: 45_000,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -1329,6 +1345,7 @@ mod tests {
                         cache_read_tokens: 0,
                         cache_write_tokens: 0,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -1345,6 +1362,7 @@ mod tests {
                         cache_read_tokens: 0,
                         cache_write_tokens: 0,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -1361,6 +1379,7 @@ mod tests {
                         cache_read_tokens: 0,
                         cache_write_tokens: 0,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -1377,6 +1396,7 @@ mod tests {
                         cache_read_tokens: 0,
                         cache_write_tokens: 0,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -1393,6 +1413,7 @@ mod tests {
                         cache_read_tokens: 0,
                         cache_write_tokens: 0,
                         pending_tokens: 0,
+                        ..Default::default()
                     },
                 },
             ),
@@ -1640,5 +1661,47 @@ mod tests {
         assert!(!day.partial);
         assert_eq!(day.totals.input_tokens, 200);
         assert!((day.totals.usd - 2.0).abs() < 1e-9);
+    }
+
+    fn corrected_line(seq: u64, ts: u64, input: u64, output: u64, corrected: u64) -> String {
+        let cost = Cost {
+            input_tokens: input,
+            output_tokens: output,
+            corrected_tokens: corrected,
+            ..Cost::default()
+        };
+        let session = "s1".into();
+        rec_line(seq, ts, Event::Cost { session, cost })
+    }
+
+    #[test]
+    fn stats_does_not_take_a_corrected_estimate_for_a_counter_restart() {
+        let path = write_fixture(
+            "stats-corrected.jsonl",
+            &[
+                corrected_line(1, 1_000, 50_000, 0, 0),
+                // The agent's own figures replace the 50k estimate with less.
+                corrected_line(2, 2_000, 30_000, 1_000, 50_000),
+                corrected_line(3, 3_000, 40_000, 2_000, 50_000),
+            ],
+        );
+        let report = build_stats_report(&path, None, StatsGroupBy::Session, None, 10_000).unwrap();
+        assert_eq!(report.totals.input_tokens, 40_000);
+        assert_eq!(report.totals.output_tokens, 2_000);
+    }
+
+    #[test]
+    fn stats_range_stays_right_when_a_correction_falls_inside_it() {
+        let path = write_fixture(
+            "stats-corrected-range.jsonl",
+            &[
+                corrected_line(1, 1_000, 50_000, 0, 0),
+                corrected_line(2, 100_000, 60_000, 1_000, 50_000),
+            ],
+        );
+        let report =
+            build_stats_report(&path, Some("10s"), StatsGroupBy::Session, None, 105_000).unwrap();
+        assert_eq!(report.totals.input_tokens, 10_000);
+        assert_eq!(report.totals.output_tokens, 1_000);
     }
 }

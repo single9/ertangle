@@ -475,6 +475,7 @@ mod tests {
                 cache_write_tokens: 50_000,
                 cache_read_tokens: 140_000,
                 pending_tokens: 0,
+                ..Default::default()
             },
             Some(ContextUsage {
                 used: 90_000,

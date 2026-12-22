@@ -452,6 +452,7 @@ impl Conn {
             cache_write_tokens: self.cache_write_total.load(Ordering::SeqCst),
             cache_read_tokens: self.cache_read_total.load(Ordering::SeqCst),
             pending_tokens: 0,
+            ..Default::default()
         };
         if let Some(cost) = result_cost(msg, prev) {
             self.input_total.store(cost.input_tokens, Ordering::SeqCst);
@@ -656,6 +657,7 @@ fn result_cost(msg: &Value, prev: Cost) -> Option<Cost> {
             cache_write_tokens: prev.cache_write_tokens.max(cache_write),
             cache_read_tokens: prev.cache_read_tokens.max(cache_read),
             pending_tokens: 0,
+            ..Default::default()
         });
     }
     let usage = &msg["usage"];
@@ -672,6 +674,7 @@ fn result_cost(msg: &Value, prev: Cost) -> Option<Cost> {
         cache_write_tokens: prev.cache_write_tokens.saturating_add(cache_write),
         cache_read_tokens: prev.cache_read_tokens.saturating_add(cache_read),
         pending_tokens: 0,
+        ..Default::default()
     })
 }
 
@@ -1112,6 +1115,7 @@ mod tests {
             cache_write_tokens: 200,
             cache_read_tokens: 700,
             pending_tokens: 0,
+            ..Default::default()
         };
         let c = result_cost(&msg, prev).unwrap();
         assert_eq!(c.input_tokens, 1143);
@@ -1172,6 +1176,7 @@ mod tests {
             cache_write_tokens: 1000,
             cache_read_tokens: 3000,
             pending_tokens: 0,
+            ..Default::default()
         };
         let smaller = json!({
             "type": "result",

@@ -1843,6 +1843,7 @@ mod tests {
                 cache_read_tokens: 8_500,
                 cache_write_tokens: 0,
                 pending_tokens: 0,
+                ..Default::default()
             }
         );
 
@@ -1860,6 +1861,7 @@ mod tests {
                 cache_read_tokens: 500,
                 cache_write_tokens: 0,
                 pending_tokens: 0,
+                ..Default::default()
             }
         );
     }
@@ -1888,6 +1890,7 @@ mod tests {
                 cache_read_tokens: 32_000,
                 cache_write_tokens: 0,
                 pending_tokens: 0,
+                ..Default::default()
             }
         );
     }

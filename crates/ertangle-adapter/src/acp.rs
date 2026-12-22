@@ -599,10 +599,9 @@ impl Conn {
         }
         let updated = {
             let mut cost = self.cost.lock().unwrap_or_else(|e| e.into_inner());
-            cost.input_tokens = cost
-                .input_tokens
-                .saturating_sub(subtract_input)
-                .saturating_add(delta.input_tokens);
+            let taken_back = subtract_input.min(cost.input_tokens);
+            cost.corrected_tokens = cost.corrected_tokens.saturating_add(taken_back);
+            cost.input_tokens = (cost.input_tokens - taken_back).saturating_add(delta.input_tokens);
             cost.output_tokens = cost.output_tokens.saturating_add(delta.output_tokens);
             cost.cache_read_tokens = cost
                 .cache_read_tokens
@@ -3775,6 +3774,7 @@ mod rate_limit_tests {
         assert_eq!(costs.len(), 2);
         assert_eq!(costs[0].input_tokens, 5000);
         assert_eq!(costs[1].input_tokens, 4900);
+        assert_eq!(costs[1].corrected_tokens, 5000);
         assert_eq!(costs[1].output_tokens, 300);
     }
 

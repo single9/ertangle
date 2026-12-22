@@ -286,6 +286,10 @@ pub struct Cost {
     /// against token limits only; the agent's own figures replace it when the turn ends.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub pending_tokens: u64,
+    /// Estimated input tokens taken back so far because the agent's own figures replaced them.
+    /// Tells a lowered total apart from a counter that restarted.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub corrected_tokens: u64,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -305,6 +309,7 @@ impl Cost {
             .cache_read_tokens
             .saturating_add(other.cache_read_tokens);
         self.pending_tokens = self.pending_tokens.saturating_add(other.pending_tokens);
+        self.corrected_tokens = self.corrected_tokens.saturating_add(other.corrected_tokens);
     }
 
     /// Returns `true` when either cache read or cache write tokens have been recorded.
@@ -3852,6 +3857,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn corrected_tokens_are_summed_and_omitted_when_zero() {
+        let old: Cost = serde_json::from_str(r#"{"usd":0.0,"input_tokens":1,"output_tokens":2}"#)
+            .expect("old format");
+        assert_eq!(old.corrected_tokens, 0);
+        assert!(!serde_json::to_string(&old)
+            .expect("serialize")
+            .contains("corrected_tokens"));
+        let mut total = Cost {
+            corrected_tokens: 3,
+            ..old
+        };
+        total.accumulate(Cost {
+            corrected_tokens: 4,
+            ..Cost::default()
+        });
+        assert_eq!(total.corrected_tokens, 7);
+    }
+
+    #[test]
     fn settled_pending_tokens_do_not_raise_the_weighted_total() {
         let mut cost = Cost {
             input_tokens: 1_000_000,
@@ -5823,6 +5847,7 @@ mod attachment_tests {
             cache_write_tokens: 300,
             cache_read_tokens: 600,
             pending_tokens: 0,
+            ..Default::default()
         };
         let mut s2 = crate::tests::sample_session("s2");
         s2.cost = Cost {
@@ -5832,6 +5857,7 @@ mod attachment_tests {
             cache_write_tokens: 100,
             cache_read_tokens: 250,
             pending_tokens: 0,
+            ..Default::default()
         };
         st.apply(&Record {
             seq: 1,
