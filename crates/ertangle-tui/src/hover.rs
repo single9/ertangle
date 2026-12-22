@@ -252,12 +252,34 @@ fn resolve_without_git(
                 crate::preview::PathLookup::Found(_)
             )
         })
-        .or_else(|| {
-            parsed().find(|(_, (path, range))| {
-                Path::new(path).is_relative() && (range.is_some() || is_source_file(path))
-            })
-        })
         .map(|(cand, _)| cand.clone())
+        .or_else(|| {
+            let tracked: Vec<&str> = parsed()
+                .filter(|(_, (path, range))| {
+                    Path::new(path).is_relative() && (range.is_some() || is_source_file(path))
+                })
+                .map(|(cand, _)| cand.as_str())
+                .collect();
+            without_prose(&tracked).map(str::to_string)
+        })
+}
+
+/// Of the candidates only git could find, the one with the most prose cut off the first: hover
+/// does not run git, and prose written against a name is likelier than a name that contains it.
+/// A cut through a `/` is not prose, it would drop a directory.
+fn without_prose<'a>(candidates: &[&'a str]) -> Option<&'a str> {
+    let first = *candidates.first()?;
+    let path_of = |cand: &'a str| cand.split('#').next().unwrap_or(cand);
+    candidates
+        .iter()
+        .copied()
+        .filter(|cand| {
+            first
+                .split_once(path_of(cand))
+                .is_some_and(|(prose, _)| !prose.contains('/'))
+        })
+        .min_by_key(|cand| cand.chars().filter(|c| !c.is_ascii()).count())
+        .or(Some(first))
 }
 
 fn is_source_file(path: &str) -> bool {
@@ -337,6 +359,21 @@ pub(crate) fn paint_preview(app: &mut App, buf: &mut Buffer) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prose_is_cut_from_a_name_only_git_could_find() {
+        for (text, needle, expected) in [
+            ("請看main.rs", "main", "main.rs"),
+            ("請看main.rs的內容", "main", "main.rs"),
+            ("改了src/main.rs", "main", "src/main.rs"),
+            ("docs/使用說明v2.md", "v2", "docs/使用說明v2.md"),
+        ] {
+            let col = crate::columns::width(text.split(needle).next().unwrap_or_default());
+            let candidates = crate::mouse::extract_path_candidates_at_col(text, col);
+            let found = resolve_without_git(&crate::tests::sample_app(&[]), &candidates, None);
+            assert_eq!(found.as_deref(), Some(expected), "{text}: {candidates:?}");
+        }
+    }
 
     #[test]
     fn a_missing_file_is_asked_again_later_or_after_new_output() {
