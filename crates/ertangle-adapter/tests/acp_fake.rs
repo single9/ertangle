@@ -33,6 +33,7 @@ fn fake_spec(resume: Option<&str>, prompt: Option<&str>, no_load: bool) -> Sessi
         initial_attachments: vec![],
         resume: resume.map(str::to_string),
         prior_usd: 0.0,
+        prior_reported_usd: 0.0,
         cols: 80,
         rows: 24,
     }

@@ -588,7 +588,21 @@ impl Conn {
 
     fn apply_cost_delta(&self, estimate: ertangle_core::Cost, delta: AcpUsage) {
         let valid_usd = delta.usd.is_finite() && delta.usd > 0.0;
-        if estimate == ertangle_core::Cost::default()
+        let reported = self
+            .cost_meter
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last;
+        let report_moved = {
+            let mut cost = self.cost.lock().unwrap_or_else(|e| e.into_inner());
+            reported.is_some_and(|total| {
+                let moved = (total - cost.reported_usd).abs() >= USD_EPSILON;
+                cost.reported_usd = total;
+                moved
+            })
+        };
+        if !report_moved
+            && estimate == ertangle_core::Cost::default()
             && delta.input_tokens == 0
             && delta.output_tokens == 0
             && delta.cache_read_tokens == 0
@@ -1485,11 +1499,17 @@ struct CostMeter {
     last: Option<f64>,
     /// USD recorded before this connection, for a resumed session.
     prior: f64,
+    /// Total the agent reported to the previous connection; 0 when unknown.
+    prior_reported: f64,
 }
 
 impl CostMeter {
-    fn new(prior: f64) -> Self {
-        Self { last: None, prior }
+    fn new(prior: f64, prior_reported: f64) -> Self {
+        Self {
+            last: None,
+            prior,
+            prior_reported,
+        }
     }
 
     /// Records a total that is already accounted for.
@@ -1503,12 +1523,21 @@ impl CostMeter {
     ///
     /// A total below the previous one means that the agent restarted its counter. The same rule
     /// applies to the first report after a resume, because agents differ in whether they restore
-    /// the total of the earlier process.
+    /// the total of the earlier process. A session with USD but no recorded report was written
+    /// by a version that summed the reports, so its first report only sets the baseline.
     fn increment(&mut self, total: f64) -> f64 {
         if total <= 0.0 {
             return 0.0;
         }
-        let base = self.last.replace(total).unwrap_or(self.prior);
+        let base = self.last.replace(total).unwrap_or({
+            if self.prior_reported > 0.0 {
+                self.prior_reported
+            } else if self.prior > 0.0 {
+                total
+            } else {
+                0.0
+            }
+        });
         if total + USD_EPSILON < base {
             total
         } else {
@@ -1971,8 +2000,11 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         turns: Mutex::new(TurnTracker::default()),
         prompt_line: Mutex::new(PromptLine::default()),
         closed: std::sync::atomic::AtomicBool::new(false),
-        cost: Mutex::new(ertangle_core::Cost::default()),
-        cost_meter: Mutex::new(CostMeter::new(spec.prior_usd)),
+        cost: Mutex::new(ertangle_core::Cost {
+            reported_usd: spec.prior_reported_usd,
+            ..ertangle_core::Cost::default()
+        }),
+        cost_meter: Mutex::new(CostMeter::new(spec.prior_usd, spec.prior_reported_usd)),
         last_ctx_used: Mutex::new(None),
         has_explicit_usage: AtomicBool::new(false),
         ever_reported_explicit_usage: AtomicBool::new(false),
@@ -2659,6 +2691,7 @@ mod model_tests {
             initial_attachments: vec![],
             resume: None,
             prior_usd: 0.0,
+            prior_reported_usd: 0.0,
             cols: 80,
             rows: 24,
         };
@@ -2725,6 +2758,7 @@ mod model_tests {
             initial_attachments: vec![],
             resume: None,
             prior_usd: 0.0,
+            prior_reported_usd: 0.0,
             cols: 80,
             rows: 24,
         }
@@ -3818,26 +3852,61 @@ mod rate_limit_tests {
     }
 
     #[test]
+    fn a_total_inflated_by_an_old_version_is_not_a_restarted_counter() {
+        // Recorded 0.06 while the agent's own total was 0.03 at the end of the last process.
+        let mut meter = super::CostMeter::new(0.06, 0.0);
+        assert_eq!(meter.increment(0.04), 0.0);
+        assert!((meter.increment(0.05) - 0.01).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_resumed_session_persists_the_total_the_agent_reported() {
+        let (conn, rx, mut child) = super::model_tests::test_conn();
+        *conn.cost_meter.lock().unwrap() = super::CostMeter::new(0.06, 0.0);
+        let report = |amount: f64| {
+            conn.on_update(&json!({ "params": { "update": {
+                "sessionUpdate": "usage_update", "cost": { "amount": amount }
+            } } }));
+        };
+        let costs = || {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    AgentEvent::Cost(c) => Some((c.usd, c.reported_usd)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // Charges nothing, but the baseline must reach the log for the next resume.
+        report(0.04);
+        assert_eq!(costs(), [(0.0, 0.04)]);
+        report(0.04);
+        assert!(costs().is_empty());
+
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
     fn cost_meter_yields_increments_of_a_session_total() {
         let sum = |meter: &mut super::CostMeter, totals: &[f64]| -> f64 {
             totals.iter().map(|t| meter.increment(*t)).sum()
         };
         let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
 
-        let mut fresh = super::CostMeter::new(0.0);
+        let mut fresh = super::CostMeter::new(0.0, 0.0);
         assert!(close(sum(&mut fresh, &[0.01, 0.02, 0.02, 0.0, 0.03]), 0.03));
         // The counter restarted.
         assert!(close(fresh.increment(0.005), 0.005));
 
         // Resumed, and the agent restored the earlier total (rounding aside).
-        let mut restored = super::CostMeter::new(1.0);
+        let mut restored = super::CostMeter::new(1.0, 1.0);
         assert_eq!(restored.increment(1.0 - 1e-9), 0.0);
         assert!((restored.increment(1.25) - 0.25).abs() < 1e-6);
         // Resumed, and the agent counts from 0 again.
-        let mut restarted = super::CostMeter::new(1.0);
+        let mut restarted = super::CostMeter::new(1.0, 1.0);
         assert!(close(sum(&mut restarted, &[0.1, 0.3]), 0.3));
         // The replayed total is a better baseline than the recorded one.
-        let mut replayed = super::CostMeter::new(1.0);
+        let mut replayed = super::CostMeter::new(1.0, 1.0);
         replayed.set_baseline(3.0);
         assert!(close(replayed.increment(3.5), 0.5));
     }

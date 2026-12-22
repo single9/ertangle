@@ -886,6 +886,7 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
         initial_attachments: attachments.clone(),
         resume,
         prior_usd: cost_base.usd,
+        prior_reported_usd: cost_base.reported_usd,
         cols: 120,
         rows: 40,
     };

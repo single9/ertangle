@@ -290,14 +290,23 @@ pub struct Cost {
     /// Tells a lowered total apart from a counter that restarted.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub corrected_tokens: u64,
+    /// Last session total in USD that the agent itself reported; a resumed process is compared
+    /// with it. A snapshot of one session, so it is never summed. 0 when unknown.
+    #[serde(default, skip_serializing_if = "is_zero_usd")]
+    pub reported_usd: f64,
 }
 
 fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
+fn is_zero_usd(usd: &f64) -> bool {
+    *usd <= 0.0
+}
+
 impl Cost {
     /// Accumulates `other` into `self` using saturating arithmetic for token counts.
+    /// `reported_usd` is left as it is.
     pub fn accumulate(&mut self, other: Cost) {
         self.usd += other.usd;
         self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
@@ -3881,6 +3890,15 @@ pub(crate) mod tests {
             ..Cost::default()
         });
         assert_eq!(total.corrected_tokens, 7);
+        assert!(!serde_json::to_string(&total)
+            .expect("serialize")
+            .contains("reported_usd"));
+        total.reported_usd = 1.0;
+        total.accumulate(Cost {
+            reported_usd: 2.0,
+            ..Cost::default()
+        });
+        assert!((total.reported_usd - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]
