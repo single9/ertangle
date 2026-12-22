@@ -15382,3 +15382,31 @@ fn hover_marks_links_in_the_preview_overlay() {
     assert_eq!(hovered_text(&mut terminal, &mut app), "");
     assert_eq!(app.status, "");
 }
+
+#[test]
+fn the_project_chip_of_the_selected_row_keeps_its_colours() {
+    for name in crate::theme::BUILTIN_THEMES {
+        let mut app = sample_app(&[]);
+        app.theme = crate::theme::Theme::builtin(name).unwrap();
+        app.scope_here = false;
+        add_session(&mut app, "ses_second", "second", 2);
+        for selected in 0..2 {
+            app.selected = selected;
+            let (term, _) = render_size(&mut app, 120, 40);
+            let id = app.selected_id().unwrap();
+            let root = app.state.sessions[&id].project_root().to_string();
+            let fill = app
+                .theme
+                .project_color(crate::app::project_color_index(&root));
+            let area = app.sessions_area;
+            // The row carrying the selection bar; its chip starts right after it.
+            let y = (area.y..area.bottom())
+                .find(|y| term.backend().buffer()[(area.x, *y)].symbol() == "▌")
+                .unwrap();
+            let cell = &term.backend().buffer()[(area.x + 1, y)];
+            assert_eq!(cell.fg, app.theme.badge_fg(fill), "{name}: fg");
+            assert_eq!(cell.bg, fill, "{name}: bg");
+            assert!(!cell.modifier.contains(ratatui::style::Modifier::REVERSED));
+        }
+    }
+}

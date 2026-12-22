@@ -2636,6 +2636,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
     // In the host-grouped sidebar the host header replaces the per-row `[host]` tag; only
     // ended sessions (listed below the shared fold header, outside their host group) keep it.
     let live_count = app.live_visible_count();
+    let mut chips: Vec<Option<ProjectChip>> = Vec::with_capacity(sessions.len());
     let session_items: Vec<ListItem> = sessions
         .iter()
         .enumerate()
@@ -2666,7 +2667,10 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 push_span(&mut spans, &mut used, " ".repeat(indent), dim);
                 push_span(&mut spans, &mut used, "↳", dim);
             }
+            let mut chip = None;
             if show_project && depth == 0 && !(multi_host && row_idx < live_count) {
+                let fill = theme.project_color(crate::app::project_color_index(s.project_root()));
+                let start = used;
                 push_span(
                     &mut spans,
                     &mut used,
@@ -2674,13 +2678,14 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
                         "{} ",
                         truncate_width(&project_name(s.project_root(), &roots), 8)
                     ),
-                    Style::default()
-                        .fg(theme.badge_fg(
-                            theme.project_color(crate::app::project_color_index(s.project_root())),
-                        ))
-                        .bg(theme.project_color(crate::app::project_color_index(s.project_root()))),
+                    Style::default().fg(theme.badge_fg(fill)).bg(fill),
                 );
+                chip = Some(ProjectChip {
+                    columns: start..used,
+                    fill,
+                });
             }
+            chips.push(chip);
             let glyph = if s.status == SessionStatus::Busy {
                 spinner_frame()
             } else {
@@ -2760,7 +2765,7 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
         .collect();
 
     if multi_host {
-        draw_grouped_sessions(f, area, app, session_items);
+        draw_grouped_sessions(f, area, app, session_items, &chips);
         return;
     }
     let mut items = session_items;
@@ -2795,12 +2800,56 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
         list_state.select(Some(app.session_list_row(selected, ended > 0)));
     }
 
+    let block = sessions_block(app, ended);
+    let inner = block.inner(area);
     let list = List::new(items)
-        .block(sessions_block(app, ended))
+        .block(block)
         .highlight_style(theme.selection());
     f.render_stateful_widget(list, area, &mut list_state);
+    if app.sidebar_focus.is_none() {
+        let chip = chips.get(app.selected).and_then(Option::as_ref);
+        restore_selected_chip(f, inner, &list_state, chip, &theme);
+    }
     draw_selection_bar(f, area, &list_state, &theme);
     app.sessions_offset = list_state.offset();
+}
+
+/// The filled project name of a Sessions row, as columns from the start of the row.
+struct ProjectChip {
+    columns: std::ops::Range<usize>,
+    fill: Color,
+}
+
+/// The selection style covers the whole row, so put the colours of the selected row's chip back:
+/// its text colour is chosen for its fill and can be invisible on the selection tint.
+fn restore_selected_chip(
+    f: &mut TuiFrame,
+    inner: Rect,
+    list_state: &ListState,
+    chip: Option<&ProjectChip>,
+    theme: &crate::theme::Theme,
+) {
+    let Some(chip) = chip else {
+        return;
+    };
+    let Some(row) = list_state
+        .selected()
+        .and_then(|row| row.checked_sub(list_state.offset()))
+        .and_then(|row| u16::try_from(row).ok())
+        .filter(|row| *row < inner.height)
+    else {
+        return;
+    };
+    let y = inner.y.saturating_add(row);
+    for column in chip.columns.clone() {
+        let Some(x) = u16::try_from(column).ok().filter(|x| *x < inner.width) else {
+            break;
+        };
+        if let Some(cell) = f.buffer_mut().cell_mut((inner.x.saturating_add(x), y)) {
+            cell.set_fg(theme.badge_fg(chip.fill)).set_bg(chip.fill);
+            cell.modifier.remove(Modifier::REVERSED);
+        }
+    }
 }
 
 /// Accent bar in the padding column of the selected Sessions row.
@@ -2957,6 +3006,7 @@ fn draw_grouped_sessions(
     area: Rect,
     app: &mut App,
     session_items: Vec<ListItem<'static>>,
+    chips: &[Option<ProjectChip>],
 ) {
     let theme = app.theme.clone();
     // The padding column and the separator take 2 columns.
@@ -2984,11 +3034,21 @@ fn draw_grouped_sessions(
         items.push(item.unwrap_or_else(|| ListItem::new(Line::default())));
     }
     let mut list_state = ListState::default();
-    list_state.select(current.and_then(|cur| rows.iter().position(|r| *r == cur)));
+    list_state.select(
+        current
+            .as_ref()
+            .and_then(|cur| rows.iter().position(|r| r == cur)),
+    );
+    let block = sessions_block(app, ended);
+    let inner = block.inner(area);
     let list = List::new(items)
-        .block(sessions_block(app, ended))
+        .block(block)
         .highlight_style(theme.selection());
     f.render_stateful_widget(list, area, &mut list_state);
+    if let Some(crate::app::SidebarRow::Session(i)) = current {
+        let chip = chips.get(i).and_then(Option::as_ref);
+        restore_selected_chip(f, inner, &list_state, chip, &theme);
+    }
     draw_selection_bar(f, area, &list_state, &theme);
     app.sessions_offset = list_state.offset();
 }
