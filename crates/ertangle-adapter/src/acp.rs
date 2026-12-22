@@ -347,6 +347,8 @@ struct Conn {
     closed: std::sync::atomic::AtomicBool,
     /// Cumulative token/USD cost for this adapter instance.
     cost: Mutex<ertangle_core::Cost>,
+    /// Turns the session-cumulative `cost.amount` of the agent into increments.
+    cost_meter: Mutex<CostMeter>,
     /// Last observed `used` context tokens from `usage_update` (deduplicates consecutive identical updates).
     last_ctx_used: Mutex<Option<u64>>,
     /// Whether explicit token usage was already recorded in the current `session/prompt` turn.
@@ -616,7 +618,15 @@ impl Conn {
         self.emit(AgentEvent::Cost(updated));
     }
 
-    fn record_explicit_usage(&self, usage: AcpUsage) {
+    fn record_explicit_usage(&self, reported: AcpUsage) {
+        let usage = AcpUsage {
+            usd: self
+                .cost_meter
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .increment(reported.usd),
+            ..reported
+        };
         if usage.input_tokens > 0 || usage.output_tokens > 0 {
             self.has_explicit_usage.store(true, Ordering::SeqCst);
             self.ever_reported_explicit_usage
@@ -683,6 +693,23 @@ impl Conn {
             }
         }
         self.flush_deferred_fallback();
+    }
+
+    /// History replayed by `session/load` was already charged, so a cost in it only tells where
+    /// the agent's counter stands.
+    fn note_replayed_cost(&self, msg: &Value) {
+        let Some(update) = msg.pointer("/params/update") else {
+            return;
+        };
+        if update["sessionUpdate"].as_str() != Some("usage_update") {
+            return;
+        }
+        if let Some(usage) = extract_acp_usage(update) {
+            self.cost_meter
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set_baseline(usage.usd);
+        }
     }
 
     fn on_update(&self, msg: &Value) {
@@ -1193,7 +1220,9 @@ fn reader_loop(conn: Arc<Conn>, stdout: impl BufRead) {
                 None if method == "session/update" => {
                     *conn.last_update.lock().unwrap_or_else(|e| e.into_inner()) =
                         std::time::Instant::now();
-                    if !conn.loading.load(Ordering::SeqCst) {
+                    if conn.loading.load(Ordering::SeqCst) {
+                        conn.note_replayed_cost(&msg);
+                    } else {
                         conn.on_update(&msg);
                     }
                 }
@@ -1438,12 +1467,56 @@ impl CollabPrefix {
     }
 }
 
+/// Differences below this are rounding, not spending.
+const USD_EPSILON: f64 = 1e-6;
+
+/// ACP reports `cost.amount` as the running total of the whole session, so adding up the reports
+/// would count earlier turns again. This keeps the last total and yields what each report adds.
+#[derive(Debug, Default)]
+struct CostMeter {
+    /// Last total the agent reported to this connection.
+    last: Option<f64>,
+    /// USD recorded before this connection, for a resumed session.
+    prior: f64,
+}
+
+impl CostMeter {
+    fn new(prior: f64) -> Self {
+        Self { last: None, prior }
+    }
+
+    /// Records a total that is already accounted for.
+    fn set_baseline(&mut self, total: f64) {
+        if total > 0.0 {
+            self.last = Some(total);
+        }
+    }
+
+    /// Returns what `total` adds to the previous report; 0 means the report has no cost.
+    ///
+    /// A total below the previous one means that the agent restarted its counter. The same rule
+    /// applies to the first report after a resume, because agents differ in whether they restore
+    /// the total of the earlier process.
+    fn increment(&mut self, total: f64) -> f64 {
+        if total <= 0.0 {
+            return 0.0;
+        }
+        let base = self.last.replace(total).unwrap_or(self.prior);
+        if total + USD_EPSILON < base {
+            total
+        } else {
+            (total - base).max(0.0)
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct AcpUsage {
     input_tokens: u64,
     output_tokens: u64,
     cache_read_tokens: u64,
     cache_write_tokens: u64,
+    /// Total cost of the session as the agent reported it (see [`CostMeter`]); 0 when absent.
     usd: f64,
 }
 
@@ -1464,7 +1537,12 @@ fn extract_acp_usage(val: &Value) -> Option<AcpUsage> {
         "cache_creation_input_tokens",
     ]);
     let output_opt = first_u64(&["outputTokens", "output_tokens"]);
-    let cost_obj = val.get("cost");
+    // `currency` may be another currency or a unit such as "credits", which must not count as USD.
+    let cost_obj = val.get("cost").filter(|c| {
+        c.get("currency")
+            .and_then(Value::as_str)
+            .is_none_or(|unit| unit.eq_ignore_ascii_case("usd"))
+    });
     let usd = cost_obj
         .and_then(|c| c.get("amount").or_else(|| c.get("usd")))
         .and_then(Value::as_f64)
@@ -1887,6 +1965,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         prompt_line: Mutex::new(PromptLine::default()),
         closed: std::sync::atomic::AtomicBool::new(false),
         cost: Mutex::new(ertangle_core::Cost::default()),
+        cost_meter: Mutex::new(CostMeter::new(spec.prior_usd)),
         last_ctx_used: Mutex::new(None),
         has_explicit_usage: AtomicBool::new(false),
         ever_reported_explicit_usage: AtomicBool::new(false),
@@ -2304,6 +2383,7 @@ mod model_tests {
             prompt_line: Mutex::new(PromptLine::default()),
             closed: std::sync::atomic::AtomicBool::new(false),
             cost: Mutex::new(ertangle_core::Cost::default()),
+            cost_meter: Mutex::new(CostMeter::default()),
             last_ctx_used: Mutex::new(None),
             has_explicit_usage: AtomicBool::new(false),
             ever_reported_explicit_usage: AtomicBool::new(false),
@@ -2571,6 +2651,7 @@ mod model_tests {
             initial_prompt: None,
             initial_attachments: vec![],
             resume: None,
+            prior_usd: 0.0,
             cols: 80,
             rows: 24,
         };
@@ -2636,6 +2717,7 @@ mod model_tests {
             initial_prompt: None,
             initial_attachments: vec![],
             resume: None,
+            prior_usd: 0.0,
             cols: 80,
             rows: 24,
         }
@@ -3694,6 +3776,60 @@ mod rate_limit_tests {
         assert_eq!(costs[0].input_tokens, 5000);
         assert_eq!(costs[1].input_tokens, 4900);
         assert_eq!(costs[1].output_tokens, 300);
+    }
+
+    #[test]
+    fn cost_meter_yields_increments_of_a_session_total() {
+        let sum = |meter: &mut super::CostMeter, totals: &[f64]| -> f64 {
+            totals.iter().map(|t| meter.increment(*t)).sum()
+        };
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+
+        let mut fresh = super::CostMeter::new(0.0);
+        assert!(close(sum(&mut fresh, &[0.01, 0.02, 0.02, 0.0, 0.03]), 0.03));
+        // The counter restarted.
+        assert!(close(fresh.increment(0.005), 0.005));
+
+        // Resumed, and the agent restored the earlier total (rounding aside).
+        let mut restored = super::CostMeter::new(1.0);
+        assert_eq!(restored.increment(1.0 - 1e-9), 0.0);
+        assert!((restored.increment(1.25) - 0.25).abs() < 1e-6);
+        // Resumed, and the agent counts from 0 again.
+        let mut restarted = super::CostMeter::new(1.0);
+        assert!(close(sum(&mut restarted, &[0.1, 0.3]), 0.3));
+        // The replayed total is a better baseline than the recorded one.
+        let mut replayed = super::CostMeter::new(1.0);
+        replayed.set_baseline(3.0);
+        assert!(close(replayed.increment(3.5), 0.5));
+    }
+
+    #[test]
+    fn repeated_session_totals_are_not_added_up() {
+        let (conn, rx, mut child) = super::model_tests::test_conn();
+        let report = |amount: f64, currency: &str| {
+            conn.on_update(&json!({
+                "params": { "update": {
+                    "sessionUpdate": "usage_update",
+                    "cost": { "amount": amount, "currency": currency }
+                } }
+            }));
+        };
+        for amount in [0.01, 0.02, 0.03] {
+            report(amount, "USD");
+        }
+        report(40.0, "credits");
+
+        let _ = child.kill();
+        let _ = child.wait();
+        let last = rx
+            .try_iter()
+            .filter_map(|ev| match ev {
+                AgentEvent::Cost(c) => Some(c),
+                _ => None,
+            })
+            .last()
+            .expect("cost event");
+        assert!((last.usd - 0.03).abs() < 1e-9, "{}", last.usd);
     }
 
     #[test]

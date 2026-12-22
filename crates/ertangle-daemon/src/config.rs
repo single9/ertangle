@@ -906,7 +906,7 @@ pub struct AutoCompactCfg {
     /// Whether to also act mid-turn (default `true`): when a busy session crosses the threshold, ertangle asks the agent
     /// to checkpoint and end its turn, then compacts at idle and resumes it automatically.
     pub mid_turn: Option<bool>,
-    /// Optional warm idle auto-compact delay in minutes (`0` = disabled; non-zero clamped to `5..=59`, below the 60-minute cache TTL).
+    /// Optional warm idle auto-compact delay in minutes (`0` = disabled; non-zero clamped to `5..=58`, below the 60-minute cache TTL).
     pub idle_minutes: Option<u64>,
     /// Minimum context tokens required before warm idle auto-compact triggers (default `150_000`, clamped to `>= 20_000`).
     pub idle_min_tokens: Option<u64>,
@@ -925,9 +925,10 @@ pub const AUTO_COMPACT_DEFAULT_MAX_TOKENS: u64 = 0;
 pub const AUTO_COMPACT_MIN_MAX_TOKENS: u64 = 20_000;
 /// Minimum warm idle auto-compact delay in minutes when enabled.
 pub const AUTO_COMPACT_MIN_IDLE_MINUTES: u64 = 5;
-/// Maximum warm idle auto-compact delay in minutes (`59`, strictly below the 60-minute `CACHE_COLD_TTL_MS` so a warm window remains).
+/// Maximum warm idle auto-compact delay in minutes (`58`: the sweep runs every 60 s, so two minutes
+/// before `CACHE_COLD_TTL_MS` guarantee one run while the cache is warm).
 pub const AUTO_COMPACT_MAX_IDLE_MINUTES: u64 =
-    (ertangle_core::CACHE_COLD_TTL_MS / 60_000).saturating_sub(1);
+    (ertangle_core::CACHE_COLD_TTL_MS / 60_000).saturating_sub(2);
 /// Default minimum context tokens for warm idle auto-compact.
 pub const AUTO_COMPACT_DEFAULT_IDLE_MIN_TOKENS: u64 = 150_000;
 
@@ -956,7 +957,7 @@ impl AutoCompactCfg {
         self.mid_turn.unwrap_or(true)
     }
 
-    /// Warm idle auto-compact delay in minutes (`None` when disabled, otherwise clamped to `5..=59`
+    /// Warm idle auto-compact delay in minutes (`None` when disabled, otherwise clamped to `5..=58`
     /// so values at or above `CACHE_COLD_TTL_MS` still leave a warm window to fire).
     pub fn idle_minutes(&self) -> Option<u64> {
         match self.idle_minutes.unwrap_or(0) {

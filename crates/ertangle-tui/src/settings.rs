@@ -1738,10 +1738,8 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
             Ok(()) => {
                 s.reload_configs();
                 if item == Item::AutoCompactColdHintMinTokens {
-                    app.cold_hint_min_tokens =
-                        Config::layered(Config::load_file(&s.global_path), s.local_cfg.clone())
-                            .auto_compact
-                            .cold_hint_min_tokens();
+                    app.cold_hint_min_tokens = s.cold_hint_min_tokens();
+                    app.cold_hint_by_project.clear();
                 }
                 tr!("已儲存到 {path}", path = path.display())
             }
@@ -1933,6 +1931,13 @@ impl Settings {
         let dir = self.global_path.parent().map(std::path::Path::to_path_buf);
         self.policy = ertangle_daemon::load_policy(&dir.unwrap_or_default());
         self.local_policy = ertangle_daemon::load_local_policy(&self.project_root);
+    }
+
+    /// Effective cold-cache hint threshold of the project the settings were opened in.
+    fn cold_hint_min_tokens(&self) -> u64 {
+        Config::layered(Config::load_file(&self.global_path), self.local_cfg.clone())
+            .auto_compact
+            .cold_hint_min_tokens()
     }
 
     pub(crate) fn reload_configs(&mut self) {
@@ -2269,10 +2274,8 @@ fn clear_project_override(app: &mut App) {
         Ok(()) => {
             s.reload_configs();
             if item == Item::AutoCompactColdHintMinTokens {
-                app.cold_hint_min_tokens =
-                    Config::layered(Config::load_file(&s.global_path), s.local_cfg.clone())
-                        .auto_compact
-                        .cold_hint_min_tokens();
+                app.cold_hint_min_tokens = s.cold_hint_min_tokens();
+                app.cold_hint_by_project.clear();
             }
             tr!("已清除專案覆寫，改為繼承全域設定")
         }
@@ -2888,6 +2891,29 @@ mod tests {
             loaded_one.review.suggest.paths,
             Some(vec!["crates/a/**".to_string()])
         );
+    }
+
+    #[test]
+    fn cold_hint_setting_applies_at_once_and_when_cleared() {
+        let dir = ertangle_test_support::temp_dir("ertangle-cold-hint-tui");
+        let mut s = settings_with(None);
+        s.scope = Scope::Project(dir.clone());
+        s.project_root = dir.clone();
+        s.global_path = dir.join("global.toml");
+        s.cursor = ITEMS
+            .iter()
+            .position(|i| *i == Item::AutoCompactColdHintMinTokens)
+            .unwrap();
+        let mut app = App::new();
+        app.settings = Some(s);
+        app.cold_hint_by_project.insert("/stale".into(), 1);
+
+        apply_value(&mut app, None, "80,000".into());
+        assert_eq!(app.cold_hint_min_tokens, 80_000);
+        assert!(app.cold_hint_by_project.is_empty());
+
+        clear_project_override(&mut app);
+        assert_eq!(app.cold_hint_min_tokens, 150_000);
     }
 
     #[test]

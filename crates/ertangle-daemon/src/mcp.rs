@@ -2473,6 +2473,7 @@ mod tests {
             initial_prompt: None,
             initial_attachments: vec![],
             resume: None,
+            prior_usd: 0.0,
             cols: 80,
             rows: 24,
         };
@@ -3414,6 +3415,7 @@ mod merge_strategy_tests {
                         version: "1".into(),
                         epoch: String::new(),
                         cold_hint_min_tokens: ertangle_core::CACHE_COLD_MIN_TOKENS,
+                        cold_hint_by_project: Default::default(),
                     })
                 }
                 Request::TaskDelete { id } => {

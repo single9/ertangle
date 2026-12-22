@@ -189,10 +189,17 @@ fn waiting_on_deps(state: &State, task: &Task) -> bool {
 /// Context usage (in tokens) at or above which assigning a task to an existing session warns the caller.
 pub(crate) const LARGE_CONTEXT_ASSIGN_THRESHOLD: u64 = 100_000;
 
-/// Returns a short English note when `assignee` already holds a large context, so the caller
-/// knows every turn of the new task will re-read it. Returns `None` when context is unknown
-/// or below [`LARGE_CONTEXT_ASSIGN_THRESHOLD`].
-fn large_context_note(state: &State, assignee: &str) -> Option<String> {
+/// Returns a short English note when an agent (`caller`) gives a task to an `assignee` that already
+/// holds a large context, so it knows every turn of the new task will re-read it. Returns `None`
+/// for humans and self-assigned tasks, and when context is unknown or below
+/// [`LARGE_CONTEXT_ASSIGN_THRESHOLD`].
+fn large_context_note(
+    state: &State,
+    caller: Option<&str>,
+    assignee: Option<&str>,
+) -> Option<String> {
+    let caller = caller.filter(|c| *c != "human")?;
+    let assignee = assignee.filter(|a| *a != caller)?;
     let used = state.sessions.get(assignee)?.context?.used;
     if used < LARGE_CONTEXT_ASSIGN_THRESHOLD {
         return None;
@@ -295,16 +302,11 @@ pub(crate) fn handle_create(shared: &Arc<Shared>, reply: &ClientTx, args: Create
             .iter()
             .map(|t| t.id.clone())
             .collect();
-        let context_note = task
-            .created_by
-            .as_deref()
-            .filter(|caller| *caller != "human")
-            .and_then(|caller| {
-                task.assignee
-                    .as_deref()
-                    .filter(|assignee| *assignee != caller)
-            })
-            .and_then(|assignee| large_context_note(&inner.state, assignee));
+        let context_note = large_context_note(
+            &inner.state,
+            task.created_by.as_deref(),
+            task.assignee.as_deref(),
+        );
         (waiting, context_note)
     };
     if !waiting.is_empty() {
@@ -541,18 +543,8 @@ pub(crate) fn handle_update(shared: &Arc<Shared>, reply: &ClientTx, args: Update
                 warning = notify_assignee(shared, &task).map(|u| u.warning());
             }
             let context_note = if newly_assigned {
-                actor
-                    .as_deref()
-                    .filter(|caller| *caller != "human")
-                    .and_then(|caller| {
-                        task.assignee
-                            .as_deref()
-                            .filter(|assignee| *assignee != caller)
-                    })
-                    .and_then(|assignee| {
-                        let inner = lock(&shared.inner);
-                        large_context_note(&inner.state, assignee)
-                    })
+                let inner = lock(&shared.inner);
+                large_context_note(&inner.state, actor.as_deref(), task.assignee.as_deref())
             } else {
                 None
             };

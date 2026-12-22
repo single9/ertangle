@@ -532,7 +532,10 @@ pub(crate) struct App {
     /// Global config file that project removal / registration is persisted to.
     pub(crate) global_config_path: std::path::PathBuf,
     /// Minimum context tokens before showing the cold-cache hint (`[auto_compact].cold_hint_min_tokens`).
+    /// Used until the threshold of a session's own project is in `cold_hint_by_project`.
     pub(crate) cold_hint_min_tokens: u64,
+    /// The same threshold per project root, read once per project (see [`App::load_cold_hint`]).
+    pub(crate) cold_hint_by_project: std::collections::HashMap<String, u64>,
     /// Startup project root awaiting the "unknown directory" check after the first local
     /// snapshot; `None` when `--project` was passed or the check already ran.
     pub(crate) startup_project_check: Option<String>,
@@ -636,6 +639,37 @@ impl App {
     )]
     pub(crate) fn new() -> Self {
         Self::with_project(None)
+    }
+
+    /// Reads the cold-cache hint threshold of the selected session's project, once per project.
+    pub(crate) fn load_cold_hint(&mut self) {
+        let Some(root) = self
+            .selected_id()
+            .and_then(|id| self.state.sessions.get(&id))
+            .map(|s| s.project_root().to_string())
+            .filter(|root| !self.cold_hint_by_project.contains_key(root))
+        else {
+            return;
+        };
+        let tokens = ertangle_daemon::config::Config::layered(
+            ertangle_daemon::config::Config::load_file(&self.global_config_path),
+            ertangle_daemon::config::Config::load_file(&crate::settings::project_config_path(
+                std::path::Path::new(&root),
+            )),
+        )
+        .auto_compact
+        .cold_hint_min_tokens();
+        self.cold_hint_by_project.insert(root, tokens);
+    }
+
+    /// Whether `s` gets the cold-cache hint under the threshold of its own project.
+    pub(crate) fn is_cache_cold_hint(&self, s: &ertangle_core::Session, now_ms: u64) -> bool {
+        let min_tokens = self
+            .cold_hint_by_project
+            .get(s.project_root())
+            .copied()
+            .unwrap_or(self.cold_hint_min_tokens);
+        s.is_cache_cold_hint(now_ms, min_tokens)
     }
 
     pub(crate) fn with_project(initial_project: Option<std::path::PathBuf>) -> Self {
@@ -768,6 +802,7 @@ impl App {
             hidden_projects: cfg.tui.hidden_projects.clone(),
             global_config_path: global_dir.join("config.toml"),
             cold_hint_min_tokens: cfg.auto_compact.cold_hint_min_tokens(),
+            cold_hint_by_project: std::collections::HashMap::new(),
             startup_project_check: initial_project
                 .is_none()
                 .then(|| home_proj.clone())

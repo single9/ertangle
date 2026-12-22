@@ -1242,6 +1242,7 @@ mod tests {
             initial_prompt: None,
             initial_attachments: vec![],
             resume: None,
+            prior_usd: 0.0,
             cols: 80,
             rows: 24,
         }

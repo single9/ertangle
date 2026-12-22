@@ -290,3 +290,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T222](T222-size-of-the-shared-cargo-target.md) | Show and clean the shared cargo target (已完成) | P3 | - |
 | [T223](T223-usage-accounting-gaps.md) | Usage accounting gaps: Claude `modelUsage` and non-Claude `cost_base` (已完成) | P2 | T208 |
 | [T224](T224-task-to-worker-with-large-context.md) | Warn when assigning a task to a worker with a large context (已完成) | P2 | - |
+| [T225](T225-release-review-usage-fixes.md) | ACP cost is added up although the agent reports a session total (已完成) | P2 | T212, T213, T223 |

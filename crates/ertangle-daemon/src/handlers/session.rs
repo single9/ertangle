@@ -885,6 +885,7 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
         initial_prompt: prompt.clone(),
         initial_attachments: attachments.clone(),
         resume,
+        prior_usd: cost_base.usd,
         cols: 120,
         rows: 40,
     };
@@ -1224,7 +1225,7 @@ pub(crate) fn send_prompt(
         anyhow::bail!("{}", tr!("找不到 session {session}", session = sid));
     };
     shared.wake_if_sleeping(&sid, &ctl);
-    let (is_pty, was_idle, turn_running) = {
+    let (is_pty, was_idle, turn_running, last_turn_ms) = {
         let inner = lock(&shared.inner);
         let sess = inner.state.sessions.get(&sid);
         let status = sess.map(|s| s.status);
@@ -1235,6 +1236,7 @@ pub(crate) fn send_prompt(
                 status,
                 Some(SessionStatus::Busy | SessionStatus::WaitingApproval)
             ),
+            sess.and_then(|s| s.last_turn_ms),
         )
     };
     let shown = with_attachment_summary(text, attachments);
@@ -1271,9 +1273,16 @@ pub(crate) fn send_prompt(
         }
         if !is_pty && was_idle {
             shared.emit(Event::SessionStatus {
-                session: sid,
+                session: sid.clone(),
                 status: SessionStatus::Idle,
             });
+            // No turn ran, so the prompt cache is as old as before: idle compact relies on it.
+            let mut inner = lock(&shared.inner);
+            if let Some(s) = inner.state.sessions.get_mut(&sid) {
+                if s.status == SessionStatus::Idle {
+                    s.last_turn_ms = last_turn_ms;
+                }
+            }
         }
         return Err(e);
     }

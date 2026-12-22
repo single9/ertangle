@@ -6,6 +6,8 @@ pub(crate) mod session;
 pub(crate) mod task;
 pub(crate) mod worktree;
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,6 +15,26 @@ use ertangle_protocol::{Frame, Request};
 use tr::tr;
 
 use crate::{lock, AuthResult, ClientTx, Shared, VERSION};
+
+/// Cold-cache hint thresholds of the projects with sessions that differ from `default`.
+fn cold_hints_by_project(shared: &Shared, default: u64) -> BTreeMap<String, u64> {
+    let roots: BTreeSet<String> = lock(&shared.inner)
+        .state
+        .sessions
+        .values()
+        .map(|s| s.project_root().to_string())
+        .collect();
+    let config_dir = crate::config_dir();
+    roots
+        .into_iter()
+        .filter_map(|root| {
+            let tokens = crate::config::Config::load(&config_dir, Path::new(&root))
+                .auto_compact
+                .cold_hint_min_tokens();
+            (tokens != default).then_some((root, tokens))
+        })
+        .collect()
+}
 
 pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
     match req {
@@ -45,11 +67,17 @@ pub(crate) fn dispatch(shared: &Arc<Shared>, reply: &ClientTx, req: Request) {
                 crate::config::Config::load(&crate::config_dir(), &shared.default_cwd())
                     .auto_compact
                     .cold_hint_min_tokens();
+            let cold_hint_by_project = if client == "web" {
+                cold_hints_by_project(shared, cold_hint_min_tokens)
+            } else {
+                Default::default()
+            };
             let _ = reply.send(Frame::Ready {
                 pid: std::process::id(),
                 version: VERSION.to_string(),
                 epoch: shared.epoch.clone(),
                 cold_hint_min_tokens,
+                cold_hint_by_project,
             });
             // Mismatched (or missing) epoch means the client's seq belongs to a different log, so incremental sync is disallowed.
             let since = since.filter(|_| epoch.as_deref() == Some(shared.epoch.as_str()));

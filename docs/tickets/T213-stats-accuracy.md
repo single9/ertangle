@@ -20,7 +20,7 @@ Priority: P2 / Scope: cli, adapter / Depends on: T211
 
 ## Analysis / decisions
 
-- `Cost` events are cumulative per segment, so when computing spend in a range, walk `cost` events in order and add up positive deltas; when any of `input_tokens`/`output_tokens`/`usd` decreases or `session_cleared` occurs, treat the new value as the start of a new segment (add its full value) rather than taking last minus first.
+- `Cost` events are cumulative per segment, so when computing spend in a range, walk `cost` events in order and add up positive deltas; when `input_tokens + output_tokens` or `usd` decreases (settling an ACP turn moves tokens between input and output, which is not a reset) or `session_cleared` occurs, treat the new value as the start of a new segment (add its full value; when only the tokens drop, `usd` goes on and adds its difference) rather than taking last minus first.
 - Log rotation writes a `Snapshot` on the first line of each `events.jsonl*` with every session's cumulative cost (including `archived_sessions`), which serves as a pre-range baseline when its timestamp is before the cutoff. Read rotated logs in chronological order; if a session that existed before the range still lacks a pre-range baseline, flag the report as partial and print a note.
 
 ## Implementation

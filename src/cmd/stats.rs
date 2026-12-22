@@ -12,6 +12,9 @@ use ertangle_core::{
 };
 use tr::tr;
 
+/// A USD total that is lower by less than this differs by rounding; its counter did not restart.
+const USD_EPSILON: f64 = 1e-6;
+
 /// Grouping dimension for `ertangle stats`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum StatsGroupBy {
@@ -50,7 +53,8 @@ struct SessionStats {
     active_in_range: bool,
     partial: bool,
     last_turn_or_cost_ts: Option<u64>,
-    in_cold_turn: bool,
+    /// Whether the running turn started after an idle gap; `None` when no turn is known to run.
+    turn_is_cold: Option<bool>,
 }
 
 /// Aggregated usage row for a single group (agent, role, or session).
@@ -209,28 +213,6 @@ pub(crate) fn parse_duration_ms(raw: &str) -> Result<u64> {
 }
 
 impl SessionStats {
-    fn from_session(s: &Session, last_ts: u64) -> Self {
-        Self {
-            id: s.id.clone(),
-            label: s.label.clone(),
-            agent: s.kind.id().to_string(),
-            role: s.role.id().to_string(),
-            model: s.model.clone(),
-            created_ms: s.created_ms,
-            last_ts,
-            prev_cost: Cost::default(),
-            seg_start_in_range: Cost::default(),
-            seg_last_in_range: None,
-            range_cost: Cost::default(),
-            idle_cache_write_tokens: 0,
-            has_pre_range_baseline: false,
-            active_in_range: false,
-            partial: false,
-            last_turn_or_cost_ts: None,
-            in_cold_turn: false,
-        }
-    }
-
     fn placeholder(id: &str, last_ts: u64) -> Self {
         Self {
             id: id.to_string(),
@@ -249,7 +231,7 @@ impl SessionStats {
             active_in_range: false,
             partial: false,
             last_turn_or_cost_ts: None,
-            in_cold_turn: false,
+            turn_is_cold: None,
         }
     }
 
@@ -270,13 +252,47 @@ impl SessionStats {
             || self.prev_cost.cache_write_tokens > 0
     }
 
-    fn note_turn_start(&mut self, ts: u64) {
-        if self.has_prior_usage()
+    fn is_after_idle_gap(&self, ts: u64) -> bool {
+        self.has_prior_usage()
             && self
                 .last_turn_or_cost_ts
                 .is_some_and(|prev| ts.saturating_sub(prev) >= CACHE_COLD_TTL_MS)
-        {
-            self.in_cold_turn = true;
+    }
+
+    /// A turn reports its start several times (prompt, delivery, busy status): the first one counts.
+    fn note_turn_start(&mut self, ts: u64) {
+        if self.turn_is_cold.is_none() {
+            self.turn_is_cold = Some(self.is_after_idle_gap(ts));
+        }
+    }
+
+    /// Moves the idle clock only when a turn was running: a session also becomes idle when it is
+    /// resumed.
+    fn note_turn_end(&mut self, ts: u64) {
+        if self.turn_is_cold.take().is_some() {
+            self.last_turn_or_cost_ts = Some(self.last_turn_or_cost_ts.map_or(ts, |t| t.max(ts)));
+        }
+    }
+
+    /// Takes over a session whose earlier events are not in the log.
+    fn start_from(&mut self, s: &Session, ts: u64, cutoff_ms: Option<u64>) {
+        let cost = s.cost;
+        self.prev_cost = cost;
+        self.last_turn_or_cost_ts = Some(ts);
+        if cutoff_ms.is_some_and(|c| ts < c) {
+            self.has_pre_range_baseline = true;
+            self.seg_start_in_range = cost;
+        } else if cost == Cost::default() {
+            // Whatever follows belongs to the range. An old session with a turn in the range was
+            // cleared, and what it used before that is not in the log.
+            self.has_pre_range_baseline = true;
+            self.partial =
+                cutoff_ms.is_some_and(|c| self.created_ms < c && s.last_turn_ms >= Some(c));
+            self.active_in_range = self.partial;
+        } else {
+            self.active_in_range = true;
+            self.seg_last_in_range = Some(cost);
+            self.partial = cutoff_ms.is_some_and(|c| self.created_ms < c);
         }
     }
 
@@ -312,7 +328,7 @@ impl SessionStats {
             self.has_pre_range_baseline = true;
         }
         self.prev_cost = Cost::default();
-        self.in_cold_turn = false;
+        self.turn_is_cold = None;
     }
 
     fn add_cost_delta(&mut self, new_cost: Cost, ts: u64, cutoff_ms: Option<u64>) {
@@ -323,7 +339,13 @@ impl SessionStats {
         let new_total = new_cost.input_tokens.saturating_add(new_cost.output_tokens);
         // Reconciling context fallback shifts tokens between input and output while keeping
         // their sum monotonic; a real counter reset drops (input + output) or usd.
-        let reset = new_total < prev_total || new_cost.usd < self.prev_cost.usd;
+        let usd_reset = new_cost.usd + USD_EPSILON < self.prev_cost.usd;
+        let reset = new_total < prev_total || usd_reset;
+        // Older logs hold token counters that restarted while the USD total went on.
+        let segment_start = Cost {
+            usd: if usd_reset { 0.0 } else { self.prev_cost.usd },
+            ..Cost::default()
+        };
 
         let cw_delta = if reset {
             new_cost.cache_write_tokens
@@ -333,11 +355,11 @@ impl SessionStats {
                 .saturating_sub(self.prev_cost.cache_write_tokens)
         };
 
-        let cold_gap = self.has_prior_usage()
-            && (self.in_cold_turn
-                || self
-                    .last_turn_or_cost_ts
-                    .is_some_and(|prev| ts.saturating_sub(prev) >= CACHE_COLD_TTL_MS));
+        // Cost may arrive only at the end of a long turn, so the gap before the turn decides. The
+        // gap before the report is the fallback for logs without the start of the turn.
+        let cold_gap = self
+            .turn_is_cold
+            .unwrap_or_else(|| self.is_after_idle_gap(ts));
 
         self.prev_cost = new_cost;
         self.last_turn_or_cost_ts = Some(self.last_turn_or_cost_ts.map_or(ts, |t| t.max(ts)));
@@ -351,6 +373,7 @@ impl SessionStats {
             self.active_in_range = true;
             if reset {
                 self.flush_segment();
+                self.seg_start_in_range = segment_start;
             }
             self.seg_last_in_range = Some(new_cost);
             if cold_gap && cw_delta > 0 {
@@ -392,6 +415,27 @@ fn snapshot_session_ts(s: &Session) -> u64 {
     }
 }
 
+/// Merges the full state of a session. The log may already know it (rotation snapshot, resumed
+/// archived session), in which case its cost continues from there instead of counting again.
+fn observe_session(
+    sessions: &mut HashMap<String, SessionStats>,
+    s: &Session,
+    ts: u64,
+    cutoff_ms: Option<u64>,
+) {
+    if let Some(existing) = sessions.get_mut(&s.id) {
+        existing.update_metadata(s, ts);
+        if s.cost != existing.prev_cost {
+            existing.add_cost_delta(s.cost, ts, cutoff_ms);
+        }
+        return;
+    }
+    let mut entry = SessionStats::placeholder(&s.id, ts);
+    entry.update_metadata(s, ts);
+    entry.start_from(s, ts, cutoff_ms);
+    sessions.insert(s.id.clone(), entry);
+}
+
 fn apply_record(
     sessions: &mut HashMap<String, SessionStats>,
     rec: &Record,
@@ -399,46 +443,21 @@ fn apply_record(
 ) {
     match &rec.event {
         Event::Snapshot { state } => {
-            for (sid, s) in state.archived_sessions.iter().chain(state.sessions.iter()) {
-                let s_last_ts = snapshot_session_ts(s);
-                if let Some(existing) = sessions.get_mut(sid) {
-                    existing.update_metadata(s, s_last_ts);
-                    if s.cost != existing.prev_cost {
-                        existing.add_cost_delta(s.cost, s_last_ts, cutoff_ms);
-                    }
-                } else {
-                    let mut entry = SessionStats::from_session(s, s_last_ts);
-                    entry.prev_cost = s.cost;
-                    entry.last_turn_or_cost_ts = Some(s_last_ts);
-                    if cutoff_ms.is_some_and(|c| s_last_ts < c) {
-                        entry.has_pre_range_baseline = true;
-                        entry.seg_start_in_range = s.cost;
-                    } else {
-                        entry.active_in_range = true;
-                        entry.seg_last_in_range = Some(s.cost);
-                        if cutoff_ms.is_some_and(|c| s.created_ms < c) {
-                            entry.partial = true;
-                        }
-                    }
-                    sessions.insert(sid.clone(), entry);
-                }
+            for s in state
+                .archived_sessions
+                .values()
+                .chain(state.sessions.values())
+            {
+                observe_session(sessions, s, snapshot_session_ts(s), cutoff_ms);
             }
         }
         Event::SessionStarted { session } => {
-            let last_ts = rec.ts.max(session.created_ms);
-            let mut entry = SessionStats::from_session(session, last_ts);
-            entry.prev_cost = session.cost;
-            entry.last_turn_or_cost_ts = Some(last_ts);
-            if cutoff_ms.is_none_or(|c| last_ts >= c) {
-                entry.active_in_range = session.cost != Cost::default();
-                if entry.active_in_range {
-                    entry.seg_last_in_range = Some(session.cost);
-                }
-            } else {
-                entry.has_pre_range_baseline = true;
-                entry.seg_start_in_range = session.cost;
+            let ts = rec.ts.max(session.created_ms);
+            observe_session(sessions, session, ts, cutoff_ms);
+            // Also emitted when an archived session is resumed: its old turn is over.
+            if let Some(entry) = sessions.get_mut(&session.id) {
+                entry.turn_is_cold = None;
             }
-            sessions.insert(session.id.clone(), entry);
         }
         Event::SessionModel { session, model } => {
             entry_or_placeholder(sessions, session, rec.ts).model = Some(model.clone());
@@ -453,11 +472,15 @@ fn apply_record(
             let entry = entry_or_placeholder(sessions, session, rec.ts);
             if *status == SessionStatus::Busy {
                 entry.note_turn_start(rec.ts);
-            } else if matches!(status, SessionStatus::Idle | SessionStatus::Sleeping) {
-                entry.in_cold_turn = false;
-                entry.last_turn_or_cost_ts =
-                    Some(entry.last_turn_or_cost_ts.map_or(rec.ts, |t| t.max(rec.ts)));
+            } else if *status == SessionStatus::Idle {
+                entry.note_turn_end(rec.ts);
+            } else if *status != SessionStatus::WaitingApproval {
+                // Sleeping, or failed: possibly noticed long after the turn stopped.
+                entry.turn_is_cold = None;
             }
+        }
+        Event::SessionExited { session, .. } => {
+            entry_or_placeholder(sessions, session, rec.ts).turn_is_cold = None;
         }
         Event::UserPrompt { session, .. } | Event::PromptDelivered { session, .. } => {
             entry_or_placeholder(sessions, session, rec.ts).note_turn_start(rec.ts);
@@ -1381,5 +1404,241 @@ mod tests {
         assert_eq!(report.rows[0].input_tokens, 157_428 + 166_000);
         assert_eq!(report.rows[0].output_tokens, 3_775);
         assert!((report.rows[0].usd - 0.55).abs() < 1e-9);
+    }
+
+    fn cost_line(seq: u64, ts: u64, session: &str, usd: f64, input: u64, cache_w: u64) -> String {
+        let cost = Cost {
+            usd,
+            input_tokens: input,
+            cache_write_tokens: cache_w,
+            ..Cost::default()
+        };
+        rec_line(
+            seq,
+            ts,
+            Event::Cost {
+                session: session.into(),
+                cost,
+            },
+        )
+    }
+
+    fn status_line(seq: u64, ts: u64, session: &str, status: SessionStatus) -> String {
+        rec_line(
+            seq,
+            ts,
+            Event::SessionStatus {
+                session: session.into(),
+                status,
+            },
+        )
+    }
+
+    #[test]
+    fn stats_resumed_archived_session_keeps_its_baseline_and_segments() {
+        let hour = 3_600_000u64;
+        let now = 1_000 * hour;
+        let start = now - 200 * hour;
+        let mut s = make_session("ses_r", "r", AgentKind::ClaudeCode, Role::Worker, start);
+        let first = rec_line(1, start, Event::SessionStarted { session: s.clone() });
+        // What a resume emits: the same session with the cost it already had.
+        s.cost.usd = 50.0;
+        s.cost.input_tokens = 40_000_000;
+        let lines = vec![
+            first,
+            cost_line(2, start + hour, "ses_r", 7.0, 3_000_000, 0),
+            rec_line(
+                3,
+                start + 2 * hour,
+                Event::SessionCleared {
+                    session: "ses_r".into(),
+                },
+            ),
+            cost_line(4, now - 192 * hour, "ses_r", 50.0, 40_000_000, 0),
+            rec_line(5, now - 2 * hour, Event::SessionStarted { session: s }),
+            cost_line(6, now - hour, "ses_r", 51.0, 41_000_000, 0),
+        ];
+        let path = write_fixture("ertangle-stats-resume", &lines);
+
+        let day = build_stats_report(&path, Some("24h"), StatsGroupBy::Session, None, now).unwrap();
+        assert!(!day.partial);
+        assert_eq!(day.totals.input_tokens, 1_000_000);
+        assert!((day.totals.usd - 1.0).abs() < 1e-9);
+
+        let all = build_stats_report(&path, None, StatsGroupBy::Session, None, now).unwrap();
+        assert_eq!(all.totals.input_tokens, 44_000_000);
+        assert!((all.totals.usd - 58.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn stats_token_reset_does_not_count_a_continuing_usd_total_again() {
+        let t0 = 1_000_000_000u64;
+        let s = make_session("ses_u", "u", AgentKind::ClaudeCode, Role::Worker, t0);
+        let lines = vec![
+            rec_line(1, t0, Event::SessionStarted { session: s }),
+            cost_line(2, t0 + 1_000, "ses_u", 1.5, 2_000_000, 0),
+            cost_line(3, t0 + 2_000, "ses_u", 1.9, 700_000, 0),
+            cost_line(4, t0 + 3_000, "ses_u", 2.1, 800_000, 0),
+            cost_line(5, t0 + 4_000, "ses_u", 2.1 - 1e-12, 800_000, 0),
+        ];
+        let path = write_fixture("ertangle-stats-token-reset", &lines);
+        let all = build_stats_report(&path, None, StatsGroupBy::Session, None, t0 + 9_000).unwrap();
+        assert_eq!(all.totals.input_tokens, 2_800_000);
+        assert!((all.totals.usd - 2.1).abs() < 1e-9, "{}", all.totals.usd);
+    }
+
+    #[test]
+    fn stats_idle_cache_writes_depend_on_when_the_turn_started() {
+        let min = 60_000u64;
+        let t0 = 1_000_000_000u64;
+        let s = make_session("ses_t", "t", AgentKind::ClaudeCode, Role::Worker, t0);
+        let idle_cw = |name: &str, tail: Vec<String>| {
+            let mut lines = vec![
+                rec_line(1, t0, Event::SessionStarted { session: s.clone() }),
+                status_line(2, t0, "ses_t", SessionStatus::Busy),
+                cost_line(3, t0 + min, "ses_t", 0.1, 20_000, 10_000),
+                status_line(4, t0 + min, "ses_t", SessionStatus::Idle),
+            ];
+            lines.extend(tail);
+            let path = write_fixture(name, &lines);
+            build_stats_report(&path, None, StatsGroupBy::Session, None, t0 + 999 * min)
+                .unwrap()
+                .totals
+                .idle_cache_write_tokens
+        };
+
+        // Started a minute after the last turn, ran for more than an hour, paused for approval.
+        let long_turn = vec![
+            status_line(5, t0 + 2 * min, "ses_t", SessionStatus::Busy),
+            status_line(6, t0 + 63 * min, "ses_t", SessionStatus::WaitingApproval),
+            status_line(7, t0 + 64 * min, "ses_t", SessionStatus::Busy),
+            cost_line(8, t0 + 70 * min, "ses_t", 0.9, 200_000, 90_000),
+        ];
+        assert_eq!(idle_cw("ertangle-stats-long-turn", long_turn), 0);
+
+        // Falling asleep, or becoming idle after a resume, does not make the cache warm again.
+        let after_sleep = vec![
+            status_line(5, t0 + 50 * min, "ses_t", SessionStatus::Sleeping),
+            status_line(6, t0 + 90 * min, "ses_t", SessionStatus::Idle),
+            status_line(7, t0 + 91 * min, "ses_t", SessionStatus::Busy),
+            cost_line(8, t0 + 92 * min, "ses_t", 0.9, 200_000, 90_000),
+        ];
+        assert_eq!(idle_cw("ertangle-stats-after-sleep", after_sleep), 80_000);
+
+        // The turn was cut off, and the session went on hours later with the cost it had.
+        let mut resumed_session = s.clone();
+        resumed_session.cost = Cost {
+            usd: 0.1,
+            input_tokens: 20_000,
+            cache_write_tokens: 10_000,
+            ..Cost::default()
+        };
+        let resumed = |end: String| {
+            vec![
+                status_line(5, t0 + 2 * min, "ses_t", SessionStatus::Busy),
+                end,
+                rec_line(
+                    7,
+                    t0 + 300 * min,
+                    Event::SessionStarted {
+                        session: resumed_session.clone(),
+                    },
+                ),
+                status_line(8, t0 + 301 * min, "ses_t", SessionStatus::Idle),
+                status_line(9, t0 + 302 * min, "ses_t", SessionStatus::Busy),
+                cost_line(10, t0 + 303 * min, "ses_t", 0.9, 200_000, 90_000),
+            ]
+        };
+        let exited = rec_line(
+            6,
+            t0 + 3 * min,
+            Event::SessionExited {
+                session: "ses_t".into(),
+                code: None,
+            },
+        );
+        let failed = status_line(6, t0 + 299 * min, "ses_t", SessionStatus::Failed);
+        for (name, end) in [("exited", exited), ("failed", failed)] {
+            let mut tail = resumed(end);
+            // Without the start event too: a prompt may directly follow the end.
+            assert_eq!(
+                idle_cw(&format!("ertangle-stats-{name}"), tail.clone()),
+                80_000
+            );
+            tail.drain(2..4);
+            assert_eq!(
+                idle_cw(&format!("ertangle-stats-{name}-direct"), tail),
+                80_000
+            );
+        }
+    }
+
+    #[test]
+    fn stats_flags_a_snapshot_of_a_session_cleared_in_the_range() {
+        let hour = 3_600_000u64;
+        let now = 1_000 * hour;
+        let partial = |name: &str, last_turn_ms: Option<u64>| {
+            let mut s = make_session(
+                "ses_c",
+                "c",
+                AgentKind::ClaudeCode,
+                Role::Worker,
+                now - 240 * hour,
+            );
+            s.status = SessionStatus::Idle;
+            s.ended_ms = None;
+            s.last_turn_ms = last_turn_ms;
+            let mut state = ertangle_core::State::default();
+            state.sessions.insert(s.id.clone(), s);
+            let lines = vec![
+                rec_line(
+                    1,
+                    now - 2 * hour,
+                    Event::Snapshot {
+                        state: Box::new(state),
+                    },
+                ),
+                cost_line(2, now - hour, "ses_c", 1.0, 100, 0),
+            ];
+            let path = write_fixture(name, &lines);
+            build_stats_report(&path, Some("24h"), StatsGroupBy::Session, None, now)
+                .unwrap()
+                .partial
+        };
+        assert!(partial("ertangle-stats-cleared", Some(now - 3 * hour)));
+        assert!(!partial(
+            "ertangle-stats-cleared-old",
+            Some(now - 200 * hour)
+        ));
+        assert!(!partial("ertangle-stats-never-used", None));
+    }
+
+    #[test]
+    fn stats_reads_rotated_files_oldest_first() {
+        let hour = 3_600_000u64;
+        let now = 1_000 * hour;
+        let start = now - 100 * hour;
+        let s = make_session("ses_rot", "rot", AgentKind::ClaudeCode, Role::Worker, start);
+        let current = write_fixture(
+            "ertangle-stats-rotated-files",
+            &[cost_line(4, now - hour, "ses_rot", 6.0, 600, 0)],
+        );
+        let rotated = |n: u32| current.with_file_name(format!("events.jsonl.{n}"));
+        let oldest = [
+            rec_line(1, start, Event::SessionStarted { session: s }),
+            cost_line(2, start + hour, "ses_rot", 1.0, 100, 0),
+        ];
+        std::fs::write(rotated(2), oldest.join("\n") + "\n").unwrap();
+        let middle = cost_line(3, now - 50 * hour, "ses_rot", 4.0, 400, 0);
+        std::fs::write(rotated(1), middle + "\n").unwrap();
+        assert_eq!(ertangle_daemon::rotated_logs(&current).len(), 2);
+
+        let all = build_stats_report(&current, None, StatsGroupBy::Session, None, now).unwrap();
+        assert_eq!(all.totals.input_tokens, 600);
+        let day =
+            build_stats_report(&current, Some("24h"), StatsGroupBy::Session, None, now).unwrap();
+        assert!(!day.partial);
+        assert_eq!(day.totals.input_tokens, 200);
+        assert!((day.totals.usd - 2.0).abs() < 1e-9);
     }
 }

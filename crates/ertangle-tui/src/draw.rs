@@ -36,6 +36,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
             f.area(),
         );
     }
+    app.load_cold_hint();
     app.input_inner_w = crate::inputbox::text_width(f.area().width);
     let input_h = crate::inputbox::height_for(&app.input, f.area().width)
         .min(f.area().height.saturating_sub(10).max(3));
@@ -3723,7 +3724,7 @@ pub(crate) fn transcript_title_at(
         };
         parts.push((format!("CR {cache_pct}%"), Style::default().fg(color)));
     }
-    if s.is_cache_cold_hint(now_ms, app.cold_hint_min_tokens) {
+    if app.is_cache_cold_hint(s, now_ms) {
         parts.push(("cold".to_string(), Style::default().fg(theme.warn)));
     }
     if !s.bg_procs.is_empty() {
@@ -4308,9 +4309,8 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         let at_limit = selected
             .filter(|s| s.is_stopped_at_limit())
             .and_then(|s| s.limit_hit);
-        let is_cold = selected.is_some_and(|s| {
-            s.is_cache_cold_hint(ertangle_core::now_millis(), app.cold_hint_min_tokens)
-        });
+        let is_cold =
+            selected.is_some_and(|s| app.is_cache_cold_hint(s, ertangle_core::now_millis()));
         let (placeholder, color) = match app.mode {
             Mode::Normal if at_limit.is_some() => (
                 tr!(

@@ -31,6 +31,7 @@ fn spec(mode: &str) -> SessionSpec {
         initial_prompt: Some("hi".into()),
         initial_attachments: vec![],
         resume: None,
+        prior_usd: 0.0,
         cols: 80,
         rows: 24,
     }

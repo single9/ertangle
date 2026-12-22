@@ -14987,6 +14987,36 @@ fn transcript_title_displays_cold_badge_when_cache_expired() {
     assert!(!hidden_text.contains("cold"));
 }
 
+#[test]
+fn cold_hint_uses_the_threshold_of_the_sessions_own_project() {
+    let dir = ertangle_test_support::temp_dir("cold-hint-project");
+    std::fs::create_dir_all(dir.join(".ertangle")).unwrap();
+    std::fs::write(
+        dir.join(".ertangle/config.toml"),
+        "[auto_compact]\ncold_hint_min_tokens = 80000\n",
+    )
+    .unwrap();
+    let mut app = sample_app(&[]);
+    app.global_config_path = dir.join("global.toml");
+    let s = app.state.sessions.get_mut("ses_test").unwrap();
+    s.kind = AgentKind::ClaudeCode;
+    s.status = SessionStatus::Idle;
+    s.cwd = dir.to_string_lossy().into_owned();
+    s.repo_root = None;
+    s.context = Some(ertangle_core::ContextUsage {
+        used: 90_000,
+        window: Some(1_000_000),
+    });
+    s.last_turn_ms = Some(0);
+    let s = s.clone();
+    let later = ertangle_core::CACHE_COLD_TTL_MS;
+
+    app.scope_here = false;
+    assert!(!app.is_cache_cold_hint(&s, later), "startup threshold");
+    render_size(&mut app, 120, 30);
+    assert!(app.is_cache_cold_hint(&s, later), "project threshold");
+}
+
 /// Two paired hosts show the same projects: one removed from the list on its own host does not
 /// stay listed on the other.
 #[test]

@@ -32,6 +32,7 @@ fn fake_spec(resume: Option<&str>, prompt: Option<&str>, no_load: bool) -> Sessi
         initial_prompt: prompt.map(str::to_string),
         initial_attachments: vec![],
         resume: resume.map(str::to_string),
+        prior_usd: 0.0,
         cols: 80,
         rows: 24,
     }
@@ -75,6 +76,30 @@ fn load_drops_replayed_history_and_keeps_new_output() {
         "載入時重播的歷史不該往上送：{out:?}"
     );
     ctl.kill().unwrap();
+}
+
+#[test]
+fn replayed_session_total_is_the_baseline_of_a_resumed_session() {
+    let (tx, rx) = mpsc::channel();
+    // Recorded too high by an earlier version: without the replayed total, the agent's first
+    // report would look like a restarted counter.
+    let spec = SessionSpec {
+        prior_usd: 0.06,
+        ..fake_spec(Some("acp-old"), Some("hi"), false)
+    };
+    let ctl = spawn(spec, tx).expect("接續假 ACP agent");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut usd = None;
+    while Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(AgentEvent::Cost(c)) => usd = Some(c.usd),
+            Ok(AgentEvent::Output(t)) if t.contains("fresh reply") => break,
+            _ => {}
+        }
+    }
+    ctl.kill().unwrap();
+    let usd = usd.expect("cost event");
+    assert!((usd - 0.01).abs() < 1e-9, "{usd}");
 }
 
 #[test]

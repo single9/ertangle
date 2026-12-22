@@ -22,6 +22,7 @@ Priority: P2 / Scope: adapter, daemon / Depends on: T208
 
 - **Claude `modelUsage`**: When `msg["modelUsage"]` is a non-empty JSON object, sum `inputTokens`, `outputTokens`, `cacheReadInputTokens`, and `cacheCreationInputTokens` across all models (with `input_tokens` = uncached + cache read + cache write), and clamp each field with `prev.<field>.max(...)` so token totals never decrease within a process. Fall back to accumulating `msg["usage"]` onto `prev` when `modelUsage` is absent or empty.
 - **Per-agent `cost_base` on relaunch**:
+  - ACP `cost.amount` is the exception: it is the total of the whole session, see T225.
   - Per-process cumulative adapters (`ClaudeCode`, `Antigravity`, `Copilot`, `OpenCode`, `Custom(_)`) start at 0 on every new process and must receive `cost_base = Cost { pending_tokens: 0, ..s.cost }` when relaunching the same ertangle session (e.g. `resume_session`).
   - `Codex` reports thread-cumulative `tokenUsage.total` across `thread/resume`, so it must receive `Cost::default()` on resume to avoid double counting.
   - `clear_session` emits `Event::SessionCleared` (resetting `s.cost` to `Cost::default()`) and starts a fresh native conversation (`resume: None`), so its `cost_base` remains `Cost::default()`.

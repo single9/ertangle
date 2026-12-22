@@ -2876,10 +2876,11 @@
     }
     // Keep TTL in sync with `ertangle_core::CACHE_COLD_TTL_MS` (3_600_000); min tokens comes from daemon `ready` frame (`cold_hint_min_tokens`).
     let coldHintMinTokens = 150000;
+    let coldHintByProject = {};
     function isSessionCacheCold(s) {
       if (!s || (s.status || "").toLowerCase() !== "idle") return false;
       if (typeof s.last_turn_ms !== "number" || Date.now() - s.last_turn_ms < 3600000) return false;
-      if (!s.context || s.context.used < coldHintMinTokens) return false;
+      if (!s.context || s.context.used < (coldHintByProject[s.repo_root || s.cwd] ?? coldHintMinTokens)) return false;
       return s.kind === "claude_code" ||
         (s.cost && (s.cost.cache_read_tokens > 0 || s.cost.cache_write_tokens > 0));
     }
@@ -3064,6 +3065,7 @@
         if (typeof frame.cold_hint_min_tokens === "number") {
           coldHintMinTokens = frame.cold_hint_min_tokens;
         }
+        coldHintByProject = frame.cold_hint_by_project || {};
       } else if (op === "snapshot") {
         resyncInFlight = false;
         state = frame.state;

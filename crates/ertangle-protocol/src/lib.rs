@@ -11,6 +11,7 @@ use ertangle_core::{
     Record, Role, Seq, SessionId, State, Target, TaskId, TaskStatus, WorktreeInfo,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 fn default_true() -> bool {
     true
@@ -808,6 +809,10 @@ pub enum Frame {
         /// Configured `[auto_compact].cold_hint_min_tokens` threshold.
         #[serde(default = "default_cold_hint_min_tokens")]
         cold_hint_min_tokens: u64,
+        /// Thresholds of projects whose own config differs from `cold_hint_min_tokens`, by project
+        /// root. Only filled in for the web client, which cannot read project configs.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        cold_hint_by_project: BTreeMap<String, u64>,
     },
     /// Answer to `Request::WebPairLink`. `url` carries a single-use secret: never log it.
     WebPairLink {
@@ -995,6 +1000,21 @@ pub fn decode_line<T: for<'de> Deserialize<'de>>(line: &str) -> serde_json::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ready_frame_from_an_older_daemon_uses_the_default_cold_hint() {
+        let json = r#"{"ev":"ready","pid":1,"version":"1.15.0"}"#;
+        let Frame::Ready {
+            cold_hint_min_tokens,
+            cold_hint_by_project,
+            ..
+        } = serde_json::from_str(json).unwrap()
+        else {
+            panic!("expected Ready")
+        };
+        assert_eq!(cold_hint_min_tokens, ertangle_core::CACHE_COLD_MIN_TOKENS);
+        assert!(cold_hint_by_project.is_empty());
+    }
 
     #[test]
     fn state_summary_request_serde_roundtrip() {

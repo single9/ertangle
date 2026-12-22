@@ -113,6 +113,9 @@ pub struct SessionSpec {
     pub initial_attachments: Vec<ertangle_core::Attachment>,
     /// Resume an existing conversation: agent's native conversation ID. `None` starts a new conversation.
     pub resume: Option<String>,
+    /// USD already recorded for the conversation being resumed. ACP agents report the cost of the
+    /// whole session, which may include it.
+    pub prior_usd: f64,
     pub cols: u16,
     pub rows: u16,
 }
@@ -585,6 +588,7 @@ mod tests {
             initial_prompt: None,
             initial_attachments: vec![],
             resume: None,
+            prior_usd: 0.0,
             cols: 80,
             rows: 24,
         };

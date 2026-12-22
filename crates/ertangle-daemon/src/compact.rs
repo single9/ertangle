@@ -48,8 +48,16 @@ pub(crate) fn should_compact(
         .is_some_and(|ctx| context_over_threshold(&ctx, cfg))
 }
 
-/// Backoff after a failed idle `/compact` send (10 minutes) instead of retrying every 60 s.
+/// Longest backoff after a failed idle `/compact` send, instead of retrying every 60 s.
 pub(crate) const IDLE_COMPACT_RETRY_DELAY_MS: u64 = 10 * 60_000;
+
+/// Backoff after a failed idle `/compact` send: at most half of the time left until the prompt
+/// cache expires, so that a late first attempt still gets a retry while the cache is warm.
+pub(crate) fn idle_compact_retry_delay(last_turn_ms: Option<u64>, now_ms: u64) -> u64 {
+    let idle_ms = last_turn_ms.map_or(0, |t| now_ms.saturating_sub(t));
+    let warm_left = ertangle_core::CACHE_COLD_TTL_MS.saturating_sub(idle_ms);
+    IDLE_COMPACT_RETRY_DELAY_MS.min(warm_left / 2)
+}
 
 /// Determines whether an idle session should receive a warm `/compact` before its
 /// prompt cache expires (pure function for easy testing).
@@ -197,9 +205,11 @@ impl Shared {
                 let mut inner = lock(&self.inner);
                 inner.auto_compacting.remove(&sid);
                 inner.idle_compacted.remove(&sid);
+                let last_turn_ms = inner.state.sessions.get(&sid).and_then(|s| s.last_turn_ms);
+                let delay = idle_compact_retry_delay(last_turn_ms, now_ms);
                 inner
                     .idle_compact_backoff_until
-                    .insert(sid, now_ms.saturating_add(IDLE_COMPACT_RETRY_DELAY_MS));
+                    .insert(sid, now_ms.saturating_add(delay));
             }
         }
     }

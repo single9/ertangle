@@ -16,7 +16,7 @@ fn fake_spec(resume: Option<&str>) -> SessionSpec {
         kind: AgentKind::ClaudeCode,
         cwd: std::env::temp_dir(),
         transport: Transport::Structured,
-        bin: None,
+        bin: Some(fake_bin()),
         args: vec![],
         model: None,
         effort: None,
@@ -32,6 +32,7 @@ fn fake_spec(resume: Option<&str>) -> SessionSpec {
         initial_prompt: Some("ping".into()),
         initial_attachments: vec![],
         resume: resume.map(str::to_string),
+        prior_usd: 0.0,
         cols: 80,
         rows: 24,
     }
@@ -39,7 +40,6 @@ fn fake_spec(resume: Option<&str>) -> SessionSpec {
 
 #[test]
 fn claude_roundtrip_output_cost_and_exit() {
-    std::env::set_var("ERTANGLE_CLAUDE_BIN", fake_bin());
     let (tx, rx) = mpsc::channel();
     let spec = fake_spec(None);
     let resume_spec = fake_spec(Some("native-42"));
@@ -96,7 +96,6 @@ fn claude_roundtrip_output_cost_and_exit() {
 
 #[test]
 fn claude_reports_commands_before_the_first_prompt() {
-    std::env::set_var("ERTANGLE_CLAUDE_BIN", fake_bin());
     let (tx, rx) = mpsc::channel();
     let mut spec = fake_spec(None);
     spec.initial_prompt = None;

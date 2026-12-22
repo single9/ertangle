@@ -4613,15 +4613,14 @@ fn idle_compact_sweep_runs_once_per_idle_backs_off_on_failure_and_resets_on_new_
         window: Some(1_000_000),
     });
 
-    let last_turn = lock(&shared.inner)
-        .state
-        .sessions
-        .get("ses_ic")
-        .and_then(|s| s.last_turn_ms)
-        .unwrap();
+    // Failing to send emits events at the real time, so the last turn must really be in the past.
+    let last_turn = ertangle_core::now_millis() - 46 * 60_000;
+    if let Some(s) = lock(&shared.inner).state.sessions.get_mut("ses_ic") {
+        s.last_turn_ms = Some(last_turn);
+    }
     let at_46m = last_turn + 46 * 60_000;
 
-    // 1. Failed send clears flags and backs off for 10 minutes.
+    // 1. Failed send clears flags and backs off for half of the 14 minutes the cache stays warm.
     ctl.fail_send
         .store(true, std::sync::atomic::Ordering::SeqCst);
     shared.idle_compact_sweep_at(at_46m);
@@ -4630,7 +4629,12 @@ fn idle_compact_sweep_runs_once_per_idle_backs_off_on_failure_and_resets_on_new_
         let inner = lock(&shared.inner);
         assert!(!inner.auto_compacting.contains("ses_ic"));
         assert!(!inner.idle_compacted.contains("ses_ic"));
-        assert!(inner.idle_compact_backoff_until.contains_key("ses_ic"));
+        assert_eq!(
+            inner.idle_compact_backoff_until.get("ses_ic"),
+            Some(&(at_46m + 7 * 60_000))
+        );
+        // The failed send is not a turn, so the session stays due.
+        assert_eq!(inner.state.sessions["ses_ic"].last_turn_ms, Some(last_turn));
     }
 
     // Retrying 1 minute later still backs off even when send would succeed.
@@ -4639,9 +4643,9 @@ fn idle_compact_sweep_runs_once_per_idle_backs_off_on_failure_and_resets_on_new_
     shared.idle_compact_sweep_at(at_46m + 60_000);
     assert!(ctl.inputs().is_empty());
 
-    // 2. After the 10-minute backoff expires (still before 60m TTL), sweep sends once.
-    let at_56m = at_46m + crate::compact::IDLE_COMPACT_RETRY_DELAY_MS;
-    shared.idle_compact_sweep_at(at_56m);
+    // 2. After the backoff expires (still before 60m TTL), sweep sends once.
+    let at_53m = at_46m + 7 * 60_000;
+    shared.idle_compact_sweep_at(at_53m);
     assert_eq!(ctl.inputs(), vec!["/compact".to_string()]);
 
     // Compact turn finishes (Busy -> Idle); same idle period must not re-compact.
@@ -4654,7 +4658,7 @@ fn idle_compact_sweep_runs_once_per_idle_backs_off_on_failure_and_resets_on_new_
         &sid,
         ertangle_adapter::AgentEvent::Status(SessionStatus::Idle),
     );
-    shared.idle_compact_sweep_at(at_56m + 60_000);
+    shared.idle_compact_sweep_at(at_53m + 60_000);
     assert_eq!(ctl.inputs().len(), 1);
 
     // 3. A new user turn clears idle_compacted (and backoff) so the next idle stretch is eligible.
@@ -4674,6 +4678,67 @@ fn idle_compact_sweep_runs_once_per_idle_backs_off_on_failure_and_resets_on_new_
         .unwrap();
     shared.idle_compact_sweep_at(new_turn_ms + 46 * 60_000);
     assert_eq!(ctl.inputs().len(), 2);
+}
+
+#[test]
+fn web_client_gets_the_cold_hint_threshold_of_each_project() {
+    let shared = test_shared();
+    let (custom, plain) = (temp_cwd(), temp_cwd());
+    std::fs::create_dir_all(custom.join(".ertangle")).unwrap();
+    std::fs::write(
+        custom.join(".ertangle/config.toml"),
+        "[auto_compact]\ncold_hint_min_tokens = 81234\n",
+    )
+    .unwrap();
+    for (id, dir) in [("ses_custom", &custom), ("ses_plain", &plain)] {
+        let ctl = MockCtl::default();
+        add_session(&shared, id, id, SessionStatus::Idle, ctl.as_ctl(), dir);
+    }
+    let root = lock(&shared.inner).state.sessions["ses_custom"]
+        .project_root()
+        .to_string();
+    let hints = |client: &str| {
+        let (tx, mut rx) = client_channel(None);
+        shared.handle(
+            &tx,
+            Request::Hello {
+                client: client.into(),
+                since: None,
+                token: None,
+                epoch: None,
+                caps: Vec::new(),
+            },
+        );
+        match rx.next() {
+            Some(Frame::Ready {
+                cold_hint_by_project,
+                ..
+            }) => cold_hint_by_project,
+            other => panic!("expected Ready, got {other:?}"),
+        }
+    };
+    assert_eq!(hints("web"), [(root, 81_234)].into());
+    assert!(hints("cli").is_empty());
+}
+
+#[test]
+fn idle_compact_retry_always_falls_before_the_cache_expires() {
+    use crate::compact::{idle_compact_retry_delay, IDLE_COMPACT_RETRY_DELAY_MS};
+    let min = 60_000;
+    assert_eq!(
+        idle_compact_retry_delay(Some(0), 5 * min),
+        IDLE_COMPACT_RETRY_DELAY_MS
+    );
+    for idle in 5..=crate::config::AUTO_COMPACT_MAX_IDLE_MINUTES {
+        let retry_at = idle * min + idle_compact_retry_delay(Some(0), idle * min);
+        // One 60 s sweep still fits between the retry time and the expiry.
+        assert!(
+            retry_at + min <= ertangle_core::CACHE_COLD_TTL_MS,
+            "idle_minutes = {idle}"
+        );
+    }
+    // Already expired: nothing left to wait for.
+    assert_eq!(idle_compact_retry_delay(Some(0), 61 * min), 0);
 }
 
 fn checkpoint_session(shared: &Arc<Shared>, ctl: &MockCtl, dir: &std::path::Path, cmds: &[&str]) {
@@ -16124,4 +16189,23 @@ fn task_assignment_warns_only_when_assignee_context_reaches_threshold() {
     let note = update_assignee("ses_large");
     assert!(note.contains("assignee context is 212k tokens"), "{note}");
     assert_eq!(w_large.inputs().len(), 2);
+
+    // Humans and self-assigned tasks get no note, however large the context is.
+    for creator in ["human", "ses_large"] {
+        let (tx, mut rx) = client_channel(None);
+        shared.handle(
+            &tx,
+            Request::TaskCreate {
+                title: format!("task by {creator}"),
+                detail: String::new(),
+                assignee: Some("ses_large".into()),
+                created_by: Some(creator.into()),
+                depends_on: vec![],
+                project_root: None,
+                contract: None,
+            },
+        );
+        let reply = format!("{:?}", rx.next().expect("TaskCreate reply"));
+        assert!(!reply.contains("assignee context"), "{creator}: {reply}");
+    }
 }
