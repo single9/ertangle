@@ -560,6 +560,44 @@ pub(crate) fn is_file_access_allowed(
     false
 }
 
+/// Finds a file an agent named by a path that does not exist as written: inside a worktree that
+/// has been removed, or shortened to its last components (`web.rs`, `src/web.rs`).
+/// A shortened path only matches when exactly one tracked file ends with it.
+fn find_moved_or_shortened(path: &Path, search_dirs: &[PathBuf]) -> Option<PathBuf> {
+    if path.is_absolute() {
+        let text = path.to_str()?;
+        let (repo, rest) = text.split_once("/.ertangle/wt/")?;
+        let (session, rel) = rest.split_once('/')?;
+        // A file missing from a live worktree was deleted there: do not show another version.
+        if Path::new(repo).join(".ertangle/wt").join(session).exists() {
+            return None;
+        }
+        let candidate = Path::new(repo).join(rel);
+        return candidate.is_file().then_some(candidate);
+    }
+    path.file_name()?;
+    search_dirs.iter().find_map(|dir| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["ls-files", "-z"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())?;
+        let listed = String::from_utf8_lossy(&out.stdout);
+        let mut hits = listed
+            .split('\0')
+            .map(Path::new)
+            .filter(|p| p.ends_with(path));
+        let only = hits.next()?;
+        if hits.next().is_some() {
+            return None;
+        }
+        let candidate = dir.join(only);
+        candidate.is_file().then_some(candidate)
+    })
+}
+
 fn serve_file<W: Write>(
     shared: &Shared,
     stream: &mut W,
@@ -644,6 +682,7 @@ pub(crate) fn serve_file_with_home<W: Write>(
 
     let mut resolved_path = PathBuf::from(&raw_path);
     let mut allowed_roots = Vec::new();
+    let mut search_dirs = Vec::new();
     if let Ok(inner) = shared.inner.lock() {
         if let Ok(c) = inner.default_cwd.canonicalize() {
             allowed_roots.push(c);
@@ -660,6 +699,14 @@ pub(crate) fn serve_file_with_home<W: Write>(
                 }
             }
         }
+        if let Some(s) = session_id
+            .as_deref()
+            .and_then(|sid| inner.state.sessions.get(sid))
+        {
+            search_dirs.extend((!s.cwd.is_empty()).then(|| PathBuf::from(&s.cwd)));
+            search_dirs.extend(s.repo_root.as_ref().map(PathBuf::from));
+        }
+        search_dirs.push(inner.default_cwd.clone());
         if resolved_path.is_relative() {
             let mut found = false;
             if let Some(sid) = session_id.as_deref() {
@@ -688,6 +735,13 @@ pub(crate) fn serve_file_with_home<W: Write>(
                     resolved_path = candidate;
                 }
             }
+        }
+    }
+
+    // Runs git, so only after the lock is released.
+    if !resolved_path.is_file() {
+        if let Some(found) = find_moved_or_shortened(Path::new(&raw_path), &search_dirs) {
+            resolved_path = found;
         }
     }
 
@@ -1765,6 +1819,94 @@ assert.strictEqual(agentPaletteItems("")[0].desc, "沒有選取的 session");
             .unwrap();
         let render_end = INDEX_HTML.find("function toolCallParts(").unwrap();
         assert!(!INDEX_HTML[render_start..render_end].contains("💭"));
+    }
+
+    /// Paths written as links, inline code or plain text open the file, at the right line.
+    #[test]
+    fn file_references_in_messages_are_clickable() {
+        let start = INDEX_HTML
+            .find("    function replaceRawMdMedia(")
+            .expect("start");
+        let end = INDEX_HTML
+            .find("    function handleMdImgError(")
+            .expect("end");
+        let script = format!(
+            r##"const assert = require("assert");
+const escapeHtml = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const makeMdPlaceholder = () => "\u0000MD_";
+const expandAttrCode = t => t;
+const activeSession = "s", token = "";
+{}
+const path = md => (renderMarkdownInline(md).match(/data-raw-path="([^"]*)"/) || [])[1];
+assert.strictEqual(path("[web.rs:42](crates/a/web.rs#L42-L50)"), "crates/a/web.rs#L42-L50");
+assert.strictEqual(path("[x](<docs/my file.md>)"), "docs/my file.md");
+assert.strictEqual(path("[x](file:///tmp/a%20b.md)"), "/tmp/a b.md");
+assert.strictEqual(path("see `src/web.rs:42` here"), "src/web.rs:42");
+assert.strictEqual(path("see `mouse.rs`"), "mouse.rs");
+assert.strictEqual(path("see src/__init__.py:7, then"), "src/__init__.py:7");
+assert.strictEqual(path("(crates/a/web.rs)"), "crates/a/web.rs");
+for (const no of ["`a.b()`", "`on/off`", "`foo.bar`", "and/or", "`cargo test -p a/b.rs`", "https://x.dev/a/b.md", "`https://x.dev/a.md`"])
+  assert.strictEqual(path(no), undefined, no);
+assert.ok(renderMarkdownInline("見【https://x.dev/a】。").includes('href="https://x.dev/a"'));
+assert.deepStrictEqual(splitFileRef("a.rs:10-20"), {{ path: "a.rs", start: 10, end: 20 }});
+assert.deepStrictEqual(splitFileRef("a.rs:42:5"), {{ path: "a.rs", start: 42, end: 42 }});
+assert.deepStrictEqual(splitFileRef("a.rs#L3"), {{ path: "a.rs", start: 3, end: 3 }});
+"##,
+            &INDEX_HTML[start..end]
+        );
+        let Ok(mut child) = std::process::Command::new("node")
+            .arg("-")
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+        else {
+            eprintln!("node not found; skipping the file reference run");
+            return;
+        };
+        {
+            use std::io::Write;
+            let mut stdin = child.stdin.take().expect("stdin");
+            stdin.write_all(script.as_bytes()).expect("write script");
+        }
+        let out = child.wait_with_output().expect("node output");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    fn shortened_and_removed_worktree_paths_are_found() {
+        let repo = ertangle_test_support::temp_dir("ertangle_find_file");
+        for f in ["a/src/web.rs", "b/src/lib.rs", "c/src/lib.rs"] {
+            let p = repo.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        }
+        for args in [vec!["init", "-q"], vec!["add", "."]] {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok);
+        }
+        let dirs = vec![repo.to_path_buf()];
+        let find = |p: &str| find_moved_or_shortened(Path::new(p), &dirs);
+        assert_eq!(find("web.rs"), Some(repo.join("a/src/web.rs")));
+        assert_eq!(find("b/src/lib.rs"), Some(repo.join("b/src/lib.rs")));
+        assert_eq!(find("src/lib.rs"), None, "two files match");
+        assert_eq!(find("eb.rs"), None, "only whole components match");
+        let gone = repo.join(".ertangle/wt/ses_x/a/src/web.rs");
+        assert_eq!(
+            find(gone.to_str().unwrap()),
+            Some(repo.join("a/src/web.rs"))
+        );
+        std::fs::create_dir_all(repo.join(".ertangle/wt/ses_x")).unwrap();
+        assert_eq!(find(gone.to_str().unwrap()), None, "the worktree is live");
     }
 
     /// T83: Web UI Markdown image preview syntax and allowed roots for agent artifact dirs.
