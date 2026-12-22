@@ -56,7 +56,7 @@ pub(crate) fn draw_flow_titled(
     f.render_widget(
         Paragraph::new(Line::styled(
             truncate(&summary_text(model), w),
-            Style::default().fg(theme.accent),
+            Style::default().fg(theme.label),
         )),
         summary,
     );
@@ -190,6 +190,11 @@ pub(super) fn badges(node: &FlowNode, narrow: bool) -> String {
     parts.join(" ")
 }
 
+/// Whether a node has anything to report besides its status.
+pub(super) fn has_badges(node: &FlowNode) -> bool {
+    !badge_parts(node, false).is_empty()
+}
+
 /// Badge text for a graph box: the glyph already shows status, so the name is
 /// only used when there is nothing else to show.
 pub(super) fn box_badges(node: &FlowNode) -> String {
@@ -270,7 +275,7 @@ fn node_line(
     }
     let base = status_style(node.status, theme);
     let style = if selected {
-        base.add_modifier(Modifier::REVERSED)
+        base.patch(theme.selection())
     } else {
         base
     };

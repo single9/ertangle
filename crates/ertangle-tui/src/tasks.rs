@@ -14,6 +14,12 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{short, App, CenterView};
 
+/// Columns of a task row besides its title and assignee: mark, id, gap, age and room for one
+/// dependency.
+const TASK_FIXED_W: usize = 23;
+/// The assignee column is as wide as its longest name, up to this.
+const TASK_ASSIGNEE_MAX_W: usize = 14;
+
 /// Display order of groups: in-progress first, completed last.
 const GROUPS: [TaskStatus; 5] = [
     TaskStatus::Doing,
@@ -319,7 +325,17 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let list_area = parts.first().copied().unwrap_or(area);
 
     let inner_w = list_area.width.saturating_sub(2) as usize;
-    let title_w = inner_w.saturating_sub(46).clamp(12, 60);
+    let assignee_w = ids
+        .iter()
+        .filter_map(|id| app.state.tasks.get(id)?.assignee.as_deref())
+        .map(|a| session_label(app, a).width())
+        .max()
+        .unwrap_or(1)
+        .clamp(1, TASK_ASSIGNEE_MAX_W);
+    let title_w = inner_w
+        .saturating_sub(TASK_FIXED_W)
+        .saturating_sub(assignee_w)
+        .clamp(12, 60);
     let now = ertangle_core::now_millis();
     // Task index corresponding to each row (None for group headers), used for scrolling and mouse clicks.
     let mut rows: Vec<Option<usize>> = Vec::new();
@@ -336,7 +352,7 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 .filter(|x| app.state.tasks.get(*x).map(|task| task.status) == Some(t.status))
                 .count();
             lines.push(Line::styled(
-                format!("── {} ({n}) ──", t.status.id()),
+                format!("● {} ({n})", t.status.id()),
                 Style::default()
                     .fg(status_color(t.status, &app.theme))
                     .add_modifier(Modifier::BOLD),
@@ -345,17 +361,16 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
         }
         let selected = i == app.task_cursor;
         let base = if selected {
-            Style::default().add_modifier(Modifier::REVERSED)
+            app.theme.selection()
         } else {
             Style::default()
         };
         let mut spans = vec![
-            Span::styled(if selected { "▶ " } else { "  " }, base),
-            Span::styled(format!("{:<6} ", short(&t.id)), base.fg(app.theme.muted)),
             Span::styled(
-                format!("{:<8}", t.status.id()),
-                base.fg(status_color(t.status, &app.theme)),
+                if selected { "▌ " } else { "  " },
+                base.fg(app.theme.accent),
             ),
+            Span::styled(format!("{:<6} ", short(&t.id)), base.fg(app.theme.muted)),
             Span::styled(fit(&t.title, title_w), base),
             Span::styled(
                 format!(
@@ -364,14 +379,14 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
                         &t.assignee
                             .as_deref()
                             .map_or_else(|| "-".to_string(), |a| session_label(app, a)),
-                        14
+                        assignee_w
                     )
                 ),
-                Style::default().fg(app.theme.accent_secondary),
+                base.fg(app.theme.accent_secondary),
             ),
             Span::styled(
                 format!("{:>4}", fmt_age(now, t.updated_ms)),
-                Style::default().fg(app.theme.muted),
+                base.fg(app.theme.muted),
             ),
         ];
         spans.extend(dep_spans(app, t));
@@ -387,7 +402,14 @@ pub(crate) fn draw_tasks(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 Style::default().fg(app.theme.warn),
             ));
         }
-        lines.push(Line::from(spans));
+        let mut line = Line::from(spans);
+        if selected {
+            // Tint the whole row, not only its text.
+            let pad = inner_w.saturating_add(1).saturating_sub(line.width());
+            line.push_span(Span::raw(" ".repeat(pad)));
+            line = line.patch_style(app.theme.selection());
+        }
+        lines.push(line);
         rows.push(Some(i));
     }
 

@@ -7,7 +7,7 @@ use ertangle_protocol::Request;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use std::collections::HashSet;
 use tr::tr;
 use unicode_width::UnicodeWidthStr;
@@ -224,7 +224,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
             let sel = idx == modal.cursor;
             let etime = format_elapsed(proc.elapsed_secs);
             let base_style = if sel {
-                Style::default().add_modifier(Modifier::REVERSED)
+                app.theme.selection()
             } else {
                 Style::default()
             };
@@ -253,6 +253,7 @@ pub(crate) fn draw(f: &mut ratatui::Frame, app: &App) {
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(app.theme.border_focused))
                 .title(tr!(" 處理程序與 Subagent 監控 ({label}) ", label = s.label)),
         ),

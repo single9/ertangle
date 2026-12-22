@@ -6688,6 +6688,10 @@ msgstr ""
 msgid "尚無 session：按 n 建立，或直接輸入 prompt"
 msgstr ""
 
+#: crates/ertangle-tui/src/project.rs
+msgid "(尚無輸出)"
+msgstr ""
+
 #: crates/ertangle-tui/src/ps.rs
 msgid "已強制終止處理程序 PID {pid} (SIGKILL)"
 msgstr ""

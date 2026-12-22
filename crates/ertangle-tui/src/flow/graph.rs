@@ -192,7 +192,7 @@ pub(crate) fn draw_flow_graph_titled(
     f.render_widget(
         Paragraph::new(Line::styled(
             truncate(&summary_text(model), inner.width as usize),
-            Style::default().fg(theme.accent),
+            Style::default().fg(theme.label),
         )),
         Rect::new(inner.x, inner.y, inner.width, 1),
     );
@@ -565,6 +565,16 @@ fn border_style(status: SessionStatus, now_ms: u64, theme: &crate::theme::Theme)
     }
 }
 
+/// Badges stand out; a bare status name repeats the glyph, so it stays quiet.
+fn badge_style(node: &FlowNode, theme: &crate::theme::Theme) -> Style {
+    let color = if super::draw::has_badges(node) {
+        theme.warn
+    } else {
+        theme.muted
+    };
+    Style::default().fg(color)
+}
+
 fn draw_box(
     f: &mut TuiFrame,
     r: Rect,
@@ -596,7 +606,7 @@ fn draw_box(
     f.render_widget(
         Paragraph::new(vec![
             Line::styled(label, label_style),
-            Line::styled(badge, Style::default().fg(theme.warn)),
+            Line::styled(badge, badge_style(node, theme)),
         ])
         .block(block),
         r,

@@ -7,7 +7,7 @@
 //! Resolution is resilient by design: an unknown preset, an unreadable file, or an
 //! unparseable color silently falls back to the default (`amber`) instead of panicking.
 
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier, Style};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -132,6 +132,18 @@ impl Theme {
             Color::Black | Color::Blue | Color::DarkGray => Color::White,
             Color::Reset => self.text,
             _ => Color::Black,
+        }
+    }
+
+    /// Style of the selected row in a list: a surface tint that keeps each column's own colour.
+    ///
+    /// Reverse video would turn every coloured column into a block of its own colour, so it is
+    /// only the fallback for themes whose surface may equal the terminal background (`ansi`).
+    pub fn selection(&self) -> Style {
+        let style = Style::default().add_modifier(Modifier::BOLD);
+        match self.surface {
+            Color::Reset | Color::Black => style.add_modifier(Modifier::REVERSED),
+            surface => style.bg(surface),
         }
     }
 
@@ -713,6 +725,23 @@ mod tests {
             if theme.bg != Color::Reset {
                 assert_eq!(theme.bg, Color::Rgb(250, 250, 250));
             }
+        }
+    }
+
+    #[test]
+    fn selection_tints_and_falls_back_to_reverse_video() {
+        let amber = Theme::builtin("amber").unwrap().selection();
+        assert_eq!(amber.bg, Some(Color::Rgb(39, 39, 42)));
+        assert!(!amber.add_modifier.contains(Modifier::REVERSED));
+
+        // A black or unset surface could be invisible on the terminal background.
+        for surface in [Color::Black, Color::Reset] {
+            let theme = Theme {
+                surface,
+                ..Theme::default()
+            };
+            assert_eq!(theme.selection().bg, None);
+            assert!(theme.selection().add_modifier.contains(Modifier::REVERSED));
         }
     }
 

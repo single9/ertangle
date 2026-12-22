@@ -361,46 +361,103 @@ fn has_pending_question(app: &App, id: &SessionId) -> bool {
         .any(|q| &q.session == id)
 }
 
-/// Formats a compact monitoring title for a Grid pane.
+/// Texts of a Grid pane's title row, most important first.
+struct GridTitle {
+    /// Slot number, status glyph, label and waiting mark.
+    name: String,
+    /// What the session is doing: running tool, current task or status note.
+    activity: String,
+    /// Context usage and page number, right-aligned so a long activity cannot push them out.
+    right: String,
+}
+
+/// Collects the compact monitoring title of a Grid pane.
 fn grid_cell_title(
     app: &App,
     s: &Session,
     slot: usize,
     page_info: Option<(usize, usize)>,
-) -> String {
-    let mut title = format!(" [{}] {} {}", slot + 1, s.glyph(), s.label);
+) -> GridTitle {
+    let mut name = format!("[{}] {} {}", slot + 1, s.glyph(), s.label);
     if has_pending_question(app, &s.id) {
-        title.push_str(" [?]");
+        name.push_str(" [?]");
     } else if s.status == SessionStatus::WaitingApproval {
-        title.push_str(" [!]");
+        name.push_str(" [!]");
     }
-    if let Some(t) = s.active_tools.last() {
-        title.push_str(&format!(
-            " · {}:{}",
-            if t.is_subagent { "sub" } else { "run" },
-            truncate(&t.name, 14)
-        ));
-    } else if let Some(task) = app
-        .state
-        .tasks
-        .values()
-        .find(|t| t.assignee.as_deref() == Some(s.id.as_str()) && t.status == TaskStatus::Doing)
-    {
-        title.push_str(&format!(" · {}", truncate(&task.title, 18)));
+    let doing = || {
+        app.state
+            .tasks
+            .values()
+            .find(|t| t.assignee.as_deref() == Some(s.id.as_str()) && t.status == TaskStatus::Doing)
+    };
+    let activity = if let Some(t) = s.active_tools.last() {
+        let kind = if t.is_subagent { "sub" } else { "run" };
+        format!(" · {kind}:{}", t.name)
+    } else if let Some(task) = doing() {
+        format!(" · {}", task.title)
     } else if let Some(note) = s.status_note.as_deref().filter(|n| !n.is_empty()) {
-        title.push_str(&format!(" · {}", truncate(note, 18)));
+        format!(" · {note}")
+    } else {
+        String::new()
+    };
+    let percent = s.context.as_ref().and_then(|ctx| {
+        let window = ctx.window.filter(|&w| w > 0)?;
+        let pct = (ctx.used.saturating_mul(100) / window).min(100);
+        Some(format!("{pct}%"))
+    });
+    let page = page_info.map(|(cur, total)| format!("{cur}/{total}"));
+    let right: Vec<String> = percent.into_iter().chain(page).collect();
+    GridTitle {
+        name,
+        activity: activity.replace('\n', " "),
+        right: right.join(" · "),
     }
-    if let Some(ctx) = &s.context {
-        if let Some(window) = ctx.window.filter(|&w| w > 0) {
-            let pct = (ctx.used.saturating_mul(100) / window).min(100);
-            title.push_str(&format!(" · {pct}%"));
-        }
+}
+
+/// Title row of a Grid pane, exactly `width` columns: a tinted bar with an accent mark when
+/// selected, otherwise the title followed by a rule that divides it from the pane above.
+fn grid_title_line(
+    title: &GridTitle,
+    name_style: Style,
+    selected: bool,
+    width: usize,
+    theme: &crate::theme::Theme,
+) -> Line<'static> {
+    let right_w = match title.right.width() {
+        0 => 0,
+        w => w.saturating_add(2),
+    };
+    // Mark (1) before the name, one column between the title and the fill.
+    let room = width.saturating_sub(right_w).saturating_sub(2);
+    let name = truncate_width(&title.name, room);
+    let activity_room = room.saturating_sub(name.width());
+    // Too little room to say anything useful: leave the activity out.
+    let activity = if activity_room >= 8 {
+        truncate_width(&title.activity, activity_room)
+    } else {
+        String::new()
+    };
+    let fill = room
+        .saturating_sub(name.width())
+        .saturating_sub(activity.width());
+    let (mark, rule) = if selected { ("▌", " ") } else { (" ", "─") };
+    let muted = Style::default().fg(theme.muted);
+    let mut spans = vec![
+        Span::styled(mark, Style::default().fg(theme.accent)),
+        Span::styled(name, name_style),
+        Span::styled(activity, muted),
+        Span::raw(" "),
+        Span::styled(rule.repeat(fill), Style::default().fg(theme.border)),
+    ];
+    if right_w > 0 {
+        spans.push(Span::styled(format!(" {} ", title.right), muted));
     }
-    if let Some((cur, total)) = page_info {
-        title.push_str(&format!(" · {cur}/{total}"));
+    let line = Line::from(spans);
+    if selected {
+        line.patch_style(theme.selection())
+    } else {
+        line
     }
-    title.push(' ');
-    title
 }
 
 /// Selects the `slot`-th (0-based) visible pane on the current Grid page.
@@ -470,16 +527,28 @@ pub(crate) fn draw_grid(f: &mut TuiFrame, area: Rect, app: &mut App) {
         let separator = rect.right() < area.right();
         let block = crate::draw::panel_block(&app.theme, separator);
         let inner = block.inner(*rect);
+        // The title takes the first row.
+        let body = Rect {
+            y: inner.y.saturating_add(1),
+            height: inner.height.saturating_sub(1),
+            ..inner
+        };
         let hit = Rect {
             width: rect.width.saturating_sub(u16::from(separator)),
             ..*rect
         };
         app.grid_areas.push((hit, id.clone()));
         let selected = start + k == sel;
-        let inner_w = usize::from(inner.width).max(8);
+        let inner_w = usize::from(body.width).max(8);
         let mut all = grid_cell_lines(app, &id, inner_w);
         all.extend(crate::draw::queued_prompt_lines(app, &id, inner_w));
-        let h = usize::from(inner.height);
+        if all.is_empty() {
+            all.push(Line::styled(
+                tr!("(尚無輸出)"),
+                Style::default().fg(app.theme.muted),
+            ));
+        }
+        let h = usize::from(body.height);
         let tail_slice = all.get(all.len().saturating_sub(h)..).unwrap_or(&[]);
         let tail: Vec<Line<'static>> = tail_slice.to_vec();
         let page_info = (k == 0 && pages > 1).then_some((start / GRID_PAGE + 1, pages));
@@ -495,8 +564,15 @@ pub(crate) fn draw_grid(f: &mut TuiFrame, area: Rect, app: &mut App) {
         } else {
             Style::default().fg(session_color(&s, &app.theme))
         };
-        let block = block.title(Line::styled(title, title_style));
-        f.render_widget(Paragraph::new(tail).block(block), *rect);
+        f.render_widget(block, *rect);
+        let title_area = Rect {
+            height: hit.height.min(1),
+            ..hit
+        };
+        let width = usize::from(title_area.width);
+        let line = grid_title_line(&title, title_style, selected, width, &app.theme);
+        f.render_widget(Paragraph::new(line), title_area);
+        f.render_widget(Paragraph::new(tail), body);
     }
 }
 

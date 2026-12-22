@@ -291,6 +291,7 @@ pub(crate) fn draw_menu(f: &mut TuiFrame, input_area: Rect, app: &App) {
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(app.theme.border_focused))
                 .title(format!(" {title} ")),
         ),
@@ -346,6 +347,7 @@ pub(crate) fn draw_command_hints(f: &mut TuiFrame, input_area: Rect, app: &App) 
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(app.theme.border_focused))
                 .title(title),
         ),
@@ -424,6 +426,7 @@ pub(crate) fn draw_file_suggestions(f: &mut TuiFrame, input_area: Rect, app: &Ap
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(app.theme.border_focused))
                 .title(title),
         ),
@@ -870,7 +873,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
                 val_budget.saturating_sub(UnicodeWidthStr::width(badge.as_str())),
             );
             let base = if sel {
-                Style::default().add_modifier(Modifier::REVERSED)
+                theme.selection()
             } else {
                 Style::default()
             };
@@ -1074,7 +1077,7 @@ fn draw_settings_sub(
         let is_current = saved_theme.map_or(*label == cur, |saved| value == saved);
         let mark = if is_current { "●" } else { " " };
         let style = if i == sub.cursor {
-            Style::default().add_modifier(Modifier::REVERSED)
+            theme.selection().fg(theme.text)
         } else {
             Style::default().fg(theme.body)
         };
@@ -1190,6 +1193,7 @@ pub(crate) fn draw_qr_modal(f: &mut TuiFrame, app: &App) {
     clear_overlay(f, area, &app.theme);
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(app.theme.border_focused))
         .title(Span::styled(
             format!(" {} ", modal.title),
@@ -1406,6 +1410,7 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
     };
     let mut block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(app.theme.border_focused))
         .title(title);
     if let Some(hint) = p.hint() {
@@ -1754,6 +1759,7 @@ fn draw_question_picker(f: &mut TuiFrame, input_area: Rect, app: &App) {
     let area = Rect::new(input_area.x, input_area.y.saturating_sub(h), w, h);
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(app.theme.border_focused))
         .title(format!(" {} ", p.title));
     let inner = block.inner(area);
@@ -2510,8 +2516,8 @@ fn header_hit_rect(area: Rect, start: usize, w: usize) -> Option<Rect> {
     (w > 0 && area.height > 0).then(|| Rect::new(area.x.saturating_add(start), area.y, w, 1))
 }
 
-/// Second header row: the view tabs, drawn like the strip (current view filled with the accent),
-/// then the extras. The tabs shorten to their first letters before the extras are cut off.
+/// Second header row: the view tabs (current view underlined in the accent colour, so it does
+/// not compete with the filled project chip above), then the extras. The tabs shorten to their first letters before the extras are cut off.
 fn draw_view_row(f: &mut TuiFrame, area: Rect, app: &mut App) {
     if area.height == 0 {
         return;
@@ -2531,9 +2537,8 @@ fn draw_view_row(f: &mut TuiFrame, area: Rect, app: &mut App) {
     for (view, label) in views {
         let style = if view == app.view {
             Style::default()
-                .fg(app.theme.badge_fg(app.theme.accent))
-                .bg(app.theme.accent)
-                .add_modifier(Modifier::BOLD)
+                .fg(app.theme.accent)
+                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
         } else {
             Style::default().fg(app.theme.muted)
         };
@@ -2782,9 +2787,32 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
 
     let list = List::new(items)
         .block(sessions_block(app, ended))
-        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+        .highlight_style(theme.selection());
     f.render_stateful_widget(list, area, &mut list_state);
+    draw_selection_bar(f, area, &list_state, &theme);
     app.sessions_offset = list_state.offset();
+}
+
+/// Accent bar in the padding column of the selected Sessions row.
+fn draw_selection_bar(
+    f: &mut TuiFrame,
+    area: Rect,
+    list_state: &ListState,
+    theme: &crate::theme::Theme,
+) {
+    let list = sessions_list_area(area);
+    let Some(y) = list_state
+        .selected()
+        .and_then(|row| row.checked_sub(list_state.offset()))
+        .and_then(|row| u16::try_from(row).ok())
+        .filter(|row| *row < list.height)
+        .map(|row| list.y.saturating_add(row))
+    else {
+        return;
+    };
+    if let Some(cell) = f.buffer_mut().cell_mut((list.x, y)) {
+        cell.set_symbol("▌").set_fg(theme.accent);
+    }
 }
 
 /// Title style of a main panel: the focused panel's title is in the accent colour and bold.
@@ -2949,8 +2977,9 @@ fn draw_grouped_sessions(
     list_state.select(current.and_then(|cur| rows.iter().position(|r| *r == cur)));
     let list = List::new(items)
         .block(sessions_block(app, ended))
-        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+        .highlight_style(theme.selection());
     f.render_stateful_widget(list, area, &mut list_state);
+    draw_selection_bar(f, area, &list_state, &theme);
     app.sessions_offset = list_state.offset();
 }
 
@@ -3754,12 +3783,10 @@ pub(crate) fn transcript_title_at(
 }
 
 pub(crate) fn diff_line_style(l: &str, theme: &crate::theme::Theme) -> Style {
-    if l.starts_with("▸ ")
-        || l.starts_with("+++")
-        || l.starts_with("---")
-        || l.starts_with("diff ")
-        || l.starts_with("index ")
-    {
+    if l.starts_with("+++") || l.starts_with("---") || l.starts_with("index ") {
+        // Repeats what the `diff` line above already says.
+        Style::default().fg(theme.muted)
+    } else if l.starts_with("▸ ") || l.starts_with("diff ") {
         Style::default()
             .fg(theme.diff_hunk)
             .add_modifier(Modifier::BOLD)
@@ -3818,9 +3845,9 @@ pub(crate) fn draw_diff(f: &mut TuiFrame, area: Rect, app: &App) {
                     .map(|n| format!("{n:>4}"))
                     .unwrap_or_else(|| "    ".into());
                 let spans = vec![
-                    Span::styled(format!("{g_old} "), Style::default().fg(theme.diff_del)),
-                    Span::styled(format!("{g_new} "), Style::default().fg(theme.diff_add)),
-                    Span::styled("│ ", Style::default().fg(theme.muted)),
+                    Span::styled(format!("{g_old} "), Style::default().fg(theme.muted)),
+                    Span::styled(format!("{g_new} "), Style::default().fg(theme.muted)),
+                    Span::styled("│ ", Style::default().fg(theme.border)),
                     Span::styled(
                         crate::sanitize_display_text(l).into_owned(),
                         match crate::search::mark(app, i) {
@@ -4411,10 +4438,10 @@ pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
                     .unwrap_or(&app.status)
             ),
             Style::default()
-                .fg(theme.badge_fg(theme.muted))
-                .bg(theme.muted),
+                .fg(theme.badge_fg(theme.surface))
+                .bg(theme.surface),
         ),
-        Span::raw(hints),
+        Span::styled(hints, Style::default().fg(theme.label)),
     ]);
     f.render_widget(Paragraph::new(text), area);
 }

@@ -3504,7 +3504,7 @@ fn slash_lists_only_the_agents_commands() {
     assert!(text.contains(" / co"), "slash prompt: {text}");
     let squashed = text.replace(' ', "");
     assert!(
-        squashed.contains(&format!("┌{kind}指令(Tab自動完成)┐")),
+        squashed.contains(&format!("╭{kind}指令(Tab自動完成)╮")),
         "{text}"
     );
     assert!(!squashed.contains("ertangle命令"), "{text}");
@@ -8008,9 +8008,11 @@ fn header_shows_flow_tab_and_highlights_when_active() {
         .iter()
         .find(|(_, v)| *v == CenterView::Transcript)
         .unwrap();
-    let bg = |r: &Rect| term.backend().buffer()[(r.x + 1, r.y)].bg;
-    assert_eq!(bg(flow), app.theme.accent, "the current view is a pill");
-    assert_ne!(bg(overview), app.theme.accent);
+    let cell = |r: &Rect| term.backend().buffer()[(r.x + 1, r.y)].clone();
+    assert_eq!(cell(flow).fg, app.theme.accent);
+    assert!(cell(flow).modifier.contains(Modifier::UNDERLINED));
+    assert_ne!(cell(overview).fg, app.theme.accent);
+    assert!(!cell(overview).modifier.contains(Modifier::UNDERLINED));
 }
 
 /// Text of the two header rows.
@@ -14156,6 +14158,34 @@ fn borderless_grid_cells_divide_with_lines_and_show_state_on_the_title() {
 }
 
 #[test]
+fn grid_cells_mark_the_selection_and_show_the_last_line() {
+    let mut app = borderless_app();
+    app.view = CenterView::Grid;
+    app.selected = 0;
+    let id = app.selected_id().unwrap();
+    let body = (0..80).map(|i| format!("line-{i}\n")).collect::<Vec<_>>();
+    app.state.transcripts.insert(id, VecDeque::from(body));
+    let (term, text) = render_size(&mut app, 120, 30);
+    let buf = term.backend().buffer();
+    assert!(
+        text.contains("line-79"),
+        "the newest line is visible: {text}"
+    );
+    assert!(squash(&text).contains("(尚無輸出)"), "{text}");
+
+    let (first, _) = app.grid_areas[0].clone();
+    assert_eq!(buf[(first.x, first.y)].symbol(), "▌");
+    for x in first.x..first.right() {
+        assert_eq!(buf[(x, first.y)].bg, app.theme.surface, "column {x}");
+    }
+    // The others end in a rule, which divides the lower row from the upper one.
+    for (r, _) in app.grid_areas.iter().skip(1) {
+        assert_eq!(buf[(r.right() - 1, r.y)].symbol(), "─");
+        assert_ne!(buf[(r.x, r.y)].bg, app.theme.surface);
+    }
+}
+
+#[test]
 fn borderless_center_views_keep_a_title_row_and_no_box() {
     use ertangle_core::TaskStatus::*;
     let mut app = borderless_app();
@@ -14371,6 +14401,27 @@ fn header_summary_counts_only_the_project_in_scope() {
     let row = row_text(&term, 0);
     assert!(row.contains("1/1 live"), "{row}");
     assert!(row.contains("$0.25"), "{row}");
+}
+
+#[test]
+fn selected_rows_are_tinted_and_marked_with_an_accent_bar() {
+    let mut app = crate::screenshots::demo_app();
+    app.view = CenterView::Tasks;
+    let (term, _) = render_size(&mut app, 140, 38);
+    let buf = term.backend().buffer();
+    for area in [app.sessions_area, app.tasks_area] {
+        let bars: Vec<(u16, u16)> = (area.y..area.bottom())
+            .flat_map(|y| (area.x..area.x + 2).map(move |x| (x, y)))
+            .filter(|&pos| buf[pos].symbol() == "▌")
+            .collect();
+        assert_eq!(bars.len(), 1, "one selected row in {area:?}");
+        let (x, y) = bars[0];
+        assert_eq!(buf[(x, y)].fg, app.theme.accent);
+        for x in x + 1..area.right() - 1 {
+            assert_eq!(buf[(x, y)].bg, app.theme.surface, "column {x}");
+            assert!(!buf[(x, y)].modifier.contains(Modifier::REVERSED));
+        }
+    }
 }
 
 #[test]

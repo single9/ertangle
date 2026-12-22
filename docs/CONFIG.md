@@ -149,7 +149,7 @@ Available semantic tokens:
 | Token | Purpose |
 | --- | --- |
 | `bg` | Base screen background (`"reset"` inherits terminal transparency; `light` sets an explicit background) |
-| `surface` | Elevated surface tint, non-current search match background, and contrasting foreground on filled badges |
+| `surface` | Elevated surface tint, selected row background (reverse video when it is black or `reset`), status badge, non-current search match background, and contrasting foreground on filled badges |
 | `border` | Unfocused pane and modal borders |
 | `border_focused` | Focused pane border |
 | `rule` | Horizontal section dividers (`─`) |
