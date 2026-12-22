@@ -3949,6 +3949,16 @@
       return `<code class="inline-code file-ref" data-raw-path="${safe}" onclick="openFileRef(event, this)">${safe}</code>`;
     }
 
+    // 獨立網址換成佔位符，之後的路徑與強調語法才不會改到 `href`。輸入已跳脫 HTML。
+    function autolinkUrls(safe, pushMedia) {
+      return safe.replace(/(^|[^"=])(https?:\/\/(?:\([^(\s<\u0000)，。、；：！？「」『』【】《》（）“”‘’]*\)|[^\s<\u0000)，。、；：！？「」『』【】《》（）“”‘’])+)/g, (_, before, found) => {
+        // 網址內成對的半形括號屬於網址，落單的 `)` 是外層標點
+        // 結尾的 `**`、`~~` 是包住網址的強調語法
+        const url = found.replace(/(?:\*\*|~~)+$/, "");
+        return before + pushMedia(`<a href="${url}" target="_blank" rel="noopener" class="chat-web-link">${url} ↗</a>`) + found.slice(url.length);
+      });
+    }
+
     // 內文中沒有標記的路徑 (需含 `/` 與已知副檔名)；輸入已跳脫 HTML，路徑字元不含跳脫符號。
     // 檔名可含中日韓等文字 (\p{L}\p{M}\p{N})，全形標點不算，避免吃掉前後文。
     function linkBareFileRefs(safe, pushMedia) {
@@ -4093,7 +4103,7 @@
       src = extractInlineCode(src, inlineCodes, P);
       src = replaceRawMdMedia(src, pushMedia, inlineCodes, P);
       let safe = escapeHtml(src);
-      safe = safe.replace(/(^|[^"=])(https?:\/\/[^\s<)，。、；：！？「」『』【】《》（）“”‘’]+)/g, '$1<a href="$2" target="_blank" rel="noopener" class="chat-web-link">$2 ↗</a>');
+      safe = autolinkUrls(safe, pushMedia);
       safe = linkBareFileRefs(safe, pushMedia);
       safe = formatMdEmphasis(safe);
       mediaPlaceholders.forEach((html, i) => {
@@ -4182,7 +4192,7 @@
       let safe = escapeHtml(src);
 
       // 5. 自動識別獨立網址
-      safe = safe.replace(/(^|[^"=])(https?:\/\/[^\s<)，。、；：！？「」『』【】《》（）“”‘’]+)/g, '$1<a href="$2" target="_blank" rel="noopener" class="chat-web-link">$2 ↗</a>');
+      safe = autolinkUrls(safe, pushMedia);
       safe = linkBareFileRefs(safe, pushMedia);
 
       // 6. 標題與分隔線 (支援 h1..h6)

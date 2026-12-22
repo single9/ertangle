@@ -2341,6 +2341,18 @@ assert.strictEqual(path("(crates/a/web.rs)"), "crates/a/web.rs");
 for (const no of ["`a.b()`", "`on/off`", "`foo.bar`", "and/or", "`cargo test -p a/b.rs`", "https://x.dev/a/b.md", "`https://x.dev/a.md`"])
   assert.strictEqual(path(no), undefined, no);
 assert.ok(renderMarkdownInline("見【https://x.dev/a】。").includes('href="https://x.dev/a"'));
+// Bare-path linking leaves autolinked URLs alone and still links the paths beside them.
+for (const url of ["https://ex.com/wiki/A_(docs/x.md)", "https://ex.com/wiki/A_[docs/x.md]", "https://ex.com/a_b_c/**d**"]) {{
+  const html = renderMarkdownInline(`see ${{url}} and docs/y.md`);
+  assert.ok(!/href="[^"]*</.test(html), html);
+  assert.strictEqual((html.match(/data-raw-path/g) || []).length, 1, html);
+  assert.ok(!html.includes("\u0000"), html);
+}}
+assert.ok(renderMarkdownInline("(https://ex.com/A_(docs/x.md))").includes('href="https://ex.com/A_(docs/x.md)"'));
+assert.ok(renderMarkdownInline("(https://x.dev/a)").includes('href="https://x.dev/a"'));
+assert.ok(renderMarkdownInline("**https://x.dev/a**").includes('<strong><a href="https://x.dev/a"'));
+assert.ok(!renderMarkdownInline("https://x.dev/[d](e.md)").includes("\u0000"));
+assert.ok(!renderMarkdownInline('https://x.dev/"onclick="alert(1)').includes('"onclick="'));
 assert.deepStrictEqual(splitFileRef("a.rs:10-20"), {{ path: "a.rs", start: 10, end: 20 }});
 assert.deepStrictEqual(splitFileRef("a.rs:42:5"), {{ path: "a.rs", start: 42, end: 42 }});
 assert.deepStrictEqual(splitFileRef("a.rs#L3"), {{ path: "a.rs", start: 3, end: 3 }});
