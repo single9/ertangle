@@ -156,7 +156,24 @@ fn push(spans: &mut Vec<Span>, end: usize, class: TokenClass) {
     }
 }
 
+/// Load the syntaxes and compile the patterns of common languages, which the first use would
+/// otherwise pay for. Meant for a background thread.
+pub fn warm() {
+    for (lang, sample) in [
+        ("rust", "pub fn f() -> u8 { \"a\"; 1 } // c"),
+        ("python", "def f(): return 'a'  # c"),
+        ("typescript", "const a: number = `b`; // c"),
+        ("json", "{\"a\": [1, true]}"),
+        ("bash", "if true; then echo \"$a\"; fi # c"),
+    ] {
+        if let Some(mut highlighter) = Highlighter::for_language(lang) {
+            highlighter.line(sample);
+        }
+    }
+}
+
 /// Highlights a file one line at a time, in order, carrying the parser state along.
+#[derive(Clone)]
 pub struct Highlighter {
     state: ParseState,
     stack: ScopeStack,
@@ -167,12 +184,36 @@ pub struct Highlighter {
 impl Highlighter {
     /// `None` when the language is unknown.
     pub fn new(path: &Path, first_line: &str) -> Option<Self> {
-        Some(Self {
-            state: ParseState::new(find_syntax(path, first_line)?),
+        find_syntax(path, first_line).map(Self::with_syntax)
+    }
+
+    /// For the info string of a Markdown code fence (`rust`, `rust,ignore`, `ts`). `None`
+    /// when it names no known language.
+    pub fn for_language(info: &str) -> Option<Self> {
+        let token = info
+            .split(|c: char| c.is_whitespace() || c == ',' || c == '{')
+            .next()
+            .unwrap_or("");
+        let token = match token.to_ascii_lowercase().as_str() {
+            "" => return None,
+            "shell" => "sh".to_string(),
+            "golang" => "go".to_string(),
+            "jsonc" => "json".to_string(),
+            _ => token.to_string(),
+        };
+        let set = syntax_set();
+        set.find_syntax_by_token(&token)
+            .filter(|syntax| syntax.name != set.find_syntax_plain_text().name)
+            .map(Self::with_syntax)
+    }
+
+    fn with_syntax(syntax: &SyntaxReference) -> Self {
+        Self {
+            state: ParseState::new(syntax),
             stack: ScopeStack::new(),
             parsed_bytes: 0,
             failed: false,
-        })
+        }
     }
 
     /// Whether every further line comes out plain.
@@ -299,6 +340,41 @@ mod tests {
         for name in ["Dockerfile", "Makefile", "README.md"] {
             assert!(Highlighter::new(Path::new(name), "").is_some(), "{name}");
         }
+    }
+
+    #[test]
+    fn fence_languages_are_found_by_tag() {
+        for tag in [
+            "rust",
+            "Rust",
+            "rs",
+            "rust,ignore",
+            "python",
+            "py",
+            "ts",
+            "typescript",
+            "tsx",
+            "toml",
+            "json",
+            "jsonc",
+            "bash",
+            "sh",
+            "shell",
+            "yaml",
+            "go",
+            "golang",
+            "c++",
+            "dockerfile",
+            "diff",
+            "html",
+            "sql",
+        ] {
+            assert!(Highlighter::for_language(tag).is_some(), "{tag}");
+        }
+        for tag in ["", "text", "nonsense", "{.x}"] {
+            assert!(Highlighter::for_language(tag).is_none(), "{tag}");
+        }
+        warm();
     }
 
     #[test]

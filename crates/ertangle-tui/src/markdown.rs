@@ -14,8 +14,11 @@
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::sync::Arc;
+
+use ertangle_core::highlight::Span as Token;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::code_highlight::CodeBlock;
 use crate::theme::Theme;
 
 /// Clickable link in transcript (line index, display-column range, and target URL).
@@ -69,6 +72,8 @@ pub(crate) struct FenceOpen {
 #[derive(Default)]
 pub struct Renderer {
     fence: Option<FenceOpen>,
+    /// Highlighting of the open fence, when it names a known language.
+    code: Option<CodeBlock>,
     theme: Theme,
 }
 
@@ -77,6 +82,7 @@ impl Renderer {
     pub fn new() -> Self {
         Self {
             fence: None,
+            code: None,
             theme: Theme::default(),
         }
     }
@@ -85,6 +91,7 @@ impl Renderer {
     pub fn with_theme(theme: &Theme) -> Self {
         Self {
             fence: None,
+            code: None,
             theme: theme.clone(),
         }
     }
@@ -191,10 +198,9 @@ impl Renderer {
                 if is_closing_fence(line, open) {
                     self.fence = None;
                 } else {
-                    for (idx, (cl, content_w)) in code_line_with_width(line, width, theme)
-                        .into_iter()
-                        .enumerate()
-                    {
+                    let tokens = self.code.as_mut().map(|c| c.line(line));
+                    let rows = code_line_with_width(line, tokens.as_deref(), width, theme);
+                    for (idx, (cl, content_w)) in rows.into_iter().enumerate() {
                         out.push((
                             cl,
                             Vec::new(),
@@ -213,6 +219,7 @@ impl Renderer {
 
             if let Some((open, lang)) = open_fence(line) {
                 self.fence = Some(open);
+                self.code = CodeBlock::new(&lang);
                 // Only a named language gets a header row; the fence itself is never drawn.
                 if !lang.is_empty() {
                     out.push((
@@ -586,24 +593,44 @@ pub(crate) fn is_closing_fence(line: &str, open: FenceOpen) -> bool {
     count >= open.count && t.get(count..).is_some_and(|rest| rest.trim().is_empty())
 }
 
-fn code_line_with_width(line: &str, width: usize, theme: &Theme) -> Vec<(Line<'static>, usize)> {
+fn code_line_with_width(
+    line: &str,
+    tokens: Option<&[Token]>,
+    width: usize,
+    theme: &Theme,
+) -> Vec<(Line<'static>, usize)> {
     let budget = width.saturating_sub(4).max(8);
     let chunks = split_display_width(if line.is_empty() { " " } else { line }, budget);
+    let base = Style::default().fg(theme.body).bg(theme.surface);
+    // Byte offset in `line` of the chunk being drawn.
+    let mut offset = 0;
     chunks
         .into_iter()
         .map(|s| {
             let content_w = UnicodeWidthStr::width(s.as_str());
-            let pad = budget.saturating_sub(content_w);
-            (
-                Line::from(vec![
-                    Span::styled("  ▌ ", Style::default().fg(theme.accent)),
-                    Span::styled(
-                        format!("{s}{}", " ".repeat(pad)),
-                        Style::default().fg(theme.body).bg(theme.surface),
-                    ),
-                ]),
-                content_w,
-            )
+            let pad = " ".repeat(budget.saturating_sub(content_w));
+            let mut spans = vec![Span::styled("  ▌ ", Style::default().fg(theme.accent))];
+            match tokens.filter(|t| !t.is_empty()) {
+                Some(tokens) => {
+                    let here: Vec<Token> = tokens
+                        .iter()
+                        .filter(|t| t.end > offset)
+                        .map(|t| Token {
+                            end: t.end - offset,
+                            class: t.class,
+                        })
+                        .collect();
+                    offset += s.len();
+                    spans.extend(
+                        crate::preview_highlight::styled(&s, Some(&here), base, true, theme)
+                            .into_iter()
+                            .map(|span| Span::styled(span.content.into_owned(), span.style)),
+                    );
+                    spans.push(Span::styled(pad, base));
+                }
+                None => spans.push(Span::styled(format!("{s}{pad}"), base)),
+            }
+            (Line::from(spans), content_w)
         })
         .collect()
 }
@@ -1645,6 +1672,50 @@ mod tests {
             Some(Theme::default().surface)
         );
         assert!(contents(&out[3]).join("").contains("after"));
+    }
+
+    #[test]
+    fn highlighted_fences_wrap_without_changing_the_text() {
+        let src = plain("```rust\nlet 名前 = \"a long string that wraps around\"; // c\n```");
+        let plain_src = plain("```text\nlet 名前 = \"a long string that wraps around\"; // c\n```");
+        let theme = Theme::default();
+        let (lines, _, meta) = Renderer::with_theme(&theme).render_and_wrap_with_meta(&src, 24, 0);
+        let (flat, _, flat_meta) =
+            Renderer::with_theme(&theme).render_and_wrap_with_meta(&plain_src, 24, 0);
+        let text = |lines: &[Line<'_>]| -> Vec<String> {
+            lines[1..].iter().map(|l| contents(l).join("")).collect()
+        };
+        assert!(lines.len() > 3, "wrapped");
+        assert_eq!(text(&lines), text(&flat));
+        assert_eq!(meta[1..], flat_meta[1..]);
+        // An unknown tag keeps the old two spans per row.
+        assert!(flat[1..].iter().all(|l| l.spans.len() == 2));
+        let styled: Vec<&Span<'_>> = lines.iter().flat_map(|l| &l.spans).collect();
+        assert!(styled
+            .iter()
+            .any(|s| s.content == "let" && s.style.fg == Some(theme.accent)));
+        assert!(styled
+            .iter()
+            .filter(|s| s.content.contains("wraps") || s.content.contains("long"))
+            .all(|s| s.style.fg == Some(theme.success) && s.style.bg == Some(theme.surface)));
+    }
+
+    #[test]
+    fn a_fence_renders_the_same_streamed_or_at_once() {
+        let whole = plain("```rust\n/* a\nb */ let x = \"y\";\n```\nafter");
+        let mut r = Renderer::new();
+        for upto in 1..whole.len() {
+            r.render(&whole[..upto], 80);
+        }
+        let streamed = r.render(&whole, 80);
+        assert_eq!(streamed, Renderer::new().render(&whole, 80));
+        assert!(
+            streamed[2]
+                .spans
+                .iter()
+                .any(|s| s.content.contains("b */")
+                    && s.style.add_modifier.contains(Modifier::ITALIC))
+        );
     }
 
     #[test]

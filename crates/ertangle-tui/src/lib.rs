@@ -14,6 +14,7 @@ mod approval;
 mod attach;
 mod clipboard;
 mod clipboard_image;
+mod code_highlight;
 mod columns;
 mod commands;
 mod diff;
@@ -513,6 +514,11 @@ fn event_loop(
     mut hosts: HostManager,
     initial_project: Option<std::path::PathBuf>,
 ) -> Result<()> {
+    // Loading the syntaxes must not stall the first frame that shows code. Failing to start
+    // the thread only means that frame pays for it.
+    let _ = std::thread::Builder::new()
+        .name("highlight-warm".to_string())
+        .spawn(ertangle_core::highlight::warm);
     let mut app = App::with_project(initial_project);
     app.osc8 = crate::hyperlink::Osc8::detect();
     app.prompt_history = history::History::load(Some(history::history_path("prompt")));

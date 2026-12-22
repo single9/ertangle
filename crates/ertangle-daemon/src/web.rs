@@ -284,6 +284,34 @@ fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
         return handle_pair(&shared, &mut stream, &body);
     }
 
+    // Colours for the fenced code blocks of a transcript.
+    if method == "POST" && req_path == "/api/highlight" {
+        if !is_allowed_ws_origin(origin.as_deref(), host.as_deref()) {
+            return write_response(&mut stream, "403 Forbidden", "text/plain", "forbidden");
+        }
+        // Refused before the body is read, like an oversized one.
+        if !is_web_authorized(&shared, None, &headers) {
+            std::thread::sleep(AUTH_FAIL_DELAY);
+            return write_response(
+                &mut stream,
+                "401 Unauthorized",
+                "text/plain",
+                "unauthorized",
+            );
+        }
+        if content_length > MAX_HIGHLIGHT_BODY_LEN {
+            return write_response(
+                &mut stream,
+                "413 Payload Too Large",
+                "text/plain",
+                "too large",
+            );
+        }
+        let mut body = vec![0u8; content_length];
+        reader.read_exact(&mut body)?;
+        return handle_highlight(&mut stream, &body);
+    }
+
     // 3. File content viewer endpoint (text, images, etc.)
     if method == "GET" && (req_path == "/file" || req_path == "/api/file") {
         return serve_file(&shared, &mut stream, query_str, &headers);
@@ -324,6 +352,8 @@ fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
 }
 
 const MAX_PAIR_BODY_LEN: usize = 4 * 1024;
+/// Largest `/api/highlight` request: code blocks of one batch.
+const MAX_HIGHLIGHT_BODY_LEN: usize = 256 * 1024;
 
 #[derive(serde::Deserialize)]
 struct PairRequest {
@@ -606,8 +636,13 @@ fn highlight_json(path: &Path, bytes: &[u8]) -> String {
     // `Response.text()` drops the byte order mark too.
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let first = text.split('\n').next().unwrap_or("");
+    let rows = highlight_rows(Highlighter::new(path, first), text);
+    serde_json::json!({ "lines": rows }).to_string()
+}
+
+fn highlight_rows(highlighter: Option<Highlighter>, text: &str) -> Vec<Vec<usize>> {
     let mut rows = Vec::new();
-    if let Some(mut highlighter) = Highlighter::new(path, first) {
+    if let Some(mut highlighter) = highlighter {
         for line in text.split('\n') {
             if highlighter.is_exhausted() {
                 break;
@@ -623,7 +658,49 @@ fn highlight_json(path: &Path, bytes: &[u8]) -> String {
             rows.push(runs);
         }
     }
-    serde_json::json!({ "lines": rows }).to_string()
+    rows
+}
+
+#[derive(serde::Deserialize)]
+struct HighlightRequest {
+    items: Vec<HighlightItem>,
+}
+
+#[derive(serde::Deserialize)]
+struct HighlightItem {
+    lang: String,
+    code: String,
+}
+
+/// `{"results": [{"lines": ...}]}`, one per requested code block, in order.
+fn handle_highlight<W: Write>(stream: &mut W, body: &[u8]) -> Result<()> {
+    let Ok(req) = serde_json::from_slice::<HighlightRequest>(body) else {
+        return write_response(stream, "400 Bad Request", "text/plain", "invalid request");
+    };
+    let results: Vec<_> = req
+        .items
+        .iter()
+        .map(|item| {
+            let rows = highlight_rows(Highlighter::for_language(&item.lang), &item.code);
+            serde_json::json!({ "lines": rows })
+        })
+        .collect();
+    let body = serde_json::json!({ "results": results }).to_string();
+    write_response(stream, "200 OK", "application/json", &body)
+}
+
+/// Whether a request carrying `query_token` or a bearer header may read from this server.
+fn is_web_authorized(shared: &Shared, query_token: Option<String>, headers: &[String]) -> bool {
+    let auth_token = query_token.or_else(|| {
+        headers.iter().rev().find_map(|h| {
+            if !h.to_ascii_lowercase().starts_with("authorization:") {
+                return None;
+            }
+            let val = h.split(':').nth(1)?.trim();
+            Some(val.strip_prefix("Bearer ")?.trim().to_string())
+        })
+    });
+    !shared.web_requires_auth() || shared.authenticate_web(auth_token.as_deref()).is_some()
 }
 
 fn serve_file<W: Write>(
@@ -663,22 +740,7 @@ pub(crate) fn serve_file_with_home<W: Write>(
         }
     }
 
-    let mut auth_token = query_token;
-    if auth_token.is_none() {
-        for h in headers {
-            let lower = h.to_ascii_lowercase();
-            if lower.starts_with("authorization:") {
-                if let Some(val) = h.split(':').nth(1) {
-                    let val = val.trim();
-                    if let Some(tok) = val.strip_prefix("Bearer ") {
-                        auth_token = Some(tok.trim().to_string());
-                    }
-                }
-            }
-        }
-    }
-
-    if shared.web_requires_auth() && shared.authenticate_web(auth_token.as_deref()).is_none() {
+    if !is_web_authorized(shared, query_token, headers) {
         std::thread::sleep(AUTH_FAIL_DELAY);
         return write_response(
             stream,
@@ -1844,6 +1906,102 @@ for (const bad of [undefined, [1, 2], [99, 3], ["length", 3], [1, -1], [1, "3"]]
             .spawn()
         else {
             eprintln!("node not found; skipping the highlight run");
+            return;
+        };
+        {
+            use std::io::Write;
+            let mut stdin = child.stdin.take().expect("stdin");
+            stdin.write_all(script.as_bytes()).expect("write script");
+        }
+        let out = child.wait_with_output().expect("node output");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    fn highlight_endpoint_rejects_strangers_and_oversized_requests() {
+        let base = ertangle_test_support::temp_dir("ertangle_test_highlight_api");
+        let shared = crate::Shared::restore(
+            &base.join("events.log"),
+            crate::PolicyEngine::default(),
+            base.clone(),
+            Some("secret".to_string()),
+        )
+        .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let post = |auth: &str, length: usize, body: &str| {
+            let shared = shared.clone();
+            let mut client = TcpStream::connect(addr).unwrap();
+            let (stream, _) = listener.accept().unwrap();
+            let server = std::thread::spawn(move || handle_http_or_ws(shared, stream));
+            write!(
+                client,
+                "POST /api/highlight HTTP/1.1\r\n{auth}Content-Length: {length}\r\n\r\n{body}"
+            )
+            .unwrap();
+            let mut resp = String::new();
+            std::io::Read::read_to_string(&mut client, &mut resp).unwrap();
+            server.join().unwrap().unwrap();
+            resp
+        };
+        let body = r#"{"items":[{"lang":"rust","code":"fn a() {}"},{"lang":"nope","code":"x"}]}"#;
+        let auth = "Authorization: Bearer secret\r\n";
+        let denied = post("", body.len(), "");
+        assert!(denied.starts_with("HTTP/1.1 401"), "{denied}");
+        let huge = post(auth, MAX_HIGHLIGHT_BODY_LEN + 1, "");
+        assert!(huge.starts_with("HTTP/1.1 413"), "{huge}");
+        let ok = post(auth, body.len(), body);
+        let (head, json) = ok.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        let json: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(json["results"][0]["lines"].as_array().unwrap().len(), 1);
+        assert_eq!(json["results"][1]["lines"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn web_code_blocks_are_escaped_and_only_closed_ones_are_coloured() {
+        let slice = |from: &str, to: &str| {
+            let start = INDEX_HTML.find(from).expect(from);
+            let end = INDEX_HTML[start..].find(to).expect(to) + start;
+            &INDEX_HTML[start..end]
+        };
+        let script = format!(
+            "{}\n{}\n{}\n{}\n{}",
+            slice(
+                "    function escapeHtml(str) {",
+                "    function updateAllViews()"
+            ),
+            slice(
+                "    function extractFencedCodeBlocks(",
+                "    // 表格儲存格等"
+            ),
+            slice("    const HIGHLIGHT_CLASSES = [", "    // 純文字已經顯示"),
+            slice(
+                "    function highlightBlockHtml(",
+                "    function scanCodeBlocks()"
+            ),
+            r#"
+const assert = require("assert");
+const blocks = [];
+extractFencedCodeBlocks("```rust\na\n```\n```rust\nstill typing", blocks, "P");
+assert.deepStrictEqual(blocks.map(b => !!b.closed), [true, false]);
+assert.strictEqual(
+  highlightBlockHtml("<script>\nx", { lines: [[4, 8]] }),
+  '<span class="hl-keyword">&lt;script&gt;</span>\nx');
+assert.strictEqual(highlightBlockHtml("x", { lines: [] }), null);
+"#
+        );
+        let Ok(mut child) = std::process::Command::new("node")
+            .arg("-")
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+        else {
+            eprintln!("node not found; skipping the code block run");
             return;
         };
         {

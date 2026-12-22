@@ -10,7 +10,7 @@ Complete keyboard, mouse, command-line, and multi-agent workflow guide for the `
 
 - **Layout Modes**: On wide terminals (`>= 130` cols), `ertangle` automatically expands to a **Three-pane** layout (`Sessions` on the left, main view in the center, and right split with `Flow` graph on top and `Bus / Tasks` below). Press `L` to pin and cycle through **Two-pane**, **Tabs** (top session tabs + center), and **Three-pane**; run `:layout auto` to restore adaptive sizing, and press `b` to toggle the right pane between `Flow + Bus` and `Project`.
 - **Center Views**: Press `Tab` (or `F` for Flow) to cycle across the main views:
-  1. **Overview**: Real-time streaming transcript with Markdown rendering (headers, lists, tables, code blocks).
+  1. **Overview**: Real-time streaming transcript with Markdown rendering (headers, lists, tables, code blocks). Code blocks tagged with a known language are syntax highlighted, also in rendered Markdown previews and the web UI (the web UI colours a block once it is closed). Only the start of a very large block is coloured.
   2. **Diff**: Real-time colored Git Diff view with inline review comments and hunk discard.
   3. **Worktrees**: List of all managed Git Worktree paths and disk states.
   4. **Tasks**: Collaborative task board grouped by status (`doing`, `review`, `todo`, `blocked`, `done`) with dependency markers (`⧗`). Press `Enter` to jump to the assignee's session.
