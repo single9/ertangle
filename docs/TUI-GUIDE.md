@@ -194,6 +194,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | Mouse Drag | Select text in center pane; release to copy via **OSC 52** |
 | Left Click Link / File Path | Links open in the browser and files open in the centered **File Preview** overlay (`file://` links, Markdown links and plain/backticked paths, including wrapped lines, code blocks and table cells, with `#L<start>-L<end>`, `:line` and `(lines A-B)` suffixes). Links inside the overlay are clickable too |
 | `Ctrl`+Left Click | Alternative to a plain click: opens on button press without starting a selection, and reports files it cannot find in the status line. Some macOS terminals show a context menu instead |
+| Mouse Hover | Clickable links and file paths are underlined in bold, and the target shows in the status line when it holds no other message |
 | `Cmd`+Click | Handled by terminals that support OSC 8 hyperlinks (e.g. iTerm2, Ghostty). Files open in an external program, not in the preview. SSH sessions and sessions on other hosts only get `http(s)` hyperlinks |
 | File Preview overlay | Markdown files open rendered (`r`/`m` toggles rendered/raw). PNG, JPEG, GIF (first frame), WebP and BMP images are drawn with Kitty, iTerm2 or half-blocks depending on the terminal. `y` copy path, `o` open externally, `Esc`/`q` or click outside to close, `j`/`k`/`Ctrl+d`/`Ctrl+u`/`PgUp`/`PgDn`/`g`/`G` scroll text views |
 | Mouse Wheel | Scroll `Sessions` when over the left sidebar, scroll picker lists when a picker overlay is open, or scroll the center pane |

@@ -608,7 +608,7 @@ pub(crate) fn is_ctrl_click(mouse: &MouseEvent) -> bool {
     }
 }
 
-fn session_paths(app: &App) -> (std::path::PathBuf, Option<std::path::PathBuf>) {
+pub(crate) fn session_paths(app: &App) -> (std::path::PathBuf, Option<std::path::PathBuf>) {
     let session = app.selected_id().and_then(|id| app.state.sessions.get(&id));
     let base_cwd = session
         .filter(|s| !s.cwd.is_empty())
@@ -622,65 +622,148 @@ fn session_paths(app: &App) -> (std::path::PathBuf, Option<std::path::PathBuf>) 
 }
 
 fn open_url_at(app: &mut App, line: usize, col: usize, report_unresolved: bool) -> bool {
-    // Taken out rather than cloned: the cache holds the whole transcript.
-    let Some(cache) = app.md_cache.take() else {
+    let inline_code_bg = (!app.raw_md).then_some(app.theme.surface);
+    let Some(located) = app.md_cache.as_ref().and_then(|cache| {
+        locate(
+            &cache.lines,
+            &cache.row_meta,
+            &cache.links,
+            line,
+            col,
+            inline_code_bg,
+        )
+    }) else {
         return false;
     };
-    let url = cache
-        .links
-        .iter()
-        .find(|l| l.line == line && col >= l.col_start && col < l.col_end)
-        .map(|l| l.url.clone());
-    let handled = match url {
-        Some(url) => activate_link(app, &url),
-        None => {
-            let inline_code_bg = (!app.raw_md).then_some(app.theme.surface);
-            let click = PlainClick {
-                line,
-                col,
-                preview_dir: None,
-                inline_code_bg,
-                report_unresolved,
-            };
-            open_plain_link_in_lines(app, &cache.lines, &cache.row_meta, click)
+    open_located(app, located.kind, None, report_unresolved)
+}
+
+/// The clickable thing under a column of rendered lines, within its logical line.
+pub(crate) struct Located {
+    logical: Logical,
+    pub(crate) kind: LocatedKind,
+}
+
+/// Ranges are display columns of the logical line.
+pub(crate) enum LocatedKind {
+    /// A Markdown link.
+    Link(String, (usize, usize)),
+    /// A bare URL.
+    Url(String, (usize, usize)),
+    /// Possible file paths, best first. Which one (if any) exists is up to the caller.
+    Paths(Vec<String>),
+}
+
+impl Located {
+    /// Number the rows of a single line located on its own.
+    pub(crate) fn move_to(&mut self, row: usize) {
+        for part in &mut self.logical.parts {
+            part.row = row;
         }
-    };
-    app.md_cache = Some(cache);
-    handled
+    }
+
+    /// The range of the path candidate `target` around the pointed column.
+    pub(crate) fn range_of(&self, target: &str) -> Option<(usize, usize)> {
+        let text = &self.logical.text;
+        // `(lines A-B)` is turned into a fragment that the text itself does not have.
+        let bare = target.split('#').next().unwrap_or(target);
+        [target, bare].iter().find_map(|needle| {
+            text.match_indices(needle).find_map(|(at, _)| {
+                let from = text.get(..at)?.width();
+                let to = from + needle.width();
+                (from..to).contains(&self.logical.col).then_some((from, to))
+            })
+        })
+    }
+
+    /// `(row, start column, end column)` on screen for a range of the logical line.
+    pub(crate) fn spans(&self, (from, to): (usize, usize)) -> Vec<(usize, usize, usize)> {
+        self.logical
+            .parts
+            .iter()
+            .filter_map(|p| {
+                let a = from.max(p.offset);
+                let b = to.min(p.offset + p.width);
+                (a < b).then(|| (p.row, p.col + (a - p.offset), p.col + (b - p.offset)))
+            })
+            .collect()
+    }
 }
 
-/// Where and how a click landed on rendered lines.
-#[derive(Clone, Copy)]
-pub(crate) struct PlainClick<'a> {
-    pub(crate) line: usize,
-    pub(crate) col: usize,
-    pub(crate) preview_dir: Option<&'a std::path::Path>,
-    pub(crate) inline_code_bg: Option<ratatui::style::Color>,
-    pub(crate) report_unresolved: bool,
-}
-
-pub(crate) fn open_plain_link_in_lines(
-    app: &mut App,
+/// Hit test shared by clicking and hovering.
+pub(crate) fn locate(
     lines: &[Line<'static>],
     row_meta: &[crate::markdown::WrapRowMeta],
-    click: PlainClick<'_>,
-) -> bool {
-    let PlainClick {
-        line,
-        col,
-        preview_dir,
-        inline_code_bg,
-        report_unresolved,
-    } = click;
-    let Some((text, joined_col, inline_code_token)) =
-        joined_logical_line_at(lines, row_meta, line, col, inline_code_bg)
-    else {
-        return false;
-    };
-
-    if let Some(url) = url_at_display_col(&text, joined_col) {
-        return activate_link_with_preview_dir(app, &url, preview_dir);
+    links: &[crate::markdown::LinkTarget],
+    line: usize,
+    col: usize,
+    inline_code_bg: Option<ratatui::style::Color>,
+) -> Option<Located> {
+    let link = links
+        .iter()
+        .find(|l| l.line == line && col >= l.col_start && col < l.col_end);
+    let logical = joined_logical_line_at(lines, row_meta, line, col, inline_code_bg);
+    if let Some(link) = link {
+        let logical = logical.unwrap_or_else(|| Logical::single(lines, line, col));
+        // The other rows of the same link continue it in the logical line.
+        let mut ranges: Vec<(usize, usize)> = Vec::new();
+        for p in &logical.parts {
+            for l in links
+                .iter()
+                .filter(|l| l.line == p.row && l.url == link.url)
+            {
+                let from = l.col_start.max(p.col);
+                let to = l.col_end.min(p.col + p.width);
+                if from < to {
+                    ranges.push((p.offset + from - p.col, p.offset + to - p.col));
+                }
+            }
+        }
+        ranges.sort_unstable();
+        let mut range = (logical.col, logical.col.saturating_add(1));
+        for &(a, b) in ranges.iter().chain(ranges.iter().rev()) {
+            if a <= range.1 && b >= range.0 {
+                range = (range.0.min(a), range.1.max(b));
+            }
+        }
+        let kind = LocatedKind::Link(link.url.clone(), range);
+        return Some(Located { logical, kind });
     }
+    let logical = logical?;
+    let kind = match url_spans(&logical.text)
+        .into_iter()
+        .find(|(from, to, _)| (*from..*to).contains(&logical.col))
+    {
+        Some((from, to, url)) => LocatedKind::Url(url, (from, to)),
+        None => {
+            let mut candidates = extract_path_candidates_at_col(&logical.text, logical.col);
+            if let Some(code) = &logical.inline_code {
+                if !candidates.contains(code) {
+                    candidates.insert(0, code.clone());
+                }
+            }
+            if candidates.is_empty() {
+                return None;
+            }
+            LocatedKind::Paths(candidates)
+        }
+    };
+    Some(Located { logical, kind })
+}
+
+/// Open what [`locate`] found. Returns true when the click was handled.
+pub(crate) fn open_located(
+    app: &mut App,
+    kind: LocatedKind,
+    preview_dir: Option<&std::path::Path>,
+    report_unresolved: bool,
+) -> bool {
+    let candidates = match kind {
+        LocatedKind::Link(url, _) | LocatedKind::Url(url, _) => {
+            return activate_link_with_preview_dir(app, &url, preview_dir);
+        }
+        LocatedKind::Paths(candidates) => candidates,
+    };
 
     let (base_cwd, repo_root) = session_paths(app);
     let active_project =
@@ -692,13 +775,6 @@ pub(crate) fn open_plain_link_in_lines(
         active_project: active_project.as_deref(),
         allow_git_ls_files: true,
     };
-
-    let mut candidates = extract_path_candidates_at_col(&text, joined_col);
-    if let Some(ic) = inline_code_token {
-        if !candidates.contains(&ic) {
-            candidates.insert(0, ic);
-        }
-    }
 
     let mut ambiguous_target: Option<String> = None;
     for cand in &candidates {
@@ -751,16 +827,52 @@ pub(crate) fn slice_display_range(s: &str, from: usize, to: usize) -> String {
     out
 }
 
+/// A logical line rebuilt from the rows it is shown on.
+struct Logical {
+    text: String,
+    /// Display column of the pointed cell within `text`.
+    col: usize,
+    parts: Vec<Part>,
+    /// The contiguous inline-code span around the pointed cell.
+    inline_code: Option<String>,
+}
+
+/// The piece of a logical line shown on one row.
+struct Part {
+    row: usize,
+    /// Screen column of the piece and its offset in the logical line, both in display columns.
+    col: usize,
+    offset: usize,
+    width: usize,
+}
+
+impl Logical {
+    fn single(lines: &[Line<'static>], row: usize, col: usize) -> Self {
+        let text = lines.get(row).map_or_else(String::new, line_plain_text);
+        let part = Part {
+            row,
+            col: 0,
+            offset: 0,
+            width: text.width(),
+        };
+        Self {
+            text,
+            col,
+            parts: vec![part],
+            inline_code: None,
+        }
+    }
+}
+
 /// Reconstruct the logical line containing `(line, col)` across soft-wrap continuations,
-/// stripping code-block prefixes (`  ▌ `) and padding, or joining a wrapped table cell.
-/// Also returns the contiguous inline-code span text if `(line, col)` is inside inline code.
+/// stripping code-block prefixes (`  ▌ `) and padding, or reading a wrapped table cell.
 fn joined_logical_line_at(
     lines: &[Line<'static>],
     row_meta: &[crate::markdown::WrapRowMeta],
     line: usize,
     col: usize,
     inline_code_bg: Option<ratatui::style::Color>,
-) -> Option<(String, usize, Option<String>)> {
+) -> Option<Logical> {
     let default_meta = crate::markdown::WrapRowMeta::default();
     let meta = row_meta.get(line).unwrap_or(&default_meta);
 
@@ -769,10 +881,32 @@ fn joined_logical_line_at(
             .cells
             .iter()
             .find(|c| col >= c.col && col < c.col.saturating_add(c.width))?;
-        let joined_col = cell.offset.saturating_add(col - cell.col);
-        let inline_code = inline_code_bg
-            .and_then(|bg| extract_contiguous_inline_code(lines, line, line + 1, line, col, bg));
-        return Some((cell.text.to_string(), joined_col, inline_code));
+        let same = |row: usize| {
+            row_meta
+                .get(row)?
+                .cells
+                .iter()
+                .find(|c| std::sync::Arc::ptr_eq(&c.text, &cell.text))
+        };
+        let part = |row: usize| {
+            same(row).map(|c| Part {
+                row,
+                col: c.col,
+                offset: c.offset,
+                width: c.width,
+            })
+        };
+        let mut parts: Vec<Part> = (0..line).rev().map_while(part).collect();
+        parts.reverse();
+        parts.extend((line..row_meta.len()).map_while(part));
+        return Some(Logical {
+            text: cell.text.to_string(),
+            col: cell.offset.saturating_add(col - cell.col),
+            parts,
+            inline_code: inline_code_bg.and_then(|bg| {
+                extract_contiguous_inline_code(lines, line, line + 1, line, col, bg)
+            }),
+        });
     }
 
     let mut start_row = line;
@@ -787,6 +921,7 @@ fn joined_logical_line_at(
     let mut joined = String::new();
     let mut joined_w = 0usize;
     let mut joined_col = None;
+    let mut parts = Vec::new();
 
     for r in start_row..end_row {
         let rm = row_meta.get(r).unwrap_or(&default_meta);
@@ -795,12 +930,18 @@ fn joined_logical_line_at(
         let c_start = rm.content_col_start.min(row_w);
         let c_end = rm.content_col_end.unwrap_or(row_w).min(row_w);
         if r == line {
-            if col < c_start || (rm.content_col_end.is_some() && col >= c_end) {
+            if col < c_start || col >= c_end {
                 return None;
             }
             joined_col = Some(joined_w + (col - c_start));
         }
         let slice = slice_display_range(&row_str, c_start, c_end);
+        parts.push(Part {
+            row: r,
+            col: c_start,
+            offset: joined_w,
+            width: slice.width(),
+        });
         joined_w += slice.width();
         joined.push_str(&slice);
     }
@@ -811,7 +952,12 @@ fn joined_logical_line_at(
         }
         extract_contiguous_inline_code(lines, start_row, end_row, line, col, bg)
     });
-    Some((joined, joined_col?, inline_code))
+    Some(Logical {
+        text: joined,
+        col: joined_col?,
+        parts,
+        inline_code,
+    })
 }
 
 fn extract_contiguous_inline_code(
@@ -855,10 +1001,6 @@ fn extract_contiguous_inline_code(
         .collect();
     let trimmed = text.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
-}
-
-fn activate_link(app: &mut App, url: &str) -> bool {
-    activate_link_with_preview_dir(app, url, None)
 }
 
 pub(crate) fn activate_link_with_preview_dir(
@@ -1053,6 +1195,7 @@ pub(crate) fn url_spans(text: &str) -> Vec<(usize, usize, String)> {
 }
 
 /// Find an http(s) or file URL covering `col` (display column).
+#[cfg(test)]
 fn url_at_display_col(text: &str, col: usize) -> Option<String> {
     url_spans(text)
         .into_iter()
@@ -1521,7 +1664,7 @@ mod tests {
             crate::markdown::Renderer::new().render_and_wrap_with_meta(&table, 24, 0);
         let joined: Vec<String> = (0..lines.len())
             .filter_map(|row| joined_logical_line_at(&lines, &meta, row, 2, None))
-            .map(|(text, _, _)| text)
+            .map(|l| l.text)
             .filter(|text| !text.starts_with('├'))
             .collect();
         // Every row of the wrapped cell reads back the source text, spaces included, and rows of
@@ -1538,7 +1681,9 @@ mod tests {
         let (lines, _, meta) =
             crate::markdown::Renderer::new().render_and_wrap_with_meta(&output, 20, 0);
         assert!(lines.len() >= 2);
-        let (text, _, _) = joined_logical_line_at(&lines, &meta, 1, 0, None).unwrap();
+        let text = joined_logical_line_at(&lines, &meta, 1, 0, None)
+            .unwrap()
+            .text;
         assert_eq!(text, "see the file at src/very/long/module_name.rs");
     }
 

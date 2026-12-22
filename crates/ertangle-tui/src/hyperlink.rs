@@ -205,11 +205,19 @@ struct ScreenLink {
 
 thread_local! {
     static CELLS: RefCell<Vec<ScreenLink>> = const { RefCell::new(Vec::new()) };
+    static OCCLUDED: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Forget the previous frame.
 pub(crate) fn reset() {
     CELLS.with(|c| c.borrow_mut().clear());
+    OCCLUDED.with(|c| c.borrow_mut().clear());
+}
+
+/// Whether a popup drawn in this frame covers the position.
+pub(crate) fn is_occluded(column: u16, row: u16) -> bool {
+    let pos = ratatui::layout::Position::new(column, row);
+    OCCLUDED.with(|c| c.borrow().iter().any(|r| r.contains(pos)))
 }
 
 /// Remember the drawn cells of `links`, whose line `first_line` is at the top of `area`.
@@ -249,6 +257,7 @@ pub(crate) fn record(buf: &Buffer, area: Rect, first_line: usize, links: &[RowLi
 
 /// A popup or overlay covers `area`.
 pub(crate) fn occlude(area: Rect) {
+    OCCLUDED.with(|c| c.borrow_mut().push(area));
     CELLS.with(|cells| {
         cells.borrow_mut().retain(|c| {
             // A wide character half under the popup counts as covered.

@@ -437,6 +437,7 @@ pub(crate) struct App {
     pub(crate) file_preview: Option<crate::preview::FilePreview>,
     /// `None` when the terminal gets no OSC 8 hyperlinks.
     pub(crate) osc8: Option<crate::hyperlink::Osc8>,
+    pub(crate) hover: crate::hover::Hover,
     pub(crate) settings: Option<crate::settings::Settings>,
     /// Source session when picker is used for handoff.
     pub(crate) handoff_from: Option<SessionId>,
@@ -747,6 +748,7 @@ impl App {
             help_searching: false,
             file_preview: None,
             osc8: None,
+            hover: Default::default(),
             settings: None,
             handoff_from: None,
             at_sel: (String::new(), 0),

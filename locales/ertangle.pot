@@ -3610,7 +3610,7 @@ msgstr ""
 msgid "連線中"
 msgstr ""
 
-#: crates/ertangle-tui/src/app.rs
+#: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/hover.rs
 msgid "已連線 daemon"
 msgstr ""
 
@@ -5934,6 +5934,10 @@ msgstr ""
 msgid "{age} 前"
 msgstr ""
 
+#: crates/ertangle-tui/src/hover.rs crates/ertangle-tui/src/mouse.rs
+msgid "已開啟檔案預覽 (Esc/q 關閉)"
+msgstr ""
+
 #: crates/ertangle-tui/src/input.rs
 msgid "已複製 Web 版網址 ({backend})"
 msgstr ""
@@ -6521,10 +6525,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/mouse.rs crates/ertangle-tui/src/preview.rs
 msgid "找到多個符合的檔案：{path}"
-msgstr ""
-
-#: crates/ertangle-tui/src/mouse.rs
-msgid "已開啟檔案預覽 (Esc/q 關閉)"
 msgstr ""
 
 #: crates/ertangle-tui/src/mouse.rs

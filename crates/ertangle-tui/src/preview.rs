@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::clipboard::write_clipboard;
 use crate::markdown::{LinkTarget, WrapRowMeta};
-use crate::mouse::{open_link_or_copy, PathResolutionContext, PlainClick};
+use crate::mouse::{open_link_or_copy, PathResolutionContext};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -349,6 +349,54 @@ impl FilePreview {
                 protocol: Arc::new(Mutex::new(stateful)),
             }),
         }
+    }
+
+    /// Where the text is drawn (without padding, gutter and scrollbar) and its first line.
+    pub(crate) fn text_area(&self) -> Option<(Rect, usize)> {
+        if self.is_binary || self.is_image {
+            return None;
+        }
+        let left = if self.is_rendered_markdown {
+            1
+        } else {
+            self.lines.len().to_string().len().max(3) + 4
+        };
+        let left = u16::try_from(left).unwrap_or(u16::MAX);
+        let body = self.body_area;
+        let area = Rect::new(
+            body.x.saturating_add(left),
+            body.y,
+            body.width.saturating_sub(left.saturating_add(1)),
+            body.height,
+        );
+        Some((area, self.scroll))
+    }
+
+    /// The clickable thing at a screen position.
+    pub(crate) fn locate_at(
+        &self,
+        column: u16,
+        row: u16,
+        theme: &crate::theme::Theme,
+    ) -> Option<crate::mouse::Located> {
+        let (area, first) = self.text_area()?;
+        // The last column is the scrollbar's, but long lines still run under it.
+        let area = Rect::new(area.x, area.y, area.width.saturating_add(1), area.height);
+        if !area.contains(Position::new(column, row)) {
+            return None;
+        }
+        let line = first.saturating_add(usize::from(row - area.y));
+        let col = usize::from(column - area.x);
+        if self.is_rendered_markdown {
+            let (_, lines, links, meta) = self.rendered_cache.as_ref()?;
+            return crate::mouse::locate(lines, meta, links, line, col, Some(theme.surface));
+        }
+        // The same text as drawn, so tabs do not shift the columns.
+        let text = crate::sanitize_display_text(self.lines.get(line)?).into_owned();
+        let shown = [Line::raw(text)];
+        let mut located = crate::mouse::locate(&shown, &[], &[], 0, col, None)?;
+        located.move_to(line);
+        Some(located)
     }
 
     /// Total scrollable line count in the active view mode (rendered Markdown vs raw).
@@ -1234,60 +1282,9 @@ pub(crate) fn handle_preview_mouse(app: &mut App, me: MouseEvent) -> bool {
                 && !preview.is_image
                 && preview.body_area.contains(pos) =>
         {
-            let rel_row = usize::from(me.row.saturating_sub(preview.body_area.y));
-            let rel_col = usize::from(me.column.saturating_sub(preview.body_area.x));
-            let line_idx = preview.scroll.saturating_add(rel_row);
             let preview_dir = preview.path.parent().map(Path::to_path_buf);
-
-            if preview.is_rendered_markdown {
-                if rel_col == 0 {
-                    return true;
-                }
-                let md_col = rel_col.saturating_sub(1);
-                let Some((_, rendered_lines, rendered_links, rendered_meta)) =
-                    preview.rendered_cache.as_ref()
-                else {
-                    return true;
-                };
-                if let Some(url) = rendered_links
-                    .iter()
-                    .find(|l| l.line == line_idx && md_col >= l.col_start && md_col < l.col_end)
-                    .map(|l| l.url.clone())
-                {
-                    crate::mouse::activate_link_with_preview_dir(app, &url, preview_dir.as_deref());
-                    return true;
-                }
-                let (lines_clone, meta_clone) = (rendered_lines.clone(), rendered_meta.clone());
-                let click = PlainClick {
-                    line: line_idx,
-                    col: md_col,
-                    preview_dir: preview_dir.as_deref(),
-                    inline_code_bg: Some(app.theme.surface),
-                    report_unresolved: is_ctrl,
-                };
-                crate::mouse::open_plain_link_in_lines(app, &lines_clone, &meta_clone, click);
-            } else {
-                let gutter_w = preview.lines.len().to_string().len().max(3);
-                let prefix_cols = gutter_w + 4;
-                if rel_col < prefix_cols {
-                    return true;
-                }
-                let text_col = rel_col - prefix_cols;
-                let Some(line_text) = preview.lines.get(line_idx) else {
-                    return true;
-                };
-                // The same text as drawn, so tabs do not shift the columns.
-                let raw_lines = vec![Line::raw(
-                    crate::sanitize_display_text(line_text).into_owned(),
-                )];
-                let click = PlainClick {
-                    line: 0,
-                    col: text_col,
-                    preview_dir: preview_dir.as_deref(),
-                    inline_code_bg: None,
-                    report_unresolved: is_ctrl,
-                };
-                crate::mouse::open_plain_link_in_lines(app, &raw_lines, &[], click);
+            if let Some(located) = preview.locate_at(me.column, me.row, &app.theme) {
+                crate::mouse::open_located(app, located.kind, preview_dir.as_deref(), is_ctrl);
             }
             true
         }

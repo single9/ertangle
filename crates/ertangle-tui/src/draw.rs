@@ -30,6 +30,7 @@ pub(crate) fn clear_overlay(f: &mut TuiFrame, area: Rect, theme: &crate::theme::
 
 pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     crate::hyperlink::reset();
+    crate::hover::validate(app);
     // Paint the whole screen (both bg and base fg) for themes with an explicit background
     // (e.g. `light`); dark presets keep `bg = Reset` so terminal transparency shows through.
     if app.theme.bg != Color::Reset {
@@ -241,6 +242,7 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     }
     if app.file_preview.is_some() {
         crate::preview::draw_preview(f, app);
+        crate::hover::paint_preview(app, f.buffer_mut());
     }
     if app.theme.bg != Color::Reset {
         for cell in &mut f.buffer_mut().content {
@@ -3648,15 +3650,16 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let para = Paragraph::new(visible).block(panel_block(&theme, false).title(title));
     f.render_widget(para, area);
     app.transcript_offset = off;
+    // Below the title row, after the padding column and before the scrollbar.
+    let body = Rect::new(
+        area.x.saturating_add(1),
+        area.y.saturating_add(1),
+        area.width.saturating_sub(2),
+        u16::try_from(content_viewport).unwrap_or(u16::MAX),
+    )
+    .intersection(area);
+    crate::hover::paint_transcript(app, f.buffer_mut(), body, off);
     if let (Some(osc8), Some(c)) = (transcript_osc8(app, selected.as_deref()), &app.md_cache) {
-        // Below the title row, after the padding column and before the scrollbar.
-        let body = Rect::new(
-            area.x.saturating_add(1),
-            area.y.saturating_add(1),
-            area.width.saturating_sub(2),
-            u16::try_from(content_viewport).unwrap_or(u16::MAX),
-        )
-        .intersection(area);
         let cwd = selected_session
             .as_ref()
             .filter(|s| !s.cwd.is_empty())

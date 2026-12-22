@@ -3656,7 +3656,7 @@ msgstr "{label}: {what}, stopped; select it and press Enter"
 msgid "連線中"
 msgstr "Connecting"
 
-#: crates/ertangle-tui/src/app.rs
+#: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/hover.rs
 msgid "已連線 daemon"
 msgstr "Connected to daemon"
 
@@ -5984,6 +5984,10 @@ msgstr "no"
 msgid "{age} 前"
 msgstr "{age} ago"
 
+#: crates/ertangle-tui/src/hover.rs crates/ertangle-tui/src/mouse.rs
+msgid "已開啟檔案預覽 (Esc/q 關閉)"
+msgstr "Opened file preview (Esc/q to close)"
+
 #: crates/ertangle-tui/src/input.rs
 msgid "已複製 Web 版網址 ({backend})"
 msgstr "Copied Web UI URL ({backend})"
@@ -6572,10 +6576,6 @@ msgstr "Copied {n} selected lines ({backend})"
 #: crates/ertangle-tui/src/mouse.rs crates/ertangle-tui/src/preview.rs
 msgid "找到多個符合的檔案：{path}"
 msgstr "Multiple matching files found: {path}"
-
-#: crates/ertangle-tui/src/mouse.rs
-msgid "已開啟檔案預覽 (Esc/q 關閉)"
-msgstr "Opened file preview (Esc/q to close)"
 
 #: crates/ertangle-tui/src/mouse.rs
 msgid "SSH/無桌面環境無法直接開啟，已複製連結 ({backend})：{url}"

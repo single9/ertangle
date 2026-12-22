@@ -22,6 +22,7 @@ mod help;
 mod history;
 mod host_panel;
 mod host_table;
+mod hover;
 mod hyperlink;
 mod input;
 mod inputbox;
@@ -616,18 +617,12 @@ fn event_loop(
         }
 
         if event::poll(Duration::from_millis(60))? {
-            dirty = true;
             // Drain all events from the same read together to detect and drop leaked terminal responses.
             let mut batch = vec![event::read()?];
             while batch.len() < 256 && event::poll(Duration::ZERO)? {
                 batch.push(event::read()?);
             }
-            for ev in term_reply::strip_terminal_replies(batch) {
-                handle_event(&mut app, writer, ev)?;
-                if app.should_quit {
-                    break;
-                }
-            }
+            dirty |= handle_batch(&mut app, writer, term_reply::strip_terminal_replies(batch))?;
         }
 
         if !app.host_requests.is_empty() {
@@ -704,6 +699,38 @@ fn launch_external_editor(
         }
     }
     Ok(())
+}
+
+/// Handle the events of one read. Returns true when the screen needs a redraw, which pointer moves
+/// only do when the hovered link changes.
+fn handle_batch(app: &mut App, writer: &mut HostRouter, events: Vec<CtEvent>) -> Result<bool> {
+    let is_move = |ev: &CtEvent| matches!(ev, CtEvent::Mouse(m) if m.kind == MouseEventKind::Moved);
+    let mut dirty = false;
+    let mut events = events.into_iter().peekable();
+    while let Some(ev) = events.next() {
+        match ev {
+            CtEvent::Mouse(m) if m.kind == MouseEventKind::Moved => {
+                // Only the last of a run of moves matters.
+                if !events.peek().is_some_and(is_move) {
+                    dirty |= hover::on_move(app, m.column, m.row);
+                }
+            }
+            ev => {
+                if matches!(
+                    ev,
+                    CtEvent::Mouse(_) | CtEvent::Resize(..) | CtEvent::FocusLost
+                ) {
+                    hover::clear(app);
+                }
+                dirty = true;
+                handle_event(app, writer, ev)?;
+                if app.should_quit {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(dirty)
 }
 
 /// Handle a single crossterm event.

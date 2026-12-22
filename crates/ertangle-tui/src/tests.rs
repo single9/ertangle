@@ -15118,3 +15118,159 @@ fn osc8_links_are_added_to_the_transcript_and_not_over_the_preview() {
         .unwrap();
     assert_eq!(linked(frame.buffer), 0);
 }
+
+/// Draw `app` and return the screen position of the first cell of `needle`.
+fn draw_and_find(
+    terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
+    app: &mut App,
+    needle: &str,
+) -> (u16, u16) {
+    let frame = terminal.draw(|f| crate::draw::draw(f, app)).unwrap();
+    let area = frame.buffer.area;
+    (0..area.height)
+        .find_map(|y| {
+            let row: Vec<&str> = (0..area.width)
+                .map(|x| frame.buffer[(x, y)].symbol())
+                .collect();
+            let text: String = row.concat();
+            let at = text.find(needle)?;
+            let mut seen = 0;
+            let x = row.iter().position(|s| {
+                let hit = seen == at;
+                seen += s.len();
+                hit
+            })?;
+            Some((x as u16, y))
+        })
+        .unwrap_or_else(|| panic!("{needle} is not on screen"))
+}
+
+/// The text drawn in the hover style.
+fn hovered_text(
+    terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
+    app: &mut App,
+) -> String {
+    let frame = terminal.draw(|f| crate::draw::draw(f, app)).unwrap();
+    let style = ratatui::style::Modifier::UNDERLINED | ratatui::style::Modifier::BOLD;
+    frame
+        .buffer
+        .content
+        .iter()
+        .filter(|c| c.modifier.contains(style) && c.fg == app.theme.info)
+        .map(|c| c.symbol())
+        .collect()
+}
+
+fn hover_terminal() -> ratatui::Terminal<ratatui::backend::TestBackend> {
+    ratatui::Terminal::new(ratatui::backend::TestBackend::new(70, 30)).unwrap()
+}
+
+#[test]
+fn hover_marks_each_link_kind_and_only_redraws_on_change() {
+    let dir = ertangle_test_support::temp_dir("ertangle-hover");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/here.rs"), "x\n").unwrap();
+    let long = format!("https://example.com/{}/end", "long/".repeat(20));
+    let mut app = sample_app(&[
+        "see [the docs](https://example.com/docs) now",
+        "open src/here.rs or shortened.rs:12",
+        "not missing.bin or words",
+        &long,
+    ]);
+    app.active_project = dir;
+    app.status.clear();
+    let mut terminal = hover_terminal();
+
+    for (needle, shown, status) in [
+        ("the docs", "the docs", "https://example.com/docs"),
+        ("src/here.rs", "src/here.rs", "src/here.rs"),
+        ("shortened.rs", "shortened.rs:12", "shortened.rs:12"),
+        ("https://example.com/long", long.as_str(), long.as_str()),
+    ] {
+        let (x, y) = draw_and_find(&mut terminal, &mut app, needle);
+        assert!(crate::hover::on_move(&mut app, x + 1, y), "{needle}");
+        assert!(!crate::hover::on_move(&mut app, x + 2, y), "{needle}");
+        assert_eq!(app.status, status, "{needle}");
+        assert_eq!(hovered_text(&mut terminal, &mut app), shown);
+    }
+
+    // Leaving the link restores the status, and moving between non-links changes nothing.
+    for needle in ["missing.bin", "words"] {
+        let (x, y) = draw_and_find(&mut terminal, &mut app, needle);
+        crate::hover::on_move(&mut app, x, y);
+        assert!(!crate::hover::on_move(&mut app, x + 1, y), "{needle}");
+    }
+    assert_eq!(app.status, "");
+    assert_eq!(hovered_text(&mut terminal, &mut app), "");
+}
+
+#[test]
+fn hover_is_cleared_by_changes_and_never_marks_covered_text() {
+    let mut app = sample_app(&["go https://example.com/a now"]);
+    app.status = "important".into();
+    let mut terminal = hover_terminal();
+    let (x, y) = draw_and_find(&mut terminal, &mut app, "https://");
+    let (mut w, _peer) = pair_writer();
+    let hover = |app: &mut App| {
+        app.mode = Mode::Normal;
+        app.view = CenterView::Transcript;
+        app.mouse_capture = true;
+        app.selection = None;
+        hovered_text(&mut hover_terminal(), app);
+        crate::hover::on_move(app, x, y)
+    };
+
+    let changes: [fn(&mut App); 4] = [
+        |app| app.mode = Mode::Help,
+        |app| app.view = CenterView::Tasks,
+        |app| app.selection = Some(((0, 0), (0, 3))),
+        |app| app.mouse_capture = false,
+    ];
+    for change in changes {
+        assert!(hover(&mut app));
+        assert_eq!(app.status, "important", "the hint must not replace news");
+        change(&mut app);
+        assert_eq!(hovered_text(&mut terminal, &mut app), "");
+    }
+
+    // An overlay on top: nothing under it can be hovered.
+    app.mode = Mode::Help;
+    app.mouse_capture = true;
+    hovered_text(&mut terminal, &mut app);
+    assert!(!crate::hover::on_move(&mut app, x, y));
+
+    // Events other than a move drop the hover, and a run of moves counts once.
+    assert!(hover(&mut app));
+    let moved = |column| {
+        crossterm::event::Event::Mouse(crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::Moved,
+            column,
+            row: y,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        })
+    };
+    assert!(!crate::handle_batch(&mut app, &mut w, vec![moved(0), moved(x + 1)]).unwrap());
+    assert!(crate::handle_batch(&mut app, &mut w, vec![moved(x), moved(0)]).unwrap());
+    assert!(hover(&mut app));
+    crate::handle_batch(&mut app, &mut w, vec![crossterm::event::Event::FocusLost]).unwrap();
+    assert_eq!(hovered_text(&mut terminal, &mut app), "");
+}
+
+#[test]
+fn hover_marks_links_in_the_preview_overlay() {
+    let dir = ertangle_test_support::temp_dir("ertangle-hover-preview");
+    let file = dir.join("a.md");
+    std::fs::write(&file, "[sibling](b.md)\n").unwrap();
+    let mut app = sample_app(&["x"]);
+    app.status.clear();
+    app.file_preview =
+        Some(crate::preview::FilePreview::open(file.to_str().unwrap(), None).unwrap());
+    let mut terminal = hover_terminal();
+    let (x, y) = draw_and_find(&mut terminal, &mut app, "sibling");
+    assert!(crate::hover::on_move(&mut app, x, y));
+    assert_eq!(app.status, "b.md");
+    assert_eq!(hovered_text(&mut terminal, &mut app), "sibling");
+    app.file_preview = None;
+    assert_eq!(hovered_text(&mut terminal, &mut app), "");
+    assert_eq!(app.status, "");
+}
