@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -357,9 +357,9 @@ struct Conn {
     /// Once set, the mid-turn `usage_update` context-only fallback goes to `Cost::pending_tokens`
     /// until turn end: token limits still see it, but `CR%` does not dip before `cachedReadTokens` arrives on `session/prompt` completion.
     ever_reported_explicit_usage: AtomicBool,
-    /// Input tokens accumulated via `usage_update` context fallback in the current turn
-    /// (reconciled if the turn's `session/prompt` result later returns explicit `usage`).
-    turn_ctx_fallback_tokens: AtomicU64,
+    /// Input and cache tokens estimated from `usage_update` context in the current turn
+    /// (taken back if the turn's `session/prompt` result later returns explicit `usage`).
+    turn_ctx_fallback: Mutex<ertangle_core::Cost>,
     /// Permission policy: directly auto-approved by adapter when `Auto` / `Bypass`.
     tx: Sender<AgentEvent>,
 }
@@ -586,9 +586,9 @@ impl Conn {
         });
     }
 
-    fn apply_cost_delta(&self, subtract_input: u64, delta: AcpUsage) {
+    fn apply_cost_delta(&self, estimate: ertangle_core::Cost, delta: AcpUsage) {
         let valid_usd = delta.usd.is_finite() && delta.usd > 0.0;
-        if subtract_input == 0
+        if estimate == ertangle_core::Cost::default()
             && delta.input_tokens == 0
             && delta.output_tokens == 0
             && delta.cache_read_tokens == 0
@@ -599,15 +599,17 @@ impl Conn {
         }
         let updated = {
             let mut cost = self.cost.lock().unwrap_or_else(|e| e.into_inner());
-            let taken_back = subtract_input.min(cost.input_tokens);
+            let taken_back = estimate.input_tokens.min(cost.input_tokens);
             cost.corrected_tokens = cost.corrected_tokens.saturating_add(taken_back);
             cost.input_tokens = (cost.input_tokens - taken_back).saturating_add(delta.input_tokens);
             cost.output_tokens = cost.output_tokens.saturating_add(delta.output_tokens);
             cost.cache_read_tokens = cost
                 .cache_read_tokens
+                .saturating_sub(estimate.cache_read_tokens)
                 .saturating_add(delta.cache_read_tokens);
             cost.cache_write_tokens = cost
                 .cache_write_tokens
+                .saturating_sub(estimate.cache_write_tokens)
                 .saturating_add(delta.cache_write_tokens);
             if valid_usd {
                 cost.usd += delta.usd;
@@ -630,19 +632,25 @@ impl Conn {
             self.has_explicit_usage.store(true, Ordering::SeqCst);
             self.ever_reported_explicit_usage
                 .store(true, Ordering::SeqCst);
-            let fallback = self.turn_ctx_fallback_tokens.swap(0, Ordering::SeqCst);
+            let fallback = std::mem::take(&mut *self.turn_fallback());
             self.take_pending_tokens();
             self.apply_cost_delta(fallback, usage);
         } else {
             // Cost-only update (no token fields): record USD without suppressing token fallback.
             self.apply_cost_delta(
-                0,
+                ertangle_core::Cost::default(),
                 AcpUsage {
                     usd: usage.usd,
                     ..AcpUsage::default()
                 },
             );
         }
+    }
+
+    fn turn_fallback(&self) -> std::sync::MutexGuard<'_, ertangle_core::Cost> {
+        self.turn_ctx_fallback
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     fn take_pending_tokens(&self) -> u64 {
@@ -663,7 +671,7 @@ impl Conn {
     fn begin_turn_usage(&self) {
         self.flush_deferred_fallback();
         self.has_explicit_usage.store(false, Ordering::SeqCst);
-        self.turn_ctx_fallback_tokens.store(0, Ordering::SeqCst);
+        *self.turn_fallback() = ertangle_core::Cost::default();
     }
 
     fn flush_deferred_fallback(&self) {
@@ -675,13 +683,11 @@ impl Conn {
             if cost.pending_tokens == 0 {
                 return;
             }
-            let settled = cost.pending_tokens;
-            cost.settle_pending();
+            let settled = cost.settle_pending();
             (settled, *cost)
         };
         // Keep what was settled so a late explicit usage update can take it back.
-        self.turn_ctx_fallback_tokens
-            .fetch_add(settled, Ordering::SeqCst);
+        self.turn_fallback().accumulate(settled);
         self.emit(AgentEvent::Cost(updated));
     }
 
@@ -768,9 +774,11 @@ impl Conn {
                                     self.add_pending_tokens(u);
                                 } else {
                                     // Accumulate context step as input tokens while keeping usd = 0.0 when unreported.
-                                    self.turn_ctx_fallback_tokens.fetch_add(u, Ordering::SeqCst);
+                                    let mut fallback = self.turn_fallback();
+                                    fallback.input_tokens = fallback.input_tokens.saturating_add(u);
+                                    drop(fallback);
                                     self.apply_cost_delta(
-                                        0,
+                                        ertangle_core::Cost::default(),
                                         AcpUsage {
                                             input_tokens: u,
                                             ..AcpUsage::default()
@@ -1968,7 +1976,7 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
         last_ctx_used: Mutex::new(None),
         has_explicit_usage: AtomicBool::new(false),
         ever_reported_explicit_usage: AtomicBool::new(false),
-        turn_ctx_fallback_tokens: AtomicU64::new(0),
+        turn_ctx_fallback: Mutex::new(ertangle_core::Cost::default()),
         tx: tx.clone(),
     });
 
@@ -2386,7 +2394,7 @@ mod model_tests {
             last_ctx_used: Mutex::new(None),
             has_explicit_usage: AtomicBool::new(false),
             ever_reported_explicit_usage: AtomicBool::new(false),
-            turn_ctx_fallback_tokens: AtomicU64::new(0),
+            turn_ctx_fallback: Mutex::new(ertangle_core::Cost::default()),
             tx,
         };
         (conn, rx, child)
@@ -3589,8 +3597,7 @@ mod rate_limit_tests {
         // Turn 2 starts: per-turn flags reset, ever_reported_explicit_usage stays true.
         conn.has_explicit_usage
             .store(false, std::sync::atomic::Ordering::SeqCst);
-        conn.turn_ctx_fallback_tokens
-            .store(0, std::sync::atomic::Ordering::SeqCst);
+        *conn.turn_fallback() = ertangle_core::Cost::default();
 
         // Mid-turn context-only updates count against token limits but do not dip CR%.
         for used in [12_000_u64, 15_000] {
@@ -3732,6 +3739,38 @@ mod rate_limit_tests {
             ..super::AcpUsage::default()
         });
         assert_eq!(totals(), (28_500, 600, 0));
+
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn late_explicit_usage_takes_back_the_settled_cache_tokens_too() {
+        let (conn, _rx, mut child) = super::model_tests::test_conn();
+        let usage = json!({ "usage": {
+            "inputTokens": 500, "outputTokens": 200,
+            "cachedReadTokens": 8_500, "cachedWriteTokens": 1_000
+        } });
+        conn.begin_turn_usage();
+        conn.record_prompt_usage(&usage);
+        conn.begin_turn_usage();
+        conn.on_update(&json!({ "params": { "update": {
+            "sessionUpdate": "usage_update", "used": 20_000, "size": 200_000
+        } } }));
+        conn.record_prompt_usage(&json!({}));
+        // The same figures as the first turn arrive late and replace the settled estimate.
+        conn.record_explicit_usage(super::AcpUsage {
+            input_tokens: 10_000,
+            output_tokens: 200,
+            cache_read_tokens: 8_500,
+            cache_write_tokens: 1_000,
+            ..super::AcpUsage::default()
+        });
+        let cost = *conn.cost.lock().unwrap();
+        assert_eq!(cost.input_tokens, 20_000);
+        assert_eq!(cost.cache_read_tokens, 17_000);
+        assert_eq!(cost.cache_write_tokens, 2_000);
+        assert_eq!(cost.corrected_tokens, 20_000);
 
         let _ = child.kill();
         let _ = child.wait();

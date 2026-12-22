@@ -334,10 +334,12 @@ impl Cost {
 
     /// Turns `pending_tokens` into input, for a turn that ended without the agent's own figures.
     /// They are split like the input so far, so neither the hit rate nor the weighted total jumps.
-    pub fn settle_pending(&mut self) {
+    ///
+    /// Returns what was added to the input and cache counters, so it can be taken back later.
+    pub fn settle_pending(&mut self) -> Cost {
         let pending = std::mem::take(&mut self.pending_tokens);
         if pending == 0 {
-            return;
+            return Cost::default();
         }
         let input = u128::from(self.input_tokens);
         let share = |part: u64| {
@@ -351,6 +353,12 @@ impl Cost {
         self.cache_read_tokens = self.cache_read_tokens.saturating_add(read);
         self.cache_write_tokens = self.cache_write_tokens.saturating_add(write);
         self.input_tokens = self.input_tokens.saturating_add(pending);
+        Cost {
+            input_tokens: pending,
+            cache_read_tokens: read,
+            cache_write_tokens: write,
+            ..Cost::default()
+        }
     }
 
     /// Computes cache-weighted effective tokens for `session_tokens` budget checks:
