@@ -150,6 +150,12 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
         })
 }
 
+/// The record text of an event log line. A power loss or full disk can leave NUL bytes, and a
+/// record written after them starts on the same line.
+pub fn log_record_text(line: &str) -> &str {
+    line.trim_matches(|c: char| c == '\0' || c.is_whitespace())
+}
+
 /// Replays historical events from `events.jsonl` and returns the reconstructed `(State, Vec<Record>)`.
 /// Reads only this file; rotated files start with a snapshot on line 1 as the initial state.
 pub fn replay_log(path: &Path) -> Result<(State, Vec<Record>)> {
@@ -195,10 +201,11 @@ pub(crate) fn replay_log_bounded(
             bad += 1;
             continue;
         };
-        if line.trim().is_empty() {
+        let line = log_record_text(&line);
+        if line.is_empty() {
             continue;
         }
-        let Ok(rec) = serde_json::from_str::<Record>(line.trim()) else {
+        let Ok(rec) = serde_json::from_str::<Record>(line) else {
             bad += 1;
             continue;
         };
@@ -232,10 +239,11 @@ fn replay_files(paths: &[PathBuf]) -> Result<(State, Vec<Record>)> {
                 bad += 1;
                 continue;
             };
-            if line.trim().is_empty() {
+            let line = log_record_text(&line);
+            if line.is_empty() {
                 continue;
             }
-            match serde_json::from_str::<Record>(line.trim()) {
+            match serde_json::from_str::<Record>(line) {
                 Ok(rec) => {
                     state.apply(&rec);
                     records.push(rec);

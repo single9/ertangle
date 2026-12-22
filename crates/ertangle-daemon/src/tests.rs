@@ -2143,6 +2143,53 @@ fn restart_restores_state_and_continues_seq() {
     assert_eq!(recs.len() as u64, n + 2);
 }
 
+#[test]
+fn a_record_written_after_a_partial_line_is_not_glued_to_it() {
+    isolate_global_config();
+    for tail in ["{\"seq\":9,\"ts\":1,\"ev", "{\"seq\":9\0\0\0\0", "\0\0\0\0"] {
+        let dir = temp_cwd();
+        let log = dir.join("events.jsonl");
+        std::fs::write(&log, tail).unwrap();
+        let shared =
+            Shared::restore(&log, PolicyEngine::default(), std::env::temp_dir(), None).unwrap();
+        shared.emit(out_event(1));
+        shared.flush_log();
+        let (_, records) = replay_log(&log).unwrap();
+        assert_eq!(records.len(), 1, "{tail:?}");
+    }
+}
+
+#[test]
+fn records_already_glued_behind_nul_bytes_are_recovered() {
+    let dir = temp_cwd();
+    let log = dir.join("events.jsonl");
+    let record = serde_json::to_string(&Record {
+        seq: 1,
+        ts: 1,
+        event: out_event(1),
+    })
+    .unwrap();
+    std::fs::write(&log, format!("\0\0\0{record}\n\0\0\n")).unwrap();
+    assert_eq!(replay_log(&log).unwrap().1.len(), 1);
+    let (_, backlog, seq) = replay_log_bounded(&log, BACKLOG_CAP).unwrap();
+    assert_eq!((backlog.len(), seq), (1, 1));
+}
+
+#[test]
+fn a_partial_line_that_cannot_be_ended_is_an_error() {
+    // A cursor over a full fixed buffer reads the last byte but has no room for the newline.
+    let mut full = *b"{\"seq\":1";
+    let len = full.len() as u64;
+    let mut file = std::io::Cursor::new(&mut full[..]);
+    assert!(crate::logwriter::end_partial_line(&mut file, len).is_err());
+
+    let mut ended = std::io::Cursor::new(b"{}\n".to_vec());
+    assert_eq!(
+        crate::logwriter::end_partial_line(&mut ended, 3).unwrap(),
+        3
+    );
+}
+
 // ---- Resume (T14) ----
 
 #[test]

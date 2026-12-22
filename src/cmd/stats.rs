@@ -524,7 +524,7 @@ fn read_log_file(
                 continue;
             }
         };
-        let trimmed = line.trim();
+        let trimmed = ertangle_daemon::log_record_text(&line);
         if trimmed.is_empty() {
             continue;
         }
@@ -1722,5 +1722,14 @@ mod tests {
         let report =
             build_stats_report(&path, None, StatsGroupBy::Session, None, 3 * hour).unwrap();
         assert_eq!(report.totals.idle_cache_write_tokens, 200);
+    }
+
+    #[test]
+    fn stats_recovers_records_glued_behind_nul_bytes() {
+        let line = cost_line(1, 1_000, "s1", 0.5, 10, 0);
+        let path = write_fixture("stats-nul.jsonl", &[format!("\0\0{line}")]);
+        let report = build_stats_report(&path, None, StatsGroupBy::Session, None, 2_000).unwrap();
+        assert_eq!(report.totals.input_tokens, 10);
+        assert_eq!(report.skipped_lines, 0);
     }
 }

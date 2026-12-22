@@ -1,6 +1,7 @@
 //! Event log writer thread, rotation, and retry.
 
 use super::*;
+use std::io::{self, Read, Seek, SeekFrom};
 
 // ---------------------------------------------------------------------------
 // Event log writer thread (T07 / T08)
@@ -72,13 +73,21 @@ impl LogWriter {
             return false;
         }
         self.last_try = Some(std::time::Instant::now());
-        match OpenOptions::new()
+        let opened = OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .open(&self.path)
-        {
-            Ok(f) => {
-                self.size = f.metadata().map_or(0, |m| m.len());
+            .and_then(|mut f| {
+                let meta = f.metadata()?;
+                // Devices and pipes have no last byte to look at.
+                let len = if meta.is_file() { meta.len() } else { 0 };
+                let size = end_partial_line(&mut f, len)?;
+                Ok((f, size))
+            });
+        match opened {
+            Ok((f, size)) => {
+                self.size = size;
                 self.file = Some(f);
                 true
             }
@@ -175,6 +184,22 @@ impl LogWriter {
             self.write_line(&redact_secrets(&line));
         }
     }
+}
+
+/// Ends a line cut short by a power loss or a failed write, so the next record does not join it.
+/// `len` is the current length of the file, which is opened for appending; returns the new one.
+pub(crate) fn end_partial_line<F: Read + Write + Seek>(file: &mut F, len: u64) -> io::Result<u64> {
+    if len == 0 {
+        return Ok(0);
+    }
+    file.seek(SeekFrom::Start(len - 1))?;
+    let mut last = [0u8];
+    file.read_exact(&mut last)?;
+    if last == *b"\n" {
+        return Ok(len);
+    }
+    file.write_all(b"\n")?;
+    Ok(len.saturating_add(1))
 }
 
 /// Spawns the log writer thread.
