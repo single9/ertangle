@@ -15,8 +15,10 @@ use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet
 /// interrupted, so this also bounds how far one can overrun [`PARSE_BUDGET`]: the grammars'
 /// worst cases grow faster than the length.
 pub const MAX_LINE_CHARS: usize = 1000;
-/// Time spent parsing one source, after which the rest stays plain.
-pub const PARSE_BUDGET: Duration = Duration::from_secs(2);
+/// Time spent parsing one source, after which the rest stays plain. It is wall-clock time, and
+/// unoptimized grammars are many times slower, so debug builds get more: a busy machine
+/// otherwise spends it on the first line of a test.
+pub const PARSE_BUDGET: Duration = Duration::from_secs(if cfg!(debug_assertions) { 60 } else { 2 });
 /// Bytes parsed per file; everything after stays plain.
 pub const MAX_TOTAL_BYTES: usize = 1024 * 1024;
 
