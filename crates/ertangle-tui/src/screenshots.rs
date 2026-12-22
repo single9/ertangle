@@ -1,6 +1,6 @@
 //! README screenshot generator (test-only).
 //!
-//! Builds a demo `App` (no daemon, no real paths or accounts), renders four views with
+//! Builds a demo `App` (no daemon, no real paths or accounts), renders five views with
 //! `TestBackend` and writes each frame as HTML inside a window frame. `scripts/screenshots.sh`
 //! runs the ignored test below and turns the HTML into PNG with headless Chrome:
 //!
@@ -21,14 +21,22 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, CenterView, LayoutMode, Mode};
 
-/// Terminal size of every shot, and the size of one cell in pixels.
+/// Terminal size of the README shots: roomy enough for three columns and a 2x2 grid.
+const SHOT_COLS: u16 = 168;
+const SHOT_ROWS: u16 = 42;
+/// Terminal size of the demo video, and the size of one cell in pixels.
 pub(crate) const COLS: u16 = 140;
 pub(crate) const ROWS: u16 = 38;
 const CELL_W: u32 = 11;
 const CELL_H: u32 = 22;
-/// Page size around the terminal (window frame and margins); the script screenshots this size.
-pub(crate) const PAGE_W: u32 = COLS as u32 * CELL_W + 68;
-pub(crate) const PAGE_H: u32 = ROWS as u32 * CELL_H + 96;
+/// Page size of one video frame.
+pub(crate) const PAGE_W: u32 = page_size(COLS, ROWS).0;
+pub(crate) const PAGE_H: u32 = page_size(COLS, ROWS).1;
+
+/// Page size in pixels around a terminal (window frame and margins).
+const fn page_size(cols: u16, rows: u16) -> (u32, u32) {
+    (cols as u32 * CELL_W + 68, rows as u32 * CELL_H + 96)
+}
 
 pub(crate) const ROOT: &str = "/home/demo/acme-api";
 pub(crate) const OTHER_ROOT: &str = "/home/demo/web-portal";
@@ -117,7 +125,7 @@ pub(crate) fn task(
 }
 
 const TRANSCRIPT: &[&str] = &[
-    "» [coord] Implement /api/login and JWT bearer verification middleware in src/auth.rs.",
+    "» [coord] Implement /api/login and the JWT verification middleware in src/auth.rs.",
     "I'll implement `/api/login` and the JWT verification middleware in `src/auth.rs`.",
     "",
     "▸ Read: src/auth.rs",
@@ -131,6 +139,69 @@ const TRANSCRIPT: &[&str] = &[
     "- Added `issue_token` and `verify_bearer` in `src/auth.rs`",
     "- `/api/login` returns a signed token; bad credentials get `401`",
     "- All 8 unit tests pass (`cargo test --lib auth`)",
+    "",
+    "» [coord] Now write the E2E auth integration tests (task_f18026).",
+    "I'll cover the whole flow: login, a call with the token, then the failure cases.",
+    "",
+    "▸ Read: tests/common/mod.rs",
+    "  ✓ 31 lines",
+    "▸ Write: tests/auth_e2e.rs",
+    "  ✓ +96",
+    "▸ Bash: cargo test --test auth_e2e",
+    "  ✓ 5 passed",
+    "",
+    "| Case | Expected | Result |",
+    "| --- | --- | --- |",
+    "| Valid login | `200` + token | pass |",
+    "| Bad password | `401` | pass |",
+    "| Expired token | `401` | pass |",
+    "",
+    "Next I'll add a test for a token signed with an old secret.",
+];
+
+/// Transcripts of the other Grid cells.
+const COORD_TRANSCRIPT: &[&str] = &[
+    "» Add login to the API and the web form. Split the work between two agents.",
+    "I'll split this into an API task and a UI task, then add tests on top.",
+    "",
+    "▸ ertangle_task_create: Implement /api/login & JWT middleware",
+    "  ✓ task_e76b4c",
+    "▸ ertangle_task_create: Build login form & 401 error toast",
+    "  ✓ task_21f41b",
+    "",
+    "Both tasks are done and merged:",
+    "- `worker-api`: `/api/login` and JWT middleware, 8 tests pass",
+    "- `worker-ui`: login form and `401` error toast",
+    "",
+    "`worker-api` is now writing the E2E tests. The security audit waits for them.",
+];
+const UI_TRANSCRIPT: &[&str] = &[
+    "» [coord] Build the login form and show a toast on 401.",
+    "I'll add the form first, then the error toast.",
+    "",
+    "▸ Write: web/src/LoginForm.tsx",
+    "  ✓ +74",
+    "▸ Edit: web/src/api.ts",
+    "  ✓ +12 -3",
+    "▸ Bash: npm test",
+    "  ✓ 14 passed",
+    "",
+    "## Summary",
+    "- `LoginForm` posts to `/api/login` and keeps the token in memory",
+    "- A `401` shows \"Wrong email or password\"",
+];
+const REVIEW_TRANSCRIPT: &[&str] = &[
+    "» [coord] Review the auth changes on ertangle/worker-api.",
+    "I'll read the diff first, then check how the secret is loaded.",
+    "",
+    "▸ Bash: git diff main...ertangle/worker-api",
+    "  ✓ +38 -2",
+    "▸ Read: src/config.rs",
+    "  ✓ 57 lines",
+    "",
+    "## Findings",
+    "- `issue_token` falls back to a hard-coded `dev-secret`",
+    "- Expiry is checked, and the algorithm is fixed to `HS256`",
 ];
 
 const DIFF: &[&str] = &[
@@ -211,6 +282,7 @@ fn fill_demo(app: &mut App, now: u64) {
         "claude-sonnet-4-5",
     );
     api.parent = Some("ses_coord".into());
+    api.status = SessionStatus::Busy;
     api.branch = Some("ertangle/worker-api".into());
     api.cost = cost(0.0845, 2810, 760);
     api.created_ms = 2;
@@ -326,6 +398,24 @@ fn fill_demo(app: &mut App, now: u64) {
     app.bus_seen = app.state.messages.len();
 }
 
+/// Fills the 2x2 grid: a reviewer as the fourth session, and output in every cell.
+fn fill_grid(app: &mut App) {
+    let mut review = session("ses_review", "reviewer", ROOT, AgentKind::Codex, "gpt-5");
+    review.parent = Some("ses_coord".into());
+    review.status = SessionStatus::Busy;
+    review.created_ms = 4;
+    app.state.sessions.insert(review.id.clone(), review);
+    for (id, lines) in [
+        ("ses_coord", COORD_TRANSCRIPT),
+        ("ses_ui", UI_TRANSCRIPT),
+        ("ses_review", REVIEW_TRANSCRIPT),
+    ] {
+        let lines = lines.iter().map(|l| l.to_string()).collect();
+        app.state.transcripts.insert(id.into(), lines);
+    }
+    select(app, "ses_api");
+}
+
 /// The `src/auth.rs` diff of worker-api, cursor on a line worth a comment.
 pub(crate) fn set_diff(app: &mut App) {
     app.diff_raw_lines = DIFF.iter().map(|l| l.to_string()).collect();
@@ -436,12 +526,15 @@ fn rows_html(buf: &Buffer) -> String {
     rows
 }
 
-/// Frames stacked top to bottom, each in its own window frame `PAGE_H` pixels apart, so one
+/// Frames of the same size stacked top to bottom, each in its own window frame, so one
 /// browser screenshot captures several frames (the video script crops them apart).
 pub(crate) fn page_html(frames: &[&Buffer], title: &str) -> String {
+    let (page_w, page_h) = frames.first().map_or((PAGE_W, PAGE_H), |buf| {
+        page_size(buf.area.width, buf.area.height)
+    });
     let mut wins = String::new();
     for (k, buf) in frames.iter().enumerate() {
-        let top = 16 + PAGE_H * k as u32;
+        let top = 16 + page_h * k as u32;
         let _ = write!(
             wins,
             "<div class=win style=\"top:{top}px\"><div class=bar><span class=dot style=\"background:#ff5f57\"></span><span class=dot style=\"background:#febc2e\"></span><span class=dot style=\"background:#28c840\"></span><div class=title>{}</div></div><div class=term>\n{}</div></div>\n",
@@ -464,10 +557,10 @@ html,body{{margin:0;background:#0d0e14;width:{pw}px;height:{ph}px;overflow:hidde
 </style></head><body>
 {wins}</body></html>
 "#,
-        pw = PAGE_W,
-        ph = PAGE_H * frames.len() as u32,
-        ww = PAGE_W - 32,
-        wh = PAGE_H - 32,
+        pw = page_w,
+        ph = page_h * frames.len() as u32,
+        ww = page_w - 32,
+        wh = page_h - 32,
         bg = TERM_BG,
         ch = CELL_H,
         cw = CELL_W,
@@ -476,7 +569,11 @@ html,body{{margin:0;background:#0d0e14;width:{pw}px;height:{ph}px;overflow:hidde
 }
 
 pub(crate) fn render(app: &mut App) -> Buffer {
-    let mut term = ratatui::Terminal::new(TestBackend::new(COLS, ROWS)).unwrap();
+    render_size(app, COLS, ROWS)
+}
+
+fn render_size(app: &mut App, cols: u16, rows: u16) -> Buffer {
+    let mut term = ratatui::Terminal::new(TestBackend::new(cols, rows)).unwrap();
     // Draw twice: the first frame fills caches and mouse areas some views read back.
     term.draw(|f| crate::draw(f, app)).unwrap();
     term.draw(|f| crate::draw(f, app)).unwrap();
@@ -485,20 +582,28 @@ pub(crate) fn render(app: &mut App) -> Buffer {
 
 pub(crate) const TITLE: &str = "ertangle — acme-api";
 
-/// The four README shots, as `(file stem, rendered frame)`.
+/// The five README shots, as `(file stem, rendered frame)`.
 pub(crate) fn shots() -> Vec<(&'static str, Buffer)> {
     let _en = ertangle_core::i18n::agent_scope();
     let mut out = Vec::new();
 
     let mut app = demo_app();
-    out.push(("tui-overview", render(&mut app)));
+    out.push(("tui-overview", render_size(&mut app, SHOT_COLS, SHOT_ROWS)));
+
+    let mut app = demo_app();
+    fill_grid(&mut app);
+    crate::project::toggle_grid(&mut app);
+    out.push(("tui-grid", render_size(&mut app, SHOT_COLS, SHOT_ROWS)));
 
     let mut app = demo_app();
     app.view = CenterView::Diff;
     crate::input::start_review_comment(&mut app);
     app.input = "Read the JWT secret from config instead of a hard-coded fallback".into();
     app.input_cursor = app.input.chars().count();
-    out.push(("tui-diff-review", render(&mut app)));
+    out.push((
+        "tui-diff-review",
+        render_size(&mut app, SHOT_COLS, SHOT_ROWS),
+    ));
 
     let mut app = demo_app();
     app.view = CenterView::Tasks;
@@ -508,11 +613,11 @@ pub(crate) fn shots() -> Vec<(&'static str, Buffer)> {
     {
         app.task_cursor = i;
     }
-    out.push(("tui-tasks", render(&mut app)));
+    out.push(("tui-tasks", render_size(&mut app, SHOT_COLS, SHOT_ROWS)));
 
     let mut app = demo_app();
     app.mode = Mode::Quota;
-    out.push(("tui-quota", render(&mut app)));
+    out.push(("tui-quota", render_size(&mut app, SHOT_COLS, SHOT_ROWS)));
     out
 }
 
@@ -521,6 +626,7 @@ pub(crate) fn shots() -> Vec<(&'static str, Buffer)> {
 fn export() {
     let dir = std::env::var("ERTANGLE_SCREENSHOT_DIR").expect("ERTANGLE_SCREENSHOT_DIR");
     std::fs::create_dir_all(&dir).unwrap();
+    let (page_w, page_h) = page_size(SHOT_COLS, SHOT_ROWS);
     for (name, buf) in shots() {
         let html = to_html(&buf, TITLE);
         std::fs::write(
@@ -531,7 +637,7 @@ fn export() {
     }
     std::fs::write(
         std::path::Path::new(&dir).join("size"),
-        format!("{PAGE_W},{PAGE_H}\n"),
+        format!("{page_w},{page_h}\n"),
     )
     .unwrap();
 }
@@ -539,7 +645,7 @@ fn export() {
 #[test]
 fn shots_render_the_demo_in_english_without_real_paths() {
     let shots = shots();
-    assert_eq!(shots.len(), 4);
+    assert_eq!(shots.len(), 5);
     for (name, buf) in &shots {
         let text: String = buf.content.iter().map(|c| c.symbol()).collect();
         assert!(text.contains("acme-api"), "{name}");

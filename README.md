@@ -132,7 +132,10 @@ See [`docs/CLI.md`](docs/CLI.md) for launch commands and [`docs/VERIFICATION.md`
 ## More Screenshots
 
 <details>
-<summary>Task Board, Inline Diff Review & Quota Monitor</summary>
+<summary>Grid, Task Board, Inline Diff Review & Quota Monitor</summary>
+
+### Grid: Four Sessions at Once (`:grid`)
+![ertangle Grid View](docs/images/tui-grid.png)
 
 ### Shared Task Board with Dependencies (`Tasks` tab)
 ![ertangle Task Board](docs/images/tui-tasks.png)

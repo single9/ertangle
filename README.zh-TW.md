@@ -132,7 +132,10 @@ ertangle   # 或短別名：ert
 ## 更多畫面截圖
 
 <details>
-<summary>任務看板、行內 Diff 審查與額度監控</summary>
+<summary>Grid、任務看板、行內 Diff 審查與額度監控</summary>
+
+### Grid：同時看四個 session (`:grid`)
+![ertangle Grid 檢視](docs/images/tui-grid.png)
 
 ### 任務看板與相依性 (`Tasks` 分頁)
 ![ertangle 任務看板](docs/images/tui-tasks.png)
