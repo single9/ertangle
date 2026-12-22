@@ -6528,6 +6528,14 @@ msgid "找到多個符合的檔案：{path}"
 msgstr ""
 
 #: crates/ertangle-tui/src/mouse.rs
+msgid "找不到標題：{anchor}"
+msgstr ""
+
+#: crates/ertangle-tui/src/mouse.rs
+msgid "此處無法跳至錨點：{anchor}"
+msgstr ""
+
+#: crates/ertangle-tui/src/mouse.rs
 msgid "SSH/無桌面環境無法直接開啟，已複製連結 ({backend})：{url}"
 msgstr ""
 
@@ -6644,8 +6652,12 @@ msgstr ""
 msgid "圖片檔案過大 (超過 {limit} 上限)"
 msgstr ""
 
-#: crates/ertangle-tui/src/preview.rs
+#: crates/ertangle-tui/src/preview.rs crates/ertangle-tui/src/preview.rs
 msgid "無法解碼圖片：{err}"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "(空白檔案)"
 msgstr ""
 
 #: crates/ertangle-tui/src/preview.rs
@@ -6666,10 +6678,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/preview.rs
 msgid "按 y 複製路徑，或按 o 嘗試以外部程式開啟"
-msgstr ""
-
-#: crates/ertangle-tui/src/preview.rs
-msgid "(空白檔案)"
 msgstr ""
 
 #: crates/ertangle-tui/src/preview.rs

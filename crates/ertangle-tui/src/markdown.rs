@@ -613,13 +613,12 @@ fn split_display_width(s: &str, budget: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut w = 0usize;
-    for ch in s.chars() {
-        let cw = ch.width().unwrap_or(0);
+    for (_, g, cw) in crate::columns::graphemes(s) {
         if w > 0 && w + cw > budget {
             out.push(std::mem::take(&mut cur));
             w = 0;
         }
-        cur.push(ch);
+        cur.push_str(g);
         w += cw;
     }
     if !cur.is_empty() || out.is_empty() {
@@ -1423,9 +1422,7 @@ pub fn wrap_line_with_links(
     for span in line.spans {
         let style = span.style;
         let mut buf = String::new();
-        for ch in span.content.chars() {
-            let cw = ch.width().unwrap_or(0);
-
+        for (_, g, cw) in crate::columns::graphemes(&span.content) {
             let matching_link_idx = line_links
                 .iter()
                 .position(|(s, e, _)| orig_col >= *s && orig_col < *e);
@@ -1477,7 +1474,7 @@ pub fn wrap_line_with_links(
                 out.push(Line::from(std::mem::take(&mut cur)));
                 cur_w = 0;
             }
-            buf.push(ch);
+            buf.push_str(g);
             cur_w += cw;
             orig_col += cw;
         }

@@ -5,6 +5,7 @@
 //! filesystem, and the text used for selection, copy and search stays plain.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::num::NonZeroU16;
 use std::path::Path;
@@ -93,8 +94,14 @@ pub(crate) struct RowLink {
     pub(crate) url: String,
 }
 
+/// Columns scanned on each side of the shown rows. A longer URL is not emitted anyway.
+const SCAN_MARGIN: usize = MAX_URL_BYTES + 1;
+/// Table cells longer than this get no bare-URL links.
+const MAX_CELL_SCAN: usize = 64 * 1024;
+
 /// Links on rows `rows` of rendered lines: Markdown links, then bare `http(s)` URLs (including
-/// ones split across wrapped rows).
+/// ones split across wrapped rows). The cells of a Markdown link never take a URL from its label,
+/// even when its own target may not be emitted.
 pub(crate) fn row_links(
     lines: &[Line<'static>],
     meta: &[WrapRowMeta],
@@ -103,9 +110,9 @@ pub(crate) fn row_links(
     base_dir: Option<&Path>,
     cfg: &Osc8,
 ) -> Vec<RowLink> {
-    let mut out: Vec<RowLink> = links
+    let markdown: Vec<&LinkTarget> = links.iter().filter(|l| rows.contains(&l.line)).collect();
+    let mut out: Vec<RowLink> = markdown
         .iter()
-        .filter(|l| rows.contains(&l.line))
         .filter_map(|l| {
             Some(RowLink {
                 line: l.line,
@@ -115,82 +122,66 @@ pub(crate) fn row_links(
             })
         })
         .collect();
-    let text = |row: usize| -> String {
-        lines.get(row).map_or_else(String::new, |l| {
-            l.spans.iter().map(|s| s.content.as_ref()).collect()
-        })
-    };
-    let mut push = |line: usize, start: usize, end: usize, url: &str| {
-        let taken = out
+    for (line, start, end, url) in bare_urls(lines, meta, rows) {
+        let in_markdown = markdown
             .iter()
-            .any(|l| l.line == line && start < l.end && l.start < end);
-        if start < end && !taken {
-            if let Some(url) = link_url(url, base_dir, cfg) {
-                out.push(RowLink {
-                    line,
-                    start,
-                    end,
-                    url,
-                });
-            }
+            .any(|l| l.line == line && start < l.col_end && l.col_start < end);
+        if let Some(url) = link_url(&url, base_dir, cfg).filter(|_| !in_markdown) {
+            out.push(RowLink {
+                line,
+                start,
+                end,
+                url,
+            });
         }
-    };
-    let bare = |joined: &str| {
-        crate::mouse::url_spans(joined)
-            .into_iter()
-            .filter(|(_, _, u)| u.starts_with("http"))
-    };
-    let soft = |row: usize| meta.get(row).is_some_and(|m| m.soft_wrap);
+    }
+    out
+}
+
+fn web_urls(text: &str) -> impl Iterator<Item = (usize, usize, String)> {
+    crate::mouse::url_spans(text)
+        .into_iter()
+        .filter(|(_, _, url)| url.starts_with("http"))
+}
+
+/// `(row, start column, end column, URL)` of the bare URLs shown on `rows`.
+fn bare_urls(
+    lines: &[Line<'static>],
+    meta: &[WrapRowMeta],
+    rows: std::ops::Range<usize>,
+) -> Vec<(usize, usize, usize, String)> {
+    let mut out = Vec::new();
+    let mut cells = HashMap::new();
+    let end = rows.end.min(lines.len());
     let mut row = rows.start;
-    while row < rows.end.min(lines.len()) {
+    while row < end {
         if let Some(m) = meta.get(row).filter(|m| !m.cells.is_empty()) {
-            for cell in &m.cells {
-                for (from, to, url) in bare(&cell.text) {
-                    let a = from.max(cell.offset);
-                    let b = to.min(cell.offset.saturating_add(cell.width));
+            for cell in m.cells.iter().filter(|c| c.text.len() <= MAX_CELL_SCAN) {
+                let urls = cells
+                    .entry(cell.text.as_ptr())
+                    .or_insert_with(|| web_urls(&cell.text).collect::<Vec<_>>());
+                for (from, to, url) in urls {
+                    let a = (*from).max(cell.offset);
+                    let b = (*to).min(cell.offset.saturating_add(cell.width));
                     if a < b {
-                        push(
-                            row,
-                            cell.col + (a - cell.offset),
-                            cell.col + (b - cell.offset),
-                            &url,
-                        );
+                        let col = |x: usize| cell.col + (x - cell.offset);
+                        out.push((row, col(a), col(b), url.clone()));
                     }
                 }
             }
             row += 1;
             continue;
         }
-        let mut first = row;
-        while first > 0 && soft(first) {
-            first -= 1;
+        let mut next = row + 1;
+        while next < end && crate::logical::is_continuation(meta, next) {
+            next += 1;
         }
-        let mut end = row + 1;
-        while end < lines.len() && soft(end) {
-            end += 1;
+        let logical = crate::logical::join(lines, meta, row..next, SCAN_MARGIN);
+        for (from, to, url) in web_urls(&logical.text) {
+            let shown = logical.spans(from..to).filter(|(r, ..)| rows.contains(r));
+            out.extend(shown.map(|(r, a, b)| (r, a, b, url.clone())));
         }
-        let mut joined = String::new();
-        // (row, screen column of its content, offset in the joined line, content width)
-        let mut parts = Vec::new();
-        for r in first..end {
-            let full = text(r);
-            let m = meta.get(r);
-            let start = m.map_or(0, |m| m.content_col_start);
-            let stop = m.and_then(|m| m.content_col_end).unwrap_or(full.width());
-            let part = crate::mouse::slice_display_range(&full, start, stop);
-            parts.push((r, start, joined.width(), part.width()));
-            joined.push_str(&part);
-        }
-        for (from, to, url) in bare(&joined) {
-            for &(r, start, offset, width) in &parts {
-                let a = from.max(offset);
-                let b = to.min(offset + width);
-                if rows.contains(&r) && a < b {
-                    push(r, start + (a - offset), start + (b - offset), &url);
-                }
-            }
-        }
-        row = end;
+        row = next;
     }
     out
 }
@@ -399,6 +390,39 @@ mod tests {
         assert!(found
             .iter()
             .all(|l| l.url == "https://e.com/a/long/path/in/a/cell"));
+    }
+
+    #[test]
+    fn a_rejected_link_never_takes_a_url_from_its_label() {
+        for src in [
+            "[https://good.com/login](javascript:alert(1))",
+            "[https://good.com/a/very/long/label/that/wraps](javascript:x)",
+            "| a |\n| - |\n| [https://good.com](mailto:a@b) |",
+        ] {
+            let lines: Vec<&str> = src.split('\n').collect();
+            let (_, found) = draw(&lines, 24);
+            assert!(found.is_empty(), "{src}: {found:?}");
+        }
+        let long = format!("[https://good.com](https://e.com/{})", "a".repeat(2100));
+        assert!(draw(&[&long], 40).1.is_empty());
+    }
+
+    #[test]
+    fn extreme_lines_are_scanned_only_around_what_is_shown() {
+        let url = "https://example.com/a ";
+        let line = url.repeat(500_000 / url.len());
+        let lines = crate::markdown::wrap_line(Line::raw(line), 100);
+        let meta: Vec<WrapRowMeta> = (0..lines.len())
+            .map(|row| WrapRowMeta {
+                soft_wrap: row > 0,
+                ..WrapRowMeta::default()
+            })
+            .collect();
+        let logical = crate::logical::join(&lines, &meta, 2000..2040, SCAN_MARGIN);
+        assert!(logical.text.len() < 16 * 1024, "{}", logical.text.len());
+        let found = row_links(&lines, &meta, &[], 2000..2040, None, &local());
+        assert!(!found.is_empty());
+        assert!(found.iter().all(|l| l.url == "https://example.com/a"));
     }
 
     #[test]

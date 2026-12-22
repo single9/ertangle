@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -13,7 +14,7 @@ use ratatui::style::{Modifier, Style};
 use tr::tr;
 
 use crate::app::{App, CenterView, Mode, TranscriptStamp};
-use crate::mouse::{Located, LocatedKind, PathResolutionContext};
+use crate::mouse::{Located, LocatedKind, SessionDirs};
 
 /// Resolutions remembered before the cache is dropped and refilled.
 const CACHE_LIMIT: usize = 256;
@@ -23,7 +24,23 @@ const CACHE_LIMIT: usize = 256;
 pub(crate) struct Hover {
     current: Option<Current>,
     /// Path tokens already looked up: (session, preview directory, candidates) to the hint.
-    resolved: HashMap<(String, Option<PathBuf>, Vec<String>), Option<String>>,
+    resolved: HashMap<(String, Option<PathBuf>, Vec<String>), Lookup>,
+}
+
+/// How long a "no such file" answer is believed: the file may be created at any time.
+const MISS_TTL: Duration = Duration::from_secs(3);
+
+struct Lookup {
+    target: Option<String>,
+    at: Instant,
+    /// The transcript it was asked from.
+    stamp: Option<TranscriptStamp>,
+}
+
+impl Lookup {
+    fn is_valid(&self, stamp: Option<TranscriptStamp>, now: Instant) -> bool {
+        self.target.is_some() || (self.stamp == stamp && now.duration_since(self.at) < MISS_TTL)
+    }
 }
 
 struct Current {
@@ -189,14 +206,22 @@ fn target_of(
         LocatedKind::Paths(candidates) => {
             let session = app.selected_id().unwrap_or_default();
             let key = (session, preview_dir.clone(), candidates.clone());
-            let target = match app.hover.resolved.get(&key) {
-                Some(cached) => cached.clone(),
+            let stamp = app.md_cache.as_ref().map(|c| c.stamp);
+            let now = Instant::now();
+            let cached = app.hover.resolved.get(&key);
+            let target = match cached.filter(|l| l.is_valid(stamp, now)) {
+                Some(lookup) => lookup.target.clone(),
                 None => {
                     let target = resolve_without_git(app, candidates, preview_dir.as_deref());
                     if app.hover.resolved.len() >= CACHE_LIMIT {
                         app.hover.resolved.clear();
                     }
-                    app.hover.resolved.insert(key, target.clone());
+                    let lookup = Lookup {
+                        target: target.clone(),
+                        at: now,
+                        stamp,
+                    };
+                    app.hover.resolved.insert(key, lookup);
                     target
                 }
             }?;
@@ -212,15 +237,8 @@ fn resolve_without_git(
     candidates: &[String],
     preview_dir: Option<&Path>,
 ) -> Option<String> {
-    let (base_cwd, repo_root) = crate::mouse::session_paths(app);
-    let ctx = PathResolutionContext {
-        preview_dir,
-        base_cwd: Some(base_cwd.as_path()),
-        repo_root: repo_root.as_deref(),
-        active_project: (!app.active_project.as_os_str().is_empty())
-            .then_some(app.active_project.as_path()),
-        allow_git_ls_files: false,
-    };
+    let dirs = SessionDirs::of(app);
+    let ctx = dirs.context(preview_dir, false);
     candidates
         .iter()
         .find(|cand| {
@@ -306,5 +324,26 @@ pub(crate) fn paint_preview(app: &mut App, buf: &mut Buffer) {
     let spans = live_spans(app, true);
     if let Some((area, first_line)) = app.file_preview.as_ref().and_then(|p| p.text_area()) {
         paint(buf, area, first_line, &spans, hover_style(app));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_file_is_asked_again_later_or_after_new_output() {
+        let now = Instant::now();
+        let stamp = Some(TranscriptStamp::default());
+        let mut lookup = Lookup {
+            target: None,
+            at: now,
+            stamp,
+        };
+        assert!(lookup.is_valid(stamp, now));
+        assert!(!lookup.is_valid(stamp, now + MISS_TTL));
+        assert!(!lookup.is_valid(None, now));
+        lookup.target = Some("a.rs".into());
+        assert!(lookup.is_valid(None, now + MISS_TTL));
     }
 }

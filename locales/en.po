@@ -6578,6 +6578,14 @@ msgid "找到多個符合的檔案：{path}"
 msgstr "Multiple matching files found: {path}"
 
 #: crates/ertangle-tui/src/mouse.rs
+msgid "找不到標題：{anchor}"
+msgstr "Heading not found: {anchor}"
+
+#: crates/ertangle-tui/src/mouse.rs
+msgid "此處無法跳至錨點：{anchor}"
+msgstr "Cannot jump to an anchor here: {anchor}"
+
+#: crates/ertangle-tui/src/mouse.rs
 msgid "SSH/無桌面環境無法直接開啟，已複製連結 ({backend})：{url}"
 msgstr "Cannot open directly over SSH/headless; copied link ({backend}): {url}"
 
@@ -6699,6 +6707,10 @@ msgid "無法解碼圖片：{err}"
 msgstr "Failed to decode image: {err}"
 
 #: crates/ertangle-tui/src/preview.rs
+msgid "(空白檔案)"
+msgstr "(empty file)"
+
+#: crates/ertangle-tui/src/preview.rs
 msgid " [已截斷]"
 msgstr " [truncated]"
 
@@ -6717,10 +6729,6 @@ msgstr "Size:"
 #: crates/ertangle-tui/src/preview.rs
 msgid "按 y 複製路徑，或按 o 嘗試以外部程式開啟"
 msgstr "Press y to copy path, or o to open externally"
-
-#: crates/ertangle-tui/src/preview.rs
-msgid "(空白檔案)"
-msgstr "(empty file)"
 
 #: crates/ertangle-tui/src/preview.rs
 msgid "y 複製路徑 · o 外部開啟 · Esc/q 關閉"

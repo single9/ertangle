@@ -14,6 +14,7 @@ mod approval;
 mod attach;
 mod clipboard;
 mod clipboard_image;
+mod columns;
 mod commands;
 mod diff;
 mod draw;
@@ -26,6 +27,7 @@ mod hover;
 mod hyperlink;
 mod input;
 mod inputbox;
+mod logical;
 mod markdown;
 mod menu;
 mod mouse;
@@ -721,6 +723,9 @@ fn handle_batch(app: &mut App, writer: &mut HostRouter, events: Vec<CtEvent>) ->
                     CtEvent::Mouse(_) | CtEvent::Resize(..) | CtEvent::FocusLost
                 ) {
                     hover::clear(app);
+                }
+                if let (CtEvent::Resize(..), Some(p)) = (&ev, app.file_preview.as_mut()) {
+                    p.refresh_cell_size(preview::window_cell_size());
                 }
                 dirty = true;
                 handle_event(app, writer, ev)?;

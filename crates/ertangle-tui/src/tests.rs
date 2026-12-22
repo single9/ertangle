@@ -3,7 +3,7 @@ use ertangle_core::{Cost, Role, Session};
 use ratatui::backend::TestBackend;
 use std::collections::VecDeque;
 
-fn sample_app(lines: &[&str]) -> App {
+pub(crate) fn sample_app(lines: &[&str]) -> App {
     let mut app = test_app();
     let s = Session {
         remote_parent: None,
@@ -15085,38 +15085,66 @@ fn both_hosts_list_the_same_projects_after_one_is_removed() {
     assert!(!viewer.is_project_hidden_on("remote_box", "/work/old"));
 }
 
-#[test]
-fn osc8_links_are_added_to_the_transcript_and_not_over_the_preview() {
-    let linked = |buf: &ratatui::buffer::Buffer| {
-        buf.content
-            .iter()
-            .filter(|c| c.symbol().contains("\x1b]8;id="))
-            .count()
-    };
-    let mut app = sample_app(&["go https://example.com/a now"]);
+/// The OSC 8 sequences of a full draw.
+fn osc8_cells(app: &mut App) -> Vec<String> {
+    let mut terminal = hover_terminal();
+    let frame = terminal.draw(|f| crate::draw::draw(f, app)).unwrap();
+    frame
+        .buffer
+        .content
+        .iter()
+        .filter(|c| c.symbol().contains("\x1b]8;id="))
+        .map(|c| c.symbol().to_string())
+        .collect()
+}
+
+fn osc8_app(transcript: &str) -> App {
+    let mut app = sample_app(&[transcript]);
     app.osc8 = Some(crate::hyperlink::Osc8 {
         file_host: Some("box".into()),
     });
-    let area = ratatui::layout::Rect::new(0, 0, 60, 10);
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 10)).unwrap();
-    let frame = terminal
-        .draw(|f| {
-            crate::hyperlink::reset();
-            crate::draw::draw_transcript(f, area, &mut app);
-            crate::hyperlink::flush(f.buffer_mut());
-        })
-        .unwrap();
-    assert_eq!(linked(frame.buffer), "https://example.com/a".len());
+    app
+}
 
-    let frame = terminal
-        .draw(|f| {
-            crate::hyperlink::reset();
-            crate::draw::draw_transcript(f, area, &mut app);
-            crate::draw::clear_overlay(f, area, &crate::theme::Theme::default());
-            crate::hyperlink::flush(f.buffer_mut());
-        })
-        .unwrap();
-    assert_eq!(linked(frame.buffer), 0);
+#[test]
+fn osc8_links_cover_the_transcript_and_preview_but_not_what_is_under_it() {
+    let dir = ertangle_test_support::temp_dir("ertangle-osc8-preview");
+    let under = "go https://under.example/a now";
+    let mut app = osc8_app(under);
+    let linked = osc8_cells(&mut app);
+    assert_eq!(linked.len(), "https://under.example/a".len());
+
+    for (name, text) in [
+        ("a.md", "see [it](https://rendered.example/) here\n"),
+        ("a.txt", "see https://raw.example/ here\n"),
+    ] {
+        let file = dir.join(name);
+        std::fs::write(&file, text).unwrap();
+        let mut app = osc8_app(under);
+        app.file_preview =
+            Some(crate::preview::FilePreview::open(file.to_str().unwrap(), None).unwrap());
+        let cells = osc8_cells(&mut app);
+        assert!(!cells.is_empty(), "{name}");
+        let host = if name == "a.md" { "rendered" } else { "raw" };
+        assert!(cells.iter().all(|c| c.contains(host)), "{name}: {cells:?}");
+    }
+}
+
+#[test]
+fn sessions_on_another_host_get_no_file_links() {
+    let dir = ertangle_test_support::temp_dir("ertangle-osc8-remote");
+    let file = dir.join("a.md");
+    std::fs::write(&file, "[b](/tmp/b.rs)\n").unwrap();
+    for (host, expected) in [("local", true), ("box", false)] {
+        let mut app = osc8_app("see [a](/tmp/a.rs) now");
+        app.active_host = host.into();
+        let file_links = |app: &mut App| osc8_cells(app).iter().any(|c| c.contains("file://"));
+        assert_eq!(file_links(&mut app), expected, "transcript {host}");
+        let mut preview = crate::preview::FilePreview::open(file.to_str().unwrap(), None).unwrap();
+        preview.owner_remote = app.session_is_remote(app.selected_id().as_deref());
+        app.file_preview = Some(preview);
+        assert_eq!(file_links(&mut app), expected, "preview {host}");
+    }
 }
 
 /// Draw `app` and return the screen position of the first cell of `needle`.
@@ -15177,7 +15205,8 @@ fn hover_marks_each_link_kind_and_only_redraws_on_change() {
         "not missing.bin or words",
         &long,
     ]);
-    app.active_project = dir;
+    let id = app.selected_id().unwrap();
+    app.state.sessions.get_mut(&id).unwrap().cwd = dir.display().to_string();
     app.status.clear();
     let mut terminal = hover_terminal();
 

@@ -1719,6 +1719,15 @@ impl App {
         None
     }
 
+    /// Whether a session's files are on another machine. Without a session, the active host
+    /// decides.
+    pub(crate) fn session_is_remote(&self, session_id: Option<&str>) -> bool {
+        session_id
+            .and_then(|id| self.session_host(id))
+            .unwrap_or_else(|| self.active_host.clone())
+            != "local"
+    }
+
     pub(crate) fn sync_active_host_from_selection(&mut self) {
         let new_host = self.selected_host();
         if new_host != self.active_host {
@@ -3677,6 +3686,8 @@ pub(crate) struct RenderSnapshot {
     home_project: String,
     active_host: String,
     preview_path: Option<std::path::PathBuf>,
+    /// A new cell size redraws the preview image from scratch.
+    image_cell: Option<(u16, u16)>,
     has_bus_overlay: bool,
     has_right_bus: bool,
     is_flow_list: bool,
@@ -3700,6 +3711,7 @@ impl App {
             home_project: self.home_project.clone(),
             active_host: self.active_host.clone(),
             preview_path: self.file_preview.as_ref().map(|p| p.path.clone()),
+            image_cell: self.file_preview.as_ref().and_then(|p| p.image_cell()),
             has_bus_overlay: self.bus_overlay,
             has_right_bus: self.right_bus,
             is_flow_list: self.flow_list,

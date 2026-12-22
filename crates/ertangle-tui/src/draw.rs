@@ -3478,10 +3478,7 @@ fn dim_prompt_rows<'a>(
 /// The hyperlink settings for a session's text. Files of a session on another host get no links.
 fn transcript_osc8(app: &App, session: Option<&str>) -> Option<crate::hyperlink::Osc8> {
     let mut osc8 = app.osc8.clone()?;
-    if session
-        .and_then(|id| app.session_host(id))
-        .is_some_and(|host| host != "local")
-    {
+    if app.session_is_remote(session) {
         osc8.file_host = None;
     }
     Some(osc8)
