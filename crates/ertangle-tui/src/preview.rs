@@ -19,10 +19,11 @@ use ratatui_image::protocol::iterm2::Iterm2;
 use ratatui_image::protocol::kitty::StatefulKitty;
 use ratatui_image::protocol::{StatefulProtocol, StatefulProtocolType};
 use ratatui_image::{FontSize, Resize, StatefulImage};
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tr::tr;
@@ -739,22 +740,59 @@ pub(crate) fn map_removed_worktree_path(path: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(repo_prefix).join(rel))
 }
 
-/// Search `git ls-files` in `dir` for a unique path-component-boundary suffix match.
-fn git_ls_files_suffix_match(dir: &Path, norm_rel: &str) -> PathLookup {
-    let output = match std::process::Command::new("git")
+/// Output of `git ls-files -z` per directory, so that resolving many candidates of one click runs
+/// git once for each.
+#[derive(Debug)]
+pub(crate) struct TrackedFiles {
+    lister: fn(&Path) -> Option<Vec<u8>>,
+    listed: RefCell<HashMap<PathBuf, Rc<Option<Vec<u8>>>>>,
+}
+
+impl Default for TrackedFiles {
+    fn default() -> Self {
+        Self::new(git_ls_files)
+    }
+}
+
+impl TrackedFiles {
+    pub(crate) fn new(lister: fn(&Path) -> Option<Vec<u8>>) -> Self {
+        Self {
+            lister,
+            listed: RefCell::default(),
+        }
+    }
+
+    fn of(&self, dir: &Path) -> Rc<Option<Vec<u8>>> {
+        Rc::clone(
+            self.listed
+                .borrow_mut()
+                .entry(dir.to_path_buf())
+                .or_insert_with(|| Rc::new((self.lister)(dir))),
+        )
+    }
+}
+
+fn git_ls_files(dir: &Path) -> Option<Vec<u8>> {
+    let output = std::process::Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(["-c", "core.fsmonitor=false", "ls-files", "-z"])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()
-    {
-        Ok(o) if o.status.success() => o,
-        _ => return PathLookup::NotFound,
+        .ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+/// Search the tracked files of `dir` for a unique path-component-boundary suffix match.
+fn git_ls_files_suffix_match(tracked: &TrackedFiles, dir: &Path, norm_rel: &str) -> PathLookup {
+    let listed = tracked.of(dir);
+    let Some(stdout) = listed.as_deref() else {
+        return PathLookup::NotFound;
     };
     let slash_suffix = format!("/{norm_rel}");
     let mut matches: Vec<String> = Vec::new();
-    for raw in output.stdout.split(|&b| b == 0) {
+    for raw in stdout.split(|&b| b == 0) {
         if raw.is_empty() {
             continue;
         }
@@ -843,6 +881,14 @@ fn resolve_tracked(decoded_path: &str, ctx: &PathResolutionContext<'_>) -> PathL
     if norm.is_empty() {
         return PathLookup::NotFound;
     }
+    let own;
+    let tracked = match ctx.tracked {
+        Some(tracked) => tracked,
+        None => {
+            own = TrackedFiles::default();
+            &own
+        }
+    };
     let mut tried: Vec<&Path> = Vec::new();
     for dir in [ctx.base_cwd, ctx.repo_root, ctx.active_project]
         .into_iter()
@@ -852,7 +898,7 @@ fn resolve_tracked(decoded_path: &str, ctx: &PathResolutionContext<'_>) -> PathL
             continue;
         }
         tried.push(dir);
-        match git_ls_files_suffix_match(dir, norm) {
+        match git_ls_files_suffix_match(tracked, dir, norm) {
             PathLookup::NotFound => continue,
             other => return other,
         }

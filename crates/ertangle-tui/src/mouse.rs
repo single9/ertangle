@@ -592,6 +592,8 @@ pub(crate) struct PathResolutionContext<'a> {
     pub(crate) repo_root: Option<&'a std::path::Path>,
     pub(crate) active_project: Option<&'a std::path::Path>,
     pub(crate) allow_git_ls_files: bool,
+    /// Shared by the lookups of one click; without it each lookup lists the files itself.
+    pub(crate) tracked: Option<&'a crate::preview::TrackedFiles>,
 }
 
 /// True when a mouse event is a Ctrl+click (Control or Super + left Down, or Control + right Down for macOS).
@@ -650,6 +652,7 @@ impl SessionDirs {
             repo_root: self.repo_root.as_deref(),
             active_project: self.project.as_deref(),
             allow_git_ls_files,
+            tracked: None,
         }
     }
 }
@@ -832,8 +835,23 @@ pub(crate) fn open_located(
         LocatedKind::Paths(candidates) => candidates,
     };
 
+    let tracked = crate::preview::TrackedFiles::default();
+    open_path_candidates(app, candidates, preview_dir, report_unresolved, &tracked)
+}
+
+/// Open the first candidate that names a file.
+fn open_path_candidates(
+    app: &mut App,
+    candidates: Vec<String>,
+    preview_dir: Option<&std::path::Path>,
+    report_unresolved: bool,
+    tracked: &crate::preview::TrackedFiles,
+) -> bool {
     let dirs = SessionDirs::of(app);
-    let ctx = dirs.context(preview_dir, true);
+    let ctx = PathResolutionContext {
+        tracked: Some(tracked),
+        ..dirs.context(preview_dir, true)
+    };
 
     let mut ambiguous_target: Option<String> = None;
     for cand in &candidates {
@@ -1095,7 +1113,7 @@ fn extract_backtick_span_at_col(text: &str, col: usize) -> Option<String> {
     (!inner.is_empty() && (inner.contains('/') || inner.contains('.'))).then(|| inner.to_string())
 }
 
-/// Paths tried inside one token. A click may run `git ls-files` for each.
+/// Paths tried inside one token.
 const MAX_UNGLUED: usize = 6;
 
 /// The paths around byte `hit` left when prose written against `token` without a space is cut
@@ -1232,6 +1250,30 @@ fn open_external(url: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_lists_each_directory_once() {
+        thread_local!(static LISTED: std::cell::RefCell<Vec<std::path::PathBuf>> = Default::default());
+        fn lister(dir: &std::path::Path) -> Option<Vec<u8>> {
+            LISTED.with(|l| l.borrow_mut().push(dir.to_path_buf()));
+            Some(b"docs/note.md\0".to_vec())
+        }
+        let mut app = crate::tests::sample_app(&[]);
+        let text = "目前支援PNG/JPEG與GIF/WebP格式";
+        let col = crate::columns::width(text.split("GIF").next().unwrap_or_default());
+        let candidates = extract_path_candidates_at_col(text, col);
+        assert!(candidates.len() > 2, "{candidates:?}");
+        let tracked = crate::preview::TrackedFiles::new(lister);
+        assert!(open_path_candidates(
+            &mut app, candidates, None, true, &tracked
+        ));
+        let mut listed = LISTED.with(|l| l.take());
+        assert!(!listed.is_empty());
+        let runs = listed.len();
+        listed.sort();
+        listed.dedup();
+        assert_eq!(listed.len(), runs);
+    }
 
     #[test]
     fn ssh_or_headless_prefers_clipboard_copy_over_gui_open() {
