@@ -1,6 +1,40 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [1.16.0] - 2026-12-23
+
+Upgrading: an ACP session that already has a recorded cost takes the first cost its agent reports after the upgrade as the starting point, so that one report is not charged. The demo video in the README still shows the previous look.
+
+### 🚀 Features
+
+- *(tui)* Open links and file paths in transcripts with a click or `Ctrl`+click, including wrapped lines, code blocks, table cells and paths written against Chinese text
+- *(tui)* Underline links under the mouse and show their target in the status line
+- *(tui)* Emit OSC 8 hyperlinks, so terminals such as iTerm2 and Ghostty open links with `Cmd`+click
+- *(preview)* Show PNG, JPEG, GIF, WebP and BMP images in the TUI file preview
+- *(preview)* Syntax highlight source files and code blocks in the TUI and the web version
+- *(web)* Open images under your home directory, except in hidden files and directories, and sandbox served files
+- *(tui)* Refine the look of selected rows, tabs, tasks, diffs and the grid
+- *(daemon)* Warn when a task is assigned to a worker whose context is already large (T224)
+- *(compact)* Add `[auto_compact].cold_hint_min_tokens` for the cold cache hint
+- *(stats)* Show the cache writes of turns that started after an idle hour (`IdleCW`)
+
+### 🐛 Bug Fixes
+
+- *(web)* Open file paths in messages, and scroll code previews sideways as a whole instead of line by line
+- *(web)* Keep URLs intact when they contain a file path in brackets
+- *(compact)* Skip idle auto-compact once the prompt cache has expired
+- *(usage)* Count the tokens of all models Claude used, and keep the cost of resumed ACP sessions (T223)
+- *(usage)* Stop adding up the running cost totals that ACP agents report (T225)
+- *(usage)* Take back estimated cache tokens when the agent reports its own figures late
+- *(stats)* Correct `--since` ranges, read archived sessions and rotated logs, and do not count a session again after an estimate is corrected
+- *(daemon)* Keep the idle time of a session when a message could not be sent
+- *(daemon)* Keep the next event readable after a power loss or a full disk cut off the event log
+- *(claude)* List agent commands before the first prompt
+
+### 📚 Documentation
+
+- Add a grid screenshot and refresh the TUI screenshots
+
 ## [1.15.0] - 2026-12-18
 
 ### 🚀 Features

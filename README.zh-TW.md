@@ -32,6 +32,7 @@ https://github.com/user-attachments/assets/ead0f695-d0aa-42f3-a4aa-cbc8509b4913
 - **看得懂的核准提示**：預設的 `auto` 模式會自動核准一般操作，難以復原的操作則會先問你：強制 push、存取 SSH 金鑰，以及刪除專案外的目錄。提示會顯示完整的指令或檔案修改內容，以及需要核准的原因。每一項都可以在 `:settings` 設為先詢問、允許或拒絕。
 - **額度感知與跨 Agent 無縫交接**：即時監控各家帳號的 `5h / 7d` 額度。當某家快達上限時，可透過 `:handoff` 把同一個 worktree、分支與自動整理的交接摘要無縫交給另一家 Agent 接棒，發給舊 session 的訊息也會自動轉寄。Session 達到用量上限時會停下並通知 Coordinator，調高上限 (`:budget`) 即可繼續。TUI 會顯示各 Session 的 prompt 快取命中率，並在快取過期時提醒。`ertangle stats` 可依 Agent、角色、模型或 Session 彙整 Token 與費用。每個角色也能各自設定 context 上限與允許的模型。
 - **常駐 Daemon、多主機聚合與手機 Web PWA**：輕量原生 Rust + Ratatui 打造。按 `q` 離開 TUI 後 Agent 繼續在背景執行。標頭第一列的專案列會顯示每個專案有幾個 Session 在等你、失敗或執行中，按 `Space 1`–`Space 9` 或 `,` / `.` 切換專案，按 `w` 跨專案／跨主機跳轉至待處理請求。按 `Space w` 顯示終端機 QR Code，出門用手機就能看進度、核准權限、回答 Agent 問題與一鍵合併。
+- **直接從對話開啟檔案**：點一下訊息裡的連結或檔案路徑就能開啟。程式碼會依語法上色，訊息中的程式碼區塊也一樣，圖片可以直接在終端機裡看。Web 版同樣能開啟檔案與圖片。
 - **跨主機協作**：用 6 位數配對碼連接兩台機器一次即雙向可用，不需複製 token。配對後可在同一個 TUI 檢視並操作另一台主機的 Session (`:hosts` 管理已配對主機)，也能把 Worker 派到另一台主機執行。連線一律以 Noise 加密，並可隨時停用或忘記主機。詳見 [CLI](docs/CLI.zh-TW.md)、[TUI 指南](docs/TUI-GUIDE.zh-TW.md#跨主機配對) 與[設定文件](docs/CONFIG.zh-TW.md)。不需要程式碼的工作可用 `ertangle spawn --scratch --project @host` 在拋棄式目錄執行 agent。
 
 ```text
