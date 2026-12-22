@@ -1704,4 +1704,23 @@ mod tests {
         assert_eq!(report.totals.input_tokens, 10_000);
         assert_eq!(report.totals.output_tokens, 1_000);
     }
+
+    #[test]
+    fn stats_keeps_the_idle_clock_when_a_prompt_was_not_sent() {
+        let hour = 3_600_000;
+        let status = |seq, ts, status| status_line(seq, ts, "s1", status);
+        let path = write_fixture(
+            "stats-failed-send.jsonl",
+            &[
+                cost_line(1, 1_000, "s1", 0.0, 1_000, 100),
+                status(2, 2 * hour, SessionStatus::Busy),
+                status(3, 2 * hour, SessionStatus::Starting),
+                status(4, 2 * hour, SessionStatus::Idle),
+                cost_line(5, 2 * hour + 1_000, "s1", 0.0, 2_000, 300),
+            ],
+        );
+        let report =
+            build_stats_report(&path, None, StatsGroupBy::Session, None, 3 * hour).unwrap();
+        assert_eq!(report.totals.idle_cache_write_tokens, 200);
+    }
 }

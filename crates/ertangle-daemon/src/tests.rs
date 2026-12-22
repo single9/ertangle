@@ -15823,6 +15823,48 @@ fn prompt_sent_while_busy_is_pending_until_the_agent_echoes_it() {
 }
 
 #[test]
+fn a_failed_send_keeps_the_idle_clock_for_clients_and_replay() {
+    isolate_global_config();
+    let dir = temp_cwd();
+    let log = dir.join("events.jsonl");
+    let shared =
+        Shared::restore(&log, PolicyEngine::default(), std::env::temp_dir(), None).unwrap();
+    let ctl = MockCtl::default();
+    ctl.fail_send
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    add_session(
+        &shared,
+        "ses_idle",
+        "idle",
+        SessionStatus::Idle,
+        ctl.as_ctl(),
+        &dir,
+    );
+    // `add_session` only fills the live state; the log needs the session too.
+    let session = lock(&shared.inner).state.sessions["ses_idle"].clone();
+    shared.emit(Event::SessionStarted { session });
+    for status in [SessionStatus::Busy, SessionStatus::Idle] {
+        shared.emit(Event::SessionStatus {
+            session: "ses_idle".into(),
+            status,
+        });
+    }
+    let last_turn = lock(&shared.inner).state.sessions["ses_idle"].last_turn_ms;
+    std::thread::sleep(Duration::from_millis(5));
+
+    assert!(crate::handlers::session::send_prompt(&shared, "ses_idle", "go", &[], None).is_err());
+
+    // What a client or a log replay computes from the events alone.
+    shared.flush_log();
+    let (replayed, _) = replay_log(&log).unwrap();
+    let session = &replayed.sessions["ses_idle"];
+    assert_eq!(session.status, SessionStatus::Idle);
+    assert_eq!(session.last_turn_ms, last_turn);
+    let live = &lock(&shared.inner).state.sessions["ses_idle"];
+    assert_eq!(live.last_turn_ms, last_turn);
+}
+
+#[test]
 fn a_failed_send_while_busy_does_not_look_delivered() {
     let shared = test_shared();
     let dir = temp_cwd();

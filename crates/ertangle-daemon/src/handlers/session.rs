@@ -1226,7 +1226,7 @@ pub(crate) fn send_prompt(
         anyhow::bail!("{}", tr!("找不到 session {session}", session = sid));
     };
     shared.wake_if_sleeping(&sid, &ctl);
-    let (is_pty, was_idle, turn_running, last_turn_ms) = {
+    let (is_pty, was_idle, turn_running) = {
         let inner = lock(&shared.inner);
         let sess = inner.state.sessions.get(&sid);
         let status = sess.map(|s| s.status);
@@ -1237,7 +1237,6 @@ pub(crate) fn send_prompt(
                 status,
                 Some(SessionStatus::Busy | SessionStatus::WaitingApproval)
             ),
-            sess.and_then(|s| s.last_turn_ms),
         )
     };
     let shown = with_attachment_summary(text, attachments);
@@ -1273,16 +1272,14 @@ pub(crate) fn send_prompt(
             });
         }
         if !is_pty && was_idle {
-            shared.emit(Event::SessionStatus {
-                session: sid.clone(),
-                status: SessionStatus::Idle,
-            });
-            // No turn ran, so the prompt cache is as old as before: idle compact relies on it.
-            let mut inner = lock(&shared.inner);
-            if let Some(s) = inner.state.sessions.get_mut(&sid) {
-                if s.status == SessionStatus::Idle {
-                    s.last_turn_ms = last_turn_ms;
-                }
+            // No turn ran, so the prompt cache is as old as before. Only `Busy` -> `Idle` moves
+            // the idle clock in clients, log replay and `ertangle stats`, older ones included:
+            // going through `Starting` keeps it.
+            for status in [SessionStatus::Starting, SessionStatus::Idle] {
+                shared.emit(Event::SessionStatus {
+                    session: sid.clone(),
+                    status,
+                });
             }
         }
         return Err(e);
