@@ -343,6 +343,16 @@ Pairing a host again replaces its record.
 
 Paired devices have full control and the Web version speaks unencrypted HTTP, so use it only on a private network such as Tailscale. It is built into the binary and supports permission approvals, interactive questions, command palettes, `!` shell commands, file and image previews, and Diff review and merge.
 
+Which files the Web version can open:
+
+| Location | Files |
+| --- | --- |
+| Session workspaces and repositories, `~/.gemini/antigravity-cli/brain` | Any file |
+| `~/.ertangle`, `~/.claude`, `~/.codex`, the system temporary directory | Images only |
+| Anywhere else under your home directory, outside hidden files and directories | Images only, and only when the request is authenticated |
+
+A symlink counts as the file it points to, and files over 30 MB are not served. When the Web version needs no authentication (it listens on the loopback address only), the last row does not apply.
+
 Commands in the Web version work like the TUI's command lines. Type them at the start of the input, or tap the `: 命令` and `/ 指令` buttons above it (handy on a phone):
 
 | You type | Result |

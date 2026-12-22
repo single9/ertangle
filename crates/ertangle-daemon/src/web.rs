@@ -604,6 +604,8 @@ pub(crate) fn is_allowed_ws_origin(origin: Option<&str>, host: Option<&str>) -> 
     }
 }
 
+const TEXT_PLAIN: &str = "text/plain; charset=utf-8";
+
 /// Allowed image file extensions (used for filtering agent directories).
 pub(crate) const ALLOWED_IMAGE_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp", "avif",
@@ -637,6 +639,45 @@ pub(crate) fn is_file_access_allowed(
         return has_allowed_image_extension(canonical_target);
     }
     false
+}
+
+/// Whether an authenticated request may read this image from the user's home directory:
+/// an image below `canonical_home` with no hidden component under it. The target must already
+/// be canonical, so a symlink is judged by where it points.
+fn is_home_image(canonical_target: &Path, canonical_home: &Path) -> bool {
+    let Ok(below_home) = canonical_target.strip_prefix(canonical_home) else {
+        return false;
+    };
+    has_allowed_image_extension(canonical_target)
+        && !below_home
+            .components()
+            .any(|c| c.as_os_str().as_encoded_bytes().starts_with(b"."))
+}
+
+/// Keeps a served file (SVG, HTML) opened on its own from running scripts as the ertangle origin.
+const FILE_CSP: &str = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+
+/// Writes a `/file` response with its protective headers.
+fn write_file_response<W: Write>(
+    stream: &mut W,
+    status: &str,
+    content_type: &str,
+    body: &[u8],
+) -> Result<()> {
+    let header = format!(
+        "HTTP/1.1 {status}\r\n\
+         Content-Type: {content_type}\r\n\
+         Content-Length: {}\r\n\
+         Cache-Control: no-cache\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         Content-Security-Policy: {FILE_CSP}\r\n\
+         \r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()?;
+    Ok(())
 }
 
 /// Finds a file an agent named by a path that does not exist as written: inside a worktree that
@@ -781,6 +822,20 @@ pub(crate) fn serve_file_with_home<W: Write>(
     headers: &[String],
     home_dir: Option<&Path>,
 ) -> Result<()> {
+    let temp_dir = std::env::temp_dir();
+    serve_file_in(shared, stream, query_str, headers, home_dir, &temp_dir)
+}
+
+/// [`serve_file_with_home`] with the temporary directory given, so tests can place a home
+/// directory outside of it.
+fn serve_file_in<W: Write>(
+    shared: &Shared,
+    stream: &mut W,
+    query_str: Option<&str>,
+    headers: &[String],
+    home_dir: Option<&Path>,
+    temp_dir: &Path,
+) -> Result<()> {
     let mut target_path = None;
     let mut session_id = None;
     let mut query_token = None;
@@ -812,12 +867,12 @@ pub(crate) fn serve_file_with_home<W: Write>(
     }
 
     let Some(mut raw_path) = target_path else {
-        let resp = "HTTP/1.1 400 Bad Request\r\n\
-                    Content-Type: text/plain; charset=utf-8\r\n\
-                    \r\n缺少 path 參數";
-        stream.write_all(resp.as_bytes())?;
-        stream.flush()?;
-        return Ok(());
+        return write_file_response(
+            stream,
+            "400 Bad Request",
+            TEXT_PLAIN,
+            "缺少 path 參數".as_bytes(),
+        );
     };
 
     if let Some(rest) = raw_path.strip_prefix("file://") {
@@ -906,7 +961,7 @@ pub(crate) fn serve_file_with_home<W: Write>(
     let home_opt = home_dir
         .map(Path::to_path_buf)
         .or_else(|| std::env::var("HOME").ok().map(PathBuf::from));
-    if let Some(home_path) = home_opt {
+    if let Some(home_path) = &home_opt {
         let brain_dir = home_path.join(".gemini/antigravity-cli/brain");
         if brain_dir.is_dir() {
             if let Ok(c) = brain_dir.canonicalize() {
@@ -923,106 +978,51 @@ pub(crate) fn serve_file_with_home<W: Write>(
             }
         }
     }
-    if let Ok(c) = std::env::temp_dir().canonicalize() {
+    if let Ok(c) = temp_dir.canonicalize() {
         image_only_roots.push(c);
     }
 
+    let not_found = |stream: &mut W, path: &Path| {
+        let body = format!("找不到檔案：{}", path.display());
+        write_file_response(stream, "404 Not Found", TEXT_PLAIN, body.as_bytes())
+    };
     let resolved_path = match resolved_path.canonicalize() {
-        Ok(c) => c,
-        Err(_) => {
-            let body = format!("找不到檔案：{}", resolved_path.display());
-            let resp = format!(
-                "HTTP/1.1 404 Not Found\r\n\
-                 Content-Type: text/plain; charset=utf-8\r\n\
-                 Content-Length: {}\r\n\
-                 \r\n{}",
-                body.len(),
-                body
-            );
-            stream.write_all(resp.as_bytes())?;
-            stream.flush()?;
-            return Ok(());
-        }
+        Ok(c) if c.is_file() => c,
+        Ok(c) => return not_found(stream, &c),
+        Err(_) => return not_found(stream, &resolved_path),
     };
 
-    if !resolved_path.is_file() {
-        let body = format!("找不到檔案：{}", resolved_path.display());
-        let resp = format!(
-            "HTTP/1.1 404 Not Found\r\n\
-             Content-Type: text/plain; charset=utf-8\r\n\
-             Content-Length: {}\r\n\
-             \r\n{}",
-            body.len(),
-            body
-        );
-        stream.write_all(resp.as_bytes())?;
-        stream.flush()?;
-        return Ok(());
-    }
-
-    if !is_file_access_allowed(&resolved_path, &allowed_roots, &image_only_roots) {
+    // Only a signed-in client gets the wider image access, and only for the file itself.
+    let home_image = !highlight
+        && shared.web_requires_auth()
+        && home_opt
+            .and_then(|home| home.canonicalize().ok())
+            .is_some_and(|home| is_home_image(&resolved_path, &home));
+    if !home_image && !is_file_access_allowed(&resolved_path, &allowed_roots, &image_only_roots) {
         let body = "拒絕存取：路徑不在工作區範圍內";
-        let resp = format!(
-            "HTTP/1.1 403 Forbidden\r\n\
-             Content-Type: text/plain; charset=utf-8\r\n\
-             Content-Length: {}\r\n\
-             \r\n{}",
-            body.len(),
-            body
-        );
-        stream.write_all(resp.as_bytes())?;
-        stream.flush()?;
-        return Ok(());
+        return write_file_response(stream, "403 Forbidden", TEXT_PLAIN, body.as_bytes());
     }
 
     let meta = match std::fs::metadata(&resolved_path) {
         Ok(m) => m,
         Err(e) => {
             let body = format!("讀取檔案屬性失敗：{e}");
-            let resp = format!(
-                "HTTP/1.1 500 Internal Server Error\r\n\
-                 Content-Type: text/plain; charset=utf-8\r\n\
-                 Content-Length: {}\r\n\
-                 \r\n{}",
-                body.len(),
-                body
-            );
-            stream.write_all(resp.as_bytes())?;
-            stream.flush()?;
-            return Ok(());
+            let status = "500 Internal Server Error";
+            return write_file_response(stream, status, TEXT_PLAIN, body.as_bytes());
         }
     };
 
     if meta.len() > 30 * 1024 * 1024 {
         let body = "檔案過大 (超過 30MB 限制)";
-        let resp = format!(
-            "HTTP/1.1 413 Payload Too Large\r\n\
-             Content-Type: text/plain; charset=utf-8\r\n\
-             Content-Length: {}\r\n\
-             \r\n{}",
-            body.len(),
-            body
-        );
-        stream.write_all(resp.as_bytes())?;
-        stream.flush()?;
-        return Ok(());
+        return write_file_response(stream, "413 Payload Too Large", TEXT_PLAIN, body.as_bytes());
     }
 
     let bytes = match std::fs::read(&resolved_path) {
         Ok(b) => b,
         Err(e) => {
             let body = format!("讀取檔案失敗：{e}");
-            let resp = format!(
-                "HTTP/1.1 500 Internal Server Error\r\n\
-                 Content-Type: text/plain; charset=utf-8\r\n\
-                 Content-Length: {}\r\n\
-                 \r\n{}",
-                body.len(),
-                body
-            );
-            stream.write_all(resp.as_bytes())?;
-            stream.flush()?;
-            return Ok(());
+            let status = "500 Internal Server Error";
+            return write_file_response(stream, status, TEXT_PLAIN, body.as_bytes());
         }
     };
 
@@ -1035,19 +1035,7 @@ pub(crate) fn serve_file_with_home<W: Write>(
     } else {
         (mime_type_for_path(&resolved_path), bytes)
     };
-    let header = format!(
-        "HTTP/1.1 200 OK\r\n\
-         Content-Type: {mime}\r\n\
-         Content-Length: {}\r\n\
-         Cache-Control: no-cache\r\n\
-         X-Content-Type-Options: nosniff\r\n\
-         \r\n",
-        bytes.len()
-    );
-    stream.write_all(header.as_bytes())?;
-    stream.write_all(&bytes)?;
-    stream.flush()?;
-    Ok(())
+    write_file_response(stream, "200 OK", mime, &bytes)
 }
 
 fn handle_ws_session(
@@ -2811,6 +2799,157 @@ assert.deepStrictEqual(splitFileRef("a.rs#L3"), {{ path: "a.rs", start: 3, end: 
         .unwrap();
         let resp = String::from_utf8_lossy(&buf);
         assert!(resp.starts_with("HTTP/1.1 403 Forbidden"));
+    }
+
+    #[test]
+    fn signed_in_requests_may_read_images_anywhere_visible_under_home() {
+        let base = ertangle_test_support::temp_dir("ertangle_test_home_img");
+        let (home, ws, tmp, outside) = (
+            base.join("home"),
+            base.join("ws"),
+            base.join("tmp"),
+            base.join("outside"),
+        );
+        let pictures = home.join("Pictures");
+        let ssh = home.join(".ssh");
+        for dir in [&pictures, &ssh, &ws, &tmp, &outside] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(pictures.join("貓咪.png"), b"png").unwrap();
+        std::fs::write(pictures.join("note.txt"), b"note").unwrap();
+        std::fs::write(pictures.join(".hidden.png"), b"png").unwrap();
+        std::fs::write(ssh.join("x.png"), b"png").unwrap();
+        std::fs::write(outside.join("o.png"), b"png").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(ssh.join("x.png"), pictures.join("in.png")).unwrap();
+            symlink(outside.join("o.png"), pictures.join("out.png")).unwrap();
+        }
+
+        let restore = |token: Option<&str>| {
+            crate::Shared::restore(
+                &base.join("events.log"),
+                crate::PolicyEngine::default(),
+                ws.clone(),
+                token.map(str::to_string),
+            )
+            .unwrap()
+        };
+        let get = |shared: &Shared, path: &Path, extra: &str| {
+            let mut buf = Vec::new();
+            let query = format!("path={}{extra}", path.display());
+            serve_file_in(shared, &mut buf, Some(&query), &[], Some(&home), &tmp).unwrap();
+            let resp = String::from_utf8_lossy(&buf).into_owned();
+            assert!(resp.contains(&format!("Content-Security-Policy: {FILE_CSP}\r\n")));
+            assert!(resp.contains("X-Content-Type-Options: nosniff\r\n"));
+            resp
+        };
+        let photo = pictures.join("貓咪.png");
+
+        let signed_in = restore(Some("secret"));
+        let ok = get(&signed_in, &photo, "&token=secret");
+        assert!(ok.starts_with("HTTP/1.1 200 OK"), "{ok}");
+        assert!(ok.contains("Content-Type: image/png"));
+        let spans = get(&signed_in, &photo, "&token=secret&highlight=1");
+        assert!(spans.starts_with("HTTP/1.1 403 Forbidden"), "{spans}");
+        let mut refused = vec![
+            ssh.join("x.png"),
+            pictures.join(".hidden.png"),
+            pictures.join("note.txt"),
+            outside.join("o.png"),
+        ];
+        if cfg!(unix) {
+            refused.extend([pictures.join("in.png"), pictures.join("out.png")]);
+        }
+        for path in refused {
+            let resp = get(&signed_in, &path, "&token=secret");
+            assert!(
+                resp.starts_with("HTTP/1.1 403 Forbidden"),
+                "{path:?} {resp}"
+            );
+        }
+
+        let open = restore(None);
+        assert!(!open.web_requires_auth());
+        let resp = get(&open, &photo, "");
+        assert!(resp.starts_with("HTTP/1.1 403 Forbidden"), "{resp}");
+    }
+
+    #[test]
+    fn web_shows_the_server_reason_for_a_failed_image_escaped() {
+        let start = INDEX_HTML
+            .find("    async function imageErrorReason(")
+            .expect("fn");
+        let end = start
+            + INDEX_HTML[start..]
+                .find("    function isMdTableRow(")
+                .expect("end");
+        let escape = INDEX_HTML.find("    function escapeHtml(").expect("escape");
+        let escape_end = escape + INDEX_HTML[escape..].find("\n    }\n").expect("end") + 7;
+        let script = format!(
+            "const assert = require('assert');\n{}{}{}",
+            &INDEX_HTML[escape..escape_end],
+            &INDEX_HTML[start..end],
+            r#"
+let reply;
+global.fetch = async () => reply;
+(async () => {
+  reply = { ok: false, status: 403, text: async () => "拒絕<img src=x>" };
+  assert.strictEqual(await imageErrorReason("/file"), "拒絕<img src=x>");
+  const box = { innerHTML: "" };
+  await showImageError({ src: "/file", parentElement: box });
+  assert(box.innerHTML.includes("拒絕&lt;img src=x&gt;"), box.innerHTML);
+  assert(!box.innerHTML.includes("<img"));
+  reply = { ok: true };
+  assert.strictEqual(await imageErrorReason("/file"), "");
+  global.fetch = async () => { throw new Error("offline"); };
+  await showImageError({ src: "/file", parentElement: box });
+  assert(box.innerHTML.includes("載入圖片失敗"), box.innerHTML);
+})().catch(e => { console.error(e); process.exit(1); });
+"#
+        );
+        run_node(&script, "image error");
+    }
+
+    #[test]
+    fn web_links_bare_cjk_paths_without_taking_the_prose_around_them() {
+        let start = INDEX_HTML.find("    function splitFileRef(").expect("fn");
+        let end = start
+            + INDEX_HTML[start..]
+                .find("    function inlineCodeHtml(")
+                .expect("end");
+        let link = INDEX_HTML
+            .find("    function linkBareFileRefs(")
+            .expect("link");
+        let link_end = link + INDEX_HTML[link..].find("    // 連結標籤內").expect("end");
+        let script = format!(
+            "const assert = require('assert');\n{}{}{}",
+            &INDEX_HTML[start..end],
+            &INDEX_HTML[link..link_end],
+            r#"
+const links = text => {
+  const found = [];
+  linkBareFileRefs(text, html => { found.push(html.match(/data-raw-path="([^"]*)"/)[1]); return ""; });
+  return found;
+};
+const check = (text, expected) => assert.deepStrictEqual(links(text), expected, text);
+check("~/Pictures/貓咪.png", ["~/Pictures/貓咪.png"]);
+check("圖在 圖片/螢幕截圖.png。", ["圖片/螢幕截圖.png"]);
+check("請看 /home/u/下載/カフェ-한글.jpg，然後", ["/home/u/下載/カフェ-한글.jpg"]);
+check("檔案：./資料/報告.v2.md:12的內容", ["./資料/報告.v2.md:12"]);
+check("「docs/說明.md」", ["docs/說明.md"]);
+check("a/甲.png、b/乙.png", ["a/甲.png", "b/乙.png"]);
+check("看 docs/a.png和docs/b.png", ["docs/a.png"]);
+check("看 docs/a.png是v2.0版", ["docs/a.png"]);
+check("。請看docs/a.png", []);
+check("請看docs/a.png", []);
+check("及/或其他。", []);
+check("see src/web.rs:42 and ../a/b.ts.", ["src/web.rs:42", "../a/b.ts"]);
+check("path/to/file.rs中文", ["path/to/file.rs"]);
+"#
+        );
+        run_node(&script, "bare file refs");
     }
 
     #[test]

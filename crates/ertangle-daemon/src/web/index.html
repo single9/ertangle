@@ -3950,11 +3950,20 @@
     }
 
     // 內文中沒有標記的路徑 (需含 `/` 與已知副檔名)；輸入已跳脫 HTML，路徑字元不含跳脫符號。
+    // 檔名可含中日韓等文字 (\p{L}\p{M}\p{N})，全形標點不算，避免吃掉前後文。
     function linkBareFileRefs(safe, pushMedia) {
-      return safe.replace(/(^|[\s(\[「『，。、：；])((?:~\/|\.{1,2}\/|\/)*(?:[\w.@+-]+\/)+[\w.@+-]+\.\w+(?:#L\d+(?:-L?\d+)?|:\d+(?:[-:]\d+)?)?)(?![\w\/])/g, (all, before, ref) =>
-        isFileRef(ref) && FILE_REF_EXT.test(splitFileRef(ref).path)
-          ? before + pushMedia(`<span class="file-ref" data-raw-path="${ref}" onclick="openFileRef(event, this)">${ref}</span>`)
-          : all);
+      // 副檔名後面緊接中文等文字時，路徑到副檔名為止
+      const extThenProse = new RegExp(FILE_REF_EXT.source.replace(/\$$/, "") + "(?=[^\\x00-\\x7F])", "i");
+      return safe.replace(/(^|[\s(\[「『，。、：；])((?:~\/|\.{1,2}\/|\/)*(?:[\p{L}\p{M}\p{N}_.@+-]+\/)+[\p{L}\p{M}\p{N}_.@+-]+\.\w+(?:#L\d+(?:-L?\d+)?|:\d+(?:[-:]\d+)?)?)(?![\w\/])/gu, (all, before, found) => {
+        const cut = found.match(extThenProse);
+        const ref = cut ? found.slice(0, cut.index + cut[0].length) : found;
+        // 相對路徑的第一段中英文相黏 (「請看docs/」) 多半是前文，不加連結
+        const head = ref.split("/")[0];
+        const glued = /[A-Za-z]/.test(head) && /[^\x00-\x7F]/.test(head);
+        return !glued && ref.includes("/") && isFileRef(ref) && FILE_REF_EXT.test(splitFileRef(ref).path)
+          ? before + pushMedia(`<span class="file-ref" data-raw-path="${ref}" onclick="openFileRef(event, this)">${ref}</span>`) + found.slice(ref.length)
+          : all;
+      });
     }
 
     // 連結標籤內的行內程式碼交給外層連結處理。
@@ -4241,6 +4250,25 @@
       pill.onclick = () => openFileActionSheet(rawPath, alt);
       pill.innerHTML = `<svg class="file-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg><span>${escapeHtml(alt)} (圖片載入失敗)</span>`;
       img.replaceWith(pill);
+      imageErrorReason(img.src).then(reason => {
+        if (reason) pill.querySelector("span").textContent = `${alt} (${reason})`;
+      });
+    }
+
+    // <img> 拿不到回應內容，失敗時再要一次，取伺服器給的原因
+    async function imageErrorReason(url) {
+      try {
+        const resp = await fetch(url);
+        return resp.ok ? "" : (await resp.text()) || `HTTP ${resp.status}`;
+      } catch (_) {
+        return "";
+      }
+    }
+
+    async function showImageError(img) {
+      const box = img.parentElement;
+      const reason = await imageErrorReason(img.src);
+      box.innerHTML = `<div style="color:var(--red); font-size:12px; padding:20px; text-align:center;">⚠️ ${escapeHtml(reason || "載入圖片失敗 (可能路徑不存在或無權限)")}</div>`;
     }
 
     function isMdTableRow(line) {
@@ -4360,7 +4388,7 @@
         previewInfo.innerText = `圖片預覽 (${ext.toUpperCase()})`;
         previewBody.innerHTML = `
           <div style="display:flex; justify-content:center; align-items:center; min-height:180px; background:#08090d; border-radius:6px; padding:10px;">
-            <img src="${fileUrl}" alt="${escapeHtml(label)}" style="max-width:100%; max-height:42vh; object-fit:contain; border-radius:6px; box-shadow:0 2px 12px rgba(0,0,0,0.5);" onerror="this.onerror=null; this.parentElement.innerHTML='<div style=\\'color:var(--red); font-size:12px; padding:20px; text-align:center;\\'>⚠️ 載入圖片失敗 (可能路徑不存在或無權限)</div>';">
+            <img src="${fileUrl}" alt="${escapeHtml(label)}" style="max-width:100%; max-height:42vh; object-fit:contain; border-radius:6px; box-shadow:0 2px 12px rgba(0,0,0,0.5);" onerror="this.onerror=null; showImageError(this)">
           </div>
         `;
         return;
