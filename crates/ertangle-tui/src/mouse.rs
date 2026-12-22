@@ -1095,15 +1095,56 @@ fn extract_backtick_span_at_col(text: &str, col: usize) -> Option<String> {
     (!inner.is_empty() && (inner.contains('/') || inner.contains('.'))).then(|| inner.to_string())
 }
 
+/// Paths tried inside one token. A click may run `git ls-files` for each.
+const MAX_UNGLUED: usize = 6;
+
+/// The paths around byte `hit` left when prose written against `token` without a space is cut
+/// off, longest first: `存到/tmp/a.png了` gives `/tmp/a.png`. Cuts are only made where the text
+/// changes between ASCII and other scripts, and callers keep what exists.
+fn unglued_paths(token: &str, hit: usize) -> Vec<&str> {
+    let changes = |into_ascii: bool| {
+        token
+            .char_indices()
+            .zip(token.chars().skip(1))
+            .filter(move |((_, a), b)| a.is_ascii() != into_ascii && b.is_ascii() == into_ascii)
+            .map(|((at, a), _)| at + a.len_utf8())
+    };
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(changes(true))
+        .take_while(|start| *start <= hit)
+        .collect();
+    let mut ends: Vec<usize> = changes(false).filter(|end| *end > hit).collect();
+    ends.push(token.len());
+    starts
+        .iter()
+        .flat_map(|start| ends.iter().rev().map(move |end| (*start, *end)))
+        // A long token of alternating scripts has too many pairs to look at all.
+        .take(256)
+        .filter_map(|(start, end)| token.get(start..end))
+        .filter(|path| path.len() < token.len() && is_path_like_candidate(path))
+        .take(MAX_UNGLUED)
+        .collect()
+}
+
 /// Extract candidate path tokens at `col` in priority order (including `(lines A-B)` and backticks).
 pub(crate) fn extract_path_candidates_at_col(text: &str, col: usize) -> Vec<String> {
     let mut out = Vec::new();
     if let Some((tok, end_char_idx)) = extract_path_token_with_end(text, col) {
         let after = text.get(end_char_idx..).unwrap_or("");
-        if let Some(frag) = parse_trailing_paren_lines(after) {
+        let frag = parse_trailing_paren_lines(after);
+        if let Some(frag) = &frag {
             out.push(format!("{tok}{frag}"));
         }
-        out.push(tok);
+        let unglued = crate::columns::byte_at(text, col)
+            .and_then(|hit| hit.checked_sub(end_char_idx.checked_sub(tok.len())?))
+            .map_or_else(Vec::new, |hit| unglued_paths(&tok, hit));
+        out.push(tok.clone());
+        for path in unglued {
+            if let Some(frag) = frag.as_ref().filter(|_| tok.ends_with(path)) {
+                out.push(format!("{path}{frag}"));
+            }
+            out.push(path.to_string());
+        }
     }
     if let Some(bt) = extract_backtick_span_at_col(text, col) {
         if !out.contains(&bt) {
@@ -1480,6 +1521,50 @@ mod tests {
             extract_path_token_at_col("《src/a.rs》！", 4).as_deref(),
             Some("src/a.rs")
         );
+    }
+
+    #[test]
+    fn paths_written_against_prose_are_found_when_they_exist() {
+        let dir = ertangle_test_support::temp_dir("glued_paths");
+        std::fs::create_dir_all(dir.join("圖片")).unwrap();
+        for name in ["shot.png", "圖片/貓咪.png"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let shot = dir.join("shot.png").display().to_string();
+        let cat = dir.join("圖片/貓咪.png").display().to_string();
+        for (text, needle, path) in [
+            (format!("截圖存到{shot}"), "shot", shot.as_str()),
+            (format!("截圖存到{shot}了"), "shot", &shot),
+            (format!("請見{cat}已更新"), "貓", &cat),
+            ("圖在./shot.png裡".to_string(), "shot", "./shot.png"),
+            ("請看shot.png".to_string(), "shot", "shot.png"),
+            ("圖片/貓咪.png".to_string(), "貓", "圖片/貓咪.png"),
+            ("請看shot.png:12這行".to_string(), "shot", "shot.png:12"),
+        ] {
+            let at = text.find(needle).unwrap();
+            let col = crate::columns::width(&text[..at]);
+            let found = file_path_at_display_col(&text, col, Some(&dir));
+            assert_eq!(found.as_deref(), Some(path), "{text}");
+        }
+        // The prose itself is not a link.
+        let text = format!("截圖存到{shot}了");
+        assert_eq!(file_path_at_display_col(&text, 0, Some(&dir)), None);
+        assert_eq!(
+            extract_path_candidates_at_col("見src/a.rs (lines 1-2)", 4),
+            [
+                "見src/a.rs#L1-L2",
+                "見src/a.rs",
+                "src/a.rs#L1-L2",
+                "src/a.rs"
+            ]
+        );
+    }
+
+    #[test]
+    fn ascii_tokens_have_no_other_reading_and_mixed_ones_only_a_few() {
+        assert!(unglued_paths("src/a.rs:12", 3).is_empty());
+        let long = "中a/".repeat(200);
+        assert!(unglued_paths(&long, long.len() / 2).len() <= MAX_UNGLUED);
     }
 
     fn located_at(src: &[&str], width: usize, needle: &str) -> Option<Located> {

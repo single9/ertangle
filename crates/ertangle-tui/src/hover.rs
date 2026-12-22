@@ -239,18 +239,25 @@ fn resolve_without_git(
 ) -> Option<String> {
     let dirs = SessionDirs::of(app);
     let ctx = dirs.context(preview_dir, false);
-    candidates
-        .iter()
-        .find(|cand| {
-            let Some((path, range)) = crate::preview::parse_file_target(cand) else {
-                return false;
-            };
+    let parsed = || {
+        candidates
+            .iter()
+            .filter_map(|cand| Some((cand, crate::preview::parse_file_target(cand)?)))
+    };
+    // What exists wins, so prose glued to a path is not taken for part of its name.
+    parsed()
+        .find(|(_, (path, _))| {
             matches!(
-                crate::preview::resolve_path_lookup(&path, &ctx),
+                crate::preview::resolve_path_lookup(path, &ctx),
                 crate::preview::PathLookup::Found(_)
-            ) || (Path::new(&path).is_relative() && (range.is_some() || is_source_file(&path)))
+            )
         })
-        .cloned()
+        .or_else(|| {
+            parsed().find(|(_, (path, range))| {
+                Path::new(path).is_relative() && (range.is_some() || is_source_file(path))
+            })
+        })
+        .map(|(cand, _)| cand.clone())
 }
 
 fn is_source_file(path: &str) -> bool {
