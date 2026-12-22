@@ -989,15 +989,22 @@ fn format_size(bytes: u64) -> String {
 
 /// Draw the preview overlay, when one is open.
 pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
+    // Empty unless code is shown, which drops what an earlier view asked for.
+    let wants = draw_overlay(f, app);
+    crate::highlighting::request(Slot::Preview, wants);
+}
+
+fn draw_overlay(f: &mut TuiFrame, app: &mut App) -> Wants {
     let mut osc8 = app.osc8.clone();
+    let mut wants = Wants::default();
     let Some(preview) = app.file_preview.as_mut() else {
-        return;
+        return wants;
     };
     if let Some(cfg) = osc8.as_mut().filter(|_| preview.owner_remote) {
         cfg.file_host = None;
     }
     let Some([header, body, footer]) = draw_frame(f, preview, &app.theme) else {
-        return;
+        return wants;
     };
     preview.body_area = body;
     preview.viewport_height = usize::from(body.height).max(1);
@@ -1019,11 +1026,12 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
         );
         f.render_widget(Paragraph::new(empty), body);
     } else if preview.is_rendered_markdown {
-        draw_markdown_body(f, preview, body, &app.theme, osc8.as_ref());
+        wants = draw_markdown_body(f, preview, body, &app.theme, osc8.as_ref());
     } else {
-        draw_text_body(f, preview, body, &app.theme, osc8.as_ref());
+        wants = draw_text_body(f, preview, body, &app.theme, osc8.as_ref());
     }
     draw_footer(f, preview, footer, &app.theme);
+    wants
 }
 
 /// Width the Markdown is rendered at: 3 columns are left padding and scrollbar.
@@ -1191,18 +1199,11 @@ fn draw_markdown_body(
     body: Rect,
     theme: &crate::theme::Theme,
     osc8: Option<&crate::hyperlink::Osc8>,
-) {
+) -> Wants {
     let Some((_, lines, links, meta)) = preview.rendered_cache.as_ref() else {
-        return;
+        return Wants::default();
     };
     let visible = usize::from(body.height);
-    let mut wants = Wants::default();
-    let near = preview.scroll.saturating_sub(visible);
-    let rows = meta.iter().skip(near).take(visible * 3);
-    for code in rows.filter_map(|m| m.code.as_ref()) {
-        wants.add(&code.source, code.line);
-    }
-    crate::highlighting::request(Slot::Preview, wants);
     let shown: Vec<Line<'_>> = lines
         .iter()
         .enumerate()
@@ -1232,6 +1233,7 @@ fn draw_markdown_body(
         crate::hyperlink::record(f.buffer_mut(), area, first, &found);
     }
     draw_scrollbar(f, preview, body);
+    Wants::near(meta, preview.scroll, visible)
 }
 
 fn draw_text_body(
@@ -1240,7 +1242,7 @@ fn draw_text_body(
     body: Rect,
     theme: &crate::theme::Theme,
     osc8: Option<&crate::hyperlink::Osc8>,
-) {
+) -> Wants {
     let gutter_w = preview.lines.len().to_string().len().max(3);
     // One more than the body shows, so a URL cut at the edge is still read whole.
     let cols = usize::from(body.width) + crate::mouse::HIT_MARGIN;
@@ -1256,9 +1258,13 @@ fn draw_text_body(
         Source::new(lang, preview.lines.clone(), 0)
     });
     // Parsed up to a screen below the view, and further as it scrolls.
+    let height = usize::from(body.height);
     let mut wants = Wants::default();
-    wants.add(source, preview.scroll + 2 * usize::from(body.height));
-    crate::highlighting::request(Slot::Preview, wants);
+    wants.add(
+        source,
+        preview.scroll.saturating_sub(height),
+        preview.scroll + 2 * height,
+    );
     let rows: Vec<Line<'_>> = shown
         .iter()
         .enumerate()
@@ -1298,6 +1304,7 @@ fn draw_text_body(
         crate::hyperlink::record(f.buffer_mut(), area, 0, &found);
     }
     draw_scrollbar(f, preview, body);
+    wants
 }
 
 fn draw_footer(f: &mut TuiFrame, preview: &FilePreview, area: Rect, theme: &crate::theme::Theme) {
@@ -2051,5 +2058,19 @@ mod tests {
         assert!(parsed(&app, 1500));
         assert!(!parsed(&app, 1900));
         assert_eq!(crate::highlighting::parsed_on_this_thread(), 0);
+    }
+
+    #[test]
+    fn closing_the_preview_cancels_its_highlighting() {
+        let path = ertangle_test_support::temp_dir("preview_close").join("close.rs");
+        std::fs::write(&path, "let close = 1;\n").unwrap();
+        let mut app = App::new();
+        app.file_preview = Some(FilePreview::open(&path.display().to_string(), None).unwrap());
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| crate::draw::draw(f, &mut app)).unwrap();
+        assert_eq!(crate::highlighting::last_request(Slot::Preview), Some(1));
+        app.file_preview = None;
+        term.draw(|f| crate::draw::draw(f, &mut app)).unwrap();
+        assert_eq!(crate::highlighting::last_request(Slot::Preview), Some(0));
     }
 }

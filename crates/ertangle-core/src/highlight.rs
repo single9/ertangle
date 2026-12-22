@@ -3,14 +3,20 @@
 //! The result is theme independent: every line is split into [`Span`]s carrying a
 //! [`TokenClass`], and the spans cover the line byte for byte.
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
-/// Lines with more characters than this stay plain (minified files).
-pub const MAX_LINE_CHARS: usize = 2000;
+/// Lines with more characters than this stay plain (minified files). A line cannot be
+/// interrupted, so this also bounds how far one can overrun [`PARSE_BUDGET`]: the grammars'
+/// worst cases grow faster than the length.
+pub const MAX_LINE_CHARS: usize = 1000;
+/// Time spent parsing one source, after which the rest stays plain.
+pub const PARSE_BUDGET: Duration = Duration::from_secs(2);
 /// Bytes parsed per file; everything after stays plain.
 pub const MAX_TOTAL_BYTES: usize = 1024 * 1024;
 
@@ -37,9 +43,29 @@ pub enum TokenClass {
     Attribute,
     /// Operators and punctuation.
     Punctuation,
+    /// Added lines of a diff.
+    Inserted,
+    /// Removed lines of a diff.
+    Deleted,
 }
 
 impl TokenClass {
+    /// Every class, in the order of [`TokenClass::code`].
+    pub const ALL: [TokenClass; 12] = [
+        Self::Plain,
+        Self::Comment,
+        Self::String,
+        Self::Number,
+        Self::Keyword,
+        Self::Type,
+        Self::Function,
+        Self::Constant,
+        Self::Attribute,
+        Self::Punctuation,
+        Self::Inserted,
+        Self::Deleted,
+    ];
+
     /// Stable numeric code used on the wire to the web page.
     pub fn code(self) -> u8 {
         self as u8
@@ -89,6 +115,8 @@ fn rules() -> &'static [(Scope, TokenClass)] {
             ("markup.heading", C::Keyword),
             ("markup.raw", C::String),
             ("markup.underline.link", C::Function),
+            ("markup.inserted", C::Inserted),
+            ("markup.deleted", C::Deleted),
             ("punctuation", C::Punctuation),
         ]
         .into_iter()
@@ -179,6 +207,11 @@ pub struct Highlighter {
     stack: ScopeStack,
     parsed_bytes: usize,
     failed: bool,
+    spent: Duration,
+    budget: Duration,
+    clock: fn() -> Instant,
+    #[cfg(test)]
+    panic_next: bool,
 }
 
 impl Highlighter {
@@ -213,12 +246,29 @@ impl Highlighter {
             stack: ScopeStack::new(),
             parsed_bytes: 0,
             failed: false,
+            spent: Duration::ZERO,
+            budget: PARSE_BUDGET,
+            clock: Instant::now,
+            #[cfg(test)]
+            panic_next: false,
         }
+    }
+
+    /// Replace the time budget, and the clock it is measured with.
+    pub fn with_limits(mut self, budget: Duration, clock: fn() -> Instant) -> Self {
+        self.budget = budget;
+        self.clock = clock;
+        self
+    }
+
+    /// Time spent parsing so far.
+    pub fn spent(&self) -> Duration {
+        self.spent
     }
 
     /// Whether every further line comes out plain.
     pub fn is_exhausted(&self) -> bool {
-        self.failed || self.parsed_bytes >= MAX_TOTAL_BYTES
+        self.failed || self.parsed_bytes >= MAX_TOTAL_BYTES || self.spent >= self.budget
     }
 
     /// The spans of the next line, given without its `\n`.
@@ -229,7 +279,12 @@ impl Highlighter {
             return plain(line);
         }
         self.parsed_bytes = self.parsed_bytes.saturating_add(line.len() + 1);
-        match self.parse(line) {
+        let started = (self.clock)();
+        // A panic inside the parser leaves this source plain instead of ending the thread.
+        let parsed = catch_unwind(AssertUnwindSafe(|| self.parse(line))).unwrap_or(None);
+        let took = (self.clock)().saturating_duration_since(started);
+        self.spent = self.spent.saturating_add(took);
+        match parsed {
             Some(spans) => spans,
             None => {
                 self.failed = true;
@@ -239,6 +294,10 @@ impl Highlighter {
     }
 
     fn parse(&mut self, line: &str) -> Option<Vec<Span>> {
+        #[cfg(test)]
+        if self.panic_next {
+            panic!("injected");
+        }
         let body = line.strip_suffix('\r').unwrap_or(line);
         let text = format!("{body}\n");
         let ops = self.state.parse_line(&text, syntax_set()).ok()?;
@@ -400,8 +459,51 @@ mod tests {
         let long = format!("let a = 1; {}", "x".repeat(MAX_LINE_CHARS));
         assert_eq!(hl.line(&long), plain(&long));
         // Characters count, not bytes.
-        let wide = format!("// {}", "中".repeat(1500));
+        let wide = format!("// {}", "中".repeat(900));
         assert_eq!(hl.line(&wide).first().map(|s| s.class), Some(C::Comment));
+    }
+
+    /// Advances a second every time it is read.
+    fn ticking() -> Instant {
+        use std::cell::Cell;
+        thread_local! {
+            static NOW: Cell<Option<Instant>> = const { Cell::new(None) };
+        }
+        let next = NOW.get().unwrap_or_else(Instant::now) + Duration::from_secs(1);
+        NOW.set(Some(next));
+        next
+    }
+
+    #[test]
+    fn parsing_stops_when_the_time_budget_is_spent() {
+        let mut hl = Highlighter::new(Path::new("a.rs"), "")
+            .expect("rust")
+            .with_limits(Duration::from_secs(2), ticking);
+        let line = "fn a() {}";
+        assert_ne!(hl.line(line), plain(line));
+        assert!(!hl.is_exhausted());
+        assert_ne!(hl.line(line), plain(line));
+        assert!(hl.is_exhausted());
+        assert_eq!(hl.line(line), plain(line));
+        assert_eq!(hl.spent(), Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_parser_panic_leaves_the_source_plain() {
+        let mut hl = Highlighter::new(Path::new("a.rs"), "").expect("rust");
+        hl.panic_next = true;
+        assert_eq!(hl.line("fn a() {}"), plain("fn a() {}"));
+        assert!(hl.is_exhausted());
+    }
+
+    #[test]
+    fn diff_lines_are_coloured_whole() {
+        for name in ["a.diff", "a.patch"] {
+            let rows = run(name, "@@ -1 +1 @@\n-old line\n+new line\n same");
+            assert_eq!(rows[1], [(C::Deleted, "-old line".to_string())], "{name}");
+            assert_eq!(rows[2], [(C::Inserted, "+new line".to_string())], "{name}");
+        }
+        assert!(Highlighter::for_language("diff").is_some());
     }
 
     #[test]
@@ -410,6 +512,30 @@ mod tests {
         hl.parsed_bytes = MAX_TOTAL_BYTES;
         assert!(hl.is_exhausted());
         assert_eq!(hl.line("fn a() {}"), plain("fn a() {}"));
+    }
+
+    /// `cargo test --release -p ertangle-core pathological -- --ignored --nocapture`
+    #[test]
+    #[ignore = "timing report"]
+    fn pathological_timing() {
+        let cases = [
+            ("a.md", "`"),
+            ("a.css", " "),
+            ("a.sh", "\t"),
+            ("a.ts", "a"),
+            ("a.cs", "_"),
+        ];
+        for (name, ch) in cases {
+            for chars in [MAX_LINE_CHARS, 1990] {
+                let line = ch.repeat(chars);
+                let mut hl = Highlighter::new(Path::new(name), "").expect("syntax");
+                let start = Instant::now();
+                for _ in 0..128 {
+                    hl.line(&line);
+                }
+                println!("{name} {chars} chars x128: {:?}", start.elapsed());
+            }
+        }
     }
 
     /// `cargo test --release -p ertangle-core highlight_timing -- --ignored --nocapture`

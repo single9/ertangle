@@ -514,6 +514,8 @@ pub(crate) struct Shared {
     /// Set by the log writer when the event log exceeds its rotation threshold.
     pub(crate) log_rotation_due: Arc<AtomicBool>,
     pub(crate) auth_token: Mutex<Option<String>>,
+    /// Web syntax highlight requests being parsed right now.
+    pub(crate) web_highlights: std::sync::atomic::AtomicUsize,
     /// Generation ID for this daemon startup.
     pub(crate) epoch: String,
     /// Agents already warned about approaching quota (re-warned only after dropping below threshold).
@@ -614,6 +616,7 @@ impl Shared {
             deferred_run: Default::default(),
             budget_warned: Default::default(),
             web_server: Mutex::new(None),
+            web_highlights: Default::default(),
             remote_bound: Mutex::new((None, None)),
             wake_lock: Mutex::new(power::WakeLock::disabled()),
             shell_history: Mutex::new(shell_history::ShellHistory::default()),

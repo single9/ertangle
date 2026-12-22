@@ -3,13 +3,15 @@
 
 pub mod qr;
 
-use ertangle_core::highlight::Highlighter;
+use ertangle_core::highlight::{Highlighter, PARSE_BUDGET};
 use std::io::{BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
 use ertangle_core::base64_encode;
@@ -268,48 +270,23 @@ fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
 
     // Pairing link exchange (T176): the only unauthenticated endpoint with a body.
     if method == "POST" && req_path == "/api/pair" {
-        if !is_allowed_ws_origin(origin.as_deref(), host.as_deref()) {
-            return write_response(&mut stream, "403 Forbidden", "text/plain", "forbidden");
-        }
-        if content_length > MAX_PAIR_BODY_LEN {
-            return write_response(
-                &mut stream,
-                "413 Payload Too Large",
-                "text/plain",
-                "too large",
-            );
-        }
-        let mut body = vec![0u8; content_length];
-        reader.read_exact(&mut body)?;
+        let guard = PostGuard::new(origin.as_deref(), host.as_deref(), content_length);
+        let Some(body) = guard.read(&mut reader, &mut stream, MAX_PAIR_BODY_LEN, || true)? else {
+            return Ok(());
+        };
         return handle_pair(&shared, &mut stream, &body);
     }
 
     // Colours for the fenced code blocks of a transcript.
     if method == "POST" && req_path == "/api/highlight" {
-        if !is_allowed_ws_origin(origin.as_deref(), host.as_deref()) {
-            return write_response(&mut stream, "403 Forbidden", "text/plain", "forbidden");
-        }
-        // Refused before the body is read, like an oversized one.
-        if !is_web_authorized(&shared, None, &headers) {
-            std::thread::sleep(AUTH_FAIL_DELAY);
-            return write_response(
-                &mut stream,
-                "401 Unauthorized",
-                "text/plain",
-                "unauthorized",
-            );
-        }
-        if content_length > MAX_HIGHLIGHT_BODY_LEN {
-            return write_response(
-                &mut stream,
-                "413 Payload Too Large",
-                "text/plain",
-                "too large",
-            );
-        }
-        let mut body = vec![0u8; content_length];
-        reader.read_exact(&mut body)?;
-        return handle_highlight(&mut stream, &body);
+        let guard = PostGuard::new(origin.as_deref(), host.as_deref(), content_length);
+        let authorized = || is_web_authorized(&shared, None, &headers);
+        let Some(body) =
+            guard.read(&mut reader, &mut stream, MAX_HIGHLIGHT_BODY_LEN, authorized)?
+        else {
+            return Ok(());
+        };
+        return handle_highlight(&shared, &mut stream, &body);
     }
 
     // 3. File content viewer endpoint (text, images, etc.)
@@ -354,6 +331,77 @@ fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
 const MAX_PAIR_BODY_LEN: usize = 4 * 1024;
 /// Largest `/api/highlight` request: code blocks of one batch.
 const MAX_HIGHLIGHT_BODY_LEN: usize = 256 * 1024;
+/// Highlight requests parsed at once; each may take [`PARSE_BUDGET`] of one core.
+const MAX_CONCURRENT_HIGHLIGHTS: usize = 2;
+
+/// What a POST request claims about itself, checked before its body is read.
+struct PostGuard<'a> {
+    origin: Option<&'a str>,
+    host: Option<&'a str>,
+    content_length: usize,
+}
+
+impl<'a> PostGuard<'a> {
+    fn new(origin: Option<&'a str>, host: Option<&'a str>, content_length: usize) -> Self {
+        Self {
+            origin,
+            host,
+            content_length,
+        }
+    }
+
+    /// The body, or `None` after answering with why it is refused.
+    fn read<R: Read, W: Write>(
+        &self,
+        reader: &mut R,
+        stream: &mut W,
+        max_len: usize,
+        authorized: impl FnOnce() -> bool,
+    ) -> Result<Option<Vec<u8>>> {
+        let refusal = if !is_allowed_ws_origin(self.origin, self.host) {
+            Some(("403 Forbidden", "forbidden"))
+        } else if !authorized() {
+            std::thread::sleep(AUTH_FAIL_DELAY);
+            Some(("401 Unauthorized", "unauthorized"))
+        } else if self.content_length > max_len {
+            Some(("413 Payload Too Large", "too large"))
+        } else {
+            None
+        };
+        if let Some((status, message)) = refusal {
+            write_response(stream, status, "text/plain", message)?;
+            return Ok(None);
+        }
+        let mut body = vec![0u8; self.content_length];
+        reader.read_exact(&mut body)?;
+        Ok(Some(body))
+    }
+}
+
+/// One of the [`MAX_CONCURRENT_HIGHLIGHTS`] places, given back when dropped.
+struct HighlightPermit<'a>(&'a AtomicUsize);
+
+impl<'a> HighlightPermit<'a> {
+    fn take(shared: &'a Shared) -> Option<Self> {
+        let running = &shared.web_highlights;
+        if running.fetch_add(1, Ordering::AcqRel) >= MAX_CONCURRENT_HIGHLIGHTS {
+            running.fetch_sub(1, Ordering::AcqRel);
+            return None;
+        }
+        Some(Self(running))
+    }
+}
+
+impl Drop for HighlightPermit<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// The retryable answer while every highlight place is taken.
+fn write_highlight_busy<W: Write>(stream: &mut W) -> Result<()> {
+    write_response(stream, "503 Service Unavailable", "text/plain", "busy")
+}
 
 #[derive(serde::Deserialize)]
 struct PairRequest {
@@ -636,13 +684,14 @@ fn highlight_json(path: &Path, bytes: &[u8]) -> String {
     // `Response.text()` drops the byte order mark too.
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let first = text.split('\n').next().unwrap_or("");
-    let rows = highlight_rows(Highlighter::new(path, first), text);
+    let mut highlighter = Highlighter::new(path, first);
+    let rows = highlight_rows(highlighter.as_mut(), text);
     serde_json::json!({ "lines": rows }).to_string()
 }
 
-fn highlight_rows(highlighter: Option<Highlighter>, text: &str) -> Vec<Vec<usize>> {
+fn highlight_rows(highlighter: Option<&mut Highlighter>, text: &str) -> Vec<Vec<usize>> {
     let mut rows = Vec::new();
-    if let Some(mut highlighter) = highlighter {
+    if let Some(highlighter) = highlighter {
         for line in text.split('\n') {
             if highlighter.is_exhausted() {
                 break;
@@ -672,16 +721,28 @@ struct HighlightItem {
     code: String,
 }
 
-/// `{"results": [{"lines": ...}]}`, one per requested code block, in order.
-fn handle_highlight<W: Write>(stream: &mut W, body: &[u8]) -> Result<()> {
+/// `{"results": [{"lines": ...}]}`, one per requested code block, in order. The blocks share one
+/// time budget; those it does not reach answer `{"retry": true}`.
+fn handle_highlight<W: Write>(shared: &Shared, stream: &mut W, body: &[u8]) -> Result<()> {
     let Ok(req) = serde_json::from_slice::<HighlightRequest>(body) else {
         return write_response(stream, "400 Bad Request", "text/plain", "invalid request");
     };
+    let Some(_permit) = HighlightPermit::take(shared) else {
+        return write_highlight_busy(stream);
+    };
+    let mut used = Duration::ZERO;
     let results: Vec<_> = req
         .items
         .iter()
         .map(|item| {
-            let rows = highlight_rows(Highlighter::for_language(&item.lang), &item.code);
+            let left = PARSE_BUDGET.saturating_sub(used);
+            if left.is_zero() {
+                return serde_json::json!({ "retry": true });
+            }
+            let mut highlighter =
+                Highlighter::for_language(&item.lang).map(|h| h.with_limits(left, Instant::now));
+            let rows = highlight_rows(highlighter.as_mut(), &item.code);
+            used = used.saturating_add(highlighter.map_or(Duration::ZERO, |h| h.spent()));
             serde_json::json!({ "lines": rows })
         })
         .collect();
@@ -966,6 +1027,9 @@ pub(crate) fn serve_file_with_home<W: Write>(
     };
 
     let (mime, bytes) = if highlight {
+        let Some(_permit) = HighlightPermit::take(shared) else {
+            return write_highlight_busy(stream);
+        };
         let json = highlight_json(&resolved_path, &bytes);
         ("application/json; charset=utf-8", json.into_bytes())
     } else {
@@ -1899,26 +1963,114 @@ for (const bad of [undefined, [1, 2], [99, 3], ["length", 3], [1, -1], [1, "3"]]
 }
 "#
         );
+        run_node(&script, "highlight");
+    }
+
+    /// Run `script` with node, failing on its errors. Skipped when node is not installed.
+    fn run_node(script: &str, label: &str) {
+        use std::io::Write;
         let Ok(mut child) = std::process::Command::new("node")
             .arg("-")
             .stdin(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
         else {
-            eprintln!("node not found; skipping the highlight run");
+            eprintln!("node not found; skipping the {label} run");
             return;
         };
-        {
-            use std::io::Write;
-            let mut stdin = child.stdin.take().expect("stdin");
-            stdin.write_all(script.as_bytes()).expect("write script");
-        }
+        let mut stdin = child.stdin.take().expect("stdin");
+        stdin.write_all(script.as_bytes()).expect("write script");
+        drop(stdin);
         let out = child.wait_with_output().expect("node output");
         assert!(
             out.status.success(),
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    #[test]
+    fn the_page_names_every_token_class_in_code_order() {
+        let start = INDEX_HTML
+            .find("const HIGHLIGHT_CLASSES = [")
+            .expect("list");
+        let list = &INDEX_HTML[start..];
+        let list = &list[list.find('[').expect("open") + 1..list.find(']').expect("close")];
+        let page: Vec<&str> = list
+            .split(',')
+            .map(|name| name.trim().trim_matches('"'))
+            .collect();
+        let core: Vec<String> = ertangle_core::highlight::TokenClass::ALL
+            .iter()
+            .enumerate()
+            .map(|(index, class)| {
+                assert_eq!(usize::from(class.code()), index);
+                match index {
+                    0 => String::new(),
+                    _ => format!("hl-{}", format!("{class:?}").to_lowercase()),
+                }
+            })
+            .collect();
+        assert_eq!(page, core);
+        for name in &core[1..] {
+            assert!(
+                INDEX_HTML.contains(&format!(".{name} {{")),
+                "{name} has no style"
+            );
+        }
+    }
+
+    #[test]
+    fn web_retries_failed_code_batches_and_caches_only_answers() {
+        let start = INDEX_HTML.find("    // 對話中的程式碼區塊").expect("start");
+        let end = INDEX_HTML[start..]
+            .find("    new MutationObserver(scanCodeBlocks)")
+            .expect("end")
+            + start;
+        let script = format!(
+            "{}\n{}\n{}",
+            r#"
+const timers = [];
+globalThis.setTimeout = (fn, ms) => timers.push({ fn, ms });
+let reply;
+globalThis.fetch = () => reply();
+const token = "", escapeHtml = s => s, highlightLineHtml = s => `<i>${s}</i>`;
+const element = { dataset: { hlLang: "rust" }, textContent: "a", innerHTML: "a", isConnected: true };
+const document = { querySelectorAll: () => element.dataset.hlDone ? [] : [element] };
+"#,
+            &INDEX_HTML[start..end],
+            r#"
+const assert = require("assert");
+const tick = async () => {
+  const t = timers.shift();
+  t.fn();
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  return t.ms;
+};
+(async () => {
+  reply = () => Promise.reject(new Error("offline"));
+  scanCodeBlocks();
+  await tick();
+  assert.strictEqual(hlCache.size, 0, "a failure is not cached");
+  reply = () => Promise.resolve({ ok: false });
+  assert.strictEqual(await tick(), 1000);
+  reply = () => Promise.resolve({ ok: true, json: () => ({ results: [{ lines: [[0, 1]] }] }) });
+  assert.strictEqual(await tick(), 2000);
+  assert.strictEqual(element.innerHTML, "<i>a</i>");
+  assert.strictEqual(timers.length, 0);
+
+  // Gives up after a few tries.
+  delete element.dataset.hlDone;
+  element.textContent = "b";
+  reply = () => Promise.resolve({ ok: false });
+  scanCodeBlocks();
+  let tries = 0;
+  while (timers.length) { await tick(); tries++; }
+  assert.strictEqual(tries, HL_MAX_ATTEMPTS);
+})().catch(e => { console.error(e); process.exit(1); });
+"#
+        );
+        run_node(&script, "retry");
     }
 
     #[test]
@@ -1933,6 +2085,7 @@ for (const bad of [undefined, [1, 2], [99, 3], ["length", 3], [1, -1], [1, "3"]]
         .unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
+        let permits = shared.clone();
         let post = |auth: &str, length: usize, body: &str| {
             let shared = shared.clone();
             let mut client = TcpStream::connect(addr).unwrap();
@@ -1960,6 +2113,21 @@ for (const bad of [undefined, [1, 2], [99, 3], ["length", 3], [1, -1], [1, "3"]]
         let json: serde_json::Value = serde_json::from_str(json).unwrap();
         assert_eq!(json["results"][0]["lines"].as_array().unwrap().len(), 1);
         assert_eq!(json["results"][1]["lines"].as_array().unwrap().len(), 0);
+
+        let foreign = format!("{auth}Host: localhost\r\nOrigin: http://evil.example\r\n");
+        let cross = post(&foreign, body.len(), "");
+        assert!(cross.starts_with("HTTP/1.1 403"), "{cross}");
+        let malformed = post(auth, 8, "not json");
+        assert!(malformed.starts_with("HTTP/1.1 400"), "{malformed}");
+
+        let taken: Vec<_> = std::iter::from_fn(|| HighlightPermit::take(&permits))
+            .take(MAX_CONCURRENT_HIGHLIGHTS + 1)
+            .collect();
+        assert_eq!(taken.len(), MAX_CONCURRENT_HIGHLIGHTS);
+        let busy = post(auth, body.len(), body);
+        assert!(busy.starts_with("HTTP/1.1 503"), "{busy}");
+        drop(taken);
+        assert!(post(auth, body.len(), body).starts_with("HTTP/1.1 200"));
     }
 
     #[test]
@@ -1995,26 +2163,7 @@ assert.strictEqual(
 assert.strictEqual(highlightBlockHtml("x", { lines: [] }), null);
 "#
         );
-        let Ok(mut child) = std::process::Command::new("node")
-            .arg("-")
-            .stdin(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-        else {
-            eprintln!("node not found; skipping the code block run");
-            return;
-        };
-        {
-            use std::io::Write;
-            let mut stdin = child.stdin.take().expect("stdin");
-            stdin.write_all(script.as_bytes()).expect("write script");
-        }
-        let out = child.wait_with_output().expect("node output");
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        run_node(&script, "code block");
     }
 
     #[test]
@@ -2028,7 +2177,8 @@ assert.strictEqual(highlightBlockHtml("x", { lines: [] }), null);
             "{}\n{}\n{}",
             r#"
 const HL_BLOCK_MAX_CHARS = 100, hlCache = new Map(), hlPending = new Map();
-let hlTimer = null, observer;
+let hlTimer = null, observer, hlBackoff = 0;
+const hlFails = new Map(), HL_MAX_ATTEMPTS = 5;
 const requestCodeHighlight = () => {};
 globalThis.setTimeout = () => 1;
 globalThis.IntersectionObserver = class {
@@ -2054,26 +2204,7 @@ scanCodeBlocks();
 assert.ok(!observer.seen.includes(blocks[0]));
 "#
         );
-        let Ok(mut child) = std::process::Command::new("node")
-            .arg("-")
-            .stdin(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-        else {
-            eprintln!("node not found; skipping the viewport run");
-            return;
-        };
-        {
-            use std::io::Write;
-            let mut stdin = child.stdin.take().expect("stdin");
-            stdin.write_all(script.as_bytes()).expect("write script");
-        }
-        let out = child.wait_with_output().expect("node output");
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        run_node(&script, "viewport");
     }
 
     /// T200: `:` lists and runs built-ins only, `/` the agent's reported commands only.

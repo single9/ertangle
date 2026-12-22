@@ -15,11 +15,13 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::ThreadId;
+use std::time::{Duration, Instant};
 
 use ertangle_core::highlight::{Highlighter, Span as Token, TokenClass, MAX_LINE_CHARS};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use crate::markdown::WrapRowMeta;
 use crate::theme::Theme;
 
 /// Lines of one fenced block that are highlighted; the rest stays plain.
@@ -28,8 +30,10 @@ pub(crate) const MAX_BLOCK_LINES: usize = 500;
 const MAX_BLOCK_BYTES: usize = 32 * 1024;
 /// Entries per cache generation. Two are kept, so what is in use survives a turnover.
 const GENERATION: usize = 20_000;
-/// Lines parsed before the worker looks at the queue again.
-const CHUNK: usize = 64;
+/// Time parsed before the worker looks at the queue again. A line is never interrupted.
+const SLICE: Duration = Duration::from_millis(20);
+
+const WORKER_NAME: &str = "highlight";
 
 /// How the syntax of a source is chosen.
 #[derive(Debug)]
@@ -146,18 +150,31 @@ impl Cache {
 }
 
 /// Which part of the screen asks. A new request replaces the slot's previous one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Slot {
     Preview,
     Transcript,
 }
 
-/// Parse `source` up to and including line `upto`.
+/// Parse `source` until lines `first..=upto` are cached.
 #[derive(Debug, Clone)]
 struct Job {
     owner: (ThreadId, Slot),
     source: Arc<Source>,
+    first: usize,
     upto: usize,
+}
+
+impl Job {
+    /// The first wanted line that is not cached, whether never parsed or evicted since.
+    fn missing(&self, cache: &mut Cache) -> Option<usize> {
+        (self.first..=self.upto).find(|&i| {
+            self.source
+                .keys
+                .get(i)
+                .is_some_and(|&key| cache.get(key).is_none())
+        })
+    }
 }
 
 struct Shared {
@@ -170,18 +187,36 @@ struct Shared {
 
 /// The lines wanted by one frame.
 #[derive(Default)]
-pub(crate) struct Wants(Vec<(Arc<Source>, usize)>);
+pub(crate) struct Wants(Vec<(Arc<Source>, usize, usize)>);
 
 impl Wants {
-    pub(crate) fn add(&mut self, source: &Arc<Source>, upto: usize) {
+    /// Ask for lines `first..=upto` of `source`, merging with what was already asked of it.
+    pub(crate) fn add(&mut self, source: &Arc<Source>, first: usize, upto: usize) {
         let Some(last) = source.len().checked_sub(1) else {
             return;
         };
-        let upto = upto.min(last);
-        match self.0.iter_mut().find(|(s, _)| Arc::ptr_eq(s, source)) {
-            Some(entry) => entry.1 = entry.1.max(upto),
-            None => self.0.push((Arc::clone(source), upto)),
+        let (first, upto) = (first.min(last), upto.min(last));
+        match self.0.iter_mut().find(|(s, ..)| Arc::ptr_eq(s, source)) {
+            Some(entry) => {
+                entry.1 = entry.1.min(first);
+                entry.2 = entry.2.max(upto);
+            }
+            None => self.0.push((Arc::clone(source), first, upto)),
         }
+    }
+
+    /// The code rows of a rendered view showing `height` rows from `top`, with a screen on
+    /// either side so scrolling meets code that is already coloured.
+    pub(crate) fn near(meta: &[WrapRowMeta], top: usize, height: usize) -> Self {
+        let mut wants = Self::default();
+        let rows = meta
+            .iter()
+            .skip(top.saturating_sub(height))
+            .take(height * 3);
+        for code in rows.filter_map(|meta| meta.code.as_ref()) {
+            wants.add(&code.source, code.line, code.line);
+        }
+        wants
     }
 }
 
@@ -202,7 +237,7 @@ fn shared() -> &'static Shared {
     WORKER.get_or_init(|| {
         // Failing to start the thread leaves everything plain.
         let _ = std::thread::Builder::new()
-            .name("highlight".to_string())
+            .name(WORKER_NAME.to_string())
             .spawn(move || work(shared));
     });
     shared
@@ -210,22 +245,37 @@ fn shared() -> &'static Shared {
 
 /// Start the worker early, so loading the syntaxes is over before code is first shown.
 pub(crate) fn start() {
+    // The engine turns a parser panic into plain text, so the worker's panic message must not
+    // be printed over the screen.
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if std::thread::current().name() != Some(WORKER_NAME) {
+            previous(info);
+        }
+    }));
     shared();
 }
 
 /// Replace what `slot` is waiting for.
 pub(crate) fn request(slot: Slot, wants: Wants) {
     let owner = (std::thread::current().id(), slot);
+    #[cfg(test)]
+    let wanted = wants.0.len();
     let missing: Vec<Job> = wants
         .0
         .into_iter()
-        .filter(|(source, upto)| source.lookup(*upto).is_none())
-        .map(|(source, upto)| Job {
+        .map(|(source, first, upto)| Job {
             owner,
             source,
+            first,
             upto,
         })
+        .filter(|job| job.missing(&mut lock(&shared().cache)).is_some())
         .collect();
+    #[cfg(test)]
+    LAST_REQUEST.with(|last| {
+        last.borrow_mut().insert(slot, wanted);
+    });
     let shared = shared();
     let mut jobs = lock(&shared.jobs);
     jobs.retain(|job| job.owner != owner);
@@ -272,6 +322,7 @@ fn work(shared: &'static Shared) {
 fn remove(shared: &Shared, done: &Job) {
     lock(&shared.jobs).retain(|job| {
         !(job.owner == done.owner
+            && job.first == done.first
             && job.upto == done.upto
             && Arc::ptr_eq(&job.source, &done.source))
     });
@@ -282,13 +333,16 @@ thread_local! {
     static PARSED_LINES: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Parse the next chunk of a job. `Some(true)` once it reached its line.
+/// Parse a slice of a job. `Some(true)` once all its lines are cached.
 fn advance(shared: &Shared, job: &Job) -> Option<bool> {
     let source = &job.source;
-    // Resume after the last line already parsed.
+    // Resume after the last line parsed before the first missing one.
     let (from, mut highlighter) = {
         let mut cache = lock(&shared.cache);
-        let found = (0..=job.upto)
+        let Some(missing) = job.missing(&mut cache) else {
+            return Some(true);
+        };
+        let found = (0..missing)
             .rev()
             .find_map(|i| Some((i + 1, cache.get(*source.keys.get(i)?)?)));
         match found {
@@ -296,10 +350,10 @@ fn advance(shared: &Shared, job: &Job) -> Option<bool> {
             None => (0, source.highlighter()?),
         }
     };
-    let end = job.upto.saturating_add(1).min(from.saturating_add(CHUNK));
-    for index in from..end {
+    let started = Instant::now();
+    for index in from..=job.upto {
         let (Some(line), Some(&key)) = (source.lines.get(index), source.keys.get(index)) else {
-            return Some(true);
+            break;
         };
         let spans = parse_line(&mut highlighter, line, source.start_col);
         let parsed = Arc::new(Parsed {
@@ -307,8 +361,12 @@ fn advance(shared: &Shared, job: &Job) -> Option<bool> {
             spans: spans.into(),
         });
         lock(&shared.cache).insert(key, parsed);
+        if started.elapsed() >= SLICE {
+            break;
+        }
     }
-    Some(end > job.upto)
+    let done = job.missing(&mut lock(&shared.cache)).is_none();
+    Some(done)
 }
 
 /// Spans of `line` over its displayed text, parsed with the tabs the grammar expects.
@@ -340,8 +398,7 @@ fn expand_ends(text: &str, start_col: usize, spans: &mut [Token]) {
     let mut shown = 0usize;
     let mut chars = text.char_indices().peekable();
     for span in spans {
-        while let Some(&(at, c)) = chars.peek().filter(|(at, _)| *at < span.end) {
-            debug_assert!(at < text.len());
+        while let Some(&(_, c)) = chars.peek().filter(|(at, _)| *at < span.end) {
             let (bytes, width) = if c == '\t' {
                 let spaces = 4 - (col % 4);
                 (spaces, spaces)
@@ -410,6 +467,8 @@ fn class_style(class: TokenClass, theme: &Theme) -> Style {
         TokenClass::Type => fg(theme.code),
         TokenClass::Function => fg(theme.info),
         TokenClass::Attribute => fg(theme.label),
+        TokenClass::Inserted => fg(theme.diff_add),
+        TokenClass::Deleted => fg(theme.diff_del),
     }
 }
 
@@ -435,7 +494,8 @@ pub(crate) fn styled<'a>(
             continue;
         };
         let mut style = class_style(token.class, theme);
-        let faint = token.class == TokenClass::Comment
+        // The muted colour is what the theme reserves for text that may recede.
+        let faint = style.fg == Some(theme.muted)
             || matches!(style.fg, Some(Color::DarkGray | Color::Blue));
         if filled && faint {
             style.fg = None;
@@ -456,6 +516,17 @@ pub(crate) fn wait_idle() {
     while lock(&shared().jobs).iter().any(|j| j.owner.0 == me) {
         std::thread::yield_now();
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many sources each slot last asked for.
+    static LAST_REQUEST: std::cell::RefCell<HashMap<Slot, usize>> = Default::default();
+}
+
+#[cfg(test)]
+pub(crate) fn last_request(slot: Slot) -> Option<usize> {
+    LAST_REQUEST.with(|last| last.borrow().get(&slot).copied())
 }
 
 #[cfg(test)]
@@ -481,7 +552,7 @@ mod tests {
 
     fn parse(source: &Arc<Source>, upto: usize) {
         let mut wants = Wants::default();
-        wants.add(source, upto);
+        wants.add(source, 0, upto);
         request(Slot::Transcript, wants);
         wait_idle();
     }
@@ -497,6 +568,33 @@ mod tests {
         parse(&source, 299);
         assert!(source.lookup(299).is_some());
         assert_eq!(parsed_on_this_thread(), 0);
+    }
+
+    #[test]
+    fn evicted_lines_above_the_last_one_are_parsed_again() {
+        let lines: Vec<String> = (0..40).map(|i| format!("let evict_{i} = 1;")).collect();
+        let source = Source::new(Lang::File("evict.rs".into()), lines, 0);
+        parse(&source, 39);
+        {
+            let mut cache = lock(&shared().cache);
+            for key in source.keys.iter().skip(10).take(5) {
+                cache.young.remove(key);
+                cache.old.remove(key);
+            }
+        }
+        assert!(source.lookup(12).is_none());
+        assert!(source.lookup(39).is_some());
+        parse(&source, 39);
+        assert!(source.lookup(12).is_some());
+    }
+
+    #[test]
+    fn muted_coloured_tokens_stay_readable_on_the_range() {
+        let theme = Theme::builtin("monochrome").expect("monochrome");
+        let base = Style::default().fg(theme.text).bg(theme.surface);
+        let tokens = [token(1, TokenClass::Function)];
+        let out = styled("f", Some(&tokens), base, true, &theme);
+        assert_eq!(out[0].style.fg, Some(theme.text));
     }
 
     #[test]

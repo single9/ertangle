@@ -240,6 +240,10 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
         Mode::Hosts => crate::host_panel::draw(f, app),
         _ => {}
     }
+    if app.file_preview.is_none() {
+        // A closed preview must not keep the parser busy.
+        crate::highlighting::request(crate::highlighting::Slot::Preview, Default::default());
+    }
     if app.file_preview.is_some() {
         crate::preview::draw_preview(f, app);
         crate::hover::paint_preview(app, f.buffer_mut());
@@ -3609,12 +3613,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
     let mut visible: Vec<Line> = Vec::new();
     let mut wants = crate::highlighting::Wants::default();
     if let Some(c) = &app.md_cache {
-        // A screen on either side, so scrolling meets code that is already coloured.
-        let near = off.saturating_sub(content_viewport);
-        let rows = c.row_meta.iter().skip(near).take(content_viewport * 3);
-        for code in rows.filter_map(|meta| meta.code.as_ref()) {
-            wants.add(&code.source, code.line);
-        }
+        wants = crate::highlighting::Wants::near(&c.row_meta, off, content_viewport);
         for (idx, line) in c.lines.iter().enumerate().skip(off).take(content_viewport) {
             let coloured = c
                 .row_meta
