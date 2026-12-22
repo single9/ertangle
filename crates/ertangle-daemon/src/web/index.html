@@ -3952,17 +3952,27 @@
     // 內文中沒有標記的路徑 (需含 `/` 與已知副檔名)；輸入已跳脫 HTML，路徑字元不含跳脫符號。
     // 檔名可含中日韓等文字 (\p{L}\p{M}\p{N})，全形標點不算，避免吃掉前後文。
     function linkBareFileRefs(safe, pushMedia) {
+      const pattern = seg => `((?:~\\/|\\.{1,2}\\/|\\/)*(?:${seg}+\\/)+${seg}+\\.\\w+(?:#L\\d+(?:-L?\\d+)?|:\\d+(?:[-:]\\d+)?)?)(?![\\w\\/])`;
+      const wide = new RegExp("(^|[\\s(\\[「『，。、：；])" + pattern("[\\p{L}\\p{M}\\p{N}_.@+-]"), "gu");
+      const ascii = new RegExp(pattern("[\\w.@+-]"), "y");
       // 副檔名後面緊接中文等文字時，路徑到副檔名為止
       const extThenProse = new RegExp(FILE_REF_EXT.source.replace(/\$$/, "") + "(?=[^\\x00-\\x7F])", "i");
-      return safe.replace(/(^|[\s(\[「『，。、：；])((?:~\/|\.{1,2}\/|\/)*(?:[\p{L}\p{M}\p{N}_.@+-]+\/)+[\p{L}\p{M}\p{N}_.@+-]+\.\w+(?:#L\d+(?:-L?\d+)?|:\d+(?:[-:]\d+)?)?)(?![\w\/])/gu, (all, before, found) => {
-        const cut = found.match(extThenProse);
-        const ref = cut ? found.slice(0, cut.index + cut[0].length) : found;
-        // 相對路徑的第一段中英文相黏 (「請看docs/」) 多半是前文，不加連結
-        const head = ref.split("/")[0];
-        const glued = /[A-Za-z]/.test(head) && /[^\x00-\x7F]/.test(head);
-        return !glued && ref.includes("/") && isFileRef(ref) && FILE_REF_EXT.test(splitFileRef(ref).path)
-          ? before + pushMedia(`<span class="file-ref" data-raw-path="${ref}" onclick="openFileRef(event, this)">${ref}</span>`) + found.slice(ref.length)
-          : all;
+      // 中文前文黏著 `/tmp/…` 或 `./…`：第一段 (扣掉結尾的 . 或 ..) 是前文
+      const proseHead = /^(?![~.\/])([^\/]*[^\x00-\x7F][^\/]*?)(?=\.{1,2}\/|\/(?:home|tmp|Users|mnt|var|opt|etc|usr|root|srv|media|Volumes|private)\/)/;
+      const linkable = ref => isFileRef(ref) && FILE_REF_EXT.test(splitFileRef(ref).path);
+      // 相對路徑的目錄名中，中文直接接英文 (「請看docs/」) 多半是前文
+      const glued = ref => !/^[~.\/]/.test(ref) && ref.split("/").slice(0, -1).some(s => /[^\x00-\x7F][A-Za-z]/.test(s));
+      const link = ref => pushMedia(`<span class="file-ref" data-raw-path="${ref}" onclick="openFileRef(event, this)">${ref}</span>`);
+      return safe.replace(wide, (all, before, found, offset) => {
+        // 純 ASCII 就能辨識的路徑優先，後面接什麼都不影響
+        ascii.lastIndex = offset + before.length;
+        const plain = ascii.exec(safe)?.[1];
+        if (plain && linkable(plain)) return before + link(plain) + found.slice(plain.length);
+        const prose = found.match(proseHead)?.[1] ?? "";
+        const rest = found.slice(prose.length);
+        const cut = rest.match(extThenProse);
+        const ref = cut ? rest.slice(0, cut.index + cut[0].length) : rest;
+        return linkable(ref) && !glued(ref) ? before + prose + link(ref) + rest.slice(ref.length) : all;
       });
     }
 

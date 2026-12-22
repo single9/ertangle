@@ -349,9 +349,9 @@ Which files the Web version can open:
 | --- | --- |
 | Session workspaces and repositories, `~/.gemini/antigravity-cli/brain` | Any file |
 | `~/.ertangle`, `~/.claude`, `~/.codex`, the system temporary directory | Images only |
-| Anywhere else under your home directory, outside hidden files and directories | Images only, and only when the request is authenticated |
+| Anywhere else under your home directory, outside hidden files and directories | Images only |
 
-A symlink counts as the file it points to, and files over 30 MB are not served. When the Web version needs no authentication (it listens on the loopback address only), the last row does not apply.
+A symlink counts as the file it points to, and files over 30 MB are not served.
 
 Commands in the Web version work like the TUI's command lines. Type them at the start of the input, or tap the `: 命令` and `/ 指令` buttons above it (handy on a phone):
 

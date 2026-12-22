@@ -291,7 +291,8 @@ fn handle_http_or_ws(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
 
     // 3. File content viewer endpoint (text, images, etc.)
     if method == "GET" && (req_path == "/file" || req_path == "/api/file") {
-        return serve_file(&shared, &mut stream, query_str, &headers);
+        let dirs = ServeDirs::from_env();
+        return serve_file(&shared, &mut stream, query_str, &headers, &dirs);
     }
 
     // 4. Static asset handling
@@ -410,6 +411,33 @@ struct PairRequest {
     name: String,
 }
 
+/// Writes a complete response and flushes it.
+fn write_bytes_response<W: Write>(
+    stream: &mut W,
+    status: &str,
+    content_type: &str,
+    cache: &str,
+    csp: Option<&str>,
+    body: &[u8],
+) -> Result<()> {
+    let csp = csp.map_or(String::new(), |policy| {
+        format!("Content-Security-Policy: {policy}\r\n")
+    });
+    let header = format!(
+        "HTTP/1.1 {status}\r\n\
+         Content-Type: {content_type}\r\n\
+         Content-Length: {}\r\n\
+         Cache-Control: {cache}\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         {csp}\r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()?;
+    Ok(())
+}
+
 /// Writes a complete, uncached text response and flushes it.
 fn write_response<W: Write>(
     stream: &mut W,
@@ -417,18 +445,9 @@ fn write_response<W: Write>(
     content_type: &str,
     body: &str,
 ) -> Result<()> {
-    let resp = format!(
-        "HTTP/1.1 {status}\r\n\
-         Content-Type: {content_type}; charset=utf-8\r\n\
-         Content-Length: {}\r\n\
-         Cache-Control: no-store\r\n\
-         X-Content-Type-Options: nosniff\r\n\
-         \r\n{body}",
-        body.len()
-    );
-    stream.write_all(resp.as_bytes())?;
-    stream.flush()?;
-    Ok(())
+    let content_type = format!("{content_type}; charset=utf-8");
+    let body = body.as_bytes();
+    write_bytes_response(stream, status, &content_type, "no-store", None, body)
 }
 
 /// `POST /api/pair`: exchanges a one-time pairing secret for a device token.
@@ -499,21 +518,21 @@ fn mime_type_for_path(path: &Path) -> &'static str {
         "avif" => "image/avif",
 
         // Code and plain text
-        "txt" | "log" => "text/plain; charset=utf-8",
+        "txt" | "log" => TEXT_PLAIN,
         "md" | "markdown" => "text/markdown; charset=utf-8",
-        "rs" => "text/plain; charset=utf-8",
-        "toml" => "text/plain; charset=utf-8",
+        "rs" => TEXT_PLAIN,
+        "toml" => TEXT_PLAIN,
         "json" => "application/json; charset=utf-8",
-        "yaml" | "yml" => "text/plain; charset=utf-8",
-        "html" | "htm" => "text/plain; charset=utf-8",
+        "yaml" | "yml" => TEXT_PLAIN,
+        "html" | "htm" => TEXT_PLAIN,
         "css" => "text/css; charset=utf-8",
-        "js" | "mjs" | "cjs" | "ts" => "text/plain; charset=utf-8",
-        "py" => "text/plain; charset=utf-8",
-        "sh" | "bash" | "zsh" => "text/plain; charset=utf-8",
-        "c" | "cpp" | "cc" | "h" | "hpp" => "text/plain; charset=utf-8",
-        "go" => "text/plain; charset=utf-8",
-        "sql" => "text/plain; charset=utf-8",
-        "diff" | "patch" => "text/plain; charset=utf-8",
+        "js" | "mjs" | "cjs" | "ts" => TEXT_PLAIN,
+        "py" => TEXT_PLAIN,
+        "sh" | "bash" | "zsh" => TEXT_PLAIN,
+        "c" | "cpp" | "cc" | "h" | "hpp" => TEXT_PLAIN,
+        "go" => TEXT_PLAIN,
+        "sql" => TEXT_PLAIN,
+        "diff" | "patch" => TEXT_PLAIN,
 
         // Documents
         "pdf" => "application/pdf",
@@ -623,38 +642,52 @@ pub(crate) fn has_allowed_image_extension(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Checks whether the target file is under an allowed directory.
-///
-/// - `allowed_roots`: roots allowing any file extension (workspaces and Antigravity brain).
-/// - `image_only_roots`: roots allowing only image extensions (`png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`, `ico`, `bmp`, `avif`).
-pub(crate) fn is_file_access_allowed(
-    canonical_target: &Path,
-    allowed_roots: &[PathBuf],
-    image_only_roots: &[PathBuf],
-) -> bool {
-    if is_path_allowed(canonical_target, allowed_roots) {
-        return true;
-    }
-    if is_path_allowed(canonical_target, image_only_roots) {
-        return has_allowed_image_extension(canonical_target);
-    }
-    false
+/// What one `/file` request may read.
+#[derive(Default)]
+pub(crate) struct FileAccess {
+    /// Roots allowing any file (workspaces and the Antigravity brain).
+    allowed_roots: Vec<PathBuf>,
+    /// Roots allowing only [`ALLOWED_IMAGE_EXTENSIONS`].
+    image_only_roots: Vec<PathBuf>,
+    /// The canonical home directory.
+    home: Option<PathBuf>,
+    /// Whether the server demands a token, which this request then passed.
+    signed_in: bool,
+    /// Whether token classes were asked for instead of the file.
+    highlight: bool,
 }
 
-/// Whether an authenticated request may read this image from the user's home directory:
-/// an image below `canonical_home` with no hidden component under it. The target must already
-/// be canonical, so a symlink is judged by where it points.
-fn is_home_image(canonical_target: &Path, canonical_home: &Path) -> bool {
-    let Ok(below_home) = canonical_target.strip_prefix(canonical_home) else {
-        return false;
-    };
-    has_allowed_image_extension(canonical_target)
-        && !below_home
-            .components()
-            .any(|c| c.as_os_str().as_encoded_bytes().starts_with(b"."))
+impl FileAccess {
+    /// Whether the target may be read. It must already be canonical, so a symlink is judged by
+    /// where it points.
+    fn allows(&self, target: &Path) -> bool {
+        if is_path_allowed(target, &self.allowed_roots) {
+            return true;
+        }
+        has_allowed_image_extension(target)
+            && (is_path_allowed(target, &self.image_only_roots) || self.allows_home_image(target))
+    }
+
+    /// A signed-in client may also fetch an image anywhere under home, outside hidden files
+    /// and directories. Highlighting gets no such access.
+    fn allows_home_image(&self, target: &Path) -> bool {
+        if !self.signed_in || self.highlight {
+            return false;
+        }
+        let below_home = self
+            .home
+            .as_deref()
+            .and_then(|home| target.strip_prefix(home).ok());
+        below_home.is_some_and(|rel| {
+            !rel.components()
+                .any(|c| c.as_os_str().as_encoded_bytes().starts_with(b"."))
+        })
+    }
 }
 
-/// Keeps a served file (SVG, HTML) opened on its own from running scripts as the ertangle origin.
+/// Keeps a served file opened on its own from running scripts as the ertangle origin. SVG is
+/// the case that matters: HTML is served as `text/plain`, so for it and the rest this is
+/// defence in depth.
 const FILE_CSP: &str = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:";
 
 /// Writes a `/file` response with its protective headers.
@@ -664,20 +697,14 @@ fn write_file_response<W: Write>(
     content_type: &str,
     body: &[u8],
 ) -> Result<()> {
-    let header = format!(
-        "HTTP/1.1 {status}\r\n\
-         Content-Type: {content_type}\r\n\
-         Content-Length: {}\r\n\
-         Cache-Control: no-cache\r\n\
-         X-Content-Type-Options: nosniff\r\n\
-         Content-Security-Policy: {FILE_CSP}\r\n\
-         \r\n",
-        body.len()
-    );
-    stream.write_all(header.as_bytes())?;
-    stream.write_all(body)?;
-    stream.flush()?;
-    Ok(())
+    let csp = Some(FILE_CSP);
+    write_bytes_response(stream, status, content_type, "no-cache", csp, body)
+}
+
+/// A `/file` refusal that must not be cached: not signed in, or busy.
+fn write_file_refusal<W: Write>(stream: &mut W, status: &str, body: &str) -> Result<()> {
+    let csp = Some(FILE_CSP);
+    write_bytes_response(stream, status, TEXT_PLAIN, "no-store", csp, body.as_bytes())
 }
 
 /// Finds a file an agent named by a path that does not exist as written: inside a worktree that
@@ -805,36 +832,27 @@ fn is_web_authorized(shared: &Shared, query_token: Option<String>, headers: &[St
     !shared.web_requires_auth() || shared.authenticate_web(auth_token.as_deref()).is_some()
 }
 
-fn serve_file<W: Write>(
-    shared: &Shared,
-    stream: &mut W,
-    query_str: Option<&str>,
-    headers: &[String],
-) -> Result<()> {
-    let home = std::env::var("HOME").ok().map(PathBuf::from);
-    serve_file_with_home(shared, stream, query_str, headers, home.as_deref())
+/// The directories `/file` judges access by.
+pub(crate) struct ServeDirs {
+    pub(crate) home: Option<PathBuf>,
+    pub(crate) temp: PathBuf,
 }
 
-pub(crate) fn serve_file_with_home<W: Write>(
-    shared: &Shared,
-    stream: &mut W,
-    query_str: Option<&str>,
-    headers: &[String],
-    home_dir: Option<&Path>,
-) -> Result<()> {
-    let temp_dir = std::env::temp_dir();
-    serve_file_in(shared, stream, query_str, headers, home_dir, &temp_dir)
+impl ServeDirs {
+    fn from_env() -> Self {
+        Self {
+            home: std::env::var("HOME").ok().map(PathBuf::from),
+            temp: std::env::temp_dir(),
+        }
+    }
 }
 
-/// [`serve_file_with_home`] with the temporary directory given, so tests can place a home
-/// directory outside of it.
-fn serve_file_in<W: Write>(
+pub(crate) fn serve_file<W: Write>(
     shared: &Shared,
     stream: &mut W,
     query_str: Option<&str>,
     headers: &[String],
-    home_dir: Option<&Path>,
-    temp_dir: &Path,
+    dirs: &ServeDirs,
 ) -> Result<()> {
     let mut target_path = None;
     let mut session_id = None;
@@ -858,12 +876,7 @@ fn serve_file_in<W: Write>(
 
     if !is_web_authorized(shared, query_token, headers) {
         std::thread::sleep(AUTH_FAIL_DELAY);
-        return write_response(
-            stream,
-            "401 Unauthorized",
-            "text/plain",
-            "未認證或 Token 無效",
-        );
+        return write_file_refusal(stream, "401 Unauthorized", "未認證或 Token 無效");
     }
 
     let Some(mut raw_path) = target_path else {
@@ -879,10 +892,8 @@ fn serve_file_in<W: Write>(
         raw_path = rest.to_string();
     }
     if let Some(rest) = raw_path.strip_prefix("~/") {
-        if let Some(home) = home_dir {
+        if let Some(home) = &dirs.home {
             raw_path = home.join(rest).to_string_lossy().to_string();
-        } else if let Ok(home) = std::env::var("HOME") {
-            raw_path = format!("{home}/{rest}");
         }
     }
     if let Some((clean, _)) = raw_path.split_once('#') {
@@ -958,10 +969,7 @@ fn serve_file_in<W: Write>(
     // .gemini/antigravity-cli/brain is allowed for all artifacts.
     // .ertangle, .claude, and .codex are restricted to image files only.
     let mut image_only_roots = Vec::new();
-    let home_opt = home_dir
-        .map(Path::to_path_buf)
-        .or_else(|| std::env::var("HOME").ok().map(PathBuf::from));
-    if let Some(home_path) = &home_opt {
+    if let Some(home_path) = &dirs.home {
         let brain_dir = home_path.join(".gemini/antigravity-cli/brain");
         if brain_dir.is_dir() {
             if let Ok(c) = brain_dir.canonicalize() {
@@ -978,7 +986,7 @@ fn serve_file_in<W: Write>(
             }
         }
     }
-    if let Ok(c) = temp_dir.canonicalize() {
+    if let Ok(c) = dirs.temp.canonicalize() {
         image_only_roots.push(c);
     }
 
@@ -992,14 +1000,15 @@ fn serve_file_in<W: Write>(
         Err(_) => return not_found(stream, &resolved_path),
     };
 
-    // Only a signed-in client gets the wider image access, and only for the file itself.
-    let home_image = !highlight
-        && shared.web_requires_auth()
-        && home_opt
-            .and_then(|home| home.canonicalize().ok())
-            .is_some_and(|home| is_home_image(&resolved_path, &home));
-    if !home_image && !is_file_access_allowed(&resolved_path, &allowed_roots, &image_only_roots) {
-        let body = "拒絕存取：路徑不在工作區範圍內";
+    let access = FileAccess {
+        allowed_roots,
+        image_only_roots,
+        home: dirs.home.as_ref().and_then(|home| home.canonicalize().ok()),
+        signed_in: shared.web_requires_auth(),
+        highlight,
+    };
+    if !access.allows(&resolved_path) {
+        let body = "拒絕存取：此檔案不在 Web 版可開啟的範圍內";
         return write_file_response(stream, "403 Forbidden", TEXT_PLAIN, body.as_bytes());
     }
 
@@ -1028,7 +1037,7 @@ fn serve_file_in<W: Write>(
 
     let (mime, bytes) = if highlight {
         let Some(_permit) = HighlightPermit::take(shared) else {
-            return write_highlight_busy(stream);
+            return write_file_refusal(stream, "503 Service Unavailable", "busy");
         };
         let json = highlight_json(&resolved_path, &bytes);
         ("application/json; charset=utf-8", json.into_bytes())
@@ -1907,7 +1916,7 @@ assert.strictEqual(limitUsage({ cost: { ...cost, usd: 2 }, token_limit: 12000000
         let get = |path: &Path, extra: &str| {
             let query = format!("path={}{extra}", path.display());
             let mut buf = Vec::new();
-            serve_file_with_home(&shared, &mut buf, Some(&query), &[], Some(&home)).unwrap();
+            serve_file(&shared, &mut buf, Some(&query), &[], &dirs_at(&home)).unwrap();
             String::from_utf8_lossy(&buf).into_owned()
         };
         let denied = get(&code, "&highlight=1");
@@ -2548,60 +2557,60 @@ assert.deepStrictEqual(splitFileRef("a.rs#L3"), {{ path: "a.rs", start: 3, end: 
         let image_only_roots = vec![canonical_ert, canonical_claude, canonical_codex];
 
         // Workspace allows everything
-        assert!(is_file_access_allowed(
-            &ws_file.canonicalize().unwrap(),
+        assert!(roots_allow(
+            ws_file.canonicalize().unwrap(),
             &allowed_roots,
             &image_only_roots
         ));
 
         // Brain allows both non-image and image files
-        assert!(is_file_access_allowed(
-            &brain_md.canonicalize().unwrap(),
+        assert!(roots_allow(
+            brain_md.canonicalize().unwrap(),
             &allowed_roots,
             &image_only_roots
         ));
-        assert!(is_file_access_allowed(
-            &brain_png.canonicalize().unwrap(),
+        assert!(roots_allow(
+            brain_png.canonicalize().unwrap(),
             &allowed_roots,
             &image_only_roots
         ));
 
         // .ertangle, .claude, .codex reject sensitive/config files
-        assert!(!is_file_access_allowed(
-            &ertangle_config.canonicalize().unwrap(),
+        assert!(!roots_allow(
+            ertangle_config.canonicalize().unwrap(),
             &allowed_roots,
             &image_only_roots
         ));
-        assert!(!is_file_access_allowed(
-            &claude_creds.canonicalize().unwrap(),
+        assert!(!roots_allow(
+            claude_creds.canonicalize().unwrap(),
             &allowed_roots,
             &image_only_roots
         ));
-        assert!(!is_file_access_allowed(
-            &codex_state.canonicalize().unwrap(),
+        assert!(!roots_allow(
+            codex_state.canonicalize().unwrap(),
             &allowed_roots,
             &image_only_roots
         ));
 
         // .ertangle, .claude, .codex allow image files
-        assert!(is_file_access_allowed(
-            &ertangle_png.canonicalize().unwrap(),
+        assert!(roots_allow(
+            ertangle_png.canonicalize().unwrap(),
             &allowed_roots,
             &image_only_roots
         ));
-        assert!(is_file_access_allowed(
-            &claude_jpg.canonicalize().unwrap(),
+        assert!(roots_allow(
+            claude_jpg.canonicalize().unwrap(),
             &allowed_roots,
             &image_only_roots
         ));
-        assert!(is_file_access_allowed(
-            &codex_webp.canonicalize().unwrap(),
+        assert!(roots_allow(
+            codex_webp.canonicalize().unwrap(),
             &allowed_roots,
             &image_only_roots
         ));
 
         // External paths rejected
-        assert!(!is_file_access_allowed(
+        assert!(!roots_allow(
             Path::new("/etc/passwd"),
             &allowed_roots,
             &image_only_roots
@@ -2645,19 +2654,19 @@ assert.deepStrictEqual(splitFileRef("a.rs#L3"), {{ path: "a.rs", start: 3, end: 
 
         // 1. Missing path parameter -> 400 Bad Request, no CORS header
         let mut buf = Vec::new();
-        serve_file_with_home(&shared, &mut buf, None, &[], Some(&fake_home)).unwrap();
+        serve_file(&shared, &mut buf, None, &[], &dirs_at(&fake_home)).unwrap();
         let resp = String::from_utf8_lossy(&buf);
         assert!(resp.starts_with("HTTP/1.1 400 Bad Request"));
         assert!(!resp.contains("Access-Control-Allow-Origin"));
 
         // 2. Accessing valid workspace file -> 200 OK, no CORS header
         buf.clear();
-        serve_file_with_home(
+        serve_file(
             &shared,
             &mut buf,
             Some("path=hello.txt"),
             &[],
-            Some(&fake_home),
+            &dirs_at(&fake_home),
         )
         .unwrap();
         let resp = String::from_utf8_lossy(&buf);
@@ -2667,12 +2676,12 @@ assert.deepStrictEqual(splitFileRef("a.rs#L3"), {{ path: "a.rs", start: 3, end: 
 
         // 3. Accessing ~/.ertangle/config.toml -> 403 Forbidden, no CORS header
         buf.clear();
-        serve_file_with_home(
+        serve_file(
             &shared,
             &mut buf,
             Some("path=~/.ertangle/config.toml"),
             &[],
-            Some(&fake_home),
+            &dirs_at(&fake_home),
         )
         .unwrap();
         let resp = String::from_utf8_lossy(&buf);
@@ -2681,12 +2690,12 @@ assert.deepStrictEqual(splitFileRef("a.rs#L3"), {{ path: "a.rs", start: 3, end: 
 
         // 4. Accessing ~/.ertangle/artifact.png -> 200 OK, no CORS header
         buf.clear();
-        serve_file_with_home(
+        serve_file(
             &shared,
             &mut buf,
             Some("path=~/.ertangle/artifact.png"),
             &[],
-            Some(&fake_home),
+            &dirs_at(&fake_home),
         )
         .unwrap();
         let resp = String::from_utf8_lossy(&buf);
@@ -2696,12 +2705,12 @@ assert.deepStrictEqual(splitFileRef("a.rs#L3"), {{ path: "a.rs", start: 3, end: 
 
         // 5. Accessing brain file -> 200 OK, no CORS header
         buf.clear();
-        serve_file_with_home(
+        serve_file(
             &shared,
             &mut buf,
             Some("path=~/.gemini/antigravity-cli/brain/note.txt"),
             &[],
-            Some(&fake_home),
+            &dirs_at(&fake_home),
         )
         .unwrap();
         let resp = String::from_utf8_lossy(&buf);
@@ -2776,12 +2785,12 @@ assert.deepStrictEqual(splitFileRef("a.rs#L3"), {{ path: "a.rs", start: 3, end: 
                 .unwrap();
         let mut buf = Vec::new();
 
-        serve_file_with_home(
+        serve_file(
             &shared,
             &mut buf,
             Some(&format!("path={}", shot.display())),
             &[],
-            Some(&fake_home),
+            &dirs_at(&fake_home),
         )
         .unwrap();
         let resp = String::from_utf8_lossy(&buf);
@@ -2789,12 +2798,12 @@ assert.deepStrictEqual(splitFileRef("a.rs#L3"), {{ path: "a.rs", start: 3, end: 
         assert!(resp.contains("Content-Type: image/png"));
 
         buf.clear();
-        serve_file_with_home(
+        serve_file(
             &shared,
             &mut buf,
             Some(&format!("path={}", note.display())),
             &[],
-            Some(&fake_home),
+            &dirs_at(&fake_home),
         )
         .unwrap();
         let resp = String::from_utf8_lossy(&buf);
@@ -2839,7 +2848,11 @@ assert.deepStrictEqual(splitFileRef("a.rs#L3"), {{ path: "a.rs", start: 3, end: 
         let get = |shared: &Shared, path: &Path, extra: &str| {
             let mut buf = Vec::new();
             let query = format!("path={}{extra}", path.display());
-            serve_file_in(shared, &mut buf, Some(&query), &[], Some(&home), &tmp).unwrap();
+            let dirs = ServeDirs {
+                home: Some(home.clone()),
+                temp: tmp.clone(),
+            };
+            serve_file(shared, &mut buf, Some(&query), &[], &dirs).unwrap();
             let resp = String::from_utf8_lossy(&buf).into_owned();
             assert!(resp.contains(&format!("Content-Security-Policy: {FILE_CSP}\r\n")));
             assert!(resp.contains("X-Content-Type-Options: nosniff\r\n"));
@@ -2941,6 +2954,21 @@ check("檔案：./資料/報告.v2.md:12的內容", ["./資料/報告.v2.md:12"]
 check("「docs/說明.md」", ["docs/說明.md"]);
 check("a/甲.png、b/乙.png", ["a/甲.png", "b/乙.png"]);
 check("看 docs/a.png和docs/b.png", ["docs/a.png"]);
+const linked = text => linkBareFileRefs(text, html => `[${html.match(/data-raw-path="([^"]*)"/)[1]}]`);
+for (const [text, expected] of [
+  ["截圖存到/tmp/shot.png", "截圖存到[/tmp/shot.png]"],
+  ["路徑：請見/home/u/圖片/貓咪.png", "路徑：請見[/home/u/圖片/貓咪.png]"],
+  ["圖在./docs/a.png", "圖在[./docs/a.png]"],
+  ["檔案在../docs/a.md", "檔案在[../docs/a.md]"],
+  ["及/或docs/a.png", "及/或docs/a.png"],
+  ["圖片/貓咪.png", "[圖片/貓咪.png]"],
+  ["圖片/tmpfile/a.png", "[圖片/tmpfile/a.png]"],
+  ["UI設計/首頁.png", "[UI設計/首頁.png]"],
+  ["圖片/我的UI.png", "[圖片/我的UI.png]"],
+  ["專案A/圖.png", "專案A/圖.png"],
+  ["圖片/請看docs/a.png", "圖片/請看docs/a.png"],
+  ["src/a.rs-見v2.0", "[src/a.rs]-見v2.0"],
+]) assert.strictEqual(linked(text), expected, text);
 check("看 docs/a.png是v2.0版", ["docs/a.png"]);
 check("。請看docs/a.png", []);
 check("請看docs/a.png", []);
@@ -2950,6 +2978,116 @@ check("path/to/file.rs中文", ["path/to/file.rs"]);
 "#
         );
         run_node(&script, "bare file refs");
+    }
+
+    fn dirs_at(home: &Path) -> ServeDirs {
+        ServeDirs {
+            home: Some(home.to_path_buf()),
+            temp: std::env::temp_dir(),
+        }
+    }
+
+    fn roots_allow(target: impl AsRef<Path>, allowed: &[PathBuf], images: &[PathBuf]) -> bool {
+        let access = FileAccess {
+            allowed_roots: allowed.to_vec(),
+            image_only_roots: images.to_vec(),
+            ..FileAccess::default()
+        };
+        access.allows(target.as_ref())
+    }
+
+    #[test]
+    fn home_images_need_a_sign_in_and_no_highlighting_or_hidden_component() {
+        let access = |signed_in, highlight| FileAccess {
+            home: Some(PathBuf::from("/h")),
+            signed_in,
+            highlight,
+            ..FileAccess::default()
+        };
+        let image = Path::new("/h/Pictures/a.PNG");
+        assert!(access(true, false).allows(image));
+        assert!(!access(false, false).allows(image));
+        assert!(!access(true, true).allows(image));
+        for refused in ["/h/.ssh/a.png", "/h/a/.a.png", "/h/a.txt", "/other/a.png"] {
+            assert!(!access(true, false).allows(Path::new(refused)), "{refused}");
+        }
+        assert!(!FileAccess::default().allows(image));
+    }
+
+    #[test]
+    fn file_refusals_are_sandboxed_and_not_cached() {
+        let mut buf = Vec::new();
+        write_file_refusal(&mut buf, "503 Service Unavailable", "busy").unwrap();
+        let resp = String::from_utf8_lossy(&buf);
+        assert!(resp.contains("Cache-Control: no-store\r\n"), "{resp}");
+        assert!(resp.contains(&format!("Content-Security-Policy: {FILE_CSP}\r\n")));
+        buf.clear();
+        write_response(&mut buf, "200 OK", "application/json", "{}").unwrap();
+        assert!(!String::from_utf8_lossy(&buf).contains("Content-Security-Policy"));
+    }
+
+    #[test]
+    fn web_failed_markdown_image_pill_shows_the_server_reason_as_text() {
+        let start = INDEX_HTML
+            .find("    function handleMdImgError(")
+            .expect("fn");
+        let end = start
+            + INDEX_HTML[start..]
+                .find("    async function showImageError(")
+                .expect("end");
+        let script = format!(
+            "const assert = require('assert');\nconst escapeHtml = s => s.replace(/</g, '&lt;');\n{}{}",
+            &INDEX_HTML[start..end],
+            r#"
+const span = {};
+const pill = { querySelector: () => span, set innerHTML(v) { this.html = v; } };
+global.document = { createElement: () => pill };
+global.fetch = async () => ({ ok: false, status: 403, text: async () => "<img src=x onerror=alert(1)>" });
+handleMdImgError({ src: "/file", dataset: { rawPath: "a.png", alt: "<b>" }, replaceWith() {} });
+assert(pill.html.includes("&lt;b>"), pill.html);
+setTimeout(() => {
+  // textContent: the payload stays text
+  assert.strictEqual(span.textContent, "<b> (<img src=x onerror=alert(1)>)");
+  assert.strictEqual(span.innerHTML, undefined);
+}, 10);
+"#
+        );
+        run_node(&script, "markdown image error");
+    }
+
+    #[test]
+    fn web_links_everything_the_ascii_pattern_linked() {
+        let start = INDEX_HTML.find("    function splitFileRef(").expect("fn");
+        let end = start
+            + INDEX_HTML[start..]
+                .find("    function inlineCodeHtml(")
+                .expect("end");
+        let link = INDEX_HTML
+            .find("    function linkBareFileRefs(")
+            .expect("link");
+        let link_end = link + INDEX_HTML[link..].find("    // 連結標籤內").expect("end");
+        let script = format!(
+            "const assert = require('assert');\n{}{}{}",
+            &INDEX_HTML[start..end],
+            &INDEX_HTML[link..link_end],
+            r##"
+const ascii = /(^|[\s(\[「『，。、：；])((?:~\/|\.{1,2}\/|\/)*(?:[\w.@+-]+\/)+[\w.@+-]+\.\w+(?:#L\d+(?:-L?\d+)?|:\d+(?:[-:]\d+)?)?)(?![\w\/])/g;
+const inputs = [
+  "see src/web.rs:42 and ../a/b.ts.", "./x/y.md#L3-L9 (docs/a.png) [a/b.json]",
+  "/tmp/shot.png ~/a/b.svg /home/u/c.log", "src/a.rs-見v2.0", "src/a.rs-見c/d.rs",
+  "a/b.rs-見/c.rs", "docs/a.png和docs/b.png", "docs/a.png是v2.0版", "path/to/file.rs中文",
+  "圖：docs/a.png、src/b.rs，「c/d.md」", "src/a.rs中/文", "v1.2/x on/off a.b/c",
+];
+for (const text of inputs) {
+  const linked = [];
+  linkBareFileRefs(text, html => { linked.push(html.match(/data-raw-path="([^"]*)"/)[1]); return ""; });
+  for (const [, , ref] of text.matchAll(ascii)) {
+    if (isFileRef(ref) && FILE_REF_EXT.test(splitFileRef(ref).path)) assert(linked.includes(ref), text + " -> " + linked);
+  }
+}
+"##
+        );
+        run_node(&script, "bare file refs against ASCII");
     }
 
     #[test]
