@@ -10,7 +10,7 @@
 
 - **版面模式 (Layout Modes)**：在寬終端機 (`>= 130` 欄) 上，`ertangle` 會自動展開為**三欄 (Three-pane)** 版面 (左側為 `Sessions`，中央為主視圖，右側上下分割為 `Flow` 拓撲圖與 `Bus / Tasks`)。按 `L` 可固定並循環切換**雙欄 (Two-pane)**、**分頁 (Tabs)** (頂部 Session 分頁 + 中央視圖) 與**三欄 (Three-pane)**。執行 `:layout auto` 可恢復自適應配置，按 `b` 可在 `Flow + Bus` 與 `Project` 之間切換右側面板。
 - **中央主視圖 (Center Views)**：按 `Tab` (或按 `F` 直接切到 Flow) 循環切換以下視圖：
-  1. **Overview**：即時串流對話紀錄，支援 Markdown 渲染 (標題、清單、表格、程式碼區塊)。標有已知語言的程式碼區塊會進行語法上色，Markdown 渲染預覽與網頁介面亦同 (網頁介面在區塊結束後才上色)。非常大的區塊只有開頭部分會上色。
+  1. **Overview**：即時串流對話紀錄，支援 Markdown 渲染 (標題、清單、表格、程式碼區塊)。標有已知語言的程式碼區塊會進行語法上色，Markdown 渲染預覽與網頁介面亦同 (網頁介面在區塊結束後才上色)。上色在背景處理畫面上及附近的內容，因此文字可能先以純文字顯示片刻。非常大的區塊只有開頭部分會上色。
   2. **Diff**：即時彩色 Git Diff 檢視，支援行內審查留言與捨棄變更區塊 (hunk)。
   3. **Worktrees**：列出所有受管理的 Git Worktree 路徑與磁碟狀態。
   4. **Tasks**：依狀態 (`doing`、`review`、`todo`、`blocked`、`done`) 分組的協作任務看板，附相依性標記 (`⧗`)。按 `Enter` 可直接跳至負責人的 Session。

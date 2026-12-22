@@ -4460,16 +4460,39 @@
     }
 
     // 純文字已經顯示，上色到了才換上，失敗就維持原樣
+    let fileRowObserver = null;
+
+    // 大檔案的列捲到附近才換上，避免一次改寫整份 DOM
+    function paintFileRows(lines, runs) {
+      if (fileRowObserver) fileRowObserver.disconnect();
+      const paint = row => {
+        const i = Number(row.id.slice("file-line-".length)) - 1;
+        const html = highlightLineHtml(lines[i], runs[i]);
+        if (html) row.querySelector(".file-code-text").innerHTML = html;
+      };
+      fileRowObserver = typeof IntersectionObserver === "function"
+        ? new IntersectionObserver(entries => {
+            entries.forEach(e => {
+              if (!e.isIntersecting) return;
+              fileRowObserver.unobserve(e.target);
+              paint(e.target);
+            });
+          }, { root: document.getElementById("file-preview-body"), rootMargin: "600px 0px" })
+        : null;
+      lines.slice(0, runs.length).forEach((_, i) => {
+        const row = document.getElementById(`file-line-${i + 1}`);
+        if (!row) return;
+        if (fileRowObserver) fileRowObserver.observe(row);
+        else paint(row);
+      });
+    }
+
     function applyFileHighlight(fileUrl, text, seq) {
       fetch(`${fileUrl}&highlight=1`)
         .then(resp => resp.ok ? resp.json() : null)
         .then(data => {
           if (!data || !Array.isArray(data.lines) || seq !== filePreviewSeq) return;
-          text.split("\n").forEach((line, i) => {
-            const html = highlightLineHtml(line, data.lines[i]);
-            const row = html && document.getElementById(`file-line-${i + 1}`);
-            if (row) row.querySelector(".file-code-text").innerHTML = html;
-          });
+          paintFileRows(text.split("\n"), data.lines);
         })
         .catch(() => {});
     }
@@ -4487,22 +4510,50 @@
       return code.split("\n").map((line, i) => highlightLineHtml(line, result.lines[i]) ?? escapeHtml(line)).join("\n");
     }
 
+    // 只有捲到附近的區塊才向 daemon 要顏色
+    const hlWatched = new Set();
+    const hlNear = typeof IntersectionObserver === "function"
+      ? new IntersectionObserver(entries => {
+          entries.forEach(e => {
+            if (!e.isIntersecting) return;
+            hlNear.unobserve(e.target);
+            hlWatched.delete(e.target);
+            queueCodeBlock(e.target);
+          });
+        }, { rootMargin: "400px 0px" })
+      : null;
+
+    function queueCodeBlock(el) {
+      const lang = el.dataset.hlLang;
+      const code = el.textContent;
+      hlPending.set(`${lang}\u0000${code}`, { lang, code });
+      if (hlTimer === null) hlTimer = setTimeout(requestCodeHighlight, 150);
+    }
+
     function scanCodeBlocks() {
+      // 重繪換掉的舊元素不再觀察
+      hlWatched.forEach(el => {
+        if (!el.isConnected) {
+          hlNear.unobserve(el);
+          hlWatched.delete(el);
+        }
+      });
       document.querySelectorAll("code[data-hl-lang]:not([data-hl-done])").forEach(el => {
-        const lang = el.dataset.hlLang;
         const code = el.textContent;
-        const key = `${lang}\u0000${code}`;
+        const key = `${el.dataset.hlLang}\u0000${code}`;
         if (code.length > HL_BLOCK_MAX_CHARS) {
           el.dataset.hlDone = "1";
         } else if (hlCache.has(key)) {
           el.dataset.hlDone = "1";
           const html = hlCache.get(key);
           if (html !== null) el.innerHTML = html;
-        } else {
-          hlPending.set(key, { lang, code });
+        } else if (!hlNear) {
+          queueCodeBlock(el);
+        } else if (!hlWatched.has(el)) {
+          hlWatched.add(el);
+          hlNear.observe(el);
         }
       });
-      if (hlPending.size && hlTimer === null) hlTimer = setTimeout(requestCodeHighlight, 150);
     }
 
     function requestCodeHighlight() {
@@ -4528,6 +4579,7 @@
           });
           hlTimer = null;
           scanCodeBlocks();
+          if (hlPending.size && hlTimer === null) hlTimer = setTimeout(requestCodeHighlight, 150);
         });
     }
 

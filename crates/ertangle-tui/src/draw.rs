@@ -3607,8 +3607,21 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
 
     let selection = app.selection;
     let mut visible: Vec<Line> = Vec::new();
+    let mut wants = crate::highlighting::Wants::default();
     if let Some(c) = &app.md_cache {
+        // A screen on either side, so scrolling meets code that is already coloured.
+        let near = off.saturating_sub(content_viewport);
+        let rows = c.row_meta.iter().skip(near).take(content_viewport * 3);
+        for code in rows.filter_map(|meta| meta.code.as_ref()) {
+            wants.add(&code.source, code.line);
+        }
         for (idx, line) in c.lines.iter().enumerate().skip(off).take(content_viewport) {
+            let coloured = c
+                .row_meta
+                .get(idx)
+                .and_then(|meta| meta.code.as_ref())
+                .map(|code| crate::highlighting::paint(line.clone(), code, &theme));
+            let line = coloured.as_ref().unwrap_or(line);
             let line = match selection.and_then(|sel| selection_columns(sel, idx, inner_w)) {
                 Some((from, to)) => highlight_columns(line, from, to),
                 None => line.clone(),
@@ -3620,6 +3633,7 @@ pub(crate) fn draw_transcript(f: &mut TuiFrame, area: Rect, app: &mut App) {
             visible.push(line);
         }
     }
+    crate::highlighting::request(crate::highlighting::Slot::Transcript, wants);
     let rem = content_viewport.saturating_sub(visible.len());
     if rem > 0 && !queued_lines.is_empty() {
         let q_skip = off.saturating_sub(md_len);

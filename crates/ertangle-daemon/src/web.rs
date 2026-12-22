@@ -2017,6 +2017,65 @@ assert.strictEqual(highlightBlockHtml("x", { lines: [] }), null);
         );
     }
 
+    #[test]
+    fn web_highlights_only_what_scrolls_near() {
+        let start = INDEX_HTML.find("    // 只有捲到附近的區塊").expect("start");
+        let end = INDEX_HTML[start..]
+            .find("    function requestCodeHighlight()")
+            .expect("end")
+            + start;
+        let script = format!(
+            "{}\n{}\n{}",
+            r#"
+const HL_BLOCK_MAX_CHARS = 100, hlCache = new Map(), hlPending = new Map();
+let hlTimer = null, observer;
+const requestCodeHighlight = () => {};
+globalThis.setTimeout = () => 1;
+globalThis.IntersectionObserver = class {
+  constructor(callback) { this.callback = callback; this.seen = []; observer = this; }
+  observe(el) { this.seen.push(el); }
+  unobserve(el) { this.seen = this.seen.filter(e => e !== el); }
+};
+const block = code => ({ dataset: { hlLang: "rust" }, textContent: code, isConnected: true });
+const blocks = [block("a"), block("b")];
+const document = { querySelectorAll: () => blocks.filter(b => b.isConnected) };
+"#,
+            &INDEX_HTML[start..end],
+            r#"
+const assert = require("assert");
+scanCodeBlocks();
+scanCodeBlocks();
+assert.strictEqual(observer.seen.length, 2);
+assert.strictEqual(hlPending.size, 0, "nothing is asked before it is near");
+observer.callback([{ isIntersecting: true, target: blocks[1] }, { isIntersecting: false, target: blocks[0] }]);
+assert.deepStrictEqual([...hlPending.values()].map(v => v.code), ["b"]);
+blocks[0].isConnected = false;
+scanCodeBlocks();
+assert.ok(!observer.seen.includes(blocks[0]));
+"#
+        );
+        let Ok(mut child) = std::process::Command::new("node")
+            .arg("-")
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+        else {
+            eprintln!("node not found; skipping the viewport run");
+            return;
+        };
+        {
+            use std::io::Write;
+            let mut stdin = child.stdin.take().expect("stdin");
+            stdin.write_all(script.as_bytes()).expect("write script");
+        }
+        let out = child.wait_with_output().expect("node output");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     /// T200: `:` lists and runs built-ins only, `/` the agent's reported commands only.
     #[test]
     fn web_colon_and_slash_split_the_command_palette() {

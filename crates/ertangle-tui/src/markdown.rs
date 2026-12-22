@@ -15,10 +15,9 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::sync::Arc;
 
-use ertangle_core::highlight::Span as Token;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::code_highlight::CodeBlock;
+use crate::highlighting::{CodeRef, Lang, Source, MAX_BLOCK_LINES};
 use crate::theme::Theme;
 
 /// Clickable link in transcript (line index, display-column range, and target URL).
@@ -33,6 +32,8 @@ pub struct LinkTarget {
 /// Per-visual-row metadata used to reconstruct logical lines across soft wraps.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WrapRowMeta {
+    /// Set on code block rows that can be highlighted when drawn.
+    pub(crate) code: Option<CodeRef>,
     /// True when this visual row is a soft-wrap continuation of the previous row.
     pub soft_wrap: bool,
     /// Leading display columns to skip when joining logical line text (e.g. `  ▌ ` in code blocks).
@@ -72,8 +73,10 @@ pub(crate) struct FenceOpen {
 #[derive(Default)]
 pub struct Renderer {
     fence: Option<FenceOpen>,
-    /// Highlighting of the open fence, when it names a known language.
-    code: Option<CodeBlock>,
+    /// The lines of the open fence, when it names a language, and the next line in them.
+    code: Option<(Arc<Source>, usize)>,
+    /// Display column the source starts at (command output is indented).
+    start_col: usize,
     theme: Theme,
 }
 
@@ -83,6 +86,7 @@ impl Renderer {
         Self {
             fence: None,
             code: None,
+            start_col: 0,
             theme: Theme::default(),
         }
     }
@@ -92,6 +96,7 @@ impl Renderer {
         Self {
             fence: None,
             code: None,
+            start_col: 0,
             theme: theme.clone(),
         }
     }
@@ -167,10 +172,19 @@ impl Renderer {
             }
 
             if line.starts_with(ertangle_core::COMMAND_OUTPUT_MARK) {
+                // The originals keep the tabs the highlighter reads.
                 let block: Vec<&str> = sanitized
                     .iter()
+                    .zip(src)
                     .skip(i)
-                    .map_while(|l| l.strip_prefix(ertangle_core::COMMAND_OUTPUT_MARK))
+                    .map_while(|(shown, raw)| {
+                        let shown = shown.strip_prefix(ertangle_core::COMMAND_OUTPUT_MARK)?;
+                        let raw = raw.as_ref();
+                        Some(
+                            raw.strip_prefix(ertangle_core::COMMAND_OUTPUT_MARK)
+                                .unwrap_or(shown),
+                        )
+                    })
                     .collect();
                 i += block.len();
                 out.extend(command_output_lines(&block, width, theme));
@@ -198,9 +212,26 @@ impl Renderer {
                 if is_closing_fence(line, open) {
                     self.fence = None;
                 } else {
-                    let tokens = self.code.as_mut().map(|c| c.line(line));
-                    let rows = code_line_with_width(line, tokens.as_deref(), width, theme);
-                    for (idx, (cl, content_w)) in rows.into_iter().enumerate() {
+                    let at = self.code.as_mut().map(|(source, next)| {
+                        let at = (Arc::clone(source), *next);
+                        *next += 1;
+                        at
+                    });
+                    let mut offset = 0;
+                    for (idx, (cl, content_w, len)) in code_line_with_width(line, width, theme)
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let code = at
+                            .as_ref()
+                            .filter(|(source, i)| *i < source.len() && !line.is_empty())
+                            .map(|(source, i)| CodeRef {
+                                source: Arc::clone(source),
+                                line: *i,
+                                offset,
+                                len,
+                            });
+                        offset += len;
                         out.push((
                             cl,
                             Vec::new(),
@@ -209,6 +240,7 @@ impl Renderer {
                                 content_col_start: 4,
                                 content_col_end: Some(4 + content_w),
                                 cells: Vec::new(),
+                                code,
                             },
                         ));
                     }
@@ -219,7 +251,21 @@ impl Renderer {
 
             if let Some((open, lang)) = open_fence(line) {
                 self.fence = Some(open);
-                self.code = CodeBlock::new(&lang);
+                self.code = (!lang.is_empty()).then(|| {
+                    let body = sanitized
+                        .iter()
+                        .zip(src)
+                        .skip(i + 1)
+                        .take(MAX_BLOCK_LINES)
+                        .take_while(|(shown, _)| {
+                            !is_closing_fence(shown, open)
+                                && !shown.starts_with(ertangle_core::COMMAND_OUTPUT_MARK)
+                        })
+                        .map(|(_, raw)| raw.as_ref().to_string())
+                        .collect();
+                    let source = Source::new(Lang::Fence(lang.clone()), body, self.start_col);
+                    (source, 0)
+                });
                 // Only a named language gets a header row; the fence itself is never drawn.
                 if !lang.is_empty() {
                     out.push((
@@ -283,7 +329,9 @@ impl Renderer {
 fn command_output_lines(block: &[&str], width: usize, theme: &Theme) -> Vec<LineWithLinksAndMeta> {
     let gutter = ertangle_core::COMMAND_OUTPUT_MARK;
     let indent = gutter.chars().count();
-    Renderer::with_theme(theme)
+    let mut renderer = Renderer::with_theme(theme);
+    renderer.start_col = UnicodeWidthStr::width(gutter);
+    renderer
         .render_with_links_and_meta(block, width.saturating_sub(indent))
         .into_iter()
         .enumerate()
@@ -593,44 +641,31 @@ pub(crate) fn is_closing_fence(line: &str, open: FenceOpen) -> bool {
     count >= open.count && t.get(count..).is_some_and(|rest| rest.trim().is_empty())
 }
 
+/// The rows of one code line: the drawn row, its display width and the bytes of `line` on it.
 fn code_line_with_width(
     line: &str,
-    tokens: Option<&[Token]>,
     width: usize,
     theme: &Theme,
-) -> Vec<(Line<'static>, usize)> {
+) -> Vec<(Line<'static>, usize, usize)> {
     let budget = width.saturating_sub(4).max(8);
     let chunks = split_display_width(if line.is_empty() { " " } else { line }, budget);
-    let base = Style::default().fg(theme.body).bg(theme.surface);
-    // Byte offset in `line` of the chunk being drawn.
-    let mut offset = 0;
     chunks
         .into_iter()
         .map(|s| {
             let content_w = UnicodeWidthStr::width(s.as_str());
-            let pad = " ".repeat(budget.saturating_sub(content_w));
-            let mut spans = vec![Span::styled("  ▌ ", Style::default().fg(theme.accent))];
-            match tokens.filter(|t| !t.is_empty()) {
-                Some(tokens) => {
-                    let here: Vec<Token> = tokens
-                        .iter()
-                        .filter(|t| t.end > offset)
-                        .map(|t| Token {
-                            end: t.end - offset,
-                            class: t.class,
-                        })
-                        .collect();
-                    offset += s.len();
-                    spans.extend(
-                        crate::preview_highlight::styled(&s, Some(&here), base, true, theme)
-                            .into_iter()
-                            .map(|span| Span::styled(span.content.into_owned(), span.style)),
-                    );
-                    spans.push(Span::styled(pad, base));
-                }
-                None => spans.push(Span::styled(format!("{s}{pad}"), base)),
-            }
-            (Line::from(spans), content_w)
+            let pad = budget.saturating_sub(content_w);
+            let bytes = if line.is_empty() { 0 } else { s.len() };
+            (
+                Line::from(vec![
+                    Span::styled("  ▌ ", Style::default().fg(theme.accent)),
+                    Span::styled(
+                        format!("{s}{}", " ".repeat(pad)),
+                        Style::default().fg(theme.body).bg(theme.surface),
+                    ),
+                ]),
+                content_w,
+                bytes,
+            )
         })
         .collect()
 }
@@ -1595,6 +1630,7 @@ pub fn wrap_lines(lines: Vec<Line<'static>>, width: usize) -> Vec<Line<'static>>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::highlighting::{paint, parsed_on_this_thread, request, wait_idle, Slot, Wants};
 
     fn plain(text: &str) -> Vec<String> {
         text.lines().map(|l| l.to_string()).collect()
@@ -1674,23 +1710,41 @@ mod tests {
         assert!(contents(&out[3]).join("").contains("after"));
     }
 
+    /// Draw the rows as the transcript does, after the highlighter caught up.
+    fn painted(lines: &[Line<'static>], meta: &[WrapRowMeta], theme: &Theme) -> Vec<Line<'static>> {
+        let mut wants = Wants::default();
+        for code in meta.iter().filter_map(|m| m.code.as_ref()) {
+            wants.add(&code.source, code.line);
+        }
+        request(Slot::Transcript, wants);
+        wait_idle();
+        lines
+            .iter()
+            .zip(meta)
+            .map(|(line, meta)| match &meta.code {
+                Some(code) => paint(line.clone(), code, theme),
+                None => line.clone(),
+            })
+            .collect()
+    }
+
+    fn text(lines: &[Line<'_>]) -> Vec<String> {
+        lines.iter().map(|l| contents(l).join("")).collect()
+    }
+
     #[test]
-    fn highlighted_fences_wrap_without_changing_the_text() {
+    fn colouring_wrapped_rows_changes_no_text_and_rendering_parses_nothing() {
         let src = plain("```rust\nlet 名前 = \"a long string that wraps around\"; // c\n```");
-        let plain_src = plain("```text\nlet 名前 = \"a long string that wraps around\"; // c\n```");
         let theme = Theme::default();
         let (lines, _, meta) = Renderer::with_theme(&theme).render_and_wrap_with_meta(&src, 24, 0);
-        let (flat, _, flat_meta) =
-            Renderer::with_theme(&theme).render_and_wrap_with_meta(&plain_src, 24, 0);
-        let text = |lines: &[Line<'_>]| -> Vec<String> {
-            lines[1..].iter().map(|l| contents(l).join("")).collect()
-        };
         assert!(lines.len() > 3, "wrapped");
-        assert_eq!(text(&lines), text(&flat));
-        assert_eq!(meta[1..], flat_meta[1..]);
-        // An unknown tag keeps the old two spans per row.
-        assert!(flat[1..].iter().all(|l| l.spans.len() == 2));
-        let styled: Vec<&Span<'_>> = lines.iter().flat_map(|l| &l.spans).collect();
+        assert_eq!(parsed_on_this_thread(), 0);
+        // Plain until parsed: two spans per row.
+        assert!(lines[1..].iter().all(|l| l.spans.len() == 2));
+        let coloured = painted(&lines, &meta, &theme);
+        assert_eq!(parsed_on_this_thread(), 0);
+        assert_eq!(text(&coloured), text(&lines));
+        let styled: Vec<&Span<'_>> = coloured.iter().flat_map(|l| &l.spans).collect();
         assert!(styled
             .iter()
             .any(|s| s.content == "let" && s.style.fg == Some(theme.accent)));
@@ -1701,14 +1755,46 @@ mod tests {
     }
 
     #[test]
+    fn unknown_tags_keep_their_look() {
+        let theme = Theme::default();
+        let src = plain("```text\nlet a = 1;\n```");
+        let (lines, _, meta) = Renderer::with_theme(&theme).render_and_wrap_with_meta(&src, 40, 0);
+        assert_eq!(painted(&lines, &meta, &theme), lines);
+    }
+
+    #[test]
+    fn command_output_fences_keep_tabs_for_the_grammar() {
+        let mark = ertangle_core::COMMAND_OUTPUT_MARK;
+        let theme = Theme::default();
+        let src = [
+            format!("{mark}```make"),
+            format!("{mark}all:"),
+            format!("{mark}\techo hi"),
+        ];
+        let (lines, _, meta) = Renderer::with_theme(&theme).render_and_wrap_with_meta(&src, 60, 0);
+        let coloured = painted(&lines, &meta, &theme);
+        assert_eq!(text(&coloured), text(&lines));
+        let code = meta.last().and_then(|m| m.code.as_ref()).expect("code row");
+        let spans = code.source.lookup(code.line).expect("parsed");
+        // The tab reaches column 4 of the block, two columns behind the gutter.
+        assert_eq!(spans.last().map(|s| s.end), Some("  echo hi".len()));
+    }
+
+    #[test]
     fn a_fence_renders_the_same_streamed_or_at_once() {
         let whole = plain("```rust\n/* a\nb */ let x = \"y\";\n```\nafter");
+        let theme = Theme::default();
         let mut r = Renderer::new();
+        let mut draw = |src: &[String]| {
+            let (lines, _, meta) = r.render_and_wrap_with_meta(src, 80, 0);
+            painted(&lines, &meta, &theme)
+        };
         for upto in 1..whole.len() {
-            r.render(&whole[..upto], 80);
+            draw(&whole[..upto]);
         }
-        let streamed = r.render(&whole, 80);
-        assert_eq!(streamed, Renderer::new().render(&whole, 80));
+        let streamed = draw(&whole);
+        let (lines, _, meta) = Renderer::new().render_and_wrap_with_meta(&whole, 80, 0);
+        assert_eq!(streamed, painted(&lines, &meta, &theme));
         assert!(
             streamed[2]
                 .spans

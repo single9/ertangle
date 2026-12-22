@@ -62,6 +62,85 @@ fn render(app: &mut App) -> String {
     buffer_text(&term)
 }
 
+fn code_transcript(tag: &str, seed: &str) -> Vec<String> {
+    (0..150)
+        .flat_map(|block| {
+            let mut out = vec![format!("Change {block}:"), format!("```{tag}")];
+            out.extend(
+                (0..15)
+                    .map(|i| format!("    let {seed}_{block}_{i} = compute({i}, \"n\"); // step")),
+            );
+            out.push("```".to_string());
+            out
+        })
+        .collect()
+}
+
+#[test]
+fn drawing_a_transcript_parses_nothing_and_colours_only_what_is_near() {
+    let lines = code_transcript("rust", "near");
+    let mut app = sample_app(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    term.draw(|f| draw(f, &mut app)).unwrap();
+    crate::highlighting::wait_idle();
+    term.draw(|f| draw(f, &mut app)).unwrap();
+    assert_eq!(crate::highlighting::parsed_on_this_thread(), 0);
+    let cache = app.md_cache.as_ref().unwrap();
+    let codes: Vec<_> = cache
+        .row_meta
+        .iter()
+        .filter_map(|m| m.code.as_ref())
+        .collect();
+    let last = codes.last().unwrap();
+    assert!(
+        last.source.lookup(last.line).is_some(),
+        "the view follows the end"
+    );
+    let first = codes.first().unwrap();
+    assert!(first.source.lookup(0).is_none(), "far above the view");
+    let coloured = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .any(|c| c.symbol() == "l" && c.fg == app.theme.accent);
+    assert!(coloured);
+}
+
+/// `cargo test --release -p ertangle-tui transcript_timing -- --ignored --nocapture`
+#[test]
+#[ignore = "timing report"]
+fn transcript_timing() {
+    ertangle_core::highlight::warm();
+    let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    for tag in ["text", "rust"] {
+        let lines = code_transcript(tag, "first");
+        let mut app = sample_app(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+        let start = std::time::Instant::now();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+        let drawn = start.elapsed();
+        crate::highlighting::wait_idle();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+        println!(
+            "{tag}: first draw {drawn:?}, visible coloured {:?}",
+            start.elapsed()
+        );
+
+        let other = code_transcript(tag, "second").into_iter().collect();
+        app.state.transcripts.insert("ses_test".into(), other);
+        app.md_cache = None;
+        let start = std::time::Instant::now();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+        let drawn = start.elapsed();
+        crate::highlighting::wait_idle();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+        println!(
+            "{tag}: session switch {drawn:?}, visible coloured {:?}",
+            start.elapsed()
+        );
+    }
+}
+
 #[test]
 fn transcript_renders_markdown_and_toggles_raw() {
     let mut app = sample_app(&[

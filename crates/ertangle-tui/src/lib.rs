@@ -14,13 +14,13 @@ mod approval;
 mod attach;
 mod clipboard;
 mod clipboard_image;
-mod code_highlight;
 mod columns;
 mod commands;
 mod diff;
 mod draw;
 mod flow;
 mod help;
+mod highlighting;
 mod history;
 mod host_panel;
 mod host_table;
@@ -36,7 +36,6 @@ mod notify;
 mod passthrough;
 mod paths;
 mod preview;
-mod preview_highlight;
 mod project;
 mod ps;
 mod quota;
@@ -514,11 +513,7 @@ fn event_loop(
     mut hosts: HostManager,
     initial_project: Option<std::path::PathBuf>,
 ) -> Result<()> {
-    // Loading the syntaxes must not stall the first frame that shows code. Failing to start
-    // the thread only means that frame pays for it.
-    let _ = std::thread::Builder::new()
-        .name("highlight-warm".to_string())
-        .spawn(ertangle_core::highlight::warm);
+    highlighting::start();
     let mut app = App::with_project(initial_project);
     app.osc8 = crate::hyperlink::Osc8::detect();
     app.prompt_history = history::History::load(Some(history::history_path("prompt")));
@@ -573,10 +568,7 @@ fn event_loop(
         app.auto_open_question();
         dirty |= app.picker.is_some() != was_picking;
         dirty |= app.rebuild_pending;
-        dirty |= app
-            .file_preview
-            .as_ref()
-            .is_some_and(preview::FilePreview::take_highlight_progress);
+        dirty |= highlighting::take_progress();
         // Redraw only on state/input changes so idling costs no CPU. While any session
         // is busy, redraw every 120ms to animate the thinking spinner.
         let any_busy = app

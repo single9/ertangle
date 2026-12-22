@@ -2,9 +2,9 @@
 
 use crate::app::App;
 use crate::clipboard::write_clipboard;
+use crate::highlighting::{Lang, Slot, Source, Wants};
 use crate::markdown::{LinkTarget, WrapRowMeta};
 use crate::mouse::{open_link_or_copy, PathResolutionContext};
-use crate::preview_highlight::PreviewHighlight;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -105,8 +105,8 @@ pub(crate) struct FilePreview {
     pub(crate) image_error: Option<String>,
     /// Stateful `ratatui-image` protocol state (caches scaled output per area size).
     image_state: Option<ImagePreviewState>,
-    /// Started when the raw text view is first drawn.
-    highlight: OnceCell<PreviewHighlight>,
+    /// The lines as the highlighter reads them, built when the raw text view is first drawn.
+    highlight: OnceCell<Arc<Source>>,
 }
 
 fn is_markdown_path(path: &Path) -> bool {
@@ -382,13 +382,6 @@ impl FilePreview {
         let mut located = crate::mouse::locate(&shown, &[], &[], 0, col, None)?;
         located.move_to(line);
         Some(located)
-    }
-
-    /// Whether background highlighting reached lines that are on screen as plain text.
-    pub(crate) fn take_highlight_progress(&self) -> bool {
-        self.highlight
-            .get()
-            .is_some_and(PreviewHighlight::take_progress)
     }
 
     /// Total scrollable line count in the active view mode (rendered Markdown vs raw).
@@ -1026,7 +1019,7 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
         );
         f.render_widget(Paragraph::new(empty), body);
     } else if preview.is_rendered_markdown {
-        draw_markdown_body(f, preview, body, osc8.as_ref());
+        draw_markdown_body(f, preview, body, &app.theme, osc8.as_ref());
     } else {
         draw_text_body(f, preview, body, &app.theme, osc8.as_ref());
     }
@@ -1196,20 +1189,33 @@ fn draw_markdown_body(
     f: &mut TuiFrame,
     preview: &FilePreview,
     body: Rect,
+    theme: &crate::theme::Theme,
     osc8: Option<&crate::hyperlink::Osc8>,
 ) {
     let Some((_, lines, links, meta)) = preview.rendered_cache.as_ref() else {
         return;
     };
     let visible = usize::from(body.height);
+    let mut wants = Wants::default();
+    let near = preview.scroll.saturating_sub(visible);
+    let rows = meta.iter().skip(near).take(visible * 3);
+    for code in rows.filter_map(|m| m.code.as_ref()) {
+        wants.add(&code.source, code.line);
+    }
+    crate::highlighting::request(Slot::Preview, wants);
     let shown: Vec<Line<'_>> = lines
         .iter()
+        .enumerate()
         .skip(preview.scroll)
         .take(visible)
-        .map(|line| {
+        .map(|(row, line)| {
+            let line = match meta.get(row).and_then(|m| m.code.as_ref()) {
+                Some(code) => crate::highlighting::paint(line.clone(), code, theme),
+                None => line.clone(),
+            };
             let mut spans = Vec::with_capacity(line.spans.len() + 1);
             spans.push(Span::raw(" "));
-            spans.extend(line.spans.iter().cloned());
+            spans.extend(line.spans);
             Line::from(spans)
         })
         .collect();
@@ -1245,9 +1251,14 @@ fn draw_text_body(
         .take(usize::from(body.height))
         .map(|line| shown_prefix(line, cols))
         .collect();
-    let highlight = preview
-        .highlight
-        .get_or_init(|| PreviewHighlight::start(&preview.path, &preview.lines));
+    let source = preview.highlight.get_or_init(|| {
+        let lang = Lang::File(preview.path.clone());
+        Source::new(lang, preview.lines.clone(), 0)
+    });
+    // Parsed up to a screen below the view, and further as it scrolls.
+    let mut wants = Wants::default();
+    wants.add(source, preview.scroll + 2 * usize::from(body.height));
+    crate::highlighting::request(Slot::Preview, wants);
     let rows: Vec<Line<'_>> = shown
         .iter()
         .enumerate()
@@ -1269,9 +1280,10 @@ fn draw_text_body(
                 (gutter, Style::default())
             };
             let mut spans = vec![Span::styled(format!(" {line_no:>gutter_w$} │ "), gutter)];
-            spans.extend(crate::preview_highlight::styled(
+            let tokens = source.lookup(line_no - 1);
+            spans.extend(crate::highlighting::styled(
                 text,
-                highlight.line(line_no - 1),
+                tokens.as_deref(),
                 content,
                 highlighted,
                 theme,
@@ -1996,8 +2008,9 @@ mod tests {
             Some(FilePreview::open(&format!("{}#L2", path.display()), None).unwrap());
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
         term.draw(|f| draw_preview(f, &mut app)).unwrap();
-        let preview = app.file_preview.as_ref().unwrap();
-        preview.highlight.get().unwrap().wait();
+        // The draw path never parses.
+        assert_eq!(crate::highlighting::parsed_on_this_thread(), 0);
+        crate::highlighting::wait_idle();
         term.draw(|f| draw_preview(f, &mut app)).unwrap();
 
         let preview = app.file_preview.as_ref().unwrap();
@@ -2013,5 +2026,30 @@ mod tests {
         assert!(
             matches!(at.kind, crate::mouse::LocatedKind::Url(url, _) if url == "https://example.com/x")
         );
+    }
+
+    #[test]
+    fn a_preview_is_parsed_only_near_the_view_and_a_far_jump_catches_up() {
+        let path = ertangle_test_support::temp_dir("preview_lazy").join("lazy.rs");
+        let source: String = (0..2000).map(|i| format!("let lazy_{i} = 1;\n")).collect();
+        std::fs::write(&path, source).unwrap();
+        let mut app = App::new();
+        app.file_preview = Some(FilePreview::open(&path.display().to_string(), None).unwrap());
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| draw_preview(f, &mut app)).unwrap();
+        crate::highlighting::wait_idle();
+        let parsed = |app: &App, line: usize| {
+            let preview = app.file_preview.as_ref().unwrap();
+            preview.highlight.get().unwrap().lookup(line).is_some()
+        };
+        assert!(parsed(&app, 20));
+        assert!(!parsed(&app, 100), "nothing far below the view");
+
+        app.file_preview.as_mut().unwrap().scroll = 1500;
+        term.draw(|f| draw_preview(f, &mut app)).unwrap();
+        crate::highlighting::wait_idle();
+        assert!(parsed(&app, 1500));
+        assert!(!parsed(&app, 1900));
+        assert_eq!(crate::highlighting::parsed_on_this_thread(), 0);
     }
 }
