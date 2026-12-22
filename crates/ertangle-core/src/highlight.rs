@@ -345,7 +345,11 @@ mod tests {
                     let message = format!(\"{left} plus {right} is being computed now\");\n    \
                     if message.len() > 10 { return left.checked_add(right); }\n    \
                     None // nothing to add here, which should not really happen\n}\n";
-        let source: String = unit.repeat(5000 / unit.lines().count());
+        let source: String = unit
+            .repeat(5000 / unit.lines().count())
+            .lines()
+            .map(|line| format!("{line:<70} // padding to a realistic width\n"))
+            .collect();
         let start = std::time::Instant::now();
         let mut hl = Highlighter::new(Path::new("a.rs"), "").expect("rust");
         let first = hl.line("fn a() {}");
