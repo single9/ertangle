@@ -3,6 +3,7 @@
 
 pub mod qr;
 
+use ertangle_core::highlight::Highlighter;
 use std::io::{BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -598,6 +599,33 @@ fn find_moved_or_shortened(path: &Path, search_dirs: &[PathBuf]) -> Option<PathB
     })
 }
 
+/// `{"lines": [[class, length, ...], ...]}` for the page to colour the text it already has.
+/// Lengths count UTF-16 units, as JavaScript does. Lines past the list stay plain.
+fn highlight_json(path: &Path, bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    // `Response.text()` drops the byte order mark too.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let first = text.split('\n').next().unwrap_or("");
+    let mut rows = Vec::new();
+    if let Some(mut highlighter) = Highlighter::new(path, first) {
+        for line in text.split('\n') {
+            if highlighter.is_exhausted() {
+                break;
+            }
+            let mut runs = Vec::new();
+            let mut start = 0;
+            for span in highlighter.line(line) {
+                let part = line.get(start..span.end).unwrap_or("");
+                runs.push(usize::from(span.class.code()));
+                runs.push(part.encode_utf16().count());
+                start = span.end;
+            }
+            rows.push(runs);
+        }
+    }
+    serde_json::json!({ "lines": rows }).to_string()
+}
+
 fn serve_file<W: Write>(
     shared: &Shared,
     stream: &mut W,
@@ -618,6 +646,7 @@ pub(crate) fn serve_file_with_home<W: Write>(
     let mut target_path = None;
     let mut session_id = None;
     let mut query_token = None;
+    let mut highlight = false;
 
     if let Some(qs) = query_str {
         for pair in qs.split('&') {
@@ -626,6 +655,8 @@ pub(crate) fn serve_file_with_home<W: Write>(
                     "path" => target_path = Some(percent_decode(v)),
                     "session" => session_id = Some(percent_decode(v)),
                     "token" => query_token = Some(percent_decode(v)),
+                    // Token classes of the file instead of the file, behind the same checks.
+                    "highlight" => highlight = v == "1",
                     _ => {}
                 }
             }
@@ -872,7 +903,12 @@ pub(crate) fn serve_file_with_home<W: Write>(
         }
     };
 
-    let mime = mime_type_for_path(&resolved_path);
+    let (mime, bytes) = if highlight {
+        let json = highlight_json(&resolved_path, &bytes);
+        ("application/json; charset=utf-8", json.into_bytes())
+    } else {
+        (mime_type_for_path(&resolved_path), bytes)
+    };
     let header = format!(
         "HTTP/1.1 200 OK\r\n\
          Content-Type: {mime}\r\n\
@@ -1696,6 +1732,118 @@ assert.strictEqual(limitUsage({ cost: { ...cost, usd: 2 }, token_limit: 12000000
             .spawn()
         else {
             eprintln!("node not found; skipping the token amount run");
+            return;
+        };
+        {
+            use std::io::Write;
+            let mut stdin = child.stdin.take().expect("stdin");
+            stdin.write_all(script.as_bytes()).expect("write script");
+        }
+        let out = child.wait_with_output().expect("node output");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    fn highlight_json_counts_utf16_units_and_leaves_unknown_files_plain() {
+        let source = "\u{feff}// 中🎉\r\nlet a = 1;\n";
+        let json: serde_json::Value =
+            serde_json::from_str(&highlight_json(Path::new("a.rs"), source.as_bytes())).unwrap();
+        let lines = json["lines"].as_array().unwrap();
+        let widths: Vec<u64> = lines
+            .iter()
+            .map(|l| {
+                let runs = l.as_array().unwrap();
+                runs.iter()
+                    .skip(1)
+                    .step_by(2)
+                    .filter_map(|n| n.as_u64())
+                    .sum()
+            })
+            .collect();
+        // `// 中🎉\r` is 3 + 1 + 2 + 1 units.
+        assert_eq!(widths, [7, 10, 0]);
+        assert_eq!(
+            highlight_json(Path::new("a.zzz"), b"<script>"),
+            r#"{"lines":[]}"#
+        );
+    }
+
+    #[test]
+    fn highlight_requests_pass_the_same_checks_as_the_file() {
+        let base = ertangle_test_support::temp_dir("ertangle_test_highlight");
+        let home = base.join("home");
+        std::fs::create_dir_all(home.join(".ertangle")).unwrap();
+        let secret = home.join(".ertangle/config.toml");
+        std::fs::write(&secret, "token = 1").unwrap();
+        let workspace = base.join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let code = workspace.join("a.rs");
+        std::fs::write(&code, "fn a() { \"<script>\"; }\n").unwrap();
+        let shared = crate::Shared::restore(
+            &base.join("events.log"),
+            crate::PolicyEngine::default(),
+            workspace,
+            Some("secret".to_string()),
+        )
+        .unwrap();
+        let get = |path: &Path, extra: &str| {
+            let query = format!("path={}{extra}", path.display());
+            let mut buf = Vec::new();
+            serve_file_with_home(&shared, &mut buf, Some(&query), &[], Some(&home)).unwrap();
+            String::from_utf8_lossy(&buf).into_owned()
+        };
+        let denied = get(&code, "&highlight=1");
+        assert!(denied.starts_with("HTTP/1.1 401"), "{denied}");
+        let refused = get(&secret, "&highlight=1&token=secret");
+        assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+        let raw = get(&code, "&token=secret");
+        assert!(raw.ends_with("fn a() { \"<script>\"; }\n"), "{raw}");
+        let spans = get(&code, "&highlight=1&token=secret");
+        assert!(spans.contains("application/json"), "{spans}");
+        assert!(spans.contains("\"lines\":[["), "{spans}");
+        // Only numbers travel; the page colours the text it fetched itself.
+        assert!(!spans.contains("script"), "{spans}");
+    }
+
+    /// The page escapes the file's text and only ever adds its own class names.
+    #[test]
+    fn web_highlighting_escapes_text_and_rejects_bad_runs() {
+        let start = INDEX_HTML
+            .find("    const HIGHLIGHT_CLASSES = [")
+            .expect("classes");
+        let end = INDEX_HTML[start..]
+            .find("    // 純文字已經顯示")
+            .expect("end of the line builder")
+            + start;
+        let esc = INDEX_HTML
+            .find("    function escapeHtml(str) {")
+            .expect("esc");
+        let esc_end = INDEX_HTML[esc..].find("\n    }\n").expect("esc end") + esc + 7;
+        let script = format!(
+            "{}\n{}\n{}",
+            &INDEX_HTML[esc..esc_end],
+            &INDEX_HTML[start..end],
+            r#"
+const assert = require("assert");
+assert.strictEqual(highlightLineHtml("<script>", [4, 1, 0, 7]),
+  '<span class="hl-keyword">&lt;</span>script&gt;');
+assert.strictEqual(highlightLineHtml("a🎉", [2, 3]), '<span class="hl-string">a🎉</span>');
+for (const bad of [undefined, [1, 2], [99, 3], ["length", 3], [1, -1], [1, "3"]]) {
+  assert.strictEqual(highlightLineHtml("abc", bad), null, String(bad));
+}
+"#
+        );
+        let Ok(mut child) = std::process::Command::new("node")
+            .arg("-")
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+        else {
+            eprintln!("node not found; skipping the highlight run");
             return;
         };
         {

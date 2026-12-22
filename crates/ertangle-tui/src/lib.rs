@@ -35,6 +35,7 @@ mod notify;
 mod passthrough;
 mod paths;
 mod preview;
+mod preview_highlight;
 mod project;
 mod ps;
 mod quota;
@@ -566,6 +567,10 @@ fn event_loop(
         app.auto_open_question();
         dirty |= app.picker.is_some() != was_picking;
         dirty |= app.rebuild_pending;
+        dirty |= app
+            .file_preview
+            .as_ref()
+            .is_some_and(preview::FilePreview::take_highlight_progress);
         // Redraw only on state/input changes so idling costs no CPU. While any session
         // is busy, redraw every 120ms to animate the thinking spinner.
         let any_busy = app

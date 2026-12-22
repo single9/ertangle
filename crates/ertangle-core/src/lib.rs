@@ -9,6 +9,7 @@
 
 pub mod auth;
 pub mod contract;
+pub mod highlight;
 pub mod i18n;
 pub mod policy;
 pub mod risk;

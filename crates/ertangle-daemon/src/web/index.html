@@ -24,6 +24,15 @@
       --green: #10b981;
       --yellow: #f59e0b;
       --red: #ef4444;
+      --hl-comment: #7d859c;
+      --hl-string: #9ece6a;
+      --hl-number: #ff9e64;
+      --hl-keyword: #bb9af7;
+      --hl-type: #2ac3de;
+      --hl-function: #7aa2f7;
+      --hl-constant: #e0af68;
+      --hl-attribute: #73daca;
+      --hl-punctuation: #a9b1d6;
       --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
@@ -673,6 +682,15 @@
       padding: 1px 4px 1px 0;
       color: var(--text);
     }
+    .hl-comment { color: var(--hl-comment); font-style: italic; }
+    .hl-string { color: var(--hl-string); }
+    .hl-number { color: var(--hl-number); }
+    .hl-keyword { color: var(--hl-keyword); }
+    .hl-type { color: var(--hl-type); }
+    .hl-function { color: var(--hl-function); }
+    .hl-constant { color: var(--hl-constant); }
+    .hl-attribute { color: var(--hl-attribute); }
+    .hl-punctuation { color: var(--hl-punctuation); }
 
     /* Markdown 表格：維持可讀欄寬，窄螢幕時由外層橫向捲動，長儲存格再換行 */
     .chat-table-wrap {
@@ -4299,8 +4317,11 @@
 
     let currentFileActionPath = "";
     let currentLoadedFileText = "";
+    // 每開一個檔案加一，晚到的回應據此丟棄
+    let filePreviewSeq = 0;
 
     function openFileActionSheet(path, label) {
+      const seq = ++filePreviewSeq;
       currentFileActionPath = path;
       currentLoadedFileText = "";
       document.getElementById("file-action-label").innerText = label || "檔案資訊";
@@ -4342,6 +4363,7 @@
 
       fetch(fileUrl)
         .then(async resp => {
+          if (seq !== filePreviewSeq) return;
           if (!resp.ok) {
             const errText = await resp.text();
             throw new Error(errText || `HTTP ${resp.status}`);
@@ -4359,8 +4381,10 @@
             `;
           } else if (contentType.startsWith("text/") || contentType.includes("json") || contentType.includes("yaml") || contentType.includes("javascript")) {
             const text = await resp.text();
+            if (seq !== filePreviewSeq) return;
             currentLoadedFileText = text;
             renderTextFilePreview(text, fileRef, sizeStr, ext);
+            applyFileHighlight(fileUrl, text, seq);
           } else {
             previewInfo.innerText = `二進位檔案 (${sizeStr})`;
             previewBody.innerHTML = `
@@ -4374,6 +4398,7 @@
           }
         })
         .catch(err => {
+          if (seq !== filePreviewSeq) return;
           previewInfo.innerText = "讀取失敗";
           previewBody.innerHTML = `<div style="color:var(--red); font-size:12px; padding:30px 10px; text-align:center;">⚠️ ${escapeHtml(err.message)}</div>`;
         });
@@ -4411,6 +4436,41 @@
           }
         }, 100);
       }
+    }
+
+    // 順序同 daemon 的 TokenClass，索引 0 是一般文字
+    const HIGHLIGHT_CLASSES = ["", "hl-comment", "hl-string", "hl-number", "hl-keyword",
+      "hl-type", "hl-function", "hl-constant", "hl-attribute", "hl-punctuation"];
+
+    // runs 是 [class, 長度, ...]，與原行對不上時回傳 null (維持純文字)
+    function highlightLineHtml(line, runs) {
+      if (!Array.isArray(runs)) return null;
+      let html = "";
+      let pos = 0;
+      for (let i = 0; i + 1 < runs.length; i += 2) {
+        const cls = Number.isInteger(runs[i]) ? HIGHLIGHT_CLASSES[runs[i]] : undefined;
+        const len = runs[i + 1];
+        if (cls === undefined || !Number.isInteger(len) || len < 0) return null;
+        const part = escapeHtml(line.slice(pos, pos + len));
+        html += cls ? `<span class="${cls}">${part}</span>` : part;
+        pos += len;
+      }
+      return pos === line.length ? html : null;
+    }
+
+    // 純文字已經顯示，上色到了才換上，失敗就維持原樣
+    function applyFileHighlight(fileUrl, text, seq) {
+      fetch(`${fileUrl}&highlight=1`)
+        .then(resp => resp.ok ? resp.json() : null)
+        .then(data => {
+          if (!data || !Array.isArray(data.lines) || seq !== filePreviewSeq) return;
+          text.split("\n").forEach((line, i) => {
+            const html = highlightLineHtml(line, data.lines[i]);
+            const row = html && document.getElementById(`file-line-${i + 1}`);
+            if (row) row.querySelector(".file-code-text").innerHTML = html;
+          });
+        })
+        .catch(() => {});
     }
 
     function copyFileContent() {

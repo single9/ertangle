@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::clipboard::write_clipboard;
 use crate::markdown::{LinkTarget, WrapRowMeta};
 use crate::mouse::{open_link_or_copy, PathResolutionContext};
+use crate::preview_highlight::PreviewHighlight;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -18,6 +19,7 @@ use ratatui_image::protocol::iterm2::Iterm2;
 use ratatui_image::protocol::kitty::StatefulKitty;
 use ratatui_image::protocol::{StatefulProtocol, StatefulProtocolType};
 use ratatui_image::{FontSize, Resize, StatefulImage};
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -27,6 +29,7 @@ use tr::tr;
 
 /// Maximum bytes read into memory for a single text file preview (512 KiB).
 pub(crate) const PREVIEW_MAX_BYTES: usize = 512 * 1024;
+
 /// Maximum bytes read into memory for a single image preview (16 MiB).
 pub(crate) const IMAGE_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum decoded image width/height in pixels.
@@ -102,6 +105,8 @@ pub(crate) struct FilePreview {
     pub(crate) image_error: Option<String>,
     /// Stateful `ratatui-image` protocol state (caches scaled output per area size).
     image_state: Option<ImagePreviewState>,
+    /// Started when the raw text view is first drawn.
+    highlight: OnceCell<PreviewHighlight>,
 }
 
 fn is_markdown_path(path: &Path) -> bool {
@@ -269,6 +274,7 @@ impl FilePreview {
             image_dims: None,
             image_error: None,
             image_state: None,
+            highlight: OnceCell::new(),
         }
     }
 
@@ -376,6 +382,13 @@ impl FilePreview {
         let mut located = crate::mouse::locate(&shown, &[], &[], 0, col, None)?;
         located.move_to(line);
         Some(located)
+    }
+
+    /// Whether background highlighting reached lines that are on screen as plain text.
+    pub(crate) fn take_highlight_progress(&self) -> bool {
+        self.highlight
+            .get()
+            .is_some_and(PreviewHighlight::take_progress)
     }
 
     /// Total scrollable line count in the active view mode (rendered Markdown vs raw).
@@ -1232,6 +1245,9 @@ fn draw_text_body(
         .take(usize::from(body.height))
         .map(|line| shown_prefix(line, cols))
         .collect();
+    let highlight = preview
+        .highlight
+        .get_or_init(|| PreviewHighlight::start(&preview.path, &preview.lines));
     let rows: Vec<Line<'_>> = shown
         .iter()
         .enumerate()
@@ -1252,10 +1268,15 @@ fn draw_text_body(
             } else {
                 (gutter, Style::default())
             };
-            Line::from(vec![
-                Span::styled(format!(" {line_no:>gutter_w$} │ "), gutter),
-                Span::styled(text.as_str(), content),
-            ])
+            let mut spans = vec![Span::styled(format!(" {line_no:>gutter_w$} │ "), gutter)];
+            spans.extend(crate::preview_highlight::styled(
+                text,
+                highlight.line(line_no - 1),
+                content,
+                highlighted,
+                theme,
+            ));
+            Line::from(spans)
         })
         .collect();
     f.render_widget(Paragraph::new(rows), body);
@@ -1959,6 +1980,38 @@ mod tests {
         assert!(
             reason.starts_with(&tr!("無法解碼圖片：{err}", err = "")),
             "{reason}"
+        );
+    }
+
+    #[test]
+    fn highlighting_keeps_the_range_and_links() {
+        let path = ertangle_test_support::temp_dir("preview_highlight").join("a.rs");
+        std::fs::write(
+            &path,
+            "fn a() {}\n\t// see https://example.com/x\nlet s = \"hi\";\n",
+        )
+        .unwrap();
+        let mut app = App::new();
+        app.file_preview =
+            Some(FilePreview::open(&format!("{}#L2", path.display()), None).unwrap());
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| draw_preview(f, &mut app)).unwrap();
+        let preview = app.file_preview.as_ref().unwrap();
+        preview.highlight.get().unwrap().wait();
+        term.draw(|f| draw_preview(f, &mut app)).unwrap();
+
+        let preview = app.file_preview.as_ref().unwrap();
+        let (area, _) = preview.text_area().unwrap();
+        let buf = term.backend().buffer();
+        let cell = |x: u16, y: u16| buf.cell((area.x + x, area.y + y)).unwrap();
+        assert_eq!(cell(0, 0).fg, app.theme.accent, "keyword");
+        assert_eq!(cell(4, 1).bg, app.theme.surface, "range background");
+        assert_eq!(cell(8, 2).fg, app.theme.success, "string");
+        let at = preview
+            .locate_at(area.x + 16, area.y + 1, &app.theme)
+            .expect("link under the pointer");
+        assert!(
+            matches!(at.kind, crate::mouse::LocatedKind::Url(url, _) if url == "https://example.com/x")
         );
     }
 }
