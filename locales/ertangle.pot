@@ -5958,7 +5958,7 @@ msgstr ""
 msgid "ertangle 命令 (Tab 自動完成)：spawn rm clean kill merge diff gc task …"
 msgstr ""
 
-#: crates/ertangle-tui/src/input.rs
+#: crates/ertangle-tui/src/input.rs crates/ertangle-tui/src/mouse.rs
 msgid "找不到檔案：{path}"
 msgstr ""
 
@@ -6519,6 +6519,10 @@ msgstr ""
 msgid "已複製選取 {n} 行 ({backend})"
 msgstr ""
 
+#: crates/ertangle-tui/src/mouse.rs crates/ertangle-tui/src/preview.rs
+msgid "找到多個符合的檔案：{path}"
+msgstr ""
+
 #: crates/ertangle-tui/src/mouse.rs
 msgid "已開啟檔案預覽 (Esc/q 關閉)"
 msgstr ""
@@ -6624,8 +6628,24 @@ msgstr ""
 msgid "無法開啟檔案 {path}：{err}"
 msgstr ""
 
-#: crates/ertangle-tui/src/preview.rs
+#: crates/ertangle-tui/src/preview.rs crates/ertangle-tui/src/preview.rs
 msgid "讀取檔案失敗 {path}：{err}"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "圖片檔案過大 ({size}，上限 {limit})"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "讀取圖片失敗：{err}"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "圖片檔案過大 (超過 {limit} 上限)"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "無法解碼圖片：{err}"
 msgstr ""
 
 #: crates/ertangle-tui/src/preview.rs
@@ -6650,6 +6670,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/preview.rs
 msgid "(空白檔案)"
+msgstr ""
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "y 複製路徑 · o 外部開啟 · Esc/q 關閉"
 msgstr ""
 
 #: crates/ertangle-tui/src/preview.rs

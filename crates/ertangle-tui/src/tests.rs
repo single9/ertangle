@@ -651,6 +651,7 @@ fn live_thinking_indicator_shows_thought_preview_below_prompt() {
 }
 
 fn cache_lines(lines: Vec<Line<'static>>) -> MdCache {
+    let row_meta = vec![crate::markdown::WrapRowMeta::default(); lines.len()];
     MdCache {
         session: "ses_test".into(),
         stamp: TranscriptStamp::default(),
@@ -659,6 +660,7 @@ fn cache_lines(lines: Vec<Line<'static>>) -> MdCache {
         filter: Default::default(),
         lines,
         links: Vec::new(),
+        row_meta,
         prefix_raw_len: 0,
         prefix_lines_count: 0,
         prefix_links_count: 0,
@@ -1393,7 +1395,7 @@ fn tool_like_lines_inside_code_fence_do_not_break_fence_state() {
         "```".to_string(),
         "**bold after**".to_string(),
     ];
-    let (rendered, _) = crate::draw::render_transcript_slice(
+    let (rendered, _, _) = crate::draw::render_transcript_slice(
         lines.iter(),
         false,
         &crate::app::TranscriptFilter::default(),

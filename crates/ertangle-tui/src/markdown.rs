@@ -26,8 +26,22 @@ pub struct LinkTarget {
     pub url: String,
 }
 
+/// Per-visual-row metadata used to reconstruct logical lines across soft wraps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WrapRowMeta {
+    /// True when this visual row is a soft-wrap continuation of the previous row.
+    pub soft_wrap: bool,
+    /// Leading display columns to skip when joining logical line text (e.g. `  ▌ ` in code blocks).
+    pub content_col_start: usize,
+    /// Optional exclusive display-column end (excluding right padding in code blocks).
+    pub content_col_end: Option<usize>,
+    /// True when this visual row is a Markdown table data/header row (`│ ... │`).
+    pub is_table_row: bool,
+}
+
 pub type RawLink = (usize, usize, String);
 pub type LineWithLinks = (Line<'static>, Vec<RawLink>);
+pub type LineWithLinksAndMeta = (Line<'static>, Vec<RawLink>, WrapRowMeta);
 
 /// Opening fence metadata used to match a CommonMark closing fence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,22 +75,47 @@ impl Renderer {
     }
 
     /// Render and wrap lines, returning all column-aligned link targets.
+    #[cfg(test)]
     pub fn render_and_wrap<S: AsRef<str>>(
         &mut self,
         src: &[S],
         width: usize,
         base_line_idx: usize,
     ) -> (Vec<Line<'static>>, Vec<LinkTarget>) {
-        let lines_with_links = self.render_with_links(src, width);
-        wrap_lines_and_collect_links(lines_with_links, width, base_line_idx)
+        let (lines, links, _) = self.render_and_wrap_with_meta(src, width, base_line_idx);
+        (lines, links)
+    }
+
+    /// Render and wrap lines, returning link targets and per-row wrap metadata.
+    pub fn render_and_wrap_with_meta<S: AsRef<str>>(
+        &mut self,
+        src: &[S],
+        width: usize,
+        base_line_idx: usize,
+    ) -> (Vec<Line<'static>>, Vec<LinkTarget>, Vec<WrapRowMeta>) {
+        let lines_with_meta = self.render_with_links_and_meta(src, width);
+        wrap_lines_with_meta_and_links(lines_with_meta, width, base_line_idx)
     }
 
     /// Render including per-line internal link column spans.
+    #[cfg(test)]
     pub fn render_with_links<S: AsRef<str>>(
         &mut self,
         src: &[S],
         width: usize,
     ) -> Vec<LineWithLinks> {
+        self.render_with_links_and_meta(src, width)
+            .into_iter()
+            .map(|(l, links, _)| (l, links))
+            .collect()
+    }
+
+    /// Render including per-line internal link column spans and soft-wrap metadata.
+    pub fn render_with_links_and_meta<S: AsRef<str>>(
+        &mut self,
+        src: &[S],
+        width: usize,
+    ) -> Vec<LineWithLinksAndMeta> {
         self.fence = None;
         let theme = &self.theme;
         let mut prompt_color: Option<Color> = None;
@@ -94,9 +133,10 @@ impl Renderer {
             if let Some(color) = prompt_color {
                 if let Some(rest) = line.strip_prefix("  ") {
                     if rest.trim().is_empty() {
-                        out.push((Line::raw(String::new()), Vec::new()));
+                        out.push((Line::raw(String::new()), Vec::new(), WrapRowMeta::default()));
                     } else {
-                        out.push(prefixed_with_links("  ", rest, color, false, theme));
+                        let (l, links) = prefixed_with_links("  ", rest, color, false, theme);
+                        out.push((l, links, WrapRowMeta::default()));
                     }
                     i += 1;
                     continue;
@@ -124,7 +164,8 @@ impl Renderer {
                     } else {
                         theme.peer_prompt_color()
                     });
-                    out.push(render_line_with_links(line, width, theme));
+                    let (l, links) = render_line_with_links(line, width, theme);
+                    out.push((l, links, WrapRowMeta::default()));
                     i += 1;
                     continue;
                 }
@@ -135,8 +176,20 @@ impl Renderer {
                 if is_closing_fence(line, open) {
                     self.fence = None;
                 } else {
-                    for cl in code_line(line, width, theme) {
-                        out.push((cl, Vec::new()));
+                    for (idx, (cl, content_w)) in code_line_with_width(line, width, theme)
+                        .into_iter()
+                        .enumerate()
+                    {
+                        out.push((
+                            cl,
+                            Vec::new(),
+                            WrapRowMeta {
+                                soft_wrap: idx > 0,
+                                content_col_start: 4,
+                                content_col_end: Some(4 + content_w),
+                                is_table_row: false,
+                            },
+                        ));
                     }
                 }
                 i += 1;
@@ -158,6 +211,7 @@ impl Renderer {
                             ),
                         ]),
                         Vec::new(),
+                        WrapRowMeta::default(),
                     ));
                 }
                 i += 1;
@@ -176,20 +230,20 @@ impl Renderer {
                     block.push(row_str);
                     j += 1;
                 }
-                for tl in render_table(&block, sep_line, width, theme) {
-                    out.push(tl);
-                }
+                out.extend(render_table(&block, sep_line, width, theme));
                 i = j;
                 continue;
             }
 
-            out.push(render_line_with_links(line, width, theme));
+            let (l, links) = render_line_with_links(line, width, theme);
+            out.push((l, links, WrapRowMeta::default()));
             i += 1;
         }
         out
     }
 
     /// Render source lines into styled lines. `width` is the available display width (excluding borders).
+    #[cfg(test)]
     pub fn render<S: AsRef<str>>(&mut self, src: &[S], width: usize) -> Vec<Line<'static>> {
         self.render_with_links(src, width)
             .into_iter()
@@ -204,14 +258,14 @@ impl Renderer {
 
 /// A block of command output: rendered as markdown on its own (its fences do not leak into the reply),
 /// behind a muted gutter.
-fn command_output_lines(block: &[&str], width: usize, theme: &Theme) -> Vec<LineWithLinks> {
+fn command_output_lines(block: &[&str], width: usize, theme: &Theme) -> Vec<LineWithLinksAndMeta> {
     let gutter = ertangle_core::COMMAND_OUTPUT_MARK;
     let indent = gutter.chars().count();
     Renderer::with_theme(theme)
-        .render_with_links(block, width.saturating_sub(indent))
+        .render_with_links_and_meta(block, width.saturating_sub(indent))
         .into_iter()
         .enumerate()
-        .map(|(i, (mut line, links))| {
+        .map(|(i, (mut line, links, mut meta))| {
             let prefix = if i == 0 {
                 gutter.to_string()
             } else {
@@ -223,7 +277,9 @@ fn command_output_lines(block: &[&str], width: usize, theme: &Theme) -> Vec<Line
                 .into_iter()
                 .map(|(a, b, url)| (a.saturating_add(indent), b.saturating_add(indent), url))
                 .collect();
-            (line, links)
+            meta.content_col_start = meta.content_col_start.saturating_add(indent);
+            meta.content_col_end = meta.content_col_end.map(|e| e.saturating_add(indent));
+            (line, links, meta)
         })
         .collect()
 }
@@ -267,7 +323,7 @@ fn render_line_with_links(
         return prefixed_with_links("· ", rest, theme.muted, true, theme);
     }
     if let Some(rest) = line.strip_prefix("▸ ") {
-        return (tool_line(rest, theme), Vec::new());
+        return tool_line_with_links(rest, theme);
     }
     if let Some(rest) = line.strip_prefix("💬 ") {
         return prefixed_with_links("💬 ", rest, theme.accent_secondary, false, theme);
@@ -338,7 +394,7 @@ fn prefixed_with_links(
     (Line::from(spans), shifted)
 }
 
-fn tool_line(rest: &str, theme: &Theme) -> Line<'static> {
+fn tool_line_with_links(rest: &str, theme: &Theme) -> LineWithLinks {
     let bold = Style::default()
         .fg(theme.accent_secondary)
         .add_modifier(Modifier::BOLD);
@@ -347,15 +403,20 @@ fn tool_line(rest: &str, theme: &Theme) -> Line<'static> {
     let name = it.next().unwrap_or("");
     let tail = it.next().unwrap_or("");
     spans.push(Span::styled(name.to_string(), bold));
+    let mut links = Vec::new();
     if !tail.is_empty() {
         spans.push(Span::raw(" "));
-        spans.extend(inline(
-            tail,
-            Style::default().fg(theme.accent_secondary),
-            theme,
-        ));
+        let prefix_w = spans_width(&spans);
+        let (tail_spans, tail_links) =
+            inline_with_links(tail, Style::default().fg(theme.accent_secondary), theme);
+        spans.extend(tail_spans);
+        links.extend(
+            tail_links
+                .into_iter()
+                .map(|(s, e, u)| (s.saturating_add(prefix_w), e.saturating_add(prefix_w), u)),
+        );
     }
-    Line::from(spans)
+    (Line::from(spans), links)
 }
 
 fn heading(line: &str) -> Option<(usize, &str)> {
@@ -507,20 +568,24 @@ pub(crate) fn is_closing_fence(line: &str, open: FenceOpen) -> bool {
     count >= open.count && t.get(count..).is_some_and(|rest| rest.trim().is_empty())
 }
 
-fn code_line(line: &str, width: usize, theme: &Theme) -> Vec<Line<'static>> {
+fn code_line_with_width(line: &str, width: usize, theme: &Theme) -> Vec<(Line<'static>, usize)> {
     let budget = width.saturating_sub(4).max(8);
     let chunks = split_display_width(if line.is_empty() { " " } else { line }, budget);
     chunks
         .into_iter()
         .map(|s| {
-            let pad = budget.saturating_sub(UnicodeWidthStr::width(s.as_str()));
-            Line::from(vec![
-                Span::styled("  ▌ ", Style::default().fg(theme.accent)),
-                Span::styled(
-                    format!("{s}{}", " ".repeat(pad)),
-                    Style::default().fg(theme.body).bg(theme.surface),
-                ),
-            ])
+            let content_w = UnicodeWidthStr::width(s.as_str());
+            let pad = budget.saturating_sub(content_w);
+            (
+                Line::from(vec![
+                    Span::styled("  ▌ ", Style::default().fg(theme.accent)),
+                    Span::styled(
+                        format!("{s}{}", " ".repeat(pad)),
+                        Style::default().fg(theme.body).bg(theme.surface),
+                    ),
+                ]),
+                content_w,
+            )
         })
         .collect()
 }
@@ -679,7 +744,7 @@ fn render_table<S: AsRef<str>>(
     sep: &str,
     width: usize,
     theme: &Theme,
-) -> Vec<LineWithLinks> {
+) -> Vec<LineWithLinksAndMeta> {
     let header = rows
         .first()
         .map_or_else(Vec::new, |r| split_row(r.as_ref()));
@@ -743,16 +808,44 @@ fn render_table<S: AsRef<str>>(
         .map(|row| table_row(row, &widths, &aligns, false, theme))
         .collect();
     let multiline = body_lines.iter().any(|r| r.len() > 1);
-    let mut out: Vec<LineWithLinks> = head_lines
+    let mut out: Vec<LineWithLinksAndMeta> = head_lines
         .into_iter()
-        .map(|l| clip_with_links(l, width, theme))
+        .map(|l| {
+            let (cl, links) = clip_with_links(l, width, theme);
+            (
+                cl,
+                links,
+                WrapRowMeta {
+                    is_table_row: true,
+                    ..WrapRowMeta::default()
+                },
+            )
+        })
         .collect();
-    out.push((clip(table_sep(&widths, theme), width, theme), Vec::new()));
+    out.push((
+        clip(table_sep(&widths, theme), width, theme),
+        Vec::new(),
+        WrapRowMeta::default(),
+    ));
     for (i, row) in body_lines.into_iter().enumerate() {
         if multiline && i > 0 {
-            out.push((clip(table_sep(&widths, theme), width, theme), Vec::new()));
+            out.push((
+                clip(table_sep(&widths, theme), width, theme),
+                Vec::new(),
+                WrapRowMeta::default(),
+            ));
         }
-        out.extend(row.into_iter().map(|l| clip_with_links(l, width, theme)));
+        out.extend(row.into_iter().map(|l| {
+            let (cl, links) = clip_with_links(l, width, theme);
+            (
+                cl,
+                links,
+                WrapRowMeta {
+                    is_table_row: true,
+                    ..WrapRowMeta::default()
+                },
+            )
+        }));
     }
     out
 }
@@ -987,6 +1080,37 @@ fn parse_inline_link(rest: &str) -> Option<(&str, &str, usize)> {
     let close = close_bracket?;
     let label = after_open.get(..close)?;
     let url_start = after_open.get(close.saturating_add(2)..)?;
+    if let Some(after_lt) = url_start.strip_prefix('<') {
+        let mut k = 0usize;
+        let mut close_gt = None;
+        while k < after_lt.len() {
+            let slice = after_lt.get(k..)?;
+            if slice.starts_with('\\') && slice.len() > 1 {
+                if let Some(ch) = slice.get(1..).and_then(|s| s.chars().next()) {
+                    k = k.saturating_add(1).saturating_add(ch.len_utf8());
+                    continue;
+                }
+            }
+            let ch = slice.chars().next()?;
+            if ch == '>' {
+                close_gt = Some(k);
+                break;
+            }
+            if ch == '<' || ch == '\n' {
+                return None;
+            }
+            k = k.saturating_add(ch.len_utf8());
+        }
+        let gt = close_gt?;
+        let rest_after_gt = after_lt.get(gt.saturating_add(1)..)?;
+        if !rest_after_gt.starts_with(')') {
+            return None;
+        }
+        let url = after_lt.get(..gt)?;
+        // Total bytes: '[' (1) + label (close) + "](<" (3) + url (gt) + ">)" (2)
+        let consumed = close.saturating_add(gt).saturating_add(6);
+        return Some((label, url, consumed));
+    }
     let mut depth = 0usize;
     let mut k = 0usize;
     let mut close_paren = None;
@@ -1360,20 +1484,63 @@ pub fn wrap_line(line: Line<'static>, width: usize) -> Vec<Line<'static>> {
     wrap_line_with_links(line, &[], 0, width).0
 }
 
-/// Wrap all rendered lines and collect links.
-pub fn wrap_lines_and_collect_links(
-    lines_with_links: Vec<LineWithLinks>,
+/// Wrap all rendered lines with metadata, collecting links and per-row wrap metadata.
+pub fn wrap_lines_with_meta_and_links(
+    lines_with_meta: Vec<LineWithLinksAndMeta>,
     width: usize,
     base_line_idx: usize,
-) -> (Vec<Line<'static>>, Vec<LinkTarget>) {
+) -> (Vec<Line<'static>>, Vec<LinkTarget>, Vec<WrapRowMeta>) {
     let mut out_lines = Vec::new();
     let mut out_targets = Vec::new();
-    for (line, links) in lines_with_links {
+    let mut out_meta = Vec::new();
+    for (line, links, initial_meta) in lines_with_meta {
         let (wl, wt) = wrap_line_with_links(line, &links, base_line_idx + out_lines.len(), width);
+        for idx in 0..wl.len() {
+            if idx == 0 {
+                out_meta.push(initial_meta);
+            } else {
+                out_meta.push(WrapRowMeta {
+                    soft_wrap: true,
+                    content_col_start: initial_meta.content_col_start,
+                    content_col_end: None,
+                    is_table_row: initial_meta.is_table_row,
+                });
+            }
+        }
         out_lines.extend(wl);
         out_targets.extend(wt);
     }
-    (out_lines, out_targets)
+    (out_lines, out_targets, out_meta)
+}
+
+/// Wrap a single styled line and return per-row wrap metadata.
+pub fn wrap_line_with_meta(
+    line: Line<'static>,
+    width: usize,
+) -> (Vec<Line<'static>>, Vec<WrapRowMeta>) {
+    let wrapped = wrap_line(line, width);
+    let meta = (0..wrapped.len())
+        .map(|idx| WrapRowMeta {
+            soft_wrap: idx > 0,
+            ..WrapRowMeta::default()
+        })
+        .collect();
+    (wrapped, meta)
+}
+
+/// Wrap all rendered lines and return per-row wrap metadata.
+pub fn wrap_lines_with_meta(
+    lines: Vec<Line<'static>>,
+    width: usize,
+) -> (Vec<Line<'static>>, Vec<WrapRowMeta>) {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut out_meta = Vec::with_capacity(lines.len());
+    for l in lines {
+        let (wl, wm) = wrap_line_with_meta(l, width);
+        out.extend(wl);
+        out_meta.extend(wm);
+    }
+    (out, out_meta)
 }
 
 /// Wrap all rendered lines.
@@ -1837,5 +2004,34 @@ after",
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].line, 2);
         assert_eq!(links[0].url, "https://example.com");
+    }
+
+    #[test]
+    fn angle_bracket_link_targets_with_spaces_are_parsed() {
+        let mut r = Renderer::new();
+        let src = ["See [my doc](<my dir/my file.md#L10>) now"];
+        let (_, links, _) = r.render_and_wrap_with_meta(&src, 80, 0);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].url, "my dir/my file.md#L10");
+    }
+
+    #[test]
+    fn wrapped_markdown_links_and_code_blocks_record_row_meta() {
+        let mut r = Renderer::new();
+        let src = [
+            "Check [a very long link label](https://example.com/path) here",
+            "```",
+            "https://example.com/very/long/code/block/url/that/wraps",
+            "```",
+        ];
+        let (lines, links, meta) = r.render_and_wrap_with_meta(&src, 24, 0);
+        assert_eq!(lines.len(), meta.len());
+        assert!(links.len() >= 2);
+        assert!(links.iter().all(|l| l.url == "https://example.com/path"));
+        let code_cont: Vec<_> = meta
+            .iter()
+            .filter(|m| m.content_col_start == 4 && m.soft_wrap)
+            .collect();
+        assert!(!code_cont.is_empty());
     }
 }

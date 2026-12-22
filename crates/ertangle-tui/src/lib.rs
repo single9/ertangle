@@ -296,6 +296,13 @@ fn launch_interactive(
 /// 2 s for that reply and swallows pending input meanwhile, which stalls the UI on terminals that
 /// don't answer DSR.
 fn force_full_repaint(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<()> {
+    if matches!(
+        crate::preview::detect_protocol_from_env(),
+        ratatui_image::picker::ProtocolType::Kitty
+    ) {
+        // Delete any Kitty graphics placements so closing an image preview leaves no residue.
+        let _ = write!(terminal.backend_mut(), "\x1b_Ga=d,d=A\x1b\\");
+    }
     execute!(
         terminal.backend_mut(),
         crossterm::terminal::Clear(crossterm::terminal::ClearType::All)

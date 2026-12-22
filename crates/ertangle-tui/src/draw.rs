@@ -3141,17 +3141,23 @@ pub(crate) fn render_transcript_slice<'a>(
     width: usize,
     base_line_idx: usize,
     theme: &crate::theme::Theme,
-) -> (Vec<Line<'static>>, Vec<markdown::LinkTarget>) {
+) -> (
+    Vec<Line<'static>>,
+    Vec<markdown::LinkTarget>,
+    Vec<markdown::WrapRowMeta>,
+) {
     let src = crate::app::visible_transcript(lines_iter, filter, active_tools);
     if raw_md {
         let lines: Vec<Line<'static>> = src
             .iter()
             .map(|l| Line::raw(crate::sanitize_display_text(l.as_ref()).into_owned()))
             .collect();
-        (markdown::wrap_lines(lines, width), Vec::new())
+        let (wrapped, meta) = markdown::wrap_lines_with_meta(lines, width);
+        (wrapped, Vec::new(), meta)
     } else {
         let mut out: Vec<Line<'static>> = Vec::with_capacity(src.len());
         let mut links: Vec<markdown::LinkTarget> = Vec::new();
+        let mut row_meta: Vec<markdown::WrapRowMeta> = Vec::with_capacity(src.len());
         let mut batch: Vec<&str> = Vec::new();
         let mut fence: Option<markdown::FenceOpen> = None;
         let mut in_prompt = false;
@@ -3176,16 +3182,16 @@ pub(crate) fn render_transcript_slice<'a>(
                 batch.push(s);
             } else if let Some(line) = tool_line(crate::sanitize_display_text(s).as_ref(), theme) {
                 if !batch.is_empty() {
-                    let (b_lines, b_links) = markdown::Renderer::with_theme(theme).render_and_wrap(
-                        &batch,
-                        width,
-                        base_line_idx + out.len(),
-                    );
+                    let (b_lines, b_links, b_meta) = markdown::Renderer::with_theme(theme)
+                        .render_and_wrap_with_meta(&batch, width, base_line_idx + out.len());
                     out.extend(b_lines);
                     links.extend(b_links);
+                    row_meta.extend(b_meta);
                     batch.clear();
                 }
-                out.extend(markdown::wrap_line(line, width));
+                let (wl, wm) = markdown::wrap_line_with_meta(line, width);
+                out.extend(wl);
+                row_meta.extend(wm);
             } else {
                 if let Some((open, _)) = markdown::open_fence(s) {
                     fence = Some(open);
@@ -3194,15 +3200,13 @@ pub(crate) fn render_transcript_slice<'a>(
             }
         }
         if !batch.is_empty() {
-            let (b_lines, b_links) = markdown::Renderer::with_theme(theme).render_and_wrap(
-                &batch,
-                width,
-                base_line_idx + out.len(),
-            );
+            let (b_lines, b_links, b_meta) = markdown::Renderer::with_theme(theme)
+                .render_and_wrap_with_meta(&batch, width, base_line_idx + out.len());
             out.extend(b_lines);
             links.extend(b_links);
+            row_meta.extend(b_meta);
         }
-        (out, links)
+        (out, links, row_meta)
     }
 }
 
@@ -3222,7 +3226,7 @@ pub(crate) fn build_transcript_lines(
         .get(id)
         .map(|s| s.active_tools.as_slice())
         .unwrap_or(&[]);
-    render_transcript_slice(
+    let (lines, links, _) = render_transcript_slice(
         buf.iter(),
         app.raw_md,
         &app.transcript_filter(),
@@ -3230,7 +3234,8 @@ pub(crate) fn build_transcript_lines(
         width,
         0,
         &theme,
-    )
+    );
+    (lines, links)
 }
 
 pub(crate) fn update_transcript_cache(
@@ -3278,13 +3283,14 @@ pub(crate) fn update_transcript_cache(
     if can_incremental {
         if let Some(c) = app.md_cache.as_mut() {
             c.lines.truncate(c.prefix_lines_count);
+            c.row_meta.truncate(c.prefix_lines_count);
             c.links.truncate(c.prefix_links_count);
 
             // Fold any newly safe prefix lines BEFORE rendering the tail so we never render the tail twice.
             if buf.len() > c.prefix_raw_len.saturating_add(32) {
                 let new_safe = find_safe_boundary_from(buf, c.prefix_raw_len);
                 if new_safe > c.prefix_raw_len {
-                    let (mid_lines, mid_links) = render_transcript_slice(
+                    let (mid_lines, mid_links, mid_meta) = render_transcript_slice(
                         buf.range(c.prefix_raw_len..new_safe),
                         app.raw_md,
                         &filter,
@@ -3297,6 +3303,7 @@ pub(crate) fn update_transcript_cache(
                     c.prefix_links_count += mid_links.len();
                     c.lines.extend(mid_lines);
                     c.links.extend(mid_links);
+                    c.row_meta.extend(mid_meta);
 
                     c.prefix_raw_len = new_safe;
                     if let Some(last_line) = buf.get(new_safe.saturating_sub(1)) {
@@ -3310,7 +3317,7 @@ pub(crate) fn update_transcript_cache(
                 }
             }
 
-            let (tail_lines, tail_links) = render_transcript_slice(
+            let (tail_lines, tail_links, tail_meta) = render_transcript_slice(
                 buf.range(c.prefix_raw_len..buf.len()),
                 app.raw_md,
                 &filter,
@@ -3321,14 +3328,16 @@ pub(crate) fn update_transcript_cache(
             );
             c.lines.extend(tail_lines);
             c.links.extend(tail_links);
+            c.row_meta.extend(tail_meta);
             c.stamp = curr_stamp;
             incremental_done = true;
         }
     }
     if !incremental_done {
         let safe_boundary = find_safe_boundary(buf);
-        let (lines, links, prefix_lines_count, prefix_links_count) = if safe_boundary > 0 {
-            let (mut p_lines, mut p_links) = render_transcript_slice(
+        let (lines, links, row_meta, prefix_lines_count, prefix_links_count) = if safe_boundary > 0
+        {
+            let (mut p_lines, mut p_links, mut p_meta) = render_transcript_slice(
                 buf.range(0..safe_boundary),
                 app.raw_md,
                 &filter,
@@ -3340,7 +3349,7 @@ pub(crate) fn update_transcript_cache(
             let p_len = p_lines.len();
             let p_links_len = p_links.len();
 
-            let (t_lines, t_links) = render_transcript_slice(
+            let (t_lines, t_links, t_meta) = render_transcript_slice(
                 buf.range(safe_boundary..buf.len()),
                 app.raw_md,
                 &filter,
@@ -3352,11 +3361,12 @@ pub(crate) fn update_transcript_cache(
 
             p_lines.extend(t_lines);
             p_links.extend(t_links);
-            (p_lines, p_links, p_len, p_links_len)
+            p_meta.extend(t_meta);
+            (p_lines, p_links, p_meta, p_len, p_links_len)
         } else {
-            let (all_lines, all_links) =
+            let (all_lines, all_links, all_meta) =
                 render_transcript_slice(buf.iter(), app.raw_md, &filter, active, width, 0, &theme);
-            (all_lines, all_links, 0, 0)
+            (all_lines, all_links, all_meta, 0, 0)
         };
 
         let prefix_front_len = buf.front().map_or(0, String::len);
@@ -3380,6 +3390,7 @@ pub(crate) fn update_transcript_cache(
             filter,
             lines,
             links,
+            row_meta,
             prefix_raw_len: safe_boundary,
             prefix_lines_count,
             prefix_links_count,

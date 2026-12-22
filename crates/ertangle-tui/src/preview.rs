@@ -2,7 +2,8 @@
 
 use crate::app::App;
 use crate::clipboard::write_clipboard;
-use crate::mouse::open_link_or_copy;
+use crate::markdown::{LinkTarget, WrapRowMeta};
+use crate::mouse::{open_link_or_copy, PathResolutionContext};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -11,16 +12,39 @@ use ratatui::widgets::{
     Block, BorderType, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
 };
 use ratatui::Frame as TuiFrame;
+use ratatui_image::picker::{Picker, ProtocolType};
+use ratatui_image::protocol::StatefulProtocol;
+use ratatui_image::{FontSize, Resize, StatefulImage};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use tr::tr;
 
-/// Maximum bytes read into memory for a single file preview (512 KiB).
+/// Maximum bytes read into memory for a single text file preview (512 KiB).
 pub(crate) const PREVIEW_MAX_BYTES: usize = 512 * 1024;
+/// Maximum bytes read into memory for a single image preview (16 MiB).
+pub(crate) const IMAGE_MAX_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum decoded image width/height in pixels.
+const IMAGE_MAX_DIM: u32 = 8192;
+/// Maximum decoded image allocation in bytes (64 MiB).
+const IMAGE_MAX_ALLOC: u64 = 64 * 1024 * 1024;
 /// Maximum lines rendered in a single file preview.
 pub(crate) const PREVIEW_MAX_LINES: usize = 5000;
-/// Number of leading bytes inspected for binary detection.
+/// Number of leading bytes inspected for binary/image detection.
 const BINARY_SNIFF_BYTES: usize = 8192;
+
+#[derive(Clone)]
+pub(crate) struct ImagePreviewState {
+    protocol: Arc<Mutex<StatefulProtocol>>,
+}
+
+impl std::fmt::Debug for ImagePreviewState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImagePreviewState").finish_non_exhaustive()
+    }
+}
+
+type RenderedMarkdownCache = (u16, Vec<Line<'static>>, Vec<LinkTarget>, Vec<WrapRowMeta>);
 
 /// State for the centered modal file preview overlay.
 #[derive(Debug, Clone)]
@@ -37,6 +61,8 @@ pub(crate) struct FilePreview {
     pub(crate) scroll: usize,
     /// Last rendered modal rectangle (used for mouse hit-testing).
     pub(crate) area: Rect,
+    /// Last rendered body rectangle (used for link click hit-testing).
+    pub(crate) body_area: Rect,
     /// Original `file://` URL (used by `o` to open externally or copy).
     pub(crate) raw_url: String,
     /// Last rendered body viewport height (used for page/bottom scroll).
@@ -45,8 +71,16 @@ pub(crate) struct FilePreview {
     pub(crate) is_markdown: bool,
     /// True when rendering Markdown instead of raw line-numbered text.
     pub(crate) is_rendered_markdown: bool,
-    /// Cached rendered Markdown lines keyed by body inner width.
-    rendered_cache: Option<(u16, Vec<Line<'static>>)>,
+    /// Cached rendered Markdown lines, links, and wrap metadata keyed by body inner width.
+    rendered_cache: Option<RenderedMarkdownCache>,
+    /// True when the previewed file is an image (rendered via `ratatui-image`).
+    pub(crate) is_image: bool,
+    /// Pixel dimensions `(width, height)` when `is_image` is true.
+    pub(crate) image_dims: Option<(u32, u32)>,
+    /// Reason an image could not be decoded/displayed (shown in binary panel).
+    pub(crate) image_error: Option<String>,
+    /// Stateful `ratatui-image` protocol state (caches scaled output per area size).
+    image_state: Option<ImagePreviewState>,
 }
 
 fn is_markdown_path(path: &Path) -> bool {
@@ -58,12 +92,33 @@ fn is_markdown_path(path: &Path) -> bool {
 impl FilePreview {
     /// Open and parse a `file://` URL or local file path (absolute, relative, or `~/...`)
     /// into a bounded [`FilePreview`].
+    #[cfg(test)]
     pub(crate) fn open(url: &str, base_cwd: Option<&Path>) -> Result<Self, String> {
+        let ctx = PathResolutionContext {
+            base_cwd,
+            ..PathResolutionContext::default()
+        };
+        Self::open_with_context(url, &ctx)
+    }
+
+    /// Open and parse a `file://` URL or local file path using full session/preview resolution context.
+    pub(crate) fn open_with_context(
+        url: &str,
+        ctx: &PathResolutionContext<'_>,
+    ) -> Result<Self, String> {
         let Some((decoded_path, parsed_range)) = parse_file_target(url) else {
             return Err(tr!("無效的檔案連結：{url}", url = url));
         };
 
-        let path = resolve_local_path(&decoded_path, base_cwd);
+        let path = match resolve_path_lookup(&decoded_path, ctx) {
+            PathLookup::Found(p) => p,
+            PathLookup::Ambiguous(_) => {
+                return Err(tr!("找到多個符合的檔案：{path}", path = decoded_path));
+            }
+            PathLookup::NotFound => {
+                resolve_local_path(&decoded_path, ctx.preview_dir.or(ctx.base_cwd))
+            }
+        };
         let raw_url = if url.starts_with("file://") {
             url.to_string()
         } else {
@@ -83,13 +138,35 @@ impl FilePreview {
             .map(str::to_string)
             .unwrap_or_else(|| decoded_path.clone());
 
-        let file = std::fs::File::open(&path)
+        let mut file = std::fs::File::open(&path)
             .map_err(|e| tr!("無法開啟檔案 {path}：{err}", path = path.display(), err = e))?;
 
-        let mut buf = Vec::new();
-        file.take((PREVIEW_MAX_BYTES + 1) as u64)
-            .read_to_end(&mut buf)
+        let mut sniff_buf = Vec::new();
+        (&mut file)
+            .take(BINARY_SNIFF_BYTES as u64)
+            .read_to_end(&mut sniff_buf)
             .map_err(|e| tr!("讀取檔案失敗 {path}：{err}", path = path.display(), err = e))?;
+
+        if let Some(fmt) = detect_supported_image_format(&sniff_buf) {
+            return Ok(Self::open_image(
+                path,
+                display_title,
+                file_size,
+                parsed_range,
+                raw_url,
+                fmt,
+                sniff_buf,
+                file,
+            ));
+        }
+
+        let mut buf = sniff_buf;
+        let remaining = (PREVIEW_MAX_BYTES + 1).saturating_sub(buf.len());
+        if remaining > 0 {
+            file.take(remaining as u64)
+                .read_to_end(&mut buf)
+                .map_err(|e| tr!("讀取檔案失敗 {path}：{err}", path = path.display(), err = e))?;
+        }
 
         let sniff_len = buf.len().min(BINARY_SNIFF_BYTES);
         let sniff = buf.get(..sniff_len).unwrap_or(&[]);
@@ -104,11 +181,16 @@ impl FilePreview {
                 highlight_range: parsed_range,
                 scroll: 0,
                 area: Rect::default(),
+                body_area: Rect::default(),
                 raw_url,
                 viewport_height: 20,
                 is_markdown: false,
                 is_rendered_markdown: false,
                 rendered_cache: None,
+                is_image: false,
+                image_dims: None,
+                image_error: None,
+                image_state: None,
             });
         }
 
@@ -153,12 +235,114 @@ impl FilePreview {
             highlight_range,
             scroll,
             area: Rect::default(),
+            body_area: Rect::default(),
             raw_url,
             viewport_height: 20,
             is_markdown,
             is_rendered_markdown,
             rendered_cache: None,
+            is_image: false,
+            image_dims: None,
+            image_error: None,
+            image_state: None,
         })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn open_image(
+        path: PathBuf,
+        display_title: String,
+        file_size: u64,
+        highlight_range: Option<(usize, usize)>,
+        raw_url: String,
+        format: image::ImageFormat,
+        mut buf: Vec<u8>,
+        file: std::fs::File,
+    ) -> Self {
+        let binary_fallback = |reason: String| Self {
+            path: path.clone(),
+            display_title: display_title.clone(),
+            lines: Vec::new(),
+            truncated: false,
+            is_binary: true,
+            file_size,
+            highlight_range,
+            scroll: 0,
+            area: Rect::default(),
+            body_area: Rect::default(),
+            raw_url: raw_url.clone(),
+            viewport_height: 20,
+            is_markdown: false,
+            is_rendered_markdown: false,
+            rendered_cache: None,
+            is_image: false,
+            image_dims: None,
+            image_error: Some(reason),
+            image_state: None,
+        };
+
+        if file_size > IMAGE_MAX_BYTES as u64 {
+            return binary_fallback(tr!(
+                "圖片檔案過大 ({size}，上限 {limit})",
+                size = format_size(file_size),
+                limit = format_size(IMAGE_MAX_BYTES as u64)
+            ));
+        }
+
+        let remaining = (IMAGE_MAX_BYTES + 1).saturating_sub(buf.len());
+        if remaining > 0 {
+            if let Err(e) = file.take(remaining as u64).read_to_end(&mut buf) {
+                return binary_fallback(tr!("讀取圖片失敗：{err}", err = e));
+            }
+        }
+        if buf.len() > IMAGE_MAX_BYTES {
+            return binary_fallback(tr!(
+                "圖片檔案過大 (超過 {limit} 上限)",
+                limit = format_size(IMAGE_MAX_BYTES as u64)
+            ));
+        }
+
+        let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&buf), format);
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(IMAGE_MAX_DIM);
+        limits.max_image_height = Some(IMAGE_MAX_DIM);
+        limits.max_alloc = Some(IMAGE_MAX_ALLOC);
+        reader.limits(limits);
+
+        let dyn_img = match reader.decode() {
+            Ok(img) => img,
+            Err(e) => {
+                return binary_fallback(tr!("無法解碼圖片：{err}", err = e));
+            }
+        };
+
+        let dims = (dyn_img.width(), dyn_img.height());
+        let picker = build_image_picker_without_stdio();
+        let stateful = picker.new_resize_protocol(dyn_img);
+
+        Self {
+            path,
+            display_title,
+            lines: Vec::new(),
+            truncated: false,
+            is_binary: false,
+            file_size,
+            highlight_range,
+            scroll: 0,
+            area: Rect::default(),
+            body_area: Rect::default(),
+            raw_url,
+            viewport_height: 20,
+            is_markdown: false,
+            is_rendered_markdown: false,
+            rendered_cache: None,
+            is_image: true,
+            image_dims: Some(dims),
+            image_error: None,
+            image_state: Some(ImagePreviewState {
+                protocol: Arc::new(Mutex::new(stateful)),
+            }),
+        }
     }
 
     /// Total scrollable line count in the active view mode (rendered Markdown vs raw).
@@ -166,26 +350,27 @@ impl FilePreview {
         if self.is_rendered_markdown {
             self.rendered_cache
                 .as_ref()
-                .map_or(self.lines.len(), |(_, v)| v.len())
+                .map_or(self.lines.len(), |(_, v, _, _)| v.len())
         } else {
             self.lines.len()
         }
     }
 
-    /// Ensure rendered Markdown lines are cached for `width`.
+    /// Ensure rendered Markdown lines, links, and row metadata are cached for `width`.
     fn ensure_rendered(&mut self, width: u16, theme: &crate::theme::Theme) -> &[Line<'static>] {
         let needs_rebuild = self
             .rendered_cache
             .as_ref()
-            .is_none_or(|(cached_w, _)| *cached_w != width);
+            .is_none_or(|(cached_w, _, _, _)| *cached_w != width);
         if needs_rebuild {
             let wrap_w = usize::from(width.max(10));
-            let rendered = crate::markdown::Renderer::with_theme(theme).render(&self.lines, wrap_w);
-            self.rendered_cache = Some((width, rendered));
+            let (rendered, links, row_meta) = crate::markdown::Renderer::with_theme(theme)
+                .render_and_wrap_with_meta(&self.lines, wrap_w, 0);
+            self.rendered_cache = Some((width, rendered, links, row_meta));
         }
         self.rendered_cache
             .as_ref()
-            .map_or(&[], |(_, lines)| lines.as_slice())
+            .map_or(&[], |(_, lines, _, _)| lines.as_slice())
     }
 
     /// Toggle between Rendered and Raw view for Markdown files.
@@ -225,6 +410,71 @@ fn initial_scroll(
     }
 }
 
+/// Detect supported image formats (`png`, `jpeg`, `gif`, `webp`, `bmp`) by content magic bytes.
+pub(crate) fn detect_supported_image_format(sniff: &[u8]) -> Option<image::ImageFormat> {
+    let fmt = image::guess_format(sniff).ok()?;
+    match fmt {
+        image::ImageFormat::Png
+        | image::ImageFormat::Jpeg
+        | image::ImageFormat::Gif
+        | image::ImageFormat::WebP
+        | image::ImageFormat::Bmp => Some(fmt),
+        _ => None,
+    }
+}
+
+fn is_tmux_or_screen() -> bool {
+    std::env::var_os("TMUX").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("STY").is_some_and(|v| !v.is_empty())
+        || std::env::var("TERM").is_ok_and(|t| t.starts_with("tmux") || t.starts_with("screen"))
+        || std::env::var("TERM_PROGRAM").is_ok_and(|p| p == "tmux")
+}
+
+/// Detect graphics protocol purely from environment variables (never queries stdin).
+pub(crate) fn detect_protocol_from_env() -> ProtocolType {
+    if is_tmux_or_screen() {
+        return ProtocolType::Halfblocks;
+    }
+    let is_kitty = std::env::var_os("KITTY_WINDOW_ID").is_some_and(|v| !v.is_empty())
+        || std::env::var("TERM").is_ok_and(|t| t == "xterm-kitty")
+        || std::env::var("TERM_PROGRAM").is_ok_and(|p| p.eq_ignore_ascii_case("ghostty"))
+        || std::env::var_os("GHOSTTY_RESOURCES_DIR").is_some_and(|v| !v.is_empty());
+    if is_kitty {
+        return ProtocolType::Kitty;
+    }
+    let is_iterm2 = std::env::var_os("WEZTERM_EXECUTABLE").is_some_and(|v| !v.is_empty())
+        || std::env::var("TERM_PROGRAM").is_ok_and(|p| {
+            p.eq_ignore_ascii_case("WezTerm") || p.eq_ignore_ascii_case("iTerm.app")
+        })
+        || std::env::var_os("ITERM_SESSION_ID").is_some_and(|v| !v.is_empty());
+    if is_iterm2 {
+        return ProtocolType::Iterm2;
+    }
+    ProtocolType::Halfblocks
+}
+
+/// Build a `ratatui-image` [`Picker`] using env vars + `crossterm::terminal::window_size()`
+/// without ever writing terminal queries to stdout/stdin.
+fn build_image_picker_without_stdio() -> Picker {
+    let font_size = match crossterm::terminal::window_size() {
+        Ok(ws) if ws.width > 0 && ws.height > 0 && ws.columns > 0 && ws.rows > 0 => Some(
+            FontSize::new((ws.width / ws.columns).max(1), (ws.height / ws.rows).max(1)),
+        ),
+        _ => None,
+    };
+    let proto = match font_size {
+        Some(_) => detect_protocol_from_env(),
+        None => ProtocolType::Halfblocks,
+    };
+    #[expect(
+        deprecated,
+        reason = "Picker::from_fontsize avoids stdio terminal queries that leak into input"
+    )]
+    let mut picker = Picker::from_fontsize(font_size.unwrap_or(FontSize::new(10, 20)));
+    picker.set_protocol_type(proto);
+    picker
+}
+
 /// Detect binary content from the leading byte slice.
 fn is_binary_bytes(sniff: &[u8]) -> bool {
     if sniff.contains(&0) {
@@ -249,10 +499,15 @@ fn is_binary_bytes(sniff: &[u8]) -> bool {
 /// Parse either a `file://` URL or a plain local file path (e.g. `/path/doc.md`,
 /// `docs/doc.md#L10-L20`, `src/main.rs:42`, `src/main.rs:42:5`, `~/notes.md`).
 pub(crate) fn parse_file_target(target: &str) -> Option<(String, Option<(usize, usize)>)> {
-    if target.starts_with("file://") {
-        return parse_file_url(target);
-    }
     let trimmed = target.trim();
+    let trimmed = trimmed
+        .strip_prefix('<')
+        .and_then(|s| s.strip_suffix('>'))
+        .map(str::trim)
+        .unwrap_or(trimmed);
+    if trimmed.starts_with("file://") {
+        return parse_file_url(trimmed);
+    }
     if trimmed.is_empty() || trimmed.starts_with('#') || has_uri_scheme(trimmed) {
         return None;
     }
@@ -322,13 +577,159 @@ pub(crate) fn resolve_local_path(decoded_path: &str, base_cwd: Option<&Path>) ->
     }
 }
 
+/// Outcome of resolving a local file path against the session and project context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PathLookup {
+    Found(PathBuf),
+    Ambiguous(Vec<String>),
+    NotFound,
+}
+
+/// Map an absolute path inside a removed `<repo>/.ertangle/wt/<ses>/<rel>` worktree
+/// back to `<repo>/<rel>`.
+pub(crate) fn map_removed_worktree_path(path: &Path) -> Option<PathBuf> {
+    let s = path.to_str()?;
+    let marker = "/.ertangle/wt/";
+    let (repo_prefix, after_wt) = s.split_once(marker)?;
+    if repo_prefix.is_empty() {
+        return None;
+    }
+    let (_, rel) = after_wt.split_once('/')?;
+    if rel.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(repo_prefix).join(rel))
+}
+
+/// Search `git ls-files` in `dir` for a unique path-component-boundary suffix match.
+fn git_ls_files_suffix_match(dir: &Path, norm_rel: &str) -> PathLookup {
+    let output = match std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["ls-files", "-z"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+    {
+        Ok(o) if o.status.success() => o,
+        _ => return PathLookup::NotFound,
+    };
+    let slash_suffix = format!("/{norm_rel}");
+    let mut matches: Vec<String> = Vec::new();
+    for raw in output.stdout.split(|&b| b == 0) {
+        if raw.is_empty() {
+            continue;
+        }
+        let Ok(rel) = std::str::from_utf8(raw) else {
+            continue;
+        };
+        if rel == norm_rel || rel.ends_with(&slash_suffix) {
+            let cand = dir.join(rel);
+            if std::fs::metadata(&cand).is_ok_and(|m| m.is_file()) {
+                matches.push(rel.to_string());
+                if matches.len() > 2 {
+                    break;
+                }
+            }
+        }
+    }
+    if matches.len() == 1 {
+        if let Some(only) = matches.into_iter().next() {
+            return PathLookup::Found(dir.join(only));
+        }
+    } else if matches.len() > 1 {
+        return PathLookup::Ambiguous(matches);
+    }
+    PathLookup::NotFound
+}
+
+/// Resolve `decoded_path` to an existing regular file in priority order:
+/// 1. absolute / `~/` (plus removed `<repo>/.ertangle/wt/<ses>/` fallback)
+/// 2. `preview_dir` (when clicking inside a file preview)
+/// 3. `base_cwd` (session cwd)
+/// 4. `repo_root` (session repo root)
+/// 5. `active_project`
+/// 6. unique path-component-boundary suffix match over `git ls-files` (only when `allow_git_ls_files` is true)
+pub(crate) fn resolve_path_lookup(
+    decoded_path: &str,
+    ctx: &PathResolutionContext<'_>,
+) -> PathLookup {
+    let expanded = if let Some(tail) = decoded_path.strip_prefix("~/") {
+        match std::env::var_os("HOME") {
+            Some(home) => PathBuf::from(home).join(tail),
+            None => PathBuf::from(decoded_path),
+        }
+    } else {
+        PathBuf::from(decoded_path)
+    };
+
+    if expanded.is_absolute() {
+        if std::fs::metadata(&expanded).is_ok_and(|m| m.is_file()) {
+            return PathLookup::Found(expanded);
+        }
+        if let Some(mapped) = map_removed_worktree_path(&expanded) {
+            if std::fs::metadata(&mapped).is_ok_and(|m| m.is_file()) {
+                return PathLookup::Found(mapped);
+            }
+        }
+        return PathLookup::NotFound;
+    }
+
+    for dir in [
+        ctx.preview_dir,
+        ctx.base_cwd,
+        ctx.repo_root,
+        ctx.active_project,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        let cand = dir.join(&expanded);
+        if std::fs::metadata(&cand).is_ok_and(|m| m.is_file()) {
+            return PathLookup::Found(cand);
+        }
+    }
+
+    if ctx.allow_git_ls_files {
+        let norm = decoded_path.trim_start_matches("./");
+        if !norm.is_empty() {
+            let mut tried: Vec<&Path> = Vec::new();
+            for dir in [ctx.base_cwd, ctx.repo_root, ctx.active_project]
+                .into_iter()
+                .flatten()
+            {
+                if dir.as_os_str().is_empty() || tried.contains(&dir) {
+                    continue;
+                }
+                tried.push(dir);
+                match git_ls_files_suffix_match(dir, norm) {
+                    PathLookup::NotFound => continue,
+                    other => return other,
+                }
+            }
+        }
+    }
+
+    PathLookup::NotFound
+}
+
 /// Return `true` when `target` parses as a local file path that exists on disk as a regular file.
+#[cfg(test)]
 pub(crate) fn is_existing_local_file(target: &str, base_cwd: Option<&Path>) -> bool {
+    let ctx = PathResolutionContext {
+        base_cwd,
+        ..PathResolutionContext::default()
+    };
     let Some((decoded_path, _)) = parse_file_target(target) else {
         return false;
     };
-    let path = resolve_local_path(&decoded_path, base_cwd);
-    std::fs::metadata(&path).is_ok_and(|m| m.is_file())
+    matches!(
+        resolve_path_lookup(&decoded_path, &ctx),
+        PathLookup::Found(_)
+    )
 }
 
 fn parse_positive_usize(s: &str) -> Option<usize> {
@@ -515,6 +916,7 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
     let header_area = chunks.first().copied().unwrap_or(inner);
     let body_area = chunks.get(1).copied().unwrap_or(inner);
     let footer_area = chunks.get(2).copied().unwrap_or(inner);
+    preview.body_area = body_area;
 
     preview.viewport_height = usize::from(body_area.height).max(1);
     if preview.is_rendered_markdown && !preview.is_binary && !preview.lines.is_empty() {
@@ -526,30 +928,51 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
     let max_scroll = total_lines.saturating_sub(1);
     preview.scroll = preview.scroll.min(max_scroll);
 
-    let pct = if preview.is_binary || total_lines <= preview.viewport_height {
+    let pct = if preview.is_binary || preview.is_image || total_lines <= preview.viewport_height {
         100usize
     } else {
         let denom = total_lines.saturating_sub(preview.viewport_height).max(1);
         (preview.scroll * 100 / denom).min(100)
     };
 
+    let size_meta = match preview.image_dims {
+        Some((iw, ih)) => format!("({}, {}×{})", format_size(preview.file_size), iw, ih),
+        None => format!("({})  {}%", format_size(preview.file_size), pct),
+    };
     let header_line = Line::from(vec![
         Span::styled(
             format!(" {} ", preview.path.display()),
             Style::default().fg(app.theme.muted),
         ),
-        Span::styled(
-            format!("({})  {}%", format_size(preview.file_size), pct),
-            Style::default().fg(app.theme.label),
-        ),
+        Span::styled(size_meta, Style::default().fg(app.theme.label)),
     ]);
     f.render_widget(Paragraph::new(header_line), header_area);
 
-    if preview.is_binary {
+    if preview.is_image {
+        if let Some(img_state) = preview.image_state.as_ref() {
+            let mut guard = img_state.protocol.lock().unwrap_or_else(|e| e.into_inner());
+            let fit_size = guard.size_for(Resize::Fit(None), body_area.as_size());
+            let img_rect = Rect::new(
+                body_area.x + body_area.width.saturating_sub(fit_size.width) / 2,
+                body_area.y + body_area.height.saturating_sub(fit_size.height) / 2,
+                fit_size.width,
+                fit_size.height,
+            );
+            f.render_stateful_widget(
+                StatefulImage::default().resize(Resize::Fit(None)),
+                img_rect,
+                &mut *guard,
+            );
+        }
+    } else if preview.is_binary {
+        let heading = preview
+            .image_error
+            .clone()
+            .unwrap_or_else(|| tr!("二進位檔案無法預覽"));
         let info = vec![
             Line::raw(""),
             Line::from(Span::styled(
-                format!("  {}", tr!("二進位檔案無法預覽")),
+                format!("  {heading}"),
                 Style::default()
                     .fg(app.theme.warn)
                     .add_modifier(Modifier::BOLD),
@@ -651,7 +1074,9 @@ pub(crate) fn draw_preview(f: &mut TuiFrame, app: &mut App) {
         }
     }
 
-    let footer_text = if preview.is_markdown && !preview.is_binary {
+    let footer_text = if preview.is_image {
+        tr!("y 複製路徑 · o 外部開啟 · Esc/q 關閉")
+    } else if preview.is_markdown && !preview.is_binary {
         tr!("j/k 捲動 · PgUp/PgDn 翻頁 · g/G 頂/底 · r 切換渲染/原始 · y 複製路徑 · o 外部開啟 · Esc/q 關閉")
     } else {
         tr!("j/k 捲動 · PgUp/PgDn 翻頁 · g/G 頂/底 · y 複製路徑 · o 外部開啟 · Esc/q 關閉")
@@ -680,28 +1105,32 @@ pub(crate) fn handle_preview_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('r') | KeyCode::Char('m') if preview.is_markdown && !preview.is_binary => {
             preview.toggle_markdown_mode();
         }
-        KeyCode::Char('j') | KeyCode::Down => {
+        KeyCode::Char('j') | KeyCode::Down if !preview.is_image => {
             preview.scroll = (preview.scroll + 1).min(max_scroll);
         }
-        KeyCode::Char('k') | KeyCode::Up => {
+        KeyCode::Char('k') | KeyCode::Up if !preview.is_image => {
             preview.scroll = preview.scroll.saturating_sub(1);
         }
-        KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+        KeyCode::Char('d')
+            if key.modifiers.contains(KeyModifiers::CONTROL) && !preview.is_image =>
+        {
             preview.scroll = (preview.scroll + half_page).min(max_scroll);
         }
-        KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+        KeyCode::Char('u')
+            if key.modifiers.contains(KeyModifiers::CONTROL) && !preview.is_image =>
+        {
             preview.scroll = preview.scroll.saturating_sub(half_page);
         }
-        KeyCode::PageDown => {
+        KeyCode::PageDown if !preview.is_image => {
             preview.scroll = (preview.scroll + page).min(max_scroll);
         }
-        KeyCode::PageUp => {
+        KeyCode::PageUp if !preview.is_image => {
             preview.scroll = preview.scroll.saturating_sub(page);
         }
-        KeyCode::Char('g') | KeyCode::Home => {
+        KeyCode::Char('g') | KeyCode::Home if !preview.is_image => {
             preview.scroll = 0;
         }
-        KeyCode::Char('G') | KeyCode::End => {
+        KeyCode::Char('G') | KeyCode::End if !preview.is_image => {
             preview.scroll = total_lines.saturating_sub(page);
         }
         KeyCode::Char('y') => {
@@ -735,6 +1164,7 @@ pub(crate) fn handle_preview_mouse(app: &mut App, me: MouseEvent) -> bool {
         return false;
     };
     let pos = Position::new(me.column, me.row);
+    let is_ctrl = crate::mouse::is_ctrl_click(&me);
     match me.kind {
         MouseEventKind::ScrollUp if preview.area.contains(pos) => {
             preview.scroll = preview.scroll.saturating_sub(3);
@@ -747,6 +1177,72 @@ pub(crate) fn handle_preview_mouse(app: &mut App, me: MouseEvent) -> bool {
         }
         MouseEventKind::Down(MouseButton::Left) if !preview.area.contains(pos) => {
             app.file_preview = None;
+            true
+        }
+        MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Down(MouseButton::Right)
+            if (matches!(me.kind, MouseEventKind::Down(MouseButton::Left)) || is_ctrl)
+                && !preview.is_binary
+                && !preview.is_image
+                && preview.body_area.contains(pos) =>
+        {
+            let rel_row = usize::from(me.row.saturating_sub(preview.body_area.y));
+            let rel_col = usize::from(me.column.saturating_sub(preview.body_area.x));
+            let line_idx = preview.scroll.saturating_add(rel_row);
+            let preview_dir = preview.path.parent().map(Path::to_path_buf);
+
+            if preview.is_rendered_markdown {
+                if rel_col == 0 {
+                    return true;
+                }
+                let md_col = rel_col.saturating_sub(1);
+                let Some((_, rendered_lines, rendered_links, rendered_meta)) =
+                    preview.rendered_cache.as_ref()
+                else {
+                    return true;
+                };
+                if let Some(url) = rendered_links
+                    .iter()
+                    .find(|l| l.line == line_idx && md_col >= l.col_start && md_col < l.col_end)
+                    .map(|l| l.url.clone())
+                {
+                    crate::mouse::activate_link_with_preview_dir(app, &url, preview_dir.as_deref());
+                    return true;
+                }
+                let (lines_clone, meta_clone) = (rendered_lines.clone(), rendered_meta.clone());
+                let theme_surface = app.theme.surface;
+                crate::mouse::open_plain_link_in_lines(
+                    app,
+                    &lines_clone,
+                    &meta_clone,
+                    line_idx,
+                    md_col,
+                    preview_dir.as_deref(),
+                    Some(theme_surface),
+                    is_ctrl,
+                );
+            } else {
+                let gutter_w = preview.lines.len().to_string().len().max(3);
+                let prefix_cols = gutter_w + 4;
+                if rel_col < prefix_cols {
+                    return true;
+                }
+                let text_col = rel_col - prefix_cols;
+                let Some(line_text) = preview.lines.get(line_idx).cloned() else {
+                    return true;
+                };
+                let raw_lines = vec![Line::raw(line_text)];
+                let raw_meta = vec![WrapRowMeta::default()];
+                crate::mouse::open_plain_link_in_lines(
+                    app,
+                    &raw_lines,
+                    &raw_meta,
+                    0,
+                    text_col,
+                    preview_dir.as_deref(),
+                    None,
+                    is_ctrl,
+                );
+            }
             true
         }
         _ => true,
@@ -1013,5 +1509,139 @@ mod tests {
         app.file_preview = Some(p_rs);
         handle_preview_key(&mut app, key(KeyCode::Char('r')));
         assert!(!app.file_preview.as_ref().unwrap().is_rendered_markdown);
+    }
+
+    #[test]
+    fn resolution_priority_worktree_mapping_and_git_ls_files_boundary() {
+        let root = ertangle_test_support::temp_dir("ertangle-resolve-order");
+        let cwd = root.join("sub");
+        let proj = root.join("proj");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(&proj).unwrap();
+
+        // Initialize git repo in `root`
+        let _ = std::process::Command::new("git")
+            .args(["-C", root.to_str().unwrap(), "init"])
+            .output();
+        std::fs::create_dir_all(root.join("crates/a/src")).unwrap();
+        std::fs::create_dir_all(root.join("crates/b/src")).unwrap();
+        std::fs::write(root.join("crates/a/src/unique.rs"), "fn u() {}\n").unwrap();
+        std::fs::write(root.join("crates/a/src/shared.rs"), "fn s1() {}\n").unwrap();
+        std::fs::write(root.join("crates/b/src/shared.rs"), "fn s2() {}\n").unwrap();
+        std::fs::write(root.join("crates/a/src/foobar.rs"), "fn fb() {}\n").unwrap();
+        let _ = std::process::Command::new("git")
+            .args(["-C", root.to_str().unwrap(), "add", "."])
+            .output();
+
+        // 1. Removed worktree path `<root>/.ertangle/wt/ses_123/crates/a/src/unique.rs` maps to `<root>/crates/a/src/unique.rs`
+        let wt_path = root.join(".ertangle/wt/ses_123/crates/a/src/unique.rs");
+        let ctx = PathResolutionContext {
+            base_cwd: Some(cwd.as_path()),
+            repo_root: Some(root.as_path()),
+            active_project: Some(proj.as_path()),
+            allow_git_ls_files: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_path_lookup(wt_path.to_str().unwrap(), &ctx),
+            PathLookup::Found(root.join("crates/a/src/unique.rs"))
+        );
+
+        // 2. git ls-files unique suffix match on component boundary
+        assert_eq!(
+            resolve_path_lookup("unique.rs", &ctx),
+            PathLookup::Found(root.join("crates/a/src/unique.rs"))
+        );
+
+        // 3. Non-boundary suffix `bar.rs` must NOT match `foobar.rs`
+        assert_eq!(resolve_path_lookup("bar.rs", &ctx), PathLookup::NotFound);
+
+        // 4. Ambiguous suffix `shared.rs` returns Ambiguous
+        assert!(matches!(
+            resolve_path_lookup("shared.rs", &ctx),
+            PathLookup::Ambiguous(_)
+        ));
+    }
+
+    #[test]
+    fn preview_overlay_clicks_resolve_relative_to_previewed_file_dir() {
+        let dir = ertangle_test_support::temp_dir("ertangle-preview-links");
+        let docs = dir.join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        let index = docs.join("index.md");
+        let sibling = docs.join("sibling.md");
+        std::fs::write(&index, "See [sibling](sibling.md) for details\n").unwrap();
+        std::fs::write(&sibling, "# Sibling\n").unwrap();
+
+        let mut app = App::new();
+        app.file_preview = Some(FilePreview::open(index.to_str().unwrap(), None).unwrap());
+
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw_preview(f, &mut app)).unwrap();
+
+        let body = app.file_preview.as_ref().unwrap().body_area;
+        // Click on `sibling` in row 0 of rendered markdown (`See sibling for details` with 1-col left pad)
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: body.x + 6,
+            row: body.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(handle_preview_mouse(&mut app, click));
+        assert_eq!(app.file_preview.as_ref().unwrap().path, sibling);
+    }
+
+    #[test]
+    fn image_preview_decodes_by_content_handles_corrupt_and_oversized_and_keeps_svg_text() {
+        let dir = ertangle_test_support::temp_dir("ertangle-image-preview");
+
+        // 1. Valid 2x3 PNG saved with `.bin` extension (content detection, not extension)
+        let img_path = dir.join("sample.bin");
+        let img = image::DynamicImage::new_rgba8(2, 3);
+        img.save_with_format(&img_path, image::ImageFormat::Png)
+            .unwrap();
+        let p_img = FilePreview::open(img_path.to_str().unwrap(), None).unwrap();
+        assert!(p_img.is_image);
+        assert!(!p_img.is_binary);
+        assert_eq!(p_img.image_dims, Some((2, 3)));
+
+        // Draws without panic and omits scroll keys in footer
+        let mut app = App::new();
+        app.file_preview = Some(p_img);
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw_preview(f, &mut app)).unwrap();
+
+        // 2. SVG stays text
+        let svg_path = dir.join("icon.svg");
+        std::fs::write(
+            &svg_path,
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>\n",
+        )
+        .unwrap();
+        let p_svg = FilePreview::open(svg_path.to_str().unwrap(), None).unwrap();
+        assert!(!p_svg.is_image);
+        assert!(!p_svg.is_binary);
+        assert_eq!(p_svg.lines.len(), 1);
+
+        // 3. Corrupt PNG falls back to binary panel with reason
+        let bad_png = dir.join("corrupt.png");
+        std::fs::write(&bad_png, b"\x89PNG\r\n\x1a\nnot-a-valid-ihdr").unwrap();
+        let p_bad = FilePreview::open(bad_png.to_str().unwrap(), None).unwrap();
+        assert!(!p_bad.is_image);
+        assert!(p_bad.is_binary);
+        assert!(p_bad.image_error.is_some());
+
+        // 4. Oversized image (> IMAGE_MAX_BYTES) falls back to binary panel with reason
+        let big_png = dir.join("huge.png");
+        let mut big_bytes = Vec::with_capacity(IMAGE_MAX_BYTES + 16);
+        big_bytes.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        big_bytes.resize(IMAGE_MAX_BYTES + 16, 0);
+        std::fs::write(&big_png, big_bytes).unwrap();
+        let p_big = FilePreview::open(big_png.to_str().unwrap(), None).unwrap();
+        assert!(!p_big.is_image);
+        assert!(p_big.is_binary);
+        assert!(p_big.image_error.is_some());
     }
 }

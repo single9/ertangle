@@ -5,7 +5,7 @@ use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use tr::tr;
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{scroll_transcript_lines, App, CenterView, Mode};
 use crate::clipboard::write_clipboard;
@@ -260,7 +260,21 @@ pub(crate) fn handle_mouse(
             // Transcript drag selection: covers only the center pane, never the left/right sidebars.
             if app.view == CenterView::Transcript {
                 if let Some(p) = transcript_pos(app, mouse.column, mouse.row, false) {
+                    if is_ctrl_click(&mouse) {
+                        app.selection = None;
+                        open_url_at(app, p.0, p.1, true);
+                        return Ok(());
+                    }
                     app.selection = Some((p, p));
+                }
+            }
+        }
+        MouseEventKind::Down(MouseButton::Right) if is_ctrl_click(&mouse) => {
+            if app.view == CenterView::Transcript {
+                if let Some(p) = transcript_pos(app, mouse.column, mouse.row, false) {
+                    app.selection = None;
+                    open_url_at(app, p.0, p.1, true);
+                    return Ok(());
                 }
             }
         }
@@ -314,7 +328,7 @@ pub(crate) fn handle_mouse(
                 let ((l0, c0), (l1, c1)) = normalize_selection(sel);
                 if (l0, c0) == (l1, c1) {
                     app.selection = None;
-                    if open_url_at(app, l0, c0) {
+                    if open_url_at(app, l0, c0, false) {
                         return Ok(());
                     }
                 } else {
@@ -570,41 +584,372 @@ pub(crate) fn selection_text(app: &App) -> String {
     out.join("\n")
 }
 
-fn open_url_at(app: &mut App, line: usize, col: usize) -> bool {
-    let Some(cache) = &app.md_cache else {
-        return false;
-    };
-    // 1. Prefer exact match against Markdown links (the label text span is directly clickable).
-    if let Some(url) = cache
-        .links
-        .iter()
-        .find(|l| l.line == line && col >= l.col_start && col < l.col_end)
-        .map(|l| l.url.clone())
-    {
-        return activate_link(app, &url);
-    }
-
-    // 2. Fallback: scan plain text for URLs, then existing local file paths (e.g. `/path/doc.md`, `src/a.rs:42`).
-    let Some(rendered) = cache.lines.get(line) else {
-        return false;
-    };
-    let text: String = rendered.spans.iter().map(|s| s.content.as_ref()).collect();
-    if let Some(url) = url_at_display_col(&text, col) {
-        return activate_link(app, &url);
-    }
-    let base_cwd = selected_base_cwd(app);
-    let Some(path_target) = file_path_at_display_col(&text, col, Some(base_cwd.as_path())) else {
-        return false;
-    };
-    activate_link(app, &path_target)
+/// Context for resolving local file paths on link clicks.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PathResolutionContext<'a> {
+    pub(crate) preview_dir: Option<&'a std::path::Path>,
+    pub(crate) base_cwd: Option<&'a std::path::Path>,
+    pub(crate) repo_root: Option<&'a std::path::Path>,
+    pub(crate) active_project: Option<&'a std::path::Path>,
+    pub(crate) allow_git_ls_files: bool,
 }
 
-fn selected_base_cwd(app: &App) -> std::path::PathBuf {
-    app.selected_id()
-        .and_then(|id| app.state.sessions.get(&id))
+/// True when a mouse event is a Ctrl+click (Control or Super + left Down, or Control + right Down for macOS).
+pub(crate) fn is_ctrl_click(mouse: &MouseEvent) -> bool {
+    let has_mod = mouse.modifiers.intersects(
+        crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::SUPER,
+    );
+    match mouse.kind {
+        MouseEventKind::Down(MouseButton::Left) => has_mod,
+        MouseEventKind::Down(MouseButton::Right) => mouse
+            .modifiers
+            .contains(crossterm::event::KeyModifiers::CONTROL),
+        _ => false,
+    }
+}
+
+fn session_paths(app: &App) -> (std::path::PathBuf, Option<std::path::PathBuf>) {
+    let session = app.selected_id().and_then(|id| app.state.sessions.get(&id));
+    let base_cwd = session
         .filter(|s| !s.cwd.is_empty())
         .map(|s| std::path::PathBuf::from(&s.cwd))
-        .unwrap_or_else(|| app.active_project.clone())
+        .unwrap_or_else(|| app.active_project.clone());
+    let repo_root = session
+        .and_then(|s| s.repo_root.as_deref())
+        .filter(|r| !r.is_empty())
+        .map(std::path::PathBuf::from);
+    (base_cwd, repo_root)
+}
+
+fn open_url_at(app: &mut App, line: usize, col: usize, report_unresolved: bool) -> bool {
+    let (url_hit, lines, row_meta) = {
+        let Some(cache) = &app.md_cache else {
+            return false;
+        };
+        let url_hit = cache
+            .links
+            .iter()
+            .find(|l| l.line == line && col >= l.col_start && col < l.col_end)
+            .map(|l| l.url.clone());
+        if let Some(url) = url_hit {
+            (Some(url), Vec::new(), Vec::new())
+        } else {
+            (None, cache.lines.clone(), cache.row_meta.clone())
+        }
+    };
+
+    if let Some(url) = url_hit {
+        return activate_link(app, &url);
+    }
+
+    let inline_code_bg = (!app.raw_md).then_some(app.theme.surface);
+    open_plain_link_in_lines(
+        app,
+        &lines,
+        &row_meta,
+        line,
+        col,
+        None,
+        inline_code_bg,
+        report_unresolved,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn open_plain_link_in_lines(
+    app: &mut App,
+    lines: &[Line<'static>],
+    row_meta: &[crate::markdown::WrapRowMeta],
+    line: usize,
+    col: usize,
+    preview_dir: Option<&std::path::Path>,
+    inline_code_bg: Option<ratatui::style::Color>,
+    report_unresolved: bool,
+) -> bool {
+    let Some((text, joined_col, inline_code_token)) =
+        joined_logical_line_at(lines, row_meta, line, col, inline_code_bg)
+    else {
+        return false;
+    };
+
+    if let Some(url) = url_at_display_col(&text, joined_col) {
+        return activate_link_with_preview_dir(app, &url, preview_dir);
+    }
+
+    let (base_cwd, repo_root) = session_paths(app);
+    let active_project =
+        (!app.active_project.as_os_str().is_empty()).then(|| app.active_project.clone());
+    let ctx = PathResolutionContext {
+        preview_dir,
+        base_cwd: Some(base_cwd.as_path()),
+        repo_root: repo_root.as_deref(),
+        active_project: active_project.as_deref(),
+        allow_git_ls_files: true,
+    };
+
+    let mut candidates = extract_path_candidates_at_col(&text, joined_col);
+    if let Some(ic) = inline_code_token {
+        if !candidates.contains(&ic) {
+            candidates.insert(0, ic);
+        }
+    }
+
+    let mut ambiguous_target: Option<String> = None;
+    for cand in &candidates {
+        let Some((decoded, _)) = crate::preview::parse_file_target(cand) else {
+            continue;
+        };
+        match crate::preview::resolve_path_lookup(&decoded, &ctx) {
+            crate::preview::PathLookup::Found(_) => {
+                return activate_link_with_ctx(app, cand, &ctx);
+            }
+            crate::preview::PathLookup::Ambiguous(_) => {
+                if ambiguous_target.is_none() {
+                    ambiguous_target = Some(cand.clone());
+                }
+            }
+            crate::preview::PathLookup::NotFound => {}
+        }
+    }
+
+    if report_unresolved {
+        if let Some(amb) = ambiguous_target {
+            app.status = tr!("找到多個符合的檔案：{path}", path = amb);
+            return true;
+        }
+        if let Some(path_cand) = candidates.into_iter().find(|c| is_path_like_candidate(c)) {
+            app.status = tr!("找不到檔案：{path}", path = path_cand);
+            return true;
+        }
+    }
+    false
+}
+
+fn line_plain_text(line: &Line<'static>) -> String {
+    line.spans.iter().map(|s| s.content.as_ref()).collect()
+}
+
+fn slice_display_range(s: &str, from: usize, to: usize) -> String {
+    let mut out = String::new();
+    let mut col = 0usize;
+    for ch in s.chars() {
+        let w = ch.width().unwrap_or(0);
+        if col >= to {
+            break;
+        }
+        if col >= from {
+            out.push(ch);
+        }
+        col += w;
+    }
+    out
+}
+
+/// Reconstruct the logical line containing `(line, col)` across soft-wrap continuations,
+/// stripping code-block prefixes (`  ▌ `) and padding, or joining a wrapped table cell.
+/// Also returns the contiguous inline-code span text if `(line, col)` is inside inline code.
+fn joined_logical_line_at(
+    lines: &[Line<'static>],
+    row_meta: &[crate::markdown::WrapRowMeta],
+    line: usize,
+    col: usize,
+    inline_code_bg: Option<ratatui::style::Color>,
+) -> Option<(String, usize, Option<String>)> {
+    let clicked_line = lines.get(line)?;
+    let meta = row_meta.get(line).copied().unwrap_or_default();
+
+    if meta.is_table_row {
+        return joined_table_cell_at(lines, row_meta, line, col);
+    }
+
+    let mut start_row = line;
+    while start_row > 0 && row_meta.get(start_row).is_some_and(|m| m.soft_wrap) {
+        start_row -= 1;
+    }
+    let mut end_row = line + 1;
+    while end_row < lines.len() && row_meta.get(end_row).is_some_and(|m| m.soft_wrap) {
+        end_row += 1;
+    }
+
+    let mut joined = String::new();
+    let mut joined_w = 0usize;
+    let mut joined_col = None;
+
+    for r in start_row..end_row {
+        let rm = row_meta.get(r).copied().unwrap_or_default();
+        let row_str = line_plain_text(lines.get(r)?);
+        let row_w = row_str.width();
+        let c_start = rm.content_col_start.min(row_w);
+        let c_end = rm.content_col_end.unwrap_or(row_w).min(row_w);
+        if r == line {
+            if col < c_start || (rm.content_col_end.is_some() && col >= c_end) {
+                return None;
+            }
+            joined_col = Some(joined_w + (col - c_start));
+        }
+        let slice = slice_display_range(&row_str, c_start, c_end);
+        joined_w += slice.width();
+        joined.push_str(&slice);
+    }
+
+    let inline_code = inline_code_bg.and_then(|bg| {
+        if meta.content_col_start > 0 {
+            return None;
+        }
+        extract_contiguous_inline_code(lines, start_row, end_row, line, col, bg)
+    });
+    let _ = clicked_line;
+    Some((joined, joined_col?, inline_code))
+}
+
+fn extract_contiguous_inline_code(
+    lines: &[Line<'static>],
+    start_row: usize,
+    end_row: usize,
+    target_row: usize,
+    target_col: usize,
+    bg: ratatui::style::Color,
+) -> Option<String> {
+    // Flatten spans across the logical line, tracking whether each span has inline-code `bg`.
+    let mut flat: Vec<(bool, &str)> = Vec::new();
+    let mut hit_idx: Option<usize> = None;
+    for r in start_row..end_row {
+        let Some(l) = lines.get(r) else { continue };
+        let mut c = 0usize;
+        for span in &l.spans {
+            let sw = span.content.width();
+            let is_code = span.style.bg == Some(bg);
+            if r == target_row && target_col >= c && target_col < c + sw && is_code {
+                hit_idx = Some(flat.len());
+            }
+            flat.push((is_code, span.content.as_ref()));
+            c += sw;
+        }
+    }
+    let idx = hit_idx?;
+    let mut s = idx;
+    while s > 0 && flat.get(s - 1).is_some_and(|(is_c, _)| *is_c) {
+        s -= 1;
+    }
+    let mut e = idx + 1;
+    while e < flat.len() && flat.get(e).is_some_and(|(is_c, _)| *is_c) {
+        e += 1;
+    }
+    let text: String = flat
+        .get(s..e)
+        .unwrap_or(&[])
+        .iter()
+        .map(|(_, t)| *t)
+        .collect();
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+fn table_cell_ranges(row_text: &str) -> Vec<(usize, usize, String)> {
+    let mut cells = Vec::new();
+    let mut dcol = 0usize;
+    let mut cur_start: Option<usize> = None;
+    let mut cur_text = String::new();
+    for ch in row_text.chars() {
+        let w = ch.width().unwrap_or(0);
+        if ch == '│' {
+            if let Some(start) = cur_start.take() {
+                cells.push((start, dcol, std::mem::take(&mut cur_text)));
+            }
+            cur_start = Some(dcol + w);
+        } else if cur_start.is_some() {
+            cur_text.push(ch);
+        }
+        dcol += w;
+    }
+    cells
+}
+
+fn joined_table_cell_at(
+    lines: &[Line<'static>],
+    row_meta: &[crate::markdown::WrapRowMeta],
+    line: usize,
+    col: usize,
+) -> Option<(String, usize, Option<String>)> {
+    let row_text = line_plain_text(lines.get(line)?);
+    let cells = table_cell_ranges(&row_text);
+    let cell_idx = cells
+        .iter()
+        .position(|(start, end, _)| col >= *start && col < *end)?;
+
+    let mut start_row = line;
+    while start_row > 0 && row_meta.get(start_row - 1).is_some_and(|m| m.is_table_row) {
+        start_row -= 1;
+    }
+    let mut end_row = line + 1;
+    while end_row < lines.len() && row_meta.get(end_row).is_some_and(|m| m.is_table_row) {
+        end_row += 1;
+    }
+
+    let mut joined = String::new();
+    let mut joined_w = 0usize;
+    let mut joined_col = None;
+
+    for r in start_row..end_row {
+        let r_text = line_plain_text(lines.get(r)?);
+        let r_cells = table_cell_ranges(&r_text);
+        let Some((c_start, _, raw_cell)) = r_cells.get(cell_idx) else {
+            continue;
+        };
+        let trimmed_start = raw_cell.trim_start();
+        let lead_w = raw_cell.width().saturating_sub(trimmed_start.width());
+        let trimmed = trimmed_start.trim_end();
+        let trim_w = trimmed.width();
+        if r == line {
+            let rel = col.saturating_sub(*c_start).saturating_sub(lead_w);
+            if rel >= trim_w {
+                return None;
+            }
+            joined_col = Some(joined_w + rel);
+        }
+        joined_w += trim_w;
+        joined.push_str(trimmed);
+    }
+
+    Some((joined, joined_col?, None))
+}
+
+fn activate_link(app: &mut App, url: &str) -> bool {
+    activate_link_with_preview_dir(app, url, None)
+}
+
+pub(crate) fn activate_link_with_preview_dir(
+    app: &mut App,
+    url: &str,
+    preview_dir: Option<&std::path::Path>,
+) -> bool {
+    let (base_cwd, repo_root) = session_paths(app);
+    let active_project =
+        (!app.active_project.as_os_str().is_empty()).then(|| app.active_project.clone());
+    let ctx = PathResolutionContext {
+        preview_dir,
+        base_cwd: Some(base_cwd.as_path()),
+        repo_root: repo_root.as_deref(),
+        active_project: active_project.as_deref(),
+        allow_git_ls_files: true,
+    };
+    activate_link_with_ctx(app, url, &ctx)
+}
+
+fn activate_link_with_ctx(app: &mut App, url: &str, ctx: &PathResolutionContext<'_>) -> bool {
+    if is_local_file_target(url) {
+        match crate::preview::FilePreview::open_with_context(url, ctx) {
+            Ok(preview) => {
+                app.file_preview = Some(preview);
+                app.status = tr!("已開啟檔案預覽 (Esc/q 關閉)");
+            }
+            Err(e) => {
+                app.status = e;
+            }
+        }
+        return true;
+    }
+    open_link_or_copy(app, url)
 }
 
 fn is_local_file_target(url: &str) -> bool {
@@ -628,23 +973,6 @@ fn has_gui_display() -> bool {
         std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
             || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
     }
-}
-
-fn activate_link(app: &mut App, url: &str) -> bool {
-    if is_local_file_target(url) {
-        let base_cwd = selected_base_cwd(app);
-        match crate::preview::FilePreview::open(url, Some(base_cwd.as_path())) {
-            Ok(preview) => {
-                app.file_preview = Some(preview);
-                app.status = tr!("已開啟檔案預覽 (Esc/q 關閉)");
-            }
-            Err(e) => {
-                app.status = e;
-            }
-        }
-        return true;
-    }
-    open_link_or_copy(app, url)
 }
 
 pub(crate) fn open_link_or_copy(app: &mut App, url: &str) -> bool {
@@ -804,7 +1132,12 @@ fn is_path_delimiter(c: char) -> bool {
 }
 
 /// Extract a candidate path token covering `col` (display column), trimming trailing punctuation.
+#[cfg(test)]
 fn extract_path_token_at_col(text: &str, col: usize) -> Option<String> {
+    extract_path_token_with_end(text, col).map(|(tok, _)| tok)
+}
+
+fn extract_path_token_with_end(text: &str, col: usize) -> Option<(String, usize)> {
     let chars: Vec<char> = text.chars().collect();
     let mut dcol = 0usize;
     let hit = chars.iter().enumerate().find_map(|(idx, &ch)| {
@@ -827,7 +1160,7 @@ fn extract_path_token_at_col(text: &str, col: usize) -> Option<String> {
     while end > start
         && chars
             .get(end - 1)
-            .is_some_and(|&c| matches!(c, '.' | ',' | ';' | ':' | '!' | '?'))
+            .is_some_and(|&c| matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '\\'))
     {
         end -= 1;
     }
@@ -835,18 +1168,102 @@ fn extract_path_token_at_col(text: &str, col: usize) -> Option<String> {
         return None;
     }
     let token: String = chars.get(start..end).unwrap_or(&[]).iter().collect();
-    (token.contains('/') || token.contains('.')).then_some(token)
+    (token.contains('/') || token.contains('.')).then_some((token, end))
+}
+
+/// Parse trailing ` (lines 1-20)` or ` (line 42)` after a path token into `#L1-L20` / `#L42`.
+fn parse_trailing_paren_lines(after: &str) -> Option<String> {
+    let rest = after.trim_start();
+    let inner = rest.strip_prefix('(')?.split(')').next()?.trim();
+    let num_part = inner
+        .strip_prefix("lines ")
+        .or_else(|| inner.strip_prefix("line "))
+        .or_else(|| inner.strip_prefix("Lines "))
+        .or_else(|| inner.strip_prefix("Line "))?
+        .trim();
+    if let Some((a, b)) = num_part.split_once('-') {
+        let s: usize = a.trim().trim_start_matches('L').parse().ok()?;
+        let e: usize = b.trim().trim_start_matches('L').parse().ok()?;
+        if s > 0 && e > 0 {
+            return Some(format!("#L{}-L{}", s.min(e), s.max(e)));
+        }
+    } else {
+        let n: usize = num_part.trim_start_matches('L').parse().ok()?;
+        if n > 0 {
+            return Some(format!("#L{n}"));
+        }
+    }
+    None
+}
+
+/// Extract backtick-delimited span at `col` if any (supports paths with spaces in raw text).
+fn extract_backtick_span_at_col(text: &str, col: usize) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut dcol = 0usize;
+    let hit = chars.iter().enumerate().find_map(|(idx, &ch)| {
+        let w = ch.width().unwrap_or(0);
+        let matches = col >= dcol && col < dcol + w.max(1);
+        dcol += w;
+        matches.then_some(idx)
+    })?;
+    if chars.get(hit) == Some(&'`') {
+        return None;
+    }
+    let open = chars.get(..hit)?.iter().rposition(|&c| c == '`')?;
+    let close_rel = chars.get(hit + 1..)?.iter().position(|&c| c == '`')?;
+    let close = hit + 1 + close_rel;
+    let inner: String = chars.get(open + 1..close).unwrap_or(&[]).iter().collect();
+    let trimmed = inner.trim();
+    (!trimmed.is_empty() && (trimmed.contains('/') || trimmed.contains('.')))
+        .then(|| trimmed.to_string())
+}
+
+/// Extract candidate path tokens at `col` in priority order (including `(lines A-B)` and backticks).
+pub(crate) fn extract_path_candidates_at_col(text: &str, col: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some((tok, end_char_idx)) = extract_path_token_with_end(text, col) {
+        let after: String = text.chars().skip(end_char_idx).collect();
+        if let Some(frag) = parse_trailing_paren_lines(&after) {
+            out.push(format!("{tok}{frag}"));
+        }
+        out.push(tok);
+    }
+    if let Some(bt) = extract_backtick_span_at_col(text, col) {
+        if !out.contains(&bt) {
+            out.push(bt);
+        }
+    }
+    out
+}
+
+fn is_path_like_candidate(cand: &str) -> bool {
+    let base = cand.split('#').next().unwrap_or(cand);
+    let base = match crate::preview::parse_file_target(base) {
+        Some((p, _)) => p,
+        None => base.to_string(),
+    };
+    if base.contains('/') && base != "/" {
+        return true;
+    }
+    std::path::Path::new(&base)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            !ext.is_empty() && ext.len() <= 10 && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        })
 }
 
 /// Find a plain-text or inline-code local file path covering `col` (display column),
 /// returning it only if it resolves to an existing regular file under `base_cwd`.
+#[cfg(test)]
 fn file_path_at_display_col(
     text: &str,
     col: usize,
     base_cwd: Option<&std::path::Path>,
 ) -> Option<String> {
-    let token = extract_path_token_at_col(text, col)?;
-    crate::preview::is_existing_local_file(&token, base_cwd).then_some(token)
+    extract_path_candidates_at_col(text, col)
+        .into_iter()
+        .find(|cand| crate::preview::is_existing_local_file(cand, base_cwd))
 }
 
 fn open_external(url: &str) -> std::io::Result<()> {
@@ -944,5 +1361,183 @@ mod tests {
             file_path_at_display_col(noise, 20, Some(dir.as_path())),
             None
         );
+    }
+
+    #[test]
+    fn wrapped_plain_urls_paths_code_blocks_and_table_cells_resolve_on_any_row() {
+        let dir = ertangle_test_support::temp_dir("ertangle-wrap-links");
+        let sub = dir.join("crates/pkg/src");
+        std::fs::create_dir_all(&sub).unwrap();
+        let target = sub.join("very_long_module_name.rs");
+        std::fs::write(&target, "pub fn ok() {}\n").unwrap();
+
+        let mut app = crate::app::App::new();
+        app.active_project = dir.clone();
+
+        // 1. Wrapped plain URL across rows
+        let url_src = ["See https://example.com/very/long/url/path/here"];
+        let (lines, links, meta) = crate::markdown::Renderer::with_theme(&app.theme)
+            .render_and_wrap_with_meta(&url_src, 24, 0);
+        assert!(lines.len() >= 2);
+        app.md_cache = Some(crate::app::MdCache {
+            session: "ses_test".into(),
+            stamp: Default::default(),
+            raw: false,
+            width: 24,
+            filter: Default::default(),
+            lines,
+            links,
+            row_meta: meta,
+            prefix_raw_len: 0,
+            prefix_lines_count: 0,
+            prefix_links_count: 0,
+            prefix_front_hash: 0,
+            prefix_front_len: 0,
+            prefix_last_hash: 0,
+            prefix_last_len: 0,
+        });
+        // Click on row 1 (continuation of URL)
+        assert!(open_url_at(&mut app, 1, 2, false));
+        assert!(app
+            .status
+            .contains("https://example.com/very/long/url/path/here"));
+
+        // 2. Wrapped code-block path with `  ▌ ` prefix and padding
+        let code_src = ["```", "crates/pkg/src/very_long_module_name.rs", "```"];
+        let (c_lines, c_links, c_meta) = crate::markdown::Renderer::with_theme(&app.theme)
+            .render_and_wrap_with_meta(&code_src, 26, 0);
+        assert!(c_lines.len() >= 2);
+        app.md_cache.as_mut().unwrap().lines = c_lines;
+        app.md_cache.as_mut().unwrap().links = c_links;
+        app.md_cache.as_mut().unwrap().row_meta = c_meta;
+        app.file_preview = None;
+        // Clicking gutter `  ▌ ` (col 1) does not open; clicking content on row 1 (col 6) opens!
+        assert!(!open_url_at(&mut app, 1, 1, false));
+        assert!(open_url_at(&mut app, 1, 6, false));
+        assert_eq!(app.file_preview.as_ref().unwrap().path, target);
+
+        // 3. Wrapped table cell
+        let tbl_src = [
+            "| File | Note |",
+            "| --- | --- |",
+            "| crates/pkg/src/very_long_module_name.rs | ok |",
+        ];
+        let (t_lines, t_links, t_meta) = crate::markdown::Renderer::with_theme(&app.theme)
+            .render_and_wrap_with_meta(&tbl_src, 32, 0);
+        assert!(t_lines.len() >= 4);
+        app.md_cache.as_mut().unwrap().lines = t_lines;
+        app.md_cache.as_mut().unwrap().links = t_links;
+        app.md_cache.as_mut().unwrap().row_meta = t_meta;
+        app.file_preview = None;
+        // Row 3 is the 2nd wrapped row of the first body row (after header, sep, body row 0).
+        assert!(open_url_at(&mut app, 3, 3, false));
+        assert_eq!(app.file_preview.as_ref().unwrap().path, target);
+    }
+
+    #[test]
+    fn token_extraction_handles_claude_tools_json_cjk_and_spaces_in_inline_code() {
+        let line1 = "▸ Read src/a.rs";
+        assert_eq!(
+            extract_path_token_at_col(line1, 10).as_deref(),
+            Some("src/a.rs")
+        );
+
+        let line2 = "▸ File crates/x/src/a.rs: {\"k\":1}";
+        assert_eq!(
+            extract_path_token_at_col(line2, 12).as_deref(),
+            Some("crates/x/src/a.rs")
+        );
+
+        let line3 = "Update(src/a.rs) and \"src/b.rs:42-60\" and 「src/c.rs」";
+        assert_eq!(
+            extract_path_token_at_col(line3, 8).as_deref(),
+            Some("src/a.rs")
+        );
+        assert_eq!(
+            extract_path_token_at_col(line3, 25).as_deref(),
+            Some("src/b.rs:42-60")
+        );
+        assert_eq!(
+            extract_path_token_at_col(line3, 47).as_deref(),
+            Some("src/c.rs")
+        );
+
+        let line4 = "see src/a.rs (lines 1-20) for details";
+        let cands = extract_path_candidates_at_col(line4, 6);
+        assert_eq!(cands.first().map(String::as_str), Some("src/a.rs#L1-L20"));
+
+        let line5 = "open `my dir/my file.rs` now";
+        let cands5 = extract_path_candidates_at_col(line5, 10);
+        assert!(cands5.contains(&"my dir/my file.rs".to_string()));
+    }
+
+    #[test]
+    fn ctrl_click_opens_on_down_without_selection_and_reports_unresolved() {
+        let dir = ertangle_test_support::temp_dir("ertangle-ctrl-click");
+        let file = dir.join("src/main.rs");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "fn main() {}\n").unwrap();
+
+        let mut app = crate::app::App::new();
+        app.active_project = dir;
+        app.view = crate::app::CenterView::Transcript;
+        app.transcript_area = ratatui::layout::Rect::new(0, 0, 80, 20);
+        app.transcript_total = 1;
+        app.transcript_inner_w = 78;
+        let lines = vec![Line::raw("open src/main.rs or missing/nope.rs")];
+        let meta = vec![crate::markdown::WrapRowMeta::default()];
+        app.md_cache = Some(crate::app::MdCache {
+            session: "ses_test".into(),
+            stamp: Default::default(),
+            raw: false,
+            width: 80,
+            filter: Default::default(),
+            lines,
+            links: Vec::new(),
+            row_meta: meta,
+            prefix_raw_len: 0,
+            prefix_lines_count: 0,
+            prefix_links_count: 0,
+            prefix_front_hash: 0,
+            prefix_front_len: 0,
+            prefix_last_hash: 0,
+            prefix_last_len: 0,
+        });
+
+        let mut writer = crate::HostRouter::new();
+        // Ctrl + Left Down on `src/main.rs` (col 6, row 1 because row 0 is border)
+        let ctrl_left = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 7,
+            row: 1,
+            modifiers: crossterm::event::KeyModifiers::CONTROL,
+        };
+        handle_mouse(&mut app, &mut writer, ctrl_left).unwrap();
+        assert!(app.selection.is_none());
+        assert_eq!(app.file_preview.as_ref().unwrap().path, file);
+
+        // Close preview and test Super + Left Down on `missing/nope.rs` (col 24, row 1)
+        app.file_preview = None;
+        let super_left = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 25,
+            row: 1,
+            modifiers: crossterm::event::KeyModifiers::SUPER,
+        };
+        handle_mouse(&mut app, &mut writer, super_left).unwrap();
+        assert!(app.selection.is_none());
+        assert!(app.file_preview.is_none());
+        assert!(app.status.contains("missing/nope.rs"));
+
+        // Ctrl + Right Down (macOS) also triggers
+        app.file_preview = None;
+        let ctrl_right = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Right),
+            column: 7,
+            row: 1,
+            modifiers: crossterm::event::KeyModifiers::CONTROL,
+        };
+        handle_mouse(&mut app, &mut writer, ctrl_right).unwrap();
+        assert_eq!(app.file_preview.as_ref().unwrap().path, file);
     }
 }

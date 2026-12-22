@@ -294,6 +294,7 @@ pub(crate) struct MdCache {
     pub(crate) filter: TranscriptFilter,
     pub(crate) lines: Vec<Line<'static>>,
     pub(crate) links: Vec<crate::markdown::LinkTarget>,
+    pub(crate) row_meta: Vec<crate::markdown::WrapRowMeta>,
     /// Number of raw transcript lines covered by the stable prefix.
     pub(crate) prefix_raw_len: usize,
     /// Number of rendered lines produced by the stable prefix.

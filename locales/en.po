@@ -6008,7 +6008,7 @@ msgstr "Pasted image from clipboard"
 msgid "ertangle 命令 (Tab 自動完成)：spawn rm clean kill merge diff gc task …"
 msgstr "ertangle command (Tab to complete): spawn rm clean kill merge diff gc task …"
 
-#: crates/ertangle-tui/src/input.rs
+#: crates/ertangle-tui/src/input.rs crates/ertangle-tui/src/mouse.rs
 msgid "找不到檔案：{path}"
 msgstr "File not found: {path}"
 
@@ -6569,6 +6569,10 @@ msgstr "Selection contains no text"
 msgid "已複製選取 {n} 行 ({backend})"
 msgstr "Copied {n} selected lines ({backend})"
 
+#: crates/ertangle-tui/src/mouse.rs crates/ertangle-tui/src/preview.rs
+msgid "找到多個符合的檔案：{path}"
+msgstr "Multiple matching files found: {path}"
+
 #: crates/ertangle-tui/src/mouse.rs
 msgid "已開啟檔案預覽 (Esc/q 關閉)"
 msgstr "Opened file preview (Esc/q to close)"
@@ -6679,6 +6683,22 @@ msgid "讀取檔案失敗 {path}：{err}"
 msgstr "Failed to read file {path}: {err}"
 
 #: crates/ertangle-tui/src/preview.rs
+msgid "圖片檔案過大 ({size}，上限 {limit})"
+msgstr "Image file too large ({size}, limit {limit})"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "讀取圖片失敗：{err}"
+msgstr "Failed to read image: {err}"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "圖片檔案過大 (超過 {limit} 上限)"
+msgstr "Image file too large (exceeds {limit} limit)"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "無法解碼圖片：{err}"
+msgstr "Failed to decode image: {err}"
+
+#: crates/ertangle-tui/src/preview.rs
 msgid " [已截斷]"
 msgstr " [truncated]"
 
@@ -6701,6 +6721,10 @@ msgstr "Press y to copy path, or o to open externally"
 #: crates/ertangle-tui/src/preview.rs
 msgid "(空白檔案)"
 msgstr "(empty file)"
+
+#: crates/ertangle-tui/src/preview.rs
+msgid "y 複製路徑 · o 外部開啟 · Esc/q 關閉"
+msgstr "y copy path · o open externally · Esc/q close"
 
 #: crates/ertangle-tui/src/preview.rs
 msgid "j/k 捲動 · PgUp/PgDn 翻頁 · g/G 頂/底 · r 切換渲染/原始 · y 複製路徑 · o 外部開啟 · Esc/q 關閉"
