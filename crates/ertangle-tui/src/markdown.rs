@@ -13,6 +13,7 @@
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use std::sync::Arc;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::theme::Theme;
@@ -27,7 +28,7 @@ pub struct LinkTarget {
 }
 
 /// Per-visual-row metadata used to reconstruct logical lines across soft wraps.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WrapRowMeta {
     /// True when this visual row is a soft-wrap continuation of the previous row.
     pub soft_wrap: bool,
@@ -35,8 +36,22 @@ pub struct WrapRowMeta {
     pub content_col_start: usize,
     /// Optional exclusive display-column end (excluding right padding in code blocks).
     pub content_col_end: Option<usize>,
-    /// True when this visual row is a Markdown table data/header row (`│ ... │`).
-    pub is_table_row: bool,
+    /// Cells of a Markdown table row. Empty for every other row.
+    pub cells: Vec<TableCell>,
+}
+
+/// The part of one table cell that is shown on a visual row, with the whole cell text so a link
+/// split across the rows of a wrapped cell can be read back exactly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableCell {
+    /// Display column where this row's chunk starts.
+    pub col: usize,
+    /// Display width of this row's chunk.
+    pub width: usize,
+    /// Display width of the cell text shown on earlier rows.
+    pub offset: usize,
+    /// Rendered text of the whole cell.
+    pub text: Arc<str>,
 }
 
 pub type RawLink = (usize, usize, String);
@@ -187,7 +202,7 @@ impl Renderer {
                                 soft_wrap: idx > 0,
                                 content_col_start: 4,
                                 content_col_end: Some(4 + content_w),
-                                is_table_row: false,
+                                cells: Vec::new(),
                             },
                         ));
                     }
@@ -279,6 +294,9 @@ fn command_output_lines(block: &[&str], width: usize, theme: &Theme) -> Vec<Line
                 .collect();
             meta.content_col_start = meta.content_col_start.saturating_add(indent);
             meta.content_col_end = meta.content_col_end.map(|e| e.saturating_add(indent));
+            for cell in &mut meta.cells {
+                cell.col = cell.col.saturating_add(indent);
+            }
             (line, links, meta)
         })
         .collect()
@@ -803,49 +821,33 @@ fn render_table<S: AsRef<str>>(
 
     // Wrap inside cells when content overflows (no truncation); add a separator between data rows when any row wraps.
     let head_lines = table_row(&header, &widths, &aligns, true, theme);
-    let body_lines: Vec<Vec<LineWithLinks>> = body
+    let body_lines: Vec<Vec<TableLine>> = body
         .iter()
         .map(|row| table_row(row, &widths, &aligns, false, theme))
         .collect();
     let multiline = body_lines.iter().any(|r| r.len() > 1);
-    let mut out: Vec<LineWithLinksAndMeta> = head_lines
-        .into_iter()
-        .map(|l| {
-            let (cl, links) = clip_with_links(l, width, theme);
-            (
-                cl,
-                links,
-                WrapRowMeta {
-                    is_table_row: true,
-                    ..WrapRowMeta::default()
-                },
-            )
-        })
-        .collect();
-    out.push((
-        clip(table_sep(&widths, theme), width, theme),
-        Vec::new(),
-        WrapRowMeta::default(),
-    ));
-    for (i, row) in body_lines.into_iter().enumerate() {
+    let row = |(line, links, cells): TableLine| {
+        let (line, links) = clip_with_links((line, links), width, theme);
+        let meta = WrapRowMeta {
+            cells,
+            ..WrapRowMeta::default()
+        };
+        (line, links, meta)
+    };
+    let separator = || {
+        (
+            clip(table_sep(&widths, theme), width, theme),
+            Vec::new(),
+            WrapRowMeta::default(),
+        )
+    };
+    let mut out: Vec<LineWithLinksAndMeta> = head_lines.into_iter().map(row).collect();
+    out.push(separator());
+    for (i, lines) in body_lines.into_iter().enumerate() {
         if multiline && i > 0 {
-            out.push((
-                clip(table_sep(&widths, theme), width, theme),
-                Vec::new(),
-                WrapRowMeta::default(),
-            ));
+            out.push(separator());
         }
-        out.extend(row.into_iter().map(|l| {
-            let (cl, links) = clip_with_links(l, width, theme);
-            (
-                cl,
-                links,
-                WrapRowMeta {
-                    is_table_row: true,
-                    ..WrapRowMeta::default()
-                },
-            )
-        }));
+        out.extend(lines.into_iter().map(row));
     }
     out
 }
@@ -879,6 +881,8 @@ fn clip_with_links((line, links): LineWithLinks, width: usize, theme: &Theme) ->
     (clipped, kept)
 }
 
+type TableLine = (Line<'static>, Vec<RawLink>, Vec<TableCell>);
+
 /// One table row: wrap each cell to column width; returns as many lines as the tallest cell.
 fn table_row(
     cells: &[String],
@@ -886,7 +890,7 @@ fn table_row(
     aligns: &[Align],
     header: bool,
     theme: &Theme,
-) -> Vec<LineWithLinks> {
+) -> Vec<TableLine> {
     let style = if header {
         Style::default()
             .fg(theme.accent)
@@ -895,12 +899,15 @@ fn table_row(
         Style::default()
     };
     let rule = Style::default().fg(theme.rule);
+    let mut texts: Vec<Arc<str>> = Vec::with_capacity(widths.len());
     let wrapped: Vec<(Vec<Line<'static>>, Vec<LinkTarget>)> = widths
         .iter()
         .enumerate()
         .map(|(c, w)| {
             let cell = cells.get(c).map(String::as_str).unwrap_or("");
             let (cell_spans, cell_links) = inline_with_links(cell, style, theme);
+            let text: String = cell_spans.iter().map(|s| s.content.as_ref()).collect();
+            texts.push(text.into());
             wrap_line_with_links(Line::from(cell_spans), &cell_links, 0, *w)
         })
         .collect();
@@ -910,8 +917,10 @@ fn table_row(
         .max()
         .unwrap_or(1)
         .max(1);
+    let mut offsets = vec![0usize; widths.len()];
     (0..height)
         .map(|r| {
+            let mut row_cells = Vec::new();
             let mut spans = Vec::new();
             let mut row_links: Vec<RawLink> = Vec::new();
             let mut col_x = 0usize;
@@ -945,6 +954,17 @@ fn table_row(
                         }
                     }
                 }
+                if let (Some(text), Some(offset)) = (texts.get(c), offsets.get_mut(c)) {
+                    if cw > 0 {
+                        row_cells.push(TableCell {
+                            col: col_x,
+                            width: cw,
+                            offset: *offset,
+                            text: Arc::clone(text),
+                        });
+                        *offset = offset.saturating_add(cw);
+                    }
+                }
                 spans.extend(cell_spans);
                 col_x = col_x.saturating_add(cw);
                 if right > 0 {
@@ -955,7 +975,7 @@ fn table_row(
                 col_x = col_x.saturating_add(1);
             }
             spans.push(Span::styled("│", rule));
-            (Line::from(spans), row_links)
+            (Line::from(spans), row_links, row_cells)
         })
         .collect()
 }
@@ -1495,18 +1515,14 @@ pub fn wrap_lines_with_meta_and_links(
     let mut out_meta = Vec::new();
     for (line, links, initial_meta) in lines_with_meta {
         let (wl, wt) = wrap_line_with_links(line, &links, base_line_idx + out_lines.len(), width);
-        for idx in 0..wl.len() {
-            if idx == 0 {
-                out_meta.push(initial_meta);
-            } else {
-                out_meta.push(WrapRowMeta {
-                    soft_wrap: true,
-                    content_col_start: initial_meta.content_col_start,
-                    content_col_end: None,
-                    is_table_row: initial_meta.is_table_row,
-                });
-            }
-        }
+        // The wrapper adds no indent, so continuation rows are content from column 0.
+        let continuation = WrapRowMeta {
+            soft_wrap: true,
+            ..WrapRowMeta::default()
+        };
+        let extra = wl.len().saturating_sub(1);
+        out_meta.push(initial_meta);
+        out_meta.extend(std::iter::repeat_n(continuation, extra));
         out_lines.extend(wl);
         out_targets.extend(wt);
     }

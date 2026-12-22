@@ -622,50 +622,56 @@ fn session_paths(app: &App) -> (std::path::PathBuf, Option<std::path::PathBuf>) 
 }
 
 fn open_url_at(app: &mut App, line: usize, col: usize, report_unresolved: bool) -> bool {
-    let (url_hit, lines, row_meta) = {
-        let Some(cache) = &app.md_cache else {
-            return false;
-        };
-        let url_hit = cache
-            .links
-            .iter()
-            .find(|l| l.line == line && col >= l.col_start && col < l.col_end)
-            .map(|l| l.url.clone());
-        if let Some(url) = url_hit {
-            (Some(url), Vec::new(), Vec::new())
-        } else {
-            (None, cache.lines.clone(), cache.row_meta.clone())
+    // Taken out rather than cloned: the cache holds the whole transcript.
+    let Some(cache) = app.md_cache.take() else {
+        return false;
+    };
+    let url = cache
+        .links
+        .iter()
+        .find(|l| l.line == line && col >= l.col_start && col < l.col_end)
+        .map(|l| l.url.clone());
+    let handled = match url {
+        Some(url) => activate_link(app, &url),
+        None => {
+            let inline_code_bg = (!app.raw_md).then_some(app.theme.surface);
+            let click = PlainClick {
+                line,
+                col,
+                preview_dir: None,
+                inline_code_bg,
+                report_unresolved,
+            };
+            open_plain_link_in_lines(app, &cache.lines, &cache.row_meta, click)
         }
     };
-
-    if let Some(url) = url_hit {
-        return activate_link(app, &url);
-    }
-
-    let inline_code_bg = (!app.raw_md).then_some(app.theme.surface);
-    open_plain_link_in_lines(
-        app,
-        &lines,
-        &row_meta,
-        line,
-        col,
-        None,
-        inline_code_bg,
-        report_unresolved,
-    )
+    app.md_cache = Some(cache);
+    handled
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Where and how a click landed on rendered lines.
+#[derive(Clone, Copy)]
+pub(crate) struct PlainClick<'a> {
+    pub(crate) line: usize,
+    pub(crate) col: usize,
+    pub(crate) preview_dir: Option<&'a std::path::Path>,
+    pub(crate) inline_code_bg: Option<ratatui::style::Color>,
+    pub(crate) report_unresolved: bool,
+}
+
 pub(crate) fn open_plain_link_in_lines(
     app: &mut App,
     lines: &[Line<'static>],
     row_meta: &[crate::markdown::WrapRowMeta],
-    line: usize,
-    col: usize,
-    preview_dir: Option<&std::path::Path>,
-    inline_code_bg: Option<ratatui::style::Color>,
-    report_unresolved: bool,
+    click: PlainClick<'_>,
 ) -> bool {
+    let PlainClick {
+        line,
+        col,
+        preview_dir,
+        inline_code_bg,
+        report_unresolved,
+    } = click;
     let Some((text, joined_col, inline_code_token)) =
         joined_logical_line_at(lines, row_meta, line, col, inline_code_bg)
     else {
@@ -755,11 +761,18 @@ fn joined_logical_line_at(
     col: usize,
     inline_code_bg: Option<ratatui::style::Color>,
 ) -> Option<(String, usize, Option<String>)> {
-    let clicked_line = lines.get(line)?;
-    let meta = row_meta.get(line).copied().unwrap_or_default();
+    let default_meta = crate::markdown::WrapRowMeta::default();
+    let meta = row_meta.get(line).unwrap_or(&default_meta);
 
-    if meta.is_table_row {
-        return joined_table_cell_at(lines, row_meta, line, col);
+    if !meta.cells.is_empty() {
+        let cell = meta
+            .cells
+            .iter()
+            .find(|c| col >= c.col && col < c.col.saturating_add(c.width))?;
+        let joined_col = cell.offset.saturating_add(col - cell.col);
+        let inline_code = inline_code_bg
+            .and_then(|bg| extract_contiguous_inline_code(lines, line, line + 1, line, col, bg));
+        return Some((cell.text.to_string(), joined_col, inline_code));
     }
 
     let mut start_row = line;
@@ -776,7 +789,7 @@ fn joined_logical_line_at(
     let mut joined_col = None;
 
     for r in start_row..end_row {
-        let rm = row_meta.get(r).copied().unwrap_or_default();
+        let rm = row_meta.get(r).unwrap_or(&default_meta);
         let row_str = line_plain_text(lines.get(r)?);
         let row_w = row_str.width();
         let c_start = rm.content_col_start.min(row_w);
@@ -798,7 +811,6 @@ fn joined_logical_line_at(
         }
         extract_contiguous_inline_code(lines, start_row, end_row, line, col, bg)
     });
-    let _ = clicked_line;
     Some((joined, joined_col?, inline_code))
 }
 
@@ -843,75 +855,6 @@ fn extract_contiguous_inline_code(
         .collect();
     let trimmed = text.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
-}
-
-fn table_cell_ranges(row_text: &str) -> Vec<(usize, usize, String)> {
-    let mut cells = Vec::new();
-    let mut dcol = 0usize;
-    let mut cur_start: Option<usize> = None;
-    let mut cur_text = String::new();
-    for ch in row_text.chars() {
-        let w = ch.width().unwrap_or(0);
-        if ch == '│' {
-            if let Some(start) = cur_start.take() {
-                cells.push((start, dcol, std::mem::take(&mut cur_text)));
-            }
-            cur_start = Some(dcol + w);
-        } else if cur_start.is_some() {
-            cur_text.push(ch);
-        }
-        dcol += w;
-    }
-    cells
-}
-
-fn joined_table_cell_at(
-    lines: &[Line<'static>],
-    row_meta: &[crate::markdown::WrapRowMeta],
-    line: usize,
-    col: usize,
-) -> Option<(String, usize, Option<String>)> {
-    let row_text = line_plain_text(lines.get(line)?);
-    let cells = table_cell_ranges(&row_text);
-    let cell_idx = cells
-        .iter()
-        .position(|(start, end, _)| col >= *start && col < *end)?;
-
-    let mut start_row = line;
-    while start_row > 0 && row_meta.get(start_row - 1).is_some_and(|m| m.is_table_row) {
-        start_row -= 1;
-    }
-    let mut end_row = line + 1;
-    while end_row < lines.len() && row_meta.get(end_row).is_some_and(|m| m.is_table_row) {
-        end_row += 1;
-    }
-
-    let mut joined = String::new();
-    let mut joined_w = 0usize;
-    let mut joined_col = None;
-
-    for r in start_row..end_row {
-        let r_text = line_plain_text(lines.get(r)?);
-        let r_cells = table_cell_ranges(&r_text);
-        let Some((c_start, _, raw_cell)) = r_cells.get(cell_idx) else {
-            continue;
-        };
-        let trimmed_start = raw_cell.trim_start();
-        let lead_w = raw_cell.width().saturating_sub(trimmed_start.width());
-        let trimmed = trimmed_start.trim_end();
-        let trim_w = trimmed.width();
-        if r == line {
-            let rel = col.saturating_sub(*c_start).saturating_sub(lead_w);
-            if rel >= trim_w {
-                return None;
-            }
-            joined_col = Some(joined_w + rel);
-        }
-        joined_w += trim_w;
-        joined.push_str(trimmed);
-    }
-
-    Some((joined, joined_col?, None))
 }
 
 fn activate_link(app: &mut App, url: &str) -> bool {
@@ -1029,7 +972,13 @@ fn url_at_display_col(text: &str, col: usize) -> Option<String> {
         let mut end = start;
         while end < chars.len() {
             let Some(&ch) = chars.get(end) else { break };
-            if ch.is_whitespace() || matches!(ch, '"' | '\'' | '<' | '>' | '`') {
+            if ch.is_whitespace()
+                || matches!(ch, '"' | '\'' | '<' | '>' | '`')
+                || matches!(
+                    ch,
+                    '，' | '。' | '、' | '；' | '：' | '！' | '？' | '「' | '」' | '（' | '）'
+                )
+            {
                 break;
             }
             end += 1;
@@ -1128,6 +1077,17 @@ fn is_path_delimiter(c: char) -> bool {
                 | '、'
                 | '；'
                 | '：'
+                | '！'
+                | '？'
+                | '“'
+                | '”'
+                | '‘'
+                | '’'
+                | '《'
+                | '》'
+                | '【'
+                | '】'
+                | '│'
         )
 }
 
@@ -1539,5 +1499,50 @@ mod tests {
         };
         handle_mouse(&mut app, &mut writer, ctrl_right).unwrap();
         assert_eq!(app.file_preview.as_ref().unwrap().path, file);
+    }
+
+    #[test]
+    fn logical_line_joins_table_cells_and_command_output_exactly() {
+        let table = [
+            "| A | B |",
+            "| - | - |",
+            "| see src/alpha.rs and then more words to wrap | x |",
+            "| src/beta.rs | y |",
+        ];
+        let (lines, _, meta) =
+            crate::markdown::Renderer::new().render_and_wrap_with_meta(&table, 24, 0);
+        let joined: Vec<String> = (0..lines.len())
+            .filter_map(|row| joined_logical_line_at(&lines, &meta, row, 2, None))
+            .map(|(text, _, _)| text)
+            .filter(|text| !text.starts_with('├'))
+            .collect();
+        // Every row of the wrapped cell reads back the source text, spaces included, and rows of
+        // different table rows are never glued together.
+        assert!(joined.len() >= 3, "{joined:?}");
+        assert!(joined.iter().all(|t| t == "A"
+            || t == "see src/alpha.rs and then more words to wrap"
+            || t == "src/beta.rs"));
+
+        let output = [format!(
+            "{}see the file at src/very/long/module_name.rs",
+            ertangle_core::COMMAND_OUTPUT_MARK
+        )];
+        let (lines, _, meta) =
+            crate::markdown::Renderer::new().render_and_wrap_with_meta(&output, 20, 0);
+        assert!(lines.len() >= 2);
+        let (text, _, _) = joined_logical_line_at(&lines, &meta, 1, 0, None).unwrap();
+        assert_eq!(text, "see the file at src/very/long/module_name.rs");
+    }
+
+    #[test]
+    fn url_and_path_tokens_stop_at_full_width_punctuation() {
+        assert_eq!(
+            url_at_display_col("見 https://example.com/a。然後", 5).as_deref(),
+            Some("https://example.com/a")
+        );
+        assert_eq!(
+            extract_path_token_at_col("《src/a.rs》！", 4).as_deref(),
+            Some("src/a.rs")
+        );
     }
 }

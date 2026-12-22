@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::clipboard::write_clipboard;
 use crate::markdown::{LinkTarget, WrapRowMeta};
-use crate::mouse::{open_link_or_copy, PathResolutionContext};
+use crate::mouse::{open_link_or_copy, PathResolutionContext, PlainClick};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -12,11 +12,15 @@ use ratatui::widgets::{
     Block, BorderType, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
 };
 use ratatui::Frame as TuiFrame;
-use ratatui_image::picker::{Picker, ProtocolType};
-use ratatui_image::protocol::StatefulProtocol;
+use ratatui_image::picker::ProtocolType;
+use ratatui_image::protocol::halfblocks::Halfblocks;
+use ratatui_image::protocol::iterm2::Iterm2;
+use ratatui_image::protocol::kitty::StatefulKitty;
+use ratatui_image::protocol::{StatefulProtocol, StatefulProtocolType};
 use ratatui_image::{FontSize, Resize, StatefulImage};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tr::tr;
 
@@ -248,7 +252,10 @@ impl FilePreview {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "private constructor taking what `open_with_context` already computed"
+    )]
     fn open_image(
         path: PathBuf,
         display_title: String,
@@ -317,8 +324,7 @@ impl FilePreview {
         };
 
         let dims = (dyn_img.width(), dyn_img.height());
-        let picker = build_image_picker_without_stdio();
-        let stateful = picker.new_resize_protocol(dyn_img);
+        let stateful = new_image_protocol(dyn_img);
 
         Self {
             path,
@@ -417,62 +423,64 @@ pub(crate) fn detect_supported_image_format(sniff: &[u8]) -> Option<image::Image
         image::ImageFormat::Png
         | image::ImageFormat::Jpeg
         | image::ImageFormat::Gif
-        | image::ImageFormat::WebP
-        | image::ImageFormat::Bmp => Some(fmt),
+        | image::ImageFormat::WebP => Some(fmt),
+        // "BM" alone also starts ordinary text, so require the zeroed reserved bytes too.
+        image::ImageFormat::Bmp if sniff.get(6..10) == Some(&[0; 4]) => Some(fmt),
         _ => None,
     }
 }
 
-fn is_tmux_or_screen() -> bool {
-    std::env::var_os("TMUX").is_some_and(|v| !v.is_empty())
-        || std::env::var_os("STY").is_some_and(|v| !v.is_empty())
+fn is_multiplexer() -> bool {
+    ["TMUX", "STY", "ZELLIJ"]
+        .iter()
+        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
         || std::env::var("TERM").is_ok_and(|t| t.starts_with("tmux") || t.starts_with("screen"))
         || std::env::var("TERM_PROGRAM").is_ok_and(|p| p == "tmux")
 }
 
-/// Detect graphics protocol purely from environment variables (never queries stdin).
-pub(crate) fn detect_protocol_from_env() -> ProtocolType {
-    if is_tmux_or_screen() {
+/// Detect the graphics protocol purely from environment variables (never queries stdin).
+fn detect_protocol_from_env() -> ProtocolType {
+    if is_multiplexer() {
         return ProtocolType::Halfblocks;
     }
-    let is_kitty = std::env::var_os("KITTY_WINDOW_ID").is_some_and(|v| !v.is_empty())
-        || std::env::var("TERM").is_ok_and(|t| t == "xterm-kitty")
-        || std::env::var("TERM_PROGRAM").is_ok_and(|p| p.eq_ignore_ascii_case("ghostty"))
-        || std::env::var_os("GHOSTTY_RESOURCES_DIR").is_some_and(|v| !v.is_empty());
-    if is_kitty {
-        return ProtocolType::Kitty;
+    let program = std::env::var("TERM_PROGRAM")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    // `TERM_PROGRAM` first: the other variables can be inherited from an outer terminal.
+    let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+    match program.as_str() {
+        "wezterm" | "iterm.app" => ProtocolType::Iterm2,
+        "ghostty" => ProtocolType::Kitty,
+        _ if set("KITTY_WINDOW_ID")
+            || set("GHOSTTY_RESOURCES_DIR")
+            || std::env::var("TERM").is_ok_and(|t| t == "xterm-kitty") =>
+        {
+            ProtocolType::Kitty
+        }
+        _ if set("WEZTERM_EXECUTABLE") || set("ITERM_SESSION_ID") => ProtocolType::Iterm2,
+        _ => ProtocolType::Halfblocks,
     }
-    let is_iterm2 = std::env::var_os("WEZTERM_EXECUTABLE").is_some_and(|v| !v.is_empty())
-        || std::env::var("TERM_PROGRAM").is_ok_and(|p| {
-            p.eq_ignore_ascii_case("WezTerm") || p.eq_ignore_ascii_case("iTerm.app")
-        })
-        || std::env::var_os("ITERM_SESSION_ID").is_some_and(|v| !v.is_empty());
-    if is_iterm2 {
-        return ProtocolType::Iterm2;
-    }
-    ProtocolType::Halfblocks
 }
 
-/// Build a `ratatui-image` [`Picker`] using env vars + `crossterm::terminal::window_size()`
-/// without ever writing terminal queries to stdout/stdin.
-fn build_image_picker_without_stdio() -> Picker {
-    let font_size = match crossterm::terminal::window_size() {
+/// Build the image protocol state. `ratatui-image`'s `Picker` is avoided on purpose: its
+/// constructors run `tmux set allow-passthrough on` inside tmux, changing the user's settings.
+fn new_image_protocol(image: image::DynamicImage) -> StatefulProtocol {
+    let cell = match crossterm::terminal::window_size() {
         Ok(ws) if ws.width > 0 && ws.height > 0 && ws.columns > 0 && ws.rows > 0 => Some(
             FontSize::new((ws.width / ws.columns).max(1), (ws.height / ws.rows).max(1)),
         ),
         _ => None,
     };
-    let proto = match font_size {
-        Some(_) => detect_protocol_from_env(),
-        None => ProtocolType::Halfblocks,
+    let protocol = match cell.map(|_| detect_protocol_from_env()) {
+        Some(ProtocolType::Kitty) => {
+            static NEXT: AtomicU32 = AtomicU32::new(1);
+            let id = (std::process::id() << 12) ^ NEXT.fetch_add(1, Ordering::Relaxed);
+            StatefulProtocolType::Kitty(StatefulKitty::new(id, false, false, false))
+        }
+        Some(ProtocolType::Iterm2) => StatefulProtocolType::ITerm2(Iterm2::default()),
+        _ => StatefulProtocolType::Halfblocks(Halfblocks::default()),
     };
-    #[expect(
-        deprecated,
-        reason = "Picker::from_fontsize avoids stdio terminal queries that leak into input"
-    )]
-    let mut picker = Picker::from_fontsize(font_size.unwrap_or(FontSize::new(10, 20)));
-    picker.set_protocol_type(proto);
-    picker
+    StatefulProtocol::new(image, cell.unwrap_or(FontSize::new(10, 20)), None, protocol)
 }
 
 /// Detect binary content from the leading byte slice.
@@ -606,7 +614,7 @@ fn git_ls_files_suffix_match(dir: &Path, norm_rel: &str) -> PathLookup {
     let output = match std::process::Command::new("git")
         .arg("-C")
         .arg(dir)
-        .args(["ls-files", "-z"])
+        .args(["-c", "core.fsmonitor=false", "ls-files", "-z"])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()
@@ -623,7 +631,8 @@ fn git_ls_files_suffix_match(dir: &Path, norm_rel: &str) -> PathLookup {
         let Ok(rel) = std::str::from_utf8(raw) else {
             continue;
         };
-        if rel == norm_rel || rel.ends_with(&slash_suffix) {
+        // Unmerged files are listed once per stage.
+        if (rel == norm_rel || rel.ends_with(&slash_suffix)) && !matches.iter().any(|m| m == rel) {
             let cand = dir.join(rel);
             if std::fs::metadata(&cand).is_ok_and(|m| m.is_file()) {
                 matches.push(rel.to_string());
@@ -1209,17 +1218,14 @@ pub(crate) fn handle_preview_mouse(app: &mut App, me: MouseEvent) -> bool {
                     return true;
                 }
                 let (lines_clone, meta_clone) = (rendered_lines.clone(), rendered_meta.clone());
-                let theme_surface = app.theme.surface;
-                crate::mouse::open_plain_link_in_lines(
-                    app,
-                    &lines_clone,
-                    &meta_clone,
-                    line_idx,
-                    md_col,
-                    preview_dir.as_deref(),
-                    Some(theme_surface),
-                    is_ctrl,
-                );
+                let click = PlainClick {
+                    line: line_idx,
+                    col: md_col,
+                    preview_dir: preview_dir.as_deref(),
+                    inline_code_bg: Some(app.theme.surface),
+                    report_unresolved: is_ctrl,
+                };
+                crate::mouse::open_plain_link_in_lines(app, &lines_clone, &meta_clone, click);
             } else {
                 let gutter_w = preview.lines.len().to_string().len().max(3);
                 let prefix_cols = gutter_w + 4;
@@ -1227,21 +1233,21 @@ pub(crate) fn handle_preview_mouse(app: &mut App, me: MouseEvent) -> bool {
                     return true;
                 }
                 let text_col = rel_col - prefix_cols;
-                let Some(line_text) = preview.lines.get(line_idx).cloned() else {
+                let Some(line_text) = preview.lines.get(line_idx) else {
                     return true;
                 };
-                let raw_lines = vec![Line::raw(line_text)];
-                let raw_meta = vec![WrapRowMeta::default()];
-                crate::mouse::open_plain_link_in_lines(
-                    app,
-                    &raw_lines,
-                    &raw_meta,
-                    0,
-                    text_col,
-                    preview_dir.as_deref(),
-                    None,
-                    is_ctrl,
-                );
+                // The same text as drawn, so tabs do not shift the columns.
+                let raw_lines = vec![Line::raw(
+                    crate::sanitize_display_text(line_text).into_owned(),
+                )];
+                let click = PlainClick {
+                    line: 0,
+                    col: text_col,
+                    preview_dir: preview_dir.as_deref(),
+                    inline_code_bg: None,
+                    report_unresolved: is_ctrl,
+                };
+                crate::mouse::open_plain_link_in_lines(app, &raw_lines, &[], click);
             }
             true
         }
@@ -1643,5 +1649,38 @@ mod tests {
         assert!(!p_big.is_image);
         assert!(p_big.is_binary);
         assert!(p_big.image_error.is_some());
+    }
+
+    #[test]
+    fn text_starting_with_bm_is_not_treated_as_a_bitmap() {
+        assert_eq!(detect_supported_image_format(b"BMW notes\n"), None);
+        assert_eq!(
+            detect_supported_image_format(b"BM\x36\0\0\0\0\0\0\0\x36\0\0\0"),
+            Some(image::ImageFormat::Bmp)
+        );
+    }
+
+    #[test]
+    fn raw_preview_click_columns_follow_expanded_tabs() {
+        let dir = ertangle_test_support::temp_dir("ertangle-preview-tabs");
+        let main = dir.join("list.txt");
+        let other = dir.join("other.rs");
+        std::fs::write(&main, "\tother.rs\n").unwrap();
+        std::fs::write(&other, "fn o() {}\n").unwrap();
+        let mut app = App::new();
+        app.file_preview = Some(FilePreview::open(main.to_str().unwrap(), None).unwrap());
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|f| draw_preview(f, &mut app)).unwrap();
+        let body = app.file_preview.as_ref().unwrap().body_area;
+        // Gutter is 7 columns, the tab expands to 4, so column 17 is the last `s`.
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: body.x + 7 + 4 + 7,
+            row: body.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(handle_preview_mouse(&mut app, click));
+        assert_eq!(app.file_preview.as_ref().unwrap().path, other);
     }
 }
