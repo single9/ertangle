@@ -15416,3 +15416,81 @@ fn the_project_chip_of_the_selected_row_keeps_its_colours() {
         }
     }
 }
+
+/// The `ready` frame as v1.16.0 writes it.
+fn old_ready(version: &str) -> ertangle_protocol::Frame {
+    ertangle_protocol::decode_line(&format!(
+        r#"{{"ev":"ready","pid":7,"version":"{version}","epoch":"e1","cold_hint_min_tokens":150000}}"#
+    ))
+    .unwrap()
+}
+
+fn unknown_request_error() -> ertangle_protocol::Frame {
+    ertangle_protocol::Frame::error("無法解析請求：unknown variant `frob`, expected `hello`")
+}
+
+#[test]
+fn basic_frames_of_the_previous_release_are_understood() {
+    let mut app = test_app();
+    app.apply_host_frame("local", old_ready("1.16.0+abc1234"));
+    assert!(app.status.contains("v1.16.0"), "{}", app.status);
+    app.apply_host_frame(
+        "local",
+        ertangle_protocol::Frame::Snapshot {
+            state: Box::default(),
+        },
+    );
+    let (mut w, mut peer) = pair_writer();
+    crate::commands::execute_command(&mut app, &mut w, "restart").unwrap();
+    let mut buf = [0u8; 64];
+    let n = std::io::Read::read(&mut peer, &mut buf).unwrap();
+    assert!(String::from_utf8_lossy(&buf[..n]).contains(r#""op":"restart""#));
+    assert!(app.restart_issued);
+}
+
+#[test]
+fn an_older_daemons_unknown_request_error_asks_for_a_restart() {
+    let mut app = test_app();
+    app.apply_host_frame("local", old_ready("0.9.0+abc1234"));
+    app.apply_host_frame("local", unknown_request_error());
+    assert!(app.status.contains("0.9.0"), "{}", app.status);
+    assert!(app.status.contains(":restart"), "{}", app.status);
+    assert!(!app.status.contains("unknown variant"), "{}", app.status);
+
+    app.apply_host_frame("box", old_ready("0.9.0"));
+    app.apply_host_frame("box", unknown_request_error());
+    assert!(app.status.contains("box"), "{}", app.status);
+    assert!(!app.status.contains(":restart"), "{}", app.status);
+}
+
+#[test]
+fn an_equal_version_daemon_keeps_its_error() {
+    let mut app = test_app();
+    app.apply_host_frame("local", old_ready(env!("CARGO_PKG_VERSION")));
+    app.apply_host_frame("local", unknown_request_error());
+    assert!(app.status.contains("unknown variant"), "{}", app.status);
+}
+
+#[test]
+fn a_replaced_binary_reloads_only_the_issuing_tui_with_an_empty_input() {
+    let dir = ertangle_test_support::temp_dir("ertangle-tui-reload");
+    let path = dir.join("bin");
+    std::fs::write(&path, "old").unwrap();
+    let stamp = crate::reload::BinaryStamp::of(path.clone()).unwrap();
+    std::fs::write(&path, "newer").unwrap();
+
+    let reconnect = |issued: bool, input: &str| {
+        let mut app = test_app();
+        app.binary = Some(stamp.clone());
+        app.restart_issued = issued;
+        app.input = input.into();
+        app.local_reconnected = true;
+        app.apply_host_frame("local", old_ready("1.16.0"));
+        app
+    };
+    assert!(reconnect(true, "").reload_requested);
+    for app in [reconnect(true, "draft"), reconnect(false, "")] {
+        assert!(!app.reload_requested);
+        assert!(app.status.contains("TUI"), "{}", app.status);
+    }
+}

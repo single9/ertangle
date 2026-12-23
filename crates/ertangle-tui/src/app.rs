@@ -316,6 +316,8 @@ pub(crate) struct HostData {
     pub(crate) state: State,
     pub(crate) status: crate::hosts::HostStatus,
     pub(crate) daemon_epoch: Option<String>,
+    /// Version from the daemon's `ready` frame.
+    pub(crate) daemon_version: Option<String>,
     pub(crate) diff_session: Option<SessionId>,
     pub(crate) diff_raw_lines: Vec<String>,
     pub(crate) diff_files: Vec<DiffFile>,
@@ -341,6 +343,7 @@ impl HostData {
             state: State::default(),
             status: crate::hosts::HostStatus::Disconnected,
             daemon_epoch: None,
+            daemon_version: None,
             diff_session: None,
             diff_raw_lines: Vec::new(),
             diff_files: Vec::new(),
@@ -634,6 +637,14 @@ pub(crate) struct App {
     /// Cached git branches for non-worktree sessions, refreshed off the UI thread.
     pub(crate) branch_cache: BranchCache,
     pub(crate) should_quit: bool,
+    /// The executable at startup; `None` never counts as changed.
+    pub(crate) binary: Option<crate::reload::BinaryStamp>,
+    /// This TUI asked the local daemon to restart.
+    pub(crate) restart_issued: bool,
+    /// The local connection came back; check the binary on its next `ready` frame.
+    pub(crate) local_reconnected: bool,
+    /// Leave the event loop and re-execute the TUI.
+    pub(crate) reload_requested: bool,
 }
 
 impl App {
@@ -862,6 +873,10 @@ impl App {
             pending_spawn: None,
             branch_cache: BranchCache::default(),
             should_quit: false,
+            binary: None,
+            restart_issued: false,
+            local_reconnected: false,
+            reload_requested: false,
         }
     }
 
@@ -1829,6 +1844,45 @@ impl App {
         }
     }
 
+    fn check_binary_after_restart(&mut self) {
+        let issued = std::mem::take(&mut self.restart_issued);
+        let changed = self.binary.as_ref().is_some_and(|b| b.changed());
+        let input_empty = self.input.is_empty()
+            && self.pending_spawn_attachments.is_empty()
+            && self.pending_prompt_draft.is_none();
+        match crate::reload::after_restart(issued, changed, input_empty) {
+            crate::reload::AfterRestart::Nothing => {}
+            crate::reload::AfterRestart::Reload => self.reload_requested = true,
+            crate::reload::AfterRestart::Hint => {
+                self.status = tr!("執行檔已更新，請重新開啟 TUI 以套用新版");
+            }
+        }
+    }
+
+    /// What to show instead of an old daemon's parse error.
+    fn outdated_daemon_hint(&self, host: &str, message: &str) -> Option<String> {
+        let daemon = self.hosts.get(host)?.daemon_version.as_deref()?;
+        let version =
+            ertangle_daemon::outdated_daemon_version(message, env!("CARGO_PKG_VERSION"), daemon)?;
+        // With `ERTANGLE_REMOTE` even the "local" connection is another machine.
+        let remote = if host == "local" {
+            ertangle_daemon::remote_daemon_addr()
+        } else {
+            Some(host.to_string())
+        };
+        Some(match remote {
+            Some(host) => tr!(
+                "{host} 的 daemon 仍是 {version}，請在該主機重啟 daemon 後使用此功能",
+                host = host,
+                version = version
+            ),
+            None => tr!(
+                "daemon 仍是 {version}，請輸入 :restart 重啟後使用此功能",
+                version = version
+            ),
+        })
+    }
+
     pub(crate) fn apply_host_frame(&mut self, host: &str, frame: Frame) {
         let is_active = self.active_host == host;
         match self.hosts.get(host).map(|e| &e.status) {
@@ -1850,10 +1904,14 @@ impl App {
             } => {
                 if let Some(entry) = self.hosts.get_mut(host) {
                     entry.daemon_epoch = Some(epoch.clone());
+                    entry.daemon_version = Some(version.clone());
                 }
                 if is_active {
                     self.status = format!("{host} pid={pid} v{version}");
                     self.daemon_epoch = Some(epoch);
+                }
+                if host == "local" && std::mem::take(&mut self.local_reconnected) {
+                    self.check_binary_after_restart();
                 }
             }
             Frame::Snapshot { state } => {
@@ -2030,6 +2088,10 @@ impl App {
                     .is_some_and(|p| p.host == host || p.is_expired())
                 {
                     self.pending_spawn = None;
+                }
+                if let Some(hint) = self.outdated_daemon_hint(host, &message) {
+                    self.status = hint;
+                    return;
                 }
                 self.status = if self.has_multiple_hosts() {
                     tr!("[{host}] 錯誤：{message}", host = host, message = message)

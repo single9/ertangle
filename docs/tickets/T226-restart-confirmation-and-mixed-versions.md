@@ -1,7 +1,5 @@
 # T226: Confirm a restart that interrupts sessions, and handle a new client on an old daemon
 
-Status: ready-for-agent
-
 Priority: P2 / Scope: CLI, TUI, protocol / Depends on: -
 
 ## Problem

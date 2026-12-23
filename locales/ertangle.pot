@@ -88,7 +88,7 @@ msgstr ""
 msgid "專案路徑不存在：{path}"
 msgstr ""
 
-#: src/cmd/clean.rs src/cmd/cost.rs src/cmd/cost.rs src/cmd/export.rs src/cmd/export.rs src/cmd/export.rs src/cmd/session.rs src/cmd/session.rs src/cmd/session.rs src/cmd/session.rs src/cmd/session.rs src/cmd/task.rs
+#: src/cmd/clean.rs src/cmd/cost.rs src/cmd/cost.rs src/cmd/daemon.rs src/cmd/export.rs src/cmd/export.rs src/cmd/export.rs src/cmd/session.rs src/cmd/session.rs src/cmd/session.rs src/cmd/session.rs src/cmd/session.rs src/cmd/task.rs
 msgid "未取得快照"
 msgstr ""
 
@@ -187,6 +187,18 @@ msgstr ""
 
 #: src/cmd/daemon.rs
 msgid "已要求 daemon 關閉"
+msgstr ""
+
+#: src/cmd/daemon.rs
+msgid "重啟會中斷 {n} 個執行中的 session。非互動模式請加上 --yes 確認"
+msgstr ""
+
+#: src/cmd/daemon.rs
+msgid "重啟會中斷 {n} 個執行中的 session，確定要重啟嗎？[y/N]"
+msgstr ""
+
+#: src/cmd/daemon.rs
+msgid "已取消重啟"
 msgstr ""
 
 #: src/cmd/daemon.rs
@@ -763,6 +775,10 @@ msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "最多顯示幾行 diff (0 代表不限制)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "有執行中的 session 時不詢問，直接重啟"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -1343,6 +1359,14 @@ msgstr ""
 
 #: src/cmd/mod.rs
 msgid "無法連線 daemon (先執行 `ertangle daemon` 或用 `ertangle` 啟動)"
+msgstr ""
+
+#: src/cmd/mod.rs crates/ertangle-tui/src/app.rs
+msgid "{host} 的 daemon 仍是 {version}，請在該主機重啟 daemon 後使用此功能"
+msgstr ""
+
+#: src/cmd/mod.rs
+msgid "daemon 仍是 {version}，請執行 `ertangle restart` 重啟後使用此功能"
 msgstr ""
 
 #: crates/ertangle-adapter/src/acp.rs crates/ertangle-adapter/src/acp.rs
@@ -3636,6 +3660,14 @@ msgstr ""
 
 #: crates/ertangle-tui/src/app.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/mouse.rs
 msgid "主機篩選：全部主機"
+msgstr ""
+
+#: crates/ertangle-tui/src/app.rs
+msgid "執行檔已更新，請重新開啟 TUI 以套用新版"
+msgstr ""
+
+#: crates/ertangle-tui/src/app.rs
+msgid "daemon 仍是 {version}，請輸入 :restart 重啟後使用此功能"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs
@@ -7694,6 +7726,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/lib.rs
 msgid "專案目錄不存在或不是目錄"
+msgstr ""
+
+#: crates/ertangle-tui/src/lib.rs
+msgid "無法重新啟動 TUI：{e}"
 msgstr ""
 
 #: crates/ertangle-tui/src/lib.rs

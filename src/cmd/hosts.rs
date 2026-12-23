@@ -94,7 +94,7 @@ fn pair_request(
     })?;
     loop {
         match client.recv()? {
-            Frame::Error { message } => bail!("{message}"),
+            Frame::Error { message } => bail!(super::daemon_error(message)),
             frame @ Frame::XHostPair { .. } => return Ok(frame),
             _ => continue,
         }

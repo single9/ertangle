@@ -263,6 +263,26 @@ impl Client {
         Ok(self.stream.try_clone()?)
     }
 
+    /// Asks the daemon for its version. Only a `Hello` is answered with the `ready` frame, so
+    /// this greets the daemon and the connection should be dropped afterwards.
+    pub fn daemon_version(&mut self) -> Result<String> {
+        self.stream.set_read_timeout(Some(VERSION_QUERY_TIMEOUT))?;
+        self.send(&Request::Hello {
+            caps: Vec::new(),
+            epoch: None,
+            client: "version".into(),
+            since: None,
+            token: get_client_token(),
+        })?;
+        loop {
+            match self.recv()? {
+                Frame::Ready { version, .. } => return Ok(version),
+                Frame::Error { message, .. } => bail!(message),
+                _ => {}
+            }
+        }
+    }
+
     pub fn recv(&mut self) -> Result<Frame> {
         let mut line = String::new();
         if self.reader.read_line(&mut line)? == 0 {
@@ -270,6 +290,51 @@ impl Client {
         }
         Ok(decode_line(line.trim())?)
     }
+}
+
+/// How long to wait for the daemon to say which version it is.
+const VERSION_QUERY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The part of a daemon's parse error that serde writes, so it is never translated.
+const UNKNOWN_REQUEST_MARKER: &str = "unknown variant";
+
+/// The semver triple of a version string, ignoring the build hash and pre-release tag.
+fn release_triple(version: &str) -> Option<(u64, u64, u64)> {
+    let core = version.split(['+', '-']).next()?;
+    let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
+    Some((parts.next()??, parts.next()??, parts.next()??))
+}
+
+/// The daemon's version (without the build hash) when `error` says it did not recognise a
+/// request and it is older than `client_version`. `None` keeps the original error.
+pub fn outdated_daemon_version(
+    error: &str,
+    client_version: &str,
+    daemon_version: &str,
+) -> Option<String> {
+    if !error.contains(UNKNOWN_REQUEST_MARKER)
+        || release_triple(daemon_version)? >= release_triple(client_version)?
+    {
+        return None;
+    }
+    daemon_version.split('+').next().map(str::to_string)
+}
+
+/// [`outdated_daemon_version`] for the daemon [`Client::connect`] reaches, asked only when the
+/// error is about an unknown request.
+pub fn older_daemon(error: &str) -> Option<String> {
+    if !error.contains(UNKNOWN_REQUEST_MARKER) {
+        return None;
+    }
+    let version = Client::connect()
+        .and_then(|mut c| c.daemon_version())
+        .ok()?;
+    outdated_daemon_version(error, env!("CARGO_PKG_VERSION"), &version)
+}
+
+/// The `ERTANGLE_REMOTE` address when the daemon in use is on another host.
+pub fn remote_daemon_addr() -> Option<String> {
+    ertangle_core::env_var("ERTANGLE_REMOTE").map(|r| r.trim().to_string())
 }
 
 /// Whether the daemon is running.
@@ -350,4 +415,38 @@ pub fn ensure_daemon() -> Result<()> {
             path = format!("{:?}", socket_path())
         )
     )
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::outdated_daemon_version;
+
+    const UNKNOWN: &str = "無法解析請求：unknown variant `frob`, expected one of `hello`";
+
+    #[test]
+    fn an_older_daemon_is_reported_without_its_build_hash() {
+        assert_eq!(
+            outdated_daemon_version(UNKNOWN, "1.17.0", "1.16.0+abc1234").as_deref(),
+            Some("1.16.0")
+        );
+        assert_eq!(
+            outdated_daemon_version(UNKNOWN, "1.10.0", "1.9.3").as_deref(),
+            Some("1.9.3")
+        );
+    }
+
+    #[test]
+    fn equal_newer_or_unreadable_versions_keep_the_error() {
+        for daemon in ["1.17.0+abc", "1.18.0", "garbage", "1.16"] {
+            assert_eq!(outdated_daemon_version(UNKNOWN, "1.17.0", daemon), None);
+        }
+    }
+
+    #[test]
+    fn other_errors_are_kept() {
+        assert_eq!(
+            outdated_daemon_version("session not found", "1.17.0", "1.16.0"),
+            None
+        );
+    }
 }

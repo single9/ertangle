@@ -62,7 +62,10 @@ pub use server::{
 mod paths;
 pub mod power;
 pub(crate) mod procs;
-pub use client::{ensure_daemon, is_running, send_request, Client, ConnStream};
+pub use client::{
+    ensure_daemon, is_running, older_daemon, outdated_daemon_version, remote_daemon_addr,
+    send_request, Client, ConnStream,
+};
 pub use git::{
     compute_worktree_diff, compute_worktree_diff_with_options, is_generated_or_lock_file,
     DiffOptions,
@@ -1620,7 +1623,7 @@ const RESTARTED_ENV: &str = "ERTANGLE_RESTARTED";
 
 /// Path to our own executable; strips the ` (deleted)` suffix after binary replacement (upgrade) so child processes
 /// (agent MCP servers, background daemon) can still locate the new binary.
-pub(crate) fn current_exe_path() -> std::io::Result<std::path::PathBuf> {
+pub fn current_exe_path() -> std::io::Result<std::path::PathBuf> {
     std::env::current_exe().map(|p| strip_deleted_suffix(&p))
 }
 

@@ -121,6 +121,7 @@ pub(super) const HELP_STRINGS: &[&str] = &[
     ertangle_core::tr_noop!("更新任務狀態或指派對象"),
     ertangle_core::tr_noop!("最多顯示幾筆資料 (依 --by session 時預設為 20)"),
     ertangle_core::tr_noop!("最多顯示幾行 diff (0 代表不限制)"),
+    ertangle_core::tr_noop!("有執行中的 session 時不詢問，直接重啟"),
     ertangle_core::tr_noop!("查看各 session 與整體 token / USD 成本統計"),
     ertangle_core::tr_noop!("查看或清空指定 session 的待送 prompt 佇列"),
     ertangle_core::tr_noop!("查看目前 session 的收件匣"),

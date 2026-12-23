@@ -607,7 +607,11 @@ enum Cmd {
     /// 關閉常駐的 daemon 與所有受管 agent 子處理程序
     Shutdown,
     /// 重啟常駐的 daemon (換上新執行檔)，執行中的 session 自動接續
-    Restart,
+    Restart {
+        /// 有執行中的 session 時不詢問，直接重啟
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// 產生 shell 自動完成腳本並印到 stdout (bash / zsh / fish)
     Completions { shell: clap_complete::Shell },
     /// 印出所有說明文字 (供翻譯抽取用，不會啟動 daemon)
@@ -1006,7 +1010,7 @@ fn main() -> Result<()> {
         } => cmd_outline(paths, max_depth, json),
         Cmd::Dev { cmd } => cmd_dev(cmd),
         Cmd::Shutdown => cmd_shutdown(),
-        Cmd::Restart => cmd_restart(),
+        Cmd::Restart { yes } => cmd_restart(yes),
         Cmd::Completions { shell } => cmd_completions(shell),
         Cmd::Complete { .. } => cmd_complete_sessions(),
         Cmd::HelpStrings => {

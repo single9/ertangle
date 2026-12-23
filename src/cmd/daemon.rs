@@ -1,10 +1,11 @@
 //! Daemon management subcommands (daemon, shutdown).
 
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 
 use anyhow::Result;
 use ertangle_daemon::RemoteOptions;
-use ertangle_protocol::Request;
+use ertangle_protocol::{Frame, Request};
 use tr::tr;
 
 use super::roundtrip;
@@ -35,9 +36,67 @@ pub(crate) fn cmd_shutdown() -> Result<()> {
     Ok(())
 }
 
+fn live_session_count() -> Result<usize> {
+    let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
+        anyhow::bail!("{}", tr!("未取得快照"));
+    };
+    Ok(state.live_sessions().count())
+}
+
+/// Whether to go on with a restart that interrupts `live` sessions: asks on a terminal and
+/// refuses without one, unless `yes` was given.
+fn confirm_restart(
+    live: usize,
+    yes: bool,
+    interactive: bool,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<bool> {
+    if live == 0 || yes {
+        return Ok(true);
+    }
+    if !interactive {
+        anyhow::bail!(
+            "{}",
+            tr!(
+                "重啟會中斷 {n} 個執行中的 session。非互動模式請加上 --yes 確認",
+                n = live
+            )
+        );
+    }
+    write!(
+        out,
+        "{} ",
+        tr!(
+            "重啟會中斷 {n} 個執行中的 session，確定要重啟嗎？[y/N]",
+            n = live
+        )
+    )?;
+    out.flush()?;
+    let mut answer = String::new();
+    input.read_line(&mut answer)?;
+    Ok(matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
+}
+
 /// Request the daemon to restart and wait for the new daemon to become ready (up to ~15 seconds).
-pub(crate) fn cmd_restart() -> Result<()> {
+pub(crate) fn cmd_restart(yes: bool) -> Result<()> {
     use std::time::{Duration, Instant};
+    let live = live_session_count()?;
+    let stdin = std::io::stdin();
+    let interactive = stdin.is_terminal();
+    if !confirm_restart(
+        live,
+        yes,
+        interactive,
+        &mut stdin.lock(),
+        &mut std::io::stderr(),
+    )? {
+        println!("{}", tr!("已取消重啟"));
+        return Ok(());
+    }
     roundtrip(&Request::Restart)?;
     // Wait for the old daemon to release the socket before waiting for the new one, so we don't mistake the old daemon for the new one.
     let down_deadline = Instant::now() + Duration::from_secs(5);
@@ -275,6 +334,36 @@ mod tests {
 
     fn cfg(toml: &str) -> ertangle_daemon::config::Config {
         ertangle_daemon::config::Config::parse(toml).unwrap()
+    }
+
+    fn confirm(live: usize, yes: bool, interactive: bool, answer: &str) -> (Result<bool>, String) {
+        let mut out = Vec::new();
+        let result = confirm_restart(live, yes, interactive, &mut answer.as_bytes(), &mut out);
+        (result, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn restart_without_live_sessions_or_with_yes_asks_nothing() {
+        for (live, yes) in [(0, false), (3, true)] {
+            let (ok, out) = confirm(live, yes, false, "");
+            assert!(ok.unwrap() && out.is_empty());
+        }
+    }
+
+    #[test]
+    fn restart_with_live_sessions_asks_on_a_terminal() {
+        for (answer, expected) in [("y\n", true), ("YES\n", true), ("\n", false), ("", false)] {
+            let (ok, out) = confirm(2, false, true, answer);
+            assert_eq!(ok.unwrap(), expected, "{answer:?}");
+            assert!(out.contains('2'), "{out}");
+        }
+    }
+
+    #[test]
+    fn restart_with_live_sessions_is_refused_without_a_terminal() {
+        let (result, out) = confirm(2, false, false, "y\n");
+        assert!(result.unwrap_err().to_string().contains("--yes"));
+        assert!(out.is_empty());
     }
 
     #[test]

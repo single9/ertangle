@@ -1038,9 +1038,24 @@ fn roundtrip(req: &Request) -> Result<Frame> {
     loop {
         match c.recv()? {
             Frame::Ready { .. } => continue,
-            Frame::Error { message } => bail!("{message}"),
+            Frame::Error { message } => bail!(agent_error(message)),
             other => return Ok(other),
         }
+    }
+}
+
+/// Replaces an old daemon's parse error with what the agent can act on.
+fn agent_error(message: String) -> String {
+    let Some(version) = crate::older_daemon(&message) else {
+        return message;
+    };
+    match crate::remote_daemon_addr() {
+        Some(host) => format!(
+            "the ertangle daemon on {host} is still {version}; it has to be restarted on that host to use this"
+        ),
+        None => format!(
+            "the ertangle daemon is still {version}; ask the user to restart it (`ertangle restart`) to use this"
+        ),
     }
 }
 

@@ -1090,7 +1090,10 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                     n = live
                 );
             } else {
+                let local = writer.target_host(&Request::Restart) == "local"
+                    && ertangle_daemon::remote_daemon_addr().is_none();
                 send(writer, &Request::Restart)?;
+                app.restart_issued = local;
                 app.status = tr!("已要求 daemon 重啟，等待重連…");
             }
         }

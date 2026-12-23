@@ -82,8 +82,8 @@ msgstr "cannot write {path}"
 msgid "專案路徑不存在：{path}"
 msgstr "Project path does not exist: {path}"
 
-#: src/cmd/clean.rs src/cmd/cost.rs src/cmd/export.rs src/cmd/session.rs
-#: src/cmd/task.rs
+#: src/cmd/clean.rs src/cmd/cost.rs src/cmd/daemon.rs src/cmd/export.rs
+#: src/cmd/session.rs src/cmd/task.rs
 msgid "未取得快照"
 msgstr "Failed to get snapshot"
 
@@ -182,6 +182,18 @@ msgstr "Replay {path}: {count} event(s) (latest seq={seq}, sessions={sessions}, 
 #: src/cmd/daemon.rs
 msgid "已要求 daemon 關閉"
 msgstr "Asked daemon to shut down"
+
+#: src/cmd/daemon.rs
+msgid "重啟會中斷 {n} 個執行中的 session。非互動模式請加上 --yes 確認"
+msgstr "Restarting interrupts {n} running sessions. Pass --yes to confirm when not on a terminal"
+
+#: src/cmd/daemon.rs
+msgid "重啟會中斷 {n} 個執行中的 session，確定要重啟嗎？[y/N]"
+msgstr "Restarting interrupts {n} running sessions. Restart? [y/N]"
+
+#: src/cmd/daemon.rs
+msgid "已取消重啟"
+msgstr "Restart cancelled"
 
 #: src/cmd/daemon.rs
 msgid "daemon 已重啟"
@@ -760,6 +772,10 @@ msgstr "Maximum number of rows to display (defaults to 20 with --by session)"
 #: src/cmd/helptext/help_strings.rs
 msgid "最多顯示幾行 diff (0 代表不限制)"
 msgstr "Maximum number of diff lines to display (0 for unlimited)"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "有執行中的 session 時不詢問，直接重啟"
+msgstr "Restart without asking when sessions are running"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "查看各 session 與整體 token / USD 成本統計"
@@ -1344,6 +1360,14 @@ msgstr "Specify --session <id> or set the ERTANGLE_SESSION environment variable"
 #: src/cmd/mod.rs
 msgid "無法連線 daemon (先執行 `ertangle daemon` 或用 `ertangle` 啟動)"
 msgstr "Cannot connect to daemon (run `ertangle daemon` first, or start with `ertangle`)"
+
+#: src/cmd/mod.rs crates/ertangle-tui/src/app.rs
+msgid "{host} 的 daemon 仍是 {version}，請在該主機重啟 daemon 後使用此功能"
+msgstr "The daemon on {host} is still {version}. Restart it on that host to use this"
+
+#: src/cmd/mod.rs
+msgid "daemon 仍是 {version}，請執行 `ertangle restart` 重啟後使用此功能"
+msgstr "The daemon is still {version}. Run `ertangle restart` to use this"
 
 #: crates/ertangle-adapter/src/acp.rs
 msgid "`{method}` 連線已中斷"
@@ -3684,6 +3708,14 @@ msgstr "Host filter: {h}"
 #: crates/ertangle-tui/src/mouse.rs
 msgid "主機篩選：全部主機"
 msgstr "Host filter: all hosts"
+
+#: crates/ertangle-tui/src/app.rs
+msgid "執行檔已更新，請重新開啟 TUI 以套用新版"
+msgstr "The executable was updated. Reopen the TUI to use the new version"
+
+#: crates/ertangle-tui/src/app.rs
+msgid "daemon 仍是 {version}，請輸入 :restart 重啟後使用此功能"
+msgstr "The daemon is still {version}. Type :restart to use this"
 
 #: crates/ertangle-tui/src/app.rs
 msgid "Web 裝置「{name}」已完成配對"
@@ -7745,6 +7777,10 @@ msgstr "Cannot find connection for host {host}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "專案目錄不存在或不是目錄"
 msgstr "Project directory does not exist or is not a directory"
+
+#: crates/ertangle-tui/src/lib.rs
+msgid "無法重新啟動 TUI：{e}"
+msgstr "Cannot restart the TUI: {e}"
 
 #: crates/ertangle-tui/src/lib.rs
 msgid "已結束 {program}，回到 TUI"

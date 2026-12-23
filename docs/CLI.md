@@ -52,6 +52,10 @@ Every structured agent session is automatically injected with a stdio MCP server
 
 `ertangle` (short alias: `ert`) provides a comprehensive CLI mirroring TUI capabilities:
 
+`ertangle restart` interrupts running sessions, so it first says how many there are and asks for confirmation. Without a terminal it refuses unless `--yes` is given.
+
+After installing a new version, the daemon keeps running the old one until you restart it. A request it does not know is answered with its version and a note to restart it (for a paired or remote host, restart the daemon on that host).
+
 ```bash
 # Session Management
 ertangle sessions [--json]                         # List all sessions (alias: ertangle peers)
@@ -60,6 +64,7 @@ ertangle spawn --kind <agent> [--label <label>] [--worktree] [--prompt <prompt>]
 ertangle spawn --scratch [--project @<host>] ...    # Run in a throwaway directory, without any project
 ertangle resume <session-or-label> ["prompt"]      # Resume an exited session
 ertangle restart                                   # Restart daemon; in-flight sessions resume, idle ones sleep until messaged
+ertangle restart --yes                             # Same, without asking (needed in scripts while sessions are running)
 ertangle exec <session> <command...>               # Run shell command in session workspace (alias: ertangle sh)
 ertangle handoff <session-or-label> --to <agent> [--note "Handoff notes"]
 ertangle sleep <session> ; ertangle wake <session>  # Suspend / wake agent processes

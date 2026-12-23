@@ -46,8 +46,26 @@ pub(crate) fn roundtrip(req: &Request) -> Result<Frame> {
     loop {
         match c.recv()? {
             Frame::Ready { .. } => continue,
-            Frame::Error { message } => bail!("{message}"),
+            Frame::Error { message } => bail!(daemon_error(message)),
             other => return Ok(other),
         }
+    }
+}
+
+/// Replaces an old daemon's parse error with what the user has to do.
+pub(crate) fn daemon_error(message: String) -> String {
+    let Some(version) = ertangle_daemon::older_daemon(&message) else {
+        return message;
+    };
+    match ertangle_daemon::remote_daemon_addr() {
+        Some(host) => tr!(
+            "{host} 的 daemon 仍是 {version}，請在該主機重啟 daemon 後使用此功能",
+            host = host,
+            version = version
+        ),
+        None => tr!(
+            "daemon 仍是 {version}，請執行 `ertangle restart` 重啟後使用此功能",
+            version = version
+        ),
     }
 }

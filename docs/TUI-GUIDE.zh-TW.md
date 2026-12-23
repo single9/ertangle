@@ -265,7 +265,7 @@
 - `:shell [cmd]` / `:interactive [cmd]` — 暫停 TUI 並開啟 `$SHELL` (或透過 `$SHELL -c` 執行 `cmd`)，結束後回到 TUI (含非零結束碼或 Ctrl-C)。僅限本機，連線遠端 daemon 時會拒絕。
 - `:handoff <agent> [note]` — 將目前 Session 交接給其他 Agent
 - `:resume [prompt]` — 重新連線至已結束的 Session 並接續對話
-- `:restart` — 重新啟動 Daemon 並自動恢復進行中的 Session
+- `:restart` — 重新啟動 Daemon 並自動恢復進行中的 Session (有執行中的 Session 時請用 `:restart!`)。若已安裝新版本，Daemon 回來後目前的 TUI 也會自行重新載入。輸入框還有文字時，以及其他開啟中的 TUI，則會提示你重新開啟
 - `:merge [--dry-run] [--resolve] [--strategy merge|squash|rebase]` — 將 Session 分支合併回主分支
 - `:discard` / `:discard!` — (Diff 視圖) 還原游標所在的變更區塊或整個檔案
 - `:queue` / `:unqueue` / `:queue clear` — 檢視、移出或清空提示詞佇列

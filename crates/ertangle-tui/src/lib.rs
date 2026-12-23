@@ -39,6 +39,7 @@ mod preview;
 mod project;
 mod ps;
 mod quota;
+mod reload;
 mod remote_tree;
 mod search;
 mod settings;
@@ -132,10 +133,31 @@ pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {
         hosts.add(name, spec, None, true);
     }
 
+    let binary = reload::BinaryStamp::current();
     let mut terminal = setup_terminal()?;
-    let result = event_loop(&mut terminal, &mut router, rx, hosts, initial_project);
+    let result = event_loop(
+        &mut terminal,
+        &mut router,
+        rx,
+        hosts,
+        initial_project,
+        binary.clone(),
+    );
     restore_terminal(&mut terminal)?;
-    result
+    match (result?, binary) {
+        (true, Some(binary)) => reexec(&binary.path),
+        _ => Ok(()),
+    }
+}
+
+/// Replaces this process with the installed binary, keeping the arguments. Only returns on
+/// failure; the terminal must already be restored.
+fn reexec(path: &std::path::Path) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    let e = std::process::Command::new(path)
+        .args(std::env::args_os().skip(1))
+        .exec();
+    anyhow::bail!("{}", tr!("無法重新啟動 TUI：{e}", e = e))
 }
 
 /// `ertangle - <project_root_name>`; falls back to `ertangle` if unavailable.
@@ -488,6 +510,9 @@ fn apply_host_event(app: &mut App, router: &mut HostRouter, hosts: &HostManager,
             writer: new_stream,
         } => {
             router.set_writer(&host, new_stream);
+            if host == "local" {
+                app.local_reconnected = true;
+            }
             app.set_host_status(&host, HostStatus::Connected);
             if host == app.active_host {
                 app.disconnected = false;
@@ -512,9 +537,11 @@ fn event_loop(
     rx: Receiver<HostEvent>,
     mut hosts: HostManager,
     initial_project: Option<std::path::PathBuf>,
-) -> Result<()> {
+    binary: Option<reload::BinaryStamp>,
+) -> Result<bool> {
     highlighting::start();
     let mut app = App::with_project(initial_project);
+    app.binary = binary;
     app.osc8 = crate::hyperlink::Osc8::detect();
     app.prompt_history = history::History::load(Some(history::history_path("prompt")));
     app.command_history = history::History::load(Some(history::history_path("command")));
@@ -542,6 +569,11 @@ fn event_loop(
                     break;
                 }
             }
+        }
+
+        // Leave before reading more input, which the new process would not get.
+        if app.reload_requested {
+            break;
         }
 
         // Write notifications directly to stdout between draws (same approach as OSC 52 copy).
@@ -652,7 +684,7 @@ fn event_loop(
             break;
         }
     }
-    Ok(())
+    Ok(app.reload_requested)
 }
 
 /// Suspends the TUI, runs `$VISUAL` / `$EDITOR` / `vi` on `path` (at `line`), and restores the TUI (T106).
