@@ -18,6 +18,10 @@ fn answer(stream: UnixStream, version: &str, known: &[&str]) -> std::io::Result<
         let request: serde_json::Value = serde_json::from_str(&line?)?;
         let op = request["op"].as_str().unwrap_or_default();
         if op == "hello" {
+            // A daemon that hangs up instead of saying which version it is.
+            if version.is_empty() && request["client"] == "version" {
+                return Ok(());
+            }
             if request["client"] != "auth" {
                 writeln!(
                     out,
@@ -128,4 +132,20 @@ fn an_unknown_request_to_an_equal_daemon_keeps_the_error() {
     let (ok, text) = run(&root, &sock, &["sessions"], "");
     assert!(!ok);
     assert!(text.contains("unknown variant"), "{text}");
+}
+
+#[test]
+fn an_unanswered_version_query_keeps_the_error() {
+    let (root, sock) = old_daemon("", &[]);
+    let (ok, text) = run(&root, &sock, &["sessions"], "");
+    assert!(!ok);
+    assert!(text.contains("unknown variant"), "{text}");
+}
+
+#[test]
+fn restart_without_a_count_or_terminal_needs_yes() {
+    let (root, sock) = old_daemon("0.9.0", &[]);
+    let (ok, text) = run(&root, &sock, &["restart"], "");
+    assert!(!ok);
+    assert!(text.contains("--yes"), "{text}");
 }

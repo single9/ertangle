@@ -190,11 +190,19 @@ msgid "已要求 daemon 關閉"
 msgstr ""
 
 #: src/cmd/daemon.rs
-msgid "重啟會中斷 {n} 個執行中的 session。非互動模式請加上 --yes 確認"
+msgid "重啟會中斷 {n} 個 session。非互動模式請加上 `--yes` 確認"
 msgstr ""
 
 #: src/cmd/daemon.rs
-msgid "重啟會中斷 {n} 個執行中的 session，確定要重啟嗎？[y/N]"
+msgid "無法確認有哪些 session 會被中斷。非互動模式請加上 `--yes` 確認"
+msgstr ""
+
+#: src/cmd/daemon.rs
+msgid "重啟會中斷 {n} 個 session，確定要重啟嗎？[y/N]"
+msgstr ""
+
+#: src/cmd/daemon.rs
+msgid "無法確認有哪些 session 會被中斷，確定要重啟嗎？[y/N]"
 msgstr ""
 
 #: src/cmd/daemon.rs
@@ -1365,7 +1373,8 @@ msgstr ""
 msgid "{host} 的 daemon 仍是 {version}，請在該主機重啟 daemon 後使用此功能"
 msgstr ""
 
-#: src/cmd/mod.rs
+#. `:restart` goes to the active host, which here is another one.
+#: src/cmd/mod.rs crates/ertangle-tui/src/app.rs
 msgid "daemon 仍是 {version}，請執行 `ertangle restart` 重啟後使用此功能"
 msgstr ""
 
@@ -3663,10 +3672,6 @@ msgid "主機篩選：全部主機"
 msgstr ""
 
 #: crates/ertangle-tui/src/app.rs
-msgid "執行檔已更新，請重新開啟 TUI 以套用新版"
-msgstr ""
-
-#: crates/ertangle-tui/src/app.rs
 msgid "daemon 仍是 {version}，請輸入 :restart 重啟後使用此功能"
 msgstr ""
 
@@ -4415,7 +4420,7 @@ msgid "shutdown 會關掉共用的 daemon，結束 {n} 個執行中的 session (
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "restart 會重啟共用的 daemon，中斷 {n} 個執行中的 session 並自動接續。確定請輸入 :restart!"
+msgid "restart 會重啟共用的 daemon，中斷 {n} 個 session (可接續的會自動接續)。確定請輸入 :restart!"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -6581,6 +6586,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/mouse.rs
 msgid "無法直接開啟連結 ({e})，已複製 ({backend})：{url}"
+msgstr ""
+
+#: crates/ertangle-tui/src/notice.rs
+msgid "執行檔已更新，請重新開啟 TUI 以套用新版"
 msgstr ""
 
 #: crates/ertangle-tui/src/notify.rs

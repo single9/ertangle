@@ -184,12 +184,20 @@ msgid "已要求 daemon 關閉"
 msgstr "Asked daemon to shut down"
 
 #: src/cmd/daemon.rs
-msgid "重啟會中斷 {n} 個執行中的 session。非互動模式請加上 --yes 確認"
-msgstr "Restarting interrupts {n} running sessions. Pass --yes to confirm when not on a terminal"
+msgid "重啟會中斷 {n} 個 session。非互動模式請加上 `--yes` 確認"
+msgstr "Restarting interrupts {n} sessions. Pass `--yes` to confirm when not on a terminal"
 
 #: src/cmd/daemon.rs
-msgid "重啟會中斷 {n} 個執行中的 session，確定要重啟嗎？[y/N]"
-msgstr "Restarting interrupts {n} running sessions. Restart? [y/N]"
+msgid "無法確認有哪些 session 會被中斷。非互動模式請加上 `--yes` 確認"
+msgstr "Cannot tell which sessions a restart would interrupt. Pass `--yes` to confirm when not on a terminal"
+
+#: src/cmd/daemon.rs
+msgid "重啟會中斷 {n} 個 session，確定要重啟嗎？[y/N]"
+msgstr "Restarting interrupts {n} sessions. Restart? [y/N]"
+
+#: src/cmd/daemon.rs
+msgid "無法確認有哪些 session 會被中斷，確定要重啟嗎？[y/N]"
+msgstr "Cannot tell which sessions a restart would interrupt. Restart? [y/N]"
 
 #: src/cmd/daemon.rs
 msgid "已取消重啟"
@@ -1365,7 +1373,8 @@ msgstr "Cannot connect to daemon (run `ertangle daemon` first, or start with `er
 msgid "{host} 的 daemon 仍是 {version}，請在該主機重啟 daemon 後使用此功能"
 msgstr "The daemon on {host} is still {version}. Restart it on that host to use this"
 
-#: src/cmd/mod.rs
+#. `:restart` goes to the active host, which here is another one.
+#: src/cmd/mod.rs crates/ertangle-tui/src/app.rs
 msgid "daemon 仍是 {version}，請執行 `ertangle restart` 重啟後使用此功能"
 msgstr "The daemon is still {version}. Run `ertangle restart` to use this"
 
@@ -3710,10 +3719,6 @@ msgid "主機篩選：全部主機"
 msgstr "Host filter: all hosts"
 
 #: crates/ertangle-tui/src/app.rs
-msgid "執行檔已更新，請重新開啟 TUI 以套用新版"
-msgstr "The executable was updated. Reopen the TUI to use the new version"
-
-#: crates/ertangle-tui/src/app.rs
 msgid "daemon 仍是 {version}，請輸入 :restart 重啟後使用此功能"
 msgstr "The daemon is still {version}. Type :restart to use this"
 
@@ -4464,8 +4469,8 @@ msgid "shutdown 會關掉共用的 daemon，結束 {n} 個執行中的 session (
 msgstr "shutdown stops the shared daemon and ends {n} running sessions ({others} in other projects). Type :shutdown! to confirm; use :stop to end only this project, or :quit to just leave the TUI"
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "restart 會重啟共用的 daemon，中斷 {n} 個執行中的 session 並自動接續。確定請輸入 :restart!"
-msgstr "restart will restart the shared daemon, interrupting {n} running session(s) and auto-resuming them. Type :restart! to confirm"
+msgid "restart 會重啟共用的 daemon，中斷 {n} 個 session (可接續的會自動接續)。確定請輸入 :restart!"
+msgstr "restart restarts the shared daemon and interrupts {n} sessions (resumable ones resume automatically). Type :restart! to confirm"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "已要求 daemon 重啟，等待重連…"
@@ -6633,6 +6638,10 @@ msgstr "Opened link: {url}"
 msgid "無法直接開啟連結 ({e})，已複製 ({backend})：{url}"
 msgstr "Cannot open link directly ({e}); copied ({backend}): {url}"
 
+#: crates/ertangle-tui/src/notice.rs
+msgid "執行檔已更新，請重新開啟 TUI 以套用新版"
+msgstr "The executable was updated. Reopen the TUI to use the new version"
+
 #: crates/ertangle-tui/src/notify.rs
 msgid "做完了"
 msgstr "done"
@@ -7825,6 +7834,15 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "重啟會中斷 {n} 個執行中的 session。非互動模式請加上 --yes 確認"
+#~ msgstr "Restarting interrupts {n} running sessions. Pass --yes to confirm when not on a terminal"
+
+#~ msgid "重啟會中斷 {n} 個執行中的 session，確定要重啟嗎？[y/N]"
+#~ msgstr "Restarting interrupts {n} running sessions. Restart? [y/N]"
+
+#~ msgid "restart 會重啟共用的 daemon，中斷 {n} 個執行中的 session 並自動接續。確定請輸入 :restart!"
+#~ msgstr "restart will restart the shared daemon, interrupting {n} running session(s) and auto-resuming them. Type :restart! to confirm"
 
 #~ msgid "無法刪除目錄 {path}"
 #~ msgstr "Failed to remove directory {path}"

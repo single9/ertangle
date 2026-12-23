@@ -645,6 +645,10 @@ pub(crate) struct App {
     pub(crate) local_reconnected: bool,
     /// Leave the event loop and re-execute the TUI.
     pub(crate) reload_requested: bool,
+    /// A newer binary is installed but this TUI could not reload itself.
+    pub(crate) reopen_needed: bool,
+    /// `ERTANGLE_REMOTE`, when even the "local" connection is another machine.
+    pub(crate) remote_addr: Option<String>,
 }
 
 impl App {
@@ -877,6 +881,8 @@ impl App {
             restart_issued: false,
             local_reconnected: false,
             reload_requested: false,
+            reopen_needed: false,
+            remote_addr: ertangle_daemon::remote_daemon_addr(),
         }
     }
 
@@ -1847,16 +1853,27 @@ impl App {
     fn check_binary_after_restart(&mut self) {
         let issued = std::mem::take(&mut self.restart_issued);
         let changed = self.binary.as_ref().is_some_and(|b| b.changed());
-        let input_empty = self.input.is_empty()
-            && self.pending_spawn_attachments.is_empty()
-            && self.pending_prompt_draft.is_none();
-        match crate::reload::after_restart(issued, changed, input_empty) {
+        match crate::reload::after_restart(issued, changed, self.nothing_to_lose()) {
             crate::reload::AfterRestart::Nothing => {}
             crate::reload::AfterRestart::Reload => self.reload_requested = true,
-            crate::reload::AfterRestart::Hint => {
-                self.status = tr!("執行檔已更新，請重新開啟 TUI 以套用新版");
-            }
+            crate::reload::AfterRestart::Hint => self.reopen_needed = true,
         }
+    }
+
+    /// Whether no typed text or half-filled form would be lost by re-executing the TUI.
+    fn nothing_to_lose(&self) -> bool {
+        self.mode == Mode::Normal
+            && self.input.is_empty()
+            && self.pending_spawn_attachments.is_empty()
+            && self.pending_prompt_draft.is_none()
+            && self.picker.is_none()
+            && self.settings.is_none()
+            && self.hosts_panel.is_none()
+            && self.search.is_none()
+            && self.qr_modal.is_none()
+            && self.ps_modal.is_none()
+            && self.file_preview.is_none()
+            && !self.xhost.pairing_in_progress()
     }
 
     /// What to show instead of an old daemon's parse error.
@@ -1864,9 +1881,8 @@ impl App {
         let daemon = self.hosts.get(host)?.daemon_version.as_deref()?;
         let version =
             ertangle_daemon::outdated_daemon_version(message, env!("CARGO_PKG_VERSION"), daemon)?;
-        // With `ERTANGLE_REMOTE` even the "local" connection is another machine.
         let remote = if host == "local" {
-            ertangle_daemon::remote_daemon_addr()
+            self.remote_addr.clone()
         } else {
             Some(host.to_string())
         };
@@ -1874,6 +1890,11 @@ impl App {
             Some(host) => tr!(
                 "{host} 的 daemon 仍是 {version}，請在該主機重啟 daemon 後使用此功能",
                 host = host,
+                version = version
+            ),
+            // `:restart` goes to the active host, which here is another one.
+            None if self.active_host != "local" => tr!(
+                "daemon 仍是 {version}，請執行 `ertangle restart` 重啟後使用此功能",
                 version = version
             ),
             None => tr!(

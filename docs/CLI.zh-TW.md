@@ -52,7 +52,7 @@
 
 `ertangle` (簡短別名：`ert`) 提供與 TUI 功能一致的完整命令列介面：
 
-`ertangle restart` 會中斷執行中的 Session，因此會先顯示數量並要求確認。沒有終端機時，必須加上 `--yes` 才會執行。
+`ertangle restart` 在會中斷 Session 時顯示數量並要求確認。計入的是回合進行中或正在等你審查、回答的 Session，之後無法接續的 Session，以及有背景處理程序的 Session。可隨時接續的閒置或休眠 Session 不計。Daemon 無法提供數量時仍會詢問。沒有終端機時，必須加上 `--yes` 才會執行。
 
 安裝新版本後，Daemon 在重新啟動前仍是舊版。遇到它不認得的請求時，會顯示它的版本並請你重新啟動 (遠端主機請在該主機上重新啟動)。
 
@@ -64,7 +64,7 @@ ertangle spawn --kind <agent> [--label <label>] [--worktree] [--prompt <prompt>]
 ertangle spawn --scratch [--project @<host>] ...    # 在拋棄式目錄執行，不使用任何專案
 ertangle resume <session-or-label> ["prompt"]      # 接續已結束的 Session
 ertangle restart                                   # 重新啟動 Daemon，執行中的 Session 自動接續，閒置的休眠至收到訊息
-ertangle restart --yes                             # 同上但不詢問 (有執行中的 Session 時，腳本需要加上)
+ertangle restart --yes                             # 同上但不詢問 (會中斷 Session 時，腳本需要加上)
 ertangle exec <session> <command...>               # 在 Session 工作區執行 Shell 指令 (別名：ertangle sh)
 ertangle handoff <session-or-label> --to <agent> [--note "交接備註"]
 ertangle sleep <session> ; ertangle wake <session>  # 暫停 / 喚醒 Agent 處理程序

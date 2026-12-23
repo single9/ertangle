@@ -205,6 +205,16 @@ pub(crate) fn auto_open_pair_prompt(app: &mut App) {
     }
 }
 
+impl XHostUi {
+    /// Whether a pairing is anywhere between being asked for and its code being sent.
+    pub(crate) fn pairing_in_progress(&self) -> bool {
+        self.pairing.is_some()
+            || self.begin.is_some()
+            || self.ready.is_some()
+            || self.active.is_some()
+    }
+}
+
 /// Title of the code-entry input box.
 pub(crate) fn prompt_title(app: &App) -> String {
     let host = app.xhost.active.as_ref().map_or("", |p| p.host.as_str());

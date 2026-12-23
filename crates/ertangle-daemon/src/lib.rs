@@ -63,7 +63,7 @@ mod paths;
 pub mod power;
 pub(crate) mod procs;
 pub use client::{
-    ensure_daemon, is_running, older_daemon, outdated_daemon_version, remote_daemon_addr,
+    ensure_daemon, is_running, outdated_daemon_version, query_older_daemon, remote_daemon_addr,
     send_request, Client, ConnStream,
 };
 pub use git::{
@@ -676,17 +676,17 @@ impl Shared {
                 .map(|s| {
                     let auto = (restarted || cfg.agent_spawn.auto_resume())
                         && auto_resume_eligible(s, &inner.state.quotas, now);
-                    let idle = matches!(s.status, SessionStatus::Idle | SessionStatus::Sleeping);
-                    (s.id.clone(), s.native_id.is_some(), idle, auto)
+                    let sleeps = s.sleeps_through_restart();
+                    (s.id.clone(), s.native_id.is_some(), sleeps, auto)
                 })
                 .collect()
         };
         let mut orphan_ids = HashSet::new();
         let mut to_resume = Vec::new();
-        for (sid, resumable, idle, auto) in orphans {
+        for (sid, resumable, sleeps, auto) in orphans {
             orphan_ids.insert(sid.clone());
             // An idle session lost nothing: it sleeps until a message or prompt resumes it.
-            if idle && resumable {
+            if sleeps {
                 shared.emit(Event::SessionStatus {
                     session: sid,
                     status: SessionStatus::Sleeping,

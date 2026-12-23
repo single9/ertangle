@@ -32,6 +32,7 @@ mod logical;
 mod markdown;
 mod menu;
 mod mouse;
+mod notice;
 mod notify;
 mod passthrough;
 mod paths;

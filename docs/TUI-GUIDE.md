@@ -265,7 +265,7 @@ Press `:` to open the command line with `Tab` completion:
 - `:shell [cmd]` / `:interactive [cmd]` — Suspend the TUI and open `$SHELL` (or run `cmd` via `$SHELL -c`); the TUI is restored on exit, including non-zero exit or Ctrl-C. Local only (rejected for remote daemons).
 - `:handoff <agent> [note]` — Hand over current session to another agent
 - `:resume [prompt]` — Reconnect to an exited session and continue dialogue
-- `:restart` — Re-execute daemon and automatically resume in-flight sessions (`:restart!` while sessions are running). If a new version was installed, this TUI also reloads itself once the daemon is back. With text in the input box, and in other open TUIs, it asks you to reopen the TUI instead
+- `:restart` — Re-execute daemon and automatically resume in-flight sessions (`:restart!` when sessions would be interrupted). If a new version was installed, this TUI also reloads itself once the daemon is back. With text in the input box or a dialog open, and in other open TUIs, the status bar asks you to reopen the TUI instead
 - `:merge [--dry-run] [--resolve] [--strategy merge|squash|rebase]` — Merge session branch back to main
 - `:discard` / `:discard!` — (Diff view) Revert the hunk or entire file at cursor
 - `:queue` / `:unqueue` / `:queue clear` — View, pop, or clear prompt queue

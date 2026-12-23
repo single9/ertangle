@@ -4551,7 +4551,16 @@ pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
         }
         CenterView::Grid => tr!("  1-4/點擊 選格 (每頁 4 個)  Enter/V 回單一逐字稿  ? 說明"),
     };
-    let text = Line::from(vec![
+    let notice = crate::notice::current(app).map(|n| {
+        Span::styled(
+            format!(" {} ", n.text()),
+            Style::default()
+                .fg(theme.badge_fg(theme.surface))
+                .bg(theme.surface)
+                .add_modifier(Modifier::BOLD),
+        )
+    });
+    let mut spans = vec![
         Span::styled(
             format!(
                 " {} ",
@@ -4564,8 +4573,12 @@ pub(crate) fn draw_status(f: &mut TuiFrame, area: Rect, app: &App) {
                 .bg(theme.surface),
         ),
         Span::styled(hints, Style::default().fg(theme.label)),
-    ]);
-    f.render_widget(Paragraph::new(text), area);
+    ];
+    // First, so that a long status cannot push it off the line.
+    if let Some(notice) = notice {
+        spans.insert(0, notice);
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 fn all_roots(app: &App) -> Vec<&str> {

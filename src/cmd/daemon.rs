@@ -36,42 +36,38 @@ pub(crate) fn cmd_shutdown() -> Result<()> {
     Ok(())
 }
 
-fn live_session_count() -> Result<usize> {
+fn interrupted_session_count() -> Result<usize> {
     let Frame::Snapshot { state } = roundtrip(&Request::StateSummary)? else {
         anyhow::bail!("{}", tr!("未取得快照"));
     };
-    Ok(state.live_sessions().count())
+    Ok(state.interrupted_by_restart().count())
 }
 
-/// Whether to go on with a restart that interrupts `live` sessions: asks on a terminal and
-/// refuses without one, unless `yes` was given.
+/// Whether to go on with a restart that interrupts `count` sessions (`None` when the daemon
+/// could not say): asks on a terminal and refuses without one.
 fn confirm_restart(
-    live: usize,
-    yes: bool,
+    count: Option<usize>,
     interactive: bool,
     input: &mut impl BufRead,
     out: &mut impl Write,
 ) -> Result<bool> {
-    if live == 0 || yes {
-        return Ok(true);
-    }
-    if !interactive {
-        anyhow::bail!(
+    let question = match count {
+        Some(0) => return Ok(true),
+        Some(n) if !interactive => anyhow::bail!(
             "{}",
             tr!(
-                "重啟會中斷 {n} 個執行中的 session。非互動模式請加上 --yes 確認",
-                n = live
+                "重啟會中斷 {n} 個 session。非互動模式請加上 `--yes` 確認",
+                n = n
             )
-        );
-    }
-    write!(
-        out,
-        "{} ",
-        tr!(
-            "重啟會中斷 {n} 個執行中的 session，確定要重啟嗎？[y/N]",
-            n = live
-        )
-    )?;
+        ),
+        None if !interactive => anyhow::bail!(
+            "{}",
+            tr!("無法確認有哪些 session 會被中斷。非互動模式請加上 `--yes` 確認")
+        ),
+        Some(n) => tr!("重啟會中斷 {n} 個 session，確定要重啟嗎？[y/N]", n = n),
+        None => tr!("無法確認有哪些 session 會被中斷，確定要重啟嗎？[y/N]"),
+    };
+    write!(out, "{question} ")?;
     out.flush()?;
     let mut answer = String::new();
     input.read_line(&mut answer)?;
@@ -81,19 +77,25 @@ fn confirm_restart(
     ))
 }
 
-/// Request the daemon to restart and wait for the new daemon to become ready (up to ~15 seconds).
-pub(crate) fn cmd_restart(yes: bool) -> Result<()> {
-    use std::time::{Duration, Instant};
-    let live = live_session_count()?;
+fn confirmed() -> Result<bool> {
+    // Without a daemon, report that rather than asking about it.
+    super::connect()?;
+    // A daemon too old to answer must still be restartable.
+    let count = interrupted_session_count().ok();
     let stdin = std::io::stdin();
     let interactive = stdin.is_terminal();
-    if !confirm_restart(
-        live,
-        yes,
+    confirm_restart(
+        count,
         interactive,
         &mut stdin.lock(),
         &mut std::io::stderr(),
-    )? {
+    )
+}
+
+/// Request the daemon to restart and wait for the new daemon to become ready (up to ~15 seconds).
+pub(crate) fn cmd_restart(yes: bool) -> Result<()> {
+    use std::time::{Duration, Instant};
+    if !yes && !confirmed()? {
         println!("{}", tr!("已取消重啟"));
         return Ok(());
     }
@@ -336,34 +338,36 @@ mod tests {
         ertangle_daemon::config::Config::parse(toml).unwrap()
     }
 
-    fn confirm(live: usize, yes: bool, interactive: bool, answer: &str) -> (Result<bool>, String) {
+    fn confirm(count: Option<usize>, interactive: bool, answer: &str) -> (Result<bool>, String) {
         let mut out = Vec::new();
-        let result = confirm_restart(live, yes, interactive, &mut answer.as_bytes(), &mut out);
+        let result = confirm_restart(count, interactive, &mut answer.as_bytes(), &mut out);
         (result, String::from_utf8(out).unwrap())
     }
 
     #[test]
-    fn restart_without_live_sessions_or_with_yes_asks_nothing() {
-        for (live, yes) in [(0, false), (3, true)] {
-            let (ok, out) = confirm(live, yes, false, "");
-            assert!(ok.unwrap() && out.is_empty());
-        }
+    fn restart_that_interrupts_nothing_asks_nothing() {
+        let (ok, out) = confirm(Some(0), false, "");
+        assert!(ok.unwrap() && out.is_empty());
     }
 
     #[test]
-    fn restart_with_live_sessions_asks_on_a_terminal() {
+    fn restart_asks_on_a_terminal() {
         for (answer, expected) in [("y\n", true), ("YES\n", true), ("\n", false), ("", false)] {
-            let (ok, out) = confirm(2, false, true, answer);
-            assert_eq!(ok.unwrap(), expected, "{answer:?}");
-            assert!(out.contains('2'), "{out}");
+            for count in [Some(2), None] {
+                let (ok, out) = confirm(count, true, answer);
+                assert_eq!(ok.unwrap(), expected, "{answer:?}");
+                assert_eq!(out.contains('2'), count.is_some(), "{out}");
+            }
         }
     }
 
     #[test]
-    fn restart_with_live_sessions_is_refused_without_a_terminal() {
-        let (result, out) = confirm(2, false, false, "y\n");
-        assert!(result.unwrap_err().to_string().contains("--yes"));
-        assert!(out.is_empty());
+    fn restart_is_refused_without_a_terminal() {
+        for count in [Some(2), None] {
+            let (result, out) = confirm(count, false, "y\n");
+            assert!(result.unwrap_err().to_string().contains("--yes"));
+            assert!(out.is_empty());
+        }
     }
 
     #[test]

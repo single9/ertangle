@@ -601,6 +601,15 @@ pub struct Session {
     pub last_turn_ms: Option<u64>,
 }
 
+impl Session {
+    /// Whether a daemon restart leaves this session asleep, to be resumed on demand with
+    /// nothing lost. Any other live session is ended (and possibly resumed straight away).
+    pub fn sleeps_through_restart(&self) -> bool {
+        matches!(self.status, SessionStatus::Idle | SessionStatus::Sleeping)
+            && self.native_id.is_some()
+    }
+}
+
 /// A spawner on a paired host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteParent {
@@ -2663,6 +2672,17 @@ impl State {
         let mut v: Vec<&Session> = self.sessions.values().collect();
         v.sort_by_key(|s| s.created_ms);
         v
+    }
+
+    /// Live sessions a daemon restart takes something from: a turn in progress or waiting for
+    /// an answer, a conversation that cannot be resumed, or background processes.
+    pub fn interrupted_by_restart(&self) -> impl Iterator<Item = &Session> {
+        self.live_sessions().filter(|s| {
+            !s.sleeps_through_restart()
+                || !s.bg_procs.is_empty()
+                || self.pending_permissions.values().any(|p| p.session == s.id)
+                || self.pending_questions.values().any(|q| q.session == s.id)
+        })
     }
 
     pub fn live_sessions(&self) -> impl Iterator<Item = &Session> {
@@ -6614,5 +6634,51 @@ mod scoped_bus_tests {
         let ci_only = st.inbox_for_filtered("ses_a1", None, Some("#ci"));
         assert_eq!(ci_only.len(), 1);
         assert_eq!(ci_only.first().map(|m| m.id.as_str()), Some("m1"));
+    }
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::*;
+
+    fn session(id: &str, status: SessionStatus, native_id: Option<&str>) -> Session {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "kind": "claude", "label": "", "cwd": "/p", "branch": null,
+            "role": "worker", "status": status, "model": null,
+            "cost": {"usd": 0.0, "input_tokens": 0, "output_tokens": 0},
+            "parent": null, "created_ms": 0, "transport": "t", "native_id": native_id,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn counts_only_what_a_restart_takes_away() {
+        use SessionStatus::*;
+        let mut state = State::default();
+        let mut busy_in_background = session("bg", Idle, Some("n"));
+        busy_in_background.bg_procs = vec![BgProc {
+            pid: 1,
+            name: "x".into(),
+            cmdline: "x".into(),
+            elapsed_secs: 0,
+        }];
+        for s in [
+            session("idle", Idle, Some("n")),
+            session("sleeping", Sleeping, Some("n")),
+            session("ended", Exited, None),
+            session("starting", Starting, Some("n")),
+            session("busy", Busy, Some("n")),
+            session("approval", WaitingApproval, Some("n")),
+            session("unresumable", Idle, None),
+            busy_in_background,
+        ] {
+            state.sessions.insert(s.id.clone(), s);
+        }
+        let mut ids: Vec<&str> = state
+            .interrupted_by_restart()
+            .map(|s| s.id.as_str())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["approval", "bg", "busy", "starting", "unresumable"]);
     }
 }

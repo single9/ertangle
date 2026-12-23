@@ -1046,10 +1046,14 @@ fn roundtrip(req: &Request) -> Result<Frame> {
 
 /// Replaces an old daemon's parse error with what the agent can act on.
 fn agent_error(message: String) -> String {
-    let Some(version) = crate::older_daemon(&message) else {
+    let Some(version) = crate::query_older_daemon(&message) else {
         return message;
     };
-    match crate::remote_daemon_addr() {
+    older_daemon_message(&version, crate::remote_daemon_addr().as_deref())
+}
+
+fn older_daemon_message(version: &str, remote: Option<&str>) -> String {
+    match remote {
         Some(host) => format!(
             "the ertangle daemon on {host} is still {version}; it has to be restarted on that host to use this"
         ),
@@ -4338,5 +4342,21 @@ mod merge_strategy_tests {
         .unwrap();
         let note = out["note"].as_str().expect("note in mcp response");
         assert!(note.contains("assignee context is 212k tokens"), "{note}");
+    }
+}
+
+#[cfg(test)]
+mod older_daemon_tests {
+    use super::older_daemon_message;
+
+    #[test]
+    fn a_remote_daemon_is_named_and_not_restarted_from_here() {
+        let text = older_daemon_message("1.0.0", Some("box:7000"));
+        assert!(
+            text.contains("box:7000") && text.contains("1.0.0"),
+            "{text}"
+        );
+        assert!(!text.contains("ertangle restart"), "{text}");
+        assert!(older_daemon_message("1.0.0", None).contains("ertangle restart"));
     }
 }

@@ -1083,15 +1083,15 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
         }
         "restart" | "restart!" => {
             // Restarting interrupts running turns across all projects (new daemon auto-resumes). Confirm if any are running.
-            let live = app.state.live_sessions().count();
+            let live = app.state.interrupted_by_restart().count();
             if verb == "restart" && live > 0 {
                 app.status = tr!(
-                    "restart 會重啟共用的 daemon，中斷 {n} 個執行中的 session 並自動接續。確定請輸入 :restart!",
+                    "restart 會重啟共用的 daemon，中斷 {n} 個 session (可接續的會自動接續)。確定請輸入 :restart!",
                     n = live
                 );
             } else {
-                let local = writer.target_host(&Request::Restart) == "local"
-                    && ertangle_daemon::remote_daemon_addr().is_none();
+                let local =
+                    writer.target_host(&Request::Restart) == "local" && app.remote_addr.is_none();
                 send(writer, &Request::Restart)?;
                 app.restart_issued = local;
                 app.status = tr!("已要求 daemon 重啟，等待重連…");

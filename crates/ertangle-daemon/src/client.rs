@@ -322,13 +322,20 @@ pub fn outdated_daemon_version(
 
 /// [`outdated_daemon_version`] for the daemon [`Client::connect`] reaches, asked only when the
 /// error is about an unknown request.
-pub fn older_daemon(error: &str) -> Option<String> {
+pub fn query_older_daemon(error: &str) -> Option<String> {
+    query_older_daemon_with(error, || {
+        Client::connect().and_then(|mut c| c.daemon_version())
+    })
+}
+
+fn query_older_daemon_with(
+    error: &str,
+    daemon_version: impl FnOnce() -> Result<String>,
+) -> Option<String> {
     if !error.contains(UNKNOWN_REQUEST_MARKER) {
         return None;
     }
-    let version = Client::connect()
-        .and_then(|mut c| c.daemon_version())
-        .ok()?;
+    let version = daemon_version().ok()?;
     outdated_daemon_version(error, env!("CARGO_PKG_VERSION"), &version)
 }
 
@@ -419,7 +426,7 @@ pub fn ensure_daemon() -> Result<()> {
 
 #[cfg(test)]
 mod version_tests {
-    use super::outdated_daemon_version;
+    use super::{outdated_daemon_version, query_older_daemon_with};
 
     const UNKNOWN: &str = "無法解析請求：unknown variant `frob`, expected one of `hello`";
 
@@ -440,6 +447,18 @@ mod version_tests {
         for daemon in ["1.17.0+abc", "1.18.0", "garbage", "1.16"] {
             assert_eq!(outdated_daemon_version(UNKNOWN, "1.17.0", daemon), None);
         }
+    }
+
+    #[test]
+    fn a_failed_version_query_keeps_the_error() {
+        assert_eq!(
+            query_older_daemon_with(UNKNOWN, || anyhow::bail!("no daemon")),
+            None
+        );
+        assert_eq!(
+            query_older_daemon_with(UNKNOWN, || Ok("0.1.0".into())).as_deref(),
+            Some("0.1.0")
+        );
     }
 
     #[test]

@@ -2343,6 +2343,7 @@ fn test_app() -> App {
         .join(format!("ertangle-test-cfg-{}", std::process::id()))
         .join("config.toml");
     app.startup_project_check = None;
+    app.remote_addr = None;
     // Answer-key arming is covered by dedicated tests; others answer right away.
     app.question_arm_delay = std::time::Duration::ZERO;
     app
@@ -15491,6 +15492,56 @@ fn a_replaced_binary_reloads_only_the_issuing_tui_with_an_empty_input() {
     assert!(reconnect(true, "").reload_requested);
     for app in [reconnect(true, "draft"), reconnect(false, "")] {
         assert!(!app.reload_requested);
-        assert!(app.status.contains("TUI"), "{}", app.status);
+        assert_eq!(
+            crate::notice::current(&app),
+            Some(crate::notice::Notice::ReopenTui)
+        );
     }
+
+    // An open form or mode holds text outside the input box.
+    for mode in [Mode::Search, Mode::Settings, Mode::Pick, Mode::PairCode] {
+        let mut app = test_app();
+        app.binary = Some(stamp.clone());
+        app.restart_issued = true;
+        app.mode = mode;
+        app.local_reconnected = true;
+        app.apply_host_frame("local", old_ready("1.16.0"));
+        assert!(!app.reload_requested, "{mode:?}");
+        assert!(app.reopen_needed, "{mode:?}");
+    }
+}
+
+#[test]
+fn the_reopen_notice_outlives_later_status_messages() {
+    let mut app = test_app();
+    app.reopen_needed = true;
+    app.apply_host_frame("local", old_ready("1.16.0"));
+    let backend = ratatui::backend::TestBackend::new(200, 1);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| crate::draw::draw_status(f, f.area(), &app))
+        .unwrap();
+    let line: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol())
+        .filter(|s| *s != " ")
+        .collect();
+    let notice = crate::notice::Notice::ReopenTui.text().replace(' ', "");
+    assert!(line.starts_with(&notice), "{line}");
+}
+
+#[test]
+fn a_local_old_daemon_with_another_host_active_names_the_cli_command() {
+    let mut app = test_app();
+    app.apply_host_frame("local", old_ready("0.9.0"));
+    app.active_host = "box".into();
+    app.apply_host_frame("local", unknown_request_error());
+    assert!(app.status.contains("ertangle restart"), "{}", app.status);
+
+    app.remote_addr = Some("far:7000".into());
+    app.apply_host_frame("local", unknown_request_error());
+    assert!(app.status.contains("far:7000"), "{}", app.status);
 }
