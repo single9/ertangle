@@ -101,6 +101,14 @@ fn never_offers_an_older_or_equal_version() {
 }
 
 #[test]
+fn tells_an_older_daemon_from_a_current_one() {
+    assert!(is_older("1.0.0+abc", &v("1.1.0")));
+    assert!(!is_older("1.1.0+abc", &v("1.1.0")));
+    assert!(!is_older("1.2.0", &v("1.1.0")));
+    assert!(!is_older("garbage", &v("1.1.0")));
+}
+
+#[test]
 fn parses_latest_version_replies() {
     let url = "https://github.com/single9/ertangle/releases/tag/v1.16.0";
     assert_eq!(version_from_tag_url(url), Some(v("1.16.0")));

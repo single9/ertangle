@@ -485,6 +485,10 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
         "restart",
         ertangle_core::tr_noop!("重啟共用 daemon (換上新執行檔)；執行中的 session 自動接續，TUI 會自動重連；有 session 在跑時需 :restart! 確認"),
     ),
+    (
+        "update",
+        ertangle_core::tr_noop!("依安裝方式把本機的 ertangle 更新到最新版本 (不會重啟 daemon)"),
+    ),
 ];
 
 /// Give hints based on current input: list matching commands while typing command name; show usage once command name is complete.
@@ -1081,6 +1085,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
                 app.should_quit = true;
             }
         }
+        "update" => app.status = app.upgrader.start(),
         "restart" | "restart!" => {
             // Restarting interrupts running turns across all projects (new daemon auto-resumes). Confirm if any are running.
             let live = app.state.interrupted_by_restart().count();

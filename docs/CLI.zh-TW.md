@@ -52,6 +52,8 @@
 
 執行 `ertangle update` 安裝本機的最新版本，想讓 daemon 換成新版本時再執行 `ertangle restart`。更新不會詢問確認、不會中斷執行中的 session，也不會呼叫 `sudo`。
 
+在 TUI 中可用 `:update` 做同樣的事。執行中的 daemon 比已安裝版本舊時，即使沒有新版可安裝，`ertangle update` 也會提示。
+
 它更新的是你執行的那個執行檔，並沿用該執行檔的安裝方式：
 
 | 安裝方式 | `ertangle update` 的動作 |

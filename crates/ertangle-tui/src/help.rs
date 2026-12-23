@@ -175,6 +175,10 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
                 ":queue :unqueue",
                 tr_noop!("排隊 prompt (查看／clear)／取消最後一則放回輸入框"),
             ),
+            (
+                ":update",
+                tr_noop!("依安裝方式把本機的 ertangle 更新到最新版本，不會重啟 daemon (Space U)"),
+            ),
             (":quota", tr_noop!("各 agent 帳號額度與重置時間")),
             (
                 ":budget",

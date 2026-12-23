@@ -24,6 +24,9 @@ pub(crate) fn cmd_update() -> Result<()> {
                 version = plan.current.to_string()
             )
         );
+        if let Some(daemon) = update::outdated_daemon(&plan.current) {
+            print_restart_hint(daemon);
+        }
         return Ok(());
     };
     println!(
@@ -44,13 +47,17 @@ pub(crate) fn cmd_update() -> Result<()> {
         tr!("已安裝 ertangle {version}", version = outcome.installed)
     );
     if let Some(daemon) = outcome.daemon {
-        println!(
-            "{}",
-            tr!(
-                "執行中的 daemon 仍是 {version}，執行 `ertangle restart` 套用新版本",
-                version = daemon
-            )
-        );
+        print_restart_hint(daemon);
     }
     Ok(())
+}
+
+fn print_restart_hint(daemon: String) {
+    println!(
+        "{}",
+        tr!(
+            "執行中的 daemon 仍是 {version}，執行 `ertangle restart` 套用新版本",
+            version = daemon
+        )
+    );
 }

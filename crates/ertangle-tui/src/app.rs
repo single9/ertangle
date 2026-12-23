@@ -649,6 +649,8 @@ pub(crate) struct App {
     pub(crate) reopen_needed: bool,
     /// `ERTANGLE_REMOTE`, when even the "local" connection is another machine.
     pub(crate) remote_addr: Option<String>,
+    /// `:update` and the version installed on this machine.
+    pub(crate) upgrader: crate::upgrade::Upgrader,
 }
 
 impl App {
@@ -883,6 +885,7 @@ impl App {
             reload_requested: false,
             reopen_needed: false,
             remote_addr: ertangle_daemon::remote_daemon_addr(),
+            upgrader: Default::default(),
         }
     }
 

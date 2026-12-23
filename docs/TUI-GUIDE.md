@@ -266,6 +266,7 @@ Press `:` to open the command line with `Tab` completion:
 - `:handoff <agent> [note]` — Hand over current session to another agent
 - `:resume [prompt]` — Reconnect to an exited session and continue dialogue
 - `:restart` — Re-execute daemon and automatically resume in-flight sessions (`:restart!` when sessions would be interrupted). If a new version was installed, this TUI also reloads itself once the daemon is back. With text in the input box or a dialog open, and in other open TUIs, the status bar asks you to reopen the TUI instead
+- `:update` (or `Space U`) — Install the latest version on this machine, even while another host is shown. It runs in the background, keeps sessions running and never restarts the daemon; see [Updating](CLI.md#updating). While the local daemon is older than the installed binary, the status bar shows "<version> installed · :restart to apply", also after an update made with `ertangle update` or from another TUI. Source builds and `ERTANGLE_REMOTE` show no such notice
 - `:merge [--dry-run] [--resolve] [--strategy merge|squash|rebase]` — Merge session branch back to main
 - `:discard` / `:discard!` — (Diff view) Revert the hunk or entire file at cursor
 - `:queue` / `:unqueue` / `:queue clear` — View, pop, or clear prompt queue

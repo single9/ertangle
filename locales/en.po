@@ -1337,7 +1337,7 @@ msgstr "Unknown status: {s} (todo/doing/done/blocked)"
 msgid "{path} 是從原始碼建置的，未做任何變更。請在原始碼目錄執行 `git pull`，再用 `make install` (或原本的建置方式) 更新"
 msgstr "{path} was built from source, so nothing was changed. To update, run `git pull` in the source directory, then `make install` (or the way you built it)"
 
-#: src/cmd/update.rs
+#: src/cmd/update.rs crates/ertangle-tui/src/upgrade.rs
 msgid "已是最新版本 ({version})"
 msgstr "Already on the latest version ({version})"
 
@@ -1349,7 +1349,7 @@ msgstr "Updating ertangle {current} → {latest} (installed with: {method})"
 msgid "cargo install 會從原始碼編譯，需要比較久的時間"
 msgstr "cargo install compiles from source and takes longer"
 
-#: src/cmd/update.rs
+#: src/cmd/update.rs crates/ertangle-tui/src/upgrade.rs
 msgid "已安裝 ertangle {version}"
 msgstr "Installed ertangle {version}"
 
@@ -3119,7 +3119,7 @@ msgid "保留 worktree {path} 與分支 {branch}：{reason}。處理完後會自
 msgstr "Kept worktree {path} and branch {branch}: {reason}. They are removed automatically once that is settled, do not delete them by hand"
 
 #: crates/ertangle-daemon/src/update.rs
-msgid "安裝指令碼"
+msgid "安裝腳本"
 msgstr "install script"
 
 #: crates/ertangle-daemon/src/update.rs
@@ -3183,7 +3183,7 @@ msgid "無法執行 sh：{e}"
 msgstr "cannot run sh: {e}"
 
 #: crates/ertangle-daemon/src/update.rs
-msgid "安裝指令碼失敗：{reason}"
+msgid "安裝腳本失敗：{reason}"
 msgstr "the install script failed: {reason}"
 
 #: crates/ertangle-daemon/src/web_devices.rs
@@ -4430,6 +4430,10 @@ msgstr "Shut down the shared daemon (ending sessions of all projects) and quit; 
 #: crates/ertangle-tui/src/commands.rs
 msgid "重啟共用 daemon (換上新執行檔)；執行中的 session 自動接續，TUI 會自動重連；有 session 在跑時需 :restart! 確認"
 msgstr "Restart the shared daemon (new binary); running sessions auto-resume and the TUI reconnects; needs :restart! while sessions are live"
+
+#: crates/ertangle-tui/src/commands.rs
+msgid "依安裝方式把本機的 ertangle 更新到最新版本 (不會重啟 daemon)"
+msgstr "Update this machine's ertangle to the latest version the way it was installed (does not restart the daemon)"
 
 #: crates/ertangle-tui/src/commands.rs
 msgid "用法：:budget [session] <金額，或 token 數如 30M>"
@@ -5909,6 +5913,10 @@ msgid "排隊 prompt (查看／clear)／取消最後一則放回輸入框"
 msgstr "Queue a prompt (list / clear) / take back the last one into the input box"
 
 #: crates/ertangle-tui/src/help.rs
+msgid "依安裝方式把本機的 ertangle 更新到最新版本，不會重啟 daemon (Space U)"
+msgstr "Update this machine's ertangle to the latest version the way it was installed. The daemon is not restarted (Space U)"
+
+#: crates/ertangle-tui/src/help.rs
 msgid "各 agent 帳號額度與重置時間"
 msgstr "Quota and reset time for each agent account"
 
@@ -6256,6 +6264,10 @@ msgstr "Shut down the shared daemon and quit"
 #: crates/ertangle-tui/src/menu.rs
 msgid "重啟共用 daemon (自動重連)"
 msgstr "Restart shared daemon (auto-reconnect)"
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "更新本機的 ertangle 到最新版本"
+msgstr "Update this machine's ertangle to the latest version"
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "切換專案 (已知專案清單)"
@@ -6733,6 +6745,14 @@ msgstr "Opened link: {url}"
 #: crates/ertangle-tui/src/mouse.rs
 msgid "無法直接開啟連結 ({e})，已複製 ({backend})：{url}"
 msgstr "Cannot open link directly ({e}); copied ({backend}): {url}"
+
+#: crates/ertangle-tui/src/notice.rs
+msgid "{version} 已安裝 · :restart 套用"
+msgstr "{version} installed · :restart to apply"
+
+#: crates/ertangle-tui/src/notice.rs
+msgid "{version} 已安裝 · 執行 `ertangle restart` 套用"
+msgstr "{version} installed · run `ertangle restart` to apply"
 
 #: crates/ertangle-tui/src/notice.rs
 msgid "執行檔已更新，請重新開啟 TUI 以套用新版"
@@ -7838,6 +7858,30 @@ msgstr "(no description)"
 #: crates/ertangle-tui/src/tasks.rs
 msgid " 任務說明 (Enter 跳到負責人 · :task-status <狀態>) "
 msgstr " Task details (Enter go to assignee · :task-status <status>) "
+
+#: crates/ertangle-tui/src/upgrade.rs
+msgid "更新正在進行中"
+msgstr "An update is already running"
+
+#: crates/ertangle-tui/src/upgrade.rs
+msgid "正在檢查更新…"
+msgstr "Checking for updates…"
+
+#: crates/ertangle-tui/src/upgrade.rs
+msgid "更新失敗：{e}"
+msgstr "Update failed: {e}"
+
+#: crates/ertangle-tui/src/upgrade.rs
+msgid "原始碼建置的版本不會自動更新，請在原始碼目錄執行 `git pull` 後重新建置"
+msgstr "A source build is not updated automatically. Run `git pull` in the source directory and build again"
+
+#: crates/ertangle-tui/src/upgrade.rs
+msgid "正在安裝 ertangle {version}，cargo install 需要編譯，會花較久時間…"
+msgstr "Installing ertangle {version}. cargo install compiles and takes longer…"
+
+#: crates/ertangle-tui/src/upgrade.rs
+msgid "正在安裝 ertangle {version}…"
+msgstr "Installing ertangle {version}…"
 
 #: crates/ertangle-tui/src/xhost.rs
 msgid "用法：:hosts [status | pair <主機> [host:port] | rename <主機> <新名稱> | enable|disable|forget <主機>]"

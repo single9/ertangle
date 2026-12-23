@@ -49,7 +49,7 @@ impl Method {
     /// Short name of the method, for display.
     pub fn name(&self) -> String {
         match self {
-            Self::Script => tr!("安裝指令碼"),
+            Self::Script => tr!("安裝腳本"),
             Self::Binstall { .. } => "cargo binstall".into(),
             Self::CargoRegistry { .. } => "cargo install".into(),
             Self::CargoGit { .. } => "cargo install --git".into(),
@@ -170,12 +170,35 @@ pub struct Outcome {
     pub log: String,
 }
 
+fn method_of(exe: &Path) -> Method {
+    let record = record_path(exe).and_then(|p| std::fs::read_to_string(p).ok());
+    detect(RELEASE_BUILD, exe, record.as_deref())
+}
+
+/// Version of the binary at `exe`, which may be newer than this process. `None` for source
+/// builds, which are rebuilt too often to be worth announcing.
+pub fn installed_version(exe: &Path) -> Option<Version> {
+    let exe = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    if method_of(&exe) == Method::Source {
+        return None;
+    }
+    probe_version(&exe, &Env::default()).and_then(|v| Version::parse(&v))
+}
+
+/// The running daemon's version, when it is older than `current`.
+pub fn outdated_daemon(current: &Version) -> Option<String> {
+    daemon_version().filter(|v| is_older(v, current))
+}
+
+fn is_older(version: &str, than: &Version) -> bool {
+    Version::parse(version).is_some_and(|v| v < *than)
+}
+
 /// Finds the installation method of the running binary and the latest version.
 pub fn plan() -> Result<Plan> {
     let exe = crate::current_exe_path().context(tr!("無法取得目前執行檔的路徑"))?;
     let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
-    let record = record_path(&exe).and_then(|p| std::fs::read_to_string(p).ok());
-    let method = detect(RELEASE_BUILD, &exe, record.as_deref());
+    let method = method_of(&exe);
     let env = Env::default();
     let running = Version::parse(env!("CARGO_PKG_VERSION"))
         .ok_or_else(|| anyhow!(tr!("無法解析目前的版本號")))?;
@@ -513,7 +536,7 @@ fn run_script(
     let stderr = String::from_utf8_lossy(&out.stderr);
     if !out.status.success() {
         let reason = failure_reason(&stderr);
-        bail!(tr!("安裝指令碼失敗：{reason}", reason = reason));
+        bail!(tr!("安裝腳本失敗：{reason}", reason = reason));
     }
     let mut log = String::from_utf8_lossy(&out.stdout).into_owned();
     match output {

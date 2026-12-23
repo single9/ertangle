@@ -15534,6 +15534,30 @@ fn the_reopen_notice_outlives_later_status_messages() {
 }
 
 #[test]
+fn the_installed_notice_lasts_until_the_daemon_catches_up() {
+    use crate::notice::Notice;
+    let installed = |use_cli| {
+        Some(Notice::Installed {
+            version: "1.17.0".into(),
+            use_cli,
+        })
+    };
+    let mut app = test_app();
+    app.upgrader.installed = ertangle_daemon::update::Version::parse("1.17.0");
+    app.reopen_needed = true;
+    app.apply_host_frame("local", old_ready("1.16.0+abc"));
+    assert_eq!(crate::notice::current(&app), installed(false));
+    app.active_host = "box".into();
+    assert_eq!(crate::notice::current(&app), installed(true));
+    app.apply_host_frame("local", old_ready("1.17.0+def"));
+    assert_eq!(crate::notice::current(&app), Some(Notice::ReopenTui));
+
+    app.apply_host_frame("local", old_ready("1.16.0"));
+    app.remote_addr = Some("far:7000".into());
+    assert_eq!(crate::notice::current(&app), Some(Notice::ReopenTui));
+}
+
+#[test]
 fn a_local_old_daemon_with_another_host_active_names_the_cli_command() {
     let mut app = test_app();
     app.apply_host_frame("local", old_ready("0.9.0"));

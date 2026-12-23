@@ -1,7 +1,5 @@
 # T227: `ertangle update` installs the latest version for every installation method
 
-Status: ready-for-agent
-
 Priority: P2 / Scope: CLI, TUI, installer, release workflow / Depends on: T226
 
 ## Problem

@@ -52,6 +52,8 @@ Every structured agent session is automatically injected with a stdio MCP server
 
 Run `ertangle update` to install the latest version on this machine, then `ertangle restart` when you want the daemon to use it. The update does not ask for confirmation, does not interrupt running sessions, and never calls `sudo`.
 
+In the TUI, `:update` does the same. When the running daemon is older than the installed version, `ertangle update` says so even if there is nothing to install.
+
 It updates the binary you ran, using the way that binary was installed:
 
 | Installed with | What `ertangle update` does |

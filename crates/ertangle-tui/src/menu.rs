@@ -94,6 +94,11 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
                     Act::Cmd("restart"),
                 ),
                 it(
+                    'U',
+                    ertangle_core::tr_noop!("更新本機的 ertangle 到最新版本"),
+                    Act::Cmd("update"),
+                ),
+                it(
                     'P',
                     ertangle_core::tr_noop!("切換專案 (已知專案清單)"),
                     Act::Cmd("project open"),

@@ -48,6 +48,7 @@ mod strip;
 mod tasks;
 mod term_reply;
 mod theme;
+mod upgrade;
 mod xhost;
 
 pub(crate) use app::*;
@@ -571,6 +572,17 @@ fn event_loop(
                 }
             }
         }
+
+        // `ERTANGLE_REMOTE` means the daemon is elsewhere, so a local install says nothing
+        // about it.
+        if let (Some(stamp), None) = (&app.binary, &app.remote_addr) {
+            app.upgrader.watch(stamp);
+        }
+        let (line, changed) = app.upgrader.poll();
+        if let Some(line) = line {
+            app.status = line;
+        }
+        dirty |= changed;
 
         // Leave before reading more input, which the new process would not get.
         if app.reload_requested {
