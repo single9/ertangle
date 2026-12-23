@@ -232,7 +232,6 @@ mod tests {
     fn runs_one_update_at_a_time() {
         let mut upgrader = Upgrader {
             job: |tx| {
-                std::thread::sleep(Duration::from_millis(50));
                 let _ = tx.send(Msg::Done("done".into()));
             },
             ..Default::default()

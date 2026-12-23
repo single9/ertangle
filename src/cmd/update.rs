@@ -53,11 +53,18 @@ pub(crate) fn cmd_update() -> Result<()> {
 }
 
 fn print_restart_hint(daemon: String) {
+    // `ertangle restart` alone would go to the remote daemon.
+    let command = if ertangle_daemon::remote_daemon_addr().is_some() {
+        "env -u ERTANGLE_REMOTE ertangle restart"
+    } else {
+        "ertangle restart"
+    };
     println!(
         "{}",
         tr!(
-            "執行中的 daemon 仍是 {version}，執行 `ertangle restart` 套用新版本",
-            version = daemon
+            "執行中的 daemon 仍是 {version}，執行 `{command}` 套用新版本",
+            version = daemon,
+            command = command
         )
     );
 }

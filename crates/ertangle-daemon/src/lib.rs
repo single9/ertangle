@@ -1629,13 +1629,15 @@ pub(crate) const DETACH_ENV: &str = "ERTANGLE_DETACH";
 /// Leaves the terminal of the client that started this daemon, so that closing it does not end the
 /// daemon. Does nothing for a daemon started by hand. Call it before starting any thread.
 pub fn detach_if_requested() {
-    if std::env::var_os(DETACH_ENV).is_none() {
-        return;
-    }
+    let requested = std::env::var_os(DETACH_ENV).is_some();
     // Agents inherit the environment and may start daemons of their own.
     std::env::remove_var(DETACH_ENV);
-    if let Err(e) = nix::unistd::setsid() {
-        tracing::warn!("無法脫離終端機，關閉終端機可能會結束 daemon：{e}");
+    // v1.16 and older did not ask for it, but gave the daemons they started no stdin.
+    let restarted = std::env::var_os(RESTARTED_ENV).is_some()
+        && !std::io::IsTerminal::is_terminal(&std::io::stdin());
+    if requested || restarted {
+        // The only error is that this process already leads its session or process group.
+        let _ = nix::unistd::setsid();
     }
 }
 

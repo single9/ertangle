@@ -790,7 +790,7 @@ msgid "最多顯示幾行 diff (0 代表不限制)"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
-msgid "有執行中的 session 時不詢問，直接重啟"
+msgid "會中斷 session 時不詢問，直接重啟"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
@@ -1354,7 +1354,7 @@ msgid "已安裝 ertangle {version}"
 msgstr ""
 
 #: src/cmd/update.rs
-msgid "執行中的 daemon 仍是 {version}，執行 `ertangle restart` 套用新版本"
+msgid "執行中的 daemon 仍是 {version}，執行 `{command}` 套用新版本"
 msgstr ""
 
 #: src/cmd/web.rs
@@ -4384,7 +4384,7 @@ msgid "關閉共用 daemon (結束所有專案的 session)並離開；有 sessio
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
-msgid "重啟共用 daemon (換上新執行檔)；執行中的 session 自動接續，TUI 會自動重連；有 session 在跑時需 :restart! 確認"
+msgid "重啟共用 daemon (換上新執行檔)；執行中的 session 自動接續，TUI 會自動重連；會中斷 session 時需 :restart! 確認"
 msgstr ""
 
 #: crates/ertangle-tui/src/commands.rs
@@ -5925,6 +5925,14 @@ msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
 msgid "忙碌／閒置／失敗／結束"
+msgstr ""
+
+#: crates/ertangle-tui/src/help.rs
+msgid "狀態列：有新版本可安裝"
+msgstr ""
+
+#: crates/ertangle-tui/src/help.rs
+msgid "狀態列：新版本已安裝，重啟 daemon 後套用"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs

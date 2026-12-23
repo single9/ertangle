@@ -608,7 +608,7 @@ enum Cmd {
     Shutdown,
     /// 重啟常駐的 daemon (換上新執行檔)，執行中的 session 自動接續
     Restart {
-        /// 有執行中的 session 時不詢問，直接重啟
+        /// 會中斷 session 時不詢問，直接重啟
         #[arg(short, long)]
         yes: bool,
     },
@@ -786,7 +786,10 @@ fn main() -> Result<()> {
     }
 
     match cli.cmd.unwrap_or(Cmd::Tui { project: None }) {
-        Cmd::Tui { project } => ertangle_tui::run(project.or(cli.project)),
+        Cmd::Tui { project } => {
+            log_to_file();
+            ertangle_tui::run(project.or(cli.project))
+        }
         Cmd::Daemon {
             listen,
             web,
@@ -1024,13 +1027,37 @@ fn main() -> Result<()> {
     }
 }
 
+/// Where a TUI process logs, set by [`log_to_file`]. `None` inside when the file cannot be opened.
+static TUI_LOG: std::sync::OnceLock<Option<std::fs::File>> = std::sync::OnceLock::new();
+
+/// Sends log lines to `tui.log` in the state directory from now on: on stderr they would be
+/// drawn over the TUI.
+fn log_to_file() {
+    let dir = ertangle_daemon::state_dir();
+    let file = std::fs::create_dir_all(&dir).and_then(|()| {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("tui.log"))
+    });
+    TUI_LOG.get_or_init(|| file.ok());
+}
+
+fn log_writer() -> Box<dyn std::io::Write> {
+    match TUI_LOG.get() {
+        None => Box::new(std::io::stderr()),
+        Some(Some(file)) => Box::new(file),
+        Some(None) => Box::new(std::io::sink()),
+    }
+}
+
 fn init_tracing() {
     use tracing_subscriber::EnvFilter;
     let filter = EnvFilter::try_from_env("ERTANGLE_LOG").unwrap_or_else(|_| EnvFilter::new("warn"));
     // Initialize global tracing subscriber; ignore if already initialized by another module.
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_writer(std::io::stderr)
+        .with_writer(log_writer)
         .try_init();
 }
 

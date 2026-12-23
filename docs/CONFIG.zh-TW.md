@@ -202,7 +202,7 @@ TUI 開啟期間，ertangle 會查詢是否有新的發行版。有新版本發�
 | `cargo install`、`cargo binstall` | `GET https://crates.io/api/v1/crates/ertangle` |
 | 原始碼建置 | 不發出請求 |
 
-- 本機所有 TUI 合計每 24 小時最多一次。查詢失敗也算一次，只寫入記錄檔。
+- 本機所有 TUI 合計每 24 小時最多一次。查詢失敗也算一次，只寫入 state 目錄的 `tui.log`。
 - 透過 `curl` (或 `wget`) 發出，只送出固定的用戶端名稱 `ertangle-update`，不包含任何關於你、專案或設定的資訊。與任何網路請求相同，伺服器看得到你的 IP 位址。
 - 版本清單快取在 state 目錄的 `update-check.json`。
 

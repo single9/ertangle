@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::path::PathBuf;
 
 use super::*;
 
@@ -15,10 +14,6 @@ fn rel(version: &str, age_ms: u64) -> Release {
         version: version.into(),
         published_ms: NOW - age_ms,
     }
-}
-
-fn tmp_dir() -> PathBuf {
-    std::env::temp_dir().join(crate::new_id("releases-test"))
 }
 
 #[test]
@@ -73,7 +68,7 @@ fn parses_timestamps() {
 
 #[test]
 fn asks_once_a_day_and_evaluates_on_every_call() {
-    let dir = tmp_dir();
+    let dir = ertangle_test_support::temp_dir("releases-test");
     let asked = Cell::new(0);
     let run = |current: &str, now| {
         check(&dir, Source::Github, &v(current), now, || {
@@ -91,12 +86,11 @@ fn asks_once_a_day_and_evaluates_on_every_call() {
     // A clock set far back does not stop the checks.
     run("1.0.0", NOW - 30 * DAY);
     assert_eq!(asked.get(), 3);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_failed_check_counts_for_the_day_and_shows_nothing() {
-    let dir = tmp_dir();
+    let dir = ertangle_test_support::temp_dir("releases-test");
     let fail = check(&dir, Source::CratesIo, &v("1.0.0"), NOW, || {
         Err(anyhow!("offline"))
     });
@@ -105,24 +99,22 @@ fn a_failed_check_counts_for_the_day_and_shows_nothing() {
         panic!("asked twice in a day")
     });
     assert_eq!(again, None);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn another_source_neither_asks_again_nor_borrows_the_list() {
-    let dir = tmp_dir();
+    let dir = ertangle_test_support::temp_dir("releases-test");
     let old = vec![rel("9.0.0", 9 * DAY)];
     check(&dir, Source::Github, &v("1.0.0"), NOW, || Ok(old));
     let other = check(&dir, Source::CratesIo, &v("1.0.0"), NOW, || {
         panic!("asked twice in a day")
     });
     assert_eq!(other, None);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn simultaneous_callers_claim_one_request() {
-    let dir = tmp_dir();
+    let dir = ertangle_test_support::temp_dir("releases-test");
     let claims: Vec<bool> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..8)
             .map(|_| scope.spawn(|| claim(&dir, Source::Github, NOW).unwrap().0))
@@ -130,7 +122,6 @@ fn simultaneous_callers_claim_one_request() {
         workers.into_iter().map(|w| w.join().unwrap()).collect()
     });
     assert_eq!(claims.iter().filter(|c| **c).count(), 1);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

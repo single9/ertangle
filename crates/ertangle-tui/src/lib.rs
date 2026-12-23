@@ -573,12 +573,8 @@ fn event_loop(
             }
         }
 
-        // `ERTANGLE_REMOTE` means the daemon is elsewhere, so a local install says nothing
-        // about it.
-        if let (Some(stamp), None) = (&app.binary, &app.remote_addr) {
-            app.upgrader.watch(stamp);
-        }
         if let Some(stamp) = &app.binary {
+            app.upgrader.watch(stamp);
             app.upgrader.check_releases(stamp);
         }
         let (line, changed) = app.upgrader.poll();

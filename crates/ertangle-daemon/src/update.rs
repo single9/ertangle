@@ -174,7 +174,11 @@ pub struct Outcome {
 }
 
 fn method_of(exe: &Path) -> Method {
-    let record = record_path(exe).and_then(|p| std::fs::read_to_string(p).ok());
+    // Older cargo-binstall versions only write the second one.
+    let record = [".crates2.json", ".crates.toml"].iter().find_map(|name| {
+        let text = std::fs::read_to_string(record_path(exe, name)?).ok()?;
+        record_source(&text).is_some().then_some(text)
+    });
     detect(RELEASE_BUILD, exe, record.as_deref())
 }
 
@@ -242,9 +246,9 @@ impl Env {
     }
 }
 
-/// `<dir of exe>/../.crates2.json`, the record of the cargo root that holds `exe`.
-fn record_path(exe: &Path) -> Option<PathBuf> {
-    cargo_root(exe).map(|root| root.join(".crates2.json"))
+/// `<dir of exe>/../<name>`, a record of the cargo root that holds `exe`.
+fn record_path(exe: &Path, name: &str) -> Option<PathBuf> {
+    cargo_root(exe).map(|root| root.join(name))
 }
 
 fn cargo_root(exe: &Path) -> Option<PathBuf> {
@@ -253,18 +257,33 @@ fn cargo_root(exe: &Path) -> Option<PathBuf> {
     (dir.file_name()? == "bin").then(|| dir.parent().map(Path::to_path_buf))?
 }
 
-/// Cargo's source id of the record that owns the `ertangle` binary.
-fn record_source(json: &str) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+/// Cargo's source id of the entry that owns the `ertangle` binary, in the text of
+/// `.crates2.json` or `.crates.toml`.
+fn record_source(text: &str) -> Option<String> {
+    let key = json_record_key(text).or_else(|| toml_record_key(text))?;
+    // The key reads `<name> <version> (<source>)`.
+    let (_, source) = key.split_once(" (")?;
+    source.strip_suffix(')').map(str::to_string)
+}
+
+fn json_record_key(text: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
     let installs = value.get("installs")?.as_object()?;
     let (key, _) = installs.iter().find(|(_, info)| {
         info.get("bins")
             .and_then(|b| b.as_array())
             .is_some_and(|b| b.iter().any(|v| v.as_str() == Some(BIN_NAME)))
     })?;
-    // The key reads `<name> <version> (<source>)`.
-    let (_, source) = key.split_once(" (")?;
-    source.strip_suffix(')').map(str::to_string)
+    Some(key.clone())
+}
+
+fn toml_record_key(text: &str) -> Option<String> {
+    let value: toml::Table = toml::from_str(text).ok()?;
+    let (key, _) = value.get("v1")?.as_table()?.iter().find(|(_, bins)| {
+        bins.as_array()
+            .is_some_and(|b| b.iter().any(|v| v.as_str() == Some(BIN_NAME)))
+    })?;
+    Some(key.clone())
 }
 
 fn detect(release: bool, exe: &Path, record: Option<&str>) -> Method {
@@ -459,7 +478,7 @@ fn install(plan: &Plan, output: Output, env: &Env) -> Result<Outcome> {
         .ok_or_else(|| anyhow!(tr!("無法取得目前執行檔的路徑")))?;
     ensure_writable(dir)?;
     let log = match cargo_args(&plan.method, version) {
-        Some(args) => run_cargo(&plan.method, &args, output, env)?,
+        Some(args) => run_cargo(&plan.method, dir, &args, output, env)?,
         None if plan.method == Method::Script => run_script(&plan.exe, dir, version, output, env)?,
         None => bail!(tr!("原始碼建置的版本無法自動更新")),
     };
@@ -479,18 +498,31 @@ fn install(plan: &Plan, output: Output, env: &Env) -> Result<Outcome> {
     })
 }
 
-fn run_cargo(method: &Method, args: &[OsString], output: Output, env: &Env) -> Result<String> {
+fn run_cargo(
+    method: &Method,
+    dir: &Path,
+    args: &[OsString],
+    output: Output,
+    env: &Env,
+) -> Result<String> {
+    // Outside the user's project, whose `rust-toolchain.toml` and `.cargo/config.toml` would
+    // otherwise apply to this build.
+    let cargo = || {
+        let mut cmd = env.command("cargo");
+        cmd.current_dir(dir);
+        cmd
+    };
     let binstall = matches!(method, Method::Binstall { .. });
-    if env.command("cargo").arg("--version").output().is_err() {
+    if cargo().arg("--version").output().is_err() {
         bail!(tr!("找不到 cargo，請先安裝 Rust 工具鏈"));
     }
     if binstall {
-        let probe = env.command("cargo").args(["binstall", "-V"]).output();
+        let probe = cargo().args(["binstall", "-V"]).output();
         if !probe.is_ok_and(|o| o.status.success()) {
             bail!(tr!("找不到 cargo-binstall，請先安裝"));
         }
     }
-    let mut cmd = env.command("cargo");
+    let mut cmd = cargo();
     cmd.args(args).stdin(Stdio::null());
     let (status, log) = match output {
         Output::Stream => (cmd.status()?, String::new()),

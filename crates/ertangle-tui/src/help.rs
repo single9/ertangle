@@ -215,6 +215,8 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
                 tr_noop!("agent:model；!bypass 表示跳過所有權限檢查"),
             ),
             ("● ○ ✗ ✓", tr_noop!("忙碌／閒置／失敗／結束")),
+            ("· :update", tr_noop!("狀態列：有新版本可安裝")),
+            ("· :restart", tr_noop!("狀態列：新版本已安裝，重啟 daemon 後套用")),
             ("⊘", tr_noop!("已達用量上限而停止；Enter 可調高上限並繼續")),
             (
                 "⧗<ID>",

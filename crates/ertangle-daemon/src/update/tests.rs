@@ -8,12 +8,6 @@ fn v(text: &str) -> Version {
     Version::parse(text).unwrap()
 }
 
-fn tmp_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join(crate::new_id("update-test"));
-    fs::create_dir_all(&dir).unwrap();
-    fs::canonicalize(dir).unwrap()
-}
-
 fn record(source: &str) -> String {
     format!(
         r#"{{"installs":{{"other 1.0.0 (registry+x)":{{"bins":["other"]}},"ertangle 1.6.0 ({source})":{{"bins":["ertangle"]}}}}}}"#
@@ -68,11 +62,30 @@ fn ignores_malformed_and_unrelated_records() {
 #[test]
 fn reads_only_the_record_beside_the_binary() {
     // A stale record in another root, such as `~/.cargo` for a binary in `~/.local/bin`.
-    let home = tmp_dir();
+    let home = ertangle_test_support::temp_dir("update-test");
     let exe = home.join(".local/bin/ertangle");
-    assert_eq!(record_path(&exe), Some(home.join(".local/.crates2.json")));
-    assert_eq!(record_path(&home.join("target/release/ertangle")), None);
-    fs::remove_dir_all(home).unwrap();
+    assert_eq!(
+        record_path(&exe, ".crates2.json"),
+        Some(home.join(".local/.crates2.json"))
+    );
+    assert_eq!(
+        record_path(&home.join("target/release/ertangle"), ".crates2.json"),
+        None
+    );
+}
+
+#[test]
+fn falls_back_to_the_older_cargo_record() {
+    let home = ertangle_test_support::temp_dir("update-test");
+    let exe = home.join("bin/ertangle");
+    let source = "registry+https://github.com/rust-lang/crates.io-index";
+    let old = format!("[v1]\n\"ertangle 1.6.0 ({source})\" = [\"ertangle\"]\n");
+    fs::write(home.join(".crates.toml"), &old).unwrap();
+    assert_eq!(record_source(&old).as_deref(), Some(source));
+    assert_ne!(method_of(&exe), Method::Source);
+    // A record without ertangle does not hide the other file.
+    fs::write(home.join(".crates2.json"), r#"{"installs":{}}"#).unwrap();
+    assert_ne!(method_of(&exe), Method::Source);
 }
 
 #[test]
@@ -149,10 +162,13 @@ fn builds_exact_cargo_commands() {
 #[test]
 fn missing_cargo_is_one_line() {
     let env = Env {
-        vars: vec![("PATH", tmp_dir().into())],
+        vars: vec![(
+            "PATH",
+            ertangle_test_support::temp_dir("update-test").into(),
+        )],
     };
     let method = Method::CargoRegistry { root: "/r".into() };
-    let err = run_cargo(&method, &[], Output::Capture, &env).unwrap_err();
+    let err = run_cargo(&method, Path::new("/"), &[], Output::Capture, &env).unwrap_err();
     assert!(err.to_string().contains("cargo"));
     assert_eq!(err.to_string().lines().count(), 1);
 }
@@ -175,6 +191,20 @@ fn sh(script: &str, dir: &Path) {
     assert!(status.success(), "{script}");
 }
 
+/// Puts a release whose binary runs `body` into `fixtures`.
+fn publish(fixtures: &Path, body: &str) {
+    fs::write(fixtures.join("binary"), format!("#!/bin/sh\n{body}\n")).unwrap();
+    sh(
+        r#"for a in linux-x86_64 linux-arm64 macos-x86_64 macos-arm64; do
+  cp binary ertangle-$a
+  chmod 755 ertangle-$a
+  tar -czf ertangle-$a.tar.gz ertangle-$a
+  (sha256sum ertangle-$a.tar.gz 2>/dev/null || shasum -a 256 ertangle-$a.tar.gz) > ertangle-$a.tar.gz.sha256
+done"#,
+        fixtures,
+    );
+}
+
 fn find_tool(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|d| d.join(name))
@@ -183,7 +213,7 @@ fn find_tool(name: &str) -> Option<PathBuf> {
 
 impl Sandbox {
     fn new(sha_tool: bool) -> Self {
-        let root = tmp_dir();
+        let root = ertangle_test_support::temp_dir("update-test");
         let (tools, fixtures, bin) = (root.join("tools"), root.join("fx"), root.join("bin"));
         for dir in [&tools, &fixtures, &bin] {
             fs::create_dir_all(dir).unwrap();
@@ -207,15 +237,7 @@ impl Sandbox {
             "printf '%s\\n' '#!/bin/sh' 'cp \"$FIXTURES/${2##*/}\" \"$4\"' > curl; chmod 755 curl",
             &tools,
         );
-        sh(
-            r#"for a in linux-x86_64 linux-arm64 macos-x86_64 macos-arm64; do
-  printf '#!/bin/sh\necho "ertangle 9.9.9"\n' > ertangle-$a
-  chmod 755 ertangle-$a
-  tar -czf ertangle-$a.tar.gz ertangle-$a
-  (sha256sum ertangle-$a.tar.gz 2>/dev/null || shasum -a 256 ertangle-$a.tar.gz) > ertangle-$a.tar.gz.sha256
-done"#,
-            &fixtures,
-        );
+        publish(&fixtures, r#"echo "ertangle 9.9.9""#);
         let exe = bin.join("ertangle");
         fs::write(&exe, OLD).unwrap();
         let env = Env {
@@ -256,12 +278,6 @@ done"#,
     }
 }
 
-impl Drop for Sandbox {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root); // Best effort cleanup.
-    }
-}
-
 #[test]
 fn script_replaces_the_binary_and_links_ert() {
     let sandbox = Sandbox::new(true);
@@ -293,6 +309,28 @@ fn wrong_checksum_keeps_the_old_binary() {
 }
 
 #[test]
+fn a_binary_that_cannot_run_keeps_the_old_one() {
+    let sandbox = Sandbox::new(true);
+    publish(&sandbox.root.join("fx"), "exit 1");
+    sandbox.assert_untouched("does not run on this system");
+}
+
+#[test]
+fn cargo_runs_outside_the_current_project() {
+    let sandbox = Sandbox::new(true);
+    sh(
+        "printf '%s\\n' '#!/bin/sh' 'pwd -P' > cargo; chmod 755 cargo",
+        &sandbox.root.join("tools"),
+    );
+    let method = Method::CargoRegistry {
+        root: sandbox.root.clone(),
+    };
+    let bin = sandbox.root.join("bin");
+    let log = run_cargo(&method, &bin, &[], Output::Capture, &sandbox.env).unwrap();
+    assert_eq!(Path::new(log.trim()), bin);
+}
+
+#[test]
 fn missing_sha_tool_keeps_the_old_binary() {
     Sandbox::new(false).assert_untouched("sha256sum/shasum not found");
 }
@@ -321,7 +359,7 @@ fn renamed_binary_is_refused() {
 
 #[test]
 fn reads_the_daemon_version_from_its_greeting() {
-    let dir = tmp_dir();
+    let dir = ertangle_test_support::temp_dir("update-test");
     let socket = dir.join("s");
     let listener = UnixListener::bind(&socket).unwrap();
     let server = std::thread::spawn(move || {

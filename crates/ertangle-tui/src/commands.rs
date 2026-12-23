@@ -483,7 +483,7 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "restart",
-        ertangle_core::tr_noop!("重啟共用 daemon (換上新執行檔)；執行中的 session 自動接續，TUI 會自動重連；有 session 在跑時需 :restart! 確認"),
+        ertangle_core::tr_noop!("重啟共用 daemon (換上新執行檔)；執行中的 session 自動接續，TUI 會自動重連；會中斷 session 時需 :restart! 確認"),
     ),
     (
         "update",

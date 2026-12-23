@@ -202,7 +202,7 @@ What is requested, from where, and how often:
 | `cargo install`, `cargo binstall` | `GET https://crates.io/api/v1/crates/ertangle` |
 | Source build | None |
 
-- At most one request per 24 hours, shared by all TUIs on the machine. A failed request counts too and is only logged.
+- At most one request per 24 hours, shared by all TUIs on the machine. A failed request counts too and is only logged to `tui.log` in the state directory.
 - It is made with `curl` (or `wget`) and sends only the generic client name `ertangle-update`: nothing about you, your machine's projects or your configuration. As with any request, the server sees your IP address.
 - The release list is cached in `update-check.json` in the state directory.
 

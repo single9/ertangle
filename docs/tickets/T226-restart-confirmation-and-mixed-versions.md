@@ -27,7 +27,7 @@ Priority: P2 / Scope: CLI, TUI, protocol / Depends on: -
 
 ## Implementation
 
-1. `ertangle restart`: with live sessions, say how many will be interrupted and ask for confirmation on a terminal. Without a terminal, refuse unless `--yes` is given. With no live sessions, restart as today.
+1. `ertangle restart`: when sessions would be interrupted (a turn, background process or open request; idle sessions that can be resumed do not count), say how many and ask for confirmation on a terminal. Without a terminal, refuse unless `--yes` is given. With no live sessions, restart as today.
 2. After `:restart`, once the daemon is back, the TUI that issued it re-executes itself if the binary on disk changed. Restore the terminal first. If the input box has text, do not reload; show a status hint to reopen the TUI. Other open TUIs only show the hint.
 3. When the client is newer than the daemon and the daemon does not know a request, show "the daemon is still <version>, restart to use this" instead of the parse error, in the CLI, TUI and MCP server (fixed English for agents).
 

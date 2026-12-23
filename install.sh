@@ -34,9 +34,9 @@ download() {
     url="$1"
     dest="$2"
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$url" -o "$dest"
+        curl -fsSL "$url" -o "$dest" --connect-timeout 20 --speed-limit 1 --speed-time 60
     elif command -v wget >/dev/null 2>&1; then
-        wget -qO "$dest" "$url"
+        wget -q -T 60 -O "$dest" "$url"
     else
         err "either curl or wget is required to download ertangle"
     fi
@@ -91,7 +91,7 @@ link_alias() {
     ert="${BINDIR}/ert"
     if [ ! -e "$ert" ] && [ ! -L "$ert" ]; then
         ln -s ertangle "$ert"
-        return 0
+        return
     fi
     if [ -L "$ert" ]; then
         case "$(readlink "$ert")" in
@@ -140,6 +140,8 @@ main() {
     tmpbin="$(mktemp "${BINDIR}/.ertangle.XXXXXX")" || err "cannot write to ${BINDIR}"
     cp "${tmpdir}/${asset}" "$tmpbin"
     chmod 755 "$tmpbin"
+    # For example a libc older than the one the release was built against.
+    "$tmpbin" --version >/dev/null || err "the downloaded binary does not run on this system; nothing was changed"
     mv -f "$tmpbin" "${BINDIR}/ertangle"
     tmpbin=""
 
@@ -148,9 +150,7 @@ main() {
     else
         say "Installed ertangle to ${BINDIR}/ertangle"
     fi
-    if "${BINDIR}/ertangle" --version >/dev/null 2>&1; then
-        "${BINDIR}/ertangle" --version
-    fi
+    "${BINDIR}/ertangle" --version
 
     case ":${PATH}:" in
         *":${BINDIR}:"*) ;;

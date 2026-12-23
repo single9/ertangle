@@ -860,6 +860,7 @@ dependencies = [
  "ertangle-protocol",
  "ertangle-test-support",
  "ertangle-tui",
+ "nix 0.28.0",
  "serde_json",
  "tempfile",
  "tr",

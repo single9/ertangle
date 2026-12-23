@@ -4,6 +4,8 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use nix::unistd::Pid;
+
 fn ertangle(root: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ertangle"));
     cmd.args(args)
@@ -34,8 +36,8 @@ impl Drop for Daemon<'_> {
     }
 }
 
-/// Pid and process group of the daemon on this test's socket.
-fn pid_and_group(root: &Path) -> (u32, u32) {
+/// Pid and session of the daemon on this test's socket.
+fn pid_and_session(root: &Path) -> (Pid, Pid) {
     use std::io::{BufRead, BufReader, Write};
     let sock = root.join("d.sock");
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -52,17 +54,9 @@ fn pid_and_group(root: &Path) -> (u32, u32) {
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).unwrap();
     let ready: serde_json::Value = serde_json::from_str(&line).unwrap();
-    let pid = u32::try_from(ready["pid"].as_u64().expect(&line)).unwrap();
-    let ps = Command::new("ps")
-        .args(["-o", "pgid=", "-p", &pid.to_string()])
-        .output()
-        .unwrap();
-    let group = String::from_utf8(ps.stdout)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    (pid, group)
+    let pid = i32::try_from(ready["pid"].as_u64().expect(&line)).unwrap();
+    let pid = Pid::from_raw(pid);
+    (pid, nix::unistd::getsid(Some(pid)).unwrap())
 }
 
 #[test]
@@ -71,8 +65,8 @@ fn a_daemon_started_by_the_tui_leaves_its_terminal() {
     // Without a terminal the TUI fails to draw, but it starts the daemon first.
     let _daemon = Daemon(&root, None);
     ertangle(&root, &["tui"]).status().unwrap();
-    let (pid, group) = pid_and_group(&root);
-    assert_eq!(group, pid);
+    let (pid, session) = pid_and_session(&root);
+    assert_eq!(session, pid);
 }
 
 #[test]
@@ -80,6 +74,18 @@ fn a_daemon_started_by_hand_stays_in_the_foreground() {
     let root = ertangle_test_support::temp_dir("ertangle-foreground").to_path_buf();
     let child = ertangle(&root, &["daemon"]).spawn().unwrap();
     let _daemon = Daemon(&root, Some(child));
-    let (pid, group) = pid_and_group(&root);
-    assert_ne!(group, pid);
+    let (pid, session) = pid_and_session(&root);
+    assert_ne!(session, pid);
+}
+
+#[test]
+fn a_daemon_restarted_by_a_version_that_did_not_detach_leaves_its_terminal() {
+    let root = ertangle_test_support::temp_dir("ertangle-redetach").to_path_buf();
+    let child = ertangle(&root, &["daemon"])
+        .env("ERTANGLE_RESTARTED", "1")
+        .spawn()
+        .unwrap();
+    let _daemon = Daemon(&root, Some(child));
+    let (pid, session) = pid_and_session(&root);
+    assert_eq!(session, pid);
 }
