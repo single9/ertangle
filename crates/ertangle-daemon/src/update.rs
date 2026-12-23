@@ -4,6 +4,7 @@
 //! needs a terminal, and neither restarts the daemon or calls `sudo`.
 
 use std::ffi::{OsStr, OsString};
+use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use ertangle_protocol::{decode_line, encode_line, Frame, Request};
+use nix::fcntl::{Flock, FlockArg};
 use tr::tr;
 
 mod releases;
@@ -21,6 +23,7 @@ pub use releases::new_version;
 pub const RELEASE_BUILD: bool = option_env!("ERTANGLE_RELEASE_BUILD").is_some();
 
 const INSTALL_SCRIPT: &str = include_str!("../install.sh");
+const LOCK_FILE: &str = "update.lock";
 const BIN_NAME: &str = "ertangle";
 const LATEST_RELEASE_URL: &str = "https://github.com/single9/ertangle/releases/latest";
 const CRATE_URL: &str = "https://crates.io/api/v1/crates/ertangle";
@@ -225,11 +228,62 @@ pub fn plan() -> Result<Plan> {
     })
 }
 
-/// Installs the version of `plan`. The old binary stays in place on any failure.
+/// Installs the version of `plan`. The old binary stays in place on any failure, and only one
+/// update runs on this machine at a time.
 pub fn run(plan: &Plan, output: Output) -> Result<Outcome> {
+    let _lock = lock(&crate::state_dir())?;
     let mut outcome = install(plan, output, &Env::default())?;
     outcome.daemon = daemon_version().filter(|v| *v != outcome.installed);
     Ok(outcome)
+}
+
+fn lock(dir: &Path) -> Result<Flock<File>> {
+    Flock::lock(open_lock(dir, LOCK_FILE)?, FlockArg::LockExclusiveNonblock)
+        .map_err(|_| anyhow!(tr!("更新正在進行中")))
+}
+
+fn open_lock(dir: &Path, name: &str) -> Result<File> {
+    std::fs::create_dir_all(dir)?;
+    let mut options = File::options();
+    Ok(options.create(true).append(true).open(dir.join(name))?)
+}
+
+/// Whether an update is running on this machine.
+pub fn in_progress() -> bool {
+    let file = File::open(crate::state_dir().join(LOCK_FILE));
+    file.is_ok_and(|f| Flock::lock(f, FlockArg::LockSharedNonblock).is_err())
+}
+
+/// Output of the last update started by [`run_detached`].
+pub fn log_path() -> PathBuf {
+    crate::state_dir().join("update.log")
+}
+
+/// Like [`run`], but in a process of its own, which goes on when this one ends or its terminal is
+/// closed. Waits for it and returns the installed version.
+pub fn run_detached(plan: &Plan) -> Result<String> {
+    if in_progress() {
+        bail!(tr!("更新正在進行中"));
+    }
+    std::fs::create_dir_all(crate::state_dir())?;
+    run_logged(plan, &log_path())
+}
+
+fn run_logged(plan: &Plan, log_path: &Path) -> Result<String> {
+    let log = File::create(log_path)?;
+    let status = Command::new(&plan.exe)
+        .arg("update")
+        .env(crate::DETACH_ENV, "1")
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .status()?;
+    if !status.success() {
+        let log = std::fs::read_to_string(log_path).unwrap_or_default();
+        let reason = failure_reason(&log);
+        bail!("{}", reason.strip_prefix("Error: ").unwrap_or(reason));
+    }
+    probe_version(&plan.exe, &Env::default()).ok_or_else(|| anyhow!(tr!("無法解析目前的版本號")))
 }
 
 /// Overrides for the child processes, so tests can isolate them.
@@ -427,7 +481,7 @@ fn probe_version(exe: &Path, env: &Env) -> Option<String> {
 
 fn ensure_writable(dir: &Path) -> Result<()> {
     let probe = dir.join(format!(".ertangle-update-{}", crate::new_id("probe")));
-    std::fs::File::create_new(&probe)
+    File::create_new(&probe)
         .and_then(|_| std::fs::remove_file(&probe))
         .map_err(|e| {
             anyhow!(tr!(

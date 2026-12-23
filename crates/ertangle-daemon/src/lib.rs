@@ -1622,12 +1622,12 @@ fn clear_auto_resumed_note(shared: &Shared, inner: &mut Inner, session: SessionI
 /// Env var set by the old daemon for the new daemon on restart.
 const RESTARTED_ENV: &str = "ERTANGLE_RESTARTED";
 
-/// Env var `ensure_daemon` sets for the daemon it starts. Not a flag, because a restart passes the
+/// Env var set for a daemon or update started by a TUI, see [`detach_if_requested`]. Not a flag, because a restart passes the
 /// arguments on and an older binary would reject one it does not know.
 pub(crate) const DETACH_ENV: &str = "ERTANGLE_DETACH";
 
-/// Leaves the terminal of the client that started this daemon, so that closing it does not end the
-/// daemon. Does nothing for a daemon started by hand. Call it before starting any thread.
+/// Leaves the terminal of the TUI that started this daemon or update, so that closing it does not
+/// end this process. Does nothing when started by hand. Call it before starting any thread.
 pub fn detach_if_requested() {
     let requested = std::env::var_os(DETACH_ENV).is_some();
     // Agents inherit the environment and may start daemons of their own.

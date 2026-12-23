@@ -1,6 +1,5 @@
 //! Telling whether a newer release is worth announcing, with at most one request a day.
 
-use std::fs::File;
 use std::path::Path;
 
 use anyhow::{anyhow, Context, Result};
@@ -8,7 +7,7 @@ use nix::fcntl::{Flock, FlockArg};
 use serde::{Deserialize, Serialize};
 use tr::tr;
 
-use super::{fetch_json, method_of, Env, Method, Version, CRATE_URL};
+use super::{fetch_json, method_of, open_lock, Env, Method, Version, CRATE_URL};
 
 const RELEASES_URL: &str = "https://api.github.com/repos/single9/ertangle/releases?per_page=30";
 const CACHE_FILE: &str = "update-check.json";
@@ -139,13 +138,8 @@ fn is_due(checked_ms: u64, now_ms: u64) -> bool {
 }
 
 fn locked<T>(dir: &Path, work: impl FnOnce() -> Result<T>) -> Result<T> {
-    std::fs::create_dir_all(dir)?;
-    let file = File::options()
-        .create(true)
-        .append(true)
-        .open(dir.join(LOCK_FILE))?;
-    let _lock =
-        Flock::lock(file, FlockArg::LockExclusive).map_err(|(_, e)| anyhow!("flock: {e}"))?;
+    let _lock = Flock::lock(open_lock(dir, LOCK_FILE)?, FlockArg::LockExclusive)
+        .map_err(|(_, e)| anyhow!("flock: {e}"))?;
     work()
 }
 

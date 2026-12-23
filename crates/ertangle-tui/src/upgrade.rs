@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use ertangle_daemon::update::{self, Method, Output, Version};
+use ertangle_daemon::update::{self, Method, Version};
 use tr::tr;
 
 use crate::reload::BinaryStamp;
@@ -169,6 +169,10 @@ fn update_job(tx: &Sender<Msg>) {
 }
 
 fn update_line(tx: &Sender<Msg>) -> anyhow::Result<String> {
+    // Started by another TUI, on the command line, or before this TUI was reloaded.
+    if update::in_progress() {
+        return Ok(tr!("更新正在進行中"));
+    }
     let plan = update::plan()?;
     if plan.method == Method::Source {
         return Ok(tr!(
@@ -192,11 +196,8 @@ fn update_line(tx: &Sender<Msg>) -> anyhow::Result<String> {
     };
     // A send error only means the TUI is exiting.
     let _ = tx.send(Msg::Progress(progress));
-    let outcome = update::run(&plan, Output::Capture)?;
-    Ok(tr!(
-        "已安裝 ertangle {version}",
-        version = outcome.installed
-    ))
+    let installed = update::run_detached(&plan)?;
+    Ok(tr!("已安裝 ertangle {version}", version = installed))
 }
 
 #[cfg(test)]

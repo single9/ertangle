@@ -5,6 +5,7 @@ use ertangle_daemon::update::{self, Method, Output};
 use tr::tr;
 
 pub(crate) fn cmd_update() -> Result<()> {
+    ertangle_daemon::detach_if_requested();
     let plan = update::plan()?;
     if plan.method == Method::Source {
         println!(

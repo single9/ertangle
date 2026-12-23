@@ -295,3 +295,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T227](T227-ertangle-update.md) | `ertangle update` installs the latest version for every installation method (已完成) | P2 | T226 |
 | [T228](T228-new-version-notice.md) | Show a notice in the TUI when a new version is available (已完成) | P3 | T227 |
 | [T229](T229-daemon-outlives-terminal.md) | Closing the terminal while a TUI is open stops the daemon (已完成) | P1 | - |
+| [T230](T230-update-survives-tui.md) | Leaving the TUI interrupts a running `:update` (已完成) | P2 | T227, T229 |

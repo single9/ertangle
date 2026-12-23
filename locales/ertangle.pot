@@ -3101,8 +3101,12 @@ msgstr ""
 msgid "無法取得目前執行檔的路徑"
 msgstr ""
 
-#: crates/ertangle-daemon/src/update.rs
+#: crates/ertangle-daemon/src/update.rs crates/ertangle-daemon/src/update.rs
 msgid "無法解析目前的版本號"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs crates/ertangle-daemon/src/update.rs crates/ertangle-tui/src/upgrade.rs crates/ertangle-tui/src/upgrade.rs crates/ertangle-tui/src/upgrade.rs
+msgid "更新正在進行中"
 msgstr ""
 
 #: crates/ertangle-daemon/src/update.rs
@@ -7837,10 +7841,6 @@ msgstr ""
 msgid " 任務說明 (Enter 跳到負責人 · :task-status <狀態>) "
 msgstr ""
 
-#: crates/ertangle-tui/src/upgrade.rs crates/ertangle-tui/src/upgrade.rs
-msgid "更新正在進行中"
-msgstr ""
-
 #: crates/ertangle-tui/src/upgrade.rs crates/ertangle-tui/src/upgrade.rs crates/ertangle-tui/src/upgrade.rs
 msgid "正在檢查更新…"
 msgstr ""
@@ -7903,6 +7903,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/lib.rs
 msgid "專案目錄不存在或不是目錄"
+msgstr ""
+
+#: crates/ertangle-tui/src/lib.rs
+msgid "更新仍在背景進行，紀錄：{log}"
 msgstr ""
 
 #: crates/ertangle-tui/src/lib.rs

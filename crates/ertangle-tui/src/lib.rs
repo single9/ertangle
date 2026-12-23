@@ -148,7 +148,13 @@ pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {
     restore_terminal(&mut terminal)?;
     match (result?, binary) {
         (true, Some(binary)) => reexec(&binary.path),
-        _ => Ok(()),
+        _ => {
+            if ertangle_daemon::update::in_progress() {
+                let log = ertangle_daemon::update::log_path().display().to_string();
+                println!("{}", tr!("更新仍在背景進行，紀錄：{log}", log = log));
+            }
+            Ok(())
+        }
     }
 }
 

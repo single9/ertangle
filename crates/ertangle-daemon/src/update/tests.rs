@@ -375,3 +375,33 @@ fn reads_the_daemon_version_from_its_greeting() {
     server.join().unwrap();
     assert_eq!(daemon_version_at(&dir.join("none"), None), None);
 }
+
+#[test]
+fn only_one_update_runs_at_a_time() {
+    let dir = ertangle_test_support::temp_dir("update-test");
+    let first = lock(&dir).unwrap();
+    assert!(lock(&dir).is_err());
+    drop(first);
+    assert!(lock(&dir).is_ok());
+}
+
+#[test]
+fn a_detached_update_reports_the_version_or_the_reason() {
+    let dir = ertangle_test_support::temp_dir("update-test");
+    let run = |body: &str| {
+        let line = format!("printf '%s\\n' '#!/bin/sh' '{body}' > ertangle; chmod 755 ertangle");
+        sh(&line, &dir);
+        let plan = Plan {
+            method: Method::Script,
+            current: v("1.0.0"),
+            latest: Some(v("9.9.9")),
+            exe: dir.join("ertangle"),
+        };
+        run_logged(&plan, &dir.join("update.log")).map_err(|e| e.to_string())
+    };
+    assert_eq!(run("echo ertangle 9.9.9").as_deref(), Ok("9.9.9"));
+    let script = "echo working; echo Error: no space >&2; exit 1";
+    assert_eq!(run(script).unwrap_err(), "no space");
+    let cargo = "echo error: linker failed >&2; echo Error: exit status 101 >&2; exit 1";
+    assert_eq!(run(cargo).unwrap_err(), "error: linker failed");
+}

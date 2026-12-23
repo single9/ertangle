@@ -139,6 +139,7 @@ daemon 的 socket 放 `$XDG_RUNTIME_DIR/ertangle/daemon.sock` (或 `~/.local/sta
 - **安裝與重啟分開**：`ertangle update` 只換掉執行檔，不會重啟 daemon，何時中斷 session 由使用者決定 (`ertangle restart`)。因此新 client 可能連到舊 daemon，舊 daemon 不認得的請求會回報其版本並提示重啟。
 - **安裝方式判斷** (`update.rs`)：發行流程建置時帶有 `ERTANGLE_RELEASE_BUILD` 標記，再加上執行檔上一層目錄的 cargo 安裝紀錄 (`.crates2.json`，沒有時讀 `.crates.toml`)，即可分辨安裝腳本、`cargo binstall`、`cargo install` 與原始碼建置。只看路徑無法分辨，因為安裝腳本與 `make install` 都裝到 `~/.local/bin`。
 - **失敗時保留舊檔**：安裝腳本先在同一目錄寫入暫存檔，驗證 SHA-256 並確認能執行後才改名覆蓋。
+- **`:update` 使用獨立的處理程序** (`run_detached`)：TUI 執行 `ertangle update` 並讓它以 `setsid` 脫離終端機，因此離開、重新載入 TUI 或關閉終端機都不會中斷更新。`update.lock` 確保本機同時只有一個更新。
 - **新版本檢查** (`update/releases.rs`)：由 TUI 觸發，結果存在 state 目錄的 `update-check.json`。查詢前先寫入時間，所以多個 TUI 每天合計只查一次。
 
 ---

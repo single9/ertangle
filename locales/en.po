@@ -3138,6 +3138,10 @@ msgstr "cannot find the path of the running binary"
 msgid "無法解析目前的版本號"
 msgstr "cannot parse the current version"
 
+#: crates/ertangle-daemon/src/update.rs crates/ertangle-tui/src/upgrade.rs
+msgid "更新正在進行中"
+msgstr "An update is already running"
+
 #: crates/ertangle-daemon/src/update.rs
 msgid "無法執行 curl 或 wget：{e}"
 msgstr "cannot run curl or wget: {e}"
@@ -7888,10 +7892,6 @@ msgid " 任務說明 (Enter 跳到負責人 · :task-status <狀態>) "
 msgstr " Task details (Enter go to assignee · :task-status <status>) "
 
 #: crates/ertangle-tui/src/upgrade.rs
-msgid "更新正在進行中"
-msgstr "An update is already running"
-
-#: crates/ertangle-tui/src/upgrade.rs
 msgid "正在檢查更新…"
 msgstr "Checking for updates…"
 
@@ -7954,6 +7954,10 @@ msgstr "Cannot find connection for host {host}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "專案目錄不存在或不是目錄"
 msgstr "Project directory does not exist or is not a directory"
+
+#: crates/ertangle-tui/src/lib.rs
+msgid "更新仍在背景進行，紀錄：{log}"
+msgstr "The update goes on in the background. Log: {log}"
 
 #: crates/ertangle-tui/src/lib.rs
 msgid "無法重新啟動 TUI：{e}"
