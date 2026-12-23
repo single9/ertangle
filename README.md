@@ -86,6 +86,14 @@ make install-completions      # installs bash / zsh / fish completions
 
 </details>
 
+**Update**
+```bash
+ertangle update               # installs the latest version the same way you installed it
+ertangle restart              # applies it to the running daemon
+```
+
+`ertangle update` never restarts the daemon, so running sessions are not interrupted. A build from source is left unchanged. See the [CLI reference](docs/CLI.md#updating) for details.
+
 ### 2. Run in Any Git Repo
 
 ```bash

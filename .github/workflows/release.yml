@@ -49,6 +49,9 @@ jobs:
             target
           key: release-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
       - run: cargo build --release --locked --target ${{ matrix.target }}
+        env:
+          # `ertangle update` tells release binaries from local builds by this.
+          ERTANGLE_RELEASE_BUILD: "1"
       - name: 打包
         run: |
           mkdir -p dist

@@ -15,7 +15,7 @@ use std::path::PathBuf;
 mod cmd;
 use cmd::{
     bus::*, check::*, clean::*, completions::*, cost::*, daemon::*, dev::*, export::*, hosts::*,
-    outline::*, session::*, skill::*, stats::*, task::*, web::*, worktree::*,
+    outline::*, session::*, skill::*, stats::*, task::*, update::*, web::*, worktree::*,
 };
 
 #[derive(Parser)]
@@ -612,6 +612,8 @@ enum Cmd {
         #[arg(short, long)]
         yes: bool,
     },
+    /// 依安裝方式把 ertangle 更新到最新版本 (不會重啟 daemon)
+    Update,
     /// 產生 shell 自動完成腳本並印到 stdout (bash / zsh / fish)
     Completions { shell: clap_complete::Shell },
     /// 印出所有說明文字 (供翻譯抽取用，不會啟動 daemon)
@@ -1011,6 +1013,7 @@ fn main() -> Result<()> {
         Cmd::Dev { cmd } => cmd_dev(cmd),
         Cmd::Shutdown => cmd_shutdown(),
         Cmd::Restart { yes } => cmd_restart(yes),
+        Cmd::Update => cmd_update(),
         Cmd::Completions { shell } => cmd_completions(shell),
         Cmd::Complete { .. } => cmd_complete_sessions(),
         Cmd::HelpStrings => {

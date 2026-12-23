@@ -21,6 +21,7 @@ pub(super) const HELP_STRINGS: &[&str] = &[
     ertangle_core::tr_noop!("主機名稱"),
     ertangle_core::tr_noop!("以 JSON 輸出已配對的主機"),
     ertangle_core::tr_noop!("以前景方式執行 daemon"),
+    ertangle_core::tr_noop!("依安裝方式把 ertangle 更新到最新版本 (不會重啟 daemon)"),
     ertangle_core::tr_noop!("依專案分組顯示成本統計"),
     ertangle_core::tr_noop!("依照內建或自訂的團隊範本一次啟動多 Agent 協作團隊"),
     ertangle_core::tr_noop!("停止目前工作區受管的開發伺服器"),

@@ -16,6 +16,7 @@ pub(crate) mod session;
 pub(crate) mod skill;
 pub(crate) mod stats;
 pub(crate) mod task;
+pub(crate) mod update;
 pub(crate) mod web;
 pub(crate) mod worktree;
 

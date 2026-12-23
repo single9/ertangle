@@ -86,6 +86,14 @@ make install-completions      # 安裝 bash / zsh / fish 自動完成腳本
 
 </details>
 
+**更新**
+```bash
+ertangle update               # 依原本的安裝方式安裝最新版本
+ertangle restart              # 讓執行中的 daemon 換成新版本
+```
+
+`ertangle update` 不會重啟 daemon，執行中的 session 不受影響。從原始碼建置的版本不會被變更。詳見 [CLI 參考](docs/CLI.zh-TW.md#更新)。
+
 ### 2. 在任何 Git 專案啟動
 
 ```bash

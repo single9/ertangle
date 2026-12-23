@@ -5,12 +5,17 @@
 # Optional env vars:
 #   VERSION=v1.7.0   Install a specific release tag (default: latest)
 #   BINDIR=...       Install directory (default: ~/.local/bin)
+#   ERTANGLE_REQUIRE_SHA256=1
+#                    Fail when no SHA-256 tool is found (default: warn and go on)
 
 set -eu
 
 REPO="single9/ertangle"
 BINDIR="${BINDIR:-${HOME}/.local/bin}"
 VERSION="${VERSION:-latest}"
+REQUIRE_SHA256="${ERTANGLE_REQUIRE_SHA256:-}"
+tmpdir=""
+tmpbin=""
 
 say() {
     printf '%s\n' "$*"
@@ -46,6 +51,8 @@ verify_sha256() {
         actual="$(sha256sum "$archive" | awk '{print $1}')"
     elif command -v shasum >/dev/null 2>&1; then
         actual="$(shasum -a 256 "$archive" | awk '{print $1}')"
+    elif [ "$REQUIRE_SHA256" = "1" ]; then
+        err "sha256sum/shasum not found; cannot verify the download"
     else
         say "warning: sha256sum/shasum not found; skipping checksum verification"
         return 0
@@ -74,6 +81,27 @@ detect_asset() {
     printf 'ertangle-%s-%s' "$os_part" "$arch_part"
 }
 
+cleanup() {
+    if [ -n "$tmpdir" ]; then rm -rf "$tmpdir"; fi
+    if [ -n "$tmpbin" ]; then rm -f "$tmpbin"; fi
+}
+
+# Links ert to ertangle unless something else already uses that name.
+link_alias() {
+    ert="${BINDIR}/ert"
+    if [ ! -e "$ert" ] && [ ! -L "$ert" ]; then
+        ln -s ertangle "$ert"
+        return 0
+    fi
+    if [ -L "$ert" ]; then
+        case "$(readlink "$ert")" in
+            ertangle|"${BINDIR}/ertangle") return 0 ;;
+        esac
+    fi
+    say "Note: ${ert} is not a link to ertangle; left as is."
+    return 1
+}
+
 main() {
     need_cmd tar
     need_cmd uname
@@ -91,7 +119,8 @@ main() {
     fi
 
     tmpdir="$(mktemp -d)"
-    trap 'rm -rf "$tmpdir"' EXIT
+    trap cleanup EXIT
+    trap 'exit 1' HUP INT TERM
 
     archive="${tmpdir}/${asset}.tar.gz"
     checksum="${tmpdir}/${asset}.tar.gz.sha256"
@@ -106,15 +135,19 @@ main() {
     [ -f "${tmpdir}/${asset}" ] || err "expected binary ${asset} not found in archive"
 
     mkdir -p "$BINDIR"
-    if command -v install >/dev/null 2>&1; then
-        install -m 755 "${tmpdir}/${asset}" "${BINDIR}/ertangle"
-    else
-        cp "${tmpdir}/${asset}" "${BINDIR}/ertangle"
-        chmod 755 "${BINDIR}/ertangle"
-    fi
-    ln -sf ertangle "${BINDIR}/ert"
+    [ ! -d "${BINDIR}/ertangle" ] || err "${BINDIR}/ertangle is a directory"
+    # Written next to the target and renamed over it, so a failure leaves the old binary whole.
+    tmpbin="$(mktemp "${BINDIR}/.ertangle.XXXXXX")" || err "cannot write to ${BINDIR}"
+    cp "${tmpdir}/${asset}" "$tmpbin"
+    chmod 755 "$tmpbin"
+    mv -f "$tmpbin" "${BINDIR}/ertangle"
+    tmpbin=""
 
-    say "Installed ertangle to ${BINDIR}/ertangle (alias: ${BINDIR}/ert)"
+    if link_alias; then
+        say "Installed ertangle to ${BINDIR}/ertangle (alias: ${BINDIR}/ert)"
+    else
+        say "Installed ertangle to ${BINDIR}/ertangle"
+    fi
     if "${BINDIR}/ertangle" --version >/dev/null 2>&1; then
         "${BINDIR}/ertangle" --version
     fi

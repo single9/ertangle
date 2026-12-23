@@ -48,6 +48,26 @@
 
 ---
 
+## 更新
+
+執行 `ertangle update` 安裝本機的最新版本，想讓 daemon 換成新版本時再執行 `ertangle restart`。更新不會詢問確認、不會中斷執行中的 session，也不會呼叫 `sudo`。
+
+它更新的是你執行的那個執行檔，並沿用該執行檔的安裝方式：
+
+| 安裝方式 | `ertangle update` 的動作 |
+| --- | --- |
+| 安裝腳本或手動下載 | 對執行檔所在目錄執行安裝腳本，含 SHA-256 驗證 |
+| `cargo binstall` | 執行 `cargo binstall` |
+| `cargo install` | 執行 `cargo install`，需要編譯，花較久時間 |
+| `cargo install --git` | 以最新的發行版 tag 執行 `cargo install --git` |
+| 原始碼建置 | 不做任何變更。請自行 `git pull` 後重新建置 |
+
+注意事項：
+
+- 無法指定版本，也無法降版。要安裝特定版本，請以 `VERSION=<tag>` 執行安裝腳本。
+- 需要 `curl` 或 `wget`。安裝腳本方式另需 `sha256sum` 或 `shasum`。
+- 任何步驟失敗時，舊執行檔維持原狀，並以一行訊息說明原因。
+
 ## CLI 指令參考
 
 `ertangle` (簡短別名：`ert`) 提供與 TUI 功能一致的完整命令列介面：
@@ -63,6 +83,7 @@ ertangle whoami [--session <id>] [--json]          # 顯示目前 Session 中繼
 ertangle spawn --kind <agent> [--label <label>] [--worktree] [--prompt <prompt>]
 ertangle spawn --scratch [--project @<host>] ...    # 在拋棄式目錄執行，不使用任何專案
 ertangle resume <session-or-label> ["prompt"]      # 接續已結束的 Session
+ertangle update                                    # 安裝最新版本 (見「更新」)
 ertangle restart                                   # 重新啟動 Daemon，執行中的 Session 自動接續，閒置的休眠至收到訊息
 ertangle restart --yes                             # 同上但不詢問 (會中斷 Session 時，腳本需要加上)
 ertangle exec <session> <command...>               # 在 Session 工作區執行 Shell 指令 (別名：ertangle sh)

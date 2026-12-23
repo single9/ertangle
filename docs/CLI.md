@@ -48,6 +48,26 @@ Every structured agent session is automatically injected with a stdio MCP server
 
 ---
 
+## Updating
+
+Run `ertangle update` to install the latest version on this machine, then `ertangle restart` when you want the daemon to use it. The update does not ask for confirmation, does not interrupt running sessions, and never calls `sudo`.
+
+It updates the binary you ran, using the way that binary was installed:
+
+| Installed with | What `ertangle update` does |
+| --- | --- |
+| Install script or manual download | Runs the install script into the binary's directory, with SHA-256 verification |
+| `cargo binstall` | Runs `cargo binstall` |
+| `cargo install` | Runs `cargo install`, which compiles and takes longer |
+| `cargo install --git` | Runs `cargo install --git` with the latest release tag |
+| Source build | Changes nothing. Run `git pull` and build again |
+
+Caveats:
+
+- There is no version argument and no downgrade. To install a particular version, run the install script with `VERSION=<tag>`.
+- It needs `curl` or `wget`. The install script method also needs `sha256sum` or `shasum`.
+- If anything fails, the old binary stays in place and one line states the reason.
+
 ## CLI Reference
 
 `ertangle` (short alias: `ert`) provides a comprehensive CLI mirroring TUI capabilities:
@@ -63,6 +83,7 @@ ertangle whoami [--session <id>] [--json]          # Show current session metada
 ertangle spawn --kind <agent> [--label <label>] [--worktree] [--prompt <prompt>]
 ertangle spawn --scratch [--project @<host>] ...    # Run in a throwaway directory, without any project
 ertangle resume <session-or-label> ["prompt"]      # Resume an exited session
+ertangle update                                    # Install the latest version (see Updating)
 ertangle restart                                   # Restart daemon; in-flight sessions resume, idle ones sleep until messaged
 ertangle restart --yes                             # Same, without asking (needed in scripts when it would interrupt sessions)
 ertangle exec <session> <command...>               # Run shell command in session workspace (alias: ertangle sh)

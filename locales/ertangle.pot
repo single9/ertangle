@@ -386,6 +386,10 @@ msgid "以前景方式執行 daemon"
 msgstr ""
 
 #: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
+msgid "依安裝方式把 ertangle 更新到最新版本 (不會重啟 daemon)"
+msgstr ""
+
+#: src/cmd/helptext/help_strings.rs src/cmd/helptext/help_strings.rs
 msgid "依專案分組顯示成本統計"
 msgstr ""
 
@@ -1327,6 +1331,30 @@ msgstr ""
 
 #: src/cmd/task.rs
 msgid "未知的狀態：{s} (todo/doing/done/blocked)"
+msgstr ""
+
+#: src/cmd/update.rs
+msgid "{path} 是從原始碼建置的，未做任何變更。請在原始碼目錄執行 `git pull`，再用 `make install` (或原本的建置方式) 更新"
+msgstr ""
+
+#: src/cmd/update.rs
+msgid "已是最新版本 ({version})"
+msgstr ""
+
+#: src/cmd/update.rs
+msgid "更新 ertangle {current} → {latest} (安裝方式：{method})"
+msgstr ""
+
+#: src/cmd/update.rs
+msgid "cargo install 會從原始碼編譯，需要比較久的時間"
+msgstr ""
+
+#: src/cmd/update.rs
+msgid "已安裝 ertangle {version}"
+msgstr ""
+
+#: src/cmd/update.rs
+msgid "執行中的 daemon 仍是 {version}，執行 `ertangle restart` 套用新版本"
 msgstr ""
 
 #: src/cmd/web.rs
@@ -3055,6 +3083,74 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/sweep.rs
 msgid "保留 worktree {path} 與分支 {branch}：{reason}。處理完後會自動清除，不需手動刪除"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs
+msgid "安裝指令碼"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs
+msgid "原始碼建置"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs crates/ertangle-daemon/src/update.rs
+msgid "無法取得目前執行檔的路徑"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs
+msgid "無法解析目前的版本號"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs
+msgid "無法執行 curl 或 wget：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs
+msgid "無法從 GitHub 取得最新版本 {reason}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs
+msgid "無法從 crates.io 取得最新版本 {reason}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs
+msgid "無法寫入 {dir}：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs
+msgid "沒有比目前更新的版本可安裝"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs
+msgid "原始碼建置的版本無法自動更新"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs
+msgid "安裝結束，但 {path} 不是 {version} 版"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs
+msgid "找不到 cargo，請先安裝 Rust 工具鏈"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs
+msgid "找不到 cargo-binstall，請先安裝"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs
+msgid "cargo 安裝失敗：{reason}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs
+msgid "{path} 的檔名不是 ertangle，請手動下載更新"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs
+msgid "無法執行 sh：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/update.rs
+msgid "安裝指令碼失敗：{reason}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/web_devices.rs
