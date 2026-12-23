@@ -3118,6 +3118,10 @@ msgstr "Removed the worktree and branch {branch} (nothing unmerged or uncommitte
 msgid "保留 worktree {path} 與分支 {branch}：{reason}。處理完後會自動清除，不需手動刪除"
 msgstr "Kept worktree {path} and branch {branch}: {reason}. They are removed automatically once that is settled, do not delete them by hand"
 
+#: crates/ertangle-daemon/src/update/releases.rs
+msgid "版本清單的格式無法辨識"
+msgstr "the release list has an unexpected format"
+
 #: crates/ertangle-daemon/src/update.rs
 msgid "安裝腳本"
 msgstr "install script"
@@ -6758,6 +6762,10 @@ msgstr "{version} installed · run `ertangle restart` to apply"
 msgid "執行檔已更新，請重新開啟 TUI 以套用新版"
 msgstr "The executable was updated. Reopen the TUI to use the new version"
 
+#: crates/ertangle-tui/src/notice.rs
+msgid "有新版 {version} · :update"
+msgstr "New version {version} · :update"
+
 #: crates/ertangle-tui/src/notify.rs
 msgid "做完了"
 msgstr "done"
@@ -7104,6 +7112,10 @@ msgid "電源"
 msgstr "Power"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "更新"
+msgstr "Updates"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "外層沙箱 (OS Sandbox)"
 msgstr "Outer OS Sandbox"
 
@@ -7306,6 +7318,10 @@ msgstr "Paired hosts and devices"
 #: crates/ertangle-tui/src/settings.rs
 msgid "防止系統休眠"
 msgstr "Keep system awake"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "檢查新版本"
+msgstr "Check for new versions"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "沙箱模式"
@@ -7602,6 +7618,10 @@ msgstr "Press Enter to open the :hosts panel and manage paired hosts and Web / p
 #: crates/ertangle-tui/src/settings.rs
 msgid "允許綁定非 loopback、非 Tailscale 的位址。連線以 Noise 加密，但連接埠會暴露在該網路上，建議只用於私有網路。"
 msgstr "Allow binding to an address that is neither loopback nor Tailscale. Connections are Noise-encrypted, but the port is exposed on that network; use it only on private networks."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "TUI 開啟時每天最多查詢一次是否有新版本，只送出固定的用戶端名稱。原始碼建置的版本不查詢。"
+msgstr "While the TUI is open, look for a new release at most once a day, sending only a fixed client name. Source builds are not checked."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "有執行中 session 時防止系統進入休眠，確保長任務不中斷。"

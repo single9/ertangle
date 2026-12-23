@@ -14,6 +14,9 @@ use anyhow::{anyhow, bail, Context, Result};
 use ertangle_protocol::{decode_line, encode_line, Frame, Request};
 use tr::tr;
 
+mod releases;
+pub use releases::new_version;
+
 /// Whether this binary was built by the release workflow.
 pub const RELEASE_BUILD: bool = option_env!("ERTANGLE_RELEASE_BUILD").is_some();
 
@@ -347,23 +350,31 @@ fn version_from_tag_url(text: &str) -> Option<Version> {
     Version::parse(tag.split_whitespace().next()?)
 }
 
-/// crates.io skips some versions, so cargo installs ask it rather than GitHub.
-fn latest_on_crates_io(env: &Env) -> Result<Version> {
+/// Body of `url`, with a generic client name and nothing else about the user.
+fn fetch_json(env: &Env, url: &str) -> Result<String> {
     let t = HTTP_TIMEOUT_SECS;
     let (ok, stdout, stderr) = fetch(
         env,
-        &["-fsSL", "--max-time", t, "-A", USER_AGENT, CRATE_URL],
-        &["-qO-", "-T", t, "-U", USER_AGENT, CRATE_URL],
+        &["-fsSL", "--max-time", t, "-A", USER_AGENT, url],
+        &["-qO-", "-T", t, "-U", USER_AGENT, url],
     )?;
-    ok.then(|| version_from_crate_json(&stdout))
-        .flatten()
-        .ok_or_else(|| {
-            let reason = last_line(&stderr);
-            anyhow!(tr!(
-                "無法從 crates.io 取得最新版本 {reason}",
-                reason = reason
-            ))
-        })
+    if !ok {
+        bail!("{}", last_line(&stderr));
+    }
+    Ok(stdout)
+}
+
+/// crates.io skips some versions, so cargo installs ask it rather than GitHub.
+fn latest_on_crates_io(env: &Env) -> Result<Version> {
+    let reply = fetch_json(env, CRATE_URL);
+    let version = reply.as_deref().ok().and_then(version_from_crate_json);
+    version.ok_or_else(|| {
+        let reason = reply.err().map(|e| e.to_string()).unwrap_or_default();
+        anyhow!(tr!(
+            "無法從 crates.io 取得最新版本 {reason}",
+            reason = reason
+        ))
+    })
 }
 
 fn version_from_crate_json(json: &str) -> Option<Version> {

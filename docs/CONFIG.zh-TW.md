@@ -27,6 +27,10 @@ hidden_projects = []              # 僅限全域設定：從 TUI 專案選擇器
 # 僅限全域設定 (專案層級設定檔無法啟用)，亦可在 TUI :settings 中切換
 keep_awake = false                # Daemon 執行期間保持系統喚醒 (macOS 使用 caffeinate，Linux 使用 systemd-inhibit)
 
+[update]
+# 僅限全域設定，見下方「新版本檢查」
+check = true
+
 [sandbox]
 # 僅限全域設定 (專案層級設定檔無法覆寫或弱化)，亦可在 TUI :settings 中切換
 mode = "off"                      # 外層 OS 沙箱："off" | "workspace_write" | "read_only" (Linux bwrap / macOS sandbox-exec)
@@ -136,7 +140,7 @@ auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，
 >
 > **達到上限時**：用量達 `warn_percent` 時，會先請執行中的 Worker commit 目前的工作。達到上限後 ertangle 會停止該回合，Session 以 `⊘` 顯示，其任務轉為 `blocked`，並把用量與未提交的檔案數通知建立任務的 Coordinator。在 TUI 選取該 Session 按 `Enter`，或執行 `ertangle budget` 調高上限後，被中斷的回合會自動接續。這些上限也可以在 TUI 的 `Space ,` → 第 3 分頁 →「用量上限」調整。
 >
-> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]` (含 `auto_compact_max_tokens`)、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`roles.<role>.allowed_models`、`roles.<role>.blocked_models`、`confirm`、`notify_command`、`pre_merge_command`、`[tui].theme`、`[tui].theme_colors`、`[tui].hidden_projects`、`[web]`、`[listen]`、`[power]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
+> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]` (含 `auto_compact_max_tokens`)、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`roles.<role>.allowed_models`、`roles.<role>.blocked_models`、`confirm`、`notify_command`、`pre_merge_command`、`[tui].theme`、`[tui].theme_colors`、`[tui].hidden_projects`、`[web]`、`[listen]`、`[power]`、`[update]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
 
 ### TUI 主題 (`[tui]`，僅限全域設定)
 
@@ -185,6 +189,31 @@ accent = "#ffb86c"
 border_focused = "#ffb86c"
 project_palette = "#ffb86c, #8be9fd, #50fa7b, #f1fa8c, #bd93f9, #ff79c6"
 ```
+
+### 新版本檢查 (`[update]`，僅限全域設定)
+
+TUI 開啟期間，ertangle 會查詢是否有新的發行版。有新版本發行滿 3 天後，狀態列顯示「有新版 <version> · :update」，版本號為最新版。
+
+查詢的內容、來源與頻率：
+
+| 安裝方式 | 請求 |
+| --- | --- |
+| 安裝腳本、手動下載、`cargo install --git` | `GET https://api.github.com/repos/single9/ertangle/releases?per_page=30` |
+| `cargo install`、`cargo binstall` | `GET https://crates.io/api/v1/crates/ertangle` |
+| 原始碼建置 | 不發出請求 |
+
+- 本機所有 TUI 合計每 24 小時最多一次。查詢失敗也算一次，只寫入記錄檔。
+- 透過 `curl` (或 `wget`) 發出，只送出固定的用戶端名稱 `ertangle-update`，不包含任何關於你、專案或設定的資訊。與任何網路請求相同，伺服器看得到你的 IP 位址。
+- 版本清單快取在 state 目錄的 `update-check.json`。
+
+在 TUI `:settings` 的「檢查新版本」關閉，或：
+
+```toml
+[update]
+check = false                      # 預設 true，專案層級設定無法變更
+```
+
+關閉後 `:update` 與 `ertangle update` 仍可使用，只在執行時連線到 GitHub 或 crates.io。
 
 ### 自動程式碼審查 (`[review]`)
 

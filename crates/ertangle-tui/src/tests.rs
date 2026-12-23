@@ -15558,6 +15558,28 @@ fn the_installed_notice_lasts_until_the_daemon_catches_up() {
 }
 
 #[test]
+fn the_new_version_notice_has_the_lowest_priority() {
+    use crate::notice::Notice;
+    let parse = ertangle_daemon::update::Version::parse;
+    let mut app = test_app();
+    app.apply_host_frame("local", old_ready("1.16.0"));
+    assert_eq!(crate::notice::current(&app), None);
+    app.upgrader.latest = parse("1.18.0");
+    let new = Some(Notice::NewVersion("1.18.0".into()));
+    assert_eq!(crate::notice::current(&app), new);
+    app.reopen_needed = true;
+    assert_eq!(crate::notice::current(&app), Some(Notice::ReopenTui));
+    app.reopen_needed = false;
+    app.upgrader.installed = parse("1.18.0");
+    assert!(matches!(
+        crate::notice::current(&app),
+        Some(Notice::Installed { .. })
+    ));
+    app.apply_host_frame("local", old_ready("1.18.0"));
+    assert_eq!(crate::notice::current(&app), None);
+}
+
+#[test]
 fn a_local_old_daemon_with_another_host_active_names_the_cli_command() {
     let mut app = test_app();
     app.apply_host_frame("local", old_ready("0.9.0"));

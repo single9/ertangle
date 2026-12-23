@@ -27,6 +27,10 @@ hidden_projects = []              # Global only: project paths hidden from the T
 # Global only (repo-local config cannot enable it); can also be toggled in TUI :settings
 keep_awake = false                # Holds caffeinate (macOS) or systemd-inhibit (Linux) while daemon runs
 
+[update]
+# Global only; see "New Version Check" below
+check = true
+
 [sandbox]
 # Global only (repo-local config cannot weaken or override it); can also be toggled in TUI :settings
 mode = "off"                      # Outer OS sandbox: "off" | "workspace_write" | "read_only" (Linux bwrap / macOS sandbox-exec)
@@ -136,7 +140,7 @@ auto_resolve_conflicts = true     # MCP/CLI merges: auto-resolve trivial conflic
 >
 > **When a limit is reached**: at `warn_percent` a running worker is told to commit its work first. At the limit ertangle stops the turn, shows the session as `⊘`, marks its tasks `blocked`, and tells the coordinator that created them the usage and the number of uncommitted files. Press `Enter` on the session in the TUI, or run `ertangle budget`, to raise the limit; the interrupted turn then resumes. The limits can also be changed in the TUI under `Space ,` → tab 3 → **Usage limits**.
 >
-> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]` (including `auto_compact_max_tokens`), `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`, `auto_resolve_conflicts`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `roles.<role>.allowed_models`, `roles.<role>.blocked_models`, `confirm`, `notify_command`, `pre_merge_command`, `[tui].theme`, `[tui].theme_colors`, `[tui].hidden_projects`, `[web]`, `[listen]`, `[power]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
+> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]` (including `auto_compact_max_tokens`), `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`, `auto_resolve_conflicts`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `roles.<role>.allowed_models`, `roles.<role>.blocked_models`, `confirm`, `notify_command`, `pre_merge_command`, `[tui].theme`, `[tui].theme_colors`, `[tui].hidden_projects`, `[web]`, `[listen]`, `[power]`, `[update]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
 
 ### TUI Theme (`[tui]`, global only)
 
@@ -185,6 +189,31 @@ accent = "#ffb86c"
 border_focused = "#ffb86c"
 project_palette = "#ffb86c, #8be9fd, #50fa7b, #f1fa8c, #bd93f9, #ff79c6"
 ```
+
+### New Version Check (`[update]`, global only)
+
+While a TUI is open, ertangle looks for a newer release and shows "New version <version> · :update" in the status bar once a newer version has been out for 3 days. It names the latest version.
+
+What is requested, from where, and how often:
+
+| Installed with | Request |
+| --- | --- |
+| Install script, manual download, `cargo install --git` | `GET https://api.github.com/repos/single9/ertangle/releases?per_page=30` |
+| `cargo install`, `cargo binstall` | `GET https://crates.io/api/v1/crates/ertangle` |
+| Source build | None |
+
+- At most one request per 24 hours, shared by all TUIs on the machine. A failed request counts too and is only logged.
+- It is made with `curl` (or `wget`) and sends only the generic client name `ertangle-update`: nothing about you, your machine's projects or your configuration. As with any request, the server sees your IP address.
+- The release list is cached in `update-check.json` in the state directory.
+
+Turn it off in TUI `:settings` → Check for new versions, or:
+
+```toml
+[update]
+check = false                      # default true, repo-local config cannot change it
+```
+
+`:update` and `ertangle update` still work, and contact GitHub or crates.io only when you run them.
 
 ### Automatic Code Review (`[review]`)
 

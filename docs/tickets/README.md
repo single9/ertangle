@@ -293,4 +293,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T225](T225-release-review-usage-fixes.md) | ACP cost is added up although the agent reports a session total (已完成) | P2 | T212, T213, T223 |
 | [T226](T226-restart-confirmation-and-mixed-versions.md) | Confirm a restart that interrupts sessions, and handle a new client on an old daemon (已完成) | P2 | - |
 | [T227](T227-ertangle-update.md) | `ertangle update` installs the latest version for every installation method (已完成) | P2 | T226 |
-| [T228](T228-new-version-notice.md) | Show a notice in the TUI when a new version is available | P3 | T227 |
+| [T228](T228-new-version-notice.md) | Show a notice in the TUI when a new version is available (已完成) | P3 | T227 |

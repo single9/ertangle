@@ -1181,6 +1181,21 @@ impl PowerCfg {
     }
 }
 
+/// The new version check (`[update]`); global config only.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct UpdateCfg {
+    /// Whether an open TUI looks for new releases (default `true`).
+    pub check: Option<bool>,
+}
+
+impl UpdateCfg {
+    /// Whether the check is on; defaults to `true` when unset.
+    pub fn check(&self) -> bool {
+        self.check.unwrap_or(true)
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
@@ -1202,6 +1217,8 @@ pub struct Config {
     pub web: WebCfg,
     /// Power config (`[power]`); loaded from global config only; repo config cannot enable keep-awake.
     pub power: PowerCfg,
+    /// New version check (`[update]`); loaded from global config only.
+    pub update: UpdateCfg,
     /// Remote TCP listener (`[listen]`); loaded from global config only for security.
     pub listen: ListenCfg,
     /// Paired hosts (`[hosts.<name>]`); loaded from global config only for security, repo
@@ -1511,6 +1528,7 @@ impl Config {
         for (name, pb) in local.playbooks {
             out.playbooks.insert(name, pb);
         }
+        // `update` is global-only: a repo must not turn the user's update check on or off.
         // `power` is global-only: a cloned repo must not keep the user's machine awake all night.
         // `sandbox` is global-only: repo config is untrusted and must not weaken or override OS sandboxing.
         out
@@ -2997,6 +3015,18 @@ notify_min_turn_secs = 30
         assert_eq!(c.collab.extra.as_deref(), Some("全域")); // fields omitted by repo keep global value
         assert_eq!(c.roles["reviewer"].instructions.as_deref(), Some("repo"));
         assert_eq!(c.roles["reviewer"].model.as_deref(), Some("m"));
+    }
+
+    #[test]
+    fn update_check_defaults_on_and_is_global_only() {
+        assert!(Config::default().update.check());
+        let off = Config::parse("[update]\ncheck = false\n").unwrap_or_default();
+        assert!(!off.update.check());
+        assert!(Config::layered(Config::default(), off.clone())
+            .update
+            .check());
+        let on = Config::parse("[update]\ncheck = true\n").unwrap_or_default();
+        assert!(!Config::layered(off, on).update.check());
     }
 
     #[test]

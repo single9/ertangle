@@ -15,6 +15,8 @@ pub(crate) enum Notice {
     },
     /// A new binary is installed and this TUI still runs the old one.
     ReopenTui,
+    /// A release that has not been installed yet.
+    NewVersion(String),
 }
 
 impl Notice {
@@ -29,6 +31,7 @@ impl Notice {
                 version = version
             ),
             Notice::ReopenTui => tr!("執行檔已更新，請重新開啟 TUI 以套用新版"),
+            Notice::NewVersion(version) => tr!("有新版 {version} · :update", version = version),
         }
     }
 }
@@ -46,7 +49,18 @@ fn installed(app: &App) -> Option<Notice> {
     })
 }
 
+/// The newer release, unless it has been installed since the check.
+fn new_version(app: &App) -> Option<Notice> {
+    let latest = app.upgrader.latest.as_ref()?;
+    let installed = app.upgrader.installed.as_ref();
+    installed
+        .is_none_or(|v| latest > v)
+        .then(|| Notice::NewVersion(latest.to_string()))
+}
+
 /// The one notice to show: the first that applies.
 pub(crate) fn current(app: &App) -> Option<Notice> {
-    installed(app).or_else(|| app.reopen_needed.then_some(Notice::ReopenTui))
+    installed(app)
+        .or_else(|| app.reopen_needed.then_some(Notice::ReopenTui))
+        .or_else(|| new_version(app))
 }

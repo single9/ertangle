@@ -3085,6 +3085,10 @@ msgstr ""
 msgid "保留 worktree {path} 與分支 {branch}：{reason}。處理完後會自動清除，不需手動刪除"
 msgstr ""
 
+#: crates/ertangle-daemon/src/update/releases.rs
+msgid "版本清單的格式無法辨識"
+msgstr ""
+
 #: crates/ertangle-daemon/src/update.rs
 msgid "安裝腳本"
 msgstr ""
@@ -6708,6 +6712,10 @@ msgstr ""
 msgid "執行檔已更新，請重新開啟 TUI 以套用新版"
 msgstr ""
 
+#: crates/ertangle-tui/src/notice.rs
+msgid "有新版 {version} · :update"
+msgstr ""
+
 #: crates/ertangle-tui/src/notify.rs
 msgid "做完了"
 msgstr ""
@@ -7054,6 +7062,10 @@ msgid "電源"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "更新"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "外層沙箱 (OS Sandbox)"
 msgstr ""
 
@@ -7255,6 +7267,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "防止系統休眠"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "檢查新版本"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7554,6 +7570,10 @@ msgid "允許綁定非 loopback、非 Tailscale 的位址。連線以 Noise 加�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "TUI 開啟時每天最多查詢一次是否有新版本，只送出固定的用戶端名稱。原始碼建置的版本不查詢。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "有執行中 session 時防止系統進入休眠，確保長任務不中斷。"
 msgstr ""
 
@@ -7649,7 +7669,7 @@ msgstr ""
 msgid "這是專案的規則，請編輯專案的 .ertangle/policy.toml"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "已儲存到 {path}"
 msgstr ""
 

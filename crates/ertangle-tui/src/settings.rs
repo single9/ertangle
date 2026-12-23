@@ -64,6 +64,7 @@ pub(crate) enum Item {
     ListenAllowPublic,
     XHostPairedHosts,
     KeepAwake,
+    UpdateCheck,
     SandboxMode,
     SandboxNetwork,
     RiskForcePush,
@@ -75,7 +76,7 @@ pub(crate) enum Item {
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 57] = [
+pub(crate) const ITEMS: [Item; 58] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -124,6 +125,7 @@ pub(crate) const ITEMS: [Item; 57] = [
     Item::ListenAllowPublic,
     Item::XHostPairedHosts,
     Item::KeepAwake,
+    Item::UpdateCheck,
     Item::SandboxMode,
     Item::SandboxNetwork,
     Item::RiskForcePush,
@@ -351,6 +353,7 @@ impl Item {
             | Item::ListenAddr
             | Item::ListenAllowPublic
             | Item::KeepAwake
+            | Item::UpdateCheck
             | Item::SandboxMode
             | Item::SandboxNetwork
             | Item::RiskForcePush
@@ -382,6 +385,7 @@ impl Item {
             Item::ListenAddr => tr!("遠端連線"),
             Item::XHostPairedHosts => tr!("跨主機"),
             Item::KeepAwake => tr!("電源"),
+            Item::UpdateCheck => tr!("更新"),
             Item::SandboxMode => tr!("外層沙箱 (OS Sandbox)"),
             Item::RiskForcePush => tr!("核准規則 (policy.toml)"),
             Item::Language => tr!("介面"),
@@ -453,6 +457,7 @@ impl Item {
             Item::ListenAllowPublic => tr!("允許公開位址"),
             Item::XHostPairedHosts => tr!("已配對主機與裝置"),
             Item::KeepAwake => tr!("防止系統休眠"),
+            Item::UpdateCheck => tr!("檢查新版本"),
             Item::SandboxMode => tr!("沙箱模式"),
             Item::SandboxNetwork => tr!("允許網路存取"),
             Item::RiskForcePush => tr!("強制 push"),
@@ -580,6 +585,7 @@ impl Item {
             Item::ListenAllowPublic => on_off(c.listen.allow_public()),
             Item::XHostPairedHosts => self.xhost_current(s),
             Item::KeepAwake => on_off(c.power.keep_awake()),
+            Item::UpdateCheck => on_off(c.update.check()),
             Item::SandboxMode => c.sandbox.mode().id().to_string(),
             Item::SandboxNetwork => on_off(c.sandbox.allow_network()),
             Item::RiskForcePush | Item::RiskSshKey | Item::RiskDelete => self.risk_current(s),
@@ -667,6 +673,7 @@ impl Item {
             | Item::AutoCompactMidTurn
             | Item::SharedCargoTarget
             | Item::KeepAwake
+            | Item::UpdateCheck
             | Item::ListenAllowPublic
             | Item::SandboxNetwork => {
                 vec![pair("on", &tr!("開")), pair("off", &tr!("關"))]
@@ -930,6 +937,7 @@ impl Item {
             Item::ListenAddr => tr!("daemon 接受遠端連線的位址 (連接埠 7420，需 token)；關閉時只能從本機使用。「本機」可搭配 SSH 轉發，「所有網路介面」須開啟「允許公開位址」。重新啟動 daemon 後生效。"),
             Item::XHostPairedHosts => tr!("按 Enter 開啟 :hosts 面板，管理已配對的主機與 Web / 手機裝置。"),
             Item::ListenAllowPublic => tr!("允許綁定非 loopback、非 Tailscale 的位址。連線以 Noise 加密，但連接埠會暴露在該網路上，建議只用於私有網路。"),
+            Item::UpdateCheck => tr!("TUI 開啟時每天最多查詢一次是否有新版本，只送出固定的用戶端名稱。原始碼建置的版本不查詢。"),
             Item::KeepAwake => tr!("有執行中 session 時防止系統進入休眠，確保長任務不中斷。"),
             Item::SandboxMode => tr!(
                 "統一以 OS 沙箱 (Linux bwrap / macOS sandbox-exec) 包裝所有 agent，遮蔽 ~/.ssh 等敏感目錄。workspace_write 只能寫入 worktree，read_only 完全唯讀。本機狀態：{status}。",
@@ -963,6 +971,7 @@ impl Item {
                 | Item::AutoCompactMidTurn
                 | Item::SharedCargoTarget
                 | Item::KeepAwake
+                | Item::UpdateCheck
                 | Item::ListenAllowPublic
                 | Item::SandboxNetwork
         )
@@ -985,6 +994,7 @@ impl Item {
                 | Item::ListenAddr
                 | Item::ListenAllowPublic
                 | Item::KeepAwake
+                | Item::UpdateCheck
                 | Item::XHostPairedHosts
                 | Item::SandboxMode
                 | Item::SandboxNetwork
@@ -1064,6 +1074,7 @@ impl Item {
             | Item::ListenAddr
             | Item::ListenAllowPublic
             | Item::KeepAwake
+            | Item::UpdateCheck
             | Item::SandboxMode
             | Item::SandboxNetwork
             | Item::RiskForcePush
@@ -1126,6 +1137,7 @@ impl Item {
             Item::Language => (&["tui"], "language"),
             Item::Theme => (&["tui"], "theme"),
             Item::ListenAllowPublic => (&["listen"], "allow_public"),
+            Item::UpdateCheck => (&["update"], "check"),
             Item::TargetAgent
             | Item::WebCompanion
             | Item::WebPort
@@ -1835,6 +1847,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::SharedCargoTarget => (&["agent_spawn"], "shared_cargo_target"),
         Item::MergeStrategy => (&["git"], "merge_strategy"),
         Item::ListenAllowPublic => (&["listen"], "allow_public"),
+        Item::UpdateCheck => (&["update"], "check"),
         Item::WebCompanion | Item::WebPort | Item::ListenAddr | Item::KeepAwake => return,
         Item::XHostPairedHosts
         | Item::RiskForcePush
@@ -1888,6 +1901,11 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
                 return;
             }
             s.reload_configs();
+            if item == Item::UpdateCheck {
+                app.upgrader.recheck_releases();
+                app.status = tr!("已儲存到 {path}", path = path.display());
+                return;
+            }
             if item == Item::MergeStrategy {
                 app.status = tr!("已更新合併策略並儲存至 {path}", path = path.display());
                 return;
@@ -2397,6 +2415,17 @@ mod tests {
 
         s.cfg = Config::parse("[power]\nkeep_awake = true\n").unwrap_or_default();
         assert_eq!(Item::KeepAwake.current(&s), "on");
+    }
+
+    #[test]
+    fn update_check_setting_is_a_global_toggle_on_by_default() {
+        let mut s = settings_with(None);
+        assert!(ITEMS.contains(&Item::UpdateCheck));
+        assert!(Item::UpdateCheck.is_toggle());
+        assert!(!Item::UpdateCheck.is_project_overridable());
+        assert_eq!(Item::UpdateCheck.current(&s), "on");
+        s.cfg = Config::parse("[update]\ncheck = false\n").unwrap_or_default();
+        assert_eq!(Item::UpdateCheck.current(&s), "off");
     }
 
     #[test]

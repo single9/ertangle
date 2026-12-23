@@ -1,6 +1,7 @@
 //! `:update` and the watch for a newly installed binary. Everything that can block runs on a
 //! background thread and reports through a channel.
 
+use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -11,6 +12,10 @@ use crate::reload::BinaryStamp;
 
 /// How often the binary on disk is looked at.
 const WATCH_INTERVAL: Duration = Duration::from_secs(5);
+/// Delay of the first new version check, to leave startup alone.
+const RELEASE_DELAY: Duration = Duration::from_secs(3);
+/// How often the cached releases are looked at again. The network is asked once a day at most.
+const RELEASE_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 pub(crate) enum Msg {
     /// Progress of the running update.
@@ -19,6 +24,8 @@ pub(crate) enum Msg {
     Done(String),
     /// Version of the binary on disk, `None` when it needs no notice.
     Installed(Option<Version>),
+    /// A newer release worth naming.
+    Latest(Option<Version>),
 }
 
 pub(crate) struct Upgrader {
@@ -31,6 +38,11 @@ pub(crate) struct Upgrader {
     pub(crate) installed: Option<Version>,
     seen: Option<BinaryStamp>,
     checked: Option<Instant>,
+    /// Newer release to announce, as of the last look.
+    pub(crate) latest: Option<Version>,
+    release_due: Option<Instant>,
+    /// Looks for a new release; tests replace it.
+    pub(crate) release_job: fn(&Path, &Version) -> Option<Version>,
 }
 
 impl Default for Upgrader {
@@ -47,6 +59,12 @@ impl Default for Upgrader {
             installed: None,
             seen: None,
             checked: None,
+            latest: None,
+            release_due: None,
+            #[cfg(not(test))]
+            release_job: find_release,
+            #[cfg(test)]
+            release_job: |_, _| None,
         }
     }
 }
@@ -85,6 +103,30 @@ impl Upgrader {
         });
     }
 
+    /// Looks for a new release in the background when one is due.
+    pub(crate) fn check_releases(&mut self, stamp: &BinaryStamp) {
+        let now = Instant::now();
+        if *self.release_due.get_or_insert(now + RELEASE_DELAY) > now {
+            return;
+        }
+        self.release_due = Some(now + RELEASE_INTERVAL);
+        let running = Version::parse(env!("CARGO_PKG_VERSION"));
+        let Some(current) = self.installed.clone().or(running) else {
+            return;
+        };
+        let (tx, job, path) = (self.tx.clone(), self.release_job, stamp.path.clone());
+        std::thread::spawn(move || {
+            // A send error only means the TUI is exiting.
+            let _ = tx.send(Msg::Latest(job(&path, &current)));
+        });
+    }
+
+    /// Looks again right away, after the setting changed.
+    pub(crate) fn recheck_releases(&mut self) {
+        self.latest = None;
+        self.release_due = Some(Instant::now());
+    }
+
     /// Applies what the background threads reported. Returns the new status line, and whether
     /// anything changed.
     pub(crate) fn poll(&mut self) -> (Option<String>, bool) {
@@ -101,10 +143,22 @@ impl Upgrader {
                     self.checked = None;
                 }
                 Msg::Installed(version) => self.installed = version,
+                Msg::Latest(version) => self.latest = version,
             }
         }
         (status, changed)
     }
+}
+
+#[cfg_attr(test, expect(dead_code, reason = "tests never reach the network"))]
+fn find_release(exe: &Path, current: &Version) -> Option<Version> {
+    let path = crate::paths::config_dir().join("config.toml");
+    let config = ertangle_daemon::config::Config::load_file(&path);
+    config
+        .update
+        .check()
+        .then(|| update::new_version(exe, current))
+        .flatten()
 }
 
 #[cfg_attr(test, expect(dead_code, reason = "tests never run a real update"))]
@@ -157,6 +211,21 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         None
+    }
+
+    #[test]
+    fn checks_releases_after_a_delay_and_again_on_request() {
+        let mut upgrader = Upgrader {
+            release_job: |_, _| Version::parse("99.0.0"),
+            ..Default::default()
+        };
+        let stamp = BinaryStamp::current().unwrap();
+        upgrader.check_releases(&stamp);
+        assert_eq!(upgrader.poll(), (None, false));
+        upgrader.recheck_releases();
+        upgrader.check_releases(&stamp);
+        wait(&mut upgrader);
+        assert_eq!(upgrader.latest, Version::parse("99.0.0"));
     }
 
     #[test]

@@ -1,7 +1,5 @@
 # T228: Show a notice in the TUI when a new version is available
 
-Status: ready-for-agent
-
 Priority: P3 / Scope: TUI, config / Depends on: T227
 
 ## Problem

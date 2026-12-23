@@ -578,6 +578,9 @@ fn event_loop(
         if let (Some(stamp), None) = (&app.binary, &app.remote_addr) {
             app.upgrader.watch(stamp);
         }
+        if let Some(stamp) = &app.binary {
+            app.upgrader.check_releases(stamp);
+        }
         let (line, changed) = app.upgrader.poll();
         if let Some(line) = line {
             app.status = line;
