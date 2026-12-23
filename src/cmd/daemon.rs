@@ -19,6 +19,7 @@ pub(crate) fn cmd_daemon(
     insecure_listen_public: bool,
     keep_awake: Option<bool>,
 ) -> Result<()> {
+    ertangle_daemon::detach_if_requested();
     ertangle_daemon::run_remote(RemoteOptions {
         listen,
         web,

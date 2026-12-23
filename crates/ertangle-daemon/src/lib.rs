@@ -1622,6 +1622,23 @@ fn clear_auto_resumed_note(shared: &Shared, inner: &mut Inner, session: SessionI
 /// Env var set by the old daemon for the new daemon on restart.
 const RESTARTED_ENV: &str = "ERTANGLE_RESTARTED";
 
+/// Env var `ensure_daemon` sets for the daemon it starts. Not a flag, because a restart passes the
+/// arguments on and an older binary would reject one it does not know.
+pub(crate) const DETACH_ENV: &str = "ERTANGLE_DETACH";
+
+/// Leaves the terminal of the client that started this daemon, so that closing it does not end the
+/// daemon. Does nothing for a daemon started by hand. Call it before starting any thread.
+pub fn detach_if_requested() {
+    if std::env::var_os(DETACH_ENV).is_none() {
+        return;
+    }
+    // Agents inherit the environment and may start daemons of their own.
+    std::env::remove_var(DETACH_ENV);
+    if let Err(e) = nix::unistd::setsid() {
+        tracing::warn!("無法脫離終端機，關閉終端機可能會結束 daemon：{e}");
+    }
+}
+
 /// Path to our own executable; strips the ` (deleted)` suffix after binary replacement (upgrade) so child processes
 /// (agent MCP servers, background daemon) can still locate the new binary.
 pub fn current_exe_path() -> std::io::Result<std::path::PathBuf> {
