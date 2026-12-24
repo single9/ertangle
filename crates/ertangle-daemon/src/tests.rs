@@ -15331,6 +15331,69 @@ fn resuming_a_scratch_session_respects_the_limit() {
 }
 
 #[test]
+fn a_scratch_worker_stays_in_the_project_of_its_parent() {
+    let (sh, scratch_root) = scratch_shared(|_| {});
+    let project = ertangle_test_support::temp_dir("ertangle-scratch-project");
+    // Only the project names an agent for workers, so its settings must reach the scratch ones.
+    std::fs::create_dir_all(project.join(".ertangle")).unwrap();
+    std::fs::write(
+        project.join(".ertangle/config.toml"),
+        "[defaults]\nagent = \"opencode\"\n",
+    )
+    .unwrap();
+    let mut spawn = dummy_spawn_req(None, None);
+    spawn.cwd = Some(project.to_string_lossy().to_string());
+    spawn.worktree = false;
+    assert!(matches!(
+        request(&sh, Request::Spawn(spawn)),
+        Frame::Ok { .. }
+    ));
+    let sessions = |sh: &Arc<Shared>| -> Vec<ertangle_core::Session> {
+        let inner = sh.inner.lock().unwrap();
+        inner.state.sessions.values().cloned().collect()
+    };
+    let parent = sessions(&sh).pop().expect("parent");
+
+    let spawn_child = |of: &str, scratch: bool| {
+        let known: Vec<String> = sessions(&sh).into_iter().map(|s| s.id).collect();
+        let mut spawn = dummy_spawn_req(None, None);
+        spawn.parent = Some(of.into());
+        spawn.scratch = scratch;
+        let frame = request(&sh, Request::Spawn(spawn));
+        assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+        sessions(&sh)
+            .into_iter()
+            .find(|s| !known.contains(&s.id))
+            .expect("child")
+    };
+    let worker = spawn_child(&parent.id, true);
+    assert!(worker.scratch, "{worker:?}");
+    assert!(Path::new(&worker.cwd).starts_with(&scratch_root));
+    assert_eq!(worker.project_root(), parent.project_root());
+    // Belonging to the project does not make the project's files its own.
+    let roots = crate::permission::risk_context(Some(&worker)).roots;
+    assert!(
+        !roots.iter().any(|r| r == parent.project_root()),
+        "{roots:?}"
+    );
+
+    // Its own child works beside it and belongs to the same project.
+    let grandchild = spawn_child(&worker.id, false);
+    assert!(grandchild.scratch, "{grandchild:?}");
+    assert_eq!(grandchild.cwd, worker.cwd);
+    assert_eq!(grandchild.project_root(), parent.project_root());
+
+    // A scratch session nobody here started has no project but its directory.
+    let lone = sessions(&sh).len();
+    assert!(matches!(spawn_scratch(&sh), Frame::Ok { .. }));
+    let alone = sessions(&sh)
+        .into_iter()
+        .filter(|s| s.scratch && s.repo_root.is_none())
+        .count();
+    assert_eq!((sessions(&sh).len(), alone), (lone + 1, 1));
+}
+
+#[test]
 fn a_scratch_directory_outlives_one_session_but_not_all_of_them() {
     let (sh, _) = scratch_shared(|_| {});
     assert!(matches!(spawn_scratch(&sh), Frame::Ok { .. }));

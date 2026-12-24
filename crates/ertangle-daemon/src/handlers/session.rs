@@ -166,19 +166,21 @@ pub(crate) fn handle_spawn_with(
         .as_deref()
         .map(|src| HandoffGuard::new(shared, shared.resolve_session(src)));
     let id = new_id("ses");
+    // Where the parent works and which project it belongs to. A scratch parent works in its
+    // scratch directory while still belonging to the project that started it.
+    let parent_place = spawn.parent.as_ref().and_then(|p| {
+        let pid = shared.resolve_session(p);
+        let inner = lock(&shared.inner);
+        let s = inner.state.sessions.get(&pid)?;
+        let dir = if s.scratch { &s.cwd } else { s.project_root() };
+        Some((PathBuf::from(dir), s.project_root().to_string()))
+    });
     let mut cwd = spawn
         .cwd
         .as_ref()
         .map(PathBuf::from)
         // If unspecified, inherit the parent session's project; finally fall back to the daemon's startup directory.
-        .or_else(|| {
-            let pid = shared.resolve_session(spawn.parent.as_ref()?);
-            lock(&shared.inner)
-                .state
-                .sessions
-                .get(&pid)
-                .map(|s| PathBuf::from(s.project_root()))
-        })
+        .or_else(|| parent_place.as_ref().map(|(dir, _)| dir.clone()))
         .unwrap_or_else(|| shared.default_cwd());
     if spawn.scratch {
         match shared.scratch_dir(&id) {
@@ -205,6 +207,11 @@ pub(crate) fn handle_spawn_with(
 
     // A child or successor working in a scratch directory is a scratch session itself.
     let is_scratch = spawn.scratch || shared.is_scratch_path(&cwd);
+    // A scratch session has no repo of its own. It stays in its parent's project, so the bus,
+    // the project's settings and the session list keep treating the two as one project.
+    if is_scratch && repo_root.is_none() {
+        repo_root = parent_place.map(|(_, project)| project);
+    }
     // A handoff replaces its source, so it needs no place of its own.
     let _slot = match is_scratch && spawn.inherit_from.is_none() {
         true => match shared.reserve_scratch(&id) {
@@ -220,8 +227,12 @@ pub(crate) fn handle_spawn_with(
     let parent = spawn.parent.as_ref().map(|p| shared.resolve_session(p));
 
     let global_dir = config_dir();
-    let cfg_dir = if cwd.join(".ertangle").join("config.toml").is_file() {
+    let has_config = |dir: &Path| dir.join(".ertangle").join("config.toml").is_file();
+    let scratch_project = repo_root.as_deref().filter(|_| is_scratch).map(Path::new);
+    let cfg_dir = if has_config(&cwd) {
         cwd.clone()
+    } else if let Some(project) = scratch_project.filter(|p| has_config(p)) {
+        project.to_path_buf()
     } else if shared
         .default_cwd()
         .join(".ertangle")
@@ -1001,6 +1012,8 @@ pub(crate) fn resume_session(
         if let Some(root) = s
             .repo_root
             .as_deref()
+            // A scratch session never moves into the project it belongs to.
+            .filter(|_| !s.scratch)
             .map(PathBuf::from)
             .filter(|p| p.is_dir())
         {

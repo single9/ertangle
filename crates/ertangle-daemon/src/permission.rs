@@ -118,11 +118,12 @@ pub fn load_local_policy(dir: &Path) -> Result<PolicyEngine, String> {
 }
 
 /// Where the session's commands run, to tell its own files from everything else.
-fn risk_context(session: Option<&Session>) -> RiskContext {
+pub(crate) fn risk_context(session: Option<&Session>) -> RiskContext {
     let mut roots: Vec<String> = Vec::new();
     for dir in session
         .iter()
-        .flat_map(|s| std::iter::once(&s.cwd).chain(s.repo_root.as_ref()))
+        // A scratch session belongs to a project without owning any of its files.
+        .flat_map(|s| std::iter::once(&s.cwd).chain(s.repo_root.as_ref().filter(|_| !s.scratch)))
     {
         // The project may be reached through a symlink; agents use either spelling.
         let resolved = fs::canonicalize(dir).map(|p| p.to_string_lossy().into_owned());
