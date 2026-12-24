@@ -1,7 +1,5 @@
 # T231: Start the daemon automatically at boot
 
-Status: ready-for-human
-
 Priority: P2 / Scope: daemon, CLI, TUI / Depends on: T229
 
 ## Problem
@@ -21,7 +19,8 @@ After a reboot no daemon runs until a TUI is opened, so interrupted sessions do 
 - `on` / `off` never start or stop a daemon. Design reasons are in `docs/DESIGN.md`.
 - The Web file viewer does not treat a `default_cwd` that holds the home directory as a workspace.
 
-- Not confirmed: a real reboot, enabling linger, macOS, and the TUI toggle by eye.
+- Confirmed on a real machine (Ubuntu, 2026-12-24): the daemon ran 39 seconds before login. The first start failed because Tailscale had no address yet, and the retry 10 seconds later succeeded.
+- Not confirmed: macOS on a real machine, and a remote connection made before login.
 
 ## Implementation
 
