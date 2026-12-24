@@ -450,10 +450,7 @@ pub(crate) fn handle_spawn_with(
             let exceeds = !matches!(check, config::SpawnCheck::Fine);
             let must_ask = pol.confirm() == "always" || (pol.confirm() == "costly" && exceeds);
             if must_ask {
-                let reasons = match &check {
-                    config::SpawnCheck::Exceeds { reasons, .. } => reasons.join("；"),
-                    config::SpawnCheck::Fine => tr!("agent_spawn.confirm = always，每次都先確認"),
-                };
+                let reasons = check.reason_text();
                 let detail = tr!(
                     "agent {pid} 要建立 {kind} session：model={model} effort={effort}\n原因：{reasons}\n任務：{task}",
                     pid = pid,

@@ -32,10 +32,10 @@ Many config keys can only be set by editing `config.toml`. A user who meets thei
 | `[collab]` | `extra`, `prompt_file` |
 | `[tui]` | `layout`, `theme_colors`, `notify`, `notify_command`, `notify_min_turn_secs`, `hidden_projects` |
 | `[sandbox]` | `extra_rw_paths` |
-| `[web]` / `[listen]` | `accept_master_token`, `token_file` |
+| `[web]` / `[listen]` | `accept_master_token` |
 | `[playbooks]` | the whole section |
 
-The coverage test (`every_config_key_has_a_settings_row_or_is_listed`, `PENDING_T232`) also found: `limits.session_tokens`, `agent_spawn.max_live_children`, `auto_compact.idle_min_tokens` (batch 2) and `roles.coordinator` / `reviewer.session_tokens`, `roles.reviewer.auto_compact_max_tokens` (batch 2). Batch 1 is done.
+Batch 1 is done. The coverage test is `every_config_key_has_a_settings_row_or_is_listed`, and `PENDING_T232` in it lists what is left.
 
 ## Analysis / decisions
 
@@ -51,7 +51,7 @@ The coverage test (`every_config_key_has_a_settings_row_or_is_listed`, `PENDING_
 Split into batches, one worker each, in this order:
 
 1. Role and spawn model rules: `roles.*.allowed_models` / `blocked_models`, `agent_spawn.allowed_models`, worker and coordinator `agent` / `model` / `effort` / `permission` / `read_only`. Name the key in the spawn confirmation text.
-2. Limits and handoff: `limits.max_depth`, `roles.*.session_usd`, `defaults.max_agent_permission`, `[handoff]`, `[sessions]`, `auto_compact.idle_roles`.
+2. Limits and handoff: `limits.max_depth`, `limits.session_tokens`, `agent_spawn.max_live_children`, `auto_compact.idle_min_tokens`, `roles.*.session_tokens`, `roles.reviewer.auto_compact_max_tokens`, `roles.*.session_usd`, `defaults.max_agent_permission`, `[handoff]`, `[sessions]`, `auto_compact.idle_roles`.
 3. Git, review and collaboration: the `[git]`, `[review]`, `[collab]` rows, `roles.*.instructions`, `agent_spawn.shared_worktree_deps` / `symlink_paths`.
 4. Agents and sandbox: the `[agents.*]` rows, `sandbox.extra_rw_paths`.
 5. Hosts and interface: the `[cross_host]`, `[tui]`, `[web]` / `[listen]` rows, then `[playbooks]`.

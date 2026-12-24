@@ -2093,6 +2093,10 @@ msgid "daemon 啟動逾時 ({path})"
 msgstr ""
 
 #: crates/ertangle-daemon/src/config.rs
+msgid "agent_spawn.confirm = always，每次都先確認"
+msgstr ""
+
+#: crates/ertangle-daemon/src/config.rs
 msgid "effort {effort} 高於 agent_spawn.max_effort ({max})"
 msgstr ""
 
@@ -2132,7 +2136,11 @@ msgstr ""
 msgid "未知的 agent：{k}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs
+#: crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs
+msgid "無效的設定值：{key} = {value}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs
 msgid "`{t}` 不是表格"
 msgstr ""
 
@@ -2142,10 +2150,6 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/xhost_peers.rs
 msgid "名稱「{host}」已被使用"
-msgstr ""
-
-#: crates/ertangle-daemon/src/config.rs
-msgid "無效的設定值：{key} = {value}"
 msgstr ""
 
 #. The agent would pick a model of its own, possibly one that is not allowed.
@@ -2416,10 +2420,6 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid "父 session {label} 剩餘預算 session_usd 為 $0.00 (已花費 ${spent} / 上限 ${limit})，無法產生子 agent"
-msgstr ""
-
-#: crates/ertangle-daemon/src/handlers/session.rs
-msgid "agent_spawn.confirm = always，每次都先確認"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
@@ -3593,7 +3593,7 @@ msgstr ""
 msgid "寫入 token 檔失敗：{e}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "寫入設定失敗：{e}"
 msgstr ""
 
@@ -7246,6 +7246,18 @@ msgid "介面"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer model ({agent})"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer model"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer agent"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "Reviewer {field}"
 msgstr ""
 
@@ -7347,18 +7359,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "退回修改的輪數上限"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "Reviewer agent"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "Reviewer model ({agent})"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "Reviewer model"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7518,10 +7518,6 @@ msgid "未設定 (balanced)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
-msgid "沿用 worker"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "開"
 msgstr ""
 
@@ -7587,6 +7583,14 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "規則檔格式錯誤，其中的修改尚未生效：{error}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "指定自動審查與 Reviewer 使用的 agent；未設定或額度已滿時沿用 worker 設定。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "指定 Reviewer 使用的 model。須先指定 Reviewer agent，否則沿用 worker 的設定。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7667,14 +7671,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "審查要求修改的最多輪數 (1–5)，超過後任務標為 blocked 並往上回報。"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "指定自動審查與 Reviewer 使用的 agent；未設定或額度已滿時沿用 worker 設定。"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "指定 Reviewer 使用的 model。須先指定 Reviewer agent，否則沿用 worker 的設定。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7909,8 +7905,12 @@ msgstr ""
 msgid "清單裡沒有：{value}"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "已儲存到 {path} (新建立的 session 起生效)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "沿用 worker"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7938,7 +7938,7 @@ msgid "唯讀"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "roles.{role}.agent：{role} session 固定使用的 agent CLI。變更時會一併清除 model。"
+msgid "roles.{role}.agent：{role} session 固定使用的 agent CLI。換成其他 agent 時不沿用原本的 model。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

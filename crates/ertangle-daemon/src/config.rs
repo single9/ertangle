@@ -104,6 +104,16 @@ pub enum SpawnCheck {
     },
 }
 
+impl SpawnCheck {
+    /// Why the user is asked; `Fine` is only asked about under `agent_spawn.confirm = always`.
+    pub(crate) fn reason_text(&self) -> String {
+        match self {
+            SpawnCheck::Exceeds { reasons, .. } => reasons.join("；"),
+            SpawnCheck::Fine => tr!("agent_spawn.confirm = always，每次都先確認"),
+        }
+    }
+}
+
 impl AgentSpawnCfg {
     pub fn worktree(&self) -> bool {
         self.worktree.unwrap_or(true)
@@ -1405,8 +1415,12 @@ impl Config {
 
         for (k, v) in local.roles {
             let e = out.roles.entry(k).or_default();
-            if v.agent.is_some() {
-                e.agent = v.agent;
+            if let Some(agent) = v.agent {
+                // A model belongs to its agent, so another agent does not inherit it.
+                if e.agent.as_deref().and_then(AgentKind::parse) != AgentKind::parse(&agent) {
+                    e.model = None;
+                }
+                e.agent = Some(agent);
             }
             if v.model.is_some() {
                 e.model = v.model;
@@ -1638,18 +1652,8 @@ impl Config {
         key: &str,
         value: Option<toml::Value>,
     ) -> anyhow::Result<()> {
-        let mut root: toml::Table = match std::fs::read_to_string(path) {
-            Ok(src) => src.parse()?,
-            Err(_) => toml::Table::new(),
-        };
-        let mut cur = &mut root;
-        for t in table {
-            cur = cur
-                .entry(t.to_string())
-                .or_insert_with(|| toml::Value::Table(toml::Table::new()))
-                .as_table_mut()
-                .ok_or_else(|| anyhow::anyhow!(tr!("`{t}` 不是表格", t = t)))?;
-        }
+        let mut root = read_for_edit(path)?;
+        let cur = table_mut(&mut root, table)?;
         match value {
             Some(v) => {
                 cur.insert(key.to_string(), v);
@@ -1658,6 +1662,30 @@ impl Config {
                 cur.remove(key);
             }
         }
+        write_toml_atomic(path, &root)
+    }
+
+    /// Sets `roles.<role>.agent` (`None` removes it) and drops the role's model, which belonged to
+    /// the previous agent, in one write.
+    pub fn set_role_agent(path: &Path, role: &str, agent: Option<&str>) -> anyhow::Result<()> {
+        let agent = agent
+            .map(|a| {
+                AgentKind::parse(a).ok_or_else(|| {
+                    anyhow::anyhow!(tr!(
+                        "無效的設定值：{key} = {value}",
+                        key = format!("roles.{role}.agent"),
+                        value = a
+                    ))
+                })
+            })
+            .transpose()?;
+        let mut root = read_for_edit(path)?;
+        let cur = table_mut(&mut root, &["roles", role])?;
+        match agent {
+            Some(a) => cur.insert("agent".to_string(), toml::Value::String(a.id().to_string())),
+            None => cur.remove("agent"),
+        };
+        cur.remove("model");
         write_toml_atomic(path, &root)
     }
 
@@ -1884,22 +1912,8 @@ impl Config {
         key: &str,
         edit: ListEdit<'_>,
     ) -> anyhow::Result<bool> {
-        let src = match std::fs::read_to_string(path) {
-            Ok(src) => src,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(e.into()),
-        };
-        // A wrong type elsewhere would make the daemon ignore the file, so refuse to edit it.
-        Config::parse(&src)?;
-        let mut root: toml::Table = src.parse()?;
-        let mut cur = &mut root;
-        for t in table {
-            cur = cur
-                .entry(t.to_string())
-                .or_insert_with(|| toml::Value::Table(toml::Table::new()))
-                .as_table_mut()
-                .ok_or_else(|| anyhow::anyhow!(tr!("`{t}` 不是表格", t = t)))?;
-        }
+        let mut root = read_for_edit(path)?;
+        let cur = table_mut(&mut root, table)?;
         let mut changed = false;
         edit_string_array(cur, key, |values| match edit {
             ListEdit::Add(value) => {
@@ -2782,42 +2796,76 @@ pub(crate) fn write_toml_atomic(path: &Path, root: &toml::Table) -> anyhow::Resu
     Ok(())
 }
 
-/// Every `section.key` of `config.toml`, for the test that keeps the TUI Settings screen complete.
+/// Names the sections of [`Config`]. The destructure has no `..`, so a new section fails to
+/// compile until it is listed, and the tests then require keys for it.
+#[cfg(test)]
+macro_rules! config_sections {
+    ($($section:ident),+) => {{
+        let Config { $($section: _),+ } = Config::default();
+        [$(stringify!($section)),+]
+    }};
+}
+
+#[cfg(test)]
+fn config_section_names() -> [&'static str; 20] {
+    config_sections!(
+        limits,
+        handoff,
+        collab,
+        agent_spawn,
+        defaults,
+        agents,
+        roles,
+        tui,
+        git,
+        sessions,
+        auto_compact,
+        web,
+        power,
+        update,
+        listen,
+        hosts,
+        cross_host,
+        playbooks,
+        sandbox,
+        review
+    )
+}
+
+/// Every `section.key` of `config.toml`; `*` stands for a name the user chooses.
 ///
-/// Each struct is destructured without `..`, so a new field fails to compile until it is named
-/// here, and the Settings test then fails until it has a row or is listed as exempt. `[hosts.*]`
-/// and `[playbooks]` are single entries: their tables are keyed by user-chosen names.
+/// Not an API: it is public only for the test in `ertangle-tui` that keeps the Settings screen
+/// complete. Each struct is destructured without `..`, so a new field fails to compile until it is
+/// named here, and that test then fails until it has a row or is listed as exempt.
+#[doc(hidden)]
 pub fn config_keys() -> Vec<String> {
     macro_rules! keys {
         ($out:ident, $ty:ident, $section:expr, [$($field:ident),+]) => {{
-            let $ty { $($field: _),+ } = <$ty>::default();
+            let _exhaustive = |value: &$ty| {
+                let $ty { $($field: _),+ } = value;
+            };
             $out.extend([$(format!("{}.{}", $section, stringify!($field))),+]);
         }};
     }
-    // The sections themselves, so that a new one cannot be skipped either.
-    let Config {
-        limits: _,
-        handoff: _,
-        collab: _,
-        agent_spawn: _,
-        defaults: _,
-        agents: _,
-        roles: _,
-        tui: _,
-        git: _,
-        sessions: _,
-        auto_compact: _,
-        web: _,
-        power: _,
-        update: _,
-        listen: _,
-        hosts: _,
-        cross_host: _,
-        playbooks: _,
-        sandbox: _,
-        review: _,
-    } = Config::default();
-    let mut out = vec!["hosts.*".to_string(), "playbooks.*".to_string()];
+    let mut out = Vec::new();
+    keys!(
+        out,
+        HostCfg,
+        "hosts.*",
+        [addr, public_key, token_file, enabled, paired_at]
+    );
+    keys!(
+        out,
+        PlaybookConfig,
+        "playbooks.*",
+        [description, sessions, enabled]
+    );
+    keys!(
+        out,
+        PlaybookMember,
+        "playbooks.*.sessions",
+        [label, kind, role, worktree, prompt, model, effort]
+    );
     keys!(
         out,
         LimitsCfg,
@@ -3008,9 +3056,31 @@ pub fn config_keys() -> Vec<String> {
         ]
     );
     keys!(out, ReviewSuggestCfg, "review.suggest", [min_lines, paths]);
-    // `suggest` is a table of its own, listed just above.
-    out.retain(|key| key != "review.suggest");
+    // These are tables of their own, whose fields are listed.
+    out.retain(|key| key != "review.suggest" && key != "playbooks.*.sessions");
     out
+}
+
+/// The file at `path` as a table, empty when missing. A file the daemon would ignore (bad TOML
+/// or a value of the wrong type) is an error, so that an edit never rewrites it.
+fn read_for_edit(path: &Path) -> anyhow::Result<toml::Table> {
+    let src = match std::fs::read_to_string(path) {
+        Ok(src) => src,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
+    Config::parse(&src)?;
+    Ok(src.parse()?)
+}
+
+/// The table at `path` below `root`, created where missing.
+fn table_mut<'a>(root: &'a mut toml::Table, path: &[&str]) -> anyhow::Result<&'a mut toml::Table> {
+    path.iter().try_fold(root, |cur, t| {
+        cur.entry(t.to_string())
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| anyhow::anyhow!(tr!("`{t}` 不是表格", t = t)))
+    })
 }
 
 /// One change to a string list in `config.toml`.
@@ -5125,5 +5195,79 @@ blocked_models = []
         std::fs::write(&path, "[agent_spawn\n").unwrap();
         assert!(edit(ListEdit::Add("haiku")).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "[agent_spawn\n");
+    }
+
+    #[test]
+    fn every_config_section_is_walked() {
+        let sections = config_section_names();
+        let pinned = "limits handoff collab agent_spawn defaults agents roles tui git sessions \
+                      auto_compact web power update listen hosts cross_host playbooks sandbox review";
+        assert_eq!(
+            sections.to_vec(),
+            pinned.split_whitespace().collect::<Vec<_>>()
+        );
+        let keys = config_keys();
+        for section in sections {
+            let prefix = format!("{section}.");
+            assert!(
+                keys.iter().any(|k| k.starts_with(&prefix)),
+                "add the fields of [{section}] to config_keys"
+            );
+        }
+    }
+
+    #[test]
+    fn a_project_agent_does_not_inherit_the_model_of_another_agent() {
+        let global =
+            Config::parse("[roles.worker]\nagent = \"claude\"\nmodel = \"sonnet\"\n").unwrap();
+        let model = |local: &str| {
+            Config::layered(global.clone(), Config::parse(local).unwrap()).roles["worker"]
+                .model
+                .clone()
+        };
+        assert_eq!(model("[roles.worker]\nagent = \"codex\"\n"), None);
+        assert_eq!(
+            model("[roles.worker]\nagent = \"claude\"\n").as_deref(),
+            Some("sonnet")
+        );
+        assert_eq!(
+            model("[roles.worker]\nagent = \"codex\"\nmodel = \"gpt-5\"\n").as_deref(),
+            Some("gpt-5")
+        );
+        assert_eq!(model("").as_deref(), Some("sonnet"));
+    }
+
+    #[test]
+    fn writes_refuse_a_file_the_daemon_would_ignore() {
+        let path = ertangle_test_support::temp_dir("badtype").join("config.toml");
+        let bad = "[agent_spawn]\nallowed_models = \"opus\"\n";
+        std::fs::write(&path, bad).unwrap();
+        assert!(Config::set_value(&path, &["defaults"], "agent", "claude").is_err());
+        assert!(Config::set_role_agent(&path, "worker", Some("claude")).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+    }
+
+    #[test]
+    fn set_role_agent_drops_the_model_and_rejects_unknown_agents() {
+        let path = ertangle_test_support::temp_dir("roleagent").join("config.toml");
+        Config::set_value(&path, &["roles", "worker"], "model", "sonnet").unwrap();
+        assert!(Config::set_role_agent(&path, "worker", Some("bogus")).is_err());
+        assert_eq!(
+            Config::load_file(&path).roles["worker"].model.as_deref(),
+            Some("sonnet")
+        );
+        Config::set_role_agent(&path, "worker", Some("codex")).unwrap();
+        let worker = Config::load_file(&path).roles["worker"].clone();
+        assert_eq!(
+            (worker.agent.as_deref(), worker.model),
+            (Some("codex"), None)
+        );
+    }
+
+    #[test]
+    fn confirmation_reasons_name_the_setting_when_nothing_is_exceeded() {
+        assert!(SpawnCheck::Fine
+            .reason_text()
+            .contains("agent_spawn.confirm"));
     }
 }

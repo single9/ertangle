@@ -79,13 +79,6 @@ impl ListKey {
         }
     }
 
-    /// Keys the daemon never takes from a repo config.
-    fn is_global_only(self) -> bool {
-        match self {
-            ListKey::RoleAllow(_) | ListKey::RoleBlock(_) | ListKey::SpawnAllow => true,
-        }
-    }
-
     fn entries(self, cfg: &Config) -> &[String] {
         let role = |slot: RoleSlot| cfg.roles.get(slot.id());
         match self {
@@ -94,21 +87,17 @@ impl ListKey {
             ListKey::SpawnAllow => &cfg.agent_spawn.allowed_models,
         }
     }
+}
 
-    /// Why `entry` cannot be stored, if it cannot.
-    fn invalid_reason(self, entry: &str) -> Option<String> {
-        match self {
-            ListKey::RoleAllow(_) | ListKey::RoleBlock(_) | ListKey::SpawnAllow => {
-                let bad = |c: char| c.is_whitespace() || c.is_control() || matches!(c, ',' | '，');
-                (entry.is_empty() || entry.contains(bad)).then(|| {
-                    tr!(
-                        "無效的 model 名稱：{value} (不可含空白或逗號，一次新增一個)",
-                        value = entry
-                    )
-                })
-            }
-        }
-    }
+/// Why `entry` cannot be stored in a model list, if it cannot.
+fn invalid_model_reason(entry: &str) -> Option<String> {
+    let bad = |c: char| c.is_whitespace() || c.is_control() || matches!(c, ',' | '，');
+    (entry.is_empty() || entry.contains(bad)).then(|| {
+        tr!(
+            "無效的 model 名稱：{value} (不可含空白或逗號，一次新增一個)",
+            value = entry
+        )
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -135,8 +124,6 @@ pub(crate) enum Item {
     ReviewSpawnIfMissing,
     ReviewGateMerge,
     ReviewMaxRounds,
-    ReviewerAgent,
-    ReviewerModel,
     ReviewPreferDifferentAgent,
     ReviewSuggestMinLines,
     ReviewSuggestPaths,
@@ -211,8 +198,8 @@ pub(crate) const ITEMS: [Item; 79] = [
     Item::ReviewSpawnIfMissing,
     Item::ReviewGateMerge,
     Item::ReviewMaxRounds,
-    Item::ReviewerAgent,
-    Item::ReviewerModel,
+    Item::Role(RoleSlot::Reviewer, RoleField::Agent),
+    Item::Role(RoleSlot::Reviewer, RoleField::Model),
     Item::ReviewPreferDifferentAgent,
     Item::Role(RoleSlot::Reviewer, RoleField::Effort),
     Item::Role(RoleSlot::Reviewer, RoleField::Permission),
@@ -374,11 +361,6 @@ pub(crate) fn open_at(app: &mut App, item: Item) {
 }
 
 impl Settings {
-    /// Configured agent for the `reviewer` role, if non-empty.
-    pub(crate) fn reviewer_agent(&self) -> Option<String> {
-        self.role_agent(RoleSlot::Reviewer)
-    }
-
     /// Configured agent of `role`, if non-empty.
     fn role_agent(&self, role: RoleSlot) -> Option<String> {
         self.cfg
@@ -467,8 +449,6 @@ impl Item {
             | Item::ReviewSpawnIfMissing
             | Item::ReviewGateMerge
             | Item::ReviewMaxRounds
-            | Item::ReviewerAgent
-            | Item::ReviewerModel
             | Item::ReviewPreferDifferentAgent
             | Item::ReviewSuggestMinLines
             | Item::ReviewSuggestPaths => 1,
@@ -552,6 +532,13 @@ impl Item {
 
     pub(crate) fn label(self, s: &Settings) -> String {
         match self {
+            Item::Role(RoleSlot::Reviewer, RoleField::Model) => {
+                match s.role_agent(RoleSlot::Reviewer) {
+                    Some(a) => tr!("Reviewer model ({agent})", agent = a),
+                    None => tr!("Reviewer model"),
+                }
+            }
+            Item::Role(RoleSlot::Reviewer, RoleField::Agent) => tr!("Reviewer agent"),
             Item::Role(RoleSlot::Reviewer, field) => {
                 tr!("Reviewer {field}", field = role_field_label(field))
             }
@@ -585,11 +572,6 @@ impl Item {
             Item::ReviewSpawnIfMissing => tr!("沒有 Reviewer 時自動建立"),
             Item::ReviewGateMerge => tr!("自動合併前須通過審查"),
             Item::ReviewMaxRounds => tr!("退回修改的輪數上限"),
-            Item::ReviewerAgent => tr!("Reviewer agent"),
-            Item::ReviewerModel => match s.reviewer_agent() {
-                Some(a) => tr!("Reviewer model ({agent})", agent = a),
-                None => tr!("Reviewer model"),
-            },
             Item::ReviewPreferDifferentAgent => tr!("優先避開與 worker 相同的 agent"),
             Item::ReviewSuggestMinLines => tr!("建議審查行數門檻"),
             Item::ReviewSuggestPaths => tr!("建議審查路徑條件"),
@@ -693,16 +675,6 @@ impl Item {
             Item::ReviewSpawnIfMissing => on_off(c.review.spawn_if_missing()),
             Item::ReviewGateMerge => on_off(c.review.gate_merge()),
             Item::ReviewMaxRounds => c.review.max_rounds().to_string(),
-            Item::ReviewerAgent => c
-                .roles
-                .get("reviewer")
-                .and_then(|r| r.agent.clone())
-                .unwrap_or_default(),
-            Item::ReviewerModel => c
-                .roles
-                .get("reviewer")
-                .and_then(|r| r.model.clone())
-                .unwrap_or_default(),
             Item::ReviewPreferDifferentAgent => on_off(c.review.prefer_different_agent()),
             Item::ReviewSuggestMinLines => c
                 .review
@@ -812,15 +784,6 @@ impl Item {
             ],
             Item::TargetAgent => installed_agents().into_iter().map(|a| pair(a, a)).collect(),
             Item::Model => model_choices_for(s, &s.agent),
-            Item::ReviewerAgent => {
-                let mut v = vec![pair("", &tr!("沿用 worker"))];
-                v.extend(installed_agents().into_iter().map(|a| pair(a, a)));
-                v
-            }
-            Item::ReviewerModel => match s.reviewer_agent() {
-                Some(a) => model_choices_for(s, &a),
-                None => vec![pair("", &tr!("沿用 worker"))],
-            },
             Item::Effort => {
                 let mut v = vec![pair("", &tr!("未設定"))];
                 v.extend(ertangle_adapter::EFFORT_LEVELS.iter().map(|l| pair(l, l)));
@@ -1022,7 +985,6 @@ impl Item {
             Item::Role(role, RoleField::Model) => {
                 s.role_agent(role).is_some_and(|a| s.loading_models_for(&a))
             }
-            Item::ReviewerModel => s.reviewer_agent().is_some_and(|a| s.loading_models_for(&a)),
             _ => false,
         };
         if is_loading {
@@ -1038,6 +1000,8 @@ impl Item {
             return tr!("規則檔格式錯誤，其中的修改尚未生效：{error}", error = error);
         }
         match self {
+            Item::Role(RoleSlot::Reviewer, RoleField::Agent) => tr!("指定自動審查與 Reviewer 使用的 agent；未設定或額度已滿時沿用 worker 設定。"),
+            Item::Role(RoleSlot::Reviewer, RoleField::Model) => tr!("指定 Reviewer 使用的 model。須先指定 Reviewer agent，否則沿用 worker 的設定。"),
             Item::Role(role, field) => role_description(role, field),
             Item::List(ListKey::RoleAllow(role)) => tr!(
                 "roles.{role}.allowed_models：agent 建立的 {role} 只能用名稱含這些文字的 model，空白表示不限制。不符合時依「高消耗時的確認」處理。僅限全域。",
@@ -1071,8 +1035,6 @@ impl Item {
             Item::ReviewSpawnIfMissing => tr!("專案中沒有執行中的 Reviewer 時，自動建立臨時的 Reviewer session。"),
             Item::ReviewGateMerge => tr!("啟用自動審查時，自動合併佇列只合併已核准的 worker 分支。"),
             Item::ReviewMaxRounds => tr!("審查要求修改的最多輪數 (1–5)，超過後任務標為 blocked 並往上回報。"),
-            Item::ReviewerAgent => tr!("指定自動審查與 Reviewer 使用的 agent；未設定或額度已滿時沿用 worker 設定。"),
-            Item::ReviewerModel => tr!("指定 Reviewer 使用的 model。須先指定 Reviewer agent，否則沿用 worker 的設定。"),
             Item::ReviewPreferDifferentAgent => tr!("自動審查時優先挑選與寫碼 worker 不同的 agent 進行異質審查；無其他可用 agent 時才退回同家。"),
             Item::ReviewSuggestMinLines => tr!("當 worker 的 diff 新增與刪除行數合計達到此門檻時，於 TASK_DONE 附帶建議審查提示 (0 或未設定為停用)。"),
             Item::ReviewSuggestPaths => tr!("以逗號分隔的 repo 相對路徑 glob (例如 crates/ertangle-daemon/**)，符合時於 TASK_DONE 附帶建議審查提示。"),
@@ -1162,12 +1124,10 @@ impl Item {
     }
 
     pub(crate) fn is_project_overridable(self) -> bool {
-        if let Item::List(list) = self {
-            return !list.is_global_only();
-        }
         !matches!(
             self,
-            Item::SpawnWorktree
+            Item::List(_)
+                | Item::SpawnWorktree
                 | Item::SpawnConfirm
                 | Item::SpawnMaxEffort
                 | Item::AutoResume
@@ -1201,7 +1161,8 @@ impl Item {
         let agent = l.agents.get(&s.agent);
         match self {
             Item::Role(role, field) => !role_value_set(l, role, field).is_empty(),
-            Item::List(list) => !list.is_global_only() && !list.entries(l).is_empty(),
+            // Every list so far is global-only.
+            Item::List(_) => false,
             Item::DefaultAgent => l.defaults.agent.is_some(),
             Item::DefaultRole => l.defaults.role.is_some(),
             Item::DefaultPermission => l.defaults.permission.is_some(),
@@ -1217,16 +1178,6 @@ impl Item {
             Item::ReviewSpawnIfMissing => l.review.spawn_if_missing.is_some(),
             Item::ReviewGateMerge => l.review.gate_merge.is_some(),
             Item::ReviewMaxRounds => l.review.max_rounds.is_some(),
-            Item::ReviewerAgent => l
-                .roles
-                .get("reviewer")
-                .and_then(|r| r.agent.as_ref())
-                .is_some(),
-            Item::ReviewerModel => l
-                .roles
-                .get("reviewer")
-                .and_then(|r| r.model.as_ref())
-                .is_some(),
             Item::ReviewPreferDifferentAgent => l.review.prefer_different_agent.is_some(),
             Item::ReviewSuggestMinLines => l.review.suggest.min_lines.is_some(),
             Item::ReviewSuggestPaths => l.review.suggest.paths.is_some(),
@@ -1301,8 +1252,6 @@ impl Item {
             Item::ReviewSpawnIfMissing => (&["review"], "spawn_if_missing"),
             Item::ReviewGateMerge => (&["review"], "gate_merge"),
             Item::ReviewMaxRounds => (&["review"], "max_rounds"),
-            Item::ReviewerAgent => (&["roles", "reviewer"], "agent"),
-            Item::ReviewerModel => (&["roles", "reviewer"], "model"),
             Item::ReviewPreferDifferentAgent => (&["review"], "prefer_different_agent"),
             Item::ReviewSuggestMinLines => (&["review", "suggest"], "min_lines"),
             Item::ReviewSuggestPaths => (&["review", "suggest"], "paths"),
@@ -1588,7 +1537,7 @@ impl Item {
 
     /// Why the rules of this row cannot be read.
     fn rules_error(self, s: &Settings) -> Option<String> {
-        if !self.is_rule_list() && self.risk_kind().is_none() {
+        if !self.is_policy() {
             return None;
         }
         let local = (self == Item::PolicyDeny).then_some(&s.local_policy);
@@ -1679,11 +1628,12 @@ fn edit_policy(s: &mut Settings, edit: &PolicyEdit) -> String {
 
 /// Adds or removes one entry of a `config.toml` list and returns the status line.
 fn edit_config_list(s: &mut Settings, list: ListKey, edit: ListEdit<'_>) -> String {
-    if matches!(s.scope, Scope::Project(_)) && list.is_global_only() {
+    // Every list so far is global-only.
+    if matches!(s.scope, Scope::Project(_)) {
         return tr!("此設定僅限全域 config.toml (請按 s 切換回全域)");
     }
     if let ListEdit::Add(entry) = edit {
-        if let Some(reason) = list.invalid_reason(entry) {
+        if let Some(reason) = invalid_model_reason(entry) {
             return reason;
         }
     }
@@ -1708,25 +1658,29 @@ fn apply_role(s: &mut Settings, role: RoleSlot, field: RoleField, value: &str) -
         RoleField::ReadOnly => (value == "on").to_string(),
         _ => value.to_string(),
     };
-    let agent_changed = field == RoleField::Agent && role_value(&s.cfg, role, field) != value;
-    if let Err(e) = Config::config_set(&path, &dotted(field), &value) {
-        return tr!("寫入設定失敗：{e}", e = e);
-    }
-    // A model belongs to its agent, so drop it together with the old one.
-    let cleared = if agent_changed {
-        Config::config_set(&path, &dotted(RoleField::Model), "")
+    let saved = if field != RoleField::Agent {
+        Config::config_set(&path, &dotted(field), &value)
+    } else if role_value(&s.cfg, role, field) != value {
+        // One write, so the old agent's model cannot be left behind.
+        Config::set_role_agent(
+            &path,
+            role.id(),
+            (!value.is_empty()).then_some(value.as_str()),
+        )
     } else {
         Ok(())
     };
     s.reload_configs();
-    if field == RoleField::Agent && !value.is_empty() {
-        s.fetch_models_for(&value);
-    }
-    match cleared {
-        Ok(()) => tr!(
-            "已儲存到 {path} (新建立的 session 起生效)",
-            path = path.display()
-        ),
+    match saved {
+        Ok(()) => {
+            if field == RoleField::Agent && !value.is_empty() {
+                s.fetch_models_for(&value);
+            }
+            tr!(
+                "已儲存到 {path} (新建立的 session 起生效)",
+                path = path.display()
+            )
+        }
         Err(e) => tr!("寫入設定失敗：{e}", e = e),
     }
 }
@@ -1760,7 +1714,10 @@ fn role_value_set(cfg: &Config, role: RoleSlot, field: RoleField) -> String {
 
 fn role_choices(s: &Settings, role: RoleSlot, field: RoleField) -> Vec<(String, String)> {
     let pair = |v: &str, l: &str| (v.to_string(), l.to_string());
-    let unset = pair("", &tr!("未設定"));
+    let unset = match (role, field) {
+        (RoleSlot::Reviewer, RoleField::Agent | RoleField::Model) => pair("", &tr!("沿用 worker")),
+        _ => pair("", &tr!("未設定")),
+    };
     match field {
         RoleField::Agent => std::iter::once(unset)
             .chain(installed_agents().into_iter().map(|a| pair(a, a)))
@@ -1796,7 +1753,7 @@ fn role_description(role: RoleSlot, field: RoleField) -> String {
     let role = role.id();
     match field {
         RoleField::Agent => tr!(
-            "roles.{role}.agent：{role} session 固定使用的 agent CLI。變更時會一併清除 model。",
+            "roles.{role}.agent：{role} session 固定使用的 agent CLI。換成其他 agent 時不沿用原本的 model。",
             role = role
         ),
         RoleField::Model => tr!(
@@ -1987,7 +1944,10 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         app.status = tr!("此設定僅限全域 config.toml (請按 s 切換回全域)");
         return;
     }
-    if item == Item::ReviewerModel && s.reviewer_agent().is_none() && !value.is_empty() {
+    if item == Item::Role(RoleSlot::Reviewer, RoleField::Model)
+        && s.role_agent(RoleSlot::Reviewer).is_none()
+        && !value.is_empty()
+    {
         app.status = tr!("請先設定 Reviewer agent，再指定 Reviewer model");
         return;
     }
@@ -2187,8 +2147,6 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::ReviewSpawnIfMissing => (&["review"], "spawn_if_missing"),
         Item::ReviewGateMerge => (&["review"], "gate_merge"),
         Item::ReviewMaxRounds => (&["review"], "max_rounds"),
-        Item::ReviewerAgent => (&["roles", "reviewer"], "agent"),
-        Item::ReviewerModel => (&["roles", "reviewer"], "model"),
         Item::ReviewPreferDifferentAgent => (&["review"], "prefer_different_agent"),
         Item::ReviewSuggestMinLines | Item::ReviewSuggestPaths => return,
         Item::CollabInstructions => (&["collab"], "instructions"),
@@ -2252,24 +2210,8 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
     } else {
         Some(ertangle_daemon::config::TomlValue::String(value.clone()))
     };
-    let prev_reviewer_agent = (item == Item::ReviewerAgent).then(|| item.current(s));
     match Config::set_toml(&path, &tbl, key, toml_value) {
         Ok(()) => {
-            if item == Item::ReviewerAgent {
-                if prev_reviewer_agent.as_deref() != Some(value.as_str()) {
-                    // Best-effort cleanup of stale reviewer model when agent changes.
-                    let _ = Config::set_toml(&path, &["roles", "reviewer"], "model", None);
-                }
-                s.reload_configs();
-                if !value.is_empty() {
-                    s.fetch_models_for(&value);
-                }
-                app.status = tr!(
-                    "已儲存到 {path} (新建立的 session 起生效)",
-                    path = path.display()
-                );
-                return;
-            }
             s.reload_configs();
             if item == Item::UpdateCheck {
                 app.upgrader.recheck_releases();
@@ -2336,7 +2278,9 @@ impl Settings {
         self.local_cfg = Config::load_file(&project_config_path(&self.project_root));
         self.cfg = match &self.scope {
             Scope::Global => Config::load_file(&self.global_path),
-            Scope::Project(root) => Config::load(&crate::paths::config_dir(), root),
+            Scope::Project(_) => {
+                Config::layered(Config::load_file(&self.global_path), self.local_cfg.clone())
+            }
         };
         self.fetch_role_models();
     }
@@ -2669,7 +2613,11 @@ fn clear_project_override(app: &mut App) {
     };
     let tbl_refs: Vec<&str> = tbl.iter().map(String::as_str).collect();
     let path = s.target_path();
-    app.status = match Config::set_toml(&path, &tbl_refs, key, None) {
+    let cleared = match item {
+        Item::Role(role, RoleField::Agent) => Config::set_role_agent(&path, role.id(), None),
+        _ => Config::set_toml(&path, &tbl_refs, key, None),
+    };
+    app.status = match cleared {
         Ok(()) => {
             s.reload_configs();
             if item == Item::AutoCompactColdHintMinTokens {
@@ -2937,22 +2885,32 @@ mod tests {
     fn reviewer_agent_and_model_metadata_choices_and_overrides() {
         let mut s = settings_with(None);
         let max_rounds_idx = ITEMS.iter().position(|i| *i == Item::ReviewMaxRounds);
-        let agent_idx = ITEMS.iter().position(|i| *i == Item::ReviewerAgent);
-        let model_idx = ITEMS.iter().position(|i| *i == Item::ReviewerModel);
+        let agent_idx = ITEMS
+            .iter()
+            .position(|i| *i == Item::Role(RoleSlot::Reviewer, RoleField::Agent));
+        let model_idx = ITEMS
+            .iter()
+            .position(|i| *i == Item::Role(RoleSlot::Reviewer, RoleField::Model));
         assert!(max_rounds_idx.is_some());
         assert_eq!(agent_idx, max_rounds_idx.map(|i| i + 1));
         assert_eq!(model_idx, max_rounds_idx.map(|i| i + 2));
 
-        for item in [Item::ReviewerAgent, Item::ReviewerModel] {
+        for item in [
+            Item::Role(RoleSlot::Reviewer, RoleField::Agent),
+            Item::Role(RoleSlot::Reviewer, RoleField::Model),
+        ] {
             assert_eq!(item.tab(), 1);
             assert!(!item.is_toggle());
             assert!(item.is_project_overridable());
             assert!(!item.is_project_overridden(&s));
             assert_eq!(item.current(&s), "");
         }
-        assert_eq!(s.reviewer_agent(), None);
-        assert_eq!(Item::ReviewerModel.label(&s), "Reviewer model");
-        let unset_model_choices = Item::ReviewerModel.choices(&s);
+        assert_eq!(s.role_agent(RoleSlot::Reviewer), None);
+        assert_eq!(
+            Item::Role(RoleSlot::Reviewer, RoleField::Model).label(&s),
+            "Reviewer model"
+        );
+        let unset_model_choices = Item::Role(RoleSlot::Reviewer, RoleField::Model).choices(&s);
         assert_eq!(unset_model_choices.len(), 1);
         assert_eq!(
             unset_model_choices.first().map(|(v, _)| v.as_str()),
@@ -2961,17 +2919,26 @@ mod tests {
 
         let toml = "[roles.reviewer]\nagent = \"claude\"\nmodel = \"sonnet\"\n";
         s.cfg = Config::parse(toml).unwrap_or_default();
-        assert_eq!(s.reviewer_agent().as_deref(), Some("claude"));
-        assert_eq!(Item::ReviewerAgent.current(&s), "claude");
-        assert_eq!(Item::ReviewerModel.current(&s), "sonnet");
-        assert_eq!(Item::ReviewerModel.label(&s), "Reviewer model (claude)");
-        let claude_choices = Item::ReviewerModel.choices(&s);
+        assert_eq!(s.role_agent(RoleSlot::Reviewer).as_deref(), Some("claude"));
+        assert_eq!(
+            Item::Role(RoleSlot::Reviewer, RoleField::Agent).current(&s),
+            "claude"
+        );
+        assert_eq!(
+            Item::Role(RoleSlot::Reviewer, RoleField::Model).current(&s),
+            "sonnet"
+        );
+        assert_eq!(
+            Item::Role(RoleSlot::Reviewer, RoleField::Model).label(&s),
+            "Reviewer model (claude)"
+        );
+        let claude_choices = Item::Role(RoleSlot::Reviewer, RoleField::Model).choices(&s);
         assert!(claude_choices.len() > 1);
         assert!(claude_choices.iter().any(|(v, _)| v == "sonnet"));
 
         s.local_cfg = Config::parse(toml).unwrap_or_default();
-        assert!(Item::ReviewerAgent.is_project_overridden(&s));
-        assert!(Item::ReviewerModel.is_project_overridden(&s));
+        assert!(Item::Role(RoleSlot::Reviewer, RoleField::Agent).is_project_overridden(&s));
+        assert!(Item::Role(RoleSlot::Reviewer, RoleField::Model).is_project_overridden(&s));
     }
 
     #[test]
@@ -2987,7 +2954,7 @@ mod tests {
 
         // Selecting a ReviewerModel before ReviewerAgent is set does not write config.
         if let Some(s) = app.settings.as_mut() {
-            s.cursor = item_idx(Item::ReviewerModel);
+            s.cursor = item_idx(Item::Role(RoleSlot::Reviewer, RoleField::Model));
         }
         apply_value(&mut app, None, "sonnet".into());
         assert!(app.status.contains("Reviewer agent"));
@@ -2996,7 +2963,7 @@ mod tests {
 
         // Setting ReviewerAgent writes [roles.reviewer] agent.
         if let Some(s) = app.settings.as_mut() {
-            s.cursor = item_idx(Item::ReviewerAgent);
+            s.cursor = item_idx(Item::Role(RoleSlot::Reviewer, RoleField::Agent));
         }
         apply_value(&mut app, None, "claude".into());
         let loaded = Config::load_file(&proj_path);
@@ -3010,7 +2977,7 @@ mod tests {
 
         // Setting ReviewerModel when ReviewerAgent is set writes [roles.reviewer] model.
         if let Some(s) = app.settings.as_mut() {
-            s.cursor = item_idx(Item::ReviewerModel);
+            s.cursor = item_idx(Item::Role(RoleSlot::Reviewer, RoleField::Model));
         }
         apply_value(&mut app, None, "sonnet".into());
         let loaded = Config::load_file(&proj_path);
@@ -3024,7 +2991,7 @@ mod tests {
 
         // Changing ReviewerAgent clears stale [roles.reviewer] model.
         if let Some(s) = app.settings.as_mut() {
-            s.cursor = item_idx(Item::ReviewerAgent);
+            s.cursor = item_idx(Item::Role(RoleSlot::Reviewer, RoleField::Agent));
         }
         apply_value(&mut app, None, "codex".into());
         let loaded = Config::load_file(&proj_path);
@@ -3061,7 +3028,7 @@ mod tests {
             s.scope = Scope::Global;
             s.global_path = global_path.clone();
             s.reload_configs();
-            s.cursor = item_idx(Item::ReviewerAgent);
+            s.cursor = item_idx(Item::Role(RoleSlot::Reviewer, RoleField::Agent));
         }
         apply_value(&mut app, None, "claude".into());
         let loaded_global = Config::load_file(&global_path);
@@ -3086,7 +3053,9 @@ mod tests {
     #[test]
     fn review_prefer_different_agent_toggle_and_override() {
         let mut s = settings_with(None);
-        let model_idx = ITEMS.iter().position(|i| *i == Item::ReviewerModel);
+        let model_idx = ITEMS
+            .iter()
+            .position(|i| *i == Item::Role(RoleSlot::Reviewer, RoleField::Model));
         let pref_idx = ITEMS
             .iter()
             .position(|i| *i == Item::ReviewPreferDifferentAgent);
@@ -3180,7 +3149,10 @@ mod tests {
             let label = item.label(&s);
             assert!(label.width() <= 32, "{label}");
             // Model and theme names are not ours to shorten.
-            if matches!(item, Item::Model | Item::ReviewerModel | Item::Theme) {
+            if matches!(
+                item,
+                Item::Model | Item::Role(RoleSlot::Reviewer, RoleField::Model) | Item::Theme
+            ) {
                 continue;
             }
             for (_, option) in item.choices(&s) {
@@ -3535,14 +3507,19 @@ mod tests {
         let written: std::collections::HashSet<String> =
             ITEMS.into_iter().flat_map(keys_written_by).collect();
         let listed: Vec<&str> = EXEMPT.iter().chain(PENDING_T232).copied().collect();
+        // A trailing `*` covers a whole table.
+        let covers = |entry: &str, key: &str| match entry.strip_suffix('*') {
+            Some(prefix) => key.starts_with(prefix),
+            None => entry == key,
+        };
         let missing: Vec<&String> = keys
             .iter()
-            .filter(|k| !written.contains(*k) && !listed.contains(&k.as_str()))
+            .filter(|k| !written.contains(*k) && !listed.iter().any(|e| covers(e, k)))
             .collect();
         assert!(missing.is_empty(), "no Settings row for {missing:?}");
         let stale: Vec<&&str> = listed
             .iter()
-            .filter(|k| written.contains(**k) || !keys.iter().any(|key| key == *k))
+            .filter(|e| written.iter().any(|k| covers(e, k)) || !keys.iter().any(|k| covers(e, k)))
             .collect();
         assert!(stale.is_empty(), "remove from the lists: {stale:?}");
         let unknown: Vec<&String> = written.iter().filter(|k| !keys.contains(k)).collect();
@@ -3683,5 +3660,56 @@ mod tests {
         apply_value(&mut app, None, "turbo".into());
         assert!(app.status.contains("turbo"), "{}", app.status);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn model_entries_reject_whitespace_and_commas() {
+        for bad in ["", "a b", "a\tb", "a,b", "a，b", "a\u{3000}b"] {
+            assert!(invalid_model_reason(bad).is_some(), "{bad:?}");
+        }
+        assert_eq!(invalid_model_reason("provider/model-4.5"), None);
+    }
+
+    #[test]
+    fn a_project_agent_override_shows_no_inherited_model() {
+        let dir = ertangle_test_support::temp_dir("settings-inherit");
+        let agent = Item::Role(RoleSlot::Worker, RoleField::Agent);
+        let model = Item::Role(RoleSlot::Worker, RoleField::Model);
+        std::fs::write(
+            dir.join("config.toml"),
+            "[roles.worker]\nagent = \"claude\"\nmodel = \"claude-sonnet\"\n",
+        )
+        .unwrap();
+        let (mut app, path) = app_with_settings(&dir, agent);
+        press(&mut app, KeyCode::Char('s'));
+        apply_value(&mut app, None, "codex".into());
+        let s = app.settings.as_ref().unwrap();
+        assert_eq!(model.current(s), "");
+
+        // Clearing the agent override also clears the model chosen for it.
+        app.settings.as_mut().unwrap().cursor = ITEMS.iter().position(|i| *i == model).unwrap();
+        apply_value(&mut app, None, "gpt-5".into());
+        app.settings.as_mut().unwrap().cursor = ITEMS.iter().position(|i| *i == agent).unwrap();
+        press(&mut app, KeyCode::Delete);
+        let s = app.settings.as_ref().unwrap();
+        assert_eq!(model.current(s), "claude-sonnet");
+        let local = Config::load_file(&project_config_path(&dir.join("repo")));
+        assert!(local.roles.get("worker").is_none_or(|r| r.model.is_none()));
+        assert_eq!(
+            Config::load_file(&path).roles["worker"].model.as_deref(),
+            Some("claude-sonnet")
+        );
+    }
+
+    #[test]
+    fn a_failed_agent_change_keeps_the_model_and_says_so() {
+        let dir = ertangle_test_support::temp_dir("settings-agent-fail");
+        let item = Item::Role(RoleSlot::Worker, RoleField::Agent);
+        let (mut app, path) = app_with_settings(&dir, item);
+        let before = "[roles.worker]\nmodel = \"claude-sonnet\"\nread_only = \"no\"\n";
+        std::fs::write(&path, before).unwrap();
+        apply_value(&mut app, None, "codex".into());
+        assert!(app.status.contains("read_only"), "{}", app.status);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
     }
 }

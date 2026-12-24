@@ -133,7 +133,7 @@ pre_merge_command = "cargo test"  # 合併前驗證指令，非零結束碼會�
 auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，否則交由 worker 處理
 ```
 
-> **在 TUI 設定角色與模型限制**：`:settings` 可修改各角色的 `agent`、`model`、`effort`、`permission`、`read_only`、`allowed_models`、`blocked_models`，以及 `[agent_spawn] allowed_models`。三個模型清單僅限全域設定。建立子 session 需要確認時，提示會指出是哪一個設定造成的 (例如 `roles.worker.blocked_models`)。
+> **在 TUI 設定角色與模型限制**：`:settings` 可修改各角色的 `agent`、`model`、`effort`、`permission`、`read_only`、`allowed_models`、`blocked_models`，以及 `[agent_spawn] allowed_models`。三個模型清單僅限全域設定。專案設定檔為角色指定另一個 `agent` 時，不會沿用全域設定中該角色的 `model`。建立子 session 需要確認時，提示會指出是哪一個設定造成的 (例如 `roles.worker.blocked_models`)。
 
 > [!TIP]
 > 若 `<repo>/.ertangle/instructions.md` 存在 (上限 8 KB)，其內容會在初始化時附加至 Agent 的系統提示詞中。

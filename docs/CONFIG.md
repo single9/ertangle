@@ -133,7 +133,7 @@ pre_merge_command = "cargo test"  # Pre-merge validation command; non-zero exits
 auto_resolve_conflicts = true     # MCP/CLI merges: auto-resolve trivial conflicts, otherwise hand off to the worker
 ```
 
-> **Roles and model rules in the TUI**: `:settings` edits each role's `agent`, `model`, `effort`, `permission`, `read_only`, `allowed_models` and `blocked_models`, and `[agent_spawn] allowed_models`. The three model lists are global only. When a child spawn needs confirmation, the prompt names the setting that caused it (e.g. `roles.worker.blocked_models`).
+> **Roles and model rules in the TUI**: `:settings` edits each role's `agent`, `model`, `effort`, `permission`, `read_only`, `allowed_models` and `blocked_models`, and `[agent_spawn] allowed_models`. The three model lists are global only. A project file that gives a role another `agent` does not inherit the global `model` of that role. When a child spawn needs confirmation, the prompt names the setting that caused it (e.g. `roles.worker.blocked_models`).
 
 > [!TIP]
 > If `<repo>/.ertangle/instructions.md` exists (up to 8 KB), its content is appended to the agent's system prompt during initialization.
