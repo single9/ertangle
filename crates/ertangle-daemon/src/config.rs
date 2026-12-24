@@ -310,6 +310,9 @@ fn default_session_tokens(role_id: &str) -> Option<u64> {
     (role_id == Role::Worker.id()).then_some(DEFAULT_WORKER_SESSION_TOKENS)
 }
 
+/// Default account quota warning threshold of `[handoff]` (percentage).
+pub const DEFAULT_HANDOFF_WARN_PERCENT: f32 = 90.0;
+
 /// Quota warnings and auto-handoff.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]

@@ -13,7 +13,7 @@ use crate::paths::config_dir;
 use crate::{client_channel, lock, Shared};
 
 /// Default warning threshold (percentage).
-pub(crate) const DEFAULT_WARN_PERCENT: f32 = 90.0;
+pub(crate) const DEFAULT_WARN_PERCENT: f32 = crate::config::DEFAULT_HANDOFF_WARN_PERCENT;
 /// Maximum chain depth for auto-handoff (prevents A -> B -> A infinite loops).
 const MAX_HANDOFF_DEPTH: usize = 3;
 

@@ -137,6 +137,8 @@ auto_resolve_conflicts = true     # MCP/CLI merges: auto-resolve trivial conflic
 
 > **Git, review and collaboration in the TUI**: `:settings` also edits `[git] pre_merge_command` (global only), `auto_merge_queue`, `auto_resolve_conflicts`, `[review] auto_archive_ephemeral`, `read_only_sandbox` (a project can only turn it on), `focus`, `[collab] extra`, `prompt_file` (global only), each role's `instructions`, and `[agent_spawn] shared_worktree_deps`, `symlink_paths`. Text typed there is a single line; edit the file for multi-line text. In project scope, list entries inherited from the global file are marked and can only be removed in global scope. A project `focus` list replaces the global one, and project `symlink_paths` are added to it.
 
+> **Limits and handoff in the TUI**: `:settings` also edits `limits.max_depth`, `limits.session_tokens`, `roles.<role>.session_tokens` and `session_usd`, `agent_spawn.max_live_children` and `[sessions]` (all global only there; a project file can still lower the limits by hand), plus `defaults.max_agent_permission`, `[handoff]`, `auto_compact.idle_min_tokens`, `auto_compact.idle_roles` and `roles.reviewer.auto_compact_max_tokens`, which follow the Global / Project scope. Editing a list in project scope starts from the entries in effect. An empty `idle_roles` turns idle compact off for every role. A project cannot hold an empty `handoff.fallback`: removing every entry there goes back to the global list. Unlike the other lists, inherited entries of these two can be removed in project scope.
+
 > [!TIP]
 > If `<repo>/.ertangle/instructions.md` exists (up to 8 KB), its content is appended to the agent's system prompt during initialization.
 >

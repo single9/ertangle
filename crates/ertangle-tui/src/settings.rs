@@ -7,7 +7,9 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ertangle_core::{
     human_tokens, AgentKind, PermissionPolicy, PolicyEngine, RiskAction, RiskKind, Role,
 };
-use ertangle_daemon::config::{Config, ListEdit, ReviewMode, DEFAULT_BUDGET_WARN_PERCENT};
+use ertangle_daemon::config::{
+    Config, ListEdit, ReviewMode, DEFAULT_BUDGET_WARN_PERCENT, DEFAULT_HANDOFF_WARN_PERCENT,
+};
 use ertangle_protocol::{Request, XHostStatus};
 use tr::tr;
 
@@ -72,6 +74,8 @@ pub(crate) enum ListKey {
     SpawnAllow,
     ReviewFocus,
     SymlinkPaths,
+    HandoffFallback,
+    IdleRoles,
 }
 
 impl ListKey {
@@ -82,23 +86,41 @@ impl ListKey {
             ListKey::SpawnAllow => (&["agent_spawn"], "allowed_models"),
             ListKey::ReviewFocus => (&["review"], "focus"),
             ListKey::SymlinkPaths => (&["agent_spawn"], "symlink_paths"),
+            ListKey::HandoffFallback => (&["handoff"], "fallback"),
+            ListKey::IdleRoles => (&["auto_compact"], "idle_roles"),
         }
     }
 
-    fn entries(self, cfg: &Config) -> &[String] {
+    /// Effective entries of the list in `cfg`.
+    fn entries(self, cfg: &Config) -> Vec<String> {
         let role = |slot: RoleSlot| cfg.roles.get(slot.id());
         match self {
-            ListKey::RoleAllow(r) => role(r).map_or(&[], |r| &r.allowed_models),
-            ListKey::RoleBlock(r) => role(r).map_or(&[], |r| &r.blocked_models),
-            ListKey::SpawnAllow => &cfg.agent_spawn.allowed_models,
-            ListKey::ReviewFocus => cfg.review.focus(),
-            ListKey::SymlinkPaths => &cfg.agent_spawn.symlink_paths,
+            ListKey::RoleAllow(r) => role(r).map_or_else(Vec::new, |r| r.allowed_models.clone()),
+            ListKey::RoleBlock(r) => role(r).map_or_else(Vec::new, |r| r.blocked_models.clone()),
+            ListKey::SpawnAllow => cfg.agent_spawn.allowed_models.clone(),
+            ListKey::ReviewFocus => cfg.review.focus().to_vec(),
+            ListKey::SymlinkPaths => cfg.agent_spawn.symlink_paths.clone(),
+            ListKey::HandoffFallback => cfg.handoff.fallback.clone(),
+            // Unset means the coordinator only.
+            ListKey::IdleRoles => cfg.auto_compact.idle_roles.as_ref().map_or_else(
+                || vec![Role::Coordinator.id().to_string()],
+                |roles| roles.iter().map(|r| r.id().to_string()).collect(),
+            ),
         }
     }
 
     /// Whether only the global config file may hold this list.
     fn is_global_only(self) -> bool {
-        !matches!(self, ListKey::ReviewFocus | ListKey::SymlinkPaths)
+        matches!(
+            self,
+            ListKey::RoleAllow(_) | ListKey::RoleBlock(_) | ListKey::SpawnAllow
+        )
+    }
+
+    /// Whether a project list replaces the global one, so that editing it starts from the
+    /// entries in effect.
+    fn replaces_inherited(self) -> bool {
+        matches!(self, ListKey::HandoffFallback | ListKey::IdleRoles)
     }
 
     /// Why `entry` cannot be added to this list, if it cannot.
@@ -106,7 +128,19 @@ impl ListKey {
         match self {
             ListKey::ReviewFocus => invalid_text_reason(entry),
             ListKey::SymlinkPaths => invalid_symlink_reason(entry),
-            _ => invalid_model_reason(entry),
+            ListKey::HandoffFallback => invalid_fallback_reason(entry),
+            ListKey::IdleRoles => {
+                let known = [Role::Coordinator, Role::Worker, Role::Reviewer];
+                (!known.iter().any(|r| r.id() == entry)).then(|| {
+                    tr!(
+                        "無效的角色：{value} (可用 coordinator / worker / reviewer)",
+                        value = entry
+                    )
+                })
+            }
+            ListKey::RoleAllow(_) | ListKey::RoleBlock(_) | ListKey::SpawnAllow => {
+                invalid_model_reason(entry)
+            }
         }
     }
 }
@@ -129,6 +163,22 @@ fn invalid_symlink_reason(entry: &str) -> Option<String> {
     bad.then(|| {
         tr!(
             "無效的路徑：{value} (須為 repo 內的相對路徑，不可含 .. 或 .git)",
+            value = entry
+        )
+    })
+}
+
+/// Why `entry` is not a `kind` or `kind:model` handoff target.
+fn invalid_fallback_reason(entry: &str) -> Option<String> {
+    let (kind, model) = match entry.split_once(':') {
+        Some((kind, model)) => (kind, Some(model)),
+        None => (entry, None),
+    };
+    let ok =
+        AgentKind::parse(kind).is_some() && model.is_none_or(|m| invalid_model_reason(m).is_none());
+    (!ok).then(|| {
+        tr!(
+            "無效的換手目標：{value} (格式為 agent 或 agent:model，例如 codex、claude:sonnet)",
             value = entry
         )
     })
@@ -197,6 +247,18 @@ pub(crate) enum Item {
     LimitTreeUsd,
     LimitWarnPercent,
     LimitMaxChildren,
+    LimitMaxDepth,
+    LimitSessionTokens,
+    LimitRoleTokens(RoleSlot),
+    LimitRoleUsd(RoleSlot),
+    SpawnMaxLiveChildren,
+    HandoffWarnPercent,
+    HandoffAuto,
+    SessionsArchiveMax,
+    SessionsArchiveDays,
+    ReviewerAutoCompactMaxTokens,
+    AutoCompactIdleMinTokens,
+    DefaultMaxAgentPermission,
     WebCompanion,
     WebPort,
     ListenAddr,
@@ -216,10 +278,11 @@ pub(crate) enum Item {
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 92] = [
+pub(crate) const ITEMS: [Item; 109] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
+    Item::DefaultMaxAgentPermission,
     Item::WorkerOrder1,
     Item::WorkerOrder2,
     Item::WorkerOrder3,
@@ -281,16 +344,30 @@ pub(crate) const ITEMS: [Item; 92] = [
     Item::AutoCompact,
     Item::AutoCompactMidTurn,
     Item::AutoCompactIdle,
+    Item::AutoCompactIdleMinTokens,
+    Item::List(ListKey::IdleRoles),
     Item::AutoCompactColdHintMinTokens,
     Item::AutoCompactThreshold,
     Item::AutoCompactMaxTokens,
     Item::CoordinatorAutoCompactMaxTokens,
     Item::WorkerAutoCompactMaxTokens,
+    Item::ReviewerAutoCompactMaxTokens,
     Item::LimitWorkerTokens,
     Item::LimitSessionUsd,
     Item::LimitTreeUsd,
     Item::LimitWarnPercent,
     Item::LimitMaxChildren,
+    Item::SpawnMaxLiveChildren,
+    Item::LimitMaxDepth,
+    Item::LimitSessionTokens,
+    Item::LimitRoleTokens(RoleSlot::Coordinator),
+    Item::LimitRoleTokens(RoleSlot::Reviewer),
+    Item::LimitRoleUsd(RoleSlot::Coordinator),
+    Item::LimitRoleUsd(RoleSlot::Worker),
+    Item::LimitRoleUsd(RoleSlot::Reviewer),
+    Item::HandoffWarnPercent,
+    Item::HandoffAuto,
+    Item::List(ListKey::HandoffFallback),
     Item::WebCompanion,
     Item::WebPort,
     Item::ListenAddr,
@@ -300,6 +377,8 @@ pub(crate) const ITEMS: [Item; 92] = [
     Item::Autostart,
     Item::AutoResume,
     Item::UpdateCheck,
+    Item::SessionsArchiveMax,
+    Item::SessionsArchiveDays,
     Item::SandboxMode,
     Item::SandboxNetwork,
     Item::RiskForcePush,
@@ -492,6 +571,7 @@ impl Item {
             Item::DefaultAgent
             | Item::DefaultRole
             | Item::DefaultPermission
+            | Item::DefaultMaxAgentPermission
             | Item::WorkerOrder1
             | Item::WorkerOrder2
             | Item::WorkerOrder3
@@ -504,6 +584,7 @@ impl Item {
                 ListKey::RoleAllow(RoleSlot::Coordinator | RoleSlot::Worker)
                 | ListKey::RoleBlock(RoleSlot::Coordinator | RoleSlot::Worker),
             ) => 0,
+            Item::List(ListKey::HandoffFallback | ListKey::IdleRoles) => 2,
             Item::SpawnWorktree
             | Item::SpawnConfirm
             | Item::SpawnMaxEffort
@@ -542,7 +623,17 @@ impl Item {
             | Item::LimitSessionUsd
             | Item::LimitTreeUsd
             | Item::LimitWarnPercent
-            | Item::LimitMaxChildren => 2,
+            | Item::LimitMaxChildren
+            | Item::LimitMaxDepth
+            | Item::LimitSessionTokens
+            | Item::LimitRoleTokens(_)
+            | Item::LimitRoleUsd(_)
+            | Item::SpawnMaxLiveChildren
+            | Item::HandoffWarnPercent
+            | Item::HandoffAuto
+            | Item::ReviewerAutoCompactMaxTokens
+            | Item::AutoCompactIdleMinTokens => 2,
+            Item::SessionsArchiveMax | Item::SessionsArchiveDays => 3,
             Item::WebCompanion
             | Item::WebPort
             | Item::ListenAddr
@@ -580,6 +671,8 @@ impl Item {
             Item::CollabInstructions => tr!("協作說明"),
             Item::AutoCompact => tr!("上下文"),
             Item::LimitWorkerTokens => tr!("用量上限"),
+            Item::HandoffWarnPercent => tr!("額度換手"),
+            Item::SessionsArchiveMax => tr!("封存的 session"),
             Item::WebCompanion => tr!("Web 版"),
             Item::ListenAddr => tr!("遠端連線"),
             Item::XHostPairedHosts => tr!("跨主機"),
@@ -628,6 +721,8 @@ impl Item {
             Item::List(ListKey::SpawnAllow) => tr!("免確認的 model"),
             Item::List(ListKey::ReviewFocus) => tr!("審查重點"),
             Item::List(ListKey::SymlinkPaths) => tr!("worktree 連結路徑"),
+            Item::List(ListKey::HandoffFallback) => tr!("換手目標"),
+            Item::List(ListKey::IdleRoles) => tr!("閒置 compact 的角色"),
             Item::DefaultAgent => tr!("預設 agent"),
             Item::DefaultRole => tr!("預設角色"),
             Item::DefaultPermission => tr!("預設權限"),
@@ -676,6 +771,18 @@ impl Item {
             Item::LimitTreeUsd => tr!("含子 agent 的成本上限 (美元)"),
             Item::LimitWarnPercent => tr!("接近上限時提醒的門檻"),
             Item::LimitMaxChildren => tr!("同時執行的子 agent 數"),
+            Item::LimitMaxDepth => tr!("子 agent 層數上限"),
+            Item::LimitSessionTokens => tr!("各角色的 token 上限"),
+            Item::LimitRoleTokens(role) => tr!("{role} 的 token 上限", role = role.id()),
+            Item::LimitRoleUsd(role) => tr!("{role} 的成本上限 (美元)", role = role.id()),
+            Item::SpawnMaxLiveChildren => tr!("子 session 數上限 (預設值)"),
+            Item::HandoffWarnPercent => tr!("額度警告門檻"),
+            Item::HandoffAuto => tr!("額度用完自動換手"),
+            Item::SessionsArchiveMax => tr!("保留的封存數量"),
+            Item::SessionsArchiveDays => tr!("保留天數"),
+            Item::ReviewerAutoCompactMaxTokens => tr!("Reviewer compact 上限"),
+            Item::AutoCompactIdleMinTokens => tr!("閒置 compact 的 token 門檻"),
+            Item::DefaultMaxAgentPermission => tr!("agent 子 session 權限上限"),
             Item::WebCompanion => tr!("監聽位址"),
             Item::WebPort => tr!("連接埠"),
             Item::ListenAddr => tr!("監聽位址"),
@@ -702,6 +809,9 @@ impl Item {
         let agent = c.agents.get(&s.agent);
         match self {
             Item::Role(role, field) => role_value(c, role, field),
+            Item::List(ListKey::IdleRoles) if ListKey::IdleRoles.entries(c).is_empty() => {
+                tr!("(無)")
+            }
             Item::List(_) => self.rules_summary(s),
             Item::SharedWorktreeDeps => on_off(c.agent_spawn.shared_worktree_deps()),
             Item::GitPreMerge => c.git.pre_merge_command.clone().unwrap_or_default(),
@@ -757,6 +867,28 @@ impl Item {
             Item::LimitTreeUsd => number_or_unset(c.limits.tree_usd),
             Item::LimitWarnPercent => number_or_unset(c.limits.warn_percent),
             Item::LimitMaxChildren => number_or_unset(c.limits.max_children),
+            Item::LimitMaxDepth => number_or_unset(c.limits.max_depth),
+            Item::LimitSessionTokens => number_or_unset(c.limits.session_tokens),
+            Item::LimitRoleTokens(role) => {
+                number_or_unset(c.roles.get(role.id()).and_then(|r| r.session_tokens))
+            }
+            Item::LimitRoleUsd(role) => {
+                number_or_unset(c.roles.get(role.id()).and_then(|r| r.session_usd))
+            }
+            Item::SpawnMaxLiveChildren => number_or_unset(c.agent_spawn.max_live_children),
+            Item::HandoffWarnPercent => number_or_unset(c.handoff.warn_percent),
+            Item::HandoffAuto => on_off(c.handoff.auto.unwrap_or(false)),
+            Item::SessionsArchiveMax => number_or_unset(c.sessions.archive_max),
+            Item::SessionsArchiveDays => number_or_unset(c.sessions.archive_max_days),
+            Item::ReviewerAutoCompactMaxTokens => number_or_unset(
+                c.roles
+                    .get(Role::Reviewer.id())
+                    .and_then(|r| r.auto_compact_max_tokens),
+            ),
+            Item::AutoCompactIdleMinTokens => c.auto_compact.idle_min_tokens().to_string(),
+            Item::DefaultMaxAgentPermission => {
+                c.defaults.max_agent_permission.clone().unwrap_or_default()
+            }
             Item::SharedCargoTarget => on_off(c.agent_spawn.shared_cargo_target()),
             Item::MergeStrategy => c
                 .git
@@ -901,6 +1033,7 @@ impl Item {
             | Item::ReviewAutoArchive
             | Item::ReviewReadOnlySandbox
             | Item::KeepAwake
+            | Item::HandoffAuto
             | Item::Autostart
             | Item::UpdateCheck
             | Item::ListenAllowPublic
@@ -943,8 +1076,55 @@ impl Item {
                 pair("500000", "500,000"),
                 pair("0", &tr!("停用 (0)")),
             ],
-            Item::CoordinatorAutoCompactMaxTokens | Item::WorkerAutoCompactMaxTokens => {
-                role_compact_choices(s)
+            Item::CoordinatorAutoCompactMaxTokens
+            | Item::WorkerAutoCompactMaxTokens
+            | Item::ReviewerAutoCompactMaxTokens => role_compact_choices(s),
+            Item::AutoCompactIdleMinTokens => ["50000", "100000", "150000", "200000", "300000"]
+                .iter()
+                .map(|n| pair(n, n))
+                .collect(),
+            Item::DefaultMaxAgentPermission => vec![
+                pair("", &tr!("未設定 (不超過父 session)")),
+                pair("ask", "ask"),
+                pair("auto", "auto"),
+                pair("bypass", "bypass"),
+            ],
+            Item::LimitSessionTokens => token_choices(tr!("僅 worker 30M")),
+            Item::LimitRoleTokens(role) => {
+                // What applies without a value of its own.
+                let mut cfg = s.cfg.clone();
+                if let Some(r) = cfg.roles.get_mut(role.id()) {
+                    r.session_tokens = None;
+                }
+                let role = Role::parse(role.id());
+                token_choices(
+                    cfg.resolve_session_tokens(&role)
+                        .map_or_else(|| tr!("不限制"), human_tokens),
+                )
+            }
+            Item::LimitRoleUsd(_) => usd_choices(
+                s.cfg
+                    .limits
+                    .session_usd
+                    .map_or_else(|| tr!("不限制"), ertangle_core::format_usd_limit),
+            ),
+            Item::LimitMaxDepth => number_choices(tr!("不限制"), &["0", "1", "2", "3", "5"]),
+            Item::SpawnMaxLiveChildren => {
+                number_choices("3".to_string(), &["1", "2", "3", "5", "8", "10"])
+            }
+            Item::SessionsArchiveMax => number_choices(
+                ertangle_core::ARCHIVED_SESSIONS_CAP.to_string(),
+                &["50", "100", "200", "500"],
+            ),
+            Item::SessionsArchiveDays => number_choices(
+                ertangle_core::ARCHIVED_MAX_DAYS.to_string(),
+                &["7", "30", "90", "365"],
+            ),
+            Item::HandoffWarnPercent => {
+                let default = format!("{DEFAULT_HANDOFF_WARN_PERCENT}%");
+                let mut v = vec![pair("", &tr!("預設 ({value})", value = default))];
+                v.extend(["70", "80", "90", "95"].map(|n| pair(n, &format!("{n}%"))));
+                v
             }
             Item::LimitWorkerTokens => {
                 // What applies without a value of its own: `[limits] session_tokens` or the built-in one.
@@ -963,11 +1143,7 @@ impl Item {
                 v.push(pair("0", &tr!("不限制")));
                 v
             }
-            Item::LimitSessionUsd | Item::LimitTreeUsd => {
-                let mut v = vec![pair("", &tr!("預設 ({value})", value = tr!("不限制")))];
-                v.extend(["5", "10", "20", "50", "100"].map(|n| pair(n, &format!("${n}"))));
-                v
-            }
+            Item::LimitSessionUsd | Item::LimitTreeUsd => usd_choices(tr!("不限制")),
             Item::LimitWarnPercent => {
                 let default = format!("{DEFAULT_BUDGET_WARN_PERCENT}%");
                 let mut v = vec![pair("", &tr!("預設 ({value})", value = default))];
@@ -1193,6 +1369,50 @@ impl Item {
                 "用量達到上限的這個百分比時在 session 留下提醒，並請執行中的 worker 先 commit；立即生效。"
             ),
             Item::LimitMaxChildren => tr!("每個 session 最多同時執行幾個直接子 agent，超過時拒絕再建立。"),
+            Item::LimitMaxDepth => tr!(
+                "limits.max_depth：子 agent 最多幾層，人工建立的 session 是第 0 層，超過時拒絕建立。僅限全域，專案 config.toml 只能再調低。"
+            ),
+            Item::LimitSessionTokens => tr!(
+                "limits.session_tokens：沒有自訂 token 上限的角色都套用此值 (只用於不回報成本的 agent)，0 停用。僅限全域，專案 config.toml 只能再調低。"
+            ),
+            Item::LimitRoleTokens(role) => tr!(
+                "roles.{role}.session_tokens：{role} session 的輸入加輸出 token 上限 (只用於不回報成本的 agent)，0 停用。僅限全域，專案 config.toml 只能再調低。",
+                role = role.id()
+            ),
+            Item::LimitRoleUsd(role) => tr!(
+                "roles.{role}.session_usd：{role} session 的花費上限，優先於 limits.session_usd，新建立的 session 起生效。僅限全域，專案 config.toml 只能再調低。",
+                role = role.id()
+            ),
+            Item::SpawnMaxLiveChildren => tr!(
+                "agent_spawn.max_live_children：每個 session 同時執行的直接子 agent 數 (預設 3)。有設定「同時執行的子 agent 數」(limits.max_children) 時以該值為準。僅限全域。"
+            ),
+            Item::HandoffWarnPercent => tr!(
+                "handoff.warn_percent：帳號額度用量達到此百分比時警告 (預設 90%)。"
+            ),
+            Item::HandoffAuto => tr!(
+                "handoff.auto：額度用完時自動交接給「換手目標」中第一個可用的 agent，會消耗另一個帳號的額度 (預設關閉)。"
+            ),
+            Item::SessionsArchiveMax => tr!(
+                "sessions.archive_max：:resume 可瀏覽的封存 session 最多保留幾個，超過的會刪除。僅限全域。"
+            ),
+            Item::SessionsArchiveDays => tr!(
+                "sessions.archive_max_days：結束超過這麼多天的封存 session 會刪除。僅限全域。"
+            ),
+            Item::ReviewerAutoCompactMaxTokens => tr!(
+                "覆寫 Reviewer 角色的自動 compact token 上限 (留空沿用全域；設為 0 停用上限；開啟選單可直接輸入數字)。"
+            ),
+            Item::AutoCompactIdleMinTokens => tr!(
+                "auto_compact.idle_min_tokens：上下文達此 token 數才做閒置 compact (預設 150000，最低 20000；開啟選單可直接輸入數字)。"
+            ),
+            Item::DefaultMaxAgentPermission => tr!(
+                "defaults.max_agent_permission：agent 建立的子 session 最高只能使用這個權限模式。"
+            ),
+            Item::List(ListKey::HandoffFallback) => tr!(
+                "handoff.fallback：依序嘗試的換手目標，格式為 agent 或 agent:model。按 Enter 開啟清單，輸入文字可新增，按 Del 刪除。"
+            ),
+            Item::List(ListKey::IdleRoles) => tr!(
+                "auto_compact.idle_roles：哪些角色做閒置 compact (coordinator / worker / reviewer)，預設只有 coordinator，清空表示全部不做。"
+            ),
             Item::WebCompanion => tr!("Web UI 的監聽位址；Tailscale 會自動使用本機的 Tailscale IP。立即套用。"),
             Item::WebPort => tr!("Web UI HTTP/WebSocket 服務監聽的連接埠 (預設 7421)。"),
             Item::ListenAddr => tr!("daemon 接受遠端連線的位址 (連接埠 7420，需 token)；關閉時只能從本機使用。「本機」可搭配 SSH 轉發，「所有網路介面」須開啟「允許公開位址」。重新啟動 daemon 後生效。"),
@@ -1249,6 +1469,7 @@ impl Item {
                 | Item::AutoCompact
                 | Item::AutoCompactMidTurn
                 | Item::SharedCargoTarget
+                | Item::HandoffAuto
                 | Item::KeepAwake
                 | Item::Autostart
                 | Item::UpdateCheck
@@ -1263,6 +1484,13 @@ impl Item {
             Item::List(ListKey::RoleAllow(_) | ListKey::RoleBlock(_) | ListKey::SpawnAllow)
                 | Item::GitPreMerge
                 | Item::CollabPromptFile
+                | Item::LimitMaxDepth
+                | Item::LimitSessionTokens
+                | Item::LimitRoleTokens(_)
+                | Item::LimitRoleUsd(_)
+                | Item::SpawnMaxLiveChildren
+                | Item::SessionsArchiveMax
+                | Item::SessionsArchiveDays
                 | Item::SpawnWorktree
                 | Item::SpawnConfirm
                 | Item::SpawnMaxEffort
@@ -1298,6 +1526,7 @@ impl Item {
         match self {
             Item::Role(role, field) => !role_value_set(l, role, field).is_empty(),
             Item::List(ListKey::ReviewFocus) => l.review.focus.is_some(),
+            Item::List(ListKey::IdleRoles) => l.auto_compact.idle_roles.is_some(),
             Item::List(list) => !list.is_global_only() && !list.entries(l).is_empty(),
             Item::SharedWorktreeDeps => l.agent_spawn.shared_worktree_deps.is_some(),
             Item::GitAutoMergeQueue => l.git.auto_merge_queue.is_some(),
@@ -1307,6 +1536,15 @@ impl Item {
             Item::CollabExtra => l.collab.extra.is_some(),
             // Global-only.
             Item::GitPreMerge | Item::CollabPromptFile => false,
+            Item::HandoffWarnPercent => l.handoff.warn_percent.is_some(),
+            Item::HandoffAuto => l.handoff.auto.is_some(),
+            Item::DefaultMaxAgentPermission => l.defaults.max_agent_permission.is_some(),
+            Item::AutoCompactIdleMinTokens => l.auto_compact.idle_min_tokens.is_some(),
+            Item::ReviewerAutoCompactMaxTokens => l
+                .roles
+                .get(Role::Reviewer.id())
+                .and_then(|r| r.auto_compact_max_tokens)
+                .is_some(),
             Item::DefaultAgent => l.defaults.agent.is_some(),
             Item::DefaultRole => l.defaults.role.is_some(),
             Item::DefaultPermission => l.defaults.permission.is_some(),
@@ -1354,6 +1592,13 @@ impl Item {
             | Item::LimitTreeUsd
             | Item::LimitWarnPercent
             | Item::LimitMaxChildren
+            | Item::LimitMaxDepth
+            | Item::LimitSessionTokens
+            | Item::LimitRoleTokens(_)
+            | Item::LimitRoleUsd(_)
+            | Item::SpawnMaxLiveChildren
+            | Item::SessionsArchiveMax
+            | Item::SessionsArchiveDays
             | Item::WebCompanion
             | Item::WebPort
             | Item::ListenAddr
@@ -1426,6 +1671,20 @@ impl Item {
             Item::LimitTreeUsd => (&["limits"], "tree_usd"),
             Item::LimitWarnPercent => (&["limits"], "warn_percent"),
             Item::LimitMaxChildren => (&["limits"], "max_children"),
+            Item::LimitMaxDepth => (&["limits"], "max_depth"),
+            Item::LimitSessionTokens => (&["limits"], "session_tokens"),
+            Item::LimitRoleTokens(role) => (role.table(), "session_tokens"),
+            Item::LimitRoleUsd(role) => (role.table(), "session_usd"),
+            Item::SpawnMaxLiveChildren => (&["agent_spawn"], "max_live_children"),
+            Item::HandoffWarnPercent => (&["handoff"], "warn_percent"),
+            Item::HandoffAuto => (&["handoff"], "auto"),
+            Item::SessionsArchiveMax => (&["sessions"], "archive_max"),
+            Item::SessionsArchiveDays => (&["sessions"], "archive_max_days"),
+            Item::ReviewerAutoCompactMaxTokens => {
+                (&["roles", "reviewer"], "auto_compact_max_tokens")
+            }
+            Item::AutoCompactIdleMinTokens => (&["auto_compact"], "idle_min_tokens"),
+            Item::DefaultMaxAgentPermission => (&["defaults"], "max_agent_permission"),
             Item::SandboxMode => (&["sandbox"], "mode"),
             Item::SandboxNetwork => (&["sandbox"], "allow_network"),
             Item::Language => (&["tui"], "language"),
@@ -1497,6 +1756,30 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// `default` for unset, then the presets.
+fn number_choices(default: String, presets: &[&str]) -> Vec<(String, String)> {
+    let unset = (String::new(), tr!("預設 ({value})", value = default));
+    std::iter::once(unset)
+        .chain(presets.iter().map(|n| (n.to_string(), n.to_string())))
+        .collect()
+}
+
+fn token_choices(default: String) -> Vec<(String, String)> {
+    let mut v = number_choices(default, &[]);
+    v.extend(
+        [10_000_000, 20_000_000, 30_000_000, 50_000_000, 100_000_000]
+            .map(|n: u64| (n.to_string(), human_tokens(n))),
+    );
+    v.push(("0".to_string(), tr!("不限制")));
+    v
+}
+
+fn usd_choices(default: String) -> Vec<(String, String)> {
+    let mut v = number_choices(default, &[]);
+    v.extend(["5", "10", "20", "50", "100"].map(|n| (n.to_string(), format!("${n}"))));
+    v
+}
+
 /// Config value as text, empty when unset.
 fn number_or_unset<T: ToString>(n: Option<T>) -> String {
     n.map(|n| n.to_string()).unwrap_or_default()
@@ -1524,7 +1807,7 @@ fn role_compact_choices(s: &Settings) -> Vec<(String, String)> {
 }
 
 impl Item {
-    /// Items of the usage limit section.
+    /// Rows taking a typed number.
     fn is_limit(self) -> bool {
         matches!(
             self,
@@ -1533,6 +1816,14 @@ impl Item {
                 | Item::LimitTreeUsd
                 | Item::LimitWarnPercent
                 | Item::LimitMaxChildren
+                | Item::LimitMaxDepth
+                | Item::LimitSessionTokens
+                | Item::LimitRoleTokens(_)
+                | Item::LimitRoleUsd(_)
+                | Item::SpawnMaxLiveChildren
+                | Item::HandoffWarnPercent
+                | Item::SessionsArchiveMax
+                | Item::SessionsArchiveDays
         )
     }
 
@@ -1540,23 +1831,29 @@ impl Item {
     fn parse_limit(self, text: &str) -> Option<String> {
         let t = text.trim();
         match self {
-            Item::LimitWorkerTokens => ertangle_core::parse_tokens(t)
-                .filter(|&n| i64::try_from(n).is_ok())
-                .map(|n| n.to_string()),
-            Item::LimitSessionUsd | Item::LimitTreeUsd => t
+            Item::LimitWorkerTokens | Item::LimitSessionTokens | Item::LimitRoleTokens(_) => {
+                ertangle_core::parse_tokens(t)
+                    .filter(|&n| i64::try_from(n).is_ok())
+                    .map(|n| n.to_string())
+            }
+            Item::LimitSessionUsd | Item::LimitTreeUsd | Item::LimitRoleUsd(_) => t
                 .trim_start_matches('$')
                 .replace(',', "")
                 .parse::<f64>()
                 .ok()
                 .filter(|n| n.is_finite() && *n > 0.0)
                 .map(|n| n.to_string()),
-            Item::LimitWarnPercent => t
+            Item::LimitWarnPercent | Item::HandoffWarnPercent => t
                 .trim_end_matches('%')
                 .parse::<u32>()
                 .ok()
                 .filter(|n| (1..=100).contains(n))
                 .map(|n| n.to_string()),
-            Item::LimitMaxChildren => t
+            Item::LimitMaxDepth => t.parse::<u32>().ok().map(|n| n.to_string()),
+            Item::LimitMaxChildren
+            | Item::SpawnMaxLiveChildren
+            | Item::SessionsArchiveMax
+            | Item::SessionsArchiveDays => t
                 .parse::<u32>()
                 .ok()
                 .filter(|&n| n > 0)
@@ -1568,11 +1865,13 @@ impl Item {
     /// A stored limit for people (`25000000` → `25M`); `None` for other items.
     fn limit_label(self, value: &str) -> Option<String> {
         match self {
-            Item::LimitWorkerTokens => value.parse().ok().map(human_tokens),
-            Item::LimitSessionUsd | Item::LimitTreeUsd => {
+            Item::LimitWorkerTokens | Item::LimitSessionTokens | Item::LimitRoleTokens(_) => {
+                value.parse().ok().map(human_tokens)
+            }
+            Item::LimitSessionUsd | Item::LimitTreeUsd | Item::LimitRoleUsd(_) => {
                 value.parse().ok().map(ertangle_core::format_usd_limit)
             }
-            Item::LimitWarnPercent => Some(format!("{value}%")),
+            Item::LimitWarnPercent | Item::HandoffWarnPercent => Some(format!("{value}%")),
             _ => None,
         }
     }
@@ -1812,22 +2111,63 @@ fn edit_config_list(s: &mut Settings, list: ListKey, edit: ListEdit<'_>) -> Stri
         }
         ListEdit::Remove(entry) => {
             let has = |cfg: &Config| list.entries(cfg).iter().any(|e| e == entry);
-            if project && has(&s.cfg) && !has(&s.local_cfg) {
+            if project && !list.replaces_inherited() && has(&s.cfg) && !has(&s.local_cfg) {
                 return tr!("這是全域設定的項目，請按 s 切換到全域再刪除");
             }
         }
     }
     let path = s.target_path();
-    let (table, key) = list.table_and_key();
-    let saved = Config::edit_list(&path, table, key, edit);
+    let saved = if list.replaces_inherited() {
+        // Read again: the file may have been edited since the panel opened.
+        s.reload_configs();
+        write_effective_list(&path, list, list.entries(&s.cfg), edit)
+    } else {
+        let (table, key) = list.table_and_key();
+        Config::edit_list(&path, table, key, edit)
+    };
     s.reload_configs();
+    // A project file cannot hold an empty fallback: it inherits the global one instead.
+    let inherited =
+        list == ListKey::HandoffFallback && project && s.local_cfg.handoff.fallback.is_empty();
     match (saved, edit) {
         (Err(e), _) => tr!("寫入設定失敗：{e}", e = e),
+        (Ok(true), ListEdit::Remove(_)) if inherited => {
+            tr!("專案清單已清空，沿用全域的換手目標")
+        }
         (Ok(true), ListEdit::Add(value)) => tr!("已新增：{value}", value = value),
         (Ok(true), ListEdit::Remove(value)) => tr!("已刪除：{value}", value = value),
         (Ok(false), ListEdit::Add(value)) => tr!("清單裡已經有：{value}", value = value),
         (Ok(false), ListEdit::Remove(value)) => tr!("清單裡沒有：{value}", value = value),
     }
+}
+
+/// Writes the whole list to `path`, starting from the entries in effect, so that editing an
+/// inherited or built-in list keeps its other entries. Reports whether the list changed.
+fn write_effective_list(
+    path: &std::path::Path,
+    list: ListKey,
+    mut entries: Vec<String>,
+    edit: ListEdit<'_>,
+) -> anyhow::Result<bool> {
+    use ertangle_daemon::config::TomlValue;
+
+    let before = entries.len();
+    match edit {
+        ListEdit::Add(value) if !entries.iter().any(|e| e == value) => {
+            entries.push(value.to_string())
+        }
+        ListEdit::Add(_) => {}
+        ListEdit::Remove(value) => entries.retain(|e| e != value),
+    }
+    if entries.len() == before {
+        return Ok(false);
+    }
+    // An empty `idle_roles` means no role; without the key it means the coordinator.
+    let value = (!entries.is_empty() || list == ListKey::IdleRoles)
+        .then(|| TomlValue::Array(entries.into_iter().map(TomlValue::String).collect()));
+    let (table, key) = list.table_and_key();
+    Config::set_toml(path, table, key, value)?;
+    Ok(true)
 }
 
 /// Writes a `[roles.<role>]` value (empty = unset) and returns the status line.
@@ -2087,7 +2427,9 @@ fn apply_limit(s: &mut Settings, path: &std::path::Path, item: Item, value: &str
         None
     } else {
         let parsed = item.parse_limit(value).and_then(|v| match item {
-            Item::LimitSessionUsd | Item::LimitTreeUsd => v.parse().ok().map(TomlValue::Float),
+            Item::LimitSessionUsd | Item::LimitTreeUsd | Item::LimitRoleUsd(_) => {
+                v.parse().ok().map(TomlValue::Float)
+            }
             _ => v.parse().ok().map(TomlValue::Integer),
         });
         if parsed.is_none() {
@@ -2098,7 +2440,7 @@ fn apply_limit(s: &mut Settings, path: &std::path::Path, item: Item, value: &str
     match Config::set_toml(path, &table, key, toml_value) {
         Ok(()) => {
             s.reload_configs();
-            if item == Item::LimitSessionUsd {
+            if matches!(item, Item::LimitSessionUsd | Item::LimitRoleUsd(_)) {
                 tr!(
                     "已儲存到 {path} (新建立的 session 起生效)",
                     path = path.display()
@@ -2192,6 +2534,16 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
     }
     if let Item::Role(role, field) = item {
         app.status = apply_role(s, role, field, &value);
+        return;
+    }
+    if item == Item::DefaultMaxAgentPermission
+        && !matches!(value.as_str(), "" | "ask" | "auto" | "bypass")
+    {
+        app.status = tr!(
+            "無效的設定值：{key} = {value}",
+            key = "defaults.max_agent_permission",
+            value = value
+        );
         return;
     }
     let path = s.target_path();
@@ -2290,6 +2642,8 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
             | Item::AutoCompactMaxTokens
             | Item::CoordinatorAutoCompactMaxTokens
             | Item::WorkerAutoCompactMaxTokens
+            | Item::ReviewerAutoCompactMaxTokens
+            | Item::AutoCompactIdleMinTokens
     ) {
         let dotted_key = match item {
             Item::AutoCompactIdle => "auto_compact.idle_minutes",
@@ -2298,6 +2652,8 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
             Item::AutoCompactMaxTokens => "auto_compact.max_tokens",
             Item::CoordinatorAutoCompactMaxTokens => "roles.coordinator.auto_compact_max_tokens",
             Item::WorkerAutoCompactMaxTokens => "roles.worker.auto_compact_max_tokens",
+            Item::ReviewerAutoCompactMaxTokens => "roles.reviewer.auto_compact_max_tokens",
+            Item::AutoCompactIdleMinTokens => "auto_compact.idle_min_tokens",
             _ => return,
         };
         let cleaned = value.trim().replace([',', '_'], "");
@@ -2398,12 +2754,24 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         | Item::AutoCompactThreshold
         | Item::AutoCompactMaxTokens
         | Item::CoordinatorAutoCompactMaxTokens
-        | Item::WorkerAutoCompactMaxTokens => return,
+        | Item::WorkerAutoCompactMaxTokens
+        | Item::ReviewerAutoCompactMaxTokens
+        | Item::AutoCompactIdleMinTokens => return,
         Item::LimitWorkerTokens
         | Item::LimitSessionUsd
         | Item::LimitTreeUsd
         | Item::LimitWarnPercent
-        | Item::LimitMaxChildren => return,
+        | Item::LimitMaxChildren
+        | Item::LimitMaxDepth
+        | Item::LimitSessionTokens
+        | Item::LimitRoleTokens(_)
+        | Item::LimitRoleUsd(_)
+        | Item::SpawnMaxLiveChildren
+        | Item::HandoffWarnPercent
+        | Item::SessionsArchiveMax
+        | Item::SessionsArchiveDays => return,
+        Item::DefaultMaxAgentPermission => (&["defaults"], "max_agent_permission"),
+        Item::HandoffAuto => (&["handoff"], "auto"),
         Item::SharedCargoTarget => (&["agent_spawn"], "shared_cargo_target"),
         Item::MergeStrategy => (&["git"], "merge_strategy"),
         Item::ListenAllowPublic => (&["listen"], "allow_public"),
@@ -2548,7 +2916,9 @@ impl Settings {
                 | Item::AutoCompactMaxTokens
                 | Item::CoordinatorAutoCompactMaxTokens
                 | Item::WorkerAutoCompactMaxTokens
-                | Item::ReviewSuggestMinLines,
+                | Item::ReviewSuggestMinLines
+                | Item::ReviewerAutoCompactMaxTokens
+                | Item::AutoCompactIdleMinTokens,
             ) => {
                 let digits = raw_filter.trim().replace([',', '_'], "");
                 (!digits.is_empty() && digits.parse::<u64>().is_ok()).then_some(digits)
@@ -3665,16 +4035,9 @@ mod tests {
         "tui.projects",
     ];
 
-    /// Keys still without a Settings row (T232 batches 2 to 5). Only ever remove entries.
+    /// Keys still without a Settings row (T232 batches 4 and 5). Only ever remove entries.
     const PENDING_T232: &[&str] = &[
         "playbooks.*",
-        "limits.session_tokens",
-        "limits.max_depth",
-        "handoff.warn_percent",
-        "handoff.auto",
-        "handoff.fallback",
-        "agent_spawn.max_live_children",
-        "defaults.max_agent_permission",
         "agents.*.bin",
         "agents.*.models",
         "agents.*.args",
@@ -3682,22 +4045,12 @@ mod tests {
         "agents.*.allowed_tools",
         "agents.*.disallowed_tools",
         "agents.*.sandbox",
-        "roles.coordinator.session_usd",
-        "roles.coordinator.session_tokens",
-        "roles.worker.session_usd",
-        "roles.reviewer.session_usd",
-        "roles.reviewer.session_tokens",
-        "roles.reviewer.auto_compact_max_tokens",
         "tui.layout",
         "tui.theme_colors",
         "tui.notify",
         "tui.notify_command",
         "tui.notify_min_turn_secs",
         "tui.hidden_projects",
-        "sessions.archive_max",
-        "sessions.archive_max_days",
-        "auto_compact.idle_min_tokens",
-        "auto_compact.idle_roles",
         "web.accept_master_token",
         "cross_host.scratch_max_sessions",
         "cross_host.scratch_max_mb",
@@ -4032,5 +4385,165 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         let local = Config::load_file(&local_path);
         assert_eq!(local.agent_spawn.symlink_paths, ["data"]);
+    }
+
+    fn select(app: &mut App, item: Item) {
+        app.settings.as_mut().unwrap().cursor = ITEMS.iter().position(|i| *i == item).unwrap();
+    }
+
+    #[test]
+    fn new_limit_and_session_numbers_are_written_to_the_global_file() {
+        let dir = ertangle_test_support::temp_dir("settings-numbers");
+        let (mut app, path) = app_with_settings(&dir, Item::LimitMaxDepth);
+        for (item, typed) in [
+            (Item::LimitMaxDepth, "0"),
+            (Item::LimitSessionTokens, "2M"),
+            (Item::LimitRoleTokens(RoleSlot::Reviewer), "5M"),
+            (Item::LimitRoleUsd(RoleSlot::Coordinator), "$2.5"),
+            (Item::SpawnMaxLiveChildren, "6"),
+            (Item::SessionsArchiveMax, "20"),
+            (Item::SessionsArchiveDays, "7"),
+            (Item::HandoffWarnPercent, "75%"),
+        ] {
+            select(&mut app, item);
+            apply_value(&mut app, None, typed.into());
+        }
+        let cfg = Config::load_file(&path);
+        assert_eq!(cfg.limits.max_depth, Some(0));
+        assert_eq!(cfg.limits.session_tokens, Some(2_000_000));
+        assert_eq!(cfg.roles["reviewer"].session_tokens, Some(5_000_000));
+        assert_eq!(cfg.roles["coordinator"].session_usd, Some(2.5));
+        assert_eq!(cfg.agent_spawn.max_live_children, Some(6));
+        assert_eq!(cfg.sessions.archive_max, Some(20));
+        assert_eq!(cfg.sessions.archive_max_days, Some(7));
+        assert_eq!(cfg.handoff.warn_percent, Some(75.0));
+    }
+
+    #[test]
+    fn new_rows_reject_bad_values() {
+        let dir = ertangle_test_support::temp_dir("settings-numbers-bad");
+        let (mut app, path) = app_with_settings(&dir, Item::LimitMaxDepth);
+        for (item, typed) in [
+            (Item::LimitMaxDepth, "-1"),
+            (Item::LimitSessionTokens, "lots"),
+            (Item::LimitRoleTokens(RoleSlot::Coordinator), "1.5"),
+            (Item::LimitRoleUsd(RoleSlot::Worker), "0"),
+            (Item::SpawnMaxLiveChildren, "0"),
+            (Item::SessionsArchiveMax, "x"),
+            (Item::SessionsArchiveDays, "0"),
+            (Item::HandoffWarnPercent, "101"),
+            (Item::DefaultMaxAgentPermission, "root"),
+            (Item::ReviewerAutoCompactMaxTokens, "5"),
+            (Item::AutoCompactIdleMinTokens, "5"),
+            (Item::List(ListKey::HandoffFallback), "nobody"),
+            (Item::List(ListKey::HandoffFallback), "codex:"),
+            (Item::List(ListKey::IdleRoles), "boss"),
+        ] {
+            select(&mut app, item);
+            app.status.clear();
+            apply_value(&mut app, None, typed.into());
+            assert!(!app.status.is_empty(), "{item:?}");
+            assert!(!path.exists(), "{item:?}: {}", app.status);
+        }
+    }
+
+    #[test]
+    fn overridable_rows_write_the_project_file() {
+        let dir = ertangle_test_support::temp_dir("settings-b2-project");
+        let (mut app, path) = app_with_settings(&dir, Item::HandoffAuto);
+        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Enter);
+        for (item, typed) in [
+            (Item::HandoffWarnPercent, "80"),
+            (Item::DefaultMaxAgentPermission, "ask"),
+            (Item::ReviewerAutoCompactMaxTokens, "100000"),
+            (Item::AutoCompactIdleMinTokens, "50000"),
+        ] {
+            select(&mut app, item);
+            apply_value(&mut app, None, typed.into());
+        }
+        let local = Config::load_file(&project_config_path(&dir.join("repo")));
+        assert_eq!(local.handoff.auto, Some(true));
+        assert_eq!(local.handoff.warn_percent, Some(80.0));
+        assert_eq!(local.defaults.max_agent_permission.as_deref(), Some("ask"));
+        assert_eq!(
+            local.roles["reviewer"].auto_compact_max_tokens,
+            Some(100_000)
+        );
+        assert_eq!(local.auto_compact.idle_min_tokens, Some(50_000));
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn global_only_rows_are_refused_in_project_scope() {
+        let dir = ertangle_test_support::temp_dir("settings-b2-global");
+        let (mut app, path) = app_with_settings(&dir, Item::LimitMaxDepth);
+        press(&mut app, KeyCode::Char('s'));
+        for item in [
+            Item::LimitMaxDepth,
+            Item::LimitSessionTokens,
+            Item::LimitRoleTokens(RoleSlot::Coordinator),
+            Item::LimitRoleUsd(RoleSlot::Worker),
+            Item::SpawnMaxLiveChildren,
+            Item::SessionsArchiveMax,
+            Item::SessionsArchiveDays,
+        ] {
+            select(&mut app, item);
+            apply_value(&mut app, None, "2".into());
+            assert!(
+                app.status.contains("config.toml"),
+                "{item:?}: {}",
+                app.status
+            );
+        }
+        assert!(!path.exists());
+        assert!(!project_config_path(&dir.join("repo")).exists());
+    }
+
+    #[test]
+    fn project_fallback_edits_keep_the_inherited_entries() {
+        let dir = ertangle_test_support::temp_dir("settings-b2-fallback");
+        let item = Item::List(ListKey::HandoffFallback);
+        std::fs::write(
+            dir.join("config.toml"),
+            "[handoff]\nfallback = [\"codex\"]\n",
+        )
+        .unwrap();
+        let (mut app, path) = app_with_settings(&dir, item);
+        press(&mut app, KeyCode::Char('s'));
+        apply_value(&mut app, None, "claude:sonnet".into());
+        let local = project_config_path(&dir.join("repo"));
+        let fallback = |p: &std::path::Path| Config::load_file(p).handoff.fallback;
+        assert_eq!(fallback(&local), ["codex", "claude:sonnet"]);
+        assert_eq!(fallback(&path), ["codex"]);
+
+        let s = app.settings.as_mut().unwrap();
+        for entry in ["claude:sonnet", "codex"] {
+            app.status = edit_config_list(s, ListKey::HandoffFallback, ListEdit::Remove(entry));
+        }
+        assert!(app.status.contains("全域"), "{}", app.status);
+        assert!(fallback(&local).is_empty());
+        assert_eq!(item.current(s), "codex (全域)");
+    }
+
+    #[test]
+    fn idle_roles_start_from_the_default_and_can_be_emptied() {
+        let dir = ertangle_test_support::temp_dir("settings-b2-roles");
+        let item = Item::List(ListKey::IdleRoles);
+        let (mut app, path) = app_with_settings(&dir, item);
+        apply_value(&mut app, None, "worker".into());
+        let s = app.settings.as_mut().unwrap();
+        assert_eq!(
+            ListKey::IdleRoles.entries(&s.cfg),
+            ["coordinator", "worker"]
+        );
+        for entry in ["coordinator", "worker"] {
+            edit_config_list(s, ListKey::IdleRoles, ListEdit::Remove(entry));
+        }
+        assert_eq!(
+            Config::load_file(&path).auto_compact.idle_roles,
+            Some(Vec::new())
+        );
+        assert_eq!(item.current(s), "(無)");
     }
 }

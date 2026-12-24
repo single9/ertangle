@@ -137,6 +137,8 @@ auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，
 
 > **TUI 中的 Git、審查與協作設定**：`:settings` 也可編輯 `[git] pre_merge_command` (僅限全域)、`auto_merge_queue`、`auto_resolve_conflicts`，`[review] auto_archive_ephemeral`、`read_only_sandbox` (專案只能開啟)、`focus`，`[collab] extra`、`prompt_file` (僅限全域)，各角色的 `instructions`，以及 `[agent_spawn] shared_worktree_deps`、`symlink_paths`。在此輸入的文字只有一行，多行文字請直接編輯設定檔。專案範圍中，繼承自全域的清單項目會加上標記，只能在全域範圍刪除。專案的 `focus` 清單會取代全域清單，專案的 `symlink_paths` 則附加在全域清單之後。
 
+> **在 TUI 設定上限與換手**：`:settings` 也可修改 `limits.max_depth`、`limits.session_tokens`、`roles.<role>.session_tokens` 與 `session_usd`、`agent_spawn.max_live_children` 以及 `[sessions]` (在面板中皆僅限全域設定，專案設定檔仍可手動調低各項上限)，另有依全域 / 專案範圍寫入的 `defaults.max_agent_permission`、`[handoff]`、`auto_compact.idle_min_tokens`、`auto_compact.idle_roles` 與 `roles.reviewer.auto_compact_max_tokens`。在專案範圍編輯清單時，會以目前生效的項目為起點。`idle_roles` 為空清單時，所有角色都不做閒置 compact。專案設定無法保存空的 `handoff.fallback`：在專案範圍刪光項目後，會回到全域清單。與其他清單不同，這兩個清單中繼承來的項目可以直接在專案範圍刪除。
+
 > [!TIP]
 > 若 `<repo>/.ertangle/instructions.md` 存在 (上限 8 KB)，其內容會在初始化時附加至 Agent 的系統提示詞中。
 >

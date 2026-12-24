@@ -1173,7 +1173,7 @@ msgstr ""
 msgid "本機公鑰：{v}"
 msgstr ""
 
-#: src/cmd/hosts.rs src/cmd/hosts.rs crates/ertangle-tui/src/settings.rs
+#: src/cmd/hosts.rs src/cmd/hosts.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "(無)"
 msgstr ""
 
@@ -2136,7 +2136,7 @@ msgstr ""
 msgid "未知的 agent：{k}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs
+#: crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs crates/ertangle-tui/src/settings.rs
 msgid "無效的設定值：{key} = {value}"
 msgstr ""
 
@@ -7149,12 +7149,20 @@ msgstr ""
 msgid "搜尋 {current}/{total}"
 msgstr ""
 
+#: crates/ertangle-tui/src/settings.rs
+msgid "無效的角色：{value} (可用 coordinator / worker / reviewer)"
+msgstr ""
+
 #: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "無效的內容：不可空白，也不可含換行或控制字元"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "無效的路徑：{value} (須為 repo 內的相對路徑，不可含 .. 或 .git)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "無效的換手目標：{value} (格式為 agent 或 agent:model，例如 codex、claude:sonnet)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7219,6 +7227,14 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "用量上限"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "額度換手"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "封存的 session"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7295,6 +7311,14 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "worktree 連結路徑"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "換手目標"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "閒置 compact 的角色"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7489,6 +7513,54 @@ msgstr ""
 msgid "同時執行的子 agent 數"
 msgstr ""
 
+#: crates/ertangle-tui/src/settings.rs
+msgid "子 agent 層數上限"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "各角色的 token 上限"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "{role} 的 token 上限"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "{role} 的成本上限 (美元)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "子 session 數上限 (預設值)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "額度警告門檻"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "額度用完自動換手"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "保留的封存數量"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "保留天數"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer compact 上限"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "閒置 compact 的 token 門檻"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "agent 子 session 權限上限"
+msgstr ""
+
 #: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "監聽位址"
 msgstr ""
@@ -7585,11 +7657,19 @@ msgstr ""
 msgid "停用 (0)"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs
+msgid "未設定 (不超過父 session)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "僅 worker 30M"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "不限制"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "預設 ({value})"
 msgstr ""
 
@@ -7842,6 +7922,62 @@ msgid "每個 session 最多同時執行幾個直接子 agent，超過時拒絕�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "limits.max_depth：子 agent 最多幾層，人工建立的 session 是第 0 層，超過時拒絕建立。僅限全域，專案 config.toml 只能再調低。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "limits.session_tokens：沒有自訂 token 上限的角色都套用此值 (只用於不回報成本的 agent)，0 停用。僅限全域，專案 config.toml 只能再調低。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.session_tokens：{role} session 的輸入加輸出 token 上限 (只用於不回報成本的 agent)，0 停用。僅限全域，專案 config.toml 只能再調低。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.session_usd：{role} session 的花費上限，優先於 limits.session_usd，新建立的 session 起生效。僅限全域，專案 config.toml 只能再調低。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "agent_spawn.max_live_children：每個 session 同時執行的直接子 agent 數 (預設 3)。有設定「同時執行的子 agent 數」(limits.max_children) 時以該值為準。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "handoff.warn_percent：帳號額度用量達到此百分比時警告 (預設 90%)。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "handoff.auto：額度用完時自動交接給「換手目標」中第一個可用的 agent，會消耗另一個帳號的額度 (預設關閉)。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "sessions.archive_max：:resume 可瀏覽的封存 session 最多保留幾個，超過的會刪除。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "sessions.archive_max_days：結束超過這麼多天的封存 session 會刪除。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "覆寫 Reviewer 角色的自動 compact token 上限 (留空沿用全域；設為 0 停用上限；開啟選單可直接輸入數字)。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "auto_compact.idle_min_tokens：上下文達此 token 數才做閒置 compact (預設 150000，最低 20000；開啟選單可直接輸入數字)。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "defaults.max_agent_permission：agent 建立的子 session 最高只能使用這個權限模式。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "handoff.fallback：依序嘗試的換手目標，格式為 agent 或 agent:model。按 Enter 開啟清單，輸入文字可新增，按 Del 刪除。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "auto_compact.idle_roles：哪些角色做閒置 compact (coordinator / worker / reviewer)，預設只有 coordinator，清空表示全部不做。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "Web UI 的監聽位址；Tailscale 會自動使用本機的 Tailscale IP。立即套用。"
 msgstr ""
 
@@ -7983,6 +8119,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "這是全域設定的項目，請按 s 切換到全域再刪除"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "專案清單已清空，沿用全域的換手目標"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
