@@ -7,15 +7,114 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ertangle_core::{
     human_tokens, AgentKind, PermissionPolicy, PolicyEngine, RiskAction, RiskKind, Role,
 };
-use ertangle_daemon::config::{Config, ReviewMode, DEFAULT_BUDGET_WARN_PERCENT};
+use ertangle_daemon::config::{Config, ListEdit, ReviewMode, DEFAULT_BUDGET_WARN_PERCENT};
 use ertangle_protocol::{Request, XHostStatus};
 use tr::tr;
 
 use crate::app::{App, Mode};
 use crate::hosts::HostRouter;
 
+/// Role whose `[roles.<role>]` keys a row edits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum RoleSlot {
+    Coordinator,
+    Worker,
+    Reviewer,
+}
+
+impl RoleSlot {
+    fn id(self) -> &'static str {
+        match self {
+            RoleSlot::Coordinator => "coordinator",
+            RoleSlot::Worker => "worker",
+            RoleSlot::Reviewer => "reviewer",
+        }
+    }
+
+    fn table(self) -> &'static [&'static str] {
+        match self {
+            RoleSlot::Coordinator => &["roles", "coordinator"],
+            RoleSlot::Worker => &["roles", "worker"],
+            RoleSlot::Reviewer => &["roles", "reviewer"],
+        }
+    }
+}
+
+/// Single-value key of `[roles.<role>]`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum RoleField {
+    Agent,
+    Model,
+    Effort,
+    Permission,
+    ReadOnly,
+}
+
+impl RoleField {
+    fn key(self) -> &'static str {
+        match self {
+            RoleField::Agent => "agent",
+            RoleField::Model => "model",
+            RoleField::Effort => "effort",
+            RoleField::Permission => "permission",
+            RoleField::ReadOnly => "read_only",
+        }
+    }
+}
+
+/// String list stored in `config.toml`, edited entry by entry.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ListKey {
+    RoleAllow(RoleSlot),
+    RoleBlock(RoleSlot),
+    SpawnAllow,
+}
+
+impl ListKey {
+    fn table_and_key(self) -> (&'static [&'static str], &'static str) {
+        match self {
+            ListKey::RoleAllow(role) => (role.table(), "allowed_models"),
+            ListKey::RoleBlock(role) => (role.table(), "blocked_models"),
+            ListKey::SpawnAllow => (&["agent_spawn"], "allowed_models"),
+        }
+    }
+
+    /// Keys the daemon never takes from a repo config.
+    fn is_global_only(self) -> bool {
+        match self {
+            ListKey::RoleAllow(_) | ListKey::RoleBlock(_) | ListKey::SpawnAllow => true,
+        }
+    }
+
+    fn entries(self, cfg: &Config) -> &[String] {
+        let role = |slot: RoleSlot| cfg.roles.get(slot.id());
+        match self {
+            ListKey::RoleAllow(r) => role(r).map_or(&[], |r| &r.allowed_models),
+            ListKey::RoleBlock(r) => role(r).map_or(&[], |r| &r.blocked_models),
+            ListKey::SpawnAllow => &cfg.agent_spawn.allowed_models,
+        }
+    }
+
+    /// Why `entry` cannot be stored, if it cannot.
+    fn invalid_reason(self, entry: &str) -> Option<String> {
+        match self {
+            ListKey::RoleAllow(_) | ListKey::RoleBlock(_) | ListKey::SpawnAllow => {
+                let bad = |c: char| c.is_whitespace() || c.is_control() || matches!(c, ',' | '，');
+                (entry.is_empty() || entry.contains(bad)).then(|| {
+                    tr!(
+                        "無效的 model 名稱：{value} (不可含空白或逗號，一次新增一個)",
+                        value = entry
+                    )
+                })
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Item {
+    Role(RoleSlot, RoleField),
+    List(ListKey),
     DefaultAgent,
     DefaultRole,
     DefaultPermission,
@@ -77,7 +176,7 @@ pub(crate) enum Item {
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 59] = [
+pub(crate) const ITEMS: [Item; 79] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -88,9 +187,24 @@ pub(crate) const ITEMS: [Item; 59] = [
     Item::TargetAgent,
     Item::Model,
     Item::Effort,
+    Item::Role(RoleSlot::Coordinator, RoleField::Agent),
+    Item::Role(RoleSlot::Coordinator, RoleField::Model),
+    Item::Role(RoleSlot::Coordinator, RoleField::Effort),
+    Item::Role(RoleSlot::Coordinator, RoleField::Permission),
+    Item::Role(RoleSlot::Coordinator, RoleField::ReadOnly),
+    Item::List(ListKey::RoleAllow(RoleSlot::Coordinator)),
+    Item::List(ListKey::RoleBlock(RoleSlot::Coordinator)),
+    Item::Role(RoleSlot::Worker, RoleField::Agent),
+    Item::Role(RoleSlot::Worker, RoleField::Model),
+    Item::Role(RoleSlot::Worker, RoleField::Effort),
+    Item::Role(RoleSlot::Worker, RoleField::Permission),
+    Item::Role(RoleSlot::Worker, RoleField::ReadOnly),
+    Item::List(ListKey::RoleAllow(RoleSlot::Worker)),
+    Item::List(ListKey::RoleBlock(RoleSlot::Worker)),
     Item::SpawnWorktree,
     Item::SpawnConfirm,
     Item::SpawnMaxEffort,
+    Item::List(ListKey::SpawnAllow),
     Item::SharedCargoTarget,
     Item::MergeStrategy,
     Item::ReviewMode,
@@ -100,6 +214,11 @@ pub(crate) const ITEMS: [Item; 59] = [
     Item::ReviewerAgent,
     Item::ReviewerModel,
     Item::ReviewPreferDifferentAgent,
+    Item::Role(RoleSlot::Reviewer, RoleField::Effort),
+    Item::Role(RoleSlot::Reviewer, RoleField::Permission),
+    Item::Role(RoleSlot::Reviewer, RoleField::ReadOnly),
+    Item::List(ListKey::RoleAllow(RoleSlot::Reviewer)),
+    Item::List(ListKey::RoleBlock(RoleSlot::Reviewer)),
     Item::ReviewSuggestMinLines,
     Item::ReviewSuggestPaths,
     Item::CollabInstructions,
@@ -235,9 +354,7 @@ pub(crate) fn open(app: &mut App) {
     };
     let target_agent = s.agent.clone();
     s.fetch_models_for(&target_agent);
-    if let Some(ra) = s.reviewer_agent() {
-        s.fetch_models_for(&ra);
-    }
+    s.fetch_role_models();
     app.settings = Some(s);
     app.mode = Mode::Settings;
     app.xhost.refresh = true;
@@ -259,12 +376,25 @@ pub(crate) fn open_at(app: &mut App, item: Item) {
 impl Settings {
     /// Configured agent for the `reviewer` role, if non-empty.
     pub(crate) fn reviewer_agent(&self) -> Option<String> {
+        self.role_agent(RoleSlot::Reviewer)
+    }
+
+    /// Configured agent of `role`, if non-empty.
+    fn role_agent(&self, role: RoleSlot) -> Option<String> {
         self.cfg
             .roles
-            .get("reviewer")
+            .get(role.id())
             .and_then(|r| r.agent.as_deref())
             .filter(|a| !a.is_empty())
             .map(str::to_string)
+    }
+
+    fn fetch_role_models(&mut self) {
+        for role in [RoleSlot::Coordinator, RoleSlot::Worker, RoleSlot::Reviewer] {
+            if let Some(agent) = self.role_agent(role) {
+                self.fetch_models_for(&agent);
+            }
+        }
     }
 
     /// Query the model list for `agent` in the background (queried at most once per agent).
@@ -320,10 +450,17 @@ impl Item {
             | Item::WorkerOrder4
             | Item::TargetAgent
             | Item::Model
-            | Item::Effort => 0,
+            | Item::Effort
+            | Item::Role(RoleSlot::Coordinator | RoleSlot::Worker, _)
+            | Item::List(
+                ListKey::RoleAllow(RoleSlot::Coordinator | RoleSlot::Worker)
+                | ListKey::RoleBlock(RoleSlot::Coordinator | RoleSlot::Worker),
+            ) => 0,
             Item::SpawnWorktree
             | Item::SpawnConfirm
             | Item::SpawnMaxEffort
+            | Item::Role(RoleSlot::Reviewer, _)
+            | Item::List(_)
             | Item::SharedCargoTarget
             | Item::MergeStrategy
             | Item::ReviewMode
@@ -381,6 +518,8 @@ impl Item {
                 tr!("Worker 啟動順序")
             }
             Item::TargetAgent => tr!("各 agent 的預設值"),
+            Item::Role(RoleSlot::Coordinator, RoleField::Agent) => tr!("Coordinator 角色"),
+            Item::Role(RoleSlot::Worker, RoleField::Agent) => tr!("Worker 角色"),
             Item::SpawnWorktree => tr!("子 session"),
             Item::MergeStrategy => tr!("Git 與 worktree"),
             Item::ReviewMode => tr!("自動程式碼審查"),
@@ -413,6 +552,19 @@ impl Item {
 
     pub(crate) fn label(self, s: &Settings) -> String {
         match self {
+            Item::Role(RoleSlot::Reviewer, field) => {
+                tr!("Reviewer {field}", field = role_field_label(field))
+            }
+            Item::Role(_, field) => role_field_label(field),
+            Item::List(ListKey::RoleAllow(RoleSlot::Reviewer)) => {
+                tr!("Reviewer 允許的 model")
+            }
+            Item::List(ListKey::RoleBlock(RoleSlot::Reviewer)) => {
+                tr!("Reviewer 封鎖的 model")
+            }
+            Item::List(ListKey::RoleAllow(_)) => tr!("允許的 model"),
+            Item::List(ListKey::RoleBlock(_)) => tr!("封鎖的 model"),
+            Item::List(ListKey::SpawnAllow) => tr!("免確認的 model"),
             Item::DefaultAgent => tr!("預設 agent"),
             Item::DefaultRole => tr!("預設角色"),
             Item::DefaultPermission => tr!("預設權限"),
@@ -483,6 +635,8 @@ impl Item {
         let c = &s.cfg;
         let agent = c.agents.get(&s.agent);
         match self {
+            Item::Role(role, field) => role_value(c, role, field),
+            Item::List(_) => self.rules_summary(s),
             Item::DefaultAgent => c.defaults.agent.clone().unwrap_or_default(),
             Item::DefaultRole => c.defaults.role.clone().unwrap_or_default(),
             Item::DefaultPermission => c.defaults.permission.clone().unwrap_or_default(),
@@ -612,6 +766,8 @@ impl Item {
     fn choices(self, s: &Settings) -> Vec<(String, String)> {
         let pair = |v: &str, l: &str| (v.to_string(), l.to_string());
         let mut out = match self {
+            Item::List(_) => return self.rules(s),
+            Item::Role(role, field) => role_choices(s, role, field),
             Item::XHostPairedHosts => return Vec::new(),
             Item::PolicyDeny | Item::PolicyAllow => return self.rules(s),
             Item::RiskForcePush | Item::RiskSshKey | Item::RiskDelete => {
@@ -863,6 +1019,9 @@ impl Item {
             .unwrap_or(cur);
         let is_loading = match self {
             Item::Model => s.loading_models_for(&s.agent),
+            Item::Role(role, RoleField::Model) => {
+                s.role_agent(role).is_some_and(|a| s.loading_models_for(&a))
+            }
             Item::ReviewerModel => s.reviewer_agent().is_some_and(|a| s.loading_models_for(&a)),
             _ => false,
         };
@@ -879,6 +1038,18 @@ impl Item {
             return tr!("規則檔格式錯誤，其中的修改尚未生效：{error}", error = error);
         }
         match self {
+            Item::Role(role, field) => role_description(role, field),
+            Item::List(ListKey::RoleAllow(role)) => tr!(
+                "roles.{role}.allowed_models：agent 建立的 {role} 只能用名稱含這些文字的 model，空白表示不限制。不符合時依「高消耗時的確認」處理。僅限全域。",
+                role = role.id()
+            ),
+            Item::List(ListKey::RoleBlock(role)) => tr!(
+                "roles.{role}.blocked_models：agent 建立的 {role} 用到名稱含這些文字的 model 時，依「高消耗時的確認」處理。僅限全域。",
+                role = role.id()
+            ),
+            Item::List(ListKey::SpawnAllow) => tr!(
+                "agent_spawn.allowed_models：agent 建立子 session 時，名稱含這些文字的 model 免確認，空白表示不限制。僅限全域。"
+            ),
             Item::DefaultAgent => tr!("新建立 session 時預設使用的 agent CLI (未設定時依環境偵測)。"),
             Item::DefaultRole => tr!("人工直接開啟新 session 的預設角色 (coordinator / worker / reviewer)。"),
             Item::DefaultPermission => tr!("ask：每次都問；auto：自動核准，高風險操作仍會問；bypass：完全不問。"),
@@ -971,6 +1142,7 @@ impl Item {
         matches!(
             self,
             Item::SpawnWorktree
+                | Item::Role(_, RoleField::ReadOnly)
                 | Item::ReviewSpawnIfMissing
                 | Item::ReviewGateMerge
                 | Item::ReviewPreferDifferentAgent
@@ -990,6 +1162,9 @@ impl Item {
     }
 
     pub(crate) fn is_project_overridable(self) -> bool {
+        if let Item::List(list) = self {
+            return !list.is_global_only();
+        }
         !matches!(
             self,
             Item::SpawnWorktree
@@ -1025,6 +1200,8 @@ impl Item {
         let l = &s.local_cfg;
         let agent = l.agents.get(&s.agent);
         match self {
+            Item::Role(role, field) => !role_value_set(l, role, field).is_empty(),
+            Item::List(list) => !list.is_global_only() && !list.entries(l).is_empty(),
             Item::DefaultAgent => l.defaults.agent.is_some(),
             Item::DefaultRole => l.defaults.role.is_some(),
             Item::DefaultPermission => l.defaults.permission.is_some(),
@@ -1104,6 +1281,8 @@ impl Item {
 
     fn table_and_key(self, agent: &str) -> Option<(Vec<String>, &'static str)> {
         let (tbl, key): (&[&str], &str) = match self {
+            Item::Role(role, field) => (role.table(), field.key()),
+            Item::List(list) => list.table_and_key(),
             Item::DefaultAgent => (&["defaults"], "agent"),
             Item::DefaultRole => (&["defaults"], "role"),
             Item::DefaultPermission => (&["defaults"], "permission"),
@@ -1362,9 +1541,14 @@ impl Item {
         self.is_rule_list() || self.risk_kind().is_some()
     }
 
-    /// Rows holding a list of rules, edited entry by entry.
+    /// Rows holding a list of `policy.toml` rules.
     pub(crate) fn is_rule_list(self) -> bool {
         matches!(self, Item::PolicyDeny | Item::PolicyAllow)
+    }
+
+    /// Rows holding a list, edited entry by entry.
+    pub(crate) fn is_list(self) -> bool {
+        self.is_rule_list() || matches!(self, Item::List(_))
     }
 
     fn risk_kind(self) -> Option<RiskKind> {
@@ -1383,9 +1567,12 @@ impl Item {
         }
     }
 
-    /// The rules of this row, with those of the project marked.
+    /// The entries of this row, with the project's policy rules marked.
     fn rules(self, s: &Settings) -> Vec<(String, String)> {
         let same = |rule: &String| (rule.clone(), rule.clone());
+        if let Item::List(list) = self {
+            return list.entries(&s.cfg).iter().map(same).collect();
+        }
         let global = s.policy.as_ref().ok();
         if self == Item::PolicyAllow {
             return global.map_or_else(Vec::new, |p| p.allow.iter().map(same).collect());
@@ -1401,6 +1588,9 @@ impl Item {
 
     /// Why the rules of this row cannot be read.
     fn rules_error(self, s: &Settings) -> Option<String> {
+        if !self.is_rule_list() && self.risk_kind().is_none() {
+            return None;
+        }
         let local = (self == Item::PolicyDeny).then_some(&s.local_policy);
         let mut sources = [Some(&s.policy), local].into_iter().flatten();
         let error = sources.find_map(|p| p.as_ref().err())?;
@@ -1487,6 +1677,147 @@ fn edit_policy(s: &mut Settings, edit: &PolicyEdit) -> String {
     }
 }
 
+/// Adds or removes one entry of a `config.toml` list and returns the status line.
+fn edit_config_list(s: &mut Settings, list: ListKey, edit: ListEdit<'_>) -> String {
+    if matches!(s.scope, Scope::Project(_)) && list.is_global_only() {
+        return tr!("此設定僅限全域 config.toml (請按 s 切換回全域)");
+    }
+    if let ListEdit::Add(entry) = edit {
+        if let Some(reason) = list.invalid_reason(entry) {
+            return reason;
+        }
+    }
+    let path = s.target_path();
+    let (table, key) = list.table_and_key();
+    let saved = Config::edit_list(&path, table, key, edit);
+    s.reload_configs();
+    match (saved, edit) {
+        (Err(e), _) => tr!("寫入設定失敗：{e}", e = e),
+        (Ok(true), ListEdit::Add(value)) => tr!("已新增：{value}", value = value),
+        (Ok(true), ListEdit::Remove(value)) => tr!("已刪除：{value}", value = value),
+        (Ok(false), ListEdit::Add(value)) => tr!("清單裡已經有：{value}", value = value),
+        (Ok(false), ListEdit::Remove(value)) => tr!("清單裡沒有：{value}", value = value),
+    }
+}
+
+/// Writes a `[roles.<role>]` value (empty = unset) and returns the status line.
+fn apply_role(s: &mut Settings, role: RoleSlot, field: RoleField, value: &str) -> String {
+    let path = s.target_path();
+    let dotted = |field: RoleField| format!("roles.{}.{}", role.id(), field.key());
+    let value = match field {
+        RoleField::ReadOnly => (value == "on").to_string(),
+        _ => value.to_string(),
+    };
+    let agent_changed = field == RoleField::Agent && role_value(&s.cfg, role, field) != value;
+    if let Err(e) = Config::config_set(&path, &dotted(field), &value) {
+        return tr!("寫入設定失敗：{e}", e = e);
+    }
+    // A model belongs to its agent, so drop it together with the old one.
+    let cleared = if agent_changed {
+        Config::config_set(&path, &dotted(RoleField::Model), "")
+    } else {
+        Ok(())
+    };
+    s.reload_configs();
+    if field == RoleField::Agent && !value.is_empty() {
+        s.fetch_models_for(&value);
+    }
+    match cleared {
+        Ok(()) => tr!(
+            "已儲存到 {path} (新建立的 session 起生效)",
+            path = path.display()
+        ),
+        Err(e) => tr!("寫入設定失敗：{e}", e = e),
+    }
+}
+
+fn role_value(cfg: &Config, role: RoleSlot, field: RoleField) -> String {
+    match field {
+        RoleField::ReadOnly => on_off(
+            cfg.roles
+                .get(role.id())
+                .and_then(|r| r.read_only)
+                .unwrap_or(false),
+        ),
+        _ => role_value_set(cfg, role, field),
+    }
+}
+
+/// The value written in `cfg`; empty when the key is absent.
+fn role_value_set(cfg: &Config, role: RoleSlot, field: RoleField) -> String {
+    let Some(r) = cfg.roles.get(role.id()) else {
+        return String::new();
+    };
+    match field {
+        RoleField::Agent => r.agent.clone(),
+        RoleField::Model => r.model.clone(),
+        RoleField::Effort => r.effort.clone(),
+        RoleField::Permission => r.permission.clone(),
+        RoleField::ReadOnly => r.read_only.map(on_off),
+    }
+    .unwrap_or_default()
+}
+
+fn role_choices(s: &Settings, role: RoleSlot, field: RoleField) -> Vec<(String, String)> {
+    let pair = |v: &str, l: &str| (v.to_string(), l.to_string());
+    let unset = pair("", &tr!("未設定"));
+    match field {
+        RoleField::Agent => std::iter::once(unset)
+            .chain(installed_agents().into_iter().map(|a| pair(a, a)))
+            .collect(),
+        RoleField::Model => match s.role_agent(role) {
+            Some(a) => model_choices_for(s, &a),
+            None => vec![unset],
+        },
+        RoleField::Effort => std::iter::once(unset)
+            .chain(ertangle_adapter::EFFORT_LEVELS.iter().map(|l| pair(l, l)))
+            .collect(),
+        RoleField::Permission => vec![
+            pair("", &tr!("沿用預設權限")),
+            pair("ask", "ask"),
+            pair("auto", "auto"),
+            pair("bypass", "bypass"),
+        ],
+        RoleField::ReadOnly => vec![pair("on", &tr!("開")), pair("off", &tr!("關"))],
+    }
+}
+
+fn role_field_label(field: RoleField) -> String {
+    match field {
+        RoleField::Agent => tr!("agent"),
+        RoleField::Model => tr!("model"),
+        RoleField::Effort => tr!("effort"),
+        RoleField::Permission => tr!("權限"),
+        RoleField::ReadOnly => tr!("唯讀"),
+    }
+}
+
+fn role_description(role: RoleSlot, field: RoleField) -> String {
+    let role = role.id();
+    match field {
+        RoleField::Agent => tr!(
+            "roles.{role}.agent：{role} session 固定使用的 agent CLI。變更時會一併清除 model。",
+            role = role
+        ),
+        RoleField::Model => tr!(
+            "roles.{role}.model：{role} session 未指定 model 時使用。先指定 agent 可從清單挑選，也可直接輸入名稱。",
+            role = role
+        ),
+        RoleField::Effort => tr!(
+            "roles.{role}.effort：{role} session 未指定 effort 時使用，優先於 agent 的預設值。",
+            role = role
+        ),
+        RoleField::Permission => tr!(
+            "roles.{role}.permission：{role} session 的權限模式，優先於「預設權限」。",
+            role = role
+        ),
+        RoleField::ReadOnly => tr!(
+            "roles.{role}.read_only：{role} session 啟動時要求 agent CLI 使用唯讀模式。",
+            role = role
+        ),
+    }
+}
+
 fn cycle(app: &mut App, writer: Option<&mut HostRouter>, dir: isize) {
     let (item, value) = {
         let Some(s) = app.settings.as_ref() else {
@@ -1496,7 +1827,7 @@ fn cycle(app: &mut App, writer: Option<&mut HostRouter>, dir: isize) {
             return;
         };
         let choices = item.choices(s);
-        if choices.is_empty() || item.is_rule_list() {
+        if choices.is_empty() || item.is_list() {
             return;
         }
         let cur = item.current(s);
@@ -1613,6 +1944,12 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
     if item.is_xhost() {
         return;
     }
+    if let Item::List(list) = item {
+        if let Some(s) = app.settings.as_mut() {
+            app.status = edit_config_list(s, list, ListEdit::Add(value.trim()));
+        }
+        return;
+    }
     if item.is_policy() {
         let edit = match item.risk_kind() {
             Some(kind) => PolicyEdit::Risk(kind, &value),
@@ -1661,6 +1998,10 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         } else {
             app.autostart.start(value == "on")
         };
+        return;
+    }
+    if let Item::Role(role, field) = item {
+        app.status = apply_role(s, role, field, &value);
         return;
     }
     let path = s.target_path();
@@ -1889,6 +2230,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::Theme => return,
         Item::Model => (&["agents", ""], "model"),
         Item::Effort => (&["agents", ""], "effort"),
+        Item::Role(..) | Item::List(_) => return,
         Item::TargetAgent => return,
         Item::WorkerOrder1 | Item::WorkerOrder2 | Item::WorkerOrder3 | Item::WorkerOrder4 => return,
     };
@@ -1996,9 +2338,7 @@ impl Settings {
             Scope::Global => Config::load_file(&self.global_path),
             Scope::Project(root) => Config::load(&crate::paths::config_dir(), root),
         };
-        if let Some(ra) = self.reviewer_agent() {
-            self.fetch_models_for(&ra);
-        }
+        self.fetch_role_models();
     }
 
     pub(crate) fn toggle_scope(&mut self) {
@@ -2033,7 +2373,13 @@ impl Settings {
                 (!digits.is_empty() && digits.parse::<u64>().is_ok()).then_some(digits)
             }
             Some(i) if i.is_limit() => i.parse_limit(raw_filter),
-            Some(Item::ReviewSuggestPaths | Item::PolicyDeny | Item::PolicyAllow) => {
+            Some(
+                Item::ReviewSuggestPaths
+                | Item::PolicyDeny
+                | Item::PolicyAllow
+                | Item::List(_)
+                | Item::Role(_, RoleField::Model),
+            ) => {
                 let trimmed = raw_filter.trim();
                 (!trimmed.is_empty()).then(|| trimmed.to_string())
             }
@@ -2049,7 +2395,7 @@ impl Settings {
                 let shown = item
                     .and_then(|i| i.limit_label(&exact))
                     .unwrap_or_else(|| exact.clone());
-                let label = if item.is_some_and(Item::is_rule_list) {
+                let label = if item.is_some_and(Item::is_list) {
                     tr!("新增：{value}", value = shown)
                 } else {
                     tr!("自訂：{value}", value = shown)
@@ -2097,17 +2443,20 @@ fn handle_sub_key(app: &mut App, writer: Option<&mut HostRouter>, key: KeyEvent)
                 sub.filter.push(c);
                 sub.cursor = 0;
             }
-            KeyCode::Enter | KeyCode::Delete if item.is_rule_list() => {
+            KeyCode::Enter | KeyCode::Delete if item.is_list() => {
                 let (cursor, adding) = (sub.cursor, !sub.filter.trim().is_empty());
                 let Some((rule, _)) = s.sub_visible().get(cursor).cloned() else {
                     return;
                 };
-                app.status = if key.code == KeyCode::Delete {
-                    edit_policy(s, &PolicyEdit::Remove(item, &rule))
-                } else if adding {
-                    edit_policy(s, &PolicyEdit::Add(item, &rule))
-                } else {
-                    tr!("輸入文字可新增規則，按 Del 刪除選取的規則")
+                app.status = match (item, key.code == KeyCode::Delete) {
+                    (Item::List(list), true) => edit_config_list(s, list, ListEdit::Remove(&rule)),
+                    (Item::List(list), false) if adding => {
+                        edit_config_list(s, list, ListEdit::Add(rule.trim()))
+                    }
+                    (Item::List(_), false) => tr!("輸入文字可新增，按 Del 刪除選取的項目"),
+                    (_, true) => edit_policy(s, &PolicyEdit::Remove(item, &rule)),
+                    (_, false) if adding => edit_policy(s, &PolicyEdit::Add(item, &rule)),
+                    (_, false) => tr!("輸入文字可新增規則，按 Del 刪除選取的規則"),
                 };
                 // Stays open to edit several; the rest of the list is shown again.
                 let rules = item.rules(s);
@@ -3096,5 +3445,243 @@ mod tests {
             s.sub_visible().first(),
             Some(&("25000000".to_string(), "自訂：25M".to_string()))
         );
+    }
+
+    /// Written by the program itself, so there is nothing for a user to edit.
+    const EXEMPT: &[&str] = &[
+        "hosts.*",
+        "listen.token_file",
+        "tui.last_project",
+        "tui.projects",
+    ];
+
+    /// Keys still without a Settings row (T232 batches 2 to 5). Only ever remove entries.
+    const PENDING_T232: &[&str] = &[
+        "playbooks.*",
+        "limits.session_tokens",
+        "limits.max_depth",
+        "handoff.warn_percent",
+        "handoff.auto",
+        "handoff.fallback",
+        "collab.extra",
+        "collab.prompt_file",
+        "agent_spawn.max_live_children",
+        "agent_spawn.shared_worktree_deps",
+        "agent_spawn.symlink_paths",
+        "defaults.max_agent_permission",
+        "agents.*.bin",
+        "agents.*.models",
+        "agents.*.args",
+        "agents.*.env",
+        "agents.*.allowed_tools",
+        "agents.*.disallowed_tools",
+        "agents.*.sandbox",
+        "roles.coordinator.instructions",
+        "roles.coordinator.session_usd",
+        "roles.coordinator.session_tokens",
+        "roles.worker.instructions",
+        "roles.worker.session_usd",
+        "roles.reviewer.instructions",
+        "roles.reviewer.session_usd",
+        "roles.reviewer.session_tokens",
+        "roles.reviewer.auto_compact_max_tokens",
+        "tui.layout",
+        "tui.theme_colors",
+        "tui.notify",
+        "tui.notify_command",
+        "tui.notify_min_turn_secs",
+        "tui.hidden_projects",
+        "git.pre_merge_command",
+        "git.auto_merge_queue",
+        "git.auto_resolve_conflicts",
+        "sessions.archive_max",
+        "sessions.archive_max_days",
+        "auto_compact.idle_min_tokens",
+        "auto_compact.idle_roles",
+        "web.accept_master_token",
+        "cross_host.scratch_max_sessions",
+        "cross_host.scratch_max_mb",
+        "cross_host.scratch_ttl_hours",
+        "cross_host.host_name",
+        "cross_host.allow_unauthenticated_pairing",
+        "sandbox.extra_rw_paths",
+        "review.auto_archive_ephemeral",
+        "review.read_only_sandbox",
+        "review.focus",
+    ];
+
+    /// The `config.toml` keys a Settings row writes.
+    fn keys_written_by(item: Item) -> Vec<String> {
+        let own = |keys: &[&str]| keys.iter().map(|k| k.to_string()).collect();
+        match item {
+            // These rows write more than one key, or bypass `table_and_key`.
+            Item::WebCompanion => own(&["web.enabled", "web.addr"]),
+            Item::WebPort => own(&["web.port"]),
+            Item::ListenAddr => own(&["listen.enabled", "listen.addr"]),
+            Item::KeepAwake => own(&["power.keep_awake"]),
+            _ => item
+                .table_and_key("*")
+                .map(|(table, key)| format!("{}.{key}", table.join(".")))
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    /// Fails when a `*Cfg` field has no Settings row: `config_keys` stops compiling until the field
+    /// is named there, and this test then fails until a row writes it or it is listed above.
+    #[test]
+    fn every_config_key_has_a_settings_row_or_is_listed() {
+        let keys = ertangle_daemon::config::config_keys();
+        let written: std::collections::HashSet<String> =
+            ITEMS.into_iter().flat_map(keys_written_by).collect();
+        let listed: Vec<&str> = EXEMPT.iter().chain(PENDING_T232).copied().collect();
+        let missing: Vec<&String> = keys
+            .iter()
+            .filter(|k| !written.contains(*k) && !listed.contains(&k.as_str()))
+            .collect();
+        assert!(missing.is_empty(), "no Settings row for {missing:?}");
+        let stale: Vec<&&str> = listed
+            .iter()
+            .filter(|k| written.contains(**k) || !keys.iter().any(|key| key == *k))
+            .collect();
+        assert!(stale.is_empty(), "remove from the lists: {stale:?}");
+        let unknown: Vec<&String> = written.iter().filter(|k| !keys.contains(k)).collect();
+        assert!(unknown.is_empty(), "rows write unknown keys {unknown:?}");
+    }
+
+    fn app_with_settings(dir: &std::path::Path, item: Item) -> (App, std::path::PathBuf) {
+        let path = dir.join("config.toml");
+        let mut app = App::new();
+        let mut s = settings_with(None);
+        s.global_path = path.clone();
+        s.project_root = dir.join("repo");
+        s.cfg = Config::load_file(&path);
+        s.cursor = ITEMS.iter().position(|i| *i == item).unwrap();
+        app.settings = Some(s);
+        app.mode = Mode::Settings;
+        (app, path)
+    }
+
+    fn press(app: &mut App, code: KeyCode) {
+        handle_key(app, None, KeyEvent::from(code));
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        text.chars().for_each(|c| press(app, KeyCode::Char(c)));
+    }
+
+    #[test]
+    fn model_lists_add_and_remove_entries() {
+        let dir = ertangle_test_support::temp_dir("settings-lists");
+        for list in [
+            ListKey::RoleBlock(RoleSlot::Worker),
+            ListKey::RoleAllow(RoleSlot::Reviewer),
+            ListKey::SpawnAllow,
+        ] {
+            let (mut app, path) = app_with_settings(&dir, Item::List(list));
+            press(&mut app, KeyCode::Enter);
+            type_text(&mut app, "opus");
+            press(&mut app, KeyCode::Enter);
+            type_text(&mut app, "fable");
+            press(&mut app, KeyCode::Enter);
+            let entries = |path: &std::path::Path| list.entries(&Config::load_file(path)).to_vec();
+            assert_eq!(entries(&path), ["opus", "fable"], "{list:?}");
+            // The cursor sits on the entry just added.
+            press(&mut app, KeyCode::Delete);
+            assert_eq!(entries(&path), ["opus"], "{list:?}");
+            press(&mut app, KeyCode::Delete);
+            assert!(entries(&path).is_empty(), "{list:?}");
+        }
+    }
+
+    #[test]
+    fn model_lists_reject_invalid_entries() {
+        let dir = ertangle_test_support::temp_dir("settings-bad-entry");
+        let (mut app, path) = app_with_settings(&dir, Item::List(ListKey::SpawnAllow));
+        press(&mut app, KeyCode::Enter);
+        type_text(&mut app, "haiku,sonnet");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.status.contains("haiku,sonnet"), "{}", app.status);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn list_edits_leave_a_broken_file_alone() {
+        let dir = ertangle_test_support::temp_dir("settings-broken");
+        let broken = "[agent_spawn]\nallowed_models = \"opus\"\n";
+        std::fs::write(dir.join("config.toml"), broken).unwrap();
+        let (mut app, path) = app_with_settings(&dir, Item::List(ListKey::SpawnAllow));
+        press(&mut app, KeyCode::Enter);
+        type_text(&mut app, "haiku");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), broken);
+    }
+
+    #[test]
+    fn global_only_lists_cannot_be_changed_in_project_scope() {
+        let dir = ertangle_test_support::temp_dir("settings-scope");
+        let (mut app, path) =
+            app_with_settings(&dir, Item::List(ListKey::RoleBlock(RoleSlot::Worker)));
+        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Enter);
+        type_text(&mut app, "opus");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.status.contains("config.toml"), "{}", app.status);
+        assert!(!path.exists());
+        assert!(!project_config_path(&dir.join("repo")).exists());
+    }
+
+    #[test]
+    fn role_values_are_written_to_the_scope_shown() {
+        let dir = ertangle_test_support::temp_dir("settings-roles");
+        let item = |field| Item::Role(RoleSlot::Worker, field);
+        let (mut app, path) = app_with_settings(&dir, item(RoleField::Agent));
+        apply_value(&mut app, None, "claude".into());
+        app.settings.as_mut().unwrap().cursor = ITEMS
+            .iter()
+            .position(|i| *i == item(RoleField::Model))
+            .unwrap();
+        apply_value(&mut app, None, "claude-sonnet".into());
+        app.settings.as_mut().unwrap().cursor = ITEMS
+            .iter()
+            .position(|i| *i == item(RoleField::ReadOnly))
+            .unwrap();
+        press(&mut app, KeyCode::Enter);
+        let worker = |path: &std::path::Path| Config::load_file(path).roles["worker"].clone();
+        assert_eq!(worker(&path).model.as_deref(), Some("claude-sonnet"));
+        assert_eq!(worker(&path).read_only, Some(true));
+
+        // Changing the agent drops the model that belonged to it.
+        app.settings.as_mut().unwrap().cursor = ITEMS
+            .iter()
+            .position(|i| *i == item(RoleField::Agent))
+            .unwrap();
+        apply_value(&mut app, None, "codex".into());
+        assert_eq!(worker(&path).model, None);
+
+        press(&mut app, KeyCode::Char('s'));
+        app.settings.as_mut().unwrap().cursor = ITEMS
+            .iter()
+            .position(|i| *i == item(RoleField::Effort))
+            .unwrap();
+        apply_value(&mut app, None, "high".into());
+        let local = project_config_path(&dir.join("repo"));
+        assert_eq!(worker(&local).effort.as_deref(), Some("high"));
+        assert_eq!(worker(&path).effort, None);
+        press(&mut app, KeyCode::Delete);
+        assert!(Config::load_file(&local)
+            .roles
+            .get("worker")
+            .is_none_or(|r| r.effort.is_none()));
+    }
+
+    #[test]
+    fn role_values_are_validated() {
+        let dir = ertangle_test_support::temp_dir("settings-role-bad");
+        let item = Item::Role(RoleSlot::Coordinator, RoleField::Effort);
+        let (mut app, path) = app_with_settings(&dir, item);
+        apply_value(&mut app, None, "turbo".into());
+        assert!(app.status.contains("turbo"), "{}", app.status);
+        assert!(!path.exists());
     }
 }

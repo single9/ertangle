@@ -2105,12 +2105,12 @@ msgid "daemon 啟動逾時 ({path})"
 msgstr "Timed out starting daemon ({path})"
 
 #: crates/ertangle-daemon/src/config.rs
-msgid "effort {effort} 高於免確認上限 {max}"
-msgstr "effort {effort} is above the no-confirmation limit {max}"
+msgid "effort {effort} 高於 agent_spawn.max_effort ({max})"
+msgstr "effort {effort} is above agent_spawn.max_effort ({max})"
 
 #: crates/ertangle-daemon/src/config.rs
-msgid "model {m} 不在免確認清單 ({list})"
-msgstr "model {m} is not in the no-confirmation list ({list})"
+msgid "model {m} 不在 agent_spawn.allowed_models ({list})"
+msgstr "model {m} is not in agent_spawn.allowed_models ({list})"
 
 #: crates/ertangle-daemon/src/config.rs
 msgid "協調者拆解任務，完成後由審查者把關"
@@ -2164,16 +2164,16 @@ msgstr "Invalid config value: {key} = {value}"
 
 #. The agent would pick a model of its own, possibly one that is not allowed.
 #: crates/ertangle-daemon/src/config.rs
-msgid "沒有指定 model，無法確認是否符合 {role} 的模型限制"
-msgstr "no model was given, so it cannot be checked against the model limits of {role}"
+msgid "沒有指定 model，無法確認是否符合 roles.{role}.allowed_models 與 blocked_models"
+msgstr "no model given, so roles.{role}.allowed_models and blocked_models cannot be checked"
 
 #: crates/ertangle-daemon/src/config.rs
-msgid "model {m} 不在 {role} 的允許清單 ({list})"
-msgstr "model {m} is not in {role}'s allowlist ({list})"
+msgid "model {m} 不在 roles.{role}.allowed_models ({list})"
+msgstr "model {m} is not in roles.{role}.allowed_models ({list})"
 
 #: crates/ertangle-daemon/src/config.rs
-msgid "model {m} 符合 {role} 的封鎖清單 ({pattern})"
-msgstr "model {m} matches {role}'s blocklist ({pattern})"
+msgid "model {m} 符合 roles.{role}.blocked_models ({pattern})"
+msgstr "model {m} matches roles.{role}.blocked_models ({pattern})"
 
 #: crates/ertangle-daemon/src/git.rs
 msgid "執行 git worktree 失敗"
@@ -2438,8 +2438,8 @@ msgid "父 session {label} 剩餘預算 session_usd 為 $0.00 (已花費 ${spent
 msgstr "Parent session {label} has $0.00 of session_usd budget left (spent ${spent} / limit ${limit}); cannot spawn a sub-agent"
 
 #: crates/ertangle-daemon/src/handlers/session.rs
-msgid "設定要求每次都先確認"
-msgstr "Configuration requires confirmation every time"
+msgid "agent_spawn.confirm = always，每次都先確認"
+msgstr "agent_spawn.confirm = always, every spawn is confirmed"
 
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid ""
@@ -5317,6 +5317,10 @@ msgid " (沒有規則，輸入文字後按 Enter 新增)"
 msgstr " (no rules; type and press Enter to add one)"
 
 #: crates/ertangle-tui/src/draw.rs
+msgid " (清單是空的，輸入文字後按 Enter 新增)"
+msgstr " (the list is empty: type and press Enter to add)"
+
+#: crates/ertangle-tui/src/draw.rs
 msgid " (沒有符合的項目)"
 msgstr " (no matches)"
 
@@ -7196,6 +7200,10 @@ msgid "搜尋 {current}/{total}"
 msgstr "Search {current}/{total}"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "無效的 model 名稱：{value} (不可含空白或逗號，一次新增一個)"
+msgstr "Invalid model name: {value} (no spaces or commas, add one at a time)"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "1: Agent"
 msgstr "1: Agent"
 
@@ -7222,6 +7230,14 @@ msgstr "Worker launch order"
 #: crates/ertangle-tui/src/settings.rs
 msgid "各 agent 的預設值"
 msgstr "Per-agent defaults"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Coordinator 角色"
+msgstr "Coordinator role"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Worker 角色"
+msgstr "Worker role"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "子 session"
@@ -7278,6 +7294,30 @@ msgstr "Approval rules (policy.toml)"
 #: crates/ertangle-tui/src/settings.rs
 msgid "介面"
 msgstr "Interface"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer {field}"
+msgstr "Reviewer {field}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer 允許的 model"
+msgstr "Reviewer allowed models"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer 封鎖的 model"
+msgstr "Reviewer blocked models"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "允許的 model"
+msgstr "Allowed models"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "封鎖的 model"
+msgstr "Blocked models"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "免確認的 model"
+msgstr "Models without confirmation"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "預設 agent"
@@ -7600,6 +7640,18 @@ msgid "規則檔格式錯誤，其中的修改尚未生效：{error}"
 msgstr "The rules file has an error, so changes in it are not in effect: {error}"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.allowed_models：agent 建立的 {role} 只能用名稱含這些文字的 model，空白表示不限制。不符合時依「高消耗時的確認」處理。僅限全域。"
+msgstr "roles.{role}.allowed_models: a {role} spawned by an agent may only use models whose name contains one of these; empty = no limit. Others follow \"Confirm costly spawns\". Global only."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.blocked_models：agent 建立的 {role} 用到名稱含這些文字的 model 時，依「高消耗時的確認」處理。僅限全域。"
+msgstr "roles.{role}.blocked_models: a {role} spawned by an agent with a model whose name contains one of these follows \"Confirm costly spawns\". Global only."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "agent_spawn.allowed_models：agent 建立子 session 時，名稱含這些文字的 model 免確認，空白表示不限制。僅限全域。"
+msgstr "agent_spawn.allowed_models: agents may spawn child sessions with models whose name contains one of these without confirmation; empty = no limit. Global only."
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "新建立 session 時預設使用的 agent CLI (未設定時依環境偵測)。"
 msgstr "Default agent CLI for new sessions (auto-detected when unset)."
 
@@ -7892,6 +7944,70 @@ msgid "已刪除規則：{rule}"
 msgstr "Rule deleted: {rule}"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "已新增：{value}"
+msgstr "Added: {value}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已刪除：{value}"
+msgstr "Removed: {value}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "清單裡已經有：{value}"
+msgstr "Already in the list: {value}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "清單裡沒有：{value}"
+msgstr "Not in the list: {value}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已儲存到 {path} (新建立的 session 起生效)"
+msgstr "Saved to {path} (applies to new sessions)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "沿用預設權限"
+msgstr "Default permission"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "agent"
+msgstr "agent"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "model"
+msgstr "model"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "effort"
+msgstr "effort"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "權限"
+msgstr "Access"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "唯讀"
+msgstr "read only"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.agent：{role} session 固定使用的 agent CLI。變更時會一併清除 model。"
+msgstr "roles.{role}.agent: agent CLI always used by {role} sessions. Changing it also clears the model."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.model：{role} session 未指定 model 時使用。先指定 agent 可從清單挑選，也可直接輸入名稱。"
+msgstr "roles.{role}.model: used when a {role} session names no model. Set the agent to pick from its list, or type a name."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.effort：{role} session 未指定 effort 時使用，優先於 agent 的預設值。"
+msgstr "roles.{role}.effort: used when a {role} session names no effort; overrides the agent default."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.permission：{role} session 的權限模式，優先於「預設權限」。"
+msgstr "roles.{role}.permission: permission mode of {role} sessions; overrides \"Default permission\"."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.read_only：{role} session 啟動時要求 agent CLI 使用唯讀模式。"
+msgstr "roles.{role}.read_only: ask the agent CLI for read-only mode when a {role} session starts."
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "已關閉遠端監聽並儲存至 {path} (重啟 daemon 後生效)"
 msgstr "Remote listening disabled and saved to {path} (takes effect after restarting the daemon)"
 
@@ -7906,10 +8022,6 @@ msgstr "Saved to {path} (takes effect after restarting the daemon)"
 #: crates/ertangle-tui/src/settings.rs
 msgid "無效的數字：{value}"
 msgstr "Invalid number: {value}"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "已儲存到 {path} (新建立的 session 起生效)"
-msgstr "Saved to {path} (applies to new sessions)"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "請先設定 Reviewer agent，再指定 Reviewer model"
@@ -7954,6 +8066,10 @@ msgstr "Custom: {value}"
 #: crates/ertangle-tui/src/settings.rs
 msgid "已還原原本的主題"
 msgstr "Restored the previous theme"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "輸入文字可新增，按 Del 刪除選取的項目"
+msgstr "Type to add an entry, press Del to remove the selected one"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "輸入文字可新增規則，按 Del 刪除選取的規則"
@@ -8158,6 +8274,24 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "effort {effort} 高於免確認上限 {max}"
+#~ msgstr "effort {effort} is above the no-confirmation limit {max}"
+
+#~ msgid "model {m} 不在免確認清單 ({list})"
+#~ msgstr "model {m} is not in the no-confirmation list ({list})"
+
+#~ msgid "沒有指定 model，無法確認是否符合 {role} 的模型限制"
+#~ msgstr "no model was given, so it cannot be checked against the model limits of {role}"
+
+#~ msgid "model {m} 不在 {role} 的允許清單 ({list})"
+#~ msgstr "model {m} is not in {role}'s allowlist ({list})"
+
+#~ msgid "model {m} 符合 {role} 的封鎖清單 ({pattern})"
+#~ msgstr "model {m} matches {role}'s blocklist ({pattern})"
+
+#~ msgid "設定要求每次都先確認"
+#~ msgstr "Configuration requires confirmation every time"
 
 #~ msgid "daemon 重啟後自動接續"
 #~ msgstr "Auto-resume on restart"
@@ -9018,9 +9152,6 @@ msgstr "Connection lost, reconnecting; please wait"
 
 #~ msgid "Web 裝置固定擁有完整控制權，要收回請撤銷"
 #~ msgstr "Web devices always have full control; revoke the device to take it away"
-
-#~ msgid "權限"
-#~ msgstr "Access"
 
 #~ msgid "共用 token"
 #~ msgstr "shared token"

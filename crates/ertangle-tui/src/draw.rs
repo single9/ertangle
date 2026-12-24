@@ -1058,7 +1058,7 @@ fn draw_settings_sub(
     let mut lines: Vec<Line> = vec![
         Line::from(vec![
             Span::styled(
-                if item.is_rule_list() {
+                if item.is_list() {
                     tr!(" 新增或過濾：")
                 } else {
                     tr!(" 過濾：")
@@ -1075,8 +1075,12 @@ fn draw_settings_sub(
     ];
     if all.is_empty() {
         lines.push(Line::from(Span::styled(
-            if item.is_rule_list() {
-                tr!(" (沒有規則，輸入文字後按 Enter 新增)")
+            if item.is_list() {
+                if item.is_rule_list() {
+                    tr!(" (沒有規則，輸入文字後按 Enter 新增)")
+                } else {
+                    tr!(" (清單是空的，輸入文字後按 Enter 新增)")
+                }
             } else {
                 tr!(" (沒有符合的項目)")
             },
@@ -1094,7 +1098,7 @@ fn draw_settings_sub(
         lines.push(Line::from(Span::styled(format!(" {mark} {label}"), style)));
     }
     let loading = item == crate::settings::Item::Model && s.loading_models_pub();
-    let title = if item.is_rule_list() {
+    let title = if item.is_list() {
         tr!(
             " {item} · Enter 新增 · Del 刪除 · Esc 返回 ",
             item = item.label(s)

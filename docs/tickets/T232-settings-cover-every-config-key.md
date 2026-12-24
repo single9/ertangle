@@ -35,6 +35,8 @@ Many config keys can only be set by editing `config.toml`. A user who meets thei
 | `[web]` / `[listen]` | `accept_master_token`, `token_file` |
 | `[playbooks]` | the whole section |
 
+The coverage test (`every_config_key_has_a_settings_row_or_is_listed`, `PENDING_T232`) also found: `limits.session_tokens`, `agent_spawn.max_live_children`, `auto_compact.idle_min_tokens` (batch 2) and `roles.coordinator` / `reviewer.session_tokens`, `roles.reviewer.auto_compact_max_tokens` (batch 2). Batch 1 is done.
+
 ## Analysis / decisions
 
 - Exempt: values the program writes for itself (`tui.last_project`, `tui.projects`, `hosts.*` keys and pairing times, token paths).

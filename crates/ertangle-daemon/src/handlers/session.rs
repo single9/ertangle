@@ -452,7 +452,7 @@ pub(crate) fn handle_spawn_with(
             if must_ask {
                 let reasons = match &check {
                     config::SpawnCheck::Exceeds { reasons, .. } => reasons.join("；"),
-                    config::SpawnCheck::Fine => tr!("設定要求每次都先確認"),
+                    config::SpawnCheck::Fine => tr!("agent_spawn.confirm = always，每次都先確認"),
                 };
                 let detail = tr!(
                     "agent {pid} 要建立 {kind} session：model={model} effort={effort}\n原因：{reasons}\n任務：{task}",

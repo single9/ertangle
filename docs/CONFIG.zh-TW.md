@@ -133,6 +133,8 @@ pre_merge_command = "cargo test"  # 合併前驗證指令，非零結束碼會�
 auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，否則交由 worker 處理
 ```
 
+> **在 TUI 設定角色與模型限制**：`:settings` 可修改各角色的 `agent`、`model`、`effort`、`permission`、`read_only`、`allowed_models`、`blocked_models`，以及 `[agent_spawn] allowed_models`。三個模型清單僅限全域設定。建立子 session 需要確認時，提示會指出是哪一個設定造成的 (例如 `roles.worker.blocked_models`)。
+
 > [!TIP]
 > 若 `<repo>/.ertangle/instructions.md` 存在 (上限 8 KB)，其內容會在初始化時附加至 Agent 的系統提示詞中。
 >
@@ -237,7 +239,7 @@ check = false                      # 預設 true，專案層級設定無法變�
 
 Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合併關卡)。`request_changes` 將任務退回給 worker，超過 `max_rounds` 後任務標為 `blocked` 並往上回報。`comment` 僅供參考。`[roles.reviewer]` 的 `agent` 與 `model` 用來指定偏好的 Reviewer Agent 與模型。若未設定，或指定的 Agent 無法使用 (未安裝、驗證狀態無法排程，或額度已達或超過警告門檻)，會自動回退至 worker 設定 (`[defaults].worker_order` 與該 Agent 的 `[agents.<name>].model`)。啟用 `prefer_different_agent = true` (預設值) 時，自動審查會優先挑選或沿用與產出 diff 的 worker 不同的 Agent 進行異質審查，僅在已設定的候選池中沒有其他可用 Agent 時才退回同家 Agent。自動建立的 Reviewer 亦受一般的 `[limits]` 與額度檢查限制，若受阻會回報 `REVIEW_SKIPPED`。
 
-**設定分層**：`<repo>/.ertangle/config.toml` 可覆寫所有 `[review]` 項目，但 `read_only_sandbox` 只能收緊 (專案設定無法將全域的 `true` 改回 `false`)。`mode`、`spawn_if_missing`、`gate_merge`、`max_rounds`、`prefer_different_agent`、`suggest.min_lines`、`suggest.paths` 與 `[roles.reviewer]` 的 `agent` / `model` 也可在 TUI 的 `:settings` 中修改 (並支援專案層級覆寫)。
+**設定分層**：`<repo>/.ertangle/config.toml` 可覆寫所有 `[review]` 項目，但 `read_only_sandbox` 只能收緊 (專案設定無法將全域的 `true` 改回 `false`)。`mode`、`spawn_if_missing`、`gate_merge`、`max_rounds`、`prefer_different_agent`、`suggest.min_lines`、`suggest.paths` 與 `[roles.reviewer]` 的 `agent` / `model` / `effort` / `permission` / `read_only` 也可在 TUI 的 `:settings` 中修改 (並支援專案層級覆寫)。
 
 **建議審查提示 (`[review.suggest]`)**：獨立於 `[review].mode` 運作。當變更行數達 `min_lines` (排除鎖定檔與自動產生檔) 或任一變更檔案符合 `paths` glob (滿足任一條件即可) 時，透過 `ertangle_task_update` 送出 `status = "done"` 回報時 (除非該任務已取得核准) 會附帶 `REVIEW_SUGGESTED` 提示，提醒 coordinator 在合併前先詢問使用者。專案設定可將 `min_lines` 設為 `0` 或 `paths` 設為 `[]` 來停用全域值。注意：若啟用 `[git] auto_merge_queue = true`，分支可能會在使用者回覆前就自動合併。
 

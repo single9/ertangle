@@ -2093,11 +2093,11 @@ msgid "daemon 啟動逾時 ({path})"
 msgstr ""
 
 #: crates/ertangle-daemon/src/config.rs
-msgid "effort {effort} 高於免確認上限 {max}"
+msgid "effort {effort} 高於 agent_spawn.max_effort ({max})"
 msgstr ""
 
 #: crates/ertangle-daemon/src/config.rs
-msgid "model {m} 不在免確認清單 ({list})"
+msgid "model {m} 不在 agent_spawn.allowed_models ({list})"
 msgstr ""
 
 #: crates/ertangle-daemon/src/config.rs
@@ -2132,7 +2132,7 @@ msgstr ""
 msgid "未知的 agent：{k}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs
+#: crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs
 msgid "`{t}` 不是表格"
 msgstr ""
 
@@ -2150,15 +2150,15 @@ msgstr ""
 
 #. The agent would pick a model of its own, possibly one that is not allowed.
 #: crates/ertangle-daemon/src/config.rs
-msgid "沒有指定 model，無法確認是否符合 {role} 的模型限制"
+msgid "沒有指定 model，無法確認是否符合 roles.{role}.allowed_models 與 blocked_models"
 msgstr ""
 
 #: crates/ertangle-daemon/src/config.rs
-msgid "model {m} 不在 {role} 的允許清單 ({list})"
+msgid "model {m} 不在 roles.{role}.allowed_models ({list})"
 msgstr ""
 
 #: crates/ertangle-daemon/src/config.rs
-msgid "model {m} 符合 {role} 的封鎖清單 ({pattern})"
+msgid "model {m} 符合 roles.{role}.blocked_models ({pattern})"
 msgstr ""
 
 #: crates/ertangle-daemon/src/git.rs
@@ -2419,7 +2419,7 @@ msgid "父 session {label} 剩餘預算 session_usd 為 $0.00 (已花費 ${spent
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
-msgid "設定要求每次都先確認"
+msgid "agent_spawn.confirm = always，每次都先確認"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
@@ -3593,7 +3593,7 @@ msgstr ""
 msgid "寫入 token 檔失敗：{e}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "寫入設定失敗：{e}"
 msgstr ""
 
@@ -5265,6 +5265,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " (沒有規則，輸入文字後按 Enter 新增)"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
+msgid " (清單是空的，輸入文字後按 Enter 新增)"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -7146,6 +7150,10 @@ msgid "搜尋 {current}/{total}"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "無效的 model 名稱：{value} (不可含空白或逗號，一次新增一個)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "1: Agent"
 msgstr ""
 
@@ -7171,6 +7179,14 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "各 agent 的預設值"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Coordinator 角色"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Worker 角色"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7227,6 +7243,30 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "介面"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer {field}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer 允許的 model"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer 封鎖的 model"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "允許的 model"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "封鎖的 model"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "免確認的 model"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7461,7 +7501,7 @@ msgstr ""
 msgid "允許"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "未設定"
 msgstr ""
 
@@ -7481,11 +7521,11 @@ msgstr ""
 msgid "沿用 worker"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "開"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "關"
 msgstr ""
 
@@ -7547,6 +7587,18 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "規則檔格式錯誤，其中的修改尚未生效：{error}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.allowed_models：agent 建立的 {role} 只能用名稱含這些文字的 model，空白表示不限制。不符合時依「高消耗時的確認」處理。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.blocked_models：agent 建立的 {role} 用到名稱含這些文字的 model 時，依「高消耗時的確認」處理。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "agent_spawn.allowed_models：agent 建立子 session 時，名稱含這些文字的 model 免確認，空白表示不限制。僅限全域。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7801,7 +7853,7 @@ msgstr ""
 msgid "預覽主題 {value} (Enter 儲存，Esc 還原)"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "此設定僅限全域 config.toml (請按 s 切換回全域)"
 msgstr ""
 
@@ -7842,6 +7894,70 @@ msgid "已刪除規則：{rule}"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "已新增：{value}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已刪除：{value}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "清單裡已經有：{value}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "清單裡沒有：{value}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+msgid "已儲存到 {path} (新建立的 session 起生效)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "沿用預設權限"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "agent"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "model"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "effort"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "權限"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "唯讀"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.agent：{role} session 固定使用的 agent CLI。變更時會一併清除 model。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.model：{role} session 未指定 model 時使用。先指定 agent 可從清單挑選，也可直接輸入名稱。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.effort：{role} session 未指定 effort 時使用，優先於 agent 的預設值。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.permission：{role} session 的權限模式，優先於「預設權限」。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.read_only：{role} session 啟動時要求 agent CLI 使用唯讀模式。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "已關閉遠端監聽並儲存至 {path} (重啟 daemon 後生效)"
 msgstr ""
 
@@ -7855,10 +7971,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "無效的數字：{value}"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
-msgid "已儲存到 {path} (新建立的 session 起生效)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7903,6 +8015,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已還原原本的主題"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "輸入文字可新增，按 Del 刪除選取的項目"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

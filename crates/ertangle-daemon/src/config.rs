@@ -135,7 +135,7 @@ impl AgentSpawnCfg {
         let effort_too_high = match (effort.and_then(rank), rank(self.max_effort())) {
             (Some(e), Some(max)) if e > max => {
                 reasons.push(tr!(
-                    "effort {effort} 高於免確認上限 {max}",
+                    "effort {effort} 高於 agent_spawn.max_effort ({max})",
                     effort = effort.unwrap_or(""),
                     max = self.max_effort()
                 ));
@@ -148,7 +148,7 @@ impl AgentSpawnCfg {
                 let ok = self.allowed_models.iter().any(|a| m.contains(a.as_str()));
                 if !ok {
                     reasons.push(tr!(
-                        "model {m} 不在免確認清單 ({list})",
+                        "model {m} 不在 agent_spawn.allowed_models ({list})",
                         m = m,
                         list = self.allowed_models.join(", ")
                     ));
@@ -1875,7 +1875,52 @@ impl Config {
         write_toml_atomic(path, &root)
     }
 
-    /// Validates and writes a `review.*` or `roles.reviewer.{agent,model}` key (an empty value deletes it).
+    /// Adds or removes one entry of the string list at `table[key]` in the file at `path`, and
+    /// reports whether the list changed. An emptied list removes the key. A file that does not
+    /// parse is left untouched.
+    pub fn edit_list(
+        path: &Path,
+        table: &[&str],
+        key: &str,
+        edit: ListEdit<'_>,
+    ) -> anyhow::Result<bool> {
+        let src = match std::fs::read_to_string(path) {
+            Ok(src) => src,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e.into()),
+        };
+        // A wrong type elsewhere would make the daemon ignore the file, so refuse to edit it.
+        Config::parse(&src)?;
+        let mut root: toml::Table = src.parse()?;
+        let mut cur = &mut root;
+        for t in table {
+            cur = cur
+                .entry(t.to_string())
+                .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+                .as_table_mut()
+                .ok_or_else(|| anyhow::anyhow!(tr!("`{t}` 不是表格", t = t)))?;
+        }
+        let mut changed = false;
+        edit_string_array(cur, key, |values| match edit {
+            ListEdit::Add(value) => {
+                if !values.iter().any(|v| v == value) {
+                    values.push(value.to_string());
+                    changed = true;
+                }
+            }
+            ListEdit::Remove(value) => {
+                let before = values.len();
+                values.retain(|v| v != value);
+                changed = values.len() != before;
+            }
+        });
+        if changed {
+            write_toml_atomic(path, &root)?;
+        }
+        Ok(changed)
+    }
+
+    /// Validates and writes a `review.*`, `auto_compact.*` or `roles.<role>.*` key (an empty value deletes it).
     pub fn config_set(path: &Path, dotted_key: &str, value: &str) -> anyhow::Result<()> {
         let invalid = || {
             anyhow::anyhow!(tr!(
@@ -1967,13 +2012,17 @@ impl Config {
             }
             let role = Role::parse(role_str);
             let role_id = role.id();
-            let is_reviewer_key =
-                role_id == Role::Reviewer.id() && matches!(key, "agent" | "model");
-            let is_common_role_key = matches!(
+            if !matches!(
                 key,
-                "auto_compact_max_tokens" | "allowed_models" | "blocked_models"
-            );
-            if !is_reviewer_key && !is_common_role_key {
+                "agent"
+                    | "model"
+                    | "effort"
+                    | "permission"
+                    | "read_only"
+                    | "auto_compact_max_tokens"
+                    | "allowed_models"
+                    | "blocked_models"
+            ) {
                 return Err(invalid());
             }
             let parsed = if value.is_empty() {
@@ -1987,6 +2036,19 @@ impl Config {
                             .to_string(),
                     ),
                     "model" => toml::Value::String(value.to_string()),
+                    "effort" => {
+                        if !ertangle_adapter::EFFORT_LEVELS.contains(&value) {
+                            return Err(invalid());
+                        }
+                        toml::Value::String(value.to_string())
+                    }
+                    "permission" => toml::Value::String(
+                        PermissionPolicy::parse(value)
+                            .ok_or_else(invalid)?
+                            .id()
+                            .to_string(),
+                    ),
+                    "read_only" => toml::Value::Boolean(value.parse().map_err(|_| invalid())?),
                     "auto_compact_max_tokens" => {
                         let n: u64 = value.parse().map_err(|_| invalid())?;
                         if n != 0 && n < AUTO_COMPACT_MIN_MAX_TOKENS {
@@ -2642,7 +2704,7 @@ impl Config {
         if model.is_none() && limits_models {
             // The agent would pick a model of its own, possibly one that is not allowed.
             reasons.push(tr!(
-                "沒有指定 model，無法確認是否符合 {role} 的模型限制",
+                "沒有指定 model，無法確認是否符合 roles.{role}.allowed_models 與 blocked_models",
                 role = role.id()
             ));
             model_not_allowed = true;
@@ -2652,7 +2714,7 @@ impl Config {
                 && !rc.allowed_models.iter().any(|a| m.contains(a.as_str()))
             {
                 reasons.push(tr!(
-                    "model {m} 不在 {role} 的允許清單 ({list})",
+                    "model {m} 不在 roles.{role}.allowed_models ({list})",
                     m = m,
                     role = role.id(),
                     list = rc.allowed_models.join(", ")
@@ -2665,7 +2727,7 @@ impl Config {
                 .find(|b| !b.is_empty() && m.contains(b.as_str()))
             {
                 reasons.push(tr!(
-                    "model {m} 符合 {role} 的封鎖清單 ({pattern})",
+                    "model {m} 符合 roles.{role}.blocked_models ({pattern})",
                     m = m,
                     role = role.id(),
                     pattern = pattern
@@ -2718,6 +2780,246 @@ pub(crate) fn write_toml_atomic(path: &Path, root: &toml::Table) -> anyhow::Resu
     std::fs::write(&tmp, toml::to_string_pretty(root)?)?;
     std::fs::rename(&tmp, path)?;
     Ok(())
+}
+
+/// Every `section.key` of `config.toml`, for the test that keeps the TUI Settings screen complete.
+///
+/// Each struct is destructured without `..`, so a new field fails to compile until it is named
+/// here, and the Settings test then fails until it has a row or is listed as exempt. `[hosts.*]`
+/// and `[playbooks]` are single entries: their tables are keyed by user-chosen names.
+pub fn config_keys() -> Vec<String> {
+    macro_rules! keys {
+        ($out:ident, $ty:ident, $section:expr, [$($field:ident),+]) => {{
+            let $ty { $($field: _),+ } = <$ty>::default();
+            $out.extend([$(format!("{}.{}", $section, stringify!($field))),+]);
+        }};
+    }
+    // The sections themselves, so that a new one cannot be skipped either.
+    let Config {
+        limits: _,
+        handoff: _,
+        collab: _,
+        agent_spawn: _,
+        defaults: _,
+        agents: _,
+        roles: _,
+        tui: _,
+        git: _,
+        sessions: _,
+        auto_compact: _,
+        web: _,
+        power: _,
+        update: _,
+        listen: _,
+        hosts: _,
+        cross_host: _,
+        playbooks: _,
+        sandbox: _,
+        review: _,
+    } = Config::default();
+    let mut out = vec!["hosts.*".to_string(), "playbooks.*".to_string()];
+    keys!(
+        out,
+        LimitsCfg,
+        "limits",
+        [
+            session_usd,
+            session_tokens,
+            tree_usd,
+            max_children,
+            max_depth,
+            warn_percent
+        ]
+    );
+    keys!(out, HandoffCfg, "handoff", [warn_percent, auto, fallback]);
+    keys!(
+        out,
+        CollabCfg,
+        "collab",
+        [
+            instructions,
+            delegation,
+            extra,
+            prompt_file,
+            inject_skill,
+            token_hints
+        ]
+    );
+    keys!(
+        out,
+        AgentSpawnCfg,
+        "agent_spawn",
+        [
+            worktree,
+            max_effort,
+            allowed_models,
+            confirm,
+            max_live_children,
+            auto_resume,
+            shared_cargo_target,
+            shared_worktree_deps,
+            symlink_paths
+        ]
+    );
+    keys!(
+        out,
+        Defaults,
+        "defaults",
+        [agent, role, permission, max_agent_permission, worker_order]
+    );
+    keys!(
+        out,
+        AgentCfg,
+        "agents.*",
+        [
+            bin,
+            model,
+            models,
+            effort,
+            args,
+            env,
+            allowed_tools,
+            disallowed_tools,
+            sandbox
+        ]
+    );
+    for role in [Role::Coordinator, Role::Worker, Role::Reviewer] {
+        keys!(
+            out,
+            RoleCfg,
+            format!("roles.{}", role.id()),
+            [
+                agent,
+                model,
+                permission,
+                read_only,
+                effort,
+                instructions,
+                session_usd,
+                session_tokens,
+                auto_compact_max_tokens,
+                allowed_models,
+                blocked_models
+            ]
+        );
+    }
+    keys!(
+        out,
+        TuiCfg,
+        "tui",
+        [
+            layout,
+            language,
+            theme,
+            theme_colors,
+            notify,
+            notify_command,
+            notify_min_turn_secs,
+            projects,
+            last_project,
+            hidden_projects
+        ]
+    );
+    keys!(
+        out,
+        GitCfg,
+        "git",
+        [
+            pre_merge_command,
+            merge_strategy,
+            auto_merge_queue,
+            auto_resolve_conflicts
+        ]
+    );
+    keys!(
+        out,
+        SessionsCfg,
+        "sessions",
+        [archive_max, archive_max_days]
+    );
+    keys!(
+        out,
+        AutoCompactCfg,
+        "auto_compact",
+        [
+            enabled,
+            threshold_percent,
+            max_tokens,
+            mid_turn,
+            idle_minutes,
+            idle_min_tokens,
+            idle_roles,
+            cold_hint_min_tokens
+        ]
+    );
+    keys!(
+        out,
+        WebCfg,
+        "web",
+        [enabled, addr, port, accept_master_token]
+    );
+    keys!(out, PowerCfg, "power", [keep_awake]);
+    keys!(out, UpdateCfg, "update", [check]);
+    keys!(
+        out,
+        ListenCfg,
+        "listen",
+        [enabled, addr, token_file, allow_public]
+    );
+    let CrossHostCfg {
+        scratch_max_sessions: _,
+        scratch_max_mb: _,
+        scratch_ttl_hours: _,
+        host_name: _,
+        #[cfg(test)]
+            limits: _,
+        allow_unauthenticated_pairing: _,
+    } = CrossHostCfg::default();
+    out.extend(
+        [
+            "scratch_max_sessions",
+            "scratch_max_mb",
+            "scratch_ttl_hours",
+            "host_name",
+            "allow_unauthenticated_pairing",
+        ]
+        .map(|key| format!("cross_host.{key}")),
+    );
+    keys!(
+        out,
+        SandboxCfg,
+        "sandbox",
+        [mode, allow_network, extra_rw_paths]
+    );
+    keys!(
+        out,
+        ReviewCfg,
+        "review",
+        [
+            mode,
+            spawn_if_missing,
+            auto_archive_ephemeral,
+            read_only_sandbox,
+            gate_merge,
+            max_rounds,
+            prefer_different_agent,
+            focus,
+            suggest
+        ]
+    );
+    keys!(out, ReviewSuggestCfg, "review.suggest", [min_lines, paths]);
+    // `suggest` is a table of its own, listed just above.
+    out.retain(|key| key != "review.suggest");
+    out
+}
+
+/// One change to a string list in `config.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListEdit<'a> {
+    /// Append the entry unless it is already listed.
+    Add(&'a str),
+    /// Drop every occurrence of the entry.
+    Remove(&'a str),
 }
 
 /// Apply `f` to the string array at `table[key]` (non-string entries are dropped); an empty
@@ -4772,6 +5074,56 @@ blocked_models = []
         let worker_after = after.roles.get("worker").unwrap();
         assert!(worker_after.blocked_models.is_empty());
         assert!(worker_after.allowed_models.is_empty());
-        assert!(Config::config_set(&path, "roles.worker.agent", "claude").is_err());
+        Config::config_set(&path, "roles.worker.permission", "ask").unwrap();
+        Config::config_set(&path, "roles.worker.read_only", "true").unwrap();
+        for (key, bad) in [
+            ("effort", "turbo"),
+            ("permission", "root"),
+            ("read_only", "yes"),
+        ] {
+            let key = format!("roles.worker.{key}");
+            assert!(Config::config_set(&path, &key, bad).is_err(), "{key}={bad}");
+        }
+        assert!(Config::config_set(&path, "roles.worker.instructions", "x").is_err());
+    }
+
+    #[test]
+    fn spawn_reasons_name_the_setting() {
+        let cfg = Config::parse(
+            "[agent_spawn]\nallowed_models = [\"haiku\"]\n[roles.worker]\n\
+             allowed_models = [\"haiku\"]\nblocked_models = [\"opus\"]\n",
+        )
+        .unwrap();
+        let reasons = |model| match cfg.check_spawn(&Role::Worker, model, Some("xhigh")) {
+            SpawnCheck::Exceeds { reasons, .. } => reasons.join("\n"),
+            SpawnCheck::Fine => String::new(),
+        };
+        let named = reasons(Some("opus"));
+        for key in [
+            "agent_spawn.max_effort",
+            "agent_spawn.allowed_models",
+            "roles.worker.allowed_models",
+            "roles.worker.blocked_models",
+        ] {
+            assert!(named.contains(key), "{key}: {named}");
+        }
+        assert!(reasons(None).contains("roles.worker.allowed_models"));
+    }
+
+    #[test]
+    fn edit_list_reports_changes_and_refuses_broken_files() {
+        let path = ertangle_test_support::temp_dir("editlist").join("config.toml");
+        let edit = |edit| Config::edit_list(&path, &["agent_spawn"], "allowed_models", edit);
+        assert!(edit(ListEdit::Add("haiku")).unwrap());
+        assert!(!edit(ListEdit::Add("haiku")).unwrap());
+        assert!(!edit(ListEdit::Remove("opus")).unwrap());
+        assert!(edit(ListEdit::Remove("haiku")).unwrap());
+        assert!(Config::load_file(&path)
+            .agent_spawn
+            .allowed_models
+            .is_empty());
+        std::fs::write(&path, "[agent_spawn\n").unwrap();
+        assert!(edit(ListEdit::Add("haiku")).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[agent_spawn\n");
     }
 }
