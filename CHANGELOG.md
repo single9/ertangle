@@ -1,6 +1,29 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [1.17.0] - 2026-12-24
+
+Upgrading: v1.16 has no `ertangle update` yet, so install this version the way you installed the last one, then restart the daemon. `ertangle restart` now asks before it interrupts sessions and refuses to do so without a terminal. Scripts that restart a busy daemon need `ertangle restart --yes`.
+
+### 🚀 Features
+
+- *(cli)* Add `ertangle update`, which installs the latest version the same way the current one was installed (T227)
+- *(tui)* Add `:update`, which keeps running when the TUI is closed, and show a notice while the daemon is older than the installed version (T227, T230)
+- *(tui)* Show a notice when a newer version has been out for 3 days, checked at most once a day. Turn it off in `:settings` or with `[update] check = false` (T228)
+- *(cli)* Add `ertangle autostart on|off|status` and a setting in the TUI to start the daemon at boot on Linux and at login on macOS (T231)
+- *(cli)* Ask for confirmation when a restart would interrupt sessions, and say how many (T226)
+- *(tui)* Reload the TUI after `:restart` when a new version was installed (T226)
+- *(tui)* Move the auto-resume setting next to start at boot, now named "Resume interrupted sessions"
+
+### 🐛 Bug Fixes
+
+- *(daemon)* Keep the daemon and its agents running when the terminal of the TUI is closed (T229)
+- *(daemon)* Name the version of an older daemon and suggest a restart when it does not know a request (T226)
+- *(web)* Keep hidden files under your home directory closed when a session directory or the default directory holds it
+- *(bus)* Deliver broadcasts and channel messages from people to the project they are sent from, wherever the daemon was started
+- *(tui)* Write log lines to `tui.log` instead of drawing them over the screen
+- *(install)* Keep the old binary when the new one cannot run, and give up on stalled downloads
+
 ## [1.16.0] - 2026-12-23
 
 Upgrading: an ACP session that already has a recorded cost takes the first cost its agent reports after the upgrade as the starting point, so that one report is not charged. The demo video in the README still shows the previous look.
