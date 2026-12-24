@@ -61,7 +61,7 @@ fn status_lines(status: &Status) -> Vec<String> {
         (true, Trigger::Login) => tr!("自動執行：開 (登入時)"),
     }];
     lines.push(tr!(
-        "設定檔：{path}",
+        "啟動項目檔：{path}",
         path = status.path.display().to_string()
     ));
     if let Some(exe) = &status.missing_exe {

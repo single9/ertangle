@@ -55,10 +55,6 @@ msgid "自動執行：開 (登入時)"
 msgstr "Start at boot: on (at login)"
 
 #: src/cmd/autostart.rs
-msgid "設定檔：{path}"
-msgstr "File: {path}"
-
-#: src/cmd/autostart.rs
 msgid "警告：啟動項目檔記錄的執行檔 {path} 已不存在，請重新執行 `ertangle autostart on`"
 msgstr "Warning: the executable {path} recorded in the startup file no longer exists; run `ertangle autostart on` again"
 
@@ -8158,6 +8154,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "設定檔：{path}"
+#~ msgstr "File: {path}"
 
 #~ msgid "警告：設定檔記錄的執行檔 {path} 已不存在，請重新執行 `ertangle autostart on`"
 #~ msgstr "Warning: the executable {path} recorded in the file no longer exists; run `ertangle autostart on` again"

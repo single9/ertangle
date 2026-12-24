@@ -36,7 +36,7 @@ msgstr ""
 msgid "已啟用：登入時啟動 daemon"
 msgstr ""
 
-#: src/cmd/autostart.rs
+#: src/cmd/autostart.rs src/cmd/autostart.rs
 msgid "啟動項目檔：{path}"
 msgstr ""
 
@@ -58,10 +58,6 @@ msgstr ""
 
 #: src/cmd/autostart.rs
 msgid "自動執行：開 (登入時)"
-msgstr ""
-
-#: src/cmd/autostart.rs
-msgid "設定檔：{path}"
 msgstr ""
 
 #: src/cmd/autostart.rs

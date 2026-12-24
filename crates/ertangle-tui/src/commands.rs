@@ -168,36 +168,15 @@ fn split_bus_send_args(input: &str) -> Option<(&str, &str)> {
     Some((target, body))
 }
 
-/// Send a bus chat message using `Target::parse_scoped` so `<project>:<target>` works uniformly.
 /// The project a broadcast or channel message is meant for. The default of a daemon is its own
 /// directory, which for one started at boot holds no session. Another host picks its own.
 fn broadcast_project(app: &App, to: &Target) -> Option<String> {
     let local = app.active_host == "local" && app.remote_addr.is_none();
-    (local && !matches!(to, Target::Direct(_))).then(|| app.home_project.clone())
+    (local && !matches!(to, Target::Direct(_)) && !app.home_project.is_empty())
+        .then(|| app.home_project.clone())
 }
 
-#[cfg(test)]
-mod project_tests {
-    use super::*;
-
-    #[test]
-    fn only_local_broadcasts_and_channels_name_the_tui_project() {
-        let mut app = App::new();
-        app.home_project = "/p".into();
-        app.remote_addr = None;
-        let to = Target::Broadcast;
-        assert_eq!(broadcast_project(&app, &to).as_deref(), Some("/p"));
-        let channel = Target::Channel("ci".into());
-        assert_eq!(broadcast_project(&app, &channel).as_deref(), Some("/p"));
-        assert_eq!(broadcast_project(&app, &Target::Direct("a".into())), None);
-        app.active_host = "box".into();
-        assert_eq!(broadcast_project(&app, &to), None);
-        app.active_host = "local".into();
-        app.remote_addr = Some("box:1".into());
-        assert_eq!(broadcast_project(&app, &to), None);
-    }
-}
-
+/// Send a bus chat message using `Target::parse_scoped` so `<project>:<target>` works uniformly.
 fn send_bus_message(
     app: &mut App,
     writer: &mut HostRouter,
@@ -2755,5 +2734,27 @@ mod tests {
         assert_eq!(parse_merge_args("ses_1 --strategy invalid").strategy, None);
         assert_eq!(parse_merge_args("ses_1 --strategy=invalid").strategy, None);
         assert_eq!(parse_merge_args("ses_1 --strategy").strategy, None);
+    }
+}
+
+#[cfg(test)]
+mod project_tests {
+    use super::*;
+
+    #[test]
+    fn only_local_broadcasts_and_channels_name_the_tui_project() {
+        let mut app = App::new();
+        app.home_project = "/p".into();
+        app.remote_addr = None;
+        let to = Target::Broadcast;
+        assert_eq!(broadcast_project(&app, &to).as_deref(), Some("/p"));
+        let channel = Target::Channel("ci".into());
+        assert_eq!(broadcast_project(&app, &channel).as_deref(), Some("/p"));
+        assert_eq!(broadcast_project(&app, &Target::Direct("a".into())), None);
+        app.active_host = "box".into();
+        assert_eq!(broadcast_project(&app, &to), None);
+        app.active_host = "local".into();
+        app.remote_addr = Some("box:1".into());
+        assert_eq!(broadcast_project(&app, &to), None);
     }
 }
