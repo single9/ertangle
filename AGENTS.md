@@ -101,6 +101,15 @@ Whenever generating, modifying, or reviewing documentation, comments, or user-fa
    - Use full-width commas `，` and periods `。` for Chinese sentences.
    - Use Chinese quotation marks 「」 and 『』 instead of ASCII quotes `""` for Chinese text.
 
+## Settings Must Appear in the TUI (設定必須出現在 TUI)
+
+Every config key a user may set (`crates/ertangle-daemon/src/config.rs`) **MUST** be viewable and editable in the TUI Settings screen (`crates/ertangle-tui/src/settings.rs`). No hidden settings.
+
+1. A change that adds, renames or removes a config key **MUST** update the Settings screen in the same change, with its help text and i18n entries, and the `docs/CONFIG*` tables.
+2. A key that is a list or a table (e.g. `blocked_models`, `symlink_paths`) still needs an editor. Reuse the list editor that the permission rules use.
+3. Only values the program writes for itself are exempt (e.g. `tui.last_project`, `hosts.*.paired_at`, public keys, token paths).
+4. When a prompt or an error is caused by a setting, its text names the setting, so the user can find it in Settings.
+
 ## User Docs (使用者文件)
 
 User-facing docs (`README*`, `docs/CLI*`, `docs/TUI-GUIDE*`, `docs/CONFIG*`) **MUST NOT** cite ticket ids (`Txxx`) or implementation history ("since T163", "older daemons…"); those belong in `CHANGELOG.md`, `docs/tickets/` and `docs/DESIGN.md`. Describe current behaviour, task-first (how to do it, then settings, then caveats), and keep the zh-TW and English versions' headings and tables in sync. Protocol internals belong in `docs/DESIGN.md`.
