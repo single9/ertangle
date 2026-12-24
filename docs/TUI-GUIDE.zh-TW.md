@@ -277,6 +277,7 @@
 - `:hosts` — 已配對主機面板，分為兩個分頁 (`Tab` 切換)：「主機」(位址、即時狀態、最近錯誤與 session 數) 與「Web 裝置」。`c` 連線、`d` 中斷、`r` 立即重試、`a` 配對新主機、`v` 停用／啟用、`n` 改名、`x` 忘記 (再按 `y` 確認)、`R` 重新整理。離線的主機以 5 秒 → 15 秒 → 60 秒退避重試，連線前在側邊欄預設摺疊，手動摺疊／展開過的主機則維持你的選擇
 - `:hosts pair <名稱> [host:port]` — 以 6 位數配對碼配對主機。另有 `:hosts status`、`:hosts rename <主機> <新名稱>`、`:hosts enable|disable|forget <主機>`
 - `:quota` — 顯示所有 Agent 帳號的速率限制視窗與重置倒數，以及所有 Session 的費用與 Token 合計
+- 額度用完的 session 備註會顯示預計自動接續的時間，見 [CONFIG](CONFIG.zh-TW.md) 的 `resume_after_quota`
 - `:task <title>` / `:tasks` — 建立任務 / 切換至任務看板視圖
 - `:task-status <todo|doing|blocked|review|done>` — 更新所選任務狀態
 - `:host <target|all>` — 在多主機模式下依主機過濾 Session

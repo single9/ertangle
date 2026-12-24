@@ -146,7 +146,7 @@ auto_resolve_conflicts = true     # MCP/CLI merges: auto-resolve trivial conflic
 >
 > **When a limit is reached**: at `warn_percent` a running worker is told to commit its work first. At the limit ertangle stops the turn, shows the session as `⊘`, marks its tasks `blocked`, and tells the coordinator that created them the usage and the number of uncommitted files. Press `Enter` on the session in the TUI, or run `ertangle budget`, to raise the limit; the interrupted turn then resumes. The limits can also be changed in the TUI under `Space ,` → tab 3 → **Usage limits**.
 >
-> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]` (including `auto_compact_max_tokens`), `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`, `auto_resolve_conflicts`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `roles.<role>.allowed_models`, `roles.<role>.blocked_models`, `confirm`, `agent_spawn.auto_resume`, `notify_command`, `pre_merge_command`, `[tui].theme`, `[tui].theme_colors`, `[tui].hidden_projects`, `[web]`, `[listen]`, `[power]`, `[update]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
+> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]` (including `auto_compact_max_tokens`), `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`, `auto_resolve_conflicts`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `roles.<role>.allowed_models`, `roles.<role>.blocked_models`, `confirm`, `agent_spawn.auto_resume`, `agent_spawn.resume_after_quota`, `notify_command`, `pre_merge_command`, `[tui].theme`, `[tui].theme_colors`, `[tui].hidden_projects`, `[web]`, `[listen]`, `[power]`, `[update]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
 
 ### Resuming interrupted sessions (`[agent_spawn] auto_resume`, global only)
 
@@ -156,6 +156,22 @@ auto_resume = true   # default
 ```
 
 When the daemon starts after a reboot or a crash, it resumes the sessions that were in the middle of a turn, which uses quota. A session is resumed only if its agent conversation can be continued, the agent's quota is not used up and it made progress since the last automatic resume. With `false` they stay stopped, and `ertangle resume <session>` continues one. `ertangle restart` always resumes them. It can also be changed in the TUI under `Space ,` → tab 4 → **Resume interrupted sessions**.
+
+### Resuming after a quota reset (`[agent_spawn] resume_after_quota`, global only)
+
+```toml
+[agent_spawn]
+resume_after_quota = true   # default
+```
+
+When an agent runs out of quota, its session stops but keeps its tasks and queued messages, and the session note shows when it is expected to resume. After the reset the daemon resumes the conversation and sends the queued messages. No TUI needs to be open. It can also be changed in the TUI under `Space ,` → tab 4 → **Resume after quota reset**.
+
+- With no known reset time it retries after 30 minutes, doubling up to 4 hours.
+- One session per agent is resumed at a time, parents before children.
+- After three resumes in a row that run out of quota before finishing a turn, it stops trying. Continue with `ertangle resume <session>`.
+- `kill` on a waiting session only cancels the resume and keeps the session. Removing, resuming by hand, handing off, or exceeding a budget or token limit also ends the wait.
+- With `[handoff] auto = true` and a usable fallback, the session is handed off instead of waiting.
+- It needs a conversation that can be continued, so PTY sessions are not resumed.
 
 ### TUI Theme (`[tui]`, global only)
 

@@ -8,6 +8,8 @@ pub(crate) fn sample_app(lines: &[&str]) -> App {
     let s = Session {
         remote_parent: None,
         last_turn_ms: None,
+        quota_wait: None,
+        quota_resumes: 0,
         id: "ses_test".into(),
         kind: AgentKind::OpenCode,
         label: "worker".into(),
@@ -2283,6 +2285,8 @@ fn scope_filters_sessions_by_project_and_names_disambiguate() {
     let mk = |id: &str, cwd: &str, root: Option<&str>| ertangle_core::Session {
         remote_parent: None,
         last_turn_ms: None,
+        quota_wait: None,
+        quota_resumes: 0,
         id: id.into(),
         kind: AgentKind::OpenCode,
         label: id.into(),
@@ -3144,6 +3148,8 @@ fn resume_picker_lists_ended_filters_and_resumes() {
     let s_live = Session {
         remote_parent: None,
         last_turn_ms: None,
+        quota_wait: None,
+        quota_resumes: 0,
         id: "ses_live".into(),
         kind: AgentKind::OpenCode,
         label: "worker/live".into(),
@@ -3181,6 +3187,8 @@ fn resume_picker_lists_ended_filters_and_resumes() {
     let s_old = Session {
         remote_parent: None,
         last_turn_ms: None,
+        quota_wait: None,
+        quota_resumes: 0,
         id: "ses_old".into(),
         kind: AgentKind::ClaudeCode,
         label: "worker/alpha".into(),
@@ -3218,6 +3226,8 @@ fn resume_picker_lists_ended_filters_and_resumes() {
     let s_new = Session {
         remote_parent: None,
         last_turn_ms: None,
+        quota_wait: None,
+        quota_resumes: 0,
         id: "ses_new".into(),
         kind: AgentKind::Antigravity,
         label: "worker/beta".into(),
@@ -5879,6 +5889,8 @@ fn test_resume_picker_scope_filtering_and_parent_resolution() {
     let s_parent_live = Session {
         remote_parent: None,
         last_turn_ms: None,
+        quota_wait: None,
+        quota_resumes: 0,
         id: "ses_parent_live".into(),
         kind: AgentKind::OpenCode,
         label: "coord/alpha".into(),
@@ -6007,6 +6019,8 @@ fn test_resume_picker_tab_toggle_and_project_command() {
     let s_ended = Session {
         remote_parent: None,
         last_turn_ms: None,
+        quota_wait: None,
+        quota_resumes: 0,
         id: "ses_ended".into(),
         kind: AgentKind::OpenCode,
         label: "worker/alpha".into(),
@@ -6109,6 +6123,8 @@ fn test_question_picker_single_and_multi_select() {
     let s = Session {
         remote_parent: None,
         last_turn_ms: None,
+        quota_wait: None,
+        quota_resumes: 0,
         id: "ses_q".into(),
         kind: AgentKind::OpenCode,
         label: "worker/q".into(),
@@ -6306,6 +6322,8 @@ fn make_test_session(id: &str) -> Session {
     Session {
         remote_parent: None,
         last_turn_ms: None,
+        quota_wait: None,
+        quota_resumes: 0,
         id: id.into(),
         kind: AgentKind::OpenCode,
         label: format!("worker/{id}"),
@@ -9110,6 +9128,8 @@ fn resuming_ended_session_keeps_selection_and_shows_user_prompt() {
     let mut s1 = ertangle_core::Session {
         remote_parent: None,
         last_turn_ms: None,
+        quota_wait: None,
+        quota_resumes: 0,
         id: "ses_end_1".into(),
         label: "ended-one".into(),
         kind: AgentKind::ClaudeCode,

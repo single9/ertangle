@@ -213,6 +213,7 @@ pub(crate) enum Item {
     SpawnConfirm,
     SpawnMaxEffort,
     AutoResume,
+    ResumeAfterQuota,
     SharedCargoTarget,
     MergeStrategy,
     SharedWorktreeDeps,
@@ -278,7 +279,7 @@ pub(crate) enum Item {
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 109] = [
+pub(crate) const ITEMS: [Item; 110] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -376,6 +377,7 @@ pub(crate) const ITEMS: [Item; 109] = [
     Item::KeepAwake,
     Item::Autostart,
     Item::AutoResume,
+    Item::ResumeAfterQuota,
     Item::UpdateCheck,
     Item::SessionsArchiveMax,
     Item::SessionsArchiveDays,
@@ -641,6 +643,7 @@ impl Item {
             | Item::KeepAwake
             | Item::Autostart
             | Item::AutoResume
+            | Item::ResumeAfterQuota
             | Item::UpdateCheck
             | Item::SandboxMode
             | Item::SandboxNetwork
@@ -737,6 +740,7 @@ impl Item {
             Item::SpawnConfirm => tr!("高消耗時的確認"),
             Item::SpawnMaxEffort => tr!("免確認的 effort 上限"),
             Item::AutoResume => tr!("自動接續中斷的 session"),
+            Item::ResumeAfterQuota => tr!("額度重置後自動接續"),
             Item::SharedCargoTarget => tr!("共用 cargo target"),
             Item::MergeStrategy => tr!("worktree 合併策略"),
             Item::ReviewMode => tr!("自動審查觸發時機"),
@@ -835,6 +839,7 @@ impl Item {
             Item::SpawnConfirm => c.agent_spawn.confirm().to_string(),
             Item::SpawnMaxEffort => c.agent_spawn.max_effort().to_string(),
             Item::AutoResume => on_off(c.agent_spawn.auto_resume()),
+            Item::ResumeAfterQuota => on_off(c.agent_spawn.resume_after_quota()),
             Item::AutoCompact => on_off(c.auto_compact.enabled()),
             Item::AutoCompactMidTurn => on_off(c.auto_compact.mid_turn()),
             Item::AutoCompactIdle => c.auto_compact.idle_minutes().unwrap_or(0).to_string(),
@@ -1024,6 +1029,7 @@ impl Item {
             | Item::InjectSkill
             | Item::TokenHints
             | Item::AutoResume
+            | Item::ResumeAfterQuota
             | Item::AutoCompact
             | Item::AutoCompactMidTurn
             | Item::SharedCargoTarget
@@ -1321,6 +1327,7 @@ impl Item {
             Item::SpawnConfirm => tr!("agent 要用高階 model 或超過 effort 上限建立子 session 時是否問你。不問時，過高的 effort 會調降，不允許的 model 會被拒絕。"),
             Item::SpawnMaxEffort => tr!("超過此 effort 等級的 spawn 請求會依上方策略要求確認。"),
             Item::AutoResume => tr!("daemon 意外結束或電腦重新開機後，自動接續執行到一半的 session，會消耗配額。`:restart` 一律會接續，不受此設定影響。"),
+            Item::ResumeAfterQuota => tr!("agent 額度用完的 session 保留任務與排隊訊息，額度重置後由 daemon 自動接續，會消耗配額。`[handoff] auto` 有可用的 fallback 時改為交接。"),
             Item::SharedCargoTarget => tr!("多個 worktree 共用同一個 CARGO_TARGET_DIR，省空間並避免重複編譯；同時編譯時會排隊。"),
             Item::MergeStrategy => tr!("Coordinator 執行 ertangle_merge 時預設使用的 git 合併策略 (merge / squash / rebase)。"),
             Item::ReviewMode => tr!(
@@ -1466,6 +1473,7 @@ impl Item {
                 | Item::InjectSkill
                 | Item::TokenHints
                 | Item::AutoResume
+                | Item::ResumeAfterQuota
                 | Item::AutoCompact
                 | Item::AutoCompactMidTurn
                 | Item::SharedCargoTarget
@@ -1495,6 +1503,7 @@ impl Item {
                 | Item::SpawnConfirm
                 | Item::SpawnMaxEffort
                 | Item::AutoResume
+                | Item::ResumeAfterQuota
                 | Item::LimitWorkerTokens
                 | Item::LimitSessionUsd
                 | Item::LimitTreeUsd
@@ -1587,6 +1596,7 @@ impl Item {
             | Item::SpawnConfirm
             | Item::SpawnMaxEffort
             | Item::AutoResume
+            | Item::ResumeAfterQuota
             | Item::LimitWorkerTokens
             | Item::LimitSessionUsd
             | Item::LimitTreeUsd
@@ -1643,6 +1653,7 @@ impl Item {
             Item::SpawnConfirm => (&["agent_spawn"], "confirm"),
             Item::SpawnMaxEffort => (&["agent_spawn"], "max_effort"),
             Item::AutoResume => (&["agent_spawn"], "auto_resume"),
+            Item::ResumeAfterQuota => (&["agent_spawn"], "resume_after_quota"),
             Item::SharedCargoTarget => (&["agent_spawn"], "shared_cargo_target"),
             Item::MergeStrategy => (&["git"], "merge_strategy"),
             Item::ReviewMode => (&["review"], "mode"),
@@ -2747,6 +2758,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::InjectSkill => (&["collab"], "inject_skill"),
         Item::TokenHints => (&["collab"], "token_hints"),
         Item::AutoResume => (&["agent_spawn"], "auto_resume"),
+        Item::ResumeAfterQuota => (&["agent_spawn"], "resume_after_quota"),
         Item::AutoCompact => (&["auto_compact"], "enabled"),
         Item::AutoCompactMidTurn => (&["auto_compact"], "mid_turn"),
         Item::AutoCompactIdle
@@ -2823,7 +2835,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
                 app.status = tr!("已儲存到 {path}", path = path.display());
                 return;
             }
-            if item == Item::AutoResume {
+            if matches!(item, Item::AutoResume | Item::ResumeAfterQuota) {
                 app.status = tr!("已儲存到 {path}", path = path.display());
                 return;
             }
@@ -3391,6 +3403,9 @@ mod tests {
     fn auto_resume_follows_autostart() {
         let at = ITEMS.iter().position(|i| *i == Item::Autostart).unwrap();
         assert_eq!(ITEMS.get(at + 1), Some(&Item::AutoResume));
+        assert_eq!(ITEMS.get(at + 2), Some(&Item::ResumeAfterQuota));
+        assert_eq!(Item::ResumeAfterQuota.tab(), Item::Autostart.tab());
+        assert!(!Item::ResumeAfterQuota.is_project_overridable());
         assert_eq!(Item::AutoResume.tab(), Item::Autostart.tab());
         assert!(!Item::AutoResume.is_project_overridable());
     }

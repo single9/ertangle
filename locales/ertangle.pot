@@ -2540,7 +2540,7 @@ msgstr ""
 msgid "{session} 已結束，且沒有可接續的對話 id"
 msgstr ""
 
-#: crates/ertangle-daemon/src/handlers/session.rs
+#: crates/ertangle-daemon/src/handlers/session.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs
 msgid "排隊已滿 (上限 {max} 則)"
 msgstr ""
 
@@ -2989,6 +2989,30 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/permission.rs
 msgid "無法通知另一台主機上的父 session：{e}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs
+msgid "額度用完，預計 {time} 自動接續"
+msgstr ""
+
+#: crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs
+msgid "額度用完，{time} 再試"
+msgstr ""
+
+#: crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs
+msgid "額度用完，已自動接續 {n} 次仍失敗；請手動 :resume"
+msgstr ""
+
+#: crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs
+msgid "額度用完，已取消自動接續"
+msgstr ""
+
+#: crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs
+msgid "已排入佇列，額度重置並接續後送出"
+msgstr ""
+
+#: crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs
+msgid "額度重置後自動接續失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/quota_watch.rs
@@ -7378,6 +7402,10 @@ msgid "自動接續中斷的 session"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "額度重置後自動接續"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "共用 cargo target"
 msgstr ""
 
@@ -7815,6 +7843,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "daemon 意外結束或電腦重新開機後，自動接續執行到一半的 session，會消耗配額。`:restart` 一律會接續，不受此設定影響。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "agent 額度用完的 session 保留任務與排隊訊息，額度重置後由 daemon 自動接續，會消耗配額。`[handoff] auto` 有可用的 fallback 時改為交接。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

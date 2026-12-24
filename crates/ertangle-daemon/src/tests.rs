@@ -322,6 +322,8 @@ fn add_session(
         Session {
             remote_parent: None,
             last_turn_ms: None,
+            quota_wait: None,
+            quota_resumes: 0,
             id: id.to_string(),
             kind: AgentKind::OpenCode,
             label: label.to_string(),
@@ -1149,6 +1151,8 @@ fn wt_session(repo: &Path, id: &str) -> Session {
     Session {
         remote_parent: None,
         last_turn_ms: None,
+        quota_wait: None,
+        quota_resumes: 0,
         id: id.into(),
         kind: AgentKind::ClaudeCode,
         label: format!("w/{id}"),
@@ -2074,6 +2078,8 @@ pub(crate) fn restart_session(id: &str, status: SessionStatus) -> Session {
     Session {
         remote_parent: None,
         last_turn_ms: None,
+        quota_wait: None,
+        quota_resumes: 0,
         id: id.into(),
         kind: AgentKind::ClaudeCode,
         label: id.into(),
@@ -8308,6 +8314,8 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
         session: Session {
             remote_parent: None,
             last_turn_ms: None,
+            quota_wait: None,
+            quota_resumes: 0,
             id: parent_id.clone(),
             kind: AgentKind::ClaudeCode,
             label: "coord".into(),
@@ -8349,6 +8357,8 @@ fn t107_auto_merge_queue_config_and_run_auto_merge() {
         session: Session {
             remote_parent: None,
             last_turn_ms: None,
+            quota_wait: None,
+            quota_resumes: 0,
             id: wt_sid.clone(),
             kind: AgentKind::ClaudeCode,
             label: "worker/w1".into(),
@@ -10125,6 +10135,8 @@ mod t128_project_bus_tests {
         let s = Session {
             remote_parent: None,
             last_turn_ms: None,
+            quota_wait: None,
+            quota_resumes: 0,
             id: id.into(),
             kind: AgentKind::ClaudeCode,
             label: label.into(),
@@ -13730,6 +13742,7 @@ fn limited_notice_names_agent_model_window_and_releases_early_failures() {
     shared.emit(Event::SessionLimited {
         session: "w1".into(),
         detail: "usage limit".into(),
+        wait: false,
     });
 
     shared.block_tasks_for_limited_session("w1", "usage limit");
@@ -15854,6 +15867,7 @@ fn dropping_a_peer_closes_the_link_it_dialed_to_us() {
     assert!(!first.is_up());
 }
 
+mod quota_resume;
 mod workflow;
 
 #[test]

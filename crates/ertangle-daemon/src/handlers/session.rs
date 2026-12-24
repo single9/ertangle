@@ -586,6 +586,8 @@ pub(crate) fn handle_spawn_with(
         scratch: is_scratch,
         remote_parent,
         last_turn_ms: None,
+        quota_wait: None,
+        quota_resumes: 0,
         effort: resolved.effort.clone(),
         slash_commands: Vec::new(),
         active_tools: Vec::new(),
@@ -964,6 +966,17 @@ pub(crate) fn resume_session(
     prompt: Option<String>,
     prompt_from: Option<String>,
 ) -> anyhow::Result<String> {
+    resume_session_as(shared, sid_or_label, prompt, prompt_from, false)
+}
+
+/// [`resume_session`]; `auto` marks the daemon's own resume after a quota reset.
+pub(crate) fn resume_session_as(
+    shared: &Arc<Shared>,
+    sid_or_label: &str,
+    prompt: Option<String>,
+    prompt_from: Option<String>,
+    auto: bool,
+) -> anyhow::Result<String> {
     let Some((mut s, is_archived)) = lock(&shared.inner)
         .state
         .resolve_resumable_session(sid_or_label)
@@ -1079,12 +1092,16 @@ pub(crate) fn resume_session(
         resume: Some(native_id),
         cost_base,
     };
+    // Ends a quota wait before the new process reports, and takes over what it never received.
+    let undelivered = shared.take_quota_wait(&sid, auto);
     if let Err(e) = launch_session(shared, launch) {
+        shared.restore_quota_wait(&sid, undelivered);
         if is_archived {
             shared.emit(Event::SessionRemoved { session: sid });
         }
         return Err(e);
     }
+    shared.requeue_prompts(&sid, undelivered);
     // Clear stale notes such as "resumable via :resume".
     if s.status_note.is_some() {
         shared.emit(Event::SessionNote {
@@ -1101,7 +1118,11 @@ pub(crate) fn handle_resume(
     session: String,
     prompt: Option<String>,
 ) {
-    match resume_session(shared, &session, prompt, None) {
+    let resumed = {
+        let _guard = lock(&shared.resume_lock);
+        resume_session(shared, &session, prompt, None)
+    };
+    match resumed {
         Ok(label) => {
             let _ = reply.send(Frame::ok_note(tr!("已接續 {label}", label = label)));
         }
@@ -1311,6 +1332,10 @@ pub(crate) fn handle_prompt(
     }
     let Some((sid, _)) = shared.control(&session) else {
         let sid = shared.resolve_session(&session);
+        if let Some(note) = shared.queue_for_waiting(&sid, &text, &attachments) {
+            let _ = reply.send(note);
+            return;
+        }
         let resumable = lock(&shared.inner)
             .state
             .sessions
@@ -2246,6 +2271,7 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
         Vec::new()
     };
     if !sharers.is_empty() {
+        shared.end_quota_wait(&sid);
         shared.emit(Event::SessionRemoved {
             session: sid.clone(),
         });
@@ -2275,6 +2301,7 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
             return;
         }
     }
+    shared.end_quota_wait(&sid);
     shared.emit(Event::SessionRemoved {
         session: sid.clone(),
     });
@@ -2294,6 +2321,11 @@ pub(crate) fn stop_session(
     shared: &Arc<Shared>,
     session: &str,
 ) -> Option<ertangle_core::SessionId> {
+    // A waiting session has no process: killing it cancels the wait and keeps the session.
+    let waiting = shared.resolve_session(session);
+    if shared.end_quota_wait(&waiting) {
+        return Some(waiting);
+    }
     if let Some((sid, ctl)) = shared.control(session) {
         // Kill session process; ignore if process has already exited
         let _ = ctl.kill();

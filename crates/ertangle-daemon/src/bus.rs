@@ -455,6 +455,12 @@ impl Shared {
             }
             mailbox_dirs.push((PathBuf::from(&s.cwd), s.id.clone()));
 
+            // Read by the unread reminder once the daemon has resumed it.
+            if s.quota_wait.is_some() && kind_wakes_recipient(kind) && s.id != from_sid {
+                busy_nudge_sids.push(s.id.clone());
+                continue;
+            }
+
             if !kind_wakes_recipient(kind)
                 || quota_exhausted(&inner.state, &s.id)
                 || s.id == from_sid

@@ -38,12 +38,21 @@ Decided after going through the open questions:
 - Setting: `[agent_spawn] resume_after_quota`, default on, next to `auto_resume` and with the same project override rule. It needs a Settings item (AGENTS.md, "Settings Must Appear in the TUI").
 - The TUI shows the expected time in the session note ("quota used up, resumes at 05:00"), computed from quota data, or "retrying at ..." when no reset time is known.
 
+Found by reading the code during implementation:
+
+- Pending prompts are not delivered by any existing queue after `resume_session`: `pending_prompts` only mirrors what was written to the old agent process (and ACP drops its own queue on a limit). The daemon takes them at resume time and puts them at the front of its prompt queue. Attachment contents are not kept, only the summary in the text.
+- `block_tasks_for_ended_session` did run on a limit (`ingest` → `block_tasks_for_limited_session`, and again on the trailing `Failed` status). It now skips waiting sessions.
+- `SessionLimited` carries `wait: bool` (false in older logs), so upgrading does not wake sessions limited long ago.
+- The loop guard count outlives the wait, so it is `Session.quota_resumes`, copied to `QuotaWait.attempts`.
+- ACP sent `Idle` before `Limited`, and Codex sent `Idle` before its initial prompt. Both read as a finished turn and were removed.
+- The agent process is stopped when the wait begins.
+- The setting is global only, as `auto_resume` is (the project config does not override either).
+- The daemon's in-memory prompt queue still does not survive a restart, for waiting sessions too.
+
 Not confirmed:
 
-- Whether pending prompts are delivered by the existing queue after `resume_session`, or have to be sent again by the new code.
 - How long after the reset time each agent really accepts requests. The 60-second floor and the loop guard cover an early wake. Adjust after a real test.
-- Whether `block_tasks_for_ended_session` runs on `SessionLimited` today.
-- Cross-host sessions spawned from another host: the wait runs on the host that owns the session. Not tested with two machines.
+- Cross-host sessions spawned from another host: by the code the wait runs on the host that owns the session. Not tested with two machines.
 
 ## Implementation
 

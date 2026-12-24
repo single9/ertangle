@@ -334,6 +334,7 @@ impl Shared {
         for session in ended {
             // A record whose directory is still worked in stays, e.g. the source of a handoff.
             let is_expired = now.saturating_sub(session.ended_or_created_ms()) >= ttl_ms
+                && session.quota_wait.is_none()
                 && !self.has_live_sharer(session);
             if is_expired {
                 self.drop_ended_scratch(&session.id);

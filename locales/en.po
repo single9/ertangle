@@ -2565,6 +2565,7 @@ msgid "{session} 已結束，且沒有可接續的對話 id"
 msgstr "{session} has ended and has no conversation id to resume"
 
 #: crates/ertangle-daemon/src/handlers/session.rs
+#: crates/ertangle-daemon/src/quota_resume.rs
 msgid "排隊已滿 (上限 {max} 則)"
 msgstr "Queue is full (limit {max})"
 
@@ -3021,6 +3022,30 @@ msgstr "the approval rules cannot be read, so everything asks until they are fix
 #: crates/ertangle-daemon/src/permission.rs
 msgid "無法通知另一台主機上的父 session：{e}"
 msgstr "Cannot notify the parent session on another host: {e}"
+
+#: crates/ertangle-daemon/src/quota_resume.rs
+msgid "額度用完，預計 {time} 自動接續"
+msgstr "Quota used up, resumes at {time}"
+
+#: crates/ertangle-daemon/src/quota_resume.rs
+msgid "額度用完，{time} 再試"
+msgstr "Quota used up, retrying at {time}"
+
+#: crates/ertangle-daemon/src/quota_resume.rs
+msgid "額度用完，已自動接續 {n} 次仍失敗；請手動 :resume"
+msgstr "Quota used up, still failing after {n} automatic resumes; run :resume by hand"
+
+#: crates/ertangle-daemon/src/quota_resume.rs
+msgid "額度用完，已取消自動接續"
+msgstr "Quota used up, automatic resume cancelled"
+
+#: crates/ertangle-daemon/src/quota_resume.rs
+msgid "已排入佇列，額度重置並接續後送出"
+msgstr "Queued; sent after the quota resets and the session resumes"
+
+#: crates/ertangle-daemon/src/quota_resume.rs
+msgid "額度重置後自動接續失敗：{e}"
+msgstr "Automatic resume after the quota reset failed: {e}"
 
 #: crates/ertangle-daemon/src/quota_watch.rs
 msgid "{agent} 額度已用 {used}%，快用完了；需要時用 :handoff 交接給其他 agent"
@@ -7428,6 +7453,10 @@ msgid "自動接續中斷的 session"
 msgstr "Resume interrupted sessions"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "額度重置後自動接續"
+msgstr "Resume after quota reset"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "共用 cargo target"
 msgstr "Shared cargo target"
 
@@ -7866,6 +7895,10 @@ msgstr "Spawn requests above this effort level require confirmation."
 #: crates/ertangle-tui/src/settings.rs
 msgid "daemon 意外結束或電腦重新開機後，自動接續執行到一半的 session，會消耗配額。`:restart` 一律會接續，不受此設定影響。"
 msgstr "After the daemon ends unexpectedly or the computer reboots, resume the sessions that were in the middle of a turn, which uses quota. `:restart` always resumes them, whatever this setting says."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "agent 額度用完的 session 保留任務與排隊訊息，額度重置後由 daemon 自動接續，會消耗配額。`[handoff] auto` 有可用的 fallback 時改為交接。"
+msgstr "A session whose agent ran out of quota keeps its tasks and queued messages, and the daemon resumes it after the reset, which uses quota. With `[handoff] auto` and a usable fallback it is handed off instead."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "多個 worktree 共用同一個 CARGO_TARGET_DIR，省空間並避免重複編譯；同時編譯時會排隊。"

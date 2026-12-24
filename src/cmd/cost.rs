@@ -411,6 +411,8 @@ mod tests {
         Session {
             remote_parent: None,
             last_turn_ms: None,
+            quota_wait: None,
+            quota_resumes: 0,
             id: id.into(),
             kind,
             label: id.into(),

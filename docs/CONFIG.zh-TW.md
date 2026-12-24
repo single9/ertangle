@@ -146,7 +146,7 @@ auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，
 >
 > **達到上限時**：用量達 `warn_percent` 時，會先請執行中的 Worker commit 目前的工作。達到上限後 ertangle 會停止該回合，Session 以 `⊘` 顯示，其任務轉為 `blocked`，並把用量與未提交的檔案數通知建立任務的 Coordinator。在 TUI 選取該 Session 按 `Enter`，或執行 `ertangle budget` 調高上限後，被中斷的回合會自動接續。這些上限也可以在 TUI 的 `Space ,` → 第 3 分頁 →「用量上限」調整。
 >
-> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]` (含 `auto_compact_max_tokens`)、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`roles.<role>.allowed_models`、`roles.<role>.blocked_models`、`confirm`、`agent_spawn.auto_resume`、`notify_command`、`pre_merge_command`、`[tui].theme`、`[tui].theme_colors`、`[tui].hidden_projects`、`[web]`、`[listen]`、`[power]`、`[update]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
+> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]` (含 `auto_compact_max_tokens`)、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`roles.<role>.allowed_models`、`roles.<role>.blocked_models`、`confirm`、`agent_spawn.auto_resume`、`agent_spawn.resume_after_quota`、`notify_command`、`pre_merge_command`、`[tui].theme`、`[tui].theme_colors`、`[tui].hidden_projects`、`[web]`、`[listen]`、`[power]`、`[update]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
 
 ### 接續中斷的 session (`[agent_spawn] auto_resume`，僅限全域設定)
 
@@ -156,6 +156,22 @@ auto_resume = true   # 預設
 ```
 
 daemon 在重新開機或當掉之後啟動時，會自動接續原本正在執行回合的 session，並消耗配額。只有 agent 對話可以接續、該 agent 配額未用盡，且自上次自動接續後有進展的 session 才會接續。設為 `false` 時它們維持停止，可用 `ertangle resume <session>` 個別接續。`ertangle restart` 一律會接續。也可以在 TUI 的 `Space ,` → 第 4 分頁 →「自動接續中斷的 session」調整。
+
+### 額度重置後自動接續 (`[agent_spawn] resume_after_quota`，僅限全域設定)
+
+```toml
+[agent_spawn]
+resume_after_quota = true   # 預設
+```
+
+agent 額度用完時，session 會停止但保留任務與排隊訊息，session 備註顯示預計接續的時間。額度重置後 daemon 自動接續原對話並送出排隊訊息，不需要開著 TUI。也可以在 TUI 的 `Space ,` → 第 4 分頁 →「額度重置後自動接續」調整。
+
+- 不知道重置時間時，30 分鐘後再試，之後間隔加倍，最長 4 小時。
+- 同一種 agent 一次只接續一個，父 session 優先於子 session。
+- 接續後沒完成任何回合就又用完額度，連續三次後停止嘗試，請用 `ertangle resume <session>` 接續。
+- `kill` 等待中的 session 只取消接續，session 會保留。移除、手動接續、交接，或超過預算與 token 上限也會結束等待。
+- `[handoff] auto = true` 且有可用的 fallback 時改為交接，不等待。
+- 需要有可接續的對話，PTY session 不適用。
 
 ### TUI 主題 (`[tui]`，僅限全域設定)
 

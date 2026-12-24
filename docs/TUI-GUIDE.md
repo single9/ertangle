@@ -277,6 +277,7 @@ Press `:` to open the command line with `Tab` completion:
 - `:hosts` — Paired-host panel with two tabs (`Tab` switches): **Hosts** (address, live status, last error and session count) and **Web devices**. `c` connect, `d` disconnect, `r` retry now, `a` pair a new host, `v` disable/enable, `n` rename, `x` forget (then `y`), `R` refresh. Offline hosts retry with 5s → 15s → 60s backoff and stay folded in the sidebar until they connect, unless you fold/unfold them by hand
 - `:hosts pair <name> [host:port]` — Pair a host with a 6-digit code. Also: `:hosts status`, `:hosts rename <host> <new name>`, `:hosts enable|disable|forget <host>`
 - `:quota` — Display rate limit windows and reset countdowns for all agent accounts, and the cost and token totals of all sessions
+- The note of a session that ran out of quota shows when it resumes by itself, see `resume_after_quota` in [CONFIG](CONFIG.md)
 - `:task <title>` / `:tasks` — Create task / switch to Tasks board view
 - `:task-status <todo|doing|blocked|review|done>` — Update status of selected task
 - `:host <target|all>` — Filter sessions by host in multi-host mode

@@ -5,7 +5,8 @@ use std::sync::Arc;
 use tr::tr;
 
 use ertangle_core::{
-    is_third_party_model, now_millis, AgentKind, Event, LimitHit, LimitKind, Quota, SessionId,
+    is_third_party_model, now_millis, AgentKind, Event, LimitHit, LimitKind, Quota, Session,
+    SessionId,
 };
 
 use crate::config::Config;
@@ -312,7 +313,11 @@ impl Shared {
                 self.warn_if_quota_high(quota);
                 self.trigger_deferred_spawns();
             }
-            Event::SessionLimited { session, .. } => self.maybe_auto_handoff(session),
+            Event::SessionLimited {
+                session,
+                wait: false,
+                ..
+            } => self.maybe_auto_handoff(session),
             _ => {}
         }
     }
@@ -438,6 +443,32 @@ impl Shared {
         }
     }
 
+    /// The fallback `[handoff] auto` would move `src` to now.
+    pub(crate) fn auto_handoff_target(
+        &self,
+        src: &Session,
+    ) -> Option<(ertangle_core::AgentKind, Option<String>)> {
+        let cfg = self.handoff_cfg(std::path::Path::new(&src.cwd));
+        if cfg.auto != Some(true) || src.label.matches('→').count() >= MAX_HANDOFF_DEPTH {
+            return None;
+        }
+        let (quotas, auth_statuses) = {
+            let g = lock(&self.inner);
+            (g.state.quotas.clone(), g.state.auth_statuses.clone())
+        };
+        let fallback =
+            self.session_config(src)
+                .fallback_with_models(&cfg.fallback, &src.role, None);
+        pick_fallback(
+            &fallback,
+            &src.kind,
+            src.model.as_deref(),
+            &quotas,
+            &auth_statuses,
+            now_millis(),
+        )
+    }
+
     /// Automatically hands off when quota is exhausted and `[handoff] auto = true`.
     fn maybe_auto_handoff(self: &Arc<Self>, sid: &SessionId) {
         let Some(src) = lock(&self.inner).state.sessions.get(sid).cloned() else {
@@ -454,21 +485,7 @@ impl Shared {
             );
             return;
         }
-        let (quotas, auth_statuses) = {
-            let g = lock(&self.inner);
-            (g.state.quotas.clone(), g.state.auth_statuses.clone())
-        };
-        let fallback =
-            self.session_config(&src)
-                .fallback_with_models(&cfg.fallback, &src.role, None);
-        let Some((kind, model)) = pick_fallback(
-            &fallback,
-            &src.kind,
-            src.model.as_deref(),
-            &quotas,
-            &auth_statuses,
-            now_millis(),
-        ) else {
+        let Some((kind, model)) = self.auto_handoff_target(&src) else {
             self.emit(Event::SessionNote {
                 session: sid.clone(),
                 note: tr!("額度用完，但 [handoff] fallback 沒有可用的 agent；請手動 :handoff"),
@@ -763,6 +780,8 @@ mod tests {
         ertangle_core::Session {
             remote_parent: None,
             last_turn_ms: None,
+            quota_wait: None,
+            quota_resumes: 0,
             id: id.into(),
             kind,
             label: id.into(),

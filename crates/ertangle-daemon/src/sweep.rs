@@ -37,6 +37,9 @@ pub(crate) fn worker_check(s: &Session, tasks: &BTreeMap<TaskId, Task>) -> Worke
     if s.parent.is_none() || s.branch.is_none() {
         return WorkerCheck::Never;
     }
+    if s.quota_wait.is_some() {
+        return WorkerCheck::Wait;
+    }
     let mut has_tasks = false;
     for t in tasks
         .values()
@@ -232,6 +235,7 @@ impl Shared {
                     && s.branch.is_none()
                     // Scratch sessions follow `scratch_ttl_hours` instead.
                     && !s.scratch
+                    && s.quota_wait.is_none()
                     && now_ms.saturating_sub(s.ended_or_created_ms()) > KEEP_ENDED_MS
             })
             .map(|s| s.id.clone())

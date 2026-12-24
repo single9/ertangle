@@ -776,6 +776,8 @@ mod tests {
             tool_calls: 0,
             ended_ms: Some(created_ms + 1_000),
             last_turn_ms: None,
+            quota_wait: None,
+            quota_resumes: 0,
             channels: Default::default(),
         }
     }

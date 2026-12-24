@@ -420,6 +420,8 @@ mod tests {
                 Session {
                     remote_parent: None,
                     last_turn_ms: None,
+                    quota_wait: None,
+                    quota_resumes: 0,
                     id: id.into(),
                     kind: AgentKind::ClaudeCode,
                     label: label.into(),
@@ -576,6 +578,7 @@ mod tests {
         let limited = rec(Event::SessionLimited {
             session: "s1".into(),
             detail: "usage limit".into(),
+            wait: false,
         });
         let got = notices_for(&busy, &limited, &env.ctx());
         assert_eq!(got[0].text, "worker/a：額度用完");

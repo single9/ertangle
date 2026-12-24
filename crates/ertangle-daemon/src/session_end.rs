@@ -125,6 +125,12 @@ impl Shared {
                     .state
                     .sessions
                     .get(sid)
+                    // A waiting session goes on with its tasks after the quota resets.
+                    .is_some_and(|s| s.quota_wait.is_some())
+                || inner
+                    .state
+                    .sessions
+                    .get(sid)
                     .is_some_and(|s| s.handed_off_to.is_some())
             {
                 return false;

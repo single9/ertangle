@@ -2419,6 +2419,8 @@ mod tests {
             Session {
                 remote_parent: None,
                 last_turn_ms: None,
+                quota_wait: None,
+                quota_resumes: 0,
                 scratch: false,
                 id: "ses_42".into(),
                 kind: AgentKind::ClaudeCode,
@@ -2662,6 +2664,8 @@ mod task_list_tests {
         let make_sess = |id: &str, status: SessionStatus| ertangle_core::Session {
             remote_parent: None,
             last_turn_ms: None,
+            quota_wait: None,
+            quota_resumes: 0,
             scratch: false,
             id: id.into(),
             label: id.into(),
@@ -3247,6 +3251,8 @@ mod merge_strategy_tests {
         let make_session = |id: &str, cwd: &str| Session {
             remote_parent: None,
             last_turn_ms: None,
+            quota_wait: None,
+            quota_resumes: 0,
             scratch: false,
             id: id.into(),
             label: id.into(),
@@ -3530,6 +3536,8 @@ mod merge_strategy_tests {
             ertangle_core::Session {
                 remote_parent: None,
                 last_turn_ms: None,
+                quota_wait: None,
+                quota_resumes: 0,
                 scratch: false,
                 id: "ses_1".into(),
                 label: "coord".into(),
@@ -3876,6 +3884,8 @@ mod merge_strategy_tests {
             ertangle_core::Session {
                 remote_parent: None,
                 last_turn_ms: None,
+                quota_wait: None,
+                quota_resumes: 0,
                 scratch: false,
                 id: id.into(),
                 label: label.into(),
@@ -4043,6 +4053,8 @@ mod merge_strategy_tests {
         let mut s = ertangle_core::Session {
             remote_parent: None,
             last_turn_ms: None,
+            quota_wait: None,
+            quota_resumes: 0,
             scratch: false,
             id: "ses_1".into(),
             label: "coord".into(),
@@ -4184,6 +4196,8 @@ mod merge_strategy_tests {
             ertangle_core::Session {
                 remote_parent: None,
                 last_turn_ms: None,
+                quota_wait: None,
+                quota_resumes: 0,
                 scratch: false,
                 id: id.into(),
                 label: id.into(),

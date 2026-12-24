@@ -189,8 +189,8 @@ fn drive_prompt_line(
             AfterTurn::Free { dropped } => {
                 match end {
                     TurnEnd::Closed => return,
+                    // No `Idle` first: it would read as a finished turn.
                     TurnEnd::Limited(detail) => {
-                        out(LineStep::Idle);
                         out(LineStep::Limited(detail));
                     }
                     TurnEnd::Done | TurnEnd::Failed => out(LineStep::Idle),
@@ -4077,7 +4077,6 @@ mod prompt_line_tests {
             steps,
             [
                 taken("a"),
-                LineStep::Idle,
                 LineStep::Limited("429".into()),
                 LineStep::Dropped(2)
             ]

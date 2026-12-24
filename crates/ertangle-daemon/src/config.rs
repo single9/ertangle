@@ -76,6 +76,8 @@ pub struct AgentSpawnCfg {
     pub max_live_children: Option<usize>,
     /// Auto-resume sessions that were actively running when the daemon restarted (default `true`).
     pub auto_resume: Option<bool>,
+    /// Resume a session that ran out of quota once the quota resets (default `true`).
+    pub resume_after_quota: Option<bool>,
     /// Share `<repo>/.ertangle/target` as `CARGO_TARGET_DIR` across worktree agents (default `true`, Cargo projects only).
     pub shared_cargo_target: Option<bool>,
     /// Provision polyglot worktree dependencies (`node_modules`, `.venv`, and untracked `.env*` / `appsettings.Development.json`) via symlinks (default true).
@@ -120,6 +122,9 @@ impl AgentSpawnCfg {
     }
     pub fn auto_resume(&self) -> bool {
         self.auto_resume.unwrap_or(true)
+    }
+    pub fn resume_after_quota(&self) -> bool {
+        self.resume_after_quota.unwrap_or(true)
     }
     pub fn shared_cargo_target(&self) -> bool {
         self.shared_cargo_target.unwrap_or(true)
@@ -2907,6 +2912,7 @@ pub fn config_keys() -> Vec<String> {
             confirm,
             max_live_children,
             auto_resume,
+            resume_after_quota,
             shared_cargo_target,
             shared_worktree_deps,
             symlink_paths

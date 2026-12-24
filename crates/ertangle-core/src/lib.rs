@@ -599,6 +599,71 @@ pub struct Session {
     /// Timestamp (ms since epoch) of the most recent completed turn or cost update.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_turn_ms: Option<u64>,
+    /// Set while the session waits for its agent quota to reset, to be resumed by the daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_wait: Option<QuotaWait>,
+    /// Automatic resumes after a quota reset since the last finished turn.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub quota_resumes: u32,
+}
+
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
+}
+
+/// A session waiting for its quota to reset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuotaWait {
+    pub since_ms: u64,
+    /// Automatic resumes that hit the limit again before finishing a turn.
+    pub attempts: u32,
+}
+
+/// When a waiting session is expected to be resumed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResumeEta {
+    pub at_ms: u64,
+    /// `false` when no reset time is known and `at_ms` is a retry with backoff.
+    pub is_reset_known: bool,
+}
+
+/// Shortest wait after hitting a limit, so quota data has time to arrive.
+pub const QUOTA_RESUME_FLOOR_MS: u64 = 60_000;
+/// First retry delay when no reset time is known; doubles per attempt.
+const QUOTA_RETRY_MS: u64 = 30 * 60_000;
+const QUOTA_RETRY_MAX_MS: u64 = 4 * 60 * 60_000;
+
+impl Session {
+    /// When this session should be resumed, judged by the current `quota` of its agent.
+    /// `None` when it is not waiting. It is due once `at_ms <= now_ms`.
+    pub fn quota_resume_eta(&self, quota: Option<&Quota>, now_ms: u64) -> Option<ResumeEta> {
+        let wait = self.quota_wait?;
+        let floor = wait.since_ms.saturating_add(QUOTA_RESUME_FLOOR_MS);
+        let model = self.model.as_deref();
+        let known = quota.filter(|q| q.has_reset_times(model)).and_then(|q| {
+            if q.is_reached_for(model, now_ms) {
+                q.reopens_at_ms(model, now_ms)
+            } else {
+                Some(0)
+            }
+        });
+        Some(match known {
+            Some(at) => ResumeEta {
+                at_ms: at.max(floor),
+                is_reset_known: true,
+            },
+            None => {
+                let factor = 1u64.checked_shl(wait.attempts).unwrap_or(u64::MAX);
+                let delay = QUOTA_RETRY_MS
+                    .saturating_mul(factor)
+                    .min(QUOTA_RETRY_MAX_MS);
+                ResumeEta {
+                    at_ms: wait.since_ms.saturating_add(delay),
+                    is_reset_known: false,
+                }
+            }
+        })
+    }
 }
 
 impl Session {
@@ -1419,9 +1484,26 @@ pub enum Event {
         auth: AuthStatus,
     },
     /// Agent reports quota exhausted / rate limited (can hand off to other agents).
+    /// A session starts waiting for its quota (daemon restart, or a resume that failed).
+    QuotaWaitStarted {
+        session: SessionId,
+    },
+    /// A waiting session is being resumed, by the daemon (`auto`) or by hand. Its undelivered
+    /// prompts are sent again, so they leave the pending list.
+    QuotaWaitResumed {
+        session: SessionId,
+        auto: bool,
+    },
+    /// The wait ends without a resume.
+    QuotaWaitDropped {
+        session: SessionId,
+    },
     SessionLimited {
         session: SessionId,
         detail: String,
+        /// The daemon will resume it when the quota resets. `false` in older logs.
+        #[serde(default)]
+        wait: bool,
     },
     /// Session removed from list (startup failure or user cleared terminated session).
     SessionRemoved {
@@ -2047,6 +2129,21 @@ impl State {
         self.flush_pending_prompts(session, usize::MAX);
     }
 
+    fn is_waiting_for_quota(&self, session: &str) -> bool {
+        self.sessions
+            .get(session)
+            .is_some_and(|s| s.quota_wait.is_some())
+    }
+
+    fn start_quota_wait(&mut self, session: &str, now_ms: u64) {
+        if let Some(s) = self.sessions.get_mut(session) {
+            s.quota_wait = Some(QuotaWait {
+                since_ms: now_ms,
+                attempts: s.quota_resumes,
+            });
+        }
+    }
+
     fn push_transcript_line(&mut self, session: &str, line: String) {
         let buf = self.transcripts.entry(session.to_string()).or_default();
         buf.push_back(line);
@@ -2061,6 +2158,7 @@ impl State {
         if let Some(mut s) = self.sessions.remove(session) {
             if s.native_id.is_some() && !s.scratch {
                 s.status = SessionStatus::Exited;
+                s.quota_wait = None;
                 s.active_tools.clear();
                 s.bg_procs.clear();
                 let need_summary = s
@@ -2159,7 +2257,9 @@ impl State {
                 self.sessions.insert(session.id.clone(), session);
             }
             Event::SessionStatus { session, status } => {
-                if !matches!(status, SessionStatus::Busy | SessionStatus::WaitingApproval) {
+                if !matches!(status, SessionStatus::Busy | SessionStatus::WaitingApproval)
+                    && !self.is_waiting_for_quota(session)
+                {
                     self.flush_all_pending_prompts(session);
                 }
                 if !status.is_live() {
@@ -2168,6 +2268,10 @@ impl State {
                 if let Some(s) = self.sessions.get_mut(session) {
                     if s.status == SessionStatus::Busy && *status == SessionStatus::Idle {
                         s.last_turn_ms = Some(rec.ts);
+                        s.quota_resumes = 0;
+                    }
+                    if status.is_live() {
+                        s.quota_wait = None;
                     }
                     s.status = *status;
                     s.ended_ms = if status.is_live() {
@@ -2216,8 +2320,35 @@ impl State {
             Event::AuthUpdated { auth } => {
                 self.auth_statuses.insert(auth.agent.clone(), auth.clone());
             }
-            Event::SessionLimited { session, detail } => {
+            Event::QuotaWaitStarted { session } => self.start_quota_wait(session, rec.ts),
+            Event::QuotaWaitResumed { session, auto } => {
+                self.pending_prompts.remove(session);
+                if let Some(s) = self.sessions.get_mut(session) {
+                    s.quota_wait = None;
+                    s.quota_resumes = if *auto {
+                        s.quota_resumes.saturating_add(1)
+                    } else {
+                        0
+                    };
+                }
+            }
+            Event::QuotaWaitDropped { session } => {
                 self.flush_all_pending_prompts(session);
+                if let Some(s) = self.sessions.get_mut(session) {
+                    s.quota_wait = None;
+                    s.quota_resumes = 0;
+                }
+            }
+            Event::SessionLimited {
+                session,
+                detail,
+                wait,
+            } => {
+                if *wait {
+                    self.start_quota_wait(session, rec.ts);
+                } else {
+                    self.flush_all_pending_prompts(session);
+                }
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.status = SessionStatus::Failed;
                     s.active_tools.clear();
@@ -2284,6 +2415,8 @@ impl State {
                     s.tool_calls = 0;
                     s.over_budget = false;
                     s.limit_hit = None;
+                    s.quota_wait = None;
+                    s.quota_resumes = 0;
                 }
             }
             Event::SessionLabel { session, label } => {
@@ -2308,7 +2441,11 @@ impl State {
                 }
             }
             Event::SessionHandedOff { from, to } => {
+                if self.is_waiting_for_quota(from) {
+                    self.flush_all_pending_prompts(from);
+                }
                 if let Some(s) = self.sessions.get_mut(from) {
+                    s.quota_wait = None;
                     s.handed_off_to = Some(to.clone());
                 }
             }
@@ -2487,7 +2624,9 @@ impl State {
                 }
             }
             Event::SessionExited { session, .. } => {
-                self.flush_all_pending_prompts(session);
+                if !self.is_waiting_for_quota(session) {
+                    self.flush_all_pending_prompts(session);
+                }
                 self.remove_session_requests(session);
                 if let Some(s) = self.sessions.get_mut(session) {
                     if s.status.is_live() {
@@ -3437,6 +3576,31 @@ impl Quota {
         format!("{}{} {}", self.agent, reached, parts.join(" · "))
     }
 
+    /// Whether any window governing `model` carries a reset time.
+    fn has_reset_times(&self, model: Option<&str>) -> bool {
+        self.windows
+            .iter()
+            .any(|w| !self.is_inactive_window(w, model) && w.resets_at_ms.is_some())
+    }
+
+    /// When a reached quota opens again: the latest reset among the full windows, or, when only
+    /// `reached` says so, the earliest reset. `None` when that cannot be told.
+    fn reopens_at_ms(&self, model: Option<&str>, now_ms: u64) -> Option<u64> {
+        let full: Vec<Option<u64>> = self
+            .live_windows_for(model, now_ms)
+            .filter(|w| w.used_percent >= 100.0)
+            .map(|w| w.resets_at_ms)
+            .collect();
+        if full.is_empty() {
+            return self
+                .live_windows_for(model, now_ms)
+                .filter_map(|w| w.resets_at_ms)
+                .min();
+        }
+        full.into_iter()
+            .try_fold(0, |latest, reset| reset.map(|r| r.max(latest)))
+    }
+
     /// Whether this agent's quota is currently reached/exhausted at `now_ms`.
     ///
     /// If there are no windows (e.g. error-only rate limit without window timestamps),
@@ -4187,6 +4351,7 @@ pub(crate) mod tests {
             Event::SessionLimited {
                 session: "s1".into(),
                 detail: "limit".into(),
+                wait: false,
             },
         ] {
             let mut st = busy_session();
@@ -4261,6 +4426,8 @@ pub(crate) mod tests {
         Session {
             remote_parent: None,
             last_turn_ms: None,
+            quota_wait: None,
+            quota_resumes: 0,
             id: id.to_string(),
             kind: AgentKind::OpenCode,
             label: "worker".into(),
@@ -5104,6 +5271,7 @@ pub(crate) mod tests {
             Event::SessionLimited {
                 session: "s1".into(),
                 detail: "quota".into(),
+                wait: false,
             },
             Event::UserPrompt {
                 session: "s1".into(),

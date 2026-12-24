@@ -69,6 +69,8 @@ portable-pty = "0.9"
 unicode-width = "0.2.3"
 # `internal::set_translator` 是 doc(hidden) API，鎖定版本避免小版號變動。
 tr = { version = "=0.1.11", default-features = false }
+# Local wall-clock time in session notes.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 rspolib = "0.1.2"
 # 語法上色：只用純 Rust 的 fancy-regex，不引入 oniguruma (C)。
 syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }

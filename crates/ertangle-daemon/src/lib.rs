@@ -27,6 +27,7 @@ mod logwriter;
 pub mod noise;
 mod permission;
 mod project_lists;
+mod quota_resume;
 mod quota_watch;
 mod report_dedupe;
 mod review_suggest;
@@ -664,7 +665,7 @@ impl Shared {
         // Child processes are no longer managed after restart: converge still-live sessions so state matches the log.
         // Sessions actively running a turn at restart are auto-resumed (`[agent_spawn] auto_resume`), idle
         // resumable ones sleep, and others only get a note.
-        let orphans: Vec<(SessionId, bool, bool, bool)> = {
+        let orphans: Vec<(SessionId, bool, bool, bool, bool)> = {
             // Load config before locking: `default_cwd()` also locks `inner`.
             let cfg = config::Config::load(&config_dir(), &shared.default_cwd());
             let restarted = std::env::var_os(RESTARTED_ENV).is_some();
@@ -676,16 +677,22 @@ impl Shared {
                 .values()
                 .filter(|s| s.status.is_live())
                 .map(|s| {
-                    let auto = (restarted || cfg.agent_spawn.auto_resume())
-                        && auto_resume_eligible(s, &inner.state.quotas, now);
+                    let wanted = restarted || cfg.agent_spawn.auto_resume();
+                    let auto = wanted && auto_resume_eligible(s, &inner.state.quotas, now);
+                    // Skipped only because the quota is full: wait for the reset.
+                    let waits = wanted
+                        && !auto
+                        && cfg.agent_spawn.resume_after_quota()
+                        && !s.over_budget
+                        && auto_resume_eligible(s, &Default::default(), now);
                     let sleeps = s.sleeps_through_restart();
-                    (s.id.clone(), s.native_id.is_some(), sleeps, auto)
+                    (s.id.clone(), s.native_id.is_some(), sleeps, auto, waits)
                 })
                 .collect()
         };
         let mut orphan_ids = HashSet::new();
         let mut to_resume = Vec::new();
-        for (sid, resumable, sleeps, auto) in orphans {
+        for (sid, resumable, sleeps, auto, waits) in orphans {
             orphan_ids.insert(sid.clone());
             // An idle session lost nothing: it sleeps until a message or prompt resumes it.
             if sleeps {
@@ -695,11 +702,19 @@ impl Shared {
                 });
                 continue;
             }
+            if waits {
+                // Before `Failed`, which would otherwise file the pending prompts as delivered.
+                shared.emit(Event::QuotaWaitStarted {
+                    session: sid.clone(),
+                });
+            }
             shared.emit(Event::SessionStatus {
                 session: sid.clone(),
                 status: SessionStatus::Failed,
             });
-            if auto {
+            if waits {
+                shared.refresh_quota_note(&sid, now_millis());
+            } else if auto {
                 to_resume.push(sid);
             } else {
                 shared.block_tasks_for_ended_session(&sid, "failed");
@@ -1007,6 +1022,7 @@ impl Shared {
             AgentEvent::Limited(detail) => Event::SessionLimited {
                 session: sid.clone(),
                 detail,
+                wait: self.should_wait_for_quota(sid),
             },
             AgentEvent::Note(note) => Event::SessionNote {
                 session: sid.clone(),
@@ -1032,6 +1048,11 @@ impl Shared {
                 }
             }
         };
+        if self.is_from_stopped_agent(sid, &event) {
+            return;
+        }
+        let starts_wait = matches!(event, Event::SessionLimited { wait: true, .. });
+        let is_limited = matches!(event, Event::SessionLimited { wait: false, .. });
         let exited = matches!(event, Event::SessionExited { .. });
         let is_cost = matches!(event, Event::Cost { .. });
         let is_context = matches!(event, Event::SessionContext { .. });
@@ -1096,6 +1117,13 @@ impl Shared {
                 return;
             }
             self.emit_locked(&mut inner, event);
+        }
+        if starts_wait {
+            self.enter_quota_wait(sid);
+            return;
+        }
+        if is_limited {
+            self.note_resume_gave_up(sid);
         }
         if is_cost {
             self.check_budget(sid);

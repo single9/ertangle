@@ -354,6 +354,7 @@ impl Shared {
             std::thread::sleep(FIRST_DELAY);
             while let Some(shared) = weak.upgrade() {
                 shared.run_deferred_spawns();
+                shared.run_quota_resumes(now_millis());
                 drop(shared);
                 std::thread::sleep(INTERVAL);
             }

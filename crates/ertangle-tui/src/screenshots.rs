@@ -54,6 +54,8 @@ pub(crate) fn session(id: &str, label: &str, cwd: &str, kind: AgentKind, model: 
     Session {
         remote_parent: None,
         last_turn_ms: None,
+        quota_wait: None,
+        quota_resumes: 0,
         id: id.into(),
         kind,
         label: label.into(),

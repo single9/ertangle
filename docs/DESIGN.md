@@ -314,6 +314,14 @@ CLI 內部直接打 daemon 的 control socket，零額外成本。
 - 沒有 `native_id` 等於不能接續：PTY 不送；ACP 只有 agent 宣告 `loadSession` 時才送。
 - Claude 的成本是處理程序內累計，接續時以舊的 `Session.cost` 為基底相加 (在 `launch_session` 的 ingest 執行緒裡加，`Event::Cost` 仍是「目前累計值」)。
 - daemon 重啟時，執行回合中的 session 自動接續 (`[agent_spawn] auto_resume`)；閒置且可接續者轉為 `Sleeping` (沒有處理程序)，收到匯流排訊息、prompt 或 `wake` 時才接續 (`Shared::wake_dormant`，以 `resume_lock` 保證只啟動一次)，任務不封鎖；其餘轉為 `Failed` 並留 `SessionNote`。
+- 額度重置後接續 (`quota_resume.rs`，`[agent_spawn] resume_after_quota`)：
+  - `SessionLimited { wait: true }` 設定 `Session.quota_wait` (舊 log 沒有 `wait`，視為 `false`)。進入等待時停掉 agent 處理程序，之後舊處理程序的狀態、備註與 `Exited` 一律忽略。等待中不封鎖任務、不封存、不清除 `pending_prompts`。
+  - 重置時間不寫入事件，每次由目前的額度資料計算 (`Session::quota_resume_eta`)。`spawn_deferred_runner` 的 30 秒週期呼叫 `run_quota_resumes(now_ms)`，每種 agent 每次最多接續一個，依樹深度、等待起點排序。
+  - 接續前發出 `QuotaWaitResumed` (移除 `pending_prompts`)，啟動後把它們放回 daemon 佇列的最前面。agent 端佇列隨舊處理程序消失，所以必須重送，附件內容不保留。
+  - `Session.quota_resumes` 是迴圈防護：自動接續加一，回合完成 (`Busy` → `Idle`) 或手動接續歸零，到 3 就不再等待。
+  - 不接續而結束等待 (kill、rm、超過上限、設定關閉) 時發 `QuotaWaitDropped`，再照一般結束的 session 封鎖任務。
+  - daemon 重啟時，只因額度已滿而不能自動接續的 session 發 `QuotaWaitStarted`。daemon 佇列只在記憶體，重啟後不保留。
+  - 跨主機：由擁有 session 的主機等待與接續。
 
 ### 防呆 (避免 agent 無限互傳)
 - 每對 session 的訊息速率限制 + 迴圈偵測 (相同 body 連續出現 N 次即斷路)。

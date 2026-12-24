@@ -266,3 +266,7 @@ opencode (本機 gemma4)：`spawn nx --prompt "用 shell 執行 sleep 25…"`，
 | T207：規則檔損壞 | `policy.toml` 設定 `deny` 後改成錯誤的內容並重新啟動 daemon；再刪除備份並重新啟動 | 有備份時 `deny` 仍然生效；沒有備份時 `git status` 也會詢問，提示顯示檔案與錯誤位置 |
 
 未驗證：父 session 在另一台實體主機時的 `APPROVAL_WAITING` 與 `SESSION_STOPPED` (只有兩個 daemon 的整合測試)。
+
+## 額度重置後自動接續 (T233)
+
+尚未以真實的額度重置驗證 (not yet verified on a real quota reset)。目前只有注入額度資料與時間的單元測試，以及以 `fake_claude.sh` 接續的測試。待確認：各 agent 在重置時間後多久才接受請求、Codex 與 ACP agent 的接續、跨主機衍生的 session。

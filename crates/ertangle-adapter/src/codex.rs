@@ -1257,8 +1257,11 @@ pub fn start(spec: SessionSpec, tx: Sender<AgentEvent>) -> Result<Box<dyn AgentC
             let _ = tx.send(AgentEvent::Quota(q));
         }
     }
-    // Ignore if the receiver is already closed.
-    let _ = tx.send(AgentEvent::Status(SessionStatus::Idle));
+    // With an initial prompt an `Idle` here would read as a finished turn.
+    if spec.initial_prompt.is_none() {
+        // Ignore if the receiver is already closed.
+        let _ = tx.send(AgentEvent::Status(SessionStatus::Idle));
+    }
 
     let control = CodexControl { conn, child };
     if let Some(p) = &spec.initial_prompt {
