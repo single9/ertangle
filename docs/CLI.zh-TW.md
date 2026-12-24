@@ -70,6 +70,30 @@
 - 需要 `curl` 或 `wget`。安裝腳本方式另需 `sha256sum` 或 `shasum`。
 - 任何步驟失敗時，舊執行檔維持原狀，並以一行訊息說明原因。
 
+## 開機自動執行
+
+```bash
+ertangle autostart on       # 開機時啟動本機的 daemon
+ertangle autostart status   # 是否啟用、啟動時機與使用的設定檔
+ertangle autostart off      # 停用
+```
+
+TUI 的 `:settings` 也有同一個設定。它一律作用於本機 (即使設定了 `ERTANGLE_REMOTE`)，且不會啟動、停止或重啟任何 daemon。
+
+| 系統 | `on` 建立的內容 | daemon 啟動時機 |
+| --- | --- | --- |
+| Linux | systemd user unit `~/.config/systemd/user/ertangle.service`，並啟用 linger | 開機時，不需要登入 |
+| macOS | LaunchAgent `~/Library/LaunchAgents/com.github.single9.ertangle.plist` | 登入時 |
+
+- daemon 啟動後，中斷的 session 會自動接續並消耗配額。設定 `[agent_spawn] auto_resume = false` 可停用，見[設定](CONFIG.zh-TW.md)。
+- 無法啟用 linger 時 `on` 仍會成功，daemon 改在登入時啟動，並顯示需要手動執行的指令。
+- `off` 會保留 linger，因為其他服務可能需要它。執行中的 daemon 與 session 不受影響。
+- 設定檔會記錄你的 `PATH`。`PATH` 變更 (例如用 nvm 安裝其他 Node 版本) 或移動 ertangle 執行檔後，請重新執行 `ertangle autostart on`。
+- 只在 shell 中設定的 API 金鑰、proxy 與 `SSH_AUTH_SOCK`，daemon 無法取得。Linux 上請寫在 `~/.config/environment.d/`。
+- 手動執行 `ertangle daemon` 時帶的參數不會套用，請在 `config.toml` 設定 `[listen]` 與 `[web]`。
+- Linux 上停止 daemon 時，它啟動的所有處理程序也會一併結束，包括 `ertangle dev` 的開發伺服器。
+- 不支援沒有 systemd user manager 的 Linux 環境，例如多數容器。
+
 ## CLI 指令參考
 
 `ertangle` (簡短別名：`ert`) 提供與 TUI 功能一致的完整命令列介面：
@@ -86,6 +110,7 @@ ertangle spawn --kind <agent> [--label <label>] [--worktree] [--prompt <prompt>]
 ertangle spawn --scratch [--project @<host>] ...    # 在拋棄式目錄執行，不使用任何專案
 ertangle resume <session-or-label> ["prompt"]      # 接續已結束的 Session
 ertangle update                                    # 安裝最新版本 (見「更新」)
+ertangle autostart on|off|status                   # 開機時啟動 daemon (見「開機自動執行」)
 ertangle restart                                   # 重新啟動 Daemon，執行中的 Session 自動接續，閒置的休眠至收到訊息
 ertangle restart --yes                             # 同上但不詢問 (會中斷 Session 時，腳本需要加上)
 ertangle exec <session> <command...>               # 在 Session 工作區執行 Shell 指令 (別名：ertangle sh)

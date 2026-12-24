@@ -10,6 +10,7 @@
 //! * Provides the built-in stdio MCP server ([`mcp`]).
 
 mod automerge;
+pub mod autostart;
 mod bus;
 mod compact;
 pub(crate) mod contract;
@@ -123,25 +124,25 @@ pub(crate) struct QueuedPrompt {
     pub(crate) raw_text: String,
 }
 
-/// Applies Linux glibc malloc tuning to a daemon `Command` (when not already overridden
-/// by the caller's environment) to prevent multi-arena heap hoarding across short-lived
-/// client connection threads and return large JSON/snapshot buffers immediately via `munmap`.
-pub(crate) fn apply_daemon_malloc_env(cmd: &mut Command) {
-    #[cfg(all(target_os = "linux", not(target_env = "musl")))]
-    {
-        for (k, v) in [
+/// Linux glibc malloc tuning of the daemon: prevents multi-arena heap hoarding across short-lived
+/// client connection threads and returns large JSON/snapshot buffers immediately via `munmap`.
+pub(crate) const DAEMON_MALLOC_ENV: &[(&str, &str)] =
+    if cfg!(all(target_os = "linux", not(target_env = "musl"))) {
+        &[
             ("MALLOC_ARENA_MAX", "2"),
             ("MALLOC_MMAP_THRESHOLD_", "131072"),
             ("MALLOC_TRIM_THRESHOLD_", "131072"),
-        ] {
-            if std::env::var_os(k).is_none() {
-                cmd.env(k, v);
-            }
+        ]
+    } else {
+        &[]
+    };
+
+/// Applies [`DAEMON_MALLOC_ENV`] to a daemon `Command`, keeping the caller's own values.
+pub(crate) fn apply_daemon_malloc_env(cmd: &mut Command) {
+    for (k, v) in DAEMON_MALLOC_ENV {
+        if std::env::var_os(k).is_none() {
+            cmd.env(k, v);
         }
-    }
-    #[cfg(not(all(target_os = "linux", not(target_env = "musl"))))]
-    {
-        let _ = cmd;
     }
 }
 

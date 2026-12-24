@@ -94,6 +94,8 @@ ertangle restart              # applies it to the running daemon
 
 `ertangle update` never restarts the daemon, so running sessions are not interrupted. A build from source is left unchanged. See the [CLI reference](docs/CLI.md#updating) for details.
 
+To have the daemon start when the machine boots (at login on macOS), run `ertangle autostart on`, see [Start at boot](docs/CLI.md#start-at-boot).
+
 While a TUI is open, ertangle checks for a new version at most once a day and shows a notice in the status bar. Turn it off in `:settings` or with `[update] check = false`, see [configuration](docs/CONFIG.md#new-version-check-update-global-only).
 
 ### 2. Run in Any Git Repo

@@ -70,6 +70,30 @@ Caveats:
 - It needs `curl` or `wget`. The install script method also needs `sha256sum` or `shasum`.
 - If anything fails, the old binary stays in place and one line states the reason.
 
+## Start at boot
+
+```bash
+ertangle autostart on       # start the daemon of this machine at boot
+ertangle autostart status   # on or off, when it starts, and the file used
+ertangle autostart off      # turn it off
+```
+
+The same setting is in the TUI under `:settings`. It always concerns this machine, even with `ERTANGLE_REMOTE` set, and never starts, stops or restarts a daemon.
+
+| System | What `on` creates | When the daemon starts |
+| --- | --- | --- |
+| Linux | A systemd user unit, `~/.config/systemd/user/ertangle.service`, and enables linger | At boot, without logging in |
+| macOS | A LaunchAgent, `~/Library/LaunchAgents/com.github.single9.ertangle.plist` | At login |
+
+- Sessions that were interrupted resume after the daemon starts and use quota. Set `[agent_spawn] auto_resume = false` to prevent it, see [configuration](CONFIG.md).
+- If linger cannot be enabled, `on` still succeeds, the daemon starts at login, and the command to run by hand is printed.
+- `off` leaves linger enabled, because other services may use it. A running daemon and its sessions are not affected.
+- The file records your `PATH`. Run `ertangle autostart on` again after it changes, for example after installing another Node version with nvm, or after moving the ertangle binary.
+- API keys, proxy settings and `SSH_AUTH_SOCK` that are only set in your shell are not available to the daemon. On Linux put them in `~/.config/environment.d/`.
+- Flags you give `ertangle daemon` by hand are not used. Set `[listen]` and `[web]` in `config.toml`.
+- On Linux, stopping the daemon also ends everything it started, including dev servers from `ertangle dev`.
+- Linux without a systemd user manager, such as most containers, is not supported.
+
 ## CLI Reference
 
 `ertangle` (short alias: `ert`) provides a comprehensive CLI mirroring TUI capabilities:
@@ -86,6 +110,7 @@ ertangle spawn --kind <agent> [--label <label>] [--worktree] [--prompt <prompt>]
 ertangle spawn --scratch [--project @<host>] ...    # Run in a throwaway directory, without any project
 ertangle resume <session-or-label> ["prompt"]      # Resume an exited session
 ertangle update                                    # Install the latest version (see Updating)
+ertangle autostart on|off|status                   # Start the daemon at boot (see Start at boot)
 ertangle restart                                   # Restart daemon; in-flight sessions resume, idle ones sleep until messaged
 ertangle restart --yes                             # Same, without asking (needed in scripts when it would interrupt sessions)
 ertangle exec <session> <command...>               # Run shell command in session workspace (alias: ertangle sh)

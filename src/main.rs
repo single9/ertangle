@@ -14,8 +14,9 @@ use std::path::PathBuf;
 
 mod cmd;
 use cmd::{
-    bus::*, check::*, clean::*, completions::*, cost::*, daemon::*, dev::*, export::*, hosts::*,
-    outline::*, session::*, skill::*, stats::*, task::*, update::*, web::*, worktree::*,
+    autostart::cmd_autostart, bus::*, check::*, clean::*, completions::*, cost::*, daemon::*,
+    dev::*, export::*, hosts::*, outline::*, session::*, skill::*, stats::*, task::*, update::*,
+    web::*, worktree::*,
 };
 
 #[derive(Parser)]
@@ -614,6 +615,11 @@ enum Cmd {
     },
     /// 依安裝方式把 ertangle 更新到最新版本 (不會重啟 daemon)
     Update,
+    /// 開機時自動啟動本機的 daemon (不會啟動或停止目前的 daemon)
+    Autostart {
+        #[command(subcommand)]
+        cmd: AutostartCmd,
+    },
     /// 產生 shell 自動完成腳本並印到 stdout (bash / zsh / fish)
     Completions { shell: clap_complete::Shell },
     /// 印出所有說明文字 (供翻譯抽取用，不會啟動 daemon)
@@ -625,6 +631,16 @@ enum Cmd {
         #[arg(value_parser = ["sessions"])]
         what: String,
     },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum AutostartCmd {
+    /// 啟用自動執行 (再次執行會更新設定檔)
+    On,
+    /// 停用自動執行 (執行中的 daemon 不受影響)
+    Off,
+    /// 顯示是否啟用、啟動時機與設定檔路徑
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -1017,6 +1033,7 @@ fn main() -> Result<()> {
         Cmd::Shutdown => cmd_shutdown(),
         Cmd::Restart { yes } => cmd_restart(yes),
         Cmd::Update => cmd_update(),
+        Cmd::Autostart { cmd } => cmd_autostart(cmd),
         Cmd::Completions { shell } => cmd_completions(shell),
         Cmd::Complete { .. } => cmd_complete_sessions(),
         Cmd::HelpStrings => {

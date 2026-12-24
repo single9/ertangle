@@ -94,6 +94,8 @@ ertangle restart              # 讓執行中的 daemon 換成新版本
 
 `ertangle update` 不會重啟 daemon，執行中的 session 不受影響。從原始碼建置的版本不會被變更。詳見 [CLI 參考](docs/CLI.zh-TW.md#更新)。
 
+想讓 daemon 在開機時啟動 (macOS 為登入時)，執行 `ertangle autostart on`，見[開機自動執行](docs/CLI.zh-TW.md#開機自動執行)。
+
 TUI 開啟期間每天最多檢查一次新版本，並在狀態列提示。可在 `:settings` 或以 `[update] check = false` 關閉，詳見[設定](docs/CONFIG.zh-TW.md#新版本檢查-update僅限全域設定)。
 
 ### 2. 在任何 Git 專案啟動

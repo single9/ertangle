@@ -844,6 +844,13 @@ pub(crate) fn apply_listen_config(mut opts: RemoteOptions, cfg: &Config) -> Remo
 
 /// Runs the daemon in the foreground, optionally opening a TCP remote listener (M5, with security checks).
 pub fn run_remote(opts: RemoteOptions) -> Result<()> {
+    // Checked before the addresses are resolved: with a daemon already running there is nothing to
+    // start, and a failure would make the service manager retry.
+    let autostarted = crate::autostart::take_env();
+    if autostarted && std::os::unix::net::UnixStream::connect(socket_path()).is_ok() {
+        eprintln!("{}", tr!("已有 daemon 在執行，不再自動啟動"));
+        return Ok(());
+    }
     let default_cwd = std::env::current_dir()?;
     let cfg = Config::load(&config_dir(), &default_cwd);
     let opts = apply_listen_config(opts, &cfg);
@@ -900,6 +907,10 @@ pub fn run_remote(opts: RemoteOptions) -> Result<()> {
     }
     if sock.exists() {
         if is_running() {
+            // Another daemon came up since the check above.
+            if autostarted {
+                return Ok(());
+            }
             bail!(
                 "{}",
                 tr!(

@@ -131,7 +131,7 @@ ertangle spawn ...       # 建立 session (可指定 agent、worktree、prompt)
 
 daemon 的 socket 放 `$XDG_RUNTIME_DIR/ertangle/daemon.sock` (或 `~/.local/state/ertangle/`)，
 `ertangle tui` 找不到就自動 spawn 一個 daemon (類似 `opencode` 的行為)。
-自動啟動的 daemon 會以 `setsid` 脫離終端機 (`detach_if_requested`)，因此關閉終端機不會結束 daemon。
+自動執行的 daemon 會以 `setsid` 脫離終端機 (`detach_if_requested`)，因此關閉終端機不會結束 daemon。
 手動執行的 `ertangle daemon` 留在前景。
 
 ### 3.1 更新
@@ -583,6 +583,17 @@ TUI 斷線重連時帶 `since`，daemon 從 event log 補齊 → 畫面無縫重
   對「不受信任的 repo」走 `--bare` (不載入 hooks/plugins/CLAUDE.md)。
 - **秘密保護**：`redact_secrets` 套用在寫入事件 log 以及所有 MCP 工具回傳 (在 `tools/call` 統一出口進行敏感金鑰樣式過濾)。
 - **審計**：所有事件落地成 jsonl，可事後重建「誰在何時批准了什麼」。
+
+### 開機自動執行
+
+`ertangle autostart` 只管理磁碟上的設定檔 (systemd user unit 或 LaunchAgent)，不啟動也不停止 daemon，因此 `enable` / `disable` 不帶 `--now`，macOS 也不呼叫 `launchctl`。否則會啟動第二個 daemon，或結束正在執行的那一個。
+
+- **重試**：`[listen]` 或 `[web]` 設為 `tailscale` 時，剛開機 Tailscale 常常還沒就緒，啟動會失敗。unit 以 `Restart=on-failure`、`RestartSec=10`、`StartLimitBurst=30` 重試約 5 分鐘。
+- **第二個 daemon**：設定檔帶 `ERTANGLE_AUTOSTART=1`。已有 daemon 時 (例如先開了 TUI) 直接以 0 結束，不觸發重試。啟動時即移除此變數，agent 不會繼承。
+- **`OOMPolicy=continue`**：預設值下，agent 的任一子處理程序 (例如 rustc) 被 OOM killer 結束就會停掉 daemon 與所有 agent。
+- **`KillMode=mixed`**：停止時只先通知 daemon，避免 agent 比 daemon 先結束而被記為已結束，開機後無法自動接續。
+- **環境變數**：只寫入過濾後的 `PATH` (agent 常安裝在 nvm 目錄) 與少數路徑、語系、malloc 變數。其他變數可能含機密，一律不複製。
+- **工作目錄**：daemon 的 `default_cwd` 是家目錄。Web 版不會因此把整個家目錄視為可開啟檔案的範圍。
 
 ---
 

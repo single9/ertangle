@@ -12,6 +12,7 @@
 mod app;
 mod approval;
 mod attach;
+mod autostart;
 mod clipboard;
 mod clipboard_image;
 mod columns;
@@ -588,6 +589,13 @@ fn event_loop(
             app.status = line;
         }
         dirty |= changed;
+        if let Some(line) = app.autostart.poll() {
+            app.status = line;
+            if let Some(settings) = app.settings.as_mut() {
+                settings.autostart = autostart::enabled();
+            }
+            dirty = true;
+        }
 
         // Leave before reading more input, which the new process would not get.
         if app.reload_requested {

@@ -168,7 +168,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `[` / `]` | Jump to previous / next session |
 | `Ctrl-K` | **Jump-Anywhere**: Fuzzy search and jump to any session |
 | `Space s m` (or `:model`) | Open the **Model Picker** for the selected session (type any substring/subsequence to filter, `Enter` to switch) |
-| `Space ,` (or `:settings`) | Open **Settings panel** (press `s` to toggle Global / Project `.ertangle/config.toml` scope, `Del` to clear project override; configure default Agent, Worker order, Model, Effort, Auto-compact and per-role `auto_compact_max_tokens`, Usage limits, Delegation, Keep-Awake, Web support, `[review]` auto code review, etc.; model guardrails `allowed_models` / `blocked_models` are configured in global `config.toml` under `[roles.<role>]`) |
+| `Space ,` (or `:settings`) | Open **Settings panel** (press `s` to toggle Global / Project `.ertangle/config.toml` scope, `Del` to clear project override; configure default Agent, Worker order, Model, Effort, Auto-compact and per-role `auto_compact_max_tokens`, Usage limits, Delegation, Keep-Awake, **Start at boot** (this machine only, see [Start at boot](CLI.md#start-at-boot)), Web support, `[review]` auto code review, etc.; model guardrails `allowed_models` / `blocked_models` are configured in global `config.toml` under `[roles.<role>]`) |
 | `Space w` (or `:web qr`) | Display a **one-time Web pairing link & QR Code** popup (valid 5 minutes, single use; the popup shows the time left, `r` issues a fresh code, `c` copies; `:web copy` copies without the popup) |
 | `q` / `Q` | `q` exit TUI (daemon and agents keep running); `Q` stop daemon (same as `:shutdown`) |
 

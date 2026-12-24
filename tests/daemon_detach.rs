@@ -89,3 +89,18 @@ fn a_daemon_restarted_by_a_version_that_did_not_detach_leaves_its_terminal() {
     let (pid, session) = pid_and_session(&root);
     assert_eq!(session, pid);
 }
+
+#[test]
+fn an_autostarted_daemon_yields_to_a_running_one() {
+    let root = ertangle_test_support::temp_dir("ertangle-autostart-second").to_path_buf();
+    let child = ertangle(&root, &["daemon"]).spawn().unwrap();
+    let _daemon = Daemon(&root, Some(child));
+    pid_and_session(&root);
+    assert!(!ertangle(&root, &["daemon"]).status().unwrap().success());
+    // The address would fail to resolve, so the check has to come first.
+    let status = ertangle(&root, &["daemon", "--listen", "not-an-address"])
+        .env("ERTANGLE_AUTOSTART", "1")
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

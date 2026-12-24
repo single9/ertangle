@@ -651,6 +651,8 @@ pub(crate) struct App {
     pub(crate) remote_addr: Option<String>,
     /// `:update` and the version installed on this machine.
     pub(crate) upgrader: crate::upgrade::Upgrader,
+    /// The boot entry being turned on or off.
+    pub(crate) autostart: crate::autostart::Toggle,
 }
 
 impl App {
@@ -886,6 +888,7 @@ impl App {
             reopen_needed: false,
             remote_addr: ertangle_daemon::remote_daemon_addr(),
             upgrader: Default::default(),
+            autostart: Default::default(),
         }
     }
 

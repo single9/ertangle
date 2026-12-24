@@ -685,6 +685,13 @@ impl FileAccess {
     }
 }
 
+/// Whether `dir` is the home directory or above it. A daemon started at boot runs there, and that
+/// must not make every file under home readable.
+fn holds_home(dir: &Path, home: Option<&Path>) -> bool {
+    home.and_then(|home| home.canonicalize().ok())
+        .is_some_and(|home| home.starts_with(dir))
+}
+
 /// Keeps a served file opened on its own from running scripts as the ertangle origin. SVG is
 /// the case that matters: HTML is served as `text/plain`, so for it and the rest this is
 /// defence in depth.
@@ -905,7 +912,9 @@ pub(crate) fn serve_file<W: Write>(
     let mut search_dirs = Vec::new();
     if let Ok(inner) = shared.inner.lock() {
         if let Ok(c) = inner.default_cwd.canonicalize() {
-            allowed_roots.push(c);
+            if !holds_home(&c, dirs.home.as_deref()) {
+                allowed_roots.push(c);
+            }
         }
         for s in inner.state.sessions.values() {
             if !s.cwd.is_empty() {

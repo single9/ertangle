@@ -1,5 +1,6 @@
 //! Subcommand implementations (CLI definitions remain in main.rs).
 
+pub(crate) mod autostart;
 pub(crate) mod bus;
 pub(crate) mod check;
 mod check_lock;

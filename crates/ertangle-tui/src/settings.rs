@@ -64,6 +64,7 @@ pub(crate) enum Item {
     ListenAllowPublic,
     XHostPairedHosts,
     KeepAwake,
+    Autostart,
     UpdateCheck,
     SandboxMode,
     SandboxNetwork,
@@ -76,7 +77,7 @@ pub(crate) enum Item {
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 58] = [
+pub(crate) const ITEMS: [Item; 59] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -125,6 +126,7 @@ pub(crate) const ITEMS: [Item; 58] = [
     Item::ListenAllowPublic,
     Item::XHostPairedHosts,
     Item::KeepAwake,
+    Item::Autostart,
     Item::UpdateCheck,
     Item::SandboxMode,
     Item::SandboxNetwork,
@@ -185,6 +187,8 @@ pub(crate) struct Settings {
     global_path: std::path::PathBuf,
     /// `[cross_host]` state from the daemon; `None` until the first `XHostStatus` frame (T161).
     pub xhost: Option<XHostStatus>,
+    /// Whether the daemon starts at boot, read from disk (not a config key).
+    pub autostart: bool,
     /// Approval rules from the global `policy.toml`, or why they cannot be read.
     policy: Result<PolicyEngine, String>,
     /// The project's own rules.
@@ -227,6 +231,7 @@ pub(crate) fn open(app: &mut App) {
         preview_theme: None,
         global_path: app.global_config_path.clone(),
         xhost: app.xhost.status.clone(),
+        autostart: crate::autostart::enabled(),
     };
     let target_agent = s.agent.clone();
     s.fetch_models_for(&target_agent);
@@ -353,6 +358,7 @@ impl Item {
             | Item::ListenAddr
             | Item::ListenAllowPublic
             | Item::KeepAwake
+            | Item::Autostart
             | Item::UpdateCheck
             | Item::SandboxMode
             | Item::SandboxNetwork
@@ -457,6 +463,7 @@ impl Item {
             Item::ListenAllowPublic => tr!("允許公開位址"),
             Item::XHostPairedHosts => tr!("已配對主機與裝置"),
             Item::KeepAwake => tr!("防止系統休眠"),
+            Item::Autostart => tr!("開機自動執行"),
             Item::UpdateCheck => tr!("檢查新版本"),
             Item::SandboxMode => tr!("沙箱模式"),
             Item::SandboxNetwork => tr!("允許網路存取"),
@@ -585,6 +592,7 @@ impl Item {
             Item::ListenAllowPublic => on_off(c.listen.allow_public()),
             Item::XHostPairedHosts => self.xhost_current(s),
             Item::KeepAwake => on_off(c.power.keep_awake()),
+            Item::Autostart => on_off(s.autostart),
             Item::UpdateCheck => on_off(c.update.check()),
             Item::SandboxMode => c.sandbox.mode().id().to_string(),
             Item::SandboxNetwork => on_off(c.sandbox.allow_network()),
@@ -673,6 +681,7 @@ impl Item {
             | Item::AutoCompactMidTurn
             | Item::SharedCargoTarget
             | Item::KeepAwake
+            | Item::Autostart
             | Item::UpdateCheck
             | Item::ListenAllowPublic
             | Item::SandboxNetwork => {
@@ -939,6 +948,7 @@ impl Item {
             Item::ListenAllowPublic => tr!("允許綁定非 loopback、非 Tailscale 的位址。連線以 Noise 加密，但連接埠會暴露在該網路上，建議只用於私有網路。"),
             Item::UpdateCheck => tr!("TUI 開啟時每天最多查詢一次是否有新版本，只送出固定的用戶端名稱。原始碼建置的版本不查詢。"),
             Item::KeepAwake => tr!("有執行中 session 時防止系統進入休眠，確保長任務不中斷。"),
+            Item::Autostart => tr!("開機時啟動本機 daemon (Linux 會啟用 linger，macOS 在登入時啟動)。啟動後中斷的 session 會自動接續並消耗配額，可用 [agent_spawn] auto_resume = false 停用。"),
             Item::SandboxMode => tr!(
                 "統一以 OS 沙箱 (Linux bwrap / macOS sandbox-exec) 包裝所有 agent，遮蔽 ~/.ssh 等敏感目錄。workspace_write 只能寫入 worktree，read_only 完全唯讀。本機狀態：{status}。",
                 status = sandbox_host_status()
@@ -971,6 +981,7 @@ impl Item {
                 | Item::AutoCompactMidTurn
                 | Item::SharedCargoTarget
                 | Item::KeepAwake
+                | Item::Autostart
                 | Item::UpdateCheck
                 | Item::ListenAllowPublic
                 | Item::SandboxNetwork
@@ -994,6 +1005,7 @@ impl Item {
                 | Item::ListenAddr
                 | Item::ListenAllowPublic
                 | Item::KeepAwake
+                | Item::Autostart
                 | Item::UpdateCheck
                 | Item::XHostPairedHosts
                 | Item::SandboxMode
@@ -1074,6 +1086,7 @@ impl Item {
             | Item::ListenAddr
             | Item::ListenAllowPublic
             | Item::KeepAwake
+            | Item::Autostart
             | Item::UpdateCheck
             | Item::SandboxMode
             | Item::SandboxNetwork
@@ -1143,6 +1156,7 @@ impl Item {
             | Item::WebPort
             | Item::ListenAddr
             | Item::KeepAwake
+            | Item::Autostart
             | Item::RiskForcePush
             | Item::RiskSshKey
             | Item::RiskDelete
@@ -1639,6 +1653,15 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         app.status = tr!("請先設定 Reviewer agent，再指定 Reviewer model");
         return;
     }
+    if item == Item::Autostart {
+        // The file is on this machine, which is not where the daemon in use runs.
+        app.status = if app.active_host != "local" || app.remote_addr.is_some() {
+            tr!("開機自動執行只能在本機設定，請在該主機執行 `ertangle autostart on`")
+        } else {
+            app.autostart.start(value == "on")
+        };
+        return;
+    }
     let path = s.target_path();
     if let Some(slot) = item.worker_slot() {
         let mut order = s.cfg.defaults.worker_order.clone();
@@ -1848,7 +1871,11 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::MergeStrategy => (&["git"], "merge_strategy"),
         Item::ListenAllowPublic => (&["listen"], "allow_public"),
         Item::UpdateCheck => (&["update"], "check"),
-        Item::WebCompanion | Item::WebPort | Item::ListenAddr | Item::KeepAwake => return,
+        Item::WebCompanion
+        | Item::WebPort
+        | Item::ListenAddr
+        | Item::KeepAwake
+        | Item::Autostart => return,
         Item::XHostPairedHosts
         | Item::RiskForcePush
         | Item::RiskSshKey
@@ -2324,6 +2351,7 @@ mod tests {
             preview_theme: None,
             global_path: config_path(),
             xhost: None,
+            autostart: false,
             policy: Ok(PolicyEngine::default()),
             local_policy: Ok(PolicyEngine::empty()),
         }
@@ -2415,6 +2443,27 @@ mod tests {
 
         s.cfg = Config::parse("[power]\nkeep_awake = true\n").unwrap_or_default();
         assert_eq!(Item::KeepAwake.current(&s), "on");
+    }
+
+    #[test]
+    fn autostart_setting_is_refused_away_from_this_machine() {
+        assert!(Item::Autostart.is_toggle());
+        assert!(!Item::Autostart.is_project_overridable());
+        let mut s = settings_with(None);
+        s.cursor = ITEMS
+            .iter()
+            .position(|i| *i == Item::Autostart)
+            .unwrap_or_default();
+        let mut app = App::new();
+        app.settings = Some(s);
+        app.remote_addr = Some("box:7000".into());
+        apply_value(&mut app, None, "on".into());
+        assert!(
+            app.status.contains("ertangle autostart on"),
+            "{}",
+            app.status
+        );
+        assert_eq!(app.autostart.poll(), None);
     }
 
     #[test]

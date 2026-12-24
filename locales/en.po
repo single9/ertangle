@@ -10,6 +10,54 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+#: src/cmd/autostart.rs
+msgid "已停用自動執行，執行中的 daemon 與 session 不受影響"
+msgstr "Start at boot disabled; the running daemon and sessions are not affected"
+
+#: src/cmd/autostart.rs
+msgid "自動執行原本就未啟用"
+msgstr "Start at boot was not enabled"
+
+#: src/cmd/autostart.rs
+msgid "linger 仍維持啟用 (其他使用者服務可能需要)，不需要時可執行 `loginctl disable-linger`"
+msgstr "Linger stays enabled (other user services may need it); run `loginctl disable-linger` if you do not need it"
+
+#: src/cmd/autostart.rs
+msgid "已啟用：開機時啟動 daemon (已啟用 linger，不需要先登入)"
+msgstr "Enabled: the daemon starts at boot (linger is enabled, no login needed)"
+
+#: src/cmd/autostart.rs
+msgid "已啟用：登入時啟動 daemon"
+msgstr "Enabled: the daemon starts at login"
+
+#: src/cmd/autostart.rs
+msgid "設定檔：{path}"
+msgstr "File: {path}"
+
+#: src/cmd/autostart.rs
+msgid "警告：無法啟用 linger ({reason})。要在開機時啟動，請手動執行：{command}"
+msgstr "Warning: could not enable linger ({reason}). To start at boot, run by hand: {command}"
+
+#: src/cmd/autostart.rs
+msgid "啟動後，中斷的 session 會自動接續並消耗配額。在 config.toml 設定 `[agent_spawn] auto_resume = false` 可停用"
+msgstr "Interrupted sessions resume after the daemon starts and use quota. Set `[agent_spawn] auto_resume = false` in config.toml to prevent it"
+
+#: src/cmd/autostart.rs
+msgid "自動執行：關"
+msgstr "Start at boot: off"
+
+#: src/cmd/autostart.rs
+msgid "自動執行：開 (開機時)"
+msgstr "Start at boot: on (at boot)"
+
+#: src/cmd/autostart.rs
+msgid "自動執行：開 (登入時)"
+msgstr "Start at boot: on (at login)"
+
+#: src/cmd/autostart.rs
+msgid "警告：設定檔記錄的執行檔 {path} 已不存在，請重新執行 `ertangle autostart on`"
+msgstr "Warning: the executable {path} recorded in the file no longer exists; run `ertangle autostart on` again"
+
 #: src/cmd/bus.rs
 msgid "請指定 --to、--channel 或 --broadcast"
 msgstr "Specify --to, --channel or --broadcast"
@@ -74,7 +122,7 @@ msgstr "timed out waiting for another ertangle check on {dir} (pid {pid})"
 msgid "正在等待 {dir} 上的另一個 ertangle check (pid {pid})…"
 msgstr "waiting for another ertangle check on {dir} (pid {pid})…"
 
-#: src/cmd/check_lock.rs
+#: src/cmd/check_lock.rs crates/ertangle-daemon/src/autostart.rs
 msgid "無法寫入 {path}"
 msgstr "cannot write {path}"
 
@@ -401,6 +449,10 @@ msgid "停用已配對主機：中斷連線並拒絕它，保留紀錄"
 msgstr "Disable a paired host: drop its connections and reject it, keeping the record"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "停用自動執行 (執行中的 daemon 不受影響)"
+msgstr "Disable start at boot (a running daemon is not affected)"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "傳輸通道：auto (預設)/ structured / pty"
 msgstr "Transport: auto (default) / structured / pty"
 
@@ -543,6 +595,10 @@ msgstr "Start Web version HTTP/WebSocket interface (e.g. tailscale, 127.0.0.1:74
 #: src/cmd/helptext/help_strings.rs
 msgid "啟動後立刻送出的 prompt"
 msgstr "Prompt to send right after startup"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "啟用自動執行 (再次執行會更新設定檔)"
+msgstr "Enable start at boot (running it again refreshes the file)"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "喚醒已休眠的 session"
@@ -1054,6 +1110,10 @@ msgid "錯誤輸出行數上限 (預設 60)"
 msgstr "Maximum number of error output lines (default: 60)"
 
 #: src/cmd/helptext/help_strings.rs
+msgid "開機時自動啟動本機的 daemon (不會啟動或停止目前的 daemon)"
+msgstr "Start this machine's daemon at boot (does not start or stop the current daemon)"
+
+#: src/cmd/helptext/help_strings.rs
 msgid "關閉常駐的 daemon 與所有受管 agent 子處理程序"
 msgstr "Shut down the resident daemon and all managed agent child processes"
 
@@ -1080,6 +1140,10 @@ msgstr "Channel name (e.g. backend; broadcast to everyone with the same role or 
 #: src/cmd/helptext/help_strings.rs
 msgid "顯示各 agent 帳號的額度 (5 小時／7 天視窗與重置時間)"
 msgstr "Show each agent account's quota (5-hour / 7-day windows and reset times)"
+
+#: src/cmd/helptext/help_strings.rs
+msgid "顯示是否啟用、啟動時機與設定檔路徑"
+msgstr "Show whether it is enabled, when it starts and the file path"
 
 #: src/cmd/helptext/help_strings.rs
 msgid "顯示本機公鑰與已連線的 Web 裝置"
@@ -1872,6 +1936,42 @@ msgstr "Image {name} is too large ({size} KB, limit {max} KB)"
 msgid "讀取 {name} 失敗：{e}"
 msgstr "Failed to read {name}: {e}"
 
+#: crates/ertangle-daemon/src/autostart.rs
+msgid "找不到家目錄 (HOME 未設定)"
+msgstr "Home directory not found (HOME is not set)"
+
+#: crates/ertangle-daemon/src/autostart.rs
+msgid "找不到目前的使用者名稱"
+msgstr "Current user name not found"
+
+#: crates/ertangle-daemon/src/autostart.rs crates/ertangle-daemon/src/client.rs
+msgid "取得自身執行檔路徑失敗"
+msgstr "Failed to get the path of the current executable"
+
+#: crates/ertangle-daemon/src/autostart.rs
+msgid "{path} 不是 ertangle 建立的檔案，未做任何變更。請先自行移除或改名"
+msgstr "{path} was not created by ertangle; nothing was changed. Remove or rename it first"
+
+#: crates/ertangle-daemon/src/autostart.rs
+msgid "無法移除 {path}"
+msgstr "Failed to remove {path}"
+
+#: crates/ertangle-daemon/src/autostart.rs
+msgid "無法執行 `{command}`"
+msgstr "Failed to run `{command}`"
+
+#: crates/ertangle-daemon/src/autostart.rs
+msgid "`{command}` 失敗：{reason}"
+msgstr "`{command}` failed: {reason}"
+
+#: crates/ertangle-daemon/src/autostart.rs
+msgid "無法以這個執行檔路徑設定自動執行：{path}"
+msgstr "Cannot set up start at boot with this executable path: {path}"
+
+#: crates/ertangle-daemon/src/autostart.rs
+msgid "systemd 不接受含引號或反斜線的執行檔路徑：{path}"
+msgstr "systemd does not accept an executable path with quotes or backslashes: {path}"
+
 #: crates/ertangle-daemon/src/bus.rs
 msgid "速率限制：{from} → {to_key} 在 1 分鐘內已傳送超過 {cap} 則訊息"
 msgstr "Rate limit: {from} → {to_key} sent more than {cap} messages within 1 minute"
@@ -1983,10 +2083,6 @@ msgstr "The daemon closed the connection"
 #: crates/ertangle-daemon/src/client.rs
 msgid "無法連線至 ERTANGLE_REMOTE 指定的遠端 daemon (請確認對方 daemon 以 --listen 或 [listen] 開啟遠端監聽，且位址與 token 正確)"
 msgstr "Cannot connect to the remote daemon given by ERTANGLE_REMOTE (check that it was started with --listen or [listen], and that the address and token are correct)"
-
-#: crates/ertangle-daemon/src/client.rs
-msgid "取得自身執行檔路徑失敗"
-msgstr "Failed to get the path of the current executable"
 
 #: crates/ertangle-daemon/src/client.rs
 msgid "無法啟動 daemon"
@@ -3063,6 +3159,10 @@ msgid "建立 {dir} 失敗"
 msgstr "Failed to create {dir}"
 
 #: crates/ertangle-daemon/src/server.rs
+msgid "已有 daemon 在執行，不再自動啟動"
+msgstr "A daemon is already running; not starting another"
+
+#: crates/ertangle-daemon/src/server.rs
 msgid "已有 daemon 在執行 ({sock})；請直接連線，或先 `ertangle shutdown`"
 msgstr "A daemon is already running ({sock}); connect to it directly, or run `ertangle shutdown` first"
 
@@ -4085,6 +4185,34 @@ msgstr " ⏸ {label} waits for approval: {what} "
 #: crates/ertangle-tui/src/approval.rs
 msgid "(另有 {n} 項待處理) "
 msgstr "({n} more waiting) "
+
+#: crates/ertangle-tui/src/autostart.rs
+msgid "正在設定開機自動執行…"
+msgstr "Updating start at boot…"
+
+#: crates/ertangle-tui/src/autostart.rs
+msgid "設定開機自動執行失敗：{e}"
+msgstr "Failed to set up start at boot: {e}"
+
+#: crates/ertangle-tui/src/autostart.rs
+msgid "已停用開機自動執行，執行中的 daemon 不受影響，linger 仍維持啟用"
+msgstr "Start at boot disabled; the running daemon is not affected, linger stays enabled"
+
+#: crates/ertangle-tui/src/autostart.rs
+msgid "已停用開機自動執行，執行中的 daemon 不受影響"
+msgstr "Start at boot disabled; the running daemon is not affected"
+
+#: crates/ertangle-tui/src/autostart.rs
+msgid "已啟用，但只會在登入時啟動。要在開機時啟動請執行：{command}"
+msgstr "Enabled, but it only starts at login. To start at boot run: {command}"
+
+#: crates/ertangle-tui/src/autostart.rs
+msgid "已啟用開機自動執行 (含 linger)，中斷的 session 會自動接續並消耗配額"
+msgstr "Start at boot enabled (with linger); interrupted sessions resume and use quota"
+
+#: crates/ertangle-tui/src/autostart.rs
+msgid "已啟用登入時自動執行，中斷的 session 會自動接續並消耗配額"
+msgstr "Start at login enabled; interrupted sessions resume and use quota"
 
 #: crates/ertangle-tui/src/clipboard.rs
 msgid "沒有可複製的內容"
@@ -7332,6 +7460,10 @@ msgid "防止系統休眠"
 msgstr "Keep system awake"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "開機自動執行"
+msgstr "Start at boot"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "檢查新版本"
 msgstr "Check for new versions"
 
@@ -7640,6 +7772,10 @@ msgid "有執行中 session 時防止系統進入休眠，確保長任務不中�
 msgstr "Prevent system sleep while sessions are active."
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "開機時啟動本機 daemon (Linux 會啟用 linger，macOS 在登入時啟動)。啟動後中斷的 session 會自動接續並消耗配額，可用 [agent_spawn] auto_resume = false 停用。"
+msgstr "Start this machine's daemon at boot (Linux enables linger, macOS starts at login). Interrupted sessions then resume and use quota; disable with [agent_spawn] auto_resume = false."
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "統一以 OS 沙箱 (Linux bwrap / macOS sandbox-exec) 包裝所有 agent，遮蔽 ~/.ssh 等敏感目錄。workspace_write 只能寫入 worktree，read_only 完全唯讀。本機狀態：{status}。"
 msgstr "Wrap all agents in an OS sandbox (Linux bwrap / macOS sandbox-exec), masking sensitive dirs like ~/.ssh. Global config only. workspace_write can only write to the worktree, read_only writes nothing. On this machine: {status}."
 
@@ -7766,6 +7902,10 @@ msgstr "Saved to {path} (applies to new sessions)"
 #: crates/ertangle-tui/src/settings.rs
 msgid "請先設定 Reviewer agent，再指定 Reviewer model"
 msgstr "Set Reviewer agent before choosing Reviewer model"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "開機自動執行只能在本機設定，請在該主機執行 `ertangle autostart on`"
+msgstr "Start at boot can only be set on this machine; run `ertangle autostart on` on that host"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已關閉 Web 版並儲存至 {path}"
