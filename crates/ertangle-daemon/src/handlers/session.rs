@@ -62,6 +62,8 @@ impl Drop for HandoffGuard {
 /// Transfers open (`!Done`) tasks from `from` to `to` on same-role handoff and clears `handing_off`.
 /// On cross-role handoff, any remaining `Doing` tasks on `from` are flipped to `Blocked`.
 fn transfer_open_tasks_on_handoff(shared: &Arc<Shared>, from: &str, to: &str) {
+    // Tasks blocked for a long quota wait carry over as the work in progress they are.
+    shared.unblock_quota_tasks(from);
     let is_same_role = {
         let mut inner = lock(&shared.inner);
         let new_role = inner.state.sessions.get(to).map(|s| &s.role);

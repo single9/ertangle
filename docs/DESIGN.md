@@ -317,6 +317,7 @@ CLI 內部直接打 daemon 的 control socket，零額外成本。
 - 額度重置後接續 (`quota_resume.rs`，`[agent_spawn] resume_after_quota`)：
   - `SessionLimited { wait: true }` 設定 `Session.quota_wait` (舊 log 沒有 `wait`，視為 `false`)。進入等待時停掉 agent 處理程序，之後舊處理程序的狀態、備註與 `Exited` 一律忽略。等待中不封鎖任務、不封存、不清除 `pending_prompts`。
   - 重置時間不寫入事件，每次由目前的額度資料計算 (`Session::quota_resume_eta`)。`spawn_deferred_runner` 的 30 秒週期呼叫 `run_quota_resumes(now_ms)`，每種 agent 每次最多接續一個，依樹深度、等待起點排序。
+  - 預計時間超過 6 小時 (`LONG_WAIT_MS`) 時發一次 `QuotaWaitLong`：記在 `QuotaWait`，並列出暫時改為 `blocked` 的任務。接續、交接或放棄等待前先把仍是 `blocked` 且未改派的任務改回 `doing`。TUI 以該事件發通知。
   - 接續前發出 `QuotaWaitResumed` (移除 `pending_prompts`)，啟動後把它們放回 daemon 佇列的最前面。agent 端佇列隨舊處理程序消失，所以必須重送，附件內容不保留。
   - `Session.quota_resumes` 是迴圈防護：自動接續加一，回合完成 (`Busy` → `Idle`) 或手動接續歸零，到 3 就不再等待。
   - 不接續而結束等待 (kill、rm、超過上限、設定關閉) 時發 `QuotaWaitDropped`，再照一般結束的 session 封鎖任務。

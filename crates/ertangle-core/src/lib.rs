@@ -612,11 +612,17 @@ fn is_zero_u32(n: &u32) -> bool {
 }
 
 /// A session waiting for its quota to reset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuotaWait {
     pub since_ms: u64,
     /// Automatic resumes that hit the limit again before finishing a turn.
     pub attempts: u32,
+    /// Set once the wait has been reported as a long one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long_until_ms: Option<u64>,
+    /// The `doing` tasks blocked for a long wait, to go back to `doing` afterwards.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked_tasks: Vec<TaskId>,
 }
 
 /// When a waiting session is expected to be resumed.
@@ -637,7 +643,7 @@ impl Session {
     /// When this session should be resumed, judged by the current `quota` of its agent.
     /// `None` when it is not waiting. It is due once `at_ms <= now_ms`.
     pub fn quota_resume_eta(&self, quota: Option<&Quota>, now_ms: u64) -> Option<ResumeEta> {
-        let wait = self.quota_wait?;
+        let wait = self.quota_wait.as_ref()?;
         let floor = wait.since_ms.saturating_add(QUOTA_RESUME_FLOOR_MS);
         let model = self.model.as_deref();
         let known = quota.filter(|q| q.has_reset_times(model)).and_then(|q| {
@@ -1488,6 +1494,14 @@ pub enum Event {
     QuotaWaitStarted {
         session: SessionId,
     },
+    /// The wait turned out to be a long one: notify once.
+    QuotaWaitLong {
+        session: SessionId,
+        until_ms: u64,
+        /// `until_ms` in the daemon's local time, for people and agents.
+        until: String,
+        tasks: Vec<TaskId>,
+    },
     /// A waiting session is being resumed, by the daemon (`auto`) or by hand. Its undelivered
     /// prompts are sent again, so they leave the pending list.
     QuotaWaitResumed {
@@ -2140,6 +2154,8 @@ impl State {
             s.quota_wait = Some(QuotaWait {
                 since_ms: now_ms,
                 attempts: s.quota_resumes,
+                long_until_ms: None,
+                blocked_tasks: Vec::new(),
             });
         }
     }
@@ -2321,6 +2337,21 @@ impl State {
                 self.auth_statuses.insert(auth.agent.clone(), auth.clone());
             }
             Event::QuotaWaitStarted { session } => self.start_quota_wait(session, rec.ts),
+            Event::QuotaWaitLong {
+                session,
+                until_ms,
+                tasks,
+                ..
+            } => {
+                if let Some(wait) = self
+                    .sessions
+                    .get_mut(session)
+                    .and_then(|s| s.quota_wait.as_mut())
+                {
+                    wait.long_until_ms = Some(*until_ms);
+                    wait.blocked_tasks = tasks.clone();
+                }
+            }
             Event::QuotaWaitResumed { session, auto } => {
                 self.pending_prompts.remove(session);
                 if let Some(s) = self.sessions.get_mut(session) {

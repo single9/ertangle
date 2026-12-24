@@ -166,6 +166,7 @@ resume_after_quota = true   # default
 
 When an agent runs out of quota, its session stops but keeps its tasks and queued messages, and the session note shows when it is expected to resume. After the reset the daemon resumes the conversation and sends the queued messages. No TUI needs to be open. It can also be changed in the TUI under `Space ,` → tab 4 → **Resume after quota reset**.
 
+- When the resume is more than 6 hours away (a used-up weekly window, say), the note shows date and time, the TUI notifies you once, the tasks in progress are set to `blocked` and the parent session is told, so the work can be reassigned. They return to `doing` when the session resumes. You can also move it to another agent with `:handoff`.
 - With no known reset time it retries after 30 minutes, doubling up to 4 hours.
 - One session per agent is resumed at a time, parents before children.
 - After three resumes in a row that run out of quota before finishing a turn, it stops trying. Continue with `ertangle resume <session>`.

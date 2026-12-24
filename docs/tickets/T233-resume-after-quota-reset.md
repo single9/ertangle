@@ -36,6 +36,7 @@ Decided after going through the open questions:
 - A waiting session is not archived or swept, and its `doing` tasks are not blocked. When the wait is dropped they are blocked as for any ended session.
 - After a daemon restart, a session that was running and is skipped only because its quota is full gets a wait instead of the "resume by hand" note.
 - Setting: `[agent_spawn] resume_after_quota`, default on, next to `auto_resume` and with the same project override rule. It needs a Settings item (AGENTS.md, "Settings Must Appear in the TUI").
+- Long waits (amendment A1): the session still waits and resumes at the reset of whichever window is full. When the expected resume is more than 6 hours away (a constant, not a setting), the note shows date and time, the TUI raises the quota notice once per wait, the `doing` tasks are set to blocked and the parent gets one `TASK_BLOCKED <task_id> quota until <time>`. The tasks return to doing when the session resumes (or the wait ends otherwise). Re-evaluated on every pass, so a wait that turns long later is reported then. Shorter waits send nothing.
 - The TUI shows the expected time in the session note ("quota used up, resumes at 05:00"), computed from quota data, or "retrying at ..." when no reset time is known.
 
 Found by reading the code during implementation:

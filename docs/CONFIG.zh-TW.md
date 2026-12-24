@@ -166,6 +166,7 @@ resume_after_quota = true   # 預設
 
 agent 額度用完時，session 會停止但保留任務與排隊訊息，session 備註顯示預計接續的時間。額度重置後 daemon 自動接續原對話並送出排隊訊息，不需要開著 TUI。也可以在 TUI 的 `Space ,` → 第 4 分頁 →「額度重置後自動接續」調整。
 
+- 預計接續時間超過 6 小時 (例如週額度用完) 時，備註顯示日期與時間，TUI 通知一次，執行中的任務暫時設為 `blocked` 並通知父 session，讓工作可以改派。接續後任務回到 `doing`。你也可以用 `:handoff` 交接給其他 agent。
 - 不知道重置時間時，30 分鐘後再試，之後間隔加倍，最長 4 小時。
 - 同一種 agent 一次只接續一個，父 session 優先於子 session。
 - 接續後沒完成任何回合就又用完額度，連續三次後停止嘗試，請用 `ertangle resume <session>` 接續。

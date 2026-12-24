@@ -169,6 +169,8 @@ fn without_a_reset_time_the_retry_backs_off() {
         s.quota_wait = Some(QuotaWait {
             since_ms: 1000,
             attempts,
+            long_until_ms: None,
+            blocked_tasks: Vec::new(),
         });
         s
     };
@@ -415,4 +417,69 @@ fn old_logs_read_as_not_waiting() {
     let event: Event = serde_json::from_value(old).expect("舊事件可讀");
 
     assert!(matches!(event, Event::SessionLimited { wait: false, .. }));
+}
+
+const HOUR: u64 = 60 * MIN;
+
+fn task_status(shared: &Arc<Shared>, id: &str) -> TaskStatus {
+    lock(&shared.inner).state.tasks[id].status
+}
+
+fn long_notices(shared: &Arc<Shared>) -> usize {
+    boss_inbox(shared)
+        .iter()
+        .filter(|b| b.starts_with("TASK_BLOCKED t1 quota until "))
+        .count()
+}
+
+/// `boss` with a worker `w1` doing `t1`.
+fn worker_with_task(shared: &Arc<Shared>) {
+    let dir = temp_cwd();
+    t167_session(shared, "boss", &dir, None);
+    busy_session(shared, "w1", Some("boss"), &dir);
+    t167_task(shared, "t1", "w1", TaskStatus::Doing);
+}
+
+#[test]
+fn a_long_wait_blocks_the_task_tells_the_parent_once_and_resume_restores_it() {
+    setup_fake_claude();
+    let shared = test_shared();
+    worker_with_task(&shared);
+    let reset = now_millis() + 72 * HOUR;
+    set_quota(&shared, &[("7d", 100.0, Some(reset))]);
+
+    hit_limit(&shared, "w1");
+    shared.run_quota_resumes(now_millis());
+
+    assert_eq!(task_status(&shared, "t1"), TaskStatus::Blocked);
+    assert_eq!(long_notices(&shared), 1);
+    let wait = waiting(&shared, "w1").expect("waiting");
+    assert_eq!(wait.long_until_ms, Some(reset));
+    let note = session(&shared, "w1").status_note.unwrap_or_default();
+    assert!(note.contains('/'), "a long wait shows the date: {note}");
+
+    shared.run_quota_resumes(reset + 1);
+
+    assert_eq!(waiting(&shared, "w1"), None);
+    assert_eq!(task_status(&shared, "t1"), TaskStatus::Doing);
+    kill_all_sessions(&shared);
+}
+
+#[test]
+fn a_wait_becomes_long_when_another_window_turns_out_full() {
+    let shared = test_shared();
+    worker_with_task(&shared);
+    let now = now_millis();
+    set_quota(&shared, &[("5h", 100.0, Some(now + HOUR))]);
+    hit_limit(&shared, "w1");
+    shared.run_quota_resumes(now);
+    assert_eq!(task_status(&shared, "t1"), TaskStatus::Doing);
+    assert_eq!(long_notices(&shared), 0);
+
+    set_quota(&shared, &[("7d", 100.0, Some(now + 72 * HOUR))]);
+    shared.run_quota_resumes(now + 2 * HOUR);
+    shared.run_quota_resumes(now + 3 * HOUR);
+
+    assert_eq!(task_status(&shared, "t1"), TaskStatus::Blocked);
+    assert_eq!(long_notices(&shared), 1);
 }

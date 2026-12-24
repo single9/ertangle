@@ -133,6 +133,9 @@ pub(crate) fn notices_for(before: &State, record: &Record, ctx: &NotifyCtx) -> V
             request.title.clone(),
         ),
         Event::SessionLimited { session, .. } => (session, NoticeKind::Limited, String::new()),
+        Event::QuotaWaitLong { session, until, .. } => {
+            (session, NoticeKind::Limited, until.clone())
+        }
         Event::SessionOverBudget {
             session,
             spent,
@@ -175,7 +178,9 @@ pub(crate) fn notices_for(before: &State, record: &Record, ctx: &NotifyCtx) -> V
         .last_sent
         .get(&(session.clone(), kind))
         .is_some_and(|t| ctx.now.saturating_duration_since(*t) < DEBOUNCE);
-    if recent {
+    // A long wait is reported once, often right after the limit itself.
+    let is_long_wait = matches!(record.event, Event::QuotaWaitLong { .. });
+    if recent && !is_long_wait {
         return Vec::new();
     }
     let label = sanitize(&s.label);
@@ -185,6 +190,10 @@ pub(crate) fn notices_for(before: &State, record: &Record, ctx: &NotifyCtx) -> V
         (NoticeKind::Failed, _) => tr!("失敗"),
         (NoticeKind::Approval, "") => tr!("等待核准"),
         (NoticeKind::Approval, tool) => tr!("等待核准 {tool}", tool = tool),
+        (NoticeKind::Limited, until) if is_long_wait => tr!(
+            "額度用完，{time} 前不會繼續，可用 :handoff 交接",
+            time = until
+        ),
         (NoticeKind::Limited, "") => tr!("額度用完"),
         (NoticeKind::Limited, what) => tr!("{what}，已停止", what = what),
     };
@@ -588,6 +597,28 @@ mod tests {
         after.apply(&limited);
         let got = notices_for(&after, &status("s1", SessionStatus::Failed), &env.ctx());
         assert!(got.is_empty());
+    }
+
+    #[test]
+    fn a_long_quota_wait_notifies_despite_the_limit_notice() {
+        let env = Env::new();
+        let busy = state_with(SessionStatus::Busy);
+        let sent: HashMap<_, _> = [(("s1".to_string(), NoticeKind::Limited), env.now)].into();
+        let long = rec(Event::QuotaWaitLong {
+            session: "s1".into(),
+            until_ms: 1,
+            until: "12/29 05:00".into(),
+            tasks: vec![],
+        });
+        let mut ctx = env.ctx();
+        ctx.last_sent = &sent;
+
+        let got = notices_for(&busy, &long, &ctx);
+
+        assert_eq!(
+            got[0].text,
+            "worker/a：額度用完，12/29 05:00 前不會繼續，可用 :handoff 交接"
+        );
     }
 
     #[test]

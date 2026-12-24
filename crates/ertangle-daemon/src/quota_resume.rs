@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use chrono::{DateTime, Local, TimeZone};
-use ertangle_core::{Event, PendingPrompt, ResumeEta, Session, SessionId, State};
+use ertangle_core::{
+    Event, MsgKind, PendingPrompt, ResumeEta, Session, SessionId, State, Target, TaskId, TaskStatus,
+};
 use ertangle_protocol::Frame;
 use tr::tr;
 
@@ -15,6 +17,9 @@ use crate::{config_dir, lock, QueuedPrompt, Shared, MAX_QUEUE_LEN};
 
 /// Resumes that may hit the limit again, without finishing a turn, before the daemon gives up.
 pub(crate) const MAX_QUOTA_RESUMES: u32 = 3;
+
+/// A wait ending further away than this is reported, so the work can be moved elsewhere.
+const LONG_WAIT_MS: u64 = 6 * 60 * 60 * 1000;
 
 /// Prompt of the daemon's resume (in English to save tokens).
 pub(crate) const QUOTA_RESUME_PROMPT: &str = "Your agent quota ran out and interrupted your turn; it has reset now. Your work so far is intact in your working directory. Recover context with `git status` / `git diff` instead of re-exploring the repository, check `ertangle_inbox` for messages that arrived meanwhile, then continue the task you were working on and report as instructed.";
@@ -52,7 +57,7 @@ fn pick_due(state: &State, now_ms: u64) -> Vec<SessionId> {
         if eta.at_ms > now_ms {
             continue;
         }
-        let since = s.quota_wait.map_or(0, |w| w.since_ms);
+        let since = s.quota_wait.as_ref().map_or(0, |w| w.since_ms);
         let key = (depth(state, s), since, &s.id);
         picked
             .entry(agent)
@@ -62,25 +67,33 @@ fn pick_due(state: &State, now_ms: u64) -> Vec<SessionId> {
     picked.into_values().map(|(_, _, id)| id.clone()).collect()
 }
 
-/// `HH:MM`, with the date when it is not today.
-fn clock<Tz: TimeZone>(at: &DateTime<Tz>, now: &DateTime<Tz>) -> String
+/// `HH:MM`, with the date when `is_dated` or it is not today.
+fn clock<Tz: TimeZone>(at: &DateTime<Tz>, now: &DateTime<Tz>, is_dated: bool) -> String
 where
     Tz::Offset: std::fmt::Display,
 {
-    let format = if at.date_naive() == now.date_naive() {
+    let format = if !is_dated && at.date_naive() == now.date_naive() {
         "%H:%M"
     } else {
-        "%m-%d %H:%M"
+        "%m/%d %H:%M"
     };
     at.format(format).to_string()
 }
 
-fn wait_note(eta: ResumeEta, now_ms: u64) -> Option<String> {
+fn is_long(eta: ResumeEta, now_ms: u64) -> bool {
+    eta.is_reset_known && eta.at_ms.saturating_sub(now_ms) > LONG_WAIT_MS
+}
+
+fn local_time(at_ms: u64, now_ms: u64, is_dated: bool) -> Option<String> {
     let local = |ms: u64| {
         let ms = i64::try_from(ms).ok()?;
         Local.timestamp_millis_opt(ms).single()
     };
-    let time = clock(&local(eta.at_ms)?, &local(now_ms)?);
+    Some(clock(&local(at_ms)?, &local(now_ms)?, is_dated))
+}
+
+fn wait_note(eta: ResumeEta, now_ms: u64) -> Option<String> {
+    let time = local_time(eta.at_ms, now_ms, is_long(eta, now_ms))?;
     Some(if eta.is_reset_known {
         tr!("額度用完，預計 {time} 自動接續", time = time)
     } else {
@@ -127,13 +140,108 @@ impl Shared {
     }
 
     /// Stops the agent of a session that just started waiting.
-    pub(crate) fn enter_quota_wait(&self, sid: &SessionId) {
+    pub(crate) fn enter_quota_wait(self: &Arc<Self>, sid: &SessionId) {
         let entry = lock(&self.inner).sessions.remove(sid);
         if let Some(entry) = entry {
             // Ignore kill error: the process may already be gone.
             let _ = entry.ctl.kill();
         }
-        self.refresh_quota_note(sid, ertangle_core::now_millis());
+        let now = ertangle_core::now_millis();
+        self.refresh_quota_note(sid, now);
+        self.report_long_wait(sid, now);
+    }
+
+    /// Reports a wait that turns out to be long, once: blocks the `doing` tasks and tells the
+    /// parent, so the work can be reassigned meanwhile.
+    fn report_long_wait(self: &Arc<Self>, sid: &str, now_ms: u64) {
+        let (until_ms, until, parent, tasks) = {
+            let mut inner = lock(&self.inner);
+            let Some(s) = inner.state.sessions.get(sid) else {
+                return;
+            };
+            if s.quota_wait
+                .as_ref()
+                .is_none_or(|w| w.long_until_ms.is_some())
+            {
+                return;
+            }
+            let quota = inner.state.quotas.get(s.kind.id());
+            let Some(eta) = s
+                .quota_resume_eta(quota, now_ms)
+                .filter(|eta| is_long(*eta, now_ms))
+            else {
+                return;
+            };
+            let Some(until) = local_time(eta.at_ms, now_ms, true) else {
+                return;
+            };
+            let parent = s.parent.clone();
+            let tasks: Vec<_> = inner
+                .state
+                .tasks
+                .values()
+                .filter(|t| t.assignee.as_deref() == Some(sid) && t.status == TaskStatus::Doing)
+                .cloned()
+                .collect();
+            let ids: Vec<TaskId> = tasks.iter().map(|t| t.id.clone()).collect();
+            self.emit_locked(
+                &mut inner,
+                Event::QuotaWaitLong {
+                    session: sid.to_string(),
+                    until_ms: eta.at_ms,
+                    until: until.clone(),
+                    tasks: ids,
+                },
+            );
+            for mut task in tasks.clone() {
+                task.status = TaskStatus::Blocked;
+                task.updated_ms = now_ms;
+                self.emit_locked(&mut inner, Event::TaskChanged { task });
+            }
+            (eta.at_ms, until, parent, tasks)
+        };
+        tracing::info!(session = sid, until_ms, "long quota wait");
+        for task in tasks {
+            let Some(to) = parent.clone().or(task.created_by) else {
+                continue;
+            };
+            if to == sid || to == "human" {
+                continue;
+            }
+            // Ignore delivery failure (e.g. the parent is gone).
+            let _ = self.deliver_message(
+                Some(sid.to_string()),
+                Target::Direct(to),
+                MsgKind::Chat,
+                format!("TASK_BLOCKED {} quota until {until}", task.id),
+                None,
+            );
+        }
+    }
+
+    /// Returns the tasks blocked for a long wait to `doing`, unless they moved on meanwhile.
+    pub(crate) fn unblock_quota_tasks(&self, sid: &str) {
+        let mut inner = lock(&self.inner);
+        let Some(ids) = inner
+            .state
+            .sessions
+            .get(sid)
+            .and_then(|s| s.quota_wait.as_ref())
+            .map(|w| w.blocked_tasks.clone())
+        else {
+            return;
+        };
+        for id in ids {
+            let Some(mut task) = inner.state.tasks.get(&id).cloned() else {
+                continue;
+            };
+            if task.status != TaskStatus::Blocked || task.assignee.as_deref() != Some(sid) {
+                continue;
+            }
+            task.status = TaskStatus::Doing;
+            task.updated_ms = ertangle_core::now_millis();
+            self.emit_locked(&mut inner, Event::TaskChanged { task });
+        }
     }
 
     /// Writes the expected resume time into the session note, when it changed.
@@ -180,6 +288,7 @@ impl Shared {
             return false;
         }
         let sid = sid.to_string();
+        self.unblock_quota_tasks(&sid);
         self.emit(Event::QuotaWaitDropped {
             session: sid.clone(),
         });
@@ -205,6 +314,7 @@ impl Shared {
         if !waiting && resumes == 0 {
             return None;
         }
+        self.unblock_quota_tasks(sid);
         self.emit(Event::QuotaWaitResumed {
             session: sid.to_string(),
             auto,
@@ -312,6 +422,7 @@ impl Shared {
                 self.end_quota_wait(&s.id);
             } else {
                 self.refresh_quota_note(&s.id, now_ms);
+                self.report_long_wait(&s.id, now_ms);
             }
         }
         let due = pick_due(&lock(&self.inner).state, now_ms);
@@ -367,7 +478,10 @@ mod tests {
     fn the_time_shows_its_date_only_when_not_today() {
         let at = |s: &str| DateTime::parse_from_rfc3339(s).expect("time");
         let now = at("2026-01-02T03:00:00+00:00");
-        assert_eq!(clock(&at("2026-01-02T05:00:00+00:00"), &now), "05:00");
-        assert_eq!(clock(&at("2026-01-03T05:00:00+00:00"), &now), "01-03 05:00");
+        let today = at("2026-01-02T05:00:00+00:00");
+        assert_eq!(clock(&today, &now, false), "05:00");
+        assert_eq!(clock(&today, &now, true), "01/02 05:00");
+        let tomorrow = at("2026-01-03T05:00:00+00:00");
+        assert_eq!(clock(&tomorrow, &now, false), "01/03 05:00");
     }
 }

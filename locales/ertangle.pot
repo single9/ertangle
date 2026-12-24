@@ -6901,6 +6901,10 @@ msgid "等待核准 {tool}"
 msgstr ""
 
 #: crates/ertangle-tui/src/notify.rs
+msgid "額度用完，{time} 前不會繼續，可用 :handoff 交接"
+msgstr ""
+
+#: crates/ertangle-tui/src/notify.rs
 msgid "額度用完"
 msgstr ""
 
