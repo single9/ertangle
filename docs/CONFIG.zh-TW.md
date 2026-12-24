@@ -149,7 +149,7 @@ auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，
 auto_resume = true   # 預設
 ```
 
-daemon 在重新開機或當掉之後啟動時，會自動接續原本正在執行回合的 session，並消耗配額。只有 agent 對話可以接續、該 agent 配額未用盡，且自上次自動接續後有進展的 session 才會接續。設為 `false` 時它們維持停止，可用 `ertangle resume <session>` 個別接續。`ertangle restart` 一律會接續。
+daemon 在重新開機或當掉之後啟動時，會自動接續原本正在執行回合的 session，並消耗配額。只有 agent 對話可以接續、該 agent 配額未用盡，且自上次自動接續後有進展的 session 才會接續。設為 `false` 時它們維持停止，可用 `ertangle resume <session>` 個別接續。`ertangle restart` 一律會接續。也可以在 TUI 的 `Space ,` → 第 4 分頁 →「自動接續中斷的 session」調整。
 
 ### TUI 主題 (`[tui]`，僅限全域設定)
 

@@ -7260,6 +7260,10 @@ msgid "電源"
 msgstr "Power"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "啟動"
+msgstr "Startup"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "更新"
 msgstr "Updates"
 
@@ -7328,8 +7332,8 @@ msgid "免確認的 effort 上限"
 msgstr "Effort cap, no confirmation"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "daemon 重啟後自動接續"
-msgstr "Auto-resume on restart"
+msgid "自動接續中斷的 session"
+msgstr "Resume interrupted sessions"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "共用 cargo target"
@@ -7636,8 +7640,8 @@ msgid "超過此 effort 等級的 spawn 請求會依上方策略要求確認。"
 msgstr "Spawn requests above this effort level require confirmation."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "daemon 重啟或斷線重連後，自動接續先前執行中的 session。"
-msgstr "Automatically resume previously running sessions after daemon restart."
+msgid "daemon 意外結束或電腦重新開機後，自動接續執行到一半的 session，會消耗配額。`:restart` 一律會接續，不受此設定影響。"
+msgstr "After the daemon ends unexpectedly or the computer reboots, resume the sessions that were in the middle of a turn, which uses quota. `:restart` always resumes them, whatever this setting says."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "多個 worktree 共用同一個 CARGO_TARGET_DIR，省空間並避免重複編譯；同時編譯時會排隊。"
@@ -7780,8 +7784,8 @@ msgid "有執行中 session 時防止系統進入休眠，確保長任務不中�
 msgstr "Prevent system sleep while sessions are active."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "開機時啟動本機 daemon (Linux 會啟用 linger，macOS 在登入時啟動)。啟動後中斷的 session 會自動接續並消耗配額，可用 [agent_spawn] auto_resume = false 停用。"
-msgstr "Start this machine's daemon at boot (Linux enables linger, macOS starts at login). Interrupted sessions then resume and use quota; disable with [agent_spawn] auto_resume = false."
+msgid "開機時啟動本機 daemon (Linux 會啟用 linger，macOS 在登入時啟動)。中斷的 session 是否接續，由「自動接續中斷的 session」決定。"
+msgstr "Start the daemon of this machine at boot (enables linger on Linux, starts at login on macOS). “Resume interrupted sessions” decides whether interrupted sessions resume."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "統一以 OS 沙箱 (Linux bwrap / macOS sandbox-exec) 包裝所有 agent，遮蔽 ~/.ssh 等敏感目錄。workspace_write 只能寫入 worktree，read_only 完全唯讀。本機狀態：{status}。"
@@ -8154,6 +8158,15 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "daemon 重啟後自動接續"
+#~ msgstr "Auto-resume on restart"
+
+#~ msgid "daemon 重啟或斷線重連後，自動接續先前執行中的 session。"
+#~ msgstr "Automatically resume previously running sessions after daemon restart."
+
+#~ msgid "開機時啟動本機 daemon (Linux 會啟用 linger，macOS 在登入時啟動)。啟動後中斷的 session 會自動接續並消耗配額，可用 [agent_spawn] auto_resume = false 停用。"
+#~ msgstr "Start this machine's daemon at boot (Linux enables linger, macOS starts at login). Interrupted sessions then resume and use quota; disable with [agent_spawn] auto_resume = false."
 
 #~ msgid "設定檔：{path}"
 #~ msgstr "File: {path}"

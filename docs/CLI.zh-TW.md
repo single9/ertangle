@@ -85,7 +85,7 @@ ertangle autostart off      # 停用
 | Linux | systemd user unit `~/.config/systemd/user/ertangle.service`，並啟用 linger | 開機時，不需要登入 |
 | macOS | LaunchAgent `~/Library/LaunchAgents/com.github.single9.ertangle.plist` | 登入時 |
 
-- daemon 啟動後，中斷的 session 會自動接續並消耗配額。設定 `[agent_spawn] auto_resume = false` 可停用，見[設定](CONFIG.zh-TW.md)。
+- daemon 啟動後，中斷的 session 會自動接續並消耗配額。在 TUI 的 `:settings` 關閉「自動接續中斷的 session」，或設定 `[agent_spawn] auto_resume = false` 可停用，見[設定](CONFIG.zh-TW.md)。
 - 無法啟用 linger 時 `on` 仍會成功，daemon 改在登入時啟動，並顯示需要手動執行的指令。
 - `off` 會保留 linger，因為其他服務可能需要它。執行中的 daemon 與 session 不受影響。
 - 啟動項目檔會記錄你的 `PATH`。`PATH` 變更 (例如用 nvm 安裝其他 Node 版本) 或移動 ertangle 執行檔後，請重新執行 `ertangle autostart on`。

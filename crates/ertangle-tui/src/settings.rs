@@ -91,7 +91,6 @@ pub(crate) const ITEMS: [Item; 59] = [
     Item::SpawnWorktree,
     Item::SpawnConfirm,
     Item::SpawnMaxEffort,
-    Item::AutoResume,
     Item::SharedCargoTarget,
     Item::MergeStrategy,
     Item::ReviewMode,
@@ -127,6 +126,7 @@ pub(crate) const ITEMS: [Item; 59] = [
     Item::XHostPairedHosts,
     Item::KeepAwake,
     Item::Autostart,
+    Item::AutoResume,
     Item::UpdateCheck,
     Item::SandboxMode,
     Item::SandboxNetwork,
@@ -324,7 +324,6 @@ impl Item {
             Item::SpawnWorktree
             | Item::SpawnConfirm
             | Item::SpawnMaxEffort
-            | Item::AutoResume
             | Item::SharedCargoTarget
             | Item::MergeStrategy
             | Item::ReviewMode
@@ -359,6 +358,7 @@ impl Item {
             | Item::ListenAllowPublic
             | Item::KeepAwake
             | Item::Autostart
+            | Item::AutoResume
             | Item::UpdateCheck
             | Item::SandboxMode
             | Item::SandboxNetwork
@@ -391,6 +391,7 @@ impl Item {
             Item::ListenAddr => tr!("遠端連線"),
             Item::XHostPairedHosts => tr!("跨主機"),
             Item::KeepAwake => tr!("電源"),
+            Item::Autostart => tr!("啟動"),
             Item::UpdateCheck => tr!("更新"),
             Item::SandboxMode => tr!("外層沙箱 (OS Sandbox)"),
             Item::RiskForcePush => tr!("核准規則 (policy.toml)"),
@@ -425,7 +426,7 @@ impl Item {
             Item::SpawnWorktree => tr!("使用獨立 worktree"),
             Item::SpawnConfirm => tr!("高消耗時的確認"),
             Item::SpawnMaxEffort => tr!("免確認的 effort 上限"),
-            Item::AutoResume => tr!("daemon 重啟後自動接續"),
+            Item::AutoResume => tr!("自動接續中斷的 session"),
             Item::SharedCargoTarget => tr!("共用 cargo target"),
             Item::MergeStrategy => tr!("worktree 合併策略"),
             Item::ReviewMode => tr!("自動審查觸發時機"),
@@ -890,7 +891,7 @@ impl Item {
             Item::SpawnWorktree => tr!("開啟時，agent 透過 ertangle_spawn 建立的子 session 會自動取得獨立 git worktree。"),
             Item::SpawnConfirm => tr!("agent 要用高階 model 或超過 effort 上限建立子 session 時是否問你。不問時，過高的 effort 會調降，不允許的 model 會被拒絕。"),
             Item::SpawnMaxEffort => tr!("超過此 effort 等級的 spawn 請求會依上方策略要求確認。"),
-            Item::AutoResume => tr!("daemon 重啟或斷線重連後，自動接續先前執行中的 session。"),
+            Item::AutoResume => tr!("daemon 意外結束或電腦重新開機後，自動接續執行到一半的 session，會消耗配額。`:restart` 一律會接續，不受此設定影響。"),
             Item::SharedCargoTarget => tr!("多個 worktree 共用同一個 CARGO_TARGET_DIR，省空間並避免重複編譯；同時編譯時會排隊。"),
             Item::MergeStrategy => tr!("Coordinator 執行 ertangle_merge 時預設使用的 git 合併策略 (merge / squash / rebase)。"),
             Item::ReviewMode => tr!(
@@ -948,7 +949,7 @@ impl Item {
             Item::ListenAllowPublic => tr!("允許綁定非 loopback、非 Tailscale 的位址。連線以 Noise 加密，但連接埠會暴露在該網路上，建議只用於私有網路。"),
             Item::UpdateCheck => tr!("TUI 開啟時每天最多查詢一次是否有新版本，只送出固定的用戶端名稱。原始碼建置的版本不查詢。"),
             Item::KeepAwake => tr!("有執行中 session 時防止系統進入休眠，確保長任務不中斷。"),
-            Item::Autostart => tr!("開機時啟動本機 daemon (Linux 會啟用 linger，macOS 在登入時啟動)。啟動後中斷的 session 會自動接續並消耗配額，可用 [agent_spawn] auto_resume = false 停用。"),
+            Item::Autostart => tr!("開機時啟動本機 daemon (Linux 會啟用 linger，macOS 在登入時啟動)。中斷的 session 是否接續，由「自動接續中斷的 session」決定。"),
             Item::SandboxMode => tr!(
                 "統一以 OS 沙箱 (Linux bwrap / macOS sandbox-exec) 包裝所有 agent，遮蔽 ~/.ssh 等敏感目錄。workspace_write 只能寫入 worktree，read_only 完全唯讀。本機狀態：{status}。",
                 status = sandbox_host_status()
@@ -1933,6 +1934,10 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
                 app.status = tr!("已儲存到 {path}", path = path.display());
                 return;
             }
+            if item == Item::AutoResume {
+                app.status = tr!("已儲存到 {path}", path = path.display());
+                return;
+            }
             if item == Item::MergeStrategy {
                 app.status = tr!("已更新合併策略並儲存至 {path}", path = path.display());
                 return;
@@ -2475,6 +2480,14 @@ mod tests {
             app.status
         );
         assert_eq!(app.autostart.poll(), None);
+    }
+
+    #[test]
+    fn auto_resume_follows_autostart() {
+        let at = ITEMS.iter().position(|i| *i == Item::Autostart).unwrap();
+        assert_eq!(ITEMS.get(at + 1), Some(&Item::AutoResume));
+        assert_eq!(Item::AutoResume.tab(), Item::Autostart.tab());
+        assert!(!Item::AutoResume.is_project_overridable());
     }
 
     #[test]

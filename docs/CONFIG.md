@@ -149,7 +149,7 @@ auto_resolve_conflicts = true     # MCP/CLI merges: auto-resolve trivial conflic
 auto_resume = true   # default
 ```
 
-When the daemon starts after a reboot or a crash, it resumes the sessions that were in the middle of a turn, which uses quota. A session is resumed only if its agent conversation can be continued, the agent's quota is not used up and it made progress since the last automatic resume. With `false` they stay stopped, and `ertangle resume <session>` continues one. `ertangle restart` always resumes them.
+When the daemon starts after a reboot or a crash, it resumes the sessions that were in the middle of a turn, which uses quota. A session is resumed only if its agent conversation can be continued, the agent's quota is not used up and it made progress since the last automatic resume. With `false` they stay stopped, and `ertangle resume <session>` continues one. `ertangle restart` always resumes them. It can also be changed in the TUI under `Space ,` → tab 4 → **Resume interrupted sessions**.
 
 ### TUI Theme (`[tui]`, global only)
 

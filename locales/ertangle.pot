@@ -7210,6 +7210,10 @@ msgid "電源"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "啟動"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "更新"
 msgstr ""
 
@@ -7278,7 +7282,7 @@ msgid "免確認的 effort 上限"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "daemon 重啟後自動接續"
+msgid "自動接續中斷的 session"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7586,7 +7590,7 @@ msgid "超過此 effort 等級的 spawn 請求會依上方策略要求確認。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "daemon 重啟或斷線重連後，自動接續先前執行中的 session。"
+msgid "daemon 意外結束或電腦重新開機後，自動接續執行到一半的 session，會消耗配額。`:restart` 一律會接續，不受此設定影響。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7730,7 +7734,7 @@ msgid "有執行中 session 時防止系統進入休眠，確保長任務不中�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "開機時啟動本機 daemon (Linux 會啟用 linger，macOS 在登入時啟動)。啟動後中斷的 session 會自動接續並消耗配額，可用 [agent_spawn] auto_resume = false 停用。"
+msgid "開機時啟動本機 daemon (Linux 會啟用 linger，macOS 在登入時啟動)。中斷的 session 是否接續，由「自動接續中斷的 session」決定。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7825,7 +7829,7 @@ msgstr ""
 msgid "這是專案的規則，請編輯專案的 .ertangle/policy.toml"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "已儲存到 {path}"
 msgstr ""
 

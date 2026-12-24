@@ -85,7 +85,7 @@ These commands always concern this machine, even with `ERTANGLE_REMOTE` set, and
 | Linux | A systemd user unit, `~/.config/systemd/user/ertangle.service`, and enables linger | At boot, without logging in |
 | macOS | A LaunchAgent, `~/Library/LaunchAgents/com.github.single9.ertangle.plist` | At login |
 
-- Sessions that were interrupted resume after the daemon starts and use quota. Set `[agent_spawn] auto_resume = false` to prevent it, see [configuration](CONFIG.md).
+- Sessions that were interrupted resume after the daemon starts and use quota. Turn off **Resume interrupted sessions** in the TUI under `:settings`, or set `[agent_spawn] auto_resume = false`, to prevent it, see [configuration](CONFIG.md).
 - If linger cannot be enabled, `on` still succeeds, the daemon starts at login, and the command to run by hand is printed.
 - `off` leaves linger enabled, because other services may use it. A running daemon and its sessions are not affected.
 - The file records your `PATH`. Run `ertangle autostart on` again after it changes, for example after installing another Node version with nvm, or after moving the ertangle binary.
