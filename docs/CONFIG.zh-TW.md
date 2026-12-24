@@ -139,6 +139,8 @@ auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，
 
 > **在 TUI 設定上限與換手**：`:settings` 也可修改 `limits.max_depth`、`limits.session_tokens`、`roles.<role>.session_tokens` 與 `session_usd`、`agent_spawn.max_live_children` 以及 `[sessions]` (在面板中皆僅限全域設定，專案設定檔仍可手動調低各項上限)，另有依全域 / 專案範圍寫入的 `defaults.max_agent_permission`、`[handoff]`、`auto_compact.idle_min_tokens`、`auto_compact.idle_roles` 與 `roles.reviewer.auto_compact_max_tokens`。在專案範圍編輯清單時，會以目前生效的項目為起點。`idle_roles` 為空清單時，所有角色都不做閒置 compact。專案設定無法保存空的 `handoff.fallback`：在專案範圍刪光項目後，會回到全域清單。與其他清單不同，這兩個清單中繼承來的項目可以直接在專案範圍刪除。
 
+> **在 TUI 設定各 agent 與沙箱**：`:settings` 第 1 分頁可依選定的目標 agent 編輯 `[agents.<kind>]` (`bin`、`model`、`models`、`effort`、`args`、`env`、`allowed_tools`、`disallowed_tools`、`sandbox`)，第 4 分頁可編輯 `[sandbox] extra_rw_paths` (僅限全域，須為本機絕對路徑)。`env` 以 `KEY=VALUE` 格式編輯，專案設定會與全域逐鍵合併並覆寫同名鍵。專案的 `models`、`args`、`allowed_tools` 與 `disallowed_tools` 清單非空時會取代全域清單，清空後回到沿用全域設定。
+
 > [!TIP]
 > 若 `<repo>/.ertangle/instructions.md` 存在 (上限 8 KB)，其內容會在初始化時附加至 Agent 的系統提示詞中。
 >

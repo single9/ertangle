@@ -2136,7 +2136,7 @@ msgstr ""
 msgid "未知的 agent：{k}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "無效的設定值：{key} = {value}"
 msgstr ""
 
@@ -7201,6 +7201,14 @@ msgstr ""
 msgid "無效的角色：{value} (可用 coordinator / worker / reviewer)"
 msgstr ""
 
+#: crates/ertangle-tui/src/settings.rs
+msgid "無效的環境變數：{value} (格式為 KEY=VALUE，KEY 須為英數字或底線且不可數字開頭)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "無效的路徑：{value} (須為絕對路徑，例如 /opt/shared-cache)"
+msgstr ""
+
 #: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "無效的內容：不可空白，也不可含換行或控制字元"
 msgstr ""
@@ -7370,6 +7378,30 @@ msgid "閒置 compact 的角色"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "{agent} 的候選 model"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "{agent} 的額外參數"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "{agent} 的環境變數"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "{agent} 允許的工具"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "{agent} 禁用的工具"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "額外可寫入路徑"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "預設 agent"
 msgstr ""
 
@@ -7402,11 +7434,19 @@ msgid "設定對象"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "{agent} 的執行檔"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "{agent} 的預設 model"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "{agent} 的預設 effort"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "{agent} 的內建沙箱"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7689,6 +7729,10 @@ msgstr ""
 msgid "未設定 (balanced)"
 msgstr ""
 
+#: crates/ertangle-tui/src/settings.rs
+msgid "未設定 (自動)"
+msgstr ""
+
 #: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "開"
 msgstr ""
@@ -7842,7 +7886,11 @@ msgid "Coordinator 呼叫 ertangle_spawn 未指定 agent 時，依此順序挑�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "切換下方兩列「預設 model / effort」所設定的目標 agent。"
+msgid "切換下方各列所設定的目標 agent。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "agents.{agent}.bin：覆寫 {agent} 的 CLI 執行檔路徑或名稱，留空則依 PATH 尋找預設執行檔。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7850,7 +7898,35 @@ msgid "新 session 未指定 model 時使用；未設定時由 agent 自己決�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "agents.{agent}.models：附加在 TUI model 選擇器中的候選 model 名稱。按 Enter 開啟清單，輸入文字可新增，按 Del 刪除。專案清單非空時取代全域清單。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "該 agent 的預設推理深度 (僅 claude / codex 等支援 effort 的 agent 生效)。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "agents.{agent}.args：啟動 {agent} CLI 時附加的命令列參數，每項一個參數。按 Enter 開啟清單，輸入文字可新增，按 Del 刪除。專案清單非空時取代全域清單。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "agents.{agent}.env：啟動 {agent} 時傳入的環境變數，格式為 KEY=VALUE。按 Enter 開啟清單，輸入 KEY=VALUE 可新增或覆寫，按 Del 刪除。專案設定會與全域合併並覆寫同名鍵。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "agents.{agent}.allowed_tools：允許 {agent} 使用的工具白名單 (例如 Read、Bash(git *))。按 Enter 開啟清單，輸入文字可新增，按 Del 刪除。專案清單非空時取代全域清單。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "agents.{agent}.disallowed_tools：禁止 {agent} 使用的工具黑名單。按 Enter 開啟清單，輸入文字可新增，按 Del 刪除。專案清單非空時取代全域清單。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "agents.{agent}.sandbox：指定 agent 自身的沙箱模式 (目前僅 codex 使用：read-only / workspace-write / danger-full-access)，留空則依權限模式自動決定。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "sandbox.extra_rw_paths：外層沙箱中額外掛載為可讀寫的本機絕對路徑。按 Enter 開啟清單，輸入路徑可新增，按 Del 刪除。僅限全域。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -8179,6 +8255,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "專案清單已清空，沿用全域的換手目標"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "專案清單已清空，沿用全域設定"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

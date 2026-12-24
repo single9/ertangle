@@ -76,24 +76,37 @@ pub(crate) enum ListKey {
     SymlinkPaths,
     HandoffFallback,
     IdleRoles,
+    AgentModels,
+    AgentArgs,
+    AgentEnv,
+    AgentAllowedTools,
+    AgentDisallowedTools,
+    SandboxExtraRwPaths,
 }
 
 impl ListKey {
-    fn table_and_key(self) -> (&'static [&'static str], &'static str) {
+    fn table_and_key(self, agent: &str) -> (Vec<&str>, &'static str) {
         match self {
-            ListKey::RoleAllow(role) => (role.table(), "allowed_models"),
-            ListKey::RoleBlock(role) => (role.table(), "blocked_models"),
-            ListKey::SpawnAllow => (&["agent_spawn"], "allowed_models"),
-            ListKey::ReviewFocus => (&["review"], "focus"),
-            ListKey::SymlinkPaths => (&["agent_spawn"], "symlink_paths"),
-            ListKey::HandoffFallback => (&["handoff"], "fallback"),
-            ListKey::IdleRoles => (&["auto_compact"], "idle_roles"),
+            ListKey::RoleAllow(role) => (role.table().to_vec(), "allowed_models"),
+            ListKey::RoleBlock(role) => (role.table().to_vec(), "blocked_models"),
+            ListKey::SpawnAllow => (vec!["agent_spawn"], "allowed_models"),
+            ListKey::ReviewFocus => (vec!["review"], "focus"),
+            ListKey::SymlinkPaths => (vec!["agent_spawn"], "symlink_paths"),
+            ListKey::HandoffFallback => (vec!["handoff"], "fallback"),
+            ListKey::IdleRoles => (vec!["auto_compact"], "idle_roles"),
+            ListKey::AgentModels => (vec!["agents", agent], "models"),
+            ListKey::AgentArgs => (vec!["agents", agent], "args"),
+            ListKey::AgentEnv => (vec!["agents", agent], "env"),
+            ListKey::AgentAllowedTools => (vec!["agents", agent], "allowed_tools"),
+            ListKey::AgentDisallowedTools => (vec!["agents", agent], "disallowed_tools"),
+            ListKey::SandboxExtraRwPaths => (vec!["sandbox"], "extra_rw_paths"),
         }
     }
 
     /// Effective entries of the list in `cfg`.
-    fn entries(self, cfg: &Config) -> Vec<String> {
+    fn entries(self, cfg: &Config, agent: &str) -> Vec<String> {
         let role = |slot: RoleSlot| cfg.roles.get(slot.id());
+        let agent_cfg = || cfg.agents.get(agent);
         match self {
             ListKey::RoleAllow(r) => role(r).map_or_else(Vec::new, |r| r.allowed_models.clone()),
             ListKey::RoleBlock(r) => role(r).map_or_else(Vec::new, |r| r.blocked_models.clone()),
@@ -106,6 +119,18 @@ impl ListKey {
                 || vec![Role::Coordinator.id().to_string()],
                 |roles| roles.iter().map(|r| r.id().to_string()).collect(),
             ),
+            ListKey::AgentModels => agent_cfg().map_or_else(Vec::new, |a| a.models.clone()),
+            ListKey::AgentArgs => agent_cfg().map_or_else(Vec::new, |a| a.args.clone()),
+            ListKey::AgentEnv => agent_cfg().map_or_else(Vec::new, |a| {
+                a.env.iter().map(|(k, v)| format!("{k}={v}")).collect()
+            }),
+            ListKey::AgentAllowedTools => {
+                agent_cfg().map_or_else(Vec::new, |a| a.allowed_tools.clone())
+            }
+            ListKey::AgentDisallowedTools => {
+                agent_cfg().map_or_else(Vec::new, |a| a.disallowed_tools.clone())
+            }
+            ListKey::SandboxExtraRwPaths => cfg.sandbox.extra_rw_paths.clone(),
         }
     }
 
@@ -113,22 +138,38 @@ impl ListKey {
     fn is_global_only(self) -> bool {
         matches!(
             self,
-            ListKey::RoleAllow(_) | ListKey::RoleBlock(_) | ListKey::SpawnAllow
+            ListKey::RoleAllow(_)
+                | ListKey::RoleBlock(_)
+                | ListKey::SpawnAllow
+                | ListKey::SandboxExtraRwPaths
         )
     }
 
     /// Whether a project list replaces the global one, so that editing it starts from the
     /// entries in effect.
     fn replaces_inherited(self) -> bool {
-        matches!(self, ListKey::HandoffFallback | ListKey::IdleRoles)
+        matches!(
+            self,
+            ListKey::HandoffFallback
+                | ListKey::IdleRoles
+                | ListKey::AgentModels
+                | ListKey::AgentArgs
+                | ListKey::AgentAllowedTools
+                | ListKey::AgentDisallowedTools
+        )
     }
 
     /// Why `entry` cannot be added to this list, if it cannot.
     fn invalid_reason(self, entry: &str) -> Option<String> {
         match self {
-            ListKey::ReviewFocus => invalid_text_reason(entry),
+            ListKey::ReviewFocus
+            | ListKey::AgentArgs
+            | ListKey::AgentAllowedTools
+            | ListKey::AgentDisallowedTools => invalid_text_reason(entry),
             ListKey::SymlinkPaths => invalid_symlink_reason(entry),
             ListKey::HandoffFallback => invalid_fallback_reason(entry),
+            ListKey::AgentEnv => invalid_env_reason(entry),
+            ListKey::SandboxExtraRwPaths => invalid_abs_path_reason(entry),
             ListKey::IdleRoles => {
                 let known = [Role::Coordinator, Role::Worker, Role::Reviewer];
                 (!known.iter().any(|r| r.id() == entry)).then(|| {
@@ -138,11 +179,39 @@ impl ListKey {
                     )
                 })
             }
-            ListKey::RoleAllow(_) | ListKey::RoleBlock(_) | ListKey::SpawnAllow => {
-                invalid_model_reason(entry)
-            }
+            ListKey::RoleAllow(_)
+            | ListKey::RoleBlock(_)
+            | ListKey::SpawnAllow
+            | ListKey::AgentModels => invalid_model_reason(entry),
         }
     }
+}
+
+fn parse_env_entry(entry: &str) -> Option<(&str, &str)> {
+    let (key, value) = entry.split_once('=')?;
+    let valid_key = !key.is_empty()
+        && !key.starts_with(|c: char| c.is_ascii_digit())
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    (valid_key && !value.contains(char::is_control)).then_some((key, value))
+}
+
+fn invalid_env_reason(entry: &str) -> Option<String> {
+    parse_env_entry(entry).is_none().then(|| {
+        tr!(
+            "無效的環境變數：{value} (格式為 KEY=VALUE，KEY 須為英數字或底線且不可數字開頭)",
+            value = entry
+        )
+    })
+}
+
+fn invalid_abs_path_reason(entry: &str) -> Option<String> {
+    let bad = invalid_text_reason(entry).is_some() || !std::path::Path::new(entry).is_absolute();
+    bad.then(|| {
+        tr!(
+            "無效的路徑：{value} (須為絕對路徑，例如 /opt/shared-cache)",
+            value = entry
+        )
+    })
 }
 
 fn invalid_text_reason(entry: &str) -> Option<String> {
@@ -207,8 +276,10 @@ pub(crate) enum Item {
     WorkerOrder3,
     WorkerOrder4,
     TargetAgent,
+    AgentBin,
     Model,
     Effort,
+    AgentSandbox,
     SpawnWorktree,
     SpawnConfirm,
     SpawnMaxEffort,
@@ -279,7 +350,7 @@ pub(crate) enum Item {
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 110] = [
+pub(crate) const ITEMS: [Item; 118] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -289,8 +360,15 @@ pub(crate) const ITEMS: [Item; 110] = [
     Item::WorkerOrder3,
     Item::WorkerOrder4,
     Item::TargetAgent,
+    Item::AgentBin,
     Item::Model,
+    Item::List(ListKey::AgentModels),
     Item::Effort,
+    Item::List(ListKey::AgentArgs),
+    Item::List(ListKey::AgentEnv),
+    Item::List(ListKey::AgentAllowedTools),
+    Item::List(ListKey::AgentDisallowedTools),
+    Item::AgentSandbox,
     Item::Role(RoleSlot::Coordinator, RoleField::Agent),
     Item::Role(RoleSlot::Coordinator, RoleField::Model),
     Item::Role(RoleSlot::Coordinator, RoleField::Effort),
@@ -383,6 +461,7 @@ pub(crate) const ITEMS: [Item; 110] = [
     Item::SessionsArchiveDays,
     Item::SandboxMode,
     Item::SandboxNetwork,
+    Item::List(ListKey::SandboxExtraRwPaths),
     Item::RiskForcePush,
     Item::RiskSshKey,
     Item::RiskDelete,
@@ -579,14 +658,22 @@ impl Item {
             | Item::WorkerOrder3
             | Item::WorkerOrder4
             | Item::TargetAgent
+            | Item::AgentBin
             | Item::Model
             | Item::Effort
+            | Item::AgentSandbox
             | Item::Role(RoleSlot::Coordinator | RoleSlot::Worker, _)
             | Item::List(
                 ListKey::RoleAllow(RoleSlot::Coordinator | RoleSlot::Worker)
-                | ListKey::RoleBlock(RoleSlot::Coordinator | RoleSlot::Worker),
+                | ListKey::RoleBlock(RoleSlot::Coordinator | RoleSlot::Worker)
+                | ListKey::AgentModels
+                | ListKey::AgentArgs
+                | ListKey::AgentEnv
+                | ListKey::AgentAllowedTools
+                | ListKey::AgentDisallowedTools,
             ) => 0,
             Item::List(ListKey::HandoffFallback | ListKey::IdleRoles) => 2,
+            Item::List(ListKey::SandboxExtraRwPaths) => 3,
             Item::SpawnWorktree
             | Item::SpawnConfirm
             | Item::SpawnMaxEffort
@@ -726,6 +813,14 @@ impl Item {
             Item::List(ListKey::SymlinkPaths) => tr!("worktree 連結路徑"),
             Item::List(ListKey::HandoffFallback) => tr!("換手目標"),
             Item::List(ListKey::IdleRoles) => tr!("閒置 compact 的角色"),
+            Item::List(ListKey::AgentModels) => tr!("{agent} 的候選 model", agent = s.agent),
+            Item::List(ListKey::AgentArgs) => tr!("{agent} 的額外參數", agent = s.agent),
+            Item::List(ListKey::AgentEnv) => tr!("{agent} 的環境變數", agent = s.agent),
+            Item::List(ListKey::AgentAllowedTools) => tr!("{agent} 允許的工具", agent = s.agent),
+            Item::List(ListKey::AgentDisallowedTools) => {
+                tr!("{agent} 禁用的工具", agent = s.agent)
+            }
+            Item::List(ListKey::SandboxExtraRwPaths) => tr!("額外可寫入路徑"),
             Item::DefaultAgent => tr!("預設 agent"),
             Item::DefaultRole => tr!("預設角色"),
             Item::DefaultPermission => tr!("預設權限"),
@@ -734,8 +829,10 @@ impl Item {
             Item::WorkerOrder3 => tr!("第 3 順位"),
             Item::WorkerOrder4 => tr!("第 4 順位"),
             Item::TargetAgent => tr!("設定對象"),
+            Item::AgentBin => tr!("{agent} 的執行檔", agent = s.agent),
             Item::Model => tr!("{agent} 的預設 model", agent = s.agent),
             Item::Effort => tr!("{agent} 的預設 effort", agent = s.agent),
+            Item::AgentSandbox => tr!("{agent} 的內建沙箱", agent = s.agent),
             Item::SpawnWorktree => tr!("使用獨立 worktree"),
             Item::SpawnConfirm => tr!("高消耗時的確認"),
             Item::SpawnMaxEffort => tr!("免確認的 effort 上限"),
@@ -813,7 +910,9 @@ impl Item {
         let agent = c.agents.get(&s.agent);
         match self {
             Item::Role(role, field) => role_value(c, role, field),
-            Item::List(ListKey::IdleRoles) if ListKey::IdleRoles.entries(c).is_empty() => {
+            Item::List(ListKey::IdleRoles)
+                if ListKey::IdleRoles.entries(c, &s.agent).is_empty() =>
+            {
                 tr!("(無)")
             }
             Item::List(_) => self.rules_summary(s),
@@ -833,8 +932,10 @@ impl Item {
                 c.defaults.worker_order.get(n).cloned().unwrap_or_default()
             }
             Item::TargetAgent => s.agent.clone(),
+            Item::AgentBin => agent.and_then(|a| a.bin.clone()).unwrap_or_default(),
             Item::Model => agent.and_then(|a| a.model.clone()).unwrap_or_default(),
             Item::Effort => agent.and_then(|a| a.effort.clone()).unwrap_or_default(),
+            Item::AgentSandbox => agent.and_then(|a| a.sandbox.clone()).unwrap_or_default(),
             Item::SpawnWorktree => on_off(c.agent_spawn.worktree()),
             Item::SpawnConfirm => c.agent_spawn.confirm().to_string(),
             Item::SpawnMaxEffort => c.agent_spawn.max_effort().to_string(),
@@ -969,7 +1070,7 @@ impl Item {
         let mut out = match self {
             Item::List(_) => return self.rules(s),
             Item::Role(role, field) => role_choices(s, role, field),
-            Item::GitPreMerge | Item::CollabExtra | Item::CollabPromptFile => {
+            Item::GitPreMerge | Item::CollabExtra | Item::CollabPromptFile | Item::AgentBin => {
                 vec![pair("", &tr!("未設定"))]
             }
             Item::XHostPairedHosts => return Vec::new(),
@@ -1021,6 +1122,12 @@ impl Item {
                 v.extend(ertangle_adapter::EFFORT_LEVELS.iter().map(|l| pair(l, l)));
                 v
             }
+            Item::AgentSandbox => vec![
+                pair("", &tr!("未設定 (自動)")),
+                pair("read-only", "read-only"),
+                pair("workspace-write", "workspace-write"),
+                pair("danger-full-access", "danger-full-access"),
+            ],
             Item::SpawnWorktree
             | Item::ReviewSpawnIfMissing
             | Item::ReviewGateMerge
@@ -1320,9 +1427,40 @@ impl Item {
             Item::WorkerOrder1 | Item::WorkerOrder2 | Item::WorkerOrder3 | Item::WorkerOrder4 => {
                 tr!("Coordinator 呼叫 ertangle_spawn 未指定 agent 時，依此順序挑第一個已安裝且額度充足的 agent。")
             }
-            Item::TargetAgent => tr!("切換下方兩列「預設 model / effort」所設定的目標 agent。"),
+            Item::TargetAgent => tr!("切換下方各列所設定的目標 agent。"),
+            Item::AgentBin => tr!(
+                "agents.{agent}.bin：覆寫 {agent} 的 CLI 執行檔路徑或名稱，留空則依 PATH 尋找預設執行檔。",
+                agent = s.agent
+            ),
             Item::Model => tr!("新 session 未指定 model 時使用；未設定時由 agent 自己決定。按 Enter 可搜尋清單。"),
+            Item::List(ListKey::AgentModels) => tr!(
+                "agents.{agent}.models：附加在 TUI model 選擇器中的候選 model 名稱。按 Enter 開啟清單，輸入文字可新增，按 Del 刪除。專案清單非空時取代全域清單。",
+                agent = s.agent
+            ),
             Item::Effort => tr!("該 agent 的預設推理深度 (僅 claude / codex 等支援 effort 的 agent 生效)。"),
+            Item::List(ListKey::AgentArgs) => tr!(
+                "agents.{agent}.args：啟動 {agent} CLI 時附加的命令列參數，每項一個參數。按 Enter 開啟清單，輸入文字可新增，按 Del 刪除。專案清單非空時取代全域清單。",
+                agent = s.agent
+            ),
+            Item::List(ListKey::AgentEnv) => tr!(
+                "agents.{agent}.env：啟動 {agent} 時傳入的環境變數，格式為 KEY=VALUE。按 Enter 開啟清單，輸入 KEY=VALUE 可新增或覆寫，按 Del 刪除。專案設定會與全域合併並覆寫同名鍵。",
+                agent = s.agent
+            ),
+            Item::List(ListKey::AgentAllowedTools) => tr!(
+                "agents.{agent}.allowed_tools：允許 {agent} 使用的工具白名單 (例如 Read、Bash(git *))。按 Enter 開啟清單，輸入文字可新增，按 Del 刪除。專案清單非空時取代全域清單。",
+                agent = s.agent
+            ),
+            Item::List(ListKey::AgentDisallowedTools) => tr!(
+                "agents.{agent}.disallowed_tools：禁止 {agent} 使用的工具黑名單。按 Enter 開啟清單，輸入文字可新增，按 Del 刪除。專案清單非空時取代全域清單。",
+                agent = s.agent
+            ),
+            Item::AgentSandbox => tr!(
+                "agents.{agent}.sandbox：指定 agent 自身的沙箱模式 (目前僅 codex 使用：read-only / workspace-write / danger-full-access)，留空則依權限模式自動決定。",
+                agent = s.agent
+            ),
+            Item::List(ListKey::SandboxExtraRwPaths) => tr!(
+                "sandbox.extra_rw_paths：外層沙箱中額外掛載為可讀寫的本機絕對路徑。按 Enter 開啟清單，輸入路徑可新增，按 Del 刪除。僅限全域。"
+            ),
             Item::SpawnWorktree => tr!("開啟時，agent 透過 ertangle_spawn 建立的子 session 會自動取得獨立 git worktree。"),
             Item::SpawnConfirm => tr!("agent 要用高階 model 或超過 effort 上限建立子 session 時是否問你。不問時，過高的 effort 會調降，不允許的 model 會被拒絕。"),
             Item::SpawnMaxEffort => tr!("超過此 effort 等級的 spawn 請求會依上方策略要求確認。"),
@@ -1452,6 +1590,7 @@ impl Item {
             Item::GitPreMerge
                 | Item::CollabExtra
                 | Item::CollabPromptFile
+                | Item::AgentBin
                 | Item::Role(_, RoleField::Instructions)
         )
     }
@@ -1489,8 +1628,12 @@ impl Item {
     pub(crate) fn is_project_overridable(self) -> bool {
         !matches!(
             self,
-            Item::List(ListKey::RoleAllow(_) | ListKey::RoleBlock(_) | ListKey::SpawnAllow)
-                | Item::GitPreMerge
+            Item::List(
+                ListKey::RoleAllow(_)
+                    | ListKey::RoleBlock(_)
+                    | ListKey::SpawnAllow
+                    | ListKey::SandboxExtraRwPaths,
+            ) | Item::GitPreMerge
                 | Item::CollabPromptFile
                 | Item::LimitMaxDepth
                 | Item::LimitSessionTokens
@@ -1536,7 +1679,7 @@ impl Item {
             Item::Role(role, field) => !role_value_set(l, role, field).is_empty(),
             Item::List(ListKey::ReviewFocus) => l.review.focus.is_some(),
             Item::List(ListKey::IdleRoles) => l.auto_compact.idle_roles.is_some(),
-            Item::List(list) => !list.is_global_only() && !list.entries(l).is_empty(),
+            Item::List(list) => !list.is_global_only() && !list.entries(l, &s.agent).is_empty(),
             Item::SharedWorktreeDeps => l.agent_spawn.shared_worktree_deps.is_some(),
             Item::GitAutoMergeQueue => l.git.auto_merge_queue.is_some(),
             Item::GitAutoResolve => l.git.auto_resolve_conflicts.is_some(),
@@ -1561,8 +1704,10 @@ impl Item {
                 !l.defaults.worker_order.is_empty()
             }
             Item::TargetAgent => false,
+            Item::AgentBin => agent.and_then(|a| a.bin.as_ref()).is_some(),
             Item::Model => agent.and_then(|a| a.model.as_ref()).is_some(),
             Item::Effort => agent.and_then(|a| a.effort.as_ref()).is_some(),
+            Item::AgentSandbox => agent.and_then(|a| a.sandbox.as_ref()).is_some(),
             Item::SharedCargoTarget => l.agent_spawn.shared_cargo_target.is_some(),
             Item::MergeStrategy => l.git.merge_strategy.is_some(),
             Item::ReviewMode => l.review.mode.is_some(),
@@ -1630,9 +1775,13 @@ impl Item {
     }
 
     fn table_and_key(self, agent: &str) -> Option<(Vec<String>, &'static str)> {
+        if let Item::List(list) = self {
+            let (tbl, key) = list.table_and_key(agent);
+            return Some((tbl.into_iter().map(str::to_string).collect(), key));
+        }
         let (tbl, key): (&[&str], &str) = match self {
             Item::Role(role, field) => (role.table(), field.key()),
-            Item::List(list) => list.table_and_key(),
+            Item::List(_) => return None,
             Item::SharedWorktreeDeps => (&["agent_spawn"], "shared_worktree_deps"),
             Item::GitPreMerge => (&["git"], "pre_merge_command"),
             Item::GitAutoMergeQueue => (&["git"], "auto_merge_queue"),
@@ -1647,8 +1796,10 @@ impl Item {
             Item::WorkerOrder1 | Item::WorkerOrder2 | Item::WorkerOrder3 | Item::WorkerOrder4 => {
                 (&["defaults"], "worker_order")
             }
+            Item::AgentBin => (&["agents", agent], "bin"),
             Item::Model => (&["agents", agent], "model"),
             Item::Effort => (&["agents", agent], "effort"),
+            Item::AgentSandbox => (&["agents", agent], "sandbox"),
             Item::SpawnWorktree => (&["agent_spawn"], "worktree"),
             Item::SpawnConfirm => (&["agent_spawn"], "confirm"),
             Item::SpawnMaxEffort => (&["agent_spawn"], "max_effort"),
@@ -1990,10 +2141,10 @@ impl Item {
             let inherited = |entry: &String| {
                 matches!(s.scope, Scope::Project(_))
                     && !list.is_global_only()
-                    && !list.entries(&s.local_cfg).contains(entry)
+                    && !list.entries(&s.local_cfg, &s.agent).contains(entry)
             };
             return list
-                .entries(&s.cfg)
+                .entries(&s.cfg, &s.agent)
                 .iter()
                 .map(|e| {
                     if inherited(e) {
@@ -2114,6 +2265,7 @@ fn edit_config_list(s: &mut Settings, list: ListKey, edit: ListEdit<'_>) -> Stri
     if project && list.is_global_only() {
         return tr!("此設定僅限全域 config.toml (請按 s 切換回全域)");
     }
+    let agent = s.agent.clone();
     match edit {
         ListEdit::Add(entry) => {
             if let Some(reason) = list.invalid_reason(entry) {
@@ -2121,29 +2273,42 @@ fn edit_config_list(s: &mut Settings, list: ListKey, edit: ListEdit<'_>) -> Stri
             }
         }
         ListEdit::Remove(entry) => {
-            let has = |cfg: &Config| list.entries(cfg).iter().any(|e| e == entry);
+            let has = |cfg: &Config| list.entries(cfg, &agent).iter().any(|e| e == entry);
             if project && !list.replaces_inherited() && has(&s.cfg) && !has(&s.local_cfg) {
                 return tr!("這是全域設定的項目，請按 s 切換到全域再刪除");
             }
         }
     }
     let path = s.target_path();
-    let saved = if list.replaces_inherited() {
+    let saved = if list == ListKey::AgentEnv {
+        s.reload_configs();
+        let target_cfg = if project { &s.local_cfg } else { &s.cfg };
+        edit_agent_env(&path, target_cfg, &agent, edit)
+    } else if list.replaces_inherited() {
         // Read again: the file may have been edited since the panel opened.
         s.reload_configs();
-        write_effective_list(&path, list, list.entries(&s.cfg), edit)
+        write_effective_list(&path, list, &agent, list.entries(&s.cfg, &agent), edit)
     } else {
-        let (table, key) = list.table_and_key();
-        Config::edit_list(&path, table, key, edit)
+        let (table, key) = list.table_and_key(&agent);
+        Config::edit_list(&path, &table, key, edit)
     };
     s.reload_configs();
-    // A project file cannot hold an empty fallback: it inherits the global one instead.
-    let inherited =
+    // A project file cannot hold an empty list for keys that inherit from global when empty.
+    let inherited_fallback =
         list == ListKey::HandoffFallback && project && s.local_cfg.handoff.fallback.is_empty();
+    let inherited_list = project
+        && list.replaces_inherited()
+        && list != ListKey::IdleRoles
+        && list != ListKey::HandoffFallback
+        && list.entries(&s.local_cfg, &agent).is_empty()
+        && !list.entries(&s.cfg, &agent).is_empty();
     match (saved, edit) {
         (Err(e), _) => tr!("寫入設定失敗：{e}", e = e),
-        (Ok(true), ListEdit::Remove(_)) if inherited => {
+        (Ok(true), ListEdit::Remove(_)) if inherited_fallback => {
             tr!("專案清單已清空，沿用全域的換手目標")
+        }
+        (Ok(true), ListEdit::Remove(_)) if inherited_list => {
+            tr!("專案清單已清空，沿用全域設定")
         }
         (Ok(true), ListEdit::Add(value)) => tr!("已新增：{value}", value = value),
         (Ok(true), ListEdit::Remove(value)) => tr!("已刪除：{value}", value = value),
@@ -2152,11 +2317,58 @@ fn edit_config_list(s: &mut Settings, list: ListKey, edit: ListEdit<'_>) -> Stri
     }
 }
 
+/// Adds, updates, or removes one `KEY=VALUE` entry in `[agents.<agent>.env]`.
+fn edit_agent_env(
+    path: &std::path::Path,
+    target_cfg: &Config,
+    agent: &str,
+    edit: ListEdit<'_>,
+) -> anyhow::Result<bool> {
+    use ertangle_daemon::config::TomlValue;
+
+    let existing = target_cfg.agents.get(agent).map(|a| &a.env);
+    match edit {
+        ListEdit::Add(entry) => {
+            let Some((key, value)) = parse_env_entry(entry) else {
+                return Ok(false);
+            };
+            if existing.and_then(|m| m.get(key)).map(String::as_str) == Some(value) {
+                return Ok(false);
+            }
+            Config::set_toml(
+                path,
+                &["agents", agent, "env"],
+                key,
+                Some(TomlValue::String(value.to_string())),
+            )?;
+            Ok(true)
+        }
+        ListEdit::Remove(entry) => {
+            let Some((key, _)) = entry.split_once('=') else {
+                return Ok(false);
+            };
+            let Some(map) = existing else {
+                return Ok(false);
+            };
+            if !map.contains_key(key) {
+                return Ok(false);
+            }
+            if map.len() == 1 {
+                Config::set_toml(path, &["agents", agent], "env", None)?;
+            } else {
+                Config::set_toml(path, &["agents", agent, "env"], key, None)?;
+            }
+            Ok(true)
+        }
+    }
+}
+
 /// Writes the whole list to `path`, starting from the entries in effect, so that editing an
 /// inherited or built-in list keeps its other entries. Reports whether the list changed.
 fn write_effective_list(
     path: &std::path::Path,
     list: ListKey,
+    agent: &str,
     mut entries: Vec<String>,
     edit: ListEdit<'_>,
 ) -> anyhow::Result<bool> {
@@ -2176,8 +2388,8 @@ fn write_effective_list(
     // An empty `idle_roles` means no role; without the key it means the coordinator.
     let value = (!entries.is_empty() || list == ListKey::IdleRoles)
         .then(|| TomlValue::Array(entries.into_iter().map(TomlValue::String).collect()));
-    let (table, key) = list.table_and_key();
-    Config::set_toml(path, table, key, value)?;
+    let (table, key) = list.table_and_key(agent);
+    Config::set_toml(path, &table, key, value)?;
     Ok(true)
 }
 
@@ -2557,6 +2769,19 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         );
         return;
     }
+    if item == Item::AgentSandbox
+        && !matches!(
+            value.as_str(),
+            "" | "read-only" | "workspace-write" | "danger-full-access"
+        )
+    {
+        app.status = tr!(
+            "無效的設定值：{key} = {value}",
+            key = format!("agents.{}.sandbox", s.agent),
+            value = value
+        );
+        return;
+    }
     let path = s.target_path();
     if let Some(slot) = item.worker_slot() {
         let mut order = s.cfg.defaults.worker_order.clone();
@@ -2752,7 +2977,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::ReviewAutoArchive => (&["review"], "auto_archive_ephemeral"),
         Item::ReviewReadOnlySandbox => (&["review"], "read_only_sandbox"),
         // Written by `apply_text`.
-        Item::GitPreMerge | Item::CollabExtra | Item::CollabPromptFile => return,
+        Item::GitPreMerge | Item::CollabExtra | Item::CollabPromptFile | Item::AgentBin => return,
         Item::CollabInstructions => (&["collab"], "instructions"),
         Item::CollabDelegation => (&["collab"], "delegation"),
         Item::InjectSkill => (&["collab"], "inject_skill"),
@@ -2805,6 +3030,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::Theme => return,
         Item::Model => (&["agents", ""], "model"),
         Item::Effort => (&["agents", ""], "effort"),
+        Item::AgentSandbox => (&["agents", ""], "sandbox"),
         Item::Role(..) | Item::List(_) => return,
         Item::TargetAgent => return,
         Item::WorkerOrder1 | Item::WorkerOrder2 | Item::WorkerOrder3 | Item::WorkerOrder4 => return,
@@ -4050,16 +4276,9 @@ mod tests {
         "tui.projects",
     ];
 
-    /// Keys still without a Settings row (T232 batches 4 and 5). Only ever remove entries.
+    /// Keys still without a Settings row (T232 batch 5). Only ever remove entries.
     const PENDING_T232: &[&str] = &[
         "playbooks.*",
-        "agents.*.bin",
-        "agents.*.models",
-        "agents.*.args",
-        "agents.*.env",
-        "agents.*.allowed_tools",
-        "agents.*.disallowed_tools",
-        "agents.*.sandbox",
         "tui.layout",
         "tui.theme_colors",
         "tui.notify",
@@ -4072,7 +4291,6 @@ mod tests {
         "cross_host.scratch_ttl_hours",
         "cross_host.host_name",
         "cross_host.allow_unauthenticated_pairing",
-        "sandbox.extra_rw_paths",
     ];
 
     /// The `config.toml` keys a Settings row writes.
@@ -4154,7 +4372,7 @@ mod tests {
             press(&mut app, KeyCode::Enter);
             type_text(&mut app, "fable");
             press(&mut app, KeyCode::Enter);
-            let entries = |path: &std::path::Path| list.entries(&Config::load_file(path)).to_vec();
+            let entries = |path: &std::path::Path| list.entries(&Config::load_file(path), "");
             assert_eq!(entries(&path), ["opus", "fable"], "{list:?}");
             // The cursor sits on the entry just added.
             press(&mut app, KeyCode::Delete);
@@ -4549,7 +4767,7 @@ mod tests {
         apply_value(&mut app, None, "worker".into());
         let s = app.settings.as_mut().unwrap();
         assert_eq!(
-            ListKey::IdleRoles.entries(&s.cfg),
+            ListKey::IdleRoles.entries(&s.cfg, &s.agent),
             ["coordinator", "worker"]
         );
         for entry in ["coordinator", "worker"] {
@@ -4560,5 +4778,134 @@ mod tests {
             Some(Vec::new())
         );
         assert_eq!(item.current(s), "(無)");
+    }
+
+    #[test]
+    fn agent_and_sandbox_rows_write_the_right_keys() {
+        let dir = ertangle_test_support::temp_dir("settings-b4-write");
+        let (mut app, path) = app_with_settings(&dir, Item::AgentBin);
+        app.settings.as_mut().unwrap().agent = "codex".into();
+
+        enter_text(&mut app, "/usr/local/bin/codex");
+        for (item, value) in [
+            (Item::List(ListKey::AgentModels), "gpt-5"),
+            (Item::List(ListKey::AgentArgs), "--full-auto"),
+            (Item::List(ListKey::AgentEnv), "RUST_LOG=debug"),
+            (Item::List(ListKey::AgentEnv), "API_URL=https://a=b"),
+            (Item::List(ListKey::AgentAllowedTools), "Read"),
+            (Item::List(ListKey::AgentDisallowedTools), "WebFetch"),
+            (Item::AgentSandbox, "workspace-write"),
+            (
+                Item::List(ListKey::SandboxExtraRwPaths),
+                "/opt/shared-cache",
+            ),
+        ] {
+            select(&mut app, item);
+            apply_value(&mut app, None, value.into());
+        }
+
+        let cfg = Config::load_file(&path);
+        let codex = &cfg.agents["codex"];
+        assert_eq!(codex.bin.as_deref(), Some("/usr/local/bin/codex"));
+        assert_eq!(codex.models, ["gpt-5"]);
+        assert_eq!(codex.args, ["--full-auto"]);
+        assert_eq!(codex.env.get("RUST_LOG").map(String::as_str), Some("debug"));
+        assert_eq!(
+            codex.env.get("API_URL").map(String::as_str),
+            Some("https://a=b")
+        );
+        assert_eq!(codex.allowed_tools, ["Read"]);
+        assert_eq!(codex.disallowed_tools, ["WebFetch"]);
+        assert_eq!(codex.sandbox.as_deref(), Some("workspace-write"));
+        assert_eq!(cfg.sandbox.extra_rw_paths, ["/opt/shared-cache"]);
+
+        // Updating an existing env key overwrites its value; deleting the last key removes `env`.
+        let s = app.settings.as_mut().unwrap();
+        edit_config_list(s, ListKey::AgentEnv, ListEdit::Add("RUST_LOG=info"));
+        assert_eq!(
+            Config::load_file(&path).agents["codex"]
+                .env
+                .get("RUST_LOG")
+                .map(String::as_str),
+            Some("info")
+        );
+        for entry in ["RUST_LOG=info", "API_URL=https://a=b"] {
+            edit_config_list(s, ListKey::AgentEnv, ListEdit::Remove(entry));
+        }
+        assert!(Config::load_file(&path).agents["codex"].env.is_empty());
+    }
+
+    #[test]
+    fn agent_and_sandbox_rows_reject_invalid_entries() {
+        let dir = ertangle_test_support::temp_dir("settings-b4-invalid");
+        let (mut app, path) = app_with_settings(&dir, Item::AgentSandbox);
+        for (item, typed) in [
+            (Item::AgentSandbox, "full-auto"),
+            (Item::List(ListKey::AgentModels), "gpt 5"),
+            (Item::List(ListKey::AgentModels), "a,b"),
+            (Item::List(ListKey::AgentArgs), ""),
+            (Item::List(ListKey::AgentArgs), "a\nb"),
+            (Item::List(ListKey::AgentEnv), "NO_EQUALS"),
+            (Item::List(ListKey::AgentEnv), "=value"),
+            (Item::List(ListKey::AgentEnv), "1BAD=value"),
+            (Item::List(ListKey::AgentEnv), "BAD-KEY=value"),
+            (Item::List(ListKey::AgentEnv), "KEY=bad\nval"),
+            (Item::List(ListKey::AgentAllowedTools), ""),
+            (Item::List(ListKey::AgentDisallowedTools), ""),
+            (Item::List(ListKey::SandboxExtraRwPaths), ""),
+            (Item::List(ListKey::SandboxExtraRwPaths), "relative/path"),
+        ] {
+            select(&mut app, item);
+            app.status.clear();
+            apply_value(&mut app, None, typed.into());
+            assert!(!app.status.is_empty(), "{item:?} {typed:?}");
+            assert!(!path.exists(), "{item:?} {typed:?}: {}", app.status);
+        }
+    }
+
+    #[test]
+    fn agent_and_sandbox_scope_rules_match_daemon_layering() {
+        let dir = ertangle_test_support::temp_dir("settings-b4-scope");
+        std::fs::write(
+            dir.join("config.toml"),
+            "[agents.claude]\nargs = [\"--verbose\"]\n[agents.claude.env]\nFOO = \"global\"\n",
+        )
+        .unwrap();
+        let (mut app, path) = app_with_settings(&dir, Item::List(ListKey::SandboxExtraRwPaths));
+        app.settings.as_mut().unwrap().agent = "claude".into();
+        press(&mut app, KeyCode::Char('s'));
+
+        // `sandbox.extra_rw_paths` is global-only.
+        assert!(!Item::List(ListKey::SandboxExtraRwPaths).is_project_overridable());
+        apply_value(&mut app, None, "/opt/shared".into());
+        assert!(app.status.contains("config.toml"), "{}", app.status);
+        let local_path = project_config_path(&dir.join("repo"));
+        assert!(!local_path.exists());
+
+        // `agents.*` keys are project-overridable.
+        select(&mut app, Item::AgentBin);
+        enter_text(&mut app, "/opt/bin/claude");
+        select(&mut app, Item::AgentSandbox);
+        apply_value(&mut app, None, "read-only".into());
+        // Inherited `args` are kept when adding in project scope.
+        select(&mut app, Item::List(ListKey::AgentArgs));
+        apply_value(&mut app, None, "--debug".into());
+        // `env` merges key-by-key; global-only key cannot be removed in project scope.
+        let s = app.settings.as_mut().unwrap();
+        app.status = edit_config_list(s, ListKey::AgentEnv, ListEdit::Remove("FOO=global"));
+        assert!(app.status.contains("全域"), "{}", app.status);
+        edit_config_list(s, ListKey::AgentEnv, ListEdit::Add("BAR=local"));
+
+        let local = Config::load_file(&local_path);
+        let claude = &local.agents["claude"];
+        assert_eq!(claude.bin.as_deref(), Some("/opt/bin/claude"));
+        assert_eq!(claude.sandbox.as_deref(), Some("read-only"));
+        assert_eq!(claude.args, ["--verbose", "--debug"]);
+        assert_eq!(claude.env.get("BAR").map(String::as_str), Some("local"));
+        assert!(!claude.env.contains_key("FOO"));
+        assert_eq!(
+            Config::load_file(&path).agents["claude"].args,
+            ["--verbose"]
+        );
     }
 }

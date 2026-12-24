@@ -139,6 +139,8 @@ auto_resolve_conflicts = true     # MCP/CLI merges: auto-resolve trivial conflic
 
 > **Limits and handoff in the TUI**: `:settings` also edits `limits.max_depth`, `limits.session_tokens`, `roles.<role>.session_tokens` and `session_usd`, `agent_spawn.max_live_children` and `[sessions]` (all global only there; a project file can still lower the limits by hand), plus `defaults.max_agent_permission`, `[handoff]`, `auto_compact.idle_min_tokens`, `auto_compact.idle_roles` and `roles.reviewer.auto_compact_max_tokens`, which follow the Global / Project scope. Editing a list in project scope starts from the entries in effect. An empty `idle_roles` turns idle compact off for every role. A project cannot hold an empty `handoff.fallback`: removing every entry there goes back to the global list. Unlike the other lists, inherited entries of these two can be removed in project scope.
 
+> **Per-agent and sandbox settings in the TUI**: `:settings` edits `[agents.<kind>]` (`bin`, `model`, `models`, `effort`, `args`, `env`, `allowed_tools`, `disallowed_tools`, `sandbox`) under tab 1 for the selected target agent, and `[sandbox] extra_rw_paths` (global only, absolute host paths) under tab 4. `env` is edited as `KEY=VALUE` entries and merges key-by-key across Global and Project scope; project `models`, `args`, `allowed_tools` and `disallowed_tools` lists replace the global list when non-empty and inherit it when emptied.
+
 > [!TIP]
 > If `<repo>/.ertangle/instructions.md` exists (up to 8 KB), its content is appended to the agent's system prompt during initialization.
 >

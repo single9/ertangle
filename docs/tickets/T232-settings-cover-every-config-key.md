@@ -53,7 +53,7 @@ Split into batches, one worker each, in this order:
 1. Role and spawn model rules: `roles.*.allowed_models` / `blocked_models`, `agent_spawn.allowed_models`, worker and coordinator `agent` / `model` / `effort` / `permission` / `read_only`. Name the key in the spawn confirmation text.
 2. Limits and handoff: `limits.max_depth`, `limits.session_tokens`, `agent_spawn.max_live_children`, `auto_compact.idle_min_tokens`, `roles.*.session_tokens`, `roles.reviewer.auto_compact_max_tokens`, `roles.*.session_usd`, `defaults.max_agent_permission`, `[handoff]`, `[sessions]`, `auto_compact.idle_roles`.
 3. Git, review and collaboration: the `[git]`, `[review]`, `[collab]` rows, `roles.*.instructions`, `agent_spawn.shared_worktree_deps` / `symlink_paths`.
-4. Agents and sandbox: the `[agents.*]` rows, `sandbox.extra_rw_paths`.
+4. Agents and sandbox: the `[agents.*]` rows, `sandbox.extra_rw_paths` (done).
 5. Hosts and interface: the `[cross_host]`, `[tui]`, `[web]` / `[listen]` rows, then `[playbooks]`.
 
 Each batch adds help text, i18n entries, and updates `docs/CONFIG*` and `docs/TUI-GUIDE*`.
