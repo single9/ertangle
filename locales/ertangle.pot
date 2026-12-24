@@ -3593,7 +3593,7 @@ msgstr ""
 msgid "寫入 token 檔失敗：{e}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "寫入設定失敗：{e}"
 msgstr ""
 
@@ -7149,6 +7149,14 @@ msgstr ""
 msgid "搜尋 {current}/{total}"
 msgstr ""
 
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+msgid "無效的內容：不可空白，也不可含換行或控制字元"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "無效的路徑：{value} (須為 repo 內的相對路徑，不可含 .. 或 .git)"
+msgstr ""
+
 #: crates/ertangle-tui/src/settings.rs
 msgid "無效的 model 名稱：{value} (不可含空白或逗號，一次新增一個)"
 msgstr ""
@@ -7282,6 +7290,14 @@ msgid "免確認的 model"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "審查重點"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "worktree 連結路徑"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "預設 agent"
 msgstr ""
 
@@ -7359,6 +7375,38 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "退回修改的輪數上限"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "worktree 共用相依套件"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "合併前驗證指令"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "自動合併佇列"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "自動解決合併衝突"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "審查後封存 Reviewer"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Reviewer 唯讀沙箱"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "附加協作說明"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "協作說明檔案"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7493,16 +7541,16 @@ msgstr ""
 msgid "主題"
 msgstr ""
 
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+msgid "未設定"
+msgstr ""
+
 #: crates/ertangle-tui/src/settings.rs
 msgid "先詢問"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "允許"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
-msgid "未設定"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7603,6 +7651,46 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "agent_spawn.allowed_models：agent 建立子 session 時，名稱含這些文字的 model 免確認，空白表示不限制。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "review.focus：請 Reviewer 特別注意的重點。專案清單非空時取代全域清單。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "agent_spawn.symlink_paths：建立 worktree 時要從 repo 連結過去的相對路徑。專案清單附加在全域清單之後。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "agent_spawn.shared_worktree_deps：新 worktree 連結 repo 的 node_modules、.venv 與本機設定檔，並套用 symlink_paths。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "git.pre_merge_command：合併 worker 分支前在其 worktree 執行的指令，失敗就不合併。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "git.auto_merge_queue：worker 任務完成後依序自動合併分支。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "git.auto_resolve_conflicts：合併時自動解決簡單衝突，解不了的交給 worker 處理。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "review.auto_archive_ephemeral：自動建立的 Reviewer 送出結果後封存。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "review.read_only_sandbox：自動建立的 Reviewer 在唯讀 OS 沙箱中執行。專案只能開啟，不能關閉全域的設定。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "collab.extra：附加在每個 agent 協作說明後的文字。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "collab.prompt_file：內容會附加到每個 agent 協作說明的檔案，相對路徑以全域設定目錄為準。僅限全域。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7858,6 +7946,10 @@ msgid "無法讀取"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "{rule} (全域)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "{rule} (專案)"
 msgstr ""
 
@@ -7877,7 +7969,7 @@ msgstr ""
 msgid "這是專案的規則，請編輯專案的 .ertangle/policy.toml"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "已儲存到 {path}"
 msgstr ""
 
@@ -7887,6 +7979,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已刪除規則：{rule}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "這是全域設定的項目，請按 s 切換到全域再刪除"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7905,7 +8001,7 @@ msgstr ""
 msgid "清單裡沒有：{value}"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "已儲存到 {path} (新建立的 session 起生效)"
 msgstr ""
 
@@ -7938,6 +8034,10 @@ msgid "唯讀"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "角色說明"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "roles.{role}.agent：{role} session 固定使用的 agent CLI。換成其他 agent 時不沿用原本的 model。"
 msgstr ""
 
@@ -7958,6 +8058,10 @@ msgid "roles.{role}.read_only：{role} session 啟動時要求 agent CLI 使用�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "roles.{role}.instructions：只附加在 {role} session 協作說明後的文字。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "已關閉遠端監聽並儲存至 {path} (重啟 daemon 後生效)"
 msgstr ""
 
@@ -7970,11 +8074,19 @@ msgid "已儲存至 {path} (重啟 daemon 後生效)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "讀不到檔案 {path}：{e}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "無效的數字：{value}"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "請先設定 Reviewer agent，再指定 Reviewer model"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "專案設定只能開啟唯讀沙箱，請按 s 切換到全域再關閉"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

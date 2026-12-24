@@ -48,6 +48,7 @@ pub(crate) enum RoleField {
     Effort,
     Permission,
     ReadOnly,
+    Instructions,
 }
 
 impl RoleField {
@@ -58,6 +59,7 @@ impl RoleField {
             RoleField::Effort => "effort",
             RoleField::Permission => "permission",
             RoleField::ReadOnly => "read_only",
+            RoleField::Instructions => "instructions",
         }
     }
 }
@@ -68,6 +70,8 @@ pub(crate) enum ListKey {
     RoleAllow(RoleSlot),
     RoleBlock(RoleSlot),
     SpawnAllow,
+    ReviewFocus,
+    SymlinkPaths,
 }
 
 impl ListKey {
@@ -76,6 +80,8 @@ impl ListKey {
             ListKey::RoleAllow(role) => (role.table(), "allowed_models"),
             ListKey::RoleBlock(role) => (role.table(), "blocked_models"),
             ListKey::SpawnAllow => (&["agent_spawn"], "allowed_models"),
+            ListKey::ReviewFocus => (&["review"], "focus"),
+            ListKey::SymlinkPaths => (&["agent_spawn"], "symlink_paths"),
         }
     }
 
@@ -85,8 +91,47 @@ impl ListKey {
             ListKey::RoleAllow(r) => role(r).map_or(&[], |r| &r.allowed_models),
             ListKey::RoleBlock(r) => role(r).map_or(&[], |r| &r.blocked_models),
             ListKey::SpawnAllow => &cfg.agent_spawn.allowed_models,
+            ListKey::ReviewFocus => cfg.review.focus(),
+            ListKey::SymlinkPaths => &cfg.agent_spawn.symlink_paths,
         }
     }
+
+    /// Whether only the global config file may hold this list.
+    fn is_global_only(self) -> bool {
+        !matches!(self, ListKey::ReviewFocus | ListKey::SymlinkPaths)
+    }
+
+    /// Why `entry` cannot be added to this list, if it cannot.
+    fn invalid_reason(self, entry: &str) -> Option<String> {
+        match self {
+            ListKey::ReviewFocus => invalid_text_reason(entry),
+            ListKey::SymlinkPaths => invalid_symlink_reason(entry),
+            _ => invalid_model_reason(entry),
+        }
+    }
+}
+
+fn invalid_text_reason(entry: &str) -> Option<String> {
+    (entry.is_empty() || entry.contains(char::is_control))
+        .then(|| tr!("無效的內容：不可空白，也不可含換行或控制字元"))
+}
+
+/// The daemon silently skips these paths, so they are refused when typed.
+fn invalid_symlink_reason(entry: &str) -> Option<String> {
+    use std::path::{Component, Path};
+
+    let rel = entry.trim_start_matches("./").trim_end_matches('/');
+    let bad = invalid_text_reason(rel).is_some()
+        || rel == "."
+        || Path::new(rel).components().any(|c| {
+            !matches!(c, Component::Normal(_) | Component::CurDir) || c.as_os_str() == ".git"
+        });
+    bad.then(|| {
+        tr!(
+            "無效的路徑：{value} (須為 repo 內的相對路徑，不可含 .. 或 .git)",
+            value = entry
+        )
+    })
 }
 
 /// Why `entry` cannot be stored in a model list, if it cannot.
@@ -120,6 +165,14 @@ pub(crate) enum Item {
     AutoResume,
     SharedCargoTarget,
     MergeStrategy,
+    SharedWorktreeDeps,
+    GitPreMerge,
+    GitAutoMergeQueue,
+    GitAutoResolve,
+    ReviewAutoArchive,
+    ReviewReadOnlySandbox,
+    CollabExtra,
+    CollabPromptFile,
     ReviewMode,
     ReviewSpawnIfMissing,
     ReviewGateMerge,
@@ -163,7 +216,7 @@ pub(crate) enum Item {
     Theme,
 }
 
-pub(crate) const ITEMS: [Item; 79] = [
+pub(crate) const ITEMS: [Item; 92] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -181,6 +234,7 @@ pub(crate) const ITEMS: [Item; 79] = [
     Item::Role(RoleSlot::Coordinator, RoleField::ReadOnly),
     Item::List(ListKey::RoleAllow(RoleSlot::Coordinator)),
     Item::List(ListKey::RoleBlock(RoleSlot::Coordinator)),
+    Item::Role(RoleSlot::Coordinator, RoleField::Instructions),
     Item::Role(RoleSlot::Worker, RoleField::Agent),
     Item::Role(RoleSlot::Worker, RoleField::Model),
     Item::Role(RoleSlot::Worker, RoleField::Effort),
@@ -188,12 +242,18 @@ pub(crate) const ITEMS: [Item; 79] = [
     Item::Role(RoleSlot::Worker, RoleField::ReadOnly),
     Item::List(ListKey::RoleAllow(RoleSlot::Worker)),
     Item::List(ListKey::RoleBlock(RoleSlot::Worker)),
+    Item::Role(RoleSlot::Worker, RoleField::Instructions),
     Item::SpawnWorktree,
     Item::SpawnConfirm,
     Item::SpawnMaxEffort,
     Item::List(ListKey::SpawnAllow),
     Item::SharedCargoTarget,
+    Item::SharedWorktreeDeps,
+    Item::List(ListKey::SymlinkPaths),
     Item::MergeStrategy,
+    Item::GitPreMerge,
+    Item::GitAutoMergeQueue,
+    Item::GitAutoResolve,
     Item::ReviewMode,
     Item::ReviewSpawnIfMissing,
     Item::ReviewGateMerge,
@@ -206,12 +266,18 @@ pub(crate) const ITEMS: [Item; 79] = [
     Item::Role(RoleSlot::Reviewer, RoleField::ReadOnly),
     Item::List(ListKey::RoleAllow(RoleSlot::Reviewer)),
     Item::List(ListKey::RoleBlock(RoleSlot::Reviewer)),
+    Item::Role(RoleSlot::Reviewer, RoleField::Instructions),
     Item::ReviewSuggestMinLines,
     Item::ReviewSuggestPaths,
+    Item::ReviewAutoArchive,
+    Item::ReviewReadOnlySandbox,
+    Item::List(ListKey::ReviewFocus),
     Item::CollabInstructions,
     Item::CollabDelegation,
     Item::InjectSkill,
     Item::TokenHints,
+    Item::CollabExtra,
+    Item::CollabPromptFile,
     Item::AutoCompact,
     Item::AutoCompactMidTurn,
     Item::AutoCompactIdle,
@@ -451,8 +517,16 @@ impl Item {
             | Item::ReviewMaxRounds
             | Item::ReviewPreferDifferentAgent
             | Item::ReviewSuggestMinLines
-            | Item::ReviewSuggestPaths => 1,
+            | Item::ReviewSuggestPaths
+            | Item::SharedWorktreeDeps
+            | Item::GitPreMerge
+            | Item::GitAutoMergeQueue
+            | Item::GitAutoResolve
+            | Item::ReviewAutoArchive
+            | Item::ReviewReadOnlySandbox => 1,
             Item::CollabInstructions
+            | Item::CollabExtra
+            | Item::CollabPromptFile
             | Item::CollabDelegation
             | Item::InjectSkill
             | Item::TokenHints
@@ -552,6 +626,8 @@ impl Item {
             Item::List(ListKey::RoleAllow(_)) => tr!("允許的 model"),
             Item::List(ListKey::RoleBlock(_)) => tr!("封鎖的 model"),
             Item::List(ListKey::SpawnAllow) => tr!("免確認的 model"),
+            Item::List(ListKey::ReviewFocus) => tr!("審查重點"),
+            Item::List(ListKey::SymlinkPaths) => tr!("worktree 連結路徑"),
             Item::DefaultAgent => tr!("預設 agent"),
             Item::DefaultRole => tr!("預設角色"),
             Item::DefaultPermission => tr!("預設權限"),
@@ -572,6 +648,14 @@ impl Item {
             Item::ReviewSpawnIfMissing => tr!("沒有 Reviewer 時自動建立"),
             Item::ReviewGateMerge => tr!("自動合併前須通過審查"),
             Item::ReviewMaxRounds => tr!("退回修改的輪數上限"),
+            Item::SharedWorktreeDeps => tr!("worktree 共用相依套件"),
+            Item::GitPreMerge => tr!("合併前驗證指令"),
+            Item::GitAutoMergeQueue => tr!("自動合併佇列"),
+            Item::GitAutoResolve => tr!("自動解決合併衝突"),
+            Item::ReviewAutoArchive => tr!("審查後封存 Reviewer"),
+            Item::ReviewReadOnlySandbox => tr!("Reviewer 唯讀沙箱"),
+            Item::CollabExtra => tr!("附加協作說明"),
+            Item::CollabPromptFile => tr!("協作說明檔案"),
             Item::ReviewPreferDifferentAgent => tr!("優先避開與 worker 相同的 agent"),
             Item::ReviewSuggestMinLines => tr!("建議審查行數門檻"),
             Item::ReviewSuggestPaths => tr!("建議審查路徑條件"),
@@ -619,6 +703,14 @@ impl Item {
         match self {
             Item::Role(role, field) => role_value(c, role, field),
             Item::List(_) => self.rules_summary(s),
+            Item::SharedWorktreeDeps => on_off(c.agent_spawn.shared_worktree_deps()),
+            Item::GitPreMerge => c.git.pre_merge_command.clone().unwrap_or_default(),
+            Item::GitAutoMergeQueue => on_off(c.git.auto_merge_queue()),
+            Item::GitAutoResolve => on_off(c.git.auto_resolve_conflicts()),
+            Item::ReviewAutoArchive => on_off(c.review.auto_archive_ephemeral()),
+            Item::ReviewReadOnlySandbox => on_off(c.review.read_only_sandbox()),
+            Item::CollabExtra => c.collab.extra.clone().unwrap_or_default(),
+            Item::CollabPromptFile => c.collab.prompt_file.clone().unwrap_or_default(),
             Item::DefaultAgent => c.defaults.agent.clone().unwrap_or_default(),
             Item::DefaultRole => c.defaults.role.clone().unwrap_or_default(),
             Item::DefaultPermission => c.defaults.permission.clone().unwrap_or_default(),
@@ -740,6 +832,9 @@ impl Item {
         let mut out = match self {
             Item::List(_) => return self.rules(s),
             Item::Role(role, field) => role_choices(s, role, field),
+            Item::GitPreMerge | Item::CollabExtra | Item::CollabPromptFile => {
+                vec![pair("", &tr!("未設定"))]
+            }
             Item::XHostPairedHosts => return Vec::new(),
             Item::PolicyDeny | Item::PolicyAllow => return self.rules(s),
             Item::RiskForcePush | Item::RiskSshKey | Item::RiskDelete => {
@@ -800,6 +895,11 @@ impl Item {
             | Item::AutoCompact
             | Item::AutoCompactMidTurn
             | Item::SharedCargoTarget
+            | Item::SharedWorktreeDeps
+            | Item::GitAutoMergeQueue
+            | Item::GitAutoResolve
+            | Item::ReviewAutoArchive
+            | Item::ReviewReadOnlySandbox
             | Item::KeepAwake
             | Item::Autostart
             | Item::UpdateCheck
@@ -965,7 +1065,11 @@ impl Item {
         // Include values hand-written in config.toml that are not in the list so switching doesn't overwrite them irreversibly.
         let cur = self.current(s);
         if !out.iter().any(|(v, _)| *v == cur) {
-            let label = self.limit_label(&cur).unwrap_or_else(|| cur.clone());
+            let label = if self.is_text() {
+                one_line(&cur)
+            } else {
+                self.limit_label(&cur).unwrap_or_else(|| cur.clone())
+            };
             out.push((cur, label));
         }
         out
@@ -1014,6 +1118,20 @@ impl Item {
             Item::List(ListKey::SpawnAllow) => tr!(
                 "agent_spawn.allowed_models：agent 建立子 session 時，名稱含這些文字的 model 免確認，空白表示不限制。僅限全域。"
             ),
+            Item::List(ListKey::ReviewFocus) => tr!(
+                "review.focus：請 Reviewer 特別注意的重點。專案清單非空時取代全域清單。"
+            ),
+            Item::List(ListKey::SymlinkPaths) => tr!(
+                "agent_spawn.symlink_paths：建立 worktree 時要從 repo 連結過去的相對路徑。專案清單附加在全域清單之後。"
+            ),
+            Item::SharedWorktreeDeps => tr!("agent_spawn.shared_worktree_deps：新 worktree 連結 repo 的 node_modules、.venv 與本機設定檔，並套用 symlink_paths。"),
+            Item::GitPreMerge => tr!("git.pre_merge_command：合併 worker 分支前在其 worktree 執行的指令，失敗就不合併。僅限全域。"),
+            Item::GitAutoMergeQueue => tr!("git.auto_merge_queue：worker 任務完成後依序自動合併分支。"),
+            Item::GitAutoResolve => tr!("git.auto_resolve_conflicts：合併時自動解決簡單衝突，解不了的交給 worker 處理。"),
+            Item::ReviewAutoArchive => tr!("review.auto_archive_ephemeral：自動建立的 Reviewer 送出結果後封存。"),
+            Item::ReviewReadOnlySandbox => tr!("review.read_only_sandbox：自動建立的 Reviewer 在唯讀 OS 沙箱中執行。專案只能開啟，不能關閉全域的設定。"),
+            Item::CollabExtra => tr!("collab.extra：附加在每個 agent 協作說明後的文字。"),
+            Item::CollabPromptFile => tr!("collab.prompt_file：內容會附加到每個 agent 協作說明的檔案，相對路徑以全域設定目錄為準。僅限全域。"),
             Item::DefaultAgent => tr!("新建立 session 時預設使用的 agent CLI (未設定時依環境偵測)。"),
             Item::DefaultRole => tr!("人工直接開啟新 session 的預設角色 (coordinator / worker / reviewer)。"),
             Item::DefaultPermission => tr!("ask：每次都問；auto：自動核准，高風險操作仍會問；bypass：完全不問。"),
@@ -1100,6 +1218,17 @@ impl Item {
         }
     }
 
+    /// Rows holding free text (empty = unset).
+    fn is_text(self) -> bool {
+        matches!(
+            self,
+            Item::GitPreMerge
+                | Item::CollabExtra
+                | Item::CollabPromptFile
+                | Item::Role(_, RoleField::Instructions)
+        )
+    }
+
     pub(crate) fn is_toggle(self) -> bool {
         matches!(
             self,
@@ -1108,6 +1237,11 @@ impl Item {
                 | Item::ReviewSpawnIfMissing
                 | Item::ReviewGateMerge
                 | Item::ReviewPreferDifferentAgent
+                | Item::SharedWorktreeDeps
+                | Item::GitAutoMergeQueue
+                | Item::GitAutoResolve
+                | Item::ReviewAutoArchive
+                | Item::ReviewReadOnlySandbox
                 | Item::CollabInstructions
                 | Item::InjectSkill
                 | Item::TokenHints
@@ -1126,7 +1260,9 @@ impl Item {
     pub(crate) fn is_project_overridable(self) -> bool {
         !matches!(
             self,
-            Item::List(_)
+            Item::List(ListKey::RoleAllow(_) | ListKey::RoleBlock(_) | ListKey::SpawnAllow)
+                | Item::GitPreMerge
+                | Item::CollabPromptFile
                 | Item::SpawnWorktree
                 | Item::SpawnConfirm
                 | Item::SpawnMaxEffort
@@ -1161,8 +1297,16 @@ impl Item {
         let agent = l.agents.get(&s.agent);
         match self {
             Item::Role(role, field) => !role_value_set(l, role, field).is_empty(),
-            // Every list so far is global-only.
-            Item::List(_) => false,
+            Item::List(ListKey::ReviewFocus) => l.review.focus.is_some(),
+            Item::List(list) => !list.is_global_only() && !list.entries(l).is_empty(),
+            Item::SharedWorktreeDeps => l.agent_spawn.shared_worktree_deps.is_some(),
+            Item::GitAutoMergeQueue => l.git.auto_merge_queue.is_some(),
+            Item::GitAutoResolve => l.git.auto_resolve_conflicts.is_some(),
+            Item::ReviewAutoArchive => l.review.auto_archive_ephemeral.is_some(),
+            Item::ReviewReadOnlySandbox => l.review.read_only_sandbox == Some(true),
+            Item::CollabExtra => l.collab.extra.is_some(),
+            // Global-only.
+            Item::GitPreMerge | Item::CollabPromptFile => false,
             Item::DefaultAgent => l.defaults.agent.is_some(),
             Item::DefaultRole => l.defaults.role.is_some(),
             Item::DefaultPermission => l.defaults.permission.is_some(),
@@ -1234,6 +1378,14 @@ impl Item {
         let (tbl, key): (&[&str], &str) = match self {
             Item::Role(role, field) => (role.table(), field.key()),
             Item::List(list) => list.table_and_key(),
+            Item::SharedWorktreeDeps => (&["agent_spawn"], "shared_worktree_deps"),
+            Item::GitPreMerge => (&["git"], "pre_merge_command"),
+            Item::GitAutoMergeQueue => (&["git"], "auto_merge_queue"),
+            Item::GitAutoResolve => (&["git"], "auto_resolve_conflicts"),
+            Item::ReviewAutoArchive => (&["review"], "auto_archive_ephemeral"),
+            Item::ReviewReadOnlySandbox => (&["review"], "read_only_sandbox"),
+            Item::CollabExtra => (&["collab"], "extra"),
+            Item::CollabPromptFile => (&["collab"], "prompt_file"),
             Item::DefaultAgent => (&["defaults"], "agent"),
             Item::DefaultRole => (&["defaults"], "role"),
             Item::DefaultPermission => (&["defaults"], "permission"),
@@ -1338,6 +1490,11 @@ fn model_choices_for(s: &Settings, agent_name: &str) -> Vec<(String, String)> {
         }
     }
     v
+}
+
+/// A multi-line value shown on one row.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Config value as text, empty when unset.
@@ -1520,7 +1677,22 @@ impl Item {
     fn rules(self, s: &Settings) -> Vec<(String, String)> {
         let same = |rule: &String| (rule.clone(), rule.clone());
         if let Item::List(list) = self {
-            return list.entries(&s.cfg).iter().map(same).collect();
+            let inherited = |entry: &String| {
+                matches!(s.scope, Scope::Project(_))
+                    && !list.is_global_only()
+                    && !list.entries(&s.local_cfg).contains(entry)
+            };
+            return list
+                .entries(&s.cfg)
+                .iter()
+                .map(|e| {
+                    if inherited(e) {
+                        (e.clone(), tr!("{rule} (全域)", rule = e))
+                    } else {
+                        same(e)
+                    }
+                })
+                .collect();
         }
         let global = s.policy.as_ref().ok();
         if self == Item::PolicyAllow {
@@ -1628,13 +1800,21 @@ fn edit_policy(s: &mut Settings, edit: &PolicyEdit) -> String {
 
 /// Adds or removes one entry of a `config.toml` list and returns the status line.
 fn edit_config_list(s: &mut Settings, list: ListKey, edit: ListEdit<'_>) -> String {
-    // Every list so far is global-only.
-    if matches!(s.scope, Scope::Project(_)) {
+    let project = matches!(s.scope, Scope::Project(_));
+    if project && list.is_global_only() {
         return tr!("此設定僅限全域 config.toml (請按 s 切換回全域)");
     }
-    if let ListEdit::Add(entry) = edit {
-        if let Some(reason) = invalid_model_reason(entry) {
-            return reason;
+    match edit {
+        ListEdit::Add(entry) => {
+            if let Some(reason) = list.invalid_reason(entry) {
+                return reason;
+            }
+        }
+        ListEdit::Remove(entry) => {
+            let has = |cfg: &Config| list.entries(cfg).iter().any(|e| e == entry);
+            if project && has(&s.cfg) && !has(&s.local_cfg) {
+                return tr!("這是全域設定的項目，請按 s 切換到全域再刪除");
+            }
         }
     }
     let path = s.target_path();
@@ -1708,6 +1888,7 @@ fn role_value_set(cfg: &Config, role: RoleSlot, field: RoleField) -> String {
         RoleField::Effort => r.effort.clone(),
         RoleField::Permission => r.permission.clone(),
         RoleField::ReadOnly => r.read_only.map(on_off),
+        RoleField::Instructions => r.instructions.clone(),
     }
     .unwrap_or_default()
 }
@@ -1736,6 +1917,7 @@ fn role_choices(s: &Settings, role: RoleSlot, field: RoleField) -> Vec<(String, 
             pair("bypass", "bypass"),
         ],
         RoleField::ReadOnly => vec![pair("on", &tr!("開")), pair("off", &tr!("關"))],
+        RoleField::Instructions => vec![unset],
     }
 }
 
@@ -1746,6 +1928,7 @@ fn role_field_label(field: RoleField) -> String {
         RoleField::Effort => tr!("effort"),
         RoleField::Permission => tr!("權限"),
         RoleField::ReadOnly => tr!("唯讀"),
+        RoleField::Instructions => tr!("角色說明"),
     }
 }
 
@@ -1770,6 +1953,10 @@ fn role_description(role: RoleSlot, field: RoleField) -> String {
         ),
         RoleField::ReadOnly => tr!(
             "roles.{role}.read_only：{role} session 啟動時要求 agent CLI 使用唯讀模式。",
+            role = role
+        ),
+        RoleField::Instructions => tr!(
+            "roles.{role}.instructions：只附加在 {role} session 協作說明後的文字。",
             role = role
         ),
     }
@@ -1850,6 +2037,40 @@ fn listen_needs_allow_public(addr: &str) -> bool {
     match host.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
         Ok(ip) => !ip.is_loopback() && !ertangle_daemon::is_tailscale_ip(ip),
         Err(_) => host != "localhost",
+    }
+}
+
+/// Writes a free-text row (empty = unset) and returns the status line.
+fn apply_text(s: &mut Settings, item: Item, value: &str) -> String {
+    let path = s.target_path();
+    // A hand-written multi-line value is kept when it is picked again unchanged.
+    if value.contains(char::is_control) && value != item.current(s).trim() {
+        return tr!("無效的內容：不可空白，也不可含換行或控制字元");
+    }
+    if item == Item::CollabPromptFile && !value.is_empty() {
+        // Resolved as the daemon does: relative to the global config directory.
+        let file = s.global_path.parent().map(|dir| dir.join(value));
+        if let Some(Err(e)) = file.map(std::fs::read_to_string) {
+            return tr!("讀不到檔案 {path}：{e}", path = value, e = e);
+        }
+    }
+    let Some((table, key)) = item.table_and_key(&s.agent) else {
+        return String::new();
+    };
+    let table: Vec<&str> = table.iter().map(String::as_str).collect();
+    match Config::set_value(&path, &table, key, value) {
+        Ok(()) => {
+            s.reload_configs();
+            if item == Item::GitPreMerge {
+                tr!("已儲存到 {path}", path = path.display())
+            } else {
+                tr!(
+                    "已儲存到 {path} (新建立的 session 起生效)",
+                    path = path.display()
+                )
+            }
+        }
+        Err(e) => tr!("寫入設定失敗：{e}", e = e),
     }
 }
 
@@ -1949,6 +2170,15 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         && !value.is_empty()
     {
         app.status = tr!("請先設定 Reviewer agent，再指定 Reviewer model");
+        return;
+    }
+    if item.is_text() {
+        app.status = apply_text(s, item, value.trim());
+        return;
+    }
+    if item == Item::ReviewReadOnlySandbox && matches!(s.scope, Scope::Project(_)) && value == "off"
+    {
+        app.status = tr!("專案設定只能開啟唯讀沙箱，請按 s 切換到全域再關閉");
         return;
     }
     if item == Item::Autostart {
@@ -2149,6 +2379,13 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         Item::ReviewMaxRounds => (&["review"], "max_rounds"),
         Item::ReviewPreferDifferentAgent => (&["review"], "prefer_different_agent"),
         Item::ReviewSuggestMinLines | Item::ReviewSuggestPaths => return,
+        Item::SharedWorktreeDeps => (&["agent_spawn"], "shared_worktree_deps"),
+        Item::GitAutoMergeQueue => (&["git"], "auto_merge_queue"),
+        Item::GitAutoResolve => (&["git"], "auto_resolve_conflicts"),
+        Item::ReviewAutoArchive => (&["review"], "auto_archive_ephemeral"),
+        Item::ReviewReadOnlySandbox => (&["review"], "read_only_sandbox"),
+        // Written by `apply_text`.
+        Item::GitPreMerge | Item::CollabExtra | Item::CollabPromptFile => return,
         Item::CollabInstructions => (&["collab"], "instructions"),
         Item::CollabDelegation => (&["collab"], "delegation"),
         Item::InjectSkill => (&["collab"], "inject_skill"),
@@ -2317,6 +2554,7 @@ impl Settings {
                 (!digits.is_empty() && digits.parse::<u64>().is_ok()).then_some(digits)
             }
             Some(i) if i.is_limit() => i.parse_limit(raw_filter),
+            Some(i) if i.is_text() => Some(raw_filter.trim().to_string()).filter(|t| !t.is_empty()),
             Some(
                 Item::ReviewSuggestPaths
                 | Item::PolicyDeny
@@ -3435,11 +3673,7 @@ mod tests {
         "handoff.warn_percent",
         "handoff.auto",
         "handoff.fallback",
-        "collab.extra",
-        "collab.prompt_file",
         "agent_spawn.max_live_children",
-        "agent_spawn.shared_worktree_deps",
-        "agent_spawn.symlink_paths",
         "defaults.max_agent_permission",
         "agents.*.bin",
         "agents.*.models",
@@ -3448,12 +3682,9 @@ mod tests {
         "agents.*.allowed_tools",
         "agents.*.disallowed_tools",
         "agents.*.sandbox",
-        "roles.coordinator.instructions",
         "roles.coordinator.session_usd",
         "roles.coordinator.session_tokens",
-        "roles.worker.instructions",
         "roles.worker.session_usd",
-        "roles.reviewer.instructions",
         "roles.reviewer.session_usd",
         "roles.reviewer.session_tokens",
         "roles.reviewer.auto_compact_max_tokens",
@@ -3463,9 +3694,6 @@ mod tests {
         "tui.notify_command",
         "tui.notify_min_turn_secs",
         "tui.hidden_projects",
-        "git.pre_merge_command",
-        "git.auto_merge_queue",
-        "git.auto_resolve_conflicts",
         "sessions.archive_max",
         "sessions.archive_max_days",
         "auto_compact.idle_min_tokens",
@@ -3477,9 +3705,6 @@ mod tests {
         "cross_host.host_name",
         "cross_host.allow_unauthenticated_pairing",
         "sandbox.extra_rw_paths",
-        "review.auto_archive_ephemeral",
-        "review.read_only_sandbox",
-        "review.focus",
     ];
 
     /// The `config.toml` keys a Settings row writes.
@@ -3711,5 +3936,101 @@ mod tests {
         apply_value(&mut app, None, "codex".into());
         assert!(app.status.contains("read_only"), "{}", app.status);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    fn enter_text(app: &mut App, text: &str) {
+        press(app, KeyCode::Enter);
+        type_text(app, text);
+        press(app, KeyCode::Enter);
+    }
+
+    #[test]
+    fn text_rows_write_the_shown_scope() {
+        let dir = ertangle_test_support::temp_dir("settings-text");
+        std::fs::write(dir.join("ade.md"), "rules").unwrap();
+        for (item, text) in [
+            (Item::GitPreMerge, "make test"),
+            (Item::CollabExtra, "see CONTRIBUTING.md"),
+            (Item::CollabPromptFile, "ade.md"),
+            (
+                Item::Role(RoleSlot::Worker, RoleField::Instructions),
+                "test first",
+            ),
+        ] {
+            let (mut app, path) = app_with_settings(&dir, item);
+            enter_text(&mut app, text);
+            let s = app.settings.as_ref().unwrap();
+            assert_eq!(item.current(s), text, "{item:?}");
+            assert!(path.exists(), "{}", app.status);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn project_scope_writes_project_values_and_refuses_global_only_ones() {
+        let dir = ertangle_test_support::temp_dir("settings-batch3-scope");
+        for item in [Item::GitPreMerge, Item::CollabPromptFile] {
+            let (mut app, path) = app_with_settings(&dir, item);
+            press(&mut app, KeyCode::Char('s'));
+            enter_text(&mut app, "x");
+            let local = project_config_path(&dir.join("repo"));
+            assert!(!path.exists() && !local.exists(), "{item:?}");
+            assert!(!item.is_project_overridable(), "{item:?}");
+        }
+        let (mut app, path) = app_with_settings(&dir, Item::GitAutoMergeQueue);
+        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Enter);
+        let local = Config::load_file(&project_config_path(&dir.join("repo")));
+        assert_eq!(local.git.auto_merge_queue, Some(true));
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_missing_prompt_file_is_rejected() {
+        let dir = ertangle_test_support::temp_dir("settings-prompt-file");
+        let (mut app, path) = app_with_settings(&dir, Item::CollabPromptFile);
+        enter_text(&mut app, "nope.md");
+        assert!(app.status.contains("nope.md"), "{}", app.status);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn project_cannot_turn_off_the_reviewer_sandbox() {
+        let dir = ertangle_test_support::temp_dir("settings-review-sandbox");
+        let (mut app, _) = app_with_settings(&dir, Item::ReviewReadOnlySandbox);
+        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Enter);
+        assert!(!project_config_path(&dir.join("repo")).exists());
+        assert!(!app.status.is_empty());
+    }
+
+    #[test]
+    fn symlink_paths_must_stay_inside_the_repo() {
+        for bad in ["", "/etc", "../x", "a/../b", ".git", ".git/config", "./"] {
+            assert!(invalid_symlink_reason(bad).is_some(), "{bad:?}");
+        }
+        for good in ["vendor", "./data/cache/", "a b"] {
+            assert!(invalid_symlink_reason(good).is_none(), "{good:?}");
+        }
+    }
+
+    #[test]
+    fn project_lists_keep_inherited_entries() {
+        let dir = ertangle_test_support::temp_dir("settings-project-list");
+        std::fs::write(
+            dir.join("config.toml"),
+            "[agent_spawn]\nsymlink_paths = [\"vendor\"]\n",
+        )
+        .unwrap();
+        let (mut app, _) = app_with_settings(&dir, Item::List(ListKey::SymlinkPaths));
+        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Delete);
+        let local_path = project_config_path(&dir.join("repo"));
+        assert!(!local_path.exists(), "{}", app.status);
+        type_text(&mut app, "data");
+        press(&mut app, KeyCode::Enter);
+        let local = Config::load_file(&local_path);
+        assert_eq!(local.agent_spawn.symlink_paths, ["data"]);
     }
 }

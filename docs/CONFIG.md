@@ -135,6 +135,8 @@ auto_resolve_conflicts = true     # MCP/CLI merges: auto-resolve trivial conflic
 
 > **Roles and model rules in the TUI**: `:settings` edits each role's `agent`, `model`, `effort`, `permission`, `read_only`, `allowed_models` and `blocked_models`, and `[agent_spawn] allowed_models`. The three model lists are global only. A project file that gives a role another `agent` does not inherit the global `model` of that role. When a child spawn needs confirmation, the prompt names the setting that caused it (e.g. `roles.worker.blocked_models`).
 
+> **Git, review and collaboration in the TUI**: `:settings` also edits `[git] pre_merge_command` (global only), `auto_merge_queue`, `auto_resolve_conflicts`, `[review] auto_archive_ephemeral`, `read_only_sandbox` (a project can only turn it on), `focus`, `[collab] extra`, `prompt_file` (global only), each role's `instructions`, and `[agent_spawn] shared_worktree_deps`, `symlink_paths`. Text typed there is a single line; edit the file for multi-line text. In project scope, list entries inherited from the global file are marked and can only be removed in global scope. A project `focus` list replaces the global one, and project `symlink_paths` are added to it.
+
 > [!TIP]
 > If `<repo>/.ertangle/instructions.md` exists (up to 8 KB), its content is appended to the agent's system prompt during initialization.
 >

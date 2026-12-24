@@ -135,6 +135,8 @@ auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，
 
 > **在 TUI 設定角色與模型限制**：`:settings` 可修改各角色的 `agent`、`model`、`effort`、`permission`、`read_only`、`allowed_models`、`blocked_models`，以及 `[agent_spawn] allowed_models`。三個模型清單僅限全域設定。專案設定檔為角色指定另一個 `agent` 時，不會沿用全域設定中該角色的 `model`。建立子 session 需要確認時，提示會指出是哪一個設定造成的 (例如 `roles.worker.blocked_models`)。
 
+> **TUI 中的 Git、審查與協作設定**：`:settings` 也可編輯 `[git] pre_merge_command` (僅限全域)、`auto_merge_queue`、`auto_resolve_conflicts`，`[review] auto_archive_ephemeral`、`read_only_sandbox` (專案只能開啟)、`focus`，`[collab] extra`、`prompt_file` (僅限全域)，各角色的 `instructions`，以及 `[agent_spawn] shared_worktree_deps`、`symlink_paths`。在此輸入的文字只有一行，多行文字請直接編輯設定檔。專案範圍中，繼承自全域的清單項目會加上標記，只能在全域範圍刪除。專案的 `focus` 清單會取代全域清單，專案的 `symlink_paths` 則附加在全域清單之後。
+
 > [!TIP]
 > 若 `<repo>/.ertangle/instructions.md` 存在 (上限 8 KB)，其內容會在初始化時附加至 Agent 的系統提示詞中。
 >
