@@ -1,5 +1,7 @@
 //! Bus messaging subcommands (send, inbox, wait, ask, artifact).
 
+use std::path::{Path, PathBuf};
+
 use anyhow::{bail, Context, Result};
 use ertangle_core::{ArtifactKind, MsgKind, Target};
 use ertangle_daemon::{mcp::is_remote_label, xhost::XHOST_SYSTEM_SENDER};
@@ -33,6 +35,11 @@ pub(crate) fn cmd_send(
         )
     })?;
     let from = from.or_else(|| ertangle_core::env_var("ERTANGLE_SESSION"));
+    let local = ertangle_daemon::remote_daemon_addr().is_none();
+    let project = project.or_else(|| {
+        let cwd = std::env::current_dir().ok()?;
+        (local && from.is_none() && !matches!(target, Target::Direct(_))).then(|| repo_root(&cwd))
+    });
     match roundtrip(&Request::BusSend {
         from,
         to: target,
@@ -45,6 +52,59 @@ pub(crate) fn cmd_send(
         _ => println!("{}", tr!("已送出訊息")),
     }
     Ok(())
+}
+
+/// The main repository of `dir`, which is what sessions record, also from inside a worktree.
+/// `dir` itself outside git.
+fn repo_root(dir: &Path) -> String {
+    let common = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
+    common
+        .as_deref()
+        .filter(|c| c.ends_with(".git"))
+        .and_then(Path::parent)
+        .unwrap_or(dir)
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::repo_root;
+
+    #[test]
+    fn a_worktree_names_its_main_repository() {
+        let base = ertangle_test_support::temp_dir("ertangle-repo-root").to_path_buf();
+        let (repo, tree) = (base.join("repo"), base.join("tree"));
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "{args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+        git(&["worktree", "add", "-q", tree.to_str().unwrap()]);
+        let expected = repo.canonicalize().unwrap().display().to_string();
+        assert_eq!(repo_root(&repo.join("sub")), expected);
+        assert_eq!(repo_root(&tree), expected);
+        assert_eq!(repo_root(&base), base.display().to_string());
+    }
 }
 
 pub(crate) fn cmd_inbox(

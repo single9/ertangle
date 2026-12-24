@@ -147,7 +147,11 @@ pub fn run(initial_project: Option<std::path::PathBuf>) -> Result<()> {
         binary.clone(),
     );
     restore_terminal(&mut terminal)?;
-    match (result?, binary) {
+    let (reload, last_line) = result?;
+    if let Some(line) = last_line {
+        println!("{line}");
+    }
+    match (reload, binary) {
         (true, Some(binary)) => reexec(&binary.path),
         _ => {
             if ertangle_daemon::update::in_progress() {
@@ -547,7 +551,7 @@ fn event_loop(
     mut hosts: HostManager,
     initial_project: Option<std::path::PathBuf>,
     binary: Option<reload::BinaryStamp>,
-) -> Result<bool> {
+) -> Result<(bool, Option<String>)> {
     highlighting::start();
     let mut app = App::with_project(initial_project);
     app.binary = binary;
@@ -710,7 +714,8 @@ fn event_loop(
             break;
         }
     }
-    Ok(app.reload_requested)
+    let unfinished = app.autostart.finish(Duration::from_secs(5));
+    Ok((app.reload_requested, unfinished))
 }
 
 /// Suspends the TUI, runs `$VISUAL` / `$EDITOR` / `vi` on `path` (at `line`), and restores the TUI (T106).

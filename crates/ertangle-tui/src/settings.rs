@@ -2464,6 +2464,17 @@ mod tests {
             app.status
         );
         assert_eq!(app.autostart.poll(), None);
+
+        app.status.clear();
+        app.remote_addr = None;
+        app.active_host = "box".into();
+        apply_value(&mut app, None, "on".into());
+        assert!(
+            app.status.contains("ertangle autostart on"),
+            "{}",
+            app.status
+        );
+        assert_eq!(app.autostart.poll(), None);
     }
 
     #[test]

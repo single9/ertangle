@@ -647,6 +647,8 @@ pub(crate) fn has_allowed_image_extension(path: &Path) -> bool {
 pub(crate) struct FileAccess {
     /// Roots allowing any file (workspaces and the Antigravity brain).
     allowed_roots: Vec<PathBuf>,
+    /// Session directories that hold `home`: any file, except hidden ones under home.
+    home_wide_roots: Vec<PathBuf>,
     /// Roots allowing only [`ALLOWED_IMAGE_EXTENSIONS`].
     image_only_roots: Vec<PathBuf>,
     /// The canonical home directory.
@@ -664,6 +666,9 @@ impl FileAccess {
         if is_path_allowed(target, &self.allowed_roots) {
             return true;
         }
+        if is_path_allowed(target, &self.home_wide_roots) && !self.is_hidden_in_home(target) {
+            return true;
+        }
         has_allowed_image_extension(target)
             && (is_path_allowed(target, &self.image_only_roots) || self.allows_home_image(target))
     }
@@ -677,11 +682,19 @@ impl FileAccess {
         let below_home = self
             .home
             .as_deref()
-            .and_then(|home| target.strip_prefix(home).ok());
-        below_home.is_some_and(|rel| {
-            !rel.components()
-                .any(|c| c.as_os_str().as_encoded_bytes().starts_with(b"."))
-        })
+            .is_some_and(|home| target.starts_with(home));
+        below_home && !self.is_hidden_in_home(target)
+    }
+
+    /// Whether the target is under home and has a hidden file or directory on the way there.
+    fn is_hidden_in_home(&self, target: &Path) -> bool {
+        self.home
+            .as_deref()
+            .and_then(|home| target.strip_prefix(home).ok())
+            .is_some_and(|rel| {
+                rel.components()
+                    .any(|c| c.as_os_str().as_encoded_bytes().starts_with(b"."))
+            })
     }
 }
 
@@ -909,6 +922,7 @@ pub(crate) fn serve_file<W: Write>(
 
     let mut resolved_path = PathBuf::from(&raw_path);
     let mut allowed_roots = Vec::new();
+    let mut home_wide_roots = Vec::new();
     let mut search_dirs = Vec::new();
     if let Ok(inner) = shared.inner.lock() {
         if let Ok(c) = inner.default_cwd.canonicalize() {
@@ -917,13 +931,14 @@ pub(crate) fn serve_file<W: Write>(
             }
         }
         for s in inner.state.sessions.values() {
-            if !s.cwd.is_empty() {
-                if let Ok(c) = Path::new(&s.cwd).canonicalize() {
-                    allowed_roots.push(c);
-                }
-            }
-            if let Some(repo) = &s.repo_root {
-                if let Ok(c) = Path::new(repo).canonicalize() {
+            let cwd = (!s.cwd.is_empty()).then_some(s.cwd.as_str());
+            for dir in cwd.into_iter().chain(s.repo_root.as_deref()) {
+                let Ok(c) = Path::new(dir).canonicalize() else {
+                    continue;
+                };
+                if holds_home(&c, dirs.home.as_deref()) {
+                    home_wide_roots.push(c);
+                } else {
                     allowed_roots.push(c);
                 }
             }
@@ -1011,6 +1026,7 @@ pub(crate) fn serve_file<W: Write>(
 
     let access = FileAccess {
         allowed_roots,
+        home_wide_roots,
         image_only_roots,
         home: dirs.home.as_ref().and_then(|home| home.canonicalize().ok()),
         signed_in: shared.web_requires_auth(),
@@ -2829,6 +2845,66 @@ assert.deepStrictEqual(splitFileRef("a.rs#L3"), {{ path: "a.rs", start: 3, end: 
         .unwrap();
         let resp = String::from_utf8_lossy(&buf);
         assert!(resp.starts_with("HTTP/1.1 403 Forbidden"));
+    }
+
+    #[test]
+    fn a_home_directory_is_not_a_workspace_for_hidden_files() {
+        let base = ertangle_test_support::temp_dir("ertangle_test_home_root");
+        let home = base.join("home");
+        let project = home.join("project");
+        for dir in [home.join(".ssh"), project.join(".github")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        for file in ["note.txt", ".ssh/x", "project/a.txt", "project/.github/x"] {
+            std::fs::write(home.join(file), "x").unwrap();
+        }
+        std::fs::write(base.join("above.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(home.join(".ssh/x"), home.join("link")).unwrap();
+
+        let status = |default_cwd: &Path, session_cwd: Option<&Path>, file: &str| {
+            let shared = crate::Shared::restore(
+                &base.join("events.log"),
+                crate::PolicyEngine::default(),
+                default_cwd.to_path_buf(),
+                None,
+            )
+            .unwrap();
+            if let Some(cwd) = session_cwd {
+                let mut session =
+                    crate::tests::restart_session("s", ertangle_core::SessionStatus::Idle);
+                session.cwd = cwd.display().to_string();
+                crate::lock(&shared.inner)
+                    .state
+                    .sessions
+                    .insert("s".into(), session);
+            }
+            let mut buf = Vec::new();
+            let query = format!("path={}", home.join(file).display());
+            let dirs = ServeDirs {
+                home: Some(home.clone()),
+                temp: base.join("tmp"),
+            };
+            serve_file(&shared, &mut buf, Some(&query), &[], &dirs).unwrap();
+            let resp = String::from_utf8_lossy(&buf).into_owned();
+            resp.split_whitespace().nth(1).unwrap().to_string()
+        };
+
+        // The default directory of the daemon.
+        for dir in [home.as_path(), &base] {
+            assert_eq!(status(dir, None, "note.txt"), "403");
+            assert_eq!(status(dir, None, ".ssh/x"), "403");
+        }
+        assert_eq!(status(&project, None, "project/.github/x"), "200");
+        // The directory of a session.
+        let none = base.join("none");
+        for dir in [home.as_path(), &base] {
+            assert_eq!(status(&none, Some(dir), "note.txt"), "200");
+            assert_eq!(status(&none, Some(dir), "project/a.txt"), "200");
+            assert_eq!(status(&none, Some(dir), ".ssh/x"), "403");
+            assert_eq!(status(&none, Some(dir), "link"), "403");
+        }
+        assert_eq!(status(&none, Some(&base), "../above.txt"), "200");
+        assert_eq!(status(&none, Some(&project), "project/.github/x"), "200");
     }
 
     #[test]

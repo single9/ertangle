@@ -74,11 +74,11 @@
 
 ```bash
 ertangle autostart on       # 開機時啟動本機的 daemon
-ertangle autostart status   # 是否啟用、啟動時機與使用的設定檔
+ertangle autostart status   # 是否啟用、啟動時機與使用的啟動項目檔
 ertangle autostart off      # 停用
 ```
 
-TUI 的 `:settings` 也有同一個設定。它一律作用於本機 (即使設定了 `ERTANGLE_REMOTE`)，且不會啟動、停止或重啟任何 daemon。
+這些指令一律作用於本機 (即使設定了 `ERTANGLE_REMOTE`)，且不會啟動、停止或重啟任何 daemon。TUI 的 `:settings` 也有同一個設定，但僅限本機 daemon：設定了 `ERTANGLE_REMOTE` 或目前選取其他主機時，請使用指令。
 
 | 系統 | `on` 建立的內容 | daemon 啟動時機 |
 | --- | --- | --- |
@@ -88,7 +88,7 @@ TUI 的 `:settings` 也有同一個設定。它一律作用於本機 (即使設�
 - daemon 啟動後，中斷的 session 會自動接續並消耗配額。設定 `[agent_spawn] auto_resume = false` 可停用，見[設定](CONFIG.zh-TW.md)。
 - 無法啟用 linger 時 `on` 仍會成功，daemon 改在登入時啟動，並顯示需要手動執行的指令。
 - `off` 會保留 linger，因為其他服務可能需要它。執行中的 daemon 與 session 不受影響。
-- 設定檔會記錄你的 `PATH`。`PATH` 變更 (例如用 nvm 安裝其他 Node 版本) 或移動 ertangle 執行檔後，請重新執行 `ertangle autostart on`。
+- 啟動項目檔會記錄你的 `PATH`。`PATH` 變更 (例如用 nvm 安裝其他 Node 版本) 或移動 ertangle 執行檔後，請重新執行 `ertangle autostart on`。
 - 只在 shell 中設定的 API 金鑰、proxy 與 `SSH_AUTH_SOCK`，daemon 無法取得。Linux 上請寫在 `~/.config/environment.d/`。
 - 手動執行 `ertangle daemon` 時帶的參數不會套用，請在 `config.toml` 設定 `[listen]` 與 `[web]`。
 - Linux 上停止 daemon 時，它啟動的所有處理程序也會一併結束，包括 `ertangle dev` 的開發伺服器。

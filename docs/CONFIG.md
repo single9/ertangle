@@ -140,7 +140,16 @@ auto_resolve_conflicts = true     # MCP/CLI merges: auto-resolve trivial conflic
 >
 > **When a limit is reached**: at `warn_percent` a running worker is told to commit its work first. At the limit ertangle stops the turn, shows the session as `⊘`, marks its tasks `blocked`, and tells the coordinator that created them the usage and the number of uncommitted files. Press `Enter` on the session in the TUI, or run `ertangle budget`, to raise the limit; the interrupted turn then resumes. The limits can also be changed in the TUI under `Space ,` → tab 3 → **Usage limits**.
 >
-> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]` (including `auto_compact_max_tokens`), `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`, `auto_resolve_conflicts`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `roles.<role>.allowed_models`, `roles.<role>.blocked_models`, `confirm`, `notify_command`, `pre_merge_command`, `[tui].theme`, `[tui].theme_colors`, `[tui].hidden_projects`, `[web]`, `[listen]`, `[power]`, `[update]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
+> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]` (including `auto_compact_max_tokens`), `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`, `auto_resolve_conflicts`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `roles.<role>.allowed_models`, `roles.<role>.blocked_models`, `confirm`, `agent_spawn.auto_resume`, `notify_command`, `pre_merge_command`, `[tui].theme`, `[tui].theme_colors`, `[tui].hidden_projects`, `[web]`, `[listen]`, `[power]`, `[update]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
+
+### Resuming interrupted sessions (`[agent_spawn] auto_resume`, global only)
+
+```toml
+[agent_spawn]
+auto_resume = true   # default
+```
+
+When the daemon starts after a reboot or a crash, it resumes the sessions that were in the middle of a turn, which uses quota. A session is resumed only if its agent conversation can be continued, the agent's quota is not used up and it made progress since the last automatic resume. With `false` they stay stopped, and `ertangle resume <session>` continues one. `ertangle restart` always resumes them.
 
 ### TUI Theme (`[tui]`, global only)
 

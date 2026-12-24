@@ -31,8 +31,8 @@ msgid "已啟用：登入時啟動 daemon"
 msgstr "Enabled: the daemon starts at login"
 
 #: src/cmd/autostart.rs
-msgid "設定檔：{path}"
-msgstr "File: {path}"
+msgid "啟動項目檔：{path}"
+msgstr "Startup file: {path}"
 
 #: src/cmd/autostart.rs
 msgid "警告：無法啟用 linger ({reason})。要在開機時啟動，請手動執行：{command}"
@@ -55,8 +55,12 @@ msgid "自動執行：開 (登入時)"
 msgstr "Start at boot: on (at login)"
 
 #: src/cmd/autostart.rs
-msgid "警告：設定檔記錄的執行檔 {path} 已不存在，請重新執行 `ertangle autostart on`"
-msgstr "Warning: the executable {path} recorded in the file no longer exists; run `ertangle autostart on` again"
+msgid "設定檔：{path}"
+msgstr "File: {path}"
+
+#: src/cmd/autostart.rs
+msgid "警告：啟動項目檔記錄的執行檔 {path} 已不存在，請重新執行 `ertangle autostart on`"
+msgstr "Warning: the executable {path} recorded in the startup file no longer exists; run `ertangle autostart on` again"
 
 #: src/cmd/bus.rs
 msgid "請指定 --to、--channel 或 --broadcast"
@@ -1952,6 +1956,10 @@ msgstr "Failed to get the path of the current executable"
 msgid "{path} 不是 ertangle 建立的檔案，未做任何變更。請先自行移除或改名"
 msgstr "{path} was not created by ertangle; nothing was changed. Remove or rename it first"
 
+#: crates/ertangle-daemon/src/autostart.rs crates/ertangle-daemon/src/server.rs
+msgid "建立 {dir} 失敗"
+msgstr "Failed to create {dir}"
+
 #: crates/ertangle-daemon/src/autostart.rs
 msgid "無法移除 {path}"
 msgstr "Failed to remove {path}"
@@ -3155,10 +3163,6 @@ msgid "無法將 {dir} 改為 0700，請手動 chmod 700"
 msgstr "Cannot change {dir} to 0700; run chmod 700 manually"
 
 #: crates/ertangle-daemon/src/server.rs
-msgid "建立 {dir} 失敗"
-msgstr "Failed to create {dir}"
-
-#: crates/ertangle-daemon/src/server.rs
 msgid "已有 daemon 在執行，不再自動啟動"
 msgstr "A daemon is already running; not starting another"
 
@@ -4191,8 +4195,16 @@ msgid "正在設定開機自動執行…"
 msgstr "Updating start at boot…"
 
 #: crates/ertangle-tui/src/autostart.rs
+msgid "開機自動執行的設定未完成，請執行 `ertangle autostart status` 確認"
+msgstr "Start at boot was not finished; check with `ertangle autostart status`"
+
+#: crates/ertangle-tui/src/autostart.rs
 msgid "設定開機自動執行失敗：{e}"
 msgstr "Failed to set up start at boot: {e}"
+
+#: crates/ertangle-tui/src/autostart.rs
+msgid "背景工作意外中止"
+msgstr "the background task stopped unexpectedly"
 
 #: crates/ertangle-tui/src/autostart.rs
 msgid "已停用開機自動執行，執行中的 daemon 不受影響，linger 仍維持啟用"
@@ -8146,6 +8158,9 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "警告：設定檔記錄的執行檔 {path} 已不存在，請重新執行 `ertangle autostart on`"
+#~ msgstr "Warning: the executable {path} recorded in the file no longer exists; run `ertangle autostart on` again"
 
 #~ msgid "有執行中的 session 時不詢問，直接重啟"
 #~ msgstr "Restart without asking when sessions are running"

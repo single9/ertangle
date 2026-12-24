@@ -69,6 +69,7 @@ pub struct Enabled {
     pub linger_error: Option<LingerError>,
 }
 
+/// Why linger could not be enabled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LingerError {
     pub reason: String,
@@ -220,7 +221,8 @@ impl Autostart {
         let text = self.file_text()?;
         if self.platform == Platform::Launchd {
             // launchd does not create the directory of the log file.
-            std::fs::create_dir_all(&self.state_dir)?;
+            std::fs::create_dir_all(&self.state_dir)
+                .with_context(|| tr!("建立 {dir} 失敗", dir = format!("{:?}", self.state_dir)))?;
             write_atomic(&path, &text)?;
             return Ok(Enabled {
                 path,
@@ -702,6 +704,28 @@ mod tests {
             assert!(a.on().is_err(), "{failing}{missing}");
             assert!(!a.path().exists(), "{failing}{missing}");
         }
+    }
+
+    #[test]
+    fn a_failed_refresh_restores_the_previous_file() {
+        let root = root();
+        let (a, _) = fake(&root, Platform::Systemd, "", "");
+        a.on().unwrap();
+        let old = std::fs::read_to_string(a.path()).unwrap() + "# old\n";
+        std::fs::write(a.path(), &old).unwrap();
+        let (a, _) = fake(&root, Platform::Systemd, "enable ertangle", "");
+        assert!(a.on().is_err());
+        assert_eq!(std::fs::read_to_string(a.path()).unwrap(), old);
+    }
+
+    #[test]
+    fn a_failed_disable_keeps_it_on() {
+        let root = root();
+        let (a, _) = fake(&root, Platform::Systemd, "", "");
+        a.on().unwrap();
+        let (a, _) = fake(&root, Platform::Systemd, "disable", "");
+        assert!(a.off().is_err());
+        assert!(a.path().exists() && a.status().enabled);
     }
 
     #[test]

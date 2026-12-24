@@ -78,7 +78,7 @@ ertangle autostart status   # on or off, when it starts, and the file used
 ertangle autostart off      # turn it off
 ```
 
-The same setting is in the TUI under `:settings`. It always concerns this machine, even with `ERTANGLE_REMOTE` set, and never starts, stops or restarts a daemon.
+These commands always concern this machine, even with `ERTANGLE_REMOTE` set, and never start, stop or restart a daemon. The TUI has the same setting under `:settings`, for the local daemon only: with `ERTANGLE_REMOTE` set or another host selected, use the command line.
 
 | System | What `on` creates | When the daemon starts |
 | --- | --- | --- |

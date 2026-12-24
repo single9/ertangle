@@ -1,6 +1,7 @@
 //! The "start at boot" setting: runs `systemctl` and `loginctl` off the UI thread.
 
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::Duration;
 
 use ertangle_daemon::autostart::{Autostart, Trigger};
 use tr::tr;
@@ -42,12 +43,23 @@ impl Toggle {
         tr!("正在設定開機自動執行…")
     }
 
+    /// Waits for a running change, so that leaving the TUI does not cut it in half. Returns what
+    /// there is to say about it.
+    pub(crate) fn finish(&mut self, limit: Duration) -> Option<String> {
+        let rx = self.rx.take()?;
+        Some(rx.recv_timeout(limit).unwrap_or_else(|_| {
+            tr!("開機自動執行的設定未完成，請執行 `ertangle autostart status` 確認")
+        }))
+    }
+
     /// The result, once the job has finished.
     pub(crate) fn poll(&mut self) -> Option<String> {
         let line = match self.rx.as_ref()?.try_recv() {
             Ok(line) => line,
             Err(TryRecvError::Empty) => return None,
-            Err(TryRecvError::Disconnected) => tr!("設定開機自動執行失敗：{e}", e = "worker"),
+            Err(TryRecvError::Disconnected) => {
+                tr!("設定開機自動執行失敗：{e}", e = tr!("背景工作意外中止"))
+            }
         };
         self.rx = None;
         Some(line)
@@ -90,9 +102,26 @@ mod tests {
             if let Some(line) = toggle.poll() {
                 return Some(line);
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
         }
         None
+    }
+
+    #[test]
+    fn leaving_waits_for_the_running_change() {
+        static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let mut toggle = Toggle {
+            rx: None,
+            job: |_| {
+                std::thread::sleep(Duration::from_millis(50));
+                DONE.store(true, std::sync::atomic::Ordering::SeqCst);
+                String::new()
+            },
+        };
+        toggle.start(true);
+        assert_eq!(toggle.finish(Duration::from_secs(5)), Some(String::new()));
+        assert_eq!(toggle.finish(Duration::ZERO), None);
+        assert!(DONE.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     #[test]
