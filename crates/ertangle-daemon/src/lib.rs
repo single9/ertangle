@@ -121,6 +121,8 @@ pub(crate) const MAX_QUEUE_LEN: usize = 20;
 
 pub(crate) struct QueuedPrompt {
     pub(crate) text: String,
+    /// Who sent it; `None` for a person.
+    pub(crate) from: Option<String>,
     pub(crate) attachments: Vec<ertangle_core::Attachment>,
     pub(crate) raw_text: String,
 }
@@ -665,7 +667,7 @@ impl Shared {
         // Child processes are no longer managed after restart: converge still-live sessions so state matches the log.
         // Sessions actively running a turn at restart are auto-resumed (`[agent_spawn] auto_resume`), idle
         // resumable ones sleep, and others only get a note.
-        let orphans: Vec<(SessionId, bool, bool, bool, bool)> = {
+        let orphans: Vec<Orphan> = {
             // Load config before locking: `default_cwd()` also locks `inner`.
             let cfg = config::Config::load(&config_dir(), &shared.default_cwd());
             let restarted = std::env::var_os(RESTARTED_ENV).is_some();
@@ -679,20 +681,30 @@ impl Shared {
                 .map(|s| {
                     let wanted = restarted || cfg.agent_spawn.auto_resume();
                     let auto = wanted && auto_resume_eligible(s, &inner.state.quotas, now);
-                    // Skipped only because the quota is full: wait for the reset.
-                    let waits = wanted
-                        && !auto
-                        && cfg.agent_spawn.resume_after_quota()
-                        && !s.over_budget
-                        && auto_resume_eligible(s, &Default::default(), now);
-                    let sleeps = s.sleeps_through_restart();
-                    (s.id.clone(), s.native_id.is_some(), sleeps, auto, waits)
+                    Orphan {
+                        sid: s.id.clone(),
+                        is_resumable: s.native_id.is_some(),
+                        sleeps: s.sleeps_through_restart(),
+                        auto,
+                        is_quota_blocked: wanted
+                            && !auto
+                            && auto_resume_eligible(s, &Default::default(), now),
+                    }
                 })
                 .collect()
         };
         let mut orphan_ids = HashSet::new();
         let mut to_resume = Vec::new();
-        for (sid, resumable, sleeps, auto, waits) in orphans {
+        for orphan in orphans {
+            // Skipped only because the quota is full: wait for the reset, if it may.
+            let waits = orphan.is_quota_blocked && shared.should_wait_for_quota(&orphan.sid);
+            let Orphan {
+                sid,
+                is_resumable: resumable,
+                sleeps,
+                auto,
+                ..
+            } = orphan;
             orphan_ids.insert(sid.clone());
             // An idle session lost nothing: it sleeps until a message or prompt resumes it.
             if sleeps {
@@ -713,7 +725,7 @@ impl Shared {
                 status: SessionStatus::Failed,
             });
             if waits {
-                shared.refresh_quota_note(&sid, now_millis());
+                shared.enter_quota_wait(&sid);
             } else if auto {
                 to_resume.push(sid);
             } else {
@@ -1119,6 +1131,7 @@ impl Shared {
             self.emit_locked(&mut inner, event);
         }
         if starts_wait {
+            self.forget_turn_state(sid);
             self.enter_quota_wait(sid);
             return;
         }
@@ -1138,15 +1151,7 @@ impl Shared {
             lock(&self.inner).sessions.remove(sid);
         }
         if let Some(reason) = end_reason {
-            {
-                let mut inner = lock(&self.inner);
-                inner.pending_nudge.remove(sid);
-                inner.auto_compacting.remove(sid);
-                inner.idle_compacted.remove(sid);
-                inner.idle_compact_backoff_until.remove(sid);
-                inner.checkpoint_nudged.remove(sid);
-                inner.resume_after_compact.remove(sid);
-            }
+            self.forget_turn_state(sid);
             self.clear_queue_for_ended(sid, false);
             match &limit_detail {
                 Some(detail) => self.block_tasks_for_limited_session(sid, detail),
@@ -1169,6 +1174,17 @@ impl Shared {
                 self.nudge_unread_if_idle(sid);
             }
         }
+    }
+
+    /// Drops what was tracked for the turn or process that just ended.
+    fn forget_turn_state(&self, sid: &SessionId) {
+        let mut inner = lock(&self.inner);
+        inner.pending_nudge.remove(sid);
+        inner.auto_compacting.remove(sid);
+        inner.idle_compacted.remove(sid);
+        inner.idle_compact_backoff_until.remove(sid);
+        inner.checkpoint_nudged.remove(sid);
+        inner.resume_after_compact.remove(sid);
     }
 
     /// When a session returns to `Idle` and has queued prompts, pops and sends the first one (one at a time).
@@ -1194,7 +1210,13 @@ impl Shared {
         let Some(item) = popped else {
             return false;
         };
-        match handlers::session::send_prompt(self, sid, &item.text, &item.attachments, None) {
+        match handlers::session::send_prompt(
+            self,
+            sid,
+            &item.text,
+            &item.attachments,
+            item.from.as_deref(),
+        ) {
             Ok(()) => {
                 let items: Vec<String> = {
                     let inner = lock(&self.inner);
@@ -1508,7 +1530,16 @@ impl Shared {
                 return hook(self, sid);
             }
         }
-        handlers::session::resume_session(self, sid, None, None).map(|_| ())
+        // The caller (`wake_dormant`) holds `resume_lock`.
+        let resumed = handlers::session::resume_session_locked(
+            self,
+            sid,
+            None,
+            None,
+            ertangle_core::ResumeKind::Manual,
+        )?;
+        self.deliver_resumed(resumed);
+        Ok(())
     }
 
     /// If the session is `Sleeping`, wakes it automatically before sending input.
@@ -1593,6 +1624,15 @@ pub(crate) enum AuthResult {
 
 #[cfg(test)]
 mod tests;
+
+/// A session that was still live when the previous daemon stopped.
+struct Orphan {
+    sid: SessionId,
+    is_resumable: bool,
+    sleeps: bool,
+    auto: bool,
+    is_quota_blocked: bool,
+}
 
 /// Prompt sent to agents when auto-resumed after a daemon restart (in English to save tokens).
 pub(crate) const AUTO_RESUME_PROMPT: &str = "The ertangle daemon restarted and interrupted your turn. Your work so far is intact in your working directory. Recover context with `git status` / `git diff` instead of re-exploring the repository, then continue the task you were working on and report as instructed.";

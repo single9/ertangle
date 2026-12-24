@@ -2477,6 +2477,14 @@ msgid "啟動 agent 失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
+msgid "{label} 正在交接，不能接續"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "{label} 已不在等待額度"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/session.rs
 msgid "{label} 仍在執行，不需要接續"
 msgstr ""
 
@@ -2654,6 +2662,10 @@ msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid "已移除 {label}"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "額度用完，已取消自動接續"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
@@ -2992,19 +3004,11 @@ msgid "無法通知另一台主機上的父 session：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs
-msgid "額度用完，預計 {time} 自動接續"
+msgid "額度用完，額度重置後自動接續 (resume_after_quota)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs
-msgid "額度用完，{time} 再試"
-msgstr ""
-
-#: crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs
-msgid "額度用完，已自動接續 {n} 次仍失敗；請手動 :resume"
-msgstr ""
-
-#: crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs
-msgid "額度用完，已取消自動接續"
+msgid "額度用完，已自動接續 {n} 次仍失敗。請手動 :resume (resume_after_quota)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs
@@ -3012,7 +3016,15 @@ msgid "已排入佇列，額度重置並接續後送出"
 msgstr ""
 
 #: crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs
-msgid "額度重置後自動接續失敗：{e}"
+msgid "額度用完，已取消自動接續 (resume_after_quota)"
+msgstr ""
+
+#: crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs
+msgid "額度用完超過 24 小時仍無法接續，請手動 :resume (resume_after_quota)"
+msgstr ""
+
+#: crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs crates/ertangle-daemon/src/quota_resume.rs
+msgid "額度重置後自動接續失敗：{e} (resume_after_quota)"
 msgstr ""
 
 #: crates/ertangle-daemon/src/quota_watch.rs
@@ -7149,6 +7161,14 @@ msgstr ""
 msgid "全部 session 合計：${usd} · {input} in / {output} out"
 msgstr ""
 
+#: crates/ertangle-tui/src/quota_note.rs
+msgid "額度用完，預計 {time} 自動接續 (resume_after_quota)"
+msgstr ""
+
+#: crates/ertangle-tui/src/quota_note.rs
+msgid "額度用完，{time} 再試 (resume_after_quota)"
+msgstr ""
+
 #: crates/ertangle-tui/src/search.rs
 msgid "這個視圖不支援搜尋 (逐字稿與 Diff 才有)"
 msgstr ""
@@ -7850,7 +7870,7 @@ msgid "daemon 意外結束或電腦重新開機後，自動接續執行到一半
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "agent 額度用完的 session 保留任務與排隊訊息，額度重置後由 daemon 自動接續，會消耗配額。`[handoff] auto` 有可用的 fallback 時改為交接。"
+msgid "agent 額度用完的 session 保留任務與排隊訊息，額度重置後由 daemon 自動接續，會消耗額度。`[handoff] auto` 有可用的 fallback 時改為交接。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

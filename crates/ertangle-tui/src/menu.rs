@@ -1868,12 +1868,9 @@ const RESUME_SUMMARY_MAX: usize = 48;
 /// Picks a one-line summary for a resume picker row: the status note (unless it is a generic
 /// `:resume` restart note), otherwise the session's latest user prompt from the transcript.
 pub(crate) fn resume_summary(app: &App, s: &ertangle_core::Session) -> Option<String> {
-    let from_note = s
-        .status_note
-        .as_deref()
-        .map(str::trim)
-        .filter(|n| !n.is_empty() && !n.contains(":resume"))
-        .map(str::to_string);
+    let from_note = crate::quota_note::session_note(app, s)
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty() && !n.contains(":resume"));
     let raw = from_note.or_else(|| {
         let lines = app.state.transcripts.get(&s.id).or_else(|| {
             app.hosts

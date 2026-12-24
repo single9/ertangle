@@ -124,3 +124,20 @@ fn heavy_stderr_does_not_block_agent() {
     assert!(s.out.contains("noise noise"), "{}", s.out);
     assert!(s.out.lines().count() <= 25);
 }
+
+#[test]
+fn no_idle_is_reported_ahead_of_the_initial_prompt() {
+    let (tx, rx) = mpsc::channel();
+    let _ctl = spawn(spec("flood"), tx).expect("啟動假 codex");
+    let mut idles = 0;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(AgentEvent::Status(SessionStatus::Idle)) => idles += 1,
+            Ok(AgentEvent::Exited(_)) => break,
+            _ => {}
+        }
+    }
+    // Only the one that ends the turn.
+    assert_eq!(idles, 1);
+}

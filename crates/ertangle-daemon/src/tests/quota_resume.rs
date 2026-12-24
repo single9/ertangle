@@ -1,5 +1,5 @@
 use super::*;
-use ertangle_core::{Quota, QuotaWait, QuotaWindow, QUOTA_RESUME_FLOOR_MS};
+use ertangle_core::{Quota, QuotaWait, QuotaWindow, ResumeKind};
 
 use crate::quota_resume::{MAX_QUOTA_RESUMES, QUOTA_RESUME_PROMPT};
 
@@ -107,9 +107,12 @@ fn a_limited_session_waits_without_a_process_and_shows_when_it_resumes() {
 
     let s = session(&shared, "w1");
     assert_eq!(s.status, SessionStatus::Failed);
-    assert_eq!(s.quota_wait.map(|w| w.attempts), Some(0));
+    assert_eq!(
+        s.quota_streak.map(|k| (k.failures, k.retries)),
+        Some((0, 0))
+    );
     let note = s.status_note.unwrap_or_default();
-    assert!(note.contains("自動接續"), "{note}");
+    assert!(note.contains("resume_after_quota"), "{note}");
     assert!(shared.control("w1").is_none());
     let inner = lock(&shared.inner);
     assert_eq!(inner.state.tasks["t1"].status, TaskStatus::Doing);
@@ -163,43 +166,18 @@ fn another_full_window_keeps_it_waiting() {
 }
 
 #[test]
-fn without_a_reset_time_the_retry_backs_off() {
-    let s = |attempts| {
-        let mut s = restart_session("w1", SessionStatus::Failed);
-        s.quota_wait = Some(QuotaWait {
-            since_ms: 1000,
-            attempts,
-            long_until_ms: None,
-            blocked_tasks: Vec::new(),
-        });
-        s
-    };
-    for (attempts, minutes) in [(0, 30), (1, 60), (2, 120), (3, 240), (9, 240)] {
-        let eta = s(attempts).quota_resume_eta(None, 1000).unwrap();
-        assert_eq!(eta.at_ms, 1000 + minutes * MIN, "attempts {attempts}");
-        assert!(!eta.is_reset_known);
-    }
-    // `reached` without windows never clears by itself, so it backs off too.
-    let mut stuck = quota("claude", &[]);
-    stuck.reached = true;
-    let eta = s(0).quota_resume_eta(Some(&stuck), 1000).unwrap();
-    assert_eq!(eta.at_ms, 1000 + 30 * MIN);
-    // Free quota data with reset times: only the floor.
-    let free = quota("claude", &[("5h", 3.0, Some(10_000_000))]);
-    let eta = s(0).quota_resume_eta(Some(&free), 1000).unwrap();
-    assert_eq!(eta.at_ms, 1000 + QUOTA_RESUME_FLOOR_MS);
-}
-
-#[test]
 fn it_gives_up_after_three_resumes_that_hit_the_limit_again() {
     let shared = test_shared();
     let dir = temp_cwd();
     busy_session(&shared, "w1", None, &dir);
     t167_task(&shared, "t1", "w1", TaskStatus::Doing);
     for _ in 0..MAX_QUOTA_RESUMES {
+        shared.emit(Event::QuotaWaitStarted {
+            session: "w1".into(),
+        });
         shared.emit(Event::QuotaWaitResumed {
             session: "w1".into(),
-            auto: true,
+            by: ResumeKind::AfterReset,
         });
     }
 
@@ -215,22 +193,32 @@ fn it_gives_up_after_three_resumes_that_hit_the_limit_again() {
 }
 
 #[test]
-fn a_finished_turn_resets_the_attempts() {
+fn a_finished_turn_ends_the_streak() {
     let shared = test_shared();
     let dir = temp_cwd();
     busy_session(&shared, "w1", None, &dir);
+    shared.emit(Event::QuotaWaitStarted {
+        session: "w1".into(),
+    });
     shared.emit(Event::QuotaWaitResumed {
         session: "w1".into(),
-        auto: true,
+        by: ResumeKind::Retry,
     });
-    assert_eq!(session(&shared, "w1").quota_resumes, 1);
+    assert_eq!(
+        session(&shared, "w1").quota_streak.map(|k| k.retries),
+        Some(1)
+    );
+    shared.emit(Event::SessionStatus {
+        session: "w1".into(),
+        status: SessionStatus::Busy,
+    });
 
     shared.emit(Event::SessionStatus {
         session: "w1".into(),
         status: SessionStatus::Idle,
     });
 
-    assert_eq!(session(&shared, "w1").quota_resumes, 0);
+    assert_eq!(session(&shared, "w1").quota_streak, None);
 }
 
 #[test]
@@ -302,7 +290,7 @@ fn a_manual_resume_ends_the_wait_and_resets_the_attempts() {
     let reply = rx.try_iter().next();
     assert!(matches!(reply, Some(Frame::Ok { .. })), "{reply:?}");
     let s = session(&shared, "w1");
-    assert_eq!((s.quota_wait, s.quota_resumes), (None, 0));
+    assert_eq!((s.quota_wait, s.quota_streak), (None, None));
     kill_all_sessions(&shared);
 }
 
@@ -370,7 +358,8 @@ fn a_prompt_to_a_waiting_session_is_queued() {
 
     let reply = rx.try_iter().next();
     assert!(matches!(reply, Some(Frame::Ok { .. })), "{reply:?}");
-    assert_eq!(lock(&shared.inner).state.queues["w1"], ["later"]);
+    let inner = lock(&shared.inner);
+    assert_eq!(inner.state.pending_prompts["w1"][0].text, "later");
 }
 
 #[test]
@@ -455,9 +444,6 @@ fn a_long_wait_blocks_the_task_tells_the_parent_once_and_resume_restores_it() {
     assert_eq!(long_notices(&shared), 1);
     let wait = waiting(&shared, "w1").expect("waiting");
     assert_eq!(wait.long_until_ms, Some(reset));
-    let note = session(&shared, "w1").status_note.unwrap_or_default();
-    assert!(note.contains('/'), "a long wait shows the date: {note}");
-
     shared.run_quota_resumes(reset + 1);
 
     assert_eq!(waiting(&shared, "w1"), None);
@@ -482,4 +468,338 @@ fn a_wait_becomes_long_when_another_window_turns_out_full() {
 
     assert_eq!(task_status(&shared, "t1"), TaskStatus::Blocked);
     assert_eq!(long_notices(&shared), 1);
+}
+
+fn write_config(dir: &Path, text: &str) {
+    fs::create_dir_all(dir.join(".ertangle")).unwrap();
+    fs::write(dir.join(".ertangle").join("config.toml"), text).unwrap();
+}
+
+fn request(shared: &Arc<Shared>, request: Request) -> Frame {
+    let (tx, rx) = client_channel(None);
+    shared.handle(&tx, request);
+    let reply = rx.try_iter().next();
+    reply.expect("a reply")
+}
+
+fn resume(shared: &Arc<Shared>, id: &str) -> Frame {
+    request(
+        shared,
+        Request::Resume {
+            session: id.into(),
+            prompt: None,
+        },
+    )
+}
+
+fn note(shared: &Arc<Shared>, id: &str) -> String {
+    session(shared, id).status_note.unwrap_or_default()
+}
+
+#[test]
+fn turning_the_setting_off_ends_the_wait() {
+    let shared = test_shared();
+    let reset = waiting_session(&shared, "w1", None);
+    let config = temp_cwd();
+    fs::write(
+        config.join("config.toml"),
+        "[agent_spawn]\nresume_after_quota = false\n",
+    )
+    .unwrap();
+
+    shared.run_quota_resumes_with(&config, reset - 1);
+
+    assert_eq!(waiting(&shared, "w1"), None);
+    let text = note(&shared, "w1");
+    assert!(text.contains("resume_after_quota"), "{text}");
+}
+
+#[test]
+fn the_daemon_resumes_nothing_without_a_wait_to_take() {
+    setup_fake_claude();
+    let shared = test_shared();
+    let reset = waiting_session(&shared, "w1", None);
+    assert!(matches!(
+        request(
+            &shared,
+            Request::Kill {
+                session: "w1".into()
+            }
+        ),
+        Frame::Ok { .. }
+    ));
+
+    let resumed = {
+        let _guard = lock(&shared.resume_lock);
+        crate::handlers::session::resume_session_locked(
+            &shared,
+            "w1",
+            None,
+            None,
+            ResumeKind::AfterReset,
+        )
+    };
+
+    assert!(resumed.is_err());
+    assert!(shared.control("w1").is_none());
+    shared.run_quota_resumes(reset + 1);
+    assert!(shared.control("w1").is_none());
+}
+
+#[test]
+fn concurrent_resumes_start_one_agent() {
+    setup_fake_claude();
+    let shared = test_shared();
+    let reset = waiting_session(&shared, "w1", None);
+    let starts = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let resumed = crate::handlers::session::resume_session(&shared, "w1", None, None);
+                if resumed.is_ok() {
+                    starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            });
+        }
+        scope.spawn(|| shared.run_quota_resumes(reset + 1));
+    });
+
+    // The pass may win, leaving every caller refused.
+    assert!(starts.load(std::sync::atomic::Ordering::SeqCst) <= 1);
+    assert_eq!(waiting(&shared, "w1"), None);
+    kill_all_sessions(&shared);
+}
+
+#[test]
+fn a_failed_launch_keeps_the_wait_by_hand_and_ends_it_by_the_daemon() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    write_config(&dir, "[agents.codex]\nbin = \"/nonexistent/codex\"\n");
+    busy_session(&shared, "w1", None, &dir);
+    lock(&shared.inner)
+        .state
+        .sessions
+        .get_mut("w1")
+        .unwrap()
+        .kind = AgentKind::Codex;
+    let reset = now_millis() + 60 * MIN;
+    shared.emit(Event::QuotaUpdated {
+        quota: quota("codex", &[("5h", 100.0, Some(reset))]),
+    });
+    hit_limit(&shared, "w1");
+    pend(&shared, "w1", "keep me");
+
+    let reply = resume(&shared, "w1");
+    assert!(matches!(reply, Frame::Error { .. }), "{reply:?}");
+    assert!(waiting(&shared, "w1").is_some());
+    assert_eq!(lock(&shared.inner).state.pending_prompts["w1"].len(), 1);
+
+    shared.run_quota_resumes(reset + 1);
+
+    assert_eq!(waiting(&shared, "w1"), None);
+    let text = note(&shared, "w1");
+    assert!(text.contains("resume_after_quota"), "{text}");
+    assert!(transcript(&shared, "w1").contains("keep me"));
+}
+
+#[test]
+fn three_resumes_after_a_reset_that_hit_the_limit_again_give_up() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    // An agent that takes the prompt and never finishes its turn.
+    let bin = dir.join("silent.sh");
+    fs::write(&bin, "#!/bin/sh\nexec cat >/dev/null\n").unwrap();
+    std::process::Command::new("chmod")
+        .arg("+x")
+        .arg(&bin)
+        .status()
+        .unwrap();
+    write_config(
+        &dir,
+        &format!("[agents.claude]\nbin = \"{}\"\n", bin.display()),
+    );
+    busy_session(&shared, "w1", None, &dir);
+    let reset = now_millis() + 60 * MIN;
+    set_quota(&shared, &[("5h", 100.0, Some(reset))]);
+
+    for failures in 0..MAX_QUOTA_RESUMES {
+        hit_limit(&shared, "w1");
+        assert_eq!(
+            session(&shared, "w1").quota_streak.map(|k| k.failures),
+            Some(failures)
+        );
+        shared.run_quota_resumes(reset + 1);
+        assert_eq!(waiting(&shared, "w1"), None);
+        assert!(shared.control("w1").is_some());
+    }
+    hit_limit(&shared, "w1");
+
+    assert_eq!(waiting(&shared, "w1"), None);
+    let text = note(&shared, "w1");
+    assert!(text.contains(":resume"), "{text}");
+    kill_all_sessions(&shared);
+}
+
+#[test]
+fn retries_without_a_known_reset_stop_after_a_day() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    busy_session(&shared, "w1", None, &dir);
+    hit_limit(&shared, "w1");
+    let first = waiting(&shared, "w1").expect("waiting").since_ms;
+
+    shared.run_quota_resumes(first + 24 * HOUR);
+
+    assert_eq!(waiting(&shared, "w1"), None);
+    let text = note(&shared, "w1");
+    assert!(text.contains("resume_after_quota"), "{text}");
+}
+
+#[test]
+fn a_full_queue_refuses_more_prompts() {
+    let shared = test_shared();
+    waiting_session(&shared, "w1", None);
+    for i in 0..crate::MAX_QUEUE_LEN {
+        pend(&shared, "w1", &format!("prompt {i}"));
+    }
+
+    let reply = shared.queue_for_waiting("w1", "one too many", &[]);
+
+    assert!(matches!(reply, Some(Frame::Error { .. })), "{reply:?}");
+}
+
+#[test]
+fn queued_prompts_survive_a_restart_with_their_sender() {
+    isolate_global_config();
+    let log = ertangle_test_support::temp_dir("ertangle-quota-queue").join("events.jsonl");
+    let first = Shared::restore(&log, PolicyEngine::default(), std::env::temp_dir(), None).unwrap();
+    let mut s = restart_session("w1", SessionStatus::Busy);
+    s.kind = AgentKind::ClaudeCode;
+    s.native_id = Some("native".into());
+    first.emit(Event::SessionStarted { session: s });
+    lock(&first.inner)
+        .queues
+        .entry("w1".into())
+        .or_default()
+        .push_back(crate::QueuedPrompt {
+            text: "queued before".into(),
+            from: Some("boss".into()),
+            attachments: vec![],
+            raw_text: "queued before".into(),
+        });
+    set_quota(&first, &[("5h", 100.0, Some(now_millis() + 60 * MIN))]);
+    hit_limit(&first, "w1");
+    assert!(first
+        .queue_for_waiting("w1", "sent while waiting", &[])
+        .is_some());
+    first.flush_log();
+    drop(first);
+
+    let shared =
+        Shared::restore(&log, PolicyEngine::default(), std::env::temp_dir(), None).unwrap();
+
+    let inner = lock(&shared.inner);
+    let held: Vec<(&str, Option<&str>)> = inner.state.pending_prompts["w1"]
+        .iter()
+        .map(|p| (p.text.as_str(), p.from.as_deref()))
+        .collect();
+    assert_eq!(
+        held,
+        [
+            ("queued before", Some("boss")),
+            ("sent while waiting", None)
+        ]
+    );
+}
+
+#[test]
+fn a_handoff_takes_over_blocked_tasks_and_files_the_queue() {
+    setup_fake_claude();
+    let shared = test_shared();
+    worker_with_task(&shared);
+    set_quota(&shared, &[("7d", 100.0, Some(now_millis() + 72 * HOUR))]);
+    hit_limit(&shared, "w1");
+    assert_eq!(task_status(&shared, "t1"), TaskStatus::Blocked);
+    let attachment = ertangle_core::Attachment {
+        name: "a.txt".into(),
+        mime: "text/plain".into(),
+        path: None,
+        data: None,
+        text: Some("x".into()),
+        raw_prompt: None,
+        size: 1,
+    };
+    assert!(shared
+        .queue_for_waiting("w1", "with a file", &[attachment])
+        .is_some());
+
+    let reply = request(
+        &shared,
+        Request::Handoff {
+            session: "w1".into(),
+            kind: AgentKind::ClaudeCode,
+            model: None,
+            effort: None,
+            note: None,
+            role: None,
+            parent: None,
+            force: false,
+        },
+    );
+
+    assert!(matches!(reply, Frame::Ok { .. }), "{reply:?}");
+    assert_eq!(waiting(&shared, "w1"), None);
+    assert_eq!(task_status(&shared, "t1"), TaskStatus::Doing);
+    assert!(transcript(&shared, "w1").contains("with a file"));
+    assert!(!lock(&shared.inner).state.queues.contains_key("w1"));
+    kill_all_sessions(&shared);
+}
+
+#[test]
+fn a_usable_auto_handoff_means_no_wait() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    write_config(&dir, "[handoff]\nauto = true\nfallback = [\"codex\"]\n");
+    busy_session(&shared, "w1", None, &dir);
+    assert!(!shared.should_wait_for_quota("w1"));
+
+    // The only fallback is used up too.
+    shared.emit(Event::QuotaUpdated {
+        quota: quota("codex", &[("5h", 100.0, Some(now_millis() + 60 * MIN))]),
+    });
+
+    assert!(shared.should_wait_for_quota("w1"));
+}
+
+#[test]
+fn the_sweeps_keep_a_waiting_session() {
+    let shared = test_shared();
+    waiting_session(&shared, "w1", None);
+    let scratch_cwd = {
+        let mut inner = lock(&shared.inner);
+        let s = inner.state.sessions.get_mut("w1").unwrap();
+        s.ended_ms = Some(0);
+        s.parent = Some("boss".into());
+        s.branch = Some("ertangle/w1".into());
+        let worker = s.clone();
+        assert_eq!(
+            crate::sweep::worker_check(&worker, &inner.state.tasks),
+            crate::sweep::WorkerCheck::Wait
+        );
+        let s = inner.state.sessions.get_mut("w1").unwrap();
+        s.branch = None;
+        s.cwd.clone()
+    };
+
+    shared.prune_ended_sessions(now_millis(), &Default::default());
+    assert!(waiting(&shared, "w1").is_some(), "{scratch_cwd}");
+
+    lock(&shared.inner)
+        .state
+        .sessions
+        .get_mut("w1")
+        .unwrap()
+        .scratch = true;
+    shared.sweep_scratch();
+    assert!(waiting(&shared, "w1").is_some());
 }

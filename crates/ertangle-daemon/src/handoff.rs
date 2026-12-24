@@ -330,7 +330,7 @@ mod tests {
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
-            quota_resumes: 0,
+            quota_streak: None,
             id: "s1".into(),
             kind: AgentKind::ClaudeCode,
             label: "worker/a".into(),

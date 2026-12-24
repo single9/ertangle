@@ -124,9 +124,9 @@ pub(crate) fn project_panel_lines(app: &App, now_ms: u64) -> Vec<Line<'static>> 
                 Style::default().fg(app.theme.accent_secondary),
             ));
         }
-        if let Some(note) = s.status_note.as_deref().filter(|n| !n.is_empty()) {
+        if let Some(note) = crate::quota_note::session_note(app, s) {
             spans.push(Span::styled(
-                format!(" · {}", truncate(note, 24)),
+                format!(" · {}", truncate(&note, 24)),
                 dim(&app.theme),
             ));
         }
@@ -395,7 +395,7 @@ fn grid_cell_title(
         format!(" · {kind}:{}", t.name)
     } else if let Some(task) = doing() {
         format!(" · {}", task.title)
-    } else if let Some(note) = s.status_note.as_deref().filter(|n| !n.is_empty()) {
+    } else if let Some(note) = crate::quota_note::session_note(app, s) {
         format!(" · {note}")
     } else {
         String::new()

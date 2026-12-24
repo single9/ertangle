@@ -2501,6 +2501,14 @@ msgid "啟動 agent 失敗：{e}"
 msgstr "Failed to start agent: {e}"
 
 #: crates/ertangle-daemon/src/handlers/session.rs
+msgid "{label} 正在交接，不能接續"
+msgstr "{label} is being handed off and cannot be resumed"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "{label} 已不在等待額度"
+msgstr "{label} is no longer waiting for quota"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
 msgid "{label} 仍在執行，不需要接續"
 msgstr "{label} is still running; no need to resume"
 
@@ -2682,6 +2690,10 @@ msgstr "Failed to remove worktree: {e}"
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid "已移除 {label}"
 msgstr "Removed {label}"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
+msgid "額度用完，已取消自動接續"
+msgstr "Quota used up, automatic resume cancelled"
 
 #: crates/ertangle-daemon/src/handlers/session.rs
 msgid "不可終止自己的 session"
@@ -3024,28 +3036,28 @@ msgid "無法通知另一台主機上的父 session：{e}"
 msgstr "Cannot notify the parent session on another host: {e}"
 
 #: crates/ertangle-daemon/src/quota_resume.rs
-msgid "額度用完，預計 {time} 自動接續"
-msgstr "Quota used up, resumes at {time}"
+msgid "額度用完，額度重置後自動接續 (resume_after_quota)"
+msgstr "Quota used up, resumes after it resets (resume_after_quota)"
 
 #: crates/ertangle-daemon/src/quota_resume.rs
-msgid "額度用完，{time} 再試"
-msgstr "Quota used up, retrying at {time}"
-
-#: crates/ertangle-daemon/src/quota_resume.rs
-msgid "額度用完，已自動接續 {n} 次仍失敗；請手動 :resume"
-msgstr "Quota used up, still failing after {n} automatic resumes; run :resume by hand"
-
-#: crates/ertangle-daemon/src/quota_resume.rs
-msgid "額度用完，已取消自動接續"
-msgstr "Quota used up, automatic resume cancelled"
+msgid "額度用完，已自動接續 {n} 次仍失敗。請手動 :resume (resume_after_quota)"
+msgstr "Quota used up, still failing after {n} automatic resumes. Run :resume by hand (resume_after_quota)"
 
 #: crates/ertangle-daemon/src/quota_resume.rs
 msgid "已排入佇列，額度重置並接續後送出"
 msgstr "Queued; sent after the quota resets and the session resumes"
 
 #: crates/ertangle-daemon/src/quota_resume.rs
-msgid "額度重置後自動接續失敗：{e}"
-msgstr "Automatic resume after the quota reset failed: {e}"
+msgid "額度用完，已取消自動接續 (resume_after_quota)"
+msgstr "Quota used up, automatic resume cancelled (resume_after_quota)"
+
+#: crates/ertangle-daemon/src/quota_resume.rs
+msgid "額度用完超過 24 小時仍無法接續，請手動 :resume (resume_after_quota)"
+msgstr "Quota still used up after 24 hours, run :resume by hand (resume_after_quota)"
+
+#: crates/ertangle-daemon/src/quota_resume.rs
+msgid "額度重置後自動接續失敗：{e} (resume_after_quota)"
+msgstr "Automatic resume after the quota reset failed: {e} (resume_after_quota)"
 
 #: crates/ertangle-daemon/src/quota_watch.rs
 msgid "{agent} 額度已用 {used}%，快用完了；需要時用 :handoff 交接給其他 agent"
@@ -7200,6 +7212,14 @@ msgstr "Agent Quotas (Remaining)"
 msgid "全部 session 合計：${usd} · {input} in / {output} out"
 msgstr "All sessions: ${usd} · {input} in / {output} out"
 
+#: crates/ertangle-tui/src/quota_note.rs
+msgid "額度用完，預計 {time} 自動接續 (resume_after_quota)"
+msgstr "Quota used up, resumes at {time} (resume_after_quota)"
+
+#: crates/ertangle-tui/src/quota_note.rs
+msgid "額度用完，{time} 再試 (resume_after_quota)"
+msgstr "Quota used up, retrying at {time} (resume_after_quota)"
+
 #: crates/ertangle-tui/src/search.rs
 msgid "這個視圖不支援搜尋 (逐字稿與 Diff 才有)"
 msgstr "This view does not support search (only the transcript and Diff do)"
@@ -7901,7 +7921,7 @@ msgid "daemon 意外結束或電腦重新開機後，自動接續執行到一半
 msgstr "After the daemon ends unexpectedly or the computer reboots, resume the sessions that were in the middle of a turn, which uses quota. `:restart` always resumes them, whatever this setting says."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "agent 額度用完的 session 保留任務與排隊訊息，額度重置後由 daemon 自動接續，會消耗配額。`[handoff] auto` 有可用的 fallback 時改為交接。"
+msgid "agent 額度用完的 session 保留任務與排隊訊息，額度重置後由 daemon 自動接續，會消耗額度。`[handoff] auto` 有可用的 fallback 時改為交接。"
 msgstr "A session whose agent ran out of quota keeps its tasks and queued messages, and the daemon resumes it after the reset, which uses quota. With `[handoff] auto` and a usable fallback it is handed off instead."
 
 #: crates/ertangle-tui/src/settings.rs
@@ -8563,6 +8583,18 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "額度用完，預計 {time} 自動接續"
+#~ msgstr "Quota used up, resumes at {time}"
+
+#~ msgid "額度用完，{time} 再試"
+#~ msgstr "Quota used up, retrying at {time}"
+
+#~ msgid "額度用完，已自動接續 {n} 次仍失敗；請手動 :resume"
+#~ msgstr "Quota used up, still failing after {n} automatic resumes; run :resume by hand"
+
+#~ msgid "額度重置後自動接續失敗：{e}"
+#~ msgstr "Automatic resume after the quota reset failed: {e}"
 
 #~ msgid "roles.{role}.agent：{role} session 固定使用的 agent CLI。變更時會一併清除 model。"
 #~ msgstr "roles.{role}.agent: agent CLI always used by {role} sessions. Changing it also clears the model."

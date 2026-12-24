@@ -316,12 +316,15 @@ CLI 內部直接打 daemon 的 control socket，零額外成本。
 - daemon 重啟時，執行回合中的 session 自動接續 (`[agent_spawn] auto_resume`)；閒置且可接續者轉為 `Sleeping` (沒有處理程序)，收到匯流排訊息、prompt 或 `wake` 時才接續 (`Shared::wake_dormant`，以 `resume_lock` 保證只啟動一次)，任務不封鎖；其餘轉為 `Failed` 並留 `SessionNote`。
 - 額度重置後接續 (`quota_resume.rs`，`[agent_spawn] resume_after_quota`)：
   - `SessionLimited { wait: true }` 設定 `Session.quota_wait` (舊 log 沒有 `wait`，視為 `false`)。進入等待時停掉 agent 處理程序，之後舊處理程序的狀態、備註與 `Exited` 一律忽略。等待中不封鎖任務、不封存、不清除 `pending_prompts`。
-  - 重置時間不寫入事件，每次由目前的額度資料計算 (`Session::quota_resume_eta`)。`spawn_deferred_runner` 的 30 秒週期呼叫 `run_quota_resumes(now_ms)`，每種 agent 每次最多接續一個，依樹深度、等待起點排序。
+  - 重置時間每次由目前的額度資料計算 (`Session::quota_resume_eta`)。`SessionLimited` 與 `QuotaUpdated` 的 `apply` 在額度用完時記下 `QuotaWait.reset_ms`，重置後資料更新了仍知道已經過了重置時間。`spawn_deferred_runner` 的 30 秒週期呼叫 `run_quota_resumes(now_ms)`，每種 agent 每次最多接續一個，依樹深度、等待起點排序。
   - 預計時間超過 6 小時 (`LONG_WAIT_MS`) 時發一次 `QuotaWaitLong`：記在 `QuotaWait`，並列出暫時改為 `blocked` 的任務。接續、交接或放棄等待前先把仍是 `blocked` 且未改派的任務改回 `doing`。TUI 以該事件發通知。
-  - 接續前發出 `QuotaWaitResumed` (移除 `pending_prompts`)，啟動後把它們放回 daemon 佇列的最前面。agent 端佇列隨舊處理程序消失，所以必須重送，附件內容不保留。
-  - `Session.quota_resumes` 是迴圈防護：自動接續加一，回合完成 (`Busy` → `Idle`) 或手動接續歸零，到 3 就不再等待。
+  - 接續前發出 `QuotaWaitResumed` (移除 `pending_prompts`)，啟動後把它們放回 daemon 佇列的最前面。agent 端佇列隨舊處理程序消失，所以必須重送。
+  - 互斥：啟動接續的 agent 與結束等待的每條路徑都持有 `resume_lock` (`resume_session` 內部取得)，daemon 自己的接續在鎖內找不到等待就不啟動。
+  - 等待中收到的 prompt 與進入等待時的佇列寫進 `pending_prompts`，重啟後仍在。帶附件的 prompt 與排在它後面的留在記憶體佇列，因為附件內容 (單檔最大 5 MB) 不適合寫進事件 log，重啟後會遺失。
+  - `Session.quota_streak` 是迴圈防護：已知重置時間的接續算 `failures`，猜測的重試算 `retries` (決定退避)，回合完成 (`Busy` → `Idle`) 或手動接續清除。`failures` 到 3 就不再等待，沒有重置時間的重試在第一次撞到上限 24 小時後放棄。
+  - daemon 不格式化本地時間，只傳 epoch 毫秒。TUI 與 Web 用自己的時區顯示，給 agent 的訊息用 RFC 3339 UTC。
   - 不接續而結束等待 (kill、rm、超過上限、設定關閉) 時發 `QuotaWaitDropped`，再照一般結束的 session 封鎖任務。
-  - daemon 重啟時，只因額度已滿而不能自動接續的 session 發 `QuotaWaitStarted`。daemon 佇列只在記憶體，重啟後不保留。
+  - daemon 重啟時，只因額度已滿而不能自動接續的 session，若符合同一個判斷 (`should_wait_for_quota`，含 `[handoff] auto`)，發 `QuotaWaitStarted`。
   - 跨主機：由擁有 session 的主機等待與接續。
 
 ### 防呆 (避免 agent 無限互傳)

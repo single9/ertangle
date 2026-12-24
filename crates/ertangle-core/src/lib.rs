@@ -602,27 +602,47 @@ pub struct Session {
     /// Set while the session waits for its agent quota to reset, to be resumed by the daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_wait: Option<QuotaWait>,
-    /// Automatic resumes after a quota reset since the last finished turn.
-    #[serde(default, skip_serializing_if = "is_zero_u32")]
-    pub quota_resumes: u32,
-}
-
-fn is_zero_u32(n: &u32) -> bool {
-    *n == 0
+    /// Kept from the first limit until a turn finishes, across the resumes in between.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_streak: Option<QuotaStreak>,
 }
 
 /// A session waiting for its quota to reset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuotaWait {
     pub since_ms: u64,
-    /// Automatic resumes that hit the limit again before finishing a turn.
-    pub attempts: u32,
+    /// When the quota was last seen to reopen while it was used up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_ms: Option<u64>,
     /// Set once the wait has been reported as a long one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long_until_ms: Option<u64>,
     /// The `doing` tasks blocked for a long wait, to go back to `doing` afterwards.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked_tasks: Vec<TaskId>,
+}
+
+/// Limits hit one after another without finishing a turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuotaStreak {
+    /// The first limit.
+    pub since_ms: u64,
+    /// Resumes made after a known reset.
+    pub failures: u32,
+    /// Resumes made on a guess, with backoff.
+    pub retries: u32,
+}
+
+/// Who resumed a session, and why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResumeKind {
+    /// By hand or for new work.
+    Manual,
+    /// The daemon, after a known reset.
+    AfterReset,
+    /// The daemon, trying again without a known reset.
+    Retry,
 }
 
 /// When a waiting session is expected to be resumed.
@@ -635,8 +655,10 @@ pub struct ResumeEta {
 
 /// Shortest wait after hitting a limit, so quota data has time to arrive.
 pub const QUOTA_RESUME_FLOOR_MS: u64 = 60_000;
-/// First retry delay when no reset time is known; doubles per attempt.
-const QUOTA_RETRY_MS: u64 = 30 * 60_000;
+/// First retry when the quota data does not read as used up; doubles per retry.
+const QUOTA_RETRY_FREE_MS: u64 = 5 * 60_000;
+/// First retry when there is no quota data to go by.
+const QUOTA_RETRY_BLIND_MS: u64 = 30 * 60_000;
 const QUOTA_RETRY_MAX_MS: u64 = 4 * 60 * 60_000;
 
 impl Session {
@@ -646,23 +668,27 @@ impl Session {
         let wait = self.quota_wait.as_ref()?;
         let floor = wait.since_ms.saturating_add(QUOTA_RESUME_FLOOR_MS);
         let model = self.model.as_deref();
-        let known = quota.filter(|q| q.has_reset_times(model)).and_then(|q| {
-            if q.is_reached_for(model, now_ms) {
-                q.reopens_at_ms(model, now_ms)
-            } else {
-                Some(0)
-            }
-        });
-        Some(match known {
+        let is_reached = quota.is_some_and(|q| q.is_reached_for(model, now_ms));
+        let reset = if is_reached {
+            quota.and_then(|q| q.reopens_at_ms(model, now_ms))
+        } else {
+            wait.reset_ms
+        };
+        Some(match reset {
             Some(at) => ResumeEta {
                 at_ms: at.max(floor),
                 is_reset_known: true,
             },
             None => {
-                let factor = 1u64.checked_shl(wait.attempts).unwrap_or(u64::MAX);
-                let delay = QUOTA_RETRY_MS
-                    .saturating_mul(factor)
-                    .min(QUOTA_RETRY_MAX_MS);
+                let has_data = quota.is_some_and(|q| !q.windows.is_empty());
+                let base = if has_data && !is_reached {
+                    QUOTA_RETRY_FREE_MS
+                } else {
+                    QUOTA_RETRY_BLIND_MS
+                };
+                let retries = self.quota_streak.map_or(0, |s| s.retries);
+                let factor = 1u64.checked_shl(retries).unwrap_or(u64::MAX);
+                let delay = base.saturating_mul(factor).min(QUOTA_RETRY_MAX_MS);
                 ResumeEta {
                     at_ms: wait.since_ms.saturating_add(delay),
                     is_reset_known: false,
@@ -1489,7 +1515,6 @@ pub enum Event {
     AuthUpdated {
         auth: AuthStatus,
     },
-    /// Agent reports quota exhausted / rate limited (can hand off to other agents).
     /// A session starts waiting for its quota (daemon restart, or a resume that failed).
     QuotaWaitStarted {
         session: SessionId,
@@ -1498,20 +1523,19 @@ pub enum Event {
     QuotaWaitLong {
         session: SessionId,
         until_ms: u64,
-        /// `until_ms` in the daemon's local time, for people and agents.
-        until: String,
         tasks: Vec<TaskId>,
     },
     /// A waiting session is being resumed, by the daemon (`auto`) or by hand. Its undelivered
     /// prompts are sent again, so they leave the pending list.
     QuotaWaitResumed {
         session: SessionId,
-        auto: bool,
+        by: ResumeKind,
     },
     /// The wait ends without a resume.
     QuotaWaitDropped {
         session: SessionId,
     },
+    /// Agent reports quota exhausted / rate limited (can hand off to other agents).
     SessionLimited {
         session: SessionId,
         detail: String,
@@ -2151,12 +2175,36 @@ impl State {
 
     fn start_quota_wait(&mut self, session: &str, now_ms: u64) {
         if let Some(s) = self.sessions.get_mut(session) {
+            s.quota_streak.get_or_insert(QuotaStreak {
+                since_ms: now_ms,
+                failures: 0,
+                retries: 0,
+            });
             s.quota_wait = Some(QuotaWait {
                 since_ms: now_ms,
-                attempts: s.quota_resumes,
+                reset_ms: None,
                 long_until_ms: None,
                 blocked_tasks: Vec::new(),
             });
+        }
+        self.note_quota_reset(session, now_ms);
+    }
+
+    /// Remembers when a used-up quota reopens, for the data to have moved on by then.
+    fn note_quota_reset(&mut self, session: &str, now_ms: u64) {
+        let Some(s) = self.sessions.get_mut(session) else {
+            return;
+        };
+        let (Some(wait), Some(quota)) = (s.quota_wait.as_mut(), self.quotas.get(s.kind.id()))
+        else {
+            return;
+        };
+        let model = s.model.as_deref();
+        if !quota.is_reached_for(model, now_ms) {
+            return;
+        }
+        if let Some(at) = quota.reopens_at_ms(model, now_ms) {
+            wait.reset_ms = Some(at);
         }
     }
 
@@ -2284,7 +2332,7 @@ impl State {
                 if let Some(s) = self.sessions.get_mut(session) {
                     if s.status == SessionStatus::Busy && *status == SessionStatus::Idle {
                         s.last_turn_ms = Some(rec.ts);
-                        s.quota_resumes = 0;
+                        s.quota_streak = None;
                     }
                     if status.is_live() {
                         s.quota_wait = None;
@@ -2331,7 +2379,17 @@ impl State {
                 if let Some(prev) = self.quotas.get(&quota.agent) {
                     quota.keep_unreported_windows(prev, rec.ts);
                 }
-                self.quotas.insert(quota.agent.clone(), quota);
+                let agent = quota.agent.clone();
+                self.quotas.insert(agent.clone(), quota);
+                let waiting: Vec<SessionId> = self
+                    .sessions
+                    .values()
+                    .filter(|s| s.quota_wait.is_some() && s.kind.id() == agent)
+                    .map(|s| s.id.clone())
+                    .collect();
+                for session in waiting {
+                    self.note_quota_reset(&session, rec.ts);
+                }
             }
             Event::AuthUpdated { auth } => {
                 self.auth_statuses.insert(auth.agent.clone(), auth.clone());
@@ -2341,7 +2399,6 @@ impl State {
                 session,
                 until_ms,
                 tasks,
-                ..
             } => {
                 if let Some(wait) = self
                     .sessions
@@ -2352,22 +2409,27 @@ impl State {
                     wait.blocked_tasks = tasks.clone();
                 }
             }
-            Event::QuotaWaitResumed { session, auto } => {
+            Event::QuotaWaitResumed { session, by } => {
                 self.pending_prompts.remove(session);
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.quota_wait = None;
-                    s.quota_resumes = if *auto {
-                        s.quota_resumes.saturating_add(1)
-                    } else {
-                        0
-                    };
+                    match (by, s.quota_streak.as_mut()) {
+                        (ResumeKind::Manual, _) => s.quota_streak = None,
+                        (ResumeKind::AfterReset, Some(streak)) => {
+                            streak.failures = streak.failures.saturating_add(1);
+                        }
+                        (ResumeKind::Retry, Some(streak)) => {
+                            streak.retries = streak.retries.saturating_add(1);
+                        }
+                        (_, None) => {}
+                    }
                 }
             }
             Event::QuotaWaitDropped { session } => {
                 self.flush_all_pending_prompts(session);
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.quota_wait = None;
-                    s.quota_resumes = 0;
+                    s.quota_streak = None;
                 }
             }
             Event::SessionLimited {
@@ -2447,7 +2509,7 @@ impl State {
                     s.over_budget = false;
                     s.limit_hit = None;
                     s.quota_wait = None;
-                    s.quota_resumes = 0;
+                    s.quota_streak = None;
                 }
             }
             Event::SessionLabel { session, label } => {
@@ -3607,13 +3669,6 @@ impl Quota {
         format!("{}{} {}", self.agent, reached, parts.join(" · "))
     }
 
-    /// Whether any window governing `model` carries a reset time.
-    fn has_reset_times(&self, model: Option<&str>) -> bool {
-        self.windows
-            .iter()
-            .any(|w| !self.is_inactive_window(w, model) && w.resets_at_ms.is_some())
-    }
-
     /// When a reached quota opens again: the latest reset among the full windows, or, when only
     /// `reached` says so, the earliest reset. `None` when that cannot be told.
     fn reopens_at_ms(&self, model: Option<&str>, now_ms: u64) -> Option<u64> {
@@ -4458,7 +4513,7 @@ pub(crate) mod tests {
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
-            quota_resumes: 0,
+            quota_streak: None,
             id: id.to_string(),
             kind: AgentKind::OpenCode,
             label: "worker".into(),
@@ -6879,5 +6934,154 @@ mod restart_tests {
             .collect();
         ids.sort_unstable();
         assert_eq!(ids, ["approval", "bg", "busy", "starting", "unresumable"]);
+    }
+}
+
+#[cfg(test)]
+mod quota_wait_tests {
+    use super::*;
+
+    const MIN: u64 = 60_000;
+
+    fn quota(windows: &[(f32, Option<u64>)], reached: bool) -> Quota {
+        Quota {
+            agent: "claude_code".into(),
+            windows: windows
+                .iter()
+                .enumerate()
+                .map(|(i, (used, resets))| QuotaWindow {
+                    name: format!("w{i}"),
+                    used_percent: *used,
+                    resets_at_ms: *resets,
+                })
+                .collect(),
+            reached,
+            warning: false,
+            updated_ms: 0,
+        }
+    }
+
+    fn session(reset_ms: Option<u64>, retries: u32) -> Session {
+        let mut s: Session = serde_json::from_value(serde_json::json!({
+            "id": "s1", "kind": "claude_code", "label": "w", "cwd": "/tmp", "branch": null,
+            "role": "worker", "status": "failed", "model": null, "cost": Cost::default(),
+            "parent": null, "created_ms": 1, "transport": "acp",
+        }))
+        .expect("session");
+        s.quota_wait = Some(QuotaWait {
+            since_ms: 1000,
+            reset_ms,
+            long_until_ms: None,
+            blocked_tasks: Vec::new(),
+        });
+        s.quota_streak = Some(QuotaStreak {
+            since_ms: 1000,
+            failures: 0,
+            retries,
+        });
+        s
+    }
+
+    fn eta(s: &Session, q: Option<&Quota>, now: u64) -> (u64, bool) {
+        let eta = s.quota_resume_eta(q, now).expect("waiting");
+        (eta.at_ms, eta.is_reset_known)
+    }
+
+    #[test]
+    fn a_used_up_window_gives_the_reset_and_a_seen_reset_outlives_it() {
+        let full = quota(&[(100.0, Some(10 * MIN)), (100.0, Some(20 * MIN))], false);
+        assert_eq!(eta(&session(None, 0), Some(&full), 0), (20 * MIN, true));
+        let free = quota(&[(2.0, Some(90 * MIN))], false);
+        let seen = session(Some(10 * MIN), 0);
+        assert_eq!(eta(&seen, Some(&free), 11 * MIN), (10 * MIN, true));
+        let early = session(Some(10), 0);
+        assert_eq!(eta(&early, None, 0), (1000 + QUOTA_RESUME_FLOOR_MS, true));
+    }
+
+    #[test]
+    fn without_a_reset_time_the_retry_backs_off() {
+        for (retries, minutes) in [(0, 30), (1, 60), (3, 240), (70, 240)] {
+            let got = eta(&session(None, retries), None, 1000);
+            assert_eq!(got, (1000 + minutes * MIN, false), "retries {retries}");
+        }
+        // Data that does not read as used up: sooner.
+        let free = quota(&[(2.0, Some(90 * MIN))], false);
+        for (retries, minutes) in [(0, 5), (1, 10), (9, 240)] {
+            let got = eta(&session(None, retries), Some(&free), 1000);
+            assert_eq!(got, (1000 + minutes * MIN, false), "retries {retries}");
+        }
+        // `reached` with no window to time it by.
+        let stuck = quota(&[], true);
+        assert_eq!(
+            eta(&session(None, 0), Some(&stuck), 1000),
+            (1000 + 30 * MIN, false)
+        );
+    }
+
+    #[test]
+    fn reopens_at_the_latest_full_reset_or_the_earliest_when_only_reached() {
+        let full = quota(&[(100.0, Some(50)), (100.0, Some(90))], false);
+        assert_eq!(full.reopens_at_ms(None, 0), Some(90));
+        let unknown = quota(&[(100.0, Some(50)), (100.0, None)], false);
+        assert_eq!(unknown.reopens_at_ms(None, 0), None);
+        let flagged = quota(&[(99.0, Some(50)), (10.0, Some(90))], true);
+        assert_eq!(flagged.reopens_at_ms(None, 0), Some(50));
+    }
+
+    #[test]
+    fn the_wait_events_keep_the_streak_and_the_seen_reset() {
+        let mut st = State::default();
+        let mut seq = 0;
+        let mut apply = |st: &mut State, ts: u64, event: Event| {
+            seq += 1;
+            st.apply(&Record { seq, ts, event });
+        };
+        let mut s = session(None, 0);
+        s.quota_wait = None;
+        s.quota_streak = None;
+        apply(&mut st, 1, Event::SessionStarted { session: s });
+        let limited = || Event::SessionLimited {
+            session: "s1".into(),
+            detail: "limit".into(),
+            wait: true,
+        };
+        apply(&mut st, 100, limited());
+        assert_eq!(
+            st.sessions["s1"].quota_wait.as_ref().unwrap().reset_ms,
+            None
+        );
+        // The quota update can arrive after the limit.
+        let mut late = quota(&[(100.0, Some(5000))], false);
+        late.agent = st.sessions["s1"].kind.id().into();
+        apply(&mut st, 200, Event::QuotaUpdated { quota: late });
+        let wait = st.sessions["s1"].quota_wait.clone().unwrap();
+        assert_eq!(wait.reset_ms, Some(5000));
+        for (by, expected) in [
+            (ResumeKind::AfterReset, Some((1, 0))),
+            (ResumeKind::Retry, Some((1, 1))),
+            (ResumeKind::Manual, None),
+        ] {
+            apply(
+                &mut st,
+                300,
+                Event::QuotaWaitResumed {
+                    session: "s1".into(),
+                    by,
+                },
+            );
+            assert_eq!(st.sessions["s1"].quota_wait, None);
+            let streak = st.sessions["s1"].quota_streak;
+            assert_eq!(streak.map(|k| (k.failures, k.retries)), expected);
+            apply(&mut st, 400, limited());
+        }
+        apply(
+            &mut st,
+            500,
+            Event::QuotaWaitDropped {
+                session: "s1".into(),
+            },
+        );
+        let s = &st.sessions["s1"];
+        assert_eq!((s.quota_wait.clone(), s.quota_streak), (None, None));
     }
 }

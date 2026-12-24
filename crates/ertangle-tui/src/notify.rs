@@ -133,9 +133,13 @@ pub(crate) fn notices_for(before: &State, record: &Record, ctx: &NotifyCtx) -> V
             request.title.clone(),
         ),
         Event::SessionLimited { session, .. } => (session, NoticeKind::Limited, String::new()),
-        Event::QuotaWaitLong { session, until, .. } => {
-            (session, NoticeKind::Limited, until.clone())
-        }
+        Event::QuotaWaitLong {
+            session, until_ms, ..
+        } => (
+            session,
+            NoticeKind::Limited,
+            crate::quota_note::local_time(*until_ms, ctx.now_ms).unwrap_or_default(),
+        ),
         Event::SessionOverBudget {
             session,
             spent,
@@ -430,7 +434,7 @@ mod tests {
                     remote_parent: None,
                     last_turn_ms: None,
                     quota_wait: None,
-                    quota_resumes: 0,
+                    quota_streak: None,
                     id: id.into(),
                     kind: AgentKind::ClaudeCode,
                     label: label.into(),
@@ -607,7 +611,6 @@ mod tests {
         let long = rec(Event::QuotaWaitLong {
             session: "s1".into(),
             until_ms: 1,
-            until: "12/29 05:00".into(),
             tasks: vec![],
         });
         let mut ctx = env.ctx();
@@ -615,9 +618,10 @@ mod tests {
 
         let got = notices_for(&busy, &long, &ctx);
 
+        let time = crate::quota_note::local_time(1, ctx.now_ms).expect("local time");
         assert_eq!(
             got[0].text,
-            "worker/a：額度用完，12/29 05:00 前不會繼續，可用 :handoff 交接"
+            format!("worker/a：額度用完，{time} 前不會繼續，可用 :handoff 交接")
         );
     }
 

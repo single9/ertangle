@@ -3185,6 +3185,24 @@
     }
 
     // Moves the oldest `n` pending prompts of a session into its transcript, in order.
+    // A waiting session keeps its pending prompts to send after the resume.
+    function isWaitingForQuota(sessionId) {
+      const x = state.sessions && getOwn(state.sessions, sessionId);
+      return !!(x && x.quota_wait);
+    }
+
+    // The note, with the expected resume time of a waiting session in the browser's clock.
+    function sessionNote(s) {
+      const note = s.status_note || "";
+      if (!s.quota_wait) return note;
+      const quota = state.quotas && getOwn(state.quotas, normKind(s.kind));
+      const full = ((quota && quota.windows) || [])
+        .filter(w => w.used_percent >= 100 && w.resets_at_ms > Date.now())
+        .map(w => w.resets_at_ms);
+      const at = full.length ? Math.max(...full) : (s.quota_wait.reset_ms || s.quota_wait.long_until_ms);
+      return at ? `${note}，預計 ${formatEndedTime(at)}` : note;
+    }
+
     function flushPendingPrompts(sessionId, n) {
       const list = state.pending_prompts && getOwn(state.pending_prompts, sessionId);
       if (!list || !list.length) return;
@@ -3296,7 +3314,19 @@
           }
           if (event.status !== "busy" && event.status !== "waiting_approval") x.active_tools = [];
         }
-        if (event.status !== "busy" && event.status !== "waiting_approval") flushPendingPrompts(event.session, Infinity);
+        if (x && isLive(x)) delete x.quota_wait;
+        if (event.status !== "busy" && event.status !== "waiting_approval" && !isWaitingForQuota(event.session)) flushPendingPrompts(event.session, Infinity);
+      } else if (kind === "quota_wait_started") {
+        const x = getOwn(state.sessions, event.session);
+        if (x) x.quota_wait = { since_ms: record.ts };
+      } else if (kind === "quota_wait_long") {
+        const x = getOwn(state.sessions, event.session);
+        if (x && x.quota_wait) x.quota_wait.long_until_ms = event.until_ms;
+      } else if (kind === "quota_wait_resumed" || kind === "quota_wait_dropped") {
+        const x = getOwn(state.sessions, event.session);
+        if (x) delete x.quota_wait;
+        if (kind === "quota_wait_dropped") flushPendingPrompts(event.session, Infinity);
+        else if (state.pending_prompts) delOwn(state.pending_prompts, event.session);
       } else if (kind === "session_bg_procs") {
         const x = getOwn(state.sessions, event.session);
         if (x) x.bg_procs = event.procs || [];
@@ -3307,16 +3337,17 @@
           x.context = { used: event.used === 0 ? (old.used || 0) : event.used, window: event.window != null ? event.window : old.window };
         }
       } else if (kind === "session_limited") {
-        flushPendingPrompts(event.session, Infinity);
+        if (!event.wait) flushPendingPrompts(event.session, Infinity);
         const x = getOwn(state.sessions, event.session);
         if (x) {
+          if (event.wait) x.quota_wait = { since_ms: record.ts };
           x.status = "failed";
           x.active_tools = [];
           x.status_note = `額度用完：${(event.detail || "").slice(0, 80)} (可用 handoff 交接)`;
           x.ended_ms = x.ended_ms || record.ts || Date.now();
         }
       } else if (kind === "session_exited") {
-        flushPendingPrompts(event.session, Infinity);
+        if (!isWaitingForQuota(event.session)) flushPendingPrompts(event.session, Infinity);
         dropSessionRequests(event.session);
         const x = getOwn(state.sessions, event.session);
         if (x) {
@@ -5187,7 +5218,7 @@
             </div>
             <div class="session-card-body">
               <span class="session-card-title">${escapeHtml(s.label || id)}</span>
-              ${s.status_note ? `<div style="font-size:12px; line-height:1.4; color:var(--text-dim); word-break:break-word;">${escapeHtml(s.status_note)}</div>` : ""}
+              ${s.status_note ? `<div style="font-size:12px; line-height:1.4; color:var(--text-dim); word-break:break-word;">${escapeHtml(sessionNote(s))}</div>` : ""}
             </div>
             <div class="session-card-footer">
               <div class="session-card-stats">
@@ -5463,7 +5494,7 @@
       const stCls = (st === "busy") ? " running" : (st === "waiting_approval" || s.over_budget ? " waiting" : "");
       let h = `<div class="ov-card ${id === activeSession ? "active" : ""}" data-sid="${escapeHtml(id)}">
         <div class="ov-head"><span class="ov-title">${escapeHtml(s.label || id)}</span><span class="ov-role">${escapeHtml(role)}</span><span class="header-status-tag${stCls}">${escapeHtml(sessionStatusText(s))}</span></div>`;
-      if (s.status_note) h += `<div class="ov-dim">${escapeHtml(s.status_note)}</div>`;
+      if (s.status_note) h += `<div class="ov-dim">${escapeHtml(sessionNote(s))}</div>`;
       (s.active_tools || []).forEach(t => {
         h += `<div class="ov-tool">${t.is_subagent ? (t.launched ? "🤖 子代理 (已啟動)" : "🤖 子代理") : "⚙"} ${escapeHtml(t.name)} • ${fmtElapsed(t.started_ms)}${t.summary ? ` <span class="ov-dim">${escapeHtml(t.summary)}</span>` : ""}</div>`;
       });

@@ -2,11 +2,12 @@
 //! ([`ertangle_core::Session::quota_wait`]); it has no agent process and keeps its tasks and prompts.
 
 use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 use std::sync::Arc;
 
-use chrono::{DateTime, Local, TimeZone};
 use ertangle_core::{
-    Event, MsgKind, PendingPrompt, ResumeEta, Session, SessionId, State, Target, TaskId, TaskStatus,
+    format_remaining, Event, MsgKind, PendingPrompt, ResumeEta, ResumeKind, Session, SessionId,
+    State, Target, Task, TaskStatus,
 };
 use ertangle_protocol::Frame;
 use tr::tr;
@@ -21,12 +22,22 @@ pub(crate) const MAX_QUOTA_RESUMES: u32 = 3;
 /// A wait ending further away than this is reported, so the work can be moved elsewhere.
 const LONG_WAIT_MS: u64 = 6 * 60 * 60 * 1000;
 
+/// Retries without a known reset stop this long after the first limit.
+const GIVE_UP_MS: u64 = 24 * 60 * 60 * 1000;
+
 /// Prompt of the daemon's resume (in English to save tokens).
 pub(crate) const QUOTA_RESUME_PROMPT: &str = "Your agent quota ran out and interrupted your turn; it has reset now. Your work so far is intact in your working directory. Recover context with `git status` / `git diff` instead of re-exploring the repository, check `ertangle_inbox` for messages that arrived meanwhile, then continue the task you were working on and report as instructed.";
 
+fn wait_enabled_in(config_dir: &Path, s: &Session) -> bool {
+    Config::load(config_dir, Path::new(&s.cwd))
+        .agent_spawn
+        .resume_after_quota()
+}
+
 /// Whether a session hitting its limit may wait, going by its own record and the setting.
 fn may_wait(s: &Session, is_enabled: bool) -> bool {
-    is_enabled && s.native_id.is_some() && !s.over_budget && s.quota_resumes < MAX_QUOTA_RESUMES
+    let failures = s.quota_streak.map_or(0, |streak| streak.failures);
+    is_enabled && s.native_id.is_some() && !s.over_budget && failures < MAX_QUOTA_RESUMES
 }
 
 /// How many ancestors `session` has, so parents are resumed before their children.
@@ -67,47 +78,39 @@ fn pick_due(state: &State, now_ms: u64) -> Vec<SessionId> {
     picked.into_values().map(|(_, _, id)| id.clone()).collect()
 }
 
-/// `HH:MM`, with the date when `is_dated` or it is not today.
-fn clock<Tz: TimeZone>(at: &DateTime<Tz>, now: &DateTime<Tz>, is_dated: bool) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
-    let format = if !is_dated && at.date_naive() == now.date_naive() {
-        "%H:%M"
-    } else {
-        "%m/%d %H:%M"
-    };
-    at.format(format).to_string()
-}
-
 fn is_long(eta: ResumeEta, now_ms: u64) -> bool {
     eta.is_reset_known && eta.at_ms.saturating_sub(now_ms) > LONG_WAIT_MS
 }
 
-fn local_time(at_ms: u64, now_ms: u64, is_dated: bool) -> Option<String> {
-    let local = |ms: u64| {
-        let ms = i64::try_from(ms).ok()?;
-        Local.timestamp_millis_opt(ms).single()
-    };
-    Some(clock(&local(at_ms)?, &local(now_ms)?, is_dated))
+/// `YYYY-MM-DDTHH:MM:SSZ`, for agents on any host.
+fn utc_rfc3339(ms: u64) -> String {
+    let secs = ms / 1000;
+    let (days, rest) = (secs / 86_400, secs % 86_400);
+    // Howard Hinnant's civil-from-days, counting the year from March.
+    let z = days.saturating_add(719_468);
+    let (era, doe) = (z / 146_097, z % 146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
 }
 
-fn wait_note(eta: ResumeEta, now_ms: u64) -> Option<String> {
-    let time = local_time(eta.at_ms, now_ms, is_long(eta, now_ms))?;
-    Some(if eta.is_reset_known {
-        tr!("額度用完，預計 {time} 自動接續", time = time)
-    } else {
-        tr!("額度用完，{time} 再試", time = time)
-    })
+/// What a long wait turned out to affect.
+struct LongWait {
+    until_ms: u64,
+    parent: Option<SessionId>,
+    tasks: Vec<Task>,
 }
 
 impl Shared {
-    fn wait_enabled(&self, s: &Session) -> bool {
-        Config::load(&config_dir(), std::path::Path::new(&s.cwd))
-            .agent_spawn
-            .resume_after_quota()
-    }
-
     fn session_record(&self, sid: &str) -> Option<Session> {
         lock(&self.inner).state.sessions.get(sid).cloned()
     }
@@ -125,7 +128,7 @@ impl Shared {
         let Some(s) = self.session_record(sid) else {
             return false;
         };
-        may_wait(&s, self.wait_enabled(&s)) && self.auto_handoff_target(&s).is_none()
+        may_wait(&s, wait_enabled_in(&config_dir(), &s)) && self.auto_handoff_target(&s).is_none()
     }
 
     /// Whether `event` reports on the process that was stopped when the wait began.
@@ -146,63 +149,65 @@ impl Shared {
             // Ignore kill error: the process may already be gone.
             let _ = entry.ctl.kill();
         }
-        let now = ertangle_core::now_millis();
-        self.refresh_quota_note(sid, now);
-        self.report_long_wait(sid, now);
+        self.persist_queue(sid);
+        self.note_waiting(sid);
+        self.report_long_wait(sid, ertangle_core::now_millis());
     }
 
     /// Reports a wait that turns out to be long, once: blocks the `doing` tasks and tells the
     /// parent, so the work can be reassigned meanwhile.
     fn report_long_wait(self: &Arc<Self>, sid: &str, now_ms: u64) {
-        let (until_ms, until, parent, tasks) = {
-            let mut inner = lock(&self.inner);
-            let Some(s) = inner.state.sessions.get(sid) else {
-                return;
-            };
-            if s.quota_wait
-                .as_ref()
-                .is_none_or(|w| w.long_until_ms.is_some())
-            {
-                return;
-            }
-            let quota = inner.state.quotas.get(s.kind.id());
-            let Some(eta) = s
-                .quota_resume_eta(quota, now_ms)
-                .filter(|eta| is_long(*eta, now_ms))
-            else {
-                return;
-            };
-            let Some(until) = local_time(eta.at_ms, now_ms, true) else {
-                return;
-            };
-            let parent = s.parent.clone();
-            let tasks: Vec<_> = inner
-                .state
-                .tasks
-                .values()
-                .filter(|t| t.assignee.as_deref() == Some(sid) && t.status == TaskStatus::Doing)
-                .cloned()
-                .collect();
-            let ids: Vec<TaskId> = tasks.iter().map(|t| t.id.clone()).collect();
-            self.emit_locked(
-                &mut inner,
-                Event::QuotaWaitLong {
-                    session: sid.to_string(),
-                    until_ms: eta.at_ms,
-                    until: until.clone(),
-                    tasks: ids,
-                },
-            );
-            for mut task in tasks.clone() {
-                task.status = TaskStatus::Blocked;
-                task.updated_ms = now_ms;
-                self.emit_locked(&mut inner, Event::TaskChanged { task });
-            }
-            (eta.at_ms, until, parent, tasks)
+        let Some(wait) = self.block_for_long_wait(sid, now_ms) else {
+            return;
         };
-        tracing::info!(session = sid, until_ms, "long quota wait");
-        for task in tasks {
-            let Some(to) = parent.clone().or(task.created_by) else {
+        self.tell_long_wait(sid, wait, now_ms);
+    }
+
+    /// Marks the wait as long and blocks its tasks, if it is long and was not marked yet.
+    fn block_for_long_wait(&self, sid: &str, now_ms: u64) -> Option<LongWait> {
+        let mut inner = lock(&self.inner);
+        let s = inner.state.sessions.get(sid)?;
+        if s.quota_wait.as_ref()?.long_until_ms.is_some() {
+            return None;
+        }
+        let quota = inner.state.quotas.get(s.kind.id());
+        let eta = s
+            .quota_resume_eta(quota, now_ms)
+            .filter(|eta| is_long(*eta, now_ms))?;
+        let parent = s.parent.clone();
+        let tasks: Vec<Task> = inner
+            .state
+            .tasks
+            .values()
+            .filter(|t| t.assignee.as_deref() == Some(sid) && t.status == TaskStatus::Doing)
+            .cloned()
+            .collect();
+        self.emit_locked(
+            &mut inner,
+            Event::QuotaWaitLong {
+                session: sid.to_string(),
+                until_ms: eta.at_ms,
+                tasks: tasks.iter().map(|t| t.id.clone()).collect(),
+            },
+        );
+        for mut task in tasks.clone() {
+            task.status = TaskStatus::Blocked;
+            task.updated_ms = now_ms;
+            self.emit_locked(&mut inner, Event::TaskChanged { task });
+        }
+        Some(LongWait {
+            until_ms: eta.at_ms,
+            parent,
+            tasks,
+        })
+    }
+
+    /// Sends one `TASK_BLOCKED` per task to the parent, or to the task's creator.
+    fn tell_long_wait(self: &Arc<Self>, sid: &str, wait: LongWait, now_ms: u64) {
+        let until = utc_rfc3339(wait.until_ms);
+        let left = format_remaining(wait.until_ms.saturating_sub(now_ms));
+        for task in wait.tasks {
+            let Some(to) = wait.parent.clone().or(task.created_by) else {
                 continue;
             };
             if to == sid || to == "human" {
@@ -213,7 +218,7 @@ impl Shared {
                 Some(sid.to_string()),
                 Target::Direct(to),
                 MsgKind::Chat,
-                format!("TASK_BLOCKED {} quota until {until}", task.id),
+                format!("TASK_BLOCKED {} quota until {until} (in {left})", task.id),
                 None,
             );
         }
@@ -244,37 +249,25 @@ impl Shared {
         }
     }
 
-    /// Writes the expected resume time into the session note, when it changed.
-    pub(crate) fn refresh_quota_note(&self, sid: &str, now_ms: u64) {
-        let note = {
-            let inner = lock(&self.inner);
-            let Some(s) = inner.state.sessions.get(sid) else {
-                return;
-            };
-            s.quota_resume_eta(inner.state.quotas.get(s.kind.id()), now_ms)
-                // A due session keeps the note it has until it is resumed.
-                .filter(|eta| eta.at_ms > now_ms)
-                .and_then(|eta| wait_note(eta, now_ms))
-                .filter(|note| s.status_note.as_deref() != Some(note.as_str()))
-        };
-        if let Some(note) = note {
-            self.emit(Event::SessionNote {
-                session: sid.to_string(),
-                note,
-            });
-        }
+    /// Says in the session note that it waits. Clients work out the time from the session's data.
+    fn note_waiting(&self, sid: &str) {
+        self.emit(Event::SessionNote {
+            session: sid.to_string(),
+            note: tr!("額度用完，額度重置後自動接續 (resume_after_quota)"),
+        });
     }
 
     /// Says why a limit no longer leads to a wait after repeated resumes.
     pub(crate) fn note_resume_gave_up(&self, sid: &str) {
         let gave_up = self
             .session_record(sid)
-            .is_some_and(|s| s.quota_resumes >= MAX_QUOTA_RESUMES);
+            .and_then(|s| s.quota_streak)
+            .is_some_and(|streak| streak.failures >= MAX_QUOTA_RESUMES);
         if gave_up {
             self.emit(Event::SessionNote {
                 session: sid.to_string(),
                 note: tr!(
-                    "額度用完，已自動接續 {n} 次仍失敗；請手動 :resume",
+                    "額度用完，已自動接續 {n} 次仍失敗。請手動 :resume (resume_after_quota)",
                     n = MAX_QUOTA_RESUMES
                 ),
             });
@@ -282,42 +275,75 @@ impl Shared {
     }
 
     /// Ends a wait without resuming: files the pending prompts, drops the queue and blocks the
-    /// tasks as for any ended session. Returns whether the session was waiting.
-    pub(crate) fn end_quota_wait(self: &Arc<Self>, sid: &str) -> bool {
-        if !self.is_waiting_for_quota(sid) {
-            return false;
-        }
+    /// tasks as for any ended session, then says `note`. Returns whether the session was waiting.
+    pub(crate) fn end_quota_wait(self: &Arc<Self>, sid: &str, note: String) -> bool {
         let sid = sid.to_string();
-        self.unblock_quota_tasks(&sid);
-        self.emit(Event::QuotaWaitDropped {
-            session: sid.clone(),
-        });
-        self.emit(Event::SessionNote {
-            session: sid.clone(),
-            note: tr!("額度用完，已取消自動接續"),
-        });
-        lock(&self.inner).pending_nudge.remove(&sid);
-        self.clear_queue_for_ended(&sid, false);
-        self.block_tasks_for_ended_session(&sid, "limited");
+        {
+            // Decided and done under the resume lock: a resume cannot come in between.
+            let _guard = lock(&self.resume_lock);
+            if !self.is_waiting_for_quota(&sid) {
+                return false;
+            }
+            self.unblock_quota_tasks(&sid);
+            self.file_waiting_queue(&sid);
+            self.emit(Event::QuotaWaitDropped {
+                session: sid.clone(),
+            });
+            self.emit(Event::SessionNote {
+                session: sid.clone(),
+                note,
+            });
+            lock(&self.inner).pending_nudge.remove(&sid);
+            self.block_tasks_for_ended_session(&sid, "limited");
+        }
         handlers::review::on_reviewer_ended(self, &sid, "limited");
         true
     }
 
+    /// Writes the queue of a waiting session to its transcript, as it will not be sent.
+    pub(crate) fn file_waiting_queue(&self, sid: &str) {
+        if !self.is_waiting_for_quota(sid) {
+            return;
+        }
+        let queued: Vec<(String, Option<String>)> = lock(&self.inner)
+            .queues
+            .get(sid)
+            .map(|q| {
+                q.iter()
+                    .map(|p| (p.raw_text.clone(), p.from.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (text, from) in queued {
+            self.emit(Event::UserPrompt {
+                session: sid.to_string(),
+                text,
+                from,
+                pending: true,
+            });
+        }
+        self.clear_queue_for_ended(&sid.to_string(), true);
+    }
+
     /// Ends the wait ahead of a resume and returns the prompts the old process never took.
-    pub(crate) fn take_quota_wait(&self, sid: &str, auto: bool) -> Option<Vec<PendingPrompt>> {
-        let (waiting, resumes, pending) = {
+    pub(crate) fn take_quota_wait(
+        &self,
+        sid: &str,
+        kind: ResumeKind,
+    ) -> Option<Vec<PendingPrompt>> {
+        let (waiting, has_streak, pending) = {
             let inner = lock(&self.inner);
             let s = inner.state.sessions.get(sid)?;
             let pending = inner.state.pending_prompts.get(sid).cloned();
-            (s.quota_wait.is_some(), s.quota_resumes, pending)
+            (s.quota_wait.is_some(), s.quota_streak.is_some(), pending)
         };
-        if !waiting && resumes == 0 {
+        if !waiting && !has_streak {
             return None;
         }
         self.unblock_quota_tasks(sid);
         self.emit(Event::QuotaWaitResumed {
             session: sid.to_string(),
-            auto,
+            by: kind,
         });
         waiting.then(|| pending.unwrap_or_default())
     }
@@ -340,14 +366,16 @@ impl Shared {
         }
     }
 
-    /// Queues the undelivered prompts ahead of what was queued after them.
-    pub(crate) fn requeue_prompts(
-        self: &Arc<Self>,
-        sid: &SessionId,
-        taken: Option<Vec<PendingPrompt>>,
-    ) {
-        let Some(pending) = taken else {
-            return;
+    /// Queues the undelivered prompts ahead of what was queued after them, and sends the first
+    /// when the resume left the session idle. Call it without `resume_lock`.
+    pub(crate) fn deliver_resumed(self: &Arc<Self>, resumed: handlers::session::Resumed) -> String {
+        let handlers::session::Resumed {
+            sid,
+            label,
+            undelivered,
+        } = resumed;
+        let Some(pending) = undelivered else {
+            return label;
         };
         let items: Vec<String> = {
             let mut inner = lock(&self.inner);
@@ -355,21 +383,58 @@ impl Shared {
             for p in pending.into_iter().rev() {
                 queue.push_front(QueuedPrompt {
                     text: p.text.clone(),
+                    from: p.from,
                     attachments: Vec::new(),
                     raw_text: p.text,
                 });
             }
             queue.iter().map(|p| p.raw_text.clone()).collect()
         };
-        if items.is_empty() {
+        if !items.is_empty() {
+            self.emit(Event::QueueChanged {
+                session: sid.clone(),
+                items,
+            });
+            // A resume without a prompt leaves the session idle, with no turn end to send them.
+            self.flush_queue_if_idle(&sid);
+        }
+        label
+    }
+
+    /// Moves queued prompts into the logged pending list, so they survive a daemon restart.
+    /// Stops at the first with attachments, which are too large for the event log.
+    fn persist_queue(&self, sid: &str) {
+        let (moved, left) = {
+            let mut inner = lock(&self.inner);
+            let Some(queue) = inner.queues.get_mut(sid) else {
+                return;
+            };
+            let count = queue
+                .iter()
+                .take_while(|p| p.attachments.is_empty())
+                .count();
+            let moved: Vec<QueuedPrompt> = queue.drain(..count).collect();
+            let left: Vec<String> = queue.iter().map(|p| p.raw_text.clone()).collect();
+            if left.is_empty() {
+                inner.queues.remove(sid);
+            }
+            (moved, left)
+        };
+        if moved.is_empty() {
             return;
         }
+        for p in moved {
+            self.emit(Event::UserPrompt {
+                session: sid.to_string(),
+                text: p.raw_text,
+                from: p.from,
+                pending: true,
+            });
+        }
         self.emit(Event::QueueChanged {
-            session: sid.clone(),
-            items,
+            session: sid.to_string(),
+            items: left,
         });
-        // A resume without a prompt leaves the session idle, with no turn end to send them.
-        self.flush_queue_if_idle(sid);
     }
 
     /// Holds a prompt for a waiting session. `None` when it is not waiting.
@@ -382,31 +447,54 @@ impl Shared {
         if !self.is_waiting_for_quota(sid) {
             return None;
         }
-        let items: Vec<String> = {
-            let mut inner = lock(&self.inner);
-            let queue = inner.queues.entry(sid.to_string()).or_default();
-            if queue.len() >= MAX_QUEUE_LEN {
-                return Some(Frame::error(tr!(
-                    "排隊已滿 (上限 {max} 則)",
-                    max = MAX_QUEUE_LEN
-                )));
-            }
-            queue.push_back(QueuedPrompt {
-                text: text.to_string(),
-                attachments: attachments.to_vec(),
-                raw_text: text.to_string(),
-            });
-            queue.iter().map(|p| p.raw_text.clone()).collect()
+        let (held, queued) = {
+            let inner = lock(&self.inner);
+            (
+                inner.state.pending_prompts.get(sid).map_or(0, Vec::len),
+                inner.queues.get(sid).map_or(0, |q| q.len()),
+            )
         };
-        self.emit(Event::QueueChanged {
-            session: sid.to_string(),
-            items,
-        });
+        if held.saturating_add(queued) >= MAX_QUEUE_LEN {
+            return Some(Frame::error(tr!(
+                "排隊已滿 (上限 {max} 則)",
+                max = MAX_QUEUE_LEN
+            )));
+        }
+        // Behind a queued prompt it has to queue too, to keep the order.
+        if attachments.is_empty() && queued == 0 {
+            self.emit(Event::UserPrompt {
+                session: sid.to_string(),
+                text: text.to_string(),
+                from: None,
+                pending: true,
+            });
+        } else {
+            let items: Vec<String> = {
+                let mut inner = lock(&self.inner);
+                let queue = inner.queues.entry(sid.to_string()).or_default();
+                queue.push_back(QueuedPrompt {
+                    text: text.to_string(),
+                    from: None,
+                    attachments: attachments.to_vec(),
+                    raw_text: text.to_string(),
+                });
+                queue.iter().map(|p| p.raw_text.clone()).collect()
+            };
+            self.emit(Event::QueueChanged {
+                session: sid.to_string(),
+                items,
+            });
+        }
         Some(Frame::ok_note(tr!("已排入佇列，額度重置並接續後送出")))
     }
 
     /// One pass: ends waits that no longer apply, refreshes the notes and resumes what is due.
     pub(crate) fn run_quota_resumes(self: &Arc<Self>, now_ms: u64) {
+        self.run_quota_resumes_with(&config_dir(), now_ms);
+    }
+
+    /// [`Self::run_quota_resumes`] reading the global settings from `config_dir`.
+    pub(crate) fn run_quota_resumes_with(self: &Arc<Self>, config_dir: &Path, now_ms: u64) {
         let waiting: Vec<Session> = lock(&self.inner)
             .state
             .sessions
@@ -418,38 +506,77 @@ impl Shared {
             return;
         }
         for s in &waiting {
-            if !self.wait_enabled(s) || s.native_id.is_none() || self.still_over_limit(&s.id) {
-                self.end_quota_wait(&s.id);
+            if !wait_enabled_in(config_dir, s)
+                || s.native_id.is_none()
+                || self.still_over_limit(&s.id)
+            {
+                self.end_quota_wait(&s.id, tr!("額度用完，已取消自動接續 (resume_after_quota)"));
+            } else if self.is_past_giving_up(&s.id, now_ms) {
+                self.end_quota_wait(
+                    &s.id,
+                    tr!("額度用完超過 24 小時仍無法接續，請手動 :resume (resume_after_quota)"),
+                );
             } else {
-                self.refresh_quota_note(&s.id, now_ms);
                 self.report_long_wait(&s.id, now_ms);
             }
         }
         let due = pick_due(&lock(&self.inner).state, now_ms);
         for sid in due {
-            self.resume_after_quota(&sid);
+            self.resume_after_quota(&sid, now_ms);
         }
     }
 
-    fn resume_after_quota(self: &Arc<Self>, sid: &str) {
-        let _guard = lock(&self.resume_lock);
-        // Killed, removed or resumed by hand since the pass looked.
-        if !self.is_waiting_for_quota(sid) {
-            return;
-        }
-        let resumed = handlers::session::resume_session_as(
-            self,
-            sid,
-            Some(QUOTA_RESUME_PROMPT.to_string()),
-            Some(ertangle_core::PROMPT_FROM_ERTANGLE.to_string()),
-            true,
-        );
-        if let Err(e) = resumed {
-            self.end_quota_wait(sid);
-            self.emit(Event::SessionNote {
-                session: sid.to_string(),
-                note: tr!("額度重置後自動接續失敗：{e}", e = e),
-            });
+    /// Whether retries without a known reset have gone on for too long.
+    fn is_past_giving_up(&self, sid: &str, now_ms: u64) -> bool {
+        let inner = lock(&self.inner);
+        let Some(s) = inner.state.sessions.get(sid) else {
+            return false;
+        };
+        let is_guessing = s
+            .quota_resume_eta(inner.state.quotas.get(s.kind.id()), now_ms)
+            .is_some_and(|eta| !eta.is_reset_known);
+        is_guessing
+            && s.quota_streak
+                .is_some_and(|k| now_ms.saturating_sub(k.since_ms) >= GIVE_UP_MS)
+    }
+
+    fn resume_after_quota(self: &Arc<Self>, sid: &str, now_ms: u64) {
+        let resumed = {
+            let _guard = lock(&self.resume_lock);
+            // Killed, removed or resumed since the pass picked it.
+            let eta =
+                {
+                    let inner = lock(&self.inner);
+                    inner.state.sessions.get(sid).and_then(|s| {
+                        s.quota_resume_eta(inner.state.quotas.get(s.kind.id()), now_ms)
+                    })
+                };
+            let Some(eta) = eta else {
+                return;
+            };
+            let kind = if eta.is_reset_known {
+                ResumeKind::AfterReset
+            } else {
+                ResumeKind::Retry
+            };
+            handlers::session::resume_session_locked(
+                self,
+                sid,
+                Some(QUOTA_RESUME_PROMPT.to_string()),
+                Some(ertangle_core::PROMPT_FROM_ERTANGLE.to_string()),
+                kind,
+            )
+        };
+        match resumed {
+            Ok(resumed) => {
+                self.deliver_resumed(resumed);
+            }
+            Err(e) => {
+                self.end_quota_wait(
+                    sid,
+                    tr!("額度重置後自動接續失敗：{e} (resume_after_quota)", e = e),
+                );
+            }
         }
     }
 }
@@ -464,9 +591,13 @@ mod tests {
         s.native_id = Some("native".into());
         assert!(may_wait(&s, true));
         assert!(!may_wait(&s, false), "setting off");
-        s.quota_resumes = MAX_QUOTA_RESUMES;
+        s.quota_streak = Some(ertangle_core::QuotaStreak {
+            since_ms: 0,
+            failures: MAX_QUOTA_RESUMES,
+            retries: 0,
+        });
         assert!(!may_wait(&s, true), "gave up");
-        s.quota_resumes = 0;
+        s.quota_streak = None;
         s.over_budget = true;
         assert!(!may_wait(&s, true), "over budget");
         s.over_budget = false;
@@ -475,13 +606,9 @@ mod tests {
     }
 
     #[test]
-    fn the_time_shows_its_date_only_when_not_today() {
-        let at = |s: &str| DateTime::parse_from_rfc3339(s).expect("time");
-        let now = at("2026-01-02T03:00:00+00:00");
-        let today = at("2026-01-02T05:00:00+00:00");
-        assert_eq!(clock(&today, &now, false), "05:00");
-        assert_eq!(clock(&today, &now, true), "01/02 05:00");
-        let tomorrow = at("2026-01-03T05:00:00+00:00");
-        assert_eq!(clock(&tomorrow, &now, false), "01/03 05:00");
+    fn agents_get_utc_timestamps() {
+        assert_eq!(utc_rfc3339(0), "1970-01-01T00:00:00Z");
+        assert_eq!(utc_rfc3339(951_827_696_000), "2000-02-29T12:34:56Z");
+        assert_eq!(utc_rfc3339(1_798_761_599_000), "2026-12-31T23:59:59Z");
     }
 }

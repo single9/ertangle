@@ -928,7 +928,6 @@ version = "1.17.0"
 dependencies = [
  "anyhow",
  "base64",
- "chrono",
  "ertangle-adapter",
  "ertangle-core",
  "ertangle-protocol",
@@ -969,6 +968,7 @@ name = "ertangle-tui"
 version = "1.17.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "crossterm",
  "ertangle-adapter",
  "ertangle-core",

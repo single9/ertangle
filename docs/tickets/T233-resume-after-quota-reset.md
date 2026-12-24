@@ -26,8 +26,9 @@ Decided after going through the open questions:
 - A waiting session is marked in state, not by its note text: `Session.quota_wait: Option<QuotaWait { since_ms, attempts }>`, set by `SessionLimited`, kept in the event log so a restart does not forget it.
 - The reset time is not stored. Each pass reads it from the current quota data, because the quota update can arrive after the limit event and the window that is full can change (5-hour, then 7-day).
 - A session is due when all hold: the setting is on, its agent's quota is not reached for its model, at least 60 seconds have passed since the limit, and it has a native conversation id.
-- No reset time known (no quota data for the agent): retry after 30 minutes, doubling up to 4 hours.
-- Loop guard: `attempts` counts resumes that hit the limit again before finishing a turn. After 3 the wait is dropped and the note says to resume by hand. A finished turn resets the count.
+- Give-up rule (replaces the earlier 30-minute / 3-attempt rule):
+  - A reset time was seen while the quota was used up, it has passed and the quota does not read as reached: resume. A limit hit again before a turn finishes is a failed attempt. 3 in a row drop the wait.
+  - Otherwise: resume with backoff, first after 5 minutes when quota data exists but does not read as reached, 30 minutes without data, doubling up to 4 hours. These retries do not count toward the 3. The wait is dropped 24 hours after the first limit of the streak (kept across resumes until a turn finishes).
 - Order: at most one session per agent per pass, parents before children, so a coordinator is live before its workers report and the sessions do not use up the new window together.
 - Pending prompts stay queued while a session waits and are delivered after the resume. They go to the transcript only when the wait ends without a resume.
 - The resume sends a fixed English prompt (agent-facing, not `tr!()`), in the style of `AUTO_RESUME_PROMPT`: the quota ran out and has reset, recover with `git status` / `git diff`, continue, report as instructed.
@@ -36,19 +37,21 @@ Decided after going through the open questions:
 - A waiting session is not archived or swept, and its `doing` tasks are not blocked. When the wait is dropped they are blocked as for any ended session.
 - After a daemon restart, a session that was running and is skipped only because its quota is full gets a wait instead of the "resume by hand" note.
 - Setting: `[agent_spawn] resume_after_quota`, default on, next to `auto_resume` and with the same project override rule. It needs a Settings item (AGENTS.md, "Settings Must Appear in the TUI").
-- Long waits (amendment A1): the session still waits and resumes at the reset of whichever window is full. When the expected resume is more than 6 hours away (a constant, not a setting), the note shows date and time, the TUI raises the quota notice once per wait, the `doing` tasks are set to blocked and the parent gets one `TASK_BLOCKED <task_id> quota until <time>`. The tasks return to doing when the session resumes (or the wait ends otherwise). Re-evaluated on every pass, so a wait that turns long later is reported then. Shorter waits send nothing.
-- The TUI shows the expected time in the session note ("quota used up, resumes at 05:00"), computed from quota data, or "retrying at ..." when no reset time is known.
+- Long waits (amendment A1): the session still waits and resumes at the reset of whichever window is full. When the expected resume is more than 6 hours away (a constant, not a setting), the TUI note shows date and time, the TUI raises the quota notice once per wait, the `doing` tasks are set to blocked and the parent gets one `TASK_BLOCKED <task_id> quota until <time>`. The tasks return to doing when the session resumes (or the wait ends otherwise). Re-evaluated on every pass, so a wait that turns long later is reported then. Shorter waits send nothing.
+- The TUI shows the expected time in place of the session note ("quota used up, resumes at 05:00"), computed from session and quota data, or "retrying at ..." when no reset time is known.
 
 Found by reading the code during implementation:
 
 - Pending prompts are not delivered by any existing queue after `resume_session`: `pending_prompts` only mirrors what was written to the old agent process (and ACP drops its own queue on a limit). The daemon takes them at resume time and puts them at the front of its prompt queue. Attachment contents are not kept, only the summary in the text.
 - `block_tasks_for_ended_session` did run on a limit (`ingest` → `block_tasks_for_limited_session`, and again on the trailing `Failed` status). It now skips waiting sessions.
 - `SessionLimited` carries `wait: bool` (false in older logs), so upgrading does not wake sessions limited long ago.
-- The loop guard count outlives the wait, so it is `Session.quota_resumes`, copied to `QuotaWait.attempts`.
+- The loop guard outlives the wait, so it is `Session.quota_streak` (first limit, failed resumes, retries), cleared by a finished turn or a resume by hand. The last seen reset time is `QuotaWait.reset_ms`.
 - ACP sent `Idle` before `Limited`, and Codex sent `Idle` before its initial prompt. Both read as a finished turn and were removed.
 - The agent process is stopped when the wait begins.
 - The setting is global only, as `auto_resume` is (the project config does not override either).
-- The daemon's in-memory prompt queue still does not survive a restart, for waiting sessions too.
+- Prompts queued or sent while a session waits are kept in the logged `pending_prompts`, so they survive a daemon restart. A prompt with attachments, and whatever is queued behind it, stays in the in-memory queue: attachment contents (up to 5 MB each) are too large for the event log.
+- Every path that launches a resumed agent or ends a wait takes `resume_lock` (inside `resume_session`), so the daemon's pass cannot race kill, rm, handoff or another caller.
+- The daemon sends only epoch milliseconds. The TUI and Web format local time. The agent message is `TASK_BLOCKED <task_id> quota until <RFC 3339 UTC> (in <duration>)`, and the session note does not carry a time.
 
 Not confirmed:
 

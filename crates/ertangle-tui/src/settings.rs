@@ -1327,7 +1327,7 @@ impl Item {
             Item::SpawnConfirm => tr!("agent 要用高階 model 或超過 effort 上限建立子 session 時是否問你。不問時，過高的 effort 會調降，不允許的 model 會被拒絕。"),
             Item::SpawnMaxEffort => tr!("超過此 effort 等級的 spawn 請求會依上方策略要求確認。"),
             Item::AutoResume => tr!("daemon 意外結束或電腦重新開機後，自動接續執行到一半的 session，會消耗配額。`:restart` 一律會接續，不受此設定影響。"),
-            Item::ResumeAfterQuota => tr!("agent 額度用完的 session 保留任務與排隊訊息，額度重置後由 daemon 自動接續，會消耗配額。`[handoff] auto` 有可用的 fallback 時改為交接。"),
+            Item::ResumeAfterQuota => tr!("agent 額度用完的 session 保留任務與排隊訊息，額度重置後由 daemon 自動接續，會消耗額度。`[handoff] auto` 有可用的 fallback 時改為交接。"),
             Item::SharedCargoTarget => tr!("多個 worktree 共用同一個 CARGO_TARGET_DIR，省空間並避免重複編譯；同時編譯時會排隊。"),
             Item::MergeStrategy => tr!("Coordinator 執行 ertangle_merge 時預設使用的 git 合併策略 (merge / squash / rebase)。"),
             Item::ReviewMode => tr!(

@@ -412,7 +412,7 @@ mod tests {
             remote_parent: None,
             last_turn_ms: None,
             quota_wait: None,
-            quota_resumes: 0,
+            quota_streak: None,
             id: id.into(),
             kind,
             label: id.into(),

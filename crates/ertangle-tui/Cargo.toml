@@ -10,6 +10,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+chrono = { workspace = true }
 tr.workspace = true
 ertangle-core.workspace = true
 ertangle-protocol.workspace = true

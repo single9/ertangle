@@ -12,7 +12,7 @@ use anyhow::bail;
 use ertangle_adapter::{spawn as spawn_adapter, AgentEvent, SessionSpec};
 use ertangle_core::{
     now_millis, redact_secrets, Artifact, BusMessage, Cost, Decision, Event, LimitKind, MsgKind,
-    Role, Session, SessionStatus, Target, Task, TaskStatus,
+    PendingPrompt, ResumeKind, Role, Session, SessionId, SessionStatus, Target, Task, TaskStatus,
 };
 use ertangle_protocol::{Frame, ParentChange, ShellExecStatus, ShellHistoryQuery, SpawnRequest};
 use tr::tr;
@@ -589,7 +589,7 @@ pub(crate) fn handle_spawn_with(
         remote_parent,
         last_turn_ms: None,
         quota_wait: None,
-        quota_resumes: 0,
+        quota_streak: None,
         effort: resolved.effort.clone(),
         slash_commands: Vec::new(),
         active_tools: Vec::new(),
@@ -660,6 +660,7 @@ pub(crate) fn handle_spawn_with(
                         checkpoint: cp,
                     });
                 }
+                shared.file_waiting_queue(&from);
                 shared.emit(Event::SessionHandedOff {
                     from: from.clone(),
                     to: id.clone(),
@@ -968,17 +969,35 @@ pub(crate) fn resume_session(
     prompt: Option<String>,
     prompt_from: Option<String>,
 ) -> anyhow::Result<String> {
-    resume_session_as(shared, sid_or_label, prompt, prompt_from, false)
+    let resumed = {
+        let _guard = lock(&shared.resume_lock);
+        resume_session_locked(
+            shared,
+            sid_or_label,
+            prompt,
+            prompt_from,
+            ResumeKind::Manual,
+        )?
+    };
+    Ok(shared.deliver_resumed(resumed))
 }
 
-/// [`resume_session`]; `auto` marks the daemon's own resume after a quota reset.
-pub(crate) fn resume_session_as(
+/// A session that was just resumed, with what still has to be sent to it.
+pub(crate) struct Resumed {
+    pub(crate) sid: SessionId,
+    pub(crate) label: String,
+    pub(crate) undelivered: Option<Vec<PendingPrompt>>,
+}
+
+/// [`resume_session`] for a caller holding `resume_lock`, which every path that launches a
+/// resumed agent or ends a quota wait takes. The daemon's own kinds need a wait to still be there.
+pub(crate) fn resume_session_locked(
     shared: &Arc<Shared>,
     sid_or_label: &str,
     prompt: Option<String>,
     prompt_from: Option<String>,
-    auto: bool,
-) -> anyhow::Result<String> {
+    kind: ResumeKind,
+) -> anyhow::Result<Resumed> {
     let Some((mut s, is_archived)) = lock(&shared.inner)
         .state
         .resolve_resumable_session(sid_or_label)
@@ -989,6 +1008,13 @@ pub(crate) fn resume_session_as(
         );
     };
     let sid = s.id.clone();
+    if lock(&shared.inner).handing_off.contains(&sid) {
+        bail!("{}", tr!("{label} 正在交接，不能接續", label = s.label));
+    }
+    // Killed, removed or resumed since the daemon picked it.
+    if kind != ResumeKind::Manual && s.quota_wait.is_none() {
+        bail!("{}", tr!("{label} 已不在等待額度", label = s.label));
+    }
     if s.status.is_live() && !is_archived && !shared.is_dormant(&sid) {
         bail!("{}", tr!("{label} 仍在執行，不需要接續", label = s.label));
     }
@@ -1095,7 +1121,7 @@ pub(crate) fn resume_session_as(
         cost_base,
     };
     // Ends a quota wait before the new process reports, and takes over what it never received.
-    let undelivered = shared.take_quota_wait(&sid, auto);
+    let undelivered = shared.take_quota_wait(&sid, kind);
     if let Err(e) = launch_session(shared, launch) {
         shared.restore_quota_wait(&sid, undelivered);
         if is_archived {
@@ -1103,15 +1129,18 @@ pub(crate) fn resume_session_as(
         }
         return Err(e);
     }
-    shared.requeue_prompts(&sid, undelivered);
     // Clear stale notes such as "resumable via :resume".
     if s.status_note.is_some() {
         shared.emit(Event::SessionNote {
-            session: sid,
+            session: sid.clone(),
             note: String::new(),
         });
     }
-    Ok(s.label)
+    Ok(Resumed {
+        sid,
+        label: s.label,
+        undelivered,
+    })
 }
 
 pub(crate) fn handle_resume(
@@ -1120,11 +1149,7 @@ pub(crate) fn handle_resume(
     session: String,
     prompt: Option<String>,
 ) {
-    let resumed = {
-        let _guard = lock(&shared.resume_lock);
-        resume_session(shared, &session, prompt, None)
-    };
-    match resumed {
+    match resume_session(shared, &session, prompt, None) {
         Ok(label) => {
             let _ = reply.send(Frame::ok_note(tr!("已接續 {label}", label = label)));
         }
@@ -1409,6 +1434,7 @@ pub(crate) fn handle_prompt(
                     )
                 } else {
                     q.push_back(QueuedPrompt {
+                        from: None,
                         text: text.clone(),
                         attachments: clean_attachments.clone(),
                         raw_text,
@@ -1907,7 +1933,11 @@ pub(crate) fn handle_handoff(
     }
 
     // Suppress task-blocking on the old session's exit until handoff finishes transferring tasks.
-    lock(&shared.inner).handing_off.insert(sid.clone());
+    {
+        // Under the resume lock, so the daemon cannot be resuming it meanwhile.
+        let _guard = lock(&shared.resume_lock);
+        lock(&shared.inner).handing_off.insert(sid.clone());
+    }
 
     // Promote worker to coordinator (Decision 5):
     // unfinished tasks assigned to the old session return to `todo` (unassigned), and send `TASK_BLOCKED` to the old parent
@@ -2273,7 +2303,7 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
         Vec::new()
     };
     if !sharers.is_empty() {
-        shared.end_quota_wait(&sid);
+        shared.end_quota_wait(&sid, cancelled_note());
         shared.emit(Event::SessionRemoved {
             session: sid.clone(),
         });
@@ -2303,7 +2333,7 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
             return;
         }
     }
-    shared.end_quota_wait(&sid);
+    shared.end_quota_wait(&sid, cancelled_note());
     shared.emit(Event::SessionRemoved {
         session: sid.clone(),
     });
@@ -2317,6 +2347,10 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
     let _ = reply.send(Frame::ok_note(tr!("已移除 {label}", label = s.label)));
 }
 
+fn cancelled_note() -> String {
+    tr!("額度用完，已取消自動接續")
+}
+
 /// Kills a live session's agent process and marks it exited. Returns the resolved id, or
 /// `None` when the session does not exist or is still starting up.
 pub(crate) fn stop_session(
@@ -2325,7 +2359,7 @@ pub(crate) fn stop_session(
 ) -> Option<ertangle_core::SessionId> {
     // A waiting session has no process: killing it cancels the wait and keeps the session.
     let waiting = shared.resolve_session(session);
-    if shared.end_quota_wait(&waiting) {
+    if shared.end_quota_wait(&waiting, cancelled_note()) {
         return Some(waiting);
     }
     if let Some((sid, ctl)) = shared.control(session) {
