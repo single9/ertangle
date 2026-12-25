@@ -12621,7 +12621,10 @@ fn settings_theme_previews_reverts_and_persists() {
     crate::settings::handle_key(&mut app, None, key(KeyCode::Enter));
     assert!(app.settings.as_ref().unwrap().sub.is_some());
     crate::settings::handle_key(&mut app, None, key(KeyCode::Down));
-    assert_eq!(app.theme_name, "mint", "live preview follows the cursor");
+    assert_eq!(
+        app.theme_name, "monochrome",
+        "live preview follows the cursor"
+    );
 
     // Esc restores the theme that was active when the panel opened.
     crate::settings::handle_key(&mut app, None, key(KeyCode::Esc));
@@ -12637,8 +12640,8 @@ fn settings_theme_previews_reverts_and_persists() {
     crate::settings::handle_key(&mut app, None, key(KeyCode::Down));
     crate::settings::handle_key(&mut app, None, key(KeyCode::Enter));
     let saved = ertangle_daemon::config::Config::load_file(&cfg_path);
-    assert_eq!(saved.tui.theme.as_deref(), Some("mint"));
-    assert_eq!(app.theme_name, "mint");
+    assert_eq!(saved.tui.theme.as_deref(), Some("monochrome"));
+    assert_eq!(app.theme_name, "monochrome");
 }
 
 #[test]
@@ -12649,8 +12652,8 @@ fn settings_theme_preview_is_dropped_on_navigation_and_blocked_in_project_scope(
 
     let mut app = test_app();
     app.global_config_path = cfg_path.clone();
-    app.theme = crate::theme::Theme::builtin("amber").expect("amber");
-    app.theme_name = "amber".into();
+    app.theme = crate::theme::Theme::builtin("mint").expect("mint");
+    app.theme_name = "mint".into();
     crate::settings::open(&mut app);
     let theme_idx = crate::settings::ITEMS
         .iter()
@@ -12667,9 +12670,9 @@ fn settings_theme_preview_is_dropped_on_navigation_and_blocked_in_project_scope(
         crate::settings::open(&mut app);
         app.settings.as_mut().unwrap().cursor = theme_idx;
         crate::settings::handle_key(&mut app, None, key(KeyCode::Right));
-        assert_eq!(app.theme_name, "mint", "{leave:?}");
-        crate::settings::handle_key(&mut app, None, key(leave));
         assert_eq!(app.theme_name, "amber", "{leave:?}");
+        crate::settings::handle_key(&mut app, None, key(leave));
+        assert_eq!(app.theme_name, "mint", "{leave:?}");
     }
 
     crate::settings::open(&mut app);
@@ -12677,7 +12680,7 @@ fn settings_theme_preview_is_dropped_on_navigation_and_blocked_in_project_scope(
     crate::settings::handle_key(&mut app, None, key(KeyCode::Char('s')));
     for code in [KeyCode::Right, KeyCode::Enter] {
         crate::settings::handle_key(&mut app, None, key(code));
-        assert_eq!(app.theme_name, "amber", "{code:?}");
+        assert_eq!(app.theme_name, "mint", "{code:?}");
         assert!(app.settings.as_ref().unwrap().sub.is_none(), "{code:?}");
     }
     assert!(!cfg_path.exists(), "previews never write config");

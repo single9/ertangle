@@ -13,7 +13,7 @@ Configuration reference for `config.toml`, `policy.toml`, environment variables,
 ```toml
 [tui]
 layout = "two"                    # Default layout: "two" | "three" | "tabs"
-theme = "amber"                   # Global only: TUI theme preset or custom theme name (see "TUI Theme")
+theme = "mint"                    # Global only: TUI theme preset or custom theme name (see "TUI Theme")
 notify = ["bell", "command"]      # Notification methods: "bell" | "osc9" | "command"
 notify_command = "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\""
 notify_min_turn_secs = 10         # Turns shorter than this threshold do not notify
@@ -180,7 +180,7 @@ When an agent runs out of quota, its session stops but keeps its tasks and queue
 
 ### TUI Theme (`[tui]`, global only)
 
-`[tui].theme` selects the active theme. The default is `"amber"` (a warm-amber accent on a Zinc monochrome skeleton with `bg = Reset`, inheriting the terminal background). Built-in presets: `amber`, `mint` (the website's mint accent on an explicit black background), `monochrome`, `tokyo-night`, `catppuccin-mocha`, `light` (explicit light background), and `ansi` (16-color compatible, no TrueColor required).
+`[tui].theme` selects the active theme. The default is `"mint"` (the website's mint accent on neutral greys with `bg = Reset`, inheriting the terminal background). Built-in presets: `mint`, `amber` (a warm-amber accent on a Zinc monochrome skeleton), `monochrome`, `tokyo-night`, `catppuccin-mocha`, `light` (explicit light background), and `ansi` (16-color compatible, no TrueColor required).
 
 You can override any semantic token with `[tui.theme_colors]`. Color values accept `"#rrggbb"`, `"#rgb"`, `"reset"` / `"none"` / `"transparent"`, ANSI color names (for example `"yellow"`, `"dark_gray"`, `"light_cyan"`), or indexed colors (`"ansi(208)"` / `"208"`). `project_palette` takes a comma-separated list.
 

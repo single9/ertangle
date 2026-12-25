@@ -263,7 +263,7 @@ pub struct TuiCfg {
     /// UI language: `auto` (from `LC_ALL`/`LC_MESSAGES`/`LANG`), `zh-TW`, `en`; omitted = `auto`.
     /// Global config only; see `ertangle_core::i18n`.
     pub language: Option<String>,
-    /// TUI theme name (built-in preset or `themes/<name>.toml`); omitted = `amber`.
+    /// TUI theme name (built-in preset or `themes/<name>.toml`); omitted = `mint`.
     /// Global config only (repo config is untrusted and must not change the visual identity).
     pub theme: Option<String>,
     /// Per-token theme color overrides (`[tui.theme_colors]`), e.g. `accent = "#ea9a66"`.

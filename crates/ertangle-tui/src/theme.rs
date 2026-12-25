@@ -12,12 +12,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Name of the default preset.
-pub const DEFAULT_THEME_NAME: &str = "amber";
+pub const DEFAULT_THEME_NAME: &str = "mint";
+
+/// Preset an external theme file inherits when it names no `base`. Kept apart from the default
+/// theme so that changing the default does not recolor existing theme files.
+const EXTERNAL_BASE_THEME: &str = "amber";
 
 /// Built-in preset names, in the order shown by pickers and `:theme`.
 pub const BUILTIN_THEMES: &[&str] = &[
-    "amber",
     "mint",
+    "amber",
     "monochrome",
     "tokyo-night",
     "catppuccin-mocha",
@@ -84,7 +88,7 @@ pub struct Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        amber()
+        mint()
     }
 }
 
@@ -225,8 +229,8 @@ impl Theme {
         let base = doc
             .get("base")
             .and_then(toml::Value::as_str)
-            .unwrap_or(DEFAULT_THEME_NAME);
-        let mut theme = Theme::builtin(base).unwrap_or_default();
+            .unwrap_or(EXTERNAL_BASE_THEME);
+        let mut theme = Theme::builtin(base).unwrap_or_else(amber);
         theme.name = name.to_string();
 
         let mut overrides: BTreeMap<String, String> = BTreeMap::new();
@@ -521,10 +525,11 @@ fn amber() -> Theme {
     }
 }
 
-/// The website's palette: pure black, neutral greys, and the logo's mint for text and lines.
+/// The website's palette: neutral greys and the logo's mint for text and lines, on the terminal's
+/// own background.
 fn mint() -> Theme {
     Theme {
-        bg: Color::Rgb(0, 0, 0),
+        bg: Color::Reset,
         surface: Color::Rgb(18, 18, 20),
         border: Color::Rgb(86, 85, 91),
         border_focused: Color::Rgb(127, 227, 212),
@@ -805,7 +810,6 @@ mod tests {
             );
             let expected_bg = match *name {
                 "light" => Color::Rgb(250, 250, 250),
-                "mint" => Color::Rgb(0, 0, 0),
                 _ => Color::Reset,
             };
             assert_eq!(theme.bg, expected_bg, "{name} background");
@@ -819,11 +823,14 @@ mod tests {
         assert_eq!(theme.border_focused, theme.accent);
         assert_eq!(theme.text, Color::Rgb(244, 242, 239));
         assert_eq!(theme.surface, Color::Rgb(18, 18, 20));
+        assert_eq!(Theme::default(), theme);
+        assert_eq!(theme.name, DEFAULT_THEME_NAME);
         // Status colours must stay apart from the mint accent.
         for status in [theme.success, theme.warn, theme.error, theme.info] {
             assert_ne!(status, theme.accent);
         }
-        // Text stays readable on the black background.
+        // Text stays readable on a dark terminal background.
+        assert_eq!(theme.bg, Color::Reset);
         for fg in [
             theme.text,
             theme.body,
@@ -831,7 +838,7 @@ mod tests {
             theme.muted,
             theme.accent,
         ] {
-            assert!(contrast_ratio(fg, theme.bg) >= 4.5, "{fg:?}");
+            assert!(contrast_ratio(fg, Color::Rgb(0, 0, 0)) >= 4.5, "{fg:?}");
         }
     }
 
@@ -867,7 +874,6 @@ mod tests {
         assert_eq!(theme.surface, Color::Rgb(39, 39, 42));
         assert_eq!(theme.accent, Color::Rgb(234, 154, 102));
         assert_eq!(theme.border_focused, theme.accent);
-        assert_eq!(Theme::default(), theme);
     }
 
     #[test]
@@ -1038,7 +1044,7 @@ error = "light_red"
 
         let missing = Theme::resolve(Some("nope"), &BTreeMap::new(), Some(&dir));
         assert_eq!(missing, Theme::default());
-        assert_eq!(missing.name, "amber");
+        assert_eq!(missing.name, DEFAULT_THEME_NAME);
 
         // None/blank names resolve to the default.
         assert_eq!(
@@ -1099,8 +1105,8 @@ error = "light_red"
         assert_eq!(
             names,
             vec![
-                "amber",
                 "mint",
+                "amber",
                 "monochrome",
                 "tokyo-night",
                 "catppuccin-mocha",
