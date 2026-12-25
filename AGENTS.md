@@ -50,6 +50,15 @@ Before committing changes or pushing to git, all agents and contributors **MUST*
 5. **One-command verification**:
    - Run `make pre-commit` to automatically format code, check clippy warnings, and verify i18n catalogs in a single step.
 
+## After Every Push (Push 後檢查 CI)
+
+A push is not done until CI is green. After every `git push`, agents **MUST**:
+
+1. Wait for the `ci` run of the pushed commit and read its result: `gh run list -w ci -L 1`, then `gh run watch <run id> --exit-status`.
+2. Report the result per job. Local checks do not cover every job: `security` (cargo-deny advisories and sources) and the macOS check run only in CI.
+3. On failure, read the log (`gh run view <run id> --log-failed`), fix the cause and verify it locally with the same command CI runs (e.g. `cargo deny check advisories sources`). Do not silence a check to make it pass.
+4. Pushing the fix still needs the user's approval, like any push.
+
 ## Traditional Chinese Documentation & Copywriting Rules (台灣繁體中文規範)
 
 Whenever generating, modifying, or reviewing documentation, comments, or user-facing text in **Traditional Chinese (zh-TW)**, you **MUST** strictly adhere to the following rules (detailed in `.agents/skills/taiwanese-tech-writing/SKILL.md`):
