@@ -73,7 +73,7 @@ i18n-check:
 setup-hooks:
 	PATH="$(BUILD_PATH)" sh scripts/setup-hooks.sh
 
-## 一鍵執行 commit 前所有檢查與自動排版 (fmt、clippy 與 i18n)
+## 一鍵執行 commit 前所有檢查與自動排版 (fmt、clippy、i18n 與相依性安全公告)
 pre-commit:
 	@echo "==> 執行 commit 前檢查..."
 	@echo "--> 自動格式化程式碼 (cargo fmt)..."
@@ -82,6 +82,8 @@ pre-commit:
 	@PATH="$(BUILD_PATH)" $(CARGO) clippy --all-targets -- -D warnings
 	@echo "--> 檢查多國語系目錄 (i18n-check)..."
 	@PATH="$(BUILD_PATH)" sh scripts/i18n-check.sh
+	@echo "--> 檢查相依性安全公告 (cargo deny)..."
+	@PATH="$(BUILD_PATH)" sh scripts/deny-check.sh
 	@echo "✅ 所有 commit 前檢查順利通過！"
 
 ## 重新產生 README 截圖 (docs/images/*.png，需要 Chrome 或 Chromium)

@@ -26,5 +26,5 @@ if grep -q 'Running pre-commit checks' "$HOOKS_DIR/pre-commit" 2>/dev/null; then
 fi
 
 echo "✅ Successfully installed commit-msg hook into $HOOK."
-echo "   'git commit' now verifies formatting, clippy, and i18n catalogs"
+echo "   'git commit' now verifies formatting, clippy, i18n catalogs and dependency advisories"
 echo "   (worker worktree branches: staged format only; 'wip' commits: skipped)."

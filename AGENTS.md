@@ -41,21 +41,22 @@ Before committing changes or pushing to git, all agents and contributors **MUST*
      - Run `make i18n-extract` to update `locales/ertangle.pot` and `locales/en.po`.
      - Fill in the English translations in `locales/en.po` (no empty `msgstr` or fuzzy tags).
      - Verify with `make i18n-check`.
-4. **Automated commit hook**:
+4. **Dependency advisories**: Run `cargo deny check advisories sources` (the same command as the CI `security` job, policy in `deny.toml`). `make pre-commit` and the commit hook run it through `scripts/deny-check.sh`, which skips with a warning when `cargo-deny` is not installed (`cargo install cargo-deny`).
+5. **Automated commit hook**:
    - Run `make setup-hooks` to install a `commit-msg` hook (shared by all worktrees) from `scripts/pre-commit.sh`. Re-run it after the script changes.
-   - On `main` and other regular branches it enforces formatting, clippy, and i18n checks on every `git commit`.
+   - On `main` and other regular branches it enforces formatting, clippy, i18n and dependency advisory checks on every `git commit`.
    - On worker worktree branches (`ertangle/ses_*` or under `.ertangle/wt/`) it only checks the formatting of staged Rust files, and skips even that when the subject starts with `wip` / `WIP`. Set `ERTANGLE_FULL_HOOK=1` to force the full checks.
    - Because the worker hook is light, the full gate is at merge time (the coordinator's `ertangle check` / task `verify_cmd`, and CI). Workers **MUST** still run `make pre-commit` before reporting a task done.
    - Verify tests with `ertangle check` rather than raw `cargo test`: concurrent checks sharing one cargo target dir are queued, which avoids spurious doctest `E0463 can't find crate` failures.
-5. **One-command verification**:
-   - Run `make pre-commit` to automatically format code, check clippy warnings, and verify i18n catalogs in a single step.
+6. **One-command verification**:
+   - Run `make pre-commit` to automatically format code, check clippy warnings, verify i18n catalogs and check dependency advisories in a single step.
 
 ## After Every Push (Push 後檢查 CI)
 
 A push is not done until CI is green. After every `git push`, agents **MUST**:
 
 1. Wait for the `ci` run of the pushed commit and read its result: `gh run list -w ci -L 1`, then `gh run watch <run id> --exit-status`.
-2. Report the result per job. Local checks do not cover every job: `security` (cargo-deny advisories and sources) and the macOS check run only in CI.
+2. Report the result per job. Local checks do not cover every job: the macOS check runs only in CI, and `security` (cargo-deny) is skipped locally when `cargo-deny` is not installed.
 3. On failure, read the log (`gh run view <run id> --log-failed`), fix the cause and verify it locally with the same command CI runs (e.g. `cargo deny check advisories sources`). Do not silence a check to make it pass.
 4. Pushing the fix still needs the user's approval, like any push.
 

@@ -91,4 +91,12 @@ if ! make i18n-check; then
     exit 1
 fi
 
+# 4. Dependency advisory check (same command as the CI security job)
+echo "--> Checking dependency advisories (cargo deny)..."
+if ! sh scripts/deny-check.sh; then
+    echo "❌ Error: cargo-deny check failed."
+    echo "    Replace or update the flagged crate; see deny.toml for the policy."
+    exit 1
+fi
+
 echo "✅ All pre-commit checks passed!"
