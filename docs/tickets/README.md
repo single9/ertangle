@@ -299,3 +299,4 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T231](T231-start-daemon-at-boot.md) | Start the daemon automatically at boot (已完成) | P2 | T229 |
 | [T232](T232-settings-cover-every-config-key.md) | Show every config key in the TUI Settings screen | P2 | - |
 | [T233](T233-resume-after-quota-reset.md) | Resume a session by itself when its agent quota resets (已完成) | P2 | - |
+| [T234](T234-repo-config-relaxes-guardrails.md) | A repo's config can relax the user's guardrails | P2 | - |
