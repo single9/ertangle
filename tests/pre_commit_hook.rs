@@ -30,7 +30,7 @@ impl Repo {
 
         let main = repo.main();
         fs::create_dir_all(main.join("scripts")).unwrap();
-        for script in ["pre-commit.sh", "setup-hooks.sh"] {
+        for script in ["pre-commit.sh", "setup-hooks.sh", "deny-check.sh"] {
             let src = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("scripts")
                 .join(script);
@@ -108,7 +108,9 @@ impl Repo {
 
 const FULL_CHECKS: &str = "cargo fmt --check\n\
                            cargo clippy --all-targets -- -D warnings\n\
-                           make i18n-check\n";
+                           make i18n-check\n\
+                           cargo deny --version\n\
+                           cargo deny check advisories sources\n";
 
 #[test]
 fn main_branch_runs_full_checks_even_for_wip() {
