@@ -12,7 +12,7 @@
 
 ```toml
 [tui]
-layout = "two"                    # 預設版面配置："two" | "three" | "tabs" | "auto"
+layout = "two"                    # 預設版面配置："two" | "three" | "tabs"
 theme = "amber"                   # 僅限全域設定：TUI 主題預設或自訂主題名稱 (見下方「TUI 主題」)
 notify = ["bell", "command"]      # 通知方式："bell" | "osc9" | "command"
 notify_command = "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\""
@@ -99,7 +99,8 @@ extra = "Follow guidelines in CONTRIBUTING.md closely"
 
 [playbooks.tdd]
 # 內建劇本：coord-review、tdd-pair、dual-review。同名設定會覆寫內建劇本，
-# 設定 enabled = false 則可隱藏該內建劇本。
+# 設定 enabled = false 則可隱藏劇本，未寫 `sessions` 的同名設定沿用原本的成員。
+# :settings 可切換 `enabled` 與修改 `description`，成員 (`sessions`) 在此編輯。
 description = "TDD 團隊 (Coordinator + 測試 Worker + 實作 Worker)"
 enabled = true
 [[playbooks.tdd.sessions]]
@@ -382,7 +383,7 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 
 | 設定 (`[cross_host]`，僅限全域) | 預設值 | 說明 |
 | --- | --- | --- |
-| `allow_unauthenticated_pairing` | `true` | 是否接受配對要求 (僅在遠端監聽開啟時可觸及) |
+| `allow_unauthenticated_pairing` | `true` | 是否接受未配對電腦的配對要求 (僅在遠端監聽開啟時可觸及，仍須輸入本機顯示的配對碼) |
 
 > [!WARNING]
 > 已配對主機的存取範圍等同 `remote.token`。請只與你信任的機器配對。
@@ -403,7 +404,7 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 | `enabled` | 設定了 `addr` 即啟用 | 是否啟用 Web 版 |
 | `addr` | — | 監聽位址：`tailscale`、`127.0.0.1`、`0.0.0.0` 等 |
 | `port` | `7421` | 連接埠 |
-| `accept_master_token` | `true` | `false` 表示只接受已配對的裝置，拒絕遠端 token |
+| `accept_master_token` | `true` | `true` 表示持有長期遠端 token 的人都能完整使用 Web 版，且無法逐台撤銷。`false` 只接受已配對的裝置 |
 
 已配對的裝置擁有完整控制權，且 Web 版使用未加密的 HTTP，建議只在 Tailscale 等私有網路上使用。Web 版內建於執行檔，支援權限核准、互動式提問、命令面板、`!` shell 指令、檔案與圖片預覽，以及 Diff 審查與合併。
 

@@ -1,6 +1,6 @@
 # T232: Show every config key in the TUI Settings screen
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: TUI, docs / Depends on: -
 
@@ -35,7 +35,7 @@ Many config keys can only be set by editing `config.toml`. A user who meets thei
 | `[web]` / `[listen]` | `accept_master_token` |
 | `[playbooks]` | the whole section |
 
-Batch 1 is done. The coverage test is `every_config_key_has_a_settings_row_or_is_listed`, and `PENDING_T232` in it lists what is left.
+All batches are done. The coverage test is `every_config_key_has_a_settings_row_or_is_listed`, and only `EXEMPT` in it lists keys without a row.
 
 ## Analysis / decisions
 
@@ -44,7 +44,7 @@ Batch 1 is done. The coverage test is `every_config_key_has_a_settings_row_or_is
 - Keys that are global-only for safety (`tui.notify_command`, `git.pre_merge_command`, role model lists) stay global-only. Settings says so when the project scope is selected.
 - A confirmation or an error caused by a setting names the key, e.g. the spawn confirmation says `roles.worker.blocked_models`.
 - Not confirmed: the table was built from the key tables in `settings.rs`, not checked item by item on screen. Web, listen and permission rules are written through other paths, so each batch starts by checking its own rows.
-- Not decided: whether `[playbooks]` gets a full editor or a read-only list that opens the file.
+- Decided: `[playbooks]` rows toggle `enabled` and edit `description`. Members (`playbooks.<name>.sessions`) are shown read-only and edited in `config.toml`. An override without `sessions` keeps the members.
 
 ## Implementation
 
@@ -54,7 +54,7 @@ Split into batches, one worker each, in this order:
 2. Limits and handoff: `limits.max_depth`, `limits.session_tokens`, `agent_spawn.max_live_children`, `auto_compact.idle_min_tokens`, `roles.*.session_tokens`, `roles.reviewer.auto_compact_max_tokens`, `roles.*.session_usd`, `defaults.max_agent_permission`, `[handoff]`, `[sessions]`, `auto_compact.idle_roles`.
 3. Git, review and collaboration: the `[git]`, `[review]`, `[collab]` rows, `roles.*.instructions`, `agent_spawn.shared_worktree_deps` / `symlink_paths`.
 4. Agents and sandbox: the `[agents.*]` rows, `sandbox.extra_rw_paths` (done).
-5. Hosts and interface: the `[cross_host]`, `[tui]`, `[web]` / `[listen]` rows, then `[playbooks]`.
+5. Hosts and interface: the `[cross_host]`, `[tui]`, `[web]` / `[listen]` rows, then `[playbooks]` (done).
 
 Each batch adds help text, i18n entries, and updates `docs/CONFIG*` and `docs/TUI-GUIDE*`.
 

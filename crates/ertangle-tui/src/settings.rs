@@ -8,12 +8,13 @@ use ertangle_core::{
     human_tokens, AgentKind, PermissionPolicy, PolicyEngine, RiskAction, RiskKind, Role,
 };
 use ertangle_daemon::config::{
-    Config, ListEdit, ReviewMode, DEFAULT_BUDGET_WARN_PERCENT, DEFAULT_HANDOFF_WARN_PERCENT,
+    Config, CrossHostCfg, ListEdit, PlaybookConfig, PlaybookMember, ReviewMode,
+    DEFAULT_BUDGET_WARN_PERCENT, DEFAULT_HANDOFF_WARN_PERCENT,
 };
 use ertangle_protocol::{Request, XHostStatus};
 use tr::tr;
 
-use crate::app::{App, Mode};
+use crate::app::{App, LayoutMode, Mode};
 use crate::hosts::HostRouter;
 
 /// Role whose `[roles.<role>]` keys a row edits.
@@ -82,6 +83,9 @@ pub(crate) enum ListKey {
     AgentAllowedTools,
     AgentDisallowedTools,
     SandboxExtraRwPaths,
+    ThemeColors,
+    Notify,
+    HiddenProjects,
 }
 
 impl ListKey {
@@ -100,6 +104,9 @@ impl ListKey {
             ListKey::AgentAllowedTools => (vec!["agents", agent], "allowed_tools"),
             ListKey::AgentDisallowedTools => (vec!["agents", agent], "disallowed_tools"),
             ListKey::SandboxExtraRwPaths => (vec!["sandbox"], "extra_rw_paths"),
+            ListKey::ThemeColors => (vec!["tui"], "theme_colors"),
+            ListKey::Notify => (vec!["tui"], "notify"),
+            ListKey::HiddenProjects => (vec!["tui"], "hidden_projects"),
         }
     }
 
@@ -131,6 +138,19 @@ impl ListKey {
                 agent_cfg().map_or_else(Vec::new, |a| a.disallowed_tools.clone())
             }
             ListKey::SandboxExtraRwPaths => cfg.sandbox.extra_rw_paths.clone(),
+            ListKey::ThemeColors => cfg
+                .tui
+                .theme_colors
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect(),
+            // Without the key the TUI rings the bell.
+            ListKey::Notify => cfg
+                .tui
+                .notify
+                .clone()
+                .unwrap_or_else(|| vec!["bell".to_string()]),
+            ListKey::HiddenProjects => cfg.tui.hidden_projects.clone(),
         }
     }
 
@@ -142,7 +162,14 @@ impl ListKey {
                 | ListKey::RoleBlock(_)
                 | ListKey::SpawnAllow
                 | ListKey::SandboxExtraRwPaths
+                | ListKey::ThemeColors
+                | ListKey::HiddenProjects
         )
+    }
+
+    /// Whether an emptied list is written as `[]`, which means something else than no key.
+    fn keeps_empty(self) -> bool {
+        matches!(self, ListKey::IdleRoles | ListKey::Notify)
     }
 
     /// Whether a project list replaces the global one, so that editing it starts from the
@@ -152,6 +179,7 @@ impl ListKey {
             self,
             ListKey::HandoffFallback
                 | ListKey::IdleRoles
+                | ListKey::Notify
                 | ListKey::AgentModels
                 | ListKey::AgentArgs
                 | ListKey::AgentAllowedTools
@@ -169,7 +197,16 @@ impl ListKey {
             ListKey::SymlinkPaths => invalid_symlink_reason(entry),
             ListKey::HandoffFallback => invalid_fallback_reason(entry),
             ListKey::AgentEnv => invalid_env_reason(entry),
-            ListKey::SandboxExtraRwPaths => invalid_abs_path_reason(entry),
+            ListKey::SandboxExtraRwPaths | ListKey::HiddenProjects => {
+                invalid_abs_path_reason(entry)
+            }
+            ListKey::ThemeColors => invalid_color_reason(entry),
+            ListKey::Notify => crate::notify::Method::parse(entry).is_none().then(|| {
+                tr!(
+                    "無效的通知方式：{value} (可用：bell、osc9、command)",
+                    value = entry
+                )
+            }),
             ListKey::IdleRoles => {
                 let known = [Role::Coordinator, Role::Worker, Role::Reviewer];
                 (!known.iter().any(|r| r.id() == entry)).then(|| {
@@ -185,6 +222,18 @@ impl ListKey {
             | ListKey::AgentModels => invalid_model_reason(entry),
         }
     }
+}
+
+fn invalid_color_reason(entry: &str) -> Option<String> {
+    let ok = entry
+        .split_once('=')
+        .is_some_and(|(k, v)| crate::theme::Theme::is_valid_override(k, v));
+    (!ok).then(|| {
+        tr!(
+            "無效的顏色設定：{value} (格式為 NAME=VALUE，例如 accent=#ea9a66)",
+            value = entry
+        )
+    })
 }
 
 fn parse_env_entry(entry: &str) -> Option<(&str, &str)> {
@@ -348,9 +397,22 @@ pub(crate) enum Item {
     PolicyAllow,
     Language,
     Theme,
+    TuiLayout,
+    TuiNotifyCommand,
+    TuiNotifyMinTurn,
+    WebAcceptMasterToken,
+    XHostName,
+    XHostAllowPairing,
+    ScratchMaxSessions,
+    ScratchMaxMb,
+    ScratchTtlHours,
+    /// Rows of the playbook at this position; not in `ITEMS`, see `Settings::items`.
+    PlaybookEnabled(usize),
+    PlaybookDescription(usize),
+    PlaybookMember(usize, usize),
 }
 
-pub(crate) const ITEMS: [Item; 118] = [
+pub(crate) const ITEMS: [Item; 130] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -449,9 +511,15 @@ pub(crate) const ITEMS: [Item; 118] = [
     Item::List(ListKey::HandoffFallback),
     Item::WebCompanion,
     Item::WebPort,
+    Item::WebAcceptMasterToken,
     Item::ListenAddr,
     Item::ListenAllowPublic,
     Item::XHostPairedHosts,
+    Item::XHostName,
+    Item::XHostAllowPairing,
+    Item::ScratchMaxSessions,
+    Item::ScratchMaxMb,
+    Item::ScratchTtlHours,
     Item::KeepAwake,
     Item::Autostart,
     Item::AutoResume,
@@ -469,6 +537,12 @@ pub(crate) const ITEMS: [Item; 118] = [
     Item::PolicyAllow,
     Item::Language,
     Item::Theme,
+    Item::List(ListKey::ThemeColors),
+    Item::TuiLayout,
+    Item::List(ListKey::Notify),
+    Item::TuiNotifyCommand,
+    Item::TuiNotifyMinTurn,
+    Item::List(ListKey::HiddenProjects),
 ];
 
 const AGENTS: [&str; 5] = ["opencode", "claude", "codex", "antigravity", "copilot"];
@@ -587,6 +661,33 @@ pub(crate) fn open_at(app: &mut App, item: Item) {
 }
 
 impl Settings {
+    /// Every row: the fixed ones, then those of each playbook.
+    pub(crate) fn items(&self) -> Vec<Item> {
+        let mut items = ITEMS.to_vec();
+        for (n, pb) in self.cfg.all_playbooks().values().enumerate() {
+            items.push(Item::PlaybookEnabled(n));
+            items.push(Item::PlaybookDescription(n));
+            items.extend((0..pb.sessions.len()).map(|m| Item::PlaybookMember(n, m)));
+        }
+        items
+    }
+
+    /// The row the cursor is on.
+    pub(crate) fn item(&self) -> Option<Item> {
+        match ITEMS.get(self.cursor) {
+            Some(&item) => Some(item),
+            None => self.items().get(self.cursor).copied(),
+        }
+    }
+
+    fn playbook(&self, n: usize) -> Option<(String, PlaybookConfig)> {
+        self.cfg.all_playbooks().into_iter().nth(n)
+    }
+
+    fn playbook_name(&self, n: usize) -> String {
+        self.playbook(n).map(|(name, _)| name).unwrap_or_default()
+    }
+
     /// Configured agent of `role`, if non-empty.
     fn role_agent(&self, role: RoleSlot) -> Option<String> {
         self.cfg
@@ -673,7 +774,13 @@ impl Item {
                 | ListKey::AgentDisallowedTools,
             ) => 0,
             Item::List(ListKey::HandoffFallback | ListKey::IdleRoles) => 2,
-            Item::List(ListKey::SandboxExtraRwPaths) => 3,
+            Item::List(
+                ListKey::SandboxExtraRwPaths
+                | ListKey::ThemeColors
+                | ListKey::Notify
+                | ListKey::HiddenProjects,
+            ) => 3,
+            Item::PlaybookEnabled(_) | Item::PlaybookDescription(_) | Item::PlaybookMember(..) => 1,
             Item::SpawnWorktree
             | Item::SpawnConfirm
             | Item::SpawnMaxEffort
@@ -741,7 +848,16 @@ impl Item {
             | Item::PolicyAllow
             | Item::Language
             | Item::XHostPairedHosts
-            | Item::Theme => 3,
+            | Item::Theme
+            | Item::TuiLayout
+            | Item::TuiNotifyCommand
+            | Item::TuiNotifyMinTurn
+            | Item::WebAcceptMasterToken
+            | Item::XHostName
+            | Item::XHostAllowPairing
+            | Item::ScratchMaxSessions
+            | Item::ScratchMaxMb
+            | Item::ScratchTtlHours => 3,
         }
     }
 
@@ -772,6 +888,7 @@ impl Item {
             Item::SandboxMode => tr!("外層沙箱 (OS Sandbox)"),
             Item::RiskForcePush => tr!("核准規則 (policy.toml)"),
             Item::Language => tr!("介面"),
+            Item::PlaybookEnabled(0) => tr!("Playbook 團隊範本"),
             _ => return None,
         })
     }
@@ -901,6 +1018,27 @@ impl Item {
             Item::PolicyAllow => tr!("允許 (allow)"),
             Item::Language => tr!("介面語言"),
             Item::Theme => tr!("主題"),
+            Item::List(ListKey::ThemeColors) => tr!("主題顏色覆寫"),
+            Item::TuiLayout => tr!("版面配置"),
+            Item::List(ListKey::Notify) => tr!("通知方式"),
+            Item::TuiNotifyCommand => tr!("通知指令"),
+            Item::TuiNotifyMinTurn => tr!("完成通知的最短回合秒數"),
+            Item::List(ListKey::HiddenProjects) => tr!("隱藏的專案"),
+            Item::WebAcceptMasterToken => tr!("接受長期遠端 token"),
+            Item::XHostName => tr!("本機對外名稱"),
+            Item::XHostAllowPairing => tr!("接受配對要求"),
+            Item::ScratchMaxSessions => tr!("scratch session 數上限"),
+            Item::ScratchMaxMb => tr!("scratch 容量上限 (MB)"),
+            Item::ScratchTtlHours => tr!("scratch 保留時數"),
+            Item::PlaybookEnabled(n) => s.playbook_name(n),
+            Item::PlaybookDescription(n) => tr!("{name} 的說明", name = s.playbook_name(n)),
+            Item::PlaybookMember(n, m) => {
+                let label = s
+                    .playbook(n)
+                    .and_then(|(_, pb)| pb.sessions.get(m).map(|x| x.label.clone()))
+                    .unwrap_or_default();
+                format!("  · {label}")
+            }
         }
     }
 
@@ -910,9 +1048,7 @@ impl Item {
         let agent = c.agents.get(&s.agent);
         match self {
             Item::Role(role, field) => role_value(c, role, field),
-            Item::List(ListKey::IdleRoles)
-                if ListKey::IdleRoles.entries(c, &s.agent).is_empty() =>
-            {
+            Item::List(list) if list.keeps_empty() && list.entries(c, &s.agent).is_empty() => {
                 tr!("(無)")
             }
             Item::List(_) => self.rules_summary(s),
@@ -1061,6 +1197,26 @@ impl Item {
                 .theme
                 .clone()
                 .unwrap_or_else(|| crate::theme::DEFAULT_THEME_NAME.to_string()),
+            Item::TuiLayout => c.tui.layout.clone().unwrap_or_default(),
+            Item::TuiNotifyCommand => c.tui.notify_command.clone().unwrap_or_default(),
+            Item::TuiNotifyMinTurn => number_or_unset(c.tui.notify_min_turn_secs),
+            Item::WebAcceptMasterToken => on_off(c.web.accept_master_token.unwrap_or(true)),
+            Item::XHostName => c.cross_host.host_name.clone().unwrap_or_default(),
+            Item::XHostAllowPairing => on_off(c.cross_host.allow_unauthenticated_pairing()),
+            Item::ScratchMaxSessions => number_or_unset(c.cross_host.scratch_max_sessions),
+            Item::ScratchMaxMb => number_or_unset(c.cross_host.scratch_max_mb),
+            Item::ScratchTtlHours => number_or_unset(c.cross_host.scratch_ttl_hours),
+            Item::PlaybookEnabled(n) => {
+                on_off(s.playbook(n).is_some_and(|(_, pb)| pb.is_enabled()))
+            }
+            Item::PlaybookDescription(n) => s
+                .playbook(n)
+                .map(|(_, pb)| pb.description)
+                .unwrap_or_default(),
+            Item::PlaybookMember(n, m) => s
+                .playbook(n)
+                .and_then(|(_, pb)| pb.sessions.get(m).map(member_summary))
+                .unwrap_or_default(),
         }
     }
 
@@ -1070,10 +1226,43 @@ impl Item {
         let mut out = match self {
             Item::List(_) => return self.rules(s),
             Item::Role(role, field) => role_choices(s, role, field),
-            Item::GitPreMerge | Item::CollabExtra | Item::CollabPromptFile | Item::AgentBin => {
+            Item::GitPreMerge
+            | Item::CollabExtra
+            | Item::CollabPromptFile
+            | Item::AgentBin
+            | Item::TuiNotifyCommand
+            | Item::PlaybookDescription(_) => {
                 vec![pair("", &tr!("未設定"))]
             }
-            Item::XHostPairedHosts => return Vec::new(),
+            Item::XHostName => {
+                vec![pair(
+                    "",
+                    &tr!("預設 ({value})", value = tr!("系統主機名稱")),
+                )]
+            }
+            Item::XHostPairedHosts | Item::PlaybookMember(..) => return Vec::new(),
+            Item::TuiLayout => vec![
+                pair("", &tr!("預設 ({value})", value = tr!("兩欄"))),
+                pair("three", &tr!("三欄")),
+                pair("two", &tr!("兩欄")),
+                pair("tabs", &tr!("分頁")),
+            ],
+            Item::TuiNotifyMinTurn => number_choices(
+                crate::notify::DEFAULT_MIN_TURN_SECS.to_string(),
+                &["0", "5", "10", "30", "60", "300"],
+            ),
+            Item::ScratchMaxSessions => number_choices(
+                CrossHostCfg::DEFAULT_SCRATCH_MAX_SESSIONS.to_string(),
+                &["0", "1", "2", "4", "8", "16"],
+            ),
+            Item::ScratchMaxMb => number_choices(
+                CrossHostCfg::DEFAULT_SCRATCH_MAX_MB.to_string(),
+                &["512", "1024", "2048", "4096", "8192"],
+            ),
+            Item::ScratchTtlHours => number_choices(
+                CrossHostCfg::DEFAULT_SCRATCH_TTL_HOURS.to_string(),
+                &["1", "6", "24", "72", "168"],
+            ),
             Item::PolicyDeny | Item::PolicyAllow => return self.rules(s),
             Item::RiskForcePush | Item::RiskSshKey | Item::RiskDelete => {
                 // Nothing can be changed until the file is readable again.
@@ -1150,6 +1339,9 @@ impl Item {
             | Item::Autostart
             | Item::UpdateCheck
             | Item::ListenAllowPublic
+            | Item::WebAcceptMasterToken
+            | Item::XHostAllowPairing
+            | Item::PlaybookEnabled(_)
             | Item::SandboxNetwork => {
                 vec![pair("on", &tr!("開")), pair("off", &tr!("關"))]
             }
@@ -1413,6 +1605,36 @@ impl Item {
             Item::List(ListKey::SymlinkPaths) => tr!(
                 "agent_spawn.symlink_paths：建立 worktree 時要從 repo 連結過去的相對路徑。專案清單附加在全域清單之後。"
             ),
+            Item::List(ListKey::ThemeColors) => tr!(
+                "tui.theme_colors：逐項覆寫主題顏色，格式為 NAME=VALUE (例如 accent=#ea9a66)，project_palette 以逗號分隔。按 Enter 開啟清單，輸入 NAME=VALUE 可新增或覆寫，按 Del 刪除。下次啟動 TUI 生效。僅限全域。"
+            ),
+            Item::TuiLayout => tr!("tui.layout：TUI 啟動時的版面 (三欄 / 兩欄 / 分頁)。下次啟動 TUI 生效。"),
+            Item::List(ListKey::Notify) => tr!(
+                "tui.notify：背景 session 做完、失敗或等待核准時的通知方式 (bell / osc9 / command)，清空表示關閉。按 Enter 開啟清單，輸入文字可新增，按 Del 刪除。下次啟動 TUI 生效。"
+            ),
+            Item::TuiNotifyCommand => tr!("tui.notify_command：tui.notify 含 command 時以 shell 執行的指令，內容在環境變數 ERTANGLE_NOTIFY_TEXT。下次啟動 TUI 生效。僅限全域。"),
+            Item::TuiNotifyMinTurn => tr!("tui.notify_min_turn_secs：回合短於此秒數時不發出完成通知。下次啟動 TUI 生效。"),
+            Item::List(ListKey::HiddenProjects) => tr!(
+                "tui.hidden_projects：不顯示在專案選擇器的專案路徑。按 Enter 開啟清單，輸入絕對路徑可新增，按 Del 刪除即可重新顯示。僅限全域。"
+            ),
+            Item::WebAcceptMasterToken => tr!("web.accept_master_token：開啟時，持有長期遠端 token 的人都能完整使用 Web 版，且無法逐台撤銷。關閉後只接受已配對的裝置。僅限全域。"),
+            Item::XHostName => tr!("cross_host.host_name：本機向其他主機顯示的名稱，留空使用系統主機名稱。僅限全域。"),
+            Item::XHostAllowPairing => tr!("cross_host.allow_unauthenticated_pairing：開啟時，任何能連到監聽位址的未配對電腦都能發起配對要求 (仍須輸入本機顯示的配對碼才能完成)。僅限全域。"),
+            Item::ScratchMaxSessions => tr!("cross_host.scratch_max_sessions：同時執行的 scratch session 上限。僅限全域。"),
+            Item::ScratchMaxMb => tr!("cross_host.scratch_max_mb：所有 scratch 目錄的容量上限 (MB)，超過時拒絕新的 session。僅限全域。"),
+            Item::ScratchTtlHours => tr!("cross_host.scratch_ttl_hours：已結束的 scratch session 保留時數。僅限全域。"),
+            Item::PlaybookEnabled(n) => tr!(
+                "playbooks.{name}.enabled：關閉後，這個團隊範本不再出現在 playbook 清單。",
+                name = s.playbook_name(n)
+            ),
+            Item::PlaybookDescription(n) => tr!(
+                "playbooks.{name}.description：範本清單顯示的說明。留空沿用內建或全域的說明。",
+                name = s.playbook_name(n)
+            ),
+            Item::PlaybookMember(n, _) => tr!(
+                "playbooks.{name}.sessions：範本的成員 (唯讀)，請在 config.toml 編輯。",
+                name = s.playbook_name(n)
+            ),
             Item::SharedWorktreeDeps => tr!("agent_spawn.shared_worktree_deps：新 worktree 連結 repo 的 node_modules、.venv 與本機設定檔，並套用 symlink_paths。"),
             Item::GitPreMerge => tr!("git.pre_merge_command：合併 worker 分支前在其 worktree 執行的指令，失敗就不合併。僅限全域。"),
             Item::GitAutoMergeQueue => tr!("git.auto_merge_queue：worker 任務完成後依序自動合併分支。"),
@@ -1592,6 +1814,9 @@ impl Item {
                 | Item::CollabPromptFile
                 | Item::AgentBin
                 | Item::Role(_, RoleField::Instructions)
+                | Item::TuiNotifyCommand
+                | Item::XHostName
+                | Item::PlaybookDescription(_)
         )
     }
 
@@ -1622,6 +1847,9 @@ impl Item {
                 | Item::UpdateCheck
                 | Item::ListenAllowPublic
                 | Item::SandboxNetwork
+                | Item::WebAcceptMasterToken
+                | Item::XHostAllowPairing
+                | Item::PlaybookEnabled(_)
         )
     }
 
@@ -1632,8 +1860,17 @@ impl Item {
                 ListKey::RoleAllow(_)
                     | ListKey::RoleBlock(_)
                     | ListKey::SpawnAllow
-                    | ListKey::SandboxExtraRwPaths,
+                    | ListKey::SandboxExtraRwPaths
+                    | ListKey::ThemeColors
+                    | ListKey::HiddenProjects,
             ) | Item::GitPreMerge
+                | Item::TuiNotifyCommand
+                | Item::WebAcceptMasterToken
+                | Item::XHostName
+                | Item::XHostAllowPairing
+                | Item::ScratchMaxSessions
+                | Item::ScratchMaxMb
+                | Item::ScratchTtlHours
                 | Item::CollabPromptFile
                 | Item::LimitMaxDepth
                 | Item::LimitSessionTokens
@@ -1679,6 +1916,17 @@ impl Item {
             Item::Role(role, field) => !role_value_set(l, role, field).is_empty(),
             Item::List(ListKey::ReviewFocus) => l.review.focus.is_some(),
             Item::List(ListKey::IdleRoles) => l.auto_compact.idle_roles.is_some(),
+            Item::List(ListKey::Notify) => l.tui.notify.is_some(),
+            Item::TuiLayout => l.tui.layout.is_some(),
+            Item::TuiNotifyMinTurn => l.tui.notify_min_turn_secs.is_some(),
+            Item::PlaybookEnabled(n) => l
+                .playbooks
+                .get(&s.playbook_name(n))
+                .is_some_and(|p| p.enabled.is_some()),
+            Item::PlaybookDescription(n) => l
+                .playbooks
+                .get(&s.playbook_name(n))
+                .is_some_and(|p| !p.description.is_empty()),
             Item::List(list) => !list.is_global_only() && !list.entries(l, &s.agent).is_empty(),
             Item::SharedWorktreeDeps => l.agent_spawn.shared_worktree_deps.is_some(),
             Item::GitAutoMergeQueue => l.git.auto_merge_queue.is_some(),
@@ -1686,8 +1934,17 @@ impl Item {
             Item::ReviewAutoArchive => l.review.auto_archive_ephemeral.is_some(),
             Item::ReviewReadOnlySandbox => l.review.read_only_sandbox == Some(true),
             Item::CollabExtra => l.collab.extra.is_some(),
-            // Global-only.
-            Item::GitPreMerge | Item::CollabPromptFile => false,
+            // Global-only, or read-only.
+            Item::GitPreMerge
+            | Item::CollabPromptFile
+            | Item::TuiNotifyCommand
+            | Item::WebAcceptMasterToken
+            | Item::XHostName
+            | Item::XHostAllowPairing
+            | Item::ScratchMaxSessions
+            | Item::ScratchMaxMb
+            | Item::ScratchTtlHours
+            | Item::PlaybookMember(..) => false,
             Item::HandoffWarnPercent => l.handoff.warn_percent.is_some(),
             Item::HandoffAuto => l.handoff.auto.is_some(),
             Item::DefaultMaxAgentPermission => l.defaults.max_agent_permission.is_some(),
@@ -1774,6 +2031,19 @@ impl Item {
         }
     }
 
+    /// Like `table_and_key`, with the rows whose table is named after a playbook.
+    fn table_and_key_in(self, s: &Settings) -> Option<(Vec<String>, &'static str)> {
+        let playbook = |n, key| {
+            let (name, _) = s.playbook(n)?;
+            Some((vec!["playbooks".to_string(), name], key))
+        };
+        match self {
+            Item::PlaybookEnabled(n) => playbook(n, "enabled"),
+            Item::PlaybookDescription(n) => playbook(n, "description"),
+            _ => self.table_and_key(&s.agent),
+        }
+    }
+
     fn table_and_key(self, agent: &str) -> Option<(Vec<String>, &'static str)> {
         if let Item::List(list) = self {
             let (tbl, key) = list.table_and_key(agent);
@@ -1851,6 +2121,15 @@ impl Item {
             Item::SandboxNetwork => (&["sandbox"], "allow_network"),
             Item::Language => (&["tui"], "language"),
             Item::Theme => (&["tui"], "theme"),
+            Item::TuiLayout => (&["tui"], "layout"),
+            Item::TuiNotifyCommand => (&["tui"], "notify_command"),
+            Item::TuiNotifyMinTurn => (&["tui"], "notify_min_turn_secs"),
+            Item::WebAcceptMasterToken => (&["web"], "accept_master_token"),
+            Item::XHostName => (&["cross_host"], "host_name"),
+            Item::XHostAllowPairing => (&["cross_host"], "allow_unauthenticated_pairing"),
+            Item::ScratchMaxSessions => (&["cross_host"], "scratch_max_sessions"),
+            Item::ScratchMaxMb => (&["cross_host"], "scratch_max_mb"),
+            Item::ScratchTtlHours => (&["cross_host"], "scratch_ttl_hours"),
             Item::ListenAllowPublic => (&["listen"], "allow_public"),
             Item::UpdateCheck => (&["update"], "check"),
             Item::TargetAgent
@@ -1864,7 +2143,10 @@ impl Item {
             | Item::RiskDelete
             | Item::PolicyDeny
             | Item::PolicyAllow
-            | Item::XHostPairedHosts => {
+            | Item::XHostPairedHosts
+            | Item::PlaybookEnabled(_)
+            | Item::PlaybookDescription(_)
+            | Item::PlaybookMember(..) => {
                 return None;
             }
         };
@@ -1986,6 +2268,10 @@ impl Item {
                 | Item::HandoffWarnPercent
                 | Item::SessionsArchiveMax
                 | Item::SessionsArchiveDays
+                | Item::TuiNotifyMinTurn
+                | Item::ScratchMaxSessions
+                | Item::ScratchMaxMb
+                | Item::ScratchTtlHours
         )
     }
 
@@ -2011,7 +2297,14 @@ impl Item {
                 .ok()
                 .filter(|n| (1..=100).contains(n))
                 .map(|n| n.to_string()),
-            Item::LimitMaxDepth => t.parse::<u32>().ok().map(|n| n.to_string()),
+            Item::LimitMaxDepth | Item::ScratchMaxSessions => {
+                t.parse::<u32>().ok().map(|n| n.to_string())
+            }
+            Item::TuiNotifyMinTurn | Item::ScratchMaxMb | Item::ScratchTtlHours => t
+                .parse::<u64>()
+                .ok()
+                .filter(|&n| i64::try_from(n).is_ok())
+                .map(|n| n.to_string()),
             Item::LimitMaxChildren
             | Item::SpawnMaxLiveChildren
             | Item::SessionsArchiveMax
@@ -2283,7 +2576,12 @@ fn edit_config_list(s: &mut Settings, list: ListKey, edit: ListEdit<'_>) -> Stri
     let saved = if list == ListKey::AgentEnv {
         s.reload_configs();
         let target_cfg = if project { &s.local_cfg } else { &s.cfg };
-        edit_agent_env(&path, target_cfg, &agent, edit)
+        let existing = target_cfg.agents.get(&agent).map(|a| &a.env);
+        edit_map_entry(&path, &["agents", &agent], "env", existing, edit)
+    } else if list == ListKey::ThemeColors {
+        s.reload_configs();
+        let existing = Some(&s.cfg.tui.theme_colors);
+        edit_map_entry(&path, &["tui"], "theme_colors", existing, edit)
     } else if list.replaces_inherited() {
         // Read again: the file may have been edited since the panel opened.
         s.reload_configs();
@@ -2298,7 +2596,7 @@ fn edit_config_list(s: &mut Settings, list: ListKey, edit: ListEdit<'_>) -> Stri
         list == ListKey::HandoffFallback && project && s.local_cfg.handoff.fallback.is_empty();
     let inherited_list = project
         && list.replaces_inherited()
-        && list != ListKey::IdleRoles
+        && !list.keeps_empty()
         && list != ListKey::HandoffFallback
         && list.entries(&s.local_cfg, &agent).is_empty()
         && !list.entries(&s.cfg, &agent).is_empty();
@@ -2317,30 +2615,29 @@ fn edit_config_list(s: &mut Settings, list: ListKey, edit: ListEdit<'_>) -> Stri
     }
 }
 
-/// Adds, updates, or removes one `KEY=VALUE` entry in `[agents.<agent>.env]`.
-fn edit_agent_env(
+/// Adds, updates, or removes one `KEY=VALUE` entry in the table `parent.name`.
+fn edit_map_entry(
     path: &std::path::Path,
-    target_cfg: &Config,
-    agent: &str,
+    parent: &[&str],
+    name: &str,
+    existing: Option<&std::collections::BTreeMap<String, String>>,
     edit: ListEdit<'_>,
 ) -> anyhow::Result<bool> {
     use ertangle_daemon::config::TomlValue;
 
-    let existing = target_cfg.agents.get(agent).map(|a| &a.env);
+    let mut table = parent.to_vec();
+    table.push(name);
     match edit {
         ListEdit::Add(entry) => {
-            let Some((key, value)) = parse_env_entry(entry) else {
+            // Checked by `ListKey::invalid_reason`.
+            let Some((key, value)) = entry.split_once('=') else {
                 return Ok(false);
             };
             if existing.and_then(|m| m.get(key)).map(String::as_str) == Some(value) {
                 return Ok(false);
             }
-            Config::set_toml(
-                path,
-                &["agents", agent, "env"],
-                key,
-                Some(TomlValue::String(value.to_string())),
-            )?;
+            let value = TomlValue::String(value.to_string());
+            Config::set_toml(path, &table, key, Some(value))?;
             Ok(true)
         }
         ListEdit::Remove(entry) => {
@@ -2354,9 +2651,9 @@ fn edit_agent_env(
                 return Ok(false);
             }
             if map.len() == 1 {
-                Config::set_toml(path, &["agents", agent], "env", None)?;
+                Config::set_toml(path, parent, name, None)?;
             } else {
-                Config::set_toml(path, &["agents", agent, "env"], key, None)?;
+                Config::set_toml(path, &table, key, None)?;
             }
             Ok(true)
         }
@@ -2385,8 +2682,8 @@ fn write_effective_list(
     if entries.len() == before {
         return Ok(false);
     }
-    // An empty `idle_roles` means no role; without the key it means the coordinator.
-    let value = (!entries.is_empty() || list == ListKey::IdleRoles)
+    // An empty `idle_roles` or `notify` means none; without the key each has a default.
+    let value = (!entries.is_empty() || list.keeps_empty())
         .then(|| TomlValue::Array(entries.into_iter().map(TomlValue::String).collect()));
     let (table, key) = list.table_and_key(agent);
     Config::set_toml(path, &table, key, value)?;
@@ -2530,7 +2827,7 @@ fn cycle(app: &mut App, writer: Option<&mut HostRouter>, dir: isize) {
         let Some(s) = app.settings.as_ref() else {
             return;
         };
-        let Some(&item) = ITEMS.get(s.cursor) else {
+        let Some(item) = s.item() else {
             return;
         };
         let choices = item.choices(s);
@@ -2617,14 +2914,24 @@ fn apply_text(s: &mut Settings, item: Item, value: &str) -> String {
             return tr!("讀不到檔案 {path}：{e}", path = value, e = e);
         }
     }
-    let Some((table, key)) = item.table_and_key(&s.agent) else {
+    if item == Item::XHostName && !value.is_empty() {
+        if let Err(e) = ertangle_daemon::config::validate_host_name(value) {
+            return e;
+        }
+    }
+    let Some((table, key)) = item.table_and_key_in(s) else {
         return String::new();
     };
     let table: Vec<&str> = table.iter().map(String::as_str).collect();
     match Config::set_value(&path, &table, key, value) {
         Ok(()) => {
             s.reload_configs();
-            if item == Item::GitPreMerge {
+            if item == Item::TuiNotifyCommand {
+                tr!("已儲存到 {path} (下次啟動 TUI 生效)", path = path.display())
+            } else if matches!(
+                item,
+                Item::GitPreMerge | Item::XHostName | Item::PlaybookDescription(_)
+            ) {
                 tr!("已儲存到 {path}", path = path.display())
             } else {
                 tr!(
@@ -2663,7 +2970,9 @@ fn apply_limit(s: &mut Settings, path: &std::path::Path, item: Item, value: &str
     match Config::set_toml(path, &table, key, toml_value) {
         Ok(()) => {
             s.reload_configs();
-            if matches!(item, Item::LimitSessionUsd | Item::LimitRoleUsd(_)) {
+            if item == Item::TuiNotifyMinTurn {
+                tr!("已儲存到 {path} (下次啟動 TUI 生效)", path = path.display())
+            } else if matches!(item, Item::LimitSessionUsd | Item::LimitRoleUsd(_)) {
                 tr!(
                     "已儲存到 {path} (新建立的 session 起生效)",
                     path = path.display()
@@ -2677,20 +2986,18 @@ fn apply_limit(s: &mut Settings, path: &std::path::Path, item: Item, value: &str
 }
 
 fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
-    let item = app
-        .settings
-        .as_ref()
-        .and_then(|s| ITEMS.get(s.cursor).copied());
+    let item = app.settings.as_ref().and_then(Settings::item);
     let Some(item) = item else {
         return;
     };
-    if item.is_xhost() {
+    if item.is_xhost() || matches!(item, Item::PlaybookMember(..)) {
         return;
     }
     if let Item::List(list) = item {
         if let Some(s) = app.settings.as_mut() {
             app.status = edit_config_list(s, list, ListEdit::Add(value.trim()));
         }
+        sync_hidden_projects(app, list);
         return;
     }
     if item.is_policy() {
@@ -2910,6 +3217,29 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         app.status = apply_limit(s, &path, item, &value);
         return;
     }
+    if let Item::PlaybookEnabled(_) = item {
+        let Some((table, key)) = item.table_and_key_in(s) else {
+            return;
+        };
+        let table: Vec<&str> = table.iter().map(String::as_str).collect();
+        let enabled = ertangle_daemon::config::TomlValue::Boolean(value == "on");
+        app.status = match Config::set_toml(&path, &table, key, Some(enabled)) {
+            Ok(()) => {
+                s.reload_configs();
+                tr!("已儲存到 {path}", path = path.display())
+            }
+            Err(e) => tr!("寫入設定失敗：{e}", e = e),
+        };
+        return;
+    }
+    if item == Item::TuiLayout && !value.is_empty() && LayoutMode::parse(&value).is_none() {
+        app.status = tr!(
+            "無效的設定值：{key} = {value}",
+            key = "tui.layout",
+            value = value
+        );
+        return;
+    }
     if item == Item::ListenAddr {
         app.status = apply_listen_addr(s, &path, &value);
         return;
@@ -3006,7 +3336,18 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         | Item::SpawnMaxLiveChildren
         | Item::HandoffWarnPercent
         | Item::SessionsArchiveMax
-        | Item::SessionsArchiveDays => return,
+        | Item::SessionsArchiveDays
+        | Item::TuiNotifyMinTurn
+        | Item::ScratchMaxSessions
+        | Item::ScratchMaxMb
+        | Item::ScratchTtlHours => return,
+        Item::TuiNotifyCommand | Item::XHostName => return,
+        Item::PlaybookEnabled(_) | Item::PlaybookDescription(_) | Item::PlaybookMember(..) => {
+            return
+        }
+        Item::TuiLayout => (&["tui"], "layout"),
+        Item::WebAcceptMasterToken => (&["web"], "accept_master_token"),
+        Item::XHostAllowPairing => (&["cross_host"], "allow_unauthenticated_pairing"),
         Item::DefaultMaxAgentPermission => (&["defaults"], "max_agent_permission"),
         Item::HandoffAuto => (&["handoff"], "auto"),
         Item::SharedCargoTarget => (&["agent_spawn"], "shared_cargo_target"),
@@ -3061,7 +3402,17 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
                 app.status = tr!("已儲存到 {path}", path = path.display());
                 return;
             }
-            if matches!(item, Item::AutoResume | Item::ResumeAfterQuota) {
+            if item == Item::TuiLayout {
+                app.status = tr!("已儲存到 {path} (下次啟動 TUI 生效)", path = path.display());
+                return;
+            }
+            if matches!(
+                item,
+                Item::AutoResume
+                    | Item::ResumeAfterQuota
+                    | Item::WebAcceptMasterToken
+                    | Item::XHostAllowPairing
+            ) {
                 app.status = tr!("已儲存到 {path}", path = path.display());
                 return;
             }
@@ -3134,13 +3485,15 @@ impl Settings {
             Scope::Project(_) => Scope::Global,
         };
         self.reload_configs();
+        // The other scope may have fewer playbook rows.
+        self.cursor = self.cursor.min(self.items().len().saturating_sub(1));
     }
 
     /// Items currently shown in the value-picker list (according to filter text).
     pub(crate) fn sub_visible(&self) -> Vec<(String, String)> {
         let raw_filter = self.sub.as_ref().map(|s| s.filter.as_str()).unwrap_or("");
         let f = raw_filter.to_lowercase();
-        let item = ITEMS.get(self.cursor).copied();
+        let item = self.item();
         let choices = item.map_or_else(Vec::new, |i| i.choices(self));
         let mut visible: Vec<(String, String)> = choices
             .into_iter()
@@ -3197,11 +3550,24 @@ impl Settings {
     }
 }
 
+/// The project picker reads its own copy of `tui.hidden_projects`.
+fn sync_hidden_projects(app: &mut App, list: ListKey) {
+    if list != ListKey::HiddenProjects {
+        return;
+    }
+    if let Some(s) = app.settings.as_ref() {
+        app.hidden_projects = Config::load_file(&s.global_path).tui.hidden_projects;
+    }
+}
+
+/// A playbook member on one line.
+fn member_summary(m: &PlaybookMember) -> String {
+    let model = m.model.clone().unwrap_or_else(|| tr!("agent 預設"));
+    format!("{} · {} · {model}", m.kind, m.role)
+}
+
 fn handle_sub_key(app: &mut App, writer: Option<&mut HostRouter>, key: KeyEvent) {
-    let item = app
-        .settings
-        .as_ref()
-        .and_then(|s| ITEMS.get(s.cursor).copied());
+    let item = app.settings.as_ref().and_then(Settings::item);
     let Some(item) = item else {
         return;
     };
@@ -3247,6 +3613,12 @@ fn handle_sub_key(app: &mut App, writer: Option<&mut HostRouter>, key: KeyEvent)
                     (_, true) => edit_policy(s, &PolicyEdit::Remove(item, &rule)),
                     (_, false) if adding => edit_policy(s, &PolicyEdit::Add(item, &rule)),
                     (_, false) => tr!("輸入文字可新增規則，按 Del 刪除選取的規則"),
+                };
+                if let Item::List(list) = item {
+                    sync_hidden_projects(app, list);
+                }
+                let Some(s) = app.settings.as_mut() else {
+                    return;
                 };
                 // Stays open to edit several; the rest of the list is shown again.
                 let rules = item.rules(s);
@@ -3302,9 +3674,13 @@ fn open_sub(app: &mut App) {
     let Some(s) = app.settings.as_mut() else {
         return;
     };
-    let Some(&item) = ITEMS.get(s.cursor) else {
+    let Some(item) = s.item() else {
         return;
     };
+    if matches!(item, Item::PlaybookMember(..)) {
+        app.status = item.description(s);
+        return;
+    }
     let cur = item.current(s);
     let cursor = item
         .choices(s)
@@ -3317,39 +3693,41 @@ fn open_sub(app: &mut App) {
     });
 }
 
-fn active_tab(cursor: usize) -> usize {
-    ITEMS.get(cursor).map_or(0, |item| item.tab())
-}
-
-fn tab_indices(tab: usize) -> Vec<usize> {
-    ITEMS
-        .iter()
-        .enumerate()
-        .filter_map(|(i, item)| (item.tab() == tab).then_some(i))
-        .collect()
-}
-
-fn move_in_tab(cursor: &mut usize, dir: isize) {
-    let tab = active_tab(*cursor);
-    let indices = tab_indices(tab);
+fn move_in_tab(s: &mut Settings, dir: isize) {
+    let items = s.items();
+    let Some(tab) = items.get(s.cursor).map(|item| item.tab()) else {
+        return;
+    };
+    let indices = tab_indices(&items, tab);
     if indices.is_empty() {
         return;
     }
-    let pos = indices.iter().position(|&i| i == *cursor).unwrap_or(0);
+    let pos = indices.iter().position(|&i| i == s.cursor).unwrap_or(0);
     let next = if dir > 0 {
         (pos + 1) % indices.len()
     } else {
         (pos + indices.len() - 1) % indices.len()
     };
     if let Some(&idx) = indices.get(next) {
-        *cursor = idx;
+        s.cursor = idx;
     }
 }
 
-fn switch_tab(cursor: &mut usize, target_tab: usize) {
-    let tab = target_tab % TAB_COUNT;
-    if let Some(first) = tab_indices(tab).first().copied() {
-        *cursor = first;
+fn tab_indices(items: &[Item], tab: usize) -> Vec<usize> {
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| (item.tab() == tab).then_some(i))
+        .collect()
+}
+
+/// Moves to the first row of the tab `step` picks from the current one.
+fn switch_tab(s: &mut Settings, step: impl FnOnce(usize) -> usize) {
+    let items = s.items();
+    let current = items.get(s.cursor).map_or(0, |item| item.tab());
+    let tab = step(current) % TAB_COUNT;
+    if let Some(first) = tab_indices(&items, tab).first().copied() {
+        s.cursor = first;
     }
 }
 
@@ -3371,20 +3749,17 @@ pub(crate) fn handle_key(app: &mut App, writer: Option<&mut HostRouter>, key: Ke
         }
         KeyCode::Down | KeyCode::Char('j') => {
             if let Some(s) = app.settings.as_mut() {
-                move_in_tab(&mut s.cursor, 1);
+                move_in_tab(s, 1);
             }
         }
         KeyCode::Up | KeyCode::Char('k') => {
             if let Some(s) = app.settings.as_mut() {
-                move_in_tab(&mut s.cursor, -1);
+                move_in_tab(s, -1);
             }
         }
         // Toggle switches directly; open a picker list for other items (lists are too long for Left/Right cycling).
         KeyCode::Char(' ') | KeyCode::Enter => {
-            let item = app
-                .settings
-                .as_ref()
-                .and_then(|s| ITEMS.get(s.cursor).copied());
+            let item = app.settings.as_ref().and_then(Settings::item);
             let toggle = item.is_some_and(|item| item.is_toggle());
             if item == Some(Item::XHostPairedHosts) {
                 app.settings = None;
@@ -3408,20 +3783,18 @@ pub(crate) fn handle_key(app: &mut App, writer: Option<&mut HostRouter>, key: Ke
         }
         KeyCode::Tab => {
             if let Some(s) = app.settings.as_mut() {
-                let next = (active_tab(s.cursor) + 1) % TAB_COUNT;
-                switch_tab(&mut s.cursor, next);
+                switch_tab(s, |tab| tab + 1);
             }
         }
         KeyCode::BackTab => {
             if let Some(s) = app.settings.as_mut() {
-                let prev = (active_tab(s.cursor) + TAB_COUNT - 1) % TAB_COUNT;
-                switch_tab(&mut s.cursor, prev);
+                switch_tab(s, |tab| tab + TAB_COUNT - 1);
             }
         }
         KeyCode::Char(c @ '1'..='4') => {
             if let Some(s) = app.settings.as_mut() {
                 let tab = (c as usize).saturating_sub('1' as usize);
-                switch_tab(&mut s.cursor, tab);
+                switch_tab(s, |_| tab);
             }
         }
         KeyCode::Right | KeyCode::Char('l') => cycle(app, writer, 1),
@@ -3447,14 +3820,14 @@ fn clear_project_override(app: &mut App) {
     if !matches!(s.scope, Scope::Project(_)) {
         return;
     }
-    let Some(&item) = ITEMS.get(s.cursor) else {
+    let Some(item) = s.item() else {
         return;
     };
     if !item.is_project_overridable() {
         app.status = tr!("此設定僅限全域 config.toml (請按 s 切換回全域)");
         return;
     }
-    let Some((tbl, key)) = item.table_and_key(&s.agent) else {
+    let Some((tbl, key)) = item.table_and_key_in(s) else {
         return;
     };
     let tbl_refs: Vec<&str> = tbl.iter().map(String::as_str).collect();
@@ -4274,23 +4647,8 @@ mod tests {
         "listen.token_file",
         "tui.last_project",
         "tui.projects",
-    ];
-
-    /// Keys still without a Settings row (T232 batch 5). Only ever remove entries.
-    const PENDING_T232: &[&str] = &[
-        "playbooks.*",
-        "tui.layout",
-        "tui.theme_colors",
-        "tui.notify",
-        "tui.notify_command",
-        "tui.notify_min_turn_secs",
-        "tui.hidden_projects",
-        "web.accept_master_token",
-        "cross_host.scratch_max_sessions",
-        "cross_host.scratch_max_mb",
-        "cross_host.scratch_ttl_hours",
-        "cross_host.host_name",
-        "cross_host.allow_unauthenticated_pairing",
+        // Nested member tables: edited in config.toml and shown read-only.
+        "playbooks.*.sessions.*",
     ];
 
     /// The `config.toml` keys a Settings row writes.
@@ -4302,6 +4660,9 @@ mod tests {
             Item::WebPort => own(&["web.port"]),
             Item::ListenAddr => own(&["listen.enabled", "listen.addr"]),
             Item::KeepAwake => own(&["power.keep_awake"]),
+            // Named after each playbook, `playbook_rows_write_their_table` checks where.
+            Item::PlaybookEnabled(_) => own(&["playbooks.*.enabled"]),
+            Item::PlaybookDescription(_) => own(&["playbooks.*.description"]),
             _ => item
                 .table_and_key("*")
                 .map(|(table, key)| format!("{}.{key}", table.join(".")))
@@ -4315,9 +4676,12 @@ mod tests {
     #[test]
     fn every_config_key_has_a_settings_row_or_is_listed() {
         let keys = ertangle_daemon::config::config_keys();
-        let written: std::collections::HashSet<String> =
-            ITEMS.into_iter().flat_map(keys_written_by).collect();
-        let listed: Vec<&str> = EXEMPT.iter().chain(PENDING_T232).copied().collect();
+        let written: std::collections::HashSet<String> = settings_with(None)
+            .items()
+            .into_iter()
+            .flat_map(keys_written_by)
+            .collect();
+        let listed = EXEMPT;
         // A trailing `*` covers a whole table.
         let covers = |entry: &str, key: &str| match entry.strip_suffix('*') {
             Some(prefix) => key.starts_with(prefix),
@@ -4348,6 +4712,186 @@ mod tests {
         app.settings = Some(s);
         app.mode = Mode::Settings;
         (app, path)
+    }
+
+    fn playbook_row(s: &Settings, name: &str, row: fn(usize) -> Item) -> usize {
+        let n = s
+            .cfg
+            .all_playbooks()
+            .keys()
+            .position(|k| k == name)
+            .unwrap();
+        s.items().iter().position(|i| *i == row(n)).unwrap()
+    }
+
+    #[test]
+    fn playbook_rows_write_their_table() {
+        let dir = ertangle_test_support::temp_dir("settings-playbooks");
+        let (mut app, path) = app_with_settings(&dir, Item::Language);
+        let s = app.settings.as_mut().unwrap();
+        s.cursor = playbook_row(s, "tdd-pair", Item::PlaybookEnabled);
+        let members = s.cfg.all_playbooks()["tdd-pair"].sessions.clone();
+
+        press(&mut app, KeyCode::Char(' '));
+        let cfg = Config::load_file(&path);
+        assert!(!cfg.playbooks().contains_key("tdd-pair"));
+        assert_eq!(cfg.all_playbooks()["tdd-pair"].sessions, members);
+        // Still listed, so it can be turned on again.
+        press(&mut app, KeyCode::Char(' '));
+        assert_eq!(
+            Config::load_file(&path).playbooks()["tdd-pair"].sessions,
+            members
+        );
+
+        let s = app.settings.as_mut().unwrap();
+        s.cursor = playbook_row(s, "tdd-pair", Item::PlaybookDescription);
+        press(&mut app, KeyCode::Enter);
+        type_text(&mut app, "mine");
+        press(&mut app, KeyCode::Enter);
+        let pb = Config::load_file(&path).playbooks()["tdd-pair"].clone();
+        assert_eq!((pb.description.as_str(), &pb.sessions), ("mine", &members));
+    }
+
+    #[test]
+    fn playbook_members_are_read_only() {
+        let dir = ertangle_test_support::temp_dir("settings-playbook-members");
+        let (mut app, path) = app_with_settings(&dir, Item::Language);
+        let s = app.settings.as_mut().unwrap();
+        let first = playbook_row(s, "tdd-pair", Item::PlaybookDescription) + 1;
+        s.cursor = first;
+        let item = s.item().unwrap();
+        assert!(matches!(item, Item::PlaybookMember(_, 0)));
+        assert_eq!(item.label(s), "  · coord");
+        assert_eq!(item.display(s), "claude · coordinator · agent 預設");
+        assert!(item.description(s).contains("playbooks.tdd-pair.sessions"));
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Right);
+        assert!(app.settings.as_ref().unwrap().sub.is_none());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn interface_and_host_rows_write_their_keys() {
+        let dir = ertangle_test_support::temp_dir("settings-interface");
+        let (mut app, path) = app_with_settings(&dir, Item::Language);
+        for (item, value) in [
+            (Item::TuiLayout, "tabs"),
+            (Item::TuiNotifyCommand, "notify-send x"),
+            (Item::TuiNotifyMinTurn, "30"),
+            (Item::XHostName, "gpu"),
+            (Item::ScratchMaxSessions, "0"),
+            (Item::ScratchMaxMb, "512"),
+            (Item::ScratchTtlHours, "6"),
+            (Item::WebAcceptMasterToken, "off"),
+            (Item::XHostAllowPairing, "off"),
+        ] {
+            app.settings.as_mut().unwrap().cursor = ITEMS.iter().position(|i| *i == item).unwrap();
+            apply_value(&mut app, None, value.to_string());
+        }
+        let cfg = Config::load_file(&path);
+        assert_eq!(cfg.tui.layout.as_deref(), Some("tabs"));
+        assert_eq!(cfg.tui.notify_command.as_deref(), Some("notify-send x"));
+        assert_eq!(cfg.tui.notify_min_turn_secs, Some(30));
+        assert_eq!(cfg.cross_host.host_name.as_deref(), Some("gpu"));
+        assert_eq!(cfg.cross_host.scratch_max_sessions, Some(0));
+        assert_eq!(cfg.cross_host.scratch_max_mb, Some(512));
+        assert_eq!(cfg.cross_host.scratch_ttl_hours, Some(6));
+        assert_eq!(cfg.web.accept_master_token, Some(false));
+        assert_eq!(cfg.cross_host.allow_unauthenticated_pairing, Some(false));
+
+        for (item, value) in [
+            (Item::TuiLayout, "four"),
+            (Item::TuiNotifyMinTurn, "-1"),
+            (Item::XHostName, "a b"),
+            (Item::ScratchMaxMb, "lots"),
+        ] {
+            app.settings.as_mut().unwrap().cursor = ITEMS.iter().position(|i| *i == item).unwrap();
+            apply_value(&mut app, None, value.to_string());
+        }
+        assert_eq!(Config::load_file(&path), cfg);
+    }
+
+    #[test]
+    fn color_and_notify_lists_add_reject_and_remove() {
+        let dir = ertangle_test_support::temp_dir("settings-colors");
+        let (mut app, path) = app_with_settings(&dir, Item::Language);
+        let s = app.settings.as_mut().unwrap();
+        for bad in [
+            "accent",
+            "nope=red",
+            "accent=nocolor",
+            "project_palette=red,x",
+        ] {
+            edit_config_list(s, ListKey::ThemeColors, ListEdit::Add(bad));
+        }
+        edit_config_list(s, ListKey::Notify, ListEdit::Add("email"));
+        edit_config_list(s, ListKey::HiddenProjects, ListEdit::Add("relative"));
+        assert!(!path.exists());
+
+        edit_config_list(s, ListKey::ThemeColors, ListEdit::Add("accent=#ea9a66"));
+        edit_config_list(
+            s,
+            ListKey::ThemeColors,
+            ListEdit::Add("project_palette=red, blue"),
+        );
+        assert_eq!(Config::load_file(&path).tui.theme_colors.len(), 2);
+        edit_config_list(s, ListKey::ThemeColors, ListEdit::Remove("accent=#ea9a66"));
+        edit_config_list(
+            s,
+            ListKey::ThemeColors,
+            ListEdit::Remove("project_palette=red, blue"),
+        );
+        assert!(Config::load_file(&path).tui.theme_colors.is_empty());
+
+        // Adding keeps the default bell, and removing everything turns notifications off.
+        edit_config_list(s, ListKey::Notify, ListEdit::Add("osc9"));
+        let notify = |path: &std::path::Path| Config::load_file(path).tui.notify;
+        assert_eq!(notify(&path).unwrap(), ["bell", "osc9"]);
+        edit_config_list(s, ListKey::Notify, ListEdit::Remove("bell"));
+        edit_config_list(s, ListKey::Notify, ListEdit::Remove("osc9"));
+        assert_eq!(notify(&path), Some(Vec::new()));
+        assert_eq!(Item::List(ListKey::Notify).current(s), "(無)");
+    }
+
+    #[test]
+    fn removing_a_hidden_project_shows_it_again() {
+        let dir = ertangle_test_support::temp_dir("settings-hidden");
+        let item = Item::List(ListKey::HiddenProjects);
+        let (mut app, path) = app_with_settings(&dir, item);
+        press(&mut app, KeyCode::Enter);
+        type_text(&mut app, "/work/a");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.hidden_projects, ["/work/a"]);
+        press(&mut app, KeyCode::Delete);
+        assert!(app.hidden_projects.is_empty());
+        assert!(Config::load_file(&path).tui.hidden_projects.is_empty());
+    }
+
+    #[test]
+    fn global_only_interface_and_host_rows_are_locked_in_project_scope() {
+        let dir = ertangle_test_support::temp_dir("settings-host-scope");
+        let (mut app, path) = app_with_settings(&dir, Item::Language);
+        press(&mut app, KeyCode::Char('s'));
+        for item in [
+            Item::TuiNotifyCommand,
+            Item::WebAcceptMasterToken,
+            Item::XHostName,
+            Item::XHostAllowPairing,
+            Item::ScratchMaxSessions,
+            Item::ScratchMaxMb,
+            Item::ScratchTtlHours,
+            Item::List(ListKey::ThemeColors),
+            Item::List(ListKey::HiddenProjects),
+        ] {
+            assert!(!item.is_project_overridable(), "{item:?}");
+            app.settings.as_mut().unwrap().cursor = ITEMS.iter().position(|i| *i == item).unwrap();
+            apply_value(&mut app, None, "off".to_string());
+            assert!(app.status.contains("config.toml"), "{item:?}");
+        }
+        assert!(!path.exists());
+        assert!(!project_config_path(&dir.join("repo")).exists());
+        assert!(Item::TuiLayout.is_project_overridable());
+        assert!(Item::List(ListKey::Notify).is_project_overridable());
     }
 
     fn press(app: &mut App, code: KeyCode) {

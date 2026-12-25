@@ -157,6 +157,15 @@ impl Theme {
         self.peer_prompt.unwrap_or(self.warn)
     }
 
+    /// Whether `[tui.theme_colors]` would use `key = value`, rather than silently skip it.
+    pub fn is_valid_override(key: &str, value: &str) -> bool {
+        if key == "project_palette" {
+            let mut parts = value.split(',').map(str::trim).filter(|s| !s.is_empty());
+            return parse_palette(value).is_some() && parts.all(|c| parse_color(c).is_some());
+        }
+        COLOR_TOKENS.contains(&key) && parse_color(value).is_some()
+    }
+
     /// Applies `[tui.theme_colors]`-style token overrides in place.
     ///
     /// Unknown token names and unparseable values are ignored, so a typo never breaks the UI.
@@ -299,6 +308,34 @@ pub fn available_themes(themes_dir: Option<&Path>) -> Vec<String> {
     names.extend(custom);
     names
 }
+
+/// Keys of `[tui.theme_colors]` besides `project_palette`.
+const COLOR_TOKENS: [&str; 24] = [
+    "bg",
+    "surface",
+    "border",
+    "border_focused",
+    "rule",
+    "underline",
+    "title",
+    "text",
+    "body",
+    "label",
+    "muted",
+    "dim",
+    "accent",
+    "accent_secondary",
+    "success",
+    "warn",
+    "error",
+    "info",
+    "diff_add",
+    "diff_del",
+    "diff_hunk",
+    "code",
+    "user_prompt",
+    "peer_prompt",
+];
 
 /// Parses a color spec into a [`Color`].
 ///

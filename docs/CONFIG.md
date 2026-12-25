@@ -12,7 +12,7 @@ Configuration reference for `config.toml`, `policy.toml`, environment variables,
 
 ```toml
 [tui]
-layout = "two"                    # Default layout: "two" | "three" | "tabs" | "auto"
+layout = "two"                    # Default layout: "two" | "three" | "tabs"
 theme = "amber"                   # Global only: TUI theme preset or custom theme name (see "TUI Theme")
 notify = ["bell", "command"]      # Notification methods: "bell" | "osc9" | "command"
 notify_command = "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\""
@@ -99,7 +99,8 @@ extra = "Follow guidelines in CONTRIBUTING.md closely"
 
 [playbooks.tdd]
 # Built-in playbooks: coord-review, tdd-pair, dual-review. Same-name settings override built-ins,
-# and enabled = false hides a built-in playbook.
+# enabled = false hides a playbook, and a same-name entry without `sessions` keeps the members.
+# :settings toggles `enabled` and edits `description`; members (`sessions`) are edited here.
 description = "TDD team (Coordinator + Test Worker + Impl Worker)"
 enabled = true
 [[playbooks.tdd.sessions]]
@@ -382,7 +383,7 @@ Every paired host may send messages, transfer branches and start workers here, a
 
 | Key (`[cross_host]`, global only) | Default | Meaning |
 | --- | --- | --- |
-| `allow_unauthenticated_pairing` | `true` | Whether pairing requests are accepted (only reachable while remote listening is on) |
+| `allow_unauthenticated_pairing` | `true` | Whether pairing requests from unpaired computers are accepted (only reachable while remote listening is on, and the pairing code shown here is still required) |
 
 > [!WARNING]
 > A paired host has the same reach as `remote.token`. Pair only with machines you trust.
@@ -403,7 +404,7 @@ Pairing a host again replaces its record.
 | `enabled` | on when `addr` is set | Whether the Web version runs |
 | `addr` | — | Listen address: `tailscale`, `127.0.0.1`, `0.0.0.0`, etc. |
 | `port` | `7421` | Port |
-| `accept_master_token` | `true` | `false` accepts paired devices only and refuses the remote token |
+| `accept_master_token` | `true` | `true` gives anyone holding the long-lived remote token full use of the Web version, with no per-device revocation. `false` accepts paired devices only |
 
 Paired devices have full control and the Web version speaks unencrypted HTTP, so use it only on a private network such as Tailscale. It is built into the binary and supports permission approvals, interactive questions, command palettes, `!` shell commands, file and image previews, and Diff review and merge.
 

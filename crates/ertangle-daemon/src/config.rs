@@ -360,8 +360,28 @@ pub struct PlaybookConfig {
     /// Written in TOML as `[[playbooks.<name>.sessions]]`.
     pub sessions: Vec<PlaybookMember>,
     /// When `false`, removed from the available list (can be used to hide built-in templates).
-    #[serde(default = "default_true")]
-    pub enabled: bool,
+    /// `None` keeps what the template it overrides says.
+    pub enabled: Option<bool>,
+}
+
+impl PlaybookConfig {
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.unwrap_or(true)
+    }
+
+    /// Applies an override field by field, so one that only sets `enabled` or `description`
+    /// keeps the members.
+    fn apply(&mut self, over: &PlaybookConfig) {
+        if !over.description.is_empty() {
+            self.description.clone_from(&over.description);
+        }
+        if !over.sessions.is_empty() {
+            self.sessions.clone_from(&over.sessions);
+        }
+        if over.enabled.is_some() {
+            self.enabled = over.enabled;
+        }
+    }
 }
 
 /// Three out-of-the-box team templates. Users can override them with `[playbooks.<name>]`.
@@ -380,7 +400,7 @@ pub fn builtin_playbooks() -> BTreeMap<String, PlaybookConfig> {
             "coord-review".to_string(),
             PlaybookConfig {
                 description: tr!("協調者拆解任務，完成後由審查者把關"),
-                enabled: true,
+                enabled: None,
                 sessions: vec![
                     member(
                         "coord",
@@ -401,7 +421,7 @@ pub fn builtin_playbooks() -> BTreeMap<String, PlaybookConfig> {
             "tdd-pair".to_string(),
             PlaybookConfig {
                 description: tr!("測試與實作配對協作：先寫失敗測試，再讓它通過"),
-                enabled: true,
+                enabled: None,
                 sessions: vec![
                     member(
                         "coord",
@@ -428,7 +448,7 @@ pub fn builtin_playbooks() -> BTreeMap<String, PlaybookConfig> {
             "dual-review".to_string(),
             PlaybookConfig {
                 description: tr!("兩個不同 agent 平行審查同一份變更"),
-                enabled: true,
+                enabled: None,
                 sessions: vec![
                     member(
                         "reviewer-a",
@@ -1548,7 +1568,7 @@ impl Config {
         }
         out.review.merge_local(local.review);
         for (name, pb) in local.playbooks {
-            out.playbooks.insert(name, pb);
+            out.playbooks.entry(name).or_default().apply(&pb);
         }
         // `update` is global-only: a repo must not turn the user's update check on or off.
         // `power` is global-only: a cloned repo must not keep the user's machine awake all night.
@@ -1558,13 +1578,16 @@ impl Config {
 
     /// Merged built-in and user-defined templates; templates with `enabled = false` are removed.
     pub fn playbooks(&self) -> BTreeMap<String, PlaybookConfig> {
+        let mut out = self.all_playbooks();
+        out.retain(|_, pb| pb.is_enabled());
+        out
+    }
+
+    /// Like [`Config::playbooks`], with the disabled templates, so that they can be enabled again.
+    pub fn all_playbooks(&self) -> BTreeMap<String, PlaybookConfig> {
         let mut out = builtin_playbooks();
         for (name, pb) in &self.playbooks {
-            if pb.enabled {
-                out.insert(name.clone(), pb.clone());
-            } else {
-                out.remove(name);
-            }
+            out.entry(name.clone()).or_default().apply(pb);
         }
         out
     }
@@ -3861,6 +3884,28 @@ merge_strategy = "rebase"
             empty.merge_strategy(Some(MergeStrategy::Rebase)),
             MergeStrategy::Rebase
         );
+    }
+
+    #[test]
+    fn playbook_override_of_enabled_or_description_keeps_members() {
+        let builtin = builtin_playbooks().remove("tdd-pair").unwrap();
+        let off = Config::parse("[playbooks.tdd-pair]\nenabled = false\n").unwrap();
+        assert!(!off.playbooks().contains_key("tdd-pair"));
+        let kept = off.all_playbooks().remove("tdd-pair").unwrap();
+        assert_eq!(kept.sessions, builtin.sessions);
+        assert_eq!(kept.description, builtin.description);
+
+        // A project that only rewrites the description does not turn it back on.
+        let local = Config::parse("[playbooks.tdd-pair]\ndescription = \"mine\"\n").unwrap();
+        let merged = Config::layered(off, local);
+        let pb = merged.all_playbooks().remove("tdd-pair").unwrap();
+        assert!(!pb.is_enabled());
+        assert_eq!(pb.description, "mine");
+        assert_eq!(pb.sessions, builtin.sessions);
+
+        let on = Config::parse("[playbooks.tdd-pair]\nenabled = true\n").unwrap();
+        let merged = Config::layered(merged, on);
+        assert_eq!(merged.playbooks()["tdd-pair"].sessions, builtin.sessions);
     }
 
     #[test]

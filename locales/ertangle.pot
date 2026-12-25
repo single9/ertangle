@@ -2136,7 +2136,7 @@ msgstr ""
 msgid "未知的 agent：{k}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-daemon/src/config.rs crates/ertangle-daemon/src/config.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "無效的設定值：{key} = {value}"
 msgstr ""
 
@@ -3629,7 +3629,7 @@ msgstr ""
 msgid "寫入 token 檔失敗：{e}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "寫入設定失敗：{e}"
 msgstr ""
 
@@ -4951,11 +4951,11 @@ msgstr ""
 msgid "三欄：Sessions／中央／Project"
 msgstr ""
 
-#: crates/ertangle-tui/src/commands.rs
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "兩欄"
 msgstr ""
 
-#: crates/ertangle-tui/src/commands.rs
+#: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings.rs
 msgid "分頁"
 msgstr ""
 
@@ -7198,7 +7198,15 @@ msgid "搜尋 {current}/{total}"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "無效的通知方式：{value} (可用：bell、osc9、command)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "無效的角色：{value} (可用 coordinator / worker / reviewer)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "無效的顏色設定：{value} (格式為 NAME=VALUE，例如 accent=#ea9a66)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7323,6 +7331,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "介面"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "Playbook 團隊範本"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7705,8 +7717,72 @@ msgstr ""
 msgid "主題"
 msgstr ""
 
+#: crates/ertangle-tui/src/settings.rs
+msgid "主題顏色覆寫"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "版面配置"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "通知方式"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "通知指令"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "完成通知的最短回合秒數"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "隱藏的專案"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "接受長期遠端 token"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "本機對外名稱"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "接受配對要求"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "scratch session 數上限"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "scratch 容量上限 (MB)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "scratch 保留時數"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "{name} 的說明"
+msgstr ""
+
 #: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "未設定"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+msgid "預設 ({value})"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "系統主機名稱"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "三欄"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7763,10 +7839,6 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "不限制"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
-msgid "預設 ({value})"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -7835,6 +7907,66 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "agent_spawn.symlink_paths：建立 worktree 時要從 repo 連結過去的相對路徑。專案清單附加在全域清單之後。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "tui.theme_colors：逐項覆寫主題顏色，格式為 NAME=VALUE (例如 accent=#ea9a66)，project_palette 以逗號分隔。按 Enter 開啟清單，輸入 NAME=VALUE 可新增或覆寫，按 Del 刪除。下次啟動 TUI 生效。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "tui.layout：TUI 啟動時的版面 (三欄 / 兩欄 / 分頁)。下次啟動 TUI 生效。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "tui.notify：背景 session 做完、失敗或等待核准時的通知方式 (bell / osc9 / command)，清空表示關閉。按 Enter 開啟清單，輸入文字可新增，按 Del 刪除。下次啟動 TUI 生效。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "tui.notify_command：tui.notify 含 command 時以 shell 執行的指令，內容在環境變數 ERTANGLE_NOTIFY_TEXT。下次啟動 TUI 生效。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "tui.notify_min_turn_secs：回合短於此秒數時不發出完成通知。下次啟動 TUI 生效。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "tui.hidden_projects：不顯示在專案選擇器的專案路徑。按 Enter 開啟清單，輸入絕對路徑可新增，按 Del 刪除即可重新顯示。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "web.accept_master_token：開啟時，持有長期遠端 token 的人都能完整使用 Web 版，且無法逐台撤銷。關閉後只接受已配對的裝置。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "cross_host.host_name：本機向其他主機顯示的名稱，留空使用系統主機名稱。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "cross_host.allow_unauthenticated_pairing：開啟時，任何能連到監聽位址的未配對電腦都能發起配對要求 (仍須輸入本機顯示的配對碼才能完成)。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "cross_host.scratch_max_sessions：同時執行的 scratch session 上限。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "cross_host.scratch_max_mb：所有 scratch 目錄的容量上限 (MB)，超過時拒絕新的 session。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "cross_host.scratch_ttl_hours：已結束的 scratch session 保留時數。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "playbooks.{name}.enabled：關閉後，這個團隊範本不再出現在 playbook 清單。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "playbooks.{name}.description：範本清單顯示的說明。留空沿用內建或全域的說明。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "playbooks.{name}.sessions：範本的成員 (唯讀)，請在 config.toml 編輯。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -8181,7 +8313,7 @@ msgstr ""
 msgid "{n} 台"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "agent 預設"
 msgstr ""
 
@@ -8237,7 +8369,7 @@ msgstr ""
 msgid "這是專案的規則，請編輯專案的 .ertangle/policy.toml"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "已儲存到 {path}"
 msgstr ""
 
@@ -8351,6 +8483,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "讀不到檔案 {path}：{e}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+msgid "已儲存到 {path} (下次啟動 TUI 生效)"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

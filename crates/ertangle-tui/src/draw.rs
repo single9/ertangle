@@ -808,12 +808,10 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
     let Some(s) = app.settings.as_ref() else {
         return;
     };
-    let active_tab = crate::settings::ITEMS
-        .get(s.cursor)
-        .map_or(0, |item| item.tab());
-    let tab_items: Vec<(usize, crate::settings::Item)> = crate::settings::ITEMS
-        .iter()
-        .copied()
+    let items = s.items();
+    let active_tab = items.get(s.cursor).map_or(0, |item| item.tab());
+    let tab_items: Vec<(usize, crate::settings::Item)> = items
+        .into_iter()
         .enumerate()
         .filter(|(_, item)| item.tab() == active_tab)
         .collect();
@@ -991,10 +989,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
     );
 
     if desc_area.height >= 2 {
-        let desc = crate::settings::ITEMS
-            .get(s.cursor)
-            .map(|item| item.description(s))
-            .unwrap_or_default();
+        let desc = s.item().map(|item| item.description(s)).unwrap_or_default();
         let desc_chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([Constraint::Length(1), Constraint::Min(1)])
@@ -1030,7 +1025,7 @@ fn draw_settings_sub(
     panel: Rect,
     theme: &crate::theme::Theme,
 ) {
-    let Some(&item) = crate::settings::ITEMS.get(s.cursor) else {
+    let Some(item) = s.item() else {
         return;
     };
     let all = s.sub_visible();
