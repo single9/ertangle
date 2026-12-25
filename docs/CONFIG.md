@@ -180,7 +180,7 @@ When an agent runs out of quota, its session stops but keeps its tasks and queue
 
 ### TUI Theme (`[tui]`, global only)
 
-`[tui].theme` selects the active theme. The default is `"mint"` (the website's mint accent on neutral greys with `bg = Reset`, inheriting the terminal background). Built-in presets: `mint`, `amber` (a warm-amber accent on a Zinc monochrome skeleton), `monochrome`, `tokyo-night`, `catppuccin-mocha`, `light` (explicit light background), and `ansi` (16-color compatible, no TrueColor required).
+`[tui].theme` selects the active theme. The default is `"mint"` (the website's mint accent on a fixed dark grey background, `#121214`). Built-in presets: `mint`, `amber` (a warm-amber accent on a Zinc monochrome skeleton with `bg = Reset`, inheriting the terminal background), `monochrome`, `tokyo-night`, `catppuccin-mocha`, `light` (explicit light background), and `ansi` (16-color compatible, no TrueColor required).
 
 You can override any semantic token with `[tui.theme_colors]`. Color values accept `"#rrggbb"`, `"#rgb"`, `"reset"` / `"none"` / `"transparent"`, ANSI color names (for example `"yellow"`, `"dark_gray"`, `"light_cyan"`), or indexed colors (`"ansi(208)"` / `"208"`). `project_palette` takes a comma-separated list.
 

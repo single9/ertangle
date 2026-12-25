@@ -180,7 +180,7 @@ agent 額度用完時，session 會停止但保留任務與排隊訊息，sessio
 
 ### TUI 主題 (`[tui]`，僅限全域設定)
 
-`[tui].theme` 用來選擇目前主題，預設值為 `"mint"` (中性灰階搭配官網的薄荷綠強調色，且 `bg = Reset`，會繼承終端機背景)。內建預設主題包含：`mint`、`amber` (Zinc 單色骨架搭配暖橘強調色)、`monochrome`、`tokyo-night`、`catppuccin-mocha`、`light` (明確淺色背景) 與 `ansi` (16 色相容，不需 TrueColor)。
+`[tui].theme` 用來選擇目前主題，預設值為 `"mint"` (固定的深灰背景 `#121214` 搭配官網的薄荷綠強調色)。內建預設主題包含：`mint`、`amber` (Zinc 單色骨架搭配暖橘強調色，且 `bg = Reset`，會繼承終端機背景)、`monochrome`、`tokyo-night`、`catppuccin-mocha`、`light` (明確淺色背景) 與 `ansi` (16 色相容，不需 TrueColor)。
 
 你可以用 `[tui.theme_colors]` 覆寫任一語意色票。顏色值支援 `"#rrggbb"`、`"#rgb"`、`"reset"` / `"none"` / `"transparent"`、ANSI 色名 (例如 `"yellow"`、`"dark_gray"`、`"light_cyan"`)，或索引色 (`"ansi(208)"` / `"208"`)。`project_palette` 則接受以逗號分隔的顏色清單。
 
