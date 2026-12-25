@@ -17,6 +17,7 @@ pub const DEFAULT_THEME_NAME: &str = "amber";
 /// Built-in preset names, in the order shown by pickers and `:theme`.
 pub const BUILTIN_THEMES: &[&str] = &[
     "amber",
+    "mint",
     "monochrome",
     "tokyo-night",
     "catppuccin-mocha",
@@ -94,6 +95,7 @@ impl Theme {
     pub fn builtin(name: &str) -> Option<Theme> {
         match name.trim().to_ascii_lowercase().as_str() {
             "amber" => Some(amber()),
+            "mint" => Some(mint()),
             "monochrome" => Some(monochrome()),
             "tokyo-night" => Some(tokyo_night()),
             "catppuccin-mocha" => Some(catppuccin_mocha()),
@@ -519,6 +521,47 @@ fn amber() -> Theme {
     }
 }
 
+/// The website's palette: pure black, neutral greys, and the logo's mint for text and lines.
+fn mint() -> Theme {
+    Theme {
+        bg: Color::Rgb(0, 0, 0),
+        surface: Color::Rgb(18, 18, 20),
+        border: Color::Rgb(86, 85, 91),
+        border_focused: Color::Rgb(127, 227, 212),
+        rule: Color::Rgb(43, 43, 48),
+        underline: Color::Rgb(47, 47, 52),
+        title: Color::Rgb(255, 255, 255),
+        text: Color::Rgb(244, 242, 239),
+        body: Color::Rgb(195, 193, 197),
+        label: Color::Rgb(165, 163, 168),
+        muted: Color::Rgb(143, 141, 147),
+        dim: Color::Rgb(86, 85, 91),
+        accent: Color::Rgb(127, 227, 212),
+        accent_secondary: Color::Rgb(42, 138, 126),
+        success: Color::Rgb(166, 227, 119),
+        warn: Color::Rgb(245, 200, 92),
+        error: Color::Rgb(255, 122, 122),
+        info: Color::Rgb(138, 180, 248),
+        diff_add: Color::Rgb(166, 227, 119),
+        diff_del: Color::Rgb(255, 122, 122),
+        diff_hunk: Color::Rgb(127, 227, 212),
+        code: Color::Rgb(143, 230, 217),
+        project_palette: vec![
+            Color::Rgb(127, 227, 212),
+            Color::Rgb(138, 180, 248),
+            Color::Rgb(245, 200, 92),
+            Color::Rgb(244, 160, 200),
+            Color::Rgb(184, 164, 255),
+            Color::Rgb(255, 170, 110),
+            Color::Rgb(166, 227, 119),
+            Color::Rgb(255, 122, 122),
+        ],
+        user_prompt: None,
+        peer_prompt: None,
+        name: "mint".to_string(),
+    }
+}
+
 fn monochrome() -> Theme {
     Theme {
         bg: Color::Reset,
@@ -736,6 +779,7 @@ mod tests {
     fn builtins_cover_all_presets_with_consistent_shape() {
         assert_eq!(Theme::builtin("amber").unwrap().name, "amber");
         assert_eq!(Theme::builtin("AMBER").unwrap().name, "amber");
+        assert_eq!(Theme::builtin("mint").unwrap().name, "mint");
         assert_eq!(Theme::builtin(" monochrome ").unwrap().name, "monochrome");
         assert_eq!(Theme::builtin("tokyo-night").unwrap().name, "tokyo-night");
         assert_eq!(
@@ -759,9 +803,35 @@ mod tests {
                 theme.project_palette.len(),
                 "{name} project colors must be distinct"
             );
-            if theme.bg != Color::Reset {
-                assert_eq!(theme.bg, Color::Rgb(250, 250, 250));
-            }
+            let expected_bg = match *name {
+                "light" => Color::Rgb(250, 250, 250),
+                "mint" => Color::Rgb(0, 0, 0),
+                _ => Color::Reset,
+            };
+            assert_eq!(theme.bg, expected_bg, "{name} background");
+        }
+    }
+
+    #[test]
+    fn mint_uses_the_website_palette() {
+        let theme = Theme::builtin("mint").unwrap();
+        assert_eq!(theme.accent, Color::Rgb(127, 227, 212));
+        assert_eq!(theme.border_focused, theme.accent);
+        assert_eq!(theme.text, Color::Rgb(244, 242, 239));
+        assert_eq!(theme.surface, Color::Rgb(18, 18, 20));
+        // Status colours must stay apart from the mint accent.
+        for status in [theme.success, theme.warn, theme.error, theme.info] {
+            assert_ne!(status, theme.accent);
+        }
+        // Text stays readable on the black background.
+        for fg in [
+            theme.text,
+            theme.body,
+            theme.label,
+            theme.muted,
+            theme.accent,
+        ] {
+            assert!(contrast_ratio(fg, theme.bg) >= 4.5, "{fg:?}");
         }
     }
 
@@ -1030,6 +1100,7 @@ error = "light_red"
             names,
             vec![
                 "amber",
+                "mint",
                 "monochrome",
                 "tokyo-night",
                 "catppuccin-mocha",
