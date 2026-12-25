@@ -1043,7 +1043,7 @@ impl Item {
     }
 
     /// Currently stored value (empty string = unset).
-    fn current(self, s: &Settings) -> String {
+    pub(crate) fn current(self, s: &Settings) -> String {
         let c = &s.cfg;
         let agent = c.agents.get(&s.agent);
         match self {

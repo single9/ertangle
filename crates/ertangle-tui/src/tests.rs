@@ -5289,6 +5289,45 @@ fn inject_skill_is_a_settings_toggle() {
 }
 
 #[test]
+fn settings_switches_that_are_on_use_the_accent_colour() {
+    let dir = ertangle_test_support::temp_dir("ertangle-settings-accent");
+    let mut app = test_app();
+    app.global_config_path = dir.join("config.toml");
+    crate::settings::open(&mut app);
+    let accent = app.theme.accent;
+    let toggles: Vec<usize> = crate::settings::ITEMS
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.is_toggle())
+        .map(|(i, _)| i)
+        .collect();
+    // Whether each `needle` on screen starts in the accent colour.
+    let is_accent = |term: &Terminal<TestBackend>, needle: &str| -> Vec<bool> {
+        let cells = &term.backend().buffer().content;
+        let symbols: Vec<&str> = cells.iter().map(|c| c.symbol()).collect();
+        let wanted: Vec<String> = needle.chars().map(String::from).collect();
+        symbols
+            .windows(wanted.len())
+            .enumerate()
+            .filter(|(_, w)| w.iter().zip(&wanted).all(|(a, b)| a == b))
+            .filter_map(|(i, _)| cells.get(i).map(|c| c.fg == accent))
+            .collect()
+    };
+    let (mut on, mut off) = (Vec::new(), Vec::new());
+    for cursor in toggles {
+        app.settings.as_mut().unwrap().cursor = cursor;
+        let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+        on.extend(is_accent(&term, "[開"));
+        off.extend(is_accent(&term, "[關"));
+    }
+
+    assert!(!on.is_empty() && !off.is_empty(), "{on:?} {off:?}");
+    assert!(on.iter().all(|is_accent| *is_accent), "{on:?}");
+    assert!(off.iter().all(|is_accent| !*is_accent), "{off:?}");
+}
+
+#[test]
 fn token_hints_is_a_settings_toggle() {
     use crate::settings::{Item, ITEMS};
     assert!(ITEMS.contains(&Item::TokenHints));

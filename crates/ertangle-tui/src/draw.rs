@@ -887,6 +887,9 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
             };
             let val_style = if is_project && !overridable {
                 base.fg(theme.muted)
+            } else if item.is_toggle() && item.current(s) == "on" {
+                // A switch that is on stands out when scanning the list.
+                base.fg(theme.accent).add_modifier(Modifier::BOLD)
             } else {
                 base.fg(theme.text)
             };
