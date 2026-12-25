@@ -168,7 +168,7 @@
 | `[` / `]` | 跳至上一個 / 下一個 Session |
 | `Ctrl-K` | **任意跳轉 (Jump-Anywhere)**：模糊搜尋並跳至任意 Session |
 | `Space s m` (或 `:model`) | 開啟所選 Session 的**模型選擇器** (輸入任意子字串/子序列過濾，`Enter` 切換) |
-| `Space ,` (或 `:settings`) | 開啟**設定面板** (按 `s` 切換全域 / 專案 `.ertangle/config.toml`、按 `Del` 清除專案覆寫，可調整預設 Agent、Worker 順序、各 agent 的 `bin` / 模型 / 候選 `models` / 推理深度 / `args` / `env` (`KEY=VALUE`) / `allowed_tools` / `disallowed_tools` / 內建 `sandbox`、自動壓縮與各角色的 `auto_compact_max_tokens`、用量上限、委派模式、防休眠、**開機自動執行** (僅限本機，見[開機自動執行](CLI.zh-TW.md#開機自動執行))、Web 版支援、`[review]` 自動程式碼審查、各角色的 agent / model / effort / 權限 / 唯讀、模型限制清單 `[roles.<role>] allowed_models` / `blocked_models` (僅限全域) 與免確認清單 `[agent_spawn] allowed_models` (僅限全域)、Git 合併與審查選項、協作說明文字、各角色的 `instructions`、worktree 相依套件與連結路徑、子 agent 層數、各角色的 token 與成本上限、子 agent 權限上限、額度換手 (`[handoff]`)、閒置 compact 的 token 門檻與角色、封存 session 的保留設定 (`[sessions]`)、外層沙箱 `extra_rw_paths` (僅限全域)、介面 (`[tui]` 版面、主題顏色、通知方式與指令、隱藏的專案)、Web 版的 `accept_master_token`、`[cross_host]` 對外名稱、配對與 scratch 上限、Playbook 的啟用與說明 (成員唯讀) 等。清單列按 Enter 開啟，輸入文字後按 Enter 新增，按 Del 刪除) |
+| `Space ,` (或 `:settings`) | 開啟**設定面板** (按 `s` 切換全域 / 專案 `.ertangle/config.toml`、按 `Del` 清除專案覆寫，可調整預設 Agent、Worker 順序、各 agent 的 `bin` / 模型 / 候選 `models` / 推理深度 / `args` / `env` (`KEY=VALUE`) / `allowed_tools` / `disallowed_tools` / 內建 `sandbox`、自動壓縮與各角色的 `auto_compact_max_tokens`、用量上限、委派模式、防休眠、**開機自動執行** (僅限本機，見[開機自動執行](CLI.zh-TW.md#開機自動執行))、Web 版支援、`[review]` 自動程式碼審查、各角色的 agent / model / effort / 權限 / 唯讀、模型限制清單 `[roles.<role>] allowed_models` / `blocked_models` (僅限全域) 與免確認清單 `[agent_spawn] allowed_models` (僅限全域)、Git 合併與審查選項、協作說明文字、各角色的 `instructions`、worktree 相依套件與連結路徑、子 agent 層數、各角色的 token 與成本上限、子 agent 權限上限、額度換手 (`[handoff]`)、閒置 compact 的 token 門檻與角色、封存 session 的保留設定 (`[sessions]`)、外層沙箱 `extra_rw_paths` (僅限全域)、介面 (`[tui]` 版面、主題顏色、通知方式與指令、隱藏的專案)、Web 版的 `accept_master_token`、`[cross_host]` 對外名稱、配對與 scratch 上限、Playbook 的啟用與說明 (成員唯讀) 等。清單列按 Enter 開啟，輸入文字後按 Enter 新增，按 Del 刪除)。滑鼠操作：點擊分頁切換，點擊列選取、再點一次啟用，滾輪上下移動，點擊數值清單的項目選定，點擊清單或面板外部關閉 |
 | `Space w` (或 `:web qr`) | 顯示 **Web 版一次性配對連結與 QR Code** 彈出視窗 (5 分鐘內有效、限用一次，視窗顯示剩餘時間，按 `r` 換新的配對碼、`c` 複製，`:web copy` 只複製不開視窗) |
 | `q` / `Q` | `q` 離開 TUI (Daemon 與 Agent 會在背景持續執行)，`Q` 停止 Daemon (等同 `:shutdown`) |
 
@@ -197,7 +197,7 @@
 | 滑鼠移到連結上 | 可點擊的連結與檔案路徑會加上底線與粗體，狀態列沒有其他訊息時同時顯示目標 |
 | `Cmd`+點擊 | 由支援 OSC 8 超連結的終端機 (例如 iTerm2、Ghostty) 處理，檔案會以外部程式開啟，不會進入預覽浮層。SSH 連線或其他主機的 Session 只提供 `http(s)` 超連結 |
 | 檔案預覽浮層 | Markdown 檔預設以渲染檢視開啟 (`r`/`m` 切換渲染 / 原始)。PNG、JPEG、GIF (首格)、WebP、BMP 圖片依終端機使用 Kitty、iTerm2 或半方塊字元顯示。原始碼 (含 Markdown 原始檢視) 依檔名、副檔名或 shebang 進行語法上色，網頁介面亦同。無法辨識的語言、超過 1,000 字元的行、前 1 MiB 之後的內容，以及解析滿 2 秒後剩下的部分維持純文字。`y` 複製路徑、`o` 外部開啟、`Esc`/`q` 或點擊外部關閉，文字檢視可用 `j`/`k`/`Ctrl+d`/`Ctrl+u`/`PgUp`/`PgDn`/`g`/`G` 捲動 |
-| 滑鼠滾輪 | 游標位於左側欄時捲動 `Sessions`，開啟選擇器浮層時捲動清單，其餘情況捲動中央面板 |
+| 滑鼠滾輪 | 游標位於左側欄時捲動 `Sessions`，開啟選擇器浮層時捲動清單，位於設定面板時移動游標，其餘情況捲動中央面板 |
 | `Y` (或 `:copy`) | 複製目前中央面板完整內容 (自動排除標題、分隔線與側邊欄) |
 | `F2` | 切換滑鼠擷取模式 (關閉後可使用終端機原生選取，或直接用 `Shift`+拖曳) |
 | `PgUp` / `PgDn` | 向上 / 向下捲動對話紀錄 (會暫停自動捲動) |

@@ -77,6 +77,11 @@ pub(crate) fn draw(f: &mut TuiFrame, app: &mut App) {
     app.picker_list_y = 0;
     app.picker_list_start = 0;
     app.picker_list_rows = 0;
+    app.settings_area = Rect::default();
+    app.settings_tab_areas.clear();
+    app.settings_row_areas.clear();
+    app.settings_sub_area = Rect::default();
+    app.settings_sub_row_areas.clear();
     app.tab_areas.clear();
     app.view_tab_areas.clear();
     app.panel_dividers.clear();
@@ -803,7 +808,7 @@ fn settings_tab_label(tab: usize) -> String {
 }
 
 /// Settings panel: displays settings by tab, supporting Tab / 1-4 to switch tabs, Up/Down to select, Left/Right/Enter to adjust.
-pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
+pub(crate) fn draw_settings(f: &mut TuiFrame, app: &mut App) {
     let theme = &app.theme;
     let Some(s) = app.settings.as_ref() else {
         return;
@@ -834,6 +839,8 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
     // Top breathing room below the underline tab bar.
     let mut lines: Vec<Line> = vec![Line::raw("")];
     let mut cursor_line = 0usize;
+    // Which item each list line shows; section titles and blanks have none.
+    let mut item_lines: Vec<(usize, usize)> = Vec::new();
     let mut first_section = true;
     for (i, item) in tab_items {
         if let Some(title) = item.section() {
@@ -857,6 +864,7 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
             cursor_line = lines.len();
         }
         let sel = i == s.cursor;
+        item_lines.push((lines.len(), i));
         lines.push({
             let is_project = matches!(s.scope, crate::settings::Scope::Project(_));
             let overridable = item.is_project_overridable();
@@ -921,8 +929,14 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
         area.width.saturating_sub(2),
         area.height.saturating_sub(2),
     );
-    let (tab_row, underline_row) =
-        underline_tab_rows(&labels, active_tab, tab_inner, tab_inner.y, theme, None);
+    let (tab_row, underline_row) = underline_tab_rows(
+        &labels,
+        active_tab,
+        tab_inner,
+        tab_inner.y,
+        theme,
+        Some(&mut app.settings_tab_areas),
+    );
 
     let title = match &s.scope {
         crate::settings::Scope::Global => tr!(" 設定 [全域 config.toml] "),
@@ -977,6 +991,13 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
     } else {
         0
     };
+    app.settings_area = area;
+    app.settings_row_areas
+        .extend(item_lines.into_iter().filter_map(|(line, item)| {
+            let offset = line.checked_sub(scroll_y).filter(|&o| o < list_h)?;
+            let y = list_area.y.saturating_add(u16::try_from(offset).ok()?);
+            Some((Rect::new(list_area.x, y, list_area.width, 1), item))
+        }));
     f.render_widget(
         Paragraph::new(lines).scroll((scroll_y as u16, 0)),
         list_area,
@@ -1016,7 +1037,8 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &App) {
         }
     }
     if let Some(sub) = &s.sub {
-        draw_settings_sub(f, s, sub, area, theme);
+        app.settings_sub_area =
+            draw_settings_sub(f, s, sub, area, theme, &mut app.settings_sub_row_areas);
     }
 }
 
@@ -1027,9 +1049,10 @@ fn draw_settings_sub(
     sub: &crate::settings::Sub,
     panel: Rect,
     theme: &crate::theme::Theme,
-) {
+    row_areas: &mut Vec<(Rect, usize)>,
+) -> Rect {
     let Some(item) = s.item() else {
-        return;
+        return Rect::default();
     };
     let all = s.sub_visible();
     let w = panel.width.saturating_sub(8).clamp(30, 80);
@@ -1093,6 +1116,13 @@ fn draw_settings_sub(
         } else {
             Style::default().fg(theme.body)
         };
+        // Below the border, the filter row and the divider.
+        let y = area
+            .y
+            .saturating_add(u16::try_from(lines.len() + 1).unwrap_or(u16::MAX));
+        if y < area.bottom().saturating_sub(1) {
+            row_areas.push((Rect::new(area.x.saturating_add(1), y, inner_w as u16, 1), i));
+        }
         lines.push(Line::from(Span::styled(format!(" {mark} {label}"), style)));
     }
     let loading = item == crate::settings::Item::Model && s.loading_models_pub();
@@ -1137,6 +1167,7 @@ fn draw_settings_sub(
         top,
         theme,
     );
+    area
 }
 
 /// Render the Web UI QR Code popup.

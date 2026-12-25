@@ -531,6 +531,13 @@ pub(crate) struct App {
     pub(crate) picker_list_start: usize,
     /// Number of currently visible rows in the picker list.
     pub(crate) picker_list_rows: usize,
+    /// Settings overlay hit areas of the last draw: the panel, its tabs, each visible row with
+    /// its item index, and the value list with its visible rows and their entry index.
+    pub(crate) settings_area: Rect,
+    pub(crate) settings_tab_areas: Vec<(Rect, usize)>,
+    pub(crate) settings_row_areas: Vec<(Rect, usize)>,
+    pub(crate) settings_sub_area: Rect,
+    pub(crate) settings_sub_row_areas: Vec<(Rect, usize)>,
     /// Recently opened project root directories (newest first, for sorting the `Projects` panel).
     pub(crate) recent_projects: Vec<String>,
     /// Project roots removed from the project picker (`[tui].hidden_projects` plus in-session removals);
@@ -819,6 +826,11 @@ impl App {
             picker_list_y: 0,
             picker_list_start: 0,
             picker_list_rows: 0,
+            settings_area: Rect::default(),
+            settings_tab_areas: Vec::new(),
+            settings_row_areas: Vec::new(),
+            settings_sub_area: Rect::default(),
+            settings_sub_row_areas: Vec::new(),
             recent_projects: if home_proj.is_empty() {
                 Vec::new()
             } else {

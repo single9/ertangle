@@ -91,6 +91,10 @@ pub(crate) fn handle_mouse(
         crate::host_panel::handle_mouse(app, mouse);
         return Ok(());
     }
+    if app.mode == Mode::Settings {
+        crate::settings::handle_mouse(app, writer, mouse);
+        return Ok(());
+    }
     let pos = ratatui::layout::Position::new(mouse.column, mouse.row);
     if app.mode == Mode::Help {
         handle_help_mouse(app, mouse, pos);

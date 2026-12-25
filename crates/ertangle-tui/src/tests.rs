@@ -15650,3 +15650,131 @@ fn a_local_old_daemon_with_another_host_active_names_the_cli_command() {
     app.apply_host_frame("local", unknown_request_error());
     assert!(app.status.contains("far:7000"), "{}", app.status);
 }
+
+fn draw_settings_screen(app: &mut App) {
+    let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    term.draw(|f| draw(f, app)).unwrap();
+}
+
+/// Settings open over a session list, with its own config file.
+fn settings_mouse_app() -> App {
+    let dir = ertangle_test_support::temp_dir("ertangle-settings-mouse");
+    let mut app = test_app();
+    app.global_config_path = dir.join("config.toml");
+    crate::settings::open(&mut app);
+    draw_settings_screen(&mut app);
+    app
+}
+
+fn settings_cursor(app: &App) -> usize {
+    app.settings.as_ref().unwrap().cursor
+}
+
+fn click_area(app: &mut App, w: &mut HostRouter, area: ratatui::layout::Rect) {
+    handle_mouse(app, w, click_at(area.x, area.y)).unwrap();
+    draw_settings_screen(app);
+}
+
+#[test]
+fn settings_wheel_moves_the_cursor_without_reaching_the_sessions() {
+    let mut app = settings_mouse_app();
+    let (mut w, _peer) = pair_writer();
+    let (start, selected) = (settings_cursor(&app), app.selected);
+    let row = app.settings_row_areas.first().unwrap().0;
+
+    handle_mouse(&mut app, &mut w, wheel_at(false, row.x, row.y)).unwrap();
+    assert_ne!(settings_cursor(&app), start);
+    handle_mouse(&mut app, &mut w, wheel_at(true, row.x, row.y)).unwrap();
+    assert_eq!(settings_cursor(&app), start);
+    // Outside the panel, where the session list is: nothing moves at all.
+    handle_mouse(&mut app, &mut w, wheel_at(false, 0, 2)).unwrap();
+    assert_eq!((settings_cursor(&app), app.selected), (start, selected));
+    assert_eq!(app.mode, Mode::Settings);
+}
+
+#[test]
+fn settings_tab_click_switches_tab() {
+    let mut app = settings_mouse_app();
+    let (mut w, _peer) = pair_writer();
+    let (area, tab) = *app.settings_tab_areas.get(1).unwrap();
+
+    click_area(&mut app, &mut w, area);
+
+    let s = app.settings.as_ref().unwrap();
+    assert_eq!(s.item().unwrap().tab(), tab);
+}
+
+#[test]
+fn settings_row_click_selects_then_activates_and_titles_are_ignored() {
+    let mut app = settings_mouse_app();
+    let (mut w, _peer) = pair_writer();
+    let start = settings_cursor(&app);
+    let first = app.settings_row_areas.first().unwrap().0;
+    // The line above the first row is blank and the one above that is its section title.
+    for dy in [1, 2] {
+        handle_mouse(&mut app, &mut w, click_at(first.x, first.y - dy)).unwrap();
+        assert_eq!(settings_cursor(&app), start);
+        assert!(app.settings.as_ref().unwrap().sub.is_none());
+    }
+
+    let (area, item) = *app
+        .settings_row_areas
+        .iter()
+        .find(|(_, i)| *i != start && !crate::settings::ITEMS[*i].is_toggle())
+        .unwrap();
+    click_area(&mut app, &mut w, area);
+    assert_eq!(settings_cursor(&app), item);
+    assert!(app.settings.as_ref().unwrap().sub.is_none());
+
+    let area = app
+        .settings_row_areas
+        .iter()
+        .find(|(_, i)| *i == item)
+        .unwrap()
+        .0;
+    click_area(&mut app, &mut w, area);
+    assert!(app.settings.as_ref().unwrap().sub.is_some());
+}
+
+#[test]
+fn settings_sub_list_click_confirms_and_outside_click_closes() {
+    use crate::settings::{Item, ITEMS};
+    let mut app = settings_mouse_app();
+    let (mut w, _peer) = pair_writer();
+    let theme = ITEMS.iter().position(|i| *i == Item::Theme).unwrap();
+    app.settings.as_mut().unwrap().cursor = theme;
+    draw_settings_screen(&mut app);
+    let row = app
+        .settings_row_areas
+        .iter()
+        .find(|(_, i)| *i == theme)
+        .unwrap()
+        .0;
+
+    // A click outside the list closes only the list.
+    click_area(&mut app, &mut w, row);
+    handle_mouse(&mut app, &mut w, click_at(0, 0)).unwrap();
+    assert!(app.settings.as_ref().unwrap().sub.is_none());
+    assert_eq!(app.mode, Mode::Settings);
+
+    draw_settings_screen(&mut app);
+    click_area(&mut app, &mut w, row);
+    let cursor = app.settings.as_ref().unwrap().sub.as_ref().unwrap().cursor;
+    handle_mouse(&mut app, &mut w, wheel_at(false, row.x, row.y)).unwrap();
+    let moved = app.settings.as_ref().unwrap().sub.as_ref().unwrap().cursor;
+    assert_eq!((moved, settings_cursor(&app)), (cursor + 1, theme));
+    draw_settings_screen(&mut app);
+    let (entry, index) = *app.settings_sub_row_areas.last().unwrap();
+    let want = app.settings.as_ref().unwrap().sub_visible()[index]
+        .0
+        .clone();
+    click_area(&mut app, &mut w, entry);
+    let s = app.settings.as_ref().unwrap();
+    assert!(s.sub.is_none());
+    assert_eq!(s.saved_theme_name(), want);
+
+    // With the list closed, a click outside the panel closes Settings.
+    handle_mouse(&mut app, &mut w, click_at(0, 0)).unwrap();
+    assert_eq!(app.mode, Mode::Normal);
+    assert!(app.settings.is_none());
+}

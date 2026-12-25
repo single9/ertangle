@@ -160,7 +160,12 @@ fn set(app: &mut App, found: Found) {
 }
 
 fn hit(app: &mut App, column: u16, row: u16) -> Option<Found> {
-    if !app.mouse_capture || matches!(app.mode, Mode::Pick | Mode::Hosts | Mode::Help) {
+    if !app.mouse_capture
+        || matches!(
+            app.mode,
+            Mode::Pick | Mode::Hosts | Mode::Help | Mode::Settings
+        )
+    {
         return None;
     }
     let (located, preview_dir, preview) = if let Some(preview) = &app.file_preview {

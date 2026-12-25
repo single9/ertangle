@@ -3,7 +3,7 @@
 //! Opened with `:settings`, `:set` (with no args), or `Space ,`. Up/Down selects an item; Left/Right/Space/Enter cycles values.
 //! Each change is written immediately to global `config.toml` (applies only to newly spawned sessions).
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ertangle_core::{
     human_tokens, AgentKind, PermissionPolicy, PolicyEngine, RiskAction, RiskKind, Role,
 };
@@ -3811,6 +3811,63 @@ pub(crate) fn handle_key(app: &mut App, writer: Option<&mut HostRouter>, key: Ke
         KeyCode::Backspace | KeyCode::Delete => clear_project_override(app),
         _ => {}
     }
+}
+
+/// Mouse handling while the panel is open: events never reach the widgets below, and every
+/// action goes through [`handle_key`] so that a click behaves like its key.
+pub(crate) fn handle_mouse(app: &mut App, writer: &mut HostRouter, mouse: MouseEvent) {
+    let pos = ratatui::layout::Position::new(mouse.column, mouse.row);
+    let code = match mouse.kind {
+        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+            if app.settings_area.contains(pos) || app.settings_sub_area.contains(pos) =>
+        {
+            if mouse.kind == MouseEventKind::ScrollUp {
+                KeyCode::Up
+            } else {
+                KeyCode::Down
+            }
+        }
+        MouseEventKind::Down(MouseButton::Left) => match click_key(app, pos) {
+            Some(code) => code,
+            None => return,
+        },
+        _ => return,
+    };
+    handle_key(app, Some(writer), KeyEvent::new(code, KeyModifiers::NONE));
+}
+
+/// Move the cursor to what was clicked and return the key that completes the click, if any.
+fn click_key(app: &mut App, pos: ratatui::layout::Position) -> Option<KeyCode> {
+    let hit = |areas: &[(ratatui::layout::Rect, usize)]| {
+        areas.iter().find(|(r, _)| r.contains(pos)).map(|&(_, i)| i)
+    };
+    if app.settings.as_ref()?.sub.is_some() {
+        // Not drawn yet (two clicks in one batch of events): there is nothing to aim at.
+        if app.settings_sub_area.is_empty() {
+            return None;
+        }
+        if !app.settings_sub_area.contains(pos) {
+            return Some(KeyCode::Esc);
+        }
+        let entry = hit(&app.settings_sub_row_areas)?;
+        app.settings.as_mut()?.sub.as_mut()?.cursor = entry;
+        return Some(KeyCode::Enter);
+    }
+    if !app.settings_area.is_empty() && !app.settings_area.contains(pos) {
+        return Some(KeyCode::Esc);
+    }
+    if let Some(tab) = hit(&app.settings_tab_areas) {
+        let digit = u32::try_from(tab + 1).ok()?;
+        return char::from_digit(digit, 10).map(KeyCode::Char);
+    }
+    let row = hit(&app.settings_row_areas)?;
+    if app.settings.as_ref()?.cursor == row {
+        return Some(KeyCode::Enter);
+    }
+    // Leaving a row abandons its theme preview, as moving with the arrows does.
+    revert_theme_preview(app);
+    app.settings.as_mut()?.cursor = row;
+    None
 }
 
 fn clear_project_override(app: &mut App) {
