@@ -1,8 +1,9 @@
 //! What the TUI says about a session waiting for its quota. The daemon sends only epoch
 //! milliseconds, so times show in the clock of the machine the TUI runs on.
 
-use chrono::{DateTime, Local, TimeZone};
 use ertangle_core::{now_millis, Quota, Session};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
 use tr::tr;
 
 use crate::app::App;
@@ -11,21 +12,22 @@ use crate::app::App;
 const DATED_AFTER_MS: u64 = 6 * 60 * 60 * 1000;
 
 /// `HH:MM`, with the date when `is_dated` or it is not today.
-fn clock<Tz: TimeZone>(at: &DateTime<Tz>, now: &DateTime<Tz>, is_dated: bool) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
-    let format = if !is_dated && at.date_naive() == now.date_naive() {
+fn clock(at: &ZonedDateTime, now: &ZonedDateTime, is_dated: bool) -> String {
+    let format = if !is_dated && at.date() == now.date() {
         "%H:%M"
     } else {
         "%m/%d %H:%M"
     };
-    at.format(format).to_string()
+    at.strftime(format).to_string()
 }
 
 /// `at_ms` in local time.
 pub(crate) fn local_time(at_ms: u64, now_ms: u64) -> Option<String> {
-    let local = |ms: u64| Local.timestamp_millis_opt(i64::try_from(ms).ok()?).single();
+    let zone = TimeZone::system();
+    let local = |ms: u64| {
+        let at = Timestamp::from_millisecond(i64::try_from(ms).ok()?).ok()?;
+        Some(at.to_zoned_datetime(zone.clone()))
+    };
     let is_dated = at_ms.saturating_sub(now_ms) > DATED_AFTER_MS;
     Some(clock(&local(at_ms)?, &local(now_ms)?, is_dated))
 }
@@ -61,7 +63,10 @@ mod tests {
 
     #[test]
     fn the_time_shows_its_date_only_when_not_today_or_asked() {
-        let at = |s: &str| DateTime::parse_from_rfc3339(s).expect("time");
+        let at = |s: &str| {
+            let at: Timestamp = s.parse().expect("time");
+            at.to_zoned_datetime(TimeZone::UTC)
+        };
         let now = at("2026-01-02T03:00:00+00:00");
         let today = at("2026-01-02T05:00:00+00:00");
         assert_eq!(clock(&today, &now, false), "05:00");
