@@ -172,7 +172,7 @@
 | `Space w` (或 `:web qr`) | 顯示 **Web 版一次性配對連結與 QR Code** 彈出視窗 (5 分鐘內有效、限用一次，視窗顯示剩餘時間，按 `r` 換新的配對碼、`c` 複製，`:web copy` 只複製不開視窗) |
 | `q` / `Q` | `q` 離開 TUI (Daemon 與 Agent 會在背景持續執行)，`Q` 停止 Daemon (等同 `:shutdown`) |
 
-**自動程式碼審查設定** (`:settings` 的 `2: Spawn & Git` 分頁，詳見 [`[review]`](CONFIG.zh-TW.md#自動程式碼審查-review))：
+**自動程式碼審查設定** (`:settings` 的 `4: 審查` 分頁，詳見 [`[review]`](CONFIG.zh-TW.md#自動程式碼審查-review))：
 
 | 項目 | 設定鍵 | 可選值 |
 | --- | --- | --- |

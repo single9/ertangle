@@ -172,7 +172,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `Space w` (or `:web qr`) | Display a **one-time Web pairing link & QR Code** popup (valid 5 minutes, single use; the popup shows the time left, `r` issues a fresh code, `c` copies; `:web copy` copies without the popup) |
 | `q` / `Q` | `q` exit TUI (daemon and agents keep running); `Q` stop daemon (same as `:shutdown`) |
 
-**Auto code review settings** (`:settings`, tab `2: Spawn & Git`; see [`[review]`](CONFIG.md#automatic-code-review-review)):
+**Auto code review settings** (`:settings`, tab `4: Review`; see [`[review]`](CONFIG.md#automatic-code-review-review)):
 
 | Item | Key | Values |
 | --- | --- | --- |

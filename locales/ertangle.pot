@@ -5284,11 +5284,11 @@ msgid " 設定 [專案：{name}/.ertangle/config.toml] "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " ↑↓ 選 · Tab/1-4 切頁 · s 切專案設定 · Enter 開清單/切換 · ←→ 輪替 · Esc 關 "
+msgid " ↑↓ 選 · Tab/1-9 切頁 · s 切專案設定 · Enter 開清單/切換 · ←→ 輪替 · Esc 關 "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " ↑↓ 選 · Tab/1-4 切頁 · s 切全域 · Del 清除覆寫 · Enter/←→ 修改 · Esc 關 "
+msgid " ↑↓ 選 · Tab/1-9 切頁 · s 切全域 · Del 清除覆寫 · Enter/←→ 修改 · Esc 關 "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -7238,15 +7238,35 @@ msgid "1: Agent"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "2: Spawn & Git"
+msgid "2: 角色"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "3: 協作 & 用量"
+msgid "3: Spawn & Git"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "4: Web & 系統"
+msgid "4: 審查"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "5: 協作"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "6: 用量"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "7: 連線"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "8: 系統"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "9: 介面"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

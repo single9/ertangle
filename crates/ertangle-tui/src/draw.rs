@@ -950,10 +950,10 @@ pub(crate) fn draw_settings(f: &mut TuiFrame, app: &mut App) {
     };
     let hint = match s.scope {
         crate::settings::Scope::Global => {
-            tr!(" ↑↓ 選 · Tab/1-4 切頁 · s 切專案設定 · Enter 開清單/切換 · ←→ 輪替 · Esc 關 ")
+            tr!(" ↑↓ 選 · Tab/1-9 切頁 · s 切專案設定 · Enter 開清單/切換 · ←→ 輪替 · Esc 關 ")
         }
         crate::settings::Scope::Project(_) => {
-            tr!(" ↑↓ 選 · Tab/1-4 切頁 · s 切全域 · Del 清除覆寫 · Enter/←→ 修改 · Esc 關 ")
+            tr!(" ↑↓ 選 · Tab/1-9 切頁 · s 切全域 · Del 清除覆寫 · Enter/←→ 修改 · Esc 關 ")
         }
     };
     let block = Block::default()

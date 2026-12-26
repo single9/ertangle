@@ -735,14 +735,19 @@ impl Settings {
 /// Agent whose model list is queried from its CLI.
 const LIVE_KINDS: [&str; 3] = ["opencode", "antigravity", "codex"];
 
-pub(crate) const TAB_COUNT: usize = 4;
+pub(crate) const TAB_COUNT: usize = 9;
 
 pub(crate) fn tab_title(tab: usize) -> String {
     match tab {
         0 => tr!("1: Agent"),
-        1 => tr!("2: Spawn & Git"),
-        2 => tr!("3: 協作 & 用量"),
-        _ => tr!("4: Web & 系統"),
+        1 => tr!("2: 角色"),
+        2 => tr!("3: Spawn & Git"),
+        3 => tr!("4: 審查"),
+        4 => tr!("5: 協作"),
+        5 => tr!("6: 用量"),
+        6 => tr!("7: 連線"),
+        7 => tr!("8: 系統"),
+        _ => tr!("9: 介面"),
     }
 }
 
@@ -763,82 +768,94 @@ impl Item {
             | Item::Model
             | Item::Effort
             | Item::AgentSandbox
-            | Item::Role(RoleSlot::Coordinator | RoleSlot::Worker, _)
             | Item::List(
-                ListKey::RoleAllow(RoleSlot::Coordinator | RoleSlot::Worker)
-                | ListKey::RoleBlock(RoleSlot::Coordinator | RoleSlot::Worker)
-                | ListKey::AgentModels
+                ListKey::AgentModels
                 | ListKey::AgentArgs
                 | ListKey::AgentEnv
                 | ListKey::AgentAllowedTools
                 | ListKey::AgentDisallowedTools,
             ) => 0,
-            Item::List(ListKey::HandoffFallback | ListKey::IdleRoles) => 2,
-            Item::List(
-                ListKey::SandboxExtraRwPaths
-                | ListKey::ThemeColors
-                | ListKey::Notify
-                | ListKey::HiddenProjects,
-            ) => 3,
-            Item::PlaybookEnabled(_) | Item::PlaybookDescription(_) | Item::PlaybookMember(..) => 1,
+            Item::Role(RoleSlot::Coordinator | RoleSlot::Worker, _)
+            | Item::List(
+                ListKey::RoleAllow(RoleSlot::Coordinator | RoleSlot::Worker)
+                | ListKey::RoleBlock(RoleSlot::Coordinator | RoleSlot::Worker),
+            ) => 1,
             Item::SpawnWorktree
             | Item::SpawnConfirm
             | Item::SpawnMaxEffort
-            | Item::Role(RoleSlot::Reviewer, _)
-            | Item::List(_)
             | Item::SharedCargoTarget
+            | Item::SharedWorktreeDeps
             | Item::MergeStrategy
-            | Item::ReviewMode
+            | Item::GitPreMerge
+            | Item::GitAutoMergeQueue
+            | Item::GitAutoResolve
+            | Item::PlaybookEnabled(_)
+            | Item::PlaybookDescription(_)
+            | Item::PlaybookMember(..)
+            | Item::List(ListKey::SpawnAllow | ListKey::SymlinkPaths) => 2,
+            Item::ReviewMode
             | Item::ReviewSpawnIfMissing
             | Item::ReviewGateMerge
             | Item::ReviewMaxRounds
             | Item::ReviewPreferDifferentAgent
             | Item::ReviewSuggestMinLines
             | Item::ReviewSuggestPaths
-            | Item::SharedWorktreeDeps
-            | Item::GitPreMerge
-            | Item::GitAutoMergeQueue
-            | Item::GitAutoResolve
             | Item::ReviewAutoArchive
-            | Item::ReviewReadOnlySandbox => 1,
+            | Item::ReviewReadOnlySandbox
+            | Item::Role(RoleSlot::Reviewer, _)
+            | Item::List(
+                ListKey::RoleAllow(RoleSlot::Reviewer)
+                | ListKey::RoleBlock(RoleSlot::Reviewer)
+                | ListKey::ReviewFocus,
+            ) => 3,
             Item::CollabInstructions
-            | Item::CollabExtra
-            | Item::CollabPromptFile
             | Item::CollabDelegation
             | Item::InjectSkill
             | Item::TokenHints
+            | Item::CollabExtra
+            | Item::CollabPromptFile
             | Item::AutoCompact
             | Item::AutoCompactMidTurn
             | Item::AutoCompactIdle
+            | Item::AutoCompactIdleMinTokens
             | Item::AutoCompactColdHintMinTokens
             | Item::AutoCompactThreshold
             | Item::AutoCompactMaxTokens
             | Item::CoordinatorAutoCompactMaxTokens
             | Item::WorkerAutoCompactMaxTokens
-            | Item::LimitWorkerTokens
+            | Item::ReviewerAutoCompactMaxTokens
+            | Item::List(ListKey::IdleRoles) => 4,
+            Item::LimitWorkerTokens
             | Item::LimitSessionUsd
             | Item::LimitTreeUsd
             | Item::LimitWarnPercent
             | Item::LimitMaxChildren
+            | Item::SpawnMaxLiveChildren
             | Item::LimitMaxDepth
             | Item::LimitSessionTokens
             | Item::LimitRoleTokens(_)
             | Item::LimitRoleUsd(_)
-            | Item::SpawnMaxLiveChildren
             | Item::HandoffWarnPercent
             | Item::HandoffAuto
-            | Item::ReviewerAutoCompactMaxTokens
-            | Item::AutoCompactIdleMinTokens => 2,
-            Item::SessionsArchiveMax | Item::SessionsArchiveDays => 3,
+            | Item::List(ListKey::HandoffFallback) => 5,
             Item::WebCompanion
             | Item::WebPort
+            | Item::WebAcceptMasterToken
             | Item::ListenAddr
             | Item::ListenAllowPublic
-            | Item::KeepAwake
+            | Item::XHostPairedHosts
+            | Item::XHostName
+            | Item::XHostAllowPairing
+            | Item::ScratchMaxSessions
+            | Item::ScratchMaxMb
+            | Item::ScratchTtlHours => 6,
+            Item::KeepAwake
             | Item::Autostart
             | Item::AutoResume
             | Item::ResumeAfterQuota
             | Item::UpdateCheck
+            | Item::SessionsArchiveMax
+            | Item::SessionsArchiveDays
             | Item::SandboxMode
             | Item::SandboxNetwork
             | Item::RiskForcePush
@@ -846,18 +863,13 @@ impl Item {
             | Item::RiskDelete
             | Item::PolicyDeny
             | Item::PolicyAllow
-            | Item::Language
-            | Item::XHostPairedHosts
+            | Item::List(ListKey::SandboxExtraRwPaths) => 7,
+            Item::Language
             | Item::Theme
             | Item::TuiLayout
             | Item::TuiNotifyCommand
             | Item::TuiNotifyMinTurn
-            | Item::WebAcceptMasterToken
-            | Item::XHostName
-            | Item::XHostAllowPairing
-            | Item::ScratchMaxSessions
-            | Item::ScratchMaxMb
-            | Item::ScratchTtlHours => 3,
+            | Item::List(ListKey::ThemeColors | ListKey::Notify | ListKey::HiddenProjects) => 8,
         }
     }
 
@@ -3791,7 +3803,7 @@ pub(crate) fn handle_key(app: &mut App, writer: Option<&mut HostRouter>, key: Ke
                 switch_tab(s, |tab| tab + TAB_COUNT - 1);
             }
         }
-        KeyCode::Char(c @ '1'..='4') => {
+        KeyCode::Char(c @ '1'..='9') => {
             if let Some(s) = app.settings.as_mut() {
                 let tab = (c as usize).saturating_sub('1' as usize);
                 switch_tab(s, |_| tab);
@@ -4111,7 +4123,7 @@ mod tests {
             Item::ReviewMaxRounds,
         ] {
             assert!(ITEMS.contains(&item));
-            assert_eq!(item.tab(), 1);
+            assert_eq!(item.tab(), 3);
             assert!(item.is_project_overridable());
             assert!(!item.is_project_overridden(&s));
         }
@@ -4178,7 +4190,7 @@ mod tests {
             Item::Role(RoleSlot::Reviewer, RoleField::Agent),
             Item::Role(RoleSlot::Reviewer, RoleField::Model),
         ] {
-            assert_eq!(item.tab(), 1);
+            assert_eq!(item.tab(), 3);
             assert!(!item.is_toggle());
             assert!(item.is_project_overridable());
             assert!(!item.is_project_overridden(&s));
@@ -4340,7 +4352,7 @@ mod tests {
             .position(|i| *i == Item::ReviewPreferDifferentAgent);
         assert_eq!(pref_idx, model_idx.map(|i| i + 1));
 
-        assert_eq!(Item::ReviewPreferDifferentAgent.tab(), 1);
+        assert_eq!(Item::ReviewPreferDifferentAgent.tab(), 3);
         assert!(Item::ReviewPreferDifferentAgent.is_toggle());
         assert!(Item::ReviewPreferDifferentAgent.is_project_overridable());
         assert!(!Item::ReviewPreferDifferentAgent.is_project_overridden(&s));
@@ -4466,7 +4478,7 @@ mod tests {
         assert!(why.ends_with("line 3"), "{why}");
         for item in [Item::RiskDelete, Item::PolicyDeny, Item::PolicyAllow] {
             assert!(!item.is_project_overridable());
-            assert_eq!(item.tab(), 3);
+            assert_eq!(item.tab(), 7);
         }
     }
 
@@ -4513,12 +4525,34 @@ mod tests {
         s
     }
 
+    /// A tab that outgrows this should be split instead of scrolled.
+    #[test]
+    fn tabs_stay_short_contiguous_and_start_with_a_section() {
+        for tab in 0..TAB_COUNT {
+            let rows = tab_indices(&ITEMS, tab);
+            assert!((1..=20).contains(&rows.len()), "{tab}: {}", rows.len());
+            assert!(rows.windows(2).all(|w| w[1] == w[0] + 1), "{tab}");
+            assert!(ITEMS[rows[0]].section().is_some(), "{tab}");
+        }
+    }
+
+    #[test]
+    fn number_keys_reach_every_tab() {
+        let dir = ertangle_test_support::temp_dir("ertangle-settings-tabs");
+        let (mut app, _) = app_with_settings(&dir, Item::DefaultAgent);
+        for (tab, c) in ('1'..='9').enumerate() {
+            press(&mut app, KeyCode::Char(c));
+            let s = app.settings.as_ref().unwrap();
+            assert_eq!(s.item().unwrap().tab(), tab);
+        }
+    }
+
     #[test]
     fn cross_host_header_reflects_daemon_status() {
         let s = xhost_settings();
         assert_eq!(Item::XHostPairedHosts.current(&s), "1 台");
         assert!(Item::XHostPairedHosts.choices(&s).is_empty());
-        assert_eq!(Item::XHostPairedHosts.tab(), 3);
+        assert_eq!(Item::XHostPairedHosts.tab(), 6);
         assert!(!Item::XHostPairedHosts.is_project_overridable());
     }
 
@@ -4629,7 +4663,7 @@ mod tests {
             (Item::LimitMaxChildren, "預設 (3)"),
         ] {
             assert_eq!(item.display(&s), shown, "{item:?}");
-            assert_eq!(item.tab(), 2);
+            assert_eq!(item.tab(), 5);
             assert!(!item.is_project_overridable());
         }
         // `[limits] session_tokens` applies to workers as well.

@@ -5334,12 +5334,12 @@ msgid " 設定 [專案：{name}/.ertangle/config.toml] "
 msgstr " Settings [Project: {name}/.ertangle/config.toml] "
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " ↑↓ 選 · Tab/1-4 切頁 · s 切專案設定 · Enter 開清單/切換 · ←→ 輪替 · Esc 關 "
-msgstr " ↑↓ select · Tab/1-4 tab · s project scope · Enter pick/toggle · ←→ cycle · Esc close "
+msgid " ↑↓ 選 · Tab/1-9 切頁 · s 切專案設定 · Enter 開清單/切換 · ←→ 輪替 · Esc 關 "
+msgstr " ↑↓ select · Tab/1-9 tab · s project scope · Enter pick/toggle · ←→ cycle · Esc close "
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " ↑↓ 選 · Tab/1-4 切頁 · s 切全域 · Del 清除覆寫 · Enter/←→ 修改 · Esc 關 "
-msgstr " ↑↓ select · Tab/1-4 tab · s global scope · Del clear override · Enter/←→ edit · Esc close "
+msgid " ↑↓ 選 · Tab/1-9 切頁 · s 切全域 · Del 清除覆寫 · Enter/←→ 修改 · Esc 關 "
+msgstr " ↑↓ select · Tab/1-9 tab · s global scope · Del clear override · Enter/←→ edit · Esc close "
 
 #: crates/ertangle-tui/src/draw.rs
 msgid " 新增或過濾："
@@ -7289,16 +7289,36 @@ msgid "1: Agent"
 msgstr "1: Agent"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "2: Spawn & Git"
-msgstr "2: Spawn & Git"
+msgid "2: 角色"
+msgstr "2: Roles"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "3: 協作 & 用量"
-msgstr "3: Collab & Usage"
+msgid "3: Spawn & Git"
+msgstr "3: Spawn & Git"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "4: Web & 系統"
-msgstr "4: Web & System"
+msgid "4: 審查"
+msgstr "4: Review"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "5: 協作"
+msgstr "5: Collab"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "6: 用量"
+msgstr "6: Usage"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "7: 連線"
+msgstr "7: Remote"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "8: 系統"
+msgstr "8: System"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "9: 介面"
+msgstr "9: UI"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "新 session 預設值"
@@ -8799,6 +8819,21 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid " ↑↓ 選 · Tab/1-4 切頁 · s 切專案設定 · Enter 開清單/切換 · ←→ 輪替 · Esc 關 "
+#~ msgstr " ↑↓ select · Tab/1-4 tab · s project scope · Enter pick/toggle · ←→ cycle · Esc close "
+
+#~ msgid " ↑↓ 選 · Tab/1-4 切頁 · s 切全域 · Del 清除覆寫 · Enter/←→ 修改 · Esc 關 "
+#~ msgstr " ↑↓ select · Tab/1-4 tab · s global scope · Del clear override · Enter/←→ edit · Esc close "
+
+#~ msgid "2: Spawn & Git"
+#~ msgstr "2: Spawn & Git"
+
+#~ msgid "3: 協作 & 用量"
+#~ msgstr "3: Collab & Usage"
+
+#~ msgid "4: Web & 系統"
+#~ msgstr "4: Web & System"
 
 #~ msgid "額度用完，預計 {time} 自動接續"
 #~ msgstr "Quota used up, resumes at {time}"

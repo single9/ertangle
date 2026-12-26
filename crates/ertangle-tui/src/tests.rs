@@ -3780,10 +3780,11 @@ fn settings_panel_cycles_values_and_writes_config() {
         "settings tabs use the underline indicator: {text}"
     );
 
-    // Tab switches to page 2 (Spawn & Git).
+    // Tab switches to page 2 (roles), then page 3 (Spawn & Git).
     crate::settings::handle_key(&mut app, None, key(KeyCode::Tab));
-    let tab2: String = render(&mut app).split_whitespace().collect();
-    assert!(tab2.contains("獨立worktree"), "{tab2}");
+    crate::settings::handle_key(&mut app, None, key(KeyCode::Tab));
+    let tab3: String = render(&mut app).split_whitespace().collect();
+    assert!(tab3.contains("獨立worktree"), "{tab3}");
     crate::settings::handle_key(&mut app, None, key(KeyCode::Char('1')));
 
     // Row 2 "Default role": unset -> worker.
