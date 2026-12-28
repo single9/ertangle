@@ -966,6 +966,9 @@ fn a_usable_auto_handoff_means_no_wait() {
     let dir = temp_cwd();
     write_config(&dir, "[handoff]\nauto = true\nfallback = [\"codex\"]\n");
     busy_session(&shared, "w1", None, &dir);
+    // The project may not turn it on by itself.
+    assert!(shared.should_wait_for_quota("w1"));
+    crate::config::test_trust::add(&dir);
     assert!(!shared.should_wait_for_quota("w1"));
 
     // The only fallback is used up too.

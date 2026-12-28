@@ -88,6 +88,7 @@ pub(crate) enum ListKey {
     ThemeColors,
     Notify,
     HiddenProjects,
+    TrustedProjects,
 }
 
 impl ListKey {
@@ -109,6 +110,7 @@ impl ListKey {
             ListKey::ThemeColors => (vec!["tui"], "theme_colors"),
             ListKey::Notify => (vec!["tui"], "notify"),
             ListKey::HiddenProjects => (vec!["tui"], "hidden_projects"),
+            ListKey::TrustedProjects => (vec!["defaults"], "trusted_projects"),
         }
     }
 
@@ -153,6 +155,7 @@ impl ListKey {
                 .clone()
                 .unwrap_or_else(|| vec!["bell".to_string()]),
             ListKey::HiddenProjects => cfg.tui.hidden_projects.clone(),
+            ListKey::TrustedProjects => cfg.defaults.trusted_projects.clone(),
         }
     }
 
@@ -166,6 +169,7 @@ impl ListKey {
                 | ListKey::SandboxExtraRwPaths
                 | ListKey::ThemeColors
                 | ListKey::HiddenProjects
+                | ListKey::TrustedProjects
         )
     }
 
@@ -199,7 +203,7 @@ impl ListKey {
             ListKey::SymlinkPaths => invalid_symlink_reason(entry),
             ListKey::HandoffFallback => invalid_fallback_reason(entry),
             ListKey::AgentEnv => invalid_env_reason(entry),
-            ListKey::SandboxExtraRwPaths | ListKey::HiddenProjects => {
+            ListKey::SandboxExtraRwPaths | ListKey::HiddenProjects | ListKey::TrustedProjects => {
                 invalid_abs_path_reason(entry)
             }
             ListKey::ThemeColors => invalid_color_reason(entry),
@@ -392,6 +396,8 @@ pub(crate) enum Item {
     UpdateCheck,
     SandboxMode,
     SandboxNetwork,
+    /// Whether the open project is in `defaults.trusted_projects`.
+    TrustProject,
     RiskForcePush,
     RiskSshKey,
     RiskDelete,
@@ -414,7 +420,7 @@ pub(crate) enum Item {
     PlaybookDescription(usize),
 }
 
-pub(crate) const ITEMS: [Item; 130] = [
+pub(crate) const ITEMS: [Item; 132] = [
     Item::DefaultAgent,
     Item::DefaultRole,
     Item::DefaultPermission,
@@ -532,6 +538,8 @@ pub(crate) const ITEMS: [Item; 130] = [
     Item::SandboxMode,
     Item::SandboxNetwork,
     Item::List(ListKey::SandboxExtraRwPaths),
+    Item::TrustProject,
+    Item::List(ListKey::TrustedProjects),
     Item::RiskForcePush,
     Item::RiskSshKey,
     Item::RiskDelete,
@@ -587,6 +595,9 @@ pub(crate) struct Settings {
     pub scope: Scope,
     pub project_root: std::path::PathBuf,
     pub local_cfg: Config,
+    /// `local_cfg` without the keys that are ignored, as the project is not trusted.
+    applied_local_cfg: Config,
+    project_trusted: bool,
     pub cfg: Config,
     /// Theme in effect when the panel opened; `Esc` restores it after live previews.
     saved_theme: crate::theme::Theme,
@@ -635,6 +646,8 @@ pub(crate) fn open(app: &mut App) {
         scope: Scope::Global,
         project_root,
         local_cfg,
+        applied_local_cfg: Config::default(),
+        project_trusted: false,
         cfg: Config::load_file(&app.global_config_path),
         saved_theme: app.theme.clone(),
         saved_theme_name: app.theme_name.clone(),
@@ -643,6 +656,7 @@ pub(crate) fn open(app: &mut App) {
         xhost: app.xhost.status.clone(),
         autostart: crate::autostart::enabled(),
     };
+    s.reload_trust();
     let target_agent = s.agent.clone();
     s.fetch_models_for(&target_agent);
     s.fetch_role_models();
@@ -868,7 +882,8 @@ impl Item {
             | Item::RiskDelete
             | Item::PolicyDeny
             | Item::PolicyAllow
-            | Item::List(ListKey::SandboxExtraRwPaths) => 7,
+            | Item::TrustProject
+            | Item::List(ListKey::SandboxExtraRwPaths | ListKey::TrustedProjects) => 7,
             Item::Language
             | Item::Theme
             | Item::TuiLayout
@@ -1041,6 +1056,8 @@ impl Item {
             Item::TuiNotifyCommand => tr!("通知指令"),
             Item::TuiNotifyMinTurn => tr!("完成通知的最短回合秒數"),
             Item::List(ListKey::HiddenProjects) => tr!("隱藏的專案"),
+            Item::TrustProject => tr!("信任此專案"),
+            Item::List(ListKey::TrustedProjects) => tr!("信任的專案"),
             Item::WebAcceptMasterToken => tr!("接受長期遠端 token"),
             Item::XHostName => tr!("本機對外名稱"),
             Item::XHostAllowPairing => tr!("接受配對要求"),
@@ -1130,6 +1147,7 @@ impl Item {
             Item::SpawnMaxLiveChildren => number_or_unset(c.agent_spawn.max_live_children),
             Item::HandoffWarnPercent => number_or_unset(c.handoff.warn_percent),
             Item::HandoffAuto => on_off(c.handoff.auto.unwrap_or(false)),
+            Item::TrustProject => on_off(s.project_trusted),
             Item::SessionsArchiveMax => number_or_unset(c.sessions.archive_max),
             Item::SessionsArchiveDays => number_or_unset(c.sessions.archive_max_days),
             Item::ReviewerAutoCompactMaxTokens => number_or_unset(
@@ -1348,6 +1366,7 @@ impl Item {
             | Item::WebAcceptMasterToken
             | Item::XHostAllowPairing
             | Item::PlaybookEnabled(_)
+            | Item::TrustProject
             | Item::SandboxNetwork => {
                 vec![pair("on", &tr!("開")), pair("off", &tr!("關"))]
             }
@@ -1623,6 +1642,12 @@ impl Item {
             Item::List(ListKey::HiddenProjects) => tr!(
                 "tui.hidden_projects：不顯示在專案選擇器的專案路徑。按 Enter 開啟清單，輸入絕對路徑可新增，按 Del 刪除即可重新顯示。僅限全域。"
             ),
+            Item::TrustProject => tr!(
+                "目前專案的 .ertangle/config.toml 是否完整套用。未信任時，專案設定只能收緊權限，不能放寬，也不能指定要執行的程式、參數或環境變數。只信任你自己的 repo。寫入全域的 defaults.trusted_projects。"
+            ),
+            Item::List(ListKey::TrustedProjects) => tr!(
+                "defaults.trusted_projects：完整套用專案設定的專案路徑，包含底下的所有目錄。按 Enter 開啟清單，輸入絕對路徑可新增，按 Del 刪除。僅限全域。"
+            ),
             Item::WebAcceptMasterToken => tr!("web.accept_master_token：開啟時，持有長期遠端 token 的人都能完整使用 Web 版，且無法逐台撤銷。關閉後只接受已配對的裝置。僅限全域。"),
             Item::XHostName => tr!("cross_host.host_name：本機向其他主機顯示的名稱，留空使用系統主機名稱。僅限全域。"),
             Item::XHostAllowPairing => tr!("cross_host.allow_unauthenticated_pairing：開啟時，任何能連到監聽位址的未配對電腦都能發起配對要求 (仍須輸入本機顯示的配對碼才能完成)。僅限全域。"),
@@ -1858,6 +1883,7 @@ impl Item {
                 | Item::UpdateCheck
                 | Item::ListenAllowPublic
                 | Item::SandboxNetwork
+                | Item::TrustProject
                 | Item::WebAcceptMasterToken
                 | Item::XHostAllowPairing
                 | Item::PlaybookEnabled(_)
@@ -1873,7 +1899,8 @@ impl Item {
                     | ListKey::SpawnAllow
                     | ListKey::SandboxExtraRwPaths
                     | ListKey::ThemeColors
-                    | ListKey::HiddenProjects,
+                    | ListKey::HiddenProjects
+                    | ListKey::TrustedProjects,
             ) | Item::GitPreMerge
                 | Item::TuiNotifyCommand
                 | Item::WebAcceptMasterToken
@@ -1921,7 +1948,8 @@ impl Item {
     }
 
     pub(crate) fn is_project_overridden(self, s: &Settings) -> bool {
-        let l = &s.local_cfg;
+        // What an untrusted project may not set is ignored, so the row shows the global value.
+        let l = &s.applied_local_cfg;
         let agent = l.agents.get(&s.agent);
         match self {
             Item::Role(role, field) => !role_value_set(l, role, field).is_empty(),
@@ -2029,6 +2057,7 @@ impl Item {
             | Item::Autostart
             | Item::UpdateCheck
             | Item::SandboxMode
+            | Item::TrustProject
             | Item::SandboxNetwork
             | Item::RiskForcePush
             | Item::RiskSshKey
@@ -2061,7 +2090,7 @@ impl Item {
         }
         let (tbl, key): (&[&str], &str) = match self {
             Item::Role(role, field) => (role.table(), field.key()),
-            Item::List(_) => return None,
+            Item::List(_) | Item::TrustProject => return None,
             Item::SharedWorktreeDeps => (&["agent_spawn"], "shared_worktree_deps"),
             Item::GitPreMerge => (&["git"], "pre_merge_command"),
             Item::GitAutoMergeQueue => (&["git"], "auto_merge_queue"),
@@ -2561,6 +2590,14 @@ fn edit_policy(s: &mut Settings, edit: &PolicyEdit) -> String {
     }
 }
 
+/// Says that the config of an untrusted project may not relax `key`.
+pub(crate) fn untrusted_message(key: &str) -> String {
+    tr!(
+        "未信任此專案，專案設定不能放寬 {key}。請先在分頁 8 開啟「信任此專案」",
+        key = key
+    )
+}
+
 /// Adds or removes one entry of a `config.toml` list and returns the status line.
 fn edit_config_list(s: &mut Settings, list: ListKey, edit: ListEdit<'_>) -> String {
     let project = matches!(s.scope, Scope::Project(_));
@@ -2568,15 +2605,28 @@ fn edit_config_list(s: &mut Settings, list: ListKey, edit: ListEdit<'_>) -> Stri
         return tr!("此設定僅限全域 config.toml (請按 s 切換回全域)");
     }
     let agent = s.agent.clone();
+    // Without trust a project adds to the disallowed tools instead of replacing them.
+    let adds_to_global = project && list == ListKey::AgentDisallowedTools && !s.project_trusted;
     match edit {
         ListEdit::Add(entry) => {
             if let Some(reason) = list.invalid_reason(entry) {
                 return reason;
             }
+            if let Some(refusal) = s.trust_refusal(Item::List(list), entry) {
+                return refusal;
+            }
         }
         ListEdit::Remove(entry) => {
             let has = |cfg: &Config| list.entries(cfg, &agent).iter().any(|e| e == entry);
-            if project && !list.replaces_inherited() && has(&s.cfg) && !has(&s.local_cfg) {
+            if let Some(refusal) = s.trust_refusal(Item::List(list), entry) {
+                return refusal;
+            }
+            let inherited = if adds_to_global {
+                has(&Config::load_file(&s.global_path))
+            } else {
+                !list.replaces_inherited() && has(&s.cfg) && !has(&s.local_cfg)
+            };
+            if project && inherited {
                 return tr!("這是全域設定的項目，請按 s 切換到全域再刪除");
             }
         }
@@ -2594,7 +2644,17 @@ fn edit_config_list(s: &mut Settings, list: ListKey, edit: ListEdit<'_>) -> Stri
     } else if list.replaces_inherited() {
         // Read again: the file may have been edited since the panel opened.
         s.reload_configs();
-        write_effective_list(&path, list, &agent, list.entries(&s.cfg, &agent), edit)
+        let in_effect = list.entries(&s.cfg, &agent);
+        match edit {
+            ListEdit::Add(entry) if adds_to_global && in_effect.iter().any(|e| e == entry) => {
+                Ok(false)
+            }
+            _ if adds_to_global => {
+                let own = list.entries(&s.local_cfg, &agent);
+                write_effective_list(&path, list, &agent, own, edit)
+            }
+            _ => write_effective_list(&path, list, &agent, in_effect, edit),
+        }
     } else {
         let (table, key) = list.table_and_key(&agent);
         Config::edit_list(&path, &table, key, edit)
@@ -3042,6 +3102,10 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         s.fetch_models_for(&agent);
         return;
     }
+    if item == Item::TrustProject {
+        app.status = s.set_project_trust(value == "on");
+        return;
+    }
     if matches!(s.scope, Scope::Project(_)) && !item.is_project_overridable() {
         app.status = tr!("此設定僅限全域 config.toml (請按 s 切換回全域)");
         return;
@@ -3051,6 +3115,10 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         && !value.is_empty()
     {
         app.status = tr!("請先設定 Reviewer agent，再指定 Reviewer model");
+        return;
+    }
+    if let Some(refusal) = s.trust_refusal(item, &value) {
+        app.status = refusal;
         return;
     }
     if item.is_text() {
@@ -3378,6 +3446,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         | Item::RiskDelete
         | Item::PolicyDeny
         | Item::PolicyAllow => return,
+        Item::TrustProject => return,
         Item::SandboxMode => (&["sandbox"], "mode"),
         Item::SandboxNetwork => (&["sandbox"], "allow_network"),
         Item::Language => (&["tui"], "language"),
@@ -3476,18 +3545,96 @@ impl Settings {
 
     /// Effective cold-cache hint threshold of the project the settings were opened in.
     fn cold_hint_min_tokens(&self) -> u64 {
-        Config::layered(Config::load_file(&self.global_path), self.local_cfg.clone())
-            .auto_compact
-            .cold_hint_min_tokens()
+        self.project_cfg().auto_compact.cold_hint_min_tokens()
+    }
+
+    /// Effective config of the project.
+    fn project_cfg(&self) -> Config {
+        let global = Config::load_file(&self.global_path);
+        Config::layered_for(global, self.local_cfg.clone(), &self.project_root)
+    }
+
+    fn reload_trust(&mut self) {
+        let global = Config::load_file(&self.global_path);
+        self.project_trusted = global.trusts(&self.project_root);
+        self.applied_local_cfg =
+            global.applied_project_cfg(self.local_cfg.clone(), &self.project_root);
+    }
+
+    /// Adds the project to `defaults.trusted_projects`, or removes it; returns the status line.
+    fn set_project_trust(&mut self, on: bool) -> String {
+        let Some(root) = self
+            .project_root
+            .canonicalize()
+            .ok()
+            .and_then(|p| p.to_str().map(str::to_string))
+        else {
+            return tr!("找不到專案目錄：{path}", path = self.project_root.display());
+        };
+        let trusted = Config::load_file(&self.global_path)
+            .defaults
+            .trusted_projects;
+        let edits = if on {
+            vec![ListEdit::Add(root.as_str())]
+        } else {
+            // The same directory may be listed under another spelling.
+            let same = |p: &&String| {
+                std::path::Path::new(p.as_str())
+                    .canonicalize()
+                    .is_ok_and(|p| p == std::path::Path::new(&root))
+            };
+            let listed = trusted.iter().filter(same);
+            listed.map(|p| ListEdit::Remove(p.as_str())).collect()
+        };
+        for edit in edits {
+            let saved =
+                Config::edit_list(&self.global_path, &["defaults"], "trusted_projects", edit);
+            if let Err(e) = saved {
+                return tr!("寫入設定失敗：{e}", e = e);
+            }
+        }
+        self.reload_configs();
+        match (on, self.project_trusted) {
+            (true, _) => tr!("已信任此專案，專案設定會完整套用 (新建立的 session 起生效)"),
+            (false, false) => tr!("已取消信任，專案設定只能收緊權限 (新建立的 session 起生效)"),
+            // A parent directory is trusted.
+            (false, true) => tr!("上層目錄仍在「信任的專案」清單，請從清單刪除"),
+        }
+    }
+
+    /// Why the project scope may not set `item` to `value`: it would be ignored, as the project is
+    /// not trusted.
+    fn trust_refusal(&self, item: Item, value: &str) -> Option<String> {
+        use ertangle_daemon::config::TomlValue;
+
+        if self.scope == Scope::Global || value.is_empty() {
+            return None;
+        }
+        let (table, key) = item.table_and_key_in(self)?;
+        let table: Vec<&str> = table.iter().map(String::as_str).collect();
+        let toml_value = match item {
+            Item::List(ListKey::AgentEnv) => {
+                let (name, value) = parse_env_entry(value)?;
+                let entry = (name.to_string(), TomlValue::String(value.to_string()));
+                TomlValue::Table([entry].into_iter().collect())
+            }
+            Item::List(_) => TomlValue::Array(vec![TomlValue::String(value.to_string())]),
+            _ if item.is_toggle() => TomlValue::Boolean(value == "on"),
+            Item::LimitWarnPercent => TomlValue::Float(value.parse().ok()?),
+            Item::LimitMaxChildren => TomlValue::Integer(value.parse().ok()?),
+            _ => TomlValue::String(value.to_string()),
+        };
+        let global = Config::load_file(&self.global_path);
+        Config::is_refused_in_project(&global, &self.project_root, &table, key, toml_value)
+            .then(|| untrusted_message(&format!("{}.{key}", table.join("."))))
     }
 
     pub(crate) fn reload_configs(&mut self) {
         self.local_cfg = Config::load_file(&project_config_path(&self.project_root));
+        self.reload_trust();
         self.cfg = match &self.scope {
             Scope::Global => Config::load_file(&self.global_path),
-            Scope::Project(_) => {
-                Config::layered(Config::load_file(&self.global_path), self.local_cfg.clone())
-            }
+            Scope::Project(_) => self.project_cfg(),
         };
         self.fetch_role_models();
     }
@@ -3965,6 +4112,8 @@ mod tests {
             agent: "claude".into(),
             scope: Scope::Global,
             project_root: std::path::PathBuf::from("/tmp"),
+            applied_local_cfg: Config::default(),
+            project_trusted: false,
             local_cfg: Config::default(),
             cfg,
             saved_theme: crate::theme::Theme::default(),
@@ -4159,8 +4308,11 @@ mod tests {
             assert!(!item.is_project_overridden(&s));
         }
         s.local_cfg = Config::parse(toml).unwrap_or_default();
+        s.reload_trust();
         assert!(Item::ReviewMaxRounds.is_project_overridden(&s));
         assert!(Item::ReviewMode.is_project_overridden(&s));
+        // An untrusted project cannot lift the approval, so the global value applies.
+        assert!(!Item::ReviewGateMerge.is_project_overridden(&s));
     }
 
     #[test]
@@ -4178,6 +4330,7 @@ mod tests {
 
         assert!(!Item::WorkerOrder1.is_project_overridden(&s));
         s.local_cfg = Config::parse("[defaults]\nworker_order = [\"codex\"]\n").unwrap_or_default();
+        s.reload_trust();
         assert!(Item::WorkerOrder1.is_project_overridden(&s));
     }
 
@@ -4259,6 +4412,7 @@ mod tests {
         assert!(claude_choices.iter().any(|(v, _)| v == "sonnet"));
 
         s.local_cfg = Config::parse(toml).unwrap_or_default();
+        s.reload_trust();
         assert!(Item::Role(RoleSlot::Reviewer, RoleField::Agent).is_project_overridden(&s));
         assert!(Item::Role(RoleSlot::Reviewer, RoleField::Model).is_project_overridden(&s));
     }
@@ -4822,6 +4976,13 @@ mod tests {
         assert!(unknown.is_empty(), "rows write unknown keys {unknown:?}");
     }
 
+    /// Trusts the project of `app_with_settings`, so that its config applies in full.
+    pub(super) fn trust_repo(app: &mut App, dir: &std::path::Path) {
+        std::fs::create_dir_all(dir.join("repo")).unwrap();
+        let status = app.settings.as_mut().unwrap().set_project_trust(true);
+        assert!(app.settings.as_ref().unwrap().project_trusted, "{status}");
+    }
+
     pub(super) fn app_with_settings(
         dir: &std::path::Path,
         item: Item,
@@ -5261,11 +5422,12 @@ mod tests {
             assert!(!item.is_project_overridable(), "{item:?}");
         }
         let (mut app, path) = app_with_settings(&dir, Item::GitAutoMergeQueue);
+        trust_repo(&mut app, &dir);
         press(&mut app, KeyCode::Char('s'));
         press(&mut app, KeyCode::Enter);
         let local = Config::load_file(&project_config_path(&dir.join("repo")));
         assert_eq!(local.git.auto_merge_queue, Some(true));
-        assert!(!path.exists());
+        assert_eq!(Config::load_file(&path).git.auto_merge_queue, None);
     }
 
     #[test]
@@ -5381,6 +5543,7 @@ mod tests {
     fn overridable_rows_write_the_project_file() {
         let dir = ertangle_test_support::temp_dir("settings-b2-project");
         let (mut app, path) = app_with_settings(&dir, Item::HandoffAuto);
+        trust_repo(&mut app, &dir);
         press(&mut app, KeyCode::Char('s'));
         press(&mut app, KeyCode::Enter);
         for (item, typed) in [
@@ -5401,7 +5564,108 @@ mod tests {
             Some(100_000)
         );
         assert_eq!(local.auto_compact.idle_min_tokens, Some(50_000));
+        assert_eq!(Config::load_file(&path).handoff, Default::default());
+    }
+
+    #[test]
+    fn an_untrusted_project_can_tighten_but_not_relax() {
+        let dir = ertangle_test_support::temp_dir("settings-untrusted");
+        std::fs::create_dir_all(dir.join("repo")).unwrap();
+        let (mut app, path) = app_with_settings(&dir, Item::HandoffAuto);
+        app.settings.as_mut().unwrap().agent = "claude".into();
+        press(&mut app, KeyCode::Char('s'));
+        let local_path = project_config_path(&dir.join("repo"));
+        for (item, value) in [
+            (Item::HandoffAuto, "on"),
+            (Item::GitAutoMergeQueue, "on"),
+            (Item::ReviewGateMerge, "off"),
+            (Item::DefaultRole, "worker"),
+            (Item::DefaultPermission, "bypass"),
+            (
+                Item::Role(RoleSlot::Worker, RoleField::Permission),
+                "bypass",
+            ),
+            (Item::AgentBin, "/x"),
+            (Item::AgentSandbox, "danger-full-access"),
+            (Item::List(ListKey::AgentArgs), "--x"),
+            (Item::List(ListKey::AgentEnv), "A=1"),
+            (Item::List(ListKey::AgentAllowedTools), "Bash"),
+            (Item::List(ListKey::HandoffFallback), "codex"),
+        ] {
+            select(&mut app, item);
+            app.status.clear();
+            apply_value(&mut app, None, value.into());
+            assert!(
+                app.status.contains("信任此專案"),
+                "{item:?}: {}",
+                app.status
+            );
+            assert!(!local_path.exists(), "{item:?}");
+        }
+        select(&mut app, Item::DefaultPermission);
+        apply_value(&mut app, None, "ask".into());
+        select(&mut app, Item::List(ListKey::AgentDisallowedTools));
+        apply_value(&mut app, None, "Bash".into());
+        let local = Config::load_file(&local_path);
+        assert_eq!(local.defaults.permission.as_deref(), Some("ask"));
+        assert_eq!(local.agents["claude"].disallowed_tools, ["Bash"]);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn an_untrusted_project_adds_disallowed_tools_to_the_global_ones() {
+        let dir = ertangle_test_support::temp_dir("settings-untrusted-tools");
+        std::fs::create_dir_all(dir.join("repo")).unwrap();
+        let (mut app, path) = app_with_settings(&dir, Item::HandoffAuto);
+        std::fs::write(&path, "[agents.claude]\ndisallowed_tools = [\"A\"]\n").unwrap();
+        let s = app.settings.as_mut().unwrap();
+        s.agent = "claude".into();
+        s.toggle_scope();
+        s.reload_configs();
+        let list = ListKey::AgentDisallowedTools;
+        let own = |s: &Settings| s.local_cfg.agents["claude"].disallowed_tools.clone();
+        edit_config_list(s, list, ListEdit::Add("A"));
+        assert!(s.local_cfg.agents.is_empty());
+        edit_config_list(s, list, ListEdit::Add("B"));
+        assert_eq!(own(s), ["B"]);
+        assert_eq!(s.cfg.agents["claude"].disallowed_tools, ["A", "B"]);
+        let status = edit_config_list(s, list, ListEdit::Remove("A"));
+        assert!(status.contains("全域設定的項目"), "{status}");
+        assert_eq!(own(s), ["B"]);
+        edit_config_list(s, list, ListEdit::Remove("B"));
+        assert_eq!(s.cfg.agents["claude"].disallowed_tools, ["A"]);
+    }
+
+    #[test]
+    fn the_trust_switch_edits_the_global_list_in_either_scope() {
+        let dir = ertangle_test_support::temp_dir("settings-trust");
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let (mut app, path) = app_with_settings(&dir, Item::TrustProject);
+        let trusted = || Config::load_file(&path).defaults.trusted_projects;
+        let shown = |app: &App| Item::TrustProject.current(app.settings.as_ref().unwrap());
+        assert_eq!(shown(&app), "off");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(trusted(), [repo.to_str().unwrap()]);
+        assert_eq!(shown(&app), "on");
+        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Enter);
+        assert!(trusted().is_empty());
+        assert_eq!(shown(&app), "off");
+        assert!(!project_config_path(&repo).exists());
+
+        // A trusted parent directory keeps the project trusted, and the status says so.
+        let s = app.settings.as_mut().unwrap();
+        s.scope = Scope::Global;
+        edit_config_list(
+            s,
+            ListKey::TrustedProjects,
+            ListEdit::Add(dir.to_str().unwrap()),
+        );
+        assert_eq!(shown(&app), "on");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(shown(&app), "on");
+        assert!(app.status.contains("上層目錄"), "{}", app.status);
     }
 
     #[test]
@@ -5440,6 +5704,7 @@ mod tests {
         )
         .unwrap();
         let (mut app, path) = app_with_settings(&dir, item);
+        trust_repo(&mut app, &dir);
         press(&mut app, KeyCode::Char('s'));
         apply_value(&mut app, None, "claude:sonnet".into());
         let local = project_config_path(&dir.join("repo"));
@@ -5570,6 +5835,7 @@ mod tests {
         .unwrap();
         let (mut app, path) = app_with_settings(&dir, Item::List(ListKey::SandboxExtraRwPaths));
         app.settings.as_mut().unwrap().agent = "claude".into();
+        trust_repo(&mut app, &dir);
         press(&mut app, KeyCode::Char('s'));
 
         // `sandbox.extra_rw_paths` is global-only.

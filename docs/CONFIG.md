@@ -69,6 +69,9 @@ warn_percent = 80                 # Warning threshold percentage
 max_children = 5                  # Max concurrent child sessions per parent
 max_depth = 3                     # Max sub-agent spawn hierarchy depth
 
+[defaults]
+# trusted_projects = ["/home/me/my-repo"]  # Global only: projects whose own config applies in full (see "Trusted projects")
+
 [handoff]
 warn_percent = 90                 # Warn with :handoff suggestion at 90% quota
 auto = false                      # Automatically hand off on quota exhaustion (default false)
@@ -155,7 +158,28 @@ auto_resolve_conflicts = true     # MCP/CLI merges: auto-resolve trivial conflic
 >
 > **When a limit is reached**: at `warn_percent` a running worker is told to commit its work first. At the limit ertangle stops the turn, shows the session as `⊘`, marks its tasks `blocked`, and tells the coordinator that created them the usage and the number of uncommitted files. Press `Enter` on the session in the TUI, or run `ertangle budget`, to raise the limit; the interrupted turn then resumes. The limits can also be changed in the TUI under `Space ,` → tab 6 → **Usage limits**.
 >
-> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]` (including `auto_compact_max_tokens`), `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`, `auto_resolve_conflicts`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `roles.<role>.allowed_models`, `roles.<role>.blocked_models`, `confirm`, `agent_spawn.auto_resume`, `agent_spawn.resume_after_quota`, `notify_command`, `pre_merge_command`, `[tui].theme`, `[tui].theme_colors`, `[tui].hidden_projects`, `[web]`, `[listen]`, `[power]`, `[update]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
+> **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]` (including `auto_compact_max_tokens`), `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`, `auto_resolve_conflicts`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Keys that guard permissions, or choose what is executed, apply in full only in [trusted projects](#trusted-projects-defaults-trusted_projects-global-only). Security/host settings (`defaults.trusted_projects`, `agent_spawn.worktree`, `max_effort`, `allowed_models`, `roles.<role>.allowed_models`, `roles.<role>.blocked_models`, `confirm`, `agent_spawn.auto_resume`, `agent_spawn.resume_after_quota`, `notify_command`, `pre_merge_command`, `[tui].theme`, `[tui].theme_colors`, `[tui].hidden_projects`, `[web]`, `[listen]`, `[power]`, `[update]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
+
+### Trusted projects (`[defaults] trusted_projects`, global only)
+
+A project's `.ertangle/config.toml` comes with the repo, so it applies in full only to projects you trust. To trust the project you have open, turn on **Trust this project** in `:settings`, tab 8. **Trusted projects** below it lists every trusted path. A path also covers everything below it, including worktrees. Trust only your own repos: a trusted project can choose which program is started as the agent.
+
+In a project that is not trusted, these keys can only tighten the global value:
+
+| Key | What the project may still do |
+| --- | --- |
+| `defaults.permission`, `roles.<role>.permission` | Set a stricter mode than the global one |
+| `defaults.max_agent_permission` | Lower the cap |
+| `roles.<role>.read_only` | Turn it on |
+| `agents.<kind>.disallowed_tools` | Add tools to the global list |
+| `agents.<kind>.sandbox` | Set a stricter mode. Without a global value, only `read-only` |
+| `handoff.auto`, `git.auto_merge_queue`, `git.auto_resolve_conflicts` | Turn it off |
+| `review.gate_merge` | Turn it on |
+| `review.mode` | Turn reviews on or set `on_task_done`. It cannot turn them off or replace `on_task_done` |
+| `limits.max_children`, `limits.warn_percent` | Lower it. Without a global value, the limit is `agent_spawn.max_live_children` and 80% |
+| `defaults.role`, `agents.<kind>.bin`, `args`, `env`, `allowed_tools`, `handoff.fallback` | Nothing, the global value applies |
+
+Values that would relax the global ones are ignored, and a new session you start shows a note that names them. `:settings` refuses to write them in project scope.
 
 ### Resuming interrupted sessions (`[agent_spawn] auto_resume`, global only)
 
@@ -270,7 +294,7 @@ Disabled by default, so no extra tokens are spent unless you opt in.
 
 Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and the merge gate), `request_changes` sends it back to the worker until `max_rounds` is exceeded (then the task becomes `blocked` and is escalated), and `comment` is advisory only. `[roles.reviewer]` `agent` and `model` configure the preferred Reviewer agent and model; when unset, or when the configured agent is unavailable (not installed, unschedulable auth, or at or above the quota warning threshold), Reviewer selection falls back to the worker configuration (`[defaults].worker_order` and that agent's `[agents.<name>].model`). With `prefer_different_agent = true` (default), auto-review prioritizes selecting or reusing a Reviewer with a different `AgentKind` than the diff author, falling back to the author's agent only when no other healthy agent is available in the configured pool. Auto-spawned Reviewers also follow the usual `[limits]` and quota checks; if blocked, `REVIEW_SKIPPED` is reported.
 
-**Layering**: `<repo>/.ertangle/config.toml` can override every `[review]` key, except that `read_only_sandbox` can only be tightened (a project cannot set a global `true` back to `false`). `mode`, `spawn_if_missing`, `gate_merge`, `max_rounds`, `prefer_different_agent`, `suggest.min_lines`, `suggest.paths`, and `[roles.reviewer]` `agent` / `model` / `effort` / `permission` / `read_only` are also editable in TUI `:settings` (and project-overridable).
+**Layering**: `<repo>/.ertangle/config.toml` can override every `[review]` key, except that `read_only_sandbox` can only be tightened (a project cannot set a global `true` back to `false`), and only a project you trust can turn `gate_merge` off or relax `mode`, see [Trusted projects](#trusted-projects-defaults-trusted_projects-global-only). `mode`, `spawn_if_missing`, `gate_merge`, `max_rounds`, `prefer_different_agent`, `suggest.min_lines`, `suggest.paths`, and `[roles.reviewer]` `agent` / `model` / `effort` / `permission` / `read_only` are also editable in TUI `:settings` (and project-overridable).
 
 **Advisory review suggestions (`[review.suggest]`)**: Independent of `[review].mode`. When added + removed lines reach `min_lines` (when `> 0`, excluding generated/lock files) or any changed file matches a `paths` glob (OR semantics), reports sent through `ertangle_task_update` with `status = "done"` (unless already approved) append a `REVIEW_SUGGESTED` hint so the coordinator asks the user before merging. Setting `min_lines = 0` or `paths = []` in project config disables the corresponding global value. Note: if `[git] auto_merge_queue = true` is enabled, the branch may merge automatically before the user answers.
 

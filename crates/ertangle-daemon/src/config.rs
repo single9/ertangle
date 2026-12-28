@@ -11,6 +11,10 @@ use std::path::{Path, PathBuf};
 pub use toml::Value as TomlValue;
 use tr::tr;
 
+mod trust;
+#[cfg(test)]
+pub(crate) use trust::test_trust;
+
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Defaults {
@@ -21,6 +25,9 @@ pub struct Defaults {
     pub max_agent_permission: Option<String>,
     /// When a worker (agent-spawned child session) has no explicit agent, picks the first installed one in order (e.g. `["codex", "claude"]`).
     pub worker_order: Vec<String>,
+    /// Absolute paths of projects whose own config applies in full, with everything below them.
+    /// Global config only.
+    pub trusted_projects: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -1307,6 +1314,17 @@ fn min_opt<T: PartialOrd + Copy>(global: Option<T>, local: Option<T>) -> Option<
     }
 }
 
+/// Lowers a USD limit when layering repo config. A value that is not above `0` means no limit, so a
+/// repo cannot use one to lift a limit, but may set a limit where there is none.
+fn lower_usd(global: Option<f64>, local: Option<f64>) -> Option<f64> {
+    let limits = |usd: &f64| *usd > 0.0;
+    match (global.filter(limits), local.filter(limits)) {
+        (Some(g), Some(l)) => Some(g.min(l)),
+        (None, Some(l)) => Some(l),
+        (_, None) => global,
+    }
+}
+
 /// Lowers a token limit when layering repo config; `0` (disabled) counts as unlimited, so a repo
 /// cannot use `0` to lift a limit, but may set any positive value under an unlimited one.
 fn lower_tokens(global: Option<u64>, local: Option<u64>) -> Option<u64> {
@@ -1384,8 +1402,9 @@ impl Config {
         }
     }
 
-    /// Global config overridden field-by-field by repo config.
-    pub fn layered(global: Config, local: Config) -> Config {
+    /// Global config overridden field-by-field by the config of a trusted project. Use
+    /// [`Config::layered_for`], which also handles projects that are not trusted.
+    pub(crate) fn layered(global: Config, local: Config) -> Config {
         let mut out = global;
         if local.defaults.agent.is_some() {
             out.defaults.agent = local.defaults.agent;
@@ -1433,10 +1452,10 @@ impl Config {
         let global_session_usd = out.limits.session_usd;
         let role_session_tokens =
             layered_session_tokens(&out, &local.roles, local.limits.session_tokens);
-        out.limits.session_usd = min_opt(out.limits.session_usd, local.limits.session_usd);
+        out.limits.session_usd = lower_usd(out.limits.session_usd, local.limits.session_usd);
         out.limits.session_tokens =
             lower_tokens(out.limits.session_tokens, local.limits.session_tokens);
-        out.limits.tree_usd = min_opt(out.limits.tree_usd, local.limits.tree_usd);
+        out.limits.tree_usd = lower_usd(out.limits.tree_usd, local.limits.tree_usd);
         out.limits.max_children = min_opt(out.limits.max_children, local.limits.max_children);
         out.limits.max_depth = min_opt(out.limits.max_depth, local.limits.max_depth);
         out.limits.warn_percent = min_opt(out.limits.warn_percent, local.limits.warn_percent);
@@ -1471,7 +1490,7 @@ impl Config {
             }
             if v.session_usd.is_some() {
                 let cap = e.session_usd.or(global_session_usd);
-                e.session_usd = min_opt(cap, v.session_usd);
+                e.session_usd = lower_usd(cap, v.session_usd);
             }
             if v.auto_compact_max_tokens.is_some() {
                 e.auto_compact_max_tokens = v.auto_compact_max_tokens;
@@ -1482,7 +1501,7 @@ impl Config {
         if local.limits.session_usd.is_some() {
             for r in out.roles.values_mut() {
                 if r.session_usd.is_some() {
-                    r.session_usd = min_opt(r.session_usd, local.limits.session_usd);
+                    r.session_usd = lower_usd(r.session_usd, local.limits.session_usd);
                 }
             }
         }
@@ -1574,6 +1593,7 @@ impl Config {
         for (name, pb) in local.playbooks {
             out.playbooks.entry(name).or_default().apply(&pb);
         }
+        // `defaults.trusted_projects` is global-only: a repo must not trust itself.
         // `update` is global-only: a repo must not turn the user's update check on or off.
         // `power` is global-only: a cloned repo must not keep the user's machine awake all night.
         // `sandbox` is global-only: repo config is untrusted and must not weaken or override OS sandboxing.
@@ -2172,9 +2192,10 @@ impl Config {
 
     /// Loads global (`config_dir`) and repo (`<cwd>/.ertangle/config.toml`) config.
     pub fn load(global_dir: &Path, cwd: &Path) -> Config {
-        Config::layered(
+        Config::layered_for(
             Config::load_file(&global_dir.join("config.toml")),
             Config::load_file(&repo_config_path(cwd)),
+            cwd,
         )
     }
 
@@ -2949,7 +2970,14 @@ pub fn config_keys() -> Vec<String> {
         out,
         Defaults,
         "defaults",
-        [agent, role, permission, max_agent_permission, worker_order]
+        [
+            agent,
+            role,
+            permission,
+            max_agent_permission,
+            worker_order,
+            trusted_projects
+        ]
     );
     keys!(
         out,

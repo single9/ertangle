@@ -2477,6 +2477,10 @@ msgid "啟動 agent 失敗：{e}"
 msgstr ""
 
 #: crates/ertangle-daemon/src/handlers/session.rs
+msgid "未信任此專案，已忽略專案設定 {keys}。要套用請在 :settings 開啟「信任此專案」"
+msgstr ""
+
+#: crates/ertangle-daemon/src/handlers/session.rs
 msgid "{label} 正在交接，不能接續"
 msgstr ""
 
@@ -3633,7 +3637,7 @@ msgstr ""
 msgid "寫入 token 檔失敗：{e}"
 msgstr ""
 
-#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings/picker.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/settings/picker.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
 msgid "寫入設定失敗：{e}"
 msgstr ""
 
@@ -7926,6 +7930,14 @@ msgid "隱藏的專案"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "信任此專案"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "信任的專案"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "接受長期遠端 token"
 msgstr ""
 
@@ -8115,6 +8127,14 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "tui.hidden_projects：不顯示在專案選擇器的專案路徑。按 Enter 開啟清單，輸入絕對路徑可新增，按 Del 刪除即可重新顯示。僅限全域。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "目前專案的 .ertangle/config.toml 是否完整套用。未信任時，專案設定只能收緊權限，不能放寬，也不能指定要執行的程式、參數或環境變數。只信任你自己的 repo。寫入全域的 defaults.trusted_projects。"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "defaults.trusted_projects：完整套用專案設定的專案路徑，包含底下的所有目錄。按 Enter 開啟清單，輸入絕對路徑可新增，按 Del 刪除。僅限全域。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -8558,6 +8578,10 @@ msgid "已刪除規則：{rule}"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "未信任此專案，專案設定不能放寬 {key}。請先在分頁 8 開啟「信任此專案」"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "這是全域設定的項目，請按 s 切換到全域再刪除"
 msgstr ""
 
@@ -8695,6 +8719,23 @@ msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "載入翻譯失敗：{e}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "找不到專案目錄：{path}"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已信任此專案，專案設定會完整套用 (新建立的 session 起生效)"
+msgstr ""
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已取消信任，專案設定只能收緊權限 (新建立的 session 起生效)"
+msgstr ""
+
+#. A parent directory is trusted.
+#: crates/ertangle-tui/src/settings.rs
+msgid "上層目錄仍在「信任的專案」清單，請從清單刪除"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs

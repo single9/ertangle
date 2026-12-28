@@ -681,11 +681,13 @@ impl App {
         else {
             return;
         };
-        let tokens = ertangle_daemon::config::Config::layered(
+        let project = std::path::Path::new(&root);
+        let tokens = ertangle_daemon::config::Config::layered_for(
             ertangle_daemon::config::Config::load_file(&self.global_config_path),
             ertangle_daemon::config::Config::load_file(&crate::settings::project_config_path(
-                std::path::Path::new(&root),
+                project,
             )),
+            project,
         )
         .auto_compact
         .cold_hint_min_tokens();

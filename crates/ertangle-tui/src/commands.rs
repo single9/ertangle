@@ -1804,6 +1804,14 @@ fn session_config_command(
     Ok(())
 }
 
+/// Whether `[defaults] key = value` would be ignored in the config of the project at `cwd`.
+fn project_refuses_default(cwd: &std::path::Path, key: &str, value: &str) -> bool {
+    use ertangle_daemon::config::Config;
+
+    let global = Config::load_file(&crate::paths::config_dir().join("config.toml"));
+    Config::is_refused_in_project(&global, cwd, &["defaults"], key, value.into())
+}
+
 /// `:set [--repo] <key> <value>`: write defaults into config.toml. Affects only newly spawned sessions,
 /// not running ones; use `:model` / `:effort` to change a running session.
 fn set_default_command(app: &mut App, rest: &str) {
@@ -1848,6 +1856,10 @@ fn set_default_command(app: &mut App, rest: &str) {
                 && !["ask", "auto", "bypass"].contains(&value.as_str())
             {
                 app.status = tr!("permission 只能是 ask、auto、bypass");
+                return;
+            }
+            if repo && !value.is_empty() && project_refuses_default(&cwd, key, &value) {
+                app.status = crate::settings::untrusted_message(&format!("defaults.{key}"));
                 return;
             }
             ertangle_daemon::config::Config::set_value(&path, &["defaults"], key, &value)

@@ -4458,6 +4458,34 @@ done
     )
     .unwrap();
 
+    // Without trust the project's program is not used, and the user is told so.
+    let resolved = crate::config::Config::load(&config_dir(), &dir).resolve(
+        &AgentKind::Antigravity,
+        &Role::Worker,
+        None,
+        None,
+        &[],
+        None,
+    );
+    assert_eq!(resolved.bin, None);
+    add_session(
+        &shared,
+        "ses_note",
+        "note",
+        SessionStatus::Idle,
+        MockCtl::default().as_ctl(),
+        &dir,
+    );
+    let note = || {
+        handlers::session::note_ignored_project_keys(&shared, "ses_note", &config_dir(), &dir);
+        let mut inner = lock(&shared.inner);
+        let session = inner.state.sessions.get_mut("ses_note").unwrap();
+        session.status_note.take()
+    };
+    assert!(note().unwrap().contains("agents.antigravity.bin"));
+    crate::config::test_trust::add(&dir);
+    assert_eq!(note(), None);
+
     let (tx, rx) = client_channel(None);
     shared.handle(
         &tx,
@@ -9070,6 +9098,7 @@ fn t117_clear_session_launch_failure_blocks_doing_tasks() {
         &cwd,
     );
     fs::create_dir_all(cwd.join(".ertangle")).expect("create .ertangle dir");
+    crate::config::test_trust::add(&cwd);
     fs::write(
         cwd.join(".ertangle/config.toml"),
         "[agents.claude]\nbin = \"/nonexistent/ertangle-t117-clear-bin\"\n",
@@ -9483,6 +9512,7 @@ mod auto_review {
             format!("[review]\n{review_toml}\n"),
         )
         .unwrap();
+        crate::config::test_trust::add(&repo);
         let (worker, coord) = (MockCtl::default(), MockCtl::default());
         add_session(
             &shared,
@@ -9952,7 +9982,7 @@ mod auto_review {
                 "max_children",
             ),
             (
-                "mode = \"on_review\"\n[roles.reviewer]\nagent = \"opencode\"\n[limits]\ntree_usd = 0.0",
+                "mode = \"on_review\"\n[roles.reviewer]\nagent = \"opencode\"\n[limits]\ntree_usd = 0.5",
                 "tree_usd",
             ),
             (
@@ -9963,6 +9993,10 @@ mod auto_review {
             let f = fixture(toml);
             if expect == "quota" {
                 exhaust_session_quota(&f.shared, "opencode");
+            }
+            if expect == "tree_usd" {
+                let mut inner = lock(&f.shared.inner);
+                inner.state.sessions.get_mut("ses_c").unwrap().cost.usd = 1.0;
             }
             let id = new_task(&f.shared);
             set_task_status(&f.shared, &id, TaskStatus::Review);

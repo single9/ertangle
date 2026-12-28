@@ -69,6 +69,9 @@ warn_percent = 80                 # 警告門檻百分比
 max_children = 5                  # 每個父 Session 的最大並行子 Session 數量
 max_depth = 3                     # 子 Agent 衍生的最大階層深度
 
+[defaults]
+# trusted_projects = ["/home/me/my-repo"]  # 僅限全域：完整套用專案設定的專案 (見「信任的專案」)
+
 [handoff]
 warn_percent = 90                 # 額度達 90% 時提示 :handoff 建議
 auto = false                      # 額度耗盡時是否自動交接 (預設 false)
@@ -155,7 +158,28 @@ auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，
 >
 > **達到上限時**：用量達 `warn_percent` 時，會先請執行中的 Worker commit 目前的工作。達到上限後 ertangle 會停止該回合，Session 以 `⊘` 顯示，其任務轉為 `blocked`，並把用量與未提交的檔案數通知建立任務的 Coordinator。在 TUI 選取該 Session 按 `Enter`，或執行 `ertangle budget` 調高上限後，被中斷的回合會自動接續。這些上限也可以在 TUI 的 `Space ,` → 第 6 分頁 →「用量上限」調整。
 >
-> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]` (含 `auto_compact_max_tokens`)、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`、`auto_resolve_conflicts`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`roles.<role>.allowed_models`、`roles.<role>.blocked_models`、`confirm`、`agent_spawn.auto_resume`、`agent_spawn.resume_after_quota`、`notify_command`、`pre_merge_command`、`[tui].theme`、`[tui].theme_colors`、`[tui].hidden_projects`、`[web]`、`[listen]`、`[power]`、`[update]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
+> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]` (含 `auto_compact_max_tokens`)、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`、`auto_resolve_conflicts`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。與權限有關或會決定執行什麼程式的項目，只有[信任的專案](#信任的專案-defaults-trusted_projects僅限全域)才完整套用。安全與本機設定 (`defaults.trusted_projects`、`agent_spawn.worktree`、`max_effort`、`allowed_models`、`roles.<role>.allowed_models`、`roles.<role>.blocked_models`、`confirm`、`agent_spawn.auto_resume`、`agent_spawn.resume_after_quota`、`notify_command`、`pre_merge_command`、`[tui].theme`、`[tui].theme_colors`、`[tui].hidden_projects`、`[web]`、`[listen]`、`[power]`、`[update]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
+
+### 信任的專案 (`[defaults] trusted_projects`，僅限全域)
+
+專案的 `.ertangle/config.toml` 是跟著 repo 來的，所以只有你信任的專案才會完整套用。要信任目前開啟的專案，請在 `:settings` 分頁 8 開啟**信任此專案**。下方的**信任的專案**列出所有信任的路徑，每個路徑都包含底下的所有目錄與 worktree。請只信任自己的 repo，因為受信任的專案可以指定要啟動哪個程式當作 agent。
+
+在未信任的專案中，下列項目只能比全域設定更嚴格：
+
+| 設定鍵 | 專案仍可做的事 |
+| --- | --- |
+| `defaults.permission`、`roles.<role>.permission` | 設為比全域更嚴格的模式 |
+| `defaults.max_agent_permission` | 調低上限 |
+| `roles.<role>.read_only` | 開啟 |
+| `agents.<kind>.disallowed_tools` | 在全域清單之外再新增工具 |
+| `agents.<kind>.sandbox` | 設為更嚴格的模式，全域未設定時只能設為 `read-only` |
+| `handoff.auto`、`git.auto_merge_queue`、`git.auto_resolve_conflicts` | 關閉 |
+| `review.gate_merge` | 開啟 |
+| `review.mode` | 啟用審查或設為 `on_task_done`，不能關閉審查，也不能取代 `on_task_done` |
+| `limits.max_children`、`limits.warn_percent` | 調低。全域未設定時，分別以 `agent_spawn.max_live_children` 與 80% 為上限 |
+| `defaults.role`、`agents.<kind>.bin`、`args`、`env`、`allowed_tools`、`handoff.fallback` | 無，一律採用全域設定 |
+
+會放寬全域設定的值會被忽略，你啟動新 session 時會顯示被忽略的項目。在 `:settings` 的專案範圍也無法寫入這些值。
 
 ### 接續中斷的 session (`[agent_spawn] auto_resume`，僅限全域設定)
 
@@ -270,7 +294,7 @@ check = false                      # 預設 true，專案層級設定無法變�
 
 Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合併關卡)。`request_changes` 將任務退回給 worker，超過 `max_rounds` 後任務標為 `blocked` 並往上回報。`comment` 僅供參考。`[roles.reviewer]` 的 `agent` 與 `model` 用來指定偏好的 Reviewer Agent 與模型。若未設定，或指定的 Agent 無法使用 (未安裝、驗證狀態無法排程，或額度已達或超過警告門檻)，會自動回退至 worker 設定 (`[defaults].worker_order` 與該 Agent 的 `[agents.<name>].model`)。啟用 `prefer_different_agent = true` (預設值) 時，自動審查會優先挑選或沿用與產出 diff 的 worker 不同的 Agent 進行異質審查，僅在已設定的候選池中沒有其他可用 Agent 時才退回同家 Agent。自動建立的 Reviewer 亦受一般的 `[limits]` 與額度檢查限制，若受阻會回報 `REVIEW_SKIPPED`。
 
-**設定分層**：`<repo>/.ertangle/config.toml` 可覆寫所有 `[review]` 項目，但 `read_only_sandbox` 只能收緊 (專案設定無法將全域的 `true` 改回 `false`)。`mode`、`spawn_if_missing`、`gate_merge`、`max_rounds`、`prefer_different_agent`、`suggest.min_lines`、`suggest.paths` 與 `[roles.reviewer]` 的 `agent` / `model` / `effort` / `permission` / `read_only` 也可在 TUI 的 `:settings` 中修改 (並支援專案層級覆寫)。
+**設定分層**：`<repo>/.ertangle/config.toml` 可覆寫所有 `[review]` 項目，但 `read_only_sandbox` 只能收緊 (專案設定無法將全域的 `true` 改回 `false`)，關閉 `gate_merge` 或放寬 `mode` 則只有[信任的專案](#信任的專案-defaults-trusted_projects僅限全域)可以。`mode`、`spawn_if_missing`、`gate_merge`、`max_rounds`、`prefer_different_agent`、`suggest.min_lines`、`suggest.paths` 與 `[roles.reviewer]` 的 `agent` / `model` / `effort` / `permission` / `read_only` 也可在 TUI 的 `:settings` 中修改 (並支援專案層級覆寫)。
 
 **建議審查提示 (`[review.suggest]`)**：獨立於 `[review].mode` 運作。當變更行數達 `min_lines` (排除鎖定檔與自動產生檔) 或任一變更檔案符合 `paths` glob (滿足任一條件即可) 時，透過 `ertangle_task_update` 送出 `status = "done"` 回報時 (除非該任務已取得核准) 會附帶 `REVIEW_SUGGESTED` 提示，提醒 coordinator 在合併前先詢問使用者。專案設定可將 `min_lines` 設為 `0` 或 `paths` 設為 `[]` 來停用全域值。注意：若啟用 `[git] auto_merge_queue = true`，分支可能會在使用者回覆前就自動合併。
 

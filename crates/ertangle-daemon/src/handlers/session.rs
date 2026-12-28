@@ -669,6 +669,10 @@ pub(crate) fn handle_spawn_with(
                 // Unread messages from the old session are already included in the handoff briefing; do not nudge the successor again (T25).
                 lock(&shared.inner).pending_nudge.remove(&from);
             }
+            // Child sessions run in the same project, so only the first one says it.
+            if parent.is_none() {
+                note_ignored_project_keys(shared, &id, &global_dir, &cfg_dir);
+            }
             let mut note = tr!("已建立 session {id}", id = id);
             if let Some((from, to)) = downgraded {
                 note.push_str(&tr!(
@@ -718,6 +722,26 @@ pub(crate) fn handle_spawn_with(
             let _ = reply.send(Frame::error(tr!("啟動 agent 失敗：{e}", e = e)));
         }
     }
+}
+
+/// Tells the user which keys of the project's config are ignored, as the project is not trusted.
+pub(crate) fn note_ignored_project_keys(
+    shared: &Shared,
+    session: &str,
+    global_dir: &Path,
+    project: &Path,
+) {
+    let keys = config::Config::ignored_project_keys(global_dir, project);
+    if keys.is_empty() {
+        return;
+    }
+    shared.emit(Event::SessionNote {
+        session: session.to_string(),
+        note: tr!(
+            "未信任此專案，已忽略專案設定 {keys}。要套用請在 :settings 開啟「信任此專案」",
+            keys = keys.join(", ")
+        ),
+    });
 }
 
 /// Information needed to launch (or resume) an agent process; `Session` itself must already exist in state.

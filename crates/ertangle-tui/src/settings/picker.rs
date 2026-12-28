@@ -411,6 +411,9 @@ fn save_target(app: &mut App, step: &str, model: &str) {
 
 /// Moves `entry` one place later or earlier; the order is the order they are tried in.
 fn move_target(s: &mut Settings, entry: &str, later: bool) -> String {
+    if let Some(refusal) = s.trust_refusal(Item::List(ListKey::HandoffFallback), entry) {
+        return refusal;
+    }
     s.reload_configs();
     let mut entries = s.cfg.handoff.fallback.clone();
     let Some(from) = entries.iter().position(|e| e == entry) else {
@@ -444,7 +447,7 @@ fn write_targets(s: &mut Settings, entries: Vec<String>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{app_with_settings, press, type_text};
+    use super::super::tests::{app_with_settings, press, trust_repo, type_text};
     use super::*;
 
     fn fallback(path: &std::path::Path) -> Vec<String> {
@@ -512,6 +515,7 @@ mod tests {
         std::fs::write(dir.join("config.toml"), global).unwrap();
         let item = Item::List(ListKey::HandoffFallback);
         let (mut app, path) = app_with_settings(&dir, item);
+        trust_repo(&mut app, &dir);
         press(&mut app, KeyCode::Char('s'));
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Right);

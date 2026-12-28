@@ -2501,6 +2501,10 @@ msgid "啟動 agent 失敗：{e}"
 msgstr "Failed to start agent: {e}"
 
 #: crates/ertangle-daemon/src/handlers/session.rs
+msgid "未信任此專案，已忽略專案設定 {keys}。要套用請在 :settings 開啟「信任此專案」"
+msgstr "This project is not trusted, so its settings {keys} are ignored. To apply them, turn on \"Trust this project\" in :settings"
+
+#: crates/ertangle-daemon/src/handlers/session.rs
 msgid "{label} 正在交接，不能接續"
 msgstr "{label} is being handed off and cannot be resumed"
 
@@ -7983,6 +7987,14 @@ msgid "隱藏的專案"
 msgstr "Hidden projects"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "信任此專案"
+msgstr "Trust this project"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "信任的專案"
+msgstr "Trusted projects"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "接受長期遠端 token"
 msgstr "Accept the remote token"
 
@@ -8173,6 +8185,14 @@ msgstr "tui.notify_min_turn_secs: turns shorter than this many seconds send no d
 #: crates/ertangle-tui/src/settings.rs
 msgid "tui.hidden_projects：不顯示在專案選擇器的專案路徑。按 Enter 開啟清單，輸入絕對路徑可新增，按 Del 刪除即可重新顯示。僅限全域。"
 msgstr "tui.hidden_projects: project paths left out of the project picker. Press Enter to open the list, type an absolute path to add, press Del to remove it and show it again. Global only."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "目前專案的 .ertangle/config.toml 是否完整套用。未信任時，專案設定只能收緊權限，不能放寬，也不能指定要執行的程式、參數或環境變數。只信任你自己的 repo。寫入全域的 defaults.trusted_projects。"
+msgstr "Whether the .ertangle/config.toml of the open project applies in full. Without trust it can tighten permissions but not relax them, and cannot choose the program, arguments or environment to run. Trust only your own repos. Saved in the global defaults.trusted_projects."
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "defaults.trusted_projects：完整套用專案設定的專案路徑，包含底下的所有目錄。按 Enter 開啟清單，輸入絕對路徑可新增，按 Del 刪除。僅限全域。"
+msgstr "defaults.trusted_projects: paths of projects whose own settings apply in full, with everything below them. Press Enter to open the list, type an absolute path to add it, press Del to remove. Global only."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "web.accept_master_token：開啟時，持有長期遠端 token 的人都能完整使用 Web 版，且無法逐台撤銷。關閉後只接受已配對的裝置。僅限全域。"
@@ -8615,6 +8635,10 @@ msgid "已刪除規則：{rule}"
 msgstr "Rule deleted: {rule}"
 
 #: crates/ertangle-tui/src/settings.rs
+msgid "未信任此專案，專案設定不能放寬 {key}。請先在分頁 8 開啟「信任此專案」"
+msgstr "This project is not trusted, so its settings cannot relax {key}. Turn on \"Trust this project\" in tab 8 first"
+
+#: crates/ertangle-tui/src/settings.rs
 msgid "這是全域設定的項目，請按 s 切換到全域再刪除"
 msgstr "This entry is a global setting; press s to switch to Global and remove it there"
 
@@ -8753,6 +8777,23 @@ msgstr "Merge strategy updated and saved to {path}"
 #: crates/ertangle-tui/src/settings.rs
 msgid "載入翻譯失敗：{e}"
 msgstr "Failed to load translation: {e}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "找不到專案目錄：{path}"
+msgstr "Project directory not found: {path}"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已信任此專案，專案設定會完整套用 (新建立的 session 起生效)"
+msgstr "Project trusted, its settings apply in full (from new sessions on)"
+
+#: crates/ertangle-tui/src/settings.rs
+msgid "已取消信任，專案設定只能收緊權限 (新建立的 session 起生效)"
+msgstr "Project no longer trusted, its settings can only tighten permissions (from new sessions on)"
+
+#. A parent directory is trusted.
+#: crates/ertangle-tui/src/settings.rs
+msgid "上層目錄仍在「信任的專案」清單，請從清單刪除"
+msgstr "A parent directory is still in \"Trusted projects\". Remove it from that list"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "新增：{value}"

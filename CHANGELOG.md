@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 ## [1.18.0] - 2026-12-28
 
-Upgrading: the default theme is now `mint`. To keep the old look, choose `amber` in `:settings` or set `theme = "amber"` under `[tui]`. Sessions that run out of quota now resume by themselves after the reset, which uses quota. Turn it off with `[agent_spawn] resume_after_quota = false`. The demo video in the README still shows the old theme.
+Upgrading: the default theme is now `mint`. To keep the old look, choose `amber` in `:settings` or set `theme = "amber"` under `[tui]`. Sessions that run out of quota now resume by themselves after the reset, which uses quota. Turn it off with `[agent_spawn] resume_after_quota = false`. The demo video in the README still shows the old theme. A project's `.ertangle/config.toml` can no longer relax permissions or choose the program, arguments or environment of an agent. If your own repo relies on that, open it and turn on "Trust this project" in `:settings`, tab 8.
 
 ### 🚀 Features
 
@@ -15,6 +15,10 @@ Upgrading: the default theme is now `mint`. To keep the old look, choose `amber`
 - *(tui)* Use the mouse in Settings, and show switches that are on in the accent color
 - *(tui)* Add the `mint` theme with a dark grey background and make it the default
 - *(tui)* Name the setting that caused a spawn confirmation (T232)
+
+### 🔒 Security
+
+- *(config)* Stop the config of a cloned repo from choosing what is run as the agent, raising permissions, turning on automatic handoff, lifting budget limits or skipping the approval before a merge, unless you trust the project (T234)
 
 ### 🐛 Bug Fixes
 
