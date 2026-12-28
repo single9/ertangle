@@ -673,6 +673,8 @@ pub(crate) fn handle_spawn_with(
             if parent.is_none() {
                 note_ignored_project_keys(shared, &id, &global_dir, &cfg_dir);
             }
+            // Messages that arrived while it was starting; not every adapter reports the first `Idle`.
+            shared.nudge_unread_if_idle(&id);
             let mut note = tr!("已建立 session {id}", id = id);
             if let Some((from, to)) = downgraded {
                 note.push_str(&tr!(
@@ -1829,10 +1831,12 @@ pub(crate) fn handle_queue_clear(shared: &Arc<Shared>, reply: &ClientTx, session
     }
     if count > 0 || had_state {
         shared.emit(Event::QueueChanged {
-            session: sid,
+            session: sid.clone(),
             items: Vec::new(),
         });
     }
+    // Messages held back by the queue have nothing left to wait for.
+    shared.nudge_unread_if_idle(&sid);
     let _ = reply.send(Frame::ok_note(tr!(
         "已清空 {count} 則排隊 prompt",
         count = count
@@ -1867,10 +1871,15 @@ pub(crate) fn handle_queue_pop(shared: &Arc<Shared>, reply: &ClientTx, session: 
     }
     match popped {
         Some((raw_text, items)) => {
+            let is_empty = items.is_empty();
             shared.emit(Event::QueueChanged {
-                session: sid,
+                session: sid.clone(),
                 items,
             });
+            // Messages held back by the queue have nothing left to wait for.
+            if is_empty {
+                shared.nudge_unread_if_idle(&sid);
+            }
             let _ = reply.send(Frame::ok_note(raw_text));
         }
         None => {
@@ -2701,7 +2710,9 @@ pub(crate) fn handle_wake(shared: &Arc<Shared>, reply: &ClientTx, session: Strin
                     session: sid.clone(),
                     status: SessionStatus::Idle,
                 });
-                shared.flush_queue_if_idle(&sid);
+                if !shared.flush_queue_if_idle(&sid) {
+                    shared.nudge_unread_if_idle(&sid);
+                }
                 let _ = reply.send(Frame::ok_note(tr!("已喚醒 {sid}", sid = sid)));
             }
             Err(e) => {

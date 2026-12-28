@@ -1,6 +1,6 @@
 # T235: Move a prompt typed in the wrong session to another one
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: TUI, docs / Depends on: -
 
@@ -46,3 +46,19 @@ Not confirmed: whether an agent keeps acting on a cancelled prompt it already ha
 - Tests cover each source state in decision 3, `Esc`, a target in another project and on another host, a stale queue entry, relative `@file`, a prompt with attachments, no prompt to move and no other session.
 - The input title names project and session, also when it is truncated.
 - `make pre-commit` and `ertangle check` pass.
+
+## Review outcome
+
+An independent review led to these additions:
+
+- A prompt the agent read during a turn that something else started is not cancelled (`App.joined_turns`). The TUI only knows this for events it saw itself, so after a restart of the TUI in the middle of such a turn the turn is still cancelled.
+- `⌘` agent commands count as prompts, `!` shell lines do not.
+- Indented agent lines right after a prompt are told apart with the prompt history.
+- Closing the list with a click outside it keeps the draft.
+- Directory references of a project on another machine stay relative, with a notice.
+
+Accepted limits:
+
+- An agent line that starts with `❯ ` is taken for a prompt. The preview in the list title shows it before anything is stopped.
+- If the daemon sends a queued prompt in the moment before `QueuePop` arrives, the status line still says that it was removed from the queue.
+- The Web version has no such command yet.

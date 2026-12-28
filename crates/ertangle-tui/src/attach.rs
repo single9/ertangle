@@ -779,12 +779,12 @@ impl RefToken {
 }
 
 /// Replace every `@reference` in `text` that `find` resolves with what `replace` returns for its
-/// path. `find` also returns how many bytes after `@` the reference takes. Other text, including
+/// path and the text after it. `find` also returns how many bytes after `@` the reference takes. Other text, including
 /// an `@xxx` that is not found, is kept as-is.
 fn replace_refs<E>(
     text: &str,
     find: impl Fn(&RefToken) -> Option<(PathBuf, usize)>,
-    mut replace: impl FnMut(&Path) -> Result<String, E>,
+    mut replace: impl FnMut(&Path, &str) -> Result<String, E>,
 ) -> Result<String, E> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -799,8 +799,8 @@ fn replace_refs<E>(
                 quoted: after.starts_with('"'),
             };
             if let Some((path, consumed)) = find(&token) {
-                out.push_str(&replace(&path)?);
                 rest = &after[consumed..];
+                out.push_str(&replace(&path, rest)?);
                 at_token_start = false;
                 continue;
             }
@@ -822,7 +822,7 @@ pub(crate) fn extract_attachments(
     let out = replace_refs(
         text,
         |t| t.file(root),
-        |path| {
+        |path, _| {
             let att = Attachment::load(path)?;
             let name = att.name.clone();
             if !atts.iter().any(|a| a.path == att.path) {
@@ -845,7 +845,7 @@ pub(crate) fn sent_form(text: &str, root: &Path) -> (String, Vec<String>) {
     let sent = replace_refs(
         text,
         |t| t.file(root),
-        |path| {
+        |path, _| {
             let name = path
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().to_string());
@@ -864,14 +864,18 @@ pub(crate) fn sent_form(text: &str, root: &Path) -> (String, Vec<String>) {
 }
 
 /// `text` with every `@file` and `@directory` reference made absolute, so that it means the same
-/// in a session of another project.
-pub(crate) fn absolute_refs(text: &str, root: &Path) -> String {
+/// in a session of another project. Directories are sent as text rather than attached, so they
+/// are only resolved when the project itself is on this machine (`is_project_here`).
+pub(crate) fn absolute_refs(text: &str, root: &Path, is_project_here: bool) -> String {
     let out = replace_refs(
         text,
-        |t| t.file(root).or_else(|| t.dir(root)),
-        |path| {
+        |t| {
+            t.file(root)
+                .or_else(|| is_project_here.then(|| t.dir(root)).flatten())
+        },
+        |path, after| {
             let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-            Ok::<_, std::convert::Infallible>(quoted_ref(&path.to_string_lossy()))
+            Ok::<_, std::convert::Infallible>(quoted_ref(&path.to_string_lossy(), after))
         },
     );
     match out {
@@ -880,9 +884,19 @@ pub(crate) fn absolute_refs(text: &str, root: &Path) -> String {
     }
 }
 
-/// `@path`, quoted when the path would otherwise end early (see [`token_len`]).
-fn quoted_ref(path: &str) -> String {
-    if token_len(path).1 < path.len() {
+/// Whether `text` still has an `@some/path` relative to the project it was typed in.
+pub(crate) fn has_relative_path_ref(text: &str) -> bool {
+    text.split_whitespace()
+        .filter_map(|t| t.strip_prefix('@'))
+        .map(|t| t.trim_start_matches('"'))
+        .any(|t| t.contains('/') && !t.starts_with(['/', '~']))
+}
+
+/// `@path` before the text `after`, quoted when the path would otherwise end early or run into
+/// that text (see [`token_len`]).
+fn quoted_ref(path: &str, after: &str) -> String {
+    let with_next: String = path.chars().chain(after.chars().next()).collect();
+    if token_len(&with_next).1 != path.len() {
         format!("@\"{path}\"")
     } else {
         format!("@{path}")

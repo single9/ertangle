@@ -1162,7 +1162,9 @@ impl Shared {
             self.react_to_quota(&ev);
         }
         if exited {
-            lock(&self.inner).sessions.remove(sid);
+            let mut inner = lock(&self.inner);
+            inner.sessions.remove(sid);
+            inner.pending_nudge.remove(sid);
         }
         if let Some(reason) = end_reason {
             self.forget_turn_state(sid);
@@ -1191,9 +1193,11 @@ impl Shared {
     }
 
     /// Drops what was tracked for the turn or process that just ended.
+    ///
+    /// Unread messages are still announced after a failed turn or a quota wait, so `pending_nudge` goes
+    /// only when the process exits.
     fn forget_turn_state(&self, sid: &SessionId) {
         let mut inner = lock(&self.inner);
-        inner.pending_nudge.remove(sid);
         inner.auto_compacting.remove(sid);
         inner.idle_compacted.remove(sid);
         inner.idle_compact_backoff_until.remove(sid);

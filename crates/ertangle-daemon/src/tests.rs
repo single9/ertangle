@@ -5610,7 +5610,7 @@ fn sender_is_told_what_happens_to_a_direct_message() {
         (
             SessionStatus::WaitingApproval,
             MsgKind::Chat,
-            "收件者正在等待核准，核准並做完後會收到提醒",
+            "收件者正在等使用者回應，做完手上的工作後會收到提醒",
         ),
         (
             SessionStatus::Idle,
@@ -5639,7 +5639,7 @@ fn sender_is_told_when_a_waiter_took_the_message() {
     );
     assert_eq!(
         notes_to_n(&shared, MsgKind::Chat),
-        ["收件者正在等候，已直接收到"]
+        ["已交給收件者等候中的 ertangle_wait"]
     );
 }
 
@@ -5673,6 +5673,148 @@ fn ended_recipient_and_broadcast_get_no_reception_note() {
         .expect("送出應成功");
     assert_eq!(ctl.inputs().len(), 1);
     assert!(notes.is_empty(), "{notes:?}");
+}
+
+fn put_n_over_budget(shared: &Arc<Shared>) {
+    shared.emit(Event::SessionOverBudget {
+        session: "ses_n".into(),
+        spent: 1.0,
+        limit: 1.0,
+        limit_kind: LimitKind::Usd,
+        interrupted: false,
+    });
+}
+
+fn queue_for_n(shared: &Arc<Shared>) {
+    let (tx, _rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::Prompt {
+            session: "ses_n".into(),
+            text: "queued".into(),
+            attachments: vec![],
+            queue: true,
+        },
+    );
+    assert_eq!(lock(&shared.inner).queues["ses_n"].len(), 1);
+}
+
+#[test]
+fn failed_nudge_is_reported_and_retried_at_the_next_idle() {
+    let (shared, ctl) = nudge_setup(SessionStatus::Idle);
+    ctl.fail_send
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        notes_to_n(&shared, MsgKind::Chat),
+        ["無法喚醒收件者，訊息留在 inbox"]
+    );
+    ctl.fail_send
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    go_idle(&shared);
+    assert_eq!(ctl.inputs().len(), 1);
+}
+
+#[test]
+fn paused_session_with_queued_prompts_is_still_woken() {
+    let (shared, ctl) = nudge_setup(SessionStatus::Sleeping);
+    queue_for_n(&shared);
+    assert_eq!(notes_to_n(&shared, MsgKind::Chat), ["已喚醒收件者"]);
+    assert_eq!(ctl.wake_count(), 1);
+    assert_eq!(ctl.inputs().len(), 1);
+}
+
+#[test]
+fn emptying_the_queue_of_an_idle_session_announces_held_messages() {
+    for request in [
+        Request::QueueClear {
+            session: "ses_n".into(),
+        },
+        Request::QueuePop {
+            session: "ses_n".into(),
+        },
+    ] {
+        let (shared, ctl) = nudge_setup(SessionStatus::Busy);
+        queue_for_n(&shared);
+        // Idle with a leftover prompt, as after a failed flush.
+        shared.emit(Event::SessionStatus {
+            session: "ses_n".into(),
+            status: SessionStatus::Idle,
+        });
+        let id = send_to_n(&shared, MsgKind::Chat, "ping");
+        assert!(ctl.inputs().is_empty());
+        let (tx, _rx) = client_channel(None);
+        shared.handle(&tx, request);
+        let inputs = ctl.inputs();
+        assert_eq!(inputs.len(), 1, "{inputs:?}");
+        assert!(inputs[0].contains(&id), "{}", inputs[0]);
+    }
+}
+
+#[test]
+fn unread_message_is_still_announced_after_a_failed_turn() {
+    let (shared, ctl) = nudge_setup(SessionStatus::Busy);
+    let id = send_to_n(&shared, MsgKind::Chat, "ping");
+    shared.ingest(
+        &"ses_n".to_string(),
+        AgentEvent::Status(SessionStatus::Failed),
+    );
+    shared.ingest(
+        &"ses_n".to_string(),
+        AgentEvent::Status(SessionStatus::Busy),
+    );
+    go_idle(&shared);
+    let inputs = ctl.inputs();
+    assert_eq!(inputs.len(), 1, "{inputs:?}");
+    assert!(inputs[0].contains(&id), "{}", inputs[0]);
+}
+
+#[test]
+fn message_to_an_over_budget_session_is_announced_after_raising_the_budget() {
+    let (shared, ctl) = nudge_setup(SessionStatus::Idle);
+    put_n_over_budget(&shared);
+    assert!(notes_to_n(&shared, MsgKind::Chat).is_empty());
+    go_idle(&shared);
+    assert!(ctl.inputs().is_empty());
+    let (tx, _rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::SessionBudget {
+            session: "ses_n".into(),
+            budget_usd: 5.0,
+        },
+    );
+    assert_eq!(ctl.inputs().len(), 1);
+}
+
+#[test]
+fn message_to_a_session_without_quota_is_announced_after_the_reset() {
+    let (shared, ctl) = nudge_setup(SessionStatus::Idle);
+    exhaust_session_quota(&shared, AgentKind::OpenCode.id());
+    assert!(quota_exhausted(&lock(&shared.inner).state, "ses_n"));
+    send_to_n(&shared, MsgKind::Chat, "ping");
+    go_idle(&shared);
+    assert!(ctl.inputs().is_empty());
+    lock(&shared.inner).state.quotas.clear();
+    go_idle(&shared);
+    assert_eq!(ctl.inputs().len(), 1);
+}
+
+#[test]
+fn waiter_note_does_not_contradict_the_budget_warning() {
+    let (shared, _ctl) = nudge_setup(SessionStatus::Busy);
+    put_n_over_budget(&shared);
+    let (tx, _rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::BusWait {
+            session: "ses_n".into(),
+            from: None,
+            reply_to: None,
+            timeout_ms: 5_000,
+            channel: None,
+        },
+    );
+    assert!(notes_to_n(&shared, MsgKind::Chat).is_empty());
 }
 
 #[test]

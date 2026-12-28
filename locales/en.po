@@ -1985,8 +1985,8 @@ msgid "迴圈偵測：{from} → {to_key} 連續傳送相同內容超過 {cap} �
 msgstr "Loop detected: {from} → {to_key} sent identical content more than {cap} times in a row; circuit broken"
 
 #: crates/ertangle-daemon/src/bus.rs
-msgid "收件者正在等候，已直接收到"
-msgstr "the recipient was waiting and got it directly"
+msgid "已交給收件者等候中的 ertangle_wait"
+msgstr "handed to the recipient's pending ertangle_wait"
 
 #: crates/ertangle-daemon/src/bus.rs
 msgid "已喚醒收件者"
@@ -2001,12 +2001,16 @@ msgid "收件者忙碌中，做完手上的工作後會收到提醒"
 msgstr "the recipient is busy; it is told after its current work"
 
 #: crates/ertangle-daemon/src/bus.rs
-msgid "收件者正在等待核准，核准並做完後會收到提醒"
-msgstr "the recipient waits for an approval; it is told once that is answered and its turn ends"
+msgid "收件者正在等使用者回應，做完手上的工作後會收到提醒"
+msgstr "the recipient waits for its user; it is told after its current work"
 
 #: crates/ertangle-daemon/src/bus.rs
 msgid "僅存入 inbox，不喚醒收件者"
 msgstr "inbox only; the recipient is not woken"
+
+#: crates/ertangle-daemon/src/bus.rs
+msgid "無法喚醒收件者，訊息留在 inbox"
+msgstr "could not wake the recipient; the message stays in its inbox"
 
 #: crates/ertangle-daemon/src/bus.rs crates/ertangle-daemon/src/xhost.rs
 msgid "已送出訊息 {msg_id}"
@@ -7295,6 +7299,10 @@ msgid "已中斷原 session"
 msgstr "original session interrupted"
 
 #: crates/ertangle-tui/src/redirect.rs
+msgid "這則是在原 session 工作途中加入的，未中斷，要停止請到那裡按 x"
+msgstr "It joined work already running in the original session, which was not interrupted. Press x there to stop it"
+
+#: crates/ertangle-tui/src/redirect.rs
 msgid "無法收回，原 session 仍會處理這則"
 msgstr "cannot be taken back, the original session still handles it"
 
@@ -7322,6 +7330,10 @@ msgstr "Could not switch to {title}, the text is in the input box"
 #: crates/ertangle-tui/src/redirect.rs
 msgid "附件沒有帶過來，請重新附加"
 msgstr "attachments were not moved, attach them again"
+
+#: crates/ertangle-tui/src/redirect.rs
+msgid "@ 路徑仍相對於原專案，請確認"
+msgstr "@ paths are still relative to the original project, please check them"
 
 #: crates/ertangle-tui/src/search.rs
 msgid "這個視圖不支援搜尋 (逐字稿與 Diff 才有)"
@@ -9099,6 +9111,12 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "收件者正在等候，已直接收到"
+#~ msgstr "the recipient was waiting and got it directly"
+
+#~ msgid "收件者正在等待核准，核准並做完後會收到提醒"
+#~ msgstr "the recipient waits for an approval; it is told once that is answered and its turn ends"
 
 #~ msgid " prompt (@ 附檔 · Enter 送出 · Alt-Enter 排隊) "
 #~ msgstr " prompt (@ attach · Enter send · Alt-Enter queue) "

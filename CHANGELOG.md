@@ -7,13 +7,16 @@ All notable changes to this project will be documented in this file.
 
 - *(tui)* Move a prompt typed in the wrong session to another one with `Ctrl-T`, `:move` or `Space m v`. A prompt that was already sent is taken back when possible: removed from the queue, or its turn interrupted (T235)
 - *(tui)* Show the project and session that will receive the text at the start of the input box title (T235)
-- *(bus)* Tell the sender of a direct message whether the recipient was woken, is busy, waits for an approval or is being resumed (T236)
+- *(bus)* Tell the sender of a direct message whether the recipient was woken, is busy, waits for its user or is being resumed (T236)
 
 ### 🐛 Bug Fixes
 
-- *(bus)* Remind a session of messages that arrived while it was starting, waiting for an approval or had queued prompts. They were never announced before (T236)
+- *(bus)* Remind a session of messages that arrived while it was starting, waiting for its user, over its budget, out of quota or had queued prompts, or just before a failed turn or a quota wait. They were never announced before (T236)
+- *(bus)* Wake a paused session that has queued prompts when a message arrives (T236)
+- *(mcp)* Fix `ertangle_ask` timing out although the peer answered with `reply_to`, as it waited for the wrong question id (T236)
 - *(mcp)* Return the message id in `id` of `ertangle_send` instead of the whole reply text (T236)
 - *(tui)* Attach a relative `@file` from the selected session's project instead of a same-named file in the directory where the TUI was started (T235)
+- *(tui)* Keep the draft when a list opened from the input box is closed with a click outside it (T235)
 - *(tui)* Keep the status line after taking a prompt out of the queue (T235)
 
 ## [1.18.0] - 2026-12-28

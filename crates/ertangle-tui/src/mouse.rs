@@ -31,8 +31,7 @@ fn handle_picker_mouse(app: &mut App, writer: &mut HostRouter, mouse: MouseEvent
         MouseEventKind::Down(MouseButton::Left) => {
             let pos = ratatui::layout::Position::new(mouse.column, mouse.row);
             if !app.picker_area.contains(pos) {
-                app.picker = None;
-                app.mode = Mode::Normal;
+                crate::menu::dismiss_picker(app);
                 return Ok(());
             }
             let rel = mouse.row.checked_sub(app.picker_list_y).map(usize::from);

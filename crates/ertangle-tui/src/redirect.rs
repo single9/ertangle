@@ -6,8 +6,9 @@
 use crate::app::{project_name, truncate_width, App, CenterView, Mode};
 use crate::hosts::HostRouter;
 use crate::menu::{PickStage, Picker};
-use ertangle_core::{Session, SessionId, SessionStatus, State, USER_PROMPT_MARK};
+use ertangle_core::{Event, Session, SessionId, SessionStatus, State};
 use ertangle_protocol::Request;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use tr::tr;
 
@@ -30,6 +31,8 @@ pub(crate) struct MovedPrompt {
     sent: Option<SentPrompt>,
     /// Whether attachments could not be recovered from what was sent.
     attachments_lost: bool,
+    /// Whether an `@path` could not be made absolute, as its project is on another machine.
+    has_relative_refs: bool,
 }
 
 #[derive(Clone)]
@@ -75,6 +78,8 @@ enum Undo {
     Nothing,
     PopQueue,
     CancelTurn,
+    /// The agent read it during a turn that something else started; a cancel would stop that too.
+    JoinedTurn,
     /// The agent holds it and answers it even after a cancel.
     TooLate,
     /// A newer prompt arrived; stopping would hit that one.
@@ -101,10 +106,8 @@ fn latest_prompt(state: &State, id: &str) -> Option<LatestPrompt> {
         return None;
     }
     let lines = state.transcripts.get(id)?;
-    let start = lines
-        .iter()
-        .rposition(|l| l.starts_with(USER_PROMPT_MARK))?;
-    let first = lines.get(start)?.strip_prefix(USER_PROMPT_MARK)?;
+    let start = lines.iter().rposition(|l| own_prompt(l).is_some())?;
+    let first = own_prompt(lines.get(start)?)?;
     let mut block = vec![first];
     block.extend(
         lines
@@ -119,11 +122,74 @@ fn latest_prompt(state: &State, id: &str) -> Option<LatestPrompt> {
     let is_last = !lines
         .iter()
         .skip(start.saturating_add(1))
-        .any(|l| ertangle_core::parse_prompt_line(l).is_some());
+        .any(|l| ertangle_core::parse_prompt_line(l).is_some_and(|(_, text)| !is_shell(text)));
     Some(LatestPrompt {
         place: Place::Taken { is_last },
         text: block.join("\n").trim_end().to_string(),
     })
+}
+
+/// The text of a transcript line that starts a prompt or an agent command of the user.
+fn own_prompt(line: &str) -> Option<&str> {
+    match ertangle_core::parse_prompt_line(line)? {
+        (None, text) if !is_shell(text) => Some(text),
+        _ => None,
+    }
+}
+
+/// Whether a prompt line stands for a `!` / `!!` shell command, which the agent does not run.
+fn is_shell(text: &str) -> bool {
+    text.starts_with("! ") || text.starts_with("!! ")
+}
+
+/// Whether `text` is `start`, or goes on with more lines.
+fn starts_with_lines(text: &str, start: &str) -> bool {
+    text.strip_prefix(start)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('\n'))
+}
+
+/// The prompt without the indented lines the agent wrote right after it, which look the same in
+/// the transcript. Known from the prompt history, so `None` for one sent from elsewhere.
+fn without_agent_lines(app: &App, shown: &str) -> Option<String> {
+    app.prompt_history
+        .newest_first()
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty() && starts_with_lines(shown, entry))
+        .max_by_key(|entry| entry.len())
+        .map(str::to_string)
+}
+
+/// Keep `joined` up to date with an event that is about to be applied to `state`.
+pub(crate) fn track_joined_turns(joined: &mut HashSet<SessionId>, state: &State, event: &Event) {
+    match event {
+        Event::PromptDelivered { session, text } => {
+            let is_pending = state
+                .pending_prompts
+                .get(session)
+                .is_some_and(|list| list.iter().any(|p| p.matches(text)));
+            if is_pending && is_running(state, session) {
+                joined.insert(session.clone());
+            }
+        }
+        Event::SessionStatus { session, status } if !is_running_status(*status) => {
+            joined.remove(session);
+        }
+        Event::SessionExited { session, .. } | Event::SessionRemoved { session } => {
+            joined.remove(session);
+        }
+        _ => {}
+    }
+}
+
+fn is_running_status(status: SessionStatus) -> bool {
+    matches!(status, SessionStatus::Busy | SessionStatus::WaitingApproval)
+}
+
+fn is_running(state: &State, session: &str) -> bool {
+    state
+        .sessions
+        .get(session)
+        .is_some_and(|s| is_running_status(s.status))
 }
 
 /// File name in an attachment line of the transcript (`📎 name (mime, N KB)`).
@@ -162,15 +228,31 @@ fn typed_text(app: &App, form: &SentForm, root: &Path) -> Option<String> {
 /// The draft in the input box, or else the newest prompt of the selected session.
 fn prompt_to_move(app: &App) -> Option<MovedPrompt> {
     let root = app.search_root();
+    // Otherwise `root` is the directory the TUI was started in, not the project of the session.
+    let is_project_here = app
+        .selected_cwd()
+        .is_none_or(|cwd| Path::new(&cwd).is_dir());
+    let absolute = |typed: &str| {
+        let text = crate::attach::absolute_refs(typed, &root, is_project_here);
+        let is_relative = !is_project_here && crate::attach::has_relative_path_ref(&text);
+        (text, is_relative)
+    };
     if app.mode == Mode::Prompt && !app.input.trim().is_empty() {
+        let (text, has_relative_refs) = absolute(&app.input);
         return Some(MovedPrompt {
-            text: crate::attach::absolute_refs(&app.input, &root),
+            text,
             sent: None,
             attachments_lost: false,
+            has_relative_refs,
         });
     }
     let session = app.selected_id()?;
-    let found = latest_prompt(&app.state, &session)?;
+    let mut found = latest_prompt(&app.state, &session)?;
+    if matches!(found.place, Place::Taken { .. }) {
+        if let Some(own) = without_agent_lines(app, &found.text) {
+            found.text = own;
+        }
+    }
     let form = found.form(&root);
     let (typed, attachments_lost) = if found.place == Place::Queued || form.1.is_empty() {
         (found.text, false)
@@ -180,8 +262,9 @@ fn prompt_to_move(app: &App) -> Option<MovedPrompt> {
             None => (form.0.clone(), true),
         }
     };
+    let (text, has_relative_refs) = absolute(&typed);
     Some(MovedPrompt {
-        text: crate::attach::absolute_refs(&typed, &root),
+        text,
         sent: Some(SentPrompt {
             session,
             host: app.selected_host(),
@@ -189,6 +272,7 @@ fn prompt_to_move(app: &App) -> Option<MovedPrompt> {
             root,
         }),
         attachments_lost,
+        has_relative_refs,
     })
 }
 
@@ -203,7 +287,13 @@ fn session_title(app: &App, s: &Session) -> String {
 }
 
 /// `→ project · label · ` of the session that gets what is typed, or nothing without one.
+/// For `@peer text` and `#channel text` it names the peer or channel instead.
 pub(crate) fn receiver_cue(app: &App) -> String {
+    if app.mode == Mode::Prompt {
+        if let Some(target) = crate::commands::bus_target_of_input(app) {
+            return format!("→ {} · ", truncate_width(target, CUE_WIDTH));
+        }
+    }
     app.selected_id()
         .and_then(|id| app.state.sessions.get(&id))
         .map(|s| format!("→ {} · ", truncate_width(&session_title(app, s), CUE_WIDTH)))
@@ -281,21 +371,24 @@ fn undo_for(app: &App, sent: &SentPrompt) -> Undo {
     let Some(state) = app.state_for_host(&sent.host) else {
         return Undo::Nothing;
     };
-    let is_running = state.sessions.get(&sent.session).is_some_and(|s| {
-        matches!(
-            s.status,
-            SessionStatus::Busy | SessionStatus::WaitingApproval
-        )
-    });
+    let is_running = is_running(state, &sent.session);
     let Some(latest) = latest_prompt(state, &sent.session) else {
         return Undo::Nothing;
     };
-    let is_same = latest.form(&sent.root) == sent.form;
+    let form = latest.form(&sent.root);
+    // The agent may have added indented lines since, which look like part of the prompt.
+    let has_grown = matches!(latest.place, Place::Taken { .. })
+        && form.1 == sent.form.1
+        && starts_with_lines(&form.0, &sent.form.0);
+    let is_same = form == sent.form || has_grown;
     match latest.place {
         _ if !is_same => Undo::Superseded,
         Place::Queued => Undo::PopQueue,
         Place::Pending => Undo::TooLate,
         Place::Taken { .. } if !is_running => Undo::Nothing,
+        Place::Taken { is_last: true } if app.joined_turns.contains(&sent.session) => {
+            Undo::JoinedTurn
+        }
         Place::Taken { is_last: true } => Undo::CancelTurn,
         Place::Taken { is_last: false } => Undo::Superseded,
     }
@@ -323,6 +416,9 @@ fn take_back(
             crate::send(writer, &Request::Cancel { session })?;
             Some(tr!("已中斷原 session"))
         }
+        Undo::JoinedTurn => Some(tr!(
+            "這則是在原 session 工作途中加入的，未中斷，要停止請到那裡按 x"
+        )),
         Undo::TooLate => Some(tr!("無法收回，原 session 仍會處理這則")),
         Undo::Superseded => Some(tr!("原 session 有較新的 prompt，未中斷")),
     })
@@ -366,7 +462,10 @@ pub(crate) fn finish(app: &mut App, writer: &mut HostRouter, moved: MovedPrompt,
     let lost = moved
         .attachments_lost
         .then(|| tr!("附件沒有帶過來，請重新附加"));
-    let notes: Vec<String> = [Some(headline), undone, lost]
+    let relative = moved
+        .has_relative_refs
+        .then(|| tr!("@ 路徑仍相對於原專案，請確認"));
+    let notes: Vec<String> = [Some(headline), undone, lost, relative]
         .into_iter()
         .flatten()
         .collect();
@@ -549,7 +648,7 @@ mod tests {
         let mut app = app_with(&["❯ running"]);
         app.state.sessions.get_mut("ses_test").unwrap().cwd = d.display().to_string();
         app.start_prompt();
-        app.input = "@a.txt, @\"b c.txt\" @src/ @nobody a@b.com @...".into();
+        app.input = "@a.txt, @\"b c.txt\" @src/ @\"a.txt\"的內容 @nobody a@b.com @...".into();
         let (mut w, peer) = pair_writer();
         ctrl_t(&mut app, &mut w);
         key(&mut app, &mut w, KeyCode::Enter);
@@ -557,7 +656,9 @@ mod tests {
         let dir = d.display();
         assert_moved(
             &app,
-            &format!("@{dir}/a.txt, @\"{dir}/b c.txt\" @{dir}/src/ @nobody a@b.com @..."),
+            &format!(
+                "@\"{dir}/a.txt\", @\"{dir}/b c.txt\" @{dir}/src/ @\"{dir}/a.txt\"的內容 @nobody a@b.com @..."
+            ),
         );
     }
 
@@ -580,6 +681,132 @@ mod tests {
         key(&mut app, &mut w, KeyCode::Esc);
         assert_eq!(app.mode, Mode::Normal);
         assert!(sent_requests(&peer).is_empty());
+    }
+
+    #[test]
+    fn a_click_outside_the_list_puts_the_draft_back() {
+        let mut app = app_with(&["❯ running"]);
+        app.start_prompt();
+        app.input = "my draft".into();
+        let (mut w, peer) = pair_writer();
+        ctrl_t(&mut app, &mut w);
+        render_size(&mut app, 100, 30);
+        let event = crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        };
+        crate::mouse::handle_mouse(&mut app, &mut w, event).unwrap();
+        assert_eq!((app.mode, app.input.as_str()), (Mode::Prompt, "my draft"));
+        assert!(app.picker.is_none() && app.pending_prompt_draft.is_none());
+        assert!(sent_requests(&peer).is_empty());
+    }
+
+    #[test]
+    fn a_prompt_read_during_another_turn_does_not_stop_that_turn() {
+        let mut app = app_with(&["❯ long task", "working"]);
+        app.state.pending_prompts.insert(
+            "ses_test".into(),
+            vec![PendingPrompt {
+                text: "wrong".into(),
+                from: None,
+            }],
+        );
+        apply(
+            &mut app,
+            Event::PromptDelivered {
+                session: "ses_test".into(),
+                text: "wrong".into(),
+            },
+        );
+        assert!(move_to_first(&mut app).is_empty());
+        assert_moved(&app, "wrong");
+        assert!(app.status.contains("工作途中"), "{}", app.status);
+
+        // The next turn is the prompt's own again.
+        for status in [SessionStatus::Idle, SessionStatus::Busy] {
+            apply(
+                &mut app,
+                Event::SessionStatus {
+                    session: "ses_test".into(),
+                    status,
+                },
+            );
+        }
+        assert!(app.joined_turns.is_empty());
+    }
+
+    /// What the TUI does with an event of the shown daemon.
+    fn apply(app: &mut App, event: Event) {
+        track_joined_turns(&mut app.joined_turns, &app.state, &event);
+        app.state.apply(&ertangle_core::Record {
+            seq: app.state.seq + 1,
+            ts: 1,
+            event,
+        });
+    }
+
+    #[test]
+    fn shell_commands_are_skipped_and_agent_commands_are_moved() {
+        let mut app = app_with(&["❯ long task", "working", "❯ ! git status", "❯ !! ls"]);
+        assert!(matches!(
+            move_to_first(&mut app).as_slice(),
+            [Request::Cancel { .. }]
+        ));
+        assert_moved(&app, "long task");
+
+        let mut app = app_with(&["❯ old", "done", "⌘ /review wrong", "working"]);
+        assert!(matches!(
+            move_to_first(&mut app).as_slice(),
+            [Request::Cancel { .. }]
+        ));
+        assert_moved(&app, "/review wrong");
+    }
+
+    #[test]
+    fn indented_agent_lines_do_not_count_as_the_prompt() {
+        let mut app = app_with(&["❯ fix it", "  - indented agent text"]);
+        app.prompt_history.push("fix it");
+        app.prompt_history.push("fix");
+        let (mut w, peer) = pair_writer();
+        start(&mut app, "");
+        // More of them while choosing.
+        let lines = app.state.transcripts.get_mut("ses_test").unwrap();
+        lines.push_back("  - more".into());
+        key(&mut app, &mut w, KeyCode::Enter);
+        assert!(matches!(
+            sent_requests(&peer).as_slice(),
+            [Request::Cancel { .. }]
+        ));
+        assert_moved(&app, "fix it");
+    }
+
+    #[test]
+    fn a_path_of_a_project_on_another_machine_stays_relative_and_is_pointed_out() {
+        // `src/` exists where the tests run, but not in the project of the session.
+        let mut app = app_with(&["❯ running"]);
+        app.state.sessions.get_mut("ses_test").unwrap().cwd = "/no/such/project".into();
+        app.start_prompt();
+        app.input = "refactor @src/".into();
+        move_to_first(&mut app);
+        assert_moved(&app, "refactor @src/");
+        assert!(app.status.contains("相對於原專案"), "{}", app.status);
+    }
+
+    #[test]
+    fn the_input_line_names_the_peer_or_channel_of_a_bus_message() {
+        let mut app = app_with(&[]);
+        app.start_prompt();
+        for (input, cue) in [
+            ("@nobody do it", "→ @nobody · "),
+            ("#ci red", "→ #ci · "),
+            ("do it", "→ else · other · "),
+        ] {
+            select(&mut app, "ses_other");
+            app.input = input.into();
+            assert_eq!(receiver_cue(&app), cue);
+        }
     }
 
     #[test]

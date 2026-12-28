@@ -2281,6 +2281,16 @@ fn apply_limit_choice(
 }
 
 /// Restore a cancelled prompt draft back into the input box.
+/// Close the picker without choosing; a draft it was opened with goes back to the input box.
+pub(crate) fn dismiss_picker(app: &mut App) {
+    app.picker = None;
+    if let Some((text, _)) = app.pending_prompt_draft.take() {
+        restore_prompt_draft(app, text);
+    } else {
+        app.mode = Mode::Normal;
+    }
+}
+
 fn restore_prompt_draft(app: &mut App, text: String) {
     app.input = text;
     app.input_cursor = app.input.chars().count();
@@ -2942,14 +2952,7 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
     }
     let n = p.visible().len();
     match key.code {
-        KeyCode::Esc => {
-            app.picker = None;
-            if let Some((text, _)) = app.pending_prompt_draft.take() {
-                restore_prompt_draft(app, text);
-            } else {
-                app.mode = Mode::Normal;
-            }
-        }
+        KeyCode::Esc => dismiss_picker(app),
         KeyCode::Tab | KeyCode::BackTab => {
             if matches!(p.stage, PickStage::Resume) {
                 let new_scope = match p.resume_scope {

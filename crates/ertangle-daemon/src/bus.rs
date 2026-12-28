@@ -171,7 +171,7 @@ struct DeliveryTargets {
 /// What a direct message's recipient does with it, told to the sender in the reply to the send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reception {
-    /// Handed to a blocking `ertangle_wait` / `ertangle_ask`.
+    /// Handed to a pending `ertangle_wait` / `ertangle_ask`, whether or not it still reads it.
     TakenByWaiter,
     /// Prompted right away.
     Woken,
@@ -179,21 +179,24 @@ enum Reception {
     Resuming,
     /// Told once it is idle and its queue is empty.
     AfterCurrentWork,
-    /// Like [`Self::AfterCurrentWork`], but a person has to answer an approval first.
-    AfterApproval,
+    /// Like [`Self::AfterCurrentWork`], but a person has to answer an approval or a question first.
+    AfterUserAnswers,
     /// A kind that never wakes anyone.
     InboxOnly,
+    /// The prompt could not be sent; told by the unread reminder at the next idle, if there is one.
+    NudgeFailed,
 }
 
 impl Reception {
     fn note(self) -> String {
         match self {
-            Self::TakenByWaiter => tr!("收件者正在等候，已直接收到"),
+            Self::TakenByWaiter => tr!("已交給收件者等候中的 ertangle_wait"),
             Self::Woken => tr!("已喚醒收件者"),
             Self::Resuming => tr!("收件者休眠中，正在恢復，恢復後會收到提醒"),
             Self::AfterCurrentWork => tr!("收件者忙碌中，做完手上的工作後會收到提醒"),
-            Self::AfterApproval => tr!("收件者正在等待核准，核准並做完後會收到提醒"),
+            Self::AfterUserAnswers => tr!("收件者正在等使用者回應，做完手上的工作後會收到提醒"),
             Self::InboxOnly => tr!("僅存入 inbox，不喚醒收件者"),
+            Self::NudgeFailed => tr!("無法喚醒收件者，訊息留在 inbox"),
         }
     }
 }
@@ -312,12 +315,12 @@ impl Shared {
     ///
     /// Wake rules:
     /// * Direct messages (`Direct`) and broadcast/channel messages (`Broadcast` / `Channel`) wake recipients.
-    /// * Only `Idle` / `Sleeping` sessions with an empty queue are woken; any other live session (working,
-    ///   starting, waiting for an approval) cannot take a prompt yet, so the message stays in the inbox and
+    /// * Only `Sleeping` sessions and `Idle` ones with an empty queue are woken; any other live session (working,
+    ///   starting, waiting for its user, held by a budget or quota limit) cannot take a prompt yet, so the message stays in the inbox and
     ///   is recorded in `pending_nudge`: once the session returns to `Idle` and queued prompts
     ///   (T19) have drained, [`Self::nudge_unread_if_idle`] merges any still-unread messages into a single nudge
-    ///   (each message is nudged at most once; messages already consumed by a waiter or `ertangle_inbox`, or
-    ///   sessions that are `over_budget`, are skipped).
+    ///   (each message is nudged at most once; messages already consumed by a waiter or `ertangle_inbox` are
+    ///   skipped).
     /// * Sessions already receiving the message via `ertangle_wait` / `ertangle_ask` are not nudged again.
     /// * `Status` / `Artifact` are passive info and never actively wake anyone.
     pub(crate) fn deliver_message(
@@ -442,10 +445,10 @@ impl Shared {
 
         let all_told = self.send_idle_nudges(&message, targets.idle_targets);
         self.wake_recipients(targets.dormant);
-        // A failed nudge means the recipient's process is gone, so do not claim that it was woken.
-        let reception = targets
-            .reception
-            .filter(|r| all_told || *r != Reception::Woken);
+        let reception = targets.reception.map(|r| match r {
+            Reception::Woken if !all_told => Reception::NudgeFailed,
+            other => other,
+        });
         // A quiet duplicate already has its own note.
         if let (false, Some(reception)) = (quiet, reception) {
             route_notes.push(reception.note());
@@ -504,8 +507,10 @@ impl Shared {
                 continue;
             }
 
+            let held_by_limit = s.over_budget || quota_exhausted(&inner.state, &s.id);
             if woken_by_waiter.contains(&s.id) {
-                reception = Some(Reception::TakenByWaiter);
+                // `handle_bus_send` already warns about the limit; do not contradict it.
+                reception = (!held_by_limit).then_some(Reception::TakenByWaiter);
                 continue;
             }
             // An ended recipient is already reported when the target is resolved.
@@ -516,15 +521,23 @@ impl Shared {
                 reception = Some(Reception::InboxOnly);
                 continue;
             }
-            if quota_exhausted(&inner.state, &s.id) || s.id == from_sid || s.over_budget {
+            if s.id == from_sid {
                 continue;
             }
-            // Cannot take a prompt now: told by the unread reminder once idle.
-            let can_take_prompt = matches!(s.status, SessionStatus::Idle | SessionStatus::Sleeping)
-                && inner.queues.get(&s.id).is_none_or(|q| q.is_empty());
+            // Told by the unread reminder once it is idle and the limit is gone.
+            if held_by_limit {
+                busy_nudge_sids.push(s.id.clone());
+                continue;
+            }
+            // A sleeping session is woken even with queued prompts: nothing else would send them.
+            let can_take_prompt = match s.status {
+                SessionStatus::Sleeping => true,
+                SessionStatus::Idle => inner.queues.get(&s.id).is_none_or(|q| q.is_empty()),
+                _ => false,
+            };
             if !can_take_prompt {
                 reception = Some(if s.status == SessionStatus::WaitingApproval {
-                    Reception::AfterApproval
+                    Reception::AfterUserAnswers
                 } else {
                     Reception::AfterCurrentWork
                 });
@@ -598,6 +611,11 @@ impl Shared {
                 mark_delivered(&mut lock(&self.inner), &sid, &message.id);
             } else {
                 all_told = false;
+                lock(&self.inner)
+                    .pending_nudge
+                    .entry(sid)
+                    .or_default()
+                    .push(message.id.clone());
             }
         }
         all_told
@@ -812,6 +830,7 @@ impl Shared {
     ///
     /// Messages already covered by `inbox_cursors` (consumed by a waiter or read via `ertangle_inbox`) are skipped;
     /// `over_budget` sessions keep their pending record without sending, and will be nudged on the next `Idle` after raising the limit.
+    /// Sessions whose quota is used up keep it too, until the first `Idle` after the reset.
     pub(crate) fn nudge_unread_if_idle(self: &Arc<Self>, sid: &SessionId) {
         let (ids, text) = {
             let mut inner = lock(&self.inner);
@@ -820,7 +839,7 @@ impl Shared {
                 .sessions
                 .get(sid)
                 .is_some_and(|s| s.status == SessionStatus::Idle && !s.over_budget);
-            if !idle {
+            if !idle || quota_exhausted(&inner.state, sid) {
                 return;
             }
             let Some(ids) = inner.pending_nudge.remove(sid) else {

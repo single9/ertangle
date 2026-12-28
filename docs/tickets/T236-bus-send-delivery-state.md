@@ -1,6 +1,6 @@
 # T236: Tell the sender of a bus message what happened to it
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: daemon, docs / Depends on: -
 
@@ -29,3 +29,18 @@ Priority: P2 / Scope: daemon, docs / Depends on: -
 
 - Tests cover each note, the message id, and a message sent to a `WaitingApproval` session being announced once it is idle.
 - `make pre-commit` and `ertangle check` pass.
+
+## Review outcome
+
+The gap was confirmed with a failing test. An independent review found related cases, fixed in the same change:
+
+- `pending_nudge` is also recorded for sessions over their budget or out of quota and after a failed nudge, and it survives a failed turn and the start of a quota wait. It goes when the process exits.
+- Emptying the queue, waking a paused session and finishing a spawn announce what was held back.
+- A paused session with queued prompts is woken.
+- `ertangle_ask` parsed the question id from the reply text and got `sent`, so answers with `reply_to` never matched.
+- `WaitingApproval` also stands for an open question, so the note says that the recipient waits for its user.
+
+Accepted limits:
+
+- A message handed to an `ertangle_wait` whose turn was interrupted counts as read, so the note says it was handed to the wait, not that it was read.
+- Sends to another host only report that the message was forwarded.

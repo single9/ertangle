@@ -287,7 +287,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "ertangle_send",
-            "description": "Send a message to another session (by id or label), a channel (#topic), or broadcast (*). By default, *, #topic, and labels are scoped to your current project; use `project:target` (e.g. `ertangle:*`, `ertangle:#topic`, `ertangle:coordinator`, `ertangle:worker/impl`) or `project` for cross-project delivery. For another host use `project@host:target` (the receiver matches the project name against its own known projects and asks its user when the match is ambiguous), or reply to a remote sender with its `from` value (`label@host`). Idle or sleeping recipients are woken automatically; status and artifact messages only land in the inbox without waking them. The reply's `note` says whether a direct recipient was woken or is told later.",
+            "description": "Send a message to another session (by id or label), a channel (#topic), or broadcast (*). By default, *, #topic, and labels are scoped to your current project; use `project:target` (e.g. `ertangle:*`, `ertangle:#topic`, `ertangle:coordinator`, `ertangle:worker/impl`) or `project` for cross-project delivery. For another host use `project@host:target` (the receiver matches the project name against its own known projects and asks its user when the match is ambiguous), or reply to a remote sender with its `from` value (`label@host`). Idle or sleeping recipients are woken automatically; status and artifact messages only land in the inbox without waking them. The reply's `note` says whether a direct recipient on this host was woken or is told later.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1556,12 +1556,9 @@ where
                 Err(e) => return Err(e),
             };
             let qid = match send_frame {
-                Frame::Ok { note: Some(n) } => {
-                    let head = n.split(" (").next().unwrap_or(&n);
-                    head.rsplit_once(' ')
-                        .map(|(_, id)| id.to_string())
-                        .unwrap_or_else(|| head.to_string())
-                }
+                Frame::Ok { note: Some(n) } => extract_prefixed_id(&n, "msg_")
+                    .unwrap_or_default()
+                    .to_string(),
                 _ => String::new(),
             };
 
@@ -3757,6 +3754,35 @@ mod merge_strategy_tests {
                 ..
             }) if t == "coordinator" && p == "proj-b"
         ));
+
+        // An answer carries the real id in `reply_to`, so the wait must use it, whatever the
+        // reply says after it.
+        for note in [
+            "Message msg_7 sent (recipient woken)",
+            "已送出訊息 msg_7(已喚醒收件者)",
+        ] {
+            let mut waited_for = None;
+            let asked = call_tool_with(
+                "ses_a",
+                "ertangle_ask",
+                &json!({ "peer": "ses_b", "question": "?" }),
+                |req| match req {
+                    Request::BusWait { reply_to, .. } => {
+                        waited_for = reply_to.clone();
+                        Ok(Frame::Messages {
+                            messages: Vec::new(),
+                            timed_out: true,
+                        })
+                    }
+                    _ => Ok(Frame::Ok {
+                        note: Some(note.into()),
+                    }),
+                },
+            )
+            .unwrap();
+            assert_eq!(waited_for.as_deref(), Some("msg_7"));
+            assert_eq!(asked["question_id"], "msg_7");
+        }
 
         // Scoped send: *:*
         call_tool_with(

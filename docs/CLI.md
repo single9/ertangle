@@ -42,7 +42,7 @@ Every structured agent session is automatically injected with a stdio MCP server
 
 - **Project-Scoped Bus & Topic Subscriptions**: `*`, `#topic`, and labels are scoped to the current project by default; use `project:target` (e.g., `other-repo:coordinator`, `other-repo:#topic`, `other-repo:*`) for cross-project delivery. `#topic` delivers only to sessions subscribed via `channels` on spawn or `ertangle_subscribe`.
 - **Unread Nudge on Idle**: Messages sent to busy agents are buffered without interrupting active turns; once idle, unread messages are consolidated into a single reminder. The same goes for sessions that are starting, waiting for an approval or have queued prompts.
-- **Delivery State**: The reply to a direct message says whether the recipient was woken, is busy, waits for an approval, is being resumed, or only has it in the inbox.
+- **Delivery State**: The reply to a direct message says whether the recipient was woken, is busy, waits for its user, is being resumed, or only has it in the inbox. For a recipient on another host it only says that the message was forwarded.
 - **Task Dependencies**: Tasks created with `depends_on` stay `blocked` until all prerequisites are `done`, then automatically transition to `todo` and wake their assignee.
 - **Mailbox Fallback**: All messages are mirrored to `<repo>/.ertangle/mailbox/<session>.jsonl`.
 - **CLI Collaboration Fallback (PTY / Non-MCP Sessions)**: Every spawned session (including PTY fallback sessions) inherits `ERTANGLE_SESSION` and `ERTANGLE_SOCKET`. When `ertangle_*` MCP tools are unavailable or fail, agents can run `ertangle sessions`, `ertangle send`, `ertangle task-update`, and `ertangle status` directly from the shell without extra flags.

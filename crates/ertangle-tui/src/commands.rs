@@ -214,6 +214,14 @@ fn is_routed_bus_message(trimmed: &str, root: &std::path::Path) -> bool {
     }
 }
 
+/// The `@peer` or `#channel` that gets the text in the input box, when it does not go to the
+/// selected session.
+pub(crate) fn bus_target_of_input(app: &App) -> Option<&str> {
+    let trimmed = app.input.trim();
+    let (target, _) = split_bus_send_args(trimmed)?;
+    is_routed_bus_message(trimmed, &app.search_root()).then_some(target)
+}
+
 /// Enqueue a prompt to the selected session (managed by daemon); sends immediately if already idle.
 /// Handles only regular prompts (with `@file` attachments); `/command`, `@peer`, and `#channel` are not queued.
 pub(crate) fn queue_prompt(app: &mut App, writer: &mut HostRouter, text: &str) -> Result<()> {

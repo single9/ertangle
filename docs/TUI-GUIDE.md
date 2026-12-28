@@ -221,7 +221,7 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `Ctrl-T` (also `:move` or `Space m v`) | **Move a prompt to another session**, see [below](#move-a-prompt-typed-in-the-wrong-session) |
 | `↑` / `↓` | Cycle command and prompt input history (persisted across restarts) |
 
-The title of the input box starts with `→ project · session`, the one that receives the text.
+The title of the input box starts with `→ project · session`, the one that receives the text. For `@session message` and `#channel message` it names that session or channel instead.
 
 #### Move a prompt typed in the wrong session
 
@@ -235,11 +235,12 @@ What happens to a prompt that was already sent depends on how far it got:
 | --- | --- |
 | Queued | Removed from the queue |
 | Being worked on | The turn is interrupted. Files it already changed are not restored |
+| Read while the agent was working on something else | Left alone, so that the earlier work goes on. Press `x` in that session to stop both |
 | Sent, but not read by the agent yet | Cannot be taken back: the agent still answers it, and the status line says so |
 | Followed by a newer prompt | Left alone, so that the newer one is not interrupted |
 | Already answered | Nothing to do |
 
-`@file` references keep pointing to the files of the original project. When the attachments of a sent prompt cannot be recovered, the status line asks you to attach them again.
+Shell commands (`!<cmd>`) are not moved. `@file` references keep pointing to the files of the original project. When that project is on another machine, a directory reference stays relative and the status line asks you to check it. When the attachments of a sent prompt cannot be recovered, the status line asks you to attach them again.
 
 ### Spawn Mode Shortcuts (Creating Sessions)
 

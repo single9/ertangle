@@ -431,6 +431,8 @@ pub(crate) struct App {
     /// Text of the queued prompt just taken back. The daemon answers `QueuePop` with it, which
     /// would replace the status line saying what happened.
     pub(crate) taken_back: Option<String>,
+    /// Sessions whose running turn took in a prompt that did not start it.
+    pub(crate) joined_turns: std::collections::HashSet<SessionId>,
     /// Pre-extracted attachments carried into `Mode::Spawn` from `NoSessionPrompt` (T96).
     pub(crate) pending_spawn_attachments: Vec<ertangle_core::Attachment>,
     pub(crate) help_scroll: usize,
@@ -773,6 +775,7 @@ impl App {
             spawn_effort: None,
             pending_prompt_draft: None,
             taken_back: None,
+            joined_turns: Default::default(),
             pending_spawn_attachments: Vec::new(),
             help_scroll: 0,
             help_tab: 0,
@@ -2021,6 +2024,11 @@ impl App {
                         self.scope_here,
                         &self.home_project,
                         now,
+                    );
+                    crate::redirect::track_joined_turns(
+                        &mut self.joined_turns,
+                        &entry.state,
+                        &record.event,
                     );
                     entry.state.apply(&record);
                 }
