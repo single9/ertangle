@@ -22,7 +22,7 @@ pub(crate) const MAX_QUOTA_RESUMES: u32 = 3;
 /// A wait ending further away than this is reported, so the work can be moved elsewhere.
 const LONG_WAIT_MS: u64 = 6 * 60 * 60 * 1000;
 
-/// Retries without a known reset stop this long after the first limit.
+/// Retries without a known reset stop this long after the first of them.
 const GIVE_UP_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// Prompt of the daemon's resume (in English to save tokens).
@@ -115,7 +115,7 @@ impl Shared {
         lock(&self.inner).state.sessions.get(sid).cloned()
     }
 
-    fn is_waiting_for_quota(&self, sid: &str) -> bool {
+    pub(crate) fn is_waiting_for_quota(&self, sid: &str) -> bool {
         lock(&self.inner)
             .state
             .sessions
@@ -514,7 +514,9 @@ impl Shared {
             } else if self.is_past_giving_up(&s.id, now_ms) {
                 self.end_quota_wait(
                     &s.id,
-                    tr!("額度用完超過 24 小時仍無法接續，請手動 :resume (resume_after_quota)"),
+                    tr!(
+                        "額度用完，重試超過 24 小時仍無法接續，請手動 :resume (resume_after_quota)"
+                    ),
                 );
             } else {
                 self.report_long_wait(&s.id, now_ms);
@@ -526,7 +528,8 @@ impl Shared {
         }
     }
 
-    /// Whether retries without a known reset have gone on for too long.
+    /// Whether retries without a known reset have gone on for too long. One that is due is still
+    /// made, as the host may have been asleep until now.
     fn is_past_giving_up(&self, sid: &str, now_ms: u64) -> bool {
         let inner = lock(&self.inner);
         let Some(s) = inner.state.sessions.get(sid) else {
@@ -534,10 +537,11 @@ impl Shared {
         };
         let is_guessing = s
             .quota_resume_eta(inner.state.quotas.get(s.kind.id()), now_ms)
-            .is_some_and(|eta| !eta.is_reset_known);
+            .is_some_and(|eta| !eta.is_reset_known && eta.at_ms > now_ms);
         is_guessing
             && s.quota_streak
-                .is_some_and(|k| now_ms.saturating_sub(k.since_ms) >= GIVE_UP_MS)
+                .and_then(|k| k.retrying_since_ms)
+                .is_some_and(|since| now_ms.saturating_sub(since) >= GIVE_UP_MS)
     }
 
     fn resume_after_quota(self: &Arc<Self>, sid: &str, now_ms: u64) {
@@ -595,6 +599,7 @@ mod tests {
             since_ms: 0,
             failures: MAX_QUOTA_RESUMES,
             retries: 0,
+            retrying_since_ms: None,
         });
         assert!(!may_wait(&s, true), "gave up");
         s.quota_streak = None;

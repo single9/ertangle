@@ -177,7 +177,7 @@ When an agent runs out of quota, its session stops but keeps its tasks and queue
 
 - When the resume is more than 6 hours away (a used-up weekly window, say), the note shows date and time, the TUI notifies you once, the tasks in progress are set to `blocked` and the parent session is told, so the work can be reassigned. They return to `doing` when the session resumes. You can also move it to another agent with `:handoff`.
 - When the reset time was known at the limit, it resumes after the reset. A resume that runs out of quota again before finishing a turn counts as a failure, and it stops trying after three in a row.
-- Without a known reset time it retries: after 5 minutes when the quota data does not read as used up, after 30 minutes when there is no quota data, doubling up to 4 hours. These retries do not count toward the three, and they stop 24 hours after the first limit.
+- Without a known reset time it retries: after 5 minutes when the quota data does not read as used up, after 30 minutes when there is no quota data, doubling up to 4 hours. These retries do not count toward the three, and they stop 24 hours after the first retry.
 - Once it has stopped trying, continue with `ertangle resume <session>`.
 - One session per agent is resumed at a time, parents before children.
 - `kill` on a waiting session only cancels the resume and keeps the session. Removing, resuming by hand, handing off, or exceeding a budget or token limit also ends the wait.

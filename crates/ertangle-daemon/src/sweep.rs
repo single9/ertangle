@@ -81,6 +81,11 @@ impl SweepReport {
     }
 }
 
+/// Why a session waiting for its quota is not cleaned up.
+pub(crate) fn waiting_reason() -> String {
+    tr!("等待額度重置後接續，要清理請先結束 (kill)")
+}
+
 impl Shared {
     /// Reason the session's worktree must be kept, or `None` when it is merged, clean or gone.
     fn merge_block(&self, s: &Session) -> Option<String> {
@@ -106,7 +111,11 @@ impl Shared {
 
     /// Stops the agent if alive, removes a merged worktree (when no other session shares
     /// it) and drops the session from the list (archiving it when resumable).
+    /// A session waiting for its quota is refused: it still has work to resume.
     pub(crate) fn retire_session(self: &Arc<Self>, s: &Session) -> Result<(), String> {
+        if self.is_waiting_for_quota(&s.id) {
+            return Err(waiting_reason());
+        }
         if s.branch.is_some() {
             if let Some(user) = self.cwd_in_use_by_other(s) {
                 return Err(tr!("worktree 仍被 {user} 使用", user = user));

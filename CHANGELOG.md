@@ -21,6 +21,7 @@ Upgrading: the default theme is now `mint`. To keep the old look, choose `amber`
 - *(daemon)* Keep a scratch worker in its parent's project instead of listing it as a project of its own
 - *(daemon)* Keep the members of a playbook when a same-name entry only sets `enabled` or `description`
 - *(config)* Stop applying the global model of a role when a project gives that role another agent
+- *(tui)* Report when the Web address or port could not be saved, instead of saying it was
 
 ## [1.17.0] - 2026-12-24
 

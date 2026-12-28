@@ -561,11 +561,21 @@ pub(crate) fn handle_gc(
     };
     let mut removed = 0usize;
     let mut skipped: Vec<String> = Vec::new();
+    let mut can_force = false;
     // Multiple sessions sharing a worktree (handoff) are only cleaned once.
     let mut seen_cwd = std::collections::HashSet::new();
     for s in candidates {
         let repo = session_repo(&default_cwd, &s);
         if !seen_cwd.insert(s.cwd.clone()) || crate::git::worktree_gone(&repo, &s) {
+            continue;
+        }
+        // Not even with `force`: the resume needs the worktree.
+        if shared.is_waiting_for_quota(&s.id) {
+            skipped.push(tr!(
+                "{label} ({reason})",
+                label = s.label,
+                reason = crate::sweep::waiting_reason()
+            ));
             continue;
         }
         if let Some(user) = shared.cwd_in_use_by_other(&s) {
@@ -579,6 +589,7 @@ pub(crate) fn handle_gc(
         if !force {
             if let Some(reason) = gc_block_reason(&repo, &s) {
                 skipped.push(tr!("{label} ({reason})", label = s.label, reason = reason));
+                can_force = true;
                 continue;
             }
         }
@@ -590,10 +601,13 @@ pub(crate) fn handle_gc(
     let mut note = tr!("已清理 {removed} 個 worktree", removed = removed);
     if !skipped.is_empty() {
         note.push_str(&tr!(
-            "；略過 {count} 個：{list} (可用 --force 強制移除)",
+            "；略過 {count} 個：{list}",
             count = skipped.len(),
             list = skipped.join("、")
         ));
+        if can_force {
+            note.push_str(&tr!(" (可用 --force 強制移除)"));
+        }
     }
     let _ = reply.send(Frame::ok_note(note));
 }

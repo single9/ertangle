@@ -3140,9 +3140,13 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
                 Some(ertangle_daemon::config::TomlValue::String(value.clone())),
             )
         };
-        // Write config file and notify daemon; keep current state on failure.
-        let _ = Config::set_toml(&path, &["web"], "enabled", enabled_val);
-        let _ = Config::set_toml(&path, &["web"], "addr", addr_val);
+        // The daemon is told only what was saved, or it would change back at its next start.
+        let saved = Config::set_toml(&path, &["web"], "enabled", enabled_val)
+            .and_then(|()| Config::set_toml(&path, &["web"], "addr", addr_val));
+        if let Err(e) = saved {
+            app.status = tr!("寫入設定失敗：{e}", e = e);
+            return;
+        }
         s.cfg = Config::load_file(&path);
         if let Some(w) = writer {
             if value.is_empty() {
@@ -3262,8 +3266,10 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
                 .ok()
                 .map(ertangle_daemon::config::TomlValue::Integer)
         };
-        // Write config file; keep current state on failure.
-        let _ = Config::set_toml(&path, &["web"], "port", port_val);
+        if let Err(e) = Config::set_toml(&path, &["web"], "port", port_val) {
+            app.status = tr!("寫入設定失敗：{e}", e = e);
+            return;
+        }
         s.cfg = Config::load_file(&path);
         if s.cfg.web.is_enabled() {
             if let Some(w) = writer {

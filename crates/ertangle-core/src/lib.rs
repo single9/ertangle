@@ -631,6 +631,9 @@ pub struct QuotaStreak {
     pub failures: u32,
     /// Resumes made on a guess, with backoff.
     pub retries: u32,
+    /// The first of those since the last known reset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retrying_since_ms: Option<u64>,
 }
 
 /// Who resumed a session, and why.
@@ -2179,6 +2182,7 @@ impl State {
                 since_ms: now_ms,
                 failures: 0,
                 retries: 0,
+                retrying_since_ms: None,
             });
             s.quota_wait = Some(QuotaWait {
                 since_ms: now_ms,
@@ -2417,9 +2421,11 @@ impl State {
                         (ResumeKind::Manual, _) => s.quota_streak = None,
                         (ResumeKind::AfterReset, Some(streak)) => {
                             streak.failures = streak.failures.saturating_add(1);
+                            streak.retrying_since_ms = None;
                         }
                         (ResumeKind::Retry, Some(streak)) => {
                             streak.retries = streak.retries.saturating_add(1);
+                            streak.retrying_since_ms.get_or_insert(rec.ts);
                         }
                         (_, None) => {}
                     }
@@ -6978,6 +6984,7 @@ mod quota_wait_tests {
             since_ms: 1000,
             failures: 0,
             retries,
+            retrying_since_ms: None,
         });
         s
     }
@@ -7056,14 +7063,17 @@ mod quota_wait_tests {
         apply(&mut st, 200, Event::QuotaUpdated { quota: late });
         let wait = st.sessions["s1"].quota_wait.clone().unwrap();
         assert_eq!(wait.reset_ms, Some(5000));
-        for (by, expected) in [
-            (ResumeKind::AfterReset, Some((1, 0))),
-            (ResumeKind::Retry, Some((1, 1))),
-            (ResumeKind::Manual, None),
+        for (by, ts, expected) in [
+            (ResumeKind::Retry, 250, Some((0, 1, Some(250)))),
+            (ResumeKind::Retry, 260, Some((0, 2, Some(250)))),
+            // A known reset starts the count of retries over.
+            (ResumeKind::AfterReset, 270, Some((1, 2, None))),
+            (ResumeKind::Retry, 280, Some((1, 3, Some(280)))),
+            (ResumeKind::Manual, 290, None),
         ] {
             apply(
                 &mut st,
-                300,
+                ts,
                 Event::QuotaWaitResumed {
                     session: "s1".into(),
                     by,
@@ -7071,7 +7081,10 @@ mod quota_wait_tests {
             );
             assert_eq!(st.sessions["s1"].quota_wait, None);
             let streak = st.sessions["s1"].quota_streak;
-            assert_eq!(streak.map(|k| (k.failures, k.retries)), expected);
+            assert_eq!(
+                streak.map(|k| (k.failures, k.retries, k.retrying_since_ms)),
+                expected
+            );
             apply(&mut st, 400, limited());
         }
         apply(

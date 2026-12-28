@@ -2304,7 +2304,9 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
         Vec::new()
     };
     if !sharers.is_empty() {
-        shared.end_quota_wait(&sid, cancelled_note());
+        if !cancel_wait_to_remove(shared, reply, &s) {
+            return;
+        }
         shared.emit(Event::SessionRemoved {
             session: sid.clone(),
         });
@@ -2329,12 +2331,16 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
                 return;
             }
         }
+        if !cancel_wait_to_remove(shared, reply, &s) {
+            return;
+        }
         if let Err(e) = crate::git::remove_worktree(&repo, &s, force) {
             let _ = reply.send(Frame::error(tr!("移除 worktree 失敗：{e}", e = e)));
             return;
         }
+    } else if !cancel_wait_to_remove(shared, reply, &s) {
+        return;
     }
-    shared.end_quota_wait(&sid, cancelled_note());
     shared.emit(Event::SessionRemoved {
         session: sid.clone(),
     });
@@ -2346,6 +2352,24 @@ pub(crate) fn handle_remove(shared: &Arc<Shared>, reply: &ClientTx, session: Str
     shared.clear_queue_for_ended(&sid, true);
     shared.discard_scratch(&s);
     let _ = reply.send(Frame::ok_note(tr!("已移除 {label}", label = s.label)));
+}
+
+/// Ends the quota wait `s` had when its removal began, before anything of it is removed, so that
+/// the daemon cannot resume it meanwhile. Replies with an error and returns `false` when the
+/// daemon was faster.
+fn cancel_wait_to_remove(shared: &Arc<Shared>, reply: &ClientTx, s: &Session) -> bool {
+    if s.quota_wait.is_none() || shared.end_quota_wait(&s.id, cancelled_note()) {
+        return true;
+    }
+    let is_live = lock(&shared.inner)
+        .state
+        .sessions
+        .get(&s.id)
+        .is_some_and(|now| now.status.is_live());
+    if is_live {
+        let _ = reply.send(Frame::error(tr!("session 仍在執行，請先結束 (kill)")));
+    }
+    !is_live
 }
 
 fn cancelled_note() -> String {

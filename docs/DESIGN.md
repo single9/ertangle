@@ -321,7 +321,7 @@ CLI 內部直接打 daemon 的 control socket，零額外成本。
   - 接續前發出 `QuotaWaitResumed` (移除 `pending_prompts`)，啟動後把它們放回 daemon 佇列的最前面。agent 端佇列隨舊處理程序消失，所以必須重送。
   - 互斥：啟動接續的 agent 與結束等待的每條路徑都持有 `resume_lock` (`resume_session` 內部取得)，daemon 自己的接續在鎖內找不到等待就不啟動。
   - 等待中收到的 prompt 與進入等待時的佇列寫進 `pending_prompts`，重啟後仍在。帶附件的 prompt 與排在它後面的留在記憶體佇列，因為附件內容 (單檔最大 5 MB) 不適合寫進事件 log，重啟後會遺失。
-  - `Session.quota_streak` 是迴圈防護：已知重置時間的接續算 `failures`，猜測的重試算 `retries` (決定退避)，回合完成 (`Busy` → `Idle`) 或手動接續清除。`failures` 到 3 就不再等待，沒有重置時間的重試在第一次撞到上限 24 小時後放棄。
+  - `Session.quota_streak` 是迴圈防護：已知重置時間的接續算 `failures`，猜測的重試算 `retries` (決定退避)，回合完成 (`Busy` → `Idle`) 或手動接續清除。`failures` 到 3 就不再等待，沒有重置時間的重試在第一次重試 (`retrying_since_ms`，已知重置時間的接續會清除) 24 小時後放棄。
   - daemon 不格式化本地時間，只傳 epoch 毫秒。TUI 與 Web 用自己的時區顯示，給 agent 的訊息用 RFC 3339 UTC。
   - 不接續而結束等待 (kill、rm、超過上限、設定關閉) 時發 `QuotaWaitDropped`，再照一般結束的 session 封鎖任務。
   - daemon 重啟時，只因額度已滿而不能自動接續的 session，若符合同一個判斷 (`should_wait_for_quota`，含 `[handoff] auto`)，發 `QuotaWaitStarted`。

@@ -483,9 +483,20 @@ impl Inner {
         s.status == SessionStatus::Sleeping && !self.sessions.contains_key(&s.id)
     }
 
-    /// Whether `event` is a live status for a session that was already stopped: the adapter
-    /// thread of a killed agent can still deliver one, which would bring the session back.
+    /// Whether `event` is a live status or the start of a quota wait for a session that was
+    /// already stopped: the adapter thread of a killed agent can still deliver one, which would
+    /// bring the session back.
     fn is_late_status(&self, event: &Event) -> bool {
+        if let Event::SessionLimited {
+            session,
+            wait: true,
+            ..
+        } = event
+        {
+            // The handle is registered before the first event is read, and a kill drops it before
+            // it marks the session exited.
+            return !self.sessions.contains_key(session);
+        }
         let Event::SessionStatus { session, status } = event else {
             return false;
         };
@@ -795,12 +806,15 @@ impl Shared {
             .collect()
     }
 
+    /// Another session that is live, or waits to be resumed, in the same directory.
     pub(crate) fn cwd_in_use_by_other(&self, s: &Session) -> Option<String> {
         lock(&self.inner)
             .state
             .sessions
             .values()
-            .find(|o| o.id != s.id && o.cwd == s.cwd && o.status.is_live())
+            .find(|o| {
+                o.id != s.id && o.cwd == s.cwd && (o.status.is_live() || o.quota_wait.is_some())
+            })
             .map(|o| o.label.clone())
     }
 

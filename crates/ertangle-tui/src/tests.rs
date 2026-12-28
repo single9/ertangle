@@ -15808,3 +15808,35 @@ fn settings_sub_list_click_confirms_and_outside_click_closes() {
     assert_eq!(app.mode, Mode::Normal);
     assert!(app.settings.is_none());
 }
+
+#[test]
+fn web_settings_that_cannot_be_saved_say_so_and_leave_the_daemon_alone() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
+    for (item, choice) in [
+        (crate::settings::Item::WebCompanion, "127"),
+        (crate::settings::Item::WebPort, "8080"),
+    ] {
+        let dir = ertangle_test_support::temp_dir("ertangle-web-unsaved");
+        let mut app = test_app();
+        app.global_config_path = dir.join("config.toml");
+        // A mistyped key elsewhere in the file makes every write fail.
+        let bad = "[agent_spawn]\nallowed_models = \"opus\"\n";
+        std::fs::write(&app.global_config_path, bad).unwrap();
+        crate::settings::open(&mut app);
+        app.settings.as_mut().unwrap().cursor = crate::settings::ITEMS
+            .iter()
+            .position(|i| *i == item)
+            .unwrap();
+        crate::settings::handle_key(&mut app, None, key(KeyCode::Enter));
+        for c in choice.chars() {
+            crate::settings::handle_key(&mut app, None, key(KeyCode::Char(c)));
+        }
+
+        crate::settings::handle_key(&mut app, None, key(KeyCode::Enter));
+
+        assert!(app.status.contains("寫入設定失敗"), "{}", app.status);
+        let kept = std::fs::read_to_string(&app.global_config_path).unwrap();
+        assert_eq!(kept, bad);
+    }
+}

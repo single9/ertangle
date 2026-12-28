@@ -1,5 +1,5 @@
 use super::*;
-use ertangle_core::{Quota, QuotaWait, QuotaWindow, ResumeKind};
+use ertangle_core::{Quota, QuotaStreak, QuotaWait, QuotaWindow, ResumeKind};
 
 use crate::quota_resume::{MAX_QUOTA_RESUMES, QUOTA_RESUME_PROMPT};
 
@@ -646,13 +646,160 @@ fn retries_without_a_known_reset_stop_after_a_day() {
     let dir = temp_cwd();
     busy_session(&shared, "w1", None, &dir);
     hit_limit(&shared, "w1");
-    let first = waiting(&shared, "w1").expect("waiting").since_ms;
+    let since = waiting(&shared, "w1").expect("waiting").since_ms;
+    let set_streak = |first_limit, first_retry| {
+        let mut inner = lock(&shared.inner);
+        let s = inner.state.sessions.get_mut("w1").unwrap();
+        s.quota_streak = Some(QuotaStreak {
+            since_ms: first_limit,
+            failures: 1,
+            retries: 1,
+            retrying_since_ms: first_retry,
+        });
+    };
 
-    shared.run_quota_resumes(first + 24 * HOUR);
+    // The time spent waiting for a known reset does not count.
+    set_streak(since - 72 * HOUR, None);
+    shared.run_quota_resumes(since + 1);
+    assert!(waiting(&shared, "w1").is_some());
 
+    set_streak(since - 72 * HOUR, Some(since - 24 * HOUR));
+    shared.run_quota_resumes(since + 1);
     assert_eq!(waiting(&shared, "w1"), None);
     let text = note(&shared, "w1");
     assert!(text.contains("resume_after_quota"), "{text}");
+}
+
+#[test]
+fn a_retry_that_came_due_while_the_host_slept_is_still_made() {
+    setup_fake_claude();
+    let shared = test_shared();
+    let dir = temp_cwd();
+    busy_session(&shared, "w1", None, &dir);
+    hit_limit(&shared, "w1");
+    let since = waiting(&shared, "w1").expect("waiting").since_ms;
+
+    shared.run_quota_resumes(since + 48 * HOUR);
+
+    assert_eq!(waiting(&shared, "w1"), None);
+    assert!(shared.control("w1").is_some());
+    kill_all_sessions(&shared);
+}
+
+#[test]
+fn a_limit_reported_after_a_kill_does_not_start_a_wait() {
+    // The kill has dropped the control handle, before and after it marked the session exited.
+    for is_marked in [false, true] {
+        let shared = test_shared();
+        let dir = temp_cwd();
+        busy_session(&shared, "w1", None, &dir);
+        lock(&shared.inner).sessions.remove("w1");
+        if is_marked {
+            shared.emit(Event::SessionExited {
+                session: "w1".into(),
+                code: None,
+            });
+        }
+
+        hit_limit(&shared, "w1");
+
+        assert_eq!(waiting(&shared, "w1"), None);
+        assert!(!note(&shared, "w1").contains("resume_after_quota"));
+    }
+}
+
+/// A waiting worker with a clean worktree of its own. Returns the worktree.
+fn waiting_worker(shared: &Arc<Shared>) -> std::path::PathBuf {
+    let repo = temp_cwd();
+    init_repo(&repo);
+    let wt = repo.join("wt");
+    let path = wt.to_str().unwrap();
+    git_in(&repo, &["worktree", "add", "-q", "-b", "ertangle/w1", path]);
+    busy_session(shared, "w1", None, &wt);
+    {
+        let mut inner = lock(&shared.inner);
+        let s = inner.state.sessions.get_mut("w1").unwrap();
+        s.branch = Some("ertangle/w1".into());
+        s.repo_root = Some(repo.display().to_string());
+    }
+    hit_limit(shared, "w1");
+    assert!(waiting(shared, "w1").is_some());
+    wt
+}
+
+#[test]
+fn a_manual_cleanup_keeps_a_waiting_session_and_its_worktree() {
+    let shared = test_shared();
+    let wt = waiting_worker(&shared);
+    fs::write(wt.join("unsaved.txt"), "work").unwrap();
+    // An ended session in the same worktree must not take it away either.
+    add_session(
+        &shared,
+        "w0",
+        "w0",
+        SessionStatus::Exited,
+        MockCtl::default().as_ctl(),
+        &wt,
+    );
+    {
+        let mut inner = lock(&shared.inner);
+        let from = inner.state.sessions["w1"].clone();
+        let s = inner.state.sessions.get_mut("w0").unwrap();
+        s.branch = from.branch;
+        s.repo_root = from.repo_root;
+    }
+
+    for target in [None, Some("w1".to_string()), Some("w0".to_string())] {
+        let reply = request(
+            &shared,
+            Request::WorktreeGc {
+                session: target,
+                force: true,
+            },
+        );
+        assert!(matches!(reply, Frame::Ok { .. }), "{reply:?}");
+        assert!(wt.join("unsaved.txt").exists());
+    }
+    fs::remove_file(wt.join("unsaved.txt")).unwrap();
+    let reply = request(&shared, Request::Prune { project: None });
+
+    assert!(matches!(reply, Frame::Ok { .. }), "{reply:?}");
+    assert!(wt.exists());
+    assert!(waiting(&shared, "w1").is_some());
+}
+
+#[test]
+fn a_prune_keeps_a_waiting_session_without_a_branch() {
+    let shared = test_shared();
+    waiting_session(&shared, "w1", None);
+
+    let report = shared.prune_sessions(None);
+
+    assert_eq!((report.archived, report.skipped.len()), (0, 1));
+    assert!(waiting(&shared, "w1").is_some());
+}
+
+#[test]
+fn a_removal_ends_the_wait_before_it_touches_the_worktree() {
+    let shared = test_shared();
+    let wt = waiting_worker(&shared);
+    // Refused: the wait goes on.
+    fs::write(wt.join("unsaved.txt"), "work").unwrap();
+    let remove = |force| {
+        request(
+            &shared,
+            Request::SessionRemove {
+                session: "w1".into(),
+                force,
+            },
+        )
+    };
+    assert!(matches!(remove(false), Frame::Error { .. }));
+    assert!(waiting(&shared, "w1").is_some());
+
+    assert!(matches!(remove(true), Frame::Ok { .. }));
+    assert!(!wt.exists());
+    assert!(!lock(&shared.inner).state.sessions.contains_key("w1"));
 }
 
 #[test]
@@ -677,6 +824,13 @@ fn queued_prompts_survive_a_restart_with_their_sender() {
     s.kind = AgentKind::ClaudeCode;
     s.native_id = Some("native".into());
     first.emit(Event::SessionStarted { session: s });
+    lock(&first.inner).sessions.insert(
+        "w1".into(),
+        SessionEntry {
+            ctl: MockCtl::default().as_ctl(),
+            run: "run".into(),
+        },
+    );
     lock(&first.inner)
         .queues
         .entry("w1".into())

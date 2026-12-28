@@ -1444,8 +1444,12 @@ impl Config {
         for (k, v) in local.roles {
             let e = out.roles.entry(k).or_default();
             if let Some(agent) = v.agent {
-                // A model belongs to its agent, so another agent does not inherit it.
-                if e.agent.as_deref().and_then(AgentKind::parse) != AgentKind::parse(&agent) {
+                // A model belongs to its agent, so another agent does not inherit it. One set
+                // without an agent applies to any.
+                if e.agent
+                    .as_deref()
+                    .is_some_and(|a| AgentKind::parse(a) != AgentKind::parse(&agent))
+                {
                     e.model = None;
                 }
                 e.agent = Some(agent);
@@ -5289,6 +5293,12 @@ blocked_models = []
             Some("gpt-5")
         );
         assert_eq!(model("").as_deref(), Some("sonnet"));
+
+        // A model set without an agent is meant for any agent.
+        let global = Config::parse("[roles.worker]\nmodel = \"opus\"\n").unwrap();
+        let local = Config::parse("[roles.worker]\nagent = \"claude\"\n").unwrap();
+        let merged = Config::layered(global, local);
+        assert_eq!(merged.roles["worker"].model.as_deref(), Some("opus"));
     }
 
     #[test]

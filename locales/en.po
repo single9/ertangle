@@ -2850,12 +2850,12 @@ msgid "建立 PR 失敗：{e}"
 msgstr "Failed to create PR: {e}"
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs
-msgid "{label} (worktree 仍被 {user} 使用)"
-msgstr "{label} (worktree still in use by {user})"
-
-#: crates/ertangle-daemon/src/handlers/worktree.rs
 msgid "{label} ({reason})"
 msgstr "{label} ({reason})"
+
+#: crates/ertangle-daemon/src/handlers/worktree.rs
+msgid "{label} (worktree 仍被 {user} 使用)"
+msgstr "{label} (worktree still in use by {user})"
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs
 msgid "{label} (移除失敗：{e})"
@@ -2866,8 +2866,13 @@ msgid "已清理 {removed} 個 worktree"
 msgstr "Cleaned up {removed} worktree(s)"
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs
-msgid "；略過 {count} 個：{list} (可用 --force 強制移除)"
-msgstr "; skipped {count}: {list} (use --force to remove anyway)"
+#: crates/ertangle-daemon/src/sweep.rs
+msgid "；略過 {count} 個：{list}"
+msgstr "; skipped {count}: {list}"
+
+#: crates/ertangle-daemon/src/handlers/worktree.rs
+msgid " (可用 --force 強制移除)"
+msgstr " (use --force to remove anyway)"
 
 #: crates/ertangle-daemon/src/handlers/worktree.rs
 msgid "已送出審查註解"
@@ -3052,8 +3057,8 @@ msgid "額度用完，已取消自動接續 (resume_after_quota)"
 msgstr "Quota used up, automatic resume cancelled (resume_after_quota)"
 
 #: crates/ertangle-daemon/src/quota_resume.rs
-msgid "額度用完超過 24 小時仍無法接續，請手動 :resume (resume_after_quota)"
-msgstr "Quota still used up after 24 hours, run :resume by hand (resume_after_quota)"
+msgid "額度用完，重試超過 24 小時仍無法接續，請手動 :resume (resume_after_quota)"
+msgstr "Quota used up, still no luck after 24 hours of retries, run :resume by hand (resume_after_quota)"
 
 #: crates/ertangle-daemon/src/quota_resume.rs
 msgid "額度重置後自動接續失敗：{e} (resume_after_quota)"
@@ -3228,8 +3233,8 @@ msgid "已封存 {n} 個 session"
 msgstr "Archived {n} session(s)"
 
 #: crates/ertangle-daemon/src/sweep.rs
-msgid "；略過 {count} 個：{list}"
-msgstr "; skipped {count}: {list}"
+msgid "等待額度重置後接續，要清理請先結束 (kill)"
+msgstr "waiting to resume after the quota reset, kill it first to clean it up"
 
 #: crates/ertangle-daemon/src/sweep.rs
 msgid "worktree 仍被 {user} 使用"
@@ -8964,6 +8969,12 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "；略過 {count} 個：{list} (可用 --force 強制移除)"
+#~ msgstr "; skipped {count}: {list} (use --force to remove anyway)"
+
+#~ msgid "額度用完超過 24 小時仍無法接續，請手動 :resume (resume_after_quota)"
+#~ msgstr "Quota still used up after 24 hours, run :resume by hand (resume_after_quota)"
 
 #~ msgid "tui.theme_colors：逐項覆寫主題顏色，格式為 NAME=VALUE (例如 accent=#ea9a66)，project_palette 以逗號分隔。按 Enter 開啟清單，輸入 NAME=VALUE 可新增或覆寫，按 Del 刪除。下次啟動 TUI 生效。僅限全域。"
 #~ msgstr "tui.theme_colors: per-token theme color overrides as NAME=VALUE (e.g. accent=#ea9a66); project_palette is comma-separated. Press Enter to open the list, type NAME=VALUE to add or replace, press Del to remove. Applies at the next TUI start. Global only."
