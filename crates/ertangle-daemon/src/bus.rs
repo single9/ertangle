@@ -163,6 +163,39 @@ struct DeliveryTargets {
     idle_targets: Vec<IdleNudgeTarget>,
     /// Recipients without a process, to be resumed before they can be told.
     dormant: Vec<SessionId>,
+    /// What happens to a direct message; `None` when another note already says it, and for
+    /// broadcasts and channels, where a list of recipients would cost the sender tokens.
+    reception: Option<Reception>,
+}
+
+/// What a direct message's recipient does with it, told to the sender in the reply to the send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reception {
+    /// Handed to a blocking `ertangle_wait` / `ertangle_ask`.
+    TakenByWaiter,
+    /// Prompted right away.
+    Woken,
+    /// Has no process; told once it is resumed.
+    Resuming,
+    /// Told once it is idle and its queue is empty.
+    AfterCurrentWork,
+    /// Like [`Self::AfterCurrentWork`], but a person has to answer an approval first.
+    AfterApproval,
+    /// A kind that never wakes anyone.
+    InboxOnly,
+}
+
+impl Reception {
+    fn note(self) -> String {
+        match self {
+            Self::TakenByWaiter => tr!("收件者正在等候，已直接收到"),
+            Self::Woken => tr!("已喚醒收件者"),
+            Self::Resuming => tr!("收件者休眠中，正在恢復，恢復後會收到提醒"),
+            Self::AfterCurrentWork => tr!("收件者忙碌中，做完手上的工作後會收到提醒"),
+            Self::AfterApproval => tr!("收件者正在等待核准，核准並做完後會收到提醒"),
+            Self::InboxOnly => tr!("僅存入 inbox，不喚醒收件者"),
+        }
+    }
 }
 
 fn cross_project_badge(sender_proj: Option<&str>, recipient_proj: Option<&str>) -> String {
@@ -279,8 +312,9 @@ impl Shared {
     ///
     /// Wake rules:
     /// * Direct messages (`Direct`) and broadcast/channel messages (`Broadcast` / `Channel`) wake recipients.
-    /// * Only `Idle` / `Sleeping` sessions are woken; `Busy` means currently working, so the message stays in
-    ///   the inbox and is recorded in `pending_nudge`: once the session returns to `Idle` and queued prompts
+    /// * Only `Idle` / `Sleeping` sessions with an empty queue are woken; any other live session (working,
+    ///   starting, waiting for an approval) cannot take a prompt yet, so the message stays in the inbox and
+    ///   is recorded in `pending_nudge`: once the session returns to `Idle` and queued prompts
     ///   (T19) have drained, [`Self::nudge_unread_if_idle`] merges any still-unread messages into a single nudge
     ///   (each message is nudged at most once; messages already consumed by a waiter or `ertangle_inbox`, or
     ///   sessions that are `over_budget`, are skipped).
@@ -406,8 +440,16 @@ impl Shared {
             let _ = append_mailbox(&cwd, &sid, &message);
         }
 
-        self.send_idle_nudges(&message, targets.idle_targets);
+        let all_told = self.send_idle_nudges(&message, targets.idle_targets);
         self.wake_recipients(targets.dormant);
+        // A failed nudge means the recipient's process is gone, so do not claim that it was woken.
+        let reception = targets
+            .reception
+            .filter(|r| all_told || *r != Reception::Woken);
+        // A quiet duplicate already has its own note.
+        if let (false, Some(reception)) = (quiet, reception) {
+            route_notes.push(reception.note());
+        }
 
         Ok((msg_id, route_notes))
     }
@@ -449,6 +491,7 @@ impl Shared {
         let mut idle_targets = Vec::new();
         let mut busy_nudge_sids = Vec::new();
         let mut dormant = Vec::new();
+        let mut reception = None;
         for s in inner.state.sessions.values() {
             if !inner.state.message_matches_session(message, s) {
                 continue;
@@ -461,21 +504,31 @@ impl Shared {
                 continue;
             }
 
-            if !kind_wakes_recipient(kind)
-                || quota_exhausted(&inner.state, &s.id)
-                || s.id == from_sid
-                || s.over_budget
-                || woken_by_waiter.contains(&s.id)
-            {
+            if woken_by_waiter.contains(&s.id) {
+                reception = Some(Reception::TakenByWaiter);
                 continue;
             }
-            if s.status == SessionStatus::Busy {
+            // An ended recipient is already reported when the target is resolved.
+            if !s.status.is_live() {
+                continue;
+            }
+            if !kind_wakes_recipient(kind) {
+                reception = Some(Reception::InboxOnly);
+                continue;
+            }
+            if quota_exhausted(&inner.state, &s.id) || s.id == from_sid || s.over_budget {
+                continue;
+            }
+            // Cannot take a prompt now: told by the unread reminder once idle.
+            let can_take_prompt = matches!(s.status, SessionStatus::Idle | SessionStatus::Sleeping)
+                && inner.queues.get(&s.id).is_none_or(|q| q.is_empty());
+            if !can_take_prompt {
+                reception = Some(if s.status == SessionStatus::WaitingApproval {
+                    Reception::AfterApproval
+                } else {
+                    Reception::AfterCurrentWork
+                });
                 busy_nudge_sids.push(s.id.clone());
-                continue;
-            }
-            if !matches!(s.status, SessionStatus::Idle | SessionStatus::Sleeping)
-                || inner.queues.get(&s.id).is_some_and(|q| !q.is_empty())
-            {
                 continue;
             }
             if let Some(entry) = inner.sessions.get(&s.id) {
@@ -485,7 +538,9 @@ impl Shared {
                     ctl: entry.ctl.clone(),
                     proj_tag,
                 });
+                reception = Some(Reception::Woken);
             } else if inner.is_dormant(s) {
+                reception = Some(Reception::Resuming);
                 dormant.push(s.id.clone());
                 // Delivered by the unread reminder once resumed.
                 busy_nudge_sids.push(s.id.clone());
@@ -502,6 +557,7 @@ impl Shared {
             mailbox_dirs,
             idle_targets,
             dormant,
+            reception: reception.filter(|_| matches!(message.to, Target::Direct(_))),
         }
     }
 
@@ -517,7 +573,9 @@ impl Shared {
         }
     }
 
-    fn send_idle_nudges(&self, message: &BusMessage, idle_targets: Vec<IdleNudgeTarget>) {
+    /// Returns whether every target took the prompt.
+    fn send_idle_nudges(&self, message: &BusMessage, idle_targets: Vec<IdleNudgeTarget>) -> bool {
+        let mut all_told = true;
         for IdleNudgeTarget { sid, ctl, proj_tag } in idle_targets {
             self.wake_if_sleeping(&sid, &ctl);
             let reply_hint = match &message.to {
@@ -535,11 +593,14 @@ impl Shared {
                 message.kind.id(),
                 message.body,
             );
-            // Ignore nudge send failure (e.g. process has already exited)
+            // A failed nudge (e.g. process has already exited) does not fail the send
             if ctl.send_input(&nudge).is_ok() {
                 mark_delivered(&mut lock(&self.inner), &sid, &message.id);
+            } else {
+                all_told = false;
             }
         }
+        all_told
     }
 }
 

@@ -218,7 +218,28 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | Stopped-session send prompt | Confirms before sending a prompt to an exited, failed, or sleeping session, automatically resuming/waking it (preserving draft on cancel) |
 | `Alt-Enter` | **Queue prompt**: If session is busy, queues in daemon to send automatically when idle; queued prompts appear dimmed and marked `[queued]` at the end of the transcript until delivered |
 | `Enter` while the agent is busy | Sends the prompt to the agent at once; it shows dimmed and marked `[pending · S send now]` until the agent takes it (Claude and Codex between steps, ACP agents one at a time after the previous turn; press `S` or `:sendnow` to interrupt the current turn and deliver pending prompts immediately; after `x` or a usage limit, prompts an ACP agent has not taken yet are not sent, and the transcript says how many; Claude goes on to answer the prompts it already received after `x`), then becomes a normal prompt line where the agent read it |
+| `Ctrl-T` (also `:move` or `Space m v`) | **Move a prompt to another session**, see [below](#move-a-prompt-typed-in-the-wrong-session) |
 | `↑` / `↓` | Cycle command and prompt input history (persisted across restarts) |
+
+The title of the input box starts with `→ project · session`, the one that receives the text.
+
+#### Move a prompt typed in the wrong session
+
+1. Press `Ctrl-T` while typing to move the draft. With an empty input box, or with `:move` or `Space m v` in Normal mode, the newest prompt you sent to the selected session is moved instead.
+2. Pick the target session. The list covers every running session in all projects and hosts, and typing filters it. `Esc` cancels, keeps the draft and leaves the original session alone.
+3. The text is now in the input box of the target. Check it and press `Enter` to send it.
+
+What happens to a prompt that was already sent depends on how far it got:
+
+| The prompt is | In the original session |
+| --- | --- |
+| Queued | Removed from the queue |
+| Being worked on | The turn is interrupted. Files it already changed are not restored |
+| Sent, but not read by the agent yet | Cannot be taken back: the agent still answers it, and the status line says so |
+| Followed by a newer prompt | Left alone, so that the newer one is not interrupted |
+| Already answered | Nothing to do |
+
+`@file` references keep pointing to the files of the original project. When the attachments of a sent prompt cannot be recovered, the status line asks you to attach them again.
 
 ### Spawn Mode Shortcuts (Creating Sessions)
 
@@ -271,6 +292,7 @@ Press `:` to open the command line with `Tab` completion:
 - `:merge [--dry-run] [--resolve] [--strategy merge|squash|rebase]` — Merge session branch back to main
 - `:discard` / `:discard!` — (Diff view) Revert the hunk or entire file at cursor
 - `:queue` / `:unqueue` / `:queue clear` — View, pop, or clear prompt queue
+- `:move [filter]` — Move a prompt to another session, with `filter` already typed in the session list, see [Move a prompt typed in the wrong session](#move-a-prompt-typed-in-the-wrong-session)
 - `:rm` / `:clean` — Remove an exited session / purge all finished sessions
 - `:prune` — Archive merged and ended worker sessions and remove their worktrees
 - `:budget [session] <amount>` — Raise a session's usage limit: a plain number is USD, `30M` / `500k` are tokens. Without arguments, opens the limit menu of a session stopped at its limit

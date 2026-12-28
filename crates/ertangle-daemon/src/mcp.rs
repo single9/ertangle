@@ -287,7 +287,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "ertangle_send",
-            "description": "Send a message to another session (by id or label), a channel (#topic), or broadcast (*). By default, *, #topic, and labels are scoped to your current project; use `project:target` (e.g. `ertangle:*`, `ertangle:#topic`, `ertangle:coordinator`, `ertangle:worker/impl`) or `project` for cross-project delivery. For another host use `project@host:target` (the receiver matches the project name against its own known projects and asks its user when the match is ambiguous), or reply to a remote sender with its `from` value (`label@host`). Idle or sleeping recipients are woken automatically; status and artifact messages only land in the inbox without waking them.",
+            "description": "Send a message to another session (by id or label), a channel (#topic), or broadcast (*). By default, *, #topic, and labels are scoped to your current project; use `project:target` (e.g. `ertangle:*`, `ertangle:#topic`, `ertangle:coordinator`, `ertangle:worker/impl`) or `project` for cross-project delivery. For another host use `project@host:target` (the receiver matches the project name against its own known projects and asks its user when the match is ambiguous), or reply to a remote sender with its `from` value (`label@host`). Idle or sleeping recipients are woken automatically; status and artifact messages only land in the inbox without waking them. The reply's `note` says whether a direct recipient was woken or is told later.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1434,10 +1434,7 @@ where
                 Frame::Ok { note } => note.unwrap_or_default(),
                 _ => String::new(),
             };
-            let id = note
-                .split_whitespace()
-                .find(|t| t.starts_with("task_"))
-                .unwrap_or(&note);
+            let id = extract_prefixed_id(&note, "msg_").unwrap_or(&note);
             let mut out = json!({ "ok": true, "id": id, "note": note });
             if let Some(w) = note_warning(&note) {
                 if let Some(obj) = out.as_object_mut() {
@@ -3737,18 +3734,21 @@ mod merge_strategy_tests {
 
         // Scoped send: proj-b:coordinator
         let mut captured_send = None;
-        call_tool_with(
+        let sent = call_tool_with(
             "ses_a",
             "ertangle_send",
             &json!({ "to": "proj-b:coordinator", "body": "hi" }),
             |req| {
                 captured_send = Some(req.clone());
                 Ok(Frame::Ok {
-                    note: Some("已送出訊息 msg_1".into()),
+                    note: Some("已送出訊息 msg_1(已喚醒收件者)".into()),
                 })
             },
         )
         .unwrap();
+        // The id is what `reply_to` takes; the note keeps the whole reply.
+        assert_eq!(sent["id"], "msg_1");
+        assert_eq!(sent["note"], "已送出訊息 msg_1(已喚醒收件者)");
         assert!(matches!(
             captured_send,
             Some(Request::BusSend {

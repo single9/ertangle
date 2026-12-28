@@ -1,6 +1,21 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [Unreleased]
+
+### 🚀 Features
+
+- *(tui)* Move a prompt typed in the wrong session to another one with `Ctrl-T`, `:move` or `Space m v`. A prompt that was already sent is taken back when possible: removed from the queue, or its turn interrupted (T235)
+- *(tui)* Show the project and session that will receive the text at the start of the input box title (T235)
+- *(bus)* Tell the sender of a direct message whether the recipient was woken, is busy, waits for an approval or is being resumed (T236)
+
+### 🐛 Bug Fixes
+
+- *(bus)* Remind a session of messages that arrived while it was starting, waiting for an approval or had queued prompts. They were never announced before (T236)
+- *(mcp)* Return the message id in `id` of `ertangle_send` instead of the whole reply text (T236)
+- *(tui)* Attach a relative `@file` from the selected session's project instead of a same-named file in the directory where the TUI was started (T235)
+- *(tui)* Keep the status line after taking a prompt out of the queue (T235)
+
 ## [1.18.0] - 2026-12-28
 
 Upgrading: the default theme is now `mint`. To keep the old look, choose `amber` in `:settings` or set `theme = "amber"` under `[tui]`. Sessions that run out of quota now resume by themselves after the reset, which uses quota. Turn it off with `[agent_spawn] resume_after_quota = false`. The demo video in the README still shows the old theme. A project's `.ertangle/config.toml` can no longer relax permissions or choose the program, arguments or environment of an agent. If your own repo relies on that, open it and turn on "Trust this project" in `:settings`, tab 8.

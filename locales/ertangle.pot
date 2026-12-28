@@ -1976,6 +1976,30 @@ msgstr ""
 msgid "迴圈偵測：{from} → {to_key} 連續傳送相同內容超過 {cap} 次，已斷路"
 msgstr ""
 
+#: crates/ertangle-daemon/src/bus.rs
+msgid "收件者正在等候，已直接收到"
+msgstr ""
+
+#: crates/ertangle-daemon/src/bus.rs
+msgid "已喚醒收件者"
+msgstr ""
+
+#: crates/ertangle-daemon/src/bus.rs
+msgid "收件者休眠中，正在恢復，恢復後會收到提醒"
+msgstr ""
+
+#: crates/ertangle-daemon/src/bus.rs
+msgid "收件者忙碌中，做完手上的工作後會收到提醒"
+msgstr ""
+
+#: crates/ertangle-daemon/src/bus.rs
+msgid "收件者正在等待核准，核准並做完後會收到提醒"
+msgstr ""
+
+#: crates/ertangle-daemon/src/bus.rs
+msgid "僅存入 inbox，不喚醒收件者"
+msgstr ""
+
 #: crates/ertangle-daemon/src/bus.rs crates/ertangle-daemon/src/bus.rs crates/ertangle-daemon/src/xhost.rs
 msgid "已送出訊息 {msg_id}"
 msgstr ""

@@ -41,7 +41,8 @@
 | **Git 操作** | `ertangle_diff`、`ertangle_merge` | 查詢分支相對於 main 的 Diff (支援 `stat_only`、`paths`、`max_lines`，並自動摺疊大型 Lock 檔與產生檔)、請求合併 Worktree。主工作區未 commit 的變更會保留，若與分支修改了相同的檔案則拒絕合併並列出檔名 |
 
 - **專案隔離匯流排與頻道訂閱**：`*`、`#topic` 與標籤預設僅作用於目前專案。跨專案傳訊請使用 `project:target` (例如 `other-repo:coordinator`、`other-repo:#topic`、`other-repo:*`)。`#topic` 僅投遞給透過建立時 `channels` 或 `ertangle_subscribe` 訂閱的 Session。
-- **閒置時合併提醒 (Unread Nudge on Idle)**：傳送給忙碌中 Agent 的訊息會先暫存緩衝，不會中斷進行中的回合，待其閒置時，未讀訊息會整併為單一提醒。
+- **閒置時合併提醒 (Unread Nudge on Idle)**：傳送給忙碌中 Agent 的訊息會先暫存緩衝，不會中斷進行中的回合，待其閒置時，未讀訊息會整併為單一提醒。啟動中、等待核准或仍有排隊提示詞的 Session 也是如此。
+- **送達狀態**：點對點訊息的回覆會說明收件者已被喚醒、忙碌中、正在等待核准、正在恢復，或訊息僅存入收件匣。
 - **任務相依性**：帶有 `depends_on` 建立的任務會維持 `blocked` 狀態，直到所有前置任務皆為 `done`，隨後自動轉為 `todo` 並喚醒受指派者。
 - **信箱後備機制**：所有訊息皆會同步複寫儲存至 `<repo>/.ertangle/mailbox/<session>.jsonl`。
 - **CLI 協作後備模式 (PTY / 非 MCP Session)**：所有啟動的 Session (含 PTY 後備模式) 皆會自動繼承 `ERTANGLE_SESSION` 與 `ERTANGLE_SOCKET` 環境變數。當 `ertangle_*` MCP 工具無法使用或失敗時，Agent 可直接於 Shell 執行 `ertangle sessions`、`ertangle send`、`ertangle task-update` 與 `ertangle status`，無須額外指定參數。

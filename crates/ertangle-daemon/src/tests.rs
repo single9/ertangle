@@ -5550,6 +5550,141 @@ fn busy_recipient_gets_one_nudge_after_returning_to_idle() {
 }
 
 #[test]
+fn recipient_that_cannot_be_nudged_yet_is_told_once_idle() {
+    for status in [SessionStatus::WaitingApproval, SessionStatus::Starting] {
+        let (shared, ctl) = nudge_setup(status);
+        let id = send_to_n(&shared, MsgKind::Chat, "ping");
+        assert!(ctl.inputs().is_empty(), "{status:?}");
+        go_idle(&shared);
+        let inputs = ctl.inputs();
+        assert_eq!(inputs.len(), 1, "{status:?}");
+        assert!(inputs[0].contains(&id), "{status:?}: {}", inputs[0]);
+    }
+}
+
+#[test]
+fn message_to_idle_session_with_queued_prompts_is_announced_after_them() {
+    let (shared, ctl) = nudge_setup(SessionStatus::Idle);
+    lock(&shared.inner).queues.insert(
+        "ses_n".into(),
+        std::collections::VecDeque::from([crate::QueuedPrompt {
+            text: "queued".into(),
+            raw_text: "queued".into(),
+            attachments: vec![],
+            from: None,
+        }]),
+    );
+    let id = send_to_n(&shared, MsgKind::Chat, "ping");
+    assert!(ctl.inputs().is_empty());
+    go_idle(&shared);
+    go_idle(&shared);
+    let inputs = ctl.inputs();
+    assert_eq!(inputs.len(), 2, "{inputs:?}");
+    assert!(inputs[1].contains(&id), "{}", inputs[1]);
+}
+
+/// The delivery notes of a direct message from a person to `ses_n`.
+fn notes_to_n(shared: &Arc<Shared>, kind: MsgKind) -> Vec<String> {
+    shared
+        .deliver_message_noted(
+            Some("human".into()),
+            Target::Direct("ses_n".into()),
+            kind,
+            "ping".into(),
+            None,
+            None,
+        )
+        .expect("送出應成功")
+        .1
+}
+
+#[test]
+fn sender_is_told_what_happens_to_a_direct_message() {
+    for (status, kind, expected) in [
+        (SessionStatus::Idle, MsgKind::Chat, "已喚醒收件者"),
+        (
+            SessionStatus::Busy,
+            MsgKind::Chat,
+            "收件者忙碌中，做完手上的工作後會收到提醒",
+        ),
+        (
+            SessionStatus::WaitingApproval,
+            MsgKind::Chat,
+            "收件者正在等待核准，核准並做完後會收到提醒",
+        ),
+        (
+            SessionStatus::Idle,
+            MsgKind::Status,
+            "僅存入 inbox，不喚醒收件者",
+        ),
+    ] {
+        let (shared, _ctl) = nudge_setup(status);
+        assert_eq!(notes_to_n(&shared, kind), [expected], "{status:?} {kind:?}");
+    }
+}
+
+#[test]
+fn sender_is_told_when_a_waiter_took_the_message() {
+    let (shared, _ctl) = nudge_setup(SessionStatus::Busy);
+    let (tx, _rx) = client_channel(None);
+    shared.handle(
+        &tx,
+        Request::BusWait {
+            session: "ses_n".into(),
+            from: None,
+            reply_to: None,
+            timeout_ms: 5_000,
+            channel: None,
+        },
+    );
+    assert_eq!(
+        notes_to_n(&shared, MsgKind::Chat),
+        ["收件者正在等候，已直接收到"]
+    );
+}
+
+#[test]
+fn sender_is_told_when_the_recipient_is_being_resumed() {
+    let (shared, _ctl) = nudge_setup(SessionStatus::Sleeping);
+    lock(&shared.inner).sessions.remove("ses_n");
+    assert_eq!(
+        notes_to_n(&shared, MsgKind::Chat),
+        ["收件者休眠中，正在恢復，恢復後會收到提醒"]
+    );
+}
+
+#[test]
+fn ended_recipient_and_broadcast_get_no_reception_note() {
+    let (shared, _ctl) = nudge_setup(SessionStatus::Exited);
+    let notes = notes_to_n(&shared, MsgKind::Chat);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("已結束"), "{notes:?}");
+
+    let (shared, ctl) = nudge_setup(SessionStatus::Idle);
+    let (_, notes) = shared
+        .deliver_message_noted(
+            Some("human".into()),
+            Target::Broadcast,
+            MsgKind::Chat,
+            "all".into(),
+            None,
+            Some("*".into()),
+        )
+        .expect("送出應成功");
+    assert_eq!(ctl.inputs().len(), 1);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn ended_recipient_gets_no_pending_nudge() {
+    for status in [SessionStatus::Exited, SessionStatus::Failed] {
+        let (shared, _ctl) = nudge_setup(status);
+        send_to_n(&shared, MsgKind::Chat, "ping");
+        assert!(lock(&shared.inner).pending_nudge.is_empty(), "{status:?}");
+    }
+}
+
+#[test]
 fn two_unread_messages_merge_into_one_nudge() {
     let (shared, ctl) = nudge_setup(SessionStatus::Busy);
     let a = send_to_n(&shared, MsgKind::Chat, "one");

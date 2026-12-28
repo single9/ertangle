@@ -1984,6 +1984,30 @@ msgstr "Rate limit: {from} → {to_key} sent more than {cap} messages within 1 m
 msgid "迴圈偵測：{from} → {to_key} 連續傳送相同內容超過 {cap} 次，已斷路"
 msgstr "Loop detected: {from} → {to_key} sent identical content more than {cap} times in a row; circuit broken"
 
+#: crates/ertangle-daemon/src/bus.rs
+msgid "收件者正在等候，已直接收到"
+msgstr "the recipient was waiting and got it directly"
+
+#: crates/ertangle-daemon/src/bus.rs
+msgid "已喚醒收件者"
+msgstr "recipient woken"
+
+#: crates/ertangle-daemon/src/bus.rs
+msgid "收件者休眠中，正在恢復，恢復後會收到提醒"
+msgstr "the recipient is asleep and being resumed; it is told once resumed"
+
+#: crates/ertangle-daemon/src/bus.rs
+msgid "收件者忙碌中，做完手上的工作後會收到提醒"
+msgstr "the recipient is busy; it is told after its current work"
+
+#: crates/ertangle-daemon/src/bus.rs
+msgid "收件者正在等待核准，核准並做完後會收到提醒"
+msgstr "the recipient waits for an approval; it is told once that is answered and its turn ends"
+
+#: crates/ertangle-daemon/src/bus.rs
+msgid "僅存入 inbox，不喚醒收件者"
+msgstr "inbox only; the recipient is not woken"
+
 #: crates/ertangle-daemon/src/bus.rs crates/ertangle-daemon/src/xhost.rs
 msgid "已送出訊息 {msg_id}"
 msgstr "Message {msg_id} sent"
