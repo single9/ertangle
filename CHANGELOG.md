@@ -1,6 +1,27 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [1.18.0] - 2026-12-28
+
+Upgrading: the default theme is now `mint`. To keep the old look, choose `amber` in `:settings` or set `theme = "amber"` under `[tui]`. Sessions that run out of quota now resume by themselves after the reset, which uses quota. Turn it off with `[agent_spawn] resume_after_quota = false`.
+
+### 🚀 Features
+
+- *(daemon)* Resume a session by itself when its agent's quota resets, keeping its tasks and queued messages. When the wait is longer than 6 hours, set its tasks to `blocked` and tell the parent session, so the work can be reassigned (T233)
+- *(tui)* Show and edit every setting in `:settings`, except the members of a playbook: roles and model rules, git, review, collaboration, limits, handoff, sessions, per-agent settings, sandbox paths, hosts and playbooks (T232)
+- *(tui)* Split Settings into nine shorter tabs, switched with `1`-`9`
+- *(tui)* Pick handoff targets and theme colors from lists, with a live preview of the colors, instead of typing them
+- *(tui)* Turn each playbook on or off with one switch
+- *(tui)* Use the mouse in Settings, and show switches that are on in the accent color
+- *(tui)* Add the `mint` theme with a dark grey background and make it the default
+- *(tui)* Name the setting that caused a spawn confirmation (T232)
+
+### 🐛 Bug Fixes
+
+- *(daemon)* Keep a scratch worker in its parent's project instead of listing it as a project of its own
+- *(daemon)* Keep the members of a playbook when a same-name entry only sets `enabled` or `description`
+- *(config)* Stop applying the global model of a role when a project gives that role another agent
+
 ## [1.17.0] - 2026-12-24
 
 Upgrading: v1.16 has no `ertangle update` yet, so install this version the way you installed the last one, then restart the daemon. `ertangle restart` now asks before it interrupts sessions and refuses to do so without a terminal. Scripts that restart a busy daemon need `ertangle restart --yes`.
