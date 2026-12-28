@@ -428,6 +428,9 @@ pub(crate) struct App {
     pub(crate) spawn_effort: Option<String>,
     /// Prompt draft preserved while picking create-new or resume from `NoSessionPrompt` (T96).
     pub(crate) pending_prompt_draft: Option<(String, Vec<ertangle_core::Attachment>)>,
+    /// Text of the queued prompt just taken back. The daemon answers `QueuePop` with it, which
+    /// would replace the status line saying what happened.
+    pub(crate) taken_back: Option<String>,
     /// Pre-extracted attachments carried into `Mode::Spawn` from `NoSessionPrompt` (T96).
     pub(crate) pending_spawn_attachments: Vec<ertangle_core::Attachment>,
     pub(crate) help_scroll: usize,
@@ -769,6 +772,7 @@ impl App {
             spawn_cwd: None,
             spawn_effort: None,
             pending_prompt_draft: None,
+            taken_back: None,
             pending_spawn_attachments: Vec::new(),
             help_scroll: 0,
             help_tab: 0,
@@ -997,6 +1001,19 @@ impl App {
         if !self.try_select_session(session, false) {
             self.pending_select = Some(session.to_string());
         }
+    }
+
+    /// Show the transcript of `session`, widening the project scope and host filter when it is
+    /// outside them. Returns `false`, changing nothing on screen, when it cannot be listed.
+    pub(crate) fn focus_session(&mut self, session: &str) -> bool {
+        if !self.try_select_session(session, true) {
+            return false;
+        }
+        self.view = CenterView::Transcript;
+        self.selection = None;
+        self.md_cache = None;
+        self.transcript_scroll = None;
+        true
     }
 
     /// Working directory for a new session on remote `host`; never the local project path.
@@ -2114,7 +2131,10 @@ impl App {
                         self.pending_spawn = None;
                     }
                 }
-                if let Some(n) = note {
+                let is_echo = note.is_some() && note == self.taken_back;
+                if is_echo {
+                    self.taken_back = None;
+                } else if let Some(n) = note {
                     self.status = if self.has_multiple_hosts() {
                         format!("[{host}] {n}")
                     } else {

@@ -256,6 +256,11 @@ pub(crate) fn menu_items(path: &[char]) -> Option<(&'static str, Vec<Item>)> {
                     Act::Prefill(Mode::Message, ""),
                 ),
                 it(
+                    'v',
+                    ertangle_core::tr_noop!("把最後一則 prompt 移到另一個 session"),
+                    Act::Cmd("move"),
+                ),
+                it(
                     'b',
                     ertangle_core::tr_noop!("廣播給所有人"),
                     Act::Prefill(Mode::Command, "broadcast "),
@@ -402,6 +407,8 @@ pub(crate) enum PickStage {
     Playbook,
     /// Choose an ended session to resume.
     Resume,
+    /// Choose the session that gets a prompt typed in the wrong one.
+    MovePrompt(crate::redirect::MovedPrompt),
     /// Pick the project to switch to.
     Project,
     /// Pick the target(s) for `:skill install|uninstall` when none was given.
@@ -732,6 +739,7 @@ impl Picker {
             )),
             PickStage::ConfirmStartupProject { .. } => Some(tr!("Enter 選擇 · Esc 全部專案")),
             PickStage::SwitchModel { .. } => Some(tr!("Enter 切換 · Esc 取消")),
+            PickStage::MovePrompt(_) => Some(tr!("Enter 移過去 · Esc 取消")),
             PickStage::SkillTarget { action, .. } => {
                 Some(tr!("Enter {action} · Esc 取消", action = action))
             }
@@ -3299,6 +3307,12 @@ pub(crate) fn handle_pick_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                                 label = label
                             );
                         }
+                    }
+                }
+                PickStage::MovePrompt(moved) => {
+                    // Nothing matches the filter: keep the list open.
+                    if let Some(target) = chosen {
+                        crate::redirect::finish(app, writer, moved, &target);
                     }
                 }
                 // Question picker is handled by `handle_question_key`.

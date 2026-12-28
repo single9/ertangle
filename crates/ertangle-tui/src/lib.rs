@@ -42,6 +42,7 @@ mod project;
 mod ps;
 mod quota;
 mod quota_note;
+mod redirect;
 mod reload;
 mod remote_tree;
 mod search;

@@ -871,7 +871,7 @@ fn transcript_pos_maps_rows_and_columns() {
 
 // ---- T13: Layout modes ----
 
-fn add_session(app: &mut App, id: &str, label: &str, created: u64) {
+pub(crate) fn add_session(app: &mut App, id: &str, label: &str, created: u64) {
     let mut s = app.state.sessions["ses_test"].clone();
     s.id = id.into();
     s.label = label.into();
@@ -879,7 +879,7 @@ fn add_session(app: &mut App, id: &str, label: &str, created: u64) {
     app.state.sessions.insert(s.id.clone(), s);
 }
 
-fn render_size(app: &mut App, w: u16, h: u16) -> (Terminal<TestBackend>, String) {
+pub(crate) fn render_size(app: &mut App, w: u16, h: u16) -> (Terminal<TestBackend>, String) {
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
     term.draw(|f| draw(f, app)).unwrap();
     let text = buffer_text(&term);
@@ -898,7 +898,7 @@ fn squash(s: &str) -> String {
     s.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-fn pair_writer() -> (HostRouter, std::os::unix::net::UnixStream) {
+pub(crate) fn pair_writer() -> (HostRouter, std::os::unix::net::UnixStream) {
     let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
     b.set_nonblocking(true).unwrap();
     (HostRouter::single(ertangle_daemon::ConnStream::Unix(a)), b)
@@ -1705,12 +1705,26 @@ fn model_query_problem_is_shown_in_picker() {
 
 // ---- Attachments (@file / image) ----
 
-fn temp_dir_with(files: &[(&str, &[u8])]) -> std::path::PathBuf {
+pub(crate) fn temp_dir_with(files: &[(&str, &[u8])]) -> std::path::PathBuf {
     let d = ertangle_test_support::temp_dir("ertangle-att");
     for (n, c) in files {
         std::fs::write(d.join(n), c).unwrap();
     }
     d
+}
+
+/// Tests run in the crate directory, which has a `Cargo.toml` too.
+#[test]
+fn a_relative_reference_is_the_sessions_file_not_the_one_where_the_tui_started() {
+    let d = temp_dir_with(&[("Cargo.toml", b"mine")]);
+    for text in ["@Cargo.toml", "@\"Cargo.toml\""] {
+        let (_, atts) = crate::attach::extract_attachments(text, &d).unwrap();
+        assert_eq!(atts[0].text.as_deref(), Some("mine"), "{text}");
+    }
+    // Not in the project: the file next to the TUI still works.
+    let empty = temp_dir_with(&[]);
+    let (_, atts) = crate::attach::extract_attachments("@Cargo.toml", &empty).unwrap();
+    assert_eq!(atts.len(), 1);
 }
 
 #[test]
@@ -2545,7 +2559,7 @@ fn add_task(
     );
 }
 
-fn key(app: &mut App, w: &mut HostRouter, code: KeyCode) {
+pub(crate) fn key(app: &mut App, w: &mut HostRouter, code: KeyCode) {
     handle_key(app, w, KeyEvent::new(code, KeyModifiers::NONE)).unwrap();
 }
 
@@ -3492,7 +3506,7 @@ fn app_with_agent_commands() -> App {
 }
 
 /// Requests the TUI wrote so far, without blocking when there are none.
-fn sent_requests(peer: &std::os::unix::net::UnixStream) -> Vec<Request> {
+pub(crate) fn sent_requests(peer: &std::os::unix::net::UnixStream) -> Vec<Request> {
     use std::io::Read;
     peer.set_nonblocking(true).unwrap();
     let mut raw = Vec::new();
@@ -4046,7 +4060,7 @@ fn multi_host_aggregated_sessions_and_filter_cycling() {
 
 /// Two connected hosts: `local` with one session in `/work/app`, `remote_box` with one
 /// session in `/remote/proj` (a path that does not exist locally).
-fn two_host_app() -> App {
+pub(crate) fn two_host_app() -> App {
     let mut app = App::new();
     app.hosts.clear();
     let mut local_data = crate::app::HostData::new("local");
@@ -4140,7 +4154,7 @@ fn multi_host_logical_scope_filters_tasks_and_bus() {
 }
 
 /// Adds a session rooted at `root` to `host` of a [`two_host_app`].
-fn add_session_at(app: &mut App, host: &str, id: &str, root: &str, created_ms: u64) {
+pub(crate) fn add_session_at(app: &mut App, host: &str, id: &str, root: &str, created_ms: u64) {
     let mut sess = sample_app(&[]).state.sessions["ses_test"].clone();
     sess.id = id.into();
     sess.label = id.into();

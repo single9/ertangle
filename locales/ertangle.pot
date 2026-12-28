@@ -4511,6 +4511,10 @@ msgstr ""
 msgid "取消最後一則排隊並放回輸入框"
 msgstr ""
 
+#: crates/ertangle-tui/src/commands.rs
+msgid "[過濾文字]  把最後一則 prompt 移到另一個 session (送錯時用；輸入中按 Ctrl-T 移動草稿)"
+msgstr ""
+
 #: crates/ertangle-tui/src/commands.rs crates/ertangle-tui/src/help.rs crates/ertangle-tui/src/help.rs
 msgid "中斷目前回合併立即送出等待中的提示詞"
 msgstr ""
@@ -5608,11 +5612,11 @@ msgid " 主機 "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " prompt (@ 附檔 · Enter 送出 · Alt-Enter 排隊) "
+msgid "prompt (@ 附檔 · Enter 送出 · Alt-Enter 排隊 · Ctrl-T 換 session) "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " prompt (排隊 {n} 則 · Alt-Enter 再排) "
+msgid "prompt (排隊 {n} 則 · Alt-Enter 再排 · Ctrl-T 換 session) "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5624,11 +5628,7 @@ msgid " 選擇 (Enter 確認 · Esc 取消) "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
-msgid " message → 選取的 session "
-msgstr ""
-
-#: crates/ertangle-tui/src/draw.rs
-msgid " review 註解 → 選取的 session "
+msgid "review 註解 "
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
@@ -5952,6 +5952,10 @@ msgid "(輸入 prompt 時)排隊，session 閒下來自動送出"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
+msgid "(輸入 prompt 時)把草稿移到另一個 session；沒有草稿時移動最後一則 prompt"
+msgstr ""
+
+#: crates/ertangle-tui/src/help.rs
 msgid "捲動 transcript；End 回到最新"
 msgstr ""
 
@@ -6057,6 +6061,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
 msgid "排隊 prompt (查看／clear)／取消最後一則放回輸入框"
+msgstr ""
+
+#: crates/ertangle-tui/src/help.rs
+msgid "把送錯的最後一則 prompt 移到另一個 session，由你按 Enter 送出 (Space m v)"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6516,6 +6524,10 @@ msgid "訊息給選取的 session"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
+msgid "把最後一則 prompt 移到另一個 session"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
 msgid "廣播給所有人"
 msgstr ""
 
@@ -6594,6 +6606,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "Enter 切換 · Esc 取消"
+msgstr ""
+
+#: crates/ertangle-tui/src/menu.rs
+msgid "Enter 移過去 · Esc 取消"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
@@ -7179,6 +7195,55 @@ msgstr ""
 
 #: crates/ertangle-tui/src/quota_note.rs
 msgid "額度用完，{time} 再試 (resume_after_quota)"
+msgstr ""
+
+#: crates/ertangle-tui/src/redirect.rs
+msgid "沒有可以移動的 prompt"
+msgstr ""
+
+#: crates/ertangle-tui/src/redirect.rs
+msgid "沒有其他執行中的 session 可以移過去"
+msgstr ""
+
+#: crates/ertangle-tui/src/redirect.rs
+msgid "移到哪個 session：{preview}"
+msgstr ""
+
+#: crates/ertangle-tui/src/redirect.rs
+msgid "已從原 session 的排隊取消"
+msgstr ""
+
+#: crates/ertangle-tui/src/redirect.rs
+msgid "已中斷原 session"
+msgstr ""
+
+#: crates/ertangle-tui/src/redirect.rs
+msgid "無法收回，原 session 仍會處理這則"
+msgstr ""
+
+#: crates/ertangle-tui/src/redirect.rs
+msgid "原 session 有較新的 prompt，未中斷"
+msgstr ""
+
+#: crates/ertangle-tui/src/redirect.rs
+msgid "這個 session 已結束，請選別的"
+msgstr ""
+
+#. Nothing was moved yet: the list stays open.
+#: crates/ertangle-tui/src/redirect.rs
+msgid "無法收回原本的 prompt：{e}"
+msgstr ""
+
+#: crates/ertangle-tui/src/redirect.rs
+msgid "已移到 {title}，按 Enter 送出"
+msgstr ""
+
+#: crates/ertangle-tui/src/redirect.rs
+msgid "無法切換到 {title}，內容留在輸入框"
+msgstr ""
+
+#: crates/ertangle-tui/src/redirect.rs
+msgid "附件沒有帶過來，請重新附加"
 msgstr ""
 
 #: crates/ertangle-tui/src/search.rs

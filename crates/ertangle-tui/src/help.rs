@@ -102,6 +102,10 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
                 "Alt-Enter",
                 tr_noop!("(輸入 prompt 時)排隊，session 閒下來自動送出"),
             ),
+            (
+                "Ctrl-T",
+                tr_noop!("(輸入 prompt 時)把草稿移到另一個 session；沒有草稿時移動最後一則 prompt"),
+            ),
             ("PgUp / PgDn", tr_noop!("捲動 transcript；End 回到最新")),
             (
                 "f",
@@ -174,6 +178,10 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
             (
                 ":queue :unqueue",
                 tr_noop!("排隊 prompt (查看／clear)／取消最後一則放回輸入框"),
+            ),
+            (
+                ":move [過濾文字]",
+                tr_noop!("把送錯的最後一則 prompt 移到另一個 session，由你按 Enter 送出 (Space m v)"),
             ),
             (
                 ":update",

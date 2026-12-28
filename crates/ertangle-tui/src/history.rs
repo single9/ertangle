@@ -96,6 +96,11 @@ impl History {
         }
     }
 
+    /// Submitted entries, newest first.
+    pub(crate) fn newest_first(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().rev().map(String::as_str)
+    }
+
     pub(crate) fn reset(&mut self) {
         self.pos = None;
     }

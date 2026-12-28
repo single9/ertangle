@@ -1305,7 +1305,8 @@ pub(crate) fn draw_picker(f: &mut TuiFrame, app: &mut App) {
         || is_project
         || matches!(
             p.stage,
-            crate::menu::PickStage::ConfirmResumePrompt { .. }
+            crate::menu::PickStage::MovePrompt(_)
+                | crate::menu::PickStage::ConfirmResumePrompt { .. }
                 | crate::menu::PickStage::LimitReached { .. }
                 | crate::menu::PickStage::NoSessionPrompt { .. }
                 | crate::menu::PickStage::ConfirmStartupProject { .. }
@@ -4418,6 +4419,12 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
     app.input_area = area;
     let nudging = app.mode == Mode::Normal && app.input_nudging();
     let keys = app.input_key_hint();
+    // The receiver comes first: the end of the title is cut off on a narrow screen.
+    let to = if matches!(app.mode, Mode::Prompt | Mode::Message | Mode::Review) {
+        crate::redirect::receiver_cue(app)
+    } else {
+        String::new()
+    };
     let title = match app.mode {
         Mode::Normal if nudging => tr!(" 請先按 {keys} 才能輸入 ", keys = keys),
         Mode::Normal => tr!(" 輸入 (i 輸入 · ? 說明) "),
@@ -4433,14 +4440,23 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
             .and_then(|id| app.state.queues.get(&id).map(Vec::len))
             .unwrap_or(0)
         {
-            0 => tr!(" prompt (@ 附檔 · Enter 送出 · Alt-Enter 排隊) "),
-            n => tr!(" prompt (排隊 {n} 則 · Alt-Enter 再排) ", n = n),
+            0 => format!(
+                " {to}{}",
+                tr!("prompt (@ 附檔 · Enter 送出 · Alt-Enter 排隊 · Ctrl-T 換 session) ")
+            ),
+            n => format!(
+                " {to}{}",
+                tr!(
+                    "prompt (排隊 {n} 則 · Alt-Enter 再排 · Ctrl-T 換 session) ",
+                    n = n
+                )
+            ),
         },
         Mode::Spawn => spawn_title(app, crate::inputbox::text_width(area.width)),
         Mode::Menu => tr!(" 選單 "),
         Mode::Pick => tr!(" 選擇 (Enter 確認 · Esc 取消) "),
-        Mode::Message => tr!(" message → 選取的 session "),
-        Mode::Review => tr!(" review 註解 → 選取的 session "),
+        Mode::Message => format!(" {to}message "),
+        Mode::Review => format!(" {to}{}", tr!("review 註解 ")),
         Mode::Command if app.command_slash => crate::commands::slash_line_title(app),
         Mode::Command => tr!(" ertangle 命令 (Tab 自動完成) "),
         Mode::Jump => tr!(" 跳轉 session "),
@@ -4501,7 +4517,10 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 theme.muted,
             ),
             _ if is_cold && app.mode == Mode::Prompt => (
-                tr!("閒置已久，下一則訊息會較耗額度，建議開新 Session"),
+                format!(
+                    "{to}{}",
+                    tr!("閒置已久，下一則訊息會較耗額度，建議開新 Session")
+                ),
                 theme.muted,
             ),
             _ => (hint, theme.muted),

@@ -679,13 +679,20 @@ fn resolve(token: &str) -> PathBuf {
     PathBuf::from(token)
 }
 
+/// Paths `token` may mean, best first: a relative one belongs to the project at `root`, and only
+/// then to the directory the TUI was started in, which may be another project.
+fn candidates(token: &str, root: &Path) -> impl Iterator<Item = PathBuf> {
+    let is_relative = !token.starts_with('/') && !token.starts_with('~');
+    let in_root = is_relative.then(|| root.join(token));
+    in_root.into_iter().chain([resolve(token)])
+}
+
 /// Resolve an `@` token (without `@`) to an existing file; tries stripping trailing punctuation.
 fn existing_file(token: &str, root: &Path) -> Option<(PathBuf, usize)> {
     let mut t = token;
     loop {
         if !t.is_empty() {
-            let p = resolve(t);
-            if p.is_file() {
+            if let Some(p) = candidates(t, root).find(|p| p.is_file()) {
                 return Some((p, t.len()));
             }
             // Search in project: relative to session cwd, or a unique file ending with this name.
@@ -716,23 +723,20 @@ fn token_len(s: &str) -> (String, usize) {
     (s[..end].to_string(), end)
 }
 
-/// Returns `true` if `token` (after trimming trailing punctuation) resolves to an existing
-/// directory either directly (absolute / `~`) or relative to `root`.
-fn existing_dir(token: &str, root: &Path) -> bool {
+/// Resolve an `@` token (without `@`) to an existing directory, directly (absolute / `~`) or
+/// relative to `root`; tries stripping trailing punctuation.
+fn existing_dir(token: &str, root: &Path) -> Option<(PathBuf, usize)> {
     let mut t = token;
     loop {
-        if !t.is_empty() {
-            let p = resolve(t);
-            if p.is_dir() {
-                return true;
-            }
-            if !t.starts_with('/') && !t.starts_with('~') && root.join(t).is_dir() {
-                return true;
+        // `@.` and `@...` are punctuation, not the current or parent directory.
+        if t.contains(|c| c != '.') {
+            if let Some(p) = candidates(t, root).find(|p| p.is_dir()) {
+                return Some((p, t.len()));
             }
         }
         match t.chars().last() {
             Some(c) if ",.;:)]}!?\"'".contains(c) => t = &t[..t.len() - c.len_utf8()],
-            _ => return false,
+            _ => return None,
         }
     }
 }
@@ -744,41 +748,59 @@ pub(crate) fn leads_with_file(text: &str, root: &Path) -> bool {
         return false;
     };
     let (tok, _) = token_len(rest);
-    existing_file(&tok, root).is_some() || existing_dir(&tok, root)
+    existing_file(&tok, root).is_some() || existing_dir(&tok, root).is_some()
 }
 
-/// Extract `@file` references in text into attachments, replacing the token with the filename. Non-existent `@xxx` is kept as-is.
-/// Returns an error message if reading an attachment fails (e.g. image too large).
-pub(crate) fn extract_attachments(
+/// An `@` token (without `@`) as typed in a prompt.
+struct RefToken {
+    text: String,
+    /// Bytes the token takes after `@`, including quotes.
+    len: usize,
+    quoted: bool,
+}
+
+impl RefToken {
+    /// The existing file this token names, and how many bytes of the token name it.
+    fn file(&self, root: &Path) -> Option<(PathBuf, usize)> {
+        if !self.quoted {
+            return existing_file(&self.text, root);
+        }
+        candidates(&self.text, root)
+            .find(|p| p.is_file())
+            .or_else(|| find_in_project(root, &self.text))
+            .map(|p| (p, self.len))
+    }
+
+    /// Like [`Self::file`], for a directory.
+    fn dir(&self, root: &Path) -> Option<(PathBuf, usize)> {
+        let (path, used) = existing_dir(&self.text, root)?;
+        Some((path, if self.quoted { self.len } else { used }))
+    }
+}
+
+/// Replace every `@reference` in `text` that `find` resolves with what `replace` returns for its
+/// path. `find` also returns how many bytes after `@` the reference takes. Other text, including
+/// an `@xxx` that is not found, is kept as-is.
+fn replace_refs<E>(
     text: &str,
-    root: &Path,
-) -> Result<(String, Vec<Attachment>), String> {
+    find: impl Fn(&RefToken) -> Option<(PathBuf, usize)>,
+    mut replace: impl FnMut(&Path) -> Result<String, E>,
+) -> Result<String, E> {
     let mut out = String::with_capacity(text.len());
-    let mut atts: Vec<Attachment> = Vec::new();
     let mut rest = text;
     let mut at_token_start = true;
     while let Some(c) = rest.chars().next() {
         if c == '@' && at_token_start {
-            let (tok, used) = token_len(&rest[1..]);
-            let quoted = rest[1..].starts_with('"');
-            let found = if quoted {
-                let p = resolve(&tok);
-                let p = if p.is_file() {
-                    Some(p)
-                } else {
-                    find_in_project(root, &tok)
-                };
-                p.map(|p| (p, used))
-            } else {
-                existing_file(&tok, root)
+            let after = &rest[1..];
+            let (tok, len) = token_len(after);
+            let token = RefToken {
+                text: tok,
+                len,
+                quoted: after.starts_with('"'),
             };
-            if let Some((path, consumed)) = found {
-                let att = Attachment::load(&path)?;
-                out.push_str(&att.name);
-                if !atts.iter().any(|a| a.path == att.path) {
-                    atts.push(att);
-                }
-                rest = &rest[1 + consumed..];
+            if let Some((path, consumed)) = find(&token) {
+                out.push_str(&replace(&path)?);
+                rest = &after[consumed..];
                 at_token_start = false;
                 continue;
             }
@@ -787,10 +809,84 @@ pub(crate) fn extract_attachments(
         out.push(c);
         rest = &rest[c.len_utf8()..];
     }
+    Ok(out)
+}
+
+/// Extract `@file` references in text into attachments, replacing the token with the filename. Non-existent `@xxx` is kept as-is.
+/// Returns an error message if reading an attachment fails (e.g. image too large).
+pub(crate) fn extract_attachments(
+    text: &str,
+    root: &Path,
+) -> Result<(String, Vec<Attachment>), String> {
+    let mut atts: Vec<Attachment> = Vec::new();
+    let out = replace_refs(
+        text,
+        |t| t.file(root),
+        |path| {
+            let att = Attachment::load(path)?;
+            let name = att.name.clone();
+            if !atts.iter().any(|a| a.path == att.path) {
+                atts.push(att);
+            }
+            Ok::<_, String>(name)
+        },
+    )?;
     if let Some(first) = atts.first_mut() {
         first.raw_prompt = Some(text.to_string());
     }
     Ok((out, atts))
+}
+
+/// What [`extract_attachments`] makes of `text`, without reading the files: the text as sent and
+/// the names of its attachments.
+pub(crate) fn sent_form(text: &str, root: &Path) -> (String, Vec<String>) {
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut names = Vec::new();
+    let sent = replace_refs(
+        text,
+        |t| t.file(root),
+        |path| {
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+            let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            if !files.contains(&file) {
+                files.push(file);
+                names.push(name.clone());
+            }
+            Ok::<_, std::convert::Infallible>(name)
+        },
+    );
+    match sent {
+        Ok(sent) => (sent, names),
+        Err(never) => match never {},
+    }
+}
+
+/// `text` with every `@file` and `@directory` reference made absolute, so that it means the same
+/// in a session of another project.
+pub(crate) fn absolute_refs(text: &str, root: &Path) -> String {
+    let out = replace_refs(
+        text,
+        |t| t.file(root).or_else(|| t.dir(root)),
+        |path| {
+            let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+            Ok::<_, std::convert::Infallible>(quoted_ref(&path.to_string_lossy()))
+        },
+    );
+    match out {
+        Ok(out) => out,
+        Err(never) => match never {},
+    }
+}
+
+/// `@path`, quoted when the path would otherwise end early (see [`token_len`]).
+fn quoted_ref(path: &str) -> String {
+    if token_len(path).1 < path.len() {
+        format!("@\"{path}\"")
+    } else {
+        format!("@{path}")
+    }
 }
 
 /// Path autocompletion: returns matching full path strings (directories have trailing `/`).

@@ -602,6 +602,11 @@ pub(crate) fn handle_input_mode(
                 state = if app.spawn_worktree { "on" } else { "off" }
             );
         }
+        KeyCode::Char('t')
+            if key.modifiers.contains(KeyModifiers::CONTROL) && app.mode == Mode::Prompt =>
+        {
+            crate::redirect::start(app, "");
+        }
         KeyCode::Char('o')
             if key.modifiers.contains(KeyModifiers::CONTROL) && app.mode == Mode::Spawn =>
         {

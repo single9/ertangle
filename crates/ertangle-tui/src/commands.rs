@@ -328,6 +328,7 @@ fn unqueue(app: &mut App, writer: &mut HostRouter) -> Result<()> {
     match popped {
         Some(text) => {
             send(writer, &Request::QueuePop { session: id })?;
+            app.taken_back = Some(text.clone());
             // Restore to input box for easy editing and re-queuing.
             app.input_cursor = text.chars().count();
             app.input = text;
@@ -464,6 +465,10 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
         ertangle_core::tr_noop!("[文字|clear]  排隊 prompt，session 閒下來自動送；不帶參數列出"),
     ),
     ("unqueue", ertangle_core::tr_noop!("取消最後一則排隊並放回輸入框")),
+    (
+        "move",
+        ertangle_core::tr_noop!("[過濾文字]  把最後一則 prompt 移到另一個 session (送錯時用；輸入中按 Ctrl-T 移動草稿)"),
+    ),
     ("sendnow", ertangle_core::tr_noop!("中斷目前回合併立即送出等待中的提示詞")),
     ("web", ertangle_core::tr_noop!("[on|off|status|qr|copy|<addr>]  設定與啟動 Web 版")),
     ("remote", ertangle_core::tr_noop!("顯示 Web 版網址與連線資訊")),
@@ -861,6 +866,7 @@ pub(crate) fn execute_command(app: &mut App, writer: &mut HostRouter, raw: &str)
         },
         "queue" => queue_command(app, writer, rest)?,
         "unqueue" => unqueue(app, writer)?,
+        "move" => crate::redirect::start(app, rest),
         "sendnow" => {
             let Some(id) = app.selected_id() else {
                 app.status = tr!("請先選取一個 session");
