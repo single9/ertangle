@@ -1871,7 +1871,7 @@ msgstr "Related tasks"
 msgid "編號"
 msgstr "ID"
 
-#: crates/ertangle-core/src/lib.rs
+#: crates/ertangle-core/src/lib.rs crates/ertangle-tui/src/settings/picker.rs
 msgid "標題"
 msgstr "Title"
 
@@ -3666,6 +3666,7 @@ msgid "寫入 token 檔失敗：{e}"
 msgstr "Failed to write token file: {e}"
 
 #: crates/ertangle-daemon/src/xhost_pake.rs crates/ertangle-tui/src/commands.rs
+#: crates/ertangle-tui/src/settings/picker.rs
 #: crates/ertangle-tui/src/settings.rs
 msgid "寫入設定失敗：{e}"
 msgstr "Failed to write settings: {e}"
@@ -5342,6 +5343,10 @@ msgid " ↑↓ 選 · Tab/1-9 切頁 · s 切全域 · Del 清除覆寫 · Enter
 msgstr " ↑↓ select · Tab/1-9 tab · s global scope · Del clear override · Enter/←→ edit · Esc close "
 
 #: crates/ertangle-tui/src/draw.rs
+msgid " 輸入或過濾："
+msgstr " Type or filter: "
+
+#: crates/ertangle-tui/src/draw.rs
 msgid " 新增或過濾："
 msgstr " Add or filter: "
 
@@ -5369,7 +5374,7 @@ msgstr " {item} · Enter add · Del delete · Esc back "
 msgid " {item}{loading} · Enter 選定 · Esc 返回 "
 msgstr " {item}{loading} · Enter select · Esc back "
 
-#: crates/ertangle-tui/src/draw.rs
+#: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/settings/picker.rs
 msgid "(載入中…)"
 msgstr " (loading…)"
 
@@ -7248,6 +7253,166 @@ msgstr "Search: \"{query}\" not found"
 msgid "搜尋 {current}/{total}"
 msgstr "Search {current}/{total}"
 
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "背景"
+msgstr "Background"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "浮層與選取列背景"
+msgstr "Overlays and selected row"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "外框"
+msgstr "Borders"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "焦點外框"
+msgstr "Focused border"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "分隔線"
+msgstr "Dividers"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "分頁底線"
+msgstr "Tab underline"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "主要文字"
+msgstr "Main text"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "說明文字"
+msgstr "Body text"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "區塊小標"
+msgstr "Section headings"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "輔助提示"
+msgstr "Hints"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "停用與摺疊項目"
+msgstr "Disabled and collapsed"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "主強調色"
+msgstr "Main accent"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "次強調色"
+msgstr "Second accent"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "成功"
+msgstr "Success"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "警告"
+msgstr "Warning"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "錯誤"
+msgstr "Error"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "資訊與連結"
+msgstr "Info and links"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "Diff 新增行"
+msgstr "Diff added lines"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "Diff 刪除行"
+msgstr "Diff deleted lines"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "Diff 區塊標頭"
+msgstr "Diff hunk headers"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "程式碼"
+msgstr "Code"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "你的訊息"
+msgstr "Your messages"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "其他 agent 的訊息"
+msgstr "Other agents' messages"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "專案區分色"
+msgstr "Project colors"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "{agent} · 預設模型"
+msgstr "{agent} · default model"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "使用主題的顏色"
+msgstr "Use the theme's color"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "{name} 的色組"
+msgstr "Colors of {name}"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "終端機預設 (reset)"
+msgstr "Terminal default (reset)"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "＋ 新增 {agent}"
+msgstr "+ Add {agent}"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+#: crates/ertangle-tui/src/settings.rs
+msgid "自訂：{value}"
+msgstr "Custom: {value}"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid " {item} · Enter 選顏色 · Del 還原 · Esc 返回 "
+msgstr " {item} · Enter pick color · Del reset · Esc back "
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid " {item} · Enter 選模型 · ←→ 調整順序 · Del 刪除 · Esc 返回 "
+msgstr " {item} · Enter pick model · ←→ reorder · Del remove · Esc back "
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid " {item} · Enter 選定 · Esc 上一步 "
+msgstr " {item} · Enter select · Esc previous step "
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid " {agent} 的模型{loading} · Enter 選定 · Esc 上一步 "
+msgstr " {agent} model{loading} · Enter select · Esc previous step "
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "{token} 使用主題的顏色"
+msgstr "{token} uses the theme's color"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+msgid "已套用 {token} = {value}"
+msgstr "Applied {token} = {value}"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+#: crates/ertangle-tui/src/settings.rs
+msgid "清單裡已經有：{value}"
+msgstr "Already in the list: {value}"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+#: crates/ertangle-tui/src/settings.rs
+msgid "清單裡沒有：{value}"
+msgstr "Not in the list: {value}"
+
+#: crates/ertangle-tui/src/settings/picker.rs
+#: crates/ertangle-tui/src/settings.rs
+msgid "已儲存到 {path}"
+msgstr "Saved to {path}"
+
 #: crates/ertangle-tui/src/settings.rs
 msgid "無效的通知方式：{value} (可用：bell、osc9、command)"
 msgstr "Invalid notification method: {value} (use bell, osc9 or command)"
@@ -7981,8 +8146,8 @@ msgid "agent_spawn.symlink_paths：建立 worktree 時要從 repo 連結過去�
 msgstr "agent_spawn.symlink_paths: relative paths linked from the repo into new worktrees. The project list is added to the global one."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "tui.theme_colors：逐項覆寫主題顏色，格式為 NAME=VALUE (例如 accent=#ea9a66)，project_palette 以逗號分隔。按 Enter 開啟清單，輸入 NAME=VALUE 可新增或覆寫，按 Del 刪除。下次啟動 TUI 生效。僅限全域。"
-msgstr "tui.theme_colors: per-token theme color overrides as NAME=VALUE (e.g. accent=#ea9a66); project_palette is comma-separated. Press Enter to open the list, type NAME=VALUE to add or replace, press Del to remove. Applies at the next TUI start. Global only."
+msgid "tui.theme_colors：個別調整主題的顏色。按 Enter 選項目，再從色票挑選或輸入色碼，移動時即時預覽，儲存後立即生效。按 Del 還原成主題的顏色。僅限全域。"
+msgstr "tui.theme_colors: adjust single colors of the theme. Press Enter to choose an item, then pick a swatch or type a color; it is previewed as you move and applied when saved. Del goes back to the theme's color. Global only."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "tui.layout：TUI 啟動時的版面 (三欄 / 兩欄 / 分頁)。下次啟動 TUI 生效。"
@@ -8301,8 +8466,8 @@ msgid "defaults.max_agent_permission：agent 建立的子 session 最高只能�
 msgstr "defaults.max_agent_permission: the highest permission mode an agent-created child session may use."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "handoff.fallback：依序嘗試的換手目標，格式為 agent 或 agent:model。按 Enter 開啟清單，輸入文字可新增，按 Del 刪除。"
-msgstr "handoff.fallback: handoff targets tried in order, as agent or agent:model. Press Enter to open the list, type to add, press Del to remove."
+msgid "handoff.fallback：額度用完時依序嘗試的 agent。按 Enter 開啟清單，選 agent 再選模型，按 ←→ 調整順序，按 Del 刪除。"
+msgstr "handoff.fallback: agents to try in order when the quota runs out. Press Enter to open the list, choose an agent, then a model; ←→ reorders, Del removes."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "auto_compact.idle_roles：哪些角色做閒置 compact (coordinator / worker / reviewer)，預設只有 coordinator，清空表示全部不做。"
@@ -8437,10 +8602,6 @@ msgid "這是專案的規則，請編輯專案的 .ertangle/policy.toml"
 msgstr "This rule belongs to the project; edit its .ertangle/policy.toml"
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "已儲存到 {path}"
-msgstr "Saved to {path}"
-
-#: crates/ertangle-tui/src/settings.rs
 msgid "已新增規則：{rule}"
 msgstr "Rule added: {rule}"
 
@@ -8467,14 +8628,6 @@ msgstr "Added: {value}"
 #: crates/ertangle-tui/src/settings.rs
 msgid "已刪除：{value}"
 msgstr "Removed: {value}"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "清單裡已經有：{value}"
-msgstr "Already in the list: {value}"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "清單裡沒有：{value}"
-msgstr "Not in the list: {value}"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已儲存到 {path} (新建立的 session 起生效)"
@@ -8599,10 +8752,6 @@ msgstr "Failed to load translation: {e}"
 #: crates/ertangle-tui/src/settings.rs
 msgid "新增：{value}"
 msgstr "Add: {value}"
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "自訂：{value}"
-msgstr "Custom: {value}"
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "已還原原本的主題"
@@ -8815,6 +8964,12 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "tui.theme_colors：逐項覆寫主題顏色，格式為 NAME=VALUE (例如 accent=#ea9a66)，project_palette 以逗號分隔。按 Enter 開啟清單，輸入 NAME=VALUE 可新增或覆寫，按 Del 刪除。下次啟動 TUI 生效。僅限全域。"
+#~ msgstr "tui.theme_colors: per-token theme color overrides as NAME=VALUE (e.g. accent=#ea9a66); project_palette is comma-separated. Press Enter to open the list, type NAME=VALUE to add or replace, press Del to remove. Applies at the next TUI start. Global only."
+
+#~ msgid "handoff.fallback：依序嘗試的換手目標，格式為 agent 或 agent:model。按 Enter 開啟清單，輸入文字可新增，按 Del 刪除。"
+#~ msgstr "handoff.fallback: handoff targets tried in order, as agent or agent:model. Press Enter to open the list, type to add, press Del to remove."
 
 #~ msgid "{about}。成員：{members}。關閉後不再出現在 playbook 清單。按 e 修改說明，成員請在 config.toml 的 [playbooks.{name}] 編輯。"
 #~ msgstr "{about}. Members: {members}. When off, it is no longer in the playbook list. Press e to edit the description; edit members under [playbooks.{name}] in config.toml."

@@ -17,6 +17,8 @@ use tr::tr;
 use crate::app::{App, LayoutMode, Mode};
 use crate::hosts::HostRouter;
 
+mod picker;
+
 /// Role whose `[roles.<role>]` keys a row edits.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum RoleSlot {
@@ -564,6 +566,8 @@ type LiveModels =
 pub(crate) struct Sub {
     pub filter: String,
     pub cursor: usize,
+    /// Second step of a two-step picker: the entry or color token whose value is being picked.
+    pub step: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -1608,7 +1612,7 @@ impl Item {
                 "agent_spawn.symlink_paths：建立 worktree 時要從 repo 連結過去的相對路徑。專案清單附加在全域清單之後。"
             ),
             Item::List(ListKey::ThemeColors) => tr!(
-                "tui.theme_colors：逐項覆寫主題顏色，格式為 NAME=VALUE (例如 accent=#ea9a66)，project_palette 以逗號分隔。按 Enter 開啟清單，輸入 NAME=VALUE 可新增或覆寫，按 Del 刪除。下次啟動 TUI 生效。僅限全域。"
+                "tui.theme_colors：個別調整主題的顏色。按 Enter 選項目，再從色票挑選或輸入色碼，移動時即時預覽，儲存後立即生效。按 Del 還原成主題的顏色。僅限全域。"
             ),
             Item::TuiLayout => tr!("tui.layout：TUI 啟動時的版面 (三欄 / 兩欄 / 分頁)。下次啟動 TUI 生效。"),
             Item::List(ListKey::Notify) => tr!(
@@ -1782,7 +1786,7 @@ impl Item {
                 "defaults.max_agent_permission：agent 建立的子 session 最高只能使用這個權限模式。"
             ),
             Item::List(ListKey::HandoffFallback) => tr!(
-                "handoff.fallback：依序嘗試的換手目標，格式為 agent 或 agent:model。按 Enter 開啟清單，輸入文字可新增，按 Del 刪除。"
+                "handoff.fallback：額度用完時依序嘗試的 agent。按 Enter 開啟清單，選 agent 再選模型，按 ←→ 調整順序，按 Del 刪除。"
             ),
             Item::List(ListKey::IdleRoles) => tr!(
                 "auto_compact.idle_roles：哪些角色做閒置 compact (coordinator / worker / reviewer)，預設只有 coordinator，清空表示全部不做。"
@@ -3494,6 +3498,9 @@ impl Settings {
 
     /// Items currently shown in the value-picker list (according to filter text).
     pub(crate) fn sub_visible(&self) -> Vec<(String, String)> {
+        if let Some(Item::List(list)) = self.item().filter(|item| item.has_picker()) {
+            return self.picker_visible(list);
+        }
         let raw_filter = self.sub.as_ref().map(|s| s.filter.as_str()).unwrap_or("");
         let f = raw_filter.to_lowercase();
         let item = self.item();
@@ -3588,6 +3595,11 @@ fn handle_sub_key(app: &mut App, writer: Option<&mut HostRouter>, key: KeyEvent)
     let Some(item) = item else {
         return;
     };
+    if let Item::List(list) = item {
+        if item.has_picker() {
+            return picker::handle_key(app, list, key);
+        }
+    }
     // Theme preview follows the highlighted row so users see the palette before committing.
     let mut preview: Option<String> = None;
     {
@@ -3646,8 +3658,8 @@ fn handle_sub_key(app: &mut App, writer: Option<&mut HostRouter>, key: KeyEvent)
                     cursor.min(rules.len().saturating_sub(1))
                 };
                 s.sub = Some(Sub {
-                    filter: String::new(),
                     cursor,
+                    ..Sub::default()
                 });
                 return;
             }
@@ -3704,8 +3716,8 @@ fn open_sub(app: &mut App) {
         .position(|(v, _)| *v == cur)
         .unwrap_or(0);
     s.sub = Some(Sub {
-        filter: String::new(),
         cursor,
+        ..Sub::default()
     });
 }
 
@@ -4737,7 +4749,7 @@ mod tests {
             .unwrap_or(0);
         s.sub = Some(Sub {
             filter: "25m".into(),
-            cursor: 0,
+            ..Sub::default()
         });
         assert_eq!(
             s.sub_visible().first(),
@@ -4804,7 +4816,10 @@ mod tests {
         assert!(unknown.is_empty(), "rows write unknown keys {unknown:?}");
     }
 
-    fn app_with_settings(dir: &std::path::Path, item: Item) -> (App, std::path::PathBuf) {
+    pub(super) fn app_with_settings(
+        dir: &std::path::Path,
+        item: Item,
+    ) -> (App, std::path::PathBuf) {
         let path = dir.join("config.toml");
         let mut app = App::new();
         let mut s = settings_with(None);
@@ -5026,11 +5041,11 @@ mod tests {
         assert!(Item::List(ListKey::Notify).is_project_overridable());
     }
 
-    fn press(app: &mut App, code: KeyCode) {
+    pub(super) fn press(app: &mut App, code: KeyCode) {
         handle_key(app, None, KeyEvent::from(code));
     }
 
-    fn type_text(app: &mut App, text: &str) {
+    pub(super) fn type_text(app: &mut App, text: &str) {
         text.chars().for_each(|c| press(app, KeyCode::Char(c)));
     }
 

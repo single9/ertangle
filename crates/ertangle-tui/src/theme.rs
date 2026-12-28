@@ -163,6 +163,37 @@ impl Theme {
         self.peer_prompt.unwrap_or(self.warn)
     }
 
+    /// Color of the token `key` of `[tui.theme_colors]`, except `project_palette`.
+    pub(crate) fn token(&self, key: &str) -> Option<Color> {
+        Some(match key {
+            "bg" => self.bg,
+            "surface" => self.surface,
+            "border" => self.border,
+            "border_focused" => self.border_focused,
+            "rule" => self.rule,
+            "underline" => self.underline,
+            "title" => self.title,
+            "text" => self.text,
+            "body" => self.body,
+            "label" => self.label,
+            "muted" => self.muted,
+            "dim" => self.dim,
+            "accent" => self.accent,
+            "accent_secondary" => self.accent_secondary,
+            "success" => self.success,
+            "warn" => self.warn,
+            "error" => self.error,
+            "info" => self.info,
+            "diff_add" => self.diff_add,
+            "diff_del" => self.diff_del,
+            "diff_hunk" => self.diff_hunk,
+            "code" => self.code,
+            "user_prompt" => self.user_prompt_color(),
+            "peer_prompt" => self.peer_prompt_color(),
+            _ => return None,
+        })
+    }
+
     /// Whether `[tui.theme_colors]` would use `key = value`, rather than silently skip it.
     pub fn is_valid_override(key: &str, value: &str) -> bool {
         if key == "project_palette" {
@@ -316,7 +347,7 @@ pub fn available_themes(themes_dir: Option<&Path>) -> Vec<String> {
 }
 
 /// Keys of `[tui.theme_colors]` besides `project_palette`.
-const COLOR_TOKENS: [&str; 24] = [
+pub(crate) const COLOR_TOKENS: [&str; 24] = [
     "bg",
     "surface",
     "border",
@@ -342,6 +373,32 @@ const COLOR_TOKENS: [&str; 24] = [
     "user_prompt",
     "peer_prompt",
 ];
+
+/// Writes `color` the way [`parse_color`] reads it.
+pub(crate) fn color_spec(color: Color) -> String {
+    let name = match color {
+        Color::Rgb(r, g, b) => return format!("#{r:02x}{g:02x}{b:02x}"),
+        Color::Indexed(n) => return format!("ansi({n})"),
+        Color::Reset => "reset",
+        Color::Black => "black",
+        Color::Red => "red",
+        Color::Green => "green",
+        Color::Yellow => "yellow",
+        Color::Blue => "blue",
+        Color::Magenta => "magenta",
+        Color::Cyan => "cyan",
+        Color::Gray => "gray",
+        Color::DarkGray => "dark_gray",
+        Color::LightRed => "light_red",
+        Color::LightGreen => "light_green",
+        Color::LightYellow => "light_yellow",
+        Color::LightBlue => "light_blue",
+        Color::LightMagenta => "light_magenta",
+        Color::LightCyan => "light_cyan",
+        Color::White => "white",
+    };
+    name.to_string()
+}
 
 /// Parses a color spec into a [`Color`].
 ///
@@ -429,7 +486,7 @@ fn is_safe_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-fn parse_palette(spec: &str) -> Option<Vec<Color>> {
+pub(crate) fn parse_palette(spec: &str) -> Option<Vec<Color>> {
     let palette: Vec<Color> = spec
         .split(',')
         .map(str::trim)

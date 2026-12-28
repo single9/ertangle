@@ -1079,7 +1079,9 @@ fn draw_settings_sub(
     let mut lines: Vec<Line> = vec![
         Line::from(vec![
             Span::styled(
-                if item.is_list() {
+                if s.picker_accepts_text() {
+                    tr!(" 輸入或過濾：")
+                } else if item.is_list() && !item.has_picker() {
                     tr!(" 新增或過濾：")
                 } else {
                     tr!(" 過濾：")
@@ -1096,7 +1098,7 @@ fn draw_settings_sub(
     ];
     if all.is_empty() {
         lines.push(Line::from(Span::styled(
-            if item.is_list() {
+            if item.is_list() && !item.has_picker() {
                 if item.is_rule_list() {
                     tr!(" (沒有規則，輸入文字後按 Enter 新增)")
                 } else {
@@ -1109,7 +1111,9 @@ fn draw_settings_sub(
         )));
     }
     for (i, (value, label)) in all.iter().enumerate().skip(top).take(rows) {
-        let is_current = saved_theme.map_or(*label == cur, |saved| value == saved);
+        let is_current = s
+            .picker_mark(value)
+            .unwrap_or_else(|| saved_theme.map_or(*label == cur, |saved| value == saved));
         let mark = if is_current { "●" } else { " " };
         let style = if i == sub.cursor {
             theme.selection().fg(theme.text)
@@ -1123,10 +1127,20 @@ fn draw_settings_sub(
         if y < area.bottom().saturating_sub(1) {
             row_areas.push((Rect::new(area.x.saturating_add(1), y, inner_w as u16, 1), i));
         }
-        lines.push(Line::from(Span::styled(format!(" {mark} {label}"), style)));
+        let mut spans = vec![Span::styled(format!(" {mark} "), style)];
+        let swatch = s.picker_swatch(value, theme);
+        if !swatch.is_empty() {
+            let color = |c| Span::styled("██", Style::default().fg(c));
+            spans.extend(swatch.into_iter().map(color));
+            spans.push(Span::styled(" ", style));
+        }
+        spans.push(Span::styled(label.clone(), style));
+        lines.push(Line::from(spans));
     }
     let loading = item == crate::settings::Item::Model && s.loading_models_pub();
-    let title = if item.is_list() {
+    let title = if let Some(title) = s.picker_title() {
+        title
+    } else if item.is_list() {
         tr!(
             " {item} · Enter 新增 · Del 刪除 · Esc 返回 ",
             item = item.label(s)

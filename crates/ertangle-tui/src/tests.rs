@@ -5329,6 +5329,35 @@ fn settings_switches_that_are_on_use_the_accent_colour() {
 }
 
 #[test]
+fn settings_color_picker_draws_swatches() {
+    use crate::settings::{Item, ListKey, ITEMS};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let dir = ertangle_test_support::temp_dir("ertangle-settings-swatches");
+    let mut app = test_app();
+    app.global_config_path = dir.join("config.toml");
+    crate::settings::open(&mut app);
+    let row = ITEMS
+        .iter()
+        .position(|i| *i == Item::List(ListKey::ThemeColors));
+    app.settings.as_mut().unwrap().cursor = row.unwrap();
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    let swatches = |app: &mut App| {
+        let mut term = Terminal::new(TestBackend::new(80, 30)).unwrap();
+        term.draw(|f| draw(f, app)).unwrap();
+        let cells = &term.backend().buffer().content;
+        let blocks = cells.iter().filter(|c| c.symbol() == "█");
+        blocks.map(|c| c.fg).collect::<Vec<_>>()
+    };
+
+    crate::settings::handle_key(&mut app, None, enter);
+    let accent = app.theme.accent;
+    assert!(swatches(&mut app).contains(&accent));
+    crate::settings::handle_key(&mut app, None, enter);
+    let red = crate::theme::parse_color("#ef4444").unwrap();
+    assert!(swatches(&mut app).contains(&red));
+}
+
+#[test]
 fn token_hints_is_a_settings_toggle() {
     use crate::settings::{Item, ITEMS};
     assert!(ITEMS.contains(&Item::TokenHints));
