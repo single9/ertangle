@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 ### 🐛 Bug Fixes
 
 - *(bus)* Remind a session of messages that arrived while it was starting, waiting for its user, over its budget, out of quota or had queued prompts, or just before a failed turn or a quota wait. They were never announced before (T236)
+- *(daemon)* Keep control of a session that was resumed or cleared just as its previous process ended. It showed as busy but could no longer be stopped or prompted
 - *(bus)* Wake a paused session that has queued prompts when a message arrives (T236)
 - *(mcp)* Fix `ertangle_ask` timing out although the peer answered with `reply_to`, as it waited for the wrong question id (T236)
 - *(mcp)* Return the message id in `id` of `ertangle_send` instead of the whole reply text (T236)

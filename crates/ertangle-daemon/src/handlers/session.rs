@@ -972,17 +972,15 @@ fn launch_session(shared: &Arc<Shared>, launch: Launch) -> anyhow::Result<()> {
         for mut ev in rx {
             // This session was resumed into a new process: late events (especially `Exited`) from the old process must not be applied,
             // otherwise the newly resumed session would be marked exited and lose its new control handle.
-            let superseded = lock(&shared_worker.inner)
-                .sessions
-                .get(&id)
-                .is_some_and(|e| e.run != run);
+            // `ingest_from` checks again under the lock that applies the event.
+            let superseded = lock(&shared_worker.inner).is_replaced_run(&id, &run);
             if superseded {
                 break;
             }
             if let AgentEvent::Cost(c) = &mut ev {
                 c.accumulate(cost_base);
             }
-            shared_worker.ingest(&id, ev);
+            shared_worker.ingest_from(&id, Some(&run), ev);
         }
     });
     Ok(())

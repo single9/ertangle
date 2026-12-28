@@ -483,6 +483,11 @@ impl Inner {
         s.status == SessionStatus::Sleeping && !self.sessions.contains_key(&s.id)
     }
 
+    /// Whether the session runs in another process than `run`, so what `run` reports is outdated.
+    fn is_replaced_run(&self, sid: &str, run: &str) -> bool {
+        self.sessions.get(sid).is_some_and(|e| e.run != run)
+    }
+
     /// Whether `event` is a live status or the start of a quota wait for a session that was
     /// already stopped: the adapter thread of a killed agent can still deliver one, which would
     /// bring the session back.
@@ -950,8 +955,20 @@ impl Shared {
         }
     }
 
-    /// Translates adapter events into core events, settling approval requests by rule first.
+    /// [`Self::ingest_from`] for an event that is not tied to a process.
+    #[cfg(test)]
     pub(crate) fn ingest(self: &Arc<Self>, sid: &SessionId, ev: AgentEvent) {
+        self.ingest_from(sid, None, ev);
+    }
+
+    /// Translates adapter events into core events, settling approval requests by rule first.
+    /// `run` is the process that reports, as in [`SessionEntry::run`].
+    pub(crate) fn ingest_from(
+        self: &Arc<Self>,
+        sid: &SessionId,
+        run: Option<&str>,
+        ev: AgentEvent,
+    ) {
         if let AgentEvent::Permission(ref p) = ev {
             let ruling = self.auto_decision(sid, p);
             let ctl = lock(&self.inner).sessions.get(sid).map(|e| e.ctl.clone());
@@ -1138,11 +1155,18 @@ impl Shared {
         .then(|| event.clone());
         {
             let mut inner = lock(&self.inner);
-            // Checked under the lock that emits, so a kill cannot slip in between.
-            if inner.is_late_status(&event) {
+            // Checked under the lock that emits, so a kill or a resume cannot slip in between.
+            if inner.is_late_status(&event)
+                || run.is_some_and(|run| inner.is_replaced_run(sid, run))
+            {
                 return;
             }
             self.emit_locked(&mut inner, event);
+            if exited {
+                // Under the same lock: a resume may register its new process right after.
+                inner.sessions.remove(sid);
+                inner.pending_nudge.remove(sid);
+            }
         }
         if starts_wait {
             self.forget_turn_state(sid);
@@ -1160,11 +1184,6 @@ impl Shared {
         }
         if let Some(ev) = watch {
             self.react_to_quota(&ev);
-        }
-        if exited {
-            let mut inner = lock(&self.inner);
-            inner.sessions.remove(sid);
-            inner.pending_nudge.remove(sid);
         }
         if let Some(reason) = end_reason {
             self.forget_turn_state(sid);

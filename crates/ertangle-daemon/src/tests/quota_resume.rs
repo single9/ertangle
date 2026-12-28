@@ -575,6 +575,8 @@ fn a_failed_launch_keeps_the_wait_by_hand_and_ends_it_by_the_daemon() {
     let shared = test_shared();
     let dir = temp_cwd();
     write_config(&dir, "[agents.codex]\nbin = \"/nonexistent/codex\"\n");
+    // Otherwise the program is ignored and the installed agent starts instead.
+    crate::config::test_trust::add(&dir);
     busy_session(&shared, "w1", None, &dir);
     lock(&shared.inner)
         .state
@@ -618,6 +620,8 @@ fn three_resumes_after_a_reset_that_hit_the_limit_again_give_up() {
         &dir,
         &format!("[agents.claude]\nbin = \"{}\"\n", bin.display()),
     );
+    // Otherwise the program is ignored and the installed agent starts instead.
+    crate::config::test_trust::add(&dir);
     busy_session(&shared, "w1", None, &dir);
     let reset = now_millis() + 60 * MIN;
     set_quota(&shared, &[("5h", 100.0, Some(reset))]);
@@ -638,6 +642,33 @@ fn three_resumes_after_a_reset_that_hit_the_limit_again_give_up() {
     let text = note(&shared, "w1");
     assert!(text.contains(":resume"), "{text}");
     kill_all_sessions(&shared);
+}
+
+#[test]
+fn the_exit_of_the_replaced_process_leaves_the_resumed_one_alone() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    busy_session(&shared, "w1", None, &dir);
+    t167_task(&shared, "t1", "w1", TaskStatus::Doing);
+    let sid = "w1".to_string();
+    let run = lock(&shared.inner).sessions["w1"].run.clone();
+
+    // Read before the resume registered its process, applied after.
+    for ev in [
+        AgentEvent::Exited(None),
+        AgentEvent::Status(SessionStatus::Failed),
+        AgentEvent::Limited("usage limit".into()),
+    ] {
+        shared.ingest_from(&sid, Some("old-run"), ev);
+        assert!(shared.control("w1").is_some());
+        assert_eq!(session(&shared, "w1").status, SessionStatus::Busy);
+        assert_eq!(waiting(&shared, "w1"), None);
+        assert_eq!(task_status(&shared, "t1"), TaskStatus::Doing);
+    }
+
+    shared.ingest_from(&sid, Some(&run), AgentEvent::Exited(Some(0)));
+    assert!(shared.control("w1").is_none());
+    assert_eq!(session(&shared, "w1").status, SessionStatus::Exited);
 }
 
 #[test]
