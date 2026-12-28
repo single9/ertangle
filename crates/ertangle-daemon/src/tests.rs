@@ -15442,6 +15442,37 @@ fn a_scratch_directory_outlives_one_session_but_not_all_of_them() {
 }
 
 #[test]
+fn a_scratch_directory_is_kept_for_a_session_waiting_for_its_quota() {
+    let (sh, _) = scratch_shared(|c| c.scratch_ttl_hours = Some(0));
+    assert!(matches!(spawn_scratch(&sh), Frame::Ok { .. }));
+    let parent = scratch_session(&sh);
+    crate::handlers::session::stop_session(&sh, &parent.id);
+    let mut child = parent.clone();
+    child.id = "ses_child".into();
+    child.label = "child".into();
+    child.native_id = Some("native".into());
+    sh.emit(Event::SessionStarted { session: child });
+    sh.emit(Event::SessionLimited {
+        session: "ses_child".into(),
+        detail: "limit".into(),
+        wait: true,
+    });
+    let is_kept = || {
+        let inner = lock(&sh.inner);
+        let child = inner.state.sessions.get("ses_child");
+        Path::new(&parent.cwd).is_dir() && child.is_some_and(|s| s.quota_wait.is_some())
+    };
+
+    sh.sweep_scratch();
+    assert!(is_kept(), "after the sweep");
+    let frame = request(&sh, Request::Prune { project: None });
+
+    assert!(matches!(frame, Frame::Ok { .. }), "{frame:?}");
+    assert!(is_kept(), "after a prune");
+    assert!(!lock(&sh.inner).state.sessions.contains_key(&parent.id));
+}
+
+#[test]
 fn a_failed_scratch_setup_leaves_no_session_or_directory() {
     let (sh, root) = scratch_shared(|_| {});
     let mut spawn = dummy_spawn_req(None, None);

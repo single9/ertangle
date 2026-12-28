@@ -224,13 +224,13 @@ impl Shared {
         })
     }
 
-    /// Whether another running session works in `session`'s directory.
+    /// Whether another session works in `session`'s directory, or will once its quota resets.
     fn has_live_sharer(&self, session: &Session) -> bool {
-        lock(&self.inner)
-            .state
-            .sessions
-            .values()
-            .any(|s| s.id != session.id && s.cwd == session.cwd && s.status.is_live())
+        lock(&self.inner).state.sessions.values().any(|s| {
+            s.id != session.id
+                && s.cwd == session.cwd
+                && (s.status.is_live() || s.quota_wait.is_some())
+        })
     }
 
     /// Once nothing runs in a removed scratch session's directory, deletes it together with the

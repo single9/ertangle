@@ -708,6 +708,57 @@ fn a_limit_reported_after_a_kill_does_not_start_a_wait() {
     }
 }
 
+/// An agent that reports its limit while it is being killed.
+struct LimitedWhileKilled(Arc<Shared>);
+
+impl AgentControl for LimitedWhileKilled {
+    fn send_input(&self, _: &str) -> Result<()> {
+        Ok(())
+    }
+    fn cancel(&self) -> Result<()> {
+        Ok(())
+    }
+    fn send_now(&self) -> Result<()> {
+        Ok(())
+    }
+    fn kill(&self) -> Result<()> {
+        hit_limit(&self.0, "w1");
+        Ok(())
+    }
+    fn wake(&self) -> Result<()> {
+        Ok(())
+    }
+    fn resolve_permission(&self, _: &str, _: Decision) -> Result<()> {
+        Ok(())
+    }
+    fn transport(&self) -> &'static str {
+        "mock"
+    }
+    fn pid(&self) -> Option<u32> {
+        None
+    }
+}
+
+#[test]
+fn a_limit_reported_during_a_kill_does_not_start_a_wait() {
+    let shared = test_shared();
+    let dir = temp_cwd();
+    busy_session(&shared, "w1", None, &dir);
+    lock(&shared.inner).sessions.get_mut("w1").unwrap().ctl =
+        Arc::new(LimitedWhileKilled(shared.clone()));
+
+    let reply = request(
+        &shared,
+        Request::Kill {
+            session: "w1".into(),
+        },
+    );
+
+    assert!(matches!(reply, Frame::Ok { .. }), "{reply:?}");
+    assert_eq!(waiting(&shared, "w1"), None);
+    assert_eq!(session(&shared, "w1").status, SessionStatus::Exited);
+}
+
 /// A waiting worker with a clean worktree of its own. Returns the worktree.
 fn waiting_worker(shared: &Arc<Shared>) -> std::path::PathBuf {
     let repo = temp_cwd();

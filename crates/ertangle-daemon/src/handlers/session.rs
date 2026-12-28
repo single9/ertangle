@@ -1974,6 +1974,8 @@ pub(crate) fn handle_handoff(
 
     // Stop the old agent if still running so two agents do not edit the same directory concurrently.
     if let Some((_, ctl)) = shared.control(&sid) {
+        // Remove control handle first, so a limit the old agent still reports starts no quota wait.
+        lock(&shared.inner).sessions.remove(&sid);
         // Kill old agent process before promotion; ignore kill error
         let _ = ctl.kill();
         shared.emit(Event::SessionExited {
@@ -2388,18 +2390,25 @@ pub(crate) fn stop_session(
         return Some(waiting);
     }
     if let Some((sid, ctl)) = shared.control(session) {
+        // Remove control handle first: the process exit event takes a moment to arrive, and prompts arriving
+        // in the meantime must not be written into an already-killed process (which would flip the exited session back to busy and block resume).
+        // A limit it still reports no longer starts a wait either.
+        lock(&shared.inner).sessions.remove(&sid);
         // Kill session process; ignore if process has already exited
         let _ = ctl.kill();
-        // Remove control handle immediately: the process exit event takes a moment to arrive, and prompts arriving
-        // in the meantime must not be written into an already-killed process (which would flip the exited session back to busy and block resume).
-        lock(&shared.inner).sessions.remove(&sid);
         shared.emit(Event::SessionExited {
             session: sid.clone(),
             code: None,
         });
         shared.clear_queue_for_ended(&sid, false);
         shared.block_tasks_for_ended_session(&sid, "exited");
+        // It may have hit its limit just before the handle was removed.
+        shared.end_quota_wait(&sid, cancelled_note());
         return Some(sid);
+    }
+    // It hit its limit since the check above.
+    if shared.end_quota_wait(&waiting, cancelled_note()) {
+        return Some(waiting);
     }
     // The not-yet-registered window while spawning is `Starting`; any other live status without a
     // control handle is stale (e.g. an ACP prompt timeout can lose the process without an exit
