@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 ## [1.18.0] - 2026-12-28
 
-Upgrading: the default theme is now `mint`. To keep the old look, choose `amber` in `:settings` or set `theme = "amber"` under `[tui]`. Sessions that run out of quota now resume by themselves after the reset, which uses quota. Turn it off with `[agent_spawn] resume_after_quota = false`.
+Upgrading: the default theme is now `mint`. To keep the old look, choose `amber` in `:settings` or set `theme = "amber"` under `[tui]`. Sessions that run out of quota now resume by themselves after the reset, which uses quota. Turn it off with `[agent_spawn] resume_after_quota = false`. The demo video in the README still shows the old theme.
 
 ### 🚀 Features
 
