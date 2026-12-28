@@ -8029,16 +8029,12 @@ msgid "cross_host.scratch_ttl_hours：已結束的 scratch session 保留時數�
 msgstr "cross_host.scratch_ttl_hours: hours an ended scratch session is kept. Global only."
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "playbooks.{name}.enabled：關閉後，這個團隊範本不再出現在 playbook 清單。"
-msgstr "playbooks.{name}.enabled: when off, this team template is no longer in the playbook list."
+msgid "成員：{members}。按 e 修改說明，成員請在 config.toml 的 [playbooks.{name}] 編輯。"
+msgstr "Members: {members}. Press e to edit the description; edit members under [playbooks.{name}] in config.toml."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "playbooks.{name}.description：範本清單顯示的說明。留空沿用內建或全域的說明。"
 msgstr "playbooks.{name}.description: the text shown in the template list. Empty keeps the built-in or global one."
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "playbooks.{name}.sessions：範本的成員 (唯讀)，請在 config.toml 編輯。"
-msgstr "playbooks.{name}.sessions: the template's members (read-only); edit them in config.toml."
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "agent_spawn.shared_worktree_deps：新 worktree 連結 repo 的 node_modules、.venv 與本機設定檔，並套用 symlink_paths。"
@@ -8819,6 +8815,15 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "{about}。成員：{members}。關閉後不再出現在 playbook 清單。按 e 修改說明，成員請在 config.toml 的 [playbooks.{name}] 編輯。"
+#~ msgstr "{about}. Members: {members}. When off, it is no longer in the playbook list. Press e to edit the description; edit members under [playbooks.{name}] in config.toml."
+
+#~ msgid "playbooks.{name}.enabled：關閉後，這個團隊範本不再出現在 playbook 清單。"
+#~ msgstr "playbooks.{name}.enabled: when off, this team template is no longer in the playbook list."
+
+#~ msgid "playbooks.{name}.sessions：範本的成員 (唯讀)，請在 config.toml 編輯。"
+#~ msgstr "playbooks.{name}.sessions: the template's members (read-only); edit them in config.toml."
 
 #~ msgid " ↑↓ 選 · Tab/1-4 切頁 · s 切專案設定 · Enter 開清單/切換 · ←→ 輪替 · Esc 關 "
 #~ msgstr " ↑↓ select · Tab/1-4 tab · s project scope · Enter pick/toggle · ←→ cycle · Esc close "

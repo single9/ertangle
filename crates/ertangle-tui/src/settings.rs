@@ -8,8 +8,8 @@ use ertangle_core::{
     human_tokens, AgentKind, PermissionPolicy, PolicyEngine, RiskAction, RiskKind, Role,
 };
 use ertangle_daemon::config::{
-    Config, CrossHostCfg, ListEdit, PlaybookConfig, PlaybookMember, ReviewMode,
-    DEFAULT_BUDGET_WARN_PERCENT, DEFAULT_HANDOFF_WARN_PERCENT,
+    Config, CrossHostCfg, ListEdit, PlaybookConfig, ReviewMode, DEFAULT_BUDGET_WARN_PERCENT,
+    DEFAULT_HANDOFF_WARN_PERCENT,
 };
 use ertangle_protocol::{Request, XHostStatus};
 use tr::tr;
@@ -406,10 +406,10 @@ pub(crate) enum Item {
     ScratchMaxSessions,
     ScratchMaxMb,
     ScratchTtlHours,
-    /// Rows of the playbook at this position; not in `ITEMS`, see `Settings::items`.
+    /// The row of the playbook at this position; not in `ITEMS`, see `Settings::items`.
     PlaybookEnabled(usize),
+    /// Has no row of its own: what `e` edits on the playbook's row.
     PlaybookDescription(usize),
-    PlaybookMember(usize, usize),
 }
 
 pub(crate) const ITEMS: [Item; 130] = [
@@ -661,22 +661,24 @@ pub(crate) fn open_at(app: &mut App, item: Item) {
 }
 
 impl Settings {
-    /// Every row: the fixed ones, then those of each playbook.
+    /// Every row: the fixed ones, then one per playbook.
     pub(crate) fn items(&self) -> Vec<Item> {
         let mut items = ITEMS.to_vec();
-        for (n, pb) in self.cfg.all_playbooks().values().enumerate() {
-            items.push(Item::PlaybookEnabled(n));
-            items.push(Item::PlaybookDescription(n));
-            items.extend((0..pb.sessions.len()).map(|m| Item::PlaybookMember(n, m)));
-        }
+        items.extend((0..self.cfg.all_playbooks().len()).map(Item::PlaybookEnabled));
         items
     }
 
-    /// The row the cursor is on.
+    /// The row the cursor is on, or what its open text field edits.
     pub(crate) fn item(&self) -> Option<Item> {
-        match ITEMS.get(self.cursor) {
-            Some(&item) => Some(item),
-            None => self.items().get(self.cursor).copied(),
+        if let Some(&item) = ITEMS.get(self.cursor) {
+            return Some(item);
+        }
+        match self.items().get(self.cursor).copied() {
+            // The row itself is a switch, so an open field on it is the description.
+            Some(Item::PlaybookEnabled(n)) if self.sub.is_some() => {
+                Some(Item::PlaybookDescription(n))
+            }
+            item => item,
         }
     }
 
@@ -791,7 +793,6 @@ impl Item {
             | Item::GitAutoResolve
             | Item::PlaybookEnabled(_)
             | Item::PlaybookDescription(_)
-            | Item::PlaybookMember(..)
             | Item::List(ListKey::SpawnAllow | ListKey::SymlinkPaths) => 2,
             Item::ReviewMode
             | Item::ReviewSpawnIfMissing
@@ -1044,13 +1045,6 @@ impl Item {
             Item::ScratchTtlHours => tr!("scratch 保留時數"),
             Item::PlaybookEnabled(n) => s.playbook_name(n),
             Item::PlaybookDescription(n) => tr!("{name} 的說明", name = s.playbook_name(n)),
-            Item::PlaybookMember(n, m) => {
-                let label = s
-                    .playbook(n)
-                    .and_then(|(_, pb)| pb.sessions.get(m).map(|x| x.label.clone()))
-                    .unwrap_or_default();
-                format!("  · {label}")
-            }
         }
     }
 
@@ -1225,10 +1219,6 @@ impl Item {
                 .playbook(n)
                 .map(|(_, pb)| pb.description)
                 .unwrap_or_default(),
-            Item::PlaybookMember(n, m) => s
-                .playbook(n)
-                .and_then(|(_, pb)| pb.sessions.get(m).map(member_summary))
-                .unwrap_or_default(),
         }
     }
 
@@ -1252,7 +1242,7 @@ impl Item {
                     &tr!("預設 ({value})", value = tr!("系統主機名稱")),
                 )]
             }
-            Item::XHostPairedHosts | Item::PlaybookMember(..) => return Vec::new(),
+            Item::XHostPairedHosts => return Vec::new(),
             Item::TuiLayout => vec![
                 pair("", &tr!("預設 ({value})", value = tr!("兩欄"))),
                 pair("three", &tr!("三欄")),
@@ -1635,16 +1625,21 @@ impl Item {
             Item::ScratchMaxSessions => tr!("cross_host.scratch_max_sessions：同時執行的 scratch session 上限。僅限全域。"),
             Item::ScratchMaxMb => tr!("cross_host.scratch_max_mb：所有 scratch 目錄的容量上限 (MB)，超過時拒絕新的 session。僅限全域。"),
             Item::ScratchTtlHours => tr!("cross_host.scratch_ttl_hours：已結束的 scratch session 保留時數。僅限全域。"),
-            Item::PlaybookEnabled(n) => tr!(
-                "playbooks.{name}.enabled：關閉後，這個團隊範本不再出現在 playbook 清單。",
-                name = s.playbook_name(n)
-            ),
+            Item::PlaybookEnabled(n) => {
+                let (name, pb) = s.playbook(n).unwrap_or_default();
+                let members = tr!(
+                    "成員：{members}。按 e 修改說明，成員請在 config.toml 的 [playbooks.{name}] 編輯。",
+                    members = member_summary(&pb),
+                    name = name
+                );
+                if pb.description.is_empty() {
+                    members
+                } else {
+                    format!("{} · {members}", pb.description)
+                }
+            }
             Item::PlaybookDescription(n) => tr!(
                 "playbooks.{name}.description：範本清單顯示的說明。留空沿用內建或全域的說明。",
-                name = s.playbook_name(n)
-            ),
-            Item::PlaybookMember(n, _) => tr!(
-                "playbooks.{name}.sessions：範本的成員 (唯讀)，請在 config.toml 編輯。",
                 name = s.playbook_name(n)
             ),
             Item::SharedWorktreeDeps => tr!("agent_spawn.shared_worktree_deps：新 worktree 連結 repo 的 node_modules、.venv 與本機設定檔，並套用 symlink_paths。"),
@@ -1934,7 +1929,7 @@ impl Item {
             Item::PlaybookEnabled(n) => l
                 .playbooks
                 .get(&s.playbook_name(n))
-                .is_some_and(|p| p.enabled.is_some()),
+                .is_some_and(|p| p.enabled.is_some() || !p.description.is_empty()),
             Item::PlaybookDescription(n) => l
                 .playbooks
                 .get(&s.playbook_name(n))
@@ -1955,8 +1950,7 @@ impl Item {
             | Item::XHostAllowPairing
             | Item::ScratchMaxSessions
             | Item::ScratchMaxMb
-            | Item::ScratchTtlHours
-            | Item::PlaybookMember(..) => false,
+            | Item::ScratchTtlHours => false,
             Item::HandoffWarnPercent => l.handoff.warn_percent.is_some(),
             Item::HandoffAuto => l.handoff.auto.is_some(),
             Item::DefaultMaxAgentPermission => l.defaults.max_agent_permission.is_some(),
@@ -2157,8 +2151,7 @@ impl Item {
             | Item::PolicyAllow
             | Item::XHostPairedHosts
             | Item::PlaybookEnabled(_)
-            | Item::PlaybookDescription(_)
-            | Item::PlaybookMember(..) => {
+            | Item::PlaybookDescription(_) => {
                 return None;
             }
         };
@@ -3002,7 +2995,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
     let Some(item) = item else {
         return;
     };
-    if item.is_xhost() || matches!(item, Item::PlaybookMember(..)) {
+    if item.is_xhost() {
         return;
     }
     if let Item::List(list) = item {
@@ -3354,9 +3347,7 @@ fn apply_value(app: &mut App, writer: Option<&mut HostRouter>, value: String) {
         | Item::ScratchMaxMb
         | Item::ScratchTtlHours => return,
         Item::TuiNotifyCommand | Item::XHostName => return,
-        Item::PlaybookEnabled(_) | Item::PlaybookDescription(_) | Item::PlaybookMember(..) => {
-            return
-        }
+        Item::PlaybookEnabled(_) | Item::PlaybookDescription(_) => return,
         Item::TuiLayout => (&["tui"], "layout"),
         Item::WebAcceptMasterToken => (&["web"], "accept_master_token"),
         Item::XHostAllowPairing => (&["cross_host"], "allow_unauthenticated_pairing"),
@@ -3572,10 +3563,24 @@ fn sync_hidden_projects(app: &mut App, list: ListKey) {
     }
 }
 
-/// A playbook member on one line.
-fn member_summary(m: &PlaybookMember) -> String {
-    let model = m.model.clone().unwrap_or_else(|| tr!("agent 預設"));
-    format!("{} · {} · {model}", m.kind, m.role)
+/// The members of a playbook on one line, each with its agent and, if set, its model.
+fn member_summary(pb: &PlaybookConfig) -> String {
+    let member = |m: &ertangle_daemon::config::PlaybookMember| {
+        let label = if m.label.is_empty() {
+            &m.role
+        } else {
+            &m.label
+        };
+        match &m.model {
+            Some(model) => format!("{label} ({} {model})", m.kind),
+            None => format!("{label} ({})", m.kind),
+        }
+    };
+    pb.sessions
+        .iter()
+        .map(member)
+        .collect::<Vec<_>>()
+        .join(" + ")
 }
 
 fn handle_sub_key(app: &mut App, writer: Option<&mut HostRouter>, key: KeyEvent) {
@@ -3650,7 +3655,10 @@ fn handle_sub_key(app: &mut App, writer: Option<&mut HostRouter>, key: KeyEvent)
                 let cursor = sub.cursor;
                 let pick = s.sub_visible().get(cursor).map(|(v, _)| v.clone());
                 s.sub = None;
-                if let Some(v) = pick {
+                if let (Item::PlaybookDescription(_), Some(v)) = (item, &pick) {
+                    // With the field closed, the row stands for the switch again.
+                    app.status = apply_text(s, item, v);
+                } else if let Some(v) = pick {
                     apply_value(app, writer, v);
                 } else {
                     revert_theme_preview(app);
@@ -3689,10 +3697,6 @@ fn open_sub(app: &mut App) {
     let Some(item) = s.item() else {
         return;
     };
-    if matches!(item, Item::PlaybookMember(..)) {
-        app.status = item.description(s);
-        return;
-    }
     let cur = item.current(s);
     let cursor = item
         .choices(s)
@@ -3809,6 +3813,12 @@ pub(crate) fn handle_key(app: &mut App, writer: Option<&mut HostRouter>, key: Ke
                 switch_tab(s, |_| tab);
             }
         }
+        KeyCode::Char('e') => {
+            let item = app.settings.as_ref().and_then(Settings::item);
+            if matches!(item, Some(Item::PlaybookEnabled(_))) {
+                open_sub(app);
+            }
+        }
         KeyCode::Right | KeyCode::Char('l') => cycle(app, writer, 1),
         KeyCode::Left | KeyCode::Char('h') => cycle(app, writer, -1),
         KeyCode::Char('s') | KeyCode::Char('S') => {
@@ -3903,6 +3913,9 @@ fn clear_project_override(app: &mut App) {
     let path = s.target_path();
     let cleared = match item {
         Item::Role(role, RoleField::Agent) => Config::set_role_agent(&path, role.id(), None),
+        // One row stands for both keys.
+        Item::PlaybookEnabled(_) => Config::set_toml(&path, &tbl_refs, key, None)
+            .and_then(|()| Config::set_toml(&path, &tbl_refs, "description", None)),
         _ => Config::set_toml(&path, &tbl_refs, key, None),
     };
     app.status = match cleared {
@@ -4752,8 +4765,7 @@ mod tests {
             Item::ListenAddr => own(&["listen.enabled", "listen.addr"]),
             Item::KeepAwake => own(&["power.keep_awake"]),
             // Named after each playbook, `playbook_rows_write_their_table` checks where.
-            Item::PlaybookEnabled(_) => own(&["playbooks.*.enabled"]),
-            Item::PlaybookDescription(_) => own(&["playbooks.*.description"]),
+            Item::PlaybookEnabled(_) => own(&["playbooks.*.enabled", "playbooks.*.description"]),
             _ => item
                 .table_and_key("*")
                 .map(|(table, key)| format!("{}.{key}", table.join(".")))
@@ -4805,14 +4817,17 @@ mod tests {
         (app, path)
     }
 
-    fn playbook_row(s: &Settings, name: &str, row: fn(usize) -> Item) -> usize {
+    fn playbook_row(s: &Settings, name: &str) -> usize {
         let n = s
             .cfg
             .all_playbooks()
             .keys()
             .position(|k| k == name)
             .unwrap();
-        s.items().iter().position(|i| *i == row(n)).unwrap()
+        s.items()
+            .iter()
+            .position(|i| *i == Item::PlaybookEnabled(n))
+            .unwrap()
     }
 
     #[test]
@@ -4820,7 +4835,7 @@ mod tests {
         let dir = ertangle_test_support::temp_dir("settings-playbooks");
         let (mut app, path) = app_with_settings(&dir, Item::Language);
         let s = app.settings.as_mut().unwrap();
-        s.cursor = playbook_row(s, "tdd-pair", Item::PlaybookEnabled);
+        s.cursor = playbook_row(s, "tdd-pair");
         let members = s.cfg.all_playbooks()["tdd-pair"].sessions.clone();
 
         press(&mut app, KeyCode::Char(' '));
@@ -4834,31 +4849,57 @@ mod tests {
             members
         );
 
-        let s = app.settings.as_mut().unwrap();
-        s.cursor = playbook_row(s, "tdd-pair", Item::PlaybookDescription);
-        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('e'));
         type_text(&mut app, "mine");
         press(&mut app, KeyCode::Enter);
         let pb = Config::load_file(&path).playbooks()["tdd-pair"].clone();
         assert_eq!((pb.description.as_str(), &pb.sessions), ("mine", &members));
+        assert!(pb.is_enabled());
     }
 
     #[test]
-    fn playbook_members_are_read_only() {
+    fn a_playbook_is_one_row_that_names_its_members() {
         let dir = ertangle_test_support::temp_dir("settings-playbook-members");
         let (mut app, path) = app_with_settings(&dir, Item::Language);
         let s = app.settings.as_mut().unwrap();
-        let first = playbook_row(s, "tdd-pair", Item::PlaybookDescription) + 1;
-        s.cursor = first;
-        let item = s.item().unwrap();
-        assert!(matches!(item, Item::PlaybookMember(_, 0)));
-        assert_eq!(item.label(s), "  · coord");
-        assert_eq!(item.display(s), "claude · coordinator · agent 預設");
-        assert!(item.description(s).contains("playbooks.tdd-pair.sessions"));
-        press(&mut app, KeyCode::Enter);
-        press(&mut app, KeyCode::Right);
+        let playbooks = s.cfg.all_playbooks().len();
+        assert_eq!(s.items().len(), ITEMS.len() + playbooks);
+        s.cursor = playbook_row(s, "tdd-pair");
+        let text = s.item().unwrap().description(s);
+        assert!(
+            text.contains("coord (claude) + test (opencode) + impl (claude)"),
+            "{text}"
+        );
+        // Leaving the description field changes nothing.
+        press(&mut app, KeyCode::Char('e'));
+        assert!(app.settings.as_ref().unwrap().sub.is_some());
+        press(&mut app, KeyCode::Esc);
         assert!(app.settings.as_ref().unwrap().sub.is_none());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn clearing_a_playbook_override_clears_both_keys() {
+        let dir = ertangle_test_support::temp_dir("settings-playbook-clear");
+        let (mut app, _) = app_with_settings(&dir, Item::Language);
+        let s = app.settings.as_mut().unwrap();
+        s.toggle_scope();
+        s.cursor = playbook_row(s, "tdd-pair");
+        let path = s.target_path();
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Char('e'));
+        type_text(&mut app, "mine");
+        press(&mut app, KeyCode::Enter);
+        let own = Config::load_file(&path).playbooks["tdd-pair"].clone();
+        assert_eq!(
+            (own.enabled, own.description.as_str()),
+            (Some(false), "mine")
+        );
+
+        press(&mut app, KeyCode::Delete);
+        let s = app.settings.as_ref().unwrap();
+        assert!(!s.item().unwrap().is_project_overridden(s));
+        assert!(Config::load_file(&path).playbooks()["tdd-pair"].is_enabled());
     }
 
     #[test]

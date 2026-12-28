@@ -7978,15 +7978,11 @@ msgid "cross_host.scratch_ttl_hours：已結束的 scratch session 保留時數�
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
-msgid "playbooks.{name}.enabled：關閉後，這個團隊範本不再出現在 playbook 清單。"
+msgid "成員：{members}。按 e 修改說明，成員請在 config.toml 的 [playbooks.{name}] 編輯。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
 msgid "playbooks.{name}.description：範本清單顯示的說明。留空沿用內建或全域的說明。"
-msgstr ""
-
-#: crates/ertangle-tui/src/settings.rs
-msgid "playbooks.{name}.sessions：範本的成員 (唯讀)，請在 config.toml 編輯。"
 msgstr ""
 
 #: crates/ertangle-tui/src/settings.rs
@@ -8333,7 +8329,7 @@ msgstr ""
 msgid "{n} 台"
 msgstr ""
 
-#: crates/ertangle-tui/src/settings.rs crates/ertangle-tui/src/settings.rs
+#: crates/ertangle-tui/src/settings.rs
 msgid "agent 預設"
 msgstr ""
 
