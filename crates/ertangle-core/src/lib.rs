@@ -1525,7 +1525,7 @@ pub enum Event {
         until_ms: u64,
         tasks: Vec<TaskId>,
     },
-    /// A waiting session is being resumed, by the daemon (`auto`) or by hand. Its undelivered
+    /// A waiting session is being resumed, by the daemon or by hand (`by`). Its undelivered
     /// prompts are sent again, so they leave the pending list.
     QuotaWaitResumed {
         session: SessionId,

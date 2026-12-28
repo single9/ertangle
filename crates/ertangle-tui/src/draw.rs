@@ -807,7 +807,7 @@ fn settings_tab_label(tab: usize) -> String {
     }
 }
 
-/// Settings panel: displays settings by tab, supporting Tab / 1-4 to switch tabs, Up/Down to select, Left/Right/Enter to adjust.
+/// Settings panel: displays settings by tab, supporting Tab / 1-9 to switch tabs, Up/Down to select, Left/Right/Enter to adjust.
 pub(crate) fn draw_settings(f: &mut TuiFrame, app: &mut App) {
     let theme = &app.theme;
     let Some(s) = app.settings.as_ref() else {

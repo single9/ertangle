@@ -13,6 +13,7 @@
 ```toml
 [tui]
 layout = "two"                    # 預設版面配置："two" | "three" | "tabs"
+language = "auto"                 # 僅限全域設定：介面語言，"auto" (依系統語系) | "zh-TW" | "en"
 theme = "mint"                    # 僅限全域設定：TUI 主題預設或自訂主題名稱 (見下方「TUI 主題」)
 notify = ["bell", "command"]      # 通知方式："bell" | "osc9" | "command"
 notify_command = "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\""
@@ -45,7 +46,7 @@ addr = "tailscale"                # 監聽位址："tailscale" (自動偵測 IP)
 accept_master_token = true        # false：Web 版只接受已配對的裝置
 
 [listen]
-# 遠端 TCP 監聽 (僅限全域設定，亦可在 TUI :settings 的「Web & 系統」分頁設定，重啟 daemon 後生效)
+# 遠端 TCP 監聽 (僅限全域設定，亦可在 TUI :settings 的「7: 連線」分頁設定，重啟 daemon 後生效)
 # `ertangle daemon --listen / --token-file / --insecure-listen-public` 旗標優先於此區段
 addr = "tailscale"                # "tailscale[:port]" (預設連接埠 7420) | "127.0.0.1:7420" | "0.0.0.0:7420"
 # enabled = false                 # 設為 false 可保留 addr 但停用監聽
@@ -94,8 +95,13 @@ auto_compact_max_tokens = 250000  # 依角色覆寫 [auto_compact].max_tokens (�
 [collab]
 instructions = true               # 將 ertangle 協作規範注入 Agent 系統提示詞
 delegation = "balanced"           # Coordinator 委派策略："conservative" | "balanced" | "proactive"
+inject_skill = false              # 在協作規範後附上 `ertangle-ade` skill 內文
 token_hints = false               # 注入精簡的工具批次呼叫與輸出限制提示
 extra = "Follow guidelines in CONTRIBUTING.md closely"
+
+[sessions]                        # 僅限全域設定：封存的 session 可用 :resume 找回的保留範圍
+archive_max = 100                 # 最多保留幾個封存的 session
+archive_max_days = 30             # 結束超過這個天數的封存 session 會刪除
 
 [playbooks.tdd]
 # 內建劇本：coord-review、tdd-pair、dual-review。同名設定會覆寫內建劇本，
@@ -138,18 +144,18 @@ auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，
 
 > **TUI 中的 Git、審查與協作設定**：`:settings` 也可編輯 `[git] pre_merge_command` (僅限全域)、`auto_merge_queue`、`auto_resolve_conflicts`，`[review] auto_archive_ephemeral`、`read_only_sandbox` (專案只能開啟)、`focus`，`[collab] extra`、`prompt_file` (僅限全域)，各角色的 `instructions`，以及 `[agent_spawn] shared_worktree_deps`、`symlink_paths`。在此輸入的文字只有一行，多行文字請直接編輯設定檔。專案範圍中，繼承自全域的清單項目會加上標記，只能在全域範圍刪除。專案的 `focus` 清單會取代全域清單，專案的 `symlink_paths` 則附加在全域清單之後。
 
-> **在 TUI 設定上限與換手**：`:settings` 也可修改 `limits.max_depth`、`limits.session_tokens`、`roles.<role>.session_tokens` 與 `session_usd`、`agent_spawn.max_live_children` 以及 `[sessions]` (在面板中皆僅限全域設定，專案設定檔仍可手動調低各項上限)，另有依全域 / 專案範圍寫入的 `defaults.max_agent_permission`、`[handoff]`、`auto_compact.idle_min_tokens`、`auto_compact.idle_roles` 與 `roles.reviewer.auto_compact_max_tokens`。在專案範圍編輯清單時，會以目前生效的項目為起點。`idle_roles` 為空清單時，所有角色都不做閒置 compact。專案設定無法保存空的 `handoff.fallback`：在專案範圍刪光項目後，會回到全域清單。與其他清單不同，這兩個清單中繼承來的項目可以直接在專案範圍刪除。
+> **在 TUI 設定上限與換手**：`:settings` 也可修改 `limits.max_depth`、`limits.session_tokens`、`roles.<role>.session_tokens` 與 `session_usd`、`agent_spawn.max_live_children` 以及 `[sessions]` (在面板中皆僅限全域設定，專案設定檔仍可手動調低各項上限)，另有依全域 / 專案範圍寫入的 `defaults.max_agent_permission`、`[handoff]`、`auto_compact.idle_min_tokens`、`auto_compact.idle_roles` 與 `roles.reviewer.auto_compact_max_tokens`。在專案範圍編輯清單時，會以目前生效的項目為起點。`idle_roles` 為空清單時，所有角色都不做閒置 compact。專案設定無法儲存空的 `handoff.fallback`：在專案範圍刪光項目後，會回到全域清單。與其他清單不同，這兩個清單中繼承來的項目可以直接在專案範圍刪除。
 
-> **在 TUI 設定各 agent 與沙箱**：`:settings` 第 1 分頁可依選定的目標 agent 編輯 `[agents.<kind>]` (`bin`、`model`、`models`、`effort`、`args`、`env`、`allowed_tools`、`disallowed_tools`、`sandbox`)，第 4 分頁可編輯 `[sandbox] extra_rw_paths` (僅限全域，須為本機絕對路徑)。`env` 以 `KEY=VALUE` 格式編輯，專案設定會與全域逐鍵合併並覆寫同名鍵。專案的 `models`、`args`、`allowed_tools` 與 `disallowed_tools` 清單非空時會取代全域清單，清空後回到沿用全域設定。
+> **在 TUI 設定各 agent 與沙箱**：`:settings` 第 1 分頁可依選定的目標 agent 編輯 `[agents.<kind>]` (`bin`、`model`、`models`、`effort`、`args`、`env`、`allowed_tools`、`disallowed_tools`、`sandbox`)，第 8 分頁可編輯 `[sandbox] extra_rw_paths` (僅限全域，須為本機絕對路徑)。`env` 以 `KEY=VALUE` 格式編輯，專案設定會與全域逐鍵合併並覆寫同名鍵。專案的 `models`、`args`、`allowed_tools` 與 `disallowed_tools` 清單非空時會取代全域清單，清空後回到沿用全域設定。
 
 > [!TIP]
 > 若 `<repo>/.ertangle/instructions.md` 存在 (上限 8 KB)，其內容會在初始化時附加至 Agent 的系統提示詞中。
 >
 > **Session token 上限**：回報不出 USD 成本的 Agent (例如 antigravity) 改以快取加權有效 token (`uncached + cache_write + cache_read / 10 + output`) 計算單一 Session 上限，優先順序為 `[roles.<role>] session_tokens` > `[limits] session_tokens` > 內建預設值。Worker 的內建預設值為 30,000,000 tokens，其他角色預設不限制。設為 `0` 表示停用。專案設定只能調低此上限，不能調高或停用。
 >
-> **達到上限時**：用量達 `warn_percent` 時，會先請執行中的 Worker commit 目前的工作。達到上限後 ertangle 會停止該回合，Session 以 `⊘` 顯示，其任務轉為 `blocked`，並把用量與未提交的檔案數通知建立任務的 Coordinator。在 TUI 選取該 Session 按 `Enter`，或執行 `ertangle budget` 調高上限後，被中斷的回合會自動接續。這些上限也可以在 TUI 的 `Space ,` → 第 3 分頁 →「用量上限」調整。
+> **達到上限時**：用量達 `warn_percent` 時，會先請執行中的 Worker commit 目前的工作。達到上限後 ertangle 會停止該回合，Session 以 `⊘` 顯示，其任務轉為 `blocked`，並把用量與未提交的檔案數通知建立任務的 Coordinator。在 TUI 選取該 Session 按 `Enter`，或執行 `ertangle budget` 調高上限後，被中斷的回合會自動接續。這些上限也可以在 TUI 的 `Space ,` → 第 6 分頁 →「用量上限」調整。
 >
-> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]` (含 `auto_compact_max_tokens`)、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`roles.<role>.allowed_models`、`roles.<role>.blocked_models`、`confirm`、`agent_spawn.auto_resume`、`agent_spawn.resume_after_quota`、`notify_command`、`pre_merge_command`、`[tui].theme`、`[tui].theme_colors`、`[tui].hidden_projects`、`[web]`、`[listen]`、`[power]`、`[update]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
+> **專案層級覆寫範圍**：`<repo>/.ertangle/config.toml` 可覆寫 `[defaults]` (含 `worker_order`、`agent`、`role`、`permission`)、`[agents.*]`、`[roles.*]` (含 `auto_compact_max_tokens`)、`[collab]`、`[handoff]`、`[auto_compact]`、`[agent_spawn]` (`shared_cargo_target`、`shared_worktree_deps`、`symlink_paths`)、`[git]` (`merge_strategy`、`auto_merge_queue`、`auto_resolve_conflicts`)、`[review]` 與 `[playbooks]`，並可調降 `[limits]` 上限。安全與本機設定 (`agent_spawn.worktree`、`max_effort`、`allowed_models`、`roles.<role>.allowed_models`、`roles.<role>.blocked_models`、`confirm`、`agent_spawn.auto_resume`、`agent_spawn.resume_after_quota`、`notify_command`、`pre_merge_command`、`[tui].theme`、`[tui].theme_colors`、`[tui].hidden_projects`、`[web]`、`[listen]`、`[power]`、`[update]`、`[sandbox]`、`[remotes]`、`[sessions]`) 維持僅限全域。在 TUI 的 `:settings` (`Space ,`) 內按 `s` 即可直接切換全域與專案設定。
 
 ### 接續中斷的 session (`[agent_spawn] auto_resume`，僅限全域設定)
 
@@ -158,7 +164,7 @@ auto_resolve_conflicts = true     # MCP/CLI 合併：自動解決簡單衝突，
 auto_resume = true   # 預設
 ```
 
-daemon 在重新開機或當掉之後啟動時，會自動接續原本正在執行回合的 session，並消耗配額。只有 agent 對話可以接續、該 agent 配額未用盡，且自上次自動接續後有進展的 session 才會接續。設為 `false` 時它們維持停止，可用 `ertangle resume <session>` 個別接續。`ertangle restart` 一律會接續。也可以在 TUI 的 `Space ,` → 第 4 分頁 →「自動接續中斷的 session」調整。
+daemon 在重新開機或當掉之後啟動時，會自動接續原本正在執行回合的 session，並消耗配額。只有 agent 對話可以接續、該 agent 配額未用盡，且自上次自動接續後有進展的 session 才會接續。設為 `false` 時它們維持停止，可用 `ertangle resume <session>` 個別接續。`ertangle restart` 一律會接續。也可以在 TUI 的 `Space ,` → 第 8 分頁 →「自動接續中斷的 session」調整。
 
 ### 額度重置後自動接續 (`[agent_spawn] resume_after_quota`，僅限全域設定)
 
@@ -167,7 +173,7 @@ daemon 在重新開機或當掉之後啟動時，會自動接續原本正在執�
 resume_after_quota = true   # 預設
 ```
 
-agent 額度用完時，session 會停止但保留任務與排隊訊息，session 備註顯示預計接續的時間。額度重置後 daemon 自動接續原對話並送出排隊訊息，不需要開著 TUI。也可以在 TUI 的 `Space ,` → 第 4 分頁 →「額度重置後自動接續」調整。
+agent 額度用完時，session 會停止但保留任務與排隊訊息，session 備註顯示預計接續的時間。額度重置後 daemon 自動接續原對話並送出排隊訊息，不需要開著 TUI。也可以在 TUI 的 `Space ,` → 第 8 分頁 →「額度重置後自動接續」調整。
 
 - 預計接續時間超過 6 小時 (例如週額度用完) 時，備註顯示日期與時間，TUI 通知一次，執行中的任務暫時設為 `blocked` 並通知父 session，讓工作可以改派。接續後任務回到 `doing`。你也可以用 `:handoff` 交接給其他 agent。
 - 撞到額度上限時已知重置時間：重置後接續。接續後沒完成任何回合就又用完額度，算一次失敗，連續三次後停止嘗試。
@@ -299,7 +305,7 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
 
   按 `A` 之後，這個 Session 內對同一目標的同一種操作 (例如強制 push 到同一個 repo 的同一個分支) 不再詢問，換了目標仍會詢問。
 
-  「先詢問」的三項操作可以在 `:settings` 的「Web & 系統」分頁切換，或寫在 `~/.config/ertangle/policy.toml`：
+  「先詢問」的三項操作可以在 `:settings` 的「8: 系統」分頁切換，或寫在 `~/.config/ertangle/policy.toml`：
 
   ```toml
   [risks]
@@ -311,7 +317,7 @@ Reviewer 透過 `ertangle_review_submit` 回覆：`approve` 放行任務 (及合
   `allow` 表示不再視為高風險操作，依 Session 的權限模式處理，`deny` 表示直接拒絕。若只要放行特定目標，請將該指令寫成 `allow` 規則，例如 `allow = ["git push --force origin my-branch"]`。
 
   這些檢查只用來攔下明顯的失誤，其餘交由 Agent 自身的保護機制與你判斷。需要真正隔離時，請使用沙箱。使用 `bypass` 時，Claude Code 與 Codex 不會向 ertangle 送出核准請求，因此不受這些檢查保護。
-- **政策引擎**：透過 `~/.config/ertangle/policy.toml` 設定，依序套用 `deny` (黑名單) → 高風險操作 → `allow` (白名單) → Session 政策。設定 `allow` 會取代預設清單 (`Read`、`Grep`、`Glob`、`git status`、`git diff`、`git log`)。專案的 `.ertangle/policy.toml` 只能加嚴：可以增加 `deny` 規則、把 `[risks]` 調得更嚴格，其中的 `allow` 會被忽略。`allow` 規則比對完整的工具名稱或指令開頭。以 `&&`、`;`、`|` 串接多個指令時，每一個都必須符合規則。含有重新導向、變數或指令替換的指令，不會因指令規則而自動核准。修改 `policy.toml` 後，下一個請求就會套用，不必重新啟動。全域檔案無法讀取或有語法錯誤時，沿用上一次有效的規則，重新啟動後也一樣。沒有任何有效的規則，或專案的檔案有錯時，修正前每個請求都會詢問你 (包含 `bypass`，按 `A` 核准過的除外)，核准提示會說明原因。不認得的設定名稱也算錯誤。`deny` 與 `allow` 可在 `:settings` 的「Web & 系統」分頁直接編輯：按 Enter 開啟清單，輸入文字後按 Enter 新增，按 Del 刪除。從設定面板儲存時，不會保留 `policy.toml` 中的註解。
+- **政策引擎**：透過 `~/.config/ertangle/policy.toml` 設定，依序套用 `deny` (黑名單) → 高風險操作 → `allow` (白名單) → Session 政策。設定 `allow` 會取代預設清單 (`Read`、`Grep`、`Glob`、`git status`、`git diff`、`git log`)。專案的 `.ertangle/policy.toml` 只能加嚴：可以增加 `deny` 規則、把 `[risks]` 調得更嚴格，其中的 `allow` 會被忽略。`allow` 規則比對完整的工具名稱或指令開頭。以 `&&`、`;`、`|` 串接多個指令時，每一個都必須符合規則。含有重新導向、變數或指令替換的指令，不會因指令規則而自動核准。修改 `policy.toml` 後，下一個請求就會套用，不必重新啟動。全域檔案無法讀取或有語法錯誤時，沿用上一次有效的規則，重新啟動後也一樣。沒有任何有效的規則，或專案的檔案有錯時，修正前每個請求都會詢問你 (包含 `bypass`，按 `A` 核准過的除外)，核准提示會說明原因。不認得的設定名稱也算錯誤。`deny` 與 `allow` 可在 `:settings` 的「8: 系統」分頁直接編輯：按 Enter 開啟清單，輸入文字後按 Enter 新增，按 Del 刪除。從設定面板儲存時，不會保留 `policy.toml` 中的註解。
 - **核准提示**：選取等待核准的 Session 時，畫面上方會顯示完整的指令或檔案內容、需要核准的原因、執行目錄，以及 `A` 涵蓋的範圍。Codex 修改檔案時會列出每個檔案，`A` 只涵蓋這些檔案，不知道是哪些檔案時，每次都會詢問。內容過長時，按 `v` 展開後以方向鍵捲動，或直接使用滾輪。其他 Session 的請求會顯示摘要，按 `w` 查看。
 - **拒絕與等待中的請求**：規則拒絕請求時，Session 會顯示是哪一條規則，Claude Code 也會收到原因，避免重試。請求等待 2 分鐘仍未回覆時，父 Session (在另一台主機上也一樣) 會收到 `APPROVAL_WAITING` 訊息。Claude Code 的請求會在 5 分鐘後自動拒絕，其他 Agent 則會繼續等待。
 - **Claude 逐項權限核准轉發**：在非 `bypass` 模式下掛載 `--permission-prompt-tool mcp__ertangle__ertangle_approve --permission-prompts host`，讓 Claude 的工具呼叫經由 `policy.toml` 與 TUI `ask` 提示進行審核。

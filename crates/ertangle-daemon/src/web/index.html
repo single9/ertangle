@@ -3184,7 +3184,6 @@
       return echo.split("\n").some(l => l.trim() === key);
     }
 
-    // Moves the oldest `n` pending prompts of a session into its transcript, in order.
     // A waiting session keeps its pending prompts to send after the resume.
     function isWaitingForQuota(sessionId) {
       const x = state.sessions && getOwn(state.sessions, sessionId);
@@ -3203,6 +3202,7 @@
       return at ? `${note}，預計 ${formatEndedTime(at)}` : note;
     }
 
+    // Moves the oldest `n` pending prompts of a session into its transcript, in order.
     function flushPendingPrompts(sessionId, n) {
       const list = state.pending_prompts && getOwn(state.pending_prompts, sessionId);
       if (!list || !list.length) return;

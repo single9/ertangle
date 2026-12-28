@@ -1,6 +1,6 @@
 # T233: Resume a session by itself when its agent quota resets
 
-Status: ready-for-agent
+Status: done
 
 Priority: P2 / Scope: core, daemon, TUI, docs / Depends on: -
 

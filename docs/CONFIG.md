@@ -13,6 +13,7 @@ Configuration reference for `config.toml`, `policy.toml`, environment variables,
 ```toml
 [tui]
 layout = "two"                    # Default layout: "two" | "three" | "tabs"
+language = "auto"                 # Global only: UI language: "auto" (from the locale) | "zh-TW" | "en"
 theme = "mint"                    # Global only: TUI theme preset or custom theme name (see "TUI Theme")
 notify = ["bell", "command"]      # Notification methods: "bell" | "osc9" | "command"
 notify_command = "notify-send ertangle \"$ERTANGLE_NOTIFY_TEXT\""
@@ -45,7 +46,7 @@ addr = "tailscale"                # Listen address: "tailscale" (auto-detect IP)
 accept_master_token = true        # false: only paired devices may use the Web server
 
 [listen]
-# Remote TCP listener (global-only; also in TUI :settings, "Web & system" tab; takes effect after a daemon restart)
+# Remote TCP listener (global-only; also in TUI :settings, tab 7: Remote; takes effect after a daemon restart)
 # `ertangle daemon --listen / --token-file / --insecure-listen-public` flags take precedence over this section
 addr = "tailscale"                # "tailscale[:port]" (default port 7420) | "127.0.0.1:7420" | "0.0.0.0:7420"
 # enabled = false                 # false keeps addr but disables the listener
@@ -94,8 +95,13 @@ auto_compact_max_tokens = 250000  # Per-role override for [auto_compact].max_tok
 [collab]
 instructions = true               # Inject ertangle collaboration rules into agent system prompt
 delegation = "balanced"           # Coordinator delegation policy: "conservative" | "balanced" | "proactive"
+inject_skill = false              # Append the `ertangle-ade` skill text to the collaboration rules
 token_hints = false               # Inject concise tool-batching & output-limiting hints
 extra = "Follow guidelines in CONTRIBUTING.md closely"
+
+[sessions]                        # Global only: how long archived sessions stay available for :resume
+archive_max = 100                 # Archived sessions kept
+archive_max_days = 30             # Archived sessions that ended longer ago than this many days are deleted
 
 [playbooks.tdd]
 # Built-in playbooks: coord-review, tdd-pair, dual-review. Same-name settings override built-ins,
@@ -140,14 +146,14 @@ auto_resolve_conflicts = true     # MCP/CLI merges: auto-resolve trivial conflic
 
 > **Limits and handoff in the TUI**: `:settings` also edits `limits.max_depth`, `limits.session_tokens`, `roles.<role>.session_tokens` and `session_usd`, `agent_spawn.max_live_children` and `[sessions]` (all global only there; a project file can still lower the limits by hand), plus `defaults.max_agent_permission`, `[handoff]`, `auto_compact.idle_min_tokens`, `auto_compact.idle_roles` and `roles.reviewer.auto_compact_max_tokens`, which follow the Global / Project scope. Editing a list in project scope starts from the entries in effect. An empty `idle_roles` turns idle compact off for every role. A project cannot hold an empty `handoff.fallback`: removing every entry there goes back to the global list. Unlike the other lists, inherited entries of these two can be removed in project scope.
 
-> **Per-agent and sandbox settings in the TUI**: `:settings` edits `[agents.<kind>]` (`bin`, `model`, `models`, `effort`, `args`, `env`, `allowed_tools`, `disallowed_tools`, `sandbox`) under tab 1 for the selected target agent, and `[sandbox] extra_rw_paths` (global only, absolute host paths) under tab 4. `env` is edited as `KEY=VALUE` entries and merges key-by-key across Global and Project scope; project `models`, `args`, `allowed_tools` and `disallowed_tools` lists replace the global list when non-empty and inherit it when emptied.
+> **Per-agent and sandbox settings in the TUI**: `:settings` edits `[agents.<kind>]` (`bin`, `model`, `models`, `effort`, `args`, `env`, `allowed_tools`, `disallowed_tools`, `sandbox`) under tab 1 for the selected target agent, and `[sandbox] extra_rw_paths` (global only, absolute host paths) under tab 8. `env` is edited as `KEY=VALUE` entries and merges key-by-key across Global and Project scope; project `models`, `args`, `allowed_tools` and `disallowed_tools` lists replace the global list when non-empty and inherit it when emptied.
 
 > [!TIP]
 > If `<repo>/.ertangle/instructions.md` exists (up to 8 KB), its content is appended to the agent's system prompt during initialization.
 >
 > **Session token cap**: agents that report no USD cost (e.g. antigravity) are capped per session by cache-weighted effective tokens (`uncached + cache_write + cache_read / 10 + output`), with precedence `[roles.<role>] session_tokens` > `[limits] session_tokens` > built-in default. Workers default to 30,000,000 tokens; other roles are unlimited by default. `0` disables the cap. Project config can only lower it, never raise or disable it.
 >
-> **When a limit is reached**: at `warn_percent` a running worker is told to commit its work first. At the limit ertangle stops the turn, shows the session as `⊘`, marks its tasks `blocked`, and tells the coordinator that created them the usage and the number of uncommitted files. Press `Enter` on the session in the TUI, or run `ertangle budget`, to raise the limit; the interrupted turn then resumes. The limits can also be changed in the TUI under `Space ,` → tab 3 → **Usage limits**.
+> **When a limit is reached**: at `warn_percent` a running worker is told to commit its work first. At the limit ertangle stops the turn, shows the session as `⊘`, marks its tasks `blocked`, and tells the coordinator that created them the usage and the number of uncommitted files. Press `Enter` on the session in the TUI, or run `ertangle budget`, to raise the limit; the interrupted turn then resumes. The limits can also be changed in the TUI under `Space ,` → tab 6 → **Usage limits**.
 >
 > **Project-level override scope**: `<repo>/.ertangle/config.toml` can override `[defaults]` (including `worker_order`, `agent`, `role`, `permission`), `[agents.*]`, `[roles.*]` (including `auto_compact_max_tokens`), `[collab]`, `[handoff]`, `[auto_compact]`, `[agent_spawn]` (`shared_cargo_target`, `shared_worktree_deps`, `symlink_paths`), `[git]` (`merge_strategy`, `auto_merge_queue`, `auto_resolve_conflicts`), `[review]`, and `[playbooks]`, and can tighten `[limits]`. Security/host settings (`agent_spawn.worktree`, `max_effort`, `allowed_models`, `roles.<role>.allowed_models`, `roles.<role>.blocked_models`, `confirm`, `agent_spawn.auto_resume`, `agent_spawn.resume_after_quota`, `notify_command`, `pre_merge_command`, `[tui].theme`, `[tui].theme_colors`, `[tui].hidden_projects`, `[web]`, `[listen]`, `[power]`, `[update]`, `[sandbox]`, `[remotes]`, `[sessions]`) remain global-only. You can also press `s` inside TUI `:settings` (`Space ,`) to switch between Global and Project scope.
 
@@ -158,7 +164,7 @@ auto_resolve_conflicts = true     # MCP/CLI merges: auto-resolve trivial conflic
 auto_resume = true   # default
 ```
 
-When the daemon starts after a reboot or a crash, it resumes the sessions that were in the middle of a turn, which uses quota. A session is resumed only if its agent conversation can be continued, the agent's quota is not used up and it made progress since the last automatic resume. With `false` they stay stopped, and `ertangle resume <session>` continues one. `ertangle restart` always resumes them. It can also be changed in the TUI under `Space ,` → tab 4 → **Resume interrupted sessions**.
+When the daemon starts after a reboot or a crash, it resumes the sessions that were in the middle of a turn, which uses quota. A session is resumed only if its agent conversation can be continued, the agent's quota is not used up and it made progress since the last automatic resume. With `false` they stay stopped, and `ertangle resume <session>` continues one. `ertangle restart` always resumes them. It can also be changed in the TUI under `Space ,` → tab 8 → **Resume interrupted sessions**.
 
 ### Resuming after a quota reset (`[agent_spawn] resume_after_quota`, global only)
 
@@ -167,7 +173,7 @@ When the daemon starts after a reboot or a crash, it resumes the sessions that w
 resume_after_quota = true   # default
 ```
 
-When an agent runs out of quota, its session stops but keeps its tasks and queued messages, and the session note shows when it is expected to resume. After the reset the daemon resumes the conversation and sends the queued messages. No TUI needs to be open. It can also be changed in the TUI under `Space ,` → tab 4 → **Resume after quota reset**.
+When an agent runs out of quota, its session stops but keeps its tasks and queued messages, and the session note shows when it is expected to resume. After the reset the daemon resumes the conversation and sends the queued messages. No TUI needs to be open. It can also be changed in the TUI under `Space ,` → tab 8 → **Resume after quota reset**.
 
 - When the resume is more than 6 hours away (a used-up weekly window, say), the note shows date and time, the TUI notifies you once, the tasks in progress are set to `blocked` and the parent session is told, so the work can be reassigned. They return to `doing` when the session resumes. You can also move it to another agent with `:handoff`.
 - When the reset time was known at the limit, it resumes after the reset. A resume that runs out of quota again before finishing a turn counts as a failure, and it stops trying after three in a row.
@@ -299,7 +305,7 @@ Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and
 
   After `A`, the same operation on the same target (for example a force push to the same branch of the same repository) is not asked again in this session; another target still is.
 
-  The three "ask first" operations can be switched on the "Web & System" tab of `:settings`, or in `~/.config/ertangle/policy.toml`:
+  The three "ask first" operations can be switched on the "8: System" tab of `:settings`, or in `~/.config/ertangle/policy.toml`:
 
   ```toml
   [risks]
@@ -311,7 +317,7 @@ Reviewers answer with `ertangle_review_submit`: `approve` releases the task (and
   With `allow`, the operation is no longer treated as risky and follows the session's permission mode; with `deny`, it is refused. To allow only one target, write that command as an `allow` rule, for example `allow = ["git push --force origin my-branch"]`.
 
   These checks only catch obvious mistakes. ertangle leaves everything else to the agent's own protections and to you; use the sandbox for real isolation. With `bypass`, Claude Code and Codex do not send requests to ertangle, so these checks do not apply.
-- **Policy Engine**: Configured via `~/.config/ertangle/policy.toml`, applied in the order `deny` (blacklist) → risky operations → `allow` (whitelist) → session policy. Setting `allow` replaces the default list (`Read`, `Grep`, `Glob`, `git status`, `git diff`, `git log`). A project's `.ertangle/policy.toml` can only tighten: it may add `deny` rules and set stricter `[risks]`, and its `allow` is ignored. An `allow` rule matches a whole tool name or the start of a command. When a line chains commands (`&&`, `;`, `|`), each one must match a rule. Lines with redirections, variables or command substitution are never approved by a command rule. Changes to `policy.toml` apply to the next request, without a restart; if the global file cannot be read or has a syntax error, the last valid rules stay in effect, also after a restart. Without any valid rules, or when the project's file is broken, every request you have not already approved with `A` asks you until the file is repaired, in `bypass` too, and the prompt says so. Unknown setting names count as an error. `deny` and `allow` can be edited on the "Web & System" tab of `:settings`: press Enter to open the list, type and press Enter to add, press Del to delete. Saving from the settings panel does not keep comments in `policy.toml`.
+- **Policy Engine**: Configured via `~/.config/ertangle/policy.toml`, applied in the order `deny` (blacklist) → risky operations → `allow` (whitelist) → session policy. Setting `allow` replaces the default list (`Read`, `Grep`, `Glob`, `git status`, `git diff`, `git log`). A project's `.ertangle/policy.toml` can only tighten: it may add `deny` rules and set stricter `[risks]`, and its `allow` is ignored. An `allow` rule matches a whole tool name or the start of a command. When a line chains commands (`&&`, `;`, `|`), each one must match a rule. Lines with redirections, variables or command substitution are never approved by a command rule. Changes to `policy.toml` apply to the next request, without a restart; if the global file cannot be read or has a syntax error, the last valid rules stay in effect, also after a restart. Without any valid rules, or when the project's file is broken, every request you have not already approved with `A` asks you until the file is repaired, in `bypass` too, and the prompt says so. Unknown setting names count as an error. `deny` and `allow` can be edited on the "8: System" tab of `:settings`: press Enter to open the list, type and press Enter to add, press Del to delete. Saving from the settings panel does not keep comments in `policy.toml`.
 - **Approval prompt**: When you select a session that waits for approval, the top of the screen shows the whole command or file content, why it needs approval, the directory it runs in, and what `A` covers. File changes by Codex list every file, and `A` covers only those; when the files are unknown, it asks every time. If it does not fit, press `v` to expand it and scroll with the arrow keys, or use the mouse wheel. Requests of other sessions show as a summary; press `w` to view them.
 - **Denied and waiting requests**: When a rule denies a request, the session shows which one; Claude Code is also told the reason, so that it does not retry. If a request has waited 2 minutes for your answer, the parent session gets an `APPROVAL_WAITING` message, also when it runs on another host. A Claude Code request is denied automatically after 5 minutes; other agents keep waiting.
 - **Claude Granular Approval Forwarding**: Mounts `--permission-prompt-tool mcp__ertangle__ertangle_approve --permission-prompts host` in non-`bypass` mode so Claude's tool calls flow through `policy.toml` and TUI `ask` prompts.

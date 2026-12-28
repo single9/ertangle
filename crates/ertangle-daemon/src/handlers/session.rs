@@ -1360,6 +1360,7 @@ pub(crate) fn handle_prompt(
     let Some((sid, _)) = shared.control(&session) else {
         let sid = shared.resolve_session(&session);
         if let Some(note) = shared.queue_for_waiting(&sid, &text, &attachments) {
+            // The prompt is queued either way; a client that is gone does not need the note.
             let _ = reply.send(note);
             return;
         }
