@@ -277,7 +277,7 @@ fn prompt_to_move(app: &App) -> Option<MovedPrompt> {
 }
 
 /// `project · label` of a session.
-fn session_title(app: &App, s: &Session) -> String {
+pub(crate) fn session_title(app: &App, s: &Session) -> String {
     let states = app.host_states();
     let roots: Vec<&str> = states
         .iter()
@@ -294,8 +294,15 @@ pub(crate) fn receiver_cue(app: &App) -> String {
             return format!("→ {} · ", truncate_width(target, CUE_WIDTH));
         }
     }
-    app.selected_id()
-        .and_then(|id| app.state.sessions.get(&id))
+    let receiver = match (&app.mode, &app.review_target) {
+        (Mode::Review, Some((id, _))) => Some(id.clone()),
+        _ => app.selected_id(),
+    };
+    receiver
+        .and_then(|id| {
+            let mut states = app.host_states().into_iter();
+            states.find_map(|(_, st)| st.sessions.get(&id))
+        })
         .map(|s| format!("→ {} · ", truncate_width(&session_title(app, s), CUE_WIDTH)))
         .unwrap_or_default()
 }
@@ -451,9 +458,13 @@ pub(crate) fn finish(app: &mut App, writer: &mut HostRouter, moved: MovedPrompt,
     app.pending_prompt_draft = None;
     let is_focused = app.focus_session(target);
     writer.set_active(&app.active_host);
+    let receiver = if is_focused {
+        Some(target.to_string())
+    } else {
+        app.selected_id()
+    };
+    crate::drafts::add(app, receiver, moved.text);
     app.start_prompt();
-    app.input = moved.text;
-    app.input_cursor = app.input.chars().count();
     let headline = if is_focused {
         tr!("已移到 {title}，按 Enter 送出", title = title)
     } else {

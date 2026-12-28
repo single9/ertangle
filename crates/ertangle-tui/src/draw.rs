@@ -2157,11 +2157,16 @@ pub(crate) fn draw_session_tabs(f: &mut TuiFrame, area: Rect, app: &mut App) {
         if i == sel {
             style = style.add_modifier(Modifier::REVERSED | Modifier::BOLD);
         }
+        let mark = if app.drafts.text_of(id).is_some() {
+            format!("{DRAFT_MARK} ")
+        } else {
+            String::new()
+        };
         let label = if multi_host {
             let hname = vis.get(i).map(|(h, _)| h.as_str()).unwrap_or("");
-            format!(" {} [{hname}] {} ", s.glyph(), s.label)
+            format!(" {} [{hname}] {} {mark}", s.glyph(), s.label)
         } else {
-            format!(" {} {} ", s.glyph(), s.label)
+            format!(" {} {} {mark}", s.glyph(), s.label)
         };
         items.push((label, style));
     }
@@ -2743,6 +2748,9 @@ pub(crate) fn draw_sessions(f: &mut TuiFrame, area: Rect, app: &mut App) {
 
             // Keep only short markers that truly need attention on the right: context nearly full, background processes.
             let mut right: Vec<(String, Color)> = Vec::new();
+            if app.drafts.text_of(&s.id).is_some() {
+                right.push((DRAFT_MARK.to_string(), theme.accent));
+            }
             if s.scratch {
                 right.push(("scratch".to_string(), theme.muted));
             }
@@ -4402,6 +4410,11 @@ pub(crate) fn last_component(path: &str) -> String {
         .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
+/// Marks a session with unsent text in the session list and the tabs.
+const DRAFT_MARK: &str = "✎";
+/// Widest draft preview in the empty input line.
+const DRAFT_PREVIEW_WIDTH: usize = 40;
+
 /// Colour of the lines around the input and of its prompt: nudges and input modes colour them,
 /// plain Normal mode is quiet (`None`).
 fn input_state_color(app: &App) -> Option<Color> {
@@ -4494,6 +4507,10 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
         let at_limit = selected
             .filter(|s| s.is_stopped_at_limit())
             .and_then(|s| s.limit_hit);
+        let draft = app
+            .selected_id()
+            .and_then(|id| app.drafts.text_of(&id))
+            .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "));
         let is_cold =
             selected.is_some_and(|s| app.is_cache_cold_hint(s, ertangle_core::now_millis()));
         let (placeholder, color) = match app.mode {
@@ -4505,6 +4522,14 @@ pub(crate) fn draw_input(f: &mut TuiFrame, area: Rect, app: &mut App) {
                 theme.warn,
             ),
             Mode::Normal if nudging => (tr!("請先按 {keys} 才能輸入文字", keys = keys), theme.warn),
+            Mode::Normal if draft.is_some() => (
+                tr!(
+                    "草稿：{text} (按 {keys} 繼續)",
+                    text = truncate_width(&draft.unwrap_or_default(), DRAFT_PREVIEW_WIDTH),
+                    keys = keys
+                ),
+                theme.text,
+            ),
             Mode::Normal if is_cold => (
                 tr!(
                     "閒置已久，下一則訊息會較耗額度，建議開新 Session (按 {keys} 輸入)",

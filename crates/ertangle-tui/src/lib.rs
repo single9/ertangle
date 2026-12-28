@@ -18,6 +18,7 @@ mod clipboard_image;
 mod columns;
 mod commands;
 mod diff;
+mod drafts;
 mod draw;
 mod flow;
 mod help;
@@ -586,6 +587,8 @@ fn event_loop(
             }
         }
 
+        drafts::sync(&mut app);
+
         if let Some(stamp) = &app.binary {
             app.upgrader.watch(stamp);
             app.upgrader.check_releases(stamp);
@@ -831,6 +834,7 @@ fn handle_event(app: &mut App, writer: &mut HostRouter, ev: CtEvent) -> Result<(
         CtEvent::FocusLost => app.notify.focused = false,
         _ => {}
     }
+    drafts::sync(app);
     Ok(())
 }
 

@@ -426,6 +426,10 @@ pub(crate) struct App {
     /// Working directory captured when `n` is pressed on a project header.
     pub(crate) spawn_cwd: Option<String>,
     pub(crate) spawn_effort: Option<String>,
+    /// Unsent text of the other sessions.
+    pub(crate) drafts: crate::drafts::Drafts,
+    /// Session and diff line the open review comment is for.
+    pub(crate) review_target: Option<(SessionId, String)>,
     /// Prompt draft preserved while picking create-new or resume from `NoSessionPrompt` (T96).
     pub(crate) pending_prompt_draft: Option<(String, Vec<ertangle_core::Attachment>)>,
     /// Text of the queued prompt just taken back. The daemon answers `QueuePop` with it, which
@@ -773,6 +777,8 @@ impl App {
             spawn_host: None,
             spawn_cwd: None,
             spawn_effort: None,
+            drafts: Default::default(),
+            review_target: None,
             pending_prompt_draft: None,
             taken_back: None,
             joined_turns: Default::default(),
@@ -1901,9 +1907,10 @@ impl App {
     }
 
     /// Whether no typed text or half-filled form would be lost by re-executing the TUI.
-    fn nothing_to_lose(&self) -> bool {
+    pub(crate) fn nothing_to_lose(&self) -> bool {
         self.mode == Mode::Normal
             && self.input.is_empty()
+            && self.drafts.is_empty()
             && self.pending_spawn_attachments.is_empty()
             && self.pending_prompt_draft.is_none()
             && self.picker.is_none()
@@ -3044,12 +3051,9 @@ impl App {
         }
     }
 
-    /// Enter `Prompt` input mode (clears input box and puts cursor at start).
+    /// Enter `Prompt` input mode with the draft of the selected session.
     pub(crate) fn start_prompt(&mut self) {
-        self.mode = Mode::Prompt;
-        self.input.clear();
-        self.input_cursor = 0;
-        self.input_sel = None;
+        crate::drafts::open(self, Mode::Prompt);
     }
 
     /// Get a location description for the current diff cursor line (`file :: line_content`).

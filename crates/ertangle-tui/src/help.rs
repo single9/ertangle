@@ -106,6 +106,10 @@ pub(crate) const HELP: &[(&str, &[(&str, &str)])] = &[
                 "Ctrl-T",
                 tr_noop!("(輸入 prompt 時)把草稿移到另一個 session；沒有草稿時移動最後一則 prompt"),
             ),
+            (
+                "Esc",
+                tr_noop!("(輸入 prompt 時)離開並保留草稿 (session 旁顯示 ✎)，i 繼續，Ctrl-U 清除整行"),
+            ),
             ("PgUp / PgDn", tr_noop!("捲動 transcript；End 回到最新")),
             (
                 "f",

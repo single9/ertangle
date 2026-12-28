@@ -5279,6 +5279,26 @@ msgstr ""
 msgid "沒有更多 hunk"
 msgstr ""
 
+#: crates/ertangle-tui/src/drafts.rs
+msgid "草稿已保留，按 {keys} 繼續"
+msgstr ""
+
+#: crates/ertangle-tui/src/drafts.rs
+msgid "草稿留在 {title}"
+msgstr ""
+
+#: crates/ertangle-tui/src/drafts.rs
+msgid "草稿已保留"
+msgstr ""
+
+#: crates/ertangle-tui/src/drafts.rs
+msgid "草稿已移到接手的 {title}"
+msgstr ""
+
+#: crates/ertangle-tui/src/drafts.rs
+msgid "Session 已移除，草稿在輸入紀錄 (輸入時按 ↑ 取回)"
+msgstr ""
+
 #: crates/ertangle-tui/src/draw.rs crates/ertangle-tui/src/draw.rs
 msgid " ertangle 命令 (Tab 自動完成) "
 msgstr ""
@@ -5676,6 +5696,10 @@ msgid "請先按 {keys} 才能輸入文字"
 msgstr ""
 
 #: crates/ertangle-tui/src/draw.rs
+msgid "草稿：{text} (按 {keys} 繼續)"
+msgstr ""
+
+#: crates/ertangle-tui/src/draw.rs
 msgid "閒置已久，下一則訊息會較耗額度，建議開新 Session (按 {keys} 輸入)"
 msgstr ""
 
@@ -5981,6 +6005,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
 msgid "(輸入 prompt 時)把草稿移到另一個 session；沒有草稿時移動最後一則 prompt"
+msgstr ""
+
+#: crates/ertangle-tui/src/help.rs
+msgid "(輸入 prompt 時)離開並保留草稿 (session 旁顯示 ✎)，i 繼續，Ctrl-U 清除整行"
 msgstr ""
 
 #: crates/ertangle-tui/src/help.rs
@@ -6408,7 +6436,7 @@ msgid "候選：{list}"
 msgstr ""
 
 #: crates/ertangle-tui/src/input.rs
-msgid "已切換到輸入模式 (Enter 送出 · Esc 取消)"
+msgid "已切換到輸入模式 (Enter 送出 · Esc 離開並保留草稿)"
 msgstr ""
 
 #: crates/ertangle-tui/src/input.rs
@@ -6421,6 +6449,10 @@ msgstr ""
 
 #: crates/ertangle-tui/src/input.rs
 msgid "對 `{loc}` 留下審查註解 (Enter 送回 agent)"
+msgstr ""
+
+#: crates/ertangle-tui/src/input.rs
+msgid "Session 已移除，註解未送出，內容在輸入紀錄 (輸入 prompt 時按 ↑ 取回)"
 msgstr ""
 
 #: crates/ertangle-tui/src/menu.rs
@@ -6893,7 +6925,7 @@ msgid "找不到資料夾：{path}"
 msgstr ""
 
 #: crates/ertangle-tui/src/mouse.rs
-msgid "輸入模式：Enter 送出 · Esc 取消 · 可拖曳選取複製"
+msgid "輸入模式：Enter 送出 · Esc 離開並保留草稿 · 可拖曳選取複製"
 msgstr ""
 
 #: crates/ertangle-tui/src/mouse.rs

@@ -338,10 +338,7 @@ pub(crate) fn handle_menu_key(app: &mut App, writer: &mut HostRouter, key: KeyEv
                 }
                 Act::Prefill(mode, text) => {
                     close(app);
-                    app.mode = mode;
-                    app.command_slash = false;
-                    app.input = text.to_string();
-                    app.input_cursor = text.chars().count();
+                    prefill(app, mode, text);
                 }
             }
         }
@@ -2280,7 +2277,28 @@ fn apply_limit_choice(
     Ok(())
 }
 
-/// Restore a cancelled prompt draft back into the input box.
+/// Open the input box in `mode` with `text` typed.
+pub(crate) fn prefill(app: &mut App, mode: Mode, text: &str) {
+    match (mode, text) {
+        (Mode::Prompt, "!") => crate::drafts::open_shell(app),
+        (Mode::Prompt | Mode::Message, _) => {
+            crate::drafts::open(app, mode);
+            // After a draft, `@` only starts a file reference when it begins a word.
+            if !text.is_empty() && app.input.ends_with(|c: char| !c.is_whitespace()) {
+                app.input.push(' ');
+            }
+            app.input.push_str(text);
+            app.input_cursor = app.input.chars().count();
+        }
+        _ => {
+            app.mode = mode;
+            app.command_slash = false;
+            app.input = text.to_string();
+            app.input_cursor = text.chars().count();
+        }
+    }
+}
+
 /// Close the picker without choosing; a draft it was opened with goes back to the input box.
 pub(crate) fn dismiss_picker(app: &mut App) {
     app.picker = None;
@@ -2291,6 +2309,7 @@ pub(crate) fn dismiss_picker(app: &mut App) {
     }
 }
 
+/// Restore a cancelled prompt draft back into the input box.
 fn restore_prompt_draft(app: &mut App, text: String) {
     app.input = text;
     app.input_cursor = app.input.chars().count();

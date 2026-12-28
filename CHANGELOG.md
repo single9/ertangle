@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 
 - *(tui)* Move a prompt typed in the wrong session to another one with `Ctrl-T`, `:move` or `Space m v`. A prompt that was already sent is taken back when possible: removed from the queue, or its turn interrupted (T235)
 - *(tui)* Show the project and session that will receive the text at the start of the input box title (T235)
+- *(tui)* Keep an unsent prompt or message with its session. Selecting another session shows that session's own draft, `Esc` leaves the input box without losing the text, and `✎` marks the sessions with a draft (T237)
 - *(bus)* Tell the sender of a direct message whether the recipient was woken, is busy, waits for its user or is being resumed (T236)
 
 ### 🐛 Bug Fixes
@@ -18,6 +19,8 @@ All notable changes to this project will be documented in this file.
 - *(tui)* Attach a relative `@file` from the selected session's project instead of a same-named file in the directory where the TUI was started (T235)
 - *(tui)* Keep the draft when a list opened from the input box is closed with a click outside it (T235)
 - *(tui)* Keep the status line after taking a prompt out of the queue (T235)
+- *(tui)* Stop sending a prompt to a neighbouring or newly started session when the selection changes while typing (T237)
+- *(tui)* Send a review comment to the session and line it was opened on, even when the selection has changed since (T237)
 
 ## [1.18.0] - 2026-12-28
 

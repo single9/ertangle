@@ -146,7 +146,7 @@ pub(crate) fn handle_mouse(
             if app.input_area.contains(pos) {
                 if app.mode == Mode::Normal {
                     app.start_prompt();
-                    app.status = tr!("輸入模式：Enter 送出 · Esc 取消 · 可拖曳選取複製");
+                    app.status = tr!("輸入模式：Enter 送出 · Esc 離開並保留草稿 · 可拖曳選取複製");
                     return Ok(());
                 }
                 if is_input_mode(app.mode) {

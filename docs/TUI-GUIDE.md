@@ -219,15 +219,27 @@ Once submitted, the agents coordinate over the MCP bus automatically:
 | `Alt-Enter` | **Queue prompt**: If session is busy, queues in daemon to send automatically when idle; queued prompts appear dimmed and marked `[queued]` at the end of the transcript until delivered |
 | `Enter` while the agent is busy | Sends the prompt to the agent at once; it shows dimmed and marked `[pending · S send now]` until the agent takes it (Claude and Codex between steps, ACP agents one at a time after the previous turn; press `S` or `:sendnow` to interrupt the current turn and deliver pending prompts immediately; after `x` or a usage limit, prompts an ACP agent has not taken yet are not sent, and the transcript says how many; Claude goes on to answer the prompts it already received after `x`), then becomes a normal prompt line where the agent read it |
 | `Ctrl-T` (also `:move` or `Space m v`) | **Move a prompt to another session**, see [below](#move-a-prompt-typed-in-the-wrong-session) |
+| `Esc` | Leave the input box and keep the text as a draft, see [below](#continue-an-unsent-prompt) |
 | `↑` / `↓` | Cycle command and prompt input history (persisted across restarts) |
 
 The title of the input box starts with `→ project · session`, the one that receives the text. For `@session message` and `#channel message` it names that session or channel instead.
+
+#### Continue an unsent prompt
+
+Each session has its own draft. When you select another session while typing, the text stays with the session it was typed for, and the input box shows the draft of the new one.
+
+- **Leave and come back**: `Esc` leaves the input box, `i` continues where you stopped. `✎` marks the sessions with a draft.
+- **Discard**: `Ctrl-U` deletes the text before the cursor on the current line. An empty input box leaves no draft.
+- **Messages** (`m`) share the draft with prompts. A `!` line is not kept when the session already has a draft; `↑` brings it back.
+- **The session is gone**: the draft of a removed session goes to the input history, press `↑` to get it. After a handoff the draft moves to the new session.
+
+Drafts are lost when you quit the TUI.
 
 #### Move a prompt typed in the wrong session
 
 1. Press `Ctrl-T` while typing to move the draft. With an empty input box, or with `:move` or `Space m v` in Normal mode, the newest prompt you sent to the selected session is moved instead.
 2. Pick the target session. The list covers every running session in all projects and hosts, and typing filters it. `Esc` cancels, keeps the draft and leaves the original session alone.
-3. The text is now in the input box of the target. Check it and press `Enter` to send it.
+3. The text is now in the input box of the target. When the target has a draft, the text is added on a new line after it. Check it and press `Enter` to send it.
 
 What happens to a prompt that was already sent depends on how far it got:
 

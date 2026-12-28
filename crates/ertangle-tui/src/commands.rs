@@ -338,9 +338,9 @@ fn unqueue(app: &mut App, writer: &mut HostRouter) -> Result<()> {
             send(writer, &Request::QueuePop { session: id })?;
             app.taken_back = Some(text.clone());
             // Restore to input box for easy editing and re-queuing.
-            app.input_cursor = text.chars().count();
-            app.input = text;
-            app.mode = Mode::Prompt;
+            let session = app.selected_id();
+            crate::drafts::add(app, session, text);
+            app.start_prompt();
             app.status = tr!("已取消最後一則排隊，內容放回輸入框");
         }
         None => {

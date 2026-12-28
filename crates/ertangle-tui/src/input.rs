@@ -367,9 +367,7 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
             app.status = crate::commands::slash_line_status(app);
         }
         KeyCode::Char('!') => {
-            app.mode = Mode::Prompt;
-            app.input = "!".into();
-            app.input_cursor = 1;
+            crate::drafts::open_shell(app);
             app.status = tr!("在選取 session 的工作目錄執行 shell 命令 (!<命令>)");
         }
         KeyCode::Enter if app.view == CenterView::Grid => app.view = CenterView::Transcript,
@@ -414,9 +412,7 @@ fn handle_normal_key(app: &mut App, writer: &mut HostRouter, key: KeyEvent) -> R
         KeyCode::Char('n') => crate::menu::start_spawn_picker(app),
         KeyCode::Char('f') => crate::search::open(app, None),
         KeyCode::Char('m') => {
-            app.mode = Mode::Message;
-            app.input.clear();
-            app.input_cursor = 0;
+            crate::drafts::open(app, Mode::Message);
             app.status = tr!("輸入要送給選取 session 的訊息");
         }
         KeyCode::Char('a') => respond_permission(app, writer, Decision::Allow)?,
@@ -579,6 +575,9 @@ pub(crate) fn handle_input_mode(
     }
     match key.code {
         KeyCode::Esc => {
+            if matches!(app.mode, Mode::Prompt | Mode::Message) {
+                crate::drafts::leave(app);
+            }
             app.mode = Mode::Normal;
             app.prompt_history.reset();
             app.command_history.reset();
@@ -804,19 +803,7 @@ pub(crate) fn handle_input_mode(
                         app.status = tr!("已送出訊息");
                     }
                 }
-                Mode::Review => {
-                    if let Some(id) = app.selected_id() {
-                        let location = app.current_diff_location();
-                        send(
-                            writer,
-                            &Request::ReviewComment {
-                                session: id,
-                                location,
-                                comment: text,
-                            },
-                        )?;
-                    }
-                }
+                Mode::Review => send_review_comment(app, writer, text)?,
                 Mode::PairCode => crate::xhost::submit_code(app, writer, &text)?,
                 Mode::Command => {
                     app.command_history.push(&text);
@@ -1141,10 +1128,10 @@ pub(crate) fn handle_paste_with(
         return;
     }
     // Switch directly into input mode when pasting in `Normal` mode; otherwise text would go into the hidden
-    // input box and look unresponsive (and pressing `i` next would clear it).
+    // input box and look unresponsive.
     if app.mode == Mode::Normal && !text.trim().is_empty() {
         app.start_prompt();
-        app.status = tr!("已切換到輸入模式 (Enter 送出 · Esc 取消)");
+        app.status = tr!("已切換到輸入模式 (Enter 送出 · Esc 離開並保留草稿)");
     }
     // Dropping a file into the terminal pastes its path: convert to an `@path` attachment reference.
     if matches!(app.mode, Mode::Prompt | Mode::Spawn | Mode::Message) {
@@ -1233,5 +1220,26 @@ pub(crate) fn start_review_comment(app: &mut App) {
     app.input.clear();
     app.input_cursor = 0;
     let loc = app.current_diff_location();
+    app.review_target = app.selected_id().map(|id| (id, loc.clone()));
     app.status = tr!("對 `{loc}` 留下審查註解 (Enter 送回 agent)", loc = loc);
+}
+
+/// Send the comment to the session and line it was opened for, whatever is selected now.
+fn send_review_comment(app: &mut App, writer: &mut HostRouter, comment: String) -> Result<()> {
+    let Some((session, location)) = app.review_target.take() else {
+        return Ok(());
+    };
+    if app.session_host(&session).is_none() {
+        app.prompt_history.push(&comment);
+        app.status = tr!("Session 已移除，註解未送出，內容在輸入紀錄 (輸入 prompt 時按 ↑ 取回)");
+        return Ok(());
+    }
+    send(
+        writer,
+        &Request::ReviewComment {
+            session,
+            location,
+            comment,
+        },
+    )
 }

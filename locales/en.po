@@ -5331,6 +5331,26 @@ msgstr "Expanded {path}"
 msgid "沒有更多 hunk"
 msgstr "No more hunks"
 
+#: crates/ertangle-tui/src/drafts.rs
+msgid "草稿已保留，按 {keys} 繼續"
+msgstr "Draft kept, press {keys} to continue"
+
+#: crates/ertangle-tui/src/drafts.rs
+msgid "草稿留在 {title}"
+msgstr "Draft left in {title}"
+
+#: crates/ertangle-tui/src/drafts.rs
+msgid "草稿已保留"
+msgstr "Draft kept"
+
+#: crates/ertangle-tui/src/drafts.rs
+msgid "草稿已移到接手的 {title}"
+msgstr "Draft moved to the successor {title}"
+
+#: crates/ertangle-tui/src/drafts.rs
+msgid "Session 已移除，草稿在輸入紀錄 (輸入時按 ↑ 取回)"
+msgstr "The session was removed, its draft is in the input history (press ↑ while typing)"
+
 #: crates/ertangle-tui/src/draw.rs
 msgid " ertangle 命令 (Tab 自動完成) "
 msgstr " ertangle commands (Tab to complete) "
@@ -5728,6 +5748,10 @@ msgid "請先按 {keys} 才能輸入文字"
 msgstr "Press {keys} to type"
 
 #: crates/ertangle-tui/src/draw.rs
+msgid "草稿：{text} (按 {keys} 繼續)"
+msgstr "Draft: {text} (press {keys} to continue)"
+
+#: crates/ertangle-tui/src/draw.rs
 msgid "閒置已久，下一則訊息會較耗額度，建議開新 Session (按 {keys} 輸入)"
 msgstr "Idle for a while, the next message uses more quota. Consider a new session (press {keys} to type)"
 
@@ -6034,6 +6058,10 @@ msgstr "(while typing a prompt) queue it, sent when the session is idle"
 #: crates/ertangle-tui/src/help.rs
 msgid "(輸入 prompt 時)把草稿移到另一個 session；沒有草稿時移動最後一則 prompt"
 msgstr "(While typing a prompt) Move the draft to another session, or the last prompt when there is no draft"
+
+#: crates/ertangle-tui/src/help.rs
+msgid "(輸入 prompt 時)離開並保留草稿 (session 旁顯示 ✎)，i 繼續，Ctrl-U 清除整行"
+msgstr "(while typing a prompt) leave and keep the draft (✎ next to the session), i continues it, Ctrl-U clears the line"
 
 #: crates/ertangle-tui/src/help.rs
 msgid "捲動 transcript；End 回到最新"
@@ -6461,8 +6489,8 @@ msgid "候選：{list}"
 msgstr "Candidates: {list}"
 
 #: crates/ertangle-tui/src/input.rs
-msgid "已切換到輸入模式 (Enter 送出 · Esc 取消)"
-msgstr "Switched to input mode (Enter to send · Esc to cancel)"
+msgid "已切換到輸入模式 (Enter 送出 · Esc 離開並保留草稿)"
+msgstr "Switched to input mode (Enter to send · Esc to leave and keep the draft)"
 
 #: crates/ertangle-tui/src/input.rs
 msgid "權限 = {permission}"
@@ -6475,6 +6503,10 @@ msgstr "default (config)"
 #: crates/ertangle-tui/src/input.rs
 msgid "對 `{loc}` 留下審查註解 (Enter 送回 agent)"
 msgstr "Leave a review comment on `{loc}` (Enter sends it to the agent)"
+
+#: crates/ertangle-tui/src/input.rs
+msgid "Session 已移除，註解未送出，內容在輸入紀錄 (輸入 prompt 時按 ↑ 取回)"
+msgstr "The session was removed and the comment was not sent, it is in the input history (press ↑ while typing a prompt)"
 
 #: crates/ertangle-tui/src/menu.rs
 msgid "按 0-9 切換到專案列上該編號的專案"
@@ -6946,8 +6978,8 @@ msgid "找不到資料夾：{path}"
 msgstr "Folder not found: {path}"
 
 #: crates/ertangle-tui/src/mouse.rs
-msgid "輸入模式：Enter 送出 · Esc 取消 · 可拖曳選取複製"
-msgstr "Input mode: Enter to send · Esc to cancel · drag to select and copy"
+msgid "輸入模式：Enter 送出 · Esc 離開並保留草稿 · 可拖曳選取複製"
+msgstr "Input mode: Enter to send · Esc to leave and keep the draft · drag to select and copy"
 
 #: crates/ertangle-tui/src/mouse.rs
 msgid "已選取 {n} 個字元 (放開滑鼠複製)"
@@ -9111,6 +9143,12 @@ msgstr "Failed to launch editor: {e}"
 #: crates/ertangle-tui/src/lib.rs
 msgid "連線中斷中，正在重連；請稍候"
 msgstr "Connection lost, reconnecting; please wait"
+
+#~ msgid "已切換到輸入模式 (Enter 送出 · Esc 取消)"
+#~ msgstr "Switched to input mode (Enter to send · Esc to cancel)"
+
+#~ msgid "輸入模式：Enter 送出 · Esc 取消 · 可拖曳選取複製"
+#~ msgstr "Input mode: Enter to send · Esc to cancel · drag to select and copy"
 
 #~ msgid "收件者正在等候，已直接收到"
 #~ msgstr "the recipient was waiting and got it directly"
