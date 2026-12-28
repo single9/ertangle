@@ -300,3 +300,5 @@ T14–T21 已於 2026-11-13 全部合併；T22、T23 是合併過程中實際遇
 | [T232](T232-settings-cover-every-config-key.md) | Show every config key in the TUI Settings screen (已完成) | P2 | - |
 | [T233](T233-resume-after-quota-reset.md) | Resume a session by itself when its agent quota resets (已完成) | P2 | - |
 | [T234](T234-repo-config-relaxes-guardrails.md) | A repo's config can relax the user's guardrails (已完成) | P1 | - |
+| [T235](T235-move-prompt-to-another-session.md) | Move a prompt typed in the wrong session to another one | P2 | - |
+| [T236](T236-bus-send-delivery-state.md) | Tell the sender of a bus message what happened to it | P2 | - |
